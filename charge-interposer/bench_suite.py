@@ -278,6 +278,9 @@ SELF_TESTS = [
     # 2026-11-27 (PST), stage (b) batch 1 step 2: shared/twai_port T19 on
     # the S3, the commands with no gen-inhibit counterpart
     "bench_t19",
+    # 2026-11-28 (PST), the reviewer's order: T19's txabort phases and m1-m3
+    # through the pinned shared/twai_port probe_analysis/
+    "bench_t19_probe",
 ]
 # Bench drivers whose --can-fail runs their self-test against each of their
 # MUTANTS (script_can_fail.py), run locally (test_script_coverage).
@@ -313,6 +316,8 @@ CAN_FAILS = [
     "bench_lom_errflag",
     # 2026-11-27 (PST), stage (b) batch 1 step 2, T19
     "bench_t19",
+    # 2026-11-28 (PST), T19's txabort phases and m1-m3
+    "bench_t19_probe",
 ]
 # A can-fail's timeout when it is not CAN_FAIL_TIMEOUT_S. bench_vport's ran
 # past 3600 s in run 69d8 (2026-11-21) after 83 of its 149 mutants: about
@@ -1409,12 +1414,18 @@ def bench(settings):
 
     # stage (b) batch 1 step 2 (the reviewer, 2026-11-27/28): shared/twai_port
     # T19 on the S3, the s3probe image's commands with no gen-inhibit
-    # counterpart (T12, T14, T15, T17 judged; resetprobe measured); the
-    # txabort phases and m1-m3 wait for the shared probe analysis. The image
+    # counterpart (T12, T14, T15, T17 judged; resetprobe measured). The image
     # is identified by its @HELLO, and the driver checks it again by the
-    # same ELF sha256; exit 0 PASS, 1 FAIL, 3 VOID
+    # same ELF sha256; exit 0 PASS, 1 FAIL, 3 VOID.
+    # t19-probe (the reviewer's order, 2026-11-28): T13's probe through the
+    # app's txabort command, judged by the pinned shared/twai_port
+    # probe_analysis/: the older phases measured, m1-m3 with the positive
+    # control judged; exit 0 PASS, 1 FAIL, 3 VOID
     b_s3probe = Group("b-s3probe", needs_lock=True, image="s3probe", checks=[
         bpy("t19-s3probe", "bench_t19.py",
+            ["--port", "{serial_port}", "--elf-sha256",
+             images["s3probe"].expect.split(":", 1)[1], "--out", "{outdir}"]),
+        bpy("t19-probe", "bench_t19_probe.py",
             ["--port", "{serial_port}", "--elf-sha256",
              images["s3probe"].expect.split(":", 1)[1], "--out", "{outdir}"])])
 
