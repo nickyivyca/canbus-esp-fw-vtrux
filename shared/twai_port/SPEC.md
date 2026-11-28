@@ -153,7 +153,9 @@ Requirements are numbered T1 to T19. The numbers are stable.
   it first stalls the other core, before the steps
   above, so that nothing on that core loads a frame during the wait. The
   other core is not started again: the restart follows (added 2026-11-27,
-  user).
+  user). It resets that core before it stalls it, as ESP-IDF's own restart
+  does, so that the stall cannot leave a memory lock held by that core
+  (added 2026-11-28, user).
 - **T13. The test app.** `twai_port/test_app/` holds the transmit-abort
   probe, moved from gen-inhibit's `gi_txabort_probe.c`: a measurement of
   what the chip's abort command does to a frame awaiting arbitration, to
@@ -190,7 +192,7 @@ Requirements are numbered T1 to T19. The numbers are stable.
 - **T15. The error counters at a switch.** The switch writes the receive
   error counter in reset mode: 128 on the way into listen-only, as the
   driver's listen-only errata workaround does at start, and 0 on the way
-  out, as the driver does at stop. A listen-only controller is then
+  out, as the driver does at a start in normal mode. A listen-only controller is then
   error-passive and sends no active error flag. After each switch the port
   reads the register back and reports it. On a port that chose T14, T7's
   error counters come from the registers in every mode, not from the

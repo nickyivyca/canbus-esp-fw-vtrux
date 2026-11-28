@@ -235,6 +235,17 @@ verification"; charge-interposer reviewer, 2026-10-31).
   and the reset cuts it on the bus. ESP-IDF's `esp_restart_noos` stalls
   the other core itself a little later, so stalling it first changes
   nothing else. The stop takes no lock, so a stalled core cannot block it.
+- **Reset before the stall** (user, 2026-11-28, in the charge-interposer
+  reviewer's session, on the charge-interposer implementor's question):
+  ESP-IDF v5.4.2 `esp_restart_noos` resets the other core with
+  `esp_rom_software_reset_cpu()` and only then stalls it
+  (`components/esp_system/port/soc/esp32s3/system_internal.c:107-115`).
+  Its comment gives the reason: a core stalled during an `s32c1i`
+  instruction keeps a memory pool locked by the arbiter, so the core that
+  stalled it cannot reach that pool. For the stop, that hang would come
+  before reset mode and leave the controller on the bus, the state T12
+  exists to prevent. The reset touches only that CPU core, which the
+  restart resets anyway.
 - **Status:** validated for the C3; unsupported elsewhere by design.
 
 ### T13. The test app
@@ -298,6 +309,18 @@ verification"; charge-interposer reviewer, 2026-10-31).
   vport_bench `f404111`, 2026-10-16).
 - **The last sentence** (gen-inhibit reviewer, 2026-11-27): limited to a
   port that chose T14, so gen-inhibit's counters are unchanged.
+- **Correction, 2026-11-28** (charge-interposer tester's reading, checked
+  by the charge-interposer reviewer): the basis above was read from
+  v5.4.1. In ESP-IDF v5.4.2 `twai_hal_stop` (`twai_hal.c:94-98`) writes
+  no REC; it only changes the mode to freeze it. The 0 is written by
+  `twai_hal_start` in normal mode (`:87`, outside the
+  `CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM` block: with the option on, in
+  every mode but listen-only; with it off, in every mode), and by
+  `twai_hal_init` (`:37`). The gen-inhibit reviewer checked the cited
+  lines, 2026-11-28.
+  The spec's "as the driver does at stop" became "as the driver does at a
+  start in normal mode" (user, 2026-11-28). The written values, 128 in and
+  0 out, are unchanged.
 - **Status:** validated.
 
 ### T16. The switch's placement in the inter-frame gap
