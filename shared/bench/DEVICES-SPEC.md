@@ -83,7 +83,7 @@ sessions and the bench scripts they edit cannot change or bypass.
   request carries its role and process ID. The service accepts a write only
   when the bench lock (`SPEC.md`) shows that role and process holding the
   bench. Reads are open to every client. The service also checks that the
-  process ID is the connecting process or one of its parents, read from
+  process ID is the connecting process or an ancestor of it, read from
   the socket's peer credentials. A write from any other process is refused
   and logged (added 2026-11-28, user).
 - **K8. Sequencing** (user, 2026-11-11, with the charge-interposer
