@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
-"""Tests that refusal_pairs_runs.py and baseline_builds.ps1 have an image for every
-switch the 12.3 refusal proof needs one for (known anomaly 8, gen-inhibit tester,
+"""Tests that refusal_pairs_runs.py and the bench builds' variants (firmware/vtrux_build.json
+since port stage (b), 2026-11-28; baseline_builds.ps1's table before) have an image for
+every switch the 12.3 refusal proof needs one for (known anomaly 8, gen-inhibit tester,
 2026-10-30).
 
     py -3.14 gen-inhibit/tools/bench/test_refusal_pairs_runs.py
@@ -9,7 +10,7 @@ The switches are the test-only and stock-feature entries of the project's table
 (firmware/vtrux_checks.json) and of each pinned shared component's, read from the
 read-only checkout of the version firmware/main/idf_component.yml pins it at
 (../shared-<version>/<path>/ beside the worktree). Every one needs an entry in
-refusal_pairs_runs.ON, and every name in ON and CONTROL a build in baseline_builds.ps1
+refusal_pairs_runs.ON, and every name in ON and CONTROL a variant in vtrux_build.json
 that sets its switch (a CONTROL build must leave it off). Until this test, the pinned
 vtrux/wican table's WICAN_SLCAN_COMMANDS had neither, and nothing said so until a
 post-port refusal-pair run failed on it.
@@ -29,7 +30,7 @@ import refusal_pairs_runs as RP                                   # noqa: E402
 PROJECT = os.path.dirname(os.path.dirname(HERE))                  # gen-inhibit/
 WORKTREE = os.path.dirname(PROJECT)
 MANIFEST = os.path.join(PROJECT, "firmware", "main", "idf_component.yml")
-PS1 = os.path.join(HERE, "baseline_builds.ps1")
+VARIANTS = os.path.join(PROJECT, "firmware", "vtrux_build.json")
 REFUSED = ("test-only", "stock feature off in this product")
 
 
@@ -77,11 +78,10 @@ def tables():
 
 
 def builds(text):
-    """{name: [flags]} from baseline_builds.ps1's $defs."""
-    out = {}
-    for m in re.finditer(r'^\s*"(\w+)"\s*=\s*@\(([^)]*)\)', text, re.M):
-        out[m.group(1)] = re.findall(r'"([^"]+)"', m.group(2))
-    return out
+    """{name: [flags]} from firmware/vtrux_build.json's variants, each flag -D<name>=<value>
+    (the bench builds' list since port stage (b), 2026-11-28; baseline_builds.ps1's $defs
+    before)."""
+    return {n: ["-D%s=%s" % kv for kv in opts.items()] for n, opts in json.loads(text)["variants"].items()}
 
 
 def sets(flags, sw):
@@ -125,10 +125,12 @@ def main():
     checks.append(("every test-only switch and stock feature has an ON image name", not gone, gone))
     stale = sorted(set(RP.ON) - switches)
     checks.append(("no ON entry for a switch no table lists", not stale, stale))
-    defs = builds(open(PS1, encoding="utf-8").read())
+    defs = builds(open(VARIANTS, encoding="utf-8").read())
+    checks.append(("the variants file was read (fslcan sets -DWICAN_SLCAN_COMMANDS=ON)",
+                   defs.get("fslcan") == ["-DWICAN_SLCAN_COMMANDS=ON"], defs.get("fslcan")))
     bad = bad_builds(RP.ON, RP.CONTROL, defs)
-    checks.append(("every ON and CONTROL name is a baseline_builds.ps1 build that sets (or leaves off) "
-                   "its switch", not bad, bad))
+    checks.append(("every ON and CONTROL name is a firmware/vtrux_build.json variant that sets (or leaves "
+                   "off) its switch", not bad, bad))
     # the same checks on broken inputs, each of which must fail
     on = dict(RP.ON)
     on.pop("WICAN_SLCAN_COMMANDS", None)
@@ -144,6 +146,23 @@ def main():
     d4 = dict(defs, fmqttelm=defs.get("fmqttelm", []) + ["-DWICAN_FEATURE_AUTOPID=ON"])
     checks.append(("broken: a CONTROL build that sets its switch is caught",
                    any("CONTROL" in b for b in bad_builds(RP.ON, RP.CONTROL, d4)), ""))
+    # where refusal_pairs_runs looks for a variant's image: build/<name>/ (port stage (b), 2026-11-28)
+    import gi_paths
+    t = gi_paths.scratch("test-refusal_pairs_runs", start=__file__)
+    for rel in (("build", "man", "wican-fw_obd_man.bin"), ("build-tester-rt", "wican-fw_obd_man_rt.bin")):
+        os.makedirs(os.path.join(t, *rel[:-1]), exist_ok=True)
+        open(os.path.join(t, *rel), "wb").close()
+
+    def found(name):
+        try:
+            return RP.image(t, name)
+        except SystemExit as e:
+            return "refused: %s" % e
+
+    checks.append(("image(): the man variant's image in build/man/",
+                   found("man") == os.path.join(t, "build", "man", "wican-fw_obd_man.bin"), found("man")))
+    checks.append(("broken: an image only in the old build-tester-rt/ is not found",
+                   str(found("rt")).startswith("refused: build/rt: 0 images"), found("rt")))
     p = pins('dependencies:\n  vtrux/x:\n    git: g\n    path: shared/x\n    version: "1.2"\n  idf:\n'
              '    version: ">=4.1.0"\n')
     checks.append(("pins() reads a component's path and version and stops at the next entry",

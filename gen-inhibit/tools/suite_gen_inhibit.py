@@ -81,9 +81,12 @@ Settings this suite reads, besides the core's (shared/bench/README.md):
                      GI_WICAN_DEVICE (its console). No COM or tty name is a setting;
                      serial numbers are bench identifiers, local settings only
     gi_commit        the short commit the images were built from
-    gi_images        the WiCAN tree holding build-tester-<name>/ (part C's builds): a
+    gi_images        the WiCAN tree holding build/<variant>/ (part C's builds): a
                      worktree's gen-inhibit/firmware/ from port step 0d (2026-10-26), its
-                     root before
+                     root before. Since port stage (b) (2026-11-28) each image is the
+                     shared tooling's dev build of its variant (shared/tools R31,
+                     `vtrux_tools.py build <variant>`, through bench/baseline_builds.py),
+                     in build/<variant>; build-tester-<name>/ before
     gi_prod_dir      the prod build's build/ folder
     gi_fw            the gen-inhibit worktree (or a folder in it) whose commit the emulated
                      suite builds and tests
@@ -231,7 +234,7 @@ def jammer_desc(image):
 
 
 SSID_RX = re.compile(r"SoftAP `(WiCAN_[0-9a-fA-F]*)`")
-WICAN_BUILDS = {   # image name -> build-tester-<dir> in gi_images
+WICAN_BUILDS = {   # image name -> its variant (firmware/vtrux_build.json), built in build/<variant> in gi_images
     # no wican_man2 since 2026-10-25: reproducible builds (step 0b) make it byte-identical to wican_man
     "wican_man": "man", "wican_rt": "rt", "wican_txabort": "txabort",
     "wican_abortwin": "abortwin", "wican_rxq": "rxq",
@@ -292,6 +295,13 @@ def wican_ssid(bench_holder):
     if not m:
         raise ValueError("no WiCAN SoftAP SSID in %s" % bench_holder)
     return m.group(1)
+
+
+def variant_dir(images_dir, variant, sep=os.sep):
+    """Where a variant's image is in gi_images: build/<variant>, the shared tooling's dev
+    build folder (shared/tools R31; port stage (b), 2026-11-28). sep "/" for an argv
+    placeholder, which names no local path."""
+    return sep.join((images_dir, "build", variant))
 
 
 def image_bin(folder):
@@ -809,7 +819,7 @@ def suite(settings):
 
     desc = {}
     for name, d in WICAN_BUILDS.items():
-        b = image_bin(os.path.join(images_dir, "build-tester-" + d))
+        b = image_bin(variant_dir(images_dir, d))
         images[name] = Image(name, "ota", {"bin": b, "retry": OTA_RETRY}, elf_sha256_of_bin(b), board="wican")
         desc[name] = "image %s %s (elf %s)" % (commit, d, images[name].expect[:8])
     b = image_bin(prod_dir)
@@ -862,7 +872,8 @@ def suite(settings):
 
     C = commit
     # argv names the images through the settings, so a plan line carries no local path
-    man_bin = "{gi_images}/build-tester-man/" + os.path.basename(images["wican_man"].params["bin"])
+    man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_man"], sep="/") + "/" \
+        + os.path.basename(images["wican_man"].params["bin"])
     groups = [
         Group("man_app", needs_lock=True, image=["wican_man", "x2_app"], checks=[
             chk("B1", "baseline_b_hand.sh", ["B1"], judged("B1"), ["B1_slcan_refusal_stdout.txt"], 1200),

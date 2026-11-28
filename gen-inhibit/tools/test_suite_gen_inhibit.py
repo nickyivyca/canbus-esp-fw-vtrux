@@ -188,7 +188,7 @@ def fixture():
     os.makedirs(BASE)
     shas = {}
     for k, (name, d) in enumerate(sorted(SG.WICAN_BUILDS.items())):
-        shas[name] = fake_bin(os.path.join(BASE, "images", "build-tester-" + d, "wican-fw_obd_t.bin"),
+        shas[name] = fake_bin(os.path.join(BASE, "images", "build", d, "wican-fw_obd_t.bin"),
                               "e3d9437", 0x10 + k)
     shas["wican_prod"] = fake_bin(os.path.join(BASE, "prod", "wican-fw_obd_p.bin"), "e3d9437", 0x70)
     bh = os.path.join(BASE, "bench-holder.md")
@@ -406,8 +406,15 @@ def test_suites(settings, shas):
     check("baseline_b_otagroup.sh: rxq_page checks rxq against man; the prod page's other is rxq; no man2 step",
           '--image "$(img rxq)" --other "$(img man)"' in otag_sh and '--other "$(img rxq)"' in otag_sh
           and "img man2" not in otag_sh and "\n    man2)" not in otag_sh, "")
-    check("baseline_b_hand.sh: B17a's other image is rxq", 'M2=$(img_in "$W/build-tester-rxq" "")' in hand_sh
-          and "build-tester-man2" not in hand_sh, "")
+    check("baseline_b_hand.sh: B17a's other image is rxq", 'M2=$(img_in "$W/build/rxq" "")' in hand_sh
+          and "build/man2" not in hand_sh, "")
+    # port stage (b), 2026-11-28: every image in build/<variant> (shared/tools R31), none in build-tester-*
+    check("baseline_b_hand.sh and baseline_b_otagroup.sh: the images in build/<variant>, none in build-tester-*",
+          hand_sh.count('img_in "$W/build/man" ""') == 2 and 'img() { img_in "$W/build/$1"; }' in otag_sh
+          and "build-tester" not in hand_sh.replace("build-tester-*", "") and "build-tester" not in otag_sh, "")
+    b21 = [c for g in bench.groups for c in g.checks if c.id == "B21"]
+    check("bench: B21's image is the man variant's, {gi_images}/build/man/<its file>",
+          b21 and b21[0].argv[2] == "{gi_images}/build/man/wican-fw_obd_t.bin", b21 and b21[0].argv)
     s3 = {k: v for k, v in settings.items() if k != "gi_can1_termination"}
     check("bench: no gi_can1_termination refuses the suite", raises(lambda: SG.bench(s3)) is not None)
     # B5_B8 names what the X2 runs and how the WiCAN is powered (2026-11-16): baseline_b_jam.sh's
@@ -1442,7 +1449,7 @@ def test_code_info(settings):
 
     def build(version_of=lambda n: h):
         for k, (name, d) in enumerate(sorted(SG.WICAN_BUILDS.items())):
-            fake_bin(os.path.join(repo, "build-tester-" + d, "wican-fw_obd_t.bin"), version_of(name), 0x10 + k)
+            fake_bin(os.path.join(repo, "build", d, "wican-fw_obd_t.bin"), version_of(name), 0x10 + k)
         fake_bin(os.path.join(repo, "prod", "wican-fw_obd_p.bin"), version_of("wican_prod"), 0x70)
     build()
     s2 = dict(settings, gi_images=repo, gi_prod_dir=os.path.join(repo, "prod"), gi_fw=repo, gi_commit=h)
@@ -1514,7 +1521,7 @@ def test_lock_source(settings):
     git(repo, "commit", "-q", "-m", "c")
     h = git(repo, "rev-parse", "--short=7", "HEAD")
     for k, (name, b) in enumerate(sorted(SG.WICAN_BUILDS.items())):
-        fake_bin(os.path.join(repo, "build-tester-" + b, "wican-fw_obd_t.bin"), h, 0x10 + k)
+        fake_bin(os.path.join(repo, "build", b, "wican-fw_obd_t.bin"), h, 0x10 + k)
     fake_bin(os.path.join(repo, "prod", "wican-fw_obd_p.bin"), h, 0x70)
     other = "tester (charge-interposer)"
     SG.join_hotspot = lambda settings_: (True, "joined (test)")
