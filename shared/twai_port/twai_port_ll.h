@@ -34,13 +34,18 @@
 bool twai_port_ll_switch_supported(void);
 
 /*
- * T8's buffer state and abort-if-awaiting for the switch's own use (T17),
+ * T8's buffer state, and the abort command, for the switch's own use (T17),
  * whether or not the public twai_port_buf_state() and
  * twai_port_abort_if_awaiting() report themselves supported. Called only
  * where twai_port_ll_switch_supported() is true.
+ *
+ * twai_port_ll_abort() issues the abort in any buffer state (the user's T17
+ * ruling, 2026-11-28): a frame awaiting is freed at once, and a frame in
+ * transmission at the attempt's end, with no later resend. It returns the
+ * buffer state read just before the command.
  */
 twai_port_buf_t twai_port_ll_buf_state(void);
-twai_port_buf_t twai_port_ll_abort_if_awaiting(void);
+twai_port_buf_t twai_port_ll_abort(void);
 
 /* The status register as reset mode was entered, and the buffer state it
  * gives. */

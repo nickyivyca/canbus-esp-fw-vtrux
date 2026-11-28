@@ -312,12 +312,19 @@ twai_port_buf_t twai_port_ll_buf_state(void)
     return buf_from_status(twai_ll_get_status(TWAI_LL_GET_HW(0)));
 }
 
-/* T8's one critical section, as twai_port_abort_if_awaiting() has it. */
-twai_port_buf_t twai_port_ll_abort_if_awaiting(void)
+/*
+ * T17's abort, in any buffer state (the user's ruling, 2026-11-28): the
+ * frame in transmission ends at the attempt's end, with no later resend
+ * (T19's C3 data, input from the charge-interposer reviewer, 2026-11-28).
+ * The read and the command in T8's one critical section, so the state
+ * returned is the one the command met.
+ */
+twai_port_buf_t twai_port_ll_abort(void)
 {
     twai_dev_t *hw = TWAI_LL_GET_HW(0);
     taskENTER_CRITICAL(&s_abort_lock);
-    const twai_port_buf_t seen = abort_if_awaiting_raw(hw);
+    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));
+    twai_ll_set_cmd_abort_tx(hw);
     taskEXIT_CRITICAL(&s_abort_lock);
     return seen;
 }

@@ -305,7 +305,7 @@ esp_err_t twai_port_setup(const twai_port_config_t *cfg)
 
 /* ----------------------------------------------------- install, T4 ---- */
 
-static esp_err_t kept_switch(can_port_mode_t to);
+static esp_err_t kept_switch(can_port_mode_t to, bool may_reinstall);
 
 /* T14: the port reaches listen-only through the registers, from a driver
  * installed in normal mode. */
@@ -426,7 +426,7 @@ esp_err_t twai_port_install(void)
      */
     if (kept_lom(s_mode))
     {
-        err = kept_switch(CAN_PORT_MODE_LISTEN_ONLY);
+        err = kept_switch(CAN_PORT_MODE_LISTEN_ONLY, false);
         if (err != ESP_OK)
         {
             ESP_LOGE(TAG, "bring-up: the switch to listen-only failed: %s",
@@ -442,7 +442,13 @@ esp_err_t twai_port_install(void)
 
 /* ---------------------------------------------------- teardown, T3 ---- */
 
-esp_err_t twai_port_teardown(void)
+/*
+ * The teardown. count_tx false: the frames the driver holds are not counted
+ * as tx_discarded_teardown, because the kept-driver switch's fallback has
+ * already counted them as frames discarded at a switch (T17: each frame
+ * once). Every other caller counts them.
+ */
+static esp_err_t teardown(bool count_tx)
 {
     /*
      * The pre-teardown hook first, every time (T3, can_port C5): gen-inhibit's
@@ -488,7 +494,7 @@ esp_err_t twai_port_teardown(void)
      * the stopped controller can receive no more. Booked only once the
      * uninstall has succeeded.
      */
-    uint32_t tx_gone = st.msgs_to_tx;
+    const uint32_t tx_gone = count_tx ? st.msgs_to_tx : 0u;
     uint32_t rx_gone = st.msgs_to_rx;
     if (st.state == TWAI_STATE_RUNNING)
     {
@@ -525,6 +531,11 @@ esp_err_t twai_port_teardown(void)
     return ESP_OK;
 }
 
+esp_err_t twai_port_teardown(void)
+{
+    return teardown(true);
+}
+
 bool twai_port_is_installed(void)
 {
     return s_installed;
@@ -548,86 +559,79 @@ static uint32_t switch_poll(void)
 }
 
 /*
- * T17: remove the frames the driver holds, with the controller in reset
- * mode, so none can complete while they are counted. Returns how many.
- */
-static uint32_t switch_remove_held(void)
-{
-    twai_status_info_t st;
-    if (read_status(&st) != ESP_OK)
-    {
-        return 0;
-    }
-    uint32_t held = st.msgs_to_tx;
-    taskENTER_CRITICAL(&s_lock);
-    const uint32_t recorded = s_ring_n;
-    taskEXIT_CRITICAL(&s_lock);
-    if (held > recorded)
-    {
-        held = recorded;    /* cannot happen with sends from one task */
-    }
-
-    /* The queue goes now; the frame in the buffer, if any, after the switch,
-     * when it can only be awaiting (twai_port_set_mode(), step 4). */
-    (void)twai_clear_transmit_queue();
-
-    taskENTER_CRITICAL(&s_lock);
-    s_count.tx_discarded_switch += held;
-    taskEXIT_CRITICAL(&s_lock);
-
-    /* Oldest first: the frame in the buffer, then the queue in order. */
-    if (s_cfg.switch_discard != NULL)
-    {
-        for (uint32_t i = 0; i < held; i++)
-        {
-            const uint32_t k = (recorded - held + i) % TWAI_PORT_SWITCH_HELD_MAX;
-            s_cfg.switch_discard(s_cfg.hook_ctx, &s_ring[k].frame, s_ring[k].tag);
-        }
-    }
-    return held;
-}
-
-/*
- * T17: the frame left in the transmit buffer, now in listen-only, where it
- * can only be awaiting. The abort frees the buffer; the driver's interrupt
- * then counts a transmit failure, which is not counted again (s_tx_failed_skip),
- * and raises a transmit-failed alert, which is not passed up. Waits, bounded,
- * until the driver holds no frame.
+ * T17, AT A SWITCH TO LISTEN-ONLY: the frames the driver holds are removed
+ * while the controller is still in normal mode, with sends already refused,
+ * so reset mode then meets an empty transmit buffer (the user's ruling,
+ * 2026-11-28). Reset mode entered while the frame is in transmission
+ * (TS = 1) drops it with no transmit interrupt, and ESP-IDF v5.4.2's driver
+ * then counts it for good: later sends wait behind it, and each later
+ * switch counts it again (T19 run bench_t19_78e019b8).
  *
- * THE WAIT IS ELAPSED TIME, from esp_timer, not a sum of its steps: it runs
+ * The steps: the driver's count, the queue cleared, then the frame in the
+ * buffer aborted in any state and waited for. A frame awaiting is freed at
+ * once; one in transmission at the attempt's end, with no resend.
+ *
+ * THE COUNT. msgs_to_tx, read just before the clear, is every frame the
+ * driver holds, the one in the buffer included. After the clear it holds
+ * only that one. It then either fails, aborted, and the driver counts a
+ * transmit failure, or completes, and counts as sent. So the frames removed
+ * are the count, less that frame if it was sent. s_tx_failed_skip keeps the
+ * aborted one out of tx_failed (fold()). A frame that completes between the
+ * count and the clear, a window of a few microseconds, is counted as
+ * removed though it was sent: the driver does not say what its clear
+ * removed.
+ *
+ * THE WAIT, until the driver holds no frame and the buffer reads empty
+ * (TBS = 1), is elapsed time from esp_timer, not a sum of its steps: it runs
  * on a task with interrupts on, so an interrupt or another task can run
  * between steps, and the status read takes time of its own. abort_wait_us is
  * T19's evidence for T16 and T17 (the charge-interposer reviewer,
  * 2026-11-28), and the 1 ms bound is 1 ms of elapsed time. Both are read
  * just after each status read, from just after the abort.
+ *
+ * `recorded` is s_ring_n with sends refused. Fills held, head_aborted,
+ * head_sent, abort_wait_us, abort_timed_out and driver_tx_stuck. Returns
+ * false if the wait ran out; the frame in the buffer is then still in held.
  */
-static void switch_abort_head(twai_port_switch_report_t *rep)
+static bool switch_empty_buffer(twai_port_switch_report_t *rep,
+                                uint32_t recorded)
 {
+    twai_status_info_t st;
+    uint32_t held = (read_status(&st) == ESP_OK) ? st.msgs_to_tx : 0u;
+    if (held > recorded)
+    {
+        held = recorded;    /* cannot happen with sends from one task */
+    }
+    (void)twai_clear_transmit_queue();
+    rep->held = held;
+    if (held == 0)
+    {
+        return true;
+    }
+
+    /* The events up to the abort, kept for the project (T18), so the
+     * abort's own transmit-failed event can be told from them. */
+    (void)switch_poll();
     taskENTER_CRITICAL(&s_lock);
     const bool failed_was_held = s_tx_failed_held;
     const uint32_t failed_was_pending = s_ev_pending & TWAI_PORT_EV_TX_FAILED;
+    s_tx_failed_skip++;
+    const uint32_t skip_armed = s_tx_failed_skip;
     taskEXIT_CRITICAL(&s_lock);
 
-    const twai_port_buf_t seen = twai_port_ll_abort_if_awaiting();
-    rep->head_aborted = (seen == TWAI_PORT_BUF_AWAITING);
-    if (rep->head_aborted)
-    {
-        taskENTER_CRITICAL(&s_lock);
-        s_tx_failed_skip++;
-        taskEXIT_CRITICAL(&s_lock);
-    }
-
-    twai_status_info_t st;
+    (void)twai_port_ll_abort();
     const int64_t t0 = esp_timer_get_time();
     int64_t waited = 0;
-    bool driver_holds = true;
+    bool gone = false;
+    bool buf_empty = false;
     for (;;)
     {
-        const bool freed = read_status(&st) == ESP_OK && st.msgs_to_tx == 0;
+        const bool read = read_status(&st) == ESP_OK;
+        buf_empty = twai_port_ll_buf_state() == TWAI_PORT_BUF_EMPTY;
         waited = esp_timer_get_time() - t0;
-        if (freed)
+        if (read && st.msgs_to_tx == 0 && buf_empty)
         {
-            driver_holds = false;
+            gone = true;
             break;
         }
         if (waited >= SWITCH_ABORT_WAIT_MAX_US)
@@ -639,33 +643,123 @@ static void switch_abort_head(twai_port_switch_report_t *rep)
     rep->abort_wait_us = (waited <= 0) ? 0u
                        : (waited >= (int64_t)UINT32_MAX) ? UINT32_MAX
                        : (uint32_t)waited;
-    rep->abort_timed_out = driver_holds;
-    rep->driver_tx_stuck = driver_holds
-                           && twai_port_ll_buf_state() == TWAI_PORT_BUF_EMPTY;
 
-    /* The abort's alert: nothing can fail on the wire in listen-only, so the
-     * transmit-failed event this poll sees is the abort's. */
+    /* The abort's transmit-failed alert, or the frame's success: with sends
+     * refused and the queue empty, only the frame in the buffer can raise
+     * either. */
     (void)switch_poll();
     taskENTER_CRITICAL(&s_lock);
+    rep->head_aborted = s_tx_failed_skip < skip_armed;  /* fold() took it */
+    rep->head_sent = gone && !rep->head_aborted;
     if (rep->head_aborted)
     {
         s_ev_pending = (s_ev_pending & ~TWAI_PORT_EV_TX_FAILED) | failed_was_pending;
         s_tx_failed_held = failed_was_held;
     }
-    /* A failure the driver never counted is not taken off a later one. */
-    if (driver_holds)
+    else if (gone && s_tx_failed_skip > 0)
     {
-        s_tx_failed_skip = 0;
+        s_tx_failed_skip--;     /* sent: no failure comes for it */
     }
     taskEXIT_CRITICAL(&s_lock);
+
+    if (rep->head_sent)
+    {
+        rep->held--;
+    }
+    rep->abort_timed_out = !gone;
+    rep->driver_tx_stuck = !gone && st.msgs_to_tx > 0 && buf_empty;
+    return gone;
+}
+
+/*
+ * T17: count the frames removed, once, and hand each back, oldest first:
+ * the frame in the buffer, then the queue in order. They are the newest
+ * `held` of the `recorded` frames sent.
+ */
+static void switch_hand_back(uint32_t held, uint32_t recorded)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_count.tx_discarded_switch += held;
+    taskEXIT_CRITICAL(&s_lock);
+    if (s_cfg.switch_discard != NULL)
+    {
+        for (uint32_t i = 0; i < held; i++)
+        {
+            const uint32_t k = (recorded - held + i) % TWAI_PORT_SWITCH_HELD_MAX;
+            s_cfg.switch_discard(s_cfg.hook_ctx, &s_ring[k].frame, s_ring[k].tag);
+        }
+    }
+}
+
+/*
+ * The switch was not made: the controller stays in normal mode, and the
+ * driver keeps the frame in the buffer and goes on counting it, so only the
+ * queue's frames are counted and handed back. A failure the driver never
+ * counted is not taken off a later one.
+ */
+static esp_err_t switch_not_made(twai_port_switch_report_t *rep,
+                                 uint32_t recorded, esp_err_t err)
+{
+    s_tx_block = kept_lom(s_mode);
+    taskENTER_CRITICAL(&s_lock);
+    s_tx_failed_skip = 0;
+    taskEXIT_CRITICAL(&s_lock);
+    if (!rep->head_aborted && rep->held > 0)
+    {
+        rep->held--;
+    }
+    rep->result = err;
+    s_switch = *rep;
+    switch_hand_back(rep->held, recorded);
+    return err;
+}
+
+/*
+ * THE FALLBACK (the user's T17 ruling, 2026-11-28): the buffer did not
+ * empty within the bound, so the switch goes T4's way: a teardown, then an
+ * install in normal mode, which switches to listen-only again with nothing
+ * held, before the transceiver leaves standby, as an install in listen-only
+ * does. The teardown runs the pre-teardown hook, as every teardown does
+ * (T3). The frames removed, the one in the buffer included, are counted
+ * here as discarded at the switch, so the teardown does not count them
+ * again (T17: each frame once); a failure the driver counts for that frame
+ * before the teardown is skipped. The report is this switch's, with the
+ * reset-mode entry and T15's read-back of the install's switch.
+ */
+static esp_err_t switch_reinstall(twai_port_switch_report_t *rep,
+                                  uint32_t recorded)
+{
+    rep->reinstalled = true;
+    count_add(&s_count.switch_fallbacks, 1u);      /* T7 */
+    esp_err_t err = teardown(false);
+    if (err != ESP_OK)
+    {
+        return switch_not_made(rep, recorded, err);
+    }
+    s_mode = CAN_PORT_MODE_LISTEN_ONLY;
+    err = twai_port_install();
+    if (err == ESP_OK)
+    {
+        rep->status_at_reset = s_switch.status_at_reset;
+        rep->buf_at_reset = s_switch.buf_at_reset;
+        rep->rec_written = s_switch.rec_written;
+        rep->rec_read_back = s_switch.rec_read_back;
+        rep->tec_read_back = s_switch.tec_read_back;
+    }
+    rep->result = err;
+    s_switch = *rep;
+    switch_hand_back(rep->held, recorded);
+    return err;
 }
 
 /*
  * THE KEPT-DRIVER SWITCH (T14 to T18), between normal and listen-only, with
  * the driver installed and kept. The steps are listed at twai_port_set_mode()
  * in twai_port.h. The record changes only once the switch has run.
+ * may_reinstall: the fallback is allowed (twai_port_set_mode()); an
+ * install's own switch, with nothing sent, does not nest one.
  */
-static esp_err_t kept_switch(can_port_mode_t to)
+static esp_err_t kept_switch(can_port_mode_t to, bool may_reinstall)
 {
     twai_port_switch_report_t rep;
     memset(&rep, 0, sizeof(rep));
@@ -686,41 +780,44 @@ static esp_err_t kept_switch(can_port_mode_t to)
         return err;
     }
 
+    uint32_t recorded = 0;
     if (to_lom)
     {
         s_tx_block = true;      /* step 1: every send refused from here */
+        taskENTER_CRITICAL(&s_lock);
+        recorded = s_ring_n;
+        taskEXIT_CRITICAL(&s_lock);
+        /* Step 2, T17: the queue cleared and the buffer emptied, still in
+         * normal mode; if the buffer does not empty, the fallback. */
+        if (!switch_empty_buffer(&rep, recorded))
+        {
+            return may_reinstall
+                   ? switch_reinstall(&rep, recorded)
+                   : switch_not_made(&rep, recorded, ESP_ERR_TIMEOUT);
+        }
     }
 
     /*
-     * Step 2, THE PLACE FOR T16, the switch's placement in the inter-frame
+     * Step 3, THE PLACE FOR T16, the switch's placement in the inter-frame
      * gap: HELD by the user (2026-11-27) until T13's no-acknowledge
-     * measurements report on the C3 and the S3. No wait and no timeout rule
-     * here yet: reset mode is entered at once, and the status register just
-     * before it is reported (status_at_reset, buf_at_reset).
+     * measurements report on the C3 and the S3. No wait for the gap here:
+     * reset mode is entered at once, and the status register just before it
+     * is reported (status_at_reset, buf_at_reset). On the way to
+     * listen-only, step 2 has emptied the buffer by now.
      */
     twai_port_ll_entry_t entry;
     twai_port_ll_switch_enter(&entry);
     rep.status_at_reset = entry.status;
     rep.buf_at_reset = entry.buf;
 
-    /* Step 3, T18: the controller sends no more, so this poll and the status
-     * read below take every bus error up to the switch. */
+    /* Step 4, T18: the controller sends no more, so this poll takes every
+     * bus error up to the switch. */
     (void)switch_poll();
 
-    if (to_lom)
-    {
-        rep.held = switch_remove_held();    /* T17 */
-    }
-
-    /* T15: REC 128 into listen-only, 0 out of it, read back. */
+    /* Step 5, T15: REC 128 into listen-only, 0 out of it, read back. */
     rep.rec_written = to_lom ? 128u : 0u;
     twai_port_ll_switch_leave(to_lom, rep.rec_written,
                               &rep.rec_read_back, &rep.tec_read_back);
-
-    if (to_lom && rep.held > 0)
-    {
-        switch_abort_head(&rep);
-    }
 
     s_mode = to;
     if (!to_lom)
@@ -729,6 +826,12 @@ static esp_err_t kept_switch(can_port_mode_t to)
     }
     rep.result = ESP_OK;
     s_switch = rep;
+    /* Step 6, T17: the frames removed, handed back once the switch is made,
+     * so the project's hook does not hold the controller in normal mode. */
+    if (to_lom)
+    {
+        switch_hand_back(rep.held, recorded);
+    }
     if (rep.rec_read_back != rep.rec_written)
     {
         ESP_LOGW(TAG, "switch: REC written %u, read back %u",
@@ -781,7 +884,7 @@ esp_err_t twai_port_set_mode(can_port_mode_t mode)
     }
     if (kept_change(s_mode, mode))
     {
-        return kept_switch(mode);
+        return kept_switch(mode, true);
     }
     /* The new mode is recorded only once the teardown has succeeded. */
     const esp_err_t err = twai_port_teardown();

@@ -183,18 +183,27 @@ twai_port_step_t twai_port_last_step(void);
  * installed is the kept-driver switch instead (T14): the driver stays
  * installed and no queue is discarded by the switch. To listen-only:
  *   1. sends are refused from here, as tx_refused (T14);
- *   2. THE PLACE FOR T16 (held, user 2026-11-27): no wait for the
- *      inter-frame gap yet; the controller goes straight to reset mode, and
+ *   2. still in normal mode, the frames the driver holds are removed (T17;
+ *      the user's ruling, 2026-11-28): its transmit queue is cleared, and
+ *      the frame in the transmit buffer is aborted, in any state, and waited
+ *      for, at most 1 ms, until the driver holds no frame and the buffer
+ *      reads empty. If that frame completes in the wait, it counts as sent.
+ *      If the wait runs out: T4's teardown, then an install in normal mode,
+ *      which switches to listen-only again with nothing held;
+ *   3. THE PLACE FOR T16 (held, user 2026-11-27): no wait for the
+ *      inter-frame gap; the controller goes straight to reset mode, and
  *      the report gives the status register as it went in;
- *   3. reset mode; one more alert poll (T18);
- *   4. the frames the driver holds are removed, each passed to
- *      switch_discard and counted once in tx_discarded_switch, never also as
- *      tx_failed (T17);
- *   5. listen-only, REC written 128, read back (T15); out of reset mode.
+ *   4. one more alert poll (T18);
+ *   5. listen-only, REC written 128, read back (T15); out of reset mode;
+ *   6. each frame removed is passed to switch_discard and counted once in
+ *      tx_discarded_switch, never also as tx_failed or as a teardown
+ *      discard (T17).
  * To normal: reset mode, normal, REC written 0, read back, out of reset mode.
  * ESP_ERR_INVALID_STATE, with the record and the controller left in the old
- * mode, when the driver is not running (bus-off or recovering). Each switch
- * is reported by twai_port_last_switch().
+ * mode, when the driver is not running (bus-off or recovering). If the
+ * fallback's teardown is refused, its error, with the controller left in
+ * normal mode and only the queue's frames removed. Each switch is reported
+ * by twai_port_last_switch().
  */
 esp_err_t twai_port_set_mode(can_port_mode_t mode);
 can_port_mode_t twai_port_mode(void);
@@ -205,19 +214,24 @@ typedef struct {
     can_port_mode_t to_mode;    /* normal or listen-only */
     esp_err_t result;           /* what twai_port_set_mode() returned */
     /* T16's place: the status register as reset mode was entered (TS, RS,
-     * TBS as the chip gives them), with no wait before it. */
+     * TBS as the chip gives them), with no wait for the gap before it. */
     uint32_t status_at_reset;
     twai_port_buf_t buf_at_reset;   /* the transmit buffer then */
     /* T17 */
     uint32_t held;              /* frames removed and counted */
-    bool head_aborted;          /* the frame in the transmit buffer was aborted */
+    bool head_aborted;          /* the frame in the transmit buffer left
+                                 * unsent after the abort: the driver
+                                 * counted its failure */
+    bool head_sent;             /* it completed in the wait: sent, not held */
     uint32_t abort_wait_us;     /* until the driver had let that frame go:
                                  * elapsed time from esp_timer, from just
                                  * after the abort to the status read that
                                  * saw it gone, or to the last one */
     bool abort_timed_out;       /* it had not within the bound */
-    bool driver_tx_stuck;       /* afterwards the buffer read empty while the
+    bool driver_tx_stuck;       /* then the buffer read empty while the
                                  * driver still counted a frame to transmit */
+    bool reinstalled;           /* the fallback ran: T4's teardown and an
+                                 * install, then the switch again */
     /* T15 */
     uint32_t rec_written;       /* 128 into listen-only, 0 out of it */
     uint32_t rec_read_back;     /* the register read after the write */
