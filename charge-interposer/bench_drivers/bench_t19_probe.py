@@ -79,6 +79,20 @@ THE FINDINGS ON txabort_analysis.py (the charge-interposer reviewer,
       refuses any label but 1-31 of [A-Za-z0-9_.-] before anything is sent,
       for every phase (m1-m3 refuse such a label themselves).
 
+THE SERIAL LOG (the charge-interposer reviewer's order, 2026-11-28, after
+run bench_probe_35b59913: M3p20_17 had no answer as call 35 in two runs).
+Every byte read from and written to the X2's port goes to <out>.serial.txt,
+one line for each chunk as the port gives it, written and flushed at once:
+    <epoch s> <perf s> <rx|tx> <bytes> <hex> <text>
+The perf stamp is time.perf_counter(), the clock of each m1-m3 row's t_send
+and t_recv, so a call is found in the log by its stamps and by its command
+line (tx). A call with no answer then shows whether any byte came from the
+board after its command. The reader takes what is waiting as it comes
+(read(in_waiting), at least 1 byte), so a chunk's stamp is within one USB
+transfer of its arrival; readline() still returns one line up to its
+newline, or the part before the port's timeout, as pyserial's does. text is
+the bytes 0x21-0x7E but `\`, and every other byte as \xNN.
+
 VERDICT. The older phases are MEASURED: figures and summarise()'s flagged
 lines, no verdict. unacked: PASS when the plan ran and every control trial
 that is not void went out; FAIL when a control trial did not, a call had no
@@ -94,7 +108,8 @@ arm ran, unacked passed or not asked), 1 FAIL, 3 VOID.
     python3.13 -B bench_t19_probe.py --can-fail
     python3.13 -B bench_t19_probe.py --port /dev/<X2> --elf-sha256 <hex> \
         --out <file.txt> [--arms quiet,control,...] [--plan full|smoke] [--seed N]
-The record, every answer and witness row, goes to <file>.json beside --out.
+The record, every answer and witness row, goes to <file>.json beside --out,
+and every byte on the X2's port to <file>.serial.txt.
 
 Charge-interposer tester, 2026-11-28 (PST).
 """
@@ -629,6 +644,82 @@ class ProbeRig(object):
             self.log("    rig: the Kvaser's link not taken down: %s" % e)
 
 
+def serial_text(b):
+    """The log's text column: 0x21-0x7E but a backslash as they are, every
+    other byte as \\xNN, so the column is one token of ASCII."""
+    return "".join(chr(c) if 0x21 <= c <= 0x7E and c != 0x5C else "\\x%02x" % c for c in b)
+
+
+class SerialTap(object):
+    """The X2's port with every byte read and written logged to `f`, a text
+    stream (THE SERIAL LOG in the docstring)."""
+
+    def __init__(self, ser, f, clock=time.perf_counter, wall=time.time):
+        self.ser, self.f, self.clock, self.wall = ser, f, clock, wall
+        self.timeout = ser.timeout
+        self.pending = b""
+        self.n = {"rx": 0, "tx": 0}
+        self._lock = threading.Lock()
+        self.f.write("# raw serial log: epoch_s perf_s dir bytes hex text\n")
+        self.f.flush()
+
+    def _note(self, d, b):
+        perf, wall = self.clock(), self.wall()
+        with self._lock:
+            self.n[d] += len(b)
+            self.f.write("%.6f %.6f %s %d %s %s\n" % (wall, perf, d, len(b), b.hex(),
+                                                     serial_text(b)))
+            self.f.flush()
+
+    def readline(self):
+        """One line up to its newline, or what came before the port's
+        timeout; each chunk logged as it is read."""
+        end = time.monotonic() + (self.timeout or 0.0)
+        while b"\n" not in self.pending:
+            b = self.ser.read(max(1, self.ser.in_waiting))
+            if b:
+                self._note("rx", b)
+                self.pending += b
+            if not b or time.monotonic() >= end:
+                break
+        if b"\n" in self.pending:
+            line, self.pending = self.pending.split(b"\n", 1)
+            return line + b"\n"
+        line, self.pending = self.pending, b""
+        return line
+
+    def write(self, b):
+        self._note("tx", bytes(b))
+        return self.ser.write(b)
+
+    def flush(self):
+        self.ser.flush()
+
+    def close(self):
+        try:
+            self.ser.close()
+        finally:
+            with self._lock:
+                self.f.write("# closed: rx %d bytes, tx %d bytes\n" % (self.n["rx"], self.n["tx"]))
+                self.f.close()
+
+
+def open_tapped(port, path, opener=None):
+    """The X2's port (serial_open.open_quiet, 115200, 0.2 s) behind a
+    SerialTap logging to `path`. If the log does not open, the port is
+    closed again and the error raised."""
+    if opener is None:
+        import serial_open
+        opener = serial_open.open_quiet
+    ser = opener(port, 115200, 0.2)
+    try:
+        f = open(path, "w", encoding="ascii")
+    except Exception:
+        ser.close()
+        raise
+    return SerialTap(ser, f)
+
+
 def run_bench(a):
     import bench_t19 as B
     out = open(a.out, "w", encoding="utf-8")
@@ -653,12 +744,12 @@ def run_bench(a):
         except Exception as e:                            # noqa: BLE001
             log("VOID: the pinned probe_analysis did not load: %s: %s" % (type(e).__name__, e))
             return 3
-        import serial_open
+        rec["serial_log"] = os.path.splitext(a.out)[0] + ".serial.txt"
         try:
-            ser = serial_open.open_quiet(a.port, 115200, 0.2)
+            ser = open_tapped(a.port, rec["serial_log"])
         except Exception as e:                            # noqa: BLE001
-            log("VOID: the X2's port %s did not open (%s: %s): no arm run"
-                % (a.port, type(e).__name__, e))
+            log("VOID: the X2's port %s or its raw log %s did not open (%s: %s): no arm run"
+                % (a.port, rec["serial_log"], type(e).__name__, e))
             return 3
         rig = None
         try:
@@ -675,6 +766,9 @@ def run_bench(a):
             if rig is not None:
                 rig.close()
             ser.close()
+            rec["serial_bytes"] = dict(ser.n)
+            log("serial log: %s (rx %d bytes, tx %d bytes)"
+                % (rec["serial_log"], ser.n["rx"], ser.n["tx"]))
         for ln in lines:
             log(ln)
         log("RESULT: %s" % {0: "PASS", 1: "FAIL", 3: "VOID"}[rc])
@@ -765,25 +859,101 @@ class _FakeApp(object):
 
 
 class _FakeSer(object):
+    """The port as pyserial gives it: read(n), in_waiting, timeout. Every
+    byte it took (got) and gave (gave) is kept, for the serial log's checks."""
+    timeout = 0.2
+
     def __init__(self, app):
-        self.app, self.out = app, []
+        self.app, self.buf, self.got, self.gave = app, b"", b"", b""
+        self.closed = False
+
+    def _out(self, s):
+        self.buf += (s + "\r\n").encode("ascii")
 
     def write(self, b):
+        self.got += b
         line = b.decode("ascii").strip()
         if line == "HELLO?":
-            self.out.append("@HELLO s3probe version=x elf_sha256=%s idf=v5.4.2" % ("ab" * 32))
+            self._out("@HELLO s3probe version=x elf_sha256=%s idf=v5.4.2" % ("ab" * 32))
             return
         if "silent" in self.app.bad:
             return
         if "reboot" in self.app.bad:
-            self.out.append("@HELLO s3probe version=x elf_sha256=%s idf=v5.4.2" % ("ab" * 32))
-        self.out.append(json.dumps(self.app.answer(line)))
+            self._out("@HELLO s3probe version=x elf_sha256=%s idf=v5.4.2" % ("ab" * 32))
+        self._out(json.dumps(self.app.answer(line)))
 
     def flush(self):
         pass
 
-    def readline(self):
-        return (self.out.pop(0) + "\r\n").encode("ascii") if self.out else b""
+    @property
+    def in_waiting(self):
+        return len(self.buf)
+
+    def read(self, n):
+        b, self.buf = self.buf[:n], self.buf[n:]
+        self.gave += b
+        return b
+
+    def close(self):
+        self.closed = True
+
+
+class _ChunkSer(object):
+    """A port that gives scripted chunks: in_waiting is the next chunk's
+    size, and read(n) gives at most n of its bytes."""
+    timeout = 0.2
+
+    def __init__(self, chunks):
+        self.chunks, self.got, self.closed = list(chunks), b"", False
+
+    @property
+    def in_waiting(self):
+        return len(self.chunks[0]) if self.chunks else 0
+
+    def read(self, n):
+        if not self.chunks:
+            return b""
+        b, rest = self.chunks[0][:n], self.chunks[0][n:]
+        if rest:
+            self.chunks[0] = rest
+        else:
+            self.chunks.pop(0)
+        return b
+
+    def write(self, b):
+        self.got += b
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+
+class _CountStream(io.StringIO):
+    """A text stream that counts its writes and flushes."""
+
+    def __init__(self):
+        io.StringIO.__init__(self)
+        self.writes = self.flushes = 0
+
+    def write(self, s):
+        self.writes += 1
+        return io.StringIO.write(self, s)
+
+    def flush(self):
+        self.flushes += 1
+
+
+def _log_rows(text):
+    """The serial log's chunk lines -> [(epoch, perf, dir, n, bytes, text)]."""
+    rows = []
+    for ln in text.splitlines():
+        if ln.startswith("#"):
+            continue
+        w = ln.split(" ")
+        rows.append((float(w[0]), float(w[1]), w[2], int(w[3]), bytes.fromhex(w[4]), w[5]))
+    return rows
 
 
 class _FakeFlood(object):
@@ -877,7 +1047,9 @@ def self_test():
 
     def run(bad=None, wanted=None, rig_kw=None, plan_name="smoke"):
         app = _FakeApp(bad)
-        b = B.Board(_FakeSer(app), lambda s: None)
+        app.ser, app.log = _FakeSer(app), io.StringIO()
+        app.tap = SerialTap(app.ser, app.log)
+        b = B.Board(app.tap, lambda s: None)
         r = _FakeRig(app, **(rig_kw or {}))
         rec = {"phases": {}}
         t = [0.0]
@@ -965,6 +1137,80 @@ def self_test():
           and r.calls.index(("kvaser-down",)) < r.calls.index(("hold-start",))
           < r.calls.index(("node-up",)) and last_down < r.calls.index(("hold-end",)),
           "canmain held in libusb once, from before the first hold to after the last")
+    # the serial log: every byte, each chunk stamped as it is read
+    rows = _log_rows(app.log.getvalue())
+    rx = b"".join(rw[4] for rw in rows if rw[2] == "rx")
+    tx = b"".join(rw[4] for rw in rows if rw[2] == "tx")
+    check(rx and rx == app.ser.gave and tx and tx == app.ser.got
+          and app.tap.n == {"rx": len(rx), "tx": len(tx)},
+          "serial log: every byte read (%d) and written (%d), in order" % (len(rx), len(tx)))
+    dirs = [rw[2] for rw in rows]
+    check(dirs.count("tx") == len(app.calls) and dirs[0] == "tx" and dirs[-1] == "rx"
+          and all(dirs[i + 1] == "rx" for i, d in enumerate(dirs) if d == "tx"),
+          "serial log: one tx chunk for each command, each followed by its answer's rx")
+    (rc, lines), _res, _r, a5, _rec = run(["silent"], wanted=["unacked"])
+    d5 = [rw[2] for rw in _log_rows(a5.log.getvalue())]
+    check(rc == 1 and d5 and set(d5) == {"tx"},
+          "serial log: a silent board -> the commands logged and no rx byte after them")
+    t = [0, 100]
+
+    def clk():
+        t[0] += 1
+        return float(t[0])
+
+    def wall():
+        t[1] += 1
+        return float(t[1])
+    cs, st = _ChunkSer([b"ab", b"c\r\nde", b"f\n", b"gh"]), _CountStream()
+    tap = SerialTap(cs, st, clock=clk, wall=wall)
+    got = [tap.readline() for _i in range(4)]
+    check(got == [b"abc\r\n", b"def\n", b"gh", b""],
+          "the tap's readline: one line up to its newline, the rest kept, a part line at the "
+          "timeout: %s" % got)
+    rows = _log_rows(st.getvalue())
+    check([(rw[1], rw[0], rw[2], rw[3], rw[4]) for rw in rows]
+          == [(1.0, 101.0, "rx", 2, b"ab"), (2.0, 102.0, "rx", 5, b"c\r\nde"),
+              (3.0, 103.0, "rx", 2, b"f\n"), (4.0, 104.0, "rx", 2, b"gh")],
+          "the tap: each chunk logged as read, with its own perf and epoch stamps: %s"
+          % [(rw[1], rw[0], rw[4]) for rw in rows])
+    tap.write(b"x\n")
+    check(st.writes >= 6 and st.flushes == st.writes,
+          "the tap: every log line flushed at once (%d writes, %d flushes)"
+          % (st.writes, st.flushes))
+    check(serial_text(b"a b\\\r\n~") == "a\\x20b\\x5c\\x0d\\x0a~",
+          "the log's text column: one ASCII token, other bytes as \\xNN: %s"
+          % serial_text(b"a b\\\r\n~"))
+    import scratch_dir
+    sd = scratch_dir.make("t19-probe-selftest")
+    try:
+        opened = []
+
+        def opener(port, baud, timeout):
+            opened.append((port, baud, timeout))
+            return _ChunkSer([b"hi\n"])
+        p = os.path.join(sd, "x.serial.txt")
+        tp = open_tapped("PORT", p, opener=opener)
+        tp.write(b"q\n")
+        line = tp.readline()
+        tp.close()
+        with open(p, encoding="ascii") as f:
+            on_disk = [(rw[2], rw[4]) for rw in _log_rows(f.read())]
+        check(opened == [("PORT", 115200, 0.2)] and line == b"hi\n"
+              and on_disk == [("tx", b"q\n"), ("rx", b"hi\n")] and tp.ser.closed,
+              "open_tapped: the port behind the tap, its bytes in the file: %s" % on_disk)
+        held = []
+
+        def opener2(port, baud, timeout):
+            held.append(_ChunkSer([]))
+            return held[-1]
+        try:
+            open_tapped("PORT", os.path.join(sd, "no", "such", "x.txt"), opener=opener2)
+            check(False, "open_tapped: a log that does not open raises")
+        except OSError:
+            check(held and held[0].closed, "open_tapped: a log that does not open raises, "
+                  "and the port is closed again")
+    finally:
+        scratch_dir.remove(sd)
     (rc, lines), _res, r2, a2, _rec = run(rig_kw={"hold_ok": False}, wanted=["unacked"])
     check(rc == 3 and "not in libusb mode" in lines[0] and ("hold-end",) in r2.calls
           and not any(c.get("phase") in ("m1", "m2", "m3") for c in a2.calls),
@@ -1125,6 +1371,27 @@ MUTANTS = [
      "        ok = True"),
     ("rig: m1-m3 on the ack rig", "            if not rig_set(\"noack\"):\n                return results\n            if not done(name, *run_unacked(",
      "            if not rig_set(\"ack\"):\n                return results\n            if not done(name, *run_unacked("),
+    ("serial: rx not logged", "                self._note(\"rx\", b)\n", ""),
+    ("serial: tx not logged", "        self._note(\"tx\", bytes(b))\n", ""),
+    ("serial: the bytes after a newline dropped",
+     "            line, self.pending = self.pending.split(b\"\\n\", 1)\n",
+     "            line, self.pending = self.pending.split(b\"\\n\", 1)[0], b\"\"\n"),
+    ("serial: a part line held back", "        line, self.pending = self.pending, b\"\"\n"
+     "        return line\n", "        return b\"\"\n"),
+    ("serial: whole reads, not what is waiting",
+     "            b = self.ser.read(max(1, self.ser.in_waiting))",
+     "            b = self.ser.read(1)"),
+    ("serial: one stamp for every chunk", "        perf, wall = self.clock(), self.wall()",
+     "        perf, wall = 0.0, 0.0"),
+    ("serial: a line not flushed", "                                                     "
+     "serial_text(b)))\n            self.f.flush()\n",
+     "                                                     serial_text(b)))\n"),
+    ("serial: the text column not escaped", "chr(c) if 0x21 <= c <= 0x7E and c != 0x5C else",
+     "chr(c) if True else"),
+    ("serial: the port not tapped", "    return SerialTap(ser, f)\n", "    return ser\n"),
+    ("serial: the port left open when the log fails",
+     "    except Exception:\n        ser.close()\n        raise\n",
+     "    except Exception:\n        raise\n"),
     ("verdict: VOID passes", "        if out == VOID:\n", "        if False:\n"),
     ("verdict: a missing arm passes", "    if missing:\n", "    if False:\n"),
     ("run: the arms go on after a VOID", "        return out != VOID", "        return True"),
