@@ -286,6 +286,7 @@ static void case_t17_held(void)
              "head first then the queue in order, with its tag";
     up(&cfg, CAN_PORT_MODE_NORMAL);
     twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);     /* as on a real bus: each unacknowledged attempt is an ACK error */
     for (uint32_t i = 0; i < 5; i++)
     {
         twai_message_t f = msg(0x100 + i);
@@ -351,6 +352,7 @@ static void case_t17_no_hook(void)
     CHECK(twai_port_setup(&cfg) == ESP_OK);
     CHECK(twai_port_install() == ESP_OK);
     twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);     /* as on a real bus: each unacknowledged attempt is an ACK error */
     for (uint32_t i = 0; i < 3; i++)
     {
         twai_message_t f = msg(0x100 + i);

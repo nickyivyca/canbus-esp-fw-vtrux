@@ -197,6 +197,13 @@ static void book_held(void)
         s_failed_at_switch += s.tx_failed_count - s_failed0;
         s_rep.driver_tx_stuck = s.msgs_to_tx > 0 && (twai_ll_get_status(hw) & TWAI_LL_STATUS_TBS);
     }
+    /* Broken: the aborted head taken as sent, from the TX_SUCCESS the abort
+     * gives (it sets TCS), though nobody acknowledged it. */
+    if (is_broken("aborted head counted sent") && s_rep.head_aborted && n > 0)
+    {
+        memmove(s_held, s_held + 1, (size_t)(n - 1) * sizeof(s_held[0]));
+        n--;
+    }
     if (is_broken("held reversed"))
     {
         for (i = 0; i < n / 2; i++) { sent_t t = s_held[i]; s_held[i] = s_held[n - 1 - i]; s_held[n - 1 - i] = t; }
