@@ -5,8 +5,8 @@ stop, with the S3's stall of the other core) judged; reset mode on a frame
 left in the buffer measured. The image is the interposer's s3probe variant,
 whose T19 app takes one serial command per line and answers one JSON line
 (shared/twai_port test_app/README.md, "The T19 app on the S3: serial
-commands"). The txabort phases and m1-m3 are not here: they wait for the
-probe analysis to move into shared/twai_port (the reviewer, 2026-11-27).
+commands"). The txabort phases and m1-m3 are not here: bench_t19_probe.py
+runs them through the shared probe analysis (the reviewer, 2026-11-28).
 
 THE RIG. The vehicle segment holds the X2's TWAI port (CAN1), the Kvaser
 and the PCAN, and nothing else (the same rig as bench_lom_errflag).

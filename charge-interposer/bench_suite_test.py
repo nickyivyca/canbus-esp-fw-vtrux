@@ -841,7 +841,10 @@ def test_suites():
     # 327: b-s3probe/t19-s3probe, st.bench-t19 and cf.bench-t19 (stage (b)
     #      batch 1 step 2: shared/twai_port T19 on the S3, the commands with
     #      no gen-inhibit counterpart; the reviewer, 2026-11-27/28)
-    assert len(seen) == 327, "checks across the suites: %d" % len(seen)
+    # 330: b-s3probe/t19-probe, st.bench-t19-probe and cf.bench-t19-probe
+    #      (T19's txabort phases and m1-m3 through the pinned shared/twai_port
+    #      probe_analysis/; the reviewer's order, 2026-11-28)
+    assert len(seen) == 330, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
