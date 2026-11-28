@@ -15,7 +15,7 @@ against `../firmware/main/`, and needs no environment set (unlike
 `../fw_harness/host_bridge/run.sh`, which wants `REVERSE_IT_DIR`). The
 binaries go in a run folder of its own under the tree's `scratch/`
 (`../scratch_run.sh`, tool `host-unit`), never the system temp folder,
-removed when it exits (2026-11-02). Both rules below were kept out of
+removed when it exits (2026-11-02). The rules below were kept out of
 `main.cpp` so they could be tested here; the rest of `main.cpp` needs the
 fake ports of spec 9.1 L2, which live in `../fw_harness/host_bridge/` rather
 than in this folder.
@@ -24,6 +24,7 @@ than in this folder.
 |---|---|
 | `test_bridge_health.cpp` | spec 8.2's `bridge_ok`: health **since the previous status frame**, not since boot. Both halves, because each is a different defect -- a failure inside one interval must clear the flag for **that frame**, and a clean interval afterwards must set it again. Shown failing against both: ignoring the vehicle-side input (the pre-2026-10-04 behaviour) fails 2 checks, and never advancing the baselines (the "since boot" defect of review item B-3) fails 7. 20 checks |
 | `test_charger_tx_failures.cpp` | spec 2.2's `0x7F6` B7, "charger not acknowledging while expected": the SUM of the charger port's three disjoint tallies -- queue full, controller failure, and the 100 ms age-out that discards a frame at the head without ever loading it (user, 2026-10-13) -- accrued only while the VCU's flow bit is 1, with a delta that arrives outside a session DISCARDED rather than banked for the next one. 18 checks: one per tally, the three together in one pass, both sides of the gate, the mid-session boot of 2.2's last sentence, and the unsigned subtraction that makes a counter wrap harmless |
+| `test_usb_zlp.cpp` | spec 8.3's serial lines, `usb_zlp.h`: the zero-length USB packet goes out once per burst of output, only after a print, and only when HWCDC's ring is empty and the host has taken the last packet; a poll that cannot send keeps it due, so a host that stops reading gets nothing and gets it once it reads again (the charge-interposer reviewer, 2026-11-28). Its wiring into `main.cpp` is not reached here: the L2 build compiles `main.cpp` with `INTP_NO_SERIAL`, where the packet is compiled out with the prints |
 
 (Check counts measured by the tester, 2026-10-13, at 9c42964: 20 and 18,
 all OK.)
