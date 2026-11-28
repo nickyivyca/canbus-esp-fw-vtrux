@@ -13,8 +13,8 @@ calls and their arguments are gen-inhibit's (wican_txabort_bench.py's
 main() and unacked_bench.py's plan, at gen-inhibit/main 74555175), so the
 two chips are measured alike.
 
-THE RIGS. The vehicle segment holds the X2's TWAI port (CAN1), the Kvaser
-and the PCAN, as in bench_t19.py.
+THE RIGS. The vehicle segment holds the X2's TWAI port (CAN1), the Kvaser,
+the PCAN and canmain (CAN1's Innomaker), as in bench_t19.py.
   ack    the older phases: the Kvaser up at 500k, the witness (it
          acknowledges too), and the PCAN open in normal mode, the flood's
          sender (it acknowledges too). gen-inhibit's "at least one node must
@@ -23,9 +23,15 @@ and the PCAN, as in bench_t19.py.
   noack  m1-m3: the Kvaser's link down (an up link acknowledges with no
          socket open), the PCAN PASSIVE (listen-only), the witness for the
          whole plan; it never acknowledges. The hold's acknowledging node is
-         the Kvaser's link, brought up inside the call and taken down again
-         (gen-inhibit uses canmain; on this segment the Kvaser is the node
-         that is already there)
+         canmain, as in gen-inhibit's unacked_bench.py: held in libusb mode
+         for the arm (bench_layer.to_libusb at its start, to_socketcan at
+         its end, even after a failure), opened (open_bench, restore=False)
+         inside each call with a hold and shut down again. Closed in libusb
+         mode it is silent; open, it acknowledges (gs_usb has no
+         listen-only). Not the Kvaser's link: through canctl it came up 1.2
+         to 2.6 s after the call (median 2.16 s, run bench_probe_eee1d24c_5,
+         2026-11-28), past unacked_judge's NODE_OPEN_S of 1.2 s, so every
+         hold was void
 
 THE ARMS, in this order (ARMS):
   quiet       ack, nothing sent: every ID on the segment for QUIET_S
@@ -79,8 +85,9 @@ that is not void went out; FAIL when a control trial did not, a call had no
 answer or a bad echo, or the plan stopped (unacked_judge.stop_now). VOID
 (exit 3) on an unmet premise: the image, a rig step, an older phase with no
 answer, a refusal, an echo that differs, or a restart seen during it;
-unacked's start refusals (the Kvaser's link not down, a frame on the
-witness in QUIET_S). The arms after a VOID are not run. Exit 0 PASS (every
+unacked's start refusals (the Kvaser's link not down, canmain not in
+libusb mode, a frame on the witness in QUIET_S). canmain not back on gs_usb
+at the end is a line in the record; it changes no verdict. The arms after a VOID are not run. Exit 0 PASS (every
 arm ran, unacked passed or not asked), 1 FAIL, 3 VOID.
 
     python3.13 -B bench_t19_probe.py --self-test
@@ -115,6 +122,8 @@ SETTLE_S = 0.5              # witness and flood running before and after each co
 OLD_TIMEOUT_S = 60.0        # an older phase: at most 128 trials of about 45 ms, and the answer
 CALL_TIMEOUT_S = 15.0       # an m1-m3 call: about 2 s with the hold, and the answer
 FLOOD_IDS = (0x300, 0x301, 0x302)   # wican_txabort_bench.py: far below 0x7FE
+NODE_ROLE = "canmain"       # the hold's acknowledging node (unacked_bench.py)
+NODE_BIND_WAIT_S = 10.0     # to_socketcan's wait for gs_usb's bind (canchg_mode.BIND_WAIT_S)
 LABEL_OK = re.compile(r"^[A-Za-z0-9_.-]{1,31}$")
 CONTROL_ARGS = {"reps": 5, "settle": 20}
 # (arm, the phase sent, flood, the arguments after the phase and the label),
@@ -281,6 +290,24 @@ def run_unacked(board, rig, log, plan_name, seed, rec, clock=time.perf_counter,
                                    "node_min_up_s": J.NODE_MIN_UP_S,
                                    "node_down_s": J.NODE_DOWN_S}}
     u["kvaser_link_start"] = rig.kvaser_down()
+    if not u["kvaser_link_start"].get("down"):
+        return VOID, ["the Kvaser's link is not down: %s" % u["kvaser_link_start"]]
+    u["node_hold"] = rig.node_hold_start()
+    try:
+        if not u["node_hold"].get("ok"):
+            return VOID, ["%s is not in libusb mode for the holds: %s"
+                          % (NODE_ROLE, u["node_hold"].get("detail"))]
+        out, lines = _unacked_calls(board, rig, log, calls, u, J, clock, sleep)
+    finally:
+        u["node_hold_end"] = rig.node_hold_end()
+    if not u["node_hold_end"].get("ok"):
+        lines = lines + ["%s not back on gs_usb at the end: %s"
+                         % (NODE_ROLE, u["node_hold_end"].get("detail"))]
+    return out, lines
+
+
+def _unacked_calls(board, rig, log, calls, u, J, clock, sleep):
+    """The quiet check and the plan's calls, canmain held in libusb mode."""
     rig.witness_start()
     m0 = rig.mark()
     sleep(UNACKED_QUIET_S)
@@ -516,13 +543,42 @@ class ProbeRig(object):
         except Exception as e:                            # noqa: BLE001
             return {"down": False, "error": "%s: %s" % (type(e).__name__, e)}
 
+    @staticmethod
+    def _found(res):
+        r = getattr(res, "role", None)
+        return {"mode": getattr(res, "mode", None), "driver": getattr(r, "driver", None),
+                "netdev": getattr(res, "netdev", None)}
+
+    def node_hold_start(self):
+        """canmain into libusb mode for the arm (bench_layer.to_libusb), read
+        back. -> {"ok", "detail", "found"}."""
+        try:
+            f = self._found(self.roles.layer().to_libusb(NODE_ROLE))
+        except Exception as e:                            # noqa: BLE001
+            return {"ok": False, "detail": "bench_layer.to_libusb %s failed: %s: %s"
+                    % (NODE_ROLE, type(e).__name__, e)}
+        ok = f["mode"] == "libusb"
+        return {"ok": ok, "found": f, "detail": "%s: mode %s (bench_layer.to_libusb)"
+                % (NODE_ROLE, f["mode"])}
+
+    def node_hold_end(self):
+        """canmain back on the kernel's gs_usb with a netdev
+        (bench_layer.to_socketcan), read back. -> {"ok", "detail", "found"}."""
+        try:
+            f = self._found(self.roles.layer().to_socketcan(NODE_ROLE, wait_s=NODE_BIND_WAIT_S))
+        except Exception as e:                            # noqa: BLE001
+            return {"ok": False, "detail": "bench_layer.to_socketcan %s failed: %s: %s"
+                    % (NODE_ROLE, type(e).__name__, e)}
+        ok = f["mode"] == "socketcan" and f["driver"] == "gs_usb" and bool(f["netdev"])
+        return {"ok": ok, "found": f, "detail": "%s: mode %s, driver %s, netdev %s "
+                "(bench_layer.to_socketcan)" % (NODE_ROLE, f["mode"], f["driver"], f["netdev"])}
+
     def node_up(self):
-        """The hold's node: the Kvaser's link up, and a socket on it for the
-        frames it receives."""
+        """The hold's node: canmain opened in libusb mode (it acknowledges),
+        reading the frames it receives. restore=False: the arm holds the mode."""
         n = {"open_called": time.perf_counter(), "rx": [], "error": None}
         try:
-            self.link.set_link(True, restart_ms=RESTART_MS, bitrate=BITRATE)
-            n["bus"] = self.link.open_bus(receive_own_messages=False, error_frames=False)
+            n["bus"] = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)
         except Exception as e:                            # noqa: BLE001
             n["error"] = "%s: %s" % (type(e).__name__, e)
         n["opened"] = time.perf_counter()
@@ -547,12 +603,8 @@ class ProbeRig(object):
         if n.get("bus") is not None:
             try:
                 n["bus"].shutdown()
-            except Exception:                             # noqa: BLE001
-                pass
-        try:
-            self.link.set_link(False)
-        except Exception as e:                            # noqa: BLE001
-            n["error"] = "%s: %s" % (type(e).__name__, e)
+            except Exception as e:                        # noqa: BLE001
+                n["error"] = "%s: %s" % (type(e).__name__, e)
         n["closed"] = time.perf_counter()
         return {k: n[k] for k in ("open_called", "opened", "closed", "rx", "error")}
 
@@ -741,9 +793,11 @@ class _FakeFlood(object):
 class _FakeRig(object):
     """The rig's calls logged; the witness sees each trial frame once."""
 
-    def __init__(self, app, fail=None, quiet_frames=0, kv_down=True, node_sends=True):
+    def __init__(self, app, fail=None, quiet_frames=0, kv_down=True, node_sends=True,
+                 hold_ok=True, hold_end_ok=True):
         self.app, self.fail, self.calls = app, fail, []
         self.quiet_frames, self.kv_down, self.node_sends = quiet_frames, kv_down, node_sends
+        self.hold_ok, self.hold_end_ok = hold_ok, hold_end_ok
         self.kind = None
         self.n = 0
         self.flooding = False
@@ -777,6 +831,16 @@ class _FakeRig(object):
     def kvaser_down(self):
         self.calls.append(("kvaser-down",))
         return {"down": self.kv_down}
+
+    def node_hold_start(self):
+        self.calls.append(("hold-start",))
+        return {"ok": self.hold_ok, "detail": "canmain: mode %s"
+                % ("libusb" if self.hold_ok else "socketcan")}
+
+    def node_hold_end(self):
+        self.calls.append(("hold-end",))
+        return {"ok": self.hold_end_ok, "detail": "canmain: mode %s"
+                % ("socketcan" if self.hold_end_ok else "libusb")}
 
     def mark(self):
         self.n += 1
@@ -896,6 +960,83 @@ def self_test():
     check(rec["unacked"]["control"] == "passed", "the positive control passed")
     check(r.calls.index(("kvaser-down",)) < r.calls.index(("node-up",)),
           "the Kvaser's link taken down before the first m1-m3 call")
+    last_down = len(r.calls) - 1 - r.calls[::-1].index(("node-down",))
+    check(r.calls.count(("hold-start",)) == 1 and r.calls.count(("hold-end",)) == 1
+          and r.calls.index(("kvaser-down",)) < r.calls.index(("hold-start",))
+          < r.calls.index(("node-up",)) and last_down < r.calls.index(("hold-end",)),
+          "canmain held in libusb once, from before the first hold to after the last")
+    (rc, lines), _res, r2, a2, _rec = run(rig_kw={"hold_ok": False}, wanted=["unacked"])
+    check(rc == 3 and "not in libusb mode" in lines[0] and ("hold-end",) in r2.calls
+          and not any(c.get("phase") in ("m1", "m2", "m3") for c in a2.calls),
+          "canmain not in libusb -> VOID, no call sent, canmain still handed back: %s" % lines[:1])
+    (rc, lines), res4, _r, _a, _rec = run(rig_kw={"hold_end_ok": False}, wanted=["unacked"])
+    arm_lines = [ln for _n, _o, ls in res4 for ln in ls]
+    check(rc == 0 and any("not back on gs_usb" in ln for ln in arm_lines),
+          "canmain not back on gs_usb -> a line in the arm, the verdict unchanged: %s"
+          % arm_lines[-1:])
+    (rc, lines), _res, r3, a3, _rec = run(rig_kw={"kv_down": False}, wanted=["unacked"])
+    check(rc == 3 and "not down" in lines[0] and ("hold-start",) not in r3.calls
+          and not any(c.get("phase") in ("m1", "m2", "m3") for c in a3.calls),
+          "the Kvaser's link not down -> VOID, no call sent: %s" % lines[:1])
+    # the real rig's node: canmain opened with restore=False, no link touched
+    seen = []
+
+    class _Res(object):
+        def __init__(self, mode, driver, netdev):
+            self.mode, self.netdev = mode, netdev
+            self.role = type("R", (), {"driver": driver})()
+
+    class _Layer(object):
+        def to_libusb(self, role):
+            seen.append(("to_libusb", role))
+            return _Res("libusb", None, None)
+
+        def to_socketcan(self, role, wait_s=None):
+            seen.append(("to_socketcan", role))
+            return _Res("socketcan", "gs_usb", "canmain")
+
+    class _Bus(object):
+        def recv(self, t):
+            time.sleep(t)
+
+        def shutdown(self):
+            seen.append(("shutdown",))
+
+    class _Roles(object):
+        def layer(self):
+            return _Layer()
+
+        def open_bench(self, role, bitrate, **kw):
+            seen.append(("open", role, bitrate, kw.get("restore", True)))
+            return _Bus()
+
+    class _Link(object):
+        def set_link(self, up, **kw):
+            seen.append(("set_link", up))
+            return "kvaser link"
+    pr = ProbeRig(lambda s: None, link=_Link(), roles=_Roles())
+    h0, nd = pr.node_hold_start(), pr.node_down(pr.node_up())
+    h1 = pr.node_hold_end()
+    check(h0["ok"] and h1["ok"] and seen == [("to_libusb", "canmain"),
+                                           ("open", "canmain", BITRATE, False), ("shutdown",),
+                                           ("to_socketcan", "canmain")]
+          and nd["error"] is None and nd["opened"] <= nd["closed"],
+          "the rig's node: canmain held in libusb, opened with restore=False and shut down, "
+          "no Kvaser link step: %s" % seen)
+
+    class _WrongLayer(object):
+        def to_libusb(self, role):
+            return _Res("socketcan", "gs_usb", "canmain")
+
+        def to_socketcan(self, role, wait_s=None):
+            return _Res("libusb", None, None)
+
+    class _WrongRoles(_Roles):
+        def layer(self):
+            return _WrongLayer()
+    pw = ProbeRig(lambda s: None, link=_Link(), roles=_WrongRoles())
+    check(not pw.node_hold_start()["ok"] and not pw.node_hold_end()["ok"],
+          "the rig: a read-back not in libusb, or not on gs_usb, is not ok")
 
     (rc, lines), _res, _r, _a, _rec = run(rig_kw={"node_sends": False}, wanted=["unacked"])
     check(rc == 1 and any("positive control" in ln for ln in lines),
@@ -963,7 +1104,25 @@ MUTANTS = [
     ("unacked: the stop rule off", "        if J.stop_now(failed_calls):", "        if False:"),
     ("unacked: no-answer calls not counted", "                failed_calls += 1\n", ""),
     ("unacked: the Kvaser not taken down", "    u[\"kvaser_link_start\"] = rig.kvaser_down()\n",
-     ""),
+     "    u[\"kvaser_link_start\"] = {\"down\": True}\n"),
+    ("unacked: the Kvaser's link not checked",
+     "    if not u[\"kvaser_link_start\"].get(\"down\"):", "    if False:"),
+    ("node: canmain never held", "    u[\"node_hold\"] = rig.node_hold_start()\n",
+     "    u[\"node_hold\"] = {\"ok\": True}\n"),
+    ("node: canmain never handed back", "        u[\"node_hold_end\"] = rig.node_hold_end()\n",
+     "        u[\"node_hold_end\"] = {\"ok\": True}\n"),
+    ("node: a failed hold runs the calls", "        if not u[\"node_hold\"].get(\"ok\"):",
+     "        if False:"),
+    ("node: the hand-back not reported", "    if not u[\"node_hold_end\"].get(\"ok\"):",
+     "    if False:"),
+    ("node: opened with restore", "self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)",
+     "self.roles.open_bench(NODE_ROLE, BITRATE)"),
+    ("node: the Kvaser's link as the node",
+     "            n[\"bus\"] = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)",
+     "            self.link.set_link(True)\n"
+     "            n[\"bus\"] = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)"),
+    ("node: the libusb read-back not checked", "        ok = f[\"mode\"] == \"libusb\"",
+     "        ok = True"),
     ("rig: m1-m3 on the ack rig", "            if not rig_set(\"noack\"):\n                return results\n            if not done(name, *run_unacked(",
      "            if not rig_set(\"ack\"):\n                return results\n            if not done(name, *run_unacked("),
     ("verdict: VOID passes", "        if out == VOID:\n", "        if False:\n"),
