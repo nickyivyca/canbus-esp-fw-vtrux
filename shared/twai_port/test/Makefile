@@ -99,8 +99,9 @@ switch-knobs: $(OUT)/test_switch_on_fake
 # apply too.
 T12_BROKEN_NAMES := "no wait" "no bound" "no reset on timeout" "no abort" "ignores the clock" \
                     "ignores reset held" "wrong step" "status not recorded" "counters not read"
-T12_BROKEN_C3 := $(T12_BROKEN_NAMES) "stalls a core"
-T12_BROKEN_S3 := $(T12_BROKEN_NAMES) "no stall" "stall after steps" "restalls" "unstalls"
+T12_BROKEN_C3 := $(T12_BROKEN_NAMES) "stalls a core" "resets a core"
+T12_BROKEN_S3 := $(T12_BROKEN_NAMES) "no stall" "stall after steps" "restalls" "unstalls" \
+                 "no core reset" "reset after stall" "resets own core"
 
 $(OUT)/test_port_on_fake_t12: test_port_on_fake.c t12_standin.c $(FAKE) $(PORT) ../twai_port_ll_esp32c3.c
 	mkdir -p $(OUT)

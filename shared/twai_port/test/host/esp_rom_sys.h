@@ -2,7 +2,11 @@
  * of their own (test/README.md, "Headers"): esp_rom_delay_us(), as ESP-IDF
  * v5.4.1 declares it (components/esp_rom/include/esp_rom_sys.h). twai_fake.c
  * implements it on the fake's clock, so a busy wait in the code under test
- * moves time as it does on the chip (twai_fake.h, "Busy waits"). */
+ * moves time as it does on the chip (twai_fake.h, "Busy waits"). And
+ * esp_rom_software_reset_cpu(), as ESP-IDF v5.4.2 declares it (same file):
+ * the S3's restart stop resets the other core before it stalls it (twai_port
+ * T12, added 2026-11-28); twai_fake.c records it (twai_fake.h, "Two
+ * cores"). */
 #ifndef TWAI_FAKE_HOST_ESP_ROM_SYS_H
 #define TWAI_FAKE_HOST_ESP_ROM_SYS_H
 
@@ -12,6 +16,7 @@
 extern "C" {
 #endif
 void esp_rom_delay_us(uint32_t us);
+void esp_rom_software_reset_cpu(int cpu_no);
 #ifdef __cplusplus
 }
 #endif
