@@ -215,7 +215,7 @@ Requirements are numbered T1 to T19. The numbers are stable.
   frame is counted once: a frame the switch aborts is not also counted as
   `tx_failed`.
 
-  At a switch to listen-only, the switch first issues the abort command
+  At a T14 switch to listen-only, the switch first issues the abort command
   whenever the driver holds a frame, whatever the transmit buffer's state.
   It then waits, bounded at 1 ms, until the buffer is free and the driver
   holds no frame, before it puts the controller into reset mode. A frame
