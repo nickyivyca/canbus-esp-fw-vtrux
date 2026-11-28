@@ -2,7 +2,8 @@ r"""shared/twai_port T19 on the X2's S3: T13's probe through the T19 app's
 serial command `txabort <key>=<value> ...` (shared/twai_port
 test_app/README.md, "The T19 app on the S3: serial commands"), judged and
 measured by the pinned shared/twai_port probe_analysis/ (the shared
-probe-analysis move, tag 2026.11.28.2; this caller: the charge-interposer
+probe-analysis move, first in tag 2026.11.28.2; pinned here at tag
+2026.11.28.3, as shared_pins.json names it; this caller: the charge-interposer
 reviewer's order of 2026-11-28, the S3 txabort and m1-m3 runs on the re-pin
 commit). The command's "answer" field is the probe's answer, as
 POST /gi_txabort gives it on gen-inhibit. What is here is the transport
