@@ -573,13 +573,28 @@ static uint32_t switch_poll(void)
  *
  * THE COUNT. msgs_to_tx, read just before the clear, is every frame the
  * driver holds, the one in the buffer included. After the clear it holds
- * only that one. It then either fails, aborted, and the driver counts a
- * transmit failure, or completes, and counts as sent. So the frames removed
- * are the count, less that frame if it was sent. s_tx_failed_skip keeps the
- * aborted one out of tx_failed (fold()). A frame that completes between the
- * count and the clear, a window of a few microseconds, is counted as
- * removed though it was sent: the driver does not say what its clear
- * removed.
+ * only that one. The frames removed are the count, less that frame if it
+ * was sent. A frame that completes between the count and the clear, a
+ * window of a few microseconds, is counted as removed though it was sent:
+ * the driver does not say what its clear removed.
+ *
+ * SENT OR REMOVED. The driver's report cannot tell: the abort sets TCS
+ * (v5.4.2 hal/esp32s3 twai_ll.h:261-262), so the driver reports an aborted
+ * frame as TX_SUCCESS and counts no failure (twai.c:183-187), as measured
+ * on the C3 for a frame awaiting (2026-09-27, reverse-it
+ * projects/vtrux/notes/artifacts/gen-inhibit/runs/txabort_full.json). So
+ * the port goes by the buffer's state the abort met:
+ *   - awaiting: removed by the abort, never sent;
+ *   - empty: it had ended before the abort: sent, unless the driver counted
+ *     a failure (single-shot);
+ *   - in transmission: the attempt runs to its end and is not resent: sent
+ *     only if the driver counted neither a failure nor a bus error in the
+ *     wait. A failed attempt, such as one nobody acknowledges, raises a bus
+ *     error. A bus error counted between the count and the abort is taken
+ *     as the head's too, so the doubt falls on "removed".
+ * A failure the driver counts for a removed frame is not counted again
+ * (s_tx_failed_skip, fold()), and neither its transmit-failed nor its
+ * transmit-success event is passed up.
  *
  * THE WAIT, until the driver holds no frame and the buffer reads empty
  * (TBS = 1), is elapsed time from esp_timer, not a sum of its steps: it runs
@@ -597,7 +612,9 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
                                 uint32_t recorded)
 {
     twai_status_info_t st;
+    memset(&st, 0, sizeof(st));
     uint32_t held = (read_status(&st) == ESP_OK) ? st.msgs_to_tx : 0u;
+    const uint32_t bus_errors_before = st.bus_error_count;
     if (held > recorded)
     {
         held = recorded;    /* cannot happen with sends from one task */
@@ -609,26 +626,32 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
         return true;
     }
 
-    /* The events up to the abort, kept for the project (T18), so the
-     * abort's own transmit-failed event can be told from them. */
+    /* The events up to the abort, kept for the project (T18), so the head
+     * frame's own events can be told from them. */
     (void)switch_poll();
+    const uint32_t head_events = TWAI_PORT_EV_TX_FAILED | TWAI_PORT_EV_TX_SUCCESS;
     taskENTER_CRITICAL(&s_lock);
     const bool failed_was_held = s_tx_failed_held;
-    const uint32_t failed_was_pending = s_ev_pending & TWAI_PORT_EV_TX_FAILED;
+    const uint32_t events_were = s_ev_pending & head_events;
     s_tx_failed_skip++;
     const uint32_t skip_armed = s_tx_failed_skip;
     taskEXIT_CRITICAL(&s_lock);
 
-    (void)twai_port_ll_abort();
+    const twai_port_buf_t seen = twai_port_ll_abort();
     const int64_t t0 = esp_timer_get_time();
     int64_t waited = 0;
     bool gone = false;
     bool buf_empty = false;
+    bool bus_error = false;
     for (;;)
     {
         const bool read = read_status(&st) == ESP_OK;
         buf_empty = twai_port_ll_buf_state() == TWAI_PORT_BUF_EMPTY;
         waited = esp_timer_get_time() - t0;
+        if (read && st.bus_error_count != bus_errors_before)
+        {
+            bus_error = true;
+        }
         if (read && st.msgs_to_tx == 0 && buf_empty)
         {
             gone = true;
@@ -644,21 +667,24 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
                        : (waited >= (int64_t)UINT32_MAX) ? UINT32_MAX
                        : (uint32_t)waited;
 
-    /* The abort's transmit-failed alert, or the frame's success: with sends
+    /* The head frame's transmit-failed or transmit-success alert: with sends
      * refused and the queue empty, only the frame in the buffer can raise
      * either. */
     (void)switch_poll();
     taskENTER_CRITICAL(&s_lock);
-    rep->head_aborted = s_tx_failed_skip < skip_armed;  /* fold() took it */
-    rep->head_sent = gone && !rep->head_aborted;
+    const bool failed = s_tx_failed_skip < skip_armed;  /* fold() took it */
+    rep->head_sent = gone && !failed
+                     && (seen == TWAI_PORT_BUF_EMPTY
+                         || (seen == TWAI_PORT_BUF_TRANSMITTING && !bus_error));
+    rep->head_aborted = !rep->head_sent && (gone || failed);
     if (rep->head_aborted)
     {
-        s_ev_pending = (s_ev_pending & ~TWAI_PORT_EV_TX_FAILED) | failed_was_pending;
+        s_ev_pending = (s_ev_pending & ~head_events) | events_were;
         s_tx_failed_held = failed_was_held;
     }
-    else if (gone && s_tx_failed_skip > 0)
+    if (gone && !failed && s_tx_failed_skip > 0)
     {
-        s_tx_failed_skip--;     /* sent: no failure comes for it */
+        s_tx_failed_skip--;     /* no failure was counted to take off */
     }
     taskEXIT_CRITICAL(&s_lock);
 

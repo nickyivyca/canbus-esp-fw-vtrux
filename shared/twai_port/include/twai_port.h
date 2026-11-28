@@ -220,9 +220,13 @@ typedef struct {
     /* T17 */
     uint32_t held;              /* frames removed and counted */
     bool head_aborted;          /* the frame in the transmit buffer left
-                                 * unsent after the abort: the driver
-                                 * counted its failure */
-    bool head_sent;             /* it completed in the wait: sent, not held */
+                                 * unsent: the abort removed it, or its
+                                 * last attempt failed */
+    bool head_sent;             /* it completed: sent, not held. Known from
+                                 * the buffer's state the abort met, the
+                                 * driver's failure count and its bus-error
+                                 * count, since the driver reports an
+                                 * aborted frame as a success (twai_port.c) */
     uint32_t abort_wait_us;     /* until the driver had let that frame go:
                                  * elapsed time from esp_timer, from just
                                  * after the abort to the status read that
