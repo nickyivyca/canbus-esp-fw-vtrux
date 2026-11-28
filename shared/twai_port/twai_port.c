@@ -587,11 +587,19 @@ static uint32_t switch_poll(void)
  *   - awaiting: removed by the abort, never sent;
  *   - empty: it had ended before the abort: sent, unless the driver counted
  *     a failure (single-shot);
- *   - in transmission: the attempt runs to its end and is not resent: sent
- *     only if the driver counted neither a failure nor a bus error in the
- *     wait. A failed attempt, such as one nobody acknowledges, raises a bus
- *     error. A bus error counted between the count and the abort is taken
- *     as the head's too, so the doubt falls on "removed".
+ *   - in transmission: the attempt runs to its end. Sent only if the driver
+ *     counted no failure, no bus error and no lost arbitration in the wait.
+ *     A failed attempt, such as one nobody acknowledges, raises a bus error.
+ *     An attempt that loses arbitration is either removed by the abort and
+ *     reported as a success, or resent as if no abort had been issued (T19
+ *     run bench_probe_35b59913 on the S3, phase contend, an abort with
+ *     TS = 1: 3 of 78 frames lost, then aborted out; 6 of 78 still in the
+ *     buffer 20 ms later). A frame resent that then wins arbitration in the
+ *     wait is sent, but the port cannot tell it from one aborted out, so it
+ *     counts it as removed. A bus error or a lost arbitration counted
+ *     between the count and the abort is taken as the head's too, so the
+ *     doubt falls on "removed". A frame resent that wins no arbitration in
+ *     the wait leaves the wait to run out.
  * A failure the driver counts for a removed frame is not counted again
  * (s_tx_failed_skip, fold()), and neither its transmit-failed nor its
  * transmit-success event is passed up.
@@ -615,6 +623,7 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     memset(&st, 0, sizeof(st));
     uint32_t held = (read_status(&st) == ESP_OK) ? st.msgs_to_tx : 0u;
     const uint32_t bus_errors_before = st.bus_error_count;
+    const uint32_t arb_lost_before = st.arb_lost_count;
     if (held > recorded)
     {
         held = recorded;    /* cannot happen with sends from one task */
@@ -643,6 +652,7 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     bool gone = false;
     bool buf_empty = false;
     bool bus_error = false;
+    bool arb_lost = false;
     for (;;)
     {
         const bool read = read_status(&st) == ESP_OK;
@@ -651,6 +661,10 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
         if (read && st.bus_error_count != bus_errors_before)
         {
             bus_error = true;
+        }
+        if (read && st.arb_lost_count != arb_lost_before)
+        {
+            arb_lost = true;
         }
         if (read && st.msgs_to_tx == 0 && buf_empty)
         {
@@ -675,7 +689,8 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     const bool failed = s_tx_failed_skip < skip_armed;  /* fold() took it */
     rep->head_sent = gone && !failed
                      && (seen == TWAI_PORT_BUF_EMPTY
-                         || (seen == TWAI_PORT_BUF_TRANSMITTING && !bus_error));
+                         || (seen == TWAI_PORT_BUF_TRANSMITTING && !bus_error
+                             && !arb_lost));
     rep->head_aborted = !rep->head_sent && (gone || failed);
     if (rep->head_aborted)
     {

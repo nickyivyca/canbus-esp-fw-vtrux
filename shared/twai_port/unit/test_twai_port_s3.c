@@ -336,6 +336,39 @@ static void case_switch_head_attempt_fails(void)
     CHECK(!twai_port_take_tx_failed());
 }
 
+/* The head in transmission (in arbitration) losing arbitration in the wait,
+ * then aborted out and reported as a success (T19 run bench_probe_35b59913,
+ * phase contend: "in arbitration, lost, then aborted out"). With no failure
+ * and no bus error counted, the lost arbitration alone makes it removed: it
+ * is handed back and counted once, the lost arbitration is counted, and the
+ * success is not passed up. */
+static void case_switch_head_arb_lost(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x6C, 2);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 0),
+    };
+    stub_status(4, seq);
+    stub.status[3].arb_lost_count = 1;
+    stub_twai_dev.status = ST_TS;
+    stub.status_change_at = 1;
+    stub.status_after = ST_TBS;
+    stub.alerts_then = TWAI_ALERT_ARB_LOST | TWAI_ALERT_TX_SUCCESS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.head_aborted && !r.head_sent && r.held == 2 && !r.abort_timed_out);
+    CHECK(s_seen == 2 && s_seen_id[0] == 0x6C && s_seen_id[1] == 0x6D);
+    CHECK(s_count.tx_discarded_switch == 2 && s_count.tx_failed == 0);
+    CHECK(s_count.arb_lost == 1 && s_count.bus_errors == 0);
+    CHECK(s_tx_failed_skip == 0);
+    CHECK((twai_port_poll_alerts() & TWAI_PORT_EV_TX_SUCCESS) == 0);
+}
+
 /* The wait ends only when TBS reads 1 as well (the user's T17 ruling,
  * 2026-11-28): the driver's count is 0 at the first read, but the buffer
  * reads empty only after the second 10 us wait, and reset mode comes after
@@ -1031,6 +1064,7 @@ int main(void)
         { "switch_to_listen_only", case_switch_to_listen_only },
         { "switch_aborts_head", case_switch_aborts_head },
         { "switch_head_attempt_fails", case_switch_head_attempt_fails },
+        { "switch_head_arb_lost", case_switch_head_arb_lost },
         { "switch_waits_for_tbs", case_switch_waits_for_tbs },
         { "switch_keeps_earlier_failure", case_switch_keeps_earlier_failure },
         { "switch_driver_stuck", case_switch_driver_stuck },
