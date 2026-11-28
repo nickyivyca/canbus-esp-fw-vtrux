@@ -40,6 +40,14 @@ void esp_cpu_stall(int core_id)
     stub.stalls++;
 }
 
+/* The S3 restart stop's reset of the other core (T12). */
+void esp_rom_software_reset_cpu(int cpu_no)
+{
+    call("cpu_reset");
+    stub.reset_core = cpu_no;
+    stub.cpu_resets++;
+}
+
 void esp_rom_delay_us(uint32_t us)
 {
     stub_delays++;

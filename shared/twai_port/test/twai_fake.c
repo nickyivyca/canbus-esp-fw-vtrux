@@ -219,6 +219,12 @@ static int      g_core;
 static bool     g_stalled[2];
 static int      g_stall_calls, g_unstall_calls, g_stall_misused, g_restalls;
 static int      g_stall_reg_reads;
+/* esp_rom_software_reset_cpu(): calls, misuses, resets of a stalled core,
+ * the ll calls at the first reset of the other core, and the order of that
+ * reset and the first stall (g_core_seq counts both; 0 = not yet). */
+static int      g_cpu_resets, g_cpu_reset_misused, g_cpu_resets_stalled;
+static int      g_ll_at_cpu_reset = -1;
+static int      g_core_seq, g_seq_cpu_reset, g_seq_stall;
 static int      g_ll_calls, g_ll_at_stall = -1;
 static int      g_isr_core;     /* the core the driver's interrupt runs on */
 static bool     g_irq_off;      /* interrupts off on the calling core */
@@ -1355,8 +1361,25 @@ void esp_cpu_stall(int core_id)
      * for about one register write, twice (ESP-IDF v5.4.2
      * cpu_utility_ll_stall_cpu): counted, as a stop must not do it. */
     if (g_stalled[core_id]) { g_restalls++; }
-    if (!g_stalled[core_id] && g_ll_at_stall < 0) { g_ll_at_stall = g_ll_calls; }
+    if (!g_stalled[core_id] && g_ll_at_stall < 0) { g_ll_at_stall = g_ll_calls; g_seq_stall = ++g_core_seq; }
     g_stalled[core_id] = true;
+}
+
+/* The ROM's software_reset_cpu(): the core restarts. It does not stall the
+ * core, and a core that restarts and is not stalled runs again, so its
+ * sender goes on (ESP-IDF v5.4.2 esp_restart_noos() stalls it right after,
+ * system_internal.c:107-115). The stall fields are not the core's, so a
+ * reset of a stalled core leaves it stalled. */
+void esp_rom_software_reset_cpu(int cpu_no)
+{
+    g_cpu_resets++;
+    if (g_chip == TWAI_FAKE_CHIP_C3 || cpu_no != other_core())
+    {
+        g_cpu_reset_misused++;
+        return;
+    }
+    if (g_stalled[cpu_no]) { g_cpu_resets_stalled++; }
+    if (g_seq_cpu_reset == 0) { g_seq_cpu_reset = ++g_core_seq; g_ll_at_cpu_reset = g_ll_calls; }
 }
 
 void esp_cpu_unstall(int core_id)
@@ -1392,6 +1415,14 @@ int      twai_fake_restalls(void) { return g_restalls; }
 int      twai_fake_stall_reg_reads(void) { return g_stall_reg_reads; }
 int      twai_fake_ll_calls(void) { return g_ll_calls; }
 int      twai_fake_ll_calls_at_stall(void) { return g_ll_at_stall; }
+int      twai_fake_cpu_resets(void) { return g_cpu_resets; }
+int      twai_fake_cpu_reset_misused(void) { return g_cpu_reset_misused; }
+int      twai_fake_cpu_resets_of_stalled(void) { return g_cpu_resets_stalled; }
+int      twai_fake_ll_calls_at_cpu_reset(void) { return g_ll_at_cpu_reset; }
+bool     twai_fake_cpu_reset_then_stall(void)
+{
+    return g_seq_cpu_reset > 0 && g_seq_stall > g_seq_cpu_reset;
+}
 
 uint32_t twai_fake_delay_calls(void) { return g_delay_calls; }
 int64_t  twai_fake_delay_us_total(void) { return g_delay_total; }
@@ -1699,6 +1730,9 @@ void twai_fake_reset(void)
     g_stalled[0] = g_stalled[1] = false;
     g_stall_calls = g_unstall_calls = g_stall_misused = g_restalls = 0;
     g_stall_reg_reads = 0;
+    g_cpu_resets = g_cpu_reset_misused = g_cpu_resets_stalled = 0;
+    g_ll_at_cpu_reset = -1;
+    g_core_seq = g_seq_cpu_reset = g_seq_stall = 0;
     g_ll_calls = 0;
     g_ll_at_stall = -1;
     g_isr_core = 0;

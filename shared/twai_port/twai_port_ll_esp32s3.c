@@ -52,6 +52,14 @@
  * run for the span of one register write, twice, before it is stalled again.
  * So the stop reads both fields first and calls esp_cpu_stall() only when
  * the core is not already stalled.
+ *
+ * THE RESET BEFORE THE STALL (T12, the user's ruling, 2026-11-28): the stop
+ * resets the other core with esp_rom_software_reset_cpu() and then stalls
+ * it, as esp_restart_noos() does (v5.4.2 system_internal.c:107-115). Its
+ * comment gives the reason: a core stalled while it runs an s32c1i
+ * instruction can leave a memory pool locked by the arbiter to that core,
+ * so this core could not reach it. An already-stalled core is left alone:
+ * neither reset nor stalled again.
  */
 #include "twai_port.h"
 #include "twai_port_ll.h"
@@ -240,14 +248,15 @@ IRAM_ATTR esp_err_t twai_port_restart_stop(can_port_restart_report_t *r)
         return ESP_ERR_INVALID_ARG;
     }
 
-    /* First, THE OTHER CORE STALLED, and not started again (T12; see THE
-     * SECOND CORE above). */
+    /* First, THE OTHER CORE RESET AND STALLED, and not started again (T12;
+     * see THE SECOND CORE above). */
     STALL_CAPTURE();
     const int core = esp_cpu_get_core_id();
     const int other = (core == 0) ? 1 : 0;
     const bool stalled_at_entry = core_stalled(other);
     if (!stalled_at_entry)
     {
+        esp_rom_software_reset_cpu(other);
         esp_cpu_stall(other);
     }
 
@@ -341,7 +350,9 @@ void twai_port_ll_switch_enter(twai_port_ll_entry_t *out)
  * T15: REC 128 on the way into listen-only, as the driver's errata
  * workaround does in twai_hal_start() (v5.4.2 twai_hal.c:70-92), so the
  * listen-only controller is error-passive and sends no active error flag; 0
- * on the way out, as twai_hal_stop() does. Both counters are read back while
+ * on the way out, as twai_hal_start() does in normal mode (twai_hal.c:87;
+ * twai_hal_stop() writes no REC, VALIDATION.md T15's correction,
+ * 2026-11-28). Both counters are read back while
  * still in reset mode, where nothing on the bus can move them. Unlike
  * twai_hal_start(), it does not clear the latched interrupts: reading the
  * interrupt register would take them from the driver (T8).
