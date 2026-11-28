@@ -73,8 +73,9 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   `gen-inhibit/firmware/shared_pins.json`, from its read-only checkout
   `../shared-<tag>/` beside the worktree's root (shared/tools SPEC R23):
   `release` (a release build and its record, that spec's section 3);
-  `build` (a dev build of a variant, R31; refused until gen-inhibit's
-  `vtrux_build.json` lists variants, in stage (b)); `check-env` (the IDF
+  `build` (a dev build of a variant, R31, in `gen-inhibit/firmware/build/<variant>`;
+  the variants are `vtrux_build.json`'s, since port stage (b), 2026-11-28);
+  `check-env` (the IDF
   environment check, R32, run before each `idf.py` / `ninja` bench or dev
   build); `image` and `digest`. Run from the repo root as
   `py -3.14 -B gen-inhibit/vtrux_tools.py ...`, in a shell exported for
@@ -95,10 +96,16 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   arguments and keeps no `__pycache__`; `release` and `build` get
   `--project` with `gen-inhibit/firmware/` unless they name one, and
   nothing is added to the other commands (`check-env`, `image`, `digest`).
+  `RealVariants` runs the pinned tooling's own dev build on the real
+  `vtrux_build.json`, with `idf.py` and ninja replaced by recorders: the
+  variant list is exactly the bench set, each variant reaches `idf.py` with
+  its own options and then ninja in `build/<variant>`, and an unlisted name
+  is refused, naming the list.
   Its scratch is the run's own folder under `scratch/`, removed at the end.
   Not evidence.
 - `gen-inhibit/firmware/vtrux_build.json`, the project's build data for the
-  tooling (`project`, `shared_components`).
+  tooling (`project`, `shared_components`, and since port stage (b),
+  2026-11-28, `variants`: the bench images for `vtrux_tools.py build`).
 - `gen-inhibit/firmware/shared_pins.json`, the project's pins of shared
   tooling, owned per entry (reviewer, 2026-10-25): the `shared/tools` entry
   is the implementor's, and the `shared/bench` entry is the tester's, checked
@@ -150,8 +157,8 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   `build_output.py`; `stock_files_using_pins`, the project's list for
   shared/tools R30; and `inert_triggers`,
   the triggers the spec 12.4 inert row's bench rigs send (reviewer,
-  2026-10-24). The implementor's `vtrux_build.json` holds only `project` and
-  `shared_components`. The board's data is the board component's own
+  2026-10-24). The implementor's `vtrux_build.json` holds only `project`,
+  `shared_components` and `variants`. The board's data is the board component's own
   (`shared/boards` B4), which `gen-inhibit/test/build_checks/test_board_data.py`
   checks against the spec; the stock code's switch table is `vtrux/wican`'s
   own (shared/tools R20).
