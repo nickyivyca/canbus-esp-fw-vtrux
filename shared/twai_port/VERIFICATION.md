@@ -204,3 +204,71 @@ The runner's verdict is FAIL (the driver's exit 3, `RESULT: VOID`).
 | `resetprobe-ts0-a1` | VOID | Noack rig. `resetprobe at=ts0 att=1` answers status 400, "the buffer or the driver holds a frame". The driver stops at a VOID arm. | `t19-s3probe.txt`, `b-s3probe/t19-s3probe/check.log` (`231f1849...7f7e9f59`) |
 | `resetprobe`, the other 5 arms | NOT RUN | The driver stopped after `resetprobe-ts0-a1`. No RELEASED WITHOUT AN INTERRUPT line. | |
 | `restart`, 6 arms, T12 | NOT RUN | The driver stopped after `resetprobe-ts0-a1`. | |
+
+## T19 on the X2's S3: T13's measurements, `txabort` and m1-m3, tag 2026.11.28.3 (charge-interposer tester, 2026-11-28 PST)
+
+**What it is evidence for:** T19's run of T13's measurements on the
+ESP32-S3: the older `txabort` phases on a bus where nodes acknowledge, and
+m1-m3 on a bus where no node acknowledges (the charge-interposer reviewer's
+order, 2026-11-28: the S3 `txabort` and m1-m3 runs on the re-pin commit).
+The older phases are measured, with no verdict. m1-m3 are judged by the
+pinned `probe_analysis/unacked_judge.py`: the positive control, the echo of
+each call, the stop rule, and a FAIL for each call with no answer.
+**Code tested:** the component at tag 2026.11.28.3 (`ae616f84`), in the
+s3probe dev build of charge-interposer `913cf44e` (the re-pin to that tag),
+made at `913cf44e`: ELF sha256 `53733f5a...70fa782f`, app sha256
+`3b032e4d...f010c172`, ESP-IDF v5.4.2. The runner flashed it and read its
+`@HELLO` `elf_sha256` off the wire. Every answer names git `913cf44e`.
+**Check:** `charge-interposer/bench_drivers/bench_t19_probe.py` at
+`35b59913` (charge-interposer/tester/switch-checks; last changed in
+`35b59913`), check `b-s3probe/t19-probe` of
+`charge-interposer/bench_suite.py:bench`, run by the shared/bench chain
+runner (tag 2026.11.20) from a clean tracked tree. It loads
+`probe_analysis/` from the pinned tag 2026.11.28.3. The calls and their
+arguments are gen-inhibit's (`wican_txabort_bench.py` and
+`unacked_bench.py` at gen-inhibit/main `74555175`; plan `full`, seed
+20261127). The runner's premise was a passing emulated run on the same
+product digest (`emulated_sc_913cf44e`, digest `9f690950...`: PASS 84,
+KNOWN-FAIL 2, NOT-RUN 3). Its test and can-fail: the self-test (45 checks,
+OK) and the can-fail (31 of 31 caught). The gen-inhibit tester reviewed
+its handling of the reviewer's findings F1-F4 and the label guard at
+`97437f10` and agreed on every point. **Rigs:** the vehicle segment (CAN1)
+with the X2's TWAI port, the Kvaser, the PCAN and canmain. Ack (the older
+phases): the Kvaser's link up at 500k (the witness), the PCAN in normal
+mode (the flood's sender). Noack (m1-m3): the Kvaser's link down, the PCAN
+PASSIVE (the witness); the hold's acknowledging node is canmain, held in
+libusb mode for the arm and opened inside each call with a hold.
+**Host:** madhouse-debian, in `bench.slice`, the runner holding the bench
+lock. **Resource record:** clean over the check, 10:46:41 to 10:56:31
+(`bench.slice` CPU pressure 0.3 %, at most 2.2 %; no memory or IO
+pressure; no major faults; longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_probe_35b59913/`,
+the runner's record (`record.json`, `80555b6c...24cfabcf`; `index.txt`,
+`478e06e7...8a0dd0d7`), and in `b-s3probe/t19-probe/`: `t19-probe.txt`
+(`5333c6be...0e40ce8756`), `t19-probe.json` (`45b907b5...0e8f59c1`, every
+answer and witness row) and `check.log` (`cfc8a2a3...fe49af14`).
+
+The runner's verdict is FAIL (the driver's exit 1). The older phases'
+outcomes are `txabort_analysis.summarise()`'s classes.
+
+| Arm | Result | What was tested and observed |
+|---|---|---|
+| `quiet` | MEASURED | Ack rig, nothing sent, 3 s: 0 frames, 0 error frames on the Kvaser. |
+| `control` | MEASURED | `phase=control reps=5 settle=20`: 5 trials, all "abort on empty buffer". |
+| `noabort` | MEASURED | `phase=noabort reps=10 settle=20`: 10 trials, all "completed (no abort)". |
+| `idle` | MEASURED | `phase=abort gate=off reps=3 d0=0 d1=400 step=20 settle=5`: 63 trials; 37 "transmitting, abort was a no-op, completed", 26 "buffer already free, frame had gone". |
+| `held` | MEASURED | `gate=rs reps=20 d0=15 d1=15 settle=10`, the flood (0x300-0x302, 3977 frames/s witnessed): 20 trials, all "awaiting, aborted, not on the wire"; the buffer cleanup freed the buffer on 20 of 20. |
+| `contend` | MEASURED | `gate=off reps=6 d0=0 d1=60 step=5 settle=5`, the flood: 78 trials; 69 "awaiting, aborted, not on the wire", 6 "ABORT HAD NO EFFECT: still in the buffer, no completion, not on the wire", 3 "in arbitration, lost, then aborted out; reported as success"; the cleanup freed the buffer on 78 of 78. |
+| `retry` | MEASURED | `contend`'s arguments with `retry=1`, the flood: 78 trials; 66 "awaiting, aborted, not on the wire", 12 "in arbitration, lost, then aborted out; reported as success"; the cleanup ran on 78 rows (6 on entry), freed the buffer on 72 and FAILED on 6, where `msgs_to_tx` was still 1 after 5 ms. |
+| `unacked`, positive control | PASS | 6 control calls (m1 with a 2 s hold): 3 judged, and each held frame went out while the node acknowledged; 3 void. |
+| `unacked`, holds | as expected where judged | M2: 14 held frames went out and 36 freed frames did not. M3 at 20, 100 and 200 us: 2, 4 and 3 held frames went out and 10, 16 and 13 freed frames did not. No judged trial was not as expected, and no trial differed from the device's report. 123 of the 226 holds are void: the node was still up 1.5 to 150 ms after the hold ended, or (on the host's clock) up to 0.131 s after the hold's earliest end. canmain's open returned 1.28 to 1.61 s after its call (median 1.47 s); `unacked_judge` allows 1.2 s (`NODE_OPEN_S`). |
+| `unacked`, m1 | MEASURED | 12 trials (6 with interrupts off, 6 on): 96 resends with TS held while error-active, in each set; error-passive idles 15.4 to 16.6 us. |
+| `unacked`, M2 and M3 frees | MEASURED | M2: error-active 2 aborts, both freed, 260.5 to 261.3 us after the abort; error-passive 69, all freed, 2.6 to 5.5 us. M3, error-passive, freed after 238.0 to 239.4 us (20 us delay), 158.2 to 159.6 us (100), 57.6 to 58.8 us (200); every abort freed the buffer. 28 M2 and 24 M3 trials had no abort (`wait_timeout`). |
+| `unacked`, calls | FAIL | 238 calls; 2 had no answer within 15 s: `M2a29` (call 17, `phase=m2 wait_att=11 hold_ms=2000`) and `M3p20_17` (call 35, `phase=m3 wait_att=19 delay_us=20 hold_ms=2000`). The board did not restart: no `@HELLO` came, and the next answers' `uptime_us` runs on with the host's clock. The resource record is clean over 10:48:30 to 10:50:10. The driver keeps no raw serial log, so the record does not show whether the board did not answer or the answer was lost on the serial link. `M3p20_17` also had no answer in run `bench_probe_eee1d24c_5`, as call 35 of the same plan. Every other call's echo matched; `stack_free_min` 4184 on every answered call. |
+
+Earlier runs on the same build are not evidence: `bench_probe_eee1d24c`
+and `_2` to `_4` were NOT-RUN or VOID because the PCAN did not open (the
+host's pcan driver could not allocate its receive queue, `page allocation
+failure: order:7`), and in `bench_probe_eee1d24c_5` the hold's node was
+the Kvaser's link through canctl, which came up 1.2 to 2.6 s after each
+call, so every hold was void (fixed in `35b59913`).
