@@ -17,15 +17,20 @@
  *   status not recorded  reports 0 for the status at entry
  *   counters not read    reports 0 for the error counters
  *   stalls a core        (one core) calls esp_cpu_stall()
+ *   resets a core        (one core) calls esp_rom_software_reset_cpu()
  *
  * Built with -DT12_STANDIN_TWO_CORES (the S3), it first stalls the other
  * core, unless its stall fields show it stalled already (T12, added
- * 2026-11-27), and these break that:
+ * 2026-11-27), and resets that core just before it stalls it (T12, added
+ * 2026-11-28); these break that:
  *
- *   no stall             never stalls the other core
- *   stall after steps    stalls it only after T12's steps
+ *   no stall             never stalls the other core (still resets it)
+ *   stall after steps    resets and stalls it only after T12's steps
  *   restalls             stalls it even when it is stalled already
  *   unstalls             starts it again at the end
+ *   no core reset        stalls the other core without resetting it
+ *   reset after stall    resets the other core after it stalls it
+ *   resets own core      resets its own core in place of the other
  *
  *   make -C shared/twai_port/test t12-standins
  */
@@ -60,9 +65,13 @@ static bool other_stalled(int core)
 
 static void stall_other(void)
 {
-    const int other = esp_cpu_get_core_id() == 0 ? 1 : 0;
-    if (broken("no stall")) { return; }
-    if (!other_stalled(other) || broken("restalls")) { esp_cpu_stall(other); }
+    const int self = esp_cpu_get_core_id();
+    const int other = self == 0 ? 1 : 0;
+    if (other_stalled(other) && !broken("restalls")) { return; }
+    if (broken("resets own core")) { esp_rom_software_reset_cpu(self); }
+    else if (!broken("no core reset") && !broken("reset after stall")) { esp_rom_software_reset_cpu(other); }
+    if (!broken("no stall")) { esp_cpu_stall(other); }
+    if (broken("reset after stall")) { esp_rom_software_reset_cpu(other); }
 }
 #endif
 
@@ -76,6 +85,7 @@ esp_err_t t12_standin_restart_stop(can_port_restart_report_t *out)
     if (!broken("stall after steps")) { stall_other(); }
 #else
     if (broken("stalls a core")) { esp_cpu_stall(1); }
+    if (broken("resets a core")) { esp_rom_software_reset_cpu(1); }
 #endif
     e = steps(out);
 #ifdef T12_STANDIN_TWO_CORES
