@@ -22,9 +22,13 @@ check-env  the IDF environment check (shared/tools R32): IDF_PATH set and
 release    a release build (that spec's section 3), with REVERSE_IT_DIR
            set; throttled, from an Idle shell, as `release --jobs 1`
            (AGENTS.md "Builds during wall-clock tests").
-build      a dev build of one variant (R31). gen-inhibit's vtrux_build.json
-           lists no variants until gen-inhibit's stage (b), so until then
-           it is refused, naming the empty list.
+build      a dev build of one variant (R31), in firmware/build/<variant>.
+           The variants are firmware/vtrux_build.json's (port stage (b),
+           2026-11-28): the bench images, each with the -D options it was
+           built with before (man, man2, rt, rxq, txabort, abortwin, flt,
+           autoarm, and the stock-feature images fmqtt ... fslcan). A
+           variant not listed is refused, naming the list. wican_prod is
+           the release build, not a variant.
 
 The project is gen-inhibit/firmware/, the IDF build root beside this script,
 which holds shared_pins.json and CMakeLists.txt; release and build are given
