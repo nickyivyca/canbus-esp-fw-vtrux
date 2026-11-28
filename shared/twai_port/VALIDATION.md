@@ -313,8 +313,11 @@ verification"; charge-interposer reviewer, 2026-10-31).
   by the charge-interposer reviewer): the basis above was read from
   v5.4.1. In ESP-IDF v5.4.2 `twai_hal_stop` (`twai_hal.c:94-98`) writes
   no REC; it only changes the mode to freeze it. The 0 is written by
-  `twai_hal_start` in normal mode (`:87`, under
-  `CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM`), and by `twai_hal_init` (`:37`).
+  `twai_hal_start` in normal mode (`:87`, outside the
+  `CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM` block: with the option on, in
+  every mode but listen-only; with it off, in every mode), and by
+  `twai_hal_init` (`:37`). The gen-inhibit reviewer checked the cited
+  lines, 2026-11-28.
   The spec's "as the driver does at stop" became "as the driver does at a
   start in normal mode" (user, 2026-11-28). The written values, 128 in and
   0 out, are unchanged.
