@@ -20,6 +20,17 @@
 // "@HELLO s3probe version=<v> elf_sha256=<64 lowercase hex> idf=<v>" from
 // the app descriptor, the form the standalone test images use and
 // bench_identify.py's HELLO_RE reads. The same line is printed at boot.
+//
+// EACH LINE ENDS WITH A ZERO-LENGTH USB PACKET. Serial is the S3's USB
+// Serial/JTAG through Arduino's HWCDC, which sends the bytes in packets of
+// at most 64 and sends no zero-length packet after a full one. The host
+// takes a 64-byte packet as part of a longer transfer, so a line whose last
+// packet is a full 64 bytes stays in the host's buffer until the board sends
+// more (ESP-IDF v5.4.2 hal/esp32s3 usb_serial_jtag_ll.h, at
+// usb_serial_jtag_ll_txfifo_flush(); its own console sends the zero-length
+// packet, usb_serial_jtag_vfs.c). endLine() waits for HWCDC to hand over the last bytes and for the host to
+// take them, then sends the zero-length packet. After a short last packet it
+// is an empty transfer, which the host ignores.
 #include <Arduino.h>
 
 #include <stdio.h>
@@ -27,6 +38,7 @@
 
 #include "esp_app_desc.h"
 #include "esp_idf_version.h"
+#include "hal/usb_serial_jtag_ll.h"
 
 #include "board_ports.h"
 #include "restart_guard.h"
@@ -39,6 +51,9 @@ namespace {
 constexpr size_t S3P_CDC_TX_RING_BYTES = 8192;
 constexpr uint32_t S3P_CDC_TX_TIMEOUT_MS = 2000;
 constexpr size_t S3P_LINE_MAX = 255;
+// The wait for the host to take the last packet, before the zero-length one.
+// The host polls every 1 ms frame; ESP-IDF's console waits 50 ms.
+constexpr uint32_t S3P_ZLP_WAIT_MS = 50;
 
 char s_line[S3P_LINE_MAX + 1];
 size_t s_len = 0;
@@ -50,6 +65,23 @@ bool emit(void *ctx, const char *s, size_t n) {
 }
 
 void flush() { Serial.flush(); }
+
+// The end of a line: the zero-length packet (the header comment says why).
+// Serial.flush() returns once HWCDC's ring is empty, its last bytes in the
+// hardware FIFO; the FIFO reads writable once the host has taken them; a
+// flush of the empty FIFO then sends the zero-length packet. If the host
+// takes nothing within S3P_ZLP_WAIT_MS, nothing more is sent.
+void endLine() {
+  Serial.flush();
+  const uint32_t t0 = millis();
+  while (!usb_serial_jtag_ll_txfifo_writable()) {
+    if (millis() - t0 >= S3P_ZLP_WAIT_MS) {
+      return;
+    }
+    delay(1);
+  }
+  usb_serial_jtag_ll_txfifo_flush();
+}
 
 void hello() {
   const esp_app_desc_t *d = esp_app_get_description();
@@ -105,6 +137,7 @@ void setup() {
   Serial.printf("{\"s3probe\":\"MEASUREMENT BUILD, never for the truck\","
                 "\"init\":%d}\n", static_cast<int>(e));
   hello();
+  endLine();
 }
 
 void loop() {
@@ -121,6 +154,7 @@ void loop() {
         } else {
           twai_port_t19_line(s_line, s_too_long);
         }
+        endLine();
       }
       s_len = 0;
       s_too_long = false;
