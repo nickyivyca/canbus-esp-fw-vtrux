@@ -3,7 +3,8 @@
  * (SPEC.md T11; README.md's unit/ row). Each case sets what every call returns
  * and reads back the calls the port made, in order. The stub has no states,
  * raises no alerts and does no arbitration of its own: a status read returns
- * the next scripted status, whatever was called before it.
+ * the next scripted status, whatever was called before it, unless the case
+ * hooks it (below).
  */
 #ifndef STUB_H
 #define STUB_H
@@ -73,6 +74,20 @@ typedef struct {
     uint32_t timer_per_read_us;
     int64_t timer_extra_us;
     int timer_reads;
+
+    /*
+     * A case's own hooks, each NULL unless the case sets it, as
+     * stub_twai_dev's on_enter_reset and on_abort are. The stub keeps no
+     * state for them: a case that needs the driver's state keeps it itself
+     * (test_twai_port_s3.c, the driver model). on_transmit runs after a send
+     * the stub accepts; on_status fills a status read and returns true to
+     * take the script's place; on_driver_reset runs at an install, a start
+     * and a stop.
+     */
+    void (*on_transmit)(void);
+    void (*on_clear_tx)(void);
+    bool (*on_status)(twai_status_info_t *out);
+    void (*on_driver_reset)(void);
 } stub_t;
 
 extern stub_t stub;
@@ -85,5 +100,4 @@ void stub_status(int n, const twai_status_info_t *seq);
 const char *stub_calls(void);
 /* How many times `name` was called. */
 int stub_count(const char *name);
-
 #endif

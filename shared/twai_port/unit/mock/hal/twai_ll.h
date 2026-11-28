@@ -7,7 +7,9 @@
  * and the enter-reset command, recorded with the status it was written at;
  * the scripted 2 us wait (stub.c's esp_rom_delay_us) is what changes the
  * status. For the kept-driver switch (T14, T15): the mode written, the REC
- * written and the exit from reset mode, each recorded.
+ * written and the exit from reset mode, each recorded. The case may hook the
+ * entry to reset mode and the abort command (on_enter_reset, on_abort): the
+ * stub's driver model does (stub.h).
  */
 #ifndef MOCK_TWAI_LL_H
 #define MOCK_TWAI_LL_H
@@ -28,6 +30,7 @@ typedef struct {
     int rec_writes;
     bool rec_set_in_reset;      /* the last REC write was in reset mode */
     void (*on_enter_reset)(void);   /* the case's look at that moment, or NULL */
+    void (*on_abort)(void);         /* after the abort is recorded, or NULL */
 } twai_dev_t;
 extern twai_dev_t stub_twai_dev;
 extern int stub_delays;         /* esp_rom_delay_us() calls so far */
@@ -36,7 +39,14 @@ extern int stub_delays;         /* esp_rom_delay_us() calls so far */
 #define TWAI_LL_STATUS_RS  (0x1 << 4)
 #define TWAI_LL_STATUS_TS  (0x1 << 5)
 static inline uint32_t twai_ll_get_status(twai_dev_t *hw) { return hw->status; }
-static inline void twai_ll_set_cmd_abort_tx(twai_dev_t *hw) { hw->abort_cmds++; }
+static inline void twai_ll_set_cmd_abort_tx(twai_dev_t *hw)
+{
+    hw->abort_cmds++;
+    if (hw->on_abort != 0)
+    {
+        hw->on_abort();
+    }
+}
 static inline bool twai_ll_is_in_reset_mode(twai_dev_t *hw) { return hw->reset_mode; }
 static inline uint32_t twai_ll_get_tec(twai_dev_t *hw) { return hw->tec; }
 static inline uint32_t twai_ll_get_rec(twai_dev_t *hw) { return hw->rec; }

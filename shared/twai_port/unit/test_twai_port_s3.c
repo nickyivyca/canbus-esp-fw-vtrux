@@ -311,6 +311,152 @@ static void case_switch_driver_stuck(void)
     CHECK(s_tx_failed_skip == 0);
 }
 
+/*
+ * THE DRIVER MODEL, for the case below only, through the stub's hooks (the
+ * stub stays stateless). It keeps what ESP-IDF v5.4.2 keeps for the frames
+ * to send: the driver's count (twai.c tx_msg_count, read as msgs_to_tx) and
+ * the HAL's buffer-occupied flag, which only a transmit interrupt clears
+ * (twai_hal_iram.c:66-71; the errata option that also clears it on other
+ * interrupts is not set on the S3).
+ * - A send with the count 0 writes the frame to the buffer: the flag is set
+ *   and the status reads m_sent_status. Every send adds 1.
+ * - Clearing the transmit queue sets the count to 1 if the flag is set,
+ *   else 0 (twai.c:886).
+ * - Reset mode entered with TBS = 0 and TS = 1 drops the frame: TBS reads 1
+ *   and no interrupt comes (T19 run bench_t19_78e019b8).
+ * - An abort with TBS = 0 frees the buffer at once, for the attempt's end,
+ *   and the transmit interrupt runs: the flag is cleared, the count goes
+ *   down 1, a transmit failure is counted and its alert raised, and with
+ *   frames left the next is written.
+ * - An install, a start or a stop sets the count to 0 and clears the flag.
+ */
+static int m_count, m_written;
+static bool m_occupied;
+static uint32_t m_tx_failed, m_sent_status;
+
+HELPER void m_write(void)
+{
+    m_occupied = true;
+    m_written++;
+    stub_twai_dev.status = m_sent_status;
+}
+
+HELPER void m_on_transmit(void)
+{
+    if (m_count == 0)
+    {
+        m_write();
+    }
+    m_count++;
+}
+
+HELPER void m_on_clear_tx(void)
+{
+    m_count = m_occupied ? 1 : 0;
+}
+
+HELPER bool m_on_status(twai_status_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->state = TWAI_STATE_RUNNING;
+    out->msgs_to_tx = (uint32_t)m_count;
+    out->tx_failed_count = m_tx_failed;
+    return true;
+}
+
+HELPER void m_on_driver_reset(void)
+{
+    m_count = 0;
+    m_occupied = false;
+    stub_twai_dev.status = ST_TBS;
+}
+
+HELPER void m_on_enter_reset(void)
+{
+    const uint32_t s = stub_twai_dev.status;
+    if (!(s & ST_TBS) && (s & ST_TS))
+    {
+        stub_twai_dev.status = ST_TBS;
+    }
+}
+
+HELPER void m_on_abort(void)
+{
+    if (stub_twai_dev.status & ST_TBS)
+    {
+        return;
+    }
+    stub_twai_dev.status = ST_TBS;
+    if (m_occupied)
+    {
+        m_occupied = false;
+        m_count--;
+        m_tx_failed++;
+        stub.alerts |= TWAI_ALERT_TX_FAILED;
+        if (m_count > 0)
+        {
+            m_write();
+        }
+    }
+}
+
+/* Turn the model on: the buffer free, nothing held; a written frame then
+ * reads `sent_status`. reset() turns it off (stub_reset() clears the hooks). */
+HELPER void model_on(uint32_t sent_status)
+{
+    m_sent_status = sent_status;
+    m_on_driver_reset();
+    m_tx_failed = 0;
+    m_written = 0;
+    stub.on_transmit = m_on_transmit;
+    stub.on_clear_tx = m_on_clear_tx;
+    stub.on_status = m_on_status;
+    stub.on_driver_reset = m_on_driver_reset;
+    stub_twai_dev.on_enter_reset = m_on_enter_reset;
+    stub_twai_dev.on_abort = m_on_abort;
+}
+
+/*
+ * T17 on the driver model (above), from T19 run bench_t19_78e019b8: on a
+ * bus where no node acknowledges, the head frame is in transmission (TS = 1)
+ * when the switch comes. Reset mode entered then drops it with no transmit
+ * interrupt, so ESP-IDF v5.4.2's driver keeps counting it: a later send
+ * waits behind it, and a later switch counts it again. Whatever the fix,
+ * after the switch the driver holds no frame, each frame is counted once
+ * and not also as a transmit failure, a second switch counts none, and a
+ * send in normal mode goes to the buffer.
+ */
+static void case_switch_head_in_transmission(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    model_on(ST_TS);
+    send_ids(0x50, 3);
+    CHECK(m_count == 3 && m_written == 1);
+    clear_log();
+
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(m_count == 0);                    /* the driver holds no frame */
+    CHECK(!r.driver_tx_stuck && !r.abort_timed_out);
+    CHECK(r.held == 3 && s_count.tx_discarded_switch == 3);
+    CHECK(s_seen == 3 && s_seen_id[0] == 0x50 && s_seen_id[1] == 0x51
+          && s_seen_id[2] == 0x52);
+    can_port_status_t s;
+    CHECK(twai_port_status(&s) == ESP_OK && s.tx_failed == 0);
+
+    /* Back to normal and to listen-only again, with nothing sent. */
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    r = last();
+    CHECK(r.held == 0 && s_count.tx_discarded_switch == 3 && s_seen == 3);
+
+    /* In normal mode a send goes to the buffer, not behind a lost frame. */
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    const int written = m_written;
+    send_ids(0x60, 1);
+    CHECK(m_written == written + 1 && m_count == 1);
+}
+
 /* The head aborted, but the driver never counts it: the wait is bounded, and
  * the failure the driver never counted is not taken off a later real one. */
 static void case_switch_abort_never_seen(void)
@@ -664,6 +810,7 @@ int main(void)
         { "switch_keeps_earlier_failure", case_switch_keeps_earlier_failure },
         { "switch_driver_stuck", case_switch_driver_stuck },
         { "switch_abort_never_seen", case_switch_abort_never_seen },
+        { "switch_head_in_transmission", case_switch_head_in_transmission },
         { "switch_abort_wait_elapsed", case_switch_abort_wait_elapsed },
         { "switch_abort_wait_elapsed_freed", case_switch_abort_wait_elapsed_freed },
         { "switch_to_normal", case_switch_to_normal },
