@@ -1031,6 +1031,84 @@ static void case_abort_unacked(void)
     CHECK(twai_fake_aborted_attempts() == 1 && twai_fake_tx_pending() == 0);
 }
 
+/* twai_fake_set_arb_loss(): an 8-byte standard frame at 500k is 222 us. */
+static void case_arb_loss(void)
+{
+    twai_message_t m = msg(0x100, 8);
+    twai_dev_t *hw = TWAI_LL_GET_HW(0);
+    twai_status_info_t s;
+    const uint32_t al = TXALERTS | TWAI_ALERT_ARB_LOST;
+    g_case = "no lost arbitration by default: an abort on an acknowledged frame on the wire, sent, none counted";
+    up(TWAI_MODE_NORMAL, 5, 5, al, true);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(10);
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(212);
+    CHECK(twai_fake_wire_count() == 1 && read_alerts() == TWAI_ALERT_TX_SUCCESS);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 0);
+
+    g_case = "ABORTED set, no abort: the frame is sent, no arbitration lost";
+    up(TWAI_MODE_NORMAL, 5, 5, al, true);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_ABORTED);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(222);
+    CHECK(twai_fake_wire_count() == 1 && read_alerts() == TWAI_ALERT_TX_SUCCESS);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 0 && twai_fake_arb_lost_aborted() == 0);
+
+    g_case = "ABORTED: out at the attempt's end, never on the wire, TX_SUCCESS and ARB_LOST, counted once";
+    up(TWAI_MODE_NORMAL, 5, 5, al, true);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_ABORTED);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    m.identifier = 0x101;
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(10);
+    CHECK((twai_ll_get_status(hw) & TXBITS) == TWAI_LL_STATUS_TS);
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(211);                         /* 221 */
+    CHECK(twai_fake_arb_lost_aborted() == 0 && twai_fake_tx_pending() == 2);
+    twai_fake_advance(1);                           /* 222 */
+    CHECK(twai_fake_arb_lost_aborted() == 1 && twai_fake_arb_lost_resent() == 0);
+    CHECK(read_alerts() == (TWAI_ALERT_TX_SUCCESS | TWAI_ALERT_ARB_LOST));
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 1 && s.tx_failed_count == 0
+          && s.bus_error_count == 0 && s.msgs_to_tx == 1);
+    CHECK(twai_fake_wire_count() == 0 && twai_fake_sent(0)->t_done == -1);
+
+    g_case = "ABORTED: the next frame, loaded at 222, loses arbitration at its own abort too";
+    twai_fake_advance(10);                          /* 232: 0x101 on the wire */
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(212);                         /* 444 */
+    CHECK(twai_fake_arb_lost_aborted() == 2 && twai_fake_wire_count() == 0);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 2 && s.msgs_to_tx == 0);
+
+    g_case = "ABORTED: a new driver counts from 0";
+    {
+        twai_general_config_t g = gcfg(TWAI_MODE_NORMAL, 5, 5, al);
+        CHECK(twai_stop() == ESP_OK && twai_driver_uninstall() == ESP_OK);
+        CHECK(twai_driver_install(&g, &T500, &FALL) == ESP_OK);
+        CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 0);
+    }
+
+    g_case = "RESENT: the abort has no effect; resent at 222 and on the wire once at 444; a second abort loses nothing more";
+    up(TWAI_MODE_NORMAL, 5, 5, al, true);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_RESENT);
+    m.identifier = 0x100;
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(10);
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(212);                         /* 222: lost, resent */
+    CHECK(twai_fake_arb_lost_resent() == 1 && twai_fake_arb_lost_aborted() == 0);
+    CHECK(read_alerts() == TWAI_ALERT_ARB_LOST && twai_fake_tx_pending() == 1);
+    CHECK((twai_ll_get_status(hw) & TXBITS) == TWAI_LL_STATUS_TS);
+    twai_fake_advance(78);                          /* 300 */
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(143);                         /* 443 */
+    CHECK(twai_fake_wire_count() == 0);
+    twai_fake_advance(1);                           /* 444 */
+    CHECK(twai_fake_wire_count() == 1 && read_alerts() == TWAI_ALERT_TX_SUCCESS);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 1 && s.msgs_to_tx == 0);
+    CHECK(twai_fake_arb_lost_resent() == 1);
+}
+
 static void case_ack_errors_and_flags(void)
 {
     twai_message_t m = msg(0x100, 8);
@@ -1256,6 +1334,7 @@ int main(void)
     case_ll_switch();
     case_reset_tx();
     case_abort_unacked();
+    case_arb_loss();
     case_ack_errors_and_flags();
     case_switch_s3();
     case_two_cores();

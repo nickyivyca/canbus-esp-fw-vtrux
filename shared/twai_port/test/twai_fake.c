@@ -157,6 +157,7 @@ static bool     g_phantom;
 static bool     g_abort_pend;
 static int64_t  g_attempts;
 static uint32_t g_buf_loads;    /* frames put in the buffer, ever */
+static bool     g_buf_arb_done; /* the frame in the buffer lost arbitration once (twai_fake_set_arb_loss) */
 
 /* Knobs. */
 static twai_fake_tx_timing_t g_timing;
@@ -178,6 +179,7 @@ static bool     g_misreport;
 static twai_fake_reset_tx_t      g_reset_tx;
 static twai_fake_abort_report_t  g_abort_report;
 static bool     g_ack_errors;
+static twai_fake_arb_loss_t      g_arb_loss;
 
 /* Logs and counts. */
 static flog_t   g_sent, g_wire;
@@ -203,6 +205,7 @@ static int      g_ll_rm_entries, g_ll_unclocked;
 static uint32_t g_cut_reset, g_reg_reads, g_reg_unknown;
 static int      g_ll_outside_reset, g_ll_exit_misused, g_ll_rec_reads;
 static uint32_t g_active_flags, g_reset_kept, g_reset_released, g_aborted_attempts;
+static uint32_t g_arb_lost, g_arb_lost_aborted, g_arb_lost_resent;
 #define RECLOGMAX 64
 static uint32_t g_rec_log[RECLOGMAX];
 static int      g_n_rec_log;
@@ -416,6 +419,7 @@ static void put_in_buf(const qframe_t *q, int64_t start)
     g_abort_pend = false;
     g_attempts = 0;
     g_buf_loads++;
+    g_buf_arb_done = false;
 }
 
 static void load_next(int64_t start)
@@ -559,6 +563,38 @@ static void retry_attempts(int64_t t, bool ignore_air)
     }
 }
 
+/* An abort issued on an acknowledged frame on the wire, with the knob set
+ * (twai_fake_set_arb_loss): at the end of its attempt it has lost
+ * arbitration, once per frame. The driver counts it (arb_lost_count) and
+ * raises ARB_LOST, unless its interrupt is held. Then:
+ *   ABORTED  the pending abort takes the frame out of the buffer, never on
+ *            the wire, reported TX_SUCCESS (abort_remove: TCS set);
+ *   RESENT   the abort has no effect: the frame is resent from then, as one
+ *            nobody aborted, and is sent one air time later.
+ * T19 run bench_probe_35b59913 on the S3 (phase contend, the PCAN's flood):
+ * of 9 aborts issued with TS set on a frame that lost arbitration, 3 were
+ * aborted out and reported TX_SUCCESS, 6 stayed in the buffer with no
+ * completion. */
+static void arb_lost_at(int64_t t)
+{
+    g_buf_arb_done = true;
+    if (!isr_blocked())
+    {
+        g_arb_lost++;
+        raise_alert(TWAI_ALERT_ARB_LOST);
+    }
+    if (g_arb_loss == TWAI_FAKE_ARB_LOSS_ABORTED)
+    {
+        g_arb_lost_aborted++;
+        abort_remove(t);
+        return;
+    }
+    g_arb_lost_resent++;
+    g_abort_pend = false;
+    g_buf_start = t;
+    g_attempts = 0;
+}
+
 /* Run the transmit side up to `t` (TIMED), or as far as it can go now
  * (INSTANT, and HELD's flush). */
 static void tx_advance(int64_t t, bool ignore_air)
@@ -580,6 +616,11 @@ static void tx_advance(int64_t t, bool ignore_air)
         }
         done = ignore_air ? t : g_buf_start + air_for(&g_buf.f);
         if (!ignore_air && t < done) { return; }
+        if (g_abort_pend && !failed && g_arb_loss != TWAI_FAKE_ARB_LOSS_NONE && !g_buf_arb_done)
+        {
+            arb_lost_at(done);
+            continue;
+        }
         if (failed && g_ack_errors && g_hw_mode == TWAI_MODE_NORMAL && !g_acked) { bus_errors(1); }
         complete_buf(done, failed);
     }
@@ -697,6 +738,7 @@ esp_err_t twai_driver_install(const twai_general_config_t *g,
     g_alerts_enabled = g->alerts_enabled;
     g_alerts_triggered = 0;
     g_alert_sem = false;
+    g_arb_lost = 0;     /* a new driver object, its counts 0 (twai.c, twai_driver_install) */
     g_rx_missed = g_rx_overrun = g_tx_failed = g_bus_errors = 0;
     g_buf_full = false;
     fifo_size(&g_txq, (int)g->tx_queue_len);
@@ -1003,6 +1045,7 @@ static void fill_status(twai_status_info_t *s)
     s->rx_missed_count = g_rx_missed;
     s->rx_overrun_count = g_rx_overrun;
     s->bus_error_count = g_bus_errors;
+    s->arb_lost_count = g_arb_lost;
     s->state = g_state;
 }
 
@@ -1579,6 +1622,7 @@ void twai_fake_misreport_msgs_to_tx(bool on) { g_misreport = on; }
 void twai_fake_set_reset_tx(twai_fake_reset_tx_t b) { catch_up(); g_reset_tx = b; }
 void twai_fake_set_abort_report(twai_fake_abort_report_t r) { catch_up(); g_abort_report = r; }
 void twai_fake_set_ack_errors(bool on) { catch_up(); g_ack_errors = on; }
+void twai_fake_set_arb_loss(twai_fake_arb_loss_t a) { catch_up(); g_arb_loss = a; }
 
 /* ---------------------------------------------------------- inspection -- */
 
@@ -1663,6 +1707,8 @@ uint32_t twai_fake_active_error_flags(void) { return g_active_flags; }
 uint32_t twai_fake_tx_kept_by_reset(void) { return g_reset_kept; }
 uint32_t twai_fake_tx_released_by_reset(void) { return g_reset_released; }
 uint32_t twai_fake_aborted_attempts(void) { return g_aborted_attempts; }
+uint32_t twai_fake_arb_lost_aborted(void) { return g_arb_lost_aborted; }
+uint32_t twai_fake_arb_lost_resent(void) { return g_arb_lost_resent; }
 
 /* --------------------------------------------------------------- reset -- */
 
@@ -1687,13 +1733,14 @@ void twai_fake_reset(void)
     g_rm_ll = false;
     g_rx_busy_until = 0;
     g_hw_mode = TWAI_MODE_NORMAL;
-    g_buf_tr = g_phantom = g_abort_pend = false;
+    g_buf_tr = g_phantom = g_abort_pend = g_buf_arb_done = false;
     g_attempts = 0;
 
     g_timing = TWAI_FAKE_TX_TIMED;
     g_reset_tx = TWAI_FAKE_RESET_TX_KEEP;
     g_abort_report = TWAI_FAKE_ABORT_REPORTS_SUCCESS;
     g_ack_errors = false;
+    g_arb_loss = TWAI_FAKE_ARB_LOSS_NONE;
     g_air_us = 0;
     g_n_air_id = 0;
     g_acked = true;
@@ -1726,6 +1773,7 @@ void twai_fake_reset(void)
     g_cut_reset = g_reg_reads = g_reg_unknown = 0;
     g_ll_outside_reset = g_ll_exit_misused = g_ll_rec_reads = 0;
     g_active_flags = g_reset_kept = g_reset_released = g_aborted_attempts = 0;
+    g_arb_lost = g_arb_lost_aborted = g_arb_lost_resent = 0;
     g_n_rec_log = 0;
     g_stalled[0] = g_stalled[1] = false;
     g_stall_calls = g_unstall_calls = g_stall_misused = g_restalls = 0;
@@ -1850,6 +1898,12 @@ static const twai_fake_assumption_t k_assumptions[] = {
      "a bus error on a controller on the bus with both counters below 128 sends "
      "an active error flag, in listen-only too; an unacknowledged attempt raises "
      "a bus error only with twai_fake_set_ack_errors()"},
+    {TWAI_FAKE_MEASURED, "twai_port T19 run bench_probe_35b59913 (2026-11-28), S3, phase contend",
+     "an abort issued with TS set on a frame that then lost arbitration: 3 of 9 "
+     "aborted out, never on the wire, reported TX_SUCCESS; 6 of 9 left in the "
+     "buffer with no completion. twai_fake_set_arb_loss() gives either "
+     "(ABORTED, RESENT); off by default. The loss falls at the end of the attempt; "
+     "a RESENT frame wins and is sent one air time later (assumed)"},
     {TWAI_FAKE_SOURCE, "soc_caps.h (S3 two cores, C3 one); esp_cpu.h; twai_port T12 (2026-11-27)",
      "the S3's other core can queue frames through the driver until it is stalled; "
      "the C3 has no other core to stall"},
@@ -1857,8 +1911,9 @@ static const twai_fake_assumption_t k_assumptions[] = {
      "a fixed period in the fake's time, through the same driver queue; time passes "
      "for it only in twai_fake_advance() and esp_rom_delay_us()"},
     {TWAI_FAKE_NOT_MODELLED, "nothing here raises them",
-     "arbitration, error frames, the error counters climbing, error passive and "
-     "warning alerts, RECOVERY_IN_PROGRESS, ARB_LOST, dual-filter mode, the "
+     "arbitration (but twai_fake_set_arb_loss()'s one loss at an abort), error "
+     "frames, the error counters climbing, error passive and "
+     "warning alerts, RECOVERY_IN_PROGRESS, dual-filter mode, the "
      "ESP32-only errata workarounds, the DLC > 8 non-compliant frames, and the "
      "error counters' changes at bus-off"},
 };

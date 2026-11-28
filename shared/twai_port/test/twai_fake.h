@@ -231,6 +231,26 @@ uint32_t twai_fake_aborted_attempts(void);
  * in harnesses written before it. */
 void     twai_fake_set_ack_errors(bool on);
 
+/*
+ * A lost arbitration at an abort (twai_port T19 run bench_probe_35b59913, S3,
+ * phase contend: of 9 aborts issued with TS set on a frame that then lost
+ * arbitration, 3 aborted out and reported TX_SUCCESS, 6 left in the buffer).
+ * With the knob set, an acknowledged frame on the wire with an abort pending
+ * loses arbitration at the end of its attempt, once per frame: the driver's
+ * arb_lost_count counts it and ARB_LOST is raised. Then ABORTED: the abort
+ * takes the frame out, never on the wire, reported TX_SUCCESS; RESENT: the
+ * abort has no effect, and the frame is resent and sent one air time later.
+ * NONE (the default): no loss, the frame is sent as normal.
+ */
+typedef enum {
+    TWAI_FAKE_ARB_LOSS_NONE = 0,
+    TWAI_FAKE_ARB_LOSS_ABORTED,
+    TWAI_FAKE_ARB_LOSS_RESENT,
+} twai_fake_arb_loss_t;
+void     twai_fake_set_arb_loss(twai_fake_arb_loss_t a);
+uint32_t twai_fake_arb_lost_aborted(void);
+uint32_t twai_fake_arb_lost_resent(void);
+
 /* Active error flags sent: one per bus error while the controller is on the
  * bus (running, out of reset mode) with both error counters below 128, in
  * listen-only too (the LISTEN_ONLY_DOM errata). */
