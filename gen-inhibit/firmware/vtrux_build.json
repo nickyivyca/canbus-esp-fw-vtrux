@@ -1,4 +1,21 @@
 {
   "project": "gen-inhibit",
-  "shared_components": ["vtrux/wican_v3", "vtrux/wican", "vtrux/debug_logs", "vtrux/can_port", "vtrux/twai_port", "vtrux/restart_guard", "vtrux/diag"]
+  "shared_components": ["vtrux/wican_v3", "vtrux/wican", "vtrux/debug_logs", "vtrux/can_port", "vtrux/twai_port", "vtrux/restart_guard", "vtrux/diag"],
+  "variants": {
+    "man": {},
+    "man2": {},
+    "rt": {"RESTART_GUARD_TEST": "1"},
+    "rxq": {"GI_INSTRUMENT_RXQ": "1"},
+    "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
+    "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"},
+    "flt": {"OTA_HEALTH_FAULT_INJECT": "1"},
+    "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
+    "fmqtt": {"WICAN_FEATURE_MQTT": "ON"},
+    "felm": {"WICAN_FEATURE_ELM327": "ON"},
+    "fmqttelm": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON"},
+    "fautopid": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON", "WICAN_FEATURE_AUTOPID": "ON"},
+    "frealdash": {"WICAN_FEATURE_REALDASH": "ON"},
+    "fall": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON", "WICAN_FEATURE_AUTOPID": "ON", "WICAN_FEATURE_REALDASH": "ON"},
+    "fslcan": {"WICAN_SLCAN_COMMANDS": "ON"}
+  }
 }

@@ -97,7 +97,17 @@ Not from upstream:
   (`project`, `shared_components`: the board, `vtrux/wican_v3`; the
   stock code, `vtrux/wican` and `vtrux/debug_logs`; the CAN port,
   `vtrux/can_port` and `vtrux/twai_port`, since port step 1b; and the
-  restart guard, `vtrux/restart_guard`, since port step 1c).
+  restart guard, `vtrux/restart_guard`, since port step 1c), and since port
+  stage (b) (2026-11-28) its `variants`: the bench images, which
+  `../vtrux_tools.py build <variant>` builds in `build/<variant>` (shared/tools
+  R31). Each variant names the `-D` options its image was built with before:
+  `man` and `man2` none; `rt` `RESTART_GUARD_TEST=1`; `rxq`
+  `GI_INSTRUMENT_RXQ=1`; `txabort` `TWAI_PORT_TXABORT_PROBE=1`; `abortwin`
+  `GI_INSTRUMENT_ABORTWIN=1`; `flt` `OTA_HEALTH_FAULT_INJECT=1`; `autoarm`
+  `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT`; and the stock-feature images
+  for the build checks' refusal pairs, `fmqtt`, `felm`, `fmqttelm`,
+  `fautopid`, `frealdash`, `fall` and `fslcan`, with their `WICAN_*`
+  switches `ON`. The release build, `wican_prod`, is not a variant.
 - `vtrux_checks.json`: the project's data for the shared build checks, the
   tester's.
 - `sdkconfig.log_info`: info-level logging, layered over `sdkconfig` for

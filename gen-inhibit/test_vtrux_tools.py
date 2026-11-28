@@ -14,6 +14,13 @@ unless they name one, and the other commands (check-env, image, digest) get
 nothing added. The stand-in's folder must have no __pycache__ afterwards,
 since one would change the real checkout's digest. Needs git.
 
+RealVariants (port stage (b), 2026-11-28) reads the real
+gen-inhibit/firmware/vtrux_build.json with the pinned tooling itself, from
+its read-only checkout, in a child run with -B: the list is the stage (b)
+set, each listed variant reaches idf.py with its own options and then ninja
+(both replaced by recorders, so nothing is built), and an unlisted one is
+refused, naming the list (shared/tools R31). Needs the pinned checkout.
+
 The run's folder is removed when the run ends, pass or fail, clearing
 read-only flags (git's objects) and with \\?\ paths on Windows; anything it
 cannot remove is printed (AGENTS.md "Removing scratch").
@@ -219,6 +226,105 @@ class Launcher(unittest.TestCase):
         rc, out = self.run_launcher("build", "truck", "--project=elsewhere")
         self.assertEqual(self.args_seen(out),
                          ["build", "truck", "--project=elsewhere"])
+
+
+# Port stage (b) (gen-inhibit reviewer, 2026-11-28): the bench images, each
+# with the -D options baseline_builds.py's DEFS gave it at gen-inhibit/main
+# 74555175, and autoarm with the one wican_autoarm_bench.py names.
+VARIANTS = {
+    "man": {},
+    "man2": {},
+    "rt": {"RESTART_GUARD_TEST": "1"},
+    "rxq": {"GI_INSTRUMENT_RXQ": "1"},
+    "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
+    "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"},
+    "flt": {"OTA_HEALTH_FAULT_INJECT": "1"},
+    "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
+    "fmqtt": {"WICAN_FEATURE_MQTT": "ON"},
+    "felm": {"WICAN_FEATURE_ELM327": "ON"},
+    "fmqttelm": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON"},
+    "fautopid": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON",
+                 "WICAN_FEATURE_AUTOPID": "ON"},
+    "frealdash": {"WICAN_FEATURE_REALDASH": "ON"},
+    "fall": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON",
+             "WICAN_FEATURE_AUTOPID": "ON", "WICAN_FEATURE_REALDASH": "ON"},
+    "fslcan": {"WICAN_SLCAN_COMMANDS": "ON"},
+}
+
+# Run with -B in a child: the pinned tooling's devbuild.build() on the real
+# gen-inhibit/firmware/, with the idf.py and ninja runners replaced by
+# recorders, so nothing is configured or built. argv: the launcher, then the
+# variant names. Prints one line per variant: RAN <json of the two calls> or
+# REFUSED <reason>.
+REAL = r"""
+import importlib.util, json, sys
+spec = importlib.util.spec_from_file_location("launcher", sys.argv[1])
+launcher = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(launcher)
+sys.path.insert(0, launcher.tools_dir())
+from vtrux_build import devbuild
+from vtrux_build.release import Refused
+for v in sys.argv[2:]:
+    calls = []
+    def idf(args, env):
+        calls.append(["idf.py"] + list(args))
+        return 0
+    def ninja(args, env):
+        calls.append(["ninja"] + list(args))
+        return 0
+    try:
+        devbuild.build(launcher.ROOT, v, idf=idf, ninja=ninja)
+    except Refused as e:
+        print("REFUSED " + json.dumps(str(e)))
+    else:
+        print("RAN " + json.dumps(calls))
+"""
+
+
+class RealVariants(unittest.TestCase):
+    """gen-inhibit/firmware/vtrux_build.json read by the pinned tooling
+    itself (R31), from its read-only checkout: each listed variant is passed
+    through with its own options, and an unlisted one is refused, naming the
+    list. Needs the pinned checkout."""
+
+    def run_real(self, *variants):
+        tools = os.path.join(SCRATCH, "RealVariants", "idf-tools")
+        env = dict(os.environ, IDF_PATH=os.path.join(tools, "idf"),
+                   IDF_TOOLS_PATH=tools,
+                   IDF_PYTHON_ENV_PATH=os.path.join(tools, "python_env"),
+                   ESP_ROM_ELF_DIR=os.path.join(tools, "esp-rom-elfs"))
+        r = subprocess.run([sys.executable, "-B", "-c", REAL, LAUNCHER]
+                           + list(variants), capture_output=True, text=True,
+                           env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        lines = [l for l in r.stdout.splitlines()
+                 if l.startswith(("RAN ", "REFUSED "))]
+        self.assertEqual(len(lines), len(variants), r.stdout + r.stderr)
+        return [(l.split(" ", 1)[0], json.loads(l.split(" ", 1)[1]))
+                for l in lines]
+
+    def test_the_list_is_the_stage_b_set(self):
+        with open(os.path.join(HERE, "firmware", "vtrux_build.json"),
+                  encoding="utf-8") as f:
+            self.assertEqual(json.load(f).get("variants"), VARIANTS)
+
+    def test_each_listed_variant_is_passed_through(self):
+        folder = os.path.join(HERE, "firmware", "build")
+        for (kind, calls), v in zip(self.run_real(*VARIANTS), VARIANTS):
+            self.assertEqual(kind, "RAN", (v, calls))
+            d = os.path.join(folder, v)
+            want_idf = ["idf.py", "-B", d]
+            for opt, value in VARIANTS[v].items():
+                want_idf += ["-D", "%s=%s" % (opt, value)]
+            want_idf.append("reconfigure")
+            self.assertEqual(calls, [want_idf, ["ninja", "-C", d, "all"]], v)
+
+    def test_an_unlisted_variant_is_refused_naming_the_list(self):
+        for v in ("nosuch", "wican_prod", "MAN"):
+            [(kind, reason)] = self.run_real(v)
+            self.assertEqual(kind, "REFUSED", (v, reason))
+            self.assertIn("no variant %r" % v, reason)
+            self.assertIn(" ".join(VARIANTS), reason)
 
 
 if __name__ == "__main__":
