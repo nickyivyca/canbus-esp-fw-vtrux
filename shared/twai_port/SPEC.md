@@ -155,7 +155,8 @@ Requirements are numbered T1 to T19. The numbers are stable.
   other core is not started again: the restart follows (added 2026-11-27,
   user). It resets that core before it stalls it, as ESP-IDF's own restart
   does, so that the stall cannot leave a memory lock held by that core
-  (added 2026-11-28, user).
+  (added 2026-11-28, user). A core already stalled at entry is left as it
+  is (added 2026-11-28, user).
 - **T13. The test app.** `twai_port/test_app/` holds the transmit-abort
   probe, moved from gen-inhibit's `gi_txabort_probe.c`: a measurement of
   what the chip's abort command does to a frame awaiting arbitration, to
@@ -188,7 +189,10 @@ Requirements are numbered T1 to T19. The numbers are stable.
   `tx_refused` (T6). A change to or from no-ACK self-test is still T4's.
   The switch is register-level code in T8's file per chip, and is
   available on a chip only once measured there. On any other chip, setting
-  up a port with it fails as "not supported".
+  up a port with it fails as "not supported". If T17's wait for the frame
+  in transmission runs out, a switch to listen-only falls back to T4's
+  teardown, an install in normal mode, and the switch again. The port
+  counts each fallback (T7) (added 2026-11-28, user).
 - **T15. The error counters at a switch.** The switch writes the receive
   error counter in reset mode: 128 on the way into listen-only, as the
   driver's listen-only errata workaround does at start, and 0 on the way
@@ -210,6 +214,16 @@ Requirements are numbered T1 to T19. The numbers are stable.
   frames discarded at a switch, apart from T4's teardown discards. Each
   frame is counted once: a frame the switch aborts is not also counted as
   `tx_failed`.
+
+  At a switch to listen-only, the switch first issues the abort command
+  whenever the driver holds a frame, whatever the transmit buffer's state.
+  It then waits, bounded at 1 ms, until the buffer is free and the driver
+  holds no frame, before it puts the controller into reset mode. A frame
+  that completes its transmission during the wait counts as sent. Where
+  the port cannot tell whether a frame was sent, it counts it as removed.
+  If the wait runs out, the switch falls back as T14 says, and the frames
+  it held still count as frames discarded at a switch, not as T4's
+  teardown discards (added 2026-11-28, user).
 - **T18. The bus-error count is exact up to the switch.** Before a T14
   switch, the port polls its alerts once more after the controller stops
   sending, so T7's bus-error count includes every bus error up to the
