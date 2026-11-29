@@ -272,3 +272,77 @@ host's pcan driver could not allocate its receive queue, `page allocation
 failure: order:7`), and in `bench_probe_eee1d24c_5` the hold's node was
 the Kvaser's link through canctl, which came up 1.2 to 2.6 s after each
 call, so every hold was void (fixed in `35b59913`).
+
+## T19 on the X2's S3: T13's measurements, `txabort` and m1-m3, re-run on the s3probe app with a zero-length packet, tag 2026.11.28.3 (charge-interposer tester, 2026-11-28 PST)
+
+**What it is evidence for:** the same check as the entry above, run again
+on the s3probe app of charge-interposer `deaf269f`, which ends each answer
+with a zero-length USB packet (the charge-interposer reviewer's order,
+2026-11-28: re-run `b-s3probe/t19-probe` on `deaf269f`, and read the raw
+serial log for an answer that arrives late, at the start of the next
+call's output, and for the length of any missing answer). The older phases
+are measured, with no verdict. m1-m3 are judged by the pinned
+`probe_analysis/unacked_judge.py`, as above. **Code tested:** the
+component at tag 2026.11.28.3 (`ae616f84`, the tag `deaf269f` pins), in
+the s3probe dev build of charge-interposer `deaf269f`, made at `deaf269f`:
+ELF sha256 `f1d003e4...ff2422b5`, app sha256 `cc1b0d0b...b1916b56`,
+ESP-IDF v5.4.2. The runner flashed it and read its `@HELLO` `elf_sha256`
+off the wire. Every answer names git `deaf269f`. **Check:**
+`charge-interposer/bench_drivers/bench_t19_probe.py` at `deaf269f`
+(charge-interposer/main; last changed in `0378cd21`, which adds the raw
+serial log), check `b-s3probe/t19-probe` of
+`charge-interposer/bench_suite.py:bench`, run by the shared/bench chain
+runner (tag 2026.11.20) from a clean tracked tree. It loads
+`probe_analysis/` from the pinned tag 2026.11.28.3. The calls and their
+arguments are the same as above (plan `full`, seed 20261127). The runner's
+premise was a passing emulated run on the same product digest
+(`emulated_sc_deaf269f`, digest `6dd4983d...`: PASS 84, KNOWN-FAIL 2,
+NOT-RUN 3). Its test and can-fail: the self-test (54 checks, OK) and the
+can-fail (41 of 41 caught). **Rigs:** as above. **Host:**
+madhouse-debian, in `bench.slice`, the runner holding the bench lock.
+**Resource record:** clean over the check, 16:13:50 to 16:22:45
+(`bench.slice` CPU pressure 0.2 %, at most 0.3 %; no memory or IO
+pressure; no major faults; longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_probe_deaf269f/`,
+the runner's record (`record.json`, `89666898...5e92fdbb`; `index.txt`,
+`c6007c32...44e451b0`), and in `b-s3probe/t19-probe/`: `t19-probe.txt`
+(`bc0f8021...661d19f6`), `t19-probe.json` (`ae0b36f4...fca45e1c`, every
+answer and witness row), `t19-probe.serial.txt` (`2b1a1ec9...81474eee`,
+the raw serial log: rx 772131 bytes, tx 26459 bytes) and `check.log`
+(`e95d0f77...3008f827`).
+
+The runner's verdict is PASS (the driver's exit 0). The older phases'
+outcomes are `txabort_analysis.summarise()`'s classes.
+
+| Arm | Result | What was tested and observed |
+|---|---|---|
+| `quiet` | MEASURED | Ack rig, nothing sent, 3 s: 0 frames, 0 error frames on the Kvaser. |
+| `control` | MEASURED | `phase=control reps=5 settle=20`: 5 trials, all "abort on empty buffer". |
+| `noabort` | MEASURED | `phase=noabort reps=10 settle=20`: 10 trials, all "completed (no abort)". |
+| `idle` | MEASURED | `phase=abort gate=off reps=3 d0=0 d1=400 step=20 settle=5`: 63 trials; 37 "transmitting, abort was a no-op, completed", 26 "buffer already free, frame had gone". |
+| `held` | MEASURED | `gate=rs reps=20 d0=15 d1=15 settle=10`, the flood (0x300-0x302, 3977 frames/s witnessed): 20 trials, all "awaiting, aborted, not on the wire"; the buffer cleanup freed the buffer on 20 of 20. |
+| `contend` | MEASURED | `gate=off reps=6 d0=0 d1=60 step=5 settle=5`, the flood: 78 trials; 69 "awaiting, aborted, not on the wire", 8 "ABORT HAD NO EFFECT: still in the buffer, no completion, not on the wire", 1 "in arbitration, lost, then aborted out; reported as success"; the cleanup ran on 78 rows (1 on entry), freed the buffer on 77 and FAILED on 1, where `msgs_to_tx` was still 1 after 5 ms. |
+| `retry` | MEASURED | `contend`'s arguments with `retry=1`, the flood: 78 trials; 65 "awaiting, aborted, not on the wire", 13 "in arbitration, lost, then aborted out; reported as success"; the cleanup ran on 78 rows (7 on entry), freed the buffer on 71 and FAILED on 7, where `msgs_to_tx` was still 1 after 5 ms. |
+| `unacked`, positive control | PASS | 6 control calls (m1 with a 2 s hold): 3 judged, and each held frame went out while the node acknowledged; 3 void. |
+| `unacked`, holds | as expected where judged | M2: 15 held frames went out and 29 freed frames did not. M3 at 20, 100 and 200 us: 3, 3 and 3 held frames went out and 12, 25 and 21 freed frames did not. No judged trial was not as expected, and no trial differed from the device's report. 112 of the 226 holds are void: the node was still up 11.0 to 121.0 ms after the hold ended, or (on the host's clock) up to 0.129 s after the hold's earliest end. canmain's open returned 1.33 to 1.58 s after its call (median 1.46 s); `unacked_judge` allows 1.2 s (`NODE_OPEN_S`). |
+| `unacked`, m1 | MEASURED | 12 trials (6 with interrupts off, 6 on): 94 resends with TS held while error-active with interrupts off, 96 with them on; error-passive idles 15.4 to 16.6 us. |
+| `unacked`, M2 and M3 frees | MEASURED | M2: no error-active abort; error-passive 70, all freed, 3.7 to 5.7 us after the abort. M3, error-active, 3 at each delay, all freed, after 230.9 to 231.9 us (20 us delay), 150.8 to 153.5 us (100), 51.8 to 52.5 us (200). M3, error-passive, 29 at each delay, all freed, after 238.0 to 239.5 us (20), 158.2 to 159.9 us (100), 57.9 to 60.0 us (200). Every abort freed the buffer. 30 M2 and 24 M3 trials had no abort (`wait_timeout`). |
+| `unacked`, calls | PASS | 238 calls, each answered within 15 s, with its echo matched; `stack_free_min` 4184 on every call. `M2a29` (call 17) and `M3p20_17` (call 35), which had no answer in run `bench_probe_35b59913`, were answered. |
+
+**The raw serial log** (read by hand from `t19-probe.serial.txt`; a
+reading of the run file, not a committed check). The log holds 245
+commands: `HELLO?`, the 6 older phases' commands and the 238 m1-m3 calls.
+Each command's output is the rx bytes up to the next command.
+- No answer arrived late: each of the 244 JSON answers is the first line
+  of its own command's output, and its `cmd` echo names that command. No
+  output holds a line from an earlier call or a partial line. No rx byte
+  came before the first command.
+- No answer is missing, so no missing length was measured. The answer
+  lines are 1868 to 44046 bytes long (newline included). One of them is a
+  multiple of 64 bytes: `M2p09` (call 10), 2816 bytes (44 x 64). Its last
+  byte came 2.037 s after its command, and the next command went 0.051 s
+  later, the same as the calls round it.
+- In this run, `M2a29`'s answer is 2494 bytes and `M3p20_17`'s is 2823
+  bytes, neither a multiple of 64. The lengths of their answers in run
+  `bench_probe_35b59913` are not known: that run had no serial log, and an
+  answer's length changes from run to run.
