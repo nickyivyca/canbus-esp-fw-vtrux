@@ -71,14 +71,17 @@ sessions and the bench scripts they edit cannot change or bypass.
   latched fault (K6). For example, 14 V commanded and 20 V measured. A
   garbled or missing answer is a fault too. At a step down, the check uses
   the higher of the setpoints before and after the write, because the
-  output takes time to fall.
+  output takes time to fall. If the service's own check of the bench log
+  (K8a) fails with an unexpected error while the output is on, the output
+  goes off, read back, and a fault latches (K6) (added 2026-11-28, user).
 - **K6. A latched fault** refuses every command but reads until the user
   clears it by restarting the service (user, 2026-11-11). No session can
   clear it. Each fault is written to the service's log and to the record
   of the run or hand take that held the bench. If the output does not read
   back off when a fault latches, the service keeps sending the off command
-  and reading it back, and logs each attempt, until it reads off (added
-  2026-11-28, user).
+  and reading it back, and logs each attempt, until it reads off, or until
+  the service stops. When the service stops, it always sends the off
+  command once more and reads it back (added 2026-11-28, user).
 - **K7. Only the bench's holder writes** (user, 2026-11-11). Each client
   request carries its role and process ID. The service accepts a write only
   when the bench lock (`SPEC.md`) shows that role and process holding the
@@ -153,6 +156,8 @@ sessions and the bench scripts they edit cannot change or bypass.
     cycles it and identifies the boards again (K8a);
   - how the supply's own over-voltage and over-current protection behave,
     so the user can set K8b;
+  - whether that protection stays on after the supply is power cycled
+    (added 2026-11-28, user);
   - the settle tolerance is measured and set (changed 2026-11-28, user:
     the output is not polled);
   - the 200 mA limit is shown to cover both boards together at their
