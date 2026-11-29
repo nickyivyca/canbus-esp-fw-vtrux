@@ -5,8 +5,8 @@ user's rulings on DEVICES-SPEC section 2 (shared/bench/VALIDATION.md),
 and again the same day for the user's ruling that the install does not
 start the service.
 Written for the gen-inhibit reviewer to put to the user. The user does
-every step, as root, on the bench host (madhouse-debian), except the one
-step 5 marks as the sessions' user's. Sessions cannot do the others, and
+every step, as root, on the bench host (madhouse-debian), except the ones
+sections 1 and 5 mark as the sessions' user's. Sessions cannot do the others, and
 DEVICES-SPEC K1-K2 says they must not be able to.
 
 Sections 1-7 are the install, step 3 of
@@ -31,17 +31,52 @@ host, and never into git (DEVICES-SPEC S3).
 
 ## 1. The pinned code (K1)
 
+The code is an export of the tag's `shared/bench`, with no git link. Do
+not make a git worktree under `/opt`. Root's git refuses the anchor clone,
+which the sessions' user owns ("dubious ownership"). Under sudo it would
+write root-owned files into the anchor's `.git/worktrees/`, which the
+sessions' user cannot remove, and the anchor would list a worktree under
+`/opt`.
+
+As the sessions' user, export the tag to a temporary file:
+
 ```
 git -C <anchor clone> fetch origin
-git -C <anchor clone> worktree add --detach /opt/vtrux-supply/shared-<tag> <tag>
+git -C <anchor clone> archive --format=tar -o <a temp file>.tar <tag> shared/bench
+```
+
+Then, as root, extract it and make it read-only:
+
+```
+mkdir -p /opt/vtrux-supply/shared-<tag>
+tar -xf <a temp file>.tar -C /opt/vtrux-supply/shared-<tag>
 chown -R root:root /opt/vtrux-supply
 chmod -R a-w /opt/vtrux-supply/shared-<tag>/shared
 ```
 
+This gives `/opt/vtrux-supply/shared-<tag>/shared/bench/`, the folder the
+unit's `PYTHONPATH` names (section 6).
+
+Then, as the sessions' user, check that the export is the tag. Each file's
+git blob hash must equal the tag's, and the two file counts must be equal:
+
+```
+cd /opt/vtrux-supply/shared-<tag>
+git -C <anchor clone> ls-tree -r <tag> shared/bench |
+  while IFS=$'\t' read -r meta path; do
+    [ "$(git hash-object "$path")" = "${meta##* }" ] || echo "DIFFERENT: $path"
+  done
+echo "in the tag: $(git -C <anchor clone> ls-tree -r <tag> shared/bench | wc -l)"
+echo "extracted:  $(find shared -type f | wc -l)"
+```
+
+No `DIFFERENT` line may print. A changed file prints `DIFFERENT`, and an
+extra file makes the counts differ. Then delete the temporary file.
+
 The service runs with `-B` and `PYTHONDONTWRITEBYTECODE=1`, so nothing is
-written into the checkout. To move to a newer tag, make a new checkout
-beside this one, point the unit's `PYTHONPATH` at it, and restart the
-service. A client of another protocol version is refused (K1).
+written into the export. To move to a newer tag, make a new export beside
+this one the same way, point the unit's `PYTHONPATH` at it, and restart
+the service. A client of another protocol version is refused (K1).
 
 ## 2. The service's user and the sessions' group (K2)
 
@@ -64,7 +99,7 @@ must stay the only one.
 ## 3. The udev rule (K2, S1)
 
 Put this rule in before any other step that uses the supply's port.
-Sections 1 and 2 do not use the port. They make the checkout that reads
+Sections 1 and 2 do not use the port. They make the code export that reads
 the IDs and the user that the rule names. The reasons for the order:
 - ModemManager is active on madhouse-debian. It probes a serial port
   that looks like a modem, and probing writes AT commands to it.
@@ -90,7 +125,7 @@ PYTHONPATH=/opt/vtrux-supply/shared-<tag>/shared/bench \
 Then write `/etc/udev/rules.d/90-vtrux-supply.rules`, with the IDs filled in:
 
 ```
-SUBSYSTEM=="tty", ATTRS{idVendor}=="<vid>", ATTRS{idProduct}=="<pid>", ATTRS{serial}=="<serial>", OWNER="vtrux-supply", GROUP="vtrux-supply", MODE="0600", ENV{ID_MM_DEVICE_IGNORE}="1"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="<vid>", ATTRS{idProduct}=="<pid>", ATTRS{serial}=="<serial>", OWNER="vtrux-supply", GROUP="root", MODE="0600", ENV{ID_MM_DEVICE_IGNORE}="1"
 ```
 
 Then apply it to the supply's port alone, and check the result:
@@ -99,8 +134,11 @@ Then apply it to the supply's port alone, and check the result:
 udevadm control --reload
 udevadm trigger --action=change --name-match=/dev/serial/by-id/<the supply's link>
 udevadm settle
-ls -lL /dev/serial/by-id/<the supply's link>   # crw------- vtrux-supply
+ls -lL /dev/serial/by-id/<the supply's link>   # crw------- 1 vtrux-supply root
 ```
+
+The group is `root`, not `vtrux-supply`. Section 2 makes no
+`vtrux-supply` group, and udev cannot set a group that does not exist.
 
 Do not use `udevadm trigger --subsystem-match=tty`. It sends a change event
 to every tty, the boards' ports included.
