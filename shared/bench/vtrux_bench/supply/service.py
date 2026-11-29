@@ -6,7 +6,8 @@ through client.py.
 
 It runs as a system service under its own user, from a pinned shared/main
 tag the user installs read-only (K1, K2). What the user installs, and how,
-is in shared/bench/SUPPLY-INSTALL.md.
+is in shared/bench/SUPPLY-INSTALL.md. Why each rule is as it is:
+shared/bench/VALIDATION.md.
 
 The rules, and where each is enforced here:
 
@@ -15,42 +16,57 @@ The rules, and where each is enforced here:
 - K2: the supply is found by its USB IDs (serial_dev, S1-S3), opened
   exclusively (ka3005p.open_port, TIOCEXCL), and confirmed by its `*IDN?`
   answer (`open_supply`).
-- K3, the absolute tier: the configuration's limits. A request above them is
-  refused and logged before anything is sent (`_check_limits`). Turning the
-  output on reads the setpoints back first and refuses if either is above
-  them, so a setpoint left from the front panel never goes out. The
-  configuration must be owned by root and writable by nobody else
-  (`load_config`). The suite tier's source is open: it awaits the user's
-  ruling (the gen-inhibit reviewer, 2026-11-21, Q1), so no request carries
-  a suite limit yet.
-- K4: every setpoint, current-limit, output and protection write is read
-  back. A difference over the resolution (10 mV, 1 mA), or a garbled or
-  missing answer, trips (`trip`): output off, read back, a latched fault.
-- K5: while the output is on, VOUT1? and IOUT1? are polled every `poll_s`.
-  A measured voltage above the commanded one plus `over_tolerance_v`, or
-  above the absolute limit, trips. So does a garbled or missing answer
-  (the gen-inhibit reviewer, 2026-11-21, Q7).
+- K3: two tiers, both in the root-owned configuration: `absolute`, and
+  `suites`, each suite's own limits, at or below the absolute ones. Every
+  write names its suite; an unknown suite is refused. A request above the
+  lower of the two tiers is refused and logged before anything is sent
+  (`_check_limits`). Turning the output on reads the setpoints back first
+  and refuses if either is above them, so a setpoint left from the front
+  panel never goes out. The configuration must be owned by root and
+  writable by nobody else (`load_config`).
+- K4: every setpoint, current-limit and output write is read back. A
+  difference over the resolution (10 mV, 1 mA), or a garbled or missing
+  answer, trips (`trip`): output off, read back, a latched fault. After
+  each write the output's state is read too: on, when no write by the
+  holder turned it on, trips (`after_write`).
+- K5: the output is not watched between requests; the supply's own
+  protection (K8b) acts while it is on. At each write the measured voltage
+  is read (`after_write`). Above the higher of the voltage setpoints before
+  and after the write plus `over_tolerance_v`, or above the absolute limit,
+  trips. So does a garbled or missing answer.
 - K6: a latched fault refuses every write until the service restarts. It is
   held in memory only, so a restart clears it and nothing else does. Each
-  fault goes to the log and the holder's journal.
+  fault goes to the log and the holder's journal. If the output does not
+  read back off when a fault latches, the off command is sent again and
+  read back every OFF_RETRY_S, each attempt logged, until it reads off
+  (`_off_retry`).
 - K7: a write is accepted only when the bench lock shows the request's
   role and pid holding the bench, and the claimed pid is the connecting
-  process or one of its ancestors, read from the socket's peer credentials
-  (SO_PEERCRED; the gen-inhibit reviewer, 2026-11-21, Q2). An outside claim
-  is refused and logged. Reads are open to every client.
-- K8a: the service watches the bench log. When it shows anything but the
-  holder that turned the output on, the output goes off and is read back.
-  The exceptions are that holder's run pausing (`free_paused`) and resuming
-  (its `take`), and requests and withdrawals. A log that cannot be read or
-  does not replay counts as not showing the holder: off, read back, writes
-  refused until it replays, and no latched fault (Q5).
-- K8b: OVP and OCP are set and read back through the STATUS? bits the
-  configuration names (`protection_bits`). With no bit named, the service
-  refuses the write (Q6).
+  process or an ancestor of it, read from the socket's peer credentials
+  (SO_PEERCRED). An outside claim is refused and logged. Reads are open to
+  every client.
+- K8a: the service reads the bench log every `lock_poll_s`, and at each
+  write. When it shows anything but the holder that turned the output on,
+  the output goes off and is read back. The exceptions are that holder's
+  run pausing (`free_paused`) and resuming (its `take`), and requests and
+  withdrawals. A log that cannot be read or does not replay counts as not
+  showing the holder: off, read back, writes refused until it replays, and
+  no latched fault.
+- K8b: the user sets the supply's own OVP and OCP by hand; the service
+  never sets them. The configuration states the settings (`protection`)
+  and the STATUS? bit that reports each (`protection_bits`). They are read
+  back at the start and before each output on; a difference trips. A
+  protection with no bit named cannot be read back. That case is open (the
+  gen-inhibit reviewer is putting it to the user, 2026-11-28): for now it
+  is logged as `protection-not-read` at each check and refuses nothing.
 - K9: every command, read-back and measurement goes to the service's log
   and to the holder's journal, stamped with the time it was read. There is
-  one journal per holder (role, pid, run) in `journals`, a folder sessions
-  can read (Q3). The client copies a run's entries into its record.
+  one journal per holder (role, pid, run) in `journals`, the folder
+  `$REVERSE_IT_DIR/firmware/supply-log/` beside the bench log. The client
+  copies a run's entries into its record. If the log or a journal cannot
+  be written, the output goes off and is read back, every write is refused
+  until a write succeeds again, and no fault latches (`record`,
+  `_off_unwritable`).
 
 Starting with the output on, the service turns it off: no holder is known to
 have turned it on. Stopping (SIGTERM, SIGINT) turns it off too.
@@ -67,7 +83,6 @@ import socketserver
 import struct
 import sys
 import threading
-import time
 
 from vtrux_bench import bench_lock as BL
 from vtrux_bench import serial_dev as SD
@@ -77,12 +92,13 @@ from vtrux_bench.supply import ka3005p as KA
 V_RES = 0.010         # the supply's resolution: K4's read-back tolerance
 A_RES = 0.001
 EPS = 1e-6
-WRITES = ("set", "output", "protection")
+OFF_RETRY_S = 0.5     # K6: the wait between attempts to turn the output off
+WRITES = ("set", "output")
 READS = ("hello", "read")
-REQUIRED = ("device", "idn_prefix", "absolute", "socket", "log", "journals",
-            "bench_log", "poll_s", "lock_poll_s", "over_tolerance_v",
-            "settle_tolerance_v", "settle_timeout_s")
-OPTIONAL = ("protection_bits", "socket_mode")
+REQUIRED = ("device", "idn_prefix", "absolute", "suites", "socket", "log",
+            "journals", "bench_log", "lock_poll_s", "over_tolerance_v",
+            "settle_tolerance_v", "protection", "protection_bits")
+OPTIONAL = ("socket_mode",)
 
 
 class ConfigError(Exception):
@@ -101,17 +117,25 @@ def stamp():
     return datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
 
 
-def _number(cfg, key, lo, hi):
+def _number(cfg, key, lo, hi, where=""):
     v = cfg.get(key)
     if isinstance(v, bool) or not isinstance(v, (int, float)) or not lo < v <= hi:
-        raise ConfigError("%s must be a number above %g and at most %g, not %r"
-                          % (key, lo, hi, v))
+        raise ConfigError("%s%s must be a number above %g and at most %g, not %r"
+                          % (where, key, lo, hi, v))
+
+
+def _limits(d, where, vmax, amax):
+    if not isinstance(d, dict) or set(d) != {"volts", "amps"}:
+        raise ConfigError("%s must be {\"volts\": ..., \"amps\": ...}" % where)
+    _number(d, "volts", 0, vmax, where + ".")
+    _number(d, "amps", 0, amax, where + ".")
 
 
 def load_config(path, require_root=True):
     """The service's configuration (JSON). It must be owned by root and
-    writable by nobody else, since it holds the absolute limits (K3).
-    Tests pass require_root=False. The service never does."""
+    writable by nobody else, since it holds both tiers of limits (K3) and
+    the protection settings (K8b). Tests pass require_root=False. The
+    service never does."""
     try:
         st = os.stat(path)
     except OSError as e:
@@ -129,17 +153,25 @@ def load_config(path, require_root=True):
     if missing or extra:
         raise ConfigError("configuration keys missing: %s; unknown: %s"
                           % (", ".join(missing) or "none", ", ".join(extra) or "none"))
+    _limits(cfg["absolute"], "absolute", 30, 5)
     a = cfg["absolute"]
-    if not isinstance(a, dict) or set(a) != {"volts", "amps"}:
-        raise ConfigError("absolute must be {\"volts\": ..., \"amps\": ...}")
-    _number(a, "volts", 0, 30)
-    _number(a, "amps", 0, 5)
-    for k, hi in (("poll_s", 10), ("lock_poll_s", 10), ("over_tolerance_v", 5),
-                  ("settle_tolerance_v", 5), ("settle_timeout_s", 60)):
+    suites = cfg["suites"]
+    if not isinstance(suites, dict):
+        raise ConfigError("suites must map each suite's name to its limits")
+    for name, lim in suites.items():
+        if not isinstance(name, str) or not name:
+            raise ConfigError("a suite's name must be a string")
+        _limits(lim, "suites[%s]" % name, a["volts"], a["amps"])
+    for k, hi in (("lock_poll_s", 10), ("over_tolerance_v", 5),
+                  ("settle_tolerance_v", 5)):
         _number(cfg, k, 0, hi)
     SD.config(cfg["device"], "supply")
-    bits = cfg.setdefault("protection_bits", {})
-    if not isinstance(bits, dict) or set(bits) - {"ovp", "ocp"} or any(
+    prot, bits = cfg["protection"], cfg["protection_bits"]
+    if not isinstance(prot, dict) or set(prot) != {"ovp", "ocp"} or any(
+            not isinstance(v, bool) for v in prot.values()):
+        raise ConfigError("protection must state ovp and ocp as the user set "
+                          "them on the supply: true or false")
+    if not isinstance(bits, dict) or set(bits) != {"ovp", "ocp"} or any(
             b is not None and (isinstance(b, bool) or b not in range(8))
             for b in bits.values()):
         raise ConfigError("protection_bits must map ovp and ocp to a STATUS? "
@@ -191,7 +223,8 @@ def peer_pid(sock):
 
 class Service:
     """The service's state and rules. Every supply call is made under
-    self.mu, from a request or from the watch."""
+    self.mu, from a request, from the bench-log watch or from the off
+    retry."""
 
     def __init__(self, cfg, driver_kw=None):
         self.cfg = cfg
@@ -206,29 +239,70 @@ class Service:
         self.holder = None         # the bench's holder at the last read
         self.lock_seen = 0         # the bench log's lines already looked at
         self.lock_ok = None        # whether the last read replayed
+        self.unwritable = None     # K9: why the log or a journal cannot be written
         self.stopping = threading.Event()
         self.watcher = None
+        self.retrier = None
         os.makedirs(cfg["journals"], exist_ok=True)
 
     # ---- the log and the journals (K9) ----------------------------------
 
     def record(self, kind, holder=None, **fields):
+        """Append one entry to the log and the holder's journal. Never
+        raises: a failed write turns the output off (`_off_unwritable`)."""
         ev = {"ts": stamp(), "kind": kind}
         ev.update(fields)
         key = holder_key(holder) if holder is not None else holder_key(self.holder)
         if key:
             ev["holder"] = key
         line = json.dumps(ev, ensure_ascii=True, separators=(",", ":")) + "\n"
-        with open(self.cfg["log"], "a", encoding="ascii") as f:
-            f.write(line)
-        if key:
-            path = os.path.join(self.cfg["journals"], journal_name(key))
-            new = not os.path.exists(path)
-            with open(path, "a", encoding="ascii") as f:
+        try:
+            with open(self.cfg["log"], "a", encoding="ascii") as f:
                 f.write(line)
-            if new:
-                os.chmod(path, 0o644)
+            if key:
+                path = os.path.join(self.cfg["journals"], journal_name(key))
+                new = not os.path.exists(path)
+                with open(path, "a", encoding="ascii") as f:
+                    f.write(line)
+                if new:
+                    os.chmod(path, 0o644)
+        except OSError as e:
+            self._off_unwritable("%s: %s" % (kind, e))
+            return ev
+        if self.unwritable is not None:
+            why, self.unwritable = self.unwritable, None
+            self.record("log-writable", was=why)
         return ev
+
+    def _off_unwritable(self, why):
+        """K9: the log or a journal cannot be written. Output off and read
+        back, with the driver's own calls, since nothing can be recorded.
+        No fault latches, unless the output does not read back off (K4)."""
+        first = self.unwritable is None
+        self.unwritable = why
+        if not first or self.supply is None:
+            return
+        try:
+            self.supply.output(False)
+            off = not self.supply.output_on(self.supply.status())
+        except KA.SupplyError:
+            off = False
+        if off:
+            self.on_by = None
+        elif self.fault is None:
+            self.fault = {"ts": stamp(), "reason": "readback",
+                          "detail": {"what": "OUT0", "cause": "the log cannot be "
+                                     "written (%s)" % why},
+                          "off_read_back": False}
+            self.on_by = None
+            self._start_off_retry()
+
+    def writable(self):
+        """Refused("log") while the log or a journal cannot be written (K9)."""
+        if self.unwritable is not None:
+            raise Refused("log", "the service cannot write its log or the "
+                          "holder's journal (%s): the output is off and every "
+                          "write is refused until it can" % self.unwritable)
 
     def journal_of(self, h):
         key = holder_key(h)
@@ -266,12 +340,20 @@ class Service:
                                                      self.cfg["idn_prefix"]))
         self.supply, self.port, self.idn = sup, found, idn
         self.record("start", port=found, idn=idn, protocol=PROTOCOL,
-                    absolute=self.cfg["absolute"])
+                    absolute=self.cfg["absolute"], suites=self.cfg["suites"],
+                    protection=self.cfg["protection"])
         with self.mu:
             self.check_lock()
-            st = self.ask("STATUS?", sup.status)
+            try:
+                st = self.ask("STATUS?", sup.status)
+                self.commanded = {"volts": self.ask("VSET1?", sup.voltage_set),
+                                  "amps": self.ask("ISET1?", sup.current_set)}
+            except KA.SupplyError as e:
+                self.trip("readback", what="the state at the start", error=str(e))
+                return
             if sup.output_on(st):
                 self.turn_off("the output was on when the service started")
+            self.check_protection(st, "at the start")
 
     def close(self):
         with self.mu:
@@ -286,21 +368,51 @@ class Service:
 
     # ---- faults (K4, K5, K6) ----------------------------------------------
 
-    def trip(self, reason, **detail):
-        """Output off, read back, and a latched fault."""
-        off = None
+    def _off_once(self, detail):
+        """OUT0 and its read-back: True if it reads back off."""
         try:
             self.send("OUT0", self.supply.output, False)
-            off = not self.supply.output_on(self.ask("STATUS?", self.supply.status))
+            return not self.supply.output_on(self.ask("STATUS?", self.supply.status))
         except KA.SupplyError as e:
             detail["off_error"] = str(e)
-            off = False
+            return False
+
+    def trip(self, reason, **detail):
+        """Output off, read back, and a latched fault. If it does not read
+        back off, the off retry starts (K6)."""
+        off = self._off_once(detail)
         self.fault = {"ts": stamp(), "reason": reason, "detail": detail,
                       "off_read_back": off}
         holder = self.on_by
         self.on_by = None
         self.record("fault", holder=holder, fault=self.fault)
+        if not off:
+            self._start_off_retry()
         return self.fault
+
+    def _start_off_retry(self):
+        if self.retrier is None or not self.retrier.is_alive():
+            self.retrier = threading.Thread(target=self._off_retry,
+                                            name="supply-off-retry", daemon=True)
+            self.retrier.start()
+
+    def _off_retry(self):
+        """K6: OUT0 and its read-back, again and again, each attempt logged,
+        until the output reads off or the service stops."""
+        n = 0
+        while not self.stopping.wait(OFF_RETRY_S):
+            with self.mu:
+                n += 1
+                detail = {}
+                off = self._off_once(detail)
+                self.record("off-retry", attempt=n, off=off, **detail)
+                if off:
+                    if self.fault is not None:
+                        self.fault["off_read_back"] = True
+                    self.record("off", cause="off retry, attempt %d" % n)
+                    return
+        with self.mu:
+            self.record("off-retry-stopped", attempts=n)
 
     def turn_off(self, cause):
         """Output off and read back, with no fault unless the read-back
@@ -318,6 +430,31 @@ class Service:
         self.on_by = None
         self.record("off", holder=holder, cause=cause)
         return None
+
+    # ---- the protection (K8b) ------------------------------------------------
+
+    def check_protection(self, st, when):
+        """The supply's own OVP and OCP, read from STATUS? byte st through
+        the configured bits, against the settings the configuration states.
+        True if they match; a difference trips."""
+        bits, want = self.cfg["protection_bits"], self.cfg["protection"]
+        differs, unread = {}, []
+        for which in ("ovp", "ocp"):
+            bit = bits[which]
+            if bit is None:
+                unread.append(which)
+                continue
+            got = KA.KA3005P.protection_on(st, bit)
+            if got != want[which]:
+                differs[which] = {"stated": want[which], "read": got, "bit": bit}
+        if unread:
+            self.record("protection-not-read", which=unread, when=when,
+                        why="no STATUS? bit is named in the configuration "
+                            "(open: the user's ruling)")
+        if differs:
+            self.trip("protection", when=when, differs=differs)
+            return False
+        return True
 
     # ---- the bench lock (K7, K8a) ------------------------------------------
 
@@ -371,7 +508,7 @@ class Service:
         return state
 
     def require_holder(self, req, peer):
-        """K7 and Q2: the holder, or Refused."""
+        """K7: the holder, or Refused."""
         role, pid = req["role"], req["pid"]
         anc = BL.env_impl(BL.this_env()).ancestors(peer)
         if pid not in anc:
@@ -396,24 +533,70 @@ class Service:
 
     # ---- the limits (K3) -----------------------------------------------------
 
-    def _check_limits(self, volts=None, amps=None, holder=None, what="request"):
+    def suite_limits(self, suite, h):
+        lim = self.cfg["suites"].get(suite) if isinstance(suite, str) else None
+        if lim is None:
+            self.record("refused", holder=h, rule="K3-suite", suite=suite,
+                        why="not a suite of the configuration")
+            raise Refused("suite", "suite %r is not in the service's "
+                          "configuration (K3): every write names a suite the "
+                          "user has set limits for" % (suite,))
+        return lim
+
+    def _check_limits(self, volts=None, amps=None, holder=None, suite=None,
+                      what="request"):
         a = self.cfg["absolute"]
+        s = self.suite_limits(suite, holder)
         bad = []
-        if volts is not None and not -EPS <= volts <= a["volts"] + EPS:
-            bad.append("%.3f V against the absolute %.2f V" % (volts, a["volts"]))
-        if amps is not None and not -EPS <= amps <= a["amps"] + EPS:
-            bad.append("%.3f A against the absolute %.3f A" % (amps, a["amps"]))
+        for value, key, unit in ((volts, "volts", "V"), (amps, "amps", "A")):
+            if value is None:
+                continue
+            lim = min(a[key], s[key])
+            tier = "the absolute" if a[key] <= s[key] else "suite %s's" % suite
+            if not -EPS <= value <= lim + EPS:
+                bad.append("%.3f %s against %s %.3f %s" % (value, unit, tier, lim, unit))
         if bad:
-            self.record("refused", holder=holder, rule="K3", what=what,
+            self.record("refused", holder=holder, rule="K3", what=what, suite=suite,
                         volts=volts, amps=amps, why="; ".join(bad))
             raise Refused("limit", "%s refused (K3): %s" % (what, "; ".join(bad)))
 
-    # ---- the writes (K4) -------------------------------------------------------
+    # ---- the writes (K4, K5) ---------------------------------------------------
 
-    def set_voltage(self, volts, h):
-        self._check_limits(volts=volts, holder=h)
+    def after_write(self, h, volts_before, what, st=None):
+        """After each write: the output's state (K4) and the measured
+        voltage (K5). Refused("fault") when either trips."""
         sup = self.supply
+        try:
+            if st is None:
+                st = self.ask("STATUS?", sup.status)
+        except KA.SupplyError as e:
+            self.trip("readback", what="STATUS? after %s" % what, error=str(e))
+            raise Refused("fault", "STATUS? after %s could not be read: %s" % (what, e))
+        if sup.output_on(st) and self.on_by != holder_key(h):
+            self.trip("output-on", what=what, on_by=self.on_by)
+            raise Refused("fault", "the output reads on after %s, and no write "
+                          "by the holder turned it on" % what)
+        try:
+            vo = self.ask("VOUT1?", sup.voltage_out, kind="measure")
+        except KA.SupplyError as e:
+            self.trip("measure", what="VOUT1? after %s" % what, error=str(e))
+            raise Refused("fault", "VOUT1? after %s could not be read: %s" % (what, e))
+        a = self.cfg["absolute"]["volts"]
+        set_v = [v for v in (volts_before, self.commanded["volts"]) if v is not None]
+        over = max(set_v) + self.cfg["over_tolerance_v"] if set_v else a
+        if vo > over + EPS or vo > a + EPS:
+            self.trip("over-voltage", what=what, measured=vo,
+                      commanded=self.commanded["volts"], before=volts_before,
+                      tolerance=self.cfg["over_tolerance_v"], absolute=a)
+            raise Refused("fault", "the output measured %.2f V after %s, above "
+                          "%.2f V" % (vo, what, min(over, a)))
+
+    def set_voltage(self, volts, h, suite):
+        self._check_limits(volts=volts, holder=h, suite=suite)
+        sup = self.supply
+        before = self.commanded["volts"]
         self.send("VSET1:%05.2f" % volts, sup.set_voltage, volts)
+        self.writable()
         try:
             got = self.ask("VSET1?", sup.voltage_set)
         except KA.SupplyError as e:
@@ -423,12 +606,14 @@ class Service:
             self.trip("readback", what="VSET1?", want=volts, got=got)
             raise Refused("fault", "VSET1? read back %.2f V for %.2f V" % (got, volts))
         self.commanded["volts"] = got
+        self.after_write(h, before, "VSET1")
         return got
 
-    def set_current(self, amps, h):
-        self._check_limits(amps=amps, holder=h)
+    def set_current(self, amps, h, suite):
+        self._check_limits(amps=amps, holder=h, suite=suite)
         sup = self.supply
         self.send("ISET1:%.3f" % amps, sup.set_current, amps)
+        self.writable()
         try:
             got = self.ask("ISET1?", sup.current_set)
         except KA.SupplyError as e:
@@ -438,22 +623,29 @@ class Service:
             self.trip("readback", what="ISET1?", want=amps, got=got)
             raise Refused("fault", "ISET1? read back %.3f A for %.3f A" % (got, amps))
         self.commanded["amps"] = got
+        self.after_write(h, self.commanded["volts"], "ISET1")
         return got
 
-    def set_output(self, on, h):
+    def set_output(self, on, h, suite):
         sup = self.supply
+        before = self.commanded["volts"]
         if on:
             try:
                 volts = self.ask("VSET1?", sup.voltage_set)
                 amps = self.ask("ISET1?", sup.current_set)
+                st = self.ask("STATUS?", sup.status)
             except KA.SupplyError as e:
-                self.trip("readback", what="setpoints before OUT1", error=str(e))
-                raise Refused("fault", "the setpoints could not be read before "
+                self.trip("readback", what="the state before OUT1", error=str(e))
+                raise Refused("fault", "the state could not be read before "
                               "OUT1: %s" % e)
-            self._check_limits(volts, amps, holder=h, what="output on at the "
-                               "setpoints read back")
+            self._check_limits(volts, amps, holder=h, suite=suite,
+                               what="output on at the setpoints read back")
+            if not self.check_protection(st, "before OUT1"):
+                raise Refused("fault", "the supply's own protection is not as "
+                              "the configuration states (K8b)")
             self.commanded = {"volts": volts, "amps": amps}
         self.send("OUT1" if on else "OUT0", sup.output, on)
+        self.writable()
         try:
             st = self.ask("STATUS?", sup.status)
         except KA.SupplyError as e:
@@ -468,61 +660,18 @@ class Service:
             raise Refused("fault", "the output read back %s for %s"
                           % ("on" if not on else "off", "on" if on else "off"))
         self.on_by = holder_key(h) if on else None
+        self.after_write(h, before, "OUT1" if on else "OUT0", st=st)
         return on
 
-    def set_protection(self, which, on, h):
-        bit = self.cfg["protection_bits"].get(which)
-        if bit is None:
-            self.record("refused", holder=h, rule="K8b", which=which, on=on,
-                        why="no STATUS? bit configured")
-            raise Refused("protection", "%s cannot be read back: no STATUS? bit "
-                          "is configured for it (K8b, set after K10)" % which.upper())
-        sup = self.supply
-        self.send("%s%d" % (which.upper(), int(on)), sup.protection, which, on)
-        try:
-            st = self.ask("STATUS?", sup.status)
-        except KA.SupplyError as e:
-            self.trip("readback", what="STATUS? %s bit" % which, want=on, error=str(e))
-            raise Refused("fault", "STATUS? read-back failed: %s" % e)
-        if sup.protection_on(st, bit) != on:
-            self.trip("readback", what="STATUS? %s bit" % which, want=on,
-                      got=not on)
-            raise Refused("fault", "%s read back %s" % (which.upper(),
-                                                        "off" if on else "on"))
-        return on
-
-    # ---- the watch (K5, K8a) -------------------------------------------------
-
-    def watch_once(self, lock=True):
-        with self.mu:
-            if lock:
-                self.check_lock()
-            if self.on_by is None or self.fault is not None:
-                return
-            sup = self.supply
-            try:
-                vo = self.ask("VOUT1?", sup.voltage_out, kind="measure")
-                io = self.ask("IOUT1?", sup.current_out, kind="measure")
-            except KA.SupplyError as e:
-                self.trip("watch", error=str(e))
-                return
-            a = self.cfg["absolute"]["volts"]
-            over = self.commanded["volts"] + self.cfg["over_tolerance_v"]
-            if vo > over + EPS or vo > a + EPS:
-                self.trip("over-voltage", measured=vo, amps=io,
-                          commanded=self.commanded["volts"],
-                          tolerance=self.cfg["over_tolerance_v"], absolute=a)
+    # ---- the bench-log watch (K8a) -------------------------------------------
 
     def watch(self):
-        poll, lock_poll = self.cfg["poll_s"], self.cfg["lock_poll_s"]
-        next_lock = 0.0
-        while not self.stopping.wait(poll):
-            now = time.monotonic()
-            due = now >= next_lock
-            if due:
-                next_lock = now + lock_poll
+        """Reads the bench log every lock_poll_s (K8a). It never reads the
+        supply's output: K5 checks it at each write."""
+        while not self.stopping.wait(self.cfg["lock_poll_s"]):
             try:
-                self.watch_once(lock=due)
+                with self.mu:
+                    self.check_lock()
             except Exception as e:      # the watch never dies quietly
                 with self.mu:
                     self.record("watch-error", error="%s: %s" % (type(e).__name__, e))
@@ -534,7 +683,7 @@ class Service:
                                         daemon=True)
         self.watcher.start()
 
-    # ---- requests (K1, K6, K7) -----------------------------------------------
+    # ---- requests (K1, K3, K6, K7, K9) ----------------------------------------
 
     def dispatch(self, req, peer):
         """One request: its reply, a dict with ok."""
@@ -567,11 +716,10 @@ class Service:
             if op == "hello":
                 return {"protocol": PROTOCOL, "absolute": self.cfg["absolute"],
                         "settle_tolerance_v": self.cfg["settle_tolerance_v"],
-                        "settle_timeout_s": self.cfg["settle_timeout_s"],
-                        "poll_s": self.cfg["poll_s"], "idn": self.idn,
-                        "journals": self.cfg["journals"]}
+                        "idn": self.idn, "journals": self.cfg["journals"]}
             if op == "read":
                 return self.read(req)
+            suite = req.get("suite")
             self.record("request", op=op, role=role, pid=pid, peer=peer,
                         args={k: v for k, v in req.items()
                               if k not in ("v", "op", "role", "pid")})
@@ -580,7 +728,9 @@ class Service:
                 raise Refused("fault", "a fault is latched (%s at %s): every "
                               "write is refused until the service is restarted"
                               % (self.fault["reason"], self.fault["ts"]))
+            self.writable()
             h = self.require_holder(req, peer)
+            self.suite_limits(suite, h)
             if op == "set":
                 out = {}
                 if req.get("volts") is None and req.get("amps") is None:
@@ -591,26 +741,21 @@ class Service:
                                           or not isinstance(v, (int, float))):
                         raise Refused("request", "%s must be a number" % k)
                 if req.get("volts") is not None:
-                    out["volts"] = self.set_voltage(float(req["volts"]), h)
+                    out["volts"] = self.set_voltage(float(req["volts"]), h, suite)
                 if req.get("amps") is not None:
-                    out["amps"] = self.set_current(float(req["amps"]), h)
+                    out["amps"] = self.set_current(float(req["amps"]), h, suite)
                 return {"read_back": out, "journal": self.journal_of(h)}
-            if op == "output":
-                if not isinstance(req.get("on"), bool):
-                    raise Refused("request", "output needs on: true or false")
-                return {"read_back": {"on": self.set_output(req["on"], h)},
-                        "journal": self.journal_of(h)}
-            which = req.get("which")
-            if which not in ("ovp", "ocp") or not isinstance(req.get("on"), bool):
-                raise Refused("request", "protection needs which (ovp, ocp) and on")
-            return {"read_back": {which: self.set_protection(which, req["on"], h)},
+            if not isinstance(req.get("on"), bool):
+                raise Refused("request", "output needs on: true or false")
+            return {"read_back": {"on": self.set_output(req["on"], h, suite)},
                     "journal": self.journal_of(h)}
 
     def read(self, req):
         sup = self.supply
         out = {"fault": self.fault, "on_by": self.on_by,
                "commanded": dict(self.commanded), "holder": holder_key(self.holder),
-               "journal": self.journal_of(self.holder)}
+               "journal": self.journal_of(self.holder),
+               "unwritable": self.unwritable}
         try:
             st = self.ask("STATUS?", sup.status)
             out["status"] = st
@@ -653,8 +798,8 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 def serve(service):
-    """Open the supply, start the watch and serve until stopped. Returns
-    the server, already serving on its own thread."""
+    """Open the supply, start the bench-log watch and serve until stopped.
+    Returns the server, already serving on its own thread."""
     service.open_supply()
     service.start_watch()
     srv = Server(service)

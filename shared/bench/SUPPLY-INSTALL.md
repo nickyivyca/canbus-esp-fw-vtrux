@@ -1,8 +1,10 @@
 # Installing the bench supply's protection service
 
-**Owner:** tester (gen-inhibit), 2026-11-21. Written for the gen-inhibit
-reviewer to put to the user. The user does every step, as root, on the
-bench host (madhouse-debian). Sessions cannot do any of them, and
+**Owner:** tester (gen-inhibit), 2026-11-21; changed 2026-11-28 for the
+user's rulings on DEVICES-SPEC section 2 (shared/bench/VALIDATION.md).
+Written for the gen-inhibit reviewer to put to the user. The user does
+every step, as root, on the bench host (madhouse-debian), except the one
+step 5 marks as the sessions' user's. Sessions cannot do the others, and
 DEVICES-SPEC K1-K2 says they must not be able to.
 
 What it installs: `vtrux_bench/supply/service.py` (DEVICES-SPEC K1-K9),
@@ -72,7 +74,7 @@ ls -lL /dev/serial/by-id/      # the supply's link: crw------- vtrux-supply
 
 `ID_MM_DEVICE_IGNORE` keeps ModemManager from probing the port.
 
-## 4. The configuration (K3, K5, K8, K8b)
+## 4. The configuration (K3, K5, K8, K8b, K9)
 
 Write `/etc/vtrux-supply/config.json`, owned by `root:root`, mode `0644`.
 The service refuses any other owner, and a file writable by group or
@@ -83,48 +85,85 @@ others:
   "device": {"vid": "<vid>", "pid": "<pid>", "serial": "<serial>", "interface": 0},
   "idn_prefix": "KORAD KA3005P",
   "absolute": {"volts": 14.5, "amps": 0.2},
+  "suites": {
+    "<suite name>": {"volts": <its maximum>, "amps": <its maximum>}
+  },
   "socket": "/run/vtrux-supply/supply.sock",
   "socket_mode": "0660",
   "log": "/var/log/vtrux-supply/service.jsonl",
-  "journals": "/var/log/vtrux-supply/journals",
+  "journals": "<REVERSE_IT_DIR>/firmware/supply-log",
   "bench_log": "<REVERSE_IT_DIR>/firmware/bench-log.jsonl",
-  "poll_s": 0.5,
   "lock_poll_s": 1.0,
   "over_tolerance_v": 0.5,
   "settle_tolerance_v": 0.3,
-  "settle_timeout_s": 3.0,
+  "protection": {"ovp": <true or false>, "ocp": <true or false>},
   "protection_bits": {"ovp": null, "ocp": null}
 }
 ```
 
 - `absolute` holds the user's limits (K3; user, 2026-11-11).
+- `suites` holds each suite's own limits (K3; user, 2026-11-28), one entry
+  per suite, each at or below `absolute`. The service refuses a
+  configuration with a suite above it. A suite's committed code names its
+  suite and never its limits, and every write names a suite. A write naming
+  no suite, or one not in this list, is refused. A hand take names a suite
+  too, so give hand work its own entry, such as one for bring-up.
 - `interface` is the one `serial_dev` lists for the supply. If the supply has
   only one interface, the key may be left out.
-- **Provisional values, for bring-up only.** K10 measures `poll_s`,
-  `over_tolerance_v`, `settle_tolerance_v` and `settle_timeout_s`, and the
-  user then sets them:
-  - `poll_s` is K5's polling rate.
-  - `over_tolerance_v` is K5's margin above the commanded voltage.
-  - `settle_tolerance_v` and `settle_timeout_s` are K8's settle check.
+- `journals` is the folder of the holders' records (K9): one file per
+  holder, beside the bench log, which sessions can read. Step 5 makes it.
+- **Provisional values, for bring-up only.** Bring-up measures
+  `over_tolerance_v` and `settle_tolerance_v`, and the user then sets them:
+  - `over_tolerance_v` is K5's margin above the commanded voltage, checked
+    at each write. The service does not poll the output.
+  - `settle_tolerance_v` is K8's settle check. The settle timeout is fixed
+    at 3 s and is not in this file.
   - `lock_poll_s` is how often the bench log is read for K7 and K8a.
-- `protection_bits` names the STATUS? bit that reports the supply's own
-  OVP and OCP, once K10 shows which ones do. While both are `null`, the
-  service refuses to set either protection (K8b; the gen-inhibit reviewer's
-  reading, 2026-11-21).
-- The suite tier of K3 is not in this file. Its source awaits the user's
-  ruling.
+- `protection` states the supply's own over-voltage and over-current
+  protection as the user set them by hand on the supply (K8b; user,
+  2026-11-28). The service never sets them. It reads them back at its start
+  and before each output on, and a difference latches a fault.
+- `protection_bits` names the STATUS? bit that reports each, once bring-up
+  shows which ones do. With a bit `null`, that setting cannot be read back.
+  What the service must then do is open: the gen-inhibit reviewer is
+  putting it to the user. Until the ruling, the service logs
+  `protection-not-read` at each check and refuses nothing.
+- The keys `poll_s` and `settle_timeout_s` are gone (user, 2026-11-28). The
+  service refuses a configuration that still has them.
 
-## 5. Reading the bench log (K7, K8a)
+## 5. Reading the bench log, writing the supply log (K7, K8a, K9)
 
-The service reads the bench log, and never writes it. On madhouse-debian
-every folder on the way to `$REVERSE_IT_DIR/firmware/bench-log.jsonl` is
-readable by others, except the home folder, which is `0700`. Give the
-service's user passage through that folder only, with no listing:
+The service reads the bench log, and never writes it. It writes one
+folder, the supply log, `$REVERSE_IT_DIR/firmware/supply-log/`, and no
+other. On madhouse-debian every folder on the way to
+`$REVERSE_IT_DIR/firmware/` is readable by others, except the home folder,
+which is `0700`. Give the service's user passage through the home folder
+only, with no listing, and write access to the supply log folder only:
 
 ```
 setfacl -m u:vtrux-supply:x <the sessions' user's home folder>
 sudo -u vtrux-supply head -c 0 <REVERSE_IT_DIR>/firmware/bench-log.jsonl && echo readable
 ```
+
+Then, as the sessions' user (so that the sessions own the folder and can
+read it), make the supply log folder:
+
+```
+mkdir <REVERSE_IT_DIR>/firmware/supply-log
+```
+
+Then, as root, give the service's user write access to that folder alone:
+
+```
+setfacl -m u:vtrux-supply:rwx <REVERSE_IT_DIR>/firmware/supply-log
+sudo -u vtrux-supply touch <REVERSE_IT_DIR>/firmware/supply-log/.check && echo writable
+rm <REVERSE_IT_DIR>/firmware/supply-log/.check
+```
+
+The service makes each holder's file readable by others (`0644`), so
+sessions can read and copy it. If the service cannot write its log or a
+holder's file, it turns the output off, reads that back, and refuses every
+write until it can write again (K9).
 
 ## 6. The unit
 
@@ -148,6 +187,7 @@ Restart=no
 NoNewPrivileges=yes
 ProtectSystem=strict
 ProtectHome=read-only
+ReadWritePaths=<REVERSE_IT_DIR>/firmware/supply-log
 PrivateTmp=yes
 
 [Install]
@@ -164,6 +204,8 @@ systemctl status vtrux-supply
 
 - **`Restart=no` is required.** A restart clears a latched fault (K6), so a
   service that restarted itself would clear faults without the user.
+- `ProtectHome=read-only` keeps the service from writing anywhere under
+  `/home`. `ReadWritePaths` opens the supply log folder alone (K9).
 - The service refuses to start if:
   - the configuration is not root's;
   - no device, or more than one, matches the IDs (S2);
@@ -172,7 +214,9 @@ systemctl status vtrux-supply
 
   The reason is in `journalctl -u vtrux-supply`.
 - At its start, the service turns off an output it finds on, and reads that
-  back. It does the same when it stops.
+  back. It does the same when it stops. At its start it also reads back the
+  supply's own protection against `protection` (K8b). A difference latches
+  a fault.
 
 ## 7. Clearing a fault (K6)
 
@@ -181,8 +225,11 @@ systemctl restart vtrux-supply
 ```
 
 Only the user does this. The fault is in `/var/log/vtrux-supply/service.jsonl`,
-and in the journal of the holder that held the bench, under
-`/var/log/vtrux-supply/journals/`.
+and in the file of the holder that held the bench, under
+`<REVERSE_IT_DIR>/firmware/supply-log/`. If the output did not read back
+off when the fault latched, the service keeps sending the off command and
+reading it back, and logs each attempt (`off-retry`), until it reads off
+(K6).
 
 ## 8. Checks after installing
 
@@ -201,7 +248,12 @@ Run these from a session's shell:
 ## Things K10 must look at on this unit
 
 Each of these is about this unit, and none has been checked on it yet:
-- Whether STATUS? reports OVP and OCP, and in which bits (K8b).
+- Whether STATUS? reports OVP and OCP, and in which bits (K8b). Until it
+  does, `protection_bits` stays `null`.
+- How fast the output falls after a step down with no load (user,
+  2026-11-28). K5's check uses the higher setpoint at a step down, so the
+  fall sets how much `over_tolerance_v` must allow at the next write.
+- The settle tolerance, `settle_tolerance_v` (K8).
 - Whether ISET1? answers with exactly three decimals. The driver refuses
   any other answer as garbled, and that trips (K4).
 - Whether the protocol's gaps (`ka3005p.GAP_S`, `READ_GAP_S`, `TIMEOUT_S`)
