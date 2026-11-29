@@ -357,8 +357,8 @@ def test_k3_absolute():
 def test_k3_suite():
     """K3's suite tier (K10's second item): a suite's own limits, below the
     absolute ones, refuse a request above them, logged, with nothing sent.
-    A write naming no suite, or a suite the configuration does not hold, is
-    refused and logged. A front-panel setpoint above the suite's limit
+    A set or an output on naming no suite, or a suite the configuration
+    does not hold, is refused and logged. A front-panel setpoint above the suite's limit
     stops OUT1. Reads need no suite."""
     with Bench() as b:
         b.start()
@@ -383,6 +383,86 @@ def test_k3_suite():
         c.set(volts=13.0, amps=0.15)
         check(b.sim.vset == 13.0 and b.sim.iset == 0.15, "the suite's limit refused")
         check(b.client(suite=None).read()["volts_set"] == 13.0, "a read refused")
+
+
+@only_linux
+def test_k3_off_no_suite():
+    """K3 needs a suite only where a limit is checked. An output off naming
+    no suite, or a suite the configuration does not hold, turns the output
+    off, read back, with no fault and no K3 refusal. An output off is still
+    refused for a non-holder (K7) and under a fault (K6), with nothing
+    sent."""
+    for suite in (None, "nosuch"):
+        with Bench() as b:
+            b.start()
+            b.client(suite="gi").run_start(12.0, 0.1)
+            r = b.client(suite=suite).output(False)
+            check(r["read_back"]["on"] is False and not b.sim.out,
+                  "an off naming suite %r left the output on" % (suite,))
+            check(b.svc.fault is None, "an off with suite %r latched: %s"
+                  % (suite, b.svc.fault))
+            check(not [e for e in b.log_entries() if e.get("rule") == "K3-suite"],
+                  "an off refused for its suite")
+    with Bench() as b:
+        b.start()
+        b.client().run_start(12.0, 0.1)
+        n = len(b.sim.sent("OUT0"))
+        refused(b.client(CI, ME, suite=None).output, False, kind="holder")
+        check(len(b.sim.sent("OUT0")) == n and b.sim.out,
+              "a non-holder's off reached the supply")
+        b.sim.vset_offset = 0.5
+        refused(b.client().set, volts=11.0, kind="fault")
+        b.sim.vset_offset = 0.0
+        n = len(b.sim.commands)
+        refused(b.client(suite=None).output, False, kind="fault")
+        check(not [x for _, x in b.sim.commands[n:] if not x.endswith("?")],
+              "an off under a fault reached the supply")
+
+
+def _send_fails(b, prefix):
+    """The driver's next send of a command starting with prefix raises
+    SupplyError, as KA3005P.send does when the port's write fails. Later
+    sends go through."""
+    sup = b.svc.supply
+    real = sup.send
+
+    def send(text):
+        if text.startswith(prefix):
+            sup.send = real
+            raise KA.SupplyError("writing %r to the supply failed: [Errno 5] "
+                                 "Input/output error (made up by the test)" % text)
+        return real(text)
+    sup.send = send
+
+
+@only_linux
+def test_k4_send_failed():
+    """K4: a setpoint, current-limit or output write that cannot be sent
+    trips as a missing answer does: the output's state after it is unknown,
+    so the output goes off, read back, and a fault naming the write
+    latches. VSET1, ISET1 and OUT0 with the output on; OUT1 with it off."""
+    for prefix, on, call in (("VSET1:", True, lambda c: c.set(volts=11.0)),
+                             ("ISET1:", True, lambda c: c.set(amps=0.12)),
+                             ("OUT0", True, lambda c: c.output(False)),
+                             ("OUT1", False, lambda c: c.output(True))):
+        with Bench() as b:
+            b.start()
+            c = b.client()
+            if on:
+                c.run_start(12.0, 0.1)
+            else:
+                c.set(volts=12.0, amps=0.1)
+            n = len(b.sim.sent("OUT0"))
+            _send_fails(b, prefix)
+            refused(call, c, kind="fault")
+            _tripped(b, "send")
+            check(b.svc.fault["detail"]["what"].startswith(prefix)
+                  and b.svc.fault["off_read_back"] is True,
+                  "the fault for %s: %s" % (prefix, b.svc.fault))
+            check(len(b.sim.sent("OUT0")) - n == 1,
+                  "%d OUT0 after the failed %s, not 1"
+                  % (len(b.sim.sent("OUT0")) - n, prefix))
+            refused(c.set, volts=5.0, kind="fault")
 
 
 @only_linux
@@ -975,8 +1055,8 @@ def test_config():
 
 
 TESTS = [test_driver, test_k2_exclusive, test_k2_found_and_confirmed,
-         test_k1_protocol, test_k3_absolute, test_k3_suite, test_k4_readback,
-         test_k4_output_on, test_k5_no_poll, test_k5_check, test_k5_step_down,
+         test_k1_protocol, test_k3_absolute, test_k3_suite, test_k3_off_no_suite,
+         test_k4_send_failed, test_k4_readback, test_k4_output_on, test_k5_no_poll, test_k5_check, test_k5_step_down,
          test_k5_unreadable, test_k6_latched, test_k6_off_retry, test_k7_holder,
          test_k7_claim, test_k8_sequence, test_k8_not_settled, test_k8a_off,
          test_k8a_unreadable, test_k8b_protection, test_k9_journal,
@@ -1063,6 +1143,37 @@ MUTANTS = {
                'False and self.record("refused", holder=h, rule="K3-suite", suite=suite,')),
         ("the client sends no suite",
          _edit(CL, '            req["suite"] = self.suite\n', '            pass\n')),
+    ],
+    "test_k3_off_no_suite": [
+        ("an off needs a suite",
+         _edit(SVC, "            h = self.require_holder(req, peer)\n",
+               "            h = self.require_holder(req, peer)\n"
+               "            self.suite_limits(suite, h)\n")),
+        ("a non-holder's off accepted",
+         _edit(SVC, "            h = self.require_holder(req, peer)\n",
+               "            h = self.require_holder(req, peer) if req.get(\"on\") "
+               "is not False else {\"who\": role, \"pid\": pid, \"run\": None}\n")),
+        ("an off under a fault accepted",
+         _edit(SVC, "            if self.fault is not None:\n"
+               "                self.record(\"refused\", rule=\"K6\"",
+               "            if self.fault is not None and req.get(\"on\") is not False:\n"
+               "                self.record(\"refused\", rule=\"K6\"")),
+    ],
+    "test_k4_send_failed": [
+        ("a failed send not tripped",
+         _edit(SVC, '            self.trip("send", what=what, error=str(e))\n'
+               '            raise Refused("fault", "%s could not be sent: %s" % (what, e))',
+               "            raise")),
+        ("VSET1 sent unguarded",
+         _edit(SVC, 'self.write("VSET1:%05.2f" % volts, sup.set_voltage, volts)',
+               'self.send("VSET1:%05.2f" % volts, sup.set_voltage, volts)')),
+        ("ISET1 sent unguarded",
+         _edit(SVC, 'self.write("ISET1:%.3f" % amps, sup.set_current, amps)',
+               'self.send("ISET1:%.3f" % amps, sup.set_current, amps)')),
+        ("the output write sent unguarded",
+         _edit(SVC, '        self.write("OUT1" if on else "OUT0", sup.output, on,\n'
+               '                   holder=holder_key(h) if on else None)',
+               '        self.send("OUT1" if on else "OUT0", sup.output, on)')),
     ],
     "test_k4_readback": [
         ("the read-back tolerance 1 V",

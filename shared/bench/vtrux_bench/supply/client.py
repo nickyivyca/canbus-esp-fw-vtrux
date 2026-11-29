@@ -16,8 +16,10 @@ protection service (service.py) reaches the supply (DEVICES-SPEC K2).
 
 Every request carries the protocol version (K1), the role and the pid
 (K7), and the suite (K3): a suite's committed code names its suite, and the
-service holds its limits. The service reads back every write (K4) and
-refuses what the rules refuse; a refusal raises Refused here, naming the
+service holds its limits. The service needs the suite for a set and an
+output on; an output off needs none. The service reads back every write
+(K4) and refuses what the rules refuse; a refusal raises Refused here,
+naming the
 rule. The client checks each write's read-back in the reply as well. There
 is no protection call: the user sets the supply's own protection by hand
 (K8b).

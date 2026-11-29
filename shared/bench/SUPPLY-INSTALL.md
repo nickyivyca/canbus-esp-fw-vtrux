@@ -105,9 +105,11 @@ others:
 - `suites` holds each suite's own limits (K3; user, 2026-11-28), one entry
   per suite, each at or below `absolute`. The service refuses a
   configuration with a suite above it. A suite's committed code names its
-  suite and never its limits, and every write names a suite. A write naming
-  no suite, or one not in this list, is refused. A hand take names a suite
-  too, so give hand work its own entry, such as one for bring-up.
+  suite and never its limits. Every setpoint or current-limit write, and
+  every output on, names a suite. If it names no suite, or one not in this
+  list, the service refuses it. An output off needs no suite. A hand take
+  names a suite too, so give hand work its own entry, such as one for
+  bring-up.
 - `interface` is the one `serial_dev` lists for the supply. If the supply has
   only one interface, the key may be left out.
 - `journals` is the folder of the holders' records (K9): one file per

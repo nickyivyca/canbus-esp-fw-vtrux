@@ -18,7 +18,10 @@ The rules, and where each is enforced here:
   answer (`open_supply`).
 - K3: two tiers, both in the root-owned configuration: `absolute`, and
   `suites`, each suite's own limits, at or below the absolute ones. Every
-  write names its suite; an unknown suite is refused. A request above the
+  set and every output on names its suite; a missing or unknown suite is
+  refused. An output off needs no suite, so it is never refused for one.
+  It is still refused for a non-holder (K7) and under a fault (K6). A
+  request above the
   lower of the two tiers is refused and logged before anything is sent
   (`_check_limits`). Turning the output on reads the setpoints back first
   and refuses if either is above them, so a setpoint left from the front
@@ -26,7 +29,9 @@ The rules, and where each is enforced here:
   writable by nobody else (`load_config`).
 - K4: every setpoint, current-limit and output write is read back. A
   difference over the resolution (10 mV, 1 mA), or a garbled or missing
-  answer, trips (`trip`): output off, read back, a latched fault. After
+  answer, trips (`trip`): output off, read back, a latched fault. So does
+  a write that cannot be sent (`write`): the output's state after it is
+  unknown. After
   each write the output's state is read too: on, when no write by the
   holder turned it on, trips (`after_write`).
 - K5: the output is not watched between requests; the supply's own
@@ -312,6 +317,18 @@ class Service:
         fn(*args)
         self.record("command", command=what)
 
+    def write(self, what, fn, *args, holder=None):
+        """A write command from a request. A failed send trips as a missing
+        answer does (K4): the output's state after it is unknown. holder,
+        for an OUT1, is the holder the fault names."""
+        try:
+            self.send(what, fn, *args)
+        except KA.SupplyError as e:
+            if holder is not None:
+                self.on_by = holder
+            self.trip("send", what=what, error=str(e))
+            raise Refused("fault", "%s could not be sent: %s" % (what, e))
+
     def ask(self, what, fn, kind="readback"):
         try:
             v = fn()
@@ -539,8 +556,9 @@ class Service:
             self.record("refused", holder=h, rule="K3-suite", suite=suite,
                         why="not a suite of the configuration")
             raise Refused("suite", "suite %r is not in the service's "
-                          "configuration (K3): every write names a suite the "
-                          "user has set limits for" % (suite,))
+                          "configuration (K3): every set and every output on "
+                          "names a suite the user has set limits for"
+                          % (suite,))
         return lim
 
     def _check_limits(self, volts=None, amps=None, holder=None, suite=None,
@@ -595,7 +613,7 @@ class Service:
         self._check_limits(volts=volts, holder=h, suite=suite)
         sup = self.supply
         before = self.commanded["volts"]
-        self.send("VSET1:%05.2f" % volts, sup.set_voltage, volts)
+        self.write("VSET1:%05.2f" % volts, sup.set_voltage, volts)
         self.writable()
         try:
             got = self.ask("VSET1?", sup.voltage_set)
@@ -612,7 +630,7 @@ class Service:
     def set_current(self, amps, h, suite):
         self._check_limits(amps=amps, holder=h, suite=suite)
         sup = self.supply
-        self.send("ISET1:%.3f" % amps, sup.set_current, amps)
+        self.write("ISET1:%.3f" % amps, sup.set_current, amps)
         self.writable()
         try:
             got = self.ask("ISET1?", sup.current_set)
@@ -644,7 +662,8 @@ class Service:
                 raise Refused("fault", "the supply's own protection is not as "
                               "the configuration states (K8b)")
             self.commanded = {"volts": volts, "amps": amps}
-        self.send("OUT1" if on else "OUT0", sup.output, on)
+        self.write("OUT1" if on else "OUT0", sup.output, on,
+                   holder=holder_key(h) if on else None)
         self.writable()
         try:
             st = self.ask("STATUS?", sup.status)
@@ -730,7 +749,8 @@ class Service:
                               % (self.fault["reason"], self.fault["ts"]))
             self.writable()
             h = self.require_holder(req, peer)
-            self.suite_limits(suite, h)
+            # A suite is needed only where a limit is checked (K3): a set,
+            # and an output on. An output off needs none.
             if op == "set":
                 out = {}
                 if req.get("volts") is None and req.get("amps") is None:
