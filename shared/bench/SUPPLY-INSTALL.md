@@ -210,7 +210,8 @@ systemctl status vtrux-supply
 
   The reason is in `journalctl -u vtrux-supply`.
 - At its start, the service turns off an output it finds on, and reads that
-  back. It does the same when it stops.
+  back. When it stops, it always sends the off command once more and reads
+  it back, a latched fault included, and logs the result (K6).
 
 ## 7. Clearing a fault (K6)
 
@@ -223,7 +224,8 @@ and in the file of the holder that held the bench, under
 `<REVERSE_IT_DIR>/firmware/supply-log/`. If the output did not read back
 off when the fault latched, the service keeps sending the off command and
 reading it back, and logs each attempt (`off-retry`), until it reads off
-(K6).
+or the service stops (K6). The restart's stop sends the off command once
+more and logs the result (`stop-off`).
 
 ## 8. Checks after installing
 
@@ -244,6 +246,8 @@ Run these from a session's shell:
 Each of these is about this unit, and none has been checked on it yet:
 - How the supply's own OVP and OCP behave, so the user can set them on
   the front panel (K8b).
+- Whether the supply's own protection stays on after the supply is power
+  cycled (user, 2026-11-28).
 - How fast the output falls after a step down with no load (user,
   2026-11-28). K5's check uses the higher setpoint at a step down, so the
   fall sets how much `over_tolerance_v` must allow at the next write.

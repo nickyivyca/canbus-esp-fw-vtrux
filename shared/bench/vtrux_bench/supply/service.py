@@ -38,13 +38,17 @@ The rules, and where each is enforced here:
   protection (K8b) acts while it is on. At each write the measured voltage
   is read (`after_write`). Above the higher of the voltage setpoints before
   and after the write plus `over_tolerance_v`, or above the absolute limit,
-  trips. So does a garbled or missing answer.
+  trips. So does a garbled or missing answer. If the bench-log check
+  (K8a) fails with any error other than K8a's cases while the output is
+  on, it trips too (`watch`).
 - K6: a latched fault refuses every write until the service restarts. It is
   held in memory only, so a restart clears it and nothing else does. Each
   fault goes to the log and the holder's journal. If the output does not
   read back off when a fault latches, the off command is sent again and
-  read back every OFF_RETRY_S, each attempt logged, until it reads off
-  (`_off_retry`).
+  read back every OFF_RETRY_S, each attempt logged, until it reads off or
+  the service stops (`_off_retry`). At a stop the off command is always
+  sent once more and read back, a latched fault included, and the result
+  logged (`close`).
 - K7: a write is accepted only when the bench lock shows the request's
   role and pid holding the bench, and the claimed pid is the connecting
   process or an ancestor of it, read from the socket's peer credentials
@@ -56,7 +60,8 @@ The rules, and where each is enforced here:
   run pausing (`free_paused`) and resuming (its `take`), and requests and
   withdrawals. A log that cannot be read or does not replay counts as not
   showing the holder: off, read back, writes refused until it replays, and
-  no latched fault.
+  no latched fault. The cases are: the file is missing, reading it fails,
+  or a line does not parse or does not replay (`check_lock`).
 - K8b: the user sets the supply's own OVP and OCP by hand on its front
   panel. The service never sets them and does not read them back: the
   supply has no query for them, and STATUS? has no bit for them. Nothing
@@ -72,7 +77,8 @@ The rules, and where each is enforced here:
   `_off_unwritable`).
 
 Starting with the output on, the service turns it off: no holder is known to
-have turned it on. Stopping (SIGTERM, SIGINT) turns it off too.
+have turned it on. Stopping (SIGTERM, SIGINT) sends the off command and
+reads it back too, always (K6).
 """
 
 import argparse
@@ -361,13 +367,24 @@ class Service:
                 self.turn_off("the output was on when the service started")
 
     def close(self):
+        """K6: at a stop the off command is always sent once more and read
+        back, a latched fault included, and the result is logged
+        ("stop-off"). The off retry, if running, ends first."""
+        retrier = self.retrier
+        if retrier is not None and self.stopping.is_set():
+            retrier.join(OFF_RETRY_S + 2)
         with self.mu:
             if self.supply is not None:
+                detail = {}
                 try:
-                    if self.on_by is not None or self.fault is None:
-                        self.turn_off("the service is stopping")
-                except Exception:
-                    pass
+                    off = self._off_once(detail)
+                except Exception as e:      # the port must still be closed
+                    off = False
+                    detail["off_error"] = "%s: %s" % (type(e).__name__, e)
+                self.record("stop-off", holder=self.on_by, off=off,
+                            fault=self.fault is not None, **detail)
+                if off:
+                    self.on_by = None
                 self.supply.close()
                 self.supply = None
 
@@ -453,7 +470,11 @@ class Service:
     def check_lock(self):
         """Read the bench log, keep its holder, and turn the output off when
         a new line shows anything but the holder that turned it on, or when
-        the log cannot be read. Returns the state, or None if unreadable."""
+        the log cannot be read. Returns the state, or None if unreadable.
+        The try holds K8a's cases: the file missing, a failed read, or a
+        line that does not parse or does not replay. Each turns the output
+        off with no latch. Any other error here goes to the caller: in the
+        watch it latches (K5)."""
         try:
             lines = read_log(self.cfg["bench_log"])
             state = BL.replay(lines)

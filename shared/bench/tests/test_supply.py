@@ -665,6 +665,89 @@ def test_k6_off_retry():
 
 
 @only_linux
+def test_k6_stop():
+    """K6 at a stop (user, 2026-11-28): the service always sends the off
+    command once more and reads it back, and logs the result: with the
+    output on, with a fault latched and the output already off, and while
+    the off retry runs. The retry ends at the stop, logged, before that
+    last off."""
+    with Bench() as b:
+        b.start()
+        b.client().run_start(12.0, 0.1)
+        n = len(b.sim.sent("OUT0"))
+        b.stop_service()
+        so = [e for e in b.log_entries() if e["kind"] == "stop-off"]
+        check(not b.sim.out and len(b.sim.sent("OUT0")) - n == 1,
+              "the stop did not turn the output off once: %s" % b.sim.commands[-4:])
+        check(len(so) == 1 and so[0]["off"] is True and so[0]["fault"] is False,
+              "the stop's off logged: %s" % so)
+    with Bench() as b:
+        b.start()
+        c = b.client()
+        b.sim.vset_offset = 0.5
+        refused(c.set, volts=11.0, kind="fault")
+        n = len(b.sim.sent("OUT0"))
+        b.stop_service()
+        so = [e for e in b.log_entries() if e["kind"] == "stop-off"]
+        check(len(b.sim.sent("OUT0")) - n == 1,
+              "no off at a stop under a fault: %d OUT0" % (len(b.sim.sent("OUT0")) - n))
+        check(len(so) == 1 and so[0]["off"] is True and so[0]["fault"] is True,
+              "the stop's off under a fault logged: %s" % so)
+    with Bench() as b:
+        b.start()
+        c = b.client()
+        c.run_start(12.0, 0.1)
+        SVC.OFF_RETRY_S = 0.05
+        b.sim.off_fails = 10 ** 6
+        b.sim.vset_offset = 0.5
+        refused(c.set, volts=11.0, kind="fault")
+        wait_for(lambda: any(e["kind"] == "off-retry" for e in b.log_entries()),
+                 "the off retry", 2)
+        b.stop_service()
+        kinds = [e["kind"] for e in b.log_entries()]
+        check("off-retry-stopped" in kinds and "stop-off" in kinds
+              and kinds.index("off-retry-stopped") < kinds.index("stop-off"),
+              "the retry's end and the stop's off: %s" % kinds[-6:])
+        so = [e for e in b.log_entries() if e["kind"] == "stop-off"]
+        check(so[0]["off"] is False, "an off that did not take logged as off: %s" % so)
+        n = len(b.sim.sent("OUT0"))
+        time.sleep(0.3)
+        check(len(b.sim.sent("OUT0")) == n, "OUT0 still sent after the stop")
+
+
+@only_linux
+def test_k5_watch_error():
+    """K5 (user, 2026-11-28): an error in the service's own bench-log check
+    (K8a) that is not one of K8a's cases, while the output is on, turns it
+    off, read back, and latches a fault ("watch"). Here the check of a new
+    line (another role's request) raises. With the output off, an error in
+    the check (here the whole check replaced) is logged and nothing
+    latches."""
+    def boom(*a):
+        raise RuntimeError("an unexpected error made up by the test")
+    with Bench() as b:
+        b.start()
+        b.client().run_start(12.0, 0.1)
+        b.svc.keeps = boom
+        BL.write(b.log, {"event": "request", "who": CI, "note": "supply test"})
+        wait_for(lambda: b.svc.fault is not None, "the watch's trip", 2)
+        del b.svc.keeps
+        _tripped(b, "watch")
+        check(b.svc.fault["off_read_back"] is True, "the watch's off: %s" % b.svc.fault)
+        check(any(e["kind"] == "watch-error" for e in b.log_entries()),
+              "the watch's error not logged")
+    with Bench() as b:
+        b.start()
+        b.svc.check_lock = boom
+        # two entries: the first pass has ended, so a trip in it is done
+        wait_for(lambda: len([e for e in b.log_entries()
+                              if e["kind"] == "watch-error"]) >= 2,
+                 "the watch's error", 2)
+        del b.svc.check_lock
+        check(b.svc.fault is None, "an error with the output off latched: %s" % b.svc.fault)
+
+
+@only_linux
 def test_k7_holder():
     """K7 (K10's fifth item): no write while the lock is free, held by
     another role, or held by this role under another pid; each refusal is
@@ -871,26 +954,56 @@ def test_k8a_off():
 
 
 @only_linux
+def _recreate(b):
+    os.remove(b.log)
+    BL.init(b.log, GI)
+    BL.take(b.log, GI, ME)
+
+
+def _bad_line(b, line):
+    with open(b.log, "a") as f:
+        f.write(line + "\n")
+
+
+K8A_CASES = (
+    # name, how the error is made, what the logged cause names, the repair
+    ("the file missing", lambda b: os.rename(b.log, b.log + ".away"),
+     "FileNotFoundError", lambda b: os.rename(b.log + ".away", b.log)),
+    ("reading it fails", lambda b: os.chmod(b.log, 0),
+     "PermissionError", lambda b: os.chmod(b.log, 0o644)),
+    ("a line that does not parse", lambda b: _bad_line(b, "not json"),
+     "not JSON", _recreate),
+    ("a line that does not replay",
+     lambda b: _bad_line(b, json.dumps({"event": "bogus", "who": CI,
+                                        "ts": "2026-11-28T00:00:00.000-08:00"})),
+     "breaks the rules", _recreate),
+)
+
+
+@only_linux
 def test_k8a_unreadable():
-    """K8a: a bench log that does not replay turns the output off, read
-    back, with no latched fault, and the cause logged; writes are refused
-    until it replays again."""
-    with Bench() as b:
-        b.start()
-        c = b.client()
-        c.run_start(12.0, 0.1)
-        with open(b.log, "a") as f:
-            f.write("not json\n")
-        wait_for(lambda: not b.sim.out, "the output off with an unreadable log")
-        check(b.svc.fault is None, "an unreadable log latched: %s" % b.svc.fault)
-        bad = [e for e in b.log_entries() if e["kind"] == "lock-unreadable"]
-        check(bad and "not JSON" in bad[0]["cause"], "the cause: %s" % bad)
-        refused(c.set, volts=5.0, kind="holder")
-        os.remove(b.log)
-        BL.init(b.log, GI)
-        BL.take(b.log, GI, ME)
-        c.set(volts=5.0)
-        check(b.sim.vset == 5.0, "a write once the log replays")
+    """K8a's cases (user, 2026-11-28), one at a time, with the output on:
+    the file missing, reading it fails, a line that does not parse, and a
+    line that does not replay. Each turns the output off, read back, with
+    no latched fault and the cause logged; writes are refused until the log
+    replays again."""
+    for name, make, cause, repair in K8A_CASES:
+        with Bench() as b:
+            b.start()
+            c = b.client()
+            c.run_start(12.0, 0.1)
+            make(b)
+            try:
+                wait_for(lambda: not b.sim.out, "the output off: %s" % name)
+                check(b.svc.fault is None, "%s latched: %s" % (name, b.svc.fault))
+                bad = [e for e in b.log_entries() if e["kind"] == "lock-unreadable"]
+                check(bad and cause in bad[0]["cause"],
+                      "the cause of %s: %s" % (name, bad))
+                refused(c.set, volts=5.0, kind="holder")
+            finally:
+                repair(b)
+            c.set(volts=5.0)
+            check(b.sim.vset == 5.0, "a write once the log replays: %s" % name)
 
 
 @only_linux
@@ -1032,7 +1145,8 @@ def test_config():
 TESTS = [test_driver, test_k2_exclusive, test_k2_found_and_confirmed,
          test_k1_protocol, test_k3_absolute, test_k3_suite, test_k3_off_no_suite,
          test_k4_send_failed, test_k4_readback, test_k4_output_on, test_k5_no_poll, test_k5_check, test_k5_step_down,
-         test_k5_unreadable, test_k6_latched, test_k6_off_retry, test_k7_holder,
+         test_k5_unreadable, test_k6_latched, test_k6_off_retry, test_k6_stop,
+         test_k5_watch_error, test_k7_holder,
          test_k7_claim, test_k8_sequence, test_k8_not_settled, test_k8a_off,
          test_k8a_unreadable, test_k8b_protection, test_k9_journal,
          test_k9_unwritable, test_config]
@@ -1219,6 +1333,39 @@ MUTANTS = {
         ("the attempts not logged",
          _edit(SVC, 'self.record("off-retry", attempt=n, off=off, **detail)', "pass")),
     ],
+    "test_k6_stop": [
+        ("no off at a stop under a fault",
+         _edit(SVC, "                    off = self._off_once(detail)\n"
+               "                except Exception as e:      # the port",
+               "                    off = self._off_once(detail) if self.fault is None "
+               "else True\n                except Exception as e:      # the port")),
+        ("no off at a stop",
+         _edit(SVC, "                    off = self._off_once(detail)\n"
+               "                except Exception as e:      # the port",
+               "                    off = True\n"
+               "                except Exception as e:      # the port")),
+        ("the stop's off not logged",
+         _edit(SVC, '                self.record("stop-off", holder=self.on_by, off=off,',
+               '                False and self.record("stop-off", holder=self.on_by, off=off,')),
+        ("the retry runs on after a stop",
+         _edit(SVC, "        while not self.stopping.wait(OFF_RETRY_S):",
+               "        while not threading.Event().wait(OFF_RETRY_S):")),
+    ],
+    "test_k5_watch_error": [
+        ("a watch error with the output on ignored",
+         _edit(SVC, "                    if self.on_by is not None and self.fault is None:\n",
+               "                    if False:\n")),
+        ("a watch error with the output off latches",
+         _edit(SVC, "                    if self.on_by is not None and self.fault is None:\n",
+               "                    if self.fault is None:\n")),
+        ("a watch error not logged",
+         _edit(SVC, '                    self.record("watch-error", error=',
+               '                    False and self.record("watch-error", error=')),
+        ("another error taken as K8a's (off, no latch)",
+         _edit(SVC, '                        self.trip("watch", error="%s: %s" '
+               '% (type(e).__name__, e))',
+               '                        self.turn_off("%s: %s" % (type(e).__name__, e))')),
+    ],
     "test_k7_holder": [
         ("any pid of the role",
          _edit(SVC, 'if h is None or h["who"] != role or h["pid"] != pid:',
@@ -1282,7 +1429,17 @@ MUTANTS = {
          _edit(SVC, '            if self.on_by is not None:\n'
                '                self.turn_off("the bench log cannot be read',
                '            if False:\n                self.turn_off("the bench log cannot be read')),
-    ],
+    ] + [("%s latches" % name,
+          _edit(SVC, '            why = "%s: %s" % (type(e).__name__, e)\n'
+                '            self.holder = None\n',
+                '            if %s:\n                raise\n'
+                '            why = "%%s: %%s" %% (type(e).__name__, e)\n'
+                '            self.holder = None\n' % test))
+         for name, test in (
+             ("the file missing", "isinstance(e, FileNotFoundError)"),
+             ("a failed read", "isinstance(e, PermissionError)"),
+             ("a line that does not parse", '"not JSON" in str(e)'),
+             ("a line that does not replay", '"breaks the rules" in str(e)'))],
     "test_k8b_protection": [
         ("an OVP command at the start",
          _edit(SVC, "        self.supply, self.port, self.idn = sup, found, idn\n",
