@@ -144,6 +144,9 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   `ad0cab3` (port plan goal 20; reviewer, 2026-10-22). This includes the X2
   flash custody check, `x2_flash_custody.py`, with
   `test_x2_flash_custody.py` and `test_x2_flash_custody_mutants.py`.
+  It also holds port stage (b)'s code-hash check,
+  `variant_codehash_check.py`, with `test_variant_codehash_check.py`
+  (reviewer, 2026-11-28).
 - `gen-inhibit/tools/x2_jammer/`: the X2 error-frame jammer, test equipment
   and never product code (since 2026-10-08; moved in by `ad0cab3`).
 - The host suite `gen-inhibit/test/gen_inhibit_host/` (runner, scenarios,
