@@ -72,7 +72,8 @@ sessions and the bench scripts they edit cannot change or bypass.
   garbled or missing answer is a fault too. At a step down, the check uses
   the higher of the setpoints before and after the write, because the
   output takes time to fall. If the service's own check of the bench log
-  (K8a) fails with an unexpected error while the output is on, the output
+  (K8a) fails with any error other than K8a's cases while the output is
+  on, the output
   goes off, read back, and a fault latches (K6) (added 2026-11-28, user).
 - **K6. A latched fault** refuses every command but reads until the user
   clears it by restarting the service (user, 2026-11-11). No session can
@@ -124,10 +125,12 @@ sessions and the bench scripts they edit cannot change or bypass.
   charge-interposer reviewer's review). At the resume the runner reads the
   output back; if it is not as the paused run left it (on, at its
   setpoint), the runner cycles it as at a run's start (K8) and identifies
-  the boards again before the next case. If the bench log cannot be read,
-  or does not replay, the service treats it as not showing the holder: the
-  output goes off, read back, and every write is refused until the log
-  replays. No fault latches (added 2026-11-28, user).
+  the boards again before the next case. If the bench log cannot be read
+  or does not replay, the service treats it as not showing the holder.
+  These are the cases: the file is missing, reading it fails, or a line
+  does not parse or does not replay. The output goes off, read back, and
+  every write is refused until the log replays. No fault latches (added
+  2026-11-28, user).
 - **K8b. The supply's own protection** (changed 2026-11-28, user). The
   user sets the KA3005P's over-voltage and over-current protection by
   hand, as with the absolute limits. The service never sets them and does
