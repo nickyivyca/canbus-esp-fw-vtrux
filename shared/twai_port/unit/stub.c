@@ -1,8 +1,13 @@
 /* The scripted stub; see stub.h. */
 #include "stub.h"
 #include "esp_rom_sys.h"
+#include "esp_timer.h"
 #include "soc/soc.h"
 #include "soc/system_reg.h"
+#include "soc/rtc_cntl_reg.h"
+#include "esp_cpu.h"
+
+static void call(const char *name);
 
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +22,30 @@ uint32_t stub_reg_read(uint32_t reg)
 {
     if (reg == SYSTEM_PERIP_CLK_EN0_REG) { return stub.clk_en0; }
     if (reg == SYSTEM_PERIP_RST_EN0_REG) { return stub.rst_en0; }
+    if (reg == RTC_CNTL_OPTIONS0_REG) { return stub.rtc_options0; }
+    if (reg == RTC_CNTL_SW_CPU_STALL_REG) { return stub.rtc_sw_stall; }
     return 0;
+}
+
+/* The S3 restart stop's stall of the other core (T12). */
+int esp_cpu_get_core_id(void)
+{
+    return stub.core_id;
+}
+
+void esp_cpu_stall(int core_id)
+{
+    call("cpu_stall");
+    stub.stalled_core = core_id;
+    stub.stalls++;
+}
+
+/* The S3 restart stop's reset of the other core (T12). */
+void esp_rom_software_reset_cpu(int cpu_no)
+{
+    call("cpu_reset");
+    stub.reset_core = cpu_no;
+    stub.cpu_resets++;
 }
 
 void esp_rom_delay_us(uint32_t us)
@@ -28,6 +56,13 @@ void esp_rom_delay_us(uint32_t us)
     {
         stub_twai_dev.status = stub.status_after;
     }
+}
+
+int64_t esp_timer_get_time(void)
+{
+    stub.timer_reads++;
+    stub.timer_extra_us += stub.timer_per_read_us;
+    return (int64_t)stub.delay_us_total + stub.timer_extra_us;
 }
 
 static void call(const char *name)
@@ -183,7 +218,8 @@ esp_err_t twai_read_alerts(uint32_t *alerts, TickType_t ticks_to_wait)
     (void)ticks_to_wait;
     call("read_alerts");
     *alerts = stub.alerts;
-    stub.alerts = 0;
+    stub.alerts = stub.alerts_then;
+    stub.alerts_then = 0;
     return stub.read_alerts_ret;
 }
 
@@ -214,4 +250,10 @@ esp_err_t twai_clear_receive_queue(void)
 {
     call("clear_rx");
     return stub.clear_rx_ret;
+}
+
+esp_err_t twai_clear_transmit_queue(void)
+{
+    call("clear_tx");
+    return ESP_OK;
 }

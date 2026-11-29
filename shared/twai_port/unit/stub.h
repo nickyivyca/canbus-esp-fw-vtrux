@@ -25,7 +25,8 @@ typedef struct {
     esp_err_t pins_ret;
     board_twai_pins_t pins;
     esp_err_t read_alerts_ret;
-    uint32_t alerts;                /* returned once, then 0 */
+    uint32_t alerts;                /* returned once, then alerts_then */
+    uint32_t alerts_then;           /* returned by the next read, then 0 */
     /* Status reads: each returns the next, and the last repeats. */
     twai_status_info_t status[STUB_MAX_STATUS];
     esp_err_t status_ret[STUB_MAX_STATUS];
@@ -56,11 +57,24 @@ typedef struct {
 
     /* The restart stop (T12). The two system registers REG_READ returns. */
     uint32_t clk_en0, rst_en0;
+    /* The S3's reset and stall of the other core: this core's id, the two
+     * registers holding the stall code, each esp_rom_software_reset_cpu()
+     * and each esp_cpu_stall() made. */
+    int core_id;
+    uint32_t rtc_options0, rtc_sw_stall;
+    int reset_core, cpu_resets;
+    int stalled_core, stalls;
     /* At the status_change_at'th wait (1 for the first; 0 for never) the
      * status becomes status_after. */
     int status_change_at;
     uint32_t status_after;
     uint32_t delay_us_total;
+    /* esp_timer_get_time(): delay_us_total plus timer_extra_us, which grows
+     * by timer_per_read_us at every read: time spent outside the waits, such
+     * as an interrupt or another task between steps. */
+    uint32_t timer_per_read_us;
+    int64_t timer_extra_us;
+    int timer_reads;
 } stub_t;
 
 extern stub_t stub;

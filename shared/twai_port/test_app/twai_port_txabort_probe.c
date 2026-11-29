@@ -111,18 +111,20 @@
 #include "hal/twai_ll.h"
 
 #include "can.h"
-#include "twai_port_txabort_probe.h"
+#include "twai_port_txabort_run.h"
+#include "twai_port_probe_ll.h"
+#include "twai_port_unacked.h"
 
 static const char *TAG = "gi_txabort";
 
 /*
- * The project's check of whether it owns the bus, and the body of the
- * refusal while it does (twai_port_txabort_register()). Set once, before the
- * URI is registered.
+ * THE TRANSPORT IS THE CALLER'S (twai_port_txabort_run.h). The URI's handler
+ * is in twai_port_txabort_http.c and the X2's serial commands are in the T19
+ * front end; both pass a getter for the arguments, an emitter for the answer
+ * and the project's check of whether it owns the bus. Split from the handler
+ * for T19 (charge-interposer reviewer, 2026-11-27), with the arguments, the
+ * refusals and the answer unchanged.
  */
-#define TXAB_OWNED_BODY "the project owns the bus; release it first"
-static bool (*s_owns_bus)(void);
-static const char *s_owned_body = TXAB_OWNED_BODY;
 
 /*
  * The trial frame's ID. Lowest-priority region, clear of every ID
@@ -348,8 +350,11 @@ static int txab_drain(twai_dev_t *hw, uint32_t *mtx_out)
     return out;
 }
 
-static void txab_trial(int phase, int gate, int retry, uint16_t trial,
-                       uint16_t req_us, txab_rec_t *r)
+/* Not inlined: its locals then sit in their own frame, not in
+ * txab_old_run()'s for the whole call (test/test_stack.py). */
+static void __attribute__((noinline))
+txab_trial(int phase, int gate, int retry, uint16_t trial,
+           uint16_t req_us, txab_rec_t *r)
 {
     twai_dev_t *hw = TWAI_LL_GET_HW(0);
     twai_status_info_t s0, s1;
@@ -753,17 +758,56 @@ static const char *skip_name(uint8_t s)
     }
 }
 
-static esp_err_t send_rec(httpd_req_t *req, const txab_rec_t *r, bool first)
+/*
+ * THE REQUEST'S BUFFERS ARE STATIC, NOT ON THE STACK (gen-inhibit
+ * VERIFICATION.md 12.4, "The rerun on the stack fix", 2026-11-27: with only
+ * the answer's buffers static, stack_free_min read 44-108 bytes and 10 of 140
+ * m1-m3 calls ended in a restart). The caller runs on the httpd task, whose
+ * stack gen-inhibit sets to 5120 bytes. On the C3 that stack holds httpd
+ * (about 460 bytes), the URI handler, this file's frames, the answer's, and
+ * newlib's snprintf() at the top (about 1330 bytes), with an interrupt's
+ * 128 bytes on any of it. These buffers held about 2 KB of it, in
+ * twai_port_txabort_run()'s frame. One request runs at a time (one httpd
+ * task; the T19 app's one command loop), as s_rec rests on.
+ * test/test_stack.py holds this file's frames, and the call path from the
+ * URI handler through it, to a budget on the host.
+ */
+#define REQ_VAL     40
+#define REQ_PHASE   16
+#define REQ_GATE    8
+#define REQ_LABEL   32
+#define REQ_RETRY   8
+/* 256, because the fixed text alone is 155 bytes and `bad` is a key name on
+ * top -- at 160 this was a -Werror=format-truncation error, and the compiler
+ * was right: a refusal that silently loses its own explanation is the same
+ * class of defect as the truncation it is refusing. */
+#define REQ_MSG     256
+#define REQ_HEAD    640
+/* 800, because every field added to the record adds to this line and the
+ * compiler counts. It has been enlarged twice now; -Werror=format-truncation
+ * catches it each time, which is the right outcome -- a record silently
+ * losing its last few fields would be a measurement quietly missing the
+ * columns most recently thought worth adding. */
+#define REQ_REC     800
+static struct {
+    char val[REQ_VAL];
+    char phase[REQ_PHASE];
+    char gate[REQ_GATE];
+    char label[REQ_LABEL];
+    char retry[REQ_RETRY];
+    char msg[REQ_MSG];
+    char head[REQ_HEAD];
+    char rec[REQ_REC];
+    txp_params_t p;         /* m1-m3's arguments */
+} s_req;
+
+/* Not inlined: its snprintf()'s argument spill then sits in its own frame,
+ * not on top of the head's in txab_old_run()'s (test/test_stack.py). */
+static bool __attribute__((noinline))
+send_rec(const txab_io_t *io, const txab_rec_t *r, bool first)
 {
-    /*
-     * 800, because every field added to the record adds to this line and the
-     * compiler counts. It has been enlarged twice now; -Werror=format-truncation
-     * catches it each time, which is the right outcome -- a record silently
-     * losing its last few fields would be a measurement quietly missing the
-     * columns most recently thought worth adding.
-     */
-    char b[800];
-    int n = snprintf(b, sizeof(b),
+    char *const b = s_req.rec;
+    int n = snprintf(b, REQ_REC,
         "%s{\"t\":%u,\"req\":%u,\"act\":%d,\"gate_us\":%d,"
         "\"edge_us\":%d,"
         "\"st_pre\":%u,\"st_before\":%u,\"st_after\":%u,"
@@ -810,28 +854,33 @@ static esp_err_t send_rec(httpd_req_t *req, const txab_rec_t *r, bool first)
         (unsigned)r->d_tx_failed_trial, (unsigned)r->d_bus_err_trial,
         (unsigned)r->d_arb_lost_trial,
         skip_name(r->skip));
-    if (n < 0 || n >= (int)sizeof(b))
+    if (n < 0 || n >= REQ_REC)
     {
-        return ESP_FAIL;
+        return false;
     }
-    return httpd_resp_send_chunk(req, b, n);
+    return io->emit(io->emit_ctx, b, (size_t)n);
 }
 
 /*
- * Fetch one query argument, or say why not.
+ * Fetch one argument, or say why not: the caller's getter (txab_io_t).
  *
  * Returns 1 found, 0 absent, -1 present but unusable. The -1 case is the whole
  * point: httpd_query_key_value() returns ESP_ERR_HTTPD_RESULT_TRUNC rather than
  * ESP_OK when the value does not fit, so testing `== ESP_OK` treats an over-long
  * value exactly like an absent one and runs the DEFAULT. That is a guard whose
- * bypass path is indistinguishable from its ordinary path.
+ * bypass path is indistinguishable from its ordinary path. Every getter keeps
+ * the three answers apart.
  */
-static int arg_get(const char *query, const char *key, char *val, size_t vn)
+static int arg_get(const txab_io_t *io, const char *key, char *val, size_t vn)
 {
-    const esp_err_t e = httpd_query_key_value(query, key, val, vn);
-    if (e == ESP_OK)              { return 1; }
-    if (e == ESP_ERR_NOT_FOUND)   { return 0; }
-    return -1;
+    return io->get(io->get_ctx, key, val, vn);
+}
+
+/* A refusal: the message into `err`, nothing emitted. */
+static int refuse(int status, char *err, size_t errn, const char *msg)
+{
+    snprintf(err, errn, "%s", msg);
+    return status;
 }
 
 /*
@@ -863,42 +912,114 @@ static int phase_from(const char *s)
     return -1;
 }
 
-static esp_err_t txab_handler(httpd_req_t *req)
+/* ------------------------------------------- the no-acknowledge modes -- */
+
+static txp_run_t s_txp_run;
+
+/*
+ * m1, m2 and m3 (T13, gen-inhibit tracker F5): parse, refuse on a chip with
+ * no register file and while the project owns the bus, bring the bus up as
+ * the older phases do, run at their priority, answer. The arguments and the
+ * answer are in test_app/README.md.
+ */
+static int txp_phase_run(const txab_io_t *io, const char *phase,
+                         char *err, size_t errn)
 {
-    char query[256];
-    char val[40];
-    char phase_s[16] = "abort";
-    char gate_s[8] = "off";
-    char label[32] = "";
-    char retry_s[8] = "0";
+    txp_params_t *const p = &s_req.p;
+
+    if (!txp_parse(phase, io->get, io->get_ctx, p, err, errn))
+    {
+        ESP_LOGE(TAG, "refused: %s", err);
+        return TXAB_BAD;
+    }
+    if (!txp_ll_supported())
+    {
+        return refuse(TXAB_UNSUPPORTED, err, errn,
+                      "m1, m2 and m3 are not supported on this chip: no "
+                      "probe register file (twai_port_probe_ll_<chip>.c)");
+    }
+    if (io->owns_bus == NULL || io->owns_bus())
+    {
+        return refuse(TXAB_BAD, err, errn,
+                      io->owned_body != NULL ? io->owned_body : TXAB_OWNED_BODY);
+    }
+    if (!can_is_enabled())
+    {
+        can_set_silent(0);
+        can_set_bitrate(CAN_500K);
+        can_enable();
+    }
+    if (!can_is_enabled())
+    {
+        return refuse(TXAB_FAILED, err, errn, "CAN bus would not come up");
+    }
+    if (can_is_silent())
+    {
+        return refuse(TXAB_BAD, err, errn,
+                      "bus is listen-only; nothing can be transmitted");
+    }
+    if (twai_reconfigure_alerts(TWAI_ALERT_ALL, NULL) != ESP_OK)
+    {
+        return refuse(TXAB_FAILED, err, errn, "alerts would not enable");
+    }
+
+    const int64_t t_run0 = esp_timer_get_time();
+    TaskHandle_t self = xTaskGetCurrentTaskHandle();
+    const UBaseType_t prio0 = uxTaskPriorityGet(self);
+    vTaskPrioritySet(self, 18);
+    const bool ran = txp_run(p, &s_txp_run);
+    vTaskPrioritySet(self, prio0);
+    if (!ran)
+    {
+        return refuse(TXAB_UNSUPPORTED, err, errn,
+                      "m1, m2 and m3 are not supported on this chip");
+    }
+
+    const txp_head_t h = {
+        .git = esp_app_get_description()->version,
+        .run_us = (long long)(esp_timer_get_time() - t_run0),
+        .uptime_us = (long long)esp_timer_get_time(),
+        .id = TXAB_ID,
+        .dlc = TXAB_DLC,
+    };
+    if (!txp_write_json(p, &s_txp_run, &h, io->emit, io->emit_ctx))
+    {
+        return TXAB_EMIT_FAILED;
+    }
+    ESP_LOGW(TAG, "measurement run: phase=%s label=%s trials=%d -- "
+                  "THIS IS NOT A SHIPPING BUILD", phase, p->label, s_txp_run.n);
+    return TXAB_OK;
+}
+
+/*
+ * The older phases: abort, control and noabort. NOT INLINED, so that their
+ * frames are not on m1-m3's path. On the C3 they are this function's 320
+ * bytes (the head's arguments), txab_trial()'s 256 and send_rec()'s 304;
+ * inlined into twai_port_txabort_run(), they made its frame 592 bytes.
+ */
+static int __attribute__((noinline))
+txab_old_run(const txab_io_t *io, char *err, size_t errn)
+{
+    char *const val = s_req.val;
+    char *const phase_s = s_req.phase;
+    char *const gate_s = s_req.gate;
+    char *const label = s_req.label;
+    char *const retry_s = s_req.retry;
     const char *bad = NULL;
+    /* The defaults, set again for each request: the buffers are static. */
+    strcpy(phase_s, "abort");
+    strcpy(gate_s, "off");
+    label[0] = '\0';
+    strcpy(retry_s, "0");
     int reps = 3;
     int d0 = 0, d1 = 0, step = 20, settle_ms = 2;
 
     /*
-     * THE QUERY STRING ITSELF FIRST. A query over sizeof(query) returns
-     * RESULT_TRUNC, and the old `== ESP_OK` test then skipped ALL parsing and ran
-     * the whole measurement on defaults -- the worst version of this failure,
-     * because every argument is wrong at once and nothing says so.
+     * The query string itself was checked by the caller: one too long for it
+     * is refused there, before any parsing (twai_port_txabort_http.c), so a
+     * cut-off query never runs on defaults.
      */
-    bool have_query = false;
-    {
-        const esp_err_t qe = httpd_req_get_url_query_str(req, query,
-                                                         sizeof(query));
-        if (qe == ESP_OK)
-        {
-            have_query = true;
-        }
-        else if (qe != ESP_ERR_NOT_FOUND)
-        {
-            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                                "the query string did not fit and would have "
-                                "been truncated -- refused, because every "
-                                "argument would silently have taken its default");
-            ESP_LOGE(TAG, "refused: query string too long (%d)", (int)qe);
-            return ESP_FAIL;
-        }
-    }
+    const bool have_query = io->have_query;
 
     if (have_query)
     {
@@ -909,23 +1030,23 @@ static esp_err_t txab_handler(httpd_req_t *req)
          */
         int g;
 
-        g = arg_get(query, "phase", val, sizeof(val));
-        if (g < 0 || (g > 0 && !copy_arg(phase_s, sizeof(phase_s), val)))
+        g = arg_get(io, "phase", val, REQ_VAL);
+        if (g < 0 || (g > 0 && !copy_arg(phase_s, REQ_PHASE, val)))
         {
             bad = "phase";
         }
-        g = arg_get(query, "gate", val, sizeof(val));
-        if (g < 0 || (g > 0 && !copy_arg(gate_s, sizeof(gate_s), val)))
+        g = arg_get(io, "gate", val, REQ_VAL);
+        if (g < 0 || (g > 0 && !copy_arg(gate_s, REQ_GATE, val)))
         {
             bad = "gate";
         }
-        g = arg_get(query, "label", val, sizeof(val));
-        if (g < 0 || (g > 0 && !copy_arg(label, sizeof(label), val)))
+        g = arg_get(io, "label", val, REQ_VAL);
+        if (g < 0 || (g > 0 && !copy_arg(label, REQ_LABEL, val)))
         {
             bad = "label";
         }
-        g = arg_get(query, "retry", val, sizeof(val));
-        if (g < 0 || (g > 0 && !copy_arg(retry_s, sizeof(retry_s), val)))
+        g = arg_get(io, "retry", val, REQ_VAL);
+        if (g < 0 || (g > 0 && !copy_arg(retry_s, REQ_RETRY, val)))
         {
             bad = "retry";
         }
@@ -946,7 +1067,7 @@ static esp_err_t txab_handler(httpd_req_t *req)
         };
         for (unsigned i = 0; i < sizeof(nums) / sizeof(nums[0]); i++)
         {
-            g = arg_get(query, nums[i].key, val, sizeof(val));
+            g = arg_get(io, nums[i].key, val, REQ_VAL);
             if (g < 0
                 || (g > 0 && !arg_int(val, nums[i].lo, nums[i].hi,
                                       nums[i].dst)))
@@ -963,20 +1084,14 @@ static esp_err_t txab_handler(httpd_req_t *req)
          * measurement whose configuration was quietly altered is worse than no
          * measurement, because the results look like an answer.
          */
-        /*
-         * 256, because the fixed text alone is 155 bytes and `bad` is a key name
-         * on top -- at 160 this was a -Werror=format-truncation error, and the
-         * compiler was right: a refusal that silently loses its own explanation
-         * is the same class of defect as the truncation it is refusing.
-         */
-        char msg[256];
-        snprintf(msg, sizeof(msg),
+        /* REQ_MSG says why 256. */
+        char *const msg = s_req.msg;
+        snprintf(msg, REQ_MSG,
                  "query argument '%s' was supplied but is unusable (too long, "
                  "not a whole number, or out of range) -- refused rather than "
                  "run with a different configuration than was asked for", bad);
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, msg);
         ESP_LOGE(TAG, "refused: argument '%s' unusable", bad);
-        return ESP_FAIL;
+        return refuse(TXAB_BAD, err, errn, msg);
     }
 
     const int phase = phase_from(phase_s);
@@ -984,19 +1099,16 @@ static esp_err_t txab_handler(httpd_req_t *req)
     const int retry = (strcmp(retry_s, "1") == 0) ? 1 : 0;
     if (phase < 0)
     {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "phase must be abort|control|noabort");
-        return ESP_FAIL;
+        return refuse(TXAB_BAD, err, errn,
+                      "phase must be abort|control|noabort|m1|m2|m3");
     }
     if (strcmp(gate_s, "rs") != 0 && strcmp(gate_s, "off") != 0)
     {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "gate must be off|rs");
-        return ESP_FAIL;
+        return refuse(TXAB_BAD, err, errn, "gate must be off|rs");
     }
     if (strcmp(retry_s, "0") != 0 && strcmp(retry_s, "1") != 0)
     {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "retry must be 0|1");
-        return ESP_FAIL;
+        return refuse(TXAB_BAD, err, errn, "retry must be 0|1");
     }
     if (d1 < d0)
     {
@@ -1007,10 +1119,9 @@ static esp_err_t txab_handler(httpd_req_t *req)
          * by the reviewing session, 2026-09-27, as another instance of the
          * silent-default class.
          */
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "d1 is below d0, which would have silently become "
-                            "a single-step sweep at d0 -- say what you mean");
-        return ESP_FAIL;
+        return refuse(TXAB_BAD, err, errn,
+                      "d1 is below d0, which would have silently become "
+                      "a single-step sweep at d0 -- say what you mean");
     }
     /*
      * settle >= 1 ms IS NOT TIDINESS. Each trial busy-polls for up to
@@ -1030,10 +1141,9 @@ static esp_err_t txab_handler(httpd_req_t *req)
      */
     if ((long)(((d1 - d0) / step) + 1) * reps > TXAB_MAX_TRIALS)
     {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "steps x reps exceeds the record budget -- refused "
-                            "rather than silently truncating the sweep");
-        return ESP_FAIL;
+        return refuse(TXAB_BAD, err, errn,
+                      "steps x reps exceeds the record budget -- refused "
+                      "rather than silently truncating the sweep");
     }
 
     /*
@@ -1043,10 +1153,10 @@ static esp_err_t txab_handler(httpd_req_t *req)
      * project's own transmits would also be aborted. With no check passed at
      * registration, it refuses every run: the probe cannot tell.
      */
-    if (s_owns_bus == NULL || s_owns_bus())
+    if (io->owns_bus == NULL || io->owns_bus())
     {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, s_owned_body);
-        return ESP_FAIL;
+        return refuse(TXAB_BAD, err, errn,
+                      io->owned_body != NULL ? io->owned_body : TXAB_OWNED_BODY);
     }
 
     /*
@@ -1064,15 +1174,12 @@ static esp_err_t txab_handler(httpd_req_t *req)
     }
     if (!can_is_enabled())
     {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "CAN bus would not come up");
-        return ESP_FAIL;
+        return refuse(TXAB_FAILED, err, errn, "CAN bus would not come up");
     }
     if (can_is_silent())
     {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "bus is listen-only; nothing can be transmitted");
-        return ESP_FAIL;
+        return refuse(TXAB_BAD, err, errn,
+                      "bus is listen-only; nothing can be transmitted");
     }
 
     /*
@@ -1082,9 +1189,7 @@ static esp_err_t txab_handler(httpd_req_t *req)
      */
     if (twai_reconfigure_alerts(TWAI_ALERT_ALL, NULL) != ESP_OK)
     {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "alerts would not enable");
-        return ESP_FAIL;
+        return refuse(TXAB_FAILED, err, errn, "alerts would not enable");
     }
 
     const int steps = ((d1 - d0) / step) + 1;
@@ -1127,8 +1232,8 @@ static esp_err_t txab_handler(httpd_req_t *req)
      * assumed.
      */
 
-    char head[640];
-    int n = snprintf(head, sizeof(head),
+    char *const head = s_req.head;
+    int n = snprintf(head, REQ_HEAD,
         "{\"probe\":\"gi_txabort\",\"git\":\"%s\",\"phase\":\"%s\","
         "\"gate\":\"%s\",\"label\":\"%s\",\"retry\":\"%s\","
         "\"id\":\"0x%03X\",\"dlc\":%d,\"tag\":\"AB7E trial, AB7F follow-up\","
@@ -1159,46 +1264,44 @@ static esp_err_t txab_handler(httpd_req_t *req)
         (unsigned long)(have_s ? send_s.tx_error_counter : 0),
         (unsigned long)(have_s ? send_s.rx_error_counter : 0));
 
-    if (n < 0 || n >= (int)sizeof(head))
+    if (n < 0 || n >= REQ_HEAD)
     {
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            "header did not fit");
-        return ESP_FAIL;
+        return refuse(TXAB_FAILED, err, errn, "header did not fit");
     }
-    httpd_resp_set_type(req, "application/json");
-    if (httpd_resp_send_chunk(req, head, n) != ESP_OK)
+    if (!io->emit(io->emit_ctx, head, (size_t)n))
     {
-        return ESP_FAIL;
+        return TXAB_EMIT_FAILED;
     }
     for (int i = 0; i < s_n; i++)
     {
-        if (send_rec(req, &s_rec[i], i == 0) != ESP_OK)
+        if (!send_rec(io, &s_rec[i], i == 0))
         {
-            return ESP_FAIL;
+            return TXAB_EMIT_FAILED;
         }
     }
-    if (httpd_resp_send_chunk(req, "]}", 2) != ESP_OK)
+    if (!io->emit(io->emit_ctx, "]}", 2))
     {
-        return ESP_FAIL;
+        return TXAB_EMIT_FAILED;
     }
     ESP_LOGW(TAG, "measurement run: phase=%s gate=%s label=%s trials=%d -- "
                   "THIS IS NOT A SHIPPING BUILD", phase_s, gate_s, label, s_n);
-    return httpd_resp_send_chunk(req, NULL, 0);
+    return TXAB_OK;
 }
 
-static const httpd_uri_t txab_uri = {
-    .uri = "/gi_txabort", .method = HTTP_POST,
-    .handler = txab_handler, .user_ctx = NULL
-};
-
-esp_err_t twai_port_txabort_register(httpd_handle_t server,
-                                     bool (*owns_bus)(void),
-                                     const char *owned_body)
+int twai_port_txabort_run(const txab_io_t *io, char *err, size_t errn)
 {
-    s_owns_bus = owns_bus;
-    s_owned_body = (owned_body != NULL) ? owned_body : TXAB_OWNED_BODY;
-    ESP_LOGW(TAG, "MEASUREMENT BUILD: /gi_txabort is registered. This image "
-                  "writes the TWAI abort command register directly and must "
-                  "never be flashed to the truck.");
-    return httpd_register_uri_handler(server, &txab_uri);
+    /*
+     * THE NO-ACKNOWLEDGE MODES, m1-m3 (T13, gen-inhibit tracker F5), have
+     * their own arguments and answer (twai_port_unacked.c), so they leave
+     * here, before the older phases' parsing, which is unchanged.
+     */
+    if (io->have_query)
+    {
+        const int g = arg_get(io, "phase", s_req.val, REQ_VAL);
+        if (g > 0 && txp_phase_from(s_req.val) != 0)
+        {
+            return txp_phase_run(io, s_req.val, err, errn);
+        }
+    }
+    return txab_old_run(io, err, errn);
 }

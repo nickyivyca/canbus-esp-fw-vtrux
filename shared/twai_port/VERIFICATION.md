@@ -1,0 +1,348 @@
+# shared/twai_port: verification evidence
+
+Test evidence that the code in `shared/twai_port/` meets each requirement
+in `SPEC.md`, and the evidence its build-switch table (`vtrux_checks.json`,
+shared/tools R20) rests on. Why each requirement is written as it is:
+`VALIDATION.md`. The tester's file (`README.md`).
+
+Each entry names the requirements it covers, the commit of the code it
+tested, the checks and the commit they ran from, and its run files under
+`$REVERSE_IT_DIR`, with each file's hash. A pass verifies the code it ran
+on. Entries arrive as commits on a tester's `shared/twai_port/<topic>`
+branch, and the reviewer of the project that needs them merges and pushes.
+
+## `TWAI_PORT_HOST_SWITCH` refused by every ESP-IDF build (charge-interposer tester, 2026-11-28)
+
+**What it is evidence for:** the table's entry for `TWAI_PORT_HOST_SWITCH`,
+class "not a switch", kind "host-test-only define, refused by every ESP-IDF
+build". No image can carry the define, so it has no image row. The
+evidence is the refusal itself (charge-interposer reviewer, 2026-11-27).
+**Code tested:** `shared/twai_port/CMakeLists.txt` and `twai_port_ll.h` at
+`f41286d3` on `shared/twai_port/stage-b-fake`. Both files are the
+implementor's `544d74ae`, unchanged to `f41286d3`. **Check:**
+`shared/twai_port/test/host_switch_refused.sh` at `f41286d3`, clean tracked
+tree. **Host:** madhouse-debian, ESP-IDF v5.4.2, gcc 14.2.0, in
+`build.slice`. **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_twai_port_host_switch_f41286d3/`
+(`SHA256SUMS` hashes both; the folder's `README.md` lists them).
+
+| Check | Result | What was tested | Run file (sha256) |
+|---|---|---|---|
+| ESP-IDF configure | PASS | A minimal ESP32-S3 project with `twai_port`, `can_port` and the x2 board. Without the define, `idf.py reconfigure` exits 0 and the component builds the S3 register file (the control). With `-DTWAI_PORT_HOST_SWITCH=1`, `idf.py reconfigure` exits 2 on the component's `FATAL_ERROR` (CMakeLists.txt:77): "vtrux/twai_port: TWAI_PORT_HOST_SWITCH is for host builds on the T10 fake only; an ESP-IDF build must not set it". | `host_switch_refused_plain.txt` (`af5cc33e...89fce8`) |
+| Compile guard | PASS | `twai_port_ll.h` compiles on the host with the define (the control: the testers' host builds). With `ESP_PLATFORM` also defined, the compile stops on its `#error` (twai_port_ll.h:32). | `host_switch_refused_plain.txt` |
+| Can-fail | PASS | `HOST_SWITCH_REFUSED_BROKEN=1` makes the two refused runs without the define. The check then fails both of them and exits 1. | `host_switch_refused_broken.txt` (`72fdf537...658dfd`) |
+
+## Refusal rows on interposer images, tag 2026.11.27.2 (charge-interposer tester, 2026-11-27 PST)
+
+**What it is evidence for:** shared/tools R20 for the component's table on
+interposer images. Each test-only row must fail on an image built with its
+switch and pass on one without it, and the component's scope must pass the
+whole R20 check on an image without the switches.
+**Code tested:** the component at tag 2026.11.27.2 (`7ce07f75`), in
+charge-interposer `d6a29e6b`'s dev builds: bridge and truck (without the
+switches) and s3probe (with `TWAI_PORT_S3_PROBE` and
+`TWAI_PORT_TXABORT_PROBE`). **Check:**
+`charge-interposer/fw_harness/refusal_pairs.py --component vtrux__twai_port`
+at `2e2dbd8c` on `charge-interposer/tester/switch-checks`, clean tracked
+tree, with the pinned shared/tools (tag 2026.11.17.4) `vtrux_checks.switches`.
+Its test and can-fail: `charge-interposer/refusal_pairs_test.py` (21 of 21
+pass; 34 of 34 mutants caught). **Host:** madhouse-debian, ESP-IDF v5.4.2,
+in `build.slice`. **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_twai_port_r20_pairs_2e2dbd8c/`
+(`SHA256SUMS` hashes the three files; the folder's `README.md` lists them,
+with each build's R1 image hash).
+
+| Check | Result | What was tested | Run file (sha256) |
+|---|---|---|---|
+| `TWAI_PORT_S3_PROBE`, both rows | PASS | Each row fails on s3probe: the ELF defines `twai_port_s3_probe_build`, `twai_port_t19_init` and `twai_port_t19_line`, and the image carries `resetprobe`, `switchloop` and `unknown command; the commands are info`. Each row passes on bridge and on truck. | `positive_bridge.txt` (`61925cc7...7b3bfa`), `positive_truck.txt` (`84bab525...58ad40`) |
+| `TWAI_PORT_TXABORT_PROBE`, strings row | PASS | Fails on s3probe: the image carries `"probe":"gi_txabort"` (not `/gi_txabort`). Passes on bridge and on truck. | `positive_bridge.txt`, `positive_truck.txt` |
+| `TWAI_PORT_TXABORT_PROBE`, symbols row | FAIL | Not shown failing on any interposer image. On s3probe, built with the switch, the ELF defines none of `twai_port_txabort_register`, `txab_handler` and `txab_uri`, so the row passes there. It passes on bridge and on truck. | `positive_bridge.txt`, `positive_truck.txt` |
+| The component's scope, whole R20 check | FAIL | On bridge and on truck, the scope has two symbols that the table does not list: `RTC_NOINIT_ATTR` (twai_port_ll_esp32s3.c:154) and `S3_SUPPORTED` (twai_port_ll_esp32s3.c:147, :214). | `positive_bridge.txt`, `positive_truck.txt` |
+| Can-fail on real builds | PASS | OFF and ON swapped (s3probe as OFF, the bridge build as the s3probe ON): FAIL 10, exit 1, each on its own check. | `negative_swapped.txt` (`c0ce3071...d8c639`) |
+
+## Refusal rows on interposer images, tag 2026.11.27.5 (charge-interposer tester, 2026-11-27 PST)
+
+**What it is evidence for:** shared/tools R20 for the component's table on
+interposer images, as in the entry for tag 2026.11.27.2, after the table's
+changes `80d85fc7` (`RTC_NOINIT_ATTR` and `S3_SUPPORTED`, "not a switch")
+and `a2cab7de` (the `TWAI_PORT_TXABORT_PROBE` symbols row names
+`twai_port_txabort_run`; charge-interposer reviewer, 2026-11-27). Both
+failures of that entry are gone.
+**Code tested:** the component at tag 2026.11.27.5 (`cf75bcfe`), in
+charge-interposer `88396fce`'s dev builds, made at `53396ed2` (harness
+commits only after `88396fce`): bridge and truck (without the switches) and
+s3probe (with `TWAI_PORT_S3_PROBE` and `TWAI_PORT_TXABORT_PROBE`).
+**Check:** `charge-interposer/fw_harness/refusal_pairs.py --component
+vtrux__twai_port` at `53396ed2` on `charge-interposer/tester/switch-checks`,
+clean tracked tree, with the pinned shared/tools (tag 2026.11.17.4)
+`vtrux_checks.switches`. Its test and can-fail:
+`charge-interposer/refusal_pairs_test.py` (21 of 21 pass; 34 of 34 mutants
+caught). **Host:** madhouse-debian, ESP-IDF v5.4.2, in `build.slice`.
+**Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_twai_port_r20_pairs_53396ed2/`
+(`SHA256SUMS` hashes the three files; the folder's `README.md` lists them,
+with each build's R1 image hash).
+
+| Check | Result | What was tested | Run file (sha256) |
+|---|---|---|---|
+| `TWAI_PORT_S3_PROBE`, both rows | PASS | Each row fails on s3probe (the 3 symbols and the 3 strings) and passes on bridge and on truck. | `positive_bridge.txt` (`1dd286db...cd6e6b`), `positive_truck.txt` (`a2cf2921...8df379`) |
+| `TWAI_PORT_TXABORT_PROBE`, strings row | PASS | Fails on s3probe (`"probe":"gi_txabort"`). Passes on bridge and on truck. | `positive_bridge.txt`, `positive_truck.txt` |
+| `TWAI_PORT_TXABORT_PROBE`, symbols row | PASS | Fails on s3probe: the ELF defines `twai_port_txabort_run`. Passes on bridge and on truck. | `positive_bridge.txt`, `positive_truck.txt` |
+| The component's scope, whole R20 check | PASS | On bridge and on truck, no failure in the component's scope: no symbol unlisted, none stale, every refusal rule passes. | `positive_bridge.txt`, `positive_truck.txt` |
+| Can-fail on real builds | PASS | OFF and ON swapped (s3probe as OFF, the bridge build as the s3probe ON): FAIL 11, exit 1, each on its own check. | `negative_swapped.txt` (`6bab0fc7...c2c375`) |
+
+## Refusal rows on interposer images, tag 2026.11.28 (charge-interposer tester, 2026-11-28 PST)
+
+**What it is evidence for:** shared/tools R20 for the component's table on
+interposer images, as in the entry for tag 2026.11.27.5, after the table's
+change `c6624601` (the `S3_PROBE_BUILD` row, "not a switch", in place of
+`S3_SUPPORTED`; charge-interposer reviewer, 2026-11-27).
+**Code tested:** the component at tag 2026.11.28 (`e9f123a4`), in the dev
+builds of charge-interposer `78e019b8` (charge-interposer/main, the re-pin
+to that tag), made at `78e019b8`: bridge and truck (without the switches)
+and s3probe (with `TWAI_PORT_S3_PROBE` and `TWAI_PORT_TXABORT_PROBE`). Each
+build's table is its own copy of the component's, read by `collect()`.
+**Check:** `charge-interposer/fw_harness/refusal_pairs.py --component
+vtrux__twai_port` at `78e019b8`, clean tracked tree, with the pinned
+shared/tools (tag 2026.11.17.4) `vtrux_checks.switches`. Its test and
+can-fail: `charge-interposer/refusal_pairs_test.py` (21 of 21 pass at
+`78e019b8`; 34 of 34 mutants caught at `53396ed2`, and neither file has
+changed since). **Host:** madhouse-debian, ESP-IDF v5.4.2, in
+`build.slice`. **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_twai_port_r20_pairs_78e019b8/`
+(`SHA256SUMS` hashes the three files; the folder's `README.md` lists them,
+with each build's R1 image hash).
+
+| Check | Result | What was tested | Run file (sha256) |
+|---|---|---|---|
+| `TWAI_PORT_S3_PROBE`, both rows | PASS | Each row fails on s3probe (the 3 symbols and the 3 strings) and passes on bridge and on truck. | `positive_bridge.txt` (`3c12663f...e366a4e`), `positive_truck.txt` (`2d842d4f...eeb6e274`) |
+| `TWAI_PORT_TXABORT_PROBE`, strings row | PASS | Fails on s3probe. Passes on bridge and on truck. | `positive_bridge.txt`, `positive_truck.txt` |
+| `TWAI_PORT_TXABORT_PROBE`, symbols row | PASS | Fails on s3probe. Passes on bridge and on truck. | `positive_bridge.txt`, `positive_truck.txt` |
+| The component's scope, whole R20 check | PASS | On bridge and on truck, no failure in the component's scope: no symbol unlisted, none stale (`S3_PROBE_BUILD` listed, `S3_SUPPORTED` no longer tested in an `#if`), every refusal rule passes. | `positive_bridge.txt`, `positive_truck.txt` |
+| Can-fail on real builds | PASS | OFF and ON swapped (s3probe as OFF, the bridge build as the s3probe ON): FAIL 11, exit 1, each on its own check. | `negative_swapped.txt` (`0cb281c2...8a25da`) |
+
+## T19 on the X2's S3: the kept-driver switch, tag 2026.11.27.6 (charge-interposer tester, 2026-11-27 PST)
+
+**What it is evidence for:** T19's measurement on the ESP32-S3 of the
+kept-driver switch (T14, T15, T17). The arms for the restart stop (T12) and
+for reset mode on a frame left in the buffer did not run (see the table).
+T13's measurements on a bus where no node acknowledges (`txabort`, m1-m3)
+are not in this check. They wait for the probe analysis to move into this
+component (charge-interposer reviewer, 2026-11-27).
+**Code tested:** the component at tag 2026.11.27.6 (`a34d5a73`), in the
+s3probe dev build of charge-interposer `1d4221c9`, made at `7ab0151b` on
+`charge-interposer/tester/switch-checks` (a merge of `1d4221c9` with no
+product change): ELF sha256 `d66b2890...242e37eb`, app sha256
+`c175685a...`, ESP-IDF v5.4.2. The runner flashed it (4 writes verified)
+and read its `@HELLO` `elf_sha256` off the wire at 23:42:49.
+**Check:** `charge-interposer/bench_drivers/bench_t19.py` at `7ab0151b`
+(written in `53396ed2`, unchanged since), check `b-s3probe/t19-s3probe` of
+`charge-interposer/bench_suite.py:bench`, run by the shared/bench chain
+runner (tag 2026.11.20) from a clean tracked tree. The runner's premise
+was a passing emulated run on the same product digest
+(`emulated_sc_1d4221c9`, digest `c4fb8191...`). Its test and can-fail:
+`bench_t19.py`'s self-test (OK) and can-fail (31 of 31 caught). **Rig:**
+the X2's CAN1 on the vehicle segment with the Kvaser and the PCAN, nothing
+else; "ack" is the Kvaser up at 500k, "noack" is the Kvaser down and the
+PCAN closed. **Host:** madhouse-debian, in `bench.slice`, the runner
+holding the bench lock. **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_t19_1d4221c9/`,
+the runner's record (`record.json`, `f7dcc7e0...76e2e7`; `index.txt`,
+`bbc29b70...9d39d0`).
+
+The runner's verdict is FAIL (the driver's exit 3, `RESULT: VOID`).
+
+| Arm | Result | What was tested and observed | Run file (sha256) |
+|---|---|---|---|
+| `info` (the premise) | PASS | `info` answers build `7ab0151b`, idf v5.4.2 (the version T19 names), no driver installed at boot (`port_core` -1); `regs` answers. | `b-s3probe/t19-s3probe/t19-s3probe.txt` (`32e20a7e...07b37a`) |
+| `switch`, T14 | FAIL | Ack rig. `switch to=lom` answers status 200, `report.result` 0, `switch_us` 1. After it, `mode` is "normal", and `regs` reads the LOM bit 0 with the driver installed (`drv.state` 1). `report` is `seq` 0, `to` "normal". T14 wants listen-only reached through the controller's registers, with the driver kept installed. | `t19-s3probe.txt` |
+| `switch`, T15 | FAIL | After `switch to=lom`: `rec_written` 0 and `rec_read_back` 0. T15 wants 128 written and read back on the way into listen-only. | `t19-s3probe.txt` |
+| `held`, T17 | FAIL | Noack rig. `switch to=lom n=8`: `queued` 8, then `report.held` 0, `head_aborted` false, `hook` empty (`hook_lost` 0), `tx_discarded_switch` +0, `mtx_after` 8, `mode` "normal". T17 wants the 8 frames removed, each given to the project once (ID 0x7FD, tags 0x7100 to 0x7107) and counted once as discarded at the switch. In the 0.5 s after the following `switch to=normal` on the ack rig, the Kvaser saw no 0x7FD frame. | `t19-s3probe.txt` |
+| `switchloop`, T14, T15 | VOID: no answer | Ack rig, the PCAN sending 0x5A6 (5727 frames). `switchloop k=20 period_ms=100` gave no answer in 12 s. The resource record over 23:42:50 to 23:43:25 is clean (`bench.slice` CPU pressure 0.2 %, no memory or IO pressure, longest gap 5 s), so this is not starvation. The driver stops at a VOID arm. *Correction (charge-interposer tester, 2026-11-28): the "no answer" is a harness defect, not a board result. The driver's reader took the serial library's part line at its 0.2 s timeout as a line. The app sends this answer in pieces (its start before the work, the rest after), so neither piece parsed. Fixed in `bench_t19.py` at charge-interposer `b4dbf413`. The arm has no result on this image.* | `t19-s3probe.txt`, `b-s3probe/t19-s3probe/check.log` (`5c0a70ba...f44129`) |
+| `resetprobe`, 6 arms (measured) | NOT RUN | The driver stopped after `switchloop`. No RELEASED WITHOUT AN INTERRUPT line. | |
+| `restart`, 6 arms, T12 | NOT RUN | The driver stopped after `switchloop`. | |
+
+## T19 on the X2's S3: the kept-driver switch, tag 2026.11.28 (charge-interposer tester, 2026-11-28 PST)
+
+**What it is evidence for:** T19's measurement on the ESP32-S3 of the
+kept-driver switch (T14, T15, T17), the whole check run again on the fixed
+s3probe (charge-interposer reviewer, 2026-11-28: re-run whole, no split).
+The arms for reset mode on a frame left in the buffer and for the restart
+stop (T12) did not run (see the table). T13's measurements on a bus where
+no node acknowledges (`txabort`, m1-m3) are not in this check.
+**Code tested:** the component at tag 2026.11.28 (`e9f123a4`), in the
+s3probe dev build of charge-interposer `78e019b8` (charge-interposer/main,
+the re-pin to that tag), made at `78e019b8`: ELF sha256
+`bf0894e8...5a6e8476`, app sha256 `fa17fa51...2fd6ced5`,
+ESP-IDF v5.4.2. The runner flashed it (4 writes verified) and read its
+`@HELLO` `elf_sha256` off the wire.
+**Check:** `charge-interposer/bench_drivers/bench_t19.py` at `78e019b8`
+(last changed in `b4dbf413`), check `b-s3probe/t19-s3probe` of
+`charge-interposer/bench_suite.py:bench`, run by the shared/bench chain
+runner (tag 2026.11.20) from a clean tracked tree. The runner's premise
+was a passing emulated run on the same product digest
+(`emulated_sc_78e019b8`, digest `0b7595d6...`). Its test and can-fail:
+`bench_t19.py`'s self-test (OK) and can-fail (33 of 33 caught, at
+`b4dbf413`). **Rig:** as in the entry for tag 2026.11.27.6. **Host:**
+madhouse-debian, in `bench.slice`, the runner holding the bench lock.
+**Resource record:** clean over 05:11:50 to 05:12:40 (`bench.slice` CPU
+pressure 0.2 %, no memory or IO pressure, no major faults, longest gap
+5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_t19_78e019b8/`,
+the runner's record (`record.json`, `4b1082f7...74977de3`; `index.txt`,
+`f9ced076...5e9514eb`).
+
+The runner's verdict is FAIL (the driver's exit 3, `RESULT: VOID`).
+
+| Arm | Result | What was tested and observed | Run file (sha256) |
+|---|---|---|---|
+| `info` (the premise) | PASS | `info` answers build `78e019b8`, idf v5.4.2, no driver installed at boot (`port_core` -1); `regs` answers. | `b-s3probe/t19-s3probe/t19-s3probe.txt` (`2f5454ae...4dac35bd`) |
+| `switch`, T14 | PASS | Ack rig. `switch to=lom` answers status 200, `report.result` 0, `switch_us` 85, `mode` "listen_only". `regs` then reads the LOM bit 1 with the driver installed (`drv.state` 1). `switch to=normal` answers `mode` "normal". | `t19-s3probe.txt` |
+| `switch`, T15 | PASS | Into listen-only: `rec_written` 128, `rec_read_back` 128, and `regs` reads REC 128. Out: `rec_written` 0, `rec_read_back` 0. | `t19-s3probe.txt` |
+| `held`, T17 | FAIL | Noack rig. `switch to=lom n=8`: `queued` 8, `report.held` 8, `hook` 8 entries, each once (ID 0x7FD, tags 0x7100 to 0x7107; `hook_lost` 0), `tx_discarded_switch` 8, `tx_failed` 0, `mode` "listen_only". But `status_at_reset` 32 (TS), `buf_at_reset` 1, `head_aborted` false, `abort_wait_us` 1004, `abort_timed_out` true, `driver_tx_stuck` true (the buffer read empty while the driver still counted a frame), and `mtx_after` 1. After the following `switch to=normal` on the ack rig, 4.2 s later, `mtx_after` is still 1. T17 wants the frame in transmission and the frames behind it removed, so the driver holds no frame after the switch. | `t19-s3probe.txt` |
+| `switchloop`, T14, T15 | FAIL | Ack rig, the PCAN sending 0x5A6 (1065 frames). The arm ran after `held`, with `mtx_after` 1 left. 20 switches, each `result` 0. Each switch to listen-only: `held` 1, `rec_read_back` 128, `status_at_reset` 4, `head_aborted` 0, `driver_tx_stuck` 1, `switch_us` 1029 to 1060. Each switch to normal: `rec_read_back` 0, `driver_tx_stuck` 0, `switch_us` 12 or 13. 1030 frames received, every window non-empty, `rx_lost` 0, `bus_errors` 0. `tx_discarded_switch` 10 over the run, with no frame sent by the loop. | `t19-s3probe.txt` |
+| `resetprobe-ts0-a1` | VOID | Noack rig. `resetprobe at=ts0 att=1` answers status 400, "the buffer or the driver holds a frame". The driver stops at a VOID arm. | `t19-s3probe.txt`, `b-s3probe/t19-s3probe/check.log` (`231f1849...7f7e9f59`) |
+| `resetprobe`, the other 5 arms | NOT RUN | The driver stopped after `resetprobe-ts0-a1`. No RELEASED WITHOUT AN INTERRUPT line. | |
+| `restart`, 6 arms, T12 | NOT RUN | The driver stopped after `resetprobe-ts0-a1`. | |
+
+## T19 on the X2's S3: T13's measurements, `txabort` and m1-m3, tag 2026.11.28.3 (charge-interposer tester, 2026-11-28 PST)
+
+**What it is evidence for:** T19's run of T13's measurements on the
+ESP32-S3: the older `txabort` phases on a bus where nodes acknowledge, and
+m1-m3 on a bus where no node acknowledges (the charge-interposer reviewer's
+order, 2026-11-28: the S3 `txabort` and m1-m3 runs on the re-pin commit).
+The older phases are measured, with no verdict. m1-m3 are judged by the
+pinned `probe_analysis/unacked_judge.py`: the positive control, the echo of
+each call, the stop rule, and a FAIL for each call with no answer.
+**Code tested:** the component at tag 2026.11.28.3 (`ae616f84`), in the
+s3probe dev build of charge-interposer `913cf44e` (the re-pin to that tag),
+made at `913cf44e`: ELF sha256 `53733f5a...70fa782f`, app sha256
+`3b032e4d...f010c172`, ESP-IDF v5.4.2. The runner flashed it and read its
+`@HELLO` `elf_sha256` off the wire. Every answer names git `913cf44e`.
+**Check:** `charge-interposer/bench_drivers/bench_t19_probe.py` at
+`35b59913` (charge-interposer/tester/switch-checks; last changed in
+`35b59913`), check `b-s3probe/t19-probe` of
+`charge-interposer/bench_suite.py:bench`, run by the shared/bench chain
+runner (tag 2026.11.20) from a clean tracked tree. It loads
+`probe_analysis/` from the pinned tag 2026.11.28.3. The calls and their
+arguments are gen-inhibit's (`wican_txabort_bench.py` and
+`unacked_bench.py` at gen-inhibit/main `74555175`; plan `full`, seed
+20261127). The runner's premise was a passing emulated run on the same
+product digest (`emulated_sc_913cf44e`, digest `9f690950...`: PASS 84,
+KNOWN-FAIL 2, NOT-RUN 3). Its test and can-fail: the self-test (45 checks,
+OK) and the can-fail (31 of 31 caught). The gen-inhibit tester reviewed
+its handling of the reviewer's findings F1-F4 and the label guard at
+`97437f10` and agreed on every point. **Rigs:** the vehicle segment (CAN1)
+with the X2's TWAI port, the Kvaser, the PCAN and canmain. Ack (the older
+phases): the Kvaser's link up at 500k (the witness), the PCAN in normal
+mode (the flood's sender). Noack (m1-m3): the Kvaser's link down, the PCAN
+PASSIVE (the witness); the hold's acknowledging node is canmain, held in
+libusb mode for the arm and opened inside each call with a hold.
+**Host:** madhouse-debian, in `bench.slice`, the runner holding the bench
+lock. **Resource record:** clean over the check, 10:46:41 to 10:56:31
+(`bench.slice` CPU pressure 0.3 %, at most 2.2 %; no memory or IO
+pressure; no major faults; longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_probe_35b59913/`,
+the runner's record (`record.json`, `80555b6c...24cfabcf`; `index.txt`,
+`478e06e7...8a0dd0d7`), and in `b-s3probe/t19-probe/`: `t19-probe.txt`
+(`5333c6be...0e40ce8756`), `t19-probe.json` (`45b907b5...0e8f59c1`, every
+answer and witness row) and `check.log` (`cfc8a2a3...fe49af14`).
+
+The runner's verdict is FAIL (the driver's exit 1). The older phases'
+outcomes are `txabort_analysis.summarise()`'s classes.
+
+| Arm | Result | What was tested and observed |
+|---|---|---|
+| `quiet` | MEASURED | Ack rig, nothing sent, 3 s: 0 frames, 0 error frames on the Kvaser. |
+| `control` | MEASURED | `phase=control reps=5 settle=20`: 5 trials, all "abort on empty buffer". |
+| `noabort` | MEASURED | `phase=noabort reps=10 settle=20`: 10 trials, all "completed (no abort)". |
+| `idle` | MEASURED | `phase=abort gate=off reps=3 d0=0 d1=400 step=20 settle=5`: 63 trials; 37 "transmitting, abort was a no-op, completed", 26 "buffer already free, frame had gone". |
+| `held` | MEASURED | `gate=rs reps=20 d0=15 d1=15 settle=10`, the flood (0x300-0x302, 3977 frames/s witnessed): 20 trials, all "awaiting, aborted, not on the wire"; the buffer cleanup freed the buffer on 20 of 20. |
+| `contend` | MEASURED | `gate=off reps=6 d0=0 d1=60 step=5 settle=5`, the flood: 78 trials; 69 "awaiting, aborted, not on the wire", 6 "ABORT HAD NO EFFECT: still in the buffer, no completion, not on the wire", 3 "in arbitration, lost, then aborted out; reported as success"; the cleanup freed the buffer on 78 of 78. |
+| `retry` | MEASURED | `contend`'s arguments with `retry=1`, the flood: 78 trials; 66 "awaiting, aborted, not on the wire", 12 "in arbitration, lost, then aborted out; reported as success"; the cleanup ran on 78 rows (6 on entry), freed the buffer on 72 and FAILED on 6, where `msgs_to_tx` was still 1 after 5 ms. |
+| `unacked`, positive control | PASS | 6 control calls (m1 with a 2 s hold): 3 judged, and each held frame went out while the node acknowledged; 3 void. |
+| `unacked`, holds | as expected where judged | M2: 14 held frames went out and 36 freed frames did not. M3 at 20, 100 and 200 us: 2, 4 and 3 held frames went out and 10, 16 and 13 freed frames did not. No judged trial was not as expected, and no trial differed from the device's report. 123 of the 226 holds are void: the node was still up 1.5 to 150 ms after the hold ended, or (on the host's clock) up to 0.131 s after the hold's earliest end. canmain's open returned 1.28 to 1.61 s after its call (median 1.47 s); `unacked_judge` allows 1.2 s (`NODE_OPEN_S`). |
+| `unacked`, m1 | MEASURED | 12 trials (6 with interrupts off, 6 on): 96 resends with TS held while error-active, in each set; error-passive idles 15.4 to 16.6 us. |
+| `unacked`, M2 and M3 frees | MEASURED | M2: error-active 2 aborts, both freed, 260.5 to 261.3 us after the abort; error-passive 69, all freed, 2.6 to 5.5 us. M3, error-passive, freed after 238.0 to 239.4 us (20 us delay), 158.2 to 159.6 us (100), 57.6 to 58.8 us (200); every abort freed the buffer. 28 M2 and 24 M3 trials had no abort (`wait_timeout`). |
+| `unacked`, calls | FAIL | 238 calls; 2 had no answer within 15 s: `M2a29` (call 17, `phase=m2 wait_att=11 hold_ms=2000`) and `M3p20_17` (call 35, `phase=m3 wait_att=19 delay_us=20 hold_ms=2000`). The board did not restart: no `@HELLO` came, and the next answers' `uptime_us` runs on with the host's clock. The resource record is clean over 10:48:30 to 10:50:10. The driver keeps no raw serial log, so the record does not show whether the board did not answer or the answer was lost on the serial link. `M3p20_17` also had no answer in run `bench_probe_eee1d24c_5`, as call 35 of the same plan. Every other call's echo matched; `stack_free_min` 4184 on every answered call. |
+
+Earlier runs on the same build are not evidence: `bench_probe_eee1d24c`
+and `_2` to `_4` were NOT-RUN or VOID because the PCAN did not open (the
+host's pcan driver could not allocate its receive queue, `page allocation
+failure: order:7`), and in `bench_probe_eee1d24c_5` the hold's node was
+the Kvaser's link through canctl, which came up 1.2 to 2.6 s after each
+call, so every hold was void (fixed in `35b59913`).
+
+## T19 on the X2's S3: T13's measurements, `txabort` and m1-m3, re-run on the s3probe app with a zero-length packet, tag 2026.11.28.3 (charge-interposer tester, 2026-11-28 PST)
+
+**What it is evidence for:** the same check as the entry above, run again
+on the s3probe app of charge-interposer `deaf269f`, which ends each answer
+with a zero-length USB packet (the charge-interposer reviewer's order,
+2026-11-28: re-run `b-s3probe/t19-probe` on `deaf269f`, and read the raw
+serial log for an answer that arrives late, at the start of the next
+call's output, and for the length of any missing answer). The older phases
+are measured, with no verdict. m1-m3 are judged by the pinned
+`probe_analysis/unacked_judge.py`, as above. **Code tested:** the
+component at tag 2026.11.28.3 (`ae616f84`, the tag `deaf269f` pins), in
+the s3probe dev build of charge-interposer `deaf269f`, made at `deaf269f`:
+ELF sha256 `f1d003e4...ff2422b5`, app sha256 `cc1b0d0b...b1916b56`,
+ESP-IDF v5.4.2. The runner flashed it and read its `@HELLO` `elf_sha256`
+off the wire. Every answer names git `deaf269f`. **Check:**
+`charge-interposer/bench_drivers/bench_t19_probe.py` at `deaf269f`
+(charge-interposer/main; last changed in `0378cd21`, which adds the raw
+serial log), check `b-s3probe/t19-probe` of
+`charge-interposer/bench_suite.py:bench`, run by the shared/bench chain
+runner (tag 2026.11.20) from a clean tracked tree. It loads
+`probe_analysis/` from the pinned tag 2026.11.28.3. The calls and their
+arguments are the same as above (plan `full`, seed 20261127). The runner's
+premise was a passing emulated run on the same product digest
+(`emulated_sc_deaf269f`, digest `6dd4983d...`: PASS 84, KNOWN-FAIL 2,
+NOT-RUN 3). Its test and can-fail: the self-test (54 checks, OK) and the
+can-fail (41 of 41 caught). **Rigs:** as above. **Host:**
+madhouse-debian, in `bench.slice`, the runner holding the bench lock.
+**Resource record:** clean over the check, 16:13:50 to 16:22:45
+(`bench.slice` CPU pressure 0.2 %, at most 0.3 %; no memory or IO
+pressure; no major faults; longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_probe_deaf269f/`,
+the runner's record (`record.json`, `89666898...5e92fdbb`; `index.txt`,
+`c6007c32...44e451b0`), and in `b-s3probe/t19-probe/`: `t19-probe.txt`
+(`bc0f8021...661d19f6`), `t19-probe.json` (`ae0b36f4...fca45e1c`, every
+answer and witness row), `t19-probe.serial.txt` (`2b1a1ec9...81474eee`,
+the raw serial log: rx 772131 bytes, tx 26459 bytes) and `check.log`
+(`e95d0f77...3008f827`).
+
+The runner's verdict is PASS (the driver's exit 0). The older phases'
+outcomes are `txabort_analysis.summarise()`'s classes.
+
+| Arm | Result | What was tested and observed |
+|---|---|---|
+| `quiet` | MEASURED | Ack rig, nothing sent, 3 s: 0 frames, 0 error frames on the Kvaser. |
+| `control` | MEASURED | `phase=control reps=5 settle=20`: 5 trials, all "abort on empty buffer". |
+| `noabort` | MEASURED | `phase=noabort reps=10 settle=20`: 10 trials, all "completed (no abort)". |
+| `idle` | MEASURED | `phase=abort gate=off reps=3 d0=0 d1=400 step=20 settle=5`: 63 trials; 37 "transmitting, abort was a no-op, completed", 26 "buffer already free, frame had gone". |
+| `held` | MEASURED | `gate=rs reps=20 d0=15 d1=15 settle=10`, the flood (0x300-0x302, 3977 frames/s witnessed): 20 trials, all "awaiting, aborted, not on the wire"; the buffer cleanup freed the buffer on 20 of 20. |
+| `contend` | MEASURED | `gate=off reps=6 d0=0 d1=60 step=5 settle=5`, the flood: 78 trials; 69 "awaiting, aborted, not on the wire", 8 "ABORT HAD NO EFFECT: still in the buffer, no completion, not on the wire", 1 "in arbitration, lost, then aborted out; reported as success"; the cleanup ran on 78 rows (1 on entry), freed the buffer on 77 and FAILED on 1, where `msgs_to_tx` was still 1 after 5 ms. |
+| `retry` | MEASURED | `contend`'s arguments with `retry=1`, the flood: 78 trials; 65 "awaiting, aborted, not on the wire", 13 "in arbitration, lost, then aborted out; reported as success"; the cleanup ran on 78 rows (7 on entry), freed the buffer on 71 and FAILED on 7, where `msgs_to_tx` was still 1 after 5 ms. |
+| `unacked`, positive control | PASS | 6 control calls (m1 with a 2 s hold): 3 judged, and each held frame went out while the node acknowledged; 3 void. |
+| `unacked`, holds | as expected where judged | M2: 15 held frames went out and 29 freed frames did not. M3 at 20, 100 and 200 us: 3, 3 and 3 held frames went out and 12, 25 and 21 freed frames did not. No judged trial was not as expected, and no trial differed from the device's report. 112 of the 226 holds are void: the node was still up 11.0 to 121.0 ms after the hold ended, or (on the host's clock) up to 0.129 s after the hold's earliest end. canmain's open returned 1.33 to 1.58 s after its call (median 1.46 s); `unacked_judge` allows 1.2 s (`NODE_OPEN_S`). |
+| `unacked`, m1 | MEASURED | 12 trials (6 with interrupts off, 6 on): 94 resends with TS held while error-active with interrupts off, 96 with them on; error-passive idles 15.4 to 16.6 us. |
+| `unacked`, M2 and M3 frees | MEASURED | M2: no error-active abort; error-passive 70, all freed, 3.7 to 5.7 us after the abort. M3, error-active, 3 at each delay, all freed, after 230.9 to 231.9 us (20 us delay), 150.8 to 153.5 us (100), 51.8 to 52.5 us (200). M3, error-passive, 29 at each delay, all freed, after 238.0 to 239.5 us (20), 158.2 to 159.9 us (100), 57.9 to 60.0 us (200). Every abort freed the buffer. 30 M2 and 24 M3 trials had no abort (`wait_timeout`). |
+| `unacked`, calls | PASS | 238 calls, each answered within 15 s, with its echo matched; `stack_free_min` 4184 on every call. `M2a29` (call 17) and `M3p20_17` (call 35), which had no answer in run `bench_probe_35b59913`, were answered. |
+
+**The raw serial log** (read by hand from `t19-probe.serial.txt`; a
+reading of the run file, not a committed check). The log holds 245
+commands: `HELLO?`, the 6 older phases' commands and the 238 m1-m3 calls.
+Each command's output is the rx bytes up to the next command.
+- No answer arrived late: each of the 244 JSON answers is the first line
+  of its own command's output, and its `cmd` echo names that command. No
+  output holds a line from an earlier call or a partial line. No rx byte
+  came before the first command.
+- No answer is missing, so no missing length was measured. The answer
+  lines are 1868 to 44046 bytes long (newline included). One of them is a
+  multiple of 64 bytes: `M2p09` (call 10), 2816 bytes (44 x 64). Its last
+  byte came 2.037 s after its command, and the next command went 0.051 s
+  later, the same as the calls round it.
+- In this run, `M2a29`'s answer is 2494 bytes and `M3p20_17`'s is 2823
+  bytes, neither a multiple of 64. The lengths of their answers in run
+  `bench_probe_35b59913` are not known: that run had no serial log, and an
+  answer's length changes from run to run.

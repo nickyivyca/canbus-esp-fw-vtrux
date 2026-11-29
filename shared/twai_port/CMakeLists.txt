@@ -3,27 +3,33 @@
 # and its board at the same shared/main tag, and lists all three itself, as
 # it lists vtrux/debug_logs beside vtrux/wican.
 #
-# T8 AND T12, THE REGISTER FILE: one per chip, naming the ESP-IDF version it
-# was checked against. Only the C3's is measured; any other chip builds the
-# unsupported file, whose buffer state, abort and restart stop report
-# themselves unsupported.
+# T8, T12 AND T14, THE REGISTER FILE: one per chip, naming the ESP-IDF version
+# it was checked against. The C3's T8 and T12 are measured; its T14 is not.
+# The S3's (T19) reports itself unsupported until its measurement passes,
+# except in the measurement build below. Any other chip builds the
+# unsupported file.
 if(IDF_TARGET STREQUAL "esp32c3")
     set(twai_port_ll "twai_port_ll_esp32c3.c")
+elseif(IDF_TARGET STREQUAL "esp32s3")
+    set(twai_port_ll "twai_port_ll_esp32s3.c")
 else()
     set(twai_port_ll "twai_port_ll_unsupported.c")
 endif()
 
 set(twai_port_srcs "twai_port.c" "${twai_port_ll}")
 set(twai_port_includes "include")
-# The probe's components (esp_http_server, esp_timer and esp_app_format) are
-# listed in every build, not only under the switch below. ESP-IDF reads each
-# component's requirements in an early pass, a separate `cmake -P` that is
-# given no -D cache variables (IDF v5.4.1 tools/cmake/component.cmake,
+# The probe's components (esp_http_server, esp_timer and esp_app_format, and
+# for the T19 app esp_system and esp_hw_support) are listed in every build,
+# not only under the switches below. ESP-IDF reads each component's
+# requirements in an early pass, a separate `cmake -P` that is given no -D
+# cache variables (IDF v5.4.1 tools/cmake/component.cmake,
 # __component_get_requirements), so a switch there changes nothing. It is
-# only a library edge: the port calls none of them, and the switch still
-# decides whether the probe's source is compiled.
+# only a library edge: the port itself calls only esp_timer (the switch's
+# abort wait, T17), and the switches still decide whether the probe's
+# sources are compiled.
 set(twai_port_priv_requires log soc esp_rom
-                            esp_http_server esp_timer esp_app_format)
+                            esp_http_server esp_timer esp_app_format
+                            esp_system esp_hw_support)
 
 # T13, THE TRANSMIT-ABORT PROBE: a measurement, never in a release image
 # (shared/tools R20).
@@ -36,9 +42,37 @@ set(twai_port_priv_requires log soc esp_rom
 # release image carrying it is refused by the build-switch check (rows in
 # vtrux_checks.json). The project registers it from its URI hook (W8),
 # passing its check of whether it owns the bus.
+#
+# Its no-acknowledge modes, m1-m3, read the controller through a register
+# file of their own, one per chip and chosen as T8's is: the C3's and the
+# S3's (T19) exist, and any other chip builds the unsupported one, where
+# m1-m3 answer "not supported". It is not in T8's file because that file is
+# in release images and its abort is the abort-if-awaiting only.
 if(TWAI_PORT_TXABORT_PROBE)
-    list(APPEND twai_port_srcs "test_app/twai_port_txabort_probe.c")
+    if(IDF_TARGET STREQUAL "esp32c3")
+        set(twai_port_probe_ll "test_app/twai_port_probe_ll_esp32c3.c")
+    elseif(IDF_TARGET STREQUAL "esp32s3")
+        set(twai_port_probe_ll "test_app/twai_port_probe_ll_esp32s3.c")
+    else()
+        set(twai_port_probe_ll "test_app/twai_port_probe_ll_unsupported.c")
+    endif()
+    list(APPEND twai_port_srcs "test_app/twai_port_txabort_probe.c"
+                               "test_app/twai_port_txabort_http.c"
+                               "test_app/twai_port_unacked.c"
+                               "test_app/twai_port_unacked_esp.c"
+                               "${twai_port_probe_ll}")
     list(APPEND twai_port_includes "test_app/include")
+endif()
+
+# T19, THE S3 APP: the X2's serial commands over the probe, the kept-driver
+# switch, reset mode and the restart stop (test_app/README.md). Only with
+# both switches, on the S3: never in a release image (shared/tools R20).
+#
+#   idf.py -B build-s3probe -DTWAI_PORT_TXABORT_PROBE=1 -DTWAI_PORT_S3_PROBE=1 build
+if(TWAI_PORT_TXABORT_PROBE AND TWAI_PORT_S3_PROBE AND IDF_TARGET STREQUAL "esp32s3")
+    list(APPEND twai_port_srcs "test_app/twai_port_t19.c"
+                               "test_app/twai_port_t19_parse.c"
+                               "test_app/twai_port_t19_ll_esp32s3.c")
 endif()
 
 # hal: twai_ll.h for the C3's register file, and the TWAI types the public
@@ -52,6 +86,27 @@ idf_component_register(SRCS ${twai_port_srcs}
 if(TWAI_PORT_TXABORT_PROBE)
     message(STATUS "vtrux/twai_port: TX ABORT probe ENABLED (measurement build) "
                    "-- writes the TWAI abort command register directly")
+endif()
+
+# TWAI_PORT_HOST_SWITCH IS FOR HOST BUILDS ON THE T10 FAKE ONLY
+# (twai_port_ll.h): no image may carry it.
+if(TWAI_PORT_HOST_SWITCH)
+    message(FATAL_ERROR "vtrux/twai_port: TWAI_PORT_HOST_SWITCH is for host "
+                        "builds on the T10 fake only; an ESP-IDF build must not set it")
+endif()
+
+# T19, THE S3 MEASUREMENT BUILD: never in a release image (shared/tools R20).
+#
+#   idf.py -B build-s3probe -DTWAI_PORT_S3_PROBE=1 build
+#
+# It makes the S3 register file report itself supported, so the measurement
+# can run T8, T12 and the kept-driver switch (T14 to T18) before they are
+# measured. The build-switch check refuses a release image with it (the
+# tester's row in vtrux_checks.json).
+if(TWAI_PORT_S3_PROBE)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE TWAI_PORT_S3_PROBE=1)
+    message(STATUS "vtrux/twai_port: S3 PROBE ENABLED (measurement build) "
+                   "-- the unmeasured S3 register file reports itself supported")
 endif()
 
 # THE BOARD IS THE PROJECT'S (shared/boards B2, B5): the port takes its pins
