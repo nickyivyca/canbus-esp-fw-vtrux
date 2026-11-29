@@ -47,35 +47,55 @@ sessions and the bench scripts they edit cannot change or bypass.
 - **K3. Limits, in two tiers.** The absolute limits are in the service's
   configuration, owned by root and set by the user: 14.5 V and 200 mA
   (user, 2026-11-11: the boards' draw pulses from about 23 to 50 mA, and a
-  100 mA limit was too low before). Each suite also states its own maximum
-  voltage and current in committed code, at or below the absolute ones. A
+  100 mA limit was too low before). Each suite also has its own maximum
+  voltage and current, at or below the absolute ones, set by the user in
+  the same configuration. A suite's committed code names its suite, not its
+  limits (changed 2026-11-28, user). A
   request above either tier is rejected before anything is sent to the
   supply, and the rejection is logged.
 - **K4. Every write is read back.** After each setpoint, current limit or
   output change the service reads the setting back. A readback that
   differs from the request by more than the supply's resolution (10 mV,
   1 mA), a garbled or missing answer, or a timeout makes the service turn
-  the output off, read that back, and latch a fault (K6).
-- **K5. The output is watched.** While the output is on, the service polls
-  the measured voltage and current at the rate step 3's
-  characterisation sets. A measured voltage above the commanded voltage
-  plus a tolerance, or above the absolute limit, is taken as a fault in the
-  supply or on its line: output off, read back, and a latched fault (K6).
-  For example, 14 V commanded and 20 V measured.
+  the output off, read that back, and latch a fault (K6). After each write
+  the service also reads the output's state. If the output is on and no
+  write by the holder turned it on, as after a garbled write, the service
+  turns it off, reads that back, and latches a fault (added 2026-11-28,
+  user).
+- **K5. The output is checked at each write** (changed 2026-11-28, user).
+  The service does not watch the output between requests. While the
+  output is on, the supply's own protection (K8b) acts. At each write the
+  service reads the measured voltage. A measured voltage above the
+  commanded voltage plus a tolerance, or above the absolute limit, is taken
+  as a fault in the supply or on its line: output off, read back, and a
+  latched fault (K6). For example, 14 V commanded and 20 V measured. A
+  garbled or missing answer is a fault too. At a step down, the check uses
+  the higher of the setpoints before and after the write, because the
+  output takes time to fall.
 - **K6. A latched fault** refuses every command but reads until the user
   clears it by restarting the service (user, 2026-11-11). No session can
   clear it. Each fault is written to the service's log and to the record
-  of the run or hand take that held the bench.
+  of the run or hand take that held the bench. If the output does not read
+  back off when a fault latches, the service keeps sending the off command
+  and reading it back, and logs each attempt, until it reads off (added
+  2026-11-28, user).
 - **K7. Only the bench's holder writes** (user, 2026-11-11). Each client
   request carries its role and process ID. The service accepts a write only
   when the bench lock (`SPEC.md`) shows that role and process holding the
-  bench. Reads are open to every client.
+  bench. Reads are open to every client. The service also checks that the
+  process ID is the connecting process or an ancestor of it, read from
+  the socket's peer credentials. A write from any other process is refused
+  and logged (added 2026-11-28, user).
 - **K8. Sequencing** (user, 2026-11-11, with the charge-interposer
   reviewer's review).
   - A run never assumes the output is off. At its start it turns the output
     off, read back, then sets its setpoint and current limit, each read
     back, then turns it on, before it identifies any board. The measured
     voltage must settle within tolerance.
+  - If the measured voltage has not settled within the tolerance 3 s after
+    the output turns on, the output is turned off and read back, and the
+    caller gets an error. No fault latches. The tolerance is in the
+    root-owned configuration (added 2026-11-28, user).
   - A case that needs a power cycle (a power-up or cold-boot test) or a
     setpoint other than the one in force gets the same: off, its setpoint
     and current limit, on, each read back and settled. Every other case
@@ -101,17 +121,23 @@ sessions and the bench scripts they edit cannot change or bypass.
   charge-interposer reviewer's review). At the resume the runner reads the
   output back; if it is not as the paused run left it (on, at its
   setpoint), the runner cycles it as at a run's start (K8) and identifies
-  the boards again before the next case.
-- **K8b. The supply's own protection.** The service can set the KA3005P's
-  built-in over-voltage and over-current protection and read each back.
-  Whether it does is set in the root-owned configuration after step 3's
-  characterisation shows how this unit's protection behaves, for example
-  whether over-current cuts the output instead of limiting the current
-  (user, 2026-11-11). The software limits (K3), readback (K4) and watch
-  (K5) apply either way.
+  the boards again before the next case. If the bench log cannot be read,
+  or does not replay, the service treats it as not showing the holder: the
+  output goes off, read back, and every write is refused until the log
+  replays. No fault latches (added 2026-11-28, user).
+- **K8b. The supply's own protection** (changed 2026-11-28, user). The
+  user sets the KA3005P's over-voltage and over-current protection by
+  hand, as with the absolute limits. The service never sets them and does
+  not read them back. The supply has no query for them, and its STATUS?
+  byte has no bit for them (user, 2026-11-28).
 - **K9. Recorded.** Every command, readback and measurement goes into the
   service's log and into the record of the run or hand take, with the time
-  it was read.
+  it was read. The record is one file per holder, written by the service
+  in `$REVERSE_IT_DIR/firmware/supply-log/`, beside the bench log, where
+  sessions can read it. A run copies its holder's file into its own record.
+  If the service cannot write its log or that file, it turns the output
+  off, reads that back, and refuses every write until it can write again.
+  No fault latches (added 2026-11-28, user).
 - **K10. Bring-up acceptance,** part of step 3's characterisation,
   each item recorded:
   - a request above the absolute limit (20 V against 14.5 V) is rejected
@@ -127,7 +153,8 @@ sessions and the bench scripts they edit cannot change or bypass.
     cycles it and identifies the boards again (K8a);
   - how the supply's own over-voltage and over-current protection behave,
     so the user can set K8b;
-  - the polling rate and settle tolerance are measured and set;
+  - the settle tolerance is measured and set (changed 2026-11-28, user:
+    the output is not polled);
   - the 200 mA limit is shown to cover both boards together at their
     peaks (the WiCAN's Wi-Fi transmitting, as in an OTA upload over its
     hotspot, and an X2 booting), before a current-limit trip can be read as
