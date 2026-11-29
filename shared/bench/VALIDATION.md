@@ -100,20 +100,24 @@ the user had not asked for the work to start.
 
 ### K8b. The supply's own protection
 
-- **Set by hand, read back by the service** (user, 2026-11-28: "in general
-  the suite should not be normally setting the hardware ovp/ocp limits.
-  those should be read back to verify but those should be manually set
-  similar to the on-disk limits"). Before this, the service could set the
-  protection itself.
-- **What is known of the KA3005P, not yet checked on this unit** (the
-  supply's protocol note and sigrok's driver, read by the gen-inhibit
-  tester, 2026-11-21): its protection has no thresholds of its own and
-  trips the output at the voltage and current setpoints. There is no
-  query for the protection's state, so the read-back works only if the
-  status byte reports it. Bring-up step 4 finds out. If it does not, the
-  user rules on the read-back then.
-- **Status:** basis pending: bring-up step 4, whether the status byte
-  reports the protection.
+- **Set by hand** (user, 2026-11-28: "in general the suite should not be
+  normally setting the hardware ovp/ocp limits. those should be read back
+  to verify but those should be manually set similar to the on-disk
+  limits"). Before this, the service could set the protection itself.
+- **Not read back** (user, 2026-11-28, option (a): "option a"). The
+  KA3005P's documented STATUS? byte has no bit for over-voltage or
+  over-current protection: bit 0 is CC or CV, bit 1 is CH2, bits 2-3 are
+  tracking, bit 4 is the beep, bit 5 is the lock, bit 6 is the output, and
+  bit 7 is unused. No command queries the protection (the supply's
+  protocol note and sigrok's driver, read by the gen-inhibit tester,
+  2026-11-21). So the read-back the first ruling asked for cannot be made.
+  The user asked: "either the readback has the status or not? we should
+  know from the documentation?" Bring-up tests each protection by hand
+  instead (`korad-supply-bringup.md`, step 4).
+- **What is known of the protection, not yet checked on this unit** (the
+  same sources): it has no thresholds of its own, and it trips the output
+  at the voltage and current setpoints.
+- **Status:** validated.
 
 ### K9. Recorded
 

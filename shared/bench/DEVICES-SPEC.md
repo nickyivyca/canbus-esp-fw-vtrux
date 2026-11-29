@@ -127,10 +127,9 @@ sessions and the bench scripts they edit cannot change or bypass.
   replays. No fault latches (added 2026-11-28, user).
 - **K8b. The supply's own protection** (changed 2026-11-28, user). The
   user sets the KA3005P's over-voltage and over-current protection by
-  hand, as with the absolute limits. The service never sets them. The
-  root-owned configuration states the settings the user made. The service
-  reads them back at its start and before each output on. A difference
-  latches a fault (K6).
+  hand, as with the absolute limits. The service never sets them and does
+  not read them back. The supply has no query for them, and its STATUS?
+  byte has no bit for them (user, 2026-11-28).
 - **K9. Recorded.** Every command, readback and measurement goes into the
   service's log and into the record of the run or hand take, with the time
   it was read. The record is one file per holder, written by the service
