@@ -58,6 +58,12 @@ the user had not asked for the work to start.
   circuits discharge it, and slowest with no load. A check against the new
   setpoint alone would read that fall as an over-voltage. Bring-up step 4
   steps down with the output on and no load, to measure the fall.
+- **An unexpected error in the bench-log check latches** (user,
+  2026-11-28: "yes keep the latch"; found by the gen-inhibit reviewer in
+  the step 2 code, `shared/bench/korad` `13fb64b3`). Such an error is a
+  fault in the service's own code. While it lasts, nothing checks the bench
+  log, so K8a cannot act. An unreadable log is different: the service knows
+  what it read, and K8a handles it with no latch.
 - **Status:** validated, except the tolerance's value: basis pending, the
   bring-up measurements.
 
@@ -66,6 +72,11 @@ the user had not asked for the work to start.
 - **The off command is retried** (user, 2026-11-28, D4). When a fault
   latches and the output does not read back off, the output may still be
   on. With no watch (K5), nothing else would act on it.
+- **The retry ends when the service stops, after one last off** (user,
+  2026-11-28: "accept as proposed"; the gen-inhibit tester's addition in
+  the step 2 code, `13fb64b3`). Without the end, a stop could not finish
+  while the output stays on. The service turns the output off when it
+  starts again and finds it on.
 - **Status:** validated.
 
 ### K7. Only the bench's holder writes
@@ -137,4 +148,11 @@ the user had not asked for the work to start.
 
 - **The polling rate is gone** (user, 2026-11-28): the output is not polled
   (K5).
+- **Whether the protection stays on after a power cycle** (user,
+  2026-11-28: "yes we'll leave the supply protection on"; the
+  charge-interposer reviewer's finding on K8b). K5 relies on the supply's
+  own protection while the output is on, and the service cannot read the
+  protection back (K8b). A supply power cycle could turn it off unseen. If
+  bring-up shows that it does, the bring-up plan gets a hand check of the
+  protection at each supply power-up.
 - **Status:** validated.
