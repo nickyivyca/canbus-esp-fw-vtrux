@@ -374,6 +374,14 @@ MUTANTS = [
      '["F5"], None, [], 1800, "wican_txabort")'),
     ("F5: the hand step NONODE instead", 'chk("F5unacked", "baseline_b_hand.sh", ["F5"]',
      'chk("F5unacked", "baseline_b_hand.sh", ["NONODE"]'),
+    # port stage (b) (2026-11-28): the images in build/<variant> (shared/tools R31)
+    ("images: the old build-tester folders", '    return sep.join((images_dir, "build", variant))',
+     '    return sep.join((images_dir, "build-tester-" + variant))'),
+    ("images: B21's image from build-tester-man", 'man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_man"], sep="/") + "/"',
+     'man_bin = "{gi_images}/build-tester-man/"'),
+    ("images: B21's image from another variant", 'man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_man"], sep="/") + "/"',
+     'man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_rxq"], sep="/") + "/"'),
+    ("images: wican_rt's variant is man", '"wican_man": "man", "wican_rt": "rt",', '"wican_man": "man", "wican_rt": "man",'),
 ]
 
 

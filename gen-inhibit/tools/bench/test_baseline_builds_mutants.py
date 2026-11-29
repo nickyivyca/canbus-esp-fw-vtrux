@@ -25,6 +25,7 @@ TEST = "test_baseline_builds.py"
 TARGET = "baseline_builds.ps1"
 BENCH_FILES = (TARGET, TEST, "gi_paths.py")
 CALL = "    & py -3.14 -B $Launcher check-env *>&1 | ForEach-Object { \"$_\" } | Out-File -Encoding utf8 -Append $log\n"
+BUILD = "    & py -3.14 -B $Launcher build $b *>&1 | ForEach-Object { \"$_\" } | Out-File -Encoding utf8 -Append $log\n"
 MUTANTS = [
     ("check-env is not run", CALL, ""),
     ("a refusal is ignored", "    if ($envrc -ne 0) {", "    if ($false) {"),
@@ -44,7 +45,16 @@ MUTANTS = [
     ("the launcher is the harness tree's, not the tree's own",
      '$Launcher = Join-Path (Split-Path -Parent $Tree) "vtrux_tools.py"',
      '$Launcher = Join-Path $PSScriptRoot "..\\..\\vtrux_tools.py"'),
-    ("check-env runs in the tree, not the worktree's root", "    Push-Location $Root\n", "    Push-Location $Tree\n"),
+    ("check-env runs in the tree, not the worktree's root", "    Push-Location $Root\n" + CALL,
+     "    Push-Location $Tree\n" + CALL),
+    # the build command (port stage (b), 2026-11-28)
+    ("the build runs in the tree, not the worktree's root", "    Push-Location $Root\n" + BUILD,
+     "    Push-Location $Tree\n" + BUILD),
+    ("the build names another variant", BUILD, BUILD.replace("build $b *>&1", "build man *>&1")),
+    ("the old build-tester folder looked at", '$dir = Join-Path (Join-Path $Tree "build") $b',
+     '$dir = Join-Path $Tree ("build-tester-" + $b)'),
+    ("an unknown variant goes on to build", "    if ($Variants -notcontains $b) {", "    if ($false) {"),
+    ("the build's exit not logged", '    "build exit: $code" | Out-File -Encoding utf8 -Append $log\n', ""),
     ("check-env gets IDF_TOOLS_PATH cleared", CALL, "    $env:IDF_TOOLS_PATH = $null\n" + CALL),
     ("check-env asked as check_env", "-B $Launcher check-env *>&1", "-B $Launcher check_env *>&1"),
     ("check-env's output is not logged", CALL,

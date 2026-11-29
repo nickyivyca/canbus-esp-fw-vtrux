@@ -282,7 +282,7 @@ def main():
     ap.add_argument("--expect-autoarm", type=int, default=None,
                     choices=(0, 1),
                     help="assert 0x7F1 diag_flags bit3 (autoarm_build): 0 "
-                         "for the shipping image, 1 for a build-autoarm "
+                         "for the shipping image, 1 for an autoarm-variant "
                          "image. This is the ONLY discriminator between the "
                          "two after a flash -- E3 passes identically on both "
                          "and at HEAD they even share a filename. Zero "

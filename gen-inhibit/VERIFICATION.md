@@ -4482,6 +4482,81 @@ emulated runs in `runs/chain/`.
   `shared/diag/VERIFICATION.md`, from the run in
   `runs/stage_b2_db998aca/shared_diag/`.
 
+**Port stage (b): the bench images built by `vtrux_tools.py build <variant>`
+have the code hashes of the old build path -- tester, 2026-11-28, `b7ae1631`,
+shared/tools `2026.11.16.3`. Result: PASS, 15 of 15 variants EQUAL.**
+The reviewer's item (2026-11-28): move the bench builds onto the shared build
+command, and show on one commit that each variant's code hash is equal to the
+image from the old path. shared/tools SPEC R31 (`vtrux_tools.py build
+<variant>` builds in `<project>/build/<variant>`), R2 (the code hash) and R3
+(equal code hashes carry passes). The variants are the 15 that
+`firmware/vtrux_build.json` lists since the implementor's `7c4a6244` (merged
+as `0cf80b88`). Equal code hashes carry the existing passes, so no bench suite
+was run.
+- **Builds.** One commit, `b7ae1631` (gen-inhibit/tester/bench-variants), in
+  one clean detached worktree made from the anchor for this run. `git status`
+  was empty before and after each build. madhouse-debian, ESP-IDF v5.4.2,
+  build.slice, one build at a time, bench lock not held. Every build exits 0.
+  - Old path: `baseline_builds.py` as at `d8411512` (blob `c16343eb`), for the
+    14 names in its DEFS table. Each build is `idf.py -B
+    <tree>/build-tester-<name> <its -D options> build`.
+  - Old path for `autoarm`: the command that `wican_autoarm_bench.py` names
+    at `d8411512`, `idf.py -B <tree>/build-tester-autoarm
+    -DGEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT build`. The driver ran it by
+    hand after check-env, and logged it as `baseline_builds.py` logs a build.
+  - New path: `baseline_builds.py` at `b7ae1631`, for all 15 variants. Each
+    build is `vtrux_tools.py build <name>`, in `<tree>/build/<name>`.
+- **Code hashes: PASS.** `variant_codehash_check.py` at `b7ae1631` reads each
+  image with the tree's launcher (`vtrux_tools.py image`). A variant is EQUAL
+  only if both images have the same code hash and the same clean version.
+  Each variant has one image in each folder, the same `project_name` on both
+  paths, and the version `b7ae1631` on both paths:
+
+  | Variant | Code hash | Image |
+  |---|---|---|
+  | `man` | `112dd29f...` | `wican-fw_obd_man.bin` |
+  | `man2` | `112dd29f...` | `wican-fw_obd_man.bin` |
+  | `rt` | `d2a83809...` | `wican-fw_obd_man_rt.bin` |
+  | `rxq` | `56944183...` | `wican-fw_obd_man.bin` |
+  | `txabort` | `75a345c3...` | `wican-fw_obd_man.bin` |
+  | `abortwin` | `416f6849...` | `wican-fw_obd_man.bin` |
+  | `flt` | `319e1886...` | `wican-fw_obd_man_flt.bin` |
+  | `autoarm` | `7345c9bf...` | `wican-fw_obd_auto.bin` |
+  | `fmqtt` | `44f5a8a1...` | `wican-fw_obd_man.bin` |
+  | `felm` | `51c93661...` | `wican-fw_obd_man.bin` |
+  | `fmqttelm` | `9aae1a5d...` | `wican-fw_obd_man.bin` |
+  | `fautopid` | `a0b68c66...` | `wican-fw_obd_man.bin` |
+  | `frealdash` | `37c0f75e...` | `wican-fw_obd_man.bin` |
+  | `fall` | `61347e2d...` | `wican-fw_obd_man.bin` |
+  | `fslcan` | `e6510782...` | `wican-fw_obd_man.bin` |
+
+  The image hashes are also equal on the two paths for every variant.
+  `man` and `man2` have no options in `vtrux_build.json`, so their images
+  are the same.
+- **Can-fail: FAIL, as wanted.** The same check, with the old side read
+  through a folder of links: `man` points at `build-tester-rt`, `rt` at
+  `build-tester-man`, and every other variant at its own folder. Exit 1:
+  `man` and `rt` DIFFERENT, the other 13 EQUAL.
+- **The harness change** (gen-inhibit/tester/bench-variants,
+  `d8411512..b7ae1631`). `baseline_builds.py` and `baseline_builds.ps1` take
+  the variant list from the tree's `vtrux_build.json` and build each variant
+  with `vtrux_tools.py build <name>`. They still refuse a build folder that
+  exists. The suite, `baseline_b_hand.sh`, `baseline_b_otagroup.sh` and
+  `refusal_pairs_runs.py` read the images from `build/<variant>/`. Tests:
+  - `test_baseline_builds_linux.py`: 71 ok, 26 of 26 mutants killed;
+  - `test_variant_codehash_check.py`: 38 ok, 21 of 21 mutants killed;
+  - `test_suite_gen_inhibit.py`: 467 ok, 173 of 173 mutants killed, the
+    control passing;
+  - `test_refusal_pairs_runs.py`: PASS.
+- **Not run:** `test_baseline_builds.py`, the Windows test of
+  `baseline_builds.ps1`, because madhouse-debian has no PowerShell. The Linux
+  test checks the `.ps1` text, and each `.ps1` mutant edit is checked to apply
+  once.
+- **Run files.** `runs/port_b_variants_b7ae1631/` (`README.md`; `SHA256SUMS`
+  `ad9549f4...` hashes every file: the driver, the old path's
+  `baseline_builds.py`, each build's log, both check records and outputs, and
+  the console).
+
 ## 12.4 Required tests
 
 **B11raw and B21 under the wording of 2026-11-19 -- tester, 2026-11-19, harness topic (E) on

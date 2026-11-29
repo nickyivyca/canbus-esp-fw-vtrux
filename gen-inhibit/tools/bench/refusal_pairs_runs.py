@@ -4,11 +4,12 @@ run once on the right images (must PASS), then once per negative control, each o
 which must FAIL on the check it targets (a FAIL elsewhere does not count).
 Gen-inhibit tester, 2026-10-16 (adds the stock features and the AutoPID control).
 
-    GI_FW=<project folder> py -3.14 refusal_pairs_runs.py --tree <WiCAN tree with build-tester-*/> --sha e3d9437 --out <file>
+    GI_FW=<project folder> py -3.14 refusal_pairs_runs.py --tree <WiCAN tree with build/<variant>/> --sha e3d9437 --out <file>
 
-Images are <tree>/build-tester-<name>/wican-fw_obd_<sha>_man[_rt|_flt].bin, the
-names baseline_builds.ps1 gives them. The no-ELF control copies the product image
-alone into the worktree's scratch/.
+Images are <tree>/build/<name>/wican-fw_obd_<sha>_man[_rt|_flt].bin, the variants
+baseline_builds.py and .ps1 build through `vtrux_tools.py build <name>` since port stage
+(b) (2026-11-28; build-tester-<name>/ before). The no-ELF control copies the product
+image alone into the worktree's scratch/.
 
 Since 2026-10-30 (known anomaly 8) the run also proves test_refusal_pairs.py's
 table-rule stage, each switch's own table rules, with five more negatives: the product
@@ -35,9 +36,11 @@ AP = "WICAN_FEATURE_AUTOPID"
 
 
 def image(tree, name):
-    hits = glob.glob(os.path.join(tree, "build-tester-%s" % name, "wican-fw_obd_*.bin"))
+    """The one image of variant name: <tree>/build/<name>/ (shared/tools R31's dev build;
+    port stage (b), 2026-11-28)."""
+    hits = glob.glob(os.path.join(tree, "build", name, "wican-fw_obd_*.bin"))
     if len(hits) != 1:
-        raise SystemExit("build-tester-%s: %d images" % (name, len(hits)))
+        raise SystemExit("build/%s: %d images" % (name, len(hits)))
     return hits[0]
 
 

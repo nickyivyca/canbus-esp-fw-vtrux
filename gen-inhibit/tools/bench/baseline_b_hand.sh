@@ -4,7 +4,7 @@
 # transcripts recorded them (2026-10-17). Gen-inhibit tester, 2026-10-18, for the
 # chain runner; each step is one check.
 #
-#   GI_COMMIT=e3d9437 REVERSE_IT_DIR=<reverse-it root> GI_IMAGES=<WiCAN tree with build-tester-*> \
+#   GI_COMMIT=e3d9437 REVERSE_IT_DIR=<reverse-it root> GI_IMAGES=<WiCAN tree with build/<variant>/, port stage (b)> \
 #   GI_PW_IMAGE="image e3d9437 _man (md5 95977df0, elf 25f50ac0)" GI_WICAN_POWER=<how the WiCAN is powered> \
 #   [GI_OUT=<dir>] \
 #   bash baseline_b_hand.sh <step> ...
@@ -89,14 +89,14 @@ for s in "$@"; do
       [ -n "$W" ] || { echo "B17a needs GI_IMAGES"; exit 2; }
       # --other: the rxq image, a different binary (reviewer, 2026-10-25): with reproducible builds
       # (step 0b) a second clean build, man2, is byte-identical to man and can be no control.
-      M=$(img_in "$W/build-tester-man" "") && M2=$(img_in "$W/build-tester-rxq" "") || exit 2
+      M=$(img_in "$W/build/man" "") && M2=$(img_in "$W/build/rxq" "") || exit 2
       $PY -B $A/spec11_page_check.py --image "$M" \
         --other "$M2" --out "$D/B17_spec11_page_${C}_man.json" \
         > "$D/B17_spec11_page_${C}_man.txt" 2>&1; echo "B17a exit $?"
       red "$D/B17_spec11_page_${C}_man.txt" ;;
     B18)   # schema 8 (port step 0c): the build id against the flashed _man image; --expect-sha for schema 7
       [ -n "$W" ] || { echo "B18 needs GI_IMAGES"; exit 2; }
-      M=$(img_in "$W/build-tester-man" "") || exit 2
+      M=$(img_in "$W/build/man" "") || exit 2
       $PY -B $A/diag_build_page_check.py --image "$M" --expect-sha $C \
         --out "$D/B18_diag_build_page_check.json" \
         > "$D/B18_diag_build_page_check.txt" 2>&1; echo "B18 exit $?"

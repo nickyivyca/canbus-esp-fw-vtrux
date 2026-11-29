@@ -18,8 +18,9 @@ image (check_no_stock_features writing them at all) are covered.
     GI_FW=<project folder> py -3.14 gen-inhibit/tools/bench/build_checks_stock_mutants.py --tree <WiCAN tree>
     GI_FW=<project folder> py -3.14 gen-inhibit/tools/bench/build_checks_stock_mutants.py --pairs --off <bin> --on SW=<bin> ...
 
---tree takes the images from a WiCAN tree's build-tester-<name>/ folders (the names
-baseline_builds.ps1 gives them), forming the same arguments refusal_pairs_runs.py
+--tree takes the images from a WiCAN tree's build/<name>/ folders (the variants
+baseline_builds.py and .ps1 build, since port stage (b), 2026-11-28; build-tester-<name>/
+before), through refusal_pairs_runs.image, forming the same arguments refusal_pairs_runs.py
 passes for its positive run. One of the pairs is required: "the image rows never
 written" is killed only by them, so a run without real images refuses to start
 rather than report it SURVIVED (harness-defects row, 2026-10-24). The arguments
@@ -133,7 +134,7 @@ def main():
     else:
         pairs = []
     if not pairs:
-        print("REFUSED: give --tree <worktree with build-tester-*/> or --pairs <test_refusal_pairs args>: "
+        print("REFUSED: give --tree <WiCAN tree with build/<variant>/> or --pairs <test_refusal_pairs args>: "
               "the real-image pairs are the only kill for 'the image rows never written'")
         return 2
     print("pairs: %s" % " ".join(pairs))

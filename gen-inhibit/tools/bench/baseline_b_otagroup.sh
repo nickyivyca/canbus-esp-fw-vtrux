@@ -41,7 +41,8 @@ ota() {   # ota <label> <image>
   grep -q "VERDICT: (c) TOOK" "$stem.txt" || { echo "OTA $1 did not TOOK: the group stops here ($stem.txt)"; exit 1; }
 }
 . "$A/bench_images.sh"   # img_in: the image of $C, named with or without the commit (port step 0c)
-img() { img_in "$W/build-tester-$1"; }
+# each variant's image in build/<variant> of the WiCAN tree (shared/tools R31; port stage (b), 2026-11-28)
+img() { img_in "$W/build/$1"; }
 inert() { local tag=$1 expect=$2; shift 2
   $PY -B $A/test_only_inert.py --expect $expect "$@" --power "$PWR; image $tag" > "$D/B19_${expect}_$tag.txt" 2>&1
   echo "B19 $expect $tag exit $?"; tail -2 "$D/B19_${expect}_$tag.txt"; }

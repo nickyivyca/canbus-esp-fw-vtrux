@@ -7,9 +7,15 @@
 
 Run from the PROJECT ROOT, not this directory.
 
-REQUIRES AN AUTO-ARM BUILD and refuses to run without one:
+REQUIRES AN AUTO-ARM BUILD and refuses to run without one: the autoarm variant
+(firmware/vtrux_build.json, GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT), the shared
+tooling's dev build (shared/tools R31) in firmware/build/autoarm, made clean by
 
-    idf.py -B build-autoarm -DGEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT build
+    python3.13 -B gen-inhibit/tools/bench/baseline_builds.py --tree <a worktree's gen-inhibit/firmware> \
+        --out <log dir> --builds autoarm
+
+(on Windows, baseline_builds.ps1 -Builds autoarm). Port stage (b), 2026-11-28; before it
+the build was `idf.py -B build-autoarm` with that option.
 
 WHAT THE SPEC ASKS FOR (12.4, section 7, review D8): "a test that runs only when
 `GEN_INHIBIT_AUTOARM_MODE` is built in, covering power-on straight into the gate,
@@ -345,8 +351,9 @@ def phase_gate(out):
     ok = True
 
     if mode in (None, 0):
-        print("  FAIL: mode is %r. This is not an auto-arm build -- build it "
-              "with -DGEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT" % (mode,))
+        print("  FAIL: mode is %r. This is not an auto-arm build -- build the autoarm "
+              "variant (baseline_builds.py --builds autoarm: vtrux_tools.py build autoarm, "
+              "GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT)" % (mode,))
         ok = False
     else:
         print("  ok: came up in mode %d with nobody having armed it" % mode)
