@@ -1,11 +1,23 @@
 # Installing the bench supply's protection service
 
 **Owner:** tester (gen-inhibit), 2026-11-21; changed 2026-11-28 for the
-user's rulings on DEVICES-SPEC section 2 (shared/bench/VALIDATION.md).
+user's rulings on DEVICES-SPEC section 2 (shared/bench/VALIDATION.md),
+and again the same day for the user's ruling that the install does not
+start the service.
 Written for the gen-inhibit reviewer to put to the user. The user does
 every step, as root, on the bench host (madhouse-debian), except the one
 step 5 marks as the sessions' user's. Sessions cannot do the others, and
 DEVICES-SPEC K1-K2 says they must not be able to.
+
+Sections 1-7 are the install, step 3 of
+`$REVERSE_IT_DIR/projects/vtrux/notes/plans/korad-supply-bringup.md`. The
+install does not start the service, and nothing in it writes to the
+supply (user, 2026-11-28). Sections 8 and 9 are the service's first start
+and its checks. They are in step 4, with the supply's output connected to
+nothing. Section 10 is for later, when a fault latches.
+
+**Do not unplug or replug the supply until section 3's rule is in.**
+Section 3 says why.
 
 What it installs: `vtrux_bench/supply/service.py` (DEVICES-SPEC K1-K9),
 from a pinned `shared/main` tag, running as a system service under its own
@@ -51,7 +63,24 @@ must stay the only one.
 
 ## 3. The udev rule (K2, S1)
 
-Read the supply's IDs with the supply plugged in:
+Put this rule in before any other step that uses the supply's port.
+Sections 1 and 2 do not use the port. They make the checkout that reads
+the IDs and the user that the rule names. The reasons for the order:
+- ModemManager is active on madhouse-debian. It probes a serial port
+  that looks like a modem, and probing writes AT commands to it.
+- The supply's port looks like a modem to it. Its udev properties have
+  `ID_MM_CANDIDATE=1`, and its CDC interface reports the AT-command
+  protocol (class 02, subclass 02, protocol 01).
+- The ModemManager journal shows that it checked the supply's USB device
+  on 2026-11-25 at 06:53 and at 14:07, when the supply was plugged in.
+- Without the rule, the port is `root:dialout 0660`. The sessions' user is
+  in `dialout`, so any session can open the port.
+
+A plug-in or replug of the supply gives ModemManager a new chance to probe
+the port. So do not unplug or replug the supply until the rule is in.
+
+Read the supply's IDs with the supply plugged in. This reads sysfs only,
+and does not open the port:
 
 ```
 PYTHONPATH=/opt/vtrux-supply/shared-<tag>/shared/bench \
@@ -64,13 +93,17 @@ Then write `/etc/udev/rules.d/90-vtrux-supply.rules`, with the IDs filled in:
 SUBSYSTEM=="tty", ATTRS{idVendor}=="<vid>", ATTRS{idProduct}=="<pid>", ATTRS{serial}=="<serial>", OWNER="vtrux-supply", GROUP="vtrux-supply", MODE="0600", ENV{ID_MM_DEVICE_IGNORE}="1"
 ```
 
-Then apply it and check the result:
+Then apply it to the supply's port alone, and check the result:
 
 ```
 udevadm control --reload
-udevadm trigger --subsystem-match=tty
-ls -lL /dev/serial/by-id/      # the supply's link: crw------- vtrux-supply
+udevadm trigger --action=change --name-match=/dev/serial/by-id/<the supply's link>
+udevadm settle
+ls -lL /dev/serial/by-id/<the supply's link>   # crw------- vtrux-supply
 ```
+
+Do not use `udevadm trigger --subsystem-match=tty`. It sends a change event
+to every tty, the boards' ports included.
 
 `ID_MM_DEVICE_IGNORE` keeps ModemManager from probing the port.
 
@@ -190,18 +223,41 @@ PrivateTmp=yes
 WantedBy=multi-user.target
 ```
 
-Then start it and check it:
+Then load it, and do not start it:
 
 ```
 systemctl daemon-reload
-systemctl enable --now vtrux-supply
-systemctl status vtrux-supply
 ```
+
+Do not run `systemctl enable` or `systemctl start` in the install. Enable
+also starts the service at the next boot, and a start writes to the
+supply. The first start is section 8, in step 4.
 
 - **`Restart=no` is required.** A restart clears a latched fault (K6), so a
   service that restarted itself would clear faults without the user.
 - `ProtectHome=read-only` keeps the service from writing anywhere under
   `/home`. `ReadWritePaths` opens the supply log folder alone (K9).
+
+## 7. Check after installing
+
+Run this from a session's shell. It needs no running service. The sessions'
+user must not be able to open the port:
+
+```
+head -c 0 /dev/serial/by-id/<the supply's link>   # Permission denied
+```
+
+## 8. The first start (plan step 4)
+
+Do this at the start of step 4, with the supply's output connected to
+nothing:
+
+```
+systemctl enable --now vtrux-supply
+systemctl status vtrux-supply
+```
+
+- `enable` also starts the service at each boot. `--now` starts it at once.
 - The service refuses to start if:
   - the configuration is not root's;
   - no device, or more than one, matches the IDs (S2);
@@ -209,11 +265,26 @@ systemctl status vtrux-supply
   - the device's `*IDN?` answer does not start with `idn_prefix`.
 
   The reason is in `journalctl -u vtrux-supply`.
-- At its start, the service turns off an output it finds on, and reads that
-  back. When it stops, it always sends the off command once more and reads
-  it back, a latched fault included, and logs the result (K6).
+- At each start, the service sends `*IDN?`, `STATUS?`, `VSET1?` and
+  `ISET1?`. If the output is on, it also sends `OUT0` and reads `STATUS?`
+  back (K6). If one of the reads fails, it latches a fault, and the fault
+  also sends `OUT0`. It sends no other command until a client asks.
+- When it stops, it always sends `OUT0` once more and reads it back, a
+  latched fault included, and logs the result (K6).
 
-## 7. Clearing a fault (K6)
+## 9. Checks after the first start
+
+Run these from a session's shell:
+- The service answers:
+
+  ```
+  PYTHONPATH=<a shared/bench at the tag> python3.13 -B -c "from vtrux_bench.supply.client import Supply; import os; print(Supply('tester (gen-inhibit)', os.getpid()).hello())"
+  ```
+
+- K10's bring-up items then run on the real supply, under the bench lock,
+  each recorded (DEVICES-SPEC K10).
+
+## 10. Clearing a fault (K6)
 
 ```
 systemctl restart vtrux-supply
@@ -226,20 +297,6 @@ off when the fault latched, the service keeps sending the off command and
 reading it back, and logs each attempt (`off-retry`), until it reads off
 or the service stops (K6). The restart's stop sends the off command once
 more and logs the result (`stop-off`).
-
-## 8. Checks after installing
-
-Run these from a session's shell:
-- The sessions' user cannot open the port: `head -c 0 /dev/serial/by-id/<the
-  supply's link>` gives Permission denied.
-- The service answers:
-
-  ```
-  PYTHONPATH=<a shared/bench at the tag> python3.13 -B -c "from vtrux_bench.supply.client import Supply; import os; print(Supply('tester (gen-inhibit)', os.getpid()).hello())"
-  ```
-
-- K10's bring-up items then run on the real supply, under the bench lock,
-  each recorded (DEVICES-SPEC K10).
 
 ## Things K10 must look at on this unit
 
