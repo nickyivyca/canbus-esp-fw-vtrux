@@ -64,6 +64,11 @@ the user had not asked for the work to start.
   fault in the service's own code. While it lasts, nothing checks the bench
   log, so K8a cannot act. An unreadable log is different: the service knows
   what it read, and K8a handles it with no latch.
+- **K8a names its cases, and K5 takes every other error** (user,
+  2026-11-28: "yes"; the charge-interposer reviewer's wording note). With
+  no boundary, one failure could be read under either rule, and only K5's
+  latches. With the cases named, a test can put each injected error in
+  exactly one rule.
 - **Status:** validated, except the tolerance's value: basis pending, the
   bring-up measurements.
 
