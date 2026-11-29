@@ -57,13 +57,11 @@ The rules, and where each is enforced here:
   withdrawals. A log that cannot be read or does not replay counts as not
   showing the holder: off, read back, writes refused until it replays, and
   no latched fault.
-- K8b: the user sets the supply's own OVP and OCP by hand; the service
-  never sets them. The configuration states the settings (`protection`)
-  and the STATUS? bit that reports each (`protection_bits`). They are read
-  back at the start and before each output on; a difference trips. A
-  protection with no bit named cannot be read back. That case is open (the
-  gen-inhibit reviewer is putting it to the user, 2026-11-28): for now it
-  is logged as `protection-not-read` at each check and refuses nothing.
+- K8b: the user sets the supply's own OVP and OCP by hand on its front
+  panel. The service never sets them and does not read them back: the
+  supply has no query for them, and STATUS? has no bit for them. Nothing
+  in the configuration states them, and the service sends no OVP or OCP
+  command.
 - K9: every command, read-back and measurement goes to the service's log
   and to the holder's journal, stamped with the time it was read. There is
   one journal per holder (role, pid, run) in `journals`, the folder
@@ -102,7 +100,7 @@ WRITES = ("set", "output")
 READS = ("hello", "read")
 REQUIRED = ("device", "idn_prefix", "absolute", "suites", "socket", "log",
             "journals", "bench_log", "lock_poll_s", "over_tolerance_v",
-            "settle_tolerance_v", "protection", "protection_bits")
+            "settle_tolerance_v")
 OPTIONAL = ("socket_mode",)
 
 
@@ -138,9 +136,11 @@ def _limits(d, where, vmax, amax):
 
 def load_config(path, require_root=True):
     """The service's configuration (JSON). It must be owned by root and
-    writable by nobody else, since it holds both tiers of limits (K3) and
-    the protection settings (K8b). Tests pass require_root=False. The
-    service never does."""
+    writable by nobody else, since it holds both tiers of limits (K3).
+    Tests pass require_root=False. The service never does. Keys the user's
+    rulings of 2026-11-28 removed (poll_s, settle_timeout_s, protection,
+    protection_bits) are unknown keys, so a configuration with one is
+    refused."""
     try:
         st = os.stat(path)
     except OSError as e:
@@ -171,16 +171,6 @@ def load_config(path, require_root=True):
                   ("settle_tolerance_v", 5)):
         _number(cfg, k, 0, hi)
     SD.config(cfg["device"], "supply")
-    prot, bits = cfg["protection"], cfg["protection_bits"]
-    if not isinstance(prot, dict) or set(prot) != {"ovp", "ocp"} or any(
-            not isinstance(v, bool) for v in prot.values()):
-        raise ConfigError("protection must state ovp and ocp as the user set "
-                          "them on the supply: true or false")
-    if not isinstance(bits, dict) or set(bits) != {"ovp", "ocp"} or any(
-            b is not None and (isinstance(b, bool) or b not in range(8))
-            for b in bits.values()):
-        raise ConfigError("protection_bits must map ovp and ocp to a STATUS? "
-                          "bit (0-7) or null")
     cfg.setdefault("socket_mode", "0660")
     if not re.match(r"0[0-7]{3}\Z", cfg["socket_mode"]):
         raise ConfigError("socket_mode must be an octal mode such as \"0660\"")
@@ -357,8 +347,7 @@ class Service:
                                                      self.cfg["idn_prefix"]))
         self.supply, self.port, self.idn = sup, found, idn
         self.record("start", port=found, idn=idn, protocol=PROTOCOL,
-                    absolute=self.cfg["absolute"], suites=self.cfg["suites"],
-                    protection=self.cfg["protection"])
+                    absolute=self.cfg["absolute"], suites=self.cfg["suites"])
         with self.mu:
             self.check_lock()
             try:
@@ -370,7 +359,6 @@ class Service:
                 return
             if sup.output_on(st):
                 self.turn_off("the output was on when the service started")
-            self.check_protection(st, "at the start")
 
     def close(self):
         with self.mu:
@@ -447,31 +435,6 @@ class Service:
         self.on_by = None
         self.record("off", holder=holder, cause=cause)
         return None
-
-    # ---- the protection (K8b) ------------------------------------------------
-
-    def check_protection(self, st, when):
-        """The supply's own OVP and OCP, read from STATUS? byte st through
-        the configured bits, against the settings the configuration states.
-        True if they match; a difference trips."""
-        bits, want = self.cfg["protection_bits"], self.cfg["protection"]
-        differs, unread = {}, []
-        for which in ("ovp", "ocp"):
-            bit = bits[which]
-            if bit is None:
-                unread.append(which)
-                continue
-            got = KA.KA3005P.protection_on(st, bit)
-            if got != want[which]:
-                differs[which] = {"stated": want[which], "read": got, "bit": bit}
-        if unread:
-            self.record("protection-not-read", which=unread, when=when,
-                        why="no STATUS? bit is named in the configuration "
-                            "(open: the user's ruling)")
-        if differs:
-            self.trip("protection", when=when, differs=differs)
-            return False
-        return True
 
     # ---- the bench lock (K7, K8a) ------------------------------------------
 
@@ -651,16 +614,12 @@ class Service:
             try:
                 volts = self.ask("VSET1?", sup.voltage_set)
                 amps = self.ask("ISET1?", sup.current_set)
-                st = self.ask("STATUS?", sup.status)
             except KA.SupplyError as e:
-                self.trip("readback", what="the state before OUT1", error=str(e))
-                raise Refused("fault", "the state could not be read before "
+                self.trip("readback", what="the setpoints before OUT1", error=str(e))
+                raise Refused("fault", "the setpoints could not be read before "
                               "OUT1: %s" % e)
             self._check_limits(volts, amps, holder=h, suite=suite,
                                what="output on at the setpoints read back")
-            if not self.check_protection(st, "before OUT1"):
-                raise Refused("fault", "the supply's own protection is not as "
-                              "the configuration states (K8b)")
             self.commanded = {"volts": volts, "amps": amps}
         self.write("OUT1" if on else "OUT0", sup.output, on,
                    holder=holder_key(h) if on else None)

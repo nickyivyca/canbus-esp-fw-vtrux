@@ -17,11 +17,8 @@ after the first, or until TIMEOUT_S passes with none (a missing answer).
     OUT1 / OUT0   output on / off
     STATUS?       one byte; bit 6 is the output (1 on)
 
-The supply's own over-voltage and over-current protection (OVP, OCP) is set
-by the user by hand, never by this driver (DEVICES-SPEC K8b). Its state has
-no query of its own. The STATUS? bit that reports each, if any, is named in
-the service's root-owned configuration once bring-up finds it, and passed
-to `protection_on` here.
+This driver never sends an OVP or OCP command: the user sets the supply's
+own protection by hand (DEVICES-SPEC K8b).
 
 An answer that is not what the query returns (a number where a number is
 due, one byte for STATUS?) is garbled, and a missing one a timeout: both
@@ -211,7 +208,3 @@ class KA3005P:
     def output_on(self, status=None):
         s = self.status() if status is None else status
         return bool(s >> OUTPUT_BIT & 1)
-
-    @staticmethod
-    def protection_on(status, bit):
-        return bool(status >> bit & 1)

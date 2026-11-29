@@ -74,7 +74,7 @@ ls -lL /dev/serial/by-id/      # the supply's link: crw------- vtrux-supply
 
 `ID_MM_DEVICE_IGNORE` keeps ModemManager from probing the port.
 
-## 4. The configuration (K3, K5, K8, K8b, K9)
+## 4. The configuration (K3, K5, K8, K9)
 
 Write `/etc/vtrux-supply/config.json`, owned by `root:root`, mode `0644`.
 The service refuses any other owner, and a file writable by group or
@@ -95,9 +95,7 @@ others:
   "bench_log": "<REVERSE_IT_DIR>/firmware/bench-log.jsonl",
   "lock_poll_s": 1.0,
   "over_tolerance_v": 0.5,
-  "settle_tolerance_v": 0.3,
-  "protection": {"ovp": <true or false>, "ocp": <true or false>},
-  "protection_bits": {"ovp": null, "ocp": null}
+  "settle_tolerance_v": 0.3
 }
 ```
 
@@ -121,17 +119,13 @@ others:
   - `settle_tolerance_v` is K8's settle check. The settle timeout is fixed
     at 3 s and is not in this file.
   - `lock_poll_s` is how often the bench log is read for K7 and K8a.
-- `protection` states the supply's own over-voltage and over-current
-  protection as the user set them by hand on the supply (K8b; user,
-  2026-11-28). The service never sets them. It reads them back at its start
-  and before each output on, and a difference latches a fault.
-- `protection_bits` names the STATUS? bit that reports each, once bring-up
-  shows which ones do. With a bit `null`, that setting cannot be read back.
-  What the service must then do is open: the gen-inhibit reviewer is
-  putting it to the user. Until the ruling, the service logs
-  `protection-not-read` at each check and refuses nothing.
-- The keys `poll_s` and `settle_timeout_s` are gone (user, 2026-11-28). The
-  service refuses a configuration that still has them.
+- The supply's own over-voltage and over-current protection (OVP, OCP) is
+  not in this file (K8b; user, 2026-11-28). Set it by hand on the supply's
+  front panel. The service never sets it and does not read it back: the
+  supply has no query for it, and STATUS? has no bit for it.
+- The keys `poll_s`, `settle_timeout_s`, `protection` and
+  `protection_bits` are gone (user, 2026-11-28). The service refuses a
+  configuration that still has one of them.
 
 ## 5. Reading the bench log, writing the supply log (K7, K8a, K9)
 
@@ -216,9 +210,7 @@ systemctl status vtrux-supply
 
   The reason is in `journalctl -u vtrux-supply`.
 - At its start, the service turns off an output it finds on, and reads that
-  back. It does the same when it stops. At its start it also reads back the
-  supply's own protection against `protection` (K8b). A difference latches
-  a fault.
+  back. It does the same when it stops.
 
 ## 7. Clearing a fault (K6)
 
@@ -250,8 +242,8 @@ Run these from a session's shell:
 ## Things K10 must look at on this unit
 
 Each of these is about this unit, and none has been checked on it yet:
-- Whether STATUS? reports OVP and OCP, and in which bits (K8b). Until it
-  does, `protection_bits` stays `null`.
+- How the supply's own OVP and OCP behave, so the user can set them on
+  the front panel (K8b).
 - How fast the output falls after a step down with no load (user,
   2026-11-28). K5's check uses the higher setpoint at a step down, so the
   fall sets how much `over_tolerance_v` must allow at the next write.

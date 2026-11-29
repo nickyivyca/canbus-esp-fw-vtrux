@@ -22,13 +22,10 @@ and its current `load_a`. The knobs make it misbehave, one rule at a time:
                                the new one over this long (a slow fall)
     off_fails                  how many OUT0 commands are ignored before one
                                takes (an output that will not turn off)
-    ovp, ocp                   the supply's own protection, as the user set
-                               it by hand on its front panel
-    prot_bits                  the STATUS? bits that report OVP and OCP
-                               ({"ovp": 7, "ocp": 5}); {} reports neither
 
 OVP and OCP commands are understood and kept in `commands`, so a test can
-show that none was sent, but they change nothing.
+show that none was sent, but they change nothing. STATUS? has no bit for
+them, as on the supply (DEVICES-SPEC K8b).
 
 Every command received is kept in `commands`, with its time, so a test can
 show that a refused request never reached the supply. The made-up identity
@@ -48,17 +45,15 @@ IDN = "KORAD KA3005P V5.8 SN:TESTSUPPLY01"
 
 
 class FakeKA3005P:
-    def __init__(self, idn=IDN, prot_bits=None, load_a=0.035):
+    def __init__(self, idn=IDN, load_a=0.035):
         self.master, self.slave = os.openpty()
         tty.setraw(self.slave)
         self.port = os.ttyname(self.slave)
         self.idn = idn
-        self.prot_bits = {"ovp": 7, "ocp": 5} if prot_bits is None else prot_bits
         self.load_a = load_a
         self.vset, self.iset = 5.0, 1.0      # a front panel's leftovers
         self.out = False
         self.on_at = None
-        self.ovp = self.ocp = False
         self.vset_offset = self.iset_offset = 0.0
         self.garble, self.garble_ascii, self.mute = set(), set(), set()
         self.vout_extra = 0.0
@@ -116,12 +111,7 @@ class FakeKA3005P:
 
     def _status(self):
         out = self.out if self.out_stuck is None else self.out_stuck
-        s = 1 | (out << 6)
-        if "ovp" in self.prot_bits and self.ovp:
-            s |= 1 << self.prot_bits["ovp"]
-        if "ocp" in self.prot_bits and self.ocp:
-            s |= 1 << self.prot_bits["ocp"]
-        return bytes([s])
+        return bytes([1 | (out << 6)])
 
     def _do(self, m):
         cmd = m.group(0).decode("ascii")

@@ -13,9 +13,8 @@ Written from DEVICES-SPEC S1-S3 and K1-K9 as the user ruled on 2026-11-28
 (shared/bench/VALIDATION.md gives each ruling). K8's runner wiring and K9's
 copy into run records are later topics; the library calls are tested here.
 K10's items are run later on the real supply; the ones a simulation can
-show are here. One case is open: a protection with no STATUS? bit named
-(K8b). The gen-inhibit reviewer is putting it to the user, so
-test_k8b_protection only shows that it is logged.
+show are here. K8b is as the user ruled on 2026-11-28 (option (a)): the
+protection is set by hand and not read back.
 
 Each test runs the service in this process on its own made-up bench: the
 simulated supply on a pseudo-terminal, found through a made-up
@@ -106,7 +105,7 @@ class Bench:
 
     n = 0
 
-    def __init__(self, sim=None, holder=(GI, ME, None), bits=None, **cfg_kw):
+    def __init__(self, sim=None, holder=(GI, ME, None), **cfg_kw):
         Bench.n += 1
         self.name = "b%d" % Bench.n
         self.dir = os.path.join(SCRATCH, self.name)
@@ -134,8 +133,6 @@ class Bench:
             "bench_log": self.log,
             "lock_poll_s": 0.05, "over_tolerance_v": 0.5,
             "settle_tolerance_v": 0.2,
-            "protection": {"ovp": False, "ocp": False},
-            "protection_bits": bits if bits is not None else {"ovp": None, "ocp": None},
             "socket_mode": "0660",
         }
         self.cfg.update(cfg_kw)
@@ -898,45 +895,27 @@ def test_k8a_unreadable():
 
 @only_linux
 def test_k8b_protection():
-    """K8b: the service never writes the supply's protection, and the
-    client has no call for it. The settings the configuration states are
-    read back through the named STATUS? bits at the start and before each
-    output on: as stated, the output turns on; a difference at the start,
-    or before an output on, latches a fault. With no bit named (open), the
-    check is logged as protection-not-read."""
-    stated = {"ovp": True, "ocp": True}
-    bits = {"ovp": 7, "ocp": 5}
-    sim = FakeKA3005P()
-    sim.ovp = sim.ocp = True
-    with Bench(sim, bits=bits, protection=stated) as b:
+    """K8b (user, 2026-11-28, option (a)): the user sets the supply's own
+    protection by hand, and the service never sets it. Through a whole
+    session (the start, a run's start, a step, a case's cycle, a fault, the
+    stop, and a start that finds the output on), no OVP or OCP command
+    reaches the supply. The client has no call for it, and a protection
+    request is refused."""
+    with Bench() as b:
+        b.sim.out = True
+        b.sim.on_at = time.monotonic()
         b.start()
         c = b.client()
-        check(b.svc.fault is None, "as stated, a fault at the start: %s" % b.svc.fault)
         c.run_start(12.0, 0.1)
-        check(b.sim.out, "as stated, the output did not turn on")
-        c.output(False)
-        b.sim.ocp = False            # the front panel changed since
-        refused(c.output, True, kind="fault")
-        _tripped(b, "protection")
-        check(set(b.svc.fault["detail"]["differs"]) == {"ocp"}, b.svc.fault)
-        check(b.sim.sent("OVP") == [] and b.sim.sent("OCP") == [],
-              "a protection command was sent: %s" % b.sim.commands)
+        c.step(11.0)
+        c.case_cycle(12.0, 0.1)
         refused(c.call, "protection", which="ovp", on=True, kind="request")
         check(not hasattr(c, "protection"), "the client has a protection call")
-    sim = FakeKA3005P()
-    sim.ovp, sim.ocp = False, True
-    with Bench(sim, bits=bits, protection=stated) as b:
-        b.start()
-        check(b.svc.fault is not None and b.svc.fault["reason"] == "protection"
-              and b.svc.fault["detail"]["when"] == "at the start",
-              "a difference at the start: %s" % b.svc.fault)
-        refused(b.client().set, volts=5.0, kind="fault")
-    with Bench() as b:
-        b.start()
-        b.client().run_start(12.0, 0.1)
-        nr = [e for e in b.log_entries() if e["kind"] == "protection-not-read"]
-        check([e["when"] for e in nr] == ["at the start", "before OUT1"]
-              and nr[0]["which"] == ["ovp", "ocp"], "not-read entries: %s" % nr)
+        b.sim.vset_offset = 0.5
+        refused(c.set, volts=11.0, kind="fault")
+        b.stop_service()
+        check(b.sim.sent("OVP") == [] and b.sim.sent("OCP") == [],
+              "a protection command was sent: %s" % b.sim.commands)
 
 
 @only_linux
@@ -1008,20 +987,17 @@ def test_k9_unwritable():
 
 @only_linux
 def test_config():
-    """The configuration holding both tiers of limits (K3) and the
-    protection settings (K8b) must be owned by root and writable by nobody
-    else; a malformed one refuses: a suite above the absolute limits, a
-    protection setting that is not true or false, a missing suites or
-    protection, and the keys removed on 2026-11-28 (poll_s, K5's poll;
-    settle_timeout_s, K8's timeout, now fixed)."""
+    """The configuration holding both tiers of limits (K3) must be owned by
+    root and writable by nobody else; a malformed one refuses: a suite
+    above the absolute limits, a missing suites, and the keys removed on
+    2026-11-28 (poll_s, K5's poll; settle_timeout_s, K8's timeout, now
+    fixed; protection and protection_bits, K8b's read-back, gone)."""
     d = os.path.join(SCRATCH, "config")
     os.makedirs(d, exist_ok=True)
     good = {"device": dict(SUPPLY_IDS, interface=0), "idn_prefix": "KORAD",
             "absolute": {"volts": 14.5, "amps": 0.2}, "suites": dict(SUITES),
             "socket": "s", "log": "l", "journals": "j", "bench_log": "b",
-            "lock_poll_s": 1, "over_tolerance_v": 0.5, "settle_tolerance_v": 0.2,
-            "protection": {"ovp": False, "ocp": False},
-            "protection_bits": {"ovp": None, "ocp": None}}
+            "lock_poll_s": 1, "over_tolerance_v": 0.5, "settle_tolerance_v": 0.2}
     p = os.path.join(d, "config.json")
     with open(p, "w") as f:
         json.dump(good, f)
@@ -1035,13 +1011,12 @@ def test_config():
             raise Fail("a configuration owned by uid %d was accepted" % os.getuid())
     SVC.load_config(p, require_root=False)
     for bad in ({"absolute": {"volts": 14.5}}, {"lock_poll_s": 0}, {"extra": 1},
-                {"protection_bits": {"ovp": 9, "ocp": None}},
                 {"poll_s": 0.5}, {"settle_timeout_s": 3},
+                {"protection": {"ovp": False, "ocp": False}},
+                {"protection_bits": {"ovp": None, "ocp": None}},
                 {"suites": {"gi": {"volts": 20.0, "amps": 0.1}}},
                 {"suites": {"gi": {"volts": 12.0, "amps": 0.3}}},
-                {"protection": {"ovp": "yes", "ocp": False}},
-                {"protection": {"ovp": True}},
-                {"suites": None}, {"protection": None}):
+                {"suites": None}):
         cfg = dict(good, **bad)
         for k in [k for k, v in bad.items() if v is None]:
             cfg.pop(k)
@@ -1097,10 +1072,10 @@ MUTANTS = {
         ("STATUS? of any length",
          _edit(KA, "if len(raw) != 1:", "if not raw:")),
         ("a protection write in the driver",
-         _edit(KA, "    @staticmethod\n    def protection_on(status, bit):",
+         _edit(KA, "    def output_on(self, status=None):",
                "    def protection(self, which, on):\n"
                "        self.send(\"%s%d\" % (which.upper(), int(on)))\n\n"
-               "    @staticmethod\n    def protection_on(status, bit):")),
+               "    def output_on(self, status=None):")),
     ],
     "test_k2_exclusive": [
         ("no TIOCEXCL",
@@ -1309,16 +1284,18 @@ MUTANTS = {
                '            if False:\n                self.turn_off("the bench log cannot be read')),
     ],
     "test_k8b_protection": [
-        ("not read before OUT1",
-         _edit(SVC, '            if not self.check_protection(st, "before OUT1"):',
-               "            if False:")),
-        ("not read at the start",
-         _edit(SVC, '            self.check_protection(st, "at the start")', "            pass")),
-        ("a difference accepted",
-         _edit(SVC, "            if got != want[which]:", "            if False:")),
-        ("an unread protection not logged",
-         _edit(SVC, '            self.record("protection-not-read", which=unread, when=when,',
-               '            False and self.record("protection-not-read", which=unread, when=when,')),
+        ("an OVP command at the start",
+         _edit(SVC, "        self.supply, self.port, self.idn = sup, found, idn\n",
+               "        self.supply, self.port, self.idn = sup, found, idn\n"
+               "        sup.send(\"OVP0\")\n")),
+        ("an OCP command before OUT1",
+         _edit(SVC, '            self.commanded = {"volts": volts, "amps": amps}\n',
+               '            self.commanded = {"volts": volts, "amps": amps}\n'
+               '            sup.send("OCP1")\n')),
+        ("an OVP command at a fault",
+         _edit(SVC, '        off = self._off_once(detail)\n        self.fault = {',
+               '        self.supply.send("OVP1")\n'
+               '        off = self._off_once(detail)\n        self.fault = {')),
         ("a protection call in the client",
          _edit(CL, "    # ---- K8", "    def protection(self, which, on):\n"
                "        return self.call(\"protection\", which=which, on=on)\n\n    # ---- K8")),
@@ -1358,9 +1335,9 @@ MUTANTS = {
         ("a suite above the absolute accepted",
          _edit(SVC, '_limits(lim, "suites[%s]" % name, a["volts"], a["amps"])',
                '_limits(lim, "suites[%s]" % name, 30, 5)')),
-        ("a protection setting of any type",
-         _edit(SVC, "not isinstance(v, bool) for v in prot.values()):",
-               "False for v in prot.values()):")),
+        ("the protection keys accepted",
+         _edit(SVC, 'OPTIONAL = ("socket_mode",)',
+               'OPTIONAL = ("socket_mode", "protection", "protection_bits")')),
     ],
 }
 
