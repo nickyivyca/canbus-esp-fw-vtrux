@@ -29,8 +29,12 @@ Named `RIG-SPEC.md` until 2026-11-11 (renamed by the user's ruling).
 ## 2. The bench supply
 
 A Korad KA3005P, controlled over USB, replaces the fixed supply feeding the
-boards' 12 V (user, 2026-11-11). Every rule below is enforced by code that
-sessions and the bench scripts they edit cannot change or bypass.
+boards' 12 V (user, 2026-11-11). Every rule below, except K8's sequence,
+is enforced by the service, in code that sessions and the bench scripts
+they edit cannot change or bypass. K8's sequence is the client library's.
+A caller that skips it affects only its own run (changed 2026-11-29,
+user). The rules guard against a session's mistakes, not against faults
+in the supply's hardware (user, 2026-11-29).
 
 - **K1. Pinned.** The supply driver, the protection service (K2) and its
   client library are `shared/bench` code. The service runs from a pinned
@@ -43,16 +47,15 @@ sessions and the bench scripts they edit cannot change or bypass.
   open it. Every other caller (bench runs, a session's hand work, any later
   wrapper) is a client of the service, over a local socket, through the
   client library. The service finds the supply per S1 and confirms it by
-  its `*IDN?` answer; anything else is refused.
-- **K3. Limits, in two tiers.** The absolute limits are in the service's
-  configuration, owned by root and set by the user: 14.5 V and 200 mA
-  (user, 2026-11-11: the boards' draw pulses from about 23 to 50 mA, and a
-  100 mA limit was too low before). Each suite also has its own maximum
-  voltage and current, at or below the absolute ones, set by the user in
-  the same configuration. A suite's committed code names its suite, not its
-  limits (changed 2026-11-28, user). A
-  request above either tier is rejected before anything is sent to the
-  supply, and the rejection is logged.
+  its `*IDN?` answer; anything else is refused. Every local user may
+  connect to the socket. K7 limits who may write (added 2026-11-29, user).
+- **K3. Limits.** The limits are in the service's configuration, owned by
+  root and set by the user: 14.5 V and 200 mA (user, 2026-11-11: the
+  boards' draw pulses from about 23 to 50 mA, and a 100 mA limit was too
+  low before). A suite may ask for any value within them, with no change
+  to the configuration (changed 2026-11-29, user). A request above them is
+  rejected before anything is sent to the supply, and the rejection is
+  logged.
 - **K4. Every write is read back.** After each setpoint, current limit or
   output change the service reads the setting back. A readback that
   differs from the request by more than the supply's resolution (10 mV,
@@ -62,27 +65,30 @@ sessions and the bench scripts they edit cannot change or bypass.
   write by the holder turned it on, as after a garbled write, the service
   turns it off, reads that back, and latches a fault (added 2026-11-28,
   user).
-- **K5. The output is checked at each write** (changed 2026-11-28, user).
-  The service does not watch the output between requests. While the
-  output is on, the supply's own protection (K8b) acts. At each write the
-  service reads the measured voltage. A measured voltage above the
-  commanded voltage plus a tolerance, or above the absolute limit, is taken
-  as a fault in the supply or on its line: output off, read back, and a
-  latched fault (K6). For example, 14 V commanded and 20 V measured. A
-  garbled or missing answer is a fault too. At a step down, the check uses
-  the higher of the setpoints before and after the write, because the
-  output takes time to fall. If the service's own check of the bench log
-  (K8a) fails with any error other than K8a's cases while the output is
-  on, the output
-  goes off, read back, and a fault latches (K6) (added 2026-11-28, user).
+- **K5. The measured output is not checked** (changed 2026-11-29, user).
+  The service does not watch the output and does not compare the measured
+  voltage with the setpoint or the limits. A measured value different from
+  the setpoint can come only from a fault in the supply's hardware, which
+  these rules do not guard against. While the output is on, the supply's
+  own protection (K8b) acts.
 - **K6. A latched fault** refuses every command but reads until the user
   clears it by restarting the service (user, 2026-11-11). No session can
   clear it. Each fault is written to the service's log and to the record
   of the run or hand take that held the bench. If the output does not read
-  back off when a fault latches, the service keeps sending the off command
-  and reading it back, and logs each attempt, until it reads off, or until
-  the service stops. When the service stops, it always sends the off
-  command once more and reads it back (added 2026-11-28, user).
+  back off when a fault latches, the fault records that. The service does
+  not retry the off (changed 2026-11-29, user). When the service stops, it
+  sends the off command and reads it back, a latched fault included (added
+  2026-11-28, user).
+- **K6a. No supply** (added 2026-11-29, user). The service runs when it
+  finds no supply, at the bench host's start or later. That is not a
+  fault. Reads answer that there is no supply, and writes are refused. The
+  service looks for the supply every few seconds. When the supply appears,
+  the service confirms it as K2 says, and turns its output off if it is
+  on. If the port fails while the service runs (the USB unplugged or
+  reset, or the supply's mains off), the service closes the port, logs it
+  once, and looks for the supply again. If a holder had turned the output
+  on, a fault latches (K6), because the output may still be on with
+  nothing to turn it off.
 - **K7. Only the bench's holder writes** (user, 2026-11-11). Each client
   request carries its role and process ID. The service accepts a write only
   when the bench lock (`SPEC.md`) shows that role and process holding the
@@ -130,7 +136,10 @@ sessions and the bench scripts they edit cannot change or bypass.
   These are the cases: the file is missing, reading it fails, or a line
   does not parse or does not replay. The output goes off, read back, and
   every write is refused until the log replays. No fault latches (added
-  2026-11-28, user).
+  2026-11-28, user). If the service's check of the bench log fails with
+  any other error while the output is on, the output goes off, read back,
+  and a fault latches (K6) (added 2026-11-28, user; moved here from K5,
+  2026-11-29).
 - **K8b. The supply's own protection** (changed 2026-11-28, user). The
   user sets the KA3005P's over-voltage and over-current protection by
   hand, as with the absolute limits. The service never sets them and does
@@ -139,8 +148,8 @@ sessions and the bench scripts they edit cannot change or bypass.
 - **K9. Recorded.** Every command, readback and measurement goes into the
   service's log and into the record of the run or hand take, with the time
   it was read. The record is one file per holder, written by the service
-  in `$REVERSE_IT_DIR/firmware/supply-log/`, beside the bench log, where
-  sessions can read it. A run copies its holder's file into its own record.
+  in `/var/log/vtrux-supply/`, where sessions can read it (changed
+  2026-11-29, user). A run copies its holder's file into its own record.
   If the service cannot write its log or that file, it turns the output
   off, reads that back, and refuses every write until it can write again.
   No fault latches (added 2026-11-28, user).
@@ -148,7 +157,10 @@ sessions and the bench scripts they edit cannot change or bypass.
   each item recorded:
   - a request above the absolute limit (20 V against 14.5 V) is rejected
     and never reaches the supply;
-  - a request above a suite's own limit is rejected;
+  - the service starts with the supply unplugged, and finds it when it is
+    plugged in (K6a);
+  - a power cycle of the supply with the output off is a lost supply and
+    then a found one, with no fault (K6a);
   - a second process cannot open the supply's port;
   - a forced readback mismatch, and a garbled answer, each turn the output
     off and latch a fault that only a service restart clears;
