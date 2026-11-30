@@ -84,7 +84,9 @@ in the supply's hardware (user, 2026-11-29).
   fault. Reads answer that there is no supply, and writes are refused. The
   service looks for the supply every few seconds. When the supply appears,
   the service confirms it as K2 says, and turns its output off if it is
-  on. If the port fails while the service runs (the USB unplugged or
+  on. A garbled or missing answer while it confirms the supply counts as
+  no supply found: the service closes the port and looks again, and no
+  fault latches (added 2026-11-29, user). If the port fails while the service runs (the USB unplugged or
   reset, or the supply's mains off), the service closes the port, logs it
   once, and looks for the supply again. If a holder had turned the output
   on, a fault latches (K6), because the output may still be on with
@@ -128,10 +130,15 @@ in the supply's hardware (user, 2026-11-29).
   is the exception: the output stays as it is, as a paused run leaves its
   boards as they are (`SPEC.md`). Another role's take during the pause
   turns it off like any other take (user, 2026-11-11, on the
-  charge-interposer reviewer's review). At the resume the runner reads the
+  charge-interposer reviewer's review). The service also turns the output
+  off when the process the bench lock names for that holder has ended,
+  during a pause too (added 2026-11-29, user). At the resume the runner reads the
   output back; if it is not as the paused run left it (on, at its
   setpoint), the runner cycles it as at a run's start (K8) and identifies
-  the boards again before the next case. If the bench log cannot be read
+  the boards again before the next case. The service reads from the bench
+  log only what it needs: the holder, and the take, release, pause,
+  `clear` and `lost` lines. It ignores events and fields it does not know
+  (added 2026-11-29, user). If the bench log cannot be read
   or does not replay, the service treats it as not showing the holder.
   These are the cases: the file is missing, reading it fails, or a line
   does not parse or does not replay. The output goes off, read back, and
@@ -150,9 +157,12 @@ in the supply's hardware (user, 2026-11-29).
   when over-voltage protection is on, and bit 5 when over-current
   protection is on. If either is off, the service refuses the request and
   says which one. No fault latches.
-- **K9. Recorded.** Every command, readback and measurement goes into the
-  service's log and into the record of the run or hand take, with the time
-  it was read. The record is one file per holder, written by the service
+- **K9. Recorded.** Every command, and every read-back after a write, goes
+  into the service's log and into the record of the run or hand take, with
+  the time it was read. Answers to read requests, and measurements, are
+  logged only when a value changes. A read by a client that does not hold
+  the bench, and the supply's finds and losses (K6a), go into the
+  service's log only (changed 2026-11-29, user). The record is one file per holder, written by the service
   in `/var/log/vtrux-supply/`, where sessions can read it (changed
   2026-11-29, user). A run copies its holder's file into its own record.
   If the service cannot write its log or that file, it turns the output

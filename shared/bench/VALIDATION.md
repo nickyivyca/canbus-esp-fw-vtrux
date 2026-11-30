@@ -149,6 +149,13 @@ fat-fingering things. simplicity is generally better."
   to turn it off, so the user must look. Without this, a lost port left
   the service holding a dead port until a restart (the review's finding
   A3).
+- **A failed answer while confirming a found supply is no supply found**
+  (user, 2026-11-29: "yes, all those spec changes look good"; the step 5
+  review's finding B1). The code latched a fault, with nobody holding,
+  when STATUS?, VSET1? or ISET1? failed at the find, while a failed
+  `*IDN?` was only retried. During a mains power cycle the supply's USB
+  dropped and came back three times in step 4, so a timeout in that window
+  would latch a fault that only a restart clears.
 - **Status:** validated.
 
 ### K7. Only the bench's holder writes
@@ -180,6 +187,22 @@ fat-fingering things. simplicity is generally better."
   latches.
 - **Any other error in the check latches** (moved here from K5,
   2026-11-29; the rulings are recorded under K5).
+- **Off when the holder's process has ended** (user, 2026-11-29: "yes,
+  all those spec changes look good"; the step 5 review's finding B2, and
+  the first review's B1). Without it, a runner killed during a pause, or a
+  hand holder whose session ended without a release, left the output on
+  until another role took the bench or someone ran `clear`. The check
+  looks only at the process the bench lock names. A take under a session's
+  long-lived process is not affected by a crashed script: that process
+  still lives, and the session still holds the bench. That was the
+  user's question about it (2026-11-29).
+- **Only the lines the service needs, unknown ones ignored** (user,
+  2026-11-29, as above; the step 5 review's finding C1). The service ran
+  the whole bench log through its own pinned copy of `bench_lock`, which
+  refuses unknown events and fields. `bench_lock.py` changed five times in
+  November 2026. A later tag adding an event or field would have made the
+  service treat the log as unreadable: the output off, possibly in a run,
+  and every write refused until the user installed a new tag.
 - **Status:** validated.
 
 ### K8b. The supply's own protection
@@ -257,6 +280,15 @@ fat-fingering things. simplicity is generally better."
   and no install steps for it. The holders' files no longer sync from
   there, which a stuck supply could fill (the review's findings A3 and
   C2). The unwritable rule stays.
+- **Reads logged only on a change; others' reads and supply events in the
+  service log only** (user, 2026-11-29: "yes, all those spec changes look
+  good"; the step 5 review's findings B3 and C5). Each read wrote about
+  750 bytes to the service log and again to the holder's file, whoever
+  asked. A 1 Hz read loop left running is about 130 MB a day in each, and
+  nothing rotates them. A full `/var` would also stop the service's writes
+  (the unwritable rule). Another session's reads and the supply's finds
+  and losses are not the holder's commands, so they do not belong in the
+  holder's record.
 - **Status:** validated.
 
 ### K10. Bring-up acceptance
