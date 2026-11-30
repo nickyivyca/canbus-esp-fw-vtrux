@@ -218,7 +218,10 @@ Requirements are numbered T1 to T19. The numbers are stable.
   At a T14 switch to listen-only, the switch first issues the abort command
   whenever the driver holds a frame, whatever the transmit buffer's state.
   It then waits, bounded at 1 ms, until the buffer is free and the driver
-  holds no frame, before it puts the controller into reset mode. A frame
+  holds no frame, before it puts the controller into reset mode. During
+  the wait, while the driver holds a frame, it issues the abort again at
+  each read with TS = 0 and waits while TS = 1, as gen-inhibit spec 5.2
+  item 4 does (added 2026-11-29, user). A frame
   that completes its transmission during the wait counts as sent. Where
   the port cannot tell whether a frame was sent, it counts it as removed.
   If the wait runs out, the switch falls back as T14 says, and the frames

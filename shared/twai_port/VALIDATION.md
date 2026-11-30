@@ -389,6 +389,21 @@ verification"; charge-interposer reviewer, 2026-10-31).
   interrupt, and the driver's handler asserts that its count does not go
   below 0 (`twai.c:192`). The wait also ends only when the driver holds no
   frame, which shows that its handler has run.
+- **The abort again during the wait** (user, 2026-11-29, in the
+  charge-interposer reviewer's session, on the charge-interposer
+  implementor's design point): on the S3, an abort issued while TS = 1 had
+  no effect in 6 of 78 trials of T13's `contend` phase (run
+  `bench_probe_35b59913`) and 8 of 78 (run `bench_probe_deaf269f`); the
+  frame stayed in the buffer. With one abort, each such case would run out
+  the 1 ms and fall back to a teardown. In the `retry` phase, which aborts
+  again at each read with TS = 0, every trial's frame was removed, 78 of
+  78 in each run (`VERIFICATION.md`, both T19 entries of 2026-11-28). The
+  phase's cleanup, a single abort of the follow-up frame, still left the
+  driver holding a frame after 5 ms in 6 and 7 of 78; T14's fallback
+  covers that case, and the re-run on the fix counts the fallbacks. The loop
+  is gen-inhibit spec 5.2 item 4's, so both projects rest on the same
+  measured behaviour. On a bound reached, gen-inhibit keeps trying on later
+  passes; the switch cannot wait, so it falls back (T14).
 - **Correction to "Counted once" above, 2026-11-28:** an abort sets
   Transmission Complete Status (`hal/esp32s3/include/hal/twai_ll.h:258-262`),
   and the driver reports a transmit success whenever that bit is set, with
