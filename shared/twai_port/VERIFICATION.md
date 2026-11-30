@@ -388,3 +388,43 @@ charge-interposer reviewer, 2026-11-29): a check whose positive control
 can be all void depends on chance. The node was opened inside each hold,
 and the open took most of the hold. The harness fix and the re-run on it
 are in the next entry.
+
+## T19 on the X2's S3: T13's measurements, `txabort` and m1-m3, with the WiCAN off, on the hold-node fix, tag 2026.11.28.3 (charge-interposer tester, 2026-11-29 PST)
+
+**What it is evidence for:** the same check and build as the entry above,
+re-run on the harness fix for its voids (the charge-interposer reviewer's
+order, 2026-11-29). **The fix:** charge-interposer `ea96a2ce`
+(`bench_t19_probe.py`). canmain, the hold's acknowledging node, is opened
+once for the m1-m3 arm and put in gs_usb's RESET mode (silent). In each
+hold it goes to START (it acknowledges) and back to RESET, one USB control
+transfer each. Before, it was opened inside each hold, and each open took
+1.28 to 1.61 s; the gs_usb library's `start()` in that open resets the USB
+device first. The fix's own test: the self-test (OK) and the can-fail (53
+of 53 caught, 12 of them new). **Code tested:** the same s3probe build:
+charge-interposer `deaf269f`, ELF sha256 `f1d003e4...ff2422b5`, flashed by
+the runner and read off the wire in its `@HELLO`. **Check:** check
+`b-s3probe/t19-probe`, run by the shared/bench chain runner (tag
+2026.11.20) from charge-interposer `ea96a2ce`, a clean tracked tree,
+`wican_mode` off (default); premise `emulated_sc_deaf269f` on product
+digest `6dd4983d...`, as above. The calls are the same (plan `full`, seed
+20261127). **Host:** madhouse-debian, in `bench.slice`, the runner holding
+the bench lock, 2026-11-29 21:45:47 to 21:56:57. **Resource record:**
+clean over the check, 21:46:49 to 21:55:40 (`bench.slice` CPU pressure
+0.0 %, at most 0.3 %; no memory or IO pressure; no major faults in
+`bench.slice`; longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_probe_ea96a2ce/`:
+`record.json` (`46386229...0c2cfb1d`), `index.txt`
+(`959b76dd...e511d490`), and in `b-s3probe/t19-probe/`: `t19-probe.txt`
+(`6a7b3dcf...4877262d`), `t19-probe.json` (`31444a69...178d86bb`),
+`t19-probe.serial.txt` (`a8beffbb...880b4862`) and `check.log`
+(`fdb7ff74...b090a206`).
+
+The runner's verdict is PASS (the driver's exit 0).
+
+| Arm | Result | What was tested and observed |
+|---|---|---|
+| older phases | MEASURED | `quiet`, `control`, `noabort`, `idle`, `held`, `contend` and `retry` ran with the arguments above. `held`: the cleanup freed the buffer on 20 of 20. `contend`: the cleanup FAILED on 4 of 78 rows (`msgs_to_tx` still 1 after 5 ms). `retry`: it FAILED on 7 of 78. The figures are in `t19-probe.txt`. |
+| `unacked`, the node | as designed | canmain in libusb mode for the arm, opened once and put in RESET; back on gs_usb with netdev `canmain` at the end. In each of the 226 holds, the START returned 0.26 to 1.98 ms after its call (median 0.44 ms). The RESET returned 0.4 to 2.9 ms after it was due. The node closed 1.600 to 1.603 s after each call's send. |
+| `unacked`, positive control | PASS | 6 control calls (m1 with a 2 s hold): all 6 judged, and each held frame went out while the node acknowledged. None void. |
+| `unacked`, holds | as expected | All 226 holds judged; none void, against 112 to 177 in the runs before the fix. M2: 30 held frames went out and 70 freed frames did not. M3 at 20, 100 and 200 us: 8 held frames went out at each delay, and 32 freed frames did not at each. No trial was not as expected, and no trial differed from the device's report. The node received the trial frame in exactly the 60 holds whose frame had to go out, and in none of the 166 whose frame was freed. |
+| `unacked`, calls | PASS | 238 calls, each answered within 15 s, with its echo matched; `stack_free_min` 4184 on every call. |
