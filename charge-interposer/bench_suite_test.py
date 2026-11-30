@@ -69,7 +69,8 @@ import bench_identify                                     # noqa: E402
 import bench_wican                                        # noqa: E402
 import canchg_mode                                        # noqa: E402
 import canx2_slcan                                        # noqa: E402
-for _m in (bench_identify, bench_wican, canchg_mode, canx2_slcan):
+import wican_off                                          # noqa: E402
+for _m in (bench_identify, bench_wican, canchg_mode, canx2_slcan, wican_off):
     setattr(B, _m.__name__, _m)
 from vtrux_bench.run import Result, Verdict               # noqa: E402
 from vtrux_bench.run.model import CheckRun, validate      # noqa: E402
@@ -587,10 +588,13 @@ def _settings():
     # committed pin's load refuses); test_wican_board adds its USB settings
     import bench_wican_test as WT
     ws, _root = WT.fixture("for-bench-suite-test", TMP)
+    # the WiCAN in usb mode, as before wican_off.py: test_wican_off_mode
+    # builds the suite in off mode
     return {"interposer_code": HERE,
             "images_dir": os.path.join(d, "images"),
             "images_src": IMG_SRC,
             "x2_mac": "02:00:00:00:00:01",
+            "wican_mode": "usb",
             "wican_image_dir": ws["wican_image_dir"],
             "hosts": {"local": {}, "madhouse": {}}}
 
@@ -844,7 +848,9 @@ def test_suites():
     # 330: b-s3probe/t19-probe, st.bench-t19-probe and cf.bench-t19-probe
     #      (T19's txabort phases and m1-m3 through the pinned shared/twai_port
     #      probe_analysis/; the reviewer's order, 2026-11-28)
-    assert len(seen) == 330, "checks across the suites: %d" % len(seen)
+    # 332: wican-off-test and its -canfail (the WiCAN's mode, usb or off;
+    #      the reviewer, 2026-11-29)
+    assert len(seen) == 332, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1374,6 +1380,125 @@ def test_canx2_slcan_hooks():
         assert [c[0] for c in calls[n:]] == ["canx2"], calls[n:]
     finally:
         _canchg_restore(keep)
+
+
+class _OffBus:
+    """wican_off's stand-in PCAN: gives msgs, records its open in calls."""
+    def __init__(self, msgs):
+        self.msgs = list(msgs)
+
+    def recv(self, timeout=None):
+        return self.msgs.pop(0) if self.msgs else None
+
+    def shutdown(self):
+        pass
+
+
+def _off_stubs(calls, root, wican_usb=False, msgs=()):
+    """wican_off's sysfs and PCAN pointed at a made-up tree under root (the
+    WiCAN's USB device in it if wican_usb) and a stand-in PCAN giving msgs;
+    each PCAN open recorded in calls as ("listen", {}). -> what to put
+    back with _off_restore."""
+    import wican_off_test as OT
+    W = B.wican_off
+    keep = (W.SYSFS, W.OPENER, W.LISTEN_S)
+    W.SYSFS = OT.tree(os.path.join(root, "sys"), wican=wican_usb)
+    W.LISTEN_S = 0.02
+
+    def opener():
+        calls.append(("listen", {}))
+        return _OffBus([OT.Msg(i) for i in msgs])
+    W.OPENER = opener
+    return keep
+
+
+def _off_restore(keep):
+    B.wican_off.SYSFS, B.wican_off.OPENER, B.wican_off.LISTEN_S = keep
+
+
+def _off_settings():
+    import wican_off_test as OT
+    s = _settings()
+    del s["wican_mode"]
+    s["wican_esptool_device"] = dict(OT.WICAN, interface=0)
+    return s
+
+
+def test_wican_off_mode():
+    """The WiCAN's mode (wican_off.py; the reviewer, 2026-11-29): with no
+    wican_mode the bench suite is off mode. No group carries wican_man, the
+    images and flashers have no WiCAN, every --wican-state is
+    wican_off.STATE_TEXT, the record's code names "off (default)", and
+    identify refuses a WiCAN image. The X2's start hook runs canx2's and
+    canchg's steps and then off mode's checks (one listen), and is ok with
+    the WiCAN off USB and silent; the end hook runs off mode's checks
+    before canchg's end step. The WiCAN heard on the vehicle segment fails
+    the start hook (the runner then stops the bench), and the WiCAN on USB
+    fails the end hook (RELEASE NOT CONFIRMED). wican_mode usb keeps the
+    usb form and its record names "usb (settings)"; any other value, or off
+    mode without the WiCAN's USB IDs, refuses the suite.
+    wican_off_test.py tests the checks themselves."""
+    W = B.wican_off
+    s = _off_settings()
+    b = B.bench(s)
+    locked = [g for g in b.groups if g.needs_lock]
+    assert len(locked) == 6, [g.name for g in locked]
+    for g in locked:
+        assert B.bench_wican.IMAGE not in g.image_list and \
+            [b.images[x].board for x in g.image_list] == ["x2"], (g.name, g.image_list)
+    assert B.bench_wican.IMAGE not in b.images, sorted(b.images)
+    assert B.bench_wican.FLASHER not in b.flashers, sorted(b.flashers)
+    states = [c.argv[c.argv.index("--wican-state") + 1]
+              for g in b.groups for c in g.checks if "--wican-state" in c.argv]
+    assert len(states) >= 10 and set(states) == {W.STATE_TEXT}, states
+    assert not any("{wican_state}" in str(a) for g in b.groups for c in g.checks
+                   for a in c.argv), "a {wican_state} left in off mode"
+    assert b.code_info(None).get("wican_mode") == "off (default)", \
+        b.code_info(None).get("wican_mode")
+    try:
+        b.identify(types.SimpleNamespace(board=B.bench_wican.BOARD), None, TMP)
+    except B.bench_wican.IdentifyError:
+        pass
+    else:
+        raise AssertionError("identify read a WiCAN image in off mode")
+    d = os.path.join(TMP, "wican_off_hooks")
+    os.makedirs(d, exist_ok=True)
+    calls = []
+    keep = _canchg_stubs(calls)
+    okeep = _off_stubs(calls, os.path.join(d, "quiet"), msgs=[0x7F4])
+    try:
+        out = b.on_start("x2", b.images["bridge"], None, d)
+        assert out["ok"] is True and [c[0] for c in calls] == \
+            ["canx2", "start", "listen"], (out, calls)
+        assert "WiCAN mode off (default)" in out["detail"] and \
+            W.PROVES in out["detail"], out
+        out = b.on_end("x2", b.images["bridge"], None, d)
+        assert out["ok"] is True and [c[0] for c in calls] == \
+            ["canx2", "start", "listen", "listen", "end"], (out, calls)
+        _off_restore(okeep)
+        okeep = _off_stubs(calls, os.path.join(d, "heard"), msgs=[0x7F4, 0x7F1])
+        out = b.on_start("x2", b.images["bridge"], None, d)
+        assert out["ok"] is False and "WICAN HEARD" in out["detail"], out
+        _off_restore(okeep)
+        okeep = _off_stubs(calls, os.path.join(d, "onusb"), wican_usb=True)
+        out = b.on_end("x2", b.images["bridge"], None, d)
+        assert out["ok"] is False and "WICAN ON USB" in out["detail"], out
+    finally:
+        _off_restore(okeep)
+        _canchg_restore(keep)
+    u = B.bench(dict(s, wican_mode="usb"))
+    assert u.code_info(None).get("wican_mode") == "usb (settings)", \
+        u.code_info(None).get("wican_mode")
+    assert all(B.bench_wican.IMAGE in g.image_list for g in u.groups if g.needs_lock)
+    assert {c.argv[c.argv.index("--wican-state") + 1] for g in u.groups
+            for c in g.checks if "--wican-state" in c.argv} == {"{wican_state}"}
+    for bad in (dict(s, wican_mode="none"),
+                {k: v for k, v in s.items() if k != "wican_esptool_device"}):
+        try:
+            B.bench(bad)
+        except W.WicanModeError:
+            continue
+        raise AssertionError("suite built with %r" % (bad.get("wican_mode"),))
 
 
 # a made-up Innomaker serial (24 hex digits, the real ones' shape)
@@ -2694,7 +2819,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_scripts_in_tree, test_can_tools_record, test_runner_stage,
          test_m_lanes_host, test_idle_safe, test_adapters_by_role,
          test_x2_port_from_settings, test_reset_check_verdict, test_esptool_env,
-         test_canchg_mode_hooks, test_canx2_slcan_hooks,
+         test_canchg_mode_hooks, test_canx2_slcan_hooks, test_wican_off_mode,
          test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
          test_mcp_reset_build, test_mutants_restorable]
@@ -3457,7 +3582,76 @@ def _wican_identify_off(s):
         else x2_identify(image, ctx, logdir))
 
 
+def _off_wican_back(s):
+    if B.bench_wican.IMAGE not in s.images:
+        s.images[B.bench_wican.IMAGE] = B.Image(B.bench_wican.IMAGE, "esptool", {},
+                                                "x" * 64, board=B.bench_wican.BOARD)
+    g = [x for x in s.groups if x.name == "b-bridge"][0]
+    g.image = [g.image_list[0], B.bench_wican.IMAGE]
+
+
+def _off_checks_dropped(s):
+    on_start, on_end = s.on_start, s.on_end
+
+    def ok(hook):
+        def fn(board, img, ctx, logdir):
+            out = hook(board, img, ctx, logdir)
+            return dict(out, ok=True)
+        return fn
+    s.on_start, s.on_end = ok(on_start), ok(on_end)
+
+
+def _off_end_checks_dropped(s):
+    on_end = s.on_end
+    s.on_end = lambda board, img, ctx, logdir: dict(
+        on_end(board, img, ctx, logdir), ok=True)
+
+
+def _off_flasher_back(s):
+    s.flashers[B.bench_wican.FLASHER] = lambda *a, **k: dict(
+        ok=False, phase="refused", recoverable=False, detail="stand-in")
+
+
+def _off_state_placeholder(s):
+    for g in s.groups:
+        for c in g.checks:
+            if "--wican-state" in c.argv:
+                c.argv[c.argv.index("--wican-state") + 1] = "{wican_state}"
+
+
+def _off_mode_unrecorded(s):
+    info = s.code_info
+
+    def fn(ctx):
+        out = info(ctx)
+        out.pop("wican_mode", None)
+        return out
+    s.code_info = fn
+
+
+def _off_identify_open(s):
+    x2_identify = s.identify
+    s.identify = lambda image, ctx, logdir: (
+        None if image.board == B.bench_wican.BOARD
+        else x2_identify(image, ctx, logdir))
+
+
 MUTANTS = {
+    "test_wican_off_mode": [
+        ("bench", _wrap_suite("bench", _off_wican_back),
+         "off mode: a group still carries the WiCAN"),
+        ("bench", _wrap_suite("bench", _off_checks_dropped),
+         "off mode: the WiCAN heard or on USB taken as ok"),
+        ("bench", _wrap_suite("bench", _off_end_checks_dropped),
+         "off mode: the end hook's checks ignored"),
+        ("bench", _wrap_suite("bench", _off_flasher_back),
+         "off mode: the WiCAN's flasher kept"),
+        ("bench", _wrap_suite("bench", _off_state_placeholder),
+         "off mode: the drivers record the settings' wican_state"),
+        ("bench", _wrap_suite("bench", _off_mode_unrecorded),
+         "the record does not name the WiCAN's mode"),
+        ("bench", _wrap_suite("bench", _off_identify_open),
+         "off mode: identify answers for a WiCAN image")],
     "test_mcp_reset_build": [
         ("bench", _wrap_suite("bench", _mcp_build_dropped),
          "mcp-reset given no --build"),
