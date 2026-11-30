@@ -121,6 +121,37 @@ with each build's R1 image hash).
 | The component's scope, whole R20 check | PASS | On bridge and on truck, no failure in the component's scope: no symbol unlisted, none stale (`S3_PROBE_BUILD` listed, `S3_SUPPORTED` no longer tested in an `#if`), every refusal rule passes. | `positive_bridge.txt`, `positive_truck.txt` |
 | Can-fail on real builds | PASS | OFF and ON swapped (s3probe as OFF, the bridge build as the s3probe ON): FAIL 11, exit 1, each on its own check. | `negative_swapped.txt` (`0cb281c2...8a25da`) |
 
+## Refusal rows on interposer images, tag 2026.11.29.4 (charge-interposer tester, 2026-11-29 PST)
+
+**What it is evidence for:** shared/tools R20 for the component's table on
+interposer images, as in the entry for tag 2026.11.28, on the code of the
+T14/T17 fix and the T19 app's `switchloop n` (the charge-interposer
+reviewer's order, 2026-11-29).
+**Code tested:** the component at tag 2026.11.29.4 (`abb9820e`), in the dev
+builds of charge-interposer `5c3fad5c` (charge-interposer/main, every shared
+component pinned to that tag), made at `5c3fad5c`: bridge and truck (without
+the switches) and s3probe (with `TWAI_PORT_S3_PROBE` and
+`TWAI_PORT_TXABORT_PROBE`). Each build's table is its own copy of the
+component's, read by `collect()`, and is byte for byte the tag's.
+**Check:** `charge-interposer/fw_harness/refusal_pairs.py --component
+vtrux__twai_port` at `225ca570` (charge-interposer tester, switch-checks,
+with `5c3fad5c` merged), clean tracked tree, with the pinned shared/tools
+(tag 2026.11.17.4) `vtrux_checks.switches`. Its test and can-fail:
+`charge-interposer/refusal_pairs_test.py` (21 of 21 pass at `225ca570`; 34
+of 34 mutants caught at `53396ed2`, and neither file has changed since).
+**Host:** madhouse-debian, ESP-IDF v5.4.2, in `build.slice`. **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_twai_port_r20_pairs_5c3fad5c/`
+(`SHA256SUMS` hashes the three files; the folder's `README.md` lists them,
+with each build's R1 image hash).
+
+| Check | Result | What was tested | Run file (sha256) |
+|---|---|---|---|
+| `TWAI_PORT_S3_PROBE`, both rows | PASS | Each row fails on s3probe (the 3 symbols and the 3 strings) and passes on bridge and on truck. | `positive_bridge.txt` (`ae243828...d182fbab`), `positive_truck.txt` (`8a51dd6c...222d0d4d`) |
+| `TWAI_PORT_TXABORT_PROBE`, strings row | PASS | Fails on s3probe. Passes on bridge and on truck. | `positive_bridge.txt`, `positive_truck.txt` |
+| `TWAI_PORT_TXABORT_PROBE`, symbols row | PASS | Fails on s3probe. Passes on bridge and on truck. | `positive_bridge.txt`, `positive_truck.txt` |
+| The component's scope, whole R20 check | PASS | On bridge and on truck, no failure in the component's scope: no symbol unlisted, none stale, every refusal rule passes. | `positive_bridge.txt`, `positive_truck.txt` |
+| Can-fail on real builds | PASS | OFF and ON swapped (s3probe as OFF, the bridge build as the s3probe ON): FAIL 11, exit 1, each on its own check. | `negative_swapped.txt` (`6690ac9a...00a543ef`) |
+
 ## T19 on the X2's S3: the kept-driver switch, tag 2026.11.27.6 (charge-interposer tester, 2026-11-27 PST)
 
 **What it is evidence for:** T19's measurement on the ESP32-S3 of the
@@ -428,3 +459,130 @@ The runner's verdict is PASS (the driver's exit 0).
 | `unacked`, positive control | PASS | 6 control calls (m1 with a 2 s hold): all 6 judged, and each held frame went out while the node acknowledged. None void. |
 | `unacked`, holds | as expected | All 226 holds judged; none void, against 112 to 177 in the runs before the fix. M2: 30 held frames went out and 70 freed frames did not. M3 at 20, 100 and 200 us: 8 held frames went out at each delay, and 32 freed frames did not at each. No trial was not as expected, and no trial differed from the device's report. The node received the trial frame in exactly the 60 holds whose frame had to go out, and in none of the 166 whose frame was freed. |
 | `unacked`, calls | PASS | 238 calls, each answered within 15 s, with its echo matched; `stack_free_min` 4184 on every call. |
+
+## T19 on the X2's S3: the kept-driver switch and the restart stop, tag 2026.11.29.4 (charge-interposer tester, 2026-11-30 PST)
+
+**What it is evidence for:** T19's measurement on the ESP32-S3 of the
+kept-driver switch (T14, T15, T17) with T14's fallback, and of the restart
+stop (T12), the whole check, on the T14/T17 fix (the charge-interposer
+reviewer's order, 2026-11-29: the switchloop arms as agreed, every
+resetprobe arm, the T12 restart arms). Each held, switchloop-noack and
+switchloop-flood result gives `switch_fallbacks`, the measure of how often
+the fallback runs. T13's measurements (`txabort`, m1-m3) are not in this
+check.
+**Code tested:** the component at tag 2026.11.29.4 (`abb9820e`), in the
+s3probe dev build of charge-interposer `5c3fad5c` (charge-interposer/main,
+every shared component pinned to that tag), made at `5c3fad5c`: ELF sha256
+`2053ed63...1f99441e`, app sha256 `13042d50...`, ESP-IDF v5.4.2. The board
+already ran it (`start-identify` read its `@HELLO` `elf_sha256` off the
+wire).
+**Check:** `charge-interposer/bench_drivers/bench_t19.py` at `f5e2b589`
+(charge-interposer tester, switch-checks), check `b-s3probe/t19-s3probe` of
+`charge-interposer/bench_suite.py:bench`, run by the shared/bench chain
+runner (tag 2026.11.20) from a clean tracked tree. The runner's premise was
+a passing whole emulated run on the same product digest
+(`emulated_sc_c5bd1300`, PASS 84, KNOWN-FAIL 2, NOT-RUN 3, digest
+`38ba7c30...`). Its test and can-fail: `bench_t19.py`'s self-test (OK) and
+can-fail (55 of 55 caught), at `f5e2b589`. `f5e2b589` opens the X2's port
+again after a restart: the first run, `bench_t19_c5bd1300` (08:06), stopped
+at `restart-idle` on the failed read, since the S3's USB-Serial-JTAG port
+leaves the bus when the chip resets; its arms before that gave the same
+results as this run. **Rig:** as in the entry for tag 2026.11.27.6. The
+WiCAN was unpowered (supply off, the gen-inhibit tester's release at
+10:22:03) and not on USB. **Host:** madhouse-debian, in `bench.slice`, the
+runner holding the bench lock. **Resource record:** clean over 10:23:30 to
+10:25:20 (`bench.slice` CPU pressure 0.2 % at most, no memory or IO
+pressure, no major faults, longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_t19_f5e2b589/`,
+the runner's record (`record.json`, `2d84d9b4...57157b53`; `index.txt`,
+`77425479...3fdf65c3`).
+
+The runner's verdict is FAIL (the driver's exit 1). Status bits as the
+app's README gives them: TBS 0x04, TCS 0x08, RS 0x10, TS 0x20, ES 0x40,
+BS 0x80. In `ESP-IDF` v5.4.2, `reset_reason` 3 is `ESP_RST_SW`, 4
+`ESP_RST_PANIC` and 7 `ESP_RST_WDT` (another watchdog).
+
+*(Correction, charge-interposer tester, 2026-11-30: the five restart arms'
+FAIL on `reset_reason` 7 is not a T12 clause, which names no reset reason.
+The charge-interposer reviewer ruled it a FAIL (2026-11-30): an
+`esp_restart()` that ends in `ESP_RST_WDT` means the restart hung after the
+stop until a watchdog fired. Its cause is under investigation. The
+restart-flood error frames are placed in time in the entry "the restart
+stop's error frames and the hang, tag 2026.11.29.4" below.)*
+
+| Arm | Result | What was tested and observed | Run file (sha256) |
+|---|---|---|---|
+| `info` (the premise) | PASS | Build `5c3fad5c`, idf v5.4.2, no driver installed at boot, `regs` answers. | `b-s3probe/t19-s3probe/t19-s3probe.txt` (`7e3da87d...0617eff8`) |
+| `switch`, T14, T15 | PASS | Ack rig. To listen-only: `result` 0, `switch_us` 88, `rec_written` and `rec_read_back` 128, `regs` LOM 1, REC 128, driver installed. To normal: `switch_us` 17, `rec_read_back` 0. `switch_fallbacks` 0. | `t19-s3probe.txt` |
+| `held`, T17, T14 fallback | PASS | Noack rig. `switch to=lom n=8`: `held` 8, `status_at_reset` 0x2C, `head_aborted` true, `head_sent` false, `abort_wait_us` 201, `abort_timed_out` false, `driver_tx_stuck` false, `tec_read_back` 8. `hook` 8 entries, each once, `tx_discarded_switch` 8, `tx_failed` 0, `mtx_after` 0. The wait did not run out: `reinstalled` false, `switch_fallbacks` grew by 0. After the switch back on the ack rig, the Kvaser saw none of the 8 frames. | `t19-s3probe.txt` |
+| `switchloop-ack`, n = 0 | PASS | Ack rig, the PCAN sending 0x5A6 (1088 frames). 20 switches, each `result` 0, rec right each time. 1052 frames received, every window non-empty, every loss counter 0, `bus_errors` 0, nothing held or discarded. `switch_fallbacks` 0. | `t19-s3probe.txt` |
+| `switchloop-noack`, n = 4 | FAIL | Noack rig. 40 switches, each `result` 0, rec right each time, `driver_tx_stuck` 0, `reinstalled` 0, `switch_fallbacks` 0, loss counters 0, `queued` 4 before each switch to listen-only, `queue_refused` 0. The first switch to listen-only: `held` 4, `head_aborted` 1, `head_sent` 0. The other 19: `held` 3, `head_aborted` 0, **`head_sent` 1**. `status_at_reset` 0x2C, then 0x6C from the 11th, then 0x4C from the 15th. `tx_discarded_switch` 61, the sum of `held`: each held frame counted once. The board received 4 frames in the window before the first switch and none after; `bus_errors` 1. T17 at the agreed arm: no node acknowledges, so no frame can complete, `head_sent` must be false and all 4 held. `bench_t19_c5bd1300` gave the same (19 of 20). | `t19-s3probe.txt` |
+| `switchloop-flood`, n = 4 | PASS | Ack rig, the PCAN sending 0x100 back to back (19389 frames). 40 switches, each `result` 0, rec right each time. Each switch to listen-only: `held` 4, `head_aborted` 1, `head_sent` 0, `status_at_reset` 0x5C. `tx_discarded_switch` 80, the sum of `held`. 17122 frames received. MEASURED: `rx_lost_queue_full` 0, `rx_lost` 0, `switch_fallbacks` 0. | `t19-s3probe.txt` |
+| `resetprobe-ts0-a1` | MEASURED | Noack rig, so the only frame on the wire is the board's own, resent. Entered at attempt 1, 263 us. `st_before` 0x40, `st_after_enter` 0x44, `st_reset` 0x44 (RS 0, TS 0), `mtx_reset` 1. After the 1 ms wait: `st_wait` 0x44, `mtx_wait` 1, no transmit alert. Second frame: `twai_transmit()` 0, not out within 10 ms. RELEASED WITHOUT AN INTERRUPT. | `t19-s3probe.txt` |
+| `resetprobe-ts0-a3` | MEASURED | As ts0-a1, entered at attempt 3, 4714 us; the same status readings. RELEASED WITHOUT AN INTERRUPT. | `t19-s3probe.txt` |
+| `resetprobe-ts1-d20` | MEASURED | Entered 20 us after attempt 1's TS rise, 26 us. `st_before` 0x20 (TS), `st_after_enter` 0x14 (RS 1, TS 0), `st_reset` 0x14, `mtx_reset` 1. `st_wait` 0x04, `mtx_wait` 1, no transmit alert. Second frame not out within 10 ms. RELEASED WITHOUT AN INTERRUPT. | `t19-s3probe.txt` |
+| `resetprobe-ts1-d100` | MEASURED | As ts1-d20 at 100 us (104 us); the same status readings. RELEASED WITHOUT AN INTERRUPT. | `t19-s3probe.txt` |
+| `resetprobe-lom` | MEASURED | Left in listen-only. Entered at attempt 2, 4164 us; status readings as ts0-a1. RELEASED WITHOUT AN INTERRUPT. | `t19-s3probe.txt` |
+| `resetprobe-lom-abort` | MEASURED | As resetprobe-lom, with an abort: `ab_st_before` 0x44, `ab_st_after` 0x4C (TCS set), `st_wait` 0x4C, `mtx_wait` 1, no transmit alert. RELEASED WITHOUT AN INTERRUPT. | `t19-s3probe.txt` |
+| `restart-idle`, T12 | FAIL | Ack rig. The port left the bus and was back after 0.402 s; `HELLO?` answered. `g4`: entries 1 to 2, `did_twai` 1, `in_reset` 0, `st_entry` 0x0C, `wait_us` 0, `timed_out` 0, `aborts` 0; stall record valid, core 1, other 0, `stall_called` 1, `entered_reset` 1. No error frame on the Kvaser. **`reset_reason` 7, not 3.** | `t19-s3probe.txt` |
+| `restart-queued`, T12 | FAIL | Noack rig, n = 4. `g4`: `st_entry` 0x20, `tec` 48, `wait_us` 68, `timed_out` 0, `aborts` 0; stall record as restart-idle. **`reset_reason` 7, not 3.** | `t19-s3probe.txt` |
+| `restart-noack`, T12 | FAIL | Noack rig. `g4`: `st_entry` 0x20, `tec` 48, `st_reset` 0x4C, `wait_us` 724, `timed_out` 0, `aborts` 1; stall record as restart-idle. **`reset_reason` 7, not 3.** | `t19-s3probe.txt` |
+| `restart-core`, T12 | FAIL | Ack rig, the other core sending 0x7FB every 1000 us. `g4`: `st_entry` 0x0C, `wait_us` 0, `timed_out` 0; stall record as restart-idle. No error frame and no 0x7FB after the boot line. **`reset_reason` 7, not 3.** | `t19-s3probe.txt` |
+| `restart-flood`, T12 | FAIL | Ack rig, the PCAN flooding 0x100. `g4`: `st_entry` 0x2C, `st_reset` 0x6C, `wait_us` 1000, `timed_out` 1, `aborts` 0; stall record as restart-idle. **`reset_reason` 7, not 3**, and **the Kvaser saw 129 error frames** from the command to the boot line. | `t19-s3probe.txt` |
+| `panic-noack`, T12 | PASS | Noack rig, `abort()`. `reset_reason` 4. `g4`: entries 6 to 7, `st_entry` 0x60, `tec` 128, `st_reset` 0x4C, `wait_us` 6, `timed_out` 0, `aborts` 1; stall record valid, `stalled_at_entry` 1, `entered_reset` 1. | `t19-s3probe.txt`, `b-s3probe/t19-s3probe/check.log` (`d1194c3b...3ce90232`) |
+
+## T19 on the X2's S3: the restart stop's error frames and the hang, tag 2026.11.29.4 (charge-interposer tester, 2026-11-30 PST)
+
+**What it is evidence for:** T19's measurement on the ESP32-S3 of the
+restart stop (T12): when the restart-flood arm's error frames fall, and the
+time from the restart to the chip's reset, in every ack-load arm (the
+charge-interposer reviewer's Q2 answer, 2026-11-30, on run
+`bench_t19_f5e2b589`'s 129 error frames). The other arms were run again
+with them and gave the same results as in the entry above.
+**Code tested:** as in the entry above: the component at tag 2026.11.29.4
+(`abb9820e`), in the s3probe dev build of charge-interposer `5c3fad5c`, ELF
+sha256 `2053ed63...1f99441e`. Each run's start identify flashed it and read
+its `@HELLO` `elf_sha256` off the wire.
+**Check:** `charge-interposer/bench_drivers/bench_t19.py`, check
+`b-s3probe/t19-s3probe`, run by the shared/bench chain runner (tag
+2026.11.20) from a clean tracked tree, twice:
+- at `14a1a231`, which keeps each error frame's kernel receive time and
+  prints, on each ack-load restart arm, a MEASURED line placing them in
+  windows from the restart answer: before the answer; the stop (the answer
+  to +5 ms: T12's wait of up to 1 ms and reset entry, with the USB delay);
+  after the stop, before the X2's USB port left the bus (the chip not yet
+  reset); from the port gone to the boot line; after the boot line. It
+  judged every error frame from the command on, unless G4's `timed_out` is
+  1 (then measured only, as T12 enters reset mode when the wait runs out);
+- at `89da3730`, which judges only the frames from the restart answer on.
+  The app sends its answer line and only then calls `esp_restart()` (the
+  app's README, `restart`), so a frame before the answer is the app's own
+  bring-up into the load, not the stop.
+
+Test and can-fail: `bench_t19.py`'s self-test (OK) and can-fail (62 of 62
+at `14a1a231`, 64 of 64 at `89da3730`). The runner's premise:
+`emulated_sc_c5bd1300` (same product digest `38ba7c30...`). **Rig:** as in
+the entry for tag 2026.11.27.6; the WiCAN unpowered and not on USB.
+**Host:** madhouse-debian, in `bench.slice`, the runner holding the bench
+lock. **Resource record:** clean over 10:38:20 to 10:40:10 and 10:47:20 to
+10:49:10 (`bench.slice` CPU pressure 0.5 % at most, no memory or IO
+pressure, no major faults, longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_t19_14a1a231/`
+(`record.json` `524eaa4d...e3a882a8`, `t19-s3probe.txt`
+`1e926972...b823172d`) and `.../runs/bench_t19_89da3730/` (`record.json`
+`865b5de9...9c123963`, `t19-s3probe.txt` `7ace7d48...146768e7`).
+
+Each runner verdict is FAIL. The limits of the times: the port loss is
+when the host's read of the X2's port failed, and the boot line is when the
+app answered the first `HELLO?` after the port came back, so each is a
+little after the event. The error frames' times are the kernel's receive
+times on the Kvaser.
+
+| Arm | Result | What was tested and observed | Run file |
+|---|---|---|---|
+| `restart-flood`, the error frames, run `14a1a231` | MEASURED | 76 error frames from the command to the boot line: 74 before the restart answer (the first 12.7 ms before it), 0 in the stop's window, 2 after the stop before the port left USB (the last at +1006.0 ms), 0 from the port gone to the boot line. The port left USB at +1070.4 ms, the boot line at +1484.0 ms. `g4`: `st_entry` 0x1C (RS 1, TCS, TBS), `st_reset` 0x0C, `wait_us` 432, `timed_out` 0. Judged then from the command on: FAIL on 76. | `bench_t19_14a1a231/.../t19-s3probe.txt` |
+| `restart-flood`, the error frames, run `89da3730` | FAIL | 74 error frames: 72 before the answer (the first 17.8 ms before it), 0 in the stop's window, 1 after the stop before the port left USB, 1 from the port gone to the boot line (the last at +1026.1 ms). The port left USB at +947.6 ms, the boot line at +1394.8 ms. `g4`: `st_entry` 0x1C, `st_reset` 0x0C, `wait_us` 420, `timed_out` 0: the wait did not run out, so the 2 frames from the answer on are judged. Rule: no frame cut on the wire on an ack load, from the restart answer to the boot. | `bench_t19_89da3730/.../t19-s3probe.txt` |
+| The hang, every ack-load arm | MEASURED | From the restart answer to the port leaving USB: restart-idle +939.7 ms and +1130.6 ms, restart-core +942.7 ms and +1026.8 ms, restart-flood +1070.4 ms and +947.6 ms (runs `14a1a231` and `89da3730`). The boot line came about 0.40 s after each port loss. Every one of these arms reports `reset_reason` 7 (`ESP_RST_WDT`). FAIL by the reviewer's ruling (2026-11-30): the restart hung after the stop until a watchdog fired; cause under investigation. | both runs' `t19-s3probe.txt` |
+| restart-idle and restart-core, error frames | PASS | 0 error frames in every window, in both runs. | both runs' `t19-s3probe.txt` |
+| `panic-noack` | PASS | `reset_reason` 4 in both runs. | both runs' `t19-s3probe.txt` |
+| The other arms | as in the entry above | `switch`, `held`, `switchloop-ack` and `switchloop-flood` PASS; `switch_fallbacks` 0 in held and in each switchloop arm; `switchloop-noack` FAIL (`head_sent` at 19 of 20, `held` 3); the six resetprobe arms RELEASED WITHOUT AN INTERRUPT; restart-queued and restart-noack `reset_reason` 7. | both runs' `t19-s3probe.txt` |

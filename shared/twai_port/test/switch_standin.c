@@ -163,7 +163,7 @@ static twai_port_buf_t buf_of(uint32_t st)
  * the abort met; and whether the driver let the head go in the wait. */
 static sent_t s_held[TWAI_PORT_SWITCH_HELD_MAX];
 static int s_n_held;
-static uint32_t s_failed0, s_bus_err0, s_arb_lost0;
+static uint32_t s_failed0, s_bus_err0, s_arb_lost0, s_tec0;
 static twai_port_buf_t s_buf_at_abort;
 static bool s_gone;
 
@@ -186,6 +186,7 @@ static void stop_held(void)
     s_failed0 = s.tx_failed_count;
     s_bus_err0 = s.bus_error_count;
     s_arb_lost0 = s.arb_lost_count;
+    s_tec0 = twai_ll_get_tec(hw);
     s_gone = false;
     s_buf_at_abort = TWAI_PORT_BUF_EMPTY;
     if (!is_broken("queue left")) { (void)twai_clear_transmit_queue(); }
@@ -212,7 +213,11 @@ static void stop_held(void)
 
 /* After it: a head the driver reported failed is not a tx_failed; a head
  * that was on the wire and completed in the wait with no failure, no bus
- * error and no lost arbitration counted is sent (t17-fix-spec T17: a frame
+ * error and no lost arbitration counted, and with TEC fallen or still 0, is
+ * sent. A frame sent lowers TEC and an unacknowledged attempt raises it or,
+ * error-passive, leaves it; the S3 counted no bus error for an attempt that
+ * ended with the abort pending (T19 run bench_t19_f5e2b589), so the bus
+ * errors alone cannot tell (t17-fix-spec T17: a frame
  * that completes in the wait counts as sent; where the port cannot tell,
  * removed); each other frame to the hook, counted once. */
 static void book_held(void)
@@ -226,8 +231,10 @@ static void book_held(void)
         s_failed_at_switch += s.tx_failed_count - s_failed0;
         s_rep.driver_tx_stuck = s.msgs_to_tx > 0 && (twai_ll_get_status(hw) & TWAI_LL_STATUS_TBS);
     }
+    const uint32_t tec1 = twai_ll_get_tec(hw);
     if (s_gone && s_buf_at_abort == TWAI_PORT_BUF_TRANSMITTING && n > 0
         && s.tx_failed_count == s_failed0 && s.bus_error_count == s_bus_err0
+        && (tec1 < s_tec0 || (tec1 == 0 && s_tec0 == 0) || is_broken("TEC not read"))
         && (s.arb_lost_count == s_arb_lost0 || is_broken("lost arbitration ignored"))
         && !is_broken("completed head counted removed"))
     {
