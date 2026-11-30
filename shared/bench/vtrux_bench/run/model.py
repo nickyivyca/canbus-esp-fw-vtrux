@@ -63,8 +63,12 @@ BARE_SHELLS = ("bash", "bash.exe", "sh", "sh.exe")
 # ota_stops_bench: a suite with an image on the "ota" flasher needs
 # on_flash_failure "stop-bench" (FLASH-SPEC O11: a flash that is not ok stops
 # the bench; the charge-interposer reviewer, 2026-11-11).
+# supply_check: Check.supply is "keep", "cycle" or a SupplyPlan with a setpoint;
+# anything but "keep" only on a check of a group that holds the lock (a
+# check that runs side by side in slots never does), and never in an off
+# run (DEVICES-SPEC K8; the K8 runner design, approved 2026-11-30).
 RULES = {"bare_shell": True, "standing_refused": True, "idle_safe_named": True,
-         "ota_stops_bench": True}
+         "ota_stops_bench": True, "supply_check": True}
 
 
 @dataclasses.dataclass
@@ -119,6 +123,43 @@ def exit_code_judge(run: CheckRun):
 
 
 @dataclasses.dataclass
+class SupplyPlan:
+    """What the bench supply does for a run or a check (DEVICES-SPEC K8).
+
+    SupplyPlan(volts=12.0, amps=0.2)  the K8 sequence: off, the setpoint
+        and the current limit, on, each read back, the output settled
+    SupplyPlan(off=True)              an off run: the output off for the
+        whole run, read back at the start, at each case's entry and at
+        the end, with no setpoint, no on and no settle (K8, user
+        2026-11-30)
+    """
+    volts: Optional[float] = None
+    amps: Optional[float] = None
+    off: bool = False
+
+    def problems(self):
+        """What is wrong with the plan, as a list of texts."""
+        if self.off:
+            if self.volts is not None or self.amps is not None:
+                return ["an off plan has no volts or amps"]
+            return []
+        out = []
+        for name in ("volts", "amps"):
+            v = getattr(self, name)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v <= 0:
+                out.append("%s must be a number above 0, not %r" % (name, v))
+        return out
+
+    def text(self):
+        if self.off:
+            return "output off for the whole run"
+        return "%.2f V, %.3f A" % (self.volts, self.amps)
+
+
+SUPPLY_CHECK = ("keep", "cycle")
+
+
+@dataclasses.dataclass
 class Check:
     """One command, judged.
 
@@ -153,6 +194,14 @@ class Check:
              check starts, and watches it while it runs; up to
              hosts.<h>.wallclock_slots such checks run at once (vbus.py).
              Empty: the check takes the host's every slot, as before.
+    supply   for a check of a group that holds the lock, in a run with a
+             Suite.supply (DEVICES-SPEC K8): "keep" (the default), the
+             output read back on at the run's setpoint at the check's
+             entry; "cycle", off, the run's setpoint and limit, on,
+             settled, then the boards identified again; or a SupplyPlan
+             with its own setpoint, cycled to the same way. The next "keep"
+             check after an own setpoint cycles back to the run's setpoint
+             ("restored"). Only "keep" in an off run.
     """
     id: str
     argv: List[str]
@@ -169,6 +218,7 @@ class Check:
     note: str = ""
     base_env: Optional[Dict[str, str]] = None
     bus: List[str] = dataclasses.field(default_factory=list)
+    supply: Any = "keep"
 
 
 @dataclasses.dataclass
@@ -282,10 +332,51 @@ class Suite:
     # matched its reference before this suite may start (the bench suite
     # requires the emulated one)
     requires: Optional[str] = None
+    # The bench supply (DEVICES-SPEC K8): a SupplyPlan, or a callable
+    # settings -> SupplyPlan called once at the run's start (so a suite can
+    # choose from its own settings, such as wican_mode). None: the suite
+    # does not use the supply; a run of it that needs the bench is refused
+    # when the settings name a supply (supply_run.py).
+    supply: Any = None
 
 
 class SuiteError(Exception):
     pass
+
+
+def check_supply_problems(value, needs_lock):
+    """What is wrong with a Check.supply, as a list of texts."""
+    if isinstance(value, SupplyPlan):
+        if value.off:
+            return ["supply: an off plan is the run's, not a check's"]
+        out = ["supply: %s" % p for p in value.problems()]
+    elif value in SUPPLY_CHECK:
+        out = []
+    else:
+        return ["supply %r: not \"keep\", \"cycle\" or a SupplyPlan" % (value,)]
+    if value != "keep" and not needs_lock:
+        out.append("supply %r on a check of a group that does not hold the "
+                   "lock (such a check may run side by side with another in "
+                   "slots, and a cycle would power the other's boards off)"
+                   % (value if isinstance(value, str) else value.text(),))
+    return out
+
+
+def plan_problems(suite, plan):
+    """What is wrong with the run's SupplyPlan for this suite (also called
+    at the run's start on what a callable Suite.supply returned)."""
+    if not isinstance(plan, SupplyPlan):
+        return ["supply gave %r, not a SupplyPlan" % (plan,)]
+    errs = ["supply: %s" % p for p in plan.problems()]
+    if plan.off and RULES["supply_check"]:
+        for g in suite.groups:
+            for c in g.checks:
+                if isinstance(c, Check) and c.supply != "keep":
+                    errs.append("%s/%s: supply %r in an off run (DEVICES-SPEC "
+                                "K8: the output stays off for the whole run)"
+                                % (g.name, c.id, c.supply if isinstance(
+                                    c.supply, str) else c.supply.text()))
+    return errs
 
 
 def validate(suite: Suite, settings: Dict[str, Any], builtin_flashers=()):
@@ -385,6 +476,9 @@ def validate(suite: Suite, settings: Dict[str, Any], builtin_flashers=()):
                     if any(ch in o for ch in "*?[") or o.startswith(("/", "..")):
                         errs.append("%s: output %r must be a plain relative "
                                     "path" % (fid, o))
+                if RULES["supply_check"]:
+                    errs.extend("%s: %s" % (fid, p) for p in
+                                check_supply_problems(c.supply, g.needs_lock))
             else:
                 errs.append("%s: not a Check" % fid)
     names = [g.name for g in suite.groups]
@@ -421,6 +515,11 @@ def validate(suite: Suite, settings: Dict[str, Any], builtin_flashers=()):
             errs.append("known fail id %r" % kf.id)
         if not kf.ref:
             errs.append("known fail %s has no ref" % kf.id)
+    if isinstance(suite.supply, SupplyPlan):
+        errs.extend(plan_problems(suite, suite.supply))
+    elif suite.supply is not None and not callable(suite.supply):
+        errs.append("supply %r is not a SupplyPlan or a callable that gives "
+                    "one" % (suite.supply,))
     if errs:
         raise SuiteError("suite %s is not runnable:\n  %s"
                          % (suite.name, "\n  ".join(errs)))

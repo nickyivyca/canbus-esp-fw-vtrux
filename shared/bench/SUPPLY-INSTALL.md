@@ -141,8 +141,10 @@ group or others. The helper writes:
   2026-11-11). A suite may ask for any value within them.
 - `socket`, `log`, `bench_log`, `lock_poll_s` (1.0 s, how often the bench
   log is read for K7 and K8a).
-- `settle_tolerance_v`: 0.3 V, **provisional**. K8's settle check uses it.
-  Bring-up measures it, and the user then sets it. The settle timeout is
+- `settle_tolerance_v`: 0.1 V. K8's settle check uses it. The user set it
+  on 2026-11-30 from bring-up step 6 (VALIDATION.md K8): at 12 V every read
+  of the WiCAN's output was 12.00 V, and the lowest was 11.98 V, in CC at a
+  75 mA limit. It was 0.3 V, provisional, before. The settle timeout is
   fixed at 3 s and is not in this file.
 
 The service refuses any key not listed here. The socket's mode (0666) and
@@ -288,6 +290,11 @@ cycle is in `runs/korad_k8b_live_20261129/record.md`:
   be made on this unit, which obeys `OVP1` and `OCP1`.
   `tests/test_supply.py` covers both, with a simulated supply.
 - The settle tolerance, `settle_tolerance_v` (K8), and the 200 mA limit
-  under a load. Not checked yet: bring-up step 6.
+  under a load. Checked in bring-up step 6 on `2026.11.29.5` (2026-11-30),
+  with the WiCAN alone on the supply: 10 power-ups and a 120 s hold at
+  12 V, 0.2 A read 12.00 V on every read, with a 35 mA peak; an OTA over
+  its hotspot at 0.2 A took, with no CC read and the output on throughout
+  (a 40 mA peak); CC was first read at a 0.1 A limit. The user set the
+  tolerance to 0.1 V from it.
 - The K8a cases that need a run (a pause, another role's take, a clear,
   the resume check). Not checked yet: bring-up step 6 (user, 2026-11-29).

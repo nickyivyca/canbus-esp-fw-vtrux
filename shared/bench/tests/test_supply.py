@@ -12,9 +12,9 @@ hardware.
 Written from DEVICES-SPEC S1-S3 and K1-K9 as the user ruled on 2026-11-28
 and simplified on 2026-11-29 (shared/bench/VALIDATION.md gives each
 ruling): one tier of limits (K3), no measured-output check (K5), no off
-retry (K6), the service with no supply or a lost one (K6a). K8's runner
-wiring and K9's copy into run records are later topics; the library calls
-are tested here. K10's items are run later on the real supply; the ones a
+retry (K6), the service with no supply or a lost one (K6a). The library
+calls are tested here; K8's runner wiring and K9's copy into run records
+are tested in test_run_supply.py. K10's items are run later on the real supply; the ones a
 simulation can show are here. K8b is as the user ruled on 2026-11-29: the
 user sets the trip points by hand, and the service turns both protections
 on, never off, and reads them back before each output on. The step 5

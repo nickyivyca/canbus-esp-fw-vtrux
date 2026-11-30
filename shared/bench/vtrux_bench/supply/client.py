@@ -25,8 +25,9 @@ a read says so (`supply` false), writes are refused, and the K8 calls
 raise Refused("no-supply").
 
 The K8 sequence is this library's, not the service's: a caller that skips
-it affects only its own run (DEVICES-SPEC section 2). Wiring the calls into
-the chain runner's start, case entries, end and resume is a later topic.
+it affects only its own run (DEVICES-SPEC section 2). The chain runner
+makes the calls at its start, case entries, resume and end
+(vtrux_bench/run/supply_run.py).
 
 A voltage that has not settled within the service's settle tolerance
 SETTLE_TIMEOUT_S (3 s) after the output turns on turns the output off, read

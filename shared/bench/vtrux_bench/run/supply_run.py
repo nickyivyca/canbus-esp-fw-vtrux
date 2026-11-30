@@ -1,0 +1,373 @@
+"""The chain runner's bench supply calls (DEVICES-SPEC K8, K8a, K9), through
+the client library of this shared/bench (vtrux_bench.supply.client).
+
+A suite names its supply plan in Suite.supply (model.SupplyPlan, or a
+callable settings -> SupplyPlan); the machine's settings name the service:
+
+    "supply": {"socket": "/run/vtrux-supply/supply.sock"}
+
+A run that needs the bench is refused before its take when one of the two
+is there without the other (resolve()): K8 says a run never assumes the
+output's state, so a suite with no plan on a bench with a supply cannot
+run, and a plan with no service named cannot be carried out. The key is in
+each project's own machine settings file; a runner from before this module
+ignores it (it reads only the keys it knows).
+
+Where the engine calls RunSupply (engine.py):
+  start    after the take and canmain's bring-down, before the start hooks:
+           power_up(volts, amps), or in an off run the output off, read
+           back. A failure stops the bench before the hooks.
+  entry    before each bench check (Check.supply): "keep" reads the output
+           back on at the setpoint in force; "cycle" or an own setpoint
+           cycles (the engine then identifies the boards again); the next
+           "keep" after an own setpoint cycles back to the run's setpoint
+           ("restored"). A "keep" that finds the output not in force makes
+           that check NOT-RUN, cycles, and the engine identifies the boards
+           again. In an off run each entry reads the output back off; found
+           on, the check is NOT-RUN and the output goes off. A recovery that
+           fails stops the bench. A group's first check that runs gets its
+           entry before the group's image identify (K8: the output on, read
+           back, before any board is identified); the other checks get it
+           in the group's order, after the gates before each one.
+  resume   after a resume's take and canmain check, before its start hooks:
+           client.resume_check against the setpoint in force (an off run:
+           read back off, turned off if on). A failure stops the run.
+  end      after the end pass and the end hooks, before the release: the
+           output off, read back (an off run: read back off). A failure is
+           a "SUPPLY NOT OFF: <text>" line opening the record, index.txt and
+           board_state.txt. Not after a lost lock (K8a acts).
+  journal  at the end, even after a lost lock: the holder's journal copied
+           into <run>/supply/journal.jsonl (K9).
+
+A check of a bench group gets VTRUX_SUPPLY (JSON: socket, role, the
+runner's pid, the plan in force, refusal_file), so its own steps (a
+brownout's setpoint steps) go through client.step(); it passes K7 as the
+runner's child. from_env() gives it the client. A refusal inside the check
+is the check's to report: report_refusal() writes refusal_file, and the
+runner then records each of the check's results NOT-RUN with the refusal's
+text (check_refusal()).
+
+RULES: each is switched off by a mutant in tests/test_run_supply.py, which
+must then fail.
+"""
+
+import json
+import os
+
+from ..supply import client as SC
+from .model import SupplyPlan, SuiteError, plan_problems
+from .record import stamp
+
+SETTING = "supply"
+ENV = "VTRUX_SUPPLY"
+REFUSAL_FILE = "supply_refused.json"
+CALL_ERRORS = (SC.Refused, SC.NotSettled, SC.NotInForce, OSError, ValueError)
+
+RULES = {k: True for k in (
+    "need_plan", "need_setting", "settings_keys", "start", "start_off",
+    "start_stops", "entry_cycle", "entry_own", "restore", "mismatch",
+    "entry_stops", "entry_first", "off_entry", "resume", "resume_stops", "end_off",
+    "end_line", "lost_skip", "journal", "check_env", "check_refusal",
+    "hello_masked")}
+
+
+def config(settings):
+    """The machine settings' supply setting, {"socket": path}, or None.
+    Refused (SuiteError) if it is there and not that shape."""
+    s = settings.get(SETTING)
+    if s is None:
+        return None
+    if not isinstance(s, dict):
+        raise SuiteError("settings %s must be an object, not %r" % (SETTING, s))
+    extra = sorted(set(s) - {"socket"})
+    if extra and RULES["settings_keys"]:
+        raise SuiteError("settings %s has unknown keys %s" % (SETTING,
+                                                              ", ".join(extra)))
+    if not isinstance(s.get("socket"), str) or not s.get("socket"):
+        raise SuiteError("settings %s.socket must name the supply service's "
+                         "socket" % SETTING)
+    return {"socket": s["socket"]}
+
+
+def resolve(suite, settings):
+    """(setting, plan) for a run that needs the bench, or (None, None) when
+    neither the settings nor the suite name a supply. Refused (SuiteError)
+    before the take when one is there without the other, or the plan is
+    not one this suite can run."""
+    cfg = config(settings)
+    if suite.supply is None:
+        if cfg is not None and RULES["need_plan"]:
+            raise SuiteError(
+                "the settings name a bench supply (%s), and suite %s has no "
+                "Suite.supply: a run never assumes the output's state "
+                "(DEVICES-SPEC K8)" % (SETTING, suite.name))
+        return None, None
+    if cfg is None:
+        if RULES["need_setting"]:
+            raise SuiteError(
+                "suite %s has a Suite.supply, and the settings name no bench "
+                "supply (%s: {\"socket\": ...})" % (suite.name, SETTING))
+        return None, None
+    plan = suite.supply
+    if not isinstance(plan, SupplyPlan):
+        plan = plan(settings)
+    errs = plan_problems(suite, plan)
+    if errs:
+        raise SuiteError("suite %s's supply plan is not runnable:\n  %s"
+                         % (suite.name, "\n  ".join(errs)))
+    return cfg, plan
+
+
+def plan_dict(plan):
+    return {"off": plan.off, "volts": plan.volts, "amps": plan.amps}
+
+
+def _reading(r):
+    """The parts of a read or a write's reply the record keeps."""
+    if not isinstance(r, dict):
+        return r
+    keep = ("on", "volts_set", "amps_set", "volts_out", "amps_out", "status",
+            "supply", "read_back")
+    out = {k: r[k] for k in keep if k in r}
+    if r.get("fault"):
+        out["fault"] = r["fault"].get("reason") if isinstance(
+            r["fault"], dict) else r["fault"]
+    return out
+
+
+def _err(e):
+    kind = getattr(e, "kind", None) or type(e).__name__
+    return "%s: %s" % (kind, e)
+
+
+class RunSupply:
+    """One run's supply calls and their record."""
+
+    def __init__(self, cfg, plan, role, pid, rec=None, out=print):
+        self.cfg, self.plan, self.role, self.pid = cfg, plan, role, pid
+        self.client = SC.Supply(role, pid, socket_path=cfg["socket"])
+        self.rec, self.out = rec, out
+        self.in_force = plan          # the setpoint the output should be at
+        self.own = False              # the last check cycled to its own
+        self.calls = []
+        self.hello = None
+        self.end_line = None
+        self.journal = None
+
+    # ---- the calls --------------------------------------------------------
+    def _call(self, at, what, fn):
+        """(ok, reply or error text); each call is recorded."""
+        e = {"t": stamp(), "at": at, "what": what}
+        try:
+            r = fn()
+            e.update(ok=True, reading=_reading(r))
+            ok, val = True, r
+        except CALL_ERRORS as ex:
+            e.update(ok=False, error=_err(ex))
+            ok, val = False, _err(ex)
+        self._log(e)
+        return ok, val
+
+    def _log(self, e):
+        """Into the record's calls, and the run's progress as a "supply"
+        event (whose own time is the event's)."""
+        self.calls.append(e)
+        if self.rec is not None:
+            self.rec.event("supply", **{k: v for k, v in e.items() if k != "t"})
+
+    def _power_up(self, at, plan):
+        return self._call(at, "power_up %s" % plan.text(),
+                          lambda: self.client.power_up(plan.volts, plan.amps))
+
+    def _off(self, at):
+        ok, r = self._call(at, "output off", lambda: self.client.output(False))
+        if ok and (r.get("read_back") or {}).get("on") is not False:
+            return False, "the output did not read back off: %r" % (r,)
+        return ok, r
+
+    def start(self):
+        """At the run's start. None, or the text the bench stops with."""
+        ok, h = self._call("start", "hello", self.client.hello)
+        if not ok:
+            return "supply at the run's start: %s" % h
+        self.hello = ({k: h.get(k) for k in ("protocol", "absolute",
+                                             "settle_tolerance_v", "supply")}
+                      if RULES["hello_masked"] else dict(h))
+        if not RULES["start"]:
+            return None
+        if self.plan.off and RULES["start_off"]:
+            ok, r = self._off("start")
+        else:
+            ok, r = self._power_up("start", self.plan)
+        return None if ok else "supply at the run's start: %s" % r
+
+    def entry(self, check, name):
+        """Before a bench check (a model.Check, named name): (kind, text).
+        kind is "ok", "cycled", "restored" (the engine identifies the boards
+        again), "not-run" (that check is NOT-RUN with text; outside an off
+        run the boards are identified again) or "stop" (the bench stops with
+        text)."""
+        at = "entry %s" % name
+        if self.plan.off:
+            if not RULES["off_entry"]:
+                return "ok", ""
+            ok, r = self._call(at, "read", self.client.live_read)
+            if not ok:
+                return "stop", "supply at %s: %s" % (at, r)
+            if not r.get("on"):
+                return "ok", ""
+            ok2, r2 = self._off(at)
+            if not ok2:
+                return "stop", "supply at %s: on in an off run, and the off " \
+                    "failed: %s" % (at, r2)
+            return "not-run", ("supply on at entry in an off run (%s); turned "
+                               "off and read back" % json.dumps(_reading(r),
+                                                                sort_keys=True))
+        want = getattr(check, "supply", "keep")
+        if isinstance(want, SupplyPlan) and RULES["entry_own"]:
+            ok, r = self._power_up(at, want)
+            if not ok:
+                return "stop", "supply at %s: %s" % (at, r)
+            self.own, self.in_force = True, want
+            return "cycled", "cycled to its own setpoint %s" % want.text()
+        if want == "cycle" and RULES["entry_cycle"]:
+            ok, r = self._power_up(at, self.plan)
+            if not ok:
+                return "stop", "supply at %s: %s" % (at, r)
+            self.own, self.in_force = False, self.plan
+            return "cycled", "cycled at %s" % self.plan.text()
+        if self.own and RULES["restore"]:
+            ok, r = self._power_up(at, self.plan)
+            if not ok:
+                return "stop", "supply at %s: %s" % (at, r)
+            self.own, self.in_force = False, self.plan
+            return "restored", "restored to the run's setpoint %s" % \
+                self.plan.text()
+        p = self.in_force
+        ok, r = self._call(at, "case_entry %s" % p.text(),
+                           lambda: self.client.case_entry(p.volts, p.amps))
+        if ok:
+            return "ok", ""
+        if not r.startswith("NotInForce") or not RULES["mismatch"]:
+            if r.startswith("NotInForce"):
+                return "ok", ""
+            return "stop", "supply at %s: %s" % (at, r)
+        ok2, r2 = self._power_up(at, self.plan)
+        if not ok2:
+            return "stop", "supply at %s: not in force (%s), and the cycle " \
+                "failed: %s" % (at, r, r2)
+        self.own, self.in_force = False, self.plan
+        return "not-run", "supply not in force at entry (%s); cycled to %s" \
+            % (r, self.plan.text())
+
+    def resume(self):
+        """After a resume's take: (stop text or None, status text)."""
+        if not RULES["resume"]:
+            return None, "supply: not checked"
+        if self.plan.off:
+            ok, r = self._call("resume", "read", self.client.live_read)
+            if not ok:
+                return "supply at the resume: %s" % r, "SUPPLY: %s" % r
+            if not r.get("on"):
+                return None, "supply: off, as the run keeps it"
+            ok2, r2 = self._off("resume")
+            if not ok2:
+                return ("supply at the resume: on in an off run, and the off "
+                        "failed: %s" % r2), "SUPPLY: %s" % r2
+            return None, "supply: on in an off run; turned off and read back"
+        p = self.in_force
+        ok, r = self._call("resume", "resume_check %s" % p.text(),
+                           lambda: self.client.resume_check(p.volts, p.amps))
+        if not ok:
+            return "supply at the resume: %s" % r, "SUPPLY: %s" % r
+        how = r[0]
+        return None, "supply: %s at %s" % (how, p.text())
+
+    def end(self):
+        """At the run's end: None, or the SUPPLY NOT OFF line."""
+        if not RULES["end_off"]:
+            return None
+        if self.plan.off:
+            ok, r = self._call("end", "read", self.client.live_read)
+            if ok and not r.get("on"):
+                return None
+            if ok:
+                ok, r = self._off("end")
+        else:
+            ok, r = self._off("end")
+        if ok:
+            return None
+        if RULES["end_line"]:
+            self.end_line = "SUPPLY NOT OFF: %s" % r
+            self.out(self.end_line)
+        return self.end_line
+
+    def copy_journal(self, run_dir):
+        """K9: the holder's journal into <run>/supply/journal.jsonl."""
+        if not RULES["journal"]:
+            return None
+        dest_dir = os.path.join(run_dir, "supply")
+        dest = os.path.join(dest_dir, "journal.jsonl")
+        e = {"t": stamp(), "at": "journal", "what": "copy_journal"}
+        try:
+            path = self.client.journal_path()
+            if path is None or not os.path.exists(path):
+                raise OSError("no journal for this holder (%r)" % (path,))
+            os.makedirs(dest_dir, exist_ok=True)
+            n = self.client.copy_journal(dest, 0, path)
+            self.journal = {"source": path, "copy": "supply/journal.jsonl",
+                            "bytes": n}
+            e.update(ok=True, reading=self.journal)
+        except CALL_ERRORS as ex:
+            self.journal = {"error": _err(ex)}
+            e.update(ok=False, error=_err(ex))
+        self._log(e)
+        return self.journal
+
+    # ---- a check's own steps ------------------------------------------------
+    def env(self, outdir):
+        """VTRUX_SUPPLY for a check of a bench group."""
+        if not RULES["check_env"]:
+            return None
+        return json.dumps({"socket": self.cfg["socket"], "role": self.role,
+                           "pid": self.pid, "plan": plan_dict(self.in_force),
+                           "refusal_file": os.path.join(outdir, REFUSAL_FILE)},
+                          sort_keys=True)
+
+    def record(self):
+        return {"plan": plan_dict(self.plan), "mode": "off" if self.plan.off
+                else "on", "text": self.plan.text(), "hello": self.hello,
+                "calls": self.calls, "end_line": self.end_line,
+                "journal": self.journal}
+
+
+def check_refusal(outdir):
+    """The refusal a check reported with report_refusal(), as text, or None."""
+    if not RULES["check_refusal"]:
+        return None
+    p = os.path.join(outdir, REFUSAL_FILE)
+    if not os.path.exists(p):
+        return None
+    try:
+        with open(p, encoding="utf-8") as f:
+            d = json.load(f)
+        return "%s: %s" % (d.get("kind"), d.get("text"))
+    except (OSError, ValueError) as e:
+        return "unreadable %s: %s" % (REFUSAL_FILE, e)
+
+
+def from_env(environ=None):
+    """In a check's process: (client, info) from VTRUX_SUPPLY."""
+    info = json.loads((environ or os.environ)[ENV])
+    return SC.Supply(info["role"], int(info["pid"]),
+                     socket_path=info["socket"]), info
+
+
+def report_refusal(exc, environ=None):
+    """In a check's process: record the supply's refusal of the check's own
+    step, so the runner makes the check's results NOT-RUN with it."""
+    info = json.loads((environ or os.environ)[ENV])
+    with open(info["refusal_file"], "w", encoding="utf-8") as f:
+        json.dump({"kind": getattr(exc, "kind", None) or type(exc).__name__,
+                   "text": str(exc)}, f)
+    print("SUPPLY REFUSED: %s" % _err(exc), flush=True)

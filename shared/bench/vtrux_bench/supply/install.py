@@ -32,7 +32,7 @@ CONFIG = {
     "socket": "/run/vtrux-supply/supply.sock",
     "log": "/var/log/vtrux-supply/service.jsonl",
     "lock_poll_s": 1.0,
-    "settle_tolerance_v": 0.3,
+    "settle_tolerance_v": 0.1,   # the user, 2026-11-30, from bring-up step 6
 }
 
 
