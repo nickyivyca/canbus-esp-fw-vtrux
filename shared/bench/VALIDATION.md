@@ -20,7 +20,41 @@ the user had not asked for the work to start.
 
 ## DEVICES-SPEC.md
 
-### K3. Limits, in two tiers
+The 2026-11-29 changes follow a fresh read-only review of the code and the
+install guide at tag `2026.11.28.5`, done at the user's request. The user
+set its scope: "we don't need to defend against any possible nefarious
+activity on the computer, generally only need to defend against the agent
+fat-fingering things. simplicity is generally better."
+
+### Section 2's header
+
+- **The rules guard against a session's mistakes, not supply hardware
+  faults** (user, 2026-11-29: "we do not need to protect against supply
+  hardware faults at all").
+- **K8's sequence is the client library's** (user, 2026-11-29: "clients
+  should be able to skip features but only in ways that it just results in
+  faults for them if they use it wrong, as long as we make sure everything
+  is fail safe on the service side"). The gen-inhibit reviewer's audit
+  that day found every rule whose skip could be unsafe already in the
+  service: K3, K4, K6, K7 and K8a. A client that skips K8's off before a
+  run, its order of writes, its settle check or its off at the end affects
+  only its own run. The output stays within the limits, and a release
+  still turns it off.
+- **Status:** validated.
+
+### K2. One owner
+
+- **Every local user may connect to the socket** (user, 2026-11-29: "we
+  only need to prevent other users from writing. (we don't care if another
+  agent session randomly tries to read as long its safely read-only, what
+  we do care about is an agent session getting agressive and trying to act
+  as another user to try to grab access to the supply)"). K7 already
+  limits writes to the process that holds the bench, or a child of it.
+  The group that limited the socket did not reach the running sessions
+  until they started again from a new login (the review's finding A1).
+- **Status:** validated.
+
+### K3. Limits
 
 - **The suite tier is in the root-owned configuration** (user, 2026-11-28:
   "the LLM has no authority to raise the bench settings"). The service runs
@@ -32,6 +66,11 @@ the user had not asked for the work to start.
   service's user. With the limits in the configuration, the spec's header
   ("code that sessions and the bench scripts they edit cannot change or
   bypass") holds for both tiers.
+- **One tier, from 2026-11-29** (user: "suites should have the freedom to
+  call what they want within the root-installed limits without having to
+  'reinstall' anything"). The suite tier replaced above is gone. The
+  2026-11-28 ruling still holds for the one tier: sessions cannot change
+  the root-owned limits.
 - **Status:** validated.
 
 ### K4. Every write is read back
@@ -43,8 +82,17 @@ the user had not asked for the work to start.
   holder's writes left it in.
 - **Status:** validated.
 
-### K5. The output is checked at each write
+### K5. The measured output is not checked
 
+- **No check at all, from 2026-11-29** (user: "we do not need to protect
+  against supply hardware faults at all"). The service refuses every
+  setpoint above the limits before sending it (K3), and reads back each
+  write (K4). So a measured voltage above the setpoint or the limits can
+  come only from a fault in the supply's hardware. The check also latched
+  false faults: after a step down with no load, the next write could see
+  the old voltage (the review's finding A5). The entries below record the
+  check as it was before this ruling. The bench-log error latch moved to
+  K8a.
 - **No watch between requests** (user, 2026-11-28: "no live watching. we
   rely on the supplies own internal protections for 'live' action"). The
   supply's own over-voltage and over-current protection, which the user
@@ -69,8 +117,7 @@ the user had not asked for the work to start.
   no boundary, one failure could be read under either rule, and only K5's
   latches. With the cases named, a test can put each injected error in
   exactly one rule.
-- **Status:** validated, except the tolerance's value: basis pending, the
-  bring-up measurements.
+- **Status:** validated. The tolerance is gone with the check.
 
 ### K6. A latched fault
 
@@ -82,6 +129,26 @@ the user had not asked for the work to start.
   the step 2 code, `13fb64b3`). Without the end, a stop could not finish
   while the output stays on. The service turns the output off when it
   starts again and finds it on.
+- **No retry, from 2026-11-29** (user: "we do not need to protect against
+  supply hardware faults at all"). An output that does not turn off is a
+  fault in the supply's hardware. The retry also logged about 67 MB a day
+  when the supply dropped off USB (the review's finding A3). The fault
+  records that the off did not read back. The off at a stop stays.
+- **Status:** validated.
+
+### K6a. No supply
+
+- **A missing supply is not a fault** (user, 2026-11-29: "we need a way
+  for the service to not latch a fault when the supply is not available on
+  computer start up"). Before this, the service refused to start with no
+  supply, and `Restart=no` kept it stopped (the review's finding A6).
+- **A lost port latches only if a holder had the output on** (the
+  gen-inhibit reviewer's scheme, approved by the user with this text,
+  2026-11-29). With the output off, a lost port is safe, as in a power
+  cycle of the supply. With it on, the output may still be on with nothing
+  to turn it off, so the user must look. Without this, a lost port left
+  the service holding a dead port until a restart (the review's finding
+  A3).
 - **Status:** validated.
 
 ### K7. Only the bench's holder writes
@@ -98,8 +165,7 @@ the user had not asked for the work to start.
 - **Not settled in 3 s: off, an error, no latch** (user, 2026-11-28, D9:
   "lets do 3 seconds. the caps on the wican are tiny"; asked as Q8 on
   2026-11-21). A slow rise is not a fault in the supply, so the caller
-  gets the error and the user does not have to restart the service. A
-  measured voltage above the K5 check at a write still latches. The
+  gets the error and the user does not have to restart the service. The
   tolerance is set from the bring-up measurements. The install note's
   provisional values were 0.3 V within 3 s.
 - **Status:** validated for the 3 s. Basis pending for the tolerance: the
@@ -112,6 +178,8 @@ the user had not asked for the work to start.
   holds the bench, so it treats the holder as gone: off, and no writes. A
   log that cannot be read is not a fault in the supply, so nothing
   latches.
+- **Any other error in the check latches** (moved here from K5,
+  2026-11-29; the rulings are recorded under K5).
 - **Status:** validated.
 
 ### K8b. The supply's own protection
@@ -147,6 +215,12 @@ the user had not asked for the work to start.
 - **An unwritable log counts as K8a's unreadable bench log** (user,
   2026-11-28, D7: "yes, same with unwriteable"). The service cannot keep
   the record K9 requires, so it stops writing to the supply.
+- **The files move to `/var/log/vtrux-supply/`, from 2026-11-29** (user:
+  "yes let's do logs in the var folder"). The service's own log folder
+  needs no write access granted on the Seafile-synced reverse-it folder,
+  and no install steps for it. The holders' files no longer sync from
+  there, which a stuck supply could fill (the review's findings A3 and
+  C2). The unwritable rule stays.
 - **Status:** validated.
 
 ### K10. Bring-up acceptance
@@ -160,4 +234,7 @@ the user had not asked for the work to start.
   protection back (K8b). A supply power cycle could turn it off unseen. If
   bring-up shows that it does, the bring-up plan gets a hand check of the
   protection at each supply power-up.
+- **The suite-limit item is gone, and two K6a items are added** (user,
+  2026-11-29): a start with no supply, and a power cycle of the supply
+  with the output off, with no fault.
 - **Status:** validated.
