@@ -17,9 +17,6 @@ and its current `load_a`. The knobs make it misbehave, one rule at a time:
     out_stuck                  STATUS? reports this output state (True/False)
     rise_s                     the measured voltage ramps to the setpoint over
                                this long after OUT1 (a slow settle)
-    fall_s                     after a VSET1 below the setpoint before, with
-                               the output on, the measured voltage falls to
-                               the new one over this long (a slow fall)
     off_fails                  how many OUT0 commands are ignored before one
                                takes (an output that will not turn off)
 
@@ -59,8 +56,6 @@ class FakeKA3005P:
         self.vout_extra = 0.0
         self.out_stuck = None
         self.rise_s = 0.0
-        self.fall_s = 0.0
-        self.fall_from = self.fall_at = None
         self.off_fails = 0
         self.commands = []
         self.mu = threading.Lock()
@@ -92,12 +87,6 @@ class FakeKA3005P:
         v = self.vset
         if self.rise_s:
             v *= min(1.0, (time.monotonic() - self.on_at) / self.rise_s)
-        if self.fall_at is not None:
-            k = (time.monotonic() - self.fall_at) / self.fall_s
-            if k >= 1:
-                self.fall_at = None
-            else:
-                v = self.fall_from + (v - self.fall_from) * k
         return v + self.vout_extra
 
     def _answer(self, name, text):
@@ -118,11 +107,7 @@ class FakeKA3005P:
         with self.mu:
             self.commands.append((time.monotonic(), cmd))
         if m.group(1):
-            new = float(m.group(1))
-            if self.out and self.fall_s and new < self.vset:
-                self.fall_from = self.vout() - self.vout_extra
-                self.fall_at = time.monotonic()
-            self.vset = new
+            self.vset = float(m.group(1))
         elif m.group(2):
             self.iset = float(m.group(2))
         elif m.group(3):
@@ -131,7 +116,6 @@ class FakeKA3005P:
                 return b""
             self.out = m.group(3) == b"1"
             self.on_at = time.monotonic() if self.out else None
-            self.fall_at = None
         elif m.group(4) or m.group(5):
             pass
         elif cmd == "*IDN?":
