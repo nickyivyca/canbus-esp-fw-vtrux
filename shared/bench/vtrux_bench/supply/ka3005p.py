@@ -15,10 +15,14 @@ after the first, or until TIMEOUT_S passes with none (a missing answer).
     VOUT1?        the voltage measured at the output
     IOUT1?        the current measured
     OUT1 / OUT0   output on / off
-    STATUS?       one byte; bit 6 is the output (1 on)
+    OVP1 / OCP1   over-voltage / over-current protection on
+    STATUS?       one byte; bit 6 is the output, bit 7 over-voltage
+                  protection and bit 5 over-current protection (1 on)
 
-This driver never sends an OVP or OCP command: the user sets the supply's
-own protection by hand (DEVICES-SPEC K8b).
+The user sets the protection's trip points by hand. The driver can turn
+each protection on, and has no command to turn either off (DEVICES-SPEC
+K8b). The protection bits were read on this unit in bring-up step 4
+(2026-11-29).
 
 An answer that is not what the query returns (a number where a number is
 due, one byte for STATUS?) is garbled, and a missing one a timeout: both
@@ -42,6 +46,8 @@ READ_GAP_S = 0.04     # an answer has ended when no byte comes for this long
 TIMEOUT_S = 0.6       # no first byte within this long: a missing answer
 BAUD = 9600
 OUTPUT_BIT = 6        # STATUS? bit for the output
+OVP_BIT = 7           # STATUS? bit for over-voltage protection on (K8b)
+OCP_BIT = 5           # STATUS? bit for over-current protection on (K8b)
 NUMBER = re.compile(r"\d{1,2}\.\d{2,3}\Z")
 IDN_TEXT = re.compile(r"[\x20-\x7e]+\Z")
 
@@ -219,3 +225,17 @@ class KA3005P:
     def output_on(self, status=None):
         s = self.status() if status is None else status
         return bool(s >> OUTPUT_BIT & 1)
+
+    def ovp_on(self):
+        """Over-voltage protection on. There is no off (K8b)."""
+        self.send("OVP1")
+
+    def ocp_on(self):
+        """Over-current protection on. There is no off (K8b)."""
+        self.send("OCP1")
+
+    def protection(self, status=None):
+        """Which protections the STATUS? byte shows on: {"ovp": bool,
+        "ocp": bool}."""
+        s = self.status() if status is None else status
+        return {"ovp": bool(s >> OVP_BIT & 1), "ocp": bool(s >> OCP_BIT & 1)}

@@ -19,10 +19,15 @@ and its current `load_a`. The knobs make it misbehave, one rule at a time:
                                this long after OUT1 (a slow settle)
     off_fails                  how many OUT0 commands are ignored before one
                                takes (an output that will not turn off)
+    protection_ignored         "OVP" and/or "OCP": that protection's on
+                               command (OVP1, OCP1) is ignored
+    vanish_on                  a command (e.g. "OUT1"): once it is received,
+                               the port gives an end of file, as at an unplug
 
-OVP and OCP commands are understood and kept in `commands`, so a test can
-show that none was sent, but they change nothing. STATUS? has no bit for
-them, as on the supply (DEVICES-SPEC K8b).
+OVP1 / OCP1 turn the over-voltage / over-current protection on, and OVP0 /
+OCP0 off. STATUS? shows them in bit 7 (OVP) and bit 5 (OCP), as read on
+the supply in bring-up step 4 (DEVICES-SPEC K8b). Both start off, as after
+the supply's power-up (`ovp`, `ocp`).
 
 Every command received is kept in `commands`, with its time, so a test can
 show that a refused request never reached the supply. The made-up identity
@@ -57,6 +62,9 @@ class FakeKA3005P:
         self.out_stuck = None
         self.rise_s = 0.0
         self.off_fails = 0
+        self.ovp = self.ocp = False          # off after a power-up (K8b)
+        self.protection_ignored = set()
+        self.vanish_on = None
         self.commands = []
         self.mu = threading.Lock()
         self._stop = threading.Event()
@@ -100,7 +108,7 @@ class FakeKA3005P:
 
     def _status(self):
         out = self.out if self.out_stuck is None else self.out_stuck
-        return bytes([1 | (out << 6)])
+        return bytes([1 | (out << 6) | (self.ovp << 7) | (self.ocp << 5)])
 
     def _do(self, m):
         cmd = m.group(0).decode("ascii")
@@ -117,7 +125,10 @@ class FakeKA3005P:
             self.out = m.group(3) == b"1"
             self.on_at = time.monotonic() if self.out else None
         elif m.group(4) or m.group(5):
-            pass
+            which = "OVP" if m.group(4) else "OCP"
+            on = (m.group(4) or m.group(5)) == b"1"
+            if not (on and which in self.protection_ignored):
+                setattr(self, which.lower(), on)
         elif cmd == "*IDN?":
             return self._answer(cmd, self.idn)
         elif cmd == "VSET1?":
@@ -149,6 +160,15 @@ class FakeKA3005P:
                     continue
                 buf = buf[m.end():]
                 ans = self._do(m)
+                if self.vanish_on and m.group(0).decode("ascii") == self.vanish_on:
+                    for fd in (self.master, self.slave):
+                        try:
+                            os.close(fd)
+                        except OSError:
+                            pass
+                    # stop() must not close these numbers once reused
+                    self.master = self.slave = -1
+                    return
                 if ans:
                     try:
                         os.write(self.master, ans)

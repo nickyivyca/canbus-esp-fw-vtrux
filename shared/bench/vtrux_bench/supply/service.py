@@ -69,11 +69,13 @@ The rules, and where each is enforced here:
   no latched fault. The cases are: the file is missing, reading it fails,
   or a line does not parse or does not replay (`check_lock`). Any other
   error in that check while the output is on trips (`watch`).
-- K8b: the user sets the supply's own OVP and OCP by hand on its front
-  panel. The service never sets them and does not read them back: the
-  supply has no query for them, and STATUS? has no bit for them. Nothing
-  in the configuration states them, and the service sends no OVP or OCP
-  command.
+- K8b: the user sets the trip points of the supply's own OVP and OCP by
+  hand on its front panel, and the service never changes them. The supply
+  turns both protections off at each power cycle, so the service turns
+  both on (OVP1, OCP1) when it finds the supply (`find`) and before each
+  output on (`set_output`). No command turns either off. Before each
+  output on, it reads STATUS? (bit 7 OVP, bit 5 OCP): if either is off,
+  the request is refused, naming which, with no latched fault.
 - K9: every command, read-back and measurement goes to the service's log
   and to the holder's journal, stamped with the time it was read. There is
   one journal per holder (role, pid, run) in `journals`, by default the
@@ -410,6 +412,20 @@ class Service:
             return
         if sup.output_on(st):
             self.turn_off("the output was on when the service found the supply")
+        if self.supply is not None:
+            try:
+                self.protect()
+            except Lost:
+                return
+
+    def protect(self, gated=False):
+        """K8b: both protections on. No command turns either off."""
+        if gated:
+            self.write("OVP1", "ovp_on")
+            self.write("OCP1", "ocp_on")
+        else:
+            self.send("OVP1", "ovp_on")
+            self.send("OCP1", "ocp_on")
 
     def lost(self, e):
         """K6a: the port failed. Close it, log it once, and look again. A
@@ -632,6 +648,26 @@ class Service:
         self.after_write(h, "ISET1")
         return self.commanded["amps"]
 
+    def check_protection(self, h):
+        """K8b: before an output on, STATUS? must show both protections on.
+        Either off is refused, naming which, with no latched fault. A
+        garbled or missing answer trips, as any read before OUT1 does."""
+        try:
+            st = self.ask("STATUS?", "status", gated=True)
+        except KA.SupplyError as e:
+            self.trip("readback", what="STATUS? before OUT1", error=str(e))
+            raise Refused("fault", "STATUS? could not be read before OUT1: %s" % e)
+        prot = self.supply.protection(st)
+        off = [n for n in ("ovp", "ocp") if not prot[n]]
+        if off:
+            names = {"ovp": "over-voltage protection (OVP)",
+                     "ocp": "over-current protection (OCP)"}
+            text = " and ".join(names[n] for n in off)
+            self.record("refused", holder=h, rule="K8b", off=off, status=st)
+            raise Refused("protection", "output on refused (K8b): the supply's %s "
+                          "%s off after OVP1 and OCP1 were sent"
+                          % (text, "is" if len(off) == 1 else "are"))
+
     def set_output(self, on, h):
         if on:
             try:
@@ -644,17 +680,20 @@ class Service:
             self._check_limits(volts, amps, holder=h,
                                what="output on at the setpoints read back")
             self.commanded = {"volts": volts, "amps": amps}
+            self.protect(gated=True)
+            self.check_protection(h)
+            # on_by is set before OUT1 is sent, after the gate: if the port
+            # fails during OUT1 or its read-back, `lost` latches (K6a).
+            self.gate("OUT1")
+            self.on_by = holder_key(h)
         self.write("OUT1" if on else "OUT0", "output", on,
                    holder=holder_key(h) if on else None)
         try:
             st = self.ask("STATUS?", "status", gated=True)
         except KA.SupplyError as e:
-            if on:
-                self.on_by = holder_key(h)
             self.trip("readback", what="STATUS?", want=on, error=str(e))
             raise Refused("fault", "STATUS? read-back failed: %s" % e)
         if self.supply.output_on(st) != on:
-            self.on_by = holder_key(h) if on else self.on_by
             self.trip("readback", what="STATUS? output bit", want=on,
                       got=self.supply.output_on(st))
             raise Refused("fault", "the output read back %s for %s"

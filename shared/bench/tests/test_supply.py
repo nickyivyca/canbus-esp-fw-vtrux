@@ -15,8 +15,9 @@ ruling): one tier of limits (K3), no measured-output check (K5), no off
 retry (K6), the service with no supply or a lost one (K6a). K8's runner
 wiring and K9's copy into run records are later topics; the library calls
 are tested here. K10's items are run later on the real supply; the ones a
-simulation can show are here. K8b is as the user ruled on 2026-11-28
-(option (a)): the protection is set by hand and not read back.
+simulation can show are here. K8b is as the user ruled on 2026-11-29: the
+user sets the trip points by hand, and the service turns both protections
+on, never off, and reads them back before each output on.
 
 Each test runs the service in this process on its own made-up bench: the
 simulated supply on a pseudo-terminal, found through a made-up
@@ -242,8 +243,9 @@ def _tripped(b, reason="readback"):
 @only_linux
 def test_driver():
     """The driver's commands are the KA3005P's, and a garbled or missing
-    answer is a SupplyError, never a value. The driver has no protection
-    write (K8b)."""
+    answer is a SupplyError, never a value. The driver turns each protection
+    on (OVP1, OCP1) and reads it in STATUS? bit 7 (OVP) and bit 5 (OCP); it
+    has no command to turn either off (K8b)."""
     sim = FakeKA3005P().start()
     try:
         sup = KA.KA3005P(KA.open_port(sim.port), **FAST)
@@ -254,7 +256,18 @@ def test_driver():
         check(sim.sent("VSET1:") == ["VSET1:12.00"], "VSET1 form: %s" % sim.sent("VSET1:"))
         check(sim.sent("ISET1:") == ["ISET1:0.200"], "ISET1 form: %s" % sim.sent("ISET1:"))
         check(sup.output_on() and sup.voltage_out() == 12.0, "output on")
-        check(not hasattr(sup, "protection"), "the driver can write the protection")
+        check(sup.protection() == {"ovp": False, "ocp": False},
+              "the protection after a power-up: %s" % sup.protection())
+        sup.ovp_on()
+        check(sup.protection() == {"ovp": True, "ocp": False},
+              "after OVP1: %s" % sup.protection())
+        sup.ocp_on()
+        check(sup.protection() == {"ovp": True, "ocp": True},
+              "after OCP1: %s" % sup.protection())
+        check(sim.sent("OVP") == ["OVP1"] and sim.sent("OCP") == ["OCP1"],
+              "the protection commands: %s" % sim.sent("O"))
+        check(not [n for n in dir(sup) if "off" in n.lower()],
+              "the driver has an off call for the protection")
         for knob, q, fn in (("garble", "VSET1?", sup.voltage_set),
                             ("garble_ascii", "VOUT1?", sup.voltage_out),
                             ("mute", "IOUT1?", sup.current_out),
@@ -767,6 +780,18 @@ def test_k6a_lost():
         wait_for(lambda: not sim.out, "the output turned off when found", 2)
         refused(c.set, volts=5.0, kind="fault")
         check(b.svc.fault is f, "the fault replaced: %s" % b.svc.fault)
+    # The port fails just after OUT1, before its read-back: the output may be
+    # on with nothing to turn it off, so the holder's OUT1 counts as turning
+    # it on, and a fault latches.
+    with Bench() as b:
+        b.start()
+        c = b.client()
+        c.set(volts=12.0, amps=0.1)
+        b.sim.vanish_on = "OUT1"
+        refused(c.output, True, kind="no-supply")
+        f = b.svc.fault
+        check(f is not None and f["reason"] == "lost",
+              "the fault for a port lost just after OUT1: %s" % f)
 
 
 @only_linux
@@ -826,12 +851,13 @@ def test_k8_sequence():
         b.svc.on_by = None
         b.sim.out = True             # on when the run starts (not by this run)
         c = b.client()
+        wait_for(lambda: len(b.sim.sent("OCP1")) == 1, "the find's protection on")
         n = len(b.sim.commands)
         r = c.run_start(12.0, 0.15)
         check(abs(r["volts_out"] - 12.0) <= 0.2, "not settled: %s" % r)
         seq = [x for _, x in b.sim.commands[n:]]
         writes = [x for x in seq if not x.endswith("?")]
-        check(writes == ["OUT0", "VSET1:12.00", "ISET1:0.150", "OUT1"],
+        check(writes == ["OUT0", "VSET1:12.00", "ISET1:0.150", "OVP1", "OCP1", "OUT1"],
               "run start writes: %s" % writes)
         for w, q in (("OUT0", "STATUS?"), ("VSET1:12.00", "VSET1?"),
                      ("ISET1:0.150", "ISET1?"), ("OUT1", "STATUS?")):
@@ -849,7 +875,7 @@ def test_k8_sequence():
         n = len(b.sim.commands)
         c.case_cycle(13.0, 0.15)
         writes = [x for _, x in b.sim.commands[n:] if not x.endswith("?")]
-        check(writes == ["OUT0", "VSET1:13.00", "ISET1:0.150", "OUT1"],
+        check(writes == ["OUT0", "VSET1:13.00", "ISET1:0.150", "OVP1", "OCP1", "OUT1"],
               "case cycle writes: %s" % writes)
         c.run_end()
         check(not b.sim.out, "the run's end left the output on")
@@ -1030,27 +1056,64 @@ def test_k8a_unreadable():
 
 @only_linux
 def test_k8b_protection():
-    """K8b (user, 2026-11-28, option (a)): the user sets the supply's own
-    protection by hand, and the service never sets it. Through a whole
-    session (the start, a run's start, a step, a case's cycle, a fault, the
-    stop, and a start that finds the output on), no OVP or OCP command
-    reaches the supply. The client has no call for it, and a protection
-    request is refused."""
+    """K8b (user, 2026-11-29; K10's two protection items, simulated): the
+    supply comes up with both protections off. The service turns both on
+    when it finds the supply, and again before each output on, so one the
+    front panel turned off is on again before OUT1. A supply that ignores
+    OVP1, OCP1 or both has an output on refused as "protection", naming
+    each one off and only those, logged, with no OUT1 sent and no latched
+    fault: once both read on, the output turns on. Through a whole session
+    (the find with the output on, a run's start, a step, a case's cycle, a
+    run's end, a fault and the stop) no command turns either off. The
+    client has no protection call, and a protection request is refused."""
     with Bench() as b:
         b.sim.out = True
         b.sim.on_at = time.monotonic()
         b.start()
+        wait_for(lambda: b.sim.ovp and b.sim.ocp, "both protections on at the find")
+        check(not b.sim.out, "the output left on at the find")
         c = b.client()
+        b.sim.ovp = False             # the front panel
         c.run_start(12.0, 0.1)
+        check(b.sim.ovp and b.sim.out, "OVP not turned on before the run's start")
         c.step(11.0)
+        b.sim.ocp = False
         c.case_cycle(12.0, 0.1)
-        refused(c.call, "protection", which="ovp", on=True, kind="request")
+        check(b.sim.ocp and b.sim.out, "OCP not turned on before the case's cycle")
+        c.run_end()
+        refused(c.call, "protection", which="ovp", on=False, kind="request")
         check(not hasattr(c, "protection"), "the client has a protection call")
         b.sim.vset_offset = 0.5
         refused(c.set, volts=11.0, kind="fault")
         b.stop_service()
-        check(b.sim.sent("OVP") == [] and b.sim.sent("OCP") == [],
-              "a protection command was sent: %s" % b.sim.commands)
+        check(b.sim.sent("OVP0") == [] and b.sim.sent("OCP0") == [],
+              "a protection was turned off: %s" % b.sim.sent("O"))
+        check(len(b.sim.sent("OVP1")) >= 3 and len(b.sim.sent("OCP1")) >= 3,
+              "OVP1 / OCP1 at the find and before each output on: %s"
+              % b.sim.sent("O"))
+    names = {"OVP": "over-voltage", "OCP": "over-current"}
+    for ignored in ({"OVP"}, {"OCP"}, {"OVP", "OCP"}):
+        with Bench() as b:
+            b.sim.protection_ignored = set(ignored)
+            b.start()
+            c = b.client()
+            c.set(volts=12.0, amps=0.1)
+            text = refused(c.output, True, kind="protection")
+            for p, word in names.items():
+                check((word in text) == (p in ignored),
+                      "%s ignored: the refusal says %r" % (sorted(ignored), text))
+            check(b.sim.sent("OUT1") == [] and not b.sim.out,
+                  "%s ignored: OUT1 sent" % sorted(ignored))
+            check(b.svc.fault is None and b.svc.on_by is None,
+                  "%s ignored: fault %s, on_by %s"
+                  % (sorted(ignored), b.svc.fault, b.svc.on_by))
+            check([e for e in b.log_entries() if e.get("rule") == "K8b"],
+                  "%s ignored: the refusal not logged" % sorted(ignored))
+            refused(c.run_start, 12.0, 0.1, kind="protection")
+            b.sim.protection_ignored = set()
+            c.run_start(12.0, 0.1)
+            check(b.sim.out and b.svc.fault is None,
+                  "%s ignored, then honoured: the output on" % sorted(ignored))
 
 
 @only_linux
@@ -1073,9 +1136,11 @@ def test_k9_journal():
         check(all(e["holder"] == {"who": GI, "pid": ME, "run": None} for e in jn),
               "an entry of another holder")
         cmds = [e["command"] for e in jn if e["kind"] == "command"]
-        check(cmds[:4] == ["OUT0", "VSET1:12.00", "ISET1:0.100", "OUT1"], cmds)
+        want = ["OVP1", "OCP1",                       # the find (K8b)
+                "OUT0", "VSET1:12.00", "ISET1:0.100", "OVP1", "OCP1", "OUT1"]
+        check(cmds[:8] == want, cmds)
         log_cmds = [e["command"] for e in b.log_entries() if e["kind"] == "command"]
-        check(log_cmds[:4] == cmds[:4], "the log's commands %s" % log_cmds[:4])
+        check(log_cmds[:8] == cmds[:8], "the log's commands %s" % log_cmds[:8])
         rec = os.path.join(b.dir, "record-supply.jsonl")
         off = c.copy_journal(rec)
         n1 = len(entries(rec))
@@ -1271,11 +1336,14 @@ MUTANTS = {
                'NUMBER = re.compile(r"(?s).*")')),
         ("STATUS? of any length",
          _edit(KA, "if len(raw) != 1:", "if not raw:")),
-        ("a protection write in the driver",
-         _edit(KA, "    def output_on(self, status=None):",
-               "    def protection(self, which, on):\n"
-               "        self.send(\"%s%d\" % (which.upper(), int(on)))\n\n"
-               "    def output_on(self, status=None):")),
+        ("OVP1 sent as OVP0",
+         _edit(KA, 'self.send("OVP1")', 'self.send("OVP0")')),
+        ("the OVP and OCP bits swapped",
+         _edit(KA, "OVP_BIT = 7 ", "OVP_BIT = 5 ")),
+        ("an off call for the protection in the driver",
+         _edit(KA, "    def ocp_on(self):",
+               "    def ovp_off(self):\n        self.send(\"OVP0\")\n\n"
+               "    def ocp_on(self):")),
     ],
     "test_k2_exclusive": [
         ("no TIOCEXCL",
@@ -1430,6 +1498,9 @@ MUTANTS = {
                '            return out\n', "")),
     ],
     "test_k6a_lost": [
+        ("on_by set only after OUT1's read-back",
+         _edit(SVC, '            self.gate("OUT1")\n            self.on_by = holder_key(h)\n',
+               '            self.gate("OUT1")\n')),
         ("a lost port taken as K4's",
          _edit(SVC, "        except KA.PortError as e:\n            self.lost(e)\n",
                "        except KeyError as e:\n            self.lost(e)\n")),
@@ -1537,18 +1608,40 @@ MUTANTS = {
              ("a line that does not parse", '"not JSON" in str(e)'),
              ("a line that does not replay", '"breaks the rules" in str(e)'))],
     "test_k8b_protection": [
-        ("an OVP command when the supply is found",
-         _edit(SVC, "        self.supply, self.port, self.idn, self.missing = sup, found, idn, None\n",
-               "        self.supply, self.port, self.idn, self.missing = sup, found, idn, None\n"
-               "        sup.send(\"OVP0\")\n")),
-        ("an OCP command before OUT1",
-         _edit(SVC, '            self.commanded = {"volts": volts, "amps": amps}\n',
-               '            self.commanded = {"volts": volts, "amps": amps}\n'
-               '            self.supply.send("OCP1")\n')),
-        ("an OVP command at a fault",
-         _edit(SVC, '        holder = self.on_by\n        f["off_read_back"] = self._off_once(detail)',
-               '        holder = self.on_by\n        self.supply.send("OVP1")\n'
-               '        f["off_read_back"] = self._off_once(detail)')),
+        ("no OVP1 at the find",
+         _edit(SVC, '            self.send("OVP1", "ovp_on")\n', "")),
+        ("no protection at the find",
+         _edit(SVC, "        if self.supply is not None:\n            try:\n"
+               "                self.protect()\n", "        if False:\n            try:\n"
+               "                self.protect()\n")),
+        ("no OVP1 before an output on",
+         _edit(SVC, '            self.write("OVP1", "ovp_on")\n', "")),
+        ("no OCP1 before an output on",
+         _edit(SVC, '            self.write("OCP1", "ocp_on")\n', "")),
+        ("no protection check before OUT1",
+         _edit(SVC, '        off = [n for n in ("ovp", "ocp") if not prot[n]]',
+               "        off = []")),
+        ("the OVP check only",
+         _edit(SVC, '        off = [n for n in ("ovp", "ocp") if not prot[n]]',
+               '        off = [n for n in ("ovp",) if not prot[n]]')),
+        ("the refusal names both always",
+         _edit(SVC, '            text = " and ".join(names[n] for n in off)',
+               '            text = " and ".join(names.values())')),
+        ("the refusal latches",
+         _edit(SVC, '            self.record("refused", holder=h, rule="K8b", off=off, status=st)',
+               '            self.trip("protection", off=off)')),
+        ("the refusal not logged",
+         _edit(SVC, '            self.record("refused", holder=h, rule="K8b", off=off, status=st)',
+               "            pass")),
+        ("OVP0 at an output off",
+         _edit(SVC, "        self.on_by = holder_key(h) if on else None\n",
+               "        if not on:\n            self.supply.send(\"OVP0\")\n"
+               "        self.on_by = holder_key(h) if on else None\n")),
+        ("OCP0 at a fault and at the stop",
+         _edit(SVC, '        try:\n            self.send("OUT0", "output", False)\n'
+               '            return not',
+               '        try:\n            self.supply.send("OCP0")\n'
+               '            self.send("OUT0", "output", False)\n            return not')),
         ("a protection call in the client",
          _edit(CL, "    # ---- K8", "    def protection(self, which, on):\n"
                "        return self.call(\"protection\", which=which, on=on)\n\n    # ---- K8")),
