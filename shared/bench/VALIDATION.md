@@ -222,7 +222,17 @@ fat-fingering things. simplicity is generally better."
   not latch, because a power cycle turns them off in normal use, and the
   user turns them on again. This supersedes the option (a) entry above,
   which rested on the sources saying there was no bit.
-- **Status:** validated.
+- **The service turns the protection on, never off** (user, 2026-11-29:
+  "that spec never said to not enable them"). The 2026-11-28 ruling was
+  about the trip points ("the hardware ovp/ocp limits"). The gen-inhibit
+  reviewer had read it as covering whether the protection is on, and
+  removed the driver's `OVP1`/`OCP1`. Turning it on cannot weaken it, and
+  the supply turns it off at each power cycle. So the service sends `OVP1`
+  and `OCP1` when it finds the supply and before each output on, and the
+  read-back confirms them. No command sets a trip point (the protocol
+  sources have none), so those stay on the front panel.
+- **Status:** validated, except that `OVP1` and `OCP1` working on this
+  unit (firmware V1.5) is basis pending: a live check on the supply.
 
 ### K9. Recorded
 
