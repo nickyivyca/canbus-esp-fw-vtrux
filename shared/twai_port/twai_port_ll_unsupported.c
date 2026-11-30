@@ -41,6 +41,11 @@ twai_port_buf_t twai_port_ll_abort(void)
     return TWAI_PORT_BUF_UNSUPPORTED;
 }
 
+twai_port_buf_t twai_port_ll_reabort(void)
+{
+    return TWAI_PORT_BUF_UNSUPPORTED;
+}
+
 void twai_port_ll_switch_enter(twai_port_ll_entry_t *out)
 {
     out->status = 0;
