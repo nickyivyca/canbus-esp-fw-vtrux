@@ -12,7 +12,9 @@ process on a simulated KA3005P (test_supply.py's Bench). No hardware.
 Written from DEVICES-SPEC K8, K8a and K9 (shared/main fd9556bb, with the K8
 off run) and the K8 runner design the gen-inhibit reviewer approved on
 2026-11-30, with the charge-interposer reviewer's read: the hand-release
-call in bench_lock.py was cut, so it is not here.
+call in bench_lock.py was cut, so it is not here. test_entry_first is from
+that reviewer's send-back of the same day: a group's first check gets its
+entry before the group's image identify.
 
 Each test makes a Bench (the simulated supply, its by-id link, a scratch
 bench log and the service on its own socket) and runs a small suite of
@@ -402,6 +404,34 @@ def test_entry_stops():
         check("bench stopped" in detail(rec, "h/d"), detail(rec, "h/d"))
 
 
+def test_entry_first():
+    """K8, the gen-inhibit reviewer's send-back of 2026-11-30: the output
+    found off at a group's start (here the front panel, between groups).
+    The group's first check gets its entry before the group's image
+    identify: that check NOT-RUN with the service's reading, the output
+    cycled, the boards identified again, and the group's next check runs.
+    The identify does not fail first, and nothing is flashed."""
+    with Rig() as rig:
+        def panel():
+            rig.sim.out = False
+        s = rig.suite([Group("g", [chk("a", judge=sees(rig, then=panel))],
+                             needs_lock=True),
+                       Group("h", [chk("b"),
+                                   chk("c", judge=sees(rig, True, 12.0))],
+                             needs_lock=True, image="w1")], image=True)
+        eng, rec = rig.run(s)
+        v = verdicts(rec)
+        check(v == {"g/a": "PASS", "h/b": "NOT-RUN", "h/c": "PASS"},
+              (v, detail(rec, "h/b")))
+        check("not in force at entry" in detail(rec, "h/b") and
+              "output off" in detail(rec, "h/b"), detail(rec, "h/b"))
+        check(rig.flashes == ["w1"], "flashes: %s" % rig.flashes)
+        kinds = [e.get("kind") for e in rec["events"]
+                 if e.get("group") == "h" or e.get("kind") == "supply-identify"]
+        check("supply-identify" in kinds and "image" in kinds and
+              kinds.index("supply-identify") < kinds.index("image"), kinds)
+
+
 def _pause_run(rig, s, during):
     """Runs s, whose first check writes PAUSE; once free_paused is in the
     log, `during` runs and PAUSE is removed, so the run takes the lock back
@@ -600,7 +630,8 @@ def test_no_bench_no_supply():
 TESTS = [test_need_plan, test_need_setting, test_settings_keys,
          test_validate_supply, test_start, test_start_off, test_start_stops,
          test_entry_mismatch, test_entry_cycle, test_entry_own, test_restore,
-         test_off_entry, test_entry_stops, test_resume, test_resume_stops,
+         test_off_entry, test_entry_stops, test_entry_first, test_resume,
+         test_resume_stops,
          test_end_off, test_end_line, test_lost_skip, test_journal,
          test_check_env, test_check_refusal, test_hello_masked,
          test_index_mode, test_no_bench_no_supply]
@@ -637,6 +668,7 @@ MUTANTS = {
     "test_restore": _rule("restore"),
     "test_off_entry": _rule("off_entry"),
     "test_entry_stops": _rule("entry_stops"),
+    "test_entry_first": _rule("entry_first"),
     "test_resume": _rule("resume"),
     "test_resume_stops": _rule("resume_stops"),
     "test_end_off": _rule("end_off"),

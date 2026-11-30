@@ -51,7 +51,8 @@ record.json, board_state.txt).
 The bench supply (DEVICES-SPEC K8, K8a, K9) is supply_run.py's: a run that
 needs the bench resolves Suite.supply against the settings' supply key
 before its take, and the bench lane calls it at its start (before the start
-hooks), before each bench check, at each resume (before its start hooks)
+hooks), before each bench check (for a group's first check, before the
+group's image identify), at each resume (before its start hooks)
 and at its end (after the end hooks, before the release). Its rules and
 their tests are in supply_run.py and tests/test_run_supply.py.
 
@@ -1915,6 +1916,24 @@ class Engine:
                 if self.bench_stopped:          # a resume's start hook
                     status = skip_all("bench stopped (%s)" % self.bench_stopped)
                     return
+            # K8: the output on, read back, before any board is identified.
+            # The group's first check that runs gets its supply entry here,
+            # before the group's image identify; the loop below skips it.
+            first, first_ok = None, True
+            if g.needs_lock and self.supply is not None and \
+                    SR.RULES["entry_first"]:
+                first = next((c for c in items
+                              if not (c.skip and RULES["skip"])
+                              and "%s/%s" % (g.name, c.id) not in carried),
+                             None)
+                if first is not None:
+                    first_ok = self.supply_entry(g, first)
+                    if self.bench_stopped:
+                        status = "bench stopped (%s)" % self.bench_stopped
+                        for c in items:
+                            if c is not first:
+                                self._not_run(g, c, status)
+                        return
             for name in g.image_list:
                 os.makedirs(logdir, exist_ok=True)
                 ok, why = self.ensure_image(name, logdir)
@@ -1953,6 +1972,8 @@ class Engine:
                 if c.skip and RULES["skip"]:
                     self._not_run(g, c, "skipped: %s" % c.skip)
                     continue
+                if c is first and not first_ok:
+                    continue        # NOT-RUN at its entry, before the identify
                 if gate_reason:
                     self._not_run(g, c, gate_reason)
                     continue
@@ -1983,6 +2004,7 @@ class Engine:
                 else:
                     self.wait_pause()
                 if g.needs_lock and self.supply is not None and \
+                        c is not first and \
                         "%s/%s" % (g.name, c.id) not in carried:
                     if not self.supply_entry(g, c):
                         status = "bench stopped (%s)" % self.bench_stopped \

@@ -25,7 +25,10 @@ Where the engine calls RunSupply (engine.py):
            that check NOT-RUN, cycles, and the engine identifies the boards
            again. In an off run each entry reads the output back off; found
            on, the check is NOT-RUN and the output goes off. A recovery that
-           fails stops the bench.
+           fails stops the bench. A group's first check that runs gets its
+           entry before the group's image identify (K8: the output on, read
+           back, before any board is identified); the other checks get it
+           in the group's order, after the gates before each one.
   resume   after a resume's take and canmain check, before its start hooks:
            client.resume_check against the setpoint in force (an off run:
            read back off, turned off if on). A failure stops the run.
@@ -63,7 +66,7 @@ CALL_ERRORS = (SC.Refused, SC.NotSettled, SC.NotInForce, OSError, ValueError)
 RULES = {k: True for k in (
     "need_plan", "need_setting", "settings_keys", "start", "start_off",
     "start_stops", "entry_cycle", "entry_own", "restore", "mismatch",
-    "entry_stops", "off_entry", "resume", "resume_stops", "end_off",
+    "entry_stops", "entry_first", "off_entry", "resume", "resume_stops", "end_off",
     "end_line", "lost_skip", "journal", "check_env", "check_refusal",
     "hello_masked")}
 
