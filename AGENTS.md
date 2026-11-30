@@ -44,6 +44,13 @@ tools here. Its tools and scratchpads run from its root, so `cd` to
 working tree. Nothing from reverse-it is committed here unless it passes the
 pre-push check.
 
+**Exception: a committed tool that writes there by itself.** If a step only
+runs such a tool, do not read reverse-it's `AGENTS.md` for it. Examples are
+`bench_lock.py` writing the bench log, or a harness writing its run record.
+The tool's output is fixed by its code, not by the session (user,
+2026-11-30). Read it in full before work the session does there by its own
+hand: an investigation, an analysis, or a file it writes or edits itself.
+
 **Identifiers in reverse-it's files**, such as the WiCAN's SSID and the boards'
 MACs in `bench-holder.md`, the evidence docs and the settings files, may be
 read into context and edited like anything else. They never reach git: the
@@ -174,7 +181,8 @@ is too long for one read, read it in parts.
 
 A compaction summary records what the session did, not what the docs say.
 Before the first action a doc governs, re-read it in full: `local-paths.md`,
-and `$REVERSE_IT_DIR/AGENTS.md` if the step works in reverse-it.
+and `$REVERSE_IT_DIR/AGENTS.md` if the step works in reverse-it by the
+session's own hand (see "Reverse-it" for the tool exception).
 
 **Skills:** Claude Code re-attaches each skill invoked earlier as the text
 it had when invoked, not the current `SKILL.md`. After every compaction the
