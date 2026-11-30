@@ -259,6 +259,23 @@ MUTANTS = [
     ("app: switch answer without the fallback count", APP,
      "         have_ps ? (long)ps.switch_fallbacks : -1L);",
      "         0L);"),
+    ("app: switchloop queues nothing", APP,
+     "            queue_frames(n, (uint32_t)((i / 2) * n), &s_loop[i].queued, &refused);\n",
+     ""),
+    ("app: switchloop queues before a switch to normal too", APP,
+     "        if ((i % 2) == 0)\n        {\n            queue_frames",
+     "        if (1)\n        {\n            queue_frames"),
+    ("app: switchloop numbers each switch's frames from 0", APP,
+     "queue_frames(n, (uint32_t)((i / 2) * n),", "queue_frames(n, 0,"),
+    ("app: switchloop n over 32 taken", APP,
+     "    if (g < 0 || (g > 0 && !t19_int(v, 0, 32, &n)))",
+     "    if (g < 0 || (g > 0 && !t19_int(v, 0, 33, &n)))"),
+    ("app: switchloop counts queued not shown", APP,
+     "            outf(\"%s%d\", i ? \",\" : \"\", s_loop[i].queued);",
+     "            outf(\"%s%d\", i ? \",\" : \"\", 0);"),
+    ("app: switchloop n shown with n=0", APP,
+     "    if (n > 0)\n    {\n        /* Only with n,",
+     "    if (n >= 0)\n    {\n        /* Only with n,"),
 ]
 
 

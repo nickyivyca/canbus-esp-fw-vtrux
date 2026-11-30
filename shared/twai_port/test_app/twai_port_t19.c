@@ -334,6 +334,26 @@ static void out_report(const twai_port_switch_report_t *r)
          (unsigned long)r->rec_read_back, (unsigned long)r->tec_read_back);
 }
 
+/* `n` tagged frames queued for sending, frame numbers and tags from `first`
+ * on: 0x7FD, data[0..1] its number, tag 0x7100 + its number. */
+static void queue_frames(long n, uint32_t first, int *queued, int *refused)
+{
+    for (long i = 0; i < n; i++)
+    {
+        twai_message_t m;
+        const uint32_t k = first + (uint32_t)i;
+        tag_frame(&m, 0x7FD, 0x7D, k);
+        if (twai_port_send_tagged(&m, 0, 0x7100u + k) == ESP_OK)
+        {
+            (*queued)++;
+        }
+        else
+        {
+            (*refused)++;
+        }
+    }
+}
+
 /* One kept-driver switch through can_port's set-mode call (C2), timed; what
  * the call returned in *err. */
 static int64_t do_switch(bool to_lom, esp_err_t *err)
@@ -377,19 +397,7 @@ static int cmd_switch(const t19_line_t *l, char *err, size_t errn)
     }
 
     int queued = 0, refused = 0;
-    for (long i = 0; i < n; i++)
-    {
-        twai_message_t m;
-        tag_frame(&m, 0x7FD, 0x7D, (uint32_t)i);
-        if (twai_port_send_tagged(&m, 0, 0x7100u + (uint32_t)i) == ESP_OK)
-        {
-            queued++;
-        }
-        else
-        {
-            refused++;
-        }
-    }
+    queue_frames(n, 0, &queued, &refused);
 
     esp_err_t sw_err;
     const int64_t sw_us = do_switch(to_lom, &sw_err);
@@ -435,6 +443,7 @@ static int cmd_switch(const t19_line_t *l, char *err, size_t errn)
 static struct {
     int64_t t_us, sw_us;
     twai_port_switch_report_t r;
+    int queued;
 } s_loop[T19_LOOP_MAX];
 static uint32_t s_rx_win[T19_LOOP_MAX + 1];
 
@@ -454,12 +463,13 @@ static uint32_t rx_window(int64_t until)
 
 static int cmd_switchloop(const t19_line_t *l, char *err, size_t errn)
 {
-    static const char *const keys[] = { "k", "period_ms", NULL };
+    static const char *const keys[] = { "k", "period_ms", "n", NULL };
     char v[16];
-    long k = 10, period = 100;
+    long k = 10, period = 100, n = 0;
     if (t19_unknown(l, keys) != NULL)
     {
-        return refuse(err, errn, 400, "switchloop takes k=1..200 and period_ms=1..10000");
+        return refuse(err, errn, 400,
+                      "switchloop takes k=1..200, period_ms=1..10000 and n=0..32");
     }
     int g = t19_get((void *)l, "k", v, sizeof(v));
     if (g < 0 || (g > 0 && !t19_int(v, 1, T19_LOOP_MAX, &k)))
@@ -471,6 +481,11 @@ static int cmd_switchloop(const t19_line_t *l, char *err, size_t errn)
     {
         return refuse(err, errn, 400, "period_ms must be 1..10000");
     }
+    g = t19_get((void *)l, "n", v, sizeof(v));
+    if (g < 0 || (g > 0 && !t19_int(v, 0, 32, &n)))
+    {
+        return refuse(err, errn, 400, "n must be 0..32");
+    }
     const int b = bus_normal(err, errn);
     if (b != 200)
     {
@@ -481,11 +496,19 @@ static int cmd_switchloop(const t19_line_t *l, char *err, size_t errn)
 
     twai_port_switch_report_t r0;
     uint32_t seq = (twai_port_last_switch(&r0) == ESP_OK) ? r0.seq : 0;
+    int refused = 0;
     const int64_t t_start = esp_timer_get_time();
     for (long i = 0; i < k; i++)
     {
         esp_err_t e;
         s_rx_win[i] = rx_window(t_start + (int64_t)(i + 1) * period * 1000);
+        /* Just before each switch to listen-only, n frames queued, as
+         * `switch to=lom n=` does, numbered on across the run. */
+        s_loop[i].queued = 0;
+        if ((i % 2) == 0)
+        {
+            queue_frames(n, (uint32_t)((i / 2) * n), &s_loop[i].queued, &refused);
+        }
         s_loop[i].t_us = esp_timer_get_time() - t_start;
         s_loop[i].sw_us = do_switch((i % 2) == 0, &e);
         /* A call that ran no switch leaves the last report as it was: its
@@ -532,6 +555,16 @@ static int cmd_switchloop(const t19_line_t *l, char *err, size_t errn)
              (unsigned long)(p1.bus_errors - p0.bus_errors),
              (unsigned long)(p1.tx_discarded_switch - p0.tx_discarded_switch),
              (unsigned long)(p1.switch_fallbacks - p0.switch_fallbacks));
+    }
+    if (n > 0)
+    {
+        /* Only with n, so the answer with n=0 is as before. */
+        outf(",\"n\":%ld,\"queued\":[", n);
+        for (long i = 0; i < k; i++)
+        {
+            outf("%s%d", i ? "," : "", s_loop[i].queued);
+        }
+        outf("],\"queue_refused\":%d", refused);
     }
     if (twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY)
     {

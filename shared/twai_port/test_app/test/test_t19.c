@@ -64,6 +64,10 @@ static int64_t s_now;
 #define QMAX 64
 static struct { twai_message_t m; uint32_t tag; } s_q[QMAX];
 static unsigned s_qn;
+/* Every frame the fake's switches handed to the hook: its tag and number. */
+#define HANDED_MAX 256
+static struct { uint32_t tag, num; } s_handed[HANDED_MAX];
+static unsigned s_handed_n;
 
 void twai_port_config_defaults(twai_port_config_t *cfg) { memset(cfg, 0, sizeof(*cfg)); }
 esp_err_t twai_port_setup(const twai_port_config_t *cfg) { s_cfg = *cfg; return ESP_OK; }
@@ -111,6 +115,12 @@ static esp_err_t fake_set_mode(void *ctx, can_port_mode_t mode)
             if (s_cfg.switch_discard != NULL)
             {
                 s_cfg.switch_discard(NULL, &s_q[i].m, s_q[i].tag);
+            }
+            if (s_handed_n < HANDED_MAX)
+            {
+                s_handed[s_handed_n].tag = s_q[i].tag;
+                s_handed[s_handed_n].num = s_q[i].m.data[0] | ((uint32_t)s_q[i].m.data[1] << 8);
+                s_handed_n++;
             }
         }
         s_discarded += s_qn;
@@ -437,6 +447,39 @@ static void case_switch_t17_fields(void)
     CHECK(s_mode == CAN_PORT_MODE_NORMAL);
 }
 
+/* switchloop n= (the charge-interposer reviewer, 2026-11-29): just before
+ * each switch to listen-only, n frames queued, so the switch finds them held;
+ * none before a switch to normal. Each entry to listen-only shows them held,
+ * the hook gets each once, numbered on across the run, and the answer gives
+ * n, each entry's count queued and the refused total. With n=0, or none, the
+ * answer has none of the three. */
+static void case_switchloop_n(void)
+{
+    const char *a = ask("switchloop k=3 period_ms=1 n=33");
+    CHECK(has(a, "\"status\":400"));
+    a = ask("switchloop k=2 period_ms=1 n=0");
+    CHECK(strstr(a, "\"queued\"") == NULL && strstr(a, "\"n\":") == NULL);
+
+    const uint32_t d0 = s_discarded;
+    const unsigned h0 = s_handed_n;
+    a = ask("switchloop k=3 period_ms=1 n=4");
+    CHECK(has(a, "\"status\":200,\"k\":3,"));
+    long e[8][LOOP_FIELDS];
+    CHECK(loop_entries(a, e, 8) == 3);
+    CHECK(e[0][1] == 1 && e[0][4] == 4);
+    CHECK(e[1][1] == 0 && e[1][4] == 0);
+    CHECK(e[2][1] == 1 && e[2][4] == 4);
+    CHECK(has(a, "\"tx_discarded_switch\":8,"));
+    CHECK(has(a, ",\"n\":4,\"queued\":[4,0,4],\"queue_refused\":0"));
+    CHECK(s_discarded == d0 + 8);
+    CHECK(s_handed_n == h0 + 8);
+    for (unsigned i = 0; i < 8 && h0 + i < HANDED_MAX; i++)
+    {
+        CHECK(s_handed[h0 + i].num == i && s_handed[h0 + i].tag == 0x7100u + i);
+    }
+    CHECK(s_qn == 0 && s_mode == CAN_PORT_MODE_NORMAL);
+}
+
 int main(void)
 {
     twai_port_t19_cfg_t c = { .board_port = 0, .emit = emit, .flush = flush };
@@ -451,6 +494,7 @@ int main(void)
     case_switchloop_from_lom();
     case_switchloop_refused();
     case_switch_t17_fields();
+    case_switchloop_n();
 
     printf("test_t19: %s\n", s_fail ? "FAIL" : "all OK");
     return s_fail ? 1 : 0;
