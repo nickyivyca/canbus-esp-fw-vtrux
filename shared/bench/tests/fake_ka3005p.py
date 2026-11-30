@@ -23,6 +23,13 @@ and its current `load_a`. The knobs make it misbehave, one rule at a time:
                                command (OVP1, OCP1) is ignored
     vanish_on                  a command (e.g. "OUT1"): once it is received,
                                the port gives an end of file, as at an unplug
+    on_after                   a command (e.g. "OCP1"): once it is received,
+                               the output turns on, as after a garbled write
+    fail_after                 (command, knob, query), e.g. ("OCP1", "garble",
+                               "STATUS?"): once the command is received, the
+                               query is added to that knob's set (garble,
+                               garble_ascii or mute), as when the supply's
+                               USB drops just after a write
 
 OVP1 / OCP1 turn the over-voltage / over-current protection on, and OVP0 /
 OCP0 off. STATUS? shows them in bit 7 (OVP) and bit 5 (OCP), as read on
@@ -65,6 +72,8 @@ class FakeKA3005P:
         self.ovp = self.ocp = False          # off after a power-up (K8b)
         self.protection_ignored = set()
         self.vanish_on = None
+        self.on_after = None
+        self.fail_after = None
         self.commands = []
         self.mu = threading.Lock()
         self._stop = threading.Event()
@@ -160,6 +169,11 @@ class FakeKA3005P:
                     continue
                 buf = buf[m.end():]
                 ans = self._do(m)
+                if self.on_after and m.group(0).decode("ascii") == self.on_after:
+                    self.out, self.on_at = True, time.monotonic()
+                fa = self.fail_after
+                if fa and m.group(0).decode("ascii") == fa[0]:
+                    getattr(self, fa[1]).add(fa[2])
                 if self.vanish_on and m.group(0).decode("ascii") == self.vanish_on:
                     for fd in (self.master, self.slave):
                         try:

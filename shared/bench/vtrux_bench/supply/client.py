@@ -15,8 +15,9 @@ protection service (service.py) reaches the supply (DEVICES-SPEC K2).
 Every request carries the protocol version (K1), the role and the pid
 (K7). A suite may ask for any value within the service's limits (K3). The
 service reads back every write (K4) and refuses what the rules refuse; a
-refusal raises Refused here, naming the rule. The client checks each
-write's read-back in the reply as well. There is no protection call: the
+refusal raises Refused here, naming the rule. The client does not check
+the read-back again: the service's check is the one. There is no
+protection call: the
 service turns the supply's own protection on itself, and refuses an output
 on as Refused("protection") if it reads either one off (K8b). The user sets
 only its trip points, by hand. With no supply (K6a),
@@ -121,20 +122,10 @@ class Supply:
         return r
 
     def set(self, volts=None, amps=None):
-        r = self.call("set", volts=volts, amps=amps)
-        rb = r["read_back"]
-        if volts is not None and abs(rb["volts"] - volts) > V_RES + EPS:
-            raise Refused("readback", "VSET1? read back %r for %r" % (rb["volts"], volts))
-        if amps is not None and abs(rb["amps"] - amps) > A_RES + EPS:
-            raise Refused("readback", "ISET1? read back %r for %r" % (rb["amps"], amps))
-        return r
+        return self.call("set", volts=volts, amps=amps)
 
     def output(self, on):
-        r = self.call("output", on=on)
-        if r["read_back"]["on"] is not on:
-            raise Refused("readback", "the output read back %r for %r"
-                          % (r["read_back"]["on"], on))
-        return r
+        return self.call("output", on=on)
 
     # ---- K8 -----------------------------------------------------------------
 

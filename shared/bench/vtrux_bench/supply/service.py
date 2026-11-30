@@ -21,11 +21,12 @@ The rules, and where each is enforced here:
   Any other version is refused (`dispatch`).
 - K2: the supply is found by its USB IDs (serial_dev, S1-S3), opened
   exclusively (ka3005p.open_port, TIOCEXCL), and confirmed by its `*IDN?`
-  answer (`find`). The socket is open to every local user
-  (`socket_mode`, 0666 by default); K7 limits who may write.
+  answer (`find`). The socket is open to every local user (SOCKET_MODE,
+  0666, fixed in the code); K7 limits who may write.
 - K3: one set of limits, `absolute`, in the root-owned configuration. A
-  request above it is refused and logged before anything is sent
-  (`_check_limits`). Turning the output on reads the setpoints back first
+  request above it, or below 0, is refused and logged before anything is
+  sent (`_check_limits`). A set with both values checks both before either
+  is sent. Turning the output on reads the setpoints back first
   and refuses if either is above it, so a setpoint left from the front
   panel never goes out. The configuration must be owned by root and
   writable by nobody else (`load_config`).
@@ -50,11 +51,20 @@ The rules, and where each is enforced here:
 - K6a: the service runs with no supply. Reads say there is none, and
   writes are refused (the gate). It looks for the supply every FIND_S
   (`find`, from the watch). When the supply appears, it is confirmed as
-  K2 says, and its output is turned off if it is on. If the port fails
-  (ka3005p.PortError: an OS error on the port, such as the device gone),
-  the service closes the port, logs it once and looks again (`lost`). A
-  fault latches only if a holder had turned the output on. A garbled or
-  missing answer on a live port is K4's.
+  K2 says, and its output is turned off if it is on. A garbled or missing
+  answer to STATUS?, VSET1? or ISET1? while it confirms the supply is no
+  supply found: the port is closed, the absence logged, and the service
+  looks again, with no fault (an output read on gets its OUT0 first). Any
+  other error while it looks is no supply found too, never an exit. Then
+  it turns both protections on (K8b) and reads STATUS? back (K4): the
+  output read on trips ("output-on"), and a garbled or missing answer is
+  no supply found, as above, since this read still confirms the supply.
+  If the port fails (ka3005p.PortError: an OS error on the
+  port), or the watch sees the port's device node or its sysfs device gone
+  (`port_gone`, no command sent), the service closes the port, logs it
+  once and looks again (`lost`). A fault latches only if a holder had
+  turned the output on. A garbled or missing answer on a live port, after
+  the find, is K4's.
 - K7: a write is accepted only when the bench lock shows the request's
   role and pid holding the bench, and the claimed pid is the connecting
   process or an ancestor of it, read from the socket's peer credentials
@@ -63,12 +73,18 @@ The rules, and where each is enforced here:
 - K8a: the service reads the bench log every `lock_poll_s`, and at each
   write. When it shows anything but the holder that turned the output on,
   the output goes off and is read back. The exceptions are that holder's
-  run pausing (`free_paused`) and resuming (its `take`), and requests and
-  withdrawals. A log that cannot be read or does not replay counts as not
-  showing the holder: off, read back, writes refused until it replays, and
-  no latched fault. The cases are: the file is missing, reading it fails,
-  or a line does not parse or does not replay (`check_lock`). Any other
-  error in that check while the output is on trips (`watch`).
+  run pausing (`free_paused`) and resuming (its `take`), and every event
+  the service does not need. The watch also turns the output off when the
+  process in on_by has ended (bench_lock's pid_alive: EPERM counts as
+  alive), during a pause too (`check_on_by_alive`). The service reads from
+  the log only what it needs (`lock_events`): the holder, and the take,
+  release, free_paused, clear and lost lines; it ignores events and fields
+  it does not know. A log that cannot be read or does not replay counts as
+  not showing the holder: off, read back, writes refused until it replays,
+  and no latched fault. The cases are: the file is missing, reading it
+  fails, a line is not a JSON object, or a needed line lacks what the
+  service reads from it (`check_lock`). Any other error in that check
+  while the output is on trips (`watch`).
 - K8b: the user sets the trip points of the supply's own OVP and OCP by
   hand on its front panel, and the service never changes them. The supply
   turns both protections off at each power cycle, so the service turns
@@ -76,10 +92,14 @@ The rules, and where each is enforced here:
   output on (`set_output`). No command turns either off. Before each
   output on, it reads STATUS? (bit 7 OVP, bit 5 OCP): if either is off,
   the request is refused, naming which, with no latched fault.
-- K9: every command, read-back and measurement goes to the service's log
-  and to the holder's journal, stamped with the time it was read. There is
-  one journal per holder (role, pid, run) in `journals`, by default the
-  log's own folder, /var/log/vtrux-supply/. The client copies a run's
+- K9: every command, and every read-back after a write, goes to the
+  service's log and to the holder's journal, stamped with the time it was
+  read. Answers to read requests, and measurements, are logged only when a
+  value changes (`_log_read`). A read by a client that does not hold the
+  bench, the find's own reads, and the supply's finds and losses go to the
+  service's log only. There is one journal per holder (role, pid, run) in
+  the log's own folder, /var/log/vtrux-supply/ (`journals`, fixed in the
+  code). The client copies a run's
   entries into its record. If the log or a journal cannot be written, the
   output goes off and is read back, every write is refused until a write
   succeeds again, and no fault latches (`record`, `_off_unwritable`).
@@ -115,7 +135,9 @@ WRITES = ("set", "output")
 READS = ("hello", "read")
 REQUIRED = ("device", "idn_prefix", "absolute", "socket", "log", "bench_log",
             "lock_poll_s", "settle_tolerance_v")
-OPTIONAL = ("socket_mode", "journals")
+SOCKET_MODE = 0o666   # K2: open to every local user; K7 limits who may write
+LOCK_EVENTS = ("take", "release", "free_paused", "clear", "lost")
+UNSET = object()      # K9: no value logged yet
 
 
 class ConfigError(Exception):
@@ -151,10 +173,8 @@ def _number(cfg, key, lo, hi, where=""):
 def load_config(path, require_root=True):
     """The service's configuration (JSON). It must be owned by root and
     writable by nobody else, since it holds the limits (K3). Tests pass
-    require_root=False. The service never does. Keys the user's rulings
-    removed (poll_s, settle_timeout_s, protection, protection_bits on
-    2026-11-28; suites, over_tolerance_v on 2026-11-29) are unknown keys, so
-    a configuration with one is refused."""
+    require_root=False. The service never does. Any other key is refused,
+    journals and socket_mode included: both are fixed in the code."""
     try:
         st = os.stat(path)
     except OSError as e:
@@ -168,7 +188,7 @@ def load_config(path, require_root=True):
     if not isinstance(cfg, dict):
         raise ConfigError("the configuration is not a JSON object")
     missing = [k for k in REQUIRED if k not in cfg]
-    extra = [k for k in cfg if k not in REQUIRED + OPTIONAL and not k.startswith("_")]
+    extra = [k for k in cfg if k not in REQUIRED and not k.startswith("_")]
     if missing or extra:
         raise ConfigError("configuration keys missing: %s; unknown: %s"
                           % (", ".join(missing) or "none", ", ".join(extra) or "none"))
@@ -180,12 +200,48 @@ def load_config(path, require_root=True):
     for k, hi in (("lock_poll_s", 10), ("settle_tolerance_v", 5)):
         _number(cfg, k, 0, hi)
     SD.config(cfg["device"], "supply")
-    cfg.setdefault("socket_mode", "0666")
-    if not isinstance(cfg["socket_mode"], str) \
-            or not re.match(r"0[0-7]{3}\Z", cfg["socket_mode"]):
-        raise ConfigError("socket_mode must be an octal mode such as \"0666\"")
-    cfg.setdefault("journals", os.path.dirname(os.path.abspath(cfg["log"])))
     return cfg
+
+
+class LockUnreadable(Exception):
+    """K8a: a bench-log line the service cannot read what it needs from."""
+
+
+def lock_events(lines):
+    """K8a: the bench log as the service needs it, and no more: the holder,
+    and each line's event. Only take, release, free_paused, clear and lost
+    are read: {event, who, run, pid}. Any other event is {event} alone, and
+    unknown fields are ignored. Raises LockUnreadable for a line that is
+    not a JSON object, or a needed line without a role, with a run that is
+    not text, or (a take) without a positive integer pid."""
+    holder, evs = None, []
+    for n, ln in enumerate(lines, 1):
+        try:
+            ev = json.loads(ln)
+        except ValueError as e:
+            raise LockUnreadable("line %d is not JSON: %s" % (n, e))
+        if not isinstance(ev, dict):
+            raise LockUnreadable("line %d is not a JSON object" % n)
+        kind = ev.get("event")
+        if kind not in LOCK_EVENTS:
+            evs.append({"event": kind})
+            continue
+        who, run, pid = ev.get("who"), ev.get("run"), ev.get("pid")
+        if not isinstance(who, str) or not who:
+            raise LockUnreadable("line %d: %s without a role" % (n, kind))
+        if run is not None and not isinstance(run, str):
+            raise LockUnreadable("line %d: %s with a run that is not text"
+                                 % (n, kind))
+        if kind == "take":
+            if isinstance(pid, bool) or not isinstance(pid, int) or pid <= 0:
+                raise LockUnreadable("line %d: take without a positive integer "
+                                     "pid" % n)
+            holder = {"who": who, "pid": pid, "run": run, "ts": ev.get("ts")}
+        elif kind in ("release", "free_paused", "clear"):
+            holder = None
+        evs.append({"event": kind, "who": who, "run": run,
+                    "pid": pid if kind == "take" else None})
+    return holder, evs
 
 
 def read_log(path):
@@ -248,15 +304,18 @@ class Service:
         self.lock_seen = 0         # the bench log's lines already looked at
         self.lock_ok = None        # whether the last read replayed
         self.unwritable = None     # K9: why the log or a journal cannot be written
+        self.last = {}             # K9: (where, query) -> the value last logged there
+        self.journals = os.path.dirname(os.path.abspath(cfg["log"]))
         self.stopping = threading.Event()
         self.watcher = None
-        os.makedirs(cfg["journals"], exist_ok=True)
+        os.makedirs(self.journals, exist_ok=True)
 
     # ---- the log and the journals (K9) ----------------------------------
 
-    def record(self, kind, holder=None, **fields):
-        """Append one entry to the log and the holder's journal. Never
-        raises: a failed write turns the output off (`_off_unwritable`)."""
+    def record(self, kind, holder=None, journal=True, log=True, **fields):
+        """Append one entry to the log and, unless journal is false, the
+        holder's journal (log false: the journal alone). Never raises: a
+        failed write turns the output off (`_off_unwritable`)."""
         ev = {"ts": stamp(), "kind": kind}
         ev.update(fields)
         key = holder_key(holder) if holder is not None else holder_key(self.holder)
@@ -264,10 +323,11 @@ class Service:
             ev["holder"] = key
         line = json.dumps(ev, ensure_ascii=True, separators=(",", ":")) + "\n"
         try:
-            with open(self.cfg["log"], "a", encoding="ascii") as f:
-                f.write(line)
-            if key:
-                path = os.path.join(self.cfg["journals"], journal_name(key))
+            if log:
+                with open(self.cfg["log"], "a", encoding="ascii") as f:
+                    f.write(line)
+            if key and journal:
+                path = os.path.join(self.journals, journal_name(key))
                 new = not os.path.exists(path)
                 with open(path, "a", encoding="ascii") as f:
                     f.write(line)
@@ -305,7 +365,7 @@ class Service:
 
     def journal_of(self, h):
         key = holder_key(h)
-        return os.path.join(self.cfg["journals"], journal_name(key)) if key else None
+        return os.path.join(self.journals, journal_name(key)) if key else None
 
     # ---- the gate and the port (K6, K6a, K9) -------------------------------
 
@@ -353,70 +413,145 @@ class Service:
             self.trip("send", what=what, error=str(e))
             raise Refused("fault", "%s could not be sent: %s" % (what, e))
 
-    def ask(self, what, name, kind="readback", gated=False):
+    def ask(self, what, name, kind="readback", gated=False, journal=True):
+        """A query, logged (a read-back after a write, or the find's own
+        reads with journal false: the service's log only)."""
         if gated:
             self.gate(what)
         try:
             v = self._io(name)
         except KA.SupplyError as e:
-            self.record(kind + "-error", query=what, error=str(e))
+            self.record(kind + "-error", query=what, error=str(e), journal=journal)
             raise
-        self.record(kind, query=what, value=v)
+        self.record(kind, query=what, value=v, journal=journal)
+        self.last[("log", what)] = v
+        if journal and self.holder is not None:
+            self.last[(self._where(self.holder), what)] = v
         return v
+
+    @staticmethod
+    def _where(h):
+        return json.dumps(holder_key(h), sort_keys=True)
+
+    def _log_read(self, kind, query, value, h):
+        """K9: an answer to a read request is logged only where it differs
+        from the value last logged there: the service's log, and the
+        holder's journal when the reader holds the bench (h)."""
+        log = self.last.get(("log", query), UNSET) != value
+        where = self._where(h) if h is not None else None
+        jn = where is not None and self.last.get((where, query), UNSET) != value
+        if log or jn:
+            self.record(kind, holder=h, query=query, value=value, log=log,
+                        journal=jn)
+        if log:
+            self.last[("log", query)] = value
+        if jn:
+            self.last[(where, query)] = value
 
     # ---- the supply (K2, K6a) ----------------------------------------------
 
     def _missing(self, why):
         if self.missing is None:
-            self.record("supply-missing", why=why)
+            self.record("supply-missing", why=why, journal=False)
         self.missing = why
 
     def find(self):
         """K6a: look for the supply once. Found, it is confirmed as K2 says
-        and its output turned off if on. Not found, it is logged once."""
+        and its output turned off if on, then both protections turned on
+        (K8b) and STATUS? read back (K4). Not found, it is logged once. Any
+        error while it looks is no supply found, never an exit (`_find`).
+        A garbled or missing answer to any read while it is confirmed, the
+        STATUS? after OVP1/OCP1 included, is no supply found, not a fault."""
         if self.supply is not None:
             return
         self.next_find = time.monotonic() + self.find_s
+        sup = []
+        try:
+            self._find(sup)
+        except Lost:
+            pass                        # K6a: lost() has logged it
+        except Exception as e:
+            why = "an error while finding the supply: %s: %s" % (type(e).__name__, e)
+            if self.supply is not None:
+                self._unfind(why)
+            else:
+                for s in sup:
+                    try:
+                        s.close()
+                    except Exception:
+                        pass
+                self._missing(why)
+
+    def _unfind(self, why):
+        """K6a: the supply was not confirmed after all. Close the port and
+        look again, with no fault."""
+        try:
+            self.supply.close()
+        except Exception:
+            pass
+        self.supply = self.port = self.idn = None
+        self.commanded = {"volts": None, "amps": None}
+        self.next_find = time.monotonic() + self.find_s
+        self._missing(why)          # missing is None since the find: logged
+
+    def _find(self, sup):
         try:
             found = SD.resolve(self.cfg["device"], "supply")
             fd = KA.open_port(found["port"])
         except (SD.Refused, KA.SupplyError) as e:
             self._missing(str(e))
             return
-        sup = KA.KA3005P(fd, **self.driver_kw)
+        sup.append(KA.KA3005P(fd, **self.driver_kw))
         try:
-            idn = sup.idn()
+            idn = sup[0].idn()
         except KA.SupplyError as e:
-            sup.close()
+            sup[0].close()
             self._missing("the device at %s gives no *IDN? answer: %s"
                           % (found["port"], e))
             return
         if not idn.startswith(self.cfg["idn_prefix"]):
-            sup.close()
+            sup[0].close()
             self._missing("the device at %s answers *IDN? with %r, not %r...: "
                           "not the supply" % (found["port"], idn,
                                               self.cfg["idn_prefix"]))
             return
-        self.supply, self.port, self.idn, self.missing = sup, found, idn, None
-        self.record("supply-found", port=found, idn=idn)
+        self.supply, self.port, self.idn, self.missing = sup[0], found, idn, None
+        self.last = {}
+        self.record("supply-found", port=found, idn=idn, journal=False)
         self.check_lock()
+        # K6a: a garbled or missing answer here is no supply found
+        on = None
+        try:
+            st = self.ask("STATUS?", "status", journal=False)
+            on = self.supply.output_on(st)
+            self.commanded = {
+                "volts": self.ask("VSET1?", "voltage_set", journal=False),
+                "amps": self.ask("ISET1?", "current_set", journal=False)}
+        except KA.SupplyError as e:
+            if on:
+                self._off_once({})
+            if self.supply is not None:
+                self._unfind("the supply's answer while it was confirmed could "
+                             "not be read: %s" % e)
+            return
+        if on:
+            self.turn_off("the output was on when the service found the supply")
+        if self.supply is None:
+            return
+        self.protect()
+        # K4: the output's state after these writes. No holder turned it on.
+        # K6a: this read still confirms the supply, so a garbled or missing
+        # answer is no supply found, with no fault.
+        what = "OVP1 and OCP1 at the find"
         try:
             st = self.ask("STATUS?", "status")
-            self.commanded = {"volts": self.ask("VSET1?", "voltage_set"),
-                              "amps": self.ask("ISET1?", "current_set")}
         except KA.SupplyError as e:
-            self.trip("readback", what="the state when the supply was found",
-                      error=str(e))
+            if self.supply is not None:
+                self._unfind("the supply's STATUS? answer after %s could not "
+                             "be read: %s" % (what, e))
             return
-        except Lost:
-            return
-        if sup.output_on(st):
-            self.turn_off("the output was on when the service found the supply")
-        if self.supply is not None:
-            try:
-                self.protect()
-            except Lost:
-                return
+        if self.supply.output_on(st):
+            self.trip("output-on", what=what, on_by=None)
 
     def protect(self, gated=False):
         """K8b: both protections on. No command turns either off."""
@@ -441,7 +576,7 @@ class Service:
         self.next_find = time.monotonic() + self.find_s
         holder, self.on_by = self.on_by, None
         self.record("supply-lost", holder=holder, error=str(e),
-                    output_on_by=holder_key(holder))
+                    output_on_by=holder_key(holder), journal=False)
         if holder is not None and self.fault is None:
             self.fault = {"ts": stamp(), "reason": "lost",
                           "detail": {"error": str(e)}, "off_read_back": False}
@@ -515,9 +650,9 @@ class Service:
 
     def keeps(self, ev):
         """True if bench-log event ev leaves the output with the holder that
-        turned it on (K8a)."""
+        turned it on (K8a). Events the service does not need keep it."""
         ob, kind = self.on_by, ev.get("event")
-        if kind in ("request", "withdraw"):
+        if kind not in LOCK_EVENTS:
             return True
         if not ob["run"] or ev.get("who") != ob["who"] or ev.get("run") != ob["run"]:
             return False
@@ -528,15 +663,14 @@ class Service:
     def check_lock(self):
         """Read the bench log, keep its holder, and turn the output off when
         a new line shows anything but the holder that turned it on, or when
-        the log cannot be read. Returns the state, or None if unreadable.
-        The try holds K8a's cases: the file missing, a failed read, or a
-        line that does not parse or does not replay. Each turns the output
-        off with no latch. Any other error here goes to the caller: in the
-        watch it latches (K8a)."""
+        the log cannot be read. Returns the state ({"holder": ...}), or None
+        if unreadable. The try holds K8a's cases: the file missing, a failed
+        read, or a line the service cannot read what it needs from
+        (`lock_events`). Each turns the output off with no latch. Any other
+        error here goes to the caller: in the watch it latches (K8a)."""
         try:
             lines = read_log(self.cfg["bench_log"])
-            state = BL.replay(lines)
-            BL.bench_impl(state)
+            holder, evs = lock_events(lines)
         except Exception as e:
             why = "%s: %s" % (type(e).__name__, e)
             self.holder = None
@@ -550,21 +684,43 @@ class Service:
         if self.lock_ok is False:
             self.record("lock-readable")
         self.lock_ok = True
-        new = lines[self.lock_seen:] if len(lines) >= self.lock_seen else None
-        self.lock_seen = len(lines)
-        self.holder = state["holder"]
+        new = evs[self.lock_seen:] if len(evs) >= self.lock_seen else None
+        self.lock_seen = len(evs)
+        state = {"holder": holder}
+        self.holder = holder
         if self.on_by is not None:
             if new is None:
                 self.turn_off("the bench log is shorter than before (replaced)")
             else:
-                for ln in new:
-                    ev = json.loads(ln)
+                for ev in new:
                     if not self.keeps(ev):
                         self.turn_off("bench log: %s by %s%s" % (
                             ev.get("event"), ev.get("who"),
                             ", run %s" % ev["run"] if ev.get("run") else ""))
                         break
         return state
+
+    def check_on_by_alive(self):
+        """K8a: the output off, read back, when the process that turned it
+        on (on_by's pid) has ended, during a pause too. No latch. Unsure,
+        such as EPERM, counts as alive (bench_lock's pid_alive)."""
+        ob = self.on_by
+        if ob is not None and not BL.env_impl(BL.this_env()).pid_alive(ob["pid"]):
+            self.turn_off("the holder's process %d has ended (%s%s)" % (
+                ob["pid"], ob["who"], ", run %s" % ob["run"] if ob["run"] else ""))
+
+    def port_gone(self):
+        """The supply's port seen gone without a word to the supply: its
+        device node, or its tty's device in sysfs. The reason, or None."""
+        p = self.port
+        if p is None:
+            return None
+        if not os.path.exists(p["port"]):
+            return "the port's device node %s is gone" % p["port"]
+        if p.get("tty") and not os.path.exists(
+                os.path.join(SD.SYS_ROOT, "class", "tty", p["tty"], "device")):
+            return "the port's sysfs device (%s) is gone" % p["tty"]
+        return None
 
     def require_holder(self, req, peer):
         """K7: the holder, or Refused."""
@@ -596,7 +752,7 @@ class Service:
         a = self.cfg["absolute"]
         bad = []
         for value, key, unit in ((volts, "volts", "V"), (amps, "amps", "A")):
-            if value is not None and not -EPS <= value <= a[key] + EPS:
+            if value is not None and not 0 <= value <= a[key] + EPS:
                 bad.append("%.3f %s against the limit %.3f %s"
                            % (value, unit, a[key], unit))
         if bad:
@@ -705,14 +861,20 @@ class Service:
     # ---- the watch (K6a, K8a) ------------------------------------------------
 
     def watch(self):
-        """Every lock_poll_s: look for a missing supply when due (K6a), and
-        read the bench log (K8a). It never reads the supply's output."""
+        """Every lock_poll_s: the supply's port seen gone (K6a, no command
+        sent), a look for a missing supply when due (K6a), the bench log
+        (K8a) and the process that turned the output on (K8a). It never
+        reads the supply's output."""
         while not self.stopping.wait(self.cfg["lock_poll_s"]):
             try:
                 with self.mu:
+                    gone = self.port_gone()
+                    if gone is not None:
+                        self.lost(gone)
                     if self.supply is None and time.monotonic() >= self.next_find:
                         self.find()
                     self.check_lock()
+                    self.check_on_by_alive()
             except Lost:
                 pass                    # K6a: lost() has logged it
             except Exception as e:      # the watch never dies quietly
@@ -760,7 +922,7 @@ class Service:
                 return {"protocol": PROTOCOL, "absolute": self.cfg["absolute"],
                         "settle_tolerance_v": self.cfg["settle_tolerance_v"],
                         "supply": self.supply is not None, "idn": self.idn,
-                        "journals": self.cfg["journals"]}
+                        "journals": self.journals}
             if op == "read":
                 return self.read(req)
             self.record("request", op=op, role=role, pid=pid, peer=peer,
@@ -777,6 +939,8 @@ class Service:
                     if v is not None and (isinstance(v, bool)
                                           or not isinstance(v, (int, float))):
                         raise Refused("request", "%s must be a number" % k)
+                # K3: both values checked before either is sent
+                self._check_limits(req.get("volts"), req.get("amps"), holder=h)
                 if req.get("volts") is not None:
                     out["volts"] = self.set_voltage(float(req["volts"]), h)
                 if req.get("amps") is not None:
@@ -796,16 +960,23 @@ class Service:
         if self.supply is None:
             out["missing"] = self.missing
             return out
-        try:
-            st = self.ask("STATUS?", "status")
-            out["status"] = st
-            out["on"] = self.supply.output_on(st)
-            out["volts_set"] = self.ask("VSET1?", "voltage_set")
-            out["amps_set"] = self.ask("ISET1?", "current_set")
-            out["volts_out"] = self.ask("VOUT1?", "voltage_out", kind="measure")
-            out["amps_out"] = self.ask("IOUT1?", "current_out", kind="measure")
-        except KA.SupplyError as e:
-            raise Refused("supply", "the supply's answer could not be read: %s" % e)
+        # K9: logged where a value changed; the holder's journal only when
+        # the reader holds the bench
+        h = self.holder
+        mine = h is not None and h["who"] == req["role"] and h["pid"] == req["pid"]
+        for field, query, name, kind in (
+                ("status", "STATUS?", "status", "readback"),
+                ("volts_set", "VSET1?", "voltage_set", "readback"),
+                ("amps_set", "ISET1?", "current_set", "readback"),
+                ("volts_out", "VOUT1?", "voltage_out", "measure"),
+                ("amps_out", "IOUT1?", "current_out", "measure")):
+            try:
+                out[field] = self._io(name)
+            except KA.SupplyError as e:
+                self.record(kind + "-error", query=query, error=str(e), journal=mine)
+                raise Refused("supply", "the supply's answer could not be read: %s" % e)
+            self._log_read(kind, query, out[field], h if mine else None)
+        out["on"] = self.supply.output_on(out["status"])
         return out
 
 
@@ -833,7 +1004,7 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
         if os.path.exists(path):
             os.unlink(path)
         socketserver.UnixStreamServer.__init__(self, path, Handler)
-        os.chmod(path, int(service.cfg["socket_mode"], 8))
+        os.chmod(path, SOCKET_MODE)
         self.service = service
 
 
@@ -844,10 +1015,7 @@ def serve(service):
     with service.mu:
         service.record("service-start", protocol=PROTOCOL,
                        absolute=service.cfg["absolute"])
-        try:
-            service.find()
-        except Lost:
-            pass
+        service.find()          # never raises: any error is no supply (K6a)
     service.start_watch()
     srv = Server(service)
     t = threading.Thread(target=srv.serve_forever, name="supply-socket", daemon=True)
