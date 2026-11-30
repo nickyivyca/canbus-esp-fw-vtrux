@@ -47,6 +47,14 @@ bool twai_port_ll_switch_supported(void);
 twai_port_buf_t twai_port_ll_buf_state(void);
 twai_port_buf_t twai_port_ll_abort(void);
 
+/*
+ * The abort again, during T17's wait (the user's ruling, 2026-11-29, as
+ * gen-inhibit spec 5.2 item 4 does): issued only if TS = 0, so a frame in
+ * transmission is waited for. The read and the command in one critical
+ * section, as twai_port_ll_abort()'s. Returns the buffer state read.
+ */
+twai_port_buf_t twai_port_ll_reabort(void);
+
 /* The status register as reset mode was entered, and the buffer state it
  * gives. */
 typedef struct {

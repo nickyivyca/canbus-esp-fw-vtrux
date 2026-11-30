@@ -569,7 +569,13 @@ static uint32_t switch_poll(void)
  *
  * The steps: the driver's count, the queue cleared, then the frame in the
  * buffer aborted in any state and waited for. A frame awaiting is freed at
- * once; one in transmission at the attempt's end, with no resend.
+ * once; one in transmission at the attempt's end. On the S3 an abort met
+ * with TS = 1 can have no effect, and a frame that then loses arbitration
+ * is resent (below). So during the wait, while the driver holds a frame,
+ * the abort is issued again at each read with TS = 0, and the wait goes on
+ * while TS = 1 (the user's ruling, 2026-11-29, as gen-inhibit spec 5.2
+ * item 4 does). With TBS = 1 and the driver still counting a frame, the
+ * abort again has nothing to remove.
  *
  * THE COUNT. msgs_to_tx, read just before the clear, is every frame the
  * driver holds, the one in the buffer included. After the clear it holds
@@ -594,11 +600,13 @@ static uint32_t switch_poll(void)
  *     reported as a success, or resent as if no abort had been issued (T19
  *     run bench_probe_35b59913 on the S3, phase contend, an abort with
  *     TS = 1: 3 of 78 frames lost, then aborted out; 6 of 78 still in the
- *     buffer 20 ms later). A frame resent that then wins arbitration in the
- *     wait is sent, but the port cannot tell it from one aborted out, so it
- *     counts it as removed. A bus error or a lost arbitration counted
+ *     buffer 20 ms later). The abort again removes such a frame at the
+ *     first read with TS = 0 (phase retry, which issues it so, removed 78
+ *     of 78 in that run). A frame resent that wins arbitration before such
+ *     a read is sent, but the port cannot tell it from one aborted out, so
+ *     it counts it as removed. A bus error or a lost arbitration counted
  *     between the count and the abort is taken as the head's too, so the
- *     doubt falls on "removed". A frame resent that wins no arbitration in
+ *     doubt falls on "removed". A frame that reads TS = 1 at every read of
  *     the wait leaves the wait to run out.
  * A failure the driver counts for a removed frame is not counted again
  * (s_tx_failed_skip, fold()), and neither its transmit-failed nor its
@@ -656,7 +664,11 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     for (;;)
     {
         const bool read = read_status(&st) == ESP_OK;
-        buf_empty = twai_port_ll_buf_state() == TWAI_PORT_BUF_EMPTY;
+        /* While the driver holds a frame, the abort again at each read with
+         * TS = 0 (twai_port_ll_reabort()); with TS = 1, the wait. */
+        buf_empty = ((read && st.msgs_to_tx > 0) ? twai_port_ll_reabort()
+                                                 : twai_port_ll_buf_state())
+                    == TWAI_PORT_BUF_EMPTY;
         waited = esp_timer_get_time() - t0;
         if (read && st.bus_error_count != bus_errors_before)
         {

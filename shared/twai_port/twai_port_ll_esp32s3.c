@@ -339,6 +339,27 @@ twai_port_buf_t twai_port_ll_abort(void)
 }
 
 /*
+ * T17's abort again, during the wait (the user's ruling, 2026-11-29, as
+ * gen-inhibit spec 5.2 item 4 does): only with TS = 0. On the S3 an abort met
+ * with TS = 1 can have no effect: a frame that then loses arbitration is
+ * resent (T19 run bench_probe_35b59913, phase contend: 6 of 78 still in the
+ * buffer 20 ms later). Issued again once TS reads 0, it removed the frame
+ * in 78 of 78 (phase retry). With TBS = 1 it has nothing to remove.
+ */
+twai_port_buf_t twai_port_ll_reabort(void)
+{
+    twai_dev_t *hw = TWAI_LL_GET_HW(0);
+    taskENTER_CRITICAL(&s_abort_lock);
+    const twai_port_buf_t seen = buf_from_status(twai_ll_get_status(hw));
+    if (seen != TWAI_PORT_BUF_TRANSMITTING)
+    {
+        twai_ll_set_cmd_abort_tx(hw);
+    }
+    taskEXIT_CRITICAL(&s_abort_lock);
+    return seen;
+}
+
+/*
  * Reset mode halts a frame in transmission and misses one arriving
  * (twai_ll.h, twai_ll_set_mode() needs reset mode). T16 will place this in
  * the inter-frame gap; until the user's ruling it goes in at once, and the

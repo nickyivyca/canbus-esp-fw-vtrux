@@ -35,6 +35,14 @@ S3 = "shared/twai_port/twai_port_ll_esp32s3.c"
 BINS = ("test_twai_port", "test_twai_port_s3", "test_twai_port_s3_probe",
         "test_twai_port_s3_host")
 
+# The wait's buffer read, with the abort again while the driver holds a
+# frame (the user's T17 ruling, 2026-11-29), as twai_port.c has it.
+REABORT = ("        /* While the driver holds a frame, the abort again at each read with\n"
+           "         * TS = 0 (twai_port_ll_reabort()); with TS = 1, the wait. */\n"
+           "        buf_empty = ((read && st.msgs_to_tx > 0) ? twai_port_ll_reabort()\n"
+           "                                                 : twai_port_ll_buf_state())\n"
+           "                    == TWAI_PORT_BUF_EMPTY;\n")
+
 # (name, file, text, its replacement). Each text occurs once in its file.
 MUTANTS = [
     ("hook skipped when down", TP,
@@ -226,8 +234,21 @@ MUTANTS = [
      "        waited = esp_timer_get_time() - t0;\n        if (read && st.bus_error_count",
      "        (void)t0;\n        waited += SWITCH_ABORT_WAIT_STEP_US;\n        if (read && st.bus_error_count"),
     ("abort wait from the first status read", TP,
-     "    const int64_t t0 = esp_timer_get_time();\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n        buf_empty = twai_port_ll_buf_state() == TWAI_PORT_BUF_EMPTY;\n        waited = esp_timer_get_time() - t0;",
-     "    int64_t t0 = -1;\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n        buf_empty = twai_port_ll_buf_state() == TWAI_PORT_BUF_EMPTY;\n        const int64_t now = esp_timer_get_time();\n        if (t0 < 0) { t0 = now; }\n        waited = now - t0;"),
+     "    const int64_t t0 = esp_timer_get_time();\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + REABORT + "        waited = esp_timer_get_time() - t0;",
+     "    int64_t t0 = -1;\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + REABORT + "        const int64_t now = esp_timer_get_time();\n        if (t0 < 0) { t0 = now; }\n        waited = now - t0;"),
+    # The abort again during the wait (the user's ruling, 2026-11-29).
+    ("no abort again in the wait", TP,
+     "        buf_empty = ((read && st.msgs_to_tx > 0) ? twai_port_ll_reabort()\n",
+     "        buf_empty = ((read && st.msgs_to_tx > 0) ? twai_port_ll_buf_state()\n"),
+    ("abort again with the driver holding nothing", TP,
+     "        buf_empty = ((read && st.msgs_to_tx > 0) ? twai_port_ll_reabort()\n",
+     "        buf_empty = (read ? twai_port_ll_reabort()\n"),
+    ("S3 abort again with TS = 1", S3,
+     "    if (seen != TWAI_PORT_BUF_TRANSMITTING)\n    {\n        twai_ll_set_cmd_abort_tx(hw);",
+     "    {\n        twai_ll_set_cmd_abort_tx(hw);"),
+    ("S3 abort again only while awaiting", S3,
+     "    if (seen != TWAI_PORT_BUF_TRANSMITTING)\n    {\n        twai_ll_set_cmd_abort_tx(hw);",
+     "    if (seen == TWAI_PORT_BUF_AWAITING)\n    {\n        twai_ll_set_cmd_abort_tx(hw);"),
     # The S3 register file (T19).
     ("host switch ignored", S3,
      "#define S3_SWITCH_SUPPORTED 1", "#define S3_SWITCH_SUPPORTED 0"),
