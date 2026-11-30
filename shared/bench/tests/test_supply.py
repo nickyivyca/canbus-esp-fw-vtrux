@@ -10,11 +10,13 @@ hardware.
     python -B shared/bench/tests/test_supply.py NAME...     some tests
 
 Written from DEVICES-SPEC S1-S3 and K1-K9 as the user ruled on 2026-11-28
-(shared/bench/VALIDATION.md gives each ruling). K8's runner wiring and K9's
-copy into run records are later topics; the library calls are tested here.
-K10's items are run later on the real supply; the ones a simulation can
-show are here. K8b is as the user ruled on 2026-11-28 (option (a)): the
-protection is set by hand and not read back.
+and simplified on 2026-11-29 (shared/bench/VALIDATION.md gives each
+ruling): one tier of limits (K3), no measured-output check (K5), no off
+retry (K6), the service with no supply or a lost one (K6a). K8's runner
+wiring and K9's copy into run records are later topics; the library calls
+are tested here. K10's items are run later on the real supply; the ones a
+simulation can show are here. K8b is as the user ruled on 2026-11-28
+(option (a)): the protection is set by hand and not read back.
 
 Each test runs the service in this process on its own made-up bench: the
 simulated supply on a pseudo-terminal, found through a made-up
@@ -47,6 +49,7 @@ from vtrux_bench import bench_lock as BL           # noqa: E402
 from vtrux_bench import serial_dev as SD           # noqa: E402
 from vtrux_bench.supply import PROTOCOL            # noqa: E402
 from vtrux_bench.supply import client as CL        # noqa: E402
+from vtrux_bench.supply import install as INS      # noqa: E402
 from vtrux_bench.supply import ka3005p as KA       # noqa: E402
 from vtrux_bench.supply import service as SVC      # noqa: E402
 from _serial_fixture import FakeSerial             # noqa: E402
@@ -60,8 +63,8 @@ ME = os.getpid()
 SUPPLY_IDS = {"vid": "0416", "pid": "5011", "serial": "TESTSUPPLY01"}
 FAST = {"gap_s": 0.003, "read_gap_s": 0.01, "timeout_s": 0.15}
 BOARDS = {"wican": "not read: supply test", "x2": "not read: supply test"}
-SRCS = {m: m.__file__ for m in (SVC, CL, KA)}
-SUITES = {"full": {"volts": 14.5, "amps": 0.2}, "gi": {"volts": 13.0, "amps": 0.15}}
+SRCS = {m: m.__file__ for m in (SVC, CL, KA, INS)}
+FIND_S = 0.1          # the service's look for a missing supply, sped up
 
 
 class Fail(Exception):
@@ -105,19 +108,17 @@ class Bench:
 
     n = 0
 
-    def __init__(self, sim=None, holder=(GI, ME, None), **cfg_kw):
+    def __init__(self, sim=None, holder=(GI, ME, None), plugged=True, **cfg_kw):
         Bench.n += 1
         self.name = "b%d" % Bench.n
         self.dir = os.path.join(SCRATCH, self.name)
         os.makedirs(self.dir)
-        self.sim = (sim or FakeKA3005P()).start()
         self.fs = FakeSerial(os.path.join(self.dir, "dev"))
-        tty = os.path.basename(self.sim.port)
-        link = self.fs.add(tty, SUPPLY_IDS["vid"], SUPPLY_IDS["pid"],
-                           serial=SUPPLY_IDS["serial"], interface=0, interfaces=1)
-        os.remove(link)
-        os.symlink(self.sim.port, link)
         self.fs.install(SD)
+        self.sim = self.link = None
+        self.spare = sim or FakeKA3005P()
+        if plugged:
+            self.plug()
         self.log = os.path.join(self.dir, "bench-log.jsonl")
         BL.init(self.log, GI)
         if holder:
@@ -126,20 +127,42 @@ class Bench:
             "device": dict(SUPPLY_IDS, interface=0),
             "idn_prefix": "KORAD KA3005P",
             "absolute": {"volts": 14.5, "amps": 0.2},
-            "suites": dict(SUITES),
             "socket": "%s.sock" % self.name,
             "log": os.path.join(self.dir, "service.jsonl"),
-            "journals": os.path.join(self.dir, "supply-log"),
+            "journals": os.path.join(self.dir, "journals"),
             "bench_log": self.log,
-            "lock_poll_s": 0.05, "over_tolerance_v": 0.5,
+            "lock_poll_s": 0.05,
             "settle_tolerance_v": 0.2,
             "socket_mode": "0660",
         }
         self.cfg.update(cfg_kw)
         self.svc = self.srv = None
 
+    def plug(self, sim=None):
+        """The supply plugged in: a simulated supply on a new pty, and a
+        by-id link to it with the supply's USB IDs."""
+        self.sim = (sim or self.spare or FakeKA3005P()).start()
+        self.spare = None
+        tty = os.path.basename(self.sim.port)
+        old = os.path.join(self.fs.root, "class", "tty", tty)
+        if os.path.isdir(old):      # a pty number used again after an unplug
+            shutil.rmtree(old)
+        self.link = self.fs.add(tty, SUPPLY_IDS["vid"], SUPPLY_IDS["pid"],
+                                serial=SUPPLY_IDS["serial"], interface=0,
+                                interfaces=1)
+        os.remove(self.link)
+        os.symlink(self.sim.port, self.link)
+        return self.sim
+
+    def unplug(self):
+        """The supply unplugged: its by-id link gone, and its pty's master
+        closed, so the service's port fails (EIO)."""
+        os.remove(self.link)
+        self.sim.stop()
+        self.link = None
+
     def start(self):
-        self.svc = SVC.Service(dict(self.cfg), driver_kw=FAST)
+        self.svc = SVC.Service(dict(self.cfg), driver_kw=FAST, find_s=FIND_S)
         self.srv = SVC.serve(self.svc)
         return self
 
@@ -147,8 +170,8 @@ class Bench:
         self.stop_service()
         return self.start()
 
-    def client(self, role=GI, pid=ME, suite="full"):
-        return CL.Supply(role, pid, suite, socket_path=self.cfg["socket"],
+    def client(self, role=GI, pid=ME):
+        return CL.Supply(role, pid, socket_path=self.cfg["socket"],
                          timeout_s=10, settle_poll_s=0.05)
 
     def stop_service(self):
@@ -161,7 +184,8 @@ class Bench:
             self.stop_service()
         finally:
             self.fs.uninstall()
-            self.sim.stop()
+            if self.sim is not None:
+                self.sim.stop()
 
     def log_entries(self):
         return entries(self.cfg["log"])
@@ -187,7 +211,7 @@ CHILD = r"""
 import json, sys
 sys.path.insert(0, sys.argv[1])
 from vtrux_bench.supply import client as CL
-s = CL.Supply(sys.argv[2], int(sys.argv[3]), "full", socket_path=sys.argv[4])
+s = CL.Supply(sys.argv[2], int(sys.argv[3]), socket_path=sys.argv[4])
 try:
     r = s.set(volts=float(sys.argv[5]))
     print(json.dumps({"ok": True, "read_back": r["read_back"]}))
@@ -275,31 +299,31 @@ def test_k2_exclusive():
 @only_linux
 def test_k2_found_and_confirmed():
     """K2 with S1-S3: the supply is found by its USB IDs and confirmed by
-    *IDN?; another identity, or no device matching, refuses; the start is
-    logged with the port and identity. The output left on is turned off at
-    the start, read back."""
-    with Bench(FakeKA3005P(idn="ACME PSU 1.0")) as b:
-        try:
+    *IDN?. Another identity, or no device matching, is no supply (K6a): the
+    service runs, logs it once, latches no fault, and sends no write. The
+    find is logged with the port and identity. The output left on is turned
+    off when the supply is found, read back."""
+    for kw, why in (({"sim": FakeKA3005P(idn="ACME PSU 1.0")}, "not the supply"),
+                    ({"device": dict(SUPPLY_IDS, serial="OTHERSERIAL", interface=0)},
+                     "no device matches")):
+        with Bench(**kw) as b:
             b.start()
-        except SVC.Refused as e:
-            check(e.kind == "idn", "refused as %s" % e.kind)
-        else:
-            raise Fail("a supply answering ACME PSU was accepted")
-    with Bench(device=dict(SUPPLY_IDS, serial="OTHERSERIAL", interface=0)) as b:
-        try:
-            b.start()
-        except SD.Refused as e:
-            check("no device matches" in str(e), str(e))
-        else:
-            raise Fail("a device with another serial was accepted")
+            time.sleep(4 * FIND_S)
+            miss = [e for e in b.log_entries() if e["kind"] == "supply-missing"]
+            check(len(miss) == 1 and why in miss[0]["why"],
+                  "the missing supply logged: %s" % miss)
+            check(b.svc.supply is None and b.svc.fault is None,
+                  "%s: supply %s, fault %s" % (why, b.svc.supply, b.svc.fault))
+            check(not [x for x in b.sim.sent() if not x.endswith("?")],
+                  "a write reached a device that is not the supply: %s" % b.sim.commands)
     sim = FakeKA3005P()
     sim.out = True
     with Bench(sim) as b:
         b.start()
-        start = [e for e in b.log_entries() if e["kind"] == "start"]
-        check(len(start) == 1 and start[0]["port"]["serial"] == "TESTSUPPLY01"
-              and start[0]["idn"].startswith("KORAD KA3005P"), "start record %s" % start)
-        check(not sim.out, "the output left on at start is still on")
+        found = [e for e in b.log_entries() if e["kind"] == "supply-found"]
+        check(len(found) == 1 and found[0]["port"]["serial"] == "TESTSUPPLY01"
+              and found[0]["idn"].startswith("KORAD KA3005P"), "found record %s" % found)
+        check(not sim.out, "the output left on is still on")
         check(any(e["kind"] == "off" for e in b.log_entries()), "no off record")
 
 
@@ -326,15 +350,14 @@ def test_k1_protocol():
 
 @only_linux
 def test_k3_absolute():
-    """K3's absolute tier (K10's first item): 20 V against 14.5 V, and
-    0.3 A against 0.2 A, are refused and logged, and nothing reaches the
-    supply, even for a suite whose own limits are above them (made here
-    without load_config, which refuses such a suite). A setpoint above the
-    limit left on the supply (its front panel) stops the output being turned
-    on. At the limit is accepted."""
-    with Bench(suites=dict(SUITES, over={"volts": 20.0, "amps": 0.3})) as b:
+    """K3, one tier (K10's first item): 20 V against 14.5 V, and 0.3 A
+    against 0.2 A, are refused and logged, and nothing reaches the supply.
+    A setpoint above the limit left on the supply (its front panel) stops
+    the output being turned on. At the limit is accepted, and any value
+    within it needs no change to the configuration."""
+    with Bench() as b:
         b.start()
-        c = b.client(suite="over")
+        c = b.client()
         refused(c.set, volts=20.0, kind="limit")
         refused(c.set, amps=0.3, kind="limit")
         refused(c.set, volts=-1.0, kind="limit")
@@ -342,7 +365,7 @@ def test_k3_absolute():
               "a refused setpoint reached the supply: %s" % b.sim.commands)
         k3 = [e for e in b.log_entries() if e.get("rule") == "K3"]
         check(len(k3) == 3, "%d K3 refusals logged, not 3" % len(k3))
-        check(all("absolute" in e["why"] for e in k3[:2]), "the tier named: %s" % k3)
+        check(all("the limit" in e["why"] for e in k3[:2]), "the limit named: %s" % k3)
         b.sim.vset = 20.0
         refused(c.output, True, kind="limit")
         check(b.sim.sent("OUT1") == [] and not b.sim.out, "OUT1 reached the supply")
@@ -351,69 +374,68 @@ def test_k3_absolute():
 
 
 @only_linux
-def test_k3_suite():
-    """K3's suite tier (K10's second item): a suite's own limits, below the
-    absolute ones, refuse a request above them, logged, with nothing sent.
-    A set or an output on naming no suite, or a suite the configuration
-    does not hold, is refused and logged. A front-panel setpoint above the suite's limit
-    stops OUT1. Reads need no suite."""
+def test_gate_unwritable():
+    """The gate (user, 2026-11-29): a journal write that fails inside the
+    read of the setpoints before OUT1 turns the output off (K9), and the
+    request then sends nothing more: OUT1 never goes out, the request is
+    refused, and no holder is named as having turned the output on. Run
+    as a user other than root."""
     with Bench() as b:
         b.start()
-        c = b.client(suite="gi")
-        refused(c.set, volts=13.5, kind="limit")
-        refused(c.set, amps=0.18, kind="limit")
-        check(b.sim.sent("VSET1:") == [] and b.sim.sent("ISET1:") == [],
-              "a refused setpoint reached the supply: %s" % b.sim.commands)
-        k3 = [e for e in b.log_entries() if e.get("rule") == "K3"]
-        check(len(k3) == 2 and all("suite gi" in e["why"] for e in k3),
-              "the suite refusals logged: %s" % k3)
-        for suite in ("nosuch", None):
-            refused(b.client(suite=suite).set, volts=5.0, kind="suite")
-        refused(b.client(suite="nosuch").output, True, kind="suite")
-        check(len([e for e in b.log_entries() if e.get("rule") == "K3-suite"]) == 3,
-              "the unknown suites not logged")
-        check(b.sim.sent("VSET1:") == [] and b.sim.sent("OUT") == [],
-              "an unknown suite's write reached the supply")
-        b.sim.vset = 13.5
-        refused(c.output, True, kind="limit")
-        check(b.sim.sent("OUT1") == [] and not b.sim.out, "OUT1 reached the supply")
-        c.set(volts=13.0, amps=0.15)
-        check(b.sim.vset == 13.0 and b.sim.iset == 0.15, "the suite's limit refused")
-        check(b.client(suite=None).read()["volts_set"] == 13.0, "a read refused")
+        c = b.client()
+        c.set(volts=12.0, amps=0.1)
+        sup = b.svc.supply
+        real = sup.voltage_set
+
+        def vset():
+            os.chmod(b.cfg["log"], 0o444)
+            return real()
+        sup.voltage_set = vset
+        try:
+            refused(c.output, True, kind="log")
+        finally:
+            sup.voltage_set = real
+            os.chmod(b.cfg["log"], 0o644)
+        time.sleep(0.1)     # the simulator logs a command after 10 ms of quiet
+        check(b.sim.sent("OUT1") == [] and not b.sim.out,
+              "OUT1 went out after the log could not be written: %s"
+              % b.sim.commands[-6:])
+        check(b.svc.on_by is None and b.svc.fault is None,
+              "on_by %s, fault %s" % (b.svc.on_by, b.svc.fault))
 
 
 @only_linux
-def test_k3_off_no_suite():
-    """K3 needs a suite only where a limit is checked. An output off naming
-    no suite, or a suite the configuration does not hold, turns the output
-    off, read back, with no fault and no K3 refusal. An output off is still
-    refused for a non-holder (K7) and under a fault (K6), with nothing
-    sent."""
-    for suite in (None, "nosuch"):
-        with Bench() as b:
-            b.start()
-            b.client(suite="gi").run_start(12.0, 0.1)
-            r = b.client(suite=suite).output(False)
-            check(r["read_back"]["on"] is False and not b.sim.out,
-                  "an off naming suite %r left the output on" % (suite,))
-            check(b.svc.fault is None, "an off with suite %r latched: %s"
-                  % (suite, b.svc.fault))
-            check(not [e for e in b.log_entries() if e.get("rule") == "K3-suite"],
-                  "an off refused for its suite")
-    with Bench() as b:
+def test_gate_fault():
+    """The gate: a fault that latches inside the request's own bench-log
+    check (K7's read of the lock, where K8a turns the output off and the
+    off does not read back) stops that same request: the setpoint is never
+    sent. The first fault is kept: a later one is logged as "fault-again"
+    and does not replace it. The watch is slowed here, so the request's own
+    check is the one that sees the new line."""
+    with Bench(lock_poll_s=60) as b:
         b.start()
-        b.client().run_start(12.0, 0.1)
-        n = len(b.sim.sent("OUT0"))
-        refused(b.client(CI, ME, suite=None).output, False, kind="holder")
-        check(len(b.sim.sent("OUT0")) == n and b.sim.out,
-              "a non-holder's off reached the supply")
-        b.sim.vset_offset = 0.5
-        refused(b.client().set, volts=11.0, kind="fault")
-        b.sim.vset_offset = 0.0
-        n = len(b.sim.commands)
-        refused(b.client(suite=None).output, False, kind="fault")
-        check(not [x for _, x in b.sim.commands[n:] if not x.endswith("?")],
-              "an off under a fault reached the supply")
+        c = b.client()
+        c.run_start(12.0, 0.1)
+        b.sim.off_fails = 10 ** 6
+        b.svc.keeps = lambda ev: False
+        BL.write(b.log, {"event": "request", "who": CI, "note": "supply test"})
+        n = len(b.sim.sent("VSET1:"))
+        refused(c.set, volts=11.0, kind="fault")
+        del b.svc.keeps
+        time.sleep(0.1)     # the simulator logs a command after 10 ms of quiet
+        check(len(b.sim.sent("VSET1:")) == n,
+              "VSET1 went out after a fault latched in the holder check: %s"
+              % b.sim.commands[-6:])
+        f = b.svc.fault
+        check(f is not None and f["reason"] == "readback"
+              and f["detail"]["what"] == "OUT0" and f["off_read_back"] is False,
+              "the fault from the holder check: %s" % f)
+        with b.svc.mu:
+            b.svc.trip("watch", error="a later fault made up by the test")
+        check(b.svc.fault is f and f["reason"] == "readback",
+              "the first fault was replaced: %s" % b.svc.fault)
+        check(any(e["kind"] == "fault-again" for e in b.log_entries()),
+              "the later fault not logged")
 
 
 def _send_fails(b, prefix):
@@ -522,10 +544,12 @@ def test_k4_output_on():
 
 
 @only_linux
-def test_k5_no_poll():
-    """K5: the service does not read the supply between requests. With the
-    output on and no request for 0.5 s, nothing is sent; an over-voltage
-    that appears then is found at the next write, not before."""
+def test_k5_not_checked():
+    """K5 (user, 2026-11-29): the measured output is not checked. The
+    service does not read the supply between requests (0.5 s with the
+    output on and no request: nothing sent), sends no VOUT1? at a write,
+    and a measured voltage far from the setpoint (3 V over) at a write is
+    no fault. A read still measures the output, logged with its time."""
     with Bench() as b:
         b.start()
         c = b.client()
@@ -535,79 +559,15 @@ def test_k5_no_poll():
         polled = [x for _, x in b.sim.commands[n:]]
         check(polled == [], "the service read the supply between requests: %s" % polled)
         b.sim.vout_extra = 3.0
-        time.sleep(0.3)
-        check(b.svc.fault is None and b.sim.out, "a trip with no write: %s" % b.svc.fault)
-        refused(c.set, amps=0.1, kind="fault")
-        _tripped(b, "over-voltage")
-
-
-@only_linux
-def test_k5_check():
-    """K5 at each write: a measured voltage above the commanded one plus the
-    tolerance trips, and so does one above the absolute limit though within
-    the tolerance; one within both does not. Measurements are logged with
-    their time."""
-    with Bench() as b:
-        b.start()
-        c = b.client()
-        c.run_start(10.0, 0.1)
-        b.sim.vout_extra = 0.3
-        c.set(amps=0.1)
-        check(b.svc.fault is None, "within tolerance tripped: %s" % b.svc.fault)
-        b.sim.vout_extra = 3.0
-        refused(c.set, amps=0.1, kind="fault")
-        _tripped(b, "over-voltage")
-        check(b.svc.fault["detail"]["measured"] == 13.0, b.svc.fault)
+        c.set(amps=0.12)
+        c.set(volts=11.0)
+        check(b.svc.fault is None and b.sim.out,
+              "a measured voltage tripped: %s" % b.svc.fault)
+        sent = [x for _, x in b.sim.commands[n:]]
+        check("VOUT1?" not in sent, "VOUT1? sent at a write: %s" % sent)
+        check(c.read()["volts_out"] == 14.0, "the read's measurement")
         m = [e for e in b.log_entries() if e["kind"] == "measure"]
         check(m and all("ts" in e and "." in e["ts"] for e in m), "measurements")
-    with Bench() as b:
-        b.start()
-        c = b.client()
-        c.run_start(14.4, 0.1)
-        b.sim.vout_extra = 0.3
-        refused(c.set, amps=0.1, kind="fault")
-        _tripped(b, "over-voltage")
-
-
-@only_linux
-def test_k5_step_down():
-    """K5 at a step down: the output falls over 1 s, so just after a step
-    from 12 V to 10 V it still measures near 12 V. The check uses the higher
-    of the setpoints before and after the write, so this is not a fault;
-    the next write, once it has fallen, checks against 10 V. A step up to
-    12 V is checked against 12 V."""
-    sim = FakeKA3005P()
-    sim.fall_s = 1.0
-    with Bench(sim) as b:
-        b.start()
-        c = b.client()
-        c.run_start(12.0, 0.1)
-        c.set(volts=10.0)
-        check(b.svc.fault is None, "the fall after a step down tripped: %s" % b.svc.fault)
-        time.sleep(1.1)
-        c.set(amps=0.1)
-        check(b.svc.fault is None and b.sim.out, "after the fall: %s" % b.svc.fault)
-        c.set(volts=12.0)
-        check(b.svc.fault is None and b.sim.out, "a step up to 12 V tripped: %s"
-              % b.svc.fault)
-        c.set(volts=10.0)
-        time.sleep(1.1)
-        b.sim.vout_extra = 0.8
-        refused(c.set, amps=0.1, kind="fault")
-        _tripped(b, "over-voltage")
-
-
-@only_linux
-def test_k5_unreadable():
-    """K5: a garbled or missing measurement at a write trips as K4 does."""
-    for knob in ("garble", "garble_ascii", "mute"):
-        with Bench() as b:
-            b.start()
-            c = b.client()
-            c.run_start(12.0, 0.1)
-            getattr(b.sim, knob).add("VOUT1?")
-            refused(c.set, amps=0.1, kind="fault")
-            _tripped(b, "measure")
 
 
 @only_linux
@@ -639,38 +599,31 @@ def test_k6_latched():
 
 
 @only_linux
-def test_k6_off_retry():
-    """K6: when a fault latches and the output does not read back off, the
-    off command is sent again and read back, each attempt logged, until it
-    reads off. Here the supply ignores the first three OUT0s."""
+def test_k6_no_retry():
+    """K6 (user, 2026-11-29): when a fault latches and the output does not
+    read back off, the fault records it (off_read_back false), and the off
+    is not retried: one OUT0, and none in the next 0.5 s."""
     with Bench() as b:
         b.start()
         c = b.client()
         c.run_start(12.0, 0.1)
-        SVC.OFF_RETRY_S = 0.05
-        b.sim.off_fails = 3
+        b.sim.off_fails = 10 ** 6
         b.sim.vset_offset = 0.5
         n = len(b.sim.sent("OUT0"))
         refused(c.set, volts=11.0, kind="fault")
-        check(b.svc.fault["off_read_back"] is False, "the first off read back off")
-        wait_for(lambda: not b.sim.out, "the output off after the retries", 5)
-        wait_for(lambda: b.svc.fault["off_read_back"] is True, "the fault's off", 2)
-        tries = [e for e in b.log_entries() if e["kind"] == "off-retry"]
-        check([e["off"] for e in tries] == [False, False, True]
-              and [e["attempt"] for e in tries] == [1, 2, 3],
-              "the attempts logged: %s" % tries)
-        check(len(b.sim.sent("OUT0")) - n == 4, "OUT0 sent %d times, not 4"
+        check(b.svc.fault["off_read_back"] is False,
+              "an off that did not take recorded as off: %s" % b.svc.fault)
+        time.sleep(0.5)
+        check(len(b.sim.sent("OUT0")) - n == 1, "OUT0 sent %d times, not once"
               % (len(b.sim.sent("OUT0")) - n))
-        check(b.sim.sent("OUT1").count("OUT1") == 1, "OUT1 sent again")
 
 
 @only_linux
 def test_k6_stop():
     """K6 at a stop (user, 2026-11-28): the service always sends the off
     command once more and reads it back, and logs the result: with the
-    output on, with a fault latched and the output already off, and while
-    the off retry runs. The retry ends at the stop, logged, before that
-    last off."""
+    output on, with a fault latched and the output already off, and with a
+    fault whose off did not take."""
     with Bench() as b:
         b.start()
         b.client().run_start(12.0, 0.1)
@@ -697,28 +650,22 @@ def test_k6_stop():
         b.start()
         c = b.client()
         c.run_start(12.0, 0.1)
-        SVC.OFF_RETRY_S = 0.05
         b.sim.off_fails = 10 ** 6
         b.sim.vset_offset = 0.5
         refused(c.set, volts=11.0, kind="fault")
-        wait_for(lambda: any(e["kind"] == "off-retry" for e in b.log_entries()),
-                 "the off retry", 2)
-        b.stop_service()
-        kinds = [e["kind"] for e in b.log_entries()]
-        check("off-retry-stopped" in kinds and "stop-off" in kinds
-              and kinds.index("off-retry-stopped") < kinds.index("stop-off"),
-              "the retry's end and the stop's off: %s" % kinds[-6:])
-        so = [e for e in b.log_entries() if e["kind"] == "stop-off"]
-        check(so[0]["off"] is False, "an off that did not take logged as off: %s" % so)
         n = len(b.sim.sent("OUT0"))
-        time.sleep(0.3)
-        check(len(b.sim.sent("OUT0")) == n, "OUT0 still sent after the stop")
+        b.stop_service()
+        so = [e for e in b.log_entries() if e["kind"] == "stop-off"]
+        check(len(b.sim.sent("OUT0")) - n == 1 and len(so) == 1
+              and so[0]["off"] is False and so[0]["fault"] is True,
+              "the stop's off after an off that did not take: %s" % so)
 
 
 @only_linux
-def test_k5_watch_error():
-    """K5 (user, 2026-11-28): an error in the service's own bench-log check
-    (K8a) that is not one of K8a's cases, while the output is on, turns it
+def test_k8a_watch_error():
+    """K8a (user, 2026-11-28; moved from K5 on 2026-11-29): an error in the
+    service's own bench-log check that is not one of K8a's cases, while the
+    output is on, turns it
     off, read back, and latches a fault ("watch"). Here the check of a new
     line (another role's request) raises. With the output off, an error in
     the check (here the whole check replaced) is logged and nothing
@@ -730,7 +677,9 @@ def test_k5_watch_error():
         b.client().run_start(12.0, 0.1)
         b.svc.keeps = boom
         BL.write(b.log, {"event": "request", "who": CI, "note": "supply test"})
-        wait_for(lambda: b.svc.fault is not None, "the watch's trip", 2)
+        # the fault is latched before its off is sent; wait for the off too
+        wait_for(lambda: b.svc.fault is not None
+                 and b.svc.fault["off_read_back"] is not None, "the watch's trip", 2)
         del b.svc.keeps
         _tripped(b, "watch")
         check(b.svc.fault["off_read_back"] is True, "the watch's off: %s" % b.svc.fault)
@@ -745,6 +694,79 @@ def test_k5_watch_error():
                  "the watch's error", 2)
         del b.svc.check_lock
         check(b.svc.fault is None, "an error with the output off latched: %s" % b.svc.fault)
+
+
+@only_linux
+def test_k6a_no_supply():
+    """K6a (K10's second item): the service starts with the supply
+    unplugged, with no fault and no exit. Reads and hello say there is no
+    supply; writes are refused; the absence is logged once however often it
+    looks. When the supply is plugged in, it is found within a few looks,
+    confirmed by *IDN?, and its output, left on, is turned off and read
+    back. Writes then work."""
+    with Bench(plugged=False) as b:
+        b.start()
+        c = b.client()
+        r = c.read()
+        check(r["supply"] is False and r["fault"] is None, "the read: %s" % r)
+        check(c.hello()["supply"] is False, "hello says a supply")
+        refused(c.set, volts=5.0, kind="no-supply")
+        refused(c.output, True, kind="no-supply")
+        refused(c.run_start, 12.0, 0.1, kind="no-supply")
+        time.sleep(5 * FIND_S)
+        miss = [e for e in b.log_entries() if e["kind"] == "supply-missing"]
+        check(len(miss) == 1, "%d supply-missing entries, not 1" % len(miss))
+        sim = FakeKA3005P()
+        sim.out = True
+        b.plug(sim)
+        wait_for(lambda: b.svc.supply is not None, "the supply found", 3)
+        wait_for(lambda: not sim.out, "the output turned off when found", 2)
+        check(sim.sent()[:1] == ["*IDN?"], "the first command: %s" % sim.sent()[:3])
+        check(b.svc.fault is None, "a fault at the find: %s" % b.svc.fault)
+        c.set(volts=5.0)
+        check(sim.vset == 5.0, "a write after the find")
+
+
+@only_linux
+def test_k6a_lost():
+    """K6a (K10's third item): the supply lost while the service runs (its
+    port fails). With the output off: the port is closed, the loss logged
+    once, no fault, writes refused; the supply plugged back in is found
+    again and writes work. With the output turned on by the holder: a fault
+    latches ("lost", off not read back), and stays after the supply is
+    found again, whose output is turned off."""
+    with Bench() as b:
+        b.start()
+        c = b.client()
+        c.set(volts=5.0, amps=0.1)
+        b.unplug()
+        refused(c.set, volts=6.0, kind="no-supply")
+        refused(c.set, volts=6.0, kind="no-supply")
+        lost = [e for e in b.log_entries() if e["kind"] == "supply-lost"]
+        check(len(lost) == 1 and b.svc.fault is None and b.svc.supply is None,
+              "lost %s, fault %s" % (lost, b.svc.fault))
+        check(c.read()["supply"] is False, "a read says a supply")
+        sim = b.plug()
+        wait_for(lambda: b.svc.supply is not None, "the supply found again", 3)
+        c.set(volts=6.0)
+        check(sim.vset == 6.0 and b.svc.fault is None, "a write after the find")
+    with Bench() as b:
+        b.start()
+        c = b.client()
+        c.run_start(12.0, 0.1)
+        b.unplug()
+        refused(c.set, volts=11.0, kind="no-supply")
+        f = b.svc.fault
+        check(f is not None and f["reason"] == "lost" and f["off_read_back"] is False,
+              "the fault for a supply lost with the output on: %s" % f)
+        check(b.svc.on_by is None, "on_by kept: %s" % b.svc.on_by)
+        sim = FakeKA3005P()
+        sim.out = True
+        b.plug(sim)
+        wait_for(lambda: b.svc.supply is not None, "the supply found again", 3)
+        wait_for(lambda: not sim.out, "the output turned off when found", 2)
+        refused(c.set, volts=5.0, kind="fault")
+        check(b.svc.fault is f, "the fault replaced: %s" % b.svc.fault)
 
 
 @only_linux
@@ -884,7 +906,7 @@ from vtrux_bench.supply import client as CL
 go = sys.argv[3] + ".go"
 while not os.path.exists(go):
     time.sleep(0.02)
-CL.Supply(sys.argv[2], os.getpid(), "full", socket_path=sys.argv[4]).run_start(12.0, 0.1)
+CL.Supply(sys.argv[2], os.getpid(), socket_path=sys.argv[4]).run_start(12.0, 0.1)
 open(sys.argv[3] + ".on", "w").close()
 time.sleep(60)
 """
@@ -1100,17 +1122,19 @@ def test_k9_unwritable():
 
 @only_linux
 def test_config():
-    """The configuration holding both tiers of limits (K3) must be owned by
-    root and writable by nobody else; a malformed one refuses: a suite
-    above the absolute limits, a missing suites, and the keys removed on
-    2026-11-28 (poll_s, K5's poll; settle_timeout_s, K8's timeout, now
-    fixed; protection and protection_bits, K8b's read-back, gone)."""
+    """The configuration holding the limits (K3) must be owned by root and
+    writable by nobody else; a malformed one refuses, and so do the keys
+    removed on 2026-11-28 (poll_s, settle_timeout_s, protection,
+    protection_bits) and on 2026-11-29 (suites, K3's second tier;
+    over_tolerance_v, K5's check). With no journals key, the holders' files
+    go in the log's own folder (K9), and the socket is open to every local
+    user (K2, mode 0666)."""
     d = os.path.join(SCRATCH, "config")
     os.makedirs(d, exist_ok=True)
     good = {"device": dict(SUPPLY_IDS, interface=0), "idn_prefix": "KORAD",
-            "absolute": {"volts": 14.5, "amps": 0.2}, "suites": dict(SUITES),
-            "socket": "s", "log": "l", "journals": "j", "bench_log": "b",
-            "lock_poll_s": 1, "over_tolerance_v": 0.5, "settle_tolerance_v": 0.2}
+            "absolute": {"volts": 14.5, "amps": 0.2},
+            "socket": "s", "log": "/var/log/vtrux-supply/service.jsonl",
+            "bench_log": "b", "lock_poll_s": 1, "settle_tolerance_v": 0.2}
     p = os.path.join(d, "config.json")
     with open(p, "w") as f:
         json.dump(good, f)
@@ -1122,14 +1146,18 @@ def test_config():
     else:
         if os.getuid() != 0:
             raise Fail("a configuration owned by uid %d was accepted" % os.getuid())
-    SVC.load_config(p, require_root=False)
-    for bad in ({"absolute": {"volts": 14.5}}, {"lock_poll_s": 0}, {"extra": 1},
+    cfg = SVC.load_config(p, require_root=False)
+    check(cfg["journals"] == "/var/log/vtrux-supply"
+          and cfg["socket_mode"] == "0666", "the defaults: journals %r, "
+          "socket_mode %r" % (cfg["journals"], cfg["socket_mode"]))
+    for bad in ({"absolute": {"volts": 14.5}}, {"absolute": {"volts": 31, "amps": 0.2}},
+                {"lock_poll_s": 0}, {"extra": 1},
                 {"poll_s": 0.5}, {"settle_timeout_s": 3},
                 {"protection": {"ovp": False, "ocp": False}},
                 {"protection_bits": {"ovp": None, "ocp": None}},
-                {"suites": {"gi": {"volts": 20.0, "amps": 0.1}}},
-                {"suites": {"gi": {"volts": 12.0, "amps": 0.3}}},
-                {"suites": None}):
+                {"suites": {"gi": {"volts": 12.0, "amps": 0.1}}},
+                {"over_tolerance_v": 0.5}, {"socket_mode": 666},
+                {"settle_tolerance_v": None}):
         cfg = dict(good, **bad)
         for k in [k for k, v in bad.items() if v is None]:
             cfg.pop(k)
@@ -1142,14 +1170,72 @@ def test_config():
         raise Fail("a malformed configuration was accepted: %s" % bad)
 
 
+@only_linux
+def test_install_helper():
+    """The install helper (SUPPLY-INSTALL.md) finds the supply by its USB
+    manufacturer string, reading sysfs only: no supply, or two, refuses.
+    The udev rule and the configuration it writes carry the USB IDs it
+    read; the rule keeps ModemManager off the port; the configuration
+    loads (journals in the log's folder, K9); a file that exists already is
+    not replaced."""
+    Bench.n += 1
+    d = os.path.join(SCRATCH, "install%d" % Bench.n)
+    os.makedirs(d)
+    fs = FakeSerial(os.path.join(d, "dev"))
+    fs.install(SD)
+
+    def add(tty, serial, maker, usb):
+        fs.add(tty, "0416", "5011", serial=serial, usb=usb)
+        with open(os.path.join(fs.root, "devices", "usb1", usb, "manufacturer"),
+                  "w") as f:
+            f.write(maker + "\n")
+    try:
+        add("ttyACM5", "BOARDSERIAL", "Espressif", "1-5")
+        try:
+            INS.find()
+        except INS.Refused:
+            pass
+        else:
+            raise Fail("a board was taken for the supply")
+        add("ttyACM6", "SUPPLYSERIAL", "Korad Usb", "1-6")
+        check(INS.find()["serial"] == "SUPPLYSERIAL", "the supply not found")
+        rule = os.path.join(d, "90-vtrux-supply.rules")
+        check(INS.main(["udev-rule", "--out", rule]) == 0, "the rule refused")
+        with open(rule) as f:
+            text = f.read()
+        for part in ('ATTRS{idVendor}=="0416"', 'ATTRS{serial}=="SUPPLYSERIAL"',
+                     'OWNER="vtrux-supply"', 'MODE="0600"',
+                     'ENV{ID_MM_DEVICE_IGNORE}="1"'):
+            check(part in text, "the rule lacks %s: %s" % (part, text))
+        check(INS.main(["udev-rule", "--out", rule]) == 2, "an existing rule replaced")
+        conf = os.path.join(d, "config.json")
+        check(INS.main(["config", "--bench-log", "/b/bench-log.jsonl",
+                        "--out", conf]) == 0, "the configuration refused")
+        cfg = SVC.load_config(conf, require_root=False)
+        check(cfg["device"]["serial"] == "SUPPLYSERIAL"
+              and cfg["bench_log"] == "/b/bench-log.jsonl"
+              and cfg["journals"] == "/var/log/vtrux-supply"
+              and os.stat(conf).st_mode & 0o777 == 0o644,
+              "the configuration written: %s" % cfg)
+        add("ttyACM7", "SECONDSERIAL", "Korad Usb", "1-7")
+        try:
+            INS.find()
+        except INS.Refused:
+            pass
+        else:
+            raise Fail("two supplies accepted")
+    finally:
+        fs.uninstall()
+
+
 TESTS = [test_driver, test_k2_exclusive, test_k2_found_and_confirmed,
-         test_k1_protocol, test_k3_absolute, test_k3_suite, test_k3_off_no_suite,
-         test_k4_send_failed, test_k4_readback, test_k4_output_on, test_k5_no_poll, test_k5_check, test_k5_step_down,
-         test_k5_unreadable, test_k6_latched, test_k6_off_retry, test_k6_stop,
-         test_k5_watch_error, test_k7_holder,
+         test_k1_protocol, test_k3_absolute, test_gate_unwritable, test_gate_fault,
+         test_k4_send_failed, test_k4_readback, test_k4_output_on,
+         test_k5_not_checked, test_k6_latched, test_k6_no_retry, test_k6_stop,
+         test_k6a_no_supply, test_k6a_lost, test_k8a_watch_error, test_k7_holder,
          test_k7_claim, test_k8_sequence, test_k8_not_settled, test_k8a_off,
          test_k8a_unreadable, test_k8b_protection, test_k9_journal,
-         test_k9_unwritable, test_config]
+         test_k9_unwritable, test_config, test_install_helper]
 
 
 # ---- the mutants ----------------------------------------------------------
@@ -1200,53 +1286,46 @@ MUTANTS = {
     "test_k2_found_and_confirmed": [
         ("any *IDN? answer",
          _edit(SVC, "if not idn.startswith(self.cfg[\"idn_prefix\"]):", "if False:")),
-        ("the output left on at start",
-         _edit(SVC, 'self.turn_off("the output was on when the service started")', "pass")),
+        ("the output left on when found",
+         _edit(SVC, 'self.turn_off("the output was on when the service found the supply")',
+               "pass")),
+        ("a missing supply logged at each look",
+         _edit(SVC, '        if self.missing is None:\n            self.record("supply-missing"',
+               '        if True:\n            self.record("supply-missing"')),
     ],
     "test_k1_protocol": [
         ("any protocol",
          _edit(SVC, 'if req.get("v") != PROTOCOL:', "if False:")),
     ],
     "test_k3_absolute": [
-        ("the suite's limit over the absolute",
-         _edit(SVC, "lim = min(a[key], s[key])", "lim = s[key]")),
+        ("the limit ignored",
+         _edit(SVC, "if value is not None and not -EPS <= value <= a[key] + EPS:",
+               "if value is not None and value < -EPS:")),
         ("a negative setpoint accepted",
-         _edit(SVC, "if not -EPS <= value <= lim + EPS:", "if not value <= lim + EPS:")),
+         _edit(SVC, "if value is not None and not -EPS <= value <= a[key] + EPS:",
+               "if value is not None and not value <= a[key] + EPS:")),
         ("output on without the setpoint check",
-         _edit(SVC, 'self._check_limits(volts, amps, holder=h, suite=suite,\n'
+         _edit(SVC, '            self._check_limits(volts, amps, holder=h,\n'
                '                               what="output on at the setpoints read back")',
-               "pass")),
+               "            pass")),
         ("a refusal not logged",
-         _edit(SVC, 'self.record("refused", holder=holder, rule="K3", what=what, suite=suite,',
-               'False and self.record("refused", holder=holder, rule="K3", what=what, suite=suite,')),
+         _edit(SVC, 'self.record("refused", holder=holder, rule="K3", what=what,',
+               'False and self.record("refused", holder=holder, rule="K3", what=what,')),
     ],
-    "test_k3_suite": [
-        ("the suite tier ignored",
-         _edit(SVC, "lim = min(a[key], s[key])", "lim = a[key]")),
-        ("an unknown suite given the absolute limits",
-         _edit(SVC, 'lim = self.cfg["suites"].get(suite) if isinstance(suite, str) else None',
-               'lim = self.cfg["suites"].get(suite, self.cfg["absolute"]) '
-               'if isinstance(suite, str) else self.cfg["absolute"]')),
-        ("an unknown suite not logged",
-         _edit(SVC, 'self.record("refused", holder=h, rule="K3-suite", suite=suite,',
-               'False and self.record("refused", holder=h, rule="K3-suite", suite=suite,')),
-        ("the client sends no suite",
-         _edit(CL, '            req["suite"] = self.suite\n', '            pass\n')),
+    "test_gate_unwritable": [
+        ("the gate ignores an unwritable log",
+         _edit(SVC, '        if self.unwritable is not None:\n'
+               '            raise Refused("log", "the service cannot write',
+               '        if False:\n'
+               '            raise Refused("log", "the service cannot write')),
     ],
-    "test_k3_off_no_suite": [
-        ("an off needs a suite",
-         _edit(SVC, "            h = self.require_holder(req, peer)\n",
-               "            h = self.require_holder(req, peer)\n"
-               "            self.suite_limits(suite, h)\n")),
-        ("a non-holder's off accepted",
-         _edit(SVC, "            h = self.require_holder(req, peer)\n",
-               "            h = self.require_holder(req, peer) if req.get(\"on\") "
-               "is not False else {\"who\": role, \"pid\": pid, \"run\": None}\n")),
-        ("an off under a fault accepted",
-         _edit(SVC, "            if self.fault is not None:\n"
-               "                self.record(\"refused\", rule=\"K6\"",
-               "            if self.fault is not None and req.get(\"on\") is not False:\n"
-               "                self.record(\"refused\", rule=\"K6\"")),
+    "test_gate_fault": [
+        ("a write not through the gate",
+         _edit(SVC, "            self.send(what, name, *args, gated=True)",
+               "            self.send(what, name, *args, gated=False)")),
+        ("a later fault replaces the first",
+         _edit(SVC, "        if first:\n            self.fault = f\n",
+               "        self.fault = f\n")),
     ],
     "test_k4_send_failed": [
         ("a failed send not tripped",
@@ -1254,84 +1333,73 @@ MUTANTS = {
                '            raise Refused("fault", "%s could not be sent: %s" % (what, e))',
                "            raise")),
         ("VSET1 sent unguarded",
-         _edit(SVC, 'self.write("VSET1:%05.2f" % volts, sup.set_voltage, volts)',
-               'self.send("VSET1:%05.2f" % volts, sup.set_voltage, volts)')),
+         _edit(SVC, 'self.write("VSET1:%05.2f" % volts, "set_voltage", volts)',
+               'self.send("VSET1:%05.2f" % volts, "set_voltage", volts)')),
         ("ISET1 sent unguarded",
-         _edit(SVC, 'self.write("ISET1:%.3f" % amps, sup.set_current, amps)',
-               'self.send("ISET1:%.3f" % amps, sup.set_current, amps)')),
+         _edit(SVC, 'self.write("ISET1:%.3f" % amps, "set_current", amps)',
+               'self.send("ISET1:%.3f" % amps, "set_current", amps)')),
         ("the output write sent unguarded",
-         _edit(SVC, '        self.write("OUT1" if on else "OUT0", sup.output, on,\n'
+         _edit(SVC, '        self.write("OUT1" if on else "OUT0", "output", on,\n'
                '                   holder=holder_key(h) if on else None)',
-               '        self.send("OUT1" if on else "OUT0", sup.output, on)')),
+               '        self.send("OUT1" if on else "OUT0", "output", on)')),
     ],
     "test_k4_readback": [
         ("the read-back tolerance 1 V",
          _edit(SVC, "V_RES = 0.010 ", "V_RES = 1.000 ")),
         ("the output not read back",
-         _edit(SVC, "if sup.output_on(st) != on:", "if False:")),
-        ("a garbled ISET1? accepted",
-         _edit(SVC, '            self.trip("readback", what="ISET1?", want=amps, error=str(e))\n'
-               '            raise Refused("fault", "ISET1? read-back failed: %s" % e)',
-               "            got = amps")),
+         _edit(SVC, "if self.supply.output_on(st) != on:", "if False:")),
+        ("a garbled read-back accepted",
+         _edit(SVC, '            self.trip("readback", what=query, want=want, error=str(e))\n'
+               '            raise Refused("fault", "%s read-back failed: %s" % (query, e))',
+               "            got = want")),
         ("a trip leaves the output on",
-         _edit(SVC, '            self.send("OUT0", self.supply.output, False)\n'
+         _edit(SVC, '            self.send("OUT0", "output", False)\n'
                '            return not', '            return not')),
     ],
     "test_k4_output_on": [
         ("the output's state not checked",
-         _edit(SVC, "if sup.output_on(st) and self.on_by != holder_key(h):", "if False:")),
-        ("any holder's output accepted",
-         _edit(SVC, "if sup.output_on(st) and self.on_by != holder_key(h):",
-               "if sup.output_on(st) and self.on_by is None and False:")),
+         _edit(SVC, "if self.supply.output_on(st) and self.on_by != holder_key(h):",
+               "if False:")),
     ],
-    "test_k5_no_poll": [
+    "test_k5_not_checked": [
         ("the watch reads the output",
-         _edit(SVC, "                with self.mu:\n                    self.check_lock()\n",
-               "                with self.mu:\n                    self.check_lock()\n"
-               "                    self.ask(\"VOUT1?\", self.supply.voltage_out, "
-               "kind=\"measure\")\n")),
-        ("no measurement at a write",
-         _edit(SVC, '            vo = self.ask("VOUT1?", sup.voltage_out, kind="measure")',
-               "            vo = 0.0")),
-    ],
-    "test_k5_check": [
-        ("no commanded-voltage check",
-         _edit(SVC, "if vo > over + EPS or vo > a + EPS:", "if vo > a + EPS:")),
-        ("no absolute check",
-         _edit(SVC, "if vo > over + EPS or vo > a + EPS:", "if vo > over + EPS:")),
-    ],
-    "test_k5_step_down": [
-        ("the new setpoint alone",
-         _edit(SVC, 'set_v = [v for v in (volts_before, self.commanded["volts"]) '
-               'if v is not None]', 'set_v = [self.commanded["volts"]]')),
-        ("the old setpoint alone",
-         _edit(SVC, 'set_v = [v for v in (volts_before, self.commanded["volts"]) '
-               'if v is not None]', 'set_v = [volts_before or 0.0]')),
-    ],
-    "test_k5_unreadable": [
-        ("a failed measurement ignored",
-         _edit(SVC, '            self.trip("measure", what="VOUT1? after %s" % what, '
-               'error=str(e))\n            raise Refused("fault", "VOUT1? after %s could '
-               'not be read: %s" % (what, e))', "            vo = 0.0")),
+         _edit(SVC, "                    self.check_lock()\n            except Lost:",
+               "                    self.check_lock()\n"
+               "                    if self.supply is not None:\n"
+               "                        self.ask(\"VOUT1?\", \"voltage_out\", kind=\"measure\")\n"
+               "            except Lost:")),
+        ("a measured-voltage check at a write",
+         _edit(SVC, '            raise Refused("fault", "the output reads on after %s, and no write "\n'
+               '                          "by the holder turned it on" % what)\n',
+               '            raise Refused("fault", "the output reads on after %s, and no write "\n'
+               '                          "by the holder turned it on" % what)\n'
+               '        vo = self.ask("VOUT1?", "voltage_out", kind="measure")\n'
+               '        if vo > (self.commanded["volts"] or 0.0) + 0.5:\n'
+               '            self.trip("over-voltage", what=what, measured=vo)\n'
+               '            raise Refused("fault", "over-voltage")\n')),
     ],
     "test_k6_latched": [
-        ("a fault not checked on writes",
-         _edit(SVC, "            if self.fault is not None:\n"
-               "                self.record(\"refused\", rule=\"K6\"",
-               "            if False:\n                self.record(\"refused\", rule=\"K6\"")),
+        ("the gate ignores a fault",
+         _edit(SVC, '        if self.fault is not None:\n'
+               '            self.record("refused", rule="K6", what=what)',
+               '        if False:\n'
+               '            self.record("refused", rule="K6", what=what)')),
         ("a fault not recorded",
-         _edit(SVC, 'self.record("fault", holder=holder, fault=self.fault)', "pass")),
+         _edit(SVC, 'self.record("fault" if first else "fault-again", holder=holder, fault=f)',
+               "pass")),
     ],
-    "test_k6_off_retry": [
-        ("no off retry",
-         _edit(SVC, "        if not off:\n            self._start_off_retry()",
-               "        if False:\n            self._start_off_retry()")),
-        ("the retry gives up after one attempt",
-         _edit(SVC, '                self.record("off-retry", attempt=n, off=off, **detail)\n',
-               '                self.record("off-retry", attempt=n, off=off, **detail)\n'
-               '                return\n')),
-        ("the attempts not logged",
-         _edit(SVC, 'self.record("off-retry", attempt=n, off=off, **detail)', "pass")),
+    "test_k6_no_retry": [
+        ("the off retried",
+         _edit(SVC, '        f["off_read_back"] = self._off_once(detail)\n',
+               '        f["off_read_back"] = self._off_once(detail)\n'
+               '        for _ in range(3):\n'
+               '            if f["off_read_back"]:\n'
+               '                break\n'
+               '            f["off_read_back"] = self._off_once(detail)\n')),
+        ("an off that did not take recorded as off",
+         _edit(SVC, '        f["off_read_back"] = self._off_once(detail)\n',
+               '        self._off_once(detail)\n'
+               '        f["off_read_back"] = True\n')),
     ],
     "test_k6_stop": [
         ("no off at a stop under a fault",
@@ -1347,11 +1415,39 @@ MUTANTS = {
         ("the stop's off not logged",
          _edit(SVC, '                self.record("stop-off", holder=self.on_by, off=off,',
                '                False and self.record("stop-off", holder=self.on_by, off=off,')),
-        ("the retry runs on after a stop",
-         _edit(SVC, "        while not self.stopping.wait(OFF_RETRY_S):",
-               "        while not threading.Event().wait(OFF_RETRY_S):")),
     ],
-    "test_k5_watch_error": [
+    "test_k6a_no_supply": [
+        ("no supply stops the start",
+         _edit(SVC, "        try:\n            service.find()\n        except Lost:\n            pass\n",
+               "        service.find()\n"
+               "        if service.supply is None:\n"
+               "            raise Refused(\"idn\", \"no supply\")\n")),
+        ("no look after the start",
+         _edit(SVC, "                    if self.supply is None and time.monotonic() >= self.next_find:\n",
+               "                    if False:\n")),
+        ("a read with no supply refused",
+         _edit(SVC, '        if self.supply is None:\n            out["missing"] = self.missing\n'
+               '            return out\n', "")),
+    ],
+    "test_k6a_lost": [
+        ("a lost port taken as K4's",
+         _edit(SVC, "        except KA.PortError as e:\n            self.lost(e)\n",
+               "        except KeyError as e:\n            self.lost(e)\n")),
+        ("a lost port with the output off latches",
+         _edit(SVC, '        if holder is not None and self.fault is None:\n'
+               '            self.fault = {"ts": stamp(), "reason": "lost",',
+               '        if self.fault is None:\n'
+               '            self.fault = {"ts": stamp(), "reason": "lost",')),
+        ("a lost port with the output on does not latch",
+         _edit(SVC, '        if holder is not None and self.fault is None:\n'
+               '            self.fault = {"ts": stamp(), "reason": "lost",',
+               '        if False:\n'
+               '            self.fault = {"ts": stamp(), "reason": "lost",')),
+        ("the driver's end of file not a port failure",
+         _edit(KA, '                    raise PortError("the supply\'s port gives an end of file: "',
+               '                    raise SupplyError("the supply\'s port gives an end of file: "')),
+    ],
+    "test_k8a_watch_error": [
         ("a watch error with the output on ignored",
          _edit(SVC, "                    if self.on_by is not None and self.fault is None:\n",
                "                    if False:\n")),
@@ -1441,18 +1537,18 @@ MUTANTS = {
              ("a line that does not parse", '"not JSON" in str(e)'),
              ("a line that does not replay", '"breaks the rules" in str(e)'))],
     "test_k8b_protection": [
-        ("an OVP command at the start",
-         _edit(SVC, "        self.supply, self.port, self.idn = sup, found, idn\n",
-               "        self.supply, self.port, self.idn = sup, found, idn\n"
+        ("an OVP command when the supply is found",
+         _edit(SVC, "        self.supply, self.port, self.idn, self.missing = sup, found, idn, None\n",
+               "        self.supply, self.port, self.idn, self.missing = sup, found, idn, None\n"
                "        sup.send(\"OVP0\")\n")),
         ("an OCP command before OUT1",
          _edit(SVC, '            self.commanded = {"volts": volts, "amps": amps}\n',
                '            self.commanded = {"volts": volts, "amps": amps}\n'
-               '            sup.send("OCP1")\n')),
+               '            self.supply.send("OCP1")\n')),
         ("an OVP command at a fault",
-         _edit(SVC, '        off = self._off_once(detail)\n        self.fault = {',
-               '        self.supply.send("OVP1")\n'
-               '        off = self._off_once(detail)\n        self.fault = {')),
+         _edit(SVC, '        holder = self.on_by\n        f["off_read_back"] = self._off_once(detail)',
+               '        holder = self.on_by\n        self.supply.send("OVP1")\n'
+               '        f["off_read_back"] = self._off_once(detail)')),
         ("a protection call in the client",
          _edit(CL, "    # ---- K8", "    def protection(self, which, on):\n"
                "        return self.call(\"protection\", which=which, on=on)\n\n    # ---- K8")),
@@ -1476,12 +1572,14 @@ MUTANTS = {
                "            why, self.unwritable = self.unwritable, None",
                "        if False:\n            why, self.unwritable = self.unwritable, None")),
         ("an unwritable log latches",
-         _edit(SVC, "        if off:\n            self.on_by = None\n        elif self.fault is None:",
-               "        if False:\n            self.on_by = None\n        elif self.fault is None:")),
+         _edit(SVC, "        if off:\n            self.on_by = None\n"
+               "        elif self.fault is None and self.supply is not None:",
+               "        if False:\n            self.on_by = None\n"
+               "        elif self.fault is None and self.supply is not None:")),
         ("the output not turned off",
-         _edit(SVC, "            self.supply.output(False)\n"
-               "            off = not self.supply.output_on(self.supply.status())",
-               "            off = not self.supply.output_on(self.supply.status())")),
+         _edit(SVC, '            self._io("output", False)\n'
+               '            off = not self.supply.output_on(self._io("status"))',
+               '            off = not self.supply.output_on(self._io("status"))')),
     ],
     "test_config": [
         ("not root-owned accepted",
@@ -1489,12 +1587,31 @@ MUTANTS = {
                "if False:")),
         ("unknown keys accepted",
          _edit(SVC, "    if missing or extra:\n", "    if missing:\n")),
-        ("a suite above the absolute accepted",
-         _edit(SVC, '_limits(lim, "suites[%s]" % name, a["volts"], a["amps"])',
-               '_limits(lim, "suites[%s]" % name, 30, 5)')),
-        ("the protection keys accepted",
-         _edit(SVC, 'OPTIONAL = ("socket_mode",)',
-               'OPTIONAL = ("socket_mode", "protection", "protection_bits")')),
+        ("an absolute limit above the supply's accepted",
+         _edit(SVC, '_number(a, "volts", 0, 30, "absolute.")',
+               '_number(a, "volts", 0, 60, "absolute.")')),
+        ("the removed keys accepted",
+         _edit(SVC, 'OPTIONAL = ("socket_mode", "journals")',
+               'OPTIONAL = ("socket_mode", "journals", "suites", "over_tolerance_v", '
+               '"protection", "protection_bits")')),
+        ("the journals elsewhere by default",
+         _edit(SVC, 'cfg.setdefault("journals", os.path.dirname(os.path.abspath(cfg["log"])))',
+               'cfg.setdefault("journals", "/srv/supply-log")')),
+        ("the socket closed to other users by default",
+         _edit(SVC, 'cfg.setdefault("socket_mode", "0666")',
+               'cfg.setdefault("socket_mode", "0660")')),
+    ],
+    "test_install_helper": [
+        ("any manufacturer taken",
+         _edit(INS, 'if (manufacturer(e, root) or "").startswith(MANUFACTURER)]',
+               "if True]")),
+        ("two supplies accepted",
+         _edit(INS, "    if len(found) != 1:\n", "    if not found:\n")),
+        ("the rule without ModemManager's ignore",
+         _edit(INS, "'MODE=\"0600\", ENV{ID_MM_DEVICE_IGNORE}=\"1\"\\n')",
+               "'MODE=\"0600\"\\n')")),
+        ("the configuration without the bench log",
+         _edit(INS, '    cfg["bench_log"] = bench_log\n', "")),
     ],
 }
 

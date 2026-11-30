@@ -7,48 +7,54 @@ through client.py.
 It runs as a system service under its own user, from a pinned shared/main
 tag the user installs read-only (K1, K2). What the user installs, and how,
 is in shared/bench/SUPPLY-INSTALL.md. Why each rule is as it is:
-shared/bench/VALIDATION.md.
+shared/bench/VALIDATION.md. The rules guard against a session's mistakes,
+not against faults in the supply's hardware (user, 2026-11-29).
 
 The rules, and where each is enforced here:
 
+- The gate (`gate`): every command a write request sends to the supply,
+  query or write, passes it just before it goes out. If a fault is
+  latched (K6), the log or a journal cannot be written (K9), or there is
+  no supply (K6a), nothing is sent and the request is refused. The
+  service's own off commands (a fault, K8a, K9, a stop) do not pass it.
 - K1: every request carries `v`, the request protocol (supply.PROTOCOL).
   Any other version is refused (`dispatch`).
 - K2: the supply is found by its USB IDs (serial_dev, S1-S3), opened
   exclusively (ka3005p.open_port, TIOCEXCL), and confirmed by its `*IDN?`
-  answer (`open_supply`).
-- K3: two tiers, both in the root-owned configuration: `absolute`, and
-  `suites`, each suite's own limits, at or below the absolute ones. Every
-  set and every output on names its suite; a missing or unknown suite is
-  refused. An output off needs no suite, so it is never refused for one.
-  It is still refused for a non-holder (K7) and under a fault (K6). A
-  request above the
-  lower of the two tiers is refused and logged before anything is sent
+  answer (`find`). The socket is open to every local user
+  (`socket_mode`, 0666 by default); K7 limits who may write.
+- K3: one set of limits, `absolute`, in the root-owned configuration. A
+  request above it is refused and logged before anything is sent
   (`_check_limits`). Turning the output on reads the setpoints back first
-  and refuses if either is above them, so a setpoint left from the front
+  and refuses if either is above it, so a setpoint left from the front
   panel never goes out. The configuration must be owned by root and
   writable by nobody else (`load_config`).
 - K4: every setpoint, current-limit and output write is read back. A
   difference over the resolution (10 mV, 1 mA), or a garbled or missing
   answer, trips (`trip`): output off, read back, a latched fault. So does
   a write that cannot be sent (`write`): the output's state after it is
-  unknown. After
-  each write the output's state is read too: on, when no write by the
-  holder turned it on, trips (`after_write`).
-- K5: the output is not watched between requests; the supply's own
-  protection (K8b) acts while it is on. At each write the measured voltage
-  is read (`after_write`). Above the higher of the voltage setpoints before
-  and after the write plus `over_tolerance_v`, or above the absolute limit,
-  trips. So does a garbled or missing answer. If the bench-log check
-  (K8a) fails with any error other than K8a's cases while the output is
-  on, it trips too (`watch`).
-- K6: a latched fault refuses every write until the service restarts. It is
-  held in memory only, so a restart clears it and nothing else does. Each
-  fault goes to the log and the holder's journal. If the output does not
-  read back off when a fault latches, the off command is sent again and
-  read back every OFF_RETRY_S, each attempt logged, until it reads off or
-  the service stops (`_off_retry`). At a stop the off command is always
-  sent once more and read back, a latched fault included, and the result
-  logged (`close`).
+  unknown. After each write the output's state is read too: on, when no
+  write by the holder turned it on, trips (`after_write`).
+- K5: the measured output is not checked. The service does not watch the
+  output, and does not compare the measured voltage with the setpoint or
+  the limits. While the output is on, the supply's own protection (K8b)
+  acts.
+- K6: a latched fault refuses every write until the service restarts. It
+  is held in memory only, so a restart clears it and nothing else does.
+  The first fault is kept: a later one is logged ("fault-again") and does
+  not replace it. Each fault goes to the log and the holder's journal. If
+  the output does not read back off, the fault says so (`off_read_back`
+  false); the off is not retried. At a stop the off command is sent once
+  more and read back, a latched fault included, and the result logged
+  (`close`).
+- K6a: the service runs with no supply. Reads say there is none, and
+  writes are refused (the gate). It looks for the supply every FIND_S
+  (`find`, from the watch). When the supply appears, it is confirmed as
+  K2 says, and its output is turned off if it is on. If the port fails
+  (ka3005p.PortError: an OS error on the port, such as the device gone),
+  the service closes the port, logs it once and looks again (`lost`). A
+  fault latches only if a holder had turned the output on. A garbled or
+  missing answer on a live port is K4's.
 - K7: a write is accepted only when the bench lock shows the request's
   role and pid holding the bench, and the claimed pid is the connecting
   process or an ancestor of it, read from the socket's peer credentials
@@ -61,7 +67,8 @@ The rules, and where each is enforced here:
   withdrawals. A log that cannot be read or does not replay counts as not
   showing the holder: off, read back, writes refused until it replays, and
   no latched fault. The cases are: the file is missing, reading it fails,
-  or a line does not parse or does not replay (`check_lock`).
+  or a line does not parse or does not replay (`check_lock`). Any other
+  error in that check while the output is on trips (`watch`).
 - K8b: the user sets the supply's own OVP and OCP by hand on its front
   panel. The service never sets them and does not read them back: the
   supply has no query for them, and STATUS? has no bit for them. Nothing
@@ -69,16 +76,15 @@ The rules, and where each is enforced here:
   command.
 - K9: every command, read-back and measurement goes to the service's log
   and to the holder's journal, stamped with the time it was read. There is
-  one journal per holder (role, pid, run) in `journals`, the folder
-  `$REVERSE_IT_DIR/firmware/supply-log/` beside the bench log. The client
-  copies a run's entries into its record. If the log or a journal cannot
-  be written, the output goes off and is read back, every write is refused
-  until a write succeeds again, and no fault latches (`record`,
-  `_off_unwritable`).
+  one journal per holder (role, pid, run) in `journals`, by default the
+  log's own folder, /var/log/vtrux-supply/. The client copies a run's
+  entries into its record. If the log or a journal cannot be written, the
+  output goes off and is read back, every write is refused until a write
+  succeeds again, and no fault latches (`record`, `_off_unwritable`).
 
-Starting with the output on, the service turns it off: no holder is known to
-have turned it on. Stopping (SIGTERM, SIGINT) sends the off command and
-reads it back too, always (K6).
+Finding the supply with its output on, the service turns it off: no holder
+is known to have turned it on. Stopping (SIGTERM, SIGINT) sends the off
+command and reads it back too, always (K6).
 """
 
 import argparse
@@ -92,6 +98,7 @@ import socketserver
 import struct
 import sys
 import threading
+import time
 
 from vtrux_bench import bench_lock as BL
 from vtrux_bench import serial_dev as SD
@@ -101,13 +108,12 @@ from vtrux_bench.supply import ka3005p as KA
 V_RES = 0.010         # the supply's resolution: K4's read-back tolerance
 A_RES = 0.001
 EPS = 1e-6
-OFF_RETRY_S = 0.5     # K6: the wait between attempts to turn the output off
+FIND_S = 3.0          # K6a: how often the service looks for a missing supply
 WRITES = ("set", "output")
 READS = ("hello", "read")
-REQUIRED = ("device", "idn_prefix", "absolute", "suites", "socket", "log",
-            "journals", "bench_log", "lock_poll_s", "over_tolerance_v",
-            "settle_tolerance_v")
-OPTIONAL = ("socket_mode",)
+REQUIRED = ("device", "idn_prefix", "absolute", "socket", "log", "bench_log",
+            "lock_poll_s", "settle_tolerance_v")
+OPTIONAL = ("socket_mode", "journals")
 
 
 class ConfigError(Exception):
@@ -122,6 +128,13 @@ class Refused(Exception):
         self.kind = kind
 
 
+class Lost(Refused):
+    """K6a: there is no supply, or its port has just failed."""
+
+    def __init__(self, text):
+        Refused.__init__(self, "no-supply", text)
+
+
 def stamp():
     return datetime.datetime.now().astimezone().isoformat(timespec="milliseconds")
 
@@ -133,20 +146,13 @@ def _number(cfg, key, lo, hi, where=""):
                           % (where, key, lo, hi, v))
 
 
-def _limits(d, where, vmax, amax):
-    if not isinstance(d, dict) or set(d) != {"volts", "amps"}:
-        raise ConfigError("%s must be {\"volts\": ..., \"amps\": ...}" % where)
-    _number(d, "volts", 0, vmax, where + ".")
-    _number(d, "amps", 0, amax, where + ".")
-
-
 def load_config(path, require_root=True):
     """The service's configuration (JSON). It must be owned by root and
-    writable by nobody else, since it holds both tiers of limits (K3).
-    Tests pass require_root=False. The service never does. Keys the user's
-    rulings of 2026-11-28 removed (poll_s, settle_timeout_s, protection,
-    protection_bits) are unknown keys, so a configuration with one is
-    refused."""
+    writable by nobody else, since it holds the limits (K3). Tests pass
+    require_root=False. The service never does. Keys the user's rulings
+    removed (poll_s, settle_timeout_s, protection, protection_bits on
+    2026-11-28; suites, over_tolerance_v on 2026-11-29) are unknown keys, so
+    a configuration with one is refused."""
     try:
         st = os.stat(path)
     except OSError as e:
@@ -164,22 +170,19 @@ def load_config(path, require_root=True):
     if missing or extra:
         raise ConfigError("configuration keys missing: %s; unknown: %s"
                           % (", ".join(missing) or "none", ", ".join(extra) or "none"))
-    _limits(cfg["absolute"], "absolute", 30, 5)
     a = cfg["absolute"]
-    suites = cfg["suites"]
-    if not isinstance(suites, dict):
-        raise ConfigError("suites must map each suite's name to its limits")
-    for name, lim in suites.items():
-        if not isinstance(name, str) or not name:
-            raise ConfigError("a suite's name must be a string")
-        _limits(lim, "suites[%s]" % name, a["volts"], a["amps"])
-    for k, hi in (("lock_poll_s", 10), ("over_tolerance_v", 5),
-                  ("settle_tolerance_v", 5)):
+    if not isinstance(a, dict) or set(a) != {"volts", "amps"}:
+        raise ConfigError("absolute must be {\"volts\": ..., \"amps\": ...}")
+    _number(a, "volts", 0, 30, "absolute.")
+    _number(a, "amps", 0, 5, "absolute.")
+    for k, hi in (("lock_poll_s", 10), ("settle_tolerance_v", 5)):
         _number(cfg, k, 0, hi)
     SD.config(cfg["device"], "supply")
-    cfg.setdefault("socket_mode", "0660")
-    if not re.match(r"0[0-7]{3}\Z", cfg["socket_mode"]):
-        raise ConfigError("socket_mode must be an octal mode such as \"0660\"")
+    cfg.setdefault("socket_mode", "0666")
+    if not isinstance(cfg["socket_mode"], str) \
+            or not re.match(r"0[0-7]{3}\Z", cfg["socket_mode"]):
+        raise ConfigError("socket_mode must be an octal mode such as \"0666\"")
+    cfg.setdefault("journals", os.path.dirname(os.path.abspath(cfg["log"])))
     return cfg
 
 
@@ -224,16 +227,18 @@ def peer_pid(sock):
 
 class Service:
     """The service's state and rules. Every supply call is made under
-    self.mu, from a request, from the bench-log watch or from the off
-    retry."""
+    self.mu, from a request or from the watch."""
 
-    def __init__(self, cfg, driver_kw=None):
+    def __init__(self, cfg, driver_kw=None, find_s=FIND_S):
         self.cfg = cfg
         self.driver_kw = driver_kw or {}
+        self.find_s = find_s
         self.mu = threading.RLock()
         self.supply = None
         self.port = None
         self.idn = None
+        self.missing = None        # K6a: why the supply was not found, logged once
+        self.next_find = 0.0
         self.fault = None
         self.on_by = None          # the holder that turned the output on
         self.commanded = {"volts": None, "amps": None}
@@ -243,7 +248,6 @@ class Service:
         self.unwritable = None     # K9: why the log or a journal cannot be written
         self.stopping = threading.Event()
         self.watcher = None
-        self.retrier = None
         os.makedirs(cfg["journals"], exist_ok=True)
 
     # ---- the log and the journals (K9) ----------------------------------
@@ -284,95 +288,152 @@ class Service:
         if not first or self.supply is None:
             return
         try:
-            self.supply.output(False)
-            off = not self.supply.output_on(self.supply.status())
-        except KA.SupplyError:
+            self._io("output", False)
+            off = not self.supply.output_on(self._io("status"))
+        except (KA.SupplyError, Lost):
             off = False
         if off:
             self.on_by = None
-        elif self.fault is None:
+        elif self.fault is None and self.supply is not None:
             self.fault = {"ts": stamp(), "reason": "readback",
                           "detail": {"what": "OUT0", "cause": "the log cannot be "
                                      "written (%s)" % why},
                           "off_read_back": False}
             self.on_by = None
-            self._start_off_retry()
-
-    def writable(self):
-        """Refused("log") while the log or a journal cannot be written (K9)."""
-        if self.unwritable is not None:
-            raise Refused("log", "the service cannot write its log or the "
-                          "holder's journal (%s): the output is off and every "
-                          "write is refused until it can" % self.unwritable)
 
     def journal_of(self, h):
         key = holder_key(h)
         return os.path.join(self.cfg["journals"], journal_name(key)) if key else None
 
-    def send(self, what, fn, *args):
-        fn(*args)
+    # ---- the gate and the port (K6, K6a, K9) -------------------------------
+
+    def gate(self, what):
+        """Refused unless a command of a write request may go to the supply:
+        no latched fault (K6), the log writable (K9), a supply (K6a)."""
+        if self.fault is not None:
+            self.record("refused", rule="K6", what=what)
+            raise Refused("fault", "a fault is latched (%s at %s): every "
+                          "write is refused until the service is restarted"
+                          % (self.fault["reason"], self.fault["ts"]))
+        if self.unwritable is not None:
+            raise Refused("log", "the service cannot write its log or the "
+                          "holder's journal (%s): the output is off and every "
+                          "write is refused until it can" % self.unwritable)
+        if self.supply is None:
+            raise Lost("there is no supply: the service is looking for it (K6a)")
+
+    def _io(self, name, *args):
+        """One driver call. A port failure is K6a's (`lost`), not K4's."""
+        if self.supply is None:
+            raise Lost("there is no supply: the service is looking for it (K6a)")
+        try:
+            return getattr(self.supply, name)(*args)
+        except KA.PortError as e:
+            self.lost(e)
+            raise Lost("the supply's port failed (%s): the service is looking "
+                       "for it again (K6a)" % e)
+
+    def send(self, what, name, *args, gated=False):
+        if gated:
+            self.gate(what)
+        self._io(name, *args)
         self.record("command", command=what)
 
-    def write(self, what, fn, *args, holder=None):
-        """A write command from a request. A failed send trips as a missing
-        answer does (K4): the output's state after it is unknown. holder,
-        for an OUT1, is the holder the fault names."""
+    def write(self, what, name, *args, holder=None):
+        """A write command from a request, through the gate. A failed send
+        trips as a missing answer does (K4): the output's state after it is
+        unknown. holder, for an OUT1, is the holder the fault names."""
         try:
-            self.send(what, fn, *args)
+            self.send(what, name, *args, gated=True)
         except KA.SupplyError as e:
             if holder is not None:
                 self.on_by = holder
             self.trip("send", what=what, error=str(e))
             raise Refused("fault", "%s could not be sent: %s" % (what, e))
 
-    def ask(self, what, fn, kind="readback"):
+    def ask(self, what, name, kind="readback", gated=False):
+        if gated:
+            self.gate(what)
         try:
-            v = fn()
+            v = self._io(name)
         except KA.SupplyError as e:
             self.record(kind + "-error", query=what, error=str(e))
             raise
         self.record(kind, query=what, value=v)
         return v
 
-    # ---- the supply (K2) -------------------------------------------------
+    # ---- the supply (K2, K6a) ----------------------------------------------
 
-    def open_supply(self):
-        found = SD.resolve(self.cfg["device"], "supply")
-        fd = KA.open_port(found["port"])
+    def _missing(self, why):
+        if self.missing is None:
+            self.record("supply-missing", why=why)
+        self.missing = why
+
+    def find(self):
+        """K6a: look for the supply once. Found, it is confirmed as K2 says
+        and its output turned off if on. Not found, it is logged once."""
+        if self.supply is not None:
+            return
+        self.next_find = time.monotonic() + self.find_s
+        try:
+            found = SD.resolve(self.cfg["device"], "supply")
+            fd = KA.open_port(found["port"])
+        except (SD.Refused, KA.SupplyError) as e:
+            self._missing(str(e))
+            return
         sup = KA.KA3005P(fd, **self.driver_kw)
         try:
             idn = sup.idn()
         except KA.SupplyError as e:
             sup.close()
-            raise Refused("idn", "the device at %s gives no *IDN? answer: %s"
+            self._missing("the device at %s gives no *IDN? answer: %s"
                           % (found["port"], e))
+            return
         if not idn.startswith(self.cfg["idn_prefix"]):
             sup.close()
-            raise Refused("idn", "the device at %s answers *IDN? with %r, not "
-                          "%r...: not the supply" % (found["port"], idn,
-                                                     self.cfg["idn_prefix"]))
-        self.supply, self.port, self.idn = sup, found, idn
-        self.record("start", port=found, idn=idn, protocol=PROTOCOL,
-                    absolute=self.cfg["absolute"], suites=self.cfg["suites"])
-        with self.mu:
-            self.check_lock()
-            try:
-                st = self.ask("STATUS?", sup.status)
-                self.commanded = {"volts": self.ask("VSET1?", sup.voltage_set),
-                                  "amps": self.ask("ISET1?", sup.current_set)}
-            except KA.SupplyError as e:
-                self.trip("readback", what="the state at the start", error=str(e))
-                return
-            if sup.output_on(st):
-                self.turn_off("the output was on when the service started")
+            self._missing("the device at %s answers *IDN? with %r, not %r...: "
+                          "not the supply" % (found["port"], idn,
+                                              self.cfg["idn_prefix"]))
+            return
+        self.supply, self.port, self.idn, self.missing = sup, found, idn, None
+        self.record("supply-found", port=found, idn=idn)
+        self.check_lock()
+        try:
+            st = self.ask("STATUS?", "status")
+            self.commanded = {"volts": self.ask("VSET1?", "voltage_set"),
+                              "amps": self.ask("ISET1?", "current_set")}
+        except KA.SupplyError as e:
+            self.trip("readback", what="the state when the supply was found",
+                      error=str(e))
+            return
+        except Lost:
+            return
+        if sup.output_on(st):
+            self.turn_off("the output was on when the service found the supply")
+
+    def lost(self, e):
+        """K6a: the port failed. Close it, log it once, and look again. A
+        fault latches only if a holder had turned the output on."""
+        if self.supply is None:
+            return
+        try:
+            self.supply.close()
+        except OSError:
+            pass
+        self.supply = self.port = self.idn = None
+        self.commanded = {"volts": None, "amps": None}
+        self.next_find = time.monotonic() + self.find_s
+        holder, self.on_by = self.on_by, None
+        self.record("supply-lost", holder=holder, error=str(e),
+                    output_on_by=holder_key(holder))
+        if holder is not None and self.fault is None:
+            self.fault = {"ts": stamp(), "reason": "lost",
+                          "detail": {"error": str(e)}, "off_read_back": False}
+            self.record("fault", holder=holder, fault=self.fault)
 
     def close(self):
-        """K6: at a stop the off command is always sent once more and read
-        back, a latched fault included, and the result is logged
-        ("stop-off"). The off retry, if running, ends first."""
-        retrier = self.retrier
-        if retrier is not None and self.stopping.is_set():
-            retrier.join(OFF_RETRY_S + 2)
+        """K6: at a stop the off command is sent once more and read back, a
+        latched fault included, and the result is logged ("stop-off")."""
         with self.mu:
             if self.supply is not None:
                 detail = {}
@@ -385,67 +446,48 @@ class Service:
                             fault=self.fault is not None, **detail)
                 if off:
                     self.on_by = None
-                self.supply.close()
-                self.supply = None
+                if self.supply is not None:
+                    self.supply.close()
+                    self.supply = None
 
-    # ---- faults (K4, K5, K6) ----------------------------------------------
+    # ---- faults (K4, K6) -----------------------------------------------------
 
     def _off_once(self, detail):
         """OUT0 and its read-back: True if it reads back off."""
         try:
-            self.send("OUT0", self.supply.output, False)
-            return not self.supply.output_on(self.ask("STATUS?", self.supply.status))
-        except KA.SupplyError as e:
+            self.send("OUT0", "output", False)
+            return not self.supply.output_on(self.ask("STATUS?", "status"))
+        except (KA.SupplyError, Lost) as e:
             detail["off_error"] = str(e)
             return False
 
     def trip(self, reason, **detail):
-        """Output off, read back, and a latched fault. If it does not read
-        back off, the off retry starts (K6)."""
-        off = self._off_once(detail)
-        self.fault = {"ts": stamp(), "reason": reason, "detail": detail,
-                      "off_read_back": off}
+        """Output off, read back, and a latched fault (K6). The first fault
+        is kept; a later one is logged as "fault-again". The off is not
+        retried: a fault whose off did not read back says so."""
+        f = {"ts": stamp(), "reason": reason, "detail": detail,
+             "off_read_back": None}
+        first = self.fault is None
+        if first:
+            self.fault = f
         holder = self.on_by
+        f["off_read_back"] = self._off_once(detail)
         self.on_by = None
-        self.record("fault", holder=holder, fault=self.fault)
-        if not off:
-            self._start_off_retry()
+        self.record("fault" if first else "fault-again", holder=holder, fault=f)
         return self.fault
-
-    def _start_off_retry(self):
-        if self.retrier is None or not self.retrier.is_alive():
-            self.retrier = threading.Thread(target=self._off_retry,
-                                            name="supply-off-retry", daemon=True)
-            self.retrier.start()
-
-    def _off_retry(self):
-        """K6: OUT0 and its read-back, again and again, each attempt logged,
-        until the output reads off or the service stops."""
-        n = 0
-        while not self.stopping.wait(OFF_RETRY_S):
-            with self.mu:
-                n += 1
-                detail = {}
-                off = self._off_once(detail)
-                self.record("off-retry", attempt=n, off=off, **detail)
-                if off:
-                    if self.fault is not None:
-                        self.fault["off_read_back"] = True
-                    self.record("off", cause="off retry, attempt %d" % n)
-                    return
-        with self.mu:
-            self.record("off-retry-stopped", attempts=n)
 
     def turn_off(self, cause):
         """Output off and read back, with no fault unless the read-back
         fails (K4)."""
         holder = self.on_by
         try:
-            self.send("OUT0", self.supply.output, False)
-            st = self.ask("STATUS?", self.supply.status)
+            self.send("OUT0", "output", False)
+            st = self.ask("STATUS?", "status")
         except KA.SupplyError as e:
             self.on_by = holder
             return self.trip("readback", what="OUT0", error=str(e), cause=cause)
+        except Lost:
+            return None
         if self.supply.output_on(st):
             self.on_by = holder
             return self.trip("readback", what="OUT0", got="on", cause=cause)
@@ -474,7 +516,7 @@ class Service:
         The try holds K8a's cases: the file missing, a failed read, or a
         line that does not parse or does not replay. Each turns the output
         off with no latch. Any other error here goes to the caller: in the
-        watch it latches (K5)."""
+        watch it latches (K8a)."""
         try:
             lines = read_log(self.cfg["bench_log"])
             state = BL.replay(lines)
@@ -534,143 +576,106 @@ class Service:
 
     # ---- the limits (K3) -----------------------------------------------------
 
-    def suite_limits(self, suite, h):
-        lim = self.cfg["suites"].get(suite) if isinstance(suite, str) else None
-        if lim is None:
-            self.record("refused", holder=h, rule="K3-suite", suite=suite,
-                        why="not a suite of the configuration")
-            raise Refused("suite", "suite %r is not in the service's "
-                          "configuration (K3): every set and every output on "
-                          "names a suite the user has set limits for"
-                          % (suite,))
-        return lim
-
-    def _check_limits(self, volts=None, amps=None, holder=None, suite=None,
-                      what="request"):
+    def _check_limits(self, volts=None, amps=None, holder=None, what="request"):
         a = self.cfg["absolute"]
-        s = self.suite_limits(suite, holder)
         bad = []
         for value, key, unit in ((volts, "volts", "V"), (amps, "amps", "A")):
-            if value is None:
-                continue
-            lim = min(a[key], s[key])
-            tier = "the absolute" if a[key] <= s[key] else "suite %s's" % suite
-            if not -EPS <= value <= lim + EPS:
-                bad.append("%.3f %s against %s %.3f %s" % (value, unit, tier, lim, unit))
+            if value is not None and not -EPS <= value <= a[key] + EPS:
+                bad.append("%.3f %s against the limit %.3f %s"
+                           % (value, unit, a[key], unit))
         if bad:
-            self.record("refused", holder=holder, rule="K3", what=what, suite=suite,
+            self.record("refused", holder=holder, rule="K3", what=what,
                         volts=volts, amps=amps, why="; ".join(bad))
             raise Refused("limit", "%s refused (K3): %s" % (what, "; ".join(bad)))
 
-    # ---- the writes (K4, K5) ---------------------------------------------------
+    # ---- the writes (K4) -------------------------------------------------------
 
-    def after_write(self, h, volts_before, what, st=None):
-        """After each write: the output's state (K4) and the measured
-        voltage (K5). Refused("fault") when either trips."""
-        sup = self.supply
+    def after_write(self, h, what, st=None):
+        """After each write, the output's state (K4): on, when no write by
+        the holder turned it on, trips."""
         try:
             if st is None:
-                st = self.ask("STATUS?", sup.status)
+                st = self.ask("STATUS?", "status", gated=True)
         except KA.SupplyError as e:
             self.trip("readback", what="STATUS? after %s" % what, error=str(e))
             raise Refused("fault", "STATUS? after %s could not be read: %s" % (what, e))
-        if sup.output_on(st) and self.on_by != holder_key(h):
+        if self.supply.output_on(st) and self.on_by != holder_key(h):
             self.trip("output-on", what=what, on_by=self.on_by)
             raise Refused("fault", "the output reads on after %s, and no write "
                           "by the holder turned it on" % what)
-        try:
-            vo = self.ask("VOUT1?", sup.voltage_out, kind="measure")
-        except KA.SupplyError as e:
-            self.trip("measure", what="VOUT1? after %s" % what, error=str(e))
-            raise Refused("fault", "VOUT1? after %s could not be read: %s" % (what, e))
-        a = self.cfg["absolute"]["volts"]
-        set_v = [v for v in (volts_before, self.commanded["volts"]) if v is not None]
-        over = max(set_v) + self.cfg["over_tolerance_v"] if set_v else a
-        if vo > over + EPS or vo > a + EPS:
-            self.trip("over-voltage", what=what, measured=vo,
-                      commanded=self.commanded["volts"], before=volts_before,
-                      tolerance=self.cfg["over_tolerance_v"], absolute=a)
-            raise Refused("fault", "the output measured %.2f V after %s, above "
-                          "%.2f V" % (vo, what, min(over, a)))
 
-    def set_voltage(self, volts, h, suite):
-        self._check_limits(volts=volts, holder=h, suite=suite)
-        sup = self.supply
-        before = self.commanded["volts"]
-        self.write("VSET1:%05.2f" % volts, sup.set_voltage, volts)
-        self.writable()
+    def _read_back(self, query, name, want, res, unit):
         try:
-            got = self.ask("VSET1?", sup.voltage_set)
+            got = self.ask(query, name, gated=True)
         except KA.SupplyError as e:
-            self.trip("readback", what="VSET1?", want=volts, error=str(e))
-            raise Refused("fault", "VSET1? read-back failed: %s" % e)
-        if abs(got - volts) > V_RES + EPS:
-            self.trip("readback", what="VSET1?", want=volts, got=got)
-            raise Refused("fault", "VSET1? read back %.2f V for %.2f V" % (got, volts))
-        self.commanded["volts"] = got
-        self.after_write(h, before, "VSET1")
+            self.trip("readback", what=query, want=want, error=str(e))
+            raise Refused("fault", "%s read-back failed: %s" % (query, e))
+        if abs(got - want) > res + EPS:
+            self.trip("readback", what=query, want=want, got=got)
+            raise Refused("fault", "%s read back %s %s for %s %s"
+                          % (query, got, unit, want, unit))
         return got
 
-    def set_current(self, amps, h, suite):
-        self._check_limits(amps=amps, holder=h, suite=suite)
-        sup = self.supply
-        self.write("ISET1:%.3f" % amps, sup.set_current, amps)
-        self.writable()
-        try:
-            got = self.ask("ISET1?", sup.current_set)
-        except KA.SupplyError as e:
-            self.trip("readback", what="ISET1?", want=amps, error=str(e))
-            raise Refused("fault", "ISET1? read-back failed: %s" % e)
-        if abs(got - amps) > A_RES + EPS:
-            self.trip("readback", what="ISET1?", want=amps, got=got)
-            raise Refused("fault", "ISET1? read back %.3f A for %.3f A" % (got, amps))
-        self.commanded["amps"] = got
-        self.after_write(h, self.commanded["volts"], "ISET1")
-        return got
+    def set_voltage(self, volts, h):
+        self._check_limits(volts=volts, holder=h)
+        self.write("VSET1:%05.2f" % volts, "set_voltage", volts)
+        self.commanded["volts"] = self._read_back("VSET1?", "voltage_set", volts,
+                                                  V_RES, "V")
+        self.after_write(h, "VSET1")
+        return self.commanded["volts"]
 
-    def set_output(self, on, h, suite):
-        sup = self.supply
-        before = self.commanded["volts"]
+    def set_current(self, amps, h):
+        self._check_limits(amps=amps, holder=h)
+        self.write("ISET1:%.3f" % amps, "set_current", amps)
+        self.commanded["amps"] = self._read_back("ISET1?", "current_set", amps,
+                                                 A_RES, "A")
+        self.after_write(h, "ISET1")
+        return self.commanded["amps"]
+
+    def set_output(self, on, h):
         if on:
             try:
-                volts = self.ask("VSET1?", sup.voltage_set)
-                amps = self.ask("ISET1?", sup.current_set)
+                volts = self.ask("VSET1?", "voltage_set", gated=True)
+                amps = self.ask("ISET1?", "current_set", gated=True)
             except KA.SupplyError as e:
                 self.trip("readback", what="the setpoints before OUT1", error=str(e))
                 raise Refused("fault", "the setpoints could not be read before "
                               "OUT1: %s" % e)
-            self._check_limits(volts, amps, holder=h, suite=suite,
+            self._check_limits(volts, amps, holder=h,
                                what="output on at the setpoints read back")
             self.commanded = {"volts": volts, "amps": amps}
-        self.write("OUT1" if on else "OUT0", sup.output, on,
+        self.write("OUT1" if on else "OUT0", "output", on,
                    holder=holder_key(h) if on else None)
-        self.writable()
         try:
-            st = self.ask("STATUS?", sup.status)
+            st = self.ask("STATUS?", "status", gated=True)
         except KA.SupplyError as e:
             if on:
                 self.on_by = holder_key(h)
             self.trip("readback", what="STATUS?", want=on, error=str(e))
             raise Refused("fault", "STATUS? read-back failed: %s" % e)
-        if sup.output_on(st) != on:
+        if self.supply.output_on(st) != on:
             self.on_by = holder_key(h) if on else self.on_by
             self.trip("readback", what="STATUS? output bit", want=on,
-                      got=sup.output_on(st))
+                      got=self.supply.output_on(st))
             raise Refused("fault", "the output read back %s for %s"
                           % ("on" if not on else "off", "on" if on else "off"))
         self.on_by = holder_key(h) if on else None
-        self.after_write(h, before, "OUT1" if on else "OUT0", st=st)
+        self.after_write(h, "OUT1" if on else "OUT0", st=st)
         return on
 
-    # ---- the bench-log watch (K8a) -------------------------------------------
+    # ---- the watch (K6a, K8a) ------------------------------------------------
 
     def watch(self):
-        """Reads the bench log every lock_poll_s (K8a). It never reads the
-        supply's output: K5 checks it at each write."""
+        """Every lock_poll_s: look for a missing supply when due (K6a), and
+        read the bench log (K8a). It never reads the supply's output."""
         while not self.stopping.wait(self.cfg["lock_poll_s"]):
             try:
                 with self.mu:
+                    if self.supply is None and time.monotonic() >= self.next_find:
+                        self.find()
                     self.check_lock()
+            except Lost:
+                pass                    # K6a: lost() has logged it
             except Exception as e:      # the watch never dies quietly
                 with self.mu:
                     self.record("watch-error", error="%s: %s" % (type(e).__name__, e))
@@ -682,7 +687,7 @@ class Service:
                                         daemon=True)
         self.watcher.start()
 
-    # ---- requests (K1, K3, K6, K7, K9) ----------------------------------------
+    # ---- requests (K1, K6, K7, K9) --------------------------------------------
 
     def dispatch(self, req, peer):
         """One request: its reply, a dict with ok."""
@@ -715,22 +720,15 @@ class Service:
             if op == "hello":
                 return {"protocol": PROTOCOL, "absolute": self.cfg["absolute"],
                         "settle_tolerance_v": self.cfg["settle_tolerance_v"],
-                        "idn": self.idn, "journals": self.cfg["journals"]}
+                        "supply": self.supply is not None, "idn": self.idn,
+                        "journals": self.cfg["journals"]}
             if op == "read":
                 return self.read(req)
-            suite = req.get("suite")
             self.record("request", op=op, role=role, pid=pid, peer=peer,
                         args={k: v for k, v in req.items()
                               if k not in ("v", "op", "role", "pid")})
-            if self.fault is not None:
-                self.record("refused", rule="K6", role=role, pid=pid)
-                raise Refused("fault", "a fault is latched (%s at %s): every "
-                              "write is refused until the service is restarted"
-                              % (self.fault["reason"], self.fault["ts"]))
-            self.writable()
+            self.gate(op)
             h = self.require_holder(req, peer)
-            # A suite is needed only where a limit is checked (K3): a set,
-            # and an output on. An output off needs none.
             if op == "set":
                 out = {}
                 if req.get("volts") is None and req.get("amps") is None:
@@ -741,29 +739,32 @@ class Service:
                                           or not isinstance(v, (int, float))):
                         raise Refused("request", "%s must be a number" % k)
                 if req.get("volts") is not None:
-                    out["volts"] = self.set_voltage(float(req["volts"]), h, suite)
+                    out["volts"] = self.set_voltage(float(req["volts"]), h)
                 if req.get("amps") is not None:
-                    out["amps"] = self.set_current(float(req["amps"]), h, suite)
+                    out["amps"] = self.set_current(float(req["amps"]), h)
                 return {"read_back": out, "journal": self.journal_of(h)}
             if not isinstance(req.get("on"), bool):
                 raise Refused("request", "output needs on: true or false")
-            return {"read_back": {"on": self.set_output(req["on"], h, suite)},
+            return {"read_back": {"on": self.set_output(req["on"], h)},
                     "journal": self.journal_of(h)}
 
     def read(self, req):
-        sup = self.supply
-        out = {"fault": self.fault, "on_by": self.on_by,
-               "commanded": dict(self.commanded), "holder": holder_key(self.holder),
+        out = {"supply": self.supply is not None, "fault": self.fault,
+               "on_by": self.on_by, "commanded": dict(self.commanded),
+               "holder": holder_key(self.holder),
                "journal": self.journal_of(self.holder),
                "unwritable": self.unwritable}
+        if self.supply is None:
+            out["missing"] = self.missing
+            return out
         try:
-            st = self.ask("STATUS?", sup.status)
+            st = self.ask("STATUS?", "status")
             out["status"] = st
-            out["on"] = sup.output_on(st)
-            out["volts_set"] = self.ask("VSET1?", sup.voltage_set)
-            out["amps_set"] = self.ask("ISET1?", sup.current_set)
-            out["volts_out"] = self.ask("VOUT1?", sup.voltage_out, kind="measure")
-            out["amps_out"] = self.ask("IOUT1?", sup.current_out, kind="measure")
+            out["on"] = self.supply.output_on(st)
+            out["volts_set"] = self.ask("VSET1?", "voltage_set")
+            out["amps_set"] = self.ask("ISET1?", "current_set")
+            out["volts_out"] = self.ask("VOUT1?", "voltage_out", kind="measure")
+            out["amps_out"] = self.ask("IOUT1?", "current_out", kind="measure")
         except KA.SupplyError as e:
             raise Refused("supply", "the supply's answer could not be read: %s" % e)
         return out
@@ -798,9 +799,16 @@ class Server(socketserver.ThreadingMixIn, socketserver.UnixStreamServer):
 
 
 def serve(service):
-    """Open the supply, start the bench-log watch and serve until stopped.
-    Returns the server, already serving on its own thread."""
-    service.open_supply()
+    """Look for the supply once (K6a: none found is no error), start the
+    watch and serve until stopped. Returns the server, already serving on
+    its own thread."""
+    with service.mu:
+        service.record("service-start", protocol=PROTOCOL,
+                       absolute=service.cfg["absolute"])
+        try:
+            service.find()
+        except Lost:
+            pass
     service.start_watch()
     srv = Server(service)
     t = threading.Thread(target=srv.serve_forever, name="supply-socket", daemon=True)
@@ -812,6 +820,8 @@ def stop(service, srv):
     service.stopping.set()
     srv.shutdown()
     srv.server_close()
+    if service.watcher is not None:
+        service.watcher.join(service.cfg["lock_poll_s"] + 5)
     service.close()
     try:
         os.unlink(service.cfg["socket"])
@@ -827,7 +837,7 @@ def main(argv=None):
         cfg = load_config(a.config)
         service = Service(cfg)
         srv = serve(service)
-    except (ConfigError, Refused, KA.SupplyError, SD.Refused, BL.Refused) as e:
+    except (ConfigError, OSError, BL.Refused) as e:
         print("refused: %s" % e, file=sys.stderr)
         return 2
     done = threading.Event()

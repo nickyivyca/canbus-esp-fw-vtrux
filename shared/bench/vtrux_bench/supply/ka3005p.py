@@ -22,7 +22,10 @@ own protection by hand (DEVICES-SPEC K8b).
 
 An answer that is not what the query returns (a number where a number is
 due, one byte for STATUS?) is garbled, and a missing one a timeout: both
-raise SupplyError, which the service treats as K4 says.
+raise SupplyError, which the service treats as K4 says. A port that fails
+under the driver (an OS error on a read or a write, or an end of file,
+which a tty gives once its device is gone) raises PortError, a kind of
+SupplyError, which the service treats as K6a says: the supply is lost.
 
 `open_port` opens the port for this process alone (TIOCEXCL): a second open,
 by any process but root's, fails with EBUSY while it is held (K2).
@@ -45,6 +48,10 @@ IDN_TEXT = re.compile(r"[\x20-\x7e]+\Z")
 
 class SupplyError(Exception):
     """A garbled or missing answer, or a port that cannot be used."""
+
+
+class PortError(SupplyError):
+    """The open port failed: an OS error on it, or an end of file (K6a)."""
 
 
 def open_port(path):
@@ -116,9 +123,12 @@ class KA3005P:
                 return
             try:
                 if not os.read(self.fd, 256):
-                    return
+                    raise PortError("the supply's port gives an end of file: "
+                                    "its device is gone")
             except BlockingIOError:
                 return
+            except OSError as e:
+                raise PortError("reading the supply's port failed: %s" % e)
 
     def send(self, text):
         self._drain()
@@ -128,7 +138,7 @@ class KA3005P:
                 n = os.write(self.fd, data)
                 data = data[n:]
         except OSError as e:
-            raise SupplyError("writing %r to the supply failed: %s" % (text, e))
+            raise PortError("writing %r to the supply failed: %s" % (text, e))
         time.sleep(self.gap_s)
 
     def query(self, text):
@@ -148,9 +158,10 @@ class KA3005P:
             except BlockingIOError:
                 continue
             except OSError as e:
-                raise SupplyError("reading the answer to %r failed: %s" % (text, e))
+                raise PortError("reading the answer to %r failed: %s" % (text, e))
             if not chunk:
-                break
+                raise PortError("the supply's port gives an end of file after "
+                                "%r: its device is gone" % text)
             out += chunk
         if not out:
             raise SupplyError("no answer to %r within %.1f s" % (text, self.timeout_s))

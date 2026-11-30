@@ -1,10 +1,8 @@
 """The bench supply's client library: how every caller other than the
 protection service (service.py) reaches the supply (DEVICES-SPEC K2).
 
-    s = Supply(role, pid, suite)   # pid: the bench holder's (the runner's,
-                                   # or the session's long-lived process);
-                                   # suite: its name in the service's
-                                   # configuration (K3)
+    s = Supply(role, pid)          # pid: the bench holder's (the runner's,
+                                   # or the session's long-lived process)
     s.read()                       # open to every client
     s.run_start(12.0, 0.2)         # K8: off, setpoint, limit, on, settled
     s.case_entry(12.0, 0.2)        # K8: still on at the setpoint in force
@@ -15,22 +13,21 @@ protection service (service.py) reaches the supply (DEVICES-SPEC K2).
     s.copy_journal(dest, offset)   # K9: the holder's entries into a record
 
 Every request carries the protocol version (K1), the role and the pid
-(K7), and the suite (K3): a suite's committed code names its suite, and the
-service holds its limits. The service needs the suite for a set and an
-output on; an output off needs none. The service reads back every write
-(K4) and refuses what the rules refuse; a refusal raises Refused here,
-naming the
-rule. The client checks each write's read-back in the reply as well. There
-is no protection call: the user sets the supply's own protection by hand
-(K8b).
+(K7). A suite may ask for any value within the service's limits (K3). The
+service reads back every write (K4) and refuses what the rules refuse; a
+refusal raises Refused here, naming the rule. The client checks each
+write's read-back in the reply as well. There is no protection call: the
+user sets the supply's own protection by hand (K8b). With no supply (K6a),
+a read says so (`supply` false), writes are refused, and the K8 calls
+raise Refused("no-supply").
 
-The K8 sequence calls are the library half of K8. Wiring them into the chain
-runner's start, case entries, end and resume is a later topic.
+The K8 sequence is this library's, not the service's: a caller that skips
+it affects only its own run (DEVICES-SPEC section 2). Wiring the calls into
+the chain runner's start, case entries, end and resume is a later topic.
 
 A voltage that has not settled within the service's settle tolerance
 SETTLE_TIMEOUT_S (3 s) after the output turns on turns the output off, read
-back, and raises NotSettled, with no latched fault (K8). A K5 over-voltage
-found at a write is latched by the service.
+back, and raises NotSettled, with no latched fault (K8).
 """
 
 import json
@@ -63,9 +60,9 @@ class NotInForce(Exception):
 
 
 class Supply:
-    def __init__(self, role, pid, suite=None, socket_path=None, timeout_s=15.0,
+    def __init__(self, role, pid, socket_path=None, timeout_s=15.0,
                  settle_poll_s=0.1):
-        self.role, self.pid, self.suite = role, pid, suite
+        self.role, self.pid = role, pid
         self.socket_path = socket_path or DEFAULT_SOCKET
         self.timeout_s = timeout_s
         self.settle_poll_s = settle_poll_s
@@ -75,8 +72,6 @@ class Supply:
 
     def call(self, op, **kw):
         req = {"v": PROTOCOL, "op": op, "role": self.role, "pid": self.pid}
-        if self.suite is not None:
-            req["suite"] = self.suite
         req.update(kw)
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(self.timeout_s)
@@ -115,6 +110,14 @@ class Supply:
     def read(self):
         return self.call("read")
 
+    def live_read(self):
+        """read(), or Refused("no-supply") when the service has none (K6a)."""
+        r = self.read()
+        if not r.get("supply"):
+            raise Refused("no-supply", "the service has no supply (K6a): %s"
+                          % r.get("missing"))
+        return r
+
     def set(self, volts=None, amps=None):
         r = self.call("set", volts=volts, amps=amps)
         rb = r["read_back"]
@@ -151,7 +154,7 @@ class Supply:
         tol, deadline = h["settle_tolerance_v"], time.monotonic() + SETTLE_TIMEOUT_S
         last = None
         while True:
-            last = self.read()
+            last = self.live_read()
             if last["fault"]:
                 raise Refused("fault", "a fault latched while settling: %s"
                               % last["fault"]["reason"])
@@ -172,7 +175,7 @@ class Supply:
     def case_entry(self, volts, amps):
         """A case that keeps the output: on, at the setpoint in force, read
         at its entry. NotInForce otherwise."""
-        r = self.read()
+        r = self.live_read()
         if not self._in_force(r, volts, amps):
             raise NotInForce("case entry: output %s at %s V, %s A; the case "
                              "needs on at %.2f V, %.3f A"
@@ -182,7 +185,7 @@ class Supply:
 
     def step(self, volts):
         """A setpoint step within a case, with the output on, read back."""
-        r = self.read()
+        r = self.live_read()
         if not r["on"]:
             raise NotInForce("a step needs the output on")
         return self.set(volts=volts)
@@ -196,7 +199,7 @@ class Supply:
         """At a run's resume: "kept" if the output is as the paused run left
         it (on, at its setpoint), else the output cycled as at a run's start
         and "cycled", after which the caller identifies the boards again."""
-        r = self.read()
+        r = self.live_read()
         if self._in_force(r, volts, amps):
             return "kept", r
         return "cycled", self.power_up(volts, amps)
