@@ -201,6 +201,27 @@ fat-fingering things. simplicity is generally better."
 - **What is known of the protection, not yet checked on this unit** (the
   same sources): it has no thresholds of its own, and it trips the output
   at the voltage and current setpoints.
+  *Correction, 2026-11-29 (gen-inhibit reviewer):* wrong for this unit
+  (KA3005P V1.5). Its OVP and OCP have trip points of their own, set on
+  the front panel: with a setpoint past a trip point, turning the output
+  on trips it. Each protection resets on its own and does not latch
+  (user's hand tests in bring-up step 4, 2026-11-29). The STATUS? byte
+  also has bits for them, against the sources above; see the next entry.
+- **Read back after all, from 2026-11-29** (user: "yes, let's do the
+  readback. both must be on."). Measured in bring-up step 4 on
+  2026-11-29, from the service log, with the user setting the front panel:
+  - STATUS? read 48 with OCP alone on, 144 with OVP alone on, 176 with
+    both on, and 16 with both off. So bit 5 is OCP and bit 7 is OVP. Bit 4
+    (the beep) was set throughout. The sources call bit 5 the lock and bit
+    7 unused.
+  - After a mains power cycle, both protections came back off, with their
+    trip points still stored (user). So a power cycle turns the
+    protection off unseen, unless something reads it back.
+
+  The service refuses an output on with either protection off. It does
+  not latch, because a power cycle turns them off in normal use, and the
+  user turns them on again. This supersedes the option (a) entry above,
+  which rested on the sources saying there was no bit.
 - **Status:** validated.
 
 ### K9. Recorded
@@ -233,7 +254,8 @@ fat-fingering things. simplicity is generally better."
   own protection while the output is on, and the service cannot read the
   protection back (K8b). A supply power cycle could turn it off unseen. If
   bring-up shows that it does, the bring-up plan gets a hand check of the
-  protection at each supply power-up.
+  protection at each supply power-up. *Answered 2026-11-29:* it does not
+  stay on. The K8b read-back replaces the hand check (user, 2026-11-29).
 - **The suite-limit item is gone, and two K6a items are added** (user,
   2026-11-29): a start with no supply, and a power cycle of the supply
   with the output off, with no fault.
