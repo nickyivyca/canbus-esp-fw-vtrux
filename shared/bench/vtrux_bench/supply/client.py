@@ -17,7 +17,9 @@ Every request carries the protocol version (K1), the role and the pid
 service reads back every write (K4) and refuses what the rules refuse; a
 refusal raises Refused here, naming the rule. The client checks each
 write's read-back in the reply as well. There is no protection call: the
-user sets the supply's own protection by hand (K8b). With no supply (K6a),
+service turns the supply's own protection on itself, and refuses an output
+on as Refused("protection") if it reads either one off (K8b). The user sets
+only its trip points, by hand. With no supply (K6a),
 a read says so (`supply` false), writes are refused, and the K8 calls
 raise Refused("no-supply").
 

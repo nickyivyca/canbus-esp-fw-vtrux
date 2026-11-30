@@ -161,8 +161,12 @@ group or others. The helper writes:
   fixed at 3 s and is not in this file.
 
 The supply's own over-voltage and over-current protection (OVP, OCP) is
-not in this file (K8b). Set it by hand on the supply's front panel. The
-service never sets it and does not read it back. The keys `poll_s`,
+not in this file (K8b). Set only its trip points, by hand on the supply's
+front panel. The supply turns both protections off at each power cycle.
+The service turns both on itself (`OVP1`, `OCP1`) when it finds the supply
+and before each output on, and never turns either off. Before each output
+on it reads them back, and it refuses the output on, naming which, if
+either is off. The keys `poll_s`,
 `settle_timeout_s`, `protection`, `protection_bits`, `suites` and
 `over_tolerance_v` are gone; the service refuses a configuration that
 still has one of them. The helper refuses to replace a configuration that
@@ -188,7 +192,11 @@ systemctl status vtrux-supply
   few seconds, and logs the absence once.
 - When it finds the supply, it sends `*IDN?`, then `STATUS?`, `VSET1?` and
   `ISET1?`. If the output is on, it also sends `OUT0` and reads `STATUS?`
-  back. It sends no other command until a holder writes.
+  back. Then it turns both protections on with `OVP1` and `OCP1` (K8b). It
+  sends no other command until a holder writes.
+- Before each output on, it sends `OVP1` and `OCP1` again and reads
+  `STATUS?`. If bit 7 (OVP) or bit 5 (OCP) is off, it refuses the output
+  on and says which, with no fault (K8b). No command turns either off.
 - If the supply's port fails while it runs (USB unplugged or reset, the
   supply's mains off), it closes the port, logs it once, and looks again.
   A fault latches only if a holder had turned the output on (K6a).
@@ -225,17 +233,29 @@ version is refused (K1).
 
 ## Things K10 must look at on this unit
 
-Each of these is about this unit, and none has been checked on it yet:
+Each of these is about this unit. Bring-up step 4 (2026-11-29, with tag
+`2026.11.29`) checked the first six. Its record is in the gen-inhibit
+tester's run records, `runs/korad_step4_20261129/record.md`:
 - The service starts with the supply unplugged, and finds it when it is
-  plugged in (K6a).
-- A power cycle of the supply with the output off is a lost supply and
-  then a found one, with no fault (K6a).
-- How the supply's own OVP and OCP behave, so the user can set them on the
-  front panel (K8b).
+  plugged in (K6a). Checked.
+- A power cycle of the supply is a lost supply and then a found one, with
+  no fault when no holder turned the output on (K6a). Checked.
+- How the supply's own OVP and OCP behave, so the user can set their trip
+  points on the front panel (K8b). Checked: they are trip points of their
+  own, and a trip resets by itself.
 - Whether the supply's own protection stays on after the supply is power
-  cycled (user, 2026-11-28).
-- The settle tolerance, `settle_tolerance_v` (K8).
+  cycled (user, 2026-11-28). Checked: the trip points are kept, but both
+  protections come back off. So the service turns them on (K8b).
 - Whether ISET1? answers with exactly three decimals. The driver refuses
-  any other answer as garbled, and that trips (K4).
+  any other answer as garbled, and that trips (K4). Checked: no garbled
+  answer in the run.
 - Whether the protocol's gaps (`ka3005p.GAP_S`, `READ_GAP_S`, `TIMEOUT_S`)
-  suit this unit.
+  suit this unit. Checked: no garbled or missing answer in the run.
+- After a power cycle, the service turns both protections on, and
+  STATUS? shows them on before an output on (K8b). Not checked yet: a
+  short bench take after the tag with this check is installed. The
+  refusal when either one reads off cannot be made on this unit, which
+  obeys `OVP1` and `OCP1`. `tests/test_supply.py` covers it, with a
+  simulated supply that ignores them.
+- The settle tolerance, `settle_tolerance_v` (K8). Not checked yet: it
+  needs a load (bring-up step 6).
