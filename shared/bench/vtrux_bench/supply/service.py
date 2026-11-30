@@ -56,8 +56,10 @@ The rules, and where each is enforced here:
   supply found: the port is closed, the absence logged, and the service
   looks again, with no fault (an output read on gets its OUT0 first). Any
   other error while it looks is no supply found too, never an exit. Then
-  it turns both protections on (K8b) and reads STATUS? back, as after any
-  write (K4). If the port fails (ka3005p.PortError: an OS error on the
+  it turns both protections on (K8b) and reads STATUS? back (K4): the
+  output read on trips ("output-on"), and a garbled or missing answer is
+  no supply found, as above, since this read still confirms the supply.
+  If the port fails (ka3005p.PortError: an OS error on the
   port), or the watch sees the port's device node or its sysfs device gone
   (`port_gone`, no command sent), the service closes the port, logs it
   once and looks again (`lost`). A fault latches only if a holder had
@@ -457,7 +459,9 @@ class Service:
         """K6a: look for the supply once. Found, it is confirmed as K2 says
         and its output turned off if on, then both protections turned on
         (K8b) and STATUS? read back (K4). Not found, it is logged once. Any
-        error while it looks is no supply found, never an exit (`_find`)."""
+        error while it looks is no supply found, never an exit (`_find`).
+        A garbled or missing answer to any read while it is confirmed, the
+        STATUS? after OVP1/OCP1 included, is no supply found, not a fault."""
         if self.supply is not None:
             return
         self.next_find = time.monotonic() + self.find_s
@@ -536,11 +540,15 @@ class Service:
             return
         self.protect()
         # K4: the output's state after these writes. No holder turned it on.
+        # K6a: this read still confirms the supply, so a garbled or missing
+        # answer is no supply found, with no fault.
         what = "OVP1 and OCP1 at the find"
         try:
             st = self.ask("STATUS?", "status")
         except KA.SupplyError as e:
-            self.trip("readback", what="STATUS? after %s" % what, error=str(e))
+            if self.supply is not None:
+                self._unfind("the supply's STATUS? answer after %s could not "
+                             "be read: %s" % (what, e))
             return
         if self.supply.output_on(st):
             self.trip("output-on", what=what, on_by=None)

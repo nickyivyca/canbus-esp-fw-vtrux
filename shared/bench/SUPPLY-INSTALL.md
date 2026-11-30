@@ -186,6 +186,10 @@ systemctl status vtrux-supply
   find is no supply found: it closes the port, logs the absence, and looks
   again, with no fault (K6a). If `STATUS?` read the output on, it sends
   `OUT0` first. Any other error while it looks is no supply found too.
+- A garbled or missing answer to the `STATUS?` after `OVP1` and `OCP1` at
+  the find is no supply found too, with no fault. Why: during a mains power
+  cycle the supply's USB drops and comes back several times. If that
+  `STATUS?` reads the output on, the service latches a fault ("output-on").
 - Before each output on, it sends `OVP1` and `OCP1` again and reads
   `STATUS?`. If bit 7 (OVP) or bit 5 (OCP) is off, it refuses the output
   on and says which, with no fault (K8b). No command turns either off.

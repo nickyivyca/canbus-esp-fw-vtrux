@@ -19,7 +19,8 @@ simulation can show are here. K8b is as the user ruled on 2026-11-29: the
 user sets the trip points by hand, and the service turns both protections
 on, never off, and reads them back before each output on. The step 5
 review (user, 2026-11-29) added: K6a's failed answer at the find as no
-supply, a port seen gone, and any error while looking as no supply; K8a's
+supply (the STATUS? after the find's OVP1 and OCP1 included, reviewer
+2026-11-29), a port seen gone, and any error while looking as no supply; K8a's
 holder-gone rule and its reading only the bench-log lines it needs; K9's
 reads logged only on a change, and others' reads and the supply's finds
 and losses in the service's log only; K3's values below 0 and a set's two
@@ -812,8 +813,11 @@ def test_k6a_find_answers():
     found: the port is closed, the absence logged after the find, no fault
     latches and no protection command goes out; once the answers are good,
     the supply is found. If STATUS? read the output on, the OUT0 is still
-    sent. Then (B6): after OVP1 and OCP1 at the find, STATUS? is read back,
-    and an output on there that no holder turned on trips ("output-on")."""
+    sent. Then (B6): after OVP1 and OCP1 at the find, STATUS? is read back.
+    A garbled or missing answer there is no supply found too, with no fault,
+    the OUT0 sent if the first STATUS? read the output on (reviewer
+    2026-11-29). An output on there that no holder turned on trips
+    ("output-on")."""
     for knob, query in (("garble", "STATUS?"), ("mute", "VSET1?"),
                         ("garble_ascii", "ISET1?")):
         for out in (False, True):
@@ -847,6 +851,30 @@ def test_k6a_find_answers():
         check(seq[i + 1:i + 2] == ["STATUS?"], "OCP1 at the find read back by %s"
               % seq[i + 1:i + 2])
         check(b.svc.fault is None, "a fault at a good find: %s" % b.svc.fault)
+    for knob in ("garble", "mute"):
+        for out in (False, True):
+            sim = FakeKA3005P()
+            sim.out = out
+            sim.fail_after = ("OCP1", knob, "STATUS?")
+            with Bench(sim) as b:
+                b.start()
+                what = "%s STATUS? after the find's OCP1, output %s" % (
+                    knob, "on" if out else "off")
+                wait_for(lambda: b.sim.sent("OCP1"), "%s: OCP1 sent" % what)
+                wait_for(lambda: b.svc.supply is None, "%s: no supply" % what)
+                kinds = [e["kind"] for e in b.log_entries()]
+                check("supply-found" in kinds
+                      and "supply-missing" in kinds[kinds.index("supply-found"):],
+                      "%s: the absence not logged after the find: %s" % (what, kinds))
+                check(b.svc.fault is None, "%s: a fault: %s" % (what, b.svc.fault))
+                if out:
+                    check(b.sim.sent("OUT0") and not b.sim.out,
+                          "%s: the output read on not turned off" % what)
+                b.sim.fail_after = None
+                getattr(b.sim, knob).discard("STATUS?")
+                wait_for(lambda: b.svc.supply is not None, "%s: found once the "
+                         "answers are good" % what, 5)
+                check(b.svc.fault is None, "%s: a fault: %s" % (what, b.svc.fault))
     sim = FakeKA3005P()
     sim.on_after = "OCP1"
     with Bench(sim) as b:
@@ -1913,10 +1941,24 @@ MUTANTS = {
         ("no STATUS? after the find's OVP1 and OCP1 (B6)",
          _edit(SVC, '            st = self.ask("STATUS?", "status")\n'
                '        except KA.SupplyError as e:\n'
-               '            self.trip("readback", what="STATUS? after %s" % what',
+               '            if self.supply is not None:\n'
+               '                self._unfind("the supply\'s STATUS? answer after',
                '            st = 0\n'
                '        except KA.SupplyError as e:\n'
-               '            self.trip("readback", what="STATUS? after %s" % what')),
+               '            if self.supply is not None:\n'
+               '                self._unfind("the supply\'s STATUS? answer after')),
+        ("a garbled STATUS? after the find's OVP1 and OCP1 trips (K4)",
+         _edit(SVC, '            if self.supply is not None:\n'
+               '                self._unfind("the supply\'s STATUS? answer after',
+               '            if self.supply is not None:\n'
+               '                self.trip("readback", what="STATUS? after %s" % what)\n'
+               '                return\n'
+               '                self._unfind("the supply\'s STATUS? answer after')),
+        ("a garbled STATUS? after the find's OVP1 and OCP1 keeps the supply",
+         _edit(SVC, '            if self.supply is not None:\n'
+               '                self._unfind("the supply\'s STATUS? answer after',
+               '            if False:\n'
+               '                self._unfind("the supply\'s STATUS? answer after')),
         ("the output bit after the find's writes not checked (B6)",
          _edit(SVC, '            self.trip("output-on", what=what, on_by=None)',
                "            pass")),
@@ -2139,10 +2181,12 @@ MUTANTS = {
         ("the find's read-back not journalled",
          _edit(SVC, '            st = self.ask("STATUS?", "status")\n'
                '        except KA.SupplyError as e:\n'
-               '            self.trip("readback", what="STATUS? after %s" % what',
+               '            if self.supply is not None:\n'
+               '                self._unfind("the supply\'s STATUS? answer after',
                '            st = self.ask("STATUS?", "status", journal=False)\n'
                '        except KA.SupplyError as e:\n'
-               '            self.trip("readback", what="STATUS? after %s" % what')),
+               '            if self.supply is not None:\n'
+               '                self._unfind("the supply\'s STATUS? answer after')),
     ],
     "test_client_one_check": [
         ("the client checks the read-back again",
