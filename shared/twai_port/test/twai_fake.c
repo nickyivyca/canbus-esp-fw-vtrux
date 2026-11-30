@@ -179,6 +179,7 @@ static bool     g_misreport;
 static twai_fake_reset_tx_t      g_reset_tx;
 static twai_fake_abort_report_t  g_abort_report;
 static bool     g_ack_errors;
+static bool     g_tec_model, g_abort_hides_bus_error;
 static twai_fake_arb_loss_t      g_arb_loss;
 
 /* Logs and counts. */
@@ -454,7 +455,12 @@ static void complete_buf(int64_t done, bool failed)
         g_sent.v[q.sent_idx].failed = failed;
     }
     g_buf_full = false;
-    if (!failed) { flog_push(&g_wire, &q.f); }
+    if (!failed)
+    {
+        flog_push(&g_wire, &q.f);
+        /* A frame sent lowers TEC by 1 (ISO 11898-1), with the TEC model. */
+        if (g_tec_model && g_tec > 0) { g_tec--; }
+    }
     if (isr_blocked())
     {
         /* The buffer is free, but the interrupt that books it waits: the
@@ -522,6 +528,21 @@ static bool buf_can_finish(bool *failed)
 static void bus_errors(uint32_t n);
 static void abort_remove(int64_t t);
 
+/* An unacknowledged attempt ends (an ACK error). With ACK errors on, it
+ * raises a bus error, except where an abort is pending and
+ * twai_fake_set_abort_hides_bus_error() is on. With the TEC model on, TEC
+ * rises by 8 while error-active (below 128) and is unchanged while
+ * error-passive (ISO 11898-1: an error-passive transmitter's ACK error with
+ * no dominant bit in its passive error flag does not raise TEC). T19 run
+ * bench_t19_f5e2b589 on the S3, switchloop-noack: TEC rose 8 at each switch
+ * (ES from the 11th, error-passive from the 15th), and one bus error was
+ * counted over 20 switches whose head attempt ended with the abort pending. */
+static void unacked_attempt_end(bool abort_pending)
+{
+    if (g_ack_errors && !(abort_pending && g_abort_hides_bus_error)) { bus_errors(1); }
+    if (g_tec_model && g_tec < 128) { g_tec += 8; }
+}
+
 /* A frame retransmitted for want of an ACK, each attempt one air time,
  * back to back from g_buf_start. With ACK errors on, every attempt that
  * ends raises a bus error. An abort issued during an attempt stops the
@@ -546,7 +567,7 @@ static void retry_attempts(int64_t t, bool ignore_air)
     if (ignore_air)
     {
         if (!g_abort_pend) { return; }
-        if (g_ack_errors) { bus_errors(1); }
+        unacked_attempt_end(true);
         end_aborted_attempt(t);
         return;
     }
@@ -554,7 +575,7 @@ static void retry_attempts(int64_t t, bool ignore_air)
     {
         const int64_t end = g_buf_start + (g_attempts + 1) * air;
         g_attempts++;
-        if (g_ack_errors) { bus_errors(1); }
+        unacked_attempt_end(g_abort_pend);
         if (g_abort_pend)
         {
             end_aborted_attempt(end);
@@ -631,7 +652,7 @@ static void tx_advance(int64_t t, bool ignore_air)
             arb_lost_at(done);
             continue;
         }
-        if (failed && g_ack_errors && g_hw_mode == TWAI_MODE_NORMAL && !g_acked) { bus_errors(1); }
+        if (failed && g_hw_mode == TWAI_MODE_NORMAL && !g_acked) { unacked_attempt_end(g_abort_pend); }
         complete_buf(done, failed);
     }
 }
@@ -1632,6 +1653,8 @@ void twai_fake_misreport_msgs_to_tx(bool on) { g_misreport = on; }
 void twai_fake_set_reset_tx(twai_fake_reset_tx_t b) { catch_up(); g_reset_tx = b; }
 void twai_fake_set_abort_report(twai_fake_abort_report_t r) { catch_up(); g_abort_report = r; }
 void twai_fake_set_ack_errors(bool on) { catch_up(); g_ack_errors = on; }
+void twai_fake_set_tec_model(bool on) { catch_up(); g_tec_model = on; }
+void twai_fake_set_abort_hides_bus_error(bool on) { catch_up(); g_abort_hides_bus_error = on; }
 void twai_fake_set_arb_loss(twai_fake_arb_loss_t a) { catch_up(); g_arb_loss = a; }
 
 /* ---------------------------------------------------------- inspection -- */
@@ -1751,6 +1774,7 @@ void twai_fake_reset(void)
     g_reset_tx = TWAI_FAKE_RESET_TX_KEEP;
     g_abort_report = TWAI_FAKE_ABORT_REPORTS_SUCCESS;
     g_ack_errors = false;
+    g_tec_model = g_abort_hides_bus_error = false;
     g_arb_loss = TWAI_FAKE_ARB_LOSS_NONE;
     g_air_us = 0;
     g_n_air_id = 0;
@@ -1923,10 +1947,19 @@ static const twai_fake_assumption_t k_assumptions[] = {
     {TWAI_FAKE_ASSUMED, "the other core's sender",
      "a fixed period in the fake's time, through the same driver queue; time passes "
      "for it only in twai_fake_advance() and esp_rom_delay_us()"},
+    {TWAI_FAKE_MEASURED, "twai_port T19 run bench_t19_f5e2b589 (2026-11-30), S3, switchloop-noack",
+     "with no node acknowledging, TEC rose by 8 at each switch's unacknowledged head "
+     "attempt (ES from the 11th switch, error-passive from the 15th), and one bus "
+     "error was counted over 20 switches whose head attempt ended with the abort "
+     "pending. twai_fake_set_tec_model() gives TEC +8 per unacknowledged attempt "
+     "while below 128, unchanged at 128 or more, and -1 per frame sent (ISO "
+     "11898-1); twai_fake_set_abort_hides_bus_error() gives no bus error for an "
+     "attempt that ends with an abort pending. Both off by default. Why the S3 "
+     "counted no bus error is not known"},
     {TWAI_FAKE_NOT_MODELLED, "nothing here raises them",
      "arbitration (but twai_fake_set_arb_loss()'s one loss at an abort), error "
-     "frames, the error counters climbing, error passive and "
-     "warning alerts, RECOVERY_IN_PROGRESS, dual-filter mode, the "
+     "frames, the error counters climbing (but twai_fake_set_tec_model()'s "
+     "TEC), error passive and warning alerts, RECOVERY_IN_PROGRESS, dual-filter mode, the "
      "ESP32-only errata workarounds, the DLC > 8 non-compliant frames, and the "
      "error counters' changes at bus-off"},
 };

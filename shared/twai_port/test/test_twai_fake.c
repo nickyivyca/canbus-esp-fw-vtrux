@@ -1332,6 +1332,104 @@ static void case_isr_blocked(void)
     twai_fake_set_chip(TWAI_FAKE_CHIP_C3);
 }
 
+/* The S3 as T19 run bench_t19_f5e2b589 measured it: twai_fake_set_tec_model()
+ * and twai_fake_set_abort_hides_bus_error(). An 8-byte standard frame at
+ * 500k is 222 us. */
+static void case_s3_tec(void)
+{
+    twai_message_t m = msg(0x100, 8);
+    twai_dev_t *hw = TWAI_LL_GET_HW(0);
+    twai_status_info_t s;
+    g_case = "TEC model: off by default; on, +8 per unacknowledged attempt below 128, unchanged at 128 or more";
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_acked(false);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(666);
+    CHECK(twai_fake_tec() == 0);
+    twai_fake_set_tec_model(true);
+    twai_fake_advance(666);
+    CHECK(twai_fake_tec() == 24 && twai_ll_get_tec(hw) == 24);
+    twai_fake_set_error_counters(120, 0);
+    twai_fake_advance(222);
+    CHECK(twai_fake_tec() == 128);
+    CHECK(twai_ll_get_status(hw) & TWAI_LL_STATUS_ES);
+    twai_fake_advance(444);
+    CHECK(twai_fake_tec() == 128);
+
+    g_case = "TEC model: a frame sent lowers TEC by 1, not below 0; with the model off it does not";
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_error_counters(5, 0);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(222);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_tec() == 5);
+    twai_fake_set_tec_model(true);
+    twai_fake_set_error_counters(2, 0);
+    for (int i = 0; i < 3; i++)
+    {
+        CHECK(twai_transmit(&m, 0) == ESP_OK);
+        twai_fake_advance(222);
+    }
+    CHECK(twai_fake_wire_count() == 4 && twai_fake_tec() == 0);
+    m.ss = 1;
+    twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(222);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.tx_failed_count == 1 && s.bus_error_count == 1);
+    CHECK(twai_fake_tec() == 8);                     /* single-shot unacknowledged: +8 too */
+    m.ss = 0;
+
+    g_case = "abort hides the bus error: the attempt that ends with an abort pending raises none, TEC +8 still; "
+             "the attempts before it raise one each";
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);
+    twai_fake_set_tec_model(true);
+    twai_fake_set_abort_hides_bus_error(true);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(500);                          /* two attempts ended, into the third */
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.bus_error_count == 2 && twai_fake_tec() == 16);
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(166);                          /* the third ends at 666, aborted */
+    CHECK(twai_fake_aborted_attempts() == 1 && twai_fake_tx_pending() == 0);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.bus_error_count == 2 && twai_fake_tec() == 24);
+    CHECK(twai_fake_wire_count() == 0);
+
+    g_case = "abort hides the bus error: off, the aborted attempt raises one as before";
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(500);
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(166);
+    CHECK(twai_fake_aborted_attempts() == 1);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.bus_error_count == 3);
+
+    g_case = "abort hides the bus error: INSTANT timing, the abort ends the attempt at once with none raised";
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);
+    twai_fake_set_tec_model(true);
+    twai_fake_set_abort_hides_bus_error(true);
+    twai_fake_set_tx_timing(TWAI_FAKE_TX_INSTANT);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_aborted_attempts() == 1);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.bus_error_count == 0 && twai_fake_tec() == 8);
+
+    g_case = "both knobs off again after a reset";
+    up(TWAI_MODE_NORMAL, 5, 5, TXALERTS, true);
+    twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(500);
+    twai_ll_set_cmd_abort_tx(hw);
+    twai_fake_advance(166);
+    CHECK(twai_fake_tec() == 0);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.bus_error_count == 3);
+}
+
 int main(void)
 {
     case_no_driver();
@@ -1373,6 +1471,7 @@ int main(void)
     case_switch_s3();
     case_two_cores();
     case_isr_blocked();
+    case_s3_tec();
     printf("test_twai_fake: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;
 }
