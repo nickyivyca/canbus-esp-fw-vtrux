@@ -205,7 +205,7 @@ static int      g_ll_rm_entries, g_ll_unclocked;
 static uint32_t g_cut_reset, g_reg_reads, g_reg_unknown;
 static int      g_ll_outside_reset, g_ll_exit_misused, g_ll_rec_reads;
 static uint32_t g_active_flags, g_reset_kept, g_reset_released, g_aborted_attempts;
-static uint32_t g_arb_lost, g_arb_lost_aborted, g_arb_lost_resent;
+static uint32_t g_arb_lost, g_arb_lost_aborted, g_arb_lost_resent, g_arb_lost_kept;
 #define RECLOGMAX 64
 static uint32_t g_rec_log[RECLOGMAX];
 static int      g_n_rec_log;
@@ -570,7 +570,10 @@ static void retry_attempts(int64_t t, bool ignore_air)
  *   ABORTED  the pending abort takes the frame out of the buffer, never on
  *            the wire, reported TX_SUCCESS (abort_remove: TCS set);
  *   RESENT   the abort has no effect: the frame is resent from then, as one
- *            nobody aborted, and is sent one air time later.
+ *            nobody aborted, and is sent one air time later;
+ *   KEPT     the abort has no effect: the frame stays in the buffer awaiting
+ *            arbitration, never winning it again (stalled), until an abort
+ *            removes it or the driver discards it.
  * T19 run bench_probe_35b59913 on the S3 (phase contend, the PCAN's flood):
  * of 9 aborts issued with TS set on a frame that lost arbitration, 3 were
  * aborted out and reported TX_SUCCESS, 6 stayed in the buffer with no
@@ -587,6 +590,13 @@ static void arb_lost_at(int64_t t)
     {
         g_arb_lost_aborted++;
         abort_remove(t);
+        return;
+    }
+    if (g_arb_loss == TWAI_FAKE_ARB_LOSS_KEPT)
+    {
+        g_arb_lost_kept++;
+        g_abort_pend = false;
+        g_buf.stalled = true;
         return;
     }
     g_arb_lost_resent++;
@@ -1709,6 +1719,7 @@ uint32_t twai_fake_tx_released_by_reset(void) { return g_reset_released; }
 uint32_t twai_fake_aborted_attempts(void) { return g_aborted_attempts; }
 uint32_t twai_fake_arb_lost_aborted(void) { return g_arb_lost_aborted; }
 uint32_t twai_fake_arb_lost_resent(void) { return g_arb_lost_resent; }
+uint32_t twai_fake_arb_lost_kept(void) { return g_arb_lost_kept; }
 
 /* --------------------------------------------------------------- reset -- */
 
@@ -1773,7 +1784,7 @@ void twai_fake_reset(void)
     g_cut_reset = g_reg_reads = g_reg_unknown = 0;
     g_ll_outside_reset = g_ll_exit_misused = g_ll_rec_reads = 0;
     g_active_flags = g_reset_kept = g_reset_released = g_aborted_attempts = 0;
-    g_arb_lost = g_arb_lost_aborted = g_arb_lost_resent = 0;
+    g_arb_lost = g_arb_lost_aborted = g_arb_lost_resent = g_arb_lost_kept = 0;
     g_n_rec_log = 0;
     g_stalled[0] = g_stalled[1] = false;
     g_stall_calls = g_unstall_calls = g_stall_misused = g_restalls = 0;
@@ -1902,8 +1913,10 @@ static const twai_fake_assumption_t k_assumptions[] = {
      "an abort issued with TS set on a frame that then lost arbitration: 3 of 9 "
      "aborted out, never on the wire, reported TX_SUCCESS; 6 of 9 left in the "
      "buffer with no completion. twai_fake_set_arb_loss() gives either "
-     "(ABORTED, RESENT); off by default. The loss falls at the end of the attempt; "
-     "a RESENT frame wins and is sent one air time later (assumed)"},
+     "(ABORTED; KEPT, the frame left awaiting with no further attempt until an "
+     "abort removes it; RESENT); off by default. The loss falls at the end of the "
+     "attempt; a RESENT frame wins and is sent one air time later, and a KEPT one "
+     "never wins again (assumed)"},
     {TWAI_FAKE_SOURCE, "soc_caps.h (S3 two cores, C3 one); esp_cpu.h; twai_port T12 (2026-11-27)",
      "the S3's other core can queue frames through the driver until it is stalled; "
      "the C3 has no other core to stall"},

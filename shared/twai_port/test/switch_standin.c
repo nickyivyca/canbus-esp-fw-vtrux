@@ -169,12 +169,15 @@ static bool s_gone;
 
 /* Before reset mode: the record of the frames held, the queue cleared, the
  * head aborted and waited for (an abort ends a retrying frame with its
- * attempt), at most 1 ms in steps of 2 us. */
+ * attempt), at most 1 ms in steps of 2 us. While the driver still holds a
+ * frame, each read of the buffer occupied with TS = 0 issues the abort
+ * again; with TS = 1 it waits (T17, t17-fix-spec c8393e54, user
+ * 2026-11-29). */
 static void stop_held(void)
 {
     twai_dev_t *hw = TWAI_LL_GET_HW(0);
     twai_status_info_t s;
-    uint32_t st0;
+    uint32_t st0, st1;
     s_n_held = trim_ring();
     if (s_n_held > s_ring_n) { s_n_held = s_ring_n; }
     memcpy(s_held, s_ring, (size_t)s_n_held * sizeof(s_held[0]));
@@ -195,6 +198,13 @@ static void stop_held(void)
     {
         if (twai_get_status_info(&s) == ESP_OK && s.msgs_to_tx == 0) { s_gone = true; break; }
         if (s_rep.abort_wait_us >= 1000) { s_rep.abort_timed_out = true; break; }
+        st1 = twai_ll_get_status(hw);
+        if (!(st1 & (is_broken("abort again at TS 1") ? TWAI_LL_STATUS_TBS
+                                                      : (TWAI_LL_STATUS_TS | TWAI_LL_STATUS_TBS)))
+            && !is_broken("single abort"))
+        {
+            twai_ll_set_cmd_abort_tx(hw);
+        }
         esp_rom_delay_us(2);
         s_rep.abort_wait_us += 2;
     }

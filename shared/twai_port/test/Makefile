@@ -139,7 +139,8 @@ SWITCH_BROKEN_NAMES := "no held bound" "no REC 128" "no REC 0" "REC not read bac
                        "sends not refused" "teardown switch" "no hook" "held reversed" \
                        "queue left" "head only counted" "aborted head counted failed" "no last poll" \
                        "accepts unmeasured" "aborted head counted sent" \
-                       "lost arbitration ignored" "completed head counted removed"
+                       "lost arbitration ignored" "completed head counted removed" \
+                       "single abort" "abort again at TS 1"
 SWITCH_KNOBS := keep:success keep:failed resume:success resume:failed release:success release:failed
 
 $(OUT)/test_switch_standin: test_switch_on_fake.c switch_standin.c $(FAKE) ../include/twai_port.h \

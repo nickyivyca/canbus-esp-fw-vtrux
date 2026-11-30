@@ -466,8 +466,16 @@ MUTANTS = [
      "    g_arb_lost = 0;     /* a new driver object",
      "    (void)0;     /* a new driver object"),
     ("the lost-arbitration counts kept at a fake reset",
-     "    g_arb_lost = g_arb_lost_aborted = g_arb_lost_resent = 0;\n",
+     "    g_arb_lost = g_arb_lost_aborted = g_arb_lost_resent = g_arb_lost_kept = 0;\n",
      "    g_arb_lost = 0;\n"),
+    # KEPT: the abort with no effect and the frame left awaiting (T19 run
+    # bench_probe_35b59913, contend: 6 of 9 left in the buffer)
+    ("KEPT resent", "    if (g_arb_loss == TWAI_FAKE_ARB_LOSS_KEPT)\n", "    if (0)\n"),
+    ("KEPT removed by the abort it lost to",
+     "        g_buf.stalled = true;\n        return;\n",
+     "        abort_remove(t);\n        return;\n"),
+    ("KEPT tried again", "        g_buf.stalled = true;\n        return;\n", "        return;\n"),
+    ("KEPT not counted", "        g_arb_lost_kept++;\n", ""),
 ]
 
 

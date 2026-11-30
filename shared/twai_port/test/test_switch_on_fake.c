@@ -435,6 +435,37 @@ static void case_t17_arb_lost_resent(void)
     clean_registers();
 }
 
+static void case_t17_reabort(void)
+{
+    twai_port_config_t cfg;
+    twai_port_switch_report_t r;
+    can_port_status_t s;
+    g_case = "T17 (t17-fix-spec c8393e54, user 2026-11-29): the abort at TS = 1 has no effect and the head stays "
+             "in the buffer awaiting; the abort again at a read with TS = 0 removes it: no fallback, handed to the "
+             "hook once with its tag, counted once as removed, never sent";
+    s = head_on_wire(&cfg, 24);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_KEPT);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_arb_lost_kept() == 1);          /* the premise: the first abort had no effect */
+    CHECK(twai_fake_ll_aborts_while_tx() == 1);     /* no abort again while TS = 1 */
+    CHECK(twai_fake_ll_aborts() >= 2 && twai_fake_ll_removed() == 1);
+    CHECK(twai_fake_wire_count() == 0);
+    CHECK(g_n_held == 1);
+    CHECK(g_n_held >= 1 && g_held[0].m.identifier == 0x100 && g_held[0].tag == 24);
+    r = rep();
+    CHECK(r.held == 1 && r.head_aborted && !r.head_sent);
+    CHECK(!r.abort_timed_out && !r.reinstalled && !r.driver_tx_stuck);
+    CHECK(st().tx_discarded_switch == s.tx_discarded_switch + 1);
+    CHECK(st().tx_failed == s.tx_failed);
+    CHECK(twai_fake_tx_pending() == 0);
+
+    g_case = "T17 (c8393e54): after the switch back, the removed head is not sent";
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    twai_fake_advance(10000);
+    CHECK(twai_fake_wire_count() == 0);
+    clean_registers();
+}
+
 static void case_t18_bus_errors(void)
 {
     twai_port_config_t cfg;
@@ -478,6 +509,7 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     {"t17_completed_in_wait", case_t17_completed_in_wait},
     {"t17_arb_lost_aborted", case_t17_arb_lost_aborted},
     {"t17_arb_lost_resent", case_t17_arb_lost_resent},
+    {"t17_reabort", case_t17_reabort},
     {"t18_bus_errors", case_t18_bus_errors},
 };
 #define NCASES ((int)(sizeof(CASES) / sizeof(CASES[0])))

@@ -239,17 +239,24 @@ void     twai_fake_set_ack_errors(bool on);
  * loses arbitration at the end of its attempt, once per frame: the driver's
  * arb_lost_count counts it and ARB_LOST is raised. Then ABORTED: the abort
  * takes the frame out, never on the wire, reported TX_SUCCESS; RESENT: the
- * abort has no effect, and the frame is resent and sent one air time later.
+ * abort has no effect, and the frame is resent and sent one air time later;
+ * KEPT: the abort has no effect, and the frame stays in the buffer awaiting
+ * arbitration (TS = 0, TBS = 0) with no further attempt, as the 6 of 9 left
+ * in the buffer with no completion did, until an abort removes it or the
+ * driver discards it (it never wins arbitration again, an acknowledging
+ * node joining included).
  * NONE (the default): no loss, the frame is sent as normal.
  */
 typedef enum {
     TWAI_FAKE_ARB_LOSS_NONE = 0,
     TWAI_FAKE_ARB_LOSS_ABORTED,
     TWAI_FAKE_ARB_LOSS_RESENT,
+    TWAI_FAKE_ARB_LOSS_KEPT,
 } twai_fake_arb_loss_t;
 void     twai_fake_set_arb_loss(twai_fake_arb_loss_t a);
 uint32_t twai_fake_arb_lost_aborted(void);
 uint32_t twai_fake_arb_lost_resent(void);
+uint32_t twai_fake_arb_lost_kept(void);
 
 /* Active error flags sent: one per bus error while the controller is on the
  * bus (running, out of reset mode) with both error counters below 128, in

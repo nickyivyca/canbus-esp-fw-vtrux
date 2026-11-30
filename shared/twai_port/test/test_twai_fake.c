@@ -1107,6 +1107,40 @@ static void case_arb_loss(void)
     CHECK(twai_fake_wire_count() == 1 && read_alerts() == TWAI_ALERT_TX_SUCCESS);
     CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 1 && s.msgs_to_tx == 0);
     CHECK(twai_fake_arb_lost_resent() == 1);
+
+    g_case = "KEPT: the abort has no effect; at 222 the frame stays in the buffer awaiting (TS 0, TBS 0), no completion";
+    up(TWAI_MODE_NORMAL, 5, 5, al, true);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_KEPT);
+    m.identifier = 0x100;
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    m.identifier = 0x101;
+    CHECK(twai_transmit(&m, 0) == ESP_OK);
+    twai_fake_advance(10);
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_ll_aborts_while_tx() == 1);
+    twai_fake_advance(211);                         /* 221 */
+    CHECK(twai_fake_arb_lost_kept() == 0 && (twai_ll_get_status(hw) & TXBITS) == TWAI_LL_STATUS_TS);
+    twai_fake_advance(1);                           /* 222: lost, kept */
+    CHECK(twai_fake_arb_lost_kept() == 1 && twai_fake_arb_lost_aborted() == 0 && twai_fake_arb_lost_resent() == 0);
+    CHECK(read_alerts() == TWAI_ALERT_ARB_LOST);
+    CHECK((twai_ll_get_status(hw) & TXBITS) == 0);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 1 && s.msgs_to_tx == 2);
+
+    g_case = "KEPT: no further attempt, an acknowledging node joining included: still in the buffer 10 ms later";
+    twai_fake_set_acked(false);
+    twai_fake_set_acked(true);
+    twai_fake_advance(10000);
+    CHECK(twai_fake_wire_count() == 0 && read_alerts() == 0 && twai_fake_tx_pending() == 2);
+    CHECK((twai_ll_get_status(hw) & TXBITS) == 0);
+
+    g_case = "KEPT: an abort at TS 0 removes it at once, TX_SUCCESS; the next frame is sent, no more arbitration lost";
+    twai_ll_set_cmd_abort_tx(hw);
+    CHECK(twai_fake_ll_aborts_while_tx() == 1 && twai_fake_ll_removed() == 1);
+    CHECK(read_alerts() == TWAI_ALERT_TX_SUCCESS && twai_fake_wire_count() == 0);
+    twai_fake_advance(222);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x101);
+    CHECK(twai_get_status_info(&s) == ESP_OK && s.arb_lost_count == 1 && s.msgs_to_tx == 0);
+    CHECK(twai_fake_arb_lost_kept() == 1);
 }
 
 static void case_ack_errors_and_flags(void)
