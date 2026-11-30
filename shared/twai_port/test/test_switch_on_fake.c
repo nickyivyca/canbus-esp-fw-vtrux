@@ -466,6 +466,62 @@ static void case_t17_reabort(void)
     clean_registers();
 }
 
+/* The S3 as T19 run bench_t19_f5e2b589 measured it (switchloop-noack): each
+ * unacknowledged attempt raises TEC by 8 while error-active and leaves it
+ * unchanged while error-passive, and the attempt that ends with the abort
+ * pending raises no bus error the driver counts. No frame can complete, so
+ * the head is removed with the queue, never counted as sent (T17). */
+static void s3_unacked(uint32_t tec0)
+{
+    twai_port_config_t cfg;
+    twai_port_switch_report_t r;
+    twai_status_info_t d;
+    can_port_status_t s;
+    up(&cfg, CAN_PORT_MODE_NORMAL);
+    twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);
+    twai_fake_set_tec_model(true);
+    twai_fake_set_abort_hides_bus_error(true);
+    if (tec0) { twai_fake_set_error_counters(tec0, 0); }
+    for (uint32_t i = 0; i < 4; i++)
+    {
+        twai_message_t f = msg(0x100 + i);
+        CHECK(twai_port_send_tagged(&f, 0, 31 + i) == ESP_OK);
+    }
+    twai_fake_advance(500);
+    (void)twai_port_poll_alerts();
+    s = st();
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    r = rep();
+    CHECK(twai_fake_aborted_attempts() == 1);       /* the premise: the head's attempt ended aborted */
+    CHECK(!r.head_sent);
+    CHECK(r.held == 4 && g_n_held == 4);
+    for (int i = 0; i < 4 && i < g_n_held; i++)
+    {
+        CHECK(g_held[i].m.identifier == 0x100u + (uint32_t)i && g_held[i].tag == 31u + (uint32_t)i);
+    }
+    CHECK(st().tx_discarded_switch == s.tx_discarded_switch + 4);
+    CHECK(st().tx_failed == s.tx_failed);
+    twai_fake_driver_status(&d);
+    CHECK(d.msgs_to_tx == 0 && twai_fake_tx_pending() == 0);
+    CHECK(twai_fake_wire_count() == 0);
+    clean_registers();
+}
+
+static void case_t17_s3_unacked_active(void)
+{
+    g_case = "T17 on the S3's unacknowledged head, error-active (TEC from 0, +8 per attempt, no bus error "
+             "for the aborted attempt): removed with the queue, handed to the hook, never counted as sent";
+    s3_unacked(0);
+}
+
+static void case_t17_s3_unacked_passive(void)
+{
+    g_case = "T17 on the S3's unacknowledged head, error-passive (TEC 128, unchanged by the attempts, no bus "
+             "error for the aborted attempt): removed with the queue, handed to the hook, never counted as sent";
+    s3_unacked(128);
+}
+
 static void case_t18_bus_errors(void)
 {
     twai_port_config_t cfg;
@@ -510,6 +566,8 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     {"t17_arb_lost_aborted", case_t17_arb_lost_aborted},
     {"t17_arb_lost_resent", case_t17_arb_lost_resent},
     {"t17_reabort", case_t17_reabort},
+    {"t17_s3_unacked_active", case_t17_s3_unacked_active},
+    {"t17_s3_unacked_passive", case_t17_s3_unacked_passive},
     {"t18_bus_errors", case_t18_bus_errors},
 };
 #define NCASES ((int)(sizeof(CASES) / sizeof(CASES[0])))

@@ -231,6 +231,17 @@ uint32_t twai_fake_aborted_attempts(void);
  * in harnesses written before it. */
 void     twai_fake_set_ack_errors(bool on);
 
+/* The S3 as T19 run bench_t19_f5e2b589 measured it (switchloop-noack, no
+ * node acknowledging). Both default off.
+ * twai_fake_set_tec_model(): each unacknowledged attempt that ends raises
+ * TEC by 8 while it is below 128 (error-active) and leaves it unchanged at
+ * 128 or more (error-passive); each frame sent lowers it by 1, not below 0.
+ * twai_fake_set_abort_hides_bus_error(): with ACK errors on, an
+ * unacknowledged attempt that ends with an abort pending raises no bus
+ * error (the S3 counted 1 over 20 such attempts; why is not known). */
+void     twai_fake_set_tec_model(bool on);
+void     twai_fake_set_abort_hides_bus_error(bool on);
+
 /*
  * A lost arbitration at an abort (twai_port T19 run bench_probe_35b59913, S3,
  * phase contend: of 9 aborts issued with TS set on a frame that then lost
@@ -426,7 +437,8 @@ void twai_fake_rx_overrun(uint32_t n);
 void twai_fake_bus_error(uint32_t n);
 
 /* The error counters the status reports (frozen and read 0 in listen-only,
- * as the driver reports them). Nothing raises them by itself. */
+ * as the driver reports them). Nothing raises them by itself, but TEC
+ * with twai_fake_set_tec_model(). */
 void twai_fake_set_error_counters(uint32_t tec, uint32_t rec);
 
 /*
