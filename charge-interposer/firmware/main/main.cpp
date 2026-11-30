@@ -51,7 +51,10 @@
 #define INTP_PRINT(x)           ((void)0)
 #define INTP_PRINTLN(x)         ((void)0)
 #define INTP_SERIAL_READY       false
+#define INTP_ZLP_SERVICE()      ((void)0)
 #else
+#include "hal/usb_serial_jtag_ll.h"
+#include "usb_zlp.h"
 // Spec 8.3 (user, 2026-10-14; spec 6505ded27e460190): a bench or bring-up
 // build DROPS output a host is not reading rather than holding it, after at
 // most 2 ms once each time a host stops reading. So a laptop that stops
@@ -132,11 +135,32 @@
 // why the truck build, where INTP_SERIAL_BEGIN is ((void)0), allocates no
 // ring at all and pays nothing for this.
 #define INTP_CDC_TX_RING_BYTES  2048
-#define INTP_SERIAL_BEGIN(baud) (Serial.setTxBufferSize(INTP_CDC_TX_RING_BYTES), Serial.begin(baud), Serial.setTxTimeoutMs(INTP_CDC_TX_TIMEOUT_MS))
-#define INTP_PRINTF(...)        Serial.printf(__VA_ARGS__)
-#define INTP_PRINT(x)           Serial.print(x)
-#define INTP_PRINTLN(x)         Serial.println(x)
+//
+// AND A ZERO-LENGTH USB PACKET AT THE END OF EACH BURST (the
+// charge-interposer reviewer, 2026-11-28; usb_zlp.h says why and gives the
+// rule). Every print marks it due, and INTP_ZLP_SERVICE() at the top of
+// each loop pass sends it once the ring is empty and the host has taken the
+// last packet. It never waits. "The ring is empty" is HWCDC's free space
+// equal to the empty ring's, read once right after begin(), when nothing
+// has been written: an ESP-IDF byte ring reads its whole size free only
+// when it holds no byte (esp_ringbuf ringbuf.c, prvGetCurMaxSizeByteBuf).
+// availableForWrite() takes HWCDC's TX lock, which only this task's
+// writes hold, so it does not wait either.
+static interposer::UsbZlp intp_zlp;
+static int intp_ring_empty_free = -1;
+static void intpZlpService() {
+  if (!intp_zlp.due()) return;
+  const bool ring_empty = Serial.availableForWrite() == intp_ring_empty_free;
+  if (intp_zlp.poll(ring_empty, usb_serial_jtag_ll_txfifo_writable() != 0)) {
+    usb_serial_jtag_ll_txfifo_flush();
+  }
+}
+#define INTP_SERIAL_BEGIN(baud) (Serial.setTxBufferSize(INTP_CDC_TX_RING_BYTES), Serial.begin(baud), Serial.setTxTimeoutMs(INTP_CDC_TX_TIMEOUT_MS), intp_ring_empty_free = Serial.availableForWrite())
+#define INTP_PRINTF(...)        (intp_zlp.printed(), Serial.printf(__VA_ARGS__))
+#define INTP_PRINT(x)           (intp_zlp.printed(), Serial.print(x))
+#define INTP_PRINTLN(x)         (intp_zlp.printed(), Serial.println(x))
 #define INTP_SERIAL_READY       ((bool)Serial)
+#define INTP_ZLP_SERVICE()      intpZlpService()
 #endif
 
 
@@ -981,6 +1005,11 @@ void setup() {
 
 void loop() {
   const uint32_t t_ms = millis();
+
+  // Spec 8.3: the zero-length USB packet after the last pass's output, if
+  // the host has taken it (usb_zlp.h). Here, before the !healthy return
+  // below, so a board that did not start sends it after its boot lines.
+  INTP_ZLP_SERVICE();
 
 #ifdef INTP_ORDER_WITNESS
   // BENCH ONLY, and compiled out of every flight image with the rest
