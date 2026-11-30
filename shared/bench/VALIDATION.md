@@ -231,8 +231,13 @@ fat-fingering things. simplicity is generally better."
   and `OCP1` when it finds the supply and before each output on, and the
   read-back confirms them. No command sets a trip point (the protocol
   sources have none), so those stay on the front panel.
-- **Status:** validated, except that `OVP1` and `OCP1` working on this
-  unit (firmware V1.5) is basis pending: a live check on the supply.
+- **`OVP1` and `OCP1` work on this unit** (firmware V1.5; the live check,
+  2026-11-29, from the service log on tag `2026.11.29.2`). After a mains
+  power cycle, STATUS? read 16 at the find (21:08:57): both off. The
+  service sent `OVP1` and `OCP1`, and STATUS? then read 176 (21:09:37):
+  both on. Bring-up step 4's record holds the run
+  (`korad-supply-bringup.md`).
+- **Status:** validated.
 
 ### K9. Recorded
 
