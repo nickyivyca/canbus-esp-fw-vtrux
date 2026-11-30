@@ -65,7 +65,8 @@ gi_serial.core_pin().use_bench()
 from vtrux_bench.run import cli as CLI                       # noqa: E402
 from vtrux_bench.run import engine as ENG                    # noqa: E402
 from vtrux_bench.run.engine import Engine, fmt               # noqa: E402
-from vtrux_bench.run.model import CheckRun, SuiteError, validate   # noqa: E402
+from vtrux_bench.run.model import CheckRun, SuiteError, SupplyPlan, validate   # noqa: E402
+from vtrux_bench.run import supply_run as SR                  # noqa: E402
 import suite_gen_inhibit as SG                               # noqa: E402
 JOIN_HOTSPOT = SG.join_hotspot      # the real one: the hooks' tests stand in for it
 # the Kvaser's link down after the X2 identify (2026-11-18): stood in for everywhere, so no test
@@ -259,6 +260,16 @@ def test_suites(settings, shas):
     check("bench: the core accepts it (validate)", eng is None, repr(eng))
     e2 = raises(lambda: Engine(emu, settings))
     check("emulated: the core accepts it (validate)", e2 is None, repr(e2))
+    # the bench supply (DEVICES-SPEC K8, core 2026.11.30; gen-inhibit reviewer, 2026-11-30)
+    sp = bench.supply
+    check("bench: the supply plan is 12 V with a 0.2 A limit, output on (DEVICES-SPEC K8)",
+          isinstance(sp, SupplyPlan) and not sp.off and abs(sp.volts - 12.0) < 1e-9
+          and abs(sp.amps - 0.2) < 1e-9, repr(sp))
+    check("bench: every check keeps the run's supply (no own cycle or setpoint)",
+          all(getattr(c, "supply", "keep") == "keep" for g in bench.groups for c in g.checks),
+          [(g.name, c.id, c.supply) for g in bench.groups for c in g.checks
+           if getattr(c, "supply", "keep") != "keep"])
+    check("emulated: no supply plan (it needs no bench)", emu.supply is None, repr(emu.supply))
     check("bench: every group holds the lock", all(g.needs_lock for g in bench.groups),
           [g.name for g in bench.groups if not g.needs_lock])
     check("bench: every group puts a WiCAN and an X2 image on",
@@ -1529,12 +1540,16 @@ def test_lock_source(settings):
     n = [0]
     cg0, plat0 = ENG.RUNNER_CGROUP, ENG.PLATFORM
 
-    def run(log, holder, log_taken_by=None, placement=None, cgroup=None):
+    def run(log, holder, log_taken_by=None, placement=None, cgroup=None, supply=False):
         """One run: (outcome, the log's lines before, after, the Holder file unchanged,
         record.json or None). log: name the scratch log in the settings, or not; it is
         made in both cases. placement: the settings' placement, or none. cgroup: the
         runner's /proc/self/cgroup text, made up in a file the core reads instead
-        (engine.RUNNER_CGROUP), with the core told it is on Linux; None leaves both."""
+        (engine.RUNNER_CGROUP), with the core told it is on Linux; None leaves both.
+        supply: keep the bench suite's supply plan (SG.SUPPLY), with no supply named in
+        the settings. Otherwise the plan is taken off the suite: these runs test the lock
+        and the placement, with no supply service here (the core's supply calls are
+        tested in shared/bench's tests/test_run_supply.py)."""
         n[0] += 1
         c = os.path.join(d, "c%d" % n[0])
         runs = os.path.join(c, "runs")
@@ -1574,7 +1589,10 @@ def test_lock_source(settings):
             t.do["wican_reboot.py"] = reboot_tool("FAIL", 1, extra={"detail": "FAIL stand-in start, test"})
             SG.wican_page = lambda: {"elf_sha256": "ab" * 32}
             s2 = CLI.load_settings(sp)
-            eng = Engine(SG.bench(s2), s2, checks=["man_app/B1"])
+            b2 = SG.bench(s2)
+            if not supply:
+                b2.supply = None
+            eng = Engine(b2, s2, checks=["man_app/B1"])
             out = io.StringIO()
             with contextlib.redirect_stdout(out):
                 try:
@@ -1633,6 +1651,13 @@ def test_lock_source(settings):
     check("lock: no bench_lock_log, the Holder line free: refused by the Holder line",
           res.startswith("refused: ") and "Holder: -- (free)" in res and "bench log" not in res, res)
     check("lock: that refusal writes nothing to the log", after == before, after[len(before):])
+
+    # the bench suite's supply plan kept, no supply named in the settings: refused before
+    # the take (DEVICES-SPEC K8, core 2026.11.30)
+    res, before, after, same, rec, _ = run(True, "-- (free)", supply=True)
+    check("supply: the bench suite with its plan and settings naming no supply is refused before the take",
+          res.startswith("refused (suite): ") and "settings name no bench supply" in res
+          and after == before and rec is None, (res, after[len(before):], rec is None))
 
     # no bench_lock_log, the Holder line ours, the log held by the other role: runs on the Holder line
     res, before, after, same, rec, _ = run(False, "%s, 2026-10-24 00:00 (test)" % SG.ROLE, log_taken_by=other)
@@ -1898,6 +1923,14 @@ def test_example(bench, emu, settings):
     check("the settings example names x2_pin_dir and not the retired x2_images",
           "x2_pin_dir" in ex and "x2_images" not in ex, sorted(ex))
     check("the settings example has no WiCAN SSID", not re.search(r"WiCAN_[0-9a-fA-F]{4}", json.dumps(ex)))
+    # the bench supply (core 2026.11.30): the example names the service, and the core
+    # resolves the bench suite's plan against it before a take
+    sup = raises(lambda: SR.resolve(bench, ex))
+    got = None if sup is not None else SR.resolve(bench, ex)
+    check("the settings example names the supply service, and the core resolves the bench "
+          "suite's plan against it", ex.get("supply") == {"socket": "/run/vtrux-supply/supply.sock"}
+          and got is not None and got[0] == ex["supply"] and got[1] is bench.supply,
+          (ex.get("supply"), sup, got))
     o = ex.get("ota") or {}
     check("the settings example's ota block: the phone over adb, its serial and saved network as placeholders, "
           "ssid_env and never the SSID", o.get("wifi") == "adb" and str(o.get("adb_serial", "")).startswith("<")
