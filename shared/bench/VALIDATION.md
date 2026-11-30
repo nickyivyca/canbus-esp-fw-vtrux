@@ -181,8 +181,23 @@ fat-fingering things. simplicity is generally better."
   unpowered, with its USB out (user, 2026-11-29: the WiCAN's USB stays out
   while the supply is not always on). K8 had assumed that every run turns
   the output on.
-- **Status:** validated for the 3 s. Basis pending for the tolerance: the
-  bring-up measurements.
+- **The tolerance is 0.1 V** (user, 2026-11-30: "yes", on the gen-inhibit
+  tester's proposal). Measured in bring-up step 6 on 2026-11-30, with the
+  WiCAN alone on the supply at 12.0 V, on tag `2026.11.29.5`:
+  - 11 power-ups at 200 mA: every read, the first one included, was
+    12.00 V in constant voltage, with 26-31 mA and a 35 mA peak;
+  - 241 reads through an OTA upload at 200 mA: all 12.00 V, with a 40 mA
+    peak;
+  - the worst read was 11.98 V, and only while the supply was in current
+    limiting at a 75 mA limit.
+
+  0.1 V is five times the worst deviation seen, and ten steps of the
+  supply's 0.01 V resolution. Measure it again if more boards go on the
+  supply. The record: the gen-inhibit tester's
+  `runs/korad_step6_20261130/record.md`. Set in the root-owned
+  configuration and in force from the service's restart at 10:32:05 that
+  day.
+- **Status:** validated.
 
 ### K8a. The service turns the output off itself
 
