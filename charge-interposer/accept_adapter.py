@@ -36,13 +36,22 @@ first, for port step 2a). This first cut gives:
                      runner lays a host's env over every check's, so it would
                      override tree_env (run 2a f308; the charge-interposer
                      reviewer, 2026-11-05). From the re-pin to 2026.11.12,
-                     settings that give wallclock_patterns must hold every
-                     one of WALLCLOCK_PATTERNS (ours, gen-inhibit's and the
-                     CAN replay tooling session's names), and on Linux
-                     settings that give them or placement must give
-                     placement.slices PLACEMENT_SLICES (wallclock and lock
-                     in bench.slice, build in build.slice; the
-                     charge-interposer reviewer, 2026-11-12)
+                     on Linux settings that give wallclock_patterns or
+                     placement must give placement.slices PLACEMENT_SLICES
+                     (wallclock and lock in bench.slice, build in
+                     build.slice; the charge-interposer reviewer,
+                     2026-11-12). From the re-pin to shared/bench
+                     2026.11.30 the wall-clock patterns are the runner's:
+                     settings with no wallclock_patterns, or null, get
+                     procs.DEFAULT_WALLCLOCK_PATTERNS (ours, gen-inhibit's,
+                     the CAN replay tooling session's names and the Android
+                     emulator's qemu), and a list replaces it. This adapter
+                     no longer keeps its own copy (WALLCLOCK_PATTERNS) or
+                     asks a list for every one of it (tracker J, the
+                     gen-inhibit reviewer, 2026-11-23). A wallclock_patterns
+                     that is not null or a list of strings that compile as
+                     regexes is refused: the runner would scan a string
+                     letter by letter
   JUDGES, judge      bench_suite's judges by name
   identifier_scan    reverse-it's prepush scan (its patterns and private
                      value file, firmware/prepush-scan/) over a record: each
@@ -540,30 +549,13 @@ def default_shell(path):
 # charge-interposer reviewer, 2026-11-05: refuse it before anything runs).
 TREE_VARS = ("INTERPOSER_CODE", "PYTHONPATH")
 
-# What shared/bench's runner (from 2026.11.12) records as another wall-clock
-# test running beside one of ours: regexes over process command lines
-# (re.search), the settings' wallclock_patterns. Recorded, never a refusal
-# (AGENTS.md "Parallel work on the shared machine", point 3). The
-# interposer's and gen-inhibit's simulators and bench drivers, and the CAN
-# replay tooling session's timing-sensitive scripts, as it named them on
-# 2026-11-12: can-tools' replayer, logger and GUI, every
-# cantools_bench_<name>.py, and its older harnesses by name (its
-# analysis-only scripts are not here).
-CAN_TOOLS_HARNESSES = (
-    "wiring_check", "step1_open", "step2_innomaker_echo", "step2_can1_clock",
-    "step2_pcan_stamp_base", "step3_echo_order", "step3_canchg_lo_switch",
-    "step4_replay_witness", "step5_ack", "step6_errors", "step7_x2_serial",
-    "rx_logger", "pcan_raw_confirm", "verify_canbench_fixes",
-    "pcan_backtoback_capability", "kvaser_error_frame_capability",
-    "e4_rig_calibration", "h2_backends")
-WALLCLOCK_PATTERNS = [
-    r"run_scenario\.py", r"vehicle_sim\.py", r"charger_sim\.py",
-    r"interposer_sim\.py", r"e4_device_calibration\.py", r"live_bench\.py",
-    r"bench_vehicle\.py", r"wican_[a-z_]+_bench\.py", r"bench_[a-z0-9_]+\.py",
-    r"(^|[/\s])can_(replayer|logger|gui)\.py",
-    r"(^|[/\s])cantools_bench_[a-z0-9_]+\.py",
-    r"(^|[/\s])(%s)\.py" % "|".join(CAN_TOOLS_HARNESSES),
-]
+# What shared/bench's runner records as another wall-clock test running
+# beside one of ours (AGENTS.md "Parallel work on the shared machine", point
+# 3: recorded, never a refusal) is the settings' wallclock_patterns, or with
+# none the runner's procs.DEFAULT_WALLCLOCK_PATTERNS (from shared/bench
+# 2026.11.23.4). Until the re-pin to 2026.11.30 this adapter kept its own
+# copy, WALLCLOCK_PATTERNS, and refused a settings list without every one of
+# it; the copy moved to the shared list (tracker J; AGENTS.md "Shared code").
 # Where the runner starts each check on Linux (settings placement.slices;
 # AGENTS.md "Parallel work on the shared machine", point 1; the
 # charge-interposer reviewer, 2026-11-12): wall-clock checks and the bench
@@ -580,8 +572,9 @@ def settings_refusal(settings):
       names a TREE_VARS variable. A check's own env, such as the madhouse
       checks' INTERPOSER_CODE={work}/code, is not the settings' and is not
       looked at;
-    - settings that give wallclock_patterns without every one of
-      WALLCLOCK_PATTERNS;
+    - a wallclock_patterns that is neither null nor a list of strings that
+      compile as regexes (absent or null: the runner's default list; a list
+      replaces it, and need not hold the default's patterns);
     - on Linux, settings that give wallclock_patterns or placement without
       placement.slices holding PLACEMENT_SLICES.
     Settings with neither key (the tests' own) are not looked at for
@@ -596,13 +589,19 @@ def settings_refusal(settings):
                 "own (tree_env); a host's env is laid over every check's on that host, "
                 "so it would point them all at one checkout. Remove it from the settings"
                 % "; ".join(bad))
-    if "wallclock_patterns" in s:
-        have = s.get("wallclock_patterns") or []
-        lacking = [p for p in WALLCLOCK_PATTERNS if p not in have]
-        if lacking:
-            return ("the machine settings are refused: wallclock_patterns lacks %s "
-                    "(accept_adapter.WALLCLOCK_PATTERNS: what the runner records as "
-                    "another wall-clock test running)" % ", ".join(lacking))
+    pats = s.get("wallclock_patterns")
+    if pats is not None:
+        if not isinstance(pats, list):
+            return ("the machine settings are refused: wallclock_patterns is %s, "
+                    "not a list or null (the runner would scan a string letter by "
+                    "letter; leave it out for the runner's default list)"
+                    % type(pats).__name__)
+        for p in pats:
+            try:
+                re.compile(p)           # a number or null raises TypeError
+            except (re.error, TypeError) as e:
+                return ("the machine settings are refused: wallclock_patterns "
+                        "entry %r: %s" % (p, e))
     if PLATFORM.startswith("linux") and ("wallclock_patterns" in s
                                          or "placement" in s):
         slices = (s.get("placement") or {}).get("slices") or {}
