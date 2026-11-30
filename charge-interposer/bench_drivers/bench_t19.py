@@ -93,7 +93,9 @@ THE ARMS, in this order (ARMS):
                 Before each: g4 clear=1, then g4 must read the stall record
                 not valid (so a stale record cannot pass). After the answer
                 line the board must boot again (its @HELLO line) within
-                BOOT_S, then g4:
+                BOOT_S; the USB serial port leaves the bus at the reset, so
+                the reader opens it again and then asks HELLO? (Board), then
+                g4:
                   reset_reason 3 (software) for restart, 4 (panic) for panic;
                   g4 not null, entries one more than before (G4 counts every
                   entry), did_twai 1 (the stop ran), in_reset 0 (the bus was
@@ -152,6 +154,8 @@ LOOP_HELD_K = 40
 CORE_ID = 0x7FB
 FLOOD_ID = 0x100
 BOOT_S = 15.0
+REOPEN_S = BOOT_S
+HELLO_EVERY_S = 0.5
 WAIT_BOUND_US = 1000
 TBS = 4
 RESET_SW, RESET_PANIC = 3, 4
@@ -581,11 +585,56 @@ def verdict(results, wanted):
 
 class Board(object):
     """The T19 app's console: one line in, one JSON line out; boot lines
-    (@HELLO) seen on the way are kept."""
+    (@HELLO) seen on the way are kept.
 
-    def __init__(self, ser, log):
+    reopen: opens the port again by name (run_bench: serial_open.open_quiet).
+    The S3's USB-Serial-JTAG port leaves the bus when the chip resets, so a
+    restart arm's read fails (run bench_t19_c5bd1300, restart-idle:
+    SerialException "device reports readiness to read but returned no
+    data"). The port is then closed and opened again every 0.1 s for up to
+    REOPEN_S, as run_scenario.SerialTap does. Each time it came back is kept
+    in `reopened`. With no reopen, or when it does not come back, the error
+    is kept in `lost` and every later read and ask gets nothing."""
+
+    def __init__(self, ser, log, reopen=None, sleep=time.sleep, reopen_s=REOPEN_S):
         self.ser, self.log, self.hellos = ser, log, []
         self.buf = b""
+        self.reopen, self._sleep, self.reopen_s = reopen, sleep, reopen_s
+        self.reopened, self.lost = [], None
+
+    def _read(self):
+        """ser.readline(), opening the port again if the read fails."""
+        if self.ser is None:
+            self._sleep(0.1)
+            return b""
+        try:
+            return self.ser.readline()
+        except Exception as e:                            # noqa: BLE001
+            gone = time.monotonic()
+            self.log("    serial lost: %s: %s" % (type(e).__name__, e))
+            if self.buf:
+                self.log("    serial lost: part line dropped: %r" % self.buf[:80])
+                self.buf = b""
+            try:
+                self.ser.close()
+            except Exception:                             # noqa: BLE001
+                pass
+            self.ser = None
+            end = gone + self.reopen_s
+            while self.reopen is not None and time.monotonic() < end:
+                try:
+                    self.ser = self.reopen()
+                except Exception:                         # noqa: BLE001
+                    self._sleep(0.1)
+                    continue
+                back = time.monotonic()
+                self.reopened.append(back)
+                self.log("    serial back after %.3f s" % (back - gone))
+                return b""
+            self.lost = "%s: %s" % (type(e).__name__, e)
+            self.log("    serial not back within %.0f s: every later read gets nothing"
+                     % self.reopen_s)
+            return b""
 
     def _line(self):
         """One whole line, or None. pyserial's readline() returns a part line
@@ -593,7 +642,7 @@ class Board(object):
         in pieces (switchloop: its start, then the rest after the work), so
         the bytes are kept until the newline (test_app/README.md; run
         bench_t19_1d4221c9's switchloop had no answer from this)."""
-        self.buf += self.ser.readline()
+        self.buf += self._read()
         if b"\n" not in self.buf:
             return None
         b, self.buf = self.buf.split(b"\n", 1)
@@ -604,9 +653,22 @@ class Board(object):
             self.log("    board> %s" % ln)
         return ln
 
+    def _write(self, data):
+        """True once written; False with the port gone."""
+        if self.ser is None:
+            return False
+        try:
+            self.ser.write(data)
+            self.ser.flush()
+            return True
+        except Exception as e:                            # noqa: BLE001
+            self.log("    write failed: %s: %s" % (type(e).__name__, e))
+            return False
+
     def ask(self, line, timeout=10.0):
-        self.ser.write((line + "\n").encode("ascii"))
-        self.ser.flush()
+        if not self._write((line + "\n").encode("ascii")):
+            self.log("    > %s: not sent, the port is gone (%s)" % (line, self.lost))
+            return None
         self.log("    > %s" % line)
         end = time.monotonic() + timeout
         while time.monotonic() < end:
@@ -622,8 +684,8 @@ class Board(object):
 
     def hello(self, timeout=5.0):
         """HELLO? -> its fields, or None."""
-        self.ser.write(b"HELLO?\n")
-        self.ser.flush()
+        if not self._write(b"HELLO?\n"):
+            return None
         end = time.monotonic() + timeout
         n = len(self.hellos)
         while time.monotonic() < end:
@@ -633,13 +695,33 @@ class Board(object):
         return None
 
     def wait_boot(self, since, timeout=BOOT_S):
-        """True once a @HELLO line came after `since` (monotonic)."""
+        """True once a @HELLO line came after `since` (monotonic). The boot
+        line can be lost while the port is off the bus. So once the port came
+        back after `since`, HELLO? is asked every HELLO_EVERY_S. Only then: the
+        port leaving the bus is the chip's reset, and a board that did not
+        reset must still be caught (judge_restart's "did not boot again")."""
         end = time.monotonic() + timeout
+        asked = None
         while time.monotonic() < end:
             if any(t > since for t, _h in self.hellos):
                 return True
+            now = time.monotonic()
+            if (any(t > since for t in self.reopened)
+                    and (asked is None or now - asked >= HELLO_EVERY_S)):
+                asked = now
+                self.log("    > HELLO? (the port came back after the restart)")
+                self._write(b"HELLO?\n")
             self._line()
         return any(t > since for t, _h in self.hellos)
+
+
+def make_board(ser, port, log, opener=None):
+    """run_bench's Board on the open port `ser`: its reopen opens `port`
+    again with serial_open.open_quiet (opener: a stand-in, for the test)."""
+    if opener is None:
+        import serial_open
+        opener = serial_open.open_quiet
+    return Board(ser, log, reopen=lambda: opener(port, 115200, 0.2))
 
 
 class Rig(object):
@@ -872,8 +954,8 @@ def run_bench(a):
                 % (a.port, type(e).__name__, e))
             return 3
         rig = None
+        board = make_board(ser, a.port, log)
         try:
-            board = Board(ser, log)
             h = board.hello()
             want = a.elf_sha256 or elf_sha256(a.elf)
             if (h or {}).get("elf_sha256") != want:
@@ -885,7 +967,8 @@ def run_bench(a):
         finally:
             if rig is not None:
                 rig.close()
-            ser.close()
+            if board.ser is not None:
+                board.ser.close()
         for ln in lines:
             log(ln)
         log("RESULT: %s" % {0: "PASS", 1: "FAIL", 3: "VOID"}[rc])
@@ -1024,8 +1107,16 @@ class _FakeApp(object):
 
 
 class _FakeSer(object):
-    def __init__(self, app):
+    """drop: at a restart the port leaves the bus, as the S3's
+    USB-Serial-JTAG port does: the boot lines are lost and the next read
+    fails until the port is opened again."""
+
+    def __init__(self, app, drop=False):
         self.app, self.out = app, []
+        self.drop, self.gone = drop, False
+
+    def close(self):
+        pass
 
     def write(self, b):
         line = b.decode("ascii").strip()
@@ -1035,6 +1126,9 @@ class _FakeSer(object):
         self.out.append(json.dumps(self.app.answer(line)))
         if self.app.pending_boot:
             self.app.pending_boot = False
+            if self.drop:
+                self.gone = True        # once the answer is read
+                return
             self.out.append("ESP-ROM:esp32s3")
             self.out.append("@HELLO s3probe version=x elf_sha256=%s idf=v5.4.2" % ("ab" * 32))
 
@@ -1042,6 +1136,8 @@ class _FakeSer(object):
         pass
 
     def readline(self):
+        if self.gone and not self.out:
+            raise OSError("device reports readiness to read but returned no data")
         return (self.out.pop(0) + "\r\n").encode("ascii") if self.out else b""
 
 
@@ -1082,9 +1178,20 @@ def self_test():
         if not ok:
             fails.append(what)
 
-    def run(bad=None, wanted=None, rig=None):
+    def run(bad=None, wanted=None, rig=None, port=None, board_out=None):
+        """port: None (the port stays up at a restart), "drop" (it leaves
+        the bus at each restart and comes back when opened again) or
+        "gone" (it never comes back)."""
         app = _FakeApp(bad)
-        b = Board(_FakeSer(app), lambda s: None)
+
+        def reopen():
+            if port == "gone":
+                raise OSError("no such device")
+            return _FakeSer(app, drop=True)
+        b = Board(_FakeSer(app, drop=port is not None), lambda s: None,
+                  reopen=reopen if port else None, sleep=lambda s: None, reopen_s=0.05)
+        if board_out is not None:
+            board_out.append(b)
         r = rig or _FakeRig()
         app.rig = r
         res = run_arms(b, r, lambda s: None, wanted or list(ARM_NAMES),
@@ -1182,6 +1289,32 @@ def self_test():
     check(rc == 3 and "rig did not go to ack" in lines[0], "a rig failure -> VOID: %s" % lines)
     check(verdict([("info", PASS, ["x"])], ["info", "switch"])[0] == 3,
           "an arm asked for and not run -> VOID")
+
+    # the port leaves the bus at each restart (run bench_t19_c5bd1300,
+    # restart-idle: SerialException): opened again, HELLO? asked
+    boards = []
+    restarts = [r_[0] for r_ in RESTARTS]
+    (rc, lines), res, _r = run(port="drop", board_out=boards)
+    check(rc == 0 and all(o == PASS for n, o, _l in res if n in restarts)
+          and len(boards[0].reopened) == len(restarts),
+          "the port gone at each restart and back when opened again, the boot "
+          "line lost -> every restart arm PASSes, %d reopen(s): %s, %s"
+          % (len(boards[0].reopened), lines[:1],
+             [(n, o) for n, o, _l in res if n in restarts]))
+    boards = []
+    (rc, lines), res, _r = run(port="gone", board_out=boards, wanted=["info", "restart-idle",
+                                                                      "restart-queued"])
+    out = dict((n, (o, l)) for n, o, l in res)
+    check(out.get("restart-idle", (None, [""]))[0] == FAIL
+          and "did not boot again" in out["restart-idle"][1][0]
+          and boards[0].lost is not None and rc == 3,
+          "the port never back -> restart-idle FAIL (did not boot again), the "
+          "next arm VOID with nothing sent, no exception: %s" % lines[:2])
+    got = []
+    mb = make_board(None, "PORT", lambda s: None,
+                    opener=lambda *a_: got.append(a_) or "new")
+    check(mb.reopen is not None and mb.reopen() == "new" and got == [("PORT", 115200, 0.2)],
+          "make_board: the reopen opens the same port again with open_quiet: %s" % got)
 
     # judge_restart directly: the premise and the boundaries
     g4b = {"status": 200, "g4": {"entries": 4}}
@@ -1378,6 +1511,18 @@ MUTANTS = [
      "            if not rig_set(\"ack\"):\n                return results\n"
      "            before = last_switch or board.ask(\"switch to=normal\")\n"
      "            held = board.ask(\"switch to=lom n=%d\" % HELD_N)\n"),
+    ("board: a failed read not opened again",
+     "            while self.reopen is not None and time.monotonic() < end:",
+     "            while False:"),
+    ("board: no HELLO? once the port came back",
+     "            if (any(t > since for t in self.reopened)", "            if (False"),
+    ("board: HELLO? asked with no reopen (a board that did not reset passes)",
+     "            if (any(t > since for t in self.reopened)", "            if (True"),
+    ("board: a failed read raised",
+     "            return self.ser.readline()\n        except Exception as e:",
+     "            return self.ser.readline()\n        except ZeroDivisionError as e:"),
+    ("make_board: no reopen", "    return Board(ser, log, reopen=lambda: opener(port, 115200, 0.2))",
+     "    return Board(ser, log)"),
     ("parse: another command's answer taken",
      "    if not isinstance(a, dict) or a.get(\"cmd\") != cmd:", "    if not isinstance(a, dict):"),
 ]
