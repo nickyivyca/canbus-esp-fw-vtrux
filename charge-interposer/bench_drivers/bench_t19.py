@@ -106,8 +106,15 @@ THE ARMS, in this order (ARMS):
                   entered_reset 1 (T12: reset mode entered);
                   queued and noack: tec > 0 (the premise: the board's frames
                   went unacknowledged, so the buffer was in use);
-                  ack loads: the Kvaser saw no error frame from the command
-                  to the boot (no frame cut on the wire), and for core no
+                  ack loads: the Kvaser saw no error frame from the restart
+                  answer to the boot (no frame cut on the wire; before the
+                  answer is the app's bring-up, not the stop), judged unless G4's
+                  timed_out is 1: T12 enters reset mode when its wait runs
+                  out, so there they are measured only (the reviewer,
+                  2026-11-30, Q2). MEASURED on each ack load: where the error
+                  frames fall (error_windows: before the answer, the stop,
+                  after the stop until the port left USB, the port gone to
+                  the boot line), on the frames' kernel times; and for core no
                   0x7FB frame after the boot line before g4 (the other
                   core's sender did not outlive the stop)
 
@@ -156,6 +163,7 @@ FLOOD_ID = 0x100
 BOOT_S = 15.0
 REOPEN_S = BOOT_S
 HELLO_EVERY_S = 0.5
+STOP_WINDOW_S = 0.005
 WAIT_BOUND_US = 1000
 TBS = 4
 RESET_SW, RESET_PANIC = 3, 4
@@ -539,9 +547,16 @@ def judge_restart(how, load, cmd_answer, g4_before, booted, g4_after, errors, co
         if s.get("entered_reset") != 1:
             bad.append("stall: entered_reset %r: reset mode not entered"
                        % s.get("entered_reset"))
+    measured = ""
     if errors:
-        bad.append("the Kvaser saw %d error frame(s) from the command to the boot: a "
-                   "frame cut on the wire" % errors)
+        if g.get("timed_out") == 1:
+            # T12 enters reset mode when its wait runs out, so a frame can be
+            # cut then: measured, not judged (the reviewer, 2026-11-30, Q2)
+            measured = ("; %d error frame(s) on the Kvaser from the restart answer on, "
+                        "measured: the wait ran out, and T12 enters reset mode then" % errors)
+        else:
+            bad.append("the Kvaser saw %d error frame(s) from the restart answer to the boot: "
+                       "a frame cut on the wire" % errors)
     if core_after:
         bad.append("the Kvaser saw %d frame(s) 0x%03X after the boot line: the other "
                    "core's sender outlived the stop" % (core_after, CORE_ID))
@@ -551,7 +566,52 @@ def judge_restart(how, load, cmd_answer, g4_before, booted, g4_after, errors, co
                   "stall core %s other %s called %s at_entry %s"
                   % (g4_after.get("reset_reason"), g.get("entries"), g.get("wait_us"),
                      g.get("timed_out"), g.get("aborts"), s.get("core"), s.get("other"),
-                     s.get("stall_called"), s.get("stalled_at_entry"))]
+                     s.get("stall_called"), s.get("stalled_at_entry")) + measured]
+
+
+def error_windows(errs, t_ans, t_lost, t_boot, stop_s=STOP_WINDOW_S):
+    """Where a restart arm's error frames fall (times on one monotonic
+    clock): before the restart answer arrived; the stop (the answer to
+    stop_s after it: T12's wait of up to 1 ms and reset entry, with the USB
+    delay); after the stop, before the port left USB (the chip had not reset
+    yet); the port gone, to the boot line; after the boot line. t_lost None:
+    the port was not seen to leave. -> [(window, count)]."""
+    if t_ans is None:
+        return [("unplaced: no answer time", len(errs))]
+    end_stop = t_ans + stop_s
+    names = ["before the answer", "the stop (answer to +%.0f ms)" % (stop_s * 1000),
+             "after the stop, before the port left USB", "the port gone, to the boot line",
+             "after the boot line"]
+
+    def where(t):
+        # each frame in one window: the later events win where windows meet
+        if t < t_ans:
+            return 0
+        if t_boot is not None and t > t_boot:
+            return 4
+        if t_lost is not None and t >= t_lost:
+            return 3
+        if t < end_stop:
+            return 1
+        return 2
+    counts = [0] * len(names)
+    for t in errs:
+        counts[where(t)] += 1
+    return list(zip(names, counts))
+
+
+def error_windows_line(errs, t_ans, t_lost, t_boot):
+    """The MEASURED line of a restart arm's error frames, for the entry."""
+    w = error_windows(errs, t_ans, t_lost, t_boot)
+    parts = ["%s %d" % (n, c) for n, c in w]
+    if errs and t_ans is not None:
+        parts.append("first at %+.1f ms, last at %+.1f ms from the answer"
+                     % ((errs[0] - t_ans) * 1000, (errs[-1] - t_ans) * 1000))
+    if t_ans is not None:
+        parts.append("port left USB at %s, boot line at %s"
+                     % ("%+.1f ms" % ((t_lost - t_ans) * 1000) if t_lost is not None else "never",
+                        "%+.1f ms" % ((t_boot - t_ans) * 1000) if t_boot is not None else "never"))
+    return "error frames %d: %s" % (len(errs), "; ".join(parts))
 
 
 def short(a):
@@ -601,6 +661,7 @@ class Board(object):
         self.buf = b""
         self.reopen, self._sleep, self.reopen_s = reopen, sleep, reopen_s
         self.reopened, self.lost = [], None
+        self.lost_at, self.answer_at = [], None
 
     def _read(self):
         """ser.readline(), opening the port again if the read fails."""
@@ -611,6 +672,7 @@ class Board(object):
             return self.ser.readline()
         except Exception as e:                            # noqa: BLE001
             gone = time.monotonic()
+            self.lost_at.append(gone)
             self.log("    serial lost: %s: %s" % (type(e).__name__, e))
             if self.buf:
                 self.log("    serial lost: part line dropped: %r" % self.buf[:80])
@@ -677,6 +739,7 @@ class Board(object):
                 continue
             a = parse_answer(ln, line)
             if a is not None:
+                self.answer_at = time.monotonic()
                 self.log("    < %s" % ln)
                 return a
         self.log("    < (no answer to %s in %.0f s)" % (line, timeout))
@@ -736,6 +799,7 @@ class Rig(object):
         self.kind = None
         self.kv = self.pc = None
         self.seen = []                       # (monotonic, id, is_error)
+        self.err_times = []                  # each error frame's kernel time, monotonic
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._reader = self._sender = None
@@ -763,13 +827,23 @@ class Rig(object):
             except Exception:                             # noqa: BLE001
                 return
             if m is not None:
+                now = time.monotonic()
                 with self._lock:
-                    self.seen.append((time.monotonic(), m.arbitration_id,
-                                      bool(m.is_error_frame)))
+                    self.seen.append((now, m.arbitration_id, bool(m.is_error_frame)))
+                    if m.is_error_frame:
+                        # the kernel's receive time (epoch) on the monotonic
+                        # clock, so the reader's own lag does not move it
+                        ts = getattr(m, "timestamp", None)
+                        self.err_times.append(ts - (time.time() - now) if ts else now)
 
     def since(self, t0):
         with self._lock:
             return [s for s in self.seen if s[0] >= t0]
+
+    def errors_between(self, t0, t1):
+        """The error frames' times (monotonic) from t0 to t1, sorted."""
+        with self._lock:
+            return sorted(t for t in self.err_times if t0 <= t <= t1)
 
     def send(self, can_id, period_s, flood=False):
         """The PCAN sends can_id every period_s (flood: back to back) until
@@ -912,12 +986,21 @@ def run_arms(board, rig, log, wanted, clock=time.monotonic, sleep=time.sleep,
                 sleep(0.2)
             t0 = clock()
             a = board.ask("restart how=%s load=%s%s" % (how, load, extra))
+            t_ans = board.answer_at if a is not None else None
             booted = board.wait_boot(t0, boot_s)
             tb = clock()
             rig.stop_send()
             errs = core = None
             if kind == "ack":
-                errs = sum(1 for t, _i, err in rig.since(t0) if err and t <= tb)
+                et = rig.errors_between(t0, tb)
+                # judged from the restart answer on: the app sends its answer
+                # line and only then calls esp_restart(), so a frame before
+                # the answer is the app's own bring-up into the load, not the
+                # stop (run bench_t19_14a1a231: 74 of restart-flood's 76)
+                errs = sum(1 for t in et if t_ans is None or t >= t_ans)
+                t_lost = next((t for t in board.lost_at if t > t0), None)
+                t_boot = next((t for t, _h in board.hellos if t > t0), None)
+                log("    MEASURED: " + error_windows_line(et, t_ans, t_lost, t_boot))
             g1 = board.ask("g4")
             if kind == "ack" and load == "core":
                 core = sum(1 for t, i, err in rig.since(tb) if i == CORE_ID and not err)
@@ -990,6 +1073,7 @@ class _FakeApp(object):
         self.rr = 1
         self.fallbacks = 0
         self.lines, self.pending_boot = [], False
+        self.last_load = None
 
     def answer(self, line):
         self.lines.append(line)
@@ -1088,7 +1172,11 @@ class _FakeApp(object):
             g = None if not self.entries else {
                 "entries": self.entries, "twai_clk": 1, "twai_rst": 0, "in_reset": 0,
                 "st_entry": 12, "tec": 128, "rec": 0, "did_twai": 1, "st_reset": 12,
-                "wait_us": 1200 if "slow" in self.bad else 5, "timed_out": 0,
+                "wait_us": 1200 if "slow" in self.bad else 5,
+                # a flood keeps the controller busy, so the wait runs out
+                # (run bench_t19_f5e2b589); flood-in-time: it did not
+                "timed_out": int(self.last_load == "flood"
+                                 and "flood-in-time" not in self.bad),
                 "did_stdby": 1, "aborts": 1}
             a.update(reset_reason=self.rr, g4=g,
                      stall={"valid": self.stall_valid, "core": 1, "other": 0,
@@ -1098,6 +1186,7 @@ class _FakeApp(object):
         elif cmd == "restart":
             a.update(how=kv["how"], load=kv.get("load", "idle"), port_core=1,
                      restart_at_us=5)
+            self.last_load = kv.get("load", "idle")
             if "no-boot" not in self.bad:
                 self.entries += 1
                 self.stall_valid = True
@@ -1168,6 +1257,12 @@ class _FakeRig(object):
 
     def since(self, t0):
         return list(self.extra.get(self.kind, []))
+
+    def errors_between(self, t0, t1):
+        # t 0: at the window's end (after the restart answer); t -1: at its
+        # start (before the answer)
+        return [t1 if t == 0 else (t0 if t == -1 else t)
+                for t, _i, err in self.extra.get(self.kind, []) if err]
 
 
 def self_test():
@@ -1281,6 +1376,48 @@ def self_test():
                                 wanted=["restart-idle"])
     check(rc == 1 and any("error frame" in ln for ln in lines),
           "an error frame around an ack restart -> FAIL: %s" % lines)
+    (rc, lines), res, _r = run(rig=_FakeRig(extra={"ack": [(0, 0, True)]}),
+                               wanted=["restart-flood"])
+    check(rc == 0 and "measured: the wait ran out" in res[0][2][0],
+          "error frames where T12's wait ran out (the flood) -> measured, not judged: %s"
+          % res[0][2])
+    (rc, lines), _res, _r = run(["flood-in-time"], rig=_FakeRig(extra={"ack": [(0, 0, True)]}),
+                                wanted=["restart-flood"])
+    check(rc == 1 and any("error frame" in ln for ln in lines),
+          "error frames on a flood whose wait did not run out -> FAIL: %s" % lines)
+    (rc, lines), res, _r = run(rig=_FakeRig(extra={"ack": [(-1, 0, True)] * 3}),
+                               wanted=["restart-idle"])
+    check(rc == 0 and "error frame" not in res[0][2][0],
+          "error frames only before the restart answer (the app's bring-up) -> not judged: %s"
+          % res[0][2])
+    logged = []
+    app = _FakeApp()
+    b = Board(_FakeSer(app), logged.append)
+    app.rig = _FakeRig(extra={"ack": [(0, 0, True)]})
+    run_arms(b, app.rig, logged.append, ["restart-flood"], sleep=lambda s: None, boot_s=0.3)
+    check(any(ln.startswith("    MEASURED: error frames 1: ") for ln in logged),
+          "an ack restart arm logs where its error frames fall: %s"
+          % [ln for ln in logged if "MEASURED" in ln])
+    # error_windows: one frame in each window
+    ta, tl, tb_ = 100.0, 100.3, 100.9
+    w = dict(error_windows([ta - 0.001, ta + 0.002, ta + 0.1, ta + 0.5, ta + 1.0], ta, tl, tb_))
+    check(list(w.values()) == [1, 1, 1, 1, 1],
+          "error_windows: before, the stop, after the stop, the port gone, after the boot: %s" % w)
+    w = dict(error_windows([ta + STOP_WINDOW_S, tl, tb_], ta, tl, tb_))
+    check(list(w.values()) == [0, 0, 1, 2, 0],
+          "error_windows: the stop ends at +5 ms, the port-gone window starts at the loss and "
+          "ends at the boot line: %s" % w)
+    w = dict(error_windows([ta + 0.001, ta + 0.002], ta, ta + 0.0015, ta + 0.0018))
+    check(list(w.values()) == [0, 1, 0, 0, 1],
+          "error_windows: each frame in one window: +1 ms before the port loss is the "
+          "stop's, +2 ms after the boot line is after it: %s" % w)
+    check(sum(c for _n, c in error_windows([ta + 0.001], ta, None, ta + 0.0005)) == 1,
+          "error_windows: a frame counted once where the stop and after-boot windows meet")
+    w = dict(error_windows([ta + 0.4], ta, None, tb_))
+    check(list(w.values()) == [0, 0, 1, 0, 0],
+          "error_windows: no port loss seen -> after the stop runs to the boot line: %s" % w)
+    check(error_windows([1.0, 2.0], None, None, None) == [("unplaced: no answer time", 2)],
+          "error_windows: no answer time -> unplaced")
     (rc, lines), _res, _r = run(rig=_FakeRig(extra={"ack": [(0, CORE_ID, False)]}),
                                 wanted=["restart-core"])
     check(rc == 1 and any("outlived the stop" in ln for ln in lines),
@@ -1495,6 +1632,25 @@ MUTANTS = [
     ("restart: idle timeout accepted", "        if load == \"idle\" and g.get(\"timed_out\") != 0:",
      "        if False:"),
     ("restart: error frames not judged", "    if errors:\n", "    if False:\n"),
+    ("restart: error frames judged where the wait ran out",
+     "        if g.get(\"timed_out\") == 1:\n            # T12", "        if False:\n            # T12"),
+    ("restart: error frames never judged",
+     "        if g.get(\"timed_out\") == 1:\n            # T12", "        if True:\n            # T12"),
+    ("windows: the stop window empty", "        if t < end_stop:\n            return 1\n", ""),
+    ("windows: the stop window open-ended", "    end_stop = t_ans + stop_s\n",
+     "    end_stop = t_ans + 1000\n"),
+    ("windows: the port loss ignored",
+     "        if t_lost is not None and t >= t_lost:\n            return 3\n", ""),
+    ("windows: the boot line not a bound",
+     "        if t_boot is not None and t > t_boot:\n            return 4\n", ""),
+    ("windows: the boot line before the stop",
+     "        if t < end_stop:\n            return 1\n        return 2\n",
+     "        if t < end_stop:\n            return 1\n        return 3\n"),
+    ("restart: error frames before the answer judged",
+     "                errs = sum(1 for t in et if t_ans is None or t >= t_ans)\n",
+     "                errs = len(et)\n"),
+    ("windows: no line logged",
+     "                log(\"    MEASURED: \" + error_windows_line(et, t_ans, t_lost, t_boot))\n", ""),
     ("restart: the other core's sender not judged", "    if core_after:\n", "    if False:\n"),
     ("restart: no boot accepted", "    if not booted:\n", "    if False:\n"),
     ("restart: a stale stall record accepted",
