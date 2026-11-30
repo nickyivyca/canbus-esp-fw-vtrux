@@ -383,8 +383,7 @@ MUTANTS = [
      'man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_rxq"], sep="/") + "/"'),
     ("images: wican_rt's variant is man", '"wican_man": "man", "wican_rt": "rt",', '"wican_man": "man", "wican_rt": "man",'),
     # the bench supply (DEVICES-SPEC K8, core 2026.11.30; gen-inhibit reviewer, 2026-11-30)
-    ("supply: the bench suite has no plan", "idle_safe_images=dict(IDLE_SAFE), supply=SUPPLY,",
-     "idle_safe_images=dict(IDLE_SAFE),"),
+    ("supply: the bench suite has no plan", "        supply=SUPPLY,\n", ""),
     ("supply: 13 V", "SUPPLY = SupplyPlan(volts=12.0, amps=0.2)", "SUPPLY = SupplyPlan(volts=13.0, amps=0.2)"),
     ("supply: a 0.3 A limit", "SUPPLY = SupplyPlan(volts=12.0, amps=0.2)", "SUPPLY = SupplyPlan(volts=12.0, amps=0.3)"),
     ("supply: an off run", "SUPPLY = SupplyPlan(volts=12.0, amps=0.2)", "SUPPLY = SupplyPlan(off=True)"),

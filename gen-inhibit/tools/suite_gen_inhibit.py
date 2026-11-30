@@ -966,7 +966,8 @@ def suite(settings):
     return Suite(
         name="gen-inhibit-bench", role=ROLE, groups=groups, images=images, code_info=code_info_for(settings, images, pin),
         requires="gen-inhibit-emulated",   # user, 2026-10-17: the emulated run on this code first
-        idle_safe_images=dict(IDLE_SAFE), supply=SUPPLY,
+        idle_safe_images=dict(IDLE_SAFE),
+        supply=SUPPLY,
         flashers={"ota": hooks["ota"], "x2-hold": hooks["x2_hold"], "x2-jammer": hooks["x2_jammer"]},
         identify=hooks["identify"], redact=hooks["redact"],
         on_start=hooks["on_start"], on_end=hooks["on_end"])
