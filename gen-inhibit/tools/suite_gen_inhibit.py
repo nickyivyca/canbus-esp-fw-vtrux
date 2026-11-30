@@ -166,7 +166,7 @@ def _load_bench(name):
 GS = _load_bench("gi_serial")      # the boards' USB IDs for the tools (DEVICES-SPEC S1, 2026-11-12)
 GS.core_pin().use_bench()
 
-from vtrux_bench.run.model import Check, Figure, Group, Image, Result, Suite  # noqa: E402
+from vtrux_bench.run.model import Check, Figure, Group, Image, Result, Suite, SupplyPlan  # noqa: E402
 
 sys.path.insert(0, HERE)
 import suite_judges as SJ   # noqa: E402
@@ -193,6 +193,13 @@ IDLE_UNSAFE = {
                  "board only under bench/x2_flash_custody.py's custody, which gives the board back",
 }
 IDLE_SAFE = {"x2": "x2_app"}
+# The bench supply's plan for the bench suite (DEVICES-SPEC K8, core 2026.11.30; the gen-inhibit
+# reviewer, 2026-11-30): 12 V, the WiCAN's OBD pin 16 supply, with a 0.2 A limit (K10: the 200 mA
+# item covers the boards on the supply; bring-up step 6 read 12.00 V at 200 mA with no CC). The
+# runner sets it at the run's start and reads it back before each bench check; the settings name
+# the service as "supply": {"socket": ...}, and a bench run without that key is refused before
+# its take. The emulated suite has no plan: it needs no bench.
+SUPPLY = SupplyPlan(volts=12.0, amps=0.2)
 # the pinned esptool's verify_flash line, once per file; only the pinned version's counts
 VERIFY_OK = GE.VERIFY_OK
 
@@ -959,7 +966,7 @@ def suite(settings):
     return Suite(
         name="gen-inhibit-bench", role=ROLE, groups=groups, images=images, code_info=code_info_for(settings, images, pin),
         requires="gen-inhibit-emulated",   # user, 2026-10-17: the emulated run on this code first
-        idle_safe_images=dict(IDLE_SAFE),
+        idle_safe_images=dict(IDLE_SAFE), supply=SUPPLY,
         flashers={"ota": hooks["ota"], "x2-hold": hooks["x2_hold"], "x2-jammer": hooks["x2_jammer"]},
         identify=hooks["identify"], redact=hooks["redact"],
         on_start=hooks["on_start"], on_end=hooks["on_end"])
