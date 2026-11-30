@@ -175,6 +175,12 @@ fat-fingering things. simplicity is generally better."
   gets the error and the user does not have to restart the service. The
   tolerance is set from the bring-up measurements. The install note's
   provisional values were 0.3 V within 3 s.
+- **A run may keep the output off for the whole run** (user, 2026-11-30:
+  "yes"; the charge-interposer reviewer's need for its runs' `wican_mode`
+  off). In that mode the WiCAN is the only load on the supply and must stay
+  unpowered, with its USB out (user, 2026-11-29: the WiCAN's USB stays out
+  while the supply is not always on). K8 had assumed that every run turns
+  the output on.
 - **Status:** validated for the 3 s. Basis pending for the tolerance: the
   bring-up measurements.
 
@@ -306,4 +312,8 @@ fat-fingering things. simplicity is generally better."
 - **The suite-limit item is gone, and two K6a items are added** (user,
   2026-11-29): a start with no supply, and a power cycle of the supply
   with the output off, with no fault.
+- **The 200 mA item covers the boards on the supply only** (user,
+  2026-11-30: "yes"). The X2 is powered over its USB, not by the supply
+  (the charge-interposer reviewer, from its tracker, 2026-11-30). So the
+  item no longer asks for an X2 booting.
 - **Status:** validated.

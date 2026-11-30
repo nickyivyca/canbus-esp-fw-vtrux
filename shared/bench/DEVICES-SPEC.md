@@ -104,6 +104,11 @@ in the supply's hardware (user, 2026-11-29).
     off, read back, then sets its setpoint and current limit, each read
     back, then turns it on, before it identifies any board. The measured
     voltage must settle within tolerance.
+  - A run that needs no board on the supply powered may instead keep the
+    output off for the whole run. At its start it turns the output off and
+    reads that back, with no setpoint, no on and no settle. At each case's
+    entry and at its end it reads the output back as off. Its record says
+    so (added 2026-11-30, user).
   - If the measured voltage has not settled within the tolerance 3 s after
     the output turns on, the output is turned off and read back, and the
     caller gets an error. No fault latches. The tolerance is in the
@@ -194,10 +199,11 @@ in the supply's hardware (user, 2026-11-29).
     read-back shows them on (K8b; added 2026-11-29, user);
   - the settle tolerance is measured and set (changed 2026-11-28, user:
     the output is not polled);
-  - the 200 mA limit is shown to cover both boards together at their
-    peaks (the WiCAN's Wi-Fi transmitting, as in an OTA upload over its
-    hotspot, and an X2 booting), before a current-limit trip can be read as
-    a board fault (charge-interposer reviewer's review, user 2026-11-11).
+  - the 200 mA limit is shown to cover every board on the supply at its
+    peak (the WiCAN's Wi-Fi transmitting, as in an OTA upload over its
+    hotspot), before a current-limit trip can be read as a board fault
+    (charge-interposer reviewer's review, user 2026-11-11). The X2 is
+    powered over its USB, not by the supply (changed 2026-11-30, user).
 
 ## Ruled
 
