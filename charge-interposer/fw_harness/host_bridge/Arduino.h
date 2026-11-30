@@ -67,6 +67,10 @@ class HostSerial {
   void setTxBufferSize(size_t) {}
   void begin(unsigned long) {}
   void setTxTimeoutMs(uint32_t) {}
+  // The TX ring's free space. The capture never holds a byte back, so it
+  // is always the empty ring's (main.cpp reads it for its zero-length
+  // packet, charge-interposer a944b067).
+  int availableForWrite() { return 2048; }
   explicit operator bool() const { return true; }
   int available() { return 0; }
   int read() { return -1; }

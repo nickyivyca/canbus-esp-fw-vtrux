@@ -30,22 +30,54 @@ THE ARMS, in this order (ARMS):
   held          noack, then ack. T17: switch to=lom n=8 with no node
                 acknowledging, so the first frame is in the buffer and seven
                 are queued behind it. All 8 queued; the report: held 8,
-                head_aborted, abort_timed_out false, driver_tx_stuck false;
-                the hook gives each frame once, ID 0x7FD, tags 0x7100 to
-                0x7107; tx_discarded_switch grows by 8 and tx_failed by 0
-                (each frame counted once), mtx_after 0. Then the rig goes to
-                ack, switch to=normal, and the Kvaser must see no 0x7FD
-                frame in the next HELD_WATCH_S: a removed frame is never
-                sent (T17: they cannot be sent in listen-only; the switch
-                removes them)
-  switchloop    ack, the PCAN sending 0x5A6 every LOOP_PERIOD_S. T14, T15:
-                switchloop k=LOOP_K period_ms=LOOP_MS. Every switch result 0
-                with rec_read_back 128 into listen-only and 0 out of it and
-                driver_tx_stuck false; rx_lost, rx_lost_queue_full,
-                rx_lost_overrun and rx_lost_restart 0 (no queue discarded,
-                no frame lost at a switch); tx_discarded_switch 0. A premise:
-                every window received frames, so each switch had traffic
-                around it
+                head_sent false (no node acknowledges), driver_tx_stuck
+                false; either the wait did not run out (abort_timed_out
+                false, head_aborted, reinstalled false, switch_fallbacks
+                the same) or it ran out and T14's fallback ran, counted
+                once (abort_timed_out and reinstalled true,
+                switch_fallbacks one more); the hook gives each frame once,
+                ID 0x7FD, tags 0x7100 to 0x7107; tx_discarded_switch grows
+                by 8 and tx_failed by 0 (each frame counted once, as a
+                switch discard also after a fallback: T17 at c8393e54),
+                mtx_after 0. Then the rig goes to ack, switch to=normal,
+                and the Kvaser must see no 0x7FD frame in the next
+                HELD_WATCH_S: a removed frame is never sent (T17: they
+                cannot be sent in listen-only; the switch removes them).
+                switch_fallbacks' growth and reinstalled are also printed
+                as MEASURED
+  switchloop-*  switchloop k period_ms=LOOP_MS [n], LOOPS: k switches,
+                listen-only then normal by turns, with n frames queued just
+                before each switch to listen-only (the app's n argument,
+                the charge-interposer reviewer 2026-11-29; test_app/README.md
+                at shared 46c42245). A premise with n: the answer's n is n,
+                its queued gives n before each switch to listen-only and 0
+                before each to normal, and queue_refused is 0. Judged at every
+                switch: result 0, rec_read_back 128 into listen-only and 0
+                out of it (T15), driver_tx_stuck false; over the run:
+                switch_fallbacks equal to the switches with reinstalled set
+                (T14 counts each fallback), rx_lost_overrun and
+                rx_lost_restart 0. MEASURED, printed for the entry:
+                switch_fallbacks (how often the fallback runs; the
+                reviewer's prediction is 0), the switches with reinstalled
+                and with head_sent, rx_lost, rx_lost_queue_full, bus_errors.
+    -ack        the ack rig, the PCAN sending 0x5A6 every LOOP_PERIOD_S,
+                n = 0, k = LOOP_K: the loss-free arm. rx_lost and
+                rx_lost_queue_full 0 too (no queue discarded, no frame lost
+                at a switch), tx_discarded_switch 0. A premise: every window
+                received frames, so each switch had traffic around it
+    -noack      the noack rig, n = LOOP_HELD_N, k = LOOP_HELD_K. At each
+                switch to listen-only: held n and head_sent false (no node
+                acknowledges, so no frame can go out); tx_discarded_switch
+                the sum of held (each held frame counted once as a switch
+                discard); rx_lost and rx_lost_queue_full 0. No window
+                premise: nothing on the bus sends
+    -flood      the ack rig, the PCAN sending 0x100 back to back, n =
+                LOOP_HELD_N, k = LOOP_HELD_K: the busy bus. At each switch
+                to listen-only held 0 to n; head_sent may be true (a frame
+                got out); tx_discarded_switch the sum of held. rx_lost and
+                rx_lost_queue_full only measured (the reviewer, 2026-11-29:
+                the flood itself can fill the queue). The window premise
+                as for ack
   resetprobe-*  noack. MEASURED, not judged: reset mode entered on a frame
                 left in the buffer (at=ts0 or ts1, leave=normal or lom,
                 abort=0 or 1). Premise: entered, attempts >= att, no
@@ -61,7 +93,9 @@ THE ARMS, in this order (ARMS):
                 Before each: g4 clear=1, then g4 must read the stall record
                 not valid (so a stale record cannot pass). After the answer
                 line the board must boot again (its @HELLO line) within
-                BOOT_S, then g4:
+                BOOT_S; the USB serial port leaves the bus at the reset, so
+                the reader opens it again and then asks HELLO? (Board), then
+                g4:
                   reset_reason 3 (software) for restart, 4 (panic) for panic;
                   g4 not null, entries one more than before (G4 counts every
                   entry), did_twai 1 (the stop ran), in_reset 0 (the bus was
@@ -115,9 +149,13 @@ LOOP_K = 20
 LOOP_MS = 100
 LOOP_ID = 0x5A6
 LOOP_PERIOD_S = 0.002
+LOOP_HELD_N = 4
+LOOP_HELD_K = 40
 CORE_ID = 0x7FB
 FLOOD_ID = 0x100
 BOOT_S = 15.0
+REOPEN_S = BOOT_S
+HELLO_EVERY_S = 0.5
 WAIT_BOUND_US = 1000
 TBS = 4
 RESET_SW, RESET_PANIC = 3, 4
@@ -141,7 +179,13 @@ RESTARTS = [
     ("restart-flood", "restart", "flood", "", "ack"),
     ("panic-noack", "panic", "noack", "", "noack"),
 ]
-ARM_NAMES = (["info", "switch", "held", "switchloop"] + [r[0] for r in RESETPROBE]
+# (name, rig: ack | noack | flood, k, n)
+LOOPS = [
+    ("switchloop-ack", "ack", LOOP_K, 0),
+    ("switchloop-noack", "noack", LOOP_HELD_K, LOOP_HELD_N),
+    ("switchloop-flood", "flood", LOOP_HELD_K, LOOP_HELD_N),
+]
+ARM_NAMES = (["info", "switch", "held"] + [r[0] for r in LOOPS] + [r[0] for r in RESETPROBE]
              + [r[0] for r in RESTARTS])
 
 
@@ -249,11 +293,24 @@ def judge_held(before, held, ids_after):
     if r.get("held") != HELD_N:
         bad.append("report.held %r, not %d: every frame removed is counted"
                    % (r.get("held"), HELD_N))
-    if r.get("head_aborted") is not True:
-        bad.append("report.head_aborted %r: the frame in the buffer (no node "
-                   "acknowledging) was not aborted" % r.get("head_aborted"))
-    if r.get("abort_timed_out") is not False:
-        bad.append("report.abort_timed_out %r" % r.get("abort_timed_out"))
+    if r.get("head_sent") is not False:
+        bad.append("report.head_sent %r: no node acknowledges, so the frame in the "
+                   "buffer cannot have been sent" % r.get("head_sent"))
+    timed_out, reinst = r.get("abort_timed_out"), r.get("reinstalled")
+    dfb = delta(before, held, "switch_fallbacks")
+    if timed_out is False:
+        if reinst is not False or dfb != 0:
+            bad.append("the wait did not run out, yet reinstalled %r and switch_fallbacks "
+                       "grew by %r" % (reinst, dfb))
+        if r.get("head_aborted") is not True:
+            bad.append("report.head_aborted %r: the frame in the buffer (no node "
+                       "acknowledging) was not aborted" % r.get("head_aborted"))
+    elif timed_out is True:
+        if reinst is not True or dfb != 1:
+            bad.append("report.abort_timed_out true: T14 wants the fallback run and counted "
+                       "once; reinstalled %r, switch_fallbacks grew by %r" % (reinst, dfb))
+    else:
+        bad.append("report.abort_timed_out %r" % timed_out)
     if r.get("driver_tx_stuck") is not False:
         bad.append("report.driver_tx_stuck %r: the buffer read empty while the "
                    "driver still counted a frame" % r.get("driver_tx_stuck"))
@@ -282,7 +339,16 @@ def judge_held(before, held, ids_after):
     if bad:
         return FAIL, bad
     return PASS, ["%d held, each handed back once by tag, counted once as discarded "
-                  "at a switch, none sent later" % HELD_N]
+                  "at a switch, none sent later; %s" % (HELD_N, held_measures(before, held))]
+
+
+def held_measures(before, held):
+    """The held arm's MEASURED line: the fallback, for the entry."""
+    r = (held or {}).get("report") or {}
+    return ("switch_fallbacks grew by %r, reinstalled %r, abort_timed_out %r, "
+            "abort_wait_us %r" % (delta(before or {}, held or {}, "switch_fallbacks"),
+                                  r.get("reinstalled"), r.get("abort_timed_out"),
+                                  r.get("abort_wait_us")))
 
 
 def delta(a0, a1, key):
@@ -292,44 +358,108 @@ def delta(a0, a1, key):
         return None
 
 
-def judge_switchloop(a):
-    """T14, T15 over LOOP_K switches. -> (outcome, [lines])."""
+def _flag(v):
+    return v in (1, True)
+
+
+def loop_counts(a):
+    """-> (switches with reinstalled, switches with head_sent, sum of held)
+    over a switchloop answer's rows (fields 10 and 11 where present)."""
+    reinst = sent = held = 0
+    for s in (a or {}).get("switches") or []:
+        if len(s) >= 11:
+            reinst += _flag(s[10])
+            sent += _flag(s[9])
+        if len(s) >= 5 and isinstance(s[4], int):
+            held += s[4]
+    return reinst, sent, held
+
+
+def loop_measures(a):
+    """A switchloop arm's MEASURED line, for the entry."""
+    if not ok200(a):
+        return "nothing: %s" % short(a)
+    reinst, sent, held = loop_counts(a)
+    lom = sum(1 for s in a.get("switches") or [] if len(s) > 1 and _flag(s[1]))
+    return ("switch_fallbacks %r over %d switch(es) to listen-only; reinstalled in %d, "
+            "head_sent in %d; held %d in all, tx_discarded_switch %r; rx_frames %r, rx_lost %r, "
+            "rx_lost_queue_full %r, bus_errors %r"
+            % (a.get("switch_fallbacks"), lom, reinst, sent, held,
+               a.get("tx_discarded_switch"), a.get("rx_frames"), a.get("rx_lost"),
+               a.get("rx_lost_queue_full"), a.get("bus_errors")))
+
+
+def judge_switchloop(a, rig="ack", k=LOOP_K, n=0):
+    """T14, T15, T17 over k switches, n frames queued just before each switch
+    to listen-only. rig: ack (the PCAN sending LOOP_ID), noack (only the
+    board on the bus) or flood (the PCAN sending FLOOD_ID back to back).
+    -> (outcome, [lines])."""
     if a is None:
         return VOID, ["no answer to switchloop"]
     if not ok200(a):
         return FAIL, ["switchloop did not answer 200: %s" % short(a)]
     sw = a.get("switches") or []
     win = a.get("rx_windows") or []
-    if len(sw) != LOOP_K or len(win) != LOOP_K + 1:
+    if len(sw) != k or len(win) != k + 1:
         return VOID, ["%d switches and %d windows reported, %d and %d asked"
-                      % (len(sw), len(win), LOOP_K, LOOP_K + 1)]
-    if any((w or 0) < 1 for w in win):
+                      % (len(sw), len(win), k, k + 1)]
+    if rig != "noack" and any((w or 0) < 1 for w in win):
         return VOID, ["a window received nothing (%s): no traffic around every "
                       "switch, so the loss counters prove less" % win]
+    if n:
+        q = a.get("queued")
+        want_q = [n if (len(s) > 1 and _flag(s[1])) else 0 for s in sw]
+        if a.get("n") != n or q != want_q or a.get("queue_refused") != 0:
+            return VOID, ["n %r, queued %s, queue_refused %r: not %d frames queued before "
+                          "each switch to listen-only and none refused, so the switches "
+                          "held less than asked" % (a.get("n"), q, a.get("queue_refused"), n)]
     bad = []
     for i, s in enumerate(sw):
         # [t_us, to_lom, switch_us, result, held, rec_read_back,
-        #  status_at_reset, head_aborted, driver_tx_stuck]
-        if len(s) < 9:
+        #  status_at_reset, head_aborted, driver_tx_stuck, head_sent, reinstalled]
+        if len(s) < 11:
             bad.append("switch %d: %s has too few fields" % (i, s))
             continue
-        to_lom, result, rec, stuck = s[1], s[3], s[5], s[8]
-        want = 128 if to_lom in (1, True) else 0
+        to_lom, result, held, rec, stuck, head_sent = s[1], s[3], s[4], s[5], s[8], s[9]
+        lom = _flag(to_lom)
+        want = 128 if lom else 0
+        to = "lom" if lom else "normal"
         if result != 0:
-            bad.append("switch %d (to %s): result %r" % (i, "lom" if want else "normal", result))
+            bad.append("switch %d (to %s): result %r" % (i, to, result))
         if rec != want:
-            bad.append("switch %d (to %s): rec_read_back %r, T15 wants %d"
-                       % (i, "lom" if want else "normal", rec, want))
+            bad.append("switch %d (to %s): rec_read_back %r, T15 wants %d" % (i, to, rec, want))
         if stuck not in (0, False):
             bad.append("switch %d: driver_tx_stuck %r" % (i, stuck))
-    for k in ("rx_lost", "rx_lost_queue_full", "rx_lost_overrun", "rx_lost_restart",
-              "tx_discarded_switch"):
-        if a.get(k) != 0:
-            bad.append("%s %r over the run, not 0" % (k, a.get(k)))
+        if n and lom and rig == "noack":
+            if head_sent not in (0, False):
+                bad.append("switch %d (to lom): head_sent %r: no node acknowledges, so no "
+                           "frame can have been sent" % (i, head_sent))
+            if held != n:
+                bad.append("switch %d (to lom): held %r, not %d: no node acknowledges, so "
+                           "every frame queued is removed and counted" % (i, held, n))
+        elif n and lom and not (isinstance(held, int) and 0 <= held <= n):
+            bad.append("switch %d (to lom): held %r, not 0 to %d" % (i, held, n))
+    reinst, _sent, held_sum = loop_counts(a)
+    if a.get("switch_fallbacks") != reinst:
+        bad.append("switch_fallbacks %r over the run, but %d switch(es) report reinstalled: "
+                   "T14 counts each fallback" % (a.get("switch_fallbacks"), reinst))
+    losses = ["rx_lost_overrun", "rx_lost_restart"]
+    if rig != "flood":
+        losses = ["rx_lost", "rx_lost_queue_full"] + losses
+    for c in losses:
+        if a.get(c) != 0:
+            bad.append("%s %r over the run, not 0" % (c, a.get(c)))
+    if n == 0 and a.get("tx_discarded_switch") != 0:
+        bad.append("tx_discarded_switch %r over the run, not 0: nothing was queued"
+                   % a.get("tx_discarded_switch"))
+    if n and a.get("tx_discarded_switch") != held_sum:
+        bad.append("tx_discarded_switch %r over the run, but the switches held %d: T17 "
+                   "counts each held frame once as a switch discard"
+                   % (a.get("tx_discarded_switch"), held_sum))
     if bad:
         return FAIL, bad
-    return PASS, ["%d switches, rec right each time, %d frames received, none lost "
-                  "(windows %s)" % (LOOP_K, a.get("rx_frames", -1), win)]
+    return PASS, ["%d switches (%s rig, %d queued before each to listen-only), rec right "
+                  "each time; %s (windows %s)" % (k, rig, n, loop_measures(a), win)]
 
 
 def measure_resetprobe(a, att):
@@ -455,11 +585,56 @@ def verdict(results, wanted):
 
 class Board(object):
     """The T19 app's console: one line in, one JSON line out; boot lines
-    (@HELLO) seen on the way are kept."""
+    (@HELLO) seen on the way are kept.
 
-    def __init__(self, ser, log):
+    reopen: opens the port again by name (run_bench: serial_open.open_quiet).
+    The S3's USB-Serial-JTAG port leaves the bus when the chip resets, so a
+    restart arm's read fails (run bench_t19_c5bd1300, restart-idle:
+    SerialException "device reports readiness to read but returned no
+    data"). The port is then closed and opened again every 0.1 s for up to
+    REOPEN_S, as run_scenario.SerialTap does. Each time it came back is kept
+    in `reopened`. With no reopen, or when it does not come back, the error
+    is kept in `lost` and every later read and ask gets nothing."""
+
+    def __init__(self, ser, log, reopen=None, sleep=time.sleep, reopen_s=REOPEN_S):
         self.ser, self.log, self.hellos = ser, log, []
         self.buf = b""
+        self.reopen, self._sleep, self.reopen_s = reopen, sleep, reopen_s
+        self.reopened, self.lost = [], None
+
+    def _read(self):
+        """ser.readline(), opening the port again if the read fails."""
+        if self.ser is None:
+            self._sleep(0.1)
+            return b""
+        try:
+            return self.ser.readline()
+        except Exception as e:                            # noqa: BLE001
+            gone = time.monotonic()
+            self.log("    serial lost: %s: %s" % (type(e).__name__, e))
+            if self.buf:
+                self.log("    serial lost: part line dropped: %r" % self.buf[:80])
+                self.buf = b""
+            try:
+                self.ser.close()
+            except Exception:                             # noqa: BLE001
+                pass
+            self.ser = None
+            end = gone + self.reopen_s
+            while self.reopen is not None and time.monotonic() < end:
+                try:
+                    self.ser = self.reopen()
+                except Exception:                         # noqa: BLE001
+                    self._sleep(0.1)
+                    continue
+                back = time.monotonic()
+                self.reopened.append(back)
+                self.log("    serial back after %.3f s" % (back - gone))
+                return b""
+            self.lost = "%s: %s" % (type(e).__name__, e)
+            self.log("    serial not back within %.0f s: every later read gets nothing"
+                     % self.reopen_s)
+            return b""
 
     def _line(self):
         """One whole line, or None. pyserial's readline() returns a part line
@@ -467,7 +642,7 @@ class Board(object):
         in pieces (switchloop: its start, then the rest after the work), so
         the bytes are kept until the newline (test_app/README.md; run
         bench_t19_1d4221c9's switchloop had no answer from this)."""
-        self.buf += self.ser.readline()
+        self.buf += self._read()
         if b"\n" not in self.buf:
             return None
         b, self.buf = self.buf.split(b"\n", 1)
@@ -478,9 +653,22 @@ class Board(object):
             self.log("    board> %s" % ln)
         return ln
 
+    def _write(self, data):
+        """True once written; False with the port gone."""
+        if self.ser is None:
+            return False
+        try:
+            self.ser.write(data)
+            self.ser.flush()
+            return True
+        except Exception as e:                            # noqa: BLE001
+            self.log("    write failed: %s: %s" % (type(e).__name__, e))
+            return False
+
     def ask(self, line, timeout=10.0):
-        self.ser.write((line + "\n").encode("ascii"))
-        self.ser.flush()
+        if not self._write((line + "\n").encode("ascii")):
+            self.log("    > %s: not sent, the port is gone (%s)" % (line, self.lost))
+            return None
         self.log("    > %s" % line)
         end = time.monotonic() + timeout
         while time.monotonic() < end:
@@ -496,8 +684,8 @@ class Board(object):
 
     def hello(self, timeout=5.0):
         """HELLO? -> its fields, or None."""
-        self.ser.write(b"HELLO?\n")
-        self.ser.flush()
+        if not self._write(b"HELLO?\n"):
+            return None
         end = time.monotonic() + timeout
         n = len(self.hellos)
         while time.monotonic() < end:
@@ -507,13 +695,33 @@ class Board(object):
         return None
 
     def wait_boot(self, since, timeout=BOOT_S):
-        """True once a @HELLO line came after `since` (monotonic)."""
+        """True once a @HELLO line came after `since` (monotonic). The boot
+        line can be lost while the port is off the bus. So once the port came
+        back after `since`, HELLO? is asked every HELLO_EVERY_S. Only then: the
+        port leaving the bus is the chip's reset, and a board that did not
+        reset must still be caught (judge_restart's "did not boot again")."""
         end = time.monotonic() + timeout
+        asked = None
         while time.monotonic() < end:
             if any(t > since for t, _h in self.hellos):
                 return True
+            now = time.monotonic()
+            if (any(t > since for t in self.reopened)
+                    and (asked is None or now - asked >= HELLO_EVERY_S)):
+                asked = now
+                self.log("    > HELLO? (the port came back after the restart)")
+                self._write(b"HELLO?\n")
             self._line()
         return any(t > since for t, _h in self.hellos)
+
+
+def make_board(ser, port, log, opener=None):
+    """run_bench's Board on the open port `ser`: its reopen opens `port`
+    again with serial_open.open_quiet (opener: a stand-in, for the test)."""
+    if opener is None:
+        import serial_open
+        opener = serial_open.open_quiet
+    return Board(ser, log, reopen=lambda: opener(port, 115200, 0.2))
 
 
 class Rig(object):
@@ -655,6 +863,7 @@ def run_arms(board, rig, log, wanted, clock=time.monotonic, sleep=time.sleep,
                 return results
             before = last_switch or board.ask("switch to=normal")
             held = board.ask("switch to=lom n=%d" % HELD_N)
+            log("    MEASURED: " + held_measures(before, held))
             if not rig_set("ack"):
                 return results
             t0 = clock()
@@ -663,16 +872,23 @@ def run_arms(board, rig, log, wanted, clock=time.monotonic, sleep=time.sleep,
             ids = [i for _t, i, err in rig.since(t0) if not err]
             if not done(name, *judge_held(before, held, ids)):
                 return results
-        elif name == "switchloop":
-            if not rig_set("ack"):
+        elif name.startswith("switchloop"):
+            _n, kind, k, n = [r for r in LOOPS if r[0] == name][0]
+            if not rig_set("noack" if kind == "noack" else "ack"):
                 return results
-            rig.send(LOOP_ID, LOOP_PERIOD_S)
-            sleep(0.2)
-            a = board.ask("switchloop k=%d period_ms=%d" % (LOOP_K, LOOP_MS),
-                          timeout=LOOP_K * LOOP_MS / 1000.0 + 10)
-            rig.stop_send()
-            log("    the PCAN sent %d frame(s) 0x%03X" % (rig.sent, LOOP_ID))
-            if not done(name, *judge_switchloop(a)):
+            stim = {"ack": (LOOP_ID, LOOP_PERIOD_S, False),
+                    "flood": (FLOOD_ID, 0, True)}.get(kind)
+            if stim:
+                rig.send(*stim)
+                sleep(0.2)
+            a = board.ask("switchloop k=%d period_ms=%d%s"
+                          % (k, LOOP_MS, " n=%d" % n if n else ""),
+                          timeout=k * LOOP_MS / 1000.0 + 10)
+            if stim:
+                rig.stop_send()
+                log("    the PCAN sent %d frame(s) 0x%03X" % (rig.sent, stim[0]))
+            log("    MEASURED: " + loop_measures(a))
+            if not done(name, *judge_switchloop(a, kind, k, n)):
                 return results
         elif name.startswith("resetprobe"):
             args = dict(RESETPROBE)[name]
@@ -738,8 +954,8 @@ def run_bench(a):
                 % (a.port, type(e).__name__, e))
             return 3
         rig = None
+        board = make_board(ser, a.port, log)
         try:
-            board = Board(ser, log)
             h = board.hello()
             want = a.elf_sha256 or elf_sha256(a.elf)
             if (h or {}).get("elf_sha256") != want:
@@ -751,7 +967,8 @@ def run_bench(a):
         finally:
             if rig is not None:
                 rig.close()
-            ser.close()
+            if board.ser is not None:
+                board.ser.close()
         for ln in lines:
             log(ln)
         log("RESULT: %s" % {0: "PASS", 1: "FAIL", 3: "VOID"}[rc])
@@ -771,9 +988,11 @@ class _FakeApp(object):
         self.mode, self.rec, self.discarded, self.failed = "normal", 0, 0, 0
         self.entries, self.stall_valid, self.rig = 0, False, None
         self.rr = 1
+        self.fallbacks = 0
         self.lines, self.pending_boot = [], False
 
     def answer(self, line):
+        self.lines.append(line)
         w = line.split()
         cmd, kv = w[0], dict(x.split("=", 1) for x in w[1:])
         a = {"cmd": line, "core": 1, "t0_us": 1, "status": 200, "t1_us": 2}
@@ -800,23 +1019,63 @@ class _FakeApp(object):
                 self.failed += 1
             self.discarded += disc
             self.mode = to
+            # held-fallback: the wait ran out and T14's fallback ran;
+            # held-timeout: it ran out with no fallback; held-uncounted: the
+            # fallback ran and was not counted
+            timed = bool(held) and bool({"held-fallback", "held-timeout",
+                                         "held-uncounted"} & self.bad)
+            reinst = timed and "held-timeout" not in self.bad
+            if held and "held-spurious" in self.bad:    # a fallback with no timeout
+                reinst = True
+            if reinst and "held-uncounted" not in self.bad:
+                self.fallbacks += 1
             a.update(queued=n, queue_refused=0, switch_us=40, mode=to,
-                     report={"seq": 1, "result": 0, "held": held, "head_aborted": bool(held),
-                             "abort_wait_us": 3, "abort_timed_out": False,
+                     report={"seq": 1, "result": 0, "held": held,
+                             "head_aborted": bool(held) and not reinst,
+                             "head_sent": bool(held) and "held-head-sent" in self.bad,
+                             "reinstalled": reinst,
+                             "abort_wait_us": 1000 if timed else 3, "abort_timed_out": timed,
                              "driver_tx_stuck": "stuck" in self.bad,
                              "rec_written": 128 if to == "lom" else 0, "rec_read_back": rec,
                              "tec_read_back": 0},
                      hook=hook, hook_lost=0, st_after=12,
-                     mtx_after=0, tx_discarded_switch=self.discarded, tx_failed=self.failed)
+                     mtx_after=0, tx_discarded_switch=self.discarded, tx_failed=self.failed,
+                     switch_fallbacks=self.fallbacks)
         elif cmd == "switchloop":
-            k = int(kv["k"])
-            sw = [[i * 100000, (i % 2) == 0, 40, 0, 0,
-                   (128 if (i % 2) == 0 else 0) if "loop-rec" not in self.bad else 0,
-                   12, False, False] for i in range(k)]
-            a.update(switches=sw, rx_windows=[0 if "quiet" in self.bad else 50] * (k + 1),
-                     rx_frames=50 * (k + 1), rx_lost=1 if "loop-lost" in self.bad else 0,
-                     rx_lost_queue_full=0, rx_lost_overrun=0, rx_lost_restart=0,
-                     bus_errors=0, tx_discarded_switch=0)
+            k, n = int(kv["k"]), int(kv.get("n", 0))
+            noack = self.rig is not None and self.rig.kind == "noack"
+            flood = self.rig is not None and getattr(self.rig, "flooding", False)
+            sw = []
+            for i in range(k):
+                lom = (i % 2) == 0
+                # noack: all n held, none sent; flood: the head got out
+                held = (n if noack else max(n - 1, 0)) if lom else 0
+                head_sent = bool(lom and n and not noack)
+                if lom and noack and "loop-head-sent" in self.bad:
+                    head_sent = True
+                if lom and noack and "loop-held-short" in self.bad:
+                    held = n - 1
+                if lom and flood and "loop-flood-over" in self.bad:
+                    held = n + 1
+                reinst = i == 0 and n > 0 and bool({"loop-fallback",
+                                                    "loop-uncounted"} & self.bad)
+                sw.append([i * 100000, lom, 40, 0, held,
+                           (128 if lom else 0) if "loop-rec" not in self.bad else 0,
+                           12, bool(held) and not head_sent, False, head_sent, reinst])
+            held_sum = sum(s[4] for s in sw)
+            fb = sum(1 for s in sw if s[10]) if "loop-uncounted" not in self.bad else 0
+            if n:
+                a.update(n=n, queued=[n if s[1] else 0 for s in sw],
+                         queue_refused=1 if "loop-refused" in self.bad else 0)
+            qfull = 3 if flood else 0
+            a.update(switches=sw,
+                     rx_windows=[0 if ("quiet" in self.bad or noack) else 50] * (k + 1),
+                     rx_frames=0 if noack else 50 * (k + 1),
+                     rx_lost=(1 if "loop-lost" in self.bad else 0) + qfull,
+                     rx_lost_queue_full=qfull, rx_lost_overrun=0, rx_lost_restart=0,
+                     bus_errors=k * 8 if noack else 0,
+                     tx_discarded_switch=held_sum + (1 if "loop-double" in self.bad else 0),
+                     switch_fallbacks=fb)
         elif cmd == "resetprobe":
             rel = "release" in self.bad
             a.update(attempts=int(kv.get("att", 1)) + 1, entered=True, freed_before=False,
@@ -848,8 +1107,16 @@ class _FakeApp(object):
 
 
 class _FakeSer(object):
-    def __init__(self, app):
+    """drop: at a restart the port leaves the bus, as the S3's
+    USB-Serial-JTAG port does: the boot lines are lost and the next read
+    fails until the port is opened again."""
+
+    def __init__(self, app, drop=False):
         self.app, self.out = app, []
+        self.drop, self.gone = drop, False
+
+    def close(self):
+        pass
 
     def write(self, b):
         line = b.decode("ascii").strip()
@@ -859,6 +1126,9 @@ class _FakeSer(object):
         self.out.append(json.dumps(self.app.answer(line)))
         if self.app.pending_boot:
             self.app.pending_boot = False
+            if self.drop:
+                self.gone = True        # once the answer is read
+                return
             self.out.append("ESP-ROM:esp32s3")
             self.out.append("@HELLO s3probe version=x elf_sha256=%s idf=v5.4.2" % ("ab" * 32))
 
@@ -866,6 +1136,8 @@ class _FakeSer(object):
         pass
 
     def readline(self):
+        if self.gone and not self.out:
+            raise OSError("device reports readiness to read but returned no data")
         return (self.out.pop(0) + "\r\n").encode("ascii") if self.out else b""
 
 
@@ -876,19 +1148,23 @@ class _FakeRig(object):
         self.calls, self.extra, self.fail = [], extra or {}, fail
         self.sent = 0
         self.kind = None
+        self.flooding = False
 
     def set(self, kind):
         self.calls.append(("set", kind))
         if self.fail == kind:
             raise RuntimeError("canctl refused")
         self.kind = kind
+        self.flooding = False
 
     def send(self, can_id, period_s, flood=False):
         self.calls.append(("send", can_id, flood))
         self.sent = 1000
+        self.flooding = flood
 
     def stop_send(self):
         self.calls.append(("stop",))
+        self.flooding = False
 
     def since(self, t0):
         return list(self.extra.get(self.kind, []))
@@ -902,9 +1178,20 @@ def self_test():
         if not ok:
             fails.append(what)
 
-    def run(bad=None, wanted=None, rig=None):
+    def run(bad=None, wanted=None, rig=None, port=None, board_out=None):
+        """port: None (the port stays up at a restart), "drop" (it leaves
+        the bus at each restart and comes back when opened again) or
+        "gone" (it never comes back)."""
         app = _FakeApp(bad)
-        b = Board(_FakeSer(app), lambda s: None)
+
+        def reopen():
+            if port == "gone":
+                raise OSError("no such device")
+            return _FakeSer(app, drop=True)
+        b = Board(_FakeSer(app, drop=port is not None), lambda s: None,
+                  reopen=reopen if port else None, sleep=lambda s: None, reopen_s=0.05)
+        if board_out is not None:
+            board_out.append(b)
         r = rig or _FakeRig()
         app.rig = r
         res = run_arms(b, r, lambda s: None, wanted or list(ARM_NAMES),
@@ -917,25 +1204,61 @@ def self_test():
     check(sum(1 for _n, o, _l in res if o == MEASURED) == len(RESETPROBE),
           "every resetprobe arm MEASURED, none judged")
     sets = [c[1] for c in r.calls if c[0] == "set"]
-    check(sets[:4] == ["noack", "ack", "noack", "ack"], "rigs: info noack, switch ack, held "
-          "noack then ack: %s" % sets[:4])
-    check(("send", LOOP_ID, False) in r.calls and ("send", FLOOD_ID, True) in r.calls,
-          "the switchloop stimulus and the restart flood sent")
+    check(sets[:7] == ["noack", "ack", "noack", "ack", "ack", "noack", "ack"],
+          "rigs: info noack, switch ack, held noack then ack, switchloop-ack ack, "
+          "-noack noack, -flood ack: %s" % sets[:7])
+    check(("send", LOOP_ID, False) in r.calls
+          and sum(1 for c in r.calls if c == ("send", FLOOD_ID, True)) == 2,
+          "the switchloop-ack stimulus sent, and the flood twice (switchloop-flood, "
+          "restart-flood)")
+    app = _FakeApp()
+    b = Board(_FakeSer(app), lambda s: None)
+    app.rig = _FakeRig()
+    run_arms(b, app.rig, lambda s: None, [r_[0] for r_ in LOOPS], sleep=lambda s: None)
+    loops = [ln for ln in app.lines if ln.startswith("switchloop")]
+    check(loops == ["switchloop k=%d period_ms=%d" % (LOOP_K, LOOP_MS)]
+          + ["switchloop k=%d period_ms=%d n=%d" % (LOOP_HELD_K, LOOP_MS, LOOP_HELD_N)] * 2,
+          "switchloop-ack asks n=0, -noack and -flood ask n=%d: %s" % (LOOP_HELD_N, loops))
+    pl = dict((n_, l_) for n_, _o, l_ in res)
+    check(all("switch_fallbacks 0" in pl[x[0]][0] for x in LOOPS)
+          and "switch_fallbacks grew by 0" in pl["held"][0],
+          "each switchloop arm and held print switch_fallbacks: %s"
+          % [pl[x[0]][0][:60] for x in LOOPS])
+    check("rx_lost_queue_full 3" in pl["switchloop-flood"][0],
+          "switchloop-flood: a full queue under the flood is measured, not judged")
+    for good, arm in (("loop-fallback", "switchloop-noack"), ("held-fallback", "held")):
+        (rc, lines), res2, _r = run([good])
+        pl2 = dict((n_, l_) for n_, _o, l_ in res2)
+        check(rc == 0 and ("switch_fallbacks 1" in pl2[arm][0]
+                           or "switch_fallbacks grew by 1" in pl2[arm][0]),
+              "%s: a fallback run and counted once passes (T14) and is measured: %s"
+              % (good, pl2.get(arm)))
     for bad, want in (("lom-bit", "switch: regs in listen-only: the LOM bit"),
                       ("drv-gone", "switch: regs in listen-only: the driver is not installed"),
                       ("rec", "switch: switch to=lom: rec_written 128, rec_read_back 0"),
                       ("hook-dup", "held: hook"),
                       ("double-count", "held: tx_failed grew by 1"),
                       ("stuck", "held: report.driver_tx_stuck True"),
-                      ("loop-rec", "switchloop: switch 0 (to lom): rec_read_back 0"),
-                      ("loop-lost", "switchloop: rx_lost 1"),
+                      ("held-head-sent", "held: report.head_sent True"),
+                      ("held-timeout", "held: report.abort_timed_out true: T14 wants"),
+                      ("held-uncounted", "held: report.abort_timed_out true: T14 wants"),
+                      ("held-spurious", "held: the wait did not run out, yet reinstalled True"),
+                      ("loop-rec", "switchloop-ack: switch 0 (to lom): rec_read_back 0"),
+                      ("loop-lost", "switchloop-ack: rx_lost 1"),
+                      ("loop-head-sent", "switchloop-noack: switch 0 (to lom): head_sent True"),
+                      ("loop-held-short", "switchloop-noack: switch 0 (to lom): held 3, not 4"),
+                      ("loop-double", "switchloop-noack: tx_discarded_switch 81"),
+                      ("loop-uncounted", "switchloop-noack: switch_fallbacks 0 over the run, "
+                                         "but 1 switch(es)"),
+                      ("loop-flood-over", "switchloop-flood: switch 0 (to lom): held 5, not 0 to 4"),
                       ("slow", "restart-idle: g4 wait_us 1200"),
                       ("no-stall", "restart-idle: stall: the other core was not stalled")):
         (rc, lines), _res, _r = run([bad])
         check(rc == 1 and any(ln.startswith("FAIL: " + want) for ln in lines),
               "%s -> FAIL naming it: %s" % (bad, lines[:2]))
     for bad, want in (("idf", "VOID: info: the image was built with ESP-IDF"),
-                      ("quiet", "VOID: switchloop: a window received nothing"),
+                      ("quiet", "VOID: switchloop-ack: a window received nothing"),
+                      ("loop-refused", "VOID: switchloop-noack: n 4, queued"),
                       # the first restart is the first to leave a valid
                       # record, so a clear that does nothing shows at the second
                       ("stale", "VOID: restart-queued: the stall record not cleared"),
@@ -966,6 +1289,32 @@ def self_test():
     check(rc == 3 and "rig did not go to ack" in lines[0], "a rig failure -> VOID: %s" % lines)
     check(verdict([("info", PASS, ["x"])], ["info", "switch"])[0] == 3,
           "an arm asked for and not run -> VOID")
+
+    # the port leaves the bus at each restart (run bench_t19_c5bd1300,
+    # restart-idle: SerialException): opened again, HELLO? asked
+    boards = []
+    restarts = [r_[0] for r_ in RESTARTS]
+    (rc, lines), res, _r = run(port="drop", board_out=boards)
+    check(rc == 0 and all(o == PASS for n, o, _l in res if n in restarts)
+          and len(boards[0].reopened) == len(restarts),
+          "the port gone at each restart and back when opened again, the boot "
+          "line lost -> every restart arm PASSes, %d reopen(s): %s, %s"
+          % (len(boards[0].reopened), lines[:1],
+             [(n, o) for n, o, _l in res if n in restarts]))
+    boards = []
+    (rc, lines), res, _r = run(port="gone", board_out=boards, wanted=["info", "restart-idle",
+                                                                      "restart-queued"])
+    out = dict((n, (o, l)) for n, o, l in res)
+    check(out.get("restart-idle", (None, [""]))[0] == FAIL
+          and "did not boot again" in out["restart-idle"][1][0]
+          and boards[0].lost is not None and rc == 3,
+          "the port never back -> restart-idle FAIL (did not boot again), the "
+          "next arm VOID with nothing sent, no exception: %s" % lines[:2])
+    got = []
+    mb = make_board(None, "PORT", lambda s: None,
+                    opener=lambda *a_: got.append(a_) or "new")
+    check(mb.reopen is not None and mb.reopen() == "new" and got == [("PORT", 115200, 0.2)],
+          "make_board: the reopen opens the same port again with open_quiet: %s" % got)
 
     # judge_restart directly: the premise and the boundaries
     g4b = {"status": 200, "g4": {"entries": 4}}
@@ -1036,6 +1385,27 @@ def self_test():
     check(got is not None and len(pb.hellos) == 1,
           "Board.ask: two lines in one read are both taken: %s, %d hello(s)" % (got, len(pb.hellos)))
 
+    # judge_switchloop directly: which losses each rig judges, n = 0 discards
+    def loop_ans(**kw):
+        sw = [[0, True, 40, 0, 0, 128, 12, False, False, False, False],
+              [1, False, 40, 0, 0, 0, 12, False, False, False, False]]
+        a = {"status": 200, "switches": sw, "rx_windows": [5, 5, 5], "rx_frames": 15,
+             "rx_lost": 0, "rx_lost_queue_full": 0, "rx_lost_overrun": 0,
+             "rx_lost_restart": 0, "bus_errors": 0, "tx_discarded_switch": 0,
+             "switch_fallbacks": 0}
+        a.update(kw)
+        return a
+    check(judge_switchloop(loop_ans(), "ack", 2, 0)[0] == PASS, "switchloop: a clean answer PASSes")
+    check(judge_switchloop(loop_ans(rx_lost_overrun=1, rx_lost=1), "flood", 2, 0)[0] == FAIL,
+          "switchloop-flood: an overrun is still judged")
+    check(judge_switchloop(loop_ans(rx_lost_queue_full=1, rx_lost=1), "noack", 2, 0)[0] == FAIL,
+          "switchloop-noack: a full queue is judged (only the flood measures it)")
+    check(judge_switchloop(loop_ans(tx_discarded_switch=1), "ack", 2, 0)[0] == FAIL,
+          "switchloop-ack: a switch discard with nothing queued -> FAIL")
+    check(judge_switchloop(loop_ans(switches=[[0, True, 40, 0, 0, 128, 12, False, False]] * 2),
+                           "ack", 2, 0)[0] == FAIL,
+          "switchloop: a row without head_sent and reinstalled -> FAIL (too few fields)")
+
     # measure_resetprobe premise
     check(measure_resetprobe({"status": 200, "entered": True, "attempts": 0}, 1)[0] == VOID,
           "resetprobe with fewer attempts than att -> VOID")
@@ -1069,8 +1439,39 @@ MUTANTS = [
      "    if r.get(\"driver_tx_stuck\") is not False:", "    if False:"),
     ("held: the witness not read", "    if sent:\n", "    if False:\n"),
     ("loop: rec not checked", "        if rec != want:\n", "        if False:\n"),
-    ("loop: loss counters not checked", "        if a.get(k) != 0:", "        if False:"),
-    ("loop: a quiet window judged", "    if any((w or 0) < 1 for w in win):", "    if False:"),
+    ("loop: loss counters not checked", "        if a.get(c) != 0:", "        if False:"),
+    ("loop: the queued premise not checked",
+     "        if a.get(\"n\") != n or q != want_q or a.get(\"queue_refused\") != 0:",
+     "        if False:"),
+    ("loop: a quiet window judged",
+     "    if rig != \"noack\" and any((w or 0) < 1 for w in win):", "    if False:"),
+    ("loop: the noack rig held to the window premise",
+     "    if rig != \"noack\" and any(", "    if any("),
+    ("loop: noack head_sent not checked",
+     "            if head_sent not in (0, False):", "            if False:"),
+    ("loop: noack held not checked", "            if held != n:", "            if False:"),
+    ("loop: flood held range not checked",
+     "        elif n and lom and not (isinstance(held, int) and 0 <= held <= n):",
+     "        elif False:"),
+    ("loop: fallbacks not matched to reinstalled",
+     "    if a.get(\"switch_fallbacks\") != reinst:", "    if False:"),
+    ("loop: the flood's losses judged",
+     "    if rig != \"flood\":\n        losses =", "    if True:\n        losses ="),
+    ("loop: discards with n not checked",
+     "    if n and a.get(\"tx_discarded_switch\") != held_sum:", "    if False:"),
+    ("loop: discards with n = 0 not checked",
+     "    if n == 0 and a.get(\"tx_discarded_switch\") != 0:", "    if False:"),
+    ("loop: n not sent", "\" n=%d\" % n if n else \"\"", "\"\""),
+    ("loop: no flood for switchloop-flood", "\"flood\": (FLOOD_ID, 0, True)}", "}"),
+    ("loop: the noack rig not set",
+     "rig_set(\"noack\" if kind == \"noack\" else \"ack\")", "rig_set(\"ack\")"),
+    ("loop: too few fields accepted", "        if len(s) < 11:", "        if len(s) < 9:"),
+    ("held: head_sent not checked", "    if r.get(\"head_sent\") is not False:", "    if False:"),
+    ("held: a timeout with no counted fallback accepted",
+     "        if reinst is not True or dfb != 1:", "        if False:"),
+    ("held: a fallback with no timeout accepted",
+     "        if reinst is not False or dfb != 0:", "        if False:"),
+    ("held: the fallback refused", "    elif timed_out is True:\n", "    elif False:\n"),
     ("resetprobe: the release never flagged",
      "    if released_without_interrupt(a):", "    if False:"),
     ("restart: the wait bound loosened", "w > WAIT_BOUND_US:", "w > WAIT_BOUND_US * 2:"),
@@ -1105,10 +1506,23 @@ MUTANTS = [
     ("held: rig ack before the switch with frames",
      "            before = last_switch or board.ask(\"switch to=normal\")\n"
      "            held = board.ask(\"switch to=lom n=%d\" % HELD_N)\n"
+     "            log(\"    MEASURED: \" + held_measures(before, held))\n"
      "            if not rig_set(\"ack\"):\n                return results\n",
      "            if not rig_set(\"ack\"):\n                return results\n"
      "            before = last_switch or board.ask(\"switch to=normal\")\n"
      "            held = board.ask(\"switch to=lom n=%d\" % HELD_N)\n"),
+    ("board: a failed read not opened again",
+     "            while self.reopen is not None and time.monotonic() < end:",
+     "            while False:"),
+    ("board: no HELLO? once the port came back",
+     "            if (any(t > since for t in self.reopened)", "            if (False"),
+    ("board: HELLO? asked with no reopen (a board that did not reset passes)",
+     "            if (any(t > since for t in self.reopened)", "            if (True"),
+    ("board: a failed read raised",
+     "            return self.ser.readline()\n        except Exception as e:",
+     "            return self.ser.readline()\n        except ZeroDivisionError as e:"),
+    ("make_board: no reopen", "    return Board(ser, log, reopen=lambda: opener(port, 115200, 0.2))",
+     "    return Board(ser, log)"),
     ("parse: another command's answer taken",
      "    if not isinstance(a, dict) or a.get(\"cmd\") != cmd:", "    if not isinstance(a, dict):"),
 ]
