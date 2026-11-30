@@ -25,13 +25,19 @@ the PCAN and canmain (CAN1's Innomaker), as in bench_t19.py.
          whole plan; it never acknowledges. The hold's acknowledging node is
          canmain, as in gen-inhibit's unacked_bench.py: held in libusb mode
          for the arm (bench_layer.to_libusb at its start, to_socketcan at
-         its end, even after a failure), opened (open_bench, restore=False)
-         inside each call with a hold and shut down again. Closed in libusb
-         mode it is silent; open, it acknowledges (gs_usb has no
-         listen-only). Not the Kvaser's link: through canctl it came up 1.2
-         to 2.6 s after the call (median 2.16 s, run bench_probe_eee1d24c_5,
-         2026-11-28), past unacked_judge's NODE_OPEN_S of 1.2 s, so every
-         hold was void
+         its end, even after a failure), opened once for the arm
+         (open_bench, restore=False) and put in gs_usb's RESET mode at once.
+         Inside each call with a hold it goes to START (it acknowledges:
+         gs_usb has no listen-only) and back to RESET (the controller off:
+         silent), one control transfer each (gs_mode()). Not opened in each
+         call: the gs_usb library's start() resets the USB device first,
+         and that open took 1.28-1.61 s (median about 1.47 s; runs
+         bench_probe_35b59913, bench_probe_deaf269f and
+         bench_wicanoff_ef134d45), so the node closed at the hold's end
+         and 112-177 of 226 holds were void, and in bench_wicanoff_ef134d45
+         all 6 control holds. Not the Kvaser's link: through canctl it came
+         up 1.2 to 2.6 s after the call (median 2.16 s, run
+         bench_probe_eee1d24c_5, 2026-11-28), so every hold was void
 
 THE ARMS, in this order (ARMS):
   quiet       ack, nothing sent: every ID on the segment for QUIET_S
@@ -477,10 +483,24 @@ class _Flood(object):
         return self
 
 
+def gs_mode(bus, start):
+    """The hold node's gs_usb mode, one control transfer on its open bus:
+    START with the flags its open started it with (it acknowledges), or
+    RESET (the controller off: silent). Not GsUsb.start(), which resets the
+    USB device first (gs_usb 0.3.1); with that reset in each call's open,
+    canmain's open took 1.28-1.61 s (runs bench_probe_35b59913,
+    bench_probe_deaf269f, bench_wicanoff_ef134d45)."""
+    from gs_usb import gs_usb as G
+    g = bus.gs_usb
+    mode = G.DeviceMode(G.GS_CAN_MODE_START, g.device_flags) if start \
+        else G.DeviceMode(G.GS_CAN_MODE_RESET, 0)
+    g.gs_usb.ctrl_transfer(0x41, G._GS_USB_BREQ_MODE, 0, 0, mode.pack())
+
+
 class ProbeRig(object):
     """ack: the Kvaser up (the witness) and the PCAN active (the flood).
-    noack: the Kvaser's link down, the PCAN PASSIVE (the witness); the
-    Kvaser's link is the hold's node."""
+    noack: the Kvaser's link down, the PCAN PASSIVE (the witness); canmain
+    is the hold's node, opened once for the arm and switched by gs_mode()."""
 
     def __init__(self, log, link=None, roles=None):
         if link is None:
@@ -488,6 +508,7 @@ class ProbeRig(object):
         if roles is None:
             import adapter_roles as roles
         self.link, self.roles, self.log = link, roles, log
+        self.node_bus = None
         self.kind = self.wbus = self.pc = None
         self.rows = []      # (perf s, stamp s, id, dlc, data, is_error, is_ext, epoch)
         self._lock = threading.Lock()
@@ -566,19 +587,45 @@ class ProbeRig(object):
 
     def node_hold_start(self):
         """canmain into libusb mode for the arm (bench_layer.to_libusb), read
-        back. -> {"ok", "detail", "found"}."""
+        back, then opened once (open_bench, restore=False: the arm holds the
+        mode) and put in RESET at once (gs_mode): silent until a call's
+        node_up(). -> {"ok", "detail", "found"}."""
         try:
             f = self._found(self.roles.layer().to_libusb(NODE_ROLE))
         except Exception as e:                            # noqa: BLE001
             return {"ok": False, "detail": "bench_layer.to_libusb %s failed: %s: %s"
                     % (NODE_ROLE, type(e).__name__, e)}
         ok = f["mode"] == "libusb"
-        return {"ok": ok, "found": f, "detail": "%s: mode %s (bench_layer.to_libusb)"
-                % (NODE_ROLE, f["mode"])}
+        detail = "%s: mode %s (bench_layer.to_libusb)" % (NODE_ROLE, f["mode"])
+        if not ok:
+            return {"ok": False, "found": f, "detail": detail}
+        try:
+            self.node_bus = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)
+            gs_mode(self.node_bus, False)
+        except Exception as e:                            # noqa: BLE001
+            self._node_shut()
+            return {"ok": False, "found": f, "detail": "%s; the open or the RESET failed: %s: %s"
+                    % (detail, type(e).__name__, e)}
+        return {"ok": True, "found": f, "detail": detail + "; opened for the arm, in RESET"}
+
+    def _node_shut(self):
+        """The arm's canmain bus shut down. -> None, or the error's text."""
+        b, self.node_bus = self.node_bus, None
+        if b is None:
+            return None
+        try:
+            b.shutdown()
+        except Exception as e:                            # noqa: BLE001
+            return "%s: %s" % (type(e).__name__, e)
+        return None
 
     def node_hold_end(self):
-        """canmain back on the kernel's gs_usb with a netdev
-        (bench_layer.to_socketcan), read back. -> {"ok", "detail", "found"}."""
+        """The arm's canmain bus shut down, then canmain back on the kernel's
+        gs_usb with a netdev (bench_layer.to_socketcan), read back.
+        -> {"ok", "detail", "found"}."""
+        shut = self._node_shut()
+        if shut is not None:
+            self.log("    %s: the arm's bus did not shut down: %s" % (NODE_ROLE, shut))
         try:
             f = self._found(self.roles.layer().to_socketcan(NODE_ROLE, wait_s=NODE_BIND_WAIT_S))
         except Exception as e:                            # noqa: BLE001
@@ -589,11 +636,15 @@ class ProbeRig(object):
                 "(bench_layer.to_socketcan)" % (NODE_ROLE, f["mode"], f["driver"], f["netdev"])}
 
     def node_up(self):
-        """The hold's node: canmain opened in libusb mode (it acknowledges),
-        reading the frames it receives. restore=False: the arm holds the mode."""
+        """The hold's node up: the arm's canmain bus to START (gs_mode; it
+        acknowledges), reading the frames it receives. open_called and
+        opened bound the START's control transfer."""
         n = {"open_called": time.perf_counter(), "rx": [], "error": None}
         try:
-            n["bus"] = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)
+            if self.node_bus is None:
+                raise RuntimeError("%s was not opened for the arm" % NODE_ROLE)
+            gs_mode(self.node_bus, True)
+            n["bus"] = self.node_bus
         except Exception as e:                            # noqa: BLE001
             n["error"] = "%s: %s" % (type(e).__name__, e)
         n["opened"] = time.perf_counter()
@@ -613,14 +664,16 @@ class ProbeRig(object):
         return n
 
     def node_down(self, n):
-        n["_stop"].set()
-        n["_t"].join(1.0)
+        """The hold's node down: the bus to RESET (gs_mode; silent), closed
+        stamped when the transfer returns, then its reader stopped."""
         if n.get("bus") is not None:
             try:
-                n["bus"].shutdown()
+                gs_mode(n["bus"], False)
             except Exception as e:                        # noqa: BLE001
                 n["error"] = "%s: %s" % (type(e).__name__, e)
         n["closed"] = time.perf_counter()
+        n["_stop"].set()
+        n["_t"].join(1.0)
         return {k: n[k] for k in ("open_called", "opened", "closed", "rx", "error")}
 
     def close_buses(self):
@@ -638,6 +691,7 @@ class ProbeRig(object):
 
     def close(self):
         self.close_buses()
+        self._node_shut()
         try:
             self.log("    rig closed: " + self.link.set_link(False))
         except Exception as e:                            # noqa: BLE001
@@ -1241,7 +1295,36 @@ def self_test():
             seen.append(("to_socketcan", role))
             return _Res("socketcan", "gs_usb", "canmain")
 
+    import struct
+    from gs_usb import gs_usb as G
+    stamps = {}
+
+    class _Dev(object):
+        """pyusb's device: each control transfer logged by the mode it sets."""
+        def ctrl_transfer(self, rt, req, val, idx, data):
+            mode, flags = struct.unpack("<II", bytes(data))
+            ok = (rt, req, val, idx) == (0x41, G._GS_USB_BREQ_MODE, 0, 0)
+            name = {G.GS_CAN_MODE_START: "START", G.GS_CAN_MODE_RESET: "RESET"}.get(mode, mode)
+            time.sleep(0.02)
+            stamps.setdefault(name, []).append(time.perf_counter())
+            seen.append(("mode", name, flags) if ok else ("ctrl", rt, req, val, idx))
+
+    class _Gs(object):
+        device_flags = 0x10
+
+        def __init__(self):
+            self.gs_usb = _Dev()
+
+        def start(self, flags=0):
+            seen.append(("usb-reset-start",))
+
+        def stop(self):
+            seen.append(("mode", "RESET", 0))
+
     class _Bus(object):
+        def __init__(self):
+            self.gs_usb = _Gs()
+
         def recv(self, t):
             time.sleep(t)
 
@@ -1261,14 +1344,55 @@ def self_test():
             seen.append(("set_link", up))
             return "kvaser link"
     pr = ProbeRig(lambda s: None, link=_Link(), roles=_Roles())
-    h0, nd = pr.node_hold_start(), pr.node_down(pr.node_up())
+    h0 = pr.node_hold_start()
+    nds = [pr.node_down(pr.node_up()) for _k in range(2)]
     h1 = pr.node_hold_end()
-    check(h0["ok"] and h1["ok"] and seen == [("to_libusb", "canmain"),
-                                           ("open", "canmain", BITRATE, False), ("shutdown",),
-                                           ("to_socketcan", "canmain")]
-          and nd["error"] is None and nd["opened"] <= nd["closed"],
-          "the rig's node: canmain held in libusb, opened with restore=False and shut down, "
-          "no Kvaser link step: %s" % seen)
+    want = [("to_libusb", "canmain"), ("open", "canmain", BITRATE, False), ("mode", "RESET", 0),
+            ("mode", "START", 0x10), ("mode", "RESET", 0), ("mode", "START", 0x10),
+            ("mode", "RESET", 0), ("shutdown",), ("to_socketcan", "canmain")]
+    check(h0["ok"] and h1["ok"] and seen == want
+          and all(nd["error"] is None and nd["opened"] <= nd["closed"] for nd in nds),
+          "the rig's node: canmain held in libusb, opened once for the arm with restore=False "
+          "and put in RESET, each call START then RESET (the open's flags, no USB reset), "
+          "shut down at the end, no Kvaser link step: %s" % seen)
+    check(all(nds[k]["open_called"] < stamps["START"][k] <= nds[k]["opened"]
+              and stamps["RESET"][k + 1] <= nds[k]["closed"] for k in range(2)),
+          "the node record bounds the mode transfers: open_called before START, opened after "
+          "it, closed after the RESET: %s %s" % (stamps, [(n["open_called"], n["opened"],
+                                                          n["closed"]) for n in nds]))
+    seen[:] = []
+    pn = ProbeRig(lambda s: None, link=_Link(), roles=_Roles())
+    nn = pn.node_down(pn.node_up())
+    check(nn["error"] and "not opened" in nn["error"] and not any(s[0] == "mode" for s in seen),
+          "a call's node with no arm open: an error in the node record, no mode sent: %s"
+          % nn["error"])
+
+    class _BadRoles(_Roles):
+        def open_bench(self, role, bitrate, **kw):
+            raise RuntimeError("no device")
+    seen[:] = []
+    pb = ProbeRig(lambda s: None, link=_Link(), roles=_BadRoles())
+    hb = pb.node_hold_start()
+    check(not hb["ok"] and "no device" in hb["detail"] and pb.node_bus is None,
+          "the rig: canmain's open failing at the arm's start is not ok: %s" % hb["detail"])
+
+    class _Gs2(_Gs):
+        def __init__(self):
+            self.gs_usb = type("D", (), {"ctrl_transfer": lambda *a: (_ for _ in ()).throw(
+                OSError("pipe"))})()
+
+    class _ResetFails(_Roles):
+        def open_bench(self, role, bitrate, **kw):
+            b = _Bus()
+            b.gs_usb = _Gs2()
+            return b
+    seen[:] = []
+    pr2 = ProbeRig(lambda s: None, link=_Link(), roles=_ResetFails())
+    hr = pr2.node_hold_start()
+    check(not hr["ok"] and "RESET failed" in hr["detail"] and ("shutdown",) in seen
+          and pr2.node_bus is None,
+          "the rig: a RESET that fails after the arm's open is not ok, and the bus is shut: %s"
+          % hr["detail"])
 
     class _WrongLayer(object):
         def to_libusb(self, role):
@@ -1364,9 +1488,43 @@ MUTANTS = [
     ("node: opened with restore", "self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)",
      "self.roles.open_bench(NODE_ROLE, BITRATE)"),
     ("node: the Kvaser's link as the node",
-     "            n[\"bus\"] = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)",
-     "            self.link.set_link(True)\n"
-     "            n[\"bus\"] = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)"),
+     "            gs_mode(self.node_bus, True)\n",
+     "            self.link.set_link(True)\n            gs_mode(self.node_bus, True)\n"),
+    ("node: opened in each call", "            gs_mode(self.node_bus, True)\n",
+     "            self.node_bus = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)\n"),
+    ("node: up by GsUsb.start() (a USB reset)", "            gs_mode(self.node_bus, True)\n",
+     "            self.node_bus.gs_usb.start()\n"),
+    ("node: started with no flags", "G.DeviceMode(G.GS_CAN_MODE_START, g.device_flags)",
+     "G.DeviceMode(G.GS_CAN_MODE_START, 0)"),
+    ("node: RESET sent as START", "        else G.DeviceMode(G.GS_CAN_MODE_RESET, 0)",
+     "        else G.DeviceMode(G.GS_CAN_MODE_START, 0)"),
+    ("node: not silenced after the arm's open",
+     "            self.node_bus = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)\n"
+     "            gs_mode(self.node_bus, False)\n",
+     "            self.node_bus = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)\n"),
+    ("node: never down", "                gs_mode(n[\"bus\"], False)\n", "                pass\n"),
+    ("node: closed stamped before the RESET",
+     "        if n.get(\"bus\") is not None:\n            try:\n                gs_mode(n[\"bus\"], False)\n"
+     "            except Exception as e:                        # noqa: BLE001\n"
+     "                n[\"error\"] = \"%s: %s\" % (type(e).__name__, e)\n"
+     "        n[\"closed\"] = time.perf_counter()\n",
+     "        n[\"closed\"] = time.perf_counter()\n"
+     "        if n.get(\"bus\") is not None:\n            try:\n                gs_mode(n[\"bus\"], False)\n"
+     "            except Exception as e:                        # noqa: BLE001\n"
+     "                n[\"error\"] = \"%s: %s\" % (type(e).__name__, e)\n"),
+    ("node: open_called stamped after the START",
+     "            gs_mode(self.node_bus, True)\n            n[\"bus\"] = self.node_bus\n",
+     "            gs_mode(self.node_bus, True)\n            n[\"bus\"] = self.node_bus\n"
+     "            n[\"open_called\"] = time.perf_counter()\n"),
+    ("node: no arm open goes unseen",
+     "            if self.node_bus is None:\n                raise", "            if False:\n                raise"),
+    ("node: the arm's bus not shut at the end", "        shut = self._node_shut()\n",
+     "        shut = None\n"),
+    ("node: a failed open or RESET is ok",
+     "            return {\"ok\": False, \"found\": f, \"detail\": \"%s; the open or the RESET failed",
+     "            return {\"ok\": True, \"found\": f, \"detail\": \"%s; the open or the RESET failed"),
+    ("node: the bus kept after a failed RESET", "        except Exception as e:                            # noqa: BLE001\n            self._node_shut()\n",
+     "        except Exception as e:                            # noqa: BLE001\n            pass\n"),
     ("node: the libusb read-back not checked", "        ok = f[\"mode\"] == \"libusb\"",
      "        ok = True"),
     ("rig: m1-m3 on the ack rig", "            if not rig_set(\"noack\"):\n                return results\n            if not done(name, *run_unacked(",
