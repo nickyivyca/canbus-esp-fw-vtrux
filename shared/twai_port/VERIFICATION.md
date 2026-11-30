@@ -502,6 +502,14 @@ app's README gives them: TBS 0x04, TCS 0x08, RS 0x10, TS 0x20, ES 0x40,
 BS 0x80. In `ESP-IDF` v5.4.2, `reset_reason` 3 is `ESP_RST_SW`, 4
 `ESP_RST_PANIC` and 7 `ESP_RST_WDT` (another watchdog).
 
+*(Correction, charge-interposer tester, 2026-11-30: the five restart arms'
+FAIL on `reset_reason` 7 is not a T12 clause, which names no reset reason.
+The charge-interposer reviewer ruled it a FAIL (2026-11-30): an
+`esp_restart()` that ends in `ESP_RST_WDT` means the restart hung after the
+stop until a watchdog fired. Its cause is under investigation. The
+restart-flood error frames are placed in time in the entry "the restart
+stop's error frames and the hang, tag 2026.11.29.4" below.)*
+
 | Arm | Result | What was tested and observed | Run file (sha256) |
 |---|---|---|---|
 | `info` (the premise) | PASS | Build `5c3fad5c`, idf v5.4.2, no driver installed at boot, `regs` answers. | `b-s3probe/t19-s3probe/t19-s3probe.txt` (`7e3da87d...0617eff8`) |
@@ -522,3 +530,59 @@ BS 0x80. In `ESP-IDF` v5.4.2, `reset_reason` 3 is `ESP_RST_SW`, 4
 | `restart-core`, T12 | FAIL | Ack rig, the other core sending 0x7FB every 1000 us. `g4`: `st_entry` 0x0C, `wait_us` 0, `timed_out` 0; stall record as restart-idle. No error frame and no 0x7FB after the boot line. **`reset_reason` 7, not 3.** | `t19-s3probe.txt` |
 | `restart-flood`, T12 | FAIL | Ack rig, the PCAN flooding 0x100. `g4`: `st_entry` 0x2C, `st_reset` 0x6C, `wait_us` 1000, `timed_out` 1, `aborts` 0; stall record as restart-idle. **`reset_reason` 7, not 3**, and **the Kvaser saw 129 error frames** from the command to the boot line. | `t19-s3probe.txt` |
 | `panic-noack`, T12 | PASS | Noack rig, `abort()`. `reset_reason` 4. `g4`: entries 6 to 7, `st_entry` 0x60, `tec` 128, `st_reset` 0x4C, `wait_us` 6, `timed_out` 0, `aborts` 1; stall record valid, `stalled_at_entry` 1, `entered_reset` 1. | `t19-s3probe.txt`, `b-s3probe/t19-s3probe/check.log` (`d1194c3b...3ce90232`) |
+
+## T19 on the X2's S3: the restart stop's error frames and the hang, tag 2026.11.29.4 (charge-interposer tester, 2026-11-30 PST)
+
+**What it is evidence for:** T19's measurement on the ESP32-S3 of the
+restart stop (T12): when the restart-flood arm's error frames fall, and the
+time from the restart to the chip's reset, in every ack-load arm (the
+charge-interposer reviewer's Q2 answer, 2026-11-30, on run
+`bench_t19_f5e2b589`'s 129 error frames). The other arms were run again
+with them and gave the same results as in the entry above.
+**Code tested:** as in the entry above: the component at tag 2026.11.29.4
+(`abb9820e`), in the s3probe dev build of charge-interposer `5c3fad5c`, ELF
+sha256 `2053ed63...1f99441e`. Each run's start identify flashed it and read
+its `@HELLO` `elf_sha256` off the wire.
+**Check:** `charge-interposer/bench_drivers/bench_t19.py`, check
+`b-s3probe/t19-s3probe`, run by the shared/bench chain runner (tag
+2026.11.20) from a clean tracked tree, twice:
+- at `14a1a231`, which keeps each error frame's kernel receive time and
+  prints, on each ack-load restart arm, a MEASURED line placing them in
+  windows from the restart answer: before the answer; the stop (the answer
+  to +5 ms: T12's wait of up to 1 ms and reset entry, with the USB delay);
+  after the stop, before the X2's USB port left the bus (the chip not yet
+  reset); from the port gone to the boot line; after the boot line. It
+  judged every error frame from the command on, unless G4's `timed_out` is
+  1 (then measured only, as T12 enters reset mode when the wait runs out);
+- at `89da3730`, which judges only the frames from the restart answer on.
+  The app sends its answer line and only then calls `esp_restart()` (the
+  app's README, `restart`), so a frame before the answer is the app's own
+  bring-up into the load, not the stop.
+
+Test and can-fail: `bench_t19.py`'s self-test (OK) and can-fail (62 of 62
+at `14a1a231`, 64 of 64 at `89da3730`). The runner's premise:
+`emulated_sc_c5bd1300` (same product digest `38ba7c30...`). **Rig:** as in
+the entry for tag 2026.11.27.6; the WiCAN unpowered and not on USB.
+**Host:** madhouse-debian, in `bench.slice`, the runner holding the bench
+lock. **Resource record:** clean over 10:38:20 to 10:40:10 and 10:47:20 to
+10:49:10 (`bench.slice` CPU pressure 0.5 % at most, no memory or IO
+pressure, no major faults, longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_t19_14a1a231/`
+(`record.json` `524eaa4d...e3a882a8`, `t19-s3probe.txt`
+`1e926972...b823172d`) and `.../runs/bench_t19_89da3730/` (`record.json`
+`865b5de9...9c123963`, `t19-s3probe.txt` `7ace7d48...146768e7`).
+
+Each runner verdict is FAIL. The limits of the times: the port loss is
+when the host's read of the X2's port failed, and the boot line is when the
+app answered the first `HELLO?` after the port came back, so each is a
+little after the event. The error frames' times are the kernel's receive
+times on the Kvaser.
+
+| Arm | Result | What was tested and observed | Run file |
+|---|---|---|---|
+| `restart-flood`, the error frames, run `14a1a231` | MEASURED | 76 error frames from the command to the boot line: 74 before the restart answer (the first 12.7 ms before it), 0 in the stop's window, 2 after the stop before the port left USB (the last at +1006.0 ms), 0 from the port gone to the boot line. The port left USB at +1070.4 ms, the boot line at +1484.0 ms. `g4`: `st_entry` 0x1C (RS 1, TCS, TBS), `st_reset` 0x0C, `wait_us` 432, `timed_out` 0. Judged then from the command on: FAIL on 76. | `bench_t19_14a1a231/.../t19-s3probe.txt` |
+| `restart-flood`, the error frames, run `89da3730` | FAIL | 74 error frames: 72 before the answer (the first 17.8 ms before it), 0 in the stop's window, 1 after the stop before the port left USB, 1 from the port gone to the boot line (the last at +1026.1 ms). The port left USB at +947.6 ms, the boot line at +1394.8 ms. `g4`: `st_entry` 0x1C, `st_reset` 0x0C, `wait_us` 420, `timed_out` 0: the wait did not run out, so the 2 frames from the answer on are judged. Rule: no frame cut on the wire on an ack load, from the restart answer to the boot. | `bench_t19_89da3730/.../t19-s3probe.txt` |
+| The hang, every ack-load arm | MEASURED | From the restart answer to the port leaving USB: restart-idle +939.7 ms and +1130.6 ms, restart-core +942.7 ms and +1026.8 ms, restart-flood +1070.4 ms and +947.6 ms (runs `14a1a231` and `89da3730`). The boot line came about 0.40 s after each port loss. Every one of these arms reports `reset_reason` 7 (`ESP_RST_WDT`). FAIL by the reviewer's ruling (2026-11-30): the restart hung after the stop until a watchdog fired; cause under investigation. | both runs' `t19-s3probe.txt` |
+| restart-idle and restart-core, error frames | PASS | 0 error frames in every window, in both runs. | both runs' `t19-s3probe.txt` |
+| `panic-noack` | PASS | `reset_reason` 4 in both runs. | both runs' `t19-s3probe.txt` |
+| The other arms | as in the entry above | `switch`, `held`, `switchloop-ack` and `switchloop-flood` PASS; `switch_fallbacks` 0 in held and in each switchloop arm; `switchloop-noack` FAIL (`head_sent` at 19 of 20, `held` 3); the six resetprobe arms RELEASED WITHOUT AN INTERRUPT; restart-queued and restart-noack `reset_reason` 7. | both runs' `t19-s3probe.txt` |
