@@ -31,12 +31,25 @@ project", 2026-10-18):
             (settings.bench_lock_log) the runner takes and releases it
             itself. Refuses to start unless the newest emulated run is on
             the same code and matched its reference (Suite.requires).
-            Its boards are the X2 and the WiCAN (bench_wican.py: its
-            pinned image loaded over USB by the core's esptool flasher,
-            and identified over USB from its boot slot's app descriptor).
-            The WiCAN's start and release resets are the suite's own
-            hooks, a USB hard reset each, with nothing about its state
-            read (reviewer, 2026-10-23; the USB form, user 2026-11-12).
+            Its boards are the X2 and, in the WiCAN's usb mode, the WiCAN.
+            The setting wican_mode chooses (wican_off.py; the
+            charge-interposer reviewer, 2026-11-29, from the user's ruling
+            the same day):
+              off  (the default: no check needs the WiCAN running) the
+                   WiCAN is a board of no group and nothing reaches it over
+                   USB. The X2's start and end hooks check that the WiCAN's
+                   USB IDs are not in sysfs and that the vehicle segment
+                   carries no frame from its identifiers, and record that
+                   the supply was not read. A failed start check stops the
+                   bench (every group NOT-RUN); a failed end check is
+                   RELEASE NOT CONFIRMED. The drivers record --wican-state
+                   as wican_off.STATE_TEXT
+              usb  bench_wican.py: its pinned image loaded over USB by the
+                   core's esptool flasher, and identified over USB from its
+                   boot slot's app descriptor. Its start and release resets
+                   are the suite's own hooks, a USB hard reset each, with
+                   nothing about its state read (reviewer, 2026-10-23; the
+                   USB form, user 2026-11-12)
   harness   charge-interposer-harness: the tester's harness tests and
             mutants -- the checks that test the checks. Run when the
             harness changes.
@@ -73,11 +86,13 @@ identified by their @HELLO and ELF sha256.
 
 Settings beyond the core's (see the NICKY-XPS settings JSON in reverse-it
 interposer-firmware/): interposer_code,
-images_dir, images_src, serial_port, wican_state,
-madhouse_pio; for the bench suite's WiCAN (bench_wican.py),
+images_dir, images_src, serial_port, wican_state (usb mode only),
+madhouse_pio; wican_mode ("usb" or "off", default "off": wican_off.py);
+for the bench suite's WiCAN in usb mode (bench_wican.py),
 wican_image_dir (the pinned image's files, wican_pin.json), wican_mac and
 wican_esptool_device (its USB load, identify and resets;
-wican_esptool_port on Windows). No CAN adapter is named in the settings:
+wican_esptool_port on Windows); in off mode only wican_esptool_device's
+vid, pid and serial, for the check that it is not on USB. No CAN adapter is named in the settings:
 each is opened by its canctl role (adapter_roles; shared/bench SPEC section
 8, 2026-11-18), so pcan_channel and canchg_device are no longer read.
 canchg_mode, with no setting: on Linux the run puts canchg in libusb mode
@@ -118,7 +133,7 @@ SHARED_BENCH = shared_pin.use_bench()
 from vtrux_bench.run import (Check, Figure, Group, Image, KnownFail,  # noqa: E402
                              Result, Suite, Verdict)
 # The bench side's modules (bench_identify, bench_wican, canchg_mode,
-# canx2_slcan, build_lookup) are imported inside bench() and the functions
+# canx2_slcan, build_lookup, wican_off) are imported inside bench() and the functions
 # only it calls, never here: loading this file for the emulated suite loads
 # none of them, so the emulated suite's harness list leaves them out
 # (accept_adapter.BENCH_SIDE, ACCEPT-SPEC A17; the charge-interposer
@@ -409,6 +424,11 @@ HARNESS_LOCAL = [
     ("bench-wican-test", ["{interposer_code}/bench_wican_test.py"]),
     ("bench-wican-test-canfail",
      ["{interposer_code}/bench_wican_test.py", "--can-fail"]),
+    # the WiCAN's mode, usb or off, and off mode's checks (the reviewer,
+    # 2026-11-29)
+    ("wican-off-test", ["{interposer_code}/wican_off_test.py"]),
+    ("wican-off-test-canfail",
+     ["{interposer_code}/wican_off_test.py", "--can-fail"]),
     # script_can_fail's baseline run: an unmutated script that fails where
     # the mutants run makes every catch meaningless (2026-10-24)
     ("script-can-fail-test",
@@ -1189,6 +1209,16 @@ def esptool_env(settings):
     return {ESPTOOL_ENV: json.dumps(argv)}
 
 
+def _with_wican_mode(info, mode, source):
+    """code_info with the WiCAN's mode added, so the run record names it
+    (wican_off.py; the reviewer, 2026-11-29)."""
+    def code_info(ctx):
+        out = info(ctx)
+        out["wican_mode"] = "%s (%s)" % (mode, source)
+        return out
+    return code_info
+
+
 def bench(settings):
     """Hardware only, the lock from start to finish; requires a matched
     emulated run on the same code."""
@@ -1196,8 +1226,14 @@ def bench(settings):
     import bench_wican
     import canchg_mode
     import canx2_slcan
+    import wican_off
     b = _Build(settings)
     bpy = b.bpy
+    # the WiCAN's mode (wican_off.py): off by default; any other value
+    # refuses the suite. In off mode the drivers record STATE_TEXT as
+    # --wican-state, in usb mode the settings' wican_state
+    wican_mode, wican_source = wican_off.mode(settings)
+    ws = "{wican_state}" if wican_mode == "usb" else wican_off.STATE_TEXT
     # built first: mcp-reset is given the bridge image's build id, which
     # each boot's 0x7F7 must read (2026-11-21; it was fixed in the driver)
     images = {
@@ -1230,13 +1266,13 @@ def bench(settings):
     b_bridge = Group("b-bridge", needs_lock=True, image="bridge", checks=[
         bpy("powerup-round-ack", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "ack", "--boots", "5",
-             "--wican-state", "{wican_state}", "--out", "{outdir}"]),
+             "--wican-state", ws, "--out", "{outdir}"]),
         bpy("powerup-round-noack", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "noack", "--boots", "3",
-             "--wican-state", "{wican_state}", "--out", "{outdir}"]),
+             "--wican-state", ws, "--out", "{outdir}"]),
         bpy("powerup-round-com3", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "com3",
-             "--wican-state", "{wican_state}", "--out", "{outdir}"],
+             "--wican-state", ws, "--out", "{outdir}"],
             judge=recorded_judge),
         bpy("charger-silent", "bench_charger_silent.py",
             ["--port", "{serial_port}", "--out", "{outdir}"]),
@@ -1278,7 +1314,7 @@ def bench(settings):
             judge=recorded_judge),
         bpy("usb-host-baseline-ack", "bench_usb_host.py",
             ["--port", "{serial_port}", "--case", "baseline-boots", "--ack",
-             "--wican-state", "{wican_state}", "--out", "{outdir}"]),
+             "--wican-state", ws, "--out", "{outdir}"]),
         # The dependent cases read their baseline from the folder of the
         # case that wrote it (a25e: each case has its own folder, and
         # close-ack / bridge-cycles found none; test_usb_baselines).
@@ -1292,26 +1328,26 @@ def bench(settings):
         bpy("usb-host-noread-ack", "bench_usb_host.py",
             ["--port", "{serial_port}", "--case", "noread-boots", "--ack",
              "--stop-s", "720",
-             "--wican-state", "{wican_state}", "--out", "{outdir}",
+             "--wican-state", ws, "--out", "{outdir}",
              "--baseline-dir", "{outdir}/../usb-host-baseline-ack"]),
         bpy("usb-host-close-ack", "bench_usb_host.py",
             ["--port", "{serial_port}", "--case", "close-boots", "--ack",
-             "--wican-state", "{wican_state}", "--out", "{outdir}",
+             "--wican-state", ws, "--out", "{outdir}",
              "--baseline-dir", "{outdir}/../usb-host-baseline-ack"]),
         bpy("usb-host-baseline-noack", "bench_usb_host.py",
             ["--port", "{serial_port}", "--case", "baseline-boots", "--noack",
-             "--wican-state", "{wican_state}", "--out", "{outdir}"]),
+             "--wican-state", ws, "--out", "{outdir}"]),
         bpy("usb-host-noread-noack", "bench_usb_host.py",
             ["--port", "{serial_port}", "--case", "noread-boots", "--noack",
              "--stop-s", "720",
-             "--wican-state", "{wican_state}", "--out", "{outdir}",
+             "--wican-state", ws, "--out", "{outdir}",
              "--baseline-dir", "{outdir}/../usb-host-baseline-noack"]),
         bpy("usb-host-bridge-absent", "bench_usb_host.py",
             ["--port", "{serial_port}", "--case", "bridge", "--com3", "absent",
-             "--wican-state", "{wican_state}", "--out", "{outdir}"]),
+             "--wican-state", ws, "--out", "{outdir}"]),
         bpy("usb-host-bridge-cycles", "bench_usb_host.py",
             ["--port", "{serial_port}", "--case", "bridge", "--com3", "cycles",
-             "--stop-s", "600", "--wican-state", "{wican_state}",
+             "--stop-s", "600", "--wican-state", ws,
              "--out", "{outdir}",
              "--baseline-dir", "{outdir}/../usb-host-bridge-absent"],
             timeout_s=3 * 3600),
@@ -1440,13 +1476,24 @@ def bench(settings):
 
     for name in X2_IDLE_UNSAFE:
         images[name].idle_safe = False
-    # The WiCAN is a board of every bench group (bench_wican.py), so the
-    # runner identifies it, runs its start and release resets and reads it
-    # at every release and free_paused (shared/bench SPEC.md section 6).
-    wican = bench_wican.make(settings)
-    images[bench_wican.IMAGE] = wican["image"]
-    for g in (b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe):
-        g.image = [g.image, bench_wican.IMAGE]
+    # usb mode: the WiCAN is a board of every bench group (bench_wican.py),
+    # so the runner identifies it, runs its start and release resets and
+    # reads it at every release and free_paused (shared/bench SPEC.md
+    # section 6). off mode (wican_off.py): it is a board of no group, so the
+    # runner never reaches it; its checks run in the X2's hooks, and the
+    # release records it as not read (the reviewer, 2026-11-29)
+    if wican_mode == "usb":
+        wican = bench_wican.make(settings)
+        images[bench_wican.IMAGE] = wican["image"]
+        for g in (b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe):
+            g.image = [g.image, bench_wican.IMAGE]
+        wican_start, wican_end = wican["on_start"], wican["on_end"]
+        flashers = {bench_wican.FLASHER: wican["flasher"]}
+    else:
+        wican = None
+        wican_off.usb_ids(settings)     # refuses the suite with no USB IDs
+        wican_start, wican_end = wican_off.hooks(settings, wican_source)
+        flashers = {}
     # the core flasher's esptool for a driver that runs esptool itself, and
     # where a check that met a Kvaser TX stall it could not recover from
     # stops the bench: the run's own STOP file, so every later case is
@@ -1461,6 +1508,9 @@ def bench(settings):
 
     def identify(image, ctx, logdir):
         if image.board == bench_wican.BOARD:
+            if wican is None:
+                raise bench_wican.IdentifyError(
+                    "wican_mode off: the WiCAN is not identified (wican_off.py)")
             return wican["identify"](image, ctx, logdir)
         return bench_identify.identify(image, ctx, logdir, settings)
 
@@ -1469,8 +1519,10 @@ def bench(settings):
     # canchg re-check in the X2's start hook, before anything opens it;
     # `canctl mode canchg socketcan` and the bound-again check in its end
     # hook, after every check's process has exited, however the run ended
-    # (canchg_mode.py). The WiCAN keeps bench_wican's hooks alone.
-    on_start, on_end = canchg_mode.hooks(wican["on_start"], wican["on_end"])
+    # (canchg_mode.py). In usb mode the WiCAN keeps bench_wican's hooks
+    # alone; in off mode wican_off's checks run on the X2 after canchg's
+    # start step and before its end step.
+    on_start, on_end = canchg_mode.hooks(wican_start, wican_end)
     # Before that, on the X2 (tester, 2026-11-13, the reviewer's run-start
     # batch; shared/bench SPEC section 8, the lock as a mutex): canx2
     # detached from the kernel's SLCAN through canctl if it is attached,
@@ -1484,10 +1536,11 @@ def bench(settings):
         groups=[b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, truck_only],
         images=images,
         idle_safe_images=dict(X2_IDLE_SAFE),
-        flashers={bench_wican.FLASHER: wican["flasher"]},
+        flashers=flashers,
         on_start=on_start, on_end=on_end,
         known_fails=BENCH_KNOWN_FAILS, identify=identify,
-        code_info=b.code_info(images), requires="charge-interposer-emulated",
+        code_info=_with_wican_mode(b.code_info(images), wican_mode, wican_source),
+        requires="charge-interposer-emulated",
         product_files=product_files)
 
 

@@ -297,7 +297,7 @@ EMULATED_PINS = (PIN_FILE, CI + "pins.json")
 # (the charge-interposer reviewer, 2026-11-16)
 BENCH_SIDE = tuple(CI + m for m in (
     "kvaser_link.py", "bench_identify.py", "bench_wican.py", "canchg_mode.py",
-    "canx2_slcan.py", "build_lookup.py"))
+    "canx2_slcan.py", "build_lookup.py", "wican_off.py"))
 # the shared files it runs through, read at the tree's commit of each
 # component, so a list's override of a pin counts too: the chain runner
 # (shared/bench's vtrux_bench, not its acceptance runner) and the TWAI port
