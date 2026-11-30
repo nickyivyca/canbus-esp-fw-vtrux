@@ -1461,8 +1461,12 @@ def test_wican_off_mode():
         pass
     else:
         raise AssertionError("identify read a WiCAN image in off mode")
+    # a fresh folder each time: the can-fail runs this test once per mutant
+    # in one TMP, and a made-up sysfs tree left from the last run must not
+    # be what fails it
     d = os.path.join(TMP, "wican_off_hooks")
-    os.makedirs(d, exist_ok=True)
+    scratch_dir.remove(d)
+    os.makedirs(d)
     calls = []
     keep = _canchg_stubs(calls)
     okeep = _off_stubs(calls, os.path.join(d, "quiet"), msgs=[0x7F4])
