@@ -48,6 +48,13 @@ nothing is released (the log gets `lost`, unless it does not replay). Board
 changes during the run are in the run's own log (progress.jsonl,
 record.json, board_state.txt).
 
+The bench supply (DEVICES-SPEC K8, K8a, K9) is supply_run.py's: a run that
+needs the bench resolves Suite.supply against the settings' supply key
+before its take, and the bench lane calls it at its start (before the start
+hooks), before each bench check, at each resume (before its start hooks)
+and at its end (after the end hooks, before the release). Its rules and
+their tests are in supply_run.py and tests/test_run_supply.py.
+
 Rules the engine enforces (each has a test in tests/test_run_core.py that
 fails when the rule is switched off through RULES):
   canmain_check   a run that needs the bench refuses to start, before it
@@ -305,6 +312,7 @@ from .. import bench_lock as BL
 from . import canmain
 from . import lock as lockmod
 from . import procs
+from . import supply_run as SR
 from . import vbus as VB
 from .flash import BUILTIN as BUILTIN_FLASHERS
 from .model import Check, CheckRun, Result, SuiteError, Verdict, validate
@@ -514,6 +522,9 @@ class Engine:
         self._ship_lock = threading.Lock()
         self.group_done = {}
         self.images_used = {}
+        # the bench supply (supply_run.py, DEVICES-SPEC K8): resolved at the
+        # run's start, before the take
+        self.supply_cfg = self.supply_plan = self.supply = None
         names = [x.name for x in suite.groups]
         for g in self.sel_groups:
             if g not in names:
@@ -893,8 +904,20 @@ class Engine:
             canmain_why = self.canmain_start("resume")
             if canmain_why:
                 statuses.append("CANMAIN NOT DOWN: %s" % canmain_why)
+        if self.supply is not None and not canmain_why and \
+                not self.bench_stopped:
+            # K8a: the output read back as the paused run left it, else
+            # cycled; the identify below is "identifies the boards again"
+            why, st = self.supply.resume()
+            statuses.append(st)
+            if why and SR.RULES["resume_stops"]:
+                self.resume_stopped = "STOPPED: %s" % why
+                self.bench_stopped = why
+                self.out(self.resume_stopped)
+                self.rec.event("resume-stopped", board=None, image=None,
+                               why=why, line=self.resume_stopped)
         if (self.suite.on_start is not None and RULES["board_hooks"]
-                and not canmain_why):
+                and not canmain_why and not self.bench_stopped):
             hooks = {}
             for board, name in expected.items():
                 out = self._call_hook("on_start", board,
@@ -1023,6 +1046,8 @@ class Engine:
         r = self.lock_release
         if r is not None and not r["ok"]:
             out.append("LOCK NOT RELEASED: %s" % r["error"])
+        if self.supply is not None and self.supply.end_line:
+            out.append(self.supply.end_line)
         return out
 
     def _take_at_start(self):
@@ -1681,6 +1706,10 @@ class Engine:
             argv = list(py) + argv
         env = dict(cfg.get("env") or {})
         env.update(c_env)
+        supply_env = (self.supply.env(outdir) if self.supply is not None
+                      and g.needs_lock and host == "local" else None)
+        if supply_env is not None:
+            env[SR.ENV] = supply_env
         if bus is not None:
             env[VB.ALLOC_ENV] = VB.format_alloc(bus["alloc"])
             env[VB.TOKEN_ENV] = bus["token"]
@@ -1744,6 +1773,7 @@ class Engine:
             res.append(Result(Verdict.ERROR, "timeout",
                               detail="timed out after %.0f s; tree killed"
                               % timeout_s))
+        refusal = SR.check_refusal(outdir) if supply_env is not None else None
         if self.suite.redact and c.outputs:
             paths = [os.path.join(outdir, o) for o in c.outputs]
             if not RULES["redact_scope"]:
@@ -1769,6 +1799,13 @@ class Engine:
                 extra["judged"] = v
                 detail = "isolation: %s; judged %s: %s" % (iso["void"], v, r.detail)
                 v = Verdict.VOID
+            if refusal:
+                # the supply refused the check's own step (supply_run): the
+                # check did not run as written, so NOT-RUN, never a FAIL
+                extra["judged"] = v
+                detail = "supply refused in the check: %s; judged %s: %s" % (
+                    refusal, v, detail)
+                v = Verdict.NOT_RUN
             if v != Verdict.PASS:
                 all_pass = False
             self.rec.result(
@@ -1783,6 +1820,52 @@ class Engine:
         # only with it (a kill between two results leaves none).
         self.rec.event("check-end", check=fid, group=g.name, results=len(res))
         return all_pass
+
+    # ---- the bench supply (supply_run.py, DEVICES-SPEC K8) -----------------
+    def supply_start(self):
+        """At the bench lane's start, after the take and canmain's
+        bring-down, before the start hooks. A failure stops the bench: the
+        hooks, the start pass and every bench group do not run."""
+        if self.supply is None or self.bench_stopped:
+            return
+        why = self.supply.start()
+        if why and SR.RULES["start_stops"]:
+            self.bench_stopped = why
+            self.out(why)
+
+    def supply_entry(self, g, c):
+        """Before a bench check (Check.supply). True to run it; False when
+        it is recorded NOT-RUN here (a mismatch, or the bench stopped)."""
+        kind, text = self.supply.entry(c, "%s/%s" % (g.name, c.id))
+        if kind in ("ok",):
+            return True
+        if kind == "stop" and not SR.RULES["entry_stops"]:
+            return True
+        if kind == "stop":
+            self.bench_stopped = text
+            self.out(text)
+            self._not_run(g, c, text)
+            return False
+        if kind == "not-run":
+            self.out("%s/%s: %s" % (g.name, c.id, text))
+        if not self.supply_plan.off:
+            # a cycle may have reset a board: identify again every board the
+            # remaining checks use, as at a resume
+            logdir = os.path.join(self.run_dir, "_bench", g.name, "supply")
+            os.makedirs(logdir, exist_ok=True)
+            for board, name in self._expected_images().items():
+                ok, why = self.ensure_image(name, logdir)
+                self.rec.event("supply-identify", check="%s/%s" % (g.name, c.id),
+                               board=board, ok=ok, reason=why)
+                if not ok:
+                    self.bench_stopped = "supply: after the cycle at %s/%s, %s" \
+                        % (g.name, c.id, why)
+                    self._not_run(g, c, self.bench_stopped)
+                    return False
+        if kind == "not-run":
+            self._not_run(g, c, text)
+            return False
+        return True
 
     # ---- groups and lanes -----------------------------------------------
     def run_group(self, g, items, carried):
@@ -1899,6 +1982,12 @@ class Engine:
                         continue
                 else:
                     self.wait_pause()
+                if g.needs_lock and self.supply is not None and \
+                        "%s/%s" % (g.name, c.id) not in carried:
+                    if not self.supply_entry(g, c):
+                        status = "bench stopped (%s)" % self.bench_stopped \
+                            if self.bench_stopped else status
+                        continue
                 if self._side_by_side(g, c):
                     # this group's consecutive slotted checks run side by
                     # side, up to the host's slots (slot_concurrency); the
@@ -2268,6 +2357,22 @@ class Engine:
                         if board not in self.hook_out["on_end"]:
                             self._record_hook("on_end", board, None, dict(
                                 ok=False, detail="end hooks crashed: %r" % (e,)))
+                if self.supply is not None:
+                    # K8: off at the run's end, read back, after the hooks
+                    # that may still need power and before the release; not
+                    # after a lost lock (K8a acts). K9's copy in every case.
+                    try:
+                        if not self.lock_lost or not SR.RULES["lost_skip"]:
+                            self.supply.end()
+                    except Exception as e:
+                        self.supply.end_line = "SUPPLY NOT OFF: the end call " \
+                            "crashed: %r" % (e,)
+                        self.rec.event("supply-end-crash", error=repr(e),
+                                       tb=traceback.format_exc()[-2000:])
+                    try:
+                        self.supply.copy_journal(self.run_dir)
+                    except Exception as e:
+                        self.rec.event("supply-journal-crash", error=repr(e))
                 try:
                     self.release_end()
                 except Exception as e:
@@ -2280,6 +2385,7 @@ class Engine:
         try:
             if lane == "bench":
                 self.bench_work = work
+                self.supply_start()
                 self.start_hooks(work)
             if lane == "bench" and RULES["start_identify"]:
                 self.start_identify(work)
@@ -2543,6 +2649,14 @@ class Engine:
                                         % e)
             if not RULES["canmain_after_take"]:
                 self.canmain_start("start")
+        if self.needs_bench():
+            # supply_run.resolve: a supply named on one side only, or a plan
+            # this suite cannot run, refuses before the take
+            try:
+                self.supply_cfg, self.supply_plan = SR.resolve(self.suite,
+                                                               self.settings)
+            except SuiteError as e:
+                raise SuiteError("refusing to start: %s" % e)
         if self.needs_bench() and self.lock_log:
             self._take_at_start()
         elif self.needs_bench():
@@ -2557,6 +2671,10 @@ class Engine:
             self.run_id, self.run_dir = new_run_dir(
                 self.runs_root, self.suite.name, self.run_id_req)
         self.rec = Recorder(self.run_dir, self.run_id)
+        if self.supply_plan is not None:
+            self.supply = SR.RunSupply(self.supply_cfg, self.supply_plan,
+                                       self.suite.role, os.getpid(),
+                                       rec=self.rec, out=self.out)
         carried = self._carried()
         sel = self.selected()
         subset = bool(self.sel_groups or self.sel_checks) and RULES["subset_mark"]
@@ -2617,6 +2735,8 @@ class Engine:
         unconfirmed = self.release_lines() if RULES["release_line"] else []
         header["release_not_confirmed"] = unconfirmed
         header["board_hooks"] = self.hook_out
+        header["supply"] = self.supply.record() if self.supply is not None \
+            else None
         locklines = self.lock_lines()
         header["lock_lines"] = locklines
         header["lock"] = dict(

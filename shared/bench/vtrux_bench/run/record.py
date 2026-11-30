@@ -20,6 +20,9 @@ import threading
 from .model import Figure, Tol, Verdict
 
 SCHEMA = 1
+# index.txt names the run's supply mode (DEVICES-SPEC K8: an off run's record
+# says so); tests/test_run_supply.py switches it off as a mutant
+SUPPLY_LINE = True
 
 
 def _now():
@@ -154,6 +157,12 @@ def index_text(record):
                          ", ".join("%s %s" % (k, v[:12]) for k, v in
                                    sorted((h.get("ship_lists") or {}).items()))
                          or "none"))
+    sup = record.get("supply")
+    if sup and SUPPLY_LINE:
+        # DEVICES-SPEC K8: the run's supply mode; an off run says so
+        lines.append("SUPPLY: output off for the whole run" if sup.get("mode")
+                     == "off" else "supply: %s (DEVICES-SPEC K8); calls and "
+                     "journal in record.json and supply/" % sup.get("text"))
     if record.get("requires_met"):
         lines.append("requires: %s" % record["requires_met"])
     if record.get("subset"):
