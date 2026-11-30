@@ -286,6 +286,7 @@ static void case_t17_held(void)
              "head first then the queue in order, with its tag";
     up(&cfg, CAN_PORT_MODE_NORMAL);
     twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);     /* as on a real bus: each unacknowledged attempt is an ACK error */
     for (uint32_t i = 0; i < 5; i++)
     {
         twai_message_t f = msg(0x100 + i);
@@ -351,6 +352,7 @@ static void case_t17_no_hook(void)
     CHECK(twai_port_setup(&cfg) == ESP_OK);
     CHECK(twai_port_install() == ESP_OK);
     twai_fake_set_acked(false);
+    twai_fake_set_ack_errors(true);     /* as on a real bus: each unacknowledged attempt is an ACK error */
     for (uint32_t i = 0; i < 3; i++)
     {
         twai_message_t f = msg(0x100 + i);
@@ -358,6 +360,110 @@ static void case_t17_no_hook(void)
     }
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
     CHECK(st().tx_discarded_switch == 3 && twai_fake_tx_pending() == 0);
+}
+
+/* The head on the wire, acknowledged, at the switch: one tagged frame, sent
+ * and 10 us into its 222 us attempt. */
+static can_port_status_t head_on_wire(twai_port_config_t *cfg, uint32_t tag)
+{
+    twai_message_t f = msg(0x100);
+    up(cfg, CAN_PORT_MODE_NORMAL);
+    CHECK(twai_port_send_tagged(&f, 0, tag) == ESP_OK);
+    twai_fake_advance(10);
+    (void)twai_port_poll_alerts();
+    return st();
+}
+
+static void case_t17_completed_in_wait(void)
+{
+    twai_port_config_t cfg;
+    twai_port_switch_report_t r;
+    can_port_status_t s;
+    g_case = "T17 (t17-fix-spec, 2026-11-28): the head on the wire completes in the wait: counted as sent, "
+             "not handed to the hook, not discarded";
+    s = head_on_wire(&cfg, 22);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_wire_count() == 1);             /* the premise: it went out in the wait */
+    CHECK(g_n_held == 0);
+    r = rep();
+    CHECK(r.held == 0 && r.head_sent && !r.head_aborted);
+    CHECK(st().tx_discarded_switch == s.tx_discarded_switch);
+    CHECK(st().tx_failed == s.tx_failed);
+    clean_registers();
+}
+
+static void case_t17_arb_lost_aborted(void)
+{
+    twai_port_config_t cfg;
+    twai_port_switch_report_t r;
+    can_port_status_t s;
+    g_case = "T17 (t17-fix-spec): the head on the wire loses arbitration in the wait and the abort takes it out, "
+             "reported TX_SUCCESS: removed, handed to the hook once with its tag, never counted sent";
+    s = head_on_wire(&cfg, 21);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_ABORTED);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_arb_lost_aborted() == 1);       /* the premise: lost and aborted out in the wait */
+    CHECK(twai_fake_wire_count() == 0);
+    CHECK(g_n_held == 1);
+    CHECK(g_n_held >= 1 && g_held[0].m.identifier == 0x100 && g_held[0].tag == 21);
+    r = rep();
+    CHECK(r.held == 1 && r.head_aborted && !r.head_sent);
+    CHECK(st().tx_discarded_switch == s.tx_discarded_switch + 1);
+    CHECK(st().tx_failed == s.tx_failed);
+    clean_registers();
+}
+
+static void case_t17_arb_lost_resent(void)
+{
+    twai_port_config_t cfg;
+    twai_port_switch_report_t r;
+    can_port_status_t s;
+    g_case = "T17 (t17-fix-spec): the head loses arbitration in the wait, is resent and sent: on the wire once, "
+             "counted once, sent or removed, never as tx_failed";
+    s = head_on_wire(&cfg, 23);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_RESENT);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_arb_lost_resent() == 1);        /* the premise: lost and resent in the wait */
+    r = rep();
+    CHECK(r.head_sent != r.head_aborted);
+    CHECK(r.held == (uint32_t)g_n_held && g_n_held == (r.head_aborted ? 1 : 0));
+    CHECK(st().tx_discarded_switch == s.tx_discarded_switch + r.held);
+    CHECK(st().tx_failed == s.tx_failed);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    twai_fake_advance(10000);
+    CHECK(twai_fake_wire_count() == 1 && twai_fake_wire(0)->id == 0x100);
+    clean_registers();
+}
+
+static void case_t17_reabort(void)
+{
+    twai_port_config_t cfg;
+    twai_port_switch_report_t r;
+    can_port_status_t s;
+    g_case = "T17 (t17-fix-spec c8393e54, user 2026-11-29): the abort at TS = 1 has no effect and the head stays "
+             "in the buffer awaiting; the abort again at a read with TS = 0 removes it: no fallback, handed to the "
+             "hook once with its tag, counted once as removed, never sent";
+    s = head_on_wire(&cfg, 24);
+    twai_fake_set_arb_loss(TWAI_FAKE_ARB_LOSS_KEPT);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_fake_arb_lost_kept() == 1);          /* the premise: the first abort had no effect */
+    CHECK(twai_fake_ll_aborts_while_tx() == 1);     /* no abort again while TS = 1 */
+    CHECK(twai_fake_ll_aborts() >= 2 && twai_fake_ll_removed() == 1);
+    CHECK(twai_fake_wire_count() == 0);
+    CHECK(g_n_held == 1);
+    CHECK(g_n_held >= 1 && g_held[0].m.identifier == 0x100 && g_held[0].tag == 24);
+    r = rep();
+    CHECK(r.held == 1 && r.head_aborted && !r.head_sent);
+    CHECK(!r.abort_timed_out && !r.reinstalled && !r.driver_tx_stuck);
+    CHECK(st().tx_discarded_switch == s.tx_discarded_switch + 1);
+    CHECK(st().tx_failed == s.tx_failed);
+    CHECK(twai_fake_tx_pending() == 0);
+
+    g_case = "T17 (c8393e54): after the switch back, the removed head is not sent";
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    twai_fake_advance(10000);
+    CHECK(twai_fake_wire_count() == 0);
+    clean_registers();
 }
 
 static void case_t18_bus_errors(void)
@@ -400,6 +506,10 @@ static const struct { const char *name; void (*fn)(void); } CASES[] = {
     {"t17_held", case_t17_held},
     {"t17_none_held", case_t17_none_held},
     {"t17_no_hook", case_t17_no_hook},
+    {"t17_completed_in_wait", case_t17_completed_in_wait},
+    {"t17_arb_lost_aborted", case_t17_arb_lost_aborted},
+    {"t17_arb_lost_resent", case_t17_arb_lost_resent},
+    {"t17_reabort", case_t17_reabort},
     {"t18_bus_errors", case_t18_bus_errors},
 };
 #define NCASES ((int)(sizeof(CASES) / sizeof(CASES[0])))

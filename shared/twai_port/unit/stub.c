@@ -8,6 +8,7 @@
 #include "esp_cpu.h"
 
 static void call(const char *name);
+static void driver_reset(void);
 
 #include <stdio.h>
 #include <string.h>
@@ -167,6 +168,7 @@ esp_err_t twai_driver_install(const twai_general_config_t *g,
     stub.g = *g;
     stub.t = *t;
     stub.f = *f;
+    driver_reset();
     return stub.install_ret;
 }
 
@@ -179,12 +181,14 @@ esp_err_t twai_driver_uninstall(void)
 esp_err_t twai_start(void)
 {
     call("start");
+    driver_reset();
     return stub.start_ret;
 }
 
 esp_err_t twai_stop(void)
 {
     call("stop");
+    driver_reset();
     return stub.stop_ret;
 }
 
@@ -193,6 +197,10 @@ esp_err_t twai_transmit(const twai_message_t *message, TickType_t ticks_to_wait)
     call("transmit");
     stub.tx = *message;
     stub.tx_wait = ticks_to_wait;
+    if (stub.on_transmit != NULL && stub.transmit_ret == ESP_OK)
+    {
+        stub.on_transmit();
+    }
     return stub.transmit_ret;
 }
 
@@ -240,6 +248,10 @@ esp_err_t twai_initiate_recovery(void)
 esp_err_t twai_get_status_info(twai_status_info_t *status_info)
 {
     call("status");
+    if (stub.on_status != NULL && stub.on_status(status_info))
+    {
+        return ESP_OK;
+    }
     const int i = (stub.status_i < stub.n_status) ? stub.status_i++
                                                   : stub.n_status - 1;
     *status_info = stub.status[i];
@@ -255,5 +267,17 @@ esp_err_t twai_clear_receive_queue(void)
 esp_err_t twai_clear_transmit_queue(void)
 {
     call("clear_tx");
+    if (stub.on_clear_tx != NULL)
+    {
+        stub.on_clear_tx();
+    }
     return ESP_OK;
+}
+
+static void driver_reset(void)
+{
+    if (stub.on_driver_reset != NULL)
+    {
+        stub.on_driver_reset();
+    }
 }

@@ -253,6 +253,12 @@ MUTANTS = [
      "        /* an odd k ends in listen-only: back to normal */\n"
      "        (void)can_port_set_mode(0, CAN_PORT_MODE_NORMAL);",
      "        /* an odd k ends in listen-only: back to normal */"),
+    ("app: switchloop entry without the fallback", APP,
+     "             r->head_sent ? 1 : 0, r->reinstalled ? 1 : 0);",
+     "             r->head_sent ? 1 : 0, 0);"),
+    ("app: switch answer without the fallback count", APP,
+     "         have_ps ? (long)ps.switch_fallbacks : -1L);",
+     "         0L);"),
 ]
 
 

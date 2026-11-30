@@ -12,7 +12,9 @@
  * 2 us (an abort ends a retrying frame with its attempt); the status read;
  * reset mode; one more alert poll (T18); listen-only, REC 128, read back
  * (T15); out of reset mode; each frame the driver held passed to the hook
- * and counted once (T17). That order is a choice of this stand-in, not of
+ * and counted once (T17), but a head on the wire that completed in the wait
+ * with no failure, bus error or lost arbitration counted, which is sent
+ * (T17's second paragraph on t17-fix-spec, user 2026-11-28). That order is a choice of this stand-in, not of
  * the spec: where to wait before reset mode is T16's, which is held.
  */
 #include "twai_port.h"
@@ -156,46 +158,90 @@ static twai_port_buf_t buf_of(uint32_t st)
     return (st & TWAI_LL_STATUS_TS) ? TWAI_PORT_BUF_TRANSMITTING : TWAI_PORT_BUF_AWAITING;
 }
 
-/* The frames the driver holds, snapshot before they are removed. */
+/* The frames the driver holds, snapshot before they are removed; the
+ * driver's failure, bus-error and lost-arbitration counts then; the buffer
+ * the abort met; and whether the driver let the head go in the wait. */
 static sent_t s_held[TWAI_PORT_SWITCH_HELD_MAX];
 static int s_n_held;
-static uint32_t s_failed0;
+static uint32_t s_failed0, s_bus_err0, s_arb_lost0;
+static twai_port_buf_t s_buf_at_abort;
+static bool s_gone;
 
 /* Before reset mode: the record of the frames held, the queue cleared, the
  * head aborted and waited for (an abort ends a retrying frame with its
- * attempt), at most 1 ms in steps of 2 us. */
+ * attempt), at most 1 ms in steps of 2 us. While the driver still holds a
+ * frame, each read of the buffer occupied with TS = 0 issues the abort
+ * again; with TS = 1 it waits (T17, t17-fix-spec c8393e54, user
+ * 2026-11-29). */
 static void stop_held(void)
 {
     twai_dev_t *hw = TWAI_LL_GET_HW(0);
     twai_status_info_t s;
+    uint32_t st0, st1;
     s_n_held = trim_ring();
     if (s_n_held > s_ring_n) { s_n_held = s_ring_n; }
     memcpy(s_held, s_ring, (size_t)s_n_held * sizeof(s_held[0]));
-    s_failed0 = twai_get_status_info(&s) == ESP_OK ? s.tx_failed_count : 0;
+    memset(&s, 0, sizeof(s));
+    (void)twai_get_status_info(&s);
+    s_failed0 = s.tx_failed_count;
+    s_bus_err0 = s.bus_error_count;
+    s_arb_lost0 = s.arb_lost_count;
+    s_gone = false;
+    s_buf_at_abort = TWAI_PORT_BUF_EMPTY;
     if (!is_broken("queue left")) { (void)twai_clear_transmit_queue(); }
-    if (twai_ll_get_status(hw) & TWAI_LL_STATUS_TBS) { return; }
+    st0 = twai_ll_get_status(hw);
+    if (st0 & TWAI_LL_STATUS_TBS) { return; }
+    s_buf_at_abort = buf_of(st0);
     twai_ll_set_cmd_abort_tx(hw);
     s_rep.head_aborted = true;
     for (;;)
     {
-        if (twai_get_status_info(&s) == ESP_OK && s.msgs_to_tx == 0) { break; }
+        if (twai_get_status_info(&s) == ESP_OK && s.msgs_to_tx == 0) { s_gone = true; break; }
         if (s_rep.abort_wait_us >= 1000) { s_rep.abort_timed_out = true; break; }
+        st1 = twai_ll_get_status(hw);
+        if (!(st1 & (is_broken("abort again at TS 1") ? TWAI_LL_STATUS_TBS
+                                                      : (TWAI_LL_STATUS_TS | TWAI_LL_STATUS_TBS)))
+            && !is_broken("single abort"))
+        {
+            twai_ll_set_cmd_abort_tx(hw);
+        }
         esp_rom_delay_us(2);
         s_rep.abort_wait_us += 2;
     }
 }
 
-/* After it: a head the driver reported failed is not a tx_failed; each
- * frame to the hook, counted once. */
+/* After it: a head the driver reported failed is not a tx_failed; a head
+ * that was on the wire and completed in the wait with no failure, no bus
+ * error and no lost arbitration counted is sent (t17-fix-spec T17: a frame
+ * that completes in the wait counts as sent; where the port cannot tell,
+ * removed); each other frame to the hook, counted once. */
 static void book_held(void)
 {
     twai_dev_t *hw = TWAI_LL_GET_HW(0);
     twai_status_info_t s;
     int i, n = s_n_held;
+    memset(&s, 0, sizeof(s));
     if (twai_get_status_info(&s) == ESP_OK)
     {
         s_failed_at_switch += s.tx_failed_count - s_failed0;
         s_rep.driver_tx_stuck = s.msgs_to_tx > 0 && (twai_ll_get_status(hw) & TWAI_LL_STATUS_TBS);
+    }
+    if (s_gone && s_buf_at_abort == TWAI_PORT_BUF_TRANSMITTING && n > 0
+        && s.tx_failed_count == s_failed0 && s.bus_error_count == s_bus_err0
+        && (s.arb_lost_count == s_arb_lost0 || is_broken("lost arbitration ignored"))
+        && !is_broken("completed head counted removed"))
+    {
+        memmove(s_held, s_held + 1, (size_t)(n - 1) * sizeof(s_held[0]));
+        n--;
+        s_rep.head_sent = true;
+        s_rep.head_aborted = false;
+    }
+    /* Broken: the aborted head taken as sent, from the TX_SUCCESS the abort
+     * gives (it sets TCS), though nobody acknowledged it. */
+    if (is_broken("aborted head counted sent") && s_rep.head_aborted && n > 0)
+    {
+        memmove(s_held, s_held + 1, (size_t)(n - 1) * sizeof(s_held[0]));
+        n--;
     }
     if (is_broken("held reversed"))
     {

@@ -211,7 +211,12 @@ twai_port_buf_t twai_port_ll_buf_state(void)
     return TWAI_PORT_BUF_UNSUPPORTED;
 }
 
-twai_port_buf_t twai_port_ll_abort_if_awaiting(void)
+twai_port_buf_t twai_port_ll_abort(void)
+{
+    return TWAI_PORT_BUF_UNSUPPORTED;
+}
+
+twai_port_buf_t twai_port_ll_reabort(void)
 {
     return TWAI_PORT_BUF_UNSUPPORTED;
 }

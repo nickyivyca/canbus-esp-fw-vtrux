@@ -57,6 +57,8 @@ static uint32_t s_seq;
 static uint32_t s_discarded;
 static int s_set_mode_calls;
 static bool s_refuse;
+static bool s_fallback;         /* the fake reports head_sent and reinstalled */
+static uint32_t s_fallbacks;    /* and counts the fallback (T7) */
 static int64_t s_now;
 
 #define QMAX 64
@@ -98,6 +100,9 @@ static esp_err_t fake_set_mode(void *ctx, can_port_mode_t mode)
     s_rep.result = ESP_OK;
     s_rep.rec_written = to_lom ? 128u : 0u;
     s_rep.rec_read_back = s_rep.rec_written;
+    s_rep.head_sent = to_lom && s_fallback;
+    s_rep.reinstalled = to_lom && s_fallback;
+    s_fallbacks += (to_lom && s_fallback) ? 1u : 0u;
     if (to_lom)
     {
         s_rep.held = s_qn;
@@ -139,6 +144,7 @@ esp_err_t twai_port_status(can_port_status_t *out)
 {
     memset(out, 0, sizeof(*out));
     out->tx_discarded_switch = s_discarded;
+    out->switch_fallbacks = s_fallbacks;
     return ESP_OK;
 }
 
@@ -272,8 +278,10 @@ static bool has(const char *a, const char *s)
 }
 
 /* The `switches` entries of a switchloop answer: [t, to_lom, sw, result,
- * held, rec_read_back, status_at_reset, head_aborted, driver_tx_stuck]. */
-static int loop_entries(const char *a, long e[][9], int max)
+ * held, rec_read_back, status_at_reset, head_aborted, driver_tx_stuck,
+ * head_sent, reinstalled]. */
+#define LOOP_FIELDS 11
+static int loop_entries(const char *a, long e[][LOOP_FIELDS], int max)
 {
     const char *p = strstr(a, "\"switches\":[");
     if (p == NULL)
@@ -285,9 +293,9 @@ static int loop_entries(const char *a, long e[][9], int max)
     while (*p == '[' && n < max)
     {
         int used = 0;
-        if (sscanf(p, "[%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld]%n", &e[n][0], &e[n][1],
-                   &e[n][2], &e[n][3], &e[n][4], &e[n][5], &e[n][6], &e[n][7],
-                   &e[n][8], &used) != 9)
+        if (sscanf(p, "[%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld,%ld]%n", &e[n][0],
+                   &e[n][1], &e[n][2], &e[n][3], &e[n][4], &e[n][5], &e[n][6],
+                   &e[n][7], &e[n][8], &e[n][9], &e[n][10], &used) != LOOP_FIELDS)
         {
             return -1;
         }
@@ -350,7 +358,7 @@ static void case_switchloop(void)
     const uint32_t seq0 = s_seq;
     const char *a = ask("switchloop k=3 period_ms=2");
     CHECK(has(a, "\"status\":200,\"k\":3,"));
-    long e[8][9];
+    long e[8][LOOP_FIELDS];
     CHECK(loop_entries(a, e, 8) == 3);
     for (int i = 0; i < 3; i++)
     {
@@ -372,7 +380,7 @@ static void case_switchloop_from_lom(void)
     CHECK(s_mode == CAN_PORT_MODE_LISTEN_ONLY);
     const char *a = ask("switchloop k=2 period_ms=1");
     CHECK(has(a, "\"status\":200,\"k\":2,"));
-    long e[8][9];
+    long e[8][LOOP_FIELDS];
     CHECK(loop_entries(a, e, 8) == 2);
     CHECK(e[0][1] == 1 && e[0][3] == 0 && e[0][5] == 128);
     CHECK(e[1][1] == 0 && e[1][3] == 0 && e[1][5] == 0);
@@ -391,7 +399,7 @@ static void case_switchloop_refused(void)
     CHECK(has(ask("switch to=lom"), want));
     const char *a = ask("switchloop k=2 period_ms=1");
     s_refuse = false;
-    long e[8][9];
+    long e[8][LOOP_FIELDS];
     CHECK(loop_entries(a, e, 8) == 2);
     /* The refused switch to listen-only; then "to normal" in normal, which
      * is no switch and no error. */
@@ -401,6 +409,31 @@ static void case_switchloop_refused(void)
     {
         CHECK(e[i][4] == 0 && e[i][5] == 0);
     }
+    CHECK(s_mode == CAN_PORT_MODE_NORMAL);
+}
+
+/* T17's head_sent and the fallback's reinstalled (the user's ruling,
+ * 2026-11-28) reach both answers: the switch's report, and the last two
+ * fields of each switchloop entry. */
+static void case_switch_t17_fields(void)
+{
+    s_fallback = true;
+    const char *a = ask("switch to=lom");
+    CHECK(has(a, "\"head_sent\":true,"));
+    CHECK(has(a, "\"reinstalled\":true,"));
+    char want[48];
+    snprintf(want, sizeof(want), "\"switch_fallbacks\":%lu", (unsigned long)s_fallbacks);
+    CHECK(s_fallbacks > 0 && has(a, want));
+    a = ask("switch to=normal");
+    CHECK(has(a, "\"head_sent\":false,"));
+    CHECK(has(a, "\"reinstalled\":false,"));
+    a = ask("switchloop k=2 period_ms=1");
+    s_fallback = false;
+    CHECK(has(a, "\"switch_fallbacks\":1"));    /* one switch to listen-only */
+    long e[8][LOOP_FIELDS];
+    CHECK(loop_entries(a, e, 8) == 2);
+    CHECK(e[0][1] == 1 && e[0][9] == 1 && e[0][10] == 1);
+    CHECK(e[1][1] == 0 && e[1][9] == 0 && e[1][10] == 0);
     CHECK(s_mode == CAN_PORT_MODE_NORMAL);
 }
 
@@ -417,6 +450,7 @@ int main(void)
     case_switchloop();
     case_switchloop_from_lom();
     case_switchloop_refused();
+    case_switch_t17_fields();
 
     printf("test_t19: %s\n", s_fail ? "FAIL" : "all OK");
     return s_fail ? 1 : 0;

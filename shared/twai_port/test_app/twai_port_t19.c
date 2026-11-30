@@ -320,13 +320,17 @@ static void out_report(const twai_port_switch_report_t *r)
 {
     outf("{\"seq\":%lu,\"to\":\"%s\",\"result\":%d,\"status_at_reset\":%lu,"
          "\"buf_at_reset\":%d,\"held\":%lu,\"head_aborted\":%s,"
+         "\"head_sent\":%s,"
          "\"abort_wait_us\":%lu,\"abort_timed_out\":%s,\"driver_tx_stuck\":%s,"
+         "\"reinstalled\":%s,"
          "\"rec_written\":%lu,\"rec_read_back\":%lu,\"tec_read_back\":%lu}",
          (unsigned long)r->seq, mode_name(r->to_mode), (int)r->result,
          (unsigned long)r->status_at_reset, (int)r->buf_at_reset,
          (unsigned long)r->held, r->head_aborted ? "true" : "false",
+         r->head_sent ? "true" : "false",
          (unsigned long)r->abort_wait_us, r->abort_timed_out ? "true" : "false",
-         r->driver_tx_stuck ? "true" : "false", (unsigned long)r->rec_written,
+         r->driver_tx_stuck ? "true" : "false",
+         r->reinstalled ? "true" : "false", (unsigned long)r->rec_written,
          (unsigned long)r->rec_read_back, (unsigned long)r->tec_read_back);
 }
 
@@ -415,11 +419,13 @@ static int cmd_switch(const t19_line_t *l, char *err, size_t errn)
              (unsigned long)s_hook[i].tag);
     }
     outf("],\"hook_lost\":%lu,\"st_after\":%lu,\"mtx_after\":%ld,"
-         "\"tx_discarded_switch\":%ld,\"tx_failed\":%ld",
+         "\"tx_discarded_switch\":%ld,\"tx_failed\":%ld,"
+         "\"switch_fallbacks\":%ld",
          (unsigned long)s_hook_lost, (unsigned long)st_after,
          have_d ? (long)d.msgs_to_tx : -1L,
          have_ps ? (long)ps.tx_discarded_switch : -1L,
-         have_ps ? (long)ps.tx_failed : -1L);
+         have_ps ? (long)ps.tx_failed : -1L,
+         have_ps ? (long)ps.switch_fallbacks : -1L);
     return 200;
 }
 
@@ -500,11 +506,12 @@ static int cmd_switchloop(const t19_line_t *l, char *err, size_t errn)
     for (long i = 0; i < k; i++)
     {
         const twai_port_switch_report_t *r = &s_loop[i].r;
-        outf("%s[%lld,%d,%lld,%d,%lu,%lu,%lu,%d,%d]", i ? "," : "",
+        outf("%s[%lld,%d,%lld,%d,%lu,%lu,%lu,%d,%d,%d,%d]", i ? "," : "",
              (long long)s_loop[i].t_us, (i % 2) == 0 ? 1 : 0,
              (long long)s_loop[i].sw_us, (int)r->result, (unsigned long)r->held,
              (unsigned long)r->rec_read_back, (unsigned long)r->status_at_reset,
-             r->head_aborted ? 1 : 0, r->driver_tx_stuck ? 1 : 0);
+             r->head_aborted ? 1 : 0, r->driver_tx_stuck ? 1 : 0,
+             r->head_sent ? 1 : 0, r->reinstalled ? 1 : 0);
     }
     outf("],\"rx_windows\":[");
     for (long i = 0; i <= k; i++)
@@ -516,14 +523,15 @@ static int cmd_switchloop(const t19_line_t *l, char *err, size_t errn)
     {
         outf(",\"rx_frames\":%lu,\"rx_lost\":%lu,\"rx_lost_queue_full\":%lu,"
              "\"rx_lost_overrun\":%lu,\"rx_lost_restart\":%lu,\"bus_errors\":%lu,"
-             "\"tx_discarded_switch\":%lu",
+             "\"tx_discarded_switch\":%lu,\"switch_fallbacks\":%lu",
              (unsigned long)(p1.rx_frames - p0.rx_frames),
              (unsigned long)(p1.rx_lost - p0.rx_lost),
              (unsigned long)(p1.rx_lost_queue_full - p0.rx_lost_queue_full),
              (unsigned long)(p1.rx_lost_overrun - p0.rx_lost_overrun),
              (unsigned long)(p1.rx_lost_restart - p0.rx_lost_restart),
              (unsigned long)(p1.bus_errors - p0.bus_errors),
-             (unsigned long)(p1.tx_discarded_switch - p0.tx_discarded_switch));
+             (unsigned long)(p1.tx_discarded_switch - p0.tx_discarded_switch),
+             (unsigned long)(p1.switch_fallbacks - p0.switch_fallbacks));
     }
     if (twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY)
     {

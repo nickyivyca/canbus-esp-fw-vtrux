@@ -16,7 +16,7 @@ code to test.
 
 | File | What |
 |---|---|
-| `include/twai_port.h`, `twai_port.c` | the port: the project's choices (T2), install and teardown (T3, T4), mode changes, the kept-driver switch (T14, T15, T17, T18, with T16's place marked and no wait), receive and the one send (T6), the one alert reader (T5), the counters and status (T7), and its `can_port` backend table, `twai_port_ops` |
+| `include/twai_port.h`, `twai_port.c` | the port: the project's choices (T2), install and teardown (T3, T4), mode changes, the kept-driver switch (T14, T15, T17, T18: T17's abort and bounded wait before reset mode and its fallback to a teardown and an install, as the user ruled on 2026-11-28; T16's place marked, with no wait for the gap), receive and the one send (T6), the one alert reader (T5), the counters and status (T7), and its `can_port` backend table, `twai_port_ops` |
 | `twai_port_ll.h` | private: the switch's register steps each chip's file gives (T14, T15) |
 | `twai_port_ll_esp32c3.c` | T8 on the C3: the buffer state and the abort-if-awaiting, and T12's restart stop, register level, checked against ESP-IDF v5.4.1 and v5.4.2 (the headers it reads are byte-identical in the two); T14 not supported (not measured) |
 | `twai_port_ll_esp32s3.c` | T19, the S3's register file: T8, T12 (resetting and then stalling the other core first) and T14's steps, checked against ESP-IDF v5.4.2; every call reports unsupported until the S3 measurement passes, except in the measurement build (`TWAI_PORT_S3_PROBE`) |

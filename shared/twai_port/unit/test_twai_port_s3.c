@@ -162,7 +162,8 @@ static void case_install_listen_only(void)
     CHECK(twai_port_setup(&c) == ESP_OK);
     CHECK(twai_port_install() == ESP_OK);
     CHECK(stub.g.mode == TWAI_MODE_NORMAL);
-    CHECK_CALLS("pins install start alerts status read_alerts status clear_tx standby_off");
+    CHECK_CALLS("pins install start alerts status status clear_tx read_alerts standby_off");
+    CHECK(stub_twai_dev.abort_cmds == 0);   /* nothing held: no abort */
     CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY && stub_twai_dev.mode_set_in_reset);
     CHECK(stub_twai_dev.rec == 128 && stub_twai_dev.rec_set_in_reset);
     CHECK(stub_twai_dev.enter_reset_cmds == 1 && stub_twai_dev.exit_reset_cmds == 1);
@@ -181,11 +182,13 @@ static void case_install_listen_only(void)
 }
 
 /*
- * Normal to listen-only with frames held: reset mode at once (T16's place),
- * one more alert poll (T18), the held frames passed up oldest first and
- * counted once (T17), the queue cleared, listen-only with REC 128 read back
- * (T15), the head frame aborted after the switch, and its transmit failure
- * not counted again.
+ * Normal to listen-only with frames held, the head in transmission (TS = 1)
+ * and sent in the wait (the user's T17 ruling, 2026-11-28): still in normal
+ * mode the queue is cleared and the head aborted, the wait ends when the
+ * driver holds no frame and TBS reads 1, and the head counts as sent. Then
+ * reset mode at once (T16's place), one more alert poll (T18), listen-only
+ * with REC 128 read back (T15), and the frames removed handed back oldest
+ * first and counted once (T17).
  */
 static void case_switch_to_listen_only(void)
 {
@@ -196,47 +199,57 @@ static void case_switch_to_listen_only(void)
 
     const twai_status_info_t seq[] = {
         st(TWAI_STATE_RUNNING, 3),      /* the switch's check */
-        st(TWAI_STATE_RUNNING, 3),      /* in reset mode: 3 held */
-        st(TWAI_STATE_RUNNING, 0),      /* the driver let the head go */
+        st(TWAI_STATE_RUNNING, 3),      /* the count: 3 held */
+        st(TWAI_STATE_RUNNING, 1),      /* the wait: the head still held */
+        st(TWAI_STATE_RUNNING, 0),      /* sent: no failure counted */
     };
-    stub_status(3, seq);
-    /* Transmitting as it went in. The stub's status does not change, so it
-     * still reads TS = 1 after the switch, and the head is not aborted
-     * (case_switch_aborts_head has the abort). */
-    stub_twai_dev.status = ST_TS;
+    stub_status(4, seq);
+    stub_twai_dev.status = ST_TS;       /* in transmission */
+    stub.status_change_at = 1;          /* done at the first 10 us wait */
+    stub.status_after = ST_TBS;
     stub.alerts = TWAI_ALERT_BUS_ERROR;     /* raised before the switch */
+    stub.alerts_then = TWAI_ALERT_TX_SUCCESS;
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
 
-    CHECK_CALLS("status read_alerts status clear_tx HOOK HOOK HOOK status read_alerts");
-    CHECK(stub_twai_dev.delays_at_enter == 0);      /* no wait before it */
-    CHECK(stub_twai_dev.status_at_enter == ST_TS);
+    CHECK_CALLS("status status clear_tx read_alerts status status read_alerts "
+                "read_alerts HOOK HOOK");
+    CHECK(stub_twai_dev.abort_cmds == 1);
+    CHECK(stub_twai_dev.status_at_enter == ST_TBS);   /* the buffer empty */
+    CHECK(stub_twai_dev.delays_at_enter == 1);
     twai_port_switch_report_t r = last();
     CHECK(r.seq == 1 && r.to_mode == CAN_PORT_MODE_LISTEN_ONLY && r.result == ESP_OK);
-    CHECK(r.status_at_reset == ST_TS && r.buf_at_reset == TWAI_PORT_BUF_TRANSMITTING);
-    CHECK(r.held == 3);
+    CHECK(r.status_at_reset == ST_TBS && r.buf_at_reset == TWAI_PORT_BUF_EMPTY);
+    CHECK(r.head_sent && !r.head_aborted && !r.reinstalled);
+    CHECK(r.abort_wait_us == SWITCH_ABORT_WAIT_STEP_US);
+    CHECK(!r.abort_timed_out && !r.driver_tx_stuck);
+    CHECK(r.held == 2);
     CHECK(r.rec_written == 128 && r.rec_read_back == 128);
-    CHECK(s_seen == 3);
-    CHECK(s_seen_id[0] == 0x12 && s_seen_id[1] == 0x13 && s_seen_id[2] == 0x14);
-    CHECK(s_seen_tag[0] == 0x112 && s_seen_tag[2] == 0x114);
-    CHECK(s_count.tx_discarded_switch == 3);
+    CHECK(s_seen == 2);
+    CHECK(s_seen_id[0] == 0x13 && s_seen_id[1] == 0x14);
+    CHECK(s_seen_tag[0] == 0x113 && s_seen_tag[1] == 0x114);
+    CHECK(s_count.tx_discarded_switch == 2 && s_count.tx_failed == 0);
+    CHECK(s_tx_failed_skip == 0 && s_count.switch_fallbacks == 0);
     CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY && stub_twai_dev.mode_set_in_reset);
     CHECK(stub_twai_dev.rec_set_in_reset && !stub_twai_dev.reset_mode);
     CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY);
-    /* TS still read 1 here, so the head was not awaiting: no abort. */
-    CHECK(!r.head_aborted && stub_twai_dev.abort_cmds == 0);
-    CHECK(r.abort_wait_us == 0 && !r.abort_timed_out && !r.driver_tx_stuck);
 
-    /* The bus error the switch's own poll took reaches the project's poll,
-     * once. */
+    /* The bus error and the head's success the switch's polls took reach
+     * the project's poll, once. */
     clear_log();
-    CHECK(twai_port_poll_alerts() == TWAI_PORT_EV_BUS_ERROR);
+    CHECK(twai_port_poll_alerts() == (TWAI_PORT_EV_BUS_ERROR | TWAI_PORT_EV_TX_SUCCESS));
     CHECK(twai_port_poll_alerts() == 0);
     CHECK(!twai_port_take_tx_failed());
 }
 
-/* The head frame awaiting after the switch: aborted, its failure counted
- * once (in tx_discarded_switch, not tx_failed), its event not passed up. A
- * later real failure still counts. */
+/* The status reads of a wait that runs out: one at each step from 0 to the
+ * 1 ms bound, both included. */
+#define WAIT_READS ((int)(SWITCH_ABORT_WAIT_MAX_US / SWITCH_ABORT_WAIT_STEP_US) + 1)
+
+/* The head frame awaiting: removed by the abort, which the driver reports
+ * as a success with no failure counted (the abort sets TCS; the C3
+ * measured this, 2026-09-27). It is counted once as removed, not as sent,
+ * and the success event is not passed up; the interrupt is late by one
+ * read. A later real failure still counts. */
 static void case_switch_aborts_head(void)
 {
     up(CAN_PORT_MODE_NORMAL);
@@ -249,27 +262,204 @@ static void case_switch_aborts_head(void)
         st(TWAI_STATE_RUNNING, 0),
     };
     stub_status(4, seq);
-    stub.status[3].tx_failed_count = 1;
     stub_twai_dev.status = 0;           /* awaiting: TBS 0, TS 0 */
+    stub.status_change_at = 1;          /* freed by the abort */
+    stub.status_after = ST_TBS;
     stub.alerts = 0;
-    stub.alerts_then = TWAI_ALERT_TX_FAILED;
+    stub.alerts_then = TWAI_ALERT_TX_SUCCESS;
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
-    CHECK_CALLS("status read_alerts status clear_tx HOOK HOOK status status read_alerts");
+    CHECK_CALLS("status status clear_tx read_alerts status status read_alerts "
+                "read_alerts HOOK HOOK");
     twai_port_switch_report_t r = last();
-    CHECK(r.held == 2 && r.head_aborted && stub_twai_dev.abort_cmds == 1);
+    CHECK(r.held == 2 && r.head_aborted && !r.head_sent);
+    /* And the abort again at the first read, where the driver still holds
+     * the frame and TS = 0 (the user's ruling, 2026-11-29); none at the
+     * read that finds it gone. */
+    CHECK(stub_twai_dev.abort_cmds == 2);
     CHECK(r.abort_wait_us == SWITCH_ABORT_WAIT_STEP_US && !r.abort_timed_out);
     CHECK(!r.driver_tx_stuck);
+    CHECK(s_seen == 2 && s_seen_id[0] == 0x20 && s_seen_id[1] == 0x21);
     CHECK(s_count.tx_discarded_switch == 2 && s_count.tx_failed == 0);
     CHECK(s_tx_failed_skip == 0);
     CHECK(!twai_port_take_tx_failed());
-    CHECK((twai_port_poll_alerts() & TWAI_PORT_EV_TX_FAILED) == 0);
+    CHECK((twai_port_poll_alerts() & TWAI_PORT_EV_TX_SUCCESS) == 0);
 
     /* A later failure the driver counts is a real one. */
     twai_status_info_t later = st(TWAI_STATE_RUNNING, 0);
-    later.tx_failed_count = 2;
+    later.tx_failed_count = 1;
     stub_status(1, &later);
     can_port_status_t s;
     CHECK(twai_port_status(&s) == ESP_OK && s.tx_failed == 1);
+}
+
+/* The head in transmission, its last attempt failing in the wait (nobody
+ * acknowledges): the driver counts a bus error and, the abort having set
+ * TCS, reports a success. It is counted as removed and handed back; the bus
+ * error is passed up, the success is not. Then the same with the driver
+ * counting a failure instead: removed too, the failure counted once. */
+static void case_switch_head_attempt_fails(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x64, 2);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 0),
+    };
+    stub_status(4, seq);
+    stub.status[3].bus_error_count = 1;
+    stub_twai_dev.status = ST_TS;
+    stub.status_change_at = 1;
+    stub.status_after = ST_TBS;
+    stub.alerts_then = TWAI_ALERT_BUS_ERROR | TWAI_ALERT_TX_SUCCESS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.head_aborted && !r.head_sent && r.held == 2);
+    CHECK(s_seen == 2 && s_seen_id[0] == 0x64);
+    CHECK(s_count.bus_errors == 1 && s_count.tx_failed == 0 && s_tx_failed_skip == 0);
+    CHECK(twai_port_poll_alerts() == TWAI_PORT_EV_BUS_ERROR);
+
+    reset();
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x68, 1);
+    clear_log();
+    const twai_status_info_t seq2[] = {
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 0),
+    };
+    stub_status(3, seq2);
+    stub.status[2].tx_failed_count = 1;
+    stub_twai_dev.status = ST_TS;
+    stub.status_change_at = 1;
+    stub.status_after = ST_TBS;
+    stub.alerts_then = TWAI_ALERT_TX_FAILED;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    r = last();
+    CHECK(r.head_aborted && !r.head_sent && r.held == 1 && s_seen == 1);
+    CHECK(s_count.tx_failed == 0 && s_tx_failed_skip == 0);
+    CHECK(!twai_port_take_tx_failed());
+}
+
+/* The head in transmission (in arbitration) losing arbitration in the wait,
+ * then aborted out and reported as a success (T19 run bench_probe_35b59913,
+ * phase contend: "in arbitration, lost, then aborted out"). With no failure
+ * and no bus error counted, the lost arbitration alone makes it removed: it
+ * is handed back and counted once, the lost arbitration is counted, and the
+ * success is not passed up. */
+static void case_switch_head_arb_lost(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x6C, 2);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 0),
+    };
+    stub_status(4, seq);
+    stub.status[3].arb_lost_count = 1;
+    stub_twai_dev.status = ST_TS;
+    stub.status_change_at = 1;
+    stub.status_after = ST_TBS;
+    stub.alerts_then = TWAI_ALERT_ARB_LOST | TWAI_ALERT_TX_SUCCESS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.head_aborted && !r.head_sent && r.held == 2 && !r.abort_timed_out);
+    CHECK(s_seen == 2 && s_seen_id[0] == 0x6C && s_seen_id[1] == 0x6D);
+    CHECK(s_count.tx_discarded_switch == 2 && s_count.tx_failed == 0);
+    CHECK(s_count.arb_lost == 1 && s_count.bus_errors == 0);
+    CHECK(s_tx_failed_skip == 0);
+    CHECK((twai_port_poll_alerts() & TWAI_PORT_EV_TX_SUCCESS) == 0);
+}
+
+/*
+ * THE ABORT AGAIN (the user's ruling, 2026-11-29; gen-inhibit spec 5.2 item
+ * 4's loop). The first abort meets the head in transmission (TS = 1) and has
+ * no effect, as 6 of 78 did in T19 run bench_probe_35b59913's phase contend.
+ * The frame loses arbitration and waits for the bus again (TS = 0, TBS = 0).
+ * The read with TS = 1 issues no abort; the read with TS = 0 issues it
+ * again, which removes the frame (phase retry). So the buffer empties within
+ * the bound and no fallback runs. The driver's count follows the buffer.
+ */
+static bool s_ra_freed;
+
+HELPER bool reabort_status(twai_status_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->state = TWAI_STATE_RUNNING;
+    out->msgs_to_tx = s_ra_freed ? 0u : 1u;
+    out->arb_lost_count = (stub_delays >= 1) ? 1u : 0u;  /* lost in the wait */
+    return true;
+}
+
+HELPER void reabort_on_abort(void)
+{
+    if (stub_twai_dev.status & (ST_TS | ST_TBS))
+    {
+        return;                         /* TS = 1: no effect */
+    }
+    stub_twai_dev.status = ST_TBS;      /* awaiting: removed */
+    s_ra_freed = true;
+    stub.alerts |= TWAI_ALERT_TX_SUCCESS;
+}
+
+static void case_switch_reabort_frees(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x7A, 1);
+    clear_log();
+    s_ra_freed = false;
+    stub.on_status = reabort_status;
+    stub_twai_dev.on_abort = reabort_on_abort;
+    stub_twai_dev.status = ST_TS;       /* in transmission at the abort */
+    stub.status_change_at = 1;          /* then lost arbitration: awaiting */
+    stub.status_after = 0;
+    stub.alerts = TWAI_ALERT_ARB_LOST;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    /* The first abort (no effect), none at the read with TS = 1, the abort
+     * again at the read with TS = 0, none once the driver holds nothing. */
+    CHECK(stub_twai_dev.abort_cmds == 2 && s_ra_freed);
+    CHECK(!r.abort_timed_out && !r.reinstalled && !r.driver_tx_stuck);
+    CHECK(r.abort_wait_us == 2 * SWITCH_ABORT_WAIT_STEP_US);
+    CHECK(r.head_aborted && !r.head_sent && r.held == 1);
+    CHECK(s_seen == 1 && s_seen_id[0] == 0x7A);
+    CHECK(s_count.tx_discarded_switch == 1 && s_count.tx_failed == 0);
+    CHECK(s_count.switch_fallbacks == 0 && stub_count("stop") == 0);
+    CHECK(stub_twai_dev.enter_reset_cmds == 1 && r.status_at_reset == ST_TBS);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY);
+    CHECK((twai_port_poll_alerts() & TWAI_PORT_EV_TX_SUCCESS) == 0);
+}
+
+/* The wait ends only when TBS reads 1 as well (the user's T17 ruling,
+ * 2026-11-28): the driver's count is 0 at the first read, but the buffer
+ * reads empty only after the second 10 us wait, and reset mode comes after
+ * that. */
+static void case_switch_waits_for_tbs(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x5C, 1);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 0),
+    };
+    stub_status(3, seq);
+    stub.status[2].tx_failed_count = 1;
+    stub_twai_dev.status = 0;
+    stub.status_change_at = 2;
+    stub.status_after = ST_TBS;
+    stub.alerts_then = TWAI_ALERT_TX_FAILED;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.abort_wait_us == 2 * SWITCH_ABORT_WAIT_STEP_US && !r.abort_timed_out);
+    CHECK(stub_twai_dev.delays_at_enter == 2);
+    CHECK(r.status_at_reset == ST_TBS && r.head_aborted && r.held == 1);
 }
 
 /* A transmit failure held from before the switch survives it. */
@@ -284,35 +474,302 @@ static void case_switch_keeps_earlier_failure(void)
         st(TWAI_STATE_RUNNING, 0),
     };
     stub_status(3, seq);
-    stub_twai_dev.status = 0;
+    stub.status[2].tx_failed_count = 1;
+    stub_twai_dev.status = ST_TBS;              /* freed by the abort at once */
     stub.alerts = TWAI_ALERT_TX_FAILED;         /* a real one, before */
     stub.alerts_then = TWAI_ALERT_TX_FAILED;    /* the abort's */
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(last().head_aborted);
     CHECK(twai_port_take_tx_failed());
     CHECK((twai_port_poll_alerts() & TWAI_PORT_EV_TX_FAILED) != 0);
 }
 
-/* The driver never lets the head go, and the buffer reads empty: reported,
- * the wait bounded, and no later failure is taken off. */
+/*
+ * The fallback's driver: before the stop it holds the head and counts no
+ * failure; at the read after the stop the head's failure has come, late;
+ * from the new install on it holds nothing. The count of driver resets (the
+ * stub's install, start and stop) tells which.
+ */
+static int s_resets;
+
+HELPER void count_reset(void)
+{
+    s_resets++;
+}
+
+HELPER bool late_failure_status(twai_status_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->state = TWAI_STATE_RUNNING;
+    out->msgs_to_tx = (s_resets == 0) ? 1u : 0u;
+    out->tx_failed_count = (s_resets == 1) ? 1u : 0u;
+    return true;
+}
+
+/*
+ * THE FALLBACK (the user's T17 ruling, 2026-11-28). The driver never lets
+ * the head go and the buffer reads empty (the lost frame of T19 run
+ * bench_t19_78e019b8): reported, the wait bounded at 1 ms, then T4's
+ * teardown and an install in normal mode, which switches to listen-only
+ * again with nothing held, before the transceiver leaves standby. The head
+ * is counted once, as a frame discarded at the switch: not as a teardown
+ * discard, and not as the transmit failure the driver counts for it late.
+ */
 static void case_switch_driver_stuck(void)
 {
     up(CAN_PORT_MODE_NORMAL);
     send_ids(0x40, 1);
     clear_log();
-    const twai_status_info_t seq[] = { st(TWAI_STATE_RUNNING, 1) };
-    stub_status(1, seq);
+    s_resets = 0;
+    stub.on_status = late_failure_status;
+    stub.on_driver_reset = count_reset;
     stub_twai_dev.status = ST_TBS;      /* released, with no interrupt */
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
     twai_port_switch_report_t r = last();
-    CHECK(r.held == 1 && !r.head_aborted && stub_twai_dev.abort_cmds == 0);
+    CHECK(r.seq == 1 && r.result == ESP_OK);
+    CHECK(r.held == 1 && !r.head_aborted && !r.head_sent);
+    /* The abort, then again at every read of the wait: the driver holds a
+     * frame and TS = 0 (TBS = 1) at each. */
+    CHECK(stub_twai_dev.abort_cmds == 1 + WAIT_READS);
     CHECK(r.abort_timed_out && r.abort_wait_us == SWITCH_ABORT_WAIT_MAX_US);
-    CHECK(r.driver_tx_stuck);
+    CHECK(r.driver_tx_stuck && r.reinstalled);
     CHECK(stub.delay_us_total == SWITCH_ABORT_WAIT_MAX_US);
-    CHECK(s_tx_failed_skip == 0);
+    /* The wait's reads fill the call log, so the stop, the install and the
+     * start are counted by the driver resets. */
+    CHECK(s_resets == 3 && stub.g.mode == TWAI_MODE_NORMAL);
+    CHECK(s_count.bring_ups == 2 && s_installed);
+    CHECK(stub.n_standby == 2 && stub.standby[0] && !stub.standby[1]);
+    CHECK(stub_twai_dev.enter_reset_cmds == 1);     /* the install's switch */
+    CHECK(stub_twai_dev.mode == TWAI_MODE_LISTEN_ONLY && stub_twai_dev.rec == 128);
+    CHECK(r.rec_written == 128 && r.rec_read_back == 128);
+    CHECK(r.status_at_reset == ST_TBS);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY && s_tx_block);
+    CHECK(s_seen == 1 && s_seen_id[0] == 0x40 && s_seen_tag[0] == 0x140);
+    CHECK(s_count.tx_discarded_switch == 1 && s_count.tx_discarded_teardown == 0);
+    CHECK(s_count.tx_failed == 0 && s_tx_failed_skip == 0);
+    can_port_status_t s;
+    CHECK(twai_port_status(&s) == ESP_OK && s.switch_fallbacks == 1);   /* T7 */
 }
 
-/* The head aborted, but the driver never counts it: the wait is bounded, and
- * the failure the driver never counted is not taken off a later real one. */
+/* The fallback's teardown refused (here its stop): the switch is not made.
+ * The controller stays in normal mode with sends taken, and the driver
+ * keeps the head, which it goes on counting, so only the queue's frames are
+ * counted and handed back. */
+static void case_switch_fallback_refused(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x70, 3);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 3),
+        st(TWAI_STATE_RUNNING, 3),
+        st(TWAI_STATE_RUNNING, 1),      /* never let go */
+    };
+    stub_status(3, seq);
+    stub_twai_dev.status = ST_TS;
+    stub.stop_ret = ESP_FAIL;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_FAIL);
+    twai_port_switch_report_t r = last();
+    CHECK(r.result == ESP_FAIL && r.reinstalled && r.abort_timed_out);
+    CHECK(!r.driver_tx_stuck);
+    CHECK(r.held == 2 && s_count.tx_discarded_switch == 2);
+    CHECK(s_seen == 2 && s_seen_id[0] == 0x71 && s_seen_id[1] == 0x72);
+    CHECK(stub_twai_dev.enter_reset_cmds == 0 && stub_count("uninstall") == 0);
+    CHECK(s_installed && twai_port_mode() == CAN_PORT_MODE_NORMAL && !s_tx_block);
+    CHECK(s_tx_failed_skip == 0 && s_count.tx_discarded_teardown == 0);
+    CHECK(stub.n_standby == 2 && stub.standby[0] && !stub.standby[1]);
+    CHECK(s_count.switch_fallbacks == 1);   /* the fallback ran, refused */
+}
+
+/* An install's own switch nests no fallback: if the buffer does not empty,
+ * ESP_ERR_TIMEOUT, nothing torn down, no reset mode, only the queue's
+ * frames counted. (After an install nothing has been sent, so it holds
+ * none; the case calls the switch directly.) */
+static void case_switch_no_nested_fallback(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x78, 2);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 1),
+    };
+    stub_status(3, seq);
+    stub_twai_dev.status = ST_TS;
+    CHECK(kept_switch(CAN_PORT_MODE_LISTEN_ONLY, false) == ESP_ERR_TIMEOUT);
+    twai_port_switch_report_t r = last();
+    CHECK(r.result == ESP_ERR_TIMEOUT && !r.reinstalled && r.abort_timed_out);
+    CHECK(r.held == 1 && s_seen == 1 && s_seen_id[0] == 0x79);
+    CHECK(stub_count("stop") == 0 && stub_twai_dev.enter_reset_cmds == 0);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_NORMAL && !s_tx_block);
+    CHECK(s_tx_failed_skip == 0 && s_count.switch_fallbacks == 0);
+}
+
+/*
+ * THE DRIVER MODEL, for the case below only, through the stub's hooks (the
+ * stub stays stateless). It keeps what ESP-IDF v5.4.2 keeps for the frames
+ * to send: the driver's count (twai.c tx_msg_count, read as msgs_to_tx) and
+ * the HAL's buffer-occupied flag, which only a transmit interrupt clears
+ * (twai_hal_iram.c:66-71; the errata option that also clears it on other
+ * interrupts is not set on the S3).
+ * - A send with the count 0 writes the frame to the buffer: the flag is set
+ *   and the status reads m_sent_status. Every send adds 1.
+ * - Clearing the transmit queue sets the count to 1 if the flag is set,
+ *   else 0 (twai.c:886).
+ * - Reset mode entered with TBS = 0 and TS = 1 drops the frame: TBS reads 1
+ *   and no interrupt comes (T19 run bench_t19_78e019b8).
+ * - An abort with TBS = 0 frees the buffer at once, for the attempt's end,
+ *   and the transmit interrupt runs: the flag is cleared and the count goes
+ *   down 1. The abort sets TCS (v5.4.2 twai_ll.h:261-262), so the driver
+ *   reports a success and counts no failure (twai.c:183-187), as the C3
+ *   measured for a frame awaiting; with frames left the next is written.
+ *   With TS = 1 the ending attempt, which no node acknowledges here, raises
+ *   a bus error.
+ * - An install, a start or a stop sets the count to 0 and clears the flag.
+ */
+static int m_count, m_written;
+static bool m_occupied;
+static uint32_t m_tx_failed, m_bus_errors, m_sent_status;
+
+HELPER void m_write(void)
+{
+    m_occupied = true;
+    m_written++;
+    stub_twai_dev.status = m_sent_status;
+}
+
+HELPER void m_on_transmit(void)
+{
+    if (m_count == 0)
+    {
+        m_write();
+    }
+    m_count++;
+}
+
+HELPER void m_on_clear_tx(void)
+{
+    m_count = m_occupied ? 1 : 0;
+}
+
+HELPER bool m_on_status(twai_status_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->state = TWAI_STATE_RUNNING;
+    out->msgs_to_tx = (uint32_t)m_count;
+    out->tx_failed_count = m_tx_failed;
+    out->bus_error_count = m_bus_errors;
+    return true;
+}
+
+HELPER void m_on_driver_reset(void)
+{
+    m_count = 0;
+    m_occupied = false;
+    stub_twai_dev.status = ST_TBS;
+}
+
+HELPER void m_on_enter_reset(void)
+{
+    const uint32_t s = stub_twai_dev.status;
+    if (!(s & ST_TBS) && (s & ST_TS))
+    {
+        stub_twai_dev.status = ST_TBS;
+    }
+}
+
+HELPER void m_on_abort(void)
+{
+    if (stub_twai_dev.status & ST_TBS)
+    {
+        return;
+    }
+    const bool transmitting = (stub_twai_dev.status & ST_TS) != 0;
+    stub_twai_dev.status = ST_TBS;
+    if (m_occupied)
+    {
+        m_occupied = false;
+        m_count--;
+        if (transmitting)
+        {
+            m_bus_errors++;
+            stub.alerts |= TWAI_ALERT_BUS_ERROR;
+        }
+        stub.alerts |= TWAI_ALERT_TX_SUCCESS;
+        if (m_count > 0)
+        {
+            m_write();
+        }
+    }
+}
+
+/* Turn the model on: the buffer free, nothing held; a written frame then
+ * reads `sent_status`. reset() turns it off (stub_reset() clears the hooks). */
+HELPER void model_on(uint32_t sent_status)
+{
+    m_sent_status = sent_status;
+    m_on_driver_reset();
+    m_tx_failed = 0;
+    m_bus_errors = 0;
+    m_written = 0;
+    stub.on_transmit = m_on_transmit;
+    stub.on_clear_tx = m_on_clear_tx;
+    stub.on_status = m_on_status;
+    stub.on_driver_reset = m_on_driver_reset;
+    stub_twai_dev.on_enter_reset = m_on_enter_reset;
+    stub_twai_dev.on_abort = m_on_abort;
+}
+
+/*
+ * T17 on the driver model (above), from T19 run bench_t19_78e019b8: on a
+ * bus where no node acknowledges, the head frame is in transmission (TS = 1)
+ * when the switch comes. Reset mode entered then drops it with no transmit
+ * interrupt, so ESP-IDF v5.4.2's driver keeps counting it: a later send
+ * waits behind it, and a later switch counts it again. Whatever the fix,
+ * after the switch the driver holds no frame, each frame is counted once
+ * and not also as a transmit failure, a second switch counts none, and a
+ * send in normal mode goes to the buffer.
+ */
+static void case_switch_head_in_transmission(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    model_on(ST_TS);
+    send_ids(0x50, 3);
+    CHECK(m_count == 3 && m_written == 1);
+    clear_log();
+
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(m_count == 0);                    /* the driver holds no frame */
+    CHECK(!r.driver_tx_stuck && !r.abort_timed_out && !r.reinstalled);
+    CHECK(r.head_aborted && !r.head_sent && stub_twai_dev.abort_cmds == 1);
+    CHECK(r.buf_at_reset == TWAI_PORT_BUF_EMPTY);
+    CHECK(r.held == 3 && s_count.tx_discarded_switch == 3);
+    CHECK(s_seen == 3 && s_seen_id[0] == 0x50 && s_seen_id[1] == 0x51
+          && s_seen_id[2] == 0x52);
+    can_port_status_t s;
+    CHECK(twai_port_status(&s) == ESP_OK && s.tx_failed == 0);
+    /* The abort's success report is not passed up; the attempt's bus error
+     * is. */
+    CHECK(twai_port_poll_alerts() == TWAI_PORT_EV_BUS_ERROR);
+
+    /* Back to normal and to listen-only again, with nothing sent. */
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    r = last();
+    CHECK(r.held == 0 && s_count.tx_discarded_switch == 3 && s_seen == 3);
+
+    /* In normal mode a send goes to the buffer, not behind a lost frame. */
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    const int written = m_written;
+    send_ids(0x60, 1);
+    CHECK(m_written == written + 1 && m_count == 1);
+}
+
+/* The abort issued, but the buffer never frees and the driver never counts
+ * a failure: the wait is bounded, the fallback runs, and the failure the
+ * driver never counted is not taken off a later real one. */
 static void case_switch_abort_never_seen(void)
 {
     up(CAN_PORT_MODE_NORMAL);
@@ -323,7 +780,9 @@ static void case_switch_abort_never_seen(void)
     stub_twai_dev.status = 0;           /* awaiting, and stays so */
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
     twai_port_switch_report_t r = last();
-    CHECK(r.head_aborted && r.abort_timed_out && !r.driver_tx_stuck);
+    CHECK(stub_twai_dev.abort_cmds == 1 + WAIT_READS);  /* again at each read */
+    CHECK(!r.head_aborted && r.abort_timed_out && !r.driver_tx_stuck);
+    CHECK(r.reinstalled && r.held == 1 && s_count.tx_discarded_switch == 1);
     CHECK(s_tx_failed_skip == 0);
     twai_status_info_t later = st(TWAI_STATE_RUNNING, 1);
     later.tx_failed_count = 1;
@@ -350,7 +809,7 @@ static void case_switch_abort_wait_elapsed(void)
     stub.timer_per_read_us = 90;
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
     twai_port_switch_report_t r = last();
-    CHECK(r.abort_timed_out && r.driver_tx_stuck);
+    CHECK(r.abort_timed_out && r.driver_tx_stuck && r.reinstalled);
     CHECK(r.abort_wait_us == 1090);
     CHECK(stub.delay_us_total == 100);
     CHECK(stub.timer_reads == 12);      /* t0, then one per status read */
@@ -371,6 +830,8 @@ static void case_switch_abort_wait_elapsed_freed(void)
     stub_status(4, freed);
     stub.status[3].tx_failed_count = 1;
     stub_twai_dev.status = 0;
+    stub.status_change_at = 1;
+    stub.status_after = ST_TBS;
     stub.alerts_then = TWAI_ALERT_TX_FAILED;
     stub.timer_per_read_us = 90;
     CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
@@ -670,9 +1131,16 @@ int main(void)
         { "install_listen_only", case_install_listen_only },
         { "switch_to_listen_only", case_switch_to_listen_only },
         { "switch_aborts_head", case_switch_aborts_head },
+        { "switch_head_attempt_fails", case_switch_head_attempt_fails },
+        { "switch_head_arb_lost", case_switch_head_arb_lost },
+        { "switch_reabort_frees", case_switch_reabort_frees },
+        { "switch_waits_for_tbs", case_switch_waits_for_tbs },
         { "switch_keeps_earlier_failure", case_switch_keeps_earlier_failure },
         { "switch_driver_stuck", case_switch_driver_stuck },
+        { "switch_fallback_refused", case_switch_fallback_refused },
+        { "switch_no_nested_fallback", case_switch_no_nested_fallback },
         { "switch_abort_never_seen", case_switch_abort_never_seen },
+        { "switch_head_in_transmission", case_switch_head_in_transmission },
         { "switch_abort_wait_elapsed", case_switch_abort_wait_elapsed },
         { "switch_abort_wait_elapsed_freed", case_switch_abort_wait_elapsed_freed },
         { "switch_to_normal", case_switch_to_normal },

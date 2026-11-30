@@ -102,6 +102,9 @@ typedef struct {
                                      * listen-only, removed (twai_port T17),
                                      * apart from tx_discarded_teardown and
                                      * never also in tx_failed */
+    uint32_t switch_fallbacks;  /* kept-driver switches that fell back to a
+                                 * teardown and an install (twai_port T14,
+                                 * T17) */
 } can_port_status_t;
 
 /*
