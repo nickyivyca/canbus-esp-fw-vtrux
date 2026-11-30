@@ -13,7 +13,9 @@ and the other project's reviewer reads it before it merges into
 `shared/main`. T14, T15 and T17 to T19 approved by the user on 2026-11-27,
 in the charge-interposer reviewer's session, and drafted that day by the
 charge-interposer reviewer for the interposer's stage (b), after the
-gen-inhibit reviewer's read. T16 is held (see T16).
+gen-inhibit reviewer's read. T16 approved by the user on 2026-11-30, in the
+same session, after T13's measurements on a bus where no node acknowledges
+had reported on the C3 and the S3.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside
   this file.
@@ -201,10 +203,13 @@ Requirements are numbered T1 to T19. The numbers are stable.
   reads the register back and reports it. On a port that chose T14, T7's
   error counters come from the registers in every mode, not from the
   driver's values, which read 0 in listen-only.
-- **T16. The switch's placement in the inter-frame gap.** Held (user,
-  2026-11-27). It is written once T13's measurements on a bus where no node
-  acknowledges have reported on the C3 and on the S3 (T19). The number is
-  kept for it.
+- **T16. The switch's placement in the inter-frame gap.** At a T14
+  switch, in either direction, the port polls the controller about every
+  2 us, for up to 1 ms, and enters reset mode at the first read with
+  RS = 0 and TS = 0, so that reset mode cuts no frame on the bus. At a
+  switch to listen-only this wait follows T17's. If the wait runs out, the
+  port enters reset mode anyway, and reports that it did, with the status
+  it read. Every switch reports the time waited (user, 2026-11-30).
 - **T17. Frames held at a switch to listen-only.** The frame in
   transmission and the frames queued behind it cannot be sent in
   listen-only. The switch removes them, and for each one the project can

@@ -353,8 +353,22 @@ verification"; charge-interposer reviewer, 2026-10-31).
   or full bus can also stop the gap from coming. The user ruled that the
   bound and the action on timeout wait for T13's measurements on a bus
   where no node acknowledges, on the C3 and on the S3.
-- **Status:** basis pending: T13's no-acknowledge measurements on the C3
-  and the S3 (T19).
+- **Written** (user, 2026-11-30, in the charge-interposer reviewer's
+  session). Both chips hold TS at 1 between unacknowledged resends while
+  error-active: the C3 (gen-inhibit VERIFICATION.md 12.4, "The rerun on
+  the stack fix (F5, M1-M3)") and the S3 (`VERIFICATION.md`, T19 entries
+  of 2026-11-28: 96 of 96 resends). T17's loop now removes the port's own
+  frame before this wait, so TS no longer holds it. Error-passive gaps
+  between resends are 15.4 to 16.4 us on the C3 and 15.4 to 16.6 us on
+  the S3, so a poll about
+  every 2 us sees them. At the interposer's 2,000 frames/s the bus was
+  idle for 194 to 278 us between frames (charge-interposer tester,
+  2026-10-15). The bound and the steps follow T12's restart stop. A full
+  or faulty bus can still keep RS at 1, so the switch is made anyway when
+  the wait runs out, and reported.
+- **Status:** basis pending: T19's reset-mode measurements on the S3
+  (`resetprobe`): what reset mode does to a frame arriving, and whether
+  RS reads 0 in the gap between back-to-back frames.
 
 ### T17. Frames held at a switch to listen-only
 - **Basis:** requirement (e) (user, 2026-10-16): every bridged frame the
