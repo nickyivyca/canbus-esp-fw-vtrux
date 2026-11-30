@@ -594,8 +594,16 @@ static uint32_t switch_poll(void)
  *   - empty: it had ended before the abort: sent, unless the driver counted
  *     a failure (single-shot);
  *   - in transmission: the attempt runs to its end. Sent only if the driver
- *     counted no failure, no bus error and no lost arbitration in the wait.
- *     A failed attempt, such as one nobody acknowledges, raises a bus error.
+ *     counted no failure, no bus error and no lost arbitration in the wait,
+ *     and TEC, read with the count and at the read that finds the frame
+ *     gone, fell or stayed at 0. A success lowers TEC by 1 (to no less than
+ *     0); a failed attempt raises it by 8, or leaves it as it was when
+ *     error-passive and nobody acknowledges (ISO 11898-1's exception). The
+ *     bus error alone is not enough on the S3: in T19 run
+ *     bench_t19_f5e2b589's switchloop-noack the driver counted 1 bus error
+ *     over 20 switches whose head attempt nobody acknowledged, while TEC
+ *     rose by 8 at each. A failed attempt that leaves TEC at 0, a stuff
+ *     error in arbitration, is counted as sent: a known limit.
  *     An attempt that loses arbitration is either removed by the abort and
  *     reported as a success, or resent as if no abort had been issued (T19
  *     run bench_probe_35b59913 on the S3, phase contend, an abort with
@@ -632,6 +640,7 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     uint32_t held = (read_status(&st) == ESP_OK) ? st.msgs_to_tx : 0u;
     const uint32_t bus_errors_before = st.bus_error_count;
     const uint32_t arb_lost_before = st.arb_lost_count;
+    const uint32_t tec_before = st.tx_error_counter;
     if (held > recorded)
     {
         held = recorded;    /* cannot happen with sends from one task */
@@ -697,12 +706,16 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
      * refused and the queue empty, only the frame in the buffer can raise
      * either. */
     (void)switch_poll();
+    /* TEC from the read that found the frame gone: a success lowers it by 1
+     * or leaves it at 0 (see SENT OR REMOVED above). */
+    const bool tec_says_sent = st.tx_error_counter < tec_before
+                               || (tec_before == 0 && st.tx_error_counter == 0);
     taskENTER_CRITICAL(&s_lock);
     const bool failed = s_tx_failed_skip < skip_armed;  /* fold() took it */
     rep->head_sent = gone && !failed
                      && (seen == TWAI_PORT_BUF_EMPTY
                          || (seen == TWAI_PORT_BUF_TRANSMITTING && !bus_error
-                             && !arb_lost));
+                             && !arb_lost && tec_says_sent));
     rep->head_aborted = !rep->head_sent && (gone || failed);
     if (rep->head_aborted)
     {

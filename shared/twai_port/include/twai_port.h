@@ -225,8 +225,8 @@ typedef struct {
     bool head_sent;             /* it completed: sent, not held. Known from
                                  * the buffer's state the abort met, the
                                  * driver's failure count, its bus-error
-                                 * count and its lost-arbitration count,
-                                 * since the driver reports an aborted frame
+                                 * count, its lost-arbitration count and
+                                 * TEC, since the driver reports an aborted frame
                                  * as a success (twai_port.c) */
     uint32_t abort_wait_us;     /* until the driver had let that frame go:
                                  * elapsed time from esp_timer, from just
