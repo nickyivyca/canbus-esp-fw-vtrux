@@ -376,6 +376,60 @@ static void case_switch_head_arb_lost(void)
     CHECK((twai_port_poll_alerts() & TWAI_PORT_EV_TX_SUCCESS) == 0);
 }
 
+/* The head in transmission, its last attempt unacknowledged, with no bus
+ * error and no failure counted (T19 run bench_t19_f5e2b589 on the S3,
+ * switchloop-noack: the driver counted 1 bus error over 20 such switches,
+ * while TEC rose by 8 at each): the abort set TCS, so the driver reports a
+ * success. Only TEC shows the attempt failed: it rose, where a success
+ * lowers it by 1 or leaves it at 0. Removed: handed back, counted once.
+ * Then the same error-passive, where an unacknowledged attempt leaves TEC
+ * as it was (ISO 11898-1's exception): removed too. Then a success, TEC
+ * falling by 1: sent. */
+static void unacked_switch(uint32_t first, uint32_t tec_before, uint32_t tec_after)
+{
+    reset();
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(first, 2);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 2),
+        st(TWAI_STATE_RUNNING, 2),      /* the count */
+        st(TWAI_STATE_RUNNING, 1),
+        st(TWAI_STATE_RUNNING, 0),      /* gone: no failure, no bus error */
+    };
+    stub_status(4, seq);
+    stub.status[0].tx_error_counter = tec_before;
+    stub.status[1].tx_error_counter = tec_before;
+    stub.status[2].tx_error_counter = tec_before;
+    stub.status[3].tx_error_counter = tec_after;
+    stub_twai_dev.status = ST_TS;
+    stub.status_change_at = 1;
+    stub.status_after = ST_TBS;
+    stub.alerts_then = TWAI_ALERT_TX_SUCCESS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+}
+
+static void case_switch_head_unacked(void)
+{
+    unacked_switch(0x70, 8, 16);
+    twai_port_switch_report_t r = last();
+    CHECK(r.head_aborted && !r.head_sent && r.held == 2 && !r.abort_timed_out);
+    CHECK(s_seen == 2 && s_seen_id[0] == 0x70 && s_seen_id[1] == 0x71);
+    CHECK(s_count.tx_discarded_switch == 2 && s_count.tx_failed == 0);
+    CHECK(s_count.bus_errors == 0 && s_tx_failed_skip == 0);
+    CHECK((twai_port_poll_alerts() & TWAI_PORT_EV_TX_SUCCESS) == 0);
+
+    unacked_switch(0x74, 128, 128);     /* error-passive: TEC unchanged */
+    r = last();
+    CHECK(r.head_aborted && !r.head_sent && r.held == 2);
+    CHECK(s_seen == 2 && s_count.tx_discarded_switch == 2);
+
+    unacked_switch(0x78, 9, 8);         /* a success: TEC falls by 1 */
+    r = last();
+    CHECK(r.head_sent && !r.head_aborted && r.held == 1);
+    CHECK(s_seen == 1 && s_seen_id[0] == 0x79 && s_count.tx_discarded_switch == 1);
+}
+
 /*
  * THE ABORT AGAIN (the user's ruling, 2026-11-29; gen-inhibit spec 5.2 item
  * 4's loop). The first abort meets the head in transmission (TS = 1) and has
@@ -1133,6 +1187,7 @@ int main(void)
         { "switch_aborts_head", case_switch_aborts_head },
         { "switch_head_attempt_fails", case_switch_head_attempt_fails },
         { "switch_head_arb_lost", case_switch_head_arb_lost },
+        { "switch_head_unacked", case_switch_head_unacked },
         { "switch_reabort_frees", case_switch_reabort_frees },
         { "switch_waits_for_tbs", case_switch_waits_for_tbs },
         { "switch_keeps_earlier_failure", case_switch_keeps_earlier_failure },
