@@ -346,3 +346,45 @@ Each command's output is the rx bytes up to the next command.
   bytes, neither a multiple of 64. The lengths of their answers in run
   `bench_probe_35b59913` are not known: that run had no serial log, and an
   answer's length changes from run to run.
+
+## T19 on the X2's S3: T13's measurements, `txabort` and m1-m3, with the WiCAN off, tag 2026.11.28.3 (charge-interposer tester, 2026-11-29 PST)
+
+**What it is evidence for:** the same check as the entry above, on the
+same build, run as the gate hand run of the charge-interposer bench's
+`wican_mode` off (the WiCAN in no group, its USB unplugged; the
+charge-interposer reviewer's job, 2026-11-29). **Code tested:** the same
+s3probe build as above, which passed on 2026-11-28: charge-interposer
+`deaf269f`, ELF sha256 `f1d003e4...ff2422b5`, read off the wire in its
+`@HELLO`. **Check:** `bench_t19_probe.py` as above (last changed in
+`0378cd21`), check `b-s3probe/t19-probe`, run by the shared/bench chain
+runner (tag 2026.11.20) from charge-interposer `ef134d45`, a clean tracked
+tree; premise `emulated_sc_deaf269f` as above. **Host:** madhouse-debian,
+in `bench.slice`, the runner holding the bench lock, 2026-11-29 21:21 to
+21:32. **Resource record:** clean over the check, 21:22:00 to 21:31:45
+(`bench.slice` CPU pressure 0.1 %, at most 0.3 %; no memory or IO
+pressure; no major faults in `bench.slice`; longest gap 5 s). **Run
+files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_wicanoff_ef134d45/`:
+`record.json` (`397b48f5...63b27d06`), `index.txt`
+(`b84f6b04...c3a604af`), and in `b-s3probe/t19-probe/`: `t19-probe.txt`
+(`3eed51bf...6f32f153`), `t19-probe.json` (`af712abf...cb5ea96d`),
+`t19-probe.serial.txt` (`be43ea21...51ba5595`) and `check.log`
+(`6741d5bb...cfc6fa12`).
+
+**Result: FAIL on the positive control.** The 6 control holds were all
+void, so no control trial was judged, and the judge fails a positive
+control with 0 trials. In each, the node was still up 36.6 to 63.3 ms
+after the hold ended. Over the run, 177 of the 226 holds were void (161 on
+the witness's clock, the node up 0.6 to 79.4 ms after the hold ended; 16
+on the host's clock, up 0.017 to 0.074 s after the hold's earliest end),
+against 112 on the same build on 2026-11-28. The 49 judged holds were all
+as expected. All 238 calls were answered with their echo matched. canmain's
+open returned 1.33 to 1.54 s after its call (median 1.49 s); on
+2026-11-28 it was 1.34 to 1.58 s (median 1.46 s). The older phases ran and
+are measured only.
+
+This is a harness defect, not a result for the build (the
+charge-interposer reviewer, 2026-11-29): a check whose positive control
+can be all void depends on chance. The node was opened inside each hold,
+and the open took most of the hold. The harness fix and the re-run on it
+are in the next entry.
