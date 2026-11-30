@@ -246,6 +246,13 @@ verification"; charge-interposer reviewer, 2026-10-31).
   before reset mode and leave the controller on the bus, the state T12
   exists to prevent. The reset touches only that CPU core, which the
   restart resets anyway.
+- **A core already stalled at entry** (user, 2026-11-28, on the
+  charge-interposer tester's question): it is left as it is. A second
+  `esp_cpu_stall()` is not harmless: it lets the core run for the span of
+  a register write, twice (charge-interposer implementor, 2026-11-27). A
+  reset gains little there: such a core was stalled by the panic handler,
+  which would itself hang on a held memory lock before the stop runs, and
+  what a reset does to a stalled S3 core is not checked.
 - **Status:** validated for the C3; unsupported elsewhere by design.
 
 ### T13. The test app
@@ -296,7 +303,20 @@ verification"; charge-interposer reviewer, 2026-10-31).
   longer than the bus's idle gap. Requirement (c): the driver's mode is
   fixed at install (`twai.c:481`) and gates `twai_transmit` (`:666`), so a
   port installed in listen-only could never send.
-- **Status:** validated.
+- **The fallback** (user, 2026-11-28, in the charge-interposer reviewer's
+  session, on the charge-interposer implementor's options for the T17
+  fix): when T17's wait runs out, the frame in transmission cannot be
+  removed without leaving the driver's count wrong (T17 below), and only a
+  driver stop, start or uninstall resets that count. A teardown and
+  reinstall needs no measurement and always reaches listen-only. Its cost,
+  a discarded receive queue and a short time off the bus, comes only when
+  the wait runs out. The other options were to refuse the switch, which
+  can hold a port in normal mode for as long as nobody acknowledges, or
+  to wait for TS = 0 (T16's, held), which never ends on an error-active
+  bus where no node acknowledges (C3: gen-inhibit VERIFICATION.md 12.4,
+  "The rerun on the stack fix (F5, M1-M3)").
+- **Status:** validated, except the fallback: basis pending, T19's
+  measurement on the S3 of how often the wait runs out.
 
 ### T15. The error counters at a switch
 - **Basis:** requirement (a): the errata workaround's REC = 128 is set only
@@ -348,7 +368,58 @@ verification"; charge-interposer reviewer, 2026-10-31).
   are known FAILs on the baseline that the ported image must pass.
 - **Counted once:** an aborted frame raises a transmit failure, so the
   switch's count and `tx_failed` would otherwise both book it.
-- **Status:** validated.
+- **The abort and the wait** (user, 2026-11-28, in the charge-interposer
+  reviewer's session). Exposed by T19's run `bench_t19_78e019b8` on the S3
+  (`VERIFICATION.md`, tag 2026.11.28): the switch entered reset mode with
+  the head frame in transmission. The cause (charge-interposer
+  implementor's reading of ESP-IDF v5.4.2, checked by the
+  charge-interposer reviewer): reset mode frees the buffer with no
+  transmit interrupt, and only that interrupt clears the HAL's
+  buffer-occupied flag (`hal/twai_hal_iram.c:64-72`;
+  `CONFIG_TWAI_ERRATA_FIX_TX_INTR_LOST` is off in the S3 build).
+  `twai_clear_transmit_queue()` then sets the driver's count to 1 from
+  that flag (`driver/twai/twai.c:886`), and the driver waits behind a
+  frame that no longer exists until it is stopped, started or uninstalled.
+  The abort before reset mode lets the transmit interrupt come. The C3
+  data is supporting context only: there, an abort while TS = 1 freed the
+  buffer at the end of the attempt, with no later copy (gen-inhibit
+  VERIFICATION.md 12.4). One attempt at 500 kbit/s is about 276 us, so
+  1 ms covers about 3.
+- **Only while the driver holds a frame:** an abort raises a transmit
+  interrupt, and the driver's handler asserts that its count does not go
+  below 0 (`twai.c:192`). The wait also ends only when the driver holds no
+  frame, which shows that its handler has run.
+- **The abort again during the wait** (user, 2026-11-29, in the
+  charge-interposer reviewer's session, on the charge-interposer
+  implementor's design point): on the S3, an abort issued while TS = 1 had
+  no effect in 6 of 78 trials of T13's `contend` phase (run
+  `bench_probe_35b59913`) and 8 of 78 (run `bench_probe_deaf269f`); the
+  frame stayed in the buffer. With one abort, each such case would run out
+  the 1 ms and fall back to a teardown. In the `retry` phase, which aborts
+  again at each read with TS = 0, every trial's frame was removed, 78 of
+  78 in each run (`VERIFICATION.md`, both T19 entries of 2026-11-28). The
+  phase's cleanup, a single abort of the follow-up frame, still left the
+  driver holding a frame after 5 ms in 6 and 7 of 78; T14's fallback
+  covers that case, and the re-run on the fix counts the fallbacks. The loop
+  is gen-inhibit spec 5.2 item 4's, so both projects rest on the same
+  measured behaviour. On a bound reached, gen-inhibit keeps trying on later
+  passes; the switch cannot wait, so it falls back (T14).
+- **Correction to "Counted once" above, 2026-11-28:** an abort sets
+  Transmission Complete Status (`hal/esp32s3/include/hal/twai_ll.h:258-262`),
+  and the driver reports a transmit success whenever that bit is set, with
+  no failure counted (`twai.c:183-187`). The C3 measured this for an
+  awaiting frame: removed, never on the wire, reported as a success
+  (2026-09-27, `txabort_full.json`; supporting context). So the driver's
+  report cannot tell a sent frame from an aborted one. The port decides
+  from the buffer state the abort met, and a frame it cannot decide on
+  counts as removed. A frame that completes between the port's read of
+  the driver's count and the queue clear is one such case: the driver
+  does not report how many frames its clear removed. Each errs toward "a
+  bridged frame that failed to reach the vehicle", never the reverse
+  (user, 2026-11-28).
+- **Status:** validated for the frames queued behind the head; basis
+  pending for the abort and the wait: T19's no-acknowledge measurement on
+  the S3, of what an abort does during an attempt.
 
 ### T18. The bus-error count is exact up to the switch
 - **Basis:** requirement (f) (user, 2026-10-22, from the interposer's
