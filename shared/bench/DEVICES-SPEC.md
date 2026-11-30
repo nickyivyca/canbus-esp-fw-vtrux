@@ -140,11 +140,15 @@ in the supply's hardware (user, 2026-11-29).
   any other error while the output is on, the output goes off, read back,
   and a fault latches (K6) (added 2026-11-28, user; moved here from K5,
   2026-11-29).
-- **K8b. The supply's own protection** (changed 2026-11-28, user). The
+- **K8b. The supply's own protection** (changed 2026-11-29, user). The
   user sets the KA3005P's over-voltage and over-current protection by
-  hand, as with the absolute limits. The service never sets them and does
-  not read them back. The supply has no query for them, and its STATUS?
-  byte has no bit for them (user, 2026-11-28).
+  hand, as with the absolute limits: each one's trip point, and whether it
+  is on. The service never sets them. Before each output on, the service
+  reads the supply's STATUS? byte. Bit 7 is set when over-voltage
+  protection is on, and bit 5 when over-current protection is on. If
+  either is off, the service refuses the request and says which one. No
+  fault latches. The supply turns both off at each power cycle, so the user
+  turns them on again on its front panel.
 - **K9. Recorded.** Every command, readback and measurement goes into the
   service's log and into the record of the run or hand take, with the time
   it was read. The record is one file per holder, written by the service
@@ -173,6 +177,8 @@ in the supply's hardware (user, 2026-11-29).
     so the user can set K8b;
   - whether that protection stays on after the supply is power cycled
     (added 2026-11-28, user);
+  - an output on with either protection off is refused, and says which
+    one (K8b; added 2026-11-29, user);
   - the settle tolerance is measured and set (changed 2026-11-28, user:
     the output is not polled);
   - the 200 mA limit is shown to cover both boards together at their
