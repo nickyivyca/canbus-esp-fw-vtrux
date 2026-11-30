@@ -23,6 +23,8 @@ and its current `load_a`. The knobs make it misbehave, one rule at a time:
                                command (OVP1, OCP1) is ignored
     vanish_on                  a command (e.g. "OUT1"): once it is received,
                                the port gives an end of file, as at an unplug
+    on_after                   a command (e.g. "OCP1"): once it is received,
+                               the output turns on, as after a garbled write
 
 OVP1 / OCP1 turn the over-voltage / over-current protection on, and OVP0 /
 OCP0 off. STATUS? shows them in bit 7 (OVP) and bit 5 (OCP), as read on
@@ -65,6 +67,7 @@ class FakeKA3005P:
         self.ovp = self.ocp = False          # off after a power-up (K8b)
         self.protection_ignored = set()
         self.vanish_on = None
+        self.on_after = None
         self.commands = []
         self.mu = threading.Lock()
         self._stop = threading.Event()
@@ -160,6 +163,8 @@ class FakeKA3005P:
                     continue
                 buf = buf[m.end():]
                 ans = self._do(m)
+                if self.on_after and m.group(0).decode("ascii") == self.on_after:
+                    self.out, self.on_at = True, time.monotonic()
                 if self.vanish_on and m.group(0).decode("ascii") == self.vanish_on:
                     for fd in (self.master, self.slave):
                         try:

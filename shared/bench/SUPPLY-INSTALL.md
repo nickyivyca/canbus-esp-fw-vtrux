@@ -2,7 +2,7 @@
 
 **Owner:** tester (gen-inhibit), 2026-11-21; changed 2026-11-28 and
 2026-11-29 for the user's rulings on DEVICES-SPEC section 2
-(shared/bench/VALIDATION.md).
+(shared/bench/VALIDATION.md), and for the bring-up step 5 review.
 Written for the gen-inhibit reviewer to put to the user.
 
 Blocks 1-4 are the install, step 3 of
@@ -72,21 +72,6 @@ LINK=$(PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=$B python3.13 -B -m vtrux_bench.supp
   again, delete `/etc/udev/rules.d/90-vtrux-supply.rules` first.
 - The trigger names the supply's port alone. `--subsystem-match=tty` would
   send a change event to every tty, the boards' ports included.
-- Optional: check that the export is the tag. As the sessions' user, each
-  file's git blob hash must equal the tag's, and the two counts must be
-  equal. No `DIFFERENT` line may print:
-
-  ```
-  TAG=<tag>
-  cd /opt/vtrux-supply/shared-$TAG
-  git -C <anchor clone> ls-tree -r $TAG shared/bench |
-    while IFS=$'\t' read -r meta path; do
-      [ "$(git hash-object "$path")" = "${meta##* }" ] || echo "DIFFERENT: $path"
-    done
-  echo "in the tag: $(git -C <anchor clone> ls-tree -r $TAG shared/bench | wc -l)"
-  echo "extracted:  $(find shared -type f | wc -l)"
-  cd -
-  ```
 
 ## Block 3: check (run it, then look)
 
@@ -160,17 +145,19 @@ group or others. The helper writes:
   Bring-up measures it, and the user then sets it. The settle timeout is
   fixed at 3 s and is not in this file.
 
+The service refuses any key not listed here. The socket's mode (0666) and
+the holders' files' folder (the log's own) are fixed in the code. The
+helper refuses to replace a configuration that exists already: delete it
+first.
+
 The supply's own over-voltage and over-current protection (OVP, OCP) is
 not in this file (K8b). Set only its trip points, by hand on the supply's
-front panel. The supply turns both protections off at each power cycle.
-The service turns both on itself (`OVP1`, `OCP1`) when it finds the supply
-and before each output on, and never turns either off. Before each output
-on it reads them back, and it refuses the output on, naming which, if
-either is off. The keys `poll_s`,
-`settle_timeout_s`, `protection`, `protection_bits`, `suites` and
-`over_tolerance_v` are gone; the service refuses a configuration that
-still has one of them. The helper refuses to replace a configuration that
-exists already: delete it first.
+front panel. **The trip points must stay above 14.5 V and 200 mA,** the
+service's limits (K3). The supply turns both protections off at each
+power cycle. The service turns both on itself (`OVP1`, `OCP1`) when it
+finds the supply and before each output on, and never turns either off.
+Before each output on it reads them back, and it refuses the output on,
+naming which, if either is off.
 
 ## Step 4: the first start
 
@@ -192,14 +179,22 @@ systemctl status vtrux-supply
   few seconds, and logs the absence once.
 - When it finds the supply, it sends `*IDN?`, then `STATUS?`, `VSET1?` and
   `ISET1?`. If the output is on, it also sends `OUT0` and reads `STATUS?`
-  back. Then it turns both protections on with `OVP1` and `OCP1` (K8b). It
-  sends no other command until a holder writes.
+  back. Then it turns both protections on with `OVP1` and `OCP1` (K8b), and
+  reads `STATUS?` back (K4). It sends no other command until a holder
+  writes.
+- A garbled or missing answer to `STATUS?`, `VSET1?` or `ISET1?` at the
+  find is no supply found: it closes the port, logs the absence, and looks
+  again, with no fault (K6a). If `STATUS?` read the output on, it sends
+  `OUT0` first. Any other error while it looks is no supply found too.
 - Before each output on, it sends `OVP1` and `OCP1` again and reads
   `STATUS?`. If bit 7 (OVP) or bit 5 (OCP) is off, it refuses the output
   on and says which, with no fault (K8b). No command turns either off.
 - If the supply's port fails while it runs (USB unplugged or reset, the
-  supply's mains off), it closes the port, logs it once, and looks again.
-  A fault latches only if a holder had turned the output on (K6a).
+  supply's mains off), or the port's device node or sysfs device goes,
+  it closes the port, logs it once, and looks again. A fault latches only
+  if a holder had turned the output on (K6a).
+- If the process that turned the output on ends, it turns the output off
+  and reads it back, during a run's pause too, with no fault (K8a).
 - When it stops, it sends `OUT0` and reads it back, a latched fault
   included, and logs the result (K6).
 
@@ -226,36 +221,69 @@ fault latched, the fault says so (`off_read_back` false); the service does
 not retry the off (K6). The restart's stop sends `OUT0` once more and logs
 the result (`stop-off`).
 
-To move to a newer tag, run blocks 1 and 2's extract lines for the new
-tag, point the unit's `PYTHONPATH` at it, run `sudo systemctl
-daemon-reload`, and restart the service. A client of another protocol
+## Moving to a new tag
+
+Paste this block whole into a shell of the sessions' user, with `<tag>`
+the new `shared/main` tag and `<anchor clone>` as in block 1. **The
+restart at its end clears a latched fault (K6).** If a fault is latched,
+read it in `/var/log/vtrux-supply/service.jsonl` first.
+
+```
+TAG=<tag>
+B=/opt/vtrux-supply/shared-$TAG/shared/bench
+git -C <anchor clone> fetch origin
+git -C <anchor clone> archive --format=tar -o /tmp/vtrux-supply-$TAG.tar $TAG shared/bench
+sudo mkdir -p /opt/vtrux-supply/shared-$TAG
+sudo tar -xf /tmp/vtrux-supply-$TAG.tar -C /opt/vtrux-supply/shared-$TAG
+sudo chown -R root:root /opt/vtrux-supply/shared-$TAG
+sudo chmod -R a-w /opt/vtrux-supply/shared-$TAG/shared
+sudo sed -i "s#^Environment=PYTHONPATH=.*#Environment=PYTHONPATH=$B#" /etc/systemd/system/vtrux-supply.service
+sudo systemctl daemon-reload
+sudo systemctl restart vtrux-supply
+systemctl show vtrux-supply -p Environment -p ActiveState
+```
+
+Look for `PYTHONPATH=/opt/vtrux-supply/shared-<tag>/shared/bench` and
+`ActiveState=active` in the last two lines. A client of another protocol
 version is refused (K1).
 
 ## Things K10 must look at on this unit
 
-Each of these is about this unit. Bring-up step 4 (2026-11-29, with tag
-`2026.11.29`) checked the first six. Its record is in the gen-inhibit
-tester's run records, `runs/korad_step4_20261129/record.md`:
+Each of these is about this unit. Each check names the tag the service
+ran. Bring-up step 4 (2026-11-29) ran on tag `2026.11.29`. Its record is
+in the gen-inhibit tester's run records,
+`runs/korad_step4_20261129/record.md`; the protection check after a power
+cycle is in `runs/korad_k8b_live_20261129/record.md`:
 - The service starts with the supply unplugged, and finds it when it is
-  plugged in (K6a). Checked.
+  plugged in (K6a). Checked on `2026.11.29`.
 - A power cycle of the supply is a lost supply and then a found one, with
-  no fault when no holder turned the output on (K6a). Checked.
+  no fault when no holder turned the output on (K6a). Checked on
+  `2026.11.29` (the mains cycles found at 19:57:38 and 19:58:51, output
+  off) and on `2026.11.29.2` (the user's power cycle, found at 21:08:57,
+  output off).
 - How the supply's own OVP and OCP behave, so the user can set their trip
-  points on the front panel (K8b). Checked: they are trip points of their
-  own, and a trip resets by itself.
+  points on the front panel (K8b). Checked by the user, with the service
+  stopped and on `2026.11.29`: they are trip points of their own, and a
+  trip resets by itself.
 - Whether the supply's own protection stays on after the supply is power
-  cycled (user, 2026-11-28). Checked: the trip points are kept, but both
-  protections come back off. So the service turns them on (K8b).
+  cycled (user, 2026-11-28). Checked on `2026.11.29`: the trip points are
+  kept, but both protections come back off. So the service turns them on
+  (K8b).
 - Whether ISET1? answers with exactly three decimals. The driver refuses
-  any other answer as garbled, and that trips (K4). Checked: no garbled
-  answer in the run.
+  an answer without two or three decimals as garbled, and that trips (K4).
+  Not shown: every answer in the run had two or three decimals, so the run
+  does not tell three from two.
 - Whether the protocol's gaps (`ka3005p.GAP_S`, `READ_GAP_S`, `TIMEOUT_S`)
-  suit this unit. Checked: no garbled or missing answer in the run.
-- After a power cycle, the service turns both protections on, and
-  STATUS? shows them on before an output on (K8b). Not checked yet: a
-  short bench take after the tag with this check is installed. The
-  refusal when either one reads off cannot be made on this unit, which
-  obeys `OVP1` and `OCP1`. `tests/test_supply.py` covers it, with a
-  simulated supply that ignores them.
-- The settle tolerance, `settle_tolerance_v` (K8). Not checked yet: it
-  needs a load (bring-up step 6).
+  suit this unit. Checked on `2026.11.29`: no garbled or missing answer in
+  the run.
+- After a power cycle, the service turns both protections on (K8b).
+  Checked on `2026.11.29.2`: at the find at 21:08:57, STATUS? read 16
+  (both off), the service sent `OVP1` and `OCP1`, and the next STATUS?
+  read 176 (both on). An output on, with its STATUS? check before `OUT1`,
+  was not made on this unit. The refusal when either one reads off cannot
+  be made on this unit, which obeys `OVP1` and `OCP1`.
+  `tests/test_supply.py` covers both, with a simulated supply.
+- The settle tolerance, `settle_tolerance_v` (K8), and the 200 mA limit
+  under a load. Not checked yet: bring-up step 6.
+- The K8a cases that need a run (a pause, another role's take, a clear,
+  the resume check). Not checked yet: bring-up step 6 (user, 2026-11-29).

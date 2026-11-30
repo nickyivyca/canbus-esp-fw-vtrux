@@ -17,7 +17,14 @@ wiring and K9's copy into run records are later topics; the library calls
 are tested here. K10's items are run later on the real supply; the ones a
 simulation can show are here. K8b is as the user ruled on 2026-11-29: the
 user sets the trip points by hand, and the service turns both protections
-on, never off, and reads them back before each output on.
+on, never off, and reads them back before each output on. The step 5
+review (user, 2026-11-29) added: K6a's failed answer at the find as no
+supply, a port seen gone, and any error while looking as no supply; K8a's
+holder-gone rule and its reading only the bench-log lines it needs; K9's
+reads logged only on a change, and others' reads and the supply's finds
+and losses in the service's log only; K3's values below 0 and a set's two
+values checked first; the configuration without journals and socket_mode;
+and the client without a second read-back check.
 
 Each test runs the service in this process on its own made-up bench: the
 simulated supply on a pseudo-terminal, found through a made-up
@@ -130,11 +137,9 @@ class Bench:
             "absolute": {"volts": 14.5, "amps": 0.2},
             "socket": "%s.sock" % self.name,
             "log": os.path.join(self.dir, "service.jsonl"),
-            "journals": os.path.join(self.dir, "journals"),
             "bench_log": self.log,
             "lock_poll_s": 0.05,
             "settle_tolerance_v": 0.2,
-            "socket_mode": "0660",
         }
         self.cfg.update(cfg_kw)
         self.svc = self.srv = None
@@ -367,17 +372,23 @@ def test_k3_absolute():
     against 0.2 A, are refused and logged, and nothing reaches the supply.
     A setpoint above the limit left on the supply (its front panel) stops
     the output being turned on. At the limit is accepted, and any value
-    within it needs no change to the configuration."""
+    within it needs no change to the configuration. Any value below 0 is
+    refused, however small (step 5 review B7). A set with both values,
+    one within the limit and one above, sends neither (B4)."""
     with Bench() as b:
         b.start()
         c = b.client()
         refused(c.set, volts=20.0, kind="limit")
         refused(c.set, amps=0.3, kind="limit")
         refused(c.set, volts=-1.0, kind="limit")
+        refused(c.set, volts=-1e-6, kind="limit")
+        refused(c.set, amps=-1e-6, kind="limit")
+        refused(c.set, volts=12.0, amps=0.3, kind="limit")
+        refused(c.set, volts=20.0, amps=0.1, kind="limit")
         check(b.sim.sent("VSET1:") == [] and b.sim.sent("ISET1:") == [],
               "a refused setpoint reached the supply: %s" % b.sim.commands)
         k3 = [e for e in b.log_entries() if e.get("rule") == "K3"]
-        check(len(k3) == 3, "%d K3 refusals logged, not 3" % len(k3))
+        check(len(k3) == 7, "%d K3 refusals logged, not 7" % len(k3))
         check(all("the limit" in e["why"] for e in k3[:2]), "the limit named: %s" % k3)
         b.sim.vset = 20.0
         refused(c.output, True, kind="limit")
@@ -795,6 +806,144 @@ def test_k6a_lost():
 
 
 @only_linux
+def test_k6a_find_answers():
+    """K6a (step 5 review B1): a garbled or missing answer to STATUS?,
+    VSET1? or ISET1? while the service confirms the supply is no supply
+    found: the port is closed, the absence logged after the find, no fault
+    latches and no protection command goes out; once the answers are good,
+    the supply is found. If STATUS? read the output on, the OUT0 is still
+    sent. Then (B6): after OVP1 and OCP1 at the find, STATUS? is read back,
+    and an output on there that no holder turned on trips ("output-on")."""
+    for knob, query in (("garble", "STATUS?"), ("mute", "VSET1?"),
+                        ("garble_ascii", "ISET1?")):
+        for out in (False, True):
+            sim = FakeKA3005P()
+            sim.out = out
+            getattr(sim, knob).add(query)
+            with Bench(sim) as b:
+                b.start()
+                what = "%s %s, output %s" % (knob, query, "on" if out else "off")
+                kinds = [e["kind"] for e in b.log_entries()]
+                check("supply-found" in kinds
+                      and "supply-missing" in kinds[kinds.index("supply-found"):],
+                      "%s: the absence not logged after the find: %s" % (what, kinds))
+                check(b.svc.supply is None and b.svc.fault is None,
+                      "%s: supply %s, fault %s" % (what, b.svc.supply, b.svc.fault))
+                check(b.sim.sent("OVP") == [] and b.sim.sent("OCP") == [],
+                      "%s: a protection command sent: %s" % (what, b.sim.sent("O")))
+                if out and query != "STATUS?":
+                    check(b.sim.sent("OUT0") and not b.sim.out,
+                          "%s: the output read on not turned off" % what)
+                getattr(b.sim, knob).discard(query)
+                wait_for(lambda: b.svc.supply is not None, "%s: found once the "
+                         "answers are good" % what, 3)
+                check(b.svc.fault is None, "%s: a fault: %s" % (what, b.svc.fault))
+    with Bench() as b:
+        b.start()
+        wait_for(lambda: b.sim.ovp and b.sim.ocp, "the find's protection on")
+        time.sleep(0.1)     # the simulator logs a command after 10 ms of quiet
+        seq = b.sim.sent()
+        i = seq.index("OCP1")
+        check(seq[i + 1:i + 2] == ["STATUS?"], "OCP1 at the find read back by %s"
+              % seq[i + 1:i + 2])
+        check(b.svc.fault is None, "a fault at a good find: %s" % b.svc.fault)
+    sim = FakeKA3005P()
+    sim.on_after = "OCP1"
+    with Bench(sim) as b:
+        b.start()
+        wait_for(lambda: b.svc.fault is not None, "the trip after the find's OCP1")
+        _tripped(b, "output-on")
+
+
+@only_linux
+def test_k6a_port_gone():
+    """K6a (the step 5 review's known gap): the watch sees the supply's port
+    gone without a word to the supply, when its device node goes, or its
+    tty's device in sysfs. Either is a loss as a failed port is: logged
+    once, the supply closed, no command sent after it went; and with the
+    output turned on by the holder, a fault ("lost")."""
+    for how in ("node", "sysfs"):
+        for on in (False, True):
+            with Bench() as b:
+                b.start()
+                c = b.client()
+                if on:
+                    c.run_start(12.0, 0.1)
+                else:
+                    c.set(volts=5.0)
+                time.sleep(0.1)
+                n = len(b.sim.commands)
+                if how == "node":
+                    os.remove(b.link)
+                    b.link = None
+                else:
+                    dev = os.path.join(b.fs.root, "class", "tty",
+                                       os.path.basename(b.sim.port), "device")
+                    if os.path.islink(dev):
+                        os.remove(dev)
+                    else:
+                        shutil.rmtree(dev)
+                what = "%s gone, output %s" % (how, "on" if on else "off")
+                wait_for(lambda: b.svc.supply is None, "%s: the loss seen" % what)
+                time.sleep(0.1)
+                check(b.sim.commands[n:] == [], "%s: a command after the port "
+                      "went: %s" % (what, b.sim.commands[n:]))
+                lost = [e for e in b.log_entries() if e["kind"] == "supply-lost"]
+                check(len(lost) == 1 and "gone" in lost[0]["error"],
+                      "%s: the loss logged: %s" % (what, [e.get("error") for e in lost]))
+                f = b.svc.fault
+                if on:
+                    check(f is not None and f["reason"] == "lost",
+                          "%s: the fault: %s" % (what, f))
+                else:
+                    check(f is None, "%s: a fault: %s" % (what, f))
+
+
+@only_linux
+def test_k6a_find_error():
+    """K6a (step 5 review C3): any error while the service looks for the
+    supply, at its start or in the watch, is no supply found: no exit, the
+    absence logged with the error, no fault; the supply is found once the
+    error is gone."""
+    real = SD.resolve
+
+    def boom(*a, **k):
+        raise RuntimeError("an unexpected error made up by the test")
+    SD.resolve = boom
+    try:
+        with Bench() as b:
+            b.start()
+            check(b.svc.supply is None and b.svc.fault is None,
+                  "supply %s, fault %s" % (b.svc.supply, b.svc.fault))
+            miss = [e for e in b.log_entries() if e["kind"] == "supply-missing"]
+            check(len(miss) == 1 and "RuntimeError" in miss[0]["why"],
+                  "the error not logged as no supply: %s" % [e.get("why") for e in miss])
+            check(b.client().hello()["supply"] is False, "the service does not answer")
+            time.sleep(4 * FIND_S)      # the watch looks again, and fails again
+            check(b.svc.watcher.is_alive(), "the watch ended")
+            SD.resolve = real
+            wait_for(lambda: b.svc.supply is not None, "the supply found", 3)
+    finally:
+        SD.resolve = real
+    with Bench() as b:
+        b.start()
+        b.unplug()
+        wait_for(lambda: b.svc.supply is None, "the loss seen")
+        SD.resolve = boom
+        try:
+            b.plug()
+            time.sleep(4 * FIND_S)
+            check(b.svc.supply is None and b.svc.watcher.is_alive()
+                  and b.svc.fault is None, "an error in the watch's look: supply %s, "
+                  "fault %s" % (b.svc.supply, b.svc.fault))
+            check(not [e for e in b.log_entries() if e["kind"] == "watch-error"],
+                  "an error in the watch's look not taken as no supply")
+        finally:
+            SD.resolve = real
+        wait_for(lambda: b.svc.supply is not None, "the supply found", 3)
+
+
+@only_linux
 def test_k7_holder():
     """K7 (K10's fifth item): no write while the lock is free, held by
     another role, or held by this role under another pid; each refusal is
@@ -963,11 +1112,19 @@ def test_k8a_off():
             open(flag + ".go", "w").close()
             wait_for(lambda: os.path.exists(flag + ".on"), "the child's run start", 10)
             check(b.sim.out, "the child did not turn the output on")
+            # the clear alone: the holder-gone rule (test_k8a_holder_gone)
+            # would turn it off first
+            b.svc.check_on_by_alive = lambda: None
         finally:
             p.kill()
             p.wait()
+        time.sleep(0.2)
+        check(b.sim.out, "the output off before the clear")
         BL.write(b.log, {"event": "clear", "who": CI, "reason": "supply test"})
         wait_for(lambda: not b.sim.out, "the output off after a clear")
+        wait_for(lambda: any(e["kind"] == "off" and "clear" in e["cause"]
+                             for e in b.log_entries()), "the off caused by the clear")
+        del b.svc.check_on_by_alive
     with Bench(holder=(GI, ME, "r1")) as b:
         b.start()
         c = b.client()
@@ -1021,20 +1178,27 @@ K8A_CASES = (
      "PermissionError", lambda b: os.chmod(b.log, 0o644)),
     ("a line that does not parse", lambda b: _bad_line(b, "not json"),
      "not JSON", _recreate),
-    ("a line that does not replay",
-     lambda b: _bad_line(b, json.dumps({"event": "bogus", "who": CI,
+    ("a line that is JSON but not an object", lambda b: _bad_line(b, "[1, 2]"),
+     "not a JSON object", _recreate),
+    ("a take that does not replay (no pid the service can read)",
+     lambda b: _bad_line(b, json.dumps({"event": "take", "who": CI, "pid": "x",
                                         "ts": "2026-11-28T00:00:00.000-08:00"})),
-     "breaks the rules", _recreate),
+     "positive integer pid", _recreate),
+    ("a release with no role",
+     lambda b: _bad_line(b, json.dumps({"event": "release", "boards": BOARDS,
+                                        "ts": "2026-11-28T00:00:00.000-08:00"})),
+     "without a role", _recreate),
 )
 
 
 @only_linux
 def test_k8a_unreadable():
     """K8a's cases (user, 2026-11-28), one at a time, with the output on:
-    the file missing, reading it fails, a line that does not parse, and a
-    line that does not replay. Each turns the output off, read back, with
-    no latched fault and the cause logged; writes are refused until the log
-    replays again."""
+    the file missing, reading it fails, a line that does not parse (not
+    JSON, or not an object), and a needed line that does not replay (a take
+    with no pid the service can read, a release with no role). Each turns
+    the output off, read back, with no latched fault and the cause logged;
+    writes are refused until the log replays again."""
     for name, make, cause, repair in K8A_CASES:
         with Bench() as b:
             b.start()
@@ -1052,6 +1216,89 @@ def test_k8a_unreadable():
                 repair(b)
             c.set(volts=5.0)
             check(b.sim.vset == 5.0, "a write once the log replays: %s" % name)
+
+
+def _raw(b, **ev):
+    """A line bench_lock would not write (an event or field it does not
+    know), appended as is."""
+    ev.setdefault("ts", "2026-11-29T00:00:00.000-08:00")
+    _bad_line(b, json.dumps(ev))
+
+
+@only_linux
+def test_k8a_reads_only_what_it_needs():
+    """K8a (step 5 review C1): the service reads from the bench log only the
+    holder and the take, release, free_paused, clear and lost lines, and
+    ignores events and fields it does not know. An unknown event, and an
+    unknown field on a line it does not need, leave the output on and
+    writes accepted, with no unreadable log. A release with an unknown
+    field is still a release: the output goes off and writes are refused.
+    A take bench_lock would refuse (the lock held) is still read as the
+    new holder."""
+    with Bench() as b:
+        b.start()
+        c = b.client()
+        c.run_start(12.0, 0.1)
+        _raw(b, event="handover", who=CI, extra={"a": 1})
+        _raw(b, event="request", who=CI, note="x", priority=9)
+        time.sleep(0.3)
+        check(b.sim.out, "an event the service does not need turned the output off")
+        c.set(volts=11.0)
+        check(b.sim.vset == 11.0, "a write after an unknown event")
+        check(not [e for e in b.log_entries() if e["kind"] == "lock-unreadable"],
+              "an unknown event or field made the log unreadable")
+        _raw(b, event="release", who=GI, boards=BOARDS, reason="new field")
+        wait_for(lambda: not b.sim.out, "the output off after a release with a new field")
+        check(not [e for e in b.log_entries() if e["kind"] == "lock-unreadable"],
+              "an unknown field on a release made the log unreadable")
+        refused(c.set, volts=10.0, kind="holder")
+        _raw(b, event="take", who=GI, pid=ME, flavour="new")
+        c.set(volts=10.0)
+        check(b.sim.vset == 10.0, "a take with an unknown field not read as the holder")
+        _raw(b, event="take", who=CI, pid=ME)      # the lock held: bench_lock refuses it
+        refused(c.set, volts=9.0, kind="holder")
+
+
+@only_linux
+def test_k8a_holder_gone():
+    """K8a (step 5 review B2): when the process that turned the output on
+    has ended, the service turns the output off and reads it back, with no
+    latched fault and no bench-log line needed; during the holder's run's
+    pause too. A process that exists but is another user's (EPERM, pid 1)
+    counts as alive: the output stays on."""
+    for paused in (False, True):
+        with Bench(holder=None) as b:
+            b.start()
+            flag = os.path.join(b.dir, "holder")
+            p = subprocess.Popen([sys.executable, "-B", "-c", HOLDER_CHILD, ROOT, GI,
+                                  flag, b.cfg["socket"]],
+                                 env=dict(os.environ, PYTHONDONTWRITEBYTECODE="1"))
+            try:
+                BL.take(b.log, GI, p.pid, run="r1")
+                open(flag + ".go", "w").close()
+                wait_for(lambda: os.path.exists(flag + ".on"), "the child's run start", 10)
+                check(b.sim.out, "the child did not turn the output on")
+                if paused:
+                    BL.free_paused(b.log, GI, "r1", BOARDS)
+                    time.sleep(0.3)
+                    check(b.sim.out, "the pause turned the output off")
+            finally:
+                p.kill()
+                p.wait()
+            wait_for(lambda: not b.sim.out, "the output off after the holder's "
+                     "process ended (paused %s)" % paused)
+            wait_for(lambda: any(e["kind"] == "off" and "has ended" in e["cause"]
+                                 for e in b.log_entries()),
+                     "the off, read back, caused by the holder's end (paused %s)" % paused)
+            check(b.svc.fault is None and b.svc.on_by is None,
+                  "fault %s, on_by %s" % (b.svc.fault, b.svc.on_by))
+    with Bench() as b:
+        b.start()
+        b.client().run_start(12.0, 0.1)
+        with b.svc.mu:
+            b.svc.on_by = dict(b.svc.on_by, pid=1)
+        time.sleep(0.3)
+        check(b.sim.out, "an EPERM pid (1) counted as ended")
 
 
 @only_linux
@@ -1127,7 +1374,7 @@ def test_k9_journal():
         c = b.client()
         c.run_start(12.0, 0.1)
         path = c.journal_path()
-        check(os.path.dirname(path) == b.cfg["journals"]
+        check(os.path.dirname(path) == b.dir
               and os.path.basename(path) == "tester-gen-inhibit_pid%d_hand.jsonl" % ME,
               "journal path %s" % path)
         jn = entries(path)
@@ -1151,6 +1398,117 @@ def test_k9_journal():
         copied = entries(rec)
         check(len(copied) == len(entries(path)) and copied[-1] == entries(path)[-1],
               "the second copy is not the rest of the journal")
+
+
+def _vals(entries_, query, kind="readback"):
+    return [e["value"] for e in entries_ if e["kind"] == kind and e.get("query") == query]
+
+
+@only_linux
+def test_k9_reads():
+    """K9 (step 5 review B3, C5): answers to read requests, and
+    measurements, are logged only when a value changes. A read by the
+    holder goes to the service's log and the holder's journal, each only
+    where the value changed. A read by a client that does not hold the
+    bench goes to the service's log only. The find's own reads, and the
+    supply's finds and losses, go to the service's log only; the find's
+    commands, and the read-back after them, go to the journal too."""
+    with Bench() as b:
+        b.start()
+        c = b.client()
+        # the simulator's VSET1? starts at 5.0: the find reads it (the log
+        # only), and journal_path's read (the journal, the log unchanged)
+        path = c.journal_path()
+        c.set(volts=8.0, amps=0.1)
+        for _ in range(3):
+            c.read()
+        jn, lg = entries(path), b.log_entries()
+        check(_vals(jn, "VOUT1?", "measure") == [0.0]
+              and _vals(lg, "VOUT1?", "measure") == [0.0],
+              "an unchanged measurement logged again: journal %s, log %s"
+              % (_vals(jn, "VOUT1?", "measure"), _vals(lg, "VOUT1?", "measure")))
+        check(_vals(jn, "VSET1?") == [5.0, 8.0] and _vals(lg, "VSET1?") == [5.0, 8.0],
+              "unchanged reads, or the write's read-back: journal %s, log %s"
+              % (_vals(jn, "VSET1?"), _vals(lg, "VSET1?")))
+        b.sim.vset = 6.0                # the front panel
+        c.read()
+        c.read()
+        check(_vals(entries(path), "VSET1?") == [5.0, 8.0, 6.0]
+              and _vals(b.log_entries(), "VSET1?") == [5.0, 8.0, 6.0],
+              "a changed read: journal %s, log %s"
+              % (_vals(entries(path), "VSET1?"), _vals(b.log_entries(), "VSET1?")))
+        other = b.client(role=CI)
+        b.sim.vset = 7.0
+        other.read()
+        check(_vals(b.log_entries(), "VSET1?").count(7.0) == 1
+              and 7.0 not in _vals(entries(path), "VSET1?"),
+              "a non-holder's read: journal %s, log %s"
+              % (_vals(entries(path), "VSET1?"), _vals(b.log_entries(), "VSET1?")))
+        c.read()
+        check(_vals(entries(path), "VSET1?").count(7.0) == 1
+              and _vals(b.log_entries(), "VSET1?").count(7.0) == 1,
+              "the holder's read after a non-holder's: journal %s, log %s"
+              % (_vals(entries(path), "VSET1?"), _vals(b.log_entries(), "VSET1?")))
+        b.unplug()
+        wait_for(lambda: b.svc.supply is None, "the loss")
+        b.plug()
+        wait_for(lambda: b.svc.supply is not None, "the find")
+        wait_for(lambda: len(b.sim.sent("STATUS?")) >= 2, "the find's read-back")
+        time.sleep(0.1)
+        jn, lg = entries(path), b.log_entries()
+        sup = {"supply-found", "supply-lost", "supply-missing"}
+        check(not [e for e in jn if e["kind"] in sup]
+              and {e["kind"] for e in lg} >= {"supply-found", "supply-lost"},
+              "finds and losses: journal %s" % [e["kind"] for e in jn if e["kind"] in sup])
+        found = max(i for i, e in enumerate(lg) if e["kind"] == "supply-found")
+        after = lg[found + 1:]
+        first_cmd = next(i for i, e in enumerate(after) if e["kind"] == "command")
+        reads = [e for e in after[:first_cmd] if e["kind"] == "readback"]
+        check([e["query"] for e in reads] == ["STATUS?", "VSET1?", "ISET1?"],
+              "the find's own reads in the log: %s" % [e["query"] for e in reads])
+        ts = {e["ts"] for e in reads}
+        check(not [e for e in jn if e["kind"] == "readback" and e["ts"] in ts],
+              "the find's own reads in the journal")
+        cmds = [e["command"] for e in jn if e["kind"] == "command"]
+        check(cmds[-2:] == ["OVP1", "OCP1"] and jn[-1]["kind"] == "readback"
+              and jn[-1]["query"] == "STATUS?",
+              "the find's commands and read-back not in the journal: %s"
+              % [(e["kind"], e.get("command") or e.get("query")) for e in jn[-3:]])
+
+
+@only_linux
+def test_client_one_check():
+    """The client (step 5 review C6): the service checks each write's
+    read-back (K4); the client does not check it again. A stand-in service
+    whose reply carries a read-back unlike the request gets no refusal
+    from the client: the reply is returned as it came."""
+    import socket as S
+    import threading
+    path = os.path.join(SCRATCH, "stub%d.sock" % os.getpid())
+    srv = S.socket(S.AF_UNIX, S.SOCK_STREAM)
+    srv.bind(os.path.relpath(path))
+    srv.listen(4)
+    replies = [{"ok": True, "read_back": {"volts": 9.0, "amps": 0.5}},
+               {"ok": True, "read_back": {"on": False}}]
+
+    def serve():
+        for rep in replies:
+            conn, _ = srv.accept()
+            conn.makefile().readline()
+            conn.sendall((json.dumps(rep) + "\n").encode())
+            conn.close()
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    try:
+        c = CL.Supply(GI, ME, socket_path=os.path.relpath(path), timeout_s=5)
+        r = c.set(volts=5.0, amps=0.1)
+        check(r["read_back"] == replies[0]["read_back"], "set's reply: %s" % r)
+        r = c.output(True)
+        check(r["read_back"] == {"on": False}, "output's reply: %s" % r)
+    finally:
+        t.join(5)
+        srv.close()
+        os.remove(path)
 
 
 @only_linux
@@ -1191,9 +1549,10 @@ def test_config():
     writable by nobody else; a malformed one refuses, and so do the keys
     removed on 2026-11-28 (poll_s, settle_timeout_s, protection,
     protection_bits) and on 2026-11-29 (suites, K3's second tier;
-    over_tolerance_v, K5's check). With no journals key, the holders' files
-    go in the log's own folder (K9), and the socket is open to every local
-    user (K2, mode 0666)."""
+    over_tolerance_v, K5's check). journals and socket_mode are refused too
+    (step 5 review C2): the holders' files always go in the log's own
+    folder (K9), and the socket is always open to every local user (K2,
+    mode 0666)."""
     d = os.path.join(SCRATCH, "config")
     os.makedirs(d, exist_ok=True)
     good = {"device": dict(SUPPLY_IDS, interface=0), "idn_prefix": "KORAD",
@@ -1212,9 +1571,8 @@ def test_config():
         if os.getuid() != 0:
             raise Fail("a configuration owned by uid %d was accepted" % os.getuid())
     cfg = SVC.load_config(p, require_root=False)
-    check(cfg["journals"] == "/var/log/vtrux-supply"
-          and cfg["socket_mode"] == "0666", "the defaults: journals %r, "
-          "socket_mode %r" % (cfg["journals"], cfg["socket_mode"]))
+    check("journals" not in cfg and "socket_mode" not in cfg,
+          "keys added to the configuration: %s" % sorted(cfg))
     for bad in ({"absolute": {"volts": 14.5}}, {"absolute": {"volts": 31, "amps": 0.2}},
                 {"lock_poll_s": 0}, {"extra": 1},
                 {"poll_s": 0.5}, {"settle_timeout_s": 3},
@@ -1222,6 +1580,7 @@ def test_config():
                 {"protection_bits": {"ovp": None, "ocp": None}},
                 {"suites": {"gi": {"volts": 12.0, "amps": 0.1}}},
                 {"over_tolerance_v": 0.5}, {"socket_mode": 666},
+                {"socket_mode": "0666"}, {"journals": "/var/log/vtrux-supply"},
                 {"settle_tolerance_v": None}):
         cfg = dict(good, **bad)
         for k in [k for k, v in bad.items() if v is None]:
@@ -1233,6 +1592,13 @@ def test_config():
         except SVC.ConfigError:
             continue
         raise Fail("a malformed configuration was accepted: %s" % bad)
+    # C2: the journals in the log's folder, the socket 0666, both fixed
+    with Bench() as b:
+        b.start()
+        mode = os.stat(b.cfg["socket"]).st_mode & 0o777
+        check(mode == 0o666, "the socket's mode %o, not 666" % mode)
+        check(b.svc.journals == b.dir and b.client().hello()["journals"] == b.dir,
+              "the journals in %s, not the log's folder %s" % (b.svc.journals, b.dir))
 
 
 @only_linux
@@ -1241,7 +1607,7 @@ def test_install_helper():
     manufacturer string, reading sysfs only: no supply, or two, refuses.
     The udev rule and the configuration it writes carry the USB IDs it
     read; the rule keeps ModemManager off the port; the configuration
-    loads (journals in the log's folder, K9); a file that exists already is
+    loads, with no journals key (C2); a file that exists already is
     not replaced."""
     Bench.n += 1
     d = os.path.join(SCRATCH, "install%d" % Bench.n)
@@ -1279,7 +1645,7 @@ def test_install_helper():
         cfg = SVC.load_config(conf, require_root=False)
         check(cfg["device"]["serial"] == "SUPPLYSERIAL"
               and cfg["bench_log"] == "/b/bench-log.jsonl"
-              and cfg["journals"] == "/var/log/vtrux-supply"
+              and "journals" not in cfg
               and os.stat(conf).st_mode & 0o777 == 0o644,
               "the configuration written: %s" % cfg)
         add("ttyACM7", "SECONDSERIAL", "Korad Usb", "1-7")
@@ -1297,9 +1663,11 @@ TESTS = [test_driver, test_k2_exclusive, test_k2_found_and_confirmed,
          test_k1_protocol, test_k3_absolute, test_gate_unwritable, test_gate_fault,
          test_k4_send_failed, test_k4_readback, test_k4_output_on,
          test_k5_not_checked, test_k6_latched, test_k6_no_retry, test_k6_stop,
-         test_k6a_no_supply, test_k6a_lost, test_k8a_watch_error, test_k7_holder,
+         test_k6a_no_supply, test_k6a_lost, test_k6a_find_answers,
+         test_k6a_port_gone, test_k6a_find_error, test_k8a_watch_error, test_k7_holder,
          test_k7_claim, test_k8_sequence, test_k8_not_settled, test_k8a_off,
-         test_k8a_unreadable, test_k8b_protection, test_k9_journal,
+         test_k8a_unreadable, test_k8a_reads_only_what_it_needs, test_k8a_holder_gone,
+         test_k8b_protection, test_k9_journal, test_k9_reads, test_client_one_check,
          test_k9_unwritable, test_config, test_install_helper]
 
 
@@ -1367,11 +1735,17 @@ MUTANTS = {
     ],
     "test_k3_absolute": [
         ("the limit ignored",
-         _edit(SVC, "if value is not None and not -EPS <= value <= a[key] + EPS:",
-               "if value is not None and value < -EPS:")),
+         _edit(SVC, "if value is not None and not 0 <= value <= a[key] + EPS:",
+               "if value is not None and value < 0:")),
         ("a negative setpoint accepted",
-         _edit(SVC, "if value is not None and not -EPS <= value <= a[key] + EPS:",
+         _edit(SVC, "if value is not None and not 0 <= value <= a[key] + EPS:",
                "if value is not None and not value <= a[key] + EPS:")),
+        ("a value just below 0 accepted (B7)",
+         _edit(SVC, "if value is not None and not 0 <= value <= a[key] + EPS:",
+               "if value is not None and not -EPS <= value <= a[key] + EPS:")),
+        ("a set's values checked one at a time (B4)",
+         _edit(SVC, '                self._check_limits(req.get("volts"), req.get("amps"), holder=h)\n',
+               "")),
         ("output on without the setpoint check",
          _edit(SVC, '            self._check_limits(volts, amps, holder=h,\n'
                '                               what="output on at the setpoints read back")',
@@ -1431,8 +1805,8 @@ MUTANTS = {
     ],
     "test_k5_not_checked": [
         ("the watch reads the output",
-         _edit(SVC, "                    self.check_lock()\n            except Lost:",
-               "                    self.check_lock()\n"
+         _edit(SVC, "                    self.check_on_by_alive()\n            except Lost:",
+               "                    self.check_on_by_alive()\n"
                "                    if self.supply is not None:\n"
                "                        self.ask(\"VOUT1?\", \"voltage_out\", kind=\"measure\")\n"
                "            except Lost:")),
@@ -1486,7 +1860,7 @@ MUTANTS = {
     ],
     "test_k6a_no_supply": [
         ("no supply stops the start",
-         _edit(SVC, "        try:\n            service.find()\n        except Lost:\n            pass\n",
+         _edit(SVC, "        service.find()          # never raises: any error is no supply (K6a)\n",
                "        service.find()\n"
                "        if service.supply is None:\n"
                "            raise Refused(\"idn\", \"no supply\")\n")),
@@ -1517,6 +1891,62 @@ MUTANTS = {
         ("the driver's end of file not a port failure",
          _edit(KA, '                    raise PortError("the supply\'s port gives an end of file: "',
                '                    raise SupplyError("the supply\'s port gives an end of file: "')),
+    ],
+    "test_k6a_find_answers": [
+        ("a garbled answer at the find trips (K4)",
+         _edit(SVC, '            if self.supply is not None:\n'
+               '                self._unfind("the supply\'s answer while',
+               '            if self.supply is not None:\n'
+               '                self.trip("readback", what="the find")\n'
+               '                return\n'
+               '                self._unfind("the supply\'s answer while')),
+        ("a garbled answer at the find keeps the supply",
+         _edit(SVC, '            if self.supply is not None:\n'
+               '                self._unfind("the supply\'s answer while',
+               '            if False:\n'
+               '                self._unfind("the supply\'s answer while')),
+        ("no OUT0 when STATUS? read on",
+         _edit(SVC, "            if on:\n                self._off_once({})\n", "")),
+        ("the absence not logged at an unfind",
+         _edit(SVC, "        self._missing(why)          # missing is None since the find: logged\n",
+               "")),
+        ("no STATUS? after the find's OVP1 and OCP1 (B6)",
+         _edit(SVC, '            st = self.ask("STATUS?", "status")\n'
+               '        except KA.SupplyError as e:\n'
+               '            self.trip("readback", what="STATUS? after %s" % what',
+               '            st = 0\n'
+               '        except KA.SupplyError as e:\n'
+               '            self.trip("readback", what="STATUS? after %s" % what')),
+        ("the output bit after the find's writes not checked (B6)",
+         _edit(SVC, '            self.trip("output-on", what=what, on_by=None)',
+               "            pass")),
+    ],
+    "test_k6a_port_gone": [
+        ("the watch does not look at the port",
+         _edit(SVC, "                    gone = self.port_gone()\n",
+               "                    gone = None\n")),
+        ("the device node not looked at",
+         _edit(SVC, '        if not os.path.exists(p["port"]):\n',
+               '        if False:\n')),
+        ("the sysfs device not looked at",
+         _edit(SVC, '        if p.get("tty") and not os.path.exists(\n',
+               '        if False and not os.path.exists(\n')),
+        ("a port gone asks the supply",
+         _edit(SVC, "                    if gone is not None:\n"
+               "                        self.lost(gone)\n",
+               "                    if gone is not None:\n"
+               "                        self.supply.status()\n"
+               "                        self.lost(gone)\n")),
+    ],
+    "test_k6a_find_error": [
+        ("an error at the find not caught",
+         _edit(SVC, "        except Lost:\n            pass                        # K6a: lost() has logged it\n"
+               "        except Exception as e:\n",
+               "        except Lost:\n            pass                        # K6a: lost() has logged it\n"
+               "        except KeyError as e:\n")),
+        ("an error at the find not logged",
+         _edit(SVC, "                        pass\n                self._missing(why)\n",
+               "                        pass\n")),
     ],
     "test_k8a_watch_error": [
         ("a watch error with the output on ignored",
@@ -1570,11 +2000,11 @@ MUTANTS = {
     ],
     "test_k8a_off": [
         ("a release keeps it on",
-         _edit(SVC, 'if kind in ("request", "withdraw"):',
-               'if kind in ("request", "withdraw", "release"):')),
+         _edit(SVC, '        if kind not in LOCK_EVENTS:\n            return True',
+               '        if kind not in LOCK_EVENTS or kind == "release":\n            return True')),
         ("a clear keeps it on",
-         _edit(SVC, 'if kind in ("request", "withdraw"):',
-               'if kind in ("request", "withdraw", "clear"):')),
+         _edit(SVC, '        if kind not in LOCK_EVENTS:\n            return True',
+               '        if kind not in LOCK_EVENTS or kind == "clear":\n            return True')),
         ("a pause turns it off",
          _edit(SVC, '        if kind == "free_paused":\n            return True',
                '        if kind == "free_paused":\n            return False')),
@@ -1606,14 +2036,49 @@ MUTANTS = {
              ("the file missing", "isinstance(e, FileNotFoundError)"),
              ("a failed read", "isinstance(e, PermissionError)"),
              ("a line that does not parse", '"not JSON" in str(e)'),
-             ("a line that does not replay", '"breaks the rules" in str(e)'))],
+             ("a line not an object", '"not a JSON object" in str(e)'),
+             ("a take with no pid", '"positive integer pid" in str(e)'),
+             ("a needed line with no role", '"without a role" in str(e)'))],
+    "test_k8a_reads_only_what_it_needs": [
+        ("the whole log replayed (C1)",
+         _edit(SVC, "            holder, evs = lock_events(lines)\n",
+               "            holder, evs = lock_events(lines)\n"
+               "            BL.replay(lines)\n")),
+        ("an unknown event turns it off",
+         _edit(SVC, '        if kind not in LOCK_EVENTS:\n            return True',
+               '        if kind in ("request", "withdraw"):\n            return True')),
+        ("an unknown field refuses the line",
+         _edit(SVC, '        who, run, pid = ev.get("who"), ev.get("run"), ev.get("pid")\n',
+               '        who, run, pid = ev.get("who"), ev.get("run"), ev.get("pid")\n'
+               '        if set(ev) - set(BL.COMMON) - set(BL.FIELDS[kind]):\n'
+               '            raise LockUnreadable("unknown field")\n')),
+        ("a take does not set the holder",
+         _edit(SVC, '            holder = {"who": who, "pid": pid, "run": run, "ts": ev.get("ts")}\n',
+               '            pass\n')),
+        ("a release does not free the holder",
+         _edit(SVC, '        elif kind in ("release", "free_paused", "clear"):\n            holder = None\n',
+               '        elif kind in ("free_paused", "clear"):\n            holder = None\n')),
+    ],
+    "test_k8a_holder_gone": [
+        ("no holder-gone check (B2)",
+         _edit(SVC, "                    self.check_on_by_alive()\n", "")),
+        ("the check skipped during a pause",
+         _edit(SVC, "        if ob is not None and not BL.env_impl(BL.this_env()).pid_alive(ob[\"pid\"]):",
+               "        if ob is not None and self.holder is not None and "
+               "not BL.env_impl(BL.this_env()).pid_alive(ob[\"pid\"]):")),
+        ("EPERM counted as ended",
+         _edit(SVC, "        if ob is not None and not BL.env_impl(BL.this_env()).pid_alive(ob[\"pid\"]):",
+               "        if ob is not None and not os.access(\"/proc/%d/fd\" % ob[\"pid\"], os.R_OK):")),
+        ("a holder gone latches",
+         _edit(SVC, '            self.turn_off("the holder\'s process %d has ended',
+               '            self.trip("gone", pid=ob["pid"]); ("the holder\'s process %d has ended')),
+    ],
     "test_k8b_protection": [
         ("no OVP1 at the find",
          _edit(SVC, '            self.send("OVP1", "ovp_on")\n', "")),
         ("no protection at the find",
-         _edit(SVC, "        if self.supply is not None:\n            try:\n"
-               "                self.protect()\n", "        if False:\n            try:\n"
-               "                self.protect()\n")),
+         _edit(SVC, "        self.protect()\n        # K4: the output's state after",
+               "        # K4: the output's state after")),
         ("no OVP1 before an output on",
          _edit(SVC, '            self.write("OVP1", "ovp_on")\n', "")),
         ("no OCP1 before an output on",
@@ -1648,10 +2113,50 @@ MUTANTS = {
     ],
     "test_k9_journal": [
         ("no journal",
-         _edit(SVC, "            if key:\n                path = os.path.join(self.cfg[\"journals\"]",
-               "            if False:\n                path = os.path.join(self.cfg[\"journals\"]")),
+         _edit(SVC, "            if key and journal:\n                path = os.path.join(self.journals",
+               "            if False:\n                path = os.path.join(self.journals")),
         ("the copy restarts at 0",
          _edit(CL, "            src.seek(offset)\n", "            src.seek(0)\n")),
+    ],
+    "test_k9_reads": [
+        ("every read logged (B3)",
+         _edit(SVC, '        log = self.last.get(("log", query), UNSET) != value\n',
+               '        log = True\n')),
+        ("every holder read journalled",
+         _edit(SVC, '        jn = where is not None and self.last.get((where, query), UNSET) != value\n',
+               '        jn = where is not None\n')),
+        ("a non-holder's read journalled (C5)",
+         _edit(SVC, '            self._log_read(kind, query, out[field], h if mine else None)\n',
+               '            self._log_read(kind, query, out[field], h)\n')),
+        ("a write's read-back not counted as logged",
+         _edit(SVC, '        self.last[("log", what)] = v\n', '')),
+        ("finds and losses journalled",
+         _edit(SVC, '        self.record("supply-found", port=found, idn=idn, journal=False)',
+               '        self.record("supply-found", port=found, idn=idn)')),
+        ("the find's own reads journalled",
+         _edit(SVC, '            st = self.ask("STATUS?", "status", journal=False)\n',
+               '            st = self.ask("STATUS?", "status")\n')),
+        ("the find's read-back not journalled",
+         _edit(SVC, '            st = self.ask("STATUS?", "status")\n'
+               '        except KA.SupplyError as e:\n'
+               '            self.trip("readback", what="STATUS? after %s" % what',
+               '            st = self.ask("STATUS?", "status", journal=False)\n'
+               '        except KA.SupplyError as e:\n'
+               '            self.trip("readback", what="STATUS? after %s" % what')),
+    ],
+    "test_client_one_check": [
+        ("the client checks the read-back again",
+         _edit(CL, '        return self.call("set", volts=volts, amps=amps)\n',
+               '        r = self.call("set", volts=volts, amps=amps)\n'
+               '        if volts is not None and abs(r["read_back"]["volts"] - volts) > V_RES:\n'
+               '            raise Refused("readback", "VSET1?")\n'
+               '        return r\n')),
+        ("the client checks the output again",
+         _edit(CL, '        return self.call("output", on=on)\n',
+               '        r = self.call("output", on=on)\n'
+               '        if r["read_back"]["on"] is not on:\n'
+               '            raise Refused("readback", "the output")\n'
+               '        return r\n')),
     ],
     "test_k9_unwritable": [
         ("an unwritable log ignored",
@@ -1684,15 +2189,20 @@ MUTANTS = {
          _edit(SVC, '_number(a, "volts", 0, 30, "absolute.")',
                '_number(a, "volts", 0, 60, "absolute.")')),
         ("the removed keys accepted",
-         _edit(SVC, 'OPTIONAL = ("socket_mode", "journals")',
-               'OPTIONAL = ("socket_mode", "journals", "suites", "over_tolerance_v", '
-               '"protection", "protection_bits")')),
-        ("the journals elsewhere by default",
-         _edit(SVC, 'cfg.setdefault("journals", os.path.dirname(os.path.abspath(cfg["log"])))',
-               'cfg.setdefault("journals", "/srv/supply-log")')),
-        ("the socket closed to other users by default",
-         _edit(SVC, 'cfg.setdefault("socket_mode", "0666")',
-               'cfg.setdefault("socket_mode", "0660")')),
+         _edit(SVC, '    extra = [k for k in cfg if k not in REQUIRED and not k.startswith("_")]',
+               '    extra = [k for k in cfg if k not in REQUIRED + ("suites", '
+               '"over_tolerance_v", "protection", "protection_bits") '
+               'and not k.startswith("_")]')),
+        ("journals and socket_mode accepted (C2)",
+         _edit(SVC, '    extra = [k for k in cfg if k not in REQUIRED and not k.startswith("_")]',
+               '    extra = [k for k in cfg if k not in REQUIRED + ("journals", '
+               '"socket_mode") and not k.startswith("_")]')),
+        ("the journals elsewhere",
+         _edit(SVC, '        self.journals = os.path.dirname(os.path.abspath(cfg["log"]))',
+               '        self.journals = os.path.join(os.path.dirname(os.path.abspath('
+               'cfg["log"])), "journals")')),
+        ("the socket closed to other users",
+         _edit(SVC, "SOCKET_MODE = 0o666 ", "SOCKET_MODE = 0o660 ")),
     ],
     "test_install_helper": [
         ("any manufacturer taken",
