@@ -144,12 +144,18 @@ interposer commits or files would change or block WiCAN builds. An
 interposer run flashes the WiCAN only with a gen-inhibit image built
 elsewhere and pinned as a tool of its harness, as gen-inhibit pins its X2
 images (`gen-inhibit/tools/x2_pin.json`: the gen-inhibit commit and the
-image's size and hashes). The run loads it at its start through the shared
-flasher (`shared/bench`), OTA over the WiCAN's hotspot, with the board's
-identity read before and after. Until the run's settings choose a Wi-Fi
+image's size and hashes). The run's setting `wican_mode` chooses what the
+run does with the WiCAN (`charge-interposer/wican_off.py`):
+- **`off`, the default:** the WiCAN is unpowered, with its USB unplugged.
+  The run never reaches it. At the run's start and end it checks only that
+  the WiCAN is not on USB and sends nothing on the vehicle segment.
+- **`usb`:** the run loads the pinned image at its start over USB, with the
+  shared flasher's esptool path, and reads the board's identity before and
+  after.
+
+An OTA load over the WiCAN's hotspot needs run settings that choose a Wi-Fi
 backend that reaches the hotspot (a USB Wi-Fi adapter, or the phone over
-adb), it loads the same pinned image over USB with the shared flasher's
-esptool path.
+adb).
 
 ## Session rules
 
