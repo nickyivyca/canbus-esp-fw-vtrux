@@ -19,6 +19,10 @@ the script exit 1 once the rest have run, and every arm still runs.
   baseline_b_hand.sh F4       9 arms (2026-11-27): all 0 -> exit 0; arm 5 fails -> exit 1
   baseline_b_hand.sh F5       no judge (2026-11-27): unacked_bench.py's exit 0, 1 or 2 is the
                               script's; GI_F5_PLAN passes --plan; with B2app, a failed arm still 1
+  baseline_b_hand.sh C1r, C1  upload_cut_probe.py (2026-11-30), two runs each: C1r --kind kill at
+                              0.5 twice, C1 --kind powercut at 0.25 and 0.75; _man running, the
+                              prod stand-in uploaded; a run exiting 1 -> exit 1 after the other
+                              runs; a refused run (2) -> exit 1 and no further run
 
 The fakes are test_baseline_capture_stop.py's (a fake `py` first on PATH, a fake dumpcap
 through GI_DUMPCAP_PRE), with the e4 fake failing on the call FAKE_E4_FAIL_AT names and
@@ -43,7 +47,10 @@ E4_NEW = """  e4_device_calibration.py) n=$(( $(cat "$FAKE_E4_COUNT" 2>/dev/null
     [ -z "${FAKE_E4_ARGS:-}" ] || echo "$*" >> "$FAKE_E4_ARGS"
     echo '{}' > "$(arg --out "$@")"; [ "$n" = "${FAKE_E4_FAIL_AT:-0}" ] && exit 2; exit 0 ;;
   skip_method_bench.py) exit "${FAKE_B4_RC:-0}" ;;
-  unacked_bench.py) [ -z "${FAKE_F5_ARGS:-}" ] || echo "$*" > "$FAKE_F5_ARGS"; exit "${FAKE_F5_RC:-0}" ;;"""
+  unacked_bench.py) [ -z "${FAKE_F5_ARGS:-}" ] || echo "$*" > "$FAKE_F5_ARGS"; exit "${FAKE_F5_RC:-0}" ;;
+  upload_cut_probe.py) n=$(( $(cat "$FAKE_UC_COUNT" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_UC_COUNT"
+    echo "$*" >> "$FAKE_UC_ARGS"; echo '{}' > "$(arg --out "$@")"
+    [ "$n" = "${FAKE_UC_FAIL_AT:-0}" ] && exit "${FAKE_UC_RC:-1}"; exit 0 ;;"""
 assert T.FAKE_PY.count(E4_OLD) == 1
 FAKE_PY = T.FAKE_PY.replace(E4_OLD, E4_NEW)
 DC_OLD = "    sys.exit(0)\n"
@@ -134,6 +141,36 @@ def main():
         check("F5: no GI_F5_PLAN, no --plan (the full plan)", args != "(not run)" and "--plan" not in args, args)
         rc, n, text = case(tmp, "B2app F5", "baseline_b_hand.sh", ["B2app", "F5"], 3, fail_at=2)
         check("B2app then F5 passing: a failed B2 arm still exits 1", rc == 1, (rc, text))
+        # C1r and C1 (2026-11-30): upload_cut_probe.py, _man running, the prod stand-in uploaded
+        man = os.path.join(tmp, "imgs", "build", "man")
+        prod = os.path.join(tmp, "prod")
+        for d in (man, prod):
+            os.makedirs(d)
+            open(os.path.join(d, "wican-fw_obd_man.bin"), "wb").write(b"\xe9")
+
+        def uc(step, fail_at=0, uc_rc=1):
+            k = len(glob.glob(os.path.join(tmp, "uc*")))
+            cnt, argf = os.path.join(tmp, "uc%d_count" % k), os.path.join(tmp, "uc%d_args" % k)
+            rc, n, text = case(tmp, step, "baseline_b_hand.sh", [step], 0, GI_IMAGES=T.fw(os.path.join(tmp, "imgs")),
+                               GI_PROD_DIR=T.fw(prod), FAKE_UC_COUNT=T.fw(cnt), FAKE_UC_ARGS=T.fw(argf),
+                               FAKE_UC_FAIL_AT=str(fail_at), FAKE_UC_RC=str(uc_rc))
+            lines = open(argf).read().splitlines() if os.path.exists(argf) else []
+            return rc, lines, text
+        for step, kind, ats in (("C1r", "kill", ("0.5", "0.5")), ("C1", "powercut", ("0.25", "0.75"))):
+            rc, lines, text = uc(step)
+            want = all("--image %s" % T.fw(os.path.join(man, "wican-fw_obd_man.bin")) in l and
+                       "--other %s" % T.fw(os.path.join(prod, "wican-fw_obd_man.bin")) in l for l in lines)
+            check("%s: two runs, every one exit 0 -> exit 0" % step, rc == 0 and len(lines) == 2, (rc, lines, text))
+            check("%s: --kind %s at %s, _man running, the prod stand-in uploaded" % (step, kind, " and ".join(ats)),
+                  want and [l.split("--kind ")[1].split()[0] for l in lines] == [kind, kind]
+                  and tuple(l.split("--at ")[1].split()[0] for l in lines) == ats, lines)
+            check("%s: each run its own record" % step, len(set(l.split("--out ")[1].split()[0] for l in lines)) == 2,
+                  lines)
+            rc, lines, text = uc(step, fail_at=1)
+            check("%s: run 1 exits 1 -> exit 1, run 2 still runs" % step, rc == 1 and len(lines) == 2
+                  and "exited non-zero" in text, (rc, lines, text))
+            rc, lines, text = uc(step, fail_at=1, uc_rc=2)
+            check("%s: run 1 refused (2) -> exit 1, no run 2" % step, rc == 1 and len(lines) == 1, (rc, lines, text))
     finally:
         gi_paths.remove_tree(tmp)
     print("\n%d ok, %d FAIL" % (oks, len(fails)))
