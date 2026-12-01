@@ -228,18 +228,35 @@ def test_settings_tree_vars(A, work):
 
 def test_settings_guard(A, work):
     """The re-pin to shared/bench 2026.11.12 (the charge-interposer reviewer,
-    2026-11-12): each of the CAN replay tooling session's timing-sensitive
-    scripts, as it named them, matches a wallclock pattern, and its
-    analysis-only scripts match none; settings that give wallclock_patterns
-    without all of them are refused, naming the one missing; on Linux,
-    settings with wallclock_patterns or placement must give the slices
-    (wallclock and lock in bench.slice, build in build.slice), and off Linux
-    they need not; settings with neither key are not looked at."""
+    2026-11-12), changed at the re-pin to 2026.11.30 (tracker J): the
+    adapter keeps no pattern list of its own; the core's
+    procs.DEFAULT_WALLCLOCK_PATTERNS, which the runner uses when the
+    settings give none, matches each of our wall-clock processes (the
+    sims, run_scenario and every bench driver in bench_drivers/) and each
+    of the CAN replay tooling session's timing-sensitive scripts, as it
+    named them, and none of its analysis-only scripts. A settings list need
+    not hold the default's patterns, and null is taken; a string, a number
+    entry, a null entry or a pattern that does not compile is refused,
+    naming it. On Linux, settings with wallclock_patterns or placement must
+    give the slices (wallclock and lock in bench.slice, build in
+    build.slice), and off Linux they need not; settings with neither key
+    are not looked at."""
     import re
-    pats = [re.compile(p) for p in A.WALLCLOCK_PATTERNS]
+    from vtrux_bench.run import procs
+    assert not hasattr(A, "WALLCLOCK_PATTERNS"), "the adapter keeps its own copy"
+    pats = [re.compile(p) for p in procs.DEFAULT_WALLCLOCK_PATTERNS]
 
     def matched(cmd):
         return [p.pattern for p in pats if p.search(cmd)]
+    ours = ["charge-interposer/%s.py" % n for n in (
+        "run_scenario", "vehicle_sim", "charger_sim", "interposer_sim")]
+    drivers = sorted(f for f in os.listdir(os.path.join(HERE, "bench_drivers"))
+                     if f.startswith("bench_") and f.endswith(".py"))
+    assert "bench_t19.py" in drivers and len(drivers) > 10, drivers
+    ours += ["charge-interposer/bench_drivers/" + f for f in drivers]
+    for p in ours:
+        cmd = "python3.13 -B /w/%s --seconds 30" % p
+        assert matched(cmd), "a wall-clock process of ours matches no pattern: %s" % cmd
     timed = (["can_replayer", "can_logger", "can_gui", "cantools_bench_trc_errors"]
              + ["adapter-characterisation/" + n for n in (
                  "wiring_check", "step1_open", "step2_innomaker_echo",
@@ -259,17 +276,28 @@ def test_settings_guard(A, work):
         cmd = "python3.13 /r/tools/artifacts/can-tools-bench/%s.py x" % n
         assert not matched(cmd), "analysis-only %s matches %s" % (n, matched(cmd))
     good = {"hosts": {"local": {"python": ["python3.13"]}},
-            "wallclock_patterns": list(A.WALLCLOCK_PATTERNS) + [r"extra\.py"],
+            "wallclock_patterns": [r"extra\.py"],
             "placement": {"slices": dict(A.PLACEMENT_SLICES, light="build.slice")}}
     saved = A.PLATFORM
     try:
         A.PLATFORM = "linux"
         assert A.settings_refusal(good) is None, A.settings_refusal(good)
-        for p in A.WALLCLOCK_PATTERNS:
+        for v in (None, [], list(procs.DEFAULT_WALLCLOCK_PATTERNS)):
             t = json.loads(json.dumps(good))
-            t["wallclock_patterns"].remove(p)
+            t["wallclock_patterns"] = v
+            assert A.settings_refusal(t) is None, (v, A.settings_refusal(t))
+        t = json.loads(json.dumps(good))
+        del t["wallclock_patterns"]
+        assert A.settings_refusal(t) is None, A.settings_refusal(t)
+        for v, want in ((r"bench_[a-z]+\.py", "is str, not a list"),
+                        ({"a": 1}, "is dict, not a list"),
+                        ([r"ok\.py", 5], "entry 5"),
+                        ([None], "entry None"),
+                        ([r"ok\.py", "(unclosed"], "entry '(unclosed'")):
+            t = json.loads(json.dumps(good))
+            t["wallclock_patterns"] = v
             why = A.settings_refusal(t)
-            assert why and "wallclock_patterns lacks" in why and p in why, (p, why)
+            assert why and "wallclock_patterns" in why and want in why, (v, why)
         for k in A.PLACEMENT_SLICES:
             t = json.loads(json.dumps(good))
             t["placement"]["slices"][k] = "app.slice"
@@ -1287,14 +1315,20 @@ TESTS = [test_identity, test_catalogue, test_list_loads, test_tree_names, test_s
 
 MUTANTS = [
     # the re-pin to 2026.11.12's settings guard (the charge-interposer
-    # reviewer, 2026-11-12)
-    ("a CAN replay harness name dropped", '    "e4_rig_calibration", "h2_backends")',
-     '    "e4_rig_calibration")'),
-    ("can-tools' replayer, logger and GUI not a pattern",
-     '    r"(^|[/\\s])can_(replayer|logger|gui)\\.py",\n', ""),
-    ("the analysis scripts caught too", r'    r"(^|[/\s])(%s)\.py" % "|".join(CAN_TOOLS_HARNESSES),',
-     r'    r"(%s|reanalyse_can1_clock|replay_fidelity)\.py" % "|".join(CAN_TOOLS_HARNESSES),'),
-    ("missing patterns not refused", "        if lacking:\n", "        if False:\n"),
+    # reviewer, 2026-11-12), as changed at the re-pin to 2026.11.30 (tracker
+    # J: the runner's default list, no copy here, no list asked to hold it)
+    ("the adapter keeps its own pattern list",
+     "PLACEMENT_SLICES = {", "WALLCLOCK_PATTERNS = []\nPLACEMENT_SLICES = {"),
+    ("a list asked to hold the default's patterns",
+     "    pats = s.get(\"wallclock_patterns\")\n",
+     "    pats = s.get(\"wallclock_patterns\")\n"
+     "    if pats is not None and r\"run_scenario\\.py\" not in pats:\n"
+     "        return \"the machine settings are refused: wallclock_patterns lacks\"\n"),
+    ("null refused", "    if pats is not None:\n", "    if \"wallclock_patterns\" in s:\n"),
+    ("a string taken as patterns", "        if not isinstance(pats, list):\n",
+     "        if False:\n"),
+    ("a pattern not compiled", "                re.compile(p)           # a number",
+     "                str(p)           # a number"),
     ("the slices not checked", "        if wrong:\n", "        if False:\n"),
     ("the slices asked for off Linux too", '    if PLATFORM.startswith("linux") and',
      '    if True and'),

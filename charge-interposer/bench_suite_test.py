@@ -850,7 +850,10 @@ def test_suites():
     #      probe_analysis/; the reviewer's order, 2026-11-28)
     # 332: wican-off-test and its -canfail (the WiCAN's mode, usb or off;
     #      the reviewer, 2026-11-29)
-    assert len(seen) == 332, "checks across the suites: %d" % len(seen)
+    # 336: sb.test-run-supply and sb.test-supply, each plain and with
+    #      --can-fail (the re-pin to shared/bench 2026.11.30, the bench
+    #      supply; the reviewer, 2026-11-30)
+    assert len(seen) == 336, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1394,14 +1397,14 @@ class _OffBus:
         pass
 
 
-def _off_stubs(calls, root, wican_usb=False, msgs=()):
+def _off_stubs(calls, root, wican_usb=False, msgs=(), supply=None):
     """wican_off's sysfs and PCAN pointed at a made-up tree under root (the
     WiCAN's USB device in it if wican_usb) and a stand-in PCAN giving msgs;
     each PCAN open recorded in calls as ("listen", {}). -> what to put
     back with _off_restore."""
     import wican_off_test as OT
     W = B.wican_off
-    keep = (W.SYSFS, W.OPENER, W.LISTEN_S)
+    keep = (W.SYSFS, W.OPENER, W.LISTEN_S, W.CLIENT)
     W.SYSFS = OT.tree(os.path.join(root, "sys"), wican=wican_usb)
     W.LISTEN_S = 0.02
 
@@ -1409,11 +1412,14 @@ def _off_stubs(calls, root, wican_usb=False, msgs=()):
         calls.append(("listen", {}))
         return _OffBus([OT.Msg(i) for i in msgs])
     W.OPENER = opener
+    # the supply read through a stand-in client (wican_off_test.FakeClient)
+    W.CLIENT = OT.fake_client(supply or OT.READ_OFF, calls)
     return keep
 
 
 def _off_restore(keep):
-    B.wican_off.SYSFS, B.wican_off.OPENER, B.wican_off.LISTEN_S = keep
+    (B.wican_off.SYSFS, B.wican_off.OPENER, B.wican_off.LISTEN_S,
+     B.wican_off.CLIENT) = keep
 
 
 def _off_settings():
@@ -1421,6 +1427,7 @@ def _off_settings():
     s = _settings()
     del s["wican_mode"]
     s["wican_esptool_device"] = dict(OT.WICAN, interface=0)
+    s["supply"] = {"socket": OT.SOCKET}
     return s
 
 
@@ -1430,11 +1437,12 @@ def test_wican_off_mode():
     images and flashers have no WiCAN, every --wican-state is
     wican_off.STATE_TEXT, the record's code names "off (default)", and
     identify refuses a WiCAN image. The X2's start hook runs canx2's and
-    canchg's steps and then off mode's checks (one listen), and is ok with
-    the WiCAN off USB and silent; the end hook runs off mode's checks
-    before canchg's end step. The WiCAN heard on the vehicle segment fails
-    the start hook (the runner then stops the bench), and the WiCAN on USB
-    fails the end hook (RELEASE NOT CONFIRMED). wican_mode usb keeps the
+    canchg's steps and then off mode's checks (one supply read at the
+    settings' socket, one listen), and is ok with the WiCAN off USB and
+    silent and the supply off; the end hook runs off mode's checks before
+    canchg's end step. The WiCAN heard on the vehicle segment, or the
+    supply read on, fails the start hook (the runner then stops the bench),
+    and the WiCAN on USB fails the end hook (RELEASE NOT CONFIRMED). wican_mode usb keeps the
     usb form and its record names "usb (settings)"; any other value, or off
     mode without the WiCAN's USB IDs, refuses the suite.
     wican_off_test.py tests the checks themselves."""
@@ -1467,18 +1475,21 @@ def test_wican_off_mode():
     d = os.path.join(TMP, "wican_off_hooks")
     scratch_dir.remove(d)
     os.makedirs(d)
+    import wican_off_test as OT
     calls = []
     keep = _canchg_stubs(calls)
     okeep = _off_stubs(calls, os.path.join(d, "quiet"), msgs=[0x7F4])
     try:
         out = b.on_start("x2", b.images["bridge"], None, d)
-        assert out["ok"] is True and [c[0] for c in calls] == \
-            ["canx2", "start", "listen"], (out, calls)
+        assert [c[0] for c in calls] == \
+            ["canx2", "start", "client", "live_read", "listen"], (out, calls)
+        assert out["ok"] is True and calls[2] == ("client", OT.SOCKET), (out, calls)
         assert "WiCAN mode off (default)" in out["detail"] and \
-            W.PROVES in out["detail"], out
+            W.PROVES in out["detail"] and "supply: off, read by this step " \
+            "through the supply service" in out["detail"], out
         out = b.on_end("x2", b.images["bridge"], None, d)
-        assert out["ok"] is True and [c[0] for c in calls] == \
-            ["canx2", "start", "listen", "listen", "end"], (out, calls)
+        assert out["ok"] is True and [c[0] for c in calls][5:] == \
+            ["client", "live_read", "listen", "end"], (out, calls)
         _off_restore(okeep)
         okeep = _off_stubs(calls, os.path.join(d, "heard"), msgs=[0x7F4, 0x7F1])
         out = b.on_start("x2", b.images["bridge"], None, d)
@@ -1487,6 +1498,10 @@ def test_wican_off_mode():
         okeep = _off_stubs(calls, os.path.join(d, "onusb"), wican_usb=True)
         out = b.on_end("x2", b.images["bridge"], None, d)
         assert out["ok"] is False and "WICAN ON USB" in out["detail"], out
+        _off_restore(okeep)
+        okeep = _off_stubs(calls, os.path.join(d, "supplyon"), supply=OT.READ_ON)
+        out = b.on_start("x2", b.images["bridge"], None, d)
+        assert out["ok"] is False and "SUPPLY NOT OFF" in out["detail"], out
     finally:
         _off_restore(okeep)
         _canchg_restore(keep)
@@ -1503,6 +1518,51 @@ def test_wican_off_mode():
         except W.WicanModeError:
             continue
         raise AssertionError("suite built with %r" % (bad.get("wican_mode"),))
+
+
+def test_supply_plan():
+    """The bench supply (shared/bench 2026.11.30 supply_run.py, DEVICES-SPEC
+    K8; the charge-interposer reviewer, 2026-11-30): the bench suite's
+    Suite.supply is supply_plan, a callable of the settings; off mode (the
+    default, and "off") gives SupplyPlan(off=True), usb SupplyPlan(12.0,
+    0.2); any other wican_mode raises. Every check of every suite keeps
+    Check.supply "keep" (no cycle, no setpoint of its own), and the emulated
+    and harness suites name no supply. Through the pinned core's
+    supply_run.resolve: settings naming the service give that plan, a plan
+    with no service named is refused before the take, and the plan passes
+    the core's own plan check."""
+    from vtrux_bench.run import supply_run as SR
+    from vtrux_bench.run.model import SupplyPlan, SuiteError
+    s = _off_settings()
+    assert B.supply_plan(s) == SupplyPlan(off=True), B.supply_plan(s)
+    assert B.supply_plan(dict(s, wican_mode="off")) == SupplyPlan(off=True)
+    assert B.supply_plan(dict(s, wican_mode="usb")) == \
+        SupplyPlan(volts=12.0, amps=0.2), B.supply_plan(dict(s, wican_mode="usb"))
+    try:
+        B.supply_plan(dict(s, wican_mode="on"))
+    except B.wican_off.WicanModeError:
+        pass
+    else:
+        raise AssertionError("supply_plan took wican_mode on")
+    su = {"bench": B.bench(s), "emulated": B.emulated(_settings()),
+          "harness": B.harness(_settings())}
+    assert su["bench"].supply is B.supply_plan, su["bench"].supply
+    assert su["emulated"].supply is None and su["harness"].supply is None
+    for name, suite in su.items():
+        for g in suite.groups:
+            for c in g.checks:
+                assert c.supply == "keep", (name, g.name, c.id, c.supply)
+    for mode, want in (("off", SupplyPlan(off=True)),
+                       ("usb", SupplyPlan(volts=12.0, amps=0.2))):
+        st = dict(s, wican_mode=mode, supply={"socket": "/run/x/supply.sock"})
+        cfg, plan = SR.resolve(B.bench(st), st)
+        assert cfg == {"socket": "/run/x/supply.sock"} and plan == want, (mode, cfg, plan)
+    try:
+        SR.resolve(su["bench"], {k: v for k, v in s.items() if k != "supply"})
+    except SuiteError as e:
+        assert "the settings name no bench supply" in str(e), str(e)
+    else:
+        raise AssertionError("a supply plan with no service named was taken")
 
 
 # a made-up Innomaker serial (24 hex digits, the real ones' shape)
@@ -2824,7 +2884,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_m_lanes_host, test_idle_safe, test_adapters_by_role,
          test_x2_port_from_settings, test_reset_check_verdict, test_esptool_env,
          test_canchg_mode_hooks, test_canx2_slcan_hooks, test_wican_off_mode,
-         test_x2_test_images_identify, test_slcan_spi_identity,
+         test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
          test_mcp_reset_build, test_mutants_restorable]
 
@@ -3640,8 +3700,63 @@ def _off_identify_open(s):
         else x2_identify(image, ctx, logdir))
 
 
+# the bench supply (the re-pin to shared/bench 2026.11.30)
+_ORIG["supply_plan"] = B.supply_plan
+_ORIG["wican_off.supply_read"] = B.wican_off.supply_read
+
+
+def _supply_none(s):
+    s.supply = None
+
+
+def _supply_cycle(s):
+    s.groups[0].checks[0].supply = "cycle"
+
+
+def _supply_fixed_off(s):
+    from vtrux_bench.run.model import SupplyPlan
+    s.supply = SupplyPlan(off=True)
+
+
+def _plan_usb_always(settings):
+    from vtrux_bench.run.model import SupplyPlan
+    return SupplyPlan(volts=12.0, amps=0.2)
+
+
+def _plan_off_always(settings):
+    from vtrux_bench.run.model import SupplyPlan
+    return SupplyPlan(off=True)
+
+
+def _plan_limit_03(settings):
+    from vtrux_bench.run.model import SupplyPlan
+    if B.wican_off.mode(settings)[0] == "off":
+        return SupplyPlan(off=True)
+    return SupplyPlan(volts=12.0, amps=0.3)
+
+
+def _plan_unknown_off(settings):
+    from vtrux_bench.run.model import SupplyPlan
+    if settings.get("wican_mode") == "usb":
+        return SupplyPlan(volts=12.0, amps=0.2)
+    return SupplyPlan(off=True)
+
+
 MUTANTS = {
+    "test_supply_plan": [
+        ("supply_plan", _plan_usb_always, "off mode powers the WiCAN"),
+        ("supply_plan", _plan_off_always, "usb mode keeps the supply off"),
+        ("supply_plan", _plan_limit_03, "usb mode's limit 0.3 A"),
+        ("supply_plan", _plan_unknown_off, "an unknown wican_mode taken as off"),
+        ("bench", _wrap_suite("bench", _supply_none), "the bench suite names no supply"),
+        ("bench", _wrap_suite("bench", _supply_fixed_off),
+         "a fixed off plan, not the callable of the settings"),
+        ("bench", _wrap_suite("bench", _supply_cycle), "a bench check cycles the supply")],
     "test_wican_off_mode": [
+        ("wican_off.supply_read",
+         lambda settings: (True, "supply: off, read by this step through the "
+                           "supply service (stand-in)", {}),
+         "off mode: the supply's read not made or not judged"),
         ("bench", _wrap_suite("bench", _off_wican_back),
          "off mode: a group still carries the WiCAN"),
         ("bench", _wrap_suite("bench", _off_checks_dropped),

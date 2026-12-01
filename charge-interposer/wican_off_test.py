@@ -23,18 +23,31 @@ Each case names what it checks:
                   0x7F0-0x7F3, 0x7F8, 0x7F9) count as the WiCAN, so the
                   X2's 0x7F4 and an extended 0x7F1 do not; the bus is shut
                   down, also when recv raises
-  6. step         Linux, USB absent, nothing heard: ok, naming the mode and
-                  its source, the supply not read, USB absent, the frames
-                  heard and none from the WiCAN, and what the two checks
-                  prove; its log in logdir. Not ok, each naming why: the
-                  WiCAN on USB (the listen still runs), the WiCAN heard,
-                  the PCAN not opening, sysfs not listable, no USB IDs in
-                  the settings, off Linux
+  6. step         Linux, USB absent, nothing heard, the supply read off:
+                  ok, naming the mode and its source, the supply's read,
+                  USB absent, the frames heard and none from the WiCAN, and
+                  what the two checks prove; its log in logdir. Not ok,
+                  each naming why: the WiCAN on USB (the listen still
+                  runs), the WiCAN heard, the PCAN not opening, sysfs not
+                  listable, no USB IDs in the settings, off Linux, the
+                  supply read on (USB and the listen still checked)
   7. hooks        on the X2, on_start runs the step "start" and on_end the
-                  step "release" (each with its own log); on any other
-                  board neither opens the PCAN nor fails
+                  step "release" (each with its own log and its own supply
+                  read, at the settings' socket); on any other board
+                  neither opens the PCAN nor reads the supply nor fails
   8. opener       with no stand-in, the PCAN is adapter_roles.pcanfd_report
                   at 500000 with state PASSIVE
+  9. supply       supply_read through a stand-in client (FakeClient): the
+                  output off is ok and names on, the setpoints and the
+                  fault; on, a read that does not say, a reply that is not
+                  an object, a refusal (the service's no-supply, named by
+                  its kind) and an OSError (no service) each fail, naming
+                  why; no supply setting, one not an object and an empty
+                  socket fail with no read; the client gets the settings'
+                  socket; with no stand-in it is shared/bench's
+                  vtrux_bench.supply.client.Supply (a stand-in module here)
+                  with SUPPLY_ROLE, this process's pid and that socket, and
+                  the read is live_read, not read
 --can-fail runs the cases on the unedited wican_off.py first (the control,
 which must pass), then on edited copies, one edit each; every edit must
 make a case fail.
@@ -120,7 +133,44 @@ def tree(root, wican=True):
     return root
 
 
-def setup(M, work, wican_usb=False, msgs=(), opener_fail=False):
+# the supply service's reads, in shared/bench 2026.11.30's form (service.py
+# read: supply, on, the setpoints, fault, ...)
+SOCKET = "/run/test-supply/supply.sock"
+READ_OFF = {"ok": True, "supply": True, "on": False, "volts_set": 12.0,
+            "amps_set": 0.2, "fault": None}
+READ_ON = dict(READ_OFF, on=True)
+
+
+class Refused(Exception):
+    """As vtrux_bench.supply.client.Refused: a kind and a text."""
+    def __init__(self, kind, text):
+        Exception.__init__(self, text)
+        self.kind = kind
+
+
+class FakeClient:
+    """A stand-in for the shared client: live_read gives reply, or raises
+    it if it is an exception; read() is never the step's call."""
+    def __init__(self, reply, calls, socket_path):
+        self.reply, self.calls = reply, calls
+        calls.append(("client", socket_path))
+
+    def live_read(self):
+        self.calls.append(("live_read",))
+        if isinstance(self.reply, BaseException):
+            raise self.reply
+        return self.reply
+
+    def read(self):
+        raise AssertionError("read() used, not live_read()")
+
+
+def fake_client(reply, calls):
+    """A CLIENT factory giving FakeClient(reply), each recorded in calls."""
+    return lambda socket_path: FakeClient(reply, calls, socket_path)
+
+
+def setup(M, work, wican_usb=False, msgs=(), opener_fail=False, supply=None):
     M.SYSFS = tree(os.path.join(work, "sys"), wican=wican_usb)
     M.LISTEN_S = 0.05
     buses = []
@@ -132,11 +182,14 @@ def setup(M, work, wican_usb=False, msgs=(), opener_fail=False):
         buses.append(b)
         return b
     M.OPENER = opener
+    M.SUPPLY_CALLS = []
+    M.CLIENT = fake_client(READ_OFF if supply is None else supply, M.SUPPLY_CALLS)
     return buses
 
 
 def settings(**kw):
-    s = {"wican_esptool_device": dict(WICAN, interface=0)}
+    s = {"wican_esptool_device": dict(WICAN, interface=0),
+         "supply": {"socket": SOCKET}}
     s.update(kw)
     return s
 
@@ -218,11 +271,21 @@ def case_step(M, work):
     out = M.step("start", settings(), d, "default", platform="linux")
     t = out["detail"]
     must(out["ok"] is True, out)
-    for want in ("WiCAN mode off (default)", M.SUPPLY_NOT_READ, "USB: absent",
-                 "2 frame(s)", "none from the WiCAN's identifiers", M.PROVES):
+    for want in ("WiCAN mode off (default)",
+                 "supply: off, read by this step through the supply service "
+                 "(on False", "USB: absent", "2 frame(s)",
+                 "none from the WiCAN's identifiers", M.PROVES):
         must(want in t, "%r not in %r" % (want, t))
-    must(out["found"]["usb"] == [] and out["found"]["supply"] == "not read", out)
+    must(out["found"]["usb"] == [] and out["found"]["supply"]["on"] is False, out)
+    must(M.SUPPLY_CALLS == [("client", SOCKET), ("live_read",)], M.SUPPLY_CALLS)
     must(len(_logs(d, "start")) == 1, os.listdir(d))
+
+    d = os.path.join(work, "supplyon")
+    os.makedirs(d)
+    buses = setup(M, d, supply=READ_ON)
+    out = M.step("release", settings(), d, "default", platform="linux")
+    must(out["ok"] is False and "SUPPLY NOT OFF" in out["detail"] and
+         "USB: absent" in out["detail"] and len(buses) == 1, out)
 
     d = os.path.join(work, "onusb")
     os.makedirs(d)
@@ -273,9 +336,72 @@ def case_hooks(M, work):
     must(out["ok"] is True and len(buses) == 1 and len(_logs(work, "start")) == 1, out)
     out = on_end("x2", None, None, work)
     must(out["ok"] is True and len(buses) == 2 and len(_logs(work, "release")) == 1, out)
+    must(M.SUPPLY_CALLS == [("client", SOCKET), ("live_read",)] * 2, M.SUPPLY_CALLS)
     for hook in (on_start, on_end):
         out = hook("wican", None, None, work)
-        must(out["ok"] is True and len(buses) == 2, (out, len(buses)))
+        must(out["ok"] is True and len(buses) == 2 and len(M.SUPPLY_CALLS) == 4,
+             (out, len(buses), M.SUPPLY_CALLS))
+
+
+def case_supply(M, work):
+    def rd(reply, s=None):
+        calls = []
+        M.CLIENT = fake_client(reply, calls)
+        return M.supply_read(settings() if s is None else s) + (calls,)
+    ok, t, f, calls = rd(dict(READ_OFF, fault="k4 mismatch stub"))
+    must(ok and "on False" in t and "volts_set 12.0" in t and "amps_set 0.2" in t
+         and "fault k4 mismatch stub" in t, (ok, t))
+    must(f == {"on": False, "volts_set": 12.0, "amps_set": 0.2,
+               "fault": "k4 mismatch stub"}, f)
+    must(calls == [("client", SOCKET), ("live_read",)], calls)
+    ok, t, f, _c = rd(READ_ON)
+    must(not ok and "SUPPLY NOT OFF" in t and "on True" in t and f["on"] is True, t)
+    ok, t, _f, _c = rd({"ok": True, "supply": True})
+    must(not ok and "SUPPLY NOT OFF" in t and "on None" in t, t)
+    ok, t, _f, _c = rd(["not", "an", "object"])
+    must(not ok and "SUPPLY NOT OFF" in t, t)
+    ok, t, f, _c = rd(Refused("no-supply", "the service has no supply stub"))
+    must(not ok and "SUPPLY NOT READ: no-supply: the service has no supply stub"
+         in t and "no-supply" in f["error"], (t, f))
+    ok, t, _f, _c = rd(FileNotFoundError(2, "No such file stub"))
+    must(not ok and "SUPPLY NOT READ: FileNotFoundError" in t, t)
+    for bad in ({}, {"supply": "/run/x.sock"}, {"supply": {"socket": ""}},
+                {"supply": {}}):
+        ok, t, _f, calls = rd(READ_OFF, dict(settings(), **bad) if bad else
+                              {k: v for k, v in settings().items() if k != "supply"})
+        must(not ok and "settings supply.socket" in t and calls == [], (bad, t, calls))
+    ok, t, _f, calls = rd(READ_OFF, settings(supply={"socket": "/run/other.sock"}))
+    must(ok and calls[0] == ("client", "/run/other.sock"), calls)
+    # no stand-in: the shared client, from a stand-in vtrux_bench.supply
+    made = []
+
+    class Supply:
+        def __init__(self, role, pid, socket_path=None):
+            made.append((role, pid, socket_path))
+
+        def live_read(self):
+            return READ_OFF
+
+        def read(self):
+            raise AssertionError("read() used, not live_read()")
+    pkgs = {n: types.ModuleType(n) for n in
+            ("vtrux_bench", "vtrux_bench.supply", "vtrux_bench.supply.client")}
+    pkgs["vtrux_bench.supply.client"].Supply = Supply
+    pkgs["vtrux_bench"].supply = pkgs["vtrux_bench.supply"]
+    pkgs["vtrux_bench.supply"].client = pkgs["vtrux_bench.supply.client"]
+    keep = {k: sys.modules.get(k) for k in pkgs}
+    sys.modules.update(pkgs)
+    try:
+        M.CLIENT = None
+        ok, t, _f = M.supply_read(settings())
+    finally:
+        for k, v in keep.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    must(ok and made == [(M.SUPPLY_ROLE, os.getpid(), SOCKET)], (ok, t, made))
+    must(M.SUPPLY_ROLE == "tester (charge-interposer)", M.SUPPLY_ROLE)
 
 
 def case_opener(M, work):
@@ -303,7 +429,7 @@ def case_opener(M, work):
 
 
 CASES = [case_mode, case_state_text, case_usb_ids, case_usb_present,
-         case_listen, case_step, case_hooks, case_opener]
+         case_listen, case_step, case_hooks, case_opener, case_supply]
 
 MUTANTS = [
     ("the default is usb", 'DEFAULT = "off"', 'DEFAULT = "usb"'),
@@ -353,10 +479,38 @@ MUTANTS = [
     ("the release runs the start step", '    return make("start"), make("release")',
      '    return make("start"), make("start")'),
     ("what the checks prove not recorded", "    parts.append(PROVES)\n", ""),
-    ("the supply not named", '    parts = ["WiCAN mode off (%s)" % source, SUPPLY_NOT_READ]',
+    ("the supply not named", '    parts = ["WiCAN mode off (%s)" % source, stext]',
      '    parts = ["WiCAN mode off (%s)" % source]'),
-    ("the source not named", '    parts = ["WiCAN mode off (%s)" % source, SUPPLY_NOT_READ]',
-     '    parts = ["WiCAN mode off", SUPPLY_NOT_READ]'),
+    ("the source not named", '    parts = ["WiCAN mode off (%s)" % source, stext]',
+     '    parts = ["WiCAN mode off", stext]'),
+    # the runner's supply read-back (the pin move to shared/bench
+    # 2026.11.30; the charge-interposer reviewer, 2026-11-30)
+    ("the supply's result not in the step's",
+     "    ok, stext, sfound = supply_read(settings)\n",
+     "    _ok, stext, sfound = supply_read(settings)\n    ok = True\n"),
+    ("an output that says nothing taken as off",
+     '    if r.get("on") is not False:\n', '    if r.get("on") is True:\n'),
+    ("a reply that is not an object raises",
+     "    r = r if isinstance(r, dict) else {}\n", ""),
+    ("a failed read taken as ok", '        return False, "SUPPLY NOT READ: %s" % why',
+     '        return True, "SUPPLY NOT READ: %s" % why'),
+    ("no socket taken as ok", '        return False, "SUPPLY NOT READ: %s" % e,',
+     '        return True, "SUPPLY NOT READ: %s" % e,'),
+    ("an empty socket taken", '            or not s["socket"]:\n',
+     '            or False:\n'),
+    ("the socket not the settings'", '    return s["socket"]\n',
+     '    return "/run/vtrux-supply/supply.sock"\n'),
+    ("read, not live_read (a service with no supply passes)",
+     "        r = _client(sock).live_read()\n", "        r = _client(sock).read()\n"),
+    ("the shared client not given the socket",
+     "    return SC.Supply(SUPPLY_ROLE, os.getpid(), socket_path=socket_path)",
+     "    return SC.Supply(SUPPLY_ROLE, os.getpid())"),
+    ("the fault not reported", 'SUPPLY_KEPT = ("on", "volts_set", "amps_set", "fault")',
+     'SUPPLY_KEPT = ("on", "volts_set", "amps_set")'),
+    ("the supply read on every board", "            if board != X2_BOARD:\n"
+     "                return dict(ok=True, detail=\"no WiCAN-off step for the %s\" % board)\n",
+     "            if board != X2_BOARD:\n                supply_read(settings)\n"
+     "                return dict(ok=True, detail=\"no WiCAN-off step for the %s\" % board)\n"),
     ("the PCAN not PASSIVE",
      "    return adapter_roles.pcanfd_report(BITRATE, state=can.BusState.PASSIVE)",
      "    return adapter_roles.pcanfd_report(BITRATE)"),

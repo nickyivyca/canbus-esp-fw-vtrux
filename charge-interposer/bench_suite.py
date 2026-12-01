@@ -39,17 +39,25 @@ project", 2026-10-18):
                    WiCAN is a board of no group and nothing reaches it over
                    USB. The X2's start and end hooks check that the WiCAN's
                    USB IDs are not in sysfs and that the vehicle segment
-                   carries no frame from its identifiers, and record that
-                   the supply was not read. A failed start check stops the
-                   bench (every group NOT-RUN); a failed end check is
-                   RELEASE NOT CONFIRMED. The drivers record --wican-state
-                   as wican_off.STATE_TEXT
+                   carries no frame from its identifiers, and read the
+                   supply through shared/bench's client: it must be off.
+                   A failed start check stops the bench (every group
+                   NOT-RUN); a failed end check is RELEASE NOT CONFIRMED.
+                   The drivers record --wican-state as wican_off.STATE_TEXT
               usb  bench_wican.py: its pinned image loaded over USB by the
                    core's esptool flasher, and identified over USB from its
                    boot slot's app descriptor. Its start and release resets
                    are the suite's own hooks, a USB hard reset each, with
                    nothing about its state read (reviewer, 2026-10-23; the
                    USB form, user 2026-11-12)
+            The bench supply (Suite.supply = supply_plan, shared/bench
+            supply_run.py, DEVICES-SPEC K8; the charge-interposer
+            reviewer, 2026-11-30) follows wican_mode: off keeps the output
+            off for the whole run, read back at the start, at each bench
+            check's entry and at the end; usb powers the WiCAN at
+            SUPPLY_USB (12 V, 0.2 A limit). No check cycles the supply or
+            has its own setpoint (Check.supply stays "keep"). The machine
+            settings name the service: "supply": {"socket": ...}
   harness   charge-interposer-harness: the tester's harness tests and
             mutants -- the checks that test the checks. Run when the
             harness changes.
@@ -132,6 +140,7 @@ SHARED_BENCH = shared_pin.use_bench()
 
 from vtrux_bench.run import (Check, Figure, Group, Image, KnownFail,  # noqa: E402
                              Result, Suite, Verdict)
+from vtrux_bench.run.model import SupplyPlan  # noqa: E402
 # The bench side's modules (bench_identify, bench_wican, canchg_mode,
 # canx2_slcan, build_lookup, wican_off) are imported inside bench() and the functions
 # only it calls, never here: loading this file for the emulated suite loads
@@ -365,9 +374,9 @@ SHARED_BENCH_TESTS = [
     "test_bench_lock.py", "test_canfail_control.py", "test_canmain.py",
     "test_decode.py", "test_ota_outcome.py", "test_ota_policy.py",
     "test_ota_preflight.py", "test_ota_wire.py", "test_readonly_copy.py",
-    "test_run_core.py",
+    "test_run_core.py", "test_run_supply.py",
     "test_scratch.py", "test_scratch_helper.py", "test_serial_dev.py",
-    "test_vbus.py", "test_wican_http.py", "test_wifi.py",
+    "test_supply.py", "test_vbus.py", "test_wican_http.py", "test_wifi.py",
 ]
 # The pinned shared/bench tests the harness does not run, each with why.
 SHARED_BENCH_NOT_RUN = {
@@ -1219,6 +1228,24 @@ def _with_wican_mode(info, mode, source):
     return code_info
 
 
+# The bench supply in usb mode: the WiCAN at 12 V with a 0.2 A limit (the
+# charge-interposer reviewer, 2026-11-30). The WiCAN is the only board on the
+# supply; the X2 is USB-powered (shared/bench DEVICES-SPEC K10).
+SUPPLY_USB = (12.0, 0.2)
+
+
+def supply_plan(settings):
+    """Suite.supply (shared/bench supply_run.py, DEVICES-SPEC K8), called by
+    the runner once at a bench run's start: wican_mode off (the default)
+    keeps the output off for the whole run; usb powers the WiCAN at
+    SUPPLY_USB. A wican_mode that is neither raises
+    wican_off.WicanModeError (the runner refuses the run before its take)."""
+    import wican_off
+    if wican_off.mode(settings)[0] == "off":
+        return SupplyPlan(off=True)
+    return SupplyPlan(volts=SUPPLY_USB[0], amps=SUPPLY_USB[1])
+
+
 def bench(settings):
     """Hardware only, the lock from start to finish; requires a matched
     emulated run on the same code."""
@@ -1538,6 +1565,7 @@ def bench(settings):
         idle_safe_images=dict(X2_IDLE_SAFE),
         flashers=flashers,
         on_start=on_start, on_end=on_end,
+        supply=supply_plan,
         known_fails=BENCH_KNOWN_FAILS, identify=identify,
         code_info=_with_wican_mode(b.code_info(images), wican_mode, wican_source),
         requires="charge-interposer-emulated",
