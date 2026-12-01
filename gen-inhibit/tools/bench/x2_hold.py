@@ -44,6 +44,16 @@ named by its USB IDs in GI_X2_DEVICE, resolved to its /dev/serial/by-id/ path th
 core's serial_dev before anything runs. No device, or not exactly one, refuses like
 esptool (exit 2, no record). Every record holds the port and serial_device, what was
 matched (S3). Linux only.
+
+Each esptool call has its own time limit, CALL_TIMEOUT_S (gen-inhibit reviewer,
+2026-11-30). On 2026-11-30 the X2 ran an image that read nothing from its USB serial
+port: esptool's first write blocked until pySerial's "Write timeout" (10 s), and closing
+the port took 32 s more. So five reads outlasted the suite's 120 s and left no output. A
+call that runs past the limit is killed, and its text is what it printed so far. A call
+killed so, or one that printed "Write timeout", ends the reads: the rest are skipped,
+since each would block the same way. The record's "blocked" names that call and why
+(null when no call blocked), and "call_timeout_s" the limit used. GI_X2_HOLD_CALL_TIMEOUT_S
+sets another limit, for the harness test only.
 """
 import argparse
 import json
@@ -60,6 +70,10 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 # GI_RUNS_DIR: the chain runner points a check's records at its own folder (2026-10-18).
 RUNS = os.environ.get("GI_RUNS_DIR") or gi_paths.runs()
 INPUTS = os.path.join(HERE, "x2_hold_inputs.py")
+# A held ROM answers a read in under a second; a running image that reads its port fails
+# "No serial data received" in about 5 s (2026-11-27 runs).
+CALL_TIMEOUT_S = float(os.environ.get("GI_X2_HOLD_CALL_TIMEOUT_S") or 15)
+BLOCKED_RX = re.compile(r"Write timeout", re.I)
 _ET = {}    # {"argv", "version"} once checked in this process (esptool_info)
 
 
@@ -125,24 +139,52 @@ def decode(regs):
 
 
 def esptool(port, before, after, *args):
-    env = dict(os.environ, PYTHONIOENCODING="utf-8")
+    """(rc, text). rc is None when the call ran past CALL_TIMEOUT_S and was killed; its text
+    is then what it printed so far (unbuffered), and a TIMED OUT line."""
+    env = dict(os.environ, PYTHONIOENCODING="utf-8", PYTHONUNBUFFERED="1")
     cmd = esptool_info()["argv"] + ["--chip", GE.CHIP, "--port", port,
                                     "--before", before, "--after", after] + list(args)
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", env=env)
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=env, timeout=CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired as e:
+        part = "".join(x.decode("utf-8", "replace") if isinstance(x, bytes) else x
+                       for x in (e.stdout, e.stderr) if x)
+        return None, part + "\nTIMED OUT after %g s (killed)\n" % CALL_TIMEOUT_S
     return p.returncode, (p.stdout + p.stderr)
 
 
+def blocked_why(rc, txt):
+    """Why a call shows the port takes no input, or None."""
+    if rc is None:
+        return "timed out after %g s" % CALL_TIMEOUT_S
+    if BLOCKED_RX.search(txt):
+        return "could not write to the port (Write timeout)"
+    return None
+
+
 def read_regs(port, first_before):
-    regs, raw = {}, []
+    """(regs, raw, blocked): blocked is "<register>: <why>" for the call that ended the
+    reads, or None."""
+    regs, raw, blocked = {}, [], None
     before = first_before
     for name, addr in REGS.items():
+        if blocked:
+            regs[name] = None
+            raw.append([name, None, ["skipped: %s" % blocked]])
+            continue
         rc, txt = esptool(port, before, "no_reset", "read_mem", "0x%08x" % addr)
         regs[name] = parse_read_mem(txt, addr) if rc == 0 else None
-        raw.append([name, rc, [ln for ln in txt.splitlines() if "0x%08x" % addr in ln.lower()
-                               or "error" in ln.lower()][-2:]])
+        why = blocked_why(rc, txt)
+        if why:
+            blocked = "%s %s" % (name, why)
+            lines = [ln for ln in txt.splitlines() if ln.strip()][-4:]
+        else:
+            lines = [ln for ln in txt.splitlines() if "0x%08x" % addr in ln.lower()
+                     or "error" in ln.lower()][-2:]
+        raw.append([name, rc, lines])
         before = "no_reset"
-    return regs, raw
+    return regs, raw, blocked
 
 
 def read_with_inputs(port):
@@ -157,8 +199,13 @@ def read_with_inputs(port):
     info = esptool_info()
     cmd = [info["argv"][0], "-B", INPUTS, "--port", port, "--regs", json.dumps(REGS),
            "--enable", "IO_MUX_GPIO7,IO_MUX_GPIO6", "--pin", GE.PINNED]
-    p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
-                       errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"))
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                           errors="replace", env=dict(os.environ, PYTHONIOENCODING="utf-8"),
+                           timeout=CALL_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        raise GE.Refused("enable-inputs under %s: timed out after %g s (killed)"
+                         % (info["argv"][0], CALL_TIMEOUT_S))
     lines = [ln for ln in p.stdout.splitlines() if ln.strip()]
     try:
         res = json.loads(lines[-1]) if lines else {}
@@ -183,7 +230,8 @@ def main():
         return 2
     a.port = dev["port"]
     rec = {"when": stamp, "cmd": a.cmd, "port": a.port, "serial_device": dev,
-           "esptool_argv": info["argv"], "esptool_version": info["version"]}
+           "esptool_argv": info["argv"], "esptool_version": info["version"],
+           "call_timeout_s": CALL_TIMEOUT_S, "blocked": None}
     if a.cmd == "enable-inputs":
         try:
             regs, rec["writes"] = read_with_inputs(a.port)
@@ -195,17 +243,23 @@ def main():
               % (a.cmd, TX, rec["pins"]["verdict"], rec["pins"].get("why"), RX,
                  rec["pins"].get("rx_level")))
     elif a.cmd in ("hold", "pins"):
-        regs, raw = read_regs(a.port, "default_reset" if a.cmd == "hold" else "no_reset")
+        regs, raw, rec["blocked"] = read_regs(a.port, "default_reset" if a.cmd == "hold" else "no_reset")
         rec.update({"regs": {k: (None if v is None else "0x%08x" % v) for k, v in regs.items()},
                     "esptool": raw, "pins": decode(regs)})
+        if rec["blocked"]:
+            print("%s: esptool BLOCKED: %s; the X2's port takes no input, the other reads skipped"
+                  % (a.cmd, rec["blocked"]))
         print("%s: TX (GPIO%d) %s -- %s; RX (GPIO%d) level %s"
               % (a.cmd, TX, rec["pins"]["verdict"], rec["pins"].get("why"), RX,
                  rec["pins"].get("rx_level")))
     else:
         rc, txt = esptool(a.port, "no_reset", "hard_reset", "read_mem", "0x%08x" % REGS["GPIO_IN"])
-        rec.update({"rc": rc, "tail": [ln for ln in txt.splitlines()
-                                       if "reset" in ln.lower() or "error" in ln.lower()][-4:]})
-        print("release: esptool rc %d, %s" % (rc, rec["tail"]))
+        why = blocked_why(rc, txt)
+        rec.update({"rc": rc, "blocked": why and "GPIO_IN %s" % why,
+                    "tail": [ln for ln in txt.splitlines()
+                             if "reset" in ln.lower() or "error" in ln.lower()
+                             or "timed out" in ln.lower()][-4:]})
+        print("release: esptool rc %s, %s" % (rc, rec["tail"]))
     path = os.path.join(RUNS, "x2_hold_%s_%s.json" % (a.cmd, stamp))
     with open(path, "w", encoding="utf-8") as f:
         json.dump(rec, f, indent=1)

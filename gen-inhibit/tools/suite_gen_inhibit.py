@@ -667,7 +667,21 @@ def make_hooks(settings, ssid, images=None):
             raise IdentifyError("x2_hold pins wrote %d records, want 1 (rc %s)" % (len(recs), rc))
         if PORT_RX.search(t + _text(recs[-1])):     # esptool's errors are in the record
             raise IdentifyError("x2_hold pins could not open the X2's port (rc %s)" % rc)
-        if rc == 0 and "TX (GPIO7) not driven" in t:
+        # A port that takes no input (an esptool call past x2_hold's own limit, or its Write
+        # timeout) is no hold: the reason is written to the log folder, and step 2 reads the
+        # board, as for a running app that gives "No serial data" (gen-inhibit reviewer,
+        # ruling (b), 2026-11-30). Before, five blocked calls ran into the 120 s here with no
+        # output, and identify stopped.
+        try:
+            blocked = json.loads(_text(recs[-1])).get("blocked")
+        except (ValueError, AttributeError):
+            raise IdentifyError("x2_hold pins wrote a record that is not a JSON object (rc %s)" % rc)
+        if blocked:
+            with open(os.path.join(logdir, "x2_identify_blocked_%s.txt" % stamp), "w", encoding="utf-8") as f:
+                f.write("x2_hold pins (rc %s): esptool blocked on the X2's port: %s. The X2 takes no input "
+                        "on its USB serial port, so it is not held; step 2 (bench_identify, with a reset) "
+                        "reads it.\n" % (rc, blocked))
+        elif rc == 0 and "TX (GPIO7) not driven" in t:
             return "held:not driven"
         # 2: the charge-interposer tester's identify (resets the board): its own image, slcan.
         import bench_identify as BI

@@ -902,6 +902,44 @@ def test_identify(settings, bench):
           e is not None and jam == [], (e, jam))
     check("identify X2: the Kvaser's link is brought down after bench_identify fails too", len(KV_DOWNS) == 1, KV_DOWNS)
 
+    # a port that takes no input (gen-inhibit reviewer, ruling (b), 2026-11-30): the reason is
+    # written, and step 2 reads the board; a step 2 that cannot read still stops
+    def blocked_pins(a, e):
+        return ("pins: esptool BLOCKED: GPIO_ENABLE timed out after 15 s\npins: TX (GPIO7) unknown\n", 1,
+                {"x2_hold_pins_T1.json": {"blocked": "GPIO_ENABLE timed out after 15 s", "esptool": []}})
+
+    def blocked_note(d):
+        found = [n for n in os.listdir(d) if n.startswith("x2_identify_blocked_")]
+        if len(found) != 1:
+            return None
+        with open(os.path.join(d, found[0]), encoding="utf-8") as f:
+            return f.read()
+
+    def t5b(t):
+        calls = bi("756d6714")
+        t.do[("x2_hold.py", "pins")] = blocked_pins
+        d = logdir()
+        try:
+            got = ident(xa, {}, d)
+        except SG.IdentifyError as e:  # a stop here is the failure this check is for
+            got = e
+        return got, calls, t.named("x2_jammer.py"), blocked_note(d)
+    del KV_DOWNS[:]
+    got, calls, jam, note = with_tools(t5b)
+    check("identify X2: pins blocked on the port goes on to bench_identify, which decides; no ID sent",
+          got == "756d6714" and calls == ["x2_app"] and jam == [] and len(KV_DOWNS) == 1,
+          (got, calls, jam, KV_DOWNS))
+    check("identify X2: pins blocked: the call and why written to the log folder",
+          note is not None and "GPIO_ENABLE timed out after 15 s" in note, note)
+
+    def t5c(t):
+        bi(SG.IdentifyError("planted: bench_identify could not open the X2's port"))
+        t.do[("x2_hold.py", "pins")] = blocked_pins
+        return raises(lambda: ident(xa, {}, logdir())), t.named("x2_jammer.py")
+    e, jam = with_tools(t5c)
+    check("identify X2: pins blocked and a bench_identify that cannot read: still RAISES (the core stops)",
+          e is not None and "planted" in str(e) and jam == [], (e, jam))
+
     def t13(t):
         bi("756d6714")
         t.do[("x2_hold.py", "pins")] = lambda a, e: ("pins: TX (GPIO7) not driven %s\n" % SSID, 0,

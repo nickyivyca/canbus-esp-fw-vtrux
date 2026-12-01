@@ -48,6 +48,16 @@ MUTANTS = [
     ("identify X2: the link down only when bench_identify succeeds",
      "        try:\n            got = BI.identify(image, ctx, logdir, bi_settings)\n        finally:\n",
      "        got = BI.identify(image, ctx, logdir, bi_settings)\n        if True:\n"),
+    # a blocked pins (gen-inhibit reviewer, ruling (b), 2026-11-30)
+    ("identify X2: a blocked pins stops identify", "        if blocked:\n            with open(",
+     "        if blocked:\n            raise IdentifyError(blocked)\n            with open("),
+    ("identify X2: a blocked pins writes no reason", '"x2_identify_blocked_%s.txt" % stamp',
+     '"x2_identify_note_%s.txt" % stamp'),
+    ("identify X2: a blocked pins hides a step 2 that cannot read",
+     "            got = BI.identify(image, ctx, logdir, bi_settings)\n        finally:\n",
+     "            try:\n                got = BI.identify(image, ctx, logdir, bi_settings)\n"
+     "            except IdentifyError:\n                if not blocked:\n                    raise\n"
+     "                got = \"blocked\"\n        finally:\n"),
     ("kvaser_link_down: a link still UP passes",
      '''        raise IdentifyError("after the X2's identify the Kvaser's link is not shown down: %s" % e)''',
      "        return None"),

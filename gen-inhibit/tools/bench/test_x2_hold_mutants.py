@@ -30,7 +30,7 @@ MUTANTS = [
     ("the version is not checked", "        _ET.update(GE.checked())\n",
      '        _ET.update({"argv": GE.from_env(), "version": None})\n'),
     ("the record has no esptool argv or version",
-     '           "esptool_argv": info["argv"], "esptool_version": info["version"]}', "           }"),
+     '           "esptool_argv": info["argv"], "esptool_version": info["version"],\n', "\n"),
     ("a refusal goes on to the board",
      '        print("REFUSED: %s (nothing run, no record)" % e)\n        return 2\n',
      '        info = {"argv": None, "version": None}\n'),
@@ -43,6 +43,22 @@ MUTANTS = [
     ("the record has no serial_device", '"serial_device": dev,\n', '\n'),
     ("a port refusal goes on to the board", "    except (GE.Refused, GS.Refused) as e:\n",
      "    except GE.Refused as e:\n"),
+    # each esptool call's own limit (gen-inhibit reviewer, 2026-11-30)
+    ("an esptool call has no limit", 'errors="replace", env=env, timeout=CALL_TIMEOUT_S)',
+     'errors="replace", env=env)'),
+    ("the limit is 120 s, not 15", 'or 15)', 'or 120)'),
+    ("the reads go on after a call blocked", "        if blocked:\n", "        if False:\n"),
+    ("esptool's Write timeout is not taken as blocked", 'BLOCKED_RX = re.compile(r"Write timeout", re.I)',
+     'BLOCKED_RX = re.compile(r"NO SUCH TEXT", re.I)'),
+    ("any failed call is taken as blocked", "    if rc is None:\n        return \"timed out",
+     "    if rc != 0:\n        return \"timed out"),
+    ("a killed call keeps none of what it printed", "for x in (e.stdout, e.stderr) if x)",
+     "for x in () if x)"),
+    ("esptool's output is buffered (a kill loses it)", ', PYTHONUNBUFFERED="1")', ")"),
+    ("release does not record a blocked call", '"blocked": why and "GPIO_IN %s" % why,',
+     '"blocked": None,'),
+    ("enable-inputs has no limit", 'env=dict(os.environ, PYTHONIOENCODING="utf-8"),\n                           timeout=CALL_TIMEOUT_S)',
+     'env=dict(os.environ, PYTHONIOENCODING="utf-8"))'),
 ]
 
 

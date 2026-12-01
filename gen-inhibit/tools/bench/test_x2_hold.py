@@ -21,6 +21,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 HOLD_DIR = os.environ.get("X2_HOLD_DIR") or HERE
@@ -92,14 +93,26 @@ class Bench:
         self.serial_env, ports = FS.fake_bench(os.path.join(work, "serial"))
         self.port = ports["x2"]
 
-    def run(self, args, argv="good", version="4.13.0", regs=None, device="good"):
+    def run(self, args, argv="good", version="4.13.0", regs=None, device="good", block=None,
+            fail=None, call_timeout=None, wait=120):
         """(rc, stdout, [records], [fake log lines]) of `x2_hold.py <args>`. device: "good"
-        (the X2's IDs), None (GI_X2_DEVICE unset) or the variable's text."""
+        (the X2's IDs), None (GI_X2_DEVICE unset) or the variable's text. block, fail: the
+        stand-in's FAKE_ESPTOOL_BLOCK and FAKE_ESPTOOL_FAIL; call_timeout: x2_hold's
+        GI_X2_HOLD_CALL_TIMEOUT_S (unset when None). wait: how long the test waits for
+        x2_hold.py before it kills it (rc None). Sets self.took, the run's seconds."""
         self.n += 1
         d = os.path.join(self.work, "r%d" % self.n)
         os.makedirs(d)
         log = os.path.join(d, "esptool.log")
-        env = {k: v for k, v in os.environ.items() if k not in ("GI_ESPTOOL_ARGV", "GI_X2_DEVICE")}
+        env = {k: v for k, v in os.environ.items() if k not in (
+            "GI_ESPTOOL_ARGV", "GI_X2_DEVICE", "GI_X2_HOLD_CALL_TIMEOUT_S", "FAKE_ESPTOOL_BLOCK",
+            "FAKE_ESPTOOL_FAIL")}
+        if block:
+            env["FAKE_ESPTOOL_BLOCK"] = block
+        if fail:
+            env["FAKE_ESPTOOL_FAIL"] = fail
+        if call_timeout is not None:
+            env["GI_X2_HOLD_CALL_TIMEOUT_S"] = str(call_timeout)
         env.update(self.fake, GI_RUNS_DIR=d, FAKE_ESPTOOL_LOG=log, FAKE_ESPTOOL_VERSION=version,
                    FAKE_ESPTOOL_REGS=json.dumps({"0x%08x" % a: v for a, v in
                                                  (regs or {}).items()}))
@@ -112,15 +125,22 @@ class Bench:
             env["GI_ESPTOOL_ARGV"] = json.dumps(self.argv)
         elif argv is not None:
             env["GI_ESPTOOL_ARGV"] = json.dumps(argv)
-        p = subprocess.run([sys.executable, "-B", os.path.join(HOLD_DIR, "x2_hold.py")] + args,
-                           capture_output=True, text=True, env=env, timeout=120)
+        t0 = time.monotonic()
+        try:
+            p = subprocess.run([sys.executable, "-B", os.path.join(HOLD_DIR, "x2_hold.py")] + args,
+                               capture_output=True, text=True, env=env, timeout=wait)
+            rc, txt = p.returncode, p.stdout + p.stderr
+        except subprocess.TimeoutExpired:
+            # a mutant with no call limit: a check FAILs on it, the test does not crash
+            rc, txt = None, "x2_hold.py ran past this test's %d s and was killed" % wait
+        self.took = time.monotonic() - t0
         recs = []
         for n in sorted(os.listdir(d)):
             if n.startswith("x2_hold_") and n.endswith(".json"):
                 with open(os.path.join(d, n), encoding="utf-8") as f:
                     recs.append(json.load(f))
         lines = open(log).read().splitlines() if os.path.exists(log) else []
-        return p.returncode, p.stdout + p.stderr, recs, lines
+        return rc, txt, recs, lines
 
 
 # the X2 held with its inputs enabled: TX not driven and reading 1, RX reading 1
@@ -157,7 +177,53 @@ def esptool_checks(b):
         ("pins: the record holds esptool's argv and its version",
          bool(recs) and recs[0].get("esptool_argv") == b.argv and recs[0].get("esptool_version") == "4.13.0",
          recs and {k: recs[0].get(k) for k in ("esptool_argv", "esptool_version")}),
+        ("pins: each call's limit is 15 s, kept in the record, and no call blocked",
+         bool(recs) and recs[0].get("call_timeout_s") == 15 and "blocked" in recs[0]
+         and recs[0]["blocked"] is None, recs and {k: recs[0].get(k) for k in ("call_timeout_s", "blocked")}),
     ]
+    # each esptool call's own limit (gen-inhibit reviewer, 2026-11-30): a call that hangs is
+    # killed at the limit, keeps what it printed, and ends the reads
+    rc, txt, recs, lines = b.run(["pins"], regs=HELD, block="read_mem=hang", call_timeout=2, wait=30)
+    reads = [c for c in cli(lines) if "read_mem" in c]
+    rec = recs[0] if recs else {}
+    raw = rec.get("esptool") or []
+    out += [
+        ("pins, a read that hangs: killed at the limit, the run ends in seconds (not 5 x the hang)",
+         b.took < 15 and rc == 1 and len(recs) == 1, (round(b.took, 1), rc, txt[-300:])),
+        ("pins, a read that hangs: only the first read is run, the other four skipped",
+         len(reads) == 1 and len(raw) == 5 and all(r[1] is None and r[2][:1] and r[2][0].startswith("skipped: ")
+                                                   for r in raw[1:]), (reads, raw)),
+        ("pins, a read that hangs: the record names the call, the limit and what it printed",
+         rec.get("blocked") == "GPIO_ENABLE timed out after 2 s" and rec.get("call_timeout_s") == 2
+         and bool(raw) and raw[0][1] is None and "Connecting..." in raw[0][2]
+         and any("TIMED OUT after 2 s" in ln for ln in raw[0][2]), (rec.get("blocked"), raw[:1])),
+        ("pins, a read that hangs: said on stdout, verdict unknown",
+         "BLOCKED: GPIO_ENABLE timed out" in txt and rec.get("pins", {}).get("verdict") == "unknown", txt[-300:]),
+    ]
+    rc, txt, recs, lines = b.run(["pins"], regs=HELD, block="read_mem=writetimeout")
+    reads = [c for c in cli(lines) if "read_mem" in c]
+    rec = recs[0] if recs else {}
+    out.append(("pins, esptool's Write timeout: the reads end there, named in the record",
+                rc == 1 and len(reads) == 1
+                and rec.get("blocked") == "GPIO_ENABLE could not write to the port (Write timeout)"
+                and "BLOCKED" in txt, (rc, reads, rec.get("blocked"), txt[-200:])))
+    rc, txt, recs, lines = b.run(["pins"], regs=HELD, fail="read_mem")
+    reads = [c for c in cli(lines) if "read_mem" in c]
+    rec = recs[0] if recs else {}
+    out.append(("pins, a read that fails at once (a running image): all five run, nothing blocked",
+                rc == 1 and len(reads) == 5 and rec.get("blocked") is None and "BLOCKED" not in txt,
+                (rc, reads, rec.get("blocked"))))
+    rc, txt, recs, lines = b.run(["release"], regs=HELD, block="read_mem=hang", call_timeout=2, wait=30)
+    rec = recs[0] if recs else {}
+    out.append(("release, a read that hangs: killed at the limit, recorded, exit 1, no crash",
+                b.took < 15 and rc == 1 and rec.get("rc") is None
+                and rec.get("blocked") == "GPIO_IN timed out after 2 s" and "Traceback" not in txt,
+                (round(b.took, 1), rc, rec.get("blocked"), txt[-300:])))
+    rc, txt, recs, lines = b.run(["enable-inputs"], regs=ROM, block="detect_chip=hang", call_timeout=2, wait=30)
+    rec = recs[0] if recs else {}
+    out.append(("enable-inputs, a session that hangs: killed at the limit, the refusal recorded, exit 1",
+                b.took < 15 and rc == 1 and "timed out after 2 s" in (rec.get("refused") or ""),
+                (round(b.took, 1), rc, rec.get("refused"), txt[-300:])))
     rc, txt, recs, lines = b.run(["hold"], regs=HELD)
     reads = [c for c in cli(lines) if "read_mem" in c]
     out.append(("hold: the first read resets into download mode, the rest do not",
