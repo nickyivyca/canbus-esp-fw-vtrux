@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""Tests autoarm_supply_cases.py with a stand-in for autoarm_boot_to_live.py (GI_AUTOARM_TOOL)
+that writes planted records in turn and prints "wrote <path>", as the tool does. No hardware.
+Gen-inhibit tester, 2026-11-30.
+
+Each case passes on good records, with the cycle count and arguments of the plan (A1 five
+power-ons at 20 s; A2 three at 1 s; A3 the eight offsets, two runs each; B two cuts at 27 s
+for 2 s with --expect-no-live). Each fails on one planted fault:
+  every case  a supply error; no OUT1 in the journal; a replayed frame not found; no boot
+  A1, A2, A3  a page read answered before the on (not unpowered)
+  A1          never live; condition 9 (stale frames)
+  A2          live before condition 2 held; live after the first engine request; never live
+  A3          a restart verdict NOT as specified; an offset with only unresolved runs
+  B           a condition 5 verdict NOT as specified; no OUT0 in the journal
+An unresolved A3 run is retried and not counted. A cycle that exits 3 (the supply refused)
+stops the case with exit 3; a cycle with no record fails it.
+--mutants: copies of the driver with one check removed; each must fail a case.
+
+    python3.13 -B test_autoarm_supply_cases.py [--mutants]
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gi_paths     # noqa: E402  scratch folders in the worktree, never the system temp folder (AGENTS.md)
+TARGET = os.environ.get("AS_TARGET") or os.path.join(HERE, "autoarm_supply_cases.py")
+FAILS = []
+
+FAKE = r'''import json, os, sys
+plan = json.load(open(os.environ["FAKE_PLAN"]))
+cnt = os.environ["FAKE_COUNT"]
+n = int(open(cnt).read()) if os.path.exists(cnt) else 0
+open(cnt, "w").write(str(n + 1))
+with open(os.environ["FAKE_ARGS"], "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+item = plan[min(n, len(plan) - 1)]
+out = sys.argv[sys.argv.index("--out-dir") + 1]
+if item.get("rec") is not None:
+    p = os.path.join(out, "autoarm_%03d.json" % n)
+    json.dump(item["rec"], open(p, "w"))
+    print("provenance x wrote %s" % p)
+sys.exit(item.get("rc", 0))
+'''
+
+
+def check(label, ok, detail=""):
+    print("%s  %s  %s" % ("ok  " if ok else "FAIL", label, str(detail)[:240]), flush=True)
+    if not ok:
+        FAILS.append(label)
+
+
+def good(case):
+    r = {"provenance": {"verdict": "as specified", "replayed_frames": 1000, "replayed_found": 1000},
+         "boot_epoch": 100.0, "golive_verdict": "as specified", "live_from_first_frame_s": 21.0,
+         "out1_to_boot_s": 0.3, "out1_to_live_s": 0.9, "boot_to_live_s": 0.6,
+         "supply": {"mode": "power-on", "reads_before_on": 0, "out1_epoch": 99.7, "out1_from_first_frame_s": 20.0}}
+    if case == "A2":
+        r.update(live_from_first_frame_s=4.2, contactors_open_s=3.74, first_request_s=None)
+    if case == "A3":
+        r.update(restart_verdict="as specified", live_from_first_frame_s=1.5)
+    if case == "B":
+        r.update(verdict="as specified: armed after the restart, never live, 0 device 0x051",
+                 golive_verdict="VOID: no device 0x051 after the entry (never live)", live_from_first_frame_s=None,
+                 device_0x051_after_boot=0)
+        r["supply"] = {"mode": "power-cut", "out0_epoch": 50.0, "out1_epoch": 52.1,
+                       "out0_from_first_frame_s": 27.0, "out1_from_first_frame_s": 29.1}
+    return r
+
+
+def bad(case, fault):
+    r = good(case)
+    s = r["supply"]
+    if fault == "supply error":
+        s["error"] = "NotSettled: not settled"
+    elif fault == "no OUT1":
+        s["out1_epoch"] = None
+    elif fault == "no OUT0":
+        s["out0_epoch"] = None
+    elif fault == "frame lost":
+        r["provenance"]["replayed_found"] = 999
+    elif fault == "no boot":
+        r["boot_epoch"] = None
+    elif fault == "powered before":
+        s["reads_before_on"] = 3
+    elif fault == "never live":
+        r["live_from_first_frame_s"] = None
+    elif fault == "stale":
+        r["golive_verdict"] = "NOT as specified: 2 stale device 0x051"
+    elif fault == "before c2":
+        r["live_from_first_frame_s"] = 3.5
+    elif fault == "after request":
+        r["first_request_s"] = 4.0
+    elif fault == "restart NOT":
+        r["restart_verdict"] = "NOT as specified: went live at 8.0 s, inside a gate-closed window"
+    elif fault == "cond5 NOT":
+        r["verdict"] = "NOT as specified"
+    return r
+
+
+def run(tmp, case, plan, tag):
+    d = os.path.join(tmp, tag)
+    os.makedirs(d)
+    fake = os.path.join(tmp, "fake_tool.py")
+    open(fake, "w").write(FAKE)
+    pf = os.path.join(d, "plan.json")
+    json.dump(plan, open(pf, "w"))
+    env = dict(os.environ, GI_AUTOARM_TOOL=fake, FAKE_PLAN=pf, FAKE_COUNT=os.path.join(d, "count"),
+               FAKE_ARGS=os.path.join(d, "args"))
+    p = subprocess.run([sys.executable, "-B", TARGET, "--case", case, "--power", "test power", "--out-dir", d,
+                        "--gap-s", "0"], env=env, capture_output=True, text=True, timeout=120)
+    args = open(os.path.join(d, "args")).read().splitlines() if os.path.exists(os.path.join(d, "args")) else []
+    summ = os.path.join(d, "%s_summary.json" % case)
+    return p.returncode, args, (json.load(open(summ)) if os.path.exists(summ) else None), p.stdout
+
+
+def suite():
+    tmp = tempfile.mkdtemp(prefix="asc_", dir=os.environ.get("AS_TMP") or gi_paths.scratch("test_autoarm_supply_cases"))
+    k = [0]
+
+    def go(case, plan):
+        k[0] += 1
+        return run(tmp, case, plan, "c%d" % k[0])
+    try:
+        want = {"A1": (5, "--power-on-at 20", "runs/scottsvalley_armable_300s.log --seconds 40"),
+                "A2": (3, "--power-on-at 1", "runs/keyon_evapdrive_lead2_40s.log --seconds 30"),
+                "A3": (16, None, "runs/keyon_drivetrainoverheat_70s.log --seconds 70"),
+                "B": (2, "--power-cut-at 27 --off-s 2 --expect-no-live", "runs/truck_passive2.log --seconds 70")}
+        for case, (n, arg, cap) in want.items():
+            rc, args, summ, out = go(case, [{"rec": good(case)}])
+            check("%s: PASS on good records" % case, rc == 0 and summ and summ["verdict"] == "PASS", (rc, out[-300:]))
+            check("%s: %d cycles, the capture and length of the plan" % (case, n),
+                  len(args) == n and all(("--capture " + cap) in a for a in args), args[:2])
+            if arg:
+                check("%s: each cycle %s" % (case, arg), all(a.endswith(arg) for a in args), args[:1])
+            else:
+                offs = [a.split("--power-on-at ")[1].split()[0] for a in args]
+                check("A3: the offsets -3, -1, 0, 1, 3, 6, 7, 9, two resolved runs each",
+                      offs == [o for o in ["-3", "-1", "0", "1", "3", "6", "7", "9"] for _ in (1, 2)], offs)
+        faults = {"A1": ["supply error", "no OUT1", "frame lost", "no boot", "powered before", "never live", "stale"],
+                  "A2": ["supply error", "no OUT1", "frame lost", "no boot", "powered before", "before c2",
+                         "after request", "never live", "stale"],
+                  "A3": ["supply error", "no OUT1", "no boot", "powered before", "restart NOT"],
+                  "B": ["supply error", "no OUT1", "no OUT0", "frame lost", "no boot", "cond5 NOT"]}
+        for case, fl in faults.items():
+            for f in fl:
+                plan = [{"rec": bad(case, f)}, {"rec": good(case)}]
+                rc, args, summ, out = go(case, plan)
+                check("%s: FAIL on %s" % (case, f), rc == 1 and summ and summ["verdict"] == "FAIL", (rc, out[-300:]))
+        # A3: an unresolved run is retried, not counted
+        unres = good("A3")
+        unres["provenance"] = {"verdict": "UNRESOLVED", "replayed_frames": 1000, "replayed_found": 1000}
+        rc, args, summ, out = go("A3", [{"rec": unres}] + [{"rec": good("A3")}] * 30)
+        check("A3: an unresolved run retried and not counted -> PASS, 17 cycles",
+              rc == 0 and len(args) == 17 and sum(1 for r in summ["rows"] if r["ok"] is None) == 1, (rc, len(args)))
+        rc, args, summ, out = go("A3", [{"rec": unres}] * 4 + [{"rec": good("A3")}] * 30)
+        check("A3: an offset with 4 unresolved tries -> FAIL", rc == 1 and summ["verdict"] == "FAIL"
+              and any("0 resolved run(s) in 4 tries" in r["detail"] for r in summ["rows"]), (rc, out[-300:]))
+        lost = good("A3")
+        lost["provenance"]["replayed_found"] = 990
+        rc, args, summ, out = go("A3", [{"rec": lost}] + [{"rec": good("A3")}] * 30)
+        check("A3: a lost frame is an unresolved try, retried", rc == 0 and len(args) == 17, (rc, len(args)))
+        rc, args, summ, out = go("A1", [{"rec": good("A1")}, {"rec": None, "rc": 3}, {"rec": good("A1")}])
+        check("a cycle refused (exit 3) -> exit 3, the case stopped", rc == 3 and len(args) == 2
+              and summ["verdict"].startswith("REFUSED"), (rc, len(args)))
+        rc, args, summ, out = go("B", [{"rec": None, "rc": 1}, {"rec": good("B")}])
+        check("a cycle with no record -> FAIL", rc == 1 and summ["verdict"] == "FAIL", (rc, out[-200:]))
+    finally:
+        gi_paths.remove_tree(tmp)
+
+
+MUTANTS = [
+    ("supply error", 'if s.get("error"):', 'if False:'),
+    ("unpowered", 'if power_on and s.get("reads_before_on") != 0:', 'if False:'),
+    ("OUT1", 'if s.get("out1_epoch") is None:', 'if False:'),
+    ("OUT0", 'if not power_on and s.get("out0_epoch") is None:', 'if False:'),
+    ("found all", 'and p.get("replayed_found") == p.get("replayed_frames"))', ')'),
+    ("boot", 'if rec.get("boot_epoch") is None:', 'if False:'),
+    ("A1 live", '    if case == "A1":\n        if live is None:', '    if case == "A1":\n        if False:'),
+    ("A1 cond 9", '        if gl != "as specified":\n            bad.append("condition 9: %s" % gl)\n        rec_txt = "OUT1->boot',
+     '        rec_txt = "OUT1->boot'),
+    ("A2 after c2", 'elif c2 is None or live <= c2:', 'elif False:'),
+    ("A2 request", 'elif req is not None and live >= req:', 'elif False:'),
+    ("A3 verdict", 'if not rv.startswith("as specified"):', 'if False:'),
+    ("A3 resolved count", 'if "offsets" in c and got < need:', 'if False:'),
+    ("B verdict", 'if not v.startswith("as specified"):', 'if False:'),
+    ("refusal", 'return 3 if refused else', 'return 0 if refused else'),
+]
+
+
+def mutants():
+    src = open(TARGET).read()
+    d = tempfile.mkdtemp(prefix="asc_mut_", dir=os.environ.get("AS_TMP") or gi_paths.scratch("test_autoarm_supply_cases"))
+    caught = 0
+    try:
+        for name, old, new in MUTANTS:
+            if src.count(old) != 1:
+                print("NOT APPLIED  %s (%d matches)" % (name, src.count(old)))
+                continue
+            p = os.path.join(d, "autoarm_supply_cases.py")
+            open(p, "w").write(src.replace(old, new, 1))
+            r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], env=dict(os.environ, AS_TARGET=p),
+                               capture_output=True, text=True, timeout=1800)
+            ok = r.returncode != 0
+            caught += ok
+            print("%s  mutant %-18s %s" % ("ok  " if ok else "FAIL", name, "caught" if ok else "NOT CAUGHT"), flush=True)
+    finally:
+        gi_paths.remove_tree(d)
+    print("\n%d of %d mutants caught" % (caught, len(MUTANTS)))
+    return 0 if caught == len(MUTANTS) else 1
+
+
+if __name__ == "__main__":
+    if "--mutants" in sys.argv:
+        sys.exit(mutants())
+    suite()
+    print("\n%s" % ("all ok" if not FAILS else "%d FAILED: %s" % (len(FAILS), ", ".join(FAILS))))
+    sys.exit(1 if FAILS else 0)

@@ -179,12 +179,16 @@ X2_IMAGES = ("x2_app", "x2_slcan")
 # Images not safe to leave idle on the bench (the core's Image.idle_safe=False, shared/main
 # 2026.11.11; user, 2026-11-11), each with its reason, and each board's idle-safe image
 # (Suite.idle_safe_images). The core loads it before the end release when a run would
-# end with the board on a marked image. No WiCAN image is marked: every one this suite
-# builds boots idle, mode 0 (SPEC section 7: auto-arm is build-time and defaults to
-# GEN_INHIBIT_OFF; none of WICAN_BUILDS or the prod build sets GEN_INHIBIT_AUTOARM). An
-# auto-arm image ("boots armed in the given mode", firmware/vtrux_checks.json) is marked
-# when one joins the suite.
+# end with the board on a marked image. Every WiCAN image this suite builds boots idle,
+# mode 0 (SPEC section 7: auto-arm is build-time and defaults to GEN_INHIBIT_OFF), but
+# one: wican_autoarm (the auto-arm supply batch, gen-inhibit reviewer, 2026-11-30), the
+# autoarm variant, which boots armed in INHIBIT. It is marked, and the WiCAN's idle-safe
+# image is wican_man, loaded back by OTA before the end release (the core's flasher
+# disarms first, FLASH-SPEC O7).
 IDLE_UNSAFE = {
+    "wican_autoarm": "boots armed in INHIBIT at every boot (the auto-arm build, spec 7: firmware/vtrux_build.json "
+                     "variant autoarm, GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT); the gen-inhibit reviewer, "
+                     "2026-11-30: wican_man is loaded back before the end release",
     "x2_held": "the X2 in ROM download mode, its app and TWAI controller not running, until "
                "a reset; the hold was approved (gen-inhibit reviewer, 2026-10-10, "
                "bench/x2_hold.py) on condition that the X2 is back in its app at the end",
@@ -192,7 +196,7 @@ IDLE_UNSAFE = {
                  "the WiCAN's segment on a console command, and is on the charge-interposer's "
                  "board only under bench/x2_flash_custody.py's custody, which gives the board back",
 }
-IDLE_SAFE = {"x2": "x2_app"}
+IDLE_SAFE = {"x2": "x2_app", "wican": "wican_man"}
 # The bench supply's plan for the bench suite (DEVICES-SPEC K8, core 2026.11.30; the gen-inhibit
 # reviewer, 2026-11-30): 12 V, the WiCAN's OBD pin 16 supply, with a 0.2 A limit (K10: the 200 mA
 # item covers the boards on the supply; bring-up step 6 read 12.00 V at 200 mA with no CC). The
@@ -245,6 +249,7 @@ WICAN_BUILDS = {   # image name -> its variant (firmware/vtrux_build.json), buil
     # no wican_man2 since 2026-10-25: reproducible builds (step 0b) make it byte-identical to wican_man
     "wican_man": "man", "wican_rt": "rt", "wican_txabort": "txabort",
     "wican_abortwin": "abortwin", "wican_rxq": "rxq",
+    "wican_autoarm": "autoarm",     # boots armed in INHIBIT: in IDLE_UNSAFE (2026-11-30)
 }
 SHA_RX = re.compile(r"^[0-9a-f]{64}$")
 TEXT_EXT = (".txt", ".json", ".log", ".csv", ".md")
@@ -865,11 +870,12 @@ def suite(settings):
     env0.update({k: v.replace("{", "{{").replace("}", "}}") for k, v in esptool_env(settings).items()})
     env0.update({k: v.replace("{", "{{").replace("}", "}}") for k, v in serial_env(settings).items()})
 
-    def chk(cid, script, args, judge=None, outputs=(), timeout=3600, pw="wican_man", env=None, cls="wallclock"):
+    def chk(cid, script, args, judge=None, outputs=(), timeout=3600, pw="wican_man", env=None, cls="wallclock",
+            supply="keep"):
         e = dict(env0, GI_PW_IMAGE=desc[pw])
         e.update(env or {})
         kw = dict(id=cid, argv=["{bash}", "%s/%s" % (H, script)] + list(args), cwd="{reverse_it}", env=e,
-                  timeout_s=timeout, cls=cls, outputs=list(outputs) + ["check.log"])
+                  timeout_s=timeout, cls=cls, outputs=list(outputs) + ["check.log"], supply=supply)
         if judge:
             kw["judge"] = judge
         return Check(**kw)
@@ -962,15 +968,28 @@ def suite(settings):
             chk("B22", "baseline_b22.sh", [], judged("B22"),
                 ["B22_case3_%s_man_a.txt" % C, "B22_case3_%s_man_b.txt" % C], 1800),
             Check(id="B27", argv=["true"], skip=B27_SKIP)]),
+        # The auto-arm build's power cases (spec 12.4's auto-arm row, changed 2026-11-30, user; the auto-arm
+        # supply batch, gen-inhibit reviewer, 2026-11-30): autoarm_supply_cases.py, each check turning the
+        # bench supply's output off and on itself (DEVICES-SPEC K8, supply "cycles"), judged on its exit.
+        Group("autoarm", needs_lock=True, image=["wican_autoarm", "x2_app"], checks=[
+            chk(cid, "baseline_b_hand.sh", [cid], None, ["%s_autoarm_supply_cases.txt" % cid, "%s_summary.json" % cid],
+                t, "wican_autoarm", supply="cycles")
+            for cid, t in (("A1", 1800), ("A2", 1200), ("A3", 3600), ("B", 1200))]),
         # C1r (the auto-arm supply batch, gen-inhibit reviewer, 2026-11-30): upload_cut_probe.py's kill kind,
         # the rehearsal of spec 12.4's "a power cut during an OTA upload" (not a spec row; user, 2026-11-30:
         # a rehearsal for our own testing, because the USB recovery is not set up yet). The prod stand-in is
         # uploaded and cut at 50 % ACKed, then /system_reboot; two runs; judged on the script's exit.
+        # C1, that row: the powercut kind at 25 % and 75 % ACKed, the check turning the output off and on
+        # itself (supply "cycles").
         Group("upload_cut", needs_lock=True, image=["wican_man", "x2_app"], checks=[
             chk("C1r", "baseline_b_hand.sh", ["C1r"], None,
                 [f % n for n in (1, 2) for f in ("C1r_upload_cut_kill_at0.5_run%d.txt",
                                                  "C1r_upload_cut_kill_at0.5_run%d.json")],
-                1800, env={"GI_PROD_DIR": "{gi_prod_dir}"})]),
+                1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}),
+            chk("C1", "baseline_b_hand.sh", ["C1"], None,
+                [f % (at, n) for at, n in (("0.25", 1), ("0.75", 2)) for f in (
+                    "C1_upload_cut_powercut_at%s_run%d.txt", "C1_upload_cut_powercut_at%s_run%d.json")],
+                1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}, supply="cycles")]),
     ]
 
     return Suite(

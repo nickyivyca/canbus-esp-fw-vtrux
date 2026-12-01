@@ -62,6 +62,13 @@ MUTANTS = [
     ("hand: C1 runs the kill kind", HAND, 'RUNS="powercut:0.25:1 powercut:0.75:2"', 'RUNS="kill:0.25:1 kill:0.75:2"'),
     ("hand: a refused run does not stop the step", HAND, "[ $rc -ne 2 ] || break", "true"),
     ("hand: C1 uploads _man, not the prod stand-in", HAND, '--other "$P"', '--other "$M"'),
+    # A1, A2, A3 and B (2026-11-30): autoarm_supply_cases.py's exit is the script's
+    ("hand: an auto-arm case's exit dropped", HAND,
+     '[ "${CASE_RC:-0}" -eq 0 ] || { echo "an auto-arm supply case exited $CASE_RC"; exit "$CASE_RC"; }', ""),
+    ("hand: an auto-arm case's exit flattened to 1", HAND, 'echo "an auto-arm supply case exited $CASE_RC"; exit "$CASE_RC"; }',
+     'echo "an auto-arm supply case exited $CASE_RC"; exit 1; }'),
+    ("hand: an auto-arm case's exit not kept", HAND, '[ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;', 'true ;;'),
+    ("hand: the auto-arm cases all run A1", HAND, '--case "$s" --power "$PW_APP"', '--case A1 --power "$PW_APP"'),
 ]
 
 

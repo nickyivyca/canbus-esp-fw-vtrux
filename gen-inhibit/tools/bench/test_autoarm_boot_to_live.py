@@ -1,12 +1,24 @@
-"""Harness test for autoarm_boot_to_live: boot instant, clock offset, first live frame.
+"""Harness test for autoarm_boot_to_live: boot instant, clock offset, first live frame; since
+2026-11-30 condition 2 (Contactors) in the gate windows and the supply's journal times
+(power_times).
 
     py -3.14 gen-inhibit/tools/bench/test_autoarm_boot_to_live.py   (from the repo root)
+    python3.13 -B test_autoarm_boot_to_live.py --mutants   copies of the tool with one of the
+        2026-11-30 rules removed; each must fail a check
 """
+import importlib.util
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import autoarm_boot_to_live as A                                   # noqa: E402
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+TARGET = os.environ.get("AB_TARGET") or os.path.join(HERE, "autoarm_boot_to_live.py")
+_spec = importlib.util.spec_from_file_location("autoarm_boot_to_live_t", TARGET)
+A = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(A)
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 
@@ -52,8 +64,52 @@ def main():
                                             strict=False), False)
     fr = [c051(0.0, -1, 0), c051(1.0, -1, 0), c051(2.0, -1, 328), c054(2.5, 500), c051(3.0, -1, 0),
           c054(3.5, 100), c051(4.0, -1, 0), c051(5.0, 1500, 0)]
-    win, q = A.gate_closed_windows(fr, pt, ep)
+    win, q = A.gate_closed_windows(fr, pt, ep, contactors=False)
     vcm = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
+
+    # condition 2 (2026-11-30): 0x440 bcm_mainc_stat fresh (0.5 s) and 11 or 12, and a 0x411 since the
+    # SoC-valid marker was set (spec 6.2: set on a closed 0x440, cleared when 0x411 or 0x440 goes stale)
+    zero440 = {s.name: 0 for s in ep.get_message_by_frame_id(0x440).signals}
+
+    def c440(t, stat):
+        return (t, 0x440, ep.encode_message(0x440, dict(zero440, bcm_mainc_stat=stat), strict=False), False)
+
+    def c411(t):
+        return (t, 0x411, bytes(8), False)
+    seq = [c051(0.0, -1, 0), c440(0.05, 6), c411(0.07), c051(0.1, -1, 0), c440(0.15, 11), c051(0.2, -1, 0),
+           c411(0.25), c051(0.3, -1, 0), c440(0.35, 11), c411(0.4), c051(0.5, -1, 0)]
+    cw, _q = A.gate_closed_windows(seq, pt, ep)
+    stale = [c440(0.0, 11), c411(0.05), c051(0.1, -1, 0), c411(0.3), c411(0.6), c051(0.7, -1, 0), c411(0.9),
+             c440(1.0, 11), c051(1.05, -1, 0), c411(1.1), c051(1.2, -1, 0)]
+    sw, _q = A.gate_closed_windows(stale, pt, ep)
+    reopen = [c440(0.0, 12), c411(0.05), c051(0.1, -1, 0), c440(0.2, 6), c051(0.25, -1, 0), c411(0.3),
+              c440(0.4, 12), c051(0.45, -1, 0)]
+    rw, _q = A.gate_closed_windows(reopen, pt, ep)
+    checks += [
+        ("condition 2 first holds at the first 0x411 after the first closed 0x440 (not the 0x411 before it)",
+         A.contactors_open_at(seq, ep) == 0.25),
+        ("condition 2: closed from the replay's start until then, open after",
+         cw == [(0.0, 0.2)]),
+        ("condition 2: 0x440 0.6 s old -> the marker clears, closed until a closed 0x440 and a 0x411 after it",
+         sw == [(0.0, 0.0), (0.6, 1.05)]),
+        ("condition 2: the contactors open (0x440 reads 6) -> closed; closed again -> open at once, the marker kept",
+         rw == [(0.0, 0.0), (0.2, 0.3)]),
+        ("condition 2: never closed -> never holds", A.contactors_open_at(
+            [c440(0.0, 6), c411(0.05), c440(0.1, 6), c411(0.15)], ep) is None),
+    ]
+    # the supply's journal times (2026-11-30): the first OUT1 / OUT0 at or after each call less 0.5 s
+    sup = {"on": {"epoch_sent": 100.0}, "cut": {"epoch_sent": 90.0}}
+    A.power_times(sup, {"OUT1": [50.0, 99.8, 100.2], "OUT0": [10.0, 90.1, 91.0]}, 80.0)
+    sup2 = {"on": {"epoch_sent": 100.0}}
+    A.power_times(sup2, {"OUT1": [50.0], "OUT0": []}, 80.0)
+    checks += [
+        ("power_times: OUT1 the first at or after the on less 0.5 s, not an earlier one",
+         sup["out1_epoch"] == 99.8 and sup["out1_from_first_frame_s"] == 19.8),
+        ("power_times: OUT0 the first at or after the cut less 0.5 s",
+         sup["out0_epoch"] == 90.1 and sup["out0_from_first_frame_s"] == 10.1),
+        ("power_times: no OUT1 since the on -> None; no cut -> no OUT0",
+         sup2["out1_epoch"] is None and sup2["out0_epoch"] is None),
+    ]
     W = [(2.0, 3.5), (5.0, 60.0)]
     checks += [
         ("gate closed while torque != 0 OR GENE >= 300 rpm, open between, closed again on gen_rpm_ref >= 0",
@@ -110,5 +166,42 @@ def main():
     return 1 if fails else 0
 
 
+MUTANTS = [
+    ("no 0x411 since the marker", "return self.marker and self.since and self.closed",
+     "return self.marker and self.closed"),
+    ("the marker never clears", "if self.marker and ((self.t440 is not None and t - self.t440 > FRESH_S)",
+     "if False and ((self.t440 is not None and t - self.t440 > FRESH_S)"),
+    ("state 6 counts as closed", "self.t440, self.closed = t, s in (11, 12)", "self.t440, self.closed = t, s in (6, 11, 12)"),
+    ("the marker set again on every closed 0x440", "if self.closed and not self.marker:", "if self.closed:"),
+    ("condition 2 left out of the windows", 'or (contactors and not c2.ok(t))))', '))'),
+    ("any OUT1 in the journal", "if sent is not None and t >= sent - 0.5]", "if sent is not None]"),
+]
+
+
+def mutants():
+    src = open(TARGET).read()
+    d = tempfile.mkdtemp(prefix="ab_mut_", dir=os.environ.get("AB_TMP") or gi_paths.scratch("test_autoarm_boot_to_live"))
+    caught = 0
+    try:
+        for name, old, new in MUTANTS:
+            if src.count(old) != 1:
+                print("NOT APPLIED  %s (%d matches)" % (name, src.count(old)))
+                continue
+            p = os.path.join(d, "autoarm_boot_to_live.py")
+            open(p, "w").write(src.replace(old, new, 1))
+            r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], env=dict(os.environ, AB_TARGET=p),
+                               capture_output=True, text=True, timeout=600)
+            ok = r.returncode == 1 and "FAIL" in r.stdout and "Traceback" not in r.stderr
+            caught += ok
+            print("%s  mutant %-44s %s" % ("ok  " if ok else "FAIL", name, "caught" if ok else
+                                          "NOT CAUGHT (exit %d)" % r.returncode), flush=True)
+    finally:
+        gi_paths.remove_tree(d)
+    print("\n%d of %d mutants caught" % (caught, len(MUTANTS)))
+    return 0 if caught == len(MUTANTS) else 1
+
+
 if __name__ == "__main__":
+    if "--mutants" in sys.argv:
+        sys.exit(mutants())
     sys.exit(main())
