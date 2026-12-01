@@ -197,6 +197,15 @@ fat-fingering things. simplicity is generally better."
   `runs/korad_step6_20261130/record.md`. Set in the root-owned
   configuration and in force from the service's restart at 10:32:05 that
   day.
+- **A case may turn the output off and on within itself** (user,
+  2026-11-30: "yes", on the gen-inhibit reviewer's wording). gen-inhibit's
+  auto-arm cases need a power-on, or a power cut, at a set time during a
+  replay, as the truck's relay gives: a cold power-on at key-on, and
+  condition 5's reset with the generator running. K8 allowed a cycle only
+  at a case's entry. The service already accepts these writes from a case,
+  because a case's process descends from the runner that holds the bench
+  (K7). A board reset by such a case is identified again before the next
+  case, as after a cycle at entry.
 - **Status:** validated.
 
 ### K8a. The service turns the output off itself

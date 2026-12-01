@@ -121,6 +121,11 @@ in the supply's hardware (user, 2026-11-29).
     in committed code.
   - Within a case a test may step the setpoint with the output on (for
     example a brownout), each step read back and within the limits.
+  - Within a case a test may also turn the output off and on again at a
+    time it chooses (for example a power cut during a replay). Each change
+    is read back, and each on settles as at a run's start. Such a case
+    counts as one that needs a power cycle: before the next case, the
+    runner identifies the boards again (added 2026-11-30, user).
   - At a run's end, and at a hand release, the output is turned off and
     read back. Off is the supply's idle state: the 12 V feed is off while
     nobody holds the bench. A board may stay powered another way (an X2 with
