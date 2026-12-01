@@ -38,8 +38,10 @@ test_k9_unwritable makes files read-only.
 A mutant is a text edit of service.py, client.py or ka3005p.py, executed
 into the module; an edit whose text is not found exactly once is NOT
 APPLIED and counts as a failure. Files go to this run's own folder
-(_scratch.py), which is also the process's working directory, so the
-sockets' paths stay short.
+(_scratch.py), which is also the process's working directory. The services'
+sockets go to SOCK_DIR, a short absolute folder in the system temp folder
+(2026-11-30), so they stay under AF_UNIX's 108 bytes and do not depend on the
+working directory of a test that imports Bench.
 """
 
 import json
@@ -67,6 +69,23 @@ import _scratch                                    # noqa: E402
 
 ENV = BL.detect_env()
 SCRATCH = _scratch.run_dir("supply") if ENV == "linux" else None
+
+
+def _socket_dir():
+    """The folder for the services' sockets: a short absolute path in the system temp
+    folder (AF_UNIX takes at most 108 bytes, which a scratch path under a deep worktree can
+    pass), made here and removed when this process exits. Absolute, so a test that imports
+    Bench without this file's chdir (test_run_supply.py) does not bind in its working
+    directory: run from a read-only pinned checkout, it was refused there (the
+    charge-interposer tester, 2026-11-30)."""
+    import atexit
+    import tempfile
+    d = tempfile.mkdtemp(prefix="vbsock")
+    atexit.register(_scratch.remove_tree, d)
+    return d
+
+
+SOCK_DIR = _socket_dir() if ENV == "linux" else None
 GI, CI = "tester (gen-inhibit)", "tester (charge-interposer)"
 ME = os.getpid()
 SUPPLY_IDS = {"vid": "0416", "pid": "5011", "serial": "TESTSUPPLY01"}
@@ -136,7 +155,7 @@ class Bench:
             "device": dict(SUPPLY_IDS, interface=0),
             "idn_prefix": "KORAD KA3005P",
             "absolute": {"volts": 14.5, "amps": 0.2},
-            "socket": "%s.sock" % self.name,
+            "socket": os.path.join(SOCK_DIR, "%s.sock" % self.name),
             "log": os.path.join(self.dir, "service.jsonl"),
             "bench_log": self.log,
             "lock_poll_s": 0.05,
@@ -1512,9 +1531,9 @@ def test_client_one_check():
     from the client: the reply is returned as it came."""
     import socket as S
     import threading
-    path = os.path.join(SCRATCH, "stub%d.sock" % os.getpid())
+    path = os.path.join(SOCK_DIR, "stub%d.sock" % os.getpid())
     srv = S.socket(S.AF_UNIX, S.SOCK_STREAM)
-    srv.bind(os.path.relpath(path))
+    srv.bind(path)
     srv.listen(4)
     replies = [{"ok": True, "read_back": {"volts": 9.0, "amps": 0.5}},
                {"ok": True, "read_back": {"on": False}}]
@@ -1528,7 +1547,7 @@ def test_client_one_check():
     t = threading.Thread(target=serve, daemon=True)
     t.start()
     try:
-        c = CL.Supply(GI, ME, socket_path=os.path.relpath(path), timeout_s=5)
+        c = CL.Supply(GI, ME, socket_path=path, timeout_s=5)
         r = c.set(volts=5.0, amps=0.1)
         check(r["read_back"] == replies[0]["read_back"], "set's reply: %s" % r)
         r = c.output(True)
