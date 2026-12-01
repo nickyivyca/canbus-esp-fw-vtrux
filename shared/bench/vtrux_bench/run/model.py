@@ -63,7 +63,7 @@ BARE_SHELLS = ("bash", "bash.exe", "sh", "sh.exe")
 # ota_stops_bench: a suite with an image on the "ota" flasher needs
 # on_flash_failure "stop-bench" (FLASH-SPEC O11: a flash that is not ok stops
 # the bench; the charge-interposer reviewer, 2026-11-11).
-# supply_check: Check.supply is "keep", "cycle" or a SupplyPlan with a setpoint;
+# supply_check: Check.supply is "keep", "cycle", "cycles" or a SupplyPlan with a setpoint;
 # anything but "keep" only on a check of a group that holds the lock (a
 # check that runs side by side in slots never does), and never in an off
 # run (DEVICES-SPEC K8; the K8 runner design, approved 2026-11-30).
@@ -156,7 +156,7 @@ class SupplyPlan:
         return "%.2f V, %.3f A" % (self.volts, self.amps)
 
 
-SUPPLY_CHECK = ("keep", "cycle")
+SUPPLY_CHECK = ("keep", "cycle", "cycles")
 
 
 @dataclasses.dataclass
@@ -201,7 +201,12 @@ class Check:
              settled, then the boards identified again; or a SupplyPlan
              with its own setpoint, cycled to the same way. The next "keep"
              check after an own setpoint cycles back to the run's setpoint
-             ("restored"). Only "keep" in an off run.
+             ("restored"). "cycles": the check turns the output off and on
+             itself (DEVICES-SPEC K8, the bullet of 2026-11-30, for example
+             a power cut during a replay), through from_env()'s client; its
+             entry is as "keep", and before the next check the runner cycles
+             the output and identifies the boards again
+             (supply_run.RunSupply.after). Only "keep" in an off run.
     """
     id: str
     argv: List[str]
@@ -353,7 +358,8 @@ def check_supply_problems(value, needs_lock):
     elif value in SUPPLY_CHECK:
         out = []
     else:
-        return ["supply %r: not \"keep\", \"cycle\" or a SupplyPlan" % (value,)]
+        return ["supply %r: not \"keep\", \"cycle\", \"cycles\" or a "
+                "SupplyPlan" % (value,)]
     if value != "keep" and not needs_lock:
         out.append("supply %r on a check of a group that does not hold the "
                    "lock (such a check may run side by side with another in "

@@ -14,7 +14,11 @@ off run) and the K8 runner design the gen-inhibit reviewer approved on
 2026-11-30, with the charge-interposer reviewer's read: the hand-release
 call in bench_lock.py was cut, so it is not here. test_entry_first is from
 that reviewer's send-back of the same day: a group's first check gets its
-entry before the group's image identify.
+entry before the group's image identify. The test_cycles_* tests are from
+K8's bullet of 2026-11-30 (shared/main c12fb630: a case may turn the output
+off and on itself; the runner identifies the boards again before the next
+case) and the gen-inhibit tester's runner design, accepted by the
+gen-inhibit reviewer the same day with no guard for an undeclared cycle.
 
 Each test makes a Bench (the simulated supply, its by-id link, a scratch
 bench log and the service on its own socket) and runs a small suite of
@@ -223,12 +227,15 @@ def test_settings_keys():
 
 
 def test_validate_supply():
-    """A2: Check.supply is keep, cycle or an own setpoint; anything but keep
+    """A2: Check.supply is keep, cycle, cycles or an own setpoint; anything but keep
     only on a check of a group that holds the lock (never one that runs side
     by side in slots), and never in an off run."""
     with Rig() as rig:
         bad = [
             rig.suite([Group("g", [chk("a", supply="cycle")])]),
+            rig.suite([Group("g", [chk("a", supply="cycles")])]),
+            rig.suite([Group("g", [chk("a", supply="cycles")], needs_lock=True)],
+                      supply=SupplyPlan(off=True)),
             rig.suite([Group("g", [chk("a", supply=SupplyPlan(11.0, 0.2))])]),
             rig.suite([Group("g", [chk("a", supply="cycle")], needs_lock=True)],
                       supply=SupplyPlan(off=True)),
@@ -589,6 +596,100 @@ def test_check_refusal():
               detail(rec, "g/a"))
 
 
+CUT = ("import sys, time; sys.path.insert(0, %r)\n"
+       "from vtrux_bench.run import supply_run as S\n"
+       "c, i = S.from_env()\n"
+       "c.output(False); time.sleep(0.2)\n"
+       "%s\n")
+ON_AGAIN = "p = i['plan']; c.power_up(p['volts'], p['amps']); print('on again')"
+LEFT_OFF = "print('left off')"     # as a check killed during its cut
+
+
+def _identified(rec, fid):
+    return [e for e in rec["events"] if e.get("kind") == "supply-identify"
+            and e.get("check") == fid]
+
+
+def test_cycles_entry():
+    """K8 (2026-11-30): a "cycles" check turns the output off and on itself,
+    as the runner's child (K7). Before the next check the runner cycles at
+    the run's setpoint and identifies the boards again. Can-fail: with no
+    cycle at that entry, the next check starts with no identify."""
+    with Rig() as rig:
+        s = rig.suite([Group("g", [chk("a", CUT % (ROOT, ON_AGAIN),
+                                       supply="cycles"),
+                                   chk("b", judge=sees(rig, True, 12.0))],
+                             needs_lock=True, image="w1")], image=True)
+        eng, rec = rig.run(s)
+        check(verdicts(rec) == {"g/a": "PASS", "g/b": "PASS"},
+              (verdicts(rec), detail(rec, "g/a"), detail(rec, "g/b")))
+        ids = _identified(rec, "g/b")
+        check(ids and all(e["ok"] for e in ids),
+              "g/b started with no identify: %s" % ids)
+        whats = [c["what"] for c in rec["supply"]["calls"]
+                 if c["at"] == "entry g/b"]
+        check(whats == ["power_up 12.00 V, 0.200 A"], whats)
+        # the check's own off and on are in the holder's journal (K9)
+        cmds = commands(journal(eng))
+        check(cmds.count("OUT1") == 3 and cmds.count("OUT0") >= 4, cmds)
+
+
+def test_cycles_killed():
+    """K8 (2026-11-30): a "cycles" check that ends with the output off (as
+    one killed during its cut) still gets the cycle and the identify at the
+    next entry, which runs; not a mismatch NOT-RUN."""
+    with Rig() as rig:
+        s = rig.suite([Group("g", [chk("a", CUT % (ROOT, LEFT_OFF),
+                                       supply="cycles"),
+                                   chk("b", judge=sees(rig, True, 12.0))],
+                             needs_lock=True, image="w1")], image=True)
+        eng, rec = rig.run(s)
+        check(verdicts(rec) == {"g/a": "PASS", "g/b": "PASS"},
+              (verdicts(rec), detail(rec, "g/b")))
+        check(_identified(rec, "g/b"), "no identify before g/b")
+        dirty = [e for e in rec["events"] if e.get("kind") == "supply-dirty"]
+        check([e.get("check") for e in dirty] == ["g/a"], dirty)
+
+
+def test_cycles_group():
+    """K8 (2026-11-30): a "cycles" check that is a group's last and leaves
+    the output off: before the group's identify after its checks the output
+    is read back and cycled, so the identify reads the board and the
+    group's results are not VOID. The next group's entry still cycles and
+    identifies."""
+    with Rig() as rig:
+        s = rig.suite([Group("g", [chk("a", CUT % (ROOT, LEFT_OFF),
+                                       supply="cycles")],
+                             needs_lock=True, image="w1"),
+                       Group("h", [chk("b", judge=sees(rig, True, 12.0))],
+                             needs_lock=True, image="w1")], image=True)
+        eng, rec = rig.run(s)
+        check(verdicts(rec) == {"g/a": "PASS", "h/b": "PASS"},
+              (verdicts(rec), detail(rec, "g/a")))
+        check(not [e for e in rec["events"] if e.get("kind") == "void-group"],
+              "a group VOID")
+        grp = [c for c in rec["supply"]["calls"] if c["at"] == "group g"]
+        check([c["what"] for c in grp][-1:] == ["power_up 12.00 V, 0.200 A"],
+              grp)
+        check(_identified(rec, "h/b"), "no identify before h/b")
+
+
+def test_cycles_pause():
+    """K8, K8a: a pause after a "cycles" check. The resume reads the output
+    back as now, and the next entry still cycles and identifies."""
+    with Rig() as rig:
+        code = CUT % (ROOT, ON_AGAIN + "\n" + PAUSE_CODE)
+        s = rig.suite([Group("g", [chk("a", code, supply="cycles"),
+                                   chk("b", judge=sees(rig, True, 12.0))],
+                             needs_lock=True, image="w1")], image=True)
+        eng, rec = _pause_run(rig, s, lambda: None)
+        check(verdicts(rec) == {"g/a": "PASS", "g/b": "PASS"},
+              (verdicts(rec), detail(rec, "g/a"), detail(rec, "g/b")))
+        res = [c for c in rec["supply"]["calls"] if c["at"] == "resume"]
+        check(res and res[0]["ok"] and res[0]["reading"][0] == "kept", res)
+        check(_identified(rec, "g/b"), "no identify before g/b")
+
+
 def test_hello_masked():
     """D1: the record keeps the service's protocol, limits and settle
     tolerance from hello, and not the supply's identity (its serial)."""
@@ -633,7 +734,9 @@ TESTS = [test_need_plan, test_need_setting, test_settings_keys,
          test_off_entry, test_entry_stops, test_entry_first, test_resume,
          test_resume_stops,
          test_end_off, test_end_line, test_lost_skip, test_journal,
-         test_check_env, test_check_refusal, test_hello_masked,
+         test_check_env, test_check_refusal, test_cycles_entry,
+         test_cycles_killed, test_cycles_group, test_cycles_pause,
+         test_hello_masked,
          test_index_mode, test_no_bench_no_supply]
 
 
@@ -677,6 +780,12 @@ MUTANTS = {
     "test_journal": _rule("journal"),
     "test_check_env": _rule("check_env"),
     "test_check_refusal": _rule("check_refusal"),
+    "test_cycles_entry": _rule("dirty_entry"),
+    "test_cycles_killed": _rule("cycles_after"),
+    "test_cycles_group": _rule("dirty_group"),
+    # the run never marked dirty by a "cycles" check: the pause's next
+    # entry reads the output back and identifies nothing
+    "test_cycles_pause": _rule("cycles_after"),
     "test_hello_masked": _rule("hello_masked"),
     "test_index_mode": _set(R, "SUPPLY_LINE", False),
     # the supply resolved and started for a run with no bench group
