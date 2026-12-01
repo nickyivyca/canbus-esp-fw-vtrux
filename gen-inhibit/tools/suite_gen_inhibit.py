@@ -868,6 +868,14 @@ def suite(settings):
     for name, why in IDLE_UNSAFE.items():
         images[name].idle_safe = False
         images[name].note += "; not safe to leave idle: " + why
+    # C1r and C1 upload wican_rt while wican_man runs (gen-inhibit reviewer, ruling (a), 2026-12-01),
+    # and the boot after the cut tells the two apart only by elf_sha256. One ELF is refused here,
+    # before the take (run gen-inhibit-bench_20261201T131347_174a: the prod stand-in it uploaded
+    # was _man's ELF, and upload_cut_probe refused at the upload, with the bench taken).
+    if images["wican_rt"].expect == images["wican_man"].expect:
+        raise ValueError("C1r and C1 upload wican_rt while wican_man runs, and the two are one ELF "
+                         "(elf_sha256 %s...): the boot after the cut cannot tell them apart"
+                         % images["wican_man"].expect[:8])
 
     env0 = {"GI_OUT": "{outdir}", "GI_RUNS_DIR": "{outdir}", "GI_COMMIT": commit, "REVERSE_IT_DIR": "{reverse_it}",
             "GI_IMAGES": "{gi_images}", "GI_WICAN_SSID": ssid, "INTERPOSER_CODE": "{interposer_code}",
@@ -991,19 +999,20 @@ def suite(settings):
             for cid, t in (("A1", 1800), ("A2", 1200), ("A3", 3600), ("B", 1200))]),
         # C1r (the auto-arm supply batch, gen-inhibit reviewer, 2026-11-30): upload_cut_probe.py's kill kind,
         # the rehearsal of spec 12.4's "a power cut during an OTA upload" (not a spec row; user, 2026-11-30:
-        # a rehearsal for our own testing, because the USB recovery is not set up yet). The prod stand-in is
-        # uploaded and cut at 50 % ACKed, then /system_reboot; two runs; judged on the script's exit.
+        # a rehearsal for our own testing, because the USB recovery is not set up yet). wican_rt is
+        # uploaded (ruling (a), 2026-12-01; the prod stand-in before) and cut at 50 % ACKed, then
+        # /system_reboot; two runs; judged on the script's exit.
         # C1, that row: the powercut kind at 25 % and 75 % ACKed, the check turning the output off and on
         # itself (supply "cycles").
         Group("upload_cut", needs_lock=True, image=["wican_man", "x2_app"], checks=[
             chk("C1r", "baseline_b_hand.sh", ["C1r"], None,
                 [f % n for n in (1, 2) for f in ("C1r_upload_cut_kill_at0.5_run%d.txt",
                                                  "C1r_upload_cut_kill_at0.5_run%d.json")],
-                1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}),
+                1800),
             chk("C1", "baseline_b_hand.sh", ["C1"], None,
                 [f % (at, n) for at, n in (("0.25", 1), ("0.75", 2)) for f in (
                     "C1_upload_cut_powercut_at%s_run%d.txt", "C1_upload_cut_powercut_at%s_run%d.json")],
-                1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}, supply="cycles")]),
+                1800, supply="cycles")]),
     ]
 
     return Suite(

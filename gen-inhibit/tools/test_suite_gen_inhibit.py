@@ -429,19 +429,41 @@ def test_suites(settings, shas):
           hand_sh.count('img_in "$W/build/man" ""') == 3 and 'img() { img_in "$W/build/$1"; }' in otag_sh
           and "build-tester" not in hand_sh.replace("build-tester-*", "") and "build-tester" not in otag_sh, "")
     # C1r (the auto-arm supply batch, 2026-11-30): upload_cut_probe.py's rehearsal, in its own group on
-    # _man with the X2 on its app, the prod stand-in uploaded, the output kept on
+    # _man with the X2 on its app, _rt uploaded (ruling (a), 2026-12-01), the output kept on
     uc = [gg for gg in bench.groups if gg.name == "upload_cut"]
     c1r = [c for gg in uc for c in gg.checks if c.id == "C1r"]
     check("bench: upload_cut holds the lock on wican_man and x2_app; C1r is baseline_b_hand.sh's C1r step",
           uc and uc[0].needs_lock and uc[0].image_list == ["wican_man", "x2_app"] and len(c1r) == 1
           and c1r[0].argv[1].endswith("/baseline_b_hand.sh") and c1r[0].argv[2:] == ["C1r"],
           uc and (uc[0].image_list, c1r and c1r[0].argv))
-    check("bench: C1r gets the prod build folder, judged on its exit, keeps the output on, declares its 4 records",
-          c1r and c1r[0].env.get("GI_PROD_DIR") == "{gi_prod_dir}" and c1r[0].judge.__name__ == "exit_code_judge"
+    check("bench: C1r has no prod build folder, is judged on its exit, keeps the output on, declares its 4 records",
+          c1r and "GI_PROD_DIR" not in c1r[0].env and c1r[0].judge.__name__ == "exit_code_judge"
           and c1r[0].supply == "keep"
           and sorted(o for o in c1r[0].outputs if o.startswith("C1r_")) == sorted(
               "C1r_upload_cut_kill_at0.5_run%d.%s" % (n, x) for n in (1, 2) for x in ("txt", "json")),
           c1r and (c1r[0].env.get("GI_PROD_DIR"), c1r[0].supply, c1r[0].outputs))
+    # ruling (a), 2026-12-01: C1r and C1 upload _rt (build/rt/ of the commit) while _man runs, and the
+    # suite refuses, before the take, an _rt with _man's ELF (run gen-inhibit-bench_20261201T131347_174a:
+    # the prod stand-in was _man's ELF, and upload_cut_probe refused at the upload, the bench taken)
+    step = hand_sh[hand_sh.index("    C1r|C1)"):]
+    step = step[:step.index(";;")]
+    check("baseline_b_hand.sh: C1r and C1 upload _rt from build/rt/ while _man runs; no GI_PROD_DIR",
+          'M=$(img_in "$W/build/man" "") && P=$(img_in "$W/build/rt" "_rt")' in step
+          and '--image "$M" --other "$P"' in step and "GI_PROD_DIR" not in step, step[:300])
+    rt_bin = bench.images["wican_rt"].params["bin"]
+    with open(rt_bin, "rb") as f:
+        rt_keep = f.read()
+    try:
+        with open(bench.images["wican_man"].params["bin"], "rb") as f:
+            man_bytes = f.read()
+        with open(rt_bin, "wb") as f:
+            f.write(man_bytes)
+        e = raises(lambda: SG.bench(settings), ValueError)
+    finally:
+        with open(rt_bin, "wb") as f:
+            f.write(rt_keep)
+    check("bench: a wican_rt with wican_man's elf_sha256 refuses the suite (before the take), naming C1r and C1",
+          e is not None and "C1r and C1" in str(e) and shas["wican_man"][:8] in str(e), e)
     # the auto-arm supply batch, part 2 (2026-11-30): the auto-arm image, marked idle-unsafe with wican_man as
     # the WiCAN's idle-safe image; its power cases and C1 turn the output off and on themselves ("cycles")
     check("bench: wican_autoarm is the autoarm variant, marked not idle-safe; the WiCAN's idle-safe image is wican_man",
@@ -462,9 +484,9 @@ def test_suites(settings, shas):
                                 and " autoarm " in c.env.get("GI_PW_IMAGE", "") for i, c in aac.items()),
           {i: (c.argv[2:], c.supply, c.env.get("GI_PW_IMAGE")) for i, c in aac.items()})
     c1 = [c for gg in uc for c in gg.checks if c.id == "C1"]
-    check("bench: C1 follows C1r in upload_cut: the C1 step, the prod folder, supply cycles, its 4 records",
+    check("bench: C1 follows C1r in upload_cut: the C1 step, no prod folder, supply cycles, its 4 records",
           uc and [c.id for c in uc[0].checks] == ["C1r", "C1"] and c1 and c1[0].argv[2:] == ["C1"]
-          and c1[0].env.get("GI_PROD_DIR") == "{gi_prod_dir}" and c1[0].supply == "cycles"
+          and "GI_PROD_DIR" not in c1[0].env and c1[0].supply == "cycles"
           and sorted(o for o in c1[0].outputs if o.startswith("C1_")) == sorted(
               "C1_upload_cut_powercut_at%s_run%d.%s" % (at, n, x) for at, n in (("0.25", 1), ("0.75", 2))
               for x in ("txt", "json")), c1 and (c1[0].argv, c1[0].supply, c1[0].outputs))
