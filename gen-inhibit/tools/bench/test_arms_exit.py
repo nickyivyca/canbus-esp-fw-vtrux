@@ -20,8 +20,9 @@ the script exit 1 once the rest have run, and every arm still runs.
   baseline_b_hand.sh F5       no judge (2026-11-27): unacked_bench.py's exit 0, 1 or 2 is the
                               script's; GI_F5_PLAN passes --plan; with B2app, a failed arm still 1
   baseline_b_hand.sh C1r, C1  upload_cut_probe.py (2026-11-30), two runs each: C1r --kind kill at
-                              0.5 twice, C1 --kind powercut at 0.25 and 0.75; _man running, the
-                              prod stand-in uploaded; a run exiting 1 -> exit 1 after the other
+                              0.5 twice, C1 --kind powercut at 0.25 and 0.75; _man running, _rt
+                              (build/rt) uploaded, never GI_PROD_DIR's image (ruling (a),
+                              2026-12-01); a run exiting 1 -> exit 1 after the other
                               runs; a refused run (2) -> exit 1 and no further run
   baseline_b_hand.sh A1-A3, B autoarm_supply_cases.py (2026-11-30): no judge, so its exit 0, 1
                               or 3 is the script's, with --case, the power line and the folder;
@@ -145,12 +146,14 @@ def main():
         check("F5: no GI_F5_PLAN, no --plan (the full plan)", args != "(not run)" and "--plan" not in args, args)
         rc, n, text = case(tmp, "B2app F5", "baseline_b_hand.sh", ["B2app", "F5"], 3, fail_at=2)
         check("B2app then F5 passing: a failed B2 arm still exits 1", rc == 1, (rc, text))
-        # C1r and C1 (2026-11-30): upload_cut_probe.py, _man running, the prod stand-in uploaded
+        # C1r and C1 (2026-11-30): upload_cut_probe.py, _man running, _rt uploaded (ruling (a), 2026-12-01;
+        # the prod stand-in before, which was _man's ELF). GI_PROD_DIR is still set here, to show it is not read.
         man = os.path.join(tmp, "imgs", "build", "man")
+        rt = os.path.join(tmp, "imgs", "build", "rt")
         prod = os.path.join(tmp, "prod")
-        for d in (man, prod):
+        for d, name in ((man, "wican-fw_obd_man.bin"), (rt, "wican-fw_obd_man_rt.bin"), (prod, "wican-fw_obd_man.bin")):
             os.makedirs(d)
-            open(os.path.join(d, "wican-fw_obd_man.bin"), "wb").write(b"\xe9")
+            open(os.path.join(d, name), "wb").write(b"\xe9")
 
         def uc(step, fail_at=0, uc_rc=1):
             k = len(glob.glob(os.path.join(tmp, "uc*")))
@@ -163,9 +166,10 @@ def main():
         for step, kind, ats in (("C1r", "kill", ("0.5", "0.5")), ("C1", "powercut", ("0.25", "0.75"))):
             rc, lines, text = uc(step)
             want = all("--image %s" % T.fw(os.path.join(man, "wican-fw_obd_man.bin")) in l and
-                       "--other %s" % T.fw(os.path.join(prod, "wican-fw_obd_man.bin")) in l for l in lines)
+                       "--other %s" % T.fw(os.path.join(rt, "wican-fw_obd_man_rt.bin")) in l for l in lines)
             check("%s: two runs, every one exit 0 -> exit 0" % step, rc == 0 and len(lines) == 2, (rc, lines, text))
-            check("%s: --kind %s at %s, _man running, the prod stand-in uploaded" % (step, kind, " and ".join(ats)),
+            check("%s: --kind %s at %s, _man running, _rt from build/rt uploaded (not GI_PROD_DIR's)"
+                  % (step, kind, " and ".join(ats)),
                   want and [l.split("--kind ")[1].split()[0] for l in lines] == [kind, kind]
                   and tuple(l.split("--at ")[1].split()[0] for l in lines) == ats, lines)
             check("%s: each run its own record" % step, len(set(l.split("--out ")[1].split()[0] for l in lines)) == 2,

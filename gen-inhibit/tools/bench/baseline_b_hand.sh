@@ -14,9 +14,10 @@
 # <step>, on the auto-arm image, each cycle's records and <step>_summary.json in $D. It has no
 # judge, so its exit (0, 1, or 3 for a supply refusal) is the script's, after the others'.
 #
-# C1r and C1 (2026-11-30, the auto-arm supply batch) are upload_cut_probe.py: an upload of the
-# prod stand-in (GI_PROD_DIR) cut part way on the _man image, then the next boot and two full
-# uploads, back to _man. C1r, the rehearsal (not a spec row; user, 2026-11-30): --kind kill at
+# C1r and C1 (2026-11-30, the auto-arm supply batch) are upload_cut_probe.py: an upload of
+# _rt (build/rt/ of $C) cut part way on the _man image, then the next boot and two full
+# uploads, back to _man. _rt, not the prod stand-in, since 2026-12-01 (gen-inhibit reviewer,
+# ruling (a)): the prod stand-in and _man are one ELF, so the probe refused the upload. C1r, the rehearsal (not a spec row; user, 2026-11-30): --kind kill at
 # 50 %, then /system_reboot, two runs. C1, spec 12.4 "a power cut during an OTA upload":
 # --kind powercut at 25 % and at 75 %, one run each, through the bench supply (VTRUX_SUPPLY,
 # so the suite marks the check supply "cycles"). Either exits 1 when a run fails.
@@ -149,9 +150,9 @@ for s in "$@"; do
         > "$D/${s}_autoarm_supply_cases.txt" 2>&1; rc=$?; echo "$s exit $rc"
       red "$D/${s}_autoarm_supply_cases.txt"
       [ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;
-    C1r|C1)   # upload_cut_probe.py (2026-11-30): the _man image runs; the prod stand-in is uploaded
+    C1r|C1)   # upload_cut_probe.py (2026-11-30): the _man image runs; _rt is uploaded (ruling (a), 2026-12-01)
       [ -n "$W" ] || { echo "$s needs GI_IMAGES"; exit 2; }
-      M=$(img_in "$W/build/man" "") && P=$(img_in "${GI_PROD_DIR:?set GI_PROD_DIR (the prod build folder)}" "") || exit 2
+      M=$(img_in "$W/build/man" "") && P=$(img_in "$W/build/rt" "_rt") || exit 2
       if [ "$s" = C1r ]; then RUNS="kill:0.5:1 kill:0.5:2"; else RUNS="powercut:0.25:1 powercut:0.75:2"; fi
       for r in $RUNS; do
         k=${r%%:*}; rest=${r#*:}; at=${rest%%:*}; n=${rest#*:}

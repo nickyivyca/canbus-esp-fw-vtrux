@@ -407,7 +407,8 @@ MUTANTS = [
     ("C1r: on the rxq image", 'Group("upload_cut", needs_lock=True, image=["wican_man", "x2_app"], checks=[',
      'Group("upload_cut", needs_lock=True, image=["wican_rxq", "x2_app"], checks=['),
     ("C1r: runs C1's step", 'chk("C1r", "baseline_b_hand.sh", ["C1r"], None,', 'chk("C1r", "baseline_b_hand.sh", ["C1"], None,'),
-    ("C1r: no prod folder", '1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}),', '1800),'),
+    ("C1r: the prod folder back (ruling (a), 2026-12-01)", '                1800),\n            chk("C1", ',
+     '                1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}),\n            chk("C1", '),
     ("C1r: a record not declared", '"C1r_upload_cut_kill_at0.5_run%d.json")]', ')]'),
     ("B27: the old skip reason", '"by hand for one last manual run later (user, 2026-11-30, option (a))")',
      '"by hand for one last manual run later")'),
@@ -428,9 +429,13 @@ MUTANTS = [
     ("autoarm: the summary not declared", '["%s_autoarm_supply_cases.txt" % cid, "%s_summary.json" % cid]',
      '["%s_autoarm_supply_cases.txt" % cid]'),
     ("autoarm: no variant for the image", '    "wican_autoarm": "autoarm",     # boots', '    "wican_autoarm": "man",     # boots'),
-    ("C1: keeps the output on", '1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}, supply="cycles")]),',
-     '1800, env={"GI_PROD_DIR": "{gi_prod_dir}"})]),'),
+    ("C1: keeps the output on", '1800, supply="cycles")]),', '1800)]),'),
     ("C1: runs C1r's step", 'chk("C1", "baseline_b_hand.sh", ["C1"], None,', 'chk("C1", "baseline_b_hand.sh", ["C1r"], None,'),
+    # C1r and C1 upload wican_rt (gen-inhibit reviewer, ruling (a), 2026-12-01)
+    ("C1: the prod folder back", '1800, supply="cycles")]),',
+     '1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}, supply="cycles")]),'),
+    ("C1r and C1: a wican_rt with wican_man's ELF is not refused",
+     '    if images["wican_rt"].expect == images["wican_man"].expect:\n', '    if False:\n'),
 ]
 
 
