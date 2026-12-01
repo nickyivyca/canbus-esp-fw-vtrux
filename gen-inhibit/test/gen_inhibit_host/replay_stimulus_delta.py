@@ -56,6 +56,14 @@ NOTE_SHUTDOWN_AT_KEYON = (
     "inverter lost 21.0 s latched, cleared at 49.1 s. Do NOT narrow this window: "
     "replay-inverter-lost-keyon starts at 20.5 s and misses the event entirely.")
 
+# A log named with a "/" is a path from the reverse-it root, not a file in projects/vtrux/logs.
+# vtrux_20260403_194203_T2.log, a desktop bench replay, left projects/vtrux/logs on 2026-11-28
+# (owner: "lets quarantine it with the others"); its only copy, byte-identical (SHA-1
+# 7277db55...), is in the quarantine folder below (its README). The scenario's header names
+# the log by its base name, so the scenario is unchanged. Found when H failed on 24231b34
+# (run gen-inhibit-emulated_20261130T210547_6240: FileNotFoundError).
+BENCH_REPLAY_T2 = "android-app/notes/artifacts/vtrux_bench_replay_captures/20260403/vtrux_20260403_194203_T2.log"
+
 REPLAYS = [
     ("replay-genrun-stop", "vtrux_20260719_190019_T4.log", 2, 0, 220, None),
     ("replay-healthy-engine-off", "vtrux_20260323_220148_T0.log", 1, 0, 300, None),
@@ -65,7 +73,7 @@ REPLAYS = [
     ("replay-bus-sleeps", "vtrux_20260802_123318_T0.log", 2, 0, 161, None),
     ("replay-rekey-short", "vtrux_crankover_bug_investigation.log", 2, 0, 240,
      None),
-    ("replay-bench-frame-loss", "vtrux_20260403_194203_T2.log", 2, 0, 176, None),
+    ("replay-bench-frame-loss", BENCH_REPLAY_T2, 2, 0, 176, None),
     ("replay-rekey-long", "vtrux_20260513_174225_T4.log", 57, 0, 224, None),
     ("replay-inverter-lost-keyon", "vtrux_20260714_112312_T2.log", 2, 20.5, 7.7,
      None),
@@ -108,8 +116,9 @@ def read_scn(path):
 
 def regen(name, log, chan, at, dur, note, ldir, pdir):
     out = os.path.join(SCN, name + ".scn")
+    src = os.path.join(pdir, *log.split("/")) if "/" in log else os.path.join(ldir, log)
     cmd = [sys.executable, os.path.join(HERE, "from_capture.py"),
-           os.path.join(ldir, log), "--project-dir", pdir, "--channel", str(chan),
+           src, "--project-dir", pdir, "--channel", str(chan),
            "--at", str(at), "--for", str(dur), "--out", out]
     if note:
         cmd += ["--note", note]
