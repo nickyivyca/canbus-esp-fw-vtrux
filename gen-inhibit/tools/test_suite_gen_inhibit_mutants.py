@@ -390,6 +390,16 @@ MUTANTS = [
     ("example: no supply key", '  "supply": {"socket": "/run/vtrux-supply/supply.sock"},\n', '', EXAMPLE),
     ("example: another socket", '"supply": {"socket": "/run/vtrux-supply/supply.sock"}',
      '"supply": {"socket": "/run/vtrux-supply/other.sock"}', EXAMPLE),
+    # C1r and B27 (the auto-arm supply batch, gen-inhibit reviewer, 2026-11-30)
+    ("C1r: no upload_cut group", 'Group("upload_cut", needs_lock=True, image=["wican_man", "x2_app"], checks=[',
+     'Group("upload_cut_off", needs_lock=True, image=["wican_man", "x2_app"], checks=['),
+    ("C1r: on the rxq image", 'Group("upload_cut", needs_lock=True, image=["wican_man", "x2_app"], checks=[',
+     'Group("upload_cut", needs_lock=True, image=["wican_rxq", "x2_app"], checks=['),
+    ("C1r: runs C1's step", 'chk("C1r", "baseline_b_hand.sh", ["C1r"], None,', 'chk("C1r", "baseline_b_hand.sh", ["C1"], None,'),
+    ("C1r: no prod folder", '1800, env={"GI_PROD_DIR": "{gi_prod_dir}"})]),', '1800)]),'),
+    ("C1r: a record not declared", '"C1r_upload_cut_kill_at0.5_run%d.json")]', ')]'),
+    ("B27: the old skip reason", '"by hand for one last manual run later (user, 2026-11-30, option (a))")',
+     '"by hand for one last manual run later")'),
 ]
 
 

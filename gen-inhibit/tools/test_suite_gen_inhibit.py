@@ -421,8 +421,24 @@ def test_suites(settings, shas):
           and "build/man2" not in hand_sh, "")
     # port stage (b), 2026-11-28: every image in build/<variant> (shared/tools R31), none in build-tester-*
     check("baseline_b_hand.sh and baseline_b_otagroup.sh: the images in build/<variant>, none in build-tester-*",
-          hand_sh.count('img_in "$W/build/man" ""') == 2 and 'img() { img_in "$W/build/$1"; }' in otag_sh
+          hand_sh.count('img_in "$W/build/man" ""') == 3 and 'img() { img_in "$W/build/$1"; }' in otag_sh
           and "build-tester" not in hand_sh.replace("build-tester-*", "") and "build-tester" not in otag_sh, "")
+    # C1r (the auto-arm supply batch, 2026-11-30): upload_cut_probe.py's rehearsal, in its own group on
+    # _man with the X2 on its app, the prod stand-in uploaded, the output kept on
+    uc = [gg for gg in bench.groups if gg.name == "upload_cut"]
+    c1r = [c for gg in uc for c in gg.checks if c.id == "C1r"]
+    check("bench: upload_cut holds the lock on wican_man and x2_app; C1r is baseline_b_hand.sh's C1r step",
+          uc and uc[0].needs_lock and uc[0].image_list == ["wican_man", "x2_app"] and len(c1r) == 1
+          and c1r[0].argv[1].endswith("/baseline_b_hand.sh") and c1r[0].argv[2:] == ["C1r"],
+          uc and (uc[0].image_list, c1r and c1r[0].argv))
+    check("bench: C1r gets the prod build folder, judged on its exit, keeps the output on, declares its 4 records",
+          c1r and c1r[0].env.get("GI_PROD_DIR") == "{gi_prod_dir}" and c1r[0].judge.__name__ == "exit_code_judge"
+          and c1r[0].supply == "keep"
+          and sorted(o for o in c1r[0].outputs if o.startswith("C1r_")) == sorted(
+              "C1r_upload_cut_kill_at0.5_run%d.%s" % (n, x) for n in (1, 2) for x in ("txt", "json")),
+          c1r and (c1r[0].env.get("GI_PROD_DIR"), c1r[0].supply, c1r[0].outputs))
+    check("bench: B27's skip names the user's ruling of 2026-11-30 (no WiCAN USB, option (a))",
+          "2026-11-30" in SG.B27_SKIP and "option (a)" in SG.B27_SKIP, SG.B27_SKIP)
     b21 = [c for g in bench.groups for c in g.checks if c.id == "B21"]
     check("bench: B21's image is the man variant's, {gi_images}/build/man/<its file>",
           b21 and b21[0].argv[2] == "{gi_images}/build/man/wican-fw_obd_t.bin", b21 and b21[0].argv)

@@ -8,7 +8,14 @@
 #   GI_PW_IMAGE="image e3d9437 _man (md5 95977df0, elf 25f50ac0)" GI_WICAN_POWER=<how the WiCAN is powered> \
 #   [GI_OUT=<dir>] \
 #   bash baseline_b_hand.sh <step> ...
-#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5
+#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1
+#
+# C1r and C1 (2026-11-30, the auto-arm supply batch) are upload_cut_probe.py: an upload of the
+# prod stand-in (GI_PROD_DIR) cut part way on the _man image, then the next boot and two full
+# uploads, back to _man. C1r, the rehearsal (not a spec row; user, 2026-11-30): --kind kill at
+# 50 %, then /system_reboot, two runs. C1, spec 12.4 "a power cut during an OTA upload":
+# --kind powercut at 25 % and at 75 %, one run each, through the bench supply (VTRUX_SUPPLY,
+# so the suite marks the check supply "cycles"). Either exits 1 when a run fails.
 #
 # F4 (2026-11-27) is the RESPOND entry measurement: nine e4 arms, RESPOND POSTed into live
 # traffic, six of them polled at 2 Hz. It needs the X2 on its own image.
@@ -38,7 +45,8 @@ export GI_WICAN_SSID=${GI_WICAN_SSID:-$(grep -o 'SoftAP `WiCAN_[0-9a-fA-F]*`' fi
 G=$A
 GD=$(hpath "$PWD/$DATA")
 # The WiCAN's power as given (gen-inhibit reviewer, 2026-11-16): the records said "USB unplugged"
-# whatever the bench had; the WiCAN's USB is plugged at 1-3.1 on madhouse-debian.
+# whatever the bench had. From 2026-11-30 the WiCAN is on the bench supply's 12 V, with its USB
+# unplugged (user, 2026-11-30); the settings' gi_wican_power says so.
 [ -n "${GI_WICAN_POWER:-}" ] || { echo "baseline_b_hand.sh needs GI_WICAN_POWER (how the WiCAN is powered, as read on the bench by a person; 2026-11-16): nothing run"; exit 2; }
 PW_APP="$GI_WICAN_POWER; no WiCAN console capture; $GI_PW_IMAGE; X2 756d6714 not held"
 PW_HELD="$GI_WICAN_POWER; no WiCAN console capture; $GI_PW_IMAGE; X2 756d6714 held in ROM (x2_hold.py)"
@@ -47,6 +55,7 @@ PW_HELD="$GI_WICAN_POWER; no WiCAN console capture; $GI_PW_IMAGE; X2 756d6714 he
 # PASS on exit 0 while every arm failed (6926fb0 re-run 2, a Wi-Fi outage).
 # The judged steps are judged from their own outputs and are not counted.
 ARMS_FAILED=0
+CUT_FAILED=0
 e4() {   # e4 <name> <args...>: one e4 arm, as B2 on e3d9437
   local n=$1; shift
   $PY -B "$G/e4_device_calibration.py" --arm idle --offset-us 500 "$@" --out "$D/$n.json" > "$D/$n.txt" 2>&1
@@ -131,9 +140,23 @@ for s in "$@"; do
       GI_RUNS_DIR=$D $PY -B $A/unacked_bench.py ${GI_F5_PLAN:+--plan "$GI_F5_PLAN"} \
         > "$D/F5_unacked_bench.txt" 2>&1; F5_RC=$?; echo "F5 exit $F5_RC"
       red "$D/F5_unacked_bench.txt" ;;
+    C1r|C1)   # upload_cut_probe.py (2026-11-30): the _man image runs; the prod stand-in is uploaded
+      [ -n "$W" ] || { echo "$s needs GI_IMAGES"; exit 2; }
+      M=$(img_in "$W/build/man" "") && P=$(img_in "${GI_PROD_DIR:?set GI_PROD_DIR (the prod build folder)}" "") || exit 2
+      if [ "$s" = C1r ]; then RUNS="kill:0.5:1 kill:0.5:2"; else RUNS="powercut:0.25:1 powercut:0.75:2"; fi
+      for r in $RUNS; do
+        k=${r%%:*}; rest=${r#*:}; at=${rest%%:*}; n=${rest#*:}
+        o="$D/${s}_upload_cut_${k}_at${at}_run$n"
+        $PY -B $A/upload_cut_probe.py --kind "$k" --image "$M" --other "$P" --at "$at" --out "$o.json" \
+          > "$o.txt" 2>&1; rc=$?; echo "$s $k at $at run $n exit $rc"
+        red "$o.txt"
+        [ $rc -eq 0 ] || CUT_FAILED=$((CUT_FAILED + 1))
+        [ $rc -ne 2 ] || break          # refused: the device is not as the next run needs
+      done ;;
     *) echo "unknown step $s"; exit 2 ;;
   esac
 done
 echo "== $(date +%H:%M:%S) done"
 [ "$ARMS_FAILED" -eq 0 ] || { echo "$ARMS_FAILED B2 or F4 arm(s) exited non-zero"; exit 1; }
 [ "${F5_RC:-0}" -eq 0 ] || { echo "F5 exited $F5_RC"; exit "$F5_RC"; }
+[ "$CUT_FAILED" -eq 0 ] || { echo "$CUT_FAILED upload cut run(s) exited non-zero"; exit 1; }

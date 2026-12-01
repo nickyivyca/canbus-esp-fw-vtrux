@@ -281,7 +281,8 @@ def kvaser_link_down(settings, logdir):
     return got
 
 
-B27_SKIP ="needs the user at the bench, USB plugged in (deferred by the user 2026-10-17, paired with the WiCAN config reset)"
+B27_SKIP = ("needs the WiCAN's USB: the USB console checks stay out of the suite, and the user plugs the USB in "
+            "by hand for one last manual run later (user, 2026-11-30, option (a))")
 
 # No check captures the host's Wi-Fi since topic (E) (spec 3 and 9.3, user 2026-11-19: B11raw judged
 # in the request-to-reply window, B21 at the client), so the capture checks and their skip on a host
@@ -961,6 +962,15 @@ def suite(settings):
             chk("B22", "baseline_b22.sh", [], judged("B22"),
                 ["B22_case3_%s_man_a.txt" % C, "B22_case3_%s_man_b.txt" % C], 1800),
             Check(id="B27", argv=["true"], skip=B27_SKIP)]),
+        # C1r (the auto-arm supply batch, gen-inhibit reviewer, 2026-11-30): upload_cut_probe.py's kill kind,
+        # the rehearsal of spec 12.4's "a power cut during an OTA upload" (not a spec row; user, 2026-11-30:
+        # a rehearsal for our own testing, because the USB recovery is not set up yet). The prod stand-in is
+        # uploaded and cut at 50 % ACKed, then /system_reboot; two runs; judged on the script's exit.
+        Group("upload_cut", needs_lock=True, image=["wican_man", "x2_app"], checks=[
+            chk("C1r", "baseline_b_hand.sh", ["C1r"], None,
+                [f % n for n in (1, 2) for f in ("C1r_upload_cut_kill_at0.5_run%d.txt",
+                                                 "C1r_upload_cut_kill_at0.5_run%d.json")],
+                1800, env={"GI_PROD_DIR": "{gi_prod_dir}"})]),
     ]
 
     return Suite(

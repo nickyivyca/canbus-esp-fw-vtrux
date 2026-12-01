@@ -52,6 +52,16 @@ MUTANTS = [
     ("hand: F5 before the B2 check, a failed arm lost", HAND,
      '[ "$ARMS_FAILED" -eq 0 ] || { echo "$ARMS_FAILED B2 or F4 arm(s) exited non-zero"; exit 1; }\n[ "${F5_RC:-0}" -eq 0 ] || { echo "F5 exited $F5_RC"; exit "$F5_RC"; }',
      '[ "${F5_RC:-0}" -eq 0 ] || { echo "F5 exited $F5_RC"; exit "$F5_RC"; }\nexit 0'),
+    # C1r and C1 (2026-11-30): upload_cut_probe.py's runs
+    ("hand: an upload cut run not counted", HAND, "[ $rc -eq 0 ] || CUT_FAILED=$((CUT_FAILED + 1))", "true"),
+    ("hand: no exit for the upload cut runs", HAND,
+     '[ "$CUT_FAILED" -eq 0 ] || { echo "$CUT_FAILED upload cut run(s) exited non-zero"; exit 1; }', ""),
+    ("hand: C1r runs once", HAND, 'RUNS="kill:0.5:1 kill:0.5:2"', 'RUNS="kill:0.5:1"'),
+    ("hand: C1 cuts at 25 % twice", HAND, 'RUNS="powercut:0.25:1 powercut:0.75:2"',
+     'RUNS="powercut:0.25:1 powercut:0.25:2"'),
+    ("hand: C1 runs the kill kind", HAND, 'RUNS="powercut:0.25:1 powercut:0.75:2"', 'RUNS="kill:0.25:1 kill:0.75:2"'),
+    ("hand: a refused run does not stop the step", HAND, "[ $rc -ne 2 ] || break", "true"),
+    ("hand: C1 uploads _man, not the prod stand-in", HAND, '--other "$P"', '--other "$M"'),
 ]
 
 
