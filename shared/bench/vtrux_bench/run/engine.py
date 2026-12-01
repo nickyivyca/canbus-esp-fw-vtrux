@@ -52,8 +52,12 @@ The bench supply (DEVICES-SPEC K8, K8a, K9) is supply_run.py's: a run that
 needs the bench resolves Suite.supply against the settings' supply key
 before its take, and the bench lane calls it at its start (before the start
 hooks), before each bench check (for a group's first check, before the
-group's image identify), at each resume (before its start hooks)
-and at its end (after the end hooks, before the release). Its rules and
+group's image identify), after each bench check that ran (a "cycles"
+check marks the run dirty), before a group's identify after its checks
+(while dirty, the boards need power; the end pass follows the last
+group, so it finds them powered), at each
+resume (before its start hooks) and at its end (after the end hooks,
+before the release). Its rules and
 their tests are in supply_run.py and tests/test_run_supply.py.
 
 Rules the engine enforces (each has a test in tests/test_run_core.py that
@@ -1660,6 +1664,12 @@ class Engine:
                 bus["monitor"].close()
             if c.cls == "wallclock":
                 self._own_wallclock_release(host, taken)
+            if self.supply is not None and g.needs_lock and \
+                    fid in self.executed_checks:
+                # DEVICES-SPEC K8 (2026-11-30): a check that turned the output
+                # off and on itself, whatever its verdict, gets the boards
+                # identified again before the next check (supply_run.after)
+                self.supply.after(c, fid)
 
     def _run_check_body(self, g, c, fid, host, bus=None):
         self.executed_checks.add(fid)
@@ -2036,6 +2046,15 @@ class Engine:
                 if c.gate and not passed and RULES["gate"]:
                     gate_reason = "gate %s/%s did not PASS" % (g.name, c.id)
             join_side()
+            if g.needs_lock and self.supply is not None and \
+                    not self.bench_stopped and not self.lock_lost:
+                # a "cycles" check may have left the output off (a timeout
+                # in its cut): the boards get power before they are read
+                why = self.supply.powered("group %s" % g.name)
+                if why:
+                    self.bench_stopped = why
+                    self.out(why)
+                    status = "bench stopped (%s)" % why
             changed = []
             for name in g.image_list:
                 im = self.suite.images[name]

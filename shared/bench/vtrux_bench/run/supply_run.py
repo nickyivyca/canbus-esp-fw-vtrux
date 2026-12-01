@@ -29,6 +29,19 @@ Where the engine calls RunSupply (engine.py):
            entry before the group's image identify (K8: the output on, read
            back, before any board is identified); the other checks get it
            in the group's order, after the gates before each one.
+  after    after each bench check that ran, whatever its verdict (a timeout
+           or a crash too): a "cycles" check (it turned the output off and
+           on itself, DEVICES-SPEC K8's bullet of 2026-11-30) marks the run
+           "dirty". The next entry then cycles at the run's setpoint and
+           returns "cycled", so the engine identifies the boards again, and
+           clears the mark. A "cycle" or own-setpoint entry clears it too.
+  powered  while dirty, before a group's identify after its checks (it
+           reads the boards, so they need power, a cut left off by a
+           timeout too): the output read back at the setpoint in force, and
+           cycled at the run's setpoint only if it is not. The mark stays,
+           so the next entry still cycles and identifies. The end pass
+           follows the last group's identify, so it finds the boards
+           powered. A failure stops the bench.
   resume   after a resume's take and canmain check, before its start hooks:
            client.resume_check against the setpoint in force (an off run:
            read back off, turned off if on). A failure stops the run.
@@ -68,7 +81,7 @@ RULES = {k: True for k in (
     "start_stops", "entry_cycle", "entry_own", "restore", "mismatch",
     "entry_stops", "entry_first", "off_entry", "resume", "resume_stops", "end_off",
     "end_line", "lost_skip", "journal", "check_env", "check_refusal",
-    "hello_masked")}
+    "hello_masked", "cycles_after", "dirty_entry", "dirty_group")}
 
 
 def config(settings):
@@ -149,6 +162,7 @@ class RunSupply:
         self.rec, self.out = rec, out
         self.in_force = plan          # the setpoint the output should be at
         self.own = False              # the last check cycled to its own
+        self.dirty = None             # the "cycles" check that marked it
         self.calls = []
         self.hello = None
         self.end_line = None
@@ -228,14 +242,23 @@ class RunSupply:
             ok, r = self._power_up(at, want)
             if not ok:
                 return "stop", "supply at %s: %s" % (at, r)
-            self.own, self.in_force = True, want
+            self.own, self.in_force, self.dirty = True, want, None
             return "cycled", "cycled to its own setpoint %s" % want.text()
         if want == "cycle" and RULES["entry_cycle"]:
             ok, r = self._power_up(at, self.plan)
             if not ok:
                 return "stop", "supply at %s: %s" % (at, r)
-            self.own, self.in_force = False, self.plan
+            self.own, self.in_force, self.dirty = False, self.plan, None
             return "cycled", "cycled at %s" % self.plan.text()
+        if self.dirty and RULES["dirty_entry"]:
+            by = self.dirty
+            ok, r = self._power_up(at, self.plan)
+            if not ok:
+                return "stop", "supply at %s: after %s turned the output off " \
+                    "and on, the cycle failed: %s" % (at, by, r)
+            self.own, self.in_force, self.dirty = False, self.plan, None
+            return "cycled", "cycled at %s: %s turned the output off and on " \
+                "itself" % (self.plan.text(), by)
         if self.own and RULES["restore"]:
             ok, r = self._power_up(at, self.plan)
             if not ok:
@@ -259,6 +282,36 @@ class RunSupply:
         self.own, self.in_force = False, self.plan
         return "not-run", "supply not in force at entry (%s); cycled to %s" \
             % (r, self.plan.text())
+
+    def after(self, check, name):
+        """After a bench check that ran (a model.Check, named name),
+        whatever its verdict: a "cycles" check marks the run dirty."""
+        if getattr(check, "supply", "keep") == "cycles" and \
+                RULES["cycles_after"]:
+            self.dirty = name
+            if self.rec is not None:
+                self.rec.event("supply-dirty", check=name)
+
+    def powered(self, at):
+        """While dirty, before a group's identify after its checks: None,
+        or the error text. The output is read back at the setpoint in
+        force, and cycled at the run's setpoint only if it is not. The mark
+        stays."""
+        if not self.dirty or self.plan.off or not RULES["dirty_group"]:
+            return None
+        p = self.in_force
+        ok, r = self._call(at, "case_entry %s" % p.text(),
+                           lambda: self.client.case_entry(p.volts, p.amps))
+        if ok:
+            return None
+        if not r.startswith("NotInForce"):
+            return "supply at %s: %s" % (at, r)
+        ok2, r2 = self._power_up(at, self.plan)
+        if not ok2:
+            return "supply at %s: not in force (%s) after %s, and the cycle " \
+                "failed: %s" % (at, r, self.dirty, r2)
+        self.own, self.in_force = False, self.plan
+        return None
 
     def resume(self):
         """After a resume's take: (stop text or None, status text)."""
