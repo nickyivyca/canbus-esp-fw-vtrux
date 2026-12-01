@@ -276,8 +276,10 @@ python3 from_capture.py $L/vtrux_20260802_123318_T0.log --channel 2 --at 0 --for
         --out scenarios/replay-bus-sleeps.scn
 python3 from_capture.py $L/vtrux_crankover_bug_investigation.log --channel 2 --at 0 --for 240 \
         --out scenarios/replay-rekey-short.scn
-python3 from_capture.py $L/vtrux_20260403_194203_T2.log --channel 2 --at 0 --for 176 \
-        --out scenarios/replay-bench-frame-loss.scn
+python3 from_capture.py $REVERSE_IT_DIR/android-app/notes/artifacts/vtrux_bench_replay_captures/20260403/vtrux_20260403_194203_T2.log \
+        --channel 2 --at 0 --for 176 --out scenarios/replay-bench-frame-loss.scn
+# (vtrux_20260403_194203_T2.log left projects/vtrux/logs on 2026-11-28, owner: "lets quarantine
+# it with the others"; the quarantine folder's copy is byte-identical and now the only one)
 python3 from_capture.py $L/vtrux_20260513_174225_T4.log --channel 57 --at 0 --for 224 \
         --out scenarios/replay-rekey-long.scn
 python3 from_capture.py $L/vtrux_20260714_112312_T2.log --channel 2 --at 20.5 --for 7.7 \
