@@ -28,7 +28,24 @@ across the restart; the device must come up armed and never go live: 0 device
 
     GI_OTA_SETTINGS=<machine settings json> GI_WICAN_SSID=... python3.13 -B autoarm_boot_to_live.py --bin <image> --capture runs/<log>
         [--window-start 0] --seconds 70 --ota-at 5 [--disarm-first] [--expect-no-live]
-Writes runs/autoarm_<stamp>.json (+ the witness log).
+Writes runs/autoarm_<stamp>.json (+ the witness log); GI_RUNS_DIR or --out-dir moves them.
+
+THE BENCH SUPPLY (2026-11-30, the auto-arm supply batch; spec 12.4's auto-arm row as changed
+that day: "The power-on cases ... turn the 12 V on through the bench supply", "the key-on
+case is also run with a power-on in place of the restart", "condition 5's reset is also run
+as a power cut"). In place of the OTA or the restart, through VTRUX_SUPPLY's client
+(gi_supply; DEVICES-SPEC K8, so the suite marks the check supply "cycles"):
+  --power-on-at S   the output off and the setpoints, each read back, before the replay
+                    (the device unpowered), then the bus silent until the replay's first
+                    frame as for a restart, and the output on, read back and settled, S s
+                    from that frame (negative: during the silence).
+  --power-cut-at S --off-s D   the output off S s into the replay, on again D s later.
+The OUT0 and OUT1 commands' own times come from the holder's journal (K9) and are recorded
+from the replay's first frame, with OUT1 -> boot and OUT1 -> first device 0x051. With a
+power-on, a page read answered before the on is counted (reads_before_on: the device was
+not unpowered). A supply refusal is reported to the runner and exits 3. The page is read
+with the hotspot's rejoin (wican_reboot.Rejoin, GI_OTA_SETTINGS) in every mode since
+2026-11-30, and the gate's closed windows include condition 2 (Contactors).
 """
 import argparse
 import gzip
@@ -43,7 +60,9 @@ import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-RUNS = gi_paths.runs()
+import page_state as PS      # noqa: E402  the page read (2026-11-30: with the hotspot's rejoin)
+import wican_reboot as WR    # noqa: E402  hotspot_select, Rejoin
+RUNS = os.environ.get("GI_RUNS_DIR") or gi_paths.runs()     # the chain runner's check folder
 # The OTA: one upload through the pinned core's flasher (gi_ota.py; bench_flash.py retired,
 # port step 4 item 2, 2026-11-25). It joins through the machine's ota settings
 # (GI_OTA_SETTINGS), and its record goes beside this run's.
@@ -64,17 +83,72 @@ def clock_offset(pairs):
     return (d[0], d[len(d) // 2], d[-1]) if d else (None, None, None)
 
 
-def gate_closed_windows(frames, pt_db, epri_db):
-    """Where the arm gate cannot pass on the VCM's and GENE's signals, in s from the
-    replay's first frame: condition 6 (gen_rpm_ref >= 0 or gen_torque_cmd != 0, i.e. the
-    engine is requested) or condition 5 (GENE_RotSpd >= 300 rpm). frames: [(t, id, data,
-    ext)]. Returns (windows [(start, end)], q): q = the index, among the replayed 0x051,
-    of the first one carrying a request (None if none). Decoded with cantools.
-    Going live inside a window is NOT as specified; a device already live before it
-    keeps inhibiting through it (reviewer, 2026-10-10: judge the first live time against
+FRESH_S = 0.5      # spec 7's fresh_us for 0x440 and 0x411
+
+
+class Contactors(object):
+    """Spec 7 condition 2 on the replayed frames: 0x440 bcm_mainc_stat fresh and reading 11
+    or 12, and at least one 0x411 received since the SoC-valid marker was set (spec 6.2:
+    set on a closed 0x440, cleared when 0x411 or 0x440 stops being fresh). The marker's
+    clear at the device's boot is not modelled: it sets again on the next closed 0x440,
+    and the 0x411 after it comes well inside the device's boot-to-live time."""
+
+    def __init__(self, epri_db):
+        self.db, self.t440, self.closed, self.t411 = epri_db, None, False, None
+        self.marker, self.since = False, False
+
+    def frame(self, t, i, d):
+        """Feed one frame (s, id, data); True if it was a 0x440 or a 0x411."""
+        self._expire(t)
+        if i == 0x440:
+            s = int(self.db.decode_message(0x440, bytes(d), decode_choices=False)["bcm_mainc_stat"])
+            self.t440, self.closed = t, s in (11, 12)
+            if self.closed and not self.marker:
+                self.marker, self.since = True, False
+            return True
+        if i == 0x411:
+            self.t411 = t
+            if self.marker:
+                self.since = True
+            return True
+        return False
+
+    def _expire(self, t):
+        """"Stops being fresh": a signal seen, then not for FRESH_S. A 0x411 never seen yet
+        does not clear the marker (condition 2 still waits for one after it)."""
+        if self.marker and ((self.t440 is not None and t - self.t440 > FRESH_S)
+                            or (self.t411 is not None and t - self.t411 > FRESH_S)):
+            self.marker, self.since = False, False
+
+    def ok(self, t):
+        """Condition 2 at t (a stale 0x440 has cleared the marker in _expire)."""
+        self._expire(t)
+        return self.marker and self.since and self.closed
+
+
+def contactors_open_at(frames, epri_db):
+    """The first instant (s, the frames' clock) at which condition 2 holds, or None."""
+    c = Contactors(epri_db)
+    for t, i, d, _x in frames:
+        if c.frame(t, i, d) and c.ok(t):
+            return t
+    return None
+
+
+def gate_closed_windows(frames, pt_db, epri_db, contactors=True):
+    """Where the arm gate cannot pass on the VCM's, GENE's and the BMS's signals, in s from
+    the replay's first frame: condition 6 (gen_rpm_ref >= 0 or gen_torque_cmd != 0, i.e. the
+    engine is requested), condition 5 (GENE_RotSpd >= 300 rpm) or, with `contactors`,
+    condition 2 not holding (Contactors; added 2026-11-30, the auto-arm supply batch, which
+    removed the caveat that open spans before the contactors close were overstated).
+    frames: [(t, id, data, ext)]. Returns (windows [(start, end)], q): q = the index, among
+    the replayed 0x051, of the first one carrying a request (None if none). Decoded with
+    cantools. Going live inside a window is NOT as specified; a device already live before
+    it keeps inhibiting through it (reviewer, 2026-10-10: judge the first live time against
     where the request stands, not "never live" over the whole capture)."""
     flags, q, n051 = [], None, 0
     state = {"req": False, "gen": False}
+    c2 = Contactors(epri_db)
     for t, i, d, _x in frames:
         if i == 0x051:
             m = pt_db.decode_message(0x051, bytes(d), decode_choices=False)
@@ -84,9 +158,9 @@ def gate_closed_windows(frames, pt_db, epri_db):
             n051 += 1
         elif i == 0x054:
             state["gen"] = epri_db.decode_message(0x054, bytes(d), decode_choices=False)["GENE_RotSpd"] >= 300
-        else:
+        elif not (contactors and c2.frame(t, i, d)):
             continue
-        flags.append((t, state["req"] or state["gen"]))
+        flags.append((t, state["req"] or state["gen"] or (contactors and not c2.ok(t))))
     out, s, prev = [], None, None
     for t, f in flags:
         if f and s is None:
@@ -116,17 +190,16 @@ def held_first_request(vcm_times, device_times, q):
 
 
 # A CHOSEN bound, not a measurement: derived from the SW boot-to-live measured at
-# 0.41-0.58 s (2026-10-10). The open spans it is compared with are measured against
-# conditions 5 and 6 only; conditions 1-4 and the contactors pass ~1.24 s after this
-# capture's key-on, so spans starting before then overstate by up to 1.24 s (reviewer,
-# 2026-10-10: state both in the evidence entry).
+# 0.41-0.58 s (2026-10-10). The open spans it is compared with were measured against
+# conditions 5 and 6 only until 2026-11-30, so spans starting before the contactors
+# closed overstated by up to 1.24 s (reviewer, 2026-10-10); with condition 2 in
+# gate_closed_windows they no longer do.
 NEVER_LIVE_MARGIN_S = 1.0
 
 
 def open_spans(windows, t0, t1):
-    """The gaps between gate-closed windows inside [t0, t1]: when conditions 5 and 6
-    allow going live. (Only those two; the capture's contactors close ~1.24 s after
-    its key-on edge, so an open span starting before that is open from there.)"""
+    """The gaps between gate-closed windows inside [t0, t1]: when the modelled conditions
+    (2, 5 and 6 since 2026-11-30) allow going live."""
     out, t = [], t0
     for a, b in sorted(windows):
         if b < t:
@@ -236,12 +309,26 @@ def main():
                     help="instead of an OTA: a /system_reboot whose RESET lands this many s from the "
                          "replay's first frame (negative: before it, on a silent bus). For a capture "
                          "cut to start at its key-on edge, this is the offset from key-on")
+    ap.add_argument("--power-on-at", type=float, default=None,
+                    help="instead of a restart: the bench supply's output off before the replay (the "
+                         "device unpowered), and on (read back, settled) this many s from the replay's "
+                         "first frame (negative: before it, on a silent bus)")
+    ap.add_argument("--power-cut-at", type=float, default=None,
+                    help="instead of a restart: the output off this many s into the replay, and on "
+                         "again --off-s s later")
+    ap.add_argument("--off-s", type=float, default=2.0)
+    ap.add_argument("--out-dir", default=None, help="where the records go (default GI_RUNS_DIR, else runs/)")
     ap.add_argument("--disarm-first", action="store_true")
     ap.add_argument("--expect-no-live", action="store_true")
     ap.add_argument("--power", required=True)
     a = ap.parse_args()
-    if a.reboot_at is None and not a.bin:
-        ap.error("--bin is required for the OTA restart (or give --reboot-at)")
+    modes = [m for m in (a.reboot_at, a.power_on_at, a.power_cut_at) if m is not None]
+    if len(modes) > 1:
+        ap.error("give one of --reboot-at, --power-on-at and --power-cut-at")
+    if not modes and not a.bin:
+        ap.error("--bin is required for the OTA restart (or give --reboot-at, --power-on-at or --power-cut-at)")
+    runs = a.out_dir or RUNS
+    t_start = time.time()
     import can
     import lowid_flood_skip_bench as LF
     import e4_device_calibration as E
@@ -254,8 +341,22 @@ def main():
     stamp = time.strftime("%Y%m%dT%H%M%S")
     rec = {"when": stamp, "power": a.power, "bin": a.bin, "capture": os.path.basename(E.CAPTURE),
            "window_start": a.window_start, "seconds": a.seconds,
-           "ota_at": a.ota_at if a.reboot_at is None else None, "reboot_at": a.reboot_at,
+           "ota_at": a.ota_at if not modes else None, "reboot_at": a.reboot_at,
+           "power_on_at": a.power_on_at, "power_cut_at": a.power_cut_at,
+           "off_s": a.off_s if a.power_cut_at is not None else None,
            "expect_no_live": a.expect_no_live, "build_before": LF.build_id()}
+    # the hotspot's rejoin while the page cannot be read across the device's restart
+    # (wican_reboot.Rejoin; GI_OTA_SETTINGS), refused here if the block is set but unusable
+    select, rejoin_how = WR.hotspot_select()
+    rejoins = []
+    rec["rejoin"] = rejoin_how
+    sup, sc, SR, plan = None, None, None, None
+    if a.power_on_at is not None or a.power_cut_at is not None:
+        import gi_supply as GS
+        sc, sinfo, SR = GS.client()
+        plan = sinfo["plan"]
+        sup = {"mode": "power-on" if a.power_on_at is not None else "power-cut", "plan": plan}
+        rec["supply"] = sup
     if a.disarm_first:
         LF.dev_post("/gen_inhibit_set?mode=0")
         time.sleep(1.0)
@@ -290,7 +391,7 @@ def main():
     def do_ota():
         ota["start"] = time.time()
         r = subprocess.run([sys.executable, "-B", GI_OTA, "--bin", a.bin,
-                            "--record", os.path.join(RUNS, "autoarm_%s_ota.json" % stamp)],
+                            "--record", os.path.join(runs, "autoarm_%s_ota.json" % stamp)],
                            capture_output=True, text=True)
         ota["end"] = time.time()
         ota["rc"] = r.returncode
@@ -307,12 +408,38 @@ def main():
         except Exception as e:                       # the device may reset before answering
             ota["http"] = repr(e)[:80]
         ota["end"] = time.time()
+    def do_power(on_due, cut_due):
+        """The bench supply inside the check (DEVICES-SPEC K8, 2026-11-30): at perf time
+        cut_due (if any) the output off, read back; at on_due the output on, read back,
+        settled (gi_supply). A refusal is reported to the runner (the check NOT-RUN)."""
+        try:
+            if cut_due is not None:
+                while perf() < cut_due:
+                    time.sleep(0.0005)
+                sup["cut"] = GS.cut(sc)
+            while perf() < on_due:
+                time.sleep(0.0005)
+            sup["on"] = GS.power_on(sc, plan)
+        except Exception as e:      # noqa: BLE001  recorded; a refusal also reported
+            sup["error"] = "%s: %s" % (type(e).__name__, e)
+            if GS.is_refusal(e, SR):
+                SR.report_refusal(e)
+                sup["refused"] = True
     reads = []
+    rejoin = WR.Rejoin(select, rejoins)
+
+    def read_page():
+        try:
+            return PS.read_page(2.0)
+        except Exception:           # noqa: BLE001  unreadable: the rejoin below
+            return None
 
     def poll():
         while not stop.is_set():
-            p = LF.page()
+            p = read_page()
             t = time.time()
+            if p is None:
+                rejoin.unreadable(t_start)
             if p is not None:
                 # appended last so earlier indices keep their meaning: the skip counters
                 # and rx_missed, so a stale or late frame at a boot can be checked against
@@ -334,6 +461,37 @@ def main():
         rec["reboot_plan"] = {"silent_lead_s": lead, "post_at_s": post_at, "delay_s": REBOOT_DELAY_S}
         base = perf() + lead
         ota_t = threading.Thread(target=do_reboot, args=(base + post_at,), daemon=True)
+        ota_t.start()
+        pt = threading.Thread(target=poll, daemon=True)
+        pt.start()
+    elif a.power_on_at is not None:
+        # the device unpowered first: off and the setpoints, each read back (gi_supply.prepare);
+        # then, as for a restart, the bus silent until the replay's first frame, with the on
+        # landing during that silence for a negative offset
+        try:
+            sup["prepare"] = GS.prepare(sc, plan)
+        except Exception as e:      # noqa: BLE001  nothing replayed
+            sup["error"] = "%s: %s" % (type(e).__name__, e)
+            if GS.is_refusal(e, SR):
+                SR.report_refusal(e)
+                sup["refused"] = True
+            tx.shutdown()
+            kv.shutdown()
+            stop.set()
+            return finish_refused(rec, runs, stamp)
+        time.sleep(1.0)             # the WiCAN's rails down before the replay's lead starts
+        lead = max(0.0, -a.power_on_at) + 1.0
+        rec["power_plan"] = {"silent_lead_s": lead, "on_at_s": a.power_on_at}
+        base = perf() + lead
+        ota_t = threading.Thread(target=do_power, args=(base + a.power_on_at, None), daemon=True)
+        ota_t.start()
+        pt = threading.Thread(target=poll, daemon=True)
+        pt.start()
+    elif a.power_cut_at is not None:
+        base = perf()
+        rec["power_plan"] = {"cut_at_s": a.power_cut_at, "off_s": a.off_s}
+        ota_t = threading.Thread(target=do_power, args=(base + a.power_cut_at + a.off_s,
+                                                        base + a.power_cut_at), daemon=True)
         ota_t.start()
         pt = threading.Thread(target=poll, daemon=True)
         pt.start()
@@ -375,7 +533,7 @@ def main():
         tx.shutdown()
         kv.shutdown()
     got.sort(key=lambda x: x[0])
-    wl = os.path.join(RUNS, "autoarm_%s_witness.log.gz" % stamp)
+    wl = os.path.join(runs, "autoarm_%s_witness.log.gz" % stamp)
     with gzip.open(wl, "wt") as fh:
         for t, i, d in got:
             fh.write("(%.6f) can0 %03X#%s\n" % (t, i, d.hex().upper()))
@@ -385,7 +543,16 @@ def main():
     rep = r.get("replayed_wire_times") or []
     pairs = [(h, rep[k]) for k, h in send_epoch if k < len(rep)]
     off_min, off_med, off_max = clock_offset(pairs)
-    post = after_last_reboot(reads)
+    if a.power_on_at is not None:
+        # the device was unpowered before the on: every read after the on is of this boot,
+        # and a read before it means it was not unpowered (recorded, judged by the caller)
+        t_on = (sup.get("on") or {}).get("epoch_sent")
+        sup["reads_before_on"] = len([x for x in reads if t_on is None or x[0] < t_on])
+        post = [x for x in reads if t_on is not None and x[0] >= t_on and x[1] is not None]
+    else:
+        post = after_last_reboot(reads)
+    if sup is not None:
+        power_times(sup, GS.out_epochs(sc, t_start), epoch_base)
     boot = boot_instant([(t, u) for t, u, *_ in post])
     live_wire = first_after(r.get("device_times") or [], (boot + off_min) if (boot and off_min is not None) else 0)
     boot_wire = (boot + off_min) if (boot and off_min is not None) else None
@@ -429,16 +596,24 @@ def main():
         rec["verdict"] = ("as specified: armed after the restart, never live, 0 device 0x051"
                           if rec["device_0x051_after_boot"] == 0 and not rec["first_live_read"]
                           and post and post[-1][2] == 3 else "NOT as specified")
-    if a.reboot_at is not None and frames:
-        # restart timed to a key-on: judge the first live time against where the gate's
-        # conditions 5 and 6 stand in this capture (reviewer, 2026-10-10)
+    if sup is not None:
+        o1 = sup.get("out1_epoch")
+        rec["out1_to_live_s"] = (round(live_wire - off_min - o1, 4)
+                                 if (live_wire and o1 and off_min is not None) else None)
+        rec["out1_to_boot_s"] = round(boot - o1, 4) if (boot and o1) else None
+    if modes and frames:
+        # a restart or a power-on timed to a key-on, and the power cases: judge the first live
+        # time against where the gate's conditions 2, 5 and 6 stand in this capture (reviewer,
+        # 2026-10-10; condition 2 from 2026-11-30)
         import cantools
+        epri = cantools.database.load_file(gi_paths.vehicle_dbc("epri-pt-bus.dbc"), strict=False)
         win, q = gate_closed_windows(
             sent, cantools.database.load_file(gi_paths.vehicle_dbc("vtrux-powertrain-experimental.dbc"),
-                                                strict=False),
-            cantools.database.load_file(gi_paths.vehicle_dbc("epri-pt-bus.dbc"), strict=False))
+                                                strict=False), epri)
         f0 = frames[0][0]               # the capture's first frame: the key-on edge
         win = [(round(x - f0, 4), round(y - f0, 4)) for x, y in win]
+        c2 = contactors_open_at(sent, epri)
+        rec["contactors_open_s"] = round(c2 - f0, 4) if c2 is not None else None
         cmd_offs = [t for t, i, _d, _x in sent if i == 0x051]   # indexed as vcm_times is
         request_at = round(cmd_offs[q] - f0, 4) if q is not None else None
         after_boot = [t for t in (r.get("device_times") or []) if boot_wire is not None and t >= boot_wire]
@@ -448,18 +623,44 @@ def main():
                     "restart_verdict": restart_verdict(rec["golive_verdict"], rec["live_from_first_frame_s"], win,
                                                        held, request_at, rec["restart_from_first_frame_s"],
                                                        round(frames[-1][0] - f0, 4))})
-    path = os.path.join(RUNS, "autoarm_%s.json" % stamp)
+    path = os.path.join(runs, "autoarm_%s.json" % stamp)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(rec, fh, indent=1)
-    for k in ("ota", "reboot_plan", "build_after", "boot_epoch", "first_read", "first_live_read", "boot_to_live_s",
-              "restart_from_first_frame_s", "live_from_first_frame_s", "device_0x051_after_boot",
+    for k in ("ota", "reboot_plan", "power_plan", "build_after", "boot_epoch", "first_read", "first_live_read",
+              "boot_to_live_s", "out1_to_boot_s", "out1_to_live_s", "restart_from_first_frame_s",
+              "live_from_first_frame_s", "contactors_open_s", "device_0x051_after_boot",
               "golive_verdict", "first_request_s", "held_first_request", "restart_verdict", "clock_offset_s",
               "verdict"):
         print(k, rec.get(k))
     print("replay_sends", rec.get("replay_sends"), "witness_errors", rec.get("witness_errors"),
           "pcan_status_end", rec.get("pcan_status_end"))
     print("provenance", rec["provenance"]["verdict"], "wrote", path)
+    if sup is not None and sup.get("refused"):
+        print("SUPPLY REFUSED: %s" % sup.get("error"))
+        return 3
     return 0
+
+
+def power_times(sup, journal, epoch_base):
+    """Into sup: the journal's OUT0 and OUT1 for this check's off and on (the first at or
+    after each call was sent, less 0.5 s for the clocks' rounding), and each from the
+    replay's first frame."""
+    sup["journal"] = journal
+    for cmd, step, key in (("OUT1", "on", "out1"), ("OUT0", "cut", "out0")):
+        sent = (sup.get(step) or {}).get("epoch_sent")
+        got = [t for t in journal.get(cmd, []) if sent is not None and t >= sent - 0.5]
+        sup[key + "_epoch"] = got[0] if got else None
+        sup[key + "_from_first_frame_s"] = round(got[0] - epoch_base, 4) if got else None
+
+
+def finish_refused(rec, runs, stamp):
+    """The supply refused before the replay: the record says so, exit 3 (the runner makes
+    the check NOT-RUN from the refusal it was given)."""
+    path = os.path.join(runs, "autoarm_%s.json" % stamp)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(rec, fh, indent=1)
+    print("SUPPLY REFUSED: %s; wrote %s" % ((rec.get("supply") or {}).get("error"), path))
+    return 3
 
 
 if __name__ == "__main__":

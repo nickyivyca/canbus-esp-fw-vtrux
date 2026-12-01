@@ -36,6 +36,8 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import gi_paths     # scratch folders in the worktree, never the system temp folder (AGENTS.md)
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 TARGET = os.environ.get("UC_TARGET") or os.path.join(HERE, "upload_cut_probe.py")
 FAILS = []
@@ -257,7 +259,7 @@ def rows_of(rec):
 def suite(target):
     P = load(target)
     os.environ.pop("GI_OTA_SETTINGS", None)
-    tmp = tempfile.mkdtemp(prefix="ucp_", dir=os.environ.get("UC_TMP"))
+    tmp = tempfile.mkdtemp(prefix="ucp_", dir=os.environ.get("UC_TMP") or gi_paths.scratch("test_upload_cut_probe"))
     try:
         for kind in ("kill", "powercut"):
             rc, rec, dev, sup = case(P, tmp, kind)
@@ -286,7 +288,7 @@ def suite(target):
         check("powercut: a supply refusal reported, exit 1", rc == 1 and FakeSR.refusals,
               (rc, FakeSR.refusals))
     finally:
-        shutil.rmtree(tmp)
+        gi_paths.remove_tree(tmp)
 
 
 MUTANTS = [
@@ -304,7 +306,7 @@ MUTANTS = [
 
 def mutants():
     src = open(TARGET).read()
-    d = tempfile.mkdtemp(prefix="ucp_mut_", dir=os.environ.get("UC_TMP"))
+    d = tempfile.mkdtemp(prefix="ucp_mut_", dir=os.environ.get("UC_TMP") or gi_paths.scratch("test_upload_cut_probe"))
     caught = 0
     try:
         for name, old, new in MUTANTS:
@@ -323,7 +325,7 @@ def mutants():
             print("%s  mutant %-14s %s" % ("ok  " if ok else "FAIL", name,
                                           "caught" if ok else "NOT CAUGHT"), flush=True)
     finally:
-        shutil.rmtree(d)
+        gi_paths.remove_tree(d)
     print("\n%d of %d mutants caught" % (caught, len(MUTANTS)))
     return 0 if caught == len(MUTANTS) else 1
 

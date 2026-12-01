@@ -265,8 +265,12 @@ def test_suites(settings, shas):
     check("bench: the supply plan is 12 V with a 0.2 A limit, output on (DEVICES-SPEC K8)",
           isinstance(sp, SupplyPlan) and not sp.off and abs(sp.volts - 12.0) < 1e-9
           and abs(sp.amps - 0.2) < 1e-9, repr(sp))
-    check("bench: every check keeps the run's supply (no own cycle or setpoint)",
-          all(getattr(c, "supply", "keep") == "keep" for g in bench.groups for c in g.checks),
+    # 2026-11-30 (core 2026.11.30.1, the auto-arm supply batch): the auto-arm power cases and C1 turn the
+    # output off and on themselves ("cycles"); every other check keeps it, and none has an own setpoint
+    check("bench: A1, A2, A3, B and C1 are supply cycles; every other check keeps the run's supply",
+          sorted((g.name, c.id) for g in bench.groups for c in g.checks if getattr(c, "supply", "keep") != "keep")
+          == [("autoarm", "A1"), ("autoarm", "A2"), ("autoarm", "A3"), ("autoarm", "B"), ("upload_cut", "C1")]
+          and all(getattr(c, "supply", "keep") in ("keep", "cycles") for g in bench.groups for c in g.checks),
           [(g.name, c.id, c.supply) for g in bench.groups for c in g.checks
            if getattr(c, "supply", "keep") != "keep"])
     check("emulated: no supply plan (it needs no bench)", emu.supply is None, repr(emu.supply))
@@ -281,15 +285,16 @@ def test_suites(settings, shas):
           getattr(bench, "standing_image", None) is None and getattr(bench, "standing_images", None) is None,
           (getattr(bench, "standing_image", None), getattr(bench, "standing_images", None)))
     marked = sorted(n for n, im in bench.images.items() if not im.idle_safe)
-    check("bench: x2_held and x2_jammer, and nothing else, are marked not safe to leave idle",
-          marked == ["x2_held", "x2_jammer"], marked)
-    check("bench: no WiCAN image is marked (every one boots idle)",
-          not [n for n in marked if bench.images[n].board == "wican"], marked)
-    check("bench: the X2's idle-safe image is x2_app, the only board with one",
-          bench.idle_safe_images == {"x2": "x2_app"}, bench.idle_safe_images)
+    check("bench: wican_autoarm, x2_held and x2_jammer, and nothing else, are marked not safe to leave idle",
+          marked == ["wican_autoarm", "x2_held", "x2_jammer"], marked)
+    check("bench: the only WiCAN image marked is wican_autoarm (the others boot idle; 2026-11-30)",
+          [n for n in marked if bench.images[n].board == "wican"] == ["wican_autoarm"], marked)
+    check("bench: the idle-safe images are x2_app for the X2 and wican_man for the WiCAN",
+          bench.idle_safe_images == {"x2": "x2_app", "wican": "wican_man"}, bench.idle_safe_images)
     check("bench: each mark's reason is in its image's note",
           all("not safe to leave idle: " in bench.images[n].note and len(bench.images[n].note) > 60
-              for n in ("x2_held", "x2_jammer")), [bench.images[n].note for n in ("x2_held", "x2_jammer")])
+              for n in ("wican_autoarm", "x2_held", "x2_jammer")),
+          [bench.images[n].note for n in ("wican_autoarm", "x2_held", "x2_jammer")])
     want = dict(shas)
     got = {n: im.expect for n, im in bench.images.items() if im.board == "wican"}
     check("bench: each WiCAN image expects its own bin's ELF sha", got == want, (got, want))
@@ -437,6 +442,35 @@ def test_suites(settings, shas):
           and sorted(o for o in c1r[0].outputs if o.startswith("C1r_")) == sorted(
               "C1r_upload_cut_kill_at0.5_run%d.%s" % (n, x) for n in (1, 2) for x in ("txt", "json")),
           c1r and (c1r[0].env.get("GI_PROD_DIR"), c1r[0].supply, c1r[0].outputs))
+    # the auto-arm supply batch, part 2 (2026-11-30): the auto-arm image, marked idle-unsafe with wican_man as
+    # the WiCAN's idle-safe image; its power cases and C1 turn the output off and on themselves ("cycles")
+    check("bench: wican_autoarm is the autoarm variant, marked not idle-safe; the WiCAN's idle-safe image is wican_man",
+          SG.WICAN_BUILDS.get("wican_autoarm") == "autoarm" and "wican_autoarm" in bench.images
+          and bench.images["wican_autoarm"].idle_safe is False and "INHIBIT" in bench.images["wican_autoarm"].note
+          and bench.idle_safe_images == {"x2": "x2_app", "wican": "wican_man"},
+          (SG.WICAN_BUILDS.get("wican_autoarm"), bench.idle_safe_images))
+    aa = [gg for gg in bench.groups if gg.name == "autoarm"]
+    aac = {c.id: c for gg in aa for c in gg.checks}
+    check("bench: autoarm holds the lock on wican_autoarm and x2_app, with A1, A2, A3 and B in that order",
+          aa and aa[0].needs_lock and aa[0].image_list == ["wican_autoarm", "x2_app"]
+          and [c.id for c in aa[0].checks] == ["A1", "A2", "A3", "B"], aa and [c.id for c in aa[0].checks])
+    check("bench: each autoarm check is baseline_b_hand.sh's step of its name, supply cycles, judged on its exit, "
+          "its two outputs declared, its power line naming the auto-arm image",
+          len(aac) == 4 and all(c.argv[1].endswith("/baseline_b_hand.sh") and c.argv[2:] == [i]
+                                and c.supply == "cycles" and c.judge.__name__ == "exit_code_judge"
+                                and {"%s_autoarm_supply_cases.txt" % i, "%s_summary.json" % i} <= set(c.outputs)
+                                and " autoarm " in c.env.get("GI_PW_IMAGE", "") for i, c in aac.items()),
+          {i: (c.argv[2:], c.supply, c.env.get("GI_PW_IMAGE")) for i, c in aac.items()})
+    c1 = [c for gg in uc for c in gg.checks if c.id == "C1"]
+    check("bench: C1 follows C1r in upload_cut: the C1 step, the prod folder, supply cycles, its 4 records",
+          uc and [c.id for c in uc[0].checks] == ["C1r", "C1"] and c1 and c1[0].argv[2:] == ["C1"]
+          and c1[0].env.get("GI_PROD_DIR") == "{gi_prod_dir}" and c1[0].supply == "cycles"
+          and sorted(o for o in c1[0].outputs if o.startswith("C1_")) == sorted(
+              "C1_upload_cut_powercut_at%s_run%d.%s" % (at, n, x) for at, n in (("0.25", 1), ("0.75", 2))
+              for x in ("txt", "json")), c1 and (c1[0].argv, c1[0].supply, c1[0].outputs))
+    names = [gg.name for gg in bench.groups]
+    check("bench: autoarm, then upload_cut, are the last groups (wican_man back on after the auto-arm image)",
+          names[-2:] == ["autoarm", "upload_cut"], names[-3:])
     check("bench: B27's skip names the user's ruling of 2026-11-30 (no WiCAN USB, option (a))",
           "2026-11-30" in SG.B27_SKIP and "option (a)" in SG.B27_SKIP, SG.B27_SKIP)
     b21 = [c for g in bench.groups for c in g.checks if c.id == "B21"]
@@ -867,6 +901,44 @@ def test_identify(settings, bench):
     check("identify X2: bench_identify's own failure passes up (the core stops), no ID sent",
           e is not None and jam == [], (e, jam))
     check("identify X2: the Kvaser's link is brought down after bench_identify fails too", len(KV_DOWNS) == 1, KV_DOWNS)
+
+    # a port that takes no input (gen-inhibit reviewer, ruling (b), 2026-11-30): the reason is
+    # written, and step 2 reads the board; a step 2 that cannot read still stops
+    def blocked_pins(a, e):
+        return ("pins: esptool BLOCKED: GPIO_ENABLE timed out after 15 s\npins: TX (GPIO7) unknown\n", 1,
+                {"x2_hold_pins_T1.json": {"blocked": "GPIO_ENABLE timed out after 15 s", "esptool": []}})
+
+    def blocked_note(d):
+        found = [n for n in os.listdir(d) if n.startswith("x2_identify_blocked_")]
+        if len(found) != 1:
+            return None
+        with open(os.path.join(d, found[0]), encoding="utf-8") as f:
+            return f.read()
+
+    def t5b(t):
+        calls = bi("756d6714")
+        t.do[("x2_hold.py", "pins")] = blocked_pins
+        d = logdir()
+        try:
+            got = ident(xa, {}, d)
+        except SG.IdentifyError as e:  # a stop here is the failure this check is for
+            got = e
+        return got, calls, t.named("x2_jammer.py"), blocked_note(d)
+    del KV_DOWNS[:]
+    got, calls, jam, note = with_tools(t5b)
+    check("identify X2: pins blocked on the port goes on to bench_identify, which decides; no ID sent",
+          got == "756d6714" and calls == ["x2_app"] and jam == [] and len(KV_DOWNS) == 1,
+          (got, calls, jam, KV_DOWNS))
+    check("identify X2: pins blocked: the call and why written to the log folder",
+          note is not None and "GPIO_ENABLE timed out after 15 s" in note, note)
+
+    def t5c(t):
+        bi(SG.IdentifyError("planted: bench_identify could not open the X2's port"))
+        t.do[("x2_hold.py", "pins")] = blocked_pins
+        return raises(lambda: ident(xa, {}, logdir())), t.named("x2_jammer.py")
+    e, jam = with_tools(t5c)
+    check("identify X2: pins blocked and a bench_identify that cannot read: still RAISES (the core stops)",
+          e is not None and "planted" in str(e) and jam == [], (e, jam))
 
     def t13(t):
         bi("756d6714")

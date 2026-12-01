@@ -23,6 +23,9 @@ the script exit 1 once the rest have run, and every arm still runs.
                               0.5 twice, C1 --kind powercut at 0.25 and 0.75; _man running, the
                               prod stand-in uploaded; a run exiting 1 -> exit 1 after the other
                               runs; a refused run (2) -> exit 1 and no further run
+  baseline_b_hand.sh A1-A3, B autoarm_supply_cases.py (2026-11-30): no judge, so its exit 0, 1
+                              or 3 is the script's, with --case, the power line and the folder;
+                              with B2app, a failed arm still 1
 
 The fakes are test_baseline_capture_stop.py's (a fake `py` first on PATH, a fake dumpcap
 through GI_DUMPCAP_PRE), with the e4 fake failing on the call FAKE_E4_FAIL_AT names and
@@ -50,7 +53,8 @@ E4_NEW = """  e4_device_calibration.py) n=$(( $(cat "$FAKE_E4_COUNT" 2>/dev/null
   unacked_bench.py) [ -z "${FAKE_F5_ARGS:-}" ] || echo "$*" > "$FAKE_F5_ARGS"; exit "${FAKE_F5_RC:-0}" ;;
   upload_cut_probe.py) n=$(( $(cat "$FAKE_UC_COUNT" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_UC_COUNT"
     echo "$*" >> "$FAKE_UC_ARGS"; echo '{}' > "$(arg --out "$@")"
-    [ "$n" = "${FAKE_UC_FAIL_AT:-0}" ] && exit "${FAKE_UC_RC:-1}"; exit 0 ;;"""
+    [ "$n" = "${FAKE_UC_FAIL_AT:-0}" ] && exit "${FAKE_UC_RC:-1}"; exit 0 ;;
+  autoarm_supply_cases.py) echo "$*" >> "$FAKE_AS_ARGS"; exit "${FAKE_AS_RC:-0}" ;;"""
 assert T.FAKE_PY.count(E4_OLD) == 1
 FAKE_PY = T.FAKE_PY.replace(E4_OLD, E4_NEW)
 DC_OLD = "    sys.exit(0)\n"
@@ -171,6 +175,22 @@ def main():
                   and "exited non-zero" in text, (rc, lines, text))
             rc, lines, text = uc(step, fail_at=1, uc_rc=2)
             check("%s: run 1 refused (2) -> exit 1, no run 2" % step, rc == 1 and len(lines) == 1, (rc, lines, text))
+        # A1, A2, A3 and B (2026-11-30): autoarm_supply_cases.py has no judge, so its exit is the script's
+        for step in ("A1", "A2", "A3", "B"):
+            for as_rc in (0, 1, 3):
+                argf = os.path.join(tmp, "as_%s_%d" % (step, as_rc))
+                rc, n, text = case(tmp, step, "baseline_b_hand.sh", [step], 0, FAKE_AS_ARGS=T.fw(argf),
+                                   FAKE_AS_RC=str(as_rc))
+                args = open(argf).read() if os.path.exists(argf) else ""
+                check("%s: autoarm_supply_cases exits %d -> the script exits %d" % (step, as_rc, as_rc),
+                      rc == as_rc and "%s exit %d" % (step, as_rc) in text, (rc, text[-200:]))
+                if as_rc == 0:
+                    check("%s: --case %s, the power line and the check's folder" % (step, step),
+                          ("--case %s --power " % step) in args and "test-port" in args and "--out-dir " in args, args)
+        argf = os.path.join(tmp, "as_two")
+        rc, n, text = case(tmp, "A1 B2app", "baseline_b_hand.sh", ["B2app", "A1"], 3, fail_at=2,
+                           FAKE_AS_ARGS=T.fw(argf))
+        check("B2app then A1 passing: a failed B2 arm still exits 1", rc == 1, (rc, text[-200:]))
     finally:
         gi_paths.remove_tree(tmp)
     print("\n%d ok, %d FAIL" % (oks, len(fails)))

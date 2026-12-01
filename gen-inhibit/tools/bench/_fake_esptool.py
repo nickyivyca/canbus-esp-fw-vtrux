@@ -26,6 +26,12 @@ per call:
                         "A fatal error occurred: Verify failed." with exit 2 if any differs.
                         Unset, verify_flash prints OK for every file, as before
   FAKE_ESPTOOL_RC       "<command>=<exit>": that command exits so after its output
+  FAKE_ESPTOOL_BLOCK    "<command>=hang" (2026-11-30, x2_hold's call limit): that command
+                        prints "Connecting..." (not flushed) and then sleeps 120 s, as esptool
+                        did on an X2 whose port took no input; "detect_chip=hang": the API's
+                        detect_chip sleeps 120 s; "<command>=writetimeout": it prints
+                        4.13.0's lines for that case, read on the X2 on 2026-11-30 ("A serial
+                        exception error occurred: Write timeout"), and exits 1
 `run` prints esptool's reset line and exits 0.
 """
 import os
@@ -58,6 +64,19 @@ if cmd == "version":
 if os.environ.get("FAKE_ESPTOOL_FAIL") == cmd:
     print("A fatal error occurred: %s failed" % cmd)
     sys.exit(2)
+block = dict(s.partition("=")[::2] for s in (os.environ.get("FAKE_ESPTOOL_BLOCK") or "").split(",") if s)
+if block.get(cmd) == "hang":
+    import time
+    print("Connecting...")      # not flushed: under a pipe only PYTHONUNBUFFERED shows it
+    time.sleep(120)
+    sys.exit(0)
+if block.get(cmd) == "writetimeout":
+    print("Connecting...")
+    print("")
+    print("A serial exception error occurred: Write timeout")
+    print("Note: This error originates from pySerial. It is likely not a problem with esptool, "
+          "but with the hardware connection or drivers.")
+    sys.exit(1)
 rest = argv[k + 1:]
 regs = {int(a, 16): v for a, v in json.loads(os.environ.get("FAKE_ESPTOOL_REGS") or "{}").items()}
 chip = open(os.environ["FAKE_ESPTOOL_CHIP_FLASH"], "rb").read() if os.environ.get("FAKE_ESPTOOL_CHIP_FLASH") else None
@@ -146,6 +165,9 @@ class _Esp:
 def detect_chip(port, baud, before):
     import sys
     _log("detect_chip %s %s %s python=%s" % (port, baud, before, sys.executable))
+    if "detect_chip=hang" in (os.environ.get("FAKE_ESPTOOL_BLOCK") or "").split(","):
+        import time
+        time.sleep(120)
     return _Esp()
 '''
 

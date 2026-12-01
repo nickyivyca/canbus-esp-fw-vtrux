@@ -8,7 +8,11 @@
 #   GI_PW_IMAGE="image e3d9437 _man (md5 95977df0, elf 25f50ac0)" GI_WICAN_POWER=<how the WiCAN is powered> \
 #   [GI_OUT=<dir>] \
 #   bash baseline_b_hand.sh <step> ...
-#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1
+#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A2 A3 B
+#
+# A1, A2, A3 and B (2026-11-30, the auto-arm supply batch) are autoarm_supply_cases.py --case
+# <step>, on the auto-arm image, each cycle's records and <step>_summary.json in $D. It has no
+# judge, so its exit (0, 1, or 3 for a supply refusal) is the script's, after the others'.
 #
 # C1r and C1 (2026-11-30, the auto-arm supply batch) are upload_cut_probe.py: an upload of the
 # prod stand-in (GI_PROD_DIR) cut part way on the _man image, then the next boot and two full
@@ -140,6 +144,11 @@ for s in "$@"; do
       GI_RUNS_DIR=$D $PY -B $A/unacked_bench.py ${GI_F5_PLAN:+--plan "$GI_F5_PLAN"} \
         > "$D/F5_unacked_bench.txt" 2>&1; F5_RC=$?; echo "F5 exit $F5_RC"
       red "$D/F5_unacked_bench.txt" ;;
+    A1|A2|A3|B)   # autoarm_supply_cases.py (2026-11-30): the auto-arm image's power cases; no judge, its exit is the script's
+      $PY -B $A/autoarm_supply_cases.py --case "$s" --power "$PW_APP" --out-dir "$D" \
+        > "$D/${s}_autoarm_supply_cases.txt" 2>&1; rc=$?; echo "$s exit $rc"
+      red "$D/${s}_autoarm_supply_cases.txt"
+      [ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;
     C1r|C1)   # upload_cut_probe.py (2026-11-30): the _man image runs; the prod stand-in is uploaded
       [ -n "$W" ] || { echo "$s needs GI_IMAGES"; exit 2; }
       M=$(img_in "$W/build/man" "") && P=$(img_in "${GI_PROD_DIR:?set GI_PROD_DIR (the prod build folder)}" "") || exit 2
@@ -160,3 +169,4 @@ echo "== $(date +%H:%M:%S) done"
 [ "$ARMS_FAILED" -eq 0 ] || { echo "$ARMS_FAILED B2 or F4 arm(s) exited non-zero"; exit 1; }
 [ "${F5_RC:-0}" -eq 0 ] || { echo "F5 exited $F5_RC"; exit "$F5_RC"; }
 [ "$CUT_FAILED" -eq 0 ] || { echo "$CUT_FAILED upload cut run(s) exited non-zero"; exit 1; }
+[ "${CASE_RC:-0}" -eq 0 ] || { echo "an auto-arm supply case exited $CASE_RC"; exit "$CASE_RC"; }
