@@ -53,13 +53,15 @@
  * So the stop reads both fields first and calls esp_cpu_stall() only when
  * the core is not already stalled.
  *
- * THE RESET BEFORE THE STALL (T12, the user's ruling, 2026-11-28): the stop
- * resets the other core with esp_rom_software_reset_cpu() and then stalls
- * it, as esp_restart_noos() does (v5.4.2 system_internal.c:107-115). Its
- * comment gives the reason: a core stalled while it runs an s32c1i
- * instruction can leave a memory pool locked by the arbiter to that core,
- * so this core could not reach it. An already-stalled core is left alone:
- * neither reset nor stalled again.
+ * NO RESET BEFORE THE STALL (T12, the user's ruling, 2026-12-01, replacing
+ * the reset of 2026-11-28): the stop stalls the other core and does not
+ * reset it first with esp_rom_software_reset_cpu(), though
+ * esp_restart_noos() does both (v5.4.2 system_internal.c:107-115). On the
+ * X2, with that reset, every restart hung until a watchdog reset
+ * (reset_reason 7, about 1.4-1.6 s to boot); with the stall alone it was a
+ * software reset (reset_reason 3, about 0.1 s to boot) (VALIDATION.md T12).
+ * esp_restart_noos() still resets and stalls that core itself, after the
+ * stop.
  */
 #include "twai_port.h"
 #include "twai_port_ll.h"
@@ -248,15 +250,14 @@ IRAM_ATTR esp_err_t twai_port_restart_stop(can_port_restart_report_t *r)
         return ESP_ERR_INVALID_ARG;
     }
 
-    /* First, THE OTHER CORE RESET AND STALLED, and not started again (T12;
-     * see THE SECOND CORE above). */
+    /* First, THE OTHER CORE STALLED, not reset, and not started again (T12;
+     * see THE SECOND CORE and NO RESET BEFORE THE STALL above). */
     STALL_CAPTURE();
     const int core = esp_cpu_get_core_id();
     const int other = (core == 0) ? 1 : 0;
     const bool stalled_at_entry = core_stalled(other);
     if (!stalled_at_entry)
     {
-        esp_rom_software_reset_cpu(other);
         esp_cpu_stall(other);
     }
 

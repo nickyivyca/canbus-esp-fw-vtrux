@@ -58,9 +58,10 @@ typedef struct {
 
     /* The restart stop (T12). The two system registers REG_READ returns. */
     uint32_t clk_en0, rst_en0;
-    /* The S3's reset and stall of the other core: this core's id, the two
-     * registers holding the stall code, each esp_rom_software_reset_cpu()
-     * and each esp_cpu_stall() made. */
+    /* The S3's stall of the other core: this core's id, the two registers
+     * holding the stall code, each esp_cpu_stall() made, and each
+     * esp_rom_software_reset_cpu() made, which T12 forbids (the user,
+     * 2026-12-01), so a case can check there is none. */
     int core_id;
     uint32_t rtc_options0, rtc_sw_stall;
     int reset_core, cpu_resets;

@@ -41,7 +41,8 @@ void esp_cpu_stall(int core_id)
     stub.stalls++;
 }
 
-/* The S3 restart stop's reset of the other core (T12). */
+/* A reset of a core, which the S3 restart stop must not make (T12, the
+ * user, 2026-12-01): recorded so a case can check there is none. */
 void esp_rom_software_reset_cpu(int cpu_no)
 {
     call("cpu_reset");
