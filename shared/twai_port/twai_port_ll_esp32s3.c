@@ -4,8 +4,10 @@
  * level (SPEC.md T19).
  *
  * SUPPORTED IN EVERY BUILD (T19). T8, T12 and the switch act in every build,
- * on the tester's T19 measurement of T8, T12 and T14-T18 on the X2's S3
- * (VERIFICATION.md T19). Before that, only the measurement build
+ * on the tester's T19 measurement of T8, T12 and T14-T18 on the X2's S3,
+ * which passed: VERIFICATION.md "T19 on the X2's S3: the kept-driver switch
+ * and the restart stop, tag 2026.12.01", run bench_t19_843558ae. Before
+ * that, only the measurement build
  * (TWAI_PORT_S3_PROBE, never in a release image, shared/tools R20) was
  * supported. That build still adds the stall record and its R20 mark, and
  * nothing else to this file.
@@ -76,8 +78,10 @@
 
 /* Two switches, kept apart. S3_PROBE_BUILD: the T19 measurement build, which
  * alone has the stall record and its R20 mark. S3_SUPPORTED: T8, T12 and the
- * switch act. T19's measurement has passed, so S3_SUPPORTED is 1 in every
- * build, and the stall record stays in the measurement build only. */
+ * switch act. T19's measurement has passed (VERIFICATION.md "T19 on the X2's
+ * S3: the kept-driver switch and the restart stop, tag 2026.12.01", run
+ * bench_t19_843558ae), so S3_SUPPORTED is 1 in every build, and the stall
+ * record stays in the measurement build only. */
 #if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE
 #define S3_PROBE_BUILD 1
 #else
