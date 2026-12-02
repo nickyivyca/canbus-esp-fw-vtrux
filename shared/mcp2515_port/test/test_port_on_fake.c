@@ -797,6 +797,33 @@ static void case_aged_and_failed(void) {
   CHECK(sent_log(NULL, NULL, 0) == 0);
 }
 
+/* The head is aged on every pass, whether or not a buffer is free (M8, the
+ * charge-interposer reviewer's reading, 2026-12-02): four frames with one
+ * stamp; on the first pass past the bound the three buffers are abandoned and
+ * still in their resolve wait, and the head is aged in that same pass. */
+static void case_aged_no_buffer_free(void) {
+  mcp2515_port_status_t s;
+  int i, guard = 0;
+  fresh(SEG_DEFAULT);
+  g_cfg.tx_max_age_ms = 50;
+  start_cfg();
+  mcp_fake_set_acknowledged(false);
+  pass();
+  for (i = 0; i < 4; i++) CHECK(send(0x220 + (uint32_t)i, (uint8_t)i) == ESP_OK);
+  pass();
+  CHECK(busy_buffers() == 3 && st().tx_ring_used == 1);
+  while (busy_buffers() == 3 && guard++ < 200) {
+    mcp_fake_idf_advance_us(1000);
+    pass();
+  }
+  s = st();
+  CHECKF(busy_buffers() == 0, "the pass past the bound left %d buffers requested", busy_buffers());
+  CHECKF(s.tx_buffers_busy == 3 && s.tx_failed == 0, "buffers busy %u, failed %u: not in their resolve wait",
+         s.tx_buffers_busy, s.tx_failed);
+  CHECKF(s.tx_aged == 1 && s.tx_ring_used == 0, "aged %u, ring %u, in the pass no buffer was free", s.tx_aged,
+         s.tx_ring_used);
+}
+
 /* The bound counts from the stamp, not from the load. */
 static void case_bound_from_stamp(void) {
   uint32_t d;
@@ -1544,6 +1571,7 @@ static const case_t k_cases[] = {
     {"hold_through_abandon", case_hold_through_abandon},
     {"load_order", case_load_order},
     {"aged_and_failed", case_aged_and_failed},
+    {"aged_no_buffer_free", case_aged_no_buffer_free},
     {"bound_from_stamp", case_bound_from_stamp},
     {"late", case_late},
     {"failed", case_failed},

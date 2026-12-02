@@ -33,7 +33,7 @@ scratch").
 | `host/` | the ESP-IDF headers those calls need, for a host build; `host/README.md` |
 | `test_mcp2515_fake.c` | the chip's own tests: 32 cases, 173 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
 | `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 71 checks |
-| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 63 on the S3 and the C3 builds, 52 on the build for a two-core chip M12's stop does not know |
+| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 64 on the S3 and the C3 builds, 53 on the build for a two-core chip M12's stop does not know |
 | `test_switch_rows.py` | the build-switch tables, `../vtrux_checks.json` and `../../can_port/vtrux_checks.json` (shared/tools R20): the names R20's scanner finds are the tables' names; each test-only row's symbols defined with its switch and absent without, in the port's object built on the host; `--can-fail` refuses five broken tables |
 | `test_conformance.c` | the board's conformance sequence (`../test_app/main/conformance.c`, C1 to C16) on the fake: prints the fake's transcript, the one the board's is diffed against, and checks 86 of its lines and the sequence's own behaviour. C1 to C13 give the same lines as the interposer's C++ fake at `843558ae`, but C4's `TXB0CTRL.dirtied`: 0x00 here, as on silicon (ABTF, MLOA and TXERR are read-only), 0x70 there |
 | `mutate.py` | 110 mutants, one behaviour each: 72 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 38 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails |
@@ -206,7 +206,9 @@ the stop does not know, where only its refusal is a case).
   tie-breaks; nothing loaded behind a held frame; the hold kept through an
   abandon; free buffers loaded from the ring in order.
 - **M8:** aged at the head and failed in a buffer, each counted once; the
-  bound from the stamp, not the load; late with the abort's worst case (so a
+  head aged in a pass with no buffer free (the charge-interposer reviewer's
+  reading, 2026-12-02; the port at `a6420ee9` fails it, at `65657eea`
+  passes); the bound from the stamp, not the load; late with the abort's worst case (so a
   read of TXnIF before the bound counts it failed); failed; unexplained;
   retries inside the bound, no one-shot.
 - **M9, M10:** the status before setup; the receive ring full; the overruns
