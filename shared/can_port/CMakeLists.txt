@@ -21,9 +21,14 @@ idf_component_register(SRCS "can_port.c" "can_stock.c" "can_port_restart.c"
 # its header: the build component with include/twai_port.h. With one, can_port
 # links it and defines CAN_PORT_HAVE_TWAI_PORT=1; with none, =0, and a TWAI
 # port's stop answers "not supported" (C7). More than one stops the configure.
+#
+# THE SPI CAN DRIVER, IF THE BUILD HAS IT: an SPI port's stop is
+# mcp2515_port's (M12), found the same way by include/mcp2515_port.h, which
+# defines CAN_PORT_HAVE_MCP2515_PORT.
 idf_build_get_property(can_port_build_components BUILD_COMPONENTS)
 set(can_port_boards "")
 set(can_port_twai "")
+set(can_port_mcp2515 "")
 foreach(c IN LISTS can_port_build_components)
     idf_component_get_property(c_dir ${c} COMPONENT_DIR)
     if(EXISTS "${c_dir}/include/board_pins.h")
@@ -31,6 +36,9 @@ foreach(c IN LISTS can_port_build_components)
     endif()
     if(EXISTS "${c_dir}/include/twai_port.h")
         list(APPEND can_port_twai ${c})
+    endif()
+    if(EXISTS "${c_dir}/include/mcp2515_port.h")
+        list(APPEND can_port_mcp2515 ${c})
     endif()
 endforeach()
 list(LENGTH can_port_boards can_port_board_count)
@@ -55,5 +63,18 @@ if(can_port_twai_count EQUAL 1)
 else()
     target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_PORT_HAVE_TWAI_PORT=0)
 endif()
-message(STATUS "vtrux/can_port: board ${can_port_boards}, TWAI driver for the "
-               "restart stop '${can_port_twai}'")
+list(LENGTH can_port_mcp2515 can_port_mcp2515_count)
+if(can_port_mcp2515_count GREATER 1)
+    message(FATAL_ERROR
+        "vtrux/can_port: the build has ${can_port_mcp2515_count} components with "
+        "include/mcp2515_port.h ('${can_port_mcp2515}'); it needs at most one.")
+endif()
+if(can_port_mcp2515_count EQUAL 1)
+    idf_component_get_property(can_port_mcp2515_lib ${can_port_mcp2515} COMPONENT_LIB)
+    target_link_libraries(${COMPONENT_LIB} PRIVATE ${can_port_mcp2515_lib})
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_PORT_HAVE_MCP2515_PORT=1)
+else()
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE CAN_PORT_HAVE_MCP2515_PORT=0)
+endif()
+message(STATUS "vtrux/can_port: board ${can_port_boards}, drivers for the "
+               "restart stop: TWAI '${can_port_twai}', SPI '${can_port_mcp2515}'")
