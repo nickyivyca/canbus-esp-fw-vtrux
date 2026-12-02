@@ -27,6 +27,7 @@ charge interposer.
 | `can_port/` | The CAN port interface both projects use: a backend per port index, and the stock code's CAN calls on port 0, to `can_port/SPEC.md`. See `can_port/README.md`. |
 | `diag/` | The diag frames' shared parts: the build-id read, a frame packer from each project's DBC, and the schema convention, to `diag/SPEC.md`. See `diag/README.md`. |
 | `debug_logs/` | Stock WiCAN's UDP debug log, as its own ESP-IDF component, used by `wican/`. See `debug_logs/README.md`. |
+| `mcp2515_port/` | The driver for an MCP2515 CAN controller on SPI, behind `can_port`, to `mcp2515_port/SPEC.md` (spec approved 2026-12-02; no code yet). See `mcp2515_port/README.md`. |
 | `restart_guard/` | Takes the CAN ports off the bus at every software restart, through each port's driver and the board's standby, to `restart_guard/SPEC.md`. See `restart_guard/README.md`. |
 | `tools/` | The shared build tooling (`vtrux_build`): the image library, the release build and its record, to `tools/SPEC.md`. See `tools/README.md`. |
 | `twai_port/` | The driver for the chip's built-in CAN controller, behind `can_port`, with the one host fake of the TWAI driver, to `twai_port/SPEC.md`. See `twai_port/README.md`. |
