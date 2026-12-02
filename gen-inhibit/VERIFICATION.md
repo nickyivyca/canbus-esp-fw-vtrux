@@ -10891,6 +10891,88 @@ and 10 calls had no answer, 6 of them with a PANIC restart.** Same rows as the e
   `F5_unacked_bench.txt`, `unacked_bench_20261127T171718.json` and its
   `_rejudged.json`, `kvaser_opens.jsonl`, and the X2 pins records.
 
+**A power cut during an OTA upload (C1) -- tester, 2026-12-01 16:40-16:43, on
+gen-inhibit/main `5725cc40` `_man`. Result: AS SPECIFIED, 2 of 2 runs. After each cut the
+device booted the image it ran before, and the next upload took.** Spec 12.4 row "a power
+cut during an OTA upload" (added 2026-11-30, user); 9.1, 9.2.
+- **Code.** Built by the tester from a clean worktree detached at `5725cc40`, ESP-IDF
+  v5.4.2 (`build_all.sh`): `_man` (`wican-fw_obd_man.bin`, elf_sha256 `c2aa460f...`) and
+  `_rt` from `build/rt/` (`wican-fw_obd_man_rt.bin`, elf_sha256 `0a4df3d3...`). The run
+  record reads both trees clean at `5725cc40`. The WiCAN ran `_man` at the start of each
+  run (page: mode 0, `c2aa460f...`). The X2 ran `x2_app`, read `756d6714` at the run's
+  start and end. The WiCAN is powered with 12 V on OBD pin 16 from the bench supply
+  (12.00 V, 0.200 A limit), with its USB unplugged.
+- **Harness.** `bench/upload_cut_probe.py`, run by `bench/baseline_b_hand.sh C1` as the
+  chain suite's `upload_cut/C1`, on `5725cc40`. Each run uploads `_rt` with `_man`
+  running, turns the supply's output off when the device has ACKed the set fraction of
+  the body, keeps it off 3.0 s, and turns it on. It then waits for a new boot, uploads
+  `_rt` again and then `_man`, and reads the image after each boot. Rehearsed first as
+  C1r (`runs/chain/gen-inhibit-bench_20261201T152454_ee14`, PASS; the cut there was a
+  `/system_reboot`, not a power cut).
+- **Results** (body 1,118,962 bytes, image 1,118,624 bytes):
+
+| Run | Cut at (bytes ACKed) | Boot after the power-on | Image at that boot | `_rt` upload | `_man` upload | Longest ACK stall (`_rt`, `_man`) |
+|---|---|---|---|---|---|---|
+| 1, `--at 0.25` | 282,792 (target 279,962) | 6.4 s, reset reason POWERON, mode 0 | `c2aa460f...` (`_man`, as before) | 303, booted `0a4df3d3...` | 303, booted `c2aa460f...` | 0.585 s, 0.646 s |
+| 2, `--at 0.75` | 846,824 (target 839,274) | 6.4 s, reset reason POWERON, mode 0 | `c2aa460f...` (`_man`, as before) | 303, booted `0a4df3d3...` | 303, booted `c2aa460f...` | 0.606 s, 0.586 s |
+
+  - The output read back off at each cut. The power-on took 1.82 s from its call to
+    the settled read-back.
+  - The ACK stalls are recorded, not judged here (limit in the probe 2.0 s). The
+    smallest receive window offered was 0 bytes in all four uploads.
+- **Observed vs spec:** as the row requires. At the next power-on the device booted
+  the image it ran before, and a later upload took.
+- **Run files:** in `runs/chain/gen-inhibit-bench_20261201T153353_0f8f/upload_cut/C1/`:
+  `C1_upload_cut_powercut_at0.25_run1.txt` and `.json`,
+  `C1_upload_cut_powercut_at0.75_run2.txt` and `.json`, `check.log`; the supply's calls
+  and journal in the run folder's `supply/` and `record.json`.
+
+**The auto-arm power cases on the bench supply (A1, A2, A3, B) -- tester, 2026-12-01
+15:37-16:36, on gen-inhibit/main `5725cc40` `_autoarm`. Result: VOID, a harness defect.
+The witness read about 240 frames/s of a replay that sends about 2,300 frames/s, so
+provenance was UNRESOLVED in all 42 cycles and no case could be judged.** Spec 12.4 row
+"auto-arm build", the power-on cases and condition 5 as a power cut (changed and added
+2026-11-30, user); 7, D8. Not a product result, either way.
+- **Code.** Built by the tester from a clean worktree detached at `5725cc40`, ESP-IDF
+  v5.4.2 (`build_all.sh`): `_autoarm` (mode INHIBIT built in), elf_sha256
+  `7a13d5ff...`, flashed at the run's start and read back before and after each cycle.
+  The X2 ran `x2_app`, read `756d6714` at the run's start and end. Power as in the C1
+  entry above.
+- **Harness.** `bench/autoarm_supply_cases.py` and `bench/autoarm_boot_to_live.py`, run
+  by `bench/baseline_b_hand.sh` as the chain suite's `autoarm/A1`-`A3` and `autoarm/B`,
+  on `5725cc40`. The PCAN replays a capture and the Kvaser witnesses.
+- **The defect.** In every cycle the witness logged about 240 frames/s, with the WiCAN
+  powered and unpowered alike. The capture sends about 2,300 frames/s (A1's 40 s:
+  94,324 frames; the witness logged 15,718). The replay reported 0 send failures in 39
+  of 42 cycles, and 64-66 in the other 3.
+  - The replay loop paces each frame with a busy wait in Python. The witness reads in a
+    Python thread of the same process. On `madhouse-debian` the Kvaser opens on
+    socketcan, and each read gives up the interpreter lock, which the busy wait takes
+    back. A check off the bench (a scratch script, not committed harness) reproduced
+    it: with the busy wait, a reader thread read 961 of 2,300 messages/s; with a sleep,
+    or `time.sleep(0)` in the wait, it read all of them.
+  - The tool's last records with these captures, on `dace947` (2026-10-12 and -13,
+    `NICKY-XPS`, the Kvaser through canlib), found every replayed frame. These are its
+    first runs with the Kvaser on socketcan.
+  - The resource record is clean over A1's window (`resource-log window`,
+    15:37:20-15:42:05: bench.slice 0.9 cores, CPU pressure 0.1 %, no memory or disk
+    pressure, longest gap 5 s). So this is not a starved run.
+- **What was recorded, not judged** (with 9 of 10 frames missing, provenance cannot tell
+  the device's `0x051` from the replay's, so none of these is a result):
+  - A1, 5 cycles: OUT1 -> boot 0.409-0.415 s; OUT1 -> first `0x051` read as the
+    device's 0.467-0.844 s; replayed frames found in order 248-1,754 of 94,324.
+  - A2, 3 cycles: the first `0x051` read as the device's at 1.97-2.59 s, before
+    condition 2 first held at 3.74 s; found 244-246 of about 68,840.
+  - A3, 32 tries: 0 resolved runs at any of the 8 offsets (4 tries each); found
+    239-522 of 164,218.
+  - B, 2 cycles: output off at 27.24-27.31 s, on at 29.58-29.68 s; 161 and 327
+    `0x051` after the boot read as the device's; found 226-228 of 165,257.
+- **Next:** a harness fix to the replay's wait, with a check that fails on a witness
+  that misses frames, then a re-run of A1-A3 and B.
+- **Run files:** in `runs/chain/gen-inhibit-bench_20261201T153353_0f8f/autoarm/`, a folder
+  per case: `<case>_autoarm_supply_cases.txt`, `<case>_summary.json`, each cycle's
+  `autoarm_<stamp>.json` and `_witness.log.gz`, `kvaser_opens.jsonl`, `check.log`.
+
 ## 13 Known not to be implemented
 
 **What a cross-host IDF 5.4.1 build differs in, for the code-identical
