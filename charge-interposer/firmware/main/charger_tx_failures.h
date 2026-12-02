@@ -12,12 +12,14 @@
 // THE SPEC'S COUNTER IS THE SUM OF THREE TALLIES, which is why this takes
 // three arguments rather than a total a caller has already added up:
 //
-//   * queue full      -- the frame never entered the ring (txDropped);
+//   * refused         -- the frame never entered the ring: the ring full,
+//                        or the port down (mcp2515_port's tx_dropped +
+//                        tx_refused);
 //   * controller      -- it was loaded, abandoned past 100 ms, and the
-//                        buffer then showed TXnIF clear (txFailed);
+//                        buffer then showed TXnIF clear (tx_failed);
 //   * the age-out     -- it sat at the head of the ring longer than
 //                        100 ms and was discarded WITHOUT EVER BEING
-//                        LOADED (txAged). Included by the user on
+//                        LOADED (tx_aged). Included by the user on
 //                        2026-10-13: the controller was never asked to
 //                        send it, so nothing it did failed, and the frame
 //                        still did not reach the charger.

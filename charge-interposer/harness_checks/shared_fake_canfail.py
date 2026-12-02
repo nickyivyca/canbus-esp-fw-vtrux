@@ -146,13 +146,27 @@ def components(fake_dir):
     return tp, cp
 
 
+def mcp_component(fake_dir):
+    """shared/mcp2515_port beside the fake's twai_port: host_bridge builds the
+    charger port and the MCP2515 fake from the same checkout as the TWAI fake
+    (l2_build.sh), since the charger port's adoption (2026-12-02)."""
+    tp, _cp = components(fake_dir)
+    mp = os.path.join(os.path.dirname(tp), "mcp2515_port")
+    if not os.path.isdir(mp):
+        raise Refused("%s has no mcp2515_port beside its twai_port (%s)" % (fake_dir, mp))
+    return mp
+
+
 def fake_copy(fake_dir, dest, mutant=None):
-    """twai_port and can_port copied to dest/shared/, the mutant (if any)
-    applied to the copy's fake; the copy's fake folder."""
+    """twai_port, can_port and mcp2515_port copied to dest/shared/, the
+    mutant (if any) applied to the copy's TWAI fake; the copy's fake
+    folder."""
     tp, cp = components(fake_dir)
+    mp = mcp_component(fake_dir)
     ign = shutil.ignore_patterns("__pycache__")
     shutil.copytree(tp, os.path.join(dest, "shared", "twai_port"), ignore=ign)
     shutil.copytree(cp, os.path.join(dest, "shared", "can_port"), ignore=ign)
+    shutil.copytree(mp, os.path.join(dest, "shared", "mcp2515_port"), ignore=ign)
     writable(os.path.join(dest, "shared"))
     d = os.path.join(dest, "shared", "twai_port", os.path.basename(
         os.path.normpath(fake_dir)))

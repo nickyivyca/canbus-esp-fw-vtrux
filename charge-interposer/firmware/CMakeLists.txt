@@ -38,6 +38,15 @@ if(INTP_VARIANT STREQUAL "s3probe")
     set(TWAI_PORT_S3_PROBE 1)
 endif()
 
+# witness, THE COMPLETION-ORDER WITNESS (shared/mcp2515_port M14): a bench
+# image, never released. It sets shared/mcp2515_port's witness switch, which
+# that component's CMakeLists.txt reads from here; main/CMakeLists.txt sets
+# INTP_ORDER_WITNESS for the dump beside it, and main.cpp stops the build if
+# the two disagree.
+if(INTP_VARIANT STREQUAL "witness")
+    set(MCP2515_PORT_ORDER_WITNESS 1)
+endif()
+
 # COMPILE FLAGS GO IN RESPONSE FILES. arduino-esp32 brings about forty managed
 # components, each adding an include folder and a -fdebug-prefix-map to every
 # compile, and on Windows the command line passed the 32,767-character limit

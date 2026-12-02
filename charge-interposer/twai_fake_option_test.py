@@ -90,34 +90,65 @@ C_SRCS = {"twai_fake": ("fake", "twai_fake.c"),
           # read, and main/'s generated table
           "diag_pack": ("dg", "diag_pack.c"),
           "diag_build_id": ("dg", "diag_build_id.c"),
-          "intp_diag_table": ("main", "intp_diag_table.c")}
-# every C source's -D flags: the host-only switch that makes the S3 file
-# report the kept-driver switch supported on the T10 fake (twai_port T14;
-# the charge-interposer reviewer, 2026-12-01)
+          "intp_diag_table": ("main", "intp_diag_table.c"),
+          # the charger port's adoption (port stage (b), 2026-12-02):
+          # shared/mcp2515_port, a witness build of it, and its test/'s
+          # MCP2515 fake, chip and ESP-IDF side
+          "mcp2515_port": ("mp", "mcp2515_port.c"),
+          "mcp2515_port_restart": ("mp", "mcp2515_port_restart.c"),
+          "mcp2515_port_witness": ("mp", "mcp2515_port.c"),
+          "mcp2515_fake": ("mpt", "mcp2515_fake.c"),
+          "mcp_fake_idf": ("mpt", "mcp_fake_idf.c")}
+# the TWAI side's C sources' -D flags: the host-only switch that makes the
+# S3 file report the kept-driver switch supported on the T10 fake
+# (twai_port T14; the charge-interposer reviewer, 2026-12-01)
 C_DEFS = ("-DTWAI_PORT_HOST_SWITCH=1",)
-PORT_OBJS = ("twai_port.o", "twai_port_ll.o", "can_port.o")
+# the five ESP-IDF calls both fakes define, renamed in each (l2_build.sh,
+# idf_join.cpp), and the MCP2515 fake's board calls
+_JOINED = (("esp_rom_delay_us", "rom_delay_us"), ("esp_cpu_stall", "cpu_stall"),
+           ("esp_cpu_unstall", "cpu_unstall"),
+           ("esp_cpu_get_core_id", "cpu_get_core_id"),
+           ("esp_timer_get_time", "timer_get_time"))
+TWAI_RENAMES = tuple("-D%s=hb_twai_%s" % p for p in _JOINED)
+MCP_RENAMES = tuple("-D%s=hb_mcp_%s" % p for p in _JOINED) + tuple(
+    "-D%s=hb_mcp_%s" % (b, b) for b in ("board_can_ports", "board_can_kind",
+                                        "board_spi_can"))
+# each C object's -D flags
+C_OBJ_DEFS = dict({n: C_DEFS for n in C_SRCS}, twai_fake=C_DEFS + TWAI_RENAMES,
+                  mcp2515_port=("-DMCP_FAKE_TARGET=0",),
+                  mcp2515_port_restart=("-DMCP_FAKE_TARGET=0",),
+                  mcp2515_port_witness=("-DMCP_FAKE_TARGET=0",
+                                        "-DMCP2515_PORT_ORDER_WITNESS=1"),
+                  mcp2515_fake=("-DMCP_FAKE_TARGET=0",),
+                  mcp_fake_idf=("-DMCP_FAKE_TARGET=0",) + MCP_RENAMES)
+MCP_OBJS = ("mcp2515_port", "mcp2515_port_restart", "mcp2515_port_witness",
+            "mcp2515_fake", "mcp_fake_idf")
+PORT_OBJS = ("twai_port.o", "twai_port_ll.o", "can_port.o", "mcp2515_port.o",
+             "mcp2515_port_restart.o")
+# the objects every test links: both fakes
+FAKE_OBJS = ("twai_fake.o", "mcp2515_fake.o", "mcp_fake_idf.o")
 # the objects machine.cpp packs the status frames with, and main.cpp's
 # build-id read (schema 5), linked by the tests that compile machine.cpp
 DIAG_OBJS = ("diag_pack.o", "intp_diag_table.o", "diag_build_id.o")
 DIAG_TESTS = ("test_event_layout", "test_l2_bridge")
-# main/'s sources of the two tests that build the bridge
-L2_FW = ("main.cpp", "port_mcp2515.cpp", "vehicle_port.cpp", "port_view.cpp",
-         "charger_port.cpp", "machine.cpp")
-EVENT_FW = ("port_mcp2515.cpp", "vehicle_port.cpp", "port_view.cpp",
-            "charger_port.cpp", "machine.cpp")
-# test_canport_contract's: both ports through CanPort& (since 2026-11-09 the
-# vehicle port's PortView too), so it links the port objects
-CONTRACT_FW = ("port_mcp2515.cpp", "vehicle_port.cpp", "port_view.cpp")
-# the tests that link the port objects
-PORT_TESTS = ("test_canport_contract", "test_event_layout", "test_l2_bridge")
-# the tests that compile the MCP2515 driver and no other main/ source
-DRIVER_TESTS = ("test_tx_failed", "test_mcp2515_busoff", "test_tx_throughput",
-                "test_sameid_hold", "test_tx_stall_trace", "test_order_witness")
+# main/'s sources of the two tests that build the bridge (since the charger
+# port's adoption no main/ source of the charger port: charger_port.h)
+L2_FW = ("main.cpp", "vehicle_port.cpp", "port_view.cpp", "machine.cpp")
+EVENT_FW = ("vehicle_port.cpp", "port_view.cpp", "machine.cpp")
+# test_canport_contract's: both ports' PortViews through CanPort&, so it
+# links the port objects
+CONTRACT_FW = ("vehicle_port.cpp", "port_view.cpp")
+# test_order_witness: the charger port's witness build through its PortView
+WITNESS_FW = ("port_view.cpp",)
+WITNESS_OBJS = ("twai_port.o", "twai_port_ll.o", "can_port.o",
+                "mcp2515_port_witness.o", "mcp2515_port_restart.o")
+# the tests that link can_port's object
+PORT_TESTS = ("test_canport_contract", "test_event_layout", "test_l2_bridge",
+              "test_order_witness")
 # each test's -D flags (none for the rest)
 TEST_DEFS = {"test_l2_bridge": ("-DINTP_NO_SERIAL=1",),
              "test_event_layout": ("-DHOST_SERIAL_CAPTURE=1",),
-             "test_tx_stall_trace": ("-DINTP_TX_TRACE=1",),
-             "test_order_witness": ("-DINTP_ORDER_WITNESS=1",)}
+             "test_order_witness": ("-DMCP2515_PORT_ORDER_WITNESS=1",)}
 RETIRED = ("twai_fake.h", "twai_fake.cpp", "driver/twai.h")
 
 
@@ -196,6 +227,7 @@ case "${2:-} ${3:-}" in
   "where shared/twai_port") [ -n "${STUB_WHERE_TP:-}" ] || exit 1; echo "$STUB_WHERE_TP" ;;
   "where shared/can_port") [ -n "${STUB_WHERE_CP:-}" ] || exit 1; echo "$STUB_WHERE_CP" ;;
   "where shared/diag") [ -n "${STUB_WHERE_DG:-}" ] || exit 1; echo "$STUB_WHERE_DG" ;;
+  "where shared/mcp2515_port") [ -n "${STUB_WHERE_MP:-}" ] || exit 1; echo "$STUB_WHERE_MP" ;;
 esac
 exit 0
 """
@@ -306,7 +338,7 @@ def run_sh(ctx, work, env, args=()):
     e = dict(os.environ)
     for k in ("TWAI_FAKE", "TWAI_FAKE_DIR", "INTERPOSER_CODE", "STUB_GPP_FAIL",
               "STUB_GCC_FAIL", "STUB_RM_FAIL", "STUB_MKTEMP_RACE", "STUB_IDF_RC",
-              "STUB_WHERE_TP", "STUB_WHERE_CP", "STUB_WHERE_DG"):
+              "STUB_WHERE_TP", "STUB_WHERE_CP", "STUB_WHERE_DG", "STUB_WHERE_MP"):
         e.pop(k, None)
     # the stand-in shared/diag (schema 5): unless the case names one, the
     # stand-in checkout's, beside its twai_port (fake_dir writes it)
@@ -315,6 +347,10 @@ def run_sh(ctx, work, env, args=()):
             e["STUB_WHERE_DG"] = env["TWAI_FAKE_DIR"] + "/../../diag"
         elif env.get("STUB_WHERE_TP"):
             e["STUB_WHERE_DG"] = env["STUB_WHERE_TP"] + "/../diag"
+    # the stand-in shared/mcp2515_port: with no TWAI_FAKE_DIR, unless the
+    # case names one, the stand-in checkout's beside its twai_port
+    if "STUB_WHERE_MP" not in env and env.get("STUB_WHERE_TP"):
+        e["STUB_WHERE_MP"] = env["STUB_WHERE_TP"] + "/../mcp2515_port"
     e.update(PATH=bindir + os.pathsep + e.get("PATH", ""), STUB_LOG=fwd(log),
              TMPDIR=fwd(tmp), L3_STIMULUS="unused", BASH_ENV=fwd(rm_env),
              STUB_RACE_COUNT=fwd(os.path.join(work, "race_count")),
@@ -367,6 +403,14 @@ def fake_dir(work, extra=None, name="co"):
         os.path.join(sh, "diag", "diag_build_id.c"): "// id\n",
         os.path.join(sh, "diag", "include", "diag_pack.h"): "// h\n",
         os.path.join(sh, "diag", "include", "diag_build_id.h"): "// h\n",
+        # shared/mcp2515_port (the charger port's adoption, 2026-12-02)
+        os.path.join(sh, "mcp2515_port", "mcp2515_port.c"): "// mp\n",
+        os.path.join(sh, "mcp2515_port", "mcp2515_port_restart.c"): "// stop\n",
+        os.path.join(sh, "mcp2515_port", "include", "mcp2515_port.h"): "// h\n",
+        os.path.join(sh, "mcp2515_port", "test", "mcp2515_fake.c"): "// chip\n",
+        os.path.join(sh, "mcp2515_port", "test", "mcp_fake_idf.c"): "// idf\n",
+        os.path.join(sh, "mcp2515_port", "test", "mcp2515_fake.h"): "// h\n",
+        os.path.join(sh, "mcp2515_port", "test", "mcp_fake_idf.h"): "// h\n",
     }
     for p, text in files.items():
         os.makedirs(os.path.dirname(p), exist_ok=True)
@@ -379,6 +423,15 @@ def fake_dir(work, extra=None, name="co"):
 NEEDED = ("twai_fake.c", "cpp/twai_fake.cpp", "../twai_port.c",
           "../twai_port_ll_esp32s3.c", "../include/twai_port.h",
           "../../can_port/can_port.c", "../../can_port/include/can_port.h")
+# the seven shared/mcp2515_port must hold, relative to the fake's folder
+# (beside twai_port in the same checkout with TWAI_FAKE_DIR)
+MP_NEEDED = ("../../mcp2515_port/mcp2515_port.c",
+             "../../mcp2515_port/mcp2515_port_restart.c",
+             "../../mcp2515_port/include/mcp2515_port.h",
+             "../../mcp2515_port/test/mcp2515_fake.c",
+             "../../mcp2515_port/test/mcp_fake_idf.c",
+             "../../mcp2515_port/test/mcp2515_fake.h",
+             "../../mcp2515_port/test/mcp_fake_idf.h")
 # the four the pinned shared/diag must hold (schema 5), relative to it
 DIAG_NEEDED = ("diag_pack.c", "diag_build_id.c", "include/diag_pack.h",
                "include/diag_build_id.h")
@@ -414,10 +467,15 @@ def test_refusals(ctx, work):
         fd = fake_dir(work, name="d%d" % i)
         os.remove(os.path.normpath(os.path.join(fd, "../../diag", rel)))
         cases.append(({"TWAI_FAKE_DIR": fwd(fd)}, ()))
-    for i, rel in enumerate(NEEDED):
+    for i, rel in enumerate(NEEDED + MP_NEEDED):
         fd = fake_dir(work, name="m%d" % i)
         os.remove(os.path.normpath(os.path.join(fd, rel)))
         cases.append(({"TWAI_FAKE_DIR": fwd(fd)}, ()))
+    # with no TWAI_FAKE_DIR, no pinned shared/mcp2515_port
+    fd = fake_dir(work, name="nomp")
+    cases.append(({"STUB_WHERE_TP": fwd(os.path.dirname(fd)),
+                   "STUB_WHERE_CP": fwd(os.path.join(fd, "../../can_port")),
+                   "STUB_WHERE_MP": ""}, ()))
     for i, (env, args) in enumerate(cases):
         w = os.path.join(work, "r%d" % i)
         os.makedirs(w)
@@ -426,13 +484,19 @@ def test_refusals(ctx, work):
         all_removed(ctx, tmp)
 
 
-def check_build(ctx, calls, py, outp, tmp, fd, tp, cp, dg):
+def check_build(ctx, calls, py, outp, tmp, fd, tp, cp, dg, mp):
     """The build as the module says, with the fake's folder fd and the
-    components tp, cp and dg (shared/diag, schema 5)."""
+    components tp, cp, dg (shared/diag, schema 5) and mp (shared/mcp2515_port,
+    since the charger port's adoption)."""
     hb_copy = os.path.dirname(ctx["run_sh"])
     main = os.path.join(ctx["root"], "charge-interposer", "firmware", "main")
     inc = [hb_copy, main, fd + "/include", fd + "/host", fd + "/cpp",
-           tp + "/include", cp + "/include", dg + "/include"]
+           tp + "/include", cp + "/include", dg + "/include",
+           mp + "/include", mp]
+    # the charger port's and the MCP2515 fake's own include path, as
+    # shared/mcp2515_port/test's Makefile builds the port's cases
+    mc_inc = [mp + "/test/host", mp + "/test", mp + "/include", mp,
+              fd + "/include", cp + "/include"]
     idf_first(py)
     cc = [c for c in calls if c["tool"] == "gcc"]
     cxx = [c for c in calls if c["tool"] == "g++"]
@@ -443,17 +507,19 @@ def check_build(ctx, calls, py, outp, tmp, fd, tp, cp, dg):
     for c in cc:
         a = c["argv"]
         assert "-std=c11" in a and "-c" in a, a
-        assert sorted(x for x in a if x.startswith("-D")) == sorted(C_DEFS), a
         name = os.path.basename(out_of(c))[:-2]
         assert name in C_SRCS and name not in objs, (name, sorted(objs))
+        assert sorted(x for x in a if x.startswith("-D")) == \
+            sorted(C_OBJ_DEFS[name]), (name, a)
         comp, f = C_SRCS[name]
-        want = {"fake": fd, "tp": tp, "cp": cp, "dg": dg,
-                "main": main}[comp] + "/" + f
+        want = {"fake": fd, "tp": tp, "cp": cp, "dg": dg, "main": main,
+                "mp": mp, "mpt": mp + "/test"}[comp] + "/" + f
         assert same(a[-1], want), (a[-1], want)
         objs[name] = out_of(c)
         got = [a[i + 1] for i, x in enumerate(a) if x == "-I"]
-        assert len(got) == len(inc) and all(same(g, w) for g, w in zip(got, inc)), \
-            (got, inc)
+        want_inc = mc_inc if name in MCP_OBJS else inc
+        assert len(got) == len(want_inc) and \
+            all(same(g, w) for g, w in zip(got, want_inc)), (name, got, want_inc)
     assert sorted(objs) == sorted(C_SRCS), sorted(objs)
     # every test, by g++
     tests = tests_of()
@@ -470,8 +536,10 @@ def check_build(ctx, calls, py, outp, tmp, fd, tp, cp, dg):
         for f in os.listdir(hb_copy):
             if f.endswith(".cpp") and not f.startswith("test_"):
                 assert any(same(s, os.path.join(hb_copy, f)) for s in srcs), (name, f)
-        assert any(same(s, objs["twai_fake"]) for s in srcs), (name, srcs)
-        port = [o for o in PORT_OBJS if any(os.path.basename(s) == o for s in srcs)]
+        for o in FAKE_OBJS:
+            assert any(same(s, objs[o[:-2]]) for s in srcs), (name, o, srcs)
+        port = [o for o in PORT_OBJS + ("mcp2515_port_witness.o",)
+                if any(os.path.basename(s) == o for s in srcs)]
         dobj = [o for o in DIAG_OBJS if any(os.path.basename(s) == o for s in srcs)]
         assert sorted(dobj) == (sorted(DIAG_OBJS) if name in DIAG_TESTS
                                 else []), (name, dobj)
@@ -486,8 +554,9 @@ def check_build(ctx, calls, py, outp, tmp, fd, tp, cp, dg):
         elif name == "test_canport_contract":
             assert sorted(port) == sorted(PORT_OBJS), (name, port)
             assert sorted(fw) == sorted(CONTRACT_FW), (name, fw)
-        elif name in DRIVER_TESTS:
-            assert not port and fw == ["port_mcp2515.cpp"], (name, port, fw)
+        elif name == "test_order_witness":
+            assert sorted(port) == sorted(WITNESS_OBJS), (name, port)
+            assert sorted(fw) == sorted(WITNESS_FW), (name, fw)
         else:
             assert not port and not fw, (name, port, fw)
         defs = sorted(x for x in a if x.startswith("-D"))
@@ -515,7 +584,7 @@ def test_build(ctx, work):
     rc, outp, calls, py, tmp = run_sh(ctx, work, {"TWAI_FAKE_DIR": fd})
     assert rc == 0, (rc, outp[-300:])
     check_build(ctx, calls, py, outp, tmp, fd, fd + "/..", fd + "/../../can_port",
-                fd + "/../../diag")
+                fd + "/../../diag", fd + "/../../mcp2515_port")
 
 
 def test_pinned(ctx, work):
@@ -527,13 +596,16 @@ def test_pinned(ctx, work):
     other = fake_dir(work, name="b")
     cp = fwd(os.path.join(os.path.dirname(os.path.dirname(other)), "can_port"))
     dg = fwd(os.path.join(os.path.dirname(os.path.dirname(other)), "diag"))
+    mp = fwd(os.path.join(os.path.dirname(os.path.dirname(other)), "mcp2515_port"))
     rc, outp, calls, py, tmp = run_sh(ctx, work, {"STUB_WHERE_TP": tp, "STUB_WHERE_CP": cp,
-                                                  "STUB_WHERE_DG": dg})
+                                                  "STUB_WHERE_DG": dg,
+                                                  "STUB_WHERE_MP": mp})
     assert rc == 0, (rc, outp[-300:])
     wh = [p[1:] for p in py if p != "CC"]
-    assert wh[:4] == [["idf-match"], ["where", "shared/twai_port"],
-                      ["where", "shared/can_port"], ["where", "shared/diag"]], wh
-    check_build(ctx, calls, py, outp, tmp, tp + "/test", tp, cp, dg)
+    assert wh[:5] == [["idf-match"], ["where", "shared/twai_port"],
+                      ["where", "shared/can_port"], ["where", "shared/diag"],
+                      ["where", "shared/mcp2515_port"]], wh
+    check_build(ctx, calls, py, outp, tmp, tp + "/test", tp, cp, dg, mp)
 
 
 def test_c_source_fails(ctx, work):
@@ -673,7 +745,7 @@ def test_race_retried(ctx, work):
     assert rc == 0, (rc, outp[-300:])
     assert "mktemp" not in outp and "No such file" not in outp, outp[-300:]
     check_build(ctx, calls, py, outp, tmp, fd, fd + "/..", fd + "/../../can_port",
-                fd + "/../../diag")
+                fd + "/../../diag", fd + "/../../mcp2515_port")
     w = os.path.join(work, "plain")
     os.makedirs(w)
     rc, outp, calls, _py, tmp = run_sh(ctx, w, {"TWAI_FAKE_DIR": fd})
@@ -952,7 +1024,7 @@ MUTANTS = [
      '  HB_DG="$(python3 "$pin" where shared/diag)" || {',
      '  HB_DG="$HB_TP/../diag" || {'),
     ("l2_build.sh", "shared/diag's include left out",
-     ' -I "$HB_CP/include" -I "$HB_DG/include")', ' -I "$HB_CP/include")'),
+     ' -I "$HB_CP/include" -I "$HB_DG/include"\n', ' -I "$HB_CP/include"\n'),
     ("l2_build.sh", "diag_pack.c not compiled",
      ' "diag_pack:$HB_DG/diag_pack.c"\n', '\n'),
     ("l2_build.sh", "the generated table not compiled from main/",
@@ -971,8 +1043,37 @@ MUTANTS = [
      '      HB_CP="$HB_TP/../can_port" || {'),
     ("l2_build.sh", "the pinned fake not twai_port's test/", '    HB_SH="$HB_TP/test"\n',
      '    HB_SH="$HB_TP"\n'),
-    ("l2_build.sh", "the C sources compiled as C++", "    if ! gcc -std=c11",
-     "    if ! g++ -std=c11"),
+    ("l2_build.sh", "the C sources compiled as C++",
+     '    if ! gcc -std=c11 -O2 -Wall -Wextra "${HB_C_DEFS[@]}" ${ren',
+     '    if ! g++ -std=c11 -O2 -Wall -Wextra "${HB_C_DEFS[@]}" ${ren'),
+    # the charger port's adoption (2026-12-02): shared/mcp2515_port and the
+    # MCP2515 fake, each fake's renames (idf_join.cpp), the witness build
+    ("l2_build.sh", "the charger port's C sources compiled as C++",
+     '    if ! gcc -std=c11 -O2 -Wall -Wextra "${HB_MC_DEFS[@]}"',
+     '    if ! g++ -std=c11 -O2 -Wall -Wextra "${HB_MC_DEFS[@]}"'),
+    ("l2_build.sh", "the charger port not compiled",
+     '  HB_MC_SRCS=("mcp2515_port:$HB_MP/mcp2515_port.c:"\n              "mcp2515_port_restart:',
+     '  HB_MC_SRCS=("mcp2515_port_restart:'),
+    ("l2_build.sh", "the MCP2515 fake's renames left out",
+     '      ren=("${HB_MCP_RENAMES[@]}")\n', "      ren=()\n"),
+    ("l2_build.sh", "the TWAI fake's renames left out",
+     '    [ "${c%%:*}" = twai_fake ] && ren=("${HB_TWAI_RENAMES[@]}")\n', "    true\n"),
+    ("l2_build.sh", "the witness build without its switch",
+     '"mcp2515_port_witness:$HB_MP/mcp2515_port.c:-DMCP2515_PORT_ORDER_WITNESS=1"',
+     '"mcp2515_port_witness:$HB_MP/mcp2515_port.c:"'),
+    ("l2_build.sh", "the MCP2515 fake's host headers left out",
+     'HB_MC_INC=(-I "$HB_MP/test/host" -I "$HB_MP/test"',
+     'HB_MC_INC=(-I "$HB_MP/test"'),
+    ("l2_build.sh", "the MCP2515 fake's target left out",
+     "  HB_MC_DEFS=(-DMCP_FAKE_TARGET=0)\n", "  HB_MC_DEFS=()\n"),
+    ("l2_build.sh", "shared/mcp2515_port from beside twai_port when pinned",
+     '    HB_MP="$(python3 "$pin" where shared/mcp2515_port)" || {',
+     '    HB_MP="$HB_TP/../mcp2515_port" || {'),
+    ("l2_build.sh", "no shared/mcp2515_port file checked",
+     '"$HB_MP/test/mcp_fake_idf.h"; do\n    if [ ! -f "$f" ]; then',
+     '"$HB_MP/test/mcp_fake_idf.h"; do\n    if false; then'),
+    ("l2_build.sh", "the charger port's include left out of the tests",
+     '                 -I "$HB_MP/include" -I "$HB_MP")', '                 -I "$HB_MP")'),
     ("l2_build.sh", "the C sources not compile-only", " -c -o \"$obj/${c%%:*}.o\"",
      " -o \"$obj/${c%%:*}.o\""),
     ("l2_build.sh", "the C3's register file",
@@ -1002,19 +1103,23 @@ MUTANTS = [
      'HB_INC_SHARED=(-I "$HB_SH/include" -I "$HB_SH/host" -I "$HB_SH/cpp"',
      'HB_INC_SHARED=(-I "$HB_SH/host" -I "$HB_SH/include" -I "$HB_SH/cpp"'),
     ("l2_build.sh", "can_port's include left out",
-     '\n                 -I "$HB_TP/include" -I "$HB_CP/include" -I "$HB_DG/include")',
-     '\n                 -I "$HB_TP/include" -I "$HB_DG/include")'),
+     '\n                 -I "$HB_TP/include" -I "$HB_CP/include" -I "$HB_DG/include"\n',
+     '\n                 -I "$HB_TP/include" -I "$HB_DG/include"\n'),
     ("l2_build.sh", "a failed C source not reported",
      '      echo "${c%%:*} (C, ${c#*:}) DID NOT BUILD"\n', ""),
     # Not a mutant: hb_c_objs's "rc=1" taken out. As "|| fail=1" above, a
     # failed C source leaves its object missing, and every user of it then
     # fails on that (run.sh's missing-object check, l2_build.sh's link).
     ("l2_build.sh", "the bridge without port_view",
-     "HB_FW_L2=(main.cpp port_mcp2515.cpp vehicle_port.cpp port_view.cpp",
-     "HB_FW_L2=(main.cpp port_mcp2515.cpp vehicle_port.cpp"),
+     "HB_FW_L2=(main.cpp vehicle_port.cpp port_view.cpp machine.cpp)",
+     "HB_FW_L2=(main.cpp vehicle_port.cpp machine.cpp)"),
     # hb_test_inputs (moved here from run.sh, 2026-11-11)
-    ("l2_build.sh", "the fake not linked", '  HB_T_OBJS=("$obj/twai_fake.o")\n',
-     "  HB_T_OBJS=()\n"),
+    ("l2_build.sh", "the fake not linked",
+     '  HB_T_OBJS=("$obj/twai_fake.o" "$obj/mcp2515_fake.o" "$obj/mcp_fake_idf.o")\n',
+     '  HB_T_OBJS=("$obj/mcp2515_fake.o" "$obj/mcp_fake_idf.o")\n'),
+    ("l2_build.sh", "the MCP2515 fake not linked",
+     '  HB_T_OBJS=("$obj/twai_fake.o" "$obj/mcp2515_fake.o" "$obj/mcp_fake_idf.o")\n',
+     '  HB_T_OBJS=("$obj/twai_fake.o")\n'),
     ("l2_build.sh", "the fake's C++ interface not built",
      '  HB_T_SRCS=("$b/$name.cpp" "$HB_SH/cpp/twai_fake.cpp")\n',
      '  HB_T_SRCS=("$b/$name.cpp")\n'),
@@ -1031,18 +1136,17 @@ MUTANTS = [
      '      HB_T_DEFS+=(-DINTP_NO_SERIAL=1)\n',
      '      HB_T_OBJS+=("${port_objs[@]}" "${diag_objs[@]}")\n'),
     ("l2_build.sh", "the event layout without the vehicle port's setup",
-     'local ports=("$fw/port_mcp2515.cpp" "$fw/vehicle_port.cpp" "$fw/port_view.cpp"',
-     'local ports=("$fw/port_mcp2515.cpp" "$fw/port_view.cpp"'),
-    ("l2_build.sh", "the contract test without the vehicle port",
-     '      HB_T_SRCS+=("$fw/port_mcp2515.cpp" "$fw/vehicle_port.cpp" "$fw/port_view.cpp")\n'
-     '      HB_T_OBJS+=("${port_objs[@]}")\n',
-     '      HB_T_SRCS+=("$fw/port_mcp2515.cpp")\n'),
-    ("l2_build.sh", "the driver tests without the driver",
-     '    test_tx_failed|test_mcp2515_busoff|test_tx_throughput|test_sameid_hold)\n'
-     '      HB_T_SRCS+=("$fw/port_mcp2515.cpp") ;;\n',
-     '    test_tx_failed|test_mcp2515_busoff|test_tx_throughput|test_sameid_hold) ;;\n'),
-    ("l2_build.sh", "the stall trace without its switch",
-     "      HB_T_DEFS+=(-DINTP_TX_TRACE=1)\n", ""),
+     'local ports=("$fw/vehicle_port.cpp" "$fw/port_view.cpp")',
+     'local ports=("$fw/port_view.cpp")'),
+    ("l2_build.sh", "the contract test without the ports",
+     '    test_canport_contract)\n      HB_T_SRCS+=("${ports[@]}")\n',
+     '    test_canport_contract)\n'),
+    # the completion-order witness, mcp2515_port's since the adoption
+    ("l2_build.sh", "the witness test without the witness build",
+     '"$obj/mcp2515_port_witness.o" "$obj/mcp2515_port_restart.o")',
+     '"$obj/mcp2515_port.o" "$obj/mcp2515_port_restart.o")'),
+    ("l2_build.sh", "the witness test without its switch",
+     "      HB_T_DEFS+=(-DMCP2515_PORT_ORDER_WITNESS=1)\n", ""),
     ("l2_build.sh", "the event layout without the capturing Serial",
      "      HB_T_DEFS+=(-DHOST_SERIAL_CAPTURE=1)\n", ""),
 ]

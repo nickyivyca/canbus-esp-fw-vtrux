@@ -29,16 +29,16 @@
 #include <cstdio>
 #include <cstring>
 
+#include "charger_port.h"   // the charger port: mcp2515_port behind can_port
+#include "chip_view.h"      // the MCP2515 fake, shared/mcp2515_port/test (M14)
 #include "host_clock.h"
-#include "mcp2515_fake_chip.h"
-#include "port_mcp2515.h"
 #include "port_view.h"
 #include "twai_port.h"      // the vehicle port's own counters (T7), premises only
 #include "twai_fake.h"      // the shared fake's C++ interface (cpp/)
 #include "vehicle_port.h"
 
 using namespace interposer;
-using mcpfake::Mcp2515Fake;
+using mcpfake::ChipView;
 using twaifake::fake;
 
 static int failures = 0;
@@ -50,23 +50,29 @@ static void check(bool cond, const char* what) {
 
 namespace {
 
-const uint8_t CS_PIN = 10;
-const uint8_t INT_PIN = 3;
-
+// SINCE THE CHARGER PORT'S ADOPTION (port stage (b); tester, 2026-12-02,
+// the charge-interposer reviewer's order): the charger port is
+// shared/mcp2515_port behind can_port, set up as the firmware sets it up
+// (charger_port.h's chargerSetup()) and reached as the bridge reaches it, a
+// PortView for its index with the port's clock and the bridge's status hook
+// (main.cpp's `charger`), on the MCP2515 fake. The port is set up once per
+// process (mcp2515_port M2), so the charger checks share one rig. Until the
+// adoption this half drove the interposer's own driver, Mcp2515Port,
+// through CanPort& on this folder's own chip model.
 struct Rig {
-  Mcp2515Fake chip;
-  SPIClass spi;
-  Mcp2515Port mcp;
+  ChipView chip;
+  PortView view;
+  bool set_up;
+  bool up;
 
-  Rig() : spi(0), mcp(spi, CS_PIN, INT_PIN) {
-    hostclock::attach(&chip, CS_PIN);
-    spi.attach(&chip);
-    mcp.begin(500000);
+  Rig() : view(CHARGER_PORT, mcp2515_port_clock, chargerRead) {
+    set_up = chargerSetup(MCP2515_PORT_MODE_NORMAL);
+    up = set_up && view.begin(500000);
+    view.service(hostclock::millis());
   }
-  ~Rig() { hostclock::detach(); }
 
   // The port as a caller sees it: through the interface, not the class.
-  CanPort& port() { return mcp; }
+  CanPort& port() { return view; }
 
   void run(uint64_t us, uint64_t step = 100) {
     const uint64_t until = chip.micros() + us;
@@ -74,15 +80,17 @@ struct Rig {
       const uint64_t left = until - chip.micros();
       chip.advance(left < step ? left : step);
       if (chip.micros() >= until) break;
-      mcp.service(chip.millis());
+      view.service(chip.millis());
     }
   }
 };
 
 // The claim under test, stated once and applied to a port by reference.
 //
-// can_port.h: "rxDropped() -- controller overrun, frames lost".
-void checkOverrunContract(CanPort& p, Mcp2515Fake& chip, Rig& rig,
+// can_port.h: "rxDropped() -- controller overrun, frames lost". A flag
+// with no frame lost is counted once, as the port counts it (mcp2515_port
+// M9: "one for a flag with no frame lost").
+void checkOverrunContract(CanPort& p, ChipView& chip, Rig& rig,
                           const char* who) {
   const uint32_t before = p.rxDropped();
   chip.injectRxOverrun(false);          // RXB0 overran
@@ -148,9 +156,8 @@ void judgeRxLoss(uint32_t lost, uint32_t before, uint32_t after,
 }
 
 void vehicleContract() {
-  Mcp2515Fake chip;                 // the clock's owner; no charger here
-  hostclock::attach(&chip, CS_PIN);
   fake().hardReset();               // no airtime, auto-flush, recovery by test
+  hostclock::joinTwai();            // on the one clock, the MCP2515 fake's
   check(vehicleSetup(CAN_PORT_MODE_NORMAL),
         "setup: the vehicle port is set up and registered with can_port");
   PortView view(VEHICLE_PORT);
@@ -164,6 +171,9 @@ void vehicleContract() {
     uint32_t refused = 0;
     for (int i = 0; i < 3; i++)
       if (!p.send(0x18FF00E5, true, d, 8)) refused++;
+    // The counters are the last service pass's snapshot (port_view.h, since
+    // the charger port's adoption), so a pass before they are read.
+    p.service(hostclock::millis());
     const can_port_status_t s1 = vstatus();
     const uint32_t t1 = p.txDropped();
     std::printf("  --  vehicle, port down: sends refused %u; tx_refused +%u, "
@@ -192,6 +202,7 @@ void vehicleContract() {
     uint32_t refused = 0;
     for (uint32_t i = 0; i < VEHICLE_TX_QUEUE + 8; i++)
       if (!p.send(0x18FF00E5, true, d, 8)) refused++;
+    p.service(hostclock::millis());   // the snapshot, as above
     const can_port_status_t s1 = vstatus();
     const uint32_t t1 = p.txDropped();
     std::printf("  --  vehicle, TX queue held: sends refused %u; tx_dropped "
@@ -323,17 +334,21 @@ void vehicleContract() {
     check(e2 - e1 == 1 && !p.busOff(),
           "busOffEvents() rises by one per bus-off episode (a second one)");
   }
-  hostclock::detach();
 }
 
 }  // namespace
 
 int main() {
+  // The MCP2515 fake at power-on (500 kbit/s, SPI bytes timed at the
+  // port's 10 MHz), its clock the one clock.
+  hostclock::powerOn(500000, 10000000);
+  Rig r;
+  check(r.set_up && r.up,
+        "setup: the charger port is set up (chargerSetup), registered with "
+        "can_port and up through its PortView");
+
   // --- the contract, through the interface ------------------------------
-  {
-    Rig r;
-    checkOverrunContract(r.port(), r.chip, r, "MCP2515");
-  }
+  checkOverrunContract(r.port(), r.chip, r, "MCP2515");
 
   // --- a controller overrun is NOT a bus error --------------------------
   //
@@ -342,11 +357,11 @@ int main() {
   // a bus error means the frame was malformed or the bus is unhealthy.
   // Booking one as the other hides both.
   {
-    Rig r;
     const uint32_t be = r.port().busErrors();
+    const uint32_t rd = r.port().rxDropped();
     r.chip.injectRxOverrun(false);
     r.run(3000);
-    check(r.port().rxDropped() == 1, "the overrun lands in rxDropped()");
+    check(r.port().rxDropped() == rd + 1, "the overrun lands in rxDropped()");
     check(r.port().busErrors() == be,
           "...and not in busErrors(), which means something else");
   }
@@ -358,10 +373,10 @@ int main() {
   // controller overrun does not appear there, a frame the charger sent
   // and the VCU never saw leaves bridge_ok set.
   {
-    Rig r;
+    const uint32_t rd = r.port().rxDropped();
     r.chip.injectRxOverrun(false);
     r.run(3000);
-    check(r.port().rxDropped() > 0,
+    check(r.port().rxDropped() > rd,
           "an overrun is visible to bridge_ok's input (spec 8.2)");
   }
 

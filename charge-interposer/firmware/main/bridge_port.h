@@ -1,10 +1,10 @@
 // One CAN segment, as the bridge sees it.
 //
-// Two implementations: PortView (port_view.h), any port the shared
+// One implementation: PortView (port_view.h), any port the shared
 // vtrux/can_port has a backend for -- the vehicle side's vtrux/twai_port
-// since port step 2b (spec 2.4) -- and Mcp2515Port (SPI, charger side). The
-// core never sees either -- it is handed frames and hands back frames, and
-// main.cpp does the moving.
+// since port step 2b and the charger side's vtrux/mcp2515_port since port
+// stage (b) (spec 2.4). The core never sees it -- it is handed frames and
+// hands back frames, and main.cpp does the moving.
 //
 // NOT NAMED can_port.h, which it was until port step 2b: the shared
 // component's own include/can_port.h has that name, and a quoted #include

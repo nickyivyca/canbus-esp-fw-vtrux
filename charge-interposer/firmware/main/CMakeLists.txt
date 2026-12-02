@@ -10,8 +10,8 @@
 # 2.4, port step 2b), both dependencies of main (idf_component.yml):
 # vehicle_port.cpp sets it up and registers it, and port_view.cpp is how the
 # bridge reaches a port through can_port by its index. THE CHARGER PORT is
-# the interposer's MCP2515 driver, port_mcp2515.cpp, registered with can_port
-# by charger_port.cpp.
+# the shared vtrux/mcp2515_port behind vtrux/can_port (spec 2.4, port stage
+# (b)), a dependency of main: charger_port.h sets it up and registers it.
 #
 # EVERY VARIANT reads the partition table in ESP-IDF's core startup stage,
 # boot_partitions.c (spec 9, the X2 settings, core dumps; user, 2026-11-18).
@@ -23,7 +23,7 @@
 # (charge-interposer/diag_table.py writes and checks it). Only the bridge's
 # three images send them.
 set(vehicle vehicle_port.cpp port_view.cpp)
-set(ports ${vehicle} port_mcp2515.cpp charger_port.cpp)
+set(ports ${vehicle})
 set(boot boot_partitions.c)
 if(INTP_VARIANT STREQUAL "bridge" OR INTP_VARIANT STREQUAL "witness"
    OR INTP_VARIANT STREQUAL "truck")
@@ -53,7 +53,9 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
     ARDUINO_USB_CDC_ON_BOOT=1)
 
 # The two switches a variant sets (shared/tools R20; the tester's table):
-# witness: the completion-order witness, a bench image that keeps serial;
+# witness: the completion-order witness's dump, a bench image that keeps
+# serial (the witness itself is shared/mcp2515_port's, switched on by the
+# top CMakeLists.txt);
 # truck: the flight image, with this firmware's serial output compiled out
 # (spec 8.3).
 if(INTP_VARIANT STREQUAL "witness")

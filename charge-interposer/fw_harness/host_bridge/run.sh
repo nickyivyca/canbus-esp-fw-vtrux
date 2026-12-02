@@ -174,8 +174,10 @@ for name in ${tests[@]+"${tests[@]}"}; do
   # RUN the ones that are not case-based -- they do their work and print
   # it, and those lines would then come back as case names and be run
   # again as arguments. Explicit is the only safe form.
+  # test_order_witness since the charger port's adoption: mcp2515_port is
+  # set up once per process (M2), so each of its cases is a process.
   case "$name" in
-    test_l2_bridge) cased=1 ;;
+    test_l2_bridge|test_order_witness) cased=1 ;;
     *) cased=0 ;;
   esac
 

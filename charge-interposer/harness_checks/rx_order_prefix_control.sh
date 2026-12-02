@@ -21,6 +21,14 @@
 # And first, as the positive half, the same build with the unmutated
 # driver must pass all three -- so the difference is the edit alone.
 #
+# REV 3 (tester, 2026-12-02, the charger port's adoption): the receive
+# path is shared/mcp2515_port's (M11), so the mutants are made in a copy of
+# the pinned shared checkout's twai_port, can_port and mcp2515_port, which
+# l2_build.sh builds from when TWAI_FAKE_DIR names the copy's fake; the
+# pinned checkout is never written. The re-read is mcp2515_port.c's status
+# read right after the RXB0 read. Until rev 3 it was the interposer's own
+# port_mcp2515.cpp's.
+#
 # Run:  bash charge-interposer/harness_checks/rx_order_prefix_control.sh
 #       (REVERSE_IT_DIR = SeaDrive's reverse-it root, for the fixtures;
 #        under WSL pass it with WSLENV=REVERSE_IT_DIR/p)
@@ -33,6 +41,11 @@ CODE="$(cd "$(dirname "$0")/.." && pwd -P)"
 if [ -n "${INTERPOSER_CODE:-}" ] && \
    [ "$(cd "$INTERPOSER_CODE" 2>/dev/null && pwd -P)" != "$CODE" ]; then
   echo "INTERPOSER_CODE=$INTERPOSER_CODE is not this tree's charge-interposer/ ($CODE)" >&2
+  exit 2
+fi
+if [ -n "${TWAI_FAKE_DIR:-}" ]; then
+  echo "TWAI_FAKE_DIR is set: this control makes its own copy of the pinned" \
+       "checkout and refuses another" >&2
   exit 2
 fi
 HB="$(cd "$CODE/fw_harness/host_bridge" && pwd)"
@@ -49,17 +62,23 @@ export L3_STIMULUS
 hb_shared || exit 2
 scratch_run rx-order-prefix-control || exit 2
 WORK="$SCRATCH_RUN"
-mkdir -p "$WORK/fw"
-cp "$HB"/*.cpp "$HB"/*.h "$WORK"/
-# main/'s .c files too: hb_c_objs builds the generated intp_diag_table.c
-# from the fw folder (schema 5)
-cp "$SRC"/*.cpp "$SRC"/*.h "$SRC"/*.c "$WORK/fw"/
+# The copy of the pinned shared components, writable (a pinned checkout
+# may be read-only); the port file is mutated there.
+PIN_SHARED="$(cd "$HB_MP/.." && pwd)"
+mkdir -p "$WORK/shared"
+for c in twai_port can_port mcp2515_port; do
+  cp -R "$PIN_SHARED/$c" "$WORK/shared/$c" || exit 2
+done
+chmod -R u+w "$WORK/shared"
+export TWAI_FAKE_DIR="$WORK/shared/twai_port/test"
+ORIG_C="$HB_MP/mcp2515_port.c"
+PORT_C="$WORK/shared/mcp2515_port/mcp2515_port.c"
 cd "$WORK" || exit 2
 
-# test_l2_bridge from the copy, as run.sh builds it (l2_build.sh).
+# test_l2_bridge as run.sh builds it (l2_build.sh), on the copy.
 build() {
   rm -f "$WORK/run"
-  if ! bash "$HB/l2_build.sh" "$WORK/run" "$WORK" "$WORK/fw" \
+  if ! bash "$HB/l2_build.sh" "$WORK/run" "$HB" "$SRC" \
        > "$WORK/build.txt" 2>&1; then
     head -5 "$WORK/build.txt"
     return 1
@@ -97,22 +116,21 @@ expect_order_fail() {
     echo "*** $c failed, but not on the order check -- incidental"; rc=1
   fi
 }
-REREAD='      st = readStatus();   // see RECEIVE ORDER above -- not optional'
+REREAD='            st = read_status();'
 
-# $1 label, $2 sed expression; the re-read line must be in the driver once
+# $1 label, $2 sed expression; the re-read line must be in the port once
 mutant() {
   echo
   echo "=== NEGATIVE $1 ==="
-  cp "$SRC/port_mcp2515.cpp" "$WORK/fw/port_mcp2515.cpp"
+  cp "$ORIG_C" "$PORT_C"
   local n
-  n=$(grep -cxF "$REREAD" "$SRC/port_mcp2515.cpp")
+  n=$(grep -cxF "$REREAD" "$ORIG_C")
   if [ "$n" -ne 1 ]; then
-    echo "*** the re-read line is in the driver $n time(s), not once -- re-aim this control"
+    echo "*** the re-read line is in the port $n time(s), not once -- re-aim this control"
     rc=1; return 1
   fi
-  sed -i "$2" "$WORK/fw/port_mcp2515.cpp"
-  if cmp -s "$SRC/port_mcp2515.cpp" "$WORK/fw/port_mcp2515.cpp" || \
-     grep -qxF "$REREAD" "$WORK/fw/port_mcp2515.cpp"; then
+  sed -i "$2" "$PORT_C"
+  if cmp -s "$ORIG_C" "$PORT_C" || grep -qxF "$REREAD" "$PORT_C"; then
     echo "*** the mutation did not apply -- meaningless"; rc=1; return 1
   fi
   if ! build; then echo "*** the mutated driver did not build -- meaningless"; rc=1; return 1; fi
@@ -126,13 +144,13 @@ refill_report() {
 }
 
 if mutant "N2: one buffer per pass, RXB0 first (the pre-fix form)" \
-     's#^      st = readStatus();   // see RECEIVE ORDER above -- not optional$#      st = 0;#'; then
+     's#^            st = read_status();$#            st = 0;#'; then
   expect_order_fail rx-rollover-order "setup held" "per spec 2"
   expect_order_fail rx-rollover-midread "the interleaving happened" "per spec 2"
   refill_report
 fi
 if mutant "N1: the immediate re-read removed" \
-     '\#^      st = readStatus();   // see RECEIVE ORDER above -- not optional$#d'; then
+     '\#^            st = read_status();$#d'; then
   expect_order_fail rx-rollover-midread "the interleaving happened" "per spec 2"
   "$WORK/run" rx-rollover-order > "$WORK/neg_n1_order.txt" 2>&1
   echo "  rx-rollover-order (reported only; both flags were set before the read): exit $?"

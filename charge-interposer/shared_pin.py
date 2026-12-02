@@ -15,13 +15,17 @@ own pin (shared/tools R23), and is owned per entry:
                           "commit": "<40 hex: the commit the tag marks>",
                           "digest": "<64 hex: R7 of shared/bench at it>"},
      "shared/twai_port": {...},     host_bridge's vehicle port and fake
-     "shared/can_port":  {...}}     host_bridge's port interface
+     "shared/can_port":  {...},     host_bridge's port interface
+     "shared/mcp2515_port": {...}}  host_bridge's charger port and fake
 
 The tester's entries are "shared/bench" (the chain runner, the acceptance
 runner, the bench lock and the decode helper), "shared/twai_port" (the one
 host fake of the TWAI driver, test/, and since port step 2b the real port
-host_bridge compiles on it) and "shared/can_port" (since port step 2b: the
-port interface host_bridge compiles twai_port behind). A pin moves only on
+host_bridge compiles on it), "shared/can_port" (since port step 2b: the
+port interface host_bridge compiles twai_port behind) and
+"shared/mcp2515_port" (since the charger port's adoption, 2026-12-02: the
+one host fake of the MCP2515, test/, and the real charger port host_bridge
+compiles on it; idf-match holds it to the other two's tag). A pin moves only on
 a batch from the reviewer, since moving it is also the decision to re-test
 (goal 12). "shared/diag" (diag schema 5, spec 8.2, user 2026-11-23) is the
 implementor's entry, the status frames' packer the firmware takes as
@@ -108,10 +112,15 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 PIN_FILE = os.path.join(HERE, "firmware", "shared_pins.json")
 IDF_YML = os.path.join(HERE, "firmware", "main", "idf_component.yml")
 START = HERE            # where worktree() starts looking; tests move it
-OURS = ("shared/bench", "shared/twai_port", "shared/can_port", "shared/diag")
-# the pins idf-match compares, and each one's dependency in IDF_YML
+OURS = ("shared/bench", "shared/twai_port", "shared/can_port", "shared/diag",
+        "shared/mcp2515_port")
+# the pins idf-match compares, and each one's dependency in IDF_YML: one tag
+# for all three (each port is taken with can_port at the same shared/main
+# tag); shared/mcp2515_port since the charger port's adoption (port stage
+# (b); the charge-interposer reviewer, 2026-12-02)
 IDF_DEPS = (("shared/twai_port", "vtrux/twai_port"),
-            ("shared/can_port", "vtrux/can_port"))
+            ("shared/can_port", "vtrux/can_port"),
+            ("shared/mcp2515_port", "vtrux/mcp2515_port"))
 # pins idf-match compares with their dependency's version, each at a tag of
 # its own (not held to IDF_DEPS' one tag)
 IDF_OWN_TAG = (("shared/diag", "vtrux/diag"),)
@@ -601,9 +610,10 @@ def idf_match(path=None, yml=None):
         if (name, dep) in IDF_DEPS:
             tags.add(tag)
     if len(tags) != 1:
-        raise SharedPinError("the %s pins name different tags (%s): twai_port is "
-                             "taken with can_port at the same shared/main tag"
-                             % (" and ".join(n for n, _d in IDF_DEPS),
+        raise SharedPinError("the %s pins name different tags (%s): twai_port and "
+                             "mcp2515_port are each taken with can_port at the "
+                             "same shared/main tag"
+                             % (", ".join(n for n, _d in IDF_DEPS),
                                 ", ".join(sorted(tags))))
     return tags.pop()
 
@@ -613,8 +623,8 @@ def main(argv):
         if argv == ["idf-match"]:
             tag = idf_match()
             own = "".join(", %s at %s" % (n, read(n)["tag"]) for n, _d in IDF_OWN_TAG)
-            print("OK: %s and %s pinned at %s%s, as idf_component.yml takes them"
-                  % (IDF_DEPS[0][0], IDF_DEPS[1][0], tag, own))
+            print("OK: %s pinned at %s%s, as idf_component.yml takes them"
+                  % (", ".join(n for n, _d in IDF_DEPS), tag, own))
             return 0
         if len(argv) == 2 and argv[0] in ("check", "where"):
             d = folder(argv[1])

@@ -1,6 +1,9 @@
 #include "l3_replay.h"
 
-#include "mcp2515_fake_chip.h"
+// A frame's bits on the wire, from the MCP2515 fake (shared/mcp2515_port/
+// test, since the charger port's adoption; the same count, stuffing from
+// the bit pattern, as this folder's own chip model gave until then)
+#include "test/mcp2515_fake.h"
 
 #include <cstdio>
 #include <cstdlib>
@@ -160,14 +163,14 @@ Stimulus serialise(const Stimulus& in, uint32_t bitrate) {
   uint64_t free_us[2] = {0, 0};
   for (size_t i = 0; i < out.rows.size(); i++) {
     Row& r = out.rows[i];
-    mcpfake::CanFrame f;
+    mcp_fake_frame_t f;
     f.id = r.id;
     f.ext = r.ext;
     f.rtr = false;
     f.len = r.len;
     for (uint8_t b = 0; b < 8; b++) f.data[b] = r.data[b];
     const uint64_t dur_us =
-        ((uint64_t)mcpfake::canFrameBits(f) * 1000000ull + bitrate - 1) /
+        ((uint64_t)mcp_fake_can_frame_bits(&f) * 1000000ull + bitrate - 1) /
         bitrate;
     const int seg = r.charger ? 1 : 0;
     // DELAYED, NEVER DROPPED. An earlier attempt at this skipped a

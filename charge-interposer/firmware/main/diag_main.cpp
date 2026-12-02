@@ -27,11 +27,9 @@
 //     idf.py -B build/diag -D INTP_VARIANT=diag build flash monitor
 
 #include <Arduino.h>
-#include <SPI.h>
 
 #include "board_ports.h"
 #include "charger_port.h"
-#include "port_mcp2515.h"
 #include "port_view.h"
 #include "twai_port.h"
 #include "vehicle_port.h"
@@ -40,26 +38,23 @@ using namespace interposer;
 
 // The pins are the board layer's (board_ports.h).
 static const VehiclePins VEH = vehiclePins();
-static const ChargerPins CHG = chargerPins();
 static const int CAN1_TX_GPIO = VEH.tx;
 static const int CAN1_RX_GPIO = VEH.rx;
 
 static const uint32_t BITRATE = 500000UL;
 
-static SPIClass mcp_spi(HSPI);
 // CAN1 is the shared vtrux/twai_port, through vtrux/can_port (spec 2.4,
 // port step 2b), installed in no-ACK self-test, the chip's loopback: each
 // frame sent is also received, and twai_port sets the self-reception flag
 // on every send (T2). It takes the same pins from the board (B5) that
 // phase 2 drives by hand once the driver is torn down.
 static PortView can1(VEHICLE_PORT);
-// CAN2 is the MCP2515 driver behind vtrux/can_port (charger_port.h, spec
-// 2.4): frames, bring-up, teardown and listen-only go through can_port, as
-// the bridge's do. The chip's internal loopback is no can_port mode, so it
-// is set on the driver before the bring-up, and the register dump reads the
-// driver.
-static Mcp2515Port can2_mcp(mcp_spi, CHG.cs, CHG.irq);
-static PortView can2(CHARGER_PORT, chargerClock);
+// CAN2 is vtrux/mcp2515_port behind vtrux/can_port (charger_port.h, spec
+// 2.4): frames, bring-up, teardown and the normal and listen-only modes go
+// through can_port, as the bridge's do. The chip's internal loopback is no
+// can_port mode, so phase 1 sets the port up in it (mcp2515_port M2), and
+// the chip's state is mcp2515_port's status read.
+static PortView can2(CHARGER_PORT, mcp2515_port_clock);
 
 static uint16_t checks_run = 0;
 static uint16_t checks_failed = 0;
@@ -122,18 +117,22 @@ static void phaseSelfLoop(CanPort& p, const char* label) {
   }
 }
 
-static void dumpMcpRegs(const char* when) {
-  // Addresses duplicated from port_mcp2515.h, which keeps them private.
-  Serial.printf("  MCP2515 regs (%s):\n", when);
-  Serial.printf("    CANSTAT=%02X CANCTRL=%02X  (REQOP=%u, OPMOD=%u)\n",
-                can2_mcp.reg(0x0E), can2_mcp.reg(0x0F), can2_mcp.reg(0x0F) >> 5,
-                can2_mcp.reg(0x0E) >> 5);
-  Serial.printf("    CNF1=%02X CNF2=%02X CNF3=%02X  (want 00 F0 86 @500k/16MHz)\n",
-                can2_mcp.reg(0x2A), can2_mcp.reg(0x29), can2_mcp.reg(0x28));
-  Serial.printf("    TEC=%u REC=%u EFLG=%02X CANINTF=%02X\n", can2_mcp.reg(0x1C),
-                can2_mcp.reg(0x1D), can2_mcp.reg(0x2D), can2_mcp.reg(0x2C));
-  Serial.printf("    TXB0CTRL=%02X RXB0CTRL=%02X RXB1CTRL=%02X\n",
-                can2_mcp.reg(0x30), can2_mcp.reg(0x60), can2_mcp.reg(0x70));
+// The chip's state as mcp2515_port reports it. Its bring-up reads back the
+// mode, the bit timing and the interrupt enables before it reports up (M3),
+// so "up" in a mode is that mode read back from the chip; a failed bring-up
+// names its step.
+static void dumpMcpState(const char* when) {
+  static const char* const MODES[] = {"normal", "listen-only", "loopback"};
+  static const char* const STEPS[] = {"none", "reset", "config", "mode"};
+  const mcp2515_port_mode_t m = mcp2515_port_mode();
+  const mcp2515_port_step_t st = mcp2515_port_last_step();
+  const mcp2515_port_status_t s = chargerStatus();
+  Serial.printf("  MCP2515 (%s):\n", when);
+  Serial.printf("    up=%d mode=%s failed-step=%s\n", s.up ? 1 : 0,
+                (unsigned)m < 3 ? MODES[m] : "?",
+                (unsigned)st < 4 ? STEPS[st] : "?");
+  Serial.printf("    TEC=%u REC=%u EFLG=%02X busOff=%d\n", s.tec, s.rec,
+                s.eflg, s.bus_off ? 1 : 0);
 }
 
 // --- phase 2: the physical layer -----------------------------------------
@@ -236,23 +235,23 @@ void setup() {
   Serial.printf("bitrate %lu\n", (unsigned long)BITRATE);
 
   check(VEH.ok, "the board describes CAN1 as its TWAI port 0");
-  check(CHG.ok, "the board describes CAN2 as an MCP2515 on SPI3, 16 MHz");
-  if (!VEH.ok || !CHG.ok) {
+  // mcp2515_port's setup refuses a port that is not an MCP2515 with a
+  // 16 MHz crystal (M2). Set up in the chip's loopback for phase 1.
+  const bool chg_set = chargerSetup(MCP2515_PORT_MODE_LOOPBACK);
+  check(chg_set, "the board describes CAN2 as an MCP2515, 16 MHz, set up");
+  if (!VEH.ok || !chg_set) {
     // Phase 2 drives CAN1's pins by hand: never on pins the board did not give.
     Serial.println("\nThe board's ports are not as this firmware expects; "
                    "nothing else runs.");
     return;
   }
-  mcp_spi.begin(CHG.sck, CHG.miso, CHG.mosi, CHG.cs);
 
   // --- phase 1 ---
   Serial.println("\n### phase 1: drivers, self-reception (TWAI transmits on CAN1) ###");
-  can2_mcp.setLoopback(true);
   check(vehicleSetup(CAN_PORT_MODE_NO_ACK_SELF_TEST) && can1.begin(BITRATE),
         "CAN1 (TWAI) began in NO_ACK self-test mode");
-  check(chargerRegister(can2_mcp, BITRATE) && can2.begin(BITRATE),
-        "CAN2 (MCP2515) began in loopback mode");
-  dumpMcpRegs("after begin, expect OPMOD=2 for loopback");
+  check(can2.begin(BITRATE), "CAN2 (MCP2515) began in loopback mode");
+  dumpMcpState("after begin, expect up in loopback");
   phaseSelfLoop(can1, "TWAI (self-reception)");
   phaseSelfLoop(can2, "MCP2515 (internal loopback)");
   const uint16_t phase1_failed = checks_failed;
@@ -262,9 +261,7 @@ void setup() {
   (void)twai_port_teardown();
   (void)can_port_down(CHARGER_PORT);
 
-  // Normal mode: the loopback off on the driver, and can_port's mode is
-  // still the normal it was registered with.
-  can2_mcp.setLoopback(false);
+  // Normal mode, recorded while down for the next bring-up (M4).
   check(can_port_set_mode(CHARGER_PORT, CAN_PORT_MODE_NORMAL) == ESP_OK &&
             can2.begin(BITRATE),
         "CAN2 re-began in normal mode");
@@ -283,7 +280,7 @@ void setup() {
         "CAN1 re-began in NO_ACK mode");
   phaseOneWay();
 
-  dumpMcpRegs("final");
+  dumpMcpState("final");
   const can_port_status_t s1 = can1.status();
   Serial.printf("  TWAI TEC=%lu REC=%lu busOff=%d\n", (unsigned long)s1.tec,
                 (unsigned long)s1.rec, s1.bus_off ? 1 : 0);

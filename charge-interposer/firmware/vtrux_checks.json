@@ -63,22 +63,17 @@
     },
     "INTP_ORDER_WITNESS": {
       "class": "test-only",
-      "reason": "the completion-order witness, compiled into the witness bench image only (user, 2026-10-25). Row: Mcp2515Port's witness members absent from the ELF; not its serial text, which a no-serial image lacks even with the witness compiled in",
+      "reason": "main.cpp's dump of the completion-order witness, compiled into the witness bench image only (user, 2026-10-25); since the charger port's adoption the witness itself is shared/mcp2515_port's (M14), and main.cpp stops the build unless MCP2515_PORT_ORDER_WITNESS is set with it. Row: the witness's calls and stores absent from the ELF (the same names as the component's own row), which an image with this switch has because it has the witness; not its serial text, which a no-serial image lacks even with the witness compiled in",
       "refusal": [
-        {"elf_symbols_absent": ["_ZN10interposer11Mcp2515Port4wit_E", "_ZN10interposer11Mcp2515Port10wit_count_E", "_ZN10interposer11Mcp2515Port11witnessNoteEmmh", "_ZN10interposer11Mcp2515Port12witnessResetEv"]}
+        {"elf_symbols_absent": ["mcp2515_port_witness_reset", "mcp2515_port_witness", "mcp2515_port_witness_count", "mcp2515_port_witness_completions", "s_wit", "s_wit_id_key"]}
       ]
     },
-    "INTP_TX_TRACE": {
+    "MCP2515_PORT_ORDER_WITNESS": {
       "class": "test-only",
-      "reason": "the per-pass TX stall trace, set only by the host test test_tx_stall_trace (user, 2026-10-25); no variant sets it, and a firmware image with it on does not link (its 1 MiB buffer overflows DRAM). Row: Mcp2515Port's trace members absent from the ELF",
+      "reason": "shared/mcp2515_port's completion-order witness (M14), set for the witness bench image only by firmware/CMakeLists.txt (the charge-interposer implementor, 2026-12-02, the charger port's adoption); main.cpp tests it beside INTP_ORDER_WITNESS to stop a build where the two disagree. The component's own table has the same row. Row: the witness's calls and stores absent from the ELF",
       "refusal": [
-        {"elf_symbols_absent": ["_ZN10interposer11Mcp2515Port6trace_E", "_ZN10interposer11Mcp2515Port12trace_count_E", "_ZN10interposer11Mcp2515Port13trace_passes_E"]}
+        {"elf_symbols_absent": ["mcp2515_port_witness_reset", "mcp2515_port_witness", "mcp2515_port_witness_count", "mcp2515_port_witness_completions", "s_wit", "s_wit_id_key"]}
       ]
-    },
-    "INTP_WITNESS_N": {
-      "class": "not a switch",
-      "kind": "default value",
-      "reason": "the witness buffer's default size, an #ifndef default read only inside the INTP_ORDER_WITNESS block (user, 2026-10-25)"
     },
     "__cplusplus": {
       "class": "not a switch",

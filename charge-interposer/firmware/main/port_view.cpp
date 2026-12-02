@@ -38,6 +38,11 @@ void PortView::service(uint32_t t_ms) {
   last_ms_ = t_ms;
   if (clock_) clock_(t_ms);
   can_port_service(index_);
+  // The pass's one status read (port_view.h).
+  memset(&snap_, 0, sizeof(snap_));
+  const esp_err_t err =
+      read_ ? read_(index_, &snap_) : can_port_status(index_, &snap_);
+  if (err != ESP_OK) memset(&snap_, 0, sizeof(snap_));
 }
 
 can_port_status_t PortView::status() const {
