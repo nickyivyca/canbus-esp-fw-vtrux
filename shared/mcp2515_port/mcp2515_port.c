@@ -1224,6 +1224,41 @@ static void op_service(void *ctx)
     mcp2515_port_service(s_clock_ms);
 }
 
+esp_err_t mcp2515_port_can_status(const mcp2515_port_status_t *s, can_port_status_t *out)
+{
+    if (s == NULL || out == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    memset(out, 0, sizeof *out);
+    out->state = !s->up ? CAN_PORT_STATE_DOWN
+               : s->bus_off ? CAN_PORT_STATE_BUS_OFF
+                            : CAN_PORT_STATE_RUNNING;
+    out->tx_pending = s->tx_ring_used + s->tx_buffers_busy;
+    out->rx_waiting = s->rx_ring_used;
+    out->tec = s->tec;
+    out->rec = s->rec;
+    out->rx_queue_len = s_set_up ? s_cfg.rx_ring_len : 0;
+    out->bus_off = s->bus_off;
+    out->rx_frames = s->rx_taken;
+    out->tx_frames = s->tx_queued;
+    out->rx_lost_queue_full = s->rx_ring_full;
+    out->rx_lost_overrun = s->rx_overruns;
+    out->rx_lost = s->rx_ring_full + s->rx_overruns;
+    out->rx_lost_is_bound = true;
+    out->tx_dropped = s->tx_dropped;
+    out->tx_refused = s->tx_refused;
+    out->tx_failed = s->tx_failed;
+    out->bus_errors = s->bus_errors;
+    out->bus_off_entries = s->bus_off_entries;
+    out->tx_discarded_teardown = s->tx_discarded_teardown;
+    out->rx_discarded_teardown = s->rx_discarded_teardown;
+    out->rx_flushed = s->rx_flushed;
+    out->rx_high_water = s->rx_high_water;
+    out->bring_ups = s->bring_ups;
+    return ESP_OK;
+}
+
 static esp_err_t op_status(void *ctx, can_port_status_t *out)
 {
     (void)ctx;
@@ -1233,33 +1268,7 @@ static esp_err_t op_status(void *ctx, can_port_status_t *out)
     }
     mcp2515_port_status_t s;
     (void)mcp2515_port_status(&s);
-    memset(out, 0, sizeof *out);
-    out->state = !s.up ? CAN_PORT_STATE_DOWN
-               : s.bus_off ? CAN_PORT_STATE_BUS_OFF
-                           : CAN_PORT_STATE_RUNNING;
-    out->tx_pending = s.tx_ring_used + s.tx_buffers_busy;
-    out->rx_waiting = s.rx_ring_used;
-    out->tec = s.tec;
-    out->rec = s.rec;
-    out->rx_queue_len = s_set_up ? s_cfg.rx_ring_len : 0;
-    out->bus_off = s.bus_off;
-    out->rx_frames = s.rx_taken;
-    out->tx_frames = s.tx_queued;
-    out->rx_lost_queue_full = s.rx_ring_full;
-    out->rx_lost_overrun = s.rx_overruns;
-    out->rx_lost = s.rx_ring_full + s.rx_overruns;
-    out->rx_lost_is_bound = true;
-    out->tx_dropped = s.tx_dropped;
-    out->tx_refused = s.tx_refused;
-    out->tx_failed = s.tx_failed;
-    out->bus_errors = s.bus_errors;
-    out->bus_off_entries = s.bus_off_entries;
-    out->tx_discarded_teardown = s.tx_discarded_teardown;
-    out->rx_discarded_teardown = s.rx_discarded_teardown;
-    out->rx_flushed = s.rx_flushed;
-    out->rx_high_water = s.rx_high_water;
-    out->bring_ups = s.bring_ups;
-    return ESP_OK;
+    return mcp2515_port_can_status(&s, out);
 }
 
 static void op_flush_rx(void *ctx)

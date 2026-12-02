@@ -1106,6 +1106,30 @@ static void case_ops_counts(void)
     CHECK(cs.rx_discarded_teardown == 1 && cs.rx_high_water == 1);
 }
 
+/* can_port's view of a status already read: no SPI transaction, every field
+ * from that read, the rest cleared, the same as the backend's own status. */
+static void case_can_status(void)
+{
+    bring_up();
+    chip_reg[0x1C] = 17;
+    chip_reg[0x1D] = 129;
+    CHECK(send(0x1, false) == ESP_OK);
+    const mcp2515_port_status_t s = status();
+    can_port_status_t cs, via;
+    CHECK(mcp2515_port_can_status(NULL, &cs) == ESP_ERR_INVALID_ARG);
+    CHECK(mcp2515_port_can_status(&s, NULL) == ESP_ERR_INVALID_ARG);
+    CHECK(mcp2515_port_ops.status(NULL, &via) == ESP_OK);
+    chip_reg[0x1C] = 3;             /* the chip moves on; the view does not */
+    chip_reg[0x1D] = 4;
+    const int n = stub_log_n;
+    memset(&cs, 0xA5, sizeof cs);
+    CHECK(mcp2515_port_can_status(&s, &cs) == ESP_OK && stub_log_n == n);
+    CHECK(cs.tec == 17 && cs.rec == 129 && cs.tx_pending == 1 && cs.tx_frames == 1);
+    CHECK(cs.arb_lost == 0 && cs.rx_lost_restart == 0 && cs.tx_discarded_bus_off == 0);
+    CHECK(cs.tx_discarded_switch == 0 && cs.switch_fallbacks == 0);
+    CHECK(memcmp(&cs, &via, sizeof cs) == 0);
+}
+
 /* -------------------------------------------- M12: the restart stop -- */
 
 #if CONFIG_IDF_TARGET_ESP32S3
@@ -1442,6 +1466,7 @@ int main(void)
         { "status", case_status },
         { "ops", case_ops },
         { "ops_counts", case_ops_counts },
+        { "can_status", case_can_status },
         { "stop_not_set_up", case_stop_not_set_up },
         { "stop_other_port", case_stop_other_port },
         { "stop_aborts", case_stop_aborts },
