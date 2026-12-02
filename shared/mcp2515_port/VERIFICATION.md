@@ -68,3 +68,38 @@ loaded or aged. So the M7 and M9 rows' PASS does not cover `hold_frames`.
 At `56ec7d88` the checks added for it fail: `hold_stops_behind` (0 while
 the held frame waits, 1 after it left) and `hold_then_ages` (0 while it
 waits, 0 after it aged). A new entry follows for the fixed port.
+
+## The port on the host fake at shared/main 7b989149: hold_frames and mcp2515_port_can_status() (charge-interposer tester, 2026-12-02 PST)
+
+**What it is evidence for:** the same scope as the entry above, M2 to M13
+and can_port C7, for the port as changed by the implementor's `33fa9734`
+(`hold_frames`) and `c69b2656` (`mcp2515_port_can_status()`). The port's
+code changed, so the entry above carries no weight for it, and every case
+ran again. Not shown here: the same items as in the entry above.
+**Code tested:** `mcp2515_port.c`, `mcp2515_port_restart.c`,
+`mcp2515_port_priv.h` and `include/mcp2515_port.h` at shared/main
+`7b989149`, with `shared/can_port`'s `can_port.c`, `can_port_restart.c` and
+`include/can_port.h` at the same commit (the implementor's `a6420ee9`),
+built with no TWAI driver. **Checks:** `shared/mcp2515_port/test/` at
+`10c83898` on `shared/mcp2515_port/fake`, whose port and can_port files are
+byte for byte `7b989149`'s, clean tracked tree: `make run`, `port`,
+`standins`, `mutants` and `switch-rows`. **Host:** madhouse-debian, gcc
+14.2.0 under ASan and UBSan, Python 3.13.5, in `build.slice`. **Run
+files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_mcp2515_port_host_10c83898/`
+(`SHA256SUMS` hashes the five files; the folder's `README.md` lists them).
+
+The can-fail of every case is `test/port_standin.c`: it passes every case,
+and each of its 55 broken rules is caught by a check (`standins.txt` names
+the first check for each).
+
+| Requirement | Result | What was tested | Run file (sha256) |
+|---|---|---|---|
+| M2 to M6, M8, M10 to M13, can_port C7 | PASS | The cases of the entry above, unchanged, on the S3, C3 and unknown-chip builds | `port.txt` (`69e69dde...0739f2`) |
+| M7 | PASS | The cases of the entry above, and `hold_frames` by the reviewer's rulings of 2026-12-02: 1 after the first pass the hold stopped the frame, while it waits; still 1 after a second pass; still 1 after it left; a frame waiting behind the held one not counted; a held frame that then aged at the head counted once | `port.txt` |
+| M9 | PASS | The cases of the entry above, with `hold_frames` as in the M7 row | `port.txt` |
+| `mcp2515_port_can_status()` (the header; can_port C2) | PASS | With frames waiting to send and frames lost with the receive ring full: no SPI transaction; every field of `can_port_status_t` equal to `can_port_status()` for port 1; `rx_queue_len` the ring of 5 set up; from the status handed in (a changed copy gives its state, `tx_dropped` and `rx_taken` back), not a new read; invalid argument for a NULL status or a NULL output | `port.txt` |
+| The can_port backend | PASS | As in the entry above | `port.txt` |
+| The can-fail | PASS | `port_standin.c` passes every case on the three chips; each of 55 broken rules fails a case by a check | `standins.txt` (`da4db515...168846`) |
+| The fake (M14) | PASS | As in the entry above; 111 mutants all killed | `run.txt` (`8f8f4727...8b7187`), `mutants.txt` (`d27d0928...8c9ee6`) |
+| `vtrux_checks.json` (R20) | PASS | As in the entry above | `switch-rows.txt` (`765902b0...948d1d`) |
