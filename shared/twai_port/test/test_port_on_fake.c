@@ -4,17 +4,21 @@
  *
  * Built four times: with the C3's register file on the fake's C3; and on the
  * fake's S3 (-DPORT_ON_S3) with the S3's file as shipped, with the
- * unsupported file, and with the S3's file as the T19 measurement build
- * compiles it (-DPORT_S3_PROBE -DTWAI_PORT_S3_PROBE=1), where T8 and T12 are
- * supported and the two-core T12 cases run. The cases are
+ * unsupported file (-DPORT_UNSUPPORTED_FILE), and with the S3's file as the
+ * T19 measurement build compiles it (-DPORT_S3_PROBE
+ * -DTWAI_PORT_S3_PROBE=1). The S3's file is supported in every build once
+ * T19 passes on the S3 (T8, T12 and T14; the implementor's
+ * shared/twai_port/s3-supported, 2026-12-01), so on both S3 builds T8 and
+ * T12 are supported, the two-core T12 cases run and the kept-driver switch
+ * is taken; only the unsupported file reports them unsupported. The cases are
  * written from SPEC.md T2 to T9, T12 and T14 and the fake's model of the driver,
  * not from the port's code: they show the port runs on the fake and does
  * what the spec says there. They are harness self-checks. What counts for
  * twai_port's VERIFICATION.md is the acceptance run on a build the
  * reviewer names.
  *
- * The T12 cases (t12_*, the restart stop) run on the C3 build; the S3
- * build has t12_unsupported. Built a third time with -DT12_STANDIN, the
+ * The T12 cases (t12_*, the restart stop) run on the C3 and S3 builds; the
+ * unsupported file's build has t12_unsupported. Built a fifth time with -DT12_STANDIN, the
  * T12 cases call the tester's own restart stop (t12_standin.c) in place of
  * the port's: as written it must pass them, and each of its broken forms
  * must fail one, which shows the cases can fail.
@@ -33,11 +37,18 @@
 extern int host_error_checks, host_standby, host_log_e, host_log_w;
 
 /* Whether the build's register file is measured for T8 and T12: the C3's,
- * and the S3's in its T19 measurement build (TWAI_PORT_S3_PROBE). */
-#if !defined(PORT_ON_S3) || defined(PORT_S3_PROBE)
-#define REGFILE_SUPPORTED 1
-#else
+ * and the S3's in every build once T19 passes (2026-12-01); not the
+ * unsupported file. */
+#if defined(PORT_UNSUPPORTED_FILE)
 #define REGFILE_SUPPORTED 0
+#else
+#define REGFILE_SUPPORTED 1
+#endif
+/* Whether it takes the kept-driver switch (T14): the S3's file only. */
+#if defined(PORT_ON_S3) && !defined(PORT_UNSUPPORTED_FILE)
+#define SWITCH_SUPPORTED 1
+#else
+#define SWITCH_SUPPORTED 0
 #endif
 
 #ifdef T12_STANDIN
@@ -315,11 +326,11 @@ static void case_t14_refused(void)
     twai_port_config_t cfg;
     fresh(&cfg);
     cfg.kept_driver_switch = true;
-#ifndef PORT_S3_PROBE
+#if !SWITCH_SUPPORTED
     g_case = "T14: setup with the kept-driver switch refused, ESP_ERR_NOT_SUPPORTED, on a chip not measured for it";
     CHECK(twai_port_setup(&cfg) == ESP_ERR_NOT_SUPPORTED);
 #else
-    g_case = "T14: the T19 measurement build takes the kept-driver switch";
+    g_case = "T14: the S3's file takes the kept-driver switch";
     CHECK(twai_port_setup(&cfg) == ESP_OK);
 #endif
 }
