@@ -3,12 +3,14 @@
  * abort-if-awaiting, T12's restart stop, and T14/T15's switch steps, register
  * level (SPEC.md T19).
  *
- * NOT YET MEASURED (T19). Every public call here reports itself unsupported,
- * and twai_port_ll_switch_supported() is false, unless the build sets
- * TWAI_PORT_S3_PROBE, the switch of the T19 measurement build, which is never
- * set in a release image (shared/tools R20). Once the tester's measurement
- * passes, a commit makes this file supported without the switch, citing the
- * VERIFICATION.md entry.
+ * SUPPORTED IN EVERY BUILD (T19). T8, T12 and the switch act in every build,
+ * on the tester's T19 measurement of T8, T12 and T14-T18 on the X2's S3,
+ * which passed: VERIFICATION.md "T19 on the X2's S3: the kept-driver switch
+ * and the restart stop, tag 2026.12.01", run bench_t19_843558ae. Before
+ * that, only the measurement build
+ * (TWAI_PORT_S3_PROBE, never in a release image, shared/tools R20) was
+ * supported. That build still adds the stall record and its R20 mark, and
+ * nothing else to this file.
  *
  * CHECKED AGAINST ESP-IDF v5.4.2 (2026-11-27):
  * components/hal/esp32s3/include/hal/twai_ll.h, all static inline:
@@ -76,15 +78,16 @@
 
 /* Two switches, kept apart. S3_PROBE_BUILD: the T19 measurement build, which
  * alone has the stall record and its R20 mark. S3_SUPPORTED: T8, T12 and the
- * switch act. Until T19's measurement passes, only the measurement build is
- * supported; when it passes, S3_SUPPORTED becomes 1 in every build, and the
- * stall record stays in the measurement build only. */
+ * switch act. T19's measurement has passed (VERIFICATION.md "T19 on the X2's
+ * S3: the kept-driver switch and the restart stop, tag 2026.12.01", run
+ * bench_t19_843558ae), so S3_SUPPORTED is 1 in every build, and the stall
+ * record stays in the measurement build only. */
 #if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE
 #define S3_PROBE_BUILD 1
 #else
 #define S3_PROBE_BUILD 0
 #endif
-#define S3_SUPPORTED S3_PROBE_BUILD     /* not measured yet (T19) */
+#define S3_SUPPORTED 1                  /* measured (T19) */
 
 /* The host-only switch (twai_port_ll.h, which stops an ESP-IDF compile
  * that sets it). */
