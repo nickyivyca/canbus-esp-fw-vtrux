@@ -21,6 +21,7 @@ code to test.
 | `unit/` | the unit tests and their mutants (`unit/README.md`) |
 | `test/` | the one host fake of the MCP2515 (M14), its own tests and mutants, and the port's cases on it; `test/README.md` |
 | `vtrux_checks.json` | the component's build-switch table (`shared/tools` R20) |
+| `VERIFICATION.md` | the test evidence that a commit meets the spec, the tester's |
 | `test_app/` | the chip's conformance measurement on the board, with the internal loopback check (M14); `test_app/README.md` |
 
 The implementor adds the code, and the tester adds `test/`, `test_app/` and
