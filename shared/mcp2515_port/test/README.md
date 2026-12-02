@@ -31,6 +31,7 @@ scratch").
 | `host/` | the ESP-IDF headers those calls need, for a host build; `host/README.md` |
 | `test_mcp2515_fake.c` | the chip's own tests: 31 cases, 167 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
 | `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 60 checks |
+| `test_conformance.c` | the board's conformance sequence (`../test_app/main/conformance.c`, C1 to C16) on the fake: prints the fake's transcript, the one the board's is diffed against, and checks 86 of its lines and the sequence's own behaviour. C1 to C13 give the same lines as the interposer's C++ fake at `843558ae`, but C4's `TXB0CTRL.dirtied`: 0x00 here, as on silicon (ABTF, MLOA and TXERR are read-only), 0x70 there |
 | `mutate.py` | 102 mutants, one behaviour each: 69 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 33 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails |
 | `Makefile` | the builds above |
 | `README.md` | this |

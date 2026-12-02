@@ -19,7 +19,15 @@ INC    := -Ihost -I.
 CHIP := mcp2515_fake.c mcp2515_fake.h
 IDF  := mcp_fake_idf.c mcp_fake_idf.h $(wildcard host/*.h host/*/*.h)
 
-all: $(OUT)/test_mcp2515_fake $(OUT)/test_mcp_fake_idf
+CONF := ../test_app/main/conformance.c ../test_app/main/conformance.h ../test_app/main/mcp2515_regs.h
+
+all: $(OUT)/test_mcp2515_fake $(OUT)/test_mcp_fake_idf $(OUT)/test_conformance
+
+# The board's conformance sequence on the fake: the transcript the board's is
+# diffed against.
+$(OUT)/test_conformance: test_conformance.c $(CHIP) $(CONF)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -I. -I../test_app/main -o $@ test_conformance.c ../test_app/main/conformance.c mcp2515_fake.c
 
 $(OUT)/test_mcp2515_fake: test_mcp2515_fake.c $(CHIP)
 	mkdir -p $(OUT)
@@ -32,6 +40,7 @@ $(OUT)/test_mcp_fake_idf: test_mcp_fake_idf.c $(CHIP) $(IDF)
 run: all
 	$(OUT)/test_mcp2515_fake
 	$(OUT)/test_mcp_fake_idf
+	$(OUT)/test_conformance
 
 mutants:
 	$(PYTHON) -B mutate.py --cc $(CC)

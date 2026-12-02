@@ -15,6 +15,7 @@ code to test.
 |---|---|
 | `SPEC.md`, `VALIDATION.md` | the spec, and why each requirement is worded as it is |
 | `test/` | the one host fake of the MCP2515 (M14), its own tests and mutants; `test/README.md` |
+| `test_app/` | the chip's conformance measurement on the board, with the internal loopback check (M14); `test_app/README.md` |
 
 The implementor adds the code, and the tester adds `test/`, `test_app/` and
 `VERIFICATION.md`; each adds its rows here.
