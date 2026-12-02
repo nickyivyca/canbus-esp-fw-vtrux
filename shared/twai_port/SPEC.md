@@ -153,9 +153,9 @@ Requirements are numbered T1 to T19. The numbers are stable.
   it first stalls the other core, before the steps
   above, so that nothing on that core loads a frame during the wait. The
   other core is not started again: the restart follows (added 2026-11-27,
-  user). It resets that core before it stalls it, as ESP-IDF's own restart
-  does, so that the stall cannot leave a memory lock held by that core
-  (added 2026-11-28, user). A core already stalled at entry is left as it
+  user). It does not reset that core before it stalls it: on the S3, that
+  reset made every restart hang until a watchdog reset (user, 2026-12-01,
+  replacing the reset of 2026-11-28). A core already stalled at entry is left as it
   is (added 2026-11-28, user).
 - **T13. The test app.** `twai_port/test_app/` holds the transmit-abort
   probe, moved from gen-inhibit's `gi_txabort_probe.c`: a measurement of
