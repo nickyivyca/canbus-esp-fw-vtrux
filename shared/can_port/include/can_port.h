@@ -190,9 +190,12 @@ void can_port_register_owner(bool (*owns_bus)(void), void (*refused)(void));
 esp_err_t can_port_stock_enable(void);
 
 /*
- * What a restart stop found and did (C7; twai_port T12), for the restart
- * guard's record (shared/restart_guard G4). A stop that touched nothing
- * leaves every field but the clock and reset bits it read at 0.
+ * What a restart stop found and did (C7): a TWAI port's (twai_port T12),
+ * for the restart guard's record (shared/restart_guard G4), and an SPI
+ * port's (mcp2515_port M12), which the record does not hold. A stop that
+ * touched nothing leaves every field but the clock and reset bits it read,
+ * and an SPI stop's elapsed time, at 0; each stop leaves the other kind's
+ * fields at 0.
  */
 typedef struct {
     bool clock_on;              /* the controller's clock was on at entry */
@@ -206,16 +209,21 @@ typedef struct {
     bool timed_out;             /* the wait ran out */
     uint32_t aborts;            /* frames of ours aborted while awaiting the bus */
     bool entered_reset;         /* the controller was put into reset mode */
+    /* An SPI port's stop (mcp2515_port M12). */
+    bool set_up;                /* the port was set up in this boot */
+    uint32_t txreq;             /* the TXREQ bits before the abort, TXB0 in bit 0 */
+    bool abort_set;             /* CANCTRL ABAT read back set */
+    uint32_t elapsed_us;        /* the stop's time, entry to end */
 } can_port_restart_report_t;
 
 /*
  * THE RESTART STOP (C7). Takes `port` off the bus from the restart path, for
  * any port the board has, whether or not a backend is registered for it in
  * this boot: it calls the restart stop of the driver for the port's kind
- * (shared/boards B5), twai_port's (T12) for a TWAI port. ESP_OK once that
- * stop has run, with `out` filled; ESP_ERR_NOT_SUPPORTED, touching nothing,
- * where the driver has no restart stop or is not in the build (an SPI port
- * until mcp2515_port, stage (b)); ESP_ERR_INVALID_ARG for a port the board
+ * (shared/boards B5): twai_port's (T12) for a TWAI port, mcp2515_port's
+ * (M12) for an SPI port. ESP_OK once that stop has run, with `out` filled;
+ * ESP_ERR_NOT_SUPPORTED, touching nothing, where the driver has no restart
+ * stop or is not in the build; ESP_ERR_INVALID_ARG for a port the board
  * does not have or a NULL `out`. In IRAM, with interrupts already off: no
  * lock, no allocation, no logging. Its caller is shared/restart_guard (G3).
  * The attribute is on the definition only, as for twai_port's abort.

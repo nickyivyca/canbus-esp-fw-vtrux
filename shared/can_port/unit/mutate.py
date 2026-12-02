@@ -5,7 +5,7 @@ The implementor's (SPEC.md C6), beside the unit tests it scores. Each mutant
 below undoes one behaviour in a copy of can_port.c, can_stock.c (the stock
 calls) or can_port_restart.c (C7, the restart stop), and builds and runs
 every unit test binary against the copy: test_can_port and the restart
-stop's two, with and without the TWAI driver. The owner's
+stop's three, with the TWAI driver only, with neither and with both. The owner's
 refusal (C4, gen-inhibit spec 3.2) is among them: it moved here from
 gen-inhibit's main/can.c at its port step 1b, and gen-inhibit's shim mutants
 no longer reach it.
@@ -31,12 +31,15 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
-COMPONENTS = ("shared/can_port", "shared/twai_port")   # its stand-ins are twai_port's
+# Its stand-ins are twai_port's; the restart stop's builds read both drivers'
+# headers.
+COMPONENTS = ("shared/can_port", "shared/twai_port", "shared/mcp2515_port")
 UNIT = "shared/can_port/unit"
 CS = "shared/can_port/can_stock.c"
 CP = "shared/can_port/can_port.c"
 CR = "shared/can_port/can_port_restart.c"
-BINS = ("test_can_port", "test_can_port_restart_twai", "test_can_port_restart_none")
+BINS = ("test_can_port", "test_can_port_restart_twai", "test_can_port_restart_none",
+        "test_can_port_restart_both")
 
 # (name, file, text, its replacement). Each text occurs once in its file.
 MUTANTS = [
@@ -86,6 +89,14 @@ MUTANTS = [
      "    report_clear(out);\n", "    (void)report_clear;\n"),
     ("restart stop beyond the board's ports", CR,
      "    if (port < 0 || port >= board_can_ports())", "    if (port < 0)"),
+    ("restart stop not to the MCP2515 driver", CR,
+     "    if (kind == BOARD_CAN_SPI)\n", "    if (0)\n"),
+    ("restart stop to the MCP2515 driver for another port", CR,
+     "        return mcp2515_port_restart_stop(port, out);",
+     "        return mcp2515_port_restart_stop(1, out);"),
+    ("restart stop SPI fields not cleared", CR,
+     "    r->set_up          = false;\n    r->txreq           = 0;\n"
+     "    r->abort_set       = false;\n    r->elapsed_us      = 0;\n", ""),
     ("restart stop says OK when unsupported", CR,
      "    (void)kind;\n    return ESP_ERR_NOT_SUPPORTED;", "    (void)kind;\n    return ESP_OK;"),
 ]
