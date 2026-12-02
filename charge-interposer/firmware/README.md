@@ -36,15 +36,14 @@ bench artifacts stayed there when this folder moved into
 | `main/idf_component.yml`, `dependencies.lock` | The dependencies: arduino-esp32 3.2.1 from the Component Manager, five of its own dependencies held at the baseline's versions, four shared components from git at one `shared/main` tag (2026.12.01: stage (b) batch 1, its T13 answer fix, the S3 file's `S3_PROBE_BUILD` guard and the T19 app's switch through `can_port_set_mode` (T14, T19), all by 2026.11.28; then the T17 fix, by 2026-11-29: the kept-driver switch aborts the driver's frame, aborts again at each read with TS = 0, waits up to 1 ms, and falls back to a teardown and an install, counted in can_port's `switch_fallbacks`; and the T19 app's `switchloop n=`, in `s3probe` only; then, by 2026-12-01, T17's head frame counted as sent only if TEC fell or stayed at 0, and T12's restart stop stalls the other core without resetting it first (user, 2026-12-01), leaving an already-stalled core alone): the board `vtrux/x2`, the CAN port interface `vtrux/can_port`, the vehicle port's driver `vtrux/twai_port`, and `vtrux/restart_guard` in every variant, which until T19's measurement passes only writes its record at a restart, since the S3's TWAI stop answers "not supported" outside `s3probe`; spec 2.4), the diag frames' packer and build-id read `vtrux/diag` (at 2026.11.23.5 from diag schema 5 and the fit checks, at 2026.12.01 with no build input changed; spec 8.2, shared/diag D2-D4 and D6), ESP-IDF v5.4.2 exactly. The lock records what they resolved to. |
 | `sdkconfig` | The one configuration every variant builds from (spec 9's settings, 8.3's log levels, the X2's fixed values). Committed. |
 | `shared_pins.json`, `vtrux_build.json` | The pins of the shared code, and the project's name, shared components and dev-build variants for the shared build tooling (`shared/tools/SPEC.md`; the variants are R31's, each with the `-D INTP_VARIANT` it is configured with). |
-| `main/board_ports.h` | Each port's pins from the board layer (`vtrux/x2`, shared/boards B5), never constants: CAN1 from `board_twai_pins(0)`, CAN2 from `board_spi_can(1)`. A board that does not describe a port as expected makes that port fail to start, which is spec 8.2's bridge-down path, never an abort. |
+| `main/board_ports.h` | Each port's pins from the board layer (`vtrux/x2`, shared/boards B5), never constants: CAN1 from `board_twai_pins(0)`; CAN2's, `board_spi_can(1)`, `vtrux/mcp2515_port` looks up itself at its setup. A board that does not describe a port as expected makes that port fail to start, which is spec 8.2's bridge-down path, never an abort. |
 | `main/machine.h` / `.cpp` | **The state machine.** Pure: no Arduino, no ESP-IDF, integer-only, time as a parameter. The only file whose behaviour matters. From diag schema 5 (spec 8.2, user 2026-11-23) `diagFrames()` packs `0x7F4`-`0x7F7` through shared/diag's `diag_pack_message()` from `intp_diag_table.c`: each field goes in through the table's fit checks (shared/diag D6, generated into `intp_diag_table.h`): `intp_dbc_FIT_PUT`, `intp_dbc_FIT_BIT`, `intp_dbc_FIT_MASK` or `intp_dbc_FIT_CONST`. They check at compile time against the table's widths that the field cannot exceed its signal. Each value is capped where it comes from, so the capped form `intp_dbc_FIT_CAP` is not used. The frame ids and `DIAG_SCHEMA_VER` are static-asserted against the table. It returns the misfit count, always 0 by construction, which `main.cpp` sums into `intpDiagMisfits()` for the host build. |
 | `main/intp_diag_table.h` / `.c` | **Generated, never edited.** The status frames' table, made from `../diag/vtrux-interposer-diag.dbc` by shared/diag's `tools/diag_table_gen.py` (prefix `intp_dbc`; shared/diag D3), with the fit-check macros at the end of the header (D6). `../diag_table.py write` regenerates it with `../intp_diag_table.py`, the same table for `machine.py`, and `../diag_table.py check` compares all three with what the pinned generator makes from the DBC (`--can-fail` shows it failing). A DBC change regenerates them in the same commit. |
 | `main/bridge_port.h` | `CanPort` interface + a fixed-capacity `FrameRing`. Separates "queued" from "on the wire" deliberately. Named `can_port.h` until port step 2b, when the shared `vtrux/can_port`'s own `include/can_port.h` arrived and a quoted `#include` would have taken this one in its place. |
 | `main/vehicle_port.h` / `.cpp` | CAN1, the vehicle segment: the shared `vtrux/twai_port` on board port 0, set up with the interposer's settings (spec 2.4: installed in normal mode, bus-off recovery automatic, RTR dropped, accept-all, 500 kbit/s, queues 64/32, an install failure reported and a failed start, no hooks) and registered with `vtrux/can_port` for that index. Port step 2b; it replaced `port_twai.h` / `.cpp`. Spec 2.3's listen-only switch is `twai_port_set_mode()`. For the bridge, witness and truck images (`main.cpp`) it is the kept-driver switch (twai_port T14; spec 2.4): the driver stays installed and no queue is discarded; on the way to listen-only the frames still queued toward the vehicle are held and handed to `main.cpp`'s hook with the tag each was sent with (T17), and `vehicleSendTagged()` sends a bridged frame with its tag. It is refused while the driver is not running, and falls back to a teardown and a reinstall if the board's own frame cannot leave the transmit buffer within 1 ms. With the port down it only records the mode, so `main.cpp` then installs it. The selftest and diag images keep T4's switch, a teardown and a reinstall (diag installs in no-ACK self-test, which T14 leaves to T4). |
 | `main/held_frames.h` | Spec 2.4's frames held at a switch to listen-only (twai_port T17), by the tag the bridge sent them with: a bridged one (`VEHICLE_TAG_BRIDGED`) counts as a bridged frame that failed to reach the vehicle (8.2), the board's own (the untagged 0: status frames and mirrors) does not. Pure and header-only, so `../host_unit/` can compile it. |
 | `main/port_view.h` / `.cpp` | `PortView`, a `CanPort` over a `can_port` port index: how the bridge reaches both ports through `can_port`. Says which of the port's counters (twai_port T7) feeds which figure: `rx_lost` (with `rx_lost_restart`), `tx_dropped` + `tx_refused`, the driver's `bus_errors`, the bus-off level and entries; the teardown discards feed nothing (spec 2.4). An optional clock hook hands each service pass's time to a backend that needs it, the MCP2515's age-out (spec 2.2). |
-| `main/port_mcp2515.h` / `.cpp` | CAN2, the charger segment. Hand-written; see below for why. |
-| `main/charger_port.h` / `.cpp` | The MCP2515 driver registered with `vtrux/can_port` as the backend for board port 1 (spec 2.4, can_port C1; port step 2b), until it becomes the shared `mcp2515_port` in stage (b): the operations, and a status read from what the driver counts. Normal and listen-only modes; the chip's internal loopback is the driver's own bench mode. Spec 2.2's counters are read from the driver, never through `can_port`. |
+| `main/charger_port.h` | CAN2, the charger segment: the shared `vtrux/mcp2515_port` on board port 1, registered with `vtrux/can_port` for that index and set up with the interposer's settings (10 MHz SPI, 500 kbit/s, rings 64/64, spec 2.2's 100 ms age bound, RTR dropped), in the mode a variant chooses: normal for the bridge's images and selftest, the chip's internal loopback for diag's phase 1. Registered even if the setup fails, so a send still reaches the driver and is counted. Header-only. Port stage (b); it replaced `port_mcp2515.h` / `.cpp`, this firmware's own driver, and `charger_port.cpp`, its `can_port` glue. Spec 2.2's counters are read from `mcp2515_port_status()` (`chargerStatus()`), never through `can_port`. |
 | `main/bridge_health.h` | Spec 8.2's `bridge_ok`: health **since the previous status frame**, not since boot. `sample()` answers and moves the baselines, for a frame; `peek()` answers without moving them, for 8.3's serial line in listen-only where no frame goes out. Pure and header-only, kept out of `main.cpp` so `../host_unit/` can compile it. |
 | `main/charger_tx_failures.h` | Spec 2.2's `0x7F6` B7 counter: the sum of the charger port's three disjoint tallies (queue full, controller failure, the 100 ms age-out), accrued only while the VCU's flow bit is 1, with a delta that arrives outside a session DISCARDED rather than banked for the next one. Lifted out of `main.cpp` on 2026-10-13 for the same reason as `bridge_health.h`: the rule is the whole of it, and nothing could test it where it was. |
 | `main/main.cpp` | Wiring only. Moves frames, reports losses. Owns spec 2.3's two caller duties: the one round of status frames at power-up, and applying the core's `vehicleListenOnly()` to the port BEFORE dispatching that pass's frames. The build id is shared/diag's `diag_build_id()` (D2) from diag schema 5, printed on the serial `diag` line as `build=%08x` (spec 8.3). With serial (every variant but `truck`), each print marks a zero-length USB packet due, and the top of each loop pass sends it once HWCDC's ring is empty and the host has taken the last packet, never waiting (`usb_zlp.h`; the charge-interposer reviewer, 2026-11-28). |
@@ -660,17 +659,21 @@ py -3.14 .../regen_golden.py <...>/interposer-firmware/*.trace --check
 
 ## Diagnostic instrumentation (compiled out of every image but `witness`)
 
-Two measurement facilities live in `port_mcp2515.{h,cpp}` behind compile-time
-gates. **No variant defines `INTP_TX_TRACE`**, which only the host test
-runner sets, and **only the bench-only `witness` variant defines
-`INTP_ORDER_WITNESS`** (`main/CMakeLists.txt`), so the bridge, truck and
-bring-up images contain neither. The host test runner defines each for one
-test.
+The charger port's two measurement facilities are the shared
+`vtrux/mcp2515_port`'s bench diagnostics (its SPEC M14), each compiled in
+only by its build switch (shared/tools R20). Until port stage (b) they were
+in this firmware's own `port_mcp2515.{h,cpp}`, behind `INTP_TX_TRACE` and
+`INTP_ORDER_WITNESS`.
 
-| Gate | Test | What it records |
+| Switch | Set by | What it records |
 |---|---|---|
-| `INTP_TX_TRACE` | `test_tx_stall_trace` | Per `drainTx()` pass: what each of the three hardware buffers was found doing, ring occupancy, frames loaded and aged. 65,536 passes x 16 bytes, static. |
-| `INTP_ORDER_WITNESS` | `test_order_witness` | Per completion: the load sequence number, buffer, (id, ext), pass number and outcome. `INTP_WITNESS_N` entries (512 by default) x 16 bytes, static. |
+| `MCP2515_PORT_TX_TRACE` | no variant: host builds only | Per service pass: what each of the three hardware buffers was found doing, ring occupancy, frames loaded and aged. 65,536 passes x 16 bytes, static. |
+| `MCP2515_PORT_ORDER_WITNESS` | the `witness` variant only (`CMakeLists.txt`) | Per completion: the load sequence number, buffer, (id, ext), pass number and outcome. `MCP2515_PORT_WITNESS_N` entries (512 by default) x 16 bytes, static. |
+
+The witness variant also sets `INTP_ORDER_WITNESS` (`main/CMakeLists.txt`),
+which compiles in `main.cpp`'s dump (`w` on serial dumps, `W` resets the
+window). `main.cpp` stops the build if one of the two switches is set
+without the other. The bridge, truck and bring-up images contain neither.
 
 The **completion-order witness** exists because spec 12 entry 2 reads frame
 order from a sequence number in the payload on the charger side, and that can
@@ -679,28 +682,15 @@ indistinguishable, from the charger side alone, from the driver doing it --
 the confusion that cost a day on the L3 shortfall, where four separate
 "firmware failures" were all undrained receive buffers in the measuring
 equipment. The witness is the board's own view, so the two can be compared.
+Its properties (it stops when full and never wraps, passes with more than one
+completion are counted rather than ordered, and it keeps its own copy of each
+loaded frame's identifier rather than the hold's) are mcp2515_port's, in its
+header and SPEC M14.
 
-Three properties it is built around, each with its own check:
-
-- **It stops when full and never wraps.** A ring would discard the start of
-  the run, which for an ordering question is the part that matters, and the
-  result would read as a complete short witness rather than a truncated long
-  one. `witnessFull()` and the gap between `witnessCount()` and
-  `witnessCompletions()` say how much was not stored.
-- **Multi-completion passes are counted, not resolved.** When two buffers are
-  found complete in one pass the driver cannot know which reached the wire
-  first; it sees both only after the fact. Those passes are counted in
-  `witnessMultiPasses()` and their entries share a pass number, so the
-  ambiguity is visible instead of being silently replaced by the loop's
-  iteration order.
-- **It keeps its own copy of (id, ext), taken at load time**, rather than
-  reading the same-identifier hold's `tx_held_id_`. Using the hold's
-  bookkeeping to witness whether the hold worked would let a bug in that
-  bookkeeping answer for itself.
-
-It does not perturb what it measures: `test_l2_bridge[replay]` built with and
-without `INTP_ORDER_WITNESS` produces **byte-identical output** -- 22,316
-delivered on the charger wire either way.
+**The dump's first line is the reconciliation:** the witness's completions
+against the frames the core forwarded to the charger. A witness that quietly
+misses completions would be used to exonerate the firmware, so the entries
+are read only after that line balances.
 
 ### The hold's deferral count, in the same dump
 
@@ -720,18 +710,16 @@ dump for a failure would otherwise take the clean order record below it at
 face value.
 
 **It counts PASSES, not frames** -- section F item 27 of the review tracker
-asked which, and this is the answer. `drainTx()` re-tests the blocked head on
-every pass and the driver's own comment puts that at about six passes per
-frame at truck rate, so the figure is a yes/no instrument and not a rate:
-nothing should be divided by it. `txFramesDeferred()` is the per-frame
-companion -- frames deferred at least once, incremented when the frame
-finally loads -- and it is deliberately **not** in the dump, so the published
-number is the one the arm is scored on rather than one that invites
-arithmetic.
+asked which, and this is the answer: mcp2515_port's `hold_passes` (M7, M9).
+The service pass re-tests the blocked head on every pass, about six passes
+per frame at truck rate, so the figure is a yes/no instrument and not a
+rate: nothing should be divided by it. `hold_frames` is the per-frame
+companion, frames the hold stopped at least once, and it is deliberately
+**not** in the dump, so the published number is the one the arm is scored
+on rather than one that invites arithmetic.
 
-**The counter is in every build; only the dump is gated.** `tx_hold_defer_`
-is four bytes and one unconditional increment inside `drainTx()`, outside
-both `INTP_TX_TRACE` and `INTP_ORDER_WITNESS`, so the bridge and truck images
+**The counter is in every build; only the dump is gated.** `hold_passes` is
+in mcp2515_port's status read in every image, so the bridge and truck images
 count deferrals as well and simply never print them. `witnessDump()` is what
 `INTP_ORDER_WITNESS` compiles in, which is why spec 12 entry 2 reads the count
 from the witness build.
@@ -1074,18 +1062,22 @@ of up to 66 frames describing a charge that had already moved on, and
 `send()` stamped every queued frame with timestamp 0, so none could be aged
 out.
 
-Now (`port_mcp2515.cpp`):
+Now (the shared `vtrux/mcp2515_port`, SPEC M5 and M8, set up by
+`main/charger_port.h`; until port stage (b) this firmware's own
+`port_mcp2515.cpp`, which did the same):
 
-- every queued frame is stamped with the current `service()` tick;
-- a frame older than `TX_MAX_AGE_MS` (100 ms, two periods of the 20 Hz
-  command page) is **dropped rather than sent**, counted in `txAged()`;
+- every queued frame is stamped with the time of the last service pass;
+- a frame at the head of the ring older than `CHARGER_TX_MAX_AGE_MS`
+  (100 ms, two periods of the 20 Hz command page) is **dropped rather than
+  sent**, on every service pass, counted in `tx_aged`;
 - a hardware buffer holding a frame queued longer ago than that has its
-  `TXREQ` cleared, so the controller abandons it, counted in `txFailed()`;
+  `TXREQ` cleared, so the controller abandons it, counted in `tx_failed`
+  (or `tx_late` if it reached the wire after all);
 - **the 100 ms is one budget across both stages, counted from when the
   frame was queued** (user, 2026-10-15). The buffer's deadline is the
-  frame's queue stamp plus the bound, carried over from the ring at load
-  (`tx_queued_at_`), so the ring wait and the buffer wait cannot be spent
-  one after the other. Until then each stage had its own 100 ms and they
+  frame's queue stamp plus the bound, carried over from the ring at load,
+  so the ring wait and the buffer wait cannot be spent one after the
+  other. Until then each stage had its own 100 ms and they
   added up: on the bench in step 4 item 4 (`88566aee`, nothing
   acknowledging and then the charger returning) a frame reached the
   charger 188 ms after it was queued, about 100 ms in the ring behind the
@@ -1289,15 +1281,18 @@ arbitrary. Measured on this truck's powertrain bus:
 while the charger segment carries only what the Bel emits (~55 fps) plus the
 20 Hz command frame. The heavy side belongs on the hardware FIFO.
 
-**The MCP2515 driver is hand-written rather than coryjfowler/MCP_CAN_lib.**
-That library is otherwise the right choice -- `MCP_CAN(SPIClass*, cs)`,
+**The MCP2515 driver is written for this, rather than coryjfowler/MCP_CAN_lib.**
+It was this firmware's hand-written `port_mcp2515.cpp` until port stage (b),
+and is now the shared `vtrux/mcp2515_port`, made from it. That library is
+otherwise the right choice -- `MCP_CAN(SPIClass*, cs)`,
 `MCP_STDEXT`, extended IDs both directions -- but `MCP_CAN::sendMsg()`
 busy-waits for the frame to complete *on the wire*, polling TXREQ up to
 `TIMEOUTVALUE` (2500 us, `mcp_can_dfs.h:47`), then returns `CAN_SENDMSGTIMEOUT`
 and **silently drops the frame**. That is ~300-350 us of blocking per send at
 500 kbps, all three TX buffers wasted, and frame loss on arbitration
 contention. For a transparent bridge that is a correctness bug. This driver
-loads a free TX buffer, sets TXREQ, and returns.
+puts the frame in its ring and returns; the service pass loads free TX
+buffers and sets TXREQ.
 
 **TWAI RX queue depth is 64, not the driver default of 5.** A 20 ms
 non-IRAM stall -- which `CONFIG_SPI_FLASH_ERASE_YIELD_DURATION_MS` can produce
@@ -1404,7 +1399,7 @@ record the answer in the flash record -- "touches X", or "touches none".
 | # | spec 10 item | touched when the change involves |
 |---|---|---|
 | 1 | flashing and boot | the build files (`CMakeLists.txt`, `main/CMakeLists.txt`, `main/idf_component.yml`, `dependencies.lock`), the board component's pin, `sdkconfig` or partition settings, `main/boot_partitions.c` (ESP-IDF's core startup stage), anything in `setup()` |
-| 2 | the real transceivers and the controllers' own behaviour | either port driver (the vehicle side's is the shared `vtrux/twai_port`, so its pin and its settings in `vehicle_port.cpp` count), `bridge_port.h`, `port_view.cpp`, `charger_port.cpp`, the `vtrux/can_port` pin, bitrate, filters, bus-off or recovery handling |
+| 2 | the real transceivers and the controllers' own behaviour | either port driver (the vehicle side's is the shared `vtrux/twai_port`, so its pin and its settings in `vehicle_port.cpp` count; the charger side's is the shared `vtrux/mcp2515_port`, so its pin and its settings in `charger_port.h` count), `bridge_port.h`, `port_view.cpp`, the `vtrux/can_port` pin, bitrate, filters, bus-off or recovery handling |
 | 3 | throughput at real bus load | the bridge loop's drain bounds, the tick or diagnostic cadence, anything that adds work per frame |
 | 4 | reset and brownout | persistence, boot-time state, power handling |
 | 5 | the board offline (item 6 in spec 10) | anything that changes what a stalled or crashed board leaves on the bus |
@@ -1429,15 +1424,16 @@ mechanic **by construction**, in three ways (paths from this folder):
   (port step 2b): `main/vehicle_port.cpp` and `.h` (the vehicle port's
   settings: mode, bus-off recovery, RTR, filter, queue depths),
   `main/port_view.cpp` and `.h` (the port contract the bridge reads both
-  ports through), `main/charger_port.cpp` and `.h` (the charger port's
-  registration with `can_port`, its bring-up and clock), the charger
-  driver `main/port_mcp2515.cpp` and `.h`, and `main/bridge_port.h`;
+  ports through), `main/charger_port.h` (the charger port's settings and
+  its registration with `can_port`; port stage (b), when it replaced
+  `main/charger_port.cpp` and the driver `main/port_mcp2515.cpp` and
+  `.h`), and `main/bridge_port.h`;
   `main/board_ports.h` (the pins come from the board component through
   it); `main/idf_component.yml` and `dependencies.lock` (the versions of
-  the board component, `vtrux/twai_port`, `vtrux/can_port`, the Arduino
-  core and ESP-IDF: the shared port code itself is watched by its version
-  there); and the build's `CMakeLists.txt`, `main/CMakeLists.txt` and
-  `sdkconfig`;
+  the board component, `vtrux/twai_port`, `vtrux/mcp2515_port`,
+  `vtrux/can_port`, the Arduino core and ESP-IDF: the shared port code
+  itself is watched by its version there); and the build's
+  `CMakeLists.txt`, `main/CMakeLists.txt` and `sdkconfig`;
 - **`setup()`'s body** in `main/main.cpp`, extracted by brace matching and
   hashed with the `INTP_PRINT*` lines removed. The boot path is a mechanic
   entire -- init order, the controller begin calls, the B-7d failed-start

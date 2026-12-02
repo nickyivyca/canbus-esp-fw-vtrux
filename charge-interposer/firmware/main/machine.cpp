@@ -858,7 +858,8 @@ void InterposerCore::onChargerFrame(uint32_t id, bool ext, const uint8_t* d,
   // 0xC0 must NOT switch the mode, because the frame that switches it has
   // to be forwarded and spec 2's B-8 exception does not forward RTR). Both
   // drivers drop remote frames first -- vtrux/twai_port with drop_rtr set
-  // (vehicle_port.cpp, spec 2.4) and port_mcp2515.cpp:310 -- so there is
+  // (vehicle_port.cpp, spec 2.4) and vtrux/mcp2515_port with drop_rtr set
+  // (charger_port.h) -- so there is
   // no rtr argument here to test, and
   // adding one would change this interface and the trace format with it
   // for a frame that cannot arrive.

@@ -440,7 +440,7 @@ dependencies:
       type: service
     version: 1.20.0
   vtrux/can_port:
-    component_hash: 3ca4146898a9361fc4b41433b656b60de5e8d382c076fa5cf2a818762d18f357
+    component_hash: 80e8d020076b163015f89c19fcf01f3f54ef64bcd2fcc6fcee6d0b81d27f23f9
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -448,7 +448,7 @@ dependencies:
       git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
       path: shared/can_port
       type: git
-    version: ecc1b40ed815b9f9a1b3e2043a4538adcff1b130
+    version: 56ec7d88ed377d57acf12a99add7d1ac8becb469
   vtrux/diag:
     component_hash: 80e1f2569f10358b03ad2b664821575d2b1f1bad551c325ce77c7c8cd9ee9c1e
     dependencies:
@@ -461,7 +461,20 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: ecc1b40ed815b9f9a1b3e2043a4538adcff1b130
+    version: 56ec7d88ed377d57acf12a99add7d1ac8becb469
+  vtrux/mcp2515_port:
+    component_hash: cba74a98266a063249385c378de0c5423d1cb835364ab2489ad8478da78a9a3c
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/mcp2515_port
+      type: git
+    targets:
+    - esp32c3
+    - esp32s3
+    version: 56ec7d88ed377d57acf12a99add7d1ac8becb469
   vtrux/restart_guard:
     component_hash: c8788d5510280438cf18e2484e7cbbf03b7013eecc2912bbf62983bd1ff98e7b
     dependencies:
@@ -474,9 +487,9 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: ecc1b40ed815b9f9a1b3e2043a4538adcff1b130
+    version: 56ec7d88ed377d57acf12a99add7d1ac8becb469
   vtrux/twai_port:
-    component_hash: 57de41f522012e8ec110b88cf4b9a92f9000af35f03d6f31529c288222f7e6bc
+    component_hash: 83537278388e232d8710ac641fa3c249efb37b15713a4f8ff014eba67e568a33
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -487,7 +500,7 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: ecc1b40ed815b9f9a1b3e2043a4538adcff1b130
+    version: 56ec7d88ed377d57acf12a99add7d1ac8becb469
   vtrux/x2:
     component_hash: addd71bce143d762264756b264e28c18391382be939d1e1c10bc824913b9e0b6
     dependencies:
@@ -499,7 +512,7 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: ecc1b40ed815b9f9a1b3e2043a4538adcff1b130
+    version: 56ec7d88ed377d57acf12a99add7d1ac8becb469
 direct_dependencies:
 - espressif/arduino-esp32
 - espressif/esp_modem
@@ -510,9 +523,10 @@ direct_dependencies:
 - joltwallet/littlefs
 - vtrux/can_port
 - vtrux/diag
+- vtrux/mcp2515_port
 - vtrux/restart_guard
 - vtrux/twai_port
 - vtrux/x2
-manifest_hash: 2769009ae917d5f8c0e752ca959f9fe264125e3166cb0346a734debfd4991ca3
+manifest_hash: 6c5b0ca051a65bf79817ef6b6abd7d94ad38848ed74a5582ed2a1d49fd2b87b7
 target: esp32s3
 version: 2.0.0

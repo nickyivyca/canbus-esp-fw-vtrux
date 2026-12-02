@@ -3,7 +3,7 @@
 //
 // The vehicle side is board port 0, with vtrux/twai_port registered as its
 // backend (vehicle_port.h); the charger side is board port 1, with the
-// interposer's MCP2515 driver as its backend (charger_port.h). Every call
+// shared vtrux/mcp2515_port as its backend (charger_port.h). Every call
 // here goes through can_port by index, never to the driver directly, so the
 // bridge reaches a port the way can_port says ports are reached; what is
 // TWAI-only (the mode switch, the alert poll of the power-up round) main.cpp
@@ -33,8 +33,11 @@
 //
 // The frames a teardown discards (tx_discarded_teardown,
 // rx_discarded_teardown) feed nothing (D6, spec 12's 2.3 entry). The
-// charger port's status read gives the same fields from what its driver
-// counts (charger_port.h).
+// charger port's status read gives the same fields (mcp2515_port M9):
+// rx_lost is its ring full plus the chip's overruns, these one per buffer
+// per service pass, so rx_lost_is_bound is set; tx_pending holds the ring
+// and the busy transmit buffers; tec and rec are read from the chip, one
+// SPI instruction per status read.
 
 #pragma once
 

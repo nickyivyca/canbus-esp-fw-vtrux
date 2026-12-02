@@ -32,12 +32,19 @@ dependencies:
   # 2026.12.01 from T17's head frame counted sent only if TEC fell or
   # stayed 0, and T12's restart stop stalling the other core without
   # resetting it first, user 2026-12-01): the board, the CAN port interface,
-  # the vehicle port's driver and the restart guard.
-  # vtrux/twai_port is taken "with vtrux/can_port and its board at the same
-  # shared/main tag" (its CMakeLists.txt), and restart_guard "with
-  # vtrux/can_port, its CAN drivers and its board at the same tag" (its
-  # idf_component.yml); each finds the board by its include/board_pins.h.
-  # From git, never through override_path.
+  # the vehicle port's driver, the charger port's driver and the restart
+  # guard.
+  # vtrux/twai_port and vtrux/mcp2515_port are each taken "with
+  # vtrux/can_port and its board at the same shared/main tag" (their
+  # CMakeLists.txt), and restart_guard "with vtrux/can_port, its CAN drivers
+  # and its board at the same tag" (its idf_component.yml); each finds the
+  # board by its include/board_pins.h. From git, never through
+  # override_path.
+  #
+  # DEV PIN, NOT FOR MERGE: shared/main 56ec7d88 (mcp2515_port merged, with
+  # M8's age on every pass), by commit, until the tag that carries it and
+  # twai_port's S3_SUPPORTED exists; the topic's last commit re-pins all six
+  # to that tag. Against 2026.12.01, only can_port's built files differ.
   #
   # The board (shared/boards SPEC B1 and B2): the one shared/boards/*
   # component. sdkconfig names its partition table by this dependency's
@@ -46,30 +53,38 @@ dependencies:
   vtrux/x2:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/boards/x2
-    version: "2026.12.01"
+    version: "56ec7d88ed377d57acf12a99add7d1ac8becb469"
   # The CAN port interface both ports present (can_port C1), with a backend
   # registered per port index.
   vtrux/can_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
-    version: "2026.12.01"
+    version: "56ec7d88ed377d57acf12a99add7d1ac8becb469"
   # The vehicle port (twai_port T1), the S3's TWAI controller on board port 0.
   # The s3probe variant's two switches (../CMakeLists.txt) add its T19 app.
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.12.01"
+    version: "56ec7d88ed377d57acf12a99add7d1ac8becb469"
+  # The charger port (mcp2515_port M1; spec 2.4, port stage (b)), the
+  # MCP2515 on board port 1, behind can_port (charger_port.h). It replaced
+  # this firmware's own driver, port_mcp2515.cpp. The witness variant's
+  # switch (../CMakeLists.txt) adds its completion-order witness (M14).
+  vtrux/mcp2515_port:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/mcp2515_port
+    version: "56ec7d88ed377d57acf12a99add7d1ac8becb469"
   # Every software restart, a crash included, takes the CAN ports off the bus
   # first (restart_guard G1, G2: a link-time wrap, in every variant; the
-  # reviewer, 2026-11-28, the start of stage (b) step 3). Until T19's
-  # measurement passes, the S3's TWAI stop (twai_port T12) answers "not
-  # supported" outside the s3probe build, the MCP2515 port has no stop yet
-  # (can_port C7) and the X2 has no standby line, so the guard only writes
-  # its record (G4) and restarts.
+  # reviewer, 2026-11-28, the start of stage (b) step 3). The MCP2515 port's
+  # stop (mcp2515_port M12, through can_port C7) aborts its transmit
+  # buffers. Until T19's measurement passes, the S3's TWAI stop (twai_port
+  # T12) answers "not supported" outside the s3probe build, and the X2 has
+  # no standby line.
   vtrux/restart_guard:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/restart_guard
-    version: "2026.12.01"
+    version: "56ec7d88ed377d57acf12a99add7d1ac8becb469"
   # The diag frames' packer and build-id read (shared/diag D2-D4; spec 8.2,
   # schema 5, user 2026-11-23): 0x7F4-0x7F7 are packed from
   # intp_diag_table.c, generated from diag/vtrux-interposer-diag.dbc by this
@@ -81,7 +96,7 @@ dependencies:
   vtrux/diag:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/diag
-    version: "2026.12.01"
+    version: "56ec7d88ed377d57acf12a99add7d1ac8becb469"
   # ESP-IDF v5.4.2 exactly (user, 2026-11-03): arduino-esp32 3.2.1 does not
   # compile on 5.4.1, gen-inhibit's IDF, and the baseline's prebuilt Arduino
   # libraries were built on 5.4.2. Exact, so a shell exported for the wrong

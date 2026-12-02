@@ -1,7 +1,7 @@
 {
   "project": "charge-interposer",
-  "shared_components": ["vtrux/x2", "vtrux/can_port", "vtrux/twai_port", "vtrux/diag",
-                        "vtrux/restart_guard"],
+  "shared_components": ["vtrux/x2", "vtrux/can_port", "vtrux/twai_port", "vtrux/mcp2515_port",
+                        "vtrux/diag", "vtrux/restart_guard"],
   "variants": {
     "bridge": {"INTP_VARIANT": "bridge"},
     "witness": {"INTP_VARIANT": "witness"},

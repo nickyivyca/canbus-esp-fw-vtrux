@@ -19,7 +19,6 @@
 // what a fault here actually costs.
 
 #include <Arduino.h>
-#include <SPI.h>
 #include "board_ports.h"
 #include "bridge_health.h"
 #include "charger_port.h"
@@ -27,7 +26,7 @@
 #include "diag_build_id.h"
 #include "held_frames.h"
 #include "machine.h"
-#include "port_mcp2515.h"
+#include "mcp2515_port.h"
 #include "port_view.h"
 #include "twai_port.h"
 #include "vehicle_port.h"
@@ -169,23 +168,22 @@ using namespace interposer;
 
 // --- board wiring: from the board layer (board_ports.h) --------------------
 static const VehiclePins VEH = vehiclePins();
-static const ChargerPins CHG = chargerPins();
 
 static const uint32_t BITRATE = 500000UL;
 static const uint32_t TICK_INTERVAL_MS = 10;
 static const uint32_t STATUS_INTERVAL_MS = 5000;
 
-static SPIClass mcp_spi(HSPI);
 // Spec 2.4 (port step 2b): the vehicle port is vtrux/twai_port, reached
 // through vtrux/can_port by its index (vehicle_port.h, port_view.h).
 static PortView vehicle(VEHICLE_PORT);
-// Spec 2.4: the charger port is the MCP2515 driver, registered with
+// Spec 2.4: the charger port is vtrux/mcp2515_port, registered with
 // vtrux/can_port as the backend for its index (charger_port.h), and the
 // bridge reaches it through can_port as it does the vehicle port. Spec
 // 2.2's counters, and the driver's own figures on the LOSS line and in the
-// witness dump, are read from `charger_mcp` itself, never through the view.
-static Mcp2515Port charger_mcp(mcp_spi, CHG.cs, CHG.irq);
-static PortView charger(CHARGER_PORT, chargerClock);
+// witness dump, are read from mcp2515_port itself (chargerStatus(), the
+// witness calls), never through the view. The view gives mcp2515_port its
+// service clock (mcp2515_port_clock).
+static PortView charger(CHARGER_PORT, mcp2515_port_clock);
 
 // Spec 2.3: the vehicle port's mode as the port records it. A refused
 // kept-driver switch (twai_port T14) leaves the record and the controller
@@ -381,9 +379,14 @@ static uint8_t sat8(uint32_t v) { return v > 255u ? 255u : (uint8_t)v; }
 // from the bridge's own bookkeeping would be counting something else, and
 // adding one on top is the defect that put intp_tx_fail at its 255
 // ceiling before every bench run.
+//
+// The refused part is every send mcp2515_port refused: with its ring full
+// (tx_dropped) and for any other reason, the port down included
+// (tx_refused), as the old driver's txDropped() counted both.
 static void accrueChargerTxFailures() {
-  charger_txf.accrue(charger_mcp.txDropped(), charger_mcp.txFailed(),
-                     charger_mcp.txAged(), core->vcuFlow() != 0);
+  const mcp2515_port_status_t s = chargerStatus();
+  charger_txf.accrue(s.tx_dropped + s.tx_refused, s.tx_failed, s.tx_aged,
+                     core->vcuFlow() != 0);
 }
 
 // Send the four status frames on the VEHICLE port (never toward the charger),
@@ -647,6 +650,15 @@ static void reportEvents() {
   core->clearEvents();
 }
 
+// The witness is mcp2515_port's (M14), compiled in by its own switch, which
+// the top CMakeLists.txt sets for the witness variant beside this file's
+// INTP_ORDER_WITNESS. One without the other is a build error, never an image
+// that dumps nothing or carries a witness nothing dumps.
+#if defined(INTP_ORDER_WITNESS) != \
+    (defined(MCP2515_PORT_ORDER_WITNESS) && MCP2515_PORT_ORDER_WITNESS)
+#error "INTP_ORDER_WITNESS and MCP2515_PORT_ORDER_WITNESS must be set together"
+#endif
+
 #ifdef INTP_ORDER_WITNESS
 // Dump the completion-order witness.
 //
@@ -659,7 +671,8 @@ static void reportEvents() {
 // buffers the completion loop had not yet resolved -- so this line is
 // read FIRST and the entries only after it balances.
 static void witnessDump() {
-  const uint32_t comp = Mcp2515Port::witnessCompletions();
+  const uint32_t comp = mcp2515_port_witness_completions();
+  const uint32_t hold_passes = chargerStatus().hold_passes;
   const uint32_t fwd = (uint32_t)core->fwdV2C();
   INTP_PRINTLN("");
   INTP_PRINTLN("*** WITNESS BUILD (env esp32-can-x2-witness) -- "
@@ -674,12 +687,12 @@ static void witnessDump() {
   // replay. These counters see every completion.
   INTP_PRINTF("  ORDER (whole run): inversions=%lu maxDisplacement=%lu "
               "perIdInversions=%lu idsTracked=%lu idTableOverflow=%lu%s\n",
-              (unsigned long)Mcp2515Port::witnessInversions(),
-              (unsigned long)Mcp2515Port::witnessMaxDisplacement(),
-              (unsigned long)Mcp2515Port::witnessIdInversions(),
-              (unsigned long)Mcp2515Port::witnessIdsTracked(),
-              (unsigned long)Mcp2515Port::witnessIdOverflow(),
-              Mcp2515Port::witnessIdOverflow()
+              (unsigned long)mcp2515_port_witness_inversions(),
+              (unsigned long)mcp2515_port_witness_max_displacement(),
+              (unsigned long)mcp2515_port_witness_id_inversions(),
+              (unsigned long)mcp2515_port_witness_ids_tracked(),
+              (unsigned long)mcp2515_port_witness_id_overflow(),
+              mcp2515_port_witness_id_overflow()
                   ? "  *** per-id count is a LOWER BOUND: identifiers did "
                     "not fit the table ***"
                   : "");
@@ -691,37 +704,37 @@ static void witnessDump() {
   //
   // It counts PASSES in which the refill loop found the head blocked, not
   // frames: at truck rate one frame is re-tested about six times, so this
-  // is a yes/no instrument and not a rate. txFramesDeferred() is the
-  // per-frame figure and is deliberately not in this dump.
+  // is a yes/no instrument and not a rate. mcp2515_port's hold_frames is
+  // the per-frame figure and is deliberately not in this dump.
   INTP_PRINTF("  HOLD: deferrals(passes)=%lu%s\n",
-              (unsigned long)charger_mcp.txHoldDeferrals(),
-              charger_mcp.txHoldDeferrals()
+              (unsigned long)hold_passes,
+              hold_passes
                   ? ""
                   : "  *** the hold never bit in this window: the order "
                     "record below does not test it ***");
   INTP_PRINTF("  BUSY-AT-LOAD: 0 others=%lu  1 other=%lu  2 others=%lu  "
               "loadsWithOlderPending=%lu\n",
-              (unsigned long)Mcp2515Port::witnessBusyAtLoad(0),
-              (unsigned long)Mcp2515Port::witnessBusyAtLoad(1),
-              (unsigned long)Mcp2515Port::witnessBusyAtLoad(2),
-              (unsigned long)Mcp2515Port::witnessLoadsWithOlderPending());
+              (unsigned long)mcp2515_port_witness_busy_at_load(0),
+              (unsigned long)mcp2515_port_witness_busy_at_load(1),
+              (unsigned long)mcp2515_port_witness_busy_at_load(2),
+              (unsigned long)mcp2515_port_witness_loads_with_older_pending());
   INTP_PRINTF("  loads=%lu stored=%lu of %lu passes=%lu multi-pass=%lu "
               "truncated=%s\n",
-              (unsigned long)Mcp2515Port::witnessLoads(),
-              (unsigned long)Mcp2515Port::witnessCount(),
-              (unsigned long)Mcp2515Port::WITNESS_N,
-              (unsigned long)Mcp2515Port::witnessPasses(),
-              (unsigned long)Mcp2515Port::witnessMultiPasses(),
-              Mcp2515Port::witnessFull() ? "YES" : "no");
-  if (Mcp2515Port::witnessMultiPasses()) {
+              (unsigned long)mcp2515_port_witness_loads(),
+              (unsigned long)mcp2515_port_witness_count(),
+              (unsigned long)MCP2515_PORT_WITNESS_N,
+              (unsigned long)mcp2515_port_witness_passes(),
+              (unsigned long)mcp2515_port_witness_multi_passes(),
+              (mcp2515_port_witness_count() >= MCP2515_PORT_WITNESS_N) ? "YES" : "no");
+  if (mcp2515_port_witness_multi_passes()) {
     INTP_PRINTF("  NOTE: %lu pass(es) completed more than one buffer. "
                 "Entries sharing a pass number are mutually UNORDERED -- "
                 "the board cannot say which reached the wire first.\n",
-                (unsigned long)Mcp2515Port::witnessMultiPasses());
+                (unsigned long)mcp2515_port_witness_multi_passes());
   }
   INTP_PRINTLN("  seq,buf,id,ext,pass,outcome");
-  const Mcp2515Port::Completion* c = Mcp2515Port::witness();
-  for (uint32_t i = 0; i < Mcp2515Port::witnessCount(); i++) {
+  const mcp2515_port_completion_t* c = mcp2515_port_witness();
+  for (uint32_t i = 0; i < mcp2515_port_witness_count(); i++) {
     INTP_PRINTF("  %lu,%u,%lX,%u,%lu,%c\n",
                 (unsigned long)c[i].load_seq, c[i].buf,
                 (unsigned long)c[i].id, c[i].ext,
@@ -793,6 +806,7 @@ static void status(uint32_t t_ms) {
   // unreadable" because the board, having dropped nothing, said
   // nothing. A counter that is only visible when some OTHER counter
   // is non-zero is not observable.
+  const mcp2515_port_status_t chg = chargerStatus();
   if (vehicle.rxDropped() || vehicle.txDropped() || charger.rxDropped() ||
       charger.txDropped() || bridge_drops || emit_overflow ||
       vehicle.busOff() || charger.busOff() ||
@@ -805,7 +819,7 @@ static void status(uint32_t t_ms) {
         (unsigned long)vehicle.status().rx_high_water,
         (unsigned long)charger.rxDropped(), (unsigned long)charger.txDropped(),
         (unsigned long)charger.busErrors(), charger.busOff() ? 1 : 0,
-        charger_mcp.rxRingUsed(), charger_mcp.txRingUsed(),
+        (unsigned)chg.rx_ring_used, (unsigned)chg.tx_ring_used,
         (unsigned long)bridge_drops, (unsigned long)emit_overflow);
     INTP_PRINTF("       bridged frames that missed the vehicle: %lu "
                 "(clears bridge_ok for that interval)\n",
@@ -846,17 +860,17 @@ static void status(uint32_t t_ms) {
     // acknowledged) and is deliberately not in the CAN field.
     INTP_PRINTF("       charger tx: abandoned=%lu aged=%lu queue-full=%lu "
                 "delivered-late=%lu\n",
-                (unsigned long)charger_mcp.txFailed(),
-                (unsigned long)charger_mcp.txAged(),
-                (unsigned long)charger_mcp.txDropped(),
-                (unsigned long)charger_mcp.txLate());
-    if (charger_mcp.txUnexplained()) {
+                (unsigned long)chg.tx_failed,
+                (unsigned long)chg.tx_aged,
+                (unsigned long)(chg.tx_dropped + chg.tx_refused),
+                (unsigned long)chg.tx_late);
+    if (chg.tx_unexplained) {
       // p15 s3.3 says this state cannot occur. If it has, a datasheet
       // behaviour the driver is built on does not hold on this silicon.
       INTP_PRINTF("       *** charger tx UNEXPLAINED=%lu -- a buffer went "
                   "idle with TXnIF clear and no abort. DS20001801J p15 "
                   "s3.3 says that cannot happen.\n",
-                  (unsigned long)charger_mcp.txUnexplained());
+                  (unsigned long)chg.tx_unexplained);
     }
   }
 }
@@ -883,9 +897,13 @@ void setup() {
   INTP_PRINTF("bitrate %lu, tick %lu ms\n", (unsigned long)BITRATE,
                 (unsigned long)TICK_INTERVAL_MS);
 
-  // A side the board did not describe as expected is a side that did not
-  // start (board_ports.h): the bridge-down path below, never other pins.
-  if (CHG.ok) mcp_spi.begin(CHG.sck, CHG.miso, CHG.mosi, CHG.cs);
+  // Spec 2.4: mcp2515_port registered with can_port for the charger port
+  // and set up (charger_port.h), here, where the old driver's SPI bus was
+  // started, so the vehicle port's boot window (2.3) holds no SPI setup. A
+  // side the board did not describe as expected is a side that did not
+  // start: setup refuses it (mcp2515_port M2), and the bridge-down path
+  // below follows, never other pins.
+  const bool c_set = chargerSetup(MCP2515_PORT_MODE_NORMAL);
 
   // Spec 2.4: twai_port set up with the interposer's settings and
   // registered with can_port, then brought up in normal mode. A failure at
@@ -904,13 +922,11 @@ void setup() {
   // listen-only completes at the end of setup().
   const uint32_t veh_up_us = micros();
   INTP_PRINTF("CAN1 (vehicle, TWAI)   : %s\n", v_ok ? "up" : "FAILED");
-  // Spec 2.4: the MCP2515 driver registered with can_port for the charger
-  // port, then brought up through it. Registered whether or not the board
-  // describes the port (registering touches no hardware), so a send to a
-  // port that never came up still reaches the driver, which counts it, as
-  // it did before the port was behind can_port.
-  const bool c_reg = chargerRegister(charger_mcp, BITRATE);
-  const bool c_ok = CHG.ok && c_reg && charger.begin(BITRATE);
+  // Spec 2.4: the charger port brought up through can_port. It was
+  // registered whether or not its setup succeeded (charger_port.h), so a
+  // send to a port that never came up still reaches mcp2515_port, which
+  // counts it.
+  const bool c_ok = c_set && charger.begin(BITRATE);
   INTP_PRINTF("CAN2 (charger, MCP2515): %s\n", c_ok ? "up" : "FAILED");
 
   healthy = v_ok && c_ok;
@@ -1041,7 +1057,7 @@ void setup() {
   // ONE SERVICE PASS BEFORE ANYTHING CAN BE QUEUED TOWARD THE CHARGER
   // (reviewer, 2026-10-15). There IS such a path in setup():
   // applyVehicleMode() below drains the vehicle driver into the core and
-  // dispatches what the core emits, so Mcp2515Port::send() is reachable
+  // dispatches what the core emits, so mcp2515_port_send() is reachable
   // from here -- dispatch() calls charger.send() -- before loop()'s first
   // charger.service(). The vehicle port's receive (twai_port_receive)
   // reads twai_receive() directly and needs no service() call of its own,
@@ -1049,10 +1065,11 @@ void setup() {
   //
   // Spec 2.2's ageing clock is the `t_ms` the port was last given, and
   // before the first pass that is 0 -- so a frame queued here would be
-  // stamped 0, be older than TX_MAX_AGE_MS the instant the clock caught
-  // up, and be aged out immediately. That would discard exactly the frames
-  // this drain exists to save. Seeding it costs one READ STATUS, inside a
-  // boot window that already holds the status round's 50 ms wait.
+  // stamped 0, be older than CHARGER_TX_MAX_AGE_MS the instant the clock
+  // caught up, and be aged out immediately (mcp2515_port M5, M8). That
+  // would discard exactly the frames this drain exists to save. Seeding it
+  // costs one service pass, a few SPI instructions, inside a boot window
+  // that already holds the status round's 50 ms wait.
   //
   // AS LATE AS POSSIBLE, not right after begin(): a seed taken before the
   // round's wait would itself be up to 50 ms stale by the time the drain
@@ -1089,7 +1106,7 @@ void loop() {
     const int ch = Serial.read();
     if (ch == 'w') witnessDump();
     if (ch == 'W') {
-      Mcp2515Port::witnessReset();
+      mcp2515_port_witness_reset();
       INTP_PRINTLN("*** WITNESS BUILD -- window reset ***");
     }
   }

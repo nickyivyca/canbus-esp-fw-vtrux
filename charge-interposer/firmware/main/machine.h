@@ -102,8 +102,8 @@ static const uint8_t DIAG_SCHEMA_VER = 5;
 // THE 0x7F6 B7 COUNTER IS NOT MODELLED HERE either -- the core is handed
 // it. main.cpp sums the charger port's three disjoint tallies while the
 // flow bit is 1, the 100 ms queue age-out included (spec 2.2, user
-// 2026-10-13); see txFailed() in port_mcp2515.h for why the sum, and not
-// one of the three, is the spec's counter.
+// 2026-10-13); see charger_tx_failures.h for why the sum, and not one of
+// the three, is the spec's counter.
 // The hand-kept firmware version (DIAG_FW_VER, last value 9) is retired at
 // schema 5 (spec 8.2, user 2026-11-23): the schema version is what a tool
 // gates on, and the build id names the binary. Its history is the schema

@@ -22,11 +22,9 @@
 //     idf.py -B build/selftest -D INTP_VARIANT=selftest build flash monitor
 
 #include <Arduino.h>
-#include <SPI.h>
 
 #include "board_ports.h"
 #include "charger_port.h"
-#include "port_mcp2515.h"
 #include "port_view.h"
 #include "vehicle_port.h"
 
@@ -34,16 +32,13 @@ using namespace interposer;
 
 // The pins are the board layer's (board_ports.h).
 static const VehiclePins VEH = vehiclePins();
-static const ChargerPins CHG = chargerPins();
 
 static const uint32_t BITRATE = 500000UL;
 
-static SPIClass mcp_spi(HSPI);
 static PortView can1(VEHICLE_PORT);
-// CAN2 is the MCP2515 driver behind vtrux/can_port (charger_port.h, spec
+// CAN2 is vtrux/mcp2515_port behind vtrux/can_port (charger_port.h, spec
 // 2.4), reached as the bridge reaches it; the ring figures are the driver's.
-static Mcp2515Port can2_mcp(mcp_spi, CHG.cs, CHG.irq);
-static PortView can2(CHARGER_PORT, chargerClock);
+static PortView can2(CHARGER_PORT, mcp2515_port_clock);
 
 static uint16_t checks_run = 0;
 static uint16_t checks_failed = 0;
@@ -240,12 +235,13 @@ void setup() {
   Serial.printf("bitrate %lu\n\n", (unsigned long)BITRATE);
 
   check(VEH.ok, "the board describes CAN1 as its TWAI port 0");
-  check(CHG.ok, "the board describes CAN2 as an MCP2515 on SPI3, 16 MHz");
-  if (CHG.ok) mcp_spi.begin(CHG.sck, CHG.miso, CHG.mosi, CHG.cs);
+  // mcp2515_port's setup refuses a port that is not an MCP2515 with a
+  // 16 MHz crystal (M2).
+  const bool chg_set = chargerSetup(MCP2515_PORT_MODE_NORMAL);
+  check(chg_set, "the board describes CAN2 as an MCP2515, 16 MHz, set up");
   check(VEH.ok && vehicleSetup(CAN_PORT_MODE_NORMAL) && can1.begin(BITRATE),
         "CAN1 (TWAI) came up");
-  check(CHG.ok && chargerRegister(can2_mcp, BITRATE) && can2.begin(BITRATE),
-        "CAN2 (MCP2515) came up");
+  check(chg_set && can2.begin(BITRATE), "CAN2 (MCP2515) came up");
 
   if (checks_failed) {
     Serial.println("\nA port failed to initialise; the rest is meaningless.");
@@ -270,8 +266,9 @@ void setup() {
   Serial.println("\n-- port counters --");
   reportPort(can1);
   reportPort(can2);
+  const mcp2515_port_status_t chg = chargerStatus();
   Serial.printf("  MCP rings: rx=%u tx=%u (capacity 64 each)\n",
-                can2_mcp.rxRingUsed(), can2_mcp.txRingUsed());
+                (unsigned)chg.rx_ring_used, (unsigned)chg.tx_ring_used);
   Serial.printf("  TWAI rx queue peak: %lu (capacity 64)\n",
                 (unsigned long)can1.status().rx_high_water);
 
