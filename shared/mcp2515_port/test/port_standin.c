@@ -469,9 +469,13 @@ static void service_tx(uint32_t now) {
         same = true;
     if (same && !B(13)) {
       hold_pass = true;
-      if (!h->held) { h->held = true; s_c.hold_frames++; }
+      if (!h->held || B(54)) {
+        if (!B(53)) s_c.hold_frames++;
+        h->held = true;
+      }
       break;
     }
+    if (B(53) && h->held) s_c.hold_frames++;
     load(k, &h->m);
     s_b[k].stamp = B(16) ? now : h->stamp;
     if (B(15)) s_tx_n--; else { s_tx_head = (s_tx_head + 1) % s_cfg.tx_ring_len; s_tx_n--; }

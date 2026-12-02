@@ -79,6 +79,8 @@ BROKEN = {
     49: "the receive losses not reported as a bound (M9, can_port C2)",
     51: "the stop's bit-bang at 10 us a half bit, over 1 ms (M12)",
     52: "a send refused with the ring full counted as refused (M5, M9)",
+    53: "a held frame counted when it is loaded, not when first stopped (M7, M9)",
+    54: "a held frame counted on every pass the hold stops it (M7, M9)",
 }
 
 
