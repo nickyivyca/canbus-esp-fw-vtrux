@@ -8,6 +8,9 @@
 
 Since 2026-12-01 also the replay's wait (wait_until) and the witness count: a busy wait in
 the replay loop starved the witness thread in bench run gen-inhibit-bench_20261201T153353_0f8f.
+Since 2026-12-01 (gen-inhibit reviewer) also condition 2 and the first request on the wire
+(on_wire, wire_gate), the replay's lateness (replay_lag) and the capture's load (frame_bits,
+capture_load): bench run gen-inhibit-bench_20261201T165545_225e's A2 replay ran late.
 """
 import importlib.util
 import os
@@ -230,6 +233,62 @@ def main():
         ("witness_count: logged the sent frames and the device's -> kept up",
          A.witness_count(100, 103)["kept_up"] is True and A.witness_count(100, 100)["kept_up"] is True),
     ]
+    # on the wire (2026-12-01, gen-inhibit reviewer): bench run ..._225e's A2 replay ran ~0.11 s late
+    # at condition 2, so the capture's timing put live 0.118 s after it and the wire 6.1 ms
+    req_seq = seq + [c051(0.6, 1500, 0), c051(0.7, -1, 0)]
+    late_w = [t + (0.3 if t >= 0.25 else 0.0) for t, _i, _d, _x in req_seq]   # late from condition 2's 0x411 on
+    sw_ = A.on_wire(req_seq, late_w)
+    _w, q2 = A.gate_closed_windows(req_seq, pt, ep)
+    g = A.wire_gate(sw_, ep, q2, 0.0, 0.5)
+    g_sched = A.wire_gate(A.on_wire(req_seq, [t for t, _i, _d, _x in req_seq]), ep, q2, 0.0, 0.5)
+    g_off = A.wire_gate(A.on_wire(req_seq, [t + 10.0 for t, _i, _d, _x in req_seq]), ep, q2, 10.0, 10.5)
+    checks += [
+        ("on_wire: each sent frame with its wire time, ids and data kept",
+         A.on_wire([(0.0, 1, b"a", False), (0.1, 2, b"b", True)], [5.0, 5.2])
+         == [(5.0, 1, b"a", False), (5.2, 2, b"b", True)]),
+        ("on_wire: the witness placed fewer frames than were sent -> None",
+         A.on_wire([(0.0, 1, b"a", False), (0.1, 2, b"b", False)], [5.0]) is None),
+        ("on_wire: a frame without a wire time -> None", A.on_wire([(0.0, 1, b"a", False)], [None]) is None),
+        ("wire_gate: condition 2 where its 0x411 reached the wire (0.55 s), not the capture's 0.25 s",
+         g["contactors_open_wire_s"] == 0.55 and g_sched["contactors_open_wire_s"] == 0.25),
+        ("wire_gate: live at 0.5 s is BEFORE condition 2 on the wire (-0.05 s), after it on the schedule",
+         g["live_after_contactors_wire_s"] == -0.05 and g_sched["live_after_contactors_wire_s"] == 0.25),
+        ("wire_gate: the first request (index %s) on the wire at 0.9 s" % q2, q2 == 5 and g["first_request_wire_s"] == 0.9),
+        ("wire_gate: relative to the replay's first frame on the wire",
+         g_off["contactors_open_wire_s"] == 0.25 and g_off["first_request_wire_s"] == 0.6),
+        ("wire_gate: no frames on the wire -> all None",
+         A.wire_gate(None, ep, q2, 0.0, 0.5) == {"contactors_open_wire_s": None, "first_request_wire_s": None,
+                                                  "live_after_contactors_wire_s": None}),
+        ("wire_gate: no request -> first_request_wire_s None",
+         A.wire_gate(sw_, ep, None, 0.0, 0.5)["first_request_wire_s"] is None),
+    ]
+    # replay_lag: due epochs 100.0.., wire = due + clock offset 0.002 + lateness
+    sched = [100.0, 100.1, 100.2, 100.3, 100.4]
+    wire = [100.002, 100.102, 100.262, 100.382, 100.402]
+    lg = A.replay_lag(sched, wire, 0.002, 100.0)
+    checks += [
+        ("replay_lag: max 0.08 s at 0.3 s, the clock offset taken out",
+         lg["max_s"] == 0.08 and lg["max_at_s"] == 0.3),
+        ("replay_lag: median, and the frames over the 0.05 s mark from 0.2 s to 0.3 s",
+         lg["median_s"] == 0.0 and lg["over_mark"] == 2 and lg["over_mark_from_s"] == 0.2
+         and lg["over_mark_to_s"] == 0.3),
+        ("replay_lag: counts differ or no offset -> None",
+         A.replay_lag(sched, wire[:4], 0.002, 100.0) is None and A.replay_lag(sched, wire, None, 100.0) is None),
+    ]
+    # capture_load: 11-bit, 8 bytes = 44 + 3 + 64 = 111 bits; 29-bit, 0 bytes = 67
+    one = [(0.0, 1, bytes(8), False)]
+    busy = [(k * 0.0002, 1, bytes(8), False) for k in range(500)]          # 0.1 s of frames 0.2 ms apart
+    calm = [(0.1 + k * 0.001, 1, bytes(8), False) for k in range(100)]     # then 1 per ms
+    cl = A.capture_load(busy + calm)
+    checks += [
+        ("frame_bits: 11-bit 8 bytes 111, 29-bit 0 bytes 67",
+         A.frame_bits(False, 8) == 111 and A.frame_bits(True, 0) == 67),
+        ("capture_load: 500 x 111 bits in 0.1 s = 1.11 of 500 kbit/s, over full; 100 per 0.1 s = 0.222",
+         cl["peak"] == 1.11 and cl["peak_at_s"] == 0.0 and cl["over_full_s"] == [0.0]),
+        ("capture_load: one frame, nothing over full", A.capture_load(one)["over_full_s"] == []
+         and A.capture_load(one)["peak"] == round(111 / 50000.0, 3)),
+        ("capture_load: no frames -> None", A.capture_load([]) is None),
+    ]
     fails = []
     for label, ok in checks:
         print("  %-4s %s" % ("ok" if ok else "FAIL", label))
@@ -255,6 +314,19 @@ MUTANTS = [
     ("witness_count: kept up on any count", '"kept_up": n_logged >= n_sent}', '"kept_up": True}'),
     ("witness_count: device frames not allowed for", '"kept_up": n_logged >= n_sent}',
      '"kept_up": n_logged == n_sent}'),
+    # 2026-12-01 (gen-inhibit reviewer): on the wire, the replay's lateness, the capture's load
+    ("on_wire: a short witness list accepted", "if not sent or len(wire_times) != len(sent) or any(w is None for w in wire_times):",
+     "if not sent:"),
+    ("on_wire: the capture's times kept", "return [(w, i, d, x) for w, (_t, i, d, x) in zip(wire_times, sent)]",
+     "return [(_t, i, d, x) for w, (_t, i, d, x) in zip(wire_times, sent)]"),
+    ("wire_gate: not relative to the first frame on the wire",
+     'out["contactors_open_wire_s"] = round(c2 - keyon_wire, 4)', 'out["contactors_open_wire_s"] = round(c2, 4)'),
+    ("wire_gate: the wrong request", "req = cmds[q] if (q is not None and q < len(cmds)) else None",
+     "req = cmds[0] if (q is not None and q < len(cmds)) else None"),
+    ("replay_lag: the clock offset left in", "lag = [(w - off - s, s - t0)", "lag = [(w - s, s - t0)"),
+    ("replay_lag: the mark not applied", "over = [r for v, r in lag if v > LAG_MARK_S]", "over = [r for v, r in lag]"),
+    ("frame_bits: no interframe space", "return (64 if ext else 44) + 3 + 8 * dlc", "return (64 if ext else 44) + 8 * dlc"),
+    ("capture_load: a window at full counted as over", "if bins[b] > cap]", "if bins[b] >= cap * 0.2]"),
 ]
 
 

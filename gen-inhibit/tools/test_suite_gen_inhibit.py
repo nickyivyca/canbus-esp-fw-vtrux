@@ -473,13 +473,15 @@ def test_suites(settings, shas):
           (SG.WICAN_BUILDS.get("wican_autoarm"), bench.idle_safe_images))
     aa = [gg for gg in bench.groups if gg.name == "autoarm"]
     aac = {c.id: c for gg in aa for c in gg.checks}
-    check("bench: autoarm holds the lock on wican_autoarm and x2_app, with A1, A2, A3 and B in that order",
+    check("bench: autoarm holds the lock on wican_autoarm and x2_app, with A1, A1r, A2, A3 and B in that order",
           aa and aa[0].needs_lock and aa[0].image_list == ["wican_autoarm", "x2_app"]
-          and [c.id for c in aa[0].checks] == ["A1", "A2", "A3", "B"], aa and [c.id for c in aa[0].checks])
-    check("bench: each autoarm check is baseline_b_hand.sh's step of its name, supply cycles, judged on its exit, "
-          "its two outputs declared, its power line naming the auto-arm image",
-          len(aac) == 4 and all(c.argv[1].endswith("/baseline_b_hand.sh") and c.argv[2:] == [i]
-                                and c.supply == "cycles" and c.judge.__name__ == "exit_code_judge"
+          and [c.id for c in aa[0].checks] == ["A1", "A1r", "A2", "A3", "B"], aa and [c.id for c in aa[0].checks])
+    # A1r (gen-inhibit reviewer, 2026-12-01): the restart beside A1 keeps the output on
+    check("bench: each autoarm check is baseline_b_hand.sh's step of its name, supply cycles (A1r keep), judged on "
+          "its exit, its two outputs declared, its power line naming the auto-arm image",
+          len(aac) == 5 and all(c.argv[1].endswith("/baseline_b_hand.sh") and c.argv[2:] == [i]
+                                and c.supply == ("keep" if i == "A1r" else "cycles")
+                                and c.judge.__name__ == "exit_code_judge"
                                 and {"%s_autoarm_supply_cases.txt" % i, "%s_summary.json" % i} <= set(c.outputs)
                                 and " autoarm " in c.env.get("GI_PW_IMAGE", "") for i, c in aac.items()),
           {i: (c.argv[2:], c.supply, c.env.get("GI_PW_IMAGE")) for i, c in aac.items()})

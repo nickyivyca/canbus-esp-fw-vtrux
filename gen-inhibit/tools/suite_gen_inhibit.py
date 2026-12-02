@@ -993,10 +993,13 @@ def suite(settings):
         # The auto-arm build's power cases (spec 12.4's auto-arm row, changed 2026-11-30, user; the auto-arm
         # supply batch, gen-inhibit reviewer, 2026-11-30): autoarm_supply_cases.py, each check turning the
         # bench supply's output off and on itself (DEVICES-SPEC K8, supply "cycles"), judged on its exit.
+        # A1r (gen-inhibit reviewer, 2026-12-01): A1's restart figure, a /system_reboot in place of the
+        # power-on, so the output stays on at the setpoint in force (supply "keep").
         Group("autoarm", needs_lock=True, image=["wican_autoarm", "x2_app"], checks=[
             chk(cid, "baseline_b_hand.sh", [cid], None, ["%s_autoarm_supply_cases.txt" % cid, "%s_summary.json" % cid],
-                t, "wican_autoarm", supply="cycles")
-            for cid, t in (("A1", 1800), ("A2", 1200), ("A3", 3600), ("B", 1200))]),
+                t, "wican_autoarm", supply=sup)
+            for cid, t, sup in (("A1", 1800, "cycles"), ("A1r", 1800, "keep"), ("A2", 1200, "cycles"),
+                                ("A3", 3600, "cycles"), ("B", 1200, "cycles"))]),
         # C1r (the auto-arm supply batch, gen-inhibit reviewer, 2026-11-30): upload_cut_probe.py's kill kind,
         # the rehearsal of spec 12.4's "a power cut during an OTA upload" (not a spec row; user, 2026-11-30:
         # a rehearsal for our own testing, because the USB recovery is not set up yet). wican_rt is
