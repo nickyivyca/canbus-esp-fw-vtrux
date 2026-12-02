@@ -2206,6 +2206,94 @@ void caseFailedStartNoAck() { caseRoundNoAck(false); }
 // control: bridge_ok must stay set). No refusal is in the judged interval:
 // the queue stays under the TX queue the bridge configured, the only point
 // at which the real driver refuses, and no by-id knob is set.
+//
+// Which frames the switch threw away is the case's own record: every frame
+// the driver accepted from the ACK's loss to the switch (the fake's
+// accepted-frame hook), none of which reached the wire (checked). It holds
+// however the port switches: a teardown discards them (the fake's
+// droppedAtStopIds()), and the kept-driver switch removes them and hands
+// them to the bridge's hook (twai_port T14, T17), so droppedAtStopIds()
+// stays empty (the charge-interposer reviewer, 2026-12-01, for the bridge's
+// T14 adoption).
+//
+// The record is checked against the fake's own count of the frames it lost
+// from then to the switch, by either route: a teardown's drop list, a
+// cleared queue, and frames an abort removed from the transmit buffer
+// (recordMatchesLoss). Those it already held when the record started (its
+// pending count then) are added to the record's side. The can-fail is
+// caseSwitchRecordCanFail.
+std::vector<uint32_t> g_accepted_ids;
+void recordAccepted(const twai_message_t* m, void*) {
+  g_accepted_ids.push_back(m->identifier);
+}
+
+struct LossMark {
+  size_t dropped;
+  uint32_t cleared;
+  int removed;
+  uint32_t pending;
+};
+LossMark lossMark() {
+  return {fake().droppedAtStopIds().size(), twai_fake_tx_discarded_by_clear(),
+          twai_fake_ll_removed(), fake().pendingTx()};
+}
+// The frames the fake lost since `m`, by every route a switch takes.
+uint32_t lostSince(const LossMark& m) {
+  return (uint32_t)(fake().droppedAtStopIds().size() - m.dropped) +
+         (twai_fake_tx_discarded_by_clear() - m.cleared) +
+         (uint32_t)(twai_fake_ll_removed() - m.removed);
+}
+bool recordMatchesLoss(const LossMark& m, const char* label) {
+  const uint32_t lost = lostSince(m);
+  const uint32_t want = (uint32_t)g_accepted_ids.size() + m.pending;
+  std::printf("  --  %s: the fake lost %u since the record started; the "
+              "record holds %u, plus %u already pending then\n",
+              label, lost, (uint32_t)g_accepted_ids.size(), m.pending);
+  return lost == want;
+}
+
+// Up to the switch, with the record on: the ACK lost, `bridged` charger
+// frames bridged into the stuck queue (or none), 2 s of charger silence.
+// `record` false is the can-fail's broken record: the hook never set.
+struct ToSwitch {
+  size_t w0;
+  uint32_t pending;
+  LossMark mark;
+  bool switched;
+};
+ToSwitch runToSwitch(bool bridged, bool record) {
+  ToSwitch t;
+  fake().setAcknowledged(false);
+  t.w0 = vehSent().size();
+  g_accepted_ids.clear();
+  t.mark = lossMark();
+  if (record) twai_fake_set_tx_accepted_hook(recordAccepted, nullptr);
+  if (bridged) {
+    for (int i = 0; i < 10; i++) {
+      chargerStatus();
+      runBridge(100);
+    }
+  }
+  t.pending = fake().pendingTx();
+  vehicleOnly(2500);
+  runBridge(20);
+  t.switched = fake().mode() == TWAI_MODE_LISTEN_ONLY;
+  twai_fake_set_tx_accepted_hook(nullptr, nullptr);
+  return t;
+}
+
+// CAN-FAIL for the record: with the hook never set, the record is empty
+// while the switch threw frames away, and recordMatchesLoss must say so.
+void caseSwitchRecordCanFail() {
+  boot();
+  feed(12);
+  const ToSwitch t = runToSwitch(true, /*record=*/false);
+  check(t.switched && lostSince(t.mark) > 0,
+        "can-fail premise: the switch threw frames away");
+  check(!recordMatchesLoss(t.mark, "can-fail, no record"),
+        "can-fail: recordMatchesLoss reports an empty record as wrong");
+}
+
 void bridgeOkSwitchDiscard(bool bridged) {
   boot();
   const size_t a = vehSent().size();
@@ -2214,24 +2302,17 @@ void bridgeOkSwitchDiscard(bool bridged) {
   check(fake().mode() == TWAI_MODE_NORMAL, "setup: normal while the charger "
                                            "talks");
 
-  fake().setAcknowledged(false);
-  const size_t w0 = vehSent().size();
-  const size_t d0 = fake().droppedAtStopIds().size();
-  if (bridged) {
-    for (int i = 0; i < 10; i++) {
-      chargerStatus();
-      runBridge(100);
-    }
-  }
-  const uint32_t pending = fake().pendingTx();
-  vehicleOnly(2500);
-  runBridge(20);
-  const bool switched = fake().mode() == TWAI_MODE_LISTEN_ONLY;
-  const std::vector<uint32_t>& dropped = fake().droppedAtStopIds();
+  const ToSwitch t = runToSwitch(bridged, true);
+  const size_t w0 = t.w0;
+  const uint32_t pending = t.pending;
+  const bool switched = t.switched;
+  check(recordMatchesLoss(t.mark, bridged ? "bridged" : "own frames only"),
+        "setup: the case's record of the frames thrown away at the switch "
+        "matches the fake's own count of the frames it lost");
   uint32_t n_bridged = 0, n_own = 0, n_other = 0;
-  for (size_t i = d0; i < dropped.size(); i++) {
-    if (dropped[i] == CHG_FRAME_ID) n_bridged++;
-    else if (dropped[i] >= DIAG_STATUS && dropped[i] <= DIAG_BUILD) n_own++;
+  for (uint32_t id : g_accepted_ids) {
+    if (id == CHG_FRAME_ID) n_bridged++;
+    else if (id >= DIAG_STATUS && id <= DIAG_BUILD) n_own++;
     else n_other++;
   }
   const uint32_t on_wire = (uint32_t)(vehSent().size() - w0);
@@ -2242,7 +2323,8 @@ void bridgeOkSwitchDiscard(bool bridged) {
   const std::string after = bridgeOkFlags(b);
 
   std::printf("  --  %s: queued at the quiet %u (TX queue %u), on the wire "
-              "while unacknowledged %u; discarded at the switch: bridged %u, "
+              "while unacknowledged %u; accepted while unacknowledged, so "
+              "thrown away at the switch: bridged %u, "
               "own 0x7F4-0x7F7 %u, other %u; refused by id %u; bridge_ok "
               "before=%s after the return=%s\n",
               bridged ? "bridged" : "own frames only", pending,
@@ -3070,6 +3152,7 @@ const Case kCases[] = {
     {"bridge-ok-rx-overrun", caseBridgeOkRxOverrun},
     {"bridge-ok-switch-discard", caseBridgeOkSwitchDiscard},
     {"bridge-ok-switch-discard-diag-only", caseBridgeOkSwitchDiscardDiagOnly},
+    {"switch-record-can-fail", caseSwitchRecordCanFail},
     {"tx-fail", caseTxFail},
     {"failed-start", caseFailedStart},
     {"replay", caseReplay},

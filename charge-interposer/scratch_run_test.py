@@ -709,7 +709,7 @@ def case_writers(base):
     # (port step 2b, l2_build.sh): stand-ins of the files it checks for
     fake = os.path.join(base, "co", "shared", "twai_port", "test")
     for rel in ("twai_fake.c", "cpp/twai_fake.cpp", "../twai_port.c",
-                "../twai_port_ll_unsupported.c", "../include/twai_port.h",
+                "../twai_port_ll_esp32s3.c", "../include/twai_port.h",
                 "../../can_port/can_port.c", "../../can_port/include/can_port.h"):
         p = os.path.normpath(os.path.join(fake, rel))
         os.makedirs(os.path.dirname(p), exist_ok=True)
