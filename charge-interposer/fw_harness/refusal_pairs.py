@@ -26,16 +26,20 @@ Each ON label is a build with a switch on, and EXPECT says which rules must
 FAIL on it:
   bridge          the bench image: serial on, so INTP_NO_SERIAL's strings
                   and its "bridge" name token
-  witness         bridge + INTP_ORDER_WITNESS: the strings, the "witness"
-                  token, and the witness's ELF symbols
+  witness         bridge + INTP_ORDER_WITNESS (and, since the charger
+                  port's adoption, shared/mcp2515_port's
+                  MCP2515_PORT_ORDER_WITNESS with it): the strings, the
+                  "witness" token, and the witness's ELF symbols, for both
+                  switches' rows
   selftest, diag  the other bench images: each its own name token
-  trace           bridge + INTP_TX_TRACE (a link that overflowed DRAM,
-                  -Wl,--noinhibit-exec: no runnable image, but an ELF and a
-                  .bin): the trace's ELF symbols, and bridge's strings and token
   bridge-release  the release tooling's build of a commit whose CMake
                   default variant is bridge (user, 2026-11-03, release route
                   (B)): the "bridge" name token, the guard against a release
                   that comes out as another variant, and the strings
+(Until the charger port's adoption, 2026-12-02, a "trace" label, bridge +
+INTP_TX_TRACE, held the interposer's own trace switch; the trace is now
+shared/mcp2515_port's, MCP2515_PORT_TX_TRACE, judged in the component form
+below.)
 Every rule of every test-only switch must be expected to fail on at least
 one label, every label must be given, and each ON build's project name must
 be the variant its label says. A build that cannot be read (no ELF, no
@@ -87,11 +91,10 @@ SYMBOLS = "elf_symbols_absent"
 EXPECT = {
     "bridge": ("bridge", {"INTP_NO_SERIAL": [STRINGS, TOKEN + " bridge"]}),
     "witness": ("witness", {"INTP_NO_SERIAL": [STRINGS, TOKEN + " witness"],
-                            "INTP_ORDER_WITNESS": [SYMBOLS]}),
+                            "INTP_ORDER_WITNESS": [SYMBOLS],
+                            "MCP2515_PORT_ORDER_WITNESS": [SYMBOLS]}),
     "selftest": ("selftest", {"INTP_NO_SERIAL": [TOKEN + " selftest"]}),
     "diag": ("diag", {"INTP_NO_SERIAL": [TOKEN + " diag"]}),
-    "trace": ("bridge", {"INTP_TX_TRACE": [SYMBOLS],
-                         "INTP_NO_SERIAL": [STRINGS, TOKEN + " bridge"]}),
     "bridge-release": ("bridge", {"INTP_NO_SERIAL": [TOKEN + " bridge",
                                                      STRINGS]}),
 }
@@ -105,6 +108,14 @@ COMPONENT_EXPECT = {
     "vtrux__twai_port": {
         "s3probe": ("s3probe", {"TWAI_PORT_S3_PROBE": [SYMBOLS, STRINGS],
                                 "TWAI_PORT_TXABORT_PROBE": [STRINGS, SYMBOLS]}),
+    },
+    # the charger port's adoption (2026-12-02): the witness image sets the
+    # component's witness switch (firmware/CMakeLists.txt), and a bridge
+    # build with the component's trace switch (-D MCP2515_PORT_TX_TRACE=1,
+    # refusal_pairs_runs.py's trace build) its trace
+    "vtrux__mcp2515_port": {
+        "witness": ("witness", {"MCP2515_PORT_ORDER_WITNESS": [SYMBOLS]}),
+        "trace": ("bridge", {"MCP2515_PORT_TX_TRACE": [SYMBOLS]}),
     },
 }
 COMPONENT_OFF = ("bridge", "truck")

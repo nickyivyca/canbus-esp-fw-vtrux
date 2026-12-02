@@ -73,6 +73,61 @@ running and out of reset mode. Can-fails: `switch-fallback-can-fail` (the
 clock standing still), `../../harness_checks/l2_mutations.sh` KS1-KS3, and
 `../../harness_checks/switch_discard_witness.py` (the held-frame booking).
 
+**The charger port on the shared MCP2515 fake** (tester, 2026-12-02, the
+charge-interposer reviewer's order for the charger port's adoption, port
+stage (b)). The charger port is `vtrux/mcp2515_port` behind `vtrux/can_port`
+(spec 2.4), set up by `main/charger_port.h`, a header. So `l2_build.sh` builds
+`mcp2515_port.c` and `mcp2515_port_restart.c` from shared/mcp2515_port, and
+the MCP2515 fake from its `test/` (`mcp2515_fake.c`, the chip, and
+`mcp_fake_idf.c`, the ESP-IDF calls the port makes, answered on the chip):
+mcp2515_port M14's one host fake. They come from the fake's checkout when
+`TWAI_FAKE_DIR` is set, else the pinned one (`where shared/mcp2515_port`;
+`shared_pin.py idf-match` now holds three pins to one tag). Each is compiled
+as `shared/mcp2515_port/test`'s Makefile builds the port's cases: its `host/`
+headers first and `MCP_FAKE_TARGET=0` (the S3). A second object of the port,
+`mcp2515_port_witness.o`, has `MCP2515_PORT_ORDER_WITNESS`, for
+`test_order_witness` alone. Every test links the MCP2515 fake beside the TWAI
+fake. Two fakes in one build:
+- the five ESP-IDF calls both define (`esp_rom_delay_us`, `esp_cpu_stall`,
+  `esp_cpu_unstall`, `esp_cpu_get_core_id`, `esp_timer_get_time`) are renamed
+  in each fake, and `idf_join.cpp` defines them once: the busy wait and the
+  timer are the TWAI fake's, a stall reaches both;
+- the one clock is the MCP2515 fake's (`host_clock.cpp`: `hostclock::powerOn()`
+  powers the chip on; `hostclock::joinTwai()` sets the TWAI fake's clock
+  adapter to it and a wait hook that moves it through each busy wait);
+- the MCP2515 fake's board answers are renamed away, so `board_fake.cpp` is
+  the one board; its port 1 is now on `SPI2_HOST`, as the x2 at 2026.12.02.2;
+- `chip_view.h` is the tests' view of the chip: the names this folder's own
+  model had, each one a call of the shared fake.
+This folder's own model (`mcp2515_fake_chip.*`, the tables in
+`mcp2515_fake.cpp`, the Arduino `SPI.h` that drove it) is retired with its
+tests. `mcp2515_fake.h` stays as the register map `conformance.cpp` and the
+c12_bench image include. The tests that drove the retired driver directly,
+each by the reviewer's choices (a) re-aim, (b) retire, (c) move:
+- `test_canport_contract`, charger half: (a), the charger's `PortView`
+  through can_port, as `main.cpp` reaches it;
+- `test_order_witness`: (a), the port's own witness through can_port, one
+  process per case (the port is set up once per process, M2);
+- `test_sameid_hold`: (a), as `test_l2_bridge`'s `sameid-*` cases through
+  `main.cpp` (spec 2's order rules), under the fake's four tie-breaks; the
+  rule's third part (an abandoned frame still holds its identifier) is
+  mcp2515_port M7's `hold_through_abandon` case;
+- `test_mcp2515_busoff`: (b), mcp2515_port M10 (`bus_off_once`);
+- `test_tx_failed`: (b), M8 (`aged_and_failed`, `late`, `failed`,
+  `unexplained`);
+- `test_tx_stall_trace`: (b), M8's outcome cases; its trace is the port's
+  `MCP2515_PORT_TX_TRACE`, which `test_switch_rows.py` checks;
+- `test_tx_throughput`: (b), a model experiment with no criterion; its DLC
+  and payload checks are M5's send, and the capture's throughput is
+  `test_l2_bridge replay`;
+- `test_conformance`, `test_mcp2515_fake`: (b), shared/mcp2515_port/test's
+  `test_conformance.c` and `test_mcp2515_fake.c`, with its mutants.
+Each has shared/mcp2515_port VERIFICATION.md's host-fake entries. The
+harness checks of the retired model and driver went with them
+(`busoff_mutations.sh`, `rx_hook_mutations.sh`, `conformance_mutations.sh`);
+`hold_mutations.sh` and `rx_order_prefix_control.sh` now mutate a copy of the
+pinned shared/mcp2515_port.
+
 Until 2b, an option `TWAI_FAKE` chose between this folder's own fake
 (`twai_fake.h` / `.cpp`, `driver/twai.h`, the default) and the shared one
 (`shared`, port step 1b's acceptance E, 2026-11-02). Both retired with the
@@ -110,20 +165,20 @@ is told from one that never ran. Tested by `twai_fake_option_test.py`
 
 | file | what |
 |---|---|
-| `mcp2515_fake.h` / `.cpp` | Constants, the status table, and the bit-modifiable register set. **The status table is the source of truth for what every L2 result rests on**, and the run-time marking is generated from it |
-| `mcp2515_fake_chip.h` / `.cpp` | The chip: register file, SPI instruction decode, transmit engine, error counters, virtual clock |
-| `test_mcp2515_fake.cpp` | The model checked against the datasheet behaviours it claims |
-| `conformance.h` / `.cpp` | **The conformance sequence: one script, two subjects.** Thirteen steps (C1-C13) driven entirely over raw SPI, emitting a diffable transcript |
-| `test_conformance.cpp` | Runs the sequence against the fake, prints the transcript, and asserts the DATASHEET-grade lines |
+| `mcp2515_fake.h` | The MCP2515's register map, SPI instructions and bit names, for `conformance.cpp` and the c12_bench image. Until 2026-12-02 with `.cpp`, the retired model's status and BIT MODIFY tables |
+| `chip_view.h` | The tests' view of the shared MCP2515 fake (shared/mcp2515_port/test), under the names this folder's own model had; `wire()` gives each frame's final outcome on the charger wire (2026-12-02) |
+| `idf_join.cpp` | The five ESP-IDF calls both fakes define, defined once (2026-12-02; above) |
+| `host_clock.h` / `.cpp` | The one virtual clock, the MCP2515 fake's: `powerOn()`, `joinTwai()`, `advance()`; and Arduino's pin calls as plain levels (2026-12-02; until then this folder's own model's clock and pin model) |
+| `conformance.h` / `.cpp` | **The conformance sequence.** Thirteen steps (C1-C13) driven entirely over raw SPI, emitting a diffable transcript; the c12_bench image runs it on silicon. Its host run (`test_conformance.cpp`, on this folder's own model) is retired (2026-12-02): shared/mcp2515_port/test's `test_conformance.c` runs the same sequence on the shared fake |
 | `l2_build.sh` | How the tests are built on the shared fake, `twai_port` and `can_port` (above), and from diag schema 5 shared/diag and `main/`'s generated table, each test's inputs included (`hb_test_inputs`, 2026-11-11): sourced by `run.sh` and by the harness checks that build a test from a copy (a copy of `main/` holds its `.c` files too); run on its own (`bash l2_build.sh OUT HB FW [g++ args]`) it builds `test_l2_bridge` (exit 0 built, 1 build failed, 2 refused) (port step 2b) |
 | `idf_host.cpp` | The few ESP-IDF calls the shared sources make, on the host: `esp_err_to_name`, `ESP_ERROR_CHECK`'s failure handler (counted and printed), `host_log` and `xTaskGetTickCount`, both on the virtual clock (port step 2b) |
 | `esp_log.h` | `esp_log_level_set`, which `main.cpp` calls, and `ESP_LOGE/W/I` (`ESP_LOGD` prints nothing) for the shared sources, through `host_log`; C and C++ (port step 2b) |
-| `test_mcp2515_busoff.cpp` | Bus-off on the charger port: the error-mode walk against the chip, and `Mcp2515Port::busOffEvents()` through the driver |
-| `test_canport_contract.cpp` | The `CanPort` contract (`main/bridge_port.h`), through the interface: the MCP2515 port's overruns in `rxDropped()`, not `busErrors()`; and since port step 2b (tester, 2026-11-09, the reviewer's ruling) the vehicle port's `PortView` on `twai_port` and `can_port`, against spec 2.4's mapping: `rxDropped()` rises by the frames lost to a full receive queue, a FIFO overrun and the restart after bus-off recovery (D3); `txDropped()` by the sends refused for a full queue and with the port down (D2); `busErrors()` by one per bus error (D1); `busOff()` the level, `busOffEvents()` one per episode. Judged on what the test did (frames delivered and taken, sends refused, errors injected); the port's T7 parts are premises. Mutants Q-X in `../../harness_checks/l2_mutations.sh` |
+| `test_order_witness.cpp` | The completion-order witness, mcp2515_port's own since 2026-12-02 (`MCP2515_PORT_ORDER_WITNESS`), through can_port, one process per case: every load and completion seen and in wire order, storage that stops and never wraps, the whole-run counters, and the inversion counter shown able to count |
+| `test_canport_contract.cpp` | The `CanPort` contract (`main/bridge_port.h`), through the interface: the charger port's overruns in `rxDropped()`, not `busErrors()` (since 2026-12-02 its `PortView` on mcp2515_port through can_port, as `main.cpp` reaches it); and since port step 2b (tester, 2026-11-09, the reviewer's ruling) the vehicle port's `PortView` on `twai_port` and `can_port`, against spec 2.4's mapping: `rxDropped()` rises by the frames lost to a full receive queue, a FIFO overrun and the restart after bus-off recovery (D3); `txDropped()` by the sends refused for a full queue and with the port down (D2); `busErrors()` by one per bus error (D1); `busOff()` the level, `busOffEvents()` one per episode. Judged on what the test did (frames delivered and taken, sends refused, errors injected); the port's T7 parts are premises. Mutants Q-X in `../../harness_checks/l2_mutations.sh` |
 | `provenance.h` / `.cpp` | The status scale, shared by both fakes so they cannot drift apart |
 | `hal/` | `hal/usb_serial_jtag_ll.h`: the two USB-Serial/JTAG calls of the bench builds' zero-length packet in `main.cpp` (charge-interposer `a944b067`), so `test_event_layout`, which builds `main.cpp` with serial, compiles it as it ships. The FIFO always takes bytes and a flush is only counted; no spec rule rests on the packet, so no test reads them. With it, the capturing `Serial` in `Arduino.h` answers `availableForWrite()` with an empty ring. Its test is `test_event_layout`'s own build and checks; without the stand-in that test DID NOT BUILD (run `emulated_sc_5c3fad5c`, 2026-11-30) (tester, 2026-11-30) |
 | `esp_app_desc.h` / `.cpp` | Shims that let `main.cpp` itself compile on the host (until port step 2b also this folder's own `driver/twai.h`; now the shared fake's) |
-| `board.h` / `board_fake.cpp` | The board layer for the host (port step 2a: `main.cpp` asks the board for its CAN ports through `main/board_ports.h`). `board.h` is the x2 component's interface at shared tag 2026.11.03, with ESP-IDF's `esp_err_t`, `gpio_num_t` and `spi_host_device_t` as plain C types of the same values, so it builds beside the shared fake's `driver/twai.h` and host headers. Since port step 2b `twai_port.c` asks it for the vehicle port's pins too. `board_fake.cpp` answers as shared/boards SPEC section 3 gives the X2: port 0 the S3's TWAI on TX GPIO7 / RX GPIO6; port 1 an MCP2515 on `SPI3_HOST`, CS 10, SCK 12, MISO 13, MOSI 11, INT 3, 16 MHz; no standby line on either |
+| `board.h` / `board_fake.cpp` | The board layer for the host (port step 2a: `main.cpp` asks the board for its CAN ports through `main/board_ports.h`). `board.h` is the x2 component's interface at shared tag 2026.11.03, with ESP-IDF's `esp_err_t`, `gpio_num_t` and `spi_host_device_t` as plain C types of the same values, so it builds beside the shared fake's `driver/twai.h` and host headers. Since port step 2b `twai_port.c` asks it for the vehicle port's pins too. `board_fake.cpp` answers as shared/boards SPEC section 3 gives the X2: port 0 the S3's TWAI on TX GPIO7 / RX GPIO6; port 1 an MCP2515 on `SPI2_HOST` (`SPI3_HOST` until the x2 at 2026.12.02.2), CS 10, SCK 12, MISO 13, MOSI 11, INT 3, 16 MHz; no standby line on either |
 | `test_l2_bridge.cpp` | **The real bridge loop**: `main/main.cpp`'s `setup()`/`loop()` driven against both fakes |
 | `test_event_layout.cpp` | **Spec 8.3's event-line form**, `[t] STATE event a= b= c=` (reviewer-approved scope, 2026-10-15): every state x every event code `EV_ARMED`..`EV_VEHICLE_MODE` (132 lines, extreme t and field values) prints exactly one line in the form with that t, `stateName()`, `eventName()` and the three values; an all-zero event still prints all three fields; several events in one pass print one line each, in order; the code after `EV_VEHICLE_MODE` must have no name, so an appended event fails until the test names it. Reaches main.cpp's static `reportEvents()` and `core` by **#including `main/main.cpp`** (not listed as a source in `run.sh`) and opens the core's private `log()` with a test-side `#define private public` -- **no firmware edit**. Built **with serial**, into the capturing `Serial` that `Arduino.h` compiles in only under `HOST_SERIAL_CAPTURE`. Can-fails: the judge refuses a field-less line, a missing field, a different name, the wrong STATE, a non-integer field and an unbracketed t; and the whole test FAILS against main.cpp copies mutated to suppress all-zero fields or to print t+1 (run 2026-10-15, SeaDrive `event_layout_mutations.txt`) |
 
@@ -258,6 +313,13 @@ frames to the core's charger handler instead) and Z (main.cpp also reads them
 as charger frames, forwarding them as before). The reference core's side,
 judged the same way, is `test_trips.py`'s
 `test_sa_c0_counts_only_from_the_charger_port`, with eight wrong cores.
+
+**History from here on.** The sections below about the charger port,
+the conformance sequence's host run, the model and its status table
+describe this folder's own MCP2515 model and the interposer's own driver
+(`port_mcp2515.cpp`), both retired with the charger port's adoption
+(2026-12-02; above). They are kept as the record of what was found; the
+tests and scripts they name are gone unless the sections above name them.
 
 ## Bus-off on the charger port
 

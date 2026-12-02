@@ -13,7 +13,7 @@ against the tree and each of its three kinds of entry on a copy:
   - on this tree, every mapped file, function and setting is found, and
     board_ports.h, idf_component.yml and dependencies.lock are among the
     whole files (the pins and the board's version since 2a), and since
-    port step 2b vehicle_port, port_view, charger_port and bridge_port.h,
+    port step 2b vehicle_port, port_view, charger_port and bridge_port.h (since the charger port's adoption charger_port.h alone),
     with 2a's port_twai and can_port.h no longer named, and since tracker I
     boot_partitions.c (the partition table read in ESP-IDF's core startup
     stage);
@@ -55,17 +55,23 @@ FW = os.path.join(HERE, "firmware")
 # the map is checked entry by entry below, whatever it holds)
 MUST_WATCH = ("main/board_ports.h", "main/idf_component.yml",
               "dependencies.lock", "main/vehicle_port.cpp", "main/vehicle_port.h",
-              "main/port_view.cpp", "main/port_view.h", "main/charger_port.cpp",
-              "main/charger_port.h", "main/port_mcp2515.cpp", "main/bridge_port.h",
+              "main/port_view.cpp", "main/port_view.h",
+              # since the charger port's adoption (port stage (b), 2026-12-02)
+              # the charger port's settings are charger_port.h alone;
+              # charger_port.cpp and port_mcp2515.cpp/.h are retired
+              "main/charger_port.h", "main/bridge_port.h",
               "sdkconfig",
               # tracker I (the charge-interposer reviewer, 2026-11-18): the
               # partition table read in ESP-IDF's core startup stage, spec 10
               # item 1 (flashing and boot)
               "main/boot_partitions.c")
-# the files port step 2b retired, which the map must no longer name (a
+# the files port step 2b retired, and those the charger port's adoption
+# retired (port stage (b), 2026-12-02), which the map must no longer name (a
 # missing mapped file is a problem, so the tree test fails on them anyway;
 # this says why)
-RETIRED = ("main/port_twai.cpp", "main/port_twai.h", "main/can_port.h")
+RETIRED = ("main/port_twai.cpp", "main/port_twai.h", "main/can_port.h",
+           "main/port_mcp2515.cpp", "main/port_mcp2515.h",
+           "main/charger_port.cpp")
 
 
 def load(text=None):
@@ -279,7 +285,8 @@ MUTANTS = [
      'bridge reads both ports "\n', '    "main/port_view.cpp.x": "the port contract '
      'the bridge reads both ports "\n'),
     ("the charger port's registration not watched",
-     '    "main/charger_port.h": "same",\n', ""),
+     '    "main/charger_port.h": "the CAN controllers\' own behaviour (the charger "\n',
+     '    "main/charger_port.h.x": "the CAN controllers\' own behaviour (the charger "\n'),
     ("the retired port_twai still mapped",
      '    "main/bridge_port.h": "the port contract both drivers implement",\n',
      '    "main/bridge_port.h": "the port contract both drivers implement",\n'

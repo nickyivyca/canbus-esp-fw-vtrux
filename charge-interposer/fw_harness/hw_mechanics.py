@@ -75,13 +75,15 @@ WHOLE_FILES = {
     "main/port_view.cpp": "the port contract the bridge reads both ports "
                           "through (sends, receives, counters)",
     "main/port_view.h": "same",
-    "main/charger_port.cpp": "the CAN controllers' own behaviour (the charger "
-                             "port's registration with can_port, its bring-up "
-                             "and clock)",
-    "main/charger_port.h": "same",
-    "main/port_mcp2515.cpp": "the CAN controllers' own behaviour (MCP2515 "
-                             "transmit-buffer abort, retry and ordering)",
-    "main/port_mcp2515.h": "same",
+    # Port stage (b), the charger port's adoption (2026-12-02): the charger
+    # port is the shared vtrux/mcp2515_port behind vtrux/can_port, a
+    # dependency at the version idf_component.yml names; what the interposer
+    # sets for it is charger_port.h, a header. Until then this firmware had
+    # its own driver, port_mcp2515.cpp/.h, with charger_port.cpp.
+    "main/charger_port.h": "the CAN controllers' own behaviour (the charger "
+                           "port's settings: SPI clock, bit rate, rings, age "
+                           "bound, RTR; its registration with can_port and "
+                           "its status read)",
     "main/bridge_port.h": "the port contract both drivers implement",
     "main/board_ports.h": "pin assignment: which board port each side "
                           "takes, and the checks on the board's answer",
@@ -89,7 +91,8 @@ WHOLE_FILES = {
                               "board component's version, the Arduino core, "
                               "ESP-IDF; and the CAN controllers' own "
                               "behaviour: the twai_port and can_port "
-                              "versions (port step 2b)",
+                              "versions (port step 2b), and mcp2515_port's "
+                              "(port stage (b))",
     "dependencies.lock": "same, as resolved",
     "CMakeLists.txt": "flashing and boot; the build configuration",
     "main/CMakeLists.txt": "same: each variant's sources and switches",
