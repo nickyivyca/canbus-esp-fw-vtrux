@@ -15,15 +15,19 @@ builds.
 The control (every build right) must PASS, and each of these must FAIL on
 its own check: a label left out; an unknown label; truck's image as
 witness's ON; bridge's image as OFF; an ON build or the OFF build that
-cannot be read; OFF failing the whole R20 check; trace's image under the
-truck's name; a bridge release that came out truck; a new test-only switch
-no label expects; a rule EXPECT names that the table does not have; a
-test-only entry with no rules.
+cannot be read; OFF failing the whole R20 check; witness's image under the
+truck's name (trace's until the charger port's adoption, 2026-12-02, which
+retired the interposer's own trace switch); a bridge release that came out
+truck; a new test-only switch no label expects; a rule EXPECT names that the
+table does not have; a test-only entry with no rules.
 
 The --component form (2026-11-28) is tested the same way on twai_port's real
 table, read from the shared-<tag> checkout the pins name: a bridge or truck
 OFF and an s3probe with both switches' marks PASS, and each wrong build FAILs
-on its own check (test_component_*).
+on its own check (test_component_*). Since the charger port's adoption also
+on mcp2515_port's real table: a bridge OFF, the witness with the witness's
+symbols and a trace build with the trace's PASS, and each ON without its
+marks FAILs (test_component_mcp).
 
 --can-fail runs the tests on mutants of refusal_pairs.py's text, each of
 which must make a test fail, and on the unmutated text, which must pass.
@@ -62,15 +66,16 @@ def _rule(t, sw, kind, value=None):
     raise KeyError((sw, kind, value))
 
 
-def outputs(t, variant, serial=False, witness=False, trace=False):
+def outputs(t, variant, serial=False, witness=False):
     img = b"\0app\0"
     syms = {"app_main", "setup", "loop"}
     if serial:
         img += b"\0".join(s.encode() for s in _rule(t, "INTP_NO_SERIAL", "bin_strings_absent")) + b"\0"
     if witness:
+        # the witness image has both switches (main.cpp stops the build
+        # otherwise): each row's symbols
         syms |= set(_rule(t, "INTP_ORDER_WITNESS", "elf_symbols_absent"))
-    if trace:
-        syms |= set(_rule(t, "INTP_TX_TRACE", "elf_symbols_absent"))
+        syms |= set(_rule(t, "MCP2515_PORT_ORDER_WITNESS", "elf_symbols_absent"))
     return {"image": img, "elf_symbols": syms, "project_name": "interposer_" + variant,
             "image_hash": "0" * 64}
 
@@ -83,7 +88,6 @@ def builds(t):
         "witness": {"outputs": outputs(t, "witness", serial=True, witness=True)},
         "selftest": {"outputs": outputs(t, "selftest")},
         "diag": {"outputs": outputs(t, "diag")},
-        "trace": {"outputs": outputs(t, "bridge", serial=True, trace=True)},
         "bridge-release": {"outputs": outputs(t, "bridge", serial=True)},
     }
     return off, ons
@@ -110,8 +114,10 @@ def test_control(M, SW):
         for rid, _r in rs:
             assert "OFF: %s rule %s passes" % (s, rid) in names, (s, rid)
     assert "ON bridge-release: INTP_NO_SERIAL rule project_name_token_absent bridge fails" in names
-    assert "ON trace: INTP_TX_TRACE rule elf_symbols_absent fails" in names
-    assert len(res) > 50, len(res)
+    assert "ON witness: MCP2515_PORT_ORDER_WITNESS rule elf_symbols_absent fails" in names
+    assert not any("INTP_TX_TRACE" in n for n in names), names
+    # 49 checks since the trace label retired (2026-12-02; 50-odd before)
+    assert len(res) > 45, len(res)
 
 
 def test_label_left_out(M, SW):
@@ -164,8 +170,8 @@ def test_witness_symbols_in_off(M, SW):
 def test_unreadable(M, SW):
     t = table()
     off, ons = builds(t)
-    ons["trace"] = {"error": "no ELF"}
-    assert fails_on(M.checks(t, off, ons, SW.judge_rule), "ON trace read")
+    ons["witness"] = {"error": "no ELF"}
+    assert fails_on(M.checks(t, off, ons, SW.judge_rule), "ON witness read")
     off, ons = builds(t)
     assert fails_on(M.checks(t, {"error": "no ELF"}, ons, SW.judge_rule), "OFF build read")
 
@@ -180,11 +186,13 @@ def test_off_whole_check(M, SW):
     assert fails_on(M.checks(t, off, ons, SW.judge_rule), "OFF passes the whole R20 check")
 
 
-def test_trace_named_truck(M, SW):
+def test_witness_named_bridge(M, SW):
+    """(test_trace_named_truck until the interposer's trace switch retired,
+    2026-12-02)"""
     t = table()
     off, ons = builds(t)
-    ons["trace"] = {"outputs": outputs(t, "truck", serial=True, trace=True)}
-    assert fails_on(M.checks(t, off, ons, SW.judge_rule), "ON trace is interposer_bridge")
+    ons["witness"] = {"outputs": outputs(t, "bridge", serial=True, witness=True)}
+    assert fails_on(M.checks(t, off, ons, SW.judge_rule), "ON witness is interposer_witness")
 
 
 def test_release_came_out_truck(M, SW):
@@ -212,8 +220,8 @@ def test_table_vs_expect(M, SW):
     assert fails_on(M.checks(t3, off, ons, SW.judge_rule),
                     "diag: INTP_NO_SERIAL rule project_name_token_absent diag is in the table")
     t4 = copy.deepcopy(t)
-    t4["INTP_TX_TRACE"]["refusal"] = []
-    assert fails_on(M.checks(t4, off, ons, SW.judge_rule), "INTP_TX_TRACE has refusal rules")
+    t4["INTP_ORDER_WITNESS"]["refusal"] = []
+    assert fails_on(M.checks(t4, off, ons, SW.judge_rule), "INTP_ORDER_WITNESS has refusal rules")
 
 
 # ---- a shared component's table (--component) -------------------------------
@@ -352,12 +360,61 @@ def test_component_names_and_labels(M, SW):
                     "OFF build read")
 
 
+# ---- mcp2515_port's table (the charger port's adoption, 2026-12-02) --------
+MCP_SCOPE = "vtrux__mcp2515_port"
+
+
+def mcp_table():
+    """mcp2515_port's real table, from the shared-<tag> checkout of the tag
+    firmware/shared_pins.json pins for it."""
+    with open(os.path.join(HERE, "firmware", "shared_pins.json"), encoding="utf-8") as f:
+        tag = json.load(f)["shared/mcp2515_port"]["tag"]
+    top = os.path.dirname(HERE)
+    p = os.path.join(os.path.dirname(top), "shared-" + tag, "shared", "mcp2515_port",
+                     "vtrux_checks.json")
+    with open(p, encoding="utf-8") as f:
+        return json.load(f)["build_switches"]
+
+
+def mcp_build(variant, witness=False, trace=False):
+    t = mcp_table()
+    syms = {"app_main", "mcp2515_port_send"}
+    if witness:
+        syms |= set(_rule(t, "MCP2515_PORT_ORDER_WITNESS", "elf_symbols_absent"))
+    if trace:
+        syms |= set(_rule(t, "MCP2515_PORT_TX_TRACE", "elf_symbols_absent"))
+    return {"outputs": {"image": b"\0app\0", "elf_symbols": syms,
+                        "project_name": "interposer_" + variant, "image_hash": "0" * 64},
+            "tables": {MCP_SCOPE: t, "the project": table()}}
+
+
+def test_component_mcp(M, SW):
+    """a bridge OFF, the witness image with the witness's symbols and a trace
+    build with the trace's: every rule of both switches passes on OFF and
+    fails on its ON; an ON without its marks fails on its own check"""
+    off = dict(mcp_build("bridge"), bad=[])
+    ons = {"witness": mcp_build("witness", witness=True),
+           "trace": mcp_build("bridge", trace=True)}
+    res = M.component_checks(MCP_SCOPE, off, ons, SW.judge_rule)
+    assert failed(res) == [], failed(res)
+    names = [n for n, _ok, _d in res]
+    assert "ON witness: MCP2515_PORT_ORDER_WITNESS rule elf_symbols_absent fails" in names
+    assert "ON trace: MCP2515_PORT_TX_TRACE rule elf_symbols_absent fails" in names
+    for lb, kw in (("witness", {}), ("trace", {})):
+        o2 = dict(ons, **{lb: mcp_build("witness" if lb == "witness" else "bridge", **kw)})
+        assert fails_on(M.component_checks(MCP_SCOPE, off, o2, SW.judge_rule),
+                        "ON %s: " % lb, "fails"), lb
+    off2 = dict(mcp_build("bridge", trace=True), bad=[])
+    assert fails_on(M.component_checks(MCP_SCOPE, off2, ons, SW.judge_rule),
+                    "OFF: MCP2515_PORT_TX_TRACE rule elf_symbols_absent passes")
+
+
 TESTS = [test_control, test_label_left_out, test_unknown_label, test_truck_as_witness,
          test_bridge_as_off, test_witness_symbols_in_off, test_unreadable,
-         test_off_whole_check, test_trace_named_truck, test_release_came_out_truck,
+         test_off_whole_check, test_witness_named_bridge, test_release_came_out_truck,
          test_table_vs_expect, test_component_control, test_component_off_with_switch,
          test_component_on_without, test_component_off_whole_check, test_component_tables,
-         test_component_names_and_labels]
+         test_component_names_and_labels, test_component_mcp]
 
 
 # ---- the runner's fixture (refusal_pairs_runs.py) --------------------------
@@ -608,8 +665,13 @@ MUTANTS = [
      '    "bridge-release": ("bridge", {"INTP_NO_SERIAL": [TOKEN + " bridge",\n                                                     STRINGS]}),',
      '    "bridge-release": ("bridge", {"INTP_NO_SERIAL": [STRINGS]}),'),
     ("the witness's symbols not expected on witness",
-     '                            "INTP_ORDER_WITNESS": [SYMBOLS]}),',
+     '                            "INTP_ORDER_WITNESS": [SYMBOLS],\n',
+     ''),
+    ("the component witness's symbols not expected on witness",
+     '                            "MCP2515_PORT_ORDER_WITNESS": [SYMBOLS]}),',
      '                            }),'),
+    ("mcp2515_port's trace not expected",
+     '        "trace": ("bridge", {"MCP2515_PORT_TX_TRACE": [SYMBOLS]}),\n', ''),
     ("tokens compared with their underscores", '    return "%s %s" % (k, v.strip("_")) if k == TOKEN else k',
      '    return "%s %s" % (k, "_" + v) if k == TOKEN else k'),
 ]

@@ -9,6 +9,11 @@
     "commit": "e88d53f85fbb0a9ae57943e5098e9d626210bea9",
     "digest": "57aecd27e15630bc9e6f61ea6ad33c13b23693b441d954372e9d033974c52790"
   },
+  "shared/mcp2515_port": {
+    "tag": "2026.12.02.2",
+    "commit": "7b0a33bc70634bc28b373df8fe18fa4db84717c5",
+    "digest": "695927991b1042d3a90a6743dce1f5b83c17d1ed7d692dc95f4959a496442471"
+  },
   "shared/twai_port": {
     "tag": "2026.12.02",
     "commit": "0afc147cc8f767dded34dded54b14dc8b435d7c9",

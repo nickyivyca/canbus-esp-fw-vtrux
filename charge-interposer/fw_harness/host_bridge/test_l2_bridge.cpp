@@ -35,12 +35,12 @@
 #include <map>
 #include <vector>
 
-#include "SPI.h"
+#include "chip_view.h"   // the MCP2515 fake, shared/mcp2515_port/test (M14)
 #include "esp_app_desc.h"
 #include "host_clock.h"
 #include "l3_replay.h"
-#include "mcp2515_fake_chip.h"
 #include "machine.h"
+#include "mcp2515_port.h"   // the charger port's own status (hold_frames)
 #include "twai_fake.h"
 #include "twai_port.h"   // the shared vehicle port's own counters (T7)
 
@@ -69,7 +69,7 @@ uint32_t intpBoundaryLogs();
 // it is 0 (main()).
 uint32_t intpDiagMisfits();
 
-using mcpfake::Mcp2515Fake;
+using mcpfake::ChipView;
 using twaifake::fake;
 
 static int failures = 0;
@@ -93,7 +93,7 @@ const uint32_t DIAG_BUILD = 0x7F7;
 const uint8_t FLAG_BRIDGE_OK = 0x40;   // B4 bit 6
 const uint8_t FLAG_SERIAL = 0x80;      // B4 bit 7
 
-Mcp2515Fake* g_chip = nullptr;
+ChipView* g_chip = nullptr;
 
 void runBridge(uint32_t ms, uint32_t step_us = 250) {
   const uint64_t until = g_chip->micros() + (uint64_t)ms * 1000;
@@ -251,7 +251,9 @@ bool noFallback(const char* label) {
 }
 
 // After fake().hardReset(), which sets the plain host clock and keeps the
-// hooks.
+// hooks. watchedClock is the one clock, the MCP2515 fake's
+// (hostclock::micros()), so this is hostclock::joinTwai() with this test's
+// own clock wrapper and wait hook.
 void watchController() {
   g_hw_modes.clear();
   g_lo_tx_calls = 0;
@@ -310,9 +312,9 @@ void boot(bool charger_starts = true, bool vehicle_starts = true,
   fake().setAcknowledged(vehicle_acked);
   if (g_pre_setup) g_pre_setup();
   fake().setInstallFails(!vehicle_starts);
-  hostclock::attach(g_chip, 10);          // MCP_CS
-  hostclock::attachInt(3);                // MCP_INT
-  hostspi::attachGlobal(g_chip);
+  // The charger port reaches the MCP2515 fake through the ESP-IDF SPI and
+  // GPIO calls the fake answers (mcp2515_port on the x2's port 1, SPI2),
+  // powered on in main() before the case.
   g_chip->setRefuseModeChange(!charger_starts);
   setup();
 }
@@ -1374,8 +1376,7 @@ void caseFailedStartVehicle() {
   const uint32_t refused0 = vehTxRefused();
   check(!fake().installed() || fake().state() != TWAI_STATE_RUNNING,
         "setup: the vehicle controller did NOT come up");
-  check((g_chip->reg(mcpfake::R_CANSTAT) & mcpfake::MODE_MASK) !=
-            mcpfake::MODE_CONFIG,
+  check(g_chip->mode() == mcpfake::MODE_NORMAL_OPMOD,
         "setup: the charger controller DID come up (left configuration "
         "mode), so silence on its wire is the bridge's choice");
   const size_t w0 = g_chip->wire().size();
@@ -1665,8 +1666,8 @@ void caseReplay() {
                 "0x7F6 rx_ovf=%d txfail=%d\n",
                 (unsigned)ww.size(), deliv, aborted,
                 c6 ? (int)c6->data[6] : -1, c6 ? (int)c6->data[7] : -1);
-    std::printf("  --  txLoads=%u  wall: %.3f s elapsed\n",
-                g_chip->txLoads(), g_chip->micros() / 1e6);
+    std::printf("  --  txRequests=%u  wall: %.3f s elapsed\n",
+                g_chip->txRequests(), g_chip->micros() / 1e6);
   }
 
   const uint32_t reads = g_chip->rxReads();
@@ -2053,17 +2054,18 @@ void caseReplay() {
   // spec 9.1 puts a load-dependent criterion on the bench, and that was
   // always the right call here even when the number was alarming.
   {
-    const uint32_t loads = g_chip->txLoads();
-    std::printf("  --  charger TX: %u offered, %u loaded into the chip "
-                "(%.1f%%), %u never started on the wire\n",
-                offered_v, loads, 100.0 * loads / (offered_v ? offered_v : 1),
-                g_chip->txNeverStarted());
+    // TXREQ edges, the shared fake's count of frames handed to the chip
+    // (its old model counted LOAD TX instructions and timed load to SOF,
+    // which the shared fake does not)
+    const uint32_t loads = g_chip->txRequests();
+    std::printf("  --  charger TX: %u offered, %u requested of the chip "
+                "(%.1f%%)\n",
+                offered_v, loads, 100.0 * loads / (offered_v ? offered_v : 1));
     std::printf("  --  loop() ran %llu times in %.3f s = %.0f/s; "
-                "%.2f loads per loop; worst load->SOF %.3f ms\n",
+                "%.2f requests per loop\n",
                 (unsigned long long)loops, g_chip->micros() / 1e6,
                 loops / (g_chip->micros() / 1e6),
-                (double)loads / (loops ? loops : 1),
-                g_chip->maxLoadToSofNs() / 1e6);
+                (double)loads / (loops ? loops : 1));
     std::printf("  --  (not asserted: spec 9.1 puts a load-dependent "
                 "criterion on the bench)\n");
   }
@@ -3284,6 +3286,140 @@ void caseSaC0VehiclePort() {
   assertPathsExercised();
 }
 
+// ---- spec 2: frames of the same identifier are never reordered ------------
+//
+// Spec 2: "Frames of the same identifier are never reordered ... the chip
+// never holds two frames of one identifier at once. A frame whose
+// identifier is in any transmit buffer stays at the head of the driver's
+// queue, and nothing behind it is loaded, until that buffer is free."
+// Through the whole bridge since the charger port's adoption (tester,
+// 2026-12-02; the charge-interposer reviewer's choice (a) for
+// test_sameid_hold, which drove the interposer's own driver directly):
+// vehicle frames, forwarded by main.cpp through can_port to mcp2515_port,
+// judged on the charger wire and on the MCP2515 fake's own count of a
+// transmit request made while another buffer holds the same identifier
+// (mcp_fake_same_id_coresident(), sampled by the chip at each request, so
+// a violation that resolves before the end is still counted). Under each
+// of the fake's four tie-breaks among equal TXP (mcp2515_port M7's knob):
+// the datasheet's highest buffer number, and the three others, so the
+// order cannot rest on the tie-break. The rule's third part (a buffer whose
+// frame is being given up on still holds it) is mcp2515_port M7's
+// hold_through_abandon case (shared/mcp2515_port VERIFICATION.md); the old
+// test could not show it at host level either (one transmit engine).
+// Can-fail: ../../harness_checks/hold_mutations.sh, the port's hold
+// broken in a copy of the pinned shared/mcp2515_port.
+
+const uint32_t SAMEID_A = 0x18FF5EE5;   // PGNs the core does not parse
+const uint32_t SAMEID_B = 0x18FF5FE5;
+
+void sameIdVehicleFrame(uint32_t id, uint8_t seq) {
+  uint8_t d[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+  d[0] = seq;
+  fake().deliver(id, true, d, 8);
+}
+
+// The delivered frames of `id` on the charger wire from event `from`: how
+// many, and whether their payload sequence reads 0, 1, 2, ... in order.
+void sameIdOnWire(uint32_t id, size_t from, uint32_t* n, bool* in_order) {
+  const std::vector<mcpfake::WireEvent>& w = g_chip->wire();
+  uint8_t expect = 0;
+  *n = 0;
+  *in_order = true;
+  for (size_t k = from; k < w.size(); k++) {
+    if (!w[k].delivered || w[k].frame.id != id) continue;
+    (*n)++;
+    if (w[k].frame.data[0] != expect) *in_order = false;
+    expect++;
+  }
+}
+
+uint32_t chargerHoldFrames() {
+  mcp2515_port_status_t s;
+  std::memset(&s, 0, sizeof(s));
+  if (mcp2515_port_status(&s) != ESP_OK) return UINT32_MAX;
+  return s.hold_frames;
+}
+
+// One identifier, enough frames to want every buffer: 60 arrive on the
+// vehicle side at once (the vehicle receive queue is 64), and the bridge
+// forwards them into the charger ring (64) faster than one 500 kbit/s
+// wire carries them, so a backlog wants all three buffers.
+void sameIdBurst(mcp_fake_tiebreak_t tb, const char* tb_name) {
+  boot();
+  feed(12);
+  mcp_fake_set_tiebreak(tb);
+  const size_t w0 = g_chip->wire().size();
+  const uint32_t co0 = g_chip->sameIdCoresident();
+  const uint32_t req0 = g_chip->txRequests();
+  const uint32_t N = 60;
+  for (uint32_t i = 0; i < N; i++) sameIdVehicleFrame(SAMEID_A, (uint8_t)i);
+  runBridge(200);
+  uint32_t n = 0;
+  bool in_order = false;
+  sameIdOnWire(SAMEID_A, w0, &n, &in_order);
+  const uint32_t co = g_chip->sameIdCoresident() - co0;
+  const uint32_t held = chargerHoldFrames();
+  std::printf("  --  tie-break %s: %u of %u frames of 0x%X on the charger "
+              "wire, in order %d; same-id co-resident requests %u; port "
+              "hold_frames %u; transmit requests %u; wire log dropped %u\n",
+              tb_name, n, N, SAMEID_A, in_order, co, held,
+              g_chip->txRequests() - req0, g_chip->wireDropped());
+  check(g_chip->wireDropped() == 0,
+        "setup: the charger wire log is whole (nothing past the fake's log)");
+  check(held != UINT32_MAX && held > 0,
+        "setup: the burst made the hold stop frames (the port's "
+        "hold_frames), so a backlog of one identifier wanted the buffers");
+  check(n == N,
+        "spec 2: every frame of the burst reaches the charger wire -- the "
+        "hold delays, it does not discard");
+  check(co == 0,
+        "spec 2: the chip never holds two frames of one identifier at once "
+        "(no transmit request while another buffer holds it)");
+  check(n == N && in_order,
+        "spec 2: the frames of one identifier reach the charger wire in the "
+        "order they arrived, read from the payload");
+  assertPathsExercised();
+}
+void caseSameIdHighest() { sameIdBurst(MCP_FAKE_TIE_HIGHEST, "highest"); }
+void caseSameIdLowest() { sameIdBurst(MCP_FAKE_TIE_LOWEST, "lowest"); }
+void caseSameIdOldest() { sameIdBurst(MCP_FAKE_TIE_OLDEST, "oldest"); }
+void caseSameIdNewest() { sameIdBurst(MCP_FAKE_TIE_NEWEST, "newest"); }
+
+// TWO IDENTIFIERS INTERLEAVED. The hold blocks at the HEAD, so a run of one
+// identifier must not stall a different identifier behind it forever --
+// and both must stay internally ordered. This is the case where a port
+// that "skips past" the blocked head to keep the buffers fed would look
+// better on throughput and be wrong. 30 of each, interleaved, so 60 fit
+// the vehicle receive queue and the charger ring.
+void caseSameIdInterleaved() {
+  boot();
+  feed(12);
+  const size_t w0 = g_chip->wire().size();
+  const uint32_t co0 = g_chip->sameIdCoresident();
+  const uint32_t N = 30;
+  for (uint32_t i = 0; i < N; i++) {
+    sameIdVehicleFrame(SAMEID_A, (uint8_t)i);
+    sameIdVehicleFrame(SAMEID_B, (uint8_t)i);
+  }
+  runBridge(200);
+  uint32_t na = 0, nb = 0;
+  bool oa = false, ob = false;
+  sameIdOnWire(SAMEID_A, w0, &na, &oa);
+  sameIdOnWire(SAMEID_B, w0, &nb, &ob);
+  const uint32_t co = g_chip->sameIdCoresident() - co0;
+  std::printf("  --  interleaved: %u of 0x%X (in order %d) and %u of 0x%X "
+              "(in order %d) on the charger wire; same-id co-resident "
+              "requests %u\n", na, SAMEID_A, oa, nb, SAMEID_B, ob, co);
+  check(na == N && nb == N,
+        "spec 2: both identifiers get through -- the head-of-line hold "
+        "delays the blocked identifier, it does not starve the other one");
+  check(oa && ob, "spec 2: and each identifier is internally in order");
+  check(co == 0,
+        "spec 2: and the chip never holds two frames of one identifier at "
+        "once");
+  assertPathsExercised();
+}
+
 struct Case {
   const char* name;
   void (*fn)();
@@ -3329,12 +3465,21 @@ const Case kCases[] = {
     {"age-from-queue", caseAgeFromQueue},
     {"rx-overflow-held", caseRxOverflowHeld},
     {"sa-c0-vehicle-port", caseSaC0VehiclePort},
+    {"sameid-highest", caseSameIdHighest},
+    {"sameid-lowest", caseSameIdLowest},
+    {"sameid-oldest", caseSameIdOldest},
+    {"sameid-newest", caseSameIdNewest},
+    {"sameid-interleaved", caseSameIdInterleaved},
 };
 
 }  // namespace
 
 int main(int argc, char** argv) {
-  static Mcp2515Fake chip;
+  // The MCP2515 fake at power-on, 500 kbit/s, SPI bytes timed at 10 MHz
+  // (the port's clock, charger_port.h), as this folder's own model was
+  // made until the adoption.
+  hostclock::powerOn(500000, 10000000);
+  static ChipView chip;
   g_chip = &chip;
 
   const int n = (int)(sizeof(kCases) / sizeof(kCases[0]));

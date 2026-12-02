@@ -853,7 +853,10 @@ def test_suites():
     # 336: sb.test-run-supply and sb.test-supply, each plain and with
     #      --can-fail (the re-pin to shared/bench 2026.11.30, the bench
     #      supply; the reviewer, 2026-11-30)
-    assert len(seen) == 336, "checks across the suites: %d" % len(seen)
+    # 333: busoff-, rx-hook- and conformance-mutations retired (the charger
+    #      port's adoption: their subjects, test_mcp2515_busoff and this
+    #      project's own MCP2515 model, are gone; tester, 2026-12-02)
+    assert len(seen) == 333, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in

@@ -1,4 +1,15 @@
-// A model of the MCP2515, driven through the SPI byte stream (spec 9.1 L2).
+// The MCP2515's register map, SPI instructions and bit names, from the
+// datasheet, for the conformance sequence (conformance.cpp), which the
+// c12_bench image compiles in by relative path.
+//
+// SINCE THE CHARGER PORT'S ADOPTION (tester, 2026-12-02) THIS FOLDER HAS NO
+// CHIP MODEL. The host_bridge tests run on shared/mcp2515_port/test's fake,
+// the one host fake of the MCP2515 (mcp2515_port M14), reached as
+// "test/mcp2515_fake.h" (l2_build.sh). This folder's model
+// (mcp2515_fake_chip.cpp, with the assumptions table and BIT MODIFY table
+// that were in mcp2515_fake.cpp) and its tests (test_mcp2515_fake,
+// test_conformance) are retired; the shared fake moved from that model.
+// What follows still describes how the constants were derived.
 //
 // Written from Microchip DS20001801J,
 // `MCP2515-Stand-Alone-CAN-Controller-with-SPI-20001801J.pdf` in
@@ -148,38 +159,9 @@ static const uint8_t ST_TX1IF = 0x20;    // bit 5
 static const uint8_t ST_TX2REQ = 0x40;   // bit 6
 static const uint8_t ST_TX2IF = 0x80;    // bit 7
 
-// Registers the BIT MODIFY instruction may address -- p63, Table 11-1,
-// where they are SHADED. Shading is invisible to text extraction: the dump
-// carries the note explaining what it means and not one bit of which cells
-// have it. Confirmed from the rendered page and, independently, from the
-// page's non-white fill rectangles intersected with word positions.
-//
-// On any other register the chip forces the mask to FFh and the instruction
-// becomes a plain byte write (p66 section 12.10 note; p67 Table 12-1 note) --
-// silently. That is modelled, because a driver that bit-modifies TEC or
-// CANSTAT would wipe it and nothing would complain.
-bool isBitModifiable(uint8_t addr);
-
-struct CanFrame {
-  uint32_t id;
-  uint8_t data[8];
-  uint8_t len;
-  bool ext;
-  bool rtr;
-};
-
-// What the model did with a frame, so a test can assert on the WIRE and not
-// only on the driver's counters. The gen-inhibit session's lesson: a count
-// can balance with a term skipped on both sides.
-struct WireEvent {
-  uint64_t t_us;
-  uint8_t buffer;        // 0-2
-  CanFrame frame;
-  bool delivered;        // reached the wire and was acknowledged
-  bool aborted_in_time;  // TXREQ cleared BEFORE transmission started
-};
-
-const Assumption* assumptions(int* count);
+// (The BIT MODIFY table, the frame and wire-event types and the model's
+// assumptions table were the retired chip model's; the shared fake has its
+// own.)
 using prov::statusName;
 
 }  // namespace mcpfake

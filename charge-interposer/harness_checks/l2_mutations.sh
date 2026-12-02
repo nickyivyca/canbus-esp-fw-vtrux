@@ -226,9 +226,16 @@ mutate() {
 # A: THE regression this coverage assertion exists for. With the INT pin
 # unmodelled the driver's drain loop never runs, the receive path never
 # executes, and before the assertion existed everything stayed green.
-mutate "A: the INT pin goes unmodelled again" \
-  host_clock.cpp \
-  's|if (g_chip \&\& pin == g_int_pin) return g_chip->intAsserted() ? 0 : 1;|;|' \
+# Since the charger port's adoption (2026-12-02) INT is the MCP2515 fake's
+# own (gpio_get_level() of the board's INT pin, mcp_fake_idf.c, held by the
+# fake's own tests), and this folder's pin model is gone. What the
+# assertion still guards is a harness whose charger frames never reach the
+# chip: the mutant makes chip_view.h's delivery do nothing. (A port given
+# another INT pin was tried first and still read the buffers: the port
+# reads the status whenever INT reads low, and an undriven pad reads low.)
+mutate "A: the harness's charger frames never reach the chip" \
+  chip_view.h \
+  's|  void deliverFrame(const CanFrame\& f) { mcp_fake_deliver(\&f); }|  void deliverFrame(const CanFrame\& f) { (void)f; }|' \
   boot \
   'the MCP2515 receive path actually ran'
 
@@ -239,6 +246,9 @@ mutate "A: the INT pin goes unmodelled again" \
 # can see it: it only changes how long the drain loop spins. Run here
 # against the cadence case it "survived" from 2026-10-07 -- aimed at the
 # wrong test, not a gap. There it is caught on its own check.
+# (rx_hook_mutations.sh retired 2026-12-02 with this folder's chip model:
+# the chip's datasheet behaviours are the shared MCP2515 fake's, held by
+# its own tests and mutate.py, shared/mcp2515_port/test.)
 
 # C RETIRED 2026-10-16: "a board that did not start sends all four
 # diagnostic frames" is now what the spec requires. Since 2026-10-13 (8.2's
@@ -258,9 +268,12 @@ mutate "D: the vehicle port (TWAI) forwards RTR frames" \
   rtr-not-forwarded \
   'vehicle->charger: no RTR forwarded'
 
+# E's site moved with the charger port's adoption (2026-12-02): the
+# charger port is mcp2515_port, which drops RTR frames when the
+# interposer's setup asks it to (charger_port.h, spec 2.4).
 mutate "E: the charger port (MCP2515) forwards RTR frames" \
-  fw/port_mcp2515.cpp \
-  's|  if (rtr) return;|  ;|' \
+  fw/charger_port.h \
+  's|  c.drop_rtr = true;|  c.drop_rtr = false;|' \
   rtr-not-forwarded \
   'charger->vehicle: no RTR forwarded'
 
@@ -316,13 +329,13 @@ mutate "J: a bridged frame refused toward the vehicle is left out of bridge_ok" 
 # mutation takes one of its parts back out.
 mutate "K: frames lost to the TWAI driver's full RX queue are not counted" \
   fw/port_view.h \
-  's|  uint32_t rxDropped() const override { return status().rx_lost; }|  uint32_t rxDropped() const override { return status().rx_lost - status().rx_lost_queue_full; }|' \
+  's|  uint32_t rxDropped() const override { return snap_.rx_lost; }|  uint32_t rxDropped() const override { return snap_.rx_lost - snap_.rx_lost_queue_full; }|' \
   bridge-ok-rx-missed \
   "full RX queue clear it"
 
 mutate "L: a TWAI FIFO overrun is not counted" \
   fw/port_view.h \
-  's|  uint32_t rxDropped() const override { return status().rx_lost; }|  uint32_t rxDropped() const override { return status().rx_lost - status().rx_lost_overrun; }|' \
+  's|  uint32_t rxDropped() const override { return snap_.rx_lost; }|  uint32_t rxDropped() const override { return snap_.rx_lost - snap_.rx_lost_overrun; }|' \
   bridge-ok-rx-overrun \
   'FIFO overrun clears it'
 
@@ -330,7 +343,7 @@ mutate "L: a TWAI FIFO overrun is not counted" \
 # recovery restarts the controller are left out of the RX overflow count.
 mutate "M: frames lost at the restart after recovery are not counted" \
   fw/port_view.h \
-  's|  uint32_t rxDropped() const override { return status().rx_lost; }|  uint32_t rxDropped() const override { return status().rx_lost - status().rx_lost_restart; }|' \
+  's|  uint32_t rxDropped() const override { return snap_.rx_lost; }|  uint32_t rxDropped() const override { return snap_.rx_lost - snap_.rx_lost_restart; }|' \
   rx-lost-at-recovery \
   'counted as RX overflow'
 
@@ -393,52 +406,54 @@ mutate "KS3: a vehicle-bound frame goes to twai_transmit with the controller lis
 # Q-X (tester, 2026-11-09; the charge-interposer reviewer's ruling on the
 # 2b fit): spec 2.4's counter mapping, port_view.h's lines, each against
 # test_canport_contract's vehicle half (the PortView through CanPort&).
-# Q, R and S take K, L and M's edits there; T-X are the other lines.
+# Q, R and S take K, L and M's edits there; T-X are the other lines. Since
+# the charger port's adoption (2026-12-02) each counter reads the service
+# pass's snapshot, snap_, not a fresh status(): the same lines, refitted.
 mutate "Q: rxDropped() leaves out the full receive queue (contract)" \
   fw/port_view.h \
-  's|  uint32_t rxDropped() const override { return status().rx_lost; }|  uint32_t rxDropped() const override { return status().rx_lost - status().rx_lost_queue_full; }|' \
+  's|  uint32_t rxDropped() const override { return snap_.rx_lost; }|  uint32_t rxDropped() const override { return snap_.rx_lost - snap_.rx_lost_queue_full; }|' \
   @contract \
   'frames lost to the full receive queue raise rxDropped()'
 
 mutate "R: rxDropped() leaves out the FIFO overrun (contract)" \
   fw/port_view.h \
-  's|  uint32_t rxDropped() const override { return status().rx_lost; }|  uint32_t rxDropped() const override { return status().rx_lost - status().rx_lost_overrun; }|' \
+  's|  uint32_t rxDropped() const override { return snap_.rx_lost; }|  uint32_t rxDropped() const override { return snap_.rx_lost - snap_.rx_lost_overrun; }|' \
   @contract \
   'frames lost to a FIFO overrun raise rxDropped()'
 
 mutate "S: rxDropped() leaves out the restart after recovery (contract, D3)" \
   fw/port_view.h \
-  's|  uint32_t rxDropped() const override { return status().rx_lost; }|  uint32_t rxDropped() const override { return status().rx_lost - status().rx_lost_restart; }|' \
+  's|  uint32_t rxDropped() const override { return snap_.rx_lost; }|  uint32_t rxDropped() const override { return snap_.rx_lost - snap_.rx_lost_restart; }|' \
   @contract \
   'restart after bus-off recovery raise rxDropped()'
 
 mutate "T: txDropped() leaves out the sends refused for another reason (D2)" \
   fw/port_view.h \
-  's|    return s.tx_dropped + s.tx_refused;|    return s.tx_dropped;|' \
+  's|    return snap_.tx_dropped + snap_.tx_refused;|    return snap_.tx_dropped;|' \
   @contract \
   'refused with the port down raises txDropped()'
 
 mutate "U: txDropped() leaves out the sends refused for a full queue (D2)" \
   fw/port_view.h \
-  's|    return s.tx_dropped + s.tx_refused;|    return s.tx_refused;|' \
+  's|    return snap_.tx_dropped + snap_.tx_refused;|    return snap_.tx_refused;|' \
   @contract \
   'refused for a full queue raises txDropped()'
 
 mutate "V: busErrors() is not the driver's count (D1)" \
   fw/port_view.h \
-  's|  uint32_t busErrors() const override { return status().bus_errors; }|  uint32_t busErrors() const override { return status().bus_off_entries; }|' \
+  's|  uint32_t busErrors() const override { return snap_.bus_errors; }|  uint32_t busErrors() const override { return snap_.bus_off_entries; }|' \
   @contract \
   'busErrors() rises by one per bus error'
 
 mutate "W: busOff() is not the level (it stays set once an episode was seen)" \
   fw/port_view.h \
-  's|  bool busOff() const override { return status().bus_off; }|  bool busOff() const override { return status().bus_off_entries > 0; }|' \
+  's|  bool busOff() const override { return snap_.bus_off; }|  bool busOff() const override { return snap_.bus_off_entries > 0; }|' \
   @contract \
   'busOff() is clear once the controller has recovered'
 
 mutate "X: busOffEvents() is the level, not the count of episodes" \
   fw/port_view.h \
-  's|    return status().bus_off_entries;|    return status().bus_off ? 1u : 0u;|' \
+  's|  uint32_t busOffEvents() const override { return snap_.bus_off_entries; }|  uint32_t busOffEvents() const override { return snap_.bus_off ? 1u : 0u; }|' \
   @contract \
   'busOffEvents() rises by one'
 

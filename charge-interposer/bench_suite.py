@@ -266,10 +266,11 @@ X2_IDLE_SAFE = {"x2": "bridge"}
 # worktree (m_lanes_host local); each finds the code from its own place.
 MADHOUSE_MUTANTS = [
     ("l2-mutations", ["bash", "harness_checks/l2_mutations.sh"]),
+    # busoff-, rx-hook- and conformance-mutations retired 2026-12-02 with the
+    # charger port's adoption: their subjects, test_mcp2515_busoff and this
+    # project's own MCP2515 model, are gone; shared/mcp2515_port's VERIFICATION.md
+    # (M10, the fake's tests, mutants and conformance sequence) covers them
     ("hold-mutations", ["bash", "harness_checks/hold_mutations.sh"]),
-    ("busoff-mutations", ["bash", "harness_checks/busoff_mutations.sh"]),
-    ("rx-hook-mutations", ["bash", "harness_checks/rx_hook_mutations.sh"]),
-    ("conformance-mutations", ["bash", "harness_checks/conformance_mutations.sh"]),
     ("tx-fail-banking-mutation", ["bash", "harness_checks/tx_fail_banking_mutation.sh"]),
     ("hold-cadence-gate-mutation", ["bash", "harness_checks/hold_cadence_gate_mutation.sh"]),
     ("rx-order-prefix-control", ["bash", "harness_checks/rx_order_prefix_control.sh"]),

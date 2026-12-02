@@ -173,7 +173,9 @@ def fixture(base):
                 "shared/bench/run.sh": "#!/bin/sh\necho run\n",
                 "shared/twai_port/test/twai_fake.c": "int fake;\n",
                 "shared/can_port/can_port.c": "int port;\n",
-                "shared/diag/diag_pack.c": "int pack;\n"})
+                "shared/diag/diag_pack.c": "int pack;\n",
+                # the charger port's adoption (2026-12-02)
+                "shared/mcp2515_port/mcp2515_port.c": "int chg;\n"})
     if UNIX:
         os.symlink("tests/test_x.py", os.path.join(src, "shared", "bench", "link.py"))
     git(src, "add", "-A")
@@ -565,13 +567,13 @@ def checks():
         # 8. idf-match: the twai_port and can_port pins against the
         # firmware's idf_component.yml (port step 2b)
         ydir = os.path.join(base, "yml")
-        good_yml = YML % {"can": "T1", "twai": "T1", "diag": "T1"}
+        good_yml = YML % {"can": "T1", "twai": "T1", "diag": "T1", "mcp": "T1"}
         write(ydir, {"good.yml": good_yml})
         yml = os.path.join(ydir, "good.yml")
         got = P.idf_versions(yml)
         check("8 idf_versions reads each dependency's own version",
               got == {"vtrux/can_port": "T1", "vtrux/twai_port": "T1",
-                      "vtrux/diag": "T1"}, repr(got))
+                      "vtrux/diag": "T1", "vtrux/mcp2515_port": "T1"}, repr(got))
         try:
             check("8 pins at the versions the manifest takes pass",
                   P.idf_match(fx["pins"], yml) == "T1")
@@ -579,13 +581,20 @@ def checks():
             check("8 pins at the versions the manifest takes pass", False, str(e))
         for label, text, has in (
                 ("twai_port at another version",
-                 YML % {"can": "T1", "twai": "T2", "diag": "T1"},
+                 YML % {"can": "T1", "twai": "T2", "diag": "T1", "mcp": "T1"},
                  "takes vtrux/twai_port at T2"),
                 ("can_port at another version",
-                 YML % {"can": "T2", "twai": "T1", "diag": "T1"},
+                 YML % {"can": "T2", "twai": "T1", "diag": "T1", "mcp": "T1"},
                  "takes vtrux/can_port at T2"),
+                ("mcp2515_port at another version (the charger port's adoption)",
+                 YML % {"can": "T1", "twai": "T1", "diag": "T1", "mcp": "T2"},
+                 "takes vtrux/mcp2515_port at T2"),
+                ("no mcp2515_port in the manifest",
+                 YML.replace('  vtrux/mcp2515_port:\n', '  vtrux/other:\n')
+                 % {"can": "T1", "twai": "T1", "diag": "T1", "mcp": "T1"},
+                 "names no version for vtrux/mcp2515_port"),
                 ("diag at another version (schema 5)",
-                 YML % {"can": "T1", "twai": "T1", "diag": "T2"},
+                 YML % {"can": "T1", "twai": "T1", "diag": "T2", "mcp": "T1"},
                  "takes vtrux/diag at T2"),
                 ("no diag in the manifest (schema 5)", YML_NO_DIAG,
                  "names no version for vtrux/diag"),
@@ -601,14 +610,14 @@ def checks():
         t2 = {"tag": "T2", "commit": fx["b"],
               "digest": P.git_digest(two, fx["b"], "shared/twai_port")}
         set_pins(fx, dict(good, **{"shared/twai_port": t2}))
-        write(ydir, {"split.yml": YML % {"can": "T1", "twai": "T2", "diag": "T1"}})
+        write(ydir, {"split.yml": YML % {"can": "T1", "twai": "T2", "diag": "T1", "mcp": "T1"}})
         refused("8 the two pins at different tags", P.idf_match, fx["pins"],
                 os.path.join(ydir, "split.yml"), has="different tags")
         # the diag pin at its own tag (schema 5): not held to the other two's
         d2 = {"tag": "T2", "commit": fx["b"],
               "digest": P.git_digest(two, fx["b"], "shared/diag")}
         set_pins(fx, dict(good, **{"shared/diag": d2}))
-        write(ydir, {"own.yml": YML % {"can": "T1", "twai": "T1", "diag": "T2"}})
+        write(ydir, {"own.yml": YML % {"can": "T1", "twai": "T1", "diag": "T2", "mcp": "T1"}})
         try:
             check("8 the diag pin at a tag of its own passes",
                   P.idf_match(fx["pins"], os.path.join(ydir, "own.yml")) == "T1")
@@ -645,12 +654,12 @@ def checks():
     # the real files by this test's own tree (under --can-fail the module is
     # a copy elsewhere, whose own defaults name nothing)
     try:
-        check("7 the real twai_port, can_port and diag pins are the firmware's versions "
+        check("7 the real twai_port, can_port, mcp2515_port and diag pins are the firmware's versions "
               "(idf-match)", bool(P.idf_match(
                   os.path.join(HERE, "firmware", "shared_pins.json"),
                   os.path.join(HERE, "firmware", "main", "idf_component.yml"))))
     except P.SharedPinError as e:
-        check("7 the real twai_port, can_port and diag pins are the firmware's versions "
+        check("7 the real twai_port, can_port, mcp2515_port and diag pins are the firmware's versions "
               "(idf-match)", False, str(e))
     return FAILS
 
@@ -674,6 +683,10 @@ dependencies:
     git: https://example.invalid/r.git
     path: shared/twai_port
     version: "%(twai)s"   # the vehicle port
+  vtrux/mcp2515_port:
+    git: https://example.invalid/r.git
+    path: shared/mcp2515_port
+    version: "%(mcp)s"   # the charger port, since its adoption
   # the diag packer, at its own tag (schema 5)
   vtrux/diag:
     git: https://example.invalid/r.git
@@ -805,6 +818,11 @@ MUTANTS = [
     ("only twai_port compared",
      "    for name, dep in IDF_OWN_TAG + IDF_DEPS:\n        tag = read",
      "    for name, dep in IDF_OWN_TAG + IDF_DEPS[:1]:\n        tag = read"),
+    ("the mcp2515_port pin not compared (the charger port's adoption)",
+     "    for name, dep in IDF_OWN_TAG + IDF_DEPS:\n        tag = read",
+     "    for name, dep in IDF_OWN_TAG + IDF_DEPS[:2]:\n        tag = read"),
+    ("mcp2515_port not a component this harness pins",
+     '        "shared/mcp2515_port")\n', ')\n'),
     ("the diag pin not compared (schema 5)",
      "    for name, dep in IDF_OWN_TAG + IDF_DEPS:\n        tag = read",
      "    for name, dep in IDF_DEPS:\n        tag = read"),

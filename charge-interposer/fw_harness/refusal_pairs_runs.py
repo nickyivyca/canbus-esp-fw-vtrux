@@ -36,10 +36,14 @@ prune) when the run ends, pass or fail; a leftover is reported:
                                line, or nothing is built
   interposer-tester-pairsdev   the dev builds (vtrux_tools.py build): bridge,
                                witness, selftest, diag; and trace,
-                               bridge with -D CMAKE_CXX_FLAGS=-DINTP_TX_TRACE=1
-                               and -D CMAKE_EXE_LINKER_FLAGS=-Wl,--noinhibit-exec,
-                               whose link must report "overflowed by" (DRAM:
-                               no runnable image, but an ELF and a .bin)
+                               bridge with -D MCP2515_PORT_TX_TRACE=1
+                               (shared/mcp2515_port's switch, since the
+                               charger port's adoption, 2026-12-02) and -D
+                               CMAKE_EXE_LINKER_FLAGS=-Wl,--noinhibit-exec;
+                               it must give an ELF, and an "overflowed by"
+                               is reported. Until 2026-12-02 it was
+                               -DINTP_TX_TRACE=1, whose link had to report
+                               the DRAM overflow
 
 Dev builds have a worktree of their own because a release builds in
 firmware/build/ itself, and shared/tools' checks read every CMake build
@@ -56,8 +60,9 @@ reviewer, 2026-11-04). The worktrees, the checkouts and the folder are
 removed at the end.
 
 Then refusal_pairs.py (this harness's) on them: the positive run (OFF the
-stand-in, every ON label) must PASS, and each negative must FAIL on its own
-check:
+stand-in, every ON label but trace) must PASS, so must the component form
+for vtrux__mcp2515_port (OFF the stand-in, ON witness and trace; since the
+charger port's adoption), and each negative must FAIL on its own check:
   the bridge build as OFF          -> "OFF is interposer_truck"
   the stand-in as witness's ON     -> witness's ELF-symbol rule
   diag left out                    -> "ON build diag given"
@@ -367,35 +372,60 @@ def main(argv=None):
                           "Scripts" if os.name == "nt" else "bin",
                           "python.exe" if os.name == "nt" else "python")
         idf_py = os.path.join(os.environ["IDF_PATH"], "tools", "idf.py")
+        # The trace build: since the charger port's adoption (2026-12-02)
+        # the trace is shared/mcp2515_port's, set by its CMake switch
+        # MCP2515_PORT_TX_TRACE (its CMakeLists.txt defines it PUBLIC), and
+        # judged in the component form below. Until then it was the
+        # interposer's own INTP_TX_TRACE, whose 1 MiB buffer overflowed
+        # DRAM, so its link had to report OVERFLOW; the component's trace
+        # size is its own, so an overflow is now reported, not required.
+        # NOT YET RUN on real builds in this form (tester, 2026-12-02).
         tb = os.path.join(fw, "build", "trace")
         rc, _t = run.sh("build-trace-reconfigure", [
             py, idf_py, "-C", fw, "-B", tb, "-D", "INTP_VARIANT=bridge",
-            "-D", "CMAKE_CXX_FLAGS=-DINTP_TX_TRACE=1",
+            "-D", "MCP2515_PORT_TX_TRACE=1",
             "-D", "CMAKE_EXE_LINKER_FLAGS=-Wl,--noinhibit-exec", "reconfigure"], cwd=pd)
         rc2, t2 = run.sh("build-trace", [shutil.which("ninja") or "ninja", "-C", tb]
                          + (["-j", str(a.jobs)] if a.jobs else []) + ["all"], cwd=pd)
         over = OVERFLOW in t2
-        run.note("dev build trace     reconfigure exit %s, ninja exit %s; %r in the link: %s"
-                 % (rc, rc2, OVERFLOW, "yes" if over else "NO  FAIL"))
-        if rc != 0 or not over:
+        elf_ok = os.path.isfile(os.path.join(tb, "interposer_bridge.elf"))
+        run.note("dev build trace     reconfigure exit %s, ninja exit %s; %r in the link: %s;"
+                 " ELF %s" % (rc, rc2, OVERFLOW, "yes" if over else "no",
+                              "made" if elf_ok else "MISSING  FAIL"))
+        if rc != 0 or not elf_ok:
             bad.append("build trace")
         dev["trace"] = tb
 
         # the judge: positive, then each negative on its own check
         judge = os.path.join(HERE, "refusal_pairs.py")
 
-        def pairs(name, off, ons):
+        def pairs(name, off, ons, component=None):
             argv = [sys.executable, "-B", judge, "--off", off]
+            if component:
+                argv += ["--component", component]
             for lb, p in sorted(ons.items()):
                 argv += ["--on", "%s=%s" % (lb, p)]
             return run.sh("pairs-" + name, argv)
 
-        ons = dict(dev, **{"bridge-release": b_b})
+        # the project's table: every dev build but the trace, which sets a
+        # component's switch only
+        ons = dict({k: v for k, v in dev.items() if k != "trace"},
+                   **{"bridge-release": b_b})
         rc, text = pairs("positive", b_s, ons)
         pos = rc == 0 and text.rstrip().endswith("PASS")
         run.note("refusal pairs, positive: %s" % ("PASS" if pos else "FAIL  (logs/pairs-positive.log)"))
         if not pos:
             bad.append("pairs positive")
+        # shared/mcp2515_port's table (the charger port's adoption): the
+        # witness image and the trace build against the stand-in
+        rc, text = pairs("mcp2515-port", b_s, {"witness": dev["witness"],
+                                               "trace": dev["trace"]},
+                         component="vtrux__mcp2515_port")
+        cpos = rc == 0 and text.rstrip().endswith("PASS")
+        run.note("refusal pairs, vtrux__mcp2515_port: %s"
+                 % ("PASS" if cpos else "FAIL  (logs/pairs-mcp2515-port.log)"))
+        if not cpos:
+            bad.append("pairs vtrux__mcp2515_port")
         elf = None
         negatives = [
             ("bridge-as-off", "the bridge build as OFF", dev["bridge"], ons,

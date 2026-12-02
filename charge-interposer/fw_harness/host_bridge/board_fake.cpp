@@ -3,8 +3,15 @@
 // the harness tests the spec.
 //
 //   port 0: the S3's TWAI, TX GPIO7, RX GPIO6
-//   port 1: an MCP2515 on SPI3 (SPI3_HOST), CS GPIO10, SCK GPIO12,
+//   port 1: an MCP2515 on SPI2 (SPI2_HOST), CS GPIO10, SCK GPIO12,
 //           MISO GPIO13, MOSI GPIO11, INT GPIO3 (active low), 16 MHz crystal
+//           (SPI2 since the x2 at shared/main 2026.12.02.2, SPEC section 3,
+//           with the charger port's adoption; SPI3 until then)
+//
+// The one board of every host_bridge test: the MCP2515 fake's own board
+// answers (mcp_fake_idf.c) are renamed away (l2_build.sh). Its default
+// board is this one's port 1, so its SPI and pad model sees the pins the
+// port asks for.
 //   neither port has a standby line ("not supported")
 //   offered: LED1 on GPIO2; hardware name "ESP32-CAN-X2"
 //
@@ -36,7 +43,7 @@ esp_err_t board_spi_can(int port, board_spi_can_t *out) {
   if (out == nullptr || port < 0 || port > 1) return ESP_ERR_INVALID_ARG;
   if (port != 1) return ESP_ERR_NOT_SUPPORTED;
   out->controller = BOARD_SPI_CAN_MCP2515;
-  out->host = SPI3_HOST;
+  out->host = SPI2_HOST;
   out->cs = 10;
   out->sck = 12;
   out->miso = 13;

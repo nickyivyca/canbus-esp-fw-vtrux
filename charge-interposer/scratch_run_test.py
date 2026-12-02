@@ -108,13 +108,12 @@ WIN = os.name == "nt"
 
 # the harness's bash scripts that take their folder from scratch_run.sh:
 # path under charge-interposer/ -> (tool, args)
+# (busoff_mutations.sh, conformance_mutations.sh and rx_hook_mutations.sh
+# retired 2026-12-02 with the charger port's adoption)
 WRITERS = {
-    "harness_checks/busoff_mutations.sh": ("busoff-mutations", []),
-    "harness_checks/conformance_mutations.sh": ("conformance-mutations", []),
     "harness_checks/hold_cadence_gate_mutation.sh": ("hold-cadence-gate-mutation", []),
     "harness_checks/hold_mutations.sh": ("hold-mutations", []),
     "harness_checks/l2_mutations.sh": ("l2-mutations", []),
-    "harness_checks/rx_hook_mutations.sh": ("rx-hook-mutations", []),
     "harness_checks/rx_order_prefix_control.sh": ("rx-order-prefix-control", []),
     "harness_checks/tx_fail_banking_mutation.sh": ("tx-fail-banking-mutation", []),
     "host_unit/run.sh": ("host-unit", []),
@@ -960,9 +959,12 @@ MUTANTS = [
     # in the test's TMPDIR, not a fixed /tmp folder: the writers' case runs
     # the mutant, and a fixed /tmp/busoff_mut would be made for real (it
     # was, on both machines, 2026-11-02); the scan sees /tmp either way
-    ("busoff back in the system temp folder", "harness_checks/busoff_mutations.sh",
-     '. "$CODE/scratch_run.sh" || exit 2\nscratch_run busoff-mutations || exit 2\n'
-     'WORK="$SCRATCH_RUN"', 'WORK="${TMPDIR:-/tmp}/busoff_mut"\nrm -rf "$WORK"\n'
+    # (busoff_mutations.sh until its retirement, 2026-12-02; now the
+    # hold-cadence gate's, which builds the core's host runner alone)
+    ("hold-cadence gate back in the system temp folder",
+     "harness_checks/hold_cadence_gate_mutation.sh",
+     '. "$CODE/scratch_run.sh" || exit 2\nscratch_run hold-cadence-gate-mutation || exit 2\n'
+     'WORK="$SCRATCH_RUN"', 'WORK="${TMPDIR:-/tmp}/hcg_mut"\nrm -rf "$WORK"\n'
      'mkdir -p "$WORK"', None),
     ("host_unit's binaries in TMPDIR", "host_unit/run.sh",
      'bin="$SCRATCH_RUN/$name"', 'bin="${TMPDIR:-/tmp}/${name}_$$"', None),
@@ -975,7 +977,7 @@ MUTANTS = [
      '    tmp=$(mktemp "${TMPDIR:-/tmp}/stop_all_mutant.XXXXXX")', None),
     ("tx_fail under another tool's name", "harness_checks/tx_fail_banking_mutation.sh",
      "scratch_run tx-fail-banking-mutation || exit 2",
-     "scratch_run busoff-mutations || exit 2", None),
+     "scratch_run hold-mutations || exit 2", None),
 ]
 
 
