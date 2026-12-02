@@ -306,6 +306,9 @@ SELF_TESTS = [
     # 2026-11-28 (PST), the reviewer's order: T19's txabort phases and m1-m3
     # through the pinned shared/twai_port probe_analysis/
     "bench_t19_probe",
+    # 2026-12-02 (PST), the charger port's adoption: mcp2515_port M12 and
+    # spec 2.3's restart sentence on the crash fixture (restart-stop)
+    "bench_restart_stop",
 ]
 # Bench drivers whose --can-fail runs their self-test against each of their
 # MUTANTS (script_can_fail.py), run locally (test_script_coverage).
@@ -343,6 +346,8 @@ CAN_FAILS = [
     "bench_t19",
     # 2026-11-28 (PST), T19's txabort phases and m1-m3
     "bench_t19_probe",
+    # 2026-12-02 (PST), restart-stop (mcp2515_port M12, spec 2.3)
+    "bench_restart_stop",
 ]
 # A can-fail's timeout when it is not CAN_FAIL_TIMEOUT_S. bench_vport's ran
 # past 3600 s in run 69d8 (2026-11-21) after 83 of its 149 mutants: about
@@ -801,6 +806,18 @@ def _sha256(path):
         for blk in iter(lambda: f.read(1 << 20), b""):
             h.update(blk)
     return h.hexdigest()
+
+
+def _interposer_dir(variant, settings):
+    """The folder _interposer_image flashes the variant from: the acceptance
+    build's dir, else images_dir/<images_src>/<variant>/; None if neither
+    is set (2026-12-02: restart-stop restores the group's bridge from it)."""
+    pin = (settings.get("interposer_builds") or {}).get(variant)
+    if pin:
+        return pin["dir"]
+    if settings.get("images_dir") and settings.get("images_src"):
+        return os.path.join(settings["images_dir"], settings["images_src"], variant)
+    return None
 
 
 def _interposer_image(variant, settings, hello=None):
@@ -1319,6 +1336,22 @@ def bench(settings):
              images["bridge"].expect, "--out", "{outdir}"]),
         bpy("mcp-reset-canfail", "bench_mcp_reset.py",
             ["canfail", "--port", "{serial_port}", "--out", "{outdir}"]),
+        # mcp2515_port M12 and spec 2.3 (user, 2026-12-02): the charger-side
+        # controller's pending transmissions aborted before a software
+        # restart, and it still acknowledges through it; on the crash-a
+        # fixture of bench_coredump_readback.py build (setting
+        # restart_stop_images, its images folder), the group's bridge
+        # flashed back at the end (the charge-interposer reviewer,
+        # 2026-12-02, the adoption's bench checks)
+        (bpy("restart-stop", "bench_restart_stop.py",
+             ["run", "--images", "{restart_stop_images}", "--restore",
+              _interposer_dir("bridge", settings), "--port", "{serial_port}",
+              "--out", "{outdir}/restart_stop"])
+         if settings.get("restart_stop_images") and _interposer_dir("bridge", settings)
+         else Check("restart-stop", ["-"], skip=(
+             "spec 2.3 / mcp2515_port M12: needs the setting "
+             "restart_stop_images, the crash fixtures of "
+             "bench_coredump_readback.py build at the run's product commit"))),
         # moved from reverse-it's runs/step4_nohands_20261014T1730/; the
         # serial log now goes to the check's own folder; the X2's port is
         # the settings' as for every other driver (it was COM3 in the

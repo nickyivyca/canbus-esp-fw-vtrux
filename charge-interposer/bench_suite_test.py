@@ -856,7 +856,10 @@ def test_suites():
     # 333: busoff-, rx-hook- and conformance-mutations retired (the charger
     #      port's adoption: their subjects, test_mcp2515_busoff and this
     #      project's own MCP2515 model, are gone; tester, 2026-12-02)
-    assert len(seen) == 333, "checks across the suites: %d" % len(seen)
+    # 336: b-bridge/restart-stop and bench_restart_stop's self-test and
+    #      can-fail (mcp2515_port M12, spec 2.3; the reviewer's adoption
+    #      bench checks, 2026-12-02)
+    assert len(seen) == 336, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1149,6 +1152,37 @@ def test_idf_log_checks():
             and a[a.index("--out") + 1].startswith("{outdir}"), (group, a)
     t = argv("b-truck", "flight-silence")
     assert "--idf-log" not in t and "--pcan" in t, t
+
+
+def test_restart_stop_check():
+    """mcp2515_port M12 / spec 2.3 (the reviewer's adoption bench checks,
+    2026-12-02): with the setting restart_stop_images, b-bridge runs
+    bench_restart_stop.py on those images and restores the group's own
+    bridge folder (_interposer_dir: the acceptance build's dir, else
+    images_dir/images_src/bridge); without it, the check is a skip naming
+    the spec item."""
+    s = _settings()
+    g = {x.name: x for x in B.bench(s).groups}
+    cs = [c for c in g["b-bridge"].checks if c.id == "restart-stop"]
+    assert len(cs) == 1 and cs[0].skip and "M12" in cs[0].skip, cs
+    s2 = dict(s, restart_stop_images="/fixtures")
+    g2 = {x.name: x for x in B.bench(s2).groups}
+    cs = [c for c in g2["b-bridge"].checks if c.id == "restart-stop"]
+    assert len(cs) == 1 and not cs[0].skip, cs
+    a = [str(x) for x in cs[0].argv]
+    assert a[0].endswith("bench_drivers/bench_restart_stop.py") and a[1] == "run" \
+        and a[a.index("--images") + 1] == "{restart_stop_images}" \
+        and a[a.index("--port") + 1] == "{serial_port}" \
+        and a[a.index("--out") + 1].startswith("{outdir}"), a
+    assert a[a.index("--restore") + 1] == B._interposer_dir("bridge", s2), a
+    pin = (s2.get("interposer_builds") or {}).get("bridge")
+    want = pin["dir"] if pin else os.path.join(s2["images_dir"], s2["images_src"], "bridge")
+    assert B._interposer_dir("bridge", s2) == want, (B._interposer_dir("bridge", s2), want)
+    assert B._interposer_dir("bridge", {"interposer_builds": {"bridge": {"dir": "/b"}},
+                                        "images_dir": "/i", "images_src": "x"}) == "/b"
+    assert B._interposer_dir("bridge", {"images_dir": "/i", "images_src": "x"}) == \
+        os.path.join("/i", "x", "bridge")
+    assert B._interposer_dir("bridge", {}) is None
 
 
 def test_boot_reset_checks():
@@ -2877,7 +2911,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_corrupt_pin_judge, test_c12_judge, test_switch_pending_judge,
          test_host_bridge_judge,
          test_suites, test_interposer_images, test_list_build_images, test_idf_log_checks,
-         test_boot_reset_checks, test_mutant_wiring,
+         test_boot_reset_checks, test_restart_stop_check, test_mutant_wiring,
          test_identify, test_pycache_ignored,
          test_usb_baselines, test_usb_stops, test_reopen_skip,
          test_script_coverage, test_shared_bench_tests,
@@ -3372,6 +3406,22 @@ def _other_port_hard(s):
     c.argv[c.argv.index("--port") + 1] = "/dev/ttyACM0"
 
 
+def _restore_witness(s):
+    c = _check(s, "restart-stop")
+    if not c.skip:
+        c.argv[c.argv.index("--restore") + 1] = "/images/witness"
+
+
+def _restart_stop_always_skip(s):
+    _check(s, "restart-stop").skip = "spec 2.3: mutant"
+
+
+def _interposer_dir_images_first(variant, settings):
+    if settings.get("images_dir") and settings.get("images_src"):
+        return os.path.join(settings["images_dir"], settings["images_src"], variant)
+    return _ORIG["_interposer_dir"](variant, settings)
+
+
 def _port_positional(s):
     _check(s, "keepalive-probe").argv.append("/dev/serial/by-id/x2")
 
@@ -3400,6 +3450,7 @@ _ORIG["bench_identify.SERIAL_BUILD_RE"] = B.bench_identify.SERIAL_BUILD_RE
 _ORIG["self._PYCACHE_DROP"] = _PYCACHE_DROP
 _ORIG["self.NO_ARGPARSE"] = NO_ARGPARSE
 _ORIG["self._ARGV_PROBE"] = _ARGV_PROBE
+_ORIG["_interposer_dir"] = B._interposer_dir
 _ORIG["SELF_TESTS"] = B.SELF_TESTS
 _ORIG["CAN_FAILS"] = B.CAN_FAILS
 _ORIG["SHARED_BENCH_TESTS"] = B.SHARED_BENCH_TESTS
@@ -4082,6 +4133,14 @@ MUTANTS = {
          "idf-log run without --idf-log (total silence on a printing image)"),
         ("bench", _wrap_suite("bench", _truck_idf_log),
          "the truck's flight-silence weakened to --idf-log")],
+    "test_restart_stop_check": [
+        ("bench", _wrap_suite("bench", _restore_witness),
+         "restart-stop restores another image than the group's bridge"),
+        ("bench", _wrap_suite("bench", _restart_stop_always_skip),
+         "restart-stop skipped with its setting there"),
+        ("_interposer_dir", _interposer_dir_images_first,
+         "the acceptance build's folder passed over for images_dir"),
+    ],
     "test_boot_reset_checks": [
         ("bench", _wrap_suite("bench", _drop_truck_boot_reset), "no boot-reset-0x15 on the truck"),
         ("bench", _wrap_suite("bench", _boot_reset_no_app_line),
