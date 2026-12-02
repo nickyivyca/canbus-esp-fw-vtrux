@@ -245,7 +245,26 @@ verification"; charge-interposer reviewer, 2026-10-31).
   stalled it cannot reach that pool. For the stop, that hang would come
   before reset mode and leave the controller on the bus, the state T12
   exists to prevent. The reset touches only that CPU core, which the
-  restart resets anyway.
+  restart resets anyway. Replaced on 2026-12-01: see the next item.
+- **No reset before the stall** (user, 2026-12-01, in the
+  charge-interposer reviewer's session; replaces the ruling of
+  2026-11-28):
+  - **What exposed it:** in the T19 runs on the X2's S3 at tag
+    `2026.11.29.4`, every restart hung after the stop and ended in a
+    watchdog reset (reset reason 7). USB dropped 0.94 to 1.13 s after the
+    restart answer (runs `bench_t19_14a1a231` and `bench_t19_89da3730`,
+    `VERIFICATION.md`).
+  - **The measurement:** the charge-interposer implementor's A/B on the
+    same board (2026-11-30), 3 restarts each:
+    - with the reset: reset reason 7 every time, USB dropped 1.03 to
+      1.16 s after the answer, and boot came 1.44 to 1.56 s after it;
+    - stall only: reset reason 3 (software reset) every time, no USB
+      drop, and boot came 0.11 s after the answer;
+    - under a flood, the stall only had 0 error frames after the stop in
+      4 of 4 restarts, against 1 to 2 with the reset.
+  - **Not known:** why the reset hangs the restart. The memory-lock hang
+    that the reset was to prevent has not been seen in any run. It stays
+    a possible failure, in theory only.
 - **A core already stalled at entry** (user, 2026-11-28, on the
   charge-interposer tester's question): it is left as it is. A second
   `esp_cpu_stall()` is not harmless: it lets the core run for the span of
