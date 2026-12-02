@@ -1007,9 +1007,10 @@ static void case_s3_abort(void)
     CHECK(stub_twai_dev.abort_cmds == 1);
 }
 
-/* T12 on the S3: the other core reset, then stalled (the user's ruling,
- * 2026-11-28), unless already stalled; then the C3's steps, with the abort
- * inline. */
+/* T12 on the S3: the other core stalled and not reset (the user's ruling,
+ * 2026-12-01, replacing the reset of 2026-11-28), unless already stalled;
+ * then the C3's steps, with the abort inline. No case of the stop resets a
+ * core. */
 static void case_s3_restart_stop(void)
 {
     can_port_restart_report_t r;
@@ -1018,37 +1019,37 @@ static void case_s3_restart_stop(void)
     /* a NULL report: nothing done */
     CHECK(stub.stalls == 0 && stub.cpu_resets == 0);
 
-    /* The other core reset and then stalled, first, even with the clock
-     * off. */
+    /* The other core stalled, first, even with the clock off, and not
+     * reset. */
     stub.core_id = 1;
     stub.clk_en0 = 0;                   /* clock off: TWAI not touched */
     CHECK(twai_port_restart_stop(&r) == ESP_OK);
-    CHECK_CALLS("cpu_reset cpu_stall");
-    CHECK(stub.cpu_resets == 1 && stub.reset_core == 0);
+    CHECK_CALLS("cpu_stall");
+    CHECK(stub.cpu_resets == 0);
     CHECK(stub.stalls == 1 && stub.stalled_core == 0);
     CHECK(!r.clock_on && !r.entered_reset && stub_twai_dev.enter_reset_cmds == 0);
 
-    /* Already stalled (the panic handler's): neither reset nor stalled
-     * again. Core 0's code: C0 = 2 at bit 2, C1 = 0x21 at bit 26. */
+    /* Already stalled (the panic handler's): not stalled again. Core 0's
+     * code: C0 = 2 at bit 2, C1 = 0x21 at bit 26. */
     stub.rtc_options0 = 0x2u << 2;
     stub.rtc_sw_stall = 0x21u << 26;
     CHECK(twai_port_restart_stop(&r) == ESP_OK);
-    CHECK(stub.stalls == 1 && stub.cpu_resets == 1);
+    CHECK(stub.stalls == 1 && stub.cpu_resets == 0);
     stub.rtc_sw_stall = 0x20u << 26;    /* half a code: not stalled */
     CHECK(twai_port_restart_stop(&r) == ESP_OK);
     CHECK(stub.stalls == 2 && stub.stalled_core == 0);
-    CHECK(stub.cpu_resets == 2 && stub.reset_core == 0);
+    CHECK(stub.cpu_resets == 0);
 
     /* From core 0, core 1's fields. */
     stub.core_id = 0;
     stub.rtc_options0 = 0x2u << 0;
     stub.rtc_sw_stall = 0x21u << 20;
     CHECK(twai_port_restart_stop(&r) == ESP_OK);
-    CHECK(stub.stalls == 2 && stub.cpu_resets == 2);
+    CHECK(stub.stalls == 2 && stub.cpu_resets == 0);
     stub.rtc_options0 = 0;
     CHECK(twai_port_restart_stop(&r) == ESP_OK);
     CHECK(stub.stalls == 3 && stub.stalled_core == 1);
-    CHECK(stub.cpu_resets == 3 && stub.reset_core == 1);
+    CHECK(stub.cpu_resets == 0);
 
     stub.clk_en0 = SYSTEM_TWAI_CLK_EN;
     stub.rst_en0 = SYSTEM_TWAI_RST;     /* held in reset: nothing touched */
