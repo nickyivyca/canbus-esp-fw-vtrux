@@ -1,15 +1,15 @@
 /*
  * The port's unit tests on the S3 register file (SPEC.md T11, T14 to T19):
  * twai_port.c and twai_port_ll_esp32s3.c against the scripted stub (stub.h).
- * Built three times (Makefile):
- *   - with TWAI_PORT_S3_PROBE=1, the T19 measurement build, where the S3
- *     file runs: the kept-driver switch (T14, T15, T17, T18, with T16's place
- *     and no wait), T8's buffer state and abort, and T12's restart stop with
- *     the other core stalled first and its abort inline;
+ * The S3 file is supported in every build since T19's measurement passed:
+ * the kept-driver switch (T14, T15, T17, T18, with T16's place and no
+ * wait), T8's buffer state and abort, and T12's restart stop with the other
+ * core stalled first and its abort inline. Built three times (Makefile):
+ *   - with neither switch, a release build;
+ *   - with TWAI_PORT_S3_PROBE=1, the T19 measurement build, which adds the
+ *     stall record and its R20 mark;
  *   - with TWAI_PORT_HOST_SWITCH=1 only, the testers' host build on the
- *     fake: the switch runs, and T8 and T12 report themselves unsupported;
- *   - with neither, a release build until the measurement passes, where every
- *     S3 call reports itself unsupported and touches nothing.
+ *     fake, which adds its R20 mark.
  * Self-checks for the implementor, not verification.
  */
 #include "../twai_port.c"
@@ -19,7 +19,6 @@
 #ifndef TWAI_PORT_HOST_SWITCH
 #define TWAI_PORT_HOST_SWITCH 0
 #endif
-#define SWITCH_RUNS (TWAI_PORT_S3_PROBE || TWAI_PORT_HOST_SWITCH)
 
 #include <stdio.h>
 #include <string.h>
@@ -43,7 +42,6 @@ static uint32_t s_seen_tag[MAX_SEEN];
 static uint32_t s_seen_id[MAX_SEEN];
 static int s_seen;
 
-/* The helpers below are unused in the build without the switch. */
 #define HELPER static __attribute__((unused))
 
 HELPER void on_discard(void *ctx, const twai_message_t *f, uint32_t tag)
@@ -99,8 +97,6 @@ HELPER void clear_log(void)
     stub.n_calls = 0;
     stub.n_standby = 0;
 }
-
-#if SWITCH_RUNS
 
 /* Set up a kept-driver port in `mode`, install it, clear the log. */
 static void up(can_port_mode_t mode)
@@ -975,25 +971,7 @@ static void case_ring_wraps(void)
     CHECK(s_seen == 4 && s_seen_id[0] == newest - 3 && s_seen_id[3] == newest);
 }
 
-#else   /* !SWITCH_RUNS */
-
-/* Not measured: the switch refused at set-up. */
-static void case_switch_refused(void)
-{
-    CHECK(!twai_port_ll_switch_supported());
-    twai_port_config_t c;
-    twai_port_config_defaults(&c);
-    c.kept_driver_switch = true;
-    CHECK(twai_port_setup(&c) == ESP_ERR_NOT_SUPPORTED);
-    c.kept_driver_switch = false;
-    CHECK(twai_port_setup(&c) == ESP_OK);
-}
-
-#endif
-
-#if TWAI_PORT_S3_PROBE
-
-/* T8 on the S3, with the measurement switch. */
+/* T8 on the S3. */
 static void case_s3_abort(void)
 {
     stub_twai_dev.status = ST_TBS;
@@ -1014,6 +992,7 @@ static void case_s3_abort(void)
 static void case_s3_restart_stop(void)
 {
     can_port_restart_report_t r;
+    memset(&r, 0xA5, sizeof(r));        /* a stop that returns early leaves it */
     CHECK(twai_port_restart_stop(NULL) == ESP_ERR_INVALID_ARG);
 
     /* a NULL report: nothing done */
@@ -1076,6 +1055,8 @@ static void case_s3_restart_stop(void)
     CHECK(twai_port_restart_stop(&r) == ESP_OK);
     CHECK(r.timed_out && r.wait_us == RESTART_WAIT_MAX_US && r.entered_reset);
 }
+
+#if TWAI_PORT_S3_PROBE
 
 /* T19's stall record (twai_port_ll.h): the fields read at entry, written
  * only after T12's steps. */
@@ -1150,24 +1131,6 @@ static void case_s3_probe_mark(void)
     CHECK(strstr(twai_port_s3_probe_build, "S3 probe build") != NULL);
 }
 
-#else   /* !TWAI_PORT_S3_PROBE */
-
-/* Not measured: T8 and T12 unsupported, touching nothing (with the host
- * switch too: it changes the switch only). */
-static void case_s3_unsupported(void)
-{
-    stub_twai_dev.status = 0;           /* would be awaiting */
-    CHECK(twai_port_buf_state() == TWAI_PORT_BUF_UNSUPPORTED);
-    CHECK(twai_port_abort_if_awaiting() == TWAI_PORT_BUF_UNSUPPORTED);
-    CHECK(stub_twai_dev.abort_cmds == 0);
-    can_port_restart_report_t r;
-    memset(&r, 0xA5, sizeof(r));
-    stub.clk_en0 = SYSTEM_TWAI_CLK_EN;
-    CHECK(twai_port_restart_stop(&r) == ESP_ERR_NOT_SUPPORTED);
-    CHECK(stub_twai_dev.enter_reset_cmds == 0 && stub.stalls == 0);
-    CHECK(stub.cpu_resets == 0);
-}
-
 #endif
 
 #if TWAI_PORT_HOST_SWITCH
@@ -1181,7 +1144,6 @@ static void case_host_switch_mark(void)
 int main(void)
 {
     static const struct { const char *name; void (*fn)(void); } cases[] = {
-#if SWITCH_RUNS
         { "setup", case_setup },
         { "install_listen_only", case_install_listen_only },
         { "switch_to_listen_only", case_switch_to_listen_only },
@@ -1204,16 +1166,11 @@ int main(void)
         { "no_ack_is_t4", case_no_ack_is_t4 },
         { "counters_from_registers", case_counters_from_registers },
         { "ring_wraps", case_ring_wraps },
-#else
-        { "switch_refused", case_switch_refused },
-#endif
-#if TWAI_PORT_S3_PROBE
         { "s3_abort", case_s3_abort },
         { "s3_restart_stop", case_s3_restart_stop },
+#if TWAI_PORT_S3_PROBE
         { "s3_stall_record", case_s3_stall_record },
         { "s3_probe_mark", case_s3_probe_mark },
-#else
-        { "s3_unsupported", case_s3_unsupported },
 #endif
 #if TWAI_PORT_HOST_SWITCH
         { "host_switch_mark", case_host_switch_mark },
