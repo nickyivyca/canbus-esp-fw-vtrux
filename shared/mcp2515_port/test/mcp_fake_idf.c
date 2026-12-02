@@ -43,6 +43,7 @@ static struct {
   mcp_fake_idf_spi_t spi;
   bool bus_up[3];
   bool dev_up;
+  bool fail_add;
   uint32_t dev_hz;
 
   int cfg_mode[NPINS], cfg_pu[NPINS], cfg_pd[NPINS], cfg_intr[NPINS];
@@ -78,7 +79,7 @@ static struct {
   bool stall_seen;
   uint32_t writes_at_stall;
 
-  uint32_t delays, task_delays, logs, allocs, frees, fail_from;
+  uint32_t delays, task_delays, logs, allocs, alloc_calls, frees, fail_from;
   uint64_t delay_us, task_ms;
 } s;
 
@@ -284,8 +285,11 @@ board_can_kind_t board_can_kind(int port) {
   if (port >= 0 && port < s.board.ports) return BOARD_CAN_TWAI;
   return BOARD_CAN_NONE;
 }
+/* As the x2's board.c answers: no such port or no `out`, invalid argument;
+ * a port that is not SPI, not supported. */
 esp_err_t board_spi_can(int port, board_spi_can_t *out) {
-  if (!out || board_can_kind(port) != BOARD_CAN_SPI) return ESP_ERR_INVALID_ARG;
+  if (!out || port < 0 || port >= s.board.ports) return ESP_ERR_INVALID_ARG;
+  if (board_can_kind(port) != BOARD_CAN_SPI) return ESP_ERR_NOT_SUPPORTED;
   out->controller = BOARD_SPI_CAN_MCP2515;
   out->host = (spi_host_device_t)s.board.host;
   out->cs = (gpio_num_t)s.board.cs;
@@ -338,6 +342,7 @@ esp_err_t spi_bus_add_device(spi_host_device_t host, const spi_device_interface_
   if (!cfg || !handle || (int)host < 0 || (int)host > 2) return ESP_ERR_INVALID_ARG;
   if (!s.bus_up[host]) return ESP_ERR_INVALID_STATE;
   if (cfg->clock_speed_hz <= 0 || cfg->spics_io_num >= NPINS) return ESP_ERR_INVALID_ARG;
+  if (s.fail_add) return ESP_ERR_NO_MEM;
   s.spi.devices++;
   s.spi.dev_mode = cfg->mode;
   s.spi.dev_clock_hz = cfg->clock_speed_hz;
@@ -381,6 +386,21 @@ esp_err_t spi_device_polling_transmit(spi_device_handle_t h, spi_transaction_t *
   }
   return ESP_OK;
 }
+
+esp_err_t spi_bus_free(spi_host_device_t host) {
+  if ((int)host < 0 || (int)host > 2) { s.spi.bus_free_refused++; return ESP_ERR_INVALID_ARG; }
+  if (!s.bus_up[host] || (s.dev_up && s.spi.host == (int)host)) {
+    s.spi.bus_free_refused++;
+    return ESP_ERR_INVALID_STATE;
+  }
+  s.bus_up[host] = false;
+  s.spi.bus_frees++;
+  apply_pads();
+  return ESP_OK;
+}
+
+void mcp_fake_idf_fail_add_device(bool fail) { s.fail_add = fail; }
+bool mcp_fake_idf_bus_up(int host) { return host >= 0 && host <= 2 && s.bus_up[host]; }
 
 mcp_fake_idf_spi_t mcp_fake_idf_spi(void) { return s.spi; }
 
@@ -586,8 +606,9 @@ void mcp_fake_idf_advance_us(uint64_t us) { idf_advance_to(mcp_fake_now_ns() + u
 
 void *heap_caps_calloc(size_t n, size_t size, uint32_t caps) {
   (void)caps;
+  s.alloc_calls++;
+  if (s.fail_from && s.alloc_calls >= s.fail_from) return NULL;
   s.allocs++;
-  if (s.fail_from && s.allocs >= s.fail_from) return NULL;
   return calloc(n, size);
 }
 

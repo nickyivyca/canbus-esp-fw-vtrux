@@ -120,6 +120,9 @@ MUTANTS = [
      "g.foreign_next_ns <= g.t_ns) return;\n  if (g.regs[MCP_R_EFLG] & MCP_EFLG_TXBO) return;",
      "g.foreign_next_ns <= g.t_ns) return;"),
     ("no TXWAR", "if (tec >= 96) e |= MCP_EFLG_TXWAR;", "(void)0;"),
+    ("no RXWAR", "if (rec >= 96) e |= MCP_EFLG_RXWAR;", "(void)0;"),
+    ("RXWAR from TEC", "if (rec >= 96) e |= MCP_EFLG_RXWAR;", "if (tec >= 96) e |= MCP_EFLG_RXWAR;"),
+    ("RXEP late", "if (rec >= 128) e |= MCP_EFLG_RXEP;", "if (rec >= 136) e |= MCP_EFLG_RXEP;"),
     ("TXEP late", "if (tec >= 128) e |= MCP_EFLG_TXEP;", "if (tec >= 136) e |= MCP_EFLG_TXEP;"),
     ("no ERRIF on an EFLG change",
      "if (e != g.regs[MCP_R_EFLG]) g.regs[MCP_R_CANINTF] |= MCP_INTF_ERRIF;", "(void)0;"),
@@ -238,6 +241,16 @@ IDF_MUTANTS = [
     ("the other core's loop at half the period", "s.act_next_ns += (uint64_t)s.act_period_us * 1000ull;",
      "s.act_next_ns += (uint64_t)s.act_period_us * 500ull;"),
     ("misused signals not counted", "if (out_inv || oen_inv || sig != SIG_GPIO_OUT_IDX) s.sig_misuse++;", "(void)0;"),
+    ("a TWAI port answered as no port",
+     "if (board_can_kind(port) != BOARD_CAN_SPI) return ESP_ERR_NOT_SUPPORTED;",
+     "if (board_can_kind(port) != BOARD_CAN_SPI) return ESP_ERR_INVALID_ARG;"),
+    ("a failed allocation counted",
+     "if (s.fail_from && s.alloc_calls >= s.fail_from) return NULL;\n  s.allocs++;",
+     "s.allocs++;\n  if (s.fail_from && s.alloc_calls >= s.fail_from) return NULL;"),
+    ("add_device never fails", "if (s.fail_add) return ESP_ERR_NO_MEM;", "(void)0;"),
+    ("a bus freed with its device on it", "if (!s.bus_up[host] || (s.dev_up && s.spi.host == (int)host)) {",
+     "if (!s.bus_up[host]) {"),
+    ("a freed bus stays up", "  s.bus_up[host] = false;\n  s.spi.bus_frees++;", "  s.spi.bus_frees++;"),
 ]
 
 

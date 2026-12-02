@@ -71,8 +71,14 @@ typedef struct {
   uint32_t trans_flags;        /* made with any SPI_TRANS_* flag */
   uint32_t trans_unrouted;     /* made while CS, SCK or MOSI was not the peripheral's */
   uint32_t trans_during_other; /* made while the other core's transaction ran */
+  uint32_t bus_frees;          /* spi_bus_free() calls that freed a bus */
+  uint32_t bus_free_refused;   /* refused: not initialised, or a device still on it */
 } mcp_fake_idf_spi_t;
 mcp_fake_idf_spi_t mcp_fake_idf_spi(void);
+/* The next spi_bus_add_device() calls fail with ESP_ERR_NO_MEM, as ESP-IDF's
+ * does when it cannot allocate the device; false ends it. */
+void mcp_fake_idf_fail_add_device(bool fail);
+bool mcp_fake_idf_bus_up(int host);
 
 /* ---- gpio --------------------------------------------------------------- */
 uint32_t mcp_fake_idf_gpio_configs(void);
@@ -124,9 +130,10 @@ uint64_t mcp_fake_idf_delay_us_total(void);
 uint32_t mcp_fake_idf_task_delays(void);
 uint64_t mcp_fake_idf_task_delay_ms_total(void);
 uint32_t mcp_fake_idf_logs(void);
-uint32_t mcp_fake_idf_allocs(void);
-uint32_t mcp_fake_idf_frees(void);
-/* Allocation number n (from 1) and after fail; 0 never. */
+uint32_t mcp_fake_idf_allocs(void);         /* allocations made: failed ones not counted */
+uint32_t mcp_fake_idf_frees(void);          /* heap_caps_free() of a pointer, not NULL */
+/* heap_caps_calloc() call number n (from 1) and every one after fail; 0
+ * never. */
 void mcp_fake_idf_fail_alloc_from(uint32_t n);
 
 #ifdef __cplusplus

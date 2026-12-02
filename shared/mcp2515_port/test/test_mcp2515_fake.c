@@ -143,6 +143,10 @@ static void case_register_file(void) {
   wr(MCP_R_TXB0CTRL + 1, 0xF0);
   bm(MCP_R_TXB0CTRL + 1, 0x01, 0x01);
   CHECK(rd(MCP_R_TXB0CTRL + 1) == 0x01, "...which clears the other bits too");
+  /* TXBO left out of the first write: a TXBO written would start a recovery
+   * that recomputes the flags and hides the write. */
+  wr(MCP_R_EFLG, 0x1F);
+  CHECK(rd(MCP_R_EFLG) == 0x00, "EFLG: the counter flags are not writable");
   wr(MCP_R_EFLG, 0xFF);
   CHECK(rd(MCP_R_EFLG) == 0xC0, "EFLG: only RX1OVR and RX0OVR are writable");
   CHECK(rd(0x3E) == rd(MCP_R_CANSTAT) && rd(0x7F) == rd(MCP_R_CANCTRL), "CANSTAT, CANCTRL mirrored");
@@ -322,6 +326,24 @@ static void case_no_ack(void) {
   CHECK(mcp_fake_delivered() == 1, "acknowledged again: the frame goes");
   CHECK(mcp_fake_reg(MCP_R_TEC) == 127 && (rd(MCP_R_EFLG) & MCP_EFLG_TXEP) == 0,
         "a success lowers TEC by 1 (127), and TXEP follows TEC");
+}
+
+/* p49 Register 6-6 (EFLG): RXWAR at REC >= 96, EWARN at TEC or REC >= 96,
+ * RXEP at REC >= 128. */
+static void case_receive_errors(void) {
+  up(MCP_MODE_NORMAL);
+  mcp_fake_inject_receive_errors(95);
+  CHECK(mcp_fake_reg(MCP_R_REC) == 95 && (rd(MCP_R_EFLG) & (MCP_EFLG_RXWAR | MCP_EFLG_EWARN)) == 0,
+        "REC 95: no warning");
+  mcp_fake_inject_receive_errors(1);
+  CHECK((rd(MCP_R_EFLG) & (MCP_EFLG_RXWAR | MCP_EFLG_EWARN | MCP_EFLG_TXWAR)) ==
+            (MCP_EFLG_RXWAR | MCP_EFLG_EWARN),
+        "REC 96: RXWAR and EWARN, not TXWAR");
+  CHECK((rd(MCP_R_EFLG) & MCP_EFLG_RXEP) == 0, "REC 96: not error-passive");
+  mcp_fake_inject_receive_errors(32);
+  CHECK((rd(MCP_R_EFLG) & MCP_EFLG_RXEP) != 0, "REC 128: RXEP");
+  CHECK((rd(MCP_R_CANINTF) & (MCP_INTF_MERRF | MCP_INTF_ERRIF)) == (MCP_INTF_MERRF | MCP_INTF_ERRIF),
+        "MERRF, and ERRIF from EFLG changing");
 }
 
 static void case_bus_off(void) {
@@ -828,7 +850,7 @@ static const struct { const char *name; case_fn fn; } k_cases[] = {
     {"register_file", case_register_file}, {"cnf", case_cnf}, {"rate_mismatch", case_rate_mismatch},
     {"tx_engine", case_tx_engine}, {"tiebreak", case_tiebreak}, {"txp", case_txp},
     {"same_id", case_same_id}, {"abort_on_wire", case_abort_on_wire},
-    {"abort_waiting", case_abort_waiting}, {"no_ack", case_no_ack}, {"bus_off", case_bus_off},
+    {"abort_waiting", case_abort_waiting}, {"no_ack", case_no_ack}, {"receive_errors", case_receive_errors},{"bus_off", case_bus_off},
     {"abort_bound", case_abort_bound}, {"unexplained", case_unexplained}, {"spi_time", case_spi_time},
     {"frame_bits", case_frame_bits}, {"stamp", case_stamp}, {"reselect", case_reselect},
     {"int", case_int}, {"reload", case_reload}, {"load_d0", case_load_d0}, {"rx", case_rx},

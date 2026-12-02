@@ -260,10 +260,12 @@ static void eflg_set(uint8_t e) {
  * TXWAR silicon, the interposer's C9). */
 static void refresh_error_flags(void) {
   uint8_t e = (uint8_t)(g.regs[MCP_R_EFLG] &
-                        ~(MCP_EFLG_EWARN | MCP_EFLG_TXEP | MCP_EFLG_RXEP | MCP_EFLG_TXWAR));
+                        ~(MCP_EFLG_EWARN | MCP_EFLG_TXEP | MCP_EFLG_RXEP | MCP_EFLG_TXWAR |
+                          MCP_EFLG_RXWAR));
   const uint8_t tec = g.regs[MCP_R_TEC], rec = g.regs[MCP_R_REC];
   if (tec >= 96 || rec >= 96) e |= MCP_EFLG_EWARN;
   if (tec >= 96) e |= MCP_EFLG_TXWAR;
+  if (rec >= 96) e |= MCP_EFLG_RXWAR;
   if (tec >= 128) e |= MCP_EFLG_TXEP;
   if (rec >= 128) e |= MCP_EFLG_RXEP;
   eflg_set(e);

@@ -130,7 +130,10 @@ static void case_board(void) {
         board_can_kind(2) == BOARD_CAN_NONE, "board: 2 ports, 0 TWAI, 1 SPI");
   CHECK(board_spi_can(1, &b) == ESP_OK && b.host == SPI2_HOST && b.cs == 10 && b.sck == 12 && b.miso == 13 &&
         b.mosi == 11 && b.irq == 3 && b.crystal_hz == 16000000u, "board: the x2's port 1 on SPI2");
-  CHECK(board_spi_can(0, &b) == ESP_ERR_INVALID_ARG, "board: port 0 is not SPI");
+  CHECK(board_spi_can(0, &b) == ESP_ERR_NOT_SUPPORTED, "board: port 0 is not SPI (the x2's answer)");
+  CHECK(board_spi_can(2, &b) == ESP_ERR_INVALID_ARG && board_spi_can(-1, &b) == ESP_ERR_INVALID_ARG &&
+            board_spi_can(1, NULL) == ESP_ERR_INVALID_ARG,
+        "board: no such port, or no out");
 }
 
 static void case_spi(void) {
@@ -178,6 +181,34 @@ static void case_spi(void) {
     dev.clock_speed_hz = 1000000;
     dev.spics_io_num = 10;
     CHECK(spi_bus_add_device(SPI2_HOST, &dev, &h) == ESP_ERR_INVALID_STATE, "spi: a device with no bus refused");
+    CHECK(spi_bus_free(SPI2_HOST) == ESP_ERR_INVALID_STATE && mcp_fake_idf_spi().bus_free_refused == 1,
+          "spi: freeing a bus not initialised refused");
+  }
+  fresh();
+  {
+    spi_bus_config_t bus;
+    spi_device_interface_config_t dev;
+    spi_device_handle_t h;
+    memset(&bus, 0, sizeof bus);
+    bus.mosi_io_num = 11; bus.miso_io_num = 13; bus.sclk_io_num = 12;
+    bus.quadwp_io_num = bus.quadhd_io_num = -1;
+    memset(&dev, 0, sizeof dev);
+    dev.clock_speed_hz = 1000000;
+    dev.spics_io_num = 10;
+    dev.queue_size = 1;
+    CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_DISABLED) == ESP_OK && mcp_fake_idf_bus_up(SPI2_HOST),
+          "spi: bus up");
+    mcp_fake_idf_fail_add_device(true);
+    CHECK(spi_bus_add_device(SPI2_HOST, &dev, &h) == ESP_ERR_NO_MEM && mcp_fake_idf_spi().devices == 0,
+          "spi: add_device made to fail");
+    CHECK(spi_bus_free(SPI2_HOST) == ESP_OK && !mcp_fake_idf_bus_up(SPI2_HOST) &&
+              mcp_fake_idf_spi().bus_frees == 1,
+          "spi: the bus freed");
+    CHECK(spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_DISABLED) == ESP_OK, "spi: and initialised again");
+    mcp_fake_idf_fail_add_device(false);
+    CHECK(spi_bus_add_device(SPI2_HOST, &dev, &h) == ESP_OK, "spi: add_device works again");
+    CHECK(spi_bus_free(SPI2_HOST) == ESP_ERR_INVALID_STATE && mcp_fake_idf_bus_up(SPI2_HOST),
+          "spi: a bus with its device on it not freed");
   }
   fresh();
   {
@@ -407,6 +438,13 @@ static void case_heap_log(void) {
   mcp_fake_idf_fail_alloc_from(2);
   q = heap_caps_calloc(1, 1, MALLOC_CAP_8BIT);
   CHECK(q == NULL, "the second allocation made to fail");
+  CHECK(mcp_fake_idf_allocs() == 1, "a failed allocation is not counted as one made");
+  q = heap_caps_calloc(1, 1, MALLOC_CAP_8BIT);
+  CHECK(q == NULL, "and every one after it");
+  mcp_fake_idf_fail_alloc_from(0);
+  q = heap_caps_calloc(1, 1, MALLOC_CAP_8BIT);
+  CHECK(q != NULL && mcp_fake_idf_allocs() == 2, "0: none fails");
+  heap_caps_free(q);
   ESP_LOGI("t", "x %d", 1);
   ESP_LOGE("t", "y");
   CHECK(mcp_fake_idf_logs() == 2, "ESP_LOGx counted");

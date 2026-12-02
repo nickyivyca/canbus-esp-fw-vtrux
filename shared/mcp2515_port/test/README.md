@@ -14,6 +14,8 @@ Page numbers `p<n>` are the PDF's own, as in that model.
     make -C shared/mcp2515_port/test run      # the fake's own tests, chip and ESP-IDF side
     make -C shared/mcp2515_port/test mutants  # every mutant of the fake must fail its tests
     make -C shared/mcp2515_port/test cxx      # the fake compiled as C++11
+    make -C shared/mcp2515_port/test port     # the port's cases on the fake, on three chips
+    make -C shared/mcp2515_port/test switch-rows  # the build-switch tables, with their can-fails
 
 gcc and g++; `run` builds under ASan and UBSan. The binaries go to
 `scratch/mcp2515_port-test/` and the mutants to
@@ -29,10 +31,12 @@ scratch").
 | `mcp2515_fake.h`, `mcp2515_fake.c` | the chip: its register file, the SPI instructions byte by byte and edge by edge, the transmit engine, the receive buffers, the error counters and bus-off, the clock, the knobs below, and `mcp_fake_assumptions()`, what each behaviour rests on |
 | `mcp_fake_idf.h`, `mcp_fake_idf.c` | the ESP-IDF calls the port makes, answered on the chip ("The ESP-IDF calls" below) |
 | `host/` | the ESP-IDF headers those calls need, for a host build; `host/README.md` |
-| `test_mcp2515_fake.c` | the chip's own tests: 31 cases, 167 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
-| `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 60 checks |
+| `test_mcp2515_fake.c` | the chip's own tests: 32 cases, 173 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
+| `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 71 checks |
+| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 63 on the S3 and the C3 builds, 52 on the build for a two-core chip M12's stop does not know |
+| `test_switch_rows.py` | the build-switch tables, `../vtrux_checks.json` and `../../can_port/vtrux_checks.json` (shared/tools R20): the names R20's scanner finds are the tables' names; each test-only row's symbols defined with its switch and absent without, in the port's object built on the host; `--can-fail` refuses five broken tables |
 | `test_conformance.c` | the board's conformance sequence (`../test_app/main/conformance.c`, C1 to C16) on the fake: prints the fake's transcript, the one the board's is diffed against, and checks 86 of its lines and the sequence's own behaviour. C1 to C13 give the same lines as the interposer's C++ fake at `843558ae`, but C4's `TXB0CTRL.dirtied`: 0x00 here, as on silicon (ABTF, MLOA and TXERR are read-only), 0x70 there |
-| `mutate.py` | 102 mutants, one behaviour each: 69 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 33 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails |
+| `mutate.py` | 110 mutants, one behaviour each: 72 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 38 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails |
 | `Makefile` | the builds above |
 | `README.md` | this |
 
@@ -120,7 +124,10 @@ answered on the chip:
 - **SPI:** `spi_bus_initialize()` and `spi_bus_add_device()` record the
   host, pins, DMA, mode, clock, CS and queue size (`mcp_fake_idf_spi()`); a
   second initialisation of a host, or a device on a bus not initialised, is
-  refused. `spi_device_polling_transmit()` drives CS low, then each bit at
+  refused. `spi_bus_free()`, which a failed setup calls, frees a bus with
+  no device on it and refuses any other; `mcp_fake_idf_fail_add_device()`
+  makes `spi_bus_add_device()` fail with `ESP_ERR_NO_MEM`.
+  `spi_device_polling_transmit()` drives CS low, then each bit at
   the device's clock (MOSI set, SCK up, MISO sampled, SCK down), then CS
   high, through the pads, so the chip sees every edge. A transaction made
   with a `SPI_TRANS_*` flag, in part bytes, or while a pad is not the
@@ -157,10 +164,14 @@ answered on the chip:
   `mcp_fake_idf_advance_us()` move the chip's clock, the other core's SPI
   included; `esp_timer_get_time()` (weak, so a build may keep its own) and
   `esp_cpu_get_cycle_count()` (240 MHz) read it.
-- **The rest:** `heap_caps_calloc()` and `ESP_LOGx` are counted, and
+- **The rest:** `heap_caps_calloc()` (only the allocations made),
+  `heap_caps_free()` and `ESP_LOGx` are counted, and
   `mcp_fake_idf_fail_alloc_from()` makes allocations fail. `board.h`'s
   `board_can_ports()`, `board_can_kind()` and `board_spi_can()` answer from
-  `mcp_fake_idf_set_board()`, by default the x2's port 1 on SPI2.
+  `mcp_fake_idf_set_board()`, by default the x2's port 1 on SPI2;
+  `board_spi_can()` of a TWAI port answers "not supported" and of no port
+  "invalid argument", as the x2's `board.c` does. `host/sdkconfig.h` and
+  `host/soc/soc_caps.h` give the target from `-DMCP_FAKE_TARGET`.
 
 **One build with the TWAI fake.** `mcp_fake_idf.c` defines
 `esp_rom_delay_us()`, `esp_cpu_stall()`, `esp_cpu_unstall()`,
@@ -169,7 +180,52 @@ answered on the chip:
 with both fakes, such as the charge-interposer's host_bridge once the port
 is adopted, needs one of them to give way. That is not settled yet.
 
-## Not yet
+## The port's cases
 
-The port's cases on this fake, with their can-fails, come when the port's
-code lands.
+`test_port_on_fake.c`, written from `../SPEC.md` and `../include/mcp2515_port.h`,
+not from the port's code. Each case runs in a process of its own, because
+the port is set up once per program. Built against the port, can_port's
+`can_port.c` and its restart stop (C7), with no TWAI driver, three times:
+`MCP_FAKE_TARGET` 0 (the S3), 1 (the C3, one core) and 2 (a two-core chip
+the stop does not know, where only its refusal is a case).
+
+- **M2:** setup's refusals, each keeping nothing; the SPI bus, device and
+  INT pin from the board; a failed allocation or device keeping nothing, the
+  bus freed; a bus already taken; each of the four bit rates read from CNF
+  and sent.
+- **M3, M4:** the reset and the oscillator wait, the receive interrupts
+  only, rollover, every identifier; a reset at every bring-up; a late mode;
+  the failed step (mode, reset) with the port down, inside 1 s; listen-only;
+  internal loopback, nothing on the wire; the teardown's counts and silence;
+  mode changes, none for the same mode, recorded while down.
+- **M5, M6:** a send takes no SPI and no time, the ring-full and other
+  refusals counted apart; the stamp is the last pass's; no delay call in any
+  pass; a stuck INT ends the pass; nothing while down; frames waiting cost a
+  pass no more transactions than an idle one.
+- **M7:** TXP equal and same-identifier order under each of the four
+  tie-breaks; nothing loaded behind a held frame; the hold kept through an
+  abandon; free buffers loaded from the ring in order.
+- **M8:** aged at the head and failed in a buffer, each counted once; the
+  bound from the stamp, not the load; late with the abort's worst case (so a
+  read of TXnIF before the bound counts it failed); failed; unexplained;
+  retries inside the bound, no one-shot.
+- **M9, M10:** the status before setup; the receive ring full; the overruns
+  at most once per buffer per pass, apart from the bus errors; the error
+  flags, TEC and REC; every count monotonic across a teardown, bring-up and
+  mode change; the flush; bus-off counted once per episode.
+- **M11:** both buffers; a frame arriving during the buffer 0 read, in the
+  gap after it, and when buffer 0 frees; a 4 s soak of frames and passes at
+  random times, delivered in order, the gaps equal to the chip's losses;
+  remote frames dropped or kept.
+- **M12, C7:** not set up, set up and not up, another port; idle (ABAT read
+  back, mode and acknowledgement kept, no reset, 1 ms, the stall first, the
+  report's other fields 0); pending buffers' TXREQ reported and nothing sent
+  after; the other core's transaction cut and its partial write discarded;
+  the other core silent after the stall; already stalled; from core 1; at
+  1 MHz SPI; through `can_port_restart_stop()`; refused on the unknown chip.
+- **M13 and can_port:** no allocation after setup; the waits inside 1 s with
+  modes refused; the port as a can_port backend.
+
+**Not yet:** the cases' can-fails. As `shared/twai_port/test` does for T12
+and the switch, they are to be a stand-in port written from the spec, with
+one broken rule at a time, each caught by a check.

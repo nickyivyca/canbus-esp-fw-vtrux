@@ -10,9 +10,19 @@
       "reason": "CMakeLists.txt defines it on the component, 1 when the build has the component with include/twai_port.h and 0 when it has none; can_port_restart.c then passes a TWAI port's stop to twai_port or answers \"not supported\" (C7)",
       "kind": "computed value"
     },
+    "CAN_PORT_HAVE_MCP2515_PORT": {
+      "class": "not a switch",
+      "reason": "CMakeLists.txt defines it on the component, 1 when the build has the component with include/mcp2515_port.h and 0 when it has none; can_port_restart.c then passes an SPI port's stop to mcp2515_port (its M12) or answers \"not supported\" (C7)",
+      "kind": "computed value"
+    },
     "c_dir": {
       "class": "not a switch",
-      "reason": "CMakeLists.txt's board and TWAI driver search: each build component's COMPONENT_DIR, from idf_component_get_property() inside the loop (shared/boards B2, B5; C7)",
+      "reason": "CMakeLists.txt's board, TWAI driver and MCP2515 driver search: each build component's COMPONENT_DIR, from idf_component_get_property() inside the loop (shared/boards B2, B5; C7)",
+      "kind": "computed value"
+    },
+    "can_port_mcp2515_count": {
+      "class": "not a switch",
+      "reason": "CMakeLists.txt's MCP2515 driver search: list(LENGTH) of the components with include/mcp2515_port.h, at most 1, which sets CAN_PORT_HAVE_MCP2515_PORT (C7)",
       "kind": "computed value"
     },
     "can_port_board_count": {

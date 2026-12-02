@@ -19,7 +19,8 @@ code to test.
 | `mcp2515_port_priv.h` | between the two: setup hands the restart stop the pins of the port it set up |
 | `CMakeLists.txt`, `idf_component.yml` | the component; the board found by its `include/board_pins.h`, as `vtrux/twai_port` does; the two build switches |
 | `unit/` | the unit tests and their mutants (`unit/README.md`) |
-| `test/` | the one host fake of the MCP2515 (M14), its own tests and mutants; `test/README.md` |
+| `test/` | the one host fake of the MCP2515 (M14), its own tests and mutants, and the port's cases on it; `test/README.md` |
+| `vtrux_checks.json` | the component's build-switch table (`shared/tools` R20) |
 | `test_app/` | the chip's conformance measurement on the board, with the internal loopback check (M14); `test_app/README.md` |
 
 The implementor adds the code, and the tester adds `test/`, `test_app/` and
