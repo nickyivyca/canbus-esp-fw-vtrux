@@ -3,8 +3,8 @@
  * 3), behind the B5 interface in board.h.
  *
  * Two CAN ports: port 0 is the S3's TWAI, TX GPIO7, RX GPIO6; port 1 is an
- * MCP2515 on SPI3, CS GPIO10, SCK GPIO12, MISO GPIO13, MOSI GPIO11, INT
- * GPIO3 (active low), 16 MHz crystal. Both MCP2562 transceivers have STBY
+ * MCP2515 on SPI2, CS GPIO10, SCK GPIO12, MISO GPIO13, MOSI GPIO11 (SPI2's
+ * own IO MUX pins), INT GPIO3 (active low), 16 MHz crystal. Both MCP2562 transceivers have STBY
  * hardwired, so neither port has a standby line.
  */
 #include <stddef.h>
@@ -59,7 +59,7 @@ esp_err_t board_spi_can(int port, board_spi_can_t *out)
         return ESP_ERR_NOT_SUPPORTED;
     }
     out->controller = BOARD_SPI_CAN_MCP2515;
-    out->host       = SPI3_HOST;    /* arduino-esp32's HSPI on the S3 */
+    out->host       = SPI2_HOST;    /* the four SPI pins are its IO MUX pins */
     out->cs         = (gpio_num_t)MCP2515_CS_GPIO_NUM;
     out->sck        = (gpio_num_t)MCP2515_SCK_GPIO_NUM;
     out->miso       = (gpio_num_t)MCP2515_MISO_GPIO_NUM;

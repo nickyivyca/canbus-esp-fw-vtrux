@@ -13,8 +13,8 @@
 #define TWAI_TX_GPIO_NUM            7
 #define TWAI_RX_GPIO_NUM            6
 
-/* CAN port 1: an MCP2515 on SPI3, through the GPIO matrix. INT is active low.
- * Its MCP2562 has STBY hardwired too. */
+/* CAN port 1: an MCP2515 on SPI2. CS, SCK, MISO and MOSI are SPI2's own IO
+ * MUX pins. INT is active low. Its MCP2562 has STBY hardwired too. */
 #define MCP2515_CS_GPIO_NUM         10
 #define MCP2515_SCK_GPIO_NUM        12
 #define MCP2515_MISO_GPIO_NUM       13

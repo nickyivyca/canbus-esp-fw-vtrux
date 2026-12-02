@@ -52,7 +52,7 @@ typedef struct {
 esp_err_t board_twai_pins(int port, board_twai_pins_t *out);
 
 /* The controller, SPI host, pins and crystal, for an SPI CAN port.
- * x2: port 1, an MCP2515 on SPI3. */
+ * x2: port 1, an MCP2515 on SPI2. */
 typedef enum {
     BOARD_SPI_CAN_MCP2515,
 } board_spi_can_controller_t;
