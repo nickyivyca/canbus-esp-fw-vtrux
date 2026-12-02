@@ -436,6 +436,24 @@ verification"; charge-interposer reviewer, 2026-10-31).
   does not report how many frames its clear removed. Each errs toward "a
   bridged frame that failed to reach the vehicle", never the reverse
   (user, 2026-11-28).
+- **A known limit: a failed attempt at TEC 0** (user, 2026-12-01, in the
+  charge-interposer reviewer's session):
+  - **The rule:** since `0ea27b74`, a head frame in transmission also
+    needs the transmit error counter (TEC) to have fallen or stayed at 0
+    before it counts as sent. A success lowers TEC by 1, to no less
+    than 0. A failed attempt raises it by 8.
+  - **What exposed the need for TEC:** T19 run `bench_t19_f5e2b589`,
+    switchloop-noack (`VERIFICATION.md`). Over 20 switches whose head
+    attempt nobody acknowledged, the driver counted 1 bus error, while
+    TEC rose by 8 at each.
+  - **The limit:** some failed attempts leave TEC as it was, such as a
+    stuff error during arbitration (ISO 11898-1). If TEC is 0 and the
+    driver counts no bus error for such an attempt, the frame counts as
+    sent, although it never reached the vehicle. This errs the other way
+    from the item above.
+  - **Why it stays:** at TEC 0 a success leaves the same register state.
+    Counting those frames as removed would count most sends on a healthy
+    bus as failed.
 - **Status:** validated for the frames queued behind the head; basis
   pending for the abort and the wait: T19's no-acknowledge measurement on
   the S3, of what an abort does during an attempt.
