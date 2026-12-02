@@ -155,8 +155,8 @@ Requirements are numbered T1 to T19. The numbers are stable.
   other core is not started again: the restart follows (added 2026-11-27,
   user). It does not reset that core before it stalls it: on the S3, that
   reset made every restart hang until a watchdog reset (user, 2026-12-01,
-  replacing the reset of 2026-11-28). A core already stalled at entry is left as it
-  is (added 2026-11-28, user).
+  replacing the reset of 2026-11-28). A core already stalled at entry is
+  left as it is (added 2026-11-28, user).
 - **T13. The test app.** `twai_port/test_app/` holds the transmit-abort
   probe, moved from gen-inhibit's `gi_txabort_probe.c`: a measurement of
   what the chip's abort command does to a frame awaiting arbitration, to
