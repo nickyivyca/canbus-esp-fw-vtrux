@@ -586,3 +586,76 @@ times on the Kvaser.
 | restart-idle and restart-core, error frames | PASS | 0 error frames in every window, in both runs. | both runs' `t19-s3probe.txt` |
 | `panic-noack` | PASS | `reset_reason` 4 in both runs. | both runs' `t19-s3probe.txt` |
 | The other arms | as in the entry above | `switch`, `held`, `switchloop-ack` and `switchloop-flood` PASS; `switch_fallbacks` 0 in held and in each switchloop arm; `switchloop-noack` FAIL (`head_sent` at 19 of 20, `held` 3); the six resetprobe arms RELEASED WITHOUT AN INTERRUPT; restart-queued and restart-noack `reset_reason` 7. | both runs' `t19-s3probe.txt` |
+
+## T19 on the X2's S3: the kept-driver switch and the restart stop, tag 2026.12.01 (charge-interposer tester, 2026-12-02 PST)
+
+**What it is evidence for:** T19's measurement on the ESP32-S3 of the
+transmit abort (T8), the restart stop (T12) and the kept-driver switch
+(T14, T15, T17, T18) with T14's fallback, the whole check with the T12
+restart arms (the charge-interposer reviewer's order, 2026-12-01: T19
+whole on the s3probe build of tag 2026.12.01; a PASS on T8, T12 and
+T14-T18 lets `S3_SUPPORTED` become 1). T16 is held (SPEC T16), so no arm
+judges a placement number. T13's measurements (`txabort`, m1-m3) are not
+in this check.
+**Code tested:** the component at tag 2026.12.01 (`ecc1b40e`: T12's stop
+stalls the other core with no core reset, and the T17 TEC rule), in the
+s3probe dev build of charge-interposer `843558ae` (charge-interposer/main,
+`twai_port`, `can_port` and `diag` pinned to that tag), made at
+`843558ae`: ELF sha256 `efcfb8a4...e5eec23`, app sha256
+`f4a20714...673b8289c5`, ESP-IDF v5.4.2. The run's start identify flashed
+it (4 writes verified) and read its `@HELLO` `elf_sha256` off the wire.
+**Check:** `charge-interposer/bench_drivers/bench_t19.py` at `843558ae`,
+check `b-s3probe/t19-s3probe` of `charge-interposer/bench_suite.py:bench`,
+run by the shared/bench chain runner (tag 2026.11.30) from a clean tracked
+tree. `bench_t19.py` at `843558ae` is the same blob as at `89da3730`
+(`e8cb8ccc`), so its self-test (OK) and can-fail (64 of 64 caught) at
+`89da3730` hold for it. The runner's premise was a passing whole emulated
+run on the same product digest, `a0318319...`: `emulated_sc_843558ae_r1`,
+PASS 84, KNOWN-FAIL 2, NOT-RUN 3, a resume of `emulated_sc_843558ae`. That
+first run gave PASS 77, KNOWN-FAIL 2, VOID 7, NOT-RUN 3. Each VOID was a
+simulator check judged PASS and then voided by the runner's isolation
+monitor: a process not the check's own held one of its allocated ports,
+and no foreign frame reached its buses. The holders had exited before they
+could be named. The resume ran the 7 again, and each passed with no
+isolation event. **Rig:** as in the entry for tag 2026.11.27.6. The WiCAN
+was unpowered (the run's supply output off for the whole run) and not on
+USB. **Host:** madhouse-debian, in `bench.slice`, the runner holding the
+bench lock. **Resource record:** clean over 05:24:15 to 05:27:35
+(`bench.slice` CPU pressure 0.3 % at most, no memory or IO pressure, 0.1
+major faults/s, longest gap 5 s). **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/bench_t19_843558ae/`:
+`record.json` (`a5bb615d...cb1b7`), `index.txt` (`7d4503d9...0dfd4`),
+`b-s3probe/t19-s3probe/t19-s3probe.txt` (`5326afc9...26a07`),
+`b-s3probe/t19-s3probe/check.log` (`1936a5b2...5027b`).
+
+The runner's verdict is PASS (the driver's exit 0): 12 judged arms passed
+and 6 resetprobe arms measured. Every row below is read from
+`t19-s3probe.txt`. Status bits and reset reasons as in the entry for tag
+2026.11.29.4.
+
+| Arm | Result | What was tested and observed |
+|---|---|---|
+| `info` (the premise) | PASS | Build `843558ae`, idf v5.4.2, no driver installed at boot, `regs` answers. |
+| `switch`, T14, T15 | PASS | Ack rig. To listen-only: `result` 0, `switch_us` 95, `rec_written` and `rec_read_back` 128, `regs` LOM 1, REC 128, driver installed. To normal: `switch_us` 20, `rec_read_back` 0. `switch_fallbacks` 0. |
+| `held`, T8, T17, T14 fallback | PASS | Noack rig. `switch to=lom n=8`: `held` 8, `status_at_reset` 0x2C, `head_aborted` true, `head_sent` false, `abort_wait_us` 196, `abort_timed_out` false, `driver_tx_stuck` false, `tec_read_back` 8. `hook` 8 entries, each tag once, `tx_discarded_switch` 8, `tx_failed` 0, `mtx_after` 0. The wait did not run out: `reinstalled` false, `switch_fallbacks` grew by 0. After the switch back on the ack rig, the Kvaser saw none of the 8 frames. |
+| `switchloop-ack`, n = 0, T15, T18 | PASS | Ack rig, the PCAN sending 0x5A6 (1062 frames). 20 switches, each `result` 0, rec right each time. 1028 frames received, every window non-empty, every loss counter 0, `bus_errors` 0, nothing held or discarded. `switch_fallbacks` 0. |
+| `switchloop-noack`, n = 4, T17, T18 | PASS | Noack rig. 40 switches, each `result` 0, rec right each time, `queued` 4 before each switch to listen-only, `queue_refused` 0. Each of the 20 switches to listen-only: `held` 4, `head_aborted` 1, `head_sent` 0, `reinstalled` 0. `status_at_reset` 0x2C, then 0x6C from the 11th, then 0x4C from the 15th. `tx_discarded_switch` 80, the sum of `held`. 6 frames received in the window before the first switch and none after; loss counters 0, `bus_errors` 0, `switch_fallbacks` 0. On tag 2026.11.29.4 this arm failed (`head_sent` at 19 of 20). |
+| `switchloop-flood`, n = 4, T17, T18 | PASS | Ack rig, the PCAN sending 0x100 back to back (19437 frames). 40 switches, each `result` 0, rec right each time. Each switch to listen-only: `held` 4, `head_aborted` 1, `head_sent` 0, `status_at_reset` 0x5C. `tx_discarded_switch` 80, the sum of `held`. 17122 frames received. MEASURED: `rx_lost_queue_full` 0, `rx_lost` 0, `bus_errors` 0, `switch_fallbacks` 0. |
+| `resetprobe-ts0-a1` | MEASURED | Noack rig. Entered at attempt 1, 261 us. `st_before` 0x40, `st_after_enter` 0x44, `st_reset` 0x44, `mtx_reset` 1. After the 1 ms wait: `st_wait` 0x44, `mtx_wait` 1, no transmit alert. Second frame: `twai_transmit()` 0, not out. RELEASED WITHOUT AN INTERRUPT. |
+| `resetprobe-ts0-a3` | MEASURED | As ts0-a1, entered at attempt 3, 4713 us; the same status readings. RELEASED WITHOUT AN INTERRUPT. |
+| `resetprobe-ts1-d20` | MEASURED | Entered 20 us after attempt 1's TS rise, 24 us. `st_before` 0x20, `st_after_enter` 0x14, `st_reset` 0x14, `mtx_reset` 1. `st_wait` 0x04, `mtx_wait` 1, no transmit alert. Second frame not out. RELEASED WITHOUT AN INTERRUPT. |
+| `resetprobe-ts1-d100` | MEASURED | As ts1-d20 at 100 us (104 us); the same status readings. RELEASED WITHOUT AN INTERRUPT. |
+| `resetprobe-lom` | MEASURED | Left in listen-only. Entered at attempt 1, 4160 us; status readings as ts0-a1. RELEASED WITHOUT AN INTERRUPT. |
+| `resetprobe-lom-abort` | MEASURED | As resetprobe-lom, with an abort: `ab_st_before` 0x44, `ab_st_after` 0x4C, `st_wait` 0x4C, `mtx_wait` 1, no transmit alert. RELEASED WITHOUT AN INTERRUPT. |
+| `restart-idle`, T12 | PASS | Ack rig. **`reset_reason` 3.** `g4`: `did_twai` 1, `in_reset` 0, `st_entry` 0x0C, `wait_us` 0, `timed_out` 0, `aborts` 0; stall record valid, core 1, other 0, `stall_called` 1, `stalled_at_entry` 0, `entered_reset` 1. 0 error frames in every window. The X2's USB port did not leave the bus; the boot line came at +106.0 ms from the restart answer. |
+| `restart-queued`, T8, T12 | PASS | Noack rig, n = 4. **`reset_reason` 3.** `g4`: `st_entry` 0x20, `tec` 48, `st_reset` 0x28, `wait_us` 1000, `timed_out` 1, `aborts` 1; stall record as restart-idle. |
+| `restart-noack`, T12 | PASS | Noack rig. **`reset_reason` 3.** `g4`: `st_entry` 0x20, `tec` 48, `st_reset` 0x20, `wait_us` 1000, `timed_out` 1, `aborts` 0; stall record as restart-idle. |
+| `restart-core`, T12 | PASS | Ack rig, the other core sending 0x7FB every 1000 us. **`reset_reason` 3.** `g4`: `st_entry` 0x0C, `wait_us` 0, `timed_out` 0; stall record as restart-idle. 0 error frames in every window; the port did not leave USB; boot line at +105.2 ms. |
+| `restart-flood`, T12 | PASS | Ack rig, the PCAN flooding 0x100. **`reset_reason` 3.** `g4`: `st_entry` 0x1C, `st_reset` 0x0D, `wait_us` 294, `timed_out` 0, `aborts` 0; stall record as restart-idle. **0 error frames** in every window, from before the answer to after the boot line; the port did not leave USB; boot line at +122.4 ms. |
+| `panic-noack`, T8, T12 | PASS | Noack rig, `abort()`. `reset_reason` 4. `g4`: `st_entry` 0x60, `tec` 128, `st_reset` 0x4C, `wait_us` 68, `timed_out` 0, `aborts` 1; stall record valid, `stalled_at_entry` 1, `stall_called` 0, `entered_reset` 1. |
+
+Against the runs on tag 2026.11.29.4 (the two entries above): the five
+restart arms then gave `reset_reason` 7 after the port left USB at about
++0.94 s to +1.13 s. On this tag each gives `reset_reason` 3, with the boot
+line at +105 ms to +122 ms and no USB port loss. restart-flood then gave
+2 error frames from the answer on; on this tag it gives 0.
