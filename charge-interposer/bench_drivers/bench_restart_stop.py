@@ -11,7 +11,13 @@ calls abort() 5 s after any boot but a panic restart), built beforehand by
 reset this script sends (run_scenario's SerialTap.reset_board(): the
 USB-Serial-JTAG chip reset, which runs no software and so no restart
 guard) gives two windows, each ended by the boot's power-up round (the
-first 0x7F4 of the boot, on the PCAN):
+first 0x7F4 of the boot, on the PCAN). A 0x7F4 is a boot's when its
+intp_t_in_state_s (the DBC's seconds in state, from 0 at the boot) is
+BOOT_TOL_S or more below the previous 0x7F4's plus the time between them:
+the periodic status frames the board sends in normal mode, as in phase ACK
+where the charger streams, are not boots (bench_item3_66b97fdd counted
+them as boots, 2026-12-02). The serial reset lines cannot place a boot: a
+USB chip reset delays them 0.4-0.9 s.
   hard    the chip reset to boot B1: no guard runs, so the MCP2515 is left
           as it was until the next bring-up resets it over SPI;
   crash   the fixture's abort() (its panic line on serial) to boot B2: the
@@ -84,7 +90,7 @@ RETRY_FACTOR = 10.0
 LAT_S = 0.020
 ACK_FRACTION = 0.9
 MIN_SENDS = 50
-BOOT_GAP_S = 1.0           # 0x7F4s closer than this belong to one boot
+BOOT_TOL_S = 2.0           # a boot's 0x7F4 count is this far below the expected
 LOOKBACK_S = 5.0           # the last charger frame is looked for this far back
 CYCLE_S = 22.0             # reset, boot, crash at +5 s, core dump, boot, settle
 SETTLE_S = 4.0
@@ -94,17 +100,33 @@ ANY_RESET = "rst:0x"
 
 
 # ---- judging (pure) ---------------------------------------------------------
+def t_in_state(data):
+    """0x7F4's intp_t_in_state_s (the DBC: bits 48-63, little-endian), or
+    None for a short frame."""
+    return data[6] | (data[7] << 8) if len(data) >= 8 else None
+
+
 def boots(can1, t0, t1):
-    """can1 [(host, id, err)]: the host time of each power-up round's first
-    0x7F4 in [t0, t1] (the board sends no status frame while its vehicle
-    port listens, so each burst is a boot)."""
-    out, last = [], None
-    for h, cid, err in sorted(can1):
-        if err or cid != 0x7F4 or not t0 <= h <= t1:
+    """can1 [(host, id, err, data)]: the host time of each boot's 0x7F4 in
+    [t0, t1]. A 0x7F4 is a boot's when its seconds in state is BOOT_TOL_S
+    or more below the previous 0x7F4's plus the host time between them,
+    or, with no 0x7F4 before it, at most BOOT_TOL_S. A state change also
+    restarts the count: it reads as a boot here, so its window has too
+    many boots and is VOID, never a false PASS."""
+    out, prev = [], None
+    for h, cid, err, data in sorted(can1, key=lambda r: r[0]):
+        if err or cid != 0x7F4:
             continue
-        if last is None or h - last >= BOOT_GAP_S:
+        t = t_in_state(data)
+        if t is None:
+            continue
+        if prev is None:
+            new = t <= BOOT_TOL_S
+        else:
+            new = t + BOOT_TOL_S < prev[1] + (h - prev[0])
+        prev = (h, t)
+        if new and t0 <= h <= t1:
             out.append(h)
-        last = h
     return out
 
 
@@ -364,7 +386,7 @@ def bench(a):
         if void:
             faults.append(void)
             raise RuntimeError("pcan")
-        can1 = [(r[1], r[2], bool(r[3])) for r in rows]
+        can1 = [(r[1], r[2], bool(r[3]), bytes(r[4])) for r in rows]
         stamped = diag_cadence.read_stamped(tap.stamped_path)
         chg = mapped(rx.rows)
         if chg is None:
@@ -375,8 +397,9 @@ def bench(a):
         sends = [(t, ok) for t, _s, ok in snd.log]
         with open(os.path.join(a.out, "rows.txt"), "w", encoding="utf-8") as f:
             f.write("# marks noack %s\n# marks ack %s\n" % (marks_n, marks_a))
-            for h, cid, err in can1:
-                f.write("pcan %.6f %X %d\n" % (h, cid, err))
+            for h, cid, err, data in can1:
+                f.write("pcan %.6f %X %d%s\n" % (h, cid, err, (" " + data.hex())
+                                                if 0x7F4 <= cid <= 0x7F7 else ""))
             for t in chg:
                 f.write("chg %.6f\n" % t)
             for t in ech_t:
@@ -418,18 +441,38 @@ def self_test():
         bad += not c
         print("%s %s" % ("ok   " if c else "FAIL ", what))
 
+    def st(secs):
+        return bytes([5, 0, 1, 0, 0xD2, 0, secs & 0xFF, secs >> 8])
+
     def can1_boots(*ts):
-        return [(t + k * 0.001, 0x7F4 + k, False) for t in ts for k in range(4)]
+        return [(t + k * 0.001, 0x7F4 + k, False, st(0)) for t in ts for k in range(4)]
 
     def retries(t0, t1, fps=3000.0):
         n = int((t1 - t0) * fps)
         return [t0 + i / fps for i in range(n)]
 
     # boots: one per burst, error rows and other ids ignored
-    rows = can1_boots(10.0, 16.0) + [(12.0, 0x7F4, True), (13.0, 0x123, False)]
+    rows = can1_boots(10.0, 16.0) + [(13.5, 0x7F4, True, st(0)),
+                                     (13.0, 0x123, False, st(0))]
     check(boots(rows, 0, 30) == [10.0, 16.0], "boots: one per power-up round")
-    check(boots(rows + [(10.2, 0x7F4, False)], 0, 30) == [10.0, 16.0],
-          "boots: a second 0x7F4 within BOOT_GAP_S is the same boot")
+    check(boots(rows + [(10.2, 0x7F4, False, st(0))], 0, 30) == [10.0, 16.0],
+          "boots: a 0x7F4 0.2 s after the boot's, still 0 s in state, is the same boot")
+    # phase ACK (bench_item3_66b97fdd): the periodic status frames, ~1.0 s
+    # apart with the seconds in state rising, are not boots; reset at 9.7,
+    # B1 10.0, crash boot B2 16.5; before B1 the board was 17 s in state
+    per = [(9.7 - 0.6 - k * 1.002, 0x7F4, False, st(17 - k)) for k in range(5)]
+    per += [(10.0 + k * 1.002, 0x7F4, False, st(k)) for k in range(1, 7)]
+    per += [(16.5 + k * 1.002, 0x7F4, False, st(k)) for k in range(1, 6)]
+    got = boots(per + can1_boots(10.0, 16.5), 0, 30)
+    check(got == [10.0, 16.5], "boots: periodic status frames are not boots -> %s" % got)
+    sc = [(t, c, e, st(0) if abs(t - 13.006) < 1e-6 else d) for t, c, e, d in per]
+    got = boots(sc + can1_boots(10.0, 16.5), 0, 30)
+    check(got == [10.0, 13.006, 16.5],
+          "boots: a count that restarts mid-run (a state change) reads as a boot -> %s" % got)
+    check(boots(per[:3], 0, 30) == [], "boots: a first 0x7F4 17 s in state is not a boot")
+    check(t_in_state(bytes.fromhex("05000100d2002c01")) == 300
+          and t_in_state(b"\x05\x00\x01") is None,
+          "boots: seconds in state is B6-B7 little-endian (the DBC's 48|16@1+)")
     # a whole cycle: reset at 9.7, B1 10.0, panic 15.0, B2 16.5
     stamped = [(9.75, "ESP-ROM:esp32s3 rst:0x15 (USB_UART_CHIP_RESET)"),
                (15.0, "abort() was called at PC 0x42001234"),
@@ -489,10 +532,22 @@ def self_test():
 
 # --can-fail (script_can_fail.py): each edit must make --self-test fail
 MUTANTS = [
-    ("boots: every 0x7F4 a boot", "        if last is None or h - last >= BOOT_GAP_S:",
-     "        if True:"),
-    ("boots: error rows counted", "        if err or cid != 0x7F4 or not t0 <= h <= t1:",
-     "        if cid != 0x7F4 or not t0 <= h <= t1:"),
+    ("boots: every 0x7F4 a boot", "            new = t + BOOT_TOL_S < prev[1] + (h - prev[0])",
+     "            new = True"),
+    ("boots: the old gap rule", "            new = t + BOOT_TOL_S < prev[1] + (h - prev[0])",
+     "            new = h - prev[0] >= 1.0"),
+    ("boots: no tolerance", "            new = t + BOOT_TOL_S < prev[1] + (h - prev[0])",
+     "            new = t < prev[1] + (h - prev[0])"),
+    ("boots: the count never restarts", "            new = t + BOOT_TOL_S < prev[1] + (h - prev[0])",
+     "            new = False"),
+    ("boots: a first 0x7F4 always a boot", "            new = t <= BOOT_TOL_S",
+     "            new = True"),
+    ("boots: a first 0x7F4 never a boot", "            new = t <= BOOT_TOL_S",
+     "            new = False"),
+    ("boots: the count read big-endian", "    return data[6] | (data[7] << 8) if",
+     "    return (data[6] << 8) | data[7] if"),
+    ("boots: error rows counted", "        if err or cid != 0x7F4:",
+     "        if cid != 0x7F4:"),
     ("margin: the first frame, not the last", "    last = before[-1]", "    last = before[0]"),
     ("noack: the crash judged the other way round",
      "        return (\"PASS\" if s >= S_MIN else \"FAIL\"), txt",
