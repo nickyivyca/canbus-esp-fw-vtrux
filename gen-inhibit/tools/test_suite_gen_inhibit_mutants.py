@@ -36,8 +36,11 @@ TEST = "test_suite_gen_inhibit.py"
 EXAMPLE = "suite_gen_inhibit.settings.example.json"   # the test reads it beside itself
 
 MUTANTS = [
+    # wican_read split out of wican_sha (the power cycle off wican_autoarm, 2026-12-01)
     ("identify WiCAN: an unreadable page is 'not this image'",
-     '''raise IdentifyError("the WiCAN's /gen_inhibit could not be read: %r" % (last,))''', 'return None'),
+     "        page = wican_read()\n        sha = page.get(",
+     "        try:\n            page = wican_read()\n        except IdentifyError:\n            return None\n"
+     "        sha = page.get("),
     ("identify WiCAN: a page without the hash is 'not this image'",
      '''raise IdentifyError("the WiCAN's page has no elf_sha256 (%r)" % (sha,))''', 'return None'),
     ("identify WiCAN: any hash string will do",
@@ -90,9 +93,9 @@ MUTANTS = [
     # the WiCAN's OTA is the core's flasher from 2026-11-16 (core 2026.11.16.5, FLASH-SPEC O11):
     # its dual-slot rules' mutants are the core's own (O13); here, the suite's wiring of it
     ("ota: the core's flasher gets no identify (dual-slot refused)",
-     "ota = OTA.make_flasher(identify=wican_sha, images=images)", "ota = OTA.make_flasher(images=images)"),
+     "OTA.make_flasher(identify=wican_sha, images=images)", "OTA.make_flasher(images=images)"),
     ("ota: the core's flasher gets no images (no build to restore)",
-     "ota = OTA.make_flasher(identify=wican_sha, images=images)", "ota = OTA.make_flasher(identify=wican_sha)"),
+     "OTA.make_flasher(identify=wican_sha, images=images)", "OTA.make_flasher(identify=wican_sha)"),
     ("ota: the WiCAN images' policy is not dual-slot", 'OTA_RETRY = "dual-slot"', 'OTA_RETRY = "none"'),
     ("join: identify's join is not made",
      "                    join_hotspot(settings)      # the backend settings.ota chooses (2026-11-16)\n",
@@ -439,6 +442,24 @@ MUTANTS = [
      '1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}, supply="cycles")]),'),
     ("C1r and C1: a wican_rt with wican_man's ELF is not refused",
      '    if images["wican_rt"].expect == images["wican_man"].expect:\n', '    if False:\n'),
+    # the power cycle before an OTA load off wican_autoarm (gen-inhibit reviewer, 2026-12-01)
+    ("cycle: never cycled", "            if marked is None or on != marked.expect:\n",
+     "            if True:\n"),
+    ("cycle: every readable board cycled", "            if marked is None or on != marked.expect:\n",
+     "            if marked is None or on is None:\n"),
+    ("cycle: no off time before the power-up", "            _sleep(CYCLE_OFF_S)\n", ""),
+    ("cycle: up at another setpoint", "got = c.power_up(SUPPLY.volts, SUPPLY.amps)",
+     "got = c.power_up(13.0, SUPPLY.amps)"),
+    ("cycle: without the runner's hold", "        if not held:\n            return done(False,",
+     "        if False:\n            return done(False,"),
+    ("cycle: no new boot needed", "if isinstance(up, int) and isinstance(up0, int) and up < up0:",
+     "if isinstance(up, int):"),
+    ("cycle: a failed cycle still loads", '            if not ok:\n                return dict(ok=False, phase="cycle"',
+     '            if False:\n                return dict(ok=False, phase="cycle"'),
+    ("cycle: the record keeps the read before as the one after", '                rec["after"] = OTA.state(p)\n',
+     '                rec["after"] = rec["before"]\n'),
+    ("cycle: the supply called under another pid", "SR.SC.Supply(ROLE, os.getpid(),",
+     "SR.SC.Supply(ROLE, os.getppid(),"),
 ]
 
 
