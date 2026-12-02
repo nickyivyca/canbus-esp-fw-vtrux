@@ -191,7 +191,7 @@ static ring_t s_tx;
 static uint32_t s_now_ms;       /* the last service pass's clock (M5) */
 static uint32_t s_clock_ms;     /* mcp2515_port_clock(), for the op's service */
 static txbuf_t s_buf[3];
-static bool s_head_deferred;    /* the ring's head has been held at least once */
+static bool s_head_deferred;    /* the ring's head has been held, and counted in hold_frames */
 static uint8_t s_eflg;          /* as the last service read it */
 static uint8_t s_last_eflg;     /* the last value counted, overrun flags masked */
 static bool s_bus_off;
@@ -832,7 +832,8 @@ static uint16_t age_head(void)
         }
         ring_pop(&s_tx, NULL);
         s_cnt.tx_aged++;
-        /* Never loaded, so not a held frame; the next head starts clean. */
+        /* Counted in hold_frames already if the hold stopped it (M7); the
+         * next head starts clean. */
         s_head_deferred = false;
         aged++;
     }
@@ -980,21 +981,23 @@ static void drain_tx(void)
         }
 
         /* M7, THE SAME-IDENTIFIER HOLD: the head stays, and nothing behind
-         * it is loaded, while its identifier is in a buffer. */
+         * it is loaded, while its identifier is in a buffer. A frame counts
+         * in hold_frames on the first pass the hold stops it, whether it is
+         * later loaded or aged (M7, M9). */
         if (id_held(head->m.identifier, head->m.extd != 0))
         {
             s_cnt.hold_passes++;
-            s_head_deferred = true;
+            if (!s_head_deferred)
+            {
+                s_cnt.hold_frames++;
+                s_head_deferred = true;
+            }
             break;
         }
 
         slot_t f;
         ring_pop(&s_tx, &f);
-        if (s_head_deferred)
-        {
-            s_cnt.hold_frames++;
-            s_head_deferred = false;
-        }
+        s_head_deferred = false;    /* the next head starts clean */
 #if defined(MCP2515_PORT_ORDER_WITNESS) && MCP2515_PORT_ORDER_WITNESS
         {
             /* The other buffers holding a requested frame now, from the
