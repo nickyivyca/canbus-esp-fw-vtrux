@@ -8,12 +8,34 @@
  * 12-1). Only RESET (0xC0) and READ (0x03) may ever go out: WRITE (0x02),
  * BIT MODIFY (0x05), LOAD TX BUFFER (0x40-0x45), RTS (0x80-0x87), READ RX
  * BUFFER (0x90-0x96), READ STATUS (0xA0) and RX STATUS (0xB0) never.
+ *
+ * The SPI host and pins expected are the answer of vtrux/x2's board.c at
+ * the version ../main/idf_component.yml takes (the Makefile's board_ref.o,
+ * every board_* name with a ref_ prefix), not a copy kept here, and not the
+ * board the code under test is linked with: a board with another host or
+ * pins fails the test (mutate.py's board mutants).
  */
+#include <stdio.h>
 #include <string.h>
 
+#include "board.h"
 #include "check.h"
 #include "fake_idf.h"
 #include "mcp2515_reset.h"
+
+esp_err_t ref_board_spi_can(int port, board_spi_can_t *out);
+
+/* A logged call whose fields start with `want` and end there or at a space:
+ * "cs=1" does not match a logged "cs=10". */
+static int logged(const char *want)
+{
+    size_t n = strlen(want);
+    for (int i = 0; i < fake_log_n; i++)
+        if (strncmp(fake_log[i], want, n) == 0
+            && (fake_log[i][n] == 0 || fake_log[i][n] == ' '))
+            return 1;
+    return 0;
+}
 
 static int allowed(int i)
 {
@@ -25,6 +47,16 @@ static int allowed(int i)
 int main(void)
 {
     uint8_t st = 0x55, ct = 0x55;
+    board_spi_can_t ref;
+    char want_bus[96], want_dev[48];
+
+    CHECK(ref_board_spi_can(1, &ref) == ESP_OK
+              && ref.controller == BOARD_SPI_CAN_MCP2515,
+          "the pinned board has no MCP2515 on port 1");
+    snprintf(want_bus, sizeof want_bus, "spi_bus_initialize %d sck=%d miso=%d mosi=%d",
+             (int)ref.host, (int)ref.sck, (int)ref.miso, (int)ref.mosi);
+    snprintf(want_dev, sizeof want_dev, "spi_add_device %d cs=%d",
+             (int)ref.host, (int)ref.cs);
 
     fake_reset();
     CHECK(mcp2515_reset_config(1, &st, &ct) == ESP_OK, "reset on port 1");
@@ -44,10 +76,10 @@ int main(void)
           (long long)(fake_spi_t[1] - fake_spi_t[0]));
     CHECK(fake_spi_clock_hz == 1000000 && fake_spi_mode == 0,
           "SPI %d Hz mode %d", fake_spi_clock_hz, fake_spi_mode);
-    CHECK(fake_log_find("spi_bus_initialize 2 sck=12 miso=13 mosi=11", 0) >= 0,
-          "the board's SPI3 pins not used");
-    CHECK(fake_log_find("spi_add_device 2 cs=10", 0) >= 0,
-          "the board's chip select not used");
+    CHECK(logged(want_bus),
+          "the pinned board's SPI host and pins not used (want \"%s\")", want_bus);
+    CHECK(logged(want_dev),
+          "the pinned board's chip select not used (want \"%s\")", want_dev);
 
     /* A chip that stays out of configuration mode is reported as it is. */
     fake_reset();

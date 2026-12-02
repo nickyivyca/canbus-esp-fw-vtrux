@@ -144,7 +144,7 @@ the port before any image runs.
 | `dependencies.lock` | the Component Manager's lock: the board at its tag |
 | `main/` | the app: start-up, console, MCP2515 reset; see `main/README.md` |
 | `components/` | `jam_pulse`, the pulse engine; see `components/README.md` |
-| `test/` | host tests on fakes and their mutants; see `test/README.md` |
+| `test/` | host tests on fakes, with the board layer from git at the version `main/idf_component.yml` takes, and their mutants; see `test/README.md` |
 | `VERIFICATION.md` | the bench and off-board test results for each build, against SPEC T8 and the bench checks below |
 
 ## Building

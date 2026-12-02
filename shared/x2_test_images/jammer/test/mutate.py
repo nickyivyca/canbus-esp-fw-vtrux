@@ -6,7 +6,14 @@ Each mutant breaks one behaviour of one source file by a text substitution
 that must match exactly once. The host tests (Makefile: test_jam_parse, the
 engine on its three builds, test_mcp2515_reset, test_main) are built against
 the mutated copy and must FAIL on every mutant; the unmutated sources must
-PASS first. A mutant that makes a test run away is stopped by the fakes'
+PASS first.
+
+The board mutants change a copy of the board the Makefile takes from git
+(vtrux/x2 at the version ../main/idf_component.yml names: board.c and
+include/board_pins.h) to another SPI host or other pins, and pass it as
+BOARD=. The jammer's sources follow that board, and the tests' expected
+host and pins come from the git board, so each must FAIL. An unchanged copy
+passed as BOARD= must PASS first, so a kill is not BOARD= itself failing. A mutant that makes a test run away is stopped by the fakes'
 runaway guard, or by the timeout here, and counts as killed. Copies and
 builds go in <worktree>/scratch/x2-jammer-mutants/<pid>/, removed at the
 end, pass or fail (AGENTS.md "Files and folders").
@@ -141,6 +148,28 @@ MUTANTS = [
      "line[n++] = ch;"),
 ]
 
+# (name, file in the board folder, the board it makes, old text, new text)
+BOARD_MUTANTS = [
+    ("board-spi2-host", "board.c", "a board with the MCP2515 on SPI2",
+     "out->host       = SPI3_HOST;", "out->host       = SPI2_HOST;"),
+    ("board-other-cs", os.path.join("include", "board_pins.h"),
+     "a board with another chip select pin",
+     "#define MCP2515_CS_GPIO_NUM         10\n",
+     "#define MCP2515_CS_GPIO_NUM         34\n"),
+    ("board-other-sck", os.path.join("include", "board_pins.h"),
+     "a board with another SCK pin",
+     "#define MCP2515_SCK_GPIO_NUM        12\n",
+     "#define MCP2515_SCK_GPIO_NUM        36\n"),
+    ("board-other-miso", os.path.join("include", "board_pins.h"),
+     "a board with another MISO pin",
+     "#define MCP2515_MISO_GPIO_NUM       13\n",
+     "#define MCP2515_MISO_GPIO_NUM       37\n"),
+    ("board-other-mosi", os.path.join("include", "board_pins.h"),
+     "a board with another MOSI pin",
+     "#define MCP2515_MOSI_GPIO_NUM       11\n",
+     "#define MCP2515_MOSI_GPIO_NUM       35\n"),
+]
+
 
 def worktree_root():
     out = subprocess.run(["git", "-C", HERE, "rev-parse", "--show-toplevel"],
@@ -200,6 +229,23 @@ def main():
             print(text)
             return 1
         print("%-22s PASS (as it must)" % "original")
+        boards = [d for d in os.listdir(os.path.join(scratch, "original"))
+                  if d.startswith("board-")]
+        if len(boards) != 1:
+            print("NO GIT BOARD: the original build holds %d board folders, "
+                  "not 1" % len(boards))
+            return 1
+        git_board = os.path.join(scratch, "original", boards[0])
+        same = os.path.join(scratch, "board-copy")
+        shutil.copytree(git_board, os.path.join(same, "board"))
+        rc, text = run_tests({"BOARD": os.path.join(same, "board")},
+                             os.path.join(same, "build"))
+        if rc != 0:
+            print("BOARD COPY FAILS: the tests must pass on an unchanged copy "
+                  "of the git board given as BOARD=")
+            print(text)
+            return 1
+        print("%-22s PASS (as it must)" % "board-copy")
         for name, key, what, old, new in MUTANTS:
             count = originals[key].count(old)
             if count != 1:
@@ -219,6 +265,29 @@ def main():
             else:
                 how = "timeout" if rc == 124 else "killed"
                 print("%-22s %-7s (%s)" % (name, how, what))
+        for name, rel, what, old, new in BOARD_MUTANTS:
+            with open(os.path.join(git_board, rel), encoding="utf-8",
+                      newline="") as f:
+                text = f.read()
+            count = text.count(old)
+            if count != 1:
+                print("%-22s BROKEN MUTANT: its text matches %d times in %s, "
+                      "not once" % (name, count, rel))
+                bad += 1
+                continue
+            d = os.path.join(scratch, name)
+            board = os.path.join(d, "board")
+            shutil.copytree(git_board, board)
+            with open(os.path.join(board, rel), "w", encoding="utf-8",
+                      newline="") as f:
+                f.write(text.replace(old, new))
+            rc, out = run_tests({"BOARD": board}, os.path.join(d, "build"))
+            if rc == 0:
+                print("%-22s SURVIVED: %s" % (name, what))
+                bad += 1
+            else:
+                how = "timeout" if rc == 124 else "killed"
+                print("%-22s %-7s (%s)" % (name, how, what))
     finally:
         remove(scratch)
         try:
@@ -226,10 +295,12 @@ def main():
         except OSError:
             pass    # another run's folder is still there, or it is gone
     print()
+    total = len(MUTANTS) + len(BOARD_MUTANTS)
     if bad:
-        print("%d of %d mutants survived or are broken" % (bad, len(MUTANTS)))
+        print("%d of %d mutants survived or are broken" % (bad, total))
         return 1
-    print("all %d mutants killed" % len(MUTANTS))
+    print("all %d mutants killed (%d of the sources, %d boards)"
+          % (total, len(MUTANTS), len(BOARD_MUTANTS)))
     return 0
 
 
