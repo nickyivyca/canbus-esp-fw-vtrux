@@ -25,6 +25,7 @@
 #include "charger_port.h"
 #include "charger_tx_failures.h"
 #include "diag_build_id.h"
+#include "held_frames.h"
 #include "machine.h"
 #include "port_mcp2515.h"
 #include "port_view.h"
@@ -186,10 +187,9 @@ static PortView vehicle(VEHICLE_PORT);
 static Mcp2515Port charger_mcp(mcp_spi, CHG.cs, CHG.irq);
 static PortView charger(CHARGER_PORT, chargerClock);
 
-// Spec 2.3: the vehicle port's mode as the port records it. twai_port
-// records a new mode only once the teardown has succeeded (T4), so a
-// refused switch leaves this in the old mode with the controller, and a
-// caller gating transmission on it is told the truth.
+// Spec 2.3: the vehicle port's mode as the port records it. A refused
+// kept-driver switch (twai_port T14) leaves the record and the controller
+// in the old mode, so a caller gating transmission on it is told the truth.
 static bool vehicleListenOnly() {
   return twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY;
 }
@@ -222,9 +222,29 @@ static ChargerTxFailures charger_txf;
 static BridgeHealth bridge_health;
 
 // Bridged frames that failed to reach the VEHICLE. Counted in dispatch(),
-// mirrors excluded -- see the comment there. NOT vehicle.txDropped(), which
-// also counts the board's own diagnostic sends.
+// mirrors excluded -- see the comment there -- and in onVehicleHeld() for
+// the bridged frames a switch to listen-only held (spec 2.4, twai_port
+// T17). NOT vehicle.txDropped(), which also counts the board's own
+// diagnostic sends.
 static uint32_t veh_bridge_fail = 0;
+
+// Spec 2.4 (user, 2026-11-28): the frames the vehicle port held at a switch
+// to listen-only, by the tag they were sent with (held_frames.h). Each
+// bridged one is a bridged frame that failed to reach the vehicle (8.2); the
+// board's own frames are not. twai_port calls this from the task that asked
+// for the switch, applyVehicleMode() in this loop, with no lock of the port
+// held; it calls nothing back.
+static HeldFrames held_frames;
+static void onVehicleHeld(void* /*ctx*/, const twai_message_t* /*frame*/,
+                          uint32_t tag) {
+  if (held_frames.held(tag)) veh_bridge_fail++;
+}
+
+// Spec 2.4 (user, 2026-11-28): received frames a switch's fallback teardown
+// (twai_port T14) discarded. They count in the RX overflow count (8.2). A
+// fallback is the only teardown the bridge's vehicle port makes, so this is
+// what the port's rx_discarded_teardown gained across each switch.
+static uint32_t veh_rx_fallback_lost = 0;
 
 // Spec 2.3: the vehicle port's mode. Three tallies, all three on the serial
 // line, because each one means something different if it is not zero:
@@ -245,13 +265,14 @@ static uint32_t listen_suppressed = 0;
 //                   segment at power-up, and it INCLUDES the deliberate
 //                   round of four status frames, because 2.3 puts the round
 //                   inside it. Zero until the first switch completes.
-//   switch_us       how long setMode()'s driver stop-and-reinstall takes.
-//                   Last and worst are both kept: a mean would hide the one
-//                   that matters, and the figure feeds how many frames the
-//                   vehicle segment can lose across a switch.
+//   switch_us       how long a switch takes: the kept-driver switch (spec
+//                   2.4, twai_port T14), or its fallback's teardown and
+//                   reinstall when it falls back. Last and worst are both
+//                   kept: a mean would hide the one that matters.
 //   drain_frames    vehicle frames found in the TWAI RX queue at a mode
-//                   switch and handed to the core before the teardown, which
-//                   would otherwise have taken them with the driver.
+//                   switch and handed to the core before it, which a
+//                   fallback's teardown would otherwise have taken with the
+//                   driver.
 //                   Zero is the normal case: the loop drains vehicle RX every
 //                   iteration, so the queue is empty at a switch unless the
 //                   loop had fallen behind. Non-zero means it had. It says
@@ -391,7 +412,8 @@ static void sendDiag(uint32_t t_ms, bool status_only) {
   // left to do.
   if (quiet && status_only) return;
   uint8_t fr[4][8];
-  const uint32_t ovf = vehicle.rxDropped() + charger.rxDropped() + emit_overflow;
+  const uint32_t ovf = vehicle.rxDropped() + charger.rxDropped() + emit_overflow
+                       + veh_rx_fallback_lost;
   const uint32_t boe = vehicle.busOffEvents() + charger.busOffEvents();
 
   // Spec 2.2: each failed transmission counted ONCE, and only toward the
@@ -477,17 +499,25 @@ static void dispatch(const EmitList& out) {
       listen_suppressed++;
       continue;
     }
-    const bool ok = (e.port == TO_CHARGER)
-                        ? charger.send(e.id, e.ext, e.data, e.len)
-                        : vehicle.send(e.id, e.ext, e.data, e.len);
+    // Spec 8.2: a BRIDGED frame that failed to reach the vehicle clears
+    // bridge_ok for this interval. The spec 8.1 mirrors come through here
+    // toward the vehicle too and are NOT bridged traffic, so they are
+    // excluded -- they carry source address 0xE1, which is unused on this
+    // truck, and that is the premise the mirror scheme already rests on.
+    const bool mirror = e.ext && (e.id & 0xFFu) == DIAG_SA;
+    // Spec 2.4 (twai_port T17): a bridged frame goes toward the vehicle with
+    // its tag, so that if a switch to listen-only holds it, onVehicleHeld()
+    // counts it as bridged; a mirror goes untagged, as the board's own.
+    bool ok;
+    if (e.port == TO_CHARGER) {
+      ok = charger.send(e.id, e.ext, e.data, e.len);
+    } else if (mirror) {
+      ok = vehicle.send(e.id, e.ext, e.data, e.len);
+    } else {
+      ok = vehicleSendTagged(e.id, e.ext, e.data, e.len, VEHICLE_TAG_BRIDGED);
+    }
     if (!ok) {
       bridge_drops++;
-      // Spec 8.2: a BRIDGED frame that failed to reach the vehicle clears
-      // bridge_ok for this interval. The spec 8.1 mirrors come through here
-      // toward the vehicle too and are NOT bridged traffic, so they are
-      // excluded -- they carry source address 0xE1, which is unused on this
-      // truck, and that is the premise the mirror scheme already rests on.
-      const bool mirror = e.ext && (e.id & 0xFFu) == DIAG_SA;
       if (e.port == TO_VEHICLE && !mirror) veh_bridge_fail++;
     }
   }
@@ -505,16 +535,16 @@ static void applyVehicleMode(uint32_t t_ms) {
   const bool want = core->vehicleListenOnly();
   if (vehicleListenOnly() == want) return;
 
-  // The switch tears the driver down, which discards whatever it had in RX,
-  // so drain it into the core first: a frame already received must not be
-  // lost just because the mode changed. Bounded by the queue depth rather
-  // than the loop's usual 16, because the alternative to reading them here
-  // is losing them. What arrives on the WIRE during the reinstall cannot be
-  // saved by anything at this level. The window was measured on the bench on
-  // 2026-10-13 -- the old TwaiPort::setMode() took 234-340 us over nine
-  // switches, before port step 2b -- and the record is the loan entry in
-  // SeaDrive firmware/bench-holder.md, not the bring-up notes this comment
-  // used to point at.
+  // Drain the driver's RX into the core first. The kept-driver switch
+  // (spec 2.4, twai_port T14) keeps the driver and its queues, so a switch
+  // that works discards nothing; but a switch that falls back to T4's
+  // teardown and reinstall discards whatever the driver had in RX, and those
+  // frames count in the RX overflow count (spec 2.4) only because they are
+  // lost. Draining here keeps a frame already received from being lost
+  // just because the mode changed. Bounded by the queue depth rather than
+  // the loop's usual 16, because the alternative to reading them here is
+  // risking them. What arrives on the WIRE during a fallback's reinstall
+  // cannot be saved by anything at this level (spec 2.3).
   EmitList drain;
   RxFrame f;
   for (uint16_t i = 0; i < 64 && vehicle.receive(f); i++) {
@@ -527,19 +557,27 @@ static void applyVehicleMode(uint32_t t_ms) {
   // micros() rather than millis(): the whole quantity is expected to be
   // under a millisecond, and a figure of "0 or 1 ms" would not answer how
   // many frames a 2,250 fps segment can lose across the switch.
-  // THE SWITCH IS twai_port's (spec 2.4, T4): a teardown and a reinstall,
-  // the new mode recorded only once the teardown has succeeded. Refused
-  // during bus-off recovery, which cannot be hurried: the record and the
-  // controller then stay in the old mode.
+  // THE SWITCH IS twai_port's kept-driver switch (spec 2.4, T14): the
+  // driver stays installed and the controller is switched through its
+  // registers. On the way to listen-only the port holds the frames still
+  // queued toward the vehicle and hands each to onVehicleHeld() with its
+  // tag (T17). Refused while the driver is not running (bus-off or its
+  // recovery, which cannot be hurried): the record and the controller then
+  // stay in the old mode. If the board's own frame cannot leave the
+  // transmit buffer within 1 ms, the switch falls back to T4's teardown and
+  // an install in normal mode that switches again (T14).
   //
   // WITH THE PORT DOWN, set_mode ONLY RECORDS THE MODE, so this installs
   // it (spec D4, kept from before port step 2b). The port is down here
-  // after a reinstall that failed: the switch before this one tore the
-  // driver down, recorded its mode and then could not install. That old
-  // mode is the one this request now asks for, and without the install
-  // below the port would stay down for good, since nothing else brings it
-  // up. As before 2b, a failed install recovers on the next request
-  // instead of latching the port off.
+  // after a fallback whose reinstall failed: the switch tore the driver
+  // down and then could not install. Without the install below the port
+  // would stay down for good, since nothing else brings it up. A failed
+  // install recovers on the next request instead of latching the port off.
+  //
+  // THE FALLBACK'S RX DISCARDS (spec 2.4): what the port's
+  // rx_discarded_teardown gains across this call. With the kept-driver
+  // switch a fallback is the only teardown, so the gain is that fallback's.
+  const uint32_t rx_torn0 = vehicle.status().rx_discarded_teardown;
   const uint32_t t0_us = micros();
   const can_port_mode_t mode =
       want ? CAN_PORT_MODE_LISTEN_ONLY : CAN_PORT_MODE_NORMAL;
@@ -548,6 +586,7 @@ static void applyVehicleMode(uint32_t t_ms) {
   const bool switched = err == ESP_OK && twai_port_is_installed() &&
                         twai_port_mode() == mode;
   const uint32_t dt_us = micros() - t0_us;
+  veh_rx_fallback_lost += vehicle.status().rx_discarded_teardown - rx_torn0;
   if (switched) {
     switch_us_last = dt_us;
     if (dt_us > switch_us_max) switch_us_max = dt_us;
@@ -555,8 +594,9 @@ static void applyVehicleMode(uint32_t t_ms) {
     INTP_PRINTF("vehicle port -> %s (%lu us)\n",
                 want ? "LISTEN-ONLY" : "normal", (unsigned long)dt_us);
   } else {
-    // Refused, which twai_port documents as legitimate during bus-off
-    // recovery (T3), or the reinstall failed. The core's wish stands and the
+    // Refused, which twai_port documents as legitimate while the driver is
+    // not running (bus-off or its recovery, T14), or a fallback's teardown
+    // was refused or its reinstall failed. The core's wish stands and the
     // next pass tries again while the old mode is still recorded; until then
     // vehicleListenOnly() reports the mode the port records.
     mode_switch_fail++;
@@ -710,19 +750,29 @@ static void status(uint32_t t_ms) {
 
   // Spec 2.3, and both modes are printed on purpose (reviewer, 2026-10-13):
   // the core's wish and the port's actual mode can disagree for a pass or
-  // more, because a mode change is a driver reinstall that bus-off recovery
-  // legitimately refuses, and a disagreement is invisible if only one of
-  // them is reported. Unconditional, for the reason the LOSS line below
-  // records: a counter visible only when some other counter is non-zero is
-  // not observable.
+  // more, because a switch is refused while the driver is not running
+  // (bus-off or its recovery, twai_port T14), and a disagreement is
+  // invisible if only one of them is reported. Unconditional, for the
+  // reason the LOSS line below records: a counter visible only when some
+  // other counter is non-zero is not observable.
+  //
+  // `held` (spec 2.4, twai_port T17): the frames switches to listen-only
+  // held, bridged and the board's own; each bridged one is also in the
+  // LOSS line's "bridged frames that missed the vehicle". `fallbacks`: the
+  // switches that fell back to a teardown and reinstall (twai_port T14,
+  // T7's switch_fallbacks).
   INTP_PRINTF("  MODE veh=%s core wants %s | switches=%lu refused=%lu "
-              "suppressed=%lu | round=%u/4 in %luus | boot=%luus "
+              "suppressed=%lu | held bridged=%lu own=%lu fallbacks=%lu | "
+              "round=%u/4 in %luus | boot=%luus "
               "switch=%lu/%luus(last/max) drained=%lu\n",
               vehicleListenOnly() ? "listen-only" : "normal",
               core->vehicleListenOnly() ? "listen-only" : "normal",
               (unsigned long)mode_switches,
               (unsigned long)mode_switch_fail,
               (unsigned long)listen_suppressed,
+              (unsigned long)held_frames.bridged(),
+              (unsigned long)held_frames.own(),
+              (unsigned long)vehicle.status().switch_fallbacks,
               (unsigned)boot_round_sent,
               (unsigned long)boot_round_wait_us,
               (unsigned long)boot_window_us,
@@ -746,7 +796,7 @@ static void status(uint32_t t_ms) {
   if (vehicle.rxDropped() || vehicle.txDropped() || charger.rxDropped() ||
       charger.txDropped() || bridge_drops || emit_overflow ||
       vehicle.busOff() || charger.busOff() ||
-      vehicle.busErrors() || charger.busErrors()) {
+      vehicle.busErrors() || charger.busErrors() || veh_rx_fallback_lost) {
     INTP_PRINTF(
         "  LOSS veh(rx=%lu tx=%lu err=%lu off=%d peak=%lu) "
         "chg(rx=%lu tx=%lu err=%lu off=%d ring=%u/%u) bridge=%lu emit=%lu\n",
@@ -760,6 +810,14 @@ static void status(uint32_t t_ms) {
     INTP_PRINTF("       bridged frames that missed the vehicle: %lu "
                 "(clears bridge_ok for that interval)\n",
                 (unsigned long)veh_bridge_fail);
+    if (veh_rx_fallback_lost) {
+      // Spec 2.4: received frames a switch's fallback teardown discarded.
+      // They are in the RX overflow count (8.2) but not in veh rx= above,
+      // which is the port's rx_lost.
+      INTP_PRINTF("       vehicle rx discarded by a switch's fallback: %lu "
+                  "(in the RX overflow count)\n",
+                  (unsigned long)veh_rx_fallback_lost);
+    }
     if (vehicle.status().tx_discarded_bus_off) {
       // Frames the TWAI driver had queued when the vehicle port went
       // bus-off. `twai_initiate_recovery()` resets the TX queue (esp32s3
@@ -832,8 +890,14 @@ void setup() {
   // Spec 2.4: twai_port set up with the interposer's settings and
   // registered with can_port, then brought up in normal mode. A failure at
   // any step of the install, the alert setup included, is reported and is a
-  // failed start (2.1, B-7d; spec D5), never a restart.
-  const bool v_ok = VEH.ok && vehicleSetup(CAN_PORT_MODE_NORMAL) &&
+  // failed start (2.1, B-7d; spec D5), never a restart. The kept-driver
+  // switch (twai_port T14), with onVehicleHeld() for the frames a switch to
+  // listen-only holds (T17); twai_port_setup() refuses it on a chip whose
+  // register file is not measured for it, and that too is a failed start.
+  const bool v_ok = VEH.ok &&
+                    vehicleSetup(CAN_PORT_MODE_NORMAL, VEHICLE_RX_QUEUE,
+                                 VEHICLE_TX_QUEUE, /*kept_switch=*/true,
+                                 onVehicleHeld, nullptr) &&
                     vehicle.begin(BITRATE);
   // Spec 2.3: the boot window starts HERE, the moment the vehicle
   // controller is up in normal mode, and ends when the first switch into
@@ -897,13 +961,16 @@ void setup() {
     sendDiag(last_diag_ms, false);   // false = all four, not 0x7F4 alone
     last_diag_state = core->state();
 
-    // WAIT FOR THE ROUND TO LEAVE BEFORE THE SWITCH DISCARDS IT (spec 2.3
+    // WAIT FOR THE ROUND TO LEAVE BEFORE THE SWITCH HOLDS IT (spec 2.3
     // at 4f5168ae66fd2c62, user 2026-10-13). sendDiag() only QUEUES the
-    // four frames; applyVehicleMode() below stops the driver, and a stop
-    // discards the TX queue. Without this wait the round does not reach the
-    // wire: the L2 tests with the fake modelling airtime put 0 of 4 out,
-    // and a bench boot with an acknowledging adapter put 1 of 4 -- the one
-    // frame already in the controller's TX buffer.
+    // four frames; applyVehicleMode() below switches the port to
+    // listen-only, and the kept-driver switch removes what is still queued
+    // (twai_port T17; the board's own frames, so onVehicleHeld() counts them
+    // as own). Without this wait the round does not reach the wire. When
+    // the switch was a teardown, before spec 2.4's kept-driver switch, the
+    // L2 tests with the fake modelling airtime put 0 of 4 out, and a bench
+    // boot with an acknowledging adapter put 1 of 4 -- the one frame
+    // already in the controller's TX buffer.
     //
     // "Sent" means the CONTROLLER reported it transmitted, which on CAN
     // means another node acknowledged it. A send() that returned true only
