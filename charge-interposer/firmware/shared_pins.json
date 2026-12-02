@@ -10,18 +10,18 @@
     "digest": "57aecd27e15630bc9e6f61ea6ad33c13b23693b441d954372e9d033974c52790"
   },
   "shared/twai_port": {
-    "tag": "2026.12.01",
-    "commit": "ecc1b40ed815b9f9a1b3e2043a4538adcff1b130",
-    "digest": "c6b182a040ab0315863c0a504dc85eefcacd0bc566762a0c898b8e14194e183f"
+    "tag": "2026.12.02",
+    "commit": "0afc147cc8f767dded34dded54b14dc8b435d7c9",
+    "digest": "afe6170f9e00fc4a60e68fbd9da85484f77bd6d69ae6be9e89bd6012c43cfa69"
   },
   "shared/can_port": {
-    "tag": "2026.12.01",
-    "commit": "ecc1b40ed815b9f9a1b3e2043a4538adcff1b130",
-    "digest": "933d06987bff439717c925f5b28f4b39e97ab4f244696b8a98a255eb2a7ba3ea"
+    "tag": "2026.12.02",
+    "commit": "0afc147cc8f767dded34dded54b14dc8b435d7c9",
+    "digest": "9d74e6c4dcd6a0c31409c7f1c355c62700e6666c0f325f7fd2ea03c638826e9d"
   },
   "shared/diag": {
-    "tag": "2026.12.01",
-    "commit": "ecc1b40ed815b9f9a1b3e2043a4538adcff1b130",
+    "tag": "2026.12.02",
+    "commit": "0afc147cc8f767dded34dded54b14dc8b435d7c9",
     "digest": "d5e53cc14310e1e5f7cad9c77715acc549971e168b068931ba80a228010c5b3b"
   }
 }
