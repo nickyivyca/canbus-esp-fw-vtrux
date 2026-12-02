@@ -132,8 +132,8 @@ uint64_t mcp_fake_idf_task_delay_ms_total(void);
 uint32_t mcp_fake_idf_logs(void);
 uint32_t mcp_fake_idf_allocs(void);         /* allocations made: failed ones not counted */
 uint32_t mcp_fake_idf_frees(void);          /* heap_caps_free() of a pointer, not NULL */
-/* heap_caps_calloc() call number n (from 1) and every one after fail; 0
- * never. */
+/* The n-th heap_caps_calloc() call from now (1: the next) and every one
+ * after it fail; 0: none fails. */
 void mcp_fake_idf_fail_alloc_from(uint32_t n);
 
 #ifdef __cplusplus

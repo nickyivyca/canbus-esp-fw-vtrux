@@ -246,12 +246,15 @@ static void case_setup_spi_and_int(void) {
 static void case_setup_fail_keeps_nothing(void) {
   uint32_t n;
   fresh(SEG_DEFAULT);
+  /* The first allocation fails, then the second (the first made). */
   for (n = 1; n <= 2; n++) {
     mcp_fake_idf_fail_alloc_from(n);
     CHECKF(mcp2515_port_setup(&g_cfg) == ESP_ERR_NO_MEM, "alloc %u failed: setup not NO_MEM", n);
-    CHECK(mcp_fake_idf_allocs() == mcp_fake_idf_frees());
+    CHECKF(mcp_fake_idf_allocs() == mcp_fake_idf_frees(), "alloc %u failed: %u made, %u freed", n,
+           mcp_fake_idf_allocs(), mcp_fake_idf_frees());
     CHECK(!mcp_fake_idf_bus_up(1));
   }
+  CHECK(mcp_fake_idf_allocs() >= 1);  /* the second pass made one */
   mcp_fake_idf_fail_alloc_from(0);
   mcp_fake_idf_fail_add_device(true);
   CHECK(mcp2515_port_setup(&g_cfg) != ESP_OK);
@@ -731,13 +734,16 @@ static void case_hold_through_abandon(void) {
   CHECK(send(0x0C3, 1) == ESP_OK);
   run_us(15000, 100);
   CHECK(send(0x0C3, 2) == ESP_OK);
-  run_us(5500, 20);   /* past the first frame's bound: abandoned */
+  /* To 22 ms: past the first frame's 20 ms bound however the millisecond
+   * clock rounds, so it is abandoned, with nobody acknowledging. */
+  run_us(7000, 20);
+  CHECKF(st().tx_failed == 1, "the first frame not abandoned: failed %u", st().tx_failed);
   mcp_fake_set_acknowledged(true);
   run_us(3000, 20);
   CHECKF(mcp_fake_same_id_coresident() == 0, "two frames of one identifier in the chip: %u",
          mcp_fake_same_id_coresident());
   n = sent_log(NULL, tags, 8);
-  CHECK(n >= 1 && tags[n - 1] == 2);
+  CHECK(n == 1 && tags[0] == 2);
 }
 
 /* Free buffers are loaded from the head of the ring, in order. */

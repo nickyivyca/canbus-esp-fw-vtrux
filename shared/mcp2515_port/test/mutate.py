@@ -248,6 +248,8 @@ IDF_MUTANTS = [
      "if (s.fail_from && s.alloc_calls >= s.fail_from) return NULL;\n  s.allocs++;",
      "s.allocs++;\n  if (s.fail_from && s.alloc_calls >= s.fail_from) return NULL;"),
     ("add_device never fails", "if (s.fail_add) return ESP_ERR_NO_MEM;", "(void)0;"),
+    ("fail-from counted from the program's start", "s.fail_from = n ? s.alloc_calls + n : 0;",
+     "s.fail_from = n;"),
     ("a bus freed with its device on it", "if (!s.bus_up[host] || (s.dev_up && s.spi.host == (int)host)) {",
      "if (!s.bus_up[host]) {"),
     ("a freed bus stays up", "  s.bus_up[host] = false;\n  s.spi.bus_frees++;", "  s.spi.bus_frees++;"),

@@ -5,6 +5,7 @@
 #   make -C shared/mcp2515_port/test cxx      # the fake compiled as C++11, as g++ builds it
 #   make -C shared/mcp2515_port/test port     # the port's cases on the fake, on the three chips
 #   make -C shared/mcp2515_port/test switch-rows  # the build-switch tables, with their can-fails
+#   make -C shared/mcp2515_port/test standins # the port cases' can-fail: each broken stand-in caught
 #
 # Binaries go to the worktree's scratch/ (AGENTS.md, "Files and folders");
 # give OUT=<folder> to put them elsewhere.
@@ -72,6 +73,11 @@ port: $(PORT_BIN)
 switch-rows:
 	$(PYTHON) -B test_switch_rows.py --cc $(CC) --can-fail
 
+# The port cases' can-fail: port_standin.c passes every case unbroken, and
+# fails one by a check with each rule broken.
+standins:
+	$(PYTHON) -B standins.py --cc $(CC)
+
 mutants:
 	$(PYTHON) -B mutate.py --cc $(CC)
 
@@ -80,4 +86,4 @@ cxx:
 	$(CXX) -std=c++11 -x c++ $(WARN) $(INC) -c -o $(OUT)/mcp2515_fake_cxx.o mcp2515_fake.c
 	$(CXX) -std=c++11 -x c++ $(WARN) $(INC) -c -o $(OUT)/mcp_fake_idf_cxx.o mcp_fake_idf.c
 
-.PHONY: all run port switch-rows mutants cxx
+.PHONY: all run port switch-rows standins mutants cxx

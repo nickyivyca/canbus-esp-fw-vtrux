@@ -636,4 +636,4 @@ uint64_t mcp_fake_idf_task_delay_ms_total(void) { return s.task_ms; }
 uint32_t mcp_fake_idf_logs(void) { return s.logs; }
 uint32_t mcp_fake_idf_allocs(void) { return s.allocs; }
 uint32_t mcp_fake_idf_frees(void) { return s.frees; }
-void mcp_fake_idf_fail_alloc_from(uint32_t n) { s.fail_from = n; }
+void mcp_fake_idf_fail_alloc_from(uint32_t n) { s.fail_from = n ? s.alloc_calls + n : 0; }
