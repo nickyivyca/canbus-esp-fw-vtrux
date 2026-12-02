@@ -540,7 +540,11 @@ def test_scratch_from_wiring(R):
     fake_tools = types.ModuleType("vtrux_tools")
     fake_tools.check_idf_env = lambda: None
     fake_scratch = types.ModuleType("scratch_dir")
-    fake_scratch.wallclock_clear = lambda: (True, [])
+    # the real module's names only (until 2026-12-02 it stubbed
+    # wallclock_clear, gone from scratch_dir since 2026-11-12, so the
+    # runner's call to it passed here and crashed on real builds)
+    fake_scratch.current_slice = lambda: "build.slice"
+    assert hasattr(real_scratch, "current_slice")
 
     def make(tool, start):
         p = os.path.join(start, "scratch", tool)
@@ -587,8 +591,18 @@ def test_scratch_from_wiring(R):
                     sys.modules[k] = v
 
 
+def test_placement(R):
+    """on Linux the builds run in build.slice only, and the refusal names
+    the systemd-run command; elsewhere no slice is asked for (2026-12-02)"""
+    assert R.placement("build.slice", "linux") == (True, "")
+    for sl in ("app.slice", "bench.slice", None):
+        ok, why = R.placement(sl, "linux")
+        assert not ok and "--slice=build.slice" in why, (sl, why)
+    assert R.placement(None, "win32") == (True, "")
+
+
 RUNS_TESTS = [test_fixture_text, test_fixture_diff, test_worktree_layout,
-              test_scratch_from_wiring]
+              test_scratch_from_wiring, test_placement]
 
 
 def run_all(SW, text=None, quiet=False, runs_text=None):
@@ -700,6 +714,12 @@ RUNS_MUTANTS = [
      "        paths = worktree_paths(top)\n"),
     ("no shared checkouts made", "    for name, p in sorted(shared.items()):\n            tag",
      "    for name, p in sorted({}.items()):\n            tag"),
+    ("the runner calls the retired scratch_dir.wallclock_clear again",
+     "    ok, why = placement(scratch_dir.current_slice())\n",
+     "    ok, why = scratch_dir.wallclock_clear()\n"),
+    ("any slice taken on Linux",
+     '    if not platform.startswith("linux") or slice_name == "build.slice":',
+     '    if not platform.startswith("linux") or slice_name:'),
     ("a folder too deep not refused", "    if deep:\n        if work:", "    if False:\n        if work:"),
     ("the scratch folder not removed", "        if work:\n            try:\n                scratch_dir.remove(work)",
      "        if False:\n            try:\n                scratch_dir.remove(work)"),
