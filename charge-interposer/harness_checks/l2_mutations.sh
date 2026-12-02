@@ -390,6 +390,16 @@ mutate "KS3: a vehicle-bound frame goes to twai_transmit with the controller lis
   listen-only-switch \
   'no transmit was attempted while the controller was listen-only'
 
+# FB (tester, 2026-12-02; the charge-interposer reviewer's yes to the
+# fallback case): spec 2.4's "the RX overflow count (8.2) includes received
+# frames that a switch's fallback teardown (twai_port T14) discards". The
+# frames a fallback discards are left out of main.cpp's overflow sum.
+mutate "FB: a switch fallback's RX discards left out of the RX overflow count" \
+  fw/main.cpp \
+  's|^                       + veh_rx_fallback_lost;$|                       + 0;|' \
+  fallback-rx-overflow \
+  "fallback teardown discards are counted as RX overflow"
+
 # Q-X (tester, 2026-11-09; the charge-interposer reviewer's ruling on the
 # 2b fit): spec 2.4's counter mapping, port_view.h's lines, each against
 # test_canport_contract's vehicle half (the PortView through CanPort&).

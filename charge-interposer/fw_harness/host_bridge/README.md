@@ -223,6 +223,26 @@ The can-fails run the same two predicates on run 7's per-stage numbers
 (188 ms) and on a fresh frame cut short (12 ms), and both are refused. The
 case was also run against the per-stage product (`2a56b90`), where it fails.
 
+### A switch fallback's receive discards (`fallback-rx-overflow`)
+
+Spec 2.4 (stage (b); tester, 2026-12-02, the charge-interposer reviewer's
+yes): "the RX overflow count (8.2) includes received frames that a
+switch's fallback teardown (twai_port T14) discards". A fallback happens
+only when T17's 1 ms wait for the frame in transmission runs out. The TWAI
+fake has no frame that stays in transmission past 1 ms while the clock
+moves (its arbitration-loss knob keeps a frame awaiting, and T17's
+re-abort removes it: tried first, no fallback), so the case makes the wait
+run out as `switch-fallback-can-fail` does: the clock stands still through
+the switch's busy wait, with the head unacknowledged on the wire. The wait
+hook puts 6 vehicle frames in the receive queue during that wait; the
+fallback's teardown discards them. Judged on the wire: `0x7F6` B6
+(`intp_rx_overflow`, since boot) rises by the frames the port discarded,
+and the first `0x7F4` after the return reports `bridge_ok` clear; the
+port's `switch_fallbacks` (+1) and `rx_discarded_teardown` are premises. It
+judges the mapping, not why a wait would run out on the board. Can-fail:
+`l2_mutations.sh` FB, `main.cpp`'s overflow sum without the fallback's
+discards.
+
 ### The charger's frames on the vehicle port (`sa-c0-vehicle-port`)
 
 Spec 2, "The charger's frames count only from the charger port" (user,
