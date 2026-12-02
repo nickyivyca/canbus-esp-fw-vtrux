@@ -180,10 +180,12 @@ static PortView vehicle(VEHICLE_PORT);
 // vtrux/can_port as the backend for its index (charger_port.h), and the
 // bridge reaches it through can_port as it does the vehicle port. Spec
 // 2.2's counters, and the driver's own figures on the LOSS line and in the
-// witness dump, are read from mcp2515_port itself (chargerStatus(), the
-// witness calls), never through the view. The view gives mcp2515_port its
-// service clock (mcp2515_port_clock).
-static PortView charger(CHARGER_PORT, mcp2515_port_clock);
+// witness dump, are read from mcp2515_port's own status (chargerSnapshot(),
+// the witness calls), not from the view's can_port form. The view gives
+// mcp2515_port its service clock (mcp2515_port_clock) and takes each pass's
+// one status read through chargerRead(), which keeps that read as
+// chargerSnapshot() (port_view.h, charger_port.h).
+static PortView charger(CHARGER_PORT, mcp2515_port_clock, chargerRead);
 
 // Spec 2.3: the vehicle port's mode as the port records it. A refused
 // kept-driver switch (twai_port T14) leaves the record and the controller
@@ -382,9 +384,10 @@ static uint8_t sat8(uint32_t v) { return v > 255u ? 255u : (uint8_t)v; }
 //
 // The refused part is every send mcp2515_port refused: with its ring full
 // (tx_dropped) and for any other reason, the port down included
-// (tx_refused), as the old driver's txDropped() counted both.
+// (tx_refused), as the old driver's txDropped() counted both. Read from
+// this pass's snapshot, taken by charger.service().
 static void accrueChargerTxFailures() {
-  const mcp2515_port_status_t s = chargerStatus();
+  const mcp2515_port_status_t& s = chargerSnapshot();
   charger_txf.accrue(s.tx_dropped + s.tx_refused, s.tx_failed, s.tx_aged,
                      core->vcuFlow() != 0);
 }
@@ -672,7 +675,7 @@ static void reportEvents() {
 // read FIRST and the entries only after it balances.
 static void witnessDump() {
   const uint32_t comp = mcp2515_port_witness_completions();
-  const uint32_t hold_passes = chargerStatus().hold_passes;
+  const uint32_t hold_passes = chargerSnapshot().hold_passes;
   const uint32_t fwd = (uint32_t)core->fwdV2C();
   INTP_PRINTLN("");
   INTP_PRINTLN("*** WITNESS BUILD (env esp32-can-x2-witness) -- "
@@ -806,7 +809,7 @@ static void status(uint32_t t_ms) {
   // unreadable" because the board, having dropped nothing, said
   // nothing. A counter that is only visible when some OTHER counter
   // is non-zero is not observable.
-  const mcp2515_port_status_t chg = chargerStatus();
+  const mcp2515_port_status_t& chg = chargerSnapshot();
   if (vehicle.rxDropped() || vehicle.txDropped() || charger.rxDropped() ||
       charger.txDropped() || bridge_drops || emit_overflow ||
       vehicle.busOff() || charger.busOff() ||

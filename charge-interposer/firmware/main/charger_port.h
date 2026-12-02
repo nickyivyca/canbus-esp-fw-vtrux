@@ -17,10 +17,16 @@
 // WHAT GOES THROUGH can_port AND WHAT DOES NOT. The bridge moves charger
 // frames through can_port by the port's index (port_view.h), as it does
 // the vehicle side's, and reads the port's general figures there. Spec
-// 2.2's counters are read from mcp2515_port_status() itself (spec 2.4):
+// 2.2's counters are read from mcp2515_port's own status (spec 2.4):
 // tx_dropped + tx_refused, tx_failed and tx_aged, disjoint (mcp2515_port
 // M8; charger_tx_failures.h). So are the driver's own figures on the serial
 // LOSS line (late, unexplained, the rings) and in the witness dump.
+//
+// ONE STATUS READ PER PASS (port_view.h). The charger's view takes its
+// pass snapshot through chargerRead(): one mcp2515_port_status(), kept
+// whole as chargerSnapshot() for the figures above, and given to the view
+// in can_port's form by mcp2515_port_can_status(), which reads nothing
+// more. Each status read costs one SPI transaction (TEC and REC).
 
 #pragma once
 
@@ -62,7 +68,25 @@ inline bool chargerSetup(mcp2515_port_mode_t mode) {
   return mcp2515_port_setup(&c) == ESP_OK && reg;
 }
 
-// One status read of the charger port (mcp2515_port M9).
+// The last pass's status read of the charger port (mcp2515_port M9), as
+// chargerRead() took it. All zeros before the first pass.
+inline mcp2515_port_status_t charger_snapshot = {};
+
+inline const mcp2515_port_status_t& chargerSnapshot() {
+  return charger_snapshot;
+}
+
+// The charger view's status hook (PortView::StatusRead): one status read,
+// kept in charger_snapshot, and the same read in can_port's form.
+inline esp_err_t chargerRead(int index, can_port_status_t* out) {
+  (void)index;
+  const esp_err_t err = mcp2515_port_status(&charger_snapshot);
+  if (err != ESP_OK) return err;
+  return mcp2515_port_can_status(&charger_snapshot, out);
+}
+
+// A fresh status read of the charger port, not the snapshot, for a caller
+// with no service passes of its own (selftest, diag).
 inline mcp2515_port_status_t chargerStatus() {
   mcp2515_port_status_t s;
   (void)mcp2515_port_status(&s);
