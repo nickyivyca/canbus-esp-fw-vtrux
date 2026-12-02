@@ -35,7 +35,10 @@ every WiCAN image's retry policy "dual-slot": attempt 1; else the build the WiCA
 uploaded over itself; then once more; a second failure stops the run; a load is (c) TOOK
 and a strict page read (O10). It joins the hotspot through the Wi-Fi backend settings.ota
 chooses (the phone over adb on madhouse-debian, FLASH-SPEC O4, O4a), and under the
-runner's hold disarms an armed WiCAN (O7). Every other join goes through the same backend:
+runner's hold disarms an armed WiCAN (O7). The suite's "ota" flasher wraps it: a board that
+reads wican_autoarm is first power-cycled through the bench supply, so that a latch left by
+a case that ended live does not stop the load (CYCLE_FROM; gen-inhibit reviewer,
+2026-12-01). Every other join goes through the same backend:
 identify's join after a failed page read (join_hotspot), and the harness tools', which get
 the settings.ota block as GI_OTA_SETTINGS (bench/gi_wifi.py, bench/gi_ota.py). With the
 phone, the host reaches the device through a /32 route the phone's join puts on its RNDIS
@@ -204,6 +207,23 @@ IDLE_SAFE = {"x2": "x2_app", "wican": "wican_man"}
 # the service as "supply": {"socket": ...}, and a bench run without that key is refused before
 # its take. The emulated suite has no plan: it needs no bench.
 SUPPLY = SupplyPlan(volts=12.0, amps=0.2)
+# The power cycle before an OTA load off wican_autoarm (gen-inhibit reviewer, 2026-12-01, after run
+# gen-inhibit-bench_20261201T194024_f1cc). That run ended on A2, which ends live. With the replay
+# stopped, the board latched an abort ("bus lost"), and the end pass's load of wican_man stopped:
+# the core's flasher disarms an armed board under the runner's hold and needs the page clean after
+# the disarm (FLASH-SPEC O7), and a disarm does not clear that latch. So the suite's "ota" flasher
+# (make_hooks, cycled_first) reads the page first. If the board runs CYCLE_FROM, under the runner's
+# hold it turns the bench supply's output off, waits CYCLE_OFF_S, and powers up at the run's
+# setpoint (the client's power_up: off, setpoint, limit, on, settled), as the runner calls the
+# supply (this suite's role, the runner's pid: the flasher runs in the runner's process). Then it
+# reads the page until it shows a new boot (uptime_ms below the read before the cycle), at most
+# CYCLE_TRIES reads CYCLE_GAP_S apart, and hands over to the core's flasher. The board then boots
+# armed with nothing latched, whichever case ran last. This covers the end pass's idle-safe load
+# and a later group's load alike. Each cycle writes wican_cycle_<stamp>.json in the flash's folder.
+CYCLE_FROM = "wican_autoarm"
+CYCLE_OFF_S = 2.0           # case B's cut was 2 s off, and gave a power-on boot
+CYCLE_TRIES = 20
+CYCLE_GAP_S = 3.0
 # the pinned esptool's verify_flash line, once per file; only the pinned version's counts
 VERIFY_OK = GE.VERIFY_OK
 
@@ -456,6 +476,17 @@ def wican_page():
         return json.load(r)
 
 
+def supply_client(settings):
+    """The bench supply's client as the runner calls it (the core's RunSupply: this suite's role
+    and the runner's pid; the "ota" flasher runs in the runner's process), at the socket the
+    settings name. ValueError when they name none."""
+    from vtrux_bench.run import supply_run as SR
+    cfg = SR.config(settings)
+    if cfg is None:
+        raise ValueError("the settings name no bench supply (\"supply\": {\"socket\": ...})")
+    return SR.SC.Supply(ROLE, os.getpid(), socket_path=cfg["socket"])
+
+
 def join_hotspot(settings):
     """(ok, why): joins the WiCAN's hotspot through the Wi-Fi backend settings.ota chooses
     (gi_wifi; the phone selects its saved network explicitly and puts the host's /32 route
@@ -616,19 +647,21 @@ def make_hooks(settings, ssid, images=None):
         return dict(ok=True, phase="done", detail="%s; jammer row %s (%s); verify-row PASS (%s)" % (
             x2_last.get("first"), params["row"], params["variant"], os.path.basename(recs[0])), recoverable=True)
 
-    def wican_sha():
-        """The WiCAN's elf_sha256 off its page, or IdentifyError (could not look)."""
+    def wican_read():
+        """The WiCAN's page, or IdentifyError (could not look)."""
         for attempt in range(3):
             try:
-                page = wican_page()
-                break
+                return wican_page()
             except Exception as e:
                 last = e
                 if attempt == 0:
                     join_hotspot(settings)      # the backend settings.ota chooses (2026-11-16)
                 _sleep(3)
-        else:
-            raise IdentifyError("the WiCAN's /gen_inhibit could not be read: %r" % (last,))
+        raise IdentifyError("the WiCAN's /gen_inhibit could not be read: %r" % (last,))
+
+    def wican_sha():
+        """The WiCAN's elf_sha256 off its page, or IdentifyError (could not look)."""
+        page = wican_read()
         sha = page.get("elf_sha256") if isinstance(page, dict) else None
         if not (isinstance(sha, str) and SHA_RX.match(sha)):
             raise IdentifyError("the WiCAN's page has no elf_sha256 (%r)" % (sha,))
@@ -763,7 +796,79 @@ def make_hooks(settings, ssid, images=None):
     # The WiCAN's OTA: the core's flasher with this suite's identify and images (dual-slot,
     # FLASH-SPEC O11; core 2026.11.16.5). It takes the runner's hold (takes_hold).
     from vtrux_bench.run import ota as OTA
-    ota = OTA.make_flasher(identify=wican_sha, images=images)
+
+    def cycle(before, settings_, logdir, hold):
+        """(ok, text): the power cycle off CYCLE_FROM (see CYCLE_FROM): under the runner's hold
+        only, the output off, CYCLE_OFF_S, power_up at SUPPLY; then the page until it shows a
+        new boot. Recorded in logdir as wican_cycle_<stamp>.json."""
+        path = os.path.join(logdir, "wican_cycle_%s.json" % time.strftime("%Y%m%dT%H%M%S"))
+        rec = {"from": CYCLE_FROM, "before": OTA.state(before), "off_s": CYCLE_OFF_S,
+               "plan": {"volts": SUPPLY.volts, "amps": SUPPLY.amps}}
+
+        def done(ok, text):
+            rec.update(ok=ok, detail=text)
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                json.dump(rec, f, indent=1, sort_keys=True)
+            return ok, text
+        held, why = OTA.is_held(hold)
+        rec["hold"] = why
+        what = "the WiCAN read %s" % CYCLE_FROM
+        if not held:
+            return done(False, "%s; not power-cycled: the bench is not held by the runner (%s)" % (what, why))
+        try:
+            c = supply_client(settings_)
+            t_off = time.time()
+            c.output(False)
+            _sleep(CYCLE_OFF_S)
+            got = c.power_up(SUPPLY.volts, SUPPLY.amps)
+            rec["supply"] = {"off_sent": t_off, "on_settled": time.time(),
+                             "volts_out": (got or {}).get("volts_out") if isinstance(got, dict) else None}
+        except Exception as e:      # noqa: BLE001 -- a refusal, an unsettled output, no service
+            return done(False, "%s; the power cycle failed: %s: %s" % (what, type(e).__name__, e))
+        up0 = before.get("uptime_ms")
+        last = "no read"
+        for i in range(CYCLE_TRIES):
+            if i:
+                _sleep(CYCLE_GAP_S)
+            try:
+                p = wican_page()
+            except Exception as e:      # noqa: BLE001 -- the board still booting, or the hotspot
+                last = "page not read: %r" % (e,)
+                if i % 5 == 0:
+                    join_hotspot(settings_)
+                continue
+            up = p.get("uptime_ms") if isinstance(p, dict) else None
+            if isinstance(up, int) and isinstance(up0, int) and up < up0:
+                rec["after"] = OTA.state(p)
+                r = rec["after"]["reasons"]
+                return done(True, "%s: power-cycled (off %.1f s, on at %s V); a new boot: uptime %d ms "
+                            "(%d before), mode %s, abort_latched %s" % (
+                                what, CYCLE_OFF_S, SUPPLY.volts, up, up0, p.get("mode"), r.get("abort_latched")))
+            last = "no new boot: uptime_ms %r, %r before the cycle" % (up, up0)
+        return done(False, "%s; power-cycled, and the page showed no new boot in %d reads: %s"
+                    % (what, CYCLE_TRIES, last))
+
+    def cycled_first(core):
+        """The suite's "ota" flasher: core (the core's flasher), after the power cycle off
+        CYCLE_FROM when the page reads it. A failed cycle sends nothing and is not recoverable."""
+        def flasher(image, params, settings_, logdir, hold=None):
+            marked = images.get(CYCLE_FROM)
+            try:
+                before = wican_read()
+            except IdentifyError:
+                before = None       # the core's flasher looks again, and says why it cannot
+            on = before.get("elf_sha256") if isinstance(before, dict) else None
+            if marked is None or on != marked.expect:
+                return core(image, params, settings_, logdir, hold=hold)
+            ok, text = cycle(before, settings_, logdir, hold)
+            if not ok:
+                return dict(ok=False, phase="cycle", detail="%s: nothing sent" % text, recoverable=False)
+            out = core(image, params, settings_, logdir, hold=hold)
+            return dict(out, detail="%s; %s" % (text, out.get("detail")))
+        flasher.takes_hold = True
+        return flasher
+
+    ota = cycled_first(OTA.make_flasher(identify=wican_sha, images=images))
     return dict(redact=redact, ota=ota, x2_hold=x2_hold, x2_jammer=x2_jammer, identify=identify,
                 on_start=board_step("start"), on_end=board_step("release"))
 

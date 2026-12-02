@@ -1159,9 +1159,9 @@ def test_flashers(settings, bench):
                 OTA.flash_once = saved
             return r, bins
         return with_tools(t)
-    check("ota: the suite's flasher is the core's (vtrux_bench.run.ota), taking the runner's hold",
+    check("ota: the suite's flasher is the cycle wrapper on the core's (2026-12-01), taking the runner's hold",
           getattr(bench.flashers["ota"], "takes_hold", False) is True
-          and bench.flashers["ota"].__module__ == OTA.__name__, bench.flashers["ota"])
+          and "cycled_first" in bench.flashers["ota"].__qualname__, bench.flashers["ota"].__qualname__)
     check("ota: every WiCAN image names the dual-slot policy (FLASH-SPEC O11)",
           all(im.params.get("retry") == "dual-slot" for im in bench.images.values() if im.board == "wican"),
           {n: im.params.get("retry") for n, im in bench.images.items() if im.board == "wican"})
@@ -1532,6 +1532,183 @@ def test_board_hooks_e2e(settings, bench):
             os.environ.pop("GI_WICAN_HOST", None)
         else:
             os.environ["GI_WICAN_HOST"] = saved_host
+
+
+class LiveDev:
+    """A WiCAN for test_end_after_live: its page, a disarm (mode 0; a latch stays, as on run
+    gen-inhibit-bench_20261201T194024_f1cc), a power cycle (a new boot, armed, nothing
+    latched, unless boots_latched), and an OTA that took."""
+
+    def __init__(self, sha, mode=3, latched=False, reason="", uptime=60000, boots_latched=False):
+        self.sha, self.mode, self.latched, self.reason, self.uptime = sha, mode, latched, reason, uptime
+        self.boots_latched, self.boots, self.disarms = boots_latched, 0, 0
+
+    def page(self):
+        return {"elf_sha256": self.sha, "mode": self.mode, "uptime_ms": self.uptime,
+                "abort_latched": self.latched, "abort_reason": self.reason, "disabled": False,
+                "disable_reason": "", "self_off": "", "inhibit_live": self.mode != 0 and not self.latched,
+                "reset_reason": "POWERON" if self.boots else "SW"}
+
+    def disarm(self):
+        self.disarms += 1
+        self.mode = 0
+
+    def power_cycle(self):
+        self.boots += 1
+        self.mode, self.latched, self.uptime = 3, self.boots_latched, 1500
+        self.reason = "bus lost" if self.boots_latched else ""
+
+
+class FakeSupply:
+    """The bench supply's client for test_end_after_live: each call recorded; power_up boots
+    the device, or raises `fail`."""
+
+    def __init__(self, dev, fail=None):
+        self.dev, self.fail, self.calls = dev, fail, []
+
+    def output(self, on):
+        self.calls.append(("output", on))
+        return {"read_back": {"on": on}}
+
+    def power_up(self, volts, amps):
+        self.calls.append(("power_up", volts, amps))
+        if self.fail:
+            raise self.fail
+        self.dev.power_cycle()
+        return {"volts_out": volts}
+
+
+def test_end_after_live(settings, bench):
+    """An end after a case that ends live (gen-inhibit reviewer, 2026-12-01): run
+    gen-inhibit-bench_20261201T194024_f1cc ended on A2; the board, on wican_autoarm, had
+    latched "bus lost", and the end pass's load of wican_man stopped at the core's disarm
+    check. Here the core's own end pass (Engine.end_pass) runs over the suite's identify and
+    "ota" flasher, with the core's own disarm (ota.disarm_if_held, clean()) against a fake
+    page; only the upload (flash_once's write) and the supply's client stand in."""
+    from vtrux_bench.run import ota as OTA
+    from vtrux_bench.run.record import Recorder
+    man, aa = bench.images["wican_man"], bench.images["wican_autoarm"]
+    s_sup = dict(settings, supply={"socket": os.path.join(BASE, "supply.sock")})
+    c = raises(lambda: SG.supply_client(s_sup))
+    sc = SG.supply_client(s_sup) if c is None else None
+    check("end after live: the supply client is the runner's (this suite's role, the runner's pid, the "
+          "settings' socket)", sc is not None and sc.role == SG.ROLE and sc.pid == os.getpid()
+          and sc.socket_path == s_sup["supply"]["socket"], (c, sc and (sc.role, sc.pid, sc.socket_path)))
+    check("end after live: settings with no supply give no client",
+          isinstance(raises(lambda: SG.supply_client(settings)), ValueError))
+
+    def end(dev, fail=None, last="wican_autoarm"):
+        """The core's end pass with the board last on `last`: (end-pass status, supply calls,
+        uploads, the cycle records, console text)."""
+        sup = FakeSupply(dev, fail)
+        uploads = []
+
+        def fo(args, hold_=None):
+            res = {"rc": 1, "console": "", "sent": False, "stop": None, "verdict": None}
+            mode = dev.mode
+            if mode != 0:       # as _flash_once: the core's disarm, under the hold
+                mode = OTA.disarm_if_held(args, hold_, res, mode)
+            if res.get("stop") or mode != 0:
+                return res
+            uploads.append(args.bin)
+            dev.sha = man.expect
+            dev.uptime = 900
+            return dict(res, rc=0, sent=True, console="...\nVERDICT: (c) TOOK -- page reads the image\n")
+
+        def t(tt):
+            SG.wican_page = dev.page
+            SG._sleep = lambda s: sup.calls.append(("sleep", s))    # with_tools puts it back
+            saved = OTA.flash_once, OTA.set_mode, OTA.read_page, SG.supply_client
+            OTA.flash_once = fo
+            OTA.set_mode = lambda host, mode, offset=None, timeout=None: (dev.disarm(), (200, ""))[1]
+            OTA.read_page = lambda host, timeout: dev.page()
+            SG.supply_client = lambda settings_: sup
+            out = io.StringIO()
+            try:
+                eng = Engine(bench, settings)
+                eng.run_dir, eng.run_id = logdir(), "t"
+                eng.rec = Recorder(eng.run_dir, "t")
+                eng.board_image, eng.board_last = {"wican": last}, {"wican": last}
+                eng.board_touched.add("wican")
+                eng.lock_ours = lambda: (True, "held by the test")
+                with contextlib.redirect_stdout(out):
+                    eng.end_pass([])
+                st = [g for g in eng.groups_out if g["name"] == "end-pass"]
+                status = st[-1]["status"] if st else "no end-pass"
+                status += "".join(" [identify-error %s]" % e.get("error") for e in eng.rec.events
+                                  if e.get("kind") == "identify-error")
+                cyc = []
+                for root, _ds, fs in os.walk(eng.run_dir):
+                    for n in sorted(fs):
+                        if n.startswith("wican_cycle_"):
+                            with open(os.path.join(root, n), encoding="utf-8") as f:
+                                cyc.append(json.load(f))
+            except Exception as e:
+                status, cyc = "RAISED %r" % (e,), []
+            finally:
+                OTA.flash_once, OTA.set_mode, OTA.read_page, SG.supply_client = saved
+            return status, sup.calls, uploads, cyc, out.getvalue()
+        return with_tools(t)
+
+    lost = "bus lost -- no 0x051 (latched; CAN link down)"
+    dev = LiveDev(aa.expect, mode=3, latched=True, reason=lost)
+    status, calls, ups, cyc, _ = end(dev)
+    check("end after live: the end pass loads wican_man over a live, latched wican_autoarm (%s)" % status[:90],
+          "wican: idle-safe load: flashed wican to wican_man" in status and dev.sha == man.expect
+          and ups == [man.params["bin"]], (status, ups))
+    check("end after live: the board power-cycled first (off, %s s, up at the run's setpoint), then disarmed "
+          "by the core" % SG.CYCLE_OFF_S,
+          calls == [("output", False), ("sleep", SG.CYCLE_OFF_S), ("power_up", SG.SUPPLY.volts, SG.SUPPLY.amps)]
+          and SG.CYCLE_OFF_S >= 2.0 and dev.boots == 1 and dev.disarms == 1, (calls, dev.boots, dev.disarms))
+    check("end after live: the cycle is recorded, the latch before it and the new boot after it",
+          len(cyc) == 1 and cyc[0]["ok"] is True and cyc[0]["before"]["reasons"]["abort_latched"] is True
+          and cyc[0]["after"]["reasons"]["abort_latched"] is False and cyc[0]["after"]["uptime_ms"] == 1500
+          and cyc[0]["off_s"] == SG.CYCLE_OFF_S, cyc)
+
+    dev = LiveDev(aa.expect, mode=3, latched=False)
+    status, calls, ups, cyc, _ = end(dev)
+    check("end after live: an armed wican_autoarm with nothing latched is power-cycled and loaded too",
+          "idle-safe load: flashed wican to wican_man" in status and dev.boots == 1, (status, calls))
+
+    dev = LiveDev(aa.expect, mode=3, latched=True, reason=lost, boots_latched=True)
+    status, calls, ups, cyc, _ = end(dev)
+    check("end after live: a latch that survives the cycle stops the load at the core's disarm check",
+          "IDLE-SAFE LOAD FAILED" in status and "abort not latched" in status and ups == [], status)
+
+    dev = LiveDev(aa.expect, mode=3, latched=True, reason=lost)
+    status, calls, ups, cyc, _ = end(dev, fail=OSError("no supply service"))
+    check("end after live: a failed power cycle sends nothing and fails the load, saying why",
+          "IDLE-SAFE LOAD FAILED" in status and "power cycle failed: OSError: no supply service" in status
+          and ups == [] and len(cyc) == 1 and cyc[0]["ok"] is False, (status, ups))
+
+    dev = LiveDev(aa.expect, mode=3, latched=True, reason=lost)
+    dev.power_cycle = lambda: None      # the output cycled, the board never rebooted
+    status, calls, ups, cyc, _ = end(dev)
+    check("end after live: no new boot on the page after the cycle sends nothing",
+          "IDLE-SAFE LOAD FAILED" in status and "showed no new boot in %d reads" % SG.CYCLE_TRIES in status
+          and ups == [], status)
+
+    dev = LiveDev(man.expect, mode=0)
+    status, calls, ups, cyc, _ = end(dev, last="wican_man")
+    check("end after live: a board read on wican_man needs no load and no cycle",
+          calls == [] and ups == [] and "(wican_man)" in status and "identify-error" not in status, (status, calls))
+
+    # the cycle only under the runner's hold: the flasher called without one
+    dev = LiveDev(aa.expect, mode=3, latched=True, reason=lost)
+    sup = FakeSupply(dev)
+
+    def nohold(tt):
+        SG.wican_page = dev.page
+        saved = SG.supply_client
+        SG.supply_client = lambda settings_: sup
+        try:
+            return bench.flashers["ota"](man, man.params, settings, logdir(), hold=None)
+        finally:
+            SG.supply_client = saved
+    r = with_tools(nohold)
+    check("end after live: without the runner's hold, no power cycle and nothing sent",
+          r["ok"] is False and sup.calls == [] and "not held by the runner" in r["detail"]
+          and "nothing sent" in r["detail"], (r, sup.calls))
 
 
 def git(repo, *a):
@@ -2403,6 +2580,7 @@ def main():
         test_ota(settings, bench)
         test_board_hooks(settings, bench, emu)
         test_board_hooks_e2e(settings, bench)
+        test_end_after_live(settings, bench)
         test_pins(settings)
     finally:
         rmtree(BASE)
