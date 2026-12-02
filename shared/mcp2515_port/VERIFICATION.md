@@ -61,3 +61,10 @@ while it still waits. At `56ec7d88` it stays 0 while the frame waits after
 two passes in which the hold stopped it, and counts it once the frame has
 left. The case checks it only after that. A question to the
 charge-interposer reviewer, 2026-12-02.
+
+**Correction, 2026-12-02:** the reviewer ruled the reading the same day: a
+frame is counted on the first pass the hold stops it, whether it is later
+loaded or aged. So the M7 and M9 rows' PASS does not cover `hold_frames`.
+At `56ec7d88` the checks added for it fail: `hold_stops_behind` (0 while
+the held frame waits, 1 after it left) and `hold_then_ages` (0 while it
+waits, 0 after it aged). A new entry follows for the fixed port.
