@@ -10973,6 +10973,101 @@ provenance was UNRESOLVED in all 42 cycles and no case could be judged.** Spec 1
   per case: `<case>_autoarm_supply_cases.txt`, `<case>_summary.json`, each cycle's
   `autoarm_<stamp>.json` and `_witness.log.gz`, `kvaser_opens.jsonl`, `check.log`.
 
+**The auto-arm power cases on the bench supply, re-run (A1, A2, A3, B), and the restart
+beside A1 (A1r) -- tester, 2026-12-01, on gen-inhibit/main `5725cc40` `_autoarm`. Result:
+AS SPECIFIED, all four cases. A2 is judged on the witness's wire times. Every cycle found
+every replayed frame in order.** Spec 12.4 row "auto-arm build", the power-on cases and
+condition 5 as a power cut (changed and added 2026-11-30, user); 7, D8. The spec 13 line
+"Bench, waits on the switched 12 V supply" asks for cold power-on to live compared with
+the restart figure; see "Cold power-on to live, beside the restart" below. This entry
+follows the VOID run `0f8f` above.
+- **Two runs:**
+  - Run `gen-inhibit-bench_20261201T165545_225e` (16:59-17:35), harness `acfabc7a`: A1,
+    A3 and B. Its A2 was judged on the replay's send times, so A2 is taken from the
+    second run.
+  - Run `gen-inhibit-bench_20261201T194024_f1cc` (19:44-19:51), harness `eea15691`
+    (`9a551ce4`, which judges A2 on the wire and adds A1r, and a pick of an `AGENTS.md`
+    commit): A1r and A2.
+- **Code.** Built by the tester from a clean worktree detached at `5725cc40`, ESP-IDF
+  v5.4.2 (`build_all.sh`): `_autoarm` (mode INHIBIT built in), elf_sha256
+  `7a13d5ff...`, flashed at each run's start and read back before and after each cycle.
+  The X2 ran `x2_app`, read `756d6714` at each run's start and end. Power as in the C1
+  entry above.
+- **Harness.** `bench/autoarm_supply_cases.py` and `bench/autoarm_boot_to_live.py`, run
+  by `bench/baseline_b_hand.sh` as the chain suite's `autoarm/A1`, `A1r`, `A2`, `A3` and
+  `B`, each from a clean worktree at the harness commit named above. The PCAN replays a
+  capture and the Kvaser witnesses. OUT1 and OUT0 are the supply's on and off commands,
+  at the times its holder journals (DEVICES-SPEC K9). Boot is the median of (status read
+  time - `uptime_ms`).
+- **Witness.** In all 31 cycles judged here `witness_count` read `kept_up` (logged at least as many
+  frames as were sent), and provenance found every replayed frame in order (A1 and A1r
+  94,324; A2 68,838-68,839 sent; A3 164,218; B 165,257). No witness error frames. Every
+  read after each boot gave mode 3. The reset reason was POWERON after each power-on and
+  SW after each A1r restart.
+- **Results:**
+
+| Case | Cycles | Result | Figures |
+|---|---|---|---|
+| A1, cold power-on, `scottsvalley_armable_300s.log`, on at 20 s (run `225e`) | 5 | 5 PASS: live, condition 9 as specified | OUT1 -> boot 0.398-0.399 s; boot -> live 0.315-0.318 s; OUT1 -> live 0.715-0.717 s; 1,880 device `0x051` after the boot |
+| A2, power-on into the gate, `keyon_evapdrive_lead2_40s.log`, on at 1 s (run `f1cc`) | 3 | 3 PASS on the wire: live after condition 2 first held; no engine request in the 30 s | OUT1 at 1.492-1.493 s; on the wire, condition 2 at 3.854 s and live at 3.860 s, 6.1 ms after it in each cycle; OUT1 -> live 2.367-2.369 s; 2,673-2,674 device `0x051` after the boot |
+| A3, power-on timed to a key-on, `keyon_drivetrainoverheat_70s.log` (run `225e`) | 16 tries, 2 resolved runs at each of 8 offsets | 16 PASS on `restart_verdict` | see the A3 table |
+| B, condition 5 as a power cut, `truck_passive2.log`, off at 27 s for 2 s (run `225e`) | 2 | 2 PASS: armed (mode 3) after the new boot, never live, 0 device `0x051` after the boot | OUT0 at 27.07 s, OUT1 at 29.49-29.50 s, boot at 29.89 s; the first engine request at 5.68 s |
+| A1r, a restart in place of A1's power-on: A1's capture and timing, `/system_reboot` POSTed at 18 s for a reset at 20 s, the output kept on (run `f1cc`) | 5 | 5 PASS: armed (mode 3) before the POST, a new boot after it with reset reason SW, live | POST -> boot 2.302-2.404 s; boot -> live 0.193-0.406 s; POST -> live 2.498-2.708 s; 1,930-1,951 device `0x051` after the boot |
+
+  A3, OUT1 from the key-on edge and key-on -> live (the first engine request at
+  7.741 s):
+
+| Offset | OUT1 at | Boot at | Key-on -> live | First request |
+|---|---|---|---|---|
+| -3 s | -2.51 s | -2.11 s | 1.252 s, both runs | held |
+| -1 s | -0.51 s | -0.11 s | 1.252 s, both runs | held |
+| 0 s | +0.49 s | +0.89 s | 1.252 s, both runs | held |
+| +1 s | +1.49 s | +1.89 s | 2.112 s, both runs | held |
+| +3 s | +3.49 s | +3.89 s | 4.112 s and 4.354 s | held |
+| +6 s | +6.49 s | +6.89 s | 7.114 s, both runs | held |
+| +7 s | +7.49 s | +7.89 s | never live: no gate-open span over 1.0 s after the boot | after the request |
+| +9 s | +9.49 s | +9.89 s | never live: no gate-open span over 1.0 s after the boot | after the request |
+
+- **A2 on the wire.** The case now places condition 2 and the first engine request at
+  the witness's times for the replayed frames, and fails a cycle where either cannot be
+  placed there. On the capture's timing condition 2 is at 3.7416 s; on the wire it came
+  0.112 s later, at 3.854 s. The device's first `0x051` came 6.1 ms after it in all
+  three cycles.
+- **Why A2's replay ran late, and what limits the effect.** Each record now holds
+  `capture_load` and `replay_lag`:
+  - A2's capture asks more than the 500 kbit/s bus carries. Counted with no bit
+    stuffing, in 0.1 s windows, it is over 100 % in each window from 3.3 to 4.0 s
+    (peak 132 % at 3.9 s) and at 9.5 s. The captures of A1, A1r, A3 and B peak at 52 %.
+  - No replay can keep that timing, so the PCAN's queue backs up. In A2 the replay ran
+    more than 0.05 s late from 3.431 s to 4.414-4.417 s, by up to 0.222 s at 4.034 s.
+    Its sends failed 66-67 times per cycle, from 4.028 s, after live. The median lateness
+    was 1.2 ms in every case, and A1r's largest was 0.041-0.053 s, at 9.3 s.
+  - The resource record is clean over A2's window (`resource-log window`, 19:48:30-19:51:00:
+    bench.slice 0.4 cores, CPU pressure 0.4 %, no memory or disk pressure, longest gap
+    5 s). So the lateness is not from a starved run.
+  - The limit on the effect: A2's order is judged on the wire, so a late replay cannot
+    give a wrong order with no sign. A frame not found on the wire fails the cycle.
+  - A3's `restart_verdict` still places its gate windows on the capture's timing. Its
+    send-to-wire offset was at most 0.038 s in run `225e`, and its capture peaks at 52 %.
+- **Cold power-on to live, beside the restart** (both on `5725cc40` `_autoarm`, A1's
+  capture and timing, 5 cycles each):
+
+| | Start -> boot | Boot -> live | Start -> live |
+|---|---|---|---|
+| A1, cold power-on (start: OUT1) | 0.398-0.399 s | 0.315-0.318 s | 0.715-0.717 s |
+| A1r, restart (start: the `/system_reboot` POST) | 2.302-2.404 s | 0.193-0.406 s | 2.498-2.708 s |
+
+  - POST -> boot includes the device's reboot timer. The harness takes that timer as
+    2.0 s (measured 2026-09-26 on older code), and it is not measured here.
+- **Observed vs spec:** as the row requires, in every case.
+- **Run files:**
+  - A1, A3 and B: in `runs/chain/gen-inhibit-bench_20261201T165545_225e/autoarm/`.
+  - A1r and A2: in `runs/chain/gen-inhibit-bench_20261201T194024_f1cc/autoarm/`.
+  - Each case folder holds `<case>_autoarm_supply_cases.txt`, `<case>_summary.json`, each
+    cycle's `autoarm_<stamp>.json` and `_witness.log.gz`, `kvaser_opens.jsonl` and
+    `check.log`. The supply's calls and journal are in each run folder's `supply/` and
+    `record.json`.
+
 ## 13 Known not to be implemented
 
 **What a cross-host IDF 5.4.1 build differs in, for the code-identical
