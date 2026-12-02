@@ -1571,6 +1571,58 @@ static void case_can_port_backend(void) {
   CHECK(mcp_fake_mode() == MCP_MODE_CONFIG);
 }
 
+/* mcp2515_port_can_status() (the header; can_port C2, M9): can_port's view
+ * of a status already read, the same as can_port_status() gives for the
+ * port, from the status handed in, with no SPI transaction. */
+#define SAME(f) CHECKF(v.f == cs.f, #f " %u from the status read, %u from can_port", (unsigned)v.f, \
+                       (unsigned)cs.f)
+static void case_can_status_view(void) {
+  can_port_status_t cs, v;
+  mcp2515_port_status_t s, s2;
+  uint32_t tr;
+  int i;
+  mcp_fake_frame_t f = wire_frame(0x2E1, false, 1, 6);
+  fresh(SEG_DEFAULT);
+  g_cfg.rx_ring_len = 5;
+  CHECK(mcp2515_port_setup(&g_cfg) == ESP_OK);
+  CHECK(can_port_register(1, &mcp2515_port_ops, NULL) == ESP_OK);
+  CHECK(can_port_up(1) == ESP_OK);
+  mcp_fake_set_acknowledged(false);
+  for (i = 0; i < 4; i++) CHECK(send(0x2E0 + (uint32_t)i, (uint8_t)i) == ESP_OK);
+  for (i = 0; i < 7; i++) {
+    mcp_fake_deliver(&f);
+    run_us(1000, 100);
+  }
+  CHECK(mcp2515_port_status(&s) == ESP_OK);
+  tr = mcp_fake_idf_spi().transactions;
+  CHECK(mcp2515_port_can_status(&s, &v) == ESP_OK);
+  CHECKF(mcp_fake_idf_spi().transactions == tr, "%u SPI transactions in mcp2515_port_can_status()",
+         (unsigned)(mcp_fake_idf_spi().transactions - tr));
+  CHECK(can_port_status(1, &cs) == ESP_OK);
+  SAME(state); SAME(tx_pending); SAME(rx_waiting); SAME(tec); SAME(rec); SAME(rx_queue_len);
+  SAME(bus_off); SAME(rx_frames); SAME(tx_frames); SAME(rx_lost); SAME(rx_lost_queue_full);
+  SAME(rx_lost_overrun); SAME(rx_lost_restart); SAME(rx_lost_is_bound); SAME(tx_dropped);
+  SAME(tx_refused); SAME(tx_failed); SAME(bus_errors); SAME(arb_lost); SAME(bus_off_entries);
+  SAME(tx_discarded_bus_off); SAME(tx_discarded_teardown); SAME(rx_discarded_teardown);
+  SAME(rx_flushed); SAME(rx_high_water); SAME(bring_ups); SAME(tx_discarded_switch);
+  SAME(switch_fallbacks);
+  CHECKF(v.rx_queue_len == 5, "rx_queue_len %u, the ring is 5", v.rx_queue_len);
+  CHECKF(v.tx_pending == 4 && v.rx_lost_queue_full >= 1, "the case made no traffic: pending %u, lost %u",
+         v.tx_pending, v.rx_lost_queue_full);
+  /* From the status handed in, not a new read. */
+  s2 = s;
+  s2.up = false;
+  s2.tx_dropped = 77;
+  s2.rx_taken = 55;
+  CHECK(mcp2515_port_can_status(&s2, &v) == ESP_OK);
+  CHECKF(v.state == CAN_PORT_STATE_DOWN && v.tx_dropped == 77 && v.rx_frames == 55,
+         "state %d, tx_dropped %u, rx_frames %u: not from the status handed in", (int)v.state, v.tx_dropped,
+         v.rx_frames);
+  CHECK(mcp2515_port_can_status(NULL, &v) == ESP_ERR_INVALID_ARG);
+  CHECK(mcp2515_port_can_status(&s, NULL) == ESP_ERR_INVALID_ARG);
+}
+#undef SAME
+
 /* ======================================================================== */
 
 typedef struct {
@@ -1648,6 +1700,7 @@ static const case_t k_cases[] = {
     {"no_alloc_after_setup", case_no_alloc_after_setup},
     {"waits_bounded", case_waits_bounded},
     {"can_port_backend", case_can_port_backend},
+    {"can_status_view", case_can_status_view},
 };
 
 static int run_case(const case_t *c) {

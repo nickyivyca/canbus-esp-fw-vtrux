@@ -82,6 +82,8 @@ BROKEN = {
     53: "a held frame counted when it is loaded, not when first stopped (M7, M9)",
     54: "a held frame counted on every pass the hold stops it (M7, M9)",
     55: "a frame waiting behind a held frame counted as held (M7, M9)",
+    56: "mcp2515_port_can_status() reads the status again, not the one handed in (the header)",
+    57: "mcp2515_port_can_status() gives rx_queue_len 0 (the header, can_port C2)",
 }
 
 
