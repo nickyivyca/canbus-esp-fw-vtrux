@@ -482,6 +482,45 @@ def test_host_bridge_judge():
     assert _by(out)["test_conformance"] == Verdict.FAIL and \
         [x for x in out if x.sub == "test_conformance"][0].detail == \
         "exit 2, its 'all checks OK' line too", out
+    # a test run one process per case (test_order_witness, run.sh's cased
+    # list): each opened case needs its own OK line, and the exit decides;
+    # its "N failure(s) in X" does not hide test_l2_bridge's exit
+    wcase = lambda c: ("--- order witness: %s ---\n  ok  x\n"
+                       "test_order_witness[%s]: all checks OK" % (c, c))
+    wbad = "--- order witness: w2 ---\nFAIL  y\n\n1 failure(s) in w2"
+    for name, body, rc, want, why in [
+            ("all OK", [wcase("w0"), wcase("w1")], 0, Verdict.PASS,
+             "2 case(s), each with its 'all checks OK' line"),
+            ("one failed", [wcase("w0"), wbad], 1, Verdict.FAIL,
+             "exit 1, 2 case(s) opened, without an 'all checks OK' line: w2"),
+            ("one quiet", [wcase("w0"), "--- order witness: w3 ---"], 0,
+             Verdict.FAIL, "exit 0, 2 case(s) opened, without an 'all checks "
+             "OK' line: w3"),
+            ("none opened", [], 0, Verdict.FAIL,
+             "exit 0, 0 case(s) opened, without an 'all checks OK' line: -"),
+            ("exit 1, all OK", [wcase("w0")], 1, Verdict.FAIL,
+             "exit 1, 1 case(s) opened, without an 'all checks OK' line: -")]:
+        logw = "\n".join([_hb_listline(["test_l2_bridge", "test_order_witness"])]
+                         + l2[:3] + [_hb_close("test_l2_bridge", 1)] + body
+                         + [_hb_close("test_order_witness", rc)]) + "\n"
+        out = j(_run(logw, 1))
+        rs, det = _by(out), {x.sub: x.detail for x in out}
+        assert rs["test_order_witness"] == want and \
+            det["test_order_witness"] == why, (name, out)
+        assert rs["test_l2_bridge"] == Verdict.FAIL, \
+            (name, "exit 1 with every l2 case OK: FAIL")
+        assert "l2.w2" not in rs and "l2.w0" not in rs, (name, rs)
+    assert B.HB_CASED == {"test_order_witness": "order witness"}
+    with open(os.path.join(HERE, "fw_harness", "host_bridge",
+                           "test_order_witness.cpp"), encoding="utf-8") as f:
+        wsrc = f.read()
+    assert 'std::printf("--- order witness: %s ---\\n", kCases[i].name);' in wsrc
+    assert 'std::printf("test_order_witness[%s]: all checks OK\\n", kCases[i].name);' in wsrc
+    # a [case] line for a cased test the list does not name: ERROR
+    out = j(_run("\n".join([_hb_listline(["test_conformance"]),
+                            "test_conformance: all checks OK",
+                            _hb_close("test_conformance", 0), wcase("w0")]) + "\n", 0))
+    assert _by(out).get("test_order_witness") == Verdict.ERROR, out
     # a result line for a test the list does not name: ERROR, each form
     log3 = "\n".join([_hb_listline(["test_conformance"]),
                       "capture pin: l3_stimulus.txt matches its pin",
@@ -2962,6 +3001,32 @@ def _hb_exit_ignored(run):
             for x in _ORIG["host_bridge_judge"](run)]
 
 
+def _hb_cased_whole_line(run):
+    """The reading before the fix: a cased test needs a whole-test OK line."""
+    saved = B.HB_CASED
+    B.HB_CASED = {}
+    try:
+        return _ORIG["host_bridge_judge"](run)
+    finally:
+        B.HB_CASED = saved
+
+
+def _hb_cased_quiet_ok(run):
+    """A cased test's case with no OK line passes on exit 0."""
+    return [Result(Verdict.PASS, x.sub, detail=x.detail)
+            if x.sub in B.HB_CASED and x.detail.startswith("exit 0,") else x
+            for x in _ORIG["host_bridge_judge"](run)]
+
+
+def _hb_any_failure_hides_l2(run):
+    """Any 'N failure(s) in X' line, of any test, hides test_l2_bridge's exit."""
+    text = run.log_text()
+    out = _ORIG["host_bridge_judge"](run)
+    if re.search(r"^\d+ failure\(s\) in ", text, re.M):
+        out = [x for x in out if x.sub != "test_l2_bridge"]
+    return out
+
+
 def _hb_list_from_results(text):
     """No list printed: the tests taken from the result lines (a list that
     can only agree with the run)."""
@@ -4102,6 +4167,12 @@ MUTANTS = {
          "a listed test with no result FAIL, not ERROR"),
         ("host_bridge_judge", _hb_exit_ignored,
          "a closing exit 2 ignored when the OK line is there"),
+        ("host_bridge_judge", _hb_cased_whole_line,
+         "a cased test needs a whole-test OK line"),
+        ("host_bridge_judge", _hb_cased_quiet_ok,
+         "a cased test's quiet case passes on exit 0"),
+        ("host_bridge_judge", _hb_any_failure_hides_l2,
+         "another test's failure line hides test_l2_bridge's exit"),
         ("_hb_list", _hb_list_from_results,
          "no list: the tests taken from the result lines"),
         ("_hb_list", _hb_list_deduped, "a name listed twice taken once"),

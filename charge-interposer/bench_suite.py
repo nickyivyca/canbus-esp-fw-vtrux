@@ -635,6 +635,11 @@ def switch_pending_judge(run):
 
 HB_LIST_RE = re.compile(r"^host_bridge tests \((\d+)\): ?(.*)$", re.M)
 HB_CLOSE_RE = re.compile(r"^run\.sh: (\S+) exit (\d+)$", re.M)
+# Tests run.sh runs one process per case, other than test_l2_bridge (whose
+# cases are sub-results of their own), with the tag of their "--- <tag>: <case>
+# ---" opening line. Each prints "<test>[<case>]: all checks OK" per case and
+# no whole-test line (test_order_witness since the charger port's adoption).
+HB_CASED = {"test_order_witness": "order witness"}
 
 
 def _hb_list(text):
@@ -672,7 +677,9 @@ def host_bridge_judge(run):
     line ("run.sh: <test> exit <rc>" or "<test> DID NOT BUILD"), or with
     more than one; a test that did not build; an L2 case that opened (---
     l2: X ---) but never closed. A listed test that closed: PASS on exit 0
-    with its "all checks OK" line, otherwise FAIL."""
+    with its "all checks OK" line, otherwise FAIL. A test in HB_CASED:
+    PASS on exit 0 with at least one case opened and each opened case's
+    "<test>[<case>]: all checks OK" line, otherwise FAIL."""
     text = run.log_text()
     out = []
     tests, why = _hb_list(text)
@@ -685,8 +692,9 @@ def host_bridge_judge(run):
     built_not = set(re.findall(r"^(test_\w+) DID NOT BUILD$", text, re.M))
     named = set(re.findall(r"^(test_\w+): all checks OK", text, re.M)) | built_not \
         | set(closes)
-    if re.search(r"^test_l2_bridge\[", text, re.M):
-        named.add("test_l2_bridge")
+    for t in ("test_l2_bridge",) + tuple(HB_CASED):
+        if re.search(r"^%s\[" % t, text, re.M):
+            named.add(t)
     for t in sorted(named - set(tests)):
         out.append(Result(Verdict.ERROR, t, detail="not listed: a result line for a "
                           "test run.sh's list does not name"))
@@ -719,10 +727,23 @@ def host_bridge_judge(run):
             out.append(Result(Verdict.ERROR, t, detail="%d closing lines: run.sh "
                               "prints one" % len(rcs)))
         elif t == "test_l2_bridge":
-            if rcs[0] != 0 and not failed and all(c in passed for c in opened):
+            if rcs[0] != 0 and not any(c in failed for c in opened) \
+                    and all(c in passed for c in opened):
                 # every case reported OK, yet the test exited non-zero
                 out.append(Result(Verdict.FAIL, t, detail="exit %d with every "
                                   "case OK" % rcs[0]))
+        elif t in HB_CASED:
+            cases = re.findall(r"^--- %s: (\S+) ---" % re.escape(HB_CASED[t]),
+                               text, re.M)
+            ok = set(re.findall(r"^%s\[(\S+?)\]: all checks OK" % t, text, re.M))
+            notok = [c for c in cases if c not in ok]
+            if rcs[0] == 0 and cases and not notok:
+                out.append(Result(Verdict.PASS, t, detail="%d case(s), each with "
+                                  "its 'all checks OK' line" % len(cases)))
+            else:
+                out.append(Result(Verdict.FAIL, t, detail="exit %d, %d case(s) "
+                                  "opened, without an 'all checks OK' line: %s" % (
+                                      rcs[0], len(cases), " ".join(notok) or "-")))
         elif rcs[0] == 0 and re.search(r"^%s: all checks OK" % t, text, re.M):
             out.append(Result(Verdict.PASS, t, detail="all checks OK"))
         else:
