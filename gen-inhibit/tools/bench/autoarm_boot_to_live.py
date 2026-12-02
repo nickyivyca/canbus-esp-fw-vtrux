@@ -83,6 +83,26 @@ def clock_offset(pairs):
     return (d[0], d[len(d) // 2], d[-1]) if d else (None, None, None)
 
 
+SPIN_S = 0.002     # the last part of a replay wait, yielded in steps of time.sleep(0)
+
+
+def wait_until(due, perf=time.perf_counter):
+    """Wait for perf time `due` without holding the interpreter lock: sleep while more than
+    SPIN_S is left, then yield with time.sleep(0) until it. A bare busy wait here starved
+    the witness thread: with the Kvaser on socketcan it read about 240 of about 2,300
+    frames/s, and every cycle of bench run gen-inhibit-bench_20261201T153353_0f8f was
+    UNRESOLVED (2026-12-01)."""
+    while perf() < due:
+        left = due - perf()
+        time.sleep(left - SPIN_S if left > SPIN_S else 0)
+
+
+def witness_count(n_sent, n_logged):
+    """The replay's sent frames against the witness's logged data frames (device frames
+    included, so a witness that kept up logs at least n_sent)."""
+    return {"sent": n_sent, "logged": n_logged, "kept_up": n_logged >= n_sent}
+
+
 FRESH_S = 0.5      # spec 7's fresh_us for 0x440 and 0x411
 
 
@@ -506,8 +526,7 @@ def main():
                 ota_t.start()
                 pt = threading.Thread(target=poll, daemon=True)
                 pt.start()
-            while perf() < due:
-                pass
+            wait_until(due, perf)
             try:
                 tx.send(msgs[k], timeout=0.5)
                 sent_k.append(k)
@@ -591,6 +610,7 @@ def main():
                                                 if boot and off_min is not None and t >= boot + off_min]),
                 "build_after": LF.build_id(), "witness_raw": os.path.basename(wl),
                 "replay_sends": send_summary(fails),
+                "witness_count": witness_count(len(sent_k), len(got)),
                 "witness_errors": error_summary(errs, boot_wire)})
     if a.expect_no_live:
         rec["verdict"] = ("as specified: armed after the restart, never live, 0 device 0x051"
