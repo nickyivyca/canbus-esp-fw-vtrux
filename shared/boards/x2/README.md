@@ -59,10 +59,11 @@ Project code includes `board.h` and asks for a port, never a pin:
   `board_can_ports()` are in IRAM and return constants, so the restart path
   may call them (`shared/can_port` C7, `shared/restart_guard` G3).
 - `board_twai_pins(0, &p)`: TX GPIO7, RX GPIO6. Port 1 is not supported.
-- `board_spi_can(1, &s)`: an MCP2515 on `SPI3_HOST` (arduino-esp32's `HSPI`
-  on the S3), CS GPIO10, SCK GPIO12, MISO GPIO13, MOSI GPIO11, INT GPIO3
-  (active low), 16 MHz crystal. Port 0 is not supported. The SPI clock is
-  the driver's choice.
+- `board_spi_can(1, &s)`: an MCP2515 on `SPI2_HOST`, CS GPIO10, SCK GPIO12,
+  MISO GPIO13, MOSI GPIO11 (SPI2's own IO MUX pins), INT GPIO3 (active low),
+  16 MHz crystal. Port 0 is not supported. The SPI clock is the driver's
+  choice. Until the move to `mcp2515_port` (charge interposer port stage
+  (b)), the port was on `SPI3_HOST`, arduino-esp32's `HSPI` on the S3.
 - `board_can_init(port)` and `board_can_standby(port, on)`: not supported
   for either port. Both MCP2562 transceivers have STBY hardwired, so there
   is no standby line. `board_can_standby` is in IRAM, so the restart path
