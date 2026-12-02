@@ -465,7 +465,7 @@ static void case_send_stamp(void)
     for (int i = 0; i < 3; i++) CHECK(send(0x100 + i, false) == ESP_OK);
     mcp2515_port_service(1050);     /* the three loaded */
     CHECK(send(0x200, false) == ESP_OK);    /* stamped 1050 */
-    chip_tx_complete(0);            /* a buffer free, so the head is looked at */
+    chip_tx_complete(0);            /* a buffer free, to load it in */
     mcp2515_port_service(1150);     /* 100 ms: not past the bound, loaded */
     CHECK(status().tx_aged == 0 && buf_id(0) == 0x200);
     port_reset(); stub_reset();
@@ -474,7 +474,6 @@ static void case_send_stamp(void)
     for (int i = 0; i < 3; i++) CHECK(send(0x100 + i, false) == ESP_OK);
     mcp2515_port_service(1050);
     CHECK(send(0x200, false) == ESP_OK);    /* stamped 1050 */
-    chip_tx_complete(0);
     mcp2515_port_service(1151);     /* past it: discarded at the head */
     CHECK(status().tx_aged == 1 && status().tx_ring_used == 0);
 }
@@ -624,6 +623,30 @@ static void case_age_at_head(void)
     mcp2515_port_status_t s = status();
     CHECK(s.tx_aged == 2 && s.tx_ring_used == 0 && s.tx_loaded == 3);
     CHECK(s.tx_failed == 0);
+}
+
+/* The head is aged on every pass, with no buffer free: a stale frame does
+ * not keep a fresh one out of the ring. */
+static void case_age_no_buffer_free(void)
+{
+    stub_xfer_us = 0;               /* the three aborts stay inside the resolve time */
+    mcp2515_port_config_t c = cfg_x2();
+    c.tx_ring_len = 1;
+    bring_up_cfg(c);
+    mcp2515_port_service(0);
+    for (int i = 0; i < 3; i++)
+    {
+        CHECK(send(0x10 + i, false) == ESP_OK);
+        mcp2515_port_service(0);
+    }
+    CHECK(chip_txreq(0) && chip_txreq(1) && chip_txreq(2));
+    CHECK(send(0x13, false) == ESP_OK);     /* stamped 0; the ring is full */
+    CHECK(send(0x14, false) == ESP_ERR_TIMEOUT && status().tx_dropped == 1);
+    mcp2515_port_service(101);      /* all three abandoned, none free yet */
+    CHECK(s_buf[0].aborting && s_buf[1].aborting && s_buf[2].aborting);
+    mcp2515_port_status_t s = status();
+    CHECK(s.tx_aged == 1 && s.tx_ring_used == 0 && s.tx_failed == 0);
+    CHECK(send(0x20, false) == ESP_OK);     /* the slot is free for a fresh frame */
 }
 
 static void case_abort_failed(void)
@@ -1366,7 +1389,11 @@ static void case_diagnostics(void)
     const mcp2515_port_tx_pass_t *p = mcp2515_port_trace();
     CHECK(p[1].loaded == 2 && p[1].ring == 2 && p[1].ms == 1);
     CHECK(p[2].state[0] == 'C' && p[2].state[1] == 'B' && p[2].state[2] == '.');
-    CHECK(p[3].state[1] == 'X');
+    CHECK(p[3].state[1] == 'X' && p[3].aged == 0);
+    CHECK(send(0x5, false) == ESP_OK);      /* stamped 102 */
+    mcp2515_port_service(203);      /* aged at the head */
+    CHECK(mcp2515_port_trace_count() == 5);
+    CHECK(p[4].aged == 1 && p[4].ring == 1 && p[4].loaded == 0);
 #endif
 }
 
@@ -1395,6 +1422,7 @@ int main(void)
         { "hold_through_abort", case_hold_through_abort },
         { "refill_after_booking", case_refill_after_booking },
         { "age_at_head", case_age_at_head },
+        { "age_no_buffer_free", case_age_no_buffer_free },
         { "abort_failed", case_abort_failed },
         { "abort_late", case_abort_late },
         { "abort_late_fresh", case_abort_late_fresh },

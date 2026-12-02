@@ -158,7 +158,13 @@ MUTANTS = [
     ("buffer abandoned at the bound", MP,
      "(uint32_t)(s_now_ms - b->queued_at) > s_cfg.tx_max_age_ms)",
      "(uint32_t)(s_now_ms - b->queued_at) >= s_cfg.tx_max_age_ms)"),
-    ("aged not counted", MP, "            s_cnt.tx_aged++;\n", ""),
+    ("aged not counted", MP, "        s_cnt.tx_aged++;\n", ""),
+    ("head aged only with a buffer free", MP,
+     "        const uint16_t aged = age_head();",
+     "        const uint16_t aged = ((s_buf[0].busy || s_buf[0].aborting)\n"
+     "                               && (s_buf[1].busy || s_buf[1].aborting)\n"
+     "                               && (s_buf[2].busy || s_buf[2].aborting)) ? 0 : age_head();"),
+    ("aged frames not traced", MP, "        pass.aged = aged;", "        pass.aged = (uint16_t)(aged && 0);"),
     ("abandoned without clearing TXREQ", MP,
      "                modify_reg((uint8_t)(REG_TXB0CTRL + n * 0x10), TXB_TXREQ, 0x00);\n", ""),
     ("outcome decided at once", MP,
