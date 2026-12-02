@@ -816,8 +816,32 @@ static void witness(int n, uint8_t oc, uint8_t *in_pass)
 #endif
 
 /*
- * Settle each transmit buffer's outcome (M8), then load free buffers from
- * the head of the ring in order (M7).
+ * M8: discard the frames at the head of the ring past the bound, in place,
+ * since the hold (M7) decides about the head without moving it. Returns how
+ * many it discarded.
+ */
+static uint16_t age_head(void)
+{
+    uint16_t aged = 0;
+    for (;;)
+    {
+        const slot_t *head = ring_peek(&s_tx);
+        if (head == NULL || (uint32_t)(s_now_ms - head->t_ms) <= s_cfg.tx_max_age_ms)
+        {
+            return aged;
+        }
+        ring_pop(&s_tx, NULL);
+        s_cnt.tx_aged++;
+        /* Never loaded, so not a held frame; the next head starts clean. */
+        s_head_deferred = false;
+        aged++;
+    }
+}
+
+/*
+ * Settle each transmit buffer's outcome (M8), discard the stale frames at
+ * the head of the ring (M8), then load free buffers from the head in order
+ * (M7).
  */
 static void drain_tx(void)
 {
@@ -912,6 +936,17 @@ static void drain_tx(void)
         }
     }
 
+    /* M8: on every pass, whether or not a buffer is free, so a stale frame
+     * never keeps a fresh one out of its ring slot. */
+    {
+        const uint16_t aged = age_head();
+#if defined(MCP2515_PORT_TX_TRACE) && MCP2515_PORT_TX_TRACE
+        pass.aged = aged;
+#else
+        (void)aged;
+#endif
+    }
+
     for (int n = 0; n < 3; n++)
     {
         if (s_tx.used == 0)
@@ -936,25 +971,9 @@ static void drain_tx(void)
             continue;
         }
 
-        /* M8: the stale frames at the head are discarded first, in place,
-         * since the hold below decides about the head without moving it. */
-        const slot_t *head;
-        for (;;)
-        {
-            head = ring_peek(&s_tx);
-            if (head == NULL || (uint32_t)(s_now_ms - head->t_ms) <= s_cfg.tx_max_age_ms)
-            {
-                break;
-            }
-            ring_pop(&s_tx, NULL);
-            s_cnt.tx_aged++;
-            /* Never loaded, so not a held frame; the next head starts
-             * clean. */
-            s_head_deferred = false;
-#if defined(MCP2515_PORT_TX_TRACE) && MCP2515_PORT_TX_TRACE
-            pass.aged++;
-#endif
-        }
+        /* The head is fresh: age_head() ran this pass, and every frame
+         * behind it was stamped no earlier (M5). */
+        const slot_t *head = ring_peek(&s_tx);
         if (head == NULL)
         {
             break;
