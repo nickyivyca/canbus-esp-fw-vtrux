@@ -176,7 +176,8 @@ typedef struct {
     uint32_t tx_unexplained;    /* a buffer found idle, not abandoned, TXnIF clear */
     /* M7 */
     uint32_t hold_passes;       /* service passes in which the hold stopped the loading */
-    uint32_t hold_frames;       /* frames the hold stopped at least once */
+    uint32_t hold_frames;       /* frames the hold stopped at least once, each
+                                 * counted on the first pass that stops it */
     uint32_t bus_errors;        /* changes of the error flags, the overrun flags apart */
     uint32_t bus_off_entries;
     uint32_t rx_discarded_teardown; /* frames each ring held at a teardown (M4) */

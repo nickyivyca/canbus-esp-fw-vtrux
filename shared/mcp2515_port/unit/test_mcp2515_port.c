@@ -529,7 +529,8 @@ static void case_hold(void)
     CHECK(buf_id(0) == 0x3FE && chip_txreq(0) && !chip_txreq(1) && !chip_txreq(2));
     mcp2515_port_service(2);
     mcp2515_port_status_t s = status();
-    CHECK(s.hold_passes == 2 && s.hold_frames == 0 && s.tx_ring_used == 2);
+    /* Counted on the first pass that stops it, once. */
+    CHECK(s.hold_passes == 2 && s.hold_frames == 1 && s.tx_ring_used == 2);
     /* An extended frame with the same number is another identifier. */
     port_reset(); stub_reset();
     bring_up();
@@ -553,6 +554,19 @@ static void case_hold(void)
     CHECK(buf_id(1) == 0x100 && chip_txreq(1));
     s = status();
     CHECK(s.hold_frames == 1 && s.hold_passes == 2 && s.tx_loaded == 3);
+    /* A held frame loaded, and the one behind it held in turn: each counted. */
+    port_reset(); stub_reset();
+    bring_up();
+    mcp2515_port_service(0);
+    CHECK(send(0x3FE, false) == ESP_OK);
+    CHECK(send(0x3FE, false) == ESP_OK);
+    CHECK(send(0x3FE, false) == ESP_OK);
+    mcp2515_port_service(1);
+    CHECK(status().hold_frames == 1);
+    chip_tx_complete(0);
+    mcp2515_port_service(2);
+    s = status();
+    CHECK(s.tx_loaded == 2 && s.tx_ring_used == 1 && s.hold_frames == 2);
 }
 
 /* M7: an abandoned frame holds its identifier until its outcome is known. */
@@ -575,6 +589,27 @@ static void case_hold_through_abort(void)
     CHECK(status().tx_failed == 1);
     CHECK(chip_txreq(0) || chip_txreq(1));
     CHECK(status().tx_ring_used == 0 && status().hold_frames == 1);
+}
+
+/* M7: a held frame that ages at the head is counted all the same, on the
+ * first pass the hold stopped it; the next head starts clean. */
+static void case_hold_aged(void)
+{
+    stub_xfer_us = 0;               /* the clock moves only as the case says */
+    bring_up();
+    mcp2515_port_service(0);
+    CHECK(send(0x10, false) == ESP_OK);
+    CHECK(send(0x10, false) == ESP_OK);
+    mcp2515_port_service(0);                /* the first loaded, the second held */
+    mcp2515_port_status_t s = status();
+    CHECK(s.tx_loaded == 1 && s.hold_passes == 1 && s.hold_frames == 1);
+    mcp2515_port_service(101);              /* the first abandoned, the second aged */
+    s = status();
+    CHECK(s.tx_aged == 1 && s.tx_ring_used == 0 && s.hold_frames == 1);
+    CHECK(send(0x10, false) == ESP_OK);     /* held by the abandoned frame */
+    mcp2515_port_service(101);
+    s = status();
+    CHECK(s.tx_ring_used == 1 && s.hold_frames == 2 && s.tx_loaded == 1);
 }
 
 /* The refill loads no buffer the settle step has not booked: a completion
@@ -1420,6 +1455,7 @@ int main(void)
         { "load", case_load },
         { "hold", case_hold },
         { "hold_through_abort", case_hold_through_abort },
+        { "hold_aged", case_hold_aged },
         { "refill_after_booking", case_refill_after_booking },
         { "age_at_head", case_age_at_head },
         { "age_no_buffer_free", case_age_no_buffer_free },
