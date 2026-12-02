@@ -19,7 +19,9 @@ lists and the file map name it); what it tests:
     TWAI_FAKE_DIR whose checkout lacks any of the seven shared files;
     with no TWAI_FAKE_DIR, the pinned checkout not found; and the pins not
     the firmware's versions (shared_pin.py idf-match, run first);
-  - the build: each C source once, by gcc as C11, to the run folder; each
+  - the build: each C source once, by gcc as C11, to the run folder, with
+    -DTWAI_PORT_HOST_SWITCH=1 and the S3's register file (the bridge's
+    T14 adoption, the charge-interposer reviewer, 2026-12-01); each
     test by g++ with our stand-ins first on the include path, then main/,
     then the fake's include/, host/ and cpp/, then twai_port's and
     can_port's include/; the fake's C++ interface and object in every
@@ -81,13 +83,18 @@ GIT_BASH = r"C:\Program Files\Git\bin\bash.exe"
 # the C sources run.sh compiles, by object name: (component, file)
 C_SRCS = {"twai_fake": ("fake", "twai_fake.c"),
           "twai_port": ("tp", "twai_port.c"),
-          "twai_port_ll": ("tp", "twai_port_ll_unsupported.c"),
+          # the S3's file with the host switch (2026-12-01, C_DEFS)
+          "twai_port_ll": ("tp", "twai_port_ll_esp32s3.c"),
           "can_port": ("cp", "can_port.c"),
           # diag schema 5 (spec 8.2): shared/diag's packer and build-id
           # read, and main/'s generated table
           "diag_pack": ("dg", "diag_pack.c"),
           "diag_build_id": ("dg", "diag_build_id.c"),
           "intp_diag_table": ("main", "intp_diag_table.c")}
+# every C source's -D flags: the host-only switch that makes the S3 file
+# report the kept-driver switch supported on the T10 fake (twai_port T14;
+# the charge-interposer reviewer, 2026-12-01)
+C_DEFS = ("-DTWAI_PORT_HOST_SWITCH=1",)
 PORT_OBJS = ("twai_port.o", "twai_port_ll.o", "can_port.o")
 # the objects machine.cpp packs the status frames with, and main.cpp's
 # build-id read (schema 5), linked by the tests that compile machine.cpp
@@ -351,7 +358,7 @@ def fake_dir(work, extra=None, name="co"):
         os.path.join(d, "cpp", "twai_fake.cpp"): "// fake\n",
         os.path.join(d, "mutate.py"): "MUTANTS = %r\n" % (muts,),
         os.path.join(sh, "twai_port", "twai_port.c"): "// port\n",
-        os.path.join(sh, "twai_port", "twai_port_ll_unsupported.c"): "// ll\n",
+        os.path.join(sh, "twai_port", "twai_port_ll_esp32s3.c"): "// ll\n",
         os.path.join(sh, "twai_port", "include", "twai_port.h"): "// h\n",
         os.path.join(sh, "can_port", "can_port.c"): "// can\n",
         os.path.join(sh, "can_port", "include", "can_port.h"): "// h\n",
@@ -370,7 +377,7 @@ def fake_dir(work, extra=None, name="co"):
 
 # the seven files run.sh needs in the checkout, relative to the fake's folder
 NEEDED = ("twai_fake.c", "cpp/twai_fake.cpp", "../twai_port.c",
-          "../twai_port_ll_unsupported.c", "../include/twai_port.h",
+          "../twai_port_ll_esp32s3.c", "../include/twai_port.h",
           "../../can_port/can_port.c", "../../can_port/include/can_port.h")
 # the four the pinned shared/diag must hold (schema 5), relative to it
 DIAG_NEEDED = ("diag_pack.c", "diag_build_id.c", "include/diag_pack.h",
@@ -436,6 +443,7 @@ def check_build(ctx, calls, py, outp, tmp, fd, tp, cp, dg):
     for c in cc:
         a = c["argv"]
         assert "-std=c11" in a and "-c" in a, a
+        assert sorted(x for x in a if x.startswith("-D")) == sorted(C_DEFS), a
         name = os.path.basename(out_of(c))[:-2]
         assert name in C_SRCS and name not in objs, (name, sorted(objs))
         comp, f = C_SRCS[name]
@@ -965,11 +973,28 @@ MUTANTS = [
      '    HB_SH="$HB_TP"\n'),
     ("l2_build.sh", "the C sources compiled as C++", "    if ! gcc -std=c11",
      "    if ! g++ -std=c11"),
-    ("l2_build.sh", "the C sources not compile-only", "         -c -o \"$obj/${c%%:*}.o\"",
-     "         -o \"$obj/${c%%:*}.o\""),
+    ("l2_build.sh", "the C sources not compile-only", " -c -o \"$obj/${c%%:*}.o\"",
+     " -o \"$obj/${c%%:*}.o\""),
     ("l2_build.sh", "the C3's register file",
-     '"twai_port_ll:$HB_TP/twai_port_ll_unsupported.c"',
+     '"twai_port_ll:$HB_TP/twai_port_ll_esp32s3.c"',
      '"twai_port_ll:$HB_TP/twai_port_ll_esp32c3.c"'),
+    # the bridge's T14 adoption (the charge-interposer reviewer, 2026-12-01):
+    # the S3 file with the host switch, not the unsupported file
+    ("l2_build.sh", "the unsupported register file",
+     '"twai_port_ll:$HB_TP/twai_port_ll_esp32s3.c"',
+     '"twai_port_ll:$HB_TP/twai_port_ll_unsupported.c"'),
+    ("l2_build.sh", "the host switch define left out",
+     "  HB_C_DEFS=(-DTWAI_PORT_HOST_SWITCH=1)\n", "  HB_C_DEFS=()\n"),
+    ("l2_build.sh", "the host switch define off",
+     "  HB_C_DEFS=(-DTWAI_PORT_HOST_SWITCH=1)\n", "  HB_C_DEFS=(-DTWAI_PORT_HOST_SWITCH=0)\n"),
+    ("l2_build.sh", "the host switch define not on the generated table",
+     '    rc=1\n    fi\n  done\n  # main/\'s generated table (schema 5), from FW, so a copy of main/ builds\n'
+     '  # its own\n  rm -f "$obj/intp_diag_table.o"\n  if ! gcc -std=c11 -O2 -Wall -Wextra "${HB_C_DEFS[@]}"',
+     '    rc=1\n    fi\n  done\n  # main/\'s generated table (schema 5), from FW, so a copy of main/ builds\n'
+     '  # its own\n  rm -f "$obj/intp_diag_table.o"\n  if ! gcc -std=c11 -O2 -Wall -Wextra'),
+    ("l2_build.sh", "the S3 file not checked for",
+     '"$HB_TP/twai_port_ll_esp32s3.c" "$HB_TP/include/twai_port.h"',
+     '"$HB_TP/include/twai_port.h"'),
     ("l2_build.sh", "can_port.c not compiled",
      '             "can_port:$HB_CP/can_port.c" "diag_pack:',
      '             "diag_pack:'),

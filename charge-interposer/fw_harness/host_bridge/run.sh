@@ -13,7 +13,8 @@
 # reviewer's rulings for 2b). Since 2b the firmware's vehicle port is the
 # shared vtrux/twai_port behind vtrux/can_port, so the tests compile them as
 # they ship: twai_port.c with the S3's register file,
-# twai_port_ll_unsupported.c, and can_port.c, as C (gcc -std=c11), on the
+# twai_port_ll_esp32s3.c (with the host-only TWAI_PORT_HOST_SWITCH=1 since
+# 2026-12-01, l2_build.sh), and can_port.c, as C (gcc -std=c11), on the
 # shared TWAI driver fake (twai_fake.c, as C, with the interposer's C++
 # interface cpp/twai_fake.cpp). This folder's own fake and driver/twai.h,
 # and the TWAI_FAKE=own|shared option, are retired. The shared folders
