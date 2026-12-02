@@ -168,8 +168,29 @@ def test_script_judge():
     assert _v(j(_run("VOID  premise not met\n", 1))) == [Verdict.VOID]
     assert _v(j(_run("VOID  a\nFAIL  b\n", 1))) == [Verdict.FAIL], \
         "a FAIL beside a VOID is a FAIL"
-    assert _v(j(_run("", 3))) == [Verdict.FAIL], "rc 3, no lines: FAIL"
     assert _v(j(_run("", None))) == [Verdict.ERROR], "killed: ERROR"
+    # the reviewer, 2026-12-02: a VOID shows as VOID, and only exit code 1
+    # is a FAIL, so a KnownFail entry matches only a FAIL exit
+    # (bench_item3_66b97fdd: switch-loss printed FAIL lines beside its
+    # VOID, exited 3, and the index showed KNOWN-FAIL)
+    assert _v(j(_run("", 3))) == [Verdict.VOID], "rc 3, no lines: VOID"
+    sl = ("FAIL: 7 identifier frame(s) lost, all within 5 ms of a switch\n"
+          "VOID: the pcan reader lost frames (MissedFrames)\n")
+    r = j(_run(sl, 3))
+    assert r.verdict == Verdict.VOID, "rc 3 with FAIL lines is VOID"
+    assert r.detail == ("rc=3; VOID: the pcan reader lost frames "
+                        "(MissedFrames); not judged: FAIL: 7 identifier "
+                        "frame(s) lost, all within 5 ms of a switch"), r.detail
+    assert _v(j(_run("FAIL: 7 lost\n", 3))) == [Verdict.VOID], \
+        "rc 3 with a FAIL line and no VOID line is VOID"
+    assert _v(j(_run("", 1))) == [Verdict.FAIL], "rc 1, no lines: FAIL"
+    assert _v(j(_run("REFUSED: --seconds 60\n", 2))) == [Verdict.ERROR], \
+        "rc 2 (refused) is ERROR, not FAIL"
+    assert _v(j(_run("FAIL: x\n", 2))) == [Verdict.ERROR], \
+        "rc 2 with a FAIL line is ERROR, not FAIL"
+    assert _v(j(_run("", -9))) == [Verdict.ERROR], "a signal is ERROR"
+    assert _v(j(_run("VOID: the Innomaker did not open\n", 2))) == \
+        [Verdict.VOID], "rc 2 with only a VOID line stays VOID"
     noread = ("noread_ack_01: premise NOT met\n"
               "  VOID noread_ack_01: VOID: no hole in the board's t= sequence\n"
               "  VOID noread_ack_02: VOID: no hole in the board's t= sequence\n")
@@ -3597,6 +3618,39 @@ def _any_fail_text(run):
     return _ORIG["script_judge"](run)
 
 
+def _rc3_fail_beats_void(run):
+    """The judge before 2026-12-02: on exit code 3, a FAIL line beside a
+    VOID line is FAIL (bench_item3_66b97fdd's switch-loss, KNOWN-FAIL)."""
+    if run.rc == 3 and re.search(r"^\s*FAIL\b", run.log_text(), re.M):
+        return Result(Verdict.FAIL, detail="rc=3 FAIL line")
+    return _ORIG["script_judge"](run)
+
+
+def _rc3_no_lines_fail(run):
+    """Exit code 3 with no verdict line is FAIL (the judge before
+    2026-12-02)."""
+    if run.rc == 3 and not run.log_text().strip():
+        return Result(Verdict.FAIL, detail="rc=3")
+    return _ORIG["script_judge"](run)
+
+
+def _any_rc_is_fail(run):
+    """Every exit code but 0 and 3 is FAIL, so a refused run (2) or a
+    signal can match a KnownFail entry."""
+    r = _ORIG["script_judge"](run)
+    if r.verdict == Verdict.ERROR and run.rc is not None:
+        r.verdict = Verdict.FAIL
+    return r
+
+
+def _rc3_detail_drops_fails(run):
+    """A VOID on exit code 3 without its FAIL lines in the detail."""
+    r = _ORIG["script_judge"](run)
+    if run.rc == 3:
+        r.detail = r.detail.split("; not judged")[0]
+    return r
+
+
 def _check(s, cid):
     return next(c for g in s.groups for c in g.checks if c.id == cid)
 
@@ -3993,7 +4047,15 @@ MUTANTS = {
          "any FAIL text beats a VOID line (bench_vport's TEST FAULT, c40b)"),
         ("script_judge", _no_result_detail,
          "a PASS's detail without the RESULT line (usb-host's VOID boot "
-         "count, sweep ruling 1)")],
+         "count, sweep ruling 1)"),
+        ("script_judge", _rc3_fail_beats_void,
+         "rc 3: a FAIL line beside a VOID is FAIL (switch-loss KNOWN-FAIL, "
+         "bench_item3_66b97fdd)"),
+        ("script_judge", _rc3_no_lines_fail, "rc 3 with no lines is FAIL"),
+        ("script_judge", _any_rc_is_fail,
+         "rc 2 or a signal is FAIL, so a KnownFail can match it"),
+        ("script_judge", _rc3_detail_drops_fails,
+         "rc 3's detail drops the not-judged FAIL lines")],
     "test_usb_baselines": [
         ("bench", _wrap_suite("bench", _drop_baseline_dir("usb-host-close-ack")),
          "close-ack without --baseline-dir (a25e)"),
