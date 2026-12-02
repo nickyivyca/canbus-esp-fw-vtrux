@@ -4,7 +4,10 @@
 
     py -3.14 gen-inhibit/tools/bench/test_autoarm_boot_to_live.py   (from the repo root)
     python3.13 -B test_autoarm_boot_to_live.py --mutants   copies of the tool with one of the
-        2026-11-30 rules removed; each must fail a check
+        2026-11-30 or 2026-12-01 rules removed; each must fail a check
+
+Since 2026-12-01 also the replay's wait (wait_until) and the witness count: a busy wait in
+the replay loop starved the witness thread in bench run gen-inhibit-bench_20261201T153353_0f8f.
 """
 import importlib.util
 import os
@@ -12,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -20,6 +24,55 @@ _spec = importlib.util.spec_from_file_location("autoarm_boot_to_live_t", TARGET)
 A = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(A)
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
+
+
+KEEP_RATE, KEEP_S = 2300, 1.5    # the auto-arm captures' frame rate, about 2,300 frames/s
+
+FEEDER = r"""
+import socket, sys, time
+port, rate, n = int(sys.argv[1]), float(sys.argv[2]), int(sys.argv[3])
+s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+t0 = time.perf_counter()
+for k in range(n):
+    due = t0 + k / rate
+    while time.perf_counter() < due:
+        time.sleep(0.0002)
+    s.sendto(b"0123456789abcdef", ("127.0.0.1", port))
+"""
+
+
+def keep_up(wait):
+    """The replay's shape off the bench: a feeder process sends KEEP_RATE datagrams/s on
+    loopback, a reader thread reads them with select + recv (as python-can's socketcan
+    recv does), and this thread paces a loop at the same rate with `wait`. Returns
+    (sent, read)."""
+    import select
+    import socket
+    import threading
+    r = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    r.bind(("127.0.0.1", 0))
+    got = [0]
+    stop = threading.Event()
+
+    def rd():
+        while not stop.is_set():
+            if select.select([r], [], [], 0.1)[0]:
+                r.recv(64)
+                got[0] += 1
+    t = threading.Thread(target=rd, daemon=True)
+    t.start()
+    n = int(KEEP_RATE * KEEP_S)
+    p = subprocess.Popen([sys.executable, "-B", "-c", FEEDER, str(r.getsockname()[1]), str(KEEP_RATE), str(n)])
+    base = time.perf_counter()
+    k = 0
+    while p.poll() is None:
+        wait(base + k / KEEP_RATE)
+        k += 1
+    time.sleep(0.3)
+    stop.set()
+    t.join(1)
+    r.close()
+    return n, got[0]
 
 
 def main():
@@ -157,6 +210,26 @@ def main():
         ("error_summary: no errors -> 0 near the boot, no first",
          A.error_summary([], 100.0) == {"witness_error_frames": 0, "near_boot": 0, "first_rel_boot_s": None}),
     ]
+    # the replay's wait and the witness count (2026-12-01, bench run ..._0f8f: a busy wait starved
+    # the witness thread to ~240 of ~2,300 frames/s)
+    t0 = time.perf_counter()
+    late = []
+    for k in range(200):
+        due = t0 + 0.001 * k
+        A.wait_until(due)
+        late.append(time.perf_counter() - due)
+    sent, read = keep_up(A.wait_until)
+    checks += [
+        ("wait_until: never returns before its time", min(late) >= 0.0),
+        ("wait_until: returns within 5 ms of its time (median within 1 ms)",
+         max(late) < 0.005 and sorted(late)[len(late) // 2] < 0.001),
+        ("wait_until: a reader thread beside the paced loop keeps up (read %d of %d)" % (read, sent),
+         read >= 0.98 * sent),
+        ("witness_count: logged fewer than sent -> not kept up",
+         A.witness_count(94324, 15718) == {"sent": 94324, "logged": 15718, "kept_up": False}),
+        ("witness_count: logged the sent frames and the device's -> kept up",
+         A.witness_count(100, 103)["kept_up"] is True and A.witness_count(100, 100)["kept_up"] is True),
+    ]
     fails = []
     for label, ok in checks:
         print("  %-4s %s" % ("ok" if ok else "FAIL", label))
@@ -175,6 +248,13 @@ MUTANTS = [
     ("the marker set again on every closed 0x440", "if self.closed and not self.marker:", "if self.closed:"),
     ("condition 2 left out of the windows", 'or (contactors and not c2.ok(t))))', '))'),
     ("any OUT1 in the journal", "if sent is not None and t >= sent - 0.5]", "if sent is not None]"),
+    # 2026-12-01: the replay's wait and the witness count
+    ("the replay's wait busy-waits", "time.sleep(left - SPIN_S if left > SPIN_S else 0)", "pass"),
+    ("the wait sleeps past its time", "time.sleep(left - SPIN_S if left > SPIN_S else 0)",
+     "time.sleep(left + 0.006)"),
+    ("witness_count: kept up on any count", '"kept_up": n_logged >= n_sent}', '"kept_up": True}'),
+    ("witness_count: device frames not allowed for", '"kept_up": n_logged >= n_sent}',
+     '"kept_up": n_logged == n_sent}'),
 ]
 
 
