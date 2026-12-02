@@ -1,8 +1,11 @@
 /*
- * fake_idf.h -- host fakes of the ESP-IDF, FreeRTOS and board interfaces the
- * jammer uses, on an emulated microsecond clock. TEST EQUIPMENT, NOT FOR
- * VEHICLE. The headers beside it (driver/gpio.h, esp_timer.h, ...) each just
- * include this one, so the jammer's sources compile unchanged against it.
+ * fake_idf.h -- host fakes of the ESP-IDF and FreeRTOS interfaces the jammer
+ * and the board layer use, on an emulated microsecond clock. TEST EQUIPMENT,
+ * NOT FOR VEHICLE. The headers beside it (driver/gpio.h, esp_timer.h, ...)
+ * each just include this one, so the jammer's sources compile unchanged
+ * against it. The board layer is not faked: the Makefile compiles the real
+ * vtrux/x2 board.c and its headers, taken from git at the version
+ * ../main/idf_component.yml names.
  *
  * Only what the jammer calls, with the semantics it relies on. The model:
  *  - one emulated clock, fake_now_us; esp_timer_get_time() advances it by
@@ -34,10 +37,24 @@ void fake_error_check(esp_err_t e, const char *expr);
 #define ESP_ERROR_CHECK(x) fake_error_check((x), #x)
 #define IRAM_ATTR
 
-/* ---- driver/gpio.h ---- */
+/* ---- esp_bit_defs.h ---- */
+#define BIT(n) (1UL << (n))
+
+/* ---- driver/gpio.h, hal/gpio_types.h ---- */
 typedef int gpio_num_t;
 #define GPIO_NUM_NC (-1)
 typedef enum { GPIO_MODE_INPUT = 1, GPIO_MODE_OUTPUT = 2 } gpio_mode_t;
+typedef enum { GPIO_PULLUP_DISABLE = 0, GPIO_PULLUP_ENABLE = 1 } gpio_pullup_t;
+typedef enum { GPIO_PULLDOWN_DISABLE = 0, GPIO_PULLDOWN_ENABLE = 1 } gpio_pulldown_t;
+typedef enum { GPIO_INTR_DISABLE = 0 } gpio_int_type_t;
+typedef struct {
+    uint64_t pin_bit_mask;
+    gpio_mode_t mode;
+    gpio_pullup_t pull_up_en;
+    gpio_pulldown_t pull_down_en;
+    gpio_int_type_t intr_type;
+} gpio_config_t;
+esp_err_t gpio_config(const gpio_config_t *c);
 esp_err_t gpio_set_level(gpio_num_t gpio, uint32_t level);
 esp_err_t gpio_set_direction(gpio_num_t gpio, gpio_mode_t mode);
 
@@ -145,7 +162,7 @@ esp_err_t esp_timer_start_once(esp_timer_handle_t t, uint64_t us);
 esp_err_t esp_timer_stop(esp_timer_handle_t t);
 int64_t esp_timer_get_time(void);
 
-/* ---- driver/spi_master.h ---- */
+/* ---- driver/spi_master.h, hal/spi_types.h ---- */
 typedef enum { SPI1_HOST = 0, SPI2_HOST = 1, SPI3_HOST = 2 } spi_host_device_t;
 #define SPI_DMA_DISABLED 0
 typedef struct {
@@ -198,18 +215,6 @@ const esp_app_desc_t *esp_app_get_description(void);
 int esp_app_get_elf_sha256(char *dst, size_t size);
 typedef enum { ESP_RST_POWERON = 1 } esp_reset_reason_t;
 esp_reset_reason_t esp_reset_reason(void);
-
-/* ---- board.h (vtrux/x2) ---- */
-typedef struct { gpio_num_t tx, rx; } board_twai_pins_t;
-typedef enum { BOARD_SPI_CAN_MCP2515 } board_spi_can_controller_t;
-typedef struct {
-    board_spi_can_controller_t controller;
-    spi_host_device_t host;
-    gpio_num_t cs, sck, miso, mosi, irq;
-    uint32_t crystal_hz;
-} board_spi_can_t;
-esp_err_t board_twai_pins(int port, board_twai_pins_t *out);
-esp_err_t board_spi_can(int port, board_spi_can_t *out);
 
 /* ======== the test's side ======== */
 

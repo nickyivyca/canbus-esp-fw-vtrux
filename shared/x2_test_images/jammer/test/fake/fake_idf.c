@@ -288,6 +288,20 @@ esp_err_t gpio_set_level(gpio_num_t gpio, uint32_t level)
     return ESP_OK;
 }
 
+/* The board layer's offered outputs (board.c, board_led()). */
+esp_err_t gpio_config(const gpio_config_t *c)
+{
+    if (!c) return ESP_ERR_INVALID_ARG;
+    for (int pin = 0; pin < 64; pin++)
+    {
+        if (!(c->pin_bit_mask & (1ULL << pin))) continue;
+        logf_("gpio_config %d %s", pin,
+              c->mode == GPIO_MODE_OUTPUT ? "out" : "in");
+        fake_gpio_output[pin] = c->mode == GPIO_MODE_OUTPUT;
+    }
+    return ESP_OK;
+}
+
 esp_err_t gpio_set_direction(gpio_num_t gpio, gpio_mode_t mode)
 {
     logf_("gpio_set_direction %d %s", gpio,
@@ -646,7 +660,7 @@ int usb_serial_jtag_write_bytes(const void *buf, size_t n, TickType_t wait)
     return (int)n;
 }
 
-/* ---- app description, reset reason, board ---- */
+/* ---- app description, reset reason ---- */
 
 const esp_app_desc_t *esp_app_get_description(void)
 {
@@ -676,26 +690,4 @@ int esp_app_get_elf_sha256(char *dst, size_t size)
 esp_reset_reason_t esp_reset_reason(void)
 {
     return ESP_RST_POWERON;
-}
-
-esp_err_t board_twai_pins(int port, board_twai_pins_t *out)
-{
-    if (port != 0 || !out) return ESP_ERR_INVALID_ARG;
-    out->tx = 7;
-    out->rx = 6;
-    return ESP_OK;
-}
-
-esp_err_t board_spi_can(int port, board_spi_can_t *out)
-{
-    if (port != 1 || !out) return ESP_ERR_INVALID_ARG;
-    out->controller = BOARD_SPI_CAN_MCP2515;
-    out->host = SPI3_HOST;
-    out->cs = 10;
-    out->sck = 12;
-    out->miso = 13;
-    out->mosi = 11;
-    out->irq = 3;
-    out->crystal_hz = 16000000;
-    return ESP_OK;
 }
