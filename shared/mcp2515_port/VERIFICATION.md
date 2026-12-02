@@ -1,0 +1,63 @@
+# shared/mcp2515_port: verification evidence
+
+Test evidence that the code in `shared/mcp2515_port/` meets each requirement
+in `SPEC.md`, and the evidence its build-switch table (`vtrux_checks.json`,
+shared/tools R20) rests on. Why each requirement is written as it is:
+`VALIDATION.md`. The tester's file (`README.md`).
+
+Each entry names the requirements it covers, the commit of the code it
+tested, the checks and the commit they ran from, and its run files under
+`$REVERSE_IT_DIR`, with each file's hash. A pass verifies the code it ran
+on. Entries arrive as commits on a tester's `shared/mcp2515_port/<topic>`
+branch, and the reviewer of the project that needs them merges and pushes.
+
+## The port on the host fake, M2 to M13 and can_port C7 (charge-interposer tester, 2026-12-02 PST)
+
+**What it is evidence for:** M2 to M13 as far as a host build on the fake
+(M14's `test/`) can show them, and can_port C7 for an SPI port. Not shown
+here, and left to the bench once the interposer adopts the port: M1 (the
+component in an ESP-IDF build), M12's IRAM placement and its time on
+silicon, M11's gap on silicon, and the chip's own behaviour, which the fake
+models from the datasheet (`test/mcp2515_fake.c`'s assumptions table).
+**Code tested:** `mcp2515_port.c`, `mcp2515_port_restart.c`,
+`mcp2515_port_priv.h` and `include/mcp2515_port.h` at shared/main
+`56ec7d88` (the implementor's `65657eea`), with `shared/can_port`'s
+`can_port.c`, `can_port_restart.c` and `include/can_port.h` at the same
+commit (the implementor's `a6420ee9`), built with no TWAI driver. **Checks:**
+`shared/mcp2515_port/test/` at `5ab5a4e0` on `shared/mcp2515_port/fake`,
+whose port and can_port files are byte for byte `56ec7d88`'s, clean tracked
+tree: `make run`, `port`, `standins`, `mutants` and `switch-rows`. **Host:**
+madhouse-debian, gcc 14.2.0 under ASan and UBSan, Python 3.13.5, in
+`build.slice`. **Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_mcp2515_port_host_5ab5a4e0/`
+(`SHA256SUMS` hashes the five files; the folder's `README.md` lists them).
+
+The can-fail of every case is `test/port_standin.c`, the tester's own port
+written from this spec: it passes every case, and each of its 50 broken
+rules is caught by a check (`standins.txt` names the first check for each).
+
+| Requirement | Result | What was tested | Run file (sha256) |
+|---|---|---|---|
+| M2 | PASS | Setup refuses a NULL config, a zero ring, a zero or 10 MHz + 1 SPI clock and an unknown mode (invalid argument), 100 and 800 kbit/s, an 8 MHz crystal and the TWAI port (not supported), keeping nothing; a failed allocation or SPI device keeps nothing and frees the bus; a bus already taken is refused; a second setup is refused. SPI2, the board's pins, mode 0 and the chosen 4 MHz clock; 125, 250 and 500 kbit/s and 1 Mbit/s read back from CNF and a frame sent at each; normal, listen-only and internal loopback (received whole, nothing on the wire); remote frames dropped with `drop_rtr` and kept without it | `port.txt` (`d2fb02bc...d11218`) |
+| M3 | PASS | One SPI reset per bring-up and none at setup; no SPI byte in a 2 ms oscillator start-up; CANINTE 0x03; BUKT set; identifiers 0, 0x7FF, 1 (extended) and 0x1FFFFFFF received; a 1 ms late mode taken; a mode never taken fails at step MODE inside 1 s with the port down and sends refused, and a chip that never answers fails at step RESET; up reported only after the read-back | `port.txt` |
+| M4 | PASS | A teardown leaves the chip in configuration mode, not acknowledging and not transmitting, and counts the frames each ring held (3 and 3); a mode change to the mode in effect makes no SPI transaction; a change is a reset and a bring-up in the new mode; one made while down is used at the next bring-up | `port.txt` |
+| M5 | PASS | A send makes no SPI transaction and takes no time; ring full: timeout, `tx_dropped`; down, NULL, a length of 9, an 0x800 standard or an 0x20000000 extended identifier: `tx_refused`; the stamp is the last pass's (a send 150 ms after it is aged at the next pass) | `port.txt` |
+| M6 | PASS | No `esp_rom_delay_us()` or `vTaskDelay()` in any pass, through receives, retries, abandons and their resolve; a pass under 1 ms; an INT held low by a flag the port did not enable ends the pass in under 64 transactions; nothing while down; a pass with three frames waiting in the chip costs no more transactions than an idle one | `port.txt` |
+| M7 | PASS | Under each tie-break (highest, lowest, oldest, newest buffer): TXP equal in every buffer and no choice among unequal TXP; nine frames of one identifier leave in send order, never two in the chip at once; nothing loaded behind a held frame; the hold kept through an abandon (no second frame of the identifier in the chip while the first's outcome waits); free buffers loaded from the head in order. `hold_passes` counted; `hold_frames` checked only after the held frame left (one reading open, below) | `port.txt` |
+| M8 | PASS | Two frames aged at the head and three failed in their buffers, each counted once; the head aged in the pass in which all three buffers were abandoned and still in their resolve wait (the charge-interposer reviewer's reading, 2026-12-02); the bound counted from the stamp, not the load; with the fake's abort at the latest the bound allows, a frame on the wire at the abort counted late, not failed; a frame never acknowledged counted failed and no attempt after; an unexplained buffer counted unexplained and failed; retries after missing acknowledgements and bus errors continue inside the bound, one-shot off | `port.txt` |
+| M9 | PASS | Every count 0 before setup; frames lost with the receive ring full counted one each, the ring's high-water mark; overruns counted once or twice per pass for three frames lost, not again without a new flag, one for a flag with no frame lost, and never as bus errors; REC 96 seen in `rec` and EFLG, and counted as a bus error; TEC as the chip's; every count monotonic across a teardown, a bring-up and a mode change; the flush counted | `port.txt` |
+| M10 | PASS | Bus-off reported while TXBO is set, counted once per episode over many passes, cleared after the chip's own recovery, and a second episode counted again | `port.txt` |
+| M11 | PASS | Two frames in arrival order; a frame arriving during the buffer 0 read, 500 ns after it with buffer 1 holding an older frame, and at the instant buffer 0 frees, each delivered in arrival order; a 4 s soak of frames and passes at random times delivered in order, with the gaps equal to the frames the chip lost and those counted as overruns | `port.txt` |
+| M12 | PASS | S3 and C3 builds: not set up, the chip untouched; set up and not up, the abort made; another port, the chip untouched; idle: ABAT read back set, TXREQ 0, the mode and acknowledgement kept, no reset, under 1 ms and `elapsed_us` within 2 us of it, no allocation, log or task delay, no floating pad, MISO read with its input on, the report's TWAI fields 0; three buffers requested: TXREQ 0x7 reported and nothing sent after; one: its bit; the other core's partial WRITE cut by CS high and discarded; at 1 MHz SPI, under 1 ms. S3 only: the other core stalled before any pad or register write, not stalled again when already stalled, core 0 stalled from core 1, the other core's transactions stopped. A two-core chip the stop does not know: not supported, nothing touched | `port.txt` |
+| M13 | PASS | No allocation after setup, through bring-ups, mode changes, sends, receives and passes; a bring-up with no mode taken and a teardown with configuration mode refused each return inside 1 s, the latter with timeout and the port down; INT configured as an input with its interrupt off | `port.txt` |
+| can_port C7 | PASS | `can_port_restart_stop()` for the SPI port runs the port's stop (ABAT set, the report's SPI fields filled, its TWAI fields 0); for the TWAI port in a build without twai_port, not supported; for no port or a NULL report, invalid argument | `port.txt` |
+| The can_port backend | PASS | `mcp2515_port_ops` registered on port 1: up, send, receive and service through can_port; no-ACK self-test refused; listen-only taken; `rx_lost_is_bound` set (M9, can_port C2); down puts the chip in configuration mode | `port.txt` |
+| The can-fail | PASS | `port_standin.c` passes every case on the three chips; each of 50 broken rules fails a case by a check | `standins.txt` (`1df3923e...3e3c2b`) |
+| The fake (M14) | PASS | The fake's own tests and the conformance sequence on it; its 111 mutants all killed | `run.txt` (`e190e60e...24a274`), `mutants.txt` (`1e1a71b1...b296f4`) |
+| `vtrux_checks.json` (R20) | PASS | The names R20's scanner finds in the component's release files are the table's; the two test-only rows' symbols are defined with their switch and absent without, in the port's object built on the host. Not yet shown on an image (a bench build once the interposer adopts the port). The same check holds can_port's table | `switch-rows.txt` (`00cab839...ae29fd`) |
+
+**One reading open:** whether `hold_frames` (M7, M9) counts a held frame
+while it still waits. At `56ec7d88` it stays 0 while the frame waits after
+two passes in which the hold stopped it, and counts it once the frame has
+left. The case checks it only after that. A question to the
+charge-interposer reviewer, 2026-12-02.

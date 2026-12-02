@@ -1,0 +1,214 @@
+/* The conformance sequence (../test_app/main/conformance.c) on the fake.
+ * Prints the fake's transcript, the one the board's is diffed against, and
+ * checks the DATASHEET and MEASURED lines against what the fake must give,
+ * so a model change shows here before it shows on the bench. Moved from
+ * the charge-interposer's test_conformance.cpp (843558ae). */
+#include <stdio.h>
+#include <string.h>
+
+#include "conformance.h"
+#include "mcp2515_fake.h"
+
+static int g_fail, g_checks;
+static void check(int cond, const char *what) {
+  g_checks++;
+  printf(cond ? "  ok  %s\n" : "FAIL  %s\n", what);
+  if (!cond) g_fail++;
+}
+
+/* ---- the fake wearing the target ---------------------------------------- */
+
+static size_t g_wire_mark;
+
+static void f_cs_low(void *c) { (void)c; mcp_fake_cs_low(); }
+static uint8_t f_transfer(void *c, uint8_t o) { (void)c; return mcp_fake_transfer(o); }
+static void f_cs_high(void *c) { (void)c; mcp_fake_cs_high(); }
+static void f_advance(void *c, uint64_t us) { (void)c; mcp_fake_advance_us(us); }
+static uint64_t f_now(void *c) { (void)c; return mcp_fake_now_us(); }
+/* Acknowledged frames only: a witness on the bench sees no more. */
+static size_t f_tags(void *c, uint8_t *out, size_t max) {
+  size_t i, n = 0;
+  (void)c;
+  for (i = g_wire_mark; i < mcp_fake_wire_count() && n < max; i++)
+    if (mcp_fake_wire(i)->outcome == MCP_FAKE_TX_SENT) out[n++] = mcp_fake_wire(i)->frame.data[0];
+  return n;
+}
+static void f_clear(void *c) { (void)c; g_wire_mark = mcp_fake_wire_count(); }
+static bool f_can_withhold(void *c) { (void)c; return true; }
+static void f_ack(void *c, bool y) { (void)c; mcp_fake_set_acknowledged(y); }
+static bool f_can_inject(void *c) { (void)c; return true; }
+static void f_inject(void *c, uint32_t id, bool ext, uint8_t tag, uint8_t dlc) {
+  mcp_fake_frame_t f;
+  int i;
+  (void)c;
+  memset(&f, 0, sizeof f);
+  f.id = id;
+  f.ext = ext;
+  f.len = dlc;
+  for (i = 0; i < dlc && i < 8; i++) f.data[i] = mcpc_payload_byte(tag, i);
+  mcp_fake_deliver(&f);
+}
+
+static const mcpc_target_t k_fake = {
+    NULL, f_cs_low, f_transfer, f_cs_high, f_advance, f_now, f_tags, f_clear,
+    f_can_withhold, f_ack, f_can_inject, f_inject, "fake (shared/mcp2515_port/test)",
+};
+
+static void fresh(void) {
+  mcp_fake_power_on(500000, 10000000);
+  g_wire_mark = 0;
+}
+
+static mcpc_rec_t g_rec, g_r2;
+
+static void expect(const mcpc_rec_t *r, const char *step, const char *key, const char *want) {
+  const char *got = mcpc_value(r, step, key);
+  char msg[256];
+  if (!got) {
+    snprintf(msg, sizeof msg, "%s/%s MISSING from the transcript", step, key);
+    check(0, msg);
+    return;
+  }
+  snprintf(msg, sizeof msg, "%s/%s = %s (want %s)", step, key, got, want);
+  check(!strcmp(got, want), msg);
+}
+
+int main(void) {
+  static const char *steps[] = {"C1-reset-defaults", "C2-bit-modify", "C3-read-status-map",
+                                "C4-txflags-on-request", "C5-rts-one-instruction", "C6-rts-per-buffer",
+                                "C7-txp-priority", "C8-same-id-varying-dlc", "C9-no-ack", "C10-abort",
+                                "C11-rx-overrun", "C12-rx-rollover", "C13-held-frames", "C14-loopback",
+                                "C15-abat", "C16-abat-no-ack"};
+  size_t i, open = 0, full;
+  char msg[200];
+
+  fresh();
+  mcpc_rec_init(&g_rec);
+  mcpc_run(&k_fake, &g_rec);
+  mcpc_print(&g_rec, k_fake.subject);
+  printf("\n--- assertions ---\n");
+
+  expect(&g_rec, "C1-reset-defaults", "CANSTAT.mode", "0x80");
+  expect(&g_rec, "C1-reset-defaults", "TXB0CTRL", "0x00");
+  expect(&g_rec, "C1-reset-defaults", "CANINTF", "0x00");
+  expect(&g_rec, "C1-reset-defaults", "TEC", "0x00");
+  expect(&g_rec, "C2-bit-modify", "CANINTF.after-set-TX0IF", "0x04");
+  expect(&g_rec, "C2-bit-modify", "CANINTF.after-clear-one", "0xFB");
+  expect(&g_rec, "C2-bit-modify", "TXB0SIDH.after-masked-write", "0x22");
+  expect(&g_rec, "C2-bit-modify", "TEC.after-direct-write", "0x00");
+  expect(&g_rec, "C3-read-status-map", "status.idle", "0x00");
+  expect(&g_rec, "C3-read-status-map", "status.TXB0-requested", "0x04");
+  expect(&g_rec, "C3-read-status-map", "status.after-complete", "0x08");
+  expect(&g_rec, "C3-read-status-map", "CANINTF.after-complete", "0x04");
+  /* Silicon (the interposer's step 4 item 8): the write leaves 0x00, as this fake does. */
+  expect(&g_rec, "C4-txflags-on-request", "TXB0CTRL.dirtied", "0x00");
+  expect(&g_rec, "C4-txflags-on-request", "TXB0CTRL.after-complete", "0x00");
+  expect(&g_rec, "C5-rts-one-instruction", "wire.tag-order", "2,1,0");
+  expect(&g_rec, "C6-rts-per-buffer", "wire.tag-order", "0,2,1");
+  expect(&g_rec, "C7-txp-priority", "wire.tag-order", "0,1,2");
+  expect(&g_rec, "C9-no-ack", "TEC.at-1000ms", "128");
+  expect(&g_rec, "C9-no-ack", "EFLG.TXBO-set", "0x00");
+  expect(&g_rec, "C9-no-ack", "EFLG.final", "0x15");
+  expect(&g_rec, "C9-no-ack", "wire.delivered", "(none)");
+  expect(&g_rec, "C10-abort", "wire.after-abort-of-waiting", "1");
+  expect(&g_rec, "C10-abort", "TXB0CTRL.after-abort", "0x40");
+  expect(&g_rec, "C12-rx-rollover", "AB.rx-flags", "0x03");
+  expect(&g_rec, "C12-rx-rollover", "AB.RXB0D0", "0xA0");
+  expect(&g_rec, "C12-rx-rollover", "AB.RXB1D0", "0xB0");
+  expect(&g_rec, "C12-rx-rollover", "takeA.D0-read", "0xA0");
+  expect(&g_rec, "C12-rx-rollover", "takeA.rx-flags", "0x02");
+  expect(&g_rec, "C12-rx-rollover", "C.RXB0D0", "0xC0");
+  expect(&g_rec, "C12-rx-rollover", "C.RXB1D0", "0xB0");
+  expect(&g_rec, "C12-rx-rollover", "D.overflow", "0x40");
+  expect(&g_rec, "C12-rx-rollover", "E.RXB1D0", "0xD0");
+  expect(&g_rec, "C12-rx-rollover", "E.read96-first-byte", "0xD0");
+  expect(&g_rec, "C12-rx-rollover", "E.read96-rx-flags", "0x03");
+  expect(&g_rec, "C12-rx-rollover", "G.read94-D0", "0xE0");
+  expect(&g_rec, "C12-rx-rollover", "noBUKT.overflow", "0x40");
+  expect(&g_rec, "C12-rx-rollover", "noBUKT.rx-flags", "0x01");
+  expect(&g_rec, "C12-rx-rollover", "noBUKT.RXB0D0", "0xF0");
+  expect(&g_rec, "C13-held-frames", "H.read94-intact", "intact");
+  /* New: the fake's answers, for the board to agree with or correct. */
+  expect(&g_rec, "C14-loopback", "CANSTAT.mode", "0x40");
+  expect(&g_rec, "C14-loopback", "ack-withheld", "yes");
+  expect(&g_rec, "C14-loopback", "status.after", "0x09");
+  expect(&g_rec, "C14-loopback", "RXB0.whole", "intact");
+  expect(&g_rec, "C14-loopback", "TXB0CTRL.after", "0x00");
+  expect(&g_rec, "C14-loopback", "wire.tags", "(none)");
+  expect(&g_rec, "C15-abat", "wire.tag-order", "2");
+  expect(&g_rec, "C15-abat", "TXB0CTRL", "0x40");
+  expect(&g_rec, "C15-abat", "TXB1CTRL", "0x40");
+  expect(&g_rec, "C15-abat", "TXB2CTRL", "0x00");
+  expect(&g_rec, "C15-abat", "CANSTAT.mode", "0x00");
+  expect(&g_rec, "C15-abat", "CANCTRL.ABAT", "0x10");
+  expect(&g_rec, "C15-abat", "TXB0CTRL.rts-while-set", "0x40");
+  expect(&g_rec, "C15-abat", "wire.rts-while-set", "(none)");
+  expect(&g_rec, "C15-abat", "wire.after-clear", "0");
+  expect(&g_rec, "C16-abat-no-ack", "TXB0CTRL.retrying", "0x18");
+  expect(&g_rec, "C16-abat-no-ack", "TXB0CTRL.after-abat", "0x10");
+  expect(&g_rec, "C16-abat-no-ack", "CANSTAT.mode", "0x00");
+  expect(&g_rec, "C16-abat-no-ack", "wire.when-acked-again", "(none)");
+
+  {
+    uint8_t b[13] = {0};
+    char d[96];
+    const uint32_t id = 0x1ABCD5E7;
+    int k;
+    b[0] = (uint8_t)(id >> 21);
+    b[1] = (uint8_t)(((id >> 13) & 0xE0) | 0x08 | ((id >> 16) & 0x03));
+    b[2] = (uint8_t)(id >> 8);
+    b[3] = (uint8_t)id;
+    b[4] = 6;
+    for (k = 0; k < 6; k++) b[5 + k] = mcpc_payload_byte(0xD5, k);
+    mcpc_compare_whole(b, id, true, 6, 0xD5, d, sizeof d);
+    check(!d[0], "compare_whole: the frame as injected reads intact");
+    mcpc_compare_whole(b, id, true, 6, 0xD6, d, sizeof d);
+    check(d[0] != 0, "can-fail: a different payload is refused");
+    mcpc_compare_whole(b, id + 1, true, 6, 0xD5, d, sizeof d);
+    check(d[0] != 0, "can-fail: a different identifier is refused");
+    mcpc_compare_whole(b, id, true, 5, 0xD5, d, sizeof d);
+    check(d[0] != 0, "can-fail: a different DLC is refused");
+    mcpc_compare_whole(b, id, false, 6, 0xD5, d, sizeof d);
+    check(d[0] != 0, "can-fail: a standard frame is refused for an extended one");
+  }
+
+  for (i = 0; i < sizeof steps / sizeof steps[0]; i++) {
+    size_t j, n = 0;
+    for (j = 0; j < g_rec.n; j++)
+      if (!strcmp(g_rec.obs[j].step, steps[i])) n++;
+    snprintf(msg, sizeof msg, "%s contributed %u transcript lines", steps[i], (unsigned)n);
+    check(n > 0, msg);
+  }
+  for (i = 0; i < g_rec.n; i++)
+    if (g_rec.obs[i].status == MCPC_UNKNOWN || g_rec.obs[i].status == MCPC_DEFERRED) open++;
+  snprintf(msg, sizeof msg, "%u lines still UNKNOWN or DEFERRED: what the bench is for", (unsigned)open);
+  check(open > 0, msg);
+  check(g_rec.dropped == 0, "the recorder kept every observation");
+
+  full = g_rec.n;
+  fresh();
+  mcpc_rec_init(&g_r2);
+  check(mcpc_run_named(&k_fake, &g_r2, "C12") && g_r2.n > 0, "run_named(C12) records C12");
+  {
+    size_t j, other = 0;
+    for (j = 0; j < g_r2.n; j++)
+      if (strcmp(g_r2.obs[j].step, "C12-rx-rollover")) other++;
+    check(other == 0, "...and nothing else");
+  }
+  check(mcpc_read_reg(&k_fake, 0x2A) == 0x00 && mcpc_read_reg(&k_fake, 0x29) == 0xB5 &&
+            mcpc_read_reg(&k_fake, 0x28) == 0x01 && mcp_fake_cnf_bitrate() == 500000,
+        "normal mode entered with CNF 00 B5 01: 500 kbit/s at 16 MHz");
+  fresh();
+  mcpc_rec_init(&g_r2);
+  check(mcpc_run_named(&k_fake, &g_r2, "all") && g_r2.n == full, "run_named(all) records the whole sequence");
+  fresh();
+  mcpc_rec_init(&g_r2);
+  check(!mcpc_run_named(&k_fake, &g_r2, "C17") && g_r2.n == 0, "run_named(C17) refused, nothing recorded");
+
+  if (g_fail) {
+    printf("\ntest_conformance: %d of %d checks FAILED\n", g_fail, g_checks);
+    return 1;
+  }
+  printf("\ntest_conformance: all %d checks OK\n", g_checks);
+  return 0;
+}
