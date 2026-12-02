@@ -655,13 +655,21 @@ static esp_err_t o_status(void *c, can_port_status_t *o) {
   mcp2515_port_status_t s;
   (void)c;
   mcp2515_port_status(&s);
+  return mcp2515_port_can_status(&s, o);
+}
+
+esp_err_t mcp2515_port_can_status(const mcp2515_port_status_t *sp, can_port_status_t *o) {
+  mcp2515_port_status_t s;
+  if (!sp || !o) return ESP_ERR_INVALID_ARG;
+  s = *sp;
+  if (B(56)) mcp2515_port_status(&s);
   memset(o, 0, sizeof *o);
   o->state = !s.up ? CAN_PORT_STATE_DOWN : s.bus_off ? CAN_PORT_STATE_BUS_OFF : CAN_PORT_STATE_RUNNING;
   o->tx_pending = s.tx_ring_used + s.tx_buffers_busy;
   o->rx_waiting = s.rx_ring_used;
   o->tec = s.tec;
   o->rec = s.rec;
-  o->rx_queue_len = s_cfg.rx_ring_len;
+  o->rx_queue_len = B(57) ? 0 : s_cfg.rx_ring_len;
   o->bus_off = s.bus_off;
   o->rx_frames = s.rx_taken;
   o->tx_frames = s.tx_queued;

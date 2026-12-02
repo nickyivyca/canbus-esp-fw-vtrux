@@ -34,9 +34,9 @@ scratch").
 | `host/` | the ESP-IDF headers those calls need, for a host build; `host/README.md` |
 | `test_mcp2515_fake.c` | the chip's own tests: 32 cases, 173 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
 | `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 72 checks |
-| `port_standin.c` | the port cases' can-fail: the tester's own port, the whole of `../include/mcp2515_port.h` but the bench diagnostics, written from the spec and the datasheet on the fake's calls, not from the port's code. Unbroken it passes every case on the three chips; `STANDIN_BROKEN=<n>` breaks one rule (53 of them, named in `standins.py`) |
+| `port_standin.c` | the port cases' can-fail: the tester's own port, the whole of `../include/mcp2515_port.h` but the bench diagnostics, written from the spec and the datasheet on the fake's calls, not from the port's code. Unbroken it passes every case on the three chips; `STANDIN_BROKEN=<n>` breaks one rule (55 of them, named in `standins.py`) |
 | `standins.py` | builds the cases against `port_standin.c`: unbroken on the three chips, every case must pass; each broken rule on the S3 must end in a check's FAIL line (exit 1), not a sanitizer, a signal or the 60 s alarm. Its folder under `scratch/mcp2515_standins/` is removed when it ends |
-| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 65 on the S3 and the C3 builds, 54 on the build for a two-core chip M12's stop does not know |
+| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 66 on the S3 and the C3 builds, 55 on the build for a two-core chip M12's stop does not know |
 | `test_switch_rows.py` | the build-switch tables, `../vtrux_checks.json` and `../../can_port/vtrux_checks.json` (shared/tools R20): the names R20's scanner finds are the tables' names; each test-only row's symbols defined with its switch and absent without, in the port's object built on the host; `--can-fail` refuses five broken tables |
 | `test_conformance.c` | the board's conformance sequence (`../test_app/main/conformance.c`, C1 to C16) on the fake: prints the fake's transcript, the one the board's is diffed against, and checks 86 of its lines and the sequence's own behaviour. C1 to C13 give the same lines as the interposer's C++ fake at `843558ae`, but C4's `TXB0CTRL.dirtied`: 0x00 here, as on silicon (ABTF, MLOA and TXERR are read-only), 0x70 there |
 | `mutate.py` | 111 mutants, one behaviour each: 72 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 39 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails |
@@ -235,9 +235,11 @@ the stop does not know, where only its refusal is a case).
   the other core silent after the stall; already stalled; from core 1; at
   1 MHz SPI; through `can_port_restart_stop()`; refused on the unknown chip.
 - **M13 and can_port:** no allocation after setup; the waits inside 1 s with
-  modes refused; the port as a can_port backend.
+  modes refused; the port as a can_port backend; `mcp2515_port_can_status()`
+  equal to `can_port_status()` field by field, from the status handed in,
+  with no SPI transaction.
 
 **The can-fail** is `port_standin.c`, as `shared/twai_port/test` does for T12
 and the switch: the tester's own port from the spec, with one rule broken at
-a time (`make standins`). Each of the 53 broken rules is caught by a check;
+a time (`make standins`). Each of the 55 broken rules is caught by a check;
 `standins.py` prints the first check that caught each.
