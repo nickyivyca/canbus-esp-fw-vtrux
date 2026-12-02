@@ -46,21 +46,23 @@ $(OUT)/test_port_on_fake_c3: test_port_on_fake.c $(FAKE) $(PORT) ../twai_port_ll
 	$(CC) $(CFLAGS) $(INC) -o $@ test_port_on_fake.c twai_fake.c host_platform.c \
 	    ../twai_port.c ../twai_port_ll_esp32c3.c
 
-# The S3's register file as shipped: not measured, so T8, T12 and the switch
-# report unsupported.
+# The S3's register file as shipped: supported in every build once T19
+# passes on the S3 (the implementor's shared/twai_port/s3-supported,
+# 2026-12-01), so T8, T12 (with the two-core cases) and the switch act.
 $(OUT)/test_port_on_fake_s3: test_port_on_fake.c $(FAKE) $(PORT) ../twai_port_ll_esp32s3.c
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) $(INC) -DPORT_ON_S3 -o $@ test_port_on_fake.c twai_fake.c host_platform.c \
 	    ../twai_port.c ../twai_port_ll_esp32s3.c
 
-# Any other chip's file, on the fake's S3.
+# Any other chip's file, on the fake's S3: T8, T12 and the switch report
+# unsupported.
 $(OUT)/test_port_on_fake_other: test_port_on_fake.c $(FAKE) $(PORT) ../twai_port_ll_unsupported.c
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) $(INC) -DPORT_ON_S3 -o $@ test_port_on_fake.c twai_fake.c host_platform.c \
-	    ../twai_port.c ../twai_port_ll_unsupported.c
+	$(CC) $(CFLAGS) $(INC) -DPORT_ON_S3 -DPORT_UNSUPPORTED_FILE -o $@ test_port_on_fake.c \
+	    twai_fake.c host_platform.c ../twai_port.c ../twai_port_ll_unsupported.c
 
 # The S3's file as the T19 measurement build compiles it (TWAI_PORT_S3_PROBE):
-# T8 and T12 supported, so the T12 cases run on it, with the two-core ones.
+# as shipped, plus the measurement build's stall record.
 $(OUT)/test_port_on_fake_s3probe: test_port_on_fake.c $(FAKE) $(PORT) ../twai_port_ll_esp32s3.c
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) $(INC) -DPORT_ON_S3 -DPORT_S3_PROBE -DTWAI_PORT_S3_PROBE=1 -o $@ \
