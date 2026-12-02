@@ -9,7 +9,11 @@ for 2 s with --expect-no-live). Each fails on one planted fault:
   every case  a supply error; no OUT1 in the journal; a replayed frame not found; no boot
   A1, A2, A3  a page read answered before the on (not unpowered)
   A1          never live; condition 9 (stale frames)
-  A2          live before condition 2 held; live after the first engine request; never live
+  A2          live before condition 2 held; live after the first engine request; never live;
+              since 2026-12-01 on the wire: each order reversed on the wire only, and
+              condition 2 or the request not placed on the wire
+  A1r         (2026-12-01, the restart beside A1: five --reboot-at 20, no supply record needed)
+              no POST; the boot not after the POST; no page answer before the restart
   A3          a restart verdict NOT as specified; an offset with only unresolved runs
   B           a condition 5 verdict NOT as specified; no OUT0 in the journal
 An unresolved A3 run is retried and not counted. A cycle that exits 3 (the supply refused)
@@ -59,8 +63,13 @@ def good(case):
          "boot_epoch": 100.0, "golive_verdict": "as specified", "live_from_first_frame_s": 21.0,
          "out1_to_boot_s": 0.3, "out1_to_live_s": 0.9, "boot_to_live_s": 0.6,
          "supply": {"mode": "power-on", "reads_before_on": 0, "out1_epoch": 99.7, "out1_from_first_frame_s": 20.0}}
+    if case == "A1r":
+        del r["supply"]
+        r.update(mode_before=3, ota={"start": 99.0, "http": "ok"}, post_to_boot_s=1.0,
+                 first_read=[101.0, 900, 3, True, "", "SW", "", 0, 0, 0])
     if case == "A2":
-        r.update(live_from_first_frame_s=4.2, contactors_open_s=3.74, first_request_s=None)
+        r.update(live_from_first_frame_s=4.2, contactors_open_s=3.74, first_request_s=None,
+                 contactors_open_wire_s=3.85, first_request_wire_s=None, live_after_contactors_wire_s=0.35)
     if case == "A3":
         r.update(restart_verdict="as specified", live_from_first_frame_s=1.5)
     if case == "B":
@@ -74,7 +83,7 @@ def good(case):
 
 def bad(case, fault):
     r = good(case)
-    s = r["supply"]
+    s = r.get("supply", {})
     if fault == "supply error":
         s["error"] = "NotSettled: not settled"
     elif fault == "no OUT1":
@@ -94,7 +103,23 @@ def bad(case, fault):
     elif fault == "before c2":
         r["live_from_first_frame_s"] = 3.5
     elif fault == "after request":
-        r["first_request_s"] = 4.0
+        r.update(first_request_s=4.0, first_request_wire_s=4.1)
+    # A2 on the wire (2026-12-01): the capture's timing says one order, the wire the other
+    elif fault == "before c2 on the wire":
+        r["contactors_open_wire_s"] = 4.3
+    elif fault == "after request on the wire":
+        r.update(first_request_s=4.5, first_request_wire_s=4.15)
+    elif fault == "c2 not on the wire":
+        r["contactors_open_wire_s"] = None
+    elif fault == "request not on the wire":
+        r.update(first_request_s=9.0, first_request_wire_s=None)
+    # A1r
+    elif fault == "no POST":
+        r["ota"] = {}
+    elif fault == "boot before POST":
+        r["ota"]["start"] = 100.5
+    elif fault == "not answering before":
+        r["mode_before"] = None
     elif fault == "restart NOT":
         r["restart_verdict"] = "NOT as specified: went live at 8.0 s, inside a gate-closed window"
     elif fault == "cond5 NOT":
@@ -127,6 +152,7 @@ def suite():
         return run(tmp, case, plan, "c%d" % k[0])
     try:
         want = {"A1": (5, "--power-on-at 20", "runs/scottsvalley_armable_300s.log --seconds 40"),
+                "A1r": (5, "--reboot-at 20", "runs/scottsvalley_armable_300s.log --seconds 40"),
                 "A2": (3, "--power-on-at 1", "runs/keyon_evapdrive_lead2_40s.log --seconds 30"),
                 "A3": (16, None, "runs/keyon_drivetrainoverheat_70s.log --seconds 70"),
                 "B": (2, "--power-cut-at 27 --off-s 2 --expect-no-live", "runs/truck_passive2.log --seconds 70")}
@@ -142,8 +168,11 @@ def suite():
                 check("A3: the offsets -3, -1, 0, 1, 3, 6, 7, 9, two resolved runs each",
                       offs == [o for o in ["-3", "-1", "0", "1", "3", "6", "7", "9"] for _ in (1, 2)], offs)
         faults = {"A1": ["supply error", "no OUT1", "frame lost", "no boot", "powered before", "never live", "stale"],
+                  "A1r": ["frame lost", "no boot", "never live", "stale", "no POST", "boot before POST",
+                          "not answering before"],
                   "A2": ["supply error", "no OUT1", "frame lost", "no boot", "powered before", "before c2",
-                         "after request", "never live", "stale"],
+                         "after request", "never live", "stale", "before c2 on the wire",
+                         "after request on the wire", "c2 not on the wire", "request not on the wire"],
                   "A3": ["supply error", "no OUT1", "no boot", "powered before", "restart NOT"],
                   "B": ["supply error", "no OUT1", "no OUT0", "frame lost", "no boot", "cond5 NOT"]}
         for case, fl in faults.items():
@@ -180,11 +209,22 @@ MUTANTS = [
     ("OUT0", 'if not power_on and s.get("out0_epoch") is None:', 'if False:'),
     ("found all", 'and p.get("replayed_found") == p.get("replayed_frames"))', ')'),
     ("boot", 'if rec.get("boot_epoch") is None:', 'if False:'),
-    ("A1 live", '    if case == "A1":\n        if live is None:', '    if case == "A1":\n        if False:'),
+    ("A1 live", '    if case in ("A1", "A1r"):\n        if live is None:', '    if case in ("A1", "A1r"):\n        if False:'),
     ("A1 cond 9", '        if gl != "as specified":\n            bad.append("condition 9: %s" % gl)\n        rec_txt = "OUT1->boot',
      '        rec_txt = "OUT1->boot'),
-    ("A2 after c2", 'elif c2 is None or live <= c2:', 'elif False:'),
+    ("A2 after c2", 'elif live <= c2:', 'elif False:'),
     ("A2 request", 'elif req is not None and live >= req:', 'elif False:'),
+    # 2026-12-01: A2 on the wire, and A1r
+    ("A2 c2 on the schedule", 'c2, req = rec.get("contactors_open_wire_s"), rec.get("first_request_wire_s")',
+     'c2, req = rec.get("contactors_open_s"), rec.get("first_request_wire_s")'),
+    ("A2 request on the schedule", 'c2, req = rec.get("contactors_open_wire_s"), rec.get("first_request_wire_s")',
+     'c2, req = rec.get("contactors_open_wire_s"), rec.get("first_request_s")'),
+    ("A2 c2 not placed", '        elif c2 is None:\n', '        elif False:\n'),
+    ("A2 request not placed", 'elif rec.get("first_request_s") is not None and req is None:', 'elif False:'),
+    ("A1r answered before", 'if rec.get("mode_before") is None:', 'if False:'),
+    ("A1r POST", 'if post is None:', 'if False:'),
+    ("A1r boot after POST", 'elif rec.get("boot_epoch") is not None and rec["boot_epoch"] <= post:', 'elif False:'),
+    ("A1r no supply needed", 'bad = [] if restart else supply_ok(rec, power_on)', 'bad = supply_ok(rec, power_on)'),
     ("A3 verdict", 'if not rv.startswith("as specified"):', 'if False:'),
     ("A3 resolved count", 'if "offsets" in c and got < need:', 'if False:'),
     ("B verdict", 'if not v.startswith("as specified"):', 'if False:'),

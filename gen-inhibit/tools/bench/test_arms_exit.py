@@ -24,7 +24,7 @@ the script exit 1 once the rest have run, and every arm still runs.
                               (build/rt) uploaded, never GI_PROD_DIR's image (ruling (a),
                               2026-12-01); a run exiting 1 -> exit 1 after the other
                               runs; a refused run (2) -> exit 1 and no further run
-  baseline_b_hand.sh A1-A3, B autoarm_supply_cases.py (2026-11-30): no judge, so its exit 0, 1
+  baseline_b_hand.sh A1-A3, B autoarm_supply_cases.py (2026-11-30; A1r 2026-12-01): no judge, so its exit 0, 1
                               or 3 is the script's, with --case, the power line and the folder;
                               with B2app, a failed arm still 1
 
@@ -179,8 +179,9 @@ def main():
                   and "exited non-zero" in text, (rc, lines, text))
             rc, lines, text = uc(step, fail_at=1, uc_rc=2)
             check("%s: run 1 refused (2) -> exit 1, no run 2" % step, rc == 1 and len(lines) == 1, (rc, lines, text))
-        # A1, A2, A3 and B (2026-11-30): autoarm_supply_cases.py has no judge, so its exit is the script's
-        for step in ("A1", "A2", "A3", "B"):
+        # A1, A2, A3 and B (2026-11-30): autoarm_supply_cases.py has no judge, so its exit is the script's;
+        # A1r (2026-12-01, gen-inhibit reviewer) the same
+        for step in ("A1", "A1r", "A2", "A3", "B"):
             for as_rc in (0, 1, 3):
                 argf = os.path.join(tmp, "as_%s_%d" % (step, as_rc))
                 rc, n, text = case(tmp, step, "baseline_b_hand.sh", [step], 0, FAKE_AS_ARGS=T.fw(argf),

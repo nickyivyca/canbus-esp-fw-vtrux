@@ -72,6 +72,8 @@ MUTANTS = [
      'echo "an auto-arm supply case exited $CASE_RC"; exit 1; }'),
     ("hand: an auto-arm case's exit not kept", HAND, '[ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;', 'true ;;'),
     ("hand: the auto-arm cases all run A1", HAND, '--case "$s" --power "$PW_APP"', '--case A1 --power "$PW_APP"'),
+    # A1r (2026-12-01, gen-inhibit reviewer)
+    ("hand: no A1r step", HAND, '    A1|A1r|A2|A3|B)', '    A1|A2|A3|B)'),
 ]
 
 

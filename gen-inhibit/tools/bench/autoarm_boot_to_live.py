@@ -46,6 +46,13 @@ power-on, a page read answered before the on is counted (reads_before_on: the de
 not unpowered). A supply refusal is reported to the runner and exits 3. The page is read
 with the hotspot's rejoin (wican_reboot.Rejoin, GI_OTA_SETTINGS) in every mode since
 2026-11-30, and the gate's closed windows include condition 2 (Contactors).
+
+ON THE WIRE (2026-12-01, gen-inhibit reviewer). contactors_open_s, first_request_s and the
+gate windows are on the capture's timing. contactors_open_wire_s, first_request_wire_s and
+live_after_contactors_wire_s place them on the witness's wire times (on_wire, wire_gate), as
+live_from_first_frame_s already is: a replay that runs late moves them. replay_lag records how
+late the replay ran against the capture's timing, and capture_load the capture's own demand on
+the 500 kbit/s bus. With --reboot-at, post_to_boot_s is the POST's send to the boot.
 """
 import argparse
 import gzip
@@ -101,6 +108,76 @@ def witness_count(n_sent, n_logged):
     """The replay's sent frames against the witness's logged data frames (device frames
     included, so a witness that kept up logs at least n_sent)."""
     return {"sent": n_sent, "logged": n_logged, "kept_up": n_logged >= n_sent}
+
+
+def on_wire(sent, wire_times):
+    """The sent frames with their wire times (provenance's replayed_wire_times, the witness
+    clock) in place of the capture's, or None unless the witness placed every one. A
+    condition holds when the device can see its frame on the bus, not when the replay was
+    due to send it (gen-inhibit reviewer, 2026-12-01: A2 is judged on the wire)."""
+    if not sent or len(wire_times) != len(sent) or any(w is None for w in wire_times):
+        return None
+    return [(w, i, d, x) for w, (_t, i, d, x) in zip(wire_times, sent)]
+
+
+def wire_gate(sent_wire, epri_db, q, keyon_wire, live_wire):
+    """Condition 2's first hold and the first engine request (the q-th replayed 0x051) on the
+    wire, in s from the replay's first frame on the wire, as live_from_first_frame_s is, and
+    live - condition 2 on the wire. All None without sent_wire."""
+    out = {"contactors_open_wire_s": None, "first_request_wire_s": None, "live_after_contactors_wire_s": None}
+    if not sent_wire or keyon_wire is None:
+        return out
+    c2 = contactors_open_at(sent_wire, epri_db)
+    cmds = [t for t, i, _d, _x in sent_wire if i == 0x051]
+    req = cmds[q] if (q is not None and q < len(cmds)) else None
+    out["contactors_open_wire_s"] = round(c2 - keyon_wire, 4) if c2 is not None else None
+    out["first_request_wire_s"] = round(req - keyon_wire, 4) if req is not None else None
+    out["live_after_contactors_wire_s"] = round(live_wire - c2, 4) if (live_wire and c2 is not None) else None
+    return out
+
+
+LAG_MARK_S = 0.05    # a replayed frame this late on the wire against the capture's timing is counted
+
+
+def replay_lag(sched, wire, off, t0):
+    """How late the replay put each sent frame on the wire against the capture's timing:
+    wire - off - sched, with sched each frame's due host epoch, wire its wire time, off the
+    witness clock's offset (clock_offset's minimum) and t0 the replay's first due epoch.
+    Max and where (s from t0), median, and the frames over LAG_MARK_S. None without data."""
+    if off is None or not sched or len(wire) != len(sched):
+        return None
+    lag = [(w - off - s, s - t0) for s, w in zip(sched, wire) if w is not None]
+    if not lag:
+        return None
+    mx = max(lag)
+    over = [r for v, r in lag if v > LAG_MARK_S]
+    return {"max_s": round(mx[0], 4), "max_at_s": round(mx[1], 4),
+            "median_s": round(sorted(v for v, _r in lag)[len(lag) // 2], 4), "mark_s": LAG_MARK_S,
+            "over_mark": len(over), "over_mark_from_s": round(min(over), 3) if over else None,
+            "over_mark_to_s": round(max(over), 3) if over else None}
+
+
+def frame_bits(ext, dlc):
+    """A classic CAN data frame's bits with no stuffing, plus the 3-bit interframe space:
+    44 + 8 x dlc for an 11-bit id, 64 + 8 x dlc for a 29-bit id."""
+    return (64 if ext else 44) + 3 + 8 * dlc
+
+
+def capture_load(frames, bitrate=500000, win=0.1):
+    """The capture's own demand on the bus at its recorded timing: the bits of each `win` s
+    window (frame_bits, so with no stuffing: a floor) over what `bitrate` carries in it.
+    A window over 1.0 cannot be replayed at the capture's timing. frames: [(t, id, data,
+    ext)]. Returns {peak, peak_at_s, over_full_s: [window starts over 1.0]} or None."""
+    if not frames:
+        return None
+    f0, bins = frames[0][0], {}
+    for t, _i, d, x in frames:
+        b = int((t - f0) / win)
+        bins[b] = bins.get(b, 0) + frame_bits(x, len(d))
+    cap = bitrate * win
+    pk = max(bins, key=lambda b: bins[b])
+    return {"peak": round(bins[pk] / cap, 3), "peak_at_s": round(pk * win, 3), "window_s": win,
+            "over_full_s": [round(b * win, 3) for b in sorted(bins) if bins[b] > cap]}
 
 
 FRESH_S = 0.5      # spec 7's fresh_us for 0x440 and 0x411
@@ -611,7 +688,16 @@ def main():
                 "build_after": LF.build_id(), "witness_raw": os.path.basename(wl),
                 "replay_sends": send_summary(fails),
                 "witness_count": witness_count(len(sent_k), len(got)),
-                "witness_errors": error_summary(errs, boot_wire)})
+                "witness_errors": error_summary(errs, boot_wire),
+                # 2026-12-01 (gen-inhibit reviewer): how late the replay ran on the wire, and the
+                # capture's own demand on the bus, which a replay at its timing cannot exceed
+                "replay_lag": replay_lag([epoch_base + offs[k] for k in sent_k], rep, off_min,
+                                         epoch_base + offs[0] if offs else None),
+                "capture_load": capture_load(frames)})
+    if a.reboot_at is not None:
+        # the restart figure (gen-inhibit reviewer, 2026-12-01): the POST's send to the boot;
+        # the device's own timer (REBOOT_DELAY_S) is inside it
+        rec["post_to_boot_s"] = (round(boot - ota["start"], 4) if (boot and ota.get("start")) else None)
     if a.expect_no_live:
         rec["verdict"] = ("as specified: armed after the restart, never live, 0 device 0x051"
                           if rec["device_0x051_after_boot"] == 0 and not rec["first_live_read"]
@@ -638,6 +724,9 @@ def main():
         request_at = round(cmd_offs[q] - f0, 4) if q is not None else None
         after_boot = [t for t in (r.get("device_times") or []) if boot_wire is not None and t >= boot_wire]
         held = held_first_request(r.get("vcm_times") or [], after_boot, q)
+        # condition 2 and the first request on the wire (gen-inhibit reviewer, 2026-12-01): the
+        # fields above are on the capture's timing, which a late replay does not keep
+        rec.update(wire_gate(on_wire(sent, rep), epri, q, keyon_wire, live_wire))
         rec.update({"gate_closed_windows_s": win, "first_request_s": request_at, "held_first_request": held,
                     "live_inside_closed_window": live_in_closed(rec["live_from_first_frame_s"], win),
                     "restart_verdict": restart_verdict(rec["golive_verdict"], rec["live_from_first_frame_s"], win,
@@ -648,7 +737,8 @@ def main():
         json.dump(rec, fh, indent=1)
     for k in ("ota", "reboot_plan", "power_plan", "build_after", "boot_epoch", "first_read", "first_live_read",
               "boot_to_live_s", "out1_to_boot_s", "out1_to_live_s", "restart_from_first_frame_s",
-              "live_from_first_frame_s", "contactors_open_s", "device_0x051_after_boot",
+              "live_from_first_frame_s", "contactors_open_s", "contactors_open_wire_s", "first_request_wire_s",
+              "live_after_contactors_wire_s", "post_to_boot_s", "replay_lag", "capture_load", "device_0x051_after_boot",
               "golive_verdict", "first_request_s", "held_first_request", "restart_verdict", "clock_offset_s",
               "verdict"):
         print(k, rec.get(k))
