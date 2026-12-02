@@ -14,6 +14,7 @@ code to test.
 | File | What |
 |---|---|
 | `SPEC.md`, `VALIDATION.md` | the spec, and why each requirement is worded as it is |
+| `test/` | the one host fake of the MCP2515 (M14), its own tests and mutants; `test/README.md` |
 
 The implementor adds the code, and the tester adds `test/`, `test_app/` and
 `VERIFICATION.md`; each adds its rows here.
