@@ -81,6 +81,7 @@ BROKEN = {
     52: "a send refused with the ring full counted as refused (M5, M9)",
     53: "a held frame counted when it is loaded, not when first stopped (M7, M9)",
     54: "a held frame counted on every pass the hold stops it (M7, M9)",
+    55: "a frame waiting behind a held frame counted as held (M7, M9)",
 }
 
 

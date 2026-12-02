@@ -471,6 +471,7 @@ static void service_tx(uint32_t now) {
       hold_pass = true;
       if (!h->held || B(54)) {
         if (!B(53)) s_c.hold_frames++;
+        if (B(55) && !h->held && s_tx_n > 1) s_c.hold_frames++;
         h->held = true;
       }
       break;

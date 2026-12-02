@@ -34,7 +34,7 @@ scratch").
 | `host/` | the ESP-IDF headers those calls need, for a host build; `host/README.md` |
 | `test_mcp2515_fake.c` | the chip's own tests: 32 cases, 173 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
 | `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 72 checks |
-| `port_standin.c` | the port cases' can-fail: the tester's own port, the whole of `../include/mcp2515_port.h` but the bench diagnostics, written from the spec and the datasheet on the fake's calls, not from the port's code. Unbroken it passes every case on the three chips; `STANDIN_BROKEN=<n>` breaks one rule (52 of them, named in `standins.py`) |
+| `port_standin.c` | the port cases' can-fail: the tester's own port, the whole of `../include/mcp2515_port.h` but the bench diagnostics, written from the spec and the datasheet on the fake's calls, not from the port's code. Unbroken it passes every case on the three chips; `STANDIN_BROKEN=<n>` breaks one rule (53 of them, named in `standins.py`) |
 | `standins.py` | builds the cases against `port_standin.c`: unbroken on the three chips, every case must pass; each broken rule on the S3 must end in a check's FAIL line (exit 1), not a sanitizer, a signal or the 60 s alarm. Its folder under `scratch/mcp2515_standins/` is removed when it ends |
 | `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 65 on the S3 and the C3 builds, 54 on the build for a two-core chip M12's stop does not know |
 | `test_switch_rows.py` | the build-switch tables, `../vtrux_checks.json` and `../../can_port/vtrux_checks.json` (shared/tools R20): the names R20's scanner finds are the tables' names; each test-only row's symbols defined with its switch and absent without, in the port's object built on the host; `--can-fail` refuses five broken tables |
@@ -210,8 +210,9 @@ the stop does not know, where only its refusal is a case).
   tie-breaks; nothing loaded behind a held frame; the hold kept through an
   abandon; free buffers loaded from the ring in order. `hold_frames`
   counts a frame on the first pass the hold stops it, while it waits, once
-  however many passes stop it, and still once after it is loaded or aged
-  (the charge-interposer reviewer's reading, 2026-12-02; the port at
+  however many passes stop it, and still once after it is loaded or aged;
+  only the frame stopped at the head counts, not one waiting behind it
+  (the charge-interposer reviewer's rulings, 2026-12-02; the port at
   `65657eea` fails `hold_stops_behind` and `hold_then_ages`).
 - **M8:** aged at the head and failed in a buffer, each counted once; the
   head aged in a pass with no buffer free (the charge-interposer reviewer's
@@ -238,5 +239,5 @@ the stop does not know, where only its refusal is a case).
 
 **The can-fail** is `port_standin.c`, as `shared/twai_port/test` does for T12
 and the switch: the tester's own port from the spec, with one rule broken at
-a time (`make standins`). Each of the 52 broken rules is caught by a check;
+a time (`make standins`). Each of the 53 broken rules is caught by a check;
 `standins.py` prints the first check that caught each.

@@ -702,10 +702,10 @@ static void case_hold_stops_behind(void) {
   CHECK(send(0x0B2, 3) == ESP_OK);
   pass();
   /* A frame is counted on the first pass the hold stops it, while it still
-   * waits (the charge-interposer reviewer's reading, 2026-12-02). Whether B3
-   * behind it is stopped too is left open: one or two. */
+   * waits; only the frame stopped at the head counts, not B3 waiting behind
+   * it (the charge-interposer reviewer's rulings, 2026-12-02). */
   h1 = st().hold_frames;
-  CHECKF(h1 >= 1 && h1 <= 2, "hold_frames %u after the first pass the hold stopped A2", h1);
+  CHECKF(h1 == 1, "hold_frames %u after the first pass the hold stopped A2", h1);
   pass();
   s = st();
   CHECKF(s.tx_buffers_busy == 1 && busy_buffers() == 1, "%u buffers loaded behind a held frame",
