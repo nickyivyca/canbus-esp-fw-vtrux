@@ -33,7 +33,9 @@
 #                           HB_INC_SHARED  their include folders, after a
 #                                  build's own (-I <host_bridge> -I <main>)
 #                           HB_C_SRCS  name:path of each C source
+#                           HB_C_DEFS  the -D flags of every C source
 #   hb_c_objs OBJ HB FW     each C source compiled once, as C (gcc -std=c11),
+#                           with HB_C_DEFS,
 #                           to OBJ/<name>.o, with HB and FW first on the
 #                           include path, and FW's intp_diag_table.c, the
 #                           table generated from the DBC (schema 5), to
@@ -90,7 +92,7 @@ hb_shared() {
   fi
   local f
   for f in "$HB_SH/twai_fake.c" "$HB_SH/cpp/twai_fake.cpp" "$HB_TP/twai_port.c" \
-           "$HB_TP/twai_port_ll_unsupported.c" "$HB_TP/include/twai_port.h" \
+           "$HB_TP/twai_port_ll_esp32s3.c" "$HB_TP/include/twai_port.h" \
            "$HB_CP/can_port.c" "$HB_CP/include/can_port.h"; do
     if [ ! -f "$f" ]; then
       echo "$f is missing: TWAI_FAKE_DIR names the shared fake's folder," \
@@ -115,11 +117,19 @@ hb_shared() {
   done
   HB_INC_SHARED=(-I "$HB_SH/include" -I "$HB_SH/host" -I "$HB_SH/cpp"
                  -I "$HB_TP/include" -I "$HB_CP/include" -I "$HB_DG/include")
-  # The S3's register file is the unsupported one (twai_port T8).
+  # The S3's register file, as the X2's image compiles it, with the
+  # host-only TWAI_PORT_HOST_SWITCH=1, as shared/twai_port/test builds its
+  # switch cases: it makes the S3 file report the kept-driver switch
+  # supported (twai_port T14) on the T10 fake, and nothing else (T8 and T12
+  # stay as the file has them). Without it, twai_port_setup() refuses a
+  # kept_driver_switch config and every L2 boot is a failed start (the
+  # charge-interposer reviewer, 2026-12-01, for the bridge's T14 adoption).
+  # An ESP-IDF build that sets it stops (twai_port_ll.h).
   # diag_build_id.c reads esp_app_get_description(), which this folder's
   # esp_app_desc.cpp gives (HOST_L2_BUILD_ID).
+  HB_C_DEFS=(-DTWAI_PORT_HOST_SWITCH=1)
   HB_C_SRCS=("twai_fake:$HB_SH/twai_fake.c" "twai_port:$HB_TP/twai_port.c"
-             "twai_port_ll:$HB_TP/twai_port_ll_unsupported.c"
+             "twai_port_ll:$HB_TP/twai_port_ll_esp32s3.c"
              "can_port:$HB_CP/can_port.c" "diag_pack:$HB_DG/diag_pack.c"
              "diag_build_id:$HB_DG/diag_build_id.c")
   return 0
@@ -130,8 +140,8 @@ hb_c_objs() {
   mkdir -p "$obj" || return 1
   for c in "${HB_C_SRCS[@]}"; do
     rm -f "$obj/${c%%:*}.o"
-    if ! gcc -std=c11 -O2 -Wall -Wextra -I "$hb" -I "$fw" "${HB_INC_SHARED[@]}" \
-         -c -o "$obj/${c%%:*}.o" "${c#*:}"; then
+    if ! gcc -std=c11 -O2 -Wall -Wextra "${HB_C_DEFS[@]}" -I "$hb" -I "$fw" \
+         "${HB_INC_SHARED[@]}" -c -o "$obj/${c%%:*}.o" "${c#*:}"; then
       echo "${c%%:*} (C, ${c#*:}) DID NOT BUILD"
       rc=1
     fi
@@ -139,8 +149,8 @@ hb_c_objs() {
   # main/'s generated table (schema 5), from FW, so a copy of main/ builds
   # its own
   rm -f "$obj/intp_diag_table.o"
-  if ! gcc -std=c11 -O2 -Wall -Wextra -I "$hb" -I "$fw" "${HB_INC_SHARED[@]}" \
-       -c -o "$obj/intp_diag_table.o" "$fw/intp_diag_table.c"; then
+  if ! gcc -std=c11 -O2 -Wall -Wextra "${HB_C_DEFS[@]}" -I "$hb" -I "$fw" \
+       "${HB_INC_SHARED[@]}" -c -o "$obj/intp_diag_table.o" "$fw/intp_diag_table.c"; then
     echo "intp_diag_table (C, $fw/intp_diag_table.c) DID NOT BUILD"
     rc=1
   fi

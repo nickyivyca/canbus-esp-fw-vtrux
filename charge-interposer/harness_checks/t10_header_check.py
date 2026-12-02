@@ -94,7 +94,7 @@ ONLY_IDF = {
 }
 # where an ONLY_IDF define must be unused: twai_port's sources and include,
 # and the interposer's main/
-UNUSED_IN = ("{tp}/twai_port.c", "{tp}/twai_port_ll_unsupported.c",
+UNUSED_IN = ("{tp}/twai_port.c", "{tp}/twai_port_ll_esp32s3.c",
              "{tp}/include/twai_port.h", "{code}/firmware/main")
 
 # switched off one at a time by --can-fail's own control of the rules
