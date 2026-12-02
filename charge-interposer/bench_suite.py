@@ -467,13 +467,10 @@ EMULATED_KNOWN_FAILS = [
               "(twai_port T7 tx_failed) but cannot tell a bridged frame "
               "from the board's own; first recorded on src 36edf3e55552 "
               "(2026-10-16)"),
-    KnownFail("m-host/host-bridge/l2.bridge-ok-switch-discard",
-              "spec 2.3 / 8.2: bridged frames discarded at the switch to "
-              "listen-only must be counted; spec 12's 2.3 entry "
-              "(2026-10-16) and spec 2.4 (a switch's teardown discards "
-              "are not reported, 2026-11-07); first recorded on src "
-              "36edf3e55552 (reviewer 2026-10-16)"),
 ]
+# l2.bridge-ok-switch-discard's KNOWN-FAIL went on 2026-12-02 (tester, with
+# the bridge's T14 adoption, item 3): the bridge books the bridged frames a
+# switch to listen-only holds (spec 2.4, stage (b), user 2026-11-28).
 # b-vport/vport-listen-wrong-rate and its KNOWN-FAIL went on 2026-11-27
 # (the reviewer, on the user's ruling): spec 9 leaves the wrong bit rate out
 # of the listen-only cases.

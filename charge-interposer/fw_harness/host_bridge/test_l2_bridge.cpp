@@ -148,6 +148,119 @@ void checkTxRefusedCounts(const char* state) {
   check(e != ESP_OK && r0 != UINT32_MAX && r1 == r0 + 1, what.c_str());
 }
 
+// The vehicle CONTROLLER's mode, not the driver's (the charge-interposer
+// reviewer, 2026-12-02, for the bridge's kept-driver switch). With twai_port
+// T14 the driver stays installed in normal mode and the port reaches
+// listen-only through the controller's registers, so the driver's install
+// mode (fake().mode(), twai_fake_mode()) reads normal throughout. Every
+// "listen-only" and "normal" below is the mode register
+// (twai_fake_hw_mode()) of a controller that is running and out of reset
+// mode. That reading holds for T4's teardown switch too: the controller
+// takes the install's mode at twai_start().
+bool vehListenOnly() {
+  return twai_fake_hw_mode() == TWAI_MODE_LISTEN_ONLY &&
+         fake().state() == TWAI_STATE_RUNNING && !twai_fake_in_reset_mode();
+}
+bool vehNormal() {
+  return twai_fake_hw_mode() == TWAI_MODE_NORMAL &&
+         fake().state() == TWAI_STATE_RUNNING && !twai_fake_in_reset_mode();
+}
+// For the printed lines: 1 normal, 2 listen-only (the mode register), 0 a
+// controller stopped, in reset mode or not installed.
+int vehModeShown() { return vehNormal() ? 1 : vehListenOnly() ? 2 : 0; }
+
+// Each change of the mode register, with the host-clock time the fake first
+// read the clock after it. The fake reads the clock at every entry point
+// (twai_fake.h, "the clock adapter"), so the time is that of the next driver
+// or register call after the write. Logged by a clock adapter wrapped around
+// the host clock, set in boot(); twai_fake_hw_mode() is a plain read of the
+// register, so the adapter does not re-enter the fake; so is
+// twai_fake_installed(). The register reads normal after twai_fake_reset()
+// with no driver, so each entry carries whether a driver was installed.
+struct HwModeChange {
+  uint64_t t_us;
+  twai_mode_t mode;
+  bool installed;
+};
+std::vector<HwModeChange> g_hw_modes;
+int64_t watchedClock(void*) {
+  const uint64_t now = hostclock::micros();
+  const twai_mode_t m = twai_fake_hw_mode();
+  const bool inst = twai_fake_installed();
+  if (g_hw_modes.empty() || g_hw_modes.back().mode != m ||
+      g_hw_modes.back().installed != inst)
+    g_hw_modes.push_back({now, m, inst});
+  return (int64_t)now;
+}
+
+// twai_transmit() calls while the controller's mode register reads
+// listen-only, with a driver installed: the twai_fake tx hook sees every call
+// before any check (twai_fake.h). The fake's own listenOnlyTxAttempts()
+// counts calls while the DRIVER is listen-only, which with T14 never happens,
+// so it cannot see a send to a listen-only controller.
+uint32_t g_lo_tx_calls = 0;
+void countListenOnlyTx(const twai_message_t*, void*) {
+  if (twai_fake_installed() && twai_fake_hw_mode() == TWAI_MODE_LISTEN_ONLY)
+    g_lo_tx_calls++;
+}
+uint32_t loTxAttempts() { return g_lo_tx_calls; }
+
+// The vehicle port's count of kept-driver switches that fell back to a
+// teardown (twai_port T14, T7 switch_fallbacks); UINT32_MAX if unread.
+uint32_t vehFallbacks() {
+  can_port_status_t s;
+  std::memset(&s, 0, sizeof(s));
+  if (twai_port_status(&s) != ESP_OK) return UINT32_MAX;
+  return s.switch_fallbacks;
+}
+
+// Busy waits take virtual time (tester, 2026-12-02). With a clock adapter
+// and no wait hook, the fake's esp_rom_delay_us() only counts, and
+// esp_timer_get_time() adds the delay without the controller seeing it
+// (twai_fake.h, "busy waits"). So a frame on the wire never ended inside
+// the kept-driver switch's 1 ms wait (twai_port T17), and every switch to
+// listen-only with a frame in transmission fell back to a teardown (T14):
+// on item 3 (7c63019a) all four no-ACK switches did, where the S3 fell back
+// in none of 20 (T19, run bench_t19_843558ae). The hook moves the one host
+// clock to the deadline, as the time passes on the board. g_wait_moves false
+// is caseSwitchFallbackCanFail's broken harness: the clock stands still.
+bool g_wait_moves = true;
+uint32_t g_wait_calls = 0;
+bool busyWaitMoves(int64_t deadline_us, void*) {
+  g_wait_calls++;
+  if (!g_wait_moves) return false;
+  const int64_t now = (int64_t)hostclock::micros();
+  if (deadline_us > now) g_chip->advance((uint64_t)(deadline_us - now));
+  return true;
+}
+
+// Spec 2.3's stage (b) exception (user, 2026-11-28): a switch falls back to
+// a teardown only when the board's own frame cannot leave its transmit
+// buffer within 1 ms. Judged on the port's count (T7 switch_fallbacks) and
+// on the fake's: a fallback stops the controller, so a frame still in the
+// buffer is cut or dropped at that stop. The can-fail is
+// caseSwitchFallbackCanFail.
+bool noFallback(const char* label) {
+  const uint32_t fb = vehFallbacks();
+  const size_t stop_drops = fake().droppedAtStopIds().size();
+  const uint32_t cut = fake().txCutByStop();
+  std::printf("  --  %s: switch fallbacks %u; at a stop: dropped %u, cut %u; "
+              "busy waits %u\n", label, fb, (unsigned)stop_drops, cut,
+              g_wait_calls);
+  return fb == 0 && stop_drops == 0 && cut == 0;
+}
+
+// After fake().hardReset(), which sets the plain host clock and keeps the
+// hooks.
+void watchController() {
+  g_hw_modes.clear();
+  g_lo_tx_calls = 0;
+  g_wait_calls = 0;
+  twai_fake_set_clock(watchedClock, nullptr);
+  twai_fake_set_tx_hook(countListenOnlyTx, nullptr);
+  twai_fake_set_wait_hook(busyWaitMoves, nullptr);
+}
+
 uint32_t countFrom(uint32_t id, size_t from) {
   const std::vector<twaifake::Frame>& s = vehSent();
   uint32_t n = 0;
@@ -188,6 +301,7 @@ void (*g_pre_setup)() = nullptr;
 void boot(bool charger_starts = true, bool vehicle_starts = true,
           bool vehicle_acked = true) {
   fake().hardReset();
+  watchController();
   // Frames take airtime on the vehicle wire, so twai_stop's documented
   // discard of the TX queue can bite (twai_fake.h, setWireTime).
   fake().setWireTime(true);
@@ -1178,8 +1292,7 @@ void caseFailedStart() {
         "of all four status frames -- otherwise it is indistinguishable from "
         "a board not fitted -- and nothing after it");
   (void)n_other;
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY &&
-            fake().listenOnlyTxAttempts() == 0,
+  check(vehListenOnly() && loTxAttempts() == 0,
         "...and the vehicle port is listen-only after it, with no transmit "
         "even attempted (spec 2.3)");
 
@@ -2016,22 +2129,29 @@ bool vehSentHas(uint32_t id, uint8_t tag, size_t from) {
 // power-up round "waits until all four are sent or 50 ms have passed,
 // whichever comes first". Measured on the driver's side: the host-clock
 // time from the round's first frame entering the driver's queue to the
-// listen-only install. NOT from the normal install: setup() spends ~10 ms
-// between the two on other work (the MCP2515's SPI init among it), which
-// a first version of this measure counted as part of the wait.
-// -1 if the boot did not install normal then listen-only with a frame
-// queued in between.
+// controller leaving normal mode. NOT from the normal install: setup()
+// spends ~10 ms between the two on other work (the MCP2515's SPI init among
+// it), which a first version of this measure counted as part of the wait.
+// Until 2026-12-02 the end was the second install, in listen-only: T4's
+// teardown switch. With the kept-driver switch (twai_port T14) there is one
+// install, so the end is the controller's mode register leaving normal
+// (g_hw_modes, the charge-interposer reviewer, 2026-12-02), which T4's
+// twai_stop() does too.
+// -1 if the controller did not run in normal mode and then leave it with a
+// frame queued in between.
 const int64_t ROUND_WAIT_MAX_US = 50000;
 const int64_t SETMODE_ALLOW_US = 1000;   // the switch's own teardown
 
 int64_t bootSwitchUs() {
-  const std::vector<twai_mode_t>& m = fake().installModes();
-  const std::vector<uint64_t>& t = fake().installTimesUs();
-  if (m.size() < 2 || t.size() < 2 || m[0] != TWAI_MODE_NORMAL ||
-      m[1] != TWAI_MODE_LISTEN_ONLY)
-    return -1;
+  size_t i = 0;
+  while (i < g_hw_modes.size() && (g_hw_modes[i].mode != TWAI_MODE_NORMAL ||
+                                   !g_hw_modes[i].installed))
+    i++;
+  if (i + 1 >= g_hw_modes.size()) return -1;
+  const uint64_t t0 = g_hw_modes[i].t_us;
+  const uint64_t t1 = g_hw_modes[i + 1].t_us;
   for (uint64_t q : fake().txQueuedTimesUs()) {
-    if (q >= t[0] && q <= t[1]) return (int64_t)(t[1] - q);
+    if (q >= t0 && q <= t1) return (int64_t)(t1 - q);
   }
   return -1;
 }
@@ -2067,17 +2187,17 @@ void caseListenOnlyBoot() {
               "listen-only tx attempts %u, installs %u\n",
               vehSince(0), countFrom(DIAG_STATUS, 0),
               countFrom(DIAG_OBSERVED, 0), countFrom(DIAG_COUNTERS, 0),
-              countFrom(DIAG_BUILD, 0), (int)fake().mode(),
-              fake().listenOnlyTxAttempts(),
+              countFrom(DIAG_BUILD, 0), vehModeShown(), loTxAttempts(),
               (unsigned)fake().installModes().size());
   check(countFrom(DIAG_STATUS, 0) == 1 && countFrom(DIAG_OBSERVED, 0) == 1 &&
             countFrom(DIAG_COUNTERS, 0) == 1 && countFrom(DIAG_BUILD, 0) == 1 &&
             vehSince(0) == 4,
         "2.3: at power-up ONE round of all four status frames, and nothing "
         "else on the vehicle side in 10 s of a silent charger");
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY,
-        "2.3: the vehicle port's driver is in listen-only after the round");
-  check(fake().listenOnlyTxAttempts() == 0,
+  check(vehListenOnly(),
+        "2.3: the vehicle port's controller is in listen-only after the "
+        "round");
+  check(loTxAttempts() == 0,
         "2.3: ...and the board did not even attempt a transmit there");
   check(chargerWireCount(0x18FF4AE5, w0) >= 90,
         "2.3: frames still cross toward the charger in listen-only");
@@ -2093,9 +2213,10 @@ void caseRoundNoAck(bool charger_starts) {
   boot(charger_starts, /*vehicle_starts=*/true, /*vehicle_acked=*/false);
   const int64_t sw = bootSwitchUs();
   std::printf("  --  no ACKer: power-up switch %lld us after the round "
-              "was queued, vehicle side %u frame(s), cut %u, discarded %u\n",
+              "was queued, vehicle side %u frame(s), cut %u, discarded %u, "
+              "switch fallbacks %u\n",
               (long long)sw, vehSince(0), fake().txCutByStop(),
-              fake().txDiscardedByStop());
+              fake().txDiscardedByStop(), vehFallbacks());
   check(sw >= ROUND_WAIT_MAX_US &&
             sw <= ROUND_WAIT_MAX_US + SETMODE_ALLOW_US,
         "2.3: with no ACKer the switch waits out the 50 ms and comes no "
@@ -2106,10 +2227,13 @@ void caseRoundNoAck(bool charger_starts) {
               (unsigned)intpBootRoundSent(), (unsigned)intpBootRoundWaitUs());
   check(intpBootRoundSent() == 0,
         "2.3: ...and the board's count is 0, matching the wire");
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY &&
-            fake().listenOnlyTxAttempts() == 0,
+  check(vehListenOnly() && loTxAttempts() == 0,
         "2.3: ...and the port is listen-only afterwards, with no transmit "
         "attempted there");
+  check(noFallback("power-up switch, nothing acknowledging"),
+        "2.3 (stage (b), user 2026-11-28): ...by the kept-driver switch, "
+        "with no fall-back to a teardown: the head's attempt ends inside the "
+        "1 ms wait (twai_port T14, T17)");
   check(fake().invalidStateCalls() == 0,
         "no wrong-state TWAI call across the wait and the switch");
 }
@@ -2162,9 +2286,9 @@ void roundBusOff(void (*arm)()) {
   const uint32_t w_boot = vehSince(0);
   vehicleOnly(100);
   std::printf("  --  100 ms later: mode %d, driver state %d, installs %u, "
-              "vehicle side +%u\n", (int)fake().mode(), (int)fake().state(),
+              "vehicle side +%u\n", vehModeShown(), (int)fake().state(),
               (unsigned)fake().installModes().size(), vehSince(0) - w_boot);
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY && vehSince(0) == w_boot,
+  check(vehListenOnly() && vehSince(0) == w_boot,
         "2.3: ...and within 100 ms of the boot the port is listen-only, "
         "with nothing more on the vehicle side");
 }
@@ -2193,8 +2317,12 @@ void caseFailedStartNoAck() { caseRoundNoAck(false); }
 // 2.3 entry, 8f228da8a7c2b995). With nothing on the vehicle segment
 // acknowledging, the head frame retries for ever at error-passive and never
 // reaches bus-off, so bridged frames queue behind it. 2 s after the charger
-// goes quiet the switch to listen-only tears the driver down and the queue
-// is discarded. 2.3: a vehicle-bound frame pending at that switch "is either
+// goes quiet the switch to listen-only removes the queue: with the
+// kept-driver switch (stage (b), 2026-12-02) it holds the frames and hands
+// them to the bridge (twai_port T17), with no fall-back to a teardown
+// (noFallback(), checked here); before it, T4's teardown discarded them,
+// uncounted (spec 12's 2.3 entry, a known FAIL until then). 2.3: a
+// vehicle-bound frame pending at that switch "is either
 // sent or counted"; 8.2: a bridged frame that failed to reach the vehicle
 // clears bridge_ok for its interval, and the board's own diagnostic frames
 // failing do not count. Read off the wire, the interval that carries the
@@ -2277,7 +2405,7 @@ ToSwitch runToSwitch(bool bridged, bool record) {
   t.pending = fake().pendingTx();
   vehicleOnly(2500);
   runBridge(20);
-  t.switched = fake().mode() == TWAI_MODE_LISTEN_ONLY;
+  t.switched = vehListenOnly();
   twai_fake_set_tx_accepted_hook(nullptr, nullptr);
   return t;
 }
@@ -2294,13 +2422,29 @@ void caseSwitchRecordCanFail() {
         "can-fail: recordMatchesLoss reports an empty record as wrong");
 }
 
+// CAN-FAIL for noFallback() and for the busy-wait hook: with the clock
+// standing still through busy waits (the harness before 2026-12-02), the
+// head's attempt never ends inside the switch's wait, the switch falls back,
+// and noFallback() must say so.
+void caseSwitchFallbackCanFail() {
+  g_wait_moves = false;
+  boot();
+  feed(12);
+  const ToSwitch t = runToSwitch(true, /*record=*/true);
+  g_wait_moves = true;
+  check(t.switched && g_wait_calls > 0,
+        "can-fail premise: the port switched, and its busy waits reached the "
+        "hook, which left the clock standing");
+  check(!noFallback("can-fail, the clock standing still"),
+        "can-fail: noFallback() reports the fall-back");
+}
+
 void bridgeOkSwitchDiscard(bool bridged) {
   boot();
   const size_t a = vehSent().size();
   feed(12);
   const std::string before = bridgeOkFlags(a);
-  check(fake().mode() == TWAI_MODE_NORMAL, "setup: normal while the charger "
-                                           "talks");
+  check(vehNormal(), "setup: normal while the charger talks");
 
   const ToSwitch t = runToSwitch(bridged, true);
   const size_t w0 = t.w0;
@@ -2325,17 +2469,25 @@ void bridgeOkSwitchDiscard(bool bridged) {
   std::printf("  --  %s: queued at the quiet %u (TX queue %u), on the wire "
               "while unacknowledged %u; accepted while unacknowledged, so "
               "thrown away at the switch: bridged %u, "
-              "own 0x7F4-0x7F7 %u, other %u; refused by id %u; bridge_ok "
+              "own 0x7F4-0x7F7 %u, other %u; refused by id %u; dropped at a "
+              "stop %u, aborted out %d; switch fallbacks %u; bridge_ok "
               "before=%s after the return=%s\n",
               bridged ? "bridged" : "own frames only", pending,
               fake().configuredTxQueueLen(), on_wire, n_bridged, n_own,
-              n_other, fake().refusedById(), before.c_str(), after.c_str());
+              n_other, fake().refusedById(),
+              (unsigned)fake().droppedAtStopIds().size(),
+              twai_fake_ll_removed(), vehFallbacks(), before.c_str(),
+              after.c_str());
   check(before.find('1') != std::string::npos,
         "bridge_ok is SET on a healthy bridge");
   check(switched, "setup: the port switched to listen-only 2 s after the "
                   "charger went quiet");
   check(on_wire == 0, "setup: nothing reached the vehicle wire while nothing "
                       "acknowledged (the head retried for ever)");
+  check(noFallback("switch to listen-only, nothing acknowledging"),
+        "spec 2.3 (stage (b), user 2026-11-28): the switch did not fall back "
+        "to a teardown -- the head's unacknowledged attempt ends inside the "
+        "1 ms wait, so this is not the exception (twai_port T14, T17)");
   // The queue only grows while the head is stuck, so what the switch threw
   // away is its high-water mark.
   const uint32_t n_dropped = n_bridged + n_own + n_other;
@@ -2347,13 +2499,13 @@ void bridgeOkSwitchDiscard(bool bridged) {
     check(n_bridged >= 5, "setup: bridged charger frames were among the "
                           "frames discarded at the switch");
     check(!after.empty() && after[0] == '0',
-          "spec 2.3 / 8.2: bridged frames discarded at the switch to "
+          "spec 2.3 / 2.4 / 8.2: bridged frames discarded at the switch to "
           "listen-only are counted -- the first 0x7F4 after the return "
-          "reports bridge_ok CLEAR [KNOWN FAIL: spec 12's 2.3 entry (a "
-          "switch to listen-only discards, uncounted, the frames still "
-          "queued toward the vehicle, 2026-10-16) and spec 2.4 (the frames "
-          "a switch's teardown discards are not reported, 2026-11-07); "
-          "first recorded on src 36edf3e55552, reviewer 2026-10-16]");
+          "reports bridge_ok CLEAR (stage (b), user 2026-11-28: each "
+          "bridged frame held at a switch to listen-only counts as a "
+          "bridged frame that failed to reach the vehicle; a known FAIL "
+          "from src 36edf3e55552, 2026-10-16, until the bridge's T14 "
+          "adoption)");
   } else {
     check(n_bridged == 0 && n_own >= 1,
           "setup: only the board's own frames were discarded at the switch");
@@ -2392,18 +2544,18 @@ void caseListenOnlySwitch() {
   vehicleOnly(300);
   std::printf("  --  after error frames, SA 0xE5, standard 0x7C0, RTR 0xC0: "
               "vehicle side +%u, mode %d, rx errors injected %u\n",
-              vehSince(v0), (int)fake().mode(),
+              vehSince(v0), vehModeShown(),
               g_chip->receiveErrorsInjected());
   check(g_chip->receiveErrorsInjected() == 40,
         "the error-frame burst was injected on the charger segment");
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY && vehSince(v0) == 0,
+  check(vehListenOnly() && vehSince(v0) == 0,
         "2.3: error frames, an extended frame from SA 0xE5, a standard 0x7C0 "
         "and an extended RTR from SA 0xC0 leave the port listen-only, with "
         "nothing on the vehicle side");
   const size_t v1 = vehSent().size();
   chargerFrame(CHG_FRAME_ID, true, false, 0x5C);   // the valid one
   runBridge(20);
-  check(fake().mode() == TWAI_MODE_NORMAL,
+  check(vehNormal(),
         "2.3: the first extended data frame from SA 0xC0 switches the port "
         "to normal");
   check(vehSentHas(CHG_FRAME_ID, 0x5C, v1),
@@ -2411,12 +2563,10 @@ void caseListenOnlySwitch() {
         "forward)");
   const uint32_t refused1 = vehTxRefused();
   std::printf("  --  listen-only tx attempts %u; the vehicle port's "
-              "tx_refused %u -> %u\n", fake().listenOnlyTxAttempts(),
-              refused0, refused1);
-  check(fake().listenOnlyTxAttempts() == 0 && refused0 != UINT32_MAX &&
-            refused1 == refused0,
-        "2.3: no transmit was attempted while the driver was listen-only -- "
-        "no twai_transmit call there, and no send refused by the vehicle "
+              "tx_refused %u -> %u\n", loTxAttempts(), refused0, refused1);
+  check(loTxAttempts() == 0 && refused0 != UINT32_MAX && refused1 == refused0,
+        "2.3: no transmit was attempted while the controller was listen-only "
+        "-- no twai_transmit call there, and no send refused by the vehicle "
         "port (its tx_refused did not rise, twai_port T7)");
   const size_t v2 = vehSent().size();
   feed(13);
@@ -2426,7 +2576,7 @@ void caseListenOnlySwitch() {
   // back to listen-only for the self-check (2.1 s of a silent charger)
   vehicleOnly(2100);
   runBridge(20);
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY,
+  check(vehListenOnly(),
         "self-check premise: listen-only again 2.1 s after the charger");
   checkTxRefusedCounts("listen-only");
 }
@@ -2434,21 +2584,23 @@ void caseListenOnlySwitch() {
 void caseListenOnlyRevert() {
   boot();
   feed(20);                                       // charger talking, 2 s
-  check(fake().mode() == TWAI_MODE_NORMAL, "normal while the charger talks");
+  check(vehNormal(), "normal while the charger talks");
   const size_t installs = fake().installModes().size();
+  const size_t hw_changes = g_hw_modes.size();
   // a 1.9 s gap, then the charger again: the port must not fall back
   vehicleOnly(1900);
-  check(fake().mode() == TWAI_MODE_NORMAL &&
-            fake().installModes().size() == installs,
+  check(vehNormal() && fake().installModes().size() == installs &&
+            g_hw_modes.size() == hw_changes,
         "2.3: still normal 1.9 s after the last charger frame, with no "
         "reinstall in between");
   feed(5);
-  check(fake().installModes().size() == installs,
+  check(fake().installModes().size() == installs &&
+            g_hw_modes.size() == hw_changes,
         "2.3: ...and the charger's next frame finds it never left normal");
   // now 2.1 s of silence: back to listen-only
   vehicleOnly(2100);
   runBridge(20);
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY,
+  check(vehListenOnly(),
         "2.3: listen-only 2.1 s after the last charger frame");
   const size_t v0 = vehSent().size();
   const size_t w0 = g_chip->wire().size();
@@ -2458,9 +2610,9 @@ void caseListenOnlyRevert() {
   std::printf("  --  5 s after the fall-back: vehicle side +%u, listen-only "
               "tx attempts %u, the vehicle port's tx_refused %u -> %u, "
               "frames toward the charger %u\n",
-              vehSince(v0), fake().listenOnlyTxAttempts(), refused0, refused1,
+              vehSince(v0), loTxAttempts(), refused0, refused1,
               chargerWireCount(0x18FF4AE5, w0));
-  check(vehSince(v0) == 0 && fake().listenOnlyTxAttempts() == 0 &&
+  check(vehSince(v0) == 0 && loTxAttempts() == 0 &&
             refused0 != UINT32_MAX && refused1 == refused0,
         "2.3 / 8.2: nothing on the vehicle side in listen-only -- no status "
         "frame, no forwarded frame -- and no transmit attempted: no "
@@ -2474,7 +2626,7 @@ void caseListenOnlyRevert() {
   const size_t v1 = vehSent().size();
   chargerFrame(CHG_FRAME_ID, true, false, 0x6D);
   runBridge(20);
-  check(fake().mode() == TWAI_MODE_NORMAL && vehSentHas(CHG_FRAME_ID, 0x6D, v1),
+  check(vehNormal() && vehSentHas(CHG_FRAME_ID, 0x6D, v1),
         "2.3: the charger's return switches the port back, and its first "
         "frame reaches the vehicle side");
   assertPathsExercised();
@@ -2494,7 +2646,7 @@ void caseDiagListenOnly() {
   const uint32_t r0 = intpDiagReports();
   const size_t v0 = vehSent().size();
   vehicleOnly(10000);
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY,
+  check(vehListenOnly(),
         "premise: the port is listen-only (charger silent since boot)");
   check(reportsAtOneHz(intpDiagReports() - r0, 10, "listen-only, 10 s"),
         "8.3 / 2.3: the diag report keeps its 1 Hz cadence in listen-only");
@@ -2513,7 +2665,7 @@ void caseDiagListenOnly() {
   const uint32_t r1 = intpDiagReports();
   const size_t v1 = vehSent().size();
   feed(50);
-  check(fake().mode() == TWAI_MODE_NORMAL, "normal while the charger talks");
+  check(vehNormal(), "normal while the charger talks");
   const uint32_t obs = countFrom(DIAG_OBSERVED, v1);
   check(reportsAtOneHz(intpDiagReports() - r1, 5, "normal, 5 s"),
         "8.3: 1 Hz in normal mode too");
@@ -2522,14 +2674,14 @@ void caseDiagListenOnly() {
   // silent again: back to listen-only, the report carries on
   vehicleOnly(2100);
   runBridge(20);
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY,
+  check(vehListenOnly(),
         "2.3: listen-only 2.1 s after the last charger frame");
   const uint32_t r2 = intpDiagReports();
   const size_t v2 = vehSent().size();
   vehicleOnly(5000);
   check(reportsAtOneHz(intpDiagReports() - r2, 5, "fallen back, 5 s"),
         "8.3: 1 Hz after falling back to listen-only");
-  check(vehSince(v2) == 0 && fake().listenOnlyTxAttempts() == 0,
+  check(vehSince(v2) == 0 && loTxAttempts() == 0,
         "2.3: ...with nothing on the vehicle side and no transmit attempted");
 }
 
@@ -2941,7 +3093,7 @@ void caseSaC0VehiclePort() {
   // frames arrive on the vehicle port only. Nothing on the charger port.
   const size_t w0 = g_chip->wire().size();
   const uint32_t refused0 = vehTxRefused();
-  const uint32_t lo_tx0 = fake().listenOnlyTxAttempts();
+  const uint32_t lo_tx0 = loTxAttempts();
   saC0Veh(0x18EFC000, VCU_CHARGER_FLOW);
   runBridge(10);
   const size_t v0 = vehSent().size();
@@ -2954,13 +3106,12 @@ void caseSaC0VehiclePort() {
   std::printf("  --  A1 (charger frames on the vehicle port only, 3 s): mode "
               "%d, vehicle side +%u, listen-only tx attempts +%u, tx_refused "
               "%u -> %u; toward the charger: status %u, chargeInfo %u, pilot "
-              "%u\n", (int)fake().mode(), vehSince(v0),
-              fake().listenOnlyTxAttempts() - lo_tx0, refused0, refused1,
+              "%u\n", vehModeShown(), vehSince(v0),
+              loTxAttempts() - lo_tx0, refused0, refused1,
               chargerWireCount(SA_C0_STATUS, w0),
               chargerWireCount(SA_C0_INFO, w0),
               chargerWireCount(SA_C0_PILOT, w0));
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY && vehSince(v0) == 0 &&
-            fake().listenOnlyTxAttempts() == lo_tx0 &&
+  check(vehListenOnly() && vehSince(v0) == 0 && loTxAttempts() == lo_tx0 &&
             refused0 != UINT32_MAX && refused1 == refused0,
         "SA 0xC0 [mode]: the charger's frames on the vehicle port leave it "
         "listen-only (2.3 switches only on the charger port), nothing on the "
@@ -2986,7 +3137,7 @@ void caseSaC0VehiclePort() {
   const twaifake::Frame* ob = lastFrom(DIAG_OBSERVED);
   const bool got_a2 = st && ob && countFrom(DIAG_STATUS, v1) > 0 &&
                       countFrom(DIAG_OBSERVED, v1) > 0;
-  check(fake().mode() == TWAI_MODE_NORMAL && got_a2,
+  check(vehNormal() && got_a2,
         "premise: with the unparsed SA 0xC0 frame on the charger port the "
         "port is normal and status frames go out");
   if (!got_a2) return;
@@ -3126,8 +3277,8 @@ void caseSaC0VehiclePort() {
     runBridge(100);
   }
   std::printf("  --  D2: mode %d 2.5 s after the last charger-port frame\n",
-              (int)fake().mode());
-  check(fake().mode() == TWAI_MODE_LISTEN_ONLY,
+              vehModeShown());
+  check(vehListenOnly(),
         "SA 0xC0 [mode]: listen-only 2 s after the last charger-port frame, "
         "with the charger's frames still arriving on the vehicle port");
   assertPathsExercised();
@@ -3153,6 +3304,7 @@ const Case kCases[] = {
     {"bridge-ok-switch-discard", caseBridgeOkSwitchDiscard},
     {"bridge-ok-switch-discard-diag-only", caseBridgeOkSwitchDiscardDiagOnly},
     {"switch-record-can-fail", caseSwitchRecordCanFail},
+    {"switch-fallback-can-fail", caseSwitchFallbackCanFail},
     {"tx-fail", caseTxFail},
     {"failed-start", caseFailedStart},
     {"replay", caseReplay},

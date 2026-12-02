@@ -1,25 +1,32 @@
-"""Can the switch-discard case PASS? (tester, 2026-10-16; reviewer's request)
+"""Can the switch-discard cases FAIL? (tester, 2026-12-02; first written
+2026-10-16 at the reviewer's request as a PASS witness)
 
-test_l2_bridge's `bridge-ok-switch-discard` is a known FAIL on src
-36edf3e55552: bridged frames discarded at the switch to listen-only are not
-counted, so bridge_ok stays set (spec 2.3 / 8.2). A case that cannot pass for
-some unrelated reason would look exactly like that, so this builds a PASS
-WITNESS: a copy of main.cpp, in a scratch_dir run folder (removed in a
-finally, 2026-10-31) and never in src,
-that books the bridged frames still queued at a switch to listen-only into
-`veh_bridge_fail`, mirrors excluded as main.cpp's own send-failure booking
-excludes them. The board's own 0x7F4-0x7F7 go out through sendDiag, not
-dispatch, so they are never booked.
+test_l2_bridge's `bridge-ok-switch-discard` was a known FAIL from src
+36edf3e55552 (2026-10-16) until the bridge's T14 adoption (charge-interposer
+implementor item 3, 843558ae..7c63019a, 2026-12-02): bridged frames discarded
+at the switch to listen-only were not counted, so bridge_ok stayed set (spec
+2.3 / 8.2, spec 12's 2.3 entry). Until then this script built a PASS WITNESS,
+a copy of main.cpp that booked those frames, to show the case could pass.
 
-The witness cannot see WHICH queued frames are bridged (the port reports a
-pending count only), so it keeps an upper bound: bridged sends since the
-queue last held fewer, clamped to txPending() at every dispatch and at the
-switch. That is a test device, not a proposed fix.
+With the kept-driver switch (twai_port T14) the switch holds the frames still
+queued toward the vehicle and hands each one, with the tag it was sent with,
+to the bridge's hook (T17), and the bridge books each bridged one as a
+bridged frame that failed to reach the vehicle; the board's own frames are
+not booked (spec 2.4, stage (b), user 2026-11-28). Both cases now pass on the
+real main.cpp, so this script shows that each can FAIL. Two copies of
+main.cpp, in a scratch_dir run folder (removed in a finally) and never in
+src, each with one edit to the bridge's held-frame hook:
+
+  unbooked:    no held frame is booked;
+  all-booked:  every held frame is booked, the board's own included.
 
 Expected:
-  pristine src:  bridge-ok-switch-discard FAILS (on its spec check only),
+  pristine src:  both cases PASS;
+  unbooked:      bridge-ok-switch-discard FAILS, on its spec check only;
                  bridge-ok-switch-discard-diag-only PASSES;
-  witness:       both PASS.
+  all-booked:    bridge-ok-switch-discard PASSES;
+                 bridge-ok-switch-discard-diag-only FAILS, on its spec
+                 check only.
 
 Run on a machine with g++ (madhouse-debian), with INTERPOSER_CODE (the
 clone's charge-interposer/) and L3_STIMULUS set:
@@ -41,36 +48,21 @@ HB = os.path.join(CODE, "fw_harness", "host_bridge")
 SRC = os.path.join(CODE, "firmware", "main")
 WORK = None            # this run's scratch_dir folder, made by main()
 CASES = ("bridge-ok-switch-discard", "bridge-ok-switch-discard-diag-only")
-SPEC_CHECK = "bridged frames discarded at the switch to listen-only are counted"
+SPEC_CHECK = {
+    CASES[0]: "bridged frames discarded at the switch to listen-only are "
+              "counted",
+    CASES[1]: "the board's own frames discarded at the switch do NOT clear "
+              "bridge_ok",
+}
 
-# Port step 2b: the vehicle port is the shared twai_port, read through its
-# own status (twai_port T7: tx_pending, the frames to transmit, the one in
-# flight included), and the switch is twai_port_set_mode(); the witness's
-# anchors moved with it.
-EDITS = [
-    ("static uint32_t veh_bridge_fail = 0;\n",
-     "static uint32_t veh_bridge_fail = 0;\n"
-     "static uint32_t veh_bridged_queued = 0;   // PASS WITNESS (tester)\n"
-     "static uint32_t witnessVehPending() {    // PASS WITNESS (tester)\n"
-     "  can_port_status_t s = {};\n"
-     "  return twai_port_status(&s) == ESP_OK ? s.tx_pending : 0;\n"
-     "}\n"),
-    ("    const bool ok = (e.port == TO_CHARGER)\n",
-     "    if (witnessVehPending() < veh_bridged_queued)\n"
-     "      veh_bridged_queued = witnessVehPending();\n"
-     "    const bool ok = (e.port == TO_CHARGER)\n"),
-    ("    if (!ok) {\n      bridge_drops++;\n",
-     "    if (ok && e.port == TO_VEHICLE &&\n"
-     "        !(e.ext && (e.id & 0xFFu) == DIAG_SA))\n"
-     "      veh_bridged_queued++;\n"
-     "    if (!ok) {\n      bridge_drops++;\n"),
-    ("  const uint32_t t0_us = micros();\n",
-     "  if (witnessVehPending() < veh_bridged_queued)\n"
-     "    veh_bridged_queued = witnessVehPending();\n"
-     "  if (want) veh_bridge_fail += veh_bridged_queued;\n"
-     "  veh_bridged_queued = 0;\n"
-     "  const uint32_t t0_us = micros();\n"),
-]
+# The bridge's hook for the frames a switch to listen-only held (main.cpp's
+# onVehicleHeld(), twai_port T17, item 3): one line, edited per copy.
+HOOK = "  if (held_frames.held(tag)) veh_bridge_fail++;\n"
+COPIES = {
+    "unbooked": "  (void)tag;   // CAN-FAIL COPY (tester): nothing booked\n",
+    "all-booked": "  (void)tag; veh_bridge_fail++;   // CAN-FAIL COPY "
+                  "(tester): own frames booked too\n",
+}
 
 # test_l2_bridge as host_bridge/run.sh builds it, by its l2_build.sh (port
 # step 2b: on the shared vehicle port and TWAI driver fake, which it finds
@@ -107,33 +99,39 @@ def main():
         scratch_dir.remove(WORK)
 
 
-def _main():
-    wsrc = os.path.join(WORK, "src")
+def make_copy(label, line):
+    wsrc = os.path.join(WORK, "src_" + label)
     shutil.copytree(SRC, wsrc)
     mp = os.path.join(wsrc, "main.cpp")
     with open(mp, encoding="utf-8") as f:
         s = f.read()
-    for a, b in EDITS:
-        if s.count(a) != 1:
-            raise SystemExit("WITNESS EDIT DID NOT APPLY (pattern found %d "
-                             "times): %r -- meaningless" % (s.count(a), a[:60]))
-        s = s.replace(a, b)
+    if s.count(HOOK) != 1:
+        raise SystemExit("CAN-FAIL EDIT DID NOT APPLY (the hook line found "
+                         "%d times) -- meaningless" % s.count(HOOK))
+    s = s.replace(HOOK, line)
     with open(mp, "w", encoding="utf-8", newline="") as f:
         f.write(s)
+    return wsrc
 
-    pristine = os.path.join(WORK, "l2_pristine")
-    witness = os.path.join(WORK, "l2_witness")
-    build(SRC, pristine)
-    build(wsrc, witness)
+
+def _main():
+    binaries = [("pristine", os.path.join(WORK, "l2_pristine"))]
+    build(SRC, binaries[0][1])
+    for label, line in COPIES.items():
+        out = os.path.join(WORK, "l2_" + label)
+        build(make_copy(label, line), out)
+        binaries.append((label, out))
 
     bad = 0
     want = {
-        ("pristine", CASES[0]): "fail-on-spec",
+        ("pristine", CASES[0]): "pass",
         ("pristine", CASES[1]): "pass",
-        ("witness", CASES[0]): "pass",
-        ("witness", CASES[1]): "pass",
+        ("unbooked", CASES[0]): "fail-on-spec",
+        ("unbooked", CASES[1]): "pass",
+        ("all-booked", CASES[0]): "pass",
+        ("all-booked", CASES[1]): "fail-on-spec",
     }
-    for label, binary in (("pristine", pristine), ("witness", witness)):
+    for label, binary in binaries:
         for case in CASES:
             rc, fails, info = run(binary, case)
             exp = want[(label, case)]
@@ -141,8 +139,8 @@ def _main():
                 ok = rc == 0 and not fails
             else:
                 ok = (rc != 0 and len(fails) == 1
-                      and SPEC_CHECK in fails[0])
-            print("%s  %-8s %-36s rc=%d, %d FAIL line(s); expected %s" % (
+                      and SPEC_CHECK[case] in fails[0])
+            print("%s  %-10s %-36s rc=%d, %d FAIL line(s); expected %s" % (
                 "ok  " if ok else "FAIL", label, case, rc, len(fails), exp))
             for ln in info:
                 print("        " + ln.strip())
