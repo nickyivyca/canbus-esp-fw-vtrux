@@ -482,6 +482,45 @@ def test_host_bridge_judge():
     assert _by(out)["test_conformance"] == Verdict.FAIL and \
         [x for x in out if x.sub == "test_conformance"][0].detail == \
         "exit 2, its 'all checks OK' line too", out
+    # a test run one process per case (test_order_witness, run.sh's cased
+    # list): each opened case needs its own OK line, and the exit decides;
+    # its "N failure(s) in X" does not hide test_l2_bridge's exit
+    wcase = lambda c: ("--- order witness: %s ---\n  ok  x\n"
+                       "test_order_witness[%s]: all checks OK" % (c, c))
+    wbad = "--- order witness: w2 ---\nFAIL  y\n\n1 failure(s) in w2"
+    for name, body, rc, want, why in [
+            ("all OK", [wcase("w0"), wcase("w1")], 0, Verdict.PASS,
+             "2 case(s), each with its 'all checks OK' line"),
+            ("one failed", [wcase("w0"), wbad], 1, Verdict.FAIL,
+             "exit 1, 2 case(s) opened, without an 'all checks OK' line: w2"),
+            ("one quiet", [wcase("w0"), "--- order witness: w3 ---"], 0,
+             Verdict.FAIL, "exit 0, 2 case(s) opened, without an 'all checks "
+             "OK' line: w3"),
+            ("none opened", [], 0, Verdict.FAIL,
+             "exit 0, 0 case(s) opened, without an 'all checks OK' line: -"),
+            ("exit 1, all OK", [wcase("w0")], 1, Verdict.FAIL,
+             "exit 1, 1 case(s) opened, without an 'all checks OK' line: -")]:
+        logw = "\n".join([_hb_listline(["test_l2_bridge", "test_order_witness"])]
+                         + l2[:3] + [_hb_close("test_l2_bridge", 1)] + body
+                         + [_hb_close("test_order_witness", rc)]) + "\n"
+        out = j(_run(logw, 1))
+        rs, det = _by(out), {x.sub: x.detail for x in out}
+        assert rs["test_order_witness"] == want and \
+            det["test_order_witness"] == why, (name, out)
+        assert rs["test_l2_bridge"] == Verdict.FAIL, \
+            (name, "exit 1 with every l2 case OK: FAIL")
+        assert "l2.w2" not in rs and "l2.w0" not in rs, (name, rs)
+    assert B.HB_CASED == {"test_order_witness": "order witness"}
+    with open(os.path.join(HERE, "fw_harness", "host_bridge",
+                           "test_order_witness.cpp"), encoding="utf-8") as f:
+        wsrc = f.read()
+    assert 'std::printf("--- order witness: %s ---\\n", kCases[i].name);' in wsrc
+    assert 'std::printf("test_order_witness[%s]: all checks OK\\n", kCases[i].name);' in wsrc
+    # a [case] line for a cased test the list does not name: ERROR
+    out = j(_run("\n".join([_hb_listline(["test_conformance"]),
+                            "test_conformance: all checks OK",
+                            _hb_close("test_conformance", 0), wcase("w0")]) + "\n", 0))
+    assert _by(out).get("test_order_witness") == Verdict.ERROR, out
     # a result line for a test the list does not name: ERROR, each form
     log3 = "\n".join([_hb_listline(["test_conformance"]),
                       "capture pin: l3_stimulus.txt matches its pin",
@@ -856,7 +895,10 @@ def test_suites():
     # 333: busoff-, rx-hook- and conformance-mutations retired (the charger
     #      port's adoption: their subjects, test_mcp2515_busoff and this
     #      project's own MCP2515 model, are gone; tester, 2026-12-02)
-    assert len(seen) == 333, "checks across the suites: %d" % len(seen)
+    # 336: b-bridge/restart-stop and bench_restart_stop's self-test and
+    #      can-fail (mcp2515_port M12, spec 2.3; the reviewer's adoption
+    #      bench checks, 2026-12-02)
+    assert len(seen) == 336, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1149,6 +1191,37 @@ def test_idf_log_checks():
             and a[a.index("--out") + 1].startswith("{outdir}"), (group, a)
     t = argv("b-truck", "flight-silence")
     assert "--idf-log" not in t and "--pcan" in t, t
+
+
+def test_restart_stop_check():
+    """mcp2515_port M12 / spec 2.3 (the reviewer's adoption bench checks,
+    2026-12-02): with the setting restart_stop_images, b-bridge runs
+    bench_restart_stop.py on those images and restores the group's own
+    bridge folder (_interposer_dir: the acceptance build's dir, else
+    images_dir/images_src/bridge); without it, the check is a skip naming
+    the spec item."""
+    s = _settings()
+    g = {x.name: x for x in B.bench(s).groups}
+    cs = [c for c in g["b-bridge"].checks if c.id == "restart-stop"]
+    assert len(cs) == 1 and cs[0].skip and "M12" in cs[0].skip, cs
+    s2 = dict(s, restart_stop_images="/fixtures")
+    g2 = {x.name: x for x in B.bench(s2).groups}
+    cs = [c for c in g2["b-bridge"].checks if c.id == "restart-stop"]
+    assert len(cs) == 1 and not cs[0].skip, cs
+    a = [str(x) for x in cs[0].argv]
+    assert a[0].endswith("bench_drivers/bench_restart_stop.py") and a[1] == "run" \
+        and a[a.index("--images") + 1] == "{restart_stop_images}" \
+        and a[a.index("--port") + 1] == "{serial_port}" \
+        and a[a.index("--out") + 1].startswith("{outdir}"), a
+    assert a[a.index("--restore") + 1] == B._interposer_dir("bridge", s2), a
+    pin = (s2.get("interposer_builds") or {}).get("bridge")
+    want = pin["dir"] if pin else os.path.join(s2["images_dir"], s2["images_src"], "bridge")
+    assert B._interposer_dir("bridge", s2) == want, (B._interposer_dir("bridge", s2), want)
+    assert B._interposer_dir("bridge", {"interposer_builds": {"bridge": {"dir": "/b"}},
+                                        "images_dir": "/i", "images_src": "x"}) == "/b"
+    assert B._interposer_dir("bridge", {"images_dir": "/i", "images_src": "x"}) == \
+        os.path.join("/i", "x", "bridge")
+    assert B._interposer_dir("bridge", {}) is None
 
 
 def test_boot_reset_checks():
@@ -2877,7 +2950,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_corrupt_pin_judge, test_c12_judge, test_switch_pending_judge,
          test_host_bridge_judge,
          test_suites, test_interposer_images, test_list_build_images, test_idf_log_checks,
-         test_boot_reset_checks, test_mutant_wiring,
+         test_boot_reset_checks, test_restart_stop_check, test_mutant_wiring,
          test_identify, test_pycache_ignored,
          test_usb_baselines, test_usb_stops, test_reopen_skip,
          test_script_coverage, test_shared_bench_tests,
@@ -2926,6 +2999,32 @@ def _hb_exit_ignored(run):
     return [Result(Verdict.PASS, x.sub, detail=x.detail)
             if x.detail.endswith("its 'all checks OK' line too") else x
             for x in _ORIG["host_bridge_judge"](run)]
+
+
+def _hb_cased_whole_line(run):
+    """The reading before the fix: a cased test needs a whole-test OK line."""
+    saved = B.HB_CASED
+    B.HB_CASED = {}
+    try:
+        return _ORIG["host_bridge_judge"](run)
+    finally:
+        B.HB_CASED = saved
+
+
+def _hb_cased_quiet_ok(run):
+    """A cased test's case with no OK line passes on exit 0."""
+    return [Result(Verdict.PASS, x.sub, detail=x.detail)
+            if x.sub in B.HB_CASED and x.detail.startswith("exit 0,") else x
+            for x in _ORIG["host_bridge_judge"](run)]
+
+
+def _hb_any_failure_hides_l2(run):
+    """Any 'N failure(s) in X' line, of any test, hides test_l2_bridge's exit."""
+    text = run.log_text()
+    out = _ORIG["host_bridge_judge"](run)
+    if re.search(r"^\d+ failure\(s\) in ", text, re.M):
+        out = [x for x in out if x.sub != "test_l2_bridge"]
+    return out
 
 
 def _hb_list_from_results(text):
@@ -3372,6 +3471,22 @@ def _other_port_hard(s):
     c.argv[c.argv.index("--port") + 1] = "/dev/ttyACM0"
 
 
+def _restore_witness(s):
+    c = _check(s, "restart-stop")
+    if not c.skip:
+        c.argv[c.argv.index("--restore") + 1] = "/images/witness"
+
+
+def _restart_stop_always_skip(s):
+    _check(s, "restart-stop").skip = "spec 2.3: mutant"
+
+
+def _interposer_dir_images_first(variant, settings):
+    if settings.get("images_dir") and settings.get("images_src"):
+        return os.path.join(settings["images_dir"], settings["images_src"], variant)
+    return _ORIG["_interposer_dir"](variant, settings)
+
+
 def _port_positional(s):
     _check(s, "keepalive-probe").argv.append("/dev/serial/by-id/x2")
 
@@ -3400,6 +3515,7 @@ _ORIG["bench_identify.SERIAL_BUILD_RE"] = B.bench_identify.SERIAL_BUILD_RE
 _ORIG["self._PYCACHE_DROP"] = _PYCACHE_DROP
 _ORIG["self.NO_ARGPARSE"] = NO_ARGPARSE
 _ORIG["self._ARGV_PROBE"] = _ARGV_PROBE
+_ORIG["_interposer_dir"] = B._interposer_dir
 _ORIG["SELF_TESTS"] = B.SELF_TESTS
 _ORIG["CAN_FAILS"] = B.CAN_FAILS
 _ORIG["SHARED_BENCH_TESTS"] = B.SHARED_BENCH_TESTS
@@ -4051,6 +4167,12 @@ MUTANTS = {
          "a listed test with no result FAIL, not ERROR"),
         ("host_bridge_judge", _hb_exit_ignored,
          "a closing exit 2 ignored when the OK line is there"),
+        ("host_bridge_judge", _hb_cased_whole_line,
+         "a cased test needs a whole-test OK line"),
+        ("host_bridge_judge", _hb_cased_quiet_ok,
+         "a cased test's quiet case passes on exit 0"),
+        ("host_bridge_judge", _hb_any_failure_hides_l2,
+         "another test's failure line hides test_l2_bridge's exit"),
         ("_hb_list", _hb_list_from_results,
          "no list: the tests taken from the result lines"),
         ("_hb_list", _hb_list_deduped, "a name listed twice taken once"),
@@ -4082,6 +4204,14 @@ MUTANTS = {
          "idf-log run without --idf-log (total silence on a printing image)"),
         ("bench", _wrap_suite("bench", _truck_idf_log),
          "the truck's flight-silence weakened to --idf-log")],
+    "test_restart_stop_check": [
+        ("bench", _wrap_suite("bench", _restore_witness),
+         "restart-stop restores another image than the group's bridge"),
+        ("bench", _wrap_suite("bench", _restart_stop_always_skip),
+         "restart-stop skipped with its setting there"),
+        ("_interposer_dir", _interposer_dir_images_first,
+         "the acceptance build's folder passed over for images_dir"),
+    ],
     "test_boot_reset_checks": [
         ("bench", _wrap_suite("bench", _drop_truck_boot_reset), "no boot-reset-0x15 on the truck"),
         ("bench", _wrap_suite("bench", _boot_reset_no_app_line),

@@ -65,7 +65,7 @@ project = "d6de923ed0d3d28160178d36a01979e31b5bc089"
 id = "variant-diff-self-pair"
 tree = "harness"
 run = ["charge-interposer/fw_harness/variant_diff.py", "--pair", "{build_bridge}",
-       "{build_bridge}", "--switches", "INTP_ORDER_WITNESS"]
+       "{build_bridge}", "--switches", "INTP_ORDER_WITNESS,MCP2515_PORT_ORDER_WITNESS"]
 expect = "FAIL"
 
 # spec 8's no LED on the build, its can-fail on copies of it (with the

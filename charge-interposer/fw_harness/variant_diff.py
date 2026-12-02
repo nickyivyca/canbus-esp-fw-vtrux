@@ -6,7 +6,10 @@ serial-output settings (user, 2026-10-13).
 
 Charge-interposer tester, 2026-11-04, port step 2a acceptance (h), in the
 form the charge-interposer reviewer accepted that day:
-  witness vs bridge = {INTP_ORDER_WITNESS};
+  witness vs bridge = {INTP_ORDER_WITNESS} (and, since the charger port's
+                      adoption, 2026-12-02, MCP2515_PORT_ORDER_WITNESS: the
+                      shared port's own witness, firmware/CMakeLists.txt;
+                      the reviewer, 2026-12-02: both are named);
   bridge vs truck   = {INTP_NO_SERIAL} and nothing else: the sdkconfig
                       keys all equal (one sdkconfig for every variant, R28;
                       USB mode and CDC-on-boot fixed lines, 2026-10-25).
@@ -562,6 +565,11 @@ def _standin(folder, variant, defines, hashed=False, time="20:13:24", date="2026
         json.dump(cc, f)
 
 
+# the witness image's two switches (the charge-interposer reviewer,
+# 2026-12-02): main.cpp's dump, and the shared mcp2515_port's witness
+WITNESS_SWITCHES = ["INTP_ORDER_WITNESS", "MCP2515_PORT_ORDER_WITNESS"]
+
+
 def self_test():
     import scratch_dir
     bad = 0
@@ -581,12 +589,16 @@ def self_test():
         br = os.path.join(work, "bridge")
         _standin(br, "bridge", ["-DARDUINO=1"])
         wi = os.path.join(work, "witness")
-        _standin(wi, "witness", ["-DARDUINO=1", "-DINTP_ORDER_WITNESS=1"], hashed=True,
+        _standin(wi, "witness", ["-DARDUINO=1", "-DINTP_ORDER_WITNESS=1",
+                                 "-DMCP2515_PORT_ORDER_WITNESS=1"], hashed=True,
                  time="20:29:29", date="2026-11-04")
         tr = os.path.join(work, "truck")
         _standin(tr, "truck", ["-DARDUINO=1", "-DINTP_NO_SERIAL=1"])
-        expect("witness vs bridge by INTP_ORDER_WITNESS (another folder, project name, "
-               "hashed object path, build time)", br, wi, ["INTP_ORDER_WITNESS"], True)
+        expect("witness vs bridge by INTP_ORDER_WITNESS and MCP2515_PORT_ORDER_WITNESS "
+               "(another folder, project name, hashed object path, build time)",
+               br, wi, WITNESS_SWITCHES, True)
+        expect("witness vs bridge named by INTP_ORDER_WITNESS alone (the port's witness "
+               "switch differs, not named)", br, wi, ["INTP_ORDER_WITNESS"], False)
         expect("bridge vs truck by INTP_NO_SERIAL", br, tr, ["INTP_NO_SERIAL"], True)
         expect("bridge vs truck named by the wrong switch", br, tr, ["INTP_ORDER_WITNESS"], False)
         expect("a pair with no difference", br, br, ["INTP_NO_SERIAL"], False)
@@ -610,7 +622,7 @@ def self_test():
         # --can-fail on both orders: the switch on B (bridge, witness) and on
         # A (witness, bridge: 2a's vd-witness-bridge, run 0d0d)
         for label, x, y in (("the switch on B", br, wi), ("the switch on A", wi, br)):
-            rc = can_fail(x, y, ["INTP_ORDER_WITNESS"], "variant-diff-self-canfail")
+            rc = can_fail(x, y, WITNESS_SWITCHES, "variant-diff-self-canfail")
             bad += rc != 0
             print("%s --can-fail with %s: %s" % ("ok    " if rc == 0 else "FAIL  ", label,
                                                  "every corruption caught" if rc == 0
@@ -623,7 +635,7 @@ def self_test():
         RULES["drop_from_carrier"] = False
         try:
             with contextlib.redirect_stdout(io.StringIO()) as held:
-                rc = can_fail(wi, br, ["INTP_ORDER_WITNESS"], "variant-diff-self-canfail")
+                rc = can_fail(wi, br, WITNESS_SWITCHES, "variant-diff-self-canfail")
         finally:
             RULES["drop_from_carrier"] = True
         wrong = rc != 0 and "taken out of B, the side(s) that carry them: passes" in held.getvalue()

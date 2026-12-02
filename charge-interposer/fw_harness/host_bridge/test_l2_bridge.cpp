@@ -2441,6 +2441,110 @@ void caseSwitchFallbackCanFail() {
         "can-fail: noFallback() reports the fall-back");
 }
 
+// Spec 2.4 (stage (b), the charge-interposer reviewer's yes of 2026-12-02):
+// "the RX overflow count (8.2) includes received frames that a switch's
+// fallback teardown (twai_port T14) discards". Spec 2.3 allows the
+// fallback only when the board's own frame cannot leave its transmit buffer
+// within 1 ms (twai_port T17's wait runs out). The fake has no frame that
+// stays in transmission past 1 ms while the clock moves: its arbitration-
+// loss knob KEEPS a frame awaiting, which T17's re-abort then removes (tried
+// first: no fallback). So the case makes the wait run out the way
+// switch-fallback-can-fail does: the clock stands still through the
+// switch's busy wait, with the head unacknowledged and on the wire. The
+// wait hook, called inside that wait, puts vehicle frames in the receive
+// queue, as frames arriving during the wait; the fallback's teardown
+// discards them. Judged on the wire: 0x7F6's rx overflow count (B6,
+// intp_rx_overflow, since boot) rises by the frames the port discarded, and
+// the first 0x7F4 after the return reports bridge_ok CLEAR. The port's
+// counts (switch_fallbacks, rx_discarded_teardown) are premises only.
+// WHAT IT DOES NOT SHOW: why a wait would run out on the board; as
+// rx-lost-at-recovery, the case judges the mapping, not that the loop
+// reaches it on its own. Can-fail: ../../harness_checks/l2_mutations.sh FB
+// (main.cpp's sum without the fallback's discards).
+const uint32_t FALLBACK_RX_FRAMES = 6;
+bool g_fb_armed = false;
+uint32_t g_fb_hook_calls = 0;
+uint32_t g_fb_delivered = 0;
+uint32_t g_fb_waiting = 0;
+bool fallbackWait(int64_t deadline_us, void* ctx) {
+  if (g_fb_armed) {
+    g_fb_armed = false;
+    g_fb_hook_calls++;
+    const uint8_t d[8] = {0xFB, 0, 0, 0, 0, 0, 0, 0};
+    for (uint32_t i = 0; i < FALLBACK_RX_FRAMES; i++) {
+      fake().deliver(0x18FF4BE5, true, d, 8);
+      g_fb_delivered++;
+    }
+    g_fb_waiting = fake().rxQueueLen();
+  }
+  return busyWaitMoves(deadline_us, ctx);
+}
+
+void caseFallbackRxOverflow() {
+  boot();
+  feed(15);
+  const twaifake::Frame* c6a = lastFrom(DIAG_COUNTERS);
+  const int ovf0 = c6a ? (int)c6a->data[6] : -1;
+  can_port_status_t s0, s1;
+  std::memset(&s0, 0, sizeof(s0));
+  std::memset(&s1, 0, sizeof(s1));
+  const bool read0 = twai_port_status(&s0) == ESP_OK;
+  twai_fake_set_wait_hook(fallbackWait, nullptr);
+  // runToSwitch(): the head unacknowledged and retrying, bridged frames
+  // queued behind it, then the charger quiet until the switch. The clock
+  // stands still through busy waits, and the hook is armed, from 100 ms
+  // before the switch: the first busy wait from there is the switch's.
+  fake().setAcknowledged(false);
+  for (int i = 0; i < 10; i++) {
+    chargerStatus();
+    runBridge(100);
+  }
+  vehicleOnly(1900);
+  g_wait_moves = false;
+  g_fb_armed = true;
+  vehicleOnly(600);
+  runBridge(20);
+  g_wait_moves = true;
+  const bool switched = vehListenOnly();
+  twai_fake_set_wait_hook(busyWaitMoves, nullptr);
+  const bool read1 = twai_port_status(&s1) == ESP_OK;
+  const uint32_t fb = s1.switch_fallbacks - s0.switch_fallbacks;
+  const uint32_t torn = s1.rx_discarded_teardown - s0.rx_discarded_teardown;
+  const uint32_t lost = s1.rx_lost - s0.rx_lost;
+  const size_t mark = vehSent().size();
+  fake().setAcknowledged(true);
+  feed(15);
+  feed(25);
+  const twaifake::Frame* c6b = lastFrom(DIAG_COUNTERS);
+  const int ovf1 = c6b ? (int)c6b->data[6] : -1;
+  const std::vector<int> ok = bridgeOkFrom(mark);
+  std::printf("  --  fallback: hook calls %u, frames delivered in the wait %u "
+              "(receive queue %u); switched %d; the port's switch_fallbacks "
+              "+%u, rx_discarded_teardown +%u, rx_lost +%u; 0x7F6 rx_ovf %d "
+              "-> %d; bridge_ok of the 0x7F4s after the return: %s\n",
+              g_fb_hook_calls, g_fb_delivered, g_fb_waiting, switched ? 1 : 0,
+              fb, torn, lost, ovf0, ovf1, okList(ok).c_str());
+  check(read0 && read1 && g_fb_hook_calls == 1 &&
+            g_fb_waiting >= FALLBACK_RX_FRAMES,
+        "setup: the switch's busy wait reached the hook, and the frames it "
+        "delivered were waiting in the vehicle receive queue");
+  check(switched && fb == 1,
+        "setup: the port switched to listen-only, by one fallback to a "
+        "teardown (twai_port T14: the board's frame did not leave its "
+        "transmit buffer within 1 ms)");
+  check(torn >= FALLBACK_RX_FRAMES && lost == 0,
+        "setup: the fallback's teardown discarded the waiting frames (the "
+        "port's rx_discarded_teardown), and no frame was lost any other way "
+        "(rx_lost unchanged)");
+  check(ovf0 >= 0 && ovf1 >= 0 && (uint32_t)(ovf1 - ovf0) == torn,
+        "spec 2.4 / 8.2: received frames that a switch's fallback teardown "
+        "discards are counted as RX overflow (0x7F6 rx_ovf rises by them)");
+  check(!ok.empty() && ok[0] == 0,
+        "spec 8.2: ...and the first status frame after the return reports "
+        "bridge_ok CLEAR");
+  assertPathsExercised();
+}
+
 void bridgeOkSwitchDiscard(bool bridged) {
   boot();
   const size_t a = vehSent().size();
@@ -3441,6 +3545,7 @@ const Case kCases[] = {
     {"bridge-ok-switch-discard-diag-only", caseBridgeOkSwitchDiscardDiagOnly},
     {"switch-record-can-fail", caseSwitchRecordCanFail},
     {"switch-fallback-can-fail", caseSwitchFallbackCanFail},
+    {"fallback-rx-overflow", caseFallbackRxOverflow},
     {"tx-fail", caseTxFail},
     {"failed-start", caseFailedStart},
     {"replay", caseReplay},

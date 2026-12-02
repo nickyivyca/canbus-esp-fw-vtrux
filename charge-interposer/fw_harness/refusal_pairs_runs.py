@@ -7,13 +7,13 @@ reviewer's acceptance of the plan and its conditions, 2026-11-03).
         --commit <product commit> --out <new folder> [--jobs N]
         [--scratch-from DIR]
 
-Run from this worktree's root, in a PowerShell exported for the interposer's
-ESP-IDF (local-paths.md), and only when no wall-clock test of either project
-is running on any machine whose builds it would disturb (AGENTS.md "Builds
-during wall-clock tests": until the interposer's IDF build passes the trial,
-interposer builds wait for every wall-clock test). It refuses while the bench
-lock is held, "No builds" is set, or a simulator runs here
-(scratch_dir.wallclock_clear); a run on madhouse is the caller's to check.
+Run from this worktree's root, in a shell exported for the interposer's
+ESP-IDF (local-paths.md). Builds run alongside other work (AGENTS.md
+"Parallel work on the shared machine"): on Linux it refuses outside
+build.slice and prints the systemd-run command that puts it there
+(placement(); 2026-12-02). Until then it called scratch_dir.wallclock_clear
+(the bench lock, "No builds" and simulator checks), which scratch_dir lost
+on 2026-11-12 (f2315ae3), so every run since stopped there.
 
 The harness is this worktree's, which must be clean: its commit is recorded
 as the harness commit. Every build is of --commit, in worktrees made for this
@@ -108,6 +108,18 @@ MAX_BUILD_DIR = 200
 
 
 # ---- where the worktrees go (pure; refusal_pairs_test.py tests these) ------
+def placement(slice_name, platform=None):
+    """(ok, why): on Linux the builds run in build.slice (AGENTS.md
+    "Parallel work on the shared machine"); slice_name is this process's
+    innermost slice (scratch_dir.current_slice()), platform sys.platform."""
+    platform = sys.platform if platform is None else platform
+    if not platform.startswith("linux") or slice_name == "build.slice":
+        return True, ""
+    return False, ("in %s, not build.slice. Run: systemd-run --user --scope "
+                   "--slice=build.slice -- python3.13 -B %s ..."
+                   % (slice_name or "no slice", os.path.relpath(__file__)))
+
+
 def worktree_paths(top, base=None):
     """The run's worktrees: beside this worktree (top), named as the
     project's extra worktrees are (interposer-tester-<purpose>), or in base
@@ -253,9 +265,9 @@ def main(argv=None):
     import vtrux_tools
     import scratch_dir
     vtrux_tools.check_idf_env()
-    clear, why = scratch_dir.wallclock_clear()
-    if not clear:
-        raise SystemExit("refusal_pairs_runs: not now: %s" % "; ".join(why))
+    ok, why = placement(scratch_dir.current_slice())
+    if not ok:
+        raise SystemExit("refusal_pairs_runs: refused: %s" % why)
     rc, top = git("rev-parse", "--show-toplevel", cwd=CODE)
     rc2, harness = git("rev-parse", "HEAD", cwd=top)
     rc3, dirty = git("status", "--porcelain", cwd=top)
