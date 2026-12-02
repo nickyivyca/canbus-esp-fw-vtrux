@@ -246,10 +246,10 @@ for a session to type into its own input.
   next attempt through, as a plain compaction. Its two entries, and the
   compact-note hook's one, go in each worktree's `settings.local.json`, in
   the guarded form their headers give. The same file's `env` sets
-  `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` to `100000`, meant to lower the 200K
-  to 100K for a session started after it is set; it has not yet been seen to
-  take effect. Claude Code skips idle compaction near the weekly usage
-  limit.
+  `CLAUDE_CODE_IDLE_COMPACT_MIN_TOKENS` to `100000`. It lowers the 200K to
+  100K for a session started after it is set. The hook logs show it working
+  since 2026-11-23, in sessions from about 100K tokens up. Claude Code skips
+  idle compaction near the weekly usage limit.
 - **Context size,** for a compaction point with a size mark: `<python>
   .claude/tools/check_context.py [--mark TOKENS]`, read-only, separate from
   the self-compact tool.
