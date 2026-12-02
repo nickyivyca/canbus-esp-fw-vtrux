@@ -56,6 +56,13 @@ The writers (WRITERS below):
      builders since port step 2b) and an empty system temp folder: one run
      folder made, for its tool, every g++ and gcc output inside it, nothing
      in the temp folder,
+     Since the charger port's adoption (2026-12-02) the stand-in checkout
+     also holds shared/mcp2515_port, and the two scripts that copy the
+     pinned checkout themselves and refuse a TWAI_FAKE_DIR
+     (FAKE_DIR_REFUSED) run without it, the stand-in python3 answering
+     `where` for the three components with the stand-in checkout.
+     The two are each also run once with TWAI_FAKE_DIR set: they refuse
+     (rc 2) before making a run folder.
      nothing left once it exits. stop_all.sh runs (--self-test) only on
      Linux; elsewhere it refuses before making anything, which is checked.
 
@@ -121,6 +128,11 @@ WRITERS = {
     "fw_harness/host_diff/diff_one.sh": ("host-diff-one", ["{trace}"]),
     "stop_all.sh": ("stop-all", ["--self-test"]),
 }
+# the writers that copy the pinned checkout themselves and refuse a
+# TWAI_FAKE_DIR (2026-12-02): run without it, the stand-in python3's
+# `where` naming the stand-in checkout
+FAKE_DIR_REFUSED = {"harness_checks/hold_mutations.sh",
+                    "harness_checks/rx_order_prefix_control.sh"}
 # the only .sh files that may call mktemp
 MKTEMP_OK = {"scratch_run.sh", "fw_harness/host_bridge/run.sh"}
 SKIP_DIRS = {"scratch", "__pycache__", ".pio", "build"}
@@ -203,8 +215,13 @@ PY3 = r"""#!/bin/sh
 { printf 'PY'; for a in "$@"; do printf '\t%s' "$a"; done; printf '\n'; } >> "$STUB_LOG"
 # shared_pin.py where shared/diag: the stand-in shared/diag (schema 5;
 # l2_build.sh and host_diff/runner_build.sh look it up)
+# and, when STUB_WHERE_SH names the stand-in checkout's shared/, the three
+# components l2_build.sh takes from it (2026-12-02)
 case "${2:-} ${3:-}" in
   "where shared/diag") echo "$STUB_WHERE_DG" ;;
+  "where shared/twai_port"|"where shared/can_port"|"where shared/mcp2515_port")
+    [ -n "${STUB_WHERE_SH:-}" ] || exit 1
+    echo "$STUB_WHERE_SH/${3#shared/}" ;;
 esac
 exit 0
 """
@@ -709,7 +726,15 @@ def case_writers(base):
     fake = os.path.join(base, "co", "shared", "twai_port", "test")
     for rel in ("twai_fake.c", "cpp/twai_fake.cpp", "../twai_port.c",
                 "../twai_port_ll_esp32s3.c", "../include/twai_port.h",
-                "../../can_port/can_port.c", "../../can_port/include/can_port.h"):
+                "../../can_port/can_port.c", "../../can_port/include/can_port.h",
+                # shared/mcp2515_port and its fake (2026-12-02)
+                "../../mcp2515_port/mcp2515_port.c",
+                "../../mcp2515_port/mcp2515_port_restart.c",
+                "../../mcp2515_port/include/mcp2515_port.h",
+                "../../mcp2515_port/test/mcp2515_fake.c",
+                "../../mcp2515_port/test/mcp_fake_idf.c",
+                "../../mcp2515_port/test/mcp2515_fake.h",
+                "../../mcp2515_port/test/mcp_fake_idf.h"):
         p = os.path.normpath(os.path.join(fake, rel))
         os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, "w").close()
@@ -724,9 +749,15 @@ def case_writers(base):
     for n, (rel, (tool, args)) in enumerate(sorted(WRITERS.items())):
         r = Run(os.path.join(base, "w%02d" % n))
         linux_only = rel == "stop_all.sh"
-        env = r.env({"REVERSE_IT_DIR": fwd(rid), "L3_STIMULUS": "unused",
-                     "TWAI_FAKE_DIR": fwd(fake), "STUB_WHERE_DG": fwd(dg)},
-                    stubs=not linux_only)
+        extra = {"REVERSE_IT_DIR": fwd(rid), "L3_STIMULUS": "unused",
+                 "STUB_WHERE_DG": fwd(dg)}
+        if rel in FAKE_DIR_REFUSED:
+            extra["STUB_WHERE_SH"] = fwd(os.path.join(base, "co", "shared"))
+        else:
+            extra["TWAI_FAKE_DIR"] = fwd(fake)
+        env = r.env(extra, stubs=not linux_only)
+        if rel in FAKE_DIR_REFUSED:
+            env.pop("TWAI_FAKE_DIR", None)
         argv = [bash(), fwd(os.path.join(ci, rel))] + [
             fwd(trace) if a == "{trace}" else a for a in args]
         try:
@@ -754,6 +785,20 @@ def case_writers(base):
               and rc is not None,
               "10. %s: nothing in the temp folder, nothing left (rc %s) -> %s"
               % (rel, rc, (os.listdir(r.tmp), os.path.exists(left), out[-160:])))
+    # the two that copy the pinned checkout themselves refuse a TWAI_FAKE_DIR,
+    # before making a run folder (2026-12-02)
+    for n, rel in enumerate(sorted(FAKE_DIR_REFUSED)):
+        r = Run(os.path.join(base, "f%02d" % n))
+        env = r.env({"REVERSE_IT_DIR": fwd(rid), "L3_STIMULUS": "unused",
+                     "TWAI_FAKE_DIR": fwd(fake), "STUB_WHERE_DG": fwd(dg),
+                     "STUB_WHERE_SH": fwd(os.path.join(base, "co", "shared"))})
+        p = subprocess.run([bash(), fwd(os.path.join(ci, rel))], env=env,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                           text=True, timeout=600)
+        check(p.returncode == 2 and "TWAI_FAKE_DIR is set" in p.stdout
+              and not r.lines("MKTEMP") and not r.lines("GPP"),
+              "10. %s with TWAI_FAKE_DIR set: refused (rc 2) before making a run "
+              "folder or building -> rc %s" % (rel, p.returncode))
 
 
 CASES = [case_made, case_killed, case_readonly, case_removal, case_race,
@@ -978,6 +1023,11 @@ MUTANTS = [
     ("tx_fail under another tool's name", "harness_checks/tx_fail_banking_mutation.sh",
      "scratch_run tx-fail-banking-mutation || exit 2",
      "scratch_run hold-mutations || exit 2", None),
+    # hold_mutations.sh takes a TWAI_FAKE_DIR it was given, instead of
+    # refusing it: it would mutate a checkout it did not copy (2026-12-02)
+    ("hold_mutations takes a given TWAI_FAKE_DIR", "harness_checks/hold_mutations.sh",
+     'if [ -n "${TWAI_FAKE_DIR:-}" ]; then\n  echo "TWAI_FAKE_DIR is set: this check',
+     'if false; then\n  echo "TWAI_FAKE_DIR is set: this check', None),
 ]
 
 
