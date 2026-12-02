@@ -186,18 +186,77 @@ MUTANTS = [
     ("a request while ABAT is set goes", "if (g.regs[MCP_R_CANCTRL] & MCP_CANCTRL_ABAT) {", "if (0) {"),
 ]
 
+# (name, text in mcp_fake_idf.c, its replacement): the ESP-IDF side, each
+# caught by test_mcp_fake_idf.c.
+IDF_MUTANTS = [
+    ("CS edges never reach the chip",
+     "if (s.level[cs] == 0 && ncs == 1) { s.level[cs] = 1; mcp_fake_cs_high(); }",
+     "if (s.level[cs] == 0 && ncs == 1) { s.level[cs] = 1; }"),
+    ("a pad with its output off driven low",
+     "((s.en >> pin) & 1) ? (int)((s.out >> pin) & 1) : s.level[pin];", "((s.en >> pin) & 1) ? (int)((s.out >> pin) & 1) : 0;"),
+    ("floating not counted", "s.floating++;", "(void)0;"),
+    ("an IO MUX pad moved by connect_out_signal alone", "if (s.matrix[pin]) {",
+     "if (s.matrix[pin] || s.out_sig[pin] == SIG_GPIO_OUT_IDX) {"),
+    ("pad select ignored", "s.matrix[n] = true;\n  apply_pads();", "apply_pads();"),
+    ("MCU_SEL by REG_WRITE ignored", "s.matrix[n] = ((v >> MCU_SEL_S) & MCU_SEL) == PIN_FUNC_GPIO;", "(void)n;"),
+    ("W1TC sets", "else if (a == GPIO_OUT_W1TC_REG) s.out &= ~lo;", "else if (a == GPIO_OUT_W1TC_REG) s.out |= lo;"),
+    ("OUT1 lands in the first set", "else if (a == GPIO_OUT1_W1TS_REG) s.out |= hi;",
+     "else if (a == GPIO_OUT1_W1TS_REG) s.out |= lo;"),
+    ("output enable ignored", "else if (a == GPIO_ENABLE_W1TS_REG) s.en |= lo;",
+     "else if (a == GPIO_ENABLE_W1TS_REG) (void)lo;"),
+    ("GPIO_IN reads MISO without FUN_IE", "if (!(s.iomux[i] & FUN_IE)) {", "if (0) {"),
+    ("the bus leaves MISO's input off", "if (cfg->miso_io_num >= 0) s.iomux[cfg->miso_io_num] |= FUN_IE;",
+     "(void)0;"),
+    ("unknown register reads not counted", "  s.reg_unknown++;\n  return 0;\n}", "  return 0;\n}"),
+    ("stall field C0 wrong", "(s.stalled[1] ? 2u << RTC_CNTL_SW_STALL_APPCPU_C0_S : 0u);",
+     "(s.stalled[1] ? 1u << RTC_CNTL_SW_STALL_APPCPU_C0_S : 0u);"),
+    ("the calling core may be stalled", "if (!s.two || c == s.core || c < 0 || c > 1) { s.stall_misuse++; return; }",
+     "if (!s.two || c < 0 || c > 1) { s.stall_misuse++; return; }"),
+    ("restall not counted", "if (s.stalled[c]) s.restalls++;\n  else s.stalls++;", "s.stalls++;"),
+    ("a stalled core keeps running", "return s.two && !s.stalled[1 - s.core];", "return s.two;"),
+    ("the peripheral stops when its core stalls", "if (s.async.active && s.async.next_ns < next)",
+     "if (s.async.active && other_running() && s.async.next_ns < next)"),
+    ("writes before the stall not recorded", "s.writes_at_stall = s.reg_writes + s.rom_calls;",
+     "s.writes_at_stall = 0;"),
+    ("esp_rom_delay_us moves no time", "idf_advance_to(mcp_fake_now_ns() + (uint64_t)us * 1000ull);\n}",
+     "(void)us;\n}"),
+    ("vTaskDelay at 100 Hz", "const uint64_t ms = (uint64_t)ticks * 1000ull / configTICK_RATE_HZ;",
+     "const uint64_t ms = (uint64_t)ticks * 10ull;"),
+    ("cycle count at 160 MHz", "#define CPU_MHZ 240u", "#define CPU_MHZ 160u"),
+    ("allocations not counted", "  s.allocs++;\n", ""),
+    ("logs not counted", "  s.logs++;\n", ""),
+    ("transactions clocked LSB first", "return (tx[i / 8] >> (7 - i % 8)) & 1;", "return (tx[i / 8] >> (i % 8)) & 1;"),
+    ("a part-byte length taken", "t->length == 0 || t->length % 8 ||", "t->length == 0 ||"),
+    ("transaction flags not counted", "if (t->flags) s.spi.trans_flags++;", "(void)0;"),
+    ("unrouted transactions not counted", "if (!routed()) s.spi.trans_unrouted++;", "(void)0;"),
+    ("a second bus init taken", "if (s.bus_up[host]) { s.spi.bus_init_refused++; return ESP_ERR_INVALID_STATE; }",
+     "(void)0;"),
+    ("a device with no bus taken", "if (!s.bus_up[host]) return ESP_ERR_INVALID_STATE;", "(void)0;"),
+    ("INT not the chip's", "return mcp_fake_int_level();\n  }", "return 1;\n  }"),
+    ("unconfigured reads not counted",
+     "if (s.cfg_mode[pin] < 0 || !(s.cfg_mode[pin] & GPIO_MODE_INPUT)) s.unconfigured_reads++;", "(void)0;"),
+    ("the other core's loop at half the period", "s.act_next_ns += (uint64_t)s.act_period_us * 1000ull;",
+     "s.act_next_ns += (uint64_t)s.act_period_us * 500ull;"),
+    ("misused signals not counted", "if (out_inv || oen_inv || sig != SIG_GPIO_OUT_IDX) s.sig_misuse++;", "(void)0;"),
+]
+
 
 def run(cmd):
     return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                           text=True).returncode
 
 
-def build_and_run(cc, src, out, name):
-    """test_mcp2515_fake.c on src: "did not build", "fail" or "pass"."""
+def build_and_run(cc, src, out, name, idf=None):
+    """test_mcp2515_fake.c on the chip src, or, with idf, test_mcp_fake_idf.c on
+    the chip src and the ESP-IDF side idf: "did not build", "fail" or "pass"."""
     exe = os.path.join(out, name)
-    rc = run([cc, "-std=c11", "-O1", "-w", "-I" + HERE, "-o", exe,
-              os.path.join(HERE, "test_mcp2515_fake.c"), src])
-    if rc != 0:
+    if idf is None:
+        cmd = [cc, "-std=c11", "-O1", "-w", "-I" + HERE, "-o", exe,
+               os.path.join(HERE, "test_mcp2515_fake.c"), src]
+    else:
+        cmd = [cc, "-std=c11", "-O1", "-w", "-I" + os.path.join(HERE, "host"), "-I" + HERE, "-o", exe,
+               os.path.join(HERE, "test_mcp_fake_idf.c"), idf, src]
+    if run(cmd) != 0:
         return "did not build"
     return "pass" if run([exe]) == 0 else "fail"
 
@@ -222,25 +281,38 @@ def main(argv=None):
 
 
 def run_mutants(a):
-    with open(os.path.join(HERE, "mcp2515_fake.c"), encoding="utf-8") as f:
-        base = f.read()
-    clean = build_and_run(a.cc, os.path.join(HERE, "mcp2515_fake.c"), a.out, "clean")
-    print("unmutated: %s" % clean)
-    ok = clean == "pass"
-    for i, (name, old, new) in enumerate(MUTANTS):
-        n = base.count(old)
-        if n != 1:
-            print("M%02d %-48s BAD MUTANT: its text occurs %d times" % (i, name, n))
-            ok = False
-            continue
-        src = os.path.join(a.out, "m%02d.c" % i)
-        with open(src, "w", encoding="utf-8", newline="\n") as f:
-            f.write(base.replace(old, new))
-        verdict = build_and_run(a.cc, src, a.out, "m%02d" % i)
-        killed = verdict == "fail"
-        print("M%02d %-48s %s" % (i, name, "killed" if killed else "SURVIVED (" + verdict + ")"))
-        ok = ok and killed
-    print("mutants: %d, %s" % (len(MUTANTS), "all killed" if ok else "NOT ALL KILLED"))
+    chip = os.path.join(HERE, "mcp2515_fake.c")
+    idf = os.path.join(HERE, "mcp_fake_idf.c")
+    with open(chip, encoding="utf-8") as f:
+        chip_base = f.read()
+    with open(idf, encoding="utf-8") as f:
+        idf_base = f.read()
+    clean = build_and_run(a.cc, chip, a.out, "clean")
+    clean_idf = build_and_run(a.cc, chip, a.out, "clean_idf", idf=idf)
+    print("unmutated: %s; ESP-IDF side unmutated: %s" % (clean, clean_idf))
+    ok = clean == "pass" and clean_idf == "pass"
+    sets = [("M", MUTANTS, chip_base, False), ("I", IDF_MUTANTS, idf_base, True)]
+    for tag, mutants, base, is_idf in sets:
+        for i, (name, old, new) in enumerate(mutants):
+            label = "%s%02d" % (tag, i)
+            n = base.count(old)
+            if n != 1:
+                print("%s %-48s BAD MUTANT: its text occurs %d times" % (label, name, n))
+                ok = False
+                continue
+            src = os.path.join(a.out, "%s.c" % label)
+            with open(src, "w", encoding="utf-8", newline="\n") as f:
+                f.write(base.replace(old, new))
+            if is_idf:
+                verdict = build_and_run(a.cc, chip, a.out, label, idf=src)
+            else:
+                verdict = build_and_run(a.cc, src, a.out, label)
+            killed = verdict == "fail"
+            print("%s %-48s %s" % (label, name, "killed" if killed else "SURVIVED (" + verdict + ")"))
+            ok = ok and killed
+    total = len(MUTANTS) + len(IDF_MUTANTS)
+    print("mutants: %d (%d of the chip, %d of the ESP-IDF side), %s" % (
+        total, len(MUTANTS), len(IDF_MUTANTS), "all killed" if ok else "NOT ALL KILLED"))
     return 0 if ok else 1
 
 

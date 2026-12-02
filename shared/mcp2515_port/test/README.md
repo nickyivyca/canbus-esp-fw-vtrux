@@ -11,7 +11,7 @@ charge-interposer reviewer's batch, 2026-12-02). That model was written from
 Microchip's datasheet DS20001801J, not from any driver, and so is this one.
 Page numbers `p<n>` are the PDF's own, as in that model.
 
-    make -C shared/mcp2515_port/test run      # the fake's own tests
+    make -C shared/mcp2515_port/test run      # the fake's own tests, chip and ESP-IDF side
     make -C shared/mcp2515_port/test mutants  # every mutant of the fake must fail its tests
     make -C shared/mcp2515_port/test cxx      # the fake compiled as C++11
 
@@ -27,8 +27,11 @@ scratch").
 | File | What |
 |---|---|
 | `mcp2515_fake.h`, `mcp2515_fake.c` | the chip: its register file, the SPI instructions byte by byte and edge by edge, the transmit engine, the receive buffers, the error counters and bus-off, the clock, the knobs below, and `mcp_fake_assumptions()`, what each behaviour rests on |
-| `test_mcp2515_fake.c` | the fake's own tests: 31 cases, 167 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
-| `mutate.py` | 69 mutants of `mcp2515_fake.c`, one behaviour each; the run passes only if the unmutated build passes and every mutant fails `test_mcp2515_fake.c` |
+| `mcp_fake_idf.h`, `mcp_fake_idf.c` | the ESP-IDF calls the port makes, answered on the chip ("The ESP-IDF calls" below) |
+| `host/` | the ESP-IDF headers those calls need, for a host build; `host/README.md` |
+| `test_mcp2515_fake.c` | the chip's own tests: 31 cases, 167 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
+| `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 60 checks |
+| `mutate.py` | 102 mutants, one behaviour each: 69 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 33 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails |
 | `Makefile` | the builds above |
 | `README.md` | this |
 
@@ -108,8 +111,64 @@ mode, REC beyond `mcp_fake_inject_receive_errors()`, CLKOUT.
 - Its assumptions table matches the code: the interposer's still read
   "ABTF is not set by clearing TXREQ" and "RX1OVR" after silicon changed both.
 
+## The ESP-IDF calls
+
+The calls the port makes, as its implementor listed them (2026-12-02), each
+answered on the chip:
+
+- **SPI:** `spi_bus_initialize()` and `spi_bus_add_device()` record the
+  host, pins, DMA, mode, clock, CS and queue size (`mcp_fake_idf_spi()`); a
+  second initialisation of a host, or a device on a bus not initialised, is
+  refused. `spi_device_polling_transmit()` drives CS low, then each bit at
+  the device's clock (MOSI set, SCK up, MISO sampled, SCK down), then CS
+  high, through the pads, so the chip sees every edge. A transaction made
+  with a `SPI_TRANS_*` flag, in part bytes, or while a pad is not the
+  peripheral's is counted.
+- **gpio:** `gpio_config()` records each pin's mode, pulls and interrupt
+  type; `gpio_get_level()` of INT is the chip's INT (`mcp_fake_int_level()`),
+  and a read of a pin not configured as an input is counted.
+- **The pads (M12):** CS, SCK and MOSI are driven by the SPI peripheral
+  after the bus and device are set up. On the host's own IO MUX pins (the
+  default, as the x2's SPI2 pins are) a pad moves to the GPIO registers when
+  `esp_rom_gpio_pad_select_gpio()`, or an IO MUX write with MCU_SEL 1, puts
+  it on the GPIO matrix, where its output signal is `SIG_GPIO_OUT_IDX`; on
+  matrix pins, when `esp_rom_gpio_connect_out_signal()` gives it
+  `SIG_GPIO_OUT_IDX`. Its level is then its `GPIO_OUT` bit while its
+  `GPIO_ENABLE` bit is set. A pad moved with its output off floats: it keeps
+  its level (ASSUMED) and is counted. `GPIO_IN` gives INT, and MISO while
+  MISO's IO MUX `FUN_IE` is set (the bus sets it); a read with it clear is
+  counted. Each pad change reaches the chip as an edge, CS rising first and
+  CS falling last.
+- **Two cores:** the code under test runs on core 0 of two
+  (`mcp_fake_idf_set_core()`, `mcp_fake_idf_set_two_cores()`).
+  `esp_cpu_stall()` of the other core stalls it, and the stall fields read
+  back from `RTC_CNTL_OPTIONS0_REG` and `RTC_CNTL_SW_CPU_STALL_REG` as in
+  `shared/twai_port/test`; a stall of the calling core, or on one core, is
+  counted and does nothing; a stall of a core stalled already is counted
+  (`mcp_fake_idf_restalls()`). `mcp_fake_idf_writes_at_first_stall()` gives
+  the register writes and ROM pad calls made before the first stall.
+- **The other core's SPI:** `mcp_fake_idf_other_core_in_transaction()` puts
+  the other core inside a transaction, part clocked. The SPI peripheral
+  clocks the rest as time passes, whether or not the core is stalled, until
+  the pads are taken from it. `mcp_fake_idf_set_other_core_activity()` makes
+  the other core start a transaction every given period while it runs.
+- **Time:** `esp_rom_delay_us()`, `vTaskDelay()` (1000 Hz) and
+  `mcp_fake_idf_advance_us()` move the chip's clock, the other core's SPI
+  included; `esp_timer_get_time()` (weak, so a build may keep its own) and
+  `esp_cpu_get_cycle_count()` (240 MHz) read it.
+- **The rest:** `heap_caps_calloc()` and `ESP_LOGx` are counted, and
+  `mcp_fake_idf_fail_alloc_from()` makes allocations fail. `board.h`'s
+  `board_can_ports()`, `board_can_kind()` and `board_spi_can()` answer from
+  `mcp_fake_idf_set_board()`, by default the x2's port 1 on SPI2.
+
+**One build with the TWAI fake.** `mcp_fake_idf.c` defines
+`esp_rom_delay_us()`, `esp_cpu_stall()`, `esp_cpu_unstall()`,
+`esp_cpu_get_core_id()`, `esp_timer_get_time()` and, through `soc/soc.h`,
+`REG_READ()`, as `shared/twai_port/test/twai_fake.c` does. A host build
+with both fakes, such as the charge-interposer's host_bridge once the port
+is adopted, needs one of them to give way. That is not settled yet.
+
 ## Not yet
 
-The ESP-IDF calls the port makes (`spi_master`, `gpio`, the GPIO and IO MUX
-registers of M12's stop, the cores, the clock) and the port's cases on this
-fake, with their can-fails, come next.
+The port's cases on this fake, with their can-fails, come when the port's
+code lands.

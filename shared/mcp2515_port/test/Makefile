@@ -14,18 +14,24 @@ OUT    ?= ../../../scratch/mcp2515_port-test
 WARN   := -Wall -Wextra -Werror
 CFLAGS ?= -std=c11 -O1 -g $(WARN) -fsanitize=address,undefined -fno-sanitize-recover=all \
           -fno-omit-frame-pointer
-INC    := -I.
+INC    := -Ihost -I.
 
-FAKE := mcp2515_fake.c mcp2515_fake.h
+CHIP := mcp2515_fake.c mcp2515_fake.h
+IDF  := mcp_fake_idf.c mcp_fake_idf.h $(wildcard host/*.h host/*/*.h)
 
-all: $(OUT)/test_mcp2515_fake
+all: $(OUT)/test_mcp2515_fake $(OUT)/test_mcp_fake_idf
 
-$(OUT)/test_mcp2515_fake: test_mcp2515_fake.c $(FAKE)
+$(OUT)/test_mcp2515_fake: test_mcp2515_fake.c $(CHIP)
 	mkdir -p $(OUT)
-	$(CC) $(CFLAGS) $(INC) -o $@ test_mcp2515_fake.c mcp2515_fake.c
+	$(CC) $(CFLAGS) -I. -o $@ test_mcp2515_fake.c mcp2515_fake.c
+
+$(OUT)/test_mcp_fake_idf: test_mcp_fake_idf.c $(CHIP) $(IDF)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) $(INC) -o $@ test_mcp_fake_idf.c mcp_fake_idf.c mcp2515_fake.c
 
 run: all
 	$(OUT)/test_mcp2515_fake
+	$(OUT)/test_mcp_fake_idf
 
 mutants:
 	$(PYTHON) -B mutate.py --cc $(CC)
@@ -33,5 +39,6 @@ mutants:
 cxx:
 	mkdir -p $(OUT)
 	$(CXX) -std=c++11 -x c++ $(WARN) $(INC) -c -o $(OUT)/mcp2515_fake_cxx.o mcp2515_fake.c
+	$(CXX) -std=c++11 -x c++ $(WARN) $(INC) -c -o $(OUT)/mcp_fake_idf_cxx.o mcp_fake_idf.c
 
 .PHONY: all run mutants cxx
