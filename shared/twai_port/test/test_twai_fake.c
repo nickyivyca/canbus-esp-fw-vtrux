@@ -1224,30 +1224,30 @@ static void case_two_cores(void)
     esp_rom_delay_us(50);                           /* 1200: one due */
     CHECK(twai_fake_other_core_sent() == 5);
     CHECK(REG_READ(RTC_CNTL_OPTIONS0_REG) == 0 && REG_READ(RTC_CNTL_SW_CPU_STALL_REG) == 0);
-    /* A reset of the other core (T12, added 2026-11-28): counted, the ll
-     * calls at it recorded; it neither stalls the core nor stops its
+    /* A reset of the other core: counted (T12 says the stop does not reset
+     * it, user 2026-12-01); it neither stalls the core nor stops its
      * sender, as the core restarts. */
-    CHECK(twai_fake_cpu_resets() == 0 && twai_fake_ll_calls_at_cpu_reset() == -1);
+    CHECK(twai_fake_cpu_resets() == 0);
     esp_rom_software_reset_cpu(1);
     CHECK(twai_fake_cpu_resets() == 1 && twai_fake_cpu_reset_misused() == 0);
-    CHECK(twai_fake_ll_calls_at_cpu_reset() == 2 && !twai_fake_core_stalled(1));
-    CHECK(!twai_fake_cpu_reset_then_stall() && twai_fake_stall_calls() == 0);
+    CHECK(!twai_fake_core_stalled(1) && twai_fake_stall_calls() == 0);
+    CHECK(twai_fake_ll_calls_at_stall() == -1);
     esp_rom_delay_us(300);                          /* 1500: one due */
-    CHECK(twai_fake_other_core_sent() == 6 && twai_fake_cpu_resets_of_stalled() == 0);
+    CHECK(twai_fake_other_core_sent() == 6);
     esp_cpu_stall(1);
     CHECK(twai_fake_core_stalled(1) && twai_fake_ll_calls_at_stall() == 2);
-    CHECK(twai_fake_cpu_reset_then_stall());
     CHECK(REG_READ(RTC_CNTL_OPTIONS0_REG) == (2u << RTC_CNTL_SW_STALL_APPCPU_C0_S));
     CHECK(REG_READ(RTC_CNTL_SW_CPU_STALL_REG) == (0x21u << RTC_CNTL_SW_STALL_APPCPU_C1_S));
     CHECK(twai_fake_stall_reg_reads() == 4 && twai_fake_ll_calls() == 2);   /* not TWAI calls */
     CHECK(twai_fake_restalls() == 0);
     esp_cpu_stall(1);
     CHECK(twai_fake_restalls() == 1 && twai_fake_stall_calls() == 2);
-    esp_rom_software_reset_cpu(1);                  /* a stalled core */
-    CHECK(twai_fake_cpu_resets_of_stalled() == 1 && twai_fake_core_stalled(1));
+    esp_rom_software_reset_cpu(1);                  /* a stalled core stays stalled */
+    CHECK(twai_fake_cpu_resets() == 2 && twai_fake_cpu_reset_misused() == 0);
+    CHECK(twai_fake_core_stalled(1));
     esp_rom_software_reset_cpu(0);                  /* its own core */
     CHECK(twai_fake_cpu_reset_misused() == 1 && twai_fake_cpu_resets() == 3);
-    CHECK(twai_fake_ll_calls_at_cpu_reset() == 2 && twai_fake_cpu_reset_then_stall());
+    CHECK(twai_fake_core_stalled(1) && !twai_fake_core_stalled(0));
     twai_fake_advance(10000);
     esp_rom_delay_us(1000);
     CHECK(twai_fake_other_core_sent() == 6 && twai_fake_stall_misused() == 0);
@@ -1265,15 +1265,15 @@ static void case_two_cores(void)
     CHECK(esp_cpu_get_core_id() == 1);
     esp_cpu_stall(0);
     CHECK(twai_fake_stall_misused() == 1);          /* chip is the C3 */
-    CHECK(twai_fake_cpu_resets() == 0 && twai_fake_ll_calls_at_cpu_reset() == -1);
+    CHECK(twai_fake_cpu_resets() == 0);
     esp_rom_software_reset_cpu(0);
     CHECK(twai_fake_cpu_reset_misused() == 1 && twai_fake_cpu_resets() == 1);   /* the C3 */
     twai_fake_set_chip(TWAI_FAKE_CHIP_S3);
     esp_cpu_stall(0);
     CHECK(twai_fake_stall_misused() == 1 && twai_fake_core_stalled(0));
-    esp_rom_software_reset_cpu(0);                  /* after the stall */
-    CHECK(twai_fake_cpu_reset_misused() == 1 && twai_fake_cpu_resets_of_stalled() == 1);
-    CHECK(!twai_fake_cpu_reset_then_stall());
+    esp_rom_software_reset_cpu(0);                  /* the other core, stalled */
+    CHECK(twai_fake_cpu_reset_misused() == 1 && twai_fake_cpu_resets() == 2);
+    CHECK(twai_fake_core_stalled(0));
     twai_fake_set_chip(TWAI_FAKE_CHIP_C3);
     twai_fake_set_core(0);
     up(TWAI_MODE_NORMAL, 5, 5, 0, true);

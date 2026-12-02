@@ -307,21 +307,16 @@ int      twai_fake_restalls(void);
 int      twai_fake_stall_reg_reads(void);   /* REG_READs of the stall fields */
 int      twai_fake_ll_calls(void);
 int      twai_fake_ll_calls_at_stall(void);
-/* esp_rom_software_reset_cpu() (host/esp_rom_sys.h; twai_port T12, added
- * 2026-11-28: the S3's stop resets the other core before it stalls it). A
- * reset neither stalls the core nor stops its sender: the core restarts and
- * runs until it is stalled. On the C3, or of the calling core, it is counted
- * in twai_fake_cpu_reset_misused() and does nothing. A reset of a stalled
- * core leaves it stalled and is counted in
- * twai_fake_cpu_resets_of_stalled(). twai_fake_ll_calls_at_cpu_reset() is
- * twai_fake_ll_calls() at the first reset of the other core, or -1.
- * twai_fake_cpu_reset_then_stall() is true when that reset came before the
- * first stall that took effect. */
+/* esp_rom_software_reset_cpu() (host/esp_rom_sys.h). twai_port T12 says the
+ * S3's stop does not reset the other core before it stalls it (user,
+ * 2026-12-01, replacing the reset of 2026-11-28), so a T12 case checks that
+ * twai_fake_cpu_resets() stays 0. Every call is counted there. A reset
+ * neither stalls the core nor stops its sender: the core restarts and runs
+ * until it is stalled, and a stalled core stays stalled. On the C3, or of
+ * the calling core, it is also counted in twai_fake_cpu_reset_misused() and
+ * does nothing. */
 int      twai_fake_cpu_resets(void);
 int      twai_fake_cpu_reset_misused(void);
-int      twai_fake_cpu_resets_of_stalled(void);
-int      twai_fake_ll_calls_at_cpu_reset(void);
-bool     twai_fake_cpu_reset_then_stall(void);
 
 /*
  * The driver's interrupt runs on the core that installed the driver
