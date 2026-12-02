@@ -192,6 +192,16 @@ typedef struct {
 esp_err_t mcp2515_port_status(mcp2515_port_status_t *out);
 
 /*
+ * The status read `s` in can_port's form (can_port C2), as can_port_status()
+ * gives it for this port: the same fields, from `s`, with no SPI
+ * transaction. rx_queue_len is the receive ring's depth from the setup now
+ * in force. For a caller that wants mcp2515_port's own counters and
+ * can_port's view from one status read. ESP_ERR_INVALID_ARG for a NULL
+ * argument.
+ */
+esp_err_t mcp2515_port_can_status(const mcp2515_port_status_t *s, can_port_status_t *out);
+
+/*
  * M12, THE RESTART STOP, for the restart path only (can_port C7,
  * shared/restart_guard G3), with interrupts already off. On a chip with two
  * cores it first stalls the other core if it is not stalled already
