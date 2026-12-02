@@ -8,15 +8,17 @@
  * the boot before is on the bus all the same. So the port's kind comes from
  * the board (shared/boards B5), and the call goes to that kind's driver.
  *
- * THE TWAI DRIVER IS FOUND BY THE BUILD (CMakeLists.txt): twai_port requires
- * can_port, so can_port cannot name it as a dependency of its own. When the
- * build has vtrux/twai_port, CMakeLists.txt links it in and defines
- * CAN_PORT_HAVE_TWAI_PORT=1; without it, a TWAI port answers "not
- * supported", as C7 says of a driver that is not in the build.
+ * THE DRIVERS ARE FOUND BY THE BUILD (CMakeLists.txt): twai_port and
+ * mcp2515_port require can_port, so can_port cannot name them as
+ * dependencies of its own. When the build has vtrux/twai_port, CMakeLists.txt
+ * links it in and defines CAN_PORT_HAVE_TWAI_PORT=1, and likewise
+ * CAN_PORT_HAVE_MCP2515_PORT=1 for vtrux/mcp2515_port. Without one, a port
+ * of that kind answers "not supported", as C7 says of a driver that is not
+ * in the build.
  *
  * IRAM, AND NOTHING THAT NEEDS THE CACHE: what it calls is in IRAM too (B5's
- * two board calls, twai_port T12), and there is no switch, whose jump table
- * would be in flash.
+ * two board calls, twai_port T12, mcp2515_port M12), and there is no switch,
+ * whose jump table would be in flash.
  */
 #include <stddef.h>
 
@@ -25,6 +27,9 @@
 #include "can_port.h"
 #if CAN_PORT_HAVE_TWAI_PORT
 #include "twai_port.h"
+#endif
+#if CAN_PORT_HAVE_MCP2515_PORT
+#include "mcp2515_port.h"
 #endif
 
 static IRAM_ATTR void report_clear(can_port_restart_report_t *r)
@@ -40,6 +45,10 @@ static IRAM_ATTR void report_clear(can_port_restart_report_t *r)
     r->timed_out       = false;
     r->aborts          = 0;
     r->entered_reset   = false;
+    r->set_up          = false;
+    r->txreq           = 0;
+    r->abort_set       = false;
+    r->elapsed_us      = 0;
 }
 
 IRAM_ATTR esp_err_t can_port_restart_stop(int port, can_port_restart_report_t *out)
@@ -60,7 +69,12 @@ IRAM_ATTR esp_err_t can_port_restart_stop(int port, can_port_restart_report_t *o
         return twai_port_restart_stop(out);
     }
 #endif
-    /* An SPI port has no restart stop until mcp2515_port (stage (b)). */
+#if CAN_PORT_HAVE_MCP2515_PORT
+    if (kind == BOARD_CAN_SPI)
+    {
+        return mcp2515_port_restart_stop(port, out);
+    }
+#endif
     (void)kind;
     return ESP_ERR_NOT_SUPPORTED;
 }
