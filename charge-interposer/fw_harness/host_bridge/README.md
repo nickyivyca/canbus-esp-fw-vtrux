@@ -27,10 +27,14 @@ same way when it is missing or lacks a file.
 `l2_build.sh` holds how: the include path (`-I` this folder, `main/`, then
 the fake's `include`, `host` and `cpp`, `twai_port`'s, `can_port`'s and
 shared/diag's `include`), the C sources (the fake's `twai_fake.c`,
-`twai_port.c`, the S3's register file `twai_port_ll_unsupported.c`,
+`twai_port.c`, the S3's register file `twai_port_ll_esp32s3.c`,
 `can_port.c`, shared/diag's `diag_pack.c` and `diag_build_id.c`, and
 `main/`'s generated `intp_diag_table.c`), each compiled once as C
-(`gcc -std=c11`), and each test's sources, objects and
+(`gcc -std=c11`) with `-DTWAI_PORT_HOST_SWITCH=1`, the host-only switch
+that makes the S3 file report the kept-driver switch (twai_port T14)
+supported on the fake, as `shared/twai_port/test` builds its switch cases
+(the charge-interposer reviewer, 2026-12-01, for the bridge's T14
+adoption), and each test's sources, objects and
 `-D` flags (`hb_test_inputs`, since 2026-11-11). `run.sh` and the harness
 checks that build a test from a copy (`../../harness_checks/`) all source
 it, so they build what `run.sh` builds. Every test gets the fake's
