@@ -206,7 +206,9 @@ gen-inhibit's spec is
     driver SPI2 would route these pins exactly as SPI3 does. The IO MUX
     path comes with ESP-IDF's own SPI master driver, which `mcp2515_port` is
     to use. The MCP2515's SPI clock limit, 10 MHz, is within the GPIO
-    matrix's range either way;
+    matrix's range either way. **Written (user, 2026-12-02, in the
+    charge-interposer reviewer's session)** with `mcp2515_port`'s spec, for
+    the interposer's adoption of it;
   - console hardware: the interposer's first bring-up, 2026-09-10 (UART0
     pins with nothing attached);
   - the LED on GPIO2: the `aslcanx2` variant, and the board itself: a
