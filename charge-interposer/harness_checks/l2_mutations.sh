@@ -354,13 +354,41 @@ mutate "O: frames toward the vehicle are sent in listen-only" \
   fw/main.cpp \
   's|    if (e.port == TO_VEHICLE \&\& vehicleListenOnly()) {|    if (false) {|' \
   listen-only-switch \
-  'no transmit was attempted while the driver was listen-only'
+  'no transmit was attempted while the controller was listen-only'
 
 mutate "P: the status frames are sent in listen-only" \
   fw/main.cpp \
   's|  const bool quiet = vehicleListenOnly();|  const bool quiet = false;|' \
   listen-only-revert \
   'no transmit attempted'
+
+# KS1-KS3 (tester, 2026-12-02; the charge-interposer reviewer's order for the
+# bridge's kept-driver switch, item 3): test_l2_bridge reads the vehicle
+# CONTROLLER's mode (twai_fake_hw_mode()), not the driver's install mode,
+# which with twai_port T14 stays normal. Each mutant is one the old reading
+# passed: KS1 never leaves normal, so the old power-up measure and every
+# "listen-only" read the same either way; KS2 never comes back to normal,
+# which the old "normal" reads passed; KS3 hands frames to twai_transmit()
+# with the controller listen-only, which the old count (calls while the
+# DRIVER is listen-only) could not see, and the port's tx_refused does not
+# see either, since the call goes past the port.
+mutate "KS1: the vehicle port never switches (power-up switch timed from the controller)" \
+  fw/main.cpp \
+  's|^  esp_err_t err = twai_port_set_mode(mode);$|  esp_err_t err = ESP_OK;|' \
+  listen-only-boot \
+  'the wait ends EARLY'
+
+mutate "KS2: the vehicle port never comes back to normal" \
+  fw/main.cpp \
+  's|^  esp_err_t err = twai_port_set_mode(mode);$|  esp_err_t err = twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY);|' \
+  listen-only-switch \
+  'switches the port to normal'
+
+mutate "KS3: a vehicle-bound frame goes to twai_transmit with the controller listen-only" \
+  fw/main.cpp \
+  's|^    if (e.port == TO_VEHICLE \&\& vehicleListenOnly()) {$|&\n      { twai_message_t m = {}; m.identifier = e.id; m.extd = e.ext; m.data_length_code = e.len; memcpy(m.data, e.data, e.len); twai_transmit(\&m, 0); }|' \
+  listen-only-switch \
+  'no transmit was attempted while the controller was listen-only'
 
 # Q-X (tester, 2026-11-09; the charge-interposer reviewer's ruling on the
 # 2b fit): spec 2.4's counter mapping, port_view.h's lines, each against

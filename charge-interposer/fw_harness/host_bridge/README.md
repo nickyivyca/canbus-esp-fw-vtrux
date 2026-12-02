@@ -49,6 +49,30 @@ objects prints `<test> DID NOT BUILD (no <object>)`. This folder's
 sources log through `idf_host.cpp`'s `host_log()` and ask `board_fake.cpp`
 for their pins; the fake's own `host_platform.c` is not built.
 
+**`test_l2_bridge` reads the vehicle controller, not the driver** (tester,
+2026-12-02, the charge-interposer reviewer's order for the bridge's
+kept-driver switch, item 3). With twai_port T14 the driver stays installed
+in normal mode and the port reaches listen-only through the controller's
+registers, so the driver's install mode (`fake().mode()`) reads normal
+throughout. So `boot()` wires three things into the fake, after
+`hardReset()`:
+- a clock adapter around the host clock that logs each change of the
+  controller's mode register (`twai_fake_hw_mode()`) with its time; the
+  power-up switch is timed to the controller leaving normal mode, not to a
+  second install;
+- a transmit hook that counts `twai_transmit()` calls while that register
+  reads listen-only, for every "no transmit attempted" check, beside the
+  port's `tx_refused`;
+- a wait hook that moves the host clock through a busy wait. Without it the
+  clock stood still inside the switch's 1 ms wait (T17), the frame on the
+  wire never ended, and every switch with nothing acknowledging fell back to
+  a teardown (T14), where the S3 fell back in none (T19). The switch-discard
+  and no-ACK power-up cases check that no switch fell back.
+"Listen-only" and "normal" are that register, on a controller that is
+running and out of reset mode. Can-fails: `switch-fallback-can-fail` (the
+clock standing still), `../../harness_checks/l2_mutations.sh` KS1-KS3, and
+`../../harness_checks/switch_discard_witness.py` (the held-frame booking).
+
 Until 2b, an option `TWAI_FAKE` chose between this folder's own fake
 (`twai_fake.h` / `.cpp`, `driver/twai.h`, the default) and the shared one
 (`shared`, port step 1b's acceptance E, 2026-11-02). Both retired with the
