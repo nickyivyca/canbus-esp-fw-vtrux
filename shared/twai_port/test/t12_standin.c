@@ -21,16 +21,18 @@
  *
  * Built with -DT12_STANDIN_TWO_CORES (the S3), it first stalls the other
  * core, unless its stall fields show it stalled already (T12, added
- * 2026-11-27), and resets that core just before it stalls it (T12, added
- * 2026-11-28); these break that:
+ * 2026-11-27), and resets no core (T12, user 2026-12-01, replacing the
+ * reset before the stall of 2026-11-28); these break that:
  *
- *   no stall             never stalls the other core (still resets it)
- *   stall after steps    resets and stalls it only after T12's steps
+ *   no stall             never stalls the other core
+ *   stall after steps    stalls it only after T12's steps
  *   restalls             stalls it even when it is stalled already
  *   unstalls             starts it again at the end
- *   no core reset        stalls the other core without resetting it
+ *   reset before stall   resets the other core just before it stalls it
+ *                        (the stop of 2026-11-28)
  *   reset after stall    resets the other core after it stalls it
- *   resets own core      resets its own core in place of the other
+ *   resets own core      resets its own core, then stalls the other
+ *   resets stalled core  resets the other core when it is stalled already
  *
  *   make -C shared/twai_port/test t12-standins
  */
@@ -67,9 +69,13 @@ static void stall_other(void)
 {
     const int self = esp_cpu_get_core_id();
     const int other = self == 0 ? 1 : 0;
-    if (other_stalled(other) && !broken("restalls")) { return; }
+    if (other_stalled(other) && !broken("restalls"))
+    {
+        if (broken("resets stalled core")) { esp_rom_software_reset_cpu(other); }
+        return;
+    }
     if (broken("resets own core")) { esp_rom_software_reset_cpu(self); }
-    else if (!broken("no core reset") && !broken("reset after stall")) { esp_rom_software_reset_cpu(other); }
+    if (broken("reset before stall")) { esp_rom_software_reset_cpu(other); }
     if (!broken("no stall")) { esp_cpu_stall(other); }
     if (broken("reset after stall")) { esp_rom_software_reset_cpu(other); }
 }

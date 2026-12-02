@@ -675,7 +675,8 @@ static void case_t12_one_core(void)
 /*
  * T12 on a chip with two cores (added 2026-11-27, user): the other core
  * stalled first, before any of T12's steps, and never started again; it is
- * reset before it is stalled (added 2026-11-28, user). The
+ * not reset before it is stalled (user, 2026-12-01, replacing the reset of
+ * 2026-11-28), so no core is reset at all. The
  * driver was installed from the other core, so its interrupt runs there,
  * and a task there sends every 100 us. Interrupts are off on the stop's own
  * core, as on the restart path.
@@ -703,15 +704,14 @@ static void case_t12_two_cores(void)
     can_port_restart_report_t r;
     int ll0;
     uint32_t sent;
-    g_case = "T12 (two cores): the other core reset, then stalled, before any step, never started "
-             "again; with it sending, no frame cut";
+    g_case = "T12 (two cores): the other core stalled with no reset first, before any step, never "
+             "started again; with it sending, no frame cut";
     two_core_bus(&cfg);
     ll0 = twai_fake_ll_calls();
     r = stop(ESP_OK);
     CHECK(twai_fake_stall_calls() == 1 && twai_fake_core_stalled(1));
     CHECK(twai_fake_ll_calls_at_stall() == ll0);
-    CHECK(twai_fake_cpu_resets() == 1 && twai_fake_cpu_reset_misused() == 0);
-    CHECK(twai_fake_cpu_reset_then_stall() && twai_fake_ll_calls_at_cpu_reset() == ll0);
+    CHECK(twai_fake_cpu_resets() == 0);
     CHECK(twai_fake_unstall_calls() == 0 && twai_fake_restalls() == 0 && twai_fake_stall_misused() == 0);
     CHECK(r.entered_reset && !r.timed_out);
     CHECK(twai_fake_tx_cut_by_reset() == 0);
@@ -724,11 +724,13 @@ static void case_t12_already_stalled(void)
 {
     twai_port_config_t cfg;
     can_port_restart_report_t r;
-    g_case = "T12 (two cores): a core already stalled (a panic) is not stalled again";
+    g_case = "T12 (two cores): a core already stalled (a panic) is left as it is: not stalled again, "
+             "not reset";
     two_core_bus(&cfg);
     esp_cpu_stall(1);                               /* the panic handler's */
     r = stop(ESP_OK);
     CHECK(twai_fake_stall_calls() == 1 && twai_fake_restalls() == 0);
+    CHECK(twai_fake_cpu_resets() == 0);
     CHECK(twai_fake_stall_reg_reads() >= 2);        /* both fields read */
     CHECK(twai_fake_core_stalled(1) && r.entered_reset);
     CHECK(twai_fake_tx_cut_by_reset() == 0);
