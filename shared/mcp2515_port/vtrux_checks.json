@@ -1,0 +1,71 @@
+{
+  "build_switches": {
+    "MCP2515_PORT_ORDER_WITNESS": {
+      "class": "test-only",
+      "reason": "M14's completion-order witness, a bench diagnostic: CMakeLists.txt defines it PUBLIC when the build sets it, and include/mcp2515_port.h and mcp2515_port.c compile the witness only under it. The row: the witness's calls from include/mcp2515_port.h, and the two stores the service writes on every completion (s_wit, s_wit_id_key), which an image keeps whether or not a project calls the witness (test/test_switch_rows.py checks each name is defined with the switch on and absent with it off)",
+      "refusal": [
+        {
+          "elf_symbols_absent": [
+            "mcp2515_port_witness_reset",
+            "mcp2515_port_witness",
+            "mcp2515_port_witness_count",
+            "mcp2515_port_witness_completions",
+            "s_wit",
+            "s_wit_id_key"
+          ]
+        }
+      ]
+    },
+    "MCP2515_PORT_TX_TRACE": {
+      "class": "test-only",
+      "reason": "M14's transmit trace, a bench diagnostic: CMakeLists.txt defines it PUBLIC when the build sets it, and include/mcp2515_port.h and mcp2515_port.c compile the trace only under it. The row: the trace's calls from include/mcp2515_port.h, and the stores the service writes on every pass (s_trace, s_trace_passes), which an image keeps whether or not a project calls the trace (test/test_switch_rows.py checks each name is defined with the switch on and absent with it off)",
+      "refusal": [
+        {
+          "elf_symbols_absent": [
+            "mcp2515_port_trace_reset",
+            "mcp2515_port_trace",
+            "mcp2515_port_trace_count",
+            "mcp2515_port_trace_passes",
+            "s_trace",
+            "s_trace_passes"
+          ]
+        }
+      ]
+    },
+    "MCP2515_PORT_TRACE_N": {
+      "class": "not a switch",
+      "reason": "the transmit trace's size: include/mcp2515_port.h gives it a default with #ifndef inside the MCP2515_PORT_TX_TRACE block, and nothing outside that block uses it, so it changes nothing in an image without the trace, and an image with the trace fails MCP2515_PORT_TX_TRACE's row",
+      "kind": "a size inside a test-only switch's block"
+    },
+    "MCP2515_PORT_WITNESS_N": {
+      "class": "not a switch",
+      "reason": "the witness's size: include/mcp2515_port.h gives it a default with #ifndef inside the MCP2515_PORT_ORDER_WITNESS block, and nothing outside that block uses it, so it changes nothing in an image without the witness, and an image with the witness fails MCP2515_PORT_ORDER_WITNESS's row",
+      "kind": "a size inside a test-only switch's block"
+    },
+    "SOC_CPU_CORES_NUM": {
+      "class": "not a switch",
+      "reason": "ESP-IDF's soc/soc_caps.h for the build's target: mcp2515_port_restart.c refuses the restart stop on a chip with two cores whose stall it does not know (M12)",
+      "kind": "library macro"
+    },
+    "SOC_GPIO_PIN_COUNT": {
+      "class": "not a switch",
+      "reason": "ESP-IDF's soc/soc_caps.h for the build's target: mcp2515_port_restart.c reaches the GPIO registers of pins 32 and up only on a chip that has them (M12)",
+      "kind": "library macro"
+    },
+    "__cplusplus": {
+      "class": "not a switch",
+      "reason": "compiler-defined; the extern \"C\" wrapper in include/mcp2515_port.h",
+      "kind": "library macro"
+    },
+    "c_dir": {
+      "class": "not a switch",
+      "reason": "CMakeLists.txt's board search: each build component's COMPONENT_DIR, from idf_component_get_property() inside the loop (shared/boards B2, B5)",
+      "kind": "computed value"
+    },
+    "mcp2515_port_board_count": {
+      "class": "not a switch",
+      "reason": "CMakeLists.txt's board search: list(LENGTH) of the components with include/board_pins.h, which must be 1 (shared/boards B2, B5)",
+      "kind": "computed value"
+    }
+  }
+}
