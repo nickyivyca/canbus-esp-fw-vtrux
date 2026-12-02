@@ -150,7 +150,8 @@ missing.
 - **Context, a known limit:** resets that bypass software (watchdog final
   stages, brown-out, power loss) are read as resetting the controller too,
   which is not measured. What they put on the bus is measured with the
-  cold power-on (13).
+  power cut in 12.4's auto-arm row (VERIFICATION.md 12.4: armed after the
+  new boot, never live, 0 device 0x051).
 - **Status:** validated.
 
 ### OBSERVE is silent in hardware
@@ -1396,6 +1397,17 @@ cleared is the user's decision, 2026-09-20.
   ruled that the adversarial review of `4c3afb4d` is the fresh-session
   re-review the gate waits on, and that the missing bench capabilities
   come before the prod build's suite and the truck.
+- **Changed 2026-12-01 (user, Q12):** the block "Known not implemented,
+  from the section 12.4 audit of 2026-10-04" is deleted with its only
+  entry, "Bench, waits on the switched 12 V supply". The entry is
+  implemented. `VERIFICATION.md` 12.4 measured it on the 5725cc40 auto-arm
+  image, 5 cycles each:
+  - cold power-on to live: 0.715-0.717 s (12 V on to boot 0.398-0.399 s,
+    boot to live 0.315-0.318 s);
+  - restart to live: 2.498-2.708 s, of which about 2.0 s is the device's
+    reboot timer (boot to live 0.193-0.406 s).
+
+  Power-on adds no start-up step that delays live.
 - **Status:** validated.
 
 ## 14. Open questions
