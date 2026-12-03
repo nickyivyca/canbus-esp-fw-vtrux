@@ -9,8 +9,9 @@ checks and 35 mutants). Here:
   - the query is unacked_judge.call_args joined with "&" after "/gi_txabort?";
   - the node reads only the trial ID unacked_judge names;
   - the hold node (HoldNode): START and RESET per hold, the window, the reader rule's voids, and the
-    drain (the reviewer's answer (A), 2026-12-02): the window ends at the first empty read after the
-    RESET's return, a trial frame read before it goes in rx at closed with its read time in rx_late,
+    drain (the reviewer's answer (A), 2026-12-02): the window ends at the first empty read that started
+    at or after the RESET's return (a read begun before it does not count), a trial frame read before it
+    goes in rx at closed with its read time in rx_late,
     and no empty read within DRAIN_WAIT_S voids the hold (also with a live reader thread);
   - the rejudge writes <record>_rejudged.json from unacked_judge.rejudge_record and names the
     probe_analysis folder;
@@ -252,6 +253,54 @@ def main():
               h10["void"] is None and h10["rx"] == [(h10["closed"], "000aab7e")] and len(h10["rx_late"]) == 1
               and h10["closed"] < h10["rx_late"][0][0] < h10["drained"], h10)
 
+        # 2b'''. only an empty read that STARTED at or after closed ends the drain (the reviewer, 2026-12-02):
+        # a read begun before the RESET comes back empty just after closed while the frame is still on its way
+        class UsbBus(object):
+            """A read returns the late frame only if it began after the frame was ready (closed)."""
+
+            def __init__(self):
+                self.late, self.ready_at, self.lock = [], None, threading.Lock()
+                self.inside = threading.Event()
+
+            def recv(self, timeout=None):
+                start = time.perf_counter()
+                self.inside.set()
+                time.sleep(0.005)
+                with self.lock:
+                    if self.late and self.ready_at is not None and start >= self.ready_at:
+                        return self.late.pop(0)
+                return None
+
+        ub = UsbBus()
+
+        def gs_usb_delay(bus, start):
+            t = time.perf_counter()
+            if not start:
+                ub.inside.clear()
+                ub.inside.wait(1.0)               # a read is under way: it began before the RESET's return
+                with ub.lock:
+                    ub.late[:] = [Msg(0x7FE, b"\x00\x0b\xab\x7e")]
+                    ub.ready_at = time.perf_counter()
+                return t, ub.ready_at
+            return t, time.perf_counter()
+
+        hu = B.HoldNode(ub, gs_usb_delay, 0x7FE).start()
+        try:
+            time.sleep(0.01)
+            n11 = hu.up()
+            time.sleep(0.01)
+            h11 = hu.down(n11)
+        finally:
+            hu.stop()
+        check("drain: an empty read begun before the RESET does not end the drain; the frame after it is the hold's",
+              h11["void"] is None and h11["rx"] == [(h11["closed"], "000bab7e")] and h11["drained"] >= h11["closed"]
+              and h11["rx_late"] and h11["rx_late"][0][0] < h11["drained"], h11)
+        hq = B.HoldNode(object(), gs, 0x7FE)
+        clock[:] = [(80.0, 80.001), (81.999, 82.0)]
+        hq.empties.extend([81.9, 82.0, 82.01])
+        h12 = hq.down(hq.up())
+        check("drain: an empty read that started at closed itself counts (at or after)", h12["drained"] == 82.0, h12)
+
         # 2c. open_node: once, RESET at once; refused otherwise
         class Inno(object):
             def __init__(self, bus=None, err=None):
@@ -387,7 +436,11 @@ MUTANTS = [
     ("a late frame at its read time", "+ [(c, h) for t, h in win if t > c]", "+ [(t, h) for t, h in win if t > c]"),
     ("rx_late not kept", "        n[\"rx_late\"] = [f for f in win if f[0] > c]\n", "        n[\"rx_late\"] = []\n"),
     ("the window to the last empty read", "                    return min(later)\n", "                    return max(later)\n"),
-    ("empty reads not recorded", "                    self.empties.append(time.perf_counter())\n", "                    pass\n"),
+    ("empty reads not recorded", "                    self.empties.append(t_read)\n", "                    pass\n"),
+    ("an empty read kept by its end", "                    self.empties.append(t_read)\n",
+     "                    self.empties.append(time.perf_counter())\n"),
+    ("only an empty read after closed counts", "                later = [t for t in self.empties if t >= after]\n",
+     "                later = [t for t in self.empties if t > after]\n"),
     ("the drain waits longer", "DRAIN_WAIT_S = 1.0 ", "DRAIN_WAIT_S = 3.0 "),
     ("the node down at the RESET's call", "            _b, n[\"closed\"] = self.gs_mode(self.bus, False)\n",
      "            n[\"closed\"], _b = self.gs_mode(self.bus, False)\n"),
