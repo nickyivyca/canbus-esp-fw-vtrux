@@ -1,41 +1,46 @@
 ## IDF Component Manager Manifest File
 dependencies:
+  # Every vtrux/* dependency below is at one shared/main tag, 2026.12.02.2
+  # (gen-inhibit reviewer, 2026-12-02). Move them together: twai_port from
+  # b72f1866 on needs can_port from the same commit.
+  #
   # The stock WiCAN code (shared/wican W1, spec 3.3) and its debug log, at the
   # shared/main tag this project pins, from git, as the board is. mDNS comes
   # with vtrux/wican now, which needs it.
   vtrux/wican:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/wican
-    version: "2026.11.23.3"
+    version: "2026.12.02.2"
   vtrux/debug_logs:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/debug_logs
-    version: "2026.11.23.3"
+    version: "2026.12.02.2"
   # Port 0 (spec 3.3, port step 1b): the CAN port interface, whose stock calls
-  # vtrux/wican's files make, and the TWAI port behind it. The TWAI port is at
-  # 2026.11.27 for T13's no-acknowledge modes (gen-inhibit tracker F5); its
-  # release-image code is the same as at 2026.11.23.3.
+  # vtrux/wican's files make, and the TWAI port behind it, with T13's
+  # no-acknowledge modes (gen-inhibit tracker F5). gen_inhibit.c leaves the
+  # TWAI port's kept-driver switch (T14) off, so every mode change is T4's
+  # teardown and install.
   vtrux/can_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
-    version: "2026.11.23.3"
+    version: "2026.12.02.2"
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.11.27"
+    version: "2026.12.02.2"
   # Every software restart takes port 0 off the bus first (spec 3, port step
   # 1c): the guard sets its own link-time wrap, so depending on it is enough.
   vtrux/restart_guard:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/restart_guard
-    version: "2026.11.23.3"
+    version: "2026.12.02.2"
   # The diag frames' packer and build-id read (shared/diag D2, D3; spec 10,
   # stage (b)): the table it packs from is main's gi_diag_table.c, generated
   # from gen-inhibit/diag/vtrux-wican-diag.dbc.
   vtrux/diag:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/diag
-    version: "2026.11.23.3"
+    version: "2026.12.02.2"
   # The board (shared/boards SPEC B1 and B2): the one shared/boards/*
   # component, at the shared/main tag this project pins, from git, never
   # through override_path. sdkconfig names its partition table by this
@@ -43,7 +48,7 @@ dependencies:
   vtrux/wican_v3:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/boards/wican_v3
-    version: "2026.11.23.3"
+    version: "2026.12.02.2"
   # The ESP-IDF version, exactly (spec 15, port step 1d; shared/tools R33):
   # a configure under another IDF fails without a lock, and with the committed
   # lock it rewrites the lock, which a release build refuses (R8).

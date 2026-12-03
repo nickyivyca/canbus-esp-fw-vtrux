@@ -11,8 +11,14 @@ gen-inhibit/firmware/ (not read), no checkout (the refusal names the
 command), and a stand-in checkout whose cli.main() reports the arguments it
 was given and exits 7: release and build get --project gen-inhibit/firmware/
 unless they name one, and the other commands (check-env, image, digest) get
-nothing added. The stand-in's folder must have no __pycache__ afterwards,
-since one would change the real checkout's digest. Needs git.
+nothing added. The stand-in's folder must have no __pycache__ afterwards:
+the launcher keeps bytecode out of the checkout. Needs git.
+
+The shared/twai_port pin (gen-inhibit reviewer, 2026-12-02): every command
+is refused, before the checkout's code runs, if shared_pins.json's
+"shared/twai_port" tag and the manifest's vtrux/twai_port version differ, or
+either is missing; the manifest stand-in has the real one's layout.
+RealTwaiPin runs the check on the real files.
 
 RealVariants (port stage (b), 2026-11-28) reads the real
 gen-inhibit/firmware/vtrux_build.json with the pinned tooling itself, from
@@ -22,7 +28,7 @@ set, each listed variant reaches idf.py with its own options and then ninja
 refused, naming the list (shared/tools R31). Needs the pinned checkout.
 
 The run's folder is removed when the run ends, pass or fail, clearing
-read-only flags (git's objects) and with \\?\ paths on Windows; anything it
+read-only flags (git's objects) and with \\\\?\\ paths on Windows; anything it
 cannot remove is printed (AGENTS.md "Removing scratch").
 """
 
@@ -45,6 +51,25 @@ CLI = ("import json, sys\n"
        "def main(argv=None):\n"
        "    print('ARGS ' + json.dumps(sys.argv[1:] if argv is None else argv))\n"
        "    return 7\n")
+# The real manifest's layout: other dependencies' versions before and after
+# vtrux/twai_port, a comment and its git and path lines before its version.
+MANIFEST = """## IDF Component Manager Manifest File
+dependencies:
+  # the CAN port
+  vtrux/can_port:
+    git: https://example.invalid/r.git
+    path: shared/can_port
+    version: "2000.01.01"
+  vtrux/twai_port:
+    git: https://example.invalid/r.git
+    # its path
+    path: shared/twai_port
+    version: "%s"
+  vtrux/diag:
+    version: "2000.01.02"
+  idf:
+    version: "==5.4.2"
+"""
 
 
 def write(path, text):
@@ -111,9 +136,18 @@ class Launcher(unittest.TestCase):
         subprocess.run(["git", "-C", self.wt, "init", "-q"], check=True,
                        env=GIT_ENV)
 
-    def pins(self, entry, where=None):
+    def pins(self, entry, where=None, twai=TAG, dep=TAG):
+        """shared_pins.json with entry as shared/tools and, unless twai is
+        None, a shared/twai_port tag; and, unless dep is None, a manifest
+        whose vtrux/twai_port is at dep."""
+        p = {"shared/tools": entry}
+        if twai is not None:
+            p["shared/twai_port"] = {"tag": twai}
         write(os.path.join(where or self.proj, "shared_pins.json"),
-              json.dumps({"shared/tools": entry}))
+              json.dumps(p))
+        if dep is not None:
+            write(os.path.join(self.proj, "main", "idf_component.yml"),
+                  MANIFEST % dep)
 
     def stand_in(self):
         pkg = os.path.join(self.d, "shared-" + TAG, "shared", "tools",
@@ -168,6 +202,40 @@ class Launcher(unittest.TestCase):
         self.assertIn("worktree add --detach ../shared-%s %s" % (TAG, TAG), out)
         self.assertIn('chmod -R a-w "%s"' % os.path.normpath(
             os.path.join(self.d, "shared-" + TAG, "shared")), out)
+
+    def test_twai_tags_that_differ_are_refused(self):
+        self.stand_in()
+        self.pins({"tag": TAG}, twai="2026.01.02")
+        for args in (["release"], ["build", "man"], ["image", "x.bin"]):
+            rc, out = self.run_launcher(*args)
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn("ARGS ", out)
+            self.assertIn("'shared/twai_port' pin", out)
+            self.assertIn("'2026.01.02'", out)
+            self.assertIn("vtrux/twai_port", out)
+            self.assertIn("'%s'" % TAG, out)
+            self.assertIn("move them together", out)
+
+    def test_no_twai_pin_is_refused(self):
+        self.stand_in()
+        self.pins({"tag": TAG}, twai=None)
+        rc, out = self.run_launcher("release")
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("ARGS ", out)
+        self.assertIn("no 'shared/twai_port' tag", out)
+
+    def test_no_twai_dependency_is_refused(self):
+        self.stand_in()
+        self.pins({"tag": TAG}, dep=None)
+        rc, out = self.run_launcher("release")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("cannot read", out)
+        write(os.path.join(self.proj, "main", "idf_component.yml"),
+              (MANIFEST % TAG).replace("vtrux/twai_port:", "vtrux/other:"))
+        rc, out = self.run_launcher("release")
+        self.assertEqual(rc, 1, out)
+        self.assertNotIn("ARGS ", out)
+        self.assertIn("no vtrux/twai_port version", out)
 
     def test_runs_the_checkouts_cli(self):
         self.pins({"tag": TAG})
@@ -279,6 +347,23 @@ for v in sys.argv[2:]:
     else:
         print("RAN " + json.dumps(calls))
 """
+
+
+class RealTwaiPin(unittest.TestCase):
+    """The real shared_pins.json and idf_component.yml: the launcher's
+    check passes, and the manifest reader finds the tag the pin names."""
+
+    def test_the_real_twai_tags_agree(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("launcher_twai",
+                                                      LAUNCHER)
+        launcher = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(launcher)
+        launcher.twai_pin_check()
+        with open(os.path.join(HERE, "firmware", "shared_pins.json"),
+                  encoding="utf-8") as f:
+            tag = json.load(f)["shared/twai_port"]["tag"]
+        self.assertEqual(launcher._manifest_version("vtrux/twai_port"), tag)
 
 
 class RealVariants(unittest.TestCase):

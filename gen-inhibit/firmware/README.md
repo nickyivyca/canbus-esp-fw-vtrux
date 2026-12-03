@@ -90,9 +90,14 @@ Not from upstream:
 
 - `shared_pins.json`: the project's pins of shared code. It is read by:
   - the release launcher `../vtrux_tools.py` and the pinned tooling, for
-    the `shared/tools` entry;
+    the `shared/tools` entry, checked through git (shared/tools R23) since
+    the pin moved to 2026.12.02.2;
   - `../tools/bench/gi_core_pin.py`, for the `shared/bench` entry, from
-    port step 4 item 1.
+    port step 4 item 1;
+  - the harness, for the `shared/twai_port` entry (2026-12-02), which it
+    loads `probe_analysis/` from. Its tag must be `vtrux/twai_port`'s
+    version in `main/idf_component.yml`: `../vtrux_tools.py` refuses every
+    command while the two differ.
 - `vtrux_build.json`: the project's build data for the release tooling
   (`project`, `shared_components`: the board, `vtrux/wican_v3`; the
   stock code, `vtrux/wican` and `vtrux/debug_logs`; the CAN port,

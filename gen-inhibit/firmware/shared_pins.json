@@ -1,12 +1,17 @@
 {
   "shared/tools": {
-    "tag": "2026.11.16.3",
-    "commit": "3a0b26c14e4834a416f686634f12b7be0c09b8c5",
-    "digest": "ed2016be0c53e91bb169c7c8ec6b6729642e33c7f12ae2d45ff081a2ed9b3d6a"
+    "tag": "2026.12.02.2",
+    "commit": "7b0a33bc70634bc28b373df8fe18fa4db84717c5",
+    "digest": "943ab0169aadd5845b59749498e86557f5b773b1e042c2779a236b807355a412"
   },
   "shared/bench": {
     "tag": "2026.11.30.2",
     "commit": "47c23b137b403f980d9f84aaa7a0420ed581dcc6",
     "digest": "03d7e8c04ec8a3a4d56fab91870103148d52d11b7cbd4d4d1cad036f59323815"
+  },
+  "shared/twai_port": {
+    "tag": "2026.12.02.2",
+    "commit": "7b0a33bc70634bc28b373df8fe18fa4db84717c5",
+    "digest": "afe6170f9e00fc4a60e68fbd9da85484f77bd6d69ae6be9e89bd6012c43cfa69"
   }
 }
