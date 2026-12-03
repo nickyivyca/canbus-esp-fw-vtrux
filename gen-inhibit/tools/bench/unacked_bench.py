@@ -27,9 +27,10 @@ and the console line. The record names the probe_analysis folder it was judged w
 THE BUS (as nonode_bench.py; bench-holder.md, canctl roles). On CAN1: the WiCAN, the X2's CAN1,
 the Kvaser, the PCAN and canmain. canchg is on the X2's CAN2 and is never opened.
   Kvaser   link DOWN, read back at the start: an up kvaser link ACKs with no socket open
-  canmain  held for libusb for the run (kvaser_bus.innomaker_held). Closed, it is silent; opened
-           (gs_usb has no listen-only), it ACKs: it is the acknowledging node of the hold. Each
-           frame it receives while open is recorded: a frame it received went out
+  canmain  held for libusb for the run (kvaser_bus.innomaker_held), opened once (open_node) and put
+           in RESET at once: the controller off, silent. In START it ACKs (gs_usb has no
+           listen-only): it is the acknowledging node of the hold. Each trial frame it receives
+           in a hold's window is recorded: a frame it received went out
   PCAN     PASSIVE (listen-only), the witness for the whole run; it never ACKs
   X2       held in ROM download mode, CAN1 TX not driven (x2_hold.py pins, start and end)
 START REFUSALS (exit 2, nothing sent): the X2 not shown held; the Kvaser's link not down; any frame
@@ -47,13 +48,21 @@ reset_reason and mode, and whether the device restarted (unacked_judge.restart_s
 stops after unacked_judge.MAX_FAILED_CALLS calls with no answer (`stopped`, exit 1).
 
 THE HOLD (README step 9; the reviewer's answer (b)). hold_ms=HOLD_MS. The POST is sent from a
-thread; canmain's open is called NODE_UP_S after the POST's send. The open takes up to NODE_OPEN_S
-(0.73-1.20 s in bench run f8d5, where the node was planned up at 0.5 s and was up only from about
-1.36 s), so canmain closes NODE_MIN_UP_S after its open returns, and not before NODE_DOWN_S after the
-send (unacked_judge.node_down_at). The constants are unacked_judge's. The open's call time and the
-close's return time bound the node's window, which unacked_judge.process_call checks. Until
-canbench gives a gs_usb START/RESET on an open bus (batch item 2, sent to the CAN replay tooling
-session 2026-12-02), canmain is opened and closed inside each hold.
+thread; canmain goes to START NODE_UP_S after the POST's send and back to RESET at
+unacked_judge.node_down_at (NODE_MIN_UP_S after the START returned, and not before NODE_DOWN_S after
+the send). The constants are unacked_judge's. The START's call time and the RESET's return bound the
+node's window, which unacked_judge.process_call checks.
+ONE OPEN PER RUN (the gen-inhibit reviewer's batch of 2026-12-02, item 2; charge-interposer ea96a2ce,
+run bench_probe_ea96a2ce: 226 of 226 holds judged, against 112-177 void when the node opened in each
+hold). Until then canmain was opened inside each hold, and gs_usb's start() resets the USB device
+first: the open took 0.73-1.61 s, so holds were void. Now the mode changes by one MODE control transfer
+each way (canbench bench_layer.gs_mode, can-tools 185b9aa; its bench check gs_mode_20261202b: 50 of
+50, START to echo 0.197 ms median, transfer median 0.329 ms, max 2.251 ms). One reader thread reads
+the node for the whole run (HoldNode, with the reader rule in its docstring: a struct.error inside a
+hold voids it, outside is recorded; any other reader exception voids every later hold). A node void
+is put on the row's hold after the shared check (apply_node_voids), also in --rejudge. A RESET that
+fails stops the plan, since the node may still acknowledge. canmain not opening, or not going to
+RESET, refuses the run (exit 2). The record's node_reader gives the reader's errors.
 
 OUTPUT: unacked_bench_<stamp>.json in GI_RUNS_DIR (every answer, every copy, the node's windows
 and frames, the summaries and the tables) and a text summary on stdout. Exit 0 when the plan ran
@@ -63,6 +72,7 @@ failed; 2 refused.
 import argparse
 import json
 import os
+import struct
 import sys
 import threading
 import time
@@ -76,6 +86,10 @@ HOST = "192.168.80.1"
 QUIET_S = 1.0
 CALL_TIMEOUT_S = 10.0       # a call answers in about 2 s with the hold
 _J = []                     # unacked_judge, once loaded (analysis())
+
+
+class _Refused(Exception):
+    """A start refusal raised inside the bench block (the node did not open or go to RESET): exit 2."""
 
 
 def analysis():
@@ -123,44 +137,134 @@ def http_post(path, timeout=CALL_TIMEOUT_S):
         return None, ("%s: %s" % (type(e).__name__, getattr(e, "reason", e))).encode()
 
 
-class Node(threading.Thread):
-    """canmain open for the hold: reads every trial frame it receives (host perf, hex)."""
+class HoldNode(object):
+    """canmain as the hold's acknowledging node (batch item 2): opened once for the run and put in RESET at
+    once (open_node), one reader thread for the whole run, and in each hold START then RESET through
+    canbench's bench_layer.gs_mode (one MODE control transfer each; can-tools 185b9aa). gs_mode returns
+    perf just before and just after its transfer: the START's two bound the node's up (open_called,
+    opened), the RESET's return is its down (closed).
 
-    def __init__(self, inno):
-        super().__init__(daemon=True)
-        self.inno, self.bus, self.rx = inno, None, []
-        self.trial_id = analysis().TRIAL_ID
-        self.stop = threading.Event()
-        self.open_called = self.opened = self.closed = None
-        self.error = None
+    THE READER RULE (the gen-inhibit reviewer's ruling, 2026-12-02). In can-tools' first gs_mode bench run
+    a reader thread died on struct.error "unpack requires a buffer of 24 bytes" out of python-can 4.6.1's
+    GsUsbBus.recv, near the first RESET; the cause is not settled. So the reader catches struct.error,
+    records its time and keeps reading: one inside a hold's START-to-RESET window voids that hold, one
+    outside every window is recorded only. Any other reader exception stops the reader, and every hold
+    from then on is void."""
 
-    def run(self):
-        while not self.stop.is_set():
+    def __init__(self, bus, gs_mode, trial_id):
+        self.bus, self.gs_mode, self.trial_id = bus, gs_mode, trial_id
+        self.frames = []            # (host perf, data hex) of every trial frame read, the whole run
+        self.unpack_errors = []     # (host perf, message) of every struct.error the reader caught
+        self.reader_error = self.reader_error_at = None
+        self.reset_failed = None    # a RESET that did not go through: the node may still acknowledge
+        self.windows = []           # (open_called, closed) of each hold
+        self._stop = threading.Event()
+        self._t = threading.Thread(target=self._read, daemon=True)
+
+    def start(self):
+        self._t.start()
+        return self
+
+    def _read(self):
+        while not self._stop.is_set():
             try:
                 m = self.bus.recv(timeout=0.01)
-            except Exception as e:      # noqa: BLE001  recorded; the hold's check then has no frames from it
-                self.error = "%s: %s" % (type(e).__name__, e)
+            except struct.error as e:   # the reviewer's rule: recorded, the reader goes on
+                self.unpack_errors.append((time.perf_counter(), str(e)))
+                continue
+            except Exception as e:      # noqa: BLE001  any other: the reader stops; later holds are void
+                self.reader_error_at = time.perf_counter()
+                self.reader_error = "%s: %s" % (type(e).__name__, e)
                 return
             if m is not None and not m.is_error_frame and m.arbitration_id == self.trial_id:
-                self.rx.append((time.perf_counter(), bytes(m.data).hex()))
+                self.frames.append((time.perf_counter(), bytes(m.data).hex()))
 
     def up(self):
-        self.open_called = time.perf_counter()
-        self.bus = self.inno.open(bitrate=500000)
-        self.opened = time.perf_counter()
-        self.start()
+        """START: the node acknowledges. The record so far: open_called and opened, or the error."""
+        n = {"open_called": None, "opened": None, "closed": None, "rx": [], "error": None, "void": None}
+        if self.reader_error is not None:
+            n["void"] = "the node's reader stopped at %.3f s before this hold (%s)" % (
+                self.reader_error_at, self.reader_error)
+        t = time.perf_counter()
+        try:
+            n["open_called"], n["opened"] = self.gs_mode(self.bus, True)
+        except Exception as e:      # noqa: BLE001  recorded; the hold is void
+            n["open_called"], n["opened"] = t, time.perf_counter()
+            n["error"] = "START: %s: %s" % (type(e).__name__, e)
+            n["void"] = n["void"] or "the node's START failed (%s)" % n["error"]
+        return n
 
-    def down(self):
-        self.stop.set()
-        self.join(1.0)
-        self.bus.shutdown()
-        self.closed = time.perf_counter()
-        return {"open_called": self.open_called, "opened": self.opened, "closed": self.closed, "rx": self.rx,
-                "error": self.error}
+    def down(self, n):
+        """RESET: the node is silent again. Completes the record: closed, the trial frames read inside the
+        window, the struct.errors inside it, and the void the reader rule gives."""
+        try:
+            _b, n["closed"] = self.gs_mode(self.bus, False)
+        except Exception as e:      # noqa: BLE001  the node may still acknowledge: the run stops (main)
+            n["closed"] = time.perf_counter()
+            n["error"] = ((n["error"] + "; ") if n["error"] else "") + "RESET: %s: %s" % (type(e).__name__, e)
+            self.reset_failed = n["error"]
+            n["void"] = n["void"] or "the node's RESET failed (%s)" % n["error"]
+        a, b = n["open_called"], n["closed"]
+        self.windows.append((a, b))
+        n["rx"] = [f for f in list(self.frames) if a <= f[0] <= b]
+        bad = [e for e in list(self.unpack_errors) if a <= e[0] <= b]
+        n["unpack_errors"] = bad
+        if bad and n["void"] is None:
+            n["void"] = "the node's reader caught %d struct.error inside the hold (first at %.3f s: %s)" % (
+                len(bad), bad[0][0], bad[0][1])
+        if self.reader_error_at is not None and self.reader_error_at <= b and n["void"] is None:
+            n["void"] = "the node's reader stopped at %.3f s, inside the hold (%s)" % (
+                self.reader_error_at, self.reader_error)
+        return n
+
+    def stop(self):
+        self._stop.set()
+        self._t.join(1.0)
+
+    def summary(self):
+        """The reader's record for the run: the struct.errors outside every hold window (recorded only), those
+        inside one (each voided its hold), and a reader that stopped."""
+        inside = [e for e in self.unpack_errors if any(a <= e[0] <= b for a, b in self.windows)]
+        return {"trial_frames_read": len(self.frames),
+                "unpack_errors_outside_holds": [e for e in self.unpack_errors if e not in inside],
+                "unpack_errors_inside_holds": inside,
+                "reader_error": self.reader_error, "reader_error_at": self.reader_error_at,
+                "reset_failed": self.reset_failed}
 
 
-def run_call(call, wit, inno):
-    """One POST; for a call with a hold, canmain up and down inside it. Returns (answer or None, status,
+def open_node(inno, gs_mode, trial_id):
+    """canmain opened once for the run (innomaker_held's open: open_bench, restore=False) and put in RESET
+    at once, its reader started. Returns (HoldNode, None) or (None, why); a bus that opened and did not go
+    to RESET is shut."""
+    try:
+        bus = inno.open(bitrate=500000)
+    except Exception as e:      # noqa: BLE001  the run is refused
+        return None, "canmain did not open: %s: %s" % (type(e).__name__, e)
+    try:
+        gs_mode(bus, False)
+    except Exception as e:      # noqa: BLE001  the run is refused; the open bus would acknowledge
+        try:
+            bus.shutdown()
+        except Exception:       # noqa: BLE001  innomaker_held's exit shuts it again and hands it back
+            pass
+        return None, "canmain opened, but its RESET failed: %s: %s" % (type(e).__name__, e)
+    return HoldNode(bus, gs_mode, trial_id).start(), None
+
+
+def apply_node_voids(rows):
+    """A hold whose node record is void (the reader rule, a failed START or RESET) is void, whatever the
+    shared hold check found; the row keeps the check's own reason beside it. Returns the rows."""
+    for r in rows:
+        nv = (r.get("node") or {}).get("void")
+        h = r.get("hold")
+        if nv and isinstance(h, dict) and not h.get("void"):
+            h["void"] = nv
+            h["void_by"] = "node"
+    return rows
+
+
+def run_call(call, wit, node):
+    """One POST; for a call with a hold, the node's START and RESET inside it. Returns (answer or None, status,
     body head, the witness's messages for the call, the node record or None, the send's time, the answer's
     arrival time or None; host perf s)."""
     J = analysis()
@@ -173,13 +277,13 @@ def run_call(call, wit, inno):
         box["t"] = time.perf_counter()     # the answer's arrival (bench run 403a: none recorded, 9 holds void)
     th = threading.Thread(target=post, daemon=True)
     th.start()
-    node = None
+    nrec = None
     if call.get("hold_ms"):
         time.sleep(max(0.0, t_send + J.NODE_UP_S - time.perf_counter()))
-        n = Node(inno)
-        n.up()
-        time.sleep(max(0.0, J.node_down_at(t_send, n.opened) - time.perf_counter()))
-        node = n.down()
+        nrec = node.up()
+        time.sleep(max(0.0, J.node_down_at(t_send, nrec["opened"]) - time.perf_counter()))
+        nrec = node.down(nrec)
+    node = nrec
     th.join(CALL_TIMEOUT_S + 5)
     time.sleep(0.05)                     # the witness's last frames
     msgs = wit.since(mark)
@@ -199,6 +303,9 @@ def rejudge(path):
     rec = json.load(open(path, encoding="utf-8"))
     J = analysis()
     new = J.rejudge_record(rec)
+    apply_node_voids(new["rows"])           # the node's own voids, which the shared rejudge does not know
+    new["tables"] = J.tables(new["rows"])
+    new["control"] = "FAILED" if J.control_failed(new["tables"]) else "passed"
     new["rejudged_from"] = os.path.basename(path)
     new["probe_analysis"] = os.path.dirname(os.path.abspath(J.__file__))
     dst = path[:-5] + "_rejudged.json" if path.endswith(".json") else path + "_rejudged.json"
@@ -232,7 +339,8 @@ def main(argv=None):
     rec = {"when": stamp, "plan": a.plan, "seed": a.seed, "calls": len(calls),
            "probe_analysis": os.path.dirname(os.path.abspath(J.__file__)),
            "nodes": {"WiCAN": "on CAN1 (the device, the _txabort measurement build)",
-                     "canmain": "CAN1's Innomaker, held for libusb; opened only inside each hold (the ACKing node)",
+                     "canmain": "CAN1's Innomaker, held for libusb, opened once for the run in RESET (silent); "
+                                "START (it ACKs) and RESET inside each hold (canbench gs_mode)",
                      "Kvaser": "CAN1, link down (kvaser_link_start)", "PCAN": "CAN1, PASSIVE, the witness",
                      "X2": "CAN1, held in ROM (x2_pins_start, x2_pins_end)", "canchg": "the X2's CAN2; never opened"},
            "hold": {"hold_ms": J.HOLD_MS, "node_up_s": J.NODE_UP_S, "node_open_s": J.NODE_OPEN_S,
@@ -245,8 +353,14 @@ def main(argv=None):
     held = KB.innomaker_held("canmain")
     inno = held.__enter__()
     pc = None
+    node = None
     rc = 0
     try:
+        # canmain opened once and put in RESET before the witness opens, so the quiet hears it silent
+        node, why = open_node(inno, KB.layer().gs_mode, J.TRIAL_ID)
+        rec["node_open"] = "opened, in RESET" if node is not None else "REFUSED: %s" % why
+        if node is None:
+            raise _Refused(why)
         pc = KB.pcan_bus(bitrate=500000, state=can.BusState.PASSIVE)
         wit = NB.Witness(pc)
         wit.start()
@@ -274,7 +388,7 @@ def main(argv=None):
             rec["page_start"] = page_brief(last_page)
             failed_calls = 0
             for i, call in enumerate(calls):
-                ans, st, head, msgs, node, t_send, t_recv = run_call(call, wit, inno)
+                ans, st, head, msgs, nrec, t_send, t_recv = run_call(call, wit, node)
                 if ans is None:
                     row = {"label": call["label"], "kind": call["kind"], "call": call,
                            "error": "HTTP %s: %s" % (st, head)}
@@ -293,7 +407,7 @@ def main(argv=None):
                         if p:
                             last_page, t_page = p, tp
                 else:
-                    row = J.process_call(call, ans, msgs, node, t_send, t_recv)
+                    row = J.process_call(call, ans, msgs, nrec, t_send, t_recv)
                     bad = J.echo_mismatch(call, ans)
                     if bad:
                         row["error"] = "echo: " + "; ".join(bad)
@@ -301,13 +415,20 @@ def main(argv=None):
                 row["t_send"] = t_send
                 row["t_recv"] = t_recv
                 row["witness"] = [(round(p, 6), round(hw, 1), i_, d, h, e) for p, hw, i_, d, h, e, _ep in msgs]
-                row["node"] = node
+                row["node"] = nrec
+                apply_node_voids([row])
                 rec["rows"].append(row)
                 print("%3d/%d %-12s %s%s" % (i + 1, len(calls), call["label"], row.get("error") or _line(row),
                                              ("; recovery %s" % row["recovery"]) if "recovery" in row else ""))
                 sys.stdout.flush()
                 if J.stop_now(failed_calls):
                     rec["stopped"] = "after %d calls with no answer, at call %d of %d" % (failed_calls, i + 1, len(calls))
+                    print("STOPPED: %s" % rec["stopped"])
+                    break
+                if node.reset_failed:
+                    # the node may still acknowledge, so no later trial would be unacknowledged
+                    rec["stopped"] = "the node's RESET failed at call %d of %d (%s)" % (i + 1, len(calls),
+                                                                                      node.reset_failed)
                     print("STOPPED: %s" % rec["stopped"])
                     break
                 time.sleep(0.05)
@@ -319,7 +440,14 @@ def main(argv=None):
             rec["control"] = "FAILED" if failed else "passed"
             rec["page_end"] = page_brief(LF.page())
             rc = 1 if failed or rec["tables"]["errors"] or rec.get("stopped") else 0
+    except _Refused as e:
+        print("REFUSED: %s" % e)
+        rec["verdict"] = "REFUSED: %s" % e
+        rc = 2
     finally:
+        if node is not None:
+            node.stop()
+            rec["node_reader"] = node.summary()
         if pc is not None:
             try:
                 rec["pcan_status_end"] = pc.status_string()

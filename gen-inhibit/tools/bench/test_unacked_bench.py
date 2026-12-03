@@ -52,7 +52,12 @@ def stand_in_judge(folder):
     with open(os.path.join(folder, "unacked_judge.py"), "w", encoding="utf-8") as f:
         f.write("TRIAL_ID = 0x7FE\nPLANS = {'smoke': {}}\n"
                 "def call_args(call):\n    return ['phase=%s' % call['phase'], 'x=1', 'label=%s' % call['label']]\n"
-                "def rejudge_record(rec):\n    return dict(rec, tables={'t': 1}, control='passed', rejudged=True)\n")
+                "def rejudge_record(rec):\n"
+                "    rows = [dict(r, hold=dict(r['hold'])) if 'hold' in r else dict(r) for r in rec['rows']]\n"
+                "    return dict(rec, rows=rows, tables={'t': 1}, control='passed', rejudged=True)\n"
+                "def tables(rows):\n"
+                "    return {'void_holds': sum(1 for r in rows if (r.get('hold') or {}).get('void'))}\n"
+                "def control_failed(t):\n    return t['void_holds'] > 1\n")
 
 
 def main():
@@ -95,25 +100,129 @@ def main():
             def __init__(self, i, data, err=False):
                 self.arbitration_id, self.data, self.is_error_frame = i, data, err
 
-        class FakeBus(object):
-            def __init__(self, node, msgs):
-                self.node, self.msgs = node, list(msgs)
+        class ScriptBus(object):
+            """recv gives each item in turn: a message, or an exception to raise; then stops the reader."""
+
+            def __init__(self, items):
+                self.items, self.node, self.shut = list(items), None, False
 
             def recv(self, timeout=None):
-                if not self.msgs:
-                    self.node.stop.set()
+                if not self.items:
+                    self.node._stop.set()
                     return None
-                return self.msgs.pop(0)
+                it = self.items.pop(0)
+                if isinstance(it, BaseException):
+                    raise it
+                return it
 
-        n = B.Node(None)
-        n.bus = FakeBus(n, [Msg(0x7FE, b"\x00\x01\xab\x7e"), Msg(0x123, b"\x00\x01\xab\x7e"),
-                            Msg(0x7FE, b"\x00\x00\x00\x00", err=True), Msg(0x7FE, b"\x00\x02\xab\x7e")])
-        n.run()
-        check("the node records only the trial ID unacked_judge names, no error frame",
-              n.trial_id == 0x7FE and [h for _t, h in n.rx] == ["0001ab7e", "0002ab7e"], (n.trial_id, n.rx))
+            def shutdown(self):
+                self.shut = True
+
+        # 2a. the whole-run reader (the reviewer's reader rule, 2026-12-02)
+        sb = ScriptBus([B.struct.error("unpack requires a buffer of 24 bytes"), Msg(0x7FE, b"\x00\x01\xab\x7e"),
+                        Msg(0x123, b"\x00\x01\xab\x7e"), Msg(0x7FE, b"\x00\x00\x00\x00", err=True),
+                        Msg(0x7FE, b"\x00\x02\xab\x7e"), RuntimeError("device gone"), Msg(0x7FE, b"\x00\x03\xab\x7e")])
+        hn = B.HoldNode(sb, None, 0x7FE)
+        sb.node = hn
+        hn._read()
+        check("reader: a struct.error is recorded and the reader goes on; only the trial ID, no error frame",
+              len(hn.unpack_errors) == 1 and "24 bytes" in hn.unpack_errors[0][1]
+              and [h for _t, h in hn.frames] == ["0001ab7e", "0002ab7e"], (hn.unpack_errors, hn.frames))
+        check("reader: any other exception stops it, recorded with its time",
+              hn.reader_error == "RuntimeError: device gone" and hn.reader_error_at is not None
+              and len(sb.items) == 1, (hn.reader_error, sb.items))
+
+        # 2b. the holds: START and RESET through gs_mode, the window, the reader rule's voids
+        clock = []
+
+        def gs(bus, start):
+            seen_modes.append(start)
+            return clock.pop(0)
+
+        seen_modes = []
+        hn = B.HoldNode(object(), gs, 0x7FE)
+        hn.frames[:] = [(10.5, "0001ab7e"), (13.0, "0002ab7e"), (20.5, "0003ab7e")]
+        hn.unpack_errors[:] = [(11.0, "unpack requires a buffer of 24 bytes"), (15.0, "unpack requires a buffer")]
+        clock[:] = [(10.0, 10.001), (11.999, 12.0), (20.0, 20.001), (21.999, 22.0)]
+        h1 = hn.down(hn.up())
+        h2 = hn.down(hn.up())
+        sm = hn.summary()
+        check("hold: START then RESET through gs_mode; up from the START's call, down at the RESET's return",
+              seen_modes == [True, False, True, False] and h1["open_called"] == 10.0 and h1["opened"] == 10.001
+              and h1["closed"] == 12.0, (seen_modes, h1))
+        check("hold: the trial frames read inside its window only",
+              [x for _t, x in h1["rx"]] == ["0001ab7e"] and [x for _t, x in h2["rx"]] == ["0003ab7e"], (h1["rx"], h2["rx"]))
+        check("reader rule: a struct.error inside the hold's window voids that hold",
+              "struct.error inside the hold" in str(h1["void"]), h1["void"])
+        check("reader rule: one outside every window is recorded only (the next hold not void)",
+              h2["void"] is None and [e[0] for e in sm["unpack_errors_outside_holds"]] == [15.0]
+              and [e[0] for e in sm["unpack_errors_inside_holds"]] == [11.0], (h2["void"], sm))
+        hn = B.HoldNode(object(), gs, 0x7FE)
+        clock[:] = [(30.0, 30.001), (31.999, 32.0), (40.0, 40.001), (41.999, 42.0)]
+        n3 = hn.up()
+        hn.reader_error, hn.reader_error_at = "OSError: gone", 31.0     # the reader stops during the hold
+        h3 = hn.down(n3)
+        h4 = hn.down(hn.up())
+        check("reader rule: a reader that stopped inside a hold voids it, and every later hold",
+              "stopped at 31.000 s, inside the hold" in str(h3["void"]) and "before this hold" in str(h4["void"]),
+              (h3["void"], h4["void"]))
+
+        def gs_fail(which):
+            def g(bus, start):
+                if start == which:
+                    raise RuntimeError("MODE transfer failed")
+                return (1.0, 1.001) if start else (2.999, 3.0)
+            return g
+
+        hs = B.HoldNode(object(), gs_fail(True), 0x7FE)
+        h5 = hs.down(hs.up())
+        hr = B.HoldNode(object(), gs_fail(False), 0x7FE)
+        h6 = hr.down(hr.up())
+        check("a START that fails: that hold void, with the error", "START failed" in str(h5["void"])
+              and "START: RuntimeError" in str(h5["error"]) and hs.reset_failed is None, h5)
+        check("a RESET that fails: that hold void, and reset_failed set (the plan stops)",
+              "RESET failed" in str(h6["void"]) and hr.reset_failed and "RESET: RuntimeError" in hr.reset_failed, h6)
+
+        # 2c. open_node: once, RESET at once; refused otherwise
+        class Inno(object):
+            def __init__(self, bus=None, err=None):
+                self.bus, self.err, self.opens = bus, err, 0
+
+            def open(self, bitrate=500000):
+                self.opens += 1
+                if self.err:
+                    raise self.err
+                return self.bus
+
+        modes = []
+        ob = ScriptBus([])
+        inn = Inno(ob)
+        nd, why = B.open_node(inn, lambda b, s: modes.append((b, s)) or (0.0, 0.0), 0x7FE)
+        if nd is not None:
+            ob.node = nd
+            nd.stop()
+        check("open_node: canmain opened once and put in RESET at once, the reader started",
+              nd is not None and why is None and inn.opens == 1 and modes == [(ob, False)]
+              and nd._t.ident is not None, (why, inn.opens, modes))
+        nd2, why2 = B.open_node(Inno(err=OSError("no device")), lambda b, s: (0.0, 0.0), 0x7FE)
+        ob3 = ScriptBus([])
+        nd3, why3 = B.open_node(Inno(ob3), gs_fail(False), 0x7FE)
+        check("open_node: an open that fails refuses the run", nd2 is None and "did not open" in str(why2), why2)
+        check("open_node: a RESET that fails refuses the run, and the bus is shut",
+              nd3 is None and "RESET failed" in str(why3) and ob3.shut, (why3, ob3.shut))
+
+        # 2d. a node void on the row's hold, and in the rejudge
+        rows = [{"node": {"void": "the node's reader caught 1 struct.error"}, "hold": {"void": None, "held": True}},
+                {"node": {"void": "x"}, "hold": {"void": "the node came up early"}},
+                {"node": {"void": None}, "hold": {"void": None}}, {"node": {"void": "y"}}]
+        B.apply_node_voids(rows)
+        check("apply_node_voids: a node void voids the row's hold; a hold already void keeps its reason",
+              rows[0]["hold"]["void"].startswith("the node's reader") and rows[0]["hold"]["void_by"] == "node"
+              and rows[1]["hold"]["void"] == "the node came up early" and rows[2]["hold"]["void"] is None
+              and "hold" not in rows[3], rows)
         rec_path = os.path.join(base, "unacked_bench_x.json")
         with open(rec_path, "w", encoding="utf-8") as f:
-            json.dump({"rows": [{"label": "a"}]}, f)
+            json.dump({"rows": [{"label": "a", "node": {"void": "reader"}, "hold": {"void": None}}]}, f)
         rc = B.rejudge(rec_path)
         with open(os.path.join(base, "unacked_bench_x_rejudged.json"), encoding="utf-8") as f:
             nr = json.load(f)
@@ -121,6 +230,8 @@ def main():
               rc == 0 and nr.get("rejudged") is True
               and nr.get("rejudged_from") == "unacked_bench_x.json"
               and os.path.realpath(nr.get("probe_analysis", "")) == os.path.realpath(probe), nr)
+        check("the rejudge: the node's voids put back, the tables made again from them",
+              nr["rows"][0]["hold"]["void"] == "reader" and nr["tables"] == {"void_holds": 1}, nr)
 
         # 3. a refused pin refuses the run before anything else
         def use_refused():
@@ -185,6 +296,29 @@ MUTANTS = [
      '    new["probe_analysis"] = os.path.dirname(os.path.abspath(J.__file__))\n', ""),
     ("a refused pin runs on", "        print(\"REFUSED: the pinned shared/twai_port probe_analysis did not load: %s: %s\" % (type(e).__name__, e))\n        return 2\n",
      "        J = None\n"),
+    # 2026-12-02 (batch item 2): one open per run, START/RESET per hold, the reader rule
+    ("struct.error stops the reader", "            except struct.error as e:   # the reviewer's rule: recorded, the reader goes on\n"
+     "                self.unpack_errors.append((time.perf_counter(), str(e)))\n                continue\n", ""),
+    ("the reader goes on after any exception", "                self.reader_error = \"%s: %s\" % (type(e).__name__, e)\n                return\n",
+     "                self.reader_error = \"%s: %s\" % (type(e).__name__, e)\n                continue\n"),
+    ("a struct.error inside a hold not voiding it", "        if bad and n[\"void\"] is None:\n", "        if False:\n"),
+    ("a struct.error anywhere voids the hold", "        bad = [e for e in list(self.unpack_errors) if a <= e[0] <= b]\n",
+     "        bad = list(self.unpack_errors)\n"),
+    ("a reader stopped inside a hold not voiding it",
+     "        if self.reader_error_at is not None and self.reader_error_at <= b and n[\"void\"] is None:\n",
+     "        if False:\n"),
+    ("later holds not voided after the reader stopped", "        if self.reader_error is not None:\n            n[\"void\"] = \"the node's reader stopped",
+     "        if False:\n            n[\"void\"] = \"the node's reader stopped"),
+    ("the frames not windowed", "        n[\"rx\"] = [f for f in list(self.frames) if a <= f[0] <= b]\n",
+     "        n[\"rx\"] = list(self.frames)\n"),
+    ("the node down at the RESET's call", "            _b, n[\"closed\"] = self.gs_mode(self.bus, False)\n",
+     "            n[\"closed\"], _b = self.gs_mode(self.bus, False)\n"),
+    ("a failed RESET not stopping the plan", "            self.reset_failed = n[\"error\"]\n", ""),
+    ("open_node without the RESET", "        gs_mode(bus, False)\n    except Exception as e:      # noqa: BLE001  the run is refused; the open bus would acknowledge\n",
+     "        pass\n    except Exception as e:      # noqa: BLE001  the run is refused; the open bus would acknowledge\n"),
+    ("a node void not put on the hold", "        if nv and isinstance(h, dict) and not h.get(\"void\"):\n", "        if False:\n"),
+    ("the rejudge without the node's voids",
+     "    apply_node_voids(new[\"rows\"])           # the node's own voids, which the shared rejudge does not know\n", ""),
 ]
 
 
