@@ -52,6 +52,18 @@ imported earlier is kept only if it was imported from that folder; else it is re
 The worktree root is git's (`git rev-parse --show-toplevel` from this file's folder),
 so a copy of this file in a scratch folder inside the worktree finds the same pin and
 checkout.
+
+SHARED/TWAI_PORT'S PROBE ANALYSIS (the gen-inhibit reviewer's batch of 2026-12-02, items
+1 and 4). The same pin file's "shared/twai_port" entry ({"tag", "commit", "digest"}, the
+implementor's, written at its re-pin with a check that it equals main/idf_component.yml's
+vtrux/twai_port version) is checked by the same six checks, with the component
+"shared/twai_port" (check(component=...), entry(tag, component=...)). use_probe_analysis()
+then puts the checked shared/twai_port/probe_analysis/ first on sys.path, for the probe
+drivers' analysis (txabort_analysis, unacked_judge, unacked_analysis). One of those
+modules imported earlier from anywhere else is refused.
+
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/twai_port
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py entry <tag> shared/twai_port
 """
 import json
 import os
@@ -65,6 +77,9 @@ sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPONENT = "shared/bench"
+COMPONENTS = (COMPONENT, "shared/twai_port")    # the components this file checks
+PROBE_DIR = "probe_analysis"                     # under shared/twai_port
+PROBE_MODULES = ("txabort_analysis", "unacked_judge", "unacked_analysis")
 PIN_REL = os.path.join("gen-inhibit", "firmware", "shared_pins.json")
 CHECKER = ("digest", "pin")         # shared/tools/vtrux_build/<name>.py, from git
 CHECKER_DIR = "shared/tools/vtrux_build"
@@ -99,9 +114,12 @@ def pin_file(start=None):
     return os.path.join(worktree_root(start), PIN_REL)
 
 
-def read_pin(path):
-    """The "shared/bench" entry of the pin file at path, {"tag", "commit", "digest"}.
-    Refused if the file or the entry is missing or malformed, or the tag is a commit id."""
+def read_pin(path, component=COMPONENT):
+    """The component's entry ("shared/bench" by default) of the pin file at path, {"tag",
+    "commit", "digest"}. Refused if the file or the entry is missing or malformed, or the
+    tag is a commit id."""
+    if component not in COMPONENTS:
+        raise Refused("%r is not a component this file checks (%s)" % (component, ", ".join(COMPONENTS)))
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
@@ -109,26 +127,26 @@ def read_pin(path):
         raise Refused("no pin file: %s (%s)" % (path, e))
     except ValueError as e:
         raise Refused("%s is not valid JSON: %s" % (path, e))
-    pin = data.get(COMPONENT) if isinstance(data, dict) else None
+    pin = data.get(component) if isinstance(data, dict) else None
     if not isinstance(pin, dict):
-        raise Refused("%s has no %r entry, so shared/bench is not pinned (port plan goal 20 "
-                      "item 8)" % (path, COMPONENT))
+        raise Refused("%s has no %r entry, so %s is not pinned (port plan goal 20 item 8)"
+                      % (path, component, component))
     tag, commit, digest = pin.get("tag"), pin.get("commit"), pin.get("digest")
     if not isinstance(tag, str) or not tag.strip():
         raise Refused("the %r pin in %s names no tag; it is pinned at a tag, not a commit"
-                      % (COMPONENT, path))
+                      % (component, path))
     if _LOOKS_LIKE_COMMIT.match(tag):
         raise Refused("the %r pin in %s names %r as its tag, which is a commit id; it is "
-                      "pinned at a tag, not a commit" % (COMPONENT, path, tag))
+                      "pinned at a tag, not a commit" % (component, path, tag))
     if tag != tag.strip() or "/" in tag or "\\" in tag:
         raise Refused("the %r pin in %s names the tag %r, which cannot be a checkout "
-                      "folder's name (../shared-<tag>/)" % (COMPONENT, path, tag))
+                      "folder's name (../shared-<tag>/)" % (component, path, tag))
     if not isinstance(commit, str) or not _COMMIT.match(commit):
         raise Refused("the %r pin in %s must give the tag's commit as 40 lower-case hex "
-                      "digits, not %r" % (COMPONENT, path, commit))
+                      "digits, not %r" % (component, path, commit))
     if not isinstance(digest, str) or not _DIGEST.match(digest):
         raise Refused("the %r pin in %s must give the R7 digest as 64 lower-case hex "
-                      "digits, not %r" % (COMPONENT, path, digest))
+                      "digits, not %r" % (component, path, digest))
     return {"tag": tag, "commit": commit, "digest": digest}
 
 
@@ -138,12 +156,12 @@ def create_commands(top, tag):
             '    chmod -R a-w "%s"' % (top, tag, tag, os.path.join(checkout, "shared")))
 
 
-def checkout_of(tag, start=None):
+def checkout_of(tag, start=None, component=COMPONENT):
     """(checkout, worktree root) for tag. Refused, naming the commands that create it, if
-    the checkout is missing."""
+    the checkout is missing (no component folder in it)."""
     top = worktree_root(start)
     checkout = os.path.normpath(os.path.join(top, os.pardir, "shared-" + tag))
-    if not os.path.isdir(os.path.join(checkout, *COMPONENT.split("/"))):
+    if not os.path.isdir(os.path.join(checkout, *component.split("/"))):
         raise Refused("the pinned checkout %s is missing. Create it, read-only and detached "
                       "at the pin's tag, with:\n%s" % (checkout, create_commands(top, tag)))
     return checkout, top
@@ -206,37 +224,38 @@ def _listed(items):
     return shown
 
 
-def check(start=None):
-    """The checks in the module docstring. Returns {"tag", "commit", "digest", "folder",
-    "pin_file"}: the pin's, now checked, and the checked shared/bench folder."""
+def check(start=None, component=COMPONENT):
+    """The checks in the module docstring, for component ("shared/bench" by default).
+    Returns {"tag", "commit", "digest", "folder", "pin_file"}: the pin's, now checked, and
+    the checked component folder."""
     path = pin_file(start)
-    pin = read_pin(path)
-    key = (path, pin["tag"], pin["commit"], pin["digest"])
+    pin = read_pin(path, component)
+    key = (path, component, pin["tag"], pin["commit"], pin["digest"])
     if key in _DONE:
         return dict(pin, folder=_DONE[key], pin_file=path)
-    checkout, _ = checkout_of(pin["tag"], start)
+    checkout, _ = checkout_of(pin["tag"], start, component)
     head, tagged = _head_and_tag(checkout, pin["tag"])
     if head != pin["commit"]:
         raise Refused("the checkout %s is at %s, and the pin says %s"
                       % (checkout, head or "(unreadable)", pin["commit"]))
     if tagged is None:
         raise Refused("the pin names %r as its tag, and the checkout's repository has no tag "
-                      "of that name; shared/bench is pinned at a tag" % pin["tag"])
+                      "of that name; %s is pinned at a tag" % (pin["tag"], component))
     if tagged != pin["commit"]:
         raise Refused("the tag %s marks %s, and the pin says %s"
                       % (pin["tag"], tagged, pin["commit"]))
     P = checker(checkout, pin["commit"])
     try:
-        digest = P.git_digest(checkout, pin["commit"], COMPONENT)
+        digest = P.git_digest(checkout, pin["commit"], component)
         if digest != pin["digest"]:
             raise Refused("%s at %s has the digest %s in git, and the pin says %s"
-                          % (COMPONENT, pin["commit"], digest, pin["digest"]))
-        folder = os.path.join(checkout, *COMPONENT.split("/"))
-        changed = P.tracked_differences(checkout, pin["commit"], COMPONENT)
+                          % (component, pin["commit"], digest, pin["digest"]))
+        folder = os.path.join(checkout, *component.split("/"))
+        changed = P.tracked_differences(checkout, pin["commit"], component)
         if changed:
             raise Refused("%d file(s) git tracks under %s differ on disk from the pinned "
                           "commit %s:\n%s" % (len(changed), folder, pin["commit"], _listed(changed)))
-        extra = P.untracked_files(checkout, pin["commit"], COMPONENT)
+        extra = P.untracked_files(checkout, pin["commit"], component)
         if extra:
             raise Refused("%s holds %d file(s) the pinned commit does not, beyond those its "
                           "committed .gitignore files list:\n%s"
@@ -268,17 +287,43 @@ def use_bench(start=None):
     return folder
 
 
-def entry(tag, start=None):
-    """The "shared/bench" entry the checkout ../shared-<tag>/ gives: its HEAD, checked to
-    be the tag's commit, and R7 of shared/bench there from git's objects."""
-    checkout, _ = checkout_of(tag, start)
+def use_probe_analysis(start=None):
+    """The checked shared/twai_port/probe_analysis/ folder, first on sys.path, for the probe
+    drivers (wican_txabort_bench.py, unacked_bench.py). Refused if the "shared/twai_port"
+    checks fail, if the folder is missing at the pinned tag, or if one of PROBE_MODULES
+    was imported earlier from anywhere else."""
+    folder = os.path.join(check(start, "shared/twai_port")["folder"], PROBE_DIR)
+    if not os.path.isdir(folder):
+        raise Refused("the pinned shared/twai_port has no %s/ (it is there from tag 2026.11.28.2)" % PROBE_DIR)
+    for name in PROBE_MODULES:
+        m = sys.modules.get(name)
+        if m is None:
+            continue
+        f = getattr(m, "__file__", None)
+        got = os.path.dirname(os.path.abspath(f)) if f else None
+        if got is None or not _same(got, folder):
+            raise Refused("%s is already imported from %s, not from the pinned %s"
+                          % (name, got or "(no file)", folder))
+    if not sys.path or not _same(sys.path[0], folder):
+        sys.path[:] = [p for p in sys.path if not (p and _same(p, folder))]
+        sys.path.insert(0, folder)
+    return folder
+
+
+def entry(tag, start=None, component=COMPONENT):
+    """The component's entry ("shared/bench" by default) the checkout ../shared-<tag>/
+    gives: its HEAD, checked to be the tag's commit, and R7 of the component there from
+    git's objects."""
+    if component not in COMPONENTS:
+        raise Refused("%r is not a component this file checks (%s)" % (component, ", ".join(COMPONENTS)))
+    checkout, _ = checkout_of(tag, start, component)
     head, tagged = _head_and_tag(checkout, tag)
     if head is None or tagged != head:
         raise Refused("the checkout %s is at %s, and the tag %s marks %s"
                       % (checkout, head, tag, tagged))
     P = checker(checkout, head)
     try:
-        digest = P.git_digest(checkout, head, COMPONENT)
+        digest = P.git_digest(checkout, head, component)
     except P.PinError as e:
         raise Refused(str(e))
     return {"tag": tag, "commit": head, "digest": digest}
@@ -297,16 +342,18 @@ def main(argv=None):
     argv = list(sys.argv[1:] if argv is None else argv)
     cmd = argv[0] if argv else None
     try:
-        if cmd == "check" and len(argv) == 1:
-            c = check()
-            print("shared/bench %s %s digest %s: checked (%s)"
-                  % (c["tag"], c["commit"], c["digest"], c["folder"]))
+        if cmd == "check" and len(argv) in (1, 2):
+            comp = argv[1] if len(argv) == 2 else COMPONENT
+            c = check(component=comp)
+            print("%s %s %s digest %s: checked (%s)"
+                  % (comp, c["tag"], c["commit"], c["digest"], c["folder"]))
             return 0
         if cmd == "where" and len(argv) == 1:
             print(use_bench())
             return 0
-        if cmd == "entry" and len(argv) == 2:
-            print(json.dumps({COMPONENT: entry(argv[1])}, indent=2))
+        if cmd == "entry" and len(argv) in (2, 3):
+            comp = argv[2] if len(argv) == 3 else COMPONENT
+            print(json.dumps({comp: entry(argv[1], component=comp)}, indent=2))
             return 0
         if cmd == "module" and len(argv) >= 2:
             run_module(argv[1], argv[2:])
@@ -314,8 +361,8 @@ def main(argv=None):
     except Refused as e:
         print("gi_core_pin: REFUSED: %s" % e, file=sys.stderr)
         return 2
-    print("usage: gi_core_pin.py check | where | entry <tag> | module <vtrux_bench module> [args...]",
-          file=sys.stderr)
+    print("usage: gi_core_pin.py check [shared/twai_port] | where | entry <tag> [shared/twai_port] | "
+          "module <vtrux_bench module> [args...]", file=sys.stderr)
     return 2
 
 
