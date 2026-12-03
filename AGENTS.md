@@ -106,17 +106,12 @@ tag `2026.11.17.3`. Don't edit or add files in a checkout.
 **gen-inhibit's shared/bench pin follows R23** from port step 4 item 1
 (2026-11-25). `gen-inhibit/tools/bench/gi_core_pin.py` checks it with the
 pinned commit's own `pin.py`, and the chain runner starts through it.
-**gen-inhibit's shared/tools pin does not follow R23 yet.** Until it moves to
-a tag with R23's check (`2026.11.17.3` or later), `vtrux_tools.py`'s check
-hashes the files on disk. So a stray write, such as a `__pycache__`, changes
-the digest and the check refuses. A checkout of a tag gen-inhibit pins is
-made read-only when it is made: `chmod -R a-w ../shared-<tag>/shared`,
-leaving the checkout's root and
-its `.git` file writable. Python run from such a checkout, or with one on
-`PYTHONPATH`, runs with `-B` or `PYTHONDONTWRITEBYTECODE=1`, children
-included; on Windows that is the only guard, since a read-only flag does
-not stop new files in a folder. To remove a read-only checkout, `chmod -R
-u+w` its `shared/` first, then `git worktree remove`.
+**gen-inhibit's shared/tools pin follows R23** from its move to
+`2026.12.02.2` (2026-12-02): `vtrux_tools.py` reads only the tag, and the
+pinned tooling's `pin.py` checks the rest. Older `shared-<tag>/` checkouts
+made for gen-inhibit pins are read-only (`chmod -R a-w` on their `shared/`).
+To remove one, `chmod -R u+w` its `shared/` first, then `git worktree
+remove`.
 
 **Start-up check.** Before anything else, check that you are in your role's
 worktree, on your role's branch (`git branch --show-current`). If not, stop
