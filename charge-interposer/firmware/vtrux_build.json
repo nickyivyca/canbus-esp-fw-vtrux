@@ -8,6 +8,7 @@
     "truck": {"INTP_VARIANT": "truck"},
     "selftest": {"INTP_VARIANT": "selftest"},
     "diag": {"INTP_VARIANT": "diag"},
-    "s3probe": {"INTP_VARIANT": "s3probe"}
+    "s3probe": {"INTP_VARIANT": "s3probe"},
+    "looptime": {"INTP_VARIANT": "looptime"}
   }
 }

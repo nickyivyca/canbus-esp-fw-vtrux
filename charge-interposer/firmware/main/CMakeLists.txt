@@ -1,10 +1,11 @@
 # main: the interposer's own code (port plan layers 3 and 4), built as one of
-# five variants (spec 8.2) or the s3probe test image, chosen by the top
-# CMakeLists.txt's INTP_VARIANT.
+# five variants (spec 8.2), the s3probe test image or the looptime
+# measurement image, chosen by the top CMakeLists.txt's INTP_VARIANT.
 #
 # Each variant has exactly one *_main.cpp: two would each define setup() and
-# loop(), and the link fails. The bridge's three images, bridge, witness and
-# truck, are the same sources, differing only by one switch each.
+# loop(), and the link fails. The bridge's four images, bridge, witness,
+# truck and looptime, are the same sources, differing only by one switch
+# each.
 #
 # THE VEHICLE PORT is the shared vtrux/twai_port behind vtrux/can_port (spec
 # 2.4, port step 2b), both dependencies of main (idf_component.yml):
@@ -21,12 +22,12 @@
 # vtrux/diag (shared/diag, idf_component.yml) from intp_diag_table.c, the
 # table its generator makes from diag/vtrux-interposer-diag.dbc
 # (charge-interposer/diag_table.py writes and checks it). Only the bridge's
-# three images send them.
+# four images send them.
 set(vehicle vehicle_port.cpp port_view.cpp)
 set(ports ${vehicle})
 set(boot boot_partitions.c)
 if(INTP_VARIANT STREQUAL "bridge" OR INTP_VARIANT STREQUAL "witness"
-   OR INTP_VARIANT STREQUAL "truck")
+   OR INTP_VARIANT STREQUAL "truck" OR INTP_VARIANT STREQUAL "looptime")
     set(srcs main.cpp machine.cpp intp_diag_table.c ${ports} ${boot})
 elseif(INTP_VARIANT STREQUAL "selftest")
     set(srcs selftest_main.cpp ${ports} ${boot})
@@ -57,9 +58,13 @@ target_compile_definitions(${COMPONENT_LIB} PRIVATE
 # serial (the witness itself is shared/mcp2515_port's, switched on by the
 # top CMakeLists.txt);
 # truck: the flight image, with this firmware's serial output compiled out
-# (spec 8.3).
+# (spec 8.3);
+# looptime: the bridge loop's pass times on serial (main.cpp, loop_time.h;
+# spec 2.3's watchdog time T), a bench image that keeps serial.
 if(INTP_VARIANT STREQUAL "witness")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE INTP_ORDER_WITNESS=1)
 elseif(INTP_VARIANT STREQUAL "truck")
     target_compile_definitions(${COMPONENT_LIB} PRIVATE INTP_NO_SERIAL=1)
+elseif(INTP_VARIANT STREQUAL "looptime")
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE INTP_LOOP_TIME=1)
 endif()

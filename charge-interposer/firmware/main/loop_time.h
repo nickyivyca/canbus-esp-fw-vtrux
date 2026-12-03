@@ -1,0 +1,158 @@
+// The bridge loop's pass times, for the looptime measurement build only
+// (INTP_LOOP_TIME; spec 2.3, "A hung bridge restarts the board": the
+// watchdog time T must be longer than the longest legitimate pass, measured
+// on the bench; the charge-interposer reviewer, 2026-12-02).
+//
+// Two figures, each kept as its largest since boot and its largest since
+// the last print, with the causes of the pass that set it:
+//
+//   pass  from loop()'s entry to its return: the pass itself.
+//   gap   from one loop() entry to the next: the pass, Arduino's loopTask
+//         around it, and any time the task was not running. A task watchdog
+//         fed once per pass, as loopTask feeds it before each loop() call,
+//         sees this interval, not the pass.
+//
+// A gap is recorded at the start of the pass after it, with the causes of
+// the pass it holds. Causes are bits the loop sets while the pass runs;
+// bus-off episodes are read from each port's status snapshot (busOffPass).
+//
+// Pure, so host_unit/ compiles it. Times are microseconds from a 64-bit
+// clock (esp_timer_get_time() on the board); a figure is kept in 32 bits,
+// enough for 71 minutes.
+
+#pragma once
+
+#include <stdint.h>
+
+namespace interposer {
+
+// The causes a pass can have, in the order the line prints them.
+enum LoopCause : uint16_t {
+  LT_VEH_BUSOFF = 1u << 0, // the vehicle port in, entering or leaving bus-off
+  LT_CHG_BUSOFF = 1u << 1, // the charger port in, entering or leaving bus-off
+  LT_TO_LISTEN = 1u << 2,  // a switch of the vehicle port to listen-only
+  LT_TO_NORMAL = 1u << 3,  // a switch of the vehicle port to normal
+  LT_FALLBACK = 1u << 4,   // a switch fell back to teardown (twai_port T14)
+  LT_REFUSED = 1u << 5,    // a switch was refused or did not take
+  LT_DRAIN = 1u << 6,      // frames drained into the core before a switch
+  LT_EVENTS = 1u << 7,     // event lines printed (8.3)
+  LT_DIAG = 1u << 8,       // status frames sent or the diag line printed
+  LT_STATUS = 1u << 9,     // the 5 s status block printed
+  LT_PRINT = 1u << 10,     // this measurement's own line printed
+};
+static const unsigned LT_CAUSE_COUNT = 11;
+static const char* const LT_CAUSE_NAMES[LT_CAUSE_COUNT] = {
+    "vbusoff", "cbusoff", "listen", "normal", "fallback", "refused",
+    "drain", "events", "diag", "status", "print"};
+
+// The causes as names joined by '+', or "-" for none, into `out` (at least
+// LT_CAUSE_TEXT bytes: every name, 10 '+' and the NUL take 78). Returns
+// `out`.
+static const unsigned LT_CAUSE_TEXT = 96;
+inline const char* loopCauseText(uint16_t causes, char* out) {
+  unsigned n = 0;
+  for (unsigned i = 0; i < LT_CAUSE_COUNT; i++) {
+    if (!(causes & (1u << i))) continue;
+    if (n) out[n++] = '+';
+    for (const char* p = LT_CAUSE_NAMES[i]; *p; p++) out[n++] = *p;
+  }
+  if (!n) out[n++] = '-';
+  out[n] = '\0';
+  return out;
+}
+
+// One figure's largest value and the causes that came with it.
+struct LoopMax {
+  uint32_t us;
+  uint16_t cause;
+  void clear() { us = 0; cause = 0; }
+  void take(uint32_t v, uint16_t c) {
+    if (v > us) { us = v; cause = c; }
+  }
+};
+
+// What a port's earlier snapshot said, to tell a bus-off pass.
+struct BusOffSeen {
+  bool known;
+  bool bus_off;
+  uint32_t entries;
+};
+
+// True if this pass is part of a bus-off episode on the port: the port is
+// in bus-off now, was in it at the previous pass (this pass ended it), or
+// entered and left it between the two. Updates `seen`.
+inline bool busOffPass(BusOffSeen& seen, bool bus_off, uint32_t entries) {
+  const bool hit = bus_off ||
+                   (seen.known && (seen.bus_off || entries != seen.entries));
+  seen.known = true;
+  seen.bus_off = bus_off;
+  seen.entries = entries;
+  return hit;
+}
+
+class LoopTime {
+ public:
+  LoopTime() { clearAll(); }
+
+  // A pass starts at `now_us`: records the gap since the previous pass's
+  // start, with that pass's causes, and clears the causes for this one.
+  void begin(int64_t now_us) {
+    if (started_) {
+      const uint32_t g = (uint32_t)(now_us - start_us_);
+      gap_win_.take(g, last_cause_);
+      gap_boot_.take(g, last_cause_);
+    }
+    started_ = true;
+    start_us_ = now_us;
+    cause_ = 0;
+  }
+
+  void cause(uint16_t bits) { cause_ |= bits; }
+  uint16_t causes() const { return cause_; }
+
+  // The pass that began last ends at `now_us`.
+  void end(int64_t now_us) {
+    const uint32_t p = (uint32_t)(now_us - start_us_);
+    pass_win_.take(p, cause_);
+    pass_boot_.take(p, cause_);
+    last_cause_ = cause_;
+    win_passes_++;
+    passes_++;
+  }
+
+  // After the window's figures are printed: the next window starts empty.
+  void resetWindow() {
+    pass_win_.clear();
+    gap_win_.clear();
+    win_passes_ = 0;
+  }
+
+  const LoopMax& passWindow() const { return pass_win_; }
+  const LoopMax& gapWindow() const { return gap_win_; }
+  const LoopMax& passBoot() const { return pass_boot_; }
+  const LoopMax& gapBoot() const { return gap_boot_; }
+  uint32_t windowPasses() const { return win_passes_; }
+  uint32_t passes() const { return passes_; }
+
+ private:
+  void clearAll() {
+    started_ = false;
+    start_us_ = 0;
+    cause_ = 0;
+    last_cause_ = 0;
+    passes_ = 0;
+    pass_boot_.clear();
+    gap_boot_.clear();
+    resetWindow();
+  }
+
+  bool started_;
+  int64_t start_us_;
+  uint16_t cause_;
+  uint16_t last_cause_;
+  uint32_t win_passes_;
+  uint32_t passes_;
+  LoopMax pass_win_, gap_win_, pass_boot_, gap_boot_;
+};
+
+}  // namespace interposer

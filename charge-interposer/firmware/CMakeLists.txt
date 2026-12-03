@@ -17,12 +17,12 @@ cmake_minimum_required(VERSION 3.16)
 # profile's project_name rows (shared/tools R20) refuse a release named for
 # any other variant. Dev builds pass -D INTP_VARIANT with their own -B
 # folder, as above, and never rely on the default.
-# The same six are the dev-build variants of vtrux_build.json (shared/tools
+# The same seven are the dev-build variants of vtrux_build.json (shared/tools
 # R31), each with its -D INTP_VARIANT; ../test_vtrux_tools.py reads the
 # INTP_VARIANTS line below and checks the two agree, so keep it on one line.
-set(INTP_VARIANTS bridge witness truck selftest diag s3probe)
+set(INTP_VARIANTS bridge witness truck selftest diag s3probe looptime)
 set(INTP_VARIANT "truck" CACHE STRING
-    "the image to build: bridge, witness, truck, selftest, diag or s3probe (spec 8.2)")
+    "the image to build: bridge, witness, truck, selftest, diag, s3probe or looptime (spec 8.2)")
 if(NOT INTP_VARIANT IN_LIST INTP_VARIANTS)
     message(FATAL_ERROR "INTP_VARIANT '${INTP_VARIANT}' is not one of: ${INTP_VARIANTS}")
 endif()
@@ -46,6 +46,11 @@ endif()
 if(INTP_VARIANT STREQUAL "witness")
     set(MCP2515_PORT_ORDER_WITNESS 1)
 endif()
+
+# looptime, THE LOOP-TIME MEASUREMENT IMAGE (spec 2.3, the watchdog time T;
+# the charge-interposer reviewer, 2026-12-02): a bench image, never
+# released. The bridge with its passes timed; main/CMakeLists.txt sets its
+# one switch, INTP_LOOP_TIME. No shared component reads a switch from it.
 
 # COMPILE FLAGS GO IN RESPONSE FILES. arduino-esp32 brings about forty managed
 # components, each adding an include folder and a -fdebug-prefix-map to every

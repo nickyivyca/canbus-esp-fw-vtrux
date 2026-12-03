@@ -25,6 +25,10 @@
 #include "charger_tx_failures.h"
 #include "diag_build_id.h"
 #include "held_frames.h"
+#ifdef INTP_LOOP_TIME
+#include "esp_timer.h"
+#include "loop_time.h"
+#endif
 #include "machine.h"
 #include "mcp2515_port.h"
 #include "port_view.h"
@@ -186,6 +190,111 @@ static PortView vehicle(VEHICLE_PORT);
 // one status read through chargerRead(), which keeps that read as
 // chargerSnapshot() (port_view.h, charger_port.h).
 static PortView charger(CHARGER_PORT, mcp2515_port_clock, chargerRead);
+
+// --------------------------------------------------------------------------
+// THE LOOPTIME MEASUREMENT BUILD (INTP_LOOP_TIME, the looptime variant,
+// main/CMakeLists.txt): the bridge loop's longest pass, the basis for spec
+// 2.3's watchdog time T (the charge-interposer reviewer, 2026-12-02). A
+// bench image; no other variant compiles any of this, and LT_CAUSE() is
+// ((void)0) in them.
+//
+// Each loop() pass is timed from its entry to its return, and from its entry
+// to the next one (loop_time.h says why both). setup() is timed on its own,
+// as setup_us: it holds the power-up window (2.3) and the serial start's
+// 200 ms wait, and as a pass of its own it would hide the loop's largest.
+// The clock is esp_timer_get_time(), 1 us resolution, as micros() reads it.
+// The cost of the timing itself per pass is measured at the end of setup()
+// and printed as cost_ns.
+//
+// THE LINE, once a second, from the first pass after each second, on a
+// healthy board or not (8.3's existing lines are unchanged):
+//   looptime t=<ms> n=<passes> pass_us=<us> cause=<c> gap_us=<us>
+//   gap_cause=<c> boot_pass_us=<us> boot_cause=<c> boot_gap_us=<us>
+//   boot_gap_cause=<c> setup_us=<us> cost_ns=<ns>
+// n, pass_us and gap_us are since the last line; boot_* since boot. <c> is
+// loop_time.h's cause names joined by '+', or '-'.
+#ifdef INTP_LOOP_TIME
+#ifdef INTP_NO_SERIAL
+#error "INTP_LOOP_TIME prints on serial: it cannot be built with INTP_NO_SERIAL"
+#endif
+static const uint32_t LT_INTERVAL_MS = 1000;
+static const uint32_t LT_COST_PASSES = 1000;
+static LoopTime intp_lt;
+static BusOffSeen lt_veh_seen = {false, false, 0};
+static BusOffSeen lt_chg_seen = {false, false, 0};
+static uint32_t lt_fallbacks_seen = 0;
+static uint32_t lt_setup_us = 0;
+static uint32_t lt_cost_ns = 0;
+static uint32_t last_lt_ms = 0;
+#define LT_CAUSE(bits) intp_lt.cause(bits)
+
+// The end of a pass at `now_us`: the bus-off causes from this pass's port
+// snapshots (taken by service()), then the record. The per-pass work the
+// cost figure times, with ltBegin's clock read and this one's.
+static void ltFinish(LoopTime& lt, BusOffSeen& veh, BusOffSeen& chg,
+                     int64_t now_us) {
+  const can_port_status_t& v = vehicle.snapshot();
+  const can_port_status_t& c = charger.snapshot();
+  if (busOffPass(veh, v.bus_off, v.bus_off_entries)) lt.cause(LT_VEH_BUSOFF);
+  if (busOffPass(chg, c.bus_off, c.bus_off_entries)) lt.cause(LT_CHG_BUSOFF);
+  lt.end(now_us);
+}
+
+// One loop() pass, timed from this object's construction at loop()'s first
+// line to its destruction at either return. The end time is read first, so
+// what follows it is in the gap, not the pass: on a pass that switched the
+// vehicle port, a fresh status read tells a fallback (twai_port T14,
+// switch_fallbacks), a cost only those passes pay.
+struct LoopPassTimer {
+  LoopPassTimer() { intp_lt.begin(esp_timer_get_time()); }
+  ~LoopPassTimer() {
+    const int64_t now_us = esp_timer_get_time();
+    if (intp_lt.causes() & (LT_TO_LISTEN | LT_TO_NORMAL)) {
+      const uint32_t fb = vehicle.status().switch_fallbacks;
+      if (fb != lt_fallbacks_seen) intp_lt.cause(LT_FALLBACK);
+      lt_fallbacks_seen = fb;
+    }
+    ltFinish(intp_lt, lt_veh_seen, lt_chg_seen, now_us);
+  }
+};
+
+// The per-pass cost of the timing: LT_COST_PASSES empty passes through the
+// same begin and finish on a scratch tracker, the snapshots' bus-off reads
+// included, in ns per pass.
+static uint32_t ltMeasureCost() {
+  LoopTime scratch;
+  BusOffSeen v = lt_veh_seen, c = lt_chg_seen;
+  const int64_t t0 = esp_timer_get_time();
+  for (uint32_t i = 0; i < LT_COST_PASSES; i++) {
+    scratch.begin(esp_timer_get_time());
+    ltFinish(scratch, v, c, esp_timer_get_time());
+  }
+  const int64_t t1 = esp_timer_get_time();
+  return (uint32_t)((t1 - t0) * 1000 / LT_COST_PASSES);
+}
+
+static void ltPrint(uint32_t t_ms) {
+  intp_lt.cause(LT_PRINT);
+  char pc[LT_CAUSE_TEXT], gc[LT_CAUSE_TEXT], bpc[LT_CAUSE_TEXT],
+      bgc[LT_CAUSE_TEXT];
+  INTP_PRINTF("looptime t=%lu n=%lu pass_us=%lu cause=%s gap_us=%lu "
+              "gap_cause=%s boot_pass_us=%lu boot_cause=%s boot_gap_us=%lu "
+              "boot_gap_cause=%s setup_us=%lu cost_ns=%lu\n",
+              (unsigned long)t_ms, (unsigned long)intp_lt.windowPasses(),
+              (unsigned long)intp_lt.passWindow().us,
+              loopCauseText(intp_lt.passWindow().cause, pc),
+              (unsigned long)intp_lt.gapWindow().us,
+              loopCauseText(intp_lt.gapWindow().cause, gc),
+              (unsigned long)intp_lt.passBoot().us,
+              loopCauseText(intp_lt.passBoot().cause, bpc),
+              (unsigned long)intp_lt.gapBoot().us,
+              loopCauseText(intp_lt.gapBoot().cause, bgc),
+              (unsigned long)lt_setup_us, (unsigned long)lt_cost_ns);
+  intp_lt.resetWindow();
+}
+#else
+#define LT_CAUSE(bits) ((void)0)
+#endif
 
 // Spec 2.3: the vehicle port's mode as the port records it. A refused
 // kept-driver switch (twai_port T14) leaves the record and the controller
@@ -417,6 +526,7 @@ static void sendDiag(uint32_t t_ms, bool status_only) {
   // there is no line that goes with it -- so in listen-only it has nothing
   // left to do.
   if (quiet && status_only) return;
+  LT_CAUSE(LT_DIAG);
   uint8_t fr[4][8];
   const uint32_t ovf = vehicle.rxDropped() + charger.rxDropped() + emit_overflow
                        + veh_rx_fallback_lost;
@@ -540,6 +650,10 @@ static void dispatch(const EmitList& out) {
 static void applyVehicleMode(uint32_t t_ms) {
   const bool want = core->vehicleListenOnly();
   if (vehicleListenOnly() == want) return;
+  LT_CAUSE(want ? LT_TO_LISTEN : LT_TO_NORMAL);
+#ifdef INTP_LOOP_TIME
+  const uint32_t lt_drained0 = drain_frames;
+#endif
 
   // Drain the driver's RX into the core first. The kept-driver switch
   // (spec 2.4, twai_port T14) keeps the driver and its queues, so a switch
@@ -559,6 +673,9 @@ static void applyVehicleMode(uint32_t t_ms) {
     dispatch(drain);
     drain_frames++;
   }
+#ifdef INTP_LOOP_TIME
+  if (drain_frames != lt_drained0) LT_CAUSE(LT_DRAIN);
+#endif
 
   // micros() rather than millis(): the whole quantity is expected to be
   // under a millisecond, and a figure of "0 or 1 ms" would not answer how
@@ -606,10 +723,12 @@ static void applyVehicleMode(uint32_t t_ms) {
     // next pass tries again while the old mode is still recorded; until then
     // vehicleListenOnly() reports the mode the port records.
     mode_switch_fail++;
+    LT_CAUSE(LT_REFUSED);
   }
 }
 
 static void reportEvents() {
+  LT_CAUSE(LT_EVENTS);
   for (uint8_t i = 0; i < core->eventCount(); i++) {
     const Event& e = core->event(i);
     // The truck image compiles INTP_PRINTF to `((void)0)`, so every use
@@ -754,6 +873,7 @@ static void status(uint32_t t_ms) {
   // sendDiag's `(void)fr`.
   (void)t_ms;
 #endif
+  LT_CAUSE(LT_STATUS);
   INTP_PRINTF(
       "t=%lus state=%-11s vmax=%ldmV chgmax=%ldcA ibat=%ldcA soc=%u.%u%% "
       "chg=%u | v2c=%lu c2v=%lu mod=%lu synth=%lu\n",
@@ -884,6 +1004,9 @@ void setup() {
   // are compiled out of every build (shared/tools R28), the IDF libraries
   // included, since this project compiles them. This firmware's own prints
   // are compiled out of the truck build above (INTP_NO_SERIAL).
+#ifdef INTP_LOOP_TIME
+  const int64_t lt_setup_t0 = esp_timer_get_time();
+#endif
   INTP_SERIAL_BEGIN(115200);
   delay(200);
 
@@ -1088,15 +1211,39 @@ void setup() {
               "round %u of 4 sent in %lu us\n",
               (unsigned long)boot_window_us, (unsigned)boot_round_sent,
               (unsigned long)boot_round_wait_us);
+#ifdef INTP_LOOP_TIME
+  // The looptime build (above): setup()'s time, the switch fallbacks so
+  // far (a fallback at boot is setup's), the timing's own cost, and the
+  // first line a second from here.
+  lt_setup_us = (uint32_t)(esp_timer_get_time() - lt_setup_t0);
+  lt_fallbacks_seen = vehicle.status().switch_fallbacks;
+  lt_cost_ns = ltMeasureCost();
+  INTP_PRINTF("looptime build: setup_us=%lu cost_ns=%lu (per pass, %lu passes)\n",
+              (unsigned long)lt_setup_us, (unsigned long)lt_cost_ns,
+              (unsigned long)LT_COST_PASSES);
+  last_lt_ms = millis();
+#endif
 }
 
 void loop() {
+#ifdef INTP_LOOP_TIME
+  LoopPassTimer lt_pass;   // the looptime build: times this pass (above)
+#endif
   const uint32_t t_ms = millis();
 
   // Spec 8.3: the zero-length USB packet after the last pass's output, if
   // the host has taken it (usb_zlp.h). Here, before the !healthy return
   // below, so a board that did not start sends it after its boot lines.
   INTP_ZLP_SERVICE();
+
+#ifdef INTP_LOOP_TIME
+  // The looptime line (above), here, before the !healthy return below, so a
+  // board that did not start prints it too.
+  if ((uint32_t)(t_ms - last_lt_ms) >= LT_INTERVAL_MS) {
+    last_lt_ms = t_ms;
+    ltPrint(t_ms);
+  }
+#endif
 
 #ifdef INTP_ORDER_WITNESS
   // BENCH ONLY, and compiled out of every flight image with the rest
