@@ -1344,9 +1344,13 @@ def bench(settings):
         bpy("powerup-round-ack", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "ack", "--boots", "5",
              "--wican-state", ws, "--out", "{outdir}"]),
+        # --strict-port from 2026-12-02 (the reviewer: tracker item (f),
+        # user 2026-10-22; shared/twai_port T18 on the bridge's T14
+        # switch): the board's count equals the witness's attempts up to
+        # the last valid one (u = 0), at most one cut attempt (t <= 1)
         bpy("powerup-round-noack", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "noack", "--boots", "3",
-             "--wican-state", ws, "--out", "{outdir}"]),
+             "--strict-port", "--wican-state", ws, "--out", "{outdir}"]),
         bpy("powerup-round-com3", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "com3",
              "--wican-state", ws, "--out", "{outdir}"],

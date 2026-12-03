@@ -2681,13 +2681,15 @@ def test_reopen_skip():
         "Access denied" in c.skip, "not a skip naming the defect: %r" % c.skip
 
 
-def test_strict_port_off():
-    """No suite line passes bench_powerup_round's --strict-port, the ported
-    image's no-ACKer rule (u must be 0, port requirement (f)): the current
-    product is judged by the default, u <= 1 and t <= 1 independently (user
-    ruling 2026-10-22, relayed by the reviewer). bench_usb_host's no-ACKer
-    boots score through bench_powerup_round too, with its own options, so
-    it must have no such switch either."""
+def test_strict_port_on():
+    """The no-ACKer power-up check, and no other suite line, passes
+    bench_powerup_round's --strict-port, the ported image's no-ACKer rule:
+    u must be 0, t <= 1 (tracker item (f), user 2026-10-22; shared/twai_port
+    T18; the reviewer, 2026-12-02, on the bridge's T14 adoption). Until
+    2026-12-02 no suite line passed it: the Arduino baseline was judged by
+    the default, u <= 1 and t <= 1 independently. bench_usb_host's no-ACKer
+    boots score through bench_powerup_round with its own options and have
+    no such switch."""
     art = _drivers()
     src = open(os.path.join(art, "bench_powerup_round.py"),
                encoding="utf-8").read()
@@ -2697,23 +2699,33 @@ def test_strict_port_off():
                encoding="utf-8").read()
     assert "strict" not in usb, "bench_usb_host can set the strict mode"
     s, su = _all()
-    noack = []
+    noack, strict = [], []
     for name, suite in su.items():
         for g in suite.groups:
             for c in g.checks:
                 argv = [str(a) for a in c.argv]
-                assert not any("strict-port" in a for a in argv), \
-                    "%s/%s passes --strict-port" % (name, c.id)
+                if any("strict-port" in a for a in argv):
+                    strict.append(c.id)
+                    assert argv.count("--strict-port") == 1, \
+                        "%s/%s: --strict-port not a plain flag" % (name, c.id)
                 if argv and argv[0].endswith("bench_powerup_round.py") and \
                         _opt(argv, "--mode") == "noack":
                     noack.append(c.id)
     assert noack == ["powerup-round-noack"], \
         "the no-ACKer power-up check: %s" % noack
+    assert strict == ["powerup-round-noack"], \
+        "the lines passing --strict-port: %s" % strict
 
 
 def _add_arg(cid, arg):
     def fn(s):
         _check(s, cid).argv.append(arg)
+    return fn
+
+
+def _drop_arg(cid, arg):
+    def fn(s):
+        _check(s, cid).argv.remove(arg)
     return fn
 
 
@@ -2975,7 +2987,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_identify, test_pycache_ignored,
          test_usb_baselines, test_usb_stops, test_reopen_skip,
          test_script_coverage, test_shared_bench_tests,
-         test_harness_py_canfails, test_strict_port_off,
+         test_harness_py_canfails, test_strict_port_on,
          test_vport_listen, test_bench_argv, test_wican_board,
          test_scripts_in_tree, test_can_tools_record, test_runner_stage,
          test_m_lanes_host, test_idle_safe, test_adapters_by_role,
@@ -4128,10 +4140,14 @@ MUTANTS = {
         ("bench", _wrap_suite("bench", _skip_reason(
             "innomaker-rate-runs-reopen", "reviewer: later")),
          "a skip that does not name the 2026-10-14 defect")],
-    "test_strict_port_off": [
+    "test_strict_port_on": [
+        ("bench", _wrap_suite("bench", _drop_arg("powerup-round-noack",
+                                                 "--strict-port")),
+         "the no-ACKer power-up check judged by the Arduino baseline's rule "
+         "(u <= 1), not T18's strict form"),
         ("bench", _wrap_suite("bench", _add_arg("powerup-round-noack",
                                                 "--strict-port")),
-         "the no-ACKer power-up check under the ported image's rule"),
+         "--strict-port passed twice"),
         ("bench", _wrap_suite("bench", _add_arg("usb-host-baseline-noack",
                                                 "--strict-port")),
          "a bench_usb_host line passes --strict-port"),
