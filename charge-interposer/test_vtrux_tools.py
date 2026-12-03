@@ -69,7 +69,8 @@ PINS = os.path.join(HERE, "firmware", "shared_pins.json")
 SCRATCH = os.path.join(os.path.dirname(HERE), "scratch",
                        "charge-interposer-vtrux-tools-test")
 TAG = "2026.01.01"
-VARIANTS = ["bridge", "witness", "truck", "selftest", "diag", "s3probe"]
+VARIANTS = ["bridge", "witness", "truck", "selftest", "diag", "s3probe",
+            "looptime"]
 GIT_ENV = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t",
                GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
 IDF_NAMES = ("IDF_TOOLS_PATH", "IDF_PATH", "IDF_PYTHON_ENV_PATH",
@@ -596,7 +597,7 @@ MUTANTS = [
      "            if False: raise SystemExit(\"vtrux_tools: a vtrux_build from "
      "%s is already \"\n"),
     ("a variant missing from the data", "data",
-     ",\n    \"s3probe\": {\"INTP_VARIANT\": \"s3probe\"}\n", "\n"),
+     ",\n    \"looptime\": {\"INTP_VARIANT\": \"looptime\"}\n", "\n"),
     ("a variant's option misnamed", "data",
      "\"truck\": {\"INTP_VARIANT\": \"truck\"}",
      "\"truck\": {\"INTP_VARIAN\": \"truck\"}"),
