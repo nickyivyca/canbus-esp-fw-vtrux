@@ -162,7 +162,7 @@ class HoldNode(object):
         self.reader_error = self.reader_error_at = None
         self.reset_failed = None    # a RESET that did not go through: the node may still acknowledge
         self.windows = []           # (open_called, drained or closed) of each hold
-        self.empties = collections.deque(maxlen=1024)  # host perf of the latest empty reads (10 s at recv 0.01)
+        self.empties = collections.deque(maxlen=1024)  # host perf at the start of the latest empty reads (10 s)
         self._cv = threading.Condition()
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._read, daemon=True)
@@ -173,6 +173,7 @@ class HoldNode(object):
 
     def _read(self):
         while not self._stop.is_set():
+            t_read = time.perf_counter()    # the read's start: an empty read counts for the drain by it (down)
             try:
                 m = self.bus.recv(timeout=0.01)
             except struct.error as e:   # the reviewer's rule: recorded, the reader goes on
@@ -184,9 +185,9 @@ class HoldNode(object):
                     self.reader_error = "%s: %s" % (type(e).__name__, e)
                     self._cv.notify_all()
                 return
-            if m is None:               # an empty read: the drain's end (down)
+            if m is None:               # an empty read: the drain's end (down), kept by its start time
                 with self._cv:
-                    self.empties.append(time.perf_counter())
+                    self.empties.append(t_read)
                     self._cv.notify_all()
             elif not m.is_error_frame and m.arbitration_id == self.trial_id:
                 self.frames.append((time.perf_counter(), bytes(m.data).hex()))
@@ -209,13 +210,16 @@ class HoldNode(object):
 
     def down(self, n):
         """RESET: the node is silent again. Completes the record: closed (the RESET's return), drained (the
-        reader's first empty read after it), the trial frames read inside the window, the struct.errors inside
-        it, and the void the reader rule gives.
+        start of the reader's first empty read that started at or after it), the trial frames read inside the
+        window, the struct.errors inside it, and the void the reader rule gives.
 
         THE DRAIN (the gen-inhibit reviewer's answer (A), 2026-12-02). A trial frame the node acknowledged
         before the RESET can reach the reader after gs_mode returns. The controller is off after the RESET, so
         a trial frame read after closed and before the reader's next empty read belongs to this hold: the
-        window ends at that empty read (drained). The shared judge bounds rx by closed, so such a frame goes in
+        window ends at that empty read (drained). Only an empty read that STARTED at or after closed counts
+        (the reviewer, 2026-12-02): a read begun before the RESET can come back empty just after closed while
+        such a frame is still on its way over USB. Every frame read before that read started has a read time
+        before its start, so the window ends at the start. The shared judge bounds rx by closed, so such a frame goes in
         rx at time closed, and its real read time is kept in rx_late. The void rules and node_short stay on
         closed. No empty read within DRAIN_WAIT_S of the RESET's return: the hold is void."""
         reset_ok = True
@@ -247,12 +251,12 @@ class HoldNode(object):
         return n
 
     def wait_empty(self, after):
-        """The reader's first empty read after `after` (host perf s), waiting until DRAIN_WAIT_S past it; None
-        if none came by then, or the reader stopped."""
+        """The start of the reader's first empty read that started at or after `after` (host perf s), waiting
+        until DRAIN_WAIT_S past it; None if none came by then, or the reader stopped."""
         deadline = after + DRAIN_WAIT_S
         with self._cv:
             while True:
-                later = [t for t in self.empties if t > after]
+                later = [t for t in self.empties if t >= after]
                 if later:
                     return min(later)
                 left = deadline - time.perf_counter()
