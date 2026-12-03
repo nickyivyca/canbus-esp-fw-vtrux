@@ -178,7 +178,7 @@ class PinTool(unittest.TestCase):
     # pin()
     def test_the_committed_pin_is_a_full_commit(self):
         p = ctp.pin()
-        self.assertEqual(p["commit"], "f19d04b5c1eafefa820b4cc002af404ed878421c")
+        self.assertEqual(p["commit"], "185b9aaec950225251bbdc177fc946ab0222be31")
         self.assertEqual(p["repo"], "https://github.com/nickyivyca/can-tools")
 
     def test_an_incomplete_or_short_pin_is_refused(self):
