@@ -11,6 +11,8 @@ the replay loop starved the witness thread in bench run gen-inhibit-bench_202612
 Since 2026-12-01 (gen-inhibit reviewer) also condition 2 and the first request on the wire
 (on_wire, wire_gate), the replay's lateness (replay_lag) and the capture's load (frame_bits,
 capture_load): bench run gen-inhibit-bench_20261201T165545_225e's A2 replay ran late.
+Since 2026-12-02 (gen-inhibit reviewer, batch item 3) also restart_verdict on the wire
+(wire_restart).
 """
 import importlib.util
 import os
@@ -262,6 +264,39 @@ def main():
         ("wire_gate: no request -> first_request_wire_s None",
          A.wire_gate(sw_, ep, None, 0.0, 0.5)["first_request_wire_s"] is None),
     ]
+    # restart_verdict on the wire (2026-12-02, gen-inhibit reviewer, batch item 3): the replay late by
+    # 0.3 s from 0.15 s on, so the gate stays closed on the wire until 0.5 s (capture: 0.2 s), and the
+    # request reaches the wire at 0.9 s (capture: 0.6 s). Live at 0.4 s, holding the request.
+    cap_w, cap_q = A.gate_closed_windows(req_seq, pt, ep)
+    late2 = [t + (0.3 if t >= 0.15 else 0.0) for t, _i, _d, _x in req_seq]
+    wr = A.wire_restart(A.on_wire(req_seq, late2), pt, ep, 0.0, "as specified", 0.4, True, 0.1)
+    wr_sched = A.wire_restart(A.on_wire(req_seq, [t for t, _i, _d, _x in req_seq]), pt, ep, 0.0,
+                              "as specified", 0.4, True, 0.1)
+    wr_off = A.wire_restart(A.on_wire(req_seq, [t + 10.0 for t in late2]), pt, ep, 10.0,
+                            "as specified", 0.4, True, 0.1)
+    wr_none = A.wire_restart(None, pt, ep, 0.0, "as specified", 0.4, True, 0.1)
+    checks += [
+        ("wire_restart: on the capture's timing live at 0.4 s is in an open span -> as specified",
+         cap_w == [(0.0, 0.2), (0.6, 0.6)] and cap_q == 5
+         and A.restart_verdict("as specified", 0.4, cap_w, True, 0.6, 0.1, 0.7) == "as specified"),
+        ("wire_restart: the windows where the witness saw the frames: closed to 0.5 s, the request at 0.9 s",
+         wr["gate_closed_windows_wire_s"] == [(0.0, 0.5), (0.9, 0.9)]),
+        ("wire_restart: live at 0.4 s inside the closed window on the wire -> NOT as specified",
+         wr["restart_verdict"].startswith("NOT") and "inside a gate-closed window" in wr["restart_verdict"]),
+        ("wire_restart: the first request and the replay's end on the wire (0.9 s, 1.0 s), not the capture's",
+         wr["first_request_wire_rel_s"] == 0.9 and wr["end_wire_s"] == 1.0),
+        ("wire_restart: a replay on time gives the capture's windows and verdict",
+         wr_sched["gate_closed_windows_wire_s"] == cap_w and wr_sched["restart_verdict"] == "as specified"
+         and wr_sched["first_request_wire_rel_s"] == 0.6 and wr_sched["end_wire_s"] == 0.7),
+        ("wire_restart: relative to the replay's first frame on the wire",
+         wr_off["gate_closed_windows_wire_s"] == wr["gate_closed_windows_wire_s"]
+         and wr_off["first_request_wire_rel_s"] == 0.9 and wr_off["end_wire_s"] == 1.0),
+        ("wire_restart: not every frame on the wire -> VOID, no windows",
+         wr_none["restart_verdict"].startswith("VOID") and wr_none["gate_closed_windows_wire_s"] is None),
+        ("wire_restart: stale frames after the boot -> NOT, whatever the windows",
+         A.wire_restart(A.on_wire(req_seq, late2), pt, ep, 0.0, "NOT as specified: 1 stale", 0.6, True,
+                        0.1)["restart_verdict"].startswith("NOT as specified: 1 stale")),
+    ]
     # replay_lag: due epochs 100.0.., wire = due + clock offset 0.002 + lateness
     sched = [100.0, 100.1, 100.2, 100.3, 100.4]
     wire = [100.002, 100.102, 100.262, 100.382, 100.402]
@@ -327,6 +362,19 @@ MUTANTS = [
     ("replay_lag: the mark not applied", "over = [r for v, r in lag if v > LAG_MARK_S]", "over = [r for v, r in lag]"),
     ("frame_bits: no interframe space", "return (64 if ext else 44) + 3 + 8 * dlc", "return (64 if ext else 44) + 8 * dlc"),
     ("capture_load: a window at full counted as over", "if bins[b] > cap]", "if bins[b] >= cap * 0.2]"),
+    # 2026-12-02 (gen-inhibit reviewer, batch item 3): restart_verdict on the wire
+    ("wire_restart: windows not relative to the first frame on the wire",
+     "win = [(round(a - keyon_wire, 4), round(b - keyon_wire, 4)) for a, b in win]",
+     "win = [(round(a, 4), round(b, 4)) for a, b in win]"),
+    ("wire_restart: the verdict without the windows",
+     "restart_verdict(golive, live_rel, win, held, req, boot_rel, end)",
+     "restart_verdict(golive, live_rel, [], held, req, boot_rel, end)"),
+    ("wire_restart: the wrong request", "req = round(cmds[q] - keyon_wire, 4) if q is not None else None",
+     "req = round(cmds[0] - keyon_wire, 4) if q is not None else None"),
+    ("wire_restart: the end at the first frame", "end = round(sent_wire[-1][0] - keyon_wire, 4)",
+     "end = round(sent_wire[0][0] - keyon_wire, 4)"),
+    ("wire_restart: no frames on the wire not VOID", '"restart_verdict": "VOID: the gate windows not placed',
+     '"restart_verdict": "as specified: the gate windows not placed'),
 ]
 
 

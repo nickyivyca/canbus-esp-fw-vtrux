@@ -53,6 +53,12 @@ live_after_contactors_wire_s place them on the witness's wire times (on_wire, wi
 live_from_first_frame_s already is: a replay that runs late moves them. replay_lag records how
 late the replay ran against the capture's timing, and capture_load the capture's own demand on
 the 500 kbit/s bus. With --reboot-at, post_to_boot_s is the POST's send to the boot.
+From 2026-12-02 (gen-inhibit reviewer, batch item 3) restart_verdict is judged on the wire
+(wire_restart): the gate-closed windows (gate_closed_windows_wire_s), the first request
+(first_request_wire_rel_s) and the replay's end are placed on the witness's wire times, as live
+and the boot already are. The verdict on the capture's timing is kept beside it as
+restart_verdict_capture_timing, not judged. Without every sent frame on the wire the verdict is
+VOID (A3 counts only runs with every frame found).
 """
 import argparse
 import gzip
@@ -335,6 +341,26 @@ def restart_verdict(golive, live_rel, windows, held, request_at, boot_rel, end_r
                 "after the boot at %.3f s" % (usable[0][1] - usable[0][0], usable[0][0], boot_rel))
     return "as specified: never live; booted at %.3f s, no gate-open span over %.1f s after it" % (
         boot_rel, NEVER_LIVE_MARGIN_S)
+
+
+def wire_restart(sent_wire, pt_db, epri_db, keyon_wire, golive, live_rel, held, boot_rel):
+    """restart_verdict on the wire (gen-inhibit reviewer, 2026-12-01 and 2026-12-02, batch item 3):
+    the gate-closed windows, the first request and the replay's end are placed on the witness's
+    wire times (on_wire), in s from the replay's first frame on the wire, as live_rel and
+    boot_rel already are. Returns {"gate_closed_windows_wire_s", "first_request_wire_rel_s",
+    "end_wire_s", "restart_verdict"}; without every sent frame on the wire the windows are
+    None and the verdict is VOID."""
+    if not sent_wire or keyon_wire is None:
+        return {"gate_closed_windows_wire_s": None, "first_request_wire_rel_s": None, "end_wire_s": None,
+                "restart_verdict": "VOID: the gate windows not placed on the wire (the witness did not "
+                                   "place every sent frame)"}
+    win, q = gate_closed_windows(sent_wire, pt_db, epri_db)
+    win = [(round(a - keyon_wire, 4), round(b - keyon_wire, 4)) for a, b in win]
+    cmds = [t for t, i, _d, _x in sent_wire if i == 0x051]
+    req = round(cmds[q] - keyon_wire, 4) if q is not None else None
+    end = round(sent_wire[-1][0] - keyon_wire, 4)
+    return {"gate_closed_windows_wire_s": win, "first_request_wire_rel_s": req, "end_wire_s": end,
+            "restart_verdict": restart_verdict(golive, live_rel, win, held, req, boot_rel, end)}
 
 
 def after_last_reboot(reads):
@@ -713,9 +739,8 @@ def main():
         # 2026-10-10; condition 2 from 2026-11-30)
         import cantools
         epri = cantools.database.load_file(gi_paths.vehicle_dbc("epri-pt-bus.dbc"), strict=False)
-        win, q = gate_closed_windows(
-            sent, cantools.database.load_file(gi_paths.vehicle_dbc("vtrux-powertrain-experimental.dbc"),
-                                                strict=False), epri)
+        pt = cantools.database.load_file(gi_paths.vehicle_dbc("vtrux-powertrain-experimental.dbc"), strict=False)
+        win, q = gate_closed_windows(sent, pt, epri)
         f0 = frames[0][0]               # the capture's first frame: the key-on edge
         win = [(round(x - f0, 4), round(y - f0, 4)) for x, y in win]
         c2 = contactors_open_at(sent, epri)
@@ -726,12 +751,19 @@ def main():
         held = held_first_request(r.get("vcm_times") or [], after_boot, q)
         # condition 2 and the first request on the wire (gen-inhibit reviewer, 2026-12-01): the
         # fields above are on the capture's timing, which a late replay does not keep
-        rec.update(wire_gate(on_wire(sent, rep), epri, q, keyon_wire, live_wire))
+        sw = on_wire(sent, rep)
+        rec.update(wire_gate(sw, epri, q, keyon_wire, live_wire))
         rec.update({"gate_closed_windows_s": win, "first_request_s": request_at, "held_first_request": held,
-                    "live_inside_closed_window": live_in_closed(rec["live_from_first_frame_s"], win),
-                    "restart_verdict": restart_verdict(rec["golive_verdict"], rec["live_from_first_frame_s"], win,
-                                                       held, request_at, rec["restart_from_first_frame_s"],
-                                                       round(frames[-1][0] - f0, 4))})
+                    # the capture's timing, recorded beside the verdict on the wire (2026-12-02)
+                    "restart_verdict_capture_timing": restart_verdict(
+                        rec["golive_verdict"], rec["live_from_first_frame_s"], win, held, request_at,
+                        rec["restart_from_first_frame_s"], round(frames[-1][0] - f0, 4))})
+        # the verdict on the wire (gen-inhibit reviewer, 2026-12-02, batch item 3): the windows,
+        # the request and the end where the witness saw them, as live and the boot are
+        rec.update(wire_restart(sw, pt, epri, keyon_wire, rec["golive_verdict"], rec["live_from_first_frame_s"],
+                                held, rec["restart_from_first_frame_s"]))
+        rec["live_inside_closed_window"] = live_in_closed(rec["live_from_first_frame_s"],
+                                                          rec["gate_closed_windows_wire_s"] or [])
     path = os.path.join(runs, "autoarm_%s.json" % stamp)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(rec, fh, indent=1)
@@ -739,7 +771,8 @@ def main():
               "boot_to_live_s", "out1_to_boot_s", "out1_to_live_s", "restart_from_first_frame_s",
               "live_from_first_frame_s", "contactors_open_s", "contactors_open_wire_s", "first_request_wire_s",
               "live_after_contactors_wire_s", "post_to_boot_s", "replay_lag", "capture_load", "device_0x051_after_boot",
-              "golive_verdict", "first_request_s", "held_first_request", "restart_verdict", "clock_offset_s",
+              "golive_verdict", "first_request_s", "first_request_wire_rel_s", "held_first_request",
+              "restart_verdict_capture_timing", "restart_verdict", "clock_offset_s",
               "verdict"):
         print(k, rec.get(k))
     print("replay_sends", rec.get("replay_sends"), "witness_errors", rec.get("witness_errors"),

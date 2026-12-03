@@ -35,7 +35,9 @@ Cases (--case):
       gate-closed window, now with condition 2; the first request held when live before
       it; a run that never goes live has no gate-open span over 1.0 s after its boot),
       which takes in condition 9, and when unpowered before the on. Recorded: key-on -> live
-      and the OUT1 offset reached, per offset.
+      and the OUT1 offset reached, per offset. Since 2026-12-02 (gen-inhibit reviewer, batch
+      item 3) restart_verdict places the gate windows, the first request and the replay's
+      end on the witness's wire times (autoarm_boot_to_live.wire_restart).
   B   condition 5 with a power cut: truck_passive2.log 0-70 s (the generator requested from
       5.7 s), the output off at 27 s for 2 s; 2 runs. Each passes on --expect-no-live's
       verdict (armed, mode 3, after the boot; never inhibit_live; 0 device 0x051 after the
