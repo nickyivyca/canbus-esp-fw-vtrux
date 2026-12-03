@@ -443,22 +443,35 @@ class Poller(threading.Thread):
             self.stop_flag.wait(self.every)
 
 
-def play(can, bus, parsed, t0p, sent):
-    """Frames at their scenario times on the PCAN. t0p: perf_counter at t = 0."""
-    for t_us, ident, hexs in parsed["frames"]:
-        target = t0p + t_us / 1e6
-        while True:
-            left = target - time.perf_counter()
-            if left <= 0:
-                break
-            if left > 0.002:
-                time.sleep(left - 0.002)
+def play(can, bus, parsed, t0p, sent, pacer=None):
+    """Frames at their scenario times on the PCAN. t0p: perf_counter at t = 0. Paced by canbench's
+    replay.pace (port step 4, the gen-inhibit reviewer's batch of 2026-12-02, item 4): the absolute
+    schedule from t0p, sleeping to 2 ms before each frame, then spinning ("hybrid", spin_s 0.002, the
+    wait this function had). Each send is recorded in sent as before, (time.time(), id, hex, 1 or 0); a
+    refused send is caught here, so pace counts none. pacer: canbench.replay (kvaser_bus.replay() by
+    default; the tests give their own). Returns pace's PaceResult (lag, catch-up, elapsed)."""
+    R = pacer or __import__("kvaser_bus").replay()
+
+    def send(item):
+        ident, hexs = item
         msg = can.Message(arbitration_id=ident, data=bytes.fromhex(hexs), is_extended_id=False)
         try:
             bus.send(msg, timeout=0.2)
             sent.append((time.time(), ident, hexs, 1))
         except Exception:
             sent.append((time.time(), ident, hexs, 0))
+
+    return R.pace([(t_us / 1e6, (ident, hexs)) for t_us, ident, hexs in parsed["frames"]], send,
+                  t0=t0p, wait="hybrid", spin_s=0.002)
+
+
+def pace_record(res):
+    """canbench's PaceResult as the record keeps it: how late the pacer called send (first and largest, s),
+    the frames already due when the previous send returned, the longest send, and how it ended. Recorded,
+    not judged."""
+    keys = ("sent", "failed", "start_lag_s", "max_lag_s", "max_send_s", "catchup", "elapsed_s", "ended")
+    return {k: (round(getattr(res, k), 6) if isinstance(getattr(res, k, None), float) else getattr(res, k, None))
+            for k in keys}
 
 
 def poster(LF, modes, t0p, posts):
@@ -637,7 +650,7 @@ def run_case(can, LF, info, parsed, power, stamp):
         rec["t0_epoch"] = time.time() + 0.5
         th = threading.Thread(target=poster, args=(LF, parsed["modes"], t0p, posts), daemon=True)
         th.start()
-        play(can, pc, parsed, t0p, sent)
+        rec["pace"] = pace_record(play(can, pc, parsed, t0p, sent))
         while time.perf_counter() < t0p + parsed["end"] / 1e6:
             time.sleep(0.01)
         th.join(timeout=10.0)
