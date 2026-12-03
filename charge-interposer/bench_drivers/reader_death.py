@@ -23,7 +23,10 @@ the VOID lines stay ours):
     Death(name)   a reader_guard.ReaderRecord with this harness's verdict
                   on it: .lost (the first exception was MissedFrames) and
                   .void_line(tag), the VOID line its check prints
-    DIED          the verdict of a boot or phase whose reader died: neither
+    death_of(record)
+                  a Death with every field of a ReaderRecord, such as the
+                  one a ForkedReader ships from its child (2026-12-02)
+    DIED         the verdict of a boot or phase whose reader died: neither
                   True (PASS) nor False (FAIL), and distinct from None,
                   which some drivers already use for a VOID whose premise
                   was not met
@@ -122,6 +125,18 @@ def Death(name):
                 return head + " died" + at + "a reader that dies is not a product result"
         _DEATH = _Death
     return _DEATH(name)
+
+
+def death_of(record):
+    """A Death with every field of a canbench ReaderRecord: the record a
+    ForkedReader ships from its child (a plain ReaderRecord) given this
+    harness's verdict (.lost, .void_line). bench_hold12's PCAN sender drain
+    reads in a fork child from 2026-12-02 (the charge-interposer reviewer,
+    item 2: its drain thread lost frames beside the 2,000 fps offer)."""
+    d = Death(record.name)
+    for k in rg().ReaderRecord.FIELDS:
+        setattr(d, k, getattr(record, k))
+    return d
 
 
 def undrained(src):
@@ -411,6 +426,21 @@ def self_test():
     stop2.set()
     th2.join(2.0)
     check(not th2.is_alive() and d2.error is None, "the stop event ends it")
+    # death_of: a plain ReaderRecord (a ForkedReader's, from its child) as a
+    # Death, every field kept
+    rec = RG.ReaderRecord("pcan sender's drain")
+    rec.record(RG.MissedFrames("frames lost", "error frame 0x00000004 reports frames lost"))
+    rec.rows, rec.states, rec.extra = 7, 2, {"k": 1}
+    dd = death_of(rec)
+    check(isinstance(dd, type(Death("x"))) and dd.lost and all(
+        getattr(dd, k) == getattr(rec, k) for k in RG.ReaderRecord.FIELDS),
+        "death_of: a ReaderRecord as a Death, every field kept, the loss marked")
+    check(dd.void_line().startswith("VOID: the pcan sender's drain reader lost "
+                                    "frames at host %.3f" % rec.t),
+          "death_of: its VOID line names the reader, the loss and its time: %s"
+          % dd.void_line()[:90])
+    check(death_of(RG.ReaderRecord("kvaser")).error is None,
+          "death_of: a clean record stays clean")
     check(DIED not in (True, False, None), "DIED is not PASS, FAIL or None")
     check(rg() is RG, "rg() loads canbench.reader_guard once")
 
@@ -467,6 +497,12 @@ MUTANTS = [
     ("undrained: GuardedReader not looked at",
      "READERS = (\"read_loop\", \"GuardedReader\", \"ForkedReader\")",
      "READERS = (\"read_loop\", \"ForkedReader\")"),
+    ("death_of: the record's fields not copied",
+     "    for k in rg().ReaderRecord.FIELDS:\n        setattr(d, k, getattr(record, k))",
+     "    for k in ():\n        setattr(d, k, getattr(record, k))"),
+    ("death_of: the error kept, its type dropped",
+     "    for k in rg().ReaderRecord.FIELDS:",
+     "    for k in [f for f in rg().ReaderRecord.FIELDS if f != \"exc_type\"]:"),
     ("report_bus never raises its then",
      "        if then is not None:\n            raise then",
      "        if False:\n            raise then"),

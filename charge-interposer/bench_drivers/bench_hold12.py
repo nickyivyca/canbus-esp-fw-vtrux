@@ -621,6 +621,68 @@ def _synth(n_run=50400, pre_s=6.0, pre_jitter=None, run_gap=0.0005,
     return veh, chg, serial, dump, t_pre0, t_pre1, t_id0, t_id1
 
 
+SPIN_FRAMES = 4000                   # 8 bytes each: 32,000 bytes, under a pipe's 64 KiB
+
+
+def drain_spin_self_test(check, spin_s=1.0):
+    """The PCAN sender's drain keeps reading while this process spins with
+    the interpreter lock held, as bench_offer's wait does at 2,000 fps (the
+    charge-interposer reviewer's item 2, 2026-12-02). The stand-in bus reads
+    8-byte records from a pipe, pre-filled with SPIN_FRAMES; its recv waits
+    in select and reads with os.read, both of which release the lock, as
+    the PCAN's recv does. After spin_s of spinning, at most a tenth may be
+    left unread. A drain thread in this process reads one record per
+    switch interval or slower, so nearly all are left."""
+    import fcntl
+    import select
+    import termios
+    import can
+    import reader_death
+    r, w = os.pipe()
+    try:
+        os.write(w, bytes(8 * SPIN_FRAMES))
+
+        class PipeBus(object):
+            def recv(self, timeout=None):
+                if not select.select([r], [], [], timeout or 0.0)[0]:
+                    return None
+                os.read(r, 8)
+                return can.Message(arbitration_id=ID, is_extended_id=True, data=b"")
+        rd = start_drain(PipeBus())
+        t_end = time.perf_counter() + spin_s
+        while time.perf_counter() < t_end:
+            pass
+        n = bytearray(4)
+        fcntl.ioctl(r, termios.FIONREAD, n)
+        left = int.from_bytes(n, sys.byteorder) // 8
+        death = end_drain(rd)
+        check(left <= SPIN_FRAMES // 10 and death.error is None,
+              "the PCAN sender's drain beside a spinning offer: %d of %d records "
+              "left unread after %.1f s, no error (%s)"
+              % (left, SPIN_FRAMES, spin_s, death.error))
+        RG = reader_death.rg()
+        check(isinstance(rd, RG.ForkedReader),
+              "the drain is a ForkedReader: %s" % type(rd).__name__)
+        # a drain that does not start (no fork here): its VOID line, not a
+        # silent drain
+        saved = RG.ForkedReader.start
+
+        def no_fork(self):
+            raise RG.ReaderGuardError("ForkedReader needs fork (POSIX)")
+        RG.ForkedReader.start = no_fork
+        try:
+            d0 = end_drain(start_drain(PipeBus()))
+        finally:
+            RG.ForkedReader.start = saved
+        check(bool(d0.error) and "needs fork" in d0.error and d0.void_line()
+              .startswith("VOID: the pcan sender's drain reader died"),
+              "a drain that does not start gives its VOID line: %s"
+              % (d0.void_line()[:80] if d0.error else None))
+    finally:
+        os.close(r)
+        os.close(w)
+
+
 def sender_drain_self_test(check):
     """proc_identifier in this process, its PCAN a stand-in for the bus
     opened with bus states reported (reader_death.report_bus): a drain that
@@ -646,15 +708,12 @@ def sender_drain_self_test(check):
             adapter_roles.pcanfd_report = opener
 
             class Go(object):
-                """go: the pacer's busy loop holds the GIL, so the stand-in
-                rows are all read before it starts (the real recv waits in
-                the driver, without the GIL)."""
+                """go: a short wait, so the drain's fork child has read the
+                stand-in rows (it reads its own copy of them, so the
+                parent's list never empties)."""
 
                 def wait(self):
-                    t_end = time.monotonic() + 5.0
-                    while buses[-1].left and time.monotonic() < t_end:
-                        time.sleep(0.01)
-                    time.sleep(0.1)
+                    time.sleep(0.3)
             go, done = Go(), threading.Event()
             p = os.path.join(d, "sent_%s.json" % lost)
             proc_identifier(go, done, p, 0.3)
@@ -975,6 +1034,7 @@ def self_test():
           "the Kvaser sender takes no error frames and sends through kvaser_send (Q2)")
     gate_self_test(check)
     sender_drain_self_test(check)
+    drain_spin_self_test(check)
     # 2026-11-23, the reviewer's reader_guard ruling: drain=False, explicit
     import reader_death
     reader_death.drain_check(__file__, check)
@@ -1018,6 +1078,45 @@ def gap_stats(gaps_ms, nominal_ms):
                 / float(len(g)))
 
 
+DRAIN_NAME = "pcan sender's drain"
+
+
+def start_drain(bus):
+    """The PCAN sender's drain, started: can-tools'
+    canbench.reader_guard.ForkedReader over `bus`, drain=False, its rows
+    screened in the child and dropped. -> the reader. A reader that does
+    not start has the exception in its record, so end_drain gives its VOID
+    line. The child has its own interpreter lock (the charge-interposer
+    reviewer's item 2, 2026-12-02). The drain was a thread of the sender's
+    process, and at 2,000 fps bench_offer's wait always spins (each pass is
+    0.5 ms apart, under its 2 ms spin), holding the lock: the thread then
+    read about one frame per switch interval (5 ms). In bench_item3_66b97fdd
+    and bench_item3b_66b97fdd the PCAN driver's receive queue (2,000 frames)
+    overflowed 9-12 s into the run (kernel "lost: err -28"), the drain read
+    the overrun row, and switch-loss was VOID both times with a clean
+    resource record. The parent must not read `bus` while the child runs;
+    it only sends."""
+    import reader_death
+    rd = reader_death.rg().ForkedReader(DRAIN_NAME, bus, on_row=lambda m: None,
+                                        read_s=0.05, drain=False)
+    try:
+        rd.start()
+    except Exception as exc:                               # noqa: BLE001
+        rd.record.record(exc)
+    return rd
+
+
+def end_drain(rd, timeout=2.0):
+    """Stop the drain and wait for its child's end message (up to timeout
+    s; a child still running then is killed and recorded as hung). -> its
+    record as a reader_death.Death, so .error and .void_line() give the
+    summary's "reader"."""
+    import reader_death
+    rd.stop()
+    rd.join(timeout)
+    return reader_death.death_of(rd.record)
+
+
 def proc_identifier(go, done, out_path, seconds):
     """The PCAN sends the identifier, paced, when `go` is set. Its drain
     reads under reader_death's guard, the PCAN opened with bus states
@@ -1032,11 +1131,12 @@ def proc_identifier(go, done, out_path, seconds):
     it stops at the first read after stop, as before. The offer is
     bench_offer's (can-tools' pace, ended by time at t0 + seconds, since
     2026-11-23: the reviewer's pace ruling), so t1, the judged run window's
-    end, is where it was with bench_pacer however late the sends run."""
+    end, is where it was with bench_pacer however late the sends run.
+    From 2026-12-02 the drain reads in a fork child (start_drain), not in a
+    thread of this process."""
     import can
     import adapter_roles
     import bench_offer
-    import reader_death
     prio = above_normal()
     # role pcanfd (shared/bench SPEC section 8, 2026-11-18)
     bus = adapter_roles.pcanfd_report(BITRATE, auto_reset=True)
@@ -1048,22 +1148,13 @@ def proc_identifier(go, done, out_path, seconds):
 
     def send():
         bus.send(msg, timeout=0.05)
-    stop = threading.Event()
-    death = reader_death.Death("pcan sender's drain")
-    RG = reader_death.rg()
-
-    def drain():
-        # what it reads is screened, then dropped
-        RG.read_loop(bus, death, stop, lambda m: None, read_s=0.05, drain=False)
-    th = threading.Thread(target=drain, daemon=True)
-    th.start()
+    rd = start_drain(bus)            # forked before any thread of this process
     bench_offer.rp()                 # canbench loaded before go, not in the offer
     go.wait()
     t0 = time.perf_counter()
     off = bench_offer.offer(send, ID_RATE, seconds, seq_writer=seq_writer)
     t1 = time.perf_counter()
-    stop.set()
-    th.join(timeout=1.0)
+    death = end_drain(rd)
     json.dump(dict(sent=off.sent, errs=off.errs, first_err=off.first_err,
                    t0=t0, t1=t1, max_lag_ms=off.max_lag_ms, priority=prio,
                    sender_gaps=gap_stats(off.sender_gaps_ms, NOMINAL_GAP_MS),
@@ -1517,15 +1608,27 @@ MUTANTS = [
     ("the PCAN sends again", "    pv = ctx.Process(target=proc_identifier_kvaser, args=(",
      "    pv = ctx.Process(target=proc_identifier, args=("),
     # 2026-11-20, the reviewer's PCAN item 2
-    ("PCAN item 2: the sender's drain unscreened",
-     "        RG.read_loop(bus, death, stop, lambda m: None, read_s=0.05, drain=False)",
-     "        RG.guard(death, stop, lambda: bus.recv(0.05))"),
+    ("PCAN item 2: the sender's drain marks an overrun and reads on",
+     "                                        read_s=0.05, drain=False)",
+     "                                        read_s=0.05, drain=False, on_missed=\"mark\")"),
     # 2026-11-23, the reviewer's reader_guard ruling
-    ("reader_guard: the sender's drain unguarded",
-     "        RG.read_loop(bus, death, stop, lambda m: None, read_s=0.05, drain=False)",
-     "        while not stop.is_set():\n            RG.screen(bus, bus.recv(0.05), death)"),
     ("reader_guard: the sender's drain drains after stop",
-     "lambda m: None, read_s=0.05, drain=False)", "lambda m: None, read_s=0.05, drain=True)"),
+     "                                        read_s=0.05, drain=False)",
+     "                                        read_s=0.05, drain=True)"),
+    # 2026-12-02, the reviewer's item 2: the drain in a fork child
+    ("item 2: the sender's drain a thread of the sender's process again",
+     "    rd = reader_death.rg().ForkedReader(DRAIN_NAME, bus, on_row=lambda m: None,",
+     "    rd = reader_death.rg().GuardedReader(DRAIN_NAME, bus, on_row=lambda m: None,"),
+    ("item 2: a drain that does not start leaves no record",
+     "    except Exception as exc:                               # noqa: BLE001\n"
+     "        rd.record.record(exc)\n    return rd",
+     "    except Exception as exc:                               # noqa: BLE001\n"
+     "        pass\n    return rd"),
+    ("item 2: the drain never told to stop",
+     "    rd.stop()\n    rd.join(timeout)", "    rd.join(timeout)"),
+    ("item 2: the child's record not taken",
+     "    return reader_death.death_of(rd.record)",
+     "    return reader_death.Death(rd.record.name)"),
     ("PCAN item 2: the sender's drain death not in the summary",
      "                   reader=death.void_line() if death.error else None),",
      "                   reader=None),"),
@@ -1545,13 +1648,13 @@ MUTANTS = [
     ("pace: the identifier's offer by schedule alone (until_s), not by time",
      "    go.wait()\n    t0 = time.perf_counter()\n"
      "    off = bench_offer.offer(send, ID_RATE, seconds, seq_writer=seq_writer)\n"
-     "    t1 = time.perf_counter()\n    stop.set()\n",
+     "    t1 = time.perf_counter()\n    death = end_drain(rd)\n",
      "    go.wait()\n    t0 = time.perf_counter()\n"
      "    off = bench_offer.Offered(bench_offer.rp().pace(\n"
      "        ((k / ID_RATE, k) for k in range(int(ID_RATE * seconds))),\n"
      "        lambda k: (seq_writer(k), send()), until_s=seconds),\n"
      "        int(ID_RATE * seconds), 0, None, [], ID_RATE, 1, seconds)\n"
-     "    t1 = time.perf_counter()\n    stop.set()\n"),
+     "    t1 = time.perf_counter()\n    death = end_drain(rd)\n"),
     ("pace: the PCAN sender's gaps not the offer's",
      "                   sender_gaps=gap_stats(off.sender_gaps_ms, NOMINAL_GAP_MS),\n"
      "                   reader=",

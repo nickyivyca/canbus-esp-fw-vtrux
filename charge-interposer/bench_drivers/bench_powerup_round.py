@@ -49,8 +49,10 @@ attempts that finished on the wire, with u + t <= 1.
 2026-10-22 (user ruling, relayed by the reviewer, after the u1t1
 discriminator): u <= 1 and t <= 1 independently; u + t <= 1 is dropped.
 --strict-port is the ported image's rule (port requirement (f)): u must be
-0, t <= 1. Off by default on the Arduino baseline, and no suite line passes
-it (the suite's own test pins that).
+0, t <= 1. Off by default (the Arduino baseline's rule). From 2026-12-02 the
+suite's powerup-round-noack passes it, and no other suite line does (the
+suite's test_strict_port_on pins that): the reviewer's judged check of
+shared/twai_port T18 on the bridge's T14 switch.
 
 Since 2026-11-19 (the charge-interposer reviewer's PCAN ruling 1): the
 witness reads under reader_death.guard, so a recv that raises (python-can

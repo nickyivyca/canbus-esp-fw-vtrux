@@ -501,20 +501,34 @@ def script_judge(run):
     printed a VOID verdict (its premise was not met), else FAIL. FAIL /
     VOID lines go in the detail. A PASS's detail carries the script's last
     RESULT line, if it printed one (the reviewer's sweep ruling 1,
-    2026-11-21: usb-host's result names its VOID boot count)."""
+    2026-11-21: usb-host's result names its VOID boot count).
+
+    Exit code 3 is the bench scripts' VOID exit, so it is VOID even with
+    FAIL lines: those lines were measured on a failed premise and are put
+    in the detail as not judged. FAIL comes only from exit code 1, so a
+    KnownFail entry matches only a script's FAIL exit (the reviewer,
+    2026-12-02: b-witness/switch-loss's VOID, rc 3, showed as KNOWN-FAIL in
+    bench_item3_66b97fdd). Any other exit code (2: refused or usage; a
+    signal) with no VOID line is ERROR."""
     if run.rc is None:
         return Result(Verdict.ERROR, detail="no exit code (killed)")
     fails = _lines(run, r"^\s*(FAIL|VOID)\b")
+    voids = [ln for ln in fails if ln.startswith("VOID")]
+    fail_only = [ln for ln in fails if ln.startswith("FAIL")]
     if run.rc == 0:
-        voids = [ln for ln in fails if ln.startswith("VOID")]
         if voids and not _lines(run, r"^\s*PASS\b"):
             return Result(Verdict.VOID, detail="rc=0 but every verdict "
                           "VOID: %s" % "; ".join(voids[:3]))
         res = _lines(run, r"^\s*RESULT:")
         return Result(Verdict.PASS, detail="rc=0" + ("; " + res[-1] if res else ""))
-    if any(ln.startswith("VOID") for ln in fails) and \
-            not any(ln.startswith("FAIL") for ln in fails):
-        return Result(Verdict.VOID, detail="; ".join(fails[:3]))
+    if run.rc == 3:
+        return Result(Verdict.VOID, detail="rc=3; %s" % "; ".join(
+            voids[:3] + ["not judged: " + ln for ln in fail_only[:3]]))
+    if voids and not fail_only:
+        return Result(Verdict.VOID, detail="; ".join(voids[:3]))
+    if run.rc != 1:
+        return Result(Verdict.ERROR, detail="rc=%d, not a FAIL exit (1); %s"
+                      % (run.rc, "; ".join(fails[:3])))
     return Result(Verdict.FAIL, detail="rc=%d; %s" % (run.rc, "; ".join(fails[:3])))
 
 
@@ -1330,9 +1344,13 @@ def bench(settings):
         bpy("powerup-round-ack", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "ack", "--boots", "5",
              "--wican-state", ws, "--out", "{outdir}"]),
+        # --strict-port from 2026-12-02 (the reviewer: tracker item (f),
+        # user 2026-10-22; shared/twai_port T18 on the bridge's T14
+        # switch): the board's count equals the witness's attempts up to
+        # the last valid one (u = 0), at most one cut attempt (t <= 1)
         bpy("powerup-round-noack", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "noack", "--boots", "3",
-             "--wican-state", ws, "--out", "{outdir}"]),
+             "--strict-port", "--wican-state", ws, "--out", "{outdir}"]),
         bpy("powerup-round-com3", "bench_powerup_round.py",
             ["--port", "{serial_port}", "--mode", "com3",
              "--wican-state", ws, "--out", "{outdir}"],

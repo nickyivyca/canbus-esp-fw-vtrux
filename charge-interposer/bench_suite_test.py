@@ -168,8 +168,29 @@ def test_script_judge():
     assert _v(j(_run("VOID  premise not met\n", 1))) == [Verdict.VOID]
     assert _v(j(_run("VOID  a\nFAIL  b\n", 1))) == [Verdict.FAIL], \
         "a FAIL beside a VOID is a FAIL"
-    assert _v(j(_run("", 3))) == [Verdict.FAIL], "rc 3, no lines: FAIL"
     assert _v(j(_run("", None))) == [Verdict.ERROR], "killed: ERROR"
+    # the reviewer, 2026-12-02: a VOID shows as VOID, and only exit code 1
+    # is a FAIL, so a KnownFail entry matches only a FAIL exit
+    # (bench_item3_66b97fdd: switch-loss printed FAIL lines beside its
+    # VOID, exited 3, and the index showed KNOWN-FAIL)
+    assert _v(j(_run("", 3))) == [Verdict.VOID], "rc 3, no lines: VOID"
+    sl = ("FAIL: 7 identifier frame(s) lost, all within 5 ms of a switch\n"
+          "VOID: the pcan reader lost frames (MissedFrames)\n")
+    r = j(_run(sl, 3))
+    assert r.verdict == Verdict.VOID, "rc 3 with FAIL lines is VOID"
+    assert r.detail == ("rc=3; VOID: the pcan reader lost frames "
+                        "(MissedFrames); not judged: FAIL: 7 identifier "
+                        "frame(s) lost, all within 5 ms of a switch"), r.detail
+    assert _v(j(_run("FAIL: 7 lost\n", 3))) == [Verdict.VOID], \
+        "rc 3 with a FAIL line and no VOID line is VOID"
+    assert _v(j(_run("", 1))) == [Verdict.FAIL], "rc 1, no lines: FAIL"
+    assert _v(j(_run("REFUSED: --seconds 60\n", 2))) == [Verdict.ERROR], \
+        "rc 2 (refused) is ERROR, not FAIL"
+    assert _v(j(_run("FAIL: x\n", 2))) == [Verdict.ERROR], \
+        "rc 2 with a FAIL line is ERROR, not FAIL"
+    assert _v(j(_run("", -9))) == [Verdict.ERROR], "a signal is ERROR"
+    assert _v(j(_run("VOID: the Innomaker did not open\n", 2))) == \
+        [Verdict.VOID], "rc 2 with only a VOID line stays VOID"
     noread = ("noread_ack_01: premise NOT met\n"
               "  VOID noread_ack_01: VOID: no hole in the board's t= sequence\n"
               "  VOID noread_ack_02: VOID: no hole in the board's t= sequence\n")
@@ -2660,13 +2681,15 @@ def test_reopen_skip():
         "Access denied" in c.skip, "not a skip naming the defect: %r" % c.skip
 
 
-def test_strict_port_off():
-    """No suite line passes bench_powerup_round's --strict-port, the ported
-    image's no-ACKer rule (u must be 0, port requirement (f)): the current
-    product is judged by the default, u <= 1 and t <= 1 independently (user
-    ruling 2026-10-22, relayed by the reviewer). bench_usb_host's no-ACKer
-    boots score through bench_powerup_round too, with its own options, so
-    it must have no such switch either."""
+def test_strict_port_on():
+    """The no-ACKer power-up check, and no other suite line, passes
+    bench_powerup_round's --strict-port, the ported image's no-ACKer rule:
+    u must be 0, t <= 1 (tracker item (f), user 2026-10-22; shared/twai_port
+    T18; the reviewer, 2026-12-02, on the bridge's T14 adoption). Until
+    2026-12-02 no suite line passed it: the Arduino baseline was judged by
+    the default, u <= 1 and t <= 1 independently. bench_usb_host's no-ACKer
+    boots score through bench_powerup_round with its own options and have
+    no such switch."""
     art = _drivers()
     src = open(os.path.join(art, "bench_powerup_round.py"),
                encoding="utf-8").read()
@@ -2676,23 +2699,33 @@ def test_strict_port_off():
                encoding="utf-8").read()
     assert "strict" not in usb, "bench_usb_host can set the strict mode"
     s, su = _all()
-    noack = []
+    noack, strict = [], []
     for name, suite in su.items():
         for g in suite.groups:
             for c in g.checks:
                 argv = [str(a) for a in c.argv]
-                assert not any("strict-port" in a for a in argv), \
-                    "%s/%s passes --strict-port" % (name, c.id)
+                if any("strict-port" in a for a in argv):
+                    strict.append(c.id)
+                    assert argv.count("--strict-port") == 1, \
+                        "%s/%s: --strict-port not a plain flag" % (name, c.id)
                 if argv and argv[0].endswith("bench_powerup_round.py") and \
                         _opt(argv, "--mode") == "noack":
                     noack.append(c.id)
     assert noack == ["powerup-round-noack"], \
         "the no-ACKer power-up check: %s" % noack
+    assert strict == ["powerup-round-noack"], \
+        "the lines passing --strict-port: %s" % strict
 
 
 def _add_arg(cid, arg):
     def fn(s):
         _check(s, cid).argv.append(arg)
+    return fn
+
+
+def _drop_arg(cid, arg):
+    def fn(s):
+        _check(s, cid).argv.remove(arg)
     return fn
 
 
@@ -2954,7 +2987,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_identify, test_pycache_ignored,
          test_usb_baselines, test_usb_stops, test_reopen_skip,
          test_script_coverage, test_shared_bench_tests,
-         test_harness_py_canfails, test_strict_port_off,
+         test_harness_py_canfails, test_strict_port_on,
          test_vport_listen, test_bench_argv, test_wican_board,
          test_scripts_in_tree, test_can_tools_record, test_runner_stage,
          test_m_lanes_host, test_idle_safe, test_adapters_by_role,
@@ -3597,6 +3630,39 @@ def _any_fail_text(run):
     return _ORIG["script_judge"](run)
 
 
+def _rc3_fail_beats_void(run):
+    """The judge before 2026-12-02: on exit code 3, a FAIL line beside a
+    VOID line is FAIL (bench_item3_66b97fdd's switch-loss, KNOWN-FAIL)."""
+    if run.rc == 3 and re.search(r"^\s*FAIL\b", run.log_text(), re.M):
+        return Result(Verdict.FAIL, detail="rc=3 FAIL line")
+    return _ORIG["script_judge"](run)
+
+
+def _rc3_no_lines_fail(run):
+    """Exit code 3 with no verdict line is FAIL (the judge before
+    2026-12-02)."""
+    if run.rc == 3 and not run.log_text().strip():
+        return Result(Verdict.FAIL, detail="rc=3")
+    return _ORIG["script_judge"](run)
+
+
+def _any_rc_is_fail(run):
+    """Every exit code but 0 and 3 is FAIL, so a refused run (2) or a
+    signal can match a KnownFail entry."""
+    r = _ORIG["script_judge"](run)
+    if r.verdict == Verdict.ERROR and run.rc is not None:
+        r.verdict = Verdict.FAIL
+    return r
+
+
+def _rc3_detail_drops_fails(run):
+    """A VOID on exit code 3 without its FAIL lines in the detail."""
+    r = _ORIG["script_judge"](run)
+    if run.rc == 3:
+        r.detail = r.detail.split("; not judged")[0]
+    return r
+
+
 def _check(s, cid):
     return next(c for g in s.groups for c in g.checks if c.id == cid)
 
@@ -3993,7 +4059,15 @@ MUTANTS = {
          "any FAIL text beats a VOID line (bench_vport's TEST FAULT, c40b)"),
         ("script_judge", _no_result_detail,
          "a PASS's detail without the RESULT line (usb-host's VOID boot "
-         "count, sweep ruling 1)")],
+         "count, sweep ruling 1)"),
+        ("script_judge", _rc3_fail_beats_void,
+         "rc 3: a FAIL line beside a VOID is FAIL (switch-loss KNOWN-FAIL, "
+         "bench_item3_66b97fdd)"),
+        ("script_judge", _rc3_no_lines_fail, "rc 3 with no lines is FAIL"),
+        ("script_judge", _any_rc_is_fail,
+         "rc 2 or a signal is FAIL, so a KnownFail can match it"),
+        ("script_judge", _rc3_detail_drops_fails,
+         "rc 3's detail drops the not-judged FAIL lines")],
     "test_usb_baselines": [
         ("bench", _wrap_suite("bench", _drop_baseline_dir("usb-host-close-ack")),
          "close-ack without --baseline-dir (a25e)"),
@@ -4066,10 +4140,14 @@ MUTANTS = {
         ("bench", _wrap_suite("bench", _skip_reason(
             "innomaker-rate-runs-reopen", "reviewer: later")),
          "a skip that does not name the 2026-10-14 defect")],
-    "test_strict_port_off": [
+    "test_strict_port_on": [
+        ("bench", _wrap_suite("bench", _drop_arg("powerup-round-noack",
+                                                 "--strict-port")),
+         "the no-ACKer power-up check judged by the Arduino baseline's rule "
+         "(u <= 1), not T18's strict form"),
         ("bench", _wrap_suite("bench", _add_arg("powerup-round-noack",
                                                 "--strict-port")),
-         "the no-ACKer power-up check under the ported image's rule"),
+         "--strict-port passed twice"),
         ("bench", _wrap_suite("bench", _add_arg("usb-host-baseline-noack",
                                                 "--strict-port")),
          "a bench_usb_host line passes --strict-port"),
