@@ -919,7 +919,10 @@ def test_suites():
     # 336: b-bridge/restart-stop and bench_restart_stop's self-test and
     #      can-fail (mcp2515_port M12, spec 2.3; the reviewer's adoption
     #      bench checks, 2026-12-02)
-    assert len(seen) == 336, "checks across the suites: %d" % len(seen)
+    # 339: b-bridge/veh-restart-stop and bench_veh_restart_stop's self-test
+    #      and can-fail (spec 2.3's restart rule, the vehicle side; the
+    #      reviewer's item 4, 2026-12-02)
+    assert len(seen) == 339, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1243,6 +1246,21 @@ def test_restart_stop_check():
     assert B._interposer_dir("bridge", {"images_dir": "/i", "images_src": "x"}) == \
         os.path.join("/i", "x", "bridge")
     assert B._interposer_dir("bridge", {}) is None
+    # veh-restart-stop (spec 2.3's restart rule, the vehicle side; the
+    # reviewer's item 4, 2026-12-02): the same setting and restore, its own
+    # driver and folder
+    cs = [c for c in g["b-bridge"].checks if c.id == "veh-restart-stop"]
+    assert len(cs) == 1 and cs[0].skip and "2.3 (restart" in cs[0].skip, cs
+    cs = [c for c in g2["b-bridge"].checks if c.id == "veh-restart-stop"]
+    assert len(cs) == 1 and not cs[0].skip, cs
+    v = [str(x) for x in cs[0].argv]
+    assert v[0].endswith("bench_drivers/bench_veh_restart_stop.py") and v[1] == "run" \
+        and v[v.index("--images") + 1] == "{restart_stop_images}" \
+        and v[v.index("--port") + 1] == "{serial_port}" \
+        and v[v.index("--out") + 1] == "{outdir}/veh_restart_stop" \
+        and v[v.index("--restore") + 1] == B._interposer_dir("bridge", s2), v
+    ids = [c.id for c in g2["b-bridge"].checks]
+    assert ids.index("veh-restart-stop") == ids.index("restart-stop") + 1, ids
 
 
 def test_boot_reset_checks():
@@ -3514,6 +3532,22 @@ def _restart_stop_always_skip(s):
     _check(s, "restart-stop").skip = "spec 2.3: mutant"
 
 
+def _veh_restore_witness(s):
+    c = _check(s, "veh-restart-stop")
+    if not c.skip:
+        c.argv[c.argv.index("--restore") + 1] = "/images/witness"
+
+
+def _veh_always_skip(s):
+    _check(s, "veh-restart-stop").skip = "spec 2.3 (restart: mutant"
+
+
+def _veh_runs_charger_driver(s):
+    c = _check(s, "veh-restart-stop")
+    if not c.skip:
+        c.argv[0] = c.argv[0].replace("bench_veh_restart_stop.py", "bench_restart_stop.py")
+
+
 def _interposer_dir_images_first(variant, settings):
     if settings.get("images_dir") and settings.get("images_src"):
         return os.path.join(settings["images_dir"], settings["images_src"], variant)
@@ -4289,6 +4323,12 @@ MUTANTS = {
          "restart-stop skipped with its setting there"),
         ("_interposer_dir", _interposer_dir_images_first,
          "the acceptance build's folder passed over for images_dir"),
+        ("bench", _wrap_suite("bench", _veh_restore_witness),
+         "veh-restart-stop restores another image than the group's bridge"),
+        ("bench", _wrap_suite("bench", _veh_always_skip),
+         "veh-restart-stop skipped with its setting there"),
+        ("bench", _wrap_suite("bench", _veh_runs_charger_driver),
+         "veh-restart-stop runs the charger side's driver"),
     ],
     "test_boot_reset_checks": [
         ("bench", _wrap_suite("bench", _drop_truck_boot_reset), "no boot-reset-0x15 on the truck"),

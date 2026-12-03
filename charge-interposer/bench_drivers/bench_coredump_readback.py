@@ -38,9 +38,20 @@ by this script (never by hand, never on a branch, never pushed):
   crash-b       the same, calling intp_fixture_crash_trap(), which runs
                 __builtin_trap() (an illegal instruction, not an abort);
   crash-b-keep  crash-b with CONFIG_ESP_COREDUMP_FLASH_NO_OVERWRITE=y, the
-                can-fail's fixture.
+                can-fail's fixture;
+  restart-noguard  not a crash: on any boot but a software restart, the
+                task waits 5 s and calls intp_fixture_restart_noguard(),
+                which calls __real_esp_restart_noos(). restart_guard G2
+                puts the guard on esp_restart_noos() through a link-time
+                wrap, so this is the software restart (rst:0xc) with only
+                the guard skipped; the image links only if the wrap is in
+                its link. bench_veh_restart_stop.py's can-fail (the
+                charge-interposer reviewer's Q4a ruling, 2026-12-02); the
+                coredump-readback check does not use it.
 A panic restart (esp_reset_reason() ESP_RST_PANIC) starts no crash task, so
-a fixture crashes once per other reset and then runs as the bridge. Every
+a crash fixture crashes once per other reset and then runs as the bridge;
+restart-noguard skips the task after a software restart (ESP_RST_SW)
+in the same way. Every
 esptool connection resets the board, so after one on a fixture the script
 reads the port for --settle-s before the next, and the dump is not being
 rewritten while it is read. The product bridge of the same commit is built
@@ -51,11 +62,12 @@ too, with no edits ("product").
              build.slice, from a clean worktree (its HEAD is the harness
              commit). A detached worktree interposer-tester-crashfix beside
              this one, at C. For each image in turn (product, crash-a,
-             crash-b, crash-b-keep): checked out at C, the fixture's edits
+             crash-b, crash-b-keep, restart-noguard): checked out at C, the
+             fixture's edits
              made and committed and its diff against C checked to be
              exactly those edits, the build folder removed, vtrux_tools.py
              build bridge; the map must name the image's crash function
-             and not the other (product: neither), and config/sdkconfig.json
+             and not the others (product: none), and config/sdkconfig.json
              must have ESP_COREDUMP_ENABLE_TO_FLASH true, _CHECK_BOOT false
              and _FLASH_NO_OVERWRITE false (crash-b-keep: true). Its files
              (flasher_args.json and the files it flashes, the ELF, the map,
@@ -115,13 +127,23 @@ SETUP = "void setup() {\n"
 CALL = "  intp_fixture_crash_start();\n"
 NOOV_OLD = "# CONFIG_ESP_COREDUMP_FLASH_NO_OVERWRITE is not set"
 NOOV_NEW = "CONFIG_ESP_COREDUMP_FLASH_NO_OVERWRITE=y"
-FUNCS = {"abort": "intp_fixture_crash_abort", "trap": "intp_fixture_crash_trap"}
-BODY = {"abort": "  abort();", "trap": "  __builtin_trap();"}
+FUNCS = {"abort": "intp_fixture_crash_abort", "trap": "intp_fixture_crash_trap",
+         "noguard": "intp_fixture_restart_noguard"}
+BODY = {"abort": "  abort();", "trap": "  __builtin_trap();",
+        "noguard": "  __real_esp_restart_noos();"}
+# restart-noguard: the real function behind restart_guard's link-time wrap
+DECL = {"noguard": ["extern \"C\" void __real_esp_restart_noos(void);"]}
+# the reset after which the task does not start, so the fixture restarts
+# once per other reset (a crash restarts as a panic, restart-noguard as a
+# software restart)
+SKIP_RESET = {"abort": "ESP_RST_PANIC", "trap": "ESP_RST_PANIC", "noguard": "ESP_RST_SW"}
+HEAD = {"noguard": "one unguarded software restart"}
 TASK = "fixture_crash"
 CRASH_DELAY_MS = 5000
 # name -> (crash kind or None, FLASH_NO_OVERWRITE on), in build order
 IMAGES = [("product", None, False), ("crash-a", "abort", False),
-          ("crash-b", "trap", False), ("crash-b-keep", "trap", True)]
+          ("crash-b", "trap", False), ("crash-b-keep", "trap", True),
+          ("restart-noguard", "noguard", False)]
 VARIANT = "bridge"
 BANNER = brf.BANNER
 WORKTREE = "interposer-tester-crashfix"
@@ -141,11 +163,12 @@ NO_LINK = ("Failed to connect", "could not open port", "No serial data received"
 # ---- the fixtures (pure) -------------------------------------------------------
 def crash_lines(kind):
     """The block the fixture puts before setup(), as lines."""
-    return ["// FIXTURE (bench_coredump_readback.py, never on a branch): one crash",
+    return ["// FIXTURE (bench_coredump_readback.py, never on a branch): %s"
+            % HEAD.get(kind, "one crash"),
             "#include <stdlib.h>",
             "#include \"esp_system.h\"",
             "#include \"freertos/FreeRTOS.h\"",
-            "#include \"freertos/task.h\"",
+            "#include \"freertos/task.h\""] + DECL.get(kind, []) + [
             "extern \"C\" __attribute__((noinline)) void %s(void) {" % FUNCS[kind],
             BODY[kind],
             "}",
@@ -155,7 +178,7 @@ def crash_lines(kind):
             "  vTaskDelete(NULL);",
             "}",
             "static void intp_fixture_crash_start(void) {",
-            "  if (esp_reset_reason() != ESP_RST_PANIC) {",
+            "  if (esp_reset_reason() != %s) {" % SKIP_RESET[kind],
             "    xTaskCreatePinnedToCore(intp_fixture_crash_task, \"%s\", 4096, NULL, 1, "
             "NULL, 1);" % TASK,
             "  }",
@@ -813,6 +836,35 @@ def self_test():
     check(fixture_texts(MAIN, SDK, "trap", False)[1] == SDK, "crash-b leaves sdkconfig alone")
     check("ESP_RST_PANIC" in m and "!= ESP_RST_PANIC" in m, "no crash after a panic restart")
     check("pdMS_TO_TICKS(5000)" in m, "the crash 5 s after setup() starts")
+    N = FUNCS["noguard"]
+    m3, s3 = fixture_texts(MAIN, SDK, "noguard", False)
+    check("  __real_esp_restart_noos();" in m3 and "abort();" not in m3
+          and "__builtin_trap" not in m3 and N in m3 and A not in m3 and B not in m3,
+          "restart-noguard calls the real esp_restart_noos() in its function")
+    check(m3.count("extern \"C\" void __real_esp_restart_noos(void);") == 1
+          and "__real_esp_restart_noos" not in m and "__real_esp_restart_noos" not in m2,
+          "restart-noguard declares the wrapped function's real symbol; the crashes do not")
+    check(m3.count("esp_restart_noos") == 2 and "esp_restart()" not in m3,
+          "restart-noguard calls no guarded restart")
+    check("!= ESP_RST_SW" in m3 and "ESP_RST_PANIC" not in m3,
+          "restart-noguard: no restart after its own software restart")
+    check(m3.replace("\n".join(crash_lines("noguard")) + "\n", "").replace(CALL, "") == MAIN
+          and s3 == SDK, "restart-noguard: nothing else in main.cpp or sdkconfig changes")
+    check("pdMS_TO_TICKS(5000)" in m3, "restart-noguard restarts 5 s after setup() starts")
+    check(("restart-noguard", "noguard", False) in IMAGES and IMAGES[-1][0] == "restart-noguard",
+          "the restart-noguard image is built, last")
+    check(fixture_diff_problems(_diff("noguard", False), "noguard", False) == [],
+          "restart-noguard: its own diff passes")
+    check(fixture_diff_problems(_diff("abort", False), "noguard", False) != [],
+          "crash-a's diff is refused as restart-noguard's")
+    mp_n = " .text.%s 0x42\n" % N
+    check(build_problems(mp_n, SDK_OK, "noguard", False) == [], "a restart-noguard build passes")
+    check(build_problems(" .text.%s 0x42\n" % A + mp_n, SDK_OK, "abort", False) != [],
+          "crash-a naming restart-noguard's function fails")
+    check(build_problems(mp_n, SDK_OK, None, False) != [],
+          "a product naming restart-noguard's function fails")
+    check(build_problems(" .text.%s 0x42\n" % A, SDK_OK, "noguard", False) != [],
+          "restart-noguard without its function fails")
     check(raises(fixture_texts, MAIN.replace(SETUP, "void setup(void) {\n"), SDK, "abort", False),
           "no setup() line is refused")
     check(raises(fixture_texts, MAIN + SETUP, SDK, "abort", False), "a doubled setup() is refused")
@@ -943,8 +995,21 @@ MUTANTS = [
     ("FLASH_NO_OVERWRITE left off", "    return main, (sdk.replace(NOOV_OLD, NOOV_NEW) if keep else sdk)",
      "    return main, sdk"),
     ("the panic restart guard dropped",
-     "            \"  if (esp_reset_reason() != ESP_RST_PANIC) {\",",
+     "            \"  if (esp_reset_reason() != %s) {\" % SKIP_RESET[kind],",
      "            \"  if (1) {\","),
+    ("restart-noguard skips after a panic restart, not its own",
+     "\"noguard\": \"ESP_RST_SW\"}", "\"noguard\": \"ESP_RST_PANIC\"}"),
+    ("restart-noguard calls the guarded restart",
+     "        \"noguard\": \"  __real_esp_restart_noos();\"}",
+     "        \"noguard\": \"  esp_restart_noos();\"}"),
+    ("restart-noguard without the real symbol's declaration",
+     "DECL = {\"noguard\": [\"extern \\\"C\\\" void __real_esp_restart_noos(void);\"]}",
+     "DECL = {}"),
+    ("restart-noguard not built",
+     "          (\"restart-noguard\", \"noguard\", False)]", "          ]"),
+    ("every kind's decl in every fixture",
+     "\"#include \\\"freertos/task.h\\\"\"] + DECL.get(kind, []) + [",
+     "\"#include \\\"freertos/task.h\\\"\"] + DECL[\"noguard\"] + ["),
     ("a missing or doubled edit text taken", "        if n != 1:\n            raise ValueError",
      "        if n > 1:\n            raise ValueError"),
     ("the diff's files not checked", "    if files != want_files:", "    if not files:"),

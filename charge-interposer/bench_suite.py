@@ -309,6 +309,9 @@ SELF_TESTS = [
     # 2026-12-02 (PST), the charger port's adoption: mcp2515_port M12 and
     # spec 2.3's restart sentence on the crash fixture (restart-stop)
     "bench_restart_stop",
+    # 2026-12-02 (PST), the reviewer's item 4: spec 2.3's restart rule on
+    # the vehicle side (veh-restart-stop)
+    "bench_veh_restart_stop",
 ]
 # Bench drivers whose --can-fail runs their self-test against each of their
 # MUTANTS (script_can_fail.py), run locally (test_script_coverage).
@@ -348,6 +351,9 @@ CAN_FAILS = [
     "bench_t19_probe",
     # 2026-12-02 (PST), restart-stop (mcp2515_port M12, spec 2.3)
     "bench_restart_stop",
+    # 2026-12-02 (PST), veh-restart-stop (spec 2.3's restart rule, the
+    # vehicle side; the reviewer's item 4)
+    "bench_veh_restart_stop",
 ]
 # A can-fail's timeout when it is not CAN_FAIL_TIMEOUT_S. bench_vport's ran
 # past 3600 s in run 69d8 (2026-11-21) after 83 of its 149 mutants: about
@@ -1390,6 +1396,21 @@ def bench(settings):
          else Check("restart-stop", ["-"], skip=(
              "spec 2.3 / mcp2515_port M12: needs the setting "
              "restart_stop_images, the crash fixtures of "
+             "bench_coredump_readback.py build at the run's product commit"))),
+        # spec 2.3's restart rule, the vehicle side (its first sentence; spec
+        # 12 "2.3 (restart)"): the vehicle-side controller off the segment,
+        # between frames, before a software restart; crash-a judged, the
+        # restart-noguard fixture the can-fail, from the same images folder
+        # (the charge-interposer reviewer's item 4 and its Q4a/Q4b rulings,
+        # 2026-12-02)
+        (bpy("veh-restart-stop", "bench_veh_restart_stop.py",
+             ["run", "--images", "{restart_stop_images}", "--restore",
+              _interposer_dir("bridge", settings), "--port", "{serial_port}",
+              "--out", "{outdir}/veh_restart_stop"])
+         if settings.get("restart_stop_images") and _interposer_dir("bridge", settings)
+         else Check("veh-restart-stop", ["-"], skip=(
+             "spec 2.3 (restart, the vehicle side): needs the setting "
+             "restart_stop_images, the crash-a and restart-noguard fixtures of "
              "bench_coredump_readback.py build at the run's product commit"))),
         # moved from reverse-it's runs/step4_nohands_20261014T1730/; the
         # serial log now goes to the check's own folder; the X2's port is
