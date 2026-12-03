@@ -84,8 +84,11 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   counts). A prod build is a `release` at the pinned version (spec 12.3 item
   3); none is made during the shared-code port. It reads only the pin's tag,
   and if the checkout is missing it refuses and prints the command that
-  creates it; every check of the pin is the pinned tooling's own. It keeps
-  bytecode out of the checkout, whose digest that check compares.
+  creates it; every check of the pin is the pinned tooling's own, through
+  git (shared/tools R23) since the pin moved to 2026.12.02.2 (2026-12-02). It
+  keeps bytecode out of the checkout. Before any command it refuses if the
+  `shared/twai_port` pin's tag and `vtrux/twai_port`'s version in
+  `firmware/main/idf_component.yml` differ, or either is missing.
   `tools/prod_build.py` and its tests retired at port step 0 (spec 12.3 item
   3, user, 2026-10-25).
 - `gen-inhibit/test_vtrux_tools.py`: the implementor's self-test of
@@ -96,6 +99,10 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   arguments and keeps no `__pycache__`; `release` and `build` get
   `--project` with `gen-inhibit/firmware/` unless they name one, and
   nothing is added to the other commands (`check-env`, `image`, `digest`).
+  The `shared/twai_port` pin cases: tags that differ, no pin and no
+  manifest version are each refused before the checkout's code runs, on a
+  manifest stand-in with the real layout; `RealTwaiPin` runs the check on
+  the real files.
   `RealVariants` runs the pinned tooling's own dev build on the real
   `vtrux_build.json`, with `idf.py` and ninja replaced by recorders: the
   variant list is exactly the bench set, each variant reaches `idf.py` with
@@ -110,7 +117,10 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   tooling, owned per entry (reviewer, 2026-10-25): the `shared/tools` entry
   is the implementor's, and the `shared/bench` entry is the tester's, checked
   by `gen-inhibit/tools/bench/gi_core_pin.py` (port step 4 item 1,
-  2026-11-25). A pin moves only on a batch from the
+  2026-11-25). The `shared/twai_port` entry (2026-12-02) is the
+  implementor's, because it must name the firmware's own `vtrux/twai_port`
+  version; the harness reads it to check the checkout it loads
+  `probe_analysis/` from (R23). A pin moves only on a batch from the
   reviewer, since moving it is also the decision to re-test (port plan goal
   12).
 
