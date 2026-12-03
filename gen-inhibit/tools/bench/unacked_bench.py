@@ -51,7 +51,9 @@ THE HOLD (README step 9; the reviewer's answer (b)). hold_ms=HOLD_MS. The POST i
 thread; canmain goes to START NODE_UP_S after the POST's send and back to RESET at
 unacked_judge.node_down_at (NODE_MIN_UP_S after the START returned, and not before NODE_DOWN_S after
 the send). The constants are unacked_judge's. The START's call time and the RESET's return bound the
-node's window, which unacked_judge.process_call checks.
+node's window, which unacked_judge.process_call checks. A trial frame read after the RESET's return and
+before the reader's next empty read belongs to the hold (HoldNode.down, "THE DRAIN": the gen-inhibit
+reviewer's answer (A), 2026-12-02); no empty read within DRAIN_WAIT_S voids the hold.
 ONE OPEN PER RUN (the gen-inhibit reviewer's batch of 2026-12-02, item 2; charge-interposer ea96a2ce,
 run bench_probe_ea96a2ce: 226 of 226 holds judged, against 112-177 void when the node opened in each
 hold). Until then canmain was opened inside each hold, and gs_usb's start() resets the USB device
@@ -70,6 +72,7 @@ and every control trial that is not void went out; 1 when a control trial did no
 failed; 2 refused.
 """
 import argparse
+import collections
 import json
 import os
 import struct
@@ -85,6 +88,7 @@ sys.path.insert(0, HERE)
 HOST = "192.168.80.1"
 QUIET_S = 1.0
 CALL_TIMEOUT_S = 10.0       # a call answers in about 2 s with the hold
+DRAIN_WAIT_S = 1.0          # the reader's empty read after a RESET must come within this (HoldNode.down)
 _J = []                     # unacked_judge, once loaded (analysis())
 
 
@@ -157,7 +161,9 @@ class HoldNode(object):
         self.unpack_errors = []     # (host perf, message) of every struct.error the reader caught
         self.reader_error = self.reader_error_at = None
         self.reset_failed = None    # a RESET that did not go through: the node may still acknowledge
-        self.windows = []           # (open_called, closed) of each hold
+        self.windows = []           # (open_called, drained or closed) of each hold
+        self.empties = collections.deque(maxlen=1024)  # host perf of the latest empty reads (10 s at recv 0.01)
+        self._cv = threading.Condition()
         self._stop = threading.Event()
         self._t = threading.Thread(target=self._read, daemon=True)
 
@@ -173,15 +179,22 @@ class HoldNode(object):
                 self.unpack_errors.append((time.perf_counter(), str(e)))
                 continue
             except Exception as e:      # noqa: BLE001  any other: the reader stops; later holds are void
-                self.reader_error_at = time.perf_counter()
-                self.reader_error = "%s: %s" % (type(e).__name__, e)
+                with self._cv:
+                    self.reader_error_at = time.perf_counter()
+                    self.reader_error = "%s: %s" % (type(e).__name__, e)
+                    self._cv.notify_all()
                 return
-            if m is not None and not m.is_error_frame and m.arbitration_id == self.trial_id:
+            if m is None:               # an empty read: the drain's end (down)
+                with self._cv:
+                    self.empties.append(time.perf_counter())
+                    self._cv.notify_all()
+            elif not m.is_error_frame and m.arbitration_id == self.trial_id:
                 self.frames.append((time.perf_counter(), bytes(m.data).hex()))
 
     def up(self):
         """START: the node acknowledges. The record so far: open_called and opened, or the error."""
-        n = {"open_called": None, "opened": None, "closed": None, "rx": [], "error": None, "void": None}
+        n = {"open_called": None, "opened": None, "closed": None, "drained": None, "rx": [], "rx_late": [],
+             "error": None, "void": None}
         if self.reader_error is not None:
             n["void"] = "the node's reader stopped at %.3f s before this hold (%s)" % (
                 self.reader_error_at, self.reader_error)
@@ -195,18 +208,32 @@ class HoldNode(object):
         return n
 
     def down(self, n):
-        """RESET: the node is silent again. Completes the record: closed, the trial frames read inside the
-        window, the struct.errors inside it, and the void the reader rule gives."""
+        """RESET: the node is silent again. Completes the record: closed (the RESET's return), drained (the
+        reader's first empty read after it), the trial frames read inside the window, the struct.errors inside
+        it, and the void the reader rule gives.
+
+        THE DRAIN (the gen-inhibit reviewer's answer (A), 2026-12-02). A trial frame the node acknowledged
+        before the RESET can reach the reader after gs_mode returns. The controller is off after the RESET, so
+        a trial frame read after closed and before the reader's next empty read belongs to this hold: the
+        window ends at that empty read (drained). The shared judge bounds rx by closed, so such a frame goes in
+        rx at time closed, and its real read time is kept in rx_late. The void rules and node_short stay on
+        closed. No empty read within DRAIN_WAIT_S of the RESET's return: the hold is void."""
+        reset_ok = True
         try:
             _b, n["closed"] = self.gs_mode(self.bus, False)
         except Exception as e:      # noqa: BLE001  the node may still acknowledge: the run stops (main)
+            reset_ok = False
             n["closed"] = time.perf_counter()
             n["error"] = ((n["error"] + "; ") if n["error"] else "") + "RESET: %s: %s" % (type(e).__name__, e)
             self.reset_failed = n["error"]
             n["void"] = n["void"] or "the node's RESET failed (%s)" % n["error"]
-        a, b = n["open_called"], n["closed"]
+        a, c = n["open_called"], n["closed"]
+        n["drained"] = self.wait_empty(c) if reset_ok else None
+        b = n["drained"] if n["drained"] is not None else c
         self.windows.append((a, b))
-        n["rx"] = [f for f in list(self.frames) if a <= f[0] <= b]
+        win = [f for f in list(self.frames) if a <= f[0] <= b]
+        n["rx"] = [f for f in win if f[0] <= c] + [(c, h) for t, h in win if t > c]
+        n["rx_late"] = [f for f in win if f[0] > c]
         bad = [e for e in list(self.unpack_errors) if a <= e[0] <= b]
         n["unpack_errors"] = bad
         if bad and n["void"] is None:
@@ -215,7 +242,23 @@ class HoldNode(object):
         if self.reader_error_at is not None and self.reader_error_at <= b and n["void"] is None:
             n["void"] = "the node's reader stopped at %.3f s, inside the hold (%s)" % (
                 self.reader_error_at, self.reader_error)
+        if reset_ok and n["drained"] is None and n["void"] is None:
+            n["void"] = "no empty read after RESET (none within %.1f s of the RESET's return)" % DRAIN_WAIT_S
         return n
+
+    def wait_empty(self, after):
+        """The reader's first empty read after `after` (host perf s), waiting until DRAIN_WAIT_S past it; None
+        if none came by then, or the reader stopped."""
+        deadline = after + DRAIN_WAIT_S
+        with self._cv:
+            while True:
+                later = [t for t in self.empties if t > after]
+                if later:
+                    return min(later)
+                left = deadline - time.perf_counter()
+                if self.reader_error is not None or left <= 0:
+                    return None
+                self._cv.wait(min(left, 0.05))
 
     def stop(self):
         self._stop.set()
