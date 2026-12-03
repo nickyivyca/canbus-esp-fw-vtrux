@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Mutation check for test_l2_bridge, and since port step 2b for
-# test_canport_contract's vehicle half (Q-X, spec 2.4's counter mapping).
+# test_canport_contract's vehicle half (Q-X, spec 2.4's counter mapping),
+# and from 2026-12-02 both ports' can_port registration (RG1-RG2).
 # Y and Z (2026-11-13): main.cpp's dispatch by port, spec 2's "The
 # charger's frames count only from the charger port" (sa-c0-vehicle-port).
 #
@@ -466,6 +467,24 @@ mutate "X: busOffEvents() is the level, not the count of episodes" \
   's|  uint32_t busOffEvents() const override { return snap_.bus_off_entries; }|  uint32_t busOffEvents() const override { return snap_.bus_off ? 1u : 0u; }|' \
   @contract \
   'busOffEvents() rises by one'
+
+# RG1-RG2 (tester, 2026-12-02; the charge-interposer reviewer's Q1 on spec
+# 12 "2.4, 9.1"): spec 2.4, each port registered with can_port, its backend
+# the shared component's. Each mutant leaves the port's setup reporting
+# success but registers nothing, against test_canport_contract's
+# registration line, which reads can_port itself (can_port_registered,
+# can_port_name).
+mutate "RG1: the charger port is not registered with can_port" \
+  fw/charger_port.h \
+  's|      can_port_register(CHARGER_PORT, &mcp2515_port_ops, nullptr) == ESP_OK;|      true;  /* RG1 */|' \
+  @contract \
+  "registration: can_port's backend for the charger port is mcp2515_port"
+
+mutate "RG2: the vehicle port is not registered with can_port" \
+  fw/vehicle_port.cpp \
+  's|  return can_port_register(VEHICLE_PORT, &twai_port_ops, nullptr) == ESP_OK;|  return true;  /* RG2 */|' \
+  @contract \
+  "registration: can_port's backend for the vehicle port is twai_port"
 
 # Spec 2, "The charger's frames count only from the charger port" (user,
 # 2026-11-12; tracker G; tester, 2026-11-13): main.cpp's dispatch by port.
