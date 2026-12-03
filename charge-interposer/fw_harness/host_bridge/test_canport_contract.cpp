@@ -43,9 +43,28 @@ using twaifake::fake;
 
 static int failures = 0;
 
+// A FAIL line is flushed at once: a check after it may call into a port
+// that is not there (a mutant's port with no backend), and a crash would
+// lose a buffered line, so the run would fail on no named check.
 static void check(bool cond, const char* what) {
   std::printf(cond ? "  ok  %s\n" : "FAIL  %s\n", what);
-  if (!cond) failures++;
+  if (!cond) {
+    failures++;
+    std::fflush(stdout);
+  }
+}
+
+// Spec 2.4 (the reviewer's Q1 on spec 12 "2.4, 9.1", 2026-12-02): the port's
+// backend in can_port is the shared component's operations table, read
+// from can_port itself (can_port_registered, can_port_name), not inferred
+// from the port working. Its can-fail is l2_mutations.sh's RG1 and RG2.
+static void checkBackend(int port, const can_port_ops_t& ops, const char* what) {
+  const char* got = can_port_registered(port) ? can_port_name(port) : nullptr;
+  std::printf("  --  can_port port %d: %s, backend name \"%s\" (want \"%s\")\n",
+              port, can_port_registered(port) ? "registered" : "NOT registered",
+              got ? got : "-", ops.name ? ops.name : "-");
+  check(got != nullptr && ops.name != nullptr && std::strcmp(got, ops.name) == 0,
+        what);
 }
 
 namespace {
@@ -160,6 +179,9 @@ void vehicleContract() {
   hostclock::joinTwai();            // on the one clock, the MCP2515 fake's
   check(vehicleSetup(CAN_PORT_MODE_NORMAL),
         "setup: the vehicle port is set up and registered with can_port");
+  checkBackend(VEHICLE_PORT, twai_port_ops,
+               "registration: can_port's backend for the vehicle port is "
+               "twai_port (twai_port_ops)");
   PortView view(VEHICLE_PORT);
   CanPort& p = view;
   const uint8_t d[8] = {0x24, 0, 0, 0, 0, 0, 0, 0};
@@ -346,6 +368,9 @@ int main() {
   check(r.set_up && r.up,
         "setup: the charger port is set up (chargerSetup), registered with "
         "can_port and up through its PortView");
+  checkBackend(CHARGER_PORT, mcp2515_port_ops,
+               "registration: can_port's backend for the charger port is "
+               "mcp2515_port (mcp2515_port_ops)");
 
   // --- the contract, through the interface ------------------------------
   checkOverrunContract(r.port(), r.chip, r, "MCP2515");
