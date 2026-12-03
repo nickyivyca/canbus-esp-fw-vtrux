@@ -28,20 +28,25 @@ Cases, each repeated (the counts are the constants below):
               pass. Premise: MODE's round=4/4.
   boot-noack  the same with nothing acknowledging (Kvaser down, PCAN
               closed): the 50 ms power-up window. Premise: round=0/4.
-  busoff-veh  the charger stream (Innomaker, 1,000 fps, its echoes drained)
-              bridged toward the vehicle, so the vehicle port is in normal
-              mode (2.3), the PCAN acknowledging at 500k, and the Kvaser at
-              500k sending the same identifier back to back, all-zero data,
-              for BURST_S, BUSOFF_N times, QUIET_S apart: a collision burst
-              (COLLIDE_ID).
+  busoff-veh  the charger stream (Innomaker, 1,000 fps, its echoes drained;
+              STREAM_ID) bridged toward the vehicle, so the vehicle port is
+              in normal mode (2.3), the PCAN acknowledging at 500k, and the
+              Kvaser at ERR_RATE sending all-zero frames for BURST_S,
+              BUSOFF_N times, QUIET_S apart (its own bus-offs restart it in
+              100 ms, error-active again).
   busoff-chg  an identifier with no 0xC0 source (PCAN, 2,000 fps) bridged
               toward the charger, so the vehicle port stays in listen-only,
-              the Kvaser acknowledging at 500k, and the Innomaker at 500k
-              (its echoes drained, acknowledging between bursts) sending
-              the same identifier in collision bursts.
-              A wrong-rate sender does not do it: the 2026-12-02 probe
-              (Kvaser and Innomaker at 125k, 0.3 s bursts) gave the board
-              receive errors only, and no bus-off on either port.
+              the Kvaser acknowledging at 500k, and the Innomaker at
+              ERR_RATE sending bursts on the charger segment, reopened at
+              500k between them (acknowledging, its echoes drained).
+              The 2026-12-02 hand probes on the bridge image caused no
+              bus-off on either port with these, nor with collision bursts
+              (a second node at 500k sending the bridged identifier with
+              all-zero data) or a receive-only node at 125k: the board took
+              up to about 215,000 errors and delivered every bridged frame.
+              These are the methods that gave the most errors; with no
+              bus-off the case is NOT SHOWN, and its lines show the passes
+              under that error load.
   switch      bench_switch_loss's schedule: the identifier at 2,000 fps on
               the vehicle segment, the filler (bursts of 8 at 1,000 fps)
               SW_CYCLES times on for ON_S, off for OFF_S: one switch to
@@ -92,18 +97,14 @@ CASES = ("boot-ack", "boot-noack", "busoff-veh", "busoff-chg", "switch", "contro
 BOOTS = 30
 BOOT_S = 8.0               # the status lines at t=5 s carry MODE's round=
 BUSOFF_N = 30
-BURST_S = 0.1              # one collision burst
-QUIET_S = 1.9
-# Bus-off by collision: per case, the identifier the board bridges onto the
-# port's segment, which a second node sends at the same time, extended, with
-# all-zero data. Both win arbitration; the board's first recessive data bit
-# reads dominant, a bit error, its transmit error count +8 (ISO 11898-1 fault
-# confinement). Once both are error-passive, the board's passive error flag
-# does not stop the other node's frame, so only the board's count keeps
-# rising, to bus-off. Vehicle: the charger stream, source 0xC0, which keeps
-# the vehicle port in normal mode (2.3). Charger: a source other than 0xC0,
-# so the vehicle port stays in listen-only.
-COLLIDE_ID = {"busoff-veh": 0x0CFF01C0, "busoff-chg": 0x1ABCDE01}
+BURST_S = 0.3
+QUIET_S = 1.7
+ERR_RATE = 125000          # the error source's wrong bit rate
+# Per bus-off case, the stream the board bridges onto that port's segment.
+# Vehicle: the charger stream, source 0xC0, which keeps the vehicle port in
+# normal mode (2.3), so the board transmits there. Charger: a source other
+# than 0xC0, so the vehicle port stays in listen-only.
+STREAM_ID = {"busoff-veh": 0x0CFF01C0, "busoff-chg": 0x1ABCDE01}
 SW_CYCLES = 40
 ON_S = 1.5
 OFF_S = 2.8                # > 2 s: the port is back in listen-only each cycle
@@ -376,18 +377,17 @@ def stream_data(n):
     return bytearray(n.to_bytes(4, "big") + b"\0\0\0\0")
 
 
-def collide_data():
-    """A collision frame's data: all zero, the most dominant bits, so a
-    stream frame with any 1 bit loses it to a bit error."""
+def burst_data():
+    """An error burst frame's data: all zero, the most dominant bits."""
     return bytearray(8)
 
 
-def burst_send(bus, seconds, arb):
-    """Collision frames (extended `arb`, collide_data()) back to back on
-    `bus` for `seconds`; refused sends (a full queue, a bus-off) are
-    counted, not raised. -> (sent, refused)."""
+def burst_send(bus, seconds, arb=0x000):
+    """Frames (standard `arb`, burst_data()) back to back on `bus` for
+    `seconds`; refused sends (a full queue, a bus-off) are counted, not
+    raised. -> (sent, refused)."""
     import can
-    msg = can.Message(arbitration_id=arb, is_extended_id=True, data=collide_data())
+    msg = can.Message(arbitration_id=arb, is_extended_id=False, data=burst_data())
     sent = refused = 0
     end = time.perf_counter() + seconds
     while time.perf_counter() < end:
@@ -489,7 +489,7 @@ def run_busoff_veh(run, kvaser_link, a, faults):
     import adapter_roles
     import bench_mcp_reset as MR
     chg = pc = kv = st = dr = cdr = None
-    arb = COLLIDE_ID["busoff-veh"]
+    arb = STREAM_ID["busoff-veh"]
     t0 = time.time()
     try:
         chg = MR.open_innomaker(500000)[0]
@@ -498,8 +498,8 @@ def run_busoff_veh(run, kvaser_link, a, faults):
         dr = Drain(pc)
         st = Stream(chg, arb, 1000.0, burst=8)
         try:
-            run.note("kvaser link (collision source): %s"
-                     % kvaser_link.set_link(True, restart_ms=100))
+            run.note("kvaser link (error source): %s"
+                     % kvaser_link.set_link(True, bitrate=ERR_RATE, restart_ms=100))
         except kvaser_link.LinkError as e:
             faults.append(kvaser_link.link_void(e, t0, time.time()))
             raise _Stop()
@@ -508,16 +508,16 @@ def run_busoff_veh(run, kvaser_link, a, faults):
         w0 = time.perf_counter()
         tot = [0, 0]
         for _ in range(a.busoff_n):
-            s, r = burst_send(kv, BURST_S, arb)
+            s, r = burst_send(kv, BURST_S)
             tot[0] += s
             tot[1] += r
             time.sleep(QUIET_S)
         w1 = time.perf_counter()
-        run.note("busoff-veh: Kvaser at 500k: 0x%08X x %d sent, %d refused in %d bursts of "
-                 "%.1f s; charger stream 0x%08X %d sent, %d failed; PCAN (acknowledging) "
-                 "read %d frames, %d error frames" % (
-                     arb, tot[0], tot[1], a.busoff_n, BURST_S, arb, st.sent, st.failed,
-                     dr.frames, dr.errors))
+        run.note("busoff-veh: Kvaser at %d: %d sent, %d refused in %d bursts of %.1f s; "
+                 "charger stream 0x%08X %d sent, %d failed; PCAN (acknowledging) read %d "
+                 "frames, %d error frames" % (
+                     ERR_RATE, tot[0], tot[1], a.busoff_n, BURST_S, arb, st.sent,
+                     st.failed, dr.frames, dr.errors))
         return w0, w1
     finally:
         for x in (st, dr, cdr):
@@ -536,7 +536,7 @@ def run_busoff_chg(run, kvaser_link, a, faults):
     import adapter_roles
     import bench_mcp_reset as MR
     pc = st = chg = dr = None
-    arb = COLLIDE_ID["busoff-chg"]
+    arb = STREAM_ID["busoff-chg"]
     t0 = time.time()
     try:
         try:
@@ -544,23 +544,35 @@ def run_busoff_chg(run, kvaser_link, a, faults):
         except kvaser_link.LinkError as e:
             faults.append(kvaser_link.link_void(e, t0, time.time()))
             raise _Stop()
-        chg = MR.open_innomaker(500000)[0]
-        dr = Drain(chg)                    # acknowledges; its echoes read
         pc = adapter_roles.pcanfd_report(500000, auto_reset=True)
         st = Stream(pc, arb, 2000.0)
+        chg = MR.open_innomaker(500000)[0]
+        dr = Drain(chg)                    # acknowledges; its echoes read
         time.sleep(2.0)
         w0 = time.perf_counter()
-        tot = [0, 0]
+        tot, acked = [0, 0], [0, 0]
         for _ in range(a.busoff_n):
-            s, r = burst_send(chg, BURST_S, arb)
+            dr.stop()
+            acked[0] += dr.frames
+            acked[1] += dr.errors
+            chg.shutdown()
+            chg = dr = None
+            chg = MR.open_innomaker(ERR_RATE)[0]
+            dr = Drain(chg)
+            s, r = burst_send(chg, BURST_S)
             tot[0] += s
             tot[1] += r
+            dr.stop()
+            chg.shutdown()
+            chg = dr = None
+            chg = MR.open_innomaker(500000)[0]
+            dr = Drain(chg)
             time.sleep(QUIET_S)
         w1 = time.perf_counter()
-        run.note("busoff-chg: Innomaker at 500k: 0x%08X x %d sent, %d refused in %d bursts "
-                 "of %.1f s; it read %d frames, %d error frames; identifier 0x%08X %d sent, "
-                 "%d failed" % (arb, tot[0], tot[1], a.busoff_n, BURST_S, dr.frames,
-                                dr.errors, arb, st.sent, st.failed))
+        run.note("busoff-chg: Innomaker at %d: %d sent, %d refused in %d bursts of %.1f s; "
+                 "at 500k it read %d frames, %d error frames; identifier 0x%08X %d sent, "
+                 "%d failed" % (ERR_RATE, tot[0], tot[1], a.busoff_n, BURST_S, acked[0],
+                                acked[1], arb, st.sent, st.failed))
         return w0, w1
     finally:
         for x in (st, dr):
@@ -852,19 +864,18 @@ def self_test():
     s = busoff_case("busoff-chg", p, 9.5, 12.6, *BUSOFF_COL["busoff-chg"])
     ok(not s["shown"], "busoff_case: no rise of off= is NOT SHOWN")
 
-    # the collision frames: extended; the vehicle one from source 0xC0 (the
-    # port in normal mode), the charger one not (the vehicle port in
-    # listen-only); a collision frame differs from every stream frame and
-    # holds no 1 bit, so the stream frame takes the bit error
-    veh, chg = COLLIDE_ID["busoff-veh"], COLLIDE_ID["busoff-chg"]
+    # the bus-off streams: extended; the vehicle one from source 0xC0 (the
+    # port in normal mode, so the board transmits there), the charger one
+    # not (the vehicle port in listen-only); the error bursts all-zero
+    veh, chg = STREAM_ID["busoff-veh"], STREAM_ID["busoff-chg"]
     ok(0x7FF < veh <= 0x1FFFFFFF and 0x7FF < chg <= 0x1FFFFFFF,
-       "collision: both identifiers are extended")
-    ok(veh & 0xFF == 0xC0, "collision: the vehicle case's identifier is from source 0xC0")
-    ok(chg & 0xFF != 0xC0, "collision: the charger case's identifier is not from source 0xC0")
-    cd = collide_data()
-    ok(len(cd) == 8 and not any(cd), "collision: all-zero data, 8 bytes")
-    ok(all(stream_data(n) != cd and len(stream_data(n)) == 8 for n in range(1, 5000)),
-       "collision: no stream frame (n 1..4999) equals the collision frame")
+       "bus-off streams: both identifiers are extended")
+    ok(veh & 0xFF == 0xC0, "bus-off streams: the vehicle case's is from source 0xC0")
+    ok(chg & 0xFF != 0xC0, "bus-off streams: the charger case's is not from source 0xC0")
+    bd = burst_data()
+    ok(len(bd) == 8 and not any(bd), "error bursts: all-zero data, 8 bytes")
+    ok(stream_data(0x01020304) == bytearray(b"\x01\x02\x03\x04\0\0\0\0"),
+       "stream data: the counter big-endian, then four zeros")
 
     # switches and the fallback note
     st = [_mode(9.0, 1, 0), _lt(10.0, 10000, 700, "normal+events"), _mode(10.5, 2, 0),
@@ -935,14 +946,15 @@ MUTANTS = [
      "BUSOFF_COL = {\"busoff-veh\": (1, \"vbusoff\")", "BUSOFF_COL = {\"busoff-veh\": (2, \"vbusoff\")"),
     ("busoff: the charger case reads the vehicle's count",
      "\"busoff-chg\": (2, \"cbusoff\")}", "\"busoff-chg\": (1, \"cbusoff\")}"),
-    ("collision: the vehicle stream not from source 0xC0",
-     "COLLIDE_ID = {\"busoff-veh\": 0x0CFF01C0,", "COLLIDE_ID = {\"busoff-veh\": 0x0CFF0127,"),
-    ("collision: the charger identifier from source 0xC0",
+    ("bus-off streams: the vehicle stream not from source 0xC0",
+     "STREAM_ID = {\"busoff-veh\": 0x0CFF01C0,", "STREAM_ID = {\"busoff-veh\": 0x0CFF0127,"),
+    ("bus-off streams: the charger identifier from source 0xC0",
      "\"busoff-chg\": 0x1ABCDE01}", "\"busoff-chg\": 0x1ABCDEC0}"),
-    ("collision: a standard identifier", "\"busoff-chg\": 0x1ABCDE01}", "\"busoff-chg\": 0x701}"),
-    ("collision: the data a stream frame's", "    return bytearray(8)\n",
-     "    return stream_data(1)\n"),
-    ("collision: data with 1 bits", "    return bytearray(8)\n", "    return bytearray(b\"\\xff\" * 8)\n"),
+    ("bus-off streams: a standard identifier", "\"busoff-chg\": 0x1ABCDE01}",
+     "\"busoff-chg\": 0x701}"),
+    ("error bursts: data with 1 bits", "    return bytearray(8)\n",
+     "    return bytearray(b\"\\xff\" * 8)\n"),
+    ("stream data: little-endian counter", "n.to_bytes(4, \"big\")", "n.to_bytes(4, \"little\")"),
     ("fallback_note: always forced", "    if not lines and not n:", "    if False:"),
     ("control_case: events never counted",
      "    s[\"events_seen\"] = len(ev)", "    s[\"events_seen\"] = 0"),
