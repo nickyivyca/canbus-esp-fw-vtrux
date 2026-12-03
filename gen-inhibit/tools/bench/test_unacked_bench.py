@@ -8,6 +8,10 @@ checks and 35 mutants). Here:
     once; a refused pin refuses the run (exit 2) before anything else;
   - the query is unacked_judge.call_args joined with "&" after "/gi_txabort?";
   - the node reads only the trial ID unacked_judge names;
+  - the hold node (HoldNode): START and RESET per hold, the window, the reader rule's voids, and the
+    drain (the reviewer's answer (A), 2026-12-02): the window ends at the first empty read after the
+    RESET's return, a trial frame read before it goes in rx at closed with its read time in rx_late,
+    and no empty read within DRAIN_WAIT_S voids the hold (also with a live reader thread);
   - the rejudge writes <record>_rejudged.json from unacked_judge.rejudge_record and names the
     probe_analysis folder;
   - a call that cannot connect gives no status and its reason, no exception;
@@ -25,6 +29,8 @@ import os
 import shutil
 import subprocess
 import sys
+import threading
+import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -144,6 +150,7 @@ def main():
         hn.frames[:] = [(10.5, "0001ab7e"), (13.0, "0002ab7e"), (20.5, "0003ab7e")]
         hn.unpack_errors[:] = [(11.0, "unpack requires a buffer of 24 bytes"), (15.0, "unpack requires a buffer")]
         clock[:] = [(10.0, 10.001), (11.999, 12.0), (20.0, 20.001), (21.999, 22.0)]
+        hn.empties.extend([9.0, 12.004, 12.014, 22.006])
         h1 = hn.down(hn.up())
         h2 = hn.down(hn.up())
         sm = hn.summary()
@@ -182,6 +189,68 @@ def main():
               and "START: RuntimeError" in str(h5["error"]) and hs.reset_failed is None, h5)
         check("a RESET that fails: that hold void, and reset_failed set (the plan stops)",
               "RESET failed" in str(h6["void"]) and hr.reset_failed and "RESET: RuntimeError" in hr.reset_failed, h6)
+
+        # 2b'. THE DRAIN (the reviewer's answer (A), 2026-12-02): the window ends at the first empty read after
+        # the RESET's return; a trial frame read in (closed, drained] goes in rx at closed, its read time in rx_late
+        hd = B.HoldNode(object(), gs, 0x7FE)
+        clock[:] = [(50.0, 50.001), (51.999, 52.0)]
+        hd.frames[:] = [(51.0, "0004ab7e"), (52.003, "0005ab7e"), (52.009, "0006ab7e")]
+        hd.empties.extend([51.5, 52.001, 52.008, 52.02])
+        h7 = hd.down(hd.up())
+        check("drain: the window ends at the first empty read after the RESET's return; both times recorded",
+              h7["closed"] == 52.0 and h7["drained"] == 52.001 and hd.windows == [(50.0, 52.001)], (h7, hd.windows))
+        hd2 = B.HoldNode(object(), gs, 0x7FE)
+        clock[:] = [(60.0, 60.001), (61.999, 62.0)]
+        hd2.frames[:] = [(61.0, "0007ab7e"), (62.003, "0008ab7e"), (62.03, "0009ab7e")]
+        hd2.empties.extend([62.005, 62.04])
+        h8 = hd2.down(hd2.up())
+        check("drain: a trial frame read after closed and before that empty read goes in rx at closed",
+              h8["rx"] == [(61.0, "0007ab7e"), (62.0, "0008ab7e")] and h8["void"] is None, h8)
+        check("drain: its real read time kept in rx_late; a frame after the empty read is not the hold's",
+              h8["rx_late"] == [(62.003, "0008ab7e")], h8["rx_late"])
+        hd3 = B.HoldNode(object(), gs, 0x7FE)
+        clock[:] = [(70.0, 70.001), (71.999, 72.0)]
+        hd3.empties.extend([71.5])                 # an empty read before the RESET only
+        t_w = time.perf_counter()
+        h9 = hd3.down(hd3.up())
+        check("drain: no empty read within DRAIN_WAIT_S of the RESET's return voids the hold",
+              h9["drained"] is None and "no empty read after RESET" in str(h9["void"])
+              and B.DRAIN_WAIT_S == 1.0, h9)
+        check("drain: the wait does not outlast DRAIN_WAIT_S past the RESET's return", time.perf_counter() - t_w < 0.5,
+              time.perf_counter() - t_w)
+
+        # 2b''. the drain with a live reader: a frame acknowledged before the RESET reaches the reader after it
+        class LateBus(object):
+            def __init__(self):
+                self.late, self.lock = [], threading.Lock()
+
+            def recv(self, timeout=None):     # a frame that comes during the read is returned by it
+                time.sleep(0.002)
+                with self.lock:
+                    if self.late:
+                        return self.late.pop(0)
+                return None
+
+        lb = LateBus()
+
+        def gs_live(bus, start):
+            t = time.perf_counter()
+            if not start:
+                with lb.lock:
+                    lb.late[:] = [Msg(0x7FE, b"\x00\x0a\xab\x7e")]
+            return t, time.perf_counter()
+
+        hl = B.HoldNode(lb, gs_live, 0x7FE).start()
+        try:
+            time.sleep(0.01)
+            n10 = hl.up()
+            time.sleep(0.01)
+            h10 = hl.down(n10)
+        finally:
+            hl.stop()
+        check("drain, live reader: the late frame is the hold's (rx at closed, rx_late after it), not void",
+              h10["void"] is None and h10["rx"] == [(h10["closed"], "000aab7e")] and len(h10["rx_late"]) == 1
+              and h10["closed"] < h10["rx_late"][0][0] < h10["drained"], h10)
 
         # 2c. open_node: once, RESET at once; refused otherwise
         class Inno(object):
@@ -299,8 +368,8 @@ MUTANTS = [
     # 2026-12-02 (batch item 2): one open per run, START/RESET per hold, the reader rule
     ("struct.error stops the reader", "            except struct.error as e:   # the reviewer's rule: recorded, the reader goes on\n"
      "                self.unpack_errors.append((time.perf_counter(), str(e)))\n                continue\n", ""),
-    ("the reader goes on after any exception", "                self.reader_error = \"%s: %s\" % (type(e).__name__, e)\n                return\n",
-     "                self.reader_error = \"%s: %s\" % (type(e).__name__, e)\n                continue\n"),
+    ("the reader goes on after any exception", "                    self._cv.notify_all()\n                return\n",
+     "                    self._cv.notify_all()\n                continue\n"),
     ("a struct.error inside a hold not voiding it", "        if bad and n[\"void\"] is None:\n", "        if False:\n"),
     ("a struct.error anywhere voids the hold", "        bad = [e for e in list(self.unpack_errors) if a <= e[0] <= b]\n",
      "        bad = list(self.unpack_errors)\n"),
@@ -309,8 +378,17 @@ MUTANTS = [
      "        if False:\n"),
     ("later holds not voided after the reader stopped", "        if self.reader_error is not None:\n            n[\"void\"] = \"the node's reader stopped",
      "        if False:\n            n[\"void\"] = \"the node's reader stopped"),
-    ("the frames not windowed", "        n[\"rx\"] = [f for f in list(self.frames) if a <= f[0] <= b]\n",
-     "        n[\"rx\"] = list(self.frames)\n"),
+    ("the frames not windowed", "        win = [f for f in list(self.frames) if a <= f[0] <= b]\n",
+     "        win = list(self.frames)\n"),
+    # 2026-12-02 (the reviewer's answer (A)): the drain
+    ("no empty read not voiding the hold", "        if reset_ok and n[\"drained\"] is None and n[\"void\"] is None:\n",
+     "        if False:\n"),
+    ("the window ends at closed", "        b = n[\"drained\"] if n[\"drained\"] is not None else c\n", "        b = c\n"),
+    ("a late frame at its read time", "+ [(c, h) for t, h in win if t > c]", "+ [(t, h) for t, h in win if t > c]"),
+    ("rx_late not kept", "        n[\"rx_late\"] = [f for f in win if f[0] > c]\n", "        n[\"rx_late\"] = []\n"),
+    ("the window to the last empty read", "                    return min(later)\n", "                    return max(later)\n"),
+    ("empty reads not recorded", "                    self.empties.append(time.perf_counter())\n", "                    pass\n"),
+    ("the drain waits longer", "DRAIN_WAIT_S = 1.0 ", "DRAIN_WAIT_S = 3.0 "),
     ("the node down at the RESET's call", "            _b, n[\"closed\"] = self.gs_mode(self.bus, False)\n",
      "            n[\"closed\"], _b = self.gs_mode(self.bus, False)\n"),
     ("a failed RESET not stopping the plan", "            self.reset_failed = n[\"error\"]\n", ""),
