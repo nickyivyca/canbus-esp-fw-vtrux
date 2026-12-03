@@ -312,6 +312,9 @@ SELF_TESTS = [
     # 2026-12-02 (PST), the reviewer's item 4: spec 2.3's restart rule on
     # the vehicle side (veh-restart-stop)
     "bench_veh_restart_stop",
+    # 2026-12-02 (PST), spec 2.3's watchdog time T: the bridge loop's
+    # longest pass (loop-pass, a VALIDATION measurement)
+    "bench_loop_pass",
 ]
 # Bench drivers whose --can-fail runs their self-test against each of their
 # MUTANTS (script_can_fail.py), run locally (test_script_coverage).
@@ -354,6 +357,8 @@ CAN_FAILS = [
     # 2026-12-02 (PST), veh-restart-stop (spec 2.3's restart rule, the
     # vehicle side; the reviewer's item 4)
     "bench_veh_restart_stop",
+    # 2026-12-02 (PST), loop-pass (spec 2.3's watchdog time T)
+    "bench_loop_pass",
 ]
 # A can-fail's timeout when it is not CAN_FAIL_TIMEOUT_S. bench_vport's ran
 # past 3600 s in run 69d8 (2026-11-21) after 83 of its 149 mutants: about
@@ -1412,6 +1417,21 @@ def bench(settings):
              "spec 2.3 (restart, the vehicle side): needs the setting "
              "restart_stop_images, the crash-a and restart-noguard fixtures of "
              "bench_coredump_readback.py build at the run's product commit"))),
+        # spec 2.3's watchdog time T: the bridge loop's longest pass per case
+        # (boots, bus-offs, switches, a control) on the looptime image, a
+        # measurement for VALIDATION, not a verification (the
+        # charge-interposer reviewer, 2026-12-02; spec 12 "2.3 (watchdog)");
+        # the group's bridge flashed back at its end
+        (bpy("loop-pass", "bench_loop_pass.py",
+             ["run", "--image", "{looptime_image}", "--restore",
+              _interposer_dir("bridge", settings), "--port", "{serial_port}",
+              "--out", "{outdir}/loop_pass"],
+             judge=recorded_judge)
+         if settings.get("looptime_image") and _interposer_dir("bridge", settings)
+         else Check("loop-pass", ["-"], skip=(
+             "spec 2.3 (watchdog T, a VALIDATION measurement): needs the setting "
+             "looptime_image, the looptime variant's build folder at the run's "
+             "product commit"))),
         # moved from reverse-it's runs/step4_nohands_20261014T1730/; the
         # serial log now goes to the check's own folder; the X2's port is
         # the settings' as for every other driver (it was COM3 in the
