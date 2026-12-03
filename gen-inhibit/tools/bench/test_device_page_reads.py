@@ -160,8 +160,14 @@ def e4_main():
 
 def tx_main():
     argv = sys.argv
+    loaded = list(TX._T)
     try:
         sys.argv = ["wican_txabort_bench"]
+        # the shared analysis taken as loaded (2026-12-02, the probe-analysis move): its pin is
+        # test_gi_core_pin.py's, and main reads nothing of it before the mode check
+        stand_in = type(sys)("txabort_analysis")
+        stand_in.__file__ = os.path.join(HERE, "probe_analysis", "txabort_analysis.py")
+        TX._T[:] = [stand_in]
         dev = Device({"elf_sha256": SHA, "mode": 3})
         TX.http = dev.http
         rc, text = run(TX.main)
@@ -171,6 +177,7 @@ def tx_main():
         check("txabort main: the made-up value printed nowhere", MADE_UP not in text)
     finally:
         sys.argv = argv
+        TX._T[:] = loaded
     page = {"elf_sha256": SHA, "mode": 0, "uptime_ms": 5, "sta_pass": MADE_UP}
     check("txabort device_id: elf_sha256 and nothing else", TX.device_id(page) == {"elf_sha256": SHA}, TX.device_id(page))
 

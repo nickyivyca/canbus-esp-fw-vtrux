@@ -17,6 +17,12 @@ What it checks:
     disk pin.py whose git_digest agrees with any digest does not pass a wrong digest;
   - use_bench(): the pinned folder goes first on sys.path, ahead of a PYTHONPATH copy;
     a vtrux_bench imported earlier from elsewhere is refused;
+  - shared/twai_port (2026-12-02, batch items 1 and 4): the same checks on its own entry
+    and digest (shared/bench's digest refused; a changed or stray probe_analysis file
+    refused while shared/bench still passes; no entry refused; a component this file does
+    not check refused), and use_probe_analysis() puts the checked probe_analysis/ first
+    on sys.path and refuses an analysis module imported from elsewhere; the real entry
+    passes once the re-pin writes it;
   - the command line: `module` runs a core module with no PYTHONPATH, and refuses
     anything but vtrux_bench;
   - the suite and the tools take the core from the pin: with no PYTHONPATH,
@@ -109,6 +115,18 @@ def main():
     e = CP.entry(tag)
     check("entry %s gives the pin's commit and digest" % tag,
           e == {"tag": tag, "commit": real["commit"], "digest": real["digest"]}, e)
+    # the real "shared/twai_port" entry, once the implementor's re-pin writes it (2026-12-02)
+    with open(os.path.join(wt, CP.PIN_REL), encoding="utf-8") as f:
+        real_tw = json.load(f).get("shared/twai_port")
+    r = refused(CP.check, None, "shared/twai_port")
+    if real_tw is None:
+        check("the real pin file has no shared/twai_port entry yet: refused, naming it",
+              r is not None and "has no 'shared/twai_port' entry" in r, r)
+    else:
+        fresh()
+        e = CP.entry(real_tw["tag"], None, component="shared/twai_port")
+        check("the real shared/twai_port pin passes, and entry %s gives its commit and digest" % real_tw["tag"],
+              r is None and e == dict(real_tw, tag=real_tw["tag"]), (r, e))
 
     # 2. A made-up project beside a shared clone at the tag
     base = gi_paths.scratch("test_gi_core_pin")
@@ -212,6 +230,77 @@ def main():
     check("a disk pin.py that agrees with any digest does not pass a wrong one (the checker is git's)",
           r is not None and "has the digest" in r, r)
     git("-C", co, "checkout", "--", "shared/tools/vtrux_build/pin.py")
+
+    # 3b. shared/twai_port's entry and its probe analysis (batch of 2026-12-02, items 1 and 4)
+    TW = "shared/twai_port"
+    fresh()
+    tw = CP.entry(tag, start, component=TW)
+    bench_e = CP.entry(tag, start)
+
+    def write_pins(d):
+        with open(pinf, "w", encoding="utf-8") as f:
+            f.write(json.dumps(d))
+
+    write_pins({CP.COMPONENT: real, TW: tw})
+    fresh()
+    try:
+        ct = CP.check(start, TW)
+    except CP.Refused as e:
+        ct = {"error": str(e)}
+    check("twai_port: entry gives its own digest, not shared/bench's", tw["digest"] != bench_e["digest"]
+          and tw["commit"] == bench_e["commit"], (tw, bench_e))
+    check("twai_port: the control passes, the folder is the checkout's shared/twai_port",
+          ct.get("folder") and os.path.realpath(ct["folder"]) == os.path.realpath(os.path.join(co, "shared", "twai_port")),
+          ct)
+    write_pins({CP.COMPONENT: real, TW: dict(tw, digest=real["digest"])})
+    r = refused(CP.check, start, TW)
+    check("twai_port: an entry carrying shared/bench's digest is refused", r is not None and "has the digest" in r, r)
+    write_pins({CP.COMPONENT: real})
+    r = refused(CP.check, start, TW)
+    check("twai_port: no entry is refused, naming it", r is not None and "has no 'shared/twai_port' entry" in r, r)
+    r = refused(CP.check, start, "shared/diag")
+    check("a component this file does not check is refused", r is not None and "not a component" in r, r)
+    write_pins({CP.COMPONENT: real, TW: tw})
+    judge = os.path.join(co, "shared", "twai_port", "probe_analysis", "unacked_judge.py")
+    with open(judge, "ab") as f:
+        f.write(b"\n# planted\n")
+    r = refused(CP.check, start, TW)
+    r_bench = refused(CP.check, start)
+    check("twai_port: a changed probe_analysis file is refused; shared/bench still passes",
+          r is not None and "differ on disk" in r and r_bench is None, (r, r_bench))
+    git("-C", co, "checkout", "--", "shared/twai_port/probe_analysis/unacked_judge.py")
+    stray = os.path.join(co, "shared", "twai_port", "probe_analysis", "stray.py")
+    open(stray, "w").close()
+    r = refused(CP.check, start, TW)
+    check("twai_port: a stray file in probe_analysis is refused", r is not None and "stray.py" in r, r)
+    os.remove(stray)
+    fresh()
+    saved_path, saved_mods = list(sys.path), {k: sys.modules.get(k) for k in CP.PROBE_MODULES}
+    try:
+        pf = CP.use_probe_analysis(start)
+        first = sys.path[0]          # read before the import: unacked_judge puts its own folder first
+        import unacked_judge as UJ   # noqa: E402
+        check("use_probe_analysis: the checked probe_analysis first on sys.path, its modules imported from it",
+              os.path.realpath(pf) == os.path.realpath(os.path.join(co, "shared", "twai_port", "probe_analysis"))
+              and os.path.realpath(first) == os.path.realpath(pf)
+              and os.path.realpath(os.path.dirname(UJ.__file__)) == os.path.realpath(pf), (pf, sys.path[:2]))
+        for k in CP.PROBE_MODULES:
+            sys.modules.pop(k, None)
+        import types
+        fake = types.ModuleType("unacked_analysis")
+        fake.__file__ = os.path.join(HERE, "unacked_analysis.py")
+        sys.modules["unacked_analysis"] = fake
+        r = refused(CP.use_probe_analysis, start)
+        check("use_probe_analysis: an analysis module imported from elsewhere is refused",
+              r is not None and "already imported from" in r, r)
+    finally:
+        sys.path[:] = saved_path
+        for k, v in saved_mods.items():
+            if v is None:
+                sys.modules.pop(k, None)
+            else:
+                sys.modules[k] = v
+    write_pin(real)
     CP.START = HERE
     fresh()
 

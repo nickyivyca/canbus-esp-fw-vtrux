@@ -174,9 +174,11 @@ class Witness(PW.ThreadWitness):
 class Player(threading.Thread):
     """Loops the interlock slice on the PCAN; performs requested events."""
 
-    def __init__(self, bus, stim, record_ids=()):
+    def __init__(self, bus, stim, record_ids=(), pacer=None):
         super().__init__(daemon=True)
         self.bus, self.stim = bus, stim
+        self.pacer = pacer              # canbench.replay (kvaser_bus.replay() by default; the tests give their own)
+        self.pace_result = None
         self.stop_flag = threading.Event()
         self.lock = threading.Lock()
         self.pending = []       # (perf_due, filler, tag)
@@ -205,54 +207,56 @@ class Player(threading.Thread):
             return False
 
     def run(self):
-        t0 = time.perf_counter()
-        base = 0.0
-        span = self.stim[-1][0] if self.stim else 1.0
-        while not self.stop_flag.is_set():
-            skip_next_vcm = False
-            for i, (rel, arb, data) in enumerate(self.stim):
-                if self.stop_flag.is_set():
-                    break
-                target = t0 + base + rel
-                while True:
-                    left = target - time.perf_counter()
-                    if left <= 0:
-                        break
-                    if left > 0.002:
-                        time.sleep(left - 0.002)
-                if arb == VCM_ID and skip_next_vcm:
-                    skip_next_vcm = False
-                    continue
-                ev = None
-                if arb == VCM_ID:
-                    with self.lock:
-                        if self.pending and self.pending[0][0] <= time.perf_counter():
-                            ev = self.pending.pop(0)
-                if ev is None:
-                    self._send(arb, data)
-                    continue
-                nxt = next((d for r, a, d in self.stim[i + 1:] if a == VCM_ID),
-                           None)
-                if nxt is None:
-                    self._send(arb, data)
-                    with self.lock:
-                        self.pending.insert(0, ev)
-                    continue
-                t_ev = time.perf_counter()
-                self.n_marker = getattr(self, "n_marker", 0) + 1
-                mk = self.n_marker.to_bytes(4, "big") + b"ZZZZ"
-                self._send(MARKER_ID, mk)
-                self._send(VCM_ID, data)
-                self._send(VCM_ID, nxt)
-                if ev[1]:
-                    for _ in range(FILLER_FRAMES):
-                        self._send(FILLER_ID, bytes([0xA5] * 8))
-                skip_next_vcm = True
-                self.done.append({"tag": ev[2], "filler": ev[1],
-                                  "marker": mk.hex(),
-                                  "perf": round(t_ev, 5),
-                                  "n": data.hex(), "n1": nxt.hex()})
-            base += span
+        """The slice looped at its recorded timing, paced by canbench's replay.pace over replay.looped (port
+        step 4, the gen-inhibit reviewer's batch of 2026-12-02, item 4): the absolute schedule from the start,
+        each pass span later, sleeping to 2 ms before each frame, then spinning ("hybrid", spin_s 0.002, the
+        wait this loop had); stop_flag ends it before the next frame. The event logic runs in the send, at
+        each frame's due time, as before; a skipped VCM frame is sent nothing. self.pace_result is pace's
+        PaceResult once the loop ends."""
+        if not self.stim:
+            return
+        R = self.pacer or __import__("kvaser_bus").replay()
+        span = self.stim[-1][0]
+        # The skip is always taken by the next VCM frame of the same pass (the event needs one after it,
+        # nxt), so the old loop's reset of it at each pass changed nothing and is not kept.
+        st = {"skip_next_vcm": False}
+
+        def send(item):
+            i, arb, data = item
+            if arb == VCM_ID and st["skip_next_vcm"]:
+                st["skip_next_vcm"] = False
+                return
+            ev = None
+            if arb == VCM_ID:
+                with self.lock:
+                    if self.pending and self.pending[0][0] <= time.perf_counter():
+                        ev = self.pending.pop(0)
+            if ev is None:
+                self._send(arb, data)
+                return
+            nxt = next((d for r, a, d in self.stim[i + 1:] if a == VCM_ID), None)
+            if nxt is None:
+                self._send(arb, data)
+                with self.lock:
+                    self.pending.insert(0, ev)
+                return
+            t_ev = time.perf_counter()
+            self.n_marker = getattr(self, "n_marker", 0) + 1
+            mk = self.n_marker.to_bytes(4, "big") + b"ZZZZ"
+            self._send(MARKER_ID, mk)
+            self._send(VCM_ID, data)
+            self._send(VCM_ID, nxt)
+            if ev[1]:
+                for _ in range(FILLER_FRAMES):
+                    self._send(FILLER_ID, bytes([0xA5] * 8))
+            st["skip_next_vcm"] = True
+            self.done.append({"tag": ev[2], "filler": ev[1],
+                              "marker": mk.hex(),
+                              "perf": round(t_ev, 5),
+                              "n": data.hex(), "n1": nxt.hex()})
+
+        frames = [(rel, (i, arb, data)) for i, (rel, arb, data) in enumerate(self.stim)]
+        self.pace_result = R.pace(R.looped(frames, span), send, wait="hybrid", spin_s=0.002, stop=self.stop_flag)
 
 
 # ------------------------------------------------------------- classifying --

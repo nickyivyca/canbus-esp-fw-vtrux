@@ -346,6 +346,13 @@ def linux_fixes():
     return importlib.import_module("canbench.live.linux_fixes")
 
 
+def replay():
+    """canbench.replay from the pinned canbench (can_tools_pin.use): its send pacer, pace() and looped()
+    (can-tools 77f434d; port step 4, the gen-inhibit reviewer's batch of 2026-12-02, item 4)."""
+    _pin_tool().use()
+    return importlib.import_module("canbench.replay")
+
+
 def fixes():
     global _fixes
     if _fixes is None:
