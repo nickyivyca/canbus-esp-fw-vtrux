@@ -455,6 +455,10 @@ def canre_ship_checks(tmp, s4, names, empty):
             "cr = canre_pin.tools(); sys.modules['vtrux_pins.pinsfile'].worktree = lambda p, exists=None: None\n"
             "print(os.path.dirname(cr.__file__)); print(canre_pin.check())")
     bench = os.path.join(copy, "tools", "bench")
+    if not os.path.isfile(os.path.join(bench, "canre_pin.py")):   # a FAIL, not a crash (mutant m20)
+        check("... and the copy's canre_pin, with no git, checks the shipped canre: the copy has %s"
+              % os.path.join("tools", "bench", "canre_pin.py"), False, sorted(os.listdir(copy)))
+        return
     e = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "CANRE_DIR")}
     r = subprocess.run([sys.executable, "-B", "-c", code], cwd=bench, capture_output=True, text=True, timeout=60,
                        env=dict(e, CANRE_DIR=os.path.join(copy, "canre", canre_commit)))
