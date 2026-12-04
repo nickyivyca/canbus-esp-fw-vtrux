@@ -59,9 +59,12 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   `models.py`, `test_core.py`, `vehicle_runner.py`,
   `test_vehicle_runner_root.py` (the implementor's self-test of where
   `vehicle_runner.py` takes canbench from; not evidence), gen-inhibit's
-  can-tools pin `can_tools_pin.json` and its tool `can_tools_pin.py`, which
-  writes the pinned commit's canbench to `scratch/can-tools/<commit>/`
-  (AGENTS.md "can-tools"; the pin is the implementor's, reviewer,
+  can-tools pin `can_tools_pin.json` and its tool `can_tools_pin.py`, a
+  wrapper over the pinned shared/tools' `vtrux_pins.cantools` (R35; from
+  `c830c183`, reached through `bench/gi_core_pin.py`'s shared/tools check),
+  which writes the pinned commit's canbench to `scratch/can-tools/<commit>/`;
+  so `vehicle_runner.py`'s canbench opens need the pinned `../shared-<tag>/`
+  checkout too (AGENTS.md "can-tools"; the pin is the implementor's, reviewer,
   2026-10-30, and stays so now that the tester's Kvaser opener in the bench
   harness also loads canbench from it for `canbench.live.linux_fixes`,
   reviewer, 2026-11-11; the tester asks for a move through me), with
@@ -117,7 +120,9 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   2026-11-28, `variants`: the bench images for `vtrux_tools.py build`).
 - `gen-inhibit/firmware/shared_pins.json`, the project's pins of shared
   tooling, owned per entry (reviewer, 2026-10-25): the `shared/tools` entry
-  is the implementor's, and the `shared/bench` entry is the tester's, checked
+  is the implementor's, and from `687a0764` the harness also reads it, to
+  load the X2's pin through `vtrux_pins` (R23 check in `gi_core_pin.py`),
+  so a move of it is also a re-test of the harness; the `shared/bench` entry is the tester's, checked
   by `gen-inhibit/tools/bench/gi_core_pin.py` (port step 4 item 1,
   2026-11-25). The `shared/twai_port` entry (2026-12-02) is the
   implementor's, because it must name the firmware's own `vtrux/twai_port`
@@ -150,10 +155,12 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   move checker `verification_move.py` with `verification_move_subs.json`,
   and the manifest tool `verification_manifest.py`, with their `test_` and
   `_mutants` files (reviewer, 2026-11-07); the X2's pinned images,
-  `x2_pin.json` and `x2_pin.py`, with `test_x2_pin.py` and
-  `test_x2_pin_mutants.py`: a tool of the harness, not product code (user
-  ruling 2026-11-10; reviewer, 2026-11-10).
-- `gen-inhibit/tools/bench/`: the bench harnesses, judges, runners and rig
+  `x2_pin.json`, with `test_x2_pin.py`: a tool of the harness, not product
+  code (user ruling 2026-11-10; reviewer, 2026-11-10). Since `687a0764` the
+  pin is in shared/tools R36's form and the pinned shared/tools'
+  `vtrux_pins.images` reads it, through `bench/gi_core_pin.py`'s
+  `use_tools()`; `x2_pin.py` and `test_x2_pin_mutants.py` are removed.
+- `gen-inhibit/tools/bench/`: the bench harnesses, judges, runners and bench
   scripts with their tests and mutant runners, moved in from reverse-it by
   `ad0cab3` (port plan goal 20; reviewer, 2026-10-22). This includes the X2
   flash custody check, `x2_flash_custody.py`, with

@@ -1,66 +1,63 @@
 #!/usr/bin/env python3
 """canbench, the CAN adapter package, at the one can-tools commit gen-inhibit
-pins.
+pins: a thin wrapper over the pinned shared/tools' vtrux_pins.cantools
+(shared/tools SPEC R35).
 
-Gen-inhibit implementor, 2026-10-30. canbench comes from the can-tools clone
-named by CAN_TOOLS_DIR, and each project pins the can-tools commit it uses
-and moves that pin itself (AGENTS.md, "can-tools: the CAN adapter package";
-user, 2026-10-30). canbench's first gen-inhibit user was vehicle_runner.py's
---interface auto, so the pin sits beside it: the "can-tools" entry of
-can_tools_pin.json, with the repo and the full commit (reviewer, 2026-10-30).
-The tester's Kvaser opener in the bench harness loads it through this module
-too, and the pin stays the implementor's (reviewer, 2026-11-11).
+Gen-inhibit implementor, 2026-10-30; onto vtrux_pins 2026-12-04 (the
+gen-inhibit reviewer's batch of 2026-12-03, group (b) item 3). canbench comes
+from the can-tools clone named by CAN_TOOLS_DIR, and each project pins the
+can-tools commit it uses and moves that pin itself (AGENTS.md, "can-tools:
+the CAN adapter package"; user, 2026-10-30). The pin is R35's "can-tools"
+entry of can_tools_pin.json, {"repo", "commit"} with the full commit, and it
+is the implementor's (reviewer, 2026-10-30 and 2026-11-11). Its callers are
+vehicle_runner.py's --interface auto and explicit Linux opens, and the
+tester's Kvaser opener in the bench harness (bench/kvaser_bus.py).
 
-The clone itself is not what a run loads. It moves when anyone pulls it, and
-it is also what a bare `import canbench` may find (the can-tools.pth that
-reverse-it's own scripts use). So the pinned commit's canbench/ is written
-out of the clone's git objects into a folder of its own, and loaded from
-there by file:
+    python3.13 -B gen-inhibit/tools/can_tools_pin.py install   # once per worktree
+    python3.13 -B gen-inhibit/tools/can_tools_pin.py check     # writes nothing
+    python3.13 -B gen-inhibit/tools/can_tools_pin.py where     # prints the folder
 
-    <worktree>/scratch/can-tools/<commit>/canbench/   (scratch/ is gitignored)
+The rules are R35's and the code is the pinned shared/tools', not a copy:
+vtrux_pins.cantools writes the pinned commit's canbench/ from the clone's git
+blobs into <worktree>/scratch/can-tools/<commit>/ (the worktree that holds
+the pins file), checks every file's blob hash against the pinned tree (none
+missing, changed or added), loads it by file with nothing on sys.path, and
+refuses a canbench imported from anywhere else. Install never replaces a
+folder that is already there. Its docstring has the four checks.
 
-    py -3.14 -B gen-inhibit/tools/can_tools_pin.py install   # once per worktree
-    py -3.14 -B gen-inhibit/tools/can_tools_pin.py check     # writes nothing
-    py -3.14 -B gen-inhibit/tools/can_tools_pin.py where     # prints the folder
+HOW VTRUX_PINS IS REACHED (tools()). The pin file
+gen-inhibit/firmware/shared_pins.json's "shared/tools" entry is checked by
+bench/gi_core_pin.py's check(component="shared/tools"): shared/tools R23, run
+by the pinned commit's own pin.py, the check gi_core_pin.use_tools() makes
+for the harness. Then vtrux_pins is loaded by file from the checked folder,
+as the package "vtrux_pins", and sys.path stays as it was (vehicle_runner.py
+puts nothing on it; test_vehicle_runner_root.py checks that). A vtrux_pins
+imported earlier from any other folder is refused. One loaded from the
+checked folder, by this file or by use_tools(), is kept. gi_core_pin is
+bench/gi_core_pin.py of this file's git worktree, loaded by file under a
+name of its own (CORE_NAME), for two reasons:
+  - the tester's mutant copies of this file sit in scratch/ with no bench/
+    beside them (test_error_frame_sites.py);
+  - a stand-in "gi_core_pin" a test puts in sys.modules, for a refused
+    shared/bench, must not stand in for the shared/tools check
+    (test_kvaser_bus.py's guard cases).
 
-install writes the raw blobs (`git cat-file blob`: no line-ending or other
-filters) into a folder beside the target first, and moves it into place
-only once it passes the check below. A target that is there already is
-checked and never replaced: one that fails is refused, and deleting it is
-left to a person. The clone's HEAD, branch and working tree play no part.
-
-THE CHECKS (use(), check, and the end of install). A run's canbench is the
-pinned commit's or it is refused:
-  1. CAN_TOOLS_DIR is set, and holds canbench/ (it is the can-tools clone);
-  2. the clone has the pinned commit, and that commit has a canbench/ of
-     plain files;
-  3. the folder exists (if not, the refusal names the install command), and
-     every file in its canbench/ has the git blob hash of the same path at
-     the pinned commit: none missing, none changed, none added
-     (__pycache__ aside);
-  4. canbench is loaded by file from that folder. Neither it, the clone nor
-     reverse-it is put on sys.path, and a canbench imported earlier from
-     anywhere else (the clone through the .pth, reverse-it's old mirror) is
-     refused.
-
-The repo in the pin is recorded, not compared with the clone's remote: the
-commit hash alone fixes the content. The interposer's can_tools_pin.py
-(charge-interposer/tester/can-tools 0972ba0) has the same shape; neither
-project imports the other's. test_can_tools_pin.py tests this module
-against stand-in clones.
+Every refusal, of the shared/tools check or of R35's checks, is a
+CanToolsPinError. A refusal for a missing install also names this file's
+install command. test_can_tools_pin.py tests it against stand-in clones.
 """
-import hashlib
+import importlib
 import importlib.util
-import json
 import os
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-PINS_FILE = os.path.join(HERE, "can_tools_pin.json")
-START = HERE            # where folder() looks for the worktree; tests move it
+PINS_FILE = os.path.join(HERE, "can_tools_pin.json")   # the tests move it
+CORE_PIN = ("gen-inhibit", "tools", "bench", "gi_core_pin.py")  # in the worktree
+CORE_NAME = "_can_tools_pin_gi_core_pin"    # not "gi_core_pin": see core_pin()
+TOOLS = "shared/tools"
+PACKAGE = "vtrux_pins"
 KEY = "can-tools"
-PACKAGE = "canbench"
 ENV = "CAN_TOOLS_DIR"
 
 
@@ -68,42 +65,8 @@ class CanToolsPinError(RuntimeError):
     pass
 
 
-def pin(path=None):
-    """can_tools_pin.json's can-tools entry: {repo, commit}, the commit in
-    full."""
-    with open(path or PINS_FILE, encoding="utf-8") as fh:
-        p = json.load(fh).get(KEY)
-    if not (isinstance(p, dict) and all(isinstance(p.get(k), str) and p[k]
-                                        for k in ("repo", "commit"))):
-        raise CanToolsPinError("can_tools_pin.json has no complete \"%s\" "
-                               "entry (repo, commit)" % KEY)
-    c = p["commit"]
-    if len(c) != 40 or c.strip("0123456789abcdef"):
-        raise CanToolsPinError("can_tools_pin.json's %s commit %r is not a "
-                               "full commit (40 lower-case hex digits)"
-                               % (KEY, c))
-    return p
-
-
-def clone(environ=None):
-    """The can-tools clone, from CAN_TOOLS_DIR (check 1). No default."""
-    v = (os.environ if environ is None else environ).get(ENV, "").strip()
-    if not v:
-        raise CanToolsPinError(
-            "CAN_TOOLS_DIR is not set. Set it to the can-tools clone on this "
-            "machine (the folder holding canbench/); reverse-it's canbench/ "
-            "mirror is not read.")
-    v = os.path.normpath(v)
-    if not os.path.isfile(os.path.join(v, PACKAGE, "__init__.py")):
-        raise CanToolsPinError("CAN_TOOLS_DIR=%s holds no canbench/: it must "
-                               "be the can-tools clone" % v)
-    return v
-
-
-def worktree(start=None, exists=os.path.exists):
-    """The git worktree holding start (default START), found by walking up
-    to its .git; None in a copy with no git."""
-    d = os.path.abspath(start or START)
+def _worktree(start, exists=os.path.exists):
+    d = os.path.abspath(start)
     while True:
         if exists(os.path.join(d, ".git")):
             return d
@@ -113,171 +76,130 @@ def worktree(start=None, exists=os.path.exists):
         d = up
 
 
-def folder(p=None, start=None):
-    """The pinned commit's folder: <worktree>/scratch/can-tools/<commit>."""
-    wt = worktree(start)
+def core_pin():
+    """gi_core_pin, loaded by file from this file's git worktree as CORE_NAME
+    (kept there, so a fresh load of this file reuses its checks)."""
+    mod = sys.modules.get(CORE_NAME)
+    if mod is not None:
+        return mod
+    wt = _worktree(HERE)
     if wt is None:
-        raise CanToolsPinError("%s is in no git worktree, so it has no "
-                               "scratch/can-tools/: canbench is pinned only "
-                               "in a worktree" % os.path.abspath(start or START))
-    return os.path.join(wt, "scratch", "can-tools", (p or pin())["commit"])
+        raise CanToolsPinError("%s is in no git worktree, so the pinned "
+                               "shared/tools cannot be found" % HERE)
+    path = os.path.join(wt, *CORE_PIN)
+    if not os.path.isfile(path):
+        raise CanToolsPinError("the worktree %s has no %s, which checks the "
+                               "pinned shared/tools" % (wt, "/".join(CORE_PIN)))
+    spec = importlib.util.spec_from_file_location(CORE_NAME, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[CORE_NAME] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(CORE_NAME, None)
+        raise
+    return mod
+
+
+def _same(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def tools():
+    """vtrux_pins.cantools from the pinned shared/tools, checked (R23) and
+    loaded by file, with sys.path unchanged."""
+    gcp = core_pin()
+    try:
+        folder = gcp.check(start=HERE, component=TOOLS)["folder"]
+    except gcp.Refused as e:
+        raise CanToolsPinError("the pinned shared/tools is refused "
+                               "(gi_core_pin): %s" % e)
+    have = sys.modules.get(PACKAGE)
+    if have is not None:
+        f = getattr(have, "__file__", None)
+        got = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None
+        if got is None or not _same(got, folder):
+            raise CanToolsPinError("shared/tools' package %s is already imported "
+                                   "from %s, not from the pinned %s"
+                                   % (PACKAGE, got or "(no file)", folder))
+    else:
+        pkg = os.path.join(folder, PACKAGE)
+        spec = importlib.util.spec_from_file_location(
+            PACKAGE, os.path.join(pkg, "__init__.py"),
+            submodule_search_locations=[pkg])
+        if spec is None or not os.path.isfile(os.path.join(pkg, "cantools.py")):
+            raise CanToolsPinError("the pinned shared/tools %s has no %s/cantools.py "
+                                   "(R35)" % (folder, PACKAGE))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[PACKAGE] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except BaseException:
+            sys.modules.pop(PACKAGE, None)
+            raise
+    return importlib.import_module(PACKAGE + ".cantools")
 
 
 def install_command():
     return "%s -B %s install" % (sys.executable, os.path.abspath(__file__))
 
 
-def _git(c, args, text=True):
-    r = subprocess.run(["git", "-C", c] + args, capture_output=True,
-                       text=text, stdin=subprocess.DEVNULL)
-    return r.returncode, r.stdout, r.stderr
+def _call(fn, *args, **kw):
+    """fn of vtrux_pins.cantools; its PinsError becomes a CanToolsPinError."""
+    ct = tools()
+    try:
+        return getattr(ct, fn)(*args, **kw)
+    except ct.PinsError as e:
+        msg = str(e)
+        try:
+            d = ct.folder(PINS_FILE)
+        except ct.PinsError:
+            d = None
+        if d is not None and not os.path.isdir(os.path.join(d, "canbench")):
+            msg += "; in gen-inhibit: %s" % install_command()
+        raise CanToolsPinError(msg)
+
+
+def pin(path=None):
+    """The pins file's can-tools entry: {repo, commit}, the commit in full."""
+    return _call("pin", path or PINS_FILE)
+
+
+def clone(environ=None):
+    """The can-tools clone, from CAN_TOOLS_DIR. No default."""
+    return _call("clone", environ)
+
+
+def folder(p=None):
+    """The pinned commit's folder: <worktree>/scratch/can-tools/<commit>."""
+    return _call("folder", PINS_FILE, p)
 
 
 def tree(c, p):
-    """{path under canbench/, posix: blob hash} at the pinned commit
-    (check 2)."""
-    commit = p["commit"]
-    rc, _, _ = _git(c, ["cat-file", "-e", commit + "^{commit}"])
-    if rc:
-        raise CanToolsPinError("the can-tools clone at %s has no commit %s "
-                               "(the pin): fetch it there (git -C %s fetch)"
-                               % (c, commit, c))
-    rc, out, err = _git(c, ["ls-tree", "-r", "-z", "--full-tree", commit,
-                            "--", PACKAGE])
-    if rc:
-        raise CanToolsPinError("git ls-tree of %s in %s failed: %s"
-                               % (commit[:7], c, err.strip()))
-    files, odd = {}, []
-    for entry in out.split("\0"):
-        if not entry:
-            continue
-        meta, path = entry.split("\t", 1)
-        mode, kind, sha = meta.split()
-        if kind != "blob" or mode not in ("100644", "100755"):
-            odd.append("%s (%s %s)" % (path, mode, kind))
-            continue
-        files[path[len(PACKAGE) + 1:]] = sha
-    if odd:
-        raise CanToolsPinError("can-tools %s has entries under canbench/ that "
-                               "are not plain files: %s" % (commit[:7], odd))
-    if "__init__.py" not in files:
-        raise CanToolsPinError("can-tools %s has no canbench/__init__.py"
-                               % commit[:7])
-    return files
-
-
-def blob_hash(data):
-    return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
+    """{path under canbench/: blob hash} at the pinned commit, in clone c."""
+    return _call("tree", c, p)
 
 
 def verify(d, p=None, c=None):
-    """Checks 1 to 3 on the folder d. Returns d."""
-    p = p or pin()
-    want = tree(c or clone(), p)
-    pkg = os.path.join(d, PACKAGE)
-    if not os.path.isdir(pkg):
-        raise CanToolsPinError("can-tools %s (the pin) is not installed at %s: "
-                               "run %s" % (p["commit"][:7], d, install_command()))
-    have = {}
-    for dp, dns, fns in os.walk(pkg):
-        dns[:] = [x for x in dns if x != "__pycache__"]
-        for f in fns:
-            full = os.path.join(dp, f)
-            rel = os.path.relpath(full, pkg).replace(os.sep, "/")
-            with open(full, "rb") as fh:
-                have[rel] = blob_hash(fh.read())
-    missing = sorted(set(want) - set(have))
-    added = sorted(set(have) - set(want))
-    changed = sorted(k for k in set(want) & set(have) if want[k] != have[k])
-    if missing or added or changed:
-        raise CanToolsPinError("%s is not can-tools %s's canbench/: missing %s; "
-                               "changed %s; not in it %s"
-                               % (d, p["commit"][:7], missing, changed, added))
-    return d
+    """R35's file check on the folder d. Returns d."""
+    return _call("verify", d, p or pin(), c or clone(), PINS_FILE)
 
 
-def _same(a, b):
-    return a is not None and (os.path.normcase(os.path.realpath(a)) ==
-                              os.path.normcase(os.path.realpath(b)))
+def check(environ=None):
+    """The clone, the commit and the folder checked. Returns the folder."""
+    return _call("check", PINS_FILE, environ)
 
 
-def use(d=None):
-    """All four checks; canbench loaded by file from the folder. Returns the
+def use(environ=None):
+    """All the checks; canbench loaded by file from the folder. Returns the
     module."""
-    d = d or folder()
-    verify(d)
-    pkg = os.path.join(d, PACKAGE)
-    init = os.path.join(pkg, "__init__.py")
-    have = sys.modules.get(PACKAGE)
-    if have is not None:
-        if not _same(getattr(have, "__file__", None), init):
-            raise CanToolsPinError("canbench is already imported from %s, not "
-                                   "the pinned %s (CAN_TOOLS_DIR)"
-                                   % (getattr(have, "__file__", None), pkg))
-        return have
-    spec = importlib.util.spec_from_file_location(
-        PACKAGE, init, submodule_search_locations=[pkg])
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[PACKAGE] = mod
-    try:
-        spec.loader.exec_module(mod)
-    except BaseException:
-        del sys.modules[PACKAGE]
-        raise
-    return mod
+    return _call("use", PINS_FILE, environ)
 
 
-def _gi_paths():
-    """The bench tools' gi_paths, for removing scratch (AGENTS.md "Removing
-    scratch", 2026-10-31): never shutil.rmtree's ignore_errors. Loaded by file,
-    and only by install(), because this module puts nothing on sys.path
-    (vehicle_runner.py imports it inside --interface auto's call, and its test
-    checks that call leaves sys.path as it was)."""
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "bench",
-                        "gi_paths.py")
-    spec = importlib.util.spec_from_file_location("_can_tools_pin_gi_paths", path)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
-
-
-def install(p=None, start=None, c=None):
-    """Write the pinned commit's canbench/ if it is not there. Returns
-    (folder, installed now)."""
-    p = p or pin()
-    c = c or clone()
-    d = folder(p, start)
-    if os.path.isdir(d):
-        try:
-            verify(d, p, c)
-        except CanToolsPinError as e:
-            raise CanToolsPinError("%s. It is not replaced: delete it by hand "
-                                   "and run install again" % e)
-        return d, False
-    files = tree(c, p)
-    tmp = "%s.partial-%d" % (d, os.getpid())
-    os.makedirs(os.path.dirname(d), exist_ok=True)
-    gi_paths = _gi_paths()
-    if not gi_paths.remove_tree(tmp):
-        raise CanToolsPinError("%s, a partial folder from an earlier run, could "
-                               "not be removed (above): remove it by hand and "
-                               "run install again" % tmp)
-    try:
-        for rel, sha in sorted(files.items()):
-            rc, data, err = _git(c, ["cat-file", "blob", sha], text=False)
-            if rc:
-                raise CanToolsPinError("git cat-file of canbench/%s (%s) failed: "
-                                       "%s" % (rel, sha[:7], err.decode(
-                                           "utf-8", "replace").strip()))
-            out = os.path.join(tmp, PACKAGE, *rel.split("/"))
-            os.makedirs(os.path.dirname(out), exist_ok=True)
-            with open(out, "wb") as fh:
-                fh.write(data)
-        verify(tmp, p, c)
-        os.rename(tmp, d)
-    finally:
-        gi_paths.remove_tree(tmp)
-    return d, True
+def install(environ=None):
+    """Write the pinned commit's canbench/ if it is not there, then check it.
+    Returns (folder, written now)."""
+    return _call("install", PINS_FILE, environ)
 
 
 def main(argv):
@@ -287,14 +209,14 @@ def main(argv):
     try:
         p = pin()
         if argv == ["install"]:
-            d, now = install(p)
+            d, now = install()
             print("can-tools %s canbench/ %s at %s" % (
                 p["commit"], "written and checked" if now
                 else "already there, checked", d))
         elif argv == ["where"]:
             print(folder(p))
         else:
-            d = verify(folder(p), p)
+            d = check()
             print("can-tools %s canbench/ checked at %s" % (p["commit"], d))
     except CanToolsPinError as e:
         print("can_tools_pin: %s" % e, file=sys.stderr)

@@ -51,7 +51,7 @@ from test_can_tools_pin import (PINNED_FILES, fixture, pointed, rmtree,  # noqa:
 AUTO = ("import sys, types\n"
         "sys.path.insert(0, %r)\n"
         "import can_tools_pin\n"
-        "can_tools_pin.PINS_FILE, can_tools_pin.START = %r, %r\n"
+        "can_tools_pin.PINS_FILE = %r\n"
         "%s\n"
         "import vehicle_runner as vr\n"
         "me = types.SimpleNamespace(args=types.SimpleNamespace("
@@ -120,7 +120,7 @@ class Root(unittest.TestCase):
     def run_auto(self, clone, preamble="", **kw):
         p = subprocess.run(
             [sys.executable, "-B", "-c", AUTO % (
-                HERE, self.fx["pins"], self.fx["worktree"], preamble)],
+                HERE, self.fx["pins"], preamble)],
             env=child_env(clone, **kw), capture_output=True, text=True)
         out = p.stdout + p.stderr
         paths = []
@@ -221,7 +221,7 @@ FIXES_FILES["canbench/live/linux_fixes.py"] = (
 EXPLICIT = ("import sys, types\n"
             "sys.path.insert(0, %r)\n"
             "import can_tools_pin\n"
-            "can_tools_pin.PINS_FILE, can_tools_pin.START = %r, %r\n"
+            "can_tools_pin.PINS_FILE = %r\n"
             "import can\n"
             "def fake_bus(**kw):\n"
             "    lf = sys.modules.get('canbench.live.linux_fixes')\n"
@@ -262,8 +262,7 @@ class ExplicitOpen(unittest.TestCase):
     def run_explicit(self, interface, platform, clone):
         p = subprocess.run(
             [sys.executable, "-B", "-c", EXPLICIT % (
-                HERE, self.fx["pins"], self.fx["worktree"], interface,
-                platform)],
+                HERE, self.fx["pins"], interface, platform)],
             env=child_env(clone), capture_output=True, text=True)
         out = p.stdout + p.stderr
         paths = []
