@@ -4,7 +4,7 @@
 The implementor's (SPEC.md T11), beside the unit tests it scores. Each mutant
 below undoes one behaviour in a copy of twai_port.c or a register file
 (twai_port_ll_esp32c3.c, twai_port_ll_esp32s3.c), and builds and runs the
-five unit binaries against the copy; a mutant is caught when any of them
+six unit binaries against the copy; a mutant is caught when any of them
 fails. The run passes only if the unmutated build passes and every mutant
 builds and fails. A mutant that does not build is not a catch, and one whose text does
 not occur exactly once ran nothing; either fails the run. Self-checks, not
@@ -32,8 +32,9 @@ UNIT = "shared/twai_port/unit"
 TP = "shared/twai_port/twai_port.c"
 LL = "shared/twai_port/twai_port_ll_esp32c3.c"
 S3 = "shared/twai_port/twai_port_ll_esp32s3.c"
-BINS = ("test_twai_port", "test_twai_port_s3", "test_twai_port_s3_probe",
-        "test_twai_port_s3_host", "test_twai_port_s3_force")
+BINS = ("test_twai_port", "test_twai_port_c3_probe", "test_twai_port_s3",
+        "test_twai_port_s3_probe", "test_twai_port_s3_host",
+        "test_twai_port_s3_force")
 
 # The wait's buffer read, with the abort again while the driver holds a
 # frame (the user's T17 ruling, 2026-11-29), as twai_port.c has it.
@@ -146,6 +147,10 @@ MUTANTS = [
     ("restart stop entry status read late", LL,
      "    r->was_in_reset    = twai_ll_is_in_reset_mode(hw);\n    r->status_at_entry = twai_ll_get_status(hw);",
      "    r->was_in_reset    = twai_ll_is_in_reset_mode(hw);\n    r->status_at_entry = TWAI_LL_STATUS_TBS;"),
+    # R20's mark for TWAI_PORT_S3_PROBE on the C3.
+    ("C3 probe mark defined with the switch off", LL,
+     "#if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE\nconst char twai_port_s3_probe_build[]",
+     "#if 1\nconst char twai_port_s3_probe_build[]"),
     # T14 to T18, the kept-driver switch.
     ("switch allowed where unmeasured", TP,
      "        if (!twai_port_ll_switch_supported())", "        if (0)"),
