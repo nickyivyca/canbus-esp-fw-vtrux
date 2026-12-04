@@ -811,14 +811,22 @@ def b13(F):
            r.get("provenance") != "as specified"
            or (r["mode"] == "passive" and r["device_0x051"] != 0)
            or (r["mode"] == "inhibit" and r["device_0x051"] == 0))]
-    book = re.findall(r"^\[(\w+) *\] ", text(F.one(r"B13_respond_booking_check\.txt")), re.M)
-    bfail = [b for b in book if b != "PASS"]
-    ok = len(rows) == 8 and not bad and book and not bfail
-    err = row_errors(rows)
-    if void and not err and not bad and book and not bfail:
-        return [result("B13", "VOID", {"arms": fig(len(rows)), "void_arms": fig(len(void))},
-                       "arms VOID: %s" % "; ".join("%s (%s)" % (r["run"], "; ".join(r["void"]))
-                                                   for r in rows if r.get("void")))]
+    btext = text(F.one(r"B13_respond_booking_check\.txt"))
+    book = re.findall(r"^\[(\w+) *\] ", btext, re.M)
+    # a booking row in an arm its run recorded void reads VOID, and one with a void reason on no
+    # 12.1 entry ERROR (respond_booking_check.overrule, 2026-12-04, the gen-inhibit reviewer's
+    # answer to 2cde01a4): VOID is no judgement, ERROR goes to the reviewer
+    bvoid = sorted(set(re.findall(r"^\[VOID *\] (\S+) ", btext, re.M)))
+    berr = sorted(set(re.findall(r"^\[ERROR *\] (\S+) ", btext, re.M)))
+    bfail = [b for b in book if b not in ("PASS", "VOID", "ERROR")]
+    ok = len(rows) == 8 and not bad and book and not bfail and not bvoid and not berr
+    err = row_errors(rows) or ("booking: a void reason on no spec 12.1 entry: %s" % ", ".join(berr) if berr else "")
+    if (void or bvoid) and not err and not bad and book and not bfail:
+        return [result("B13", "VOID", {"arms": fig(len(rows)), "void_arms": fig(len(void)),
+                                       "booking_void_arms": fig(len(bvoid))},
+                       "arms VOID: %s" % "; ".join(["%s (%s)" % (r["run"], "; ".join(r["void"]))
+                                                    for r in rows if r.get("void")]
+                                                   + ["%s (booking)" % b for b in bvoid]))]
     return [result("B13", "ERROR" if err else "PASS" if ok else "FAIL",
                    {"arms": fig(len(rows)), "booking_rows": fig(len(book)), "booking_fail": fig(len(bfail))},
                    err or "; ".join(bad) or "%d arms ok, booking %s" % (len(rows), "PASS" if not bfail else bfail))]

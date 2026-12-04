@@ -11156,7 +11156,8 @@ FAIL 1 (B13), VOID 4 (B24, B2, B9, B26), NOT-RUN 1 (B27, the declared skip). The
 those checks (`2a9f`): B9 PASS; B2, B24 and B26 VOID again; B13 FAIL again. In every short
 full-bus arm of both runs, the Kvaser witness missed 4 to 34 % of the commands that the
 device received. B13's FAIL is in an arm that B2's judge voids for that reason. The
-resource record is clean over every window.**
+resource record is clean over every window.** Correction (2026-12-04): B13 reads VOID, not
+FAIL, by spec 12.4's void-arm rule (the B13 item below).
 The gen-inhibit reviewer's build message (2026-12-04): the one run on the merged commit,
 from the builds: the emulated suite, 12.3 (the 12.3 entry "The run on `3d88d5c1`"), then
 the whole 12.4. `3d88d5c1` merges the implementor's `393d399d`, which takes
@@ -11272,6 +11273,14 @@ Run files: the chain runs in `runs/chain/`, and the desk reads in `runs/run_3d88
     (`2a9f`) of the 2999 commands. `respond_booking_check.py` counts a probe late when its
     `probe_vcm_ctr` differs from the newest `0x051` counter on the wire before it. It does
     not read B2's void.
+  - Correction (2026-12-04): **B13 is VOID on `3d88d5c1`, not FAIL.** The gen-inhibit
+    reviewer (answer to report 2cde01a4): spec 12.4's void-arm rule decides it, so no
+    ruling is needed. A FAIL stands only in an arm that was read fairly. Both of B2's
+    RESPOND arms are void in both runs, for the witness falling short: x2app 530
+    (`4814`) and 730 (`2a9f`), x2held 681 and 729, of the 2999 commands. So both booking
+    rows read VOID, the x2app row's PASS included. The harness at `3d88d5c1` judged them
+    as normal arms. The tester's change to `respond_booking_check.py` and B13's judge
+    makes every row of a void arm read VOID (topic `gen-inhibit/tester/booking-void`).
 - **B9 (7, trip 6, wrong bit rate; X2 held): VOID in `4814`, PASS in `2a9f`.**
   - `4814`: "burst timing VOID": only the first two 1 ms bursts drew witness error frames
     (16 and 75). The PCAN witness went bus-off at 11:34:30 (kernel log). The WiCAN page
@@ -11298,6 +11307,7 @@ Run files: the chain runs in `runs/chain/`, and the desk reads in `runs/run_3d88
   pressure, no logger gap over 5 s. Clean.
 - **Open on `3d88d5c1`:** B2, B24 and B26 (VOID in both runs); B13 (FAIL in both runs, in
   an arm that B2's judge voids; with the gen-inhibit reviewer); B27 (the declared skip).
+  Correction (2026-12-04): B13 is VOID in both runs (above), not open as a FAIL.
 - **Run files:** `runs/run_3d88d5c1/` (`README.md`; `SHA256SUMS` `b2e5ef67...` hashes
   every other file): `bench/` (the witness counts and the resource-log windows of both
   runs); the chain runs `4629`, `4814` and `2a9f` in `runs/chain/`.

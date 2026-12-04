@@ -631,6 +631,24 @@ EDITS = [
      [(r'^\{"run": "(B13_e4_passive_tp2_passive_e3d9437_20261016T215910_arm1\.json)".*$',
        r'{"run": "\g<1>", "mode": "passive", "void": ["3 replay frames were refused by the adapter, so the stimulus is incomplete"]}'),
       (r'(_arm7\.json".*?"device_0x051": )0', r"\g<1>3")], None, "FAIL"),
+    # B13: a booking row in an arm its run recorded void reads VOID (respond_booking_check.overrule,
+    # 2026-12-04, the gen-inhibit reviewer's answer to 2cde01a4): B13 VOID, a computed FAIL
+    # included; FAIL when an arm read fairly fails beside it; ERROR for a reason on no 12.1 entry
+    ("B13", "bench", r"B13_respond_booking_check\.txt",
+     [(r"^\[PASS        \] (B2_e4_presence_respond_e3d9437_x2held\.json respond/idle: )(.*)$",
+       r"[VOID        ] \g<1>arm void (729 of 2999 commands (24.31 %) never reached the wire despite refused=0); "
+       r"computed: PASS \g<2>"),
+      (r"^\[PASS        \]   balance: (unbooked 7.*)$", r"[VOID        ]   balance: arm void (729 of 2999 commands "
+       r"(24.31 %) never reached the wire despite refused=0); computed: FAIL \g<1>")], None, "VOID"),
+    ("B13", "bench", r"B13_respond_booking_check\.txt",
+     [(r"^\[PASS        \] (B2_e4_presence_respond_e3d9437_x2held\.json respond/idle: )(.*)$",
+       r"[VOID        ] \g<1>arm void (729 of 2999 commands (24.31 %) never reached the wire despite refused=0); "
+       r"computed: PASS \g<2>"),
+      (r"^\[PASS        \](   balance: unbooked 4)", r"[FAIL        ]\g<1>")], None, "FAIL"),
+    ("B13", "bench", r"B13_respond_booking_check\.txt",
+     r"^\[PASS        \] (B2_e4_presence_respond_e3d9437_x2held\.json respond/idle: )(.*)$",
+     r"[ERROR       ] \g<1>a void reason on no spec 12.1 entry: the moon was in the wrong phase; computed: PASS \g<2>",
+     "ERROR"),
     # B26: an arm its run recorded void for a 12.1 reason is VOID; one on no entry ERROR; the old
     # trail-window attribution reason (before 2026-10-29) is dropped, as everywhere
     ("B26", "bench", r"B26_rxq_idle_a\.json", r'"void_reasons": \[\]',
