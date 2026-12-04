@@ -120,22 +120,23 @@ class Witness(PW.ThreadWitness):
         self.lock = threading.Lock()
         self.seq = 0
 
+    def take(self, m):
+        """One row: an error frame to errors, a KEEP_IDS frame to frames; every row counts in seq."""
+        rx = WC.receipt(m)
+        with self.lock:
+            if m.is_error_frame:
+                self.errors.append(WC.raw_stamp(m))
+                self.error_rx.append(rx)
+            elif m.arbitration_id in KEEP_IDS:
+                self.frame_rx.append(rx)
+                self.frames.append((self.seq, WC.raw_stamp(m),
+                                    m.arbitration_id,
+                                    bytes(m.data).hex()))
+            self.seq += 1
+
     def run(self):
-        while not self.stop_flag.is_set():
-            m = self.recv(timeout=0.05)
-            while m is not None:
-                rx = WC.receipt(m)
-                with self.lock:
-                    if m.is_error_frame:
-                        self.errors.append(WC.raw_stamp(m))
-                        self.error_rx.append(rx)
-                    elif m.arbitration_id in KEEP_IDS:
-                        self.frame_rx.append(rx)
-                        self.frames.append((self.seq, WC.raw_stamp(m),
-                                            m.arbitration_id,
-                                            bytes(m.data).hex()))
-                    self.seq += 1
-                m = self.recv(timeout=0.0)
+        """canbench's read loop (proc_witness.read_guarded, 2026-12-03): every frame a row, as before."""
+        self.read_guarded(self.take, self.stop_flag, read_s=0.05, drain=True)
 
     def mark(self):
         """(frames, error frames) read so far, synced first (a no-op for the thread)."""

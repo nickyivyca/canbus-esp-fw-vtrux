@@ -132,15 +132,17 @@ class Witness(PW.ThreadWitness):
         self.bus, self.ids, self.errors = bus, [], 0
         self.stop = self.event()
 
+    def take(self, m):
+        """One row: an error frame counted, a data frame's id kept."""
+        if m.is_error_frame:
+            self.errors += 1
+        else:
+            self.ids.append(m.arbitration_id)
+
     def run(self):
-        while not self.stop.is_set():
-            m = self.recv(timeout=0.1)
-            if m is None:
-                continue
-            if m.is_error_frame:
-                self.errors += 1
-            else:
-                self.ids.append(m.arbitration_id)
+        """canbench's read loop (proc_witness.read_guarded, 2026-12-03): every frame a row, as before;
+        no drain, as before."""
+        self.read_guarded(self.take, self.stop, read_s=0.1, drain=False)
 
 
 def ws_missing():

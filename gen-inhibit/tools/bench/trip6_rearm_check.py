@@ -213,21 +213,24 @@ class Witness(PW.ThreadWitness):
         self.points = []
         self.stop = self.event()
 
+    def take(self, m):
+        """One row: its receipt and stamp to points; an error frame's to errors and error_detail,
+        a data frame counted, a device 0x051's kept."""
+        t, e = time.perf_counter(), time.time()
+        self.points.append((t, e, m.timestamp))
+        if m.is_error_frame:
+            self.errors.append(t)
+            self.error_detail.append((t, m.arbitration_id, bytes(m.data).hex(), m.timestamp))
+        else:
+            self.frames += 1
+            if m.arbitration_id == 0x051:
+                self.dev051.append(t)
+                self.dev051_ts.append(m.timestamp)
+
     def run(self):
-        while not self.stop.is_set():
-            m = self.recv(timeout=0.1)
-            if m is None:
-                continue
-            t, e = time.perf_counter(), time.time()
-            self.points.append((t, e, m.timestamp))
-            if m.is_error_frame:
-                self.errors.append(t)
-                self.error_detail.append((t, m.arbitration_id, bytes(m.data).hex(), m.timestamp))
-            else:
-                self.frames += 1
-                if m.arbitration_id == 0x051:
-                    self.dev051.append(t)
-                    self.dev051_ts.append(m.timestamp)
+        """canbench's read loop (proc_witness.read_guarded, 2026-12-03): every frame a row, as before;
+        no drain, as before."""
+        self.read_guarded(self.take, self.stop, read_s=0.1, drain=False)
 
 
 def judge_arms(arms, judged, wit, t0):
