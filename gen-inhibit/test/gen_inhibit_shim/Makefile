@@ -14,8 +14,10 @@ PYTHON  ?= python3
 # THE STOCK HEADERS ARE THE SHARED COMPONENT'S (shared/wican W3, port step
 # 1a). can.c and gen_inhibit.c include can.h and comm_server.h, which are
 # vtrux/wican's now, so the shim compiles against the version gen-inhibit pins:
-# its read-only checkout ../shared-<tag>/ beside the worktree root, found by
-# wican_ref.py. Give WICANDIR, on the command line or in the environment, where
+# its checkout ../shared-<tag>/ beside the worktree root, whose shared/wican
+# folder wican_ref.py prints once gi_core_pin has checked the pins of
+# shared/wican, shared/twai_port and shared/diag (batch 2026-12-03, group (b)
+# item 6). Give WICANDIR, on the command line or in the environment, where
 # that checkout is elsewhere -- in a copy of the project folder, as mutate.py
 # makes, or on another machine.
 ifneq ($(MAKECMDGOALS),clean)
@@ -35,8 +37,8 @@ FAKEDIR   = $(SHAREDDIR)/twai_port/test
 # core packs every page from firmware/main/gi_diag_table.c with shared/diag's
 # diag_pack.c, and gen_inhibit.c takes the build id from its diag_build_id.c,
 # which reads mock/esp_app_desc.h here. All three compiled as shipped, from the
-# same pinned checkout (wican_ref.py checks that vtrux/diag is pinned at
-# vtrux/wican's tag). DIAGDIR overrides it, as WICANDIR does.
+# same pinned checkout (wican_ref.py checks the shared/diag pin and that it is
+# in shared/wican's checkout). DIAGDIR overrides it, as WICANDIR does.
 DIAGDIR  ?= $(SHAREDDIR)/diag
 
 # The include order is the fake's wiring (its README.md): the shim's own

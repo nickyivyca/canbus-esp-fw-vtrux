@@ -7,7 +7,7 @@ owners are as the project's file map, `../README.md`, gives them.
 | Folder | What | Owner |
 |---|---|---|
 | `gen_inhibit_sched/` | unit tests of the transmit scheduler (spec 5.2 item 10's catalogue, its emulation half) | implementor |
-| `gen_inhibit_shim/` | unit tests of the shim against a fake TWAI driver; its `wican_ref.py` finds the stock code in the pinned `../shared-<tag>/` checkout | implementor |
+| `gen_inhibit_shim/` | unit tests of the shim against a fake TWAI driver; its `wican_ref.py` gives the stock code's folder in the pinned `../shared-<tag>/` checkout, after `gi_core_pin` checks the pins | implementor |
 | `gen_inhibit_host/` | the host suite: `main/gen_inhibit_core.c` run on a PC, with its scenarios and golden traces | tester |
 | `gen_inhibit_spec_shim/` | the spec 12.4 requirement tests on the mock-HAL shim, built against `gen_inhibit_shim/`'s fakes | tester |
 | `build_checks/` | the build-output checks, run on the image that will be flashed (spec 12.3 item 3, 12.4 row 22) | tester |

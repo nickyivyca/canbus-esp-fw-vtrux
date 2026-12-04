@@ -52,7 +52,10 @@ different tags, or either is missing: "shared/twai_port" and vtrux/twai_port
 (gen-inhibit reviewer, 2026-12-02); "shared/boards/wican_v3" and
 vtrux/wican_v3, "shared/wican" and vtrux/wican, "shared/diag" and vtrux/diag
 (the tester's pin checks, port step 4 item 6; gen-inhibit reviewer,
-2026-12-03).
+2026-12-03); "shared/can_port" and vtrux/can_port (the gen-inhibit
+reviewer's batch of 2026-12-03, group (b) item 6: gi_host_run.sh ships
+shared/can_port to the host run, so it is pinned and checked like the
+others).
 
 Not named vtrux_build.py: as the script's own folder is first on sys.path,
 that name would shadow the tooling's vtrux_build package.
@@ -93,8 +96,11 @@ MANIFEST = os.path.join("main", "idf_component.yml")
 # Each shared_pins.json entry for a component the firmware also takes from
 # the manifest, with that dependency: shared/twai_port (gen-inhibit reviewer,
 # 2026-12-02), and the board, the stock code and diag, for the tester's pin
-# checks (port step 4 item 6; gen-inhibit reviewer, 2026-12-03).
+# checks (port step 4 item 6; gen-inhibit reviewer, 2026-12-03), and
+# shared/can_port, which gi_host_run.sh ships to the host run (the
+# reviewer's batch of 2026-12-03, group (b) item 6).
 PAIRED = (("shared/twai_port", "vtrux/twai_port"),
+          ("shared/can_port", "vtrux/can_port"),
           ("shared/boards/wican_v3", "vtrux/wican_v3"),
           ("shared/wican", "vtrux/wican"),
           ("shared/diag", "vtrux/diag"))
