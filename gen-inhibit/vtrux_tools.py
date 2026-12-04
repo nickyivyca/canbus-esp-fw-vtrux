@@ -42,9 +42,17 @@ pin moved to 2026.12.02.2 (2026-12-02) that check is R23's, through git: the
 digest from git's objects, every tracked file's bytes and mode on disk, and
 no other file but those the checkout's .gitignore files list.
 
-Before any command it refuses if shared_pins.json's "shared/twai_port" tag
-and firmware/main/idf_component.yml's vtrux/twai_port version differ, or
-either is missing (gen-inhibit reviewer, 2026-12-02).
+A checkout made since that pin is not made read-only (AGENTS.md, from
+methodology 567fe9e9): the R23 check finds any change, so the refusal for a
+missing one prints only the worktree command.
+
+Before any command it refuses if a shared_pins.json entry and the
+firmware/main/idf_component.yml dependency it pairs with (PAIRED) name
+different tags, or either is missing: "shared/twai_port" and vtrux/twai_port
+(gen-inhibit reviewer, 2026-12-02); "shared/boards/wican_v3" and
+vtrux/wican_v3, "shared/wican" and vtrux/wican, "shared/diag" and vtrux/diag
+(the tester's pin checks, port step 4 item 6; gen-inhibit reviewer,
+2026-12-03).
 
 Not named vtrux_build.py: as the script's own folder is first on sys.path,
 that name would shadow the tooling's vtrux_build package.
@@ -82,8 +90,14 @@ def _tag():
 
 
 MANIFEST = os.path.join("main", "idf_component.yml")
-TWAI_PIN = "shared/twai_port"
-TWAI_DEP = "vtrux/twai_port"
+# Each shared_pins.json entry for a component the firmware also takes from
+# the manifest, with that dependency: shared/twai_port (gen-inhibit reviewer,
+# 2026-12-02), and the board, the stock code and diag, for the tester's pin
+# checks (port step 4 item 6; gen-inhibit reviewer, 2026-12-03).
+PAIRED = (("shared/twai_port", "vtrux/twai_port"),
+          ("shared/boards/wican_v3", "vtrux/wican_v3"),
+          ("shared/wican", "vtrux/wican"),
+          ("shared/diag", "vtrux/diag"))
 
 
 def _manifest_version(dep):
@@ -109,33 +123,40 @@ def _manifest_version(dep):
     return None
 
 
-def twai_pin_check():
-    """The shared/twai_port pin in shared_pins.json and vtrux/twai_port's
-    version in idf_component.yml must name the same tag (gen-inhibit
-    reviewer, 2026-12-02): the firmware takes the manifest's, and the
-    harness checks a checkout of shared/twai_port by the pin's commit and
-    digest (R23). SystemExit, naming both, if they differ or either is
-    missing."""
+def paired_pin_check():
+    """Each PAIRED pin in shared_pins.json and its dependency's version in
+    idf_component.yml must name the same tag (gen-inhibit reviewer,
+    2026-12-02 and 2026-12-03): the firmware takes the manifest's, and the
+    harness checks a checkout of the component by the pin's commit and
+    digest (R23). SystemExit at the first pair that differs or has either
+    side missing, naming both sides."""
     pins = os.path.join(ROOT, PIN_FILE)
     manifest = os.path.join(ROOT, MANIFEST)
     try:
         with open(pins, encoding="utf-8") as f:
-            pin = json.load(f)[TWAI_PIN]["tag"]
-    except (OSError, ValueError, KeyError, TypeError) as e:
-        raise SystemExit("vtrux_tools: no %r tag in %s (%s: %s)"
-                         % (TWAI_PIN, pins, type(e).__name__, e))
-    try:
-        dep = _manifest_version(TWAI_DEP)
-    except OSError as e:
-        raise SystemExit("vtrux_tools: cannot read %s (%s)" % (manifest, e))
-    if dep is None:
-        raise SystemExit("vtrux_tools: no %s version in %s"
-                         % (TWAI_DEP, manifest))
-    if pin != dep:
-        raise SystemExit(
-            "vtrux_tools: the %r pin in %s is %r, and %s in %s is %r: "
-            "move them together" % (TWAI_PIN, pins, pin, TWAI_DEP, manifest,
-                                    dep))
+            entries = json.load(f)
+    except (OSError, ValueError) as e:
+        raise SystemExit("vtrux_tools: cannot read %s (%s: %s)"
+                         % (pins, type(e).__name__, e))
+    for name, depname in PAIRED:
+        try:
+            pin = entries[name]["tag"]
+        except (KeyError, TypeError) as e:
+            raise SystemExit("vtrux_tools: no %r tag in %s (%s: %s)"
+                             % (name, pins, type(e).__name__, e))
+        try:
+            dep = _manifest_version(depname)
+        except OSError as e:
+            raise SystemExit("vtrux_tools: cannot read %s (%s)"
+                             % (manifest, e))
+        if dep is None:
+            raise SystemExit("vtrux_tools: no %s version in %s"
+                             % (depname, manifest))
+        if pin != dep:
+            raise SystemExit(
+                "vtrux_tools: the %r pin in %s is %r, and %s in %s is %r: "
+                "move them together" % (name, pins, pin, depname, manifest,
+                                        dep))
 
 
 def tools_dir():
@@ -152,10 +173,9 @@ def tools_dir():
     if not os.path.isdir(os.path.join(tools, "vtrux_build")):
         raise SystemExit(
             "vtrux_tools: the pinned checkout %s is missing. Create it, "
-            "read-only and detached at the pin's tag, with:\n"
-            '    git -C "%s" worktree add --detach ../shared-%s %s\n'
-            '    chmod -R a-w "%s"'
-            % (checkout, top, tag, tag, os.path.join(checkout, "shared")))
+            "detached at the pin's tag, with:\n"
+            '    git -C "%s" worktree add --detach ../shared-%s %s'
+            % (checkout, top, tag, tag))
     return tools
 
 
@@ -176,7 +196,7 @@ def _with_project(argv):
 def main(argv=None):
     argv = _with_project(sys.argv[1:] if argv is None else list(argv))
     _tag()
-    twai_pin_check()
+    paired_pin_check()
     sys.path.insert(0, tools_dir())
     from vtrux_build import cli
     return cli.main(argv)
