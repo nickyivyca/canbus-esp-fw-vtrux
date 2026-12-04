@@ -34,7 +34,11 @@ firmware/main/idf_component.yml) into a scratch tree once per moved test, puts t
 test's folder back beside it, and runs this test on the copy (BUILD_CHECKS_DIR, --only,
 and WICANDIR at the pinned vtrux/wican, which a copy cannot find itself). First, as the
 control, an unmutated copy must pass for all five; if it does not, no mutant is judged.
-Gen-inhibit tester, 2026-10-26; the control and the copy's pins, 2026-11-01.
+Gen-inhibit tester, 2026-10-26; the control and the copy's pins, 2026-11-01. From
+2026-12-04 the copy also links the project's tools/ and test/diag_host/ and copies the
+committed diag tables, and test_diag_table_row reads HEAD's DBC from this worktree
+(BUILD_CHECKS_REF_REPO): its control had failed since 27fa69a0 (2026-11-23), so no
+mutant was judged.
 """
 import os
 import shutil
@@ -265,12 +269,22 @@ def copy_folder(base, name):
     os.makedirs(os.path.join(proj, "firmware", "main"))
     shutil.copy(os.path.join(fw, "vtrux_checks.json"), os.path.join(proj, "firmware"))
     shutil.copy(os.path.join(fw, "main", "idf_component.yml"), os.path.join(proj, "firmware", "main"))
+    # test_diag_table_row (2026-12-04; the control had failed since 27fa69a0, 2026-11-23, when
+    # that test began reading gi_diag from tools/bench and the generator through test/diag_host):
+    # tools/ and test/diag_host/ linked from the project, read only, and the committed tables
+    # copied. Its reference repo is this worktree (BUILD_CHECKS_REF_REPO, run_copy).
+    src_proj = os.path.dirname(os.path.dirname(BC))
+    for sub in (("tools",), ("test", "diag_host")):
+        os.symlink(os.path.join(src_proj, *sub), os.path.join(proj, *sub), target_is_directory=True)
+    for n in ("gi_diag_table.h", "gi_diag_table.c"):
+        shutil.copy(os.path.join(fw, "main", n), os.path.join(proj, "firmware", "main"))
     return d
 
 
 def run_copy(d, names, wican):
     r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__), "--only", ",".join(names)],
-                       capture_output=True, text=True, env=dict(os.environ, BUILD_CHECKS_DIR=d, WICANDIR=wican))
+                       capture_output=True, text=True,
+                       env=dict(os.environ, BUILD_CHECKS_DIR=d, WICANDIR=wican, BUILD_CHECKS_REF_REPO=WORKTREE))
     return r, [l.strip() for l in r.stdout.splitlines() if l.strip().startswith("FAIL")]
 
 
