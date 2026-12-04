@@ -6,8 +6,9 @@
  * THE CHIP is the datasheet's SPI instruction set over a register array,
  * and nothing more: RESET, READ, WRITE, BIT MODIFY, READ STATUS, READ RX
  * BUFFER, LOAD TX BUFFER and RTS act on the registers as DS20001801J
- * section 12 says, and a mode request shows in CANSTAT at once unless the
- * case holds it. It has no bus: nothing is received, sent, acknowledged or
+ * section 12 says. A mode request shows in CANSTAT once no TXREQ is set
+ * (s10.0), at once if none is, unless the case holds it. ABAT clears every
+ * TXREQ but the one of the frame the case put on the wire. It has no bus: nothing is received, sent, acknowledged or
  * lost unless the case does it with the calls below. INT is low while
  * CANINTE & CANINTF is non-zero.
  *
@@ -30,7 +31,9 @@
 
 extern uint8_t chip_reg[128];
 extern bool chip_hold_mode;         /* CANSTAT keeps its mode on a request */
-extern bool chip_reset_fails;       /* RESET leaves CANSTAT as it was */
+extern int chip_on_wire;            /* the buffer whose frame is on the wire,
+                                     * which ABAT leaves; -1: none */
+extern bool chip_reset_fails;      /* RESET leaves CANSTAT as it was */
 extern int chip_ignore_writes_to;   /* a register WRITE leaves alone; -1: none */
 extern int chip_int_force;          /* -1: from the flags; 0 or 1: INT held there */
 
@@ -44,6 +47,9 @@ int chip_deliver(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data);
 void chip_tx_complete(int n);
 /* Buffer n stops without TXnIF (the datasheet's impossible case). */
 void chip_tx_vanish(int n);
+/* Buffer n's frame on the wire fails after ABAT and is not retried: TXREQ
+ * clear, ABTF set, TXnIF clear. */
+void chip_tx_fail(int n);
 bool chip_txreq(int n);
 /* The frame in transmit buffer n, as loaded. */
 uint32_t chip_tx_id(int n, bool *ext, bool *rtr, uint8_t *dlc, uint8_t *data);

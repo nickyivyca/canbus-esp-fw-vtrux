@@ -36,6 +36,7 @@
 
 uint8_t chip_reg[128];
 bool chip_hold_mode;
+int chip_on_wire;
 bool chip_reset_fails;
 int chip_ignore_writes_to;
 int chip_int_force;
@@ -138,21 +139,38 @@ static void chip_in(int k, uint8_t b)
     t_n = k + 1;
 }
 
+static bool tx_pending(void)
+{
+    for (int n = 0; n < 3; n++)
+    {
+        if (chip_reg[R_TXB(n)] & TXB_TXREQ)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The requested mode shows in CANSTAT, but only once no transmission is
+ * pending (DS20001801J s10.0); a case may hold it too. Called again when a
+ * transmission ends. */
 static void mode_request(void)
 {
-    if (!chip_hold_mode)
+    if (!chip_hold_mode && !tx_pending())
     {
         chip_reg[R_CANSTAT] = (uint8_t)((chip_reg[R_CANSTAT] & 0x1F) | (chip_reg[R_CANCTRL] & 0xE0));
     }
 }
 
+/* ABAT clears every pending TXREQ and sets ABTF, but for the frame on the
+ * wire, which completes (chip_tx_complete()) or fails (chip_tx_fail()). */
 static void abat(void)
 {
     if (chip_reg[R_CANCTRL] & CANCTRL_ABAT)
     {
         for (int n = 0; n < 3; n++)
         {
-            if (chip_reg[R_TXB(n)] & TXB_TXREQ)
+            if ((chip_reg[R_TXB(n)] & TXB_TXREQ) && n != chip_on_wire)
             {
                 chip_reg[R_TXB(n)] = (uint8_t)((chip_reg[R_TXB(n)] & ~TXB_TXREQ) | TXB_ABTF);
             }
@@ -170,8 +188,8 @@ static void reg_write(int reg, uint8_t v)
     chip_reg[reg] = v;
     if (reg == R_CANCTRL)
     {
-        mode_request();
         abat();
+        mode_request();
     }
 }
 
@@ -299,15 +317,32 @@ int chip_deliver(uint32_t id, bool ext, uint8_t dlc, const uint8_t *data)
     return -1;
 }
 
+static void tx_ended(int n)
+{
+    if (n == chip_on_wire)
+    {
+        chip_on_wire = -1;
+    }
+    mode_request();
+}
+
 void chip_tx_complete(int n)
 {
     chip_reg[R_TXB(n)] &= (uint8_t)~TXB_TXREQ;
     chip_reg[R_CANINTF] |= (uint8_t)(0x04 << n);
+    tx_ended(n);
 }
 
 void chip_tx_vanish(int n)
 {
     chip_reg[R_TXB(n)] &= (uint8_t)~TXB_TXREQ;
+    tx_ended(n);
+}
+
+void chip_tx_fail(int n)
+{
+    chip_reg[R_TXB(n)] = (uint8_t)((chip_reg[R_TXB(n)] & ~TXB_TXREQ) | TXB_ABTF);
+    tx_ended(n);
 }
 
 bool chip_txreq(int n)
@@ -709,6 +744,7 @@ void stub_reset(void)
     chip_reg[R_CANSTAT] = 0x80;
     chip_reg[R_CANCTRL] = 0x87;
     chip_hold_mode = false;
+    chip_on_wire = -1;
     chip_reset_fails = false;
     chip_ignore_writes_to = -1;
     chip_int_force = -1;

@@ -65,6 +65,9 @@
 #define MODE_LISTEN     0x60
 #define MODE_CONFIG     0x80
 
+/* CANCTRL ABAT: abort every pending transmission (M4). */
+#define CANCTRL_ABAT    0x10
+
 #define TXB_TXREQ       0x08
 
 /* RXBnCTRL: RXM = 11, every identifier accepted with masks and filters off;
@@ -513,15 +516,59 @@ esp_err_t mcp2515_port_up(void)
     return ESP_OK;
 }
 
+/*
+ * M4, M9: the frames in the transmit buffers at a teardown, after its abort
+ * and its mode change. One READ STATUS gives each buffer's TXnIF, which
+ * load() cleared first. Set, the frame completed and is not discarded; one
+ * being abandoned (M8) is counted late, as its resolve would count it.
+ * Clear, the frame did not complete: it is discarded at the teardown, an
+ * abandoned one too. No transaction when no buffer is loaded.
+ */
+static uint32_t buffers_discarded(void)
+{
+    static const uint8_t txif[3] = {ST_TX0IF, ST_TX1IF, ST_TX2IF};
+    if (!s_buf[0].busy && !s_buf[1].busy && !s_buf[2].busy)
+    {
+        return 0;
+    }
+    const uint8_t st = read_status();
+    uint32_t discarded = 0;
+    for (int n = 0; n < 3; n++)
+    {
+        const txbuf_t *b = &s_buf[n];
+        if (!b->busy)
+        {
+            continue;
+        }
+        if (!(st & txif[n]))
+        {
+            discarded++;
+        }
+        else if (b->aborting)
+        {
+            s_cnt.tx_late++;
+        }
+    }
+    return discarded;
+}
+
 esp_err_t mcp2515_port_down(void)
 {
     if (!s_up)
     {
         return ESP_OK;
     }
+    /* M4: the abort first, because the chip changes mode only once no
+     * transmission is pending (DS20001801J s10.0). A frame already on the
+     * wire completes, or fails and is not retried, within the mode wait at
+     * every bit rate: 183 bit times (RESOLVE_BITS) are 1.5 ms at 125 kbit/s,
+     * and the wait is MODE_POLLS x MODE_POLL_US, 4 ms. The mode bits are not
+     * in the mask. ABAT stays set until the next bring-up's SPI reset clears
+     * it (M3). */
+    modify_reg(REG_CANCTRL, CANCTRL_ABAT, CANCTRL_ABAT);
     const bool config = chip_mode(MODE_CONFIG);
     s_cnt.rx_discarded_teardown += ring_clear(&s_rx);
-    s_cnt.tx_discarded_teardown += ring_clear(&s_tx);
+    s_cnt.tx_discarded_teardown += ring_clear(&s_tx) + buffers_discarded();
     buffers_forget();
     s_bus_off = false;
     s_up = false;
