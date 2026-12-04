@@ -30,11 +30,21 @@ unbooked >= the late probes on the wire: FAIL only when unbooked is less, which 
 probe late on the wire was booked on time. `balanced` (unbooked == late) stays in the
 record. The extra, unbooked minus late, is reported as `booked_late_on_time`.
 
+Since 2026-12-04 (spec 12.1's void-arm rule; the gen-inhibit reviewer's answer to report
+2cde01a4): every row of an arm its run recorded void, for a reason on spec 12.1's list,
+reads VOID, whatever it computes, a PASS included. Witness loss can hide a late probe as
+well as add one. What the row computed stays on the line, after "computed:". A void reason
+on no 12.1 entry makes the arm's rows ERROR, for the gen-inhibit reviewer. The reasons
+are read as B2's judge reads them (arm_void.reasons; the old whole-arm attribution reason
+counts only where the arm has no POST, so the whole arm is its window). Before, a booking
+row in an arm B2 voids was judged as a normal arm: run 2a9f on 3d88d5c1 gave FAIL there.
+
     py -3.14 respond_booking_check.py runs/<e4 run>.json [...]
 """
 import json
 import os
 import sys
+import arm_void as AV  # noqa: E402  spec 12.1's void reasons (2026-11-19)
 import gi_diag  # noqa: E402  the diag DBC from git, by schema byte (toolkit item 10)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -159,6 +169,27 @@ def arm_mode(run_mode, dev):
     return MODES.get(dev.get("mode"), run_mode) if "mode" in dev else run_mode
 
 
+def arm_void(d, arm):
+    """(listed, unlisted): the arm's recorded void reasons under spec 12.1's list, as B2's
+    judge reads an arm (suite_judges.e4_void): arm_void.reasons, plus the old whole-arm
+    attribution reason when the arm has no POST (its whole arm is its window)."""
+    listed, unlisted = AV.reasons(arm)
+    if AV.arm_post(d, arm)[1] is None:
+        listed += [str(r) for r in (arm.get("void_reasons") or []) if str(r).startswith(AV.OLD_ATTRIBUTION)]
+    return listed, unlisted
+
+
+def overrule(v, det, listed, unlisted):
+    """(verdict, detail) for a row of an arm: VOID in a void arm and ERROR for a reason on no
+    12.1 entry, whatever the row computed (kept after "computed:"); else the row's own."""
+    if unlisted:
+        return "ERROR", "a void reason on no spec 12.1 entry: %s; computed: %s %s" % (
+            "; ".join(unlisted), v, det)
+    if listed:
+        return "VOID", "arm void (%s); computed: %s %s" % ("; ".join(listed), v, det)
+    return v, det
+
+
 def main():
     rc = 0
     for path in sys.argv[1:]:
@@ -171,7 +202,8 @@ def main():
             # its final page belongs to the arm it re-armed into (2026-10-12: the
             # e4_rearm2_observe runs were first judged as OBSERVE on an INHIBIT page).
             m = arm_mode(mode, dev)
-            v, det = judge(m, dev.get("sched"))
+            listed, unlisted = arm_void(d, arm)
+            v, det = overrule(*judge(m, dev.get("sched")), listed, unlisted)
             print("[%-12s] %s %s/%s: %s" % (v, path.replace("\\", "/").split("/")[-1], m, name, det))
             wl = arm.get("witness_raw")
             if m == "respond" and wl:
@@ -182,6 +214,7 @@ def main():
                     bv, bdet = judge_balance(balance(dev.get("sched"), late))
                     if malformed:
                         bv, bdet = "UNRESOLVED", "%d malformed probe(s); %s" % (malformed, bdet)
+                    bv, bdet = overrule(bv, bdet, listed, unlisted)
                     print("[%-12s]   balance: %s; late probes %d of %d judged, %d malformed"
                           % (bv, bdet, late, judged, malformed))
                     rc |= bv != "PASS"
