@@ -16,7 +16,9 @@ run's scratch/ folder (the machine's temp folder until 2026-10-24), with a fake 
      another case is still checked, an unpinned file passes. A pinned folder that
      matches passes; a changed, renamed, added or removed file is refused; a change to an
      excluded file is not, and an excluded file is never opened; a folder with no pin
-     is refused.
+     is refused. Each refusal is a PathsError. The checks are the pinned shared/bench's
+     vtrux_bench/pins.py (group (b) item 11, tag 2026.12.04.2): with REVERSE_IT_DIR unset
+     verify() does not load it, and outside a git worktree any pin check is refused.
   4. project_root, firmware_root, repo_root and fw_tools name this repo's folders (the
      layout of port step 0d); old_path and path_at give a project path's place in a
      commit before the move and after; use_canre loads the pinned canre (canre_pin.py,
@@ -60,6 +62,15 @@ def raises(fn, text=""):
     except BaseException as e:      # noqa: BLE001  SystemExit included
         return text in str(e)
     return False
+
+
+def _error(fn):
+    """The exception fn raises, or None."""
+    try:
+        fn()
+    except BaseException as e:      # noqa: BLE001
+        return e
+    return None
 
 
 def load(env):
@@ -352,11 +363,38 @@ def main():
     os.remove(old_src)
 
     print("\n=== pins ===")
+    # The checks are shared/bench's vtrux_bench/pins.py since tag 2026.12.04.2 (group (b)
+    # item 11), taken from the pinned checkout gi_core_pin checks; with REVERSE_IT_DIR unset
+    # it is not loaded at all, and outside a git worktree it is refused.
+    saved_in_wt, saved_pins = gp.IN_WORKTREE, list(gp._PINS)
+    del gp._PINS[:]
+    gp.IN_WORKTREE = False
+    os.environ.pop("REVERSE_IT_DIR", None)
+    check("REVERSE_IT_DIR unset: verify passes a path without loading the shared module (a copy with no git)",
+          lambda: _error(lambda: gp.verify(__file__)) is None and gp.verify(__file__) == __file__ and not gp._PINS,
+          _error(lambda: gp.verify(__file__)))
+    os.environ["REVERSE_IT_DIR"] = root
+    check("outside a git worktree a pin check is refused, as a PathsError",
+          lambda: raises(lambda: gp.load_pins(), "no git worktree")
+          and raises(lambda: gp.pinned_tree(os.path.join(G, "runs", "fix")), "no git worktree")
+          and isinstance(_error(lambda: gp.load_pins()), gp.PathsError))
+    gp.IN_WORKTREE = saved_in_wt
+    gp._PINS[:] = saved_pins
+    import gi_core_pin
+    P = gp.pins_core()
+    check("the pin checks are the pinned checkout's vtrux_bench/pins.py",
+          lambda: os.path.normcase(os.path.abspath(P.__file__)) == os.path.normcase(os.path.join(
+              gi_core_pin.check()["folder"], "vtrux_bench", "pins.py")), P.__file__)
     pins = write_pins(gp, root)
     gp.PINS_FILE = pins
-    gp._checked.clear()
+    P._checked.clear()
     cap = os.path.join(root, "projects", "vtrux", "logs", "cap.log")
-    check("a pinned capture that matches passes", lambda: gp.capture("cap.log") == cap)
+    check("sha256_file is the sha256 of the file's bytes",
+          lambda: gp.sha256_file(cap) == hashlib.sha256(open(cap, "rb").read()).hexdigest())
+    check("load_pins reads PINS_FILE", lambda: "projects/vtrux/logs/cap.log" in gp.load_pins(), sorted(gp.load_pins())[:3])
+    check("a pinned capture that matches passes",
+          lambda: _error(lambda: gp.capture("cap.log")) is None and gp.capture("cap.log") == cap,
+          _error(lambda: gp.capture("cap.log")))
     check("a pinned DBC that matches passes", lambda: gp.vehicle_dbc("epri-pt-bus.dbc") and gp.vehicle_dbc("vtrux-powertrain-experimental.dbc"))
     check("a pinned jammer build that matches passes", lambda: gp.jammer_builds("abc", "app.bin"))
     check("an unpinned file passes unchanged", lambda: gp.verify(os.path.join(root, "projects", "vtrux", "logs",
@@ -366,18 +404,22 @@ def main():
         fh.write(b"one more line\n")
     check("a changed pinned capture is refused, naming it", lambda: raises(lambda: gp.capture("cap.log"),
                                                                            "projects/vtrux/logs/cap.log"))
+    check("... as a PathsError naming the pins file", lambda: isinstance(_error(lambda: gp.capture("cap.log")), gp.PathsError)
+          and "(pins.json)" in str(_error(lambda: gp.capture("cap.log"))), _error(lambda: gp.capture("cap.log")))
     other_case = os.path.join(root, "projects", "VTRUX", "logs", "Cap.log")
     if os.path.normcase("A") == os.path.normcase("a"):
         check("... and spelt in another case, still refused", lambda: raises(lambda: gp.verify(other_case), "pinned"))
     tree = os.path.join(G, "runs", "fix")
     opened = []
-    real_sha = gp.sha256_file
+    real_sha = P.sha256_file        # the shared tree_digest's, which pinned_tree runs
 
     def spy(p):
         opened.append(os.path.basename(p))
         return real_sha(p)
-    gp.sha256_file = spy
-    check("a pinned folder that matches passes", lambda: gp.pinned_tree(tree) == tree)
+    P.sha256_file = spy
+    check("a pinned folder that matches passes",
+          lambda: _error(lambda: gp.pinned_tree(tree)) is None and gp.pinned_tree(tree) == tree,
+          _error(lambda: gp.pinned_tree(tree)))
     check("... and its excluded file was never opened", lambda: "secret.pcapng" not in opened and opened, opened)
     with open(os.path.join(tree, "secret.pcapng"), "ab") as fh:
         fh.write(b"changed")
@@ -385,6 +427,8 @@ def main():
     with open(os.path.join(tree, "b.txt"), "ab") as fh:
         fh.write(b"changed")
     check("a changed file in a pinned folder is refused", lambda: raises(lambda: gp.pinned_tree(tree), "changed"))
+    check("... as a PathsError", lambda: isinstance(_error(lambda: gp.pinned_tree(tree)), gp.PathsError),
+          _error(lambda: gp.pinned_tree(tree)))
     with open(os.path.join(tree, "b.txt"), "wb") as fh:
         fh.write(b"b\n")
     check("... restored, it passes again", lambda: gp.pinned_tree(tree) == tree)
@@ -397,8 +441,9 @@ def main():
     os.remove(os.path.join(tree, "added.json"))
     os.remove(os.path.join(tree, "a.json"))
     check("a removed file in a pinned folder is refused", lambda: raises(lambda: gp.pinned_tree(tree), "changed"))
-    gp.sha256_file = real_sha
+    P.sha256_file = real_sha
     check("a folder with no pin is refused", lambda: raises(lambda: gp.pinned_tree(os.path.join(G, "runs")), "no tree pin"))
+    check("a folder outside the root has no pin: refused", lambda: raises(lambda: gp.pinned_tree(work), "no tree pin"))
 
     if "--real" in sys.argv:
         print("\n=== the real pins.json holds today ===")

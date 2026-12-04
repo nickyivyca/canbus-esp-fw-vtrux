@@ -16,9 +16,18 @@ a reset is counted from the device's post-state, never from the console.
 Whether this capture catches a ROM banner at all is measured by --selftest,
 and that result bounds how much any later quiet console could ever mean.
 
-ATTACH WITHOUT RESET: the port is opened by the pinned core's
-vtrux_bench.serial_open.open_quiet, through gi_serial.serial_open (on the C3,
-DTR and RTS drive reset/boot-select), as in serial_boot_log.py. Until
+THE CAPTURE IS THE PINNED CORE'S (the gen-inhibit reviewer's batch of 2026-12-03, group
+(b) item 8): ConsoleCapture(port, baud) makes a vtrux_bench.console.Console, from the
+checkout gi_core_pin checks for the "shared/bench" pin (tag 2026.12.04.2 onwards), with
+redact_secrets.redact as its redact, plus banner_lines(). The read loop, the reopen every
+50 ms, the events and pulse_rts are the core's; BANNER_RE, banner_lines, the redaction
+patterns and selftest stay here. ConsoleCapture is a function that returns that object,
+not a class: the pin is checked at the first call (gi_core_pin.Refused), not at import,
+so importing this module needs no pin.
+
+ATTACH WITHOUT RESET: Console opens the port with the core's
+vtrux_bench.serial_open.open_quiet (on the C3, DTR and RTS drive reset/boot-select), as
+serial_boot_log.py does through gi_serial.serial_open. Until
 2026-11-11 DTR and RTS were deasserted before the open, which on Linux reset
 the X2's S3 through the same USB-Serial-JTAG (not measured on the C3). Lines are redacted with redact_secrets before they are
 kept, because the boot log prints the device's config including passwords.
@@ -35,7 +44,6 @@ import json
 import os
 import re
 import sys
-import threading
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -48,87 +56,42 @@ BANNER_RE = re.compile(r"rst:0x[0-9a-fA-F]+|ESP-ROM|Brownout|Guru Meditation|"
                        r"panic|abort\(\)|Backtrace|boot:0x", re.I)
 
 
-class ConsoleCapture(threading.Thread):
-    """Reads the port; on any serial error closes, retries every 50 ms."""
+_CLASS = []     # the capture class, made once from the pinned Console
 
-    def __init__(self, port, baud=115200):
-        super().__init__(daemon=True)
-        self.port, self.baud = port, baud
-        self.stop_flag = threading.Event()
-        self.lines = []        # (perf, text)
-        self.events = []       # (perf, "open" / "lost: ..." / "reopened")
-        self.lock = threading.Lock()
-        self.ser = None
 
-    def _open(self):
-        import gi_serial as GS
-        return GS.serial_open().open_quiet(self.port, self.baud, 0.1)
+def pinned_console():
+    """shared/bench's vtrux_bench.console.Console, from the checkout gi_core_pin checks
+    (gi_core_pin.Refused if the pin is wrong)."""
+    import gi_core_pin
+    gi_core_pin.use_bench()
+    from vtrux_bench.console import Console
+    return Console
 
-    def _ev(self, what):
-        with self.lock:
-            self.events.append((round(time.perf_counter(), 4), what))
 
-    def pulse_rts(self, seconds=0.2):
-        """Deliberate reset, for the self-test only."""
-        s = self.ser
-        if s is None:
-            return False
-        # esptool's USB-JTAG hard reset, with its Windows detail: a DTR change
-        # only reaches the device when RTS is next written, so RTS is written
-        # again after DTR. A bare RTS pulse (first self-test, 2026-10-08
-        # 00:08) did not reset the chip.
-        s.dtr = False
-        s.rts = True
-        s.dtr = False
-        s.rts = True
-        time.sleep(seconds)
-        s.rts = False
-        s.dtr = False
-        s.rts = False
-        self._ev("rts pulsed %.3f s (dtr low, rts re-written)" % seconds)
-        return True
+def capture_class():
+    """The pinned Console with redact_secrets.redact and banner_lines()."""
+    if not _CLASS:
+        Console = pinned_console()
 
-    def run(self):
-        pending = b""
-        first = True
-        while not self.stop_flag.is_set():
-            if self.ser is None:
-                try:
-                    self.ser = self._open()
-                    self._ev("open" if first else "reopened")
-                    first = False
-                except Exception:
-                    time.sleep(0.05)
-                    continue
-            try:
-                chunk = self.ser.read(4096)
-            except Exception as e:
-                self._ev("lost: %s" % type(e).__name__)
-                try:
-                    self.ser.close()
-                except Exception:
-                    pass
-                self.ser = None
-                continue
-            if not chunk:
-                continue
-            pending += chunk
-            while b"\n" in pending:
-                raw, pending = pending.split(b"\n", 1)
-                txt = redact(raw.decode("latin-1").rstrip("\r"))
-                with self.lock:
-                    self.lines.append((round(time.perf_counter(), 4), txt))
-        if self.ser is not None:
-            try:
-                self.ser.close()
-            except Exception:
-                pass
+        class Capture(Console):
+            """Reads the port; on any serial error closes and reopens it (the core's)."""
 
-    def banner_lines(self, t_from=None, t_to=None):
-        with self.lock:
-            return [(t, x) for t, x in self.lines if BANNER_RE.search(x)
-                    and (t_from is None or t >= t_from)
-                    and (t_to is None or t <= t_to)]
+            def __init__(self, port, baud=115200):
+                super().__init__(port, baud, redact=redact)
+
+            def banner_lines(self, t_from=None, t_to=None):
+                return [(t, x) for t, x in self.lines_between(t_from, t_to) if BANNER_RE.search(x)]
+
+        Capture.__name__ = Capture.__qualname__ = "ConsoleCapture"
+        _CLASS.append(Capture)
+    return _CLASS[0]
+
+
+def ConsoleCapture(port, baud=115200):
+    """A started-later daemon thread reading port: the pinned Console (module docstring).
+    .lines and .events are [(perf_counter, text)]; .stop_flag, .lock, .pulse_rts(seconds)
+    and .stop() are the core's; .banner_lines(t_from, t_to) is this module's."""
+    return capture_class()(port, baud)
 
 
 def selftest():

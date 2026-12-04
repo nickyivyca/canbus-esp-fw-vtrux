@@ -51,6 +51,14 @@ MUTANTS = [
      "    out.update(mode=mode, msgs_to_rx=q[1], rx_missed=q[0])"),
     ("the page-after send timed at the answer", '    t0 = round(time.perf_counter() - base, 4)\n    st, txt = gi("/gen_inhibit", timeout=timeout)\n',
      '    st, txt = gi("/gen_inhibit", timeout=timeout)\n    t0 = round(time.perf_counter() - base, 4) + 0.01\n'),
+    # the raw request on shared/bench's http_probe (2026.12.04.2, batch 2026-12-03 group (b) item 10)
+    ("the follow-up after a failed reply sent as a POST",
+     'method="GET", port=HTTP_PORT, base=self.base)', 'method="POST", port=HTTP_PORT, base=self.base)'),
+    ("the poster's http_probe is not the pinned shared one",
+     "    from vtrux_bench.run import http_probe as HP\n    return HP\n",
+     "    from vtrux_bench.run import http_probe as HP\n    import types\n"
+     "    return types.SimpleNamespace(**{k: getattr(HP, k) for k in dir(HP) if not k.startswith('__')},"
+     " __name__='raw_http_probe', __file__=__file__)\n"),
     ("deferred branch builds no poster",
      "        poster = ModePoster(mode)\n        print(\"  arm: deferred",
      "        poster = None\n        print(\"  arm: deferred"),

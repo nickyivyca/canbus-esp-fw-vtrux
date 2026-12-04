@@ -40,7 +40,11 @@ def player_times():
                     raise OSError("refused (test)")
             took.append(m.arbitration_id)
     stim = [(0.0, 0x100, b"\x00"), (0.002, 0x617, b"\x00"), (0.004, 0x200, b"\x00"), (0.006, 0x617, b"\x01")]
-    p = S.Player(SendSpy(), stim, record_ids=(0x617,))
+    # The pacer is taken before the thread starts: taking it in run() (the can-tools pin check,
+    # then canbench) took longer than the 0.1 s below, so stop came before the first frame and
+    # nothing was sent (since 404ae9d9; found 2026-12-04).
+    import kvaser_bus
+    p = S.Player(SendSpy(), stim, record_ids=(0x617,), pacer=kvaser_bus.replay())
     p.start()
     time.sleep(0.1)
     p.stop_flag.set()

@@ -24,18 +24,41 @@ MUTANTS = [
     ("GI_FW_TOOLS no longer retired", '    "GI_FW_TOOLS": "the bench tools find gen-inhibit/tools/ as their parent folder",\n', ""),
     ("the retired check not run on import", "\ncheck_retired()\n", "\n"),
     ("runs() inside the repo", '    return data_dir("runs", *parts)', '    return os.path.join(repo_root(), "runs", *parts)'),
-    ("verify never compares", "    if _checked[key] != want:", "    if False:"),
-    ("pins looked up case-sensitively", "    want = load_pins().get(os.path.normcase(rel))",
-     "    want = {k.replace(os.sep, '/'): v for k, v in load_pins().items()}.get(rel)"),
-    ("the tree digest opens excluded files", "            if r in exclude:\n                continue\n",
-     "            if r in exclude:\n                sha256_file(p)\n                continue\n"),
-    ("the tree digest ignores its exclude list", "            if r in exclude:\n                continue\n", ""),
-    ("a folder with no pin passes", '    if entry is None:\n        raise PathsError("no tree pin',
-     '    if entry is None:\n        return path\n        raise PathsError("no tree pin'),
-    ("the tree digest skips file contents", '            lines.append("%s %s" % (r, sha256_file(p)))',
-     '            lines.append(r)'),
-    ("the tree digest skips added names", '            lines.append("%s %s" % (r, sha256_file(p)))',
-     '            lines.append(sha256_file(p))\n            lines.sort()'),
+    # pins: the checks are shared/bench's vtrux_bench/pins.py since tag 2026.12.04.2 (group
+    # (b) item 11), with its own mutants there (tests/test_pins.py); these are gen-inhibit's
+    # wrappers around it
+    ("verify never asks the shared check", "        P.verify(rel, load_pins(), reverse_it_dir())\n",
+     "        pass\n"),
+    ("verify lets the shared PinError through",
+     '        P.verify(rel, load_pins(), reverse_it_dir())\n    except P.PinError as e:',
+     '        P.verify(rel, load_pins(), reverse_it_dir())\n    except ImportError as e:'),
+    ("verify loads the shared module with REVERSE_IT_DIR unset",
+     '    rel = _rel(path) if os.environ.get("REVERSE_IT_DIR", "").strip() else None\n',
+     '    pins_core()\n    rel = _rel(path) if os.environ.get("REVERSE_IT_DIR", "").strip() else None\n'),
+    ("pinned_tree never asks the shared check", "        P.verify_tree(rel, load_pins(), reverse_it_dir())\n",
+     "        pass\n"),
+    ("a folder with no pin passes",
+     "        P.verify_tree(rel, load_pins(), reverse_it_dir())\n    except P.PinError as e:\n",
+     "        P.verify_tree(rel, load_pins(), reverse_it_dir())\n    except P.PinError as e:\n"
+     "        if 'no tree pin' in str(e):\n            return path\n"),
+    ("pinned_tree lets the shared PinError through",
+     "        P.verify_tree(rel, load_pins(), reverse_it_dir())\n    except P.PinError as e:\n",
+     "        P.verify_tree(rel, load_pins(), reverse_it_dir())\n    except ImportError as e:\n"),
+    ("a folder outside the root passes", '    if rel is None:\n        raise PathsError("no tree pin',
+     '    if rel is None:\n        return path\n        raise PathsError("no tree pin'),
+    ("load_pins reads the shared module's folder, not PINS_FILE", "    return pins_core().load(PINS_FILE)",
+     '    return pins_core().load(os.path.join(HERE, "pins.json"))'),
+    ("tree_digest drops its exclude list", "    return pins_core().tree_digest(path, exclude)",
+     "    return pins_core().tree_digest(path)"),
+    ("sha256_file hashes the path, not the bytes", "    return pins_core().sha256_file(path)",
+     "    return hashlib.sha256(path.encode()).hexdigest()"),
+    ("the pin checks taken outside a git worktree from any vtrux_bench",
+     "    if not in_worktree():\n        raise PathsError(\"%s is in no git worktree, and the pin checks",
+     "    if False:\n        raise PathsError(\"%s is in no git worktree, and the pin checks"),
+    ("the pin checks not from the pinned checkout",
+     "        core_pin().use_bench()\n        from vtrux_bench import pins as P\n",
+     "        import types\n        P = types.ModuleType('pins')\n        P.__file__ = os.path.join(HERE, 'pins_copy.py')\n"
+     "        exec(open(P.__file__).read(), P.__dict__)\n"),
     # scratch folders (harness-defects row, 2026-10-24)
     # since port step 4 item 3 the per-run part is shared/bench scratch.make's
     ("scratch has no per-run part", '    d = scratch_core().make(d, time.strftime("%Y%m%dT%H%M%S"), out=_say(None))\n',
@@ -77,9 +100,9 @@ MUTANTS = [
 ]
 # Mutants that change nothing off Windows, so no check can kill them there. They run on
 # Windows and are named, not counted, elsewhere (2026-11-12: the bench host is Linux).
-WINDOWS_ONLY = {
-    "pins looked up case-sensitively": "os.path.normcase is the identity off Windows, so the edit changes nothing",
-}
+# "pins looked up case-sensitively" was one until the pins moved to shared/bench (tag
+# 2026.12.04.2); the case folding is the shared load()'s now, tested there.
+WINDOWS_ONLY = {}
 
 
 def run_test(d):
@@ -102,6 +125,10 @@ def copy_tree(base, name, text):
     # in a worktree gi_paths takes the shared scratch helper through gi_core_pin.py beside it
     # (port step 4 item 3)
     shutil.copy(os.path.join(HERE, "gi_core_pin.py"), d)
+    # a copy of the pinned vtrux_bench/pins.py, unused unless a mutant loads it in place of
+    # the pinned checkout's (group (b) item 11)
+    import gi_core_pin
+    shutil.copy(os.path.join(gi_core_pin.check()["folder"], "vtrux_bench", "pins.py"), os.path.join(d, "pins_copy.py"))
     open(os.path.join(os.path.dirname(d), "suite_gen_inhibit.py"), "w").close()
     return d
 

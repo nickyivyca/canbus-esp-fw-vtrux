@@ -29,7 +29,6 @@ Usage (repo root):
 Writes runs/bench_census_<stamp>.json (never overwrites).
 """
 import argparse
-import collections
 import json
 import os
 import sys
@@ -80,63 +79,64 @@ def open_adapter(name):
     raise ValueError(name)
 
 
+def shared_census():
+    """shared/bench's vtrux_bench.census.census, at gen-inhibit's "shared/bench" pin
+    (gi_core_pin; the gen-inhibit reviewer's batch of 2026-12-03, group (b) item 7)."""
+    import gi_core_pin
+    gi_core_pin.use_bench()
+    from vtrux_bench.census import census as shared
+    return shared
+
+
 def census(name, seconds, schemas, ident=None):
-    """One adapter's census. Its diag pages go through one gi_diag.Decoder in the order
-    received; the last page of each WiCAN id is kept decoded."""
+    """One adapter's census. The ID count, the last payload per id and the error-frame
+    count are shared/bench's census() (from 2026-12-04); its on_frame hands each WiCAN
+    diag page, in the order received, to one gi_diag.Decoder, and the last page of each
+    WiCAN id is kept decoded. Opening by role, the decode, the labels and the record stay
+    here."""
     out = {"adapter": name}
+    count = shared_census()     # a pin refusal stops the census; it is not an open failure
     try:
         bus, how = open_adapter(name)
     except Exception as e:
         out["error"] = "open failed: %r" % (e,)
         return out
     out["mode"] = how
-    ids = collections.Counter()
-    errs = 0
-    last = {}
     dec = gi_diag.Decoder(schemas, ident)
     wican = {}
-    refused = None
-    first_t = last_t = None
-    t_end = time.time() + seconds
+    refused = [None]
+
+    def on_frame(m):
+        if m.arbitration_id not in WICAN_IDS or refused[0] is not None:
+            return
+        key = "0x%03X" % m.arbitration_id
+        try:
+            d = dec.feed(m.arbitration_id, bytes(m.data), t=m.timestamp, decode_choices=False)
+        except gi_diag.DiagError as e:
+            refused[0] = "%s: %s" % (type(e).__name__, e)
+            return
+        except Exception as e:
+            wican[key] = "decode failed: %r" % (e,)
+            return
+        if isinstance(d, gi_diag.Undecodable):
+            wican[key] = "undecodable: %s" % d.reason
+        else:
+            wican[key] = {k: (int(v) if float(v).is_integer() else float(v)) for k, v in d.items()}
     try:
-        while time.time() < t_end:
-            m = bus.recv(timeout=0.1)
-            if m is None:
-                continue
-            if m.is_error_frame:
-                errs += 1
-                continue
-            ids[m.arbitration_id] += 1
-            last[m.arbitration_id] = bytes(m.data)
-            if m.arbitration_id in WICAN_IDS and refused is None:
-                key = "0x%03X" % m.arbitration_id
-                try:
-                    d = dec.feed(m.arbitration_id, bytes(m.data), t=m.timestamp, decode_choices=False)
-                except gi_diag.DiagError as e:
-                    refused = "%s: %s" % (type(e).__name__, e)
-                    continue
-                except Exception as e:
-                    wican[key] = "decode failed: %r" % (e,)
-                    continue
-                if isinstance(d, gi_diag.Undecodable):
-                    wican[key] = "undecodable: %s" % d.reason
-                else:
-                    wican[key] = {k: (int(v) if float(v).is_integer() else float(v)) for k, v in d.items()}
-            first_t = first_t if first_t is not None else m.timestamp
-            last_t = m.timestamp
+        c = count(bus, seconds, on_frame=on_frame)
     finally:
         # an Innomaker's shutdown frees its pyusb handle and hands canmain back to socketcan, down
         bus.shutdown()
-    out["frames"] = sum(ids.values())
-    out["error_frames"] = errs
+    out["frames"] = c["frames"]
+    out["error_frames"] = c["error_frames"]
     out["seconds"] = seconds
-    out["ids"] = {"0x%03X" % k: v for k, v in sorted(ids.items())}
-    if refused:
+    out["ids"] = {"0x%03X" % k: v for k, v in sorted(c["ids"].items())}
+    if refused[0]:
         wican = {}
     out["wican_last_decoded"] = wican
-    out["wican_decode"] = dict(dec.summary(), refused=refused)
-    out["x2_last_raw"] = {"0x%03X" % f: last[f].hex() for f in X2_IDS
-                          if f in last}
+    out["wican_decode"] = dict(dec.summary(), refused=refused[0])
+    out["x2_last_raw"] = {"0x%03X" % f: c["last"][f].hex() for f in X2_IDS
+                          if f in c["last"]}
     return out
 
 

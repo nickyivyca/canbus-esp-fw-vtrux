@@ -141,6 +141,18 @@ def clone(base):
     if os.path.isdir(src):
         shutil.copytree(src, canre_pin.folder(pins=os.path.join(d, "pins.json"), environ={}),
                         ignore=shutil.ignore_patterns("__pycache__"))
+    # gi_diag takes decode.py from the shared/bench pin's checkout ../shared-<tag>/ beside
+    # the clone's root (batch 2026-12-03 group (b) item 6, ddf81e4d), so the clone gets a
+    # link to the checkout this worktree's pin names, checked here by gi_core_pin; the
+    # same for shared/tools, whose tag may be another checkout. Without it the control
+    # failed 10 checks with "vtrux_bench.decode cannot be taken" (gen-inhibit reviewer,
+    # 2026-12-04, on its run of fdb3db4b).
+    import gi_core_pin
+    for comp in (gi_core_pin.COMPONENT, gi_core_pin.TOOLS):
+        c = gi_core_pin.check(component=comp)
+        link = os.path.join(base, "shared-" + c["tag"])
+        if not os.path.lexists(link):
+            os.symlink(os.path.dirname(os.path.dirname(c["folder"])), link)
     return d
 
 

@@ -33,9 +33,13 @@ page 0x7FA, so each rule has an input where it matters.
      version that disagree are each refused; the export carries shared/bench's decode.py
      with its record, and an export whose decode.py is not its record's blob, or with no
      record, is refused (batch 2026-12-03, group (b) item 6).
-  5. Pins: in git, core() is decode.py of gi_core_pin's checked shared/bench pin, with
-     the blob pins.json "core" pinned before item 6, and pins.json has no "core" now; the
-     interposer DBC is refused unpinned and on a sha256 that differs, and reads at its pin.
+  5. Pins: in git, core() is decode.py of gi_core_pin's checked shared/bench pin, blob
+     b1dec455 at tag 2026.12.04.2, and pins.json has no "core" now. The set and the
+     decoder are the core's SchemaSet and Decoder, with this module's exception classes,
+     table and decode_choices True; _build(rows, source, head_version) still gives a set;
+     an export with a decode.py from before item 12 is refused (batch 2026-12-03, group
+     (b) item 12). The interposer DBC is refused unpinned and on a sha256 that differs,
+     and reads at its pin.
   6. Golden traces (reading Q3): the same pages on schema 7 and 8 compare equal,
      through the rename and the schema byte; a value change, a signal on one side only
      and a changed non-diag line each differ; an undecodable line keeps its raw text.
@@ -145,7 +149,11 @@ def page(fid, hexs):
 BASE = gi_paths.scratch("gi_diag", start=HERE)
 S8 = schema8()
 R2, C2, g2 = fake_repo("two", [REAL7, comment_only(REAL7), S8])
-SET2 = G.SchemaSet.from_git(R2)
+try:
+    SET2 = G.SchemaSet.from_git(R2)
+except G.DiagError as _e:     # a check, not a crash: a core with no SchemaSet is refused here first
+    SET2 = None
+    check("0 the fake history's schema set builds", lambda: False, "refused: %s" % _e)
 
 
 # ---------------------------------------------------------------- 1. the set from git
@@ -330,6 +338,10 @@ def t4():
     check("4 the export's manifest records the core: shared/bench, its pin's tag and commit, and the blob",
           lambda: man["core"] == D.GI_CORE and man["core"]["component"] == "shared/bench"
           and man["core"]["blob"] == G.blob_id(open(D.__file__, "rb").read()), man.get("core"))
+    check("4 ... and the DBC's path and the interposer's pin; the DBC files keep their names",
+          lambda: man["path"] == G.DBC_PATH and man["interposer"]["file"] == G.INTERPOSER_FILE
+          and [r["file"] for r in man["schemas"]] == ["vtrux-wican-diag_schema7.dbc", "vtrux-wican-diag_schema8.dbc"],
+          (man.get("path"), [r["file"] for r in man["schemas"]]))
     back = G.SchemaSet.from_export(ex)
     check("4 an export reads back the same set",
           lambda: {v: (e.commit, e.hash, e.text) for v, e in back.entries.items()} ==
@@ -403,9 +415,41 @@ def t5():
     check("5 in git, core() is decode.py of gi_core_pin's checked shared/bench pin (%s)" % c["tag"],
           lambda: os.path.realpath(D.__file__) == os.path.realpath(os.path.join(c["folder"], "vtrux_bench", "decode.py"))
           and (D.GI_CORE["tag"], D.GI_CORE["commit"]) == (c["tag"], c["commit"]), (D.__file__, D.GI_CORE))
-    check("5 its blob is 1d3a89f9, the one pins.json \"core\" pinned until item 6: the move changed no byte",
-          lambda: D.GI_CORE["blob"] == "1d3a89f9b69023f01e851b149c581217f1934f79", D.GI_CORE)
+    check("5 its blob is b1dec455, decode.py of tag 2026.12.04.2 with SchemaSet and Decoder (item 12)",
+          lambda: D.GI_CORE["blob"] == "b1dec455c0244d0d1dbd56d4fc413cb4acd1e695", D.GI_CORE)
     check("5 pins.json pins decode.py no longer", lambda: "core" not in pins, sorted(pins))
+    # group (b) item 12: the set and the decoder are the core's, with this module's classes
+    s = G.SchemaSet.from_git(REPO)
+    dec = G.Decoder(s)
+    check("5 a set from git is of the core's SchemaSet, with DiagError and UnknownSchema, and the table",
+          lambda: isinstance(s, D.SchemaSet) and isinstance(s, G.SchemaSet) and type(s).Error is G.DiagError
+          and type(s).Unknown is G.UnknownSchema and s.schema_pages == G.SCHEMA_PAGES
+          and s.unversioned_table == G.UNVERSIONED and s.path == G.DBC_PATH, (type(s).__mro__, s.path))
+    check("5 Decoder(set) is the core's Decoder, with SchemaMismatch and Undecodable",
+          lambda: isinstance(dec, D.Decoder) and type(dec).Mismatch is G.SchemaMismatch
+          and type(dec).Undecodable is G.Undecodable, type(dec).__mro__)
+    dec.feed(*page(0x7F1, "%02x01030600FF0000" % s.head_version))
+    p = dec.feed(*page(0x7F1, "%02x01030600FF0000" % s.head_version))
+    check("5 choices are decoded unless asked not to (as before the move; the core's default is off)",
+          lambda: str(p["diag_mode"]) == "INHIBIT" and type(dec).decode_choices is True, p.get("diag_mode"))
+    rows = {v: (e.commit, e.hash, e.text) for v, e in SET2.entries.items()}
+    b = G.SchemaSet._build(rows, "rows", 8)
+    check("5 _build(rows, source, head_version), as golden_schema_bump_check calls it, gives the set",
+          lambda: sorted(b.entries) == [7, 8] and b.head_version == 8 and b.source == "rows"
+          and isinstance(b, D.SchemaSet) and b.schema_pages == G.SCHEMA_PAGES)
+    # an export whose decode.py is from before item 12 (no SchemaSet), its record matching
+    old = G.git(REPO, "show", "76c73ec6:shared/bench/vtrux_bench/decode.py")
+    ex = SET2.export(os.path.join(BASE, "export_old_core"), repo=REPO)
+    with open(os.path.join(ex, "vtrux_bench", "decode.py"), "wb") as fh:
+        fh.write(old)
+    man = json.load(open(os.path.join(ex, G.MANIFEST)))
+    man["core"]["blob"] = G.blob_id(old)
+    json.dump(man, open(os.path.join(ex, G.MANIFEST), "w"))
+    G._CORE.clear()
+    check("5 an export whose decode.py has no SchemaSet (blob 1d3a89f9) is refused, with why",
+          lambda: G.blob_id(old).startswith("1d3a89f9")
+          and raises(lambda: G.SchemaSet.from_export(ex), G.DiagError, "has no SchemaSet and Decoder"))
+    G._CORE.clear()
     nopin = json.loads(json.dumps(pins))
     nopin["git"] = {}
     check("5 the interposer DBC unpinned is refused",

@@ -18,7 +18,8 @@ fakes and mutant lists excepted, which name tty strings to test with) and fails 
   - a string that is a whole COM or tty name ("COM3", "/dev/ttyACM0") in Python code;
   - a COM or tty name in a shell runner's commands (comments excepted);
   - a file that opens a serial port (open_console, serial.Serial, serial_for_url, an slcan
-    can.Bus, a ConsoleCapture or jammer Console made, or esptool given --port) without going
+    can.Bus, a ConsoleCapture, the core's vtrux_bench.console.Console or the jammer's Console
+    made, or esptool given --port) without going
     through gi_serial, unless it is one of PORT_FROM_CALLER, which take a port their caller
     resolved, each with its reason.
 Its can-fail: the same scan on a made-up tree with one planted offender of each kind must
@@ -249,6 +250,8 @@ PLANTED = {
     "bench/planted_default.py": 'import argparse\nap = argparse.ArgumentParser()\nap.add_argument("--port", default="COM3")\n',
     "bench/planted_tty.py": 'PORT = "/dev/ttyACM0"\n',
     "bench/planted_open.py": 'from vtrux_bench.serial_open import open_quiet\n\ndef go(p):\n    return open_quiet(p, 115200, 0.1)\n',
+    # the core's Console (console_capture's, shared/bench 2026.12.04.2) on a port not from gi_serial
+    "bench/planted_console.py": 'from vtrux_bench.console import Console\n\ndef go(p):\n    return Console(p)\n',
     "bench/planted_runner.sh": '#!/usr/bin/env bash\n$PY x.py --flood-slcan COM3   # fills the bus\n',
     "bench/planted_assign.sh": '#!/usr/bin/env bash\nPORT=/dev/ttyACM0\n$PY x.py --port "$PORT"\n',
 }

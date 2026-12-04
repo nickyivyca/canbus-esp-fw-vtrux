@@ -1,14 +1,23 @@
 #!/usr/bin/env python3
 """Proof by running that gi_vbus keeps the virtual bus on this host.
 
-Gen-inhibit tester, 2026-10-08. Reading _confine_to_host is not evidence that
-it works; this runs it.
+Gen-inhibit tester, 2026-10-08. Reading the confinement code is not evidence
+that it works; this runs it.
 
-  1. Refusals, on REAL python-can buses deliberately broken three ways:
-     a forced non-zero TTL, a missing socket, a setsockopt that fails. Each
-     must raise SystemExit naming firmware/esp-development.md. Plus a non-
-     virtual transport, which gi_vbus must refuse rather than guess at.
-  2. A clean open reads the TTL back as 0 from the socket itself.
+  1. gi_vbus opens through the pinned shared/bench open (from 2026-12-04, the
+     gen-inhibit reviewer's batch of 2026-12-03, group (b) item 1): the
+     vbus_open module it uses is the one in the folder gi_core_pin checks;
+     open_bus hands open_virtual the group (or default_channel), the port,
+     receive_own_messages and the logger, with a say that prints the
+     "gi_vbus: ... TTL read back 0" line; a non-virtual transport is refused
+     before open_virtual is called; a refusal of open_virtual's (no port)
+     comes out of open_bus as a SystemExit; and a real open reads the TTL
+     back as 0 from the socket and prints the line. Until 2026-12-04 parts 1
+     and 2 here proved the refusals (a forced non-zero TTL, a missing socket,
+     a setsockopt that fails) and the clean open on gi_vbus's own copy of the
+     checks; shared/bench's tests/test_vbus_open.py proves them now, on real
+     buses, with a mutant per rule.
+  2. (merged into 1.)
   3. Each simulator bench (bench_vehicle.py, live_bench.py) is run REPS
      times, a few seconds each, as its own process, with an IDLE_S idle
      window on each side of each run. Each run's stderr must carry gi_vbus's
@@ -67,8 +76,8 @@ read flat. Judged by the smaller bus's frames instead (limit about 300,
 spread up to about 150), the LAN's noise would leave it not judged too often
 to use: live_bench.py's spread was 147 in that evidence. A single leaking bus
 there rests on the per-bus TTL read-back instead: gi_vbus.open_bus refuses
-any bus whose TTL does not read back 0, and 3 checks one such line for each
-bus the bench opens.
+any bus whose TTL does not read back 0 (through shared/bench's open_virtual
+from 2026-12-04), and 3 checks one such line for each bus the bench opens.
 
 The control (4, and --can-fail a) is judged as before: BASE_S seconds of
 background just before give a rate, the window's excess is its delta less
@@ -86,7 +95,8 @@ wrong way and must see 5 fail every time.
 
   6. No .py under gen-inhibit/ (but firmware/, the upstream WiCAN tree) uses
      a raw UDP or multicast socket call (SOCK_DGRAM, sendto, IP_MULTICAST_*,
-     IP_ADD_MEMBERSHIP) except gi_vbus.py and this test. TTL 0 confines a
+     IP_ADD_MEMBERSHIP) except this test (gi_vbus.py too until 2026-12-04;
+     its socket calls are shared/bench's now). TTL 0 confines a
      group only while a socket on this host has joined it (AGENTS.md "A
      virtual CAN bus is not automatically local", 2026-11-12); a python-can
      bus always joins its group, a send-only socket, replayer or probe need
@@ -143,7 +153,6 @@ sys.path.insert(0, HERE)
 import can            # noqa: E402
 import gi_vbus        # noqa: E402
 
-GUIDE = "firmware/esp-development.md"
 SPARE_GROUP, SPARE_PORT = "239.0.2.250", 43299   # used by no bench
 # Each bench: its script, its arguments, every segment it sends on (a listener on each),
 # and how many buses it opens through gi_vbus (one "TTL read back 0" line each). Both
@@ -191,97 +200,77 @@ def ns(transport="virtual", channel="239.0.2.251", port=43298):
 
 
 def refuses(fn):
-    """(refused?, message). A refusal is SystemExit naming GUIDE."""
+    """(refused?, first line of the message). A refusal is a SystemExit."""
     try:
         fn()
     except SystemExit as e:
-        msg = str(e.code)
-        return GUIDE in msg or "only the virtual transport" in msg, msg.splitlines()[0]
+        return True, str(e.code).splitlines()[0]
     return False, "did not refuse"
 
 
-class SetIsNoop:
-    """A real socket whose setsockopt does nothing, so its TTL stays as opened."""
-    def __init__(self, sock):
-        self._s = sock
+# ------------------------------------------------------------ 1
 
-    def setsockopt(self, *a):
-        pass
+def part_pinned_open():
+    """1: gi_vbus opens through the pinned shared/bench open_virtual."""
+    import contextlib
+    import io
+    print("1. gi_vbus opens through the pinned shared/bench vbus_open")
+    vo = gi_vbus.vbus_open()
+    cp = gi_vbus._core_pin()
+    folder = cp.check()["folder"]
+    got = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(vo.__file__))))
+    check("vbus_open is the pinned shared/bench's (%s)" % folder,
+          os.path.normcase(os.path.realpath(got)) == os.path.normcase(os.path.realpath(folder)),
+          "vbus_open from %s" % vo.__file__)
 
-    def __getattr__(self, k):
-        return getattr(self._s, k)
+    calls = []
 
-
-class SetFails(SetIsNoop):
-    def setsockopt(self, *a):
-        raise OSError("injected")
-
-
-def patched_open(breaker):
-    """Run gi_vbus.open_bus end to end with its python-can Bus broken."""
-    made = []
-
-    def bus_factory(**kw):
-        kw["hop_limit"] = 1                     # the python-can default
-        b = can.interface.Bus(**kw)
-        made.append(b)
-        breaker(b)
-        return b
-    fake_can = types.SimpleNamespace(interface=types.SimpleNamespace(Bus=bus_factory),
-                                     __version__=can.__version__)
-    real = gi_vbus.can
-    gi_vbus.can = fake_can
+    def stand_in(group, port, **kw):
+        calls.append((group, port, kw))
+        if kw.get("say"):
+            kw["say"]("%s:%d multicast TTL read back 0 -- confined to this host" % (group, port))
+        return "BUS"
+    real = vo.open_virtual
+    vo.open_virtual = stand_in
+    err = io.StringIO()
+    log = object()
     try:
-        return refuses(lambda: gi_vbus.open_bus(ns()))
+        with contextlib.redirect_stderr(err):
+            r = gi_vbus.open_bus(types.SimpleNamespace(chg_transport="virtual", chg_channel=None,
+                                                       chg_port=43211, chg_bitrate=500000),
+                                 prefix="chg-", default_channel="239.0.2.9",
+                                 receive_own_messages=True, logger=log)
+        ok_t, msg_t = refuses(lambda: gi_vbus.open_bus(ns(transport="pcan")))
     finally:
-        gi_vbus.can = real
-        for b in made:
-            try:
-                b.shutdown()
-            except Exception:
-                pass
-        while DROPPED:
-            try:
-                DROPPED.pop()._socket.close()
-            except Exception:
-                pass
+        vo.open_virtual = real
+    first = calls[0] if calls else None
+    check("open_bus hands open_virtual the default channel, the port, "
+          "receive_own_messages and the logger, and returns its bus",
+          r == "BUS" and first is not None and first[:2] == ("239.0.2.9", 43211)
+          and first[2].get("receive_own_messages") is True and first[2].get("logger") is log,
+          "calls %s" % [(g, p, sorted(k)) for g, p, k in calls])
+    check("open_virtual's say prints the gi_vbus TTL line on stderr",
+          err.getvalue() == "gi_vbus: 239.0.2.9:43211 multicast TTL read back 0 -- confined to this host\n",
+          repr(err.getvalue()))
+    check("a non-virtual transport is refused before open_virtual is called",
+          ok_t and "only the virtual transport" in msg_t and len(calls) == 1, msg_t)
+    ok, msg = refuses(lambda: gi_vbus.open_bus(ns(port=None)))
+    check("open_virtual's refusal (no port) comes out of open_bus as a SystemExit",
+          ok and "needs a multicast group and a port" in msg, msg)
 
-
-def wrap(cls):
-    def f(b):
-        b._multicast._socket = cls(b._multicast._socket)
-    return f
-
-
-DROPPED = []
-
-
-def drop_socket(b):
-    DROPPED.append(b._multicast)      # kept so its socket can still be closed
-    b._multicast = None
-
-
-# ------------------------------------------------------------ 1 and 2
-
-def part_refusals():
-    print("1. refusals on real buses")
-    ok, msg = patched_open(wrap(SetIsNoop))
-    check("forced non-zero TTL (hop_limit=1, set ignored) refuses", ok, msg)
-    ok, msg = patched_open(drop_socket)
-    check("missing socket refuses (fails closed)", ok, msg)
-    ok, msg = patched_open(wrap(SetFails))
-    check("setsockopt failure refuses", ok, msg)
-    ok, msg = refuses(lambda: gi_vbus.open_bus(ns(transport="pcan")))
-    check("non-virtual transport refuses", ok, msg)
-
-    print("2. clean open")
-    b = gi_vbus.open_bus(ns())
+    err = io.StringIO()
+    with contextlib.redirect_stderr(err):
+        b = gi_vbus.open_bus(ns())
     try:
         ttl = b._multicast._socket.getsockopt(socket.IPPROTO_IP,
                                               socket.IP_MULTICAST_TTL)
-        check("TTL read back from the socket is 0", ttl == 0, "ttl=%d" % ttl)
+        check("a real open: TTL read back from the socket is 0", ttl == 0, "ttl=%d" % ttl)
     finally:
         b.shutdown()
+    line = TTL_LINE.match(err.getvalue())
+    check("a real open prints its gi_vbus TTL line",
+          bool(line) and line.group(1, 2, 3) == ("239.0.2.251", "43298", "0"),
+          repr(err.getvalue()))
 
 
 # ------------------------------------------------------------ 3, 4 and 5
@@ -768,10 +757,11 @@ def part_benches(control_ok):
 GI = os.path.dirname(HERE)
 RAW_UDP = ("SOCK_DGRAM", "sendto(", "IP_MULTICAST", "IP_ADD_MEMBERSHIP")
 RAW_UDP_ALLOWED = {
-    "tools/gi_vbus.py": "sets and reads back the TTL on python-can's own socket",
     "tools/test_gi_vbus.py": "the deliberate TTL-1 control, and this scan",
     "tools/bench/wican_fw_version_check.py": "unicast to the device only; refuses a group or broadcast host",
     "tools/bench/test_wican_fw_version_check.py": "a responder and queries on 127.0.0.1 only",
+    # since 390cd024 (2026-12-02); found by this scan on 2026-12-04
+    "tools/bench/test_autoarm_boot_to_live.py": "keep_up(): a feeder and a reader on 127.0.0.1 only",
 }
 # A local socket pair (AF_UNIX) never reaches a network, so its SOCK_DGRAM is taken out
 # before the scan; any other SOCK_DGRAM in the same file is still found (the gen-inhibit
@@ -805,7 +795,7 @@ def part_scan():
     TTL 0 confines a group only while a socket on the host has joined it
     (AGENTS.md "A virtual CAN bus is not automatically local", 2026-11-12), and
     a python-can bus always joins its group; a raw socket need not."""
-    print("6. no raw UDP or multicast sockets outside gi_vbus and this test")
+    print("6. no raw UDP or multicast sockets outside this test")
     found = raw_udp_users(GI)
     extra = {k: v for k, v in found.items() if k not in RAW_UDP_ALLOWED}
     check("no other .py under gen-inhibit/ uses %s" % "/".join(RAW_UDP), not extra,
@@ -999,7 +989,7 @@ def main():
         print("usage: test_gi_vbus.py [--can-fail | --mutants]", file=sys.stderr)
         return 2
     print("gi_vbus proof, python-can %s, %s" % (can.__version__, sys.executable))
-    part_refusals()
+    part_pinned_open()
     part_judge()
     part_scan()
     control_ok = where() and part_control()[0]

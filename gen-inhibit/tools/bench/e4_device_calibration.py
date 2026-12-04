@@ -75,11 +75,21 @@ from e4_rig_calibration import (          # noqa: E402
 import witness_clock as WC                # noqa: E402
 import proc_witness as PW                 # noqa: E402  the witness out of the replay's process (F1)
 ArmWitness = PW.ProcWitness               # the arm's witness (run_arm); Witness stays the thread it replaced
-import raw_http_probe as RHP              # noqa: E402
 import subprocess                         # noqa: E402
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HOST = "192.168.80.1"
+
+
+def http_probe():
+    """shared/bench's vtrux_bench.run.http_probe at gen-inhibit's checked pin (gi_core_pin):
+    the raw request of --post-raw-timeout. It was gen-inhibit's raw_http_probe.py until the
+    gen-inhibit reviewer's batch of 2026-12-03, group (b) item 10 (shared/bench 2026.12.04.2),
+    with the same request bytes. Taken when first used, so importing this file checks no pin."""
+    import gi_core_pin
+    gi_core_pin.use_bench()
+    from vtrux_bench.run import http_probe as HP
+    return HP
 
 # FROM THE START OF THE CAPTURE, and the reason is the only place the two
 # conditions overlap.
@@ -189,7 +199,7 @@ ARM_AFTER_S = None
 # --post-schedule "10:1,20:3": POST these modes at these times into the replay, after
 # the arm's own initial mode (spec 8's quiesce under traffic; reviewer 2026-10-10).
 POST_SCHEDULE = []
-# --post-raw-timeout S: the scheduled POSTs go over a raw socket (raw_http_probe.py)
+# --post-raw-timeout S: the scheduled POSTs go over a raw socket (http_probe.raw_request)
 # with this timeout, recording every byte and how the connection ended, instead of
 # through urllib (reviewer, 2026-10-14: two INHIBIT POSTs from OBSERVE on 10-12
 # died on an exception urllib raised, and its type was lost). None = urllib as before.
@@ -747,7 +757,7 @@ class ModePoster(threading.Thread):
         self.status = None
         self.t_start = None
         self.t_end = None
-        self.raw = None             # raw_http_probe record (--post-raw-timeout)
+        self.raw = None             # http_probe.raw_request record (--post-raw-timeout)
         self.followup = None        # a fresh GET /gen_inhibit after a failed reply
         self.page_after = None      # the page read right after a whole reply (page_after_read)
         self.sockets_before = None
@@ -761,18 +771,19 @@ class ModePoster(threading.Thread):
                 self.status, _ = gi(set_mode_path(self.mode, OFFSET_US), method="POST")
                 self.t_end = round(time.perf_counter() - self.base, 4)
                 return
+            HP = http_probe()
             self.sockets_before = device_sockets()
             self.t_start = round(time.perf_counter() - self.base, 4)
-            self.raw = RHP.raw_request(HOST, set_mode_path(self.mode, OFFSET_US),
-                                       timeout=POST_RAW_TIMEOUT, method="POST",
-                                       port=HTTP_PORT, base=self.base)
+            self.raw = HP.raw_request(HOST, set_mode_path(self.mode, OFFSET_US),
+                                      timeout=POST_RAW_TIMEOUT, method="POST",
+                                      port=HTTP_PORT, base=self.base)
             self.t_end = self.raw["t_end"]
             st = (self.raw.get("status_line") or "").split()
             self.status = int(st[1]) if len(st) > 1 and st[1].isdigit() else None
             if reply_failed(self.raw):
                 # (c), reviewer 2026-10-14: is the server still answering, and when?
-                self.followup = RHP.raw_request(HOST, "/gen_inhibit", timeout=POST_RAW_TIMEOUT,
-                                                method="GET", port=HTTP_PORT, base=self.base)
+                self.followup = HP.raw_request(HOST, "/gen_inhibit", timeout=POST_RAW_TIMEOUT,
+                                               method="GET", port=HTTP_PORT, base=self.base)
             else:
                 # spec 3 (user, 2026-11-19): the page read right after the reply must show the POSTed
                 # mode, and its drv.msgs_to_rx no backlog (the gen-inhibit reviewer's readings (p) and
@@ -1641,7 +1652,8 @@ def main():
     ap.add_argument("--post-raw-timeout", type=float, default=None, metavar="S",
                     help="send the --post-schedule POSTs over a raw socket with this "
                          "timeout, recording every byte and the connection's end "
-                         "(raw_http_probe.py); a failed reply is followed by a fresh GET")
+                         "(shared/bench http_probe.raw_request); a failed reply is followed by a "
+                         "fresh GET")
     ap.add_argument("--post-chain", action="store_true",
                     help="each scheduled POST waits for the previous one to finish")
     ap.add_argument("--poll-hz", type=float, default=0.0,
@@ -1741,6 +1753,8 @@ def main():
     global OFFSET_US, POLL_HZ, ARM_AFTER_S, POST_SCHEDULE, POST_RAW_TIMEOUT, POST_CHAIN
     OFFSET_US = args.offset_us
     POST_RAW_TIMEOUT = args.post_raw_timeout
+    if POST_RAW_TIMEOUT is not None:
+        http_probe()        # a refused shared/bench pin stops the run here, before any arm
     POST_CHAIN = args.post_chain
     POLL_HZ = args.poll_hz
     ARM_AFTER_S = args.arm_after

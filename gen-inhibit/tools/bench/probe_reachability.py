@@ -26,53 +26,46 @@ with the added information that an application task ran.
 
 Prints a line per state CHANGE, so a long outage is one line rather than
 hundreds, and writes every sample to the CSV for exact timing.
+
+The two probes are shared/bench's vtrux_bench.run.http_probe tcp_up and http_up, at
+gen-inhibit's checked pin (gi_core_pin), from shared/bench 2026.12.04.2 (the gen-inhibit
+reviewer's batch of 2026-12-03, group (b) item 10). They were this file's own until then.
+This file keeps the CSV front end and the page it asks for. Their times are now on
+perf_counter, not time.time(); the CSV's wall column stays time.time()'s.
 """
 
 import argparse
 import datetime
 import io
 import os
-import socket
 import sys
 import time
-import urllib.error
-import urllib.request
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT_DIR = gi_paths.runs()
 HOST = "192.168.80.1"
+# Never /check_status (reviewer, 2026-10-20): it answers with the device's config,
+# credentials included; this probed it until 2026-10-25. http_probe refuses it too.
+PAGE = "/gen_inhibit"
+
+
+def http_probe():
+    """shared/bench's vtrux_bench.run.http_probe, at the checked pin."""
+    import gi_core_pin
+    gi_core_pin.use_bench()
+    from vtrux_bench.run import http_probe as HP
+    return HP
 
 
 def tcp_up(host, port, timeout):
-    t = time.time()
-    s = socket.socket()
-    s.settimeout(timeout)
-    try:
-        s.connect((host, port))
-        return True, time.time() - t, ""
-    except Exception as exc:
-        return False, time.time() - t, type(exc).__name__
-    finally:
-        try:
-            s.close()
-        except Exception:
-            pass
+    """A bare TCP connect: (up, seconds, error class name or "")."""
+    return http_probe().tcp_up(host, port, timeout)
 
 
 def http_up(host, timeout):
-    """A real HTTP GET of /gen_inhibit. Never /check_status (reviewer, 2026-10-20): it answers
-    with the device's config, credentials included; this probed it until 2026-10-25."""
-    t = time.time()
-    try:
-        with urllib.request.urlopen("http://%s/gen_inhibit" % host,
-                                    timeout=timeout) as r:
-            body = r.read()
-        return True, time.time() - t, "%d bytes" % len(body)
-    except urllib.error.HTTPError as exc:
-        return True, time.time() - t, "HTTP %d" % exc.code
-    except Exception as exc:
-        return False, time.time() - t, type(exc).__name__
+    """A real HTTP GET of PAGE: (up, seconds, detail). An HTTP error status counts as up."""
+    return http_probe().http_up(host, PAGE, timeout)
 
 
 def main():
@@ -83,6 +76,7 @@ def main():
     ap.add_argument("--timeout", type=float, default=2.0)
     ap.add_argument("--out", default="")
     args = ap.parse_args()
+    http_probe()        # a refused shared/bench pin stops here, before the CSV is opened
 
     fh = None
     if args.out:

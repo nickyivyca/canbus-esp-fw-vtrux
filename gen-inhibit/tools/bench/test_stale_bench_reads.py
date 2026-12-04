@@ -19,7 +19,9 @@ so a request for it shows in the URLs asked for and in what comes back.
   behaviour  tec_busoff_sweep.build_id(), wican_autoarm_bench.build_id(),
              txabort_refusal_check.device_image() (a good page, no
              answer, no elf_sha256, a short or upper-case one) and probe_reachability.http_up()
-             ask only /gen_inhibit and never return the made-up value
+             ask only /gen_inhibit and never return the made-up value; probe_reachability's
+             two probes are the pinned shared/bench http_probe's (from 2026.12.04.2), called
+             with /gen_inhibit
   source     no string constant outside a docstring names /check_status in any of the six
              (a control finds one in a probe file); none names "device_id" or "sta_mac"
              (seven files with txabort_refusal_check)
@@ -126,11 +128,33 @@ def behaviour():
             check("txabort_refusal_check.device_image, %s" % label, got == want, got)
             check("txabort_refusal_check.device_image asks only /gen_inhibit (%s)" % label,
                   set(dev.urls) == {"/gen_inhibit"}, dev.urls)
+        # probe_reachability's probes are shared/bench's http_probe from 2026.12.04.2 (batch
+        # 2026-12-03, group (b) item 10). It refuses /check_status by raising: caught here, so
+        # a page moved back to it is a FAIL of the checks below, not a crash of this part.
         dev = Device({"elf_sha256": SHA})
         urllib.request.urlopen = dev.urlopen
-        up = PR.http_up("192.168.80.1", 1.0)
+        try:
+            up = PR.http_up("192.168.80.1", 1.0)
+        except Exception as e:      # noqa: BLE001  ForbiddenPath, or anything else
+            up = (None, None, "%s: %s" % (type(e).__name__, e))
         check("probe_reachability.http_up: up on /gen_inhibit", up[0] is True, up)
         check("probe_reachability.http_up asks only /gen_inhibit", dev.urls == ["/gen_inhibit"], dev.urls)
+        import gi_core_pin
+        hp = PR.http_probe()
+        folder = gi_core_pin.check()["folder"]
+        check("probe_reachability takes http_probe from the pinned shared/bench",
+              os.path.abspath(hp.__file__).startswith(os.path.join(folder, "")), (hp.__file__, folder))
+        seen = []
+        real_up, real_tcp = hp.http_up, hp.tcp_up
+        try:
+            hp.http_up = lambda host, path, timeout: seen.append(("http_up", host, path, timeout)) or (True, 0.0, "x")
+            hp.tcp_up = lambda host, port, timeout: seen.append(("tcp_up", host, port, timeout)) or (True, 0.0, "")
+            PR.http_up("h", 1.5)
+            PR.tcp_up("h", 3333, 2.5)
+        finally:
+            hp.http_up, hp.tcp_up = real_up, real_tcp
+        check("probe_reachability's probes call the shared http_up(host, /gen_inhibit, timeout) and tcp_up",
+              seen == [("http_up", "h", "/gen_inhibit", 1.5), ("tcp_up", "h", 3333, 2.5)], seen)
     finally:
         urllib.request.urlopen = real
 

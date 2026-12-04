@@ -53,8 +53,8 @@ open and close. The scan is canbench's bench_scan, with gen-inhibit's allow list
             fails. bench_scan's self_check must pass (each kind caught on its snippet), and the
             scan is shown able to fail on real files with one of their role opens reverted.
             A file that replaces a module's `can` attribute (a test faking a tool's python-can)
-            must also fake kvaser_bus, which imports the real can (FAKE_CAN_EXEMPT: test_gi_vbus,
-            virtual only). test_e4_rawpost.py did not, and opened the bench's real Kvaser during
+            must also fake kvaser_bus, which imports the real can (FAKE_CAN_EXEMPT, empty
+            since 2026-12-04). test_e4_rawpost.py did not, and opened the bench's real Kvaser during
             this topic's dev run (2026-11-12).
 
   py -3.14 -B gen-inhibit/tools/bench/test_kvaser_bus.py              # the checks
@@ -91,9 +91,9 @@ FAILS = []
 # That happened once, in test_e4_rawpost.py, during this topic's dev run (2026-11-12). The
 # file must hold the string "kvaser_bus" as a literal (sys.modules["kvaser_bus"], a ModuleType
 # name), not only in a comment. Exempt, with why:
-FAKE_CAN_EXEMPT = {
-    "tools/test_gi_vbus.py": "gi_vbus opens udp_multicast only, never the Kvaser or the Innomaker",
-}
+# tools/test_gi_vbus.py was exempt until 2026-12-04: its fake of gi_vbus's can went with the
+# open's move to shared/bench's vbus_open (batch 2026-12-03 group (b) item 1).
+FAKE_CAN_EXEMPT = {}
 
 
 def check(name, ok, detail=""):
@@ -2164,8 +2164,6 @@ SCAN_ALLOWED = {
         "the separate-adapter filler, an slcan device named on the command line (--flood-slcan), only when asked; no "
         "canctl role"),
     # tests: their own fakes and refusal cases
-    ("tools/test_gi_vbus.py", "bus-open", "passes **kwargs (the interface may hide there)"): (1,
-        "gi_vbus's udp_multicast bus, virtual only"),
     ("tools/test_vehicle_runner_roles.py", "pcan-channel",
      "names PCAN channel PCAN_USBBUS1 (the n-th PCAN found, not the role pcanfd)"): (1,
         "the implementor's test: a --role run asked for channel PCAN_USBBUS1 must be refused"),

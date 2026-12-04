@@ -11,7 +11,9 @@ the run exits 1. Among the mutants, each tool put back on the old form (DTR and 
 low, then open), which is what the test must catch on Linux. Gen-inhibit tester,
 2026-11-11. The mutants of serial_noreset.py's own open went with it to shared/bench's
 tests/test_serial_open.py --can-fail (the gen-inhibit reviewer's batch of 2026-12-03,
-group (b) item 5).
+group (b) item 5). console_capture's open is the core Console's from shared/bench tag
+2026.12.04.2 (group (b) item 8): its mutants edit what it hands Console, or give its capture
+class an open of its own.
 """
 import os
 import shutil
@@ -48,9 +50,18 @@ MUTANTS = [
      old_inline("    ", "port", "115200", "0.2", None)),
     ("x2_pins' serial read never closes", "x2_pins_noreset_check.py",
      "    finally:\n        s.close()\n", "    finally:\n        pass\n"),
+    # console_capture's open is the core Console's (shared/bench 2026.12.04.2): the mutants
+    # put an open of its own back on its capture class, or change what it hands Console.
     ("console_capture back on the old form", "console_capture.py",
-     "        import gi_serial as GS\n        return GS.serial_open().open_quiet(self.port, self.baud, 0.1)\n",
-     old_inline("        ", "self.port", "self.baud", "0.1", "return s")),
+     "                super().__init__(port, baud, redact=redact)\n",
+     "                super().__init__(port, baud, redact=redact)\n\n"
+     "            def _open(self):\n" + old_inline("                ", "self.port", "self.baud", "0.1", "return s")),
+    ("console_capture's console on another port", "console_capture.py",
+     "                super().__init__(port, baud, redact=redact)\n",
+     '                super().__init__("COM3", baud, redact=redact)\n'),
+    ("console_capture's console opened as on Windows on every system", "console_capture.py",
+     "                super().__init__(port, baud, redact=redact)\n",
+     '                super().__init__(port, baud, redact=redact, os_name="nt")\n'),
     ("serial_boot_log back on the old form", "serial_boot_log.py",
      "    import gi_serial as GS\n    return GS.serial_open().open_quiet(port, baud, 0.2)\n",
      old_inline("    ", "port", "baud", "0.2", "return s")),

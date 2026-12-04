@@ -4,7 +4,11 @@
     py -3.14 test_e4_rawpost.py          # exits 1 on any failure
 
 Added 2026-10-14 with the path itself (reviewer: the missing INHIBIT reply from
-OBSERVE). Checked here, against test_raw_http_probe.py's fake server:
+OBSERVE). The raw request is shared/bench's http_probe.raw_request from shared/bench
+2026.12.04.2 (gen-inhibit's raw_http_probe.py before; batch 2026-12-03, group (b) item 10),
+tested there by tests/test_http_probe.py. The local fake server below came from the
+removed test_raw_http_probe.py, unchanged, with the cases this test uses. Checked here,
+against that fake server:
 
   reply_failed      a clean complete 200 with a JSON body is not a failure; a
                     reset, a cut body, a bad Content-Length, a non-JSON body, a
@@ -16,17 +20,98 @@ OBSERVE). Checked here, against test_raw_http_probe.py's fake server:
   parse_netstat     keeps the device's rows only, by host, not by prefix
   run_arm wiring    arms now, or defers to a poster, by --arm-after alone; the
                     pre-replay page read by --post-raw-timeout alone (2026-10-16)
+  http_probe        the poster's raw request is the pinned shared/bench one
 """
 
+import os
+import socket
+import struct
 import sys
+import threading
 import time
 import types
 
 import e4_device_calibration as E4
-import raw_http_probe as RHP
-import test_raw_http_probe as T
 
 FAILS = []
+
+GOOD = b'{"mode":3,"inhibit_live":true,"uptime_ms":1234}'
+
+
+def reply(body, cl=None, extra=b""):
+    cl = len(body) if cl is None else cl
+    head = (b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+            b"Content-Length: %d\r\n" % cl) + extra + b"\r\n"
+    return head + body
+
+
+CASES = {
+    # name: list of actions after reading the request
+    "good":          [("send", reply(GOOD)), ("fin",)],
+    "late_2s":       [("sleep", 2.0), ("send", reply(GOOD)), ("fin",)],
+    "rst_no_reply":  [("rst",)],
+    "fin_no_reply":  [("fin",)],
+    "cl_longer":     [("send", reply(GOOD, cl=len(GOOD) + 40)), ("fin",)],
+    "cl_shorter":    [("send", reply(GOOD, cl=len(GOOD) - 10)), ("fin",)],
+    "cut_mid_json_cl":   [("send", reply(GOOD)[:-20]), ("fin",)],
+    "cut_mid_json_nocl": [("send", b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n"
+                           + GOOD[:20]), ("fin",)],
+    # The pause lets the probe read the bytes first: on Windows a RST that lands
+    # while data sits unread in the receive buffer discards it, so without the
+    # pause the case races between "partial body, then RST" and "RST, no bytes".
+    "cut_then_rst":  [("send", reply(GOOD)[:-20]), ("sleep", 0.3), ("rst",)],
+    "no_reply_open": [("sleep", 3.0), ("fin",)],
+    "garbage_status": [("send", b"HTTX/9 what\r\n\r\n"), ("fin",)],
+    "complete_open": [("send", reply(GOOD)), ("sleep", 3.0), ("fin",)],
+    "chunked_cut":   [("send", b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n"
+                           b"%x\r\n" % len(GOOD) + GOOD[:10]), ("fin",)],
+}
+
+
+class Fake(threading.Thread):
+    """A local HTTP server that reads one request, then plays its actions."""
+
+    def __init__(self, actions):
+        threading.Thread.__init__(self, daemon=True)
+        self.actions = actions
+        self.ls = socket.socket()
+        self.ls.bind(("127.0.0.1", 0))
+        self.ls.listen(1)
+        self.port = self.ls.getsockname()[1]
+        self.request = b""
+
+    def run(self):
+        c, _ = self.ls.accept()
+        while b"\r\n\r\n" not in self.request:
+            d = c.recv(4096)
+            if not d:
+                break
+            self.request += d
+        for a in self.actions:
+            if a[0] == "send":
+                c.sendall(a[1])
+            elif a[0] == "sleep":
+                time.sleep(a[1])
+            elif a[0] == "fin":
+                c.shutdown(socket.SHUT_WR)
+                time.sleep(0.3)
+                c.close()
+            elif a[0] == "rst":
+                c.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+                c.close()
+        self.ls.close()
+
+
+HP = E4.http_probe()        # the pinned shared/bench http_probe, as the poster takes it
+
+
+def probe(name, timeout=5.0, **kw):
+    f = Fake(CASES[name])
+    f.start()
+    r = HP.raw_request("127.0.0.1", "/gen_inhibit_set?mode=3&offset=500", timeout=timeout,
+                       port=f.port, base=time.perf_counter(), **kw)
+    f.join(timeout=10)
+    return r, f
 
 
 def check(label, cond, detail=""):
@@ -36,24 +121,25 @@ def check(label, cond, detail=""):
 
 
 def raw_case(name, timeout=3.0):
-    r, _ = T.probe(name, timeout=timeout)
+    r, _ = probe(name, timeout=timeout)
     return r
 
 
 def run_poster(post_case, get_case="good", timeout=3.0):
-    f_post = T.Fake(T.CASES[post_case])
-    f_get = T.Fake(T.CASES[get_case])
+    f_post = Fake(CASES[post_case])
+    f_get = Fake(CASES[get_case])
     f_post.start()
     f_get.start()
     calls = []
-    real = RHP.raw_request
+    real = HP.raw_request
 
     def routed(host, path, timeout=30.0, method="POST", port=80, base=0.0, **kw):
         calls.append((method, path))
         p = f_post.port if method == "POST" else f_get.port
         return real(host, path, timeout=timeout, method=method, port=p, base=base, **kw)
 
-    E4.RHP.raw_request = routed
+    saved_hp = E4.http_probe
+    E4.http_probe = lambda: types.SimpleNamespace(raw_request=routed)
     real_gi = E4.gi
 
     def page(path, method="GET", timeout=6.0):      # the page read after the reply (topic (E))
@@ -72,7 +158,7 @@ def run_poster(post_case, get_case="good", timeout=3.0):
         p.start()
         p.join(timeout=4 * timeout + 10)
     finally:
-        E4.RHP.raw_request = real
+        E4.http_probe = saved_hp
         E4.gi = real_gi
         E4.POST_RAW_TIMEOUT = saved
     return p, calls
@@ -257,20 +343,33 @@ def main():
           pa["http"] is None and "timed out" in pa["error"] and pa["mode"] is None and pa["msgs_to_rx"] is None, pa)
 
     # ModePoster never raises: an exception inside is recorded.
-    real = RHP.raw_request
+    saved_hp = E4.http_probe
 
     def boom(*a, **k):
         raise ValueError("planted")
-    E4.RHP.raw_request = boom
+    E4.http_probe = lambda: types.SimpleNamespace(raw_request=boom)
     try:
         p = E4.ModePoster(3)
         p.base = time.perf_counter()
         p.start()
         p.join(timeout=10)
     finally:
-        E4.RHP.raw_request = real
+        E4.http_probe = saved_hp
     check("poster exception: recorded, thread ended", p.exc is not None and "planted" in p.exc
           and not p.is_alive(), p.exc)
+
+    # The poster's raw request is the pinned shared/bench http_probe's (shared/bench 2026.12.04.2;
+    # gen-inhibit's raw_http_probe.py before), with the bytes urllib sends.
+    import gi_core_pin
+    folder = gi_core_pin.check()["folder"]
+    check("http_probe: E4.http_probe() is vtrux_bench.run.http_probe from the pinned shared/bench",
+          HP.__name__ == "vtrux_bench.run.http_probe"
+          and os.path.abspath(HP.__file__).startswith(os.path.join(folder, "")), (HP.__name__, HP.__file__, folder))
+    r, f = probe("good")
+    check("http_probe: the poster's request is urllib's POST with an empty body",
+          f.request == HP.urllib_request_bytes("127.0.0.1:%d" % f.port, "/gen_inhibit_set?mode=3&offset=500", "POST")
+          and f.request.startswith(b"POST /gen_inhibit_set?mode=3&offset=500 HTTP/1.1\r\n")
+          and b"\r\nContent-Length: 0\r\n" in f.request, f.request)
 
     # The urllib path is unchanged when no raw timeout is set.
     E4.POST_RAW_TIMEOUT = None

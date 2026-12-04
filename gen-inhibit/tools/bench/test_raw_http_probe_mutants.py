@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
-"""Mutants of raw_http_probe.py and of e4_device_calibration.py's raw-POST path:
+"""Mutants of e4_device_calibration.py's raw-POST path and of the other suites below:
 the matching test must fail on every one.
+
+raw_http_probe.py and its suite went in shared/bench 2026.12.04.2 (the gen-inhibit reviewer's
+batch of 2026-12-03, group (b) item 10): the raw request is shared/bench's
+vtrux_bench.run.http_probe, whose own mutants are in shared/bench's tests/test_http_probe.py.
+This file keeps its name, which the run records, test_optional_scratch.py and
+test_raw_http_probe_mutants_control.py use.
 
     python3.13 -B test_raw_http_probe_mutants.py [<scratch dir>] [target.py ...]
                                                   (py -3.14 -B on Windows)
@@ -31,28 +37,6 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-
-PROBE_MUTANTS = [
-    ("RST read as FIN", 'rec["ending"] = "rst"', 'rec["ending"] = "fin"'),
-    ("FIN read as timeout", 'rec["ending"] = "fin"\n                break',
-     'rec["ending"] = "timeout"\n                break'),
-    ("first byte time wrong", 'rec["t_first_byte"] = round(t - base, 4)',
-     'rec["t_first_byte"] = round(clock() + 5 - base, 4)'),
-    ("verdict always ok", 'r.begin()\n        r.read()\n        return {"result": "ok"',
-     'return {"result": "ok"'),
-    ("replay without buffering", "return io.BufferedReader(self.raw)", "return self.raw"),
-    ("cl_matches always True", "else len(body) == cl)", "else True)"),
-    ("JSON always ok", 'json.loads(payload.decode("utf-8"))', "pass"),
-    ("no wait cap after complete", "left = min(deadline, t_complete_abs + after_complete_s) - now",
-     "left = deadline - now"),
-    ("t_complete never set", 'rec["t_complete"] = round(t - base, 4)', "pass"),
-    ("header order changed", '"Accept-Encoding: identity"]', '"Accept-Encoding: Identity"]'),
-    ("chunked not decoded", "dechunk(body) if chunked else (body, None)", "(body, None)"),
-    ("caught_by_gi inverted", '"caught_by_gi": isinstance(e, OSError)',
-     '"caught_by_gi": not isinstance(e, OSError)'),
-    ("connect error swallowed", 'rec.update(ending="connect_error"', 'rec.update(ending="fin"'),
-    ("received bytes dropped", "raw += d", "raw += d[:0]"),
-]
 
 # The raw-POST path in e4_device_calibration.py, against test_e4_rawpost.py.
 E4_MUTANTS = [
@@ -94,9 +78,7 @@ IMAGE_MUTANTS = [
 ]
 
 SUITES = [
-    ("raw_http_probe.py", "test_raw_http_probe.py", [], PROBE_MUTANTS),
-    ("e4_device_calibration.py", "test_e4_rawpost.py",
-     ["raw_http_probe.py", "test_raw_http_probe.py", "e4_rig_calibration.py"], E4_MUTANTS),
+    ("e4_device_calibration.py", "test_e4_rawpost.py", ["e4_rig_calibration.py"], E4_MUTANTS),
     ("reply_golive_report.py", "test_reply_golive_report.py", [], REPORT_MUTANTS),
     ("image_elf_sha.py", "test_image_elf_sha.py", [], IMAGE_MUTANTS),
     ("x2_jam_cases.py", "test_busoff_rearm_judge.py", [], [

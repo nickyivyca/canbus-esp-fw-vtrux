@@ -33,8 +33,24 @@ MUTANTS = [
      'all(c in "0123456789abcdefABCDEF" for c in sha):\n        return sha'),
     ("wican_autoarm_bench brackets the reset on /check_status again", AB,
      '        st, _ = gi("/gen_inhibit", timeout=2.0)', '        st, _ = gi("/check_status", timeout=2.0)'),
+    # probe_reachability on shared/bench's http_probe (2026.12.04.2, batch 2026-12-03 group (b)
+    # item 10): the shared http_up refuses /check_status by raising, which the test catches
     ("probe_reachability probes /check_status again", PR,
-     '"http://%s/gen_inhibit" % host', '"http://%s/check_status" % host'),
+     'PAGE = "/gen_inhibit"', 'PAGE = "/check_status"'),
+    ("probe_reachability probes another page", PR,
+     'PAGE = "/gen_inhibit"', 'PAGE = "/gen_inhibit_set"'),
+    ("probe_reachability's GET asks the page it was given, not PAGE", PR,
+     'return http_probe().http_up(host, PAGE, timeout)', 'return http_probe().http_up(host, "/", timeout)'),
+    ("probe_reachability's TCP probe ignores the port", PR,
+     'return http_probe().tcp_up(host, port, timeout)', 'return http_probe().tcp_up(host, 80, timeout)'),
+    ("probe_reachability's probes are its own again, not the pinned core's", PR,
+     '    import gi_core_pin\n    gi_core_pin.use_bench()\n    from vtrux_bench.run import http_probe as HP\n    return HP',
+     '    import types, urllib.request, time\n'
+     '    def http_up(host, path, timeout):\n'
+     '        t = time.perf_counter()\n'
+     '        with urllib.request.urlopen("http://%s%s" % (host, path), timeout=timeout) as r:\n'
+     '            return True, time.perf_counter() - t, "%d bytes" % len(r.read())\n'
+     '    return types.SimpleNamespace(http_up=http_up, tcp_up=lambda h, p, t: (True, 0.0, ""), __file__=__file__)'),
     ("wican_crank_request_bench prints device_id again", CR,
      'print("device elf_sha256 %s" % pre.get("elf_sha256"))', 'print("device %s" % pre.get("device_id"))'),
     ("wican_keystate_bench prints sta_mac again", KS,
