@@ -2188,6 +2188,13 @@ def test_host_group(settings, emu):
     repo = os.path.join(d, "partial_repo")
     subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", top, repo], check=True)
     subprocess.run(["git", "-C", repo, "-c", "advice.detachedHead=false", "checkout", "-q", head], check=True)
+    # the export takes decode.py from the shared/bench pin's checkout ../shared-<tag>/ beside the
+    # clone (batch 2026-12-03 group (b) item 6), so the clone gets links to this worktree's
+    with open(os.path.join(repo, "gen-inhibit", "firmware", "shared_pins.json"), encoding="utf-8") as f:
+        for pin in json.load(f).values():
+            link = os.path.join(d, "shared-" + pin["tag"])
+            if not os.path.lexists(link):
+                os.symlink(os.path.join(os.path.dirname(top), "shared-" + pin["tag"]), link)
     partial = os.path.join(repo, os.path.relpath(HERE, top))
     shutil.rmtree(os.path.join(partial, "bench"))
     shutil.copytree(os.path.join(HERE, "bench"), os.path.join(partial, "bench"),

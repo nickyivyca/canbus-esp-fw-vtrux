@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Mutants of gi_diag.py; test_gi_diag.py must fail on each BY A CHECK. A crash is not a
 kill (a FAIL whose detail starts CRASH does not count), and an edit that does not apply
-is an error. Each mutant is a copy of gi_diag.py, with pins.json, in this run's scratch/
+is an error. Each mutant is a copy of gi_diag.py, with pins.json and gi_core_pin.py, in this run's scratch/
 folder, run through GI_DIAG_DIR. Gen-inhibit tester, 2026-10-24 (toolkit item 10).
 
     py -3.14 -B test_gi_diag_mutants.py
@@ -35,7 +35,17 @@ MUTANTS = [
      "        if False:\n            raise DiagError(\"%s's history"),
     ("from_git keeps the first commit of a version", "            entries[v] = (c, h, text)",
      "            entries.setdefault(v, (c, h, text))"),
-    ("core() never compares the blob", '    if got != pin["blob"]:', "    if False:"),
+    # batch 2026-12-03 group (b) item 6: the core from the shared/bench pin, the export's record
+    ("core() never compares an export's decode.py with its record", '    if "blob" in rec and got != rec["blob"]:',
+     "    if False:"),
+    ("core() takes decode.py from the shared/tools pin's checkout",
+     "        c = CP.check(HERE, CORE_COMPONENT)\n",
+     "        c = CP.check(HERE, \"shared/tools\")\n"
+     "        c[\"folder\"] = os.path.join(os.path.dirname(c[\"folder\"]), \"bench\")\n"),
+    ("an export with no core record is taken",
+     "            rec = json.load(fh)[\"core\"]\n        if not (isinstance(rec, dict)",
+     "            rec = json.load(fh).get(\"core\") or {}\n        if False and not (isinstance(rec, dict)"),
+    ("the export records no core", '"identity": identity, "core": D.GI_CORE,', '"identity": identity, "core": {},'),
     ("the interposer DBC's sha256 is not compared", '    if got != pin["sha256"]:', "    if False:"),
     ("an unpinned interposer read is allowed",
      '    if pin is None:\n        raise DiagError("%s has no pin',
@@ -50,7 +60,8 @@ MUTANTS = [
      '            out.append("[undecodable: %s]" % page.reason)'),
     ("decode_pages does not sort by time", "    for t, i, d in sorted(frames, key=lambda f: f[0]):\n        if i not in dec.ids:",
      "    for t, i, d in frames:\n        if i not in dec.ids:"),
-    ("the export leaves out the identity", '"identity": identity, "core"', '"identity": None, "core"'),
+    ("the export leaves out the identity", '"identity": identity, "core": D.GI_CORE',
+     '"identity": None, "core": D.GI_CORE'),
     # reading Q8 (2026-10-25): 0x7F0 is outside the schema, guarded by its layout
     ("the probe layout guard is not run", "        probs = check_unversioned(entries)\n",
      "        probs = []\n"),
@@ -82,6 +93,7 @@ def copy(base, name, text):
     os.makedirs(d)
     open(os.path.join(d, TARGET), "w", encoding="utf-8", newline="").write(text)
     shutil.copy(os.path.join(HERE, "pins.json"), d)
+    shutil.copy(os.path.join(HERE, "gi_core_pin.py"), d)    # core() loads it from beside gi_diag.py
     return d
 
 

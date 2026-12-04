@@ -4,18 +4,24 @@ board.json come from it (shared/boards wican_v3; gen-inhibit reviewer, 2026-10-2
 the board's, git being the reference copy).
 
   pinned_tag()        the tag firmware/main/idf_component.yml pins vtrux/wican_v3 at
-  pinned_folder()     that tag's read-only checkout, ../shared-<tag>/ beside the worktree root
-                      (shared/tools R23), and the board's folder in it
+  pinned_folder()     the pinned board: the "shared/boards/wican_v3" entry of
+                      firmware/shared_pins.json, checked by gi_core_pin (the pinned shared/tools'
+                      check_component, R23, and the manifest at the same tag), and the board's
+                      folder in its checkout ../shared-<tag>/ beside the worktree root
   managed_folder(p)   the copy a build downloaded, <project>/managed_components/vtrux__wican_v3/
   read(folder)        board.json, and the path of its reference table
+  core_pin()          ../../tools/bench/gi_core_pin.py, loaded by file (also for ../diag_host/)
 
-Gen-inhibit tester, 2026-10-27 (port step 1a C).
+Gen-inhibit tester, 2026-10-27 (port step 1a C). pinned_folder() through gi_core_pin since
+the gen-inhibit reviewer's batch of 2026-12-03, group (b) item 6: before it, it found the
+checkout from the manifest's tag and checked only that the folder was there.
 """
 
+import importlib.util
 import json
 import os
 import re
-import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.join(os.path.dirname(os.path.dirname(HERE)), "firmware")   # the WiCAN tree (port step 0d)
@@ -68,17 +74,46 @@ def pinned_tag(repo=REPO):
     return tag
 
 
+CORE_PIN = os.path.join(os.path.dirname(os.path.dirname(HERE)), "tools", "bench", "gi_core_pin.py")
+
+
+def _core_pin_file():
+    """CORE_PIN, or, in a copy of this folder under the worktree's scratch/ (the mutant
+    runners'), which has no tools/bench/, the worktree's own gen-inhibit/tools/bench/."""
+    if os.path.isfile(CORE_PIN):
+        return CORE_PIN
+    import subprocess
+    r = subprocess.run(["git", "-C", HERE, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    if r.returncode != 0:
+        raise BoardRefError("no %s, and %s is in no git worktree" % (CORE_PIN, HERE))
+    return os.path.join(r.stdout.strip(), "gen-inhibit", "tools", "bench", "gi_core_pin.py")
+
+
+def core_pin():
+    """gi_core_pin: the one already imported, else loaded by file from tools/bench/."""
+    mod = sys.modules.get("gi_core_pin")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("gi_core_pin", _core_pin_file())
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["gi_core_pin"] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except BaseException:
+            sys.modules.pop("gi_core_pin", None)
+            raise
+    return mod
+
+
 def pinned_folder(repo=REPO):
-    """(tag, the board's folder in ../shared-<tag>/). Raises BoardRefError if the checkout is missing."""
-    tag = pinned_tag(repo)
-    top = subprocess.run(["git", "-C", repo, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    if top.returncode:
-        raise BoardRefError("%s is not in a git worktree" % repo)
-    co = os.path.join(os.path.dirname(os.path.normpath(top.stdout.strip())), "shared-" + tag)
-    folder = os.path.join(co, *PATH.split("/"))
-    if not os.path.isdir(folder):
-        raise BoardRefError("no %s: make it with git worktree add --detach ../shared-%s %s" % (folder, tag, tag))
-    return tag, folder
+    """(tag, the board's folder in ../shared-<tag>/), once gi_core_pin has checked the
+    "shared/boards/wican_v3" pin of the worktree holding repo. Raises BoardRefError with
+    gi_core_pin's reason if it refuses."""
+    CP = core_pin()
+    try:
+        c = CP.check(repo, PATH)
+    except CP.Refused as e:
+        raise BoardRefError("the pinned board %s cannot be used: %s" % (PATH, e))
+    return c["tag"], c["folder"]
 
 
 def managed_folder(project):

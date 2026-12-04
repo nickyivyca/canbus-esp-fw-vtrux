@@ -39,16 +39,21 @@ such record (the e3d9437 baseline) is decoded by schema byte alone.
 
 OFF GIT. The host suite and B15host run on madhouse-debian from tar copies with no
 history, so export() writes the set (one DBC per version, a manifest of commit, version
-and hash, the pinned decode.py, the interposer's DBC at its pin, and the run identity
+and hash, shared/bench's decode.py with its record, the interposer's DBC at its pin, and the run identity
 of the tree it came from) and SchemaSet.from_export() reads it back, checking each DBC's
 identity and hash, and the interposer DBC's sha256, against the manifest and the pins
 again. schemas_for() and interposer_dbc() find the export when there is no git.
 
-THE CORE PIN. vtrux_bench.decode is used at shared/main tag 2026.11.16.5, d2b545c8 (the
-suite's pin; 2026.11.12 (ee4608aa), 2026.11.11.7 (a0e12584), 2026.11.11 (79e5f7c6) and b9896a0 before it, reviewer 2026-10-24, all with
-the same decode.py blob).
-pins.json "core" holds that commit and decode.py's git blob id;
-core() refuses a decode.py whose blob differs, wherever it was found.
+THE CORE. vtrux_bench.decode is shared/bench's, at the "shared/bench" pin of
+firmware/shared_pins.json (the gen-inhibit reviewer's batch of 2026-12-03, group (b) item 6).
+In a git worktree core() takes vtrux_bench/decode.py from the checkout gi_core_pin checks
+(R23, through the pinned shared/tools' check_component). In a copy with no git it takes the
+export's vtrux_bench/decode.py, and only if its git blob id is the one the export's manifest
+"core" records; export() writes that record {component, tag, commit, file, blob} from the
+checked pin. Until item 6, pins.json "core" pinned decode.py on its own, at shared/main tag
+2026.11.16.5 (d2b545c8), blob 1d3a89f9 (reviewer 2026-10-24). shared/bench's decode.py has
+that same blob at the pin's tag 2026.11.30.2, so the move changed no byte of the decoder
+(test_gi_diag.py checks the blob).
 
 THE INTERPOSER'S DBC (reading Q5). interposer_dbc() reads
 charge-interposer/diag/vtrux-interposer-diag.dbc with `git show` at the
@@ -159,42 +164,96 @@ def blob_id(data):
 
 
 _CORE = {}
+CORE_COMPONENT = "shared/bench"
+CORE_REL = "vtrux_bench/decode.py"      # in shared/bench
 
 
-def core(search=(), pins=None):
-    """vtrux_bench.decode at the pinned commit. Found, in order: importable as
-    vtrux_bench.decode; vtrux_bench/decode.py in a folder of `search` (an export);
-    or extracted from this repo's git at the pin into scratch/. Refused if its blob
-    id is not the pin's."""
-    pin = (pins or load_pins())["core"][CORE_FILE]
-    if pin["blob"] in _CORE:
-        return _CORE[pin["blob"]]
-    path = None
+def core_pin():
+    """gi_core_pin: the one already imported, else loaded by file from beside this file."""
+    mod = sys.modules.get("gi_core_pin")
+    if mod is None:
+        spec = importlib.util.spec_from_file_location("gi_core_pin", os.path.join(HERE, "gi_core_pin.py"))
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules["gi_core_pin"] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except BaseException:
+            sys.modules.pop("gi_core_pin", None)
+            raise
+    return mod
+
+
+def _in_worktree():
+    """True if this file is in a git worktree. Not in_git(): a copy of this file in the
+    worktree's scratch/ (the mutant runner's) has no DBC two folders up, and still takes
+    the core from the worktree's pin."""
+    return subprocess.run(["git", "-C", HERE, "rev-parse", "--show-toplevel"],
+                          capture_output=True).returncode == 0
+
+
+def _export_record(folder):
+    """The "core" record of the export at folder: {component, tag, commit, file, blob}."""
     try:
-        import vtrux_bench.decode as mod
-        path = mod.__file__
-    except ImportError:
-        for d in search:
-            p = os.path.join(d, "vtrux_bench", "decode.py")
-            if os.path.isfile(p):
-                path = p
-                break
-    if path is None:
-        data = git(repo_root(), "show", "%s:%s" % (pin["commit"], CORE_FILE))
-        d = os.path.join(repo_root(), "scratch", "gi-diag-core", pin["commit"][:12], "vtrux_bench")
-        os.makedirs(d, exist_ok=True)
-        path = os.path.join(d, "decode.py")
-        with open(path, "wb") as fh:
-            fh.write(data)
+        with open(os.path.join(folder, MANIFEST), encoding="utf-8") as fh:
+            rec = json.load(fh)["core"]
+        if not (isinstance(rec, dict) and isinstance(rec.get("blob"), str) and len(rec["blob"]) == 40):
+            raise ValueError("no 40-hex blob in %r" % (rec,))
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise DiagError("the export %s has no valid \"core\" record in its %s, so its decode.py is not "
+                        "taken (%s: %s)" % (folder, MANIFEST, type(e).__name__, e))
+    return rec
+
+
+def _pinned_core():
+    """(path, record) of decode.py in the checkout gi_core_pin checks for the shared/bench pin."""
+    CP = core_pin()
+    try:
+        c = CP.check(HERE, CORE_COMPONENT)
+    except CP.Refused as e:
+        raise DiagError("vtrux_bench.decode cannot be taken from the pinned %s: %s" % (CORE_COMPONENT, e))
+    return (os.path.join(c["folder"], *CORE_REL.split("/")),
+            {"component": CORE_COMPONENT, "tag": c["tag"], "commit": c["commit"], "file": CORE_REL})
+
+
+def core(search=()):
+    """shared/bench's vtrux_bench.decode, as "THE CORE" above says. Found, in order:
+    vtrux_bench/decode.py in a folder of `search` (an export), checked against that
+    export's record; in a git worktree of this repo (in_git()), the decode.py of the
+    checkout gi_core_pin checks; in a copy, the export find_export() gives, checked against
+    its record, or, for a copy with no export under a worktree's scratch/ (the mutant
+    runner's), the worktree's pin. The module carries its record as GI_CORE {component,
+    tag, commit, file, blob}."""
+    path = rec = None
+    for d in search:
+        p = os.path.join(d, "vtrux_bench", "decode.py")
+        if os.path.isfile(p):
+            path, rec = p, _export_record(d)
+            break
+    if path is None and in_git():
+        path, rec = _pinned_core()
+    elif path is None:
+        try:
+            d = find_export()
+        except DiagError:
+            if not _in_worktree():
+                raise
+            path, rec = _pinned_core()      # a copy under the worktree's scratch/ with no export
+        else:
+            path, rec = os.path.join(d, "vtrux_bench", "decode.py"), _export_record(d)
     with open(path, "rb") as fh:
-        got = blob_id(fh.read())
-    if got != pin["blob"]:
-        raise DiagError("vtrux_bench.decode at %s has blob %s, its pin is %s (shared/main %s; pins.json core)"
-                        % (path, got, pin["blob"], pin["commit"][:10]))
+        data = fh.read()
+    got = blob_id(data)
+    if "blob" in rec and got != rec["blob"]:
+        raise DiagError("vtrux_bench.decode at %s has blob %s, and its export's record says %s"
+                        % (path, got, rec["blob"]))
+    key = (os.path.realpath(path), got)
+    if key in _CORE:
+        return _CORE[key]
     spec = importlib.util.spec_from_file_location("gi_diag_vtrux_bench_decode", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    _CORE[pin["blob"]] = mod
+    mod.GI_CORE = dict(rec, blob=got)
+    _CORE[key] = mod
     return mod
 
 
@@ -383,8 +442,8 @@ class SchemaSet(object):
         return self._renames
 
     def export(self, folder, pins=None, identity=None, repo=None):
-        """Write the set, the pinned decode.py, the interposer's DBC at its pin and the
-        tree's run identity, for a copy of the tree with no git."""
+        """Write the set, shared/bench's decode.py (core()) with its record, the interposer's
+        DBC at its pin and the tree's run identity, for a copy of the tree with no git."""
         os.makedirs(os.path.join(folder, "vtrux_bench"), exist_ok=True)
         rows = []
         for v in sorted(self.entries):
@@ -393,9 +452,12 @@ class SchemaSet(object):
             with open(os.path.join(folder, fn), "w", encoding="utf-8", newline="") as fh:
                 fh.write(e.text)
             rows.append({"version": v, "commit": e.commit, "hash": e.hash, "file": fn})
-        src = core().__file__
-        with open(src, "rb") as fh:
+        D = core()
+        with open(D.__file__, "rb") as fh:
             data = fh.read()
+        if blob_id(data) != D.GI_CORE["blob"]:
+            raise DiagError("%s changed after core() read it: blob %s, read as %s"
+                            % (D.__file__, blob_id(data), D.GI_CORE["blob"]))
         with open(os.path.join(folder, "vtrux_bench", "decode.py"), "wb") as fh:
             fh.write(data)
         open(os.path.join(folder, "vtrux_bench", "__init__.py"), "w").close()
@@ -404,7 +466,7 @@ class SchemaSet(object):
         pins = pins or load_pins()
         with open(os.path.join(folder, MANIFEST), "w", encoding="utf-8", newline="\n") as fh:
             json.dump({"source": self.source, "head_version": self.head_version, "schemas": rows,
-                       "identity": identity, "core": pins["core"][CORE_FILE],
+                       "identity": identity, "core": D.GI_CORE,
                        "interposer": dict(pins["git"][INTERPOSER_DBC_PATH], file=INTERPOSER_FILE)}, fh, indent=1)
             fh.write("\n")
         return folder

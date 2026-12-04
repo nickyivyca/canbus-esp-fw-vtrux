@@ -16,6 +16,11 @@ app partition the spec's slot, and every setting the board lists as required of 
 named by the release profile in vtrux_checks.json (shared/tools R29: an option at any value, a
 choice with exactly one member true), so the profile cites the spec for each. Each judgement is
 first shown failing on a planted input.
+
+Since the gen-inhibit reviewer's batch of 2026-12-03, group (b) item 6, board_ref takes the
+board's checkout from firmware/shared_pins.json's "shared/boards/wican_v3" pin through
+gi_core_pin (the pinned shared/tools' check_component, and the manifest at the same tag). This
+checks that pinned_folder() gives gi_core_pin's checked folder and passes on its refusal.
 """
 
 import json
@@ -162,6 +167,27 @@ def main():
                                                           "slot %d, every required setting named" % (FLASH, SLOT)), got == []))
     except R.BoardRefError as e:
         checks.append(("gen-inhibit's board: %s" % e, False))
+    # pinned_folder() through gi_core_pin (batch 2026-12-03, group (b) item 6): its checked
+    # "shared/boards/wican_v3" pin, and its refusal (gi_core_pin's own tests plant the faults)
+    CP = R.core_pin()
+    try:
+        c = CP.check(REPO, R.PATH)
+        tag, folder = R.pinned_folder()
+        checks.append(("pinned_folder() is gi_core_pin's checked %s pin (%s)" % (R.PATH, c["tag"]),
+                       (tag, os.path.realpath(folder)) == (c["tag"], os.path.realpath(c["folder"]))
+                       and c["tag"] == R.pinned_tag()))
+    except (CP.Refused, R.BoardRefError) as e:
+        checks.append(("pinned_folder() and gi_core_pin: %s" % e, False))
+    saved_rel, saved_done = CP.PIN_REL, dict(CP._DONE)
+    CP.PIN_REL, CP._DONE = os.path.join("gen-inhibit", "firmware", "no_such_pins.json"), {}
+    try:
+        R.pinned_folder()
+        checks.append(("a pin gi_core_pin refuses: pinned_folder() refuses it: not refused", False))
+    except R.BoardRefError as e:
+        checks.append(("a pin gi_core_pin refuses: pinned_folder() refuses it, with its reason",
+                       "no pin file" in str(e)))
+    finally:
+        CP.PIN_REL, CP._DONE = saved_rel, saved_done
     bad = 0
     for label, ok in checks:
         print("%s  %s" % ("ok  " if ok else "FAIL", label))
