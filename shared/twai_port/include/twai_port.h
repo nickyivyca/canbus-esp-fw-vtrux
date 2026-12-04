@@ -247,6 +247,25 @@ typedef struct {
  * ESP_ERR_NOT_SUPPORTED, `out` untouched, if the port did not choose it. */
 esp_err_t twai_port_last_switch(twai_port_switch_report_t *out);
 
+#if defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK
+/*
+ * T20, TEST ONLY: THE FORCED FALLBACK, declared only in a build with
+ * TWAI_PORT_FORCE_FALLBACK (CMakeLists.txt; never in a release image,
+ * shared/tools R20). twai_port_force_fallback(n) arms the next n kept-driver
+ * switches to listen-only that reach step 2 above (0 disarms): in each, the
+ * abort and the wait run as always, but the wait does not end when the frame
+ * is gone, so it runs to its 1 ms bound and the real fallback follows. With
+ * nothing held, the fallback follows without the wait. An install's own
+ * switch is never forced. twai_port_force_left() gives the armings left;
+ * twai_port_forced_fallbacks() the forced fallbacks so far, which
+ * switch_fallbacks (T7) does not count.
+ */
+void twai_port_force_fallback(uint32_t n);
+uint32_t twai_port_force_left(void);
+uint32_t twai_port_forced_fallbacks(void);
+extern const char twai_port_force_fallback_build[];
+#endif
+
 /*
  * New timing, mode and filter, applied as a mode change is: nothing if they
  * are the settings in effect, a teardown and an install if up and different.

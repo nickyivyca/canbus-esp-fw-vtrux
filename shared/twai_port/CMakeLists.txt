@@ -109,6 +109,22 @@ if(TWAI_PORT_S3_PROBE)
                    "-- the S3 register file keeps the T19 stall record")
 endif()
 
+# T20, THE FORCED FALLBACK, A MEASUREMENT: never in a release image
+# (shared/tools R20).
+#
+#   idf.py -B build-looptime -DTWAI_PORT_FORCE_FALLBACK=1 build
+#
+# twai_port.c's kept-driver switch takes armings from
+# twai_port_force_fallback(n): an armed switch's wait runs to its bound and
+# the real fallback follows (include/twai_port.h). PUBLIC, so the project's
+# code sees the declarations; it adds the mark
+# twai_port_force_fallback_build, which the build-switch check can refuse.
+if(TWAI_PORT_FORCE_FALLBACK)
+    target_compile_definitions(${COMPONENT_LIB} PUBLIC TWAI_PORT_FORCE_FALLBACK=1)
+    message(STATUS "vtrux/twai_port: FORCED FALLBACK ENABLED (measurement build) "
+                   "-- armed switches to listen-only fall back to a teardown")
+endif()
+
 # THE BOARD IS THE PROJECT'S (shared/boards B2, B5): the port takes its pins
 # and standby line from the board's CAN port the project names, through
 # board.h. As vtrux/wican does (its W9), it builds against the one component

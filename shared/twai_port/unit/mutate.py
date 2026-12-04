@@ -4,7 +4,7 @@
 The implementor's (SPEC.md T11), beside the unit tests it scores. Each mutant
 below undoes one behaviour in a copy of twai_port.c or a register file
 (twai_port_ll_esp32c3.c, twai_port_ll_esp32s3.c), and builds and runs the
-three unit binaries against the copy; a mutant is caught when any of them
+five unit binaries against the copy; a mutant is caught when any of them
 fails. The run passes only if the unmutated build passes and every mutant
 builds and fails. A mutant that does not build is not a catch, and one whose text does
 not occur exactly once ran nothing; either fails the run. Self-checks, not
@@ -33,7 +33,7 @@ TP = "shared/twai_port/twai_port.c"
 LL = "shared/twai_port/twai_port_ll_esp32c3.c"
 S3 = "shared/twai_port/twai_port_ll_esp32s3.c"
 BINS = ("test_twai_port", "test_twai_port_s3", "test_twai_port_s3_probe",
-        "test_twai_port_s3_host")
+        "test_twai_port_s3_host", "test_twai_port_s3_force")
 
 # The wait's buffer read, with the abort again while the driver holds a
 # frame (the user's T17 ruling, 2026-11-29), as twai_port.c has it.
@@ -216,14 +216,14 @@ MUTANTS = [
      "    const twai_port_buf_t seen = twai_port_ll_abort();",
      "    const twai_port_buf_t seen = twai_port_ll_buf_state();"),
     ("abort wait ignores TBS", TP,
-     "        if (read && st.msgs_to_tx == 0 && buf_empty)",
-     "        if (read && st.msgs_to_tx == 0)"),
+     "        if (read && st.msgs_to_tx == 0 && buf_empty && !FORCED_NOW())",
+     "        if (read && st.msgs_to_tx == 0 && !FORCED_NOW())"),
     ("sent head counted as removed", TP,
      "    if (rep->head_sent)\n    {\n        rep->held--;\n    }", ""),
     ("no fallback", TP,
      "            return may_reinstall\n", "            return (may_reinstall && 0)\n"),
     ("fallback not counted", TP,
-     "    count_add(&s_count.switch_fallbacks, 1u);      /* T7 */\n", ""),
+     "    count_add(&s_count.switch_fallbacks, 1u);      /* T7 */\n", "    (void)0;\n"),
     ("fallback head counted at the teardown too", TP,
      "    esp_err_t err = teardown(false);", "    esp_err_t err = teardown(true);"),
     ("fallback counts the head's late failure", TP,
@@ -240,8 +240,8 @@ MUTANTS = [
     ("counters from the driver", TP,
      "            twai_port_ll_counters(&out->tec, &out->rec);", "            (void)0;"),
     ("no bound on the abort wait", TP,
-     "        if (waited >= SWITCH_ABORT_WAIT_MAX_US)\n        {\n            break;\n        }",
-     "        if (waited >= 100u * SWITCH_ABORT_WAIT_MAX_US)\n        {\n            break;\n        }"),
+     "            gone = true;\n            break;\n        }\n        if (waited >= SWITCH_ABORT_WAIT_MAX_US)\n",
+     "            gone = true;\n            break;\n        }\n        if (waited >= 100u * SWITCH_ABORT_WAIT_MAX_US)\n"),
     ("abort wait summed from its steps", TP,
      "        waited = esp_timer_get_time() - t0;\n        if (read && st.bus_error_count",
      "        (void)t0;\n        waited += SWITCH_ABORT_WAIT_STEP_US;\n        if (read && st.bus_error_count"),
@@ -325,6 +325,25 @@ MUTANTS = [
     ("S3 restart stop no reset mode", S3,
      "    r->status_at_reset = twai_ll_get_status(hw);\n    twai_ll_enter_reset_mode(hw);",
      "    r->status_at_reset = twai_ll_get_status(hw);"),
+    # T20, the forced fallback (TWAI_PORT_FORCE_FALLBACK), caught by the
+    # force build.
+    ("forced wait ends when the frame is gone", TP,
+     "buf_empty && !FORCED_NOW())", "buf_empty)"),
+    ("forced switch with nothing held not forced", TP,
+     "        if (s_force_now)\n        {\n            return false;   /* T20",
+     "        if (0)\n        {\n            return false;   /* T20"),
+    ("forced fallback counted as a real one too", TP,
+     "    else\n#endif\n    count_add(&s_count.switch_fallbacks, 1u);",
+     "\n#endif\n    count_add(&s_count.switch_fallbacks, 1u);"),
+    ("install's own switch takes an arming", TP,
+     "    s_force_now = may_reinstall && s_force_left > 0;",
+     "    s_force_now = (may_reinstall || 1) && s_force_left > 0;"),
+    ("armings not used up", TP,
+     "    if (s_force_now)\n    {\n        s_force_left--;\n    }\n", ""),
+    ("forced fallbacks not counted", TP,
+     "    s_forced++;\n", ""),
+    ("arming never taken", TP,
+     "        force_take(may_reinstall);\n", "        force_take(false);\n"),
 ]
 
 
