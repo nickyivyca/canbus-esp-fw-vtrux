@@ -18,10 +18,11 @@ REVERSE_IT_DIR they see:
      (the fake ssh never called).
   4. Control: --sched with RROOT unset still runs (only the two modes need it), and a
      remote command without the export sees no REVERSE_IT_DIR (the check can fail).
-  5. canre at the pinned commit (the canre-pin step, 2026-10-26): --shim's remote
-     command runs $PY -B ~/gi_host/tools/bench/canre_pin.py install before make, and
-     when that install fails, nothing after it runs.
-  6. --canre, RROOT unset: exit 0, and its remote command runs that install and nothing
+  5. canre at the pinned commit (the canre-pin step, 2026-10-26; shipped from here since
+     2026-12-04): --shim's remote command runs $PY -B ~/gi_host/tools/bench/canre_pin.py
+     check, with CANRE_DIR=$HOME/gi_host/canre/<the pin's commit>, before make, and when
+     that check fails, nothing after it runs.
+  6. --canre, RROOT unset: exit 0, and its remote command runs that check and nothing
      else.
   7. The shared components (port steps 1a and 1b, 2026-10-31): the sync's remote command
      replaces ~/gi_host/shared/ before unpacking, and --shim gives the shim's make
@@ -43,6 +44,16 @@ REVERSE_IT_DIR they see:
      --stage-scratch), and its record gi_scratch_core.json naming the pin and the
      file's sha256; the copy's gi_paths, with no git (stood in for), removes a folder
      through it.
+ 11. canre installed here and shipped (the gen-inhibit reviewer's batch of 2026-12-03,
+     group (b) item 3, 2026-12-04): the real canre_pin.py installs (this worktree's
+     install, so no network), says where, and stages vtrux_pins. The sync ships
+     tools/bench/vtrux_pins/, file for file the pinned shared/tools' vtrux_pins, its
+     record vtrux_pins.json naming the pin and every file's sha256, and the pin's folder
+     at ~/gi_host/canre/<commit>/ with no __pycache__; a stale canre/ folder is gone
+     (item 8). The copy's canre_pin, with no git (stood in for), takes vtrux_pins from the
+     staged copy and canre from the shipped folder when CANRE_DIR names it, and is
+     refused, naming CANRE_DIR, when it is unset. A CANRE_DIR set on this side does not
+     change what ships or what the remote checks.
 
 The sync is the real one, from this project folder, into the fake ssh; the export goes
 to the worktree's scratch/gi-host-export, which every gi_host_run.sh run replaces.
@@ -53,6 +64,7 @@ to the worktree's scratch/gi-host-export, which every gi_host_run.sh run replace
 --mutants runs the test on copies of gi_host_run.sh with one edit (GI_HOST_RUN_SH names
 the copy, with host_identity.sh beside it). Gen-inhibit tester, 2026-10-26.
 """
+import json
 import os
 import shutil
 import subprocess
@@ -93,7 +105,8 @@ def setup(base):
                                    'mkdir -p "$d.in"; cat > "$d.in/$n"; exit 0\n')
     # LOCAL_PY: wican_ref.py answers the fake shared checkout; gi_paths' --stage-scratch is the real
     # one, run by this test's Python (item 10); anything else is the gi_diag export
-    script(os.path.join(b, "fakepy"), 'case "$*" in *--stage-scratch*) exec "$REAL_PY" "$@" ;; esac\n'
+    # canre_pin.py's install, where and stage are the real ones too (item 11; this worktree's install)
+    script(os.path.join(b, "fakepy"), 'case "$*" in *--stage-scratch*|*canre_pin.py*) exec "$REAL_PY" "$@" ;; esac\n'
                                       'case "${@: -1}" in wican_ref.py) printf "%s\\n" "$FAKE_WICAN" ;; '
                                       'dir) printf "%s\\n" "$FAKE_DIAG" ;; *) mkdir -p "${@: -1}" ;; esac\n')
     script(os.path.join(b, "make"), 'echo "make $*" >> "$FAKE_LOG"\n')
@@ -103,10 +116,11 @@ def setup(base):
     # shared/diag read-only, as a pinned checkout is (AGENTS.md): item 9 (stage (b) batch 2)
     os.chmod(os.path.join(base, "sharedco", "shared", "diag", "README.md"), 0o444)
     os.chmod(os.path.join(base, "sharedco", "shared", "diag"), 0o555)
-    # $PY: write down REVERSE_IT_DIR and its first argument, log its command line, and
-    # fail when FAKE_PY_FAIL is set
+    # $PY: write down REVERSE_IT_DIR and its first argument, log its command line and the
+    # CANRE_DIR it sees, and fail when FAKE_PY_FAIL is set
     script(os.path.join(b, "sigpy"), 'printf "%s|%s" "${REVERSE_IT_DIR-UNSET}" "$1" > "$FAKE_SEEN"\n'
-                                     'echo "py $*" >> "$FAKE_LOG"\n[ -z "${FAKE_PY_FAIL:-}" ]\n')
+                                     'echo "py $* [CANRE_DIR=${CANRE_DIR-UNSET}]" >> "$FAKE_LOG"\n'
+                                     '[ -z "${FAKE_PY_FAIL:-}" ]\n')
     home = os.path.join(base, "home")
     os.makedirs(os.path.join(home, "gi_host", "test", "gen_inhibit_host"))
     os.makedirs(os.path.join(home, "gi_host", "test", "gen_inhibit_shim"))
@@ -116,7 +130,8 @@ def setup(base):
 
 
 def env_for(base, bindir, extra):
-    e = {k: v for k, v in os.environ.items() if k not in ("REVERSE_IT_DIR", "RROOT", "FW", "REMOTE", "DEST", "PY")}
+    e = {k: v for k, v in os.environ.items()
+         if k not in ("REVERSE_IT_DIR", "RROOT", "FW", "REMOTE", "DEST", "PY", "CANRE_DIR")}
     # REMOTE another host, so the fake ssh gets the commands: unset, it is madhouse-debian, which
     # on madhouse-debian is the local mode (host_target.sh, 2026-11-12) and would write the real ~/gi_host
     e.update(PATH=fwd(bindir) + os.pathsep + os.environ.get("PATH", ""), MSYS_NO_PATHCONV="1",
@@ -128,12 +143,13 @@ def env_for(base, bindir, extra):
     return e
 
 
-def run_mode(base, bindir, mode, rroot):
-    """(exit, stderr, [remote commands]) of gi_host_run.sh <mode>, RROOT unset if rroot is None."""
+def run_mode(base, bindir, mode, rroot, more=None):
+    """(exit, stderr, [remote commands]) of gi_host_run.sh <mode>, RROOT unset if rroot is None;
+    more: more environment for it."""
     RUNS.append(mode)
     calls = os.path.join(base, "calls_%d_%s" % (len(RUNS), mode.strip("-")))
     os.makedirs(calls)
-    extra = {"FAKE_CALLS": fwd(calls)}
+    extra = dict(more or {}, FAKE_CALLS=fwd(calls))
     if rroot is not None:
         extra["RROOT"] = rroot
     r = subprocess.run([BASH, fwd(SCRIPT), mode], capture_output=True, text=True, stdin=subprocess.DEVNULL,
@@ -169,8 +185,14 @@ STALE = ["test/gen_inhibit_shim/mock/driver/twai.h", "test/gen_inhibit_shim/fake
          "test/gen_inhibit_host/stale_check.py", "test/gen_inhibit_host/golden/stale.golden",
          "test/gen_inhibit_sched/stale.c", "test/build_checks/stale_check.py", "tools/bench/stale.py",
          "shared/wican/stale.h", "diag_schemas/stale.dbc",
-         "shared/diag/stale.h", "test/diag_host/stale.py"]
-KEPT = ["test/gen_inhibit_shim/scenarios/replay-longarm-300s-all.scn", "test/gen_inhibit_host/scenarios/keep.scn",
+         "shared/diag/stale.h", "test/diag_host/stale.py",
+         # batch 2026-12-03 group (b) item 3: canre/ is replaced like shared/
+         "canre/%s/stale.py" % ("0" * 40)]
+CANRE_COMMIT = json.load(open(os.path.join(HERE, "pins.json"), encoding="utf-8"))["canre"]["commit"]
+# The shim's kept file has a name only the remote has (2026-12-04): the sync ships the whole shim
+# folder, so where this worktree has its own generated replay-longarm-300s-all.scn (gitignored),
+# a dropped scenarios/ came back with that name and the mutant "dropped too" survived.
+KEPT = ["test/gen_inhibit_shim/scenarios/remote-only-keep.scn", "test/gen_inhibit_host/scenarios/keep.scn",
         "test/gen_inhibit_host/host_runner", "scratch/canre/keep"]
 SHIPPED = ["test/gen_inhibit_shim/Makefile", "test/gen_inhibit_shim/mock/freertos/FreeRTOS.h",
            "firmware/main/gen_inhibit.c", "firmware/main/gi_sched.h", "tools/bench/gi_paths.py",
@@ -179,7 +201,10 @@ SHIPPED = ["test/gen_inhibit_shim/Makefile", "test/gen_inhibit_shim/mock/freerto
            # stage (b) batch 2: the pinned shared/diag, the generated table, the host helper
            "shared/diag/README.md", "firmware/main/gi_diag_table.c", "test/diag_host/diag_host.py",
            # port step 4 item 3: the staged shared scratch helper and its record
-           "tools/bench/gi_scratch_core.py", "tools/bench/gi_scratch_core.json"]
+           "tools/bench/gi_scratch_core.py", "tools/bench/gi_scratch_core.json",
+           # batch 2026-12-03 group (b) item 3: the staged vtrux_pins, its record, the pin's canre
+           "tools/bench/vtrux_pins/canre.py", "tools/bench/vtrux_pins/pinsfile.py", "tools/bench/vtrux_pins.json",
+           "canre/%s/canre/__init__.py" % CANRE_COMMIT]
 
 
 def msys(p):
@@ -238,6 +263,51 @@ def staged_checks(base, bench):
           and not os.path.lexists(gone), r and (r.returncode, r.stdout[-200:], r.stderr[-300:]))
 
 
+def canre_checks(root):
+    """11. canre, installed here and shipped (batch 2026-12-03 group (b) item 3, 2026-12-04),
+    in the remote copy after the first sync (root: its ~/gi_host)."""
+    import hashlib
+    import canre_pin
+    pin = gi_paths.core_pin().check(component="shared/tools")
+    src = os.path.join(pin["folder"], "vtrux_pins")
+    want = {f: open(os.path.join(src, f), "rb").read() for f in sorted(os.listdir(src)) if f.endswith(".py")}
+    staged = os.path.join(root, "tools", "bench", "vtrux_pins")
+    got = {f: open(os.path.join(staged, f), "rb").read() for f in sorted(os.listdir(staged))} \
+        if os.path.isdir(staged) else {}
+    check("11 the copy's tools/bench/vtrux_pins/ is the pinned shared/tools' vtrux_pins (%s), file for file"
+          % pin["tag"], got == want and "canre.py" in got, sorted(set(got) ^ set(want)))
+    try:
+        rec = json.load(open(os.path.join(root, "tools", "bench", "vtrux_pins.json"), encoding="utf-8"))
+    except (OSError, ValueError) as e:
+        rec = repr(e)
+    check("11 ... and its record names the pin and every file's sha256",
+          isinstance(rec, dict) and rec.get("tag") == pin["tag"] and rec.get("commit") == pin["commit"]
+          and rec.get("sha256") == {f: hashlib.sha256(b).hexdigest() for f, b in want.items()}, rec)
+    shipped = os.path.join(root, "canre", CANRE_COMMIT)
+    check("11 the shipped canre folder is this worktree's install of the pin, with no __pycache__",
+          os.path.isdir(shipped) and not any("__pycache__" in d for d, _, _ in os.walk(shipped))
+          and os.path.isdir(canre_pin.folder()), shipped)
+    # the copy's canre_pin, with no git (stood in for: IN_WORKTREE, and vtrux_pins' worktree lookup)
+    code = ("import os, sys, canre_pin; canre_pin.IN_WORKTREE = False; cr = canre_pin.tools(); "
+            "sys.modules['vtrux_pins.pinsfile'].worktree = lambda p, exists=None: None\n"
+            "try:\n    d = canre_pin.use()\nexcept canre_pin.CanrePinError as e:\n    print('REFUSED', e); sys.exit(3)\n"
+            "import canre; print(os.path.dirname(cr.__file__)); print(d); print(os.path.dirname(canre.__file__))")
+    bench = os.path.join(root, "tools", "bench")
+    e = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "CANRE_DIR")}
+    e.update(PYTHONDONTWRITEBYTECODE="1", REVERSE_IT_DIR="")
+    r = subprocess.run([sys.executable, "-B", "-c", code], cwd=bench, capture_output=True, text=True,
+                       env=dict(e, CANRE_DIR=shipped), timeout=60) if os.path.isdir(bench) else None
+    check("11 ... the copy's canre_pin, with no git and CANRE_DIR at it, takes vtrux_pins from the staged copy "
+          "and canre from the shipped folder",
+          r is not None and r.returncode == 0 and [os.path.normpath(x) for x in r.stdout.split()]
+          == [os.path.normpath(staged), os.path.normpath(shipped), os.path.normpath(os.path.join(shipped, "canre"))],
+          r and (r.returncode, r.stdout[-300:], r.stderr[-300:]))
+    r = subprocess.run([sys.executable, "-B", "-c", code], cwd=bench, capture_output=True, text=True,
+                       env=e, timeout=60) if os.path.isdir(bench) else None
+    check("11 control: ... and with CANRE_DIR unset it is refused, naming CANRE_DIR",
+          r is not None and r.returncode == 3 and "CANRE_DIR" in r.stdout, r and (r.returncode, r.stdout[-300:]))
+
+
 def checks():
     base = gi_paths.scratch("test_gi_host_run_env")
     try:
@@ -266,21 +336,30 @@ def checks():
         rc, err, cmds = run_mode(base, bindir, "--shim", "/srv/rit")
         log = []
         _, rhome = remote(base, bindir, home, cmds[-1] if cmds else "", log=log)
-        install = "py -B %s/gi_host/tools/bench/canre_pin.py install" % rhome
-        check("5 --shim: the pinned canre is installed and checked before make, then the shim runs",
-              rc == 0 and log[:1] == [install] and [l.split()[0] for l in log[1:]] == ["make", "make", "shim_test"],
-              (rc, log))
+        # 2026-12-04 (batch 2026-12-03 group (b) item 3): the remote checks the shipped canre,
+        # named by CANRE_DIR, and installs nothing
+        canre_check = "py -B %s/gi_host/tools/bench/canre_pin.py check [CANRE_DIR=%s/gi_host/canre/%s]" % (
+            rhome, rhome, CANRE_COMMIT)
+        check("5 --shim: the shipped canre is checked, with CANRE_DIR at it, before make, then the shim runs",
+              rc == 0 and log[:1] == [canre_check]
+              and [l.split()[0] for l in log[1:]] == ["make", "make", "shim_test"], (rc, log))
         check("7 --shim: make is given WICANDIR, the synced pinned vtrux/wican",
               log[1:3] == ["make -s clean", "make -s WICANDIR=%s/gi_host/shared/wican" % rhome], log)
-        check("7 the sync replaces ~/gi_host/shared/ before unpacking",
-              bool(cmds) and "rm -rf ~/gi_host/diag_schemas ~/gi_host/shared && tar xzf" in cmds[0], cmds[:1])
+        check("7 the sync replaces ~/gi_host/shared/ and ~/gi_host/canre/ before unpacking",
+              bool(cmds) and "rm -rf ~/gi_host/diag_schemas ~/gi_host/shared ~/gi_host/canre && tar xzf" in cmds[0],
+              cmds[:1])
         remote(base, bindir, home, cmds[-1] if cmds else "", py_fails=True, log=log)
-        check("5 --shim: when the canre install fails, nothing after it runs", log == [install], log)
+        check("5 --shim: when the canre check fails, nothing after it runs", log == [canre_check], log)
         rc, err, cmds = run_mode(base, bindir, "--canre", None)
         check("6 --canre with RROOT unset: exit 0, its command sent", rc == 0 and len(cmds) >= 2, (rc, err[-200:], len(cmds)))
         remote(base, bindir, home, cmds[-1] if cmds else "", log=log)
-        check("6 --canre: the remote command installs and checks the pinned canre, and does nothing else",
-              log == [install], log)
+        check("6 --canre: the remote command checks the shipped canre, with CANRE_DIR at it, and does nothing else",
+              log == [canre_check], log)
+        # 11 (item 3): a CANRE_DIR in the caller's environment does not move what is shipped
+        rc, err, cmds = run_mode(base, bindir, "--canre", None, {"CANRE_DIR": "/nowhere/canre-elsewhere"})
+        remote(base, bindir, home, cmds[-1] if cmds else "", log=log)
+        check("11 --canre with CANRE_DIR set here to another folder: exit 0, the remote still checks the pin's "
+              "shipped folder", rc == 0 and log == [canre_check], (rc, err[-300:], log))
 
         rc, err, cmds = run_mode(base, bindir, "--sync-only", None)
         archive = os.path.join(base, "calls_%d_sync-only.in" % len(RUNS), "0")
@@ -312,6 +391,7 @@ def checks():
         check("8 the first sync, into an empty remote: exit 0, the shipped files there",
               rc == 0 and [p for p in SHIPPED if p not in got] == [], (rc, [p for p in SHIPPED if p not in got]))
         staged_checks(base, os.path.join(base, "rhome8b", "gi_host", "tools", "bench"))
+        canre_checks(os.path.join(base, "rhome8b", "gi_host"))
     finally:
         for p in (os.path.join(base, "sharedco", "shared", "diag"),
                   os.path.join(base, "sharedco", "shared", "diag", "README.md")):
@@ -324,8 +404,8 @@ def checks():
 
 
 MUTANTS = [
-    ("--shim sends no export", '"${RX}$PY -B ~/$DEST/tools/bench/canre_pin.py install && cd ~/$DEST/test/gen_inhibit_shim',
-     '"$PY -B ~/$DEST/tools/bench/canre_pin.py install && cd ~/$DEST/test/gen_inhibit_shim'),
+    ("--shim sends no export", '"${RX}${CX}$PY -B ~/$DEST/tools/bench/canre_pin.py check && cd ~/$DEST/test/gen_inhibit_shim',
+     '"${CX}$PY -B ~/$DEST/tools/bench/canre_pin.py check && cd ~/$DEST/test/gen_inhibit_shim'),
     ("--signals sends no export", '"${RX}cd ~/$DEST/test/gen_inhibit_host', '"cd ~/$DEST/test/gen_inhibit_host'),
     ("RROOT not quoted", '      *)     RQ=$(printf %q "$RROOT") ;;\n    esac\n    RX=',
      '      *)     RQ=$RROOT ;;\n    esac\n    RX='),
@@ -333,15 +413,31 @@ MUTANTS = [
      '      "~/"*) RQ=$(printf %q "$RROOT") ;;'),
     ("RROOT given a default", 'RROOT="${RROOT:?set RROOT', 'RROOT="${RROOT:-/srv/default}"; : "${RROOT:?set RROOT'),
     ("the export only for --shim", "  shim|signals)\n    RROOT=", "  shim)\n    RROOT="),
-    ("--shim without the canre install", '"${RX}$PY -B ~/$DEST/tools/bench/canre_pin.py install && cd ~/$DEST/test/gen_inhibit_shim',
-     '"${RX}cd ~/$DEST/test/gen_inhibit_shim'),
-    ("--shim builds even when the canre install fails", "canre_pin.py install && cd ~/$DEST/test/gen_inhibit_shim",
-     "canre_pin.py install; cd ~/$DEST/test/gen_inhibit_shim"),
+    ("--shim without the canre check", '"${RX}${CX}$PY -B ~/$DEST/tools/bench/canre_pin.py check && cd ~/$DEST/test/gen_inhibit_shim',
+     '"${RX}${CX}cd ~/$DEST/test/gen_inhibit_shim'),
+    ("--shim builds even when the canre check fails", "canre_pin.py check && cd ~/$DEST/test/gen_inhibit_shim",
+     "canre_pin.py check; cd ~/$DEST/test/gen_inhibit_shim"),
     ("--canre not a mode", "  --canre)         mode=canre;     shift ;;\n", ""),
     ("--shim make without WICANDIR", "make -s WICANDIR=\\$HOME/$DEST/shared/wican && ./shim_test", "make -s && ./shim_test"),
-    ("the last shared export not replaced", "rm -rf ~/$DEST/diag_schemas ~/$DEST/shared && tar", "rm -rf ~/$DEST/diag_schemas && tar"),
-    ("--canre checks instead of installing", '    on_host "$PY -B ~/$DEST/tools/bench/canre_pin.py install"\n',
+    ("the last shared export not replaced", "rm -rf ~/$DEST/diag_schemas ~/$DEST/shared ~/$DEST/canre && tar",
+     "rm -rf ~/$DEST/diag_schemas ~/$DEST/canre && tar"),
+    # 2026-12-04 (batch 2026-12-03 group (b) item 3): canre installed here and shipped. The
+    # mutant "--canre checks instead of installing" went: checking is now right.
+    ("--canre installs on the remote again", '    on_host "${CX}$PY -B ~/$DEST/tools/bench/canre_pin.py check"\n',
+     '    on_host "${CX}$PY -B ~/$DEST/tools/bench/canre_pin.py install"\n'),
+    ("--canre sets no CANRE_DIR", '    on_host "${CX}$PY -B ~/$DEST/tools/bench/canre_pin.py check"\n',
      '    on_host "$PY -B ~/$DEST/tools/bench/canre_pin.py check"\n'),
+    ("--shim sets no CANRE_DIR", '"${RX}${CX}$PY -B', '"${RX}$PY -B'),
+    ("CANRE_DIR names the remote's old install", 'CX="export CANRE_DIR=\\$HOME/$DEST/canre/$CANRE_COMMIT && "',
+     'CX="export CANRE_DIR=\\$HOME/$DEST/scratch/canre/$CANRE_COMMIT && "'),
+    ("CANRE_DIR from the caller's environment", 'CANRE_LOCAL="$(env -u CANRE_DIR $LOCAL_PY', 'CANRE_LOCAL="$($LOCAL_PY'),
+    ("canre not shipped", '    -C "$CANRE_SCRATCH" --exclude=__pycache__ "canre/$CANRE_COMMIT" \\\n', ""),
+    ("canre shipped with its __pycache__", ' --exclude=__pycache__ "canre/', ' "canre/'),
+    ("the last canre not replaced", " ~/$DEST/shared ~/$DEST/canre && tar", " ~/$DEST/shared && tar"),
+    ("vtrux_pins not staged", '$LOCAL_PY -B "$CANRE_PY" stage "$EXPORT_PARENT/core/tools/bench" >/dev/null\n', ""),
+    ("vtrux_pins not shipped", "      tools/bench/vtrux_pins tools/bench/vtrux_pins.json \\\n", ""),
+    ("vtrux_pins shipped without its record", " tools/bench/vtrux_pins tools/bench/vtrux_pins.json \\",
+     " tools/bench/vtrux_pins \\"),
     ("the sync keeps what the repo dropped", "mkdir -p ~/$DEST && $STALE && rm -rf", "mkdir -p ~/$DEST && rm -rf"),
     ("the goldens not replaced", " ~/$DEST/test/diag_host ~/$DEST/test/gen_inhibit_host/golden\"", " ~/$DEST/test/diag_host\""),
     ("the host helper not replaced", " ~/$DEST/test/build_checks ~/$DEST/test/diag_host ", " ~/$DEST/test/build_checks "),

@@ -168,7 +168,10 @@ def main():
     os.makedirs(TMP)
     try:
         del B.rows[:]
-        dbc, _doc = B.refs_from_git(B.WORKTREE)
+        # BUILD_CHECKS_REF_REPO: the git worktree to read HEAD's DBC from, for a copy of this
+        # folder in scratch/ that is in none (test_scratch_only --mutants, 2026-12-04); the
+        # copies are still written under this folder's own worktree root's scratch/
+        dbc, _doc = B.refs_from_git(os.environ.get("BUILD_CHECKS_REF_REPO") or B.WORKTREE)
         if not dbc:
             print("no DBC from git: %s" % B.rows)
             return 2

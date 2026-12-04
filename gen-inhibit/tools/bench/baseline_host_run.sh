@@ -100,6 +100,7 @@ fi
 # fixture and the shims' longarm build failed on the import (found on the step 1b acceptance's
 # emulated run).
 CANRE=0
+CANRE_COMMIT=
 if tree "$BENCH/canre_pin.py"; then
   mkdir -p "$STAGE/$BENCH_AT"
   git -C "$TOP" show "$C:$BENCH/canre_pin.py" > "$STAGE/$BENCH_AT/canre_pin.py" || exit 2
@@ -119,6 +120,29 @@ if tree "$BENCH/canre_pin.py"; then
     fi
   fi
   CANRE=1
+  # CANRE INSTALLED HERE AND SHIPPED (batch 2026-12-03 group (b) item 3, 2026-12-04). A commit
+  # whose canre_pin.py is the front end over shared/tools' vtrux_pins.canre (it names
+  # vtrux_pins.json) refuses an install in a copy with no git, takes canre there only from
+  # $CANRE_DIR, and takes vtrux_pins only from the staged tools/bench/vtrux_pins/ whose files
+  # its record vtrux_pins.json lists by sha256. So this tree's canre_pin installs the canre
+  # entry of C's own pins.json into this worktree's scratch/canre/<commit> (once; after that it
+  # only checks), the folder goes into the copy at canre/<commit>/ with no __pycache__, and
+  # vtrux_pins is staged from git at the shared/tools pin of C's own shared_pins.json. The
+  # remote script sets CANRE_DIR there and checks it (the canre_check step). CANRE_DIR is unset
+  # for the calls here, so the folder is this worktree's. An earlier commit installs on the
+  # remote, as before (the canre_install step).
+  if grep -q vtrux_pins.json "$STAGE/$BENCH_AT/canre_pin.py"; then
+    [ -e "$STAGE/$BENCH_AT/pins.json" ] || git -C "$TOP" show "$C:$BENCH/pins.json" > "$STAGE/$BENCH_AT/pins.json" || exit 2
+    CP="$TOP/gen-inhibit/tools/bench/canre_pin.py"
+    env -u CANRE_DIR $LOCAL_PY -B "$CP" install --pins "$STAGE/$BENCH_AT/pins.json" >/dev/null || exit 2
+    CANRE_LOCAL=$(env -u CANRE_DIR $LOCAL_PY -B "$CP" where --pins "$STAGE/$BENCH_AT/pins.json") || exit 2
+    CANRE_COMMIT=$(basename "$CANRE_LOCAL")
+    mkdir -p "$STAGE/canre" && cp -r "$CANRE_LOCAL" "$STAGE/canre/$CANRE_COMMIT" || exit 2
+    find "$STAGE/canre" -name __pycache__ -prune -exec rm -rf {} + || exit 2
+    $LOCAL_PY -B "$CP" stage "$STAGE/$BENCH_AT" --at "$C" >/dev/null || exit 2
+    CANRE=2
+    echo "canre $CANRE_COMMIT installed here and shipped; vtrux_pins staged at $C's shared/tools pin"
+  fi
 fi
 # THE STOCK HEADERS (port step 1a, 2026-10-29). From the stock code's move into vtrux/wican the
 # shims compile can.c and gen_inhibit.c against vtrux/wican's headers, which the shim Makefiles
@@ -206,6 +230,8 @@ if [ $WICAN = 1 ]; then export WICANDIR="\$HOME/$DEST/shared/wican"; echo "# sha
 if [ $DIAG = 1 ]; then echo "# shared/diag: $DTAG, diag_pack.c sha256 \$(sha256sum < shared/diag/diag_pack.c | cut -c1-16)"; fi
 # canre at the pinned commit, before replays_regen and the long-arm fixture import it
 if [ $CANRE = 1 ]; then step canre_install $PY -B $BENCH_AT/canre_pin.py install; fi
+# from item 3 (2026-12-04): the canre shipped from this side, named by CANRE_DIR
+if [ $CANRE = 2 ]; then export CANRE_DIR="\$HOME/$DEST/canre/$CANRE_COMMIT"; step canre_check $PY -B $BENCH_AT/canre_pin.py check; fi
 cd test/gen_inhibit_host
 step make make -s
 step make_scenarios $PY make_scenarios.py

@@ -290,7 +290,9 @@ def part_gi_host(base, me):
         # diag_host.py dir: the pinned shared/diag (batch 2); answered, so the fake
         # makes no folder named "dir" in the real tree's test/diag_host.
         # gi_paths --stage-scratch is the real Python (port step 4 item 3): the copy ships its output.
-        script(os.path.join(b, "fakepy"), 'case "$*" in *--stage-scratch*) exec %s "$@" ;; esac\n'
+        # So is canre_pin.py (batch 2026-12-03 group (b) item 3): its install (this worktree's, so
+        # no network), where and stage, whose output the copy ships too.
+        script(os.path.join(b, "fakepy"), 'case "$*" in *--stage-scratch*|*canre_pin.py*) exec %s "$@" ;; esac\n'
                                           'case "${@: -1}" in wican_ref.py) printf "%%s\\n" %s ;; '
                                           'dir) printf "%%s\\n" %s ;; '
                                           '*) mkdir -p "${@: -1}" ;; esac\n'

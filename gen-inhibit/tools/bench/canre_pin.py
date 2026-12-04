@@ -1,225 +1,364 @@
 #!/usr/bin/env python3
-"""canre, the CAN analysis library, at the one commit the harness pins.
+"""canre, the CAN analysis library, at the one commit the harness pins: a thin
+front end over the pinned shared/tools' vtrux_pins.canre (shared/tools SPEC R35).
 
-Gen-inhibit tester, 2026-10-26: the canre-pin step, after port step 0d and before
-1a (the reviewer's canre-pin batch; port plan, "The CAN analysis library"). Until
-this step the harness imported canre from SeaDrive's reverse-it root
-(gi_paths.use_canre put the root on sys.path, from_capture.py put the project folder
-there), so a run's parser was whatever the sync client held that day. canre is
-published from the public repo, and the harness now takes it from there at one
-commit: the "canre" entry of pins.json beside this file, with the repo, the version
-and the full commit. The captures still come from SeaDrive through REVERSE_IT_DIR.
+Gen-inhibit tester, 2026-10-26 (the canre-pin step); onto vtrux_pins 2026-12-04
+(the gen-inhibit reviewer's batch of 2026-12-03, group (b) item 3). canre comes
+from the public repo at the commit of the "canre" entry of pins.json beside this
+file ({repo, version, commit}, the commit in full). vtrux_pins reads that one
+key and ignores the rest of the file. The captures still come from SeaDrive
+through REVERSE_IT_DIR.
 
-WHERE IT IS INSTALLED. pip installs that commit with no dependencies (canre.parsers
-is pure stdlib; the [dbc] and [uds] extras are not taken) into a folder of its own,
-never into an interpreter's site-packages, where it would also be what every other
-tool on the machine imports:
+    python3.13 -B gen-inhibit/tools/bench/canre_pin.py install   # once per worktree
+    python3.13 -B gen-inhibit/tools/bench/canre_pin.py check     # writes nothing
+    python3.13 -B gen-inhibit/tools/bench/canre_pin.py where     # prints the folder
+    python3.13 -B gen-inhibit/tools/bench/canre_pin.py stage DEST [--at COMMIT]
+    install and where also take --pins FILE (another pins file in this worktree)
 
-    <worktree>/scratch/canre/<commit>/   in a git worktree (scratch/ is gitignored)
-    <project>/scratch/canre/<commit>/    in a copy with no git (the host suite's
-                                         ~/gi_host, which gi_host_run.sh writes)
+THE RULES ARE R35'S, AND THE CODE IS THE PINNED SHARED/TOOLS', NOT A COPY.
+vtrux_pins.canre has the four checks in its docstring. In short: pip installs
+the pinned commit with no dependencies into <worktree>/scratch/canre/<commit>/
+(the worktree that holds the pins file), or the folder is $CANRE_DIR when that
+is set. The folder must hold one canre dist-info of the pinned version whose
+direct_url.json names the pinned repo and commit, every file must match its
+RECORD, and `import canre` must load that folder. A canre imported earlier from
+anywhere else is refused. install never replaces a folder that is already there.
 
-    py -3.14 -B gen-inhibit/tools/bench/canre_pin.py install   # once per worktree
-    py -3.14 -B gen-inhibit/tools/bench/canre_pin.py check     # checks, installs nothing
+ONE CHANGE FROM THE SELF-CONTAINED canre_pin.py. Outside a git worktree only
+CANRE_DIR names the folder, and install is refused there (R35; user,
+2026-11-26). Until 2026-12-04 a copy with no git used the project folder two
+levels up. So the copiers install canre on this side, ship its folder, and set
+CANRE_DIR on the remote: gi_host_run.sh ships it to ~/gi_host/canre/<commit>/,
+and baseline_host_run.sh to ~/gi_baseline_<commit>/canre/<commit>/.
 
-install puts it into a folder beside the target first and moves it into place only
-once it passes the checks below. A target that is there already is checked and never
-replaced: one that fails is refused, and deleting it is left to a person.
+HOW VTRUX_PINS IS REACHED (tools()).
+  - In a git worktree: the "shared/tools" entry of
+    gen-inhibit/firmware/shared_pins.json is checked by gi_core_pin.check
+    (shared/tools R23, run by the pinned commit's own pin.py). Then vtrux_pins
+    is loaded by file from the checked folder, as the package "vtrux_pins", and
+    sys.path stays as it was. gi_core_pin is bench/gi_core_pin.py of this
+    file's git worktree, loaded by file under a name of its own (CORE_NAME), as
+    can_tools_pin.py does: a mutant copy of this file in scratch/ has no
+    gi_core_pin beside it.
+  - In a copy with no git (~/gi_host, ~/gi_baseline_<commit>): only the staged
+    copy vtrux_pins/ beside this file, and only if its record vtrux_pins.json
+    beside it lists every file in it with that file's sha256: none missing,
+    changed or added (__pycache__ aside). The copiers stage both with `stage`:
+    from the checked folder, or with --at COMMIT from git's objects at the
+    shared/tools pin of that commit's shared_pins.json, once the pin's tag is
+    checked to mark the pin's commit. gi_paths.py stages the shared scratch
+    helper the same way (--stage-scratch).
+  A vtrux_pins imported earlier from any other folder is refused.
 
-THE CHECKS (use(), check, and the end of install). A run's canre is the pinned
-commit or the harness refuses it:
-  1. the folder exists; if not, the refusal names the install command;
-  2. it holds one canre dist-info, of the pinned version, whose direct_url.json
-     (PEP 610) names the pinned repo and, as a git commit, the pinned commit;
-  3. every file its RECORD lists with a hash has that hash (an installed file edited
-     by hand is refused), and every file in its canre/ package is in RECORD (one
-     added by hand is refused); __pycache__ aside;
-  4. `import canre` loads that folder's canre/__init__.py. A canre imported earlier
-     from anywhere else (SeaDrive's, an editable checkout, site-packages) is refused,
-     and the folder goes first on sys.path, so canre.* imports after it come from it.
-
-test_canre_pin.py tests this module with stand-in installs and a stand-in pip, so it
-needs no network.
+Every refusal is a CanrePinError. A refusal for a missing install in a worktree
+also names this file's install command. test_canre_pin.py tests this module
+with stand-in installs and a stand-in pip, so it needs no network.
 """
-import base64
-import csv
 import hashlib
 import importlib
+import importlib.util
 import json
 import os
-import shutil
 import subprocess
 import sys
 
-import gi_paths  # remove_tree (AGENTS.md "Removing scratch"); gi_paths imports this module only in use_canre
-
 HERE = os.path.dirname(os.path.abspath(__file__))
 PINS_FILE = os.path.join(HERE, "pins.json")
-PACKAGE = "canre"
-PIP = [sys.executable, "-m", "pip"]     # test_canre_pin.py puts a stand-in here
+CORE_PIN = ("gen-inhibit", "tools", "bench", "gi_core_pin.py")  # in the worktree
+CORE_NAME = "_canre_pin_gi_core_pin"    # not "gi_core_pin": see the docstring
+TOOLS = "shared/tools"
+PACKAGE = "vtrux_pins"
+STAGED = PACKAGE                        # the staged package, beside this file
+RECORD = "vtrux_pins.json"              # its record, beside it
+PIN_REL = "gen-inhibit/firmware/shared_pins.json"
+ENV = "CANRE_DIR"
+IN_WORKTREE = None      # None: found from this file's folder; the tests set True or False
 
 
 class CanrePinError(RuntimeError):
     pass
 
 
-def pin(path=None):
-    """pins.json's canre entry: {repo, version, commit}, the commit in full."""
-    with open(path or PINS_FILE, encoding="utf-8") as fh:
-        p = json.load(fh).get("canre")
-    if not (isinstance(p, dict) and all(isinstance(p.get(k), str) and p[k] for k in ("repo", "version", "commit"))):
-        raise CanrePinError("pins.json has no complete \"canre\" entry (repo, version, commit)")
-    c = p["commit"]
-    if len(c) != 40 or c.strip("0123456789abcdef"):
-        raise CanrePinError("pins.json's canre commit %r is not a full commit (40 lower-case hex digits)" % c)
-    return p
-
-
-def home(start=None, exists=os.path.exists):
-    """The folder whose scratch/ holds the installs: the git worktree holding start
-    (default this file), found by walking up to its .git, else the project folder, two
-    above this file's folder (a copy with no git)."""
-    d = os.path.abspath(start or HERE)
+def _worktree(start, exists=os.path.exists):
+    d = os.path.abspath(start)
     while True:
         if exists(os.path.join(d, ".git")):
             return d
         up = os.path.dirname(d)
         if up == d:
-            return os.path.normpath(os.path.join(os.path.abspath(start or HERE), "..", ".."))
+            return None
         d = up
 
 
-def folder(p=None, start=None):
-    """The install folder of the pinned commit."""
-    return os.path.join(home(start), "scratch", "canre", (p or pin())["commit"])
+def home(start=None, exists=os.path.exists):
+    """Where a test's scratch/ goes: the git worktree holding start (default this
+    file), else the project folder two above this file's folder (a copy with no
+    git). test_build_longarm.py uses it. It is not canre's folder: see folder()."""
+    wt = _worktree(start or HERE, exists)
+    if wt is not None:
+        return wt
+    return os.path.normpath(os.path.join(os.path.abspath(start or HERE), "..", ".."))
+
+
+def in_worktree():
+    """True if this file is in a git worktree (a .git upwards from it)."""
+    if IN_WORKTREE is not None:
+        return bool(IN_WORKTREE)
+    return _worktree(HERE) is not None
+
+
+def core_pin():
+    """gi_core_pin, loaded by file from this file's git worktree as CORE_NAME."""
+    mod = sys.modules.get(CORE_NAME)
+    if mod is not None:
+        return mod
+    wt = _worktree(HERE)
+    if wt is None:
+        raise CanrePinError("%s is in no git worktree, so the pinned shared/tools "
+                            "cannot be found" % HERE)
+    path = os.path.join(wt, *CORE_PIN)
+    if not os.path.isfile(path):
+        raise CanrePinError("the worktree %s has no %s, which checks the pinned "
+                            "shared/tools" % (wt, "/".join(CORE_PIN)))
+    spec = importlib.util.spec_from_file_location(CORE_NAME, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[CORE_NAME] = mod
+    try:
+        spec.loader.exec_module(mod)
+    except BaseException:
+        sys.modules.pop(CORE_NAME, None)
+        raise
+    return mod
+
+
+def _same(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def _checked_tools():
+    """gi_core_pin's check of the shared/tools pin: {tag, commit, folder, ...}."""
+    gcp = core_pin()
+    try:
+        return gcp.check(start=HERE, component=TOOLS)
+    except gcp.Refused as e:
+        raise CanrePinError("the pinned shared/tools is refused (gi_core_pin): %s" % e)
+
+
+def _sha256(path):
+    with open(path, "rb") as fh:
+        return hashlib.sha256(fh.read()).hexdigest()
+
+
+def _files(pkg):
+    """{path under pkg, with /: full path} of every file, __pycache__ aside."""
+    out = {}
+    for dp, dns, fns in os.walk(pkg):
+        dns[:] = sorted(x for x in dns if x != "__pycache__")
+        for f in fns:
+            full = os.path.join(dp, f)
+            out[os.path.relpath(full, pkg).replace(os.sep, "/")] = full
+    return out
+
+
+def _staged():
+    """The folder holding the staged vtrux_pins (this file's), once every file in
+    it matches its record."""
+    rec_path, pkg = os.path.join(HERE, RECORD), os.path.join(HERE, STAGED)
+    try:
+        with open(rec_path, encoding="utf-8") as fh:
+            rec = json.load(fh)
+        want = rec["sha256"]
+        if not (isinstance(want, dict) and "canre.py" in want and all(
+                isinstance(k, str) and isinstance(v, str) and len(v) == 64
+                and not v.strip("0123456789abcdef") for k, v in want.items())):
+            raise ValueError("its sha256 is not {file: 64 lower-case hex digits} with canre.py")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        raise CanrePinError("%s is in no git worktree, so shared/tools' %s is taken only from the "
+                            "staged %s/ with its record %s, and the record is missing or not valid "
+                            "(%s: %s). The copier stages both (canre_pin.py stage)"
+                            % (HERE, PACKAGE, STAGED, RECORD, type(e).__name__, e))
+    have = _files(pkg) if os.path.isdir(pkg) else {}
+    missing = sorted(set(want) - set(have))
+    added = sorted(set(have) - set(want))
+    changed = sorted(f for f in set(want) & set(have) if _sha256(have[f]) != want[f])
+    if missing or added or changed:
+        raise CanrePinError("the staged %s does not match its record %s (shared/tools %s at %s): "
+                            "missing %s, changed %s, not in the record %s"
+                            % (pkg, RECORD, rec.get("tag"), rec.get("commit"), missing, changed, added))
+    return HERE
+
+
+def _load(folder, what):
+    """vtrux_pins.canre from folder/vtrux_pins, loaded by file as the package
+    vtrux_pins; one already imported must come from folder."""
+    have = sys.modules.get(PACKAGE)
+    if have is not None:
+        f = getattr(have, "__file__", None)
+        got = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None
+        if got is None or not _same(got, folder):
+            raise CanrePinError("shared/tools' package %s is already imported from %s, not from "
+                                "the %s %s" % (PACKAGE, got or "(no file)", what, folder))
+    else:
+        pkg = os.path.join(folder, PACKAGE)
+        if not os.path.isfile(os.path.join(pkg, "canre.py")):
+            raise CanrePinError("the %s %s has no %s/canre.py (R35)" % (what, folder, PACKAGE))
+        spec = importlib.util.spec_from_file_location(
+            PACKAGE, os.path.join(pkg, "__init__.py"), submodule_search_locations=[pkg])
+        mod = importlib.util.module_from_spec(spec)
+        sys.modules[PACKAGE] = mod
+        try:
+            spec.loader.exec_module(mod)
+        except BaseException:
+            sys.modules.pop(PACKAGE, None)
+            raise
+    return importlib.import_module(PACKAGE + ".canre")
+
+
+def tools():
+    """vtrux_pins.canre: from the checked shared/tools in a worktree, else from
+    the staged copy beside this file. sys.path is not changed."""
+    if in_worktree():
+        return _load(_checked_tools()["folder"], "pinned shared/tools")
+    return _load(_staged(), "staged copy")
 
 
 def install_command():
     return "%s -B %s install" % (sys.executable, os.path.abspath(__file__))
 
 
-def _same(a, b):
-    return a is not None and os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
-
-
-def verify(d, p=None):
-    """Checks 1 to 3 on the install folder d. Returns its dist-info folder."""
-    p = p or pin()
-    short = p["commit"][:7]
-    if not os.path.isdir(d):
-        raise CanrePinError("canre %s (the pin) is not installed at %s: run %s" % (short, d, install_command()))
-    infos = sorted(x for x in os.listdir(d) if x.lower().startswith(PACKAGE + "-") and x.endswith(".dist-info"))
-    if len(infos) != 1:
-        raise CanrePinError("%s holds %d canre dist-info folders, not one: %s" % (d, len(infos), infos))
-    info = os.path.join(d, infos[0])
-    version = None
-    with open(os.path.join(info, "METADATA"), encoding="utf-8") as fh:
-        for line in fh:
-            if line.startswith("Version:"):
-                version = line.split(":", 1)[1].strip()
-                break
-            if not line.strip():
-                break
-    if version != p["version"]:
-        raise CanrePinError("%s is canre %s, not the pinned %s" % (d, version, p["version"]))
-    du_path = os.path.join(info, "direct_url.json")
-    if not os.path.isfile(du_path):
-        raise CanrePinError("%s has no direct_url.json, so it was not installed from the pinned commit" % d)
-    with open(du_path, encoding="utf-8") as fh:
-        du = json.load(fh)
-    vcs = du.get("vcs_info") or {}
-    if du.get("url") != p["repo"] or vcs.get("vcs") != "git" or vcs.get("commit_id") != p["commit"]:
-        raise CanrePinError("%s is canre from %s at %s %s, not the pin (%s at git %s)"
-                            % (d, du.get("url"), vcs.get("vcs") or "(no vcs)", vcs.get("commit_id"),
-                               p["repo"], p["commit"]))
-    listed, changed = set(), []
-    with open(os.path.join(info, "RECORD"), encoding="utf-8", newline="") as fh:
-        for row in csv.reader(fh):
-            if not row:
-                continue
-            full = os.path.normpath(os.path.join(d, row[0]))
-            listed.add(os.path.normcase(full))
-            h = row[1] if len(row) > 1 else ""
-            if not h:
-                continue
-            algo, _, want = h.partition("=")
-            if algo != "sha256" or not os.path.isfile(full):
-                changed.append(row[0])
-                continue
-            with open(full, "rb") as f:
-                got = base64.urlsafe_b64encode(hashlib.sha256(f.read()).digest()).rstrip(b"=").decode()
-            if got != want:
-                changed.append(row[0])
-    pkg = os.path.join(d, PACKAGE)
-    if not os.path.isfile(os.path.join(pkg, "__init__.py")):
-        raise CanrePinError("%s has no %s/__init__.py" % (d, PACKAGE))
-    added = []
-    for dp, dns, fns in os.walk(pkg):
-        dns[:] = [x for x in dns if x != "__pycache__"]
-        added += [os.path.relpath(os.path.join(dp, f), d) for f in fns
-                  if os.path.normcase(os.path.normpath(os.path.join(dp, f))) not in listed]
-    if changed or added:
-        raise CanrePinError("%s does not match its RECORD: changed or missing %s; not in it %s"
-                            % (d, sorted(changed), sorted(added)))
-    return info
-
-
-def use(d=None):
-    """All four checks; the install folder goes first on sys.path. Returns it."""
-    d = d or folder()
-    verify(d)
-    init = os.path.join(d, PACKAGE, "__init__.py")
-    mod = sys.modules.get(PACKAGE)
-    if mod is not None and not _same(getattr(mod, "__file__", None), init):
-        raise CanrePinError("canre was already imported from %s, not the pinned %s"
-                            % (getattr(mod, "__file__", None), init))
-    while d in sys.path:
-        sys.path.remove(d)
-    sys.path.insert(0, d)
-    importlib.invalidate_caches()
-    got = importlib.import_module(PACKAGE).__file__
-    if not _same(got, init):
-        raise CanrePinError("import canre loaded %s, not the pinned %s" % (got, init))
-    return d
-
-
-def install(p=None, start=None):
-    """Install the pinned commit if it is not there. Returns (folder, installed now)."""
-    p = p or pin()
-    d = folder(p, start)
-    if os.path.isdir(d):
-        try:
-            verify(d, p)
-        except CanrePinError as e:
-            raise CanrePinError("%s. It is not replaced: delete it by hand and run install again" % e)
-        return d, False
-    tmp = "%s.partial-%d" % (d, os.getpid())
-    os.makedirs(os.path.dirname(d), exist_ok=True)
-    gi_paths.remove_tree(tmp)
-    r = subprocess.run(PIP + ["install", "--no-deps", "--no-compile", "--disable-pip-version-check", "--no-input",
-                              "--target", tmp, "git+%s@%s" % (p["repo"], p["commit"])], stdin=subprocess.DEVNULL)
+def _call(fn, *args, **kw):
+    """fn of vtrux_pins.canre; its PinsError becomes a CanrePinError."""
+    cr = tools()
     try:
-        if r.returncode != 0:
-            raise CanrePinError("pip install of canre %s failed (exit %d)" % (p["commit"][:7], r.returncode))
-        verify(tmp, p)
-        os.rename(tmp, d)
-    finally:
-        gi_paths.remove_tree(tmp)
-    return d, True
+        return getattr(cr, fn)(*args, **kw)
+    except cr.PinsError as e:
+        msg = str(e)
+        if in_worktree() and "is not installed at" in msg:
+            msg += "; in gen-inhibit: %s" % install_command()
+        raise CanrePinError(msg)
+
+
+def pin(path=None):
+    """The pins file's canre entry: {repo, version, commit}, the commit in full."""
+    return _call("pin", path or PINS_FILE)
+
+
+def folder(p=None, pins=None, environ=None):
+    """The checked folder: $CANRE_DIR when it is set, else
+    <worktree>/scratch/canre/<commit>."""
+    return _call("folder", pins or PINS_FILE, p, environ)
+
+
+def verify(d, p=None, pins=None):
+    """R35's checks 1 to 3 on the folder d. Returns its dist-info folder."""
+    return _call("verify", d, p or pin(pins), pins or PINS_FILE)
+
+
+def check(pins=None, environ=None):
+    """Checks 1 to 3 on the pin's folder. Returns the folder."""
+    return _call("check", pins or PINS_FILE, environ)
+
+
+def use(d=None, environ=None):
+    """All four checks; the folder goes first on sys.path. Returns it. d, when
+    given, is taken as CANRE_DIR."""
+    if d is not None:
+        environ = dict(os.environ if environ is None else environ, **{ENV: d})
+    return _call("use", PINS_FILE, environ)
+
+
+def install(pins=None):
+    """Install the pinned commit into the worktree if it is not there, then check
+    it. Returns (folder, installed now)."""
+    return _call("install", pins or PINS_FILE)
+
+
+def _git(repo, *args):
+    r = subprocess.run(["git", "-C", repo] + list(args), capture_output=True)
+    if r.returncode != 0:
+        raise CanrePinError("git %s: %s" % (" ".join(args), r.stderr.decode("utf-8", "replace").strip()))
+    return r.stdout
+
+
+def stage(dest, commit=None):
+    """Stage shared/tools' vtrux_pins for a copy with no git: dest/vtrux_pins/,
+    then its record dest/vtrux_pins.json {component, tag, commit, sha256}.
+    Without commit, from the folder gi_core_pin checks; with commit, from git's
+    objects at the shared/tools pin that commit's shared_pins.json gives, once
+    the pin's tag is checked to mark the pin's commit. dest/vtrux_pins must not
+    exist. Returns the record."""
+    wt = _worktree(HERE)
+    if wt is None:
+        raise CanrePinError("nothing staged: %s is in no git worktree" % HERE)
+    if commit is None:
+        c = _checked_tools()
+        tag, pin_commit = c["tag"], c["commit"]
+        data = {}
+        for rel, full in _files(os.path.join(c["folder"], PACKAGE)).items():
+            if not rel.endswith(".pyc"):
+                with open(full, "rb") as fh:
+                    data[rel] = fh.read()
+    else:
+        try:
+            p = json.loads(_git(wt, "show", "%s:%s" % (commit, PIN_REL)).decode("utf-8"))[TOOLS]
+            tag, pin_commit = p["tag"], p["commit"]
+        except (CanrePinError, ValueError, KeyError, TypeError) as e:
+            raise CanrePinError("nothing staged: %s at %s has no %s pin (%s: %s)"
+                                % (PIN_REL, commit, TOOLS, type(e).__name__, e))
+        tagged = _git(wt, "rev-parse", "--verify", "refs/tags/%s^{commit}" % tag).decode().strip()
+        if tagged != pin_commit:
+            raise CanrePinError("nothing staged: the tag %s marks %s, and %s at %s says %s"
+                                % (tag, tagged, PIN_REL, commit, pin_commit))
+        top = "%s/%s" % (TOOLS, PACKAGE)
+        names = _git(wt, "ls-tree", "-r", "--name-only", pin_commit, top + "/").decode("utf-8").splitlines()
+        data = {n[len(top) + 1:]: _git(wt, "show", "%s:%s" % (pin_commit, n)) for n in names}
+    if "canre.py" not in data:
+        raise CanrePinError("nothing staged: shared/tools %s (%s) has no %s/canre.py" % (tag, pin_commit, PACKAGE))
+    pkg = os.path.join(dest, STAGED)
+    if os.path.lexists(pkg):
+        raise CanrePinError("nothing staged: %s is there already" % pkg)
+    for rel, b in sorted(data.items()):
+        out = os.path.join(pkg, *rel.split("/"))
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(out, "wb") as fh:
+            fh.write(b)
+    rec = {"component": TOOLS, "tag": tag, "commit": pin_commit,
+           "sha256": {rel: hashlib.sha256(b).hexdigest() for rel, b in data.items()}}
+    with open(os.path.join(dest, RECORD), "w", encoding="utf-8", newline="\n") as fh:
+        json.dump(rec, fh, indent=1, sort_keys=True)
+        fh.write("\n")
+    return rec
+
+
+USAGE = ("usage: canre_pin.py install [--pins FILE] | check | where [--pins FILE] | "
+         "stage DEST [--at COMMIT]")
 
 
 def main(argv):
-    if argv not in (["install"], ["check"]):
-        print("usage: canre_pin.py install | check", file=sys.stderr)
+    cmd, rest = (argv[0], argv[1:]) if argv else (None, [])
+    pins = None
+    if cmd in ("install", "where") and len(rest) == 2 and rest[0] == "--pins":
+        pins = os.path.abspath(rest[1])
+    elif cmd == "stage" and (len(rest) == 1 or (len(rest) == 3 and rest[1] == "--at")):
+        pass
+    elif cmd not in ("install", "check", "where") or rest:
+        print(USAGE, file=sys.stderr)
         return 2
     try:
-        p = pin()
-        if argv == ["install"]:
-            d, now = install(p)
-            print("canre %s %s at %s" % (p["commit"], "installed and checked" if now else "already installed, checked", d))
+        if cmd == "stage":
+            r = stage(rest[0], rest[2] if len(rest) == 3 else None)
+            print("staged %s %s (%s) %s/, %d files, in %s"
+                  % (r["component"], r["tag"], r["commit"][:12], PACKAGE, len(r["sha256"]), rest[0]))
+            return 0
+        p = pin(pins)
+        if cmd == "install":
+            d, now = install(pins)
+            print("canre %s %s at %s" % (p["commit"], "installed and checked" if now
+                                         else "already installed, checked", d))
+        elif cmd == "where":
+            print(folder(p, pins))
         else:
-            d = folder(p)
-            verify(d, p)
+            d = check()
             print("canre %s checked at %s" % (p["commit"], d))
     except CanrePinError as e:
         print("canre_pin: %s" % e, file=sys.stderr)
