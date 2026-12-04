@@ -659,3 +659,60 @@ restart arms then gave `reset_reason` 7 after the port left USB at about
 +0.94 s to +1.13 s. On this tag each gives `reset_reason` 3, with the boot
 line at +105 ms to +122 ms and no USB port loss. restart-flood then gave
 2 error frames from the answer on; on this tag it gives 0.
+
+## Refusal rows on gen-inhibit's C3 images, tag 2026.12.04.4 (gen-inhibit tester, 2026-12-04)
+
+**What it is evidence for:** shared/tools R20 for the component's table on
+gen-inhibit's ESP32-C3 images. This is the R20 part of T13, T19 and T20:
+each switch's code must never go into a release image. Each test-only row
+must fail on an image built with its switch and pass on one without it. The
+component's scope must pass the whole R20 check on the release build. The
+rows of `TWAI_PORT_S3_PROBE` and `TWAI_PORT_FORCE_FALLBACK` are the C3
+marks' rows (`7aefafb6`, `1418949f`, `6eaa0838`). The gen-inhibit reviewer
+asked for this entry (2026-12-04), from the one run on gen-inhibit
+`3d88d5c1`.
+**Code tested:** the component at tag 2026.12.04.4 (`72bef8e0`), as
+gen-inhibit `3d88d5c1`'s `firmware/shared_pins.json` pins it (digest
+`fc610db7...`). It was built into the 17 dev builds of `3d88d5c1` and into
+its release build, the stand-in for prod (gen-inhibit `VERIFICATION.md`,
+12.3, "The run on `3d88d5c1`"). The builds' copy of the component
+(`firmware/managed_components/vtrux__twai_port`) is the tag's tree byte for
+byte, apart from the component manager's `.component_hash` (`diff -rq`
+against `../shared-2026.12.04.4/shared/twai_port`). ESP-IDF v5.4.2,
+madhouse-debian, `build.slice`. Each image's version is `3d88d5c1`:
+
+| Variant | Switch set | Image hash | Code hash |
+|---|---|---|---|
+| `man` | none: the product image, byte-identical to the release stand-in | `53130ee3...` | `82ed3d4e...` |
+| `s3probe` | `TWAI_PORT_S3_PROBE` | `77d5011f...` | `8a917991...` |
+| `forcefb` | `TWAI_PORT_FORCE_FALLBACK` | `60c4de3a...` | `29947b11...` |
+| `txabort` | `TWAI_PORT_TXABORT_PROBE` | `55603a97...` | `066aea3f...` |
+
+**Checks:**
+- `gen-inhibit/tools/bench/refusal_pairs_runs.py --tree <images> --sha
+  3d88d5c1` at gen-inhibit `3d88d5c1`, from a clean detached worktree. It
+  runs `gen-inhibit/test/build_checks/test_refusal_pairs.py` once on the
+  right images (`man` as OFF), which must PASS. Then it runs 20 negatives,
+  and each must fail on its own check. Each component's table comes from
+  the builds' copy of the component.
+- The whole R20 check: the pinned shared/tools (tag 2026.12.03)
+  `vtrux_checks switches --build build`, on the release build.
+- The tests of the first check and its can-fail, at gen-inhibit
+  `ec6d140b`: `test_refusal_tables.py` 26 ok, `test_refusal_pairs_runs.py`
+  18 ok, `test_refusal_pairs_mutants.py` 11 of 11 killed with the control
+  passing. None of these files, `refusal_pairs_runs.py` or
+  `test_refusal_pairs.py` changed from `ec6d140b` to `3d88d5c1`.
+
+**Run files:**
+`$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/gen-inhibit/runs/run_3d88d5c1/`
+(`SHA256SUMS` hashes every file but the folder's `README.md`, which lists
+them). The image hashes are in `builds/variant_ids.txt`
+(`7591f354...62d35c`).
+
+| Check | Result | What was tested | Run file (sha256) |
+|---|---|---|---|
+| `TWAI_PORT_S3_PROBE`, both rows | PASS | Each row fails on `s3probe` (the 3 symbols, and the strings `vtrux/twai_port S3 probe build`, `resetprobe`, `switchloop` and `unknown command; the commands are info`) and passes on `man`. Lines 57-58 and 88-89. | `build_checks/refusal_pairs.txt` (`f3917228...40d126`) |
+| `TWAI_PORT_FORCE_FALLBACK` row | PASS | Fails on `forcefb` (`twai_port_force_fallback`, `twai_port_force_left`, `twai_port_forced_fallbacks`, `twai_port_force_fallback_build`) and passes on `man`. Lines 56 and 87. | `build_checks/refusal_pairs.txt` |
+| `TWAI_PORT_TXABORT_PROBE`, both rows | PASS | Each row fails on `txabort` and passes on `man`. Lines 62-63 and 93-94. | `build_checks/refusal_pairs.txt` |
+| The component's scope, whole R20 check | PASS | On the release build: 9 symbols tested, 9 listed. `RTC_NOINIT_ATTR` and `S3_PROBE_BUILD` are "for other chips only, so absent here" (esp32s3). `PASS R20`. | `build_checks/vtrux_checks_switches.txt` (`15d0b577...87037b`) |
+| Can-fail on real builds | PASS | Four negatives, one per table rule of the two C3 switches, each caught on its own check. `man` as `TWAI_PORT_S3_PROBE`'s ON: none of the symbols defined, the 4 strings absent (line 219). `s3probe` as OFF: the ELF defines `twai_port_s3_probe_build`, and the image carries `vtrux/twai_port S3 probe build` (line 224). `man` as `TWAI_PORT_FORCE_FALLBACK`'s ON: none defined (line 229). `forcefb` as OFF: the ELF defines `twai_port_force_fallback_build` (line 233). With the other 16 negatives: 20 of 20 caught. | `build_checks/refusal_pairs.txt`, `build_checks/refusal_pairs_runs.txt` (`16fed4ad...8c14b6`) |
