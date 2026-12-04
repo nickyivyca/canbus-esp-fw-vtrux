@@ -51,7 +51,18 @@ verification").
 - **Basis:** `twai_port` T4 and T7, so both backends of `can_port` count
   discarded frames the same way. Configuration mode neither transmits nor
   acknowledges (DS20001801J).
-- **Status:** validated.
+- **The abort before the mode change** (user, 2026-12-03, on the
+  charge-interposer reviewer's draft): the chip changes mode only once no
+  transmission is pending (DS20001801J s10.0). Without the abort, a frame
+  that no node acknowledges keeps the chip out of configuration mode. A
+  frame in a transmit buffer that does not complete is discarded like the
+  rings' frames, so it is counted with them (M9).
+- **The measurement:** M14's teardown measurement in `test_app/` (C17).
+  Only the test app measures it for now (user, 2026-12-03). The test app
+  drives the chip over `spi_master` with no port code, so it measures the
+  chip, not the port's teardown.
+- **Status:** basis pending: the datasheet only. C17 has not run on the
+  board.
 
 ### M5. Send
 - **Basis:** the reason the interposer wrote its own driver

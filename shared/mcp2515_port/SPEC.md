@@ -48,11 +48,15 @@ Requirements are numbered M1 to M14. The numbers are stable.
   enters the chosen mode and reads it back from the chip, in a bounded
   wait. A failed step reports which step failed, and the port stays down.
   The port reports itself up only after the read-back.
-- **M4. Teardown and mode changes.** A teardown puts the chip into
-  configuration mode, where it neither transmits nor acknowledges, and
-  clears both rings. The port counts the frames each ring held (M9). A
-  mode change is a teardown, then a bring-up (M3). A mode change that
-  changes nothing does nothing.
+- **M4. Teardown and mode changes.** A teardown first aborts the chip's
+  pending transmissions (CANCTRL ABAT), because the chip changes mode only
+  once no transmission is pending (DS20001801J s10.0). A frame already on
+  the wire completes. Then the teardown puts the chip into configuration
+  mode, where it neither transmits nor acknowledges, in a bounded wait, and
+  clears both rings. The port counts as discarded at the teardown the
+  frames each ring held and each frame in a transmit buffer that did not
+  complete (M9) (changed 2026-12-03, user). A mode change is a teardown,
+  then a bring-up (M3). A mode change that changes nothing does nothing.
 - **M5. Send.** A send puts the frame in the transmit ring, stamped with
   the time of the last service pass (M6), and returns. It never waits for
   the wire or for a transmit buffer. A send is refused and counted with
@@ -119,7 +123,8 @@ Requirements are numbered M1 to M14. The numbers are stable.
   - bus errors: each change of the error flags, other than the overrun
     flags;
   - bus-off as a level and as a count of entries;
-  - the frames each ring held at a teardown (M4);
+  - the frames discarded at a teardown (M4): the receive ring's, and the
+    transmit ring's together with the transmit buffers';
   - the receive and transmit rings' high-water marks.
 
   The counters never go backwards across a teardown and bring-up.
@@ -165,6 +170,12 @@ Requirements are numbered M1 to M14. The numbers are stable.
     tests and a project's host builds use.
   - `test_app/` holds the chip's conformance measurement on the board,
     with the internal loopback check.
+  - `test_app/` measures the teardown on the chip: frames loaded into the
+    transmit buffers, then a teardown after a set delay, swept from 0 to
+    past one frame time, with and without acknowledgement on the wire, and
+    with and without the abort. For each case it records which frames
+    reached the wire, each buffer's flags after the teardown, and how long
+    the mode change took (added 2026-12-03, user).
   - A bench diagnostic, such as the completion-order witness or the
     transmit trace, is compiled in only by its build switch and never
     into a release image (`shared/tools` R20).

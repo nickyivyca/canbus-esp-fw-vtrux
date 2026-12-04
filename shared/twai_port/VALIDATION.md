@@ -481,3 +481,13 @@ verification"; charge-interposer reviewer, 2026-10-31).
   the gen-inhibit reviewer's question): T16's wait and T17's abort depend
   on what TS reads between resends on the S3.
 - **Status:** validated.
+
+### T20. A forced fallback, for measurement
+- **Basis:** user ruling, 2026-12-03, on the charge-interposer reviewer's
+  draft. The interposer's spec 2.3 watchdog time must be longer than the
+  bridge loop's longest legitimate pass, and a T14 fallback is one such
+  pass. The interposer's bench cannot cause one: `switch_fallbacks` was 0
+  in every run. The interposer's implementor found no way to force it from
+  outside the port.
+- **Counted apart** (T7), so a forced fallback is never read as a real one.
+- **Status:** validated.

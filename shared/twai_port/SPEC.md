@@ -242,3 +242,13 @@ Requirements are numbered T1 to T19. The numbers are stable.
   compiled in only when its build switch is set, and never into a release
   image (`shared/tools` R20). Its results are evidence for this component
   version.
+- **T20. A forced fallback, for measurement.** If its build switch
+  `TWAI_PORT_FORCE_FALLBACK` is set, the port offers one more call. It
+  arms the next n kept-driver switches to listen-only (T14) to fall back.
+  An armed switch removes the held frames, with T17's abort and wait, then
+  falls back as if the wait ran out. An armed switch with no frame held
+  falls back without the wait. The fallback is T14's, unchanged. T7 counts
+  forced fallbacks apart from the others. It measures how long a fallback
+  takes, on a bench that cannot cause one. It is compiled in only when its
+  build switch is set, and never into a release image (`shared/tools` R20)
+  (added 2026-12-03, user).
