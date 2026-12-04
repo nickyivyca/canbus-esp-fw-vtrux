@@ -53,8 +53,12 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   `gen-inhibit/tools/gi_diag_table.py` for Python. The tester's DBC check
   regenerates both and compares (reviewer, 2026-11-23).
 - Unit tests: `gen-inhibit/test/gen_inhibit_sched/`,
-  `gen-inhibit/test/gen_inhibit_shim/` (its `wican_ref.py` finds the stock
-  code in the pinned `../shared-<tag>/` checkout).
+  `gen-inhibit/test/gen_inhibit_shim/` (its `wican_ref.py` gives the stock
+  code's folder in the pinned `../shared-<tag>/` checkout once
+  `tools/bench/gi_core_pin.py` has checked the `shared/wican`,
+  `shared/twai_port` and `shared/diag` pins, and `shared/can_port` when
+  `gi_core_pin` lists it, from `13d9022b`; with `test_wican_ref.py`, the
+  implementor's self-test, not evidence).
 - The Python reference in `gen-inhibit/tools/`: `sync.py`, `inhibit.py`,
   `models.py`, `test_core.py`, `vehicle_runner.py`,
   `test_vehicle_runner_root.py` (the implementor's self-test of where
@@ -89,11 +93,12 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   and if the checkout is missing it refuses and prints the command that
   creates it; every check of the pin is the pinned tooling's own, through
   git (shared/tools R23) since the pin moved to 2026.12.02.2 (2026-12-02). It
-  keeps bytecode out of the checkout. Before any command it refuses if any of the four paired pins
-  (`shared/twai_port`, `shared/boards/wican_v3`, `shared/wican`,
-  `shared/diag`) has a tag that differs from its dependency's version in
+  keeps bytecode out of the checkout. Before any command it refuses if any of the five paired pins
+  (`shared/twai_port`, `shared/can_port`, `shared/boards/wican_v3`,
+  `shared/wican`, `shared/diag`) has a tag that differs from its dependency's version in
   `firmware/main/idf_component.yml`, or either side is missing (since
-  2026-12-03; before, `shared/twai_port` only).
+  2026-12-03, `shared/can_port` from `13d9022b`; before, `shared/twai_port`
+  only).
   `tools/prod_build.py` and its tests retired at port step 0 (spec 12.3 item
   3, user, 2026-10-25).
 - `gen-inhibit/test_vtrux_tools.py`: the implementor's self-test of
@@ -104,7 +109,7 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   arguments and keeps no `__pycache__`; `release` and `build` get
   `--project` with `gen-inhibit/firmware/` unless they name one, and
   nothing is added to the other commands (`check-env`, `image`, `digest`).
-  The paired pin cases, for each of the four entries: the pin moved alone,
+  The paired pin cases, for each of the five entries: the pin moved alone,
   the dependency moved alone, no pin and no dependency are each refused
   before the checkout's code runs, on a manifest stand-in with the real
   layout; `RealPairedPins` runs the check on the real files.
@@ -129,7 +134,10 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   version; the harness reads it to check the checkout it loads
   `probe_analysis/` from (R23). The `shared/boards/wican_v3`, `shared/wican`
   and `shared/diag` entries (2026-12-03) are the implementor's, for the same
-  reason; the tester's pin checks read them (port step 4 item 6). A pin moves only on a batch from the
+  reason; the tester's pin checks read them (port step 4 item 6). The
+  `shared/can_port` entry (`13d9022b`, 2026-12-04) is the implementor's too,
+  paired with `vtrux/can_port`, because `gi_host_run.sh` and the shim compile
+  `shared/can_port` from the checkout. A pin moves only on a batch from the
   reviewer, since moving it is also the decision to re-test (port plan goal
   12).
 
