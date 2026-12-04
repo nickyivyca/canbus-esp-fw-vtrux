@@ -391,17 +391,18 @@ class Witness(PW.ThreadWitness):
         self.frames, self.errs = [], []
         self.lock = threading.Lock()
 
+    def take(self, m):
+        """One row: an error frame's stamps to errs, a data frame to frames."""
+        rx = WC.receipt(m)
+        with self.lock:
+            if m.is_error_frame:
+                self.errs.append((WC.raw_stamp(m), rx))
+            else:
+                self.frames.append((WC.raw_stamp(m), rx, m.arbitration_id, bytes(m.data).hex()))
+
     def run(self):
-        while not self.stop_flag.is_set():
-            m = self.recv(timeout=0.05)
-            while m is not None:
-                rx = WC.receipt(m)
-                with self.lock:
-                    if m.is_error_frame:
-                        self.errs.append((WC.raw_stamp(m), rx))
-                    else:
-                        self.frames.append((WC.raw_stamp(m), rx, m.arbitration_id, bytes(m.data).hex()))
-                m = self.recv(timeout=0.0)
+        """canbench's read loop (proc_witness.read_guarded, 2026-12-03): every frame a row, as before."""
+        self.read_guarded(self.take, self.stop_flag, read_s=0.05, drain=True)
 
     def close(self):
         self.stop_flag.set()

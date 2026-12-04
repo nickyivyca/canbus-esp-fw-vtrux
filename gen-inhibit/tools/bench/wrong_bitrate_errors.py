@@ -134,18 +134,21 @@ class PcanWitness(PW.ThreadWitness):
         self.bus, self.errors, self.error_ts, self.points, self.frames = bus, [], [], [], 0
         self.stop = self.event()
 
+    def take(self, m):
+        """One row: its receipt and stamp to points; an error frame's to errors and error_ts, a data
+        frame counted."""
+        p, e = time.perf_counter(), time.time()
+        self.points.append((p, e, m.timestamp))
+        if m.is_error_frame:
+            self.errors.append(p)
+            self.error_ts.append(m.timestamp)
+        else:
+            self.frames += 1
+
     def run(self):
-        while not self.stop.is_set():
-            m = self.recv(timeout=0.1)
-            if m is None:
-                continue
-            p, e = time.perf_counter(), time.time()
-            self.points.append((p, e, m.timestamp))
-            if m.is_error_frame:
-                self.errors.append(p)
-                self.error_ts.append(m.timestamp)
-            else:
-                self.frames += 1
+        """canbench's read loop (proc_witness.read_guarded, 2026-12-03): every frame a row, as before;
+        no drain, as before."""
+        self.read_guarded(self.take, self.stop, read_s=0.1, drain=False)
 
 
 def judged_errors(wit):

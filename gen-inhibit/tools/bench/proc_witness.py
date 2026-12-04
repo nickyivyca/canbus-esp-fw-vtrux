@@ -24,9 +24,29 @@ info records how the witness ran: the child's pid, how many threads the parent h
 (the fork copies only the forking thread), the batches, and the child's end (its exit code, and an
 error it raised, which also goes in the frames' place: no frame, the error kept, never a short
 witness passed off as a whole one).
+
+ON canbench.reader_guard (the gen-inhibit reviewer's batch of 2026-12-03, item 4; can-tools 48b4497,
+loaded through can_tools_pin.py by reader_guard()). The read itself is canbench's; what counts as VOID stays here:
+  - ProcWitness is a canbench ForkedReader (extract: each frame's raw_stamp and receipt, taken in the
+    child; end_extra: the child's bus's stamp_stats()), with the interface above unchanged.
+  - A ProcThread's or ThreadWitness's loop calls self.read_guarded(on_row, stop, read_s, drain), and a
+    function form calls read_guarded(bus, stop, on_row, ...): canbench's read_loop over the bus, each
+    row to the tool's own on_row, the first exception kept in a canbench ReaderRecord.
+  - Every frame the bus gives stays a row, as before: on_state="row" (a controller-state error frame
+    is a row, with its stamps) and on_missed="mark" (a frames-lost, bus-off or RESTARTED error frame
+    is a row too, its reason noted in the record; it does not stop the reader).
+  - catch=BaseException: every witness here voided on any exception that ended its loop, a
+    SystemExit or KeyboardInterrupt too. The record's "Type: text" is raised on as ReaderEnded, and
+    the container keeps that same text as proc_info["error"], so void_reason and its lines read as
+    before. The record's summary (missed, states, rows, on_state, error) is proc_info["reader"] in
+    this process (a ThreadWitness), and info["reader"] for a ProcWitness.
+  - The load guard counts every row (under these two modes every frame read is a row).
+test_reader_guard_move.py feeds the same frames to each tool's witness at gen-inhibit/main dd0302d4
+and to this one, and requires the same rows and verdicts.
 """
 import collections
 import multiprocessing
+import os
 import sys
 import threading
 import time
@@ -34,63 +54,111 @@ import time
 import witness_clock as WC  # noqa: E402  the stamp a Kvaser witness keeps (raw_stamp, receipt)
 
 BATCH_S = 0.05
+ON_MISSED = "mark"          # canbench reader_guard: a missed-frames error frame stays a row, noted
+ON_STATE = "row"            # canbench reader_guard: a controller-state error frame stays a row
+_RG = []
 
 
-def _child(bus, conn, stop_ev, batch_s):
-    """In the child: read every frame bus.recv gives until stop_ev is set and the bus has no more,
-    sending batches of (raw, rx, frame) as they come, then ("end", stamp_stats or None, error)."""
-    lock = threading.Lock()
-    batch, done, err = [], threading.Event(), []
+PIN_TOOL_REL = os.path.join("gen-inhibit", "tools", "can_tools_pin.py")
 
-    def reader():
-        recv = bus.recv
-        try:
-            while True:
-                m = recv(timeout=0.2 if not stop_ev.is_set() else 0.0)
-                if m is None:
-                    if stop_ev.is_set():
-                        break
-                    continue
-                raw, rx = WC.raw_stamp(m), WC.receipt(m)
-                item = (raw, rx, (raw if raw is not None else rx, m.arbitration_id, bytes(m.data),
-                                  bool(m.is_error_frame), bool(m.is_extended_id)))
-                with lock:
-                    batch.append(item)
-        except BaseException as e:      # noqa: BLE001  kept and sent, never a silent short witness
-            err.append("%s: %s" % (type(e).__name__, e))
-        finally:
-            done.set()
 
-    th = threading.Thread(target=reader, daemon=True)
-    th.start()
-    while True:
-        finished = done.wait(batch_s)
-        with lock:
-            out = batch[:]
-            del batch[:]
-        if out:
-            conn.send(("frames", out))
-        if finished:
-            break
-    try:
-        stats = bus.stamp_stats() if hasattr(bus, "stamp_stats") else None
-    except Exception as e:              # noqa: BLE001
-        stats, err = None, err + ["stamp_stats: %s: %s" % (type(e).__name__, e)]
-    conn.send(("end", stats, err[0] if err else None))
-    conn.close()
+def pin_tool():
+    """gen-inhibit/tools/can_tools_pin.py: beside this file's folder, or, for a copy of this file
+    elsewhere in the worktree (a mutant's, in scratch/), under the worktree's root."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    p = os.path.join(os.path.dirname(here), "can_tools_pin.py")
+    if os.path.isfile(p):
+        return p
+    import subprocess
+    top = subprocess.run(["git", "-C", here, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return os.path.join(top.stdout.strip(), PIN_TOOL_REL) if top.returncode == 0 else p
+
+
+def reader_guard():
+    """canbench.reader_guard from the pinned can-tools, loaded once: can_tools_pin.py (pin_tool())
+    loaded by file, its use() (which refuses a canbench imported from anywhere else), then the
+    import, as kvaser_bus loads canbench (not through kvaser_bus, which tests stand in for)."""
+    if not _RG:
+        import importlib
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("_proc_witness_can_tools_pin", pin_tool())
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        mod.use()
+        _RG.append(importlib.import_module("canbench.reader_guard"))
+    return _RG[0]
+
+
+class ReaderEnded(Exception):
+    """A witness loop on canbench's read_loop ended on an exception its record caught. .text is the
+    record's "Type: text" of that exception, kept as the witness's error unchanged."""
+
+    def __init__(self, text):
+        super().__init__(text)
+        self.text = text
+
+
+def death_text(e):
+    """The error text a witness keeps for the exception that ended its loop: a ReaderEnded's record
+    text as it is, anything else as "Type: text"."""
+    return e.text if isinstance(e, ReaderEnded) else "%s: %s" % (type(e).__name__, e)
+
+
+def reader_summary(rec):
+    """What a witness keeps of its canbench ReaderRecord."""
+    return {"error": rec.error, "missed": rec.missed, "states": rec.states, "rows": rec.rows,
+            "on_state": rec.on_state}
+
+
+def read_guarded(bus, stop, on_row, read_s, drain=True, name="witness", tick=None, owner=None):
+    """canbench's read_loop over bus until stop (an Event) is set, each row to on_row(msg), with this
+    module's ON_MISSED, ON_STATE and catch=BaseException; with drain, on after stop to an empty read.
+    owner, if given, gets the record's summary in owner.proc_info["reader"]. Returns the record;
+    raises ReaderEnded with the record's text if an exception ended the loop."""
+    RG = reader_guard()
+    rec = RG.ReaderRecord(name, ON_STATE)
+    RG.read_loop(bus, rec, stop, on_row, read_s=read_s, on_missed=ON_MISSED, drain=drain, tick=tick,
+                 catch=BaseException, on_state=ON_STATE)
+    if owner is not None:
+        info = getattr(owner, "proc_info", None)
+        if info is not None:
+            info["reader"] = reader_summary(rec)
+    if rec.error is not None:
+        raise ReaderEnded(rec.error)
+    return rec
+
+
+PROC_READ_S = 0.2           # the child's read timeout, as before the move
+
+
+def _stamps(m):
+    """ForkedReader's extract, in the child: the stamps a Kvaser witness keeps for m."""
+    return {"raw_stamp": WC.raw_stamp(m), "receipt": WC.receipt(m)}
+
+
+def _stamp_stats(bus):
+    """ForkedReader's end_extra, in the child after the drain: the child's bus's stamp_stats(), whose
+    after-check counts are kept by the bus object that read the frames (None: the bus has none). An
+    exception here is recorded by the reader, and the witness's error."""
+    return bus.stamp_stats() if hasattr(bus, "stamp_stats") else None
 
 
 class _Stop(object):
-    """The thread witness's stop Event, as far as its callers use it: set() and is_set()."""
+    """The thread witness's stop Event, as far as its callers use it: set() and is_set(). A set()
+    before start() is kept and passed on at start()."""
 
-    def __init__(self, ev):
-        self._ev = ev
+    def __init__(self, owner):
+        self._owner = owner
+        self._set = False
 
     def set(self):
-        self._ev.set()
+        self._set = True
+        r = self._owner._reader
+        if r is not None:
+            r.stop()
 
     def is_set(self):
-        return self._ev.is_set()
+        return self._set
 
 
 class _BusView(object):
@@ -109,76 +177,66 @@ class _BusView(object):
 
 
 class ProcWitness(object):
-    def __init__(self, name, bus, batch_s=BATCH_S):
+    """The interface above, on a canbench ForkedReader: the child reads with one recv per frame
+    (PROC_READ_S), every frame a row (ON_STATE, ON_MISSED), the first exception (BaseException)
+    kept in its record; the parent's receiving thread extends frames, raw and rx a batch at a time.
+    info["error"] is the record's error (the read's, the stamp_stats call's, a lost pipe's, or a
+    child killed at the join timeout)."""
+
+    def __init__(self, name, bus, batch_s=BATCH_S, read_s=PROC_READ_S):
         self.name_ = name
         self.real_bus = bus
         self.bus = _BusView(bus, self)
         self.frames, self.raw, self.rx = [], [], []
         self.child_stats = None
         self.batch_s = batch_s
-        self._ctx = multiprocessing.get_context("fork")
-        self._ev = self._ctx.Event()
-        self.stop = _Stop(self._ev)
-        self._proc = self._recv_th = self._conn = None
-        self.info = {"how": "a forked child process reads the bus; batches every %.3f s" % batch_s,
+        self.read_s = read_s
+        self._reader = None
+        self.stop = _Stop(self)
+        self.info = {"how": "a forked child process reads the bus (canbench ForkedReader); batches every "
+                            "%.3f s" % batch_s,
                      "pid": None, "parent_threads_at_fork": None, "batches": 0, "exitcode": None,
-                     "error": None}
+                     "error": None, "reader": None}
+
+    def _take(self, m):
+        """One row, in the parent's receiving thread: its stamps from the child, and the frame as
+        the arm's readers take it (the raw stamp, or the receipt where there is none)."""
+        raw, rx = m.raw_stamp, m.receipt
+        self.raw.append(raw)
+        self.rx.append(rx)
+        self.frames.append((raw if raw is not None else rx, m.arbitration_id, bytes(m.data),
+                            bool(m.is_error_frame), bool(m.is_extended_id)))
 
     def start(self):
-        parent, child = self._ctx.Pipe(duplex=False)
-        # the child's exit flushes the stdio it inherited: anything still buffered here would print twice
-        for f in (sys.stdout, sys.stderr):
-            try:
-                f.flush()
-            except Exception:       # noqa: BLE001  a closed or odd stream: nothing to print twice
-                pass
+        RG = reader_guard()
         self.info["parent_threads_at_fork"] = threading.active_count()
-        self._proc = self._ctx.Process(target=_child, args=(self.real_bus, child, self._ev, self.batch_s),
-                                       daemon=True)
-        self._proc.start()
-        child.close()
-        self._conn = parent
-        self.info["pid"] = self._proc.pid
-        self._recv_th = threading.Thread(target=self._receive, daemon=True)
-        self._recv_th.start()
+        self._reader = RG.ForkedReader(self.name_, self.real_bus, on_row=self._take, read_s=self.read_s,
+                                       on_missed=ON_MISSED, batch_s=self.batch_s, drain=True,
+                                       extract=_stamps, end_extra=_stamp_stats, on_state=ON_STATE)
+        self._reader.start()
+        if self.stop.is_set():
+            self._reader.stop()
+        self.info["pid"] = self._reader.info["pid"]
 
-    def _receive(self):
-        conn = self._conn
-        while True:
-            try:
-                msg = conn.recv()
-            except (EOFError, OSError) as e:
-                if self.info["error"] is None and self.child_stats is None:
-                    self.info["error"] = "the witness child ended without its end message (%s)" % type(e).__name__
-                return
-            if msg[0] == "frames":
-                raws, rxs, frs = zip(*msg[1])
-                self.raw.extend(raws)
-                self.rx.extend(rxs)
-                self.frames.extend(frs)
-                self.info["batches"] += 1
-            elif msg[0] == "end":
-                self.child_stats, self.info["error"] = msg[1], msg[2]
-                return
+    def _sync_info(self):
+        r = self._reader
+        rec = r.record
+        self.info["batches"] = r.info["batches"]
+        self.info["exitcode"] = r.info["exitcode"]
+        self.info["error"] = rec.error
+        self.info["reader"] = reader_summary(rec)
 
     def is_alive(self):
-        return self._proc is not None and self._proc.is_alive()
+        return self._reader is not None and self._reader.is_alive()
 
     def join(self, timeout=None):
-        """Waits for the child's last batch and its end (stop.set() first), up to timeout s."""
-        t_end = None if timeout is None else time.monotonic() + timeout
-        left = lambda: None if t_end is None else max(0.0, t_end - time.monotonic())
-        if self._recv_th is not None:
-            self._recv_th.join(left())
-        if self._proc is not None:
-            self._proc.join(left())
-            if self._proc.is_alive():
-                self.info["error"] = self.info["error"] or "the witness child did not end in %s s: killed" % timeout
-                self._proc.kill()
-                self._proc.join(1.0)
-            self.info["exitcode"] = self._proc.exitcode
-        if self._conn is not None:
-            self._conn.close()
+        """Waits for the child's last batch and its end (stop.set() first), up to timeout s; a child
+        still running then is killed, and that is the witness's error."""
+        if self._reader is None:
+            return None
+        self._reader.join(timeout)
+        self.child_stats = self._reader.record.extra
+        self._sync_info()
         return None
 
 
@@ -277,6 +335,17 @@ def event():
     return multiprocessing.get_context("fork").Event()
 
 
+def _print_death(e):
+    """Print a witness loop's death as a thread's death prints it: the traceback, or, for a
+    ReaderEnded (the reader caught the exception itself), the record's text."""
+    if isinstance(e, ReaderEnded):
+        sys.stderr.write("witness loop ended: %s\n" % e.text)
+        sys.stderr.flush()
+        return
+    import traceback
+    traceback.print_exc()
+
+
 def _thread_child(owner, conn, wake, sync_req, batch_s):
     """In the child: owner's run() (or its target) in a thread; every batch_s, or at once when the
     parent asks (sync) or the run ends, the new items of each shipped list, the shipped values that
@@ -291,9 +360,8 @@ def _thread_child(owner, conn, wake, sync_req, batch_s):
         try:
             (owner._target or owner.run)()
         except BaseException as e:      # noqa: BLE001  kept and sent, never a silent short witness
-            import traceback
-            traceback.print_exc()       # as a thread's death prints it
-            err.append("%s: %s" % (type(e).__name__, e))
+            _print_death(e)
+            err.append(death_text(e))
         finally:
             done.set()
             wake.set()
@@ -408,6 +476,18 @@ class ProcThread(object):
         if m is not None:
             self._count_read(time.perf_counter())
         return m
+
+    def read_guarded(self, on_row, stop, read_s, drain=True, tick=None):
+        """The witness loop on canbench's read_loop (module read_guarded) over the BUS attribute's
+        bus: each row counted for the load guard (_count_read; every frame read is a row under
+        ON_STATE and ON_MISSED), then on_row(msg). An exception that ends the loop is raised on as
+        ReaderEnded, so the container records it as before. A tool's run() reads through this or
+        self.recv, never its bus's recv directly (test_busywait_witnesses' load scan)."""
+        def row(m):
+            self._count_read(time.perf_counter())
+            on_row(m)
+        return read_guarded(self._raw_bus(), stop, row, read_s, drain=drain,
+                            name=getattr(self, "name", None) or type(self).__name__, tick=tick, owner=self)
 
     def _count_read(self, t):
         """One frame read at t (perf_counter): the frames read in the last LOAD_WINDOW_S, and the
@@ -570,9 +650,8 @@ class _InThread(object):
         try:
             (self._target or self.run)()
         except BaseException as e:      # noqa: BLE001  kept, never a silent short witness
-            import traceback
-            traceback.print_exc()
-            self.proc_info["error"] = "%s: %s" % (type(e).__name__, e)
+            _print_death(e)
+            self.proc_info["error"] = death_text(e)
 
     def start(self):
         if getattr(self, "_twin_th", None) is not None:

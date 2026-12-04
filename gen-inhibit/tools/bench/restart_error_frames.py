@@ -79,13 +79,14 @@ def kvaser_witness(kv, got, errs, not_bus, stop, bus_error):
     (proc_witness.ProcThread, gen-inhibit reviewer 2026-11-19): the replay in this process paces
     every frame with a busy-wait (`while perf() < due: pass`, at the e4 window's ~2350 frames/s),
     which starved a thread witness of its reads (run cb08). The three lists are shipped back
-    into the same objects; read them after join()."""
+    into the same objects; read them after join().
+    The loop is canbench's (proc_witness.read_guarded, 2026-12-03), with on_missed="mark": the
+    RESTARTED frame this tool measures is a missed-frames frame to canbench, and stays a row, as
+    every other frame does (gen-inhibit reviewer, 2026-12-03); no drain, as before."""
     def wit():
-        while not stop.is_set():
-            m = kv.recv(timeout=0.1)
-            if m is None:
-                continue
-            witness_take(kv, m, got, errs, not_bus, bus_error)
+        PW.read_guarded(kv, stop, lambda m: witness_take(kv, m, got, errs, not_bus, bus_error),
+                        read_s=0.1, drain=False, name="kvaser witness")
+    PW.reader_guard()           # loaded here, before the fork, not in the child
     return PW.ProcThread(target=wit, lists={"got": got, "errs": errs, "not_bus": not_bus}, name="kvaser witness")
 
 

@@ -274,7 +274,8 @@ def make_b12(bus, twin=False):
     stop = PW.event()
     saved = R.PW
     if twin:
-        R.PW = types.SimpleNamespace(ProcThread=PW.thread_twin(PW.ProcThread))
+        R.PW = types.SimpleNamespace(ProcThread=PW.thread_twin(PW.ProcThread), read_guarded=PW.read_guarded,
+                                     reader_guard=PW.reader_guard)
     try:
         w = R.kvaser_witness(bus, got, errs, not_bus, stop, lambda kv, m: True)
     finally:
@@ -852,8 +853,9 @@ def load_cases():
         c.join(3.0)
     for cid, module, cls in LOAD_CLASSES:
         src = inspect.getsource(getattr(__import__(module), cls).run)
-        check("%s load scan: %s.%s.run reads through self.recv (counted), never its bus's recv" % (cid, module, cls),
-              "self.recv(" in src and ".bus.recv(" not in src, src[:300])
+        check("%s load scan: %s.%s.run reads through self.read_guarded or self.recv (counted), never its bus's "
+              "recv" % (cid, module, cls),
+              ("self.read_guarded(" in src or "self.recv(" in src) and ".bus.recv(" not in src, src[:300])
 
     # the VOID paths, each the tool's own, on an overloaded witness
     reason, line = PW.void_line(over["B10"])
@@ -991,7 +993,7 @@ MUTANTS = [
     ("restart_error_frames", "B12", "B12's witness back in a thread",
      "    return PW.ProcThread(target=wit,", "    return PW.thread_twin(PW.ProcThread)(target=wit,"),
     ("proc_witness", "void", "a dead thread's error not kept",
-     "            self.proc_info[\"error\"] = \"%s: %s\" % (type(e).__name__, e)\n", "            pass\n"),
+     "            self.proc_info[\"error\"] = death_text(e)\n", "            pass\n"),
     ("proc_witness", "void", "void_reason ignores a dead thread",
      "        if err:\n            return \"the witness thread failed: %s\" % err\n", ""),
     ("proc_witness", "void", "void_reason ignores a dead child",
@@ -1058,23 +1060,27 @@ MUTANTS = [
     ("proc_witness", "load", "the window never slides", "        while t - win[0] >= LOAD_WINDOW_S:\n",
      "        while t - win[0] >= 10 * LOAD_WINDOW_S:\n"),
     ("proc_witness", "load", "error frames not counted",
-     "        m = getattr(self, self.BUS).recv(timeout=timeout)\n        if m is not None:\n",
-     "        m = getattr(self, self.BUS).recv(timeout=timeout)\n        if m is not None and not m.is_error_frame:\n"),
-    ("skip_method_bench", "load", "B4's loop reads its bus directly", "            m = self.recv(timeout=0.05)\n",
-     "            m = self.bus.recv(timeout=0.05)\n"),
-    ("trip6_rearm_check", "load", "B10's loop reads its bus directly", "            m = self.recv(timeout=0.1)\n",
-     "            m = self.bus.recv(timeout=0.1)\n"),
-    ("x2_jam_cases", "load", "B5-B8's inner read not counted", "                m = self.recv(timeout=0.0)\n",
-     "                m = self.bus.recv(timeout=0.0)\n"),
+     "        def row(m):\n            self._count_read(time.perf_counter())\n",
+     "        def row(m):\n            if not m.is_error_frame:\n                self._count_read(time.perf_counter())\n"),
+    ("skip_method_bench", "load", "B4's loop reads its bus directly",
+     "        self.read_guarded(self.take, self.stop_flag, read_s=0.05, drain=True)\n",
+     "        while not self.stop_flag.is_set():\n            m = self.bus.recv(timeout=0.05)\n"
+     "            if m is not None:\n                self.take(m)\n"),
+    ("trip6_rearm_check", "load", "B10's loop reads its bus directly",
+     "        self.read_guarded(self.take, self.stop, read_s=0.1, drain=False)\n",
+     "        while not self.stop.is_set():\n            m = self.bus.recv(timeout=0.1)\n"
+     "            if m is not None:\n                self.take(m)\n"),
+    ("x2_jam_cases", "load", "B5-B8's loop reads its bus directly",
+     "        self.read_guarded(self.take, self.stop_flag, read_s=0.05, drain=True, tick=self._status_tick)\n",
+     "        while not self.stop_flag.is_set():\n            m = self.bus.recv(timeout=0.05)\n"
+     "            if m is not None:\n                self.take(m)\n"),
     ("suite_judges", "load", "suite jam judge misses a load VOID", "|witness load: )", ")"),
     # the load limit's basis (answer (1) to f29f2626, 2026-11-19)
     ("proc_witness", "feed", "the limit over half the feed shown", "LOAD_LIMIT = 1200\n", "LOAD_LIMIT = 1300\n"),
     ("skip_method_bench", "feed", "the Player a continuous spin",
-     "                    if left > 0.002:\n                        time.sleep(left - 0.002)\n",
-     "                    if False:\n                        time.sleep(left - 0.002)\n"),
+     "wait=\"hybrid\", spin_s=0.002, stop=self.stop_flag)", "wait=\"spin\", spin_s=0.002, stop=self.stop_flag)"),
     ("interlock_bench", "feed", "interlock_bench.play a continuous spin",
-     "            if left > 0.002:\n                time.sleep(left - 0.002)\n",
-     "            if False:\n                time.sleep(left - 0.002)\n"),
+     "t0=t0p, wait=\"hybrid\", spin_s=0.002)", "t0=t0p, wait=\"spin\", spin_s=0.002)"),
     ("lowid_flood_skip_bench", "feed", "lowid_flood_skip_bench.play a continuous spin",
      "                elif left > SPIN_THRESHOLD_S:\n                    time.sleep(left - SPIN_THRESHOLD_S)\n",
      "                elif False:\n                    time.sleep(left - SPIN_THRESHOLD_S)\n"),

@@ -67,6 +67,7 @@ class Msg(object):
         self.arbitration_id = 0x100 + k % 0x500
         self.data = struct.pack("<II", k, k ^ 0x5A5A5A5A)
         self.is_error_frame, self.is_extended_id = False, False
+        self.is_rx, self.channel = True, None      # a can.Message's, which canbench's ForkedReader ships (2026-12-03)
         self.timestamp = t          # raw_stamp's stamp (no hw_timestamp attribute: CANlib's form)
         self.host_timestamp = t     # receipt's
 
@@ -313,15 +314,24 @@ def proc_thread_cases():
 
 
 MUTANTS = [
+    # ProcWitness on canbench's ForkedReader since 2026-12-03 (the batching is canbench's, tested in
+    # can-tools, so "the last batch not sent" went with the old child)
     ("the witness reads in the parent's process, as before",
-     '        self._ctx = multiprocessing.get_context("fork")\n        self._ev = self._ctx.Event()\n',
-     '        self._ctx = multiprocessing.get_context("fork")\n        self._ev = self._ctx.Event()\n'
-     '        self._reads_in_parent = True\n'),
+     "    def start(self):\n        RG = reader_guard()\n",
+     "    def start(self):\n        RG0 = reader_guard()\n\n"
+     "        class _InParent(RG0.GuardedReader):\n"
+     "            def __init__(s, name, bus, on_row=None, read_s=0.05, on_missed=\"stop\", batch_s=0, drain=True,\n"
+     "                         extract=None, end_extra=None, on_state=\"count\"):\n"
+     "                def row(m):\n"
+     "                    for k, v in extract(m).items():\n"
+     "                        setattr(m, k, v)\n"
+     "                    on_row(m)\n"
+     "                RG0.GuardedReader.__init__(s, name, bus, on_row=row, read_s=read_s, on_missed=on_missed,\n"
+     "                                           drain=drain, end_extra=end_extra, on_state=on_state)\n"
+     "                s.info = {\"pid\": None, \"batches\": 0, \"exitcode\": 0}\n"
+     "        RG = __import__(\"types\").SimpleNamespace(ForkedReader=_InParent)\n"),
     ("the child stops at the first empty read, leaving the queue unread",
-     "                m = recv(timeout=0.2 if not stop_ev.is_set() else 0.0)\n",
-     "                m = recv(timeout=0.2) if not stop_ev.is_set() else None\n"),
-    ("the last batch not sent", "        if out:\n            conn.send((\"frames\", out))\n        if finished:\n            break\n",
-     "        if out and not finished:\n            conn.send((\"frames\", out))\n        if finished:\n            break\n"),
+     "batch_s=self.batch_s, drain=True,\n", "batch_s=self.batch_s, drain=False,\n"),
     ("stamp_stats from the parent's bus",
      "    def stamp_stats(self):\n        if self._owner.child_stats is not None:\n            return self._owner.child_stats\n"
      "        return self._bus.stamp_stats()\n\n    def __getattr__(self, name):\n        return getattr(self._bus, name)\n"
@@ -330,10 +340,9 @@ MUTANTS = [
      "        return self._bus.stamp_stats()\n\n    def __getattr__(self, name):\n        return getattr(self._bus, name)\n"
      "\n\nclass ProcWitness"),
     ("an error in the child dropped",
-     "never a silent short witness\n            err.append(\"%s: %s\" % (type(e).__name__, e))\n",
-     "never a silent short witness\n            pass\n"),
-    ("frames only at the end, not while the child runs", "        finished = done.wait(batch_s)\n",
-     "        finished = done.wait(3600)\n"),
+     "        self.info[\"error\"] = rec.error\n", "        self.info[\"error\"] = None\n"),
+    ("frames only at the end, not while the child runs",
+     "on_missed=ON_MISSED, batch_s=self.batch_s,", "on_missed=ON_MISSED, batch_s=3600,"),
     # ProcThread (2026-11-19)
     ("ProcThread: a sync never answered", "            conn.send((\"sync\", req))\n", "            pass\n"),
     ("ProcThread: VALUES not sent", "            vals = dict((n, getattr(owner, n, None)) for n in owner.VALUES)\n",
@@ -349,8 +358,8 @@ MUTANTS = [
     ("ProcThread: a child that does not end is left running", "                self._proc.kill()\n                self._proc.join(1.0)\n"
      "                if self._recv_th is not None:\n", "                if self._recv_th is not None:\n"),
     ("ProcThread: the function form's error dropped",
-     "            traceback.print_exc()       # as a thread's death prints it\n            err.append(",
-     "            traceback.print_exc()       # as a thread's death prints it\n            (lambda x: None)("),
+     "            _print_death(e)\n            err.append(death_text(e))\n",
+     "            _print_death(e)\n            (lambda x: None)(death_text(e))\n"),
 ]
 
 
@@ -363,13 +372,7 @@ def mutants():
             print("ERROR    m%d %s: edit matched %d times" % (n, name, src.count(old)))
             errors += 1
             continue
-        mut = src.replace(old, new)
-        if n == 1:      # run the reader in a thread of the parent: the class's start() replaced
-            mut += ('\n\ndef _thread_start(self):\n    parent, child = self._ctx.Pipe(duplex=False)\n'
-                    '    self._conn = parent\n    self.info["pid"] = None\n'
-                    '    t = threading.Thread(target=_child, args=(self.real_bus, child, self._ev, self.batch_s), daemon=True)\n'
-                    '    t.start()\n    self._recv_th = threading.Thread(target=self._receive, daemon=True)\n'
-                    '    self._recv_th.start()\n    self._proc = None\n\n\nProcWitness.start = _thread_start\n')
+        mut = src.replace(old, new)     # m1's edit itself runs the reader in a thread of the parent (2026-12-03)
         d = os.path.join(base, "m%d" % n)
         gi_paths.remove_tree(d)
         os.makedirs(d)

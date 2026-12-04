@@ -593,26 +593,34 @@ class Witness(PW.ThreadWitness):
         except Exception as e:          # recorded, never silently skipped
             self.status_error = "%s: %s" % (type(e).__name__, e)
 
+    def take(self, m):
+        """One row: a bus error's stamps to errs, any other error frame counted in not_bus_errors, a
+        KEEP_IDS frame to frames."""
+        rx = WC.receipt(m)
+        with self.lock:
+            if m.is_error_frame:
+                if self.bus_error(m):
+                    self.errs.append((WC.raw_stamp(m), rx))
+                else:       # controller state or RESTARTED (kvaser_usb): kept out, counted
+                    self.not_bus_errors += 1
+            elif m.arbitration_id in KEEP_IDS:
+                self.frames.append((WC.raw_stamp(m), rx, m.arbitration_id,
+                                    bytes(m.data).hex()))
+
+    def _status_tick(self):
+        """The CANlib controller state every STATUS_EVERY_S (on SocketCAN, _link_loop's)."""
+        if time.time() >= self._next_status:
+            self._next_status = time.time() + STATUS_EVERY_S
+            self._sample_status()
+
     def run(self):
+        """canbench's read loop (proc_witness.read_guarded, 2026-12-03): every frame a row, as before;
+        the status sample first, then after each read when due (before the move: before each outer
+        read)."""
         if getattr(self, "socketcan", False):
             threading.Thread(target=self._link_loop, daemon=True).start()
-        while not self.stop_flag.is_set():
-            if time.time() >= self._next_status:
-                self._next_status = time.time() + STATUS_EVERY_S
-                self._sample_status()
-            m = self.recv(timeout=0.05)
-            while m is not None:
-                rx = WC.receipt(m)
-                with self.lock:
-                    if m.is_error_frame:
-                        if self.bus_error(m):
-                            self.errs.append((WC.raw_stamp(m), rx))
-                        else:       # controller state or RESTARTED (kvaser_usb): kept out, counted
-                            self.not_bus_errors += 1
-                    elif m.arbitration_id in KEEP_IDS:
-                        self.frames.append((WC.raw_stamp(m), rx, m.arbitration_id,
-                                            bytes(m.data).hex()))
-                m = self.recv(timeout=0.0)
+        self._status_tick()
+        self.read_guarded(self.take, self.stop_flag, read_s=0.05, drain=True, tick=self._status_tick)
 
     def close(self):
         self.stop_flag.set()
