@@ -119,8 +119,8 @@ VOIDs too. Until 2026-11-16 only 1-3.2.x counted.
 page would be. madhouse has no Wi-Fi adapter, and there the WiCAN's 192.168.80.1 routes out
 the default gateway, off the house LAN (2026-11-13). Refused with --wican-mode and can2-check.
 
-The console is opened by serial_noreset.open_console, so opening and closing do
-not reset the S3, on Linux too (2026-11-11: the old form, DTR and RTS pre-set
+The console is opened by the pinned core's vtrux_bench.serial_open.open_quiet
+(through gi_serial.serial_open), so opening and closing do not reset the S3, on Linux too (2026-11-11: the old form, DTR and RTS pre-set
 low, resets it there); `boot-silence` resets it deliberately with esptool's
 USB-JTAG ordering (console_capture.pulse_rts).
 
@@ -537,10 +537,11 @@ class Console(threading.Thread):
         self.ser = None
 
     def _open(self):
-        # Without a reset on Linux too (serial_noreset.py, 2026-11-11). Imported here, so
-        # the copies of this file other tests make need nothing beside them.
-        from serial_noreset import open_console
-        return open_console(self.port, 115200, 0.05)
+        # Without a reset on Linux too (2026-11-11): the pinned core's open_quiet (batch
+        # 2026-12-03 group (b) item 5). Imported here, so the copies of this file other
+        # tests make need nothing beside them.
+        import gi_serial as GS
+        return GS.serial_open().open_quiet(self.port, 115200, 0.05)
 
     def run(self):
         pending, first = b"", True
