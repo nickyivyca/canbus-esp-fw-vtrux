@@ -2,6 +2,12 @@
 a faithful one. Runs alone: python -B shared/tools/vtrux_checks/tests/test_switches.py
 
     VTRUX_TEST_ELF=<an .elf> VTRUX_TEST_NM=<its nm>   also compares the ELF reader with nm
+    python -B shared/tools/vtrux_checks/tests/test_switches.py --can-fail
+
+--can-fail runs this file against edited copies of switches.py (MUTANTS: the chips an
+entry names, SPEC R20 at shared/main 6d78046f) and passes only if the unedited copy
+passes and every edited one fails. Each copy of vtrux_checks and vtrux_build is made in
+the worktree's scratch/ and loaded through VTRUX_CHECKS_UNDER_TEST.
 
 The scan cases are the ways a switch could hide from a textual scan (carried over from
 gen-inhibit's test_build_switches.py with the readings, user 2026-10-24): a default value
@@ -13,6 +19,7 @@ keywords, variables and comments, and the narrow reading of "set by the file its
 import gc
 import json
 import os
+import shutil
 import struct
 import subprocess
 import sys
@@ -23,6 +30,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 TOOLS = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, TOOLS)
 sys.path.insert(0, os.path.join(TOOLS, "verification"))
+if os.environ.get("VTRUX_CHECKS_UNDER_TEST"):      # --can-fail: an edited copy
+    sys.path.insert(0, os.environ["VTRUX_CHECKS_UNDER_TEST"])
 from vtrux_checks import switches as W  # noqa: E402
 from vtrux_checks.tests.test_scope import scratch  # noqa: E402
 import independent as I  # noqa: E402
@@ -259,16 +268,22 @@ GOOD = {"SHIP_A": {"class": W.SHIP, "reason": "r"},
                                                                {"elf_symbols_absent": ["x_init"]}]},
         "STOCK_C": {"class": W.STOCK, "reason": "r", "refusal": [{"project_row": "no c"}]},
         "NOT_D": {"class": W.NOT, "kind": "default value", "reason": "r"}}
+# a shared component's table with entries for one chip, two chips and every chip
+CHIPPED = {"S3_ONLY": {"class": W.NOT, "kind": "library macro", "reason": "r", "chips": ["chips3"]},
+           "S3_TEST": {"class": W.TEST, "reason": "r", "refusal": [{"elf_symbols_absent": ["s3_probe"]}],
+                       "chips": ["chips3"]},
+           "TWO": {"class": W.SHIP, "reason": "r", "chips": ["chips3", "chipc3"]},
+           "ALL": {"class": W.SHIP, "reason": "r"}}
 
 
 class Table(unittest.TestCase):
     def setUp(self):
         self.d = scratch(self)
 
-    def table(self, t, key=W.KEY, raw=None, required=True):
+    def table(self, t, key=W.KEY, raw=None, required=True, shared=False):
         with open(os.path.join(self.d, W.DATA_FILE), "w") as f:
             f.write(raw if raw is not None else json.dumps({key: t, "release_profile": {"ignored": 1}}))
-        return W.read_table(self.d, "here", required)
+        return W.read_table(self.d, "here", required, shared=shared)
 
     def refused(self, t, msg, **kw):
         with self.assertRaises(W.SwitchesError) as c:
@@ -317,6 +332,19 @@ class Table(unittest.TestCase):
     def test_optional_without_key(self):
         self.assertIsNone(self.table(GOOD, key="release_profile_only", required=False))
         self.refused({}, "no 'build_switches' object", required=False)
+
+    def test_chips_in_a_shared_table(self):
+        self.assertEqual(self.table(CHIPPED, shared=True), CHIPPED)
+
+    def test_chips_not_in_the_projects_table(self):
+        # R20 lets an entry in a shared component's table name chips; the project's table is not one
+        self.refused(CHIPPED, "only a shared component's table may name 'chips'")
+
+    def test_bad_chips(self):
+        for v in ([], "esp32s3", ["esp32s3", "esp32s3"], [""], ["ESP32S3"], ["esp32-s3"], [3], None):
+            with self.subTest(chips=v):
+                t = dict(GOOD, X={"class": W.SHIP, "reason": "r", "chips": v})
+                self.refused(t, "wants a non-empty list of distinct IDF_TARGET names", shared=True)
 
 
 # ---------- rules and project rows ----------
@@ -443,6 +471,55 @@ class Judge(unittest.TestCase):
 
     def test_named_without_table(self):
         self.assertEqual(what(W.judge(facts(named=["vtrux/x"]))), [("vtrux/x", "-", "no table")])
+
+
+# SPEC R20 (shared/main 6d78046f): an entry in a shared component's table may name its chips
+
+S3 = ("S3_ONLY", "S3_TEST", "TWO", "ALL")
+
+
+def chip_facts(chip, found, **out):
+    f = facts(comps={"vtrux__c": {"table": CHIPPED, "found": {s: ["c.c:1"] for s in found}}}, **out)
+    f["chip"] = chip                    # collect() gives None when no table names chips
+    return f
+
+
+class Chips(unittest.TestCase):
+    def test_named_chip_applies_the_entry(self):
+        self.assertEqual(W.judge(chip_facts("chips3", S3)), [])
+        self.assertEqual(what(W.judge(chip_facts("chips3", ("S3_TEST", "TWO", "ALL")))),
+                         [("vtrux__c", "S3_ONLY", "stale")])
+        self.assertEqual(what(W.judge(chip_facts("chips3", S3, elf_symbols={"s3_probe"}))),
+                         [("vtrux__c", "S3_TEST", "refusal")])
+
+    def test_other_chip_symbol_tested_fails_as_unlisted(self):
+        self.assertEqual(what(W.judge(chip_facts("chipc3", ("S3_ONLY", "TWO", "ALL")))),
+                         [("vtrux__c", "S3_ONLY", "unlisted")])
+        self.assertEqual(what(W.judge(chip_facts("chipc3", S3))),
+                         [("vtrux__c", "S3_ONLY", "unlisted"), ("vtrux__c", "S3_TEST", "unlisted")])
+
+    def test_other_chip_symbol_not_tested_is_not_stale(self):
+        self.assertEqual(W.judge(chip_facts("chipc3", ("TWO", "ALL"))), [])
+        # nor is its refusal judged: the entry is absent for this chip
+        self.assertEqual(W.judge(chip_facts("chipc3", ("TWO", "ALL"), elf_symbols={"s3_probe"})), [])
+
+    def test_a_chip_of_two(self):
+        self.assertEqual(what(W.judge(chip_facts("chipc3", ("ALL",)))), [("vtrux__c", "TWO", "stale")])
+        self.assertEqual(what(W.judge(chip_facts("chipx", ("TWO", "ALL")))), [("vtrux__c", "TWO", "unlisted")])
+
+    def test_no_chips_applies_to_every_chip(self):
+        for chip in ("chips3", "chipc3", "chipx"):
+            with self.subTest(chip=chip):
+                self.assertIn(("vtrux__c", "ALL", "stale"), what(W.judge(chip_facts(chip, ("TWO",)))))
+
+    def test_chip_unknown(self):
+        self.assertEqual(what(W.judge(chip_facts(None, S3))), [("vtrux__c", "-", "no chip")])
+        self.assertEqual(what(W.judge(chip_facts("", S3))), [("vtrux__c", "-", "no chip")])
+
+    def test_split_table(self):
+        self.assertEqual(W.split_table(CHIPPED, "chipc3"), ({"TWO": CHIPPED["TWO"], "ALL": CHIPPED["ALL"]},
+                                                            ["S3_ONLY", "S3_TEST"]))
+        self.assertEqual(W.split_table(CHIPPED, "chips3"), (CHIPPED, []))
 
 
 # ---------- reading a build ----------
@@ -597,6 +674,156 @@ class Collect(unittest.TestCase):
                                                        "rows": {"no a": "PASS"}}))
         self.assertEqual(W.judge(W.collect(self.b)), [])
 
+    # SPEC R20 (shared/main 6d78046f): chips named in a shared component's table
+
+    def target(self, chip):
+        self.write("build/config/sdkconfig.json", json.dumps({"IDF_TARGET": chip, "IDF_TARGET_X": "chipz"}))
+
+    def comp_chips(self, switch_chips=None, extra=None):
+        t = {"COMP_OPT": {"class": W.SHIP, "reason": "r"}, "COMP_SWITCH": {"class": W.SHIP, "reason": "r"},
+             "S3_X": {"class": W.NOT, "kind": "library macro", "reason": "r", "chips": ["chips3"]}}
+        if switch_chips:
+            t["COMP_SWITCH"]["chips"] = switch_chips
+        self.table("ns__comp", dict(t, **(extra or {})))
+
+    def main_out(self):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = self.run_main()
+        return rc, buf.getvalue()
+
+    def test_no_chips_reads_no_target(self):
+        self.assertIsNone(W.collect(self.b)["chip"])          # setUp writes no config/sdkconfig.json
+
+    def test_other_chip_untested_entry_absent(self):
+        self.comp_chips()
+        self.target("chipc3")
+        f = W.collect(self.b)
+        self.assertEqual(f["chip"], "chipc3")
+        self.assertEqual(W.judge(f), [])
+        rc, out = self.main_out()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("chip chipc3", out)
+        self.assertIn("for other chips only, so absent here: S3_X (chips3)", out)
+
+    def test_named_chip_untested_entry_stale(self):
+        self.comp_chips()
+        self.target("chips3")
+        self.assertEqual(what(W.judge(W.collect(self.b))), [("ns__comp", "S3_X", "stale")])
+        self.assertEqual(self.main_out()[0], 1)
+
+    def test_other_chip_tested_symbol_unlisted(self):
+        self.comp_chips(switch_chips=["chips3"])
+        self.target("chipc3")
+        self.assertEqual(what(W.judge(W.collect(self.b))), [("ns__comp", "COMP_SWITCH", "unlisted")])
+        self.target("chips3")
+        self.assertEqual(what(W.judge(W.collect(self.b))), [("ns__comp", "S3_X", "stale")])
+
+    def test_unread_component_other_chip_not_stale(self):
+        self.write("managed_components/unread__c/" + W.DATA_FILE, json.dumps(
+            {W.KEY: {"U_S3": {"class": W.SHIP, "reason": "r", "chips": ["chips3"]}}}))
+        self.target("chipc3")
+        self.assertEqual(W.judge(W.collect(self.b)), [])
+        self.target("chips3")
+        self.assertEqual(what(W.judge(W.collect(self.b))), [("unread__c", "U_S3", "stale")])
+
+    def test_chips_without_target(self):
+        self.comp_chips()
+        with self.assertRaises(W.SwitchesError):                # no config/sdkconfig.json
+            W.collect(self.b)
+        self.assertEqual(self.main_out()[0], 1)
+        self.write("build/config/sdkconfig.json", json.dumps({"IDF_TARGET_X": "chipc3"}))
+        with self.assertRaises(W.SwitchesError):                # no IDF_TARGET in it
+            W.collect(self.b)
+
+    def test_projects_table_may_not_name_chips(self):
+        self.table(W.PROJECT, {s: {"class": W.SHIP, "reason": "r", "chips": ["chipc3"]} for s in
+                               ("TOP_OPT", "MAIN_OPT", "A_SWITCH", "H_SWITCH")})
+        self.target("chipc3")
+        with self.assertRaises(W.SwitchesError):
+            W.collect(self.b)
+
+
+class UnderTest(unittest.TestCase):
+    def test_the_copy_is_the_one_loaded(self):
+        base = os.environ.get("VTRUX_CHECKS_UNDER_TEST")
+        if base:
+            self.assertTrue(os.path.abspath(W.__file__).startswith(os.path.abspath(base) + os.sep), W.__file__)
+
+
+# ---------- --can-fail ----------
+
+MUTANTS = [
+    ("chips ignored: every entry applies to every chip",
+     "    return CHIPS not in entry or chip in entry[CHIPS]\n", "    return True\n"),
+    ("a named chip's entry treated as absent",
+     "    return CHIPS not in entry or chip in entry[CHIPS]\n", "    return CHIPS not in entry\n"),
+    ("an other chip's tested symbol passes as listed",
+     "            if s not in table:\n", '            if s not in sc["table"]:\n'),
+    ("an other chip's untested entry stale",
+     "        for s in sorted(table):\n", '        for s in sorted(sc["table"]):\n'),
+    ("an other chip's refusal judged",
+     "        for s, e in sorted(table.items()):\n", '        for s, e in sorted(sc["table"].items()):\n'),
+    ("an unknown chip judged as another chip",
+     '            if not facts.get("chip"):\n', "            if False:\n"),
+    ("the project's table may name chips",
+     "        if CHIPS in e and not shared:\n", "        if False:\n"),
+    ("chips not checked",
+     "        if CHIPS in e:\n            check_chips(where, sym, e[CHIPS])\n", ""),
+    ("the same chip twice accepted",
+     "            or len(set(v)) != len(v)):\n", "            ):\n"),
+    ("the chip read from the wrong key",
+     '            chip = top.options().get("IDF_TARGET")\n', '            chip = top.options().get("IDF_TARGET_X")\n'),
+    ("no IDF_TARGET accepted",
+     "        if not isinstance(chip, str) or not CHIP_NAME.match(chip):\n", "        if False:\n"),
+    ("a read component's table taken as the project's",
+     "shared=(s != PROJECT))\n", "shared=False)\n"),
+    ("an unread component's table taken as the project's",
+     "            t = read_table(os.path.join(mdir, n), n, required=False, shared=True)\n",
+     "            t = read_table(os.path.join(mdir, n), n, required=False)\n"),
+    ("the absent entries not shown",
+     '        if other:\n            print("    for other chips only', '        if False:\n            print("    for other chips only'),
+]
+
+
+def can_fail():
+    """This file run against the unedited switches.py and each mutant; True if the first
+    passes and every mutant fails."""
+    src_path = os.path.join(TOOLS, "vtrux_checks", "switches.py")
+    with open(src_path, encoding="utf-8") as f:
+        source = f.read()
+    ok = True
+    top = I.scratch("switches-canfail")           # removed at exit, pass or fail
+    for i, (name, old, new) in enumerate([("control", None, None)] + MUTANTS):
+        if old is not None and source.count(old) != 1:
+            print("%-56s BAD MUTANT (its text occurs %d times)" % (name, source.count(old)))
+            ok = False
+            continue
+        base = os.path.join(top, "%02d" % i)
+        for pkg in ("vtrux_checks", "vtrux_build"):
+            shutil.copytree(os.path.join(TOOLS, pkg), os.path.join(base, pkg),
+                            ignore=shutil.ignore_patterns("__pycache__"))
+        if old is not None:
+            with open(os.path.join(base, "vtrux_checks", "switches.py"), "w", encoding="utf-8", newline="\n") as f:
+                f.write(source.replace(old, new))
+        env = dict(os.environ, VTRUX_CHECKS_UNDER_TEST=base, PYTHONDONTWRITEBYTECODE="1")
+        r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], env=env,
+                           capture_output=True, text=True)
+        last = (r.stderr.strip().splitlines() or ["(no output)"])[-1]
+        good = (r.returncode == 0) if old is None else (r.returncode != 0)
+        print("%-56s %s (%s)" % (name, ("passes" if good else "FAILS") if old is None else
+                                 ("caught" if good else "MISSED"), last))
+        if old is None and not good:
+            print(r.stderr[-3000:])
+        ok = ok and good
+    print("can-fail: %s" % ("PASS, the control passes and all %d mutants fail" % len(MUTANTS) if ok
+                            else "FAIL, see above"))
+    return ok
+
 
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--can-fail"]:
+        sys.exit(0 if can_fail() else 1)
     unittest.main()

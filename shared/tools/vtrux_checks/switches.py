@@ -45,8 +45,18 @@ A table (the same form for a project and a component):
                               "stock feature off in this product" | "not a switch",
                      "reason": "...",
                      "kind": "...",            # "not a switch" only, required
-                     "refusal": [<rule>, ...]  # test-only and stock-off only, required
+                     "refusal": [<rule>, ...], # test-only and stock-off only, required
+                     "chips": ["esp32s3", ...] # a shared component's table only, optional
                     }}}
+
+"chips" (SPEC R20, shared/main 6d78046f): the chips the entry applies to, each an
+ESP-IDF target name, as the build's config/sdkconfig.json gives IDF_TARGET. A
+build for a named chip applies the entry as any other. A build for any other chip
+treats the entry as absent: the symbol fails as unlisted if the build tests it, the
+entry is not stale if it does not, and its refusal rules are not judged. An entry
+without "chips" applies to every chip. A project's own table may not name chips.
+The build's IDF_TARGET is read only when some table the check reads names chips,
+and the check fails if it cannot be read then.
 
 A rule has exactly one key, and judges the build's outputs, never the flag:
 
@@ -91,6 +101,8 @@ RULES = ("bin_strings_absent", "elf_symbols_absent", "elf_symbol_prefixes_absent
          "project_row")
 PROJECT = "the project"
 SHOW = 3
+CHIPS = "chips"
+CHIP_NAME = re.compile(r"^[a-z0-9]+$")       # an IDF_TARGET name, as boarddata.py takes it
 
 
 class SwitchesError(ValueError):
@@ -118,9 +130,17 @@ def check_rule(where, sym, i, rule):
         _strings(v, "%s: %s" % (what, k))
 
 
-def read_table(folder, where, required=True):
+def check_chips(where, sym, v):
+    if (not isinstance(v, list) or not v or not all(isinstance(x, str) and CHIP_NAME.match(x) for x in v)
+            or len(set(v)) != len(v)):
+        raise SwitchesError("%s: %s: %r wants a non-empty list of distinct IDF_TARGET names, such as "
+                            "[\"esp32s3\"]" % (where, sym, CHIPS))
+
+
+def read_table(folder, where, required=True, shared=False):
     """{symbol: entry} from <folder>/vtrux_checks.json, refused unless every entry is
-    whole. None when the file or its table is absent and not required."""
+    whole. None when the file or its table is absent and not required. Only a shared
+    component's table (shared=True) may name chips."""
     p = os.path.join(folder, DATA_FILE)
     if not required and not os.path.exists(p):
         return None
@@ -139,7 +159,10 @@ def read_table(folder, where, required=True):
             raise SwitchesError("%s: %s wants an object" % (where, sym))
         if e.get("class") not in CLASSES:
             raise SwitchesError("%s: %s: class %r is not one of the four" % (where, sym, e.get("class")))
-        allowed = {"class", "reason"} | ({"kind"} if e["class"] == NOT else set()) | (
+        if CHIPS in e and not shared:
+            raise SwitchesError("%s: %s: only a shared component's table may name %r (SPEC R20)" % (
+                where, sym, CHIPS))
+        allowed = {"class", "reason", CHIPS} | ({"kind"} if e["class"] == NOT else set()) | (
             {"refusal"} if e["class"] in REFUSED else set())
         extra = set(e) - allowed
         if extra:
@@ -154,7 +177,24 @@ def read_table(folder, where, required=True):
                 raise SwitchesError("%s: %s: %s needs a refusal row" % (where, sym, e["class"]))
             for i, rule in enumerate(r):
                 check_rule(where, sym, i, rule)
+        if CHIPS in e:
+            check_chips(where, sym, e[CHIPS])
     return t
+
+
+def names_chips(table):
+    return any(CHIPS in e for e in (table or {}).values())
+
+
+def applies(entry, chip):
+    """True if the entry applies to a build for chip: it names no chips, or names chip."""
+    return CHIPS not in entry or chip in entry[CHIPS]
+
+
+def split_table(table, chip):
+    """(the entries that apply to a build for chip, the symbols of those that do not)."""
+    on = {s: e for s, e in table.items() if applies(e, chip)}
+    return on, sorted(s for s in table if s not in on)
 
 
 # ---------- the C scan ----------
@@ -538,8 +578,10 @@ def judge_rule(rule, out):
 
 def judge(facts):
     """facts: {"scopes": {name: {"table": dict or None, "found": {sym: [where]}}},
-    "named_without_table": [name], "outputs": as judge_rule() takes}.
-    Returns [(scope, symbol, what, detail)] for every failure."""
+    "named_without_table": [name], "outputs": as judge_rule() takes, "chip": the
+    build's IDF_TARGET (needed only when a table names chips)}.
+    Returns [(scope, symbol, what, detail)] for every failure. An entry that names
+    chips, none of them the build's, is judged as absent (SPEC R20)."""
     bad = []
     for name in facts["named_without_table"]:
         bad.append((name, "-", "no table", "named in vtrux_build.json's shared_components, no %s %r" % (
@@ -548,6 +590,11 @@ def judge(facts):
         table, found = sc["table"], sc["found"]
         if table is None:
             continue
+        if names_chips(table):
+            if not facts.get("chip"):
+                bad.append((name, "-", "no chip", "the table names chips, the build's IDF_TARGET is unknown"))
+                continue
+            table = split_table(table, facts["chip"])[0]
         for s in sorted(found):
             if s not in table:
                 bad.append((name, s, "unlisted", ", ".join(found[s][:SHOW])))
@@ -638,15 +685,25 @@ def collect(build):
         base = root if s == PROJECT else os.path.join(mdir, s)
         c = {os.path.relpath(p, root).replace(os.sep, "/"): _text(p) for p in fs["c"].values()}
         cm = {os.path.relpath(p, root).replace(os.sep, "/"): _text(p) for p in fs["cmake"].values()}
-        table = read_table(base, s, required=(s == PROJECT))
+        table = read_table(base, s, required=(s == PROJECT), shared=(s != PROJECT))
         scopes[s] = {"table": table, "found": found_symbols(c, cm, builtin_matcher(patterns, project_names(
             cm.values())))}
     for n in (sorted(os.listdir(mdir)) if os.path.isdir(mdir) else []):
         # a component with a table whose files the build did not read is still judged: every entry stale
+        # (an entry for other chips only is absent, so not stale)
         if n not in scopes and os.path.isdir(os.path.join(mdir, n)):
-            t = read_table(os.path.join(mdir, n), n, required=False)
+            t = read_table(os.path.join(mdir, n), n, required=False, shared=True)
             if t is not None:
                 scopes[n] = {"table": t, "found": {}}
+    chip = None
+    if any(names_chips(sc["table"]) for sc in scopes.values()):
+        try:
+            chip = top.options().get("IDF_TARGET")
+        except BuildDirError as e:
+            raise SwitchesError("a table names chips, and the build's IDF_TARGET cannot be read (%s)" % e)
+        if not isinstance(chip, str) or not CHIP_NAME.match(chip):
+            raise SwitchesError("a table names chips, and the build's config/sdkconfig.json gives IDF_TARGET "
+                                "as %r" % (chip,))
     vb = os.path.join(root, "vtrux_build.json")
     named = []
     if os.path.exists(vb):
@@ -667,7 +724,8 @@ def collect(build):
             outputs["rows"] = read_rows(folders[0])
         except SwitchesError as e:
             outputs["rows"] = e
-    return {"scopes": scopes, "named_without_table": named, "outputs": outputs, "folders": folders, "root": root}
+    return {"scopes": scopes, "named_without_table": named, "outputs": outputs, "folders": folders, "root": root,
+            "chip": chip}
 
 
 def main(args):
@@ -676,13 +734,17 @@ def main(args):
     except (SwitchesError, BuildDirError, IMG.ImageError, OSError, KeyError) as e:
         print("FAIL R20: cannot read the build or its tables: %s" % e)
         return 1
-    print("R20 build switches: %s" % ", ".join(os.path.relpath(f, facts["root"]) for f in facts["folders"]))
+    print("R20 build switches: %s%s" % (", ".join(os.path.relpath(f, facts["root"]) for f in facts["folders"]),
+                                        ", chip %s" % facts["chip"] if facts.get("chip") else ""))
     for name, sc in sorted(facts["scopes"].items(), key=lambda kv: (kv[0] != PROJECT, kv[0])):
         if sc["table"] is None:
             print("  %s: %d tested, no table, not judged" % (name, len(sc["found"])))
             continue
-        t = sc["table"]
+        t, other = split_table(sc["table"], facts.get("chip"))
         print("  %s: %d tested, %d listed" % (name, len(sc["found"]), len(t)))
+        if other:
+            print("    for other chips only, so absent here: %s" % ", ".join(
+                "%s (%s)" % (s, ", ".join(sc["table"][s][CHIPS])) for s in other))
         for s in sorted(set(sc["found"]) | set(t)):
             print("    %-40s %-34s %s" % (s, (t.get(s) or {}).get("class", "UNLISTED"),
                                          ", ".join(sc["found"].get(s, ["(not tested)"])[:SHOW])))
