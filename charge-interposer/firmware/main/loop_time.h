@@ -39,14 +39,15 @@ enum LoopCause : uint16_t {
   LT_DIAG = 1u << 8,       // status frames sent or the diag line printed
   LT_STATUS = 1u << 9,     // the 5 s status block printed
   LT_PRINT = 1u << 10,     // this measurement's own line printed
+  LT_FORCED = 1u << 11,    // a forced fallback (shared/twai_port T20)
 };
-static const unsigned LT_CAUSE_COUNT = 11;
+static const unsigned LT_CAUSE_COUNT = 12;
 static const char* const LT_CAUSE_NAMES[LT_CAUSE_COUNT] = {
     "vbusoff", "cbusoff", "listen", "normal", "fallback", "refused",
-    "drain", "events", "diag", "status", "print"};
+    "drain", "events", "diag", "status", "print", "forced"};
 
 // The causes as names joined by '+', or "-" for none, into `out` (at least
-// LT_CAUSE_TEXT bytes: every name, 10 '+' and the NUL take 78). Returns
+// LT_CAUSE_TEXT bytes: every name, 11 '+' and the NUL take 85). Returns
 // `out`.
 static const unsigned LT_CAUSE_TEXT = 96;
 inline const char* loopCauseText(uint16_t causes, char* out) {
@@ -153,6 +154,39 @@ class LoopTime {
   uint32_t win_passes_;
   uint32_t passes_;
   LoopMax pass_win_, gap_win_, pass_boot_, gap_boot_;
+};
+
+// THE SERIAL COMMAND F<n>: 'F', 1 to 6 decimal digits, then CR or LF. It
+// arms the next n switches of the vehicle port to listen-only to fall back
+// (shared/twai_port T20); F0 disarms. The loop feeds one byte per pass, so
+// the work per pass stays bounded. 'F' starts a new command at any time.
+// Any other byte, a seventh digit, or an end with no digit drops the
+// command in progress.
+struct ForceCmd {
+  bool open;
+  uint8_t digits;
+  uint32_t n;
+
+  void clear() { open = false; digits = 0; n = 0; }
+
+  // One byte. True when a whole command ended; its count is then in `out`.
+  bool feed(int ch, uint32_t& out) {
+    if (ch == 'F') {
+      clear();
+      open = true;
+      return false;
+    }
+    if (!open) return false;
+    if (ch >= '0' && ch <= '9' && digits < 6) {
+      n = n * 10u + (uint32_t)(ch - '0');
+      digits++;
+      return false;
+    }
+    const bool done = (ch == '\r' || ch == '\n') && digits > 0;
+    if (done) out = n;
+    clear();
+    return done;
+  }
 };
 
 }  // namespace interposer

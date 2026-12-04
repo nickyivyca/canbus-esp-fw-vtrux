@@ -50,7 +50,13 @@ endif()
 # looptime, THE LOOP-TIME MEASUREMENT IMAGE (spec 2.3, the watchdog time T;
 # the charge-interposer reviewer, 2026-12-02): a bench image, never
 # released. The bridge with its passes timed; main/CMakeLists.txt sets its
-# one switch, INTP_LOOP_TIME. No shared component reads a switch from it.
+# switch INTP_LOOP_TIME. It also sets shared/twai_port's test-only switch
+# TWAI_PORT_FORCE_FALLBACK (shared/twai_port SPEC.md T20), which that
+# component's CMakeLists.txt reads from here, so the serial command F<n> can
+# force the vehicle port's fallback.
+if(INTP_VARIANT STREQUAL "looptime")
+    set(TWAI_PORT_FORCE_FALLBACK 1)
+endif()
 
 # COMPILE FLAGS GO IN RESPONSE FILES. arduino-esp32 brings about forty managed
 # components, each adding an include folder and a -fdebug-prefix-map to every
