@@ -639,6 +639,15 @@ same folder.
     stock-off switches are CMake options its CMake files turn into compile
     definitions, and its `main/Kconfig.projbuild` holds only upstream
     WiCAN's example menu (gen-inhibit/main `0c707e9`, read 2026-10-25).
+- **Entries in a shared component's table may name their chips:** user,
+  2026-12-03, in the gen-inhibit reviewer's session (option b of two). The
+  other option counted a listed symbol as still tested if any source file
+  of the component tests it, whether or not the build compiled that file.
+  - **Exposed by:** at `shared/main` tag `2026.12.02.2`, the check failed
+    every gen-inhibit ESP32-C3 release build on two `vtrux/twai_port`
+    entries, `RTC_NOINIT_ATTR` and `S3_PROBE_BUILD`, as no longer tested.
+    Only `twai_port_ll_esp32s3.c` tests them, and a C3 build does not
+    compile that file (gen-inhibit reviewer's reading, 2026-12-02).
 - **Status:** validated.
 
 ### R21. Board data

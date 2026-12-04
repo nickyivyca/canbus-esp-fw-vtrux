@@ -249,9 +249,14 @@ unless the code hash changes, which the reproducible test (R19) shows.
 
   A shared firmware component's switches are listed in its own table, by
   that component's owner, and the check applies that table in every release
-  build that uses the component. Like R18, the check runs on the finished
-  release build and any session may run it. Bench and dev builds are not
-  checked.
+  build that uses the component. An entry in a shared component's table
+  may name the chips it applies to, for example `esp32s3`. A release build
+  for a named chip applies the entry as above. A release build for any
+  other chip treats the entry as absent: the symbol fails as unlisted if
+  that build tests it, and the entry is not stale if that build does not
+  test it. An entry that names no chips applies to every chip. Like R18,
+  the check runs on the finished release build and any session may run
+  it. Bench and dev builds are not checked.
 
   **Build switches are CMake build options.** A project or a shared
   firmware component that needs a build switch makes it a CMake option, set
