@@ -10,7 +10,10 @@ batch 2aa50ae8/7cf30010), which prints once a second (firmware/README.md,
 
   looptime t=<ms> n=<passes> pass_us=<us> cause=<c> gap_us=<us>
     gap_cause=<c> boot_pass_us=<us> boot_cause=<c> boot_gap_us=<us>
-    boot_gap_cause=<c> setup_us=<us> cost_ns=<ns>
+    boot_gap_cause=<c> setup_us=<us> cost_ns=<ns> forced=<n> armed=<n>
+
+(forced= and armed= from 888c33da: the forced fallbacks since boot and the
+armings left; the cause "forced" too.)
 
 and once, at the end of setup(), "looptime build: setup_us=<us>
 cost_ns=<ns> ...". pass is loop() from entry to return, gap from one entry
@@ -53,10 +56,29 @@ Cases, each repeated (the counts are the constants below):
               normal and one to listen-only a cycle.
   control     then the filler on throughout for CONTROL_S, no event; read
               as CONTROL_WINDOWS windows.
-  fallback    the teardown fallback (twai_port T14). The bench cannot force
-              it with the product image; a line whose cause holds
-              "fallback" is read where one occurs, and with none the record
-              says "fallback not forced" (the reviewer's Q2, 2026-12-02).
+  fallback    the teardown fallback (twai_port T14) in the switch case,
+              unforced: a line whose cause holds "fallback" is read where
+              one occurs, and with none the record says "fallback not
+              forced" (the reviewer's Q2, 2026-12-02).
+  forced-held the forced fallback (twai_port T20, the looptime image of
+              charge-interposer main 888c33da): the serial command F<n>
+              arms the next n switches to listen-only to fall back; the
+              board answers "looptime force: armed=<n>". Nothing
+              acknowledges on the vehicle segment (Kvaser link down, PCAN
+              closed), and the charger stream (source 0xC0, FORCE_HELD_ID)
+              at 2,000 fps is bridged toward the vehicle, so the transmit
+              queue is full at each switch to listen-only: FORCED_N cycles
+              on for ON_S, off for OFF_S.
+  forced-none the switch case's schedule (the identifier at 2,000 fps on
+              the vehicle segment, the Kvaser acknowledging) for FORCED_N
+              cycles with no control, F<n> armed: nothing held at each
+              switch to listen-only, 2 s after the last charger frame.
+              Both forced cases: the charge-interposer reviewer's ruling,
+              2026-12-03; no saturating vehicle-side sender. F0 disarms
+              after each. Read: the looptime line's forced= rise, the lines
+              whose cause holds "forced", MODE's switches= rise. VOID: no
+              answer line, or an answer whose armed= is not n, or a looptime
+              line with no forced= field. NOT SHOWN: no rise of forced=.
 
 Per case: the largest gap_us and pass_us over the case's lines, each with
 its cause, the number of events (boots, bus-offs from the LOSS line's off=
@@ -93,7 +115,13 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
 sys.path.insert(0, HERE)
 
-CASES = ("boot-ack", "boot-noack", "busoff-veh", "busoff-chg", "switch", "control")
+CASES = ("boot-ack", "boot-noack", "busoff-veh", "busoff-chg", "switch", "control",
+         "forced-held", "forced-none")
+FORCED_N = 20              # forced switches to listen-only per forced case
+FORCE_HELD_ID = 0x0CFF01C0  # source 0xC0: the vehicle port goes normal
+FORCE_HELD_RATE = 2000.0
+ANSWER_S = 3.0             # the board's answer to F<n> comes within this
+FORCED_TAIL_S = 1.5        # the looptime line after the last switch comes within this
 BOOTS = 30
 BOOT_S = 8.0               # the status lines at t=5 s carry MODE's round=
 BUSOFF_N = 30
@@ -118,13 +146,14 @@ BUSOFF_COL = {"busoff-veh": (1, "vbusoff"), "busoff-chg": (2, "cbusoff")}
 LT_RE = re.compile(
     r"looptime t=(\d+) n=(\d+) pass_us=(\d+) cause=(\S+) gap_us=(\d+) "
     r"gap_cause=(\S+) boot_pass_us=(\d+) boot_cause=(\S+) boot_gap_us=(\d+) "
-    r"boot_gap_cause=(\S+) setup_us=(\d+) cost_ns=(\d+)")
+    r"boot_gap_cause=(\S+) setup_us=(\d+) cost_ns=(\d+)(?: forced=(\d+) armed=(\d+))?")
 LTB_RE = re.compile(r"looptime build: setup_us=(\d+) cost_ns=(\d+)")
+ARM_RE = re.compile(r"looptime force: armed=(\d+)")
 LOSS_RE = re.compile(r"LOSS veh\(.*?\boff=(\d+).*?\) chg\(.*?\boff=(\d+)")
 MODE_RE = re.compile(r"MODE veh=.*?\bswitches=(\d+).*?\bfallbacks=(\d+).*?\bround=(\d+)/(\d+)")
 BUILD_RE = re.compile(r"\bdiag .*\bbuild=([0-9a-f]{8})\b")
 RST_RE = re.compile(r"\brst:0x[0-9a-f]+")
-MARK_RE = re.compile(r"^# (SERIAL LOST|SERIAL BACK|RESET SENT)")
+MARK_RE = re.compile(r"^# (SERIAL LOST|SERIAL BACK|RESET SENT|FORCE SENT)")
 
 
 # ---- pure ---------------------------------------------------------------------
@@ -132,8 +161,10 @@ def parse(stamped):
     """SerialTap's stamped lines [(host, text)] -> dict of lists, each item
     (host, ...): lt (looptime lines as dicts), ltb (build lines), loss
     (veh_off, chg_off), mode (switches, fallbacks, round_ok, round_of),
-    build (8 hex), rst (the line), marks (the mark's text)."""
-    out = {k: [] for k in ("lt", "ltb", "loss", "mode", "build", "rst", "marks")}
+    build (8 hex), rst (the line), marks (the mark's text), arm (the
+    answer's armed=). A looptime line with no forced= field has forced and
+    armed None."""
+    out = {k: [] for k in ("lt", "ltb", "loss", "mode", "build", "rst", "marks", "arm")}
     for h, s in stamped:
         m = LT_RE.search(s)
         if m:
@@ -142,11 +173,17 @@ def parse(stamped):
                 h=h, t=int(g[0]), n=int(g[1]), pass_us=int(g[2]), cause=g[3],
                 gap_us=int(g[4]), gap_cause=g[5], boot_pass_us=int(g[6]),
                 boot_cause=g[7], boot_gap_us=int(g[8]), boot_gap_cause=g[9],
-                setup_us=int(g[10]), cost_ns=int(g[11])))
+                setup_us=int(g[10]), cost_ns=int(g[11]),
+                forced=None if g[12] is None else int(g[12]),
+                armed=None if g[13] is None else int(g[13])))
             continue
         m = LTB_RE.search(s)
         if m:
             out["ltb"].append((h, int(m.group(1)), int(m.group(2))))
+            continue
+        m = ARM_RE.search(s)
+        if m:
+            out["arm"].append((h, int(m.group(1))))
             continue
         m = LOSS_RE.search(s)
         if m:
@@ -321,7 +358,8 @@ def control_case(p, c0, c1, k=CONTROL_WINDOWS):
         lines += wl
         parts.append(summarise("control %d" % (i + 1), wl, round(b - a), "s"))
     s = summarise("control", lines, round(c1 - c0), "s")
-    ev = [ln for ln in lines for c in ("listen", "normal", "vbusoff", "cbusoff", "fallback")
+    ev = [ln for ln in lines for c in ("listen", "normal", "vbusoff", "cbusoff", "fallback",
+                                       "forced")
           if c in ln["cause"].split("+") + ln["gap_cause"].split("+")]
     s["text"] += "; lines with an event cause: %d" % len(ev)
     s["parts"] = parts
@@ -335,13 +373,56 @@ def fallback_note(p, w0, w1):
     lines = with_cause(covered(p["lt"], w0, w1), "fallback")
     n = growth(p["mode"], 2, w0, w1)
     if not lines and not n:
-        return ("fallback: fallback not forced (no line with cause fallback, MODE "
-                "fallbacks= +%s); T's basis does not cover it from this run"
+        return ("fallback: fallback not forced in the switch case (no line with cause "
+                "fallback, MODE fallbacks= +%s); the forced cases cover it where they ran"
                 % ("-" if n is None else n)), False
     return ("fallback: %d lines with cause fallback, MODE fallbacks= +%s; largest gap %s, "
             "largest pass %s" % (len(lines), "-" if n is None else n,
                                  fmt(largest(lines, "gap_us", "gap_cause")),
                                  fmt(largest(lines, "pass_us", "cause")))), True
+
+
+def force_cmd(n):
+    """The serial command that arms the next n switches to listen-only to
+    fall back (firmware/README.md, "looptime"): 'F', 1 to 6 digits, then
+    a newline. F0 disarms."""
+    if not 0 <= n <= 999999:
+        raise ValueError("F<n>: n %d is not 0..999999" % n)
+    return ("F%d\n" % n).encode("ascii")
+
+
+def forced_case(name, p, sent_h, n, w0, w1):
+    """A forced case: F<n> sent at host time sent_h, the switches over
+    [w0, w1]. -> (summary, faults). Faults (VOID): no answer line within
+    ANSWER_S of sent_h, an answer whose armed= is not n, a looptime line in
+    the window with no forced= field. forced = the rise of the looptime
+    line's forced= over the window; NOT SHOWN (shown False) with no rise.
+    The figures over all lines in the window, and over the lines whose
+    cause holds "forced"."""
+    faults = []
+    ans = [a for a in p["arm"] if sent_h <= a[0] <= sent_h + ANSWER_S]
+    if not ans:
+        faults.append("%s: no \"looptime force: armed=\" answer within %.0f s of F%d"
+                      % (name, ANSWER_S, n))
+    elif ans[0][1] != n:
+        faults.append("%s: the answer to F%d is armed=%d" % (name, n, ans[0][1]))
+    lines = covered(p["lt"], w0, w1)
+    if any(ln["forced"] is None for ln in lines):
+        faults.append("%s: a looptime line with no forced= field: not a T20 image" % name)
+    rows = [(ln["h"], ln["forced"]) for ln in p["lt"] if ln["forced"] is not None]
+    forced = growth(rows, 1, w0, w1)
+    sw = growth(p["mode"], 1, w0, w1)
+    s = summarise(name, lines, forced, "forced fallbacks (looptime forced=)")
+    fl = with_cause(lines, "forced")
+    s["text"] += "; MODE switches= +%s; %d lines with forced, their largest gap %s, " \
+                 "largest pass %s; armed= at the end %s" % (
+                     "-" if sw is None else sw, len(fl),
+                     fmt(largest(fl, "gap_us", "gap_cause")),
+                     fmt(largest(fl, "pass_us", "cause")),
+                     lines[-1]["armed"] if lines else "-")
+    s["shown"] = bool(forced)
+    s["forced_lines"] = len(fl)
+    return s, faults
 
 
 def image_fault(p, want_build):
@@ -586,26 +667,119 @@ def run_busoff_chg(run, kvaser_link, a, faults):
                     pass
 
 
-def run_switch_control(run, kvaser_link, a, faults):
-    """bench_switch_loss's schedule, then the control. -> (sched dict)."""
+def make_tap(R, port, path):
+    """run_scenario's SerialTap that can also send a command line on the
+    board's port (send_cmd): the port the reader thread opened, its latest
+    after a re-enumeration."""
+    class CmdTap(R.SerialTap):
+        ser = None
+
+        def _open(self, first):
+            s = R.SerialTap._open(self, first)
+            self.ser = s
+            return s
+
+        def send_cmd(self, data):
+            """A "FORCE SENT" mark, then data on the port. -> the mark's
+            host time; None if the port is not open."""
+            if self.ser is None:
+                return None
+            h = self._mark("FORCE SENT %s" % data.decode("ascii").strip())
+            self.ser.write(data)
+            self.ser.flush()
+            return h
+    return CmdTap(port, 115200, path)
+
+
+def arm(run, tap, n, faults):
+    """F<n> on the board's port. -> its host time; a fault and _Stop if the
+    port is not open."""
+    h = tap.send_cmd(force_cmd(n))
+    if h is None:
+        faults.append("F%d not sent: the board's port is not open" % n)
+        raise _Stop()
+    run.note("F%d sent" % n)
+    time.sleep(ANSWER_S)
+    return h
+
+
+def run_forced_held(run, tap, kvaser_link, a, faults):
+    """forced-held: nothing acknowledging on the vehicle segment, the
+    charger stream at FORCE_HELD_RATE in a.forced_n cycles, F<n> armed
+    before and F0 after. -> (sent_h, w0, w1)."""
+    import bench_mcp_reset as MR
+    chg = cdr = st = None
+    t0 = time.time()
+    try:
+        try:
+            run.note("kvaser link (down, nothing acknowledging; PCAN closed): %s"
+                     % kvaser_link.set_link(False))
+        except kvaser_link.LinkError as e:
+            faults.append(kvaser_link.link_void(e, t0, time.time()))
+            raise _Stop()
+        chg = MR.open_innomaker(500000)[0]
+        cdr = Drain(chg)                   # its echoes read, or its sends stall
+        sent_h = arm(run, tap, a.forced_n, faults)
+        w0 = time.perf_counter()
+        tot = [0, 0]
+        for _ in range(a.forced_n):
+            st = Stream(chg, FORCE_HELD_ID, FORCE_HELD_RATE, burst=8)
+            time.sleep(ON_S)
+            st.stop()
+            tot[0] += st.sent
+            tot[1] += st.failed
+            st = None
+            time.sleep(OFF_S)
+        w1 = time.perf_counter()
+        arm(run, tap, 0, faults)
+        run.note("forced-held: charger stream 0x%08X at %d fps, %d cycles: %d sent, %d failed"
+                 % (FORCE_HELD_ID, FORCE_HELD_RATE, a.forced_n, tot[0], tot[1]))
+        return sent_h, w0, w1
+    finally:
+        for x in (st, cdr):
+            if x is not None:
+                x.stop()
+        if chg is not None:
+            try:
+                chg.shutdown()
+            except Exception:                              # noqa: BLE001
+                pass
+
+
+def run_forced_none(run, tap, kvaser_link, a, faults):
+    """forced-none: the switch case's schedule for a.forced_n cycles, no
+    control, F<n> armed before and F0 after. -> (sent_h, sched)."""
+    sent_h = arm(run, tap, a.forced_n, faults)
+    sched = run_switch_control(run, kvaser_link, a, faults, cycles=a.forced_n,
+                               control_s=0.0, tag="forced_none")
+    arm(run, tap, 0, faults)
+    return sent_h, sched
+
+
+def run_switch_control(run, kvaser_link, a, faults, cycles=None, control_s=None,
+                       tag="switch"):
+    """bench_switch_loss's schedule (cycles, a.cycles by default), then the
+    control (control_s, a.control_s by default). -> (sched dict)."""
     import multiprocessing as mp
     import bench_hold12 as H
     import bench_switch_loss as SL
+    cycles = a.cycles if cycles is None else cycles
+    control_s = a.control_s if control_s is None else control_s
     t0 = time.time()
     try:
         run.note("kvaser link (acknowledging): %s" % kvaser_link.set_link(True))
     except kvaser_link.LinkError as e:
         faults.append(kvaser_link.link_void(e, t0, time.time()))
         raise _Stop()
-    switch_s = a.cycles * (ON_S + OFF_S)
-    total = 1.0 + switch_s + a.control_s + 2.0
+    switch_s = cycles * (ON_S + OFF_S)
+    total = 1.0 + switch_s + control_s + 2.0
     ctx = mp.get_context("spawn")
     go, done = ctx.Event(), ctx.Event()
     fgo, fready, fstop = ctx.Event(), ctx.Event(), ctx.Event()
-    rows_path = os.path.join(a.out, "switch_charger_rows.txt")
-    sent_path = os.path.join(a.out, "switch_identifier_sent.json")
+    rows_path = os.path.join(a.out, "%s_charger_rows.txt" % tag)
+    sent_path = os.path.join(a.out, "%s_identifier_sent.json" % tag)
     pf = ctx.Process(target=SL.proc_filler_sched, args=(
-        fgo, fready, rows_path, a.cycles, ON_S, OFF_S, a.control_s, fstop))
+        fgo, fready, rows_path, cycles, ON_S, OFF_S, control_s, fstop))
     pv = ctx.Process(target=H.proc_identifier, args=(go, done, sent_path, total))
     pf.start()
     pv.start()
@@ -668,7 +842,7 @@ def bench(a):
                                            os.path.abspath(a.image), erase=False):
             faults.append("the looptime image was not flashed")
             raise _Stop()
-        tap = R.SerialTap(a.port, 115200, os.path.join(a.out, "serial.txt"))
+        tap = make_tap(R, a.port, os.path.join(a.out, "serial.txt"))
         tap.start()
         time.sleep(3.0)
         prev = tap.reset_host_t
@@ -684,6 +858,10 @@ def bench(a):
                 win[c] = run_busoff_chg(run, kvaser_link, a, faults)
             elif c == "switch":
                 win[c] = run_switch_control(run, kvaser_link, a, faults)
+            elif c == "forced-held":
+                win[c] = run_forced_held(run, tap, kvaser_link, a, faults)
+            elif c == "forced-none":
+                win[c] = run_forced_none(run, tap, kvaser_link, a, faults)
             time.sleep(3.0)
         del prev
     except _Stop:
@@ -731,6 +909,15 @@ def bench(a):
                 for part in ct["parts"]:
                     run.note("  " + part["text"])
                 results.append("MEASURED %s" % ct["text"])
+            elif c in ("forced-held", "forced-none"):
+                if c == "forced-held":
+                    sent_h, w0, w1 = win[c]
+                else:
+                    sent_h, sc = win[c]
+                    w0, w1 = sc["starts"][0] - 0.5, sc["control"][0]
+                s, ff = forced_case(c, p, sent_h, a.forced_n, w0, w1 + FORCED_TAIL_S)
+                faults += ff
+                results.append(("MEASURED %s" if s["shown"] else "NOT SHOWN %s") % s["text"])
     for r in results:
         run.note(r)
     for f in faults:
@@ -742,12 +929,15 @@ def bench(a):
 
 
 # ---- self-test ----------------------------------------------------------------
-def _lt(h, t, gap, gcause="-", pas=None, cause="-", bgap=None, bcause="-", setup=40000):
+def _lt(h, t, gap, gcause="-", pas=None, cause="-", bgap=None, bcause="-", setup=40000,
+        forced=None, armed=0):
     return (h, "looptime t=%d n=1000 pass_us=%d cause=%s gap_us=%d gap_cause=%s "
                "boot_pass_us=%d boot_cause=%s boot_gap_us=%d boot_gap_cause=%s "
-               "setup_us=%d cost_ns=120" % (t, gap - 5 if pas is None else pas, cause, gap,
-                                            gcause, gap - 5 if pas is None else pas, cause,
-                                            gap if bgap is None else bgap, bcause, setup))
+               "setup_us=%d cost_ns=120%s" % (
+                   t, gap - 5 if pas is None else pas, cause, gap,
+                   gcause, gap - 5 if pas is None else pas, cause,
+                   gap if bgap is None else bgap, bcause, setup,
+                   "" if forced is None else " forced=%d armed=%d" % (forced, armed)))
 
 
 def _boot(t0, rnd, setup=40000, renum=True, gaps=(900, 2100, 800), bgap=2300):
@@ -910,6 +1100,90 @@ def self_test():
     ok(image_fault(parse([(2, "diag st=X build=1a2b3c4d schema=5")]), "1a2b3c4d") is not None,
        "image_fault: no looptime line is a fault")
 
+    # the forced fallback: the line's forced= and armed=, the answer, the mark
+    p = parse([_lt(1.0, 1000, 700, forced=3, armed=17), _lt(2.0, 2000, 700),
+               (2.5, "looptime force: armed=20"), (2.4, "# FORCE SENT F20")])
+    ok(p["lt"][0]["forced"] == 3 and p["lt"][0]["armed"] == 17,
+       "parse: forced= and armed= on the looptime line")
+    ok(p["lt"][1]["forced"] is None and p["lt"][1]["gap_us"] == 700,
+       "parse: a line with no forced= field still read, forced None")
+    ok(p["arm"] == [(2.5, 20)] and p["marks"] == [(2.4, "FORCE SENT F20")],
+       "parse: the answer's armed= and the FORCE SENT mark")
+    ok(force_cmd(20) == b"F20\n" and force_cmd(0) == b"F0\n",
+       "force_cmd: F, the digits, a newline")
+    for bad in (-1, 1000000):
+        try:
+            force_cmd(bad)
+            ok(False, "force_cmd: n %d refused" % bad)
+        except ValueError:
+            ok(True, "force_cmd: n %d refused" % bad)
+    st = [_lt(9.0, 9000, 600, forced=0, armed=0), (9.1, "# FORCE SENT F2"),
+          (9.2, "looptime force: armed=2"), _mode(9.5, 4, 0),
+          _lt(10.0, 10000, 700, "normal", forced=0, armed=2),
+          _lt(11.0, 11000, 5200, "forced+listen", 4900, "forced", forced=1, armed=1),
+          _mode(11.5, 6, 0), _lt(12.0, 12000, 800, "normal", forced=1, armed=1),
+          _lt(13.0, 13000, 4800, "forced+listen", forced=2, armed=0), _mode(13.5, 8, 0)]
+    p = parse(st)
+    s, ff = forced_case("forced-held", p, 9.1, 2, 9.5, 13.6)
+    ok(not ff and s["shown"] and s["events"] == 2 and s["forced_lines"] == 2,
+       "forced_case: two forced fallbacks from forced=, two forced lines (%s %s)" % (ff, s["text"]))
+    ok(s["gap"][:2] == (5200, "forced+listen") and "largest pass 4900 us (forced)" in s["text"]
+       and "MODE switches= +4" in s["text"] and "armed= at the end 0" in s["text"],
+       "forced_case: the largest gap and pass, switches, armed at the end (%s)" % s["text"])
+    s, ff = forced_case("forced-none", p, 9.1, 3, 9.5, 13.6)
+    ok(len(ff) == 1 and "armed=2" in ff[0], "forced_case: an answer not n is VOID (%s)" % ff)
+    s, ff = forced_case("forced-none", parse([x for x in st if "force:" not in x[1]]),
+                        9.1, 2, 9.5, 13.6)
+    ok(len(ff) == 1 and "no \"looptime force" in ff[0], "forced_case: no answer is VOID")
+    s, ff = forced_case("forced-none", parse([x for x in st if "force:" not in x[1]] +
+                                             [(15.0, "looptime force: armed=2")]),
+                        9.1, 2, 9.5, 13.6)
+    ok(len(ff) == 1, "forced_case: an answer after ANSWER_S does not count")
+    s, ff = forced_case("forced-held", parse(st[:3] + [
+        _lt(10.0, 10000, 700, "normal", forced=0, armed=2),
+        _lt(11.0, 11000, 900, "listen", forced=0, armed=2)]), 9.1, 2, 9.5, 11.6)
+    ok(not ff and not s["shown"], "forced_case: no rise of forced= is NOT SHOWN")
+    s, ff = forced_case("forced-held", parse(st[:3] + [_lt(10.0, 10000, 700),
+                                                        _lt(11.0, 11000, 700)]),
+                        9.1, 2, 9.5, 11.6)
+    ok(any("no forced= field" in f for f in ff), "forced_case: a line with no forced= is VOID")
+    # make_tap: the command goes on the port the reader opened, after its mark
+    class _Ser(object):
+        def __init__(self):
+            self.out = []
+
+        def write(self, b):
+            self.out.append(("write", bytes(b)))
+
+        def flush(self):
+            pass
+
+    class _Base(object):
+        def __init__(self, port, baud, path):
+            self.marks = []
+
+        def _open(self, first):
+            return _Ser()
+
+        def _mark(self, text):
+            self.marks.append(text)
+            return 42.0
+
+    class _R(object):
+        SerialTap = _Base
+    tp = make_tap(_R, "port", "path")
+    ok(tp.send_cmd(b"F5\n") is None, "make_tap: no command before the port is open")
+    s1 = tp._open(True)
+    s2 = tp._open(False)               # a re-enumeration: the new port is used
+    ok(tp.send_cmd(b"F5\n") == 42.0 and s2.out == [("write", b"F5\n")] and not s1.out
+       and tp.marks == ["FORCE SENT F5"],
+       "make_tap: the mark, then the command on the latest port (%s %s)" % (s2.out, tp.marks))
+
+    p = parse([_lt(100.0 + i, 1000 * i + 1000, 500) for i in range(5)] +
+              [_lt(105.0, 6000, 500, "forced", forced=1)])
+    ok(control_case(p, 100.0, 106.0)["events_seen"] == 1,
+       "control_case: a line with cause forced is an event")
+
     print("SELF-TEST %s (%d failure(s))" % ("OK" if not fails else "FAILED", len(fails)))
     return 1 if fails else 0
 
@@ -961,6 +1235,41 @@ MUTANTS = [
     ("image_fault: the build id not checked",
      "    if want_build is not None and builds != [want_build]:", "    if False:"),
     ("image_fault: no looptime line accepted", "    if not p[\"lt\"]:", "    if False:"),
+    ("parse: forced= read as armed=",
+     "                forced=None if g[12] is None else int(g[12]),",
+     "                forced=None if g[12] is None else int(g[13]),"),
+    ("parse: forced= required on the looptime line",
+     "cost_ns=(\\d+)(?: forced=(\\d+) armed=(\\d+))?\")",
+     "cost_ns=(\\d+) forced=(\\d+) armed=(\\d+)\")"),
+    ("parse: the answer line not read", "ARM_RE = re.compile(r\"looptime force: armed=(\\d+)\")",
+     "ARM_RE = re.compile(r\"looptime forced: armed=(\\d+)\")"),
+    ("force_cmd: no newline", "    return (\"F%d\\n\" % n).encode(\"ascii\")",
+     "    return (\"F%d\" % n).encode(\"ascii\")"),
+    ("force_cmd: n not bounded", "    if not 0 <= n <= 999999:", "    if False:"),
+    ("forced_case: no answer accepted", "    if not ans:\n        faults.append(",
+     "    if False:\n        faults.append("),
+    ("forced_case: the answer's armed= not checked", "    elif ans[0][1] != n:",
+     "    elif False:"),
+    ("forced_case: an answer at any time",
+     "    ans = [a for a in p[\"arm\"] if sent_h <= a[0] <= sent_h + ANSWER_S]",
+     "    ans = [a for a in p[\"arm\"] if sent_h <= a[0]]"),
+    ("forced_case: a line with no forced= accepted",
+     "    if any(ln[\"forced\"] is None for ln in lines):", "    if False:"),
+    ("forced_case: always shown", "    s[\"shown\"] = bool(forced)", "    s[\"shown\"] = True"),
+    ("forced_case: switches counted as forced fallbacks",
+     "    s = summarise(name, lines, forced, \"forced fallbacks (looptime forced=)\")",
+     "    s = summarise(name, lines, sw, \"forced fallbacks (looptime forced=)\")"),
+    ("forced_case: forced lines not filtered", "    fl = with_cause(lines, \"forced\")",
+     "    fl = lines"),
+    ("make_tap: the first port kept after a re-enumeration",
+     "            self.ser = s\n            return s",
+     "            self.ser = self.ser or s\n            return s"),
+    ("make_tap: the command not written", "            self.ser.write(data)\n",
+     "            pass\n"),
+    ("control_case: forced not an event cause",
+     "    ev = [ln for ln in lines for c in (\"listen\", \"normal\", \"vbusoff\", \"cbusoff\", \"fallback\",\n"
+     "                                       \"forced\")",
+     "    ev = [ln for ln in lines for c in (\"listen\", \"normal\", \"vbusoff\", \"cbusoff\", \"fallback\")"),
 ]
 
 
@@ -983,6 +1292,7 @@ def main(argv=None):
     r.add_argument("--busoff-n", type=int, default=BUSOFF_N)
     r.add_argument("--cycles", type=int, default=SW_CYCLES)
     r.add_argument("--control-s", type=float, default=CONTROL_S)
+    r.add_argument("--forced-n", type=int, default=FORCED_N)
     r.add_argument("--baud", type=int, default=460800)
     r.add_argument("--esptool-argv")
     a = ap.parse_args(argv)
