@@ -16,6 +16,8 @@
     "fautopid": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON", "WICAN_FEATURE_AUTOPID": "ON"},
     "frealdash": {"WICAN_FEATURE_REALDASH": "ON"},
     "fall": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON", "WICAN_FEATURE_AUTOPID": "ON", "WICAN_FEATURE_REALDASH": "ON"},
-    "fslcan": {"WICAN_SLCAN_COMMANDS": "ON"}
+    "fslcan": {"WICAN_SLCAN_COMMANDS": "ON"},
+    "s3probe": {"TWAI_PORT_S3_PROBE": "1"},
+    "forcefb": {"TWAI_PORT_FORCE_FALLBACK": "1"}
   }
 }

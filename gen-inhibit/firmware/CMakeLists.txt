@@ -15,7 +15,8 @@ cmake_minimum_required(VERSION 3.5)
 # two files on the command line (README.md). This must come before the
 # include below, which reads SDKCONFIG.
 if(OTA_HEALTH_FAULT_INJECT OR RESTART_GUARD_TEST OR TWAI_PORT_TXABORT_PROBE
-   OR GI_INSTRUMENT_RXQ OR GI_INSTRUMENT_ABORTWIN)
+   OR GI_INSTRUMENT_RXQ OR GI_INSTRUMENT_ABORTWIN
+   OR TWAI_PORT_S3_PROBE OR TWAI_PORT_FORCE_FALLBACK)
     set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig")
     set(SDKCONFIG_DEFAULTS
         "${CMAKE_CURRENT_LIST_DIR}/sdkconfig;${CMAKE_CURRENT_LIST_DIR}/sdkconfig.log_info")
