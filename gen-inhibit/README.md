@@ -70,7 +70,7 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   in it are sent to the implementor to change.
 - `gen-inhibit/vtrux_tools.py`: **starts the shared build tooling**
   (`shared/tools`, on `shared/main`) at the version this project pins in
-  `gen-inhibit/firmware/shared_pins.json`, from its read-only checkout
+  `gen-inhibit/firmware/shared_pins.json`, from its checkout
   `../shared-<tag>/` beside the worktree's root (shared/tools SPEC R23):
   `release` (a release build and its record, that spec's section 3);
   `build` (a dev build of a variant, R31, in `gen-inhibit/firmware/build/<variant>`;
@@ -86,23 +86,25 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   and if the checkout is missing it refuses and prints the command that
   creates it; every check of the pin is the pinned tooling's own, through
   git (shared/tools R23) since the pin moved to 2026.12.02.2 (2026-12-02). It
-  keeps bytecode out of the checkout. Before any command it refuses if the
-  `shared/twai_port` pin's tag and `vtrux/twai_port`'s version in
-  `firmware/main/idf_component.yml` differ, or either is missing.
+  keeps bytecode out of the checkout. Before any command it refuses if any of the four paired pins
+  (`shared/twai_port`, `shared/boards/wican_v3`, `shared/wican`,
+  `shared/diag`) has a tag that differs from its dependency's version in
+  `firmware/main/idf_component.yml`, or either side is missing (since
+  2026-12-03; before, `shared/twai_port` only).
   `tools/prod_build.py` and its tests retired at port step 0 (spec 12.3 item
   3, user, 2026-10-25).
 - `gen-inhibit/test_vtrux_tools.py`: the implementor's self-test of
   `vtrux_tools.py`, on a copy of it in a scratch worktree laid out as this
   repo is: no pin, a pin with no tag, a pin anywhere but
   `gen-inhibit/firmware/` (not read), a missing checkout (the refusal names
-  the command), and a stand-in checkout whose command line gets the
+  the command, with no chmod), and a stand-in checkout whose command line gets the
   arguments and keeps no `__pycache__`; `release` and `build` get
   `--project` with `gen-inhibit/firmware/` unless they name one, and
   nothing is added to the other commands (`check-env`, `image`, `digest`).
-  The `shared/twai_port` pin cases: tags that differ, no pin and no
-  manifest version are each refused before the checkout's code runs, on a
-  manifest stand-in with the real layout; `RealTwaiPin` runs the check on
-  the real files.
+  The paired pin cases, for each of the four entries: the pin moved alone,
+  the dependency moved alone, no pin and no dependency are each refused
+  before the checkout's code runs, on a manifest stand-in with the real
+  layout; `RealPairedPins` runs the check on the real files.
   `RealVariants` runs the pinned tooling's own dev build on the real
   `vtrux_build.json`, with `idf.py` and ninja replaced by recorders: the
   variant list is exactly the bench set, each variant reaches `idf.py` with
@@ -120,7 +122,9 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   2026-11-25). The `shared/twai_port` entry (2026-12-02) is the
   implementor's, because it must name the firmware's own `vtrux/twai_port`
   version; the harness reads it to check the checkout it loads
-  `probe_analysis/` from (R23). A pin moves only on a batch from the
+  `probe_analysis/` from (R23). The `shared/boards/wican_v3`, `shared/wican`
+  and `shared/diag` entries (2026-12-03) are the implementor's, for the same
+  reason; the tester's pin checks read them (port step 4 item 6). A pin moves only on a batch from the
   reviewer, since moving it is also the decision to re-test (port plan goal
   12).
 
