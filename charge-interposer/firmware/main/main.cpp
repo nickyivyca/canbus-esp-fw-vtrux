@@ -210,12 +210,23 @@ static PortView charger(CHARGER_PORT, mcp2515_port_clock, chargerRead);
 // healthy board or not (8.3's existing lines are unchanged):
 //   looptime t=<ms> n=<passes> pass_us=<us> cause=<c> gap_us=<us>
 //   gap_cause=<c> boot_pass_us=<us> boot_cause=<c> boot_gap_us=<us>
-//   boot_gap_cause=<c> setup_us=<us> cost_ns=<ns>
+//   boot_gap_cause=<c> setup_us=<us> cost_ns=<ns> forced=<n> armed=<n>
 // n, pass_us and gap_us are since the last line; boot_* since boot. <c> is
-// loop_time.h's cause names joined by '+', or '-'.
+// loop_time.h's cause names joined by '+', or '-'. forced is the forced
+// fallbacks since boot, armed the armings left (below).
+//
+// THE FORCED FALLBACK (shared/twai_port T20): the bench cannot make a
+// switch to listen-only fall back, so this build sets the port's switch
+// TWAI_PORT_FORCE_FALLBACK (firmware/CMakeLists.txt). The serial command
+// F<n>, then Enter, arms the next n switches to listen-only to fall back;
+// F0 disarms (loop_time.h, ForceCmd). The port counts a forced fallback
+// apart from switch_fallbacks, and a pass with one has the cause "forced".
 #ifdef INTP_LOOP_TIME
 #ifdef INTP_NO_SERIAL
 #error "INTP_LOOP_TIME prints on serial: it cannot be built with INTP_NO_SERIAL"
+#endif
+#if !(defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK)
+#error "INTP_LOOP_TIME needs shared/twai_port's TWAI_PORT_FORCE_FALLBACK (firmware/CMakeLists.txt)"
 #endif
 static const uint32_t LT_INTERVAL_MS = 1000;
 static const uint32_t LT_COST_PASSES = 1000;
@@ -223,6 +234,8 @@ static LoopTime intp_lt;
 static BusOffSeen lt_veh_seen = {false, false, 0};
 static BusOffSeen lt_chg_seen = {false, false, 0};
 static uint32_t lt_fallbacks_seen = 0;
+static uint32_t lt_forced_seen = 0;
+static ForceCmd lt_force_cmd = {false, 0, 0};
 static uint32_t lt_setup_us = 0;
 static uint32_t lt_cost_ns = 0;
 static uint32_t last_lt_ms = 0;
@@ -244,7 +257,8 @@ static void ltFinish(LoopTime& lt, BusOffSeen& veh, BusOffSeen& chg,
 // line to its destruction at either return. The end time is read first, so
 // what follows it is in the gap, not the pass: on a pass that switched the
 // vehicle port, a fresh status read tells a fallback (twai_port T14,
-// switch_fallbacks), a cost only those passes pay.
+// switch_fallbacks), and the port's forced count a forced one (T20), a
+// cost only those passes pay.
 struct LoopPassTimer {
   LoopPassTimer() { intp_lt.begin(esp_timer_get_time()); }
   ~LoopPassTimer() {
@@ -253,6 +267,9 @@ struct LoopPassTimer {
       const uint32_t fb = vehicle.status().switch_fallbacks;
       if (fb != lt_fallbacks_seen) intp_lt.cause(LT_FALLBACK);
       lt_fallbacks_seen = fb;
+      const uint32_t forced = twai_port_forced_fallbacks();
+      if (forced != lt_forced_seen) intp_lt.cause(LT_FORCED);
+      lt_forced_seen = forced;
     }
     ltFinish(intp_lt, lt_veh_seen, lt_chg_seen, now_us);
   }
@@ -279,7 +296,8 @@ static void ltPrint(uint32_t t_ms) {
       bgc[LT_CAUSE_TEXT];
   INTP_PRINTF("looptime t=%lu n=%lu pass_us=%lu cause=%s gap_us=%lu "
               "gap_cause=%s boot_pass_us=%lu boot_cause=%s boot_gap_us=%lu "
-              "boot_gap_cause=%s setup_us=%lu cost_ns=%lu\n",
+              "boot_gap_cause=%s setup_us=%lu cost_ns=%lu forced=%lu "
+              "armed=%lu\n",
               (unsigned long)t_ms, (unsigned long)intp_lt.windowPasses(),
               (unsigned long)intp_lt.passWindow().us,
               loopCauseText(intp_lt.passWindow().cause, pc),
@@ -289,7 +307,9 @@ static void ltPrint(uint32_t t_ms) {
               loopCauseText(intp_lt.passBoot().cause, bpc),
               (unsigned long)intp_lt.gapBoot().us,
               loopCauseText(intp_lt.gapBoot().cause, bgc),
-              (unsigned long)lt_setup_us, (unsigned long)lt_cost_ns);
+              (unsigned long)lt_setup_us, (unsigned long)lt_cost_ns,
+              (unsigned long)twai_port_forced_fallbacks(),
+              (unsigned long)twai_port_force_left());
   intp_lt.resetWindow();
 }
 #else
@@ -1217,6 +1237,7 @@ void setup() {
   // first line a second from here.
   lt_setup_us = (uint32_t)(esp_timer_get_time() - lt_setup_t0);
   lt_fallbacks_seen = vehicle.status().switch_fallbacks;
+  lt_forced_seen = twai_port_forced_fallbacks();
   lt_cost_ns = ltMeasureCost();
   INTP_PRINTF("looptime build: setup_us=%lu cost_ns=%lu (per pass, %lu passes)\n",
               (unsigned long)lt_setup_us, (unsigned long)lt_cost_ns,
@@ -1242,6 +1263,15 @@ void loop() {
   if ((uint32_t)(t_ms - last_lt_ms) >= LT_INTERVAL_MS) {
     last_lt_ms = t_ms;
     ltPrint(t_ms);
+  }
+  // F<n> (above): one byte per pass, as the witness reads its commands, so
+  // the work per pass stays bounded. The answer line confirms the arming.
+  if (Serial.available() > 0) {
+    uint32_t n = 0;
+    if (lt_force_cmd.feed(Serial.read(), n)) {
+      twai_port_force_fallback(n);
+      INTP_PRINTF("looptime force: armed=%lu\n", (unsigned long)n);
+    }
   }
 #endif
 
