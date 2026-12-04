@@ -1,20 +1,34 @@
 """Implementor self-test of can_tools_pin.py: gen-inhibit's canbench is the
 can-tools commit can_tools_pin.json pins, or it is refused. Not evidence.
 
-    py -3.14 -B gen-inhibit/tools/test_can_tools_pin.py
+    python3.13 -B gen-inhibit/tools/test_can_tools_pin.py
+    python3.13 -B gen-inhibit/tools/test_can_tools_pin.py --mutants
 
 A stand-in can-tools clone is a real git repo made in this run's own folder,
 gi_paths.scratch("can-tools-pin-test") under the worktree's scratch/, removed
 when the run ends, pass or fail (AGENTS.md "Removing scratch"), with three
-commits: one
-with no canbench/, the pinned one, and a later one checked out as HEAD with
-an edit left in its working tree, so a canbench taken from the clone's HEAD
-or working tree instead of the pin shows. The pinned commit carries a
-`* text eol=crlf` .gitattributes, so a checkout-style export (which converts)
-is told apart from the raw blobs. A planted worktree (a folder with a .git
-file) and a pins file go beside it. No network is needed. The real pin is
-checked against $CAN_TOOLS_DIR when it is set, and reported as skipped when
-not. fixture() and pointed() are also used by test_vehicle_runner_root.py.
+commits: one with no canbench/, the pinned one, and a later one checked out
+as HEAD with an edit left in its working tree, so a canbench taken from the
+clone's HEAD or working tree instead of the pin shows. The pinned commit
+carries a `* text eol=crlf` .gitattributes, so a checkout-style export
+(which converts) is told apart from the raw blobs. Beside it, a planted
+worktree (a folder with a .git file) holds the pins file, since R35 puts
+scratch/can-tools/ in the pins file's worktree. No network is needed. The
+real pin is checked against $CAN_TOOLS_DIR when it is set, and reported as
+skipped when not. fixture() and pointed() are also used by
+test_vehicle_runner_root.py.
+
+From 2026-12-04 can_tools_pin.py is a wrapper over the pinned shared/tools'
+vtrux_pins.cantools (R35), so these cases run the shared code. The real
+shared/tools pin and its checkout ../shared-<tag>/ must pass gi_core_pin's
+check. The vtrux_pins path has its own cases: vtrux_pins.cantools is the
+checked shared/tools folder's, with sys.path unchanged; a vtrux_pins from
+elsewhere is refused, and one use_tools() loaded is kept; a "gi_core_pin"
+another tool planted is not used; and a stand-in for can_tools_pin's own
+gi_core_pin shows that its refusal refuses and its folder is where vtrux_pins
+is taken from. --mutants is their can-fail: each edit of can_tools_pin.py in
+MUTANTS, in a copy under scratch/, must fail this file's run there, and the
+unmutated copy must pass.
 """
 
 import contextlib
@@ -116,7 +130,9 @@ def fixture(base, files=None):
     os.makedirs(wt)
     with open(os.path.join(wt, ".git"), "w") as fh:
         fh.write("gitdir: nowhere\n")
-    pins = os.path.join(base, "can_tools_pin.json")
+    # In the planted worktree: R35 puts scratch/can-tools/ in the worktree
+    # that holds the pins file.
+    pins = os.path.join(wt, "can_tools_pin.json")
     with open(pins, "w") as fh:
         json.dump({"can-tools": {"repo": "https://example.invalid/can-tools",
                                  "commit": commit}}, fh)
@@ -126,10 +142,10 @@ def fixture(base, files=None):
 
 @contextlib.contextmanager
 def pointed(fx, clone=True):
-    """can_tools_pin pointed at the fixture: its pins file, its worktree
-    and (clone=True) CAN_TOOLS_DIR set to its clone."""
-    old = (ctp.PINS_FILE, ctp.START, os.environ.get(ctp.ENV))
-    ctp.PINS_FILE, ctp.START = fx["pins"], fx["worktree"]
+    """can_tools_pin pointed at the fixture: its pins file (in its planted
+    worktree) and (clone=True) CAN_TOOLS_DIR set to its clone."""
+    old = (ctp.PINS_FILE, os.environ.get(ctp.ENV))
+    ctp.PINS_FILE = fx["pins"]
     if clone:
         os.environ[ctp.ENV] = fx["clone"]
     else:
@@ -137,11 +153,11 @@ def pointed(fx, clone=True):
     try:
         yield
     finally:
-        ctp.PINS_FILE, ctp.START = old[0], old[1]
-        if old[2] is None:
+        ctp.PINS_FILE = old[0]
+        if old[1] is None:
             os.environ.pop(ctp.ENV, None)
         else:
-            os.environ[ctp.ENV] = old[2]
+            os.environ[ctp.ENV] = old[1]
 
 
 def child_env(fx=None):
@@ -189,7 +205,7 @@ class PinTool(unittest.TestCase):
                       {"repo": "", "commit": "a" * 40}):
             with open(bad, "w") as fh:
                 json.dump({"can-tools": entry} if entry else {}, fh)
-            self.refused(ctp.pin, "can_tools_pin.json", path=bad)
+            self.refused(ctp.pin, "bad.json", "can-tools", path=bad)
 
     # clone()
     def test_clone_unset_blank_or_without_canbench_is_refused(self):
@@ -286,26 +302,30 @@ class PinTool(unittest.TestCase):
         self.assertIn("__init__.py", msg)
 
     # folder()
-    def test_folder_walks_up_to_the_worktree_or_is_refused(self):
+    def test_folder_is_in_the_pins_files_worktree(self):
         deep = os.path.join(self.fx["worktree"], "a", "b")
         os.makedirs(deep)
+        moved = os.path.join(deep, "can_tools_pin.json")
+        os.rename(self.fx["pins"], moved)
+        self.fx["pins"] = moved
         with pointed(self.fx):
-            self.assertEqual(ctp.folder(start=deep), os.path.join(
+            self.assertEqual(ctp.folder(), os.path.join(
                 self.fx["worktree"], "scratch", "can-tools", self.fx["commit"]))
-        self.assertIsNone(ctp.worktree(deep, exists=lambda p: False))
 
     # use(), in a fresh interpreter
     USE = ("import sys, os, json\n"
            "sys.path.insert(0, %r)\n"
            "%s\n"
            "import can_tools_pin as ctp\n"
-           "ctp.PINS_FILE, ctp.START = %r, %r\n"
+           "ctp.PINS_FILE = %r\n"
            "before = list(sys.path)\n"
            "try:\n"
            "    m = ctp.use()\n"
            "    import canbench.live.receiver as r\n"
            "    print('LOADED ' + json.dumps([m.__file__, r.__file__, m.MARK]))\n"
            "    print('SAME ' + str(ctp.use() is m))\n"
+           "    print('PINS ' + json.dumps([sys.modules['vtrux_pins.cantools'].__file__,\n"
+           "          ctp.core_pin().check(component='shared/tools')['folder']]))\n"
            "except ctp.CanToolsPinError as e:\n"
            "    print('REFUSED ' + str(e))\n"
            "print('PATH ' + str(sys.path == before))\n")
@@ -316,7 +336,7 @@ class PinTool(unittest.TestCase):
             env["PYTHONPATH"] = pythonpath
         p = subprocess.run(
             [sys.executable, "-B", "-c", self.USE % (
-                HERE, preamble, self.fx["pins"], self.fx["worktree"])],
+                HERE, preamble, self.fx["pins"])],
             env=env, capture_output=True, text=True)
         return p.stdout + p.stderr
 
@@ -336,6 +356,96 @@ class PinTool(unittest.TestCase):
         self.assertEqual(mark, "pinned")
         self.assertIn("SAME True", out)
         self.assertIn("PATH True", out)
+
+    # The new path (R35, 2026-12-04): the pinned shared/tools' vtrux_pins.
+    def test_use_goes_through_the_checked_shared_tools(self):
+        with pointed(self.fx):
+            ctp.install()
+        out = self.use()
+        line = [ln for ln in out.splitlines() if ln.startswith("PINS ")]
+        self.assertEqual(len(line), 1, out)
+        cantools, folder = json.loads(line[0][5:])
+        self.assertEqual(os.path.normcase(cantools), os.path.normcase(
+            os.path.join(folder, "vtrux_pins", "cantools.py")))
+        self.assertIn("PATH True", out)
+
+    def test_a_vtrux_pins_from_elsewhere_is_refused(self):
+        with pointed(self.fx):
+            ctp.install()
+        decoy = os.path.join(os.path.dirname(self.fx["worktree"]), "decoy")
+        write(decoy, {"vtrux_pins/__init__.py": "", "vtrux_pins/cantools.py": ""})
+        out = self.use(preamble="sys.path.insert(0, %r); import vtrux_pins; "
+                                "sys.path.pop(0)" % decoy)
+        self.assertIn("REFUSED shared/tools' package vtrux_pins is already "
+                      "imported from %s" % decoy, out)
+
+    def test_a_vtrux_pins_from_use_tools_is_kept(self):
+        with pointed(self.fx):
+            d, _ = ctp.install()
+        out = self.use(preamble="import importlib.util as u; "
+                                "s = u.spec_from_file_location('gi_core_pin', %r); "
+                                "g = u.module_from_spec(s); sys.modules['gi_core_pin'] = g; "
+                                "s.loader.exec_module(g); g.use_tools(); import vtrux_pins"
+                       % os.path.join(HERE, "bench", "gi_core_pin.py"))
+        self.assertIn("LOADED ", out)
+        self.assertIn(os.path.join(d, "canbench"), out)
+
+    def test_a_gi_core_pin_another_tool_imported_is_not_used(self):
+        # test_kvaser_bus's guard cases plant a "gi_core_pin" with use_bench only.
+        with pointed(self.fx):
+            ctp.install()
+        out = self.use(preamble="import types; sys.modules['gi_core_pin'] = "
+                                "types.SimpleNamespace(use_bench=None)")
+        self.assertIn("LOADED ", out)
+        self.assertIn("PATH True", out)
+
+    # A stand-in for can_tools_pin's own gi_core_pin (CORE_NAME): what its
+    # check says decides.
+    STANDIN = ("import sys, types\n"
+               "sys.path.insert(0, %r)\n"
+               "import can_tools_pin as ctp\n"
+               "g = types.ModuleType(ctp.CORE_NAME)\n"
+               "class Refused(Exception): pass\n"
+               "g.Refused = Refused\n"
+               "FOLDER = %r\n"
+               "def check(start=None, component=None):\n"
+               "    if FOLDER is None: raise Refused('stand-in refusal of ' + component)\n"
+               "    return {'folder': FOLDER}\n"
+               "g.check = check\n"
+               "sys.modules[ctp.CORE_NAME] = g\n"
+               "ctp.PINS_FILE = %r\n"
+               "try:\n"
+               "    print('USED ' + str(ctp.use()))\n"
+               "except ctp.CanToolsPinError as e:\n"
+               "    print('REFUSED ' + str(e))\n")
+
+    def standin(self, folder):
+        p = subprocess.run(
+            [sys.executable, "-B", "-c", self.STANDIN % (
+                HERE, folder, self.fx["pins"])],
+            env=child_env(self.fx), capture_output=True, text=True)
+        return p.stdout + p.stderr
+
+    def test_a_refused_shared_tools_pin_refuses(self):
+        with pointed(self.fx):
+            ctp.install()
+        out = self.standin(None)
+        self.assertIn("REFUSED the pinned shared/tools is refused (gi_core_pin): "
+                      "stand-in refusal of shared/tools", out)
+
+    def test_vtrux_pins_is_taken_from_the_checked_folder(self):
+        tools = os.path.join(os.path.dirname(self.fx["worktree"]), "tools")
+        write(tools, {"vtrux_pins/__init__.py": "",
+                      "vtrux_pins/cantools.py":
+                          "class PinsError(RuntimeError): pass\n"
+                          "def folder(pins_path, p=None): return %r\n"
+                          "def use(pins_path, environ=None): return 'STAND-IN ' + pins_path\n"
+                          % self.fx["worktree"]})
+        out = self.standin(tools)
+        self.assertIn("USED STAND-IN %s" % self.fx["pins"], out)
+        out = self.standin(os.path.join(os.path.dirname(self.fx["worktree"]), "nowhere"))
+        self.assertIn("REFUSED the pinned shared/tools", out)
+        self.assertIn("has no vtrux_pins/cantools.py", out)
 
     def test_use_refuses_a_canbench_imported_from_elsewhere(self):
         with pointed(self.fx):
@@ -364,8 +474,8 @@ class PinTool(unittest.TestCase):
             p = subprocess.run(
                 [sys.executable, "-B", "-c",
                  "import sys; sys.path.insert(0, %r); import can_tools_pin as c; "
-                 "c.PINS_FILE, c.START = %r, %r; sys.exit(c.main(%r))"
-                 % (HERE, self.fx["pins"], self.fx["worktree"], list(a))],
+                 "c.PINS_FILE = %r; sys.exit(c.main(%r))"
+                 % (HERE, self.fx["pins"], list(a))],
                 env=child_env(self.fx), capture_output=True, text=True)
             return p.returncode, p.stdout + p.stderr
         rc, out = run("check")
@@ -405,5 +515,76 @@ class RealPin(unittest.TestCase):
         self.assertIn("bench_scan.py", files)
 
 
+# The can-fail of the vtrux_pins path (2026-12-04): each mutant of
+# can_tools_pin.py, in a copy under the worktree's scratch/, must make this
+# file's run in that copy fail; the unmutated copy must pass.
+MUTANTS = [
+    ("the shared/tools pin is not checked",
+     '        folder = gcp.check(start=HERE, component=TOOLS)["folder"]\n',
+     '        folder = os.path.join(os.path.dirname(_worktree(HERE)), "shared-2026.12.03",'
+     ' "shared", "tools")\n'),
+    ("a refused shared/tools pin is not a CanToolsPinError",
+     "    except gcp.Refused as e:\n", "    except CanToolsPinError as e:\n"),
+    ("a vtrux_pins from elsewhere is kept",
+     "        if got is None or not _same(got, folder):\n", "        if False:\n"),
+    ("vtrux_pins goes on sys.path",
+     "        mod = importlib.util.module_from_spec(spec)\n        sys.modules[PACKAGE] = mod\n",
+     "        sys.path.insert(0, folder)\n"
+     "        mod = importlib.util.module_from_spec(spec)\n        sys.modules[PACKAGE] = mod\n"),
+    ("a refusal of R35's checks is not a CanToolsPinError",
+     "    except ct.PinsError as e:\n        msg = str(e)\n",
+     "    except CanToolsPinError as e:\n        msg = str(e)\n"),
+    ("a missing install does not name this file's command",
+     '        msg += "; in gen-inhibit: %s" % install_command()\n', "        pass\n"),
+    ("use() ignores the pins file it is pointed at",
+     '    return _call("use", PINS_FILE, environ)\n',
+     '    return _call("use", os.path.join(HERE, "can_tools_pin.json"), environ)\n'),
+    ("the shared gi_core_pin slot is taken",
+     'CORE_NAME = "_can_tools_pin_gi_core_pin"', 'CORE_NAME = "gi_core_pin"'),
+]
+
+
+def can_fail():
+    base = run_folder("can-tools-pin-mutants")
+    with open(os.path.join(HERE, "can_tools_pin.py"), encoding="utf-8", newline="") as fh:
+        src = fh.read()
+    bad = killed = 0
+    for n, (name, old, new) in enumerate([("control", None, None)] + MUTANTS):
+        if old is not None and src.count(old) != 1:
+            print("ERROR    m%d %s: edit matched %d times" % (n, name, src.count(old)))
+            bad += 1
+            continue
+        d = os.path.join(base, "m%d" % n)
+        os.makedirs(os.path.join(d, "bench"))
+        for f in ("can_tools_pin.json", "test_can_tools_pin.py"):
+            with open(os.path.join(HERE, f), "rb") as a, open(os.path.join(d, f), "wb") as b:
+                b.write(a.read())
+        # gi_paths, which this file imports, and gi_core_pin, which gi_paths
+        # loads by file from beside it for the shared scratch helper
+        for f in ("gi_paths.py", "gi_core_pin.py"):
+            with open(os.path.join(HERE, "bench", f), "rb") as a, \
+                    open(os.path.join(d, "bench", f), "wb") as b:
+                b.write(a.read())
+        with open(os.path.join(d, "can_tools_pin.py"), "w", encoding="utf-8", newline="") as fh:
+            fh.write(src if old is None else src.replace(old, new))
+        r = subprocess.run([sys.executable, "-B", os.path.join(d, "test_can_tools_pin.py")],
+                           env=child_env(), capture_output=True, text=True, timeout=600)
+        passed = r.returncode == 0
+        want = old is None
+        print("%s m%d %s (exit %d)" % ("ok      " if passed == want else "WRONG   ", n, name,
+                                       r.returncode))
+        if passed != want:
+            bad += 1
+            print(r.stderr[-1500:])
+        elif old is not None:
+            killed += 1
+        rmtree(d)
+    print("can-fail: %d of %d mutants killed; %s" % (
+        killed, len(MUTANTS), "FAIL" if bad else "PASS"))
+    return 1 if bad else 0
+
+
 if __name__ == "__main__":
+    if sys.argv[1:] == ["--mutants"]:
+        sys.exit(can_fail())
     unittest.main()

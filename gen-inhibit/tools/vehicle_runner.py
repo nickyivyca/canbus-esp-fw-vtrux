@@ -52,9 +52,12 @@ def import_canbench(what="--interface auto",
     pins (AGENTS.md, "can-tools", user 2026-10-30): can_tools_pin.use()
     loads it by file from scratch/can-tools/<commit>/, which
     `can_tools_pin.py install` writes out of the CAN_TOOLS_DIR clone, and
-    puts nothing on sys.path. Any refusal of its checks (CAN_TOOLS_DIR unset,
-    the pin not installed, a copy that is not the pin's, a canbench already
-    imported from elsewhere) ends the run here.
+    puts nothing on sys.path. From 2026-12-04 it runs the pinned shared/tools'
+    vtrux_pins.cantools (R35), so the checkout ../shared-<tag>/ that
+    firmware/shared_pins.json pins must be there. Any refusal of its checks
+    (CAN_TOOLS_DIR unset, the pin not installed, a copy that is not the
+    pin's, a canbench already imported from elsewhere, the shared/tools
+    checkout refused) ends the run here.
 
     Until 2026-10-30 this loaded $CAN_TOOLS_DIR/canbench itself, and before
     that it put SeaDrive's reverse-it root on sys.path[0] for the canbench
