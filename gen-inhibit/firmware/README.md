@@ -88,7 +88,8 @@ dependency:
 - for a lightweight tag, it must be the tag's commit;
 - for an annotated tag, it is the tag object, not the commit. shared/tools
   R17 follows it to the commit. Tag 2026.12.03 is annotated, so its lock
-  entries name its tag object.
+  entries named its tag object; the pinned tag 2026.12.04.4 is lightweight,
+  so its lock entries name its commit.
 
 Not from upstream:
 
@@ -129,7 +130,11 @@ Not from upstream:
   `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT`; and the stock-feature images
   for the build checks' refusal pairs, `fmqtt`, `felm`, `fmqttelm`,
   `fautopid`, `frealdash`, `fall` and `fslcan`, with their `WICAN_*`
-  switches `ON`. The release build, `wican_prod`, is not a variant.
+  switches `ON`; and the C3 images for the refusal proof of
+  `vtrux/twai_port`'s two other test-only switches (spec 12.3, from
+  2026-12-04), `s3probe` `TWAI_PORT_S3_PROBE=1` and `forcefb`
+  `TWAI_PORT_FORCE_FALLBACK=1`. The release build, `wican_prod`, is not a
+  variant.
 - `vtrux_checks.json`: the project's data for the shared build checks, the
   tester's.
 - `sdkconfig.log_info`: info-level logging, layered over `sdkconfig` for

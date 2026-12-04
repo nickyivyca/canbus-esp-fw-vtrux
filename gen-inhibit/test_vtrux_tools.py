@@ -348,7 +348,9 @@ class Launcher(unittest.TestCase):
 
 # Port stage (b) (gen-inhibit reviewer, 2026-11-28): the bench images, each
 # with the -D options baseline_builds.py's DEFS gave it at gen-inhibit/main
-# 74555175, and autoarm with the one wican_autoarm_bench.py names.
+# 74555175, and autoarm with the one wican_autoarm_bench.py names; from
+# 2026-12-04 (gen-inhibit reviewer), the C3 images for the refusal proof of
+# vtrux/twai_port's T19 and T20 switches, s3probe and forcefb.
 VARIANTS = {
     "man": {},
     "man2": {},
@@ -367,6 +369,8 @@ VARIANTS = {
     "fall": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON",
              "WICAN_FEATURE_AUTOPID": "ON", "WICAN_FEATURE_REALDASH": "ON"},
     "fslcan": {"WICAN_SLCAN_COMMANDS": "ON"},
+    "s3probe": {"TWAI_PORT_S3_PROBE": "1"},
+    "forcefb": {"TWAI_PORT_FORCE_FALLBACK": "1"},
 }
 
 # Run with -B in a child: the pinned tooling's devbuild.build() on the real
