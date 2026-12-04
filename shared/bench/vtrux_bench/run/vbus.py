@@ -36,7 +36,8 @@ The rate is recorded for the comparison with a serial run (a symptom of
 crossed buses is a rate many times the serial one: 5,780 fps against 351 on
 2026-09-19); the judging of it is the comparison's, not this module's.
 
-TTL 0 (hop_limit=0) and the LAN counters stay the suite's and the operator's
+TTL 0 (hop_limit=0; vbus_open.open_virtual opens a bus so and checks it)
+and the LAN counters stay the suite's and the operator's
 (AGENTS.md "A virtual CAN bus is not automatically local").
 
 RULES: each is switched off by a mutant in tests/test_vbus.py, which must
