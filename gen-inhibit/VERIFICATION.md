@@ -4557,6 +4557,88 @@ was run.
   `baseline_builds.py`, each build's log, both check records and outputs, and
   the console).
 
+**The run on `3d88d5c1`: the release stand-in, the build checks and the
+refusal proof with twai_port's C3 images -- tester, 2026-12-04,
+`gen-inhibit/main` `3d88d5c1`, shared/tools `2026.12.03`, shared/bench
+`2026.12.04.2`, the `vtrux/*` components at `2026.12.04.4`. Result: PASS.**
+The gen-inhibit reviewer's build message (2026-12-04): the one run on the
+merged commit, from the builds: the emulated suite, 12.3, then the whole 12.4
+(the 12.4 entry "The full run on `3d88d5c1`"). Sections: spec 12.3 item 3
+(build-output checks, E3; every build-time switch classified; the refusal
+proof) and shared/tools R17, R20, R21, R29 and R30. A first start on
+`4172e5b8` stopped at C2scan and 12.3 on two switches the project's
+`CMakeLists.txt` tested and the project's table did not list. By the
+reviewer's reading (2026-12-04), the implementor took them out of the
+project's `CMakeLists.txt` (`393d399d`, merged as `3d88d5c1`), and the run
+started again from the builds. The `4172e5b8` results count for nothing here.
+- **The images.** Built at `3d88d5c1` by `baseline_builds.py` in a clean
+  detached worktree (`gen-inhibit-tester-3d88d5c1`), madhouse-debian, ESP-IDF
+  v5.4.2, build.slice, clean before and after. All 17 variants of
+  `vtrux_build.json` exit 0. Each image's version is `3d88d5c1`:
+
+  | Variant | Image | Image hash | Code hash |
+  |---|---|---|---|
+  | `man`, `man2` | `wican-fw_obd_man.bin` | `53130ee3...` | `82ed3d4e...` |
+  | `rt` | `wican-fw_obd_man_rt.bin` | `0f1879c0...` | `db744fae...` |
+  | `rxq` | `wican-fw_obd_man.bin` | `f4aae573...` | `dfb0092b...` |
+  | `txabort` | `wican-fw_obd_man.bin` | `55603a97...` | `066aea3f...` |
+  | `abortwin` | `wican-fw_obd_man.bin` | `64df2aee...` | `07ee5dc1...` |
+  | `flt` | `wican-fw_obd_man_flt.bin` | `ff832394...` | `8cbd4eca...` |
+  | `autoarm` | `wican-fw_obd_auto.bin` | `542a06de...` | `6213808e...` |
+  | `fmqtt` | `wican-fw_obd_man.bin` | `58b05c07...` | `8012e430...` |
+  | `felm` | `wican-fw_obd_man.bin` | `5179a1c4...` | `5d05c062...` |
+  | `fmqttelm` | `wican-fw_obd_man.bin` | `a5cd5620...` | `df2b4837...` |
+  | `fautopid` | `wican-fw_obd_man.bin` | `72abd78a...` | `5443bb09...` |
+  | `frealdash` | `wican-fw_obd_man.bin` | `f994ed79...` | `d7ed4a78...` |
+  | `fall` | `wican-fw_obd_man.bin` | `3a9a7924...` | `d7ccbb8b...` |
+  | `fslcan` | `wican-fw_obd_man.bin` | `88ae898a...` | `9c632f63...` |
+  | `s3probe` | `wican-fw_obd_man.bin` | `77d5011f...` | `8a917991...` |
+  | `forcefb` | `wican-fw_obd_man.bin` | `60c4de3a...` | `29947b11...` |
+
+- **Prod: a release build standing in for prod.** The `2026.12.03` tooling's
+  release build of `3d88d5c1` in a second clean detached worktree
+  (`gen-inhibit-tester-standin-3d88d5c1`), exit 0, 32 rows, every row
+  `[ ok ]`, the worktree clean at the start, after the reconfigure and at the
+  end. Image hash `53130ee3...`, 1,018,096 bytes, byte-identical to the bench
+  `man` image; code hash `82ed3d4e...`, the same as on `4172e5b8` (the
+  commit before `393d399d`). Its record went to a stand-in reverse-it folder,
+  not `firmware/builds/`. This is a test image, never flashed to the truck,
+  and not a prod build in spec 12.3 item 3's sense.
+- **Build checks on the stand-in's build folder: PASS.** Run in build.slice
+  with the system Python 3.13 (the IDF venv's Python has no `cantools`); the
+  three worktrees clean before and after.
+  - `build_output.py` (`3d88d5c1`'s own, `--records` the stand-in's record
+    folder): exit 0, 52 rows, every row `[ ok ]`, no NO REF. This includes
+    "every build-time switch classified".
+  - `vtrux_checks` (`2026.12.03` checkout, `--build build`): `switches` PASS
+    R20, `pins` PASS R30, `board` PASS R21, `options` PASS R29; `scope
+    --release` PASS R17.
+- **The refusal proof (`refusal_pairs_runs.py --tree` on the 17 images,
+  `--sha 3d88d5c1`, harness at `3d88d5c1`): positive PASS; 20 of 20
+  negatives caught on their own check.** It includes twai_port's two
+  switches on their C3 images:
+  - `TWAI_PORT_S3_PROBE` on `s3probe`: both vtrux/twai_port rules fail ON
+    (`elf_symbols_absent twai_port_s3_probe_build, twai_port_t19_init,
+    twai_port_t19_line`; `bin_strings_absent vtrux/twai_port S3 probe
+    build, ...`) and pass OFF on `man`.
+  - `TWAI_PORT_FORCE_FALLBACK` on `forcefb`: the vtrux/twai_port rule
+    `elf_symbols_absent twai_port_force_fallback, twai_port_force_left,
+    twai_port_forced_fallbacks, twai_port_force_fallback_build` fails ON
+    and passes OFF on `man`.
+  - The four twai_port negatives from `9a366c45` are among the 20 caught.
+- **`build_checks_stock_mutants.py --tree` on the same images:** 16 of 16
+  killed by a check, 0 errors; the control passes.
+- **The emulated suite** on the same commit, `gen-inhibit-emulated_20261204T095312_4629`
+  (`runs/chain/`): H PASS, B15host PASS, C2scan PASS (4 of 4 steps);
+  C1C7 and C3 NOT-RUN, as the suite declares. Harness clean at `3d88d5c1`.
+- **Harness:** `gen-inhibit/main` `3d88d5c1` (the tester's `9a366c45`
+  merged as `4172e5b8`), from a clean detached worktree,
+  `gen-inhibit-tester-tools-3d88d5c1`. No harness change for this run.
+- **Run files:** `runs/run_3d88d5c1/` (`README.md`; `SHA256SUMS`
+  `b2e5ef67...` hashes every other file): `builds/` (the driver, each
+  variant's build log, the stand-in's release log and record, the image
+  ids), `build_checks/` (the driver and each tool's output).
+
 ## 12.4 Required tests
 
 **B11raw and B21 under the wording of 2026-11-19 -- tester, 2026-11-19, harness topic (E) on
@@ -11067,6 +11149,158 @@ follows the VOID run `0f8f` above.
     cycle's `autoarm_<stamp>.json` and `_witness.log.gz`, `kvaser_opens.jsonl` and
     `check.log`. The supply's calls and journal are in each run folder's `supply/` and
     `record.json`.
+
+**The full run on `3d88d5c1` -- tester, 2026-12-04, madhouse-debian. Result: the emulated
+suite PASS (H, B15host, C2scan; C1C7 and C3 the declared skips). The bench suite: PASS 43,
+FAIL 1 (B13), VOID 4 (B24, B2, B9, B26), NOT-RUN 1 (B27, the declared skip). The re-run of
+those checks (`2a9f`): B9 PASS; B2, B24 and B26 VOID again; B13 FAIL again. In every short
+full-bus arm of both runs, the Kvaser witness missed 4 to 34 % of the commands that the
+device received. B13's FAIL is in an arm that B2's judge voids for that reason. The
+resource record is clean over every window.**
+The gen-inhibit reviewer's build message (2026-12-04): the one run on the merged commit,
+from the builds: the emulated suite, 12.3 (the 12.3 entry "The run on `3d88d5c1`"), then
+the whole 12.4. `3d88d5c1` merges the implementor's `393d399d`, which takes
+`TWAI_PORT_S3_PROBE` and `TWAI_PORT_FORCE_FALLBACK` out of the project's `CMakeLists.txt`.
+Run files: the chain runs in `runs/chain/`, and the desk reads in `runs/run_3d88d5c1/`
+(its `README.md`).
+- **Code.** The images of the 12.3 entry "The run on `3d88d5c1`": built by the tester from
+  clean worktrees detached at `3d88d5c1`, ESP-IDF v5.4.2. The prod stand-in and the bench
+  `_man` are one image, `53130ee3...`, code hash `82ed3d4e...`, the same code hash as on
+  `4172e5b8`. The other bench images' code hashes: `_rt` `db744fae`, `_txabort` `066aea3f`,
+  `_abortwin` `07ee5dc1`, `_rxq` `dfb0092b`, `_autoarm` `6213808e`.
+- **Harness.** `gi_tools` is the detached worktree `gen-inhibit-tester-tools-3d88d5c1`, at
+  `gen-inhibit/main` `3d88d5c1`, clean, with its pinned can-tools `48b4497` and canre
+  `ffbe0291` installed. Settings `chain_settings_madhouse-debian.json`: the 7 `gi_*` keys
+  moved to the `3d88d5c1` worktrees for this run. The shared core is the checkout of
+  shared/bench tag `2026.12.04.2` (commit `8fdfe23f`).
+- **The emulated suite:** `gen-inhibit-emulated_20261204T095312_4629` (2026-12-04
+  09:53:12-09:59:36, build.slice). H PASS, B15host PASS, C2scan PASS 4 of 4 steps. C1C7 and
+  C3 NOT-RUN, the declared skips. The runner exits 1 for the two skips, as before.
+- **Bench run:** `gen-inhibit-bench_20261204T095956_4814` (2026-12-04 09:59:56-13:46:11),
+  the whole suite, paired with `4629`. The chain runner held the lock itself. `gi_images`
+  and `gi_prod_dir` were at `3d88d5c1`, clean. Every group's placement read back
+  bench.slice. The `wallclock-others` events name no other wall-clock test for any check.
+- **Boards.** The runner read both boards before and after every group (`progress.jsonl`).
+  - WiCAN: found on `c2aa460f...` (the `5725cc40` `_man`). Each load went through the
+    shared `ota.py` and took at attempt 1 (verdict "(c) TOOK"): `_man` (10:02:13), `_rt`
+    (11:40:20), `_txabort` (11:50:48), `_abortwin` (12:04:26), `_rxq` (12:08:06), the prod
+    stand-in `53130ee3...` (12:14:00), `_autoarm` (12:53:45), and `_man` again in
+    upload_cut (13:38:28). The end hook found `wican_man`, mode 0, latched False.
+  - Power: 12 V on OBD pin 16 from the bench supply (12.00 V, 0.200 A limit), USB
+    unplugged.
+  - X2: found on `56d8b23f`. `x2_app` `756d6714` (flashed 10:02:58, 11:40:26, 12:04:33 and
+    12:54:28). Held in ROM, not driving TX, for man_held (11:27:18) and txabort_held
+    (11:53:29). The jammer row `ea762c62044cb5c6` under custody, verify-row PASS
+    (12:21:53), for man_jammer. `slcan` (`slcan:V0101:NF001`, 12:46:37) for man_slcan.
+    The end read `x2_app`.
+
+**Passes**
+- **B1 (3.2): PASS,** 20 of 20 refused and counted.
+- **B3 (the go-live batch): PASS,** 20 arms, stale 0. Recorded, not judged: the first answer
+  after the POST, OFF 148.3-150.9 ms.
+- **B4 (5.2 item 5 and 7 trip 7, bench half): PASS,** 6 of 6 cases.
+- **B11: PASS,** 6 arms as specified, `tx_ok` agrees with every INHIBIT span.
+- **B11raw: PASS,** 12 of 12 POSTs in the request-to-reply window, 3 with nothing to show
+  on the witness (NOT APPLICABLE).
+- **B15 (spec 10): PASS,** 3 adapters on CAN1 by role: the Kvaser 19 frames, the PCAN
+  20830, `canmain` 23.
+- **B16 (spec 11): PASS,** 360 polls, 0 unanswered, no outage.
+- **B17a / B17b: PASS,** `elf_sha256` `53130ee3` on `_man` and `f4aae573` on `_rxq`.
+- **B18: PASS,** "MATCH, 7 rows ok", `diag_build_id` `53130ee3`.
+- **B20 (the interlock, bench): PASS,** 28 of 28 AS SPECIFIED.
+- **B25 (7.1): PASS,** 0 of 18396 frames against rule 1; gate open 203.483 s, resumed
+  203.486 s.
+- **B21 (spec 9.3): PASS,** both guards hold; 20 of 20 multipart and 20 of 20 image
+  requests got the whole 403 with its reason.
+- **F4 (RESPOND's receive loss from the mode POST; a measurement): rc 0,** 9 records, 0
+  counted out; `rx_missed` and `ctr_bad` added 0 in every polled record at 1, 5, 15, 30
+  and 60 s.
+- **B10: PASS,** 3 of 3 judged arms as specified, 2 flood arms.
+- **B14: PASS,** 5 mode checks, mode 0 at the end.
+- **NONODE: PASS,** 3 main arms, trip "error-frame rate exceeded", latched by 0.449 s at
+  most, no answer stuck.
+- **B12 (`_rt`): PASS,** 7 of 7 cycles, 0 error frames, 7 restart records `did_twai` and
+  `did_stdby` true, `timed_out` false; SW 2.328-2.332 s.
+- **B23 (`_txabort`): PASS,** contend 72 aborted / 5 no effect / 1 lost-then-aborted; retry
+  78 of 78 free, 0 on the wire. abortwin (`_abortwin`): PASS, rc 0.
+- **F5 (the probe's no-acknowledge modes, `_txabort`, X2 held; a measurement): rc 0,** the
+  positive control passed.
+- **B19: PASS.** B19present: all four present on their test builds. B19absent: all five
+  absent on the prod stand-in. B19page: `elf_sha256` `53130ee3`.
+- **B5: PASS,** 200/s 3 of 3, 500/s 9 of 9.
+- **B6: PASS,** 10 of 10 arms over 5 runs.
+- **B7: PASS,** 3 of 3 arms AS SPECIFIED.
+- **B8: PASS,** train 3 of 3; the control INCONCLUSIVE, as in the baseline.
+- **B22 (X2 `slcan`): PASS,** both arms: provenance clean, 0 `tx_fail`, 0 error frames,
+  8983 of ours each.
+- **The auto-arm build (`_autoarm`): A1, A1r, A2, A3 and B PASS.** A1: OUT1 to live
+  0.716-0.717 s in cycles 3 to 5. A1r: POST to boot 2.29-2.32 s, boot to live 0.21-0.29 s,
+  reset reason SW. A2: live 0.0061 s after condition 2 on the wire, in each cycle. A3:
+  never live at the offsets tried. B: armed after the restart, never live, 0 device
+  `0x051`.
+- **upload_cut: C1r and C1 PASS.** C1r: the child killed at about 563,000 of 1,120,834
+  bytes ACKed, then `/system_reboot`; the device booted the image it ran before
+  (`53130ee3...`), and the next uploads took. C1: the power cut at 25 % and at 75 % ACKed;
+  the new boot 6.4 s after the power-on, reset reason POWERON, the image it ran before;
+  the next `_rt` and `_man` uploads each got 303 and booted. Recorded, not judged: the
+  longest ACK stall 0.40-0.83 s (limit 2.0 s).
+
+**Not passes**, observed against the spec
+- **B2 (5), B24 (4.1) and B26 (12.4, `_rxq`): VOID in `4814` and in the re-run `2a9f`.**
+  Each judge voids the short full-bus arms: "N of M commands never reached the wire despite
+  refused=0".
+  - Observed, in every short arm of both runs: the device received 2998 or 2999 of 2999 or
+    3000 commands (B26: 3499 of 3500), and its largest receive gap between commands was
+    at most 65.1 ms. The Kvaser witness saw 144 to 1205 fewer of them (4.8 % to 34.4 %).
+    It saw 56052 to 78911 frames of the 70637 to 82464 replayed, with idle gaps of 0.5 to
+    2.9 s (`bench/witness_counts_4814_vs_c0ed.txt`, `bench/witness_counts_2a9f.txt`).
+  - In `c0ed` on `cca06f36` the same arms read 71332 to 83164 frames, more than were
+    replayed, with idle gaps of at most 0.4 s.
+  - The long arms (300 s) read 736504 frames in both runs, as in `c0ed`. B2's long arm
+    reads 29977 device `0x051` with the X2 on `x2_app` and held. B24's other 21 arms are AS
+    SPECIFIED. B3's first arm in each mode reads the same frame count as in `c0ed`, within
+    6 frames.
+  - The kernel log names no Kvaser event over either run. The Kvaser is on USB port
+    `1-3.3`.
+- **B13 (12.4, PASSIVE on the wire; 11, the page fields): FAIL in `4814` and in `2a9f`,**
+  8 arms ok, booking 7 of 8.
+  - Observed: the booking row of B2's RESPOND arm with the X2 held fails, "unbooked 1, late
+    on the wire 2" (`4814`) and "unbooked 3, late on the wire 5" (`2a9f`). Spec 11 (since
+    2026-11-23): unbooked must be at least the late probes on the wire. The same row with
+    the X2 on `x2_app` passes, 2 and 2 in both runs.
+  - That arm is one that B2's judge voids: the witness missed 681 (`4814`) and 729
+    (`2a9f`) of the 2999 commands. `respond_booking_check.py` counts a probe late when its
+    `probe_vcm_ctr` differs from the newest `0x051` counter on the wire before it. It does
+    not read B2's void.
+- **B9 (7, trip 6, wrong bit rate; X2 held): VOID in `4814`, PASS in `2a9f`.**
+  - `4814`: "burst timing VOID": only the first two 1 ms bursts drew witness error frames
+    (16 and 75). The PCAN witness went bus-off at 11:34:30 (kernel log). The WiCAN page
+    read TEC 232 at most and the state bus_off. The same as `c0ed`'s B9.
+  - `2a9f` (14:28:21-14:29:11): 9 bursts, 252 witness error frames (3 to 149 per burst),
+    TEC max 128, trip 6 latched at +1.42 s.
+- **B27: NOT-RUN,** the declared skip (needs the user at the bench).
+- **Triage** (AGENTS.md, "Parallel work on the shared machine", point 2). `resource-log
+  window` over B2's short arms (10:05:00-10:06:35 and 11:27:20-11:28:52), B9
+  (11:34:10-11:35:10) and B26 (12:09:05-12:11:30): bench.slice 1.0-1.2 cores, CPU pressure
+  (some) at most 0.1 %, no memory or IO pressure in bench.slice, 0 major faults, no swap
+  traffic, no logger gap over 5 s. Clean, so none of them was starved. Over the whole run:
+  `bench/resource_run_4814.txt`. The tester ran each of these checks again once, to see
+  whether the witness loss repeats.
+- **The re-run:** `gen-inhibit-bench_20261204T134924_2a9f` (13:49:24-14:36:12), the same
+  harness, settings and images, from the free lock. `--check` `man_app/B2app`,
+  `man_app/B3arms`, `man_app/B24`, `man_app/B13arms`, `man_held/B2held`, `man_held/B2`,
+  `man_held/B9`, `man_held/B13`, `rxq/B26`. The arm checks B2app, B3arms, B13arms and
+  B2held exit 0. The WiCAN stayed on `_man` and then took `_rxq` by OTA at attempt 1
+  (14:31:12). The X2 was held for man_held (14:21:26) and back on `x2_app` at 14:31:58. The
+  end hook found `wican_rxq`, mode 0, latched True. `resource-log window` over its short B2
+  arms (13:51:00-13:52:30, 14:21:25-14:22:50) and B26 (14:32:15-14:34:40):
+  bench.slice at most 1.2 cores, CPU pressure (some) at most 0.1 %, no memory or IO
+  pressure, no logger gap over 5 s. Clean.
+- **Open on `3d88d5c1`:** B2, B24 and B26 (VOID in both runs); B13 (FAIL in both runs, in
+  an arm that B2's judge voids; with the gen-inhibit reviewer); B27 (the declared skip).
+- **Run files:** `runs/run_3d88d5c1/` (`README.md`; `SHA256SUMS` `b2e5ef67...` hashes
+  every other file): `bench/` (the witness counts and the resource-log windows of both
+  runs); the chain runs `4629`, `4814` and `2a9f` in `runs/chain/`.
 
 ## 13 Known not to be implemented
 
