@@ -396,6 +396,74 @@ tail -n "+$((k + 1))" "$f"
 '''
 
 
+def canre_ship_checks(tmp, s4, names, empty):
+    """canre installed here and shipped (the gen-inhibit reviewer's batch of 2026-12-03, group
+    (b) item 3, 2026-12-04): a commit whose canre_pin.py is the front end over vtrux_pins.canre
+    (it names vtrux_pins.json; DECODE_COMMIT) gets canre/<its canre commit>/ in the copy, this
+    worktree's install with no __pycache__, and tools/bench/vtrux_pins/ with its record
+    vtrux_pins.json, every file byte for byte shared/tools' vtrux_pins at the pin its own
+    shared_pins.json gives. The remote script runs canre_check, not canre_install, with
+    CANRE_DIR at the shipped folder; and the copy's canre_pin, with no git (stood in for, as
+    the copy is under this worktree's scratch/), checks canre there."""
+    import tarfile
+    src = git_show("%s:gen-inhibit/tools/bench/canre_pin.py" % DECODE_COMMIT) or b""
+    if b"vtrux_pins.json" not in src:
+        check("a commit whose canre_pin.py is the vtrux_pins front end: %s's is (set GI_TEST_DECODE_COMMIT)"
+              % DECODE_COMMIT, False, DECODE_COMMIT)
+        return
+    canre_commit = json.loads(git_show("%s:gen-inhibit/tools/bench/pins.json" % DECODE_COMMIT))["canre"]["commit"]
+    tools = json.loads(git_show("%s:gen-inhibit/firmware/shared_pins.json" % DECODE_COMMIT))["shared/tools"]
+    shipped = [n for n in names if n.startswith("canre/")]
+    check("a vtrux_pins-front-end commit (%s): the copy holds canre/%s/ (canre/__init__.py, a dist-info), "
+          "and nothing else under canre/" % (DECODE_COMMIT, canre_commit[:12]),
+          "canre/%s/canre/__init__.py" % canre_commit in names
+          and any(n.startswith("canre/%s/canre-" % canre_commit) and n.endswith(".dist-info/RECORD") for n in names)
+          and all(n == "canre" or n.startswith("canre/%s" % canre_commit) for n in shipped), shipped[:5])
+    check("... with no __pycache__", not any("__pycache__" in n for n in shipped),
+          [n for n in shipped if "__pycache__" in n][:3])
+    listing = subprocess.run(["git", "-C", FW, "ls-tree", "-r", "--full-tree", "--name-only", tools["commit"],
+                              "shared/tools/vtrux_pins/"], capture_output=True, text=True).stdout.split()
+    want = {n.rsplit("/", 1)[1]: git_show("%s:%s" % (tools["commit"], n)) for n in listing}
+    got = {n[len("tools/bench/vtrux_pins/"):]: tar_member(tmp, "decode", n) for n in names
+           if n.startswith("tools/bench/vtrux_pins/") and not n.endswith("/")}
+    check("... and tools/bench/vtrux_pins/, byte for byte shared/tools' vtrux_pins at its pin (%s)" % tools["tag"],
+          want and got == want and "canre.py" in got, sorted(set(got) ^ set(want)))
+    try:
+        rec = json.loads(tar_member(tmp, "decode", "tools/bench/vtrux_pins.json") or b"null")
+    except ValueError as e:
+        rec = repr(e)
+    check("... and its record names that pin and every file's sha256",
+          isinstance(rec, dict) and rec.get("tag") == tools["tag"] and rec.get("commit") == tools["commit"]
+          and rec.get("sha256") == {k: hashlib.sha256(v).hexdigest() for k, v in want.items()}, rec)
+    home = os.path.join(tmp, "canre home")
+    out_k, nk = guarded(s4, "canre_check", empty, home, ['echo "CANRE_DIR IS [${CANRE_DIR-}]"'])
+    out_i, _ = guarded(s4, "canre_install", empty)
+    check("... the canre_check step runs, from the copy's tools/bench/, with CANRE_DIR at "
+          "$HOME/<copy>/canre/<commit>; canre_install does not",
+          nk == 1 and out_k.splitlines()[:1] == ["STEP canre_check"]
+          and "CANRE_DIR IS [%s/gi_baseline_%s/canre/%s]" % (fw(home), DECODE_COMMIT, canre_commit) in out_k
+          and out_i.strip() == "" and "$PY -B tools/bench/canre_pin.py check" in s4.replace("PYTHON", "$PY"),
+          (nk, out_k, out_i))
+    copy = os.path.join(tmp, "copy_decode")
+    try:
+        with tarfile.open(os.path.join(tmp, "archive_decode.tar")) as t:
+            t.extractall(copy, filter="data")
+    except (OSError, tarfile.TarError) as e:
+        check("the decode archive unpacks", False, e)
+        return
+    code = ("import os, sys; sys.path.insert(0, os.getcwd()); import canre_pin; canre_pin.IN_WORKTREE = False\n"
+            "cr = canre_pin.tools(); sys.modules['vtrux_pins.pinsfile'].worktree = lambda p, exists=None: None\n"
+            "print(os.path.dirname(cr.__file__)); print(canre_pin.check())")
+    bench = os.path.join(copy, "tools", "bench")
+    e = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "CANRE_DIR")}
+    r = subprocess.run([sys.executable, "-B", "-c", code], cwd=bench, capture_output=True, text=True, timeout=60,
+                       env=dict(e, CANRE_DIR=os.path.join(copy, "canre", canre_commit)))
+    check("... and the copy's canre_pin, with no git, takes vtrux_pins from the staged copy and checks the "
+          "shipped canre", r.returncode == 0 and r.stdout.split() == [
+              os.path.join(bench, "vtrux_pins"), os.path.join(copy, "canre", canre_commit)],
+          (r.returncode, r.stdout[-300:], r.stderr[-300:]))
+
+
 def split_git_checks(script_dir, tmp):
     """The record test does not hang on how git writes (2026-11-27): under pipefail,
     "git show | grep -q" was false about 1 time in 4 on madhouse-debian, and the stage was
@@ -488,16 +556,13 @@ def checks(script_dir):
               r_imp.returncode == 0 and r_imp.stdout.strip() == "imported", (r_imp.returncode, r_imp.stderr[-300:]))
         scratch_core_checks(tmp, names, bench)
         split_git_checks(script_dir, tmp)
-        check("the canre_install step comes before replays_regen and the long-arm fixture",
-              0 <= s4.find("step canre_install") < s4.find("step replays_regen") < s4.find("step longarm_fixture"),
-              (s4.find("step canre_install"), s4.find("step replays_regen")))
+        check("the canre steps come before replays_regen and the long-arm fixture",
+              0 <= s4.find("step canre_install") < s4.find("step canre_check") < s4.find("step replays_regen")
+              < s4.find("step longarm_fixture"), (s4.find("step canre_check"), s4.find("step replays_regen")))
         empty = os.path.join(tmp, "guard_tree")
         os.makedirs(os.path.join(empty, "shared", "wican"))
         open(os.path.join(empty, "shared", "wican", "comm_server.h"), "w").close()
-        out_c, nc = guarded(s4, "canre_install", empty)
-        check("a commit with canre_pin.py: the canre_install step runs, from the copy's tools/bench/",
-              nc == 1 and out_c.strip() == "STEP canre_install"
-              and "$PY -B tools/bench/canre_pin.py install" in s4.replace("PYTHON", "$PY"), (nc, out_c, s4[-200:]))
+        canre_ship_checks(tmp, s4, names, empty)
         sys.path.insert(0, os.path.join(FW, "test", "gen_inhibit_shim"))
         import wican_ref
         man = git_show("%s:gen-inhibit/firmware/main/idf_component.yml" % DECODE_COMMIT)
@@ -550,6 +615,10 @@ def checks(script_dir):
               and not any(n.startswith("shared") for n in names7), (rc7, out7[-300:]))
         check("... the canre_install step runs, and WICANDIR is not set",
               out7c.strip() == "STEP canre_install" and "WICANDIR IS []" in out7w, (out7c, out7w))
+        out7k, _ = guarded(s7, "canre_check", empty)
+        check("... and, its canre_pin.py being self-contained, no canre/ or vtrux_pins shipped, no canre_check step",
+              out7k.strip() == "" and not any(n.startswith("canre/") or "vtrux_pins" in n for n in names7),
+              (out7k, [n for n in names7 if "canre" in n]))
         check("... and the source hashes name $M/can.c", HASH_OLD in s7, "")
         names5 = archive_names(tmp, "rootdecode")
         out5w, _ = guarded(s5, "WICANDIR", empty, home, ['echo "WICANDIR IS [$WICANDIR]"'])
@@ -708,6 +777,15 @@ MUTANTS = [
      "if [ $CANRE = 1 ]; then step canre_install $PY -B $BENCH_AT/canre_pin.py install; fi\n", ""),
     ("the canre_install step for every commit", "if [ $CANRE = 1 ]; then step canre_install",
      "if [ 1 = 1 ]; then step canre_install"),
+    # canre installed here and shipped (batch 2026-12-03 group (b) item 3, 2026-12-04)
+    ("the front end's canre installed on the remote", "    CANRE=2\n    echo", "    CANRE=1\n    echo"),
+    ("the front end told apart for every commit", 'if grep -q vtrux_pins.json "$STAGE/$BENCH_AT/canre_pin.py"; then',
+     "if true; then"),
+    ("canre not shipped", '    mkdir -p "$STAGE/canre" && cp -r "$CANRE_LOCAL" "$STAGE/canre/$CANRE_COMMIT" || exit 2\n', ""),
+    ("canre shipped with its __pycache__", '    find "$STAGE/canre" -name __pycache__ -prune -exec rm -rf {} + || exit 2\n', ""),
+    ("vtrux_pins not staged", '    $LOCAL_PY -B "$CP" stage "$STAGE/$BENCH_AT" --at "$C" >/dev/null || exit 2\n', ""),
+    ("the canre_check step without CANRE_DIR", 'export CANRE_DIR="\\$HOME/$DEST/canre/$CANRE_COMMIT"; ', ""),
+    ("the canre_check step dropped", "step canre_check $PY -B $BENCH_AT/canre_pin.py check;", "true;"),
     ("the headers shipped for every commit", 'if [ -e "$STAGE/test/gen_inhibit_shim/wican_ref.py" ]; then', "if true; then"),
     ("the headers from another folder", '  SHIP="shared/wican"\n', '  SHIP="shared/debug_logs"\n'),
     ("WICANDIR not exported", 'export WICANDIR="\\$HOME/$DEST/shared/wican"; ', ""),

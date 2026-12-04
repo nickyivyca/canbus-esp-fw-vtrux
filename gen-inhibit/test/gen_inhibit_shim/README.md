@@ -191,8 +191,9 @@ to notice a truncated rebuild).
   step (2026-10-26). `from_capture.py` takes the public repo's `canre` at the commit
   `../../tools/bench/pins.json` pins, installed by
   `../../tools/bench/canre_pin.py install` (once per worktree, into
-  `scratch/canre/<commit>/`), and refuses any other. `gi_host_run.sh --shim` runs that
-  install on the remote before the build.
+  `scratch/canre/<commit>/`), and refuses any other. Since 2026-12-04 `gi_host_run.sh`
+  installs it on this side and ships the folder to `~/gi_host/canre/<commit>/`, and
+  `--shim` checks it there, with `CANRE_DIR` naming it, before the build.
 - **When it rebuilds:** when the file is missing, or older than the capture,
   `../gen_inhibit_host/from_capture.py` or `build_longarm.py`, so a changed
   converter cannot leave a stale file passing; and when the `canre` entry of

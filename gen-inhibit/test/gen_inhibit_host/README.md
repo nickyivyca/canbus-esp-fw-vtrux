@@ -74,9 +74,11 @@ reach into the **project folder** (`reverse-it`), which is a separate tree — f
 the DBCs and for the captures. `from_capture.py`'s parser, `canre`, is not the
 project folder's since the canre-pin step (2026-10-26): it is the public repo's, at
 the commit `gen-inhibit/tools/bench/pins.json` pins, installed once per worktree
-with `py -3.14 -B gen-inhibit/tools/bench/canre_pin.py install` (on
-`madhouse-debian`, `gi_host_run.sh --canre`), and `canre_pin.py` refuses any other
-canre. Point them at the project folder with
+with `python3.13 -B gen-inhibit/tools/bench/canre_pin.py install`, and `canre_pin.py`
+refuses any other canre. In `~/gi_host`, which has no git, canre is the folder
+`gi_host_run.sh` installs on this side and ships to `~/gi_host/canre/<commit>/` (since
+2026-12-04): export `CANRE_DIR` as that folder before running these by hand there
+(`gi_host_run.sh --canre` checks it). Point them at the project folder with
 `--project-dir <reverse-it root>` or `$REVERSE_IT_DIR` (`project_dir.py`). There
 is **no default** (methodology, 2026-10-20; it replaced `--repo`,
 `$GEN_INHIBIT_REPO` and a home-folder default): with neither

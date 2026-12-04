@@ -84,7 +84,17 @@ n=$(grep -cxF -- "$line" "$site" || true)
 L="$line" P="$print" awk '{ print } $0 == ENVIRON["L"] { print ENVIRON["P"] }' "$site" > "$site.probe"
 mv "$site.probe" "$site"
 grep -n "PROBE7F3" "$site" | head -2
-[ ! -e "$HOME/$dest/tools/bench/canre_pin.py" ] || "$py" -B "$HOME/$dest/tools/bench/canre_pin.py" install
+# a tree synced with the staged vtrux_pins (2026-12-04, batch 2026-12-03 group (b) item 3)
+# has canre shipped at canre/<the pin's commit>/ beside it, named by CANRE_DIR, and checks it;
+# an older tree installs canre there itself
+bench="$HOME/$dest/tools/bench"
+if [ -e "$bench/vtrux_pins.json" ]; then
+  commit=$("$py" -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["canre"]["commit"])' "$bench/pins.json")
+  export CANRE_DIR="$HOME/$dest/canre/$commit"
+  "$py" -B "$bench/canre_pin.py" check
+elif [ -e "$bench/canre_pin.py" ]; then
+  "$py" -B "$bench/canre_pin.py" install
+fi
 mk=(make)
 [ ! -d "$HOME/$dest/shared/wican" ] || mk+=("WICANDIR=$HOME/$dest/shared/wican")
 cd "$probe"

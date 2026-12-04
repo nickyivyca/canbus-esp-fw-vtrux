@@ -29,7 +29,7 @@
 #   bash .../gi_host_run.sh --sync-only
 #   bash .../gi_host_run.sh --pull-goldens                                    # after a --bless
 #   bash .../gi_host_run.sh --scenarios                                       # regenerate synthetic scenarios
-#   bash .../gi_host_run.sh --canre                                           # install/check the pinned canre there
+#   bash .../gi_host_run.sh --canre                                           # check the shipped canre there
 #
 set -euo pipefail
 
@@ -166,12 +166,30 @@ $LOCAL_PY -B "$FW/tools/bench/gi_diag.py" export "$EXPORT_PARENT/diag_schemas" >
 
 # THE SHARED SCRATCH HELPER (port step 4 item 3; gen-inhibit reviewer's ruling,
 # 2026-11-26). gi_paths takes its scratch removal from shared/bench's
-# vtrux_bench/scratch.py, and canre_pin.py's install calls it. ~/gi_host has no git, so
+# vtrux_bench/scratch.py (canre_pin.py's install called it until 2026-12-04). ~/gi_host has no git, so
 # its gi_paths loads only the staged tools/bench/gi_scratch_core.py whose sha256 the
 # record gi_scratch_core.json beside it gives. This tree's gi_paths stages both here,
 # from the checkout this worktree pins (after gi_core_pin's check), and they ship
 # beside gi_paths.py. The sync's rm -rf of ~/$DEST/tools drops the last ones first.
 $LOCAL_PY -B "$FW/tools/bench/gi_paths.py" --stage-scratch "$EXPORT_PARENT/core/tools/bench" >/dev/null
+
+# CANRE, INSTALLED HERE AND SHIPPED (batch 2026-12-03 group (b) item 3, 2026-12-04). From
+# then canre_pin.py is a front end over the pinned shared/tools' vtrux_pins.canre (R35).
+# Outside a git worktree it takes canre only from $CANRE_DIR and refuses an install, and it
+# takes vtrux_pins only from the staged tools/bench/vtrux_pins/ whose files its record
+# vtrux_pins.json lists by sha256. So canre_pin installs the pin here (once per worktree;
+# after that it only checks), stages vtrux_pins beside gi_scratch_core.py, and the pin's
+# folder ships to ~/$DEST/canre/<commit>/, replacing the last one. --canre and --shim set
+# CANRE_DIR there. CANRE_DIR is unset for the two calls here, so the folder is this
+# worktree's scratch/canre/<commit>. A refusal stops the run here. Until this, the remote
+# installed canre into ~/$DEST/scratch/canre/<commit> itself; that folder is no longer used.
+CANRE_PY="$FW/tools/bench/canre_pin.py"
+env -u CANRE_DIR $LOCAL_PY -B "$CANRE_PY" install >/dev/null
+CANRE_LOCAL="$(env -u CANRE_DIR $LOCAL_PY -B "$CANRE_PY" where)"
+CANRE_COMMIT="$(basename "$CANRE_LOCAL")"
+CANRE_SCRATCH="$(dirname "$(dirname "$CANRE_LOCAL")")"
+$LOCAL_PY -B "$CANRE_PY" stage "$EXPORT_PARENT/core/tools/bench" >/dev/null
+CX="export CANRE_DIR=\$HOME/$DEST/canre/$CANRE_COMMIT && "
 
 # THE SHARED COMPONENTS THE SHIM COMPILES (port steps 1a and 1b, 2026-10-31).
 # vtrux/wican's headers (can.h, comm_server.h) since 1a, and since 1b can_port
@@ -211,7 +229,8 @@ DIAG_ROOT="$(cd "$DIAG_LOCAL/../.." && pwd)"
 # the remote drops every folder the sync ships whole (firmware/, tools/, the
 # scheduler suite, build_checks, the goldens), the shim folder's entries but
 # scenarios/, and the host suite folder's top-level sources. Generated files stay:
-# the two scenarios/ folders, scratch/ (the canre install) and the host suite's
+# the two scenarios/ folders, scratch/ (the remote's own canre install until 2026-12-04,
+# no longer used; canre/ is shipped and replaced like shared/) and the host suite's
 # build outputs; the builds remake the rest. test_gi_host_run_env.py unpacks the
 # real archive over a remote with stale files in each place.
 STALE="mkdir -p ~/$DEST/test/gen_inhibit_shim ~/$DEST/test/gen_inhibit_host"
@@ -261,7 +280,9 @@ tar --mode=u+w -C "$FW" -czf - \
     -C "$DIAG_ROOT" shared/diag \
     -C "$EXPORT_PARENT" diag_schemas \
     -C "$EXPORT_PARENT/core" tools/bench/gi_scratch_core.py tools/bench/gi_scratch_core.json \
-  | on_host "mkdir -p ~/$DEST && $STALE && rm -rf ~/$DEST/diag_schemas ~/$DEST/shared && tar xzf - -C ~/$DEST"
+      tools/bench/vtrux_pins tools/bench/vtrux_pins.json \
+    -C "$CANRE_SCRATCH" --exclude=__pycache__ "canre/$CANRE_COMMIT" \
+  | on_host "mkdir -p ~/$DEST && $STALE && rm -rf ~/$DEST/diag_schemas ~/$DEST/shared ~/$DEST/canre && tar xzf - -C ~/$DEST"
 
 # project_dir.py WAS MISSING UNTIL 2026-10-26: from_capture.py,
 # replay_stimulus_delta.py and test_signals.py import it, so none of them could run
@@ -323,17 +344,18 @@ case "$mode" in
   # which it did not until 2026-09-26 -- and the shared folders (2026-10-31).
   #
   # CANRE AT THE PINNED COMMIT (the canre-pin step, 2026-10-26). from_capture.py takes
-  # canre only from canre_pin.py's install of the commit pins.json pins, which on the
-  # remote is ~/$DEST/scratch/canre/<commit> (no git there): installed once, from the
-  # public repo, and checked every time. --canre does that on its own (for from_capture.py
-  # or replay_stimulus_delta.py --regen by hand); --shim does it before the build, since
-  # the shim's long-arm stimulus is cut with from_capture.py. The sync never touches
-  # scratch/. test_gi_host_run_env.py runs both remote commands.
+  # canre only through canre_pin.py, at the commit pins.json pins. On the remote (no git
+  # there) that is the folder the sync shipped, ~/$DEST/canre/<commit>, named by
+  # CANRE_DIR (2026-12-04; before, the remote installed it into ~/$DEST/scratch/canre/
+  # itself). --canre checks it on its own; --shim checks it before the build, since the
+  # shim's long-arm stimulus is cut with from_capture.py. For from_capture.py or
+  # replay_stimulus_delta.py --regen by hand there, export the same CANRE_DIR first.
+  # test_gi_host_run_env.py runs both remote commands.
   canre)
-    on_host "$PY -B ~/$DEST/tools/bench/canre_pin.py install"
+    on_host "${CX}$PY -B ~/$DEST/tools/bench/canre_pin.py check"
     ;;
   shim)
-    on_host "${RX}$PY -B ~/$DEST/tools/bench/canre_pin.py install && cd ~/$DEST/test/gen_inhibit_shim && make -s clean && make -s WICANDIR=\$HOME/$DEST/shared/wican && ./shim_test"
+    on_host "${RX}${CX}$PY -B ~/$DEST/tools/bench/canre_pin.py check && cd ~/$DEST/test/gen_inhibit_shim && make -s clean && make -s WICANDIR=\$HOME/$DEST/shared/wican && ./shim_test"
     ;;
   # The transmit-scheduler cases (spec 5.2 item 10's emulation half), against
   # fake_buf's calibrated buffer model. Needs main/gi_sched.c from the sync.
