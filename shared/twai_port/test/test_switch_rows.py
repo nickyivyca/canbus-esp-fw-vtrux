@@ -2,7 +2,7 @@
 """twai_port's build-switch table (shared/tools R20; SPEC T20), on the host.
 
     python3.13 -B shared/twai_port/test/test_switch_rows.py [--cc gcc] [--can-fail]
-        [--image-on ELF --image-off ELF]
+        [--image-on ELF --image-off ELF [--bin-on BIN --bin-off BIN] [--row NAME]]
 
 Checks, each as R20's release check would judge the table:
 
@@ -15,15 +15,22 @@ Checks, each as R20's release check would judge the table:
      elf_symbols_absent rules is defined in the row's sources compiled for the
      host with the switch set to 1, and in none compiled without it. The other
      test-only rows are printed as not judged here;
-  4. with --image-on and --image-off, TWAI_PORT_FORCE_FALLBACK's refusal on
-     two linked images, one built with the switch and one without: the row
-     must refuse the first (a listed name defined) and pass the second (none
-     defined). The linker may drop a name from an image, so the first needs
-     only one.
+  4. with --image-on and --image-off, one test-only row's refusal on two
+     linked images, one built with the switch and one without: --row names
+     the row (default TWAI_PORT_FORCE_FALLBACK). Each of the row's rules,
+     judged by the scanner's own judge_rule() (symbols from the scanner's ELF
+     reader), must refuse the first image and pass the second (R20: each row
+     shown failing with the switch and passing without it). The linker may
+     drop a name from an image, so a symbols rule fails on one listed name
+     defined. A bin_strings_absent rule reads the images' .bin files,
+     --bin-on and --bin-off (since 2026-12-04, gen-inhibit tester: the C3
+     images of both rows).
 
 --can-fail runs checks 1 and 3 on broken tables (the row removed, a stale row
 added, a refusal name that is not the switch's, a refusal name defined
-nowhere) and passes only if each is refused.
+nowhere) and passes only if each is refused. With images, it also runs check
+4 on the images swapped and on the image without the switch given for both,
+and passes only if every rule is refused.
 
 Objects go to a folder of this run's own under the worktree's scratch/,
 removed when it ends.
@@ -143,18 +150,41 @@ def judge(table, found, syms):
     return check_names(table, found) + check_refusals(table, syms)
 
 
-def check_images(table, on_elf, off_elf):
+def image_outputs(elf, binf):
+    """What the scanner's judge_rule() reads from one linked image: the ELF's defined
+    symbols (the scanner's own ELF reader) and, when given, the .bin's bytes."""
+    with open(elf, "rb") as f:
+        out = {"elf_symbols": S.elf_defined_symbols(f.read())}
+    if binf:
+        with open(binf, "rb") as f:
+            out["image"] = f.read()
+    return out
+
+
+def check_images(table, row_name, on, off, quiet=False):
+    """Each refusal rule of row_name, judged as R20's release check judges it, must fail
+    on the image built with the switch (on) and pass on the one built without it (off).
+    on and off are image_outputs(). A bin_strings_absent rule needs both .bin files."""
     errs = []
-    names = listed(table["build_switches"].get(IMAGE_ROW, {}))
-    on, off = defined_in(on_elf), defined_in(off_elf)
-    hit_on = sorted(set(names) & on)
-    hit_off = sorted(set(names) & off)
-    print("image with the switch: %s defined (%s)" % (len(hit_on), ", ".join(hit_on) or "none"))
-    print("image without it: %s defined (%s)" % (len(hit_off), ", ".join(hit_off) or "none"))
-    if not hit_on:
-        errs.append("%s: the image built with the switch passes the refusal (no listed name defined)" % IMAGE_ROW)
-    if hit_off:
-        errs.append("%s: the image built without the switch fails the refusal (%s)" % (IMAGE_ROW, ", ".join(hit_off)))
+    row = table["build_switches"].get(row_name)
+    if row is None or row.get("class") != "test-only" or not row.get("refusal"):
+        return ["%s: no test-only row with a refusal" % row_name]
+    for i, rule in enumerate(row["refusal"]):
+        (key, _v), = rule.items()
+        if key == "bin_strings_absent" and ("image" not in on or "image" not in off):
+            errs.append("%s rule %d (%s): needs --bin-on and --bin-off" % (row_name, i, key))
+            continue
+        ok_on, detail_on = S.judge_rule(rule, on)
+        ok_off, detail_off = S.judge_rule(rule, off)
+        if not quiet:
+            print("%s rule %d (%s): with the switch %s (%s); without it %s (%s)" % (
+                row_name, i, key, "passes" if ok_on else "refuses", detail_on,
+                "passes" if ok_off else "refuses", detail_off))
+        if ok_on:
+            errs.append("%s rule %d (%s): the image built with the switch passes it" % (row_name, i, key))
+        if not ok_off:
+            errs.append("%s rule %d (%s): the image built without the switch fails it (%s)" % (
+                row_name, i, key, detail_off))
     return errs
 
 
@@ -162,11 +192,16 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--cc", default=os.environ.get("CC", "gcc"))
     ap.add_argument("--can-fail", action="store_true")
-    ap.add_argument("--image-on", help="an ELF built with TWAI_PORT_FORCE_FALLBACK")
+    ap.add_argument("--image-on", help="an ELF built with the --row switch")
     ap.add_argument("--image-off", help="an ELF built without it")
+    ap.add_argument("--bin-on", help="the .bin of --image-on (for a bin_strings_absent rule)")
+    ap.add_argument("--bin-off", help="the .bin of --image-off")
+    ap.add_argument("--row", default=IMAGE_ROW, help="the test-only row the images judge (default %s)" % IMAGE_ROW)
     a = ap.parse_args(argv)
     if bool(a.image_on) != bool(a.image_off):
         ap.error("--image-on and --image-off go together")
+    if bool(a.bin_on) != bool(a.bin_off) or (a.bin_on and not a.image_on):
+        ap.error("--bin-on and --bin-off go together, with --image-on and --image-off")
     out = os.path.join(RUNS, "%s_%d" % (time.strftime("%Y%m%dT%H%M%S"), os.getpid()))
     os.makedirs(out)
     try:
@@ -177,8 +212,10 @@ def main(argv=None):
         syms = {n: {"off": compiled(a.cc, out, src, [], "off"), "on": compiled(a.cc, out, src, [n], "on")}
                 for n, src in HOST.items()}
         errs = judge(table, found, syms)
+        images = None
         if a.image_on:
-            errs += check_images(table, a.image_on, a.image_off)
+            images = (image_outputs(a.image_on, a.bin_on), image_outputs(a.image_off, a.bin_off))
+            errs += check_images(table, a.row, *images)
         others = sorted(n for n, r in table["build_switches"].items()
                         if r.get("class") == "test-only" and n not in HOST)
         for n in others:
@@ -189,7 +226,10 @@ def main(argv=None):
             len(found), len(HOST), ", images judged" if a.image_on else "", "FAIL" if errs else "ok"))
         if errs or not a.can_fail:
             return 1 if errs else 0
-        return can_fail(table, found, syms)
+        rc = can_fail(table, found, syms)
+        if images:
+            rc = max(rc, can_fail_images(table, a.row, *images))
+        return rc
     finally:
         remove_tree(out)
 
@@ -221,6 +261,22 @@ def can_fail(table, found, syms):
         ok = ok and caught
     print("can-fail: %s" % ("every broken table refused" if ok else "NOT ALL REFUSED"))
     return 0 if ok else 1
+
+
+def can_fail_images(table, row_name, on, off):
+    """The image check on two broken inputs, each of which it must refuse: the images
+    swapped (every rule then passes with the switch and fails without it), and the
+    image built without the switch given for both."""
+    rules = len(table["build_switches"][row_name]["refusal"])
+    swapped = check_images(table, row_name, off, on, quiet=True)
+    same = check_images(table, row_name, off, off, quiet=True)
+    ok_swapped = len(swapped) == 2 * rules
+    ok_same = len(same) == rules
+    print("can-fail images swapped: %d of %d rule judgements refused -> %s" % (
+        len(swapped), 2 * rules, "refused" if ok_swapped else "NOT REFUSED"))
+    print("can-fail the off image for both: %d of %d rules refused -> %s" % (
+        len(same), rules, "refused" if ok_same else "NOT REFUSED"))
+    return 0 if ok_swapped and ok_same else 1
 
 
 if __name__ == "__main__":
