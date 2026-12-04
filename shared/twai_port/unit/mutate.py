@@ -4,7 +4,7 @@
 The implementor's (SPEC.md T11), beside the unit tests it scores. Each mutant
 below undoes one behaviour in a copy of twai_port.c or a register file
 (twai_port_ll_esp32c3.c, twai_port_ll_esp32s3.c), and builds and runs the
-six unit binaries against the copy; a mutant is caught when any of them
+seven unit binaries against the copy; a mutant is caught when any of them
 fails. The run passes only if the unmutated build passes and every mutant
 builds and fails. A mutant that does not build is not a catch, and one whose text does
 not occur exactly once ran nothing; either fails the run. Self-checks, not
@@ -32,8 +32,8 @@ UNIT = "shared/twai_port/unit"
 TP = "shared/twai_port/twai_port.c"
 LL = "shared/twai_port/twai_port_ll_esp32c3.c"
 S3 = "shared/twai_port/twai_port_ll_esp32s3.c"
-BINS = ("test_twai_port", "test_twai_port_c3_probe", "test_twai_port_s3",
-        "test_twai_port_s3_probe", "test_twai_port_s3_host",
+BINS = ("test_twai_port", "test_twai_port_c3_probe", "test_twai_port_c3_force",
+        "test_twai_port_s3", "test_twai_port_s3_probe", "test_twai_port_s3_host",
         "test_twai_port_s3_force")
 
 # The wait's buffer read, with the abort again while the driver holds a

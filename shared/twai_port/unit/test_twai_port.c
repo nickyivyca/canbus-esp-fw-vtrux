@@ -884,24 +884,33 @@ static void case_restart_stop_aborts_every_poll(void)
 }
 
 /*
- * R20's mark for TWAI_PORT_S3_PROBE on the C3 (twai_port_ll.h): defined with
- * the switch (the Makefile's test_twai_port_c3_probe), and absent without
- * it, read through a weak reference that is NULL when nothing defines it.
+ * R20's marks on the C3. TWAI_PORT_S3_PROBE's (twai_port_ll.h): defined with
+ * the switch (the Makefile's test_twai_port_c3_probe). TWAI_PORT_FORCE_FALLBACK's
+ * (twai_port.c): defined with its switch (test_twai_port_c3_force). Each is
+ * absent without its switch, read through a weak reference that is NULL
+ * when nothing defines it.
  */
-#if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE
-static void case_build_marks(void)
-{
-    CHECK(strstr(twai_port_s3_probe_build, "S3 probe build") != NULL);
-    CHECK(strstr(twai_port_s3_probe_build, "C3") != NULL);
-}
-#else
+#if !(defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE)
 extern const char twai_port_s3_probe_build[] __attribute__((weak));
+#endif
+#if !(defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK)
+extern const char twai_port_force_fallback_build[] __attribute__((weak));
+#endif
 
 static void case_build_marks(void)
 {
+#if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE
+    CHECK(strstr(twai_port_s3_probe_build, "S3 probe build") != NULL);
+    CHECK(strstr(twai_port_s3_probe_build, "C3") != NULL);
+#else
     CHECK(twai_port_s3_probe_build == NULL);
-}
 #endif
+#if defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK
+    CHECK(strstr(twai_port_force_fallback_build, "forced fallback build") != NULL);
+#else
+    CHECK(twai_port_force_fallback_build == NULL);
+#endif
+}
 
 int main(void)
 {

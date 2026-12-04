@@ -1,6 +1,7 @@
 # The port's unit tests (SPEC.md T11): twai_port.c with the C3 register file
-# built twice (with none of the switches, and with the T19 measurement
-# switch, which adds only R20's mark there), and with the S3 register file
+# built three times (with none of the switches, with the T19 measurement
+# switch, which adds only R20's mark there, and with the forced fallback's
+# switch, for its mark), and with the S3 register file
 # built four times (with the T19 measurement switch, with the testers'
 # host-only switch, with the forced fallback's switch, and with none),
 # compiled on the host against the scripted stub. See README.md.
@@ -16,7 +17,7 @@ CFLAGS ?= -std=c11 -O1 -g -Wall -Wextra -Werror -Imock -I../include -I../../can_
 
 COMMON := stub.c stub.h ../twai_port.c ../twai_port_ll.h ../include/twai_port.h \
           ../../can_port/include/can_port.h $(wildcard mock/*.h mock/*/*.h)
-BINS := $(OUT)/test_twai_port $(OUT)/test_twai_port_c3_probe \
+BINS := $(OUT)/test_twai_port $(OUT)/test_twai_port_c3_probe $(OUT)/test_twai_port_c3_force \
         $(OUT)/test_twai_port_s3 $(OUT)/test_twai_port_s3_probe \
         $(OUT)/test_twai_port_s3_host $(OUT)/test_twai_port_s3_force
 
@@ -30,6 +31,12 @@ $(OUT)/test_twai_port: test_twai_port.c ../twai_port_ll_esp32c3.c $(COMMON)
 $(OUT)/test_twai_port_c3_probe: test_twai_port.c ../twai_port_ll_esp32c3.c $(COMMON)
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -DTWAI_PORT_S3_PROBE=1 -o $@ test_twai_port.c stub.c
+
+# The forced fallback's switch on the C3: its R20 mark (twai_port.c). The
+# C3 refuses the kept-driver switch, so no switch is forced there.
+$(OUT)/test_twai_port_c3_force: test_twai_port.c ../twai_port_ll_esp32c3.c $(COMMON)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -DTWAI_PORT_FORCE_FALLBACK=1 -o $@ test_twai_port.c stub.c
 
 $(OUT)/test_twai_port_s3: test_twai_port_s3.c ../twai_port_ll_esp32s3.c $(COMMON)
 	mkdir -p $(OUT)
@@ -55,6 +62,7 @@ asan: clean all
 run: all
 	$(OUT)/test_twai_port
 	$(OUT)/test_twai_port_c3_probe
+	$(OUT)/test_twai_port_c3_force
 	$(OUT)/test_twai_port_s3
 	$(OUT)/test_twai_port_s3_probe
 	$(OUT)/test_twai_port_s3_host
