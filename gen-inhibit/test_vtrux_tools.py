@@ -8,17 +8,18 @@ vtrux-tools-test/<pid>/ at this worktree's root, laid out as this repo is:
 the launcher in gen-inhibit/, the pin in gen-inhibit/firmware/, the checkout
 beside the worktree. No pin, a pin with no tag, a pin anywhere but
 gen-inhibit/firmware/ (not read), no checkout (the refusal names the
-command), and a stand-in checkout whose cli.main() reports the arguments it
+worktree command, and no chmod), and a stand-in checkout whose cli.main() reports the arguments it
 was given and exits 7: release and build get --project gen-inhibit/firmware/
 unless they name one, and the other commands (check-env, image, digest) get
 nothing added. The stand-in's folder must have no __pycache__ afterwards:
 the launcher keeps bytecode out of the checkout. Needs git.
 
-The shared/twai_port pin (gen-inhibit reviewer, 2026-12-02): every command
-is refused, before the checkout's code runs, if shared_pins.json's
-"shared/twai_port" tag and the manifest's vtrux/twai_port version differ, or
-either is missing; the manifest stand-in has the real one's layout.
-RealTwaiPin runs the check on the real files.
+The paired pins (gen-inhibit reviewer, 2026-12-02 for shared/twai_port,
+2026-12-03 for shared/boards/wican_v3, shared/wican and shared/diag): every
+command is refused, before the checkout's code runs, if one of those
+shared_pins.json tags and its manifest dependency's version differ (either
+side moved alone), or either is missing; the manifest stand-in has the real
+one's layout. RealPairedPins runs the check on the real files.
 
 RealVariants (port stage (b), 2026-11-28) reads the real
 gen-inhibit/firmware/vtrux_build.json with the pinned tooling itself, from
@@ -51,10 +52,21 @@ CLI = ("import json, sys\n"
        "def main(argv=None):\n"
        "    print('ARGS ' + json.dumps(sys.argv[1:] if argv is None else argv))\n"
        "    return 7\n")
-# The real manifest's layout: other dependencies' versions before and after
-# vtrux/twai_port, a comment and its git and path lines before its version.
+# The pin entries the launcher pairs with a manifest dependency (its PAIRED).
+PAIRED = (("shared/twai_port", "vtrux/twai_port"),
+          ("shared/boards/wican_v3", "vtrux/wican_v3"),
+          ("shared/wican", "vtrux/wican"),
+          ("shared/diag", "vtrux/diag"))
+# The real manifest's layout: an unpaired dependency's version before the
+# paired ones, a comment and git and path lines before a version, and idf
+# after them.
 MANIFEST = """## IDF Component Manager Manifest File
 dependencies:
+  # the stock code
+  vtrux/wican:
+    git: https://example.invalid/r.git
+    path: shared/wican
+    version: "%(vtrux/wican)s"
   # the CAN port
   vtrux/can_port:
     git: https://example.invalid/r.git
@@ -64,12 +76,25 @@ dependencies:
     git: https://example.invalid/r.git
     # its path
     path: shared/twai_port
-    version: "%s"
+    version: "%(vtrux/twai_port)s"
   vtrux/diag:
-    version: "2000.01.02"
+    version: "%(vtrux/diag)s"
+  # the board
+  vtrux/wican_v3:
+    git: https://example.invalid/r.git
+    path: shared/boards/wican_v3
+    version: "%(vtrux/wican_v3)s"
   idf:
     version: "==5.4.2"
 """
+
+
+def manifest(dep, other=None):
+    """MANIFEST with every paired dependency at dep, and those in other (a
+    dict of dependency to version) at theirs."""
+    v = {d: dep for _p, d in PAIRED}
+    v.update(other or {})
+    return MANIFEST % v
 
 
 def write(path, text):
@@ -136,18 +161,23 @@ class Launcher(unittest.TestCase):
         subprocess.run(["git", "-C", self.wt, "init", "-q"], check=True,
                        env=GIT_ENV)
 
-    def pins(self, entry, where=None, twai=TAG, dep=TAG):
-        """shared_pins.json with entry as shared/tools and, unless twai is
-        None, a shared/twai_port tag; and, unless dep is None, a manifest
-        whose vtrux/twai_port is at dep."""
+    def pins(self, entry, where=None, paired=TAG, dep=TAG, pin_tags=None,
+             leave_out=()):
+        """shared_pins.json with entry as shared/tools and, unless paired is
+        None, every paired entry at the tag paired (those in pin_tags, a
+        dict of entry to tag, at theirs; those in leave_out left out); and,
+        unless dep is None, a manifest with every paired dependency at
+        dep."""
         p = {"shared/tools": entry}
-        if twai is not None:
-            p["shared/twai_port"] = {"tag": twai}
+        if paired is not None:
+            for name, _d in PAIRED:
+                if name not in leave_out:
+                    p[name] = {"tag": (pin_tags or {}).get(name, paired)}
         write(os.path.join(where or self.proj, "shared_pins.json"),
               json.dumps(p))
         if dep is not None:
             write(os.path.join(self.proj, "main", "idf_component.yml"),
-                  MANIFEST % dep)
+                  manifest(dep))
 
     def stand_in(self):
         pkg = os.path.join(self.d, "shared-" + TAG, "shared", "tools",
@@ -200,42 +230,55 @@ class Launcher(unittest.TestCase):
         self.assertIn(os.path.normpath(os.path.join(self.d, "shared-" + TAG)),
                       out)
         self.assertIn("worktree add --detach ../shared-%s %s" % (TAG, TAG), out)
-        self.assertIn('chmod -R a-w "%s"' % os.path.normpath(
-            os.path.join(self.d, "shared-" + TAG, "shared")), out)
+        self.assertNotIn("chmod", out)
 
-    def test_twai_tags_that_differ_are_refused(self):
+    def test_paired_tags_that_differ_are_refused(self):
         self.stand_in()
-        self.pins({"tag": TAG}, twai="2026.01.02")
-        for args in (["release"], ["build", "man"], ["image", "x.bin"]):
-            rc, out = self.run_launcher(*args)
+        for name, dep in PAIRED:
+            # the pin moved alone
+            self.pins({"tag": TAG}, pin_tags={name: "2026.01.02"})
+            for args in (["release"], ["build", "man"], ["image", "x.bin"]):
+                rc, out = self.run_launcher(*args)
+                self.assertEqual(rc, 1, out)
+                self.assertNotIn("ARGS ", out)
+                self.assertIn("%r pin" % name, out)
+                self.assertIn("'2026.01.02'", out)
+                self.assertIn(dep, out)
+                self.assertIn("'%s'" % TAG, out)
+                self.assertIn("move them together", out)
+            # the dependency moved alone
+            self.pins({"tag": TAG})
+            write(os.path.join(self.proj, "main", "idf_component.yml"),
+                  manifest(TAG, {dep: "2026.01.03"}))
+            rc, out = self.run_launcher("image", "x.bin")
             self.assertEqual(rc, 1, out)
             self.assertNotIn("ARGS ", out)
-            self.assertIn("'shared/twai_port' pin", out)
-            self.assertIn("'2026.01.02'", out)
-            self.assertIn("vtrux/twai_port", out)
-            self.assertIn("'%s'" % TAG, out)
-            self.assertIn("move them together", out)
+            self.assertIn("%r pin" % name, out)
+            self.assertIn("%s in" % dep, out)
+            self.assertIn("'2026.01.03'", out)
 
-    def test_no_twai_pin_is_refused(self):
+    def test_no_paired_pin_is_refused(self):
         self.stand_in()
-        self.pins({"tag": TAG}, twai=None)
-        rc, out = self.run_launcher("release")
-        self.assertEqual(rc, 1, out)
-        self.assertNotIn("ARGS ", out)
-        self.assertIn("no 'shared/twai_port' tag", out)
+        for name, _d in PAIRED:
+            self.pins({"tag": TAG}, leave_out=(name,))
+            rc, out = self.run_launcher("release")
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn("ARGS ", out)
+            self.assertIn("no %r tag" % name, out)
 
-    def test_no_twai_dependency_is_refused(self):
+    def test_no_paired_dependency_is_refused(self):
         self.stand_in()
         self.pins({"tag": TAG}, dep=None)
         rc, out = self.run_launcher("release")
         self.assertEqual(rc, 1, out)
         self.assertIn("cannot read", out)
-        write(os.path.join(self.proj, "main", "idf_component.yml"),
-              (MANIFEST % TAG).replace("vtrux/twai_port:", "vtrux/other:"))
-        rc, out = self.run_launcher("release")
-        self.assertEqual(rc, 1, out)
-        self.assertNotIn("ARGS ", out)
-        self.assertIn("no vtrux/twai_port version", out)
+        for _n, dep in PAIRED:
+            write(os.path.join(self.proj, "main", "idf_component.yml"),
+                  manifest(TAG).replace("  %s:\n" % dep, "  vtrux/other:\n"))
+            rc, out = self.run_launcher("release")
+            self.assertEqual(rc, 1, out)
+            self.assertNotIn("ARGS ", out)
+            self.assertIn("no %s version" % dep, out)
 
     def test_runs_the_checkouts_cli(self):
         self.pins({"tag": TAG})
@@ -349,21 +392,25 @@ for v in sys.argv[2:]:
 """
 
 
-class RealTwaiPin(unittest.TestCase):
-    """The real shared_pins.json and idf_component.yml: the launcher's
-    check passes, and the manifest reader finds the tag the pin names."""
+class RealPairedPins(unittest.TestCase):
+    """The real shared_pins.json and idf_component.yml: the launcher pairs
+    the entries this test names, its check passes, and for each pair the
+    manifest reader finds the tag the pin names."""
 
-    def test_the_real_twai_tags_agree(self):
+    def test_the_real_paired_tags_agree(self):
         import importlib.util
-        spec = importlib.util.spec_from_file_location("launcher_twai",
+        spec = importlib.util.spec_from_file_location("launcher_paired",
                                                       LAUNCHER)
         launcher = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(launcher)
-        launcher.twai_pin_check()
+        self.assertEqual(launcher.PAIRED, PAIRED)
+        launcher.paired_pin_check()
         with open(os.path.join(HERE, "firmware", "shared_pins.json"),
                   encoding="utf-8") as f:
-            tag = json.load(f)["shared/twai_port"]["tag"]
-        self.assertEqual(launcher._manifest_version("vtrux/twai_port"), tag)
+            pins = json.load(f)
+        for name, dep in PAIRED:
+            self.assertEqual(launcher._manifest_version(dep),
+                             pins[name]["tag"], name)
 
 
 class RealVariants(unittest.TestCase):

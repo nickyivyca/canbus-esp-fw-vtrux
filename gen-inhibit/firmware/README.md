@@ -95,9 +95,17 @@ Not from upstream:
   - `../tools/bench/gi_core_pin.py`, for the `shared/bench` entry, from
     port step 4 item 1;
   - the harness, for the `shared/twai_port` entry (2026-12-02), which it
-    loads `probe_analysis/` from. Its tag must be `vtrux/twai_port`'s
-    version in `main/idf_component.yml`: `../vtrux_tools.py` refuses every
-    command while the two differ.
+    loads `probe_analysis/` from, and for the `shared/boards/wican_v3`,
+    `shared/wican` and `shared/diag` entries (2026-12-03), which its pin
+    checks on shared checkouts read through the pinned tooling's
+    `vtrux_build/pin.py` `check_component` (port step 4 item 6). Each of
+    these four entries' tag must be the version of its dependency in
+    `main/idf_component.yml` (`vtrux/twai_port`, `vtrux/wican_v3`,
+    `vtrux/wican`, `vtrux/diag`): `../vtrux_tools.py` refuses every command
+    while one pair differs.
+
+  Every entry's `commit` and `digest` come from the pinned tooling's `pin
+  entry <tag> <component>`, run against the checkout `../shared-<tag>/`.
 - `vtrux_build.json`: the project's build data for the release tooling
   (`project`, `shared_components`: the board, `vtrux/wican_v3`; the
   stock code, `vtrux/wican` and `vtrux/debug_logs`; the CAN port,
