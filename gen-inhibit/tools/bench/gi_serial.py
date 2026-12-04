@@ -33,7 +33,10 @@ host's devices. The suite never sets them.
     python3.13 -B gi_serial.py record x2     print what a record keeps, as JSON
     python3.13 -B gi_serial.py list          every serial device found here
 
-Nothing here opens a port.
+Nothing here opens a port. serial_open() hands a tool the pinned core's
+vtrux_bench.serial_open, whose open_quiet() opens a port without resetting the chip (the
+gen-inhibit reviewer's batch of 2026-12-03, group (b) item 5; it replaced serial_noreset.py).
+The tools that call it are listed in test_serial_noreset.py, which checks each one's open.
 """
 import json
 import os
@@ -90,6 +93,19 @@ def serial_dev():
         raise Refused("vtrux_bench.serial_dev could not be taken from the pinned core "
                       "(gi_core_pin): %s: %s" % (type(e).__name__, e))
     return SD
+
+
+def serial_open():
+    """The pinned core's vtrux_bench.serial_open (open_quiet: the no-reset open of an ESP32
+    USB-Serial-JTAG port), from the checkout gen-inhibit pins (gi_core_pin; shared/bench from
+    tag 2026.12.04). Refused if the pin is refused or the module cannot be imported."""
+    try:
+        core_pin().use_bench()
+        from vtrux_bench import serial_open as SO
+    except Exception as e:  # noqa: BLE001  a refused pin or a failed import: no open
+        raise Refused("vtrux_bench.serial_open could not be taken from the pinned core "
+                      "(gi_core_pin): %s: %s" % (type(e).__name__, e))
+    return SO
 
 
 def device(board, environ=None):

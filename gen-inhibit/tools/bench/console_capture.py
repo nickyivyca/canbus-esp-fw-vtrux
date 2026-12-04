@@ -16,11 +16,11 @@ a reset is counted from the device's post-state, never from the console.
 Whether this capture catches a ROM banner at all is measured by --selftest,
 and that result bounds how much any later quiet console could ever mean.
 
-ATTACH WITHOUT RESET: the port is opened by serial_noreset.open_console (on the
-C3, DTR and RTS drive reset/boot-select), as in serial_boot_log.py. Until
+ATTACH WITHOUT RESET: the port is opened by the pinned core's
+vtrux_bench.serial_open.open_quiet, through gi_serial.serial_open (on the C3,
+DTR and RTS drive reset/boot-select), as in serial_boot_log.py. Until
 2026-11-11 DTR and RTS were deasserted before the open, which on Linux reset
-the X2's S3 through the same USB-Serial-JTAG (serial_noreset.py; not measured
-on the C3). Lines are redacted with redact_secrets before they are
+the X2's S3 through the same USB-Serial-JTAG (not measured on the C3). Lines are redacted with redact_secrets before they are
 kept, because the boot log prints the device's config including passwords.
 
   py -3.14 gen-inhibit/tools/bench/console_capture.py --selftest
@@ -40,7 +40,6 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from redact_secrets import redact                               # noqa: E402
-from serial_noreset import open_console                         # noqa: E402
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -62,7 +61,8 @@ class ConsoleCapture(threading.Thread):
         self.ser = None
 
     def _open(self):
-        return open_console(self.port, self.baud, 0.1)
+        import gi_serial as GS
+        return GS.serial_open().open_quiet(self.port, self.baud, 0.1)
 
     def _ev(self, what):
         with self.lock:

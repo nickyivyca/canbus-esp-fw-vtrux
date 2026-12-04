@@ -32,6 +32,7 @@ import ast
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -200,13 +201,12 @@ TTY = re.compile(r"(COM\d+|/dev/tty[A-Za-z]+\d*)\Z")
 # a port name standing as a word of a command (an argument, or an assignment's whole value),
 # not inside prose such as a --power description "USB unplugged (no COM4)"
 TTY_SH = re.compile(r"(^|[\s=\"'])(COM\d+|/dev/tty[A-Za-z]+\d*)([\s\"';]|$)")
-OPENS = re.compile(r"\bopen_console\(|\bserial\.Serial\(|serial_for_url\(|interface=\"slcan\"|"
+OPENS = re.compile(r"\bopen_quiet\(|\bopen_console\(|\bserial\.Serial\(|serial_for_url\(|interface=\"slcan\"|"
                    r"\bConsoleCapture\(|\bXJ\.Console\(|\bConsole\(|[\[,]\s*\"--port\",")
 # ("--port" as an item of an argv list: esptool's, slcan's; add_argument("--port", ...) of a
 # TCP port, as in bench_vehicle.py, is not a serial open)
 # Files that take a port their caller resolved through gi_serial, with why.
 PORT_FROM_CALLER = {
-    "serial_noreset.py": "the open itself (open_console); every caller passes a resolved port",
     "x2_hold_inputs.py": "run only by x2_hold.py with the port it resolved (--port)",
     "e4_device_calibration.py": "--flood-slcan resolves the X2 through gi_serial in main(); run_arm takes that port",
     "gi_serial.py": "the lookup itself",
@@ -248,14 +248,14 @@ def scan(root):
 PLANTED = {
     "bench/planted_default.py": 'import argparse\nap = argparse.ArgumentParser()\nap.add_argument("--port", default="COM3")\n',
     "bench/planted_tty.py": 'PORT = "/dev/ttyACM0"\n',
-    "bench/planted_open.py": 'from serial_noreset import open_console\n\ndef go(p):\n    return open_console(p, 115200, 0.1)\n',
+    "bench/planted_open.py": 'from vtrux_bench.serial_open import open_quiet\n\ndef go(p):\n    return open_quiet(p, 115200, 0.1)\n',
     "bench/planted_runner.sh": '#!/usr/bin/env bash\n$PY x.py --flood-slcan COM3   # fills the bus\n',
     "bench/planted_assign.sh": '#!/usr/bin/env bash\nPORT=/dev/ttyACM0\n$PY x.py --port "$PORT"\n',
 }
 CLEAN = {
-    "bench/clean_tool.py": ('import gi_serial as GS\nfrom serial_noreset import open_console\n\n'
+    "bench/clean_tool.py": ('import gi_serial as GS\n\n'
                             'def go():\n    """The X2 (COM3 on the old bench)."""\n'
-                            '    return open_console(GS.port("x2"), 115200, 0.1)\n'),
+                            '    return GS.serial_open().open_quiet(GS.port("x2"), 115200, 0.1)\n'),
     "bench/clean_runner.sh": ('#!/usr/bin/env bash\n# no COM3 here: the X2 by its IDs\n'
                               'PW="12 V on OBD pin 16, USB unplugged (no COM4)"\n$PY x.py --flood-slcan --power "$PW"\n'),
 }
@@ -330,6 +330,7 @@ def can_fail():
         os.makedirs(d)
         with open(os.path.join(d, "gi_serial.py"), "w", encoding="utf-8", newline="") as f:
             f.write(src if old is None else src.replace(old, new))
+        shutil.copy(os.path.join(HERE, "gi_core_pin.py"), d)   # core_pin() loads it from beside gi_serial.py
         r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], capture_output=True, text=True,
                            env=dict(os.environ, GI_SERIAL_DIR=d), timeout=600)
         fl = [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL ")]

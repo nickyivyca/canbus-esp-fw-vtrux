@@ -124,11 +124,11 @@ class Witness(threading.Thread):
 
 
 def read_serial(port, seconds):
-    """Lines from a passive read: the port opened without a reset (serial_noreset.py; on
-    Linux the old form, DTR and RTS set low before the open, reset the X2, 2026-11-11),
-    nothing written."""
-    from serial_noreset import open_console
-    s = open_console(port, 115200, 0.2)
+    """Lines from a passive read: the port opened without a reset (the pinned core's
+    vtrux_bench.serial_open.open_quiet; on Linux the old form, DTR and RTS set low before
+    the open, reset the X2, 2026-11-11), nothing written."""
+    import gi_serial as GS
+    s = GS.serial_open().open_quiet(port, 115200, 0.2)
     buf, end = b"", time.time() + seconds
     try:
         while time.time() < end:

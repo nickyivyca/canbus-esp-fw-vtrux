@@ -11,8 +11,8 @@ THE ATTACH MUST NOT RESET. On the ESP32-C3 the console is USB-serial/JTAG, where
 DTR and RTS are wired to reset and boot select. pyserial asserts both on open by
 default, which reboots the chip -- and rebooting the device you are trying to
 observe boot is a way to lose the very event you came for. So the port is
-opened by serial_noreset.open_console, which leaves both lines deasserted
-without a reset on Windows and on Linux (open_port).
+opened by the pinned core's vtrux_bench.serial_open.open_quiet, which leaves
+both lines deasserted without a reset on Windows and on Linux (open_port).
 
     python3.13 -B gen-inhibit/tools/bench/serial_boot_log.py \
         --out runs/reboot_hang_console.log --seconds 120
@@ -45,7 +45,6 @@ import time
 
 # Same directory, so the script dir that Python already put on sys.path finds it.
 from redact_secrets import redact
-from serial_noreset import open_console
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -55,8 +54,10 @@ OUT_DIR = gi_paths.runs()
 def open_port(port, baud):
     """The console, opened so the open itself cannot pulse reset/boot. Until 2026-11-11
     DTR and RTS were deasserted BEFORE the open, which holds on Windows but on Linux
-    reset the X2's S3 through the same USB-Serial-JTAG (serial_noreset.py)."""
-    return open_console(port, baud, 0.2)
+    reset the X2's S3 through the same USB-Serial-JTAG. The open is the pinned core's
+    vtrux_bench.serial_open.open_quiet (batch 2026-12-03 group (b) item 5)."""
+    import gi_serial as GS
+    return GS.serial_open().open_quiet(port, baud, 0.2)
 
 
 def main():

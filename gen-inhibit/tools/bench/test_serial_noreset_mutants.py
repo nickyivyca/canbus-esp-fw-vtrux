@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Mutants of serial_noreset.py and of the tools that open a console through it;
-test_serial_noreset.py must fail on each BY A CHECK. A crash is not a kill, and an edit
-that does not apply is an error.
+"""Mutants of the tools that open a console with the pinned core's open_quiet, and of
+gi_serial.serial_open, which hands it to them; test_serial_noreset.py must fail on each BY A
+CHECK. A crash is not a kill, and an edit that does not apply is an error.
 
     python3.13 -B gen-inhibit/tools/bench/test_serial_noreset_mutants.py
 
@@ -9,7 +9,9 @@ Each mutant is a copy of the files in the worktree's scratch/, one edit applied 
 them. The unmutated copy runs first, as the control: if it fails, no mutant is judged and
 the run exits 1. Among the mutants, each tool put back on the old form (DTR and RTS pre-set
 low, then open), which is what the test must catch on Linux. Gen-inhibit tester,
-2026-11-11.
+2026-11-11. The mutants of serial_noreset.py's own open went with it to shared/bench's
+tests/test_serial_open.py --can-fail (the gen-inhibit reviewer's batch of 2026-12-03,
+group (b) item 5).
 """
 import os
 import shutil
@@ -19,18 +21,11 @@ import gi_paths  # noqa: E402  scratch/ folders
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEST = "test_serial_noreset.py"
-FILES = ("serial_noreset.py", "x2_jammer.py", "x2_pins_noreset_check.py", "console_capture.py",
+FILES = ("gi_serial.py", "x2_jammer.py", "x2_pins_noreset_check.py", "console_capture.py",
          "serial_boot_log.py", "gi_paths.py", "bench_held.py", "redact_secrets.py",
          "witness_clock.py",      # x2_jammer imports it since 2026-11-11 (A2 (b))
          "witness_anchor.py", "bench_witness.py",   # and these since 2026-11-13 (ruling (C))
          "gi_core_pin.py")   # gi_paths takes the shared scratch helper through it (port step 4 item 3)
-OLD = ("        s.dtr = False\n        s.rts = False\n        s.open()\n        s.dtr = False\n"
-       "        s.rts = False\n")
-NEW = ("        s.open()            # the kernel asserts both lines: no reset\n"
-       "        s.rts = False       # RTS first: DTR asserted with RTS clear is no reset either\n"
-       "        s.dtr = False\n")
-
-
 def old_inline(indent, port, baud, timeout, ret):
     """The tools' open as it was until 2026-11-11, at the given indent."""
     lines = ["import serial", "s = serial.Serial()", "s.port, s.baudrate, s.timeout = %s, %s, %s" % (port, baud, timeout),
@@ -39,29 +34,36 @@ def old_inline(indent, port, baud, timeout, ret):
 
 
 MUTANTS = [
-    ("Linux opens with both pre-set low (the old form)", "serial_noreset.py", NEW, OLD),
-    ("Linux clears DTR before RTS", "serial_noreset.py", NEW,
-     "        s.open()\n        s.dtr = False\n        s.rts = False\n"),
-    ("Linux leaves both lines asserted", "serial_noreset.py", NEW, "        s.open()\n"),
-    ("Windows takes the Linux form", "serial_noreset.py", '    if os_name() == "nt":\n', "    if False:\n"),
-    ("every system takes the Windows form", "serial_noreset.py", '    if os_name() == "nt":\n', "    if True:\n"),
-    ("a serial_mod given is ignored", "serial_noreset.py",
-     "    if serial_mod is None:\n        import serial as serial_mod\n", "    import serial as serial_mod\n"),
     ("x2_jammer's console back on the old form", "x2_jammer.py",
-     "        from serial_noreset import open_console\n        return open_console(self.port, 115200, 0.05)\n",
+     "        import gi_serial as GS\n        return GS.serial_open().open_quiet(self.port, 115200, 0.05)\n",
      old_inline("        ", "self.port", "115200", "0.05", "return s")),
     ("x2_jammer's console on another port", "x2_jammer.py",
-     "        return open_console(self.port, 115200, 0.05)\n", '        return open_console("COM3", 115200, 0.05)\n'),
+     "        return GS.serial_open().open_quiet(self.port, 115200, 0.05)\n",
+     '        return GS.serial_open().open_quiet("COM3", 115200, 0.05)\n'),
+    ("x2_jammer's console opened as on Windows on every system", "x2_jammer.py",
+     "        return GS.serial_open().open_quiet(self.port, 115200, 0.05)\n",
+     '        return GS.serial_open().open_quiet(self.port, 115200, 0.05, os_name="nt")\n'),
     ("x2_pins' serial read back on the old form", "x2_pins_noreset_check.py",
-     "    from serial_noreset import open_console\n    s = open_console(port, 115200, 0.2)\n",
+     "    import gi_serial as GS\n    s = GS.serial_open().open_quiet(port, 115200, 0.2)\n",
      old_inline("    ", "port", "115200", "0.2", None)),
     ("x2_pins' serial read never closes", "x2_pins_noreset_check.py",
      "    finally:\n        s.close()\n", "    finally:\n        pass\n"),
     ("console_capture back on the old form", "console_capture.py",
-     "        return open_console(self.port, self.baud, 0.1)\n",
+     "        import gi_serial as GS\n        return GS.serial_open().open_quiet(self.port, self.baud, 0.1)\n",
      old_inline("        ", "self.port", "self.baud", "0.1", "return s")),
     ("serial_boot_log back on the old form", "serial_boot_log.py",
-     "    return open_console(port, baud, 0.2)\n", old_inline("    ", "port", "baud", "0.2", "return s")),
+     "    import gi_serial as GS\n    return GS.serial_open().open_quiet(port, baud, 0.2)\n",
+     old_inline("    ", "port", "baud", "0.2", "return s")),
+    ("serial_boot_log opened as on Linux on every system", "serial_boot_log.py",
+     "    return GS.serial_open().open_quiet(port, baud, 0.2)\n",
+     '    return GS.serial_open().open_quiet(port, baud, 0.2, os_name="posix")\n'),
+    # gi_serial.serial_open: the open must be the pinned core's
+    ("serial_open skips the pin and imports any vtrux_bench", "gi_serial.py",
+     "        core_pin().use_bench()\n        from vtrux_bench import serial_open as SO\n",
+     "        sys.path.append(os.path.join(os.path.dirname(os.path.abspath(__file__)), \"elsewhere\"))\n"
+     "        from vtrux_bench import serial_open as SO\n"),
+    ("serial_open hands over serial_dev", "gi_serial.py",
+     "        from vtrux_bench import serial_open as SO\n", "        from vtrux_bench import serial_dev as SO\n"),
 ]
 
 

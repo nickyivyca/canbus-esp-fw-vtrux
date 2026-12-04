@@ -52,8 +52,8 @@ export's vtrux_bench/decode.py, and only if its git blob id is the one the expor
 "core" records; export() writes that record {component, tag, commit, file, blob} from the
 checked pin. Until item 6, pins.json "core" pinned decode.py on its own, at shared/main tag
 2026.11.16.5 (d2b545c8), blob 1d3a89f9 (reviewer 2026-10-24). shared/bench's decode.py has
-that same blob at the pin's tag 2026.11.30.2, so the move changed no byte of the decoder
-(test_gi_diag.py checks the blob).
+that same blob at the pin's tags 2026.11.30.2 and 2026.12.04, so the moves changed no byte
+of the decoder (test_gi_diag.py checks the blob).
 
 THE INTERPOSER'S DBC (reading Q5). interposer_dbc() reads
 charge-interposer/diag/vtrux-interposer-diag.dbc with `git show` at the
