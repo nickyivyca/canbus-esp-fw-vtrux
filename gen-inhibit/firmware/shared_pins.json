@@ -14,6 +14,11 @@
     "commit": "ace58ca5879a8ec8b9027fb0cb98017554bc4ad2",
     "digest": "1f66354c42381853fc8f5f27e215087dd6c1eb579ccbb1edd15e4dffab404c77"
   },
+  "shared/can_port": {
+    "tag": "2026.12.03",
+    "commit": "ace58ca5879a8ec8b9027fb0cb98017554bc4ad2",
+    "digest": "9d74e6c4dcd6a0c31409c7f1c355c62700e6666c0f325f7fd2ea03c638826e9d"
+  },
   "shared/boards/wican_v3": {
     "tag": "2026.12.03",
     "commit": "ace58ca5879a8ec8b9027fb0cb98017554bc4ad2",

@@ -83,8 +83,12 @@ the committed `sdkconfig`.
 `managed_components/` folders first.** With the lock in place, a changed
 `version:` in `main/idf_component.yml` can be solved to the commit the lock
 already holds, and the reconfigure keeps the old code without a word.
-Reconfigure, then check that the lock's `version:` for each `vtrux/*`
-dependency is the new tag's commit.
+Reconfigure, then check the lock's `version:` for each `vtrux/*`
+dependency:
+- for a lightweight tag, it must be the tag's commit;
+- for an annotated tag, it is the tag object, not the commit. shared/tools
+  R17 follows it to the commit. Tag 2026.12.03 is annotated, so its lock
+  entries name its tag object.
 
 Not from upstream:
 
@@ -98,11 +102,16 @@ Not from upstream:
     loads `probe_analysis/` from, and for the `shared/boards/wican_v3`,
     `shared/wican` and `shared/diag` entries (2026-12-03), which its pin
     checks on shared checkouts read through the pinned tooling's
-    `vtrux_build/pin.py` `check_component` (port step 4 item 6). Each of
-    these four entries' tag must be the version of its dependency in
-    `main/idf_component.yml` (`vtrux/twai_port`, `vtrux/wican_v3`,
-    `vtrux/wican`, `vtrux/diag`): `../vtrux_tools.py` refuses every command
-    while one pair differs.
+    `vtrux_build/pin.py` `check_component` (port step 4 item 6), and for
+    the `shared/can_port` entry (batch 2026-12-03, group (b) item 6), since
+    the host run and the shim compile shared/can_port from the checkout.
+    The shim's `../test/gen_inhibit_shim/wican_ref.py` checks the
+    `shared/wican`, `shared/twai_port` and `shared/diag` entries through
+    `gi_core_pin.py` before it gives the checkout's folder. Each of these
+    five entries' tag must be the version of its dependency in
+    `main/idf_component.yml` (`vtrux/twai_port`, `vtrux/can_port`,
+    `vtrux/wican_v3`, `vtrux/wican`, `vtrux/diag`): `../vtrux_tools.py`
+    refuses every command while one pair differs.
 
   Every entry's `commit` and `digest` come from the pinned tooling's `pin
   entry <tag> <component>`, run against the checkout `../shared-<tag>/`.
