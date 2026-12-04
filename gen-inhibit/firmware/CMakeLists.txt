@@ -5,18 +5,23 @@ cmake_minimum_required(VERSION 3.5)
 # LOG LEVELS (spec 12.3 item 3, shared/tools R28; port step 1a2). The committed
 # sdkconfig has the release levels: ESP-IDF default and maximum none,
 # bootloader error. Release and bench builds take it as it is. A test-only
-# build keeps info, so the rollback rehearsal reads its log lines: with any
-# test-only switch on (vtrux_checks.json), the build uses its own sdkconfig in
-# its build directory, layered from the committed sdkconfig and then
-# sdkconfig.log_info. It is deleted here at every configure and made afresh,
-# so it follows the committed file, and a menuconfig change to it does not
-# last. Release builds refuse an sdkconfig that is not committed (shared/tools
-# R8), so none takes this path. A dev build that wants info layers the same
-# two files on the command line (README.md). This must come before the
-# include below, which reads SDKCONFIG.
+# build keeps info, so the rollback rehearsal reads its log lines: with one of
+# the project table's test-only switches on (vtrux_checks.json, the five
+# below), the build uses its own sdkconfig in its build directory, layered
+# from the committed sdkconfig and then sdkconfig.log_info. It is deleted here
+# at every configure and made afresh, so it follows the committed file, and a
+# menuconfig change to it does not last. Release builds refuse an sdkconfig
+# that is not committed (shared/tools R8), so none takes this path. A dev
+# build that wants info layers the same two files on the command line
+# (README.md). This must come before the include below, which reads SDKCONFIG.
+# Every switch tested here is a build option of this project (shared/tools
+# R20), so it must be in the project's table. vtrux/twai_port's
+# TWAI_PORT_S3_PROBE and TWAI_PORT_FORCE_FALLBACK are not tested here: they
+# stay twai_port's switches alone, listed in its own table, and their C3
+# images (variants s3probe and forcefb, only for the refusal proof) take the
+# release levels.
 if(OTA_HEALTH_FAULT_INJECT OR RESTART_GUARD_TEST OR TWAI_PORT_TXABORT_PROBE
-   OR GI_INSTRUMENT_RXQ OR GI_INSTRUMENT_ABORTWIN
-   OR TWAI_PORT_S3_PROBE OR TWAI_PORT_FORCE_FALLBACK)
+   OR GI_INSTRUMENT_RXQ OR GI_INSTRUMENT_ABORTWIN)
     set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig")
     set(SDKCONFIG_DEFAULTS
         "${CMAKE_CURRENT_LIST_DIR}/sdkconfig;${CMAKE_CURRENT_LIST_DIR}/sdkconfig.log_info")

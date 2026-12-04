@@ -68,11 +68,15 @@ reconfigure that changes `sdkconfig` writes it as CRLF too.
 committed `sdkconfig` has the release levels: ESP-IDF default and maximum
 none, bootloader error. Release and bench builds take it as it is, so a
 bench `_man` or `_auto` image prints only the ROM's reset banner and panic
-output. Test-only builds keep info: with any test-only switch on, the
-top-level `CMakeLists.txt` builds from an sdkconfig of its own in the build
-directory, layered from `sdkconfig` and then `sdkconfig.log_info`, and made
-afresh at every configure. A dev build that wants info layers the same files
-on the command line, from this folder:
+output. Test-only builds keep info: with one of the project table's test-only
+switches on (`vtrux_checks.json`), the top-level `CMakeLists.txt` builds from
+an sdkconfig of its own in the build directory, layered from `sdkconfig` and
+then `sdkconfig.log_info`, and made afresh at every configure. Every switch
+that file tests is a build option of the project (shared/tools R20). So
+`vtrux/twai_port`'s `TWAI_PORT_S3_PROBE` and `TWAI_PORT_FORCE_FALLBACK` are not
+tested there: their images, `s3probe` and `forcefb`, take the release levels.
+A dev build that wants info layers the same files on the command line, from
+this folder:
 
     idf.py -B build-dev -DSDKCONFIG=build-dev/sdkconfig "-DSDKCONFIG_DEFAULTS=sdkconfig;sdkconfig.log_info" build
 
