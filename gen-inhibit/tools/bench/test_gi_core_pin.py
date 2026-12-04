@@ -23,6 +23,11 @@ What it checks:
     not check refused), and use_probe_analysis() puts the checked probe_analysis/ first
     on sys.path and refuses an analysis module imported from elsewhere; the real entry
     passes once the re-pin writes it;
+  - shared/tools (2026-12-03, group (b) item 4): the real entry passes; on the made-up
+    project its own digest, no entry refused, a changed vtrux_pins file refused (by
+    use_tools too) while shared/bench passes; use_tools() puts the checked shared/tools
+    first on sys.path, vtrux_pins imports from it, a second call passes, and a vtrux_pins
+    imported from elsewhere is refused;
   - the command line: `module` runs a core module with no PYTHONPATH, and refuses
     anything but vtrux_bench;
   - the suite and the tools take the core from the pin: with no PYTHONPATH,
@@ -127,6 +132,14 @@ def main():
         e = CP.entry(real_tw["tag"], None, component="shared/twai_port")
         check("the real shared/twai_port pin passes, and entry %s gives its commit and digest" % real_tw["tag"],
               r is None and e == dict(real_tw, tag=real_tw["tag"]), (r, e))
+    # the real "shared/tools" entry (the implementor's; 2026-12-03, group (b) item 4)
+    with open(os.path.join(wt, CP.PIN_REL), encoding="utf-8") as f:
+        real_tl = json.load(f)["shared/tools"]
+    r = refused(CP.check, None, CP.TOOLS)
+    fresh()
+    e = CP.entry(real_tl["tag"], None, component=CP.TOOLS)
+    check("the real shared/tools pin passes, and entry %s gives its commit and digest" % real_tl["tag"],
+          r is None and e == real_tl, (r, e))
 
     # 2. A made-up project beside a shared clone at the tag
     base = gi_paths.scratch("test_gi_core_pin")
@@ -300,6 +313,62 @@ def main():
                 sys.modules.pop(k, None)
             else:
                 sys.modules[k] = v
+
+    # 3c. shared/tools for the harness (batch of 2026-12-03, group (b) item 4)
+    TL = CP.TOOLS
+    fresh()
+    tl = CP.entry(tag, start, component=TL)
+    write_pins({CP.COMPONENT: real, TL: tl})
+    fresh()
+    try:
+        ct = CP.check(start, TL)
+    except CP.Refused as e:
+        ct = {"error": str(e)}
+    tools_dir = os.path.join(co, "shared", "tools")
+    check("tools: entry gives its own digest; the control passes, the folder is the checkout's shared/tools",
+          tl["digest"] != bench_e["digest"] and ct.get("folder")
+          and os.path.realpath(ct["folder"]) == os.path.realpath(tools_dir), (tl, ct))
+    write_pins({CP.COMPONENT: real})
+    r = refused(CP.check, start, TL)
+    check("tools: no entry is refused, naming it", r is not None and "has no 'shared/tools' entry" in r, r)
+    write_pins({CP.COMPONENT: real, TL: tl})
+    images_py = os.path.join(tools_dir, "vtrux_pins", "images.py")
+    with open(images_py, "ab") as f:
+        f.write(b"\n# planted\n")
+    r = refused(CP.check, start, TL)
+    r_bench = refused(CP.check, start)
+    check("tools: a changed vtrux_pins file is refused; shared/bench still passes",
+          r is not None and "differ on disk" in r and r_bench is None, (r, r_bench))
+    r = refused(CP.use_tools, start)
+    check("tools: use_tools refuses the changed checkout", r is not None and "differ on disk" in r, r)
+    git("-C", co, "checkout", "--", "shared/tools/vtrux_pins/images.py")
+    fresh()
+    saved_path = list(sys.path)
+    saved_mods = {k: v for k, v in sys.modules.items() if k.split(".")[0] in CP.TOOLS_PACKAGES}
+    for k in saved_mods:
+        del sys.modules[k]
+    try:
+        tf = CP.use_tools(start)
+        first = sys.path[0]
+        from vtrux_pins import images as VI  # noqa: E402
+        check("use_tools: the checked shared/tools first on sys.path, vtrux_pins imported from it",
+              os.path.realpath(tf) == os.path.realpath(tools_dir) and os.path.realpath(first) == os.path.realpath(tf)
+              and os.path.realpath(VI.__file__).startswith(os.path.realpath(tools_dir) + os.sep), (tf, sys.path[:2]))
+        r = refused(CP.use_tools, start)
+        check("use_tools: called again with its own packages imported, it passes", r is None, r)
+        for k in [k for k in sys.modules if k.split(".")[0] in CP.TOOLS_PACKAGES]:
+            del sys.modules[k]
+        import types
+        fake = types.ModuleType("vtrux_pins")
+        fake.__file__ = os.path.join(base, "foreign", "vtrux_pins", "__init__.py")
+        sys.modules["vtrux_pins"] = fake
+        r = refused(CP.use_tools, start)
+        check("use_tools: a vtrux_pins imported from elsewhere is refused", r is not None and "already imported from" in r, r)
+    finally:
+        sys.path[:] = saved_path
+        for k in [k for k in sys.modules if k.split(".")[0] in CP.TOOLS_PACKAGES]:
+            del sys.modules[k]
+        sys.modules.update(saved_mods)
     write_pin(real)
     CP.START = HERE
     fresh()

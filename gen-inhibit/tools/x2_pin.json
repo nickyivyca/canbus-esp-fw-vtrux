@@ -1,5 +1,5 @@
 {
-  "_comment": "The X2's images for gen-inhibit's bench chain, pinned as a tool of its harness (gen-inhibit reviewer's tracker row 'The X2's image is a pinned tool of gen-inhibit's harness', user ruling 2026-11-10). x2_pin.py reads it. The files are not in git: each sits at <x2_pin_dir>/<pin>/<image>/<name>, x2_pin_dir from the local settings, and must have the size, sha256 and md5 given here. No setting can change an image's files or identity. A re-pin is a new pin here, with its premises checked against the new image.",
+  "_comment": "The X2's images for gen-inhibit's bench chain, pinned as a tool of its harness (gen-inhibit reviewer's tracker row 'The X2's image is a pinned tool of gen-inhibit's harness', user ruling 2026-11-10). In shared/tools R36's form since the gen-inhibit reviewer's batch of 2026-12-03 (group (b) item 4): the pinned shared/tools' vtrux_pins.images reads it, in the suite and as `python -B -m vtrux_pins image check|install --pin <this file> --dir <x2_pin_dir>`. The files are not in git: each sits at <x2_pin_dir>/<pin>/<image>/<name>, x2_pin_dir from the local settings, and must have the size, sha256 and md5 given here; each app must parse as an ESP-IDF app image with the image_hash (R1, its descriptor's ELF sha256) and code_hash (R2) given here. image_hash is the value the pin called app_elf_sha256 before; code_hash was computed by vtrux_build.image.AppImage at shared/tools 2026.12.02.2 from the installed files, which matched every size, sha256 and md5 here (gen-inhibit tester, 2026-12-03). env and identity_read are recorded, not judged. No setting can change an image's files or identity. A re-pin is a new pin here, with its premises checked against the new image.",
   "pin": "36edf3e55552",
   "source": {
     "project": "charge-interposer",
@@ -13,8 +13,9 @@
     "x2_app": {
       "env": "esp32-can-x2",
       "identity": "756d6714",
-      "identity_read": "0x7F7 intp_build_id, read by the interposer's bench_identify from an ACKed boot: the app ELF sha256's first 8 hex digits",
-      "app_elf_sha256": "756d671428d41f2374833550bb9e9acc83301c5c1b9ad42460bb8668711a283b",
+      "identity_read": "0x7F7 intp_build_id, read by the interposer's bench_identify from an ACKed boot: the image hash's (the app ELF sha256's) first 8 hex digits",
+      "image_hash": "756d671428d41f2374833550bb9e9acc83301c5c1b9ad42460bb8668711a283b",
+      "code_hash": "db714dbdd0aee0e4e6a63bac94a96bf17eef625bd98f5c0bdbba79cf0008f13c",
       "files": [
         {"offset": "0x0", "name": "bootloader.bin", "size": 20112,
          "sha256": "e9d6ccf43eef52d63abd2a8d5657548555d649dc704630da1808e9fcd1271100", "md5": "120ea00b035393656671e3561eee9eaf"},
@@ -30,7 +31,8 @@
       "env": "slcan",
       "identity": "slcan:V0101:NF001",
       "identity_read": "the SLCAN answers to V and N, which name the protocol, not the build; the suite takes the identity only when esptool verify-flash finds this app at its offset",
-      "app_elf_sha256": "e52e2f7896ea49a02079002480c24e4d82406e9ffab4c1cebf0f6c12e4bbdaf3",
+      "image_hash": "e52e2f7896ea49a02079002480c24e4d82406e9ffab4c1cebf0f6c12e4bbdaf3",
+      "code_hash": "b5b595be5c0dca27e05ea42c0ea883ebd0ae634ec4c2c67f301f39a0da297b55",
       "files": [
         {"offset": "0x0", "name": "bootloader.bin", "size": 20112,
          "sha256": "e9d6ccf43eef52d63abd2a8d5657548555d649dc704630da1808e9fcd1271100", "md5": "120ea00b035393656671e3561eee9eaf"},

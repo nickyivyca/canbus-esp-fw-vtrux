@@ -64,6 +64,16 @@ modules imported earlier from anywhere else is refused.
 
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/twai_port
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py entry <tag> shared/twai_port
+
+SHARED/TOOLS FOR THE HARNESS (the gen-inhibit reviewer's batch of 2026-12-03, group (b)
+item 4). The pin file's "shared/tools" entry (the implementor's; vtrux_tools.py starts the
+build tooling from it) is checked by the same six checks, with the component
+"shared/tools". use_tools() then puts the checked shared/tools/ first on sys.path, so the
+harness imports the pinned tooling's packages (vtrux_pins.images, the X2's image pin, R36)
+and no copy. A vtrux_build, vtrux_pins or vtrux_checks imported earlier from anywhere else
+is refused.
+
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/tools
 """
 import json
 import os
@@ -77,9 +87,11 @@ sys.dont_write_bytecode = True
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPONENT = "shared/bench"
-COMPONENTS = (COMPONENT, "shared/twai_port")    # the components this file checks
+TOOLS = "shared/tools"
+COMPONENTS = (COMPONENT, "shared/twai_port", TOOLS)    # the components this file checks
 PROBE_DIR = "probe_analysis"                     # under shared/twai_port
 PROBE_MODULES = ("txabort_analysis", "unacked_judge", "unacked_analysis")
+TOOLS_PACKAGES = ("vtrux_build", "vtrux_pins", "vtrux_checks")   # shared/tools' packages
 PIN_REL = os.path.join("gen-inhibit", "firmware", "shared_pins.json")
 CHECKER = ("digest", "pin")         # shared/tools/vtrux_build/<name>.py, from git
 CHECKER_DIR = "shared/tools/vtrux_build"
@@ -310,6 +322,27 @@ def use_probe_analysis(start=None):
     return folder
 
 
+def use_tools(start=None):
+    """The checked shared/tools folder, first on sys.path, for the harness's use of the
+    pinned tooling's packages (vtrux_pins: the X2's image pin, the gen-inhibit reviewer's
+    batch of 2026-12-03, group (b) item 4). Refused if the "shared/tools" checks fail, or
+    if one of TOOLS_PACKAGES was imported earlier from anywhere else."""
+    folder = check(start, TOOLS)["folder"]
+    for name in TOOLS_PACKAGES:
+        m = sys.modules.get(name)
+        if m is None:
+            continue
+        f = getattr(m, "__file__", None)
+        got = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None
+        if got is None or not _same(got, folder):
+            raise Refused("shared/tools' package %s is already imported from %s, not from the "
+                          "pinned %s" % (name, got or "(no file)", folder))
+    if not sys.path or not _same(sys.path[0], folder):
+        sys.path[:] = [p for p in sys.path if not (p and _same(p, folder))]
+        sys.path.insert(0, folder)
+    return folder
+
+
 def entry(tag, start=None, component=COMPONENT):
     """The component's entry ("shared/bench" by default) the checkout ../shared-<tag>/
     gives: its HEAD, checked to be the tag's commit, and R7 of the component there from
@@ -361,7 +394,8 @@ def main(argv=None):
     except Refused as e:
         print("gi_core_pin: REFUSED: %s" % e, file=sys.stderr)
         return 2
-    print("usage: gi_core_pin.py check [shared/twai_port] | where | entry <tag> [shared/twai_port] | "
+    print("usage: gi_core_pin.py check [shared/twai_port|shared/tools] | where | "
+          "entry <tag> [shared/twai_port|shared/tools] | "
           "module <vtrux_bench module> [args...]", file=sys.stderr)
     return 2
 

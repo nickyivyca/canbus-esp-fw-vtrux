@@ -154,16 +154,29 @@ X2_APP_ELF = "756d6714" + "75" * 28   # made up, but 0x7F7 identity 756d6714, wh
 X2_SLCAN_ELF = "e5" * 32
 
 
+def _imagekit():
+    """shared/tools' tests/imagekit.py from the pinned checkout (gi_core_pin.use_tools), loaded
+    by file: synthetic ESP-IDF app images that vtrux_build.image.AppImage parses."""
+    import importlib.util
+    import gi_core_pin
+    path = os.path.join(gi_core_pin.use_tools(), "tests", "imagekit.py")
+    spec = importlib.util.spec_from_file_location("gi_test_imagekit", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
 def fake_pin(folder, app_elf=X2_APP_ELF):
-    """A made-up X2 pin (x2_pin.json's form) with its files under folder/files/testpin/<image>/.
-    Returns the pin file's path. The suite reads the pin from SG.X2_PIN_FILE, never from a setting."""
+    """A made-up X2 pin (x2_pin.json's form, shared/tools R36) with its files under
+    folder/files/testpin/<image>/. Returns the pin file's path. The suite reads the pin from
+    SG.X2_PIN_FILE, never from a setting."""
     import hashlib
+    from vtrux_build.image import AppImage
+    kit = _imagekit()
     images = {}
     for iname, elf, ident in (("x2_app", app_elf, app_elf[:8]), ("x2_slcan", X2_SLCAN_ELF, "slcan:V0101:NF001")):
-        app = bytearray(0x200)
-        app[0] = 0xE9
-        app[0x20:0x24] = b"\x32\x54\xcd\xab"
-        app[0xB0:0xD0] = bytes.fromhex(elf)
+        app, _ = kit.make_image(desc=kit.descriptor(version=iname, elf_sha256=bytes.fromhex(elf)))
+        a = AppImage(app)
         files = []
         for off, name, data in (("0x0", "bootloader.bin", b"B" * 64), ("0x8000", "partitions.bin", b"P" * 32),
                                 ("0xe000", "boot_app0.bin", b"\xff" * 32), ("0x10000", iname + ".bin", bytes(app))):
@@ -176,11 +189,12 @@ def fake_pin(folder, app_elf=X2_APP_ELF):
             if off == "0x10000":
                 e["app"] = True
             files.append(e)
-        images[iname] = {"env": iname, "identity": ident, "identity_read": "test", "app_elf_sha256": elf,
-                         "files": files}
+        images[iname] = {"env": iname, "identity": ident, "identity_read": "test", "image_hash": a.image_hash,
+                         "code_hash": a.code_hash, "files": files}
     path = os.path.join(folder, "x2_pin.json")
     with open(path, "w", encoding="utf-8") as f:
-        json.dump({"_comment": "test", "pin": "testpin", "source": {"project": "test"}, "images": images}, f)
+        json.dump({"_comment": "test", "pin": "testpin", "source": {"project": "test", "commit": "1" * 40},
+                   "images": images}, f)
     return path
 
 
@@ -196,10 +210,9 @@ def fixture():
     with open(bh, "w", encoding="utf-8") as f:
         f.write("# Bench holder\n\n## WiCAN\nSoftAP `%s`, page at 192.168.80.1\n\n"
                 "## Lock\n\n**Holder:** -- (free)\n" % SSID)
-    # the test's pin, patched in here only (the core's CLI loads the suite file again, and that
-    # copy takes x2_pin.PIN_FILE from the x2_pin module already imported)
-    import x2_pin as X2P
-    SG.X2_PIN_FILE = X2P.PIN_FILE = fake_pin(os.path.join(BASE, "x2pin"))
+    # the test's pin, patched in here only (the bench plan below takes this SG by module name;
+    # the emulated plan loads the file again, and needs no X2 pin)
+    SG.X2_PIN_FILE = fake_pin(os.path.join(BASE, "x2pin"))
     # A made-up bench of serial devices (DEVICES-SPEC S1; bench/_fake_serial.py, the core's own
     # fixture), installed into the core's serial_dev for this process: the X2's port, for
     # x2_verify and bench_identify, is its by-id link there, never the host's devices.
@@ -1725,8 +1738,7 @@ def test_code_info(settings):
     check("code: trees that are not git repos are dirty (no code identity)", ci["dirty"] is True, ci["trees"])
     check("code: the bench suite requires the emulated suite on the same code",
           bench0.requires == "gen-inhibit-emulated", bench0.requires)
-    import x2_pin as X2P
-    pin = X2P.load(settings["x2_pin_dir"], SG.X2_PIN_FILE)
+    pin = SG.X2I.load(SG.X2_PIN_FILE, settings["x2_pin_dir"])
     xi = ci["images"]["x2_app"]
     check("code: x2_app records the pin, its sha256 and each pinned file's sha256",
           xi.get("pin") == "testpin" and xi.get("pin_sha256") == pin["pin_sha256"]
