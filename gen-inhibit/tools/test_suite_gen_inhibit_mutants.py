@@ -13,7 +13,7 @@ so the copy sits where the suite does (gen-inhibit/tools/ since port step 0d) an
 gi_diag finds the DBC's
 git history from bench/ (B15host exports it; in a bare folder it found no history, and
 every mutant failed the same six B15host checks). This folder's test, settings example,
-x2_pin.py and x2_pin.json, and bench/ (the suite's HARNESS, 2026-10-22) are copied over
+x2_pin.json, and bench/ (the suite's HARNESS, 2026-10-22) are copied over
 the clone's; each mutant
 writes suite_gen_inhibit.py there with one edit, or, for a mutant whose fourth field
 names it, the settings example (the placement mutants, core 2026.11.12; C2scan's; the
@@ -299,8 +299,10 @@ MUTANTS = [
      '. \\"%s/host_target.sh\\" && host_target;'),
     # the X2's pinned images (user ruling 2026-11-10): the pin, x2_app first, the SLCAN verify
     ("the retired x2_images setting is accepted", 'if "x2_images" in settings:', 'if False:'),
-    ("a setting names the pin file", 'pin = X2P.load(need(settings, "x2_pin_dir"), X2_PIN_FILE)',
-     'pin = X2P.load(need(settings, "x2_pin_dir"), settings.get("x2_pin_file") or X2_PIN_FILE)'),
+    ("a setting names the pin file", 'pin = X2I.load(X2_PIN_FILE, need(settings, "x2_pin_dir"))',
+     'pin = X2I.load(settings.get("x2_pin_file") or X2_PIN_FILE, need(settings, "x2_pin_dir"))'),
+    ("the X2 images' identity read by x2_pin.py's old key", 'p["identity"], board="x2", note="pin %s (x2_pin.json)"',
+     'p.get("expect"), board="x2", note="pin %s (x2_pin.json)"'),
     ("the X2 images' app is not named (x2_slcan's verify has none)",'{"files": p["files"], "md5": p["md5"], "app": p["app"]}',
      '{"files": p["files"], "md5": p["md5"]}'),
     ("x2_hold: no x2_app first", '"""x2_app first (so a hold is a hold of x2_app), then x2_hold.py hold."""\n'
@@ -522,7 +524,7 @@ def clone(base):
     d = os.path.join(repo, os.path.relpath(HERE, wt))
     # the X2's pin, which the suite imports (2026-11-10); the judges, which the test reads
     # (2026-11-12: at HEAD they lagged an uncommitted change, and the control failed on it)
-    for f in (TEST, EXAMPLE, "x2_pin.py", "x2_pin.json", "suite_judges.py"):
+    for f in (TEST, EXAMPLE, "x2_pin.json", "suite_judges.py"):
         shutil.copy(os.path.join(HERE, f), d)
     # The suite's HARNESS is bench/ beside it (2026-10-22); the e2e board-hook check
     # runs wican_reboot.py from there.
@@ -534,9 +536,14 @@ def clone(base):
     # names and gi_core_pin has checked, so the copy's gi_core_pin finds and checks it.
     pins = os.path.join("gen-inhibit", "firmware", "shared_pins.json")
     shutil.copy(os.path.join(wt, pins), os.path.join(repo, pins))
+    # The same for shared/tools (2026-12-03, group (b) item 4: the suite reads the X2's pin
+    # through the pinned vtrux_pins), whose tag may be another checkout.
     import gi_core_pin
-    c = gi_core_pin.check()
-    os.symlink(os.path.dirname(os.path.dirname(c["folder"])), os.path.join(base, "shared-" + c["tag"]))
+    for comp in (gi_core_pin.COMPONENT, gi_core_pin.TOOLS):
+        c = gi_core_pin.check(component=comp)
+        link = os.path.join(base, "shared-" + c["tag"])
+        if not os.path.lexists(link):
+            os.symlink(os.path.dirname(os.path.dirname(c["folder"])), link)
     return d
 
 

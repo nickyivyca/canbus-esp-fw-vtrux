@@ -121,7 +121,7 @@ Settings this suite reads, besides the core's (shared/bench/README.md):
                      its bench_identify reads settings.serial_port, so it is handed a copy
                      of the settings with serial_port set to the X2's resolved by-id path,
                      written down in serial_device_bench_identify.txt)
-    x2_pin_dir       the folder holding the X2's pinned images (x2_pin.py): only where the
+    x2_pin_dir       the folder holding the X2's pinned images (vtrux_pins image): only where the
                      files are. Their files and identities are x2_pin.json's, committed
                      beside this file (user ruling 2026-11-10, through the gen-inhibit
                      reviewer), and the suite refuses files that are not the pinned bytes.
@@ -173,11 +173,14 @@ from vtrux_bench.run.model import Check, Figure, Group, Image, Result, Suite, Su
 
 sys.path.insert(0, HERE)
 import suite_judges as SJ   # noqa: E402
-import x2_pin as X2P        # noqa: E402
+# The X2's image pin is read by the pinned shared/tools' vtrux_pins.images (R36; the gen-inhibit
+# reviewer's batch of 2026-12-03, group (b) item 4), checked through gi_core_pin as the core is.
+GS.core_pin().use_tools()
+from vtrux_pins import images as X2I  # noqa: E402
 
 GE = _load_bench("gi_esptool")
 GW = _load_bench("gi_wifi")        # the hotspot through the core's Wi-Fi (settings.ota, 2026-11-16)
-X2_PIN_FILE = X2P.PIN_FILE  # the committed pin; never a setting
+X2_PIN_FILE = os.path.join(HERE, "x2_pin.json")  # the committed pin; never a setting
 X2_IMAGES = ("x2_app", "x2_slcan")
 # Images not safe to leave idle on the bench (the core's Image.idle_safe=False, shared/main
 # 2026.11.11; user, 2026-11-11), each with its reason, and each board's idle-safe image
@@ -916,14 +919,14 @@ def interposer_code_at(settings):
 
 
 def x2_pinned(settings):
-    """The X2's pinned images (x2_pin.load) from settings.x2_pin_dir, or ValueError. The old
+    """The X2's pinned images (vtrux_pins.images.load) from settings.x2_pin_dir, or ValueError. The old
     setting x2_images is refused: it named the files and identities, which are the pin's now."""
     if "x2_images" in settings:
         raise ValueError("settings.x2_images is retired (2026-11-10): the X2's images are pinned in "
                          "gen-inhibit/tools/x2_pin.json; give only x2_pin_dir, the folder holding their files")
     try:
-        pin = X2P.load(need(settings, "x2_pin_dir"), X2_PIN_FILE)
-    except (X2P.Refused, X2P.Mismatch) as e:
+        pin = X2I.load(X2_PIN_FILE, need(settings, "x2_pin_dir"))
+    except (X2I.Refused, X2I.Mismatch) as e:
         raise ValueError("the X2's pinned images: %s" % e)
     missing = [n for n in X2_IMAGES if n not in pin["images"]]
     if missing:
@@ -962,7 +965,7 @@ def suite(settings):
     for name in X2_IMAGES:
         p = pin["images"][name]
         images[name] = Image(name, "esptool", {"files": p["files"], "md5": p["md5"], "app": p["app"]},
-                             p["expect"], board="x2", note="pin %s (x2_pin.json)" % pin["pin"])
+                             p["identity"], board="x2", note="pin %s (x2_pin.json)" % pin["pin"])
     images["x2_held"] = Image("x2_held", "x2-hold", {}, "held:not driven", board="x2",
                               note="x2_app, then in ROM download mode, CAN1 TX not driven (x2_hold.py)")
     images["x2_jammer"] = Image("x2_jammer", "x2-jammer",
@@ -1187,7 +1190,7 @@ def code_info_for(settings, images, pin=None):
     code is the commit, and only from a clean tree; so dirty is False only when the
     image worktree and the prod tree are both clean at gi_commit and every WiCAN
     image's descriptor names that commit. Read off the trees, never from settings.
-    The X2's pinned images (pin: x2_pin.load's) record the pin, its sha256 and each
+    The X2's pinned images (pin: vtrux_pins.images.load's) record the pin, its sha256 and each
     file's sha256; they are the harness's tools, not the code under test."""
     commit = settings.get("gi_commit")
 

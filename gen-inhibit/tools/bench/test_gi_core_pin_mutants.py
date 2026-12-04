@@ -46,8 +46,21 @@ MUTANTS = [
     ("a foreign analysis module is kept", "        if got is None or not _same(got, folder):\n            raise Refused(\"%s is already",
      "        if False:\n            raise Refused(\"%s is already"),
     ("probe_analysis goes last on sys.path",
+     "        sys.path.insert(0, folder)\n    return folder\n\n\ndef use_tools(",
+     "        sys.path.append(folder)\n    return folder\n\n\ndef use_tools("),
+    # 2026-12-03 (group (b) item 4): shared/tools for the harness
+    ("shared/tools goes last on sys.path",
      "        sys.path.insert(0, folder)\n    return folder\n\n\ndef entry(",
      "        sys.path.append(folder)\n    return folder\n\n\ndef entry("),
+    ("a foreign shared/tools package is kept",
+     "        if got is None or not _same(got, folder):\n            raise Refused(\"shared/tools' package",
+     "        if False:\n            raise Refused(\"shared/tools' package"),
+    ("use_tools checks shared/bench", '    folder = check(start, TOOLS)["folder"]', '    folder = check(start)["folder"]'),
+    ("use_tools looks for its packages one folder too high",
+     "        got = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None\n"
+     "        if got is None or not _same(got, folder):\n            raise Refused(\"shared/tools' package",
+     "        got = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(f)))) if f else None\n"
+     "        if got is None or not _same(got, folder):\n            raise Refused(\"shared/tools' package"),
     ("stray and staged files pass", "        if extra:\n", "        if False:\n"),
     ("HEAD is not compared", '    if head != pin["commit"]:\n', "    if False:\n"),
     ("a missing tag passes", "    if tagged is None:\n", "    if False:\n"),

@@ -45,7 +45,7 @@
           "iface": "wlan0", "profile": "<the phone's saved network id for the hotspot>", "ssid_env": "GI_WICAN_SSID",
           "capture": true, "capture_iface": "<the host's RNDIS link to the phone, as dumpcap -D names it>"},
 
-  "x2_pin_dir": "<folder holding <pin>/<image>/<file> for x2_pin.json, e.g. <reverse-it>/projects/vtrux/notes/artifacts/gen-inhibit/x2_pin; filled by x2_pin.py install. Only where the files are: their bytes and the X2's identities are the committed pin's, and the old x2_images setting is refused>",
+  "x2_pin_dir": "<folder holding <pin>/<image>/<file> for x2_pin.json, e.g. <reverse-it>/projects/vtrux/notes/artifacts/gen-inhibit/x2_pin; filled from the pinned shared/tools checkout by `python -B -m vtrux_pins image install --pin <gen-inhibit/tools/x2_pin.json> --dir <x2_pin_dir> --source <folder>`. Only where the files are: their bytes and the X2's identities are the committed pin's, and the old x2_images setting is refused>",
 
   "interposer_artifacts": "<as bench_identify.py reads it>",
   "interposer_dbc": "<reverse-it>/projects/vtrux/vtrux-interposer-diag.dbc",
