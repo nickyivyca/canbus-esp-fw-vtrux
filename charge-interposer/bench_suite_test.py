@@ -922,7 +922,10 @@ def test_suites():
     # 339: b-bridge/veh-restart-stop and bench_veh_restart_stop's self-test
     #      and can-fail (spec 2.3's restart rule, the vehicle side; the
     #      reviewer's item 4, 2026-12-02)
-    assert len(seen) == 339, "checks across the suites: %d" % len(seen)
+    # 342: b-bridge/loop-pass and bench_loop_pass's self-test and can-fail
+    #      (spec 2.3's watchdog time T, a VALIDATION measurement; the
+    #      reviewer, 2026-12-02)
+    assert len(seen) == 342, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1261,6 +1264,31 @@ def test_restart_stop_check():
         and v[v.index("--restore") + 1] == B._interposer_dir("bridge", s2), v
     ids = [c.id for c in g2["b-bridge"].checks]
     assert ids.index("veh-restart-stop") == ids.index("restart-stop") + 1, ids
+
+
+def test_loop_pass_check():
+    """Spec 2.3's watchdog time T (the reviewer, 2026-12-02; spec 12 "2.3
+    (watchdog)"): with the setting looptime_image, b-bridge runs
+    bench_loop_pass.py on that folder, restores the group's own bridge
+    folder and is judged as a recording (a VALIDATION measurement: rc 0
+    recorded, 3 VOID); without it, the check is a skip naming the spec
+    item."""
+    s = _settings()
+    g = {x.name: x for x in B.bench(s).groups}
+    cs = [c for c in g["b-bridge"].checks if c.id == "loop-pass"]
+    assert len(cs) == 1 and cs[0].skip and "watchdog T" in cs[0].skip, cs
+    s2 = dict(s, looptime_image="/looptime")
+    g2 = {x.name: x for x in B.bench(s2).groups}
+    cs = [c for c in g2["b-bridge"].checks if c.id == "loop-pass"]
+    assert len(cs) == 1 and not cs[0].skip, cs
+    a = [str(x) for x in cs[0].argv]
+    assert a[0].endswith("bench_drivers/bench_loop_pass.py") and a[1] == "run" \
+        and a[a.index("--image") + 1] == "{looptime_image}" \
+        and a[a.index("--restore") + 1] == B._interposer_dir("bridge", s2) \
+        and a[a.index("--port") + 1] == "{serial_port}" \
+        and a[a.index("--out") + 1] == "{outdir}/loop_pass" \
+        and "--no-flash" not in a, a
+    assert cs[0].judge is B.recorded_judge, cs[0].judge
 
 
 def test_boot_reset_checks():
@@ -3001,7 +3029,8 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_corrupt_pin_judge, test_c12_judge, test_switch_pending_judge,
          test_host_bridge_judge,
          test_suites, test_interposer_images, test_list_build_images, test_idf_log_checks,
-         test_boot_reset_checks, test_restart_stop_check, test_mutant_wiring,
+         test_boot_reset_checks, test_restart_stop_check, test_loop_pass_check,
+         test_mutant_wiring,
          test_identify, test_pycache_ignored,
          test_usb_baselines, test_usb_stops, test_reopen_skip,
          test_script_coverage, test_shared_bench_tests,
@@ -3546,6 +3575,32 @@ def _veh_runs_charger_driver(s):
     c = _check(s, "veh-restart-stop")
     if not c.skip:
         c.argv[0] = c.argv[0].replace("bench_veh_restart_stop.py", "bench_restart_stop.py")
+
+
+def _loop_restore_witness(s):
+    c = _check(s, "loop-pass")
+    if not c.skip:
+        c.argv[c.argv.index("--restore") + 1] = "/images/witness"
+
+
+def _loop_always_skip(s):
+    _check(s, "loop-pass").skip = "spec 2.3 (watchdog T: mutant"
+
+
+def _loop_bridge_image(s):
+    c = _check(s, "loop-pass")
+    if not c.skip:
+        c.argv[c.argv.index("--image") + 1] = c.argv[c.argv.index("--restore") + 1]
+
+
+def _loop_probe_only(s):
+    c = _check(s, "loop-pass")
+    if not c.skip:
+        c.argv.append("--no-flash")
+
+
+def _loop_script_judge(s):
+    _check(s, "loop-pass").judge = B.script_judge
 
 
 def _interposer_dir_images_first(variant, settings):
@@ -4329,6 +4384,18 @@ MUTANTS = {
          "veh-restart-stop skipped with its setting there"),
         ("bench", _wrap_suite("bench", _veh_runs_charger_driver),
          "veh-restart-stop runs the charger side's driver"),
+    ],
+    "test_loop_pass_check": [
+        ("bench", _wrap_suite("bench", _loop_restore_witness),
+         "loop-pass restores another image than the group's bridge"),
+        ("bench", _wrap_suite("bench", _loop_always_skip),
+         "loop-pass skipped with its setting there"),
+        ("bench", _wrap_suite("bench", _loop_bridge_image),
+         "loop-pass measures the bridge image, not the looptime one"),
+        ("bench", _wrap_suite("bench", _loop_probe_only),
+         "loop-pass run as a probe (no flash, no build check)"),
+        ("bench", _wrap_suite("bench", _loop_script_judge),
+         "loop-pass judged as a pass/fail check, not a recording"),
     ],
     "test_boot_reset_checks": [
         ("bench", _wrap_suite("bench", _drop_truck_boot_reset), "no boot-reset-0x15 on the truck"),
