@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Mutants of test_refusal_pairs.py's table-rule stage (table_rules, judge_table_rule,
 and SLCAN's ROWS entry; known anomaly 8, gen-inhibit tester, 2026-10-30;
-and run()'s guard for a switch with no row function, 2026-10-31);
+and run()'s guard for a switch with no row function, 2026-10-31; and twai_port's two
+ROWS entries, 2026-12-04);
 test_refusal_tables.py must fail on each by a check (a FAIL line, not a crash).
 
     py -3.14 -B gen-inhibit/test/build_checks/test_refusal_pairs_mutants.py
@@ -63,6 +64,9 @@ MUTANTS = [
      "            out.setdefault(s, []).extend((label, r) for r in rules)",
      "            out.setdefault(s, [(label, r) for r in rules])"),
     ("SLCAN left out of ROWS", '    "WICAN_SLCAN_COMMANDS": (None, (), False),\n', ""),
+    # twai_port's two (2026-12-04)
+    ("TWAI_PORT_S3_PROBE left out of ROWS", '    "TWAI_PORT_S3_PROBE": (None, (), False),\n', ""),
+    ("TWAI_PORT_FORCE_FALLBACK left out of ROWS", '    "TWAI_PORT_FORCE_FALLBACK": (None, (), False),\n', ""),
     ("a 'not a switch' entry proved too", "            if e[0] not in (BS.TEST, BS.STOCK):\n                continue\n",
      ""),
     ("run() calls a switch's missing row function (the first post-port run's crash)",

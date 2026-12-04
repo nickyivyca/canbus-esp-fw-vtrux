@@ -15,6 +15,11 @@ that sets its switch (a CONTROL build must leave it off). Until this test, the p
 vtrux/wican table's WICAN_SLCAN_COMMANDS had neither, and nothing said so until a
 post-port refusal-pair run failed on it.
 
+Since 2026-12-04 (twai_port pinned at 2026.12.04.4, its C3 variants s3probe and
+forcefb) it also checks that every switch to prove has an entry in
+test/build_checks/test_refusal_pairs.py's ROWS, which that proof otherwise refuses
+only on real images.
+
 Each check is also run on a broken input, which it must fail: a check that cannot
 fail is not a check.
 """
@@ -92,6 +97,14 @@ def missing_on(switches, on):
     return sorted(s for s in switches if s not in on)
 
 
+def pairs_rows():
+    """A copy of this worktree's test/build_checks/test_refusal_pairs.py ROWS (switch ->
+    row function, rows, named)."""
+    sys.path.insert(0, os.path.join(PROJECT, "test", "build_checks"))
+    import test_refusal_pairs as TP
+    return dict(TP.ROWS)
+
+
 def bad_builds(on, control, defs):
     """What is wrong with ON and CONTROL against baseline_builds.ps1's builds."""
     bad = []
@@ -146,6 +159,20 @@ def main():
     d4 = dict(defs, fmqttelm=defs.get("fmqttelm", []) + ["-DWICAN_FEATURE_AUTOPID=ON"])
     checks.append(("broken: a CONTROL build that sets its switch is caught",
                    any("CONTROL" in b for b in bad_builds(RP.ON, RP.CONTROL, d4)), ""))
+    # twai_port's two C3 switches (pin 2026.12.04.4, 2026-12-04), and test_refusal_pairs.py's
+    # ROWS: a switch missing there fails the 12.3 proof on real images only
+    checks.append(("TWAI_PORT_S3_PROBE and TWAI_PORT_FORCE_FALLBACK are switches to prove",
+                   {"TWAI_PORT_S3_PROBE", "TWAI_PORT_FORCE_FALLBACK"} <= switches, sorted(switches)))
+    on = dict(RP.ON)
+    on.pop("TWAI_PORT_FORCE_FALLBACK", None)
+    checks.append(("broken: ON without TWAI_PORT_FORCE_FALLBACK is caught",
+                   missing_on(switches, on) == ["TWAI_PORT_FORCE_FALLBACK"], missing_on(switches, on)))
+    rows = pairs_rows()
+    checks.append(("every switch to prove is in test_refusal_pairs.py's ROWS", not missing_on(switches, rows),
+                   missing_on(switches, rows)))
+    rows.pop("TWAI_PORT_S3_PROBE", None)
+    checks.append(("broken: ROWS without TWAI_PORT_S3_PROBE is caught",
+                   missing_on(switches, rows) == ["TWAI_PORT_S3_PROBE"], missing_on(switches, rows)))
     # where refusal_pairs_runs looks for a variant's image: build/<name>/ (port stage (b), 2026-11-28)
     import gi_paths
     t = gi_paths.scratch("test-refusal_pairs_runs", start=__file__)

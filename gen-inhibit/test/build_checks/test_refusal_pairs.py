@@ -36,7 +36,8 @@ shared/tools R20 reads them (build_output.judge_rule). On the switch's --on imag
 rule must FAIL, on --off and on its --control every rule must PASS. A project_row rule
 must name a row this run produced, failing on the --on image (judge_rule asks only that
 it was produced). A switch whose only rows are its table's (WICAN_SLCAN_COMMANDS: no row
-of build_output.py names it) is in ROWS with no check function. A test-only switch or
+of build_output.py names it; TWAI_PORT_S3_PROBE and TWAI_PORT_FORCE_FALLBACK since
+2026-12-04) is in ROWS with no check function. A test-only switch or
 stock feature with no rules in a table that lists it fails the run.
 """
 
@@ -76,6 +77,11 @@ ROWS = {
     # vtrux/wican's SLCAN command parser (W6): no row of build_output.py's names it, so
     # its rows are its table's rule alone, judged below (known anomaly 8, 2026-10-30).
     "WICAN_SLCAN_COMMANDS": (None, (), False),
+    # twai_port's T19 and T20 measurement switches, C3 variants s3probe and forcefb since
+    # its pin moved to 2026.12.04.4: no row of build_output.py names them, so their rows
+    # are their table's rules alone, as SLCAN's (gen-inhibit tester, 2026-12-04).
+    "TWAI_PORT_S3_PROBE": (None, (), False),
+    "TWAI_PORT_FORCE_FALLBACK": (None, (), False),
 }
 # switch -> the switches its --control image must carry: their rows must FAIL on it,
 # naming them, so the product image (which passes AutoPID's rows too) cannot stand in.

@@ -16,6 +16,11 @@ table-rule stage, each switch's own table rules, with five more negatives: the p
 image as SLCAN's ON and the SLCAN image as OFF (vtrux/wican's table's rule), the
 product image as RXQ's ON (a project-table rule), the product image as RealDash's ON
 (a project_row rule) and AutoPID's own image as its control.
+
+Since 2026-12-04 (twai_port pinned at 2026.12.04.4) vtrux/twai_port's TWAI_PORT_S3_PROBE
+and TWAI_PORT_FORCE_FALLBACK have C3 ON images, s3probe and forcefb, and four more
+negatives, one per table rule: the product image as each switch's ON, and each
+switch's image as OFF.
 """
 import argparse
 import glob
@@ -30,7 +35,10 @@ PAIRS = os.path.join(FW, "test", "build_checks", "test_refusal_pairs.py")
 ON = {"RESTART_GUARD_TEST": "rt", "GI_INSTRUMENT_RXQ": "rxq", "TWAI_PORT_TXABORT_PROBE": "txabort",
       "GI_INSTRUMENT_ABORTWIN": "abortwin", "OTA_HEALTH_FAULT_INJECT": "flt", "WICAN_FEATURE_MQTT": "fmqtt",
       "WICAN_FEATURE_ELM327": "felm", "WICAN_FEATURE_AUTOPID": "fautopid", "WICAN_FEATURE_REALDASH": "frealdash",
-      "WICAN_SLCAN_COMMANDS": "fslcan"}     # vtrux/wican's table's (known anomaly 8, 2026-10-30)
+      "WICAN_SLCAN_COMMANDS": "fslcan",     # vtrux/wican's table's (known anomaly 8, 2026-10-30)
+      # vtrux/twai_port's table's T19 and T20 switches, C3 variants since its pin moved to
+      # 2026.12.04.4 (gen-inhibit tester, 2026-12-04)
+      "TWAI_PORT_S3_PROBE": "s3probe", "TWAI_PORT_FORCE_FALLBACK": "forcefb"}
 CONTROL = {"WICAN_FEATURE_AUTOPID": "fmqttelm"}
 AP = "WICAN_FEATURE_AUTOPID"
 
@@ -104,6 +112,15 @@ def main():
          "WICAN_FEATURE_REALDASH ON: vtrux/wican table rule project_row no boot-time bus enable at start-up fails"),
         ("AutoPID's own ON image as its control (its table rules)", argv(t, control={AP: "fautopid"}),
          "WICAN_FEATURE_AUTOPID CONTROL: vtrux/wican table rule"),
+        # vtrux/twai_port's two C3 switches, one negative per table rule (2026-12-04)
+        ("the product image as S3 probe's ON (its strings rule)", argv(t, on={"TWAI_PORT_S3_PROBE": "man"}),
+         "TWAI_PORT_S3_PROBE ON: vtrux/twai_port table rule bin_strings_absent vtrux/twai_port S3 probe build"),
+        ("the S3 probe image as OFF (its symbols rule)", argv(t, off="s3probe"),
+         "OFF: TWAI_PORT_S3_PROBE vtrux/twai_port table rule elf_symbols_absent twai_port_s3_probe_build"),
+        ("the product image as forced fallback's ON", argv(t, on={"TWAI_PORT_FORCE_FALLBACK": "man"}),
+         "TWAI_PORT_FORCE_FALLBACK ON: vtrux/twai_port table rule elf_symbols_absent twai_port_force_fallback"),
+        ("the forced-fallback image as OFF", argv(t, off="forcefb"),
+         "OFF: TWAI_PORT_FORCE_FALLBACK vtrux/twai_port table rule elf_symbols_absent twai_port_force_fallback"),
     ]
     out = ["test_refusal_pairs.py on %s, tree %s (names relative to it)" % (args.sha, os.path.basename(t)), ""]
     code, text = run(argv(t))
