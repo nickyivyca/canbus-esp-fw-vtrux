@@ -151,7 +151,7 @@ def main():
     # the real board, stock code and diag entries (the implementor's; item 6)
     with open(os.path.join(wt, CP.PIN_REL), encoding="utf-8") as f:
         real_all = json.load(f)
-    for comp in ("shared/boards/wican_v3", "shared/wican", "shared/diag"):
+    for comp in ("shared/boards/wican_v3", "shared/wican", "shared/diag", "shared/can_port"):
         r = refused(CP.check, None, comp)
         fresh()
         try:
@@ -351,7 +351,7 @@ def main():
     write_pins({CP.COMPONENT: real})
     r = refused(CP.check, start, TW)
     check("twai_port: no entry is refused, naming it", r is not None and "has no 'shared/twai_port' entry" in r, r)
-    r = refused(CP.check, start, "shared/can_port")
+    r = refused(CP.check, start, "shared/x2_test_images")
     check("a component this file does not check is refused", r is not None and "not a component" in r, r)
     write_pins({CP.COMPONENT: real, TW: tw})
     judge = os.path.join(co, "shared", "twai_port", "probe_analysis", "unacked_judge.py")
@@ -456,7 +456,7 @@ def main():
 
     # 3d. the board, the stock code and diag through the pinned shared/tools, with the
     #     manifest at the pin's tag (batch of 2026-12-03, group (b) item 6)
-    SH = ("shared/boards/wican_v3", "shared/wican", "shared/diag")
+    SH = ("shared/boards/wican_v3", "shared/wican", "shared/diag", "shared/can_port")   # can_port from 06fb3c7c
     fresh()
     sh = {c: CP.entry(tag, start, component=c) for c in SH}
     write_pins(dict({CP.COMPONENT: real, TW: tw}, **sh))
@@ -474,6 +474,12 @@ def main():
     check("item 6: the manifest's vtrux/diag at another tag: shared/diag refused; shared/wican and "
           "shared/bench (not paired) pass", r is not None and "must be one tag" in r and "2026.11.23.3" in r
           and r_w is None and r_bench is None, (r, r_w, r_bench))
+    write_manifest(dict(deps, **{"vtrux/can_port": "2026.11.23.3"}))
+    r = refused(CP.check, start, "shared/can_port")
+    r_w = refused(CP.check, start, "shared/wican")
+    check("shared/can_port (06fb3c7c): the manifest's vtrux/can_port at another tag: shared/can_port "
+          "refused; shared/wican passes", r is not None and "must be one tag" in r and "2026.11.23.3" in r
+          and r_w is None, (r, r_w))
     write_manifest(dict(deps, **{"vtrux/wican": None}))
     r = refused(CP.check, start, "shared/wican")
     check("item 6: a manifest without vtrux/wican: shared/wican refused", r is not None

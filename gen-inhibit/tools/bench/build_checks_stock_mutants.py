@@ -97,15 +97,19 @@ def copy_project(d):
 
 
 def wican_dir():
-    """The pinned shared/wican folder, found by the project's own wican_ref.py, as
-    test_build_switches.py finds it from the real tree: from a copy in scratch/ its
-    ../shared-<tag>/ is not beside any worktree, so the children get it as WICANDIR."""
+    """The pinned shared/wican folder, as the project's own wican_ref.folder() gives it:
+    checked by gi_core_pin (the pinned shared/tools' check_component and the manifest at
+    the pin's tag; batch 2026-12-03 group (b) item 6, 2026-12-04), never a path built
+    from the manifest's tag. From a copy in scratch/ the children cannot find it, so they
+    get it as WICANDIR. A refused pin stops the run."""
     if os.environ.get("WICANDIR"):
         return os.environ["WICANDIR"]
     sys.path.insert(0, os.path.join(FW, "test", "gen_inhibit_shim"))
     import wican_ref
-    tag = wican_ref.pinned_tag(open(wican_ref.MANIFEST, encoding="utf-8").read())
-    return os.path.join(os.path.dirname(wican_ref.WORKTREE), "shared-%s" % tag, "shared", "wican")
+    try:
+        return wican_ref.folder()
+    except wican_ref.WicanRefError as e:
+        sys.exit("build_checks_stock_mutants: the pinned shared/wican is refused (wican_ref): %s" % e)
 
 
 def fails_in(d, pairs, wicandir=None):

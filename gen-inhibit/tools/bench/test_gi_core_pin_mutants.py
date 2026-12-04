@@ -43,9 +43,14 @@ MUTANTS = [
     ("the manifest's inline form is not read", "        if m.group(2):\n            return m.group(2)",
      "        if False:\n            return m.group(2)"),
     ("the new components are not checked by this file",
-     "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS, \"shared/boards/wican_v3\", \"shared/wican\",\n"
-     "              \"shared/diag\")",
+     "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS, \"shared/can_port\", \"shared/boards/wican_v3\",\n"
+     "              \"shared/wican\", \"shared/diag\")",
      "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS)"),
+    # 2026-12-04: shared/can_port (its pin entry on gen-inhibit/main 06fb3c7c)
+    ("shared/can_port is not checked by this file",
+     "TOOLS, \"shared/can_port\", \"shared/boards/wican_v3\",", "TOOLS, \"shared/boards/wican_v3\","),
+    ("shared/can_port is not paired with the manifest",
+     "\"shared/can_port\": \"vtrux/can_port\",\n", "\n"),
     # 2026-12-02 (batch items 1 and 4): shared/twai_port
     ("the digest of shared/bench for every component",
      'P.git_digest(checkout, pin["commit"], component)', 'P.git_digest(checkout, pin["commit"], COMPONENT)'),

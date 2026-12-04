@@ -177,7 +177,13 @@ $LOCAL_PY -B "$FW/tools/bench/gi_paths.py" --stage-scratch "$EXPORT_PARENT/core/
 # vtrux/wican's headers (can.h, comm_server.h) since 1a, and since 1b can_port
 # (can_port.c, can_stock.c, which replaced main/can.c) and twai_port with its one
 # host fake (twai_port/test/twai_fake.c). They are the version gen-inhibit pins:
-# the read-only checkout ../shared-<tag>/ the shim's wican_ref.py finds. ~/gi_host
+# the read-only checkout ../shared-<tag>/ the shim's wican_ref.py finds. CHECKED
+# FOLDERS (batch 2026-12-03 group (b) item 6, 2026-12-04): wican_ref.py prints the
+# shared/wican folder only after gi_core_pin.check has passed shared/wican,
+# shared/can_port, shared/twai_port and shared/diag (each pin by the pinned
+# shared/tools' check_component, and the manifest at the pin's tag) and found them
+# in one checkout, so the three folders shipped from $SHARED_ROOT are checked ones;
+# a refusal prints nothing and stops the run below. ~/gi_host
 # has no checkout beside it, so the three folders go to ~/$DEST/shared/,
 # replacing the last export, and --shim gives the shim's make WICANDIR there.
 # Before this, --shim had no wican headers on the remote at all (since 1a), and
