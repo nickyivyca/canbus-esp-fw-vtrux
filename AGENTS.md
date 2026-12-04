@@ -615,12 +615,17 @@ bench runs. Emulated-time suites are not.
      starts for them, such as simulators, witness readers, adapter I/O and
      the run's own flash or OTA load.
    - `llm.slice`, CPUWeight 1000: the local LLM server.
-   - `app.slice`, CPUWeight 100: the Claude Code sessions and anything else
-     started from a terminal without a slice.
    - `build.slice`, CPUWeight idle, MemoryHigh 8G: every build, mutant run
      and emulated-time suite, from every session. Builds may use every idle
      core. If an emulated-time suite's timeout trips under idle, the fallback
      is a small weight, such as 20.
+
+   **The Claude Code sessions are in no slice.** Each session runs in its own
+   `tmux-spawn-*.scope` directly under `user@1000.service`, with CPUWeight
+   100 and no memory limit. So does every command it runs without
+   `systemd-run` (checked 2026-12-03). Such a command gets no MemoryHigh. In
+   resource-log it shows only in the `other` row, not in a slice row. A
+   mutant run started this way grew past 60 GiB on 2026-12-02.
 
    Read the placement back: `cat /proc/<pid>/cgroup` names the slice, and
    `systemctl --user show <slice> -p CPUWeight -p MemoryHigh` gives its

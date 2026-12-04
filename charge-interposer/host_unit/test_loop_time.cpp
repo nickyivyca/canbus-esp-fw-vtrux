@@ -110,11 +110,34 @@ int main() {
     const uint16_t all = (uint16_t)((1u << LT_CAUSE_COUNT) - 1u);
     loopCauseText(all, buf);
     check(std::strcmp(buf, "vbusoff+cbusoff+listen+normal+fallback+"
-                           "refused+drain+events+diag+status+print") == 0,
+                           "refused+drain+events+diag+status+print+"
+                           "forced") == 0,
           "every cause, in order");
     check(std::strlen(buf) < LT_CAUSE_TEXT, "every cause fits the buffer");
-    check(LT_PRINT == (1u << (LT_CAUSE_COUNT - 1)),
+    check(LT_FORCED == (1u << (LT_CAUSE_COUNT - 1)),
           "the last cause is the last name");
+  }
+  {
+    // F<n>: 'F', 1 to 6 digits, CR or LF.
+    ForceCmd fc;
+    fc.clear();
+    uint32_t out = 12345;
+    auto feed = [&](const char* s) {
+      bool done = false;
+      for (const char* p = s; *p; p++) done = fc.feed(*p, out) || done;
+      return done;
+    };
+    check(feed("F3\n") && out == 3, "F3 LF: a command of 3");
+    check(feed("F12\r") && out == 12, "F12 CR: a command of 12");
+    check(feed("F0\n") && out == 0, "F0: a command of 0 (disarm)");
+    check(feed("F999999\n") && out == 999999, "six digits taken");
+    out = 7;
+    check(!feed("F1234567\n") && out == 7, "a seventh digit drops it");
+    check(!feed("F\n") && out == 7, "no digit: nothing");
+    check(!feed("F1x\n") && out == 7, "another byte drops it");
+    check(!feed("3\n") && out == 7, "digits with no F: nothing");
+    check(feed("F9F4\n") && out == 4, "F starts a new command");
+    check(!feed("w") && !fc.open, "a byte between commands is ignored");
   }
   {
     BusOffSeen s = {false, false, 0};
