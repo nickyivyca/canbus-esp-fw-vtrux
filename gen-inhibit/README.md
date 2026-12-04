@@ -59,9 +59,12 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   `models.py`, `test_core.py`, `vehicle_runner.py`,
   `test_vehicle_runner_root.py` (the implementor's self-test of where
   `vehicle_runner.py` takes canbench from; not evidence), gen-inhibit's
-  can-tools pin `can_tools_pin.json` and its tool `can_tools_pin.py`, which
-  writes the pinned commit's canbench to `scratch/can-tools/<commit>/`
-  (AGENTS.md "can-tools"; the pin is the implementor's, reviewer,
+  can-tools pin `can_tools_pin.json` and its tool `can_tools_pin.py`, a
+  wrapper over the pinned shared/tools' `vtrux_pins.cantools` (R35; from
+  `c830c183`, reached through `bench/gi_core_pin.py`'s shared/tools check),
+  which writes the pinned commit's canbench to `scratch/can-tools/<commit>/`;
+  so `vehicle_runner.py`'s canbench opens need the pinned `../shared-<tag>/`
+  checkout too (AGENTS.md "can-tools"; the pin is the implementor's, reviewer,
   2026-10-30, and stays so now that the tester's Kvaser opener in the bench
   harness also loads canbench from it for `canbench.live.linux_fixes`,
   reviewer, 2026-11-11; the tester asks for a move through me), with
