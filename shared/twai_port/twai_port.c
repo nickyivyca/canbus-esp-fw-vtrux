@@ -558,6 +558,80 @@ static uint32_t switch_poll(void)
     return ev;
 }
 
+#if defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK
+/*
+ * T20, TEST ONLY: THE FORCED FALLBACK (TWAI_PORT_FORCE_FALLBACK, never in
+ * a release image, shared/tools R20). The bench cannot make T17's wait run
+ * out, so a project's measurement build arms the next n switches to
+ * listen-only that reach step 2 with twai_port_force_fallback(n). In an
+ * armed switch only the trigger is forced: switch_empty_buffer() runs its
+ * count, its clear, its abort and its wait as always, but does not end the
+ * wait when the frame is gone, so the wait runs its full bound and reports
+ * it ran out. With nothing held there is no abort and no wait. The
+ * fallback that follows is the real one, switch_reinstall(). A head frame
+ * that completed in a forced wait is counted as held, as a real wait that
+ * ran out would count it. An install's own switch (may_reinstall false) is
+ * never forced and takes no arming. Each forced fallback is counted in
+ * s_forced and not in switch_fallbacks, so it is never read as a real one
+ * (T20, T7).
+ */
+static uint32_t s_force_left;   /* switches still to force */
+static uint32_t s_forced;       /* forced fallbacks so far */
+static bool s_force_now;        /* the switch running is forced */
+
+/* The mark R20's row for this switch names. */
+const char twai_port_force_fallback_build[] =
+    "vtrux/twai_port: forced fallback build (TWAI_PORT_FORCE_FALLBACK)";
+
+void twai_port_force_fallback(uint32_t n)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_force_left = n;
+    taskEXIT_CRITICAL(&s_lock);
+}
+
+uint32_t twai_port_force_left(void)
+{
+    taskENTER_CRITICAL(&s_lock);
+    const uint32_t n = s_force_left;
+    taskEXIT_CRITICAL(&s_lock);
+    return n;
+}
+
+uint32_t twai_port_forced_fallbacks(void)
+{
+    taskENTER_CRITICAL(&s_lock);
+    const uint32_t n = s_forced;
+    taskEXIT_CRITICAL(&s_lock);
+    return n;
+}
+
+/* Take one arming for the switch about to run step 2. */
+static void force_take(bool may_reinstall)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_force_now = may_reinstall && s_force_left > 0;
+    if (s_force_now)
+    {
+        s_force_left--;
+    }
+    taskEXIT_CRITICAL(&s_lock);
+}
+
+/* A forced switch falls back: counted apart, and the next switch is not
+ * forced unless armed. */
+static void force_done(void)
+{
+    taskENTER_CRITICAL(&s_lock);
+    s_force_now = false;
+    s_forced++;
+    taskEXIT_CRITICAL(&s_lock);
+}
+#define FORCED_NOW() (s_force_now)
+#else
+#define FORCED_NOW() (false)
+#endif
+
 /*
  * T17, AT A SWITCH TO LISTEN-ONLY: the frames the driver holds are removed
  * while the controller is still in normal mode, with sends already refused,
@@ -649,6 +723,12 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     rep->held = held;
     if (held == 0)
     {
+#if defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK
+        if (s_force_now)
+        {
+            return false;   /* T20: the fallback, without the wait */
+        }
+#endif
         return true;
     }
 
@@ -687,7 +767,7 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
         {
             arb_lost = true;
         }
-        if (read && st.msgs_to_tx == 0 && buf_empty)
+        if (read && st.msgs_to_tx == 0 && buf_empty && !FORCED_NOW())
         {
             gone = true;
             break;
@@ -796,6 +876,13 @@ static esp_err_t switch_reinstall(twai_port_switch_report_t *rep,
                                   uint32_t recorded)
 {
     rep->reinstalled = true;
+#if defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK
+    if (s_force_now)
+    {
+        force_done();       /* T20: counted apart, never as a real one */
+    }
+    else
+#endif
     count_add(&s_count.switch_fallbacks, 1u);      /* T7 */
     esp_err_t err = teardown(false);
     if (err != ESP_OK)
@@ -855,6 +942,9 @@ static esp_err_t kept_switch(can_port_mode_t to, bool may_reinstall)
         taskEXIT_CRITICAL(&s_lock);
         /* Step 2, T17: the queue cleared and the buffer emptied, still in
          * normal mode; if the buffer does not empty, the fallback. */
+#if defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK
+        force_take(may_reinstall);
+#endif
         if (!switch_empty_buffer(&rep, recorded))
         {
             return may_reinstall

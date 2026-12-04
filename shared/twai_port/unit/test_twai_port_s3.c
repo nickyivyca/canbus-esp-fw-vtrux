@@ -4,12 +4,14 @@
  * The S3 file is supported in every build since T19's measurement passed:
  * the kept-driver switch (T14, T15, T17, T18, with T16's place and no
  * wait), T8's buffer state and abort, and T12's restart stop with the other
- * core stalled first and its abort inline. Built three times (Makefile):
+ * core stalled first and its abort inline. Built four times (Makefile):
  *   - with neither switch, a release build;
  *   - with TWAI_PORT_S3_PROBE=1, the T19 measurement build, which adds the
  *     stall record and its R20 mark;
  *   - with TWAI_PORT_HOST_SWITCH=1 only, the testers' host build on the
- *     fake, which adds its R20 mark.
+ *     fake, which adds its R20 mark;
+ *   - with TWAI_PORT_FORCE_FALLBACK=1, the forced fallback's measurement
+ *     build, which adds the armed switches and its R20 mark.
  * Self-checks for the implementor, not verification.
  */
 #include "../twai_port.c"
@@ -18,6 +20,9 @@
 
 #ifndef TWAI_PORT_HOST_SWITCH
 #define TWAI_PORT_HOST_SWITCH 0
+#endif
+#ifndef TWAI_PORT_FORCE_FALLBACK
+#define TWAI_PORT_FORCE_FALLBACK 0
 #endif
 
 #include <stdio.h>
@@ -81,6 +86,11 @@ static void reset(void)
     stub_reset();
     stub_twai_dev.status = ST_TBS;      /* buffer free, bus idle */
     s_seen = 0;
+#if TWAI_PORT_FORCE_FALLBACK
+    s_force_left = 0;
+    s_forced = 0;
+    s_force_now = false;
+#endif
 }
 
 HELPER twai_status_info_t st(twai_state_t s, uint32_t to_tx)
@@ -599,6 +609,9 @@ static void case_switch_driver_stuck(void)
     CHECK(s_count.tx_failed == 0 && s_tx_failed_skip == 0);
     can_port_status_t s;
     CHECK(twai_port_status(&s) == ESP_OK && s.switch_fallbacks == 1);   /* T7 */
+#if TWAI_PORT_FORCE_FALLBACK
+    CHECK(twai_port_forced_fallbacks() == 0);   /* T20: a real one, apart */
+#endif
 }
 
 /* The fallback's teardown refused (here its stop): the switch is not made.
@@ -1141,6 +1154,124 @@ static void case_host_switch_mark(void)
 }
 #endif
 
+#if TWAI_PORT_FORCE_FALLBACK
+/*
+ * T20, THE FORCED FALLBACK (TWAI_PORT_FORCE_FALLBACK). The driver holds one
+ * frame, the head, until the
+ * first 10 us wait, and none after: a wait that is not forced ends at its
+ * second read, with the head sent.
+ */
+HELPER bool head_sent_status(twai_status_info_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    out->state = TWAI_STATE_RUNNING;
+    out->msgs_to_tx = (s_resets == 0 && stub.delay_us_total == 0) ? 1u : 0u;
+    return true;
+}
+
+/* Armed, with the head held and sent in the wait: the abort and the
+ * re-aborts run as always, the wait runs to its bound though the frame is
+ * gone, and the real fallback follows: the teardown and the install in
+ * normal mode that switches again, the head counted as held, as a wait that
+ * ran out counts it. It is counted as forced, not in switch_fallbacks. */
+static void case_force_held(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x50, 1);
+    clear_log();
+    s_resets = 0;
+    stub.on_status = head_sent_status;
+    stub.on_driver_reset = count_reset;
+    stub_twai_dev.status = ST_TBS;
+    twai_port_force_fallback(1);
+    CHECK(twai_port_force_left() == 1);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.result == ESP_OK && r.reinstalled && r.abort_timed_out);
+    CHECK(r.abort_wait_us == SWITCH_ABORT_WAIT_MAX_US);
+    CHECK(stub.delay_us_total == SWITCH_ABORT_WAIT_MAX_US);
+    CHECK(!r.driver_tx_stuck && !r.head_sent && r.held == 1);
+    CHECK(stub_twai_dev.abort_cmds == 1 + 1);   /* the abort, again at the
+                                                 * one read with a frame */
+    CHECK(s_resets == 3 && s_count.bring_ups == 2 && s_installed);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY);
+    CHECK(s_seen == 1 && s_seen_id[0] == 0x50);
+    CHECK(s_count.tx_discarded_switch == 1 && s_count.tx_discarded_teardown == 0);
+    CHECK(s_count.switch_fallbacks == 0 && twai_port_forced_fallbacks() == 1);
+    CHECK(twai_port_force_left() == 0 && !s_force_now);
+
+    /* The arming used up: the next switch to listen-only is not forced. */
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    send_ids(0x58, 1);
+    s_resets = 0;
+    stub.delay_us_total = 0;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    r = last();
+    CHECK(!r.reinstalled && !r.abort_timed_out && r.head_sent);
+    CHECK(r.abort_wait_us == SWITCH_ABORT_WAIT_STEP_US);
+    CHECK(s_count.switch_fallbacks == 0 && twai_port_forced_fallbacks() == 1);
+}
+
+/* Armed, with nothing held: no abort and no wait, then the real fallback. */
+static void case_force_nothing_held(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    s_resets = 0;
+    stub.on_status = head_sent_status;  /* holds 1 only before a wait... */
+    stub.delay_us_total = 1;            /* ...so here none at all */
+    stub.on_driver_reset = count_reset;
+    twai_port_force_fallback(1);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_switch_report_t r = last();
+    CHECK(r.result == ESP_OK && r.reinstalled && !r.abort_timed_out);
+    CHECK(r.held == 0 && !r.head_sent && !r.head_aborted && s_seen == 0);
+    CHECK(stub_twai_dev.abort_cmds == 0);
+    CHECK(r.abort_wait_us == 0 && stub.delay_us_total == 1);
+    CHECK(s_resets == 3 && s_installed);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY);
+    CHECK(s_count.switch_fallbacks == 0 && twai_port_forced_fallbacks() == 1);
+    CHECK(twai_port_force_left() == 0 && !s_force_now);
+}
+
+/* Armings: n switches forced, then none; 0 disarms; an install's own switch
+ * (to listen-only, may_reinstall false) takes none. */
+static void case_force_armings(void)
+{
+    twai_port_force_fallback(1);
+    up(CAN_PORT_MODE_LISTEN_ONLY);      /* the install's own switch */
+    CHECK(last().seq == 1 && !last().reinstalled);
+    CHECK(twai_port_force_left() == 1 && twai_port_forced_fallbacks() == 0);
+    twai_port_force_fallback(0);
+    CHECK(twai_port_force_left() == 0);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+
+    twai_port_force_fallback(2);
+    for (int i = 0; i < 3; i++)
+    {
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+        CHECK(last().reinstalled == (i < 2));
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    }
+    CHECK(twai_port_forced_fallbacks() == 2 && s_count.switch_fallbacks == 0);
+    CHECK(twai_port_force_left() == 0);
+
+    /* A switch to normal takes no arming. */
+    twai_port_force_fallback(1);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    CHECK(twai_port_force_left() == 1);
+    /* A switch refused before step 2 (bus-off) takes none. */
+    const twai_status_info_t off[] = { st(TWAI_STATE_BUS_OFF, 0) };
+    stub_status(1, off);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    CHECK(twai_port_force_left() == 1);
+}
+
+static void case_force_mark(void)
+{
+    CHECK(strstr(twai_port_force_fallback_build, "forced fallback build") != NULL);
+}
+#endif
+
 int main(void)
 {
     static const struct { const char *name; void (*fn)(void); } cases[] = {
@@ -1175,6 +1306,12 @@ int main(void)
 #if TWAI_PORT_HOST_SWITCH
         { "host_switch_mark", case_host_switch_mark },
 #endif
+#if TWAI_PORT_FORCE_FALLBACK
+        { "force_held", case_force_held },
+        { "force_nothing_held", case_force_nothing_held },
+        { "force_armings", case_force_armings },
+        { "force_mark", case_force_mark },
+#endif
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
@@ -1185,6 +1322,7 @@ int main(void)
     printf("%s: %d checks, %d failed, %u cases (S3%s)\n", s_fail ? "FAIL" : "PASS",
            s_checks, s_fail, (unsigned)(sizeof(cases) / sizeof(cases[0])),
            TWAI_PORT_S3_PROBE ? ", measurement build"
-           : TWAI_PORT_HOST_SWITCH ? ", host switch" : "");
+           : TWAI_PORT_HOST_SWITCH ? ", host switch"
+           : TWAI_PORT_FORCE_FALLBACK ? ", forced fallback" : "");
     return s_fail ? 1 : 0;
 }
