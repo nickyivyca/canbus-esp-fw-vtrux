@@ -16,7 +16,8 @@ Checks:
     refused;
   - --bench is exactly the bench suite's WiCAN images (suite_gen_inhibit.WICAN_BUILDS'
     variants, read from the suite's source), built in that order, each a variant of the
-    real firmware/vtrux_build.json;
+    real firmware/vtrux_build.json; the suite's settings example names each one's
+    build/<variant>/ in its gi_images text (since 2026-12-04, with autoarm);
   - the .ps1 reads the same file and calls the launcher's build, with no defines table of
     its own (read from its text; its own test runs on Windows only), and each edit of its
     Windows mutant runner (test_baseline_builds_mutants.py) matches it exactly once;
@@ -59,10 +60,12 @@ import gi_paths  # noqa: E402
 
 SCRIPT = os.path.join(SRC, "baseline_builds.py")
 REAL_VARIANTS = os.path.join(os.path.dirname(os.path.dirname(HERE)), "firmware", "vtrux_build.json")
+SETTINGS_EXAMPLE = os.path.join(os.path.dirname(HERE), "suite_gen_inhibit.settings.example.json")
 RESULTS = []
-# the fake tree's variants: the bench five, fall, and one name no real file has
+# the fake tree's variants: the bench six, fall, and one name no real file has
 FAKE_VARIANTS = {"man": {}, "rt": {"RESTART_GUARD_TEST": "1"}, "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
                  "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"}, "rxq": {"GI_INSTRUMENT_RXQ": "1"},
+                 "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
                  "fall": {"WICAN_FEATURE_MQTT": "ON"}, "onlyhere": {}}
 
 FAKE = r'''#!%s -B
@@ -168,6 +171,11 @@ def suite_builds():
     return None
 
 
+def unnamed_builds(text, names):
+    """The names whose build/<name>/ the settings example's gi_images text does not name."""
+    return [n for n in names if "build/%s/" % n not in text]
+
+
 def refused(label, r, names, launcher_calls):
     check("%s: exit 3" % label, r["rc"] == 3, "exit %s; %s" % (r["rc"], r["out"]))
     check("%s: no build command ran" % label, "build" not in who(r), who(r))
@@ -191,7 +199,15 @@ def cases(d):
           (B.BENCH, sb))
     check("--bench: each one a variant of the real vtrux_build.json", set(B.BENCH) <= set(real),
           sorted(set(B.BENCH) - set(real)))
-    ps1 = open(os.path.join(HERE, "baseline_builds.ps1"), encoding="utf-8").read()
+    with open(SETTINGS_EXAMPLE, encoding="utf-8") as f:
+        gi_images = json.load(f).get("gi_images", "")
+    check("settings example: gi_images names build/<variant>/ for each --bench variant",
+          not unnamed_builds(gi_images, B.BENCH), unnamed_builds(gi_images, B.BENCH))
+    # the same check on the text as it was before 2026-12-04, which it must fail
+    check("broken: a gi_images text without build/autoarm/ is caught",
+          unnamed_builds(gi_images.replace("build/autoarm/", ""), B.BENCH) == ["autoarm"],
+          unnamed_builds(gi_images.replace("build/autoarm/", ""), B.BENCH))
+    ps1 =open(os.path.join(HERE, "baseline_builds.ps1"), encoding="utf-8").read()
     check(".ps1: reads the tree's vtrux_build.json and has no defines table of its own",
           "vtrux_build.json" in ps1 and "$defs" not in ps1 and re.search(r"-D[A-Z_]+=", ps1) is None, "")
     check(".ps1: builds through the launcher's build, in build\\<name>, never idf.py",
@@ -306,7 +322,11 @@ MUTANTS = [
      ' "fmqttelm", "fautopid", "frealdash", "fall", "fslcan"]\n'),
     ("a tree without variants accepted", '        raise ValueError("no variants in %s (%s: %s)" % (path, type(e).__name__, e))\n',
      "        v = {'man': {}}\n"),
-    ("--bench misses one", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq")', 'BENCH = ("man", "rt", "txabort", "rxq")'),
+    ("--bench misses one", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "autoarm")',
+     'BENCH = ("man", "rt", "txabort", "rxq", "autoarm")'),
+    # BENCH as it was from 2026-11-30 (4d23ff41, the suite's wican_autoarm) to 2026-12-04
+    ("--bench misses autoarm", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "autoarm")',
+     'BENCH = ("man", "rt", "txabort", "abortwin", "rxq")'),
     ("a failed build exits 0", "    return 0 if code == 0 else FAILED\n", "    return 0\n"),
     ("a failure hides a refusal", "    for rc in (REFUSED_ENV, REFUSED, FAILED):\n", "    for rc in (FAILED, REFUSED_ENV, REFUSED):\n"),
     ("a failure hides an existing folder", "    for rc in (REFUSED_ENV, REFUSED, FAILED):\n",
