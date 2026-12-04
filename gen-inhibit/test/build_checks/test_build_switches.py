@@ -268,16 +268,16 @@ STOCK_SWITCHES = ("WICAN_SLCAN_COMMANDS", "WICAN_FEATURE_MQTT", "WICAN_FEATURE_E
 
 def wican_table():
     """(vtrux/wican's switches at the version gen-inhibit pins, or None; why), from its
-    read-only checkout, found by the shim's wican_ref.py (WICANDIR overrides)."""
+    checkout: the "shared/wican" pin, checked by gi_core_pin (batch 2026-12-03, group (b)
+    item 6; WICANDIR overrides)."""
     folder = os.environ.get("WICANDIR")
     if not folder:
-        sys.path.insert(0, os.path.join(HERE, "..", "gen_inhibit_shim"))
-        import wican_ref
+        import board_ref
+        CP = board_ref.core_pin()
         try:
-            tag = wican_ref.pinned_tag(open(wican_ref.MANIFEST, encoding="utf-8").read())
-        except OSError as e:
-            return None, str(e)
-        folder = os.path.join(os.path.dirname(wican_ref.WORKTREE), "shared-%s" % tag, "shared", "wican")
+            folder = CP.check(HERE, "shared/wican")["folder"]
+        except CP.Refused as e:
+            return None, "the pinned shared/wican cannot be used: %s" % e
     try:
         return B.load_table(os.path.join(folder, "vtrux_checks.json"))[0], ""
     except (OSError, ValueError) as e:

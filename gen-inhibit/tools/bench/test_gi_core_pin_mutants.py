@@ -24,11 +24,28 @@ SRC = "gi_core_pin.py"
 TEST = "test_gi_core_pin.py"
 MUTANTS = [
     ("the digest is not compared", 'if digest != pin["digest"]:', "if False:"),
-    ("the digest of shared/tools, not the component",
-     'P.git_digest(checkout, pin["commit"], component)', 'P.git_digest(checkout, pin["commit"])'),
     ("changed tracked files pass", "        if changed:\n", "        if False:\n"),
-    ("tracked files of shared/tools are compared",
-     'P.tracked_differences(checkout, pin["commit"], component)', 'P.tracked_differences(checkout, pin["commit"])'),
+    # 2026-12-04 (group (b) item 6): every pin but shared/tools through the pinned shared/tools.
+    # The two mutants "the digest of shared/tools" and "tracked files of shared/tools" went:
+    # that code now runs only for shared/tools, so they no longer change anything.
+    ("check_component is not called",
+     "        got = P.check_component(os.path.dirname(path), component)\n",
+     "        got = dict(pin, folder=os.path.join(tools_checkout, *component.split(\"/\")))\n"),
+    ("shared/tools is not checked first",
+     "    tools = check(start, TOOLS)\n",
+     "    tools = dict(read_pin(path, TOOLS), folder=os.path.join(\n"
+     "        checkout_of(read_pin(path, TOOLS)[\"tag\"], start, TOOLS)[0], \"shared\", \"tools\"))\n"),
+    ("the manifest is not compared", '        if version != pin["tag"]:', "        if False:"),
+    ("every PAIRED component compared with vtrux/twai_port",
+     "    dep = PAIRED.get(component)\n", "    dep = \"vtrux/twai_port\" if component in PAIRED else None\n"),
+    ("shared/bench compared with the manifest too",
+     "    dep = PAIRED.get(component)\n", "    dep = PAIRED.get(component, \"vtrux/diag\")\n"),
+    ("the manifest's inline form is not read", "        if m.group(2):\n            return m.group(2)",
+     "        if False:\n            return m.group(2)"),
+    ("the new components are not checked by this file",
+     "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS, \"shared/boards/wican_v3\", \"shared/wican\",\n"
+     "              \"shared/diag\")",
+     "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS)"),
     # 2026-12-02 (batch items 1 and 4): shared/twai_port
     ("the digest of shared/bench for every component",
      'P.git_digest(checkout, pin["commit"], component)', 'P.git_digest(checkout, pin["commit"], COMPONENT)'),

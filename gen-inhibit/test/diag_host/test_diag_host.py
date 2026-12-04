@@ -3,7 +3,9 @@
 
   1. diag_host.py: the pinned tag is vtrux/diag's in firmware/main/idf_component.yml, its
      checkout has the packer; a project folder holding shared/diag (gi_host_run.sh's
-     copy) is taken first; a pin with no checkout is refused, naming the command.
+     copy) is taken first; otherwise the folder is gi_core_pin's checked "shared/diag" pin,
+     and a pin gi_core_pin refuses is refused with its reason (batch 2026-12-03, group (b)
+     item 6; gi_core_pin's own tests plant the faults).
   2. misfit_wrap.c, on misfit_wrap_test.c: a fit is not recorded; a misfit is, with its
      id, count, mask, name and value, the caller's mask set and the frame as the packer
      left it; a refused table entry is recorded as -1; a record nobody takes ends the
@@ -82,11 +84,21 @@ def part1():
               DH.diag_dir() == os.path.join(fake, "shared", "diag"), DH.diag_dir())
     finally:
         DH.PROJECT = saved
+    # through gi_core_pin (batch 2026-12-03 group (b) item 6): its checked folder, and its refusal
+    CP = DH._board_ref().core_pin()
+    c = CP.check(HERE, "shared/diag")
+    check("1 the folder is gi_core_pin's checked shared/diag pin (%s)" % c["tag"],
+          os.path.realpath(d) == os.path.realpath(c["folder"]) and c["tag"] == tag, (d, c))
+    saved_rel, saved_done = CP.PIN_REL, dict(CP._DONE)
+    CP.PIN_REL, CP._DONE = os.path.join("gen-inhibit", "firmware", "no_such_pins.json"), {}
     try:
-        DH.diag_dir("1999.01.01")
-        check("1 a tag with no checkout is refused", False, "not refused")
+        DH.diag_dir()
+        check("1 a pin gi_core_pin refuses is refused", False, "not refused")
     except DH.DiagHostError as e:
-        check("1 a tag with no checkout is refused, naming the command", "git worktree add" in str(e), e)
+        check("1 a pin gi_core_pin refuses is refused, with its reason",
+              "pinned shared/diag cannot be used" in str(e) and "no pin file" in str(e), e)
+    finally:
+        CP.PIN_REL, CP._DONE = saved_rel, saved_done
 
 
 def part2():

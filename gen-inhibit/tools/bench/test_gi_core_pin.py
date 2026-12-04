@@ -28,6 +28,14 @@ What it checks:
     use_tools too) while shared/bench passes; use_tools() puts the checked shared/tools
     first on sys.path, vtrux_pins imports from it, a second call passes, and a vtrux_pins
     imported from elsewhere is refused;
+  - every pin but shared/tools through the pinned shared/tools' check_component (2026-12-04,
+    group (b) item 6): the made-up project pins shared/tools at the same checkout and has a
+    manifest; shared/bench is refused when shared/tools' checkout is changed or its entry is
+    missing; the real board, stock code and diag entries pass; on the made-up project each
+    of them and twai_port passes, a manifest that names a PAIRED dependency at another tag,
+    without it, or no manifest is refused for that component only, the inline form passes,
+    a changed shared/diag file is refused while shared/wican passes, and the board's entry
+    with another component's digest is refused;
   - the command line: `module` runs a core module with no PYTHONPATH, and refuses
     anything but vtrux_bench;
   - the suite and the tools take the core from the pin: with no PYTHONPATH,
@@ -140,6 +148,18 @@ def main():
     e = CP.entry(real_tl["tag"], None, component=CP.TOOLS)
     check("the real shared/tools pin passes, and entry %s gives its commit and digest" % real_tl["tag"],
           r is None and e == real_tl, (r, e))
+    # the real board, stock code and diag entries (the implementor's; item 6)
+    with open(os.path.join(wt, CP.PIN_REL), encoding="utf-8") as f:
+        real_all = json.load(f)
+    for comp in ("shared/boards/wican_v3", "shared/wican", "shared/diag"):
+        r = refused(CP.check, None, comp)
+        fresh()
+        try:
+            e = CP.entry(real_all[comp]["tag"], None, component=comp)
+        except CP.Refused as x:
+            e = {"error": str(x)}
+        check("item 6: the real %s pin passes, and entry %s gives its commit and digest" % (comp, real_all[comp]["tag"]),
+              r is None and e == real_all[comp], (r, e))
 
     # 2. A made-up project beside a shared clone at the tag
     base = gi_paths.scratch("test_gi_core_pin")
@@ -152,10 +172,25 @@ def main():
     git("-C", co, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", tag)
     pinf = os.path.join(proj, CP.PIN_REL)
     os.makedirs(os.path.dirname(pinf))
+    # every pin but shared/tools is checked by the pinned shared/tools (item 6), so the made-up
+    # project pins shared/tools at the same checkout, and its manifest names each PAIRED
+    # dependency at the tag
+    tl0 = CP.entry(tag, start, component=CP.TOOLS)
+    manf = os.path.join(proj, CP.MANIFEST_REL)
+    os.makedirs(os.path.dirname(manf))
+
+    def write_manifest(versions):
+        with open(manf, "w", encoding="utf-8") as f:
+            f.write("dependencies:\n")
+            for dep, v in versions.items():
+                f.write("  # %s\n  %s:\n    git: https://example.invalid/x.git\n    path: x\n"
+                        "    version: \"%s\"\n" % (dep, dep, v) if v is not None else "")
+    deps = {d: tag for d in CP.PAIRED.values()}
+    write_manifest(deps)
 
     def write_pin(entry, raw=None):
         with open(pinf, "w", encoding="utf-8") as f:
-            f.write(raw if raw is not None else json.dumps({"shared/tools": {"tag": "x"}, CP.COMPONENT: entry}))
+            f.write(raw if raw is not None else json.dumps({"shared/tools": tl0, CP.COMPONENT: entry}))
 
     write_pin(real)
     CP.START = start
@@ -234,15 +269,57 @@ def main():
     r = refused(CP.check)
     check("unstaged and removed: passes again", r is None, r)
 
-    # 3. The checker comes from git at the pin's commit, not from the disk
+    # 3. The checker comes from git at the shared/tools pin's commit, not from the disk; the
+    #    other pins are checked only by shared/tools that passed (item 6)
     disk_pin = os.path.join(co, "shared", "tools", "vtrux_build", "pin.py")
     with open(disk_pin, "a", encoding="utf-8") as f:
         f.write("\n\ndef git_digest(*a, **k):\n    return %r\n" % wrong)
-    write_pin(dict(real, digest=wrong))
-    r = refused(CP.check)
-    check("a disk pin.py that agrees with any digest does not pass a wrong one (the checker is git's)",
+    with open(pinf, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"shared/tools": dict(tl0, digest=wrong), CP.COMPONENT: real}))
+    r = refused(CP.check, start, CP.TOOLS)
+    check("a disk pin.py that agrees with any digest does not pass a wrong shared/tools one (the checker is git's)",
           r is not None and "has the digest" in r, r)
+    write_pin(real)
+    r = refused(CP.check)
+    check("item 6: with shared/tools' checkout changed, shared/bench is refused (checked only by tooling that passed)",
+          r is not None and "differ on disk" in r and "shared/tools" in r, r)
     git("-C", co, "checkout", "--", "shared/tools/vtrux_build/pin.py")
+    with open(pinf, "w", encoding="utf-8") as f:
+        f.write(json.dumps({CP.COMPONENT: real}))
+    r = refused(CP.check)
+    check("item 6: with no shared/tools entry, shared/bench is refused, naming it",
+          r is not None and "has no 'shared/tools' entry" in r, r)
+    write_pin(real)
+    r = refused(CP.check)
+    check("item 6: restored, shared/bench passes again", r is None, r)
+    # shared/tools' own six checks, on its own entry: the bench cases above go through
+    # check_component since item 6, so these cover the shared/tools-only path
+    with open(pinf, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"shared/tools": dict(tl0, digest=tl0["digest"].upper()), CP.COMPONENT: real}))
+    r = refused(CP.check, start, CP.TOOLS)
+    check("shared/tools: an upper-case digest is refused (64 lower-case hex)", r is not None and "64 lower-case hex" in r, r)
+    write_pin(real)
+    stray = os.path.join(co, "shared", "tools", "stray_tools.py")
+    open(stray, "w").close()
+    r = refused(CP.check, start, CP.TOOLS)
+    check("shared/tools: a stray file is refused", r is not None and "stray_tools.py" in r, r)
+    os.remove(stray)
+    staged = os.path.join(co, "shared", "tools", "staged_tools.txt")
+    open(staged, "w").close()
+    git("-C", co, "add", "-f", "shared/tools/staged_tools.txt")
+    r = refused(CP.check, start, CP.TOOLS)
+    check("shared/tools: a staged file is refused", r is not None and "staged_tools.txt" in r, r)
+    git("-C", co, "rm", "-q", "--cached", "shared/tools/staged_tools.txt")
+    os.remove(staged)
+    os.symlink(co, os.path.join(base, "shared-nosuchtag"))
+    with open(pinf, "w", encoding="utf-8") as f:
+        f.write(json.dumps({"shared/tools": dict(tl0, tag="nosuchtag"), CP.COMPONENT: real}))
+    r = refused(CP.check, start, CP.TOOLS)
+    check("shared/tools: a tag the repository lacks is refused", r is not None and "no tag of that name" in r, r)
+    os.remove(os.path.join(base, "shared-nosuchtag"))
+    write_pin(real)
+    r = refused(CP.check, start, CP.TOOLS)
+    check("shared/tools: restored, passes again", r is None, r)
 
     # 3b. shared/twai_port's entry and its probe analysis (batch of 2026-12-02, items 1 and 4)
     TW = "shared/twai_port"
@@ -250,7 +327,10 @@ def main():
     tw = CP.entry(tag, start, component=TW)
     bench_e = CP.entry(tag, start)
 
-    def write_pins(d):
+    def write_pins(d, tools=True):
+        """d, with the made-up shared/tools entry added unless tools is False or d has one."""
+        if tools and CP.TOOLS not in d:
+            d = dict(d, **{CP.TOOLS: tl0})
         with open(pinf, "w", encoding="utf-8") as f:
             f.write(json.dumps(d))
 
@@ -271,7 +351,7 @@ def main():
     write_pins({CP.COMPONENT: real})
     r = refused(CP.check, start, TW)
     check("twai_port: no entry is refused, naming it", r is not None and "has no 'shared/twai_port' entry" in r, r)
-    r = refused(CP.check, start, "shared/diag")
+    r = refused(CP.check, start, "shared/can_port")
     check("a component this file does not check is refused", r is not None and "not a component" in r, r)
     write_pins({CP.COMPONENT: real, TW: tw})
     judge = os.path.join(co, "shared", "twai_port", "probe_analysis", "unacked_judge.py")
@@ -328,7 +408,7 @@ def main():
     check("tools: entry gives its own digest; the control passes, the folder is the checkout's shared/tools",
           tl["digest"] != bench_e["digest"] and ct.get("folder")
           and os.path.realpath(ct["folder"]) == os.path.realpath(tools_dir), (tl, ct))
-    write_pins({CP.COMPONENT: real})
+    write_pins({CP.COMPONENT: real}, tools=False)
     r = refused(CP.check, start, TL)
     check("tools: no entry is refused, naming it", r is not None and "has no 'shared/tools' entry" in r, r)
     write_pins({CP.COMPONENT: real, TL: tl})
@@ -337,8 +417,8 @@ def main():
         f.write(b"\n# planted\n")
     r = refused(CP.check, start, TL)
     r_bench = refused(CP.check, start)
-    check("tools: a changed vtrux_pins file is refused; shared/bench still passes",
-          r is not None and "differ on disk" in r and r_bench is None, (r, r_bench))
+    check("tools: a changed vtrux_pins file is refused; so is shared/bench, which that tooling checks (item 6)",
+          r is not None and "differ on disk" in r and r_bench is not None and "vtrux_pins" in r_bench, (r, r_bench))
     r = refused(CP.use_tools, start)
     check("tools: use_tools refuses the changed checkout", r is not None and "differ on disk" in r, r)
     git("-C", co, "checkout", "--", "shared/tools/vtrux_pins/images.py")
@@ -350,10 +430,14 @@ def main():
     try:
         tf = CP.use_tools(start)
         first = sys.path[0]
-        from vtrux_pins import images as VI  # noqa: E402
+        try:
+            from vtrux_pins import images as VI  # noqa: E402
+            vi = VI.__file__
+        except ImportError as x:
+            vi = "ImportError: %s" % x
         check("use_tools: the checked shared/tools first on sys.path, vtrux_pins imported from it",
               os.path.realpath(tf) == os.path.realpath(tools_dir) and os.path.realpath(first) == os.path.realpath(tf)
-              and os.path.realpath(VI.__file__).startswith(os.path.realpath(tools_dir) + os.sep), (tf, sys.path[:2]))
+              and os.path.realpath(vi).startswith(os.path.realpath(tools_dir) + os.sep), (tf, sys.path[:2], vi))
         r = refused(CP.use_tools, start)
         check("use_tools: called again with its own packages imported, it passes", r is None, r)
         for k in [k for k in sys.modules if k.split(".")[0] in CP.TOOLS_PACKAGES]:
@@ -369,6 +453,50 @@ def main():
         for k in [k for k in sys.modules if k.split(".")[0] in CP.TOOLS_PACKAGES]:
             del sys.modules[k]
         sys.modules.update(saved_mods)
+
+    # 3d. the board, the stock code and diag through the pinned shared/tools, with the
+    #     manifest at the pin's tag (batch of 2026-12-03, group (b) item 6)
+    SH = ("shared/boards/wican_v3", "shared/wican", "shared/diag")
+    fresh()
+    sh = {c: CP.entry(tag, start, component=c) for c in SH}
+    write_pins(dict({CP.COMPONENT: real, TW: tw}, **sh))
+    for c in SH + (TW,):
+        r = refused(CP.check, start, c)
+        try:
+            got = CP.check(start, c)["folder"]
+        except CP.Refused as e:
+            got = str(e)
+        check("item 6: %s: the control passes, the folder is the checkout's" % c,
+              r is None and os.path.realpath(got) == os.path.realpath(os.path.join(co, *c.split("/"))), (r, got))
+    write_manifest(dict(deps, **{"vtrux/diag": "2026.11.23.3"}))
+    r = refused(CP.check, start, "shared/diag")
+    r_w, r_bench = refused(CP.check, start, "shared/wican"), refused(CP.check, start)
+    check("item 6: the manifest's vtrux/diag at another tag: shared/diag refused; shared/wican and "
+          "shared/bench (not paired) pass", r is not None and "must be one tag" in r and "2026.11.23.3" in r
+          and r_w is None and r_bench is None, (r, r_w, r_bench))
+    write_manifest(dict(deps, **{"vtrux/wican": None}))
+    r = refused(CP.check, start, "shared/wican")
+    check("item 6: a manifest without vtrux/wican: shared/wican refused", r is not None
+          and "gives vtrux/wican no version" in r, r)
+    with open(manf, "w", encoding="utf-8") as f:
+        f.write("dependencies:\n  vtrux/wican_v3: \"%s\"   # inline\n" % tag)
+    r = refused(CP.check, start, "shared/boards/wican_v3")
+    check("item 6: the manifest's inline form names the board's tag: passes", r is None, r)
+    os.remove(manf)
+    r = refused(CP.check, start, TW)
+    check("item 6: no manifest: shared/twai_port refused", r is not None and "cannot read the manifest" in r, r)
+    write_manifest(deps)
+    pack = os.path.join(co, "shared", "diag", "diag_pack.c")
+    with open(pack, "ab") as f:
+        f.write(b"\n/* planted */\n")
+    r, r_w = refused(CP.check, start, "shared/diag"), refused(CP.check, start, "shared/wican")
+    check("item 6: a changed shared/diag file: shared/diag refused, shared/wican passes",
+          r is not None and "differ on disk" in r and "diag_pack.c" in r and r_w is None, (r, r_w))
+    git("-C", co, "checkout", "--", "shared/diag/diag_pack.c")
+    write_pins(dict({CP.COMPONENT: real}, **dict(sh, **{"shared/boards/wican_v3": dict(sh["shared/wican"])})))
+    r = refused(CP.check, start, "shared/boards/wican_v3")
+    check("item 6: the board's entry carrying shared/wican's digest is refused",
+          r is not None and "has the digest" in r, r)
     write_pin(real)
     CP.START = HERE
     fresh()

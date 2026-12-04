@@ -74,6 +74,29 @@ and no copy. A vtrux_build, vtrux_pins or vtrux_checks imported earlier from any
 is refused.
 
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/tools
+
+EVERY OTHER PIN THROUGH THE PINNED SHARED/TOOLS (the gen-inhibit reviewer's batch of
+2026-12-03, group (b) item 6). Only "shared/tools" is checked by the six checks above with
+its own commit's pin.py. Every other component's pin is checked by the pinned shared/tools'
+own vtrux_build/pin.py check_component(), read from git at the "shared/tools" pin's commit
+(as above, never from the disk), after "shared/tools" itself has passed. check_component()
+is R23's last sentence: the same checks, for any pinned component. In order:
+  1. the component's entry is well formed (read_pin) and its checkout exists (the
+     refusal prints the commands that create it);
+  2. the "shared/tools" pin passes the six checks;
+  3. check_component(gen-inhibit/firmware, component) passes;
+  4. if the component is one the firmware also takes from main/idf_component.yml
+     (PAIRED: shared/twai_port, shared/boards/wican_v3, shared/wican and shared/diag),
+     the manifest names that dependency at the pin's tag. The firmware builds from the
+     manifest's version and the harness checks the pin's checkout, so the two must be
+     one tag. vtrux_tools.py makes the same check before a build.
+The components are shared/bench, shared/twai_port, shared/tools and, for the build checks
+and the host builds (board_ref.py, ../../test/diag_host/diag_host.py), the board, the
+stock code and diag:
+
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/boards/wican_v3
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/wican
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/diag
 """
 import json
 import os
@@ -88,7 +111,13 @@ sys.dont_write_bytecode = True
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPONENT = "shared/bench"
 TOOLS = "shared/tools"
-COMPONENTS = (COMPONENT, "shared/twai_port", TOOLS)    # the components this file checks
+# The components this file checks, and for those the firmware also takes from the
+# manifest, the dependency each pairs with (item 6; vtrux_tools.py's PAIRED).
+PAIRED = {"shared/twai_port": "vtrux/twai_port", "shared/boards/wican_v3": "vtrux/wican_v3",
+          "shared/wican": "vtrux/wican", "shared/diag": "vtrux/diag"}
+COMPONENTS = (COMPONENT, "shared/twai_port", TOOLS, "shared/boards/wican_v3", "shared/wican",
+              "shared/diag")
+MANIFEST_REL = os.path.join("gen-inhibit", "firmware", "main", "idf_component.yml")
 PROBE_DIR = "probe_analysis"                     # under shared/twai_port
 PROBE_MODULES = ("txabort_analysis", "unacked_judge", "unacked_analysis")
 TOOLS_PACKAGES = ("vtrux_build", "vtrux_pins", "vtrux_checks")   # shared/tools' packages
@@ -236,6 +265,59 @@ def _listed(items):
     return shown
 
 
+def manifest_version(path, dep):
+    """The version: main/idf_component.yml at path gives dep, or None: a line reader for
+    the manifest's layout (the dependency's name on its own line, its keys indented below
+    it, or "name: version" inline), not a YAML parser. Refused if the file cannot be read."""
+    try:
+        with open(path, encoding="utf-8") as f:
+            lines = f.read().splitlines()
+    except OSError as e:
+        raise Refused("cannot read the manifest %s (%s)" % (path, e))
+    head = re.compile(r"^(\s+)%s:\s*(?:['\"]?([^'\"\s#]+)['\"]?)?\s*(?:#.*)?$" % re.escape(dep))
+    for i, line in enumerate(lines):
+        m = head.match(line)
+        if not m:
+            continue
+        if m.group(2):
+            return m.group(2)
+        for sub in lines[i + 1:]:
+            s = sub.strip()
+            if not s or s.startswith("#"):
+                continue
+            if len(sub) - len(sub.lstrip()) <= len(m.group(1)):
+                break
+            v = re.match(r"""^version:\s*['"]?([^'"\s#]+)['"]?\s*(?:#.*)?$""", s)
+            if v:
+                return v.group(1)
+        return None
+    return None
+
+
+def _check_by_tools(start, component, path, pin):
+    """Steps 2 to 4 of "EVERY OTHER PIN" in the module docstring; the checked folder."""
+    tools = check(start, TOOLS)
+    tools_checkout = os.path.dirname(os.path.dirname(tools["folder"]))
+    P = checker(tools_checkout, tools["commit"])
+    if not callable(getattr(P, "check_component", None)):
+        raise Refused("shared/tools' vtrux_build/pin.py at %s has no check_component(), so the "
+                      "%s pin cannot be checked by the pinned tooling" % (tools["commit"], component))
+    try:
+        got = P.check_component(os.path.dirname(path), component)
+    except P.PinError as e:
+        raise Refused(str(e))
+    dep = PAIRED.get(component)
+    if dep is not None:
+        manifest = os.path.join(worktree_root(start), MANIFEST_REL)
+        version = manifest_version(manifest, dep)
+        if version != pin["tag"]:
+            raise Refused("the %r pin names the tag %s, and %s gives %s %s; the firmware builds "
+                          "from the manifest's version and the harness checks the pin's, so the "
+                          "two must be one tag" % (component, pin["tag"], manifest, dep,
+                                                   version if version else "no version"))
+    return got["folder"]
+
+
 def check(start=None, component=COMPONENT):
     """The checks in the module docstring, for component ("shared/bench" by default).
     Returns {"tag", "commit", "digest", "folder", "pin_file"}: the pin's, now checked, and
@@ -246,6 +328,10 @@ def check(start=None, component=COMPONENT):
     if key in _DONE:
         return dict(pin, folder=_DONE[key], pin_file=path)
     checkout, _ = checkout_of(pin["tag"], start, component)
+    if component != TOOLS:
+        folder = _check_by_tools(start, component, path, pin)
+        _DONE[key] = folder
+        return dict(pin, folder=folder, pin_file=path)
     head, tagged = _head_and_tag(checkout, pin["tag"])
     if head != pin["commit"]:
         raise Refused("the checkout %s is at %s, and the pin says %s"
@@ -394,8 +480,7 @@ def main(argv=None):
     except Refused as e:
         print("gi_core_pin: REFUSED: %s" % e, file=sys.stderr)
         return 2
-    print("usage: gi_core_pin.py check [shared/twai_port|shared/tools] | where | "
-          "entry <tag> [shared/twai_port|shared/tools] | "
+    print("usage: gi_core_pin.py check [component] | where | entry <tag> [component] | "
           "module <vtrux_bench module> [args...]", file=sys.stderr)
     return 2
 

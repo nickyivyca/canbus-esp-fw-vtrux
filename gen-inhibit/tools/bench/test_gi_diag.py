@@ -30,9 +30,12 @@ page 0x7FA, so each rule has an input where it matters.
   3. run_identity: a modified, staged or deleted DBC is refused; a clean one gives the
      harness commit and the DBC's commit, version and hash.
   4. Off git: an export reads back the same set; a manifest hash, a DBC text and a
-     version that disagree are each refused; the export carries the pinned decode.py.
-  5. Pins: core() refuses a decode.py whose blob is not the pin's; the interposer DBC
-     is refused unpinned and on a sha256 that differs, and reads at its pin.
+     version that disagree are each refused; the export carries shared/bench's decode.py
+     with its record, and an export whose decode.py is not its record's blob, or with no
+     record, is refused (batch 2026-12-03, group (b) item 6).
+  5. Pins: in git, core() is decode.py of gi_core_pin's checked shared/bench pin, with
+     the blob pins.json "core" pinned before item 6, and pins.json has no "core" now; the
+     interposer DBC is refused unpinned and on a sha256 that differs, and reads at its pin.
   6. Golden traces (reading Q3): the same pages on schema 7 and 8 compare equal,
      through the rename and the schema byte; a value change, a signal on one side only
      and a changed non-diag line each differ; an undecodable line keeps its raw text.
@@ -322,14 +325,35 @@ def t3():
 
 def t4():
     ex = SET2.export(os.path.join(BASE, "export"), repo=REPO)
+    D = G.core()
+    man = json.load(open(os.path.join(ex, G.MANIFEST)))
+    check("4 the export's manifest records the core: shared/bench, its pin's tag and commit, and the blob",
+          lambda: man["core"] == D.GI_CORE and man["core"]["component"] == "shared/bench"
+          and man["core"]["blob"] == G.blob_id(open(D.__file__, "rb").read()), man.get("core"))
     back = G.SchemaSet.from_export(ex)
     check("4 an export reads back the same set",
           lambda: {v: (e.commit, e.hash, e.text) for v, e in back.entries.items()} ==
           {v: (e.commit, e.hash, e.text) for v, e in SET2.entries.items()} and back.head_version == 8)
-    pin = G.load_pins()["core"][G.CORE_FILE]["blob"]
-    check("4 the export carries the pinned decode.py",
-          lambda: G.blob_id(open(os.path.join(ex, "vtrux_bench", "decode.py"), "rb").read()) == pin)
-    man = json.load(open(os.path.join(ex, G.MANIFEST)))
+    pinned = open(D.__file__, "rb").read()
+    check("4 the export carries shared/bench's decode.py, the one core() takes in git",
+          lambda: open(os.path.join(ex, "vtrux_bench", "decode.py"), "rb").read() == pinned)
+    G._CORE.clear()
+    d = os.path.join(BASE, "export_core")
+    gi_paths.remove_tree(d)
+    shutil.copytree(ex, d)
+    with open(os.path.join(d, "vtrux_bench", "decode.py"), "ab") as fh:
+        fh.write(b"\n# planted\n")
+    check("4 an export whose decode.py is not its record's blob is refused",
+          lambda: raises(lambda: G.SchemaSet.from_export(d), G.DiagError, "its export's record says"))
+    with open(os.path.join(d, "vtrux_bench", "decode.py"), "wb") as fh:
+        fh.write(pinned)
+    m = json.loads(json.dumps(man))
+    del m["core"]
+    json.dump(m, open(os.path.join(d, G.MANIFEST), "w"))
+    G._CORE.clear()
+    check("4 an export with no core record is refused",
+          lambda: raises(lambda: G.SchemaSet.from_export(d), G.DiagError, "no valid \"core\" record"))
+    G._CORE.clear()
 
     def tampered(name, edit_manifest=None, edit_file=None):
         d = os.path.join(BASE, "export_" + name)
@@ -372,12 +396,16 @@ def t4():
 
 def t5():
     pins = G.load_pins()
-    bad = json.loads(json.dumps(pins))
-    bad["core"][G.CORE_FILE]["blob"] = "0" * 40
-    check("5 core() refuses a decode.py whose blob is not the pin's",
-          lambda: raises(lambda: G.core(pins=bad), G.DiagError, "its pin is"))
-    check("5 the core pin is shared/main 2026.11.16.5 (d2b545c8)",
-          lambda: pins["core"][G.CORE_FILE]["commit"].startswith("d2b545c8"))
+    # the core from the shared/bench pin (batch 2026-12-03 group (b) item 6)
+    D = G.core()
+    CP = G.core_pin()
+    c = CP.check(HERE, "shared/bench")
+    check("5 in git, core() is decode.py of gi_core_pin's checked shared/bench pin (%s)" % c["tag"],
+          lambda: os.path.realpath(D.__file__) == os.path.realpath(os.path.join(c["folder"], "vtrux_bench", "decode.py"))
+          and (D.GI_CORE["tag"], D.GI_CORE["commit"]) == (c["tag"], c["commit"]), (D.__file__, D.GI_CORE))
+    check("5 its blob is 1d3a89f9, the one pins.json \"core\" pinned until item 6: the move changed no byte",
+          lambda: D.GI_CORE["blob"] == "1d3a89f9b69023f01e851b149c581217f1934f79", D.GI_CORE)
+    check("5 pins.json pins decode.py no longer", lambda: "core" not in pins, sorted(pins))
     nopin = json.loads(json.dumps(pins))
     nopin["git"] = {}
     check("5 the interposer DBC unpinned is refused",

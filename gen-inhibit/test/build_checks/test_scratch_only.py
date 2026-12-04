@@ -247,17 +247,16 @@ def wican_dir():
     gen_inhibit_shim/ and no ../shared-<tag>/ beside it, so its run is given this."""
     if os.environ.get("WICANDIR"):
         return os.environ["WICANDIR"]
-    sys.path.insert(0, os.path.join(os.path.dirname(BC), "gen_inhibit_shim"))
-    import wican_ref
-    tag = wican_ref.pinned_tag(open(wican_ref.MANIFEST, encoding="utf-8").read())
-    return os.path.join(os.path.dirname(wican_ref.WORKTREE), "shared-%s" % tag, "shared", "wican")
+    import board_ref        # the "shared/wican" pin, checked by gi_core_pin (batch 2026-12-03, group (b) item 6)
+    return board_ref.core_pin().check(HERE, "shared/wican")["folder"]
 
 
 def copy_folder(base, name):
     """This folder copied to <base>/<name>/gen-inhibit/test/build_checks, with the files its
-    tests read from the project: firmware/vtrux_checks.json and firmware/main/idf_component.yml
-    (the pins board_ref reads; its ../shared-<tag>/ is found from the git worktree, which a
-    copy under scratch/ shares), and the copy's own scratch/, as a worktree has."""
+    tests read from the project: firmware/vtrux_checks.json and firmware/main/idf_component.yml,
+    and the copy's own scratch/, as a worktree has. Since batch 2026-12-03 group (b) item 6
+    board_ref takes the board through gi_core_pin, which reads the pin file and the manifest
+    of the git worktree a copy under scratch/ shares, and finds ../shared-<tag>/ from it."""
     os.makedirs(os.path.join(base, name, "scratch"))
     proj = os.path.join(base, name, "gen-inhibit")
     d = os.path.join(proj, "test", "build_checks")

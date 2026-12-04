@@ -2,9 +2,10 @@
 """What a host build of gen-inhibit's core needs for its diag frames, since stage (b)
 batch 2 (gen-inhibit/main db1bfeae): the frame table generated from the DBC,
 firmware/main/gi_diag_table.c, and shared/diag's packer, diag_pack.c with its include
-folder, from the read-only checkout of the tag firmware/main/idf_component.yml pins
-vtrux/diag at, ../shared-<tag>/ beside the worktree root (shared/tools R23; in
-~/gi_host, the copy gi_host_run.sh ships, see diag_dir()). With
+folder, from the checkout of firmware/shared_pins.json's "shared/diag" pin,
+../shared-<tag>/ beside the worktree root, once gi_core_pin has checked it (shared/tools
+R23, and firmware/main/idf_component.yml's vtrux/diag at the same tag; in ~/gi_host, the
+copy gi_host_run.sh ships, see diag_dir()). With
 --wrap, also misfit_wrap.c and the link flag that routes every diag_pack_message()
 call through it, so the packer's misfit report reaches the test (spec 10, 12.3 item 2).
 
@@ -57,22 +58,25 @@ def pinned_tag(manifest=MANIFEST):
     return tag
 
 
-def diag_dir(tag=None):
-    """The pinned shared/diag folder. Raises DiagHostError when its checkout is missing.
+def diag_dir():
+    """The pinned shared/diag folder: the "shared/diag" entry of firmware/shared_pins.json,
+    checked by ../../tools/bench/gi_core_pin.py (the pinned shared/tools' check_component,
+    R23, and the manifest's vtrux/diag at the same tag; the gen-inhibit reviewer's batch of
+    2026-12-03, group (b) item 6). Raises DiagHostError with gi_core_pin's reason if it
+    refuses.
 
-    In ~/gi_host, the copy tools/bench/gi_host_run.sh builds in, there is no checkout
-    beside the project folder: the script ships the pinned shared/diag to
-    <project>/shared/diag at every sync, so that folder is taken when it is there. The
-    repo's project folder has no shared/ of its own."""
+    In ~/gi_host, the copy tools/bench/gi_host_run.sh builds in, there is no git and no
+    checkout beside the project folder: the script ships the pinned shared/diag, which
+    this function gave it in the worktree, to <project>/shared/diag at every sync, so that
+    folder is taken when it is there. The repo's project folder has no shared/ of its own."""
     export = os.path.join(PROJECT, "shared", "diag")
-    if tag is None and os.path.isfile(os.path.join(export, "diag_pack.c")):
+    if os.path.isfile(os.path.join(export, "diag_pack.c")):
         return export
-    tag = tag or pinned_tag()
-    d = os.path.join(os.path.dirname(WORKTREE), "shared-" + tag, "shared", "diag")
-    if not os.path.isfile(os.path.join(d, "diag_pack.c")):
-        raise DiagHostError("no %s: make it from the anchor with git worktree add --detach "
-                            "../shared-%s %s, then chmod -R a-w ../shared-%s/shared" % (d, tag, tag, tag))
-    return d
+    CP = _board_ref().core_pin()
+    try:
+        return CP.check(HERE, "shared/diag")["folder"]
+    except CP.Refused as e:
+        raise DiagHostError("the pinned shared/diag cannot be used: %s" % e)
 
 
 def args(wrap=False, diag=None, table_c=TABLE_C):
