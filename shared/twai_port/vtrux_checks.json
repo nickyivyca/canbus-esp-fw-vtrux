@@ -27,6 +27,20 @@
       "kind": "computed value",
       "chips": ["esp32s3"]
     },
+    "TWAI_PORT_FORCE_FALLBACK": {
+      "class": "test-only",
+      "reason": "T20's forced fallback, for measurement (added 2026-12-03, user): CMakeLists.txt makes it a PUBLIC define when the build sets it, and twai_port.c then compiles twai_port_force_fallback, which arms the next n kept-driver switches to fall back, twai_port_force_left and twai_port_forced_fallbacks, and the implementor's mark twai_port_force_fallback_build. The row names the three functions and keeps the mark: the linker drops the mark from an image, and keeps the functions where a project calls them (the charge-interposer reviewer, 2026-12-03). In the charge-interposer's looptime image at 888c33da, built with the switch, the three functions are defined and the mark is not; in its bridge image, built without, none of the four is. The row names no chip: twai_port.c is compiled on every chip (R20, shared/main 2026.12.03). test/test_switch_rows.py checks the row",
+      "refusal": [
+        {
+          "elf_symbols_absent": [
+            "twai_port_force_fallback",
+            "twai_port_force_left",
+            "twai_port_forced_fallbacks",
+            "twai_port_force_fallback_build"
+          ]
+        }
+      ]
+    },
     "TWAI_PORT_HOST_SWITCH": {
       "class": "not a switch",
       "reason": "the testers' host builds on the T10 fake only: twai_port_ll_esp32s3.c reports the kept-driver switch (T14) supported before T19's measurement, so the port's switch runs on the fake. CMakeLists.txt stops any ESP-IDF build that sets it (FATAL_ERROR) and twai_port_ll.h stops the compile (#error under ESP_PLATFORM), so no image can carry it and it needs no image row (charge-interposer reviewer, 2026-11-27). VERIFICATION.md records an ESP-IDF configure refused with it set",
