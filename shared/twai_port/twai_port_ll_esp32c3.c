@@ -242,7 +242,22 @@ void twai_port_ll_counters(uint32_t *tec, uint32_t *rec)
     *rec = 0;
 }
 
-/* R20's build marks (twai_port_ll.h): the C3 has no test-only switch. */
+/*
+ * R20's build marks (twai_port_ll.h). TWAI_PORT_S3_PROBE adds nothing else
+ * to the C3: the stall record and the T19 app are the S3's. Its mark is
+ * defined here too, so the switch's row in vtrux_checks.json fails on a C3
+ * image built with it, as on an S3 one. The address goes into an empty asm,
+ * so the compiler must make it and the linker keeps the mark. With the
+ * switch off, the function is empty.
+ */
+#if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE
+const char twai_port_s3_probe_build[] =
+    "vtrux/twai_port S3 probe build (switch set on the C3; R20 mark only)";
+#endif
+
 void twai_port_ll_build_marks(void)
 {
+#if defined(TWAI_PORT_S3_PROBE) && TWAI_PORT_S3_PROBE
+    __asm__ volatile("" : : "r"(twai_port_s3_probe_build) : "memory");
+#endif
 }

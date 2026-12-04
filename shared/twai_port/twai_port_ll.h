@@ -83,11 +83,12 @@ void twai_port_ll_counters(uint32_t *tec, uint32_t *rec);
  * THE BUILD MARKS (shared/tools R20). twai_port_setup() calls this in every
  * build, so the linker keeps each mark a test-only switch defines. The
  * tester's rows in vtrux_checks.json then judge the image, not the flag:
- *   twai_port_s3_probe_build     the S3 file, with TWAI_PORT_S3_PROBE
+ *   twai_port_s3_probe_build     the S3 file and the C3 file, with
+ *                                TWAI_PORT_S3_PROBE
  *   twai_port_host_switch_build  the S3 file, with TWAI_PORT_HOST_SWITCH
  *                                (host builds only: see above)
- * With neither switch it does nothing, and every other chip's file defines
- * it empty.
+ * With neither switch it does nothing. The unsupported file defines it
+ * empty in every build.
  */
 void twai_port_ll_build_marks(void);
 

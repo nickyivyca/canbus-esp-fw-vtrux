@@ -29,7 +29,7 @@
     },
     "TWAI_PORT_FORCE_FALLBACK": {
       "class": "test-only",
-      "reason": "T20's forced fallback, for measurement (added 2026-12-03, user): CMakeLists.txt makes it a PUBLIC define when the build sets it, and twai_port.c then compiles twai_port_force_fallback, which arms the next n kept-driver switches to fall back, twai_port_force_left and twai_port_forced_fallbacks, and the implementor's mark twai_port_force_fallback_build. The row names the three functions and keeps the mark: the linker drops the mark from an image, and keeps the functions where a project calls them (the charge-interposer reviewer, 2026-12-03). In the charge-interposer's looptime image at 888c33da, built with the switch, the three functions are defined and the mark is not; in its bridge image, built without, none of the four is. The row names no chip: twai_port.c is compiled on every chip (R20, shared/main 2026.12.03). test/test_switch_rows.py checks the row",
+      "reason": "T20's forced fallback, for measurement (added 2026-12-03, user): CMakeLists.txt makes it a PUBLIC define when the build sets it, and twai_port.c then compiles twai_port_force_fallback, which arms the next n kept-driver switches to fall back, twai_port_force_left and twai_port_forced_fallbacks, and the implementor's mark twai_port_force_fallback_build. The row names the three functions and the mark (the charge-interposer reviewer, 2026-12-03). The linker keeps the functions only where a project calls them. twai_port_setup() keeps the mark (1418949f), so an image built with the switch defines it even where the project calls none of the three, as gen-inhibit's C3 images do. In the charge-interposer's looptime image, built with the switch, all four are defined; in its bridge image, built without, none of the four is. In gen-inhibit's C3 images (gen-inhibit/main a282f7b6 with this component at 6e4ea448), built with the switch, the mark is defined and the three functions are not; built without, none of the four is. The row names no chip: twai_port.c is compiled on every chip (R20, shared/main 2026.12.03). test/test_switch_rows.py checks the row",
       "refusal": [
         {
           "elf_symbols_absent": [
@@ -48,7 +48,7 @@
     },
     "TWAI_PORT_S3_PROBE": {
       "class": "test-only",
-      "reason": "T19's measurement build for the X2 (the s3probe variant): twai_port_ll_esp32s3.c reports T8, T12 and the kept-driver switch supported before the measurement has passed; with TWAI_PORT_TXABORT_PROBE on the S3 it also compiles the T19 serial app (test_app/twai_port_t19*.c). The rows: the implementor's mark twai_port_s3_probe_build, defined only under this switch (b2240441), the app's entry points twai_port_t19_init and twai_port_t19_line, and three strings only the app has: two of its command names and its refusal of an unknown command (e33430ed)",
+      "reason": "T19's measurement build for the X2 (the s3probe variant): twai_port_ll_esp32s3.c reports T8, T12 and the kept-driver switch supported before the measurement has passed; with TWAI_PORT_TXABORT_PROBE on the S3 it also compiles the T19 serial app (test_app/twai_port_t19*.c). The rows: the implementor's mark twai_port_s3_probe_build, defined only under this switch (b2240441), the app's entry points twai_port_t19_init and twai_port_t19_line, and three strings only the app has: two of its command names and its refusal of an unknown command (e33430ed). The C3 file twai_port_ll_esp32c3.c keeps the mark too, under the switch (7aefafb6), so the symbols row fails on a C3 image built with it. The strings row also names \"vtrux/twai_port S3 probe build\", the start of both chips' mark texts (the S3's \"... (T19 measurement only)\", the C3's \"... (switch set on the C3; R20 mark only)\"). The app's three strings are only in the S3's T19 app, and R20 shows each row failing on an image built with the switch and passing on one built without it; a rule has one key, so the prefix is the string that fails on the C3. In gen-inhibit's C3 images (gen-inhibit/main a282f7b6 with this component at 6e4ea448), built with the switch, the image defines the mark and carries the prefix, and has none of the app's names or strings; built without, it has none of them. test/test_switch_rows.py --row TWAI_PORT_S3_PROBE checks both rows on two images",
       "refusal": [
         {
           "elf_symbols_absent": [
@@ -59,6 +59,7 @@
         },
         {
           "bin_strings_absent": [
+            "vtrux/twai_port S3 probe build",
             "resetprobe",
             "switchloop",
             "unknown command; the commands are info"

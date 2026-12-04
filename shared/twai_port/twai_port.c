@@ -274,6 +274,12 @@ esp_err_t twai_port_setup(const twai_port_config_t *cfg)
 {
     twai_mode_t m;
     twai_port_ll_build_marks();     /* R20: keep the test-only switches' marks */
+#if defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK
+    /* R20: keep the forced fallback's mark (below) in an image that calls
+     * none of its three functions, as twai_port_ll_build_marks() keeps the
+     * register files' marks: the address goes into an empty asm. */
+    __asm__ volatile("" : : "r"(twai_port_force_fallback_build) : "memory");
+#endif
     if (cfg == NULL || cfg->rx_queue_len == 0 || !mode_to_twai(cfg->mode, &m))
     {
         return ESP_ERR_INVALID_ARG;
@@ -579,7 +585,7 @@ static uint32_t s_force_left;   /* switches still to force */
 static uint32_t s_forced;       /* forced fallbacks so far */
 static bool s_force_now;        /* the switch running is forced */
 
-/* The mark R20's row for this switch names. */
+/* The mark R20's row for this switch names; twai_port_setup() keeps it. */
 const char twai_port_force_fallback_build[] =
     "vtrux/twai_port: forced fallback build (TWAI_PORT_FORCE_FALLBACK)";
 
