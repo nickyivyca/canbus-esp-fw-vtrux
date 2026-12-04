@@ -7,10 +7,12 @@ queue showing no backlog; the exact frame it lands on is not judged).
 Gen-inhibit tester, topic (E), 2026-11-19, on the gen-inhibit reviewer's readings (m)-(r) (answer to
 b07f7984). Until then this judged the request's arrival on the air from a Wi-Fi capture (the
 reviewer's readings of 2026-10-17); that judgement and the capture are gone. Input: e4 records from
-`baseline_b_noX2.sh B11raw` (--post-raw-timeout, so each POST keeps raw_http_probe's record, and a
+`baseline_b_noX2.sh B11raw` (--post-raw-timeout, so each POST keeps the raw request's record
+(shared/bench http_probe.raw_request from 2026.12.04.2; gen-inhibit's raw_http_probe.py before,
+same record), and a
 page read right after a whole reply, `page_after`).
 
-Clocks. raw_http_probe's times are on the replay's clock (s from its base). They are placed on the
+Clocks. The raw request's times are on the replay's clock (s from its base). They are placed on the
 witness by the replay's own frames near the POST: the median of (wire time - scheduled time) over
 +/- MAP_FRAMES frames (`offset`). A frame waits behind whatever the adapter has queued, never leaves
 early, so the mapping's uncertainty is the median minus the smallest of those (`margin`, recorded per

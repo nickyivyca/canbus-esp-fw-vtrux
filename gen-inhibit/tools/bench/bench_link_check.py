@@ -10,6 +10,11 @@ logically sound:
   Phase 4  replay     - replay real 0x051 frames from a Vtrux capture across the
                         link at 100 Hz and confirm every frame arrives intact
 
+Phases 2 and 3 run shared/bench's link_check (vtrux_bench.link_check, at the
+"shared/bench" pin, from 2026-12-04) and report its result here; the roles,
+the opening, phase 4 and the verdict stay here. Proof by running:
+test_bench_link_check.py.
+
 Run from the repo root:
     py -3.12 gen-inhibit/tools/bench/bench_link_check.py
 """
@@ -77,40 +82,29 @@ def drain(bus, seconds=0.3):
     return n
 
 
+def shared_link_check():
+    """shared/bench's vtrux_bench.link_check.link_check, at gen-inhibit's "shared/bench" pin
+    (gi_core_pin; the gen-inhibit reviewer's batch of 2026-12-03, group (b) item 9, ruling
+    (b) of 2026-12-04: only the link check is shared)."""
+    import gi_core_pin
+    gi_core_pin.use_bench()
+    from vtrux_bench.link_check import link_check
+    return link_check
+
+
 def directional_test(tx_bus, rx_bus, label, base_id, count=50):
-    """Send `count` frames with incrementing ids/payloads, verify all arrive."""
-    drain(rx_bus)
-    sent = {}
-    for i in range(count):
-        arb = base_id + (i % 8)
-        data = bytes([i & 0xFF, (i >> 8) & 0xFF, 0xAA, 0x55, i & 0x0F, 0xDE, 0xAD, 0xBE])
-        msg = can.Message(arbitration_id=arb, data=data, is_extended_id=False)
-        try:
-            tx_bus.send(msg, timeout=0.5)
-        except can.CanError as exc:
-            report(label, False, "send failed at frame %d: %s" % (i, exc))
-            return
-        sent[(arb, data)] = sent.get((arb, data), 0) + 1
-        time.sleep(0.002)
-
-    got = {}
-    deadline = time.time() + 1.0
-    while time.time() < deadline and sum(got.values()) < count:
-        msg = rx_bus.recv(timeout=0.2)
-        if msg is None:
-            continue
-        if msg.is_error_frame:
-            continue
-        key = (msg.arbitration_id, bytes(msg.data))
-        got[key] = got.get(key, 0) + 1
-
-    n_got = sum(got.values())
-    corrupt = [k for k in got if k not in sent]
-    ok = n_got == count and not corrupt
-    report(label, ok, "sent %d, received %d, unmatched %d" % (count, n_got, len(corrupt)))
-    if corrupt:
-        for k in corrupt[:3]:
-            print("      unexpected: id=0x%03X data=%s" % (k[0], k[1].hex()))
+    """Send `count` frames with incrementing ids/payloads, verify all arrive, each once.
+    The drain, the sending and the reading are shared/bench's link_check (from 2026-12-04,
+    moved from here); this reports its result. Returns that result."""
+    r = shared_link_check()(tx_bus, rx_bus, count=count, base_id=base_id, can_mod=can)
+    if r["send_error"]:
+        report(label, False, "send failed at %s (%d sent)" % (r["send_error"], r["sent"]))
+        return r
+    report(label, r["ok"], "sent %d, received %d, unmatched %d, missing %d, error frames %d"
+           % (r["sent"], r["received"], len(r["unmatched"]), r["missing"], r["error_frames"]))
+    for arb, hexdata in r["unmatched"][:3]:
+        print("      unexpected: id=0x%03X data=%s" % (arb, hexdata))
+    return r
 
 
 def load_0x051(path, limit=600):

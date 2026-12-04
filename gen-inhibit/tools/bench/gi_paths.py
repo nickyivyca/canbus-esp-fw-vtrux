@@ -40,6 +40,8 @@ PINS. pins.json beside this file holds the sha256 of the inputs the reviewer lis
 records the harness tests read. A pinned file is checked when a tool resolves it
 (capture(), vehicle_dbc(), jammer_builds(), verify(), pinned_tree()); a
 mismatch is refused. A file that is not pinned passes through verify() unchanged.
+The checks themselves are shared/bench's vtrux_bench/pins.py since tag 2026.12.04.2
+(group (b) item 11): see "THE SHARED PIN CHECKS" below.
 
 Every function resolves when CALLED, so importing a module that uses these does not
 require the setting; only touching the data does.
@@ -555,70 +557,83 @@ def _rel(path):
     return None if r.startswith("..") else r.replace("\\", "/")
 
 
+# THE SHARED PIN CHECKS (the gen-inhibit reviewer's batch of 2026-12-03, group (b) item
+# 11, shared/bench from tag 2026.12.04.2). sha256_file, tree_digest, the pins file's
+# reading, and the file and folder checks are shared/bench's vtrux_bench/pins.py, the
+# code that was here, moved. gen-inhibit keeps its pins file (pins.json beside this
+# file), its root (REVERSE_IT_DIR) and its error (PathsError). The module is loaded when
+# first needed, never at import, and only in a git worktree, through gi_core_pin.py (the
+# R23 check of the pinned checkout). A copy with no git (the host suite's ~/gi_host) uses
+# no pin check: verify() with REVERSE_IT_DIR unset passes a path without loading it; any
+# pin check there is a PathsError.
+PINS_CORE_FILE = "vtrux_bench/pins.py"          # in shared/bench
+_PINS = []
+
+
+def pins_core():
+    """shared/bench's vtrux_bench.pins, loaded as the block above says."""
+    if _PINS:
+        return _PINS[0]
+    if not in_worktree():
+        raise PathsError("%s is in no git worktree, and the pin checks (%s's %s) are taken only from the "
+                         "pinned checkout (gi_core_pin)" % (HERE, CORE_COMPONENT, PINS_CORE_FILE))
+    try:
+        core_pin().use_bench()
+        from vtrux_bench import pins as P
+    except Exception as e:      # noqa: BLE001  gi_core_pin.Refused, or an import that fails
+        raise PathsError("the pin checks (%s's %s) cannot be taken from the pinned checkout (gi_core_pin): "
+                         "%s: %s" % (CORE_COMPONENT, PINS_CORE_FILE, type(e).__name__, e))
+    _PINS.append(P)
+    return P
+
+
 def load_pins():
-    """{normcase(relative path): pin}. Keys are compared case-folded where the file
-    system is (Windows), so a path spelled in another case cannot slip past its pin."""
-    with open(PINS_FILE, encoding="utf-8") as fh:
-        return {os.path.normcase(k): v for k, v in json.load(fh)["files"].items()}
-
-
-_checked = {}
+    """{normcase(relative path): pin} of PINS_FILE (the shared load()). Keys are compared
+    case-folded where the file system is (Windows), so a path spelled in another case
+    cannot slip past its pin."""
+    return pins_core().load(PINS_FILE)
 
 
 def sha256_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as fh:
-        for b in iter(lambda: fh.read(1 << 20), b""):
-            h.update(b)
-    return h.hexdigest()
+    """The sha256 of path's bytes, hex (the shared sha256_file)."""
+    return pins_core().sha256_file(path)
 
 
 def verify(path):
     """Refuse a pinned file whose contents differ from its pin; return the path. A file
-    with no pin, or outside the reverse-it root, passes unchanged."""
+    with no pin, or outside the reverse-it root, passes unchanged. With REVERSE_IT_DIR
+    unset the shared module is not loaded at all."""
     rel = _rel(path) if os.environ.get("REVERSE_IT_DIR", "").strip() else None
     if rel is None:
         return path
-    want = load_pins().get(os.path.normcase(rel))
-    if want is None:
-        return path
-    st = os.stat(path)
-    key = (rel, st.st_size, st.st_mtime_ns)
-    if key not in _checked:
-        _checked[key] = sha256_file(path)
-    if _checked[key] != want:
-        raise PathsError("pinned input changed: %s has sha256 %s, its pin is %s (pins.json)"
-                         % (rel, _checked[key], want))
+    P = pins_core()
+    try:
+        P.verify(rel, load_pins(), reverse_it_dir())
+    except P.PinError as e:
+        raise PathsError("%s (%s)" % (e, os.path.basename(PINS_FILE)))
     return path
 
 
 def pinned_tree(path):
     """Refuse a pinned folder whose file list or contents differ from its pin; return the
-    path. The folder's pin is the sha256 of its sorted 'relpath sha256' lines, over every
-    file except those its pin entry excludes (by relative path). A folder with no pin is
-    refused: a tree pin is asked for only where one is expected."""
+    path. The folder's pin is tree_digest over every file except those its pin entry
+    excludes (by relative path). A folder with no pin is refused: a tree pin is asked for
+    only where one is expected."""
     rel = _rel(path)
-    entry = load_pins().get(os.path.normcase(rel + "/")) if rel is not None else None
-    if entry is None:
-        raise PathsError("no tree pin for %s in pins.json" % (rel or path))
-    got = tree_digest(path, set(entry.get("exclude", [])))
-    if got != entry["sha256"]:
-        raise PathsError("pinned folder changed: %s has digest %s, its pin is %s (pins.json)"
-                         % (rel, got, entry["sha256"]))
+    if rel is None:
+        raise PathsError("no tree pin for %s in %s" % (path, os.path.basename(PINS_FILE)))
+    P = pins_core()
+    try:
+        P.verify_tree(rel, load_pins(), reverse_it_dir())
+    except P.PinError as e:
+        raise PathsError("%s (%s)" % (e, os.path.basename(PINS_FILE)))
     return path
 
 
 def tree_digest(path, exclude=()):
-    lines = []
-    for dp, dns, fns in os.walk(path):
-        dns.sort()
-        for fn in sorted(fns):
-            p = os.path.join(dp, fn)
-            r = os.path.relpath(p, path).replace("\\", "/")
-            if r in exclude:
-                continue
-            lines.append("%s %s" % (r, sha256_file(p)))
-    return hashlib.sha256("\n".join(lines).encode("utf-8")).hexdigest()
+    """The sha256 of path's sorted '<relpath> <sha256>' lines, files in exclude left out
+    (the shared tree_digest, gen-inhibit's algorithm byte for byte)."""
+    return pins_core().tree_digest(path, exclude)
 
 
 check_retired()

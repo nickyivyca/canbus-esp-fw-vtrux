@@ -51,9 +51,22 @@ In a git worktree core() takes vtrux_bench/decode.py from the checkout gi_core_p
 export's vtrux_bench/decode.py, and only if its git blob id is the one the export's manifest
 "core" records; export() writes that record {component, tag, commit, file, blob} from the
 checked pin. Until item 6, pins.json "core" pinned decode.py on its own, at shared/main tag
-2026.11.16.5 (d2b545c8), blob 1d3a89f9 (reviewer 2026-10-24). shared/bench's decode.py has
-that same blob at the pin's tags 2026.11.30.2 and 2026.12.04, so the moves changed no byte
-of the decoder (test_gi_diag.py checks the blob).
+2026.11.16.5 (d2b545c8), blob 1d3a89f9 (reviewer 2026-10-24); shared/bench's decode.py kept
+that blob at the pin's tags 2026.11.30.2 and 2026.12.04.
+
+DECODING IS THE CORE'S (batch 2026-12-03, group (b) item 12, from tag 2026.12.04.2, decode.py
+blob b1dec455). The schema set and the decoder moved to vtrux_bench.decode's SchemaSet and
+Decoder. This module keeps its table (SCHEMA_PAGES, UNVERSIONED), its exception classes, the
+core and the interposer's DBC from their pins, the export's extra files, and the traces.
+Its SchemaSet and Decoder subclass the core's, built per core module (_classes()): Error
+DiagError, Unknown UnknownSchema, Mismatch SchemaMismatch, Undecodable this module's
+Undecodable, and decode_choices True, as this module decoded before the move (the core's
+default is False, the charge-interposer's must-keep). Calls keep their old forms:
+SchemaSet.from_git(repo=None), SchemaSet.from_export(folder), SchemaSet._build(rows, source,
+head_version), set.export(folder, pins=None, identity=None, repo=None), Decoder(schemas,
+identity=None), decode_pages(frames, schemas=None, identity=None) and run_identity(repo=None,
+schemas=None). The export's manifest has the core's "path" key too (test_gi_diag.py checks
+the blob).
 
 THE INTERPOSER'S DBC (reading Q5). interposer_dbc() reads
 charge-interposer/diag/vtrux-interposer-diag.dbc with `git show` at the
@@ -285,173 +298,62 @@ def interposer_dbc(repo=None, pins=None, export=None):
 
 # ---------------------------------------------------------------- the schema set
 
-def check_table(db, version):
-    """Problems with where this DBC puts the schema byte, against SCHEMA_PAGES."""
-    probs = []
-    for fid, (name, byte) in sorted(SCHEMA_PAGES.items()):
-        try:
-            sig = db.get_message_by_frame_id(fid).get_signal_by_name(name)
-        except KeyError:
-            probs.append("schema %s: no signal %s on 0x%03X" % (version, name, fid))
-            continue
-        got = (sig.start, sig.length, sig.byte_order, sig.is_signed, float(sig.scale), float(sig.offset))
-        want = (byte * 8, 8, "little_endian", False, 1.0, 0.0)
-        if got != want:
-            probs.append("schema %s: %s on 0x%03X is %r, the table says byte %d (%r)"
-                         % (version, name, fid, got, byte, want))
-    return probs
+_CLASSES = {}       # core module -> (its SchemaSet subclass, its Decoder subclass)
 
 
-def message_layout(db, frame_id):
-    """A message's layout, everything that decides its decode, or None if absent."""
-    try:
-        m = db.get_message_by_frame_id(frame_id)
-    except KeyError:
-        return None
-    sigs = []
-    for g in sorted(m.signals, key=lambda x: x.name):
-        ch = sorted((int(k), str(v)) for k, v in (g.choices or {}).items())
-        sigs.append((g.name, g.start, g.length, g.byte_order, g.is_signed, float(g.scale), float(g.offset),
-                     g.minimum, g.maximum, g.unit, tuple(ch)))
-    return (m.frame_id, m.name, m.length, tuple(sigs))
+def _classes(D):
+    """This module's SchemaSet and Decoder for the core module D: subclasses of D's, with
+    this module's exception classes and decode_choices True (THE CORE, above)."""
+    got = _CLASSES.get(D)
+    if got is None:
+        if not (hasattr(D, "SchemaSet") and hasattr(D, "Decoder")):
+            raise DiagError("vtrux_bench.decode at %s (blob %s) has no SchemaSet and Decoder: decoding "
+                            "by signal name needs shared/bench 2026.12.04.2 or later"
+                            % (D.__file__, getattr(D, "GI_CORE", {}).get("blob")))
+        got = (type("SchemaSet", (SchemaSet, D.SchemaSet), {"_core": D, "__module__": __name__}),
+               type("Decoder", (D.Decoder,), {"_core": D, "__module__": __name__, "Mismatch": SchemaMismatch,
+                                              "Undecodable": Undecodable, "decode_choices": True}))
+        _CLASSES[D] = got
+    return got
 
 
-def check_unversioned(entries):
-    """Problems: a frame outside the schema whose layout is not the same in every DBC."""
-    probs = []
-    for fid, name in sorted(UNVERSIONED.items()):
-        lay = {v: message_layout(e.db, fid) for v, e in entries.items()}
-        if len(set(lay.values())) > 1 or None in lay.values() or any(l[1] != name for l in lay.values() if l):
-            probs.append("0x%03X %s is outside the schema but its layout differs between the DBCs (%s)"
-                         % (fid, name, ", ".join("schema %s: %s" % (v, "absent" if lay[v] is None else
-                                                                     "%d signals" % len(lay[v][3]))
-                                                 for v in sorted(lay))))
-    return probs
-
-
-class Entry(object):
-    __slots__ = ("version", "commit", "hash", "text", "db")
-
-    def __init__(self, version, commit, hash_, text, db):
-        self.version, self.commit, self.hash, self.text, self.db = version, commit, hash_, text, db
+def _core_of(schemas):
+    """The core module a set was built on (core() for a set of no core's)."""
+    return getattr(type(schemas), "_core", None) or core()
 
 
 class SchemaSet(object):
-    """One DBC per DiagSchemaVersion. from_git() or from_export(), never built by hand
-    outside the tests."""
-
-    def __init__(self, entries, source, head_version=None, identity=None):
-        self.entries = dict(entries)
-        self.source = source
-        self.head_version = head_version
-        self.identity = identity        # the exporting tree's run_identity, for an export
-        self._renames = None
+    """One DBC per DiagSchemaVersion: from_git() or from_export() give a set of the core's
+    SchemaSet, through _classes(); this class holds what is this module's."""
+    Error = DiagError
+    Unknown = UnknownSchema
+    _core = None
 
     @classmethod
     def from_git(cls, repo=None, path=DBC_PATH):
-        D = core()
-        repo = toplevel(repo or repo_root())
-        probs = D.check_history(repo, path)
-        if probs:
-            raise DiagError("%s's history in git is not clean: %s" % (path, "; ".join(probs)))
-        entries = {}
-        for c, v, h, _actual, _p in D.history(repo, path):
-            text = git(repo, "show", "%s:%s" % (c, path)).decode("utf-8")
-            entries[v] = (c, h, text)       # oldest first, so the latest commit of each version stays
-        head = git(repo, "log", "-1", "--format=%H", "HEAD", "--", path).decode().strip()
-        head_v = next((v for v, (c, _h, _t) in entries.items() if c == head), None)
-        return cls._build(entries, "git %s" % repo, head_v)
+        real = _classes(core())[0]
+        return super(SchemaSet, real).from_git(repo or repo_root(), path, SCHEMA_PAGES, UNVERSIONED)
 
     @classmethod
     def from_export(cls, folder):
-        with open(os.path.join(folder, MANIFEST), encoding="utf-8") as fh:
-            man = json.load(fh)
-        entries = {}
-        for row in man["schemas"]:
-            with open(os.path.join(folder, row["file"]), encoding="utf-8", newline="") as fh:
-                entries[row["version"]] = (row["commit"], row["hash"], fh.read())
-        s = cls._build(entries, "export %s" % folder, man.get("head_version"), search=(folder,))
-        s.identity = man.get("identity")
-        if s.identity is not None and s.get(s.identity["dbc_version"]).hash != s.identity["dbc_hash"]:
-            raise DiagError("export %s: its identity names %s, its schema %s is %s"
-                            % (folder, s.identity["dbc_hash"], s.identity["dbc_version"],
-                               s.get(s.identity["dbc_version"]).hash))
-        return s
+        real = _classes(core((folder,)))[0]
+        return super(SchemaSet, real).from_export(folder, SCHEMA_PAGES, UNVERSIONED)
 
     @classmethod
-    def _build(cls, rows, source, head_version, search=()):
-        D = core(search)
-        entries = {}
-        for v, (c, h, text) in rows.items():
-            db = D.load(text=text)
-            sv, sh = D.schema_identity(db)
-            probs = D.check_identity(db) + check_table(db, v)
-            if sv != v:
-                probs.append("states DiagSchemaVersion %r, filed as %r" % (sv, v))
-            if sh != h:
-                probs.append("states DiagSchemaHash %r, filed as %r" % (sh, h))
-            if probs:
-                raise DiagError("schema %s (%s, %s): %s" % (v, c[:10], source, "; ".join(probs)))
-            entries[v] = Entry(v, c, h, text, db)
-        if not entries:
-            raise DiagError("no diag DBC in %s" % source)
-        probs = check_unversioned(entries)
-        if probs:
-            raise DiagError("%s: %s" % (source, "; ".join(probs)))
-        return cls(entries, source, head_version)
-
-    def get(self, version):
-        e = self.entries.get(version)
-        if e is None:
-            raise UnknownSchema("schema byte %r: no DBC in %s states it (known: %s)"
-                                % (version, self.source, ", ".join(str(v) for v in sorted(self.entries))))
-        return e
-
-    def head(self):
-        """The DBC at HEAD (from git) or at the export's HEAD: for encoding test frames."""
-        if self.head_version is None:
-            raise DiagError("%s has no HEAD schema" % self.source)
-        return self.get(self.head_version)
-
-    def unversioned(self, frame_id):
-        """A frame outside the schema: its message, the same in every DBC (_build checks)."""
-        return self.get(self.head_version if self.head_version in self.entries else max(self.entries))             .db.get_message_by_frame_id(frame_id)
-
-    def frame_ids(self):
-        return frozenset(m.frame_id for e in self.entries.values() for m in e.db.messages)
-
-    def renames(self):
-        """{earlier name: current name}, from every DBC's RenamedFrom, followed to the end."""
-        if self._renames is None:
-            step = {}
-            for v in sorted(self.entries):
-                for m in self.entries[v].db.messages:
-                    for s in m.signals:
-                        a = (s.dbc.attributes if s.dbc else {}).get("RenamedFrom")
-                        for old in re.split(r"[,\s]+", str(a.value if a is not None else "")):
-                            if old and old != s.name:
-                                step[old] = s.name
-            out = {}
-            for old in step:
-                n, seen = old, set()
-                while n in step and n not in seen:
-                    seen.add(n)
-                    n = step[n]
-                out[old] = n
-            self._renames = out
-        return self._renames
+    def _build(cls, rows, source, head_version, schema_pages=None, unversioned=None, path=None, search=()):
+        """rows {version: (commit, hash, text)} -> a set. The core's from_git and
+        from_export call it with their table; a caller here gives rows, source and
+        head_version alone."""
+        real = cls if cls._core is not None else _classes(core(search))[0]
+        return super(SchemaSet, real)._build(rows, source, head_version,
+                                             SCHEMA_PAGES if schema_pages is None else schema_pages,
+                                             UNVERSIONED if unversioned is None else unversioned,
+                                             path=path or DBC_PATH)
 
     def export(self, folder, pins=None, identity=None, repo=None):
         """Write the set, shared/bench's decode.py (core()) with its record, the interposer's
         DBC at its pin and the tree's run identity, for a copy of the tree with no git."""
         os.makedirs(os.path.join(folder, "vtrux_bench"), exist_ok=True)
-        rows = []
-        for v in sorted(self.entries):
-            e = self.entries[v]
-            fn = "vtrux-wican-diag_schema%d.dbc" % v
-            with open(os.path.join(folder, fn), "w", encoding="utf-8", newline="") as fh:
-                fh.write(e.text)
-            rows.append({"version": v, "commit": e.commit, "hash": e.hash, "file": fn})
         D = core()
         with open(D.__file__, "rb") as fh:
             data = fh.read()
@@ -464,12 +366,8 @@ class SchemaSet(object):
         with open(os.path.join(folder, INTERPOSER_FILE), "wb") as fh:
             fh.write(interposer_bytes(repo, pins))
         pins = pins or load_pins()
-        with open(os.path.join(folder, MANIFEST), "w", encoding="utf-8", newline="\n") as fh:
-            json.dump({"source": self.source, "head_version": self.head_version, "schemas": rows,
-                       "identity": identity, "core": D.GI_CORE,
-                       "interposer": dict(pins["git"][INTERPOSER_DBC_PATH], file=INTERPOSER_FILE)}, fh, indent=1)
-            fh.write("\n")
-        return folder
+        return super(SchemaSet, self).export(folder, identity=identity, extra={
+            "core": D.GI_CORE, "interposer": dict(pins["git"][INTERPOSER_DBC_PATH], file=INTERPOSER_FILE)})
 
 
 def in_git():
@@ -503,81 +401,29 @@ def schemas_for(root=None):
 def run_identity(repo=None, schemas=None):
     """What a live run's record keeps about its decoder (reading Q1). Refuses a
     working-tree DBC that is not HEAD's."""
-    repo = toplevel(repo or repo_root())
-    dirty = git(repo, "status", "--porcelain", "--", DBC_PATH).decode().strip()
-    if dirty:
-        raise DiagError("%s has uncommitted changes (%s): a run decodes only a committed DBC" % (DBC_PATH, dirty))
     s = schemas or SchemaSet.from_git(repo)
-    e = s.head()
-    return {"harness_commit": git(repo, "rev-parse", "HEAD").decode().strip(),
-            "dbc_path": DBC_PATH, "dbc_commit": e.commit, "dbc_version": e.version, "dbc_hash": e.hash}
+    return _core_of(s).run_identity(repo or repo_root(), DBC_PATH, s)
 
 
 # ---------------------------------------------------------------- decoding a capture
 
 class Decoder(object):
-    """Decodes one capture's diag pages in order. feed() returns a dict of signals for
-    a diag page, None for a frame that is not one, or an Undecodable (counted in
-    .undecodable). Raises UnknownSchema, or SchemaMismatch against `identity`."""
+    """Decodes one capture's diag pages in order: Decoder(schemas, identity=None) gives
+    the core's Decoder for the set's core, through _classes(). feed() returns a dict of
+    signals for a diag page, None for a frame that is not one, or an Undecodable (counted
+    in .undecodable). Raises UnknownSchema, or SchemaMismatch against `identity`."""
 
-    def __init__(self, schemas, identity=None):
-        self.schemas = schemas
-        self.identity = identity
-        self.ids = schemas.frame_ids()
-        self.version = None
-        self.switches = []          # (t, version) at each change of schema
-        self.undecodable = []       # Undecodable
-
-    def _bad(self, fid, t, why):
-        u = Undecodable(fid, t, why)
-        self.undecodable.append(u)
-        return u
-
-    def feed(self, frame_id, data, t=None, **decode_kw):
-        if frame_id not in self.ids:
-            return None
-        data = bytes(data)
-        if frame_id in UNVERSIONED:             # outside the schema: any time, never moves it
-            return self.schemas.unversioned(frame_id).decode(data, **decode_kw)
-        if frame_id in SCHEMA_PAGES:
-            byte = SCHEMA_PAGES[frame_id][1]
-            if len(data) <= byte:
-                return self._bad(frame_id, t, "%d bytes, too short for its schema byte" % len(data))
-            e = self.schemas.get(data[byte])
-            if self.identity is not None and e.hash != self.identity["dbc_hash"]:
-                raise SchemaMismatch("schema byte %d picks %s (%s), the run record names %s (%s)"
-                                     % (e.version, e.hash, e.commit[:10], self.identity["dbc_hash"],
-                                        self.identity["dbc_commit"][:10]))
-            if e.version != self.version:
-                self.switches.append((t, e.version))
-                self.version = e.version
-        if self.version is None:
-            return self._bad(frame_id, t, "before the first schema page")
-        try:
-            msg = self.schemas.get(self.version).db.get_message_by_frame_id(frame_id)
-        except KeyError:
-            return self._bad(frame_id, t, "not in schema %d" % self.version)
-        return msg.decode(data, **decode_kw)
-
-    def summary(self):
-        by = {}
-        for u in self.undecodable:
-            by[u.reason] = by.get(u.reason, 0) + 1
-        return {"schemas": [v for _t, v in self.switches], "undecodable": len(self.undecodable),
-                "undecodable_by_reason": by}
+    def __new__(cls, schemas, identity=None):
+        return _classes(_core_of(schemas))[1](schemas, identity)
 
 
 def decode_pages(frames, schemas=None, identity=None, **decode_kw):
     """[(t, id, data)] (data bytes or hex), in time order -> ([(t, id, page)], Decoder):
     every diag page through one Decoder, page a dict of signals or an Undecodable;
     frames of other ids are left out. Raises UnknownSchema or SchemaMismatch."""
-    dec = Decoder(schemas or schemas_for(), identity)
-    out = []
-    for t, i, d in sorted(frames, key=lambda f: f[0]):
-        if i not in dec.ids:
-            continue
-        out.append((t, i, dec.feed(i, bytes.fromhex(d) if isinstance(d, str) else bytes(d), t=t, **decode_kw)))
-    return out, dec
+    s = schemas or schemas_for()
+    D = _core_of(s)
+    return D.decode_pages(frames, s, identity, decoder=_classes(D)[1], **decode_kw)
 
 
 # ---------------------------------------------------------------- host traces

@@ -5,9 +5,9 @@
     "digest": "7403f7032e5cc07e139ac5d6820e186ec93de52bce88b96a11957027f594d3eb"
   },
   "shared/bench": {
-    "tag": "2026.12.04",
-    "commit": "76c73ec6316b2f75d152d130623a7a16541b732f",
-    "digest": "190c40b686a69ad1952cae28f25ea9218b197e0dd44543c8aabb78bd8a6bc6cc"
+    "tag": "2026.12.04.2",
+    "commit": "8fdfe23f9140ec46397daa2580ac8fd304e2fb17",
+    "digest": "015f29014c6c460626114a1ff13e406f75c4918ef9253d2c2757f5aec66cf1f1"
   },
   "shared/twai_port": {
     "tag": "2026.12.03",

@@ -35,7 +35,9 @@ def main():
         d = os.path.join(base, name)
         os.makedirs(d)
         open(os.path.join(d, TARGET), "w", encoding="utf-8", newline="").write(text)
-        for f in ("gi_diag.py", "gi_paths.py", "pins.json"):
+        # gi_core_pin.py: gi_diag takes decode.py from the shared/bench pin through it,
+        # from beside itself (item 6, ddf81e4d); without it the control failed.
+        for f in ("gi_diag.py", "gi_paths.py", "gi_core_pin.py", "pins.json"):
             shutil.copy(os.path.join(HERE, f), d)
         r = subprocess.run([sys.executable, "-B", os.path.join(d, TARGET), "--dirs", gold, gold,
                             "--old-ver", "7", "--new-ver", "7", "--repo", gi_paths.repo_root()], capture_output=True, text=True, cwd=d, timeout=600,

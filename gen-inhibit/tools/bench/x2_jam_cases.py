@@ -1622,8 +1622,11 @@ def case_busoff_rearm(a, rec, con, wit):
     """Spec 7 re-arm after bus-off (reviewer's method, 2026-10-14), per arm:
     replay (PCAN, auto_reset on, so it resumes after the jam), mode 3, wait live,
     TRAIN to bus-off, stop; 30 s with no arm; POST mode=3 directly, the reply
-    kept whole (raw_http_probe); 30 s; restore (mode 0 then arm, or a reboot)."""
-    import raw_http_probe as RHP
+    kept whole (shared/bench http_probe.raw_request, gen-inhibit's raw_http_probe.py until
+    shared/bench 2026.12.04.2); 30 s; restore (mode 0 then arm, or a reboot)."""
+    import gi_core_pin
+    gi_core_pin.use_bench()
+    from vtrux_bench.run import http_probe as HP
     if a.expect is None:
         raise SystemExit("busoff-rearm needs --expect stays|reinstalls")
     rec["expect"] = a.expect
@@ -1654,7 +1657,7 @@ def case_busoff_rearm(a, rec, con, wit):
                 # then told apart -- a trip still latched, or a controller off the bus.
                 arm["page_before_rearm"] = latch_fields(LF.page())
                 ph["rearm_posted"] = time.time()
-                r = RHP.raw_request(RHP_HOST, "/gen_inhibit_set?mode=3", timeout=10.0, method="POST")
+                r = HP.raw_request(RHP_HOST, "/gen_inhibit_set?mode=3", timeout=10.0, method="POST")
                 arm["rearm_reply"] = r
                 arm["page_after_rearm"] = latch_fields(LF.page())
                 sleep_until(ph["rearm_posted"] + WINDOW_S)

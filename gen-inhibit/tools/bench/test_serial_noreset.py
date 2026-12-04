@@ -19,8 +19,11 @@ low a second time after the open, and that is dropped (the gen-inhibit reviewer,
 
 THE SCAN (scan()): no gen-inhibit tool or test helper opens a port with pyserial itself
 (a call of serial.Serial() or serial_for_url(), the form that presets the lines and resets
-on Linux), and every file that calls open_quiet is in SITES, so its open is checked here.
+on Linux), and every file that calls open_quiet, or imports the core's vtrux_bench.console
+(whose Console opens with open_quiet), is in SITES, so its open is checked here.
 Test files, mutant runners and _fake_* files are not scanned. Planted files show it can fail.
+console_capture.ConsoleCapture is the core's Console from shared/bench tag 2026.12.04.2 (group
+(b) item 8): its _open is the core's, checked here through ConsoleCapture("P")._open().
 
 THE MODEL (the chip's side of one port). While the port is open, RTS asserted with DTR
 not asserted holds the chip in reset; every state the lines pass through is kept, and a
@@ -81,7 +84,8 @@ else:
 FAILS = []
 OKS = [0]
 RESET = (False, True)       # (dtr, rts): RTS asserted, DTR not
-# Every file that opens a console with open_quiet, and where its open is checked here.
+# Every file that opens a console with open_quiet, itself or through the core's Console
+# (console_capture), and where its open is checked here.
 SITES = {
     "tools/bench/x2_jammer.py": "x2_jammer.Console._open",
     "tools/bench/x2_pins_noreset_check.py": "x2_pins_noreset_check.read_serial",
@@ -369,12 +373,24 @@ def slcan():
 
 SKIP = ("test_", "_fake_")
 OPENERS = ("Serial", "serial_for_url")
+CONSOLE_MODULE = "vtrux_bench.console"      # the core's Console opens with open_quiet
+
+
+def imports_console(node):
+    """True if node imports the core's console module (any import form)."""
+    if isinstance(node, ast.Import):
+        return any(a.name == CONSOLE_MODULE for a in node.names)
+    if isinstance(node, ast.ImportFrom) and node.level == 0:
+        return node.module == CONSOLE_MODULE or (
+            node.module == "vtrux_bench" and any(a.name == "console" for a in node.names))
+    return False
 
 
 def scan(root):
     """[(rel, what)] of every offence under root (a gen-inhibit folder): a call of
-    serial.Serial() or serial_for_url() in a scanned file, or open_quiet called by a file
-    not in SITES. rel is relative to root, with "/"."""
+    serial.Serial() or serial_for_url() in a scanned file, or open_quiet called, or the
+    core's console module imported, by a file not in SITES. rel is relative to root,
+    with "/"."""
     out = []
     for sub in ("tools", "test"):
         for dirpath, dirs, files in os.walk(os.path.join(root, sub)):
@@ -391,6 +407,9 @@ def scan(root):
                     continue
                 quiet = False
                 for node in ast.walk(tree):
+                    if imports_console(node):
+                        quiet = True
+                        continue
                     if not isinstance(node, ast.Call):
                         continue
                     f = node.func
@@ -400,7 +419,8 @@ def scan(root):
                                     % (node.lineno, name)))
                     quiet = quiet or name == "open_quiet"
                 if quiet and rel not in SITES:
-                    out.append((rel, "calls open_quiet but is not in SITES, so its open is not checked"))
+                    out.append((rel, "calls open_quiet or imports %s but is not in SITES, so its open "
+                                "is not checked" % CONSOLE_MODULE))
     return out
 
 
@@ -410,6 +430,10 @@ PLANTED = {
     "tools/planted_url.py": "from serial import serial_for_url\n\ndef go(p):\n    return serial_for_url(p)\n",
     "test/diag_host/planted_site.py": ("import gi_serial as GS\n\ndef go(p):\n"
                                        "    return GS.serial_open().open_quiet(p, 115200, 0.1)\n"),
+    "tools/bench/planted_console.py": ("import gi_core_pin\n\ndef go(p):\n    gi_core_pin.use_bench()\n"
+                                       "    from vtrux_bench.console import Console\n    return Console(p)\n"),
+    "tools/planted_console_from.py": ("def go(p):\n    from vtrux_bench import console\n"
+                                      "    return console.Console(p)\n"),
 }
 CLEAN = {
     "tools/bench/clean_tool.py": ('"""serial.Serial() in prose is not a call."""\nimport gi_serial as GS\n\n'

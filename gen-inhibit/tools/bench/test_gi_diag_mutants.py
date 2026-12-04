@@ -14,27 +14,35 @@ import gi_paths  # noqa: E402  scratch/ folders
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TARGET = "gi_diag.py"
+# From tag 2026.12.04.2 (batch 2026-12-03 group (b) item 12) the set and the decoder are
+# vtrux_bench.decode's: the mutants of the table check, the unknown-schema refusal, the
+# decoder's switches and identity check, from_git's history, run_identity's DBC check, a
+# filed hash, an export's identity, the probe layout guard and decode_pages' order moved to
+# shared/bench's tests/test_decode_names.py and test_decode.py. Here: what gen-inhibit gives
+# the core (its table, its classes, decode_choices True, the export's core) and keeps.
 MUTANTS = [
-    ("the schema table is not checked", "            probs = D.check_identity(db) + check_table(db, v)\n",
-     "            probs = D.check_identity(db)\n"),
-    ("check_table reads the start bit from the table, not the DBC", "        got = (sig.start, sig.length,",
-     "        got = (byte * 8, sig.length,"),
-    ("an unknown schema falls back to the newest",
-     "        e = self.entries.get(version)\n        if e is None:\n            raise UnknownSchema(",
-     "        e = self.entries.get(version)\n        if e is None:\n            return self.entries[max(self.entries)]\n"
-     "        if e is None:\n            raise UnknownSchema("),
-    ("a page before the first schema page decodes on HEAD's schema",
-     '            return self._bad(frame_id, t, "before the first schema page")',
-     "            self.version = self.schemas.head_version"),
-    ("the run identity is never compared", '            if self.identity is not None and e.hash != self.identity["dbc_hash"]:',
-     "            if False:"),
-    ("the schema switches only at the first schema page", "            if e.version != self.version:",
-     "            if self.version is None:"),
-    ("run_identity takes an uncommitted DBC", "    if dirty:\n        raise DiagError(", "    if False:\n        raise DiagError("),
-    ("from_git skips check_history", "        if probs:\n            raise DiagError(\"%s's history",
-     "        if False:\n            raise DiagError(\"%s's history"),
-    ("from_git keeps the first commit of a version", "            entries[v] = (c, h, text)",
-     "            entries.setdefault(v, (c, h, text))"),
+    # group (b) item 12: gen-inhibit's table and classes given to the core's SchemaSet and Decoder
+    ("from_git gives no schema pages", "from_git(repo or repo_root(), path, SCHEMA_PAGES, UNVERSIONED)",
+     "from_git(repo or repo_root(), path, {}, UNVERSIONED)"),
+    ("from_git gives no frames outside the schema", "from_git(repo or repo_root(), path, SCHEMA_PAGES, UNVERSIONED)",
+     "from_git(repo or repo_root(), path, SCHEMA_PAGES, {})"),    # None would be _build's default
+    ("from_export gives no schema pages", "from_export(folder, SCHEMA_PAGES, UNVERSIONED)",
+     "from_export(folder, {}, UNVERSIONED)"),
+    ("from_export takes the pinned core, not the export's", "real = _classes(core((folder,)))[0]",
+     "real = _classes(core())[0]"),
+    ("_build called with rows alone gets no schema pages", "SCHEMA_PAGES if schema_pages is None else schema_pages,",
+     "schema_pages or {},"),
+    ("the set's refusals are the core's DecodeError", "    Error = DiagError\n    Unknown", "    Unknown"),
+    ("an unknown schema byte is the core's UnknownSchema", "    Unknown = UnknownSchema\n", ""),
+    ("a mismatch is the core's SchemaMismatch", '"Mismatch": SchemaMismatch,', '"Mismatch": D.SchemaMismatch,'),
+    ("an undecodable page is the core's Undecodable", '"Undecodable": Undecodable, "decode_choices"',
+     '"Undecodable": D.Undecodable, "decode_choices"'),
+    ("choices left undecoded (the core's default)", '"decode_choices": True}', '"decode_choices": False}'),
+    ("decode_pages through the core's own Decoder", "decoder=_classes(D)[1],", "decoder=None,"),
+    ("run_identity checks another path", "run_identity(repo or repo_root(), DBC_PATH, s)",
+     "run_identity(repo or repo_root(), \"gen-inhibit/diag/none.dbc\", s)"),
+    ("a core with no SchemaSet is not refused", 'if not (hasattr(D, "SchemaSet") and hasattr(D, "Decoder")):',
+     "if False:"),
     # batch 2026-12-03 group (b) item 6: the core from the shared/bench pin, the export's record
     ("core() never compares an export's decode.py with its record", '    if "blob" in rec and got != rec["blob"]:',
      "    if False:"),
@@ -45,34 +53,19 @@ MUTANTS = [
     ("an export with no core record is taken",
      "            rec = json.load(fh)[\"core\"]\n        if not (isinstance(rec, dict)",
      "            rec = json.load(fh).get(\"core\") or {}\n        if False and not (isinstance(rec, dict)"),
-    ("the export records no core", '"identity": identity, "core": D.GI_CORE,', '"identity": identity, "core": {},'),
+    ("the export records no core", '"core": D.GI_CORE, "interposer"', '"core": {}, "interposer"'),
     ("the interposer DBC's sha256 is not compared", '    if got != pin["sha256"]:', "    if False:"),
     ("an unpinned interposer read is allowed",
      '    if pin is None:\n        raise DiagError("%s has no pin',
      '    if pin is None:\n        pin = {"commit": "d83fc87", "sha256": ""}\n    if False:\n        raise DiagError("%s has no pin'),
-    ("a filed hash is not compared with the stated one", "            if sh != h:", "            if False:"),
-    ("an export's identity is not compared", '        if s.identity is not None and s.get(s.identity["dbc_version"]).hash',
-     '        if False and s.get(s.identity["dbc_version"]).hash'),
     ("normalised traces keep the schema signals", "if k not in SCHEMA_SIGNALS)", "if True)"),
     ("normalised traces ignore RenamedFrom", "        sigs = sorted((ren.get(k, k), v) for k, v in page.items())",
      "        sigs = sorted((k, v) for k, v in page.items())"),
     ("an undecodable trace line loses its raw text", '            out.append("%s   [undecodable: %s]" % (ln, page.reason))',
      '            out.append("[undecodable: %s]" % page.reason)'),
-    ("decode_pages does not sort by time", "    for t, i, d in sorted(frames, key=lambda f: f[0]):\n        if i not in dec.ids:",
-     "    for t, i, d in frames:\n        if i not in dec.ids:"),
-    ("the export leaves out the identity", '"identity": identity, "core": D.GI_CORE',
-     '"identity": None, "core": D.GI_CORE'),
-    # reading Q8 (2026-10-25): 0x7F0 is outside the schema, guarded by its layout
-    ("the probe layout guard is not run", "        probs = check_unversioned(entries)\n",
-     "        probs = []\n"),
-    ("the guard compares signal names only", "        sigs.append((g.name, g.start, g.length,", "        sigs.append((g.name, 0, 0,"),
-    ("the guard ignores scale and offset", "g.is_signed, float(g.scale), float(g.offset),", "g.is_signed, 1.0, 0.0,"),
-    ("a probe waits for a schema page like a diag page", "        if frame_id in UNVERSIONED:             # outside",
-     "        if False:             # outside"),
-    # port step 0d (2026-10-26): DBC_PATH is repo-relative, so a folder inside the worktree is taken to its root
-    ("run_identity reads DBC_PATH against the folder it is given",
-     "    repo = toplevel(repo or repo_root())\n    dirty = git(", "    repo = repo or repo_root()\n    dirty = git("),
-    # and a copy with no git has its export at the project folder's root, two above tools/bench/
+    ("the export leaves out the identity", "export(folder, identity=identity, extra={",
+     "export(folder, identity=None, extra={"),
+    # port step 0d (2026-10-26): a copy with no git has its export at the project folder's root, two above tools/bench/
     ("the export looked for at the repo root", "os.path.join(project_root(), EXPORT_DIR)):",
      "os.path.join(repo_root(), EXPORT_DIR)):"),
 ]
