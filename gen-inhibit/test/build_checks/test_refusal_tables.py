@@ -135,8 +135,10 @@ def main():
                    J(pr, off, {"row b": True}, True)[0] and not J(pr, off, {}, True)[0], ""))
     checks.append(("no rule, or a malformed one, is no pass either way",
                    not any(J(x, on, {}, w)[0] for x in (None, {}, {"a": 1, "b": 2}) for w in (True, False)), ""))
-    checks.append(("WICAN_SLCAN_COMMANDS is proved by its table rule alone",
-                   P.ROWS.get("WICAN_SLCAN_COMMANDS", (0,))[0] is None, P.ROWS.get("WICAN_SLCAN_COMMANDS")))
+    # twai_port's two since 2026-12-04 (its C3 variants s3probe and forcefb)
+    for sw in ("WICAN_SLCAN_COMMANDS", "TWAI_PORT_S3_PROBE", "TWAI_PORT_FORCE_FALLBACK"):
+        checks.append(("%s is proved by its table rules alone" % sw,
+                       P.ROWS.get(sw, (0,))[0] is None, P.ROWS.get(sw)))
     # main() runs every --on and --control switch's row function through run(); the first
     # post-port run (2026-10-31) crashed on SLCAN's None there, before any check.
     try:
