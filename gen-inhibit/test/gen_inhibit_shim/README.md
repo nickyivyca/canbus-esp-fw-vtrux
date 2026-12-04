@@ -36,15 +36,25 @@ driver fake both projects' host builds use, `shared/twai_port/test/`
 shim's own stand-ins on the include path. `shim_harness.c` wires the fake to
 the shim (see below), and `fake_port.c` holds the port's one link stub, the
 tick count. The shim compiles against the version gen-inhibit pins: the
-read-only checkout `../shared-<tag>/` beside the worktree root, which
-`wican_ref.py` finds from `firmware/main/idf_component.yml`, and names with
-the command that creates it when it is missing. Since stage (b) batch 2 the
+checkout `../shared-<tag>/` beside the worktree root. Since stage (b) batch 2 the
 diag frames are packed through `vtrux/diag` (spec 10), so the shim also
 compiles, as shipped, the generated table `../../firmware/main/gi_diag_table.c`
 and shared/diag's `diag_pack.c` and `diag_build_id.c` (the latter reading
-`mock/esp_app_desc.h`), from the same checkout; `wican_ref.py` refuses unless
-`vtrux/diag` is pinned at `vtrux/wican`'s tag, and `DIAGDIR=<folder>`
-overrides the folder. Where the checkout is
+`mock/esp_app_desc.h`), from the same checkout, and `DIAGDIR=<folder>`
+overrides the folder.
+
+`wican_ref.py` prints the checked `shared/wican` folder, and the Makefile
+takes everything else from beside it. Since the gen-inhibit reviewer's batch
+of 2026-12-03, group (b) item 6, it builds no path itself. It checks
+`shared/wican`, `shared/twai_port` and `shared/diag` with
+`../../tools/bench/gi_core_pin.py`'s `check(start, component)`: each
+`firmware/shared_pins.json` entry is checked by the pinned shared/tools'
+`check_component()` (R23), and the manifest must name the paired dependency
+at the pin's tag. `shared/can_port` is checked the same way once
+`gi_core_pin.py` takes it. All of them must be in one checkout. A refusal
+exits 2 and names the reason, such as a missing checkout and the command
+that creates it. `test_wican_ref.py` tests it, and its `--mutants` is the
+can-fail (10 edits of `wican_ref.py`, all caught). Where the checkout is
 elsewhere, such as in the copy of the project folder `mutate.py` works in, or
 on another machine, give `WICANDIR=<its shared/wican folder>` to `make` or in
 the environment.

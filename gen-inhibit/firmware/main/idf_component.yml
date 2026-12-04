@@ -5,8 +5,9 @@ dependencies:
   # them together: twai_port from b72f1866 on needs can_port from the same
   # commit, and twai_port's vtrux_checks.json from 2026.12.03 has R20's
   # "chips" key, which an older shared/tools refuses. shared_pins.json's
-  # shared/twai_port, shared/boards/wican_v3, shared/wican and shared/diag
-  # entries name the same tag (../../vtrux_tools.py refuses otherwise).
+  # shared/twai_port, shared/can_port, shared/boards/wican_v3, shared/wican
+  # and shared/diag entries name the same tag (../../vtrux_tools.py refuses
+  # otherwise).
   #
   # The stock WiCAN code (shared/wican W1, spec 3.3) and its debug log, at the
   # shared/main tag this project pins, from git, as the board is. mDNS comes

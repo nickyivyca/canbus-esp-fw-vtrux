@@ -15,7 +15,8 @@ nothing added. The stand-in's folder must have no __pycache__ afterwards:
 the launcher keeps bytecode out of the checkout. Needs git.
 
 The paired pins (gen-inhibit reviewer, 2026-12-02 for shared/twai_port,
-2026-12-03 for shared/boards/wican_v3, shared/wican and shared/diag): every
+2026-12-03 for shared/boards/wican_v3, shared/wican and shared/diag, and the
+batch of 2026-12-03, group (b) item 6, for shared/can_port): every
 command is refused, before the checkout's code runs, if one of those
 shared_pins.json tags and its manifest dependency's version differ (either
 side moved alone), or either is missing; the manifest stand-in has the real
@@ -54,6 +55,7 @@ CLI = ("import json, sys\n"
        "    return 7\n")
 # The pin entries the launcher pairs with a manifest dependency (its PAIRED).
 PAIRED = (("shared/twai_port", "vtrux/twai_port"),
+          ("shared/can_port", "vtrux/can_port"),
           ("shared/boards/wican_v3", "vtrux/wican_v3"),
           ("shared/wican", "vtrux/wican"),
           ("shared/diag", "vtrux/diag"))
@@ -62,6 +64,11 @@ PAIRED = (("shared/twai_port", "vtrux/twai_port"),
 # after them.
 MANIFEST = """## IDF Component Manager Manifest File
 dependencies:
+  # the debug log, not paired
+  vtrux/debug_logs:
+    git: https://example.invalid/r.git
+    path: shared/debug_logs
+    version: "2000.01.01"
   # the stock code
   vtrux/wican:
     git: https://example.invalid/r.git
@@ -71,7 +78,7 @@ dependencies:
   vtrux/can_port:
     git: https://example.invalid/r.git
     path: shared/can_port
-    version: "2000.01.01"
+    version: "%(vtrux/can_port)s"
   vtrux/twai_port:
     git: https://example.invalid/r.git
     # its path
