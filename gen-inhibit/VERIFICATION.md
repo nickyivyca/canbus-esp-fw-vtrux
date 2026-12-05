@@ -11157,7 +11157,7 @@ those checks (`2a9f`): B9 PASS; B2, B24 and B26 VOID again; B13 FAIL again. In e
 full-bus arm of both runs, the Kvaser witness missed 4 to 34 % of the commands that the
 device received. B13's FAIL is in an arm that B2's judge voids for that reason. The
 resource record is clean over every window.** Correction (2026-12-04): B13 reads VOID, not
-FAIL, by spec 12.4's void-arm rule (the B13 item below).
+FAIL, by spec 12.1's void-arm rule (the B13 item below).
 The gen-inhibit reviewer's build message (2026-12-04): the one run on the merged commit,
 from the builds: the emulated suite, 12.3 (the 12.3 entry "The run on `3d88d5c1`"), then
 the whole 12.4. `3d88d5c1` merges the implementor's `393d399d`, which takes
@@ -11274,7 +11274,7 @@ Run files: the chain runs in `runs/chain/`, and the desk reads in `runs/run_3d88
     `probe_vcm_ctr` differs from the newest `0x051` counter on the wire before it. It does
     not read B2's void.
   - Correction (2026-12-04): **B13 is VOID on `3d88d5c1`, not FAIL.** The gen-inhibit
-    reviewer (answer to report 2cde01a4): spec 12.4's void-arm rule decides it, so no
+    reviewer (answer to report 2cde01a4): spec 12.1's void-arm rule decides it, so no
     ruling is needed. A FAIL stands only in an arm that was read fairly. Both of B2's
     RESPOND arms are void in both runs, for the witness falling short: x2app 530
     (`4814`) and 730 (`2a9f`), x2held 681 and 729, of the 2999 commands. So both booking
