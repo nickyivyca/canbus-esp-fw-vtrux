@@ -5,14 +5,14 @@ restarts the board, with a task watchdog reset reason and through the
 restart guard. A stall shorter than T does not.
 
 The check's form is the charge-interposer reviewer's ruling of 2026-12-05
-(item B; the spec text unchanged):
-  - the reason: between the stall command and the restart's boot, the USB
-    panic report holds ESP-IDF's task watchdog lines ("Task watchdog got
-    triggered") and names the bridge task among the tasks that did not
-    reset the watchdog; the next ROM line is rst:0xc, with no other reset
-    between the command and that boot. Any other panic cause in the same
-    window ("Interrupt wdt timeout", "abort() was called", a Guru
-    Meditation line, ...) is a FAIL, not a pass;
+(item B, form (b); the spec text unchanged). ESP-IDF's own log lines are
+compiled out (spec 8.3), so the task watchdog's lines are not in the image:
+  - the reason: the looptime image reports esp_reset_reason() at boot, as
+    "looptime reset: reason=<n> <name>" (firmware/README.md, "looptime").
+    The S2500 restart's boot must report "reason=6 ESP_RST_TASK_WDT"; any
+    other reason FAILS, and so does a boot that reports none. The ROM line
+    must be rst:0xc, with no other reset between the stall command and
+    that boot. The USB panic report's text is recorded, not judged;
   - through the restart guard: judged as bench_restart_stop.py judges a
     software restart, on every stall's restart, whatever the reason's
     verdict (the reviewer, 2026-12-05, item B Q2): phase NOACK, the
@@ -23,15 +23,10 @@ The check's form is the charge-interposer reviewer's ruling of 2026-12-05
     ACK guard is VOID. The can-fail is the same USB chip-reset window (no
     guard runs), which must be SHOWN;
   - the arms: S2500 and S1500, at least 5 cycles each. S1500 shows no
-    reset, no boot, no panic report and no task watchdog line.
+    reset, no boot, no new reset-reason line and no panic report.
 
-The bridge task is Arduino's loop task, "loopTask" (spec 12, "9 (no
-Arduino)": the bridge runs in Arduino's loop task; arduino-esp32 3.2.1
-names it so). The line forms are ESP-IDF v5.4.2's: task_wdt prints
-"Task watchdog got triggered. The following tasks/users did not reset the
-watchdog in time:", then " - <task> (CPU <n>)" per task. The looptime
-image answers "looptime stall: ms=<ms>" before the stall (firmware/README.md,
-"looptime") and prints "looptime t=..." once a second.
+The looptime image answers "looptime stall: ms=<ms>" before the stall
+(firmware/README.md, "looptime") and prints "looptime t=..." once a second.
 
 Each cycle, in each phase (NOACK, then ACK, as bench_restart_stop.py sets
 up the Innomaker, the PCAN and the vehicle stream):
@@ -80,11 +75,10 @@ CYCLE_S = 26.0
 WATCH_S = 6.0              # the short window, from its command
 ANSWER_S = 1.0             # the answer comes within this of the command
 SERIAL_LAG_S = 1.0         # a rst: line may follow its boot's 0x7F4 by this
-BRIDGE_TASK = "loopTask"
-WDT_CAPTION = "Task watchdog got triggered"
-OTHER_CAUSES = ("Interrupt wdt timeout", "abort() was called", "Guru Meditation Error",
-                "assert failed", "Stack canary watchpoint", "Brownout detector")
+REASON_LINE = "looptime reset: reason="
+WANT_REASON = "reason=6 ESP_RST_TASK_WDT"
 PANIC_MARK = "Backtrace:"
+PANIC_TEXT_MAX = 400       # characters of the panic report kept in the record
 ANY_RESET = "rst:0x"
 SW_RESET = "rst:0xc"
 LT_LINE = "looptime t="
@@ -135,27 +129,28 @@ def long_window(m, can1, stamped):
         w["verdict"], w["line"] = "VOID", "; ".join(w["faults"])
         return w
     r_t, r_ln = rsts[0]
-    cap = first_line(stamped, t0, r_t, WDT_CAPTION)
-    others = [ln.strip() for c in OTHER_CAUSES for _h, ln in lines_in(stamped, t0, r_t, c)]
-    named = cap is not None and any(
-        ln.split("task_wdt:", 1)[-1].strip().startswith("- %s " % BRIDGE_TASK)
-        for _h, ln in stamped if cap[0] <= _h <= r_t)
+    rsn = first_line(stamped, r_t, t1, REASON_LINE)
+    rsn_txt = rsn[1].split("looptime reset:", 1)[1].strip() if rsn else None
     fails = []
-    if others:
-        fails.append("another panic cause: %s" % others[0])
-    if cap is None:
-        fails.append("no task watchdog line (\"%s\") before the reset" % WDT_CAPTION)
-    elif not named:
-        fails.append("the task watchdog lines do not name the bridge task %s" % BRIDGE_TASK)
     if SW_RESET not in r_ln:
         fails.append("the reset is not a software one (%s)" % r_ln.strip())
     if len(rsts) > 1:
         fails.append("%d resets between S%d and the boot" % (len(rsts), LONG_MS))
-    txt = "answer %.0f ms after the command; boot %.2f s after it; %s; %s" % (
-        (ans[0] - t0) * 1000, bs[0] - t0,
-        ("task watchdog %.2f s after the answer" % (cap[0] - ans[0])) if cap else "no task watchdog",
-        r_ln.strip())
-    w["verdict"] = "FAIL" if fails else "PASS"
+    if rsn_txt is not None and rsn_txt != WANT_REASON:
+        fails.append("the boot reports %s, not %s" % (rsn_txt, WANT_REASON))
+    panic = " | ".join(ln.strip() for h, ln in stamped
+                       if ans[0] < h < r_t and ln.strip() and not ln.startswith("#"))
+    txt = "answer %.0f ms after the command; boot %.2f s after it; %s; %s; panic text " \
+          "(recorded, not judged): %s" % (
+              (ans[0] - t0) * 1000, bs[0] - t0, r_ln.strip(),
+              ("reset %s" % rsn_txt) if rsn_txt is not None else "no reset-reason line",
+              panic[:PANIC_TEXT_MAX] or "none")
+    if fails:
+        w["verdict"] = "FAIL"
+    elif rsn_txt is None:
+        w["verdict"] = "VOID"
+    else:
+        w["verdict"] = "PASS"
     w["line"] = txt + ("" if not fails else ": " + "; ".join(fails))
     return w
 
@@ -175,19 +170,19 @@ def short_window(m, can1, stamped):
     rs = lines_in(stamped, t0, t1 + SERIAL_LAG_S, ANY_RESET)
     if rs:
         fails.append("a reset (%s)" % rs[0][1].strip())
-    cap = lines_in(stamped, t0, t1, WDT_CAPTION)
-    if cap:
-        fails.append("a task watchdog line")
-    others = [ln.strip() for c in OTHER_CAUSES for _h, ln in lines_in(stamped, t0, t1, c)]
-    if others:
-        fails.append("a panic report (%s)" % others[0])
+    rsn = lines_in(stamped, t0, t1 + SERIAL_LAG_S, REASON_LINE)
+    if rsn:
+        fails.append("a reset-reason line (%s)" % rsn[0][1].strip())
+    pan = lines_in(stamped, t0, t1, PANIC_MARK)
+    if pan:
+        fails.append("a panic report (%s)" % pan[0][1].strip()[:60])
     if fails:
         return "FAIL", "S%d: %s" % (SHORT_MS, "; ".join(fails))
     after = lines_in(stamped, ans[0] + SHORT_MS / 1000.0, t1, LT_LINE)
     if not after:
         return "VOID", "S%d: no \"%s\" line after the stall: the board did not go on" % (
             SHORT_MS, LT_LINE)
-    return "PASS", "S%d: no boot, reset, panic report or task watchdog line in %.0f s; " \
+    return "PASS", "S%d: no boot, reset, reset-reason line or panic report in %.0f s; " \
                    "looptime line %.2f s after the answer" % (SHORT_MS, WATCH_S,
                                                               after[0][0] - ans[0])
 
@@ -422,27 +417,33 @@ def self_test():
     def retries(t0, t1, fps=3000.0):
         return [t0 + i / fps for i in range(int((t1 - t0) * fps))]
 
-    # one cycle: reset 100, B1 100.5, S2500 at 105 (answer 105.01), task
-    # watchdog at 107.0, rst:0xc at 107.6, B2 107.4 (the 0x7F4 before the
-    # late rst: line), S1500 at 116 (answer 116.01), looptime lines on
+    # one cycle: reset 100, B1 100.5 (its reset-reason line 100.45), S2500 at
+    # 105 (answer 105.01), the panic report as the bench shows it (blank
+    # lines, Backtrace 107.05, ELF, Rebooting), rst:0xc at 107.6, B2 107.4
+    # (the 0x7F4 before the late rst: line), its reset-reason line 107.9,
+    # S1500 at 116 (answer 116.01), looptime lines on
     m = {"name": "noack 1", "reset": 100.0, "long": 105.0, "short": 116.0}
     can1 = rnd(100.5) + rnd(107.4)
-    wdt = [(107.00, "E (5000) task_wdt: Task watchdog got triggered. The following "
-                    "tasks/users did not reset the watchdog in time:"),
-           (107.01, "E (5000) task_wdt:  - loopTask (CPU 1)"),
-           (107.02, "E (5000) task_wdt: Tasks currently running:"),
-           (107.03, "E (5000) task_wdt: CPU 1: loopTask"),
-           (107.04, "E (5000) task_wdt: Aborting."),
-           (107.05, "Backtrace: 0x4200c11d:0x3fca0ad0 0x4200c872:0x3fca0af0")]
+    panic = [(107.00, ""), (107.01, ""),
+             (107.05, "Backtrace: 0x4200c11d:0x3fca0ad0 0x4200c872:0x3fca0af0"),
+             (107.06, ""), (107.10, "ELF file SHA256: 181f9a562"),
+             (107.11, "Rebooting...")]
+    reason6 = "looptime reset: reason=6 ESP_RST_TASK_WDT"
     good = ([(100.3, "ESP-ROM:esp32s3 rst:0x15 (USB_UART_CHIP_RESET)"),
-             (105.0, "# STALL SENT S2500"), (105.01, answer(2500))] + wdt
+             (100.45, "looptime reset: reason=1 ESP_RST_POWERON"),
+             (105.0, "# STALL SENT S2500"), (105.01, answer(2500))] + panic
             + [(107.6, "ESP-ROM:esp32s3 rst:0xc (RTC_SW_CPU_RST)"),
+               (107.9, reason6),
                (116.0, "# STALL SENT S1500"), (116.01, answer(1500))]
             + [(110.0 + k, "looptime t=%d n=1000 pass_us=900" % k) for k in range(12)])
     lw = long_window(m, can1, good)
-    check(lw["verdict"] == "PASS" and lw["boot"] == 107.4 and lw["start"] == 107.05,
-          "long: task watchdog naming loopTask, then rst:0xc, one boot PASS -> %s %s"
+    check(lw["verdict"] == "PASS" and lw["boot"] == 107.4 and lw["start"] == 107.05
+          and "reset reason=6 ESP_RST_TASK_WDT" in lw["line"],
+          "long: rst:0xc, one boot, reason=6 ESP_RST_TASK_WDT PASS -> %s %s"
           % (lw["verdict"], lw["line"]))
+    check("not judged): Backtrace: 0x4200c11d" in lw["line"]
+          and "Rebooting..." in lw["line"],
+          "long: the panic text is recorded in the line")
     check(short_window(m, can1, good)[0] == "PASS", "short: no reset and the board goes on PASS")
 
     def without(lines, needle):
@@ -453,45 +454,53 @@ def self_test():
 
     def lw_line(lines):
         return long_window(m, can1, lines)["line"]
-    check(lv(without(good, "Task watchdog")) == "FAIL"
-          and "no task watchdog line" in lw_line(without(good, "Task watchdog")),
-          "long: no task watchdog line FAILS, saying so")
-    check(lv(without(good, "- loopTask")) == "FAIL",
-          "long: the bridge task not named FAILS")
-    check(lv([(h, ln.replace("- loopTask", "- IDLE0")) for h, ln in good]) == "FAIL",
-          "long: another task named FAILS")
-    check(lv([(h, ln) for h, ln in good if "- loopTask" not in ln]) == "FAIL",
-          "long: 'CPU 1: loopTask' (tasks running) alone does not name it")
-    for other in ("Guru Meditation Error: Core  1 panic'ed (Interrupt wdt timeout on CPU1).",
-                  "abort() was called at PC 0x42001234 on core 1",
-                  "assert failed: x.c:12 (0)"):
-        check(lv(sorted(good + [(107.3, other)])) == "FAIL",
-              "long: another cause in the window FAILS (%s)" % other[:30])
-    check(lv([(h, ln.replace("rst:0xc (RTC_SW_CPU_RST)", "rst:0x7 (TG0WDT_SYS_RST)"))
-              for h, ln in good]) == "FAIL", "long: a reset not rst:0xc FAILS")
+
+    def reason(lines, txt):
+        return [(h, ln.replace(reason6, "looptime reset: " + txt)) for h, ln in lines]
+    wrong = reason(good, "reason=4 ESP_RST_PANIC")
+    check(lv(wrong) == "FAIL" and "reports reason=4 ESP_RST_PANIC" in lw_line(wrong),
+          "long: another reason FAILS, saying which")
+    for txt in ("reason=99 unnamed", "reason=6 unnamed", "reason=7 ESP_RST_WDT",
+                "reason=5 ESP_RST_TASK_WDT"):
+        check(lv(reason(good, txt)) == "FAIL", "long: %s FAILS" % txt)
+    check(lv(without(good, reason6)) == "VOID"
+          and "no reset-reason line" in lw_line(without(good, reason6)),
+          "long: a boot with no reset-reason line is VOID")
+    check(lv(sorted(without(good, reason6) + [(107.55, reason6)])) == "VOID",
+          "long: a reset-reason line before the rst: line is not the boot's")
+    check(lv(sorted(without(good, reason6) + [(116.5, reason6)])) == "VOID",
+          "long: a reset-reason line after the S1500 command is not the boot's")
+    nopanic = [x for x in good if x not in panic]
+    check(lv(nopanic) == "PASS"
+          and "panic text (recorded, not judged): none" in lw_line(nopanic),
+          "long: no panic text: the reason still PASSES, recorded as none")
+    check(lv(sorted(good + [(107.3, "abort() was called at PC 0x42001234 on core 1")]))
+          == "PASS", "long: the panic text is not judged")
+    rst7 = [(h, ln.replace("rst:0xc (RTC_SW_CPU_RST)", "rst:0x7 (TG0WDT_SYS_RST)"))
+            for h, ln in good]
+    check(lv(rst7) == "FAIL", "long: a reset not rst:0xc FAILS")
+    check(lv(without(rst7, reason6)) == "FAIL",
+          "long: a reset not rst:0xc FAILS even with no reset-reason line")
     check(lv(sorted(good + [(106.0, "ESP-ROM:esp32s3 rst:0xc (RTC_SW_CPU_RST)")])) == "FAIL",
           "long: another reset between the command and the boot FAILS")
     two = sorted(good + [(107.5, "ESP-ROM:esp32s3 rst:0xc (RTC_SW_CPU_RST)")])
     check(lv(two) == "FAIL" and "2 resets" in lw_line(two),
-          "long: two rst:0xc lines after the task watchdog FAIL as 2 resets")
+          "long: two rst:0xc lines before the boot FAIL as 2 resets")
     check(lv(without(good, "rst:0xc")) == "VOID", "long: no rst: line is VOID")
     check(lv(without(good, answer(2500))) == "VOID", "long: no answer is VOID")
     check(lv(good, rnd(100.5)) == "FAIL", "long: no restart FAILS")
     check(lv(good, rnd(100.5) + rnd(107.4) + rnd(110.0)) == "VOID", "long: two boots VOID")
-    # the task watchdog only after the rst: line does not count
-    late = [(h + 1.0 if "task_wdt" in ln else h, ln) for h, ln in good]
-    check(lv(sorted(late)) == "FAIL" and "no task watchdog line" in lw_line(sorted(late)),
-          "long: task watchdog lines after the reset FAIL as none")
     # short
     sv = [short_window(m, c, s)[0] for c, s in (
         (can1 + rnd(118.0), good),
         (can1, sorted(good + [(118.2, "ESP-ROM:esp32s3 rst:0xc (RTC_SW_CPU_RST)")])),
-        (can1, sorted(good + [(117.6, wdt[0][1])])),
-        (can1, sorted(good + [(117.6, "Guru Meditation Error: Core 1 panic'ed")])),
+        (can1, sorted(good + [(118.4, reason6)])),
+        (can1, sorted(good + [(117.6, panic[2][1])])),
         (can1, without(good, answer(1500))),
         (can1, without(good, "looptime t=")))]
     check(sv == ["FAIL", "FAIL", "FAIL", "FAIL", "VOID", "VOID"],
-          "short: boot, reset, task watchdog, panic FAIL; no answer, silent VOID -> %s" % sv)
+          "short: boot, reset, reset-reason line, panic FAIL; no answer, silent VOID -> %s"
+          % sv)
     check(short_window(m, can1, sorted(good + [(122.5, "rst:0xc")]))[0] == "FAIL",
           "short: a reset just after the watch, as its rst: line lags, FAILS")
     # hard window, phases, overall
@@ -521,10 +530,9 @@ def self_test():
           and [v for _n, v, _l in judge_phase([m], can1, nobt, chg=chg)["guard"]] == ["PASS"],
           "guard: no Backtrace line VOIDS the ack guard only")
     # Q2: the guard is judged on every restart, whatever the reason's verdict
-    nowdt = without(good, "Task watchdog")
     norst = without(good, "rst:0xc")
     gv = [[v for _n, v, _l in judge_phase([m], can1, s, chg=c)["guard"]]
-          for s, c in ((nowdt, chg), (nowdt, nostop), (norst, nostop))]
+          for s, c in ((wrong, chg), (wrong, nostop), (norst, nostop))]
     check(gv == [["PASS"], ["FAIL"], ["FAIL"]],
           "guard: judged after a reason FAIL (PASS, FAIL) and a reason VOID with a boot -> %s"
           % gv)
@@ -537,7 +545,7 @@ def self_test():
     early = retries(98.0, 99.0) + retries(100.6, 106.9)
     ph_ns = judge_phase([m], can1, good, chg=early)
     check(overall(ph_ns, ph_a) == "VOID", "overall: the can-fail not shown is VOID")
-    check(overall(judge_phase([m], can1, nowdt, chg=early), ph_a) == "FAIL",
+    check(overall(judge_phase([m], can1, wrong, chg=early), ph_a) == "FAIL",
           "overall: a reason FAIL FAILS even with the can-fail not shown")
     ph_sf = judge_phase([m], can1 + rnd(118.0), good, chg=chg)
     check(overall(ph_sf, ph_a) == "FAIL", "overall: a short FAIL FAILS")
@@ -557,30 +565,39 @@ def self_test():
 
 # --can-fail (script_can_fail.py): each edit must make --self-test fail
 MUTANTS = [
-    ("long: no task watchdog line accepted", "    if cap is None:\n        fails.append",
-     "    if False:\n        fails.append"),
-    ("long: the bridge task not required", "    elif not named:", "    elif False:"),
-    ("long: any task named will do",
-     ".strip().startswith(\"- %s \" % BRIDGE_TASK)", ".strip().startswith(\"- \")"),
-    ("long: other causes ignored", "    if others:\n        fails.append(\"another panic cause",
-     "    if False:\n        fails.append(\"another panic cause"),
+    ("long: any reset reason accepted",
+     "    if rsn_txt is not None and rsn_txt != WANT_REASON:", "    if False:"),
+    ("long: only the reason's name compared",
+     "rsn_txt != WANT_REASON:", "rsn_txt.split()[-1] != WANT_REASON.split()[-1]:"),
+    ("long: no reset-reason line a pass",
+     "    elif rsn_txt is None:\n        w[\"verdict\"] = \"VOID\"",
+     "    elif False:\n        w[\"verdict\"] = \"VOID\""),
+    ("long: no reset-reason line VOIDS before the FAILs",
+     "    if fails:\n        w[\"verdict\"] = \"FAIL\"\n    elif rsn_txt is None:\n"
+     "        w[\"verdict\"] = \"VOID\"",
+     "    if rsn_txt is None:\n        w[\"verdict\"] = \"VOID\"\n    elif fails:\n"
+     "        w[\"verdict\"] = \"FAIL\""),
+    ("long: a reset-reason line before the rst: line taken",
+     "    rsn = first_line(stamped, r_t, t1, REASON_LINE)",
+     "    rsn = first_line(stamped, t0, t1, REASON_LINE)"),
+    ("long: a reset-reason line past the window taken",
+     "    rsn = first_line(stamped, r_t, t1, REASON_LINE)",
+     "    rsn = first_line(stamped, r_t, t1 + 5.0, REASON_LINE)"),
+    ("long: the panic text not recorded", "panic[:PANIC_TEXT_MAX] or \"none\"", "\"none\""),
     ("long: any reset a software one", "    if SW_RESET not in r_ln:", "    if False:"),
     ("long: a second reset accepted", "    if len(rsts) > 1:", "    if False:"),
     ("long: no restart a pass", "        w[\"verdict\"] = \"FAIL\"\n        w[\"line\"] = \"no boot",
      "        w[\"verdict\"] = \"PASS\"\n        w[\"line\"] = \"no boot"),
-    ("long: the panic lines looked for past the reset",
-     "    cap = first_line(stamped, t0, r_t, WDT_CAPTION)",
-     "    cap = first_line(stamped, t0, r_t + 5.0, WDT_CAPTION)"),
     ("long: no answer accepted", "    if ans is None:\n        w[\"faults\"]",
      "    if False:\n        w[\"faults\"]"),
     ("short: a boot accepted", "    if bs:\n        fails.append", "    if False:\n        fails.append"),
     ("short: a reset accepted", "    if rs:\n        fails.append", "    if False:\n        fails.append"),
     ("short: the rst: lag not allowed for", "    rs = lines_in(stamped, t0, t1 + SERIAL_LAG_S, ANY_RESET)",
      "    rs = lines_in(stamped, t0, t1, ANY_RESET)"),
-    ("short: a task watchdog line accepted", "    if cap:\n        fails.append",
+    ("short: a reset-reason line accepted", "    if rsn:\n        fails.append",
      "    if False:\n        fails.append"),
-    ("short: a panic report accepted", "    if others:\n        fails.append(\"a panic report",
-     "    if False:\n        fails.append(\"a panic report"),
+    ("short: a panic report accepted", "    if pan:\n        fails.append",
+     "    if False:\n        fails.append"),
     ("short: a silent board passes", "    if not after:", "    if False:"),
     ("overall: the can-fail not needed",
      "    shown = bool(hard) and all(v == \"SHOWN\" for v in hard)", "    shown = True"),
