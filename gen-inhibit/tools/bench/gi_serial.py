@@ -57,9 +57,13 @@ TEST_BY_ID = "GI_SERIAL_BY_ID"
 # ota_rollback_rehearsal's read_flash), which is not a console capture. present() opens
 # nothing and is not refused. The rule is lifted by emptying WICAN_CONSOLE_CLOSED in a commit,
 # after the reset.
-WICAN_CONSOLE_CLOSED = ("the WiCAN's console is closed until its factory reset (gen-inhibit reviewer, "
-                        "2026-10-20; every console path refuses, 2026-11-16): its console has printed "
-                        "its config")
+# LIFTED 2026-12-04: the WiCAN's factory reset is done (nvs and storage erased, user-approved, the
+# tester, 2026-12-04), and the console rule lifts once it is done (user, Q19, 2026-12-04, through
+# the gen-inhibit reviewer). A test-only build's boot console still prints its config.json, so
+# every WiCAN console capture is treated as holding a credential: kept only in the run record,
+# never printed, quoted or committed (gen-inhibit reviewer, 2026-12-04). Putting the text back
+# closes every console path again.
+WICAN_CONSOLE_CLOSED = ""
 
 
 class Refused(Exception):
