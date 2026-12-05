@@ -24,7 +24,12 @@ component). Each case runs wican_ref.py's main() in a child Python:
     it, and no bytecode is written though the child runs without -B (the
     shim's Makefile runs it so);
   - importing it loads no gi_core_pin, and pinned_tag() still reads the
-    manifest's tag (run_spec_shim.py and baseline_host_run.sh import it).
+    manifest's tag (run_spec_shim.py and baseline_host_run.sh import it);
+  - core_pin() raced from two threads (the gen-inhibit reviewer's batch of
+    2026-12-04): the tester's gen-inhibit/tools/test_load_race.py, loaded by
+    file from this worktree and not changed, runs its two cases (one copy,
+    two copies) on wican_ref.py with a held stand-in gi_core_pin; both
+    threads get it whole, the same module, run once.
 
 --mutants is the can-fail: each edit of wican_ref.py in MUTANTS, in a copy
 under the worktree's scratch/, must fail this file's run there, and the
@@ -160,6 +165,17 @@ def real_core():
     return m
 
 
+def load_race():
+    """The tester's gen-inhibit/tools/test_load_race.py of this worktree,
+    loaded by file under a name of its own."""
+    import importlib.util
+    s = importlib.util.spec_from_file_location(
+        "_test_wican_ref_load_race", os.path.join(WT, "gen-inhibit", "tools", "test_load_race.py"))
+    m = importlib.util.module_from_spec(s)
+    s.loader.exec_module(m)
+    return m
+
+
 class WicanRef(unittest.TestCase):
 
     def test_real_prints_the_checked_stock_folder(self):
@@ -268,6 +284,21 @@ class WicanRef(unittest.TestCase):
             tag = json.load(f)["shared/wican"]["tag"]
         self.assertEqual(json.loads(r.stdout), [False, False, tag])
 
+    def test_core_pin_raced_from_two_threads(self):
+        # TARGET is this folder's wican_ref.py, so in a --mutants copy the
+        # mutated file is what races. HERE is moved to a stand-in worktree
+        # whose gen-inhibit/tools/bench/gi_core_pin.py holds until released.
+        tlr = load_race()
+        loader = {"key": "wican_ref", "target": TARGET, "fn": "core_pin", "args": [],
+                  "name": "_wican_ref_gi_core_pin", "drop": [], "fake_git": False,
+                  "make": tlr.canre_core}
+        log = []
+        try:
+            got = tlr.run_cases(loader, say=log.append)
+        finally:
+            tlr.rmtree(tlr.SCRATCH)
+        self.assertEqual(got, (0, 0), "\n".join(log))
+
 
 # The can-fail (2026-12-04): each mutant of wican_ref.py, in a copy under the
 # worktree's scratch/, must make this file's run in that copy fail; the
@@ -303,6 +334,55 @@ MUTANTS = [
      "        return 2\n",
      '        print("wican_ref: %s\\nor pass WICANDIR=<folder> to make" % e, file=sys.stderr)\n'
      "        return 0\n"),
+    # core_pin()'s load (2026-12-04): test_load_race.py's OWN_NOLOCK and
+    # OWN_FIRST edits, the lock out and published before it runs; and both,
+    # the loader as it was before the fix, word for word.
+    ("the load lock out",
+     "    with _LOAD_LOCK:\n        mod = sys.modules.get(CORE_NAME)\n",
+     "    if True:\n        mod = sys.modules.get(CORE_NAME)\n"),
+    ("published before it runs",
+     "        spec.loader.exec_module(mod)\n"
+     "        return sys.modules.setdefault(CORE_NAME, mod)\n",
+     "        sys.modules[CORE_NAME] = mod\n"
+     "        spec.loader.exec_module(mod)\n"
+     "        return mod\n"),
+    ("the loader before the fix",
+     "    with _LOAD_LOCK:\n"
+     "        mod = sys.modules.get(CORE_NAME)\n"
+     "        if mod is not None:\n"
+     "            return mod\n"
+     "        wt = _worktree(HERE)\n"
+     "        if wt is None:\n"
+     '            raise WicanRefError("%s is in no git worktree, so the pinned checkout "\n'
+     '                                "cannot be found" % HERE)\n'
+     "        path = os.path.join(wt, *CORE_PIN)\n"
+     "        if not os.path.isfile(path):\n"
+     '            raise WicanRefError("the worktree %s has no %s, which checks the pins"\n'
+     '                                % (wt, "/".join(CORE_PIN)))\n'
+     "        spec = importlib.util.spec_from_file_location(CORE_NAME, path)\n"
+     "        mod = importlib.util.module_from_spec(spec)\n"
+     "        spec.loader.exec_module(mod)\n"
+     "        return sys.modules.setdefault(CORE_NAME, mod)\n",
+     "    mod = sys.modules.get(CORE_NAME)\n"
+     "    if mod is not None:\n"
+     "        return mod\n"
+     "    wt = _worktree(HERE)\n"
+     "    if wt is None:\n"
+     '        raise WicanRefError("%s is in no git worktree, so the pinned checkout "\n'
+     '                            "cannot be found" % HERE)\n'
+     "    path = os.path.join(wt, *CORE_PIN)\n"
+     "    if not os.path.isfile(path):\n"
+     '        raise WicanRefError("the worktree %s has no %s, which checks the pins"\n'
+     '                            % (wt, "/".join(CORE_PIN)))\n'
+     "    spec = importlib.util.spec_from_file_location(CORE_NAME, path)\n"
+     "    mod = importlib.util.module_from_spec(spec)\n"
+     "    sys.modules[CORE_NAME] = mod\n"
+     "    try:\n"
+     "        spec.loader.exec_module(mod)\n"
+     "    except BaseException:\n"
+     "        sys.modules.pop(CORE_NAME, None)\n"
+     "        raise\n"
+     "    return mod\n"),
 ]
 
 

@@ -45,6 +45,26 @@
 #include "restart_guard_test.h"
 #endif
 
+/*
+ * THE HANDLERS gi_register_uris() ADDS, every one counted (shared/web_ota N5,
+ * shared/wican W8). vtrux/web_ota sizes the server's handler table from the
+ * registered counts, with no spare. Until the move the table was stock's 21
+ * plus this count, and this file asked for 0, or the restart test's 2, and
+ * fitted in the slots stock's switched-off pages left free.
+ */
+#define GI_OWN_URI_COUNT 2              /* /gen_inhibit, /gen_inhibit_set */
+#if TWAI_PORT_TXABORT_PROBE
+#define GI_TXABORT_URI_COUNT 1          /* "Register the URI" (twai_port_txabort_probe.h) */
+#else
+#define GI_TXABORT_URI_COUNT 0
+#endif
+#if RESTART_GUARD_TEST
+#define GI_RESTART_TEST_URI_COUNT RESTART_GUARD_TEST_URI_COUNT  /* the first start only */
+#else
+#define GI_RESTART_TEST_URI_COUNT 0
+#endif
+#define GI_URI_COUNT (GI_OWN_URI_COUNT + GI_TXABORT_URI_COUNT + GI_RESTART_TEST_URI_COUNT)
+
 /* ---- gen_inhibit control --------------------------------------------------
  * GET  /gen_inhibit                       -> state and statistics as JSON
  * POST /gen_inhibit_set?mode=N&offset=N   -> 0 off, 1 observe, 2 respond,
@@ -213,9 +233,5 @@ void gi_wican_register(void)
     /* Port 0 first: the stock code's CAN calls are can_port's on it (spec 3.3). */
     gen_inhibit_port_register();
     wican_register_bus_owner(&s_gi_bus_owner);
-#if RESTART_GUARD_TEST
-    wican_register_uris(gi_register_uris, RESTART_GUARD_TEST_URI_COUNT);
-#else
-    wican_register_uris(gi_register_uris, 0);
-#endif
+    wican_register_uris(gi_register_uris, GI_URI_COUNT);
 }

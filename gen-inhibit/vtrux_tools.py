@@ -55,7 +55,9 @@ vtrux/wican_v3, "shared/wican" and vtrux/wican, "shared/diag" and vtrux/diag
 2026-12-03); "shared/can_port" and vtrux/can_port (the gen-inhibit
 reviewer's batch of 2026-12-03, group (b) item 6: gi_host_run.sh ships
 shared/can_port to the host run, so it is pinned and checked like the
-others).
+others); "shared/web_ota" and vtrux/web_ota (the web server's move into
+vtrux/web_ota, tag 2026.12.04.5: the tester's web_ota host tests read that
+pin; gen-inhibit reviewer, 2026-12-04).
 
 Not named vtrux_build.py: as the script's own folder is first on sys.path,
 that name would shadow the tooling's vtrux_build package.
@@ -98,12 +100,15 @@ MANIFEST = os.path.join("main", "idf_component.yml")
 # 2026-12-02), and the board, the stock code and diag, for the tester's pin
 # checks (port step 4 item 6; gen-inhibit reviewer, 2026-12-03), and
 # shared/can_port, which gi_host_run.sh ships to the host run (the
-# reviewer's batch of 2026-12-03, group (b) item 6).
+# reviewer's batch of 2026-12-03, group (b) item 6), and shared/web_ota,
+# whose pin the tester's web_ota host tests read (the move into
+# vtrux/web_ota, tag 2026.12.04.5; gen-inhibit reviewer, 2026-12-04).
 PAIRED = (("shared/twai_port", "vtrux/twai_port"),
           ("shared/can_port", "vtrux/can_port"),
           ("shared/boards/wican_v3", "vtrux/wican_v3"),
           ("shared/wican", "vtrux/wican"),
-          ("shared/diag", "vtrux/diag"))
+          ("shared/diag", "vtrux/diag"),
+          ("shared/web_ota", "vtrux/web_ota"))
 
 
 def _manifest_version(dep):

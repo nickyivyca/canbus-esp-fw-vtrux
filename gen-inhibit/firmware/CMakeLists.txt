@@ -121,8 +121,9 @@ endif()
 # is ambiguous between nothing.
 #
 # Only the name is set here. The switch itself, the define that ota_health.c's
-# hook reads, is vtrux/wican's (shared/wican SPEC.md W7): its CMakeLists.txt
-# forwards the same cache variable.
+# hook reads, is vtrux/web_ota's since the move (shared/web_ota SPEC.md N10,
+# under shared/wican W7's rules): its CMakeLists.txt forwards the same cache
+# variable.
 if(OTA_HEALTH_FAULT_INJECT)
     set(GI_FAULT_SUFFIX "_flt")
 else()
