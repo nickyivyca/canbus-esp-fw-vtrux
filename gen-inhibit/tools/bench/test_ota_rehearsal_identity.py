@@ -16,7 +16,15 @@ fake netsh, a fake device whose /check_status answers a made-up value, fake imag
                    netsh failing -> none, with the reason. Linux (2026-11-12): nmcli's terse
                    list, the one active AP's escaped BSSID -> it; none active, two, a short
                    one, nmcli exiting non-zero or missing -> none, with the reason
-  unit_check       a match (any case or separator) -> ok; another unit, no reading, no or a
+  phone            (2026-12-04, B27 on madhouse-debian) GI_OTA_SETTINGS choosing the phone (wifi
+                   adb): the phone's `cmd wifi status` over adb, connected with one BSSID -> it;
+                   not connected, no BSSID, two, adb non-zero or missing, a block not JSON or
+                   with no adb_serial -> none; neither value nor the adb serial in the reason;
+                   wifi system or no block -> the host's nmcli, not adb
+  read_after       the read after the OTA's boots: a select (the hotspot rejoin) after each
+                   failed read, each kept (after which try, ok, why); none without a select; None
+                   after AFTER_TRIES; a select that raises is kept as not ok; AFTER_GAP_S apart
+  unit_check      a match (any case or separator) -> ok; another unit, no reading, no or a
                    short expectation -> not ok; neither value in the reason, ever
   device_state     asks only /gen_inhibit; keeps unit_matches/unit_why, elf_sha256, mode...;
                    no device_id or git_version; neither identity nor the made-up value in it
@@ -113,7 +121,7 @@ def bssid_cases(R):
             ("two interfaces, two BSSIDs", netsh(iface(colons(DEVICE_ID)) + iface(colons(OTHER))), None),
             ("a BSSID too short", netsh(iface("02:a1:b2:c3:d4")), None),
             ("netsh failing", netsh(raise_=OSError("no netsh")), None)]:
-        got, why = R.connected_bssid(run, platform="win32")
+        got, why = R.connected_bssid(run, platform="win32", environ={})
         check("connected_bssid: %s" % label, got == want and (why is None) == (want is not None), (got, why))
         check("connected_bssid: the reason names no value (%s)" % label, not leaks(why), why)
     esc = lambda h: colons(h).upper().replace(":", "\\:")     # noqa: E731  nmcli's terse escaping
@@ -124,9 +132,117 @@ def bssid_cases(R):
             ("Linux: an active BSSID too short", nmcli("yes:02\\:A1\\:B2\\:C3\\:D4\n"), None),
             ("Linux: nmcli exiting non-zero, even with output", nmcli("yes:%s\n" % esc(DEVICE_ID), rc=10), None),
             ("Linux: nmcli missing", nmcli(raise_=FileNotFoundError("nmcli")), None)]:
-        got, why = R.connected_bssid(run, platform="linux")
+        got, why = R.connected_bssid(run, platform="linux", environ={})
         check("connected_bssid: %s" % label, got == want and (why is None) == (want is not None), (got, why))
         check("connected_bssid: the reason names no value (%s)" % label, not leaks(why), why)
+
+
+ADB_SERIAL = "MADEUPADBSERIAL7"
+PHONE = {"GI_OTA_SETTINGS": json.dumps({"wifi": "adb", "adb_serial": ADB_SERIAL, "adb": "/made/up/adb",
+                                        "host": "192.168.80.1", "iface": "wlan0", "profile": "7"})}
+
+
+def phone_status(bssid=None, connected=True):
+    """`cmd wifi status` as the phone prints it (LineageOS), made-up values."""
+    head = 'Wifi is enabled\nWifi is connected to "made-up-ssid"\n' if connected else "Wifi is enabled\nWifi is not connected\n"
+    info = ("WifiInfo: SSID: made-up-ssid, BSSID: %s, MAC: 02:00:00:00:00:00, Supplicant state: COMPLETED, "
+            "RSSI: -45\n" % bssid) if bssid else ""
+    return head + info + "successfulTxPackets: 12\n"
+
+
+def adb(text="", rc=0, raise_=None):
+    def run(cmd, **kw):
+        if cmd[:3] != ["/made/up/adb", "-s", ADB_SERIAL] or cmd[3:] != ["shell", "cmd wifi status"]:
+            return types.SimpleNamespace(stdout="", returncode=0)     # not the read asked for: no AP
+        if raise_:
+            raise raise_
+        return types.SimpleNamespace(stdout=text, returncode=rc)
+    return run
+
+
+def phone_cases(R):
+    """The phone carries the host (GI_OTA_SETTINGS wifi adb, 2026-12-04): the BSSID is the phone's."""
+    esc = colons(OTHER).upper().replace(":", "\\:")
+    # the phone answers with DEVICE_ID, the host's nmcli with OTHER: a fallback to nmcli shows
+    both = lambda cmd, **kw: (adb(phone_status(colons(DEVICE_ID)))(cmd) if cmd[0] == "/made/up/adb"  # noqa: E731
+                              else nmcli("yes:%s\n" % esc)(cmd))
+    for label, run, env, want in [
+            ("phone: connected, one BSSID", adb(phone_status(colons(DEVICE_ID))), PHONE, DEVICE_ID),
+            ("phone: upper case BSSID", adb(phone_status(colons(DEVICE_ID).upper())), PHONE, DEVICE_ID),
+            ("phone: not connected (even with a BSSID line)",
+             adb(phone_status(colons(DEVICE_ID), connected=False)), PHONE, None),
+            ("phone: connected, no BSSID", adb(phone_status(None)), PHONE, None),
+            ("phone: two BSSIDs", adb(phone_status(colons(DEVICE_ID)) + phone_status(colons(OTHER))), PHONE, None),
+            ("phone: adb exiting non-zero, even with output", adb(phone_status(colons(DEVICE_ID)), rc=1), PHONE, None),
+            ("phone: adb missing", adb(raise_=FileNotFoundError("adb")), PHONE, None),
+            ("phone: GI_OTA_SETTINGS not JSON (no fallback to nmcli)", both,
+             {"GI_OTA_SETTINGS": "{not json"}, None),
+            ("phone: wifi adb with no adb_serial (no fallback to nmcli)", both,
+             {"GI_OTA_SETTINGS": json.dumps({"wifi": "adb", "adb": "/made/up/adb"})}, None)]:
+        got, why = R.connected_bssid(run, platform="linux", environ=env)
+        check("connected_bssid: %s" % label, got == want and (why is None) == (want is not None), (got, why))
+        check("connected_bssid: the reason names no value or adb serial (%s)" % label,
+              not leaks(why) and ADB_SERIAL not in str(why), why)
+    # the host's own Wi-Fi when the block chooses it, or there is none: nmcli, not adb
+    for label, env in (("wifi system", {"GI_OTA_SETTINGS": json.dumps({"wifi": "system"})}), ("no block", {})):
+        got, why = R.connected_bssid(both, platform="linux", environ=env)
+        check("connected_bssid: %s reads the host's nmcli, not the phone" % label, got == OTHER, (got, why))
+
+
+def after_cases(R):
+    """read_after: the rejoin between failed reads after the OTA's boots (2026-12-04)."""
+    real = R.AFTER_TRIES
+    good = {"elf_sha256": "ab" * 32, "uptime_ms": 90000}
+
+    def states(fails):
+        n = [0]
+
+        def state(_expect):
+            n[0] += 1
+            if n[0] <= fails:
+                raise OSError("no page")
+            return good
+        return state
+
+    def selects(results):
+        calls = []
+
+        def select():
+            calls.append(1)
+            r = results[min(len(calls), len(results)) - 1]
+            if isinstance(r, Exception):
+                raise r
+            return r
+        return select, calls
+
+    try:
+        R.AFTER_TRIES = 6
+        sel, calls = selects([(True, "joined")])
+        got, rj = R.read_after(DEVICE_ID, sel, states(0), lambda s: None)
+        check("read_after: the first read answers -> its state, no rejoin", got is good and rj == [] and not calls,
+              (got, rj))
+        sel, calls = selects([(False, "no route"), (True, "joined")])
+        got, rj = R.read_after(DEVICE_ID, sel, states(2), lambda s: None)
+        check("read_after: two failed reads -> a select after each, then the state", got is good and len(calls) == 2,
+              (got, rj, calls))
+        check("read_after: each rejoin kept, after which try, ok and why",
+              [(r["after_try"], r["ok"], r["why"]) for r in rj] == [(1, False, "no route"), (2, True, "joined")], rj)
+        got, rj = R.read_after(DEVICE_ID, None, states(2), lambda s: None)
+        check("read_after: no select (no GI_OTA_SETTINGS) -> still retried, no rejoin", got is good and rj == [],
+              (got, rj))
+        sel, calls = selects([(True, "joined")])
+        got, rj = R.read_after(DEVICE_ID, sel, states(99), lambda s: None)
+        check("read_after: never answers -> None after AFTER_TRIES reads, a select after each",
+              got is None and len(calls) == 6 and len(rj) == 6, (got, len(calls)))
+        sel, calls = selects([RuntimeError("core gone"), (True, "joined")])
+        got, rj = R.read_after(DEVICE_ID, sel, states(1), lambda s: None)
+        check("read_after: a select that raises is kept as not ok and the reads go on",
+              got is good and rj and rj[0]["ok"] is False and "RuntimeError" in rj[0]["why"], (got, rj))
+        slept = []
+        got, rj = R.read_after(DEVICE_ID, None, states(3), slept.append)
+        check("read_after: AFTER_GAP_S between tries", slept == [R.AFTER_GAP_S] * 3, slept)
+    finally:
+        R.AFTER_TRIES = real
 
 
 def unit_cases(R):
@@ -242,7 +358,22 @@ def named_in_code(path):
             if isinstance(n, ast.Constant) and isinstance(n.value, str) and "check_status" in n.value and id(n) not in docs]
 
 
+def do_ota_body(path):
+    """_do_ota's source, from the AST."""
+    text = open(path, encoding="utf-8").read()
+    for node in ast.walk(ast.parse(text)):
+        if isinstance(node, ast.FunctionDef) and node.name == "_do_ota":
+            return ast.get_source_segment(text, node) or ""
+    return ""
+
+
 def source(R=None):
+    body = do_ota_body(os.path.join(SRC, "ota_rollback_rehearsal.py"))
+    i_sel, i_before, i_post = (body.find("wican_reboot.hotspot_select()"), body.find("before = device_state("),
+                               body.find("post_ota("))
+    check("source: _do_ota builds the hotspot rejoin before the first page read and the POST",
+          0 <= i_sel < i_before < i_post, (i_sel, i_before, i_post))
+    check("source: _do_ota hands the rejoin to read_after", "read_after(args.expect_device_id, select)" in body)
     lines = named_in_code(os.path.join(SRC, "ota_rollback_rehearsal.py"))
     check("source: ota_rollback_rehearsal.py names /check_status in no code string", not lines, lines)
     probe = os.path.join(SCRATCH, "probe.py")
@@ -258,7 +389,7 @@ def main():
         check("the module loads", False, "%s: %s" % (type(e).__name__, e))
         print("\nFAIL, %d FAIL" % len(FAILS))
         return 1
-    for part in (bssid_cases, unit_cases, state_cases, verify_cases, source):
+    for part in (bssid_cases, phone_cases, after_cases, unit_cases, state_cases, verify_cases, source):
         try:
             part(R)
         except Exception as e:      # noqa: BLE001  a crash is this part's FAIL
