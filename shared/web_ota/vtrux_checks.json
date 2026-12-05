@@ -1,0 +1,21 @@
+{
+  "build_switches": {
+    "OTA_HEALTH_FAULT_INJECT": {
+      "class": "test-only",
+      "reason": "N10, under shared/wican W7's rules: the rollback-rehearsal build; ota_health.c suppresses a health report, so the image fails its gate and rolls back after every boot. CMakeLists.txt forwards the cache variable as a compile definition. The marker is the hook's own function, ota_health_fault_inject_suppress(), kept out of line so its name is in the ELF; its log string did not survive at release log levels (shared/tools R28) and was dropped. Moved from shared/wican's table with ota_health.c, the row unchanged",
+      "refusal": [
+        {"elf_symbols_absent": ["ota_health_fault_inject_suppress"]}
+      ]
+    },
+    "OTA_HEALTH_TIMEOUT_MS": {
+      "class": "not a switch",
+      "reason": "#ifndef default (60000 ms) for the health gate's window, in ota_health.h (N10); moved from shared/wican's table",
+      "kind": "default value"
+    },
+    "__cplusplus": {
+      "class": "not a switch",
+      "reason": "compiler-defined; the extern \"C\" wrappers in ota_health.h and web_ota.h",
+      "kind": "library macro"
+    }
+  }
+}

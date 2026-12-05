@@ -39,18 +39,6 @@
         {"project_row": "no boot-time bus enable at start-up"}
       ]
     },
-    "OTA_HEALTH_FAULT_INJECT": {
-      "class": "test-only",
-      "reason": "W7: the rollback-rehearsal build; ota_health.c suppresses a health report, so the image fails its gate and rolls back after every boot. The marker is the hook's own function, ota_health_fault_inject_suppress(), kept out of line so its name is in the ELF (W7); its log string did not survive at release log levels (shared/tools R28) and was dropped",
-      "refusal": [
-        {"elf_symbols_absent": ["ota_health_fault_inject_suppress"]}
-      ]
-    },
-    "OTA_HEALTH_TIMEOUT_MS": {
-      "class": "not a switch",
-      "reason": "#ifndef default (60000 ms) for the health gate's window, in ota_health.h",
-      "kind": "default value"
-    },
     "ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED": {
       "class": "not a switch",
       "reason": "ESP-IDF ADC calibration capability (soc caps), not a CONFIG_ option; sleep_mode.c",
