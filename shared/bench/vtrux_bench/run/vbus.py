@@ -32,6 +32,20 @@ gives the engine four things, none of them project-specific:
         rate, and the foreign senders and holders; any foreign datagram or
         holder makes the check VOID (the engine).
 
+        "This runner" is the runner's own PIDs and its fork copies: a
+        process whose parent is a runner PID and whose command line is that
+        runner's, byte for byte, so it has not exec'd (fork_copy). Between
+        fork and exec a child of the runner holds every socket the runner
+        holds, all slots' monitor sockets among them, with the runner's
+        environment and no token. Before 2026-12-05 such a child was
+        counted as foreign: the charge-interposer's run
+        emulated_sc_03fb825b had 11 checks VOID on 291 such PIDs, 92 of
+        them on the ports of more than one slot, and no foreign datagram
+        (item V, the charge-interposer reviewer, 2026-12-04; fix design
+        accepted 2026-12-05). The fork-copy test is made again at every
+        scan, never cached, so a copy that then execs a program without
+        the token and keeps a port is judged by the token from that scan.
+
 The rate is recorded for the comparison with a serial run (a symptom of
 crossed buses is a rate many times the serial one: 5,780 fps against 351 on
 2026-09-19); the judging of it is the comparison's, not this module's.
@@ -55,7 +69,8 @@ import time
 
 RULES = {k: True for k in (
     "distinct_slots", "bound_check", "listen_first", "foreign_sender", "foreign_holder",
-    "unattributed_foreign", "token_owner", "runner_excluded")}
+    "unattributed_foreign", "token_owner", "runner_excluded",
+    "fork_copy", "fork_copy_parent", "fork_copy_cmdline", "fork_copy_rescan")}
 
 TOKEN_ENV = "VTRUX_CHECK_TOKEN"
 ALLOC_ENV = "VTRUX_BUS_ALLOC"
@@ -169,6 +184,50 @@ def has_token(pid, token):
     return ("%s=%s" % (TOKEN_ENV, token)).encode() in env
 
 
+def cmdline(pid, proc="/proc"):
+    """Process pid's command line as /proc gives it (bytes), or None if it
+    cannot be read."""
+    try:
+        with open(os.path.join(proc, str(pid), "cmdline"), "rb") as f:
+            return f.read()
+    except OSError:
+        return None
+
+
+def parent(pid, proc="/proc"):
+    """Process pid's parent PID from /proc/<pid>/status, or None if it
+    cannot be read."""
+    try:
+        with open(os.path.join(proc, str(pid), "status"), encoding="ascii",
+                  errors="replace") as f:
+            for ln in f:
+                if ln.startswith("PPid:"):
+                    return int(ln.split()[1])
+    except (OSError, ValueError, IndexError):
+        return None
+    return None
+
+
+def fork_copy(pid, runner_cmdlines, proc="/proc"):
+    """Whether process pid is a fork copy of a runner PID that has not
+    exec'd: its parent is in runner_cmdlines ({runner pid: its command
+    line}) and its command line is that parent's, byte for byte. None if
+    either cannot be read."""
+    ppid = parent(pid, proc)
+    cmd = cmdline(pid, proc)
+    if ppid is None or cmd is None:
+        return None
+    if not RULES["fork_copy_cmdline"]:
+        return ppid in runner_cmdlines
+    if RULES["fork_copy_parent"]:
+        if ppid not in runner_cmdlines:
+            return False
+        want = {runner_cmdlines[ppid]}
+    else:
+        want = set(runner_cmdlines.values())
+    return bool(cmd) and cmd in want
+
+
 def open_segment(group, port):
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
     s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -184,12 +243,19 @@ def open_segment(group, port):
 class Monitor:
     """One check's isolation monitor (see the module's docstring)."""
 
-    def __init__(self, alloc, token, poll_s=0.5, ss=("ss",), runner_pids=None):
+    def __init__(self, alloc, token, poll_s=0.5, ss=("ss",), runner_pids=None,
+                 proc="/proc"):
         self.alloc = dict(alloc)
         self.token = token
         self.poll_s = poll_s
         self.ss = ss
+        self.proc = proc
         self.runner = set(runner_pids or {os.getpid()})
+        # each runner PID's command line, read once: a fork copy's must equal it
+        self.runner_cmdlines = {p: c for p, c in
+                                ((p, cmdline(p, proc)) for p in self.runner) if c}
+        self.fork_copies = set()     # pids seen as a runner's fork copy (recorded)
+        self._fork_cached = set()    # used only with the rule fork_copy_rescan off
         self.socks = {}
         self.counts = {s: 0 for s in self.alloc}
         self.senders = {}            # port -> count
@@ -259,6 +325,22 @@ class Monitor:
             self.pid_own[pid] = has_token(pid, self.token) if RULES["token_owner"] else True
         return self.pid_own[pid]
 
+    def _is_runner(self, pid):
+        """Whether pid counts as this runner: one of its PIDs, or a fork
+        copy of one that has not exec'd, tested again at every call (never
+        cached: a copy that execs is then judged by the token)."""
+        if pid in self.runner:
+            return True
+        if not RULES["fork_copy"]:
+            return False
+        if not RULES["fork_copy_rescan"] and pid in self._fork_cached:
+            return True
+        if fork_copy(pid, self.runner_cmdlines, self.proc) is True:
+            self.fork_copies.add(pid)
+            self._fork_cached.add(pid)
+            return True
+        return False
+
     def attribute(self):
         """One pass: attribute new sender ports and look for foreign holders
         of the allocated ports."""
@@ -272,14 +354,16 @@ class Monitor:
         for port in pending:
             pids = holders(port, lines)
             if RULES["runner_excluded"]:
-                pids -= self.runner
+                pids = {p for p in pids if not self._is_runner(p)}
             if not pids:
                 continue                  # not seen yet; tried again, then at the end
             own = [self._own(p) for p in pids]
             if all(o is not None for o in own):
                 self.owner[port] = all(own)
         for seg, (_g, port) in self.alloc.items():
-            for pid in holders(port, lines) - self.runner:
+            for pid in holders(port, lines):
+                if self._is_runner(pid):
+                    continue
                 if self._own(pid) is False:
                     self.foreign_holders.setdefault(pid, port)
 
@@ -310,7 +394,8 @@ class Monitor:
 
     def report(self):
         """{counts, fps, senders, foreign {port: count}, unattributed {port:
-        count}, foreign_holders {pid: port}, foreign_datagrams, void (why or
+        count}, foreign_holders {pid: port}, foreign_datagrams, fork_copies
+        (how many PIDs were seen as a runner's fork copy), void (why or
         None), errors}."""
         dur = max((self.t1 or time.monotonic()) - (self.t0 or time.monotonic()), 1e-9)
         foreign = {p: n for p, n in self.senders.items()
@@ -337,5 +422,6 @@ class Monitor:
                 "unattributed": {str(p): n for p, n in sorted(unattr.items())},
                 "foreign_holders": {str(k): v for k, v in sorted(holders_.items())},
                 "foreign_datagrams": sum(bad.values()),
+                "fork_copies": len(self.fork_copies),
                 "void": "; ".join(whys) or None,
                 "errors": self.errors[:5]}

@@ -354,9 +354,153 @@ def test_slots_need_alloc():
     raise AssertionError("two slots without bus_alloc were taken")
 
 
+def wait_for(pred, timeout):
+    end = time.monotonic() + timeout
+    while time.monotonic() < end:
+        if pred():
+            return True
+        time.sleep(0.05)
+    return False
+
+
+def fork_child(after_signal):
+    """Fork this process (the monitor's, which stands in for the runner:
+    Monitor's runner_pids default to this PID). The child holds every
+    socket this process holds, as a runner's child does between fork and
+    exec, and waits for a byte on a pipe; then it calls after_signal() and
+    exits. -> (pid, the pipe's write end)."""
+    import warnings
+    r, w = os.pipe()
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)   # fork with threads alive
+        pid = os.fork()
+    if pid == 0:
+        try:
+            os.close(w)
+            os.read(r, 1)
+            after_signal()
+        finally:
+            os._exit(0)
+    os.close(r)
+    return pid, w
+
+
+def end_child(pid, w):
+    if w is not None:
+        try:
+            os.write(w, b"x")
+            os.close(w)
+        except OSError:
+            pass
+    try:
+        os.kill(pid, 9)
+    except OSError:
+        pass
+    os.waitpid(pid, 0)
+
+
+def test_fork_copy_not_foreign():
+    """Item V (the charge-interposer reviewer, 2026-12-04 and 2026-12-05;
+    run emulated_sc_03fb825b's 11 VOIDs): a child the monitor's own process
+    forks, holding the monitor's sockets and not exec'd (the runner's child
+    between fork and exec, with the runner's environment and no token).
+    ss lists it on an allocated port, and it is not foreign: no foreign
+    holder, no VOID, and the report counts it as a fork copy."""
+    a = slot0()
+    port = a["a"][1]
+    m = VB.Monitor(a, "no-such-token").open()
+    pid, w = fork_child(lambda: None)
+    try:
+        assert wait_for(lambda: pid in VB.holders(port, VB.ss_lines()), 5), \
+            "ss never listed the forked child on port %d" % port
+        m.attribute()
+        rep = m.report()
+    finally:
+        end_child(pid, w)
+        m.close()
+    assert not rep["foreign_holders"] and rep["void"] is None, rep
+    assert pid in m.fork_copies and rep["fork_copies"] >= 1, rep
+
+
+def test_fork_copy_then_exec():
+    """Item V, the reviewer's note (2026-12-05): a child forked by the
+    monitor's process is seen once as a fork copy before its exec (not
+    foreign), then execs a program without the token that binds an
+    allocated port and keeps it (the fake simulator's "hold"). The next
+    scan judges it by the token, so it is foreign and the monitor says
+    VOID: the fork-copy verdict is not cached, and a child of the runner
+    that has exec'd is not the runner."""
+    a = slot0()
+    port = a["a"][1]
+    out = os.path.join(SCRATCH, "_exec_%d" % time.monotonic_ns())
+    os.makedirs(out)
+    env = {k: v for k, v in os.environ.items() if k not in (VB.TOKEN_ENV, VB.ALLOC_ENV)}
+    argv = [PY, "-B", SIM, "hold", "8.0", out, VB.format_alloc(a)]
+    m = VB.Monitor(a, "no-such-token").open()
+    pid, w = fork_child(lambda: os.execve(PY, argv, env))
+    try:
+        assert wait_for(lambda: pid in VB.holders(port, VB.ss_lines()), 5), \
+            "ss never listed the forked child on port %d" % port
+        m.attribute()
+        first = m.report()
+        seen_copy = pid in m.fork_copies
+        os.write(w, b"x")
+        os.close(w)
+        w = None
+        me = VB.cmdline(os.getpid())
+        assert wait_for(lambda: VB.cmdline(pid) not in (None, me)
+                        and pid in VB.holders(port, VB.ss_lines()), 10), \
+            "the child did not exec and bind port %d" % port
+        m.attribute()
+        rep = m.report()
+    finally:
+        end_child(pid, w)
+        m.close()
+    assert seen_copy and not first["foreign_holders"] and first["void"] is None, first
+    assert str(pid) in rep["foreign_holders"] and "held an allocated port" in rep["void"], rep
+
+
+def test_fork_copy_rule():
+    """fork_copy on a made-up /proc: a child of a runner PID with that
+    runner's command line is a fork copy; a child with another command
+    line (it has exec'd) is not, nor a process with the runner's command
+    line whose parent is no runner PID (the same command started
+    elsewhere), nor one with an empty command line; a process whose
+    status or command line cannot be read, or that is gone, gives None.
+    The Monitor reads each runner PID's command line from the same /proc."""
+    proc = os.path.join(SCRATCH, "_proc_%d" % time.monotonic_ns())
+    run_cmd = b"python3.13\0-m\0vtrux_bench.run\0run\0"
+
+    def mk(pid, ppid=None, cmd=None):
+        d = os.path.join(proc, str(pid))
+        os.makedirs(d)
+        if ppid is not None:
+            with open(os.path.join(d, "status"), "w", encoding="ascii") as f:
+                f.write("Name:\tpython3.13\nState:\tS (sleeping)\nPid:\t%d\nPPid:\t%d\n"
+                        % (pid, ppid))
+        if cmd is not None:
+            with open(os.path.join(d, "cmdline"), "wb") as f:
+                f.write(cmd)
+    mk(100, 1, run_cmd)                    # the runner
+    mk(101, 100, run_cmd)                  # its fork copy
+    mk(102, 100, b"ss\0-H\0-uanp\0")       # its child after exec
+    mk(103, 555, run_cmd)                  # the same command, another parent
+    mk(104, 100, b"")                      # empty command line
+    mk(105, 100)                           # no cmdline readable
+    mk(106, None, run_cmd)                 # no status readable
+    rc = {100: run_cmd}
+    got = {p: VB.fork_copy(p, rc, proc) for p in (101, 102, 103, 104, 105, 106, 107)}
+    want = {101: True, 102: False, 103: False, 104: False, 105: None, 106: None, 107: None}
+    assert got == want, got
+    m = VB.Monitor({}, "t", runner_pids={100}, proc=proc)
+    assert m.runner_cmdlines == rc, m.runner_cmdlines
+    assert m._is_runner(101) and not m._is_runner(103), m.fork_copies
+
+
 TESTS = [test_slots_side_by_side, test_alloc_given, test_bound_refused, test_listen_refused,
          test_same_allocation_void, test_foreign_sender_void, test_foreign_holder_void,
-         test_unattributed_void, test_parse_alloc, test_slots_need_alloc]
+         test_unattributed_void, test_parse_alloc, test_slots_need_alloc,
+         test_fork_copy_not_foreign, test_fork_copy_then_exec, test_fork_copy_rule]
 
 
 def _vb(name):
@@ -383,6 +527,10 @@ MUTANTS = [
     (_vb("unattributed_foreign"), test_unattributed_void),
     (_vb("token_owner"), test_foreign_holder_void),
     (_vb("runner_excluded"), test_slots_side_by_side),
+    (_vb("fork_copy"), test_fork_copy_not_foreign),
+    (_vb("fork_copy_rescan"), test_fork_copy_then_exec),
+    (_vb("fork_copy_cmdline"), test_fork_copy_then_exec),
+    (_vb("fork_copy_parent"), test_fork_copy_rule),
 ]
 
 
