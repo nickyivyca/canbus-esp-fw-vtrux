@@ -36,6 +36,12 @@ FAIL on it:
                   default variant is bridge (user, 2026-11-03, release route
                   (B)): the "bridge" name token, the guard against a release
                   that comes out as another variant, and the strings
+  s3probe         the T19 measurement image: its "s3probe" name token
+                  (spec 9 C2b; 2026-12-05)
+  looptime        bridge + INTP_LOOP_TIME + twai_port's
+                  TWAI_PORT_FORCE_FALLBACK: the strings, the "looptime"
+                  token, INTP_LOOP_TIME's stall symbol and answers, and the
+                  forced fallback's symbols (spec 9 C2b; 2026-12-05)
 (Until the charger port's adoption, 2026-12-02, a "trace" label, bridge +
 INTP_TX_TRACE, held the interposer's own trace switch; the trace is now
 shared/mcp2515_port's, MCP2515_PORT_TX_TRACE, judged in the component form
@@ -98,6 +104,17 @@ EXPECT = {
     "diag": ("diag", {"INTP_NO_SERIAL": [TOKEN + " diag"]}),
     "bridge-release": ("bridge", {"INTP_NO_SERIAL": [TOKEN + " bridge",
                                                      STRINGS]}),
+    # spec 9 C2b, each measurement image's test-only code refused in a
+    # release image (user, 2026-12-04; tester, 2026-12-05): s3probe runs no
+    # bridge and prints none of the bridge's strings, so only its name token
+    # (twai_port's own rows refuse its code, in the component form);
+    # looptime is the bridge with INTP_LOOP_TIME and twai_port's
+    # TWAI_PORT_FORCE_FALLBACK, which main.cpp tests, so the project's rows
+    # for both, with the bridge's strings and its own token
+    "s3probe": ("s3probe", {"INTP_NO_SERIAL": [TOKEN + " s3probe"]}),
+    "looptime": ("looptime", {"INTP_NO_SERIAL": [STRINGS, TOKEN + " looptime"],
+                              "INTP_LOOP_TIME": [SYMBOLS, STRINGS],
+                              "TWAI_PORT_FORCE_FALLBACK": [SYMBOLS]}),
 }
 OFF_VARIANT = "truck"
 

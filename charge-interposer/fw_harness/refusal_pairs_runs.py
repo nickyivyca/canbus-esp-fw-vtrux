@@ -62,11 +62,17 @@ removed at the end.
 Then refusal_pairs.py (this harness's) on them: the positive run (OFF the
 stand-in, every ON label but trace) must PASS, so must the component form
 for vtrux__mcp2515_port (OFF the stand-in, ON witness and trace; since the
-charger port's adoption), and each negative must FAIL on its own check:
+charger port's adoption) and for vtrux__twai_port (OFF the stand-in, ON
+s3probe and looptime; spec 9 C2b, 2026-12-05), and each negative must FAIL
+on its own check:
   the bridge build as OFF          -> "OFF is interposer_truck"
   the stand-in as witness's ON     -> witness's ELF-symbol rule
   diag left out                    -> "ON build diag given"
+  the bridge build as looptime's ON -> INTP_LOOP_TIME's ELF-symbol rule
   the bridge build without its ELF -> "ON bridge read"
+
+The dev builds include the measurement images s3probe and looptime (spec 9
+C2b: each one's test-only code refused in a release image; 2026-12-05).
 
 <out> gets record.txt (the product and harness commits, the fixture's sha
 and its diff, each build's exit and image hash, each check's result, the
@@ -96,7 +102,7 @@ CMAKE_REL = "charge-interposer/firmware/CMakeLists.txt"
 FIXTURE_OLD = 'set(INTP_VARIANT "truck" CACHE STRING'
 FIXTURE_NEW = 'set(INTP_VARIANT "bridge" CACHE STRING'
 WORKTREES = ("standin", "r19", "relbridge", "pairsdev")
-DEV = ("bridge", "witness", "selftest", "diag")
+DEV = ("bridge", "witness", "selftest", "diag", "s3probe", "looptime")
 CHECKS = (("switches", []), ("pins", []), ("board", []), ("options", []),
           ("scope", ["--release"]))
 OVERFLOW = "overflowed by"
@@ -438,6 +444,17 @@ def main(argv=None):
                  % ("PASS" if cpos else "FAIL  (logs/pairs-mcp2515-port.log)"))
         if not cpos:
             bad.append("pairs vtrux__mcp2515_port")
+        # shared/twai_port's table (spec 9 C2b, 2026-12-05): the s3probe
+        # image (TWAI_PORT_S3_PROBE, TWAI_PORT_TXABORT_PROBE) and the
+        # looptime image (TWAI_PORT_FORCE_FALLBACK) against the stand-in
+        rc, text = pairs("twai-port", b_s, {"s3probe": dev["s3probe"],
+                                            "looptime": dev["looptime"]},
+                         component="vtrux__twai_port")
+        tpos = rc == 0 and text.rstrip().endswith("PASS")
+        run.note("refusal pairs, vtrux__twai_port: %s"
+                 % ("PASS" if tpos else "FAIL  (logs/pairs-twai-port.log)"))
+        if not tpos:
+            bad.append("pairs vtrux__twai_port")
         elf = None
         negatives = [
             ("bridge-as-off", "the bridge build as OFF", dev["bridge"], ons,
@@ -446,6 +463,9 @@ def main(argv=None):
              dict(ons, witness=b_s), "ON witness: INTP_ORDER_WITNESS rule elf_symbols_absent fails"),
             ("diag-left-out", "diag left out", b_s,
              {k: v for k, v in ons.items() if k != "diag"}, "ON build diag given"),
+            ("bridge-as-looptime", "the bridge build as looptime's ON", b_s,
+             dict(ons, looptime=dev["bridge"]),
+             "ON looptime: INTP_LOOP_TIME rule elf_symbols_absent fails"),
             ("bridge-no-elf", "the bridge build without its ELF", b_s, ons, "ON bridge read"),
         ]
         for key, what, off, o, want in negatives:
