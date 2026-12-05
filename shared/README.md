@@ -34,3 +34,4 @@ charge interposer.
 | `x2_test_images/` | Sources of the X2's test-equipment images (the jammer and the SLCANs), tester-owned per image, to `x2_test_images/SPEC.md`. See `x2_test_images/README.md`. |
 | `wican_test_images/` | Sources of the WiCAN's test-equipment images (the jammer, to drive the X2 bus-off), tester-owned per image, to `wican_test_images/SPEC.md`. See `wican_test_images/README.md`. |
 | `wican/` | The stock WiCAN code, as one ESP-IDF component, to `wican/SPEC.md`. See `wican/README.md`. |
+| `web_ota/` | The HTTP server, OTA upload, reboot endpoint, Wi-Fi bring-up and boot health gate, as one ESP-IDF component with no protocol or CAN code, to `web_ota/SPEC.md` (code to move in from `wican/`). See `web_ota/README.md`. |

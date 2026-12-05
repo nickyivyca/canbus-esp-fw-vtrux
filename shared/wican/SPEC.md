@@ -9,7 +9,10 @@ port step 1b's `can_port`; W7 amended and W12 to W14 added 2026-11-07,
 for gen-inhibit's stage (b): the AutoPID upload endpoints and the OTA
 handler's failure paths; W15 added 2026-11-21, for gen-inhibit's stage
 (b): the firmware version string; W16 added 2026-11-23, for gen-inhibit's
-stage (b): the upload handlers' multipart start. As
+stage (b): the upload handlers' multipart start; W1, W2, W4, W5, W7, W8,
+W12 to W14 and W16 amended and W17 added 2026-12-04, for the move of the
+web server, Wi-Fi and OTA into `shared/web_ota` (user, 2026-12-04; that
+spec's status line gives the rulings). As
 a shared component's spec this follows port plan goal 20: the reviewer whose
 project needs a change drafts it, the user rules in that reviewer's session,
 and the other project's reviewer reads it before it merges into
@@ -24,15 +27,14 @@ and the other project's reviewer reads it before it merges into
   (goal 18, and "Stock WiCAN code" under Layer 4 of "The split"), and
   `shared/boards/SPEC.md`.
 
-Requirements are numbered W1 to W16. The numbers are stable.
+Requirements are numbered W1 to W17. The numbers are stable.
 
 - **W1. One component.** `shared/wican/` is one ESP-IDF component,
   `vtrux/wican`, which a project takes at a pinned tag through the
   Component Manager, as it takes its board (`shared/boards` B1). It holds
   the stock WiCAN code, live and dead (goal 18): `config_server`,
   `comm_server`, `slcan`, `elm327`, `mqtt`, `autopid`,
-  `expression_parser`, `sleep_mode`, `ota_health`, `wifi_network`,
-  `wc_mdns`, `dev_status`, `wc_timer`, `wc_uart`, `hw_config`, their
+  `expression_parser`, `sleep_mode`, `wc_mdns`, `dev_status`, `wc_timer`, `wc_uart`, `hw_config`, their
   headers and the headers they share, `homepage.html`, `main.c`'s stock
   start-up (W4), and the files stock does not build (`ftp.c`, `gvret.c`,
   `realdash.c`, `led.c`, `homepage_full.html`), still not built.
@@ -40,10 +42,15 @@ Requirements are numbered W1 to W16. The numbers are stable.
   (`vtrux/debug_logs`), unchanged but for one line of its
   `CMakeLists.txt`: it no longer requires `main`, which none of its files
   uses. That line closed a link cycle that left AutoPID's calls into it
-  unresolved.
+  unresolved. The HTTP server's start, the OTA upload, the reboot
+  endpoint, Wi-Fi bring-up (`wifi_network`) and the health gate
+  (`ota_health`) are `vtrux/web_ota`'s (`shared/web_ota` N1, 2026-12-04):
+  this component calls it, and keeps stock's pages, `config.json` and its
+  file system.
 - **W2. It starts as a move.** The component's files start as the files of
   `gen-inhibit/main` at the commit the move is made from, byte for byte,
-  and change only as W3 to W10 and W12 to W14 say. **Stock behaviour** in this spec means
+  and change only as W3 to W10, W12 to W14, W16 and W17 say, and as
+  the move into `vtrux/web_ota` says (`shared/web_ota` N2). **Stock behaviour** in this spec means
   that code's behaviour, which includes gen-inhibit's changes made before
   the port: the 403 replies, the removed sleep state machine, the
   Bluetooth strip. Any other change is a change to this spec.
@@ -65,6 +72,9 @@ Requirements are numbered W1 to W16. The numbers are stable.
     log level.
   - The project reads the configured bitrate and CAN mode through the
     config server's getters, as today.
+  - Both calls make `vtrux/web_ota`'s start calls where the moved code ran
+    before (`shared/web_ota` N3), and hand it `config.json`'s Wi-Fi
+    settings (N4).
 - **W5. Bus-owner callbacks.** A project may register one set of
   callbacks before `wican_init()`. Without them the component behaves as
   upstream WiCAN: the bus is never owned and an OTA always proceeds.
@@ -83,6 +93,10 @@ Requirements are numbered W1 to W16. The numbers are stable.
     are its own.
   - Each callback runs on the task that reaches it (the HTTP server, the
     CAN tasks) and bounds its own waiting; the component adds no timeout.
+  - `ota_begin()` and `ota_failed()` reach the upload through
+    `vtrux/web_ota`'s gate (`shared/web_ota` N6). This component's gate
+    calls the project's `ota_begin()` first and, on "go ahead",
+    `can_disable()`, in today's order.
 - **W6. SLCAN commands are a build switch.** `WICAN_SLCAN_COMMANDS`, a
   CMake option of the component, on by default, as upstream. Off, no call
   to the SLCAN command parser is compiled, on any channel: each inbound
@@ -98,18 +112,20 @@ Requirements are numbered W1 to W16. The numbers are stable.
   `/store_car_data`, are registered only with `WICAN_FEATURE_AUTOPID` on,
   as AutoPID's other guarded endpoints are, and their handlers are
   compiled only then. `OTA_HEALTH_FAULT_INJECT`, the
-  fault hook in `ota_health.c` that a rollback rehearsal builds with, is a
-  CMake option of the component too: off by default, and test-only. The
-  fault hook's code is a function of its own, kept out of line, so the
-  ELF of an image built with the switch on carries its symbol at any log
-  level, and the component's refusal row judges that symbol
-  (`shared/tools` R20).
+  fault hook in `ota_health.c` that a rollback rehearsal builds with, was a
+  CMake option of this component until 2026-12-04: off by default, and
+  test-only. The fault hook's code is a function of its own, kept out of
+  line, so the ELF of an image built with the switch on carries its symbol
+  at any log level, and a refusal row judges that symbol (`shared/tools`
+  R20). It moves with `ota_health` to `vtrux/web_ota`, under these rules
+  (`shared/web_ota` N10).
 - **W8. Project URIs.** A project may register one URI hook and the number
-  of handler slots it needs. The server's handler table is stock's 21 plus
-  that number. The hook is called where gen-inhibit's endpoints are
-  registered today, after the OTA endpoint and before the HTTP health
-  report, at the first start and at a restart, with a flag saying which.
-  The restart's shorter stock list stays (stage (a)).
+  of handlers it adds. The hook is called after stock's pages, at the
+  first start and at a restart, with a flag saying which. The restart's
+  shorter stock list stays (stage (a)). Since 2026-12-04 stock's pages and
+  the project's hook register through `vtrux/web_ota` (`shared/web_ota`
+  N5), which works out the handler table's size; before, it was stock's
+  21 plus the project's number.
 - **W9. It names no board.** The component builds against the project's
   one board dependency (`shared/boards` B2, `shared/tools` R21) for
   `board.h`, `board_hw_name()` and pins, and names no board itself.
@@ -119,15 +135,18 @@ Requirements are numbered W1 to W16. The numbers are stable.
 - **W11. Ownership** is recorded per file in the component's `README.md`:
   its files are product code, owned by the implementor of the project that
   needs the change; a check's data, if any, by that project's tester.
-- **W12. A failed OTA cancels its update.** After `esp_ota_begin()`
+- **W12. A failed OTA cancels its update.** Moved with the OTA upload to
+  `shared/web_ota` N7 (2026-12-04); kept here as written. After `esp_ota_begin()`
   succeeds, every exit of the OTA handler but the restart into the new
   image ends the update session: with `esp_ota_abort()`, or with
   `esp_ota_end()`, which frees the session whether it passes or fails.
-- **W13. A stalled upload is dropped in about 20 s.** The OTA handler
+- **W13. A stalled upload is dropped in about 20 s.** Moved to
+  `shared/web_ota` N7 (2026-12-04); kept here as written. The OTA handler
   drops an upload after 4 receive timeouts in a row, of the server's 5 s
   each, and the count restarts whenever a chunk arrives. Dropping it is a
   failed exit under W12.
-- **W14. The slot is erased as it is written.** The update starts in
+- **W14. The slot is erased as it is written.** Moved to
+  `shared/web_ota` N7 (2026-12-04); kept here as written. The update starts in
   ESP-IDF's sequential-write mode (`OTA_WITH_SEQUENTIAL_WRITES`), which
   erases each block as the write reaches it, not with `OTA_SIZE_UNKNOWN`,
   which erases the whole slot before the first byte of the body is read.
@@ -145,4 +164,10 @@ Requirements are numbered W1 to W16. The numbers are stable.
   received so far. The handler keeps reading into its buffer until it finds
   them, the buffer is full or the body ends, and only then refuses a body
   whose start lacks any of them, with 400; nothing is written. For the OTA
-  upload that is a failed exit under W12.
+  upload that is a failed exit under W12. From 2026-12-04 the OTA upload's
+  half is `shared/web_ota` N7, and this row covers
+  `/upload/car_data.json`.
+- **W17. The start-up log carries no password.** Where the config server
+  logs `config.json` at start-up, it leaves out every password: the AP's,
+  the STA's, MQTT's and the battery alert's. A build that keeps INFO
+  logging then prints none of them (`shared/web_ota` N11 item 4).
