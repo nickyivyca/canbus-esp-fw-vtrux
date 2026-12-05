@@ -96,7 +96,7 @@ and the host builds (board_ref.py, ../../test/diag_host/diag_host.py, the shim's
 wican_ref.py, gi_host_run.sh), the board, the stock code, diag and, from its pin entry on
 gen-inhibit/main 06fb3c7c (2026-12-04), the stock CAN code shared/can_port; and, for the
 OTA host tests (../../test/wican_ota_host/, ../../test/wican_upload_host/, through
-wican_ref.web_ota_folder()), shared/web_ota, the web server, OTA upload and health gate
+run_ota_host.pinned_web_ota()), shared/web_ota, the web server, OTA upload and health gate
 moved out of shared/wican (shared/web_ota SPEC N1-N10, 2026-12-04). Until
 firmware/shared_pins.json has its entry, its check is refused for that:
 

@@ -170,7 +170,10 @@ def main():
     r = refused(CP.check, None, WO)
     if WO in real_all:
         fresh()
-        e = CP.entry(real_all[WO]["tag"], None, component=WO)
+        try:
+            e = CP.entry(real_all[WO]["tag"], None, component=WO)
+        except CP.Refused as x:
+            e = {"error": str(x)}
         check("web_ota: the real shared/web_ota pin passes, and entry %s gives its commit and digest"
               % real_all[WO]["tag"], r is None and e == real_all[WO], (r, e))
     else:
