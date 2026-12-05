@@ -27,6 +27,8 @@
  * 2 s restart timer. The changes are N5's (the hooks and the worked-out
  * handler table, the HTTP health bit after every handler), N6's (the gate is
  * the project's, and this file calls no CAN function) and N9's (the core).
+ * N15's restart gate, for the interposer, is asked before N7's and N8's
+ * restarts; without it they are unchanged.
  */
 
 #include <string.h>
@@ -88,6 +90,29 @@ static size_t s_hook_n;
 static bool s_started;
 static web_ota_gate_t s_gate;
 
+/*
+ * The restart gate (N15), and what the timer restarts for. With the gate,
+ * the higher cause pending is the one asked at the moment: a new image over
+ * a reboot request over a project's own restart. The new image's partition
+ * waits here for "go ahead" at that moment.
+ */
+static web_ota_restart_gate_t s_rgate;
+typedef enum
+{
+    PENDING_NONE,
+    PENDING_PROJECT,        /* web_ota_restart_later(): not gated */
+    PENDING_REBOOT,         /* N8 */
+    PENDING_IMAGE,          /* N7 */
+} restart_pending_t;
+static restart_pending_t s_pending;
+static const esp_partition_t *s_pending_image;
+
+/* The task that asks the gate at the moment and restarts (N15). The boot
+ * partition is set on it, which verifies the image: more stack than the
+ * timer task has in a gen-inhibit build (2048). */
+#define RESTART_TASK_STACK  4096
+#define RESTART_TASK_PRIO   5
+
 void web_ota_set_core(BaseType_t core)
 {
     s_core = core;
@@ -135,6 +160,30 @@ esp_err_t web_ota_register_gate(const web_ota_gate_t *gate)
     return ESP_OK;
 }
 
+esp_err_t web_ota_register_restart_gate(const web_ota_restart_gate_t *gate)
+{
+    if (s_started)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (gate != NULL)
+    {
+        s_rgate = *gate;
+    }
+    else
+    {
+        memset(&s_rgate, 0, sizeof(s_rgate));
+    }
+    return ESP_OK;
+}
+
+static const char *restart_refused_body(void)
+{
+    return (s_rgate.refused_body != NULL)
+        ? s_rgate.refused_body
+        : "restart refused; nothing restarts";
+}
+
 static web_ota_answer_t gate_begin(void)
 {
     return (s_gate.ota_begin != NULL) ? s_gate.ota_begin() : WEB_OTA_GO;
@@ -162,18 +211,95 @@ static const char *gate_no_answer_body(void)
 
 /*
  * THE RESTART (N7, N8). One timer, 2 s, for every restart this component
- * schedules. A project callback before these restarts (SPEC N14, later
- * projects) goes here, in this one place.
+ * schedules. Without a restart gate it restarts as it always did. With one
+ * (N15), the moment's answer is asked here, in this one place, for N7's and
+ * N8's restarts.
  */
+
+/* Refused at the moment, or could not be carried out: nothing restarts. A
+ * new image's update is told through the upload gate's ota_failed(). Only
+ * the cause that was asked is cleared. */
+static void restart_refused(restart_pending_t asked)
+{
+    if (s_pending != asked)
+    {
+        return;
+    }
+    if (asked == PENDING_IMAGE)
+    {
+        gate_failed();
+    }
+    s_pending = PENDING_NONE;
+    s_pending_image = NULL;
+}
+
+static void restart_now_task(void *arg)
+{
+    (void)arg;
+    const restart_pending_t asked = s_pending;
+    const web_ota_restart_cause_t cause =
+        (asked == PENDING_IMAGE) ? WEB_OTA_RESTART_IMAGE : WEB_OTA_RESTART_REBOOT;
+    if (s_rgate.restart(cause, WEB_OTA_RESTART_NOW) != WEB_OTA_GO)
+    {
+        ESP_LOGW(TAG, "restart refused at the moment (cause %d); nothing restarts", (int)cause);
+        restart_refused(asked);
+    }
+    else
+    {
+        esp_err_t err = ESP_OK;
+        if (asked == PENDING_IMAGE)
+        {
+            /* N15: the boot partition only after "go ahead" at the moment. */
+            err = esp_ota_set_boot_partition(s_pending_image);
+        }
+        if (err != ESP_OK)
+        {
+            ESP_LOGE(TAG, "esp_ota_set_boot_partition failed (%s); nothing restarts",
+                     esp_err_to_name(err));
+            restart_refused(asked);
+        }
+        else
+        {
+            esp_restart();
+        }
+    }
+    vTaskDelete(NULL);
+}
+
 static void vrestartTimerCallback( TimerHandle_t xTimer )
 {
-//	vTaskDelay(1000 / portTICK_PERIOD_MS);
-	esp_restart();
+    if (s_rgate.restart == NULL || s_pending == PENDING_PROJECT)
+    {
+//	    vTaskDelay(1000 / portTICK_PERIOD_MS);
+        esp_restart();
+        return;
+    }
+    /* The timer reloads itself; with the gate it fires once per request. */
+    xTimerStop(xrestartTimer, 0);
+    if (s_pending == PENDING_NONE)
+    {
+        return;
+    }
+    if (xTaskCreatePinnedToCore(restart_now_task, "web_ota_rst", RESTART_TASK_STACK, NULL,
+                                RESTART_TASK_PRIO, NULL, s_core) != pdPASS)
+    {
+        ESP_LOGE(TAG, "restart task not started; nothing restarts");
+        restart_refused(s_pending);
+    }
+}
+
+static void restart_schedule(restart_pending_t cause)
+{
+    if (cause > s_pending)
+    {
+        s_pending = cause;
+    }
+	xTimerStart( xrestartTimer, 0 );
 }
 
 void web_ota_restart_later(void)
 {
-	xTimerStart( xrestartTimer, 0 );
+    restart_schedule(PENDING_PROJECT);
 }
 
 /* Copies the full path into destination buffer and returns
@@ -220,11 +346,20 @@ static esp_err_t system_reboot_handler(httpd_req_t *req)
 	 * wording now says what was actually promised: the reboot was scheduled,
 	 * not performed.
 	 */
+	/* N15: a project's restart gate is asked first; refused, nothing restarts. */
+	if (s_rgate.restart != NULL
+	    && s_rgate.restart(WEB_OTA_RESTART_REBOOT, WEB_OTA_RESTART_REQUESTED) != WEB_OTA_GO)
+	{
+		ESP_LOGW(TAG, "reboot refused by the restart gate");
+		httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, restart_refused_body());
+		return ESP_OK;
+	}
+
 	const char *resp_str = "Reboot scheduled (2 s); no configuration was saved.";
     httpd_resp_send(req, resp_str, HTTPD_RESP_USE_STRLEN);
 
 	ESP_LOGI(TAG, "reboot");
-	web_ota_restart_later();
+	restart_schedule(PENDING_REBOOT);
     // esp_restart();
     return ESP_OK;
 }
@@ -621,16 +756,35 @@ static esp_err_t upload_post_body(httpd_req_t *req, bool *succeeded)
         return ESP_FAIL;
     }
 
-    err = esp_ota_set_boot_partition(update_partition);
-    if (err != ESP_OK)
+    if (s_rgate.restart == NULL)
     {
-        ESP_LOGE(TAG, "esp_ota_set_boot_partition failed (%s)!", esp_err_to_name(err));
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "esp_ota_set_boot_partition failed");
-        return ESP_FAIL;
+        err = esp_ota_set_boot_partition(update_partition);
+        if (err != ESP_OK)
+        {
+            ESP_LOGE(TAG, "esp_ota_set_boot_partition failed (%s)!", esp_err_to_name(err));
+            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "esp_ota_set_boot_partition failed");
+            return ESP_FAIL;
+        }
+    }
+    else
+    {
+        /*
+         * N15: the project's restart gate is asked now, with the update
+         * ended. Refused: 403, the boot partition is not set, the wrapper
+         * calls ota_failed(), and nothing restarts. Go ahead: the boot
+         * partition waits for "go ahead" at the moment of the restart.
+         */
+        if (s_rgate.restart(WEB_OTA_RESTART_IMAGE, WEB_OTA_RESTART_REQUESTED) != WEB_OTA_GO)
+        {
+            ESP_LOGW(TAG, "restart into the new image refused; boot partition not set");
+            httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, restart_refused_body());
+            return ESP_OK;  /* the body is all read */
+        }
+        s_pending_image = update_partition;
     }
 
-    web_ota_restart_later();
-    *succeeded = true;      /* the restart takes over */
+    restart_schedule(PENDING_IMAGE);
+    *succeeded = true;      /* the restart takes over (with a restart gate, ota_failed() comes from the moment if refused there) */
 
     /* Redirect onto root to see the updated file list */
     httpd_resp_set_status(req, "303 See Other");

@@ -7,7 +7,8 @@
  *   - may name the core for the component's tasks (web_ota_set_core(), N9);
  *   - registers its HTTP handlers, one hook per call with the number of
  *     handlers it adds (web_ota_register_uris(), N5);
- *   - may register the upload gate (web_ota_register_gate(), N6).
+ *   - may register the upload gate (web_ota_register_gate(), N6);
+ *   - may register the restart gate (web_ota_register_restart_gate(), N15).
  * Then it makes the start calls in this order (N3): ota_health_init()
  * (ota_health.h) first, before NVS and the network stack; then
  * web_ota_server_start(); then wifi_network_init() (wifi_network.h) with
@@ -87,6 +88,56 @@ typedef struct
 esp_err_t web_ota_register_gate(const web_ota_gate_t *gate);
 
 /*
+ * THE RESTART GATE (N15). One callback, registered before
+ * web_ota_server_start(); the struct is copied. Without it, the OTA upload
+ * (N7) and the reboot endpoint (N8) restart as they did, unchanged.
+ *
+ * restart(cause, moment) is asked twice for each restart, with the cause,
+ * WEB_OTA_RESTART_IMAGE (the new image, N7) or WEB_OTA_RESTART_REBOOT (the
+ * reboot request, N8):
+ *   - WEB_OTA_RESTART_REQUESTED: when the restart is requested, on the HTTP
+ *     server's task;
+ *   - WEB_OTA_RESTART_NOW: at the moment of the restart, 2 s later, on a
+ *     short task the component starts for it (the boot partition is set on
+ *     that task, which the timer task's stack may not hold).
+ * WEB_OTA_GO goes ahead; any other answer is "refused". The callback bounds
+ * its own waiting; the component adds no timeout.
+ *   - Refused when requested: 403 with refused_body (a NULL body sends a
+ *     generic one). For the new image the update is ended without setting
+ *     the boot partition, and the upload gate's ota_failed() is called.
+ *     Nothing restarts.
+ *   - Refused at the moment: nothing restarts. With the gate registered, the
+ *     boot partition is set only after "go ahead" at that moment, so the
+ *     running image stays the boot image, and ota_failed() is called, on
+ *     that task. A failure to start the task, or to set the boot partition,
+ *     counts as refused.
+ * A new image waiting for its restart is the cause asked at the moment, even
+ * if a reboot request comes in the 2 s; a reboot request is the cause over a
+ * project's own web_ota_restart_later(). A restart only the project asked
+ * for, with web_ota_restart_later(), is not gated.
+ */
+typedef enum
+{
+    WEB_OTA_RESTART_IMAGE,      /* the new image, after an upload (N7) */
+    WEB_OTA_RESTART_REBOOT,     /* POST /system_reboot (N8) */
+} web_ota_restart_cause_t;
+
+typedef enum
+{
+    WEB_OTA_RESTART_REQUESTED,  /* when it is requested */
+    WEB_OTA_RESTART_NOW,        /* at the moment of the restart, 2 s later */
+} web_ota_restart_moment_t;
+
+typedef struct
+{
+    web_ota_answer_t (*restart)(web_ota_restart_cause_t cause,
+                                web_ota_restart_moment_t moment);
+    const char *refused_body;       /* the 403 when refused when requested */
+} web_ota_restart_gate_t;
+
+esp_err_t web_ota_register_restart_gate(const web_ota_restart_gate_t *gate);
+
+/*
  * THE SERVER. web_ota_server_start() starts it and registers the handlers
  * (restart false); it returns the handle, or NULL if the server did not
  * start. web_ota_server_restart() starts it again after a stop, with the
@@ -101,7 +152,7 @@ httpd_handle_t web_ota_server(void);
  * THE RESTART TIMER (N7, N8): the chip restarts 2 s after this call. The OTA
  * upload and the reboot endpoint use it; a project's page may too (stock's
  * config save does). Only after web_ota_server_start(), which makes the
- * timer.
+ * timer. A project's own call is not gated (N15 gates N7's and N8's).
  */
 void web_ota_restart_later(void);
 

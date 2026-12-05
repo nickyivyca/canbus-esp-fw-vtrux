@@ -57,14 +57,16 @@ typedef struct
     TickType_t timer_period;
     int timer_reload;
     TimerCallbackFunction_t timer_cb;
-    int timer_starts;
+    int timer_starts, timer_stops;
     int restarts;
 
     /* tasks */
     int tasks;
+    bool task_create_fails;     /* xTaskCreatePinnedToCore() fails */
     const char *task_name[STUB_MAX_TASKS];
     BaseType_t task_core[STUB_MAX_TASKS];
     TaskFunction_t task_fn[STUB_MAX_TASKS];
+    uint32_t task_stack[STUB_MAX_TASKS];
 
     /* the event group */
     int groups;
