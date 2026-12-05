@@ -4,10 +4,13 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "esp_system.h"
+#include "web_ota.h"
 
 static const char *TAG = "OTA_HEALTH";
 
 static EventGroupHandle_t s_health_group = NULL;
+/* The required set: the component's bits plus the project's (SPEC N10). */
+static EventBits_t s_required = OTA_HEALTH_ALL;
 /* Reports that arrive before the gate is armed are held here, not dropped. */
 static volatile EventBits_t s_pending_bits = 0;
 
@@ -25,7 +28,8 @@ static volatile EventBits_t s_pending_bits = 0;
  * comment used to say the latter; `idf.py -D` sets a CMake cache variable, so
  * the macro below stayed at 0 and the build produced an ordinary image with no
  * warning. This component's CMakeLists.txt now forwards the value as a real
- * compile definition (SPEC.md W7), and a project can put a marker such as
+ * compile definition (shared/wican SPEC W7's rules, shared/web_ota N10; the
+ * switch moved here with this file on 2026-12-04), and a project can put a marker such as
  * "_flt" in the image name from the same cache variable, so a fault build is
  * visible in the filename and in esp_app_desc.project_name rather than only in
  * behaviour.
@@ -41,7 +45,7 @@ static volatile EventBits_t s_pending_bits = 0;
 
 #if OTA_HEALTH_FAULT_INJECT
 /*
- * THE HOOK IS A FUNCTION OF ITS OWN, KEPT OUT OF LINE (SPEC.md W7). At
+ * THE HOOK IS A FUNCTION OF ITS OWN, KEPT OUT OF LINE (shared/wican W7, N10). At
  * shared/tools R28's release log levels the ESP_LOGW below is compiled out,
  * and the hook was otherwise a few instructions inside ota_health_report(),
  * so a switch-on image had nothing a refusal row could find. This function's
@@ -107,12 +111,13 @@ static void ota_health_gate_task(void *arg)
     esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
     esp_ota_get_state_partition(running, &state);
 
+    const EventBits_t need = s_required;
     ESP_LOGI(TAG, "gate armed: running %s, state %s, waiting up to %d ms for 0x%02x",
              running ? running->label : "?", img_state_str(state),
-             OTA_HEALTH_TIMEOUT_MS, (unsigned)OTA_HEALTH_ALL);
+             OTA_HEALTH_TIMEOUT_MS, (unsigned)need);
 
     EventBits_t got = xEventGroupWaitBits(s_health_group,
-                                          OTA_HEALTH_ALL,
+                                          need,
                                           pdFALSE,   /* leave bits set */
                                           pdTRUE,    /* need ALL of them */
                                           pdMS_TO_TICKS(OTA_HEALTH_TIMEOUT_MS));
@@ -120,7 +125,7 @@ static void ota_health_gate_task(void *arg)
     /* Re-read: an OTA may have completed while we waited. */
     esp_ota_get_state_partition(running, &state);
 
-    if ((got & OTA_HEALTH_ALL) == OTA_HEALTH_ALL)
+    if ((got & need) == need)
     {
         if (state == ESP_OTA_IMG_PENDING_VERIFY)
         {
@@ -136,8 +141,8 @@ static void ota_health_gate_task(void *arg)
     }
 
     ESP_LOGE(TAG, "UNHEALTHY: after %d ms have 0x%02x, need 0x%02x (missing 0x%02x)",
-             OTA_HEALTH_TIMEOUT_MS, (unsigned)got, (unsigned)OTA_HEALTH_ALL,
-             (unsigned)(OTA_HEALTH_ALL & ~got));
+             OTA_HEALTH_TIMEOUT_MS, (unsigned)got, (unsigned)need,
+             (unsigned)(need & ~got));
 
     if (state == ESP_OTA_IMG_PENDING_VERIFY)
     {
@@ -157,6 +162,20 @@ static void ota_health_gate_task(void *arg)
                   "Staying up degraded; recover over USB if unreachable.",
              img_state_str(state));
     vTaskDelete(NULL);
+}
+
+esp_err_t ota_health_require(EventBits_t project_bits)
+{
+    if (s_health_group != NULL)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (project_bits == 0 || (project_bits & ~(EventBits_t)OTA_HEALTH_PROJECT_BITS) != 0)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    s_required |= project_bits;
+    return ESP_OK;
 }
 
 void ota_health_init(void)
@@ -181,5 +200,6 @@ void ota_health_init(void)
         s_pending_bits = 0;
     }
 
-    xTaskCreate(ota_health_gate_task, "ota_health", 1024 * 3, NULL, 4, NULL);
+    xTaskCreatePinnedToCore(ota_health_gate_task, "ota_health", 1024 * 3, NULL, 4, NULL,
+                            web_ota_core());
 }

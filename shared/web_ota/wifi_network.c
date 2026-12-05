@@ -26,16 +26,13 @@
  #include "esp_system.h"
  #include "esp_event.h"
  #include "esp_mac.h"
- #include "nvs_flash.h"
- #include "driver/gpio.h"
  #include "esp_log.h"
  #include <string.h>
  #include "lwip/sockets.h"
- #include "config_server.h"
- #include "dev_status.h"
+ #include "wifi_network.h"
+ #include "web_ota.h"
  #include "ota_health.h"
- #include "board.h"
- 
+
  #define WIFI_CONNECTED_BIT 			BIT0
  #define WIFI_FAIL_BIT     			BIT1
  #define WIFI_DISCONNECTED_BIT      	BIT2
@@ -51,7 +48,11 @@
  static EventGroupHandle_t s_wifi_event_group = NULL;
  static const TickType_t connect_delay[] = {1000, 1000, 1000, 1000, 1000,1000};
  static int8_t ap_auto_disable = 0;
- 
+ /* The project's callbacks and host name (wifi_network_settings_t, SPEC N4). */
+ static void (*s_sta_got_ip)(const char *ip);
+ static void (*s_wait_awake)(void);
+ static char s_hostname[64];
+
  static void wifi_network_event_handler(void* arg, esp_event_base_t event_base,
                                  int32_t event_id, void* event_data)
  {
@@ -115,7 +116,10 @@
              static char sta_ip[20] = {0};
              sprintf(sta_ip, "%d.%d.%d.%d", IP2STR(&event->ip_info.ip));
  
-             config_server_set_sta_ip(sta_ip);
+             if (s_sta_got_ip != NULL)
+             {
+                 s_sta_got_ip(sta_ip);
+             }
              s_retry_num = 0;
  
              ESP_LOGI(WIFI_TAG, "Got IP: " IPSTR, IP2STR(&event->ip_info.ip));
@@ -227,7 +231,10 @@
                      pdTRUE,
                      portMAX_DELAY);
 
-         dev_status_wait_for_bits(DEV_AWAKE_BIT, portMAX_DELAY);            
+         if (s_wait_awake != NULL)
+         {
+             s_wait_awake();
+         }
          ESP_LOGI(WIFI_TAG, "Trying to connect...");
          xEventGroupClearBits(s_wifi_event_group, WIFI_CONNECT_IDLE_BIT);
          esp_wifi_connect();
@@ -241,34 +248,47 @@
      }
  }
  
- void wifi_network_init(char* sta_ssid, char* sta_pass)
+ /* A string into a wifi_config_t field of cap bytes: as strcpy() for any
+  * string shorter than the field, and never past its end. */
+ static void copy_field(uint8_t *dst, size_t cap, const char *src)
+ {
+     const size_t n = (src != NULL) ? strnlen(src, cap) : 0;
+     if (n > 0)
+     {
+         memcpy(dst, src, n);
+     }
+     if (n < cap)
+     {
+         dst[n] = 0;
+     }
+ }
+
+ void wifi_network_init(const wifi_network_settings_t *settings)
  {
      if(s_wifi_event_group == NULL)
      {
          s_wifi_event_group = xEventGroupCreate();
          ap_netif = esp_netif_create_default_wifi_ap();
- 
+
          sta_netif = esp_netif_create_default_wifi_sta();
      }
- 
+
      if(xEventGroupGetBits(s_wifi_event_group) & WIFI_INIT_BIT)
      {
          return;
      }
- 
-     ap_auto_disable = config_server_get_ap_auto_disable();
- 
-     int8_t channel = config_server_get_ap_ch();
-     if(channel == -1)
-     {
-         channel = 6;
-     }
+
+     s_sta_got_ip = settings->sta_got_ip;
+     s_wait_awake = settings->wait_awake;
+     ap_auto_disable = settings->ap_auto_disable;
+
+     const int8_t channel = settings->ap_channel;
      ESP_LOGE(WIFI_TAG, "AP Channel:%d", channel);
- 
+
      wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
      ESP_ERROR_CHECK(esp_wifi_init(&cfg));
- 
-     if(config_server_get_ble_config())
+
+     if(settings->power_save)
      {
          ESP_ERROR_CHECK( esp_wifi_set_ps(WIFI_PS_MIN_MODEM) );
      }
@@ -311,15 +331,8 @@
          },
      };
  
-     if(config_server_get_sta_security() == WIFI_WPA3_PSK)
-     {
-         wifi_config_sta.sta.threshold.authmode = WIFI_AUTH_WPA3_PSK;
-     }
-     else
-     {
-         wifi_config_sta.sta.threshold.authmode = WIFI_AUTH_WPA2_PSK;
-     }
- 
+     wifi_config_sta.sta.threshold.authmode = settings->sta_auth_threshold;
+
      static wifi_config_t wifi_config_ap =
      {
          .ap = {
@@ -329,55 +342,50 @@
      };
      wifi_config_ap.ap.channel = channel;
  
-     if(config_server_get_wifi_mode() == APSTA_MODE || (sta_ssid != 0 && sta_pass != 0))
+     if(settings->sta_enabled)
      {
-         if(sta_ssid == 0 && sta_pass == 0)
-         {
-             strcpy( (char*)wifi_config_sta.sta.ssid, (char*)config_server_get_sta_ssid());
-             strcpy( (char*)wifi_config_sta.sta.password, (char*)config_server_get_sta_pass());
-         }
-         else
-         {
-             strcpy( (char*)wifi_config_sta.sta.ssid, (char*)sta_ssid);
-             strcpy( (char*)wifi_config_sta.sta.password, (char*)sta_pass);
-         }
+         copy_field(wifi_config_sta.sta.ssid, sizeof(wifi_config_sta.sta.ssid), settings->sta_ssid);
+         copy_field(wifi_config_sta.sta.password, sizeof(wifi_config_sta.sta.password),
+                    settings->sta_password);
          ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_APSTA));
          ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_STA, &wifi_config_sta) );
          if(xwifi_handle == NULL)
          {
-             xTaskCreate(wifi_conn_task, "wifi_conn_task", 4096, (void*)AF_INET, 5, &xwifi_handle);
+             /* The core is the project's (SPEC N9); no affinity by default. */
+             xTaskCreatePinnedToCore(wifi_conn_task, "wifi_conn_task", 4096, (void*)AF_INET, 5,
+                                     &xwifi_handle, web_ota_core());
          }
      }
      else
      {
          ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
      }
- 
- 
- 
-     uint8_t derived_mac_addr[6] = {0};
-     ESP_ERROR_CHECK(esp_read_mac(derived_mac_addr, ESP_MAC_WIFI_SOFTAP));
-     sprintf((char *)wifi_config_ap.ap.ssid,"WiCAN_%02x%02x%02x%02x%02x%02x",
-             derived_mac_addr[0], derived_mac_addr[1], derived_mac_addr[2],
-             derived_mac_addr[3], derived_mac_addr[4], derived_mac_addr[5]);
-     strcpy( (char*)wifi_config_ap.ap.password, (char*)config_server_get_ap_pass());
- 
-     esp_err_t hostname_err = esp_netif_set_hostname(sta_netif, (char *)wifi_config_ap.ap.ssid);
+
+
+
+     copy_field(wifi_config_ap.ap.ssid, sizeof(wifi_config_ap.ap.ssid), settings->ap_ssid);
+     copy_field(wifi_config_ap.ap.password, sizeof(wifi_config_ap.ap.password),
+                settings->ap_password);
+
+     /* Kept here: the netif may keep the pointer it is given. */
+     snprintf(s_hostname, sizeof(s_hostname), "%s",
+              (settings->hostname != NULL) ? settings->hostname : "");
+     esp_err_t hostname_err = esp_netif_set_hostname(sta_netif, s_hostname);
      if (hostname_err == ESP_OK)
      {
-         ESP_LOGI(WIFI_TAG, "Hostname set to: %s", (char *)wifi_config_ap.ap.ssid);
+         ESP_LOGI(WIFI_TAG, "Hostname set to: %s", s_hostname);
      }
      else
      {
          ESP_LOGE(WIFI_TAG, "Failed to set hostname: %s", esp_err_to_name(hostname_err));
      }
-     
+
      /* The hotspot's address, which is also its gateway, and netmask are the
-      * board's (shared/boards SPEC B5 and section 2, "Per-model values"). */
+      * project's (SPEC N4); vtrux/wican hands it its board's. */
      esp_netif_ip_info_t ipInfo;
-     ESP_ERROR_CHECK(esp_netif_str_to_ip4(BOARD_AP_IP_ADDR, &ipInfo.ip));
-     ESP_ERROR_CHECK(esp_netif_str_to_ip4(BOARD_AP_IP_ADDR, &ipInfo.gw));
-     ESP_ERROR_CHECK(esp_netif_str_to_ip4(BOARD_AP_NETMASK, &ipInfo.netmask));
+     ESP_ERROR_CHECK(esp_netif_str_to_ip4(settings->ap_ip, &ipInfo.ip));
+     ESP_ERROR_CHECK(esp_netif_str_to_ip4(settings->ap_ip, &ipInfo.gw));
+     ESP_ERROR_CHECK(esp_netif_str_to_ip4(settings->ap_netmask, &ipInfo.netmask));
      esp_netif_dhcps_stop(ap_netif);
      esp_netif_set_ip_info(ap_netif, &ipInfo);
      esp_netif_dhcps_start(ap_netif);
