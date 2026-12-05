@@ -540,6 +540,61 @@ static void can_rx_task(void *pvParameters)
 	}
 }
 
+/*
+ * WI-FI (shared/web_ota N4; SPEC.md W4). vtrux/web_ota reads no storage, so
+ * this hands it config.json's values, as wifi_network.c read them before
+ * the move: the AP's channel (6 when unset), password and stock's
+ * "WiCAN_<softap MAC>" SSID, which is also the STA's host name; AP and STA
+ * in APSTA mode; the STA's SSID, password and WPA3 or WPA2; the AP's
+ * auto-disable; power saving while Bluetooth is configured on; the board's
+ * hotspot address and netmask (shared/boards B5). The STA's address goes to
+ * the config server, and each connect attempt waits until the device is
+ * awake, as before.
+ */
+static void wican_wifi_sta_got_ip(const char *ip)
+{
+	config_server_set_sta_ip((char *)ip);
+}
+
+static void wican_wifi_wait_awake(void)
+{
+	dev_status_wait_for_bits(DEV_AWAKE_BIT, portMAX_DELAY);
+}
+
+static void wican_wifi_start(void)
+{
+	static char ap_ssid[33];
+	uint8_t mac[6] = {0};
+	ESP_ERROR_CHECK(esp_read_mac(mac, ESP_MAC_WIFI_SOFTAP));
+	snprintf(ap_ssid, sizeof(ap_ssid), "WiCAN_%02x%02x%02x%02x%02x%02x",
+	         mac[0], mac[1], mac[2], mac[3], mac[4], mac[5]);
+
+	int8_t channel = config_server_get_ap_ch();
+	if(channel == -1)
+	{
+		channel = 6;
+	}
+
+	const wifi_network_settings_t settings = {
+		.ap_ssid            = ap_ssid,
+		.ap_password        = config_server_get_ap_pass(),
+		.ap_channel         = (uint8_t)channel,
+		.ap_ip              = BOARD_AP_IP_ADDR,
+		.ap_netmask         = BOARD_AP_NETMASK,
+		.sta_enabled        = (config_server_get_wifi_mode() == APSTA_MODE),
+		.sta_ssid           = config_server_get_sta_ssid(),
+		.sta_password       = config_server_get_sta_pass(),
+		.sta_auth_threshold = (config_server_get_sta_security() == WIFI_WPA3_PSK)
+		                      ? WIFI_AUTH_WPA3_PSK : WIFI_AUTH_WPA2_PSK,
+		.ap_auto_disable    = (config_server_get_ap_auto_disable() != 0),
+		.power_save         = (config_server_get_ble_config() != 0),
+		.hostname           = ap_ssid,
+		.sta_got_ip         = wican_wifi_sta_got_ip,
+		.wait_awake         = wican_wifi_wait_awake,
+	};
+	wifi_network_init(&settings);
+}
+
 void wican_init(void)
 {
 	dev_status_init();
@@ -682,7 +737,7 @@ void wican_start(void)
 //	}
 
 
-	wifi_network_init(NULL, NULL);
+	wican_wifi_start();
 	int32_t port = config_server_get_port();
 
 	if(port == -1)

@@ -19,6 +19,7 @@
 
 #include "freertos/FreeRTOS.h"
 #include "freertos/event_groups.h"
+#include "esp_err.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -39,11 +40,26 @@ extern "C" {
 
 #define OTA_HEALTH_ALL  (OTA_HEALTH_WIFI_AP | OTA_HEALTH_HTTPD)
 
+/*
+ * A PROJECT'S OWN BITS (shared/web_ota SPEC N10). A project may add bits of
+ * its own to the required set, from BIT3 up to BIT23 (an event group holds
+ * 24 bits), with ota_health_require() before ota_health_init(). It reports
+ * them with ota_health_report() like the component's own. Without it the
+ * required set is OTA_HEALTH_ALL, as before the move; gen-inhibit adds none.
+ */
+#define OTA_HEALTH_PROJECT_BITS  0x00FFFFF8u
+
 #ifndef OTA_HEALTH_TIMEOUT_MS
 #define OTA_HEALTH_TIMEOUT_MS  60000
 #endif
 
-/* Start the gate task. Call early in app_main, after dev_status_init(). */
+/* Add project bits to the required set, before ota_health_init(). After it:
+ * ESP_ERR_INVALID_STATE. No bits, or a bit outside OTA_HEALTH_PROJECT_BITS:
+ * ESP_ERR_INVALID_ARG. Nothing is added in either case. */
+esp_err_t ota_health_require(EventBits_t project_bits);
+
+/* Start the gate task. Call early in app_main, after dev_status_init(). Its
+ * core is web_ota_core() (SPEC N9). */
 void ota_health_init(void);
 
 /* Report a subsystem up. Safe to call before ota_health_init(). */
