@@ -14,10 +14,14 @@ The check's form is the charge-interposer reviewer's ruling of 2026-12-05
     window ("Interrupt wdt timeout", "abort() was called", a Guru
     Meditation line, ...) is a FAIL, not a pass;
   - through the restart guard: judged as bench_restart_stop.py judges a
-    software restart, on the stall's restart: phase NOACK, the charger-side
-    retries stop well before the bring-up; phase ACK, the MCP2515 keeps
-    acknowledging from the panic report to the boot. The can-fail is the
-    same USB chip-reset window (no guard runs), which must be SHOWN;
+    software restart, on every stall's restart, whatever the reason's
+    verdict (the reviewer, 2026-12-05, item B Q2): phase NOACK, the
+    charger-side retries stop well before the bring-up; phase ACK, the
+    MCP2515 keeps acknowledging from the panic report to the boot. The
+    panic report's time is its "Backtrace:" line (ESP-IDF's panic printer,
+    which the build keeps when its logs are compiled out); with none, the
+    ACK guard is VOID. The can-fail is the same USB chip-reset window (no
+    guard runs), which must be SHOWN;
   - the arms: S2500 and S1500, at least 5 cycles each. S1500 shows no
     reset, no boot, no panic report and no task watchdog line.
 
@@ -80,6 +84,7 @@ BRIDGE_TASK = "loopTask"
 WDT_CAPTION = "Task watchdog got triggered"
 OTHER_CAUSES = ("Interrupt wdt timeout", "abort() was called", "Guru Meditation Error",
                 "assert failed", "Stack canary watchpoint", "Brownout detector")
+PANIC_MARK = "Backtrace:"
 ANY_RESET = "rst:0x"
 SW_RESET = "rst:0xc"
 LT_LINE = "looptime t="
@@ -123,13 +128,14 @@ def long_window(m, can1, stamped):
         return w
     w["boot"] = bs[0]
     rsts = lines_in(stamped, t0, bs[0] + SERIAL_LAG_S, ANY_RESET)
+    p = first_line(stamped, ans[0], rsts[0][0] if rsts else bs[0] + SERIAL_LAG_S, PANIC_MARK)
+    w["start"] = p[0] if p else None
     if not rsts:
         w["faults"].append("no rst: line for the boot")
         w["verdict"], w["line"] = "VOID", "; ".join(w["faults"])
         return w
     r_t, r_ln = rsts[0]
     cap = first_line(stamped, t0, r_t, WDT_CAPTION)
-    w["start"] = cap[0] if cap else None
     others = [ln.strip() for c in OTHER_CAUSES for _h, ln in lines_in(stamped, t0, r_t, c)]
     named = cap is not None and any(
         ln.split("task_wdt:", 1)[-1].strip().startswith("- %s " % BRIDGE_TASK)
@@ -205,11 +211,13 @@ def judge_phase(marks, can1, stamped, chg=None, sends=None, echoes=None):
     for m in marks:
         lw = long_window(m, can1, stamped)
         out["reason"].append((lw["name"], lw["verdict"], lw["line"]))
-        if lw["verdict"] == "PASS":
+        if lw["boot"] is not None:
+            gw = {"name": lw["name"], "kind": "crash", "boot": lw["boot"],
+                  "start": lw["start"], "faults": []}
             if chg is not None:
-                v, ln = RS.judge_noack(lw, chg)
+                v, ln = RS.judge_noack(gw, chg)
             else:
-                v, ln = RS.judge_ack(lw, sends, echoes)
+                v, ln = RS.judge_ack(gw, sends, echoes)
             out["guard"].append((lw["name"], v, ln))
         if chg is not None:
             hw = hard_window(m, can1)
@@ -424,14 +432,15 @@ def self_test():
            (107.01, "E (5000) task_wdt:  - loopTask (CPU 1)"),
            (107.02, "E (5000) task_wdt: Tasks currently running:"),
            (107.03, "E (5000) task_wdt: CPU 1: loopTask"),
-           (107.04, "E (5000) task_wdt: Aborting.")]
+           (107.04, "E (5000) task_wdt: Aborting."),
+           (107.05, "Backtrace: 0x4200c11d:0x3fca0ad0 0x4200c872:0x3fca0af0")]
     good = ([(100.3, "ESP-ROM:esp32s3 rst:0x15 (USB_UART_CHIP_RESET)"),
              (105.0, "# STALL SENT S2500"), (105.01, answer(2500))] + wdt
             + [(107.6, "ESP-ROM:esp32s3 rst:0xc (RTC_SW_CPU_RST)"),
                (116.0, "# STALL SENT S1500"), (116.01, answer(1500))]
             + [(110.0 + k, "looptime t=%d n=1000 pass_us=900" % k) for k in range(12)])
     lw = long_window(m, can1, good)
-    check(lw["verdict"] == "PASS" and lw["boot"] == 107.4 and lw["start"] == 107.0,
+    check(lw["verdict"] == "PASS" and lw["boot"] == 107.4 and lw["start"] == 107.05,
           "long: task watchdog naming loopTask, then rst:0xc, one boot PASS -> %s %s"
           % (lw["verdict"], lw["line"]))
     check(short_window(m, can1, good)[0] == "PASS", "short: no reset and the board goes on PASS")
@@ -495,17 +504,32 @@ def self_test():
     ph_bad = judge_phase([m], can1, good, chg=nostop)
     check([v for _n, v, _l in ph_bad["guard"]] == ["FAIL"],
           "phase noack: retries to the boot FAIL the guard")
-    sends = [(107.0 + i * 0.002, True) for i in range(150)]
+    sends = [(107.0 + i * 0.002, True) for i in range(200)]
     echoes = [t for t, _ok in sends]
     ph_a = judge_phase([dict(m, name="ack 1")], can1, good, sends=sends, echoes=echoes)
     check([v for _n, v, _l in ph_a["guard"]] == ["PASS"] and not ph_a["hard"],
-          "phase ack: guard PASS from the task watchdog line to the boot, no hard window")
-    # sends before the task watchdog line not echoed: the window starts at it
-    early_sends = [(101.0 + i * 0.01, True) for i in range(500)]
+          "phase ack: guard PASS from the Backtrace line to the boot, no hard window")
+    # sends from the reset to the Backtrace line not echoed: the window starts at it
+    early_sends = [(101.0 + i * 0.01, True) for i in range(600)]
     ph_a3 = judge_phase([dict(m, name="ack 1")], can1, good, sends=early_sends + sends,
                         echoes=echoes)
     check([v for _n, v, _l in ph_a3["guard"]] == ["PASS"],
-          "phase ack: the window starts at the task watchdog line, not the reset")
+          "phase ack: the window starts at the Backtrace line, not the reset or the answer")
+    nobt = without(good, "Backtrace:")
+    check([v for _n, v, _l in judge_phase([dict(m, name="ack 1")], can1, nobt, sends=sends,
+                                          echoes=echoes)["guard"]] == ["VOID"]
+          and [v for _n, v, _l in judge_phase([m], can1, nobt, chg=chg)["guard"]] == ["PASS"],
+          "guard: no Backtrace line VOIDS the ack guard only")
+    # Q2: the guard is judged on every restart, whatever the reason's verdict
+    nowdt = without(good, "Task watchdog")
+    norst = without(good, "rst:0xc")
+    gv = [[v for _n, v, _l in judge_phase([m], can1, s, chg=c)["guard"]]
+          for s, c in ((nowdt, chg), (nowdt, nostop), (norst, nostop))]
+    check(gv == [["PASS"], ["FAIL"], ["FAIL"]],
+          "guard: judged after a reason FAIL (PASS, FAIL) and a reason VOID with a boot -> %s"
+          % gv)
+    check(judge_phase([m], rnd(100.5), good, chg=chg)["guard"] == [],
+          "guard: not judged when the stall did not restart the board")
     ph_a2 = judge_phase([dict(m, name="ack 1")], can1, good, sends=sends, echoes=echoes[:20])
     check([v for _n, v, _l in ph_a2["guard"]] == ["FAIL"], "phase ack: echoes stop FAIL")
     check(overall(ph_n, ph_a) == "PASS", "overall: all met PASS")
@@ -513,7 +537,6 @@ def self_test():
     early = retries(98.0, 99.0) + retries(100.6, 106.9)
     ph_ns = judge_phase([m], can1, good, chg=early)
     check(overall(ph_ns, ph_a) == "VOID", "overall: the can-fail not shown is VOID")
-    nowdt = without(good, "Task watchdog")
     check(overall(judge_phase([m], can1, nowdt, chg=early), ph_a) == "FAIL",
           "overall: a reason FAIL FAILS even with the can-fail not shown")
     ph_sf = judge_phase([m], can1 + rnd(118.0), good, chg=chg)
@@ -566,9 +589,13 @@ MUTANTS = [
     ("overall: a VOID passes", "all(v == \"PASS\" for v in reason + short + guard)",
      "all(v in (\"PASS\", \"VOID\") for v in reason + short + guard)"),
     ("phase: the ack guard from the reset, not the panic",
-     "                v, ln = RS.judge_ack(lw, sends, echoes)",
-     "                v, ln = RS.judge_ack(dict(lw, start=m[\"reset\"]), sends, echoes)"),
-    ("phase: the guard not judged", "        if lw[\"verdict\"] == \"PASS\":", "        if False:"),
+     "                v, ln = RS.judge_ack(gw, sends, echoes)",
+     "                v, ln = RS.judge_ack(dict(gw, start=m[\"reset\"]), sends, echoes)"),
+    ("phase: the guard not judged", "        if lw[\"boot\"] is not None:", "        if False:"),
+    ("phase: the guard judged only after a reason PASS (Q2)",
+     "        if lw[\"boot\"] is not None:", "        if lw[\"verdict\"] == \"PASS\":"),
+    ("long: the ack window from the answer, not the Backtrace line",
+     "    w[\"start\"] = p[0] if p else None", "    w[\"start\"] = ans[0]"),
 ]
 
 
