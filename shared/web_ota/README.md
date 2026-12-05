@@ -2,7 +2,7 @@
 
 The shared HTTP server, OTA upload, reboot endpoint, Wi-Fi bring-up and
 boot health gate, as one ESP-IDF component, `vtrux/web_ota`, to `SPEC.md`
-(N1-N14). It holds no protocol code and no CAN call, names no board and
+(N1-N15). It holds no protocol code and no CAN call, names no board and
 reads no storage. `vtrux/wican` uses it for the WiCAN; any ESP project may
 use it directly.
 
@@ -21,7 +21,7 @@ bits). N11's four fixes are later commits of their own.
 
 | File | What | Owner |
 |---|---|---|
-| `SPEC.md`, `VALIDATION.md` | the component's spec, N1 to N14, and why each requirement is written as it is | the reviewers: the reviewer whose project needs a change drafts it, the user rules, the other reviewer reads it before merge |
+| `SPEC.md`, `VALIDATION.md` | the component's spec, N1 to N15, and why each requirement is written as it is | the reviewers: the reviewer whose project needs a change drafts it, the user rules, the other reviewer reads it before merge |
 | `README.md` | this file | the reviewers for the ownership rows, the implementors for the rest |
 | `web_ota.h`, `web_ota.c` | the server's start, restart and stop (`web_ota_server_start()`, `_restart()`, `_stop()`); the project's hooks, one call per hook with its count, and the handler table as the component's 2 handlers plus every count (N5); the upload gate (`web_ota_register_gate()`, N6); the OTA upload, `POST /upload/ota.bin`, with W12, W13, W14 and W16 (N7); the reboot endpoint, `POST /system_reboot` (N8); the 2 s restart timer both use, `web_ota_restart_later()`, the one place a later restart callback goes (N14); the core for the server and the other two tasks, `web_ota_set_core()` (N9); the multipart start reader, exported for a project's own upload (`web_ota_multipart_start_read()`) | the implementor of the project that needs the change |
 | `wifi_network.h`, `wifi_network.c` | Wi-Fi bring-up, AP only or AP and STA, from the project's `wifi_network_settings_t` (N4), with the driver's configuration in RAM (`WIFI_STORAGE_RAM`); the AP's start is reported to the health gate | the same |
