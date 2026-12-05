@@ -48,6 +48,27 @@ MUTANTS = [
      '        "unit_why": why,\n        "unit": expect_device_id,\n'),
     ("image_facts reads no elf_sha256", 'version, elf = desc["version"], desc["elf_sha256"]',
      'version, elf = desc["version"], None'),
+    # the phone carries the host (2026-12-04, B27 on madhouse-debian)
+    ("connected_bssid ignores the phone", "    if adb:\n        return phone_bssid(adb, run)\n",
+     "    if False:\n        return phone_bssid(adb, run)\n"),
+    ("an unusable block falls back to nmcli",
+     "    adb, why = phone_settings(os.environ if environ is None else environ)\n    if why:\n        return None, why\n",
+     "    adb, why = phone_settings(os.environ if environ is None else environ)\n"),
+    ("phone_settings takes any wifi as the phone", '    if cfg.get("wifi") != "adb":\n        return None, None\n', ""),
+    ("phone_bssid ignores not connected", "    if not RE_PHONE_CONNECTED.search(out):\n", "    if False:\n"),
+    ("phone_bssid takes the first of two", "    if len(found) == 1:\n", "    if found:\n"),
+    ("phone_bssid ignores adb's exit code", '        return None, "adb exit %s" % r.returncode\n', "        pass\n"),
+    ("phone_bssid names the adb argv", '        return None, "adb failed (%s)" % type(e).__name__\n',
+     '        return None, "adb failed (%s) %s" % (type(e).__name__, adb)\n'),
+    ("read_after never selects", "        if select is not None:\n            try:\n                ok, why = select()",
+     "        if False:\n            try:\n                ok, why = select()"),
+    ("read_after keeps no rejoin", '            rejoins.append({"after_try": i + 1, "ok": bool(ok), "why": str(why)[:200]})\n',
+     "            pass\n"),
+    ("read_after stops at a select that raises", '                ok, why = False, "select raised %s" % type(e).__name__\n',
+     "                return None, rejoins\n"),
+    ("read_after has no gap", "        sleep(AFTER_GAP_S)\n", ""),
+    ("_do_ota hands no rejoin to read_after", "read_after(args.expect_device_id, select)",
+     "read_after(args.expect_device_id)"),
 ]
 
 

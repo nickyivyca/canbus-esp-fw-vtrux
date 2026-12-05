@@ -139,7 +139,13 @@ PHASES
     ... --phase fault
     ... --phase restore --phase verify
 
-Run from the repo root. The host must be joined to the WiCAN's SoftAP.
+Run from the repo root. The host must be joined to the WiCAN's SoftAP, or reach it through
+the phone (madhouse-debian, 2026-12-04): with GI_OTA_SETTINGS (the suite's settings.ota
+block) choosing the phone (wifi "adb"), the unit row reads the phone's BSSID over adb
+(phone_bssid), and after each OTA's boots the page reads re-select the hotspot through
+gi_wifi (read_after), as wican_reboot.py does. The console capture (serial_boot_log.py)
+holds the test-only images' config.json at info, credentials included: it stays in the run
+folder and is never printed, quoted or committed (gen-inhibit reviewer, 2026-12-04).
 """
 
 import argparse
@@ -865,16 +871,68 @@ def esptool_unit(res):
 
 
 BSSID_LINUX = ["nmcli", "-t", "-e", "yes", "-f", "ACTIVE,BSSID", "device", "wifi", "list", "--rescan", "no"]
+RE_PHONE_CONNECTED = re.compile(r'^Wifi is connected to "', re.M)
+RE_PHONE_BSSID = re.compile(r"\bBSSID:\s*([0-9a-fA-F]{2}(?::[0-9a-fA-F]{2}){5})\b")
 
 
-def connected_bssid(run=subprocess.run, platform=None):
+def phone_settings(environ):
+    """(adb argv prefix, None) when GI_OTA_SETTINGS (the suite's settings.ota block) chooses the
+    phone (wifi "adb"); (None, None) when it is unset or chooses the host's own Wi-Fi; (None,
+    why) when it is set but not usable. The adb serial is never in why."""
+    raw = (environ.get("GI_OTA_SETTINGS") or "").strip()
+    if not raw:
+        return None, None
+    try:
+        cfg = json.loads(raw)
+    except ValueError:
+        return None, "GI_OTA_SETTINGS is not JSON"
+    if not isinstance(cfg, dict):
+        return None, "GI_OTA_SETTINGS is not an object"
+    if cfg.get("wifi") != "adb":
+        return None, None
+    serial = cfg.get("adb_serial")
+    if not (isinstance(serial, str) and serial.strip()):
+        return None, "GI_OTA_SETTINGS chooses the phone (wifi adb) but has no adb_serial"
+    return [cfg.get("adb") or "adb", "-s", serial.strip()], None
+
+
+def phone_bssid(adb, run=subprocess.run):
+    """(bssid, None): the BSSID of the access point the phone is joined to, from `adb shell cmd
+    wifi status` (its WifiInfo line), as 12 lower-case hex digits; or (None, why) when the
+    phone is not connected, adb fails, or there is not exactly one. Value-blind, as below."""
+    try:
+        r = run(adb + ["shell", "cmd wifi status"], capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError) as e:
+        return None, "adb failed (%s)" % type(e).__name__
+    if getattr(r, "returncode", 0) != 0:
+        return None, "adb exit %s" % r.returncode
+    out = r.stdout or ""
+    if not RE_PHONE_CONNECTED.search(out):
+        return None, "the phone's Wi-Fi is not connected"
+    found = sorted(set(re.sub(r"[^0-9a-f]", "", m.lower()) for m in RE_PHONE_BSSID.findall(out)))
+    if len(found) == 1:
+        return found[0], None
+    return None, "%d BSSIDs read from the phone, not one" % len(found)
+
+
+def connected_bssid(run=subprocess.run, platform=None, environ=None):
     """(bssid, None): the BSSID of the access point this host is joined to, as 12 lower-case
     hex digits; or (None, why) when there is not exactly one. It is the unit's SoftAP MAC,
     so it is never printed or recorded (reviewer, 2026-10-25). Windows: `netsh wlan show
     interfaces`. Elsewhere (2026-11-12, the reviewer's Linux leftovers item 6): nmcli's
     terse list of access points, the active ones only (BSSID_LINUX; nmcli escapes the
     BSSID's colons with '\\'); not yet run against a real adapter, since madhouse-debian
-    has none until its USB one arrives."""
+    has none until its USB one arrives.
+
+    THE PHONE (2026-12-04, B27 on madhouse-debian): when GI_OTA_SETTINGS chooses the phone
+    (wifi "adb"), the host reaches the WiCAN through the phone's /32 route and has no Wi-Fi
+    of its own, so the BSSID is the phone's (phone_bssid), whatever the platform. A set but
+    unusable block fails closed."""
+    adb, why = phone_settings(os.environ if environ is None else environ)
+    if why:
+        return None, why
+    if adb:
+        return phone_bssid(adb, run)
     win = (platform or sys.platform) == "win32"
     tool = "netsh" if win else "nmcli"
     try:
@@ -1034,6 +1092,40 @@ def reboot_check(label, good_sha):
         return {"verdict": "FAIL", "found_sha": None, "detail": "no reboot record: %s" % e}
 
 
+AFTER_TRIES = 24
+AFTER_GAP_S = 5.0
+
+
+def read_after(expect_device_id, select=None, state=None, sleep=None):
+    """(the device's state after the OTA's boots, or None; the rejoins): device_state() up to
+    AFTER_TRIES times, AFTER_GAP_S apart.
+
+    THE HOTSPOT'S REJOIN (2026-12-04, B27 on madhouse-debian): the OTA's boots take the
+    WiCAN's hotspot down, and the phone that carries madhouse-debian to it is never left to
+    rejoin by itself. So with GI_OTA_SETTINGS set, each failed read is followed by the
+    rejoin wican_reboot.py uses, gi_wifi.select on that block (wican_reboot.hotspot_select),
+    before the next try. Without the variable there is no select, as before: a host whose own
+    Wi-Fi rejoins. A set but unusable block raises gi_wifi.Refused, before the OTA (_do_ota
+    builds the select first). Each rejoin is kept: after which try, ok, and why (masked by
+    gi_wifi)."""
+    state = state or device_state
+    sleep = sleep or time.sleep
+    rejoins = []
+    for i in range(AFTER_TRIES):
+        try:
+            return state(expect_device_id), rejoins
+        except Exception:      # noqa: BLE001  no page yet: the device is booting or the phone is off it
+            pass
+        if select is not None:
+            try:
+                ok, why = select()
+            except Exception as e:      # noqa: BLE001
+                ok, why = False, "select raised %s" % type(e).__name__
+            rejoins.append({"after_try": i + 1, "ok": bool(ok), "why": str(why)[:200]})
+        sleep(AFTER_GAP_S)
+    return None, rejoins
+
+
 def _do_ota(args, label, image, watch_s, good_sha=None, reboot=False):
     """Shared body of the control, fault and restore phases.
 
@@ -1049,6 +1141,13 @@ def _do_ota(args, label, image, watch_s, good_sha=None, reboot=False):
     if not facts.get("exists"):
         log("  FAIL: image missing: %s" % image)
         return {"verdict": "FAIL", "why": "image missing", "image": facts}, 1
+
+    import wican_reboot
+    try:
+        select, rejoin_how = wican_reboot.hotspot_select()
+    except Exception as e:      # noqa: BLE001  gi_wifi.Refused, or a core that cannot be loaded
+        log("  FAIL: GI_OTA_SETTINGS: %s: nothing sent" % e)
+        return {"verdict": "FAIL", "why": "the hotspot rejoin settings: %s" % e, "image": facts}, 1
 
     before = device_state(args.expect_device_id)
     pre = ota_precondition(before)
@@ -1102,13 +1201,7 @@ def _do_ota(args, label, image, watch_s, good_sha=None, reboot=False):
             log("    [%7s] %s" % ("%.1f" % e["t"] if e["t"] is not None else "-",
                                   json.dumps(e, sort_keys=True)))
 
-    after = None
-    for _ in range(24):
-        try:
-            after = device_state(args.expect_device_id)
-            break
-        except Exception:
-            time.sleep(5.0)
+    after, rejoins = read_after(args.expect_device_id, select)
     log("  after  elf_sha256=%s uptime_ms=%s"
         % (((after or {}).get("elf_sha256") or "")[:16], (after or {}).get("uptime_ms")))
 
@@ -1121,6 +1214,7 @@ def _do_ota(args, label, image, watch_s, good_sha=None, reboot=False):
     log("  boots (ROM banners): %d, at %s, slots said %s, bootloader lines %s"
         % (len(bs), [b["t"] for b in bs], [b["slot"] for b in bs], [b["bootloader_lines"] for b in bs]))
     return ({"image": facts, "good_elf_sha256": good_sha, "before": before, "after": after,
+             "rejoin": rejoin_how, "rejoins": rejoins,
              "reboot": rb, "push": push, "serial": os.path.relpath(serial_path, "."),
              "events": ev, "boots": bs}, 0)
 
