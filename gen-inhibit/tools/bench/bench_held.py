@@ -21,6 +21,7 @@ names 'free' as the holder" with the runner holding the lock in the log.
 import importlib.util
 import os
 import sys
+import threading
 
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
@@ -36,19 +37,21 @@ def use_core():
         return None, "%s: %s" % (type(e).__name__, e)
 
 
+_LOAD_LOCK = threading.RLock()     # core_pin(): one load at a time (test_load_race.py)
+
+
 def core_pin():
-    """gi_core_pin: the one already imported, else loaded by file from beside this file."""
-    mod = sys.modules.get("gi_core_pin")
-    if mod is None:
-        spec = importlib.util.spec_from_file_location(
-            "gi_core_pin", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gi_core_pin.py"))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["gi_core_pin"] = mod
-        try:
+    """gi_core_pin: the one already imported, else loaded by file from beside this file.
+    It goes into sys.modules only once it has run, under _LOAD_LOCK, so no thread gets it
+    half loaded (test_load_race.py)."""
+    with _LOAD_LOCK:
+        mod = sys.modules.get("gi_core_pin")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location(
+                "gi_core_pin", os.path.join(os.path.dirname(os.path.abspath(__file__)), "gi_core_pin.py"))
+            mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-        except BaseException:
-            sys.modules.pop("gi_core_pin", None)
-            raise
+            mod = sys.modules.setdefault("gi_core_pin", mod)
     return mod
 
 

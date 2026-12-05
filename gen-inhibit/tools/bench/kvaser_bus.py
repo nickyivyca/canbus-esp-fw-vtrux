@@ -201,6 +201,7 @@ import json
 import os
 import re
 import sys
+import threading
 import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -269,19 +270,21 @@ def _gi_paths():
     return _gi_paths_mod
 
 
+_LOAD_LOCK = threading.RLock()     # _core_pin(): one load at a time (test_load_race.py)
+
+
 def _core_pin():
     """gi_core_pin: the one already imported, else loaded by file from beside this file (a
-    process that loaded this module by file need not have this folder on sys.path; _gi_paths)."""
-    mod = sys.modules.get("gi_core_pin")
-    if mod is None:
-        spec = importlib.util.spec_from_file_location("gi_core_pin", os.path.join(HERE, "gi_core_pin.py"))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["gi_core_pin"] = mod
-        try:
+    process that loaded this module by file need not have this folder on sys.path; _gi_paths).
+    It goes into sys.modules only once it has run, under _LOAD_LOCK, so no thread gets it
+    half loaded (test_load_race.py)."""
+    with _LOAD_LOCK:
+        mod = sys.modules.get("gi_core_pin")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("gi_core_pin", os.path.join(HERE, "gi_core_pin.py"))
+            mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-        except BaseException:
-            sys.modules.pop("gi_core_pin", None)
-            raise
+            mod = sys.modules.setdefault("gi_core_pin", mod)
     return mod
 
 

@@ -38,20 +38,21 @@ CORE_PIN = os.path.join(HERE, "bench", "gi_core_pin.py")
 CORE_NAME = "_gi_vbus_gi_core_pin"   # its own name, so no other gi_core_pin is taken
 
 
+_LOAD_LOCK = threading.RLock()     # _core_pin(): one load at a time (test_load_race.py)
+
+
 def _core_pin():
-    """bench/gi_core_pin.py beside this file, loaded by file as CORE_NAME."""
-    mod = sys.modules.get(CORE_NAME)
-    if mod is not None:
-        return mod
-    spec = importlib.util.spec_from_file_location(CORE_NAME, CORE_PIN)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[CORE_NAME] = mod
-    try:
+    """bench/gi_core_pin.py beside this file, loaded by file as CORE_NAME. It goes into
+    sys.modules only once it has run, under _LOAD_LOCK, so no thread gets it half loaded
+    (test_load_race.py)."""
+    with _LOAD_LOCK:
+        mod = sys.modules.get(CORE_NAME)
+        if mod is not None:
+            return mod
+        spec = importlib.util.spec_from_file_location(CORE_NAME, CORE_PIN)
+        mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-    except BaseException:
-        sys.modules.pop(CORE_NAME, None)
-        raise
-    return mod
+        return sys.modules.setdefault(CORE_NAME, mod)
 
 
 _LOCK = threading.Lock()
