@@ -24,6 +24,12 @@ failed  (failed_upload_probe.py's record, and the e4 run of the arm after it):
           - elf_sha256 unchanged, uptime continuous, bus_violations unchanged;
           - the arm after it works: the e4 run's witness has the device answering.
 
+Diag pages before the first schema page in the witness: `armed` reads diag pages
+(its diag-silence check), so such a page makes its verdict ERROR. `failed` has no
+check that reads a diag page, so it reports them as the fact diag_pre_schema (the
+count and the first times), not ERROR; any other undecodable page is still ERROR
+(the gen-inhibit reviewer, 2026-12-05).
+
     py -3.14 batch3_bench_judge.py armed <ota_armed_*.json>
     py -3.14 batch3_bench_judge.py failed <failed_upload_*.json> <e4 run .json of the arm after>
 Run from the reverse-it root. Tested by test_batch3_bench_judge.py.
@@ -180,7 +186,7 @@ def judge_failed(rec, frames_after, arm_post_after):
     v.check("bus_violations unchanged", "bus_violations" in pb and pb.get("bus_violations") == pz.get("bus_violations"),
             "%s -> %s" % (pb.get("bus_violations"), pz.get("bus_violations")))
     c = J.Ctx(frames_after, [arm_post_after], identity=rec.get("decoder"))
-    J.diag_errors(c, v)
+    J.diag_errors(c, v, reads_diag=False)   # no check here reads a diag page
     n = len(c.dev_answering(arm_post_after["t_ret"], float("inf")))
     v.check("the arm after it works (the device answers the VCM)", n >= MIN_ANSWERS, "%d answers" % n)
     v.facts.update({"kind": kind, "verdict": rec.get("bench_flash_verdict"), "predicted": PREDICTED[kind],

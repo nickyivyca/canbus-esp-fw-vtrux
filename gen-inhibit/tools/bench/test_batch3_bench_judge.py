@@ -45,6 +45,17 @@ def wire(live_from=1.0, silent=None, diag_gap=None, t_end=19.5):
     return s.f
 
 
+def pre_schema(frames, t=0.2):
+    """The wire with one 0x7F9 page at t, before the first schema page (0x7F3 at 0.33)."""
+    return sorted(frames + [(t, 0x7F9, T.enc(T.J.DIAG, 0x7F9))], key=lambda x: x[0])
+
+
+class FakeCtx(object):
+    """Just what diag_errors reads."""
+    def __init__(self, undecodable):
+        self.undecodable, self.diag_summary = undecodable, {"undecodable": len(undecodable)}
+
+
 def page(t, mode=3, worker="armed", boot=-100.0, sha=SHA, viol=0, tx_from=1.0, **kw):
     p = {"mode": mode, "worker": worker, "uptime_ms": int((t - boot) * 1000), "elf_sha256": sha,
          "bus_violations": viol, "tx_ok": int((t - tx_from) * RATE) if mode == 3 and t >= tx_from else 0}
@@ -183,6 +194,25 @@ def main():
     r = B.judge_failed(failed_rec(edit=lambda t, p: dict(p, worker="armed", mode=3) if t < 5.0 else p), WA, ARM)
     check("failed: not IDLE before the upload: INCONCLUSIVE", r["verdict"] == "INCONCLUSIVE")
 
+    # Diag pages before the first schema page (the gen-inhibit reviewer, 2026-12-05).
+    WP = pre_schema(wire())
+    r = B.judge_failed(failed_rec(), WP, ARM)
+    check("pre-schema: failed with a page before the first schema page is AS SPECIFIED, no ERROR, "
+          "the page a fact", r["verdict"] == "AS SPECIFIED" and not r["errors"]
+          and r["facts"].get("diag_pre_schema") == {"count": 1, "first": ["0.200 0x7F9"]},
+          (r["verdict"], r["errors"], r["facts"].get("diag_pre_schema")))
+    r = B.judge_failed(failed_rec(), WA, ARM)
+    check("pre-schema: failed with none has no such fact", "diag_pre_schema" not in r["facts"], r["facts"])
+    r = B.judge_armed(armed_rec(), WP, armed_rows(), ARM)
+    check("pre-schema: armed with a page before the first schema page is still ERROR",
+          r["verdict"] == "ERROR" and r["errors"] and B.J.PRE_SCHEMA in r["errors"][0]["detail"],
+          (r["verdict"], r["errors"]))
+    v = B.J.Verdict()
+    B.J.diag_errors(FakeCtx([(0.2, 0x7F9, B.J.PRE_SCHEMA), (0.4, 0x7F8, "another reason")]), v, reads_diag=False)
+    check("pre-schema: with reads_diag=False another undecodable page is still an ERROR",
+          len(v.errors) == 1 and "another reason" in v.errors[0][1] and B.J.PRE_SCHEMA not in v.errors[0][1]
+          and v.facts.get("diag_pre_schema", {}).get("count") == 1, (v.errors, v.facts))
+
     clock = {"t": 0.0}
     seq = [{"mode": 0}, {"mode": 3, "tx_ok": 5}, {"mode": 3, "tx_ok": 40}]
     got = O.wait_live(10, read=lambda: seq.pop(0) if seq else {"mode": 3, "tx_ok": 99},
@@ -237,6 +267,14 @@ MUTANTS = [
     ("batch3_bench_judge.py", "IDLE-before precondition dropped",
      '           before and before[-1]["page"].get("worker") == "idle" and before[-1]["page"].get("mode") == 0,',
      "           True,"),
+    ("batch3_bench_judge.py", "armed: pre-schema pages a fact, not ERROR",
+     "    J.diag_errors(c, v)\n", "    J.diag_errors(c, v, reads_diag=False)\n"),
+    ("batch3_bench_judge.py", "failed: pre-schema pages ERROR again",
+     "    J.diag_errors(c, v, reads_diag=False)", "    J.diag_errors(c, v)"),
+    ("interlock_judge.py", "pre-schema pages dropped with no fact",
+     '            v.facts["diag_pre_schema"] = {"count": len(pre),', '            {"count": len(pre),'),
+    ("interlock_judge.py", "every undecodable page a fact, none an ERROR",
+     "        bad = [u for u in bad if u[2] != PRE_SCHEMA]\n", "        bad = []\n"),
     ("ota_armed_bench.py", "wait_live takes any mode-3 page",
      'isinstance(pg.get("tx_ok"), int) and pg["tx_ok"] >= LIVE_TX:', "True:"),
 ]
@@ -254,7 +292,7 @@ def mutants():
         d = os.path.join(base, "m%d" % n)
         gi_paths.remove_tree(d)
         os.makedirs(d)
-        for f in ("batch3_bench_judge.py", "ota_armed_bench.py"):
+        for f in ("batch3_bench_judge.py", "ota_armed_bench.py", "interlock_judge.py"):
             shutil.copy(os.path.join(HERE, f), d)
         open(os.path.join(d, fname), "w", encoding="utf-8").write(src.replace(old, new))
         shutil.copy(os.path.abspath(__file__), d)
