@@ -387,6 +387,24 @@ static void test_failed_begin(void)
     CHECK(upload() == ESP_FAIL);
     CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
     CHECK(failed_calls == 1 && S.written == 0);
+    CHECK(S.aborts == 0);               /* no handle given, nothing to end */
+}
+
+static void test_failed_begin_frees_its_record(void)
+{
+    /* N11 item 1: a begin that fails after making its update record (v5.4.2,
+     * a failed erase) has that record ended too. */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    S.begin_ret = ESP_ERR_INVALID_ARG;
+    S.begin_fails_after_record = true;
+    CHECK(upload() == ESP_FAIL);
+    CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
+    CHECK(S.open == 0);
+    CHECK(S.aborts == 1);
+    CHECK(failed_calls == 1 && S.written == 0);
 }
 
 static void test_too_large(void)
@@ -435,6 +453,7 @@ int main(void)
     test_three_timeouts_do_not_drop();
     test_malformed_start();
     test_failed_begin();
+    test_failed_begin_frees_its_record();
     test_too_large();
     test_multipart_start_for_projects();
     printf("test_web_ota: %d checks, %d failed: %s\n", checks, failures, failures ? "FAIL" : "PASS");

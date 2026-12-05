@@ -233,6 +233,12 @@ esp_err_t esp_ota_begin(const esp_partition_t *p, size_t size, esp_ota_handle_t 
     stub_log("esp_ota_begin 0x%zx", size);
     if (S.begin_ret != ESP_OK)
     {
+        if (S.begin_fails_after_record)
+        {
+            /* as ESP-IDF v5.4.2's esp_ota_begin() when its erase fails */
+            S.open = 1;
+            *out = 7;
+        }
         return S.begin_ret;
     }
     S.open = 1;

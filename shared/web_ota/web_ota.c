@@ -435,6 +435,17 @@ static esp_err_t upload_post_body(httpd_req_t *req, bool *succeeded)
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "esp_ota_begin failed (%s)", esp_err_to_name(err));
+        /*
+         * SPEC N11 item 1: esp_ota_begin() can fail after it has made its
+         * update record and given its handle (ESP-IDF v5.4.2: a failed erase
+         * of a sized start), so a refused start ends that record too and
+         * leaks nothing. The handle is still 0 if none was given; ESP-IDF's
+         * handles start at 1.
+         */
+        if (update_handle != 0)
+        {
+            esp_ota_abort(update_handle);
+        }
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "esp_ota_begin failed");
         return ESP_FAIL;
     }

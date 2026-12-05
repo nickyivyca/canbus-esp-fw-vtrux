@@ -96,6 +96,9 @@ MUTANTS = [
      "            if (nl2[1] != '\\r' || nl2[2] != '\\n')\n", "            if (0)\n"),
     ("size limit gone", WO,
      "    if (req->content_len > MAX_FILE_SIZE)\n", "    if (0)\n"),
+    # N11's fixes
+    ("N11.1 a failed begin's record not ended", WO,
+     "        if (update_handle != 0)\n        {\n            esp_ota_abort(update_handle);\n        }\n", ""),
     # N10: the health gate
     ("project bits ignored", OH,
      "    s_required |= project_bits;\n", "    (void)project_bits;\n"),
