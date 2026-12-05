@@ -1,11 +1,14 @@
 # vtrux/wican: the stock WiCAN code as one component (SPEC.md W1). A project
 # takes it at a pinned tag through the Component Manager, with vtrux/can_port,
 # whose stock calls on port 0 are the CAN functions this component's files
-# call (W3), and supplies app_main (W4).
-set(srcs "wican.c" "comm_server.c" "config_server.c" "slcan.c" "wifi_network.c" "wc_uart.c" "elm327.c" "mqtt.c" "sleep_mode.c" "autopid.c" "expression_parser.c" "wc_mdns.c" "wc_timer.c" "dev_status.c" "ota_health.c" "hw_config.c")
+# call (W3), and supplies app_main (W4). The HTTP server's start, the OTA
+# upload, the reboot endpoint, Wi-Fi bring-up and the health gate are
+# vtrux/web_ota's since 2026-12-04 (W1; shared/web_ota N1), which the project
+# takes at the same tag and this component requires.
+set(srcs "wican.c" "comm_server.c" "config_server.c" "slcan.c" "wc_uart.c" "elm327.c" "mqtt.c" "sleep_mode.c" "autopid.c" "expression_parser.c" "wc_mdns.c" "wc_timer.c" "dev_status.c" "hw_config.c")
 # Not built, as in stock: ftp.c, gvret.c, realdash.c, led.c and
 # homepage_full.html (W1).
-set(requires   hal soc esp_timer esp_wifi nvs_flash fatfs vfs driver esp-tls esp_adc esp_eth log app_update esp_http_server spiffs freertos mqtt json debug_logs can_port)
+set(requires   hal soc esp_timer esp_wifi nvs_flash fatfs vfs driver esp-tls esp_adc esp_eth log app_update esp_http_server spiffs freertos mqtt json debug_logs can_port web_ota)
 
 # THE SWITCHES (W6, W7) are CMake options of this component, on by default, as
 # upstream. A project sets one off in its top-level CMakeLists.txt, before
@@ -104,36 +107,6 @@ message(STATUS "vtrux/wican: SLCAN_COMMANDS=${WICAN_SLCAN_COMMANDS} "
                "AUTOPID=${WICAN_FEATURE_AUTOPID} "
                "REALDASH=${WICAN_FEATURE_REALDASH}, board ${wican_boards}")
 
-# ROLLBACK REHEARSAL BUILD (W7), test-only, off by default -- an image that
-# deliberately fails its health gate:
-#
-#   idf.py -B build-otafault -DOTA_HEALTH_FAULT_INJECT=1 build
-#
-# A bare `idf.py -D` sets a CMake cache variable, not a preprocessor macro, so
-# without this forwarding ota_health.c's hook stays at 0 and the build is an
-# ordinary image with no fault in it, silently: a rehearsal that reports "it
-# did not roll back" about an image that was never faulty.
-#
-# The value is the BIT MASK of subsystems whose report is suppressed
-# (OTA_HEALTH_WIFI_AP = 1, OTA_HEALTH_HTTPD = 2, from ota_health.h).
-#
-# SUPPRESS EXACTLY ONE. The gate then logs `have 0x02, need 0x03 (missing 0x01)`,
-# which separates a gate that waited for a specific missing bit from a gate that
-# received nothing at all. Suppress both and `have 0x00` is equally consistent
-# with an event group that never worked.
-#
-# IT SUPPRESSES THE REPORT, NOT THE SUBSYSTEM. ota_health_report() is
-# intercepted at its entry; the SoftAP and the HTTP server are already up, so a
-# fault-injected image stays reachable over HTTP for its whole gate window and
-# after it, and can be replaced over the air.
-#
-# The image name is the project's: a project marks a fault build in it from
-# the same cache variable in its top-level CMakeLists.txt. Never flash a build
-# configured this way to a vehicle.
-if(OTA_HEALTH_FAULT_INJECT)
-    target_compile_definitions(${COMPONENT_LIB} PRIVATE
-        OTA_HEALTH_FAULT_INJECT=${OTA_HEALTH_FAULT_INJECT})
-    message(STATUS "vtrux/wican: ota_health FAULT INJECTION ENABLED, mask "
-                   "${OTA_HEALTH_FAULT_INJECT} -- this image is built to fail "
-                   "its health gate and roll back")
-endif()
+# The rollback rehearsal's fault hook, OTA_HEALTH_FAULT_INJECT (W7), moved with
+# ota_health.c to vtrux/web_ota (shared/web_ota N10), whose CMakeLists.txt
+# forwards it.

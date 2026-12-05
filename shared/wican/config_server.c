@@ -70,6 +70,7 @@
 #include "esp_app_desc.h"
 #include "ota_health.h"
 #include "wican.h"
+#include "web_ota.h"
 #include "can.h"
 #include "sleep_mode.h"
 #include "autopid.h"
@@ -114,22 +115,19 @@ static char can_datarate_str[11][7] = {
 
 const char device_config_default[] = "{\"wifi_mode\":\"AP\",\"ap_ch\":\"6\",\"sta_ssid\":\"MeatPi\",\"sta_pass\":\"TomatoSauce\",\"sta_security\":\"wpa3\",\"can_datarate\":\"500K\",\"can_mode\":\"normal\",\"port_type\":\"tcp\",\"port\":\"3333\",\"ap_pass\":\"@meatpi#\",\"protocol\":\"slcan\",\"ble_pass\":\"123456\",\"ble_status\":\"disable\",\"sleep_status\":\"disable\",\"sleep_volt\":\"13.1\",\"wakeup_volt\":\"13.5\",\"batt_alert\":\"disable\",\"batt_alert_ssid\":\"MeatPi\",\"batt_alert_pass\":\"TomatoSauce\",\"batt_alert_volt\":\"11.0\",\"batt_alert_protocol\":\"mqtt\",\"batt_alert_url\":\"mqtt://mqtt.eclipseprojects.io\",\"batt_alert_port\":\"1883\",\"batt_alert_topic\":\"CAR1/voltage\",\"batt_mqtt_user\":\"meatpi\",\"batt_mqtt_pass\":\"meatpi\",\"batt_alert_time\":\"1\",\"mqtt_en\":\"disable\",\"mqtt_elm327_log\":\"disable\",\"mqtt_url\":\"mqtt://127.0.0.1\",\"mqtt_port\":\"1883\",\"mqtt_user\":\"meatpi\",\"mqtt_pass\":\"meatpi\",\"keep_alive\":\"30\",\"mqtt_tx_topic\":\"wican/%s/can/tx\",\"mqtt_rx_topic\":\"wican/%s/can/rx\",\"mqtt_status_topic\":\"wican/%s/can/status\"}";
 static device_config_t device_config;
-TimerHandle_t xrestartTimer;
+/* The 2 s restart timer, the OTA upload, the reboot endpoint and the HTTP
+ * server's start are vtrux/web_ota's since 2026-12-04 (shared/web_ota N1);
+ * this file restarts through web_ota_restart_later(). */
 
 /* Max length a file path can have on storage */
 #define FILE_PATH_MAX (ESP_VFS_PATH_MAX + CONFIG_SPIFFS_OBJ_NAME_LEN)
 /* Scratch buffer size */
 #define SCRATCH_BUFSIZE  4096
-/*
- * Bounded retry so a vanished client cannot pin the httpd worker: the upload
- * is dropped on the 4th receive timeout in a row, of the server's 5 s each,
- * so about 20 s with no byte received (shared/wican SPEC W13).
- */
-#define OTA_RECV_MAX_TIMEOUTS  4
 
 #define MAX_FILE_SIZE   (2000*1024) // 200 KB
 #define MAX_FILE_SIZE_STR "200KB"
 
+#if WICAN_FEATURE_AUTOPID   /* /upload/car_data.json's, the one upload left here */
 struct file_server_data {
     /* Base path of file storage */
     char base_path[ESP_VFS_PATH_MAX + 1];
@@ -167,6 +165,7 @@ static const char* get_path_from_uri(char *dest, const char *base_path, const ch
     /* Return pointer to path, skipping the base */
     return dest + base_pathlen;
 }
+#endif
 
 int8_t config_server_get_wifi_mode(void)
 {
@@ -451,7 +450,7 @@ static esp_err_t store_config_handler(httpd_req_t *req)
     const char *resp_str = "Configuration saved! Rebooting...";
     httpd_resp_send(req, resp_str, HTTPD_RESP_USE_STRLEN);
 
-    xTimerStart( xrestartTimer, 0 );
+    web_ota_restart_later();
     return ESP_OK;
 }
 
@@ -686,28 +685,7 @@ static esp_err_t load_car_config_handler(httpd_req_t *req)
 #endif
 
 
-static esp_err_t system_reboot_handler(httpd_req_t *req)
-{
-	/*
-	 * THIS ENDPOINT SAVES NOTHING. It shared its reply with the config-saving
-	 * endpoints, which is where "Configuration saved!" came from; the device's
-	 * configuration was captured before and after a call and was unchanged.
-	 *
-	 * The reply also does NOT mean the device rebooted. It is sent here, and
-	 * only then does xTimerStart() below schedule esp_restart() onto a software
-	 * timer that fires 2 s later. So a reboot that never happens looks exactly
-	 * like one that does, from the client's side -- which is how a reboot fault
-	 * was once recorded against a cause it did not have. The wording now says
-	 * what was actually promised: the reboot was scheduled, not performed.
-	 */
-	const char *resp_str = "Reboot scheduled (2 s); no configuration was saved.";
-    httpd_resp_send(req, resp_str, HTTPD_RESP_USE_STRLEN);
-
-	ESP_LOGI(TAG, "reboot");
-	xTimerStart( xrestartTimer, 0 );
-    // esp_restart();
-    return ESP_OK;
-}
+/* system_reboot_handler() is vtrux/web_ota's (shared/web_ota N8). */
 
 static esp_err_t logo_handler(httpd_req_t *req)
 {
@@ -1070,423 +1048,6 @@ static esp_err_t ws_handler(httpd_req_t *req)
     return ret;
 }
 
-/* Handler to upload a file onto the server */
-static esp_err_t upload_post_body(httpd_req_t *req, bool *succeeded);
-
-static esp_err_t upload_post_handler(httpd_req_t *req)
-{
-    /*
-     * THE WORKER DECIDES WHETHER AN OTA MAY TAKE THE BUS (spec 9.3, 8.1 rows 4,
-     * 8 and 11; user, 2026-10-16).
-     *
-     * Refused while gen_inhibit is armed, for two reasons, both real. Safety:
-     * this device exists to transmit onto a live powertrain bus, and
-     * reflashing underneath an armed transmitter is never what anyone wants.
-     * Correctness: can_disable() below calls twai_driver_uninstall(), and doing
-     * that while the gen_inhibit worker is parked inside twai_receive() tears
-     * the driver out from under a blocked call. Disarm first -- POST
-     * /gen_inhibit_set?mode=0.
-     *
-     * It used to be a check here (gen_inhibit_owns_bus()) followed by a
-     * separate act (can_disable()), so an arm could land in between. Now the
-     * worker takes the request at its update point: from IDLE it hands the bus
-     * over (UPDATING) and only then does this tear it down; armed, it refuses.
-     */
-    const wican_ota_answer_t ob = wican_ota_begin();
-    if(ob == WICAN_OTA_REFUSED)
-    {
-        ESP_LOGE(TAG, "OTA refused by the bus owner");
-        /* IDF's httpd_err_code_t has no 409, so 403 carries the refusal. */
-        httpd_resp_send_err(req, HTTPD_403_FORBIDDEN, wican_ota_refused_body());
-        /*
-         * ESP_OK, so the server reads off the image body after the 403 instead
-         * of closing on it, which lost the reply to a RST (see
-         * flash_write_refused()). Nothing has been touched yet -- can_disable()
-         * is below -- so the device carries on exactly as it was. The cost is
-         * the httpd task reading the rest of the image and discarding it.
-         */
-        return ESP_OK;
-    }
-    if(ob != WICAN_OTA_GO)
-    {
-        /* The bus owner did not answer; nothing touched. */
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
-                            wican_ota_no_answer_body());
-        return ESP_OK;
-    }
-
-    can_disable();
-    /*
-     * SPEC 8.1 ROW 11: every exit but the one that ends in the restart returns
-     * the worker to IDLE. One wrapper rather than a call at each of the body's
-     * error returns, so an exit added later cannot forget it.
-     */
-    bool succeeded = false;
-    const esp_err_t r = upload_post_body(req, &succeeded);
-    if(!succeeded)
-    {
-        wican_ota_failed();
-    }
-    return r;
-}
-
-/*
- * SPEC W16: the multipart start of an upload, read within what was received.
- *
- * Both upload handlers found the start on their first chunk with
- * memchr(start, '\n', 200), used unchecked, then scanned for "Type:" byte by
- * byte with no bound, then memchr'd 200 bytes again: a malformed start read
- * past the bytes received. A first recv can also be short of the whole start,
- * since httpd_req_recv() returns what the socket holds.
- *
- * This reads into buf[0, cap) until it holds the first boundary line, the
- * part's "Type:" header line and the blank line after it, the buffer is full
- * or the body ends. The layout is stock's: the boundary line ends at the
- * first '\n'; the header is the first "Type:" after it, and its line ends at
- * the next '\n'; the blank line is the "\r\n" that follows; the data starts
- * after that.
- *
- * MP_START_OK: *filled bytes are in buf, the part's data starts at
- * buf + *data_off, and *trailer is stock's allowance for the closing boundary
- * (the boundary line's length + 4). *timeouts counts receive timeouts in a
- * row, as the OTA handler's loop does (SPEC W13); max_timeouts 0 retries
- * timeouts for ever, as the car_data handler always has.
- */
-typedef enum {
-    MP_START_OK = 0,
-    MP_START_MALFORMED,     /* reply 400, nothing written */
-    MP_START_RECV_FAILED,   /* reply 500 */
-    MP_START_STALLED,       /* max_timeouts in a row (SPEC W13) */
-} mp_start_t;
-
-static const char *mp_find(const char *from, const char *end, const char *pat, size_t n)
-{
-    for (const char *p = from; end - p >= (ptrdiff_t)n; p++)
-    {
-        if (memcmp(p, pat, n) == 0)
-        {
-            return p;
-        }
-    }
-    return NULL;
-}
-
-static mp_start_t multipart_start_read(httpd_req_t *req, char *buf, size_t cap,
-                                       int max_timeouts, int *timeouts,
-                                       size_t *filled, size_t *data_off,
-                                       size_t *trailer)
-{
-    const size_t body = req->content_len;
-    size_t have = 0;
-
-    for (;;)
-    {
-        /* Look for the start in the bytes received so far. */
-        const char *end = buf + have;
-        const char *nl1 = memchr(buf, '\n', have);
-        const char *type = nl1 ? mp_find(nl1, end, "Type:", 5) : NULL;
-        const char *nl2 = type ? memchr(type, '\n', end - type) : NULL;
-        if (nl2 && end - nl2 >= 3)
-        {
-            if (nl2[1] != '\r' || nl2[2] != '\n')
-            {
-                return MP_START_MALFORMED;  /* no blank line after the header */
-            }
-            *filled = have;
-            *data_off = (nl2 + 3) - buf;
-            *trailer = (nl1 + 1 - buf) + 4;
-            return MP_START_OK;
-        }
-
-        if (have >= cap || have >= body)
-        {
-            return MP_START_MALFORMED;      /* buffer full, or the body ended */
-        }
-
-        const size_t want = MIN(body - have, cap - have);
-        const int got = httpd_req_recv(req, buf + have, want);
-        if (got <= 0)
-        {
-            if (got == HTTPD_SOCK_ERR_TIMEOUT)
-            {
-                if (max_timeouts > 0 && ++*timeouts >= max_timeouts)
-                {
-                    return MP_START_STALLED;
-                }
-                continue;
-            }
-            return MP_START_RECV_FAILED;
-        }
-        *timeouts = 0;
-        have += got;
-    }
-}
-
-static esp_err_t upload_post_body(httpd_req_t *req, bool *succeeded)
-{
-    char filepath[FILE_PATH_MAX];
-    uint32_t total_size = 0;
-
-    /* Skip leading "/upload" from URI to get filename */
-    /* Note sizeof() counts NULL termination hence the -1 */
-    const char *filename = get_path_from_uri(filepath, ((struct file_server_data *)req->user_ctx)->base_path,
-                                             req->uri + sizeof("/upload") - 1, sizeof(filepath));
-    if (!filename) {
-        /* Respond with 500 Internal Server Error */
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Filename too long");
-        return ESP_FAIL;
-    }
-
-    /* Filename cannot have a trailing '/' */
-    if (filename[strlen(filename) - 1] == '/') {
-        ESP_LOGE(TAG, "Invalid filename : %s", filename);
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Invalid filename");
-        return ESP_FAIL;
-    }
-
-    /* File cannot be larger than a limit */
-    if (req->content_len > MAX_FILE_SIZE)
-    {
-        ESP_LOGE(TAG, "File too large : %d bytes", req->content_len);
-        /* Respond with 400 Bad Request */
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
-                            "File size must be less than "
-                            MAX_FILE_SIZE_STR "!");
-        /* Return failure to close underlying connection else the
-         * incoming file content will keep the socket busy */
-        return ESP_FAIL;
-    }
-
-    ESP_LOGI(TAG, "Receiving file : %s...", filename);
-
-    /* Retrieve the pointer to scratch buffer for temporary storage */
-    char *buf = ((struct file_server_data *)req->user_ctx)->scratch;
-    int received = 0;
-
-    /* Content length of the request gives
-     * the size of the file being uploaded */
-    int remaining = req->content_len;
-
-    ///
-    esp_err_t err;
-    /* update handle : set by esp_ota_begin(), must be freed via esp_ota_end() */
-    esp_ota_handle_t update_handle = 0 ;
-    const esp_partition_t *update_partition = NULL;
-
-    ESP_LOGI(TAG, "Starting OTA");
-
-    const esp_partition_t *configured = esp_ota_get_boot_partition();
-    const esp_partition_t *running = esp_ota_get_running_partition();
-
-    if (configured != running) {
-        ESP_LOGW(TAG, "Configured OTA boot partition at offset 0x%08lx, but running from offset 0x%08lx",
-                 configured->address, running->address);
-        ESP_LOGW(TAG, "(This can happen if either the OTA boot data or preferred boot image become corrupted somehow.)");
-    }
-    ESP_LOGI(TAG, "Running partition type %d subtype %d (offset 0x%08lx)",
-             running->type, running->subtype, running->address);
-
-    update_partition = esp_ota_get_next_update_partition(NULL);
-    assert(update_partition != NULL);
-    ESP_LOGI(TAG, "Writing to partition subtype %d at offset 0x%lx",
-             update_partition->subtype, update_partition->address);
-    /*
-     * SPEC W14: sequential-write mode erases each block as the write reaches
-     * it. OTA_SIZE_UNKNOWN erased the whole slot here, before the first byte
-     * of the body was read.
-     *
-     * SPEC W12: from here on, every exit but the restart into the new image
-     * ends the session, with esp_ota_abort() or esp_ota_end().
-     */
-    err = esp_ota_begin(update_partition, OTA_WITH_SEQUENTIAL_WRITES, &update_handle);
-    if (err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "esp_ota_begin failed (%s)", esp_err_to_name(err));
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "esp_ota_begin failed");
-        return ESP_FAIL;
-    }
-
-	uint8_t count = 0;
-	char *scratch = buf;      /* fixed recv target; `buf` is the write offset */
-	int timeouts = 0;
-
-    /*
-     * SPEC W16: the multipart start is read within what was received, before
-     * the loop. A malformed one is refused with 400, nothing written, and is
-     * a failed exit under W12; a stall here is W13's, as in the loop.
-     */
-    size_t filled = 0, data_off = 0, trailer = 0;
-    switch (multipart_start_read(req, scratch, SCRATCH_BUFSIZE, OTA_RECV_MAX_TIMEOUTS,
-                                 &timeouts, &filled, &data_off, &trailer))
-    {
-    case MP_START_OK:
-        break;
-    case MP_START_MALFORMED:
-        ESP_LOGE(TAG, "OTA refused: malformed multipart start");
-        esp_ota_abort(update_handle);
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "malformed multipart start");
-        return ESP_FAIL;
-    case MP_START_STALLED:
-        ESP_LOGE(TAG, "OTA aborted: %d consecutive recv timeouts", timeouts);
-        esp_ota_abort(update_handle);
-        httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "upload stalled");
-        return ESP_FAIL;
-    default:
-        ESP_LOGE(TAG, "File reception failed!");
-        esp_ota_abort(update_handle);
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to receive file");
-        return ESP_FAIL;
-    }
-    remaining -= (int)(trailer + data_off); /* stock's arithmetic: ignore boundary at end of file */
-    ESP_LOGI(TAG, "Real Remaining size : %d", remaining);
-    received = (int)(filled - data_off);    /* the data that came with the start */
-    total_size += received;
-    if (received && (ESP_OK != esp_ota_write(update_handle, (const void *)(scratch + data_off), received)))
-    {
-        ESP_LOGE(TAG, "File write failed!");
-        esp_ota_abort(update_handle);
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to write file to storage");
-        return ESP_FAIL;
-    }
-    remaining -= received;
-
-    while (remaining > 0)
-    {
-//        ESP_LOGI(TAG, "Remaining size : %d", remaining);
-        /* Receive the file part by part into a buffer */
-        /*
-         * BUGFIX: read into the START of scratch every time. The original code
-         * advanced `buf` past the multipart preamble on the first chunk and
-         * never restored it, so every later recv wrote up to SCRATCH_BUFSIZE
-         * bytes at scratch+~160 -- i.e. ~160 bytes past the end of a 4096-byte
-         * buffer that is the last member of a file-scope static. Whether that
-         * mattered depended on .bss layout, which is why stock survived it and
-         * a build with extra statics did not.
-         */
-        if ((received = httpd_req_recv(req, scratch, MIN(remaining, SCRATCH_BUFSIZE))) <= 0)
-        {
-            if (received == HTTPD_SOCK_ERR_TIMEOUT)
-            {
-                /*
-                 * BUGFIX: the original retried forever, so a client that
-                 * vanished mid-upload pinned the single httpd worker
-                 * permanently -- the web UI, and therefore the only recovery
-                 * channel on a WiCAN OBD, stayed dead until a power cycle.
-                 * SPEC W13: dropped on the OTA_RECV_MAX_TIMEOUTS-th in a row,
-                 * a failed exit under W12.
-                 */
-                if (++timeouts >= OTA_RECV_MAX_TIMEOUTS)
-                {
-                    ESP_LOGE(TAG, "OTA aborted: %d consecutive recv timeouts", timeouts);
-                    esp_ota_abort(update_handle);
-                    httpd_resp_send_err(req, HTTPD_408_REQ_TIMEOUT, "upload stalled");
-                    return ESP_FAIL;
-                }
-                continue;
-            }
-
-
-            ESP_LOGE(TAG, "File reception failed!");
-            /*
-             * SPEC W12: a reset or close mid-body ends the session too. It
-             * returned without this, so each such upload leaked it.
-             */
-            esp_ota_abort(update_handle);
-            /* Respond with 500 Internal Server Error */
-            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to receive file");
-            return ESP_FAIL;
-        }
-
-        timeouts = 0;
-
-        /*
-         * BUGFIX (second half): reset the WRITE pointer too, every iteration.
-         *
-         * Pinning the recv target to `scratch` stopped the overflow, but left
-         * `buf` parked at scratch+preamble from the first chunk. Every later
-         * chunk then wrote starting at scratch+preamble while claiming
-         * `received` bytes -- dropping the first ~160 bytes of each chunk and
-         * reading the same distance past the valid data. The upload ran to
-         * completion and esp_ota_end() rejected the result, which is the good
-         * outcome: a corrupt image refused rather than booted.
-         *
-         * Only the first chunk carries a preamble. Since SPEC W16 the start
-         * is read before this loop, which writes from `scratch` itself; the
-         * reset stays as the guard.
-         */
-        buf = scratch;
-
-        total_size += received;
-        /* Write buffer content to file on storage */
-        if (received && (ESP_OK != esp_ota_write( update_handle, (const void *)buf, received)))
-        {
-            ESP_LOGE(TAG, "File write failed!");
-            esp_ota_abort(update_handle);
-            /* Respond with 500 Internal Server Error */
-            httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to write file to storage");
-            return ESP_FAIL;
-        }
-
-        if(count < 3)
-        {
-        	count++;
-        }
-        /* Keep track of remaining size of
-         * the file left to be uploaded */
-        remaining -= received;
-        vTaskDelay(5 / portTICK_PERIOD_MS);
-    }
-
-    /* Close file upon upload completion */
-    ESP_LOGI(TAG, "File reception complete: %lu", total_size);
-
-    /*
-     * Drains the trailing multipart boundary. Read into `scratch`, not `buf`:
-     * `buf` may still sit preamble-bytes into the buffer, and asking for a
-     * full SCRATCH_BUFSIZE there is the original overflow all over again.
-     */
-    if ((received = httpd_req_recv(req, scratch, SCRATCH_BUFSIZE)) <= 0)
-    {
-        ESP_LOGE(TAG, "File reception failed!");
-        esp_ota_abort(update_handle);
-        /* Respond with 500 Internal Server Error */
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Failed to receive file");
-        return ESP_FAIL;
-     }
-
-    err = esp_ota_end(update_handle);
-    if (err != ESP_OK)
-    {
-        if (err == ESP_ERR_OTA_VALIDATE_FAILED)
-        {
-            ESP_LOGE(TAG, "Image validation failed, image is corrupted");
-        }
-        ESP_LOGE(TAG, "esp_ota_end failed (%s)!", esp_err_to_name(err));
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "esp_ota_end failed");
-        return ESP_FAIL;
-    }
-
-    err = esp_ota_set_boot_partition(update_partition);
-    if (err != ESP_OK)
-    {
-        ESP_LOGE(TAG, "esp_ota_set_boot_partition failed (%s)!", esp_err_to_name(err));
-        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "esp_ota_set_boot_partition failed");
-        return ESP_FAIL;
-    }
-
-    xTimerStart( xrestartTimer, 0 );
-    *succeeded = true;      /* spec 8.1 row 10: the restart takes over */
-
-    /* Redirect onto root to see the updated file list */
-    httpd_resp_set_status(req, "303 See Other");
-    httpd_resp_set_hdr(req, "Location", "/");
-#ifdef CONFIG_EXAMPLE_HTTPD_CONN_CLOSE_HEADER
-    httpd_resp_set_hdr(req, "Connection", "close");
-#endif
-    httpd_resp_sendstr(req, "File uploaded successfully");
-    return ESP_OK;
-}
-
 #if WICAN_FEATURE_AUTOPID   /* SPEC W7: car_data.json is AutoPID's */
 static esp_err_t upload_car_data_handler(httpd_req_t *req)
 {
@@ -1545,12 +1106,12 @@ static esp_err_t upload_car_data_handler(httpd_req_t *req)
      */
     int timeouts = 0;
     size_t filled = 0, data_off = 0, trailer = 0;
-    switch (multipart_start_read(req, buf, SCRATCH_BUFSIZE, 0, &timeouts,
-                                 &filled, &data_off, &trailer))
+    switch (web_ota_multipart_start_read(req, buf, SCRATCH_BUFSIZE, 0, &timeouts,
+                                         &filled, &data_off, &trailer))
     {
-    case MP_START_OK:
+    case WEB_OTA_MP_START_OK:
         break;
-    case MP_START_MALFORMED:
+    case WEB_OTA_MP_START_MALFORMED:
         ESP_LOGE(TAG, "Upload refused: malformed multipart start");
         httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "malformed multipart start");
         return ESP_FAIL;
@@ -1783,22 +1344,13 @@ static const httpd_uri_t ws = {
         .user_ctx   = NULL,
         .is_websocket = true
 };
+#if WICAN_FEATURE_AUTOPID
 static struct file_server_data server_data = {.base_path = FS_MOUNT_POINT""};
 //static struct file_server_data *server_data = NULL;
+#endif
 
-/* URI handler for uploading files to server */
-static const httpd_uri_t file_upload = {
-    .uri       = "/upload/ota.bin",   // Match all URIs of type /upload/path/to/file
-    .method    = HTTP_POST,
-    .handler   = upload_post_handler,
-    .user_ctx  = &server_data    // Pass server data as context
-};
-static const httpd_uri_t system_reboot = {
-    .uri       = "/system_reboot",   // Match all URIs of type /upload/path/to/file
-    .method    = HTTP_POST,
-    .handler   = system_reboot_handler,
-    .user_ctx  = NULL    // Pass server data as context
-};
+/* /upload/ota.bin and /system_reboot are vtrux/web_ota's (shared/web_ota N7,
+ * N8). */
 static const httpd_uri_t store_auto_data_uri = {
     .uri       = "/store_auto_data",
     .method    = HTTP_POST,
@@ -2373,16 +1925,79 @@ void config_server_get_sta_ip(char* ip)
 	xQueuePeek(xip_Queue, ip, 0);
 }
 
-void vrestartTimerCallback( TimerHandle_t xTimer )
+/*
+ * STOCK'S PAGES (shared/web_ota N5, shared/wican W8). vtrux/web_ota starts the
+ * server and registers its own two handlers, the OTA upload and the reboot
+ * endpoint; stock's pages are this file's hook, registered first, and the
+ * project's hook follows them. Each list is the one stock registered before
+ * the move, less those two, and the table's size comes from its length. At a
+ * restart stock registered a shorter list (stage (a), W8), kept.
+ */
+static const httpd_uri_t *const stock_pages_first[] = {
+	&index_uri, &store_config_uri, &check_status_uri, &load_config_uri, &logo_uri, &ws,
+	&store_canflt_uri, &load_canflt_uri, &store_auto_data_uri, &load_pid_auto_uri,
+	&load_pid_auto_conf_uri,
+#if WICAN_FEATURE_AUTOPID
+	&upload_car_data,       /* SPEC W7 */
+	&autopid_data, &load_car_config_uri,
+	&store_car_data_uri,    /* SPEC W7 */
+	&scan_available_pids_uri,
+#endif
+};
+static const httpd_uri_t *const stock_pages_restart[] = {
+	&index_uri, &store_config_uri, &check_status_uri, &load_config_uri, &logo_uri, &ws,
+	&store_canflt_uri, &load_canflt_uri,
+};
+#define STOCK_PAGES_N(a) (sizeof(a) / sizeof((a)[0]))
+_Static_assert(STOCK_PAGES_N(stock_pages_restart) <= STOCK_PAGES_N(stock_pages_first),
+               "the restart's list must fit the table the first start's list sizes");
+
+static void stock_pages(httpd_handle_t hd, bool restart)
 {
-//	vTaskDelay(1000 / portTICK_PERIOD_MS);
-	esp_restart();
+	const httpd_uri_t *const *pages = restart ? stock_pages_restart : stock_pages_first;
+	const size_t n = restart ? STOCK_PAGES_N(stock_pages_restart)
+	                         : STOCK_PAGES_N(stock_pages_first);
+	for (size_t i = 0; i < n; i++)
+	{
+		httpd_register_uri_handler(hd, pages[i]);
+	}
+#if CONFIG_EXAMPLE_BASIC_AUTH
+	if (!restart)
+	{
+		httpd_register_basic_auth(hd);
+	}
+#endif
+}
+
+/* The project's URIs (SPEC.md W8), after stock's pages. */
+static void project_pages(httpd_handle_t hd, bool restart)
+{
+	wican_uri_hook_call(hd, restart);
+}
+
+/*
+ * THE UPLOAD GATE (shared/web_ota N6, shared/wican W5). The project's bus
+ * owner is asked first and, on "go ahead", the bus is taken down with
+ * can_disable(), in the order the OTA handler did both before the move.
+ */
+static web_ota_answer_t wican_gate_begin(void)
+{
+	const wican_ota_answer_t ob = wican_ota_begin();
+	if (ob == WICAN_OTA_REFUSED)
+	{
+		return WEB_OTA_REFUSED;
+	}
+	if (ob != WICAN_OTA_GO)
+	{
+		return WEB_OTA_NO_ANSWER;
+	}
+	can_disable();
+	return WEB_OTA_GO;
 }
 
 
 //static char* device_config = NULL;
 static uint8_t esp_spiffs_flag = 0;
-static httpd_config_t config = HTTPD_DEFAULT_CONFIG();
 static httpd_handle_t config_server_init(void)
 {
 //	const char* base_path = "/"; //useless?
@@ -2403,8 +2018,6 @@ static httpd_handle_t config_server_init(void)
 //
 //    strlcpy(server_data->base_path, base_path,
 //            sizeof(server_data->base_path));
-
-    config.lru_purge_enable = true;
 
     if(xServerEventGroup == NULL)
     {
@@ -2504,104 +2117,39 @@ static httpd_handle_t config_server_init(void)
 		}
     }
 
-    xrestartTimer= xTimerCreate
-                       ( /* Just a text name, not used by the RTOS
-                         kernel. */
-                         "Timer",
-                         /* The timer period in ticks, must be
-                         greater than 0. */
-						 (2000 / portTICK_PERIOD_MS),
-                         /* The timers will auto-reload themselves
-                         when they expire. */
-                         pdTRUE,
-                         /* The ID is used to store a count of the
-                         number of times the timer has expired, which
-                         is initialised to 0. */
-                         ( void * ) 0,
-                         /* Each timer calls the same callback when
-                         it expires. */
-                         vrestartTimerCallback
-                       );
-
-    // Start the httpd server
-	config.max_uri_handlers = 21;
-	/* Stock's 21 plus the slots the project registered with its URI hook
-	 * (SPEC.md W8). */
-	config.max_uri_handlers += wican_uri_slots();
-	config.stack_size = 5120;
-    ESP_LOGI(TAG, "Starting server on port: '%d'", config.server_port);
-    if (httpd_start(&server, &config) == ESP_OK)
+    /*
+     * THE SERVER IS vtrux/web_ota's (shared/web_ota N3, N5, N6). Its gate is
+     * this file's (wican_gate_begin(), the bus owner's ota_failed() and
+     * bodies), and stock's pages, then the project's, are its hooks. It
+     * makes the 2 s restart timer, works out the handler table, starts the
+     * server, registers the OTA upload and the reboot endpoint, then the
+     * hooks, and reports the HTTP health bit.
+     */
+    const web_ota_gate_t gate = {
+        .ota_begin      = wican_gate_begin,
+        .ota_failed     = wican_ota_failed,
+        .refused_body   = wican_ota_refused_body(),
+        .no_answer_body = wican_ota_no_answer_body(),
+    };
+    if (web_ota_register_gate(&gate) != ESP_OK
+        || web_ota_register_uris(stock_pages, STOCK_PAGES_N(stock_pages_first)) != ESP_OK
+        || web_ota_register_uris(project_pages, wican_uri_slots()) != ESP_OK)
     {
-        // Set URI handlers
-        ESP_LOGI(TAG, "Registering URI handlers");
-        httpd_register_uri_handler(server, &index_uri);
-        httpd_register_uri_handler(server, &store_config_uri);
-        httpd_register_uri_handler(server, &check_status_uri);
-        httpd_register_uri_handler(server, &load_config_uri);
-        httpd_register_uri_handler(server, &logo_uri);
-        httpd_register_uri_handler(server, &ws);
-        httpd_register_uri_handler(server, &file_upload);
-        /* OTA endpoint is live -- the channel we would recover through. */
-        /* The project's URIs (SPEC.md W8), at the first start. */
-        wican_uri_hook_call(server, false);
-        ota_health_report(OTA_HEALTH_HTTPD);
-		httpd_register_uri_handler(server, &system_reboot);
-		httpd_register_uri_handler(server, &store_canflt_uri);
-		httpd_register_uri_handler(server, &load_canflt_uri);
-		httpd_register_uri_handler(server, &store_auto_data_uri);
-		httpd_register_uri_handler(server, &load_pid_auto_uri);
-		httpd_register_uri_handler(server, &load_pid_auto_conf_uri);
-#if WICAN_FEATURE_AUTOPID
-		httpd_register_uri_handler(server, &upload_car_data);       /* SPEC W7 */
-		httpd_register_uri_handler(server, &autopid_data);
-		httpd_register_uri_handler(server, &load_car_config_uri);
-		httpd_register_uri_handler(server, &store_car_data_uri);    /* SPEC W7 */
-		httpd_register_uri_handler(server, &scan_available_pids_uri);
-#endif
-        #if CONFIG_EXAMPLE_BASIC_AUTH
-        httpd_register_basic_auth(server);
-        #endif
-        return server;
+        ESP_LOGE(TAG, "vtrux/web_ota refused stock's registrations");
     }
-
-    ESP_LOGI(TAG, "Error starting server!");
-    return NULL;
+    return web_ota_server_start();
 }
 void config_server_restart(void)
 {
-    // Start the httpd server
-    ESP_LOGI(TAG, "Starting server on port: '%d'", config.server_port);
-    if (httpd_start(&server, &config) == ESP_OK)
+    if (web_ota_server_restart() == ESP_OK)
     {
-        // Set URI handlers
-        ESP_LOGI(TAG, "Registering URI handlers");
-        httpd_register_uri_handler(server, &index_uri);
-        httpd_register_uri_handler(server, &store_config_uri);
-        httpd_register_uri_handler(server, &check_status_uri);
-        httpd_register_uri_handler(server, &load_config_uri);
-        httpd_register_uri_handler(server, &logo_uri);
-        httpd_register_uri_handler(server, &ws);
-        httpd_register_uri_handler(server, &file_upload);
-        /* OTA endpoint is live -- the channel we would recover through. */
-        /* The project's URIs (SPEC.md W8), at a restart. */
-        wican_uri_hook_call(server, true);
-        ota_health_report(OTA_HEALTH_HTTPD);
-		httpd_register_uri_handler(server, &system_reboot);
-		httpd_register_uri_handler(server, &store_canflt_uri);
-		httpd_register_uri_handler(server, &load_canflt_uri);
-        return;
+        server = web_ota_server();
     }
-
-    ESP_LOGI(TAG, "Error starting server!");
 }
 void config_server_stop(void)
 {
-    if (server)
-    {
-        ESP_LOGI(TAG, "Stopping webserver");
-        httpd_stop(server);
-        server = NULL;
-    }
+    web_ota_server_stop();
+    server = NULL;
 }
 static void websocket_task(void *pvParameters)
 {
@@ -3009,7 +2557,7 @@ void config_server_set_ble_config(uint8_t b)
 		fprintf(f, resp_str);
 		fclose(f);
 	}
-	xTimerStart( xrestartTimer, 0 );
+	web_ota_restart_later();
 	free((void *)resp_str);
     cJSON_Delete(root);
 }

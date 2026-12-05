@@ -52,10 +52,12 @@ typedef struct
 } wican_bus_owner_t;
 
 /*
- * THE PROJECT'S URIS (W8). The hook is called where the project's endpoints
- * go, after the OTA endpoint and before the HTTP health report, at the first
- * server start (restart false) and at a restart (restart true). The server's
- * handler table is stock's 21 plus `slots`.
+ * THE PROJECT'S URIS (W8). The hook is called after stock's pages, at the
+ * first server start (restart false) and at a restart (restart true), and
+ * before the HTTP health report. `slots` is the number of handlers it adds,
+ * at most: vtrux/web_ota, which runs the server since 2026-12-04, sizes the
+ * handler table as its own handlers plus stock's plus `slots`
+ * (shared/web_ota N5), so a hook that adds more than `slots` loses the rest.
  */
 typedef void (*wican_uri_hook_t)(httpd_handle_t server, bool restart);
 

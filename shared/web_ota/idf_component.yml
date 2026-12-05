@@ -1,0 +1,7 @@
+## vtrux/web_ota: the HTTP server, OTA upload, reboot endpoint, Wi-Fi and
+## boot health gate (SPEC.md N1). A project takes it from git at a pinned tag
+## of shared/main. No version here: the tag is its version, and
+## dependencies.lock records the commit the tag marks.
+description: "The shared HTTP server, OTA upload, Wi-Fi bring-up and boot health gate"
+dependencies:
+  idf: ">=5.4"
