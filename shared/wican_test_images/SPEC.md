@@ -50,9 +50,12 @@ of 2026-12-04. It is modelled on `shared/x2_test_images`.
   never the X2's. The bench gives the WiCAN USB and fixed power (user,
   2026-12-04).
 - **W10. The WiCAN's settings survive.** The image uses the board's
-  partition table. Nothing it flashes, and nothing it does when it runs,
-  writes or erases the NVS partition. Then a plain reflash brings back
-  gen-inhibit's image with its settings.
+  partition table. The stock WiCAN keeps its settings in `config.json` on
+  the SPIFFS `storage` partition, and mounts that partition with
+  formatting on a failed mount. So the image never mounts the `storage`
+  partition. Nothing it flashes, and nothing it does when it runs, writes
+  or erases the `storage` or the NVS partition. Then a plain reflash brings
+  back gen-inhibit's image with its settings.
 
 ## 4. jammer
 
