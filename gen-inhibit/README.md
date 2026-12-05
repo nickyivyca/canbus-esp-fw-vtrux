@@ -205,11 +205,14 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   behaviour on top, never by editing those fakes (reviewer, 2026-10-20: a
   test that judges product code is not written by the implementor).
 - `gen-inhibit/test/wican_ota_host/`, `gen-inhibit/test/wican_status_host/`
-  and `gen-inhibit/test/wican_upload_host/`: host tests of `shared/wican`'s
-  OTA upload handler (W12-W14), status page handler (W15) and both
-  multipart upload handlers' start (W16), each compiled from the pinned
-  `config_server.c` against a fake ESP-IDF; tester-owned (reviewer,
-  2026-11-23).
+  and `gen-inhibit/test/wican_upload_host/`: host tests of the OTA upload
+  handler (W12-W14), the status page handler (W15) and both multipart
+  upload handlers' start (W16), each compiled against a fake ESP-IDF;
+  tester-owned (reviewer, 2026-11-23). Since the web server's move
+  (2026-12-04, tag 2026.12.04.5), the OTA upload and the multipart start
+  reader are compiled from the pinned `vtrux/web_ota`'s `web_ota.c` and
+  `web_ota.h`. The status page and car_data.json handlers are still
+  compiled from the pinned `vtrux/wican`'s `config_server.c`.
 - `gen-inhibit/test/diag_host/`: what every host build of the core needs
   since it packs through shared/diag (the pinned packer and the generated
   table), the packer wrapper that takes the misfit report spec 12.3 item 2
