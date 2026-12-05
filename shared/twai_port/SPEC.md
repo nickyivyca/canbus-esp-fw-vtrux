@@ -252,9 +252,10 @@ Requirements are numbered T1 to T21. The numbers are stable.
   takes, on a bench that cannot cause one. It is compiled in only when its
   build switch is set, and never into a release image (`shared/tools` R20)
   (added 2026-12-03, user).
-- **T21. No recovery means none.** If the port is set up never to recover
-  from bus-off (T2), it never reinstalls a controller that is bus-off. A
-  kept-driver switch (T14) that finds the controller bus-off, before its
-  wait or when the wait ends, is refused and reported, and does not fall
-  back. A mode change (T4) of a bus-off port is refused the same way. The
-  bus-off lasts until the chip restarts (added 2026-12-04, user).
+- **T21. No recovery by the port's own fallback.** If the port is set up
+  never to recover from bus-off (T2), a kept-driver switch (T14) that finds
+  the controller bus-off, before its wait or when the wait ends, is refused
+  and reported, and does not fall back: the fallback's teardown and install
+  would recover the controller. A teardown and install the project asks for
+  (T3, T4) still start it again, as gen-inhibit's re-arm does (its spec 7)
+  (added 2026-12-04, user).
