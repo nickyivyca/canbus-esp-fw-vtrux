@@ -31,15 +31,20 @@ the PCAN and canmain (CAN1's Innomaker), as in bench_t19.py.
          (open_bench, restore=False) and put in gs_usb's RESET mode at once.
          Inside each call with a hold it goes to START (it acknowledges:
          gs_usb has no listen-only) and back to RESET (the controller off:
-         silent), one control transfer each (gs_mode()). Not opened in each
-         call: the gs_usb library's start() resets the USB device first,
-         and that open took 1.28-1.61 s (median about 1.47 s; runs
-         bench_probe_35b59913, bench_probe_deaf269f and
-         bench_wicanoff_ef134d45), so the node closed at the hold's end
-         and 112-177 of 226 holds were void, and in bench_wicanoff_ef134d45
-         all 6 control holds. Not the Kvaser's link: through canctl it came
-         up 1.2 to 2.6 s after the call (median 2.16 s, run
-         bench_probe_eee1d24c_5, 2026-11-28), so every hold was void
+         silent), one control transfer each (canbench's
+         bench_layer.gs_mode, through adapter_roles.layer(); can-tools
+         185b9aa, pinned from 400eaaa). Not opened in each call: an open
+         in each call (open_bench with linux_fixes, no USB reset) took
+         1.28-1.61 s (median about 1.47 s; runs bench_probe_35b59913,
+         bench_probe_deaf269f and bench_wicanoff_ef134d45; the cause is not
+         known), so the node closed at the hold's end and 112-177 of 226
+         holds were void, and in bench_wicanoff_ef134d45 all 6 control
+         holds. Not the Kvaser's link: through canctl it came up 1.2 to
+         2.6 s after the call (median 2.16 s, run bench_probe_eee1d24c_5,
+         2026-11-28), so every hold was void. The node's reader reads on
+         after an exception from recv() (once a struct.error from
+         GsUsbBus.recv); the call's node record counts them (rx_errors,
+         rx_error_first) and its log line names them
 
 THE ARMS, in this order (ARMS):
   quiet       ack, nothing sent: every ID on the segment for QUIET_S
@@ -381,6 +386,11 @@ def _unacked_calls(board, rig, log, calls, u, J, clock, sleep):
         log("    %3d/%d %-12s %s" % (i + 1, len(calls), call["label"],
                                      row.get("error") or "stack_free_min %s"
                                      % row.get("stack_free_min")))
+        if node is not None and (node.get("error") or node.get("rx_errors")):
+            u["node_trouble"] = u.get("node_trouble", 0) + 1
+            log("        node: error %s; reader: %d exception(s) from recv(), read on: %s"
+                % (node.get("error"), node.get("rx_errors", 0),
+                   "; ".join(node.get("rx_error_first") or [])))
         if J.stop_now(failed_calls):
             u["stopped"] = "after %d calls with no answer, at call %d of %d" % (
                 failed_calls, i + 1, len(calls))
@@ -391,6 +401,9 @@ def _unacked_calls(board, rig, log, calls, u, J, clock, sleep):
     lines = ["%d calls, %d with an error, stack_free_min %s, stack_low %d, aim_missed %d"
              % (len(u["rows"]), len(t["errors"]), t["stack_free_min"], len(t["stack_low"]),
                 len(t["aim_missed"]))]
+    if u.get("node_trouble"):
+        lines.append("%d call(s) whose node had a mode error or a reader exception "
+                     "(each call's log line and its row's node record)" % u["node_trouble"])
     bad = []
     if u["control"] == "FAILED":
         bad.append("the positive control: a control trial that is not void did not go out "
@@ -485,24 +498,15 @@ class _Flood(object):
         return self
 
 
-def gs_mode(bus, start):
-    """The hold node's gs_usb mode, one control transfer on its open bus:
-    START with the flags its open started it with (it acknowledges), or
-    RESET (the controller off: silent). Not GsUsb.start(), which resets the
-    USB device first (gs_usb 0.3.1); with that reset in each call's open,
-    canmain's open took 1.28-1.61 s (runs bench_probe_35b59913,
-    bench_probe_deaf269f, bench_wicanoff_ef134d45)."""
-    from gs_usb import gs_usb as G
-    g = bus.gs_usb
-    mode = G.DeviceMode(G.GS_CAN_MODE_START, g.device_flags) if start \
-        else G.DeviceMode(G.GS_CAN_MODE_RESET, 0)
-    g.gs_usb.ctrl_transfer(0x41, G._GS_USB_BREQ_MODE, 0, 0, mode.pack())
+RX_ERRORS_KEPT = 5          # node reader: the first exceptions' texts kept in the record
+RX_ERROR_PAUSE_S = 0.01     # node reader: the pause after an exception, so a dead bus does not spin
 
 
 class ProbeRig(object):
     """ack: the Kvaser up (the witness) and the PCAN active (the flood).
     noack: the Kvaser's link down, the PCAN PASSIVE (the witness); canmain
-    is the hold's node, opened once for the arm and switched by gs_mode()."""
+    is the hold's node, opened once for the arm and switched by canbench's
+    bench_layer.gs_mode (one MODE control transfer; _gs_mode())."""
 
     def __init__(self, log, link=None, roles=None):
         if link is None:
@@ -603,7 +607,7 @@ class ProbeRig(object):
             return {"ok": False, "found": f, "detail": detail}
         try:
             self.node_bus = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)
-            gs_mode(self.node_bus, False)
+            self._gs_mode(self.node_bus, False)
         except Exception as e:                            # noqa: BLE001
             self._node_shut()
             return {"ok": False, "found": f, "detail": "%s; the open or the RESET failed: %s: %s"
@@ -637,15 +641,24 @@ class ProbeRig(object):
         return {"ok": ok, "found": f, "detail": "%s: mode %s, driver %s, netdev %s "
                 "(bench_layer.to_socketcan)" % (NODE_ROLE, f["mode"], f["driver"], f["netdev"])}
 
+    def _gs_mode(self, bus, start):
+        """The hold node's mode: canbench's bench_layer.gs_mode (one MODE
+        control transfer on the open bus: START with its open's flags, or
+        RESET; never GsUsb.start()), through adapter_roles.layer(), which
+        sets the bench guard."""
+        return self.roles.layer().gs_mode(bus, start)
+
     def node_up(self):
-        """The hold's node up: the arm's canmain bus to START (gs_mode; it
+        """The hold's node up: the arm's canmain bus to START (_gs_mode; it
         acknowledges), reading the frames it receives. open_called and
-        opened bound the START's control transfer."""
-        n = {"open_called": time.perf_counter(), "rx": [], "error": None}
+        opened bound the START's control transfer. The reader reads on
+        after an exception from recv(), counted in rx_errors."""
+        n = {"open_called": time.perf_counter(), "rx": [], "error": None,
+             "rx_errors": 0, "rx_error_first": []}
         try:
             if self.node_bus is None:
                 raise RuntimeError("%s was not opened for the arm" % NODE_ROLE)
-            gs_mode(self.node_bus, True)
+            self._gs_mode(self.node_bus, True)
             n["bus"] = self.node_bus
         except Exception as e:                            # noqa: BLE001
             n["error"] = "%s: %s" % (type(e).__name__, e)
@@ -657,8 +670,11 @@ class ProbeRig(object):
                 try:
                     m = n["bus"].recv(0.01)
                 except Exception as e:                    # noqa: BLE001
-                    n["error"] = "%s: %s" % (type(e).__name__, e)
-                    return
+                    n["rx_errors"] += 1
+                    if len(n["rx_error_first"]) < RX_ERRORS_KEPT:
+                        n["rx_error_first"].append("%s: %s" % (type(e).__name__, e))
+                    stop.wait(RX_ERROR_PAUSE_S)
+                    continue
                 if m is not None and not m.is_error_frame and m.arbitration_id == 0x7FE:
                     n["rx"].append((time.perf_counter(), bytes(m.data).hex()))
         n["_stop"], n["_t"] = stop, threading.Thread(target=rx, daemon=True)
@@ -666,17 +682,18 @@ class ProbeRig(object):
         return n
 
     def node_down(self, n):
-        """The hold's node down: the bus to RESET (gs_mode; silent), closed
+        """The hold's node down: the bus to RESET (_gs_mode; silent), closed
         stamped when the transfer returns, then its reader stopped."""
         if n.get("bus") is not None:
             try:
-                gs_mode(n["bus"], False)
+                self._gs_mode(n["bus"], False)
             except Exception as e:                        # noqa: BLE001
                 n["error"] = "%s: %s" % (type(e).__name__, e)
         n["closed"] = time.perf_counter()
         n["_stop"].set()
         n["_t"].join(1.0)
-        return {k: n[k] for k in ("open_called", "opened", "closed", "rx", "error")}
+        return {k: n[k] for k in ("open_called", "opened", "closed", "rx", "error",
+                                  "rx_errors", "rx_error_first")}
 
     def close_buses(self):
         self.flood_stop()
@@ -1020,10 +1037,11 @@ class _FakeRig(object):
     """The rig's calls logged; the witness sees each trial frame once."""
 
     def __init__(self, app, fail=None, quiet_frames=0, kv_down=True, node_sends=True,
-                 hold_ok=True, hold_end_ok=True):
+                 hold_ok=True, hold_end_ok=True, node_rx_errors=0):
         self.app, self.fail, self.calls = app, fail, []
         self.quiet_frames, self.kv_down, self.node_sends = quiet_frames, kv_down, node_sends
         self.hold_ok, self.hold_end_ok = hold_ok, hold_end_ok
+        self.node_rx_errors = node_rx_errors
         self.kind = None
         self.n = 0
         self.flooding = False
@@ -1083,7 +1101,9 @@ class _FakeRig(object):
 
     def node_down(self, n):
         self.calls.append(("node-down",))
-        n = dict(n, closed=1.70)
+        n = dict(n, closed=1.70, rx_errors=self.node_rx_errors,
+                 rx_error_first=["error: unpack requires a buffer of 24 bytes"]
+                 if self.node_rx_errors else [])
         if self.node_sends:
             n["rx"] = [(1.0, "0000ab7e00000000")]
         return n
@@ -1113,7 +1133,8 @@ def self_test():
         def clock():
             t[0] += 0.01
             return t[0]
-        res = run_arms(b, r, lambda s: None, wanted or list(ARM_NAMES), plan_name, 1, rec,
+        r.logs = []
+        res = run_arms(b, r, r.logs.append, wanted or list(ARM_NAMES), plan_name, 1, rec,
                        sleep=lambda s: None, clock=clock)
         return verdict(res, wanted or list(ARM_NAMES)), res, r, app, rec
 
@@ -1288,6 +1309,11 @@ def self_test():
             self.mode, self.netdev = mode, netdev
             self.role = type("R", (), {"driver": driver})()
 
+    # the pinned canbench's own bench_layer.gs_mode (can_tools_pin.use), run
+    # on the fake bus below with a guard that lets it through
+    import adapter_roles
+    real_layer = adapter_roles._pinned_layer()
+
     class _Layer(object):
         def to_libusb(self, role):
             seen.append(("to_libusb", role))
@@ -1296,6 +1322,13 @@ def self_test():
         def to_socketcan(self, role, wait_s=None):
             seen.append(("to_socketcan", role))
             return _Res("socketcan", "gs_usb", "canmain")
+
+        def gs_mode(self, bus, start):
+            old = real_layer.set_guard(lambda: None)
+            try:
+                return real_layer.gs_mode(bus, start)
+            finally:
+                real_layer.set_guard(old)
 
     import struct
     from gs_usb import gs_usb as G
@@ -1313,6 +1346,7 @@ def self_test():
 
     class _Gs(object):
         device_flags = 0x10
+        device_info = type("I", (), {"icount": 0})()      # one channel
 
         def __init__(self):
             self.gs_usb = _Dev()
@@ -1323,14 +1357,30 @@ def self_test():
         def stop(self):
             seen.append(("mode", "RESET", 0))
 
+    class _BusRole(object):
+        """canbench's Resolved on a bus open_bench opened: a libusb gs_usb role."""
+        interface = "gs_usb"
+        role = type("R", (), {"role": "canmain"})()
+
     class _Bus(object):
-        def __init__(self):
+        bench_role = _BusRole()
+
+        def __init__(self, recv_raises=0):
             self.gs_usb = _Gs()
+            self._is_shutdown = False
+            self.recv_raises = recv_raises
 
         def recv(self, t):
+            if self.recv_raises:
+                self.recv_raises -= 1
+                raise struct.error("unpack requires a buffer of 24 bytes")
             time.sleep(t)
+            import can
+            return can.Message(arbitration_id=0x7FE, is_extended_id=False,
+                               data=bytes([0, 0, 0xAB, 0x7E, 0, 0, 0, 0]))
 
         def shutdown(self):
+            self._is_shutdown = True
             seen.append(("shutdown",))
 
     class _Roles(object):
@@ -1369,6 +1419,31 @@ def self_test():
           "a call's node with no arm open: an error in the node record, no mode sent: %s"
           % nn["error"])
 
+    class _RaisingRoles(_Roles):
+        def open_bench(self, role, bitrate, **kw):
+            seen.append(("open", role, bitrate, kw.get("restore", True)))
+            return _Bus(recv_raises=2)
+    seen[:] = []
+    px = ProbeRig(lambda s: None, link=_Link(), roles=_RaisingRoles())
+    px.node_hold_start()
+    nu = px.node_up()
+    time.sleep(0.2)
+    nx = px.node_down(nu)
+    px.node_hold_end()
+    check(nx["rx_errors"] == 2 and len(nx["rx_error_first"]) == 2
+          and all("unpack requires" in e for e in nx["rx_error_first"]) and len(nx["rx"]) > 0
+          and nx["error"] is None,
+          "the node's reader reads on after recv() raises: both exceptions counted and kept, "
+          "the frames after them read: errors %s %s, %d frame(s)"
+          % (nx["rx_errors"], nx["rx_error_first"], len(nx["rx"])))
+    _v, res3, rx_rig, _a, rec3 = run(rig_kw={"node_rx_errors": 1}, wanted=["unacked"])
+    trouble = [ln for ln in rx_rig.logs if "exception(s) from recv(), read on" in ln]
+    arm_lines = [ln for _n, _o, ls in res3 for ln in ls if "whose node" in ln]
+    check(rec3["unacked"].get("node_trouble") and trouble and "unpack requires" in trouble[0]
+          and any("whose node had a mode error or a reader exception" in ln for ln in arm_lines),
+          "a call whose node reader raised: its log line names it, and the arm's lines count "
+          "it: %s / %s" % (trouble[:1], arm_lines))
+
     class _BadRoles(_Roles):
         def open_bench(self, role, bitrate, **kw):
             raise RuntimeError("no device")
@@ -1396,7 +1471,9 @@ def self_test():
           "the rig: a RESET that fails after the arm's open is not ok, and the bus is shut: %s"
           % hr["detail"])
 
-    class _WrongLayer(object):
+    class _WrongLayer(_Layer):
+        """Read-backs in the wrong mode; gs_mode as _Layer's, so only the
+        read-back can refuse."""
         def to_libusb(self, role):
             return _Res("socketcan", "gs_usb", "canmain")
 
@@ -1490,34 +1567,51 @@ MUTANTS = [
     ("node: opened with restore", "self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)",
      "self.roles.open_bench(NODE_ROLE, BITRATE)"),
     ("node: the Kvaser's link as the node",
-     "            gs_mode(self.node_bus, True)\n",
-     "            self.link.set_link(True)\n            gs_mode(self.node_bus, True)\n"),
-    ("node: opened in each call", "            gs_mode(self.node_bus, True)\n",
+     "            self._gs_mode(self.node_bus, True)\n",
+     "            self.link.set_link(True)\n            self._gs_mode(self.node_bus, True)\n"),
+    ("node: opened in each call", "            self._gs_mode(self.node_bus, True)\n",
      "            self.node_bus = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)\n"),
-    ("node: up by GsUsb.start() (a USB reset)", "            gs_mode(self.node_bus, True)\n",
+    ("node: up by GsUsb.start() (a USB reset)", "            self._gs_mode(self.node_bus, True)\n",
      "            self.node_bus.gs_usb.start()\n"),
-    ("node: started with no flags", "G.DeviceMode(G.GS_CAN_MODE_START, g.device_flags)",
-     "G.DeviceMode(G.GS_CAN_MODE_START, 0)"),
-    ("node: RESET sent as START", "        else G.DeviceMode(G.GS_CAN_MODE_RESET, 0)",
-     "        else G.DeviceMode(G.GS_CAN_MODE_START, 0)"),
+    ("node: the mode sent upside down",
+     "        return self.roles.layer().gs_mode(bus, start)\n",
+     "        return self.roles.layer().gs_mode(bus, not start)\n"),
     ("node: not silenced after the arm's open",
      "            self.node_bus = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)\n"
-     "            gs_mode(self.node_bus, False)\n",
+     "            self._gs_mode(self.node_bus, False)\n",
      "            self.node_bus = self.roles.open_bench(NODE_ROLE, BITRATE, restore=False)\n"),
-    ("node: never down", "                gs_mode(n[\"bus\"], False)\n", "                pass\n"),
+    ("node: never down", "                self._gs_mode(n[\"bus\"], False)\n", "                pass\n"),
     ("node: closed stamped before the RESET",
-     "        if n.get(\"bus\") is not None:\n            try:\n                gs_mode(n[\"bus\"], False)\n"
+     "        if n.get(\"bus\") is not None:\n            try:\n                self._gs_mode(n[\"bus\"], False)\n"
      "            except Exception as e:                        # noqa: BLE001\n"
      "                n[\"error\"] = \"%s: %s\" % (type(e).__name__, e)\n"
      "        n[\"closed\"] = time.perf_counter()\n",
      "        n[\"closed\"] = time.perf_counter()\n"
-     "        if n.get(\"bus\") is not None:\n            try:\n                gs_mode(n[\"bus\"], False)\n"
+     "        if n.get(\"bus\") is not None:\n            try:\n                self._gs_mode(n[\"bus\"], False)\n"
      "            except Exception as e:                        # noqa: BLE001\n"
      "                n[\"error\"] = \"%s: %s\" % (type(e).__name__, e)\n"),
     ("node: open_called stamped after the START",
-     "            gs_mode(self.node_bus, True)\n            n[\"bus\"] = self.node_bus\n",
-     "            gs_mode(self.node_bus, True)\n            n[\"bus\"] = self.node_bus\n"
+     "            self._gs_mode(self.node_bus, True)\n            n[\"bus\"] = self.node_bus\n",
+     "            self._gs_mode(self.node_bus, True)\n            n[\"bus\"] = self.node_bus\n"
      "            n[\"open_called\"] = time.perf_counter()\n"),
+    ("node reader: stops at the first exception",
+     "                    stop.wait(RX_ERROR_PAUSE_S)\n                    continue\n",
+     "                    return\n"),
+    ("node reader: exceptions not counted", "                    n[\"rx_errors\"] += 1\n",
+     "                    pass\n"),
+    ("node reader: the exceptions' texts not kept",
+     "                    if len(n[\"rx_error_first\"]) < RX_ERRORS_KEPT:\n",
+     "                    if False:\n"),
+    ("node reader: the count left out of the node record",
+     "        return {k: n[k] for k in (\"open_called\", \"opened\", \"closed\", \"rx\", \"error\",\n"
+     "                                  \"rx_errors\", \"rx_error_first\")}",
+     "        return {k: n[k] for k in (\"open_called\", \"opened\", \"closed\", \"rx\", \"error\",\n"
+     "                                  \"rx_error_first\")}"),
+    ("node reader: a call's exceptions not logged",
+     "        if node is not None and (node.get(\"error\") or node.get(\"rx_errors\")):\n",
+     "        if node is not None and node.get(\"error\"):\n"),
+    ("node reader: the arm's lines do not count them",
+     "    if u.get(\"node_trouble\"):\n        lines.append(", "    if False:\n        lines.append("),
     ("node: no arm open goes unseen",
      "            if self.node_bus is None:\n                raise", "            if False:\n                raise"),
     ("node: the arm's bus not shut at the end", "        shut = self._node_shut()\n",
