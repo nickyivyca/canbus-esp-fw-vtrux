@@ -2400,6 +2400,73 @@ frame-loss fixture, labelled a bench replay (user, 2026-10-31).
 
 ## 9.1 The rollback gate
 
+### The WiCAN rollback rehearsal, B27 (tester, 2026-12-04, `3d88d5c1` `_man` and `_flt`)
+
+**What was tested.** Section 9.1's rehearsal on the WiCAN itself, spec 12.4's B27. The
+required outcome: the faulty image diagnoses which bit is missing, rolls back unattended,
+and the board comes up on the healthy slot as `VALID`. Before it, a control: the gate must
+mark a good image valid in the same conditions. The gen-inhibit reviewer asked for one run
+of B27 on the `3d88d5c1` images with `_flt`, and one entry with each result tied to the
+image hashes (2026-12-04). The tool is `ota_rollback_rehearsal.py`, one phase per call,
+run by hand under a hand take of the bench lock (21:45:16-22:09:31, madhouse-debian
+clock).
+
+**Build.**
+- **Good image:** `_man` of `3d88d5c1` (ESP-IDF v5.4.2), `elf_sha256` `53130ee3...`, code
+  hash `82ed3d4e...`, file sha256 `678a6289...`, 1,018,096 bytes. The same image as the
+  prod stand-in (the 12.3 entry "The run on `3d88d5c1`").
+- **Faulty image:** `_flt` of `3d88d5c1`, `elf_sha256` `ff832394...`, code hash
+  `8cbd4eca...`, file sha256 `7398bc0a...`, 1,117,600 bytes. Its ELF defines the fault
+  hook and the good one's does not (the images phase). The fault mask is 0x01, WIFI_AP.
+- **The WiCAN before the run:** `_rxq` of `3d88d5c1` (`f4aae573...`), mode 0, after its
+  factory reset (nvs and storage erased, stock default settings; tester, 2026-12-04).
+- **The WiCAN's bootloader:** byte-identical to `3d88d5c1`'s `build/man/bootloader/bootloader.bin`
+  (19,088 bytes, sha256 `a2a167d2...`, log level error), so the v5.4.2 build.
+- **Harness:** `24c5e6e9` on `gen-inhibit/tester/b27-rehearsal`, from the clean detached
+  worktree `gen-inhibit-tester-tools-24c5e6e9`; the shared core at shared/bench tag
+  `2026.12.04.2`. madhouse-debian reaches the WiCAN's hotspot through the phone (adb).
+- The X2 was not touched.
+
+**Result: PASS.**
+
+| Phase | Result |
+|---|---|
+| images | PASS, 10 rows: the pair is the `_man` and `_flt` above, the same version in both. |
+| baseline | PASS: `_rxq`, mode 0, not live, bus not ours, the unit row matches. |
+| otadata | ota_0 seq 39 VALID, ota_1 seq 40 VALID; boot ota_1. |
+| bootloader | RECORDED: the device's bootloader is this build's (above). The row "remainder to 0x8000 is erased" fails: 1,454 bytes from 0x5000 to 0x55bf are not 0xFF. The phase records the state either way. |
+| control | PASS. POST 200 in 16 s; one boot (ROM banner at 18.8 s); the page names `53130ee3...`, up past 75 s; after a reboot (`wican_reboot.py`) it still does, so the gate marked it valid. otadata after: ota_0 seq 41 VALID, boot ota_0. |
+| fault | PASS, 14 rows. POST 200 in 17.3 s. First boot at 20.42 s: the gate armed on `PENDING_VERIFY`, HTTPD reported, WIFI_AP did not, and the `FAULT INJECT` line gave mask 0x01. Second boot at 80.98 s, **60.56 s later**, with no fault line. The page then named `53130ee3...` again. otadata after: ota_1 seq 42 INVALID (skipped by the bootloader), boot ota_0 seq 41 VALID. |
+| restore | PASS. POST 200 in 15 s; one boot; the page names `53130ee3...`; the reboot passed and the page still names it. otadata after: ota_0 seq 41 VALID, ota_1 seq 42 VALID; boot ota_1. |
+| verify | PASS at 22:09:18, 83 s after the last OTA record: `53130ee3...`, mode 0, not live, no latched abort, the unit row matches. A first reading at 22:08:18 failed one row: it came 22 s after the last OTA record, under the 60 s that row requires (bring-up row 1.5b). Both records are kept. |
+
+Against 9.1's outcome: the `_flt` image named the missing bit (mask 0x01, with HTTPD
+reported); the WiCAN rolled back with no action from the bench, 60.56 s after the first
+boot; and it came up on ota_0, `VALID`, running the good image. The control shows that the
+gate marks a good image valid on the same unit.
+
+**Port step 1d's pending item is closed by this entry.** Rollback on the v5.4.2 bootloader
+was not demonstrated until the WiCAN rehearsal (`VALIDATION.md` 9.1, "basis pending for
+rollback on the v5.4.2 bootloader, until the WiCAN rehearsal"). In this run the WiCAN's
+bootloader is the v5.4.2 build of `3d88d5c1`, and it rolled the `_flt` image back. This
+unit runs the project's bootloader, so the run says nothing about MeatPi's.
+
+**The harness change.** A first try, on `4c056d46`, passed images, baseline, otadata and
+bootloader, then stopped at control's first page read: "Network is unreachable". The
+esptool reads reset the WiCAN, and the phone did not rejoin its hotspot by itself. Nothing
+was sent. `24c5e6e9` makes each phase's first read rejoin the hotspot (`phase_read`), and
+the run above is all on `24c5e6e9`. In it, each first read after a reset took one rejoin,
+and each read after an OTA took one. Its tests: `test_ota_rehearsal_identity.py` 104 ok,
+35 of 35 mutants killed by a check with the control passing;
+`test_ota_rehearsal_none_mutants.py` 32 of 32; `test_ota_rehearsal_images.py` all ok.
+
+**Credentials.** The `_flt` image logs its config.json at info on boot, credentials
+included. `rollback_fault_console.log` holds it. It stays in the run folder, and nothing
+here quotes it. The phase records hold no credential (checked value-blind).
+
+**Run files.** `runs/run_3d88d5c1/b27/`, described in `runs/run_3d88d5c1/README.md`; that
+folder's `SHA256SUMS` is now `3f57e95b...`.
+
 > **Implementor self-test, not tester evidence.** Produced by the implementing session while it was testing its own work, before the tester role existed (user, 2026-10-07). It closes nothing and is expected to go stale; the tester replaces it with its own result.
 
 **Rollback rehearsal on the WiCAN itself, 2026-10-04, on `b492dee`.** Run by
@@ -11310,6 +11377,8 @@ Run files: the chain runs in `runs/chain/`, and the desk reads in `runs/run_3d88
   Correction (2026-12-04): B13 is VOID in both runs (above), not open as a FAIL.
   Addition (2026-12-04): B2, B24, B26 and B13 PASS in the re-run `dae6`, with the harness at
   `e369be7a` (can-tools `400eaaa`): the entry below.
+  Addition (2026-12-04): B27 PASS, run by hand on the same `_man` and `_flt`: the 9.1 entry
+  "The WiCAN rollback rehearsal, B27".
 - **Run files:** `runs/run_3d88d5c1/` (`README.md`; `SHA256SUMS` `b2e5ef67...` hashes
   every other file): `bench/` (the witness counts and the resource-log windows of both
   runs); the chain runs `4629`, `4814` and `2a9f` in `runs/chain/`. Addition (2026-12-04):
@@ -11384,7 +11453,9 @@ received fewer rows than the child sent.
   5 s. From 20:34:15 a `llama-server` ran in bench.slice, the Local LLM hosting session's
   benchmark (user, 2026-12-04). Over B26, bench.slice used 11.8 cores and its CPU
   pressure (some) was at most 1.6 %.
-- **Open on `3d88d5c1`** from the entry above: B27, the declared skip.
+- **Open on `3d88d5c1`** from the entry above: B27, the declared skip. Addition
+  (2026-12-04): B27 PASS, run by hand, in the 9.1 entry "The WiCAN rollback rehearsal, B27".
+  The run folder's `SHA256SUMS` is now `3f57e95b...`.
 - **Run files:** `runs/run_3d88d5c1/` (`README.md`; `SHA256SUMS` `d8e15cac...` hashes
   every other file): `bench/witness_counts_dae6.txt` and the five `dae6` resource-log
   files. The chain run `dae6` is in `runs/chain/`.
