@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The WiCAN's mode in an interposer bench run: usb or off.
+"""The WiCAN's mode in an interposer bench run: usb, off or hold.
 
 Charge-interposer tester, 2026-11-29 (the charge-interposer reviewer's job
 the same day, from the user's ruling: "the tester should figure out how to
@@ -47,17 +47,48 @@ The run setting `wican_mode` chooses:
         record with "RELEASE NOT CONFIRMED" (the reviewer, 2026-11-29:
         enough, with no shared/bench change). Each step's result names the
         mode and what the two checks prove together (PROVES).
+  hold  (spec 9, "The WiCAN during interposer bench runs": the bench with
+        the WiCAN's USB; user, 2026-12-04, from the charge-interposer
+        reviewer the same day) the WiCAN is a board of no group, as in off
+        mode, and the X2's start and end hooks run these steps instead:
+          chip    on the WiCAN's own port, resolved from its USB IDs by
+                  bench_wican's esptool runner (settings.wican_esptool_device;
+                  wican_esptool_port on Windows), with the chip and
+                  settings.wican_mac checked each time:
+                    start    `esptool --before default_reset --after
+                             no_reset --no-stub chip_id` resets the chip
+                             into its ROM download mode and leaves it
+                             there (HOLD_ENTER), then HOLD_CHECK confirms
+                             it still answers after esptool let go
+                    release  HOLD_CHECK alone: `--before no_reset --after
+                             no_reset --no-stub chip_id`. Nothing resets
+                             the chip and no stub loads, so it answers only
+                             if it is still in its ROM loader
+                  A call that fails, or a chip that is not the WiCAN, fails
+                  the step: DOWNLOAD MODE NOT CONFIRMED
+          listen  as in off mode
+        The supply is keyed to the settings, not to the mode (the
+        reviewer, 2026-12-04): with "supply" in the settings the run powers
+        the WiCAN at SUPPLY_USB as usb mode does (bench_suite.supply_plan);
+        without it the suite has no supply plan, and the step records that
+        the supply is not under the service, with no read (NO_SUPPLY_TEXT).
+        No check of the bench suite needs the supply today; one that does
+        is NOT-RUN with that reason. Off mode still needs the supply: with
+        no "supply" in the settings the runner refuses the run before its
+        take.
 
 The runner's release reads each board only through that board's identify
-or end hook, so an off-mode release records the WiCAN as "not read: run has
-no image or end hook for the wican", and the bench state shows BOARD STATE
-UNKNOWN (the reviewer, 2026-11-29: accepted as an honest record).
+or end hook, so an off-mode or hold-mode release records the WiCAN as "not
+read: run has no image or end hook for the wican", and the bench state
+shows BOARD STATE UNKNOWN (the reviewer, 2026-11-29: accepted as an honest
+record).
 
 Off Linux the usb check cannot run, so off mode's steps fail there.
 
-    mode(settings)          -> (mode, source): "usb" or "off", and
+    mode(settings)          -> (mode, source): "usb", "off" or "hold", and
                                "settings" or "default"; any other value
                                raises WicanModeError
+    has_supply(settings)    -> True when the settings name a supply
     usb_ids(settings)       -> {vid, pid, serial} from wican_esptool_device;
                                raises WicanModeError if one is missing
     usb_present(ids, root)  -> the sysfs names of the USB devices with those
@@ -69,15 +100,18 @@ Off Linux the usb check cannot run, so off mode's steps fail there.
                                the supply through the shared client
     step(name, settings, logdir, source, platform=None)
                             -> hook result {ok, detail, found}
-    hooks(settings, source) -> (on_start, on_end): on the X2 the step
+    hold_step(name, settings, logdir, source)
+                            -> hook result {ok, detail, found}: hold mode
+    hooks(settings, source) -> (on_start, on_end): on the X2 the mode's step
                                "start" or "release"; on any other board a
                                no-op result
     state_text(settings)    -> the --wican-state text the drivers record:
-                               STATE_TEXT in off mode, the settings'
-                               wican_state in usb mode
+                               STATE_TEXT in off mode, HOLD_STATE_TEXT in
+                               hold mode, the settings' wican_state in usb
+                               mode
 
-OPENER and SYSFS are module globals, read at each call, so the tests
-(wican_off_test.py, bench_suite_test.py) point them at stand-ins.
+OPENER, SYSFS, CLIENT and ESPTOOL are module globals, read at each call, so
+the tests (wican_off_test.py, bench_suite_test.py) point them at stand-ins.
 """
 
 import os
@@ -89,7 +123,7 @@ if HERE not in sys.path:
     sys.path.insert(0, HERE)
 
 SETTING = "wican_mode"
-MODES = ("usb", "off")
+MODES = ("usb", "off", "hold")
 DEFAULT = "off"
 X2_BOARD = "x2"
 SYSFS = "/sys/bus/usb/devices"
@@ -104,6 +138,10 @@ WICAN_IDS = (0x051, 0x7F0, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9)
 # reads need no hold (DEVICES-SPEC K7 limits writes to the holder)
 SUPPLY_ROLE = "tester (charge-interposer)"
 SUPPLY_KEPT = ("on", "volts_set", "amps_set", "fault")
+# the WiCAN's setpoint where the run powers it (usb mode, and hold mode with
+# a supply): bench_suite.SUPPLY_USB, which must be the same (the
+# charge-interposer reviewer, 2026-11-30 and 2026-12-04)
+SUPPLY_ON = (12.0, 0.2)
 CLIENT = None   # (socket) -> client with live_read(); None: the shared Supply
 STATE_TEXT = "off: not powered, USB unplugged (wican_mode off, wican_off.py)"
 PROVES = ("the two checks prove together: the WiCAN is not on USB, and it "
@@ -112,6 +150,21 @@ PROVES = ("the two checks prove together: the WiCAN is not on USB, and it "
           "which meets the premise of switch-errors, switch-pending, "
           "powerup-round and vport step 0 (the charge-interposer reviewer, "
           "2026-11-29)")
+# hold mode (spec 9, "The WiCAN during interposer bench runs")
+ESPTOOL = None  # (settings, logdir, tag) -> runner with chip_check(before)
+                # and port; None: bench_wican._Esptool with the WiCAN's pin
+HOLD_ENTER = ("--before", "default_reset", "--after", "no_reset", "--no-stub")
+HOLD_CHECK = ("--before", "no_reset", "--after", "no_reset", "--no-stub")
+HOLD_STATE_TEXT = ("hold: on USB, held in its ROM download mode by the run "
+                   "(wican_mode hold, wican_off.py)")
+NO_SUPPLY_TEXT = ("supply: not under the supply service (no \"supply\" in "
+                  "the settings): fixed on by hand, not read")
+PROVES_HOLD = ("the checks prove together: the WiCAN's chip answered its ROM "
+               "loader on the port its USB IDs resolve to, with no reset and "
+               "no stub, so its application was not running and its CAN "
+               "standby pin floats, with the transceiver's pull-up keeping "
+               "it in standby; and it sent nothing on the vehicle segment "
+               "(spec 9, \"The WiCAN during interposer bench runs\")")
 
 
 class WicanModeError(ValueError):
@@ -136,9 +189,18 @@ def mode(settings):
 
 def state_text(settings):
     """The text the drivers record as --wican-state."""
-    if mode(settings)[0] == "off":
+    m = mode(settings)[0]
+    if m == "off":
         return STATE_TEXT
+    if m == "hold":
+        return HOLD_STATE_TEXT
     return settings.get("wican_state", "not recorded")
+
+
+def has_supply(settings):
+    """True when the settings name a bench supply ("supply"), whatever its
+    shape: supply_socket refuses a bad one."""
+    return "supply" in settings
 
 
 def usb_ids(settings):
@@ -250,10 +312,12 @@ def _client(socket_path):
     return SC.Supply(SUPPLY_ROLE, os.getpid(), socket_path=socket_path)
 
 
-def supply_read(settings):
+def supply_read(settings, on=None):
     """The step's own read of the bench supply through the shared client
-    (live_read: a service with no supply raises). -> (ok, text, found). ok
-    only when the service reads the output off."""
+    (live_read: a service with no supply raises). -> (ok, text, found).
+    With on None, ok only when the service reads the output off; with on
+    (volts, amps), only when it reads the output on at that setpoint and
+    current limit."""
     try:
         sock = supply_socket(settings)
     except WicanModeError as e:
@@ -266,6 +330,13 @@ def supply_read(settings):
     r = r if isinstance(r, dict) else {}
     found = {k: r.get(k) for k in SUPPLY_KEPT}
     seen = ", ".join("%s %s" % (k, r.get(k)) for k in SUPPLY_KEPT)
+    if on is not None:
+        if r.get("on") is not True or r.get("volts_set") != on[0] \
+                or r.get("amps_set") != on[1]:
+            return False, ("SUPPLY NOT AT %g V, %g A: the supply service "
+                           "reads %s" % (on[0], on[1], seen)), found
+        return True, ("supply: on at %g V, %g A, read by this step through "
+                      "the supply service (%s)" % (on[0], on[1], seen)), found
     if r.get("on") is not False:
         return False, "SUPPLY NOT OFF: the supply service reads %s" % seen, found
     return True, ("supply: off, read by this step through the supply "
@@ -297,6 +368,17 @@ def step(name, settings, logdir, source, platform=None):
             else:
                 parts.append("USB: absent (no device with the WiCAN's vid, "
                              "pid and serial in %s)" % SYSFS)
+    ok = _listen_part(parts, found) and ok
+    parts.append(PROVES)
+    out = dict(ok=ok, detail="; ".join(parts), found=found)
+    _log(logdir, name, out["detail"])
+    return out
+
+
+def _listen_part(parts, found):
+    """Both modes' listen on the vehicle segment, its text added to parts
+    and its result to found. -> ok."""
+    ok = True
     try:
         heard = listen(LISTEN_S)
     except Exception as e:                              # noqa: BLE001
@@ -315,19 +397,67 @@ def step(name, settings, logdir, source, platform=None):
                          "%g s on the PCAN PASSIVE, none from the WiCAN's "
                          "identifiers (ids heard: %s)"
                          % (n, heard["errors"], LISTEN_S, _ids(heard["frames"])))
-    parts.append(PROVES)
+    return ok
+
+
+def _esptool(settings, logdir, tag):
+    if ESPTOOL is not None:
+        return ESPTOOL(settings, logdir, tag)
+    import bench_wican
+    import wican_pin
+    return bench_wican._Esptool(wican_pin.load(), settings, logdir, tag)
+
+
+def hold_step(name, settings, logdir, source):
+    """Hold mode's checks at the start ("start": reset into the ROM loader,
+    then confirm) or the release (confirm only). -> hook result."""
+    parts = ["WiCAN mode hold (%s)" % source]
+    found = {"wican_mode": "hold", "source": source}
+    ok = True
+    if has_supply(settings):
+        sok, stext, found["supply"] = supply_read(settings, SUPPLY_ON)
+        ok = sok
+    else:
+        stext, found["supply"] = NO_SUPPLY_TEXT, "not under the service"
+    parts.append(stext)
+    calls = ([("enter", HOLD_ENTER)] if name == "start" else []) + \
+        [("check", HOLD_CHECK)]
+    found["chip"] = []
+    try:
+        et = _esptool(settings, logdir, "hold_%s" % name)
+        found["port"] = et.port
+        for what, opts in calls:
+            typ, mac = et.chip_check(opts)
+            found["chip"].append({"call": what, "type": typ, "mac": mac})
+    except Exception as e:  # noqa: BLE001 (the runner's errors, the core's Refused)
+        ok = False
+        parts.append("DOWNLOAD MODE NOT CONFIRMED: %s: %s"
+                     % (type(e).__name__, e))
+        found["chip_error"] = str(e)
+    else:
+        parts.append("download mode: the chip (%s) answered the ROM loader "
+                     "on %s (%s)" % (found["chip"][-1]["type"], et.port,
+                                     "; ".join("%s: esptool %s chip_id"
+                                               % (w, " ".join(o))
+                                               for w, o in calls)))
+    ok = _listen_part(parts, found) and ok
+    parts.append(PROVES_HOLD)
     out = dict(ok=ok, detail="; ".join(parts), found=found)
     _log(logdir, name, out["detail"])
     return out
 
 
 def hooks(settings, source, platform=None):
-    """(on_start, on_end) for off mode: on the X2 the step; on any other
-    board nothing."""
+    """(on_start, on_end) for off or hold mode: on the X2 the mode's step;
+    on any other board nothing."""
+    held = mode(settings)[0] == "hold"
+
     def make(name):
         def hook(board, img, ctx, logdir):
             if board != X2_BOARD:
                 return dict(ok=True, detail="no WiCAN-off step for the %s" % board)
+            if held:
+                return hold_step(name, settings, logdir, source)
             return step(name, settings, logdir, source, platform)
         return hook
     return make("start"), make("release")

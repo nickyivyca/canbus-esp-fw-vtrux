@@ -50,14 +50,28 @@ project", 2026-10-18):
                    are the suite's own hooks, a USB hard reset each, with
                    nothing about its state read (reviewer, 2026-10-23; the
                    USB form, user 2026-11-12)
+              hold (spec 9, "The WiCAN during interposer bench runs"; user,
+                   2026-12-04) the bench with the WiCAN's USB: the WiCAN is
+                   a board of no group, as in off mode. The X2's start hook
+                   resets it into its ROM download mode over its USB and
+                   holds it there; the start and end hooks check that the
+                   chip still answers the ROM loader, with no reset, and
+                   that the vehicle segment carries no frame from its
+                   identifiers. The drivers record --wican-state as
+                   wican_off.HOLD_STATE_TEXT
             The bench supply (Suite.supply = supply_plan, shared/bench
             supply_run.py, DEVICES-SPEC K8; the charge-interposer
             reviewer, 2026-11-30) follows wican_mode: off keeps the output
             off for the whole run, read back at the start, at each bench
             check's entry and at the end; usb powers the WiCAN at
-            SUPPLY_USB (12 V, 0.2 A limit). No check cycles the supply or
-            has its own setpoint (Check.supply stays "keep"). The machine
-            settings name the service: "supply": {"socket": ...}
+            SUPPLY_USB (12 V, 0.2 A limit). In hold mode it follows the
+            settings (the reviewer, 2026-12-04): with "supply" there, as in
+            usb mode; without it the suite has no supply plan, the run
+            record's code info says the supply is not under the service,
+            and a check that needs the supply would be NOT-RUN with that
+            reason. No check cycles the supply or has its own setpoint
+            (Check.supply stays "keep"). The machine settings name the
+            service: "supply": {"socket": ...}
   harness   charge-interposer-harness: the tester's harness tests and
             mutants -- the checks that test the checks. Run when the
             harness changes.
@@ -95,12 +109,16 @@ identified by their @HELLO and ELF sha256.
 Settings beyond the core's (see the NICKY-XPS settings JSON in reverse-it
 interposer-firmware/): interposer_code,
 images_dir, images_src, serial_port, wican_state (usb mode only),
-madhouse_pio; wican_mode ("usb" or "off", default "off": wican_off.py);
+madhouse_pio; wican_mode ("usb", "off" or "hold", default "off":
+wican_off.py);
 for the bench suite's WiCAN in usb mode (bench_wican.py),
 wican_image_dir (the pinned image's files, wican_pin.json), wican_mac and
 wican_esptool_device (its USB load, identify and resets;
 wican_esptool_port on Windows); in off mode only wican_esptool_device's
-vid, pid and serial, for the check that it is not on USB. No CAN adapter is named in the settings:
+vid, pid and serial, for the check that it is not on USB; in hold mode
+wican_esptool_device (wican_esptool_port on Windows) and wican_mac, for
+the hold and its checks, and "supply" only where the bench supply is under
+the service. No CAN adapter is named in the settings:
 each is opened by its canctl role (adapter_roles; shared/bench SPEC section
 8, 2026-11-18), so pcan_channel and canchg_device are no longer read.
 canchg_mode, with no setting: on Linux the run puts canchg in libusb mode
@@ -1279,12 +1297,16 @@ def esptool_env(settings):
     return {ESPTOOL_ENV: json.dumps(argv)}
 
 
-def _with_wican_mode(info, mode, source):
+def _with_wican_mode(info, mode, source, supply_text=None):
     """code_info with the WiCAN's mode added, so the run record names it
-    (wican_off.py; the reviewer, 2026-11-29)."""
+    (wican_off.py; the reviewer, 2026-11-29), and supply_text as "supply"
+    when the suite has no supply plan (hold mode with no supply in the
+    settings; the reviewer, 2026-12-04)."""
     def code_info(ctx):
         out = info(ctx)
         out["wican_mode"] = "%s (%s)" % (mode, source)
+        if supply_text is not None:
+            out["supply"] = supply_text
         return out
     return code_info
 
@@ -1298,9 +1320,11 @@ SUPPLY_USB = (12.0, 0.2)
 def supply_plan(settings):
     """Suite.supply (shared/bench supply_run.py, DEVICES-SPEC K8), called by
     the runner once at a bench run's start: wican_mode off (the default)
-    keeps the output off for the whole run; usb powers the WiCAN at
-    SUPPLY_USB. A wican_mode that is neither raises
-    wican_off.WicanModeError (the runner refuses the run before its take)."""
+    keeps the output off for the whole run; usb, and hold where the
+    settings name a supply, power the WiCAN at SUPPLY_USB (bench() gives a
+    hold-mode suite with no supply in the settings no plan at all). A
+    wican_mode that is none of these raises wican_off.WicanModeError (the
+    runner refuses the run before its take)."""
     import wican_off
     if wican_off.mode(settings)[0] == "off":
         return SupplyPlan(off=True)
@@ -1319,9 +1343,14 @@ def bench(settings):
     bpy = b.bpy
     # the WiCAN's mode (wican_off.py): off by default; any other value
     # refuses the suite. In off mode the drivers record STATE_TEXT as
-    # --wican-state, in usb mode the settings' wican_state
+    # --wican-state, in hold mode HOLD_STATE_TEXT, in usb mode the
+    # settings' wican_state
     wican_mode, wican_source = wican_off.mode(settings)
-    ws = "{wican_state}" if wican_mode == "usb" else wican_off.STATE_TEXT
+    ws = ("{wican_state}" if wican_mode == "usb"
+          else wican_off.state_text(settings))
+    # hold mode with no supply in the settings: no supply plan, and the
+    # record says why (the reviewer, 2026-12-04)
+    no_supply = wican_mode == "hold" and not wican_off.has_supply(settings)
     # built first: mcp-reset is given the bridge image's build id, which
     # each boot's 0x7F7 must read (2026-11-21; it was fixed in the driver)
     images = {
@@ -1630,6 +1659,11 @@ def bench(settings):
     else:
         wican = None
         wican_off.usb_ids(settings)     # refuses the suite with no USB IDs
+        if wican_mode == "hold":
+            # the hold's chip check needs the pin's chip and the WiCAN's
+            # MAC: refuses the suite without them
+            import wican_pin
+            bench_wican.wican_chip(wican_pin.load(), settings)
         wican_start, wican_end = wican_off.hooks(settings, wican_source)
         flashers = {}
     # the core flasher's esptool for a driver that runs esptool itself, and
@@ -1676,9 +1710,11 @@ def bench(settings):
         idle_safe_images=dict(X2_IDLE_SAFE),
         flashers=flashers,
         on_start=on_start, on_end=on_end,
-        supply=supply_plan,
+        supply=None if no_supply else supply_plan,
         known_fails=BENCH_KNOWN_FAILS, identify=identify,
-        code_info=_with_wican_mode(b.code_info(images), wican_mode, wican_source),
+        code_info=_with_wican_mode(
+            b.code_info(images), wican_mode, wican_source,
+            wican_off.NO_SUPPLY_TEXT if no_supply else None),
         requires="charge-interposer-emulated",
         product_files=product_files)
 
