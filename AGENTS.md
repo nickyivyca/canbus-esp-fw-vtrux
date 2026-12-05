@@ -146,11 +146,21 @@ interposer commits or files would change or block WiCAN builds. An
 interposer run flashes the WiCAN only with a gen-inhibit image built
 elsewhere and pinned as a tool of its harness, as gen-inhibit pins its X2
 images (`gen-inhibit/tools/x2_pin.json`: the gen-inhibit commit and the
-image's size and hashes). The run's setting `wican_mode` chooses what the
-run does with the WiCAN (`charge-interposer/wican_off.py`):
+image's size and hashes). The run's setting `wican_mode` says how the bench
+is set up. The run does with the WiCAN what that set-up allows
+(`charge-interposer/wican_off.py`):
 - **`off`, the default:** the WiCAN is unpowered, with its USB unplugged.
   The run never reaches it. At the run's start and end it checks only that
   the WiCAN is not on USB and sends nothing on the vehicle segment.
+- **`hold`:** the bench with the WiCAN's USB plugged in (charge-interposer
+  spec 9, "The WiCAN during interposer bench runs"). At the run's start, the
+  run resets the WiCAN into its ROM download mode over its USB and holds it
+  there, so it neither sends nor acknowledges. At the start and the end, the
+  run checks two things: the chip still answers the ROM loader, with no
+  reset, and nothing comes from it on the vehicle segment. The bench supply
+  follows the settings. If they name a supply, the run powers the WiCAN as
+  in `usb`. If not, the run has no supply plan and records that the supply
+  is not under the service.
 - **`usb`:** the run loads the pinned image at its start over USB, with the
   shared flasher's esptool path, and reads the board's identity before and
   after.
