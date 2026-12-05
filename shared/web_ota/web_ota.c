@@ -58,8 +58,10 @@
  */
 #define OTA_RECV_MAX_TIMEOUTS  4
 
-#define MAX_FILE_SIZE   (2000*1024) // 200 KB
-#define MAX_FILE_SIZE_STR "200KB"
+/* The largest body the upload takes: 2,000 KiB, stated as applied in this
+ * comment and in the 400 reply (SPEC N11 item 3; both said "200KB"). */
+#define MAX_FILE_SIZE   (2000*1024)
+#define MAX_FILE_SIZE_STR "2000 KiB"
 
 struct file_server_data {
     /* Base path of file storage */

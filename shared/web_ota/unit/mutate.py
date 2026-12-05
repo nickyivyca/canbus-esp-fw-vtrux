@@ -101,6 +101,10 @@ MUTANTS = [
      "        if (update_handle != 0)\n        {\n            esp_ota_abort(update_handle);\n        }\n", ""),
     ("N11.2 no update partition goes on", WO,
      "    if (update_partition == NULL)\n    {\n", "    if (0)\n    {\n"),
+    ("N11.3 the old limit text", WO,
+     "#define MAX_FILE_SIZE_STR \"2000 KiB\"", "#define MAX_FILE_SIZE_STR \"200KB\""),
+    ("N11.3 a limit of 200 KiB", WO,
+     "#define MAX_FILE_SIZE   (2000*1024)\n", "#define MAX_FILE_SIZE   (200*1024)\n"),
     # N10: the health gate
     ("project bits ignored", OH,
      "    s_required |= project_bits;\n", "    (void)project_bits;\n"),
