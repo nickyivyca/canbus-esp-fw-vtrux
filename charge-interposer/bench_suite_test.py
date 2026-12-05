@@ -948,7 +948,9 @@ def test_suites():
     #      reviewer, 2026-12-02)
     # 358: the eight shared/bench tests the re-pin to 2026.12.05.2 brought,
     #      each plain and with --can-fail (item V; the reviewer, 2026-12-05)
-    assert len(seen) == 358, "checks across the suites: %d" % len(seen)
+    # 361: b-bridge/watchdog and bench_watchdog's self-test and can-fail
+    #      (spec 9 "Bridge watchdog"; the reviewer's item B, 2026-12-05)
+    assert len(seen) == 361, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1312,6 +1314,33 @@ def test_loop_pass_check():
         and a[a.index("--out") + 1] == "{outdir}/loop_pass" \
         and "--no-flash" not in a, a
     assert cs[0].judge is B.recorded_judge, cs[0].judge
+
+
+def test_watchdog_check():
+    """Spec 9 "Bridge watchdog" (the reviewer's item B, check form
+    2026-12-05): with the setting looptime_image, b-bridge runs
+    bench_watchdog.py on that folder right after loop-pass, restores the
+    group's own bridge folder and is judged as a pass/fail check (rc 0
+    PASS, 1 FAIL, 3 VOID); without it, the check is a skip naming the spec
+    item."""
+    s = _settings()
+    g = {x.name: x for x in B.bench(s).groups}
+    cs = [c for c in g["b-bridge"].checks if c.id == "watchdog"]
+    assert len(cs) == 1 and cs[0].skip and "Bridge watchdog" in cs[0].skip, cs
+    s2 = dict(s, looptime_image="/looptime")
+    g2 = {x.name: x for x in B.bench(s2).groups}
+    cs = [c for c in g2["b-bridge"].checks if c.id == "watchdog"]
+    assert len(cs) == 1 and not cs[0].skip, cs
+    a = [str(x) for x in cs[0].argv]
+    assert a[0].endswith("bench_drivers/bench_watchdog.py") and a[1] == "run" \
+        and a[a.index("--image") + 1] == "{looptime_image}" \
+        and a[a.index("--restore") + 1] == B._interposer_dir("bridge", s2) \
+        and a[a.index("--port") + 1] == "{serial_port}" \
+        and a[a.index("--out") + 1] == "{outdir}/watchdog" \
+        and "--cycles" not in a, a
+    assert cs[0].judge is B.script_judge, cs[0].judge
+    ids = [c.id for c in g2["b-bridge"].checks]
+    assert ids.index("watchdog") == ids.index("loop-pass") + 1, ids
 
 
 def test_boot_reset_checks():
@@ -3157,6 +3186,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_host_bridge_judge,
          test_suites, test_interposer_images, test_list_build_images, test_idf_log_checks,
          test_boot_reset_checks, test_restart_stop_check, test_loop_pass_check,
+         test_watchdog_check,
          test_mutant_wiring,
          test_identify, test_pycache_ignored,
          test_usb_baselines, test_usb_stops, test_reopen_skip,
@@ -3752,6 +3782,32 @@ def _loop_probe_only(s):
 
 def _loop_script_judge(s):
     _check(s, "loop-pass").judge = B.script_judge
+
+
+def _wd_restore_witness(s):
+    c = _check(s, "watchdog")
+    if not c.skip:
+        c.argv[c.argv.index("--restore") + 1] = "/images/witness"
+
+
+def _wd_always_skip(s):
+    _check(s, "watchdog").skip = "spec 9 \"Bridge watchdog\": mutant"
+
+
+def _wd_bridge_image(s):
+    c = _check(s, "watchdog")
+    if not c.skip:
+        c.argv[c.argv.index("--image") + 1] = c.argv[c.argv.index("--restore") + 1]
+
+
+def _wd_too_few_cycles(s):
+    c = _check(s, "watchdog")
+    if not c.skip:
+        c.argv += ["--cycles", "2"]
+
+
+def _wd_recorded_judge(s):
+    _check(s, "watchdog").judge = B.recorded_judge
 
 
 def _interposer_dir_images_first(variant, settings):
@@ -4611,6 +4667,18 @@ MUTANTS = {
          "loop-pass run as a probe (no flash, no build check)"),
         ("bench", _wrap_suite("bench", _loop_script_judge),
          "loop-pass judged as a pass/fail check, not a recording"),
+    ],
+    "test_watchdog_check": [
+        ("bench", _wrap_suite("bench", _wd_restore_witness),
+         "watchdog restores another image than the group's bridge"),
+        ("bench", _wrap_suite("bench", _wd_always_skip),
+         "watchdog skipped with its setting there"),
+        ("bench", _wrap_suite("bench", _wd_bridge_image),
+         "watchdog stalls the bridge image, not the looptime one"),
+        ("bench", _wrap_suite("bench", _wd_too_few_cycles),
+         "watchdog run with fewer cycles than the default"),
+        ("bench", _wrap_suite("bench", _wd_recorded_judge),
+         "watchdog judged as a recording, not pass/fail"),
     ],
     "test_boot_reset_checks": [
         ("bench", _wrap_suite("bench", _drop_truck_boot_reset), "no boot-reset-0x15 on the truck"),

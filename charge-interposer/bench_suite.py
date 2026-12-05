@@ -333,6 +333,9 @@ SELF_TESTS = [
     # 2026-12-02 (PST), spec 2.3's watchdog time T: the bridge loop's
     # longest pass (loop-pass, a VALIDATION measurement)
     "bench_loop_pass",
+    # 2026-12-05 (PST), the reviewer's item B: spec 9 "Bridge watchdog"
+    # (watchdog)
+    "bench_watchdog",
 ]
 # Bench drivers whose --can-fail runs their self-test against each of their
 # MUTANTS (script_can_fail.py), run locally (test_script_coverage).
@@ -377,6 +380,8 @@ CAN_FAILS = [
     "bench_veh_restart_stop",
     # 2026-12-02 (PST), loop-pass (spec 2.3's watchdog time T)
     "bench_loop_pass",
+    # 2026-12-05 (PST), watchdog (spec 9 "Bridge watchdog"; item B)
+    "bench_watchdog",
 ]
 # A can-fail's timeout when it is not CAN_FAIL_TIMEOUT_S. bench_vport's ran
 # past 3600 s in run 69d8 (2026-11-21) after 83 of its 149 mutants: about
@@ -1475,6 +1480,20 @@ def bench(settings):
              "spec 2.3 (watchdog T, a VALIDATION measurement): needs the setting "
              "looptime_image, the looptime variant's build folder at the run's "
              "product commit"))),
+        # spec 9 "Bridge watchdog" (2.3; user, 2026-12-04): the looptime
+        # image's S2500 restarts the board, task watchdog lines naming the
+        # bridge task then rst:0xc, through the restart guard (restart-stop's
+        # NOACK and ACK judges, the chip reset the can-fail); S1500 does not
+        # (the check form: the charge-interposer reviewer, 2026-12-05); the
+        # group's bridge flashed back at its end
+        (bpy("watchdog", "bench_watchdog.py",
+             ["run", "--image", "{looptime_image}", "--restore",
+              _interposer_dir("bridge", settings), "--port", "{serial_port}",
+              "--out", "{outdir}/watchdog"])
+         if settings.get("looptime_image") and _interposer_dir("bridge", settings)
+         else Check("watchdog", ["-"], skip=(
+             "spec 9 \"Bridge watchdog\": needs the setting looptime_image, the "
+             "looptime variant's build folder at the run's product commit"))),
         # moved from reverse-it's runs/step4_nohands_20261014T1730/; the
         # serial log now goes to the check's own folder; the X2's port is
         # the settings' as for every other driver (it was COM3 in the
