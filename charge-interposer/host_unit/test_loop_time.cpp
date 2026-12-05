@@ -111,11 +111,49 @@ int main() {
     loopCauseText(all, buf);
     check(std::strcmp(buf, "vbusoff+cbusoff+listen+normal+fallback+"
                            "refused+drain+events+diag+status+print+"
-                           "forced") == 0,
+                           "forced+stall") == 0,
           "every cause, in order");
     check(std::strlen(buf) < LT_CAUSE_TEXT, "every cause fits the buffer");
-    check(LT_FORCED == (1u << (LT_CAUSE_COUNT - 1)),
+    check(LT_STALL == (1u << (LT_CAUSE_COUNT - 1)),
           "the last cause is the last name");
+    check(std::strcmp(loopCauseText(LT_STALL, buf), "stall") == 0,
+          "the stall cause: \"stall\"");
+  }
+  {
+    // S<ms>: 'S', 1 to 5 digits, CR or LF; taken from 1 to 10,000 ms.
+    StallCmd sc;
+    sc.clear();
+    uint32_t out = 12345;
+    auto feed = [&](const char* s) {
+      bool done = false;
+      for (const char* p = s; *p; p++) done = sc.feed(*p, out) || done;
+      return done;
+    };
+    check(feed("S2500\n") && out == 2500, "S2500 LF: a command of 2500");
+    check(feed("S1\r") && out == 1, "S1 CR: a command of 1");
+    check(feed("S99999\n") && out == 99999, "five digits taken");
+    out = 7;
+    check(!feed("S123456\n") && out == 7, "a sixth digit drops it");
+    check(!feed("S\n") && out == 7, "no digit: nothing");
+    check(!feed("S1x\n") && out == 7, "another byte drops it");
+    check(!feed("3\n") && out == 7, "digits with no S: nothing");
+    check(feed("S9S4\n") && out == 4, "S starts a new command");
+    out = 7;
+    check(!feed("S5F\n") && out == 7, "F drops an S command");
+    check(!feed("w") && !sc.open, "a byte between commands is ignored");
+    ForceCmd fc;
+    fc.clear();
+    uint32_t fout = 7;
+    bool fdone = false;
+    for (const char* p = "F3S\n"; *p; p++) fdone = fc.feed(*p, fout) || fdone;
+    check(!fdone && fout == 7, "S drops an F command");
+
+    check(!stallTaken(0), "S0: refused");
+    check(stallTaken(1), "1 ms: taken");
+    check(stallTaken(LT_STALL_MAX_MS) && LT_STALL_MAX_MS == 10000,
+          "10,000 ms, the cap: taken");
+    check(!stallTaken(LT_STALL_MAX_MS + 1), "10,001 ms: refused");
+    check(!stallTaken(99999), "99,999 ms: refused");
   }
   {
     // F<n>: 'F', 1 to 6 digits, CR or LF.
