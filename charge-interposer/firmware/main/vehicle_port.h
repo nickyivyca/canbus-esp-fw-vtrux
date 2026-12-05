@@ -12,7 +12,9 @@
 //     variant without the switch (selftest, diag) is installed in the mode
 //     given, and a mode change there is a teardown and a reinstall
 //     (twai_port T4);
-//   - bus-off recovery automatic (spec 2, B-7c);
+//   - bus-off recovery never (spec 2, B-7c; user, 2026-12-04): a bus-off
+//     lasts until the board restarts, and the bridge requests no mode
+//     switch while the port is bus-off (vehicle_mode.h);
 //   - remote (RTR) frames dropped (spec 2);
 //   - every identifier accepted in hardware;
 //   - 500 kbit/s;

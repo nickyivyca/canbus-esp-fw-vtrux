@@ -32,7 +32,9 @@
 #include "machine.h"
 #include "mcp2515_port.h"
 #include "port_view.h"
+#include "task_watchdog.h"
 #include "twai_port.h"
+#include "vehicle_mode.h"
 #include "vehicle_port.h"
 
 // --------------------------------------------------------------------------
@@ -377,7 +379,7 @@ static uint32_t veh_rx_fallback_lost = 0;
 
 // Spec 2.3: the vehicle port's mode. Three tallies, all three on the serial
 // line, because each one means something different if it is not zero:
-// switches that happened, switches the driver refused (bus-off recovery, see
+// switches that happened, switches the port refused or that failed (see
 // applyVehicleMode), and vehicle-bound frames that arrived with the port in
 // listen-only -- which should be impossible and is a bug in the ordering
 // below rather than a lost frame.
@@ -667,9 +669,20 @@ static void dispatch(const EmitList& out) {
 // first and then forwards that frame", and this is the only place it is
 // stated: the core sets its wish inside onChargerFrame() before it emits
 // anything, and the dispatch below happens after this returns.
+//
+// NO SWITCH WHILE THE VEHICLE PORT IS BUS-OFF (spec 2, B-7c; user,
+// 2026-12-04; vehicle_mode.h). A bus-off lasts until the board restarts,
+// and a switch can reinstall the driver and so recover it. The bus-off
+// level is a fresh status read, taken only when the modes differ, so a
+// bus-off since this pass's service() is seen. Nothing is counted: the
+// MODE line shows the two modes apart, and the LOSS line off=1.
 static void applyVehicleMode(uint32_t t_ms) {
   const bool want = core->vehicleListenOnly();
-  if (vehicleListenOnly() == want) return;
+  const bool port_listen = vehicleListenOnly();
+  if (port_listen == want) return;
+  if (!vehicleSwitchWanted(want, port_listen, vehicle.status().bus_off)) {
+    return;
+  }
   LT_CAUSE(want ? LT_TO_LISTEN : LT_TO_NORMAL);
 #ifdef INTP_LOOP_TIME
   const uint32_t lt_drained0 = drain_frames;
@@ -704,8 +717,8 @@ static void applyVehicleMode(uint32_t t_ms) {
   // driver stays installed and the controller is switched through its
   // registers. On the way to listen-only the port holds the frames still
   // queued toward the vehicle and hands each to onVehicleHeld() with its
-  // tag (T17). Refused while the driver is not running (bus-off or its
-  // recovery, which cannot be hurried): the record and the controller then
+  // tag (T17). Refused while the driver is not running (bus-off, which the
+  // gate above already keeps from here): the record and the controller then
   // stay in the old mode. If the board's own frame cannot leave the
   // transmit buffer within 1 ms, the switch falls back to T4's teardown and
   // an install in normal mode that switches again (T14).
@@ -738,8 +751,8 @@ static void applyVehicleMode(uint32_t t_ms) {
                 want ? "LISTEN-ONLY" : "normal", (unsigned long)dt_us);
   } else {
     // Refused, which twai_port documents as legitimate while the driver is
-    // not running (bus-off or its recovery, T14), or a fallback's teardown
-    // was refused or its reinstall failed. The core's wish stands and the
+    // not running (T14), or a fallback's teardown was refused or its
+    // reinstall failed. The core's wish stands and the
     // next pass tries again while the old mode is still recorded; until then
     // vehicleListenOnly() reports the mode the port records.
     mode_switch_fail++;
@@ -906,8 +919,9 @@ static void status(uint32_t t_ms) {
 
   // Spec 2.3, and both modes are printed on purpose (reviewer, 2026-10-13):
   // the core's wish and the port's actual mode can disagree for a pass or
-  // more, because a switch is refused while the driver is not running
-  // (bus-off or its recovery, twai_port T14), and a disagreement is
+  // more, because a switch can be refused (twai_port T14), and for as long
+  // as the vehicle port is bus-off, since none is requested then (spec 2,
+  // B-7c; applyVehicleMode), and a disagreement is
   // invisible if only one of them is reported. Unconditional, for the
   // reason the LOSS line below records: a counter visible only when some
   // other counter is non-zero is not observable.
@@ -977,8 +991,10 @@ static void status(uint32_t t_ms) {
     }
     if (vehicle.status().tx_discarded_bus_off) {
       // Frames the TWAI driver had queued when the vehicle port went
-      // bus-off. `twai_initiate_recovery()` resets the TX queue (esp32s3
-      // driver/twai.h), so they never reached the wire -- and they are in
+      // bus-off and recovered. The port is set up never to recover (spec 2,
+      // B-7c; vehicle_port.h), so this reads 0 and the line does not print.
+      // With recovery, `twai_initiate_recovery()` resets the TX queue
+      // (esp32s3 driver/twai.h), so they never reached the wire -- and they are in
       // no other figure on this line: send() accepted them, so they are
       // not in veh tx=, and they never failed an attempt either. twai_port
       // counts them before the recovery starts (T7).
@@ -1019,6 +1035,12 @@ static void status(uint32_t t_ms) {
 }
 
 void setup() {
+  // Spec 2.3, "A hung bridge restarts the board" (T = 2 s; task_watchdog.h):
+  // this task, Arduino's loop task, is watched from here, its first line,
+  // and bridgeWatchReset() runs between the bring-up steps below and at the
+  // start of every loop() pass, so a hang at power-up restarts the board
+  // too. Its result is printed once the serial port is up.
+  const bool watched = bridgeWatchStart();
   // Framework logging needs nothing here (spec 8.3): ESP-IDF's and the
   // Arduino core's log levels are none in the sdkconfig, so their log calls
   // are compiled out of every build (shared/tools R28), the IDF libraries
@@ -1042,6 +1064,12 @@ void setup() {
 #endif
   INTP_PRINTF("bitrate %lu, tick %lu ms\n", (unsigned long)BITRATE,
                 (unsigned long)TICK_INTERVAL_MS);
+  INTP_PRINTF("task watchdog (spec 2.3, 2 s): %s\n",
+              watched ? "watching the bridge" : "FAILED");
+#ifdef INTP_NO_SERIAL
+  (void)watched;
+#endif
+  bridgeWatchReset();
 
   // Spec 2.4: mcp2515_port registered with can_port for the charger port
   // and set up (charger_port.h), here, where the old driver's SPI bus was
@@ -1050,6 +1078,7 @@ void setup() {
   // start: setup refuses it (mcp2515_port M2), and the bridge-down path
   // below follows, never other pins.
   const bool c_set = chargerSetup(MCP2515_PORT_MODE_NORMAL);
+  bridgeWatchReset();
 
   // Spec 2.4: twai_port set up with the interposer's settings and
   // registered with can_port, then brought up in normal mode. A failure at
@@ -1063,6 +1092,7 @@ void setup() {
                                  VEHICLE_TX_QUEUE, /*kept_switch=*/true,
                                  onVehicleHeld, nullptr) &&
                     vehicle.begin(BITRATE);
+  bridgeWatchReset();   // before the boot window starts, not inside it
   // Spec 2.3: the boot window starts HERE, the moment the vehicle
   // controller is up in normal mode, and ends when the first switch into
   // listen-only completes at the end of setup().
@@ -1073,6 +1103,7 @@ void setup() {
   // send to a port that never came up still reaches mcp2515_port, which
   // counts it.
   const bool c_ok = c_set && charger.begin(BITRATE);
+  bridgeWatchReset();
   INTP_PRINTF("CAN2 (charger, MCP2515): %s\n", c_ok ? "up" : "FAILED");
 
   healthy = v_ok && c_ok;
@@ -1151,8 +1182,9 @@ void setup() {
     // delayMicroseconds() for exactly this reason, which is how setMode()'s
     // own polling timeout is reachable in a test, and on the board they are
     // a real delay. twai_port_poll_alerts() still runs each pass, so a
-    // bus-off during the wait is seen and recovered by the one alert reader
-    // (twai_port T5), as the loop's service pass would.
+    // bus-off during the wait is seen by the one alert reader (twai_port
+    // T5), as the loop's service pass would. The port does not recover it
+    // (spec 2, B-7c), and applyVehicleMode() below then requests no switch.
     //
     // THE COUNT COMES FROM THE DRIVER'S QUEUE, NOT FROM TX_SUCCESS
     // (reviewer, 2026-10-14). The alert is a bit, so completions between
@@ -1188,17 +1220,17 @@ void setup() {
     // queue, clearing any messages pending transmission". A discard is in
     // neither msgs_to_tx afterwards nor tx_failed_count, so counting only
     // the first two terms booked discarded frames as SENT: the one way this
-    // figure could be wrong in the over-reporting direction. The alert
-    // poll can recover inside the wait, so the path is reachable -- at boot it
-    // needs a wrong bit rate or a bus fault, which is exactly when a
-    // trustworthy count matters. tx_discarded_bus_off is the port's count
-    // of what recovery threw away, read before the discard happens (T7).
+    // figure could be wrong in the over-reporting direction.
+    // tx_discarded_bus_off is the port's count of what recovery threw away,
+    // read before the discard happens (T7). The vehicle port never
+    // recovers (spec 2, B-7c), so the term is 0.
     const can_port_status_t after = vehicle.status();
     const uint32_t gone = after.tx_pending
                           + (after.tx_failed - before.tx_failed)
                           + (after.tx_discarded_bus_off
                              - before.tx_discarded_bus_off);
     boot_round_sent = (gone >= queued) ? 0 : (uint8_t)(queued - gone);
+    bridgeWatchReset();
   }
   // ONE SERVICE PASS BEFORE ANYTHING CAN BE QUEUED TOWARD THE CHARGER
   // (reviewer, 2026-10-15). There IS such a path in setup():
@@ -1227,6 +1259,7 @@ void setup() {
   charger.service(boot_pass_ms);
   applyVehicleMode(boot_pass_ms);
   boot_window_us = micros() - veh_up_us;
+  bridgeWatchReset();
   INTP_PRINTF("spec 2.3: vehicle port in normal mode for %lu us at boot, "
               "round %u of 4 sent in %lu us\n",
               (unsigned long)boot_window_us, (unsigned)boot_round_sent,
@@ -1243,6 +1276,7 @@ void setup() {
               (unsigned long)lt_setup_us, (unsigned long)lt_cost_ns,
               (unsigned long)LT_COST_PASSES);
   last_lt_ms = millis();
+  bridgeWatchReset();
 #endif
 }
 
@@ -1250,6 +1284,10 @@ void loop() {
 #ifdef INTP_LOOP_TIME
   LoopPassTimer lt_pass;   // the looptime build: times this pass (above)
 #endif
+  // Spec 2.3: the task watchdog, reset at the start of every pass, a
+  // healthy board's or not (task_watchdog.h). A pass that does not end
+  // within T panics the board.
+  bridgeWatchReset();
   const uint32_t t_ms = millis();
 
   // Spec 8.3: the zero-length USB packet after the last pass's output, if

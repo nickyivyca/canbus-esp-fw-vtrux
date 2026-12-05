@@ -593,9 +593,10 @@ class InterposerCore {
   // every onChargerFrame() and tick(), applies it to its port, and only
   // then dispatches that call's EmitList -- which is the spec's "switch
   // first, then forward that frame". On the board the two can disagree for
-  // a pass or more, because a TWAI mode change is a driver reinstall that
-  // is legitimately refused during bus-off recovery, so main.cpp reports
-  // the port's actual mode beside this one (reviewer, 2026-10-13).
+  // a pass or more, because a switch can be refused, and the board
+  // requests none while the vehicle port is bus-off (spec 2, B-7c), so
+  // main.cpp reports the port's actual mode beside this one (reviewer,
+  // 2026-10-13).
   bool vehicleListenOnly() const { return listen_only_; }
 
  private:

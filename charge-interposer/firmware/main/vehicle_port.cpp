@@ -19,7 +19,7 @@ bool vehicleSetup(can_port_mode_t install_mode, uint32_t rx_queue,
   c.single_shot = false;  // retries continue (spec 2.2's reasoning)
   c.rx_queue_len = rx_queue;
   c.tx_queue_len = tx_queue;
-  c.recovery = TWAI_PORT_RECOVERY_AUTO;
+  c.recovery = TWAI_PORT_RECOVERY_NEVER;  // spec 2 B-7c: off until restart
   c.drop_rtr = true;
   c.on_install_fail = TWAI_PORT_INSTALL_FAIL_REPORT;
   c.pre_teardown = nullptr;
