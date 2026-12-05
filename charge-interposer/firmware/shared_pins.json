@@ -1,8 +1,8 @@
 {
   "shared/tools": {
-    "tag": "2026.11.17.4",
-    "commit": "061e7f542366b8745501f05457637c5087df975f",
-    "digest": "586cd3e867c9de166ee3dbfd034430854614ac779adfda9420c113827ccc0eed"
+    "tag": "2026.12.05.2",
+    "commit": "beebfaf6ae18f252602442c505b6539a19e8afdf",
+    "digest": "7403f7032e5cc07e139ac5d6820e186ec93de52bce88b96a11957027f594d3eb"
   },
   "shared/bench": {
     "tag": "2026.12.05.2",

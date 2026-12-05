@@ -336,10 +336,12 @@ class Launcher(unittest.TestCase):
 
     # --project
 
-    def test_release_and_build_get_the_project(self):
+    def test_release_build_and_pin_get_the_project(self):
         self.ready()
         for args in (["release", "--jobs", "1"], ["build", "truck"],
-                     ["build", "bridge", "--jobs", "1"], ["build"]):
+                     ["build", "bridge", "--jobs", "1"], ["build"],
+                     ["pin", "check", "shared/tools", "shared/bench"],
+                     ["pin", "entry", "2026.12.05.2", "shared/tools"]):
             with self.subTest(args):
                 rc, out = self.run_launcher(*args)
                 self.assertEqual(rc, 7, out)
@@ -353,7 +355,8 @@ class Launcher(unittest.TestCase):
                      ["release", "--project=elsewhere", "--check-only"],
                      ["release", "--proj", "elsewhere"],
                      ["build", "truck", "--project", "elsewhere"],
-                     ["build", "truck", "--proj=elsewhere"]):
+                     ["build", "truck", "--proj=elsewhere"],
+                     ["pin", "where", "shared/tools", "--project", "elsewhere"]):
             with self.subTest(args):
                 rc, out = self.run_launcher(*args)
                 self.assertEqual(rc, 7, out)

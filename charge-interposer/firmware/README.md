@@ -143,6 +143,7 @@ py -3.14 -B charge-interposer/vtrux_tools.py check-env                 # the IDF
 py -3.14 -B charge-interposer/vtrux_tools.py build bridge              # dev build, build/bridge
 py -3.14 -B charge-interposer/vtrux_tools.py release --check-only      # the release refusals only
 py -3.14 -B charge-interposer/vtrux_tools.py image charge-interposer/firmware/build/bridge/interposer_bridge.bin
+py -3.14 -B charge-interposer/vtrux_tools.py pin check shared/tools shared/twai_port   # R23 on each named pin (from shared/tools 2026.12.05.2)
 ```
 
 `build <variant>` is the tooling's dev build (shared/tools R31): it runs

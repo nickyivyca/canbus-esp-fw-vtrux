@@ -7,6 +7,9 @@ is checked through git (shared/tools R23).
     python3.13 -B charge-interposer/vtrux_tools.py build <variant> [--jobs N]
     python3.13 -B charge-interposer/vtrux_tools.py image <file.bin>...
     python3.13 -B charge-interposer/vtrux_tools.py digest <folder>...
+    python3.13 -B charge-interposer/vtrux_tools.py pin check <component>...
+    python3.13 -B charge-interposer/vtrux_tools.py pin where <component>
+    python3.13 -B charge-interposer/vtrux_tools.py pin entry <tag> <component>
 
 The Python command is the one local-paths.md names: python3.13 on
 madhouse-debian, py -3.14 on the Windows machines. Run from this repo's
@@ -38,14 +41,19 @@ build      a dev or bench build of one variant (R31), in
            Nothing is added to the caller's environment. The variants, and
            the options each is configured with, are firmware/vtrux_build.json's
            "variants"; firmware/CMakeLists.txt's INTP_VARIANTS line names the
-           same six, and test_vtrux_tools.py checks that the two agree.
+           same seven, and test_vtrux_tools.py checks that the two agree.
 image, digest
            as the tooling has them.
+pin        the tooling's pin command (from shared/tools 2026.12.05.2): R23's
+           check of each named shared component's pin in shared_pins.json
+           against its ../shared-<tag>/ checkout, after the tooling's own
+           check (check); the checked folder (where); or, for a pin move,
+           the entry a tag's checkout gives, writing nothing (entry).
 
 The project is charge-interposer/firmware/, the IDF build root beside this
 script, which holds shared_pins.json, vtrux_build.json and CMakeLists.txt;
-release and build are given it as --project unless the command line names
-one.
+release, build and pin are given it as --project unless the command line
+names one.
 
 It reads only the tag from firmware/shared_pins.json's "shared/tools" entry,
 so that a missing checkout is named before any shared code runs. Every check
@@ -143,11 +151,11 @@ def check_idf_env(environ=None):
 
 
 def _with_project(argv):
-    """argv, with --project ROOT added to a release or build that names
+    """argv, with --project ROOT added to a release, build or pin that names
     none: the tooling's own default is the current folder, which is the repo
     root. argparse takes an abbreviation (--proj) as the option, so one
     counts."""
-    if argv[:1] not in (["release"], ["build"]):
+    if argv[:1] not in (["release"], ["build"], ["pin"]):
         return argv
     for a in argv[1:]:
         opt = a.split("=", 1)[0]
