@@ -26,6 +26,7 @@
 #include "diag_build_id.h"
 #include "held_frames.h"
 #ifdef INTP_LOOP_TIME
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "loop_time.h"
 #endif
@@ -236,6 +237,26 @@ static PortView charger(CHARGER_PORT, mcp2515_port_clock, chargerRead);
 // shorter one does not. During it, only the zero-length USB packet is
 // serviced, so the answer line reaches the host (8.3, usb_zlp.h). A pass
 // with a stall has the cause "stall".
+//
+// THE RESET REASON (spec 9, "Bridge watchdog": "with a task watchdog reset
+// reason"; the charge-interposer reviewer, 2026-12-05): the line
+//   looptime reset: reason=<n> <name>
+// once at boot, right after the task watchdog line and before the bridge
+// starts. <n> is esp_reset_reason() as a number and <name> its
+// esp_reset_reason_t name in ESP-IDF v5.4.2's esp_system.h, such as
+// ESP_RST_TASK_WDT (6), or "unnamed" for a value it does not list. ESP-IDF's
+// own log lines are compiled out (8.3), so this line is the only place a
+// stall's restart shows its cause. The ESP-IDF v5.4.2 path, in
+// components/esp_system/:
+// - task_wdt/task_wdt.c:376: on a watchdog timeout with panic
+//   (CONFIG_ESP_TASK_WDT_PANIC), task_wdt_timeout_abort() stores the hint
+//   ESP_RST_TASK_WDT in RTC_CNTL_STORE6 before it panics;
+// - panic.c:439-456: the panic handler (CONFIG_ESP_SYSTEM_PANIC_PRINT_REBOOT)
+//   keeps a hint already stored, then restarts (panic_restart(),
+//   esp_restart_noos(), a software CPU reset, rst:0xc);
+// - port/soc/esp32s3/reset_reason.c:23-29: at the next boot, a CPU0_SW
+//   (0x0C) or CORE_SW (0x03) reset with the hint ESP_RST_TASK_WDT gives
+//   ESP_RST_TASK_WDT.
 #ifdef INTP_LOOP_TIME
 #ifdef INTP_NO_SERIAL
 #error "INTP_LOOP_TIME prints on serial: it cannot be built with INTP_NO_SERIAL"
@@ -342,6 +363,33 @@ static void ltPrint(uint32_t t_ms) {
               (unsigned long)twai_port_forced_fallbacks(),
               (unsigned long)twai_port_force_left());
   intp_lt.resetWindow();
+}
+
+// The reset reason's name (above): each esp_reset_reason_t value of ESP-IDF
+// v5.4.2's esp_system.h, spelled by the preprocessor from the constant
+// itself, so a name cannot differ from its value.
+static const char* ltResetName(esp_reset_reason_t r) {
+  switch (r) {
+#define LT_RST(x) case x: return #x;
+    LT_RST(ESP_RST_UNKNOWN)
+    LT_RST(ESP_RST_POWERON)
+    LT_RST(ESP_RST_EXT)
+    LT_RST(ESP_RST_SW)
+    LT_RST(ESP_RST_PANIC)
+    LT_RST(ESP_RST_INT_WDT)
+    LT_RST(ESP_RST_TASK_WDT)
+    LT_RST(ESP_RST_WDT)
+    LT_RST(ESP_RST_DEEPSLEEP)
+    LT_RST(ESP_RST_BROWNOUT)
+    LT_RST(ESP_RST_SDIO)
+    LT_RST(ESP_RST_USB)
+    LT_RST(ESP_RST_JTAG)
+    LT_RST(ESP_RST_EFUSE)
+    LT_RST(ESP_RST_PWR_GLITCH)
+    LT_RST(ESP_RST_CPU_LOCKUP)
+#undef LT_RST
+  }
+  return "unnamed";
 }
 #else
 #define LT_CAUSE(bits) ((void)0)
@@ -1108,6 +1156,13 @@ void setup() {
                 (unsigned long)TICK_INTERVAL_MS);
   INTP_PRINTF("task watchdog (spec 2.3, 2 s): %s\n",
               watched ? "watching the bridge" : "FAILED");
+#ifdef INTP_LOOP_TIME
+  {
+    // The looptime build (above): why the board last reset.
+    const esp_reset_reason_t rr = esp_reset_reason();
+    INTP_PRINTF("looptime reset: reason=%d %s\n", (int)rr, ltResetName(rr));
+  }
+#endif
 #ifdef INTP_NO_SERIAL
   (void)watched;
 #endif
