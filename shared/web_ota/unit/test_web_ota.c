@@ -407,6 +407,22 @@ static void test_failed_begin_frees_its_record(void)
     CHECK(failed_calls == 1 && S.written == 0);
 }
 
+static void test_no_update_partition(void)
+{
+    /* N11 item 2: no update partition gives 500 and writes nothing; no
+     * assert (on the moved code the assert stops this binary here). */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    S.have_next = false;
+    CHECK(upload() == ESP_FAIL);
+    CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
+    CHECK(strcmp(S.body, "no OTA update partition") == 0);
+    CHECK(S.begins == 0 && S.written == 0 && S.open == 0);
+    CHECK(failed_calls == 1);
+}
+
 static void test_too_large(void)
 {
     reset();
@@ -454,6 +470,7 @@ int main(void)
     test_malformed_start();
     test_failed_begin();
     test_failed_begin_frees_its_record();
+    test_no_update_partition();
     test_too_large();
     test_multipart_start_for_projects();
     printf("test_web_ota: %d checks, %d failed: %s\n", checks, failures, failures ? "FAIL" : "PASS");

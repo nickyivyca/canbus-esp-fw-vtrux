@@ -99,6 +99,8 @@ MUTANTS = [
     # N11's fixes
     ("N11.1 a failed begin's record not ended", WO,
      "        if (update_handle != 0)\n        {\n            esp_ota_abort(update_handle);\n        }\n", ""),
+    ("N11.2 no update partition goes on", WO,
+     "    if (update_partition == NULL)\n    {\n", "    if (0)\n    {\n"),
     # N10: the health gate
     ("project bits ignored", OH,
      "    s_required |= project_bits;\n", "    (void)project_bits;\n"),

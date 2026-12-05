@@ -29,7 +29,6 @@
  * the project's, and this file calls no CAN function) and N9's (the core).
  */
 
-#include <assert.h>
 #include <string.h>
 #include <sys/param.h>
 #include "freertos/FreeRTOS.h"
@@ -420,7 +419,17 @@ static esp_err_t upload_post_body(httpd_req_t *req, bool *succeeded)
              running->type, running->subtype, running->address);
 
     update_partition = esp_ota_get_next_update_partition(NULL);
-    assert(update_partition != NULL);
+    if (update_partition == NULL)
+    {
+        /*
+         * SPEC N11 item 2: with no update partition the upload answers 500
+         * and writes nothing. It was an assert(), which stopped the chip.
+         * Nothing has been started, so this exit ends no session.
+         */
+        ESP_LOGE(TAG, "no OTA update partition");
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA update partition");
+        return ESP_FAIL;
+    }
     ESP_LOGI(TAG, "Writing to partition subtype %d at offset 0x%lx",
              update_partition->subtype, update_partition->address);
     /*
