@@ -53,8 +53,11 @@ of 2026-12-03, group (b) item 6, it builds no path itself. It checks
 at the pin's tag. `shared/can_port` is checked the same way once
 `gi_core_pin.py` takes it. All of them must be in one checkout. A refusal
 exits 2 and names the reason, such as a missing checkout and the command
-that creates it. `test_wican_ref.py` tests it, and its `--mutants` is the
-can-fail (10 edits of `wican_ref.py`, all caught). Where the checkout is
+that creates it. It loads `gi_core_pin.py` under a lock of its own, and puts
+it in `sys.modules` only once it has run (the gen-inhibit reviewer's batch of
+2026-12-04). `test_wican_ref.py` tests it, racing the load from two threads
+with the tester's `../../tools/test_load_race.py`, and its `--mutants` is the
+can-fail (13 edits of `wican_ref.py`, all caught). Where the checkout is
 elsewhere, such as in the copy of the project folder `mutate.py` works in, or
 on another machine, give `WICANDIR=<its shared/wican folder>` to `make` or in
 the environment.

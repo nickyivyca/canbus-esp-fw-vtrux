@@ -38,8 +38,11 @@ component's own list, its `pins.json`.
 
 **The stock WiCAN code is a dependency too** (shared/wican SPEC W1, spec
 3.3, port step 1a): `vtrux/wican`, with `vtrux/debug_logs`, from git at the
-`shared/main` tag `main/idf_component.yml` names, beside the board. So is the
-CAN port since port step 1b: the stock code's CAN calls are `vtrux/can_port`'s
+`shared/main` tag `main/idf_component.yml` names, beside the board. So is
+`vtrux/web_ota`, at the same tag since 2026-12-04 (tag 2026.12.04.5): the
+HTTP server, the OTA upload, the reboot endpoint, Wi-Fi bring-up and the
+boot health gate moved out of the stock code into it (shared/web_ota N1),
+and the stock code makes its calls. So is the CAN port since port step 1b: the stock code's CAN calls are `vtrux/can_port`'s
 on port 0 (W3), backed by `vtrux/twai_port`, at the same tag; `can.c`
 retired. `main/` holds only gen-inhibit's own code: `app_main` in `main.c`
 (the hooks, then `wican_init()`, `gen_inhibit_init()`, `wican_start()`), the
@@ -54,8 +57,8 @@ their switches, `-DTWAI_PORT_TXABORT_PROBE=1` and `-DRESTART_GUARD_TEST=1`
 (the latter's image name ends `_rt`). The stock code's switches are set off in the
 top-level `CMakeLists.txt`: `WICAN_SLCAN_COMMANDS` and the four feature
 switches (spec 3.2). The rollback rehearsal's fault hook,
-`OTA_HEALTH_FAULT_INJECT`, is the stock component's switch too (W7), given on
-the command line; the top-level file only puts `_flt` in such an image's
+`OTA_HEALTH_FAULT_INJECT`, is `vtrux/web_ota`'s switch since the move
+(shared/web_ota N10, under W7's rules), given on the command line; the top-level file only puts `_flt` in such an image's
 name. `main/Kconfig.projbuild` is upstream's and unused; it stays so
 `sdkconfig` does not change.
 
@@ -92,7 +95,7 @@ dependency:
 - for a lightweight tag, it must be the tag's commit;
 - for an annotated tag, it is the tag object, not the commit. shared/tools
   R17 follows it to the commit. Tag 2026.12.03 is annotated, so its lock
-  entries named its tag object; the pinned tag 2026.12.04.4 is lightweight,
+  entries named its tag object; the pinned tag 2026.12.04.5 is lightweight,
   so its lock entries name its commit.
 
 Not from upstream:
@@ -109,20 +112,23 @@ Not from upstream:
     checks on shared checkouts read through the pinned tooling's
     `vtrux_build/pin.py` `check_component` (port step 4 item 6), and for
     the `shared/can_port` entry (batch 2026-12-03, group (b) item 6), since
-    the host run and the shim compile shared/can_port from the checkout.
+    the host run and the shim compile shared/can_port from the checkout,
+    and for the `shared/web_ota` entry (2026-12-04), which its web_ota host
+    tests read.
     The shim's `../test/gen_inhibit_shim/wican_ref.py` checks the
     `shared/wican`, `shared/twai_port` and `shared/diag` entries through
     `gi_core_pin.py` before it gives the checkout's folder. Each of these
-    five entries' tag must be the version of its dependency in
+    six entries' tag must be the version of its dependency in
     `main/idf_component.yml` (`vtrux/twai_port`, `vtrux/can_port`,
-    `vtrux/wican_v3`, `vtrux/wican`, `vtrux/diag`): `../vtrux_tools.py`
-    refuses every command while one pair differs.
+    `vtrux/wican_v3`, `vtrux/wican`, `vtrux/diag`, `vtrux/web_ota`):
+    `../vtrux_tools.py` refuses every command while one pair differs.
 
   Every entry's `commit` and `digest` come from the pinned tooling's `pin
   entry <tag> <component>`, run against the checkout `../shared-<tag>/`.
 - `vtrux_build.json`: the project's build data for the release tooling
   (`project`, `shared_components`: the board, `vtrux/wican_v3`; the
-  stock code, `vtrux/wican` and `vtrux/debug_logs`; the CAN port,
+  stock code, `vtrux/wican` and `vtrux/debug_logs`; the web server and OTA,
+  `vtrux/web_ota`, since 2026-12-04; the CAN port,
   `vtrux/can_port` and `vtrux/twai_port`, since port step 1b; and the
   restart guard, `vtrux/restart_guard`, since port step 1c), and since port
   stage (b) (2026-11-28) its `variants`: the bench images, which

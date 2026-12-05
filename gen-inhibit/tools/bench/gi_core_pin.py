@@ -86,20 +86,25 @@ is R23's last sentence: the same checks, for any pinned component. In order:
   2. the "shared/tools" pin passes the six checks;
   3. check_component(gen-inhibit/firmware, component) passes;
   4. if the component is one the firmware also takes from main/idf_component.yml
-     (PAIRED: shared/twai_port, shared/can_port, shared/boards/wican_v3, shared/wican and
-     shared/diag),
+     (PAIRED: shared/twai_port, shared/can_port, shared/boards/wican_v3, shared/wican,
+     shared/diag and shared/web_ota),
      the manifest names that dependency at the pin's tag. The firmware builds from the
      manifest's version and the harness checks the pin's checkout, so the two must be
      one tag. vtrux_tools.py makes the same check before a build.
 The components are shared/bench, shared/twai_port, shared/tools and, for the build checks
 and the host builds (board_ref.py, ../../test/diag_host/diag_host.py, the shim's
 wican_ref.py, gi_host_run.sh), the board, the stock code, diag and, from its pin entry on
-gen-inhibit/main 06fb3c7c (2026-12-04), the stock CAN code shared/can_port:
+gen-inhibit/main 06fb3c7c (2026-12-04), the stock CAN code shared/can_port; and, for the
+OTA host tests (../../test/wican_ota_host/, ../../test/wican_upload_host/, through
+wican_ref.web_ota_folder()), shared/web_ota, the web server, OTA upload and health gate
+moved out of shared/wican (shared/web_ota SPEC N1-N10, 2026-12-04). Until
+firmware/shared_pins.json has its entry, its check is refused for that:
 
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/boards/wican_v3
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/wican
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/diag
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/can_port
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/web_ota
 """
 import json
 import os
@@ -120,9 +125,9 @@ TOOLS = "shared/tools"
 # manifest, the dependency each pairs with (item 6; vtrux_tools.py's PAIRED).
 PAIRED = {"shared/twai_port": "vtrux/twai_port", "shared/can_port": "vtrux/can_port",
           "shared/boards/wican_v3": "vtrux/wican_v3", "shared/wican": "vtrux/wican",
-          "shared/diag": "vtrux/diag"}
+          "shared/diag": "vtrux/diag", "shared/web_ota": "vtrux/web_ota"}
 COMPONENTS = (COMPONENT, "shared/twai_port", TOOLS, "shared/can_port", "shared/boards/wican_v3",
-              "shared/wican", "shared/diag")
+              "shared/wican", "shared/diag", "shared/web_ota")
 MANIFEST_REL = os.path.join("gen-inhibit", "firmware", "main", "idf_component.yml")
 PROBE_DIR = "probe_analysis"                     # under shared/twai_port
 PROBE_MODULES = ("txabort_analysis", "unacked_judge", "unacked_analysis")

@@ -32,7 +32,18 @@ return and no restart; for car_data.json no fopen() and no fwrite(). A removal (
 is recorded, not judged. A case that reads past the received bytes FAILS; any other crash
 is VOID, never a pass.
 
-    python3.13 -B run_upload_host.py [--wican DIR] [--json OUT] [--no-sanitize]
+THE WEB_OTA MOVE (2026-12-04, the gen-inhibit reviewer's request). The OTA upload and the
+multipart start reader, now web_ota_multipart_start_read(), moved to vtrux/web_ota's
+web_ota.c (shared/web_ota SPEC N7); the car_data.json handler stays in vtrux/wican's
+config_server.c and calls that reader. So in the moved layout the text read is
+run_ota_host.source_text()'s (web_ota.h's items, then web_ota.c) followed by
+config_server.c, and both handlers and their closure are found in that. Where a name is
+in both files, the first one, web_ota's, is taken. The folders are found as
+run_ota_host.py finds them: by default both pinned and checked, with --web-ota DIR, or
+with --wican DIR alone the web_ota beside it, else config_server.c alone (the layout
+before the move, the can-fail tags').
+
+    python3.13 -B run_upload_host.py [--wican DIR] [--web-ota DIR] [--json OUT] [--no-sanitize]
 Exit 0 every row passes, 1 a row fails or the run is VOID, 2 refused. Writes only under
 the worktree's scratch/wican-upload-host/<pid>/, removed at the end.
 """
@@ -269,17 +280,18 @@ def build_and_run(src_text, work, sanitize=True):
     return records
 
 
-def run(wican, sanitize=True, work=None, src_override=None):
-    """((ota name, car name), records, rows, void)."""
-    if src_override is None:
-        path = os.path.join(wican, "config_server.c")
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError as e:
-            raise Refused("cannot read %s: %s" % (path, e))
-    else:
-        text = src_override
+def source_text(wican, web_ota=None):
+    """The text both handlers are taken from: the moved layout's web_ota.h items, web_ota.c
+    and config_server.c; or, with no web_ota, config_server.c alone."""
+    text = R.source_text(wican, web_ota)
+    if web_ota is not None:
+        text += "\n" + R.source_text(wican, None)
+    return text
+
+
+def run(wican, sanitize=True, work=None, src_override=None, web_ota=None):
+    """((ota name, car name), records, rows, void). web_ota: the moved layout."""
+    text = source_text(wican, web_ota) if src_override is None else src_override
     names, src = handlers_source(text)
     work = work or os.path.join(WORKTREE, "scratch", "wican-upload-host", str(os.getpid()))
     try:
@@ -293,22 +305,27 @@ def run(wican, sanitize=True, work=None, src_override=None):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--wican", help="vtrux/wican folder (default: the pinned checkout)")
+    ap.add_argument("--web-ota", help="vtrux/web_ota folder (default: the pinned checkout's; "
+                                      "with --wican alone, the one beside it if any)")
     ap.add_argument("--json", help="write the records and rows here")
     ap.add_argument("--no-sanitize", action="store_true")
     a = ap.parse_args(argv)
     try:
         wican = R.wican_dir(a.wican)
-        names, records, rows, void = run(wican, sanitize=not a.no_sanitize)
+        web_ota = R.web_ota_dir(a.web_ota, a.wican, wican)
+        names, records, rows, void = run(wican, sanitize=not a.no_sanitize, web_ota=web_ota)
     except Refused as e:
         print("REFUSED: %s" % e)
         return 2
-    print("vtrux/wican: %s" % wican)
+    print("vtrux/wican: %s (config_server.c)" % wican)
+    print("vtrux/web_ota: %s" % (("%s (web_ota.h, web_ota.c)" % web_ota) if web_ota
+                                 else "none: the layout before the web_ota move"))
     print("handlers: %s() (OTA), %s() (%s)" % (names[0], names[1], CAR_URI))
     for row, h, cname, ok, detail in rows:
         print("%-5s  %-4s %-4s %-20s  %s" % ("REC" if ok is None else "PASS" if ok else "FAIL", row, h, cname, detail))
     if a.json:
         with open(a.json, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"wican": wican, "handlers": list(names), "records": records,
+            json.dump({"wican": wican, "web_ota": web_ota, "handlers": list(names), "records": records,
                        "rows": [list(r) for r in rows], "void": void}, f, indent=1)
     if void:
         print("VOID: %s" % void)

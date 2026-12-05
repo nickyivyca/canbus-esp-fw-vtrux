@@ -160,6 +160,22 @@ def main():
             e = {"error": str(x)}
         check("item 6: the real %s pin passes, and entry %s gives its commit and digest" % (comp, real_all[comp]["tag"]),
               r is None and e == real_all[comp], (r, e))
+    # shared/web_ota (2026-12-04, the web_ota move): refused, naming the missing entry, until
+    # the implementor's pin move writes it; then it passes like the others
+    WO = "shared/web_ota"
+    # Its manifest pairing is read here too: until a pinned tag has shared/web_ota, the
+    # made-up project's case below that shows it acting cannot run
+    check("web_ota: shared/web_ota is paired with the manifest's vtrux/web_ota",
+          CP.PAIRED.get(WO) == "vtrux/web_ota", CP.PAIRED.get(WO))
+    r = refused(CP.check, None, WO)
+    if WO in real_all:
+        fresh()
+        e = CP.entry(real_all[WO]["tag"], None, component=WO)
+        check("web_ota: the real shared/web_ota pin passes, and entry %s gives its commit and digest"
+              % real_all[WO]["tag"], r is None and e == real_all[WO], (r, e))
+    else:
+        check("web_ota: no shared/web_ota entry yet: refused, naming it (not 'not a component')",
+              r is not None and "has no 'shared/web_ota' entry" in r, r)
 
     # 2. A made-up project beside a shared clone at the tag
     base = gi_paths.scratch("test_gi_core_pin")
@@ -480,6 +496,35 @@ def main():
     check("shared/can_port (06fb3c7c): the manifest's vtrux/can_port at another tag: shared/can_port "
           "refused; shared/wican passes", r is not None and "must be one tag" in r and "2026.11.23.3" in r
           and r_w is None, (r, r_w))
+    # shared/web_ota (2026-12-04): its control and a manifest at another tag, on the tag the
+    # real shared/web_ota entry names (a second clone beside the first if it is another tag),
+    # or on this clone's tag if it has the component; else not run until the pin move
+    wotag = real_all.get(WO, {}).get("tag") or (
+        tag if os.path.isdir(os.path.join(co, "shared", "web_ota")) else None)
+    if wotag:
+        wco = os.path.join(base, "shared-" + wotag)
+        if not os.path.isdir(wco):
+            git("clone", "-q", "--shared", "--no-checkout", wt, wco)
+            git("-C", wco, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", wotag)
+        write_manifest(dict(deps, **{"vtrux/web_ota": wotag}))
+        write_pins(dict({CP.COMPONENT: real, TW: tw, WO: CP.entry(wotag, start, component=WO)}, **sh))
+        r = refused(CP.check, start, WO)
+        try:
+            got = CP.check(start, WO)["folder"]
+        except CP.Refused as e:
+            got = str(e)
+        check("web_ota: shared/web_ota at %s: the control passes, the folder is the checkout's" % wotag,
+              r is None and os.path.realpath(got) == os.path.realpath(os.path.join(wco, "shared", "web_ota")),
+              (r, got))
+        write_manifest(dict(deps, **{"vtrux/web_ota": "2026.11.23.3"}))
+        r, r_w = refused(CP.check, start, WO), refused(CP.check, start, "shared/wican")
+        check("web_ota: the manifest's vtrux/web_ota at another tag: shared/web_ota refused; "
+              "shared/wican passes", r is not None and "must be one tag" in r and "2026.11.23.3" in r
+              and r_w is None, (r, r_w))
+        write_pins(dict({CP.COMPONENT: real, TW: tw}, **sh))
+    else:
+        print("NOT RUN  web_ota: no shared/web_ota entry, and the tag %s has no shared/web_ota; "
+              "its made-up project cases run once gen-inhibit pins it" % tag)
     write_manifest(dict(deps, **{"vtrux/wican": None}))
     r = refused(CP.check, start, "shared/wican")
     check("item 6: a manifest without vtrux/wican: shared/wican refused", r is not None
