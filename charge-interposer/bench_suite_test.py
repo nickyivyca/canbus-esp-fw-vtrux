@@ -1663,6 +1663,110 @@ def test_wican_off_mode():
         raise AssertionError("suite built with %r" % (bad.get("wican_mode"),))
 
 
+class _HoldEsptool:
+    """A stand-in for bench_wican's esptool runner in hold mode: each
+    chip_check recorded in calls as ("esptool", tag, opts); raises
+    IdentifyError where fail names the call ("enter" or "check")."""
+    def __init__(self, calls, tag, fail=None):
+        self.calls, self.tag, self.fail = calls, tag, fail
+        self.port = "/dev/ttyACM-wican-stub"
+
+    def chip_check(self, before=()):
+        what = "enter" if tuple(before) == B.wican_off.HOLD_ENTER else "check"
+        self.calls.append(("esptool", self.tag, tuple(before)))
+        if self.fail == what:
+            raise B.bench_wican.IdentifyError("esptool chip_id stub failed")
+        return "ESP32-C3", "aa:bb:cc:00:11:22"
+
+
+def _hold_settings(supply=False):
+    s = _off_settings()
+    s["wican_mode"] = "hold"
+    s["wican_mac"] = "aa:bb:cc:00:11:22"
+    if not supply:
+        del s["supply"]
+    return s
+
+
+def test_wican_hold_mode():
+    """The WiCAN held in its ROM download mode (wican_mode hold; spec 9, "The
+    WiCAN during interposer bench runs"; the charge-interposer reviewer,
+    2026-12-04): no group carries wican_man and the images and flashers
+    have no WiCAN, every --wican-state is wican_off.HOLD_STATE_TEXT, and
+    the record's code names "hold (settings)". With no supply in the
+    settings the suite has no supply plan, the pinned core's resolve takes
+    the run with none, and the record's code says the supply is not under
+    the service; with a supply in the settings the plan is SUPPLY_USB
+    (equal to wican_off.SUPPLY_ON) and the code says nothing of it. The
+    X2's start hook runs canx2's and canchg's steps, then the hold's
+    esptool calls (HOLD_ENTER, then HOLD_CHECK) and one listen, with no
+    supply read; the end hook runs HOLD_CHECK alone and the listen before
+    canchg's end step. A chip that does not answer at the end fails the
+    end hook. No wican_mac refuses the suite. wican_off_test.py tests the
+    steps themselves."""
+    from vtrux_bench.run import supply_run as SR
+    from vtrux_bench.run.model import SupplyPlan
+    W = B.wican_off
+    s = _hold_settings()
+    b = B.bench(s)
+    locked = [g for g in b.groups if g.needs_lock]
+    assert len(locked) == 6, [g.name for g in locked]
+    for g in locked:
+        assert [b.images[x].board for x in g.image_list] == ["x2"], \
+            (g.name, g.image_list)
+    assert B.bench_wican.IMAGE not in b.images and \
+        B.bench_wican.FLASHER not in b.flashers, (sorted(b.images), sorted(b.flashers))
+    states = [c.argv[c.argv.index("--wican-state") + 1]
+              for g in b.groups for c in g.checks if "--wican-state" in c.argv]
+    assert len(states) >= 10 and set(states) == {W.HOLD_STATE_TEXT}, set(states)
+    info = b.code_info(None)
+    assert info.get("wican_mode") == "hold (settings)", info.get("wican_mode")
+    assert info.get("supply") == W.NO_SUPPLY_TEXT, info.get("supply")
+    assert b.supply is None, b.supply
+    assert SR.resolve(b, s) == (None, None), SR.resolve(b, s)
+    sp = _hold_settings(supply=True)
+    bs = B.bench(sp)
+    assert bs.supply is B.supply_plan and "supply" not in bs.code_info(None), \
+        (bs.supply, bs.code_info(None))
+    import wican_off_test as OT
+    assert SR.resolve(bs, sp) == ({"socket": OT.SOCKET},
+                                  SupplyPlan(volts=12.0, amps=0.2)), SR.resolve(bs, sp)
+    assert B.SUPPLY_USB == W.SUPPLY_ON, (B.SUPPLY_USB, W.SUPPLY_ON)
+    d = os.path.join(TMP, "wican_hold_hooks")
+    scratch_dir.remove(d)
+    os.makedirs(d)
+    calls = []
+    keep = _canchg_stubs(calls)
+    okeep = _off_stubs(calls, os.path.join(d, "quiet"), msgs=[0x7F4])
+    ekeep = W.ESPTOOL
+    try:
+        W.ESPTOOL = lambda settings, logdir, tag: _HoldEsptool(calls, tag)
+        out = b.on_start("x2", b.images["bridge"], None, d)
+        assert [c[0] for c in calls] == \
+            ["canx2", "start", "esptool", "esptool", "listen"], (out, calls)
+        assert calls[2] == ("esptool", "hold_start", W.HOLD_ENTER) and \
+            calls[3] == ("esptool", "hold_start", W.HOLD_CHECK), calls
+        assert out["ok"] is True and "WiCAN mode hold (settings)" in out["detail"] \
+            and W.NO_SUPPLY_TEXT in out["detail"] and W.PROVES_HOLD in out["detail"], out
+        out = b.on_end("x2", b.images["bridge"], None, d)
+        assert out["ok"] is True and calls[5:] == \
+            [("esptool", "hold_release", W.HOLD_CHECK), ("listen", {}), calls[7]] \
+            and calls[7][0] == "end", (out, calls)
+        W.ESPTOOL = lambda settings, logdir, tag: _HoldEsptool(calls, tag, "check")
+        out = b.on_end("x2", b.images["bridge"], None, d)
+        assert out["ok"] is False and "DOWNLOAD MODE NOT CONFIRMED" in out["detail"], out
+    finally:
+        W.ESPTOOL = ekeep
+        _off_restore(okeep)
+        _canchg_restore(keep)
+    try:
+        B.bench({k: v for k, v in s.items() if k != "wican_mac"})
+    except B.bench_wican.WicanSourceError:
+        pass
+    else:
+        raise AssertionError("hold mode built with no wican_mac")
+
+
 def test_supply_plan():
     """The bench supply (shared/bench 2026.11.30 supply_run.py, DEVICES-SPEC
     K8; the charge-interposer reviewer, 2026-11-30): the bench suite's
@@ -3040,7 +3144,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_m_lanes_host, test_idle_safe, test_adapters_by_role,
          test_x2_port_from_settings, test_reset_check_verdict, test_esptool_env,
          test_canchg_mode_hooks, test_canx2_slcan_hooks, test_wican_off_mode,
-         test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
+         test_wican_hold_mode, test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
          test_mcp_reset_build, test_mutants_restorable]
 
@@ -4016,7 +4120,65 @@ def _plan_unknown_off(settings):
     return SupplyPlan(off=True)
 
 
+# hold mode (spec 9, "The WiCAN during interposer bench runs"; 2026-12-04)
+_ORIG["wican_off.hold_step"] = B.wican_off.hold_step
+_ORIG["wican_off.state_text"] = B.wican_off.state_text
+_ORIG["wican_off.has_supply"] = B.wican_off.has_supply
+
+
+def _hold_supply_back(s):
+    s.supply = B.supply_plan
+
+
+def _hold_supply_unrecorded(s):
+    info = s.code_info
+
+    def fn(ctx):
+        out = info(ctx)
+        out.pop("supply", None)
+        return out
+    s.code_info = fn
+
+
+def _hold_as_off_step(name, settings, logdir, source):
+    return B.wican_off.step(name, settings, logdir, source, "linux")
+
+
+def _hold_no_enter(name, settings, logdir, source):
+    return _ORIG["wican_off.hold_step"]("release", settings, logdir, source)
+
+
+def _hold_state_off(settings):
+    return B.wican_off.STATE_TEXT
+
+
+def _plan_hold_off(settings):
+    from vtrux_bench.run.model import SupplyPlan
+    if B.wican_off.mode(settings)[0] in ("off", "hold"):
+        return SupplyPlan(off=True)
+    return SupplyPlan(volts=12.0, amps=0.2)
+
+
 MUTANTS = {
+    "test_wican_hold_mode": [
+        ("bench", _wrap_suite("bench", _hold_supply_back),
+         "hold mode with no supply in the settings: a supply plan all the same"),
+        ("bench", _wrap_suite("bench", _hold_supply_unrecorded),
+         "hold mode with no supply: the record does not say so"),
+        ("wican_off.has_supply", lambda settings: False,
+         "a supply in the settings ignored in hold mode"),
+        ("wican_off.hold_step", _hold_as_off_step,
+         "hold mode runs off mode's steps"),
+        ("wican_off.hold_step", _hold_no_enter,
+         "hold mode never resets the WiCAN into download mode"),
+        ("wican_off.state_text", _hold_state_off,
+         "hold mode: the drivers record off mode's state"),
+        ("supply_plan", _plan_hold_off,
+         "hold mode with a supply: the output kept off"),
+        ("bench", _wrap_suite("bench", _off_wican_back),
+         "hold mode: a group still carries the WiCAN"),
+        ("bench", _wrap_suite("bench", _off_mode_unrecorded),
+         "hold mode: the record does not name the WiCAN's mode")],
     "test_supply_plan": [
         ("supply_plan", _plan_usb_always, "off mode powers the WiCAN"),
         ("supply_plan", _plan_off_always, "usb mode keeps the supply off"),
