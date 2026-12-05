@@ -16,7 +16,7 @@ reviewer whose project needs a change drafts it.
   this code comes from), and the ESP shared-code port plan,
   `$REVERSE_IT_DIR/projects/vtrux/notes/plans/esp-shared-code-port.md`.
 
-Requirements are numbered N1 to N14. The numbers are stable.
+Requirements are numbered N1 to N15. The numbers are stable.
 
 ## 1. What the component is
 
@@ -160,3 +160,19 @@ Requirements are numbered N1 to N14. The numbers are stable.
 - **N14. Later projects.** What the interposer's ESP32-S3 needs beyond
   this (its stage (b)) is added as new requirements here, drafted by the
   charge-interposer reviewer and read by the gen-inhibit reviewer.
+- **N15. Restart gates** (the interposer's stage (b); user, 2026-12-04, in
+  the charge-interposer reviewer's session). A project may register one
+  restart callback before the server starts. Without it, N7 and N8 restart
+  as they say, unchanged.
+  - The component calls it with the cause, the new image (N7) or the
+    reboot request (N8), twice: when the restart is requested, and again at
+    the moment of the restart, 2 s later. It answers "go ahead" or
+    "refused", runs on the task that reaches it, and bounds its own
+    waiting.
+  - Refused when requested: N8 answers 403 with the project's body. N7
+    answers 403 with the project's body, ends the update without setting
+    the boot partition, and calls `ota_failed()`. Nothing restarts.
+  - Refused at the moment of the restart: nothing restarts. With the
+    callback registered, N7 sets the boot partition only after "go ahead"
+    at that moment, so the running image stays the boot image, and
+    `ota_failed()` is called.
