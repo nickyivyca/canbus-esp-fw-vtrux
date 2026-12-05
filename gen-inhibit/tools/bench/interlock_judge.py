@@ -46,7 +46,8 @@ FAILURE, AND THEY ARE NOT THE SAME (reading Q6):
 A page before the first schema page is neither: it is UNDECODABLE (reading Q2), counted
 in Ctx.undecodable, and judge() returns ERROR when there is one, because every judge
 here reads the diag pages of the whole record. Decoding it with a schema seen later
-would be a fallback.
+would be a fallback. A judge elsewhere with no check that reads a diag page passes
+diag_errors(reads_diag=False): such a page is then a fact, not an ERROR.
 """
 
 import bisect
@@ -1044,13 +1045,29 @@ def diag_gaps(c):
     return out, spans
 
 
-def diag_errors(c, v):
+PRE_SCHEMA = "before the first schema page"   # the decoder's reason (shared/bench decode.py)
+
+
+def diag_errors(c, v, reads_diag=True):
     """Record the decode summary; an undecodable page makes the verdict ERROR, never an
-    absence (reading Q2). Every judge on a Ctx calls this."""
+    absence (reading Q2). Every judge on a Ctx calls this.
+
+    reads_diag=False is for a judge with no check that reads a diag page. Its pages
+    before the first schema page are then a fact, diag_pre_schema (the count and the
+    first times), not an ERROR. Any other undecodable page is still an ERROR. A judge
+    with any check that reads a diag page keeps the default (the gen-inhibit reviewer,
+    2026-12-05, on reading Q9)."""
     v.facts["diag_decode"] = c.diag_summary
-    if c.undecodable:
+    bad = c.undecodable
+    if not reads_diag:
+        pre = [u for u in bad if u[2] == PRE_SCHEMA]
+        bad = [u for u in bad if u[2] != PRE_SCHEMA]
+        if pre:
+            v.facts["diag_pre_schema"] = {"count": len(pre),
+                                          "first": ["%.3f 0x%03X" % u[:2] for u in pre[:3]]}
+    if bad:
         v.error("every diag page decoded", "%d undecodable, first %s"
-                % (len(c.undecodable), ["%.3f 0x%03X %s" % u for u in c.undecodable[:3]]))
+                % (len(bad), ["%.3f 0x%03X %s" % u for u in bad[:3]]))
 
 
 def judge(kind, frames, posts, samples, case, sent=None, identity=None):

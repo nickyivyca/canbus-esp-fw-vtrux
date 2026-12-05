@@ -2755,9 +2755,10 @@ listed in its `README.md` (`SHA256SUMS` hashes every other file).
   - `test_gi_core_pin.py`: 77 ok.
 - **The OTA flasher and spec 12.4's OTA rows: NOT complete.** The 12.4 entry
   "N13's OTA rows on `4b35842c`" has each row. In short:
-  - row 43 by hand: OTA while armed AS SPECIFIED; both failed uploads leave
-    nothing taken and the device idle, but their judge reads ERROR (a question
-    to the reviewer); OTA while OFF TOOK both ways;
+  - row 43 by hand: OTA while armed AS SPECIFIED; both failed uploads AS
+    SPECIFIED, nothing taken and the device idle (corrected 2026-12-05: first
+    judged ERROR on diag pages before the first schema page, re-judged from
+    `52c28020` under the reviewer's ruling); OTA while OFF TOOK both ways;
   - the shared flasher (`gi_ota.py`, the core's `vtrux_bench.run.ota`
     verdict) loaded the moved images 4 times by hand in this hold, each TOOK
     (01:12 `_man` over `3d88d5c1`'s, 01:21 `_man2`, 01:23 `_man`, 01:31
@@ -11732,9 +11733,10 @@ received fewer rows than the child sent.
 **N13's OTA rows on `4b35842c` -- tester, 2026-12-05, `gen-inhibit/main`
 `4b35842c` `_man` (`d4f923e4...`, code hash `130d68c9...`), every `vtrux/*`
 component at shared tag `2026.12.04.5`, harness `gen-inhibit/tester/uri-set`
-`73d2c63f`. Result: NOT complete. Row 43's OTA parts run by hand: OTA while
-armed AS SPECIFIED; the two failed uploads ERROR by their judge, every check
-passing; OTA while OFF TOOK both ways. Rows 26 and 50 and the OTA to another
+`73d2c63f` (the failed uploads re-judged from `52c28020`). Result: NOT complete.
+Row 43's OTA parts run by hand: OTA while armed AS SPECIFIED; the two failed
+uploads AS SPECIFIED (corrected 2026-12-05: first judged ERROR, see below); OTA
+while OFF TOOK both ways. Rows 26 and 50 and the OTA to another
 image (the chain run) NOT RUN; row 27 NOT RUN.** For shared/web_ota N13's
 third bullet ("`shared/bench`'s OTA flasher in the bench suite, and spec
 12.4's OTA rows"); the 9.2 entry on N13 has the whole. The gen-inhibit
@@ -11777,15 +11779,29 @@ and the ones after it, above. Run files: `runs/n13_2026.12.04.5/row43/` and
   | short (`failed_upload_short_20261205T011639.json`) | the headers declare 1,013,859 bytes; 506,981 sent (the image cut at 506,848), held open 3 s, then FIN; 8.95 s | "500 Failed to receive file", 27 ms after the FIN; verdict b | 140 pages, all worker `idle`, mode 0; `d4f923e4` and uptime continuous; `bus_violations` 0 -> 0; the arm after it: 3884 answers to the VCM, 3885 sent and 3885 seen, provenance as specified |
   | truncated (`failed_upload_truncated_20261205T011818.json`) | a complete request of 507,011 bytes carrying 506,848 of the image's 1,013,696; 8.61 s | "500 esp_ota_end failed"; verdict b; not taken | the same, 3884 answers |
 
-  - **Every check of the judge passes on both kinds. The judge's verdict is
-    ERROR on both** (`judge_failed_{short,truncated}_20261205.txt`, exit 1).
-    The cause: the witness of the arm after each upload holds diag pages before
-    its first schema page, 1 (short) and 2 (truncated). The judge counts them
-    undecodable, and `interlock_judge.diag_errors` then makes the verdict
-    ERROR (reading Q2, 2026-10-24). The judge prints no line for it. No check
-    of this judge reads a diag page: the arm's figure is the count of the
-    device's answers on `0x051`. This is put to the reviewer; the run was not
-    repeated.
+  - **AS SPECIFIED on both kinds, re-judged from `52c28020`**
+    (`judge_failed_{short,truncated}_20261205_52c28020.txt`, exit 0). Every
+    check passes. The witness of the arm after each upload holds diag pages
+    before its first schema page: 1 (short, `0x7F9`) and 2 (truncated, `0x7F8`
+    and `0x7F9`). The judge now reports them as the fact `diag_pre_schema`.
+    Every other diag page decodes, on schema 9.
+  - **Correction (2026-12-05).** From `73d2c63f` the verdict was ERROR on both
+    (`judge_failed_{short,truncated}_20261205.txt`, exit 1), with every check
+    passing. `interlock_judge.diag_errors` made any page before the first
+    schema page an ERROR (reading Q2, 2026-10-24), though no check of this
+    judge reads a diag page: the arm's figure is the count of the device's
+    answers on `0x051`. The gen-inhibit reviewer's ruling on it (2026-12-05):
+    "If a judge has no check that reads a diag page, it reports pre-schema
+    pages as a fact (count and the first times), not ERROR. If a judge has any
+    such check, it keeps reading Q2's ERROR: batch3 `armed` keeps it (its
+    diag-silence check)." `52c28020` does this:
+    `diag_errors(reads_diag=False)` in `failed` only; any other undecodable
+    page is still ERROR. `test_batch3_bench_judge.py` 42 ok, `--mutants` 25 of
+    25 killed, among them the fact form applied to `armed` and the fact
+    removed (`test_batch3_bench_judge{,_mutants}_52c28020.txt`). Both runs are
+    from the clean detached worktree `gen-inhibit-tester-tools-52c28020`, in
+    build.slice; the tree was clean after. The same records were judged again.
+    No bench work was done.
   - **UPDATING: not observable on the bench (reads queued behind the
     upload).** No read was sent inside either upload. In each kind, one read
     in flight at the connect (sent 7-9 ms before it) was answered `idle`,

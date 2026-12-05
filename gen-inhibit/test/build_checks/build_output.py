@@ -1660,7 +1660,7 @@ def check_prod_record(path, folder=None):
 
 WICAN = "vtrux/wican"     # the shared stock code (shared/wican), since port step 1a
 WEB_OTA = "vtrux/web_ota"  # the web server and WiFi start-up, since shared tag 2026.12.04.5
-RXQ ="GEN_INHIBIT_RX_QUEUE_LEN"      # gen_inhibit.c, since port step 1b (was can.c's CAN_RX_QUEUE_LEN)
+RXQ = "GEN_INHIBIT_RX_QUEUE_LEN"     # gen_inhibit.c, since port step 1b (was can.c's CAN_RX_QUEUE_LEN)
 RXQ_ROW = "%s >= 64" % RXQ
 
 
