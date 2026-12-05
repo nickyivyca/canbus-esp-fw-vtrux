@@ -494,15 +494,12 @@ RETIRED_2A = (
     "build_check / digest_recheck_check family went with Part B "
     "(reviewer 2026-11-03, Q3); the IDF builds are 2a acceptance (h)")
 
-EMULATED_KNOWN_FAILS = [
-    KnownFail("m-host/host-bridge/l2.bridge-ok-veh-failed",
-              "spec 8.2: a bridged frame that failed toward the vehicle must "
-              "clear bridge_ok; spec 12's 8.2 (bridge_ok) entry, for port "
-              "stage (b) (2026-11-07): the port counts the failure "
-              "(twai_port T7 tx_failed) but cannot tell a bridged frame "
-              "from the board's own; first recorded on src 36edf3e55552 "
-              "(2026-10-16)"),
-]
+EMULATED_KNOWN_FAILS = []
+# l2.bridge-ok-veh-failed's KNOWN-FAIL went on 2026-12-05 (tester, item C of
+# the charge-interposer reviewer's batch of 2026-12-04): spec 8.2 since the
+# user's change of 2026-12-04 counts every frame the vehicle-side controller
+# reports failed (twai_port T7 tx_failed), bridged or the board's own, and
+# the case passes on charge-interposer/main 9f3a91e5 (479b4980) and later.
 # l2.bridge-ok-switch-discard's KNOWN-FAIL went on 2026-12-02 (tester, with
 # the bridge's T14 adoption, item 3): the bridge books the bridged frames a
 # switch to listen-only holds (spec 2.4, stage (b), user 2026-11-28).

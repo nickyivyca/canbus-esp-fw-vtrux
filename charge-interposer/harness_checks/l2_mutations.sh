@@ -124,7 +124,7 @@ fi
 # 2026-10-08 rx-rollover-order and rx-rollover-refill fail on a known
 # product defect (evidence 2), and rev 2's all-cases gate then refused to
 # run any mutation at all.
-NEED="boot failed-start rtr-not-forwarded busoff-charger busoff-vehicle bridge-ok-veh-refused bridge-ok-rx-missed bridge-ok-rx-overrun failed-start-vehicle listen-only-switch listen-only-revert rx-lost-at-recovery sa-c0-vehicle-port"
+NEED="boot failed-start rtr-not-forwarded busoff-charger busoff-vehicle switch-wait-busoff round-busoff bridge-ok-veh-refused bridge-ok-veh-failed bridge-ok-diag-failed bridge-ok-rx-missed bridge-ok-rx-overrun failed-start-vehicle listen-only-switch listen-only-revert sa-c0-vehicle-port"
 cases="$("$WORK/run")"
 n=0
 failing=""
@@ -285,20 +285,72 @@ mutate "F: a charger-side bus-off is left out of bridge_ok" \
   busoff-charger \
   'first status frame after the bus-off reports'
 
-mutate "G: a vehicle-side bus-off is left out of bridge_ok" \
-  fw/main.cpp \
-  's|  const uint32_t boe = vehicle.busOffEvents() + charger.busOffEvents();|  const uint32_t boe = charger.busOffEvents();|' \
-  busoff-vehicle \
-  'first status frame after recovery reports'
+# G RETIRED 2026-12-05 (item C): it took the vehicle side's bus-off out of
+# bridge_ok and was caught on "the first status frame after recovery". Since
+# spec 2 B-7c of 2026-12-04 (user) the vehicle side never recovers, so no
+# status frame reaches the vehicle after its bus-off.
 
-# H's site moved at port step 2b: the restart after recovery is twai_port's
-# (T2's automatic recovery), chosen by the interposer's setup (spec 2.4,
-# "bus-off recovery automatic").
-mutate "H: the vehicle port does not restart the controller after recovery" \
+# H, inverted 2026-12-05 (item C; the charge-interposer reviewer's "can-fail
+# with automatic recovery"): spec 2 B-7c and 2.4's "bus-off recovery never".
+# Until then H took the automatic recovery away. The interposer's setup
+# chooses the recovery (twai_port T2); with automatic recovery the port
+# recovers the controller, and twai_port T21 does not apply, so a switch
+# whose wait ends bus-off falls back and reinstalls it. Each of the four
+# cases that judge "stays bus-off" must catch it.
+mutate "H: the vehicle port recovers from bus-off automatically (busoff-vehicle)" \
   fw/vehicle_port.cpp \
-  's|  c.recovery = TWAI_PORT_RECOVERY_AUTO;|  c.recovery = TWAI_PORT_RECOVERY_NEVER;|' \
+  's|  c.recovery = TWAI_PORT_RECOVERY_NEVER;|  c.recovery = TWAI_PORT_RECOVERY_AUTO;|' \
   busoff-vehicle \
-  'it recovers and is RUNNING again'
+  'the vehicle-side controller stays bus-off'
+
+mutate "H2: the vehicle port recovers from bus-off automatically (switch-wait-busoff)" \
+  fw/vehicle_port.cpp \
+  's|  c.recovery = TWAI_PORT_RECOVERY_NEVER;|  c.recovery = TWAI_PORT_RECOVERY_AUTO;|' \
+  switch-wait-busoff \
+  'does not fall back'
+
+mutate "H3: the vehicle port recovers from bus-off automatically (round-busoff)" \
+  fw/vehicle_port.cpp \
+  's|  c.recovery = TWAI_PORT_RECOVERY_NEVER;|  c.recovery = TWAI_PORT_RECOVERY_AUTO;|' \
+  round-busoff \
+  'stays bus-off after the power-up round'
+
+mutate "H4: the vehicle port recovers from bus-off automatically (contract)" \
+  fw/vehicle_port.cpp \
+  's|  c.recovery = TWAI_PORT_RECOVERY_NEVER;|  c.recovery = TWAI_PORT_RECOVERY_AUTO;|' \
+  @contract \
+  'the vehicle port does not recover from bus-off'
+
+# SW, SW2 (2026-12-05, item C): spec 2 B-7c, "the board requests no mode
+# switch of the vehicle port while it is bus-off". The bridge's switch rule
+# (vehicle_mode.h) asks for a switch whatever the bus-off level.
+mutate "SW: a switch is asked for while the vehicle port is bus-off (busoff-vehicle)" \
+  fw/vehicle_mode.h \
+  's|^  return !bus_off;$|  return true;|' \
+  busoff-vehicle \
+  'requests no mode switch'
+
+mutate "SW2: a switch is asked for while the vehicle port is bus-off (round-busoff)" \
+  fw/vehicle_mode.h \
+  's|^  return !bus_off;$|  return true;|' \
+  round-busoff \
+  'requests no mode switch'
+
+# TF, TF2 (2026-12-05, item C; the charge-interposer reviewer's note (3) of
+# 2026-12-04): spec 8.2 as changed 2026-12-04, a frame the vehicle-side
+# controller reports failed (twai_port T7 tx_failed) clears bridge_ok,
+# bridged or the board's own. bridge_health.h's tx_failed input removed.
+mutate "TF: the vehicle port's tx_failed is left out of bridge_ok (own frames)" \
+  fw/bridge_health.h \
+  's|^           veh_tx_failed == prev_veh_tx_failed_;$|           true;|' \
+  bridge-ok-diag-failed \
+  "first status frame after the board's own frame was reported failed"
+
+mutate "TF2: the vehicle port's tx_failed is left out of bridge_ok (bridged frames)" \
+  fw/bridge_health.h \
+  's|^           veh_tx_failed == prev_veh_tx_failed_;$|           true;|' \
+  bridge-ok-veh-failed \
+  'accepted and then failed toward the vehicle clears it'
 
 # I (2026-10-09): spec 2.1 B-7d, a half-open bridge -- the board bridges
 # when EITHER controller started. Expected check changed 2026-10-16: since
@@ -340,13 +392,10 @@ mutate "L: a TWAI FIFO overrun is not counted" \
   bridge-ok-rx-overrun \
   'FIFO overrun clears it'
 
-# M (port step 2b, spec 2.4's D3): frames lost when automatic bus-off
-# recovery restarts the controller are left out of the RX overflow count.
-mutate "M: frames lost at the restart after recovery are not counted" \
-  fw/port_view.h \
-  's|  uint32_t rxDropped() const override { return snap_.rx_lost; }|  uint32_t rxDropped() const override { return snap_.rx_lost - snap_.rx_lost_restart; }|' \
-  rx-lost-at-recovery \
-  'counted as RX overflow'
+# M RETIRED 2026-12-05 (item C), with its case rx-lost-at-recovery: spec
+# 2.4's D3 of 2026-11-08 counted frames lost at the restart after automatic
+# bus-off recovery; since spec 2 B-7c of 2026-12-04 the vehicle port never
+# recovers, so there is no such restart.
 
 # N (port step 2b; the charge-interposer reviewer's ruling (c),
 # 2026-11-08): I's half-open bridge against failed-start-vehicle. Before 2b
@@ -432,11 +481,7 @@ mutate "R: rxDropped() leaves out the FIFO overrun (contract)" \
   @contract \
   'frames lost to a FIFO overrun raise rxDropped()'
 
-mutate "S: rxDropped() leaves out the restart after recovery (contract, D3)" \
-  fw/port_view.h \
-  's|  uint32_t rxDropped() const override { return snap_.rx_lost; }|  uint32_t rxDropped() const override { return snap_.rx_lost - snap_.rx_lost_restart; }|' \
-  @contract \
-  'restart after bus-off recovery raise rxDropped()'
+# S RETIRED 2026-12-05 (item C), as M: no restart after recovery exists.
 
 mutate "T: txDropped() leaves out the sends refused for another reason (D2)" \
   fw/port_view.h \
@@ -456,17 +501,23 @@ mutate "V: busErrors() is not the driver's count (D1)" \
   @contract \
   'busErrors() rises by one per bus error'
 
+# W and X moved 2026-12-05 (item C) from the contract's vehicle half, whose
+# controller no longer recovers (spec 2 B-7c), to busoff-charger, where the
+# charger-side controller recovers by itself: port_view.h's two lines serve
+# both ports. W's stuck level keeps bridge_ok clear after the recovery; X's
+# level in place of the count is back to 0 long before the next status
+# frame, so the bus-off no longer clears it.
 mutate "W: busOff() is not the level (it stays set once an episode was seen)" \
   fw/port_view.h \
   's|  bool busOff() const override { return snap_.bus_off; }|  bool busOff() const override { return snap_.bus_off_entries > 0; }|' \
-  @contract \
-  'busOff() is clear once the controller has recovered'
+  busoff-charger \
+  'a later one reports it SET again'
 
 mutate "X: busOffEvents() is the level, not the count of episodes" \
   fw/port_view.h \
   's|  uint32_t busOffEvents() const override { return snap_.bus_off_entries; }|  uint32_t busOffEvents() const override { return snap_.bus_off ? 1u : 0u; }|' \
-  @contract \
-  'busOffEvents() rises by one'
+  busoff-charger \
+  'first status frame after the bus-off reports'
 
 # RG1-RG2 (tester, 2026-12-02; the charge-interposer reviewer's Q1 on spec
 # 12 "2.4, 9.1"): spec 2.4, each port registered with can_port, its backend

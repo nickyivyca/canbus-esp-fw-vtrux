@@ -199,9 +199,19 @@ int64_t watchedClock(void*) {
 // counts calls while the DRIVER is listen-only, which with T14 never happens,
 // so it cannot see a send to a listen-only controller.
 uint32_t g_lo_tx_calls = 0;
-void countListenOnlyTx(const twai_message_t*, void*) {
+// Every twai_transmit() call while the controller is bus-off (item C, spec
+// 2 B-7c): the fake refuses each for the driver's state, and the hook sees
+// it first. For 0x7F4 the bridge_ok bit it carried is kept, in order.
+uint32_t g_busoff_tx_calls = 0;
+std::string g_busoff_status_ok;
+void countListenOnlyTx(const twai_message_t* m, void*) {
   if (twai_fake_installed() && twai_fake_hw_mode() == TWAI_MODE_LISTEN_ONLY)
     g_lo_tx_calls++;
+  if (twai_fake_installed() && fake().state() == TWAI_STATE_BUS_OFF) {
+    g_busoff_tx_calls++;
+    if (m && m->identifier == 0x7F4 && !m->extd && m->data_length_code >= 5)
+      g_busoff_status_ok += (m->data[4] & 0x40) ? '1' : '0';
+  }
 }
 uint32_t loTxAttempts() { return g_lo_tx_calls; }
 
@@ -226,8 +236,18 @@ uint32_t vehFallbacks() {
 // is caseSwitchFallbackCanFail's broken harness: the clock stands still.
 bool g_wait_moves = true;
 uint32_t g_wait_calls = 0;
+// switch-wait-busoff (item C, twai_port T21): the vehicle controller goes
+// bus-off at the first busy wait after this is set, the kept-driver
+// switch's 1 ms wait for the head frame.
+bool g_busoff_in_wait = false;
+int64_t g_busoff_in_wait_at = -1;
 bool busyWaitMoves(int64_t deadline_us, void*) {
   g_wait_calls++;
+  if (g_busoff_in_wait && fake().state() == TWAI_STATE_RUNNING) {
+    g_busoff_in_wait = false;
+    g_busoff_in_wait_at = (int64_t)hostclock::micros();
+    twai_fake_bus_off();
+  }
   if (!g_wait_moves) return false;
   const int64_t now = (int64_t)hostclock::micros();
   if (deadline_us > now) g_chip->advance((uint64_t)(deadline_us - now));
@@ -257,6 +277,8 @@ bool noFallback(const char* label) {
 void watchController() {
   g_hw_modes.clear();
   g_lo_tx_calls = 0;
+  g_busoff_tx_calls = 0;
+  g_busoff_status_ok.clear();
   g_wait_calls = 0;
   twai_fake_set_clock(watchedClock, nullptr);
   twai_fake_set_tx_hook(countListenOnlyTx, nullptr);
@@ -456,9 +478,11 @@ void caseBridgeOk() {
 
 // Spec 8.2's other bridge_ok inputs (coverage gap 1, reviewer 2026-10-16):
 // "no RX overflow, no controller bus-off and no bridged frame that failed
-// to reach the vehicle since the previous status frame ... The board's own
-// diagnostic frames failing to send do not count", and an RX overflow "is
-// the controller or its driver reporting one" (spec 461cf456998e419d).
+// to reach the vehicle since the previous status frame", and an RX overflow
+// "is the controller or its driver reporting one" (spec 461cf456998e419d).
+// Since 2026-12-04 (user) "a frame the vehicle-side controller reports
+// failed (twai_port T7, tx_failed) counts, bridged or the board's own";
+// until then the board's own diagnostic frames did not count.
 // Each case has the bridge_ok case's three states: set, clear for the
 // interval with the loss, set again on the next clean interval.
 
@@ -549,12 +573,9 @@ void bridgeOkVehTx(bool refuse) {
         refuse ? "a bridged frame refused toward the vehicle clears it "
                  "(spec 8.2)"
                : "a bridged frame accepted and then failed toward the "
-                 "vehicle clears it (spec 8.2) [KNOWN FAIL: spec 12's 8.2 "
-                 "(bridge_ok) entry, specified 2026-11-07 for port stage "
-                 "(b): the port counts the failure (twai_port T7 "
-                 "tx_failed) but cannot tell a bridged frame from the "
-                 "board's own; first recorded on src 36edf3e55552, "
-                 "2026-10-16]");
+                 "vehicle clears it (spec 8.2: a frame the vehicle-side "
+                 "controller reports failed counts, twai_port T7 tx_failed; "
+                 "user, 2026-12-04)");
   check(!after.empty() && after[after.size() - 1] == '1',
         "...and it is SET again once frames reach the vehicle");
   assertPathsExercised();
@@ -562,34 +583,109 @@ void bridgeOkVehTx(bool refuse) {
 void caseBridgeOkVehRefused() { bridgeOkVehTx(true); }
 void caseBridgeOkVehFailed() { bridgeOkVehTx(false); }
 
-// The spec's exclusion: the board's own 0x7F5-0x7F7 failing toward the
-// vehicle leaves bridge_ok set (0x7F4 is spared so the flag can be read).
-void bridgeOkDiagTx(bool refuse) {
+// The board's own 0x7F5-0x7F7 toward the vehicle (0x7F4 is spared so the
+// flag can be read). Refused at twai_transmit: not a frame the controller
+// reports failed, and not a bridged frame, so bridge_ok stays set (spec
+// 8.2).
+void caseBridgeOkDiagRefused() {
   boot();
   feed(12);
   const size_t b = vehSent().size();
-  const uint32_t n0 = refuse ? fake().refusedById() : fake().failedById();
-  const std::vector<uint32_t> own = {DIAG_OBSERVED, DIAG_COUNTERS,
-                                     DIAG_BUILD};
-  if (refuse) fake().setRefuseIds(own);
-  else fake().setFailIds(own);
+  const uint32_t n0 = fake().refusedById();
+  fake().setRefuseIds({DIAG_OBSERVED, DIAG_COUNTERS, DIAG_BUILD});
   feed(30);
-  fake().setFailIds({});
   fake().setRefuseIds({});
-  const uint32_t lost =
-      (refuse ? fake().refusedById() : fake().failedById()) - n0;
+  const uint32_t lost = fake().refusedById() - n0;
   const std::string during = bridgeOkFlags(b);
-  std::printf("  --  own diagnostics %s: lost %u; bridge_ok during=%s\n",
-              refuse ? "refused" : "failed", lost, during.c_str());
-  check(lost >= 6, "setup: the board's own 0x7F5-0x7F7 were lost, at least "
-                   "two rounds of them");
+  std::printf("  --  own diagnostics refused: lost %u; bridge_ok during=%s\n",
+              lost, during.c_str());
+  check(lost >= 6, "setup: the board's own 0x7F5-0x7F7 were refused, at "
+                   "least two rounds of them");
   check(during.size() >= 2 && during.find('0') == std::string::npos,
-        "spec 8.2: the board's own diagnostic frames failing does NOT "
-        "clear bridge_ok");
+        "spec 8.2: the board's own diagnostic frames refused at the driver "
+        "do NOT clear bridge_ok (not reported failed, not bridged)");
   assertPathsExercised();
 }
-void caseBridgeOkDiagRefused() { bridgeOkDiagTx(true); }
-void caseBridgeOkDiagFailed() { bridgeOkDiagTx(false); }
+
+// Spec 8.2 as changed 2026-12-04 (user; the charge-interposer reviewer's
+// batch note (3), item C): "A frame the vehicle-side controller reports
+// failed (twai_port T7, tx_failed) counts, bridged or the board's own".
+// The board's own 0x7F5-0x7F7 are accepted and then reported failed for one
+// round; the first 0x7F4 after the first failure must report bridge_ok
+// CLEAR, and a later one SET again once nothing fails. Before 2026-12-04
+// this case asserted the opposite (the board's own frames did not count).
+// The can-fail is l2_mutations.sh's TF (the tx_failed input left out of
+// bridge_ok).
+void caseBridgeOkDiagFailed() {
+  boot();
+  const size_t a = vehSent().size();
+  feed(12);
+  const std::string before = bridgeOkFlags(a);
+  const uint32_t n0 = fake().failedById();
+  const int sent0 = twai_fake_sent_count();
+  fake().setFailIds({DIAG_OBSERVED, DIAG_COUNTERS, DIAG_BUILD});
+  // Run until one round of them is accepted (the fake books a by-id
+  // failure when it accepts the frame), let that round finish, then stop
+  // failing.
+  bool armed = false;
+  for (int i = 0; i < 3000 && !armed; i++) {
+    if (i % 100 == 0) {
+      chargerStatus();
+      vehicleFrame(0x18FF4AE5);
+    }
+    runBridge(1);
+    armed = fake().failedById() > n0;
+  }
+  runBridge(20);                      // the rest of that round fails too
+  fake().setFailIds({});
+  const uint32_t failed = fake().failedById() - n0;
+  feed(12);                           // the next 0x7F4, about 1 s on
+  const size_t c = vehSent().size();
+  feed(25);
+  const std::string after = bridgeOkFlags(c);
+  // Judged from the driver's own log (twai_fake_sent): the first frame
+  // that completed failed, and the bridge_ok of every 0x7F4 queued after
+  // it completed, in order.
+  int64_t first_fail_done = -1;
+  std::string next;
+  for (int i = sent0; i < twai_fake_sent_count(); i++) {
+    const twai_fake_frame_t* f = twai_fake_sent(i);
+    if (!f) continue;
+    if (first_fail_done < 0 && f->failed && f->t_done >= 0)
+      first_fail_done = f->t_done;
+    else if (first_fail_done >= 0 && !f->extd && f->id == DIAG_STATUS &&
+             f->t_queued > first_fail_done)
+      next += (f->data[4] & FLAG_BRIDGE_OK) ? '1' : '0';
+  }
+  // The status frames the driver took from the failing round on: when each
+  // was queued and done, failed or not, and 0x7F4's bridge_ok.
+  for (int i = sent0; i < twai_fake_sent_count(); i++) {
+    const twai_fake_frame_t* f = twai_fake_sent(i);
+    if (!f || f->extd || f->id < DIAG_STATUS || f->id > DIAG_BUILD) continue;
+    std::printf("  --  0x%03X queued %lld us, done %lld us%s%s\n",
+                (unsigned)f->id, (long long)f->t_queued, (long long)f->t_done,
+                f->failed ? ", FAILED" : "",
+                f->id == DIAG_STATUS
+                    ? ((f->data[4] & FLAG_BRIDGE_OK) ? ", bridge_ok 1"
+                                                     : ", bridge_ok 0")
+                    : "");
+  }
+  std::printf("  --  own diagnostics failed: %u; bridge_ok before=%s, from "
+              "the first failure on=%s, after=%s\n", failed, before.c_str(),
+              next.c_str(), after.c_str());
+  check(armed && failed >= 1 && first_fail_done >= 0,
+        "setup: the board's own 0x7F5-0x7F7 were accepted and then reported "
+        "failed (tx_failed)");
+  check(before.find('1') != std::string::npos,
+        "bridge_ok is SET on a healthy bridge");
+  check(!next.empty() && next[0] == '0',
+        "spec 8.2 (2026-12-04): the first status frame after the board's own "
+        "frame was reported failed toward the vehicle reports bridge_ok "
+        "CLEAR");
+  check(!after.empty() && after[after.size() - 1] == '1',
+        "...and it is SET again once nothing fails");
+  assertPathsExercised();
+}
 
 // Vehicle-side receive loss. `overrun`: the controller's FIFO overrun
 // (rx_overrun_count). Otherwise the driver's full RX queue, by the real
@@ -1038,14 +1134,16 @@ void caseRtrNotForwarded() {
   assertPathsExercised();
 }
 
-// Spec 2 (B-7c) through main.cpp: "A controller that goes bus-off
-// recovers automatically and resumes bridging. While a controller is
-// bus-off the status frame's bridge_ok flag is clear (8.2)", where
-// bridge_ok covers the interval "since the previous status frame".
-// Port-level bus-off is in test_mcp2515_busoff (and, until port step 2b,
-// test_twai_port; since then the vehicle port is shared/twai_port, with its
-// own tests); these two check the bridge's own behaviour around it.
-// (Tester, 2026-10-09.)
+// Spec 2 (B-7c) through main.cpp. Since 2026-12-04 (user): "A vehicle-side
+// controller that goes bus-off stays bus-off until the board restarts ...
+// The charger-side controller recovers by itself, and bridging resumes if
+// the vehicle side is not bus-off. While a controller is bus-off the status
+// frame's bridge_ok flag is clear (8.2)", where bridge_ok covers the
+// interval "since the previous status frame". Until then both sides
+// recovered automatically, and busoff-vehicle checked a recovery. Port-level
+// bus-off is the shared ports' own tests (shared/mcp2515_port,
+// shared/twai_port); these two check the bridge's own behaviour around it.
+// (Tester, 2026-10-09; busoff-vehicle rewritten 2026-12-05, item C.)
 
 // Tagged frames each way after recovery; -> (to charger, to vehicle).
 static std::pair<uint32_t, uint32_t> bridgesBothWays(uint8_t tag) {
@@ -1138,133 +1236,203 @@ void caseBusOffCharger() {
   assertPathsExercised();
 }
 
+void vehicleOnly(uint32_t ms);       // below, with the 2.3 cases
+
+// The vehicle port's kept-driver switches so far (twai_port T14,
+// twai_port_last_switch's seq); UINT32_MAX if unread.
+uint32_t vehSwitchSeq() {
+  twai_port_switch_report_t r;
+  std::memset(&r, 0, sizeof(r));
+  if (twai_port_last_switch(&r) != ESP_OK) return UINT32_MAX;
+  return r.seq;
+}
+
+// Spec 2 (B-7c; user, 2026-12-04; item C of the charge-interposer
+// reviewer's batch of 2026-12-04): "A vehicle-side controller that goes
+// bus-off stays bus-off until the board restarts. It does not recover, and
+// the board requests no mode switch of the vehicle port while it is
+// bus-off, because a switch can reinstall the driver and so recover it."
+// The fake's automatic recovery is on: a recovery the port started would
+// end on the clock after 1408 bit times, and a restart would follow. Over
+// 6 s the charger first keeps talking (the core wants normal, which the
+// port records), then goes silent past 2.3's 2 s (the core wants
+// listen-only), then talks again (normal). Judged: the controller stays
+// BUS_OFF, the port's bus-off level stays set, no recovery discarded the
+// queue, and no switch or install happened (twai_port_last_switch's seq,
+// the fake's install count, the mode register's log); nothing reaches the
+// vehicle wire. The can-fails are l2_mutations.sh's H (the port set up
+// with automatic recovery) and SW (a switch asked for while bus-off).
+// The status frames go out on this controller, so no 0x7F4 can carry
+// bridge_ok while it is bus-off; what the board hands the driver then is
+// printed, not judged.
 void caseBusOffVehicle() {
   boot();
   feed(15);
   const twaifake::Frame* st = lastFrom(DIAG_STATUS);
-  check(st && (st->data[4] & FLAG_BRIDGE_OK),
-        "precondition: bridge_ok is set on the healthy bridge");
+  check(st && (st->data[4] & FLAG_BRIDGE_OK) && vehNormal(),
+        "precondition: bridge_ok is set on the healthy bridge, the vehicle "
+        "port in normal mode");
 
-  // The status frames go out on THIS controller, so none can be sent while
-  // it is bus-off; the first one after recovery is the one that reports.
+  fake().setAutoRecovery(true);
   const size_t mark = vehSent().size();
-  fake().enterBusOff();
-  bool left_running = false;
-  for (int i = 0; i < 200; i++) {
-    runBridge(1);
-    if (fake().state() != TWAI_STATE_RUNNING) left_running = true;
-  }
-  const size_t sent_during = vehSent().size() - mark;
-  fake().completeRecovery();        // the 128 bus-free occurrences
-  runBridge(50);
-  const bool running = fake().state() == TWAI_STATE_RUNNING;
-  feed(15);
-  feed(25);
-  const std::vector<int> ok = bridgeOkFrom(mark);
-  std::printf("  --  vehicle bus-off: frames sent while off %u, running "
-              "again %d, bridge_ok of the 0x7F4s after it: %s\n",
-              (unsigned)sent_during, running ? 1 : 0, okList(ok).c_str());
-  check(left_running, "setup: the vehicle controller really left RUNNING");
-  check(sent_during == 0, "nothing was sent while it was bus-off");
-  check(running, "it recovers and is RUNNING again -- the restart after "
-                 "recovery (which ends in STOPPED) happened without help");
-  check(!ok.empty() && ok[0] == 0,
-        "spec 8.2: the first status frame after recovery reports bridge_ok "
-        "CLEAR");
-  bool set_later = false;
-  for (size_t i = 1; i < ok.size(); i++) if (ok[i]) set_later = true;
-  check(set_later, "...and a later one reports it SET again");
-  const std::pair<uint32_t, uint32_t> b = bridgesBothWays(0xB2);
-  char msg[160];
-  std::snprintf(msg, sizeof(msg), "spec 2: it resumes bridging, both ways "
-                "(to charger %u, to vehicle %u)", b.first, b.second);
-  check(b.first == 1 && b.second == 1, msg);
-  assertPathsExercised();
-}
-
-// Spec 2.4 (D3; the charge-interposer reviewer's 2b ruling (c),
-// 2026-11-08): "the RX overflow count (8.2) includes frames lost when
-// automatic bus-off recovery restarts the controller". Vehicle frames are
-// put in the port's receive queue and the controller goes bus-off before
-// the board's next pass; the port's own count of frames lost at the restart
-// (twai_port T7, rx_lost_restart) is read only as the premise that the loss
-// happened, and with nothing lost any other way. Judged on the wire: the
-// rx overflow count of 0x7F6 (byte 6, intp_rx_overflow) rises, and the
-// first 0x7F4 after it reports bridge_ok CLEAR, then SET again on a clean
-// interval. The bus-off alone also clears bridge_ok (busoff-vehicle), so
-// the rise of the overflow count is what tells this case's loss apart.
-//
-// WHAT IT DOES NOT SHOW (the charge-interposer reviewer, 2026-11-09): the
-// case checks the MAPPING -- frames lost at the restart reach rx_ovf and
-// clear bridge_ok -- not that the board's own loop can reach a restart with
-// frames still waiting. The board reads its receive queue on every pass,
-// bus-off or not, so the test calls the port's service itself (below) to
-// make that interleaving.
-void caseRxLostAtRecovery() {
-  boot();
-  feed(15);
-  const twaifake::Frame* st = lastFrom(DIAG_STATUS);
-  check(st && (st->data[4] & FLAG_BRIDGE_OK),
-        "precondition: bridge_ok is set on the healthy bridge");
-  const twaifake::Frame* c6a = lastFrom(DIAG_COUNTERS);
-  const int ovf0 = c6a ? (int)c6a->data[6] : -1;
-  can_port_status_t s0, s1;
+  const int inst0 = twai_fake_install_count();
+  const uint32_t seq0 = vehSwitchSeq();
+  const uint32_t disc0 = fake().txDiscardedByRecovery();
+  can_port_status_t s0, s1, sb;
   std::memset(&s0, 0, sizeof(s0));
   std::memset(&s1, 0, sizeof(s1));
   const bool read0 = twai_port_status(&s0) == ESP_OK;
-  const size_t mark = vehSent().size();
-  // Frames waiting in the receive queue (well under its depth, so none is
-  // lost to a full queue), then bus-off before the board's next pass.
-  const uint8_t d[8] = {0xD3, 0, 0, 0, 0, 0, 0, 0};
-  const uint32_t n = 16;
-  for (uint32_t i = 0; i < n; i++) fake().deliver(0x18FF4BE5, true, d, 8);
-  const uint32_t waiting = fake().rxQueueLen();
-  // The board reads its receive queue on every pass, bus-off or not, so on
-  // its own loop nothing is left waiting by the restart. The interleaving
-  // this case needs is the one where the port's service runs before the
-  // board's next read: the test calls the port's service itself, at that
-  // one point (it sees the bus-off and starts the recovery; after the
-  // recovery, it restarts the controller), and only then lets the loop run.
   fake().enterBusOff();
-  twai_port_service();              // the port sees bus-off, starts recovery
-  fake().completeRecovery();        // the 128 bus-free occurrences
-  twai_port_service();              // ...and restarts the controller
-  runBridge(50);
+  // The fake's bus-off writes listen-only into the mode register itself
+  // (twai_hal_get_events, twai_fake.c); a status read makes the fake read
+  // the clock, so that change is logged here, before the baseline.
+  (void)twai_port_status(&sb);
+  const size_t hw0 = g_hw_modes.size();
+  bool left_bus_off = false;
+  auto watch = [&left_bus_off](uint32_t ms) {
+    for (uint32_t t = 0; t < ms; t += 10) {
+      runBridge(10);
+      if (fake().state() != TWAI_STATE_BUS_OFF) left_bus_off = true;
+    }
+  };
+  for (int i = 0; i < 10; i++) {     // 1 s, the charger talking
+    chargerStatus();
+    vehicleFrame(0x18FF4AE5);
+    watch(100);
+  }
+  for (int i = 0; i < 30; i++) {     // 3 s, the charger silent
+    vehicleFrame(0x18FF4AE5);
+    watch(100);
+  }
+  for (int i = 0; i < 20; i++) {     // 2 s, the charger talking again
+    chargerStatus();
+    vehicleFrame(0x18FF4AE5);
+    watch(100);
+  }
   const bool read1 = twai_port_status(&s1) == ESP_OK;
-  const bool running = fake().state() == TWAI_STATE_RUNNING;
-  feed(15);
-  feed(25);
-  const twaifake::Frame* c6b = lastFrom(DIAG_COUNTERS);
-  const int ovf1 = c6b ? (int)c6b->data[6] : -1;
-  const std::vector<int> ok = bridgeOkFrom(mark);
-  const uint32_t lost_restart = s1.rx_lost_restart - s0.rx_lost_restart;
-  std::printf("  --  frames waiting at the bus-off %u; the port's "
-              "rx_lost_restart +%u, rx_lost_queue_full +%u, rx_lost_overrun "
-              "+%u; running again %d; 0x7F6 rx_ovf %d -> %d; bridge_ok of "
-              "the 0x7F4s after it: %s\n",
-              waiting, lost_restart,
-              s1.rx_lost_queue_full - s0.rx_lost_queue_full,
-              s1.rx_lost_overrun - s0.rx_lost_overrun, running ? 1 : 0, ovf0,
-              ovf1, okList(ok).c_str());
-  check(read0 && read1 && waiting == n && lost_restart >= 1 &&
-            s1.rx_lost_queue_full == s0.rx_lost_queue_full &&
-            s1.rx_lost_overrun == s0.rx_lost_overrun,
-        "setup: frames were waiting in the vehicle port's receive queue when "
-        "the restart after recovery reset it (the port counted them, "
-        "rx_lost_restart), and none was lost any other way");
-  check(running, "setup: the vehicle controller is RUNNING again");
-  check(ovf0 >= 0 && ovf1 > ovf0,
-        "spec 2.4 / 8.2: frames lost when automatic bus-off recovery "
-        "restarts the controller are counted as RX overflow (0x7F6 rx_ovf "
-        "rises)");
-  check(!ok.empty() && ok[0] == 0,
-        "spec 8.2: ...and the first status frame after it reports bridge_ok "
-        "CLEAR");
-  bool set_later = false;
-  for (size_t i = 1; i < ok.size(); i++) if (ok[i]) set_later = true;
-  check(set_later, "...and a later one reports it SET again");
+  const uint32_t sent_during = (uint32_t)(vehSent().size() - mark);
+  std::printf("  --  vehicle bus-off, 6 s: state %d (BUS_OFF %d), left it %d; "
+              "bus_off level %d, entries +%u; recovery discarded +%u; "
+              "switches %u -> %u, installs %d -> %d, mode-register changes "
+              "+%u; frames on the vehicle wire %u; twai_transmit calls while "
+              "bus-off %u, their 0x7F4 bridge_ok bits %s\n",
+              (int)fake().state(), (int)TWAI_STATE_BUS_OFF,
+              left_bus_off ? 1 : 0, s1.bus_off ? 1 : 0,
+              s1.bus_off_entries - s0.bus_off_entries,
+              fake().txDiscardedByRecovery() - disc0, seq0, vehSwitchSeq(),
+              inst0, twai_fake_install_count(),
+              (unsigned)(g_hw_modes.size() - hw0), sent_during,
+              g_busoff_tx_calls,
+              g_busoff_status_ok.empty() ? "(none)"
+                                         : g_busoff_status_ok.c_str());
+  for (size_t i = hw0 > 1 ? hw0 - 2 : 0; i < g_hw_modes.size(); i++)
+    std::printf("  --  mode register log %u%s: t %llu us, mode %d, installed "
+                "%d\n", (unsigned)i, i < hw0 ? " (before the baseline)" : "",
+                (unsigned long long)g_hw_modes[i].t_us,
+                (int)g_hw_modes[i].mode, g_hw_modes[i].installed ? 1 : 0);
+  check(read0 && read1 && s1.bus_off_entries - s0.bus_off_entries == 1,
+        "setup: the vehicle controller went bus-off, one episode");
+  check(!left_bus_off && fake().state() == TWAI_STATE_BUS_OFF && s1.bus_off &&
+            fake().txDiscardedByRecovery() == disc0,
+        "spec 2 (B-7c): the vehicle-side controller stays bus-off -- no "
+        "recovery, though the fake would complete one on the clock");
+  check(seq0 != UINT32_MAX && vehSwitchSeq() == seq0 &&
+            twai_fake_install_count() == inst0 && g_hw_modes.size() == hw0,
+        "spec 2 (B-7c): the board requests no mode switch of the vehicle "
+        "port while it is bus-off, with the charger talking, silent past "
+        "2 s and talking again (no switch, no install, no mode-register "
+        "change)");
+  check(sent_during == 0, "nothing reached the vehicle wire while it was "
+                          "bus-off");
   assertPathsExercised();
 }
+
+// Spec 2 (B-7c) with twai_port T21 (shared tag 2026.12.05, on
+// charge-interposer/main 97175bd5; the charge-interposer reviewer's batch
+// of 2026-12-04, item C). Spec 12 recorded until then: "A vehicle port
+// switch whose 1 ms wait ends in bus-off falls back and reinstalls the
+// controller, which recovers it". The vehicle port is in normal mode with
+// nothing acknowledging, so the head frame retries and bridged frames queue
+// behind it; the charger goes silent, and 2 s later the board switches to
+// listen-only. The controller goes bus-off at the switch's first busy wait
+// (its 1 ms wait for the head), so the wait ends with the controller
+// bus-off. Judged: no fallback and no install (the controller is not
+// reinstalled, so not recovered), the controller still BUS_OFF 3 s later
+// with the fake's recovery on the clock, no switch asked for after that one
+// (spec 2 B-7c), nothing on the wire. The port's report of the switch
+// (refused_bus_off, reinstalled) is printed as the premise. The can-fail is
+// l2_mutations.sh's H (automatic recovery: T21 does not apply and the
+// switch falls back).
+void caseSwitchWaitBusOff() {
+  boot();
+  feed(15);
+  check(vehNormal(), "precondition: the vehicle port is in normal mode");
+  fake().setAutoRecovery(true);
+  fake().setAcknowledged(false);     // the head retries; bridged frames queue
+  for (int i = 0; i < 5; i++) {      // charger frames bridged toward it
+    chargerStatus();
+    runBridge(20);
+  }
+  const int inst0 = twai_fake_install_count();
+  const uint32_t fb0 = vehFallbacks();
+  const uint32_t seq0 = vehSwitchSeq();
+  const uint32_t disc0 = fake().txDiscardedByRecovery();
+  const int wire0 = twai_fake_wire_count();
+  g_busoff_in_wait = true;
+  g_busoff_in_wait_at = -1;
+  vehicleOnly(2500);                 // the charger silent past 2 s
+  const uint32_t seq1 = vehSwitchSeq();
+  twai_port_switch_report_t r;
+  std::memset(&r, 0, sizeof(r));
+  const bool have_r = twai_port_last_switch(&r) == ESP_OK;
+  bool left_bus_off = false;
+  for (int i = 0; i < 30; i++) {     // 3 s more, then the charger talks
+    if (i >= 20) chargerStatus();
+    vehicleFrame(0x18FF4AE5);
+    for (int k = 0; k < 10; k++) {
+      runBridge(10);
+      if (fake().state() != TWAI_STATE_BUS_OFF) left_bus_off = true;
+    }
+  }
+  std::printf("  --  bus-off in the switch's wait at %lld us; switches %u -> "
+              "%u -> %u; last switch: to %d, result %d, refused_bus_off %d, "
+              "reinstalled %d, abort_timed_out %d, held %u; fallbacks %u -> "
+              "%u, installs %d -> %d, recovery discarded +%u, state %d "
+              "(BUS_OFF %d), left it %d, frames on the wire +%d\n",
+              (long long)g_busoff_in_wait_at, seq0, seq1, vehSwitchSeq(),
+              have_r ? (int)r.to_mode : -1, have_r ? (int)r.result : -1,
+              have_r && r.refused_bus_off ? 1 : 0,
+              have_r && r.reinstalled ? 1 : 0,
+              have_r && r.abort_timed_out ? 1 : 0, have_r ? r.held : 0, fb0,
+              vehFallbacks(), inst0, twai_fake_install_count(),
+              fake().txDiscardedByRecovery() - disc0, (int)fake().state(),
+              (int)TWAI_STATE_BUS_OFF, left_bus_off ? 1 : 0,
+              twai_fake_wire_count() - wire0);
+  check(g_busoff_in_wait_at >= 0 && seq1 == seq0 + 1 && have_r &&
+            r.to_mode == CAN_PORT_MODE_LISTEN_ONLY,
+        "premise: the board switched toward listen-only once, and the "
+        "controller went bus-off inside that switch's wait");
+  check(vehFallbacks() == fb0 && twai_fake_install_count() == inst0,
+        "spec 2 (B-7c), twai_port T21: a switch whose wait ends with the "
+        "controller bus-off does not fall back -- no teardown, no install");
+  check(!left_bus_off && fake().state() == TWAI_STATE_BUS_OFF &&
+            fake().txDiscardedByRecovery() == disc0,
+        "spec 2 (B-7c): ...so the controller is not recovered: still bus-off "
+        "3 s later, though the fake would complete a recovery on the clock");
+  check(vehSwitchSeq() == seq1,
+        "spec 2 (B-7c): no switch asked for after it while bus-off, with "
+        "the charger talking again");
+  check(twai_fake_wire_count() == wire0,
+        "nothing reached the vehicle wire (nothing acknowledges)");
+}
+
+// rx-lost-at-recovery RETIRED 2026-12-05 (tester, item C): it checked spec
+// 2.4's D3 of 2026-11-08, "the RX overflow count (8.2) includes frames lost
+// when automatic bus-off recovery restarts the controller". Since the
+// user's B-7c change of 2026-12-04 the vehicle port never recovers (spec
+// 2.4: "bus-off recovery never"), so no restart after recovery exists to
+// lose a frame; spec 2.4's RX overflow count now names the frames a
+// switch's fallback teardown discards, which fallback-rx-overflow checks.
 
 // Spec 2.1 / 8.2, B-7d. Needs a boot where the charger controller does
 // not start, which is why one process per case is not a convenience.
@@ -2255,8 +2423,14 @@ bool roundCountMatchesWire(const char* tag) {
 }
 
 // Reviewer, 2026-10-14: a bus-off inside the 50 ms wait, with round frames
-// still queued. Recovery (or the switch's teardown) discards them; they
-// never reach the wire and must not be counted as sent.
+// still queued; they never reach the wire and must not be counted as sent.
+// Since spec 2 B-7c of 2026-12-04 (user; item C) the vehicle controller
+// stays bus-off and the board requests no mode switch while it is bus-off,
+// so 2.3's switch to listen-only at the end of the wait is not asked for
+// either: the controller is still BUS_OFF 3 s after the boot, with no
+// recovery (the fake's is on the clock), no switch and no install after
+// the first. Until then the case expected recovery and listen-only within
+// 100 ms of the boot.
 void armBusOffAfterOne() {
   fake().setBusOffAfterSent(1);
   fake().setAutoRecovery(true);
@@ -2274,25 +2448,45 @@ void roundBusOff(void (*arm)()) {
   g_pre_setup = arm;
   boot();
   g_pre_setup = nullptr;
-  const uint32_t lost = fake().txDiscardedByRecovery() +
-                        fake().txDiscardedByStop() + fake().txCutByStop();
   const uint32_t failed = fake().txFailedInFlightAtBusOff();
-  check(vehSince(0) >= 1 && lost + failed >= 1,
+  const bool off_at_boot = fake().state() == TWAI_STATE_BUS_OFF;
+  check(vehSince(0) >= 1 && off_at_boot && intpBootRoundSent() < 4,
         "premise: the bus-off struck inside the wait -- a round frame on the "
-        "wire, and queued ones discarded");
+        "wire, the controller bus-off, the rest of the round not sent");
   check(roundCountMatchesWire("bus-off mid-wait"),
         "2.3: after a bus-off mid-wait the board's count equals the frames "
-        "that reached the wire -- discarded frames are not counted as sent");
-  // The driver may still be RECOVERING when setup() ends (the switch is
-  // retried across a bus-off), so the mode is judged after 100 ms of loop.
+        "that reached the wire -- frames not sent are not counted as sent");
   const uint32_t w_boot = vehSince(0);
-  vehicleOnly(100);
-  std::printf("  --  100 ms later: mode %d, driver state %d, installs %u, "
-              "vehicle side +%u\n", vehModeShown(), (int)fake().state(),
-              (unsigned)fake().installModes().size(), vehSince(0) - w_boot);
-  check(vehListenOnly() && vehSince(0) == w_boot,
-        "2.3: ...and within 100 ms of the boot the port is listen-only, "
-        "with nothing more on the vehicle side");
+  const int inst0 = twai_fake_install_count();
+  const uint32_t seq0 = vehSwitchSeq();
+  const uint32_t disc0 = fake().txDiscardedByRecovery();
+  bool left_bus_off = false;
+  for (int i = 0; i < 30; i++) {     // 3 s, the charger silent
+    vehicleFrame(0x18FF4AE5);
+    for (int k = 0; k < 10; k++) {
+      runBridge(10);
+      if (fake().state() != TWAI_STATE_BUS_OFF) left_bus_off = true;
+    }
+  }
+  std::printf("  --  3 s later: driver state %d (BUS_OFF %d), left it %d, "
+              "in-flight booked failed %u, recovery discarded +%u, switches "
+              "%u -> %u, installs %d -> %d, vehicle side +%u\n",
+              (int)fake().state(), (int)TWAI_STATE_BUS_OFF,
+              left_bus_off ? 1 : 0, failed,
+              fake().txDiscardedByRecovery() - disc0, seq0, vehSwitchSeq(),
+              inst0, twai_fake_install_count(), vehSince(0) - w_boot);
+  check(!left_bus_off && fake().state() == TWAI_STATE_BUS_OFF &&
+            fake().txDiscardedByRecovery() == disc0,
+        "spec 2 (B-7c): the vehicle controller stays bus-off after the "
+        "power-up round -- no recovery, though the fake would complete one "
+        "on the clock");
+  check(seq0 == 0 && vehSwitchSeq() == 0 &&
+            twai_fake_install_count() == inst0 && inst0 == 1,
+        "spec 2 (B-7c): the board requests no mode switch while it is "
+        "bus-off, not even 2.3's switch to listen-only at the end of the "
+        "wait (no switch, one install only)");
+  check(vehSince(0) == w_boot, "...and nothing more reaches the vehicle "
+                               "side");
 }
 
 void caseRoundBusOff() { roundBusOff(armBusOffAfterOne); }
@@ -2457,9 +2651,9 @@ void caseSwitchFallbackCanFail() {
 // intp_rx_overflow, since boot) rises by the frames the port discarded, and
 // the first 0x7F4 after the return reports bridge_ok CLEAR. The port's
 // counts (switch_fallbacks, rx_discarded_teardown) are premises only.
-// WHAT IT DOES NOT SHOW: why a wait would run out on the board; as
-// rx-lost-at-recovery, the case judges the mapping, not that the loop
-// reaches it on its own. Can-fail: ../../harness_checks/l2_mutations.sh FB
+// WHAT IT DOES NOT SHOW: why a wait would run out on the board; as the
+// retired rx-lost-at-recovery did, the case judges the mapping, not that
+// the loop reaches it on its own. Can-fail: ../../harness_checks/l2_mutations.sh FB
 // (main.cpp's sum without the fallback's discards).
 const uint32_t FALLBACK_RX_FRAMES = 6;
 bool g_fb_armed = false;
@@ -3555,7 +3749,7 @@ const Case kCases[] = {
     {"rtr-not-forwarded", caseRtrNotForwarded},
     {"busoff-charger", caseBusOffCharger},
     {"busoff-vehicle", caseBusOffVehicle},
-    {"rx-lost-at-recovery", caseRxLostAtRecovery},
+    {"switch-wait-busoff", caseSwitchWaitBusOff},
     {"failed-start-vehicle", caseFailedStartVehicle},
     {"listen-only-boot", caseListenOnlyBoot},
     {"listen-only-boot-noack", caseListenOnlyBootNoAck},
