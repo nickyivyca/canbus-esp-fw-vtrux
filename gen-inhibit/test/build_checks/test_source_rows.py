@@ -12,7 +12,9 @@ rows that read it had looked only in main/:
       stock code compiled from managed_components/). No record, or a record with no
       file of a shared component, is NO REF, never a pass on main/ alone.
   "WiFi storage is RAM-only"
-      reads vtrux/wican's wifi_network.c in the build's copy, not main/'s.
+      reads vtrux/wican's wifi_network.c in the build's copy, not main/'s. Since the web
+      server's move (shared tag 2026.12.04.5, 2026-12-05): vtrux/web_ota's copy when the
+      project lists vtrux/web_ota, and then only that one.
 
 Port step 1b (2026-10-31): main/can.c is gone and the CAN port is shared/can_port on
 shared/twai_port (spec 3.3, 5.1 item 1, 5.2 item 1; twai_port T6, T8). So:
@@ -66,6 +68,7 @@ BOARD = os.path.join(TMP, "managed_components", "vtrux__wican_v3")
 LOGS = os.path.join(TMP, "managed_components", "vtrux__debug_logs")
 TPORT = os.path.join(TMP, "managed_components", "vtrux__twai_port")
 CPORT = os.path.join(TMP, "managed_components", "vtrux__can_port")
+WEBOTA = os.path.join(TMP, "managed_components", "vtrux__web_ota")
 
 GI_C = ('#include "gi_sched.h"\n'
         "#define GEN_INHIBIT_RX_QUEUE_LEN    64\n"
@@ -100,10 +103,17 @@ NAMES = ("vtrux/wican_v3", "vtrux/wican", "vtrux/debug_logs", "vtrux/can_port", 
 
 
 def project(main=None, stock=None, port=None, can_port=None, mdns_call=False, names=NAMES,
-            build_file=True):
+            build_file=True, web_ota=None):
+    """web_ota: vtrux/web_ota's files ({name: text}), written when given; the project
+    lists it only when names does."""
     gi_paths.remove_tree(TMP)
     for d in (os.path.join(TMP, "main"), WICAN, MDNS, BUILD, BOARD, LOGS, TPORT, CPORT):
         os.makedirs(d)
+    for f, text in (web_ota or {}).items():
+        os.makedirs(WEBOTA, exist_ok=True)
+        if text is not None:
+            with open(os.path.join(WEBOTA, f), "w") as fh:
+                fh.write(text)
     for p, text in ((os.path.join(BOARD, "board.h"), "#define BOARD 1\n"),
                     (os.path.join(LOGS, "debug_logs.c"), "void dl(void) { }\n")):
         with open(p, "w") as fh:
@@ -364,6 +374,25 @@ def main():
     project(names=("vtrux/wican_v3", "vtrux/debug_logs"))
     ok, d, ref = wifi_row()
     case("WiFi row: vtrux/wican not a shared component is NO REF", ok is None and ref, d)
+    # the web server's move (shared tag 2026.12.04.5): wifi_network.c is vtrux/web_ota's
+    moved = NAMES + ("vtrux/web_ota",)
+    project(names=moved, stock={"wifi_network.c": None}, web_ota={"wifi_network.c": WIFI_LIVE})
+    ok, d, ref = wifi_row()
+    case("WiFi row: with vtrux/web_ota listed, its wifi_network.c with a live call passes, naming it",
+         ok is True and not ref and "vtrux/web_ota" in d, d)
+    project(names=moved, stock={"wifi_network.c": None},
+            web_ota={"wifi_network.c": "void wifi(void) {\n    // esp_wifi_set_storage(WIFI_STORAGE_RAM);\n}\n"})
+    ok, d, ref = wifi_row()
+    case("WiFi row: with vtrux/web_ota listed, a commented-out call there fails", ok is False, d)
+    project(names=moved, web_ota={"web_ota.c": "void w(void) { }\n"})
+    ok, d, ref = wifi_row()
+    case("WiFi row: with vtrux/web_ota listed and no file in it, NO REF naming it; "
+         "vtrux/wican's copy does not rescue it",
+         ok is None and ref and "vtrux/web_ota" in d, d)
+    project(stock={"wifi_network.c": None}, web_ota={"wifi_network.c": WIFI_LIVE})
+    ok, d, ref = wifi_row()
+    case("WiFi row: a vtrux/web_ota copy the project does not list is not read (NO REF on vtrux/wican)",
+         ok is None and ref and "vtrux/wican" in d, d)
 
     # port step 1b: the RX depth is gen_inhibit.c's (spec 3.3, 5.1 item 1). make_scenarios.RX_DEPTH
     # is the real file's (64), so E4's row is read against it.
