@@ -1,0 +1,14 @@
+## The WiCAN jammer's dependencies, recorded in ../dependencies.lock.
+## TEST EQUIPMENT, NOT FOR VEHICLE (wican_test_images SPEC W3).
+dependencies:
+  # The board (shared/boards SPEC B1, B2): the WiCAN's port and pins, at a
+  # shared/main tag, from git, never through override_path. sdkconfig names
+  # its partition table by this dependency's managed_components/ folder,
+  # vtrux__wican_v3.
+  vtrux/wican_v3:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/boards/wican_v3
+    version: "2026.12.05.2"
+  # ESP-IDF v5.4.2 exactly (wican_test_images SPEC W6, shared/tools R33).
+  idf:
+    version: "5.4.2"

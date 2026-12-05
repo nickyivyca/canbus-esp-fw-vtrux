@@ -1,0 +1,8 @@
+/* Host fake of <driver/gpio.h> for the WiCAN jammer's test: the X2 jammer's
+ * fakes (fake_idf.h), plus gpio_reset_pin(), which the wican_v3 board layer
+ * calls. Found before the X2 fake's own driver/gpio.h. NOT FOR VEHICLE. */
+#ifndef FAKE_C3_DRIVER_GPIO_H
+#define FAKE_C3_DRIVER_GPIO_H
+#include "fake_idf.h"
+#include "fake_c3.h"
+#endif

@@ -1,0 +1,57 @@
+{
+  "image": "jammer",
+  "board": "wican_v3",
+  "owner": "charge-interposer tester",
+  "chip": "esp32c3",
+  "variants": {
+    "jammer": {
+      "project_name": "wican_jammer_NOT_FOR_VEHICLE",
+      "pinnable": true
+    },
+    "stop_a_only": {
+      "project_name": "wican_jam_a_NOT_FOR_VEHICLE",
+      "pinnable": false
+    },
+    "stop_b_only": {
+      "project_name": "wican_jam_b_NOT_FOR_VEHICLE",
+      "pinnable": false
+    }
+  },
+  "not_for_vehicle": true,
+  "required_strings": [
+    "%s -- TEST EQUIPMENT, NOT FOR VEHICLE",
+    "board=wican_v3/%s tx=GPIO%d(CAN port %d) twai=never_started transceiver=%s stops=%s reset_reason=%d uptime_us=%lld"
+  ],
+  "forbidden_symbol_prefixes": [
+    "twai_",
+    "nvs_flash_",
+    "nvs_open",
+    "esp_spiffs_",
+    "esp_vfs_spiffs_",
+    "esp_vfs_fat_",
+    "esp_partition_write",
+    "esp_partition_erase",
+    "esp_flash_write",
+    "esp_flash_erase",
+    "spi_flash_write",
+    "spi_flash_erase",
+    "esp_ota_begin",
+    "esp_ota_write",
+    "esp_ota_set_boot_partition"
+  ],
+  "required_symbols": [
+    "app_main",
+    "jam_drive_recessive",
+    "jam_init",
+    "board_can_init",
+    "board_can_standby",
+    "wjam_banner"
+  ],
+  "required_config": {
+    "CONFIG_ESP_CONSOLE_NONE": true,
+    "CONFIG_LOG_DEFAULT_LEVEL_NONE": true,
+    "CONFIG_BOOTLOADER_LOG_LEVEL_NONE": true,
+    "CONFIG_APP_RETRIEVE_LEN_ELF_SHA": 64,
+    "CONFIG_ESP_COREDUMP_ENABLE_TO_NONE": true
+  }
+}
