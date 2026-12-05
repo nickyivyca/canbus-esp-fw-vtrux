@@ -516,12 +516,11 @@ EMULATED_KNOWN_FAILS = []
 # b-vport/vport-listen-wrong-rate and its KNOWN-FAIL went on 2026-11-27
 # (the reviewer, on the user's ruling): spec 9 leaves the wrong bit rate out
 # of the listen-only cases.
-BENCH_KNOWN_FAILS = [
-    KnownFail("b-witness/switch-loss",
-              "spec 2.3 / spec 12 (2026-10-15): each switch of the vehicle "
-              "port loses 1-2 vehicle frames (44 over 41 switches at "
-              "2,000 fps); a known product FAIL"),
-]
+# b-witness/switch-loss's KNOWN-FAIL went on 2026-12-05 (tester, the
+# charge-interposer reviewer's item 2): spec 12 "2.3" (user, 2026-12-03) lets
+# a switch lose 1 vehicle frame, and bench_switch_loss judges that allowance
+# per switch, so its FAIL (2 or more at one switch) is not known.
+BENCH_KNOWN_FAILS = []
 
 
 # ---- judges -------------------------------------------------------------

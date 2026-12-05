@@ -803,6 +803,10 @@ def test_suites():
         for kf in x.known_fails:
             top = "/".join(kf.id.split("/")[:2])
             assert top in ids, "%s: known FAIL %s names no check" % (k, kf.id)
+            # the reviewer's item 2, 2026-12-05: bench_switch_loss judges
+            # spec 12 "2.3"'s 1 frame a switch itself, so its FAIL is real
+            assert not kf.id.startswith("b-witness/switch-loss"), \
+                "%s: switch-loss is a known FAIL again" % k
         for g in x.groups:
             for c in g.checks:
                 if c.skip:
@@ -4023,6 +4027,11 @@ def _known_fail_back(s):
         "b-vport/vport-listen", "the wrong-rate KNOWN FAIL back")]
 
 
+def _switch_loss_known_fail_back(s):
+    s.known_fails = list(s.known_fails) + [B.KnownFail(
+        "b-witness/switch-loss", "the switch-loss KNOWN FAIL back")]
+
+
 def _flight_silence_a25e(s):
     """The a25e line: a value after the --pcan flag."""
     for g in s.groups:
@@ -4618,6 +4627,8 @@ MUTANTS = {
         ("_hb_list", _hb_list_count_ignored, "a miscounted list taken")],
     "test_suites": [
         ("bench", _wrap_suite("bench", _drop_requires), "bench drops requires"),
+        ("bench", _wrap_suite("bench", _switch_loss_known_fail_back),
+         "the switch-loss known FAIL back (item 2, 2026-12-05)"),
         ("harness", _wrap_suite("harness", _sim_into_harness),
          "a wall-clock sim in harness"),
         ("emulated", _wrap_suite("emulated", _mutant_into_emulated),
