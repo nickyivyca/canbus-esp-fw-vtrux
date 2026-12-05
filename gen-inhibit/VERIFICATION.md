@@ -11308,9 +11308,86 @@ Run files: the chain runs in `runs/chain/`, and the desk reads in `runs/run_3d88
 - **Open on `3d88d5c1`:** B2, B24 and B26 (VOID in both runs); B13 (FAIL in both runs, in
   an arm that B2's judge voids; with the gen-inhibit reviewer); B27 (the declared skip).
   Correction (2026-12-04): B13 is VOID in both runs (above), not open as a FAIL.
+  Addition (2026-12-04): B2, B24, B26 and B13 PASS in the re-run `dae6`, with the harness at
+  `e369be7a` (can-tools `400eaaa`): the entry below.
 - **Run files:** `runs/run_3d88d5c1/` (`README.md`; `SHA256SUMS` `b2e5ef67...` hashes
   every other file): `bench/` (the witness counts and the resource-log windows of both
-  runs); the chain runs `4629`, `4814` and `2a9f` in `runs/chain/`.
+  runs); the chain runs `4629`, `4814` and `2a9f` in `runs/chain/`. Addition (2026-12-04):
+  the folder now also holds run `dae6`'s files, and its `SHA256SUMS` is `d8e15cac...` (the
+  entry below).
+
+**The re-run on `3d88d5c1` with can-tools `400eaaa` -- tester, 2026-12-04 19:50-20:43,
+madhouse-debian. Result: B2, B24, B26 and B13 PASS, and the arm checks they read pass
+(PASS 8 of 8). In every arm the witness found every replayed frame, and its child sent no
+row that the parent did not receive.**
+The gen-inhibit reviewer (2026-12-04), after merging the can-tools pin move as
+`gen-inhibit/main` `e369be7a`: re-run B2, B24, B26 and B13 on the `3d88d5c1` images. The
+images stand, because the pin move changes no firmware code. At can-tools `48b4497`, the
+witness's child process read and sent rows in one loop. A blocked send stopped the reads,
+and the socket buffer dropped frames with nothing recorded. That was the cause of the
+witness loss in `4814` and `2a9f` (the commit message of `13cc9d04`, merged in
+`e369be7a`). At `400eaaa` the child reads on a thread of its own and reports its row
+counts. `ProcWitness` keeps them in each arm record and makes the arm VOID if the parent
+received fewer rows than the child sent.
+- **Code.** The images of the entry above, unchanged: `gi_images`, `gi_prod_dir`, `gi_fw`
+  and `gi_components` at `3d88d5c1`, clean. `_man` `53130ee3...`, `_rxq` `f4aae573...`.
+- **Harness.** `gen-inhibit/main` `e369be7a`, from the clean detached worktree
+  `gen-inhibit-tester-tools-e369be7a`, with its pinned can-tools `400eaaa` and canre
+  `ffbe0291` installed. Settings `chain_settings_madhouse-debian.json`: `gi_tools` and
+  `gi_checks_clone` moved to that worktree for this run; the other `gi_*` keys stay at
+  `3d88d5c1`. The shared core is the checkout of shared/bench tag `2026.12.04.2` (commit
+  `8fdfe23f`).
+- **Bench run:** `gen-inhibit-bench_20261204T195057_dae6` (2026-12-04 19:50:57-20:43:42),
+  paired with the emulated run `4629`. `--check` `man_app/B2app`, `man_app/B3arms`,
+  `man_app/B24`, `man_app/B13arms`, `man_held/B2held`, `man_held/B2`, `man_held/B13`,
+  `rxq/B26` (the set of `2a9f`, without B9). The chain runner held the lock itself. Every
+  group's placement read back bench.slice. The `wallclock-others` events name no other
+  wall-clock test for any check.
+- **Boards.** The runner read both boards before and after every group (`progress.jsonl`).
+  - WiCAN: found on `_rxq` `f4aae573...`. `_man` loaded by the shared `ota.py` at attempt
+    1, verdict "(c) TOOK" (19:53:16). `_rxq` loaded for the rxq group (20:31:59-20:38:48):
+    attempt 1 got verdict `(a2+c) NO STATUS, RESTARTED + TOOK`. curl sent the whole body
+    and got no HTTP status; it timed out after 180 s. The device had booted `f4aae573...`
+    (reset SW) about 20 s after the request started. `ota.py`'s restore and attempt 2 each
+    got 303 and verdict "(c) TOOK". The 9.4 entry recorded the same verdict on `0a740ce6`.
+    Spec 9.2 asks for no particular reply, so this is recorded, not judged. The end hook
+    found `wican_rxq`, mode 0, latched True.
+  - Power: 12 V on OBD pin 16 from the bench supply (12.00 V, 0.200 A limit), USB
+    unplugged.
+  - X2: found on `x2_app` `756d6714`. Held in ROM, not driving TX, for man_held
+    (20:24:50). `x2_app` flashed again for rxq (20:38:54). The end read `x2_app`.
+- **The witness** (`bench/witness_counts_dae6.txt`, one line per arm record).
+  - 37 arms: B2app 3, B3arms 20, B13arms 8, B2held 3, B26 3. B2's judge reads the B2app
+    and B2held arms.
+  - In every arm, provenance found every replayed frame on the witness: 70637 to 82555
+    in the short arms, 706283 in the long arms. Every verdict is "as specified".
+  - In every arm, `rows_received` equals `rows_sent`. No arm has a witness error, a void
+    reason or `void` true. `pending_max` is 175 to 4376 rows.
+  - The witness read 71332 to 73954 frames in B2's short arms and 83163 to 83164 in B26's,
+    more than were replayed, as in `c0ed`. In `4814` and `2a9f` the same arms read 56052 to
+    78911 frames.
+  - The device received 2998 or 2999 of 2999 or 3000 commands in each short arm of B2 and
+    B13, and 3499 of 3500 in each B26 arm, as in `4814` and `2a9f`.
+- **B2 (5): PASS,** 6 arms as specified, X2 frames 0. Device `0x051`: INHIBIT 670 in each
+  short arm, 29977 in each long arm; RESPOND probes 2990 (x2app) and 2993 (x2held).
+- **B24 (4.1): PASS,** 22 arms AS SPECIFIED, and 1 RESPOND arm with no device `0x051`
+  (B2's x2app RESPOND arm, "NO DEVICE FRAMES"), 0 other.
+- **B26 (12.4, `_rxq`): PASS,** largest backlog 2 (idle a), 3 (idle b) and 9 (loaded),
+  82464 samples in each arm.
+- **B13 (12.4, PASSIVE on the wire; 11, the page fields): PASS,** 8 arms ok, booking 8 of
+  8. B2's RESPOND arms: x2app on time 2980, unbooked 10, late on the wire 10; x2held on
+  time 2991, unbooked 1, late on the wire 1.
+- **The arm checks:** B2app, B3arms, B13arms and B2held PASS (rc 0).
+- **Resource record,** recorded, not judged: no check failed or was voided on timing.
+  `resource-log window` over B2app, B2held, B26, the first `_rxq` attempt and the whole
+  run (`bench/resource_dae6_*.txt`, `bench/resource_run_dae6.txt`). No logger gap over
+  5 s. From 20:34:15 a `llama-server` ran in bench.slice, the Local LLM hosting session's
+  benchmark (user, 2026-12-04). Over B26, bench.slice used 11.8 cores and its CPU
+  pressure (some) was at most 1.6 %.
+- **Open on `3d88d5c1`** from the entry above: B27, the declared skip.
+- **Run files:** `runs/run_3d88d5c1/` (`README.md`; `SHA256SUMS` `d8e15cac...` hashes
+  every other file): `bench/witness_counts_dae6.txt` and the five `dae6` resource-log
+  files. The chain run `dae6` is in `runs/chain/`.
 
 ## 13 Known not to be implemented
 
