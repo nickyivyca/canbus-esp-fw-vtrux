@@ -61,9 +61,15 @@ import json
 import os
 import subprocess
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PINS_FILE = os.path.join(HERE, "pins.json")
+# Held across core_pin(), _load(), tools() and each call into vtrux_pins.canre,
+# whose use() changes sys.path; re-entrant, since tools() calls both loads. A
+# module this file loads by file goes into sys.modules only once it has run.
+# So no thread gets one half loaded (test_load_race.py, 2026-12-04).
+_LOAD_LOCK = threading.RLock()
 CORE_PIN = ("gen-inhibit", "tools", "bench", "gi_core_pin.py")  # in the worktree
 CORE_NAME = "_canre_pin_gi_core_pin"    # not "gi_core_pin": see the docstring
 TOOLS = "shared/tools"
@@ -108,27 +114,24 @@ def in_worktree():
 
 
 def core_pin():
-    """gi_core_pin, loaded by file from this file's git worktree as CORE_NAME."""
-    mod = sys.modules.get(CORE_NAME)
-    if mod is not None:
-        return mod
-    wt = _worktree(HERE)
-    if wt is None:
-        raise CanrePinError("%s is in no git worktree, so the pinned shared/tools "
-                            "cannot be found" % HERE)
-    path = os.path.join(wt, *CORE_PIN)
-    if not os.path.isfile(path):
-        raise CanrePinError("the worktree %s has no %s, which checks the pinned "
-                            "shared/tools" % (wt, "/".join(CORE_PIN)))
-    spec = importlib.util.spec_from_file_location(CORE_NAME, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[CORE_NAME] = mod
-    try:
+    """gi_core_pin, loaded by file from this file's git worktree as CORE_NAME. It
+    goes there only once it has run (_LOAD_LOCK)."""
+    with _LOAD_LOCK:
+        mod = sys.modules.get(CORE_NAME)
+        if mod is not None:
+            return mod
+        wt = _worktree(HERE)
+        if wt is None:
+            raise CanrePinError("%s is in no git worktree, so the pinned shared/tools "
+                                "cannot be found" % HERE)
+        path = os.path.join(wt, *CORE_PIN)
+        if not os.path.isfile(path):
+            raise CanrePinError("the worktree %s has no %s, which checks the pinned "
+                                "shared/tools" % (wt, "/".join(CORE_PIN)))
+        spec = importlib.util.spec_from_file_location(CORE_NAME, path)
+        mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-    except BaseException:
-        sys.modules.pop(CORE_NAME, None)
-        raise
-    return mod
+        return sys.modules.setdefault(CORE_NAME, mod)
 
 
 def _same(a, b):
@@ -190,36 +193,37 @@ def _staged():
 
 def _load(folder, what):
     """vtrux_pins.canre from folder/vtrux_pins, loaded by file as the package
-    vtrux_pins; one already imported must come from folder."""
-    have = sys.modules.get(PACKAGE)
-    if have is not None:
+    vtrux_pins; one already imported must come from folder. The package goes into
+    sys.modules only once it has run (_LOAD_LOCK); its __init__.py imports
+    nothing of its own."""
+    with _LOAD_LOCK:
+        have = sys.modules.get(PACKAGE)
+        if have is None:
+            pkg = os.path.join(folder, PACKAGE)
+            if not os.path.isfile(os.path.join(pkg, "canre.py")):
+                raise CanrePinError("the %s %s has no %s/canre.py (R35)" % (what, folder, PACKAGE))
+            spec = importlib.util.spec_from_file_location(
+                PACKAGE, os.path.join(pkg, "__init__.py"), submodule_search_locations=[pkg])
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            # Another loader (can_tools_pin.py, or gi_core_pin's use_tools()) may
+            # have published one meanwhile: checked below.
+            have = sys.modules.setdefault(PACKAGE, mod)
         f = getattr(have, "__file__", None)
         got = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None
         if got is None or not _same(got, folder):
             raise CanrePinError("shared/tools' package %s is already imported from %s, not from "
                                 "the %s %s" % (PACKAGE, got or "(no file)", what, folder))
-    else:
-        pkg = os.path.join(folder, PACKAGE)
-        if not os.path.isfile(os.path.join(pkg, "canre.py")):
-            raise CanrePinError("the %s %s has no %s/canre.py (R35)" % (what, folder, PACKAGE))
-        spec = importlib.util.spec_from_file_location(
-            PACKAGE, os.path.join(pkg, "__init__.py"), submodule_search_locations=[pkg])
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[PACKAGE] = mod
-        try:
-            spec.loader.exec_module(mod)
-        except BaseException:
-            sys.modules.pop(PACKAGE, None)
-            raise
-    return importlib.import_module(PACKAGE + ".canre")
+        return importlib.import_module(PACKAGE + ".canre")
 
 
 def tools():
     """vtrux_pins.canre: from the checked shared/tools in a worktree, else from
     the staged copy beside this file. sys.path is not changed."""
-    if in_worktree():
-        return _load(_checked_tools()["folder"], "pinned shared/tools")
-    return _load(_staged(), "staged copy")
+    with _LOAD_LOCK:
+        if in_worktree():
+            return _load(_checked_tools()["folder"], "pinned shared/tools")
+        return _load(_staged(), "staged copy")
 
 
 def install_command():
@@ -227,15 +231,17 @@ def install_command():
 
 
 def _call(fn, *args, **kw):
-    """fn of vtrux_pins.canre; its PinsError becomes a CanrePinError."""
-    cr = tools()
-    try:
-        return getattr(cr, fn)(*args, **kw)
-    except cr.PinsError as e:
-        msg = str(e)
-        if in_worktree() and "is not installed at" in msg:
-            msg += "; in gen-inhibit: %s" % install_command()
-        raise CanrePinError(msg)
+    """fn of vtrux_pins.canre, under _LOAD_LOCK; its PinsError becomes a
+    CanrePinError."""
+    with _LOAD_LOCK:
+        cr = tools()
+        try:
+            return getattr(cr, fn)(*args, **kw)
+        except cr.PinsError as e:
+            msg = str(e)
+            if in_worktree() and "is not installed at" in msg:
+                msg += "; in gen-inhibit: %s" % install_command()
+            raise CanrePinError(msg)
 
 
 def pin(path=None):

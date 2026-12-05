@@ -107,9 +107,11 @@ import re
 import runpy
 import subprocess
 import sys
+import threading
 import types
 
 sys.dont_write_bytecode = True
+_LOAD_LOCK = threading.RLock()  # checker(): one build at a time in this copy (its docstring)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 COMPONENT = "shared/bench"
@@ -223,43 +225,53 @@ def _head_and_tag(checkout, tag):
 
 def checker(checkout, commit):
     """shared/tools' vtrux_build pin and digest modules as they are at commit, read from
-    git's objects in checkout and run as a private package; returns the pin module."""
+    git's objects in checkout and run as a private package; returns the pin module.
+
+    LOADS FROM SEVERAL THREADS (test_load_race.py, 2026-12-04). The package is built
+    under a name of this call's own (pin.py imports digest relatively, so the package
+    and digest are in sys.modules while they run). The pin module is published as
+    <name>.pin only once both have run and pass the check below, so no thread, and no
+    other copy of this file, gets it half run. One copy builds once, under _LOAD_LOCK;
+    two copies may each build, and the first one published is kept."""
     name = "gi_core_pin_vtrux_build_" + commit[:12]
-    if name + ".pin" in sys.modules:
-        return sys.modules[name + ".pin"]
-    pkg = types.ModuleType(name)
-    pkg.__path__ = []
-    pkg.__package__ = name
-    mods = {}
-    for sub in CHECKER:
-        path = "%s/%s.py" % (CHECKER_DIR, sub)
-        rc, src, err = _git(checkout, "show", "%s:%s" % (commit, path))
-        if rc != 0:
-            raise Refused("the pin's commit %s has no %s, so it cannot be checked by its own "
-                          "shared/tools R23 code (%s)" % (commit, path, err))
-        mod = types.ModuleType(name + "." + sub)
-        mod.__package__ = name
-        mod.__file__ = "<git %s:%s>" % (commit[:12], path)
-        mods[sub] = (mod, src, path)
-    sys.modules[name] = pkg
-    try:
+    with _LOAD_LOCK:
+        have = sys.modules.get(name + ".pin")
+        if have is not None:
+            return have
+        build = "%s_b%x_%x" % (name, id(_LOAD_LOCK), threading.get_ident())
+        pkg = types.ModuleType(build)
+        pkg.__path__ = []
+        pkg.__package__ = build
+        mods = {}
         for sub in CHECKER:
-            mod, src, path = mods[sub]
-            sys.modules[mod.__name__] = mod
-            exec(compile(src, mod.__file__, "exec"), mod.__dict__)
-            setattr(pkg, sub, mod)
-    except Exception:
-        for sub in CHECKER:
-            sys.modules.pop(name + "." + sub, None)
-        sys.modules.pop(name, None)
-        raise
-    pin = mods["pin"][0]
-    for fn in ("git_digest", "tracked_differences", "untracked_files"):
-        if not callable(getattr(pin, fn, None)):
-            raise Refused("shared/tools' vtrux_build/pin.py at %s has no %s(): the pin's "
-                          "commit is older than shared/tools R23's git check (2026.11.17.3)"
-                          % (commit, fn))
-    return pin
+            path = "%s/%s.py" % (CHECKER_DIR, sub)
+            rc, src, err = _git(checkout, "show", "%s:%s" % (commit, path))
+            if rc != 0:
+                raise Refused("the pin's commit %s has no %s, so it cannot be checked by its own "
+                              "shared/tools R23 code (%s)" % (commit, path, err))
+            mod = types.ModuleType(build + "." + sub)
+            mod.__package__ = build
+            mod.__file__ = "<git %s:%s>" % (commit[:12], path)
+            mods[sub] = (mod, src, path)
+        sys.modules[build] = pkg
+        try:
+            for sub in CHECKER:
+                mod, src, path = mods[sub]
+                sys.modules[mod.__name__] = mod
+                exec(compile(src, mod.__file__, "exec"), mod.__dict__)
+                setattr(pkg, sub, mod)
+            pin = mods["pin"][0]
+            for fn in ("git_digest", "tracked_differences", "untracked_files"):
+                if not callable(getattr(pin, fn, None)):
+                    raise Refused("shared/tools' vtrux_build/pin.py at %s has no %s(): the pin's "
+                                  "commit is older than shared/tools R23's git check (2026.11.17.3)"
+                                  % (commit, fn))
+        except Exception:
+            for sub in CHECKER:
+                sys.modules.pop(build + "." + sub, None)
+            sys.modules.pop(build, None)
+            raise
+        return sys.modules.setdefault(name + ".pin", pin)
 
 
 def _listed(items):

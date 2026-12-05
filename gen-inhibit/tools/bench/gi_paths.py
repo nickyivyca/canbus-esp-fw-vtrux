@@ -62,6 +62,7 @@ import json
 import os
 import shutil
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PINS_FILE = os.path.join(HERE, "pins.json")
@@ -206,19 +207,21 @@ def in_worktree():
     return True
 
 
+_LOAD_LOCK = threading.RLock()     # core_pin(): one load at a time (test_load_race.py)
+
+
 def core_pin():
-    """gi_core_pin: the one already imported, else loaded by file from beside this file."""
+    """gi_core_pin: the one already imported, else loaded by file from beside this file.
+    It goes into sys.modules only once it has run, under _LOAD_LOCK, so no thread gets it
+    half loaded (test_load_race.py)."""
     import importlib.util
-    mod = sys.modules.get("gi_core_pin")
-    if mod is None:
-        spec = importlib.util.spec_from_file_location("gi_core_pin", os.path.join(HERE, "gi_core_pin.py"))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules["gi_core_pin"] = mod
-        try:
+    with _LOAD_LOCK:
+        mod = sys.modules.get("gi_core_pin")
+        if mod is None:
+            spec = importlib.util.spec_from_file_location("gi_core_pin", os.path.join(HERE, "gi_core_pin.py"))
+            mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-        except BaseException:
-            sys.modules.pop("gi_core_pin", None)
-            raise
+            mod = sys.modules.setdefault("gi_core_pin", mod)
     return mod
 
 
