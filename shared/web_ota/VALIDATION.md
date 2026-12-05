@@ -110,3 +110,15 @@ reviewers, as the spec.
   only on an equal code hash (`shared/tools` R2, R3), so the full suite
   runs.
 - **Status:** validated.
+
+### N15. Restart gates
+- **Basis:** user ruling, 2026-12-04, on the charge-interposer reviewer's
+  draft, asked for by the gen-inhibit reviewer so that the move builds it in
+  with the default. The interposer's held stage (b) text (user, 2026-10-19
+  and 2026-10-20): the board never restarts while its vehicle port is in
+  normal mode, and restarts into a new image only if the charger is silent
+  and the gear is Park at that moment. The 2 s between the request and the
+  restart is why the callback is asked again at the restart.
+- **No change for gen-inhibit:** it registers no callback, so N7 and N8
+  behave as before.
+- **Status:** validated.
