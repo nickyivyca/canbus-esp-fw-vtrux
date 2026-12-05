@@ -47,7 +47,8 @@ image) is a failure of the proof, never a pass.
 
 A shared component's own table (tester, 2026-11-28, the charge-interposer
 reviewer's stage (b) batch 1: the TWAI_PORT_S3_PROBE row on the s3probe
-image against a bridge image):
+image against a bridge image; since 2026-12-05 also the
+TWAI_PORT_FORCE_FALLBACK row on the looptime image):
 
     python3.13 -B charge-interposer/fw_harness/refusal_pairs.py \
         --component vtrux__twai_port --off <build folder> \
@@ -104,10 +105,15 @@ OFF_VARIANT = "truck"
 # s3probe has both of twai_port's test-only switches on, by the table's own
 # TWAI_PORT_S3_PROBE reason ("with TWAI_PORT_TXABORT_PROBE on the S3 it also
 # compiles the T19 serial app"), so every rule of both is expected to fail there.
+# looptime sets twai_port's TWAI_PORT_FORCE_FALLBACK (T20; firmware/
+# CMakeLists.txt), and the table's own reason says all four of the row's
+# symbols are defined in the looptime image (tester, 2026-12-05: the row came
+# with the re-pin to shared/main 2026.12.05, and no label expected it).
 COMPONENT_EXPECT = {
     "vtrux__twai_port": {
         "s3probe": ("s3probe", {"TWAI_PORT_S3_PROBE": [SYMBOLS, STRINGS],
                                 "TWAI_PORT_TXABORT_PROBE": [STRINGS, SYMBOLS]}),
+        "looptime": ("looptime", {"TWAI_PORT_FORCE_FALLBACK": [SYMBOLS]}),
     },
     # the charger port's adoption (2026-12-02): the witness image sets the
     # component's witness switch (firmware/CMakeLists.txt), and a bridge

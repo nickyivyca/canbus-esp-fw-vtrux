@@ -412,6 +412,11 @@ SHARED_BENCH_TESTS = [
     "test_run_core.py", "test_run_supply.py",
     "test_scratch.py", "test_scratch_helper.py", "test_serial_dev.py",
     "test_supply.py", "test_vbus.py", "test_wican_http.py", "test_wifi.py",
+    # the re-pin to 2026.12.05.2 (item V; the charge-interposer reviewer,
+    # 2026-12-05): gen-inhibit's group (b) modules and their helpers
+    "test_census.py", "test_console.py", "test_decode_names.py",
+    "test_http_probe.py", "test_link_check.py", "test_pins.py",
+    "test_serial_open.py", "test_vbus_open.py",
 ]
 # The pinned shared/bench tests the harness does not run, each with why.
 SHARED_BENCH_NOT_RUN = {
@@ -494,15 +499,12 @@ RETIRED_2A = (
     "build_check / digest_recheck_check family went with Part B "
     "(reviewer 2026-11-03, Q3); the IDF builds are 2a acceptance (h)")
 
-EMULATED_KNOWN_FAILS = [
-    KnownFail("m-host/host-bridge/l2.bridge-ok-veh-failed",
-              "spec 8.2: a bridged frame that failed toward the vehicle must "
-              "clear bridge_ok; spec 12's 8.2 (bridge_ok) entry, for port "
-              "stage (b) (2026-11-07): the port counts the failure "
-              "(twai_port T7 tx_failed) but cannot tell a bridged frame "
-              "from the board's own; first recorded on src 36edf3e55552 "
-              "(2026-10-16)"),
-]
+EMULATED_KNOWN_FAILS = []
+# l2.bridge-ok-veh-failed's KNOWN-FAIL went on 2026-12-05 (tester, item C of
+# the charge-interposer reviewer's batch of 2026-12-04): spec 8.2 since the
+# user's change of 2026-12-04 counts every frame the vehicle-side controller
+# reports failed (twai_port T7 tx_failed), bridged or the board's own, and
+# the case passes on charge-interposer/main 9f3a91e5 (479b4980) and later.
 # l2.bridge-ok-switch-discard's KNOWN-FAIL went on 2026-12-02 (tester, with
 # the bridge's T14 adoption, item 3): the bridge books the bridged frames a
 # switch to listen-only holds (spec 2.4, stage (b), user 2026-11-28).
@@ -722,7 +724,10 @@ def host_bridge_judge(run):
     l2: X ---) but never closed. A listed test that closed: PASS on exit 0
     with its "all checks OK" line, otherwise FAIL. A test in HB_CASED:
     PASS on exit 0 with at least one case opened and each opened case's
-    "<test>[<case>]: all checks OK" line, otherwise FAIL."""
+    "<test>[<case>]: all checks OK" line, otherwise FAIL. An L2 case with no
+    failure and "N check(s) not judged in <case>" (a check whose premise did
+    not hold; the charge-interposer reviewer, 2026-12-05) is VOID, with its
+    NOT JUDGED lines as the detail."""
     text = run.log_text()
     out = []
     tests, why = _hb_list(text)
@@ -748,14 +753,23 @@ def host_bridge_judge(run):
     passed = set(re.findall(r"^test_l2_bridge\[(\S+?)\]: all checks OK", text, re.M))
     failed = dict((c, n) for n, c in re.findall(r"^(\d+) failure\(s\) in (\S+)",
                                                 text, re.M))
+    unjudged = dict((c, n) for n, c in re.findall(
+        r"^(\d+) check\(s\) not judged in (\S+)", text, re.M))
     for c in opened:
+        body = text.split("--- l2: %s ---" % c, 1)[1].split("\n--- l2:", 1)[0]
         if c in passed:
             out.append(Result(Verdict.PASS, "l2." + c, detail="all checks OK"))
         elif c in failed:
-            fl = [ln for ln in text.split("--- l2: %s ---" % c, 1)[1]
-                  .split("\n--- l2:", 1)[0].splitlines() if ln.startswith("FAIL")]
+            fl = [ln for ln in body.splitlines() if ln.startswith("FAIL")]
             out.append(Result(Verdict.FAIL, "l2." + c, detail="%s failure(s): %s"
                               % (failed[c], " | ".join(fl)[:300])))
+        elif c in unjudged:
+            # A check whose premise did not hold (test_l2_bridge's
+            # notJudged(); the charge-interposer reviewer, 2026-12-05):
+            # VOID, the runner's verdict for not judged, never PASS.
+            nj = [ln for ln in body.splitlines() if ln.startswith("NOT JUDGED")]
+            out.append(Result(Verdict.VOID, "l2." + c, detail="%s check(s) not "
+                              "judged: %s" % (unjudged[c], " | ".join(nj)[:300])))
         else:
             out.append(Result(Verdict.ERROR, "l2." + c,
                               detail="case opened but never reported"))

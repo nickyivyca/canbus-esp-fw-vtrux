@@ -15,11 +15,14 @@
 // vtrux/twai_port behind vtrux/can_port, reached as the bridge reaches it:
 // a PortView for its index, through `CanPort&`, on the shared TWAI driver
 // fake. Spec 2.4 says which of the port's counters (twai_port T7) feeds
-// which of the bridge's: the RX overflow count includes the frames lost at
-// the restart after automatic bus-off recovery (D3); the vehicle bus-error
+// which of the bridge's: the vehicle bus-error
 // count is the driver's, one per error (D1); the send-failure count is the
 // sends refused for a full queue plus those refused for any other reason,
-// the port down included (D2). Each is judged against what the test did to
+// the port down included (D2). Until 2026-12-05 the RX overflow count's
+// frames lost at the restart after automatic bus-off recovery (D3 of
+// 2026-11-08) were checked here too; since spec 2 B-7c of 2026-12-04 the
+// vehicle port never recovers, and the bus-off block checks that instead.
+// Each is judged against what the test did to
 // the port (frames delivered and taken, sends the caller saw refused,
 // errors injected), never against the port's own figure; the T7 parts are
 // read only as the premise that the loss happened the way the case means.
@@ -304,57 +307,44 @@ void vehicleContract() {
     check(p.rxDropped() == r0, "...and a bus error is not an RX loss");
   }
 
-  // D3 and bus-off: frames waiting in the receive queue when the controller
-  // goes bus-off, then automatic recovery, which restarts it and resets the
-  // queue. The port's service is called with the frames still waiting, as
-  // test_l2_bridge's rx-lost-at-recovery does: what is judged is the
-  // mapping, not whether the bridge's loop can reach this interleaving.
+  // Bus-off (spec 2 B-7c, 2.4's "bus-off recovery never"; user, 2026-12-04):
+  // the vehicle-side controller stays bus-off until the board restarts.
+  // A recovery the port started would end at completeRecovery() (the fake
+  // ends a recovery in STOPPED there) and the port would restart the
+  // controller; with recovery never there is none to end. Until 2026-12-05
+  // this block checked an automatic recovery, D3's frames lost at the
+  // restart after it (rx_lost_restart) and a second episode. busOff() as a
+  // level that clears, and busOffEvents() as a count of episodes, are now
+  // judged where a controller recovers: test_l2_bridge's busoff-charger
+  // (the charger-side controller recovers by itself, B-7c; l2_mutations.sh
+  // W and X).
   {
     drain(p);
     const can_port_status_t s0 = vstatus();
-    const uint32_t r0 = p.rxDropped();
     const uint32_t e0 = p.busOffEvents();
     const bool off_before = p.busOff();
-    const uint32_t n = 16;
-    deliverN(n, 0xD3);
     fake().enterBusOff();
-    p.service(hostclock::millis());   // sees bus-off, starts the recovery
+    p.service(hostclock::millis());   // sees bus-off
     const bool off_during = p.busOff();
     const uint32_t e_during = p.busOffEvents();
-    fake().completeRecovery();
-    p.service(hostclock::millis());   // ...and restarts the controller
-    const uint32_t got = drain(p);
+    fake().completeRecovery();        // would end a recovery, if one ran
+    for (int i = 0; i < 5; i++) p.service(hostclock::millis());
     const can_port_status_t s1 = vstatus();
-    const bool running = fake().state() == TWAI_STATE_RUNNING;
+    const bool still_off = fake().state() == TWAI_STATE_BUS_OFF;
     const bool off_after = p.busOff();
     const uint32_t e1 = p.busOffEvents();
-    const uint32_t lost = n - got;
-    std::printf("  --  vehicle bus-off: busOff %d/%d/%d (before/during/after), "
-                "busOffEvents %u -> %u -> %u; running again %d\n",
-                off_before, off_during, off_after, e0, e_during, e1, running);
-    judgeRxLoss(lost, r0, p.rxDropped(),
-                "setup: the frames waiting at the bus-off were lost at the "
-                "restart after recovery (rx_lost_restart), and to nothing else",
-                running && s1.rx_lost_restart - s0.rx_lost_restart == lost &&
-                    s1.rx_lost_queue_full == s0.rx_lost_queue_full &&
-                    s1.rx_lost_overrun == s0.rx_lost_overrun,
-                "spec 2.4 (D3) / 8.2: frames lost at the restart after bus-off "
-                "recovery raise rxDropped() by as many");
+    std::printf("  --  vehicle bus-off: busOff %d/%d/%d (before/during/after "
+                "a recovery's end), busOffEvents %u -> %u -> %u; controller "
+                "still bus-off %d; recovery discarded +%u\n",
+                off_before, off_during, off_after, e0, e_during, e1,
+                still_off, s1.tx_discarded_bus_off - s0.tx_discarded_bus_off);
     check(!off_before && off_during,
           "busOff() is set while the controller is bus-off, and not before");
-    check(!off_after, "busOff() is clear once the controller has recovered");
     check(e_during - e0 == 1 && e1 == e_during,
           "busOffEvents() rises by one for the bus-off episode");
-
-    // A second episode, with nothing waiting: one more.
-    fake().enterBusOff();
-    p.service(hostclock::millis());
-    fake().completeRecovery();
-    p.service(hostclock::millis());
-    const uint32_t e2 = p.busOffEvents();
-    std::printf("  --  vehicle: busOffEvents %u after a second episode\n", e2);
-    check(e2 - e1 == 1 && !p.busOff(),
-          "busOffEvents() rises by one per bus-off episode (a second one)");
+    check(still_off && off_after,
+          "spec 2 (B-7c) / 2.4: the vehicle port does not recover from "
+          "bus-off -- the controller stays bus-off and busOff() stays set");
   }
 }
 

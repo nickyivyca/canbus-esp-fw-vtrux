@@ -239,12 +239,15 @@ def twai_table():
         return json.load(f)["build_switches"]
 
 
-def comp_build(variant, probe=False, txabort_strings=False, txabort_symbols=False, comp=None):
+def comp_build(variant, probe=False, txabort_strings=False, txabort_symbols=False, comp=None,
+               force=False):
     """A build's facts as read_build() gives them: twai_port's table (comp,
     or the real one) and the project's, and outputs carrying what each
-    switch puts there."""
+    switch puts there (force: TWAI_PORT_FORCE_FALLBACK's symbols)."""
     t = twai_table() if comp is None else comp
     img, syms = b"\0app\0", {"app_main", "twai_port_send"}
+    if force:
+        syms |= set(_rule(t, "TWAI_PORT_FORCE_FALLBACK", "elf_symbols_absent"))
     if probe:
         img += b"\0".join(s.encode() for s in _rule(t, "TWAI_PORT_S3_PROBE", "bin_strings_absent")) + b"\0"
         syms |= set(_rule(t, "TWAI_PORT_S3_PROBE", "elf_symbols_absent"))
@@ -259,10 +262,16 @@ def comp_build(variant, probe=False, txabort_strings=False, txabort_symbols=Fals
 
 def comp_right():
     """(off, ons) of the right builds: a bridge without the switches, s3probe
-    with both"""
+    with S3_PROBE and TXABORT_PROBE, looptime with FORCE_FALLBACK"""
     off = dict(comp_build("bridge"), bad=[])
     return off, {"s3probe": comp_build("s3probe", probe=True, txabort_strings=True,
-                                       txabort_symbols=True)}
+                                       txabort_symbols=True),
+                 "looptime": comp_build("looptime", force=True)}
+
+
+# the label each of twai_port's test-only switches is on (COMPONENT_EXPECT)
+COMP_LABEL = {"TWAI_PORT_S3_PROBE": "s3probe", "TWAI_PORT_TXABORT_PROBE": "s3probe",
+              "TWAI_PORT_FORCE_FALLBACK": "looptime"}
 
 
 def test_component_control(M, SW):
@@ -270,11 +279,14 @@ def test_component_control(M, SW):
     res = M.component_checks(SCOPE, off, ons, SW.judge_rule)
     assert failed(res) == [], failed(res)
     names = [n for n, _ok, _d in res]
-    for s, rs in M.test_only_rules(twai_table()).items():
+    rules = M.test_only_rules(twai_table())
+    assert set(rules) == set(COMP_LABEL), sorted(rules)
+    for s, rs in rules.items():
         for rid, _r in rs:
             assert "OFF: %s rule %s passes" % (s, rid) in names, (s, rid)
-            assert "ON s3probe: %s rule %s fails" % (s, rid) in names, (s, rid)
+            assert "ON %s: %s rule %s fails" % (COMP_LABEL[s], s, rid) in names, (s, rid)
     assert "ON s3probe carries OFF's %s table" % SCOPE in names
+    assert "ON looptime carries OFF's %s table" % SCOPE in names
     # truck is an OFF too; other scopes' R20 failures are not this component's
     off = dict(comp_build("truck"), bad=[("the project", "INTP_NO_SERIAL", "refusal", "x")])
     assert failed(M.component_checks(SCOPE, off, ons, SW.judge_rule)) == []
@@ -289,19 +301,30 @@ def test_component_off_with_switch(M, SW):
     off = dict(comp_build("bridge", txabort_symbols=True), bad=[])
     assert fails_on(M.component_checks(SCOPE, off, ons, SW.judge_rule),
                     "OFF: TWAI_PORT_TXABORT_PROBE rule elf_symbols_absent passes")
+    off = dict(comp_build("bridge", force=True), bad=[])
+    assert fails_on(M.component_checks(SCOPE, off, ons, SW.judge_rule),
+                    "OFF: TWAI_PORT_FORCE_FALLBACK rule elf_symbols_absent passes")
 
 
 def test_component_on_without(M, SW):
-    """an s3probe without one switch's marks: each missing rule FAILs on its
-    own check (the TXABORT symbols alone missing, too)"""
-    off, _ons = comp_right()
+    """an s3probe without one switch's marks, or a looptime without
+    FORCE_FALLBACK's: each missing rule FAILs on its own check (the TXABORT
+    symbols alone missing, too)"""
+    off, ons = comp_right()
+    res = M.component_checks(SCOPE, off, dict(ons, looptime=comp_build("looptime")),
+                             SW.judge_rule)
+    assert fails_on(res, "ON looptime: TWAI_PORT_FORCE_FALLBACK rule elf_symbols_absent fails")
+    assert len(failed(res)) == 1, failed(res)
+    res = M.component_checks(SCOPE, off, {"s3probe": ons["s3probe"]}, SW.judge_rule)
+    assert fails_on(res, "ON build looptime given"), failed(res)
     for kw, want in ((dict(probe=False, txabort_strings=True, txabort_symbols=True),
                       "ON s3probe: TWAI_PORT_S3_PROBE rule elf_symbols_absent fails"),
                      (dict(probe=True, txabort_strings=False, txabort_symbols=True),
                       "ON s3probe: TWAI_PORT_TXABORT_PROBE rule bin_strings_absent fails"),
                      (dict(probe=True, txabort_strings=True, txabort_symbols=False),
                       "ON s3probe: TWAI_PORT_TXABORT_PROBE rule elf_symbols_absent fails")):
-        res = M.component_checks(SCOPE, off, {"s3probe": comp_build("s3probe", **kw)}, SW.judge_rule)
+        res = M.component_checks(SCOPE, off, dict(ons, s3probe=comp_build("s3probe", **kw)),
+                                 SW.judge_rule)
         assert fails_on(res, want), (kw, failed(res))
         assert len(failed(res)) in (1, 2), (kw, failed(res))
 
@@ -668,6 +691,8 @@ MUTANTS = [
     ("the TXABORT symbols not expected on s3probe",
      "                                \"TWAI_PORT_TXABORT_PROBE\": [STRINGS, SYMBOLS]}),",
      "                                \"TWAI_PORT_TXABORT_PROBE\": [STRINGS]}),"),
+    ("twai_port's FORCE_FALLBACK not expected on looptime",
+     '        "looptime": ("looptime", {"TWAI_PORT_FORCE_FALLBACK": [SYMBOLS]}),\n', ''),
     ("the S3_PROBE strings not expected on s3probe",
      "        \"s3probe\": (\"s3probe\", {\"TWAI_PORT_S3_PROBE\": [SYMBOLS, STRINGS],",
      "        \"s3probe\": (\"s3probe\", {\"TWAI_PORT_S3_PROBE\": [SYMBOLS],"),

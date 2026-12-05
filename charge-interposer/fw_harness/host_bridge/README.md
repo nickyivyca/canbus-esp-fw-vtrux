@@ -174,7 +174,7 @@ is told from one that never ran. Tested by `twai_fake_option_test.py`
 | `idf_host.cpp` | The few ESP-IDF calls the shared sources make, on the host: `esp_err_to_name`, `ESP_ERROR_CHECK`'s failure handler (counted and printed), `host_log` and `xTaskGetTickCount`, both on the virtual clock (port step 2b) |
 | `esp_log.h` | `esp_log_level_set`, which `main.cpp` calls, and `ESP_LOGE/W/I` (`ESP_LOGD` prints nothing) for the shared sources, through `host_log`; C and C++ (port step 2b) |
 | `test_order_witness.cpp` | The completion-order witness, mcp2515_port's own since 2026-12-02 (`MCP2515_PORT_ORDER_WITNESS`), through can_port, one process per case: every load and completion seen and in wire order, storage that stops and never wraps, the whole-run counters, and the inversion counter shown able to count |
-| `test_canport_contract.cpp` | The `CanPort` contract (`main/bridge_port.h`), through the interface: the charger port's overruns in `rxDropped()`, not `busErrors()` (since 2026-12-02 its `PortView` on mcp2515_port through can_port, as `main.cpp` reaches it); and since port step 2b (tester, 2026-11-09, the reviewer's ruling) the vehicle port's `PortView` on `twai_port` and `can_port`, against spec 2.4's mapping: `rxDropped()` rises by the frames lost to a full receive queue, a FIFO overrun and the restart after bus-off recovery (D3); `txDropped()` by the sends refused for a full queue and with the port down (D2); `busErrors()` by one per bus error (D1); `busOff()` the level, `busOffEvents()` one per episode. Judged on what the test did (frames delivered and taken, sends refused, errors injected); the port's T7 parts are premises. Mutants Q-X in `../../harness_checks/l2_mutations.sh`. From 2026-12-02 (the reviewer's Q1 on spec 12 "2.4, 9.1") each port's registration is read from can_port itself: `can_port_registered` and `can_port_name` equal to the shared component's operations table (`mcp2515_port_ops`, `twai_port_ops`); a FAIL line is flushed at once. Mutants RG1-RG2 |
+| `test_canport_contract.cpp` | The `CanPort` contract (`main/bridge_port.h`), through the interface: the charger port's overruns in `rxDropped()`, not `busErrors()` (since 2026-12-02 its `PortView` on mcp2515_port through can_port, as `main.cpp` reaches it); and since port step 2b (tester, 2026-11-09, the reviewer's ruling) the vehicle port's `PortView` on `twai_port` and `can_port`, against spec 2.4's mapping: `rxDropped()` rises by the frames lost to a full receive queue and a FIFO overrun; `txDropped()` by the sends refused for a full queue and with the port down (D2); `busErrors()` by one per bus error (D1); `busOff()` set at a bus-off, `busOffEvents()` one for the episode. Since 2026-12-05 (item C; spec 2 B-7c and 2.4's "bus-off recovery never", user 2026-12-04) the vehicle port does not recover: the controller stays bus-off and `busOff()` stays set after the point where a recovery would end (mutant H4). Until then the block checked an automatic recovery, the frames lost at the restart after it (D3 of 2026-11-08) and a second episode; `busOff()` clearing after a recovery and one `busOffEvents()` per episode are judged on `test_l2_bridge`'s `busoff-charger` from then (mutants W, X). Judged on what the test did (frames delivered and taken, sends refused, errors injected); the port's T7 parts are premises. Mutants Q-X in `../../harness_checks/l2_mutations.sh`. From 2026-12-02 (the reviewer's Q1 on spec 12 "2.4, 9.1") each port's registration is read from can_port itself: `can_port_registered` and `can_port_name` equal to the shared component's operations table (`mcp2515_port_ops`, `twai_port_ops`); a FAIL line is flushed at once. Mutants RG1-RG2 |
 | `provenance.h` / `.cpp` | The status scale, shared by both fakes so they cannot drift apart |
 | `hal/` | `hal/usb_serial_jtag_ll.h`: the two USB-Serial/JTAG calls of the bench builds' zero-length packet in `main.cpp` (charge-interposer `a944b067`), so `test_event_layout`, which builds `main.cpp` with serial, compiles it as it ships. The FIFO always takes bytes and a flush is only counted; no spec rule rests on the packet, so no test reads them. With it, the capturing `Serial` in `Arduino.h` answers `availableForWrite()` with an empty ring. Its test is `test_event_layout`'s own build and checks; without the stand-in that test DID NOT BUILD (run `emulated_sc_5c3fad5c`, 2026-11-30) (tester, 2026-11-30) |
 | `esp_app_desc.h` / `.cpp` | Shims that let `main.cpp` itself compile on the host (until port step 2b also this folder's own `driver/twai.h`; now the shared fake's) |
@@ -334,6 +334,72 @@ as charger frames, forwarding them as before). The reference core's side,
 judged the same way, is `test_trips.py`'s
 `test_sa_c0_counts_only_from_the_charger_port`, with eight wrong cores.
 
+### Bus-off under spec 2 B-7c (`busoff-vehicle`, `switch-wait-busoff`, `round-busoff`, `busoff-charger`)
+
+Spec 2 B-7c as changed 2026-12-04 (user; item C of the charge-interposer
+reviewer's batch of the same day, written 2026-12-05 on
+charge-interposer/main 97175bd5, shared tag 2026.12.05 with twai_port
+T21): the vehicle-side controller stays bus-off until the board restarts,
+and the board requests no mode switch of the vehicle port while it is
+bus-off; the charger-side controller recovers by itself and bridging
+resumes; `bridge_ok` is clear while a controller is bus-off. Each vehicle
+case turns the fake's recovery on the clock on, so a recovery the port
+started would end, and judges the controller still `BUS_OFF` seconds later
+with nothing discarded by a recovery:
+
+- `busoff-vehicle`: 6 s of bus-off with the charger talking, silent past
+  2.3's 2 s, then talking again. No switch (`twai_port_last_switch`'s
+  `seq`), no install and no mode-register change after the fake's own
+  listen-only write at the bus-off; nothing on the vehicle wire.
+- `switch-wait-busoff` (twai_port T21): the controller goes bus-off at the
+  kept-driver switch's first busy wait, its 1 ms wait for a head frame
+  nothing acknowledges. No fallback, no install, still bus-off 3 s later,
+  no further switch; the port's report (`refused_bus_off`, `reinstalled`)
+  is printed as the premise.
+- `round-busoff`, `round-busoff-inflight-failed`: a bus-off after the first
+  power-up round frame. The board's count equals the wire, and 2.3's switch
+  to listen-only at the end of the wait is not asked for (no switch, one
+  install). Until 2026-12-05 they expected recovery and listen-only within
+  100 ms.
+- `busoff-charger`: unchanged: the charger's own recovery, `bridge_ok`
+  clear in the first status frame after the bus-off and set again later,
+  bridging both ways after it.
+
+`bridge_ok` while the vehicle side is bus-off: no status frame reaches a
+wire then, since the status frames go out on the vehicle controller. By
+the charge-interposer reviewer's ruling of 2026-12-05 (Q1, answer (b)),
+each vehicle case above judges every `0x7F4` the board hands the
+vehicle driver while that side is bus-off (the tx hook sees each
+`twai_transmit()` before the fake refuses it): each must carry `bridge_ok`
+clear. If the board hands none over, the case prints "bridge_ok not
+judged: no status frame handed over while bus-off" and a `NOT JUDGED`
+line, and exits 3 with no "all checks OK" line; the suite's judge makes
+such a case VOID, never PASS (`notJudged()`; any FAIL in the case still
+makes it FAIL). On charge-interposer/main 97175bd5 the board hands over 6
+(`busoff-vehicle`), 4 (`switch-wait-busoff`) and 3 (each `round-busoff`
+case) status frames, each with `bridge_ok` clear.
+
+`rx-lost-at-recovery` retired: no restart after recovery exists. Its
+can-fails: `l2_mutations.sh` H-H4 (the vehicle port set up with automatic
+recovery, against each vehicle case and the contract), SW and SW2 (a switch
+asked for whatever the bus-off level), BO-BO3 (`main.cpp`'s bus-off input
+to `bridge_ok` reading the charger port only, against each vehicle case),
+NJ (no status frame while the vehicle port is bus-off: `busoff-vehicle`
+must exit 3, not judged, with no FAIL; with its own self-test, that a
+FAILing case is not taken as not judged), W and X (port_view.h's `busOff()`
+and `busOffEvents()` lines, now against `busoff-charger`).
+
+Spec 8.2 as changed 2026-12-04: a frame the vehicle-side controller reports
+failed counts, bridged or the board's own. `bridge-ok-diag-failed` now
+expects the first `0x7F4` queued after the board's own `0x7F5`-`0x7F7`
+completed failed to read `bridge_ok` CLEAR, judged from the driver's frame
+log (`twai_fake_sent`), and SET again once nothing fails; until then it
+asserted the opposite. `bridge-ok-diag-refused` (refused at the driver: not
+reported failed, not bridged) still expects no change. `bridge-ok-veh-failed`
+passes since 479b4980 and lost its KNOWN-FAIL marker (and the suite's
+`KnownFail` entry). Can-fails TF and TF2 (`bridge_health.h`'s `tx_failed`
+input removed).
+
 **History from here on.** The sections below about the charger port,
 the conformance sequence's host run, the model and its status table
 describe this folder's own MCP2515 model and the interposer's own driver
@@ -405,8 +471,9 @@ built here on the shared fake (top of this file). Its results were about
 `port_twai.cpp` and carry no weight for the new port. Of
 `twai_mutations.sh`'s sites, the loss-figure terms and the recovery mode
 moved into `../../harness_checks/l2_mutations.sh` (D, H, K, L), and the
-frames lost at the restart after recovery are its M, against
-`test_l2_bridge`'s `rx-lost-at-recovery` (spec 2.4 D3).
+frames lost at the restart after recovery were its M, against
+`test_l2_bridge`'s `rx-lost-at-recovery` (spec 2.4 D3), both retired on
+2026-12-05 when spec 2 B-7c left the vehicle port with no recovery.
 
 Written 2026-10-04, and it existed to answer a specific embarrassment:
 **`TwaiPort::rxDropped()` and `busOffEvents()` had no executed test at

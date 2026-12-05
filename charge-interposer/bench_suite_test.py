@@ -471,6 +471,27 @@ def test_host_bridge_judge():
                        "l2.hung"} | {"l2.c%d" % i for i in range(33)}, sorted(rs)
     # a settings key naming another tree changes nothing
     assert _by(j(_run(log, 1, ctx={"interposer_code": "elsewhere"}))) == rs
+    # a case with a check not judged (exit 3; the charge-interposer
+    # reviewer, 2026-12-05) is VOID with its NOT JUDGED line, never PASS or
+    # ERROR; a FAIL beside it still makes the case FAIL
+    lognj = log.replace(_hb_close("test_l2_bridge", 1), "\n".join([
+        "--- l2: nj ---",
+        "  ok  setup",
+        "  --  bridge_ok not judged: no status frame handed over while bus-off",
+        "NOT JUDGED  spec 2 (B-7c): bridge_ok (none handed over)",
+        "", "1 check(s) not judged in nj",
+        "--- l2: njf ---",
+        "NOT JUDGED  premise gone",
+        "FAIL  it clears bridge_ok",
+        "", "1 failure(s) in njf",
+        _hb_close("test_l2_bridge", 1)]))
+    out = j(_run(lognj, 1, ctx={}))
+    rs2, det2 = _by(out), {x.sub: x.detail for x in out}
+    assert rs2["l2.nj"] == Verdict.VOID, out
+    assert det2["l2.nj"] == ("1 check(s) not judged: NOT JUDGED  spec 2 (B-7c): "
+                             "bridge_ok (none handed over)"), det2["l2.nj"]
+    assert rs2["l2.njf"] == Verdict.FAIL, out
+    assert rs2["l2.hung"] == Verdict.ERROR, "still opened, never reported"
     # each listed test's closing line decides; a listed test with none is
     # ERROR (a failing test prints no line of its own name, so without the
     # closing line it cannot be told from one that never ran)
@@ -925,7 +946,9 @@ def test_suites():
     # 342: b-bridge/loop-pass and bench_loop_pass's self-test and can-fail
     #      (spec 2.3's watchdog time T, a VALIDATION measurement; the
     #      reviewer, 2026-12-02)
-    assert len(seen) == 342, "checks across the suites: %d" % len(seen)
+    # 358: the eight shared/bench tests the re-pin to 2026.12.05.2 brought,
+    #      each plain and with --can-fail (item V; the reviewer, 2026-12-05)
+    assert len(seen) == 358, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -3202,6 +3225,30 @@ def _hb_cased_quiet_ok(run):
             for x in _ORIG["host_bridge_judge"](run)]
 
 
+def _hb_unjudged_pass(run):
+    """An L2 case with a check not judged passes."""
+    return [Result(Verdict.PASS, x.sub, detail=x.detail)
+            if x.sub.startswith("l2.") and x.verdict == Verdict.VOID else x
+            for x in _ORIG["host_bridge_judge"](run)]
+
+
+def _hb_unjudged_unread(run):
+    """The reading before 2026-12-05: the not-judged line unread, so the case
+    is 'opened but never reported' (ERROR)."""
+    return [Result(Verdict.ERROR, x.sub, detail="case opened but never reported")
+            if x.sub.startswith("l2.") and x.verdict == Verdict.VOID else x
+            for x in _ORIG["host_bridge_judge"](run)]
+
+
+def _hb_unjudged_hides_fail(run):
+    """A NOT JUDGED line wins over a FAIL in the same case."""
+    text = run.log_text()
+    nj = set(re.findall(r"^--- l2: (\S+) ---\n(?:.*\n)*?NOT JUDGED", text, re.M))
+    return [Result(Verdict.VOID, x.sub, detail=x.detail)
+            if x.verdict == Verdict.FAIL and x.sub[3:] in nj else x
+            for x in _ORIG["host_bridge_judge"](run)]
+
+
 def _hb_any_failure_hides_l2(run):
     """Any 'N failure(s) in X' line, of any test, hides test_l2_bridge's exit."""
     text = run.log_text()
@@ -4502,6 +4549,12 @@ MUTANTS = {
          "a cased test's quiet case passes on exit 0"),
         ("host_bridge_judge", _hb_any_failure_hides_l2,
          "another test's failure line hides test_l2_bridge's exit"),
+        ("host_bridge_judge", _hb_unjudged_pass,
+         "an L2 case with a check not judged passes"),
+        ("host_bridge_judge", _hb_unjudged_unread,
+         "an L2 case's not-judged line unread (ERROR)"),
+        ("host_bridge_judge", _hb_unjudged_hides_fail,
+         "a NOT JUDGED line hides a FAIL in the same case"),
         ("_hb_list", _hb_list_from_results,
          "no list: the tests taken from the result lines"),
         ("_hb_list", _hb_list_deduped, "a name listed twice taken once"),
