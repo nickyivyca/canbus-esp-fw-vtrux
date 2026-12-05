@@ -16,7 +16,8 @@ the launcher keeps bytecode out of the checkout. Needs git.
 
 The paired pins (gen-inhibit reviewer, 2026-12-02 for shared/twai_port,
 2026-12-03 for shared/boards/wican_v3, shared/wican and shared/diag, and the
-batch of 2026-12-03, group (b) item 6, for shared/can_port): every
+batch of 2026-12-03, group (b) item 6, for shared/can_port, and
+2026-12-04 for shared/web_ota): every
 command is refused, before the checkout's code runs, if one of those
 shared_pins.json tags and its manifest dependency's version differ (either
 side moved alone), or either is missing; the manifest stand-in has the real
@@ -58,7 +59,8 @@ PAIRED = (("shared/twai_port", "vtrux/twai_port"),
           ("shared/can_port", "vtrux/can_port"),
           ("shared/boards/wican_v3", "vtrux/wican_v3"),
           ("shared/wican", "vtrux/wican"),
-          ("shared/diag", "vtrux/diag"))
+          ("shared/diag", "vtrux/diag"),
+          ("shared/web_ota", "vtrux/web_ota"))
 # The real manifest's layout: an unpaired dependency's version before the
 # paired ones, a comment and git and path lines before a version, and idf
 # after them.
@@ -74,6 +76,11 @@ dependencies:
     git: https://example.invalid/r.git
     path: shared/wican
     version: "%(vtrux/wican)s"
+  # the web server
+  vtrux/web_ota:
+    git: https://example.invalid/r.git
+    path: shared/web_ota
+    version: "%(vtrux/web_ota)s"
   # the CAN port
   vtrux/can_port:
     git: https://example.invalid/r.git
