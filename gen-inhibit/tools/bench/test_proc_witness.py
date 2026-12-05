@@ -23,6 +23,16 @@ leave as it is).
                 bus answers before.
   error         a recv that raises in the child is kept in info["error"], the frames before it kept.
   end           join() returns after stop.set(), the child gone, its exit code 0.
+  held          (can-tools 400eaaa; the gen-inhibit reviewer's decision (a), 2026-12-04) the feeder
+                at HELD_RATE, about a full bus, on a wire socket of HELD_SNDBUF, while the parent's
+                receiving thread is held HELD_S at row HELD_AT: every frame read, in order, rows_sent
+                == rows_received, and pending_max shows the child held the rows. Its can-fail: the
+                same case with canbench's ForkedReader child replaced by the child as at can-tools
+                48b4497 (reads and sends in one loop) loses frames on the wire, and sends no row
+                count, which alone makes the witness VOID.
+  pipe          rows_received under rows_sent, or no rows_sent, is the witness's error, so e4's arm
+                is VOID ("the witness process: rows lost on the pipe: ...", on spec 12.1's list);
+                the reader's own error is kept before the pipe's.
 
 --mutants applies each edit in MUTANTS to a copy of proc_witness.py in the worktree's scratch/ and
 requires a FAIL line on each. Runs in build.slice (AGENTS.md); about 40 s.
@@ -220,9 +230,144 @@ def main():
     check("stats: before the child ends, the parent's bus answers", before == {"read_here": 0}, before)
     a.close()
     b.close()
+    held_cases()
+    pipe_cases()
     proc_thread_cases()
     print("\n%s, %d ok, %d FAIL" % ("PASS" if not fails else "FAIL", oks, len(fails)))
     return 0 if not fails else 1
+
+
+HELD_RATE = 4000.0      # frames/s: about a full 500 kbit/s bus of 8-byte standard frames
+HELD_SECONDS = 3.0
+HELD_AT = 2000          # the row at which the parent's receiving thread is held
+HELD_S = 0.7            # how long it is held
+HELD_SNDBUF = 65536     # the wire socket's buffer: a few hundred frames, as a CAN raw socket's
+
+
+def _child_48b4497(bus, conn, stop_ev, name, read_s, batch_s, on_missed, drain, extract, end_extra, on_state):
+    """canbench ForkedReader's child as at can-tools 48b4497 (the can-fail): read_loop and the batch
+    sends in one loop, tick() after every read, so a send that blocks stops the reads."""
+    RG = PW.reader_guard()
+    rec = RG.ReaderRecord(name, on_state)
+    st = {"batch": [], "t_next": time.monotonic() + batch_s}
+
+    def on_row(m):
+        st["batch"].append(RG.row_of(m, extract))
+
+    def tick():
+        if st["batch"] and time.monotonic() >= st["t_next"]:
+            conn.send(("rows", st["batch"]))
+            st["batch"] = []
+            st["t_next"] = time.monotonic() + batch_s
+    RG.read_loop(bus, rec, stop_ev, on_row, read_s=read_s, on_missed=on_missed, drain=drain, end_extra=end_extra,
+                 tick=tick, catch=BaseException, on_state=on_state)
+    try:
+        if st["batch"]:
+            conn.send(("rows", st["batch"]))
+        conn.send(("end", rec.as_dict()))
+    finally:
+        conn.close()
+
+
+def held_run(child=None):
+    """HELD_RATE x HELD_SECONDS frames on a wire socket of HELD_SNDBUF, while the parent's receiving
+    thread is held HELD_S at row HELD_AT; with child, canbench's ForkedReader child is replaced by it
+    for this run. Returns (frames sent, frames the socket took, the witness after join)."""
+    RG = PW.reader_guard()
+
+    class Held(PW.ProcWitness):
+        def _take(self, m):
+            if len(self.frames) == HELD_AT:
+                time.sleep(HELD_S)
+            PW.ProcWitness._take(self, m)
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    b.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, HELD_SNDBUF)
+    saved = RG._child
+    if child is not None:
+        RG._child = child
+    try:
+        w = Held("kvaser", SockBus(a))
+        w.start()
+    finally:
+        RG._child = saved
+    time.sleep(0.3)
+    r, wfd = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        a.close()
+        os.close(r)
+        feeder(b, int(HELD_RATE * HELD_SECONDS), HELD_RATE, wfd)
+    b.close()
+    os.close(wfd)
+    os.waitpid(pid, 0)
+    took = struct.unpack("<I", os.read(r, 4))[0]
+    os.close(r)
+    time.sleep(0.5)
+    w.stop.set()
+    w.join(timeout=10.0)
+    a.close()
+    return int(HELD_RATE * HELD_SECONDS), took, w
+
+
+def held_cases():
+    """The parent slow to take rows (can-tools 400eaaa; the gen-inhibit reviewer's decision (a), 2026-12-04):
+    the child reads on while its send to the parent blocks, so the wire socket never overflows."""
+    wire, took, w = held_run()
+    n = len(w.frames)
+    ks = [struct.unpack("<I", f[2][:4])[0] for f in w.frames]
+    check("held: every frame on the wire read at %d/s with the parent's receiver held %.1f s" % (HELD_RATE, HELD_S),
+          took == wire and n == wire, "read %d, the socket took %d, of %d sent" % (n, took, wire))
+    check("held: in the order sent, none twice", ks == sorted(set(ks)), ks[:5])
+    check("held: rows_sent, rows_received and pending_max in info, every row received, no error",
+          w.info["rows_sent"] == w.info["rows_received"] == n and isinstance(w.info["pending_max"], int)
+          and w.info["error"] is None, w.info)
+    check("held: the child held rows while the parent was held (pending_max over a tenth of the hold's frames)",
+          (w.info["pending_max"] or 0) > HELD_RATE * HELD_S / 10, w.info["pending_max"])
+    wire_c, took_c, wc = held_run(child=_child_48b4497)
+    nc = len(wc.frames)
+    check("can-fail: the child as at can-tools 48b4497 loses frames on the wire in the same case",
+          took_c < wire_c and nc < wire_c, "the 48b4497 child read %d, the socket took %d, of %d: this case no "
+          "longer tells them apart" % (nc, took_c, wire_c))
+    check("can-fail: the 48b4497 child sends no row count, and that alone makes the witness VOID",
+          wc.info["rows_sent"] is None and (wc.info["error"] or "").startswith("the witness child sent no row count"),
+          wc.info)
+    print("     held: 400eaaa child %d of %d, pending_max %s; 48b4497 child %d of %d (socket took %d)"
+          % (n, wire, w.info["pending_max"], nc, wire_c, took_c))
+
+
+def pipe_cases():
+    """rows_received under rows_sent, or no rows_sent, is VOID (the gen-inhibit reviewer, 2026-12-04)."""
+    import arm_void as AV  # noqa: E402  how the arm's void reasons are listed (spec 12.1)
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    for k in range(20):
+        b.send(struct.pack("<II", k, 0) + b"\0" * 8)
+    w = PW.ProcWitness("kvaser", SockBus(a))
+    w.start()
+    time.sleep(0.5)
+    w.stop.set()
+    w.join(timeout=5.0)
+    a.close()
+    b.close()
+    check("pipe: a whole run has rows_sent == rows_received == 20 and no error",
+          (w.info["rows_sent"], w.info["rows_received"], w.info["error"]) == (20, 20, None), w.info)
+    w._reader.info["rows_received"] = 19
+    w._sync_info()
+    why = w.info["error"] or ""
+    check("pipe: the parent received fewer rows than the child sent: the witness error names it",
+          why == "rows lost on the pipe: the parent received 19 of the 20 rows the child sent", why)
+    line = "the witness process: %s (exit code %r)" % (why, w.info["exitcode"])
+    listed, unlisted = AV.reasons({"void": True, "void_reasons": [line]})
+    check("pipe: e4's void reason for it is on a spec 12.1 entry", listed and not unlisted, (listed, unlisted))
+    w._reader.info["rows_received"], w._reader.info["rows_sent"] = 20, None
+    w._sync_info()
+    check("pipe: no rows_sent from the child is VOID too",
+          (w.info["error"] or "").startswith("the witness child sent no row count"), w.info["error"])
+    w._reader.info["rows_sent"] = 20
+    w._reader.record.error = "OSError: gone (test)"
+    w._reader.info["rows_received"] = 3
+    w._sync_info()
+    check("pipe: the reader's own error is kept before the pipe's", w.info["error"] == "OSError: gone (test)",
+          w.info["error"])
 
 
 def proc_thread_cases():
@@ -343,6 +488,20 @@ MUTANTS = [
      "        self.info[\"error\"] = rec.error\n", "        self.info[\"error\"] = None\n"),
     ("frames only at the end, not while the child runs",
      "on_missed=ON_MISSED, batch_s=self.batch_s,", "on_missed=ON_MISSED, batch_s=3600,"),
+    # the pipe's row counts (can-tools 400eaaa; the gen-inhibit reviewer, 2026-12-04)
+    ("the pipe's row counts not kept in info",
+     "        for k in (\"pending_max\", \"rows_sent\", \"rows_received\"):\n            self.info[k] = r.info.get(k)\n",
+     ""),
+    ("a short pipe passes",
+     "    if got is None or got < sent:\n", "    if got is None:\n"),
+    ("no rows_sent passes",
+     "    if sent is None:\n        return \"the witness child sent no row count",
+     "    if sent is None:\n        return None and \"the witness child sent no row count"),
+    ("the pipe's reason never becomes the witness error",
+     "            self.info[\"error\"] = pipe_reason(self.info)\n", "            pass\n"),
+    ("the pipe's reason over the reader's own error",
+     "        if self.info[\"error\"] is None:\n            self.info[\"error\"] = pipe_reason(self.info)\n",
+     "        if pipe_reason(self.info):\n            self.info[\"error\"] = pipe_reason(self.info)\n"),
     # ProcThread (2026-11-19)
     ("ProcThread: a sync never answered", "            conn.send((\"sync\", req))\n", "            pass\n"),
     ("ProcThread: VALUES not sent", "            vals = dict((n, getattr(owner, n, None)) for n in owner.VALUES)\n",

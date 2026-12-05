@@ -41,6 +41,16 @@ loaded through can_tools_pin.py by reader_guard()). The read itself is canbench'
     before. The record's summary (missed, states, rows, on_state, error) is proc_info["reader"] in
     this process (a ThreadWitness), and info["reader"] for a ProcWitness.
   - The load guard counts every row (under these two modes every frame read is a row).
+
+ON can-tools 400eaaa (the gen-inhibit reviewer's decision (a) and its request of 2026-12-04). At
+48b4497 ForkedReader's child read the bus and sent its batches in one loop, so a send that blocked
+(the parent slow to take rows beside the replay's busy-wait) stopped the reads, and the socket buffer
+overflowed with nothing recorded: the tester's replay-only passes kept 66100 to 69690 of 70936 frames
+while the Kvaser netdev counted all 70936. At 400eaaa the child reads on a thread of its own. Its
+end message carries pending_max (the most rows it held at once) and rows_sent, and the parent counts
+rows_received. ProcWitness keeps all three in info, so the arm's record has them (witness_process),
+and a witness whose parent received fewer rows than the child sent, or whose child sent no count,
+is VOID: pipe_reason() becomes info["error"] when the record has none.
 test_reader_guard_move.py feeds the same frames to each tool's witness at gen-inhibit/main dd0302d4
 and to this one, and requires the same rows and verdicts.
 """
@@ -131,6 +141,18 @@ def read_guarded(bus, stop, on_row, read_s, drain=True, name="witness", tick=Non
 PROC_READ_S = 0.2           # the child's read timeout, as before the move
 
 
+def pipe_reason(info):
+    """Why a ProcWitness's rows cannot be taken as all the child read, from its info after the end,
+    or None: the child sent no row count (rows_sent None), or the parent received fewer rows than the
+    child sent (can-tools 400eaaa's counts; the gen-inhibit reviewer, 2026-12-04)."""
+    sent, got = info.get("rows_sent"), info.get("rows_received")
+    if sent is None:
+        return "the witness child sent no row count (rows_sent missing), so no row loss can be ruled out"
+    if got is None or got < sent:
+        return "rows lost on the pipe: the parent received %s of the %d rows the child sent" % (got, sent)
+    return None
+
+
 def _stamps(m):
     """ForkedReader's extract, in the child: the stamps a Kvaser witness keeps for m."""
     return {"raw_stamp": WC.raw_stamp(m), "receipt": WC.receipt(m)}
@@ -196,7 +218,8 @@ class ProcWitness(object):
         self.info = {"how": "a forked child process reads the bus (canbench ForkedReader); batches every "
                             "%.3f s" % batch_s,
                      "pid": None, "parent_threads_at_fork": None, "batches": 0, "exitcode": None,
-                     "error": None, "reader": None}
+                     "error": None, "reader": None, "pending_max": None, "rows_sent": None,
+                     "rows_received": None}
 
     def _take(self, m):
         """One row, in the parent's receiving thread: its stamps from the child, and the frame as
@@ -225,6 +248,10 @@ class ProcWitness(object):
         self.info["exitcode"] = r.info["exitcode"]
         self.info["error"] = rec.error
         self.info["reader"] = reader_summary(rec)
+        for k in ("pending_max", "rows_sent", "rows_received"):
+            self.info[k] = r.info.get(k)
+        if self.info["error"] is None:
+            self.info["error"] = pipe_reason(self.info)
 
     def is_alive(self):
         return self._reader is not None and self._reader.is_alive()
