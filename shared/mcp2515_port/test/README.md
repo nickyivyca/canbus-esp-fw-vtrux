@@ -32,14 +32,14 @@ scratch").
 | `mcp2515_fake.h`, `mcp2515_fake.c` | the chip: its register file, the SPI instructions byte by byte and edge by edge, the transmit engine, the receive buffers, the error counters and bus-off, the clock, the knobs below, and `mcp_fake_assumptions()`, what each behaviour rests on |
 | `mcp_fake_idf.h`, `mcp_fake_idf.c` | the ESP-IDF calls the port makes, answered on the chip ("The ESP-IDF calls" below) |
 | `host/` | the ESP-IDF headers those calls need, for a host build; `host/README.md` |
-| `test_mcp2515_fake.c` | the chip's own tests: 32 cases, 173 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
+| `test_mcp2515_fake.c` | the chip's own tests: 33 cases, 190 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
 | `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 72 checks |
-| `port_standin.c` | the port cases' can-fail: the tester's own port, the whole of `../include/mcp2515_port.h` but the bench diagnostics, written from the spec and the datasheet on the fake's calls, not from the port's code. Unbroken it passes every case on the three chips; `STANDIN_BROKEN=<n>` breaks one rule (55 of them, named in `standins.py`) |
+| `port_standin.c` | the port cases' can-fail: the tester's own port, the whole of `../include/mcp2515_port.h` but the bench diagnostics, written from the spec and the datasheet on the fake's calls, not from the port's code. Unbroken it passes every case on the three chips; `STANDIN_BROKEN=<n>` breaks one rule (60 of them, named in `standins.py`) |
 | `standins.py` | builds the cases against `port_standin.c`: unbroken on the three chips, every case must pass; each broken rule on the S3 must end in a check's FAIL line (exit 1), not a sanitizer, a signal or the 60 s alarm. Its folder under `scratch/mcp2515_standins/` is removed when it ends |
-| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 66 on the S3 and the C3 builds, 55 on the build for a two-core chip M12's stop does not know |
+| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 69 on the S3 and the C3 builds, 58 on the build for a two-core chip M12's stop does not know |
 | `test_switch_rows.py` | the build-switch tables, `../vtrux_checks.json` and `../../can_port/vtrux_checks.json` (shared/tools R20): the names R20's scanner finds are the tables' names; each test-only row's symbols defined with its switch and absent without, in the port's object built on the host; `--can-fail` refuses five broken tables |
 | `test_conformance.c` | the board's conformance sequence (`../test_app/main/conformance.c`, C1 to C16) on the fake: prints the fake's transcript, the one the board's is diffed against, and checks 86 of its lines and the sequence's own behaviour. C1 to C13 give the same lines as the interposer's C++ fake at `843558ae`, but C4's `TXB0CTRL.dirtied`: 0x00 here, as on silicon (ABTF, MLOA and TXERR are read-only), 0x70 there |
-| `mutate.py` | 111 mutants, one behaviour each: 72 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 39 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails |
+| `mutate.py` | 119 mutants, one behaviour each: 80 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 39 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails. A test run that does not end in 60 s (`RUN_TIMEOUT_S`; an unmutated run takes about 0.5 s) is killed and counts as a fail, "killed (timed out)"; an unmutated run that times out fails the run |
 | `Makefile` | the builds above |
 | `README.md` | this |
 
@@ -77,6 +77,7 @@ on every value, is a knob, so a port can be tested on every choice.
 | `mcp_fake_set_rx_overflow()` | M9 | both buffers full with BUKT: KEEP_NEWEST (RX0OVR, the frame kept and written into the first buffer freed, a later one replacing it; silicon for one frame), KEEP_OLDEST, LOSE (RX1OVR, the frame lost: Figure 4-3 as first read). `mcp_fake_rx_overflow_events()` counts the frames that met two full buffers, `mcp_fake_rx_lost()` the frames never stored |
 | `mcp_fake_deliver_when_freed()`, `mcp_fake_deliver_during_read()`, `mcp_fake_deliver_after_rxb0_read()` | M11 | a frame placed when a buffer is freed; after the first data byte of a READ RX of a full buffer; or a given time after the CS high ending a READ RX of RXB0, inside the gap before the status read. Each frame stored gets an arrival sequence number; `mcp_fake_rx_taken_seq()` gives, in order, the frame each buffer take freed |
 | `mcp_fake_set_reset_busy_ns()`, `mcp_fake_set_mode_delay_ns()`, `mcp_fake_set_refuse_modes()` | M3, M4 | the oscillator wait after RESET (bytes in it do nothing, counted in `mcp_fake_spi_while_resetting()`); a mode request taking effect late; modes that never take effect |
+| `mcp_fake_set_mode_waits_for_tx()` | M4 | ON: a mode request takes effect only once no transmission is pending, no TXREQ set and no frame on the wire (s10.0, as `../SPEC.md` M4 cites it; RECALLED, C17 measures it); OFF: at once, the pending TXREQs kept. `mcp_fake_mode_waits()` counts the requests made with a transmission pending; `mcp_fake_mode_request_ns()` (the last change of REQOP), `mcp_fake_mode_change_ns()` and `mcp_fake_abat_set_ns()` give the times |
 | `mcp_fake_set_segment_bitrate()` | M2 | the segment's bit rate. The chip's own comes from CNF1-3 at 16 MHz (`mcp_fake_cnf_bitrate()`); at another rate it sends nothing acknowledged and receives nothing (`mcp_fake_rate_mismatches()`) |
 | `mcp_fake_set_acknowledged()`, `mcp_fake_set_bus_errors()`, `mcp_fake_set_foreign_traffic()`, `mcp_fake_inject_receive_errors()` | M8, M10 | nobody acknowledging (TEC stops at 128, never bus-off); form, bit or stuff errors (bus-off when TEC passes 255, recovery after 128 x 11 bits by itself); another node's frames holding the wire; error frames while receiving |
 
@@ -201,7 +202,15 @@ the stop does not know, where only its refusal is a case).
   only, rollover, every identifier; a reset at every bring-up; a late mode;
   the failed step (mode, reset) with the port down, inside 1 s; listen-only;
   internal loopback, nothing on the wire; the teardown's counts and silence;
-  mode changes, none for the same mode, recorded while down.
+  mode changes, none for the same mode, recorded while down. The teardown
+  (M4, changed 2026-12-03): with nobody acknowledging, configuration mode
+  reached only through the abort, the abort before the request; the
+  discarded count is the rings' frames and each transmit buffer's frame
+  that did not complete, so a frame on the wire that is sent is not
+  counted; at 125 kbit/s the wait covers a frame on the wire that ends 183
+  bit times after the abort. The port at `5f2a9b0d` fails `teardown`,
+  `teardown_abort_first`, `teardown_completed_not_counted` and
+  `counters_monotonic`; at `d6795a25` it passes.
 - **M5, M6:** a send takes no SPI and no time, the ring-full and other
   refusals counted apart; the stamp is the last pass's; no delay call in any
   pass; a stuck INT ends the pass; nothing while down; frames waiting cost a
@@ -241,5 +250,5 @@ the stop does not know, where only its refusal is a case).
 
 **The can-fail** is `port_standin.c`, as `shared/twai_port/test` does for T12
 and the switch: the tester's own port from the spec, with one rule broken at
-a time (`make standins`). Each of the 55 broken rules is caught by a check;
+a time (`make standins`). Each of the 60 broken rules is caught by a check;
 `standins.py` prints the first check that caught each.

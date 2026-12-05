@@ -705,6 +705,89 @@ static void case_modes(void) {
   CHECK(mcp_fake_mode() == MCP_MODE_LISTEN, "refused mode: other modes still taken");
 }
 
+/* The last wire entry's end, 0 with none. */
+static uint64_t last_end_ns(void) {
+  size_t n = mcp_fake_wire_count();
+  return n ? mcp_fake_wire(n - 1)->end_ns : 0;
+}
+
+/* M4, s10.0 as the spec cites it: a mode request waits until no transmission
+ * is pending. */
+static void case_mode_waits_for_tx(void) {
+  uint64_t t;
+  /* A frame on the wire, acknowledged: configuration only after it ends. */
+  up(MCP_MODE_NORMAL);
+  load(0, 0x111, 1, 8);
+  rts(1);
+  mcp_fake_advance_us(20);
+  t = mcp_fake_now_ns();
+  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
+  CHECK(mcp_fake_mode() == MCP_MODE_NORMAL && mcp_fake_mode_pending() && mcp_fake_mode_waits() == 1,
+        "on the wire: the request waits, counted");
+  CHECK(mcp_fake_mode_request_ns() > t && mcp_fake_mode_request_ns() <= mcp_fake_now_ns(),
+        "on the wire: the request's time recorded");
+  mcp_fake_advance_us(ext8_us());
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_delivered() == 1,
+        "on the wire: the frame is sent, then configuration");
+  CHECK(mcp_fake_mode_change_ns() == last_end_ns(), "on the wire: the change at the frame's end");
+
+  /* One on the wire and two waiting: the change after all three. */
+  up(MCP_MODE_NORMAL);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8); load(2, 0x300, 2, 8);
+  rts(7);
+  mcp_fake_advance_us(20);
+  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
+  mcp_fake_advance_us(2 * ext8_us());
+  CHECK(mcp_fake_mode() == MCP_MODE_NORMAL, "three pending: still normal after two frames");
+  mcp_fake_advance_us(2 * ext8_us());
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && sent_order() == 210,
+        "three pending: all three sent, then configuration");
+  CHECK(mcp_fake_mode_change_ns() == last_end_ns(), "three pending: the change at the last frame's end");
+
+  /* Nobody acknowledging: the chip stays in normal mode, retrying, until
+   * ABAT; the attempt on the wire then ends and the change follows. */
+  up(MCP_MODE_NORMAL);
+  mcp_fake_set_acknowledged(false);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8);
+  rts(3);
+  mcp_fake_advance_us(20);
+  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
+  mcp_fake_advance_us(100000);
+  CHECK(mcp_fake_mode() == MCP_MODE_NORMAL && (st() & (MCP_ST_TX0REQ | MCP_ST_TX1REQ)),
+        "no ACK: 100 ms on, still normal, still retrying");
+  while (mcp_fake_sending_buf() < 0) mcp_fake_advance_us(1);
+  t = mcp_fake_now_ns();
+  {
+    const uint64_t r = mcp_fake_mode_request_ns();
+    bm(MCP_R_CANCTRL, MCP_CANCTRL_ABAT, MCP_CANCTRL_ABAT);
+    CHECK(mcp_fake_mode_request_ns() == r, "no ACK: a write that keeps REQOP is not a new request");
+  }
+  CHECK(mcp_fake_sending_buf() >= 0 && mcp_fake_mode() == MCP_MODE_NORMAL && mcp_fake_mode_pending(),
+        "no ACK: the aborted attempt still on the wire holds the mode");
+  mcp_fake_advance_us(ext8_us());
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG, "no ACK: after ABAT, configuration");
+  CHECK(mcp_fake_mode_change_ns() > t && mcp_fake_mode_change_ns() - t <= mcp_fake_abort_bound_ns(),
+        "no ACK: the change once the attempt on the wire ends, inside the abort bound");
+  CHECK(mcp_fake_attempts_since(mcp_fake_mode_change_ns()) == 0 && mcp_fake_delivered() == 0,
+        "no ACK: nothing on the wire after the change");
+
+  /* Nothing pending: at once. */
+  up(MCP_MODE_NORMAL);
+  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_waits() == 0, "nothing pending: at once, not counted");
+
+  /* Knob off: at once, the frame on the wire completes, the waiting TXREQ stays. */
+  up(MCP_MODE_NORMAL);
+  mcp_fake_set_mode_waits_for_tx(false);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8);
+  rts(3);
+  mcp_fake_advance_us(20);
+  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_waits() == 0, "knob off: at once");
+  mcp_fake_advance_us(3 * ext8_us());
+  CHECK(mcp_fake_delivered() == 1 && (st() & MCP_ST_TX0REQ), "knob off: the frame on the wire completes, TXREQ stays");
+}
+
 static void case_reset(void) {
   up(MCP_MODE_NORMAL);
   mcp_fake_set_reset_busy_ns(100000);
@@ -725,7 +808,12 @@ static void case_abat(void) {
   rts(1);
   mcp_fake_advance_us(20);
   rts(6);
-  bm(MCP_R_CANCTRL, MCP_CANCTRL_ABAT, MCP_CANCTRL_ABAT);
+  {
+    const uint64_t t0 = mcp_fake_now_ns();
+    bm(MCP_R_CANCTRL, MCP_CANCTRL_ABAT, MCP_CANCTRL_ABAT);
+    CHECK(mcp_fake_abat_set_ns() > t0 && mcp_fake_abat_set_ns() <= mcp_fake_now_ns(),
+          "ABAT: its time recorded");
+  }
   CHECK((st() & (MCP_ST_TX0REQ | MCP_ST_TX1REQ | MCP_ST_TX2REQ)) == 0, "ABAT: every TXREQ clear");
   CHECK(mcp_fake_abat_sets() == 1 && mcp_fake_abat_aborts() == 2, "ABAT: the two waiting aborted");
   CHECK((rd(MCP_R_TXB0CTRL + 0x10) & MCP_TXB_ABTF) && (rd(MCP_R_TXB0CTRL + 0x20) & MCP_TXB_ABTF),
@@ -855,6 +943,7 @@ static const struct { const char *name; case_fn fn; } k_cases[] = {
     {"frame_bits", case_frame_bits}, {"stamp", case_stamp}, {"reselect", case_reselect},
     {"int", case_int}, {"reload", case_reload}, {"load_d0", case_load_d0}, {"rx", case_rx},
     {"overflow_knobs", case_overflow_knobs}, {"hooks", case_hooks}, {"modes", case_modes},
+    {"mode_waits_for_tx", case_mode_waits_for_tx},
     {"reset", case_reset}, {"abat", case_abat}, {"cut", case_cut}, {"bitbang", case_bitbang},
     {"rx_status", case_rx_status}, {"foreign", case_foreign}, {"table", case_table},
 };

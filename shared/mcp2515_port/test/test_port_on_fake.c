@@ -441,15 +441,22 @@ static void case_teardown(void) {
   CHECK(mcp2515_port_down() == ESP_OK);
   t = mcp_fake_now_ns();
   CHECK(!mcp2515_port_is_up());
+  /* Nobody acknowledging: the chip leaves normal mode only after the abort
+   * (M4, s10.0). */
   CHECK(mcp_fake_mode() == MCP_MODE_CONFIG);
   CHECK(!mcp_fake_acknowledging());
+  CHECKF(mcp_fake_abat_sets() == 1, "%u aborts at the teardown", mcp_fake_abat_sets());
   s1 = st();
   CHECK(!s1.up);
   CHECK(s1.rx_ring_used == 0 && s1.tx_ring_used == 0);
   CHECKF(s1.rx_discarded_teardown == s0.rx_ring_used, "rx_discarded_teardown %u, ring held %u",
          s1.rx_discarded_teardown, s0.rx_ring_used);
-  CHECKF(s1.tx_discarded_teardown == s0.tx_ring_used, "tx_discarded_teardown %u, ring held %u",
-         s1.tx_discarded_teardown, s0.tx_ring_used);
+  /* M4, M9: the ring's 3 and the 3 buffers' frames, none of which completed
+   * (nobody acknowledging). */
+  CHECKF(s1.tx_discarded_teardown == s0.tx_ring_used + s0.tx_buffers_busy,
+         "tx_discarded_teardown %u, ring held %u, buffers %u", s1.tx_discarded_teardown,
+         s0.tx_ring_used, s0.tx_buffers_busy);
+  CHECK(outcomes(MCP_FAKE_TX_SENT) == 0);
   mcp_fake_set_acknowledged(true);
   mcp_fake_idf_advance_us(10000);
   CHECKF(mcp_fake_attempts_since(t + mcp_fake_abort_bound_ns()) == 0, "the chip transmitted after the teardown");
@@ -458,6 +465,71 @@ static void case_teardown(void) {
     CHECK(mcp2515_port_receive(&m) == ESP_ERR_INVALID_STATE);
   }
   CHECK(mcp2515_port_down() == ESP_OK);  /* down already */
+}
+
+/* M4: the teardown aborts first, then asks for configuration mode. */
+static void case_teardown_abort_first(void) {
+  int i;
+  start();
+  mcp_fake_set_acknowledged(false);
+  for (i = 0; i < 3; i++) CHECK(send(0x200 + i, (uint8_t)i) == ESP_OK);
+  pass();
+  CHECK(mcp2515_port_down() == ESP_OK);
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG);
+  CHECKF(mcp_fake_abat_sets() == 1 && mcp_fake_abat_set_ns() <= mcp_fake_mode_request_ns(),
+         "abort %u at %llu ns, configuration asked at %llu ns", mcp_fake_abat_sets(),
+         (unsigned long long)mcp_fake_abat_set_ns(), (unsigned long long)mcp_fake_mode_request_ns());
+}
+
+/* M4, M9: a frame on the wire at the teardown completes; acknowledged, it is
+ * sent and not counted as discarded. The two waiting are aborted, never sent,
+ * and counted with the ring's. */
+static void case_teardown_completed_not_counted(void) {
+  mcp2515_port_status_t s0, s1;
+  int i;
+  start();
+  for (i = 0; i < 6; i++) CHECK(send(0x200 + i, (uint8_t)i) == ESP_OK);
+  pass();
+  CHECK(mcp_fake_sending_buf() >= 0);
+  s0 = st();
+  CHECK(s0.tx_ring_used == 3 && s0.tx_buffers_busy == 3);
+  CHECK(mcp2515_port_down() == ESP_OK);
+  mcp_fake_idf_advance_us(10000);
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG);
+  CHECKF(outcomes(MCP_FAKE_TX_SENT) == 1 && outcomes(MCP_FAKE_TX_ABORTED_WAITING) == 2,
+         "sent %u, aborted waiting %u", (unsigned)outcomes(MCP_FAKE_TX_SENT),
+         (unsigned)outcomes(MCP_FAKE_TX_ABORTED_WAITING));
+  s1 = st();
+  CHECKF(s1.tx_discarded_teardown == s0.tx_ring_used + s0.tx_buffers_busy - 1,
+         "tx_discarded_teardown %u, ring held %u, buffers %u, one sent", s1.tx_discarded_teardown,
+         s0.tx_ring_used, s0.tx_buffers_busy);
+}
+
+/* M4: the teardown waits for the mode, bounded. At 125 kbit/s, with a frame
+ * on the wire that ends at the latest M8's bound allows, configuration mode
+ * comes 183 bit times (1.46 ms) after the abort. */
+static void case_teardown_waits_on_wire(void) {
+  mcp2515_port_status_t s1;
+  uint64_t t0;
+  fresh(125000);
+  start_cfg();
+  mcp_fake_set_abort_worst_case(true);
+  CHECK(send(0x300, 1) == ESP_OK);
+  pass();
+  CHECK(mcp_fake_sending_buf() >= 0);
+  t0 = mcp_fake_now_ns();
+  CHECK(mcp2515_port_down() == ESP_OK);
+  CHECK(!mcp2515_port_is_up());
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG);
+  CHECKF(mcp_fake_mode_change_ns() >= mcp_fake_abat_set_ns() + mcp_fake_abort_bound_ns() - 1,
+         "configuration %llu ns after the abort, the frame ends %llu ns after it",
+         (unsigned long long)(mcp_fake_mode_change_ns() - mcp_fake_abat_set_ns()),
+         (unsigned long long)(mcp_fake_abort_bound_ns() - 1));
+  CHECK(mcp_fake_now_ns() - t0 <= 1000000000ull);
+  CHECK(outcomes(MCP_FAKE_TX_SENT) == 1);
+  s1 = st();
+  CHECKF(s1.tx_discarded_teardown == 0, "tx_discarded_teardown %u, the one frame was sent",
+         s1.tx_discarded_teardown);
 }
 
 static void case_mode_change(void) {
@@ -1647,6 +1719,9 @@ static const case_t k_cases[] = {
     {"bringup_listen_only", case_bringup_listen_only},
     {"bringup_loopback", case_bringup_loopback},
     {"teardown", case_teardown},
+    {"teardown_abort_first", case_teardown_abort_first},
+    {"teardown_completed_not_counted", case_teardown_completed_not_counted},
+    {"teardown_waits_on_wire", case_teardown_waits_on_wire},
     {"mode_change", case_mode_change},
     {"mode_change_while_down", case_mode_change_while_down},
     {"send", case_send},
