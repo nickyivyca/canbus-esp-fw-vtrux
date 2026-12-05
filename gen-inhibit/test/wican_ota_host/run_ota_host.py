@@ -57,7 +57,7 @@ import subprocess
 import sys
 import threading
 
-HERE =os.path.dirname(os.path.abspath(__file__))
+HERE = os.path.dirname(os.path.abspath(__file__))
 WORKTREE = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 SEQ = 0xFFFFFFFE
 UNKNOWN = 0xFFFFFFFF
