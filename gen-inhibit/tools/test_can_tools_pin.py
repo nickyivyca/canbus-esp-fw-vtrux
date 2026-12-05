@@ -29,6 +29,16 @@ gi_core_pin shows that its refusal refuses and its folder is where vtrux_pins
 is taken from. --mutants is their can-fail: each edit of can_tools_pin.py in
 MUTANTS, in a copy under scratch/, must fail this file's run there, and the
 unmutated copy must pass.
+
+Threads (2026-12-04, the gen-inhibit reviewer's batch): two threads load at
+once, in a fresh interpreter. The module being loaded is a stand-in that
+holds until the test releases it, so the second thread starts while the
+first is inside the load. Each thread records whether the module it got had
+finished running when it got it. Cases: the core pin, vtrux_pins and use(),
+each with two threads on one copy of can_tools_pin.py (the module runs once,
+and both threads get it whole); and the core pin and vtrux_pins with each
+thread on its own copy (both get it whole). On the code before this change
+the second thread got the module half loaded; MUTANTS has that code back.
 """
 
 import contextlib
@@ -494,6 +504,141 @@ class PinTool(unittest.TestCase):
         self.assertEqual(run("bogus")[0], 2)
 
 
+GATE_STANDIN = ("import sys\n"
+                "_g = sys.modules['_ctp_race_gate']\n"
+                "_g.runs += 1\n"
+                "_g.entered.set()\n"
+                "_g.release.wait(20)\n"
+                "READY = True\n")
+
+
+class Threads(unittest.TestCase):
+    """Two threads load at once (the module docstring's "Threads")."""
+
+    # The child: thread a starts the load and holds inside it until released;
+    # thread b starts then. b is given 1 s alone, then a is released.
+    RACE = ("import sys, json, threading, types, importlib.util\n"
+            "sys.path.insert(0, %(here)r)\n"
+            "import can_tools_pin as ctp\n"
+            "gate = types.ModuleType('_ctp_race_gate')\n"
+            "gate.entered, gate.release, gate.runs = threading.Event(), threading.Event(), 0\n"
+            "sys.modules[gate.__name__] = gate\n"
+            "copies = [ctp, ctp]\n"
+            "if %(two)r:\n"
+            "    s = importlib.util.spec_from_file_location('can_tools_pin_copy', ctp.__file__)\n"
+            "    copies[1] = importlib.util.module_from_spec(s)\n"
+            "    s.loader.exec_module(copies[1])\n"
+            "for c in copies:\n"
+            "    c.HERE, c.PINS_FILE = %(at)r, %(pins)r\n"
+            "if %(tools)r is not None:\n"
+            "    g = types.ModuleType(ctp.CORE_NAME)\n"
+            "    g.Refused = type('Refused', (Exception,), {})\n"
+            "    g.check = lambda start=None, component=None: {'folder': %(tools)r}\n"
+            "    sys.modules[ctp.CORE_NAME] = g\n"
+            "seen = {}\n"
+            "def run(k, c):\n"
+            "    try:\n"
+            "        m = getattr(c, %(call)r)()\n"
+            "        seen[k] = [getattr(m, 'READY', False), id(m)]\n"
+            "    except Exception as e:\n"
+            "        seen[k] = ['%%s: %%s' %% (type(e).__name__, e), 0]\n"
+            "started = threading.Event()\n"
+            "def b():\n"
+            "    started.set()\n"
+            "    run('b', copies[1])\n"
+            "ta = threading.Thread(target=run, args=('a', copies[0]), daemon=True)\n"
+            "ta.start()\n"
+            "if not gate.entered.wait(20): print('NEVER ENTERED')\n"
+            "tb = threading.Thread(target=b, daemon=True)\n"
+            "tb.start()\n"
+            "started.wait(20)\n"
+            "tb.join(1.0)\n"
+            "gate.release.set()\n"
+            "ta.join(30)\n"
+            "tb.join(30)\n"
+            "print('RACE ' + json.dumps({'a': seen.get('a'), 'b': seen.get('b'), "
+            "'runs': gate.runs}))\n")
+
+    def setUp(self):
+        self.base = os.path.join(run_folder(), "threads-" + self.id().rsplit(".", 1)[-1])
+        rmtree(self.base)
+        self.wt = os.path.join(self.base, "worktree")
+        os.makedirs(self.wt)
+        with open(os.path.join(self.wt, ".git"), "w") as fh:
+            fh.write("gitdir: nowhere\n")
+
+    def race(self, call, two=False, tools=None):
+        """{a, b, runs}: each thread's [module whole when it got it, its id]."""
+        script = self.RACE % {
+            "here": HERE, "two": two, "call": call, "tools": tools,
+            "at": os.path.join(self.wt, "gen-inhibit", "tools"),
+            "pins": os.path.join(self.wt, "can_tools_pin.json")}
+        p = subprocess.run([sys.executable, "-B", "-c", script], env=child_env(),
+                           capture_output=True, text=True, timeout=120)
+        out = p.stdout + p.stderr
+        line = [ln for ln in out.splitlines() if ln.startswith("RACE ")]
+        self.assertEqual(len(line), 1, out)
+        self.assertNotIn("NEVER ENTERED", out)
+        return json.loads(line[0][5:]), out
+
+    def whole(self, got, out, runs=None):
+        for k in ("a", "b"):
+            self.assertEqual(got[k][0], True, "thread %s: %s\n%s" % (k, got, out))
+        self.assertEqual(got["a"][1], got["b"][1], "not the same module: %s" % got)
+        if runs is not None:
+            self.assertEqual(got["runs"], runs, "the module ran %s times: %s" % (got["runs"], got))
+
+    def core_standin(self):
+        write(self.wt, {"gen-inhibit/tools/bench/gi_core_pin.py": GATE_STANDIN})
+
+    def tools_standin(self, init, cantools):
+        tools = os.path.join(self.base, "tools")
+        write(tools, {"vtrux_pins/__init__.py": init, "vtrux_pins/cantools.py": cantools})
+        return tools
+
+    def vtrux_pins_standin(self):
+        return self.tools_standin(
+            GATE_STANDIN,
+            "import sys\n"
+            "READY = getattr(sys.modules['vtrux_pins'], 'READY', False)\n"
+            "class PinsError(RuntimeError): pass\n")
+
+    def test_two_threads_get_the_core_pin_whole_and_it_runs_once(self):
+        self.core_standin()
+        self.whole(*self.race("core_pin"), runs=1)
+
+    def test_two_copies_both_get_the_core_pin_whole(self):
+        self.core_standin()
+        self.whole(*self.race("core_pin", two=True))
+
+    def test_two_threads_get_vtrux_pins_whole_and_it_runs_once(self):
+        self.whole(*self.race("tools", tools=self.vtrux_pins_standin()), runs=1)
+
+    def test_two_copies_both_get_vtrux_pins_whole(self):
+        self.whole(*self.race("tools", two=True, tools=self.vtrux_pins_standin()))
+
+    def test_two_threads_calling_use_take_turns(self):
+        # A stand-in use() that publishes its module before it has run, as
+        # vtrux_pins.cantools.use() does with canbench.
+        tools = self.tools_standin(
+            "",
+            "import sys, types\n"
+            "class PinsError(RuntimeError): pass\n"
+            "def use(pins_path, environ=None):\n"
+            "    have = sys.modules.get('_ctp_race_canbench')\n"
+            "    if have is not None:\n"
+            "        return have\n"
+            "    m = types.ModuleType('_ctp_race_canbench')\n"
+            "    sys.modules[m.__name__] = m\n"
+            "    g = sys.modules['_ctp_race_gate']\n"
+            "    g.runs += 1\n"
+            "    g.entered.set()\n"
+            "    g.release.wait(20)\n"
+            "    m.READY = True\n"
+            "    return m\n")
+        self.whole(*self.race("use", tools=tools), runs=1)
+
+
 class RealPin(unittest.TestCase):
 
     def test_the_real_clone_has_the_pinned_commit(self):
@@ -515,27 +660,101 @@ class RealPin(unittest.TestCase):
         self.assertIn("bench_scan.py", files)
 
 
+# core_pin()'s load now, and as it was at bd3249bf: in sys.modules before it
+# ran, with no lock (the tester's two witness threads, 2026-12-04).
+CORE_NOW = (
+    "    with _LOAD_LOCK:\n"
+    "        mod = sys.modules.get(CORE_NAME)\n"
+    "        if mod is not None:\n"
+    "            return mod\n"
+    "        wt = _worktree(HERE)\n"
+    "        if wt is None:\n"
+    "            raise CanToolsPinError(\"%s is in no git worktree, so the pinned \"\n"
+    "                                   \"shared/tools cannot be found\" % HERE)\n"
+    "        path = os.path.join(wt, *CORE_PIN)\n"
+    "        if not os.path.isfile(path):\n"
+    "            raise CanToolsPinError(\"the worktree %s has no %s, which checks the \"\n"
+    "                                   \"pinned shared/tools\" % (wt, \"/\".join(CORE_PIN)))\n"
+    "        spec = importlib.util.spec_from_file_location(CORE_NAME, path)\n"
+    "        mod = importlib.util.module_from_spec(spec)\n"
+    "        spec.loader.exec_module(mod)\n"
+    "        return sys.modules.setdefault(CORE_NAME, mod)\n")
+CORE_BEFORE = (
+    "    mod = sys.modules.get(CORE_NAME)\n"
+    "    if mod is not None:\n"
+    "        return mod\n"
+    "    wt = _worktree(HERE)\n"
+    "    if wt is None:\n"
+    "        raise CanToolsPinError(\"%s is in no git worktree, so the pinned \"\n"
+    "                               \"shared/tools cannot be found\" % HERE)\n"
+    "    path = os.path.join(wt, *CORE_PIN)\n"
+    "    if not os.path.isfile(path):\n"
+    "        raise CanToolsPinError(\"the worktree %s has no %s, which checks the \"\n"
+    "                               \"pinned shared/tools\" % (wt, \"/\".join(CORE_PIN)))\n"
+    "    spec = importlib.util.spec_from_file_location(CORE_NAME, path)\n"
+    "    mod = importlib.util.module_from_spec(spec)\n"
+    "    sys.modules[CORE_NAME] = mod\n"
+    "    try:\n"
+    "        spec.loader.exec_module(mod)\n"
+    "    except BaseException:\n"
+    "        sys.modules.pop(CORE_NAME, None)\n"
+    "        raise\n"
+    "    return mod\n")
+
+
 # The can-fail of the vtrux_pins path (2026-12-04): each mutant of
 # can_tools_pin.py, in a copy under the worktree's scratch/, must make this
 # file's run in that copy fail; the unmutated copy must pass.
 MUTANTS = [
     ("the shared/tools pin is not checked",
-     '        folder = gcp.check(start=HERE, component=TOOLS)["folder"]\n',
-     '        folder = os.path.join(os.path.dirname(_worktree(HERE)), "shared-2026.12.03",'
+     '            folder = gcp.check(start=HERE, component=TOOLS)["folder"]\n',
+     '            folder = os.path.join(os.path.dirname(_worktree(HERE)), "shared-2026.12.03",'
      ' "shared", "tools")\n'),
     ("a refused shared/tools pin is not a CanToolsPinError",
-     "    except gcp.Refused as e:\n", "    except CanToolsPinError as e:\n"),
+     "        except gcp.Refused as e:\n", "        except CanToolsPinError as e:\n"),
     ("a vtrux_pins from elsewhere is kept",
      "        if got is None or not _same(got, folder):\n", "        if False:\n"),
     ("vtrux_pins goes on sys.path",
-     "        mod = importlib.util.module_from_spec(spec)\n        sys.modules[PACKAGE] = mod\n",
-     "        sys.path.insert(0, folder)\n"
-     "        mod = importlib.util.module_from_spec(spec)\n        sys.modules[PACKAGE] = mod\n"),
+     "            mod = importlib.util.module_from_spec(spec)\n"
+     "            spec.loader.exec_module(mod)\n",
+     "            sys.path.insert(0, folder)\n"
+     "            mod = importlib.util.module_from_spec(spec)\n"
+     "            spec.loader.exec_module(mod)\n"),
     ("a refusal of R35's checks is not a CanToolsPinError",
-     "    except ct.PinsError as e:\n        msg = str(e)\n",
-     "    except CanToolsPinError as e:\n        msg = str(e)\n"),
+     "        except ct.PinsError as e:\n            msg = str(e)\n",
+     "        except CanToolsPinError as e:\n            msg = str(e)\n"),
     ("a missing install does not name this file's command",
-     '        msg += "; in gen-inhibit: %s" % install_command()\n', "        pass\n"),
+     '                msg += "; in gen-inhibit: %s" % install_command()\n',
+     "                pass\n"),
+    # Threads (2026-12-04): core_pin() as it was at bd3249bf, and each part
+    # of the fix taken out alone.
+    ("core_pin() as at bd3249bf", CORE_NOW, CORE_BEFORE),
+    ("core_pin() does not hold the lock",
+     "    with _LOAD_LOCK:\n        mod = sys.modules.get(CORE_NAME)\n",
+     "    if True:\n        mod = sys.modules.get(CORE_NAME)\n"),
+    ("core_pin() puts the module in sys.modules before it runs",
+     "        mod = importlib.util.module_from_spec(spec)\n"
+     "        spec.loader.exec_module(mod)\n"
+     "        return sys.modules.setdefault(CORE_NAME, mod)\n",
+     "        mod = importlib.util.module_from_spec(spec)\n"
+     "        sys.modules[CORE_NAME] = mod\n"
+     "        spec.loader.exec_module(mod)\n"
+     "        return mod\n"),
+    ("tools() puts vtrux_pins in sys.modules before it runs",
+     "            spec.loader.exec_module(mod)\n"
+     "            # Another loader",
+     "            sys.modules[PACKAGE] = mod\n"
+     "            spec.loader.exec_module(mod)\n"
+     "            # Another loader"),
+    ("tools() does not hold the lock",
+     "    with _LOAD_LOCK:\n        gcp = core_pin()\n",
+     "    if True:\n        gcp = core_pin()\n"),
+    ("a call into vtrux_pins.cantools does not hold the lock",
+     "    with _LOAD_LOCK:\n        ct = tools()\n",
+     "    if True:\n        ct = tools()\n"),
+    ("no lock at all",
+     "_LOAD_LOCK = threading.RLock()\n",
+     "_LOAD_LOCK = __import__('contextlib').nullcontext()\n"),
     ("use() ignores the pins file it is pointed at",
      '    return _call("use", PINS_FILE, environ)\n',
      '    return _call("use", os.path.join(HERE, "can_tools_pin.json"), environ)\n'),

@@ -42,6 +42,16 @@ name of its own (CORE_NAME), for two reasons:
     shared/bench, must not stand in for the shared/tools check
     (test_kvaser_bus.py's guard cases).
 
+LOADS FROM SEVERAL THREADS (2026-12-04; found by the tester when two witness
+threads loaded the core pin at once and one got it half loaded). A module
+this file loads by file goes into sys.modules only once it has run, so no
+other thread, and no other copy of this file, sees it half loaded. Two copies
+that load it at once may each run it; the first one published is kept. In
+one copy, one lock, _LOAD_LOCK, is held across core_pin(), tools() and each
+call into vtrux_pins.cantools, so the module runs once. The lock also covers
+vtrux_pins.cantools.use(), which puts canbench in sys.modules before it runs
+it: two threads that call use() here take turns.
+
 Every refusal, of the shared/tools check or of R35's checks, is a
 CanToolsPinError. A refusal for a missing install also names this file's
 install command. test_can_tools_pin.py tests it against stand-in clones.
@@ -50,6 +60,7 @@ import importlib
 import importlib.util
 import os
 import sys
+import threading
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PINS_FILE = os.path.join(HERE, "can_tools_pin.json")   # the tests move it
@@ -59,6 +70,10 @@ TOOLS = "shared/tools"
 PACKAGE = "vtrux_pins"
 KEY = "can-tools"
 ENV = "CAN_TOOLS_DIR"
+# Held across every load and every call into vtrux_pins.cantools (the
+# docstring's "Loads from several threads"); re-entrant, since tools() calls
+# core_pin().
+_LOAD_LOCK = threading.RLock()
 
 
 class CanToolsPinError(RuntimeError):
@@ -78,27 +93,24 @@ def _worktree(start, exists=os.path.exists):
 
 def core_pin():
     """gi_core_pin, loaded by file from this file's git worktree as CORE_NAME
-    (kept there, so a fresh load of this file reuses its checks)."""
-    mod = sys.modules.get(CORE_NAME)
-    if mod is not None:
-        return mod
-    wt = _worktree(HERE)
-    if wt is None:
-        raise CanToolsPinError("%s is in no git worktree, so the pinned "
-                               "shared/tools cannot be found" % HERE)
-    path = os.path.join(wt, *CORE_PIN)
-    if not os.path.isfile(path):
-        raise CanToolsPinError("the worktree %s has no %s, which checks the "
-                               "pinned shared/tools" % (wt, "/".join(CORE_PIN)))
-    spec = importlib.util.spec_from_file_location(CORE_NAME, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[CORE_NAME] = mod
-    try:
+    (kept there, so a fresh load of this file reuses its checks). It goes
+    there only once it has run."""
+    with _LOAD_LOCK:
+        mod = sys.modules.get(CORE_NAME)
+        if mod is not None:
+            return mod
+        wt = _worktree(HERE)
+        if wt is None:
+            raise CanToolsPinError("%s is in no git worktree, so the pinned "
+                                   "shared/tools cannot be found" % HERE)
+        path = os.path.join(wt, *CORE_PIN)
+        if not os.path.isfile(path):
+            raise CanToolsPinError("the worktree %s has no %s, which checks the "
+                                   "pinned shared/tools" % (wt, "/".join(CORE_PIN)))
+        spec = importlib.util.spec_from_file_location(CORE_NAME, path)
+        mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-    except BaseException:
-        sys.modules.pop(CORE_NAME, None)
-        raise
-    return mod
+        return sys.modules.setdefault(CORE_NAME, mod)
 
 
 def _same(a, b):
@@ -107,37 +119,36 @@ def _same(a, b):
 
 def tools():
     """vtrux_pins.cantools from the pinned shared/tools, checked (R23) and
-    loaded by file, with sys.path unchanged."""
-    gcp = core_pin()
-    try:
-        folder = gcp.check(start=HERE, component=TOOLS)["folder"]
-    except gcp.Refused as e:
-        raise CanToolsPinError("the pinned shared/tools is refused "
-                               "(gi_core_pin): %s" % e)
-    have = sys.modules.get(PACKAGE)
-    if have is not None:
+    loaded by file, with sys.path unchanged. The package goes into sys.modules
+    only once it has run; its __init__.py imports nothing of its own."""
+    with _LOAD_LOCK:
+        gcp = core_pin()
+        try:
+            folder = gcp.check(start=HERE, component=TOOLS)["folder"]
+        except gcp.Refused as e:
+            raise CanToolsPinError("the pinned shared/tools is refused "
+                                   "(gi_core_pin): %s" % e)
+        have = sys.modules.get(PACKAGE)
+        if have is None:
+            pkg = os.path.join(folder, PACKAGE)
+            spec = importlib.util.spec_from_file_location(
+                PACKAGE, os.path.join(pkg, "__init__.py"),
+                submodule_search_locations=[pkg])
+            if spec is None or not os.path.isfile(os.path.join(pkg, "cantools.py")):
+                raise CanToolsPinError("the pinned shared/tools %s has no "
+                                       "%s/cantools.py (R35)" % (folder, PACKAGE))
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            # Another loader (another copy of this file, or gi_core_pin's
+            # use_tools()) may have published one meanwhile: checked below.
+            have = sys.modules.setdefault(PACKAGE, mod)
         f = getattr(have, "__file__", None)
         got = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None
         if got is None or not _same(got, folder):
             raise CanToolsPinError("shared/tools' package %s is already imported "
                                    "from %s, not from the pinned %s"
                                    % (PACKAGE, got or "(no file)", folder))
-    else:
-        pkg = os.path.join(folder, PACKAGE)
-        spec = importlib.util.spec_from_file_location(
-            PACKAGE, os.path.join(pkg, "__init__.py"),
-            submodule_search_locations=[pkg])
-        if spec is None or not os.path.isfile(os.path.join(pkg, "cantools.py")):
-            raise CanToolsPinError("the pinned shared/tools %s has no %s/cantools.py "
-                                   "(R35)" % (folder, PACKAGE))
-        mod = importlib.util.module_from_spec(spec)
-        sys.modules[PACKAGE] = mod
-        try:
-            spec.loader.exec_module(mod)
-        except BaseException:
-            sys.modules.pop(PACKAGE, None)
-            raise
-    return importlib.import_module(PACKAGE + ".cantools")
+        return importlib.import_module(PACKAGE + ".cantools")
 
 
 def install_command():
@@ -145,19 +156,21 @@ def install_command():
 
 
 def _call(fn, *args, **kw):
-    """fn of vtrux_pins.cantools; its PinsError becomes a CanToolsPinError."""
-    ct = tools()
-    try:
-        return getattr(ct, fn)(*args, **kw)
-    except ct.PinsError as e:
-        msg = str(e)
+    """fn of vtrux_pins.cantools, under _LOAD_LOCK; its PinsError becomes a
+    CanToolsPinError."""
+    with _LOAD_LOCK:
+        ct = tools()
         try:
-            d = ct.folder(PINS_FILE)
-        except ct.PinsError:
-            d = None
-        if d is not None and not os.path.isdir(os.path.join(d, "canbench")):
-            msg += "; in gen-inhibit: %s" % install_command()
-        raise CanToolsPinError(msg)
+            return getattr(ct, fn)(*args, **kw)
+        except ct.PinsError as e:
+            msg = str(e)
+            try:
+                d = ct.folder(PINS_FILE)
+            except ct.PinsError:
+                d = None
+            if d is not None and not os.path.isdir(os.path.join(d, "canbench")):
+                msg += "; in gen-inhibit: %s" % install_command()
+            raise CanToolsPinError(msg)
 
 
 def pin(path=None):
