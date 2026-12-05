@@ -55,8 +55,9 @@ import shutil
 import stat
 import subprocess
 import sys
+import threading
 
-HERE = os.path.dirname(os.path.abspath(__file__))
+HERE =os.path.dirname(os.path.abspath(__file__))
 WORKTREE = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
 SEQ = 0xFFFFFFFE
 UNKNOWN = 0xFFFFFFFF
@@ -451,16 +452,28 @@ def _same(a, b):
     return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
 
 
+_LOAD_LOCK = threading.RLock()     # _core_pin(): one load at a time (test_load_race.py)
+
+
+def _core_pin():
+    """gen-inhibit/tools/bench/gi_core_pin.py, loaded by file as CORE_NAME. It goes into
+    sys.modules only once it has run, under _LOAD_LOCK, so no thread gets it half loaded
+    (../../tools/test_load_race.py)."""
+    import importlib.util
+    with _LOAD_LOCK:
+        mod = sys.modules.get(CORE_NAME)
+        if mod is not None:
+            return mod
+        spec = importlib.util.spec_from_file_location(CORE_NAME, CORE_PIN)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return sys.modules.setdefault(CORE_NAME, mod)
+
+
 def pinned_web_ota(wican):
     """vtrux/web_ota's folder as gi_core_pin checks the "shared/web_ota" pin (loaded by
-    file under CORE_NAME), which must be the web_ota folder beside the checked wican."""
-    import importlib.util
-    gcp = sys.modules.get(CORE_NAME)
-    if gcp is None:
-        spec = importlib.util.spec_from_file_location(CORE_NAME, CORE_PIN)
-        gcp = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(gcp)
-        gcp = sys.modules.setdefault(CORE_NAME, gcp)
+    _core_pin()), which must be the web_ota folder beside the checked wican."""
+    gcp = _core_pin()
     try:
         folder = gcp.check(HERE, WEB_OTA)["folder"]
     except gcp.Refused as e:
