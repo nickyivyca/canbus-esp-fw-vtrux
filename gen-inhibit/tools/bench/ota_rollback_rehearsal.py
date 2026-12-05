@@ -143,7 +143,9 @@ Run from the repo root. The host must be joined to the WiCAN's SoftAP, or reach 
 the phone (madhouse-debian, 2026-12-04): with GI_OTA_SETTINGS (the suite's settings.ota
 block) choosing the phone (wifi "adb"), the unit row reads the phone's BSSID over adb
 (phone_bssid), and after each OTA's boots the page reads re-select the hotspot through
-gi_wifi (read_after), as wican_reboot.py does. The console capture (serial_boot_log.py)
+gi_wifi (read_after), as wican_reboot.py does. So does each phase's first read (phase_read:
+baseline, verify and the OTA phases), because the otadata and bootloader phases reset the
+WiCAN and the phone does not rejoin by itself. The console capture (serial_boot_log.py)
 holds the test-only images' config.json at info, credentials included: it stays in the run
 folder and is never printed, quoted or committed (gen-inhibit reviewer, 2026-12-04).
 """
@@ -1018,14 +1020,19 @@ def ota_precondition(state):
 
 def phase_baseline(args):
     log("=== baseline ===")
-    state = device_state(args.expect_device_id)
+    first = phase_read(args.expect_device_id)
+    state = first["state"]
+    if state is None:
+        log("  FAIL: %s" % first["why"])
+        save("baseline", {"verdict": "FAIL", "why": first["why"], "rejoins": first["rejoins"]})
+        return 1
     for k in sorted(state):
         log("  %-14s %s" % (k, state[k]))
     rows = ota_precondition(state)
     fails = [n for n, ok in rows if not ok]
     for n, ok in rows:
         log("  %-4s %s" % ("ok" if ok else "FAIL", n))
-    rec = {"state": state, "rows": dict(rows), "fails": fails,
+    rec = {"state": state, "rows": dict(rows), "fails": fails, "rejoins": first["rejoins"],
            "verdict": "PASS" if not fails else "FAIL"}
     save("baseline", rec)
     return 0 if not fails else 1
@@ -1126,6 +1133,29 @@ def read_after(expect_device_id, select=None, state=None, sleep=None):
     return None, rejoins
 
 
+def phase_read(expect_device_id, hotspot=None, after=None):
+    """A phase's first page read, with the hotspot's rejoin: a dict with state (or None), the
+    rejoins, why (None once read), and the select and its how for the phase's later reads.
+
+    THE FIRST READ REJOINS TOO (2026-12-04, B27 on madhouse-debian): the otadata and
+    bootloader phases reset the WiCAN through esptool, its hotspot drops, and the phone did
+    not rejoin it by itself, so the control phase's first read found no route and stopped,
+    nothing sent. So baseline, verify and each OTA phase read through read_after, with the
+    select wican_reboot.hotspot_select builds from GI_OTA_SETTINGS. A set but unusable block
+    is a why, before anything is read or sent. hotspot and after are for the tests."""
+    if hotspot is None:
+        import wican_reboot
+        hotspot = wican_reboot.hotspot_select
+    try:
+        select, how = hotspot()
+    except Exception as e:      # noqa: BLE001  gi_wifi.Refused, or a core that cannot be loaded
+        return {"state": None, "rejoins": [], "why": "the hotspot rejoin settings: %s" % e,
+                "select": None, "how": None}
+    state, rejoins = (after or read_after)(expect_device_id, select)
+    return {"state": state, "rejoins": rejoins, "select": select, "how": how,
+            "why": None if state is not None else "no page from the device in %d reads" % AFTER_TRIES}
+
+
 def _do_ota(args, label, image, watch_s, good_sha=None, reboot=False):
     """Shared body of the control, fault and restore phases.
 
@@ -1142,14 +1172,12 @@ def _do_ota(args, label, image, watch_s, good_sha=None, reboot=False):
         log("  FAIL: image missing: %s" % image)
         return {"verdict": "FAIL", "why": "image missing", "image": facts}, 1
 
-    import wican_reboot
-    try:
-        select, rejoin_how = wican_reboot.hotspot_select()
-    except Exception as e:      # noqa: BLE001  gi_wifi.Refused, or a core that cannot be loaded
-        log("  FAIL: GI_OTA_SETTINGS: %s: nothing sent" % e)
-        return {"verdict": "FAIL", "why": "the hotspot rejoin settings: %s" % e, "image": facts}, 1
-
-    before = device_state(args.expect_device_id)
+    first = phase_read(args.expect_device_id)
+    select, rejoin_how, before = first["select"], first["how"], first["state"]
+    if before is None:
+        log("  FAIL: %s: nothing sent" % first["why"])
+        return {"verdict": "FAIL", "why": first["why"], "image": facts,
+                "rejoins_before": first["rejoins"]}, 1
     pre = ota_precondition(before)
     bad = [n for n, ok in pre if not ok]
     if bad:
@@ -1214,7 +1242,7 @@ def _do_ota(args, label, image, watch_s, good_sha=None, reboot=False):
     log("  boots (ROM banners): %d, at %s, slots said %s, bootloader lines %s"
         % (len(bs), [b["t"] for b in bs], [b["slot"] for b in bs], [b["bootloader_lines"] for b in bs]))
     return ({"image": facts, "good_elf_sha256": good_sha, "before": before, "after": after,
-             "rejoin": rejoin_how, "rejoins": rejoins,
+             "rejoin": rejoin_how, "rejoins_before": first["rejoins"], "rejoins": rejoins,
              "reboot": rb, "push": push, "serial": os.path.relpath(serial_path, "."),
              "events": ev, "boots": bs}, 0)
 
@@ -1623,7 +1651,13 @@ def phase_verify(args):
     in the run file so the assertion is attributable.
     """
     log("=== verify ===")
-    state = device_state(args.expect_device_id)
+    first = phase_read(args.expect_device_id)
+    state = first["state"]
+    if state is None:
+        log("  FAIL: %s" % first["why"])
+        save("verify", {"verdict": "FAIL", "why": first["why"], "rejoins": first["rejoins"],
+                        "rows": {"device reachable": False}, "fails": ["device reachable"]})
+        return 1
     for k in sorted(state):
         log("  %-14s %s" % (k, state[k]))
     good = image_facts(args.good)
@@ -1655,7 +1689,7 @@ def phase_verify(args):
            "seconds_since_last_ota": round(since, 1) if since else None,
            "last_ota_phase_run": when.isoformat(sep=" ") if when else None,
            "gate_settled": settled,
-           "assume_settled": bool(args.assume_settled)}
+           "assume_settled": bool(args.assume_settled), "rejoins": first["rejoins"]}
     save("verify", rec)
     return 0 if not fails else 1
 

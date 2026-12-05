@@ -69,6 +69,24 @@ MUTANTS = [
     ("read_after has no gap", "        sleep(AFTER_GAP_S)\n", ""),
     ("_do_ota hands no rejoin to read_after", "read_after(args.expect_device_id, select)",
      "read_after(args.expect_device_id)"),
+    # each phase's first read rejoins (2026-12-04, after the control phase found no route)
+    ("phase_read hands read_after no select", "    state, rejoins = (after or read_after)(expect_device_id, select)\n",
+     "    state, rejoins = (after or read_after)(expect_device_id, None)\n"),
+    ("phase_read reads on after a refused block",
+     '        return {"state": None, "rejoins": [], "why": "the hotspot rejoin settings: %s" % e,\n'
+     '                "select": None, "how": None}\n',
+     "        select, how = None, None\n"),
+    ("phase_read gives no why for no page", '"why": None if state is not None else "no page from the device in %d reads" % AFTER_TRIES}',
+     '"why": None}'),
+    ("baseline reads the page directly", '    log("=== baseline ===")\n    first = phase_read(args.expect_device_id)\n    state = first["state"]\n',
+     '    log("=== baseline ===")\n    first = {"rejoins": [], "why": None, "state": device_state(args.expect_device_id)}\n    state = first["state"]\n'),
+    ("verify reads the page directly", '    log("=== verify ===")\n    first = phase_read(args.expect_device_id)\n    state = first["state"]\n',
+     '    log("=== verify ===")\n    first = {"rejoins": [], "why": None, "state": device_state(args.expect_device_id)}\n    state = first["state"]\n'),
+    ("_do_ota goes on with no page", '    if before is None:\n        log("  FAIL: %s: nothing sent" % first["why"])\n',
+     '    if False:\n        log("  FAIL: %s: nothing sent" % first["why"])\n'),
+    ("_do_ota keeps no first rejoins on a FAIL", '                "rejoins_before": first["rejoins"]}, 1\n', "                }, 1\n"),
+    ("verify keeps no rejoins", '"assume_settled": bool(args.assume_settled), "rejoins": first["rejoins"]}',
+     '"assume_settled": bool(args.assume_settled)}'),
 ]
 
 

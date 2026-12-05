@@ -24,6 +24,10 @@ fake netsh, a fake device whose /check_status answers a made-up value, fake imag
   read_after       the read after the OTA's boots: a select (the hotspot rejoin) after each
                    failed read, each kept (after which try, ok, why); none without a select; None
                    after AFTER_TRIES; a select that raises is kept as not ok; AFTER_GAP_S apart
+  phase_read       (2026-12-04) each phase's first read: the hotspot's select handed to read_after;
+                   no page -> a why; a refused block -> no read. baseline and verify with a first
+                   read that finds no route -> a rejoin, then a pass, kept; never a page -> FAIL
+                   with a why, no traceback; _do_ota with no page -> FAIL, nothing started or sent
   unit_check      a match (any case or separator) -> ok; another unit, no reading, no or a
                    short expectation -> not ok; neither value in the reason, ever
   device_state     asks only /gen_inhibit; keeps unit_matches/unit_why, elf_sha256, mode...;
@@ -72,6 +76,7 @@ def load():
     path = os.path.join(SCRATCH, "chain_settings_fake.json")
     json.dump({"wican": {"base_mac": BASE_MAC, "device_id": DEVICE_ID}}, open(path, "w", encoding="utf-8"))
     os.environ["GI_CHAIN_SETTINGS"] = path
+    os.environ.pop("GI_OTA_SETTINGS", None)      # the phases' hotspot_select: none unless a case fakes it
     spec = importlib.util.spec_from_file_location("orr_identity", os.path.join(SRC, "ota_rollback_rehearsal.py"))
     m = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(m)
@@ -346,6 +351,108 @@ def verify_cases(R):
         R.http_json, R.connected_bssid, R.RUNS, R.log = real
 
 
+class Flaky(Device):
+    """A device whose first `fails` /gen_inhibit reads find no route, as after a reset."""
+    def __init__(self, page, fails):
+        Device.__init__(self, page)
+        self.fails = fails
+
+    def http_json(self, ep, timeout=8.0, host=None):
+        if ep.startswith("/gen_inhibit") and self.fails > 0:
+            self.fails -= 1
+            self.paths.append(ep.split("?")[0])
+            raise OSError("Network is unreachable")
+        return Device.http_json(self, ep, timeout, host)
+
+
+def first_cases(R):
+    """phase_read: each phase's first read rejoins the hotspot (2026-12-04, B27 on madhouse-debian:
+    the control phase's first read found no route after the otadata phase's reset)."""
+    good = {"elf_sha256": "ab" * 32}
+    sel = (lambda: (True, "joined"))
+    seen = []
+
+    def after_ok(expect, select):
+        seen.append(select)
+        return good, [{"after_try": 1, "ok": True, "why": "joined"}]
+
+    r = R.phase_read(DEVICE_ID, hotspot=lambda: (sel, "the how"), after=after_ok)
+    check("phase_read: the read hands the hotspot's select to read_after", seen == [sel], seen)
+    check("phase_read: the state, its rejoins, the select and its how; no why",
+          r["state"] is good and len(r["rejoins"]) == 1 and r["select"] is sel and r["how"] == "the how"
+          and r["why"] is None, r)
+    r = R.phase_read(DEVICE_ID, hotspot=lambda: (sel, "the how"),
+                     after=lambda e, s: (None, [{"after_try": 1, "ok": False, "why": "x"}]))
+    check("phase_read: no page -> no state, a why naming it, the rejoins kept",
+          r["state"] is None and "no page" in (r["why"] or "") and len(r["rejoins"]) == 1, r)
+    seen[:] = []
+
+    def refused():
+        raise RuntimeError("an unusable block")
+    r = R.phase_read(DEVICE_ID, hotspot=refused, after=after_ok)
+    check("phase_read: a refused block -> no read at all, a why naming the settings",
+          not seen and r["state"] is None and "hotspot rejoin settings" in (r["why"] or ""), (seen, r))
+
+    # the phases, through a fake wican_reboot whose select counts its rejoins
+    real = (R.http_json, R.connected_bssid, R.RUNS, R.log, R.AFTER_TRIES, R.AFTER_GAP_S,
+            R.post_ota, R.start_serial, sys.modules.get("wican_reboot"))
+    runs = os.path.join(SCRATCH, "runs_first")
+    gi_paths.remove_tree(runs)
+    os.makedirs(runs)
+    good_img = fake_image(os.path.join(SCRATCH, "good_first.bin"), "c0" * 32)
+    joins = []
+    sent = []
+    try:
+        R.RUNS, R.log, R.AFTER_TRIES, R.AFTER_GAP_S = runs, (lambda msg: None), 3, 0.0
+        R.connected_bssid = lambda: (DEVICE_ID, None)
+        sys.modules["wican_reboot"] = types.SimpleNamespace(
+            hotspot_select=lambda: ((lambda: joins.append(1) or (True, "joined")), "fake rejoin"))
+        R.post_ota = lambda *a, **k: sent.append("post") or {"status": 200, "seconds": 0, "body": ""}
+        R.start_serial = lambda *a, **k: sent.append("serial") or (None, "")
+
+        def last(phase):
+            p = os.path.join(runs, "rollback_%s.json" % phase)
+            return json.load(open(p, encoding="utf-8")) if os.path.exists(p) else {}
+
+        for phase, call in (("baseline", lambda: R.phase_baseline(types.SimpleNamespace(expect_device_id=DEVICE_ID))),
+                            ("verify", lambda: R.phase_verify(types.SimpleNamespace(
+                                good=good_img, expect_device_id=DEVICE_ID, assume_settled=True)))):
+            del joins[:]
+            R.http_json = Flaky(PAGE, 1).http_json
+            try:
+                rc = call()
+            except Exception as e:      # noqa: BLE001  a raise here is this check's FAIL, not a crash
+                rc = "raised %s: %s" % (type(e).__name__, e)
+            rec = last(phase)
+            check("%s: a first read with no route -> a rejoin, then the page; passes" % phase,
+                  rc == 0 and joins == [1], (rc, joins, rec.get("fails")))
+            check("%s: the rejoin kept in the record" % phase, len(rec.get("rejoins") or []) == 1, rec.get("rejoins"))
+            R.http_json = Flaky(PAGE, 99).http_json
+            try:
+                rc = call()
+            except Exception as e:      # noqa: BLE001
+                rc = "raised %s: %s" % (type(e).__name__, e)
+            rec = last(phase)
+            check("%s: never a page -> FAIL with a why, no traceback" % phase,
+                  rc == 1 and rec.get("verdict") == "FAIL" and "no page" in (rec.get("why") or ""), (rc, rec))
+        R.http_json = Flaky(PAGE, 99).http_json
+        try:
+            out, rc = R._do_ota(types.SimpleNamespace(expect_device_id=DEVICE_ID), "control", good_img, 1.0)
+        except Exception as e:      # noqa: BLE001
+            out, rc = {}, "raised %s: %s" % (type(e).__name__, e)
+        check("_do_ota: no page before the OTA -> FAIL, nothing started or sent",
+              rc == 1 and out.get("verdict") == "FAIL" and not sent, (rc, out.get("why"), sent))
+        check("_do_ota: the first read's rejoins kept", len(out.get("rejoins_before") or []) == 3,
+              out.get("rejoins_before"))
+    finally:
+        (R.http_json, R.connected_bssid, R.RUNS, R.log, R.AFTER_TRIES, R.AFTER_GAP_S,
+         R.post_ota, R.start_serial, wr) = real
+        if wr is None:
+            sys.modules.pop("wican_reboot", None)
+        else:
+            sys.modules["wican_reboot"] = wr
+
+
 def named_in_code(path):
     tree = ast.parse(open(path, encoding="utf-8").read())
     docs = set()
@@ -369,10 +476,9 @@ def do_ota_body(path):
 
 def source(R=None):
     body = do_ota_body(os.path.join(SRC, "ota_rollback_rehearsal.py"))
-    i_sel, i_before, i_post = (body.find("wican_reboot.hotspot_select()"), body.find("before = device_state("),
-                               body.find("post_ota("))
-    check("source: _do_ota builds the hotspot rejoin before the first page read and the POST",
-          0 <= i_sel < i_before < i_post, (i_sel, i_before, i_post))
+    i_first, i_post = body.find("phase_read(args.expect_device_id)"), body.find("post_ota(")
+    check("source: _do_ota's first read is phase_read (the hotspot rejoin), before the POST",
+          0 <= i_first < i_post and "device_state(" not in body, (i_first, i_post))
     check("source: _do_ota hands the rejoin to read_after", "read_after(args.expect_device_id, select)" in body)
     lines = named_in_code(os.path.join(SRC, "ota_rollback_rehearsal.py"))
     check("source: ota_rollback_rehearsal.py names /check_status in no code string", not lines, lines)
@@ -389,7 +495,7 @@ def main():
         check("the module loads", False, "%s: %s" % (type(e).__name__, e))
         print("\nFAIL, %d FAIL" % len(FAILS))
         return 1
-    for part in (bssid_cases, phone_cases, after_cases, unit_cases, state_cases, verify_cases, source):
+    for part in (bssid_cases, phone_cases, after_cases, unit_cases, state_cases, verify_cases, first_cases, source):
         try:
             part(R)
         except Exception as e:      # noqa: BLE001  a crash is this part's FAIL
