@@ -1,6 +1,7 @@
 """Mutants of the build checks' port step 1a changes (the stock code in vtrux/wican,
 2026-10-29) and step 1b's (the CAN port in vtrux/can_port and vtrux/twai_port, can.c gone,
-2026-10-31; m13-m20): each must make its test fail -- test_source_rows.py, test_switch_rows.py,
+2026-10-31; m13-m20) and the web server's move to vtrux/web_ota (shared tag 2026.12.04.5,
+2026-12-05; m21-m24): each must make its test fail -- test_source_rows.py, test_switch_rows.py,
 test_build_switches.py or test_refusal_tables.py. m00 is build_output.py and t01 the
 project's vtrux_checks.json as they were before the change (gen-inhibit/main a287e1c).
 Controls first: each test passes on an unmutated copy. The copies go under the worktree's
@@ -54,7 +55,7 @@ MUTANTS = [
     ("m05_probe_not_exempt", "build_output.py",
      "        if rel in allowed or rel == PROBE:", "        if rel in allowed:", SR),
     ("m06_wifi_from_main", "build_output.py",
-     "    wifi_c = os.path.join(wican, \"wifi_network.c\") if wican else None",
+     "    wifi_c = os.path.join(wifi_dir, \"wifi_network.c\") if wifi_dir else None",
      "    wifi_c = os.path.join(project_path(build_dir or os.path.join(REPO, \"build\")), \"main\", \"wifi_network.c\")", SR),
     ("m07_every_managed_component", "build_output.py",
      "            for n in names if isinstance(n, str)}",
@@ -95,6 +96,19 @@ MUTANTS = [
      # the RX loop's comment skip dropped (the WiFi loop's, with the same lines, is not)
      "                continue\n            if re.search(r\"rx_queue_len",
      "                pass\n            if re.search(r\"rx_queue_len", SR),
+    # the web server's move to vtrux/web_ota (shared tag 2026.12.04.5, 2026-12-05)
+    ("m21_wifi_from_wican_only", "build_output.py",
+     "    wifi_home = WEB_OTA if WEB_OTA in folders else WICAN", "    wifi_home = WICAN", SR),
+    ("m22_wifi_wican_rescues", "build_output.py",
+     "    wifi_home = WEB_OTA if WEB_OTA in folders else WICAN",
+     "    wifi_home = WEB_OTA if WEB_OTA in folders and os.path.exists(os.path.join(folders[WEB_OTA], "
+     "\"wifi_network.c\")) else WICAN", SR),
+    ("m23_bus_old_ota_caller", "build_output.py",
+     "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\"),",
+     "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"upload_post_handler\"),", SW),
+    ("m24_bus_both_ota_callers", "build_output.py",
+     "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\"),",
+     "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\", \"upload_post_handler\"),", SW),
 ]
 RT = "test_refusal_tables.py"
 MUTANTS += [

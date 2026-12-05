@@ -63,7 +63,7 @@ MUTANTS = [
      '    for cls, label in ((BS.TEST, "test-only switch"), (BS.STOCK, "stock feature off in this product")):',
      '    for cls, label in ((BS.TEST, "test-only switch"),):'),
     ("build_output.py", "the OTA handler allowed to bring the bus up",
-     '    "can_enable": ("apply_mode",),', '    "can_enable": ("apply_mode", "upload_post_handler"),'),
+     '    "can_enable": ("apply_mode",),', '    "can_enable": ("apply_mode", "wican_gate_begin"),'),
     ("build_output.py", "image markers ignored",
      '        hits = [m.decode("latin-1") for m in markers if m in img]', "        hits = []"),
     ("build_output.py", "an image row's detail does not name the switch",

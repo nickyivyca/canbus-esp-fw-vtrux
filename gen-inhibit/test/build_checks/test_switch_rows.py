@@ -19,7 +19,9 @@
 - the stock-feature rows (spec 3.2, 12.3 item 3; 2026-10-16): call_sites on
   synthetic objdump text in both line shapes, and stock_rows on synthetic symbol
   sets and call sites, each feature and each bus-state breach reaching its own
-  row. The real switch-on/switch-off builds are test_refusal_pairs.py's.
+  row. The real switch-on/switch-off builds are test_refusal_pairs.py's. Since the
+  web server's move to vtrux/web_ota (2026-12-05) the OTA handler's can_disable
+  is in vtrux/wican's begin hook, wican_gate_begin, not in upload_post_handler.
 """
 
 import os
@@ -250,7 +252,7 @@ DISASM = """
 42000108:\t0e2080ef          \tjal\tra,42000980 <can_disable>
 42000200 <gen_inhibit_task>:
 42000204:\tj\t42000980 <can_disable>
-42000300 <upload_post_handler>:
+42000300 <wican_gate_begin>:
 42000304:\tjalr\tra,-12(ra) # 42000980 <can_disable>
 42000308:\taddi\ta0,a0,256 # 42000900 <can_enable>
 42000900 <can_enable>:
@@ -260,7 +262,7 @@ DISASM = """
 42000984:\tret
 """
 PRODUCT_SITES = {"can_enable": {"apply_mode": 1},
-                 "can_disable": {"apply_mode": 1, "gen_inhibit_task": 1, "upload_post_handler": 1},
+                 "can_disable": {"apply_mode": 1, "gen_inhibit_task": 1, "wican_gate_begin": 1},
                  "can_flush_rx": {}, "can_send": {}}
 
 
@@ -268,14 +270,14 @@ def stock_checks():
     out = []
     s = BO.call_sites(DISASM, ("can_enable", "can_disable", "can_send"))
     out.append(("call_sites: jal, j and a commented jalr counted, by caller, in both line shapes",
-                s["can_disable"] == {"apply_mode": 1, "gen_inhibit_task": 1, "upload_post_handler": 1}))
+                s["can_disable"] == {"apply_mode": 1, "gen_inhibit_task": 1, "wican_gate_begin": 1}))
     out.append(("call_sites: a branch to <can_enable+0x10>, its own self-jump and an address taken (addi) are not call sites",
                 s["can_enable"] == {"apply_mode": 1}))
     out.append(("call_sites: a target never called is empty", s["can_send"] == {}))
     nm = "42000100 T apply_mode\n42000200 t gen_inhibit_task\n         U printf\n"
     out.append(("defined_symbols: defined names only", BO.defined_symbols(nm) == {"apply_mode", "gen_inhibit_task"}))
 
-    base = {"apply_mode", "gen_inhibit_task", "upload_post_handler", "can_enable", "can_disable", "app_main",
+    base = {"apply_mode", "gen_inhibit_task", "wican_gate_begin", "can_enable", "can_disable", "app_main",
             "wican_init", "wican_start"}
 
     def rows(defined=(), sites=None):
@@ -303,8 +305,11 @@ def stock_checks():
         out.append(("stock_rows: ... and the bus-state row", r[BO.BUS_STATE_ROW][0] is False))
     out.append(("stock_rows: the boot-enable row is the name vtrux/wican's table gives RealDash",
                 BO.REALDASH_ROW == "no boot-time bus enable at start-up"))
+    # the OTA handler's begin hook may tear the bus down, never bring it up; and since the
+    # web server's move to vtrux/web_ota (2026-12-05) the upload handler itself is no
+    # longer an allowed caller: its teardown goes through the hook
     for fn, caller in (("can_disable", "elm327_set_protocol"), ("can_enable", "mqtt_parse_data"),
-                       ("can_enable", "upload_post_handler")):
+                       ("can_enable", "wican_gate_begin"), ("can_disable", "upload_post_handler")):
         sites = dict(PRODUCT_SITES, **{fn: dict(PRODUCT_SITES[fn], **{caller: 1})})
         r = rows(sites=sites)
         out.append(("stock_rows: %s from %s fails the bus-state row, naming it" % (fn, caller),

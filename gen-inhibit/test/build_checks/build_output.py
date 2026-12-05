@@ -978,9 +978,14 @@ BUS_STATE_ROW = "bus state changed only by gen_inhibit and the OTA handler (ELF 
 # down or flush it, and the OTA handler takes it only through the worker (8.1 rows 4
 # and 8), so it may tear down but never bring up. Callers by function name, as
 # objdump reports them; can_flush_rx and can_send are not in the product image at all.
+# The OTA handler's teardown: since the web server's move to vtrux/web_ota (shared tag
+# 2026.12.04.5) the upload handler (upload_post_handler, web_ota.c) no longer calls
+# can_disable itself. It calls the begin hook vtrux/wican's config_server.c gives it
+# (.ota_begin = wican_gate_begin), and that hook calls can_disable after the worker's
+# go (spec 3.3, "Bus-owner callbacks"). Until that tag, upload_post_handler called it.
 BUS_STATE_CALLERS = {
     "can_enable": ("apply_mode",),
-    "can_disable": ("apply_mode", "gen_inhibit_task", "upload_post_handler"),
+    "can_disable": ("apply_mode", "gen_inhibit_task", "wican_gate_begin"),
 }
 BUS_STATE_ABSENT = ("can_flush_rx", "can_send")
 _FUNC_RE = re.compile(r"^[0-9a-f]+ <([^>]+)>:\s*$")
@@ -1654,7 +1659,8 @@ def check_prod_record(path, folder=None):
 
 
 WICAN = "vtrux/wican"     # the shared stock code (shared/wican), since port step 1a
-RXQ = "GEN_INHIBIT_RX_QUEUE_LEN"      # gen_inhibit.c, since port step 1b (was can.c's CAN_RX_QUEUE_LEN)
+WEB_OTA = "vtrux/web_ota"  # the web server and WiFi start-up, since shared tag 2026.12.04.5
+RXQ ="GEN_INHIBIT_RX_QUEUE_LEN"      # gen_inhibit.c, since port step 1b (was can.c's CAN_RX_QUEUE_LEN)
 RXQ_ROW = "%s >= 64" % RXQ
 
 
@@ -1684,14 +1690,19 @@ def check_source(build_dir=None):
     configuration in RAM -- the spec says "asserted, not assumed". This asserts
     it. Since port step 1a the WiFi start-up is the stock code's, wifi_network.c
     in vtrux/wican, read from the copy the image's build downloaded
-    (shared_folders()), as the partition row reads the board's.
+    (shared_folders()), as the partition row reads the board's. Since the web
+    server's move (shared tag 2026.12.04.5) wifi_network.c is vtrux/web_ota's:
+    when the project lists vtrux/web_ota, the row reads only its copy, and a
+    copy left in vtrux/wican does not rescue a missing one.
     """
     project = project_path(build_dir or os.path.join(REPO, "build"))
     gi_c = os.path.join(project, "main", "gen_inhibit.c")
     ms_py = os.path.join(PROJECT, "test", "gen_inhibit_host", "make_scenarios.py")
-    wican = shared_folders(project).get(WICAN)
-    wifi_c = os.path.join(wican, "wifi_network.c") if wican else None
-    wifi_rel = "%s's wifi_network.c" % WICAN
+    folders = shared_folders(project)
+    wifi_home = WEB_OTA if WEB_OTA in folders else WICAN
+    wifi_dir = folders.get(wifi_home)
+    wifi_c = os.path.join(wifi_dir, "wifi_network.c") if wifi_dir else None
+    wifi_rel = "%s's wifi_network.c" % wifi_home
 
     fw_depth = None
     if os.path.exists(gi_c):
@@ -1749,7 +1760,7 @@ def check_source(build_dir=None):
 
     if wifi_c is None or not os.path.exists(wifi_c):
         row("WiFi storage is RAM-only", None,
-            "no %s: %s" % (wifi_rel, "%s is not a shared component in %s" % (WICAN, BUILD_FILE)
+            "no %s: %s" % (wifi_rel, "%s is not a shared component in %s" % (wifi_home, BUILD_FILE)
                            if wifi_c is None else "no file at %s" % wifi_c), ref_missing=True)
     else:
         text = open(wifi_c, encoding="utf-8", errors="replace").read()
