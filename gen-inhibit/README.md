@@ -59,6 +59,11 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   `shared/twai_port` and `shared/diag` pins, and `shared/can_port` when
   `gi_core_pin` lists it, from `13d9022b`; with `test_wican_ref.py`, the
   implementor's self-test, not evidence).
+- `gen-inhibit/test/web_ota_uris/`: the image's URIs and methods at a
+  first start and at a restart, before and after the web server's move into
+  `vtrux/web_ota` (`shared/web_ota` N13's first item), with its can-fail.
+  The implementor's self-test, not evidence (gen-inhibit reviewer,
+  2026-12-05).
 - The Python reference in `gen-inhibit/tools/`: `sync.py`, `inhibit.py`,
   `models.py`, `test_core.py`, `vehicle_runner.py`,
   `test_vehicle_runner_root.py` (the implementor's self-test of where
