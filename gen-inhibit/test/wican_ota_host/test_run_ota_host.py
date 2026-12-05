@@ -17,8 +17,17 @@ shared/wican W12-W14). Gen-inhibit tester, 2026-11-23.
    uses are taken through what they use, a helper defined after it with a prototype,
    and the build succeeds; a function the fake declares, or one nothing calls, is not.
 
-    python3.13 -B test_run_ota_host.py [--wican DIR] [--prefix DIR]
---wican defaults to the pinned checkout, --prefix to ../shared-2026.11.04/shared/wican
+6. The web_ota move (2026-12-04): a component header's `#ifdef __cplusplus` blocks are
+   taken out and its typedef'd enum is taken for a handler in the .c after it; with
+   --wican alone the web_ota folder beside it is read if it has web_ota.c, else the
+   pre-move config_server.c; the default reads the "shared/web_ota" pin only where
+   gi_core_pin's check gives the web_ota folder beside the pinned wican, and a refusal
+   or a folder elsewhere is refused. In 1 and 3 the pinned run reads the moved layout,
+   so the planted defects are in web_ota.c.
+
+    python3.13 -B test_run_ota_host.py [--wican DIR] [--web-ota DIR] [--prefix DIR]
+--wican and --web-ota are found as run_ota_host.py finds them (default: the pinned
+checkout, both pins checked), --prefix defaults to ../shared-2026.11.04/shared/wican
 beside the worktree root. Exit 0 every check passes. Compiles in scratch/, removed.
 """
 import argparse
@@ -94,13 +103,20 @@ MUTANTS = [
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--wican")
+    ap.add_argument("--web-ota")
     ap.add_argument("--prefix", default=os.path.join(os.path.dirname(R.WORKTREE),
                                                      "shared-%s" % PREFIX_TAG, "shared", "wican"))
     a = ap.parse_args(argv)
     wican = R.wican_dir(a.wican)
+    try:
+        web_ota = R.web_ota_dir(a.web_ota, a.wican, wican)
+    except R.Refused as e:
+        check("the vtrux/web_ota folder is found", False, e)
+        return 1
+    check("the pinned run reads the moved layout (web_ota.h and web_ota.c)", web_ota is not None, wican)
 
     # 1 -- pinned
-    name, recs, rows, void = R.run(wican)
+    name, recs, rows, void = R.run(wican, web_ota=web_ota)
     v, failed = verdicts(rows)
     check("pinned: not void", void is None, void)
     check("pinned: W12 W13 W14 pass", v == {"W12": "PASS", "W13": "PASS", "W14": "PASS"}, (v, sorted(failed)))
@@ -120,8 +136,7 @@ def main(argv=None):
           ("W12", "write_fails") not in pfailed and ("W13", "timeouts3_x4") not in pfailed)
 
     # 3 -- planted mutants of the pinned text
-    with open(os.path.join(wican, "config_server.c"), encoding="utf-8", errors="replace") as f:
-        text = f.read()
+    text = R.source_text(wican, web_ota)
     for i, (mname, old, new, want) in enumerate(MUTANTS):
         if text.count(old) != 1:
             check("mutant %s: its text is in the handler once" % mname, False, "found %d" % text.count(old))
@@ -239,6 +254,110 @@ def main(argv=None):
             check("extract: %s handler refused" % label, False)
         except R.Refused as e:
             check("extract: %s handler refused" % label, True, e)
+
+    # 6 -- the web_ota move (2026-12-04)
+    header = ('#ifndef X_H\n#define X_H\n#ifdef __cplusplus\nextern "C" {\n#endif\n'
+              'typedef enum { HD_OK = 0, HD_BAD } hd_t;\n'
+              'hd_t hd_read(httpd_req_t *req);\n'
+              '#ifdef __cplusplus\n}\n#endif\n#endif\n')
+    stripped = R.header_items_text(header)
+    check("web_ota: a header's __cplusplus blocks are taken out, its items kept",
+          "extern" not in stripped and "typedef enum { HD_OK = 0, HD_BAD } hd_t;" in stripped, stripped)
+    body = ('struct file_server_data { char base_path[16]; char scratch[4096]; };\n'
+            'hd_t hd_read(httpd_req_t *req) { return HD_OK; }\n'
+            'static esp_err_t the_handler(httpd_req_t *req, bool *ok)\n{\n'
+            '    esp_ota_handle_t h; esp_ota_begin(esp_ota_get_next_update_partition(0), '
+            'OTA_WITH_SEQUENTIAL_WRITES, &h);\n'
+            '    if (hd_read(req) != HD_OK) { esp_ota_abort(h); return ESP_FAIL; }\n'
+            '    esp_ota_abort(h); return ESP_OK;\n}\n')
+    try:
+        hname, src = R.handler_source(stripped + "\n" + body)
+        check("web_ota: the header's enum is taken for the .c's handler", hname == "the_handler"
+              and "typedef enum { HD_OK = 0, HD_BAD } hd_t;" in src, src[:400])
+    except R.Refused as e:
+        check("web_ota: the header's enum is taken for the .c's handler", False, e)
+    try:
+        _, src_in = R.handler_source(header + "\n" + body)
+        check("web_ota: with the __cplusplus block left in, the header's enum is not taken "
+              "(so taking it out matters)", "HD_OK = 0" not in src_in, src_in[:400])
+    except R.Refused as e:
+        check("web_ota: with the __cplusplus block left in, the header's enum is not taken "
+              "(so taking it out matters)", True, e)
+    # file-scope static objects (shared/web_ota N15's restart gate and pending restart):
+    # one the handler uses is taken with its type, one it does not use is not, a prototype
+    # is not an object, and one the fake declares extern (xrestartTimer) is not taken
+    objs = ('struct file_server_data { char base_path[16]; char scratch[4096]; };\n'
+            'typedef enum { PN_NONE = 0, PN_IMAGE } pn_t;\n'
+            'static pn_t s_pend;\n'
+            'static const char *s_body = "x";\n'
+            'static int s_unused;\n'
+            'static TimerHandle_t xrestartTimer;\n'
+            'static int proto(void);\n'
+            'static esp_err_t the_handler(httpd_req_t *req, bool *ok)\n{\n'
+            '    esp_ota_handle_t h; esp_ota_begin(esp_ota_get_next_update_partition(0), '
+            'OTA_WITH_SEQUENTIAL_WRITES, &h);\n'
+            '    if (s_pend != PN_NONE || s_body == 0) { esp_ota_abort(h); return ESP_FAIL; }\n'
+            '    s_pend = PN_IMAGE; xTimerStart(xrestartTimer, 0);\n'
+            '    esp_ota_abort(h); return ESP_OK;\n}\n')
+    try:
+        _, src = R.handler_source(objs)
+        check("extract: the static objects the handler uses taken, with their type",
+              "static pn_t s_pend;" in src and 'static const char *s_body = "x";' in src
+              and "typedef enum { PN_NONE = 0, PN_IMAGE } pn_t;" in src, src[:500])
+        check("extract: an unused static, a prototype, and a static the fake declares extern not taken",
+              "s_unused" not in src and "proto" not in src and "static TimerHandle_t xrestartTimer" not in src,
+              src[:500])
+        try:
+            R.run("<in memory>", src_override=objs,
+                  work=os.path.join(R.WORKTREE, "scratch", "wican-ota-host", "%d_objs" % os.getpid()))
+            check("extract: the handler with its static objects builds", True)
+        except R.Refused as e:
+            check("extract: the handler with its static objects builds", False, e)
+    except R.Refused as e:
+        check("extract: static objects", False, e)
+    base = os.path.join(R.WORKTREE, "scratch", "wican-ota-host", "%d_layout" % os.getpid())
+    try:
+        for d in ("a/shared/wican", "b/shared/wican", "b/shared/web_ota"):
+            os.makedirs(os.path.join(base, d), exist_ok=True)
+        with open(os.path.join(base, "b", "shared", "web_ota", "web_ota.c"), "w") as f:
+            f.write("/* stand-in */\n")
+        wa, wb = os.path.join(base, "a", "shared", "wican"), os.path.join(base, "b", "shared", "wican")
+        check("web_ota: --wican alone with no web_ota beside it: the pre-move config_server.c",
+              R.web_ota_dir(None, wa, wa) is None)
+        check("web_ota: --wican alone with web_ota/web_ota.c beside it: that folder",
+              os.path.realpath(R.web_ota_dir(None, wb, wb)) ==
+              os.path.realpath(os.path.join(base, "b", "shared", "web_ota")))
+        check("web_ota: --web-ota DIR is taken as given", R.web_ota_dir("/x/web_ota", wa, wa) == "/x/web_ota")
+        import types
+        saved = sys.modules.get(R.CORE_NAME)
+        try:
+            g = types.ModuleType(R.CORE_NAME)
+            g.Refused = type("Refused", (Exception,), {})
+            for label, folder, ok in (("beside the pinned wican: taken", os.path.join(base, "b", "shared", "web_ota"), True),
+                                      ("in another checkout: refused", os.path.join(base, "a", "shared", "web_ota"), False)):
+                g.check = lambda start=None, component=None, _f=folder: {"folder": _f}
+                sys.modules[R.CORE_NAME] = g
+                try:
+                    got = R.web_ota_dir(None, None, wb)
+                    check("web_ota: the default, the checked pin's folder %s" % label, ok, got)
+                except R.Refused as e:
+                    check("web_ota: the default, the checked pin's folder %s" % label, not ok and "one checkout" in str(e), e)
+
+            def refuse(start=None, component=None):
+                raise g.Refused("stand-in refusal of %s" % component)
+            g.check = refuse
+            try:
+                R.web_ota_dir(None, None, wb)
+                check("web_ota: the default, a refused pin: refused", False)
+            except R.Refused as e:
+                check("web_ota: the default, a refused pin: refused", "stand-in refusal of shared/web_ota" in str(e), e)
+        finally:
+            if saved is not None:
+                sys.modules[R.CORE_NAME] = saved
+            else:
+                sys.modules.pop(R.CORE_NAME, None)
+    finally:
+        R.remove_tree(base)
 
     print("\n%s: %d failed" % ("PASS" if not FAILS else "FAIL", len(FAILS)))
     for f in FAILS:

@@ -16,9 +16,17 @@ Gen-inhibit tester, 2026-11-23, stage (b) batch 2.
    registration names, past a registration in a comment and one for another URI; none or
    two are refused.
 
+6. The web_ota move (2026-12-04): the pinned layout, the OTA upload and the multipart
+   reader in vtrux/web_ota's web_ota.c and car_data.json in vtrux/wican's config_server.c,
+   passes every row, and each planted defect of 3, made in that text, fails exactly as in
+   2026.11.23.2's.
+
     python3.13 -B test_run_upload_host.py [--wican DIR] [--prefix DIR]
+                                          [--moved-wican DIR] [--web-ota DIR]
 --wican defaults to ../shared-2026.11.23.2/shared/wican beside the worktree root, --prefix
-to ../shared-2026.11.23/shared/wican. Exit 0 every check passes. Builds in scratch/, removed.
+to ../shared-2026.11.23/shared/wican, --moved-wican and --web-ota to the pinned checkout's
+(found as run_ota_host.py finds them). Exit 0 every check passes. Builds in scratch/,
+removed.
 """
 import argparse
 import copy
@@ -114,8 +122,32 @@ def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument("--wican", default=os.path.join(root, "shared-%s" % TARGET_TAG, "shared", "wican"))
     ap.add_argument("--prefix", default=os.path.join(root, "shared-%s" % PREFIX_TAG, "shared", "wican"))
+    ap.add_argument("--moved-wican", help="the moved layout's vtrux/wican (default: the pinned one)")
+    ap.add_argument("--web-ota", help="the moved layout's vtrux/web_ota (default: the pinned one)")
     a = ap.parse_args(argv)
     sets = {}
+
+    # 1b -- the web_ota move (2026-12-04): the pinned layout, web_ota.h and web_ota.c then
+    # config_server.c, passes every row, and the planted defects below, made in that text
+    # (the multipart reader's in web_ota.c, car_data's refusal in config_server.c), fail
+    # as they do in 2026.11.23.2's
+    try:
+        mw = U.R.wican_dir(a.moved_wican)
+        mo = U.R.web_ota_dir(a.web_ota, a.moved_wican, mw)
+    except U.Refused as e:
+        mw, mo = None, None
+        check("moved layout: the vtrux/wican and vtrux/web_ota folders are found", False, e)
+    moved_text = None
+    if mw is not None:
+        check("moved layout: a vtrux/web_ota folder is read", mo is not None, mw)
+        if mo is not None:
+            names, recs, rows, void = U.run(mw, web_ota=mo)
+            check("moved layout: the handlers", names == ("upload_post_body", "upload_car_data_handler"), names)
+            check("moved layout: not void", void is None, void)
+            check("moved layout: every row passes", rows and not failed(rows), sorted(failed(rows)))
+            check("moved layout: 38 rows", len(rows) == 38, len(rows))
+            sets["moved"] = recs
+            moved_text = U.source_text(mw, mo)
 
     # 1 -- W16's code
     names, recs, rows, void = U.run(a.wican)
@@ -140,29 +172,33 @@ def main(argv=None):
 
     # 3 -- planted defects
     with open(os.path.join(a.wican, "config_server.c"), encoding="utf-8", errors="replace") as f:
-        text = f.read()
-    for i, (mname, old, new, want) in enumerate(MUTANTS + [UNBOUNDED]):
-        if text.count(old) != 1:
-            check("mutant %s: its text is in the file once" % mname, False, "found %d" % text.count(old))
-            continue
-        _, mrecs, mrows, mvoid = run_text(text.replace(old, new), "m%d" % i)
-        if isinstance(mvoid, str) and mvoid.startswith("REFUSED"):
-            check("mutant %s: builds" % mname, False, mvoid)
-            continue
-        sets["mutant " + mname] = mrecs
-        if want == "VOID":
-            check("mutant %s: VOID by the control" % mname, bool(mvoid) and "control" in mvoid, mvoid)
-            continue
-        check("mutant %s: not void" % mname, mvoid is None, mvoid)
-        got = failed(mrows)
-        if (mname, old, new, want) == UNBOUNDED:
-            check("mutant %s: fails at least %d rows" % (mname, len(want)), want <= got, sorted(want - got))
-            dets = [r[4] for r in mrows if r[3] is False]
-            check("mutant %s: each failure a read past the received bytes" % mname,
-                  dets and all("read past the received bytes" in d for d in dets), dets[:3])
-        else:
-            check("mutant %s: fails exactly the rows expected" % mname, got == want,
-                  "missing %s; extra %s" % (sorted(want - got), sorted(got - want)))
+        texts = [(TARGET_TAG, f.read())]
+    if moved_text is not None:
+        texts.append(("moved layout", moved_text))
+    for where, text in texts:
+        for i, (mname0, old, new, want) in enumerate(MUTANTS + [UNBOUNDED]):
+            mname = "%s (%s)" % (mname0, where)
+            if text.count(old) != 1:
+                check("mutant %s: its text is in the file once" % mname, False, "found %d" % text.count(old))
+                continue
+            _, mrecs, mrows, mvoid = run_text(text.replace(old, new), "m%d_%d" % (len(sets), i))
+            if isinstance(mvoid, str) and mvoid.startswith("REFUSED"):
+                check("mutant %s: builds" % mname, False, mvoid)
+                continue
+            sets["mutant " + mname] = mrecs
+            if want == "VOID":
+                check("mutant %s: VOID by the control" % mname, bool(mvoid) and "control" in mvoid, mvoid)
+                continue
+            check("mutant %s: not void" % mname, mvoid is None, mvoid)
+            got = failed(mrows)
+            if (mname0, old, new, want) == UNBOUNDED:
+                check("mutant %s: fails at least %d rows" % (mname, len(want)), want <= got, sorted(want - got))
+                dets = [r[4] for r in mrows if r[3] is False]
+                check("mutant %s: each failure a read past the received bytes" % mname,
+                      dets and all("read past the received bytes" in d for d in dets), dets[:3])
+            else:
+                check("mutant %s: fails exactly the rows expected" % mname, got == want,
+                      "missing %s; extra %s" % (sorted(want - got), sorted(got - want)))
 
     # 4 -- judge mutants
     def verdicts(mod, rs):

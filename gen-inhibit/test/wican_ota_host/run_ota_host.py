@@ -2,7 +2,8 @@
 """The OTA upload handler on the host: gen-inhibit spec 9.2 items 4-6 (shared/wican
 W12, W13, W14). Gen-inhibit tester, 2026-11-23, stage (b) batch 1.
 
-It takes the OTA handler, the one function of vtrux/wican's config_server.c that calls
+It takes the OTA handler, the one function of vtrux/web_ota's web_ota.c (until the
+web_ota move, vtrux/wican's config_server.c: below) that calls
 esp_ota_begin(), out of the component's file as it is, with the file-scope items it uses
 (#defines, the struct, helper functions, enums and typedefs, followed through: closure()),
 and compiles it on the host against fake_idf.c, a fake of the
@@ -23,12 +24,25 @@ the spec's words:
 The control: the complete upload must restart into the image, written byte for byte,
 or nothing is judged (VOID): a fake that cannot carry a good upload proves nothing.
 
-The component is the checkout of the tag firmware/main/idf_component.yml pins
-(../gen_inhibit_shim/wican_ref.py), or --wican DIR. Its pre-fix form, shared/main tag
-2026.11.04 (OTA_SIZE_UNKNOWN, 20 timeouts, no abort on a receive failure), is the
-can-fail: test_run_ota_host.py runs it and requires W12, W13 and W14 to fail there.
+THE WEB_OTA MOVE (2026-12-04, the gen-inhibit reviewer's request). The OTA upload left
+vtrux/wican's config_server.c for vtrux/web_ota's web_ota.c (shared/web_ota SPEC N7, which
+carries W12, W13, W14 and W16). The function that calls esp_ota_begin() is still the
+upload's body, upload_post_body(); the gate around it (N6, web_ota_register_gate()) is
+not in it. Its multipart start reader's enum is in web_ota.h now. So in the moved layout
+the text read is web_ota.h's file-scope items (its `#ifdef __cplusplus` blocks taken out)
+followed by web_ota.c, and the handler and its closure are found in that (source_text()).
 
-    python3.13 -B run_ota_host.py [--wican DIR] [--json OUT] [--no-sanitize]
+The component: by default the checkout of the tag firmware/main/idf_component.yml pins,
+moved layout only. vtrux/wican's folder comes from ../gen_inhibit_shim/wican_ref.py, and
+vtrux/web_ota's from gi_core_pin's check of the "shared/web_ota" pin, which must be beside
+it in the same checkout; until shared_pins.json has that entry the default run is
+refused. --web-ota DIR names a vtrux/web_ota folder. --wican DIR alone reads the web_ota
+folder beside it if there is one, else that folder's own config_server.c, the layout
+before the move. That pre-move form of shared/main tag 2026.11.04 (OTA_SIZE_UNKNOWN, 20
+timeouts, no abort on a receive failure) is the can-fail: test_run_ota_host.py runs it
+and requires W12, W13 and W14 to fail there.
+
+    python3.13 -B run_ota_host.py [--wican DIR] [--web-ota DIR] [--json OUT] [--no-sanitize]
 Exit 0 every row passes, 1 a row fails or the run is VOID, 2 refused (no component, no
 handler, no compiler). Writes only under the worktree's scratch/wican-ota-host/<pid>/,
 removed at the end.
@@ -158,7 +172,7 @@ def find_handler(text):
         defn_start = head_start + clean[head_start:op].index(head)
         hits.append((m.group(1), m.group(2), text[defn_start:cl + 1]))
     if len(hits) != 1:
-        raise Refused("%d functions call esp_ota_begin() in config_server.c; the harness takes exactly one"
+        raise Refused("%d functions call esp_ota_begin() in the source; the harness takes exactly one"
                       % len(hits))
     return hits[0]
 
@@ -200,7 +214,46 @@ def faked_names(header_paths):
             t = strip_c(f.read())
         names |= set(re.findall(r"\b([A-Za-z_]\w*)\s*\(", t))
         names |= {m.group(1) for m in re.finditer(r"#\s*define\s+([A-Za-z_]\w*)", t)}
+        # objects the fake declares extern (xrestartTimer): the source's own static one is
+        # not taken (2026-12-04, N15's file-scope state)
+        names |= set(re.findall(r"\bextern\b[^;(]*?\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*;", t))
     return names
+
+
+_OBJ_NAME = re.compile(r"\b([A-Za-z_]\w*)\s*(?:\[[^\]]*\]\s*)*$")
+
+
+def file_objects(text):
+    """[(start, "object", {name}, item text)] for file-scope `static` object definitions
+    with no braces, `static T name;` or `static T name = value;`, one declarator each.
+    Since shared/web_ota N15 (2026-12-04) the OTA upload reads file-scope state (the
+    restart gate, the pending restart); each case runs in its own process, so a static
+    starts at its initial value as on the device after boot. A prototype (a '(' before
+    any '=') is not an object."""
+    clean = blank_preprocessor(strip_c(text))
+    out = []
+    depth, start = 0, 0
+    for i, c in enumerate(clean):
+        if c == "{":
+            depth += 1
+        elif c == "}":
+            depth -= 1
+            if depth == 0:
+                start = i + 1
+        elif c == ";" and depth == 0:
+            stmt = clean[start:i]
+            s0 = start + (len(stmt) - len(stmt.lstrip()))
+            start = i + 1
+            st = stmt.strip()
+            if not st.startswith("static ") or "{" in stmt or "}" in stmt:
+                continue
+            decl = st.split("=", 1)[0]
+            if "(" in decl or "," in decl:
+                continue
+            m = _OBJ_NAME.search(decl.rstrip())
+            if m:
+                out.append((s0, "object", {m.group(1)}, text[s0:i + 1]))
+    return out
 
 
 def file_items(text):
@@ -243,8 +296,8 @@ def closure(text, defn, skip=(), faked=()):
     """The file-scope items the definition defn needs, followed through what they need
     in turn: [(start, kind, names, item text)] in file order. Functions named in skip
     (the handler itself) or declared by the fake (faked) are not taken."""
-    items = [it for it in file_items(text)
-             if not (it[1] == "function" and (it[2] & set(skip) or it[2] & set(faked)))]
+    items = [it for it in file_items(text) + file_objects(text)
+             if not (it[1] in ("function", "object") and (it[2] & set(skip) or it[2] & set(faked)))]
     by_name = {}
     for it in items:
         for n in it[2]:
@@ -270,6 +323,7 @@ def assemble(items):
         return t if t.lstrip().startswith("static") else "static " + t
     out = [it[3] for it in items if it[1] == "define"] + [""]
     out += [it[3] + "\n" for it in items if it[1] in ("struct", "enum", "union")]
+    out += [it[3] for it in items if it[1] == "object"] + [""]
     fns = [it for it in items if it[1] == "function"]
     for it in fns:
         clean = blank_preprocessor(strip_c(it[3]))
@@ -289,7 +343,7 @@ def handler_source(text):
     name, params, defn = find_handler(text)
     struct = find_struct(text)
     if "struct %s" % _STRUCT in defn and not struct:
-        raise Refused("the handler uses struct %s, which config_server.c does not define at file scope" % _STRUCT)
+        raise Refused("the handler uses struct %s, which the source does not define at file scope" % _STRUCT)
     items = closure(text, defn, skip=(name,), faked=faked_names(FAKE_HEADERS))
     nparams = len([p for p in params.split(",") if p.strip() and p.strip() != "void"])
     if nparams == 2:
@@ -388,6 +442,75 @@ def wican_dir(explicit):
     return p.stdout.strip()
 
 
+WEB_OTA = "shared/web_ota"
+CORE_PIN = os.path.join(WORKTREE, "gen-inhibit", "tools", "bench", "gi_core_pin.py")
+CORE_NAME = "_run_ota_host_gi_core_pin"     # its own name: no other gi_core_pin is taken
+
+
+def _same(a, b):
+    return os.path.normcase(os.path.realpath(a)) == os.path.normcase(os.path.realpath(b))
+
+
+def pinned_web_ota(wican):
+    """vtrux/web_ota's folder as gi_core_pin checks the "shared/web_ota" pin (loaded by
+    file under CORE_NAME), which must be the web_ota folder beside the checked wican."""
+    import importlib.util
+    gcp = sys.modules.get(CORE_NAME)
+    if gcp is None:
+        spec = importlib.util.spec_from_file_location(CORE_NAME, CORE_PIN)
+        gcp = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(gcp)
+        gcp = sys.modules.setdefault(CORE_NAME, gcp)
+    try:
+        folder = gcp.check(HERE, WEB_OTA)["folder"]
+    except gcp.Refused as e:
+        raise Refused("the %s pin is refused (gi_core_pin): %s" % (WEB_OTA, e))
+    want = os.path.join(os.path.dirname(wican), "web_ota")
+    if not _same(folder, want):
+        raise Refused("the %s pin's folder is %s, not %s beside the pinned vtrux/wican: "
+                      "both must come from one checkout" % (WEB_OTA, folder, want))
+    return folder
+
+
+def web_ota_dir(explicit_web_ota, explicit_wican, wican):
+    """The vtrux/web_ota folder to read, or None for the layout before the move: the one
+    named; with --wican alone the web_ota beside it if it has web_ota.c, else None;
+    by default the checked pin (pinned_web_ota)."""
+    if explicit_web_ota:
+        return explicit_web_ota
+    if explicit_wican:
+        beside = os.path.join(os.path.dirname(os.path.abspath(wican)), "web_ota")
+        return beside if os.path.isfile(os.path.join(beside, "web_ota.c")) else None
+    return pinned_web_ota(wican)
+
+
+_CPLUSPLUS = re.compile(r"^[ \t]*#[ \t]*ifdef[ \t]+__cplusplus\b.*?^[ \t]*#[ \t]*endif\b[^\n]*\n?",
+                        re.S | re.M)
+
+
+def header_items_text(text):
+    """A component header's text with its `#ifdef __cplusplus ... #endif` blocks taken
+    out, so their extern "C" { ... } does not hide its file-scope items."""
+    return _CPLUSPLUS.sub("", text)
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+    except OSError as e:
+        raise Refused("cannot read %s: %s" % (path, e))
+
+
+def source_text(wican, web_ota=None):
+    """The text the handler is taken from: web_ota.h's items, then web_ota.c (the moved
+    layout); or, with no web_ota, wican's config_server.c (the layout before the move)."""
+    if web_ota is None:
+        return _read(os.path.join(wican, "config_server.c"))
+    return (header_items_text(_read(os.path.join(web_ota, "web_ota.h"))) + "\n"
+            + _read(os.path.join(web_ota, "web_ota.c")))
+
+
 def remove_tree(path):
     def onerr(func, p, exc):
         try:
@@ -430,17 +553,9 @@ def build_and_run(src_text, work, sanitize=True):
     return records
 
 
-def run(wican, sanitize=True, work=None, src_override=None):
-    """(handler name, records, rows, void)."""
-    path = os.path.join(wican, "config_server.c")
-    if src_override is None:
-        try:
-            with open(path, encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except OSError as e:
-            raise Refused("cannot read %s: %s" % (path, e))
-    else:
-        text = src_override
+def run(wican, sanitize=True, work=None, src_override=None, web_ota=None):
+    """(handler name, records, rows, void). web_ota: the moved layout (source_text)."""
+    text = source_text(wican, web_ota) if src_override is None else src_override
     name, src = handler_source(text)
     work = work or os.path.join(WORKTREE, "scratch", "wican-ota-host", str(os.getpid()))
     try:
@@ -472,22 +587,28 @@ def crash_kind(stderr):
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--wican", help="vtrux/wican folder (default: the pinned checkout)")
+    ap.add_argument("--web-ota", help="vtrux/web_ota folder (default: the pinned checkout's; "
+                                      "with --wican alone, the one beside it if any)")
     ap.add_argument("--json", help="write the records and rows here")
     ap.add_argument("--no-sanitize", action="store_true")
     a = ap.parse_args(argv)
     try:
         wican = wican_dir(a.wican)
-        name, records, rows, void = run(wican, sanitize=not a.no_sanitize)
+        web_ota = web_ota_dir(a.web_ota, a.wican, wican)
+        name, records, rows, void = run(wican, sanitize=not a.no_sanitize, web_ota=web_ota)
     except Refused as e:
         print("REFUSED: %s" % e)
         return 2
-    print("vtrux/wican: %s" % wican)
+    if web_ota:
+        print("vtrux/web_ota: %s (web_ota.h, web_ota.c)" % web_ota)
+    else:
+        print("vtrux/wican: %s (config_server.c, the layout before the web_ota move)" % wican)
     print("handler: %s()" % name)
     for row, cname, ok, detail in rows:
         print("%-5s  %-7s  %-22s  %s" % ("REC" if ok is None else "PASS" if ok else "FAIL", row, cname, detail))
     if a.json:
         with open(a.json, "w", encoding="utf-8", newline="\n") as f:
-            json.dump({"wican": wican, "handler": name, "records": records,
+            json.dump({"wican": wican, "web_ota": web_ota, "handler": name, "records": records,
                        "rows": [list(r) for r in rows], "void": void}, f, indent=1)
     if void:
         print("VOID: %s" % void)

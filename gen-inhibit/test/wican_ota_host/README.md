@@ -78,9 +78,48 @@ cases come from the spec.
 
 Run against both the pinned tag and `2026.11.23.2` (2026-11-23): PASS each.
 
+## Since the web_ota move (2026-12-04)
+
+The gen-inhibit reviewer's request. The OTA upload left `vtrux/wican`'s
+`config_server.c` for `vtrux/web_ota`'s `web_ota.c` (shared/web_ota SPEC N7, which
+carries W12, W13, W14 and W16). The function that calls `esp_ota_begin()` is still the
+upload's body, `upload_post_body()`. The gate around it (N6, `web_ota_register_gate()`)
+is in the handler that calls it, not in it. The multipart start reader's enum is in
+`web_ota.h`. So in the moved layout the text read is `web_ota.h`'s file-scope items, its
+`#ifdef __cplusplus` blocks taken out, then `web_ota.c` (`source_text()`).
+
+Where the folders come from:
+- by default, the pinned checkout: `vtrux/wican` from `wican_ref.py`, and `vtrux/web_ota`
+  from `gi_core_pin`'s check of the `"shared/web_ota"` pin, which must be the `web_ota`
+  folder beside it. Until `firmware/shared_pins.json` has that entry, the default run is
+  refused;
+- `--web-ota DIR` names the folder;
+- `--wican DIR` alone reads the `web_ota` beside it if it has `web_ota.c`, else that
+  folder's `config_server.c`, the layout before the move (the can-fail tag
+  `2026.11.04`'s).
+
+From shared/web_ota N15 (the restart gates, `shared/web_ota/restart-gates-code`
+`718d2f48`), the upload reads file-scope state: the restart gate (`s_rgate`) and the
+pending restart (`s_pending`, `s_pending_image`). So the extraction also takes the
+file-scope `static` objects the handler uses, with no braces and one declarator each
+(`file_objects()`). It does not take one the fake declares `extern`, such as
+`xrestartTimer`. Each case runs in its own process, so each static starts at its initial
+value, as on the device after boot: no restart gate registered, the path W12-W14 judge.
+
+Checked from scratch, 2026-12-04: the records (17) and rows (36) of the pin
+`2026.12.04.4` (before the move), of `shared/web_ota/fixes` `5cdc6328` (the move and
+N11's fixes, since re-made) and of `restart-gates-code` `718d2f48` are equal.
+
+`test_run_ota_host.py` adds: the pinned run reads the moved layout, so its planted
+defects are made in `web_ota.c`; a header's `__cplusplus` blocks are taken out, and its
+enum is taken for the handler only then; the static objects the handler uses are taken
+and build, and an unused one, a prototype or one the fake declares are not; and the
+folder rules above, with a stand-in
+`gi_core_pin` for the default's refusal and its folder in another checkout.
+
 ```
-PYTHONDONTWRITEBYTECODE=1 python3.13 -B run_ota_host.py [--wican DIR] [--json OUT]
-PYTHONDONTWRITEBYTECODE=1 python3.13 -B test_run_ota_host.py [--wican DIR] [--prefix DIR]
+PYTHONDONTWRITEBYTECODE=1 python3.13 -B run_ota_host.py [--wican DIR] [--web-ota DIR] [--json OUT]
+PYTHONDONTWRITEBYTECODE=1 python3.13 -B test_run_ota_host.py [--wican DIR] [--web-ota DIR] [--prefix DIR]
 ```
 
 Run both in `build.slice` on madhouse (`systemd-run --user --scope
