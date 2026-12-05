@@ -757,7 +757,12 @@ static void applyVehicleMode(uint32_t t_ms) {
   // gate above already keeps from here): the record and the controller then
   // stay in the old mode. If the board's own frame cannot leave the
   // transmit buffer within 1 ms, the switch falls back to T4's teardown and
-  // an install in normal mode that switches again (T14).
+  // an install in normal mode that switches again (T14). With recovery
+  // never (vehicle_port.cpp), a switch that finds the controller bus-off
+  // when its 1 ms wait ends is refused the same way, with no fallback, so
+  // no teardown restarts the controller (T21, spec 2 B-7c). The queue's
+  // frames it removed go to onVehicleHeld(), as at a refused fallback; the
+  // frame in the transmit buffer stays the driver's.
   //
   // WITH THE PORT DOWN, set_mode ONLY RECORDS THE MODE, so this installs
   // it (spec D4, kept from before port step 2b). The port is down here
@@ -787,7 +792,8 @@ static void applyVehicleMode(uint32_t t_ms) {
                 want ? "LISTEN-ONLY" : "normal", (unsigned long)dt_us);
   } else {
     // Refused, which twai_port documents as legitimate while the driver is
-    // not running (T14), or a fallback's teardown was refused or its
+    // not running (T14), at the switch's start or, with recovery never,
+    // when its wait ends (T21), or a fallback's teardown was refused or its
     // reinstall failed. The core's wish stands and the
     // next pass tries again while the old mode is still recorded; until then
     // vehicleListenOnly() reports the mode the port records.
