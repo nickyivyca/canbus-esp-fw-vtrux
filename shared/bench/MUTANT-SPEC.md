@@ -39,7 +39,9 @@ Requirements are numbered U1 to U14. The numbers are stable.
   scope it declares, under a scratch root the caller gives (AGENTS.md,
   "Files and folders"). Nothing outside that copy is written: no fixed
   scratch names, no shared install folder, and no git state of the source
-  tree. The copy is removed after the mutant ends, pass or fail, unless the
+  tree. A `tree` copy may be a local git clone of the source at HEAD, so
+  that a killer that reads git history, such as a decode from the committed
+  DBC, can run in it. The copy is removed after the mutant ends, pass or fail, unless the
   keep switch is set. A copy that cannot be removed is printed with the
   reason.
 - **U5. A per-mutant command.** A mutant may give its own command, run in its
