@@ -30,7 +30,8 @@ THE LOADERS (LOADERS below):
     bench/gi_diag.py, bench/gi_paths.py, bench/gi_serial.py, bench/gi_wifi.py,
     bench/kvaser_bus.py, bench_ota_guard.py, ../test/build_checks/board_ref.py;
   - gi_core_pin by file under a name of the file's own: gi_vbus.py,
-    bench/canre_pin.py's core_pin();
+    bench/canre_pin.py's core_pin(), ../test/wican_ota_host/run_ota_host.py's
+    _core_pin() (2026-12-05, the gen-inhibit reviewer's item 3);
   - vtrux_pins by file: bench/canre_pin.py's _load();
   - gi_core_pin.checker(), which runs shared/tools' vtrux_build pin.py and
     digest.py from git as a private package: here the git read is a stand-in
@@ -241,6 +242,12 @@ LOADERS = [
     {"key": "canre_core_pin", "target": os.path.join(BENCH, "canre_pin.py"), "fn": "core_pin",
      "args": [], "name": "_canre_pin_gi_core_pin", "drop": [], "fake_git": False,
      "make": canre_core, "edits": (OWN_NOLOCK, OWN_FIRST)},
+    {"key": "run_ota_host", "fn": "_core_pin", "args": [],
+     "target": os.path.join(HERE, "..", "test", "wican_ota_host", "run_ota_host.py"),
+     "name": "_run_ota_host_gi_core_pin", "drop": [], "fake_git": False,
+     "make": lambda key: {"CORE_PIN": os.path.join(standin_dir(key, "gi_core_pin.py"),
+                                                   "gi_core_pin.py")},
+     "edits": (OWN_NOLOCK, OWN_FIRST)},
     {"key": "canre_load", "target": os.path.join(BENCH, "canre_pin.py"), "fn": "_load",
      "args": None, "name": "vtrux_pins", "drop": ["vtrux_pins.canre"], "fake_git": False,
      "make": lambda key: {}, "edits": (LOAD_NOLOCK, LOAD_FIRST)},
