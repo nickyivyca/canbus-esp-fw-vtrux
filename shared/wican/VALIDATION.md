@@ -278,3 +278,23 @@ The readings for W12 to W14 are of `shared/main` `2ab5be6d`,
   past the bytes received, and probably panics: a reboot, not stranding
   (reviewer's read of `2ab5be6d`, 2026-11-07).
 - **Status:** validated.
+
+### The move into `shared/web_ota` (W1, W2, W4, W5, W7, W8, W12 to W14, W16), 2026-12-04
+- **Basis:** user ruling, 2026-12-04, in the charge-interposer reviewer's
+  session: the web server, Wi-Fi bring-up and OTA become generic shared
+  code, owned by gen-inhibit, with no change in behaviour. The rows here
+  say where each part went; `shared/web_ota/VALIDATION.md` holds the
+  reasons for the moved rules.
+- **Status:** validated.
+
+### W17. The start-up log carries no password
+- **Basis:** user, Q24, 2026-12-04, in the gen-inhibit reviewer's session:
+  "all are fix", for the four defects the move survey found
+  (`shared/web_ota` N11).
+- **Reading** (`shared/main` `0c3f215d`): `config_server_init` logs the
+  whole `config.json` at INFO, passwords included (`config_server.c:2487`),
+  before `wican_start()` sets the log level to none (`wican.c:785`).
+  Test-only builds keep INFO, so their boot console prints the passwords.
+  This was the reason for the WiCAN console rule, lifted 2026-12-04 after
+  the WiCAN's factory reset.
+- **Status:** validated.
