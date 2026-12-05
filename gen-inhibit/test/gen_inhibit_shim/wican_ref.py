@@ -27,6 +27,11 @@ here: each folder is the one gi_core_pin checked.
 gi_core_pin is gen-inhibit/tools/bench/gi_core_pin.py of this file's git
 worktree, loaded by file under a name of its own (CORE_NAME), so a module
 another tool put in sys.modules as "gi_core_pin" is never taken for it.
+The load holds a lock of its own and puts the module in sys.modules only
+once it has run, so two threads never get it half loaded (the gen-inhibit
+reviewer's batch of 2026-12-04, as the harness's loaders since its
+load-race merge; test_wican_ref.py races it with
+gen-inhibit/tools/test_load_race.py).
 
 Prints the folder and exits 0, or names the refusal on stderr and exits 2.
 The Makefile's WICANDIR overrides it, e.g. in a copy of the project folder
@@ -40,6 +45,7 @@ import importlib.util
 import os
 import re
 import sys
+import threading
 
 sys.dont_write_bytecode = True      # gi_core_pin is loaded by file below
 
@@ -59,6 +65,8 @@ NEEDS = {"shared/wican": ("comm_server.h",),
          "shared/can_port": (os.path.join("include", "can.h"),),
          "shared/twai_port": ("twai_port.c", os.path.join("test", "twai_fake.c")),
          "shared/diag": ("diag_pack.c",)}
+
+_LOAD_LOCK = threading.RLock()     # core_pin(): one load at a time (test_load_race.py)
 
 _VERSION = re.compile(r"""^\s+version:\s*['"]?([^'"\s#]+)['"]?\s*(?:#.*)?$""")
 
@@ -103,27 +111,25 @@ def _worktree(start):
 
 def core_pin():
     """gi_core_pin, loaded by file from this file's git worktree as
-    CORE_NAME."""
-    mod = sys.modules.get(CORE_NAME)
-    if mod is not None:
-        return mod
-    wt = _worktree(HERE)
-    if wt is None:
-        raise WicanRefError("%s is in no git worktree, so the pinned checkout "
-                            "cannot be found" % HERE)
-    path = os.path.join(wt, *CORE_PIN)
-    if not os.path.isfile(path):
-        raise WicanRefError("the worktree %s has no %s, which checks the pins"
-                            % (wt, "/".join(CORE_PIN)))
-    spec = importlib.util.spec_from_file_location(CORE_NAME, path)
-    mod = importlib.util.module_from_spec(spec)
-    sys.modules[CORE_NAME] = mod
-    try:
+    CORE_NAME. It goes into sys.modules only once it has run, under
+    _LOAD_LOCK, so no thread gets it half loaded, and a load that raises
+    leaves nothing there (gen-inhibit/tools/test_load_race.py)."""
+    with _LOAD_LOCK:
+        mod = sys.modules.get(CORE_NAME)
+        if mod is not None:
+            return mod
+        wt = _worktree(HERE)
+        if wt is None:
+            raise WicanRefError("%s is in no git worktree, so the pinned checkout "
+                                "cannot be found" % HERE)
+        path = os.path.join(wt, *CORE_PIN)
+        if not os.path.isfile(path):
+            raise WicanRefError("the worktree %s has no %s, which checks the pins"
+                                % (wt, "/".join(CORE_PIN)))
+        spec = importlib.util.spec_from_file_location(CORE_NAME, path)
+        mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
-    except BaseException:
-        sys.modules.pop(CORE_NAME, None)
-        raise
-    return mod
+        return sys.modules.setdefault(CORE_NAME, mod)
 
 
 def components(gcp):
