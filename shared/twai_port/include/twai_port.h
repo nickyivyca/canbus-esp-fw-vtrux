@@ -200,7 +200,11 @@ twai_port_step_t twai_port_last_step(void);
  *      discard (T17).
  * To normal: reset mode, normal, REC written 0, read back, out of reset mode.
  * ESP_ERR_INVALID_STATE, with the record and the controller left in the old
- * mode, when the driver is not running (bus-off or recovering). If the
+ * mode, when the driver is not running (bus-off or recovering). With
+ * recovery never (T21), also when step 2's last status read finds it not
+ * running, whether the buffer emptied or the wait ran out: no fallback,
+ * since its teardown and install would recover the controller; only the
+ * queue's frames are removed, as for a refused fallback. If the
  * fallback's teardown is refused, its error, with the controller left in
  * normal mode and only the queue's frames removed. Each switch is reported
  * by twai_port_last_switch().
@@ -237,6 +241,11 @@ typedef struct {
                                  * driver still counted a frame to transmit */
     bool reinstalled;           /* the fallback ran: T4's teardown and an
                                  * install, then the switch again */
+    bool refused_bus_off;       /* refused, ESP_ERR_INVALID_STATE, because
+                                 * the driver was not running (bus-off or
+                                 * recovering): at the switch's start, or,
+                                 * with recovery never, when step 2 ended,
+                                 * with no fallback (T21) */
     /* T15 */
     uint32_t rec_written;       /* 128 into listen-only, 0 out of it */
     uint32_t rec_read_back;     /* the register read after the write */

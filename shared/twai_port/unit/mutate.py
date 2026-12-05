@@ -44,6 +44,9 @@ REABORT = ("        /* While the driver holds a frame, the abort again at each r
            "                                                 : twai_port_ll_buf_state())\n"
            "                    == TWAI_PORT_BUF_EMPTY;\n")
 
+# The wait's T21 read: whether the driver is still running (bus-off).
+BUSOFF_READ = "        *ended_bus_off = read && st.state != TWAI_STATE_RUNNING;\n"
+
 # (name, file, text, its replacement). Each text occurs once in its file.
 MUTANTS = [
     ("hook skipped when down", TP,
@@ -251,8 +254,8 @@ MUTANTS = [
      "        waited = esp_timer_get_time() - t0;\n        if (read && st.bus_error_count",
      "        (void)t0;\n        waited += SWITCH_ABORT_WAIT_STEP_US;\n        if (read && st.bus_error_count"),
     ("abort wait from the first status read", TP,
-     "    const int64_t t0 = esp_timer_get_time();\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + REABORT + "        waited = esp_timer_get_time() - t0;",
-     "    int64_t t0 = -1;\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + REABORT + "        const int64_t now = esp_timer_get_time();\n        if (t0 < 0) { t0 = now; }\n        waited = now - t0;"),
+     "    const int64_t t0 = esp_timer_get_time();\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + BUSOFF_READ + REABORT + "        waited = esp_timer_get_time() - t0;",
+     "    int64_t t0 = -1;\n    int64_t waited = 0;\n    bool gone = false;\n    bool buf_empty = false;\n    bool bus_error = false;\n    bool arb_lost = false;\n    for (;;)\n    {\n        const bool read = read_status(&st) == ESP_OK;\n" + BUSOFF_READ + REABORT + "        const int64_t now = esp_timer_get_time();\n        if (t0 < 0) { t0 = now; }\n        waited = now - t0;"),
     # The abort again during the wait (the user's ruling, 2026-11-29).
     ("no abort again in the wait", TP,
      "        buf_empty = ((read && st.msgs_to_tx > 0) ? twai_port_ll_reabort()\n",
@@ -349,6 +352,31 @@ MUTANTS = [
      "    s_forced++;\n", ""),
     ("arming never taken", TP,
      "        force_take(may_reinstall);\n", "        force_take(false);\n"),
+    # T21: with recovery never, no fallback for a controller found bus-off.
+    ("T21: bus-off when step 2 ends not refused", TP,
+     "        if (ended_bus_off && s_cfg.recovery == TWAI_PORT_RECOVERY_NEVER)",
+     "        if (0)"),
+    ("T21: refused with recovery auto too", TP,
+     "        if (ended_bus_off && s_cfg.recovery == TWAI_PORT_RECOVERY_NEVER)",
+     "        if (ended_bus_off)"),
+    ("T21: refusal falls back", TP,
+     "            rep.refused_bus_off = true;\n"
+     "            return switch_not_made(&rep, recorded, ESP_ERR_INVALID_STATE);",
+     "            rep.refused_bus_off = true;\n"
+     "            return switch_reinstall(&rep, recorded);"),
+    ("T21: refusal reported as a timeout", TP,
+     "            return switch_not_made(&rep, recorded, ESP_ERR_INVALID_STATE);",
+     "            return switch_not_made(&rep, recorded, ESP_ERR_TIMEOUT);"),
+    ("T21: the wait's last read not taken", TP,
+     "        *ended_bus_off = read && st.state != TWAI_STATE_RUNNING;\n", ""),
+    ("T21: step 2's first read not taken", TP,
+     "    *ended_bus_off = first_read && st.state != TWAI_STATE_RUNNING;",
+     "    *ended_bus_off = false;"),
+    ("T21: end refusal not flagged", TP,
+     "            rep.refused_bus_off = true;\n            return switch_not_made",
+     "            return switch_not_made"),
+    ("T21: start refusal not flagged", TP,
+     "        rep.refused_bus_off = true;     /* T21, before the wait */\n", ""),
 ]
 
 

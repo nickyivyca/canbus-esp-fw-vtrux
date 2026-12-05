@@ -711,13 +711,17 @@ static void force_done(void)
  * `recorded` is s_ring_n with sends refused. Fills held, head_aborted,
  * head_sent, abort_wait_us, abort_timed_out and driver_tx_stuck. Returns
  * false if the wait ran out; the frame in the buffer is then still in held.
+ * `ended_bus_off`: the step's last status read, the first one when there is
+ * no wait, found the driver not running (bus-off or recovering), for T21.
  */
 static bool switch_empty_buffer(twai_port_switch_report_t *rep,
-                                uint32_t recorded)
+                                uint32_t recorded, bool *ended_bus_off)
 {
     twai_status_info_t st;
     memset(&st, 0, sizeof(st));
-    uint32_t held = (read_status(&st) == ESP_OK) ? st.msgs_to_tx : 0u;
+    const bool first_read = read_status(&st) == ESP_OK;
+    *ended_bus_off = first_read && st.state != TWAI_STATE_RUNNING;
+    uint32_t held = first_read ? st.msgs_to_tx : 0u;
     const uint32_t bus_errors_before = st.bus_error_count;
     const uint32_t arb_lost_before = st.arb_lost_count;
     const uint32_t tec_before = st.tx_error_counter;
@@ -759,6 +763,7 @@ static bool switch_empty_buffer(twai_port_switch_report_t *rep,
     for (;;)
     {
         const bool read = read_status(&st) == ESP_OK;
+        *ended_bus_off = read && st.state != TWAI_STATE_RUNNING;
         /* While the driver holds a frame, the abort again at each read with
          * TS = 0 (twai_port_ll_reabort()); with TS = 1, the wait. */
         buf_empty = ((read && st.msgs_to_tx > 0) ? twai_port_ll_reabort()
@@ -931,6 +936,7 @@ static esp_err_t kept_switch(can_port_mode_t to, bool may_reinstall)
     if (err == ESP_OK && st.state != TWAI_STATE_RUNNING)
     {
         err = ESP_ERR_INVALID_STATE;    /* bus-off or recovering */
+        rep.refused_bus_off = true;     /* T21, before the wait */
     }
     if (err != ESP_OK)
     {
@@ -951,7 +957,18 @@ static esp_err_t kept_switch(can_port_mode_t to, bool may_reinstall)
 #if defined(TWAI_PORT_FORCE_FALLBACK) && TWAI_PORT_FORCE_FALLBACK
         force_take(may_reinstall);
 #endif
-        if (!switch_empty_buffer(&rep, recorded))
+        bool ended_bus_off = false;
+        const bool emptied = switch_empty_buffer(&rep, recorded, &ended_bus_off);
+        /* T21: with recovery never, a controller found bus-off when step 2
+         * ends refuses the switch, whether the buffer emptied or not, and
+         * nothing falls back: the fallback's teardown and install would
+         * recover it. The switch is not made, as for a refused fallback. */
+        if (ended_bus_off && s_cfg.recovery == TWAI_PORT_RECOVERY_NEVER)
+        {
+            rep.refused_bus_off = true;
+            return switch_not_made(&rep, recorded, ESP_ERR_INVALID_STATE);
+        }
+        if (!emptied)
         {
             return may_reinstall
                    ? switch_reinstall(&rep, recorded)

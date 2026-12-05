@@ -937,7 +937,143 @@ static void case_switch_refused_bus_off(void)
     CHECK(twai_port_mode() == CAN_PORT_MODE_NORMAL && !s_tx_block);
     twai_port_switch_report_t r = last();
     CHECK(r.seq == 1 && r.result == ESP_ERR_INVALID_STATE);
+    CHECK(r.refused_bus_off && !r.reinstalled);     /* T21, before the wait */
     CHECK(s_count.tx_discarded_switch == 0);
+}
+
+/* As up(), with the bus-off recovery given (T2). */
+static void up_recovery(twai_port_recovery_t rec)
+{
+    twai_port_config_t c;
+    twai_port_config_defaults(&c);
+    c.on_install_fail = TWAI_PORT_INSTALL_FAIL_REPORT;
+    c.kept_driver_switch = true;
+    c.switch_discard = on_discard;
+    c.mode = CAN_PORT_MODE_NORMAL;
+    c.recovery = rec;
+    CHECK(twai_port_setup(&c) == ESP_OK);
+    CHECK(twai_port_install() == ESP_OK);
+    clear_log();
+}
+
+/* T21, before the wait, with recovery auto too: refused, no fallback. */
+static void case_t21_before_wait_auto(void)
+{
+    up_recovery(TWAI_PORT_RECOVERY_AUTO);
+    send_ids(0x10, 2);
+    clear_log();
+    const twai_status_info_t seq[] = { st(TWAI_STATE_BUS_OFF, 2) };
+    stub_status(1, seq);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    CHECK_CALLS("status");
+    twai_port_switch_report_t r = last();
+    CHECK(r.result == ESP_ERR_INVALID_STATE && r.refused_bus_off && !r.reinstalled);
+    CHECK(s_count.switch_fallbacks == 0 && s_count.bring_ups == 1);
+}
+
+/* T21, when the wait ends: running at the switch's start, then bus-off
+ * through step 2. The driver never lets the head go (no transmit interrupt
+ * at bus-off), so the wait runs out. With recovery never: refused, no
+ * fallback, no teardown, no reset mode; the queue's frames removed and
+ * handed back, the head kept by the driver, as for a refused fallback. */
+static void case_t21_bus_off_when_wait_ends(void)
+{
+    up(CAN_PORT_MODE_NORMAL);       /* the defaults: recovery never */
+    CHECK(s_cfg.recovery == TWAI_PORT_RECOVERY_NEVER);
+    send_ids(0x20, 3);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 3),      /* the start: running */
+        st(TWAI_STATE_BUS_OFF, 3),      /* step 2 and every read of the wait */
+    };
+    stub_status(2, seq);
+    stub_twai_dev.status = ST_TS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    twai_port_switch_report_t r = last();
+    CHECK(r.seq == 1 && r.result == ESP_ERR_INVALID_STATE);
+    CHECK(r.refused_bus_off && !r.reinstalled && r.abort_timed_out);
+    CHECK(r.abort_wait_us == SWITCH_ABORT_WAIT_MAX_US);
+    CHECK(stub_count("uninstall") == 0 && stub_count("install") == 0);
+    CHECK(stub_count("stop") == 0 && stub_count("start") == 0);
+    CHECK(stub_count("recovery") == 0);
+    CHECK(stub_twai_dev.enter_reset_cmds == 0 && stub.n_standby == 0);
+    CHECK(s_installed && twai_port_mode() == CAN_PORT_MODE_NORMAL && !s_tx_block);
+    CHECK(s_count.switch_fallbacks == 0 && s_count.bring_ups == 1);
+    CHECK(r.held == 2 && s_count.tx_discarded_switch == 2);
+    CHECK(s_seen == 2 && s_seen_id[0] == 0x21 && s_seen_id[1] == 0x22);
+    CHECK(s_tx_failed_skip == 0 && s_count.tx_discarded_teardown == 0);
+#if TWAI_PORT_FORCE_FALLBACK
+    CHECK(twai_port_forced_fallbacks() == 0);
+#endif
+}
+
+/* The same with recovery auto: T21 does not apply, and the wait that runs
+ * out falls back as T14 says. */
+static void case_t21_auto_still_falls_back(void)
+{
+    up_recovery(TWAI_PORT_RECOVERY_AUTO);
+    send_ids(0x20, 3);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 3),
+        st(TWAI_STATE_BUS_OFF, 3),
+    };
+    stub_status(2, seq);
+    stub_twai_dev.status = ST_TS;
+    (void)twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY);
+    twai_port_switch_report_t r = last();
+    CHECK(r.reinstalled && !r.refused_bus_off);
+    CHECK(s_count.switch_fallbacks == 1);
+}
+
+/* T21 when the wait ends with the buffer emptied: the last read finds no
+ * frame held and the buffer free, but the controller bus-off. With recovery
+ * never: refused all the same, and no reset mode. */
+static void case_t21_bus_off_buffer_emptied(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    send_ids(0x30, 1);
+    clear_log();
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 1),      /* the start */
+        st(TWAI_STATE_RUNNING, 1),      /* step 2's count */
+        st(TWAI_STATE_BUS_OFF, 0),      /* the wait's read: gone, bus-off */
+    };
+    stub_status(3, seq);
+    stub_twai_dev.status = ST_TBS;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    twai_port_switch_report_t r = last();
+    CHECK(r.result == ESP_ERR_INVALID_STATE && r.refused_bus_off);
+    CHECK(!r.reinstalled && !r.abort_timed_out);
+    CHECK(stub_twai_dev.enter_reset_cmds == 0 && stub_count("uninstall") == 0);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_NORMAL && !s_tx_block);
+    CHECK(s_count.switch_fallbacks == 0);
+}
+
+/* T21 with nothing held, so no wait: step 2's one read finds the
+ * controller bus-off. With recovery never: refused, no reset mode. With
+ * recovery auto the switch goes on, as before T21. */
+static void case_t21_bus_off_nothing_held(void)
+{
+    up(CAN_PORT_MODE_NORMAL);
+    const twai_status_info_t seq[] = {
+        st(TWAI_STATE_RUNNING, 0),
+        st(TWAI_STATE_BUS_OFF, 0),
+    };
+    stub_status(2, seq);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_ERR_INVALID_STATE);
+    CHECK_CALLS("status status clear_tx");
+    twai_port_switch_report_t r = last();
+    CHECK(r.refused_bus_off && r.held == 0 && !r.reinstalled);
+    CHECK(stub_twai_dev.enter_reset_cmds == 0);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_NORMAL && !s_tx_block);
+
+    reset();
+    up_recovery(TWAI_PORT_RECOVERY_AUTO);
+    stub_status(2, seq);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(!last().refused_bus_off);
+    CHECK(twai_port_mode() == CAN_PORT_MODE_LISTEN_ONLY);
 }
 
 /* A change to or from no-ACK self-test is still T4's teardown and install. */
@@ -1294,6 +1430,11 @@ int main(void)
         { "switch_abort_wait_elapsed_freed", case_switch_abort_wait_elapsed_freed },
         { "switch_to_normal", case_switch_to_normal },
         { "switch_refused_bus_off", case_switch_refused_bus_off },
+        { "t21_before_wait_auto", case_t21_before_wait_auto },
+        { "t21_bus_off_when_wait_ends", case_t21_bus_off_when_wait_ends },
+        { "t21_auto_still_falls_back", case_t21_auto_still_falls_back },
+        { "t21_bus_off_buffer_emptied", case_t21_bus_off_buffer_emptied },
+        { "t21_bus_off_nothing_held", case_t21_bus_off_nothing_held },
         { "no_ack_is_t4", case_no_ack_is_t4 },
         { "counters_from_registers", case_counters_from_registers },
         { "ring_wraps", case_ring_wraps },
