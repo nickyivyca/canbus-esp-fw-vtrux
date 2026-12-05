@@ -28,7 +28,11 @@ folders. The rules:
      esp_driver_rmt (the six 2a variants' builds at fab7313, 2026-11-04). So
      their presence shows nothing either way; the source rule carries them.
      --can-fail checks that the exclusion is deliberate: on the real ELF,
-     rgbLedWrite is present and the rule still passes.
+     rgbLedWrite is present and the rule still passes. From the Arduino
+     removal (spec 9, "no Arduino component", 2026-12-05) no build has the
+     core, so on a build with no Arduino component (none named *arduino*
+     in project_description.json) the control is the other way round:
+     rgbLedWrite must be absent, which shows the core is gone.
   2. Sources: the project's own components (each component folder inside
      the project folder and not in managed_components/; firmware/main for
      the interposer), every C, C++ and header file, with comments and string
@@ -55,7 +59,8 @@ folders. The rules:
 
 --can-fail copies the build's ELF, source folders and board_pins.h into this
 run's scratch folder and judges the copy unchanged (it must PASS, with
-rgbLedWrite in its ELF: the control above), then with each of: a function
+rgbLedWrite in its ELF on a build with the Arduino core and absent on one
+without: the control above), then with each of: a function
 symbol renamed in the ELF's string table to board_led, neopixelWrite,
 led_strip_new_rmt_device, and the mangled _ZN3Led9board_ledEv; one source
 line per source-rule name and form (a call or a use of each); a port pin set
@@ -110,6 +115,8 @@ SYM_PREFIXES = ("led_strip_",)
 SYM_NAMES = ("neopixelWrite", "board_led")
 # present in every 2a build through the Arduino core's GPIO object, so not
 # rule 1's (the docstring); --can-fail's control requires this one present
+# on a build with the Arduino core, and absent on a build without it (the
+# Arduino removal, spec 9)
 CORE_SYMBOL = "rgbLedWrite"
 
 SRC_EXT = (".c", ".cc", ".cpp", ".cxx", ".h", ".hh", ".hpp", ".hxx", ".ino")
@@ -308,7 +315,8 @@ def _fwd(s):
 
 
 def build_inputs(folder):
-    """{"elf", "sources": [dirs], "board_pins"} of a build folder."""
+    """{"elf", "sources": [dirs], "board_pins", "arduino"} of a build folder;
+    "arduino": a component named *arduino* is in the build."""
     p = os.path.join(folder, "project_description.json")
     try:
         with open(p, encoding="utf-8") as f:
@@ -335,7 +343,8 @@ def build_inputs(folder):
         raise Refused("%s: %d components with include/board_pins.h (%s), not 1"
                       % (p, len(boards), ", ".join(boards)))
     return {"elf": elf, "sources": own, "board_pins": os.path.join(boards[0], "include",
-                                                                   "board_pins.h")}
+                                                                   "board_pins.h"),
+            "arduino": any("arduino" in name.lower() for name in info)}
 
 
 def judge(inp):
@@ -364,7 +373,7 @@ def _copy_inputs(inp, dst):
         srcs.append(t)
     pins = os.path.join(dst, "board_pins.h")
     shutil.copyfile(inp["board_pins"], pins)
-    return {"elf": elf, "sources": srcs, "board_pins": pins}
+    return {"elf": elf, "sources": srcs, "board_pins": pins, "arduino": inp["arduino"]}
 
 
 def _rename_symbol(elf, new):
@@ -461,7 +470,7 @@ def can_fail(inp, base):
             passed = all(ok for ok, _ in lines)
             good = passed == want
             bad += not good
-            if kind is None:
+            if kind is None and c["arduino"]:
                 core = has_symbol(c["elf"], CORE_SYMBOL)
                 bad += not core
                 print("%s control: %s is in the ELF%s" % (
@@ -469,6 +478,13 @@ def can_fail(inp, base):
                     " and rule 1 passes all the same" if core else
                     " -- ABSENT, so this run does not show the exclusion is deliberate"),
                       flush=True)
+            elif kind is None:
+                core = has_symbol(c["elf"], CORE_SYMBOL)
+                bad += core
+                print("%s control: no Arduino component, and %s is %s" % (
+                    "FAIL  " if core else "ok    ", CORE_SYMBOL,
+                    "in the ELF -- the core's symbol without the core" if core else
+                    "not in the ELF, as it must not be"), flush=True)
             print("%s %s%s: %s" % ("ok    " if good else "FAIL  ", label, note,
                                    ("passes" if passed else "fails")
                                    + ("" if good else " -- wanted it to %s; %s" % (
@@ -725,7 +741,7 @@ STANDIN_SYMS = ("app_main", "setup", "loop", "board_can_kind", "twai_driver_inst
                 "rgbLedWrite", "rmtInit", "rmtWrite", "rmt_new_tx_channel")
 
 
-def _standin(folder, syms=STANDIN_SYMS):
+def _standin(folder, syms=STANDIN_SYMS, arduino=True):
     proj = os.path.join(folder, "proj")
     build = os.path.join(proj, "build", "bridge")
     main = os.path.join(proj, "main")
@@ -745,7 +761,13 @@ def _standin(folder, syms=STANDIN_SYMS):
                    "build_component_info": {
                        "main": {"dir": _fwd(main)},
                        "vtrux__x2": {"dir": _fwd(x2)},
-                       "esp_driver_rmt": {"dir": _fwd(os.path.join(folder, "idf", "rmt"))}}}, f)
+                       "esp_driver_rmt": {"dir": _fwd(os.path.join(folder, "idf", "rmt"))},
+                       # a 2a build's Arduino core; arduino=False leaves it
+                       # out (the Arduino removal, spec 9)
+                       **({"espressif__arduino-esp32": {
+                           "dir": _fwd(os.path.join(proj, "managed_components",
+                                                    "espressif__arduino-esp32"))}}
+                          if arduino else {})}}, f)
     return build
 
 
@@ -822,6 +844,22 @@ def self_test():
               % CORE_SYMBOL, flush=True)
         expect("--can-fail without %s in the ELF is WRONG" % CORE_SYMBOL,
                can_fail(inp, "no-led-self-canfail"), 1)
+        # a build with no Arduino component (the Arduino removal, spec 9):
+        # the control wants rgbLedWrite absent
+        no_core = [s for s in STANDIN_SYMS if s not in ("rgbLedWrite", "rmtInit", "rmtWrite")]
+        nb = _standin(os.path.join(work, "no-arduino"), syms=no_core, arduino=False)
+        ninp = build_inputs(nb)
+        expect("a build with no Arduino component reads arduino=False", ninp["arduino"], False)
+        expect("the build with the Arduino component reads arduino=True", inp["arduino"], True)
+        print("-- --can-fail on a build with no Arduino component (its control must pass):",
+              flush=True)
+        expect("--can-fail with no Arduino component and no %s passes" % CORE_SYMBOL,
+               can_fail(ninp, "no-led-self-canfail"), 0)
+        write_elf(ninp["elf"], no_core + [CORE_SYMBOL])
+        print("-- the same with %s in the ELF (its control must say WRONG):" % CORE_SYMBOL,
+              flush=True)
+        expect("--can-fail with no Arduino component but %s in the ELF is WRONG"
+               % CORE_SYMBOL, can_fail(ninp, "no-led-self-canfail"), 1)
         for label, fn, want in (
                 ("a mutant build without board_led in the ELF is not caught",
                  lambda: write_elf(inp["elf"], list(STANDIN_SYMS)), False),

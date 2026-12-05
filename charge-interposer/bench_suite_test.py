@@ -954,7 +954,12 @@ def test_suites():
     #      each plain and with --can-fail (item V; the reviewer, 2026-12-05)
     # 361: b-bridge/watchdog and bench_watchdog's self-test and can-fail
     #      (spec 9 "Bridge watchdog"; the reviewer's item B, 2026-12-05)
-    assert len(seen) == 361, "checks across the suites: %d" % len(seen)
+    # 364: b-bridge/usb-lines and bench_usb_lines's self-test and can-fail
+    #      (spec 8.3 on the ESP-IDF console; the reviewer's item 3 for the
+    #      Arduino removal, 2026-12-05)
+    # 365: board-io-host-mutations, the can-fail of host_bridge's board_io.h
+    #      stand-in (the Arduino removal, 2026-12-05)
+    assert len(seen) == 365, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in

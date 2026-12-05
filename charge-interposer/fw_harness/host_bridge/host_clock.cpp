@@ -5,9 +5,6 @@
 #include "test/mcp_fake_idf.h"
 
 namespace {
-uint8_t g_pins[64];
-bool g_pins_set = false;
-
 int64_t mcpNowUs(void* ctx) {
   (void)ctx;
   return (int64_t)mcp_fake_now_us();
@@ -39,29 +36,3 @@ void joinTwai() {
 }
 
 }  // namespace hostclock
-
-// Arduino's pin calls (Arduino.h): a plain level per pin, high until
-// written. Since the charger port's adoption no chip is behind any pin:
-// the port reaches the MCP2515 fake through the ESP-IDF SPI and GPIO calls
-// the fake answers.
-namespace hostpins {
-
-void mode(uint8_t pin, uint8_t m) {
-  (void)pin;
-  (void)m;
-}
-
-uint8_t get(uint8_t pin) {
-  if (!g_pins_set) return 1;
-  return pin < sizeof(g_pins) ? g_pins[pin] : 1;
-}
-
-void set(uint8_t pin, uint8_t level) {
-  if (!g_pins_set) {
-    for (unsigned i = 0; i < sizeof(g_pins); i++) g_pins[i] = 1;
-    g_pins_set = true;
-  }
-  if (pin < sizeof(g_pins)) g_pins[pin] = level;
-}
-
-}  // namespace hostpins
