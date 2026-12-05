@@ -49,6 +49,8 @@ of 2026-12-04. It is modelled on `shared/x2_test_images`.
   (`shared/bench`), to the WiCAN's port resolved by its USB identifiers,
   never the X2's. The bench gives the WiCAN USB and fixed power (user,
   2026-12-04).
+- The tools that carry out W6, W7 and W9 are `shared/test_image_tools`'s
+  (its I3 and I5; user, 2026-12-05).
 - **W10. The WiCAN's settings survive.** The image uses the board's
   partition table. The stock WiCAN keeps its settings in `config.json` on
   the SPIFFS `storage` partition, and mounts that partition with
