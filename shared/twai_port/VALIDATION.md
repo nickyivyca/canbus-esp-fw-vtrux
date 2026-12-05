@@ -491,3 +491,13 @@ verification"; charge-interposer reviewer, 2026-10-31).
   outside the port.
 - **Counted apart** (T7), so a forced fallback is never read as a real one.
 - **Status:** validated.
+
+### T21. No recovery means none
+- **Basis:** user ruling, 2026-12-04, on the charge-interposer reviewer's
+  draft. The interposer's spec 2 B-7c keeps its vehicle port bus-off until
+  the board restarts, with recovery set to never (T2). The interposer's
+  implementor found the gap (2026-12-04): if the controller goes bus-off
+  during T17's 1 ms wait, T14's fallback tears the driver down and installs
+  it again, and that recovers the port. A teardown and install of a
+  bus-off port in a T4 mode change recovers it the same way.
+- **Status:** validated.

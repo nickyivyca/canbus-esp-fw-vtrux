@@ -25,7 +25,7 @@ gen-inhibit reviewer's read. T16 is held (see T16).
   split"), `shared/can_port/SPEC.md` and
   `shared/boards/SPEC.md`.
 
-Requirements are numbered T1 to T19. The numbers are stable.
+Requirements are numbered T1 to T21. The numbers are stable.
 
 - **T1. One component.** `shared/twai_port/` is one ESP-IDF component,
   `vtrux/twai_port`, in C on ESP-IDF APIs only (port plan goal 15). It is
@@ -252,3 +252,9 @@ Requirements are numbered T1 to T19. The numbers are stable.
   takes, on a bench that cannot cause one. It is compiled in only when its
   build switch is set, and never into a release image (`shared/tools` R20)
   (added 2026-12-03, user).
+- **T21. No recovery means none.** If the port is set up never to recover
+  from bus-off (T2), it never reinstalls a controller that is bus-off. A
+  kept-driver switch (T14) that finds the controller bus-off, before its
+  wait or when the wait ends, is refused and reported, and does not fall
+  back. A mode change (T4) of a bus-off port is refused the same way. The
+  bus-off lasts until the chip restarts (added 2026-12-04, user).
