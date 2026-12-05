@@ -75,6 +75,11 @@ LEAD_S = 2.0
 # diagnosed. The kvaser_usb measurement the same day (run 3): the Kvaser's
 # software stamps come two per 1 ms USB frame, 0.32-1.39 ms after the send
 # call, so a frame is placed against a switch to about 1.4 ms.
+# spec 12 "2.3" (user, 2026-12-03): a switch may lose 1 vehicle frame; how
+# many switches used that allowance, recorded on every verdict
+ALLOW_FIG = ("FIGURE switches that lost 1 identifier frame (spec 12 \"2.3\" "
+             "allows 1 a switch): %d of %d listen-only -> normal, %d of %d "
+             "normal -> listen-only")
 QUANT_LINE = ("FIGURE (recorded, not judged): the Kvaser's stamps on kvaser_usb "
               "are software stamps quantised by its 1 ms USB frames, so a frame's "
               "place against a switch is known to about 1.4 ms, about 3 identifier "
@@ -141,15 +146,18 @@ def analyse(veh, chg, serial, starts, stops, phases, dumps, more_starts=()):
     for kind, ts in (("listen-only -> normal", normals),
                      ("normal -> listen-only", listens)):
         lost_total, frames_total = 0, 0
+        per = []
         for i, t in enumerate(ts):
             n, lost = window_loss(t)
             frames_total += n
             lost_total += len(lost)
+            per.append(len(lost))
             (rows_n if kind.endswith("normal") else rows_l).append(
                 "  %-22s #%2d host %.4f: %d identifier frame(s) within +/-5 ms, "
                 "%d never received%s" % (kind, i + 1, t, n, len(lost),
                                          (" (seq %s)" % lost[:4]) if lost else ""))
         summ[kind] = (len(ts), frames_total, lost_total)
+        summ["per_switch " + kind] = per
     out.append("switches: %d listen-only -> normal (at each start's first "
                "filler echo), %d normal -> listen-only (the board's event "
                "line, host offset %s s from %d start pairs); switch times "
@@ -200,17 +208,24 @@ KINDS = ("listen-only -> normal", "normal -> listen-only")
 
 
 def judge(summ, phases):
-    """Spec 2.3, "A switch loses no frame" (reviewer, 2026-10-22). -> (rc,
-    lines): 0 PASS, 1 FAIL, 3 VOID.
+    """Spec 2.3, "A switch loses no frame" (reviewer, 2026-10-22), with spec
+    12 "2.3"'s allowance (user, 2026-12-03): a switch of the vehicle port, in
+    either direction, may lose 1 vehicle frame. -> (rc, lines): 0 PASS, 1
+    FAIL, 3 VOID.
       VOID, decided first, when there is nothing to judge: a switch direction
         never placed or with no identifier frame in its windows, the
         identifier absent in either phase, no filler start, or the no-switch
         control losing any IDENTIFIER frame (the control shows the method
         invents no loss; the filler is not part of it).
-      FAIL on any identifier frame lost anywhere in the switch phase (the
-        +/-5 ms window only attributes a loss to a switch; inside and outside
-        are figures), or a start whose first filler frame never reached the
-        vehicle wire.
+      FAIL on more than 1 identifier frame lost within +/-5 ms of any one
+        switch (the charger-side loss count per switch window; since
+        2026-12-05, the reviewer's item 2: until then any loss at a switch
+        failed), on any identifier frame lost in the switch phase away from
+        every switch window, or on a start whose first filler frame never
+        reached the vehicle wire (charger -> vehicle: not in the allowance).
+      Recorded, not judged: which side lost each frame. Spec 12 names a
+        frame the board never receives; the board's RECONCILE counts since
+        boot (MISMATCH on every run), so the placement lines cannot show it.
       Figures, not judged here: filler never bridged in the control, and in
         the switch phase apart from the starts' first frames."""
     figs = []
@@ -225,6 +240,10 @@ def judge(summ, phases):
     figs.append("FIGURE filler never bridged (not judged by this case): "
                 "control %d of %d; switch phase %d of %d apart from the "
                 "starts' first frames" % (pc[4], pc[3], ps[4] - miss_sw, ps[3]))
+    figs.append(ALLOW_FIG % tuple(
+        x for k in KINDS for x in (
+            sum(1 for n in summ.get("per_switch " + k, ()) if n == 1),
+            len(summ.get("per_switch " + k, ())))))
     figs.append(QUANT_LINE)
     void = []
     for kind in KINDS:
@@ -248,10 +267,12 @@ def judge(summ, phases):
     fails = []
     for kind in KINDS:
         n_sw, n_fr, n_lo = summ[kind]
-        if n_lo:
-            fails.append("FAIL: %d identifier frame(s) lost at %d %s switch(es) "
-                         "(spec 2.3: a switch loses no frame)"
-                         % (n_lo, n_sw, kind))
+        over = [n for n in summ.get("per_switch " + kind, ()) if n > 1]
+        if over:
+            fails.append("FAIL: %d of %d %s switch(es) lost more than 1 "
+                         "identifier frame each (%s; spec 12 \"2.3\": a switch "
+                         "may lose 1 vehicle frame)"
+                         % (len(over), n_sw, kind, ", ".join(map(str, over))))
     # away from every switch window, counted by analyse() per phase (the
     # in-window counts also cover the control start's switch, which lies
     # outside both phase windows, so a difference of the two would not do)
@@ -264,15 +285,21 @@ def judge(summ, phases):
                      "frame)" % (starts - fwd, starts))
     if fails:
         return 1, figs + fails
-    return 0, figs + ["PASS: no identifier frame lost in the switch phase "
-                      "(%d + %d switches); every start's first filler frame "
-                      "reached the vehicle wire"
-                      % (summ[KINDS[0]][0], summ[KINDS[1]][0])]
+    inside_sw = sum(summ[k][2] for k in KINDS)
+    return 0, figs + ["PASS: at most 1 identifier frame lost per switch (%d + %d "
+                      "switches, %d lost in all; spec 12 \"2.3\"), none away "
+                      "from the switches; every start's first filler frame "
+                      "reached the vehicle wire%s"
+                      % (summ[KINDS[0]][0], summ[KINDS[1]][0], inside_sw,
+                         "" if inside_sw else "; no frame lost: spec 2.3's "
+                         "\"a switch loses no frame\" held on this run")]
 
 
-def _synth(lost_at_normal=(), lost_at_listen=(), lost_bg=(), first_not=()):
+def _synth(lost_at_normal=(), lost_at_listen=(), lost_bg=(), first_not=(),
+           two_at_normal=(), two_at_listen=()):
     """Synthetic: the identifier every 0.5 ms; CYCLES filler starts; losses
-    planted near given switches; returns analyse() inputs."""
+    planted near given switches (lost_at_*: 1 frame; two_at_*: the 2 frames
+    in the 1 ms after the switch); returns analyse() inputs."""
     veh, chg, serial = [], [], []
     t0 = 100.0
     starts, stops = [], []
@@ -331,6 +358,12 @@ def _synth(lost_at_normal=(), lost_at_listen=(), lost_bg=(), first_not=()):
                 drop = True
         for b in lost_bg:
             if abs(ts - b) < 0.00025:
+                drop = True
+        for i in two_at_normal:
+            if 0 <= ts - starts[i] < 0.001:
+                drop = True
+        for i in two_at_listen:
+            if 0 <= ts - (stops[i] + REVERT_S) < 0.001:
                 drop = True
         if not drop:
             chg.append((ts + 0.001, ts + 0.001, H.ID, True, 3, h, True))
@@ -398,10 +431,43 @@ def self_test():
         return judge(sm, args[5])[0], sm, args
     rc, sm, args = verdict()
     check(rc == 0, "judge: clean -> PASS (rc %d)" % rc)
-    for kw, what in ((dict(lost_at_normal=(3, 7)), "two lost at listen-only -> "
-                      "normal switches"),
-                     (dict(lost_at_listen=(5,)), "one lost at a normal -> "
+    rc, ln = judge(sm, args[5])
+    check(any("spec 2.3's \"a switch loses no frame\" held" in x for x in ln),
+          "judge: clean -> the PASS line says 2.3's no-loss rule held")
+    # spec 12 "2.3" (user, 2026-12-03; the reviewer's item 2, 2026-12-05):
+    # 1 frame a switch is allowed, 2 at one switch is not
+    _o, s1 = analyse(*_synth(two_at_normal=(3,)))
+    check(s1["per_switch listen-only -> normal"][3] == 2
+          and s1["listen-only -> normal"][2] == 2,
+          "two_at_normal: 2 frames lost at one switch, counted at that switch "
+          "-> %s" % (s1["per_switch listen-only -> normal"][:5],))
+    for kw, what, n1 in ((dict(lost_at_normal=(3, 7)), "one lost at each of two "
+                          "listen-only -> normal switches", (2, 0)),
+                         (dict(lost_at_listen=(5,)), "one lost at a normal -> "
+                          "listen-only switch", (0, 1)),
+                         (dict(lost_at_normal=tuple(range(CYCLES)),
+                               lost_at_listen=tuple(range(CYCLES))),
+                          "one lost at every switch, both directions",
+                          (CYCLES, CYCLES))):
+        rc, sm1, a1 = verdict(**kw)
+        rc, ln = judge(sm1, a1[5])
+        fig = ALLOW_FIG % (n1[0], CYCLES, n1[1], CYCLES)
+        check(rc == 0 and fig in ln
+              and not any("no-loss rule" in x or "held on this run" in x
+                          for x in ln),
+              "judge: %s -> PASS, allowance figure %s (rc %d)"
+              % (what, n1, rc))
+    rc, sm2, a2 = verdict(two_at_normal=(3,), lost_at_normal=(5,))
+    rc, ln = judge(sm2, a2[5])
+    check(rc == 1 and ALLOW_FIG % (1, CYCLES, 0, CYCLES) in ln,
+          "judge: 2 lost at one switch and 1 at another -> FAIL, and the "
+          "allowance figure counts only the switch that lost 1 (rc %d)" % rc)
+    for kw, what in ((dict(two_at_normal=(3,)), "two lost at one listen-only "
+                      "-> normal switch"),
+                     (dict(two_at_listen=(5,)), "two lost at one normal -> "
                       "listen-only switch"),
+                     (dict(two_at_normal=(3,), lost_at_listen=(5,)), "two at one "
+                      "switch beside one at another"),
                      (dict(first_not=(4,)), "a start's first filler frame not "
                       "forwarded"),
                      (dict(lost_bg=(args[3][2] + 0.7,)), "one lost in the switch "
@@ -411,7 +477,7 @@ def self_test():
     rc = verdict(lost_bg=(bg,))[0]
     check(rc == 3, "judge: the control loses an identifier frame -> VOID "
           "(rc %d)" % rc)
-    rc = verdict(lost_bg=(bg,), lost_at_normal=(3,))[0]
+    rc = verdict(lost_bg=(bg,), two_at_normal=(3,))[0]
     check(rc == 3, "judge: a control loss VOIDs a switch loss too (rc %d)" % rc)
     a2 = list(_synth())
     a2[2] = [x for x in a2[2] if "a=0" not in x[1]]
@@ -438,7 +504,7 @@ def self_test():
     check(QUANT_LINE in ln and QUANT_LINE.startswith("FIGURE (recorded, not judged)")
           and "1.4 ms" in QUANT_LINE and "3 identifier frames" in QUANT_LINE,
           "judge: the Kvaser stamp quantisation line on every verdict, recorded only")
-    _rc, s_void, a_void = verdict(lost_bg=(bg,), lost_at_normal=(3,))
+    _rc, s_void, a_void = verdict(lost_bg=(bg,), two_at_normal=(3,))
     rcv, lnv = judge(s_void, a_void[5])
     check(rcv == 3 and QUANT_LINE in lnv, "...on a VOID verdict too")
     rows = veh_rows({"rows": [(1.0, 2.0, H.ID, True, 3, "000001", True, False),
@@ -767,7 +833,20 @@ MUTANTS = [
      "    if sv:\n        rc, verdict = 3, verdict + [sv]",
      "    if False:\n        rc, verdict = 3, verdict + [sv]"),
     ("in-window loss not judged",
-     "        if n_lo:\n", "        if False:\n"),
+     "        if over:\n", "        if False:\n"),
+    # 2026-12-05, the reviewer's item 2 (spec 12 "2.3", user 2026-12-03)
+    ("item 2: 2 lost at a switch allowed",
+     "if n > 1]\n", "if n > 2]\n"),
+    ("item 2: any loss at a switch fails again (the old rule)",
+     "if n > 1]\n", "if n > 0]\n"),
+    ("item 2: judged on the direction's total, not per switch",
+     "        over = [n for n in summ.get(\"per_switch \" + kind, ()) if n > 1]\n",
+     "        over = [n_lo] if n_lo > 1 else []\n"),
+    ("item 2: the allowance figure counts every loss",
+     "            sum(1 for n in summ.get(\"per_switch \" + k, ()) if n == 1),",
+     "            sum(summ.get(\"per_switch \" + k, ())),"),
+    ("item 2: the PASS line claims 2.3 held whatever was lost",
+     "                         \"\" if inside_sw else", "                         \"\" if False else"),
     ("loss away from the switches not judged",
      "    if ps[2]:\n", "    if False:\n"),
     ("first filler frame not judged",
