@@ -223,6 +223,19 @@ static PortView charger(CHARGER_PORT, mcp2515_port_clock, chargerRead);
 // F<n>, then Enter, arms the next n switches to listen-only to fall back;
 // F0 disarms (loop_time.h, ForceCmd). The port counts a forced fallback
 // apart from switch_fallbacks, and a pass with one has the cause "forced".
+//
+// THE STALL (spec 9, "Bridge watchdog"; user, 2026-12-04): the serial
+// command S<ms>, then Enter, stalls the pass that reads it for <ms>
+// milliseconds, 1 to 10,000 (loop_time.h, StallCmd). The answer line
+//   looptime stall: ms=<ms>
+// is printed first, and the stall's time counts from just before it. Out of
+// range, the line is "looptime stall: refused ms=<ms> max=10000" and
+// nothing stalls. The stall is a busy wait in this task
+// (intp_looptime_stall(), below), with interrupts on and the task watchdog
+// not reset, so a stall longer than spec 2.3's T restarts the board and a
+// shorter one does not. During it, only the zero-length USB packet is
+// serviced, so the answer line reaches the host (8.3, usb_zlp.h). A pass
+// with a stall has the cause "stall".
 #ifdef INTP_LOOP_TIME
 #ifdef INTP_NO_SERIAL
 #error "INTP_LOOP_TIME prints on serial: it cannot be built with INTP_NO_SERIAL"
@@ -238,6 +251,7 @@ static BusOffSeen lt_chg_seen = {false, false, 0};
 static uint32_t lt_fallbacks_seen = 0;
 static uint32_t lt_forced_seen = 0;
 static ForceCmd lt_force_cmd = {false, 0, 0};
+static StallCmd lt_stall_cmd = {false, 0, 0};
 static uint32_t lt_setup_us = 0;
 static uint32_t lt_cost_ns = 0;
 static uint32_t last_lt_ms = 0;
@@ -290,6 +304,21 @@ static uint32_t ltMeasureCost() {
   }
   const int64_t t1 = esp_timer_get_time();
   return (uint32_t)((t1 - t0) * 1000 / LT_COST_PASSES);
+}
+
+// The stall (above): a busy wait until `ms` milliseconds after `t0_us`. It
+// takes no lock, enters no critical section and does not block, so
+// interrupts and the other core run on, and it does not reset the task
+// watchdog. Only the zero-length USB packet is serviced, a bounded check.
+// The name is the symbol shared/tools R20's row for INTP_LOOP_TIME can
+// refuse in a release image: extern "C" and noinline, so it is in the ELF
+// under this name (spec 9, C2b).
+extern "C" __attribute__((noinline)) void intp_looptime_stall(int64_t t0_us,
+                                                             uint32_t ms) {
+  const int64_t end_us = t0_us + (int64_t)ms * 1000;
+  while (esp_timer_get_time() < end_us) {
+    INTP_ZLP_SERVICE();
+  }
 }
 
 static void ltPrint(uint32_t t_ms) {
@@ -1302,13 +1331,28 @@ void loop() {
     last_lt_ms = t_ms;
     ltPrint(t_ms);
   }
-  // F<n> (above): one byte per pass, as the witness reads its commands, so
-  // the work per pass stays bounded. The answer line confirms the arming.
+  // F<n> and S<ms> (above): one byte per pass, as the witness reads its
+  // commands, so the work per pass stays bounded; each byte goes to both
+  // parsers. The answer line confirms the arming, or comes before the
+  // stall.
   if (Serial.available() > 0) {
+    const int ch = Serial.read();
     uint32_t n = 0;
-    if (lt_force_cmd.feed(Serial.read(), n)) {
+    if (lt_force_cmd.feed(ch, n)) {
       twai_port_force_fallback(n);
       INTP_PRINTF("looptime force: armed=%lu\n", (unsigned long)n);
+    }
+    uint32_t ms = 0;
+    if (lt_stall_cmd.feed(ch, ms)) {
+      if (stallTaken(ms)) {
+        const int64_t t0_us = esp_timer_get_time();
+        INTP_PRINTF("looptime stall: ms=%lu\n", (unsigned long)ms);
+        LT_CAUSE(LT_STALL);
+        intp_looptime_stall(t0_us, ms);
+      } else {
+        INTP_PRINTF("looptime stall: refused ms=%lu max=%lu\n",
+                    (unsigned long)ms, (unsigned long)LT_STALL_MAX_MS);
+      }
     }
   }
 #endif

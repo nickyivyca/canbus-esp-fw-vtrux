@@ -40,14 +40,15 @@ enum LoopCause : uint16_t {
   LT_STATUS = 1u << 9,     // the 5 s status block printed
   LT_PRINT = 1u << 10,     // this measurement's own line printed
   LT_FORCED = 1u << 11,    // a forced fallback (shared/twai_port T20)
+  LT_STALL = 1u << 12,     // the serial command S<ms> stalled the pass
 };
-static const unsigned LT_CAUSE_COUNT = 12;
+static const unsigned LT_CAUSE_COUNT = 13;
 static const char* const LT_CAUSE_NAMES[LT_CAUSE_COUNT] = {
     "vbusoff", "cbusoff", "listen", "normal", "fallback", "refused",
-    "drain", "events", "diag", "status", "print", "forced"};
+    "drain", "events", "diag", "status", "print", "forced", "stall"};
 
 // The causes as names joined by '+', or "-" for none, into `out` (at least
-// LT_CAUSE_TEXT bytes: every name, 11 '+' and the NUL take 85). Returns
+// LT_CAUSE_TEXT bytes: every name, 12 '+' and the NUL take 91). Returns
 // `out`.
 static const unsigned LT_CAUSE_TEXT = 96;
 inline const char* loopCauseText(uint16_t causes, char* out) {
@@ -178,6 +179,47 @@ struct ForceCmd {
     }
     if (!open) return false;
     if (ch >= '0' && ch <= '9' && digits < 6) {
+      n = n * 10u + (uint32_t)(ch - '0');
+      digits++;
+      return false;
+    }
+    const bool done = (ch == '\r' || ch == '\n') && digits > 0;
+    if (done) out = n;
+    clear();
+    return done;
+  }
+};
+
+// THE SERIAL COMMAND S<ms> (spec 9, "Bridge watchdog"; user, 2026-12-04):
+// 'S', 1 to 5 decimal digits, then CR or LF. It stalls the pass that reads
+// it for <ms> milliseconds, with interrupts on and the task watchdog not
+// reset, so a stall longer than spec 2.3's T restarts the board and a
+// shorter one does not. Taken only from 1 to LT_STALL_MAX_MS (stallTaken);
+// any other value is refused, with a line, and nothing stalls. The parser
+// follows ForceCmd: 'S' starts a new command at any time, and any other
+// byte, a sixth digit, or an end with no digit drops the command in
+// progress. The loop feeds each byte to both parsers, so 'F' drops an S
+// command and 'S' an F command.
+static const uint32_t LT_STALL_MAX_MS = 10000;
+
+inline bool stallTaken(uint32_t ms) { return ms >= 1 && ms <= LT_STALL_MAX_MS; }
+
+struct StallCmd {
+  bool open;
+  uint8_t digits;
+  uint32_t n;
+
+  void clear() { open = false; digits = 0; n = 0; }
+
+  // One byte. True when a whole command ended; its value is then in `out`.
+  bool feed(int ch, uint32_t& out) {
+    if (ch == 'S') {
+      clear();
+      open = true;
+      return false;
+    }
+    if (!open) return false;
+    if (ch >= '0' && ch <= '9' && digits < 5) {
       n = n * 10u + (uint32_t)(ch - '0');
       digits++;
       return false;
