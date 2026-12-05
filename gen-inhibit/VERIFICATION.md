@@ -2467,6 +2467,63 @@ here quotes it. The phase records hold no credential (checked value-blind).
 **Run files.** `runs/run_3d88d5c1/b27/`, described in `runs/run_3d88d5c1/README.md`; that
 folder's `SHA256SUMS` is now `3f57e95b...`.
 
+### B27 on the moved web server, shared/web_ota N13 (tester, 2026-12-05, `4b35842c` `_man` and `_flt`)
+
+**What was tested.** The same rehearsal as the entry above, for shared/web_ota N13's last
+bullet ("B27, the rollback rehearsal on the WiCAN itself"), on images whose web server,
+Wi-Fi start-up, OTA upload and health gate are `vtrux/web_ota`'s (shared tag
+`2026.12.04.5`). The entry above is its baseline. The tool is `ota_rollback_rehearsal.py`,
+run by hand under a hand take of the bench lock (01:11:32-01:52:45, madhouse-debian clock),
+with all phases in order in one call each time.
+
+**Build.**
+- **Good image:** `_man` of `4b35842c` (ESP-IDF v5.4.2), `elf_sha256` `d4f923e4...`, code
+  hash `130d68c9...`, 1,013,696 bytes, md5 `2c7d1d9f...`. The same image as the release
+  stand-in (the 12.3 entry "The run on `4b35842c`").
+- **Faulty image:** `_flt` of `4b35842c`, `elf_sha256` `75b57195...`, code hash
+  `6a7df08e...`, 1,113,424 bytes, md5 `172039ce...`. The fault mask is 0x01, WIFI_AP.
+- **The WiCAN before control:** `_rxq` of `4b35842c` (`143bf36d...`), loaded by OTA at
+  01:31 (TOOK), mode 0.
+- **The WiCAN's bootloader:** byte-identical to `4b35842c`'s `build/man/bootloader/bootloader.bin`
+  (19,088 bytes, sha256 `a2a167d2...`, log level error): the same bootloader as in the entry
+  above. It was read, not written.
+- **Harness:** `gen-inhibit/tester/uri-set` `73d2c63f`, from the clean detached worktree
+  `gen-inhibit-tester-tools-73d2c63f`; the shared core at shared/bench tag `2026.12.04.2`.
+  `ota_rollback_rehearsal.py` is the same file as at `24c5e6e9`, the entry above.
+- The X2 was not touched.
+
+**Result: PASS.**
+
+| Phase | Result |
+|---|---|
+| images | PASS: the pair is the `_man` and `_flt` above, the same version in both. |
+| baseline | PASS: mode 0, not live, bus not ours, the unit row matches. |
+| otadata | Read before control (01:25). |
+| bootloader | RECORDED: the device's bootloader is this build's (above). The row "remainder to 0x8000 is erased" fails, as in the entry above: 1,454 bytes from 0x5000 to 0x55bf are not 0xFF, and every byte from the bootloader's end (0x4A90) to 0x4FFF is 0xFF (the dump `bootloader_on_device_20261205_012538.bin`). **The cause, by the gen-inhibit reviewer's reading (2026-12-04), which the tester accepts:** this bootloader is 19,088 bytes (0x4A90), so the esptool write erased only 0x0000-0x4FFF. The v5.4.1 bootloader before it was 21,952 bytes (0x55C0), and the bytes that are not 0xFF end at 0x55BF, its last byte. So they are the old bootloader's tail, not part of this one. The row is recorded, not judged. |
+| control | PASS. The device ran `_rxq` before the OTA. POST 200 in 16 s; one boot (ROM banner at 18.6 s); the page names `d4f923e4...`, up past 75 s; after a reboot it still does, so the gate marked it valid. otadata after: ota_0 seq 49 VALID, boot ota_0. |
+| fault | PASS, 14 rows. POST 200 in 19 s. First boot at 21.63 s: the gate armed on `PENDING_VERIFY` (need 3, timeout 60,000 ms), bits 2 (HTTPD) and 4 reported, WIFI_AP did not, and the `FAULT INJECT` line gave mask 0x01. Second boot at 82.21 s, **60.58 s later**, with no fault line. The page then named `d4f923e4...` again. otadata after: ota_1 seq 50 INVALID (skipped by the bootloader), boot ota_0 seq 49 VALID. |
+| restore | PASS. POST 200 in 16 s; one boot; the page names `d4f923e4...`; the reboot passed and the page still names it. otadata after: ota_0 seq 49 VALID, ota_1 seq 50 VALID; boot ota_1. |
+| verify | PASS at 01:51:24, 88 s after the last phase record: `d4f923e4...`, mode 0, not live, no latched abort, the unit row matches. Two readings before it, at 01:50:04 and 01:50:29, failed only the row that asks for 60 s after the last OTA (9 s and 33 s; bring-up row 1.5b). All three records are kept. |
+
+Against 9.1's outcome, on the moved code: the `_flt` image named the missing bit (mask 0x01,
+with HTTPD reported); the WiCAN rolled back with no action from the bench, 60.58 s after
+the first boot; and it came up on ota_0, `VALID`, running the good image. The control shows
+that the gate marks a good image valid on the same unit. The results are the same as the
+baseline's above, within 0.02 s on the rollback time.
+
+**A first try stopped at control, by the tester's setup.** At 01:25-01:31 images,
+baseline, otadata and bootloader ran as above, then control failed one row: "the device
+ran another image before the OTA". The WiCAN was already on the good `_man`. In the
+baseline it was on `_rxq`. Every other control row passed. The tester loaded `_rxq` and ran
+again from control. The first try's records are kept (`rollback_control_20261205_013108.json`).
+
+**Credentials.** As in the entry above, `rollback_fault_console.log` holds the WiCAN's
+config.json with its credentials. It stays in the run folder, and nothing here quotes it.
+The phase records hold no credential (checked value-blind); they hold the WiCAN's MAC, from
+esptool, and stay in reverse-it.
+
+**Run files.** `runs/n13_2026.12.04.5/b27/`, described in `runs/n13_2026.12.04.5/README.md`.
+
 > **Implementor self-test, not tester evidence.** Produced by the implementing session while it was testing its own work, before the tester role existed (user, 2026-10-07). It closes nothing and is expected to go stale; the tester replaces it with its own result.
 
 **Rollback rehearsal on the WiCAN itself, 2026-10-04, on `b492dee`.** Run by
@@ -2611,6 +2668,114 @@ in its `README.md`.
   or two registrations. The test's labels name `2026.11.23.2` whatever
   `--wican` is given; the second file ran on `2026.11.23.3`, as its command
   line shows.
+
+**shared/web_ota N13, the move of the web server, the Wi-Fi start-up and the
+OTA upload into `vtrux/web_ota`, on gen-inhibit's image -- tester, 2026-12-04
+and 2026-12-05, `gen-inhibit/main` `4b35842c`, every `vtrux/*` component at
+shared tag `2026.12.04.5` (`90b97ec3`). Result: the URI set, the host tests and
+B27 PASS. The OTA rows are NOT complete: row 43 is run, the chain run's three
+checks and row 27 are NOT RUN.** The gen-inhibit reviewer's assignment
+(2026-12-05): N13's proof on `4b35842c`, under the user's bench hold of
+2026-12-04 (no prod build and no full suite until the bench is in its
+powerless-USB state). The reviewer's rulings on the OTA rows (2026-12-05): (a) a
+chain run of `man_app/B21`, `rxq/B17b` and `upload_cut/C1r`, which covers the
+flasher, rows 26 and 50 and an OTA to another image; (b) row 43 by hand, judged
+as on `e3d9437`, because N11.1 changes the failed-upload path and the moved
+behaviour must be on record before that fix; (c) C1, row 27 and the autoarm
+group wait for the powerless-USB bench. Run files: `runs/n13_2026.12.04.5/`,
+listed in its `README.md` (`SHA256SUMS` hashes every other file).
+- **Image:** `_man` of `4b35842c`, built by the tester in a clean detached
+  worktree: `elf_sha256` `d4f923e4...`, code hash `130d68c9...` (on
+  `3d88d5c1`, before the move, `82ed3d4e...`), 1,013,696 bytes. `_man2` is the
+  same image. The other images are in the 12.3 entry "The run on `4b35842c`".
+- **Harness:** `gen-inhibit/tester/uri-set` `73d2c63f`, from the clean detached
+  worktree `gen-inhibit-tester-tools-73d2c63f`, for everything here;
+  `09f598b1` for 12.3's second run only (the 12.3 entry). The shared core is
+  shared/bench tag `2026.12.04.2`. `gi_core_pin` checked the `shared/web_ota`
+  pin: `2026.12.04.5`, `90b97ec3`, digest `21ba25ef...`
+  (`host/gi_core_pin_check_web_ota.txt`).
+- **The same URIs and methods at a first start and at a restart: PASS.**
+  - **The tool:** `uri_set_probe.py` (`8ed61475`; the same file at
+    `73d2c63f`). Its candidates are the URI-like strings of the ELFs given,
+    plus `/`, `/store_car_data`, `/upload/car_data.json` and a made-up
+    control. Each gets a DELETE: ESP-IDF's server answers 404 when no handler
+    has the URI and 405 when one has it for another method, and no handler
+    runs. Each 405 URI but `/check_status` then gets a GET, status and
+    headers only (405 is "not-GET", else "GET"). No POST is sent (the
+    reviewer, 2026-12-05). Passes repeat until two agree. A record is good
+    only with the control at 404 and no new boot during the passes.
+    `test_uri_set_probe.py` 49 ok; `test_uri_set_probe_mutants.py` 23 of 23
+    killed by a check, the control passing.
+  - **Before the move** (2026-12-04 23:05-23:09, `3d88d5c1` `_man`
+    `53130ee3...`, from the clean worktree at `8ed61475`): a probe at the
+    first start after an OTA, a reboot, a probe after it. The two records
+    agree (`uri_set/baseline_compare_first_vs_reboot.json`).
+  - **After the move** (2026-12-05 01:11-01:15, `4b35842c` `_man`
+    `d4f923e4...`, loaded by OTA, TOOK): the same steps. Each probe ran 99
+    candidates in 2 passes. All three compares PASS: moved first start
+    against baseline first start, moved after reboot against baseline after
+    reboot, and moved first start against moved after reboot. Each reads "the
+    same 15 URIs with the same classes":
+    - GET: `/`, `/gen_inhibit`, `/load_auto_pid`, `/load_auto_pid_car_data`,
+      `/load_canflt`, `/load_config`, `/logo.svg`;
+    - not-GET: `/gen_inhibit_set`, `/store_auto_data`, `/store_canflt`,
+      `/store_config`, `/system_reboot`, `/upload/ota.bin`;
+    - `/check_status`: registered (DELETE 405); the tester sends it nothing
+      else;
+    - `/ws`: its GET timed out, in all four records. It is recorded as GET:
+      the DELETE gave 405, and the GET got no reply in the time allowed.
+  - **Every URI has one method, so "not-GET" is POST** (`desk`, on the moved
+    trees: shared-`2026.12.04.5`'s `wican`, `web_ota`, `diag`,
+    `boards/wican_v3`, `twai_port` and `can_port`, and `4b35842c`'s
+    `main/`): 20 URIs in the source, one method each
+    (`uri_set/moved_desk_4b35842c.json`; `baseline_desk_3d88d5c1.json` before
+    the move).
+  - **Five URIs in the source are not registered on the device**, in all four
+    records: `/autopid_data`, `/load_car_config`, `/scan_available_pids`,
+    `/store_car_data` and `/upload/car_data.json`. Recorded, not judged:
+    N13 compares the device's set before and after.
+  - **"A restart" is read as a reboot of the device.** N13's restart is N5's
+    restart of the HTTP server (the reviewer, 2026-12-05). It cannot be
+    reached on this image: `web_ota_server_restart` is called only in
+    `config_server_restart` (`shared/wican/config_server.c:2144`), nothing in
+    the trees calls that outside the restart functions, and neither symbol is
+    in the `4b35842c` `_man` ELF (`desk`). So the "restart" records here are
+    after a reboot (`wican_reboot.py`, PASS, a new boot, mode 0).
+- **The host tests of W12, W13, W14 and W16: PASS** (`host/`, from
+  `73d2c63f`, clean before and after; the OTA upload and the multipart start
+  reader compiled from the pinned `vtrux/web_ota`, as the file map has said
+  since `4b35842c`):
+  - `run_ota_host.py`: W12 PASS, W13 PASS, W14 PASS; 36 rows, 0 failing, 1
+    recorded (the stall at the trailing boundary, as before: dropped after
+    one timeout with a 500, no session open).
+  - `run_upload_host.py`: W16 PASS, W12 PASS; 38 rows, 0 failing.
+  - `test_run_ota_host.py` and `test_run_upload_host.py`: 64 ok each, 0
+    failed. These include the run on the code before the fix (tag
+    `2026.11.04`), which fails, the can-fail.
+  - `test_gi_core_pin.py`: 77 ok.
+- **The OTA flasher and spec 12.4's OTA rows: NOT complete.** The 12.4 entry
+  "N13's OTA rows on `4b35842c`" has each row. In short:
+  - row 43 by hand: OTA while armed AS SPECIFIED; both failed uploads leave
+    nothing taken and the device idle, but their judge reads ERROR (a question
+    to the reviewer); OTA while OFF TOOK both ways;
+  - the shared flasher (`gi_ota.py`, the core's `vtrux_bench.run.ota`
+    verdict) loaded the moved images 4 times by hand in this hold, each TOOK
+    (01:12 `_man` over `3d88d5c1`'s, 01:21 `_man2`, 01:23 `_man`, 01:31
+    `_rxq`);
+  - `man_app/B21`, `rxq/B17b` and `upload_cut/C1r` (ruling (a)) NOT RUN: the
+    chain run stopped at its start because the bench supply is off its
+    service;
+  - row 27, C1 and the autoarm group NOT RUN: the bench hold (ruling (c)).
+- **B27: PASS.** The 9.1 entry "B27 on the moved web server".
+- **Not run: gen-inhibit's full suite** (N13: "the image's code hash
+  changes, so gen-inhibit's full suite runs again"). It waits for the
+  powerless-USB bench (the user's hold, 2026-12-04). The emulated suite ran,
+  as the chain runner's precondition, host only
+  (`gen-inhibit-emulated_20261205T011056_01af`: H PASS, 25 steps, golden 81
+  passed and 0 failed; B15host PASS; C2scan PASS; C1C7 and C3 NOT-RUN, as the
+  suite declares).
+- **N5's one allowed change** (the HTTP health bit reported once every handler
+  is registered) is not tested by any part here.
 
 ## 9.4 Image budget
 
@@ -4705,6 +4870,110 @@ started again from the builds. The `4172e5b8` results count for nothing here.
   `b2e5ef67...` hashes every other file): `builds/` (the driver, each
   variant's build log, the stand-in's release log and record, the image
   ids), `build_checks/` (the driver and each tool's output).
+
+**The run on `4b35842c`: the release stand-in, the build checks and the
+refusal proof on the moved web server -- tester, 2026-12-04 and 2026-12-05,
+`gen-inhibit/main` `4b35842c`, shared/tools `2026.12.03`, shared/bench
+`2026.12.04.2`, every `vtrux/*` component at `2026.12.04.5` with
+`vtrux/web_ota`. Result: PASS, with the build checks at `09f598b1`. With
+`4b35842c`'s own build checks, `build_output.py` gave one FAIL and one NO REF,
+both from names the move changed.** shared/web_ota N13: "the image's code hash
+changes, so gen-inhibit's full suite runs again (its spec 12.3)". The
+gen-inhibit reviewer's assignment (2026-12-05) includes 12.3 with the stand-in
+and R20's refusal proof for `OTA_HEALTH_FAULT_INJECT`, whose row moved into
+`vtrux/web_ota`'s table. Sections: spec 12.3 item 3 and shared/tools R17, R20,
+R21, R29 and R30. The full suite waits for the user's hold (the 9.2 entry on
+N13).
+- **The images.** Built at `4b35842c` by `baseline_builds.py` in a clean
+  detached worktree (`gen-inhibit-tester-4b35842c`), madhouse-debian, ESP-IDF
+  v5.4.2, build.slice, clean before and after. All 17 variants of
+  `vtrux_build.json` exit 0. Each image's version is `4b35842c`:
+
+  | Variant | Image | Image hash | Code hash |
+  |---|---|---|---|
+  | `man`, `man2` | `wican-fw_obd_man.bin` | `d4f923e4...` | `130d68c9...` |
+  | `rt` | `wican-fw_obd_man_rt.bin` | `54e84e68...` | `d099c800...` |
+  | `rxq` | `wican-fw_obd_man.bin` | `143bf36d...` | `5dffc046...` |
+  | `txabort` | `wican-fw_obd_man.bin` | `bd795e4b...` | `86feb7bf...` |
+  | `abortwin` | `wican-fw_obd_man.bin` | `7951b12f...` | `e80cae43...` |
+  | `flt` | `wican-fw_obd_man_flt.bin` | `75b57195...` | `6a7df08e...` |
+  | `autoarm` | `wican-fw_obd_auto.bin` | `39871af6...` | `1174921c...` |
+  | `fmqtt` | `wican-fw_obd_man.bin` | `dd61dc11...` | `58fb5ff4...` |
+  | `felm` | `wican-fw_obd_man.bin` | `ce364117...` | `e6190354...` |
+  | `fmqttelm` | `wican-fw_obd_man.bin` | `e7056451...` | `46f6023b...` |
+  | `fautopid` | `wican-fw_obd_man.bin` | `938299b4...` | `b3a98d25...` |
+  | `frealdash` | `wican-fw_obd_man.bin` | `ad28a2da...` | `75ba9efa...` |
+  | `fall` | `wican-fw_obd_man.bin` | `eeb321c3...` | `eda62559...` |
+  | `fslcan` | `wican-fw_obd_man.bin` | `c2fca0d9...` | `1ca80444...` |
+  | `s3probe` | `wican-fw_obd_man.bin` | `9f9d69e4...` | `e9df4bc8...` |
+  | `forcefb` | `wican-fw_obd_man.bin` | `8555918b...` | `469d706c...` |
+
+- **Prod: a release build standing in for prod.** The `2026.12.03` tooling's
+  release build of `4b35842c` in a second clean detached worktree
+  (`gen-inhibit-tester-standin-4b35842c`), exit 0, clean at the end. Image
+  hash `d4f923e4...`, 1,013,696 bytes, byte-identical to the bench `man`
+  image; code hash `130d68c9...` (on `3d88d5c1`, `82ed3d4e...`). Its record
+  went to a stand-in reverse-it folder, not `firmware/builds/`. This is a test
+  image, never flashed to the truck, and not a prod build in spec 12.3 item
+  3's sense.
+- **First run, with `4b35842c`'s own build checks** (harness `73d2c63f`;
+  `build_checks/harness_73d2c63f/`; the three worktrees clean before and
+  after):
+  - `build_output.py` (`4b35842c`'s own, `--records` the stand-in's record
+    folder): exit 1. 50 rows `[ ok ]`, and:
+    - FAIL "bus state changed only by gen_inhibit and the OTA handler (ELF
+      call sites)": "other callers: can_disable from wican_gate_begin (1)".
+      The row allowed `can_disable` from `apply_mode`, `gen_inhibit_task` and
+      `upload_post_handler`. In the moved ELF, `upload_post_handler`
+      (`vtrux/web_ota`'s) no longer calls `can_disable`; it calls the begin
+      hook `vtrux/wican`'s `config_server.c` gives it (`.ota_begin =
+      wican_gate_begin`, line 2129), and that hook calls `can_disable` (spec
+      3.3, "Bus-owner callbacks").
+    - NO REF "WiFi storage is RAM-only": no `wifi_network.c` in the build's
+      copy of `vtrux/wican`. Since the move it is `vtrux/web_ota`'s, and that
+      copy calls `esp_wifi_set_storage(WIFI_STORAGE_RAM)` (line 312).
+  - Every other check passed: `vtrux_checks` `switches` PASS R20, `pins` PASS
+    R30, `board` PASS R21, `options` PASS R29, `scope --release` PASS R17;
+    the refusal proof and the stock mutants as below.
+- **The harness change, `09f598b1`** (`gen-inhibit/tester/uri-set`): the bus
+  row allows `can_disable` from `wican_gate_begin` in place of
+  `upload_post_handler`; `can_enable` stays `apply_mode` alone. The WiFi row
+  reads `vtrux/web_ota`'s `wifi_network.c` when `vtrux_build.json` lists
+  `vtrux/web_ota`, and only that copy. Its tests: `test_source_rows.py` PASS,
+  with 4 new WiFi cases (a copy left in `vtrux/wican` does not rescue a
+  missing one); `test_switch_rows.py` PASS (`can_enable` from
+  `wican_gate_begin`, and `can_disable` from `upload_post_handler`, each fail
+  the row); `source_rows_mutants.py` 31 mutants and the pre-change
+  `build_output.py` all caught, 4 of them new, the controls passing.
+- **Second run, from `09f598b1`: PASS** (`build_checks/harness_09f598b1/`;
+  the three worktrees clean before and after). `09f598b1`'s release stand-in,
+  built in a clean worktree at `09f598b1`: image `9056e6a0...`, code hash
+  `130d68c9...`, the same code hash as `4b35842c`'s (shared/tools R3), so the
+  pass carries to the `4b35842c` image.
+  - `build_output.py` (`09f598b1`'s own): exit 0, 52 rows, every row `[ ok
+    ]`, no NO REF. "WiFi storage is RAM-only": `vtrux/web_ota`'s
+    `wifi_network.c` calls it. The bus row: "can_disable from apply_mode,
+    gen_inhibit_task, wican_gate_begin; can_enable from ; can_flush_rx and
+    can_send not in the image". No caller of `can_enable` is in the image, as
+    on `3d88d5c1`.
+  - `vtrux_checks` (`2026.12.03` checkout, `--build build`): `switches` PASS
+    R20, `pins` PASS R30, `board` PASS R21, `options` PASS R29; `scope
+    --release` PASS R17.
+- **The refusal proof (`refusal_pairs_runs.py --tree` on the 17 images,
+  `--sha 4b35842c`), in both runs: positive PASS; 20 of 20 negatives caught on
+  their own check.** For `OTA_HEALTH_FAULT_INJECT` on `flt`, R20's proof for the
+  moved row: `vtrux/web_ota`'s table rule `elf_symbols_absent
+  ota_health_fault_inject_suppress` fails ON and passes OFF on `man`, beside
+  the project table's two rules; and with `flt` given as OFF, all three fail
+  (a negative).
+- **`build_checks_stock_mutants.py --tree` on the same images, in both runs:**
+  16 of 16 killed by a check, 0 errors; the control passes. In the second run,
+  "the OTA handler allowed to bring the bus up" adds `wican_gate_begin` to
+  `can_enable`'s callers.
+- **Run files:** `runs/n13_2026.12.04.5/` (`README.md`; `SHA256SUMS`):
+  `builds/` (the driver, each variant's build log, the stand-in's release log
+  and record, the image ids), `build_checks/harness_73d2c63f/` and
+  `build_checks/harness_09f598b1/` (each run's driver and each tool's output).
 
 ## 12.4 Required tests
 
@@ -11460,7 +11729,93 @@ received fewer rows than the child sent.
   every other file): `bench/witness_counts_dae6.txt` and the five `dae6` resource-log
   files. The chain run `dae6` is in `runs/chain/`.
 
+**N13's OTA rows on `4b35842c` -- tester, 2026-12-05, `gen-inhibit/main`
+`4b35842c` `_man` (`d4f923e4...`, code hash `130d68c9...`), every `vtrux/*`
+component at shared tag `2026.12.04.5`, harness `gen-inhibit/tester/uri-set`
+`73d2c63f`. Result: NOT complete. Row 43's OTA parts run by hand: OTA while
+armed AS SPECIFIED; the two failed uploads ERROR by their judge, every check
+passing; OTA while OFF TOOK both ways. Rows 26 and 50 and the OTA to another
+image (the chain run) NOT RUN; row 27 NOT RUN.** For shared/web_ota N13's
+third bullet ("`shared/bench`'s OTA flasher in the bench suite, and spec
+12.4's OTA rows"); the 9.2 entry on N13 has the whole. The gen-inhibit
+reviewer's rulings (2026-12-05) are quoted there: (a) the chain run, (b) row 43
+by hand as on `e3d9437`, (c) row 27, C1 and the autoarm group wait. The
+`e3d9437` results for row 43 are the baseline, in the entry "OTA while armed"
+and the ones after it, above. Run files: `runs/n13_2026.12.04.5/row43/` and
+`bench/`.
+- **Bench:** the tester's hand take, 01:11:32-01:52:45 (madhouse-debian
+  clock). The WiCAN on `4b35842c` `_man`, mode 0, loaded by OTA at 01:12
+  (TOOK). PCAN replays and the Kvaser witnesses, by their `canctl` roles;
+  `canmain` down. The X2 was not touched. Each tool from
+  `gen-inhibit-tester-tools-73d2c63f`'s `tools/bench/`, run from the
+  reverse-it root, in bench.slice.
+- **Row 43, OTA while armed (01:15): AS SPECIFIED**
+  (`judge_ota_armed_20261205.txt`, `ota_armed_20261205T011527.json`).
+  `ota_armed_bench.py`: `e4_device_calibration.py` on
+  `scottsvalley_armable_300s.log` 0-40 s, INHIBIT armed 1 s in, with
+  `full_page_recorder.py` beside it; once live, the whole running image
+  uploaded over a raw socket, 3 s later.
+  - The 403 with "gen_inhibit is armed; POST /gen_inhibit_set?mode=0 first",
+    49 ms in. The upload took 10.0 s.
+  - Every page across the upload reads worker `armed`, mode 3 (5 pages).
+  - The same arm went on (`tx_ok` 325 -> 1363).
+  - `elf_sha256` unchanged (`d4f923e4`), uptime continuous over 183 pages;
+    `bus_violations` 0 -> 0.
+  - The device answered the VCM throughout, from the upload's start to 1 s
+    after its end: largest gap 52 ms. No diag id was silent more than 1.26 s.
+  - The arm itself: 3885 frames sent, 3885 seen on the wire, provenance as
+    specified (0 late, 0 double).
+- **Row 43, failed uploads, both kinds (01:16-01:20).** `failed_upload_probe.py`
+  with a second connection reading the page from before the upload to 35 s
+  after, then a 40 s INHIBIT arm under replay
+  (`e4_device_calibration.py --arm idle --mode inhibit --arm-after 1 --seconds
+  40 --offset-us 500`, as the `e3d9437` arms). Judged by `batch3_bench_judge.py
+  failed` under the reviewer's two rulings (2026-10-16).
+
+  | Kind | Upload | Reply, verdict | After |
+  |---|---|---|---|
+  | short (`failed_upload_short_20261205T011639.json`) | the headers declare 1,013,859 bytes; 506,981 sent (the image cut at 506,848), held open 3 s, then FIN; 8.95 s | "500 Failed to receive file", 27 ms after the FIN; verdict b | 140 pages, all worker `idle`, mode 0; `d4f923e4` and uptime continuous; `bus_violations` 0 -> 0; the arm after it: 3884 answers to the VCM, 3885 sent and 3885 seen, provenance as specified |
+  | truncated (`failed_upload_truncated_20261205T011818.json`) | a complete request of 507,011 bytes carrying 506,848 of the image's 1,013,696; 8.61 s | "500 esp_ota_end failed"; verdict b; not taken | the same, 3884 answers |
+
+  - **Every check of the judge passes on both kinds. The judge's verdict is
+    ERROR on both** (`judge_failed_{short,truncated}_20261205.txt`, exit 1).
+    The cause: the witness of the arm after each upload holds diag pages before
+    its first schema page, 1 (short) and 2 (truncated). The judge counts them
+    undecodable, and `interlock_judge.diag_errors` then makes the verdict
+    ERROR (reading Q2, 2026-10-24). The judge prints no line for it. No check
+    of this judge reads a diag page: the arm's figure is the count of the
+    device's answers on `0x051`. This is put to the reviewer; the run was not
+    repeated.
+  - **UPDATING: not observable on the bench (reads queued behind the
+    upload).** No read was sent inside either upload. In each kind, one read
+    in flight at the connect (sent 7-9 ms before it) was answered `idle`,
+    after the upload. It is listed, not judged.
+  - Both replies are the ones `e3d9437` gave, with the same bodies.
+- **Row 43, OTA while OFF (01:21-01:24): TOOK both ways.** `gi_ota.py` (the
+  core's `vtrux_bench.run.ota` verdict): `_man2` (`ota_off_man2_20261205T012117.json`)
+  and `_man` back (`ota_back_man_20261205T012307.json`), each verdict (c) TOOK
+  with a new boot. **At `4b35842c` `_man2` is the same image as `_man`
+  (`d4f923e4`), so each verdict says "(e) cannot be told from (c)": a load that
+  did not take and rolled back would read the same.** On `e3d9437` `_man2` was
+  another image (`f9de9de9...`). The loads to other images in this hold are the
+  ones that tell: `3d88d5c1` `_man` -> `4b35842c` `_man` (01:12) and `_man` ->
+  `_rxq` `143bf36d` (01:31), both TOOK, and B27's control, fault and restore
+  (the 9.1 entry).
+- **Rows 26 and 50, and the OTA to another image in the suite: NOT RUN.** The
+  chain run `gen-inhibit-bench_20261205T015358_a7bb` (`--check man_app/B21
+  --check rxq/B17b --check upload_cut/C1r`, `--from-hold`, after the
+  emulated run `gen-inhibit-emulated_20261205T011056_01af` passed) gave NOT-RUN
+  3. The runner stopped the bench at its start: "supply at the run's start:
+  no-supply: there is no supply: the service is looking for it (K6a)". Since
+  2026-12-04 the supply's USB is out (the machine settings'
+  `gi_wican_power`), and the bench suite names a supply plan, which the runner
+  carries out first (DEVICES-SPEC K8). Its end hook rebooted the WiCAN and
+  found `wican_man`, but failed "the run does not know which image the board
+  is on", since no start identify ran.
+- **Row 27, C1 and the autoarm group: NOT RUN**, the bench hold (ruling (c)).
+
 ## 13 Known not to be implemented
+
 
 **What a cross-host IDF 5.4.1 build differs in, for the code-identical
 clause -- tester, 2026-10-23, on `a24de99` `_man`. Result: same-host pairs
