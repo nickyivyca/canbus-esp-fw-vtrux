@@ -7,6 +7,11 @@
 # truck and looptime, are the same sources, differing only by one switch
 # each.
 #
+# EVERY VARIANT has app_task.cpp, the entry point (app_main) that runs the
+# variant's setup() and loop() in a task of their own, and board_io.cpp,
+# time and the USB console through ESP-IDF (spec 9, "The interposer builds
+# on ESP-IDF v5.4.2 with no Arduino component").
+#
 # THE VEHICLE PORT is the shared vtrux/twai_port behind vtrux/can_port (spec
 # 2.4, port step 2b), both dependencies of main (idf_component.yml):
 # vehicle_port.cpp sets it up and registers it, and port_view.cpp is how the
@@ -25,18 +30,18 @@
 # four images send them.
 set(vehicle vehicle_port.cpp port_view.cpp)
 set(ports ${vehicle})
-set(boot boot_partitions.c)
+set(common boot_partitions.c app_task.cpp board_io.cpp)
 if(INTP_VARIANT STREQUAL "bridge" OR INTP_VARIANT STREQUAL "witness"
    OR INTP_VARIANT STREQUAL "truck" OR INTP_VARIANT STREQUAL "looptime")
-    set(srcs main.cpp machine.cpp intp_diag_table.c ${ports} ${boot})
+    set(srcs main.cpp machine.cpp intp_diag_table.c ${ports} ${common})
 elseif(INTP_VARIANT STREQUAL "selftest")
-    set(srcs selftest_main.cpp ${ports} ${boot})
+    set(srcs selftest_main.cpp ${ports} ${common})
 elseif(INTP_VARIANT STREQUAL "diag")
-    set(srcs diag_main.cpp ${ports} ${boot})
+    set(srcs diag_main.cpp ${ports} ${common})
 elseif(INTP_VARIANT STREQUAL "s3probe")
     # The T19 measurement image (s3probe_main.cpp): shared/twai_port's T19
     # app on board port 0, and nothing of the bridge.
-    set(srcs s3probe_main.cpp ${boot})
+    set(srcs s3probe_main.cpp ${common})
 endif()
 
 idf_component_register(SRCS ${srcs}
@@ -46,12 +51,6 @@ target_link_libraries(${COMPONENT_LIB} INTERFACE
     "-u intp_boot_partitions_include")
 
 target_compile_options(${COMPONENT_LIB} PRIVATE -Wall -Wextra)
-
-# The same fixed lines as on the Arduino component (top CMakeLists.txt), so
-# the Arduino headers main includes see them too.
-target_compile_definitions(${COMPONENT_LIB} PRIVATE
-    ARDUINO_USB_MODE=1
-    ARDUINO_USB_CDC_ON_BOOT=1)
 
 # The two switches a variant sets (shared/tools R20; the tester's table):
 # witness: the completion-order witness's dump, a bench image that keeps

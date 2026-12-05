@@ -11,9 +11,9 @@
 // switch makes the S3 stop (twai_port T12) act; elsewhere it answers "not
 // supported" until T19's measurement passes.
 //
-// Every command runs here, on the Arduino loop task, so the TWAI driver is
-// installed, and its interrupt runs, on that task's core; each answer names
-// the core.
+// Every command runs here, on the task app_task.cpp starts (CPU1, as the
+// Arduino loop task was), so the TWAI driver is installed, and its
+// interrupt runs, on that task's core; each answer names the core.
 //
 // IDENTITY OFF THE WIRE (the charge-interposer tester, 2026-11-28): the line
 // "HELLO?" is answered here, never passed to the T19 app, with one line
@@ -21,25 +21,24 @@
 // the app descriptor, the form the standalone test images use and
 // bench_identify.py's HELLO_RE reads. The same line is printed at boot.
 //
-// EACH LINE ENDS WITH A ZERO-LENGTH USB PACKET. Serial is the S3's USB
-// Serial/JTAG through Arduino's HWCDC, which sends the bytes in packets of
-// at most 64 and sends no zero-length packet after a full one. The host
-// takes a 64-byte packet as part of a longer transfer, so a line whose last
-// packet is a full 64 bytes stays in the host's buffer until the board sends
-// more (ESP-IDF v5.4.2 hal/esp32s3 usb_serial_jtag_ll.h, at
-// usb_serial_jtag_ll_txfifo_flush(); its own console sends the zero-length
-// packet, usb_serial_jtag_vfs.c). endLine() waits for HWCDC to hand over the last bytes and for the host to
-// take them, then sends the zero-length packet. After a short last packet it
-// is an empty transfer, which the host ignores.
-#include <Arduino.h>
-
+// EACH LINE ENDS WITH A ZERO-LENGTH USB PACKET. The console is the S3's USB
+// Serial/JTAG through ESP-IDF's driver (board_io.h; spec 9, "no Arduino"),
+// which sends the bytes in packets of at most 64. The host takes a 64-byte
+// packet as part of a longer transfer, so a line whose last packet is a
+// full 64 bytes would stay in the host's buffer until the board sent more.
+// The driver ends each burst with the zero-length packet itself (board_io.h
+// gives the ESP-IDF v5.4.2 lines). endLine() waits, at most S3P_ZLP_WAIT_MS,
+// until the driver has sent it, so each answer reaches the host before the
+// next command is read. Unlike the bridge's, this console's writes wait for
+// room: the host reads every answer (S3P_CDC_TX_TIMEOUT_MS).
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
 #include "esp_app_desc.h"
 #include "esp_idf_version.h"
-#include "hal/usb_serial_jtag_ll.h"
 
+#include "board_io.h"
 #include "board_ports.h"
 #include "restart_guard.h"
 #include "twai_port_t19.h"
@@ -51,7 +50,7 @@ namespace {
 constexpr size_t S3P_CDC_TX_RING_BYTES = 8192;
 constexpr uint32_t S3P_CDC_TX_TIMEOUT_MS = 2000;
 constexpr size_t S3P_LINE_MAX = 255;
-// The wait for the host to take the last packet, before the zero-length one.
+// The wait for the host to take the last packet and the zero-length one.
 // The host polls every 1 ms frame; ESP-IDF's console waits 50 ms.
 constexpr uint32_t S3P_ZLP_WAIT_MS = 50;
 
@@ -61,27 +60,30 @@ bool s_too_long = false;
 
 bool emit(void *ctx, const char *s, size_t n) {
   (void)ctx;
-  return Serial.write(reinterpret_cast<const uint8_t *>(s), n) == n;
+  return interposer::con_write_wait(s, n, S3P_CDC_TX_TIMEOUT_MS);
 }
 
-void flush() { Serial.flush(); }
+// The T19 app's flush: until the driver has sent everything.
+void flush() { (void)interposer::con_wait_tx_done(S3P_CDC_TX_TIMEOUT_MS); }
 
-// The end of a line: the zero-length packet (the header comment says why).
-// Serial.flush() returns once HWCDC's ring is empty, its last bytes in the
-// hardware FIFO; the FIFO reads writable once the host has taken them; a
-// flush of the empty FIFO then sends the zero-length packet. If the host
-// takes nothing within S3P_ZLP_WAIT_MS, nothing more is sent.
-void endLine() {
-  Serial.flush();
-  const uint32_t t0 = millis();
-  while (!usb_serial_jtag_ll_txfifo_writable()) {
-    if (millis() - t0 >= S3P_ZLP_WAIT_MS) {
-      return;
-    }
-    delay(1);
+// printf through emit(), so it waits for room as the T19 app's lines do.
+void s3pPrintf(const char *fmt, ...) __attribute__((format(printf, 1, 2)));
+void s3pPrintf(const char *fmt, ...) {
+  char buf[S3P_LINE_MAX + 1];
+  va_list ap;
+  va_start(ap, fmt);
+  const int n = vsnprintf(buf, sizeof(buf), fmt, ap);
+  va_end(ap);
+  if (n > 0) {
+    const size_t len = (size_t)n < sizeof(buf) ? (size_t)n : sizeof(buf) - 1;
+    (void)emit(nullptr, buf, len);
   }
-  usb_serial_jtag_ll_txfifo_flush();
 }
+
+// The end of a line (the header comment says why): wait until the driver
+// has sent the last bytes and the zero-length packet. If the host takes
+// nothing within S3P_ZLP_WAIT_MS, the next line goes on regardless.
+void endLine() { (void)interposer::con_wait_tx_done(S3P_ZLP_WAIT_MS); }
 
 void hello() {
   const esp_app_desc_t *d = esp_app_get_description();
@@ -89,8 +91,8 @@ void hello() {
   for (int i = 0; i < 32; i++) {
     snprintf(sha + 2 * i, 3, "%02x", d->app_elf_sha256[i]);
   }
-  Serial.printf("@HELLO s3probe version=%s elf_sha256=%s idf=%s\n",
-                d->version, sha, esp_get_idf_version());
+  s3pPrintf("@HELLO s3probe version=%s elf_sha256=%s idf=%s\n", d->version,
+            sha, esp_get_idf_version());
 }
 
 // G4's record as one JSON value (restart_guard.h), or null.
@@ -118,9 +120,7 @@ bool restartRecord(char *buf, size_t n) {
 }  // namespace
 
 void setup() {
-  Serial.setTxBufferSize(S3P_CDC_TX_RING_BYTES);
-  Serial.begin(115200);
-  Serial.setTxTimeoutMs(S3P_CDC_TX_TIMEOUT_MS);
+  (void)interposer::con_begin(S3P_CDC_TX_RING_BYTES);
 
   // A power-on leaves no valid record; the first restart then reads 1.
   if (!restart_guard_record_valid()) {
@@ -134,8 +134,8 @@ void setup() {
   c.flush = flush;
   c.restart_record = restartRecord;
   const esp_err_t e = twai_port_t19_init(&c);
-  Serial.printf("{\"s3probe\":\"MEASUREMENT BUILD, never for the truck\","
-                "\"init\":%d}\n", static_cast<int>(e));
+  s3pPrintf("{\"s3probe\":\"MEASUREMENT BUILD, never for the truck\","
+            "\"init\":%d}\n", static_cast<int>(e));
   hello();
   endLine();
 }
@@ -143,8 +143,8 @@ void setup() {
 void loop() {
   // One line at a time; CR and LF both end it. A line over the limit is
   // read to its end and refused whole, never run cut short.
-  while (Serial.available() > 0) {
-    const int ch = Serial.read();
+  for (;;) {
+    const int ch = interposer::con_read_byte();
     if (ch < 0) break;
     if (ch == '\r' || ch == '\n') {
       if (s_len > 0 || s_too_long) {
@@ -164,5 +164,5 @@ void loop() {
       s_too_long = true;
     }
   }
-  delay(1);
+  interposer::delay_ms(1);
 }

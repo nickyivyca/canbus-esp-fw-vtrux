@@ -18,7 +18,9 @@
 // notes/plans/can-bus-fault-injection-test.md for the test that would tell us
 // what a fault here actually costs.
 
-#include <Arduino.h>
+#include <stdint.h>
+#include <string.h>
+#include "board_io.h"
 #include "board_ports.h"
 #include "bridge_health.h"
 #include "charger_port.h"
@@ -42,132 +44,54 @@
 // Spec 8.3: builds loaded to the truck have serial output disabled.
 //
 // Every print below runs inside the bridge loop. A USB host attached but not
-// reading can block the CDC write and the bridge would stall with it. Two
-// different answers to that, and both are needed. The bench and bring-up
-// builds bound the block to under 2 ms once per stall and then drop, which
-// spec 8.3 requires of them -- see INTP_CDC_TX_TIMEOUT_MS in the #else
-// branch.
-// The truck build compiles the calls OUT under INTP_NO_SERIAL (the truck
-// variant, main/CMakeLists.txt) rather than guarding them at run time, so there is no call
-// left to block on at all. The spec 8.2 diagnostic frames are unaffected -- 0x7F4-0x7F7 are
-// how the truck build is observed, and `intp_serial` reads 0 there, which is
-// what identifies it as a truck image on the wire.
+// reading must not stall the bridge. Two answers to that, and both are
+// needed:
+// - The truck build compiles the calls OUT under INTP_NO_SERIAL (the truck
+//   variant, main/CMakeLists.txt) rather than guarding them at run time, so
+//   there is no call left to block on at all, and the console's driver is
+//   never installed. The spec 8.2 diagnostic frames are unaffected --
+//   0x7F4-0x7F7 are how the truck build is observed, and `intp_serial`
+//   reads 0 there, which is what identifies it as a truck image on the wire.
+// - The bench and bring-up builds print through board_io.h's console, ESP-IDF's
+//   USB Serial/JTAG driver (spec 9, "no Arduino"), which never waits: a line
+//   the TX ring has no room for is dropped whole, and the zero-length
+//   packet after each burst is the driver's own (board_io.h says how, with
+//   the ESP-IDF v5.4.2 lines). That meets 8.3's "output a host is not
+//   reading is dropped rather than held, after at most 2 ms once each time a
+//   host stops reading" with no wait at all. Before, the Arduino core's
+//   HWCDC waited up to 1 ms (setTxTimeoutMs(1)) once each time a host
+//   stopped reading.
 #ifdef INTP_NO_SERIAL
-#define INTP_SERIAL_BEGIN(baud) ((void)0)
+#define INTP_SERIAL_BEGIN()     ((void)0)
 #define INTP_PRINTF(...)        ((void)0)
 #define INTP_PRINT(x)           ((void)0)
 #define INTP_PRINTLN(x)         ((void)0)
 #define INTP_SERIAL_READY       false
-#define INTP_ZLP_SERVICE()      ((void)0)
 #else
-#include "hal/usb_serial_jtag_ll.h"
-#include "usb_zlp.h"
-// Spec 8.3 (user, 2026-10-14; spec 6505ded27e460190): a bench or bring-up
-// build DROPS output a host is not reading rather than holding it, after at
-// most 2 ms once each time a host stops reading. So a laptop that stops
-// reading cannot stall bridging or lengthen the power-up window. Where the wait was: Arduino core 3.2.1's HWCDC::write(), which on
-// a TX ring buffer that has stopped draining runs `tries = tx_timeout_ms`
-// passes of delay(1) and only then latches `connected = false`. The default
-// is 100, so a host attached but not reading costs exactly 100 ms once per
-// boot -- measured at E9, where a boot following a COM3 close reported a
-// power-up window ~100 ms longer than the same segment state with a reader.
-//
-// 1 AND NOT 0, which would be worse than the default rather than better.
-// With tx_timeout_ms = 0 the loop reaches `tries--` on a uint32_t BEFORE it
-// tests for zero, and the pass it is in makes no progress: the TX ring
-// buffer is RINGBUF_TYPE_BYTEBUF, where an xRingbufferSend() of 0 bytes
-// "will simply return pdTRUE without copying any data" (esp_ringbuf
-// ringbuf.h), which is the same path that produces the 100 ms. So `tries`
-// wraps to 0xFFFFFFFF and the write never returns. 1 gives exactly one
-// pass: tries-- reaches 0, one delay(1), connected = false, and every later
-// write takes the non-blocking drop path until the host reads again and the
-// IN_EMPTY ISR sets connected back.
-//
-// THE SETTING IS 1 AND THE BOUND IS 2 MS. They are different numbers: the
-// macro is what setTxTimeoutMs() gets, and 2 ms is what 8.3 allows the
-// resulting episode. E10 measured that episode as a residue of +1.148 ms
-// over a host-reading RTS-reset baseline's max and +1.223 ms over its min
-// on ACKed close-boots, +0.850 ms over the max with no acknowledger
-// (charge-interposer-test-evidence.md, 8.3), which is why the user put the
-// bound at 2 and not 1. Two things not to read into that figure: it is an
-// extra over a baseline that itself contains an RTS reset with the host
-// reading, not an isolated timing of the wait, and it is more than the one
-// delay(1) accounts for on its own -- where the rest comes from is not
-// explained here. DO NOT RAISE THE MACRO TO 2 to match the bound; nothing
-// asks for a second pass.
-#define INTP_CDC_TX_TIMEOUT_MS  1
-//
-// AND A RING BIG ENOUGH THAT A READING HOST NEVER TRIPS THE TIMEOUT
-// (reviewer, 2026-10-14, found on the bench in step 4 item 2). 8.3 lets
-// output be dropped for a host that is NOT reading; a host that is reading
-// must get every line. It was not getting them: 42 of 1,250 lines were cut
-// mid-line, tail and newline missing, with run_scenario's tap reading
-// throughout -- 33 inside the first line of the 5 s status block, 223-257 B
-// from the block's start, and 9 in the "charger tx:" line at 468-504 B.
-// E8's 6b54c67d, before the 1 ms timeout, has 0 splices in 211 complete
-// blocks of 471-494 B, so this arrived with INTP_CDC_TX_TIMEOUT_MS.
-//
-// The mechanism, confirmed in HWCDC::write() and not inferred from the
-// offsets: begin() creates the TX ring at 256 B (HWCDC.cpp:315), and a
-// status block is 430-515 B. The loop writes the whole block in one pass
-// while USB-Serial/JTAG drains 64 B per IN token, so the ring MUST fill
-// part-way through even with a host reading as fast as it can. write() then
-// enters its while loop, finds no free space, and calls xRingbufferSend()
-// for 0 bytes -- which on a RINGBUF_TYPE_BYTEBUF returns pdTRUE without
-// copying, the same fact that makes a 0 ms timeout hang. So the pass makes
-// no progress, `tries` goes 1 -> 0, `connected = false`, and the remainder
-// of that line goes to flushTXBuffer(). The 256 B and ~500 B clusters are
-// the ring filling once and twice. At the old 100 ms the same pass cost one
-// delay(1) and the next pass made progress, which RESETS tries to
-// tx_timeout_ms (HWCDC.cpp:473) -- so a reading host never reached 0, which
-// is why E8 shows none of this.
-//
-// 2048 B is one pass with room: the biggest block measured is 515 B, the
-// 8.3 diag line is ~140 B, and an event line is at most ~154 B (a 10-digit
-// t=, the 12-wide state, the 85-character longest eventName and three
-// 11-digit fields). NOT the ~11 KB that MAX_EVENTS = 64 would need in the
-// worst case, on purpose: a ring that large would hold MINUTES of output
-// for a host that has stopped reading, and the tester's 8.3 method scores a
-// stop only when a hole appears in the board's own t= sequence, so it would
-// lengthen the fill times E10 measured and could stop a hole appearing at
-// all. A pass that did overrun 2048 B would splice exactly as today -- this
-// bounds the realistic pass, it does not prove the pathological one.
-//
-// setTxBufferSize() BEFORE begin(), which is what makes it stick:
-// begin() creates the ring only `if (tx_ring_buf == NULL)`, so a ring that
-// already exists is left alone, and nothing buffered is discarded. Calling
-// it afterwards would vRingbufferDelete() the ring begin() had just made.
-// Our builds set ARDUINO_USB_MODE=1, so the core's own `Serial.begin()` at
-// its main.cpp:91 is compiled out and ours is the only one -- which is also
-// why the truck build, where INTP_SERIAL_BEGIN is ((void)0), allocates no
-// ring at all and pays nothing for this.
+// THE TX RING IS 2048 B, SO A READING HOST GETS EVERY LINE (reviewer,
+// 2026-10-14, found on the bench in step 4 item 2: at the Arduino core's
+// default 256 B, 42 of 1,250 lines were cut mid-line with a host reading
+// throughout). The loop writes a whole status block in one pass while
+// USB-Serial/JTAG drains 64 B per IN token, so the ring must hold a pass's
+// output. 2048 B is one pass with room: the biggest block measured is
+// 515 B, the 8.3 diag line is ~140 B, and an event line is at most ~154 B
+// (a 10-digit t=, the 12-wide state, the 85-character longest eventName and
+// three 11-digit fields). NOT the ~11 KB that MAX_EVENTS = 64 would need in
+// the worst case, on purpose: a ring that large would hold MINUTES of
+// output for a host that has stopped reading, and the tester's 8.3 method
+// scores a stop only when a hole appears in the board's own t= sequence,
+// so it would lengthen the fill times E10 measured and could stop a hole
+// appearing at all. A pass that did overrun 2048 B drops its later lines
+// whole: this bounds the realistic pass, it does not prove the
+// pathological one. The witness build's dump ('w', about 11 KB in one pass)
+// is such a pass: its first lines, the reconciliation and the order
+// counts, come first and fit.
 #define INTP_CDC_TX_RING_BYTES  2048
-//
-// AND A ZERO-LENGTH USB PACKET AT THE END OF EACH BURST (the
-// charge-interposer reviewer, 2026-11-28; usb_zlp.h says why and gives the
-// rule). Every print marks it due, and INTP_ZLP_SERVICE() at the top of
-// each loop pass sends it once the ring is empty and the host has taken the
-// last packet. It never waits. "The ring is empty" is HWCDC's free space
-// equal to the empty ring's, read once right after begin(), when nothing
-// has been written: an ESP-IDF byte ring reads its whole size free only
-// when it holds no byte (esp_ringbuf ringbuf.c, prvGetCurMaxSizeByteBuf).
-// availableForWrite() takes HWCDC's TX lock, which only this task's
-// writes hold, so it does not wait either.
-static interposer::UsbZlp intp_zlp;
-static int intp_ring_empty_free = -1;
-static void intpZlpService() {
-  if (!intp_zlp.due()) return;
-  const bool ring_empty = Serial.availableForWrite() == intp_ring_empty_free;
-  if (intp_zlp.poll(ring_empty, usb_serial_jtag_ll_txfifo_writable() != 0)) {
-    usb_serial_jtag_ll_txfifo_flush();
-  }
-}
-#define INTP_SERIAL_BEGIN(baud) (Serial.setTxBufferSize(INTP_CDC_TX_RING_BYTES), Serial.begin(baud), Serial.setTxTimeoutMs(INTP_CDC_TX_TIMEOUT_MS), intp_ring_empty_free = Serial.availableForWrite())
-#define INTP_PRINTF(...)        (intp_zlp.printed(), Serial.printf(__VA_ARGS__))
-#define INTP_PRINT(x)           (intp_zlp.printed(), Serial.print(x))
-#define INTP_PRINTLN(x)         (intp_zlp.printed(), Serial.println(x))
-#define INTP_SERIAL_READY       ((bool)Serial)
-#define INTP_ZLP_SERVICE()      intpZlpService()
+#define INTP_SERIAL_BEGIN()     ((void)con_begin(INTP_CDC_TX_RING_BYTES))
+#define INTP_PRINTF(...)        con_printf(__VA_ARGS__)
+#define INTP_PRINT(x)           con_print(x)
+#define INTP_PRINTLN(x)         con_println(x)
+#define INTP_SERIAL_READY       con_ready()
 #endif
 
 
@@ -205,7 +129,7 @@ static PortView charger(CHARGER_PORT, mcp2515_port_clock, chargerRead);
 // to the next one (loop_time.h says why both). setup() is timed on its own,
 // as setup_us: it holds the power-up window (2.3) and the serial start's
 // 200 ms wait, and as a pass of its own it would hide the loop's largest.
-// The clock is esp_timer_get_time(), 1 us resolution, as micros() reads it.
+// The clock is esp_timer_get_time(), 1 us resolution, as now_us() reads it.
 // The cost of the timing itself per pass is measured at the end of setup()
 // and printed as cost_ns.
 //
@@ -234,9 +158,10 @@ static PortView charger(CHARGER_PORT, mcp2515_port_clock, chargerRead);
 // nothing stalls. The stall is a busy wait in this task
 // (intp_looptime_stall(), below), with interrupts on and the task watchdog
 // not reset, so a stall longer than spec 2.3's T restarts the board and a
-// shorter one does not. During it, only the zero-length USB packet is
-// serviced, so the answer line reaches the host (8.3, usb_zlp.h). A pass
-// with a stall has the cause "stall".
+// shorter one does not. The answer line reaches the host during it: the
+// console driver's interrupt sends it and its zero-length packet
+// (board_io.h), and interrupts stay on. A pass with a stall has the cause
+// "stall".
 //
 // THE RESET REASON (spec 9, "Bridge watchdog": "with a task watchdog reset
 // reason"; the charge-interposer reviewer, 2026-12-05): the line
@@ -330,7 +255,7 @@ static uint32_t ltMeasureCost() {
 // The stall (above): a busy wait until `ms` milliseconds after `t0_us`. It
 // takes no lock, enters no critical section and does not block, so
 // interrupts and the other core run on, and it does not reset the task
-// watchdog. Only the zero-length USB packet is serviced, a bounded check.
+// watchdog. The console's interrupt sends the answer line meanwhile.
 // The name is the symbol shared/tools R20's row for INTP_LOOP_TIME can
 // refuse in a release image: extern "C" and noinline, so it is in the ELF
 // under this name (spec 9, C2b).
@@ -338,7 +263,6 @@ extern "C" __attribute__((noinline)) void intp_looptime_stall(int64_t t0_us,
                                                              uint32_t ms) {
   const int64_t end_us = t0_us + (int64_t)ms * 1000;
   while (esp_timer_get_time() < end_us) {
-    INTP_ZLP_SERVICE();
   }
 }
 
@@ -465,7 +389,7 @@ static uint32_t mode_switch_fail = 0;
 static uint32_t listen_suppressed = 0;
 
 // Spec 2.3, the two figures the reviewer asked to be measured rather than
-// guessed from a datasheet (2026-10-13). Both are micros() on the board.
+// guessed from a datasheet (2026-10-13). Both are now_us() on the board.
 //
 //   boot_window_us  from the vehicle controller coming up in NORMAL mode to
 //                   the first switch into listen-only completing. It is the
@@ -510,8 +434,8 @@ static uint32_t boot_round_wait_us = 0;
 // declared in the test the way `setup()` and `loop()` are, since this file
 // has no header. Read-only: the test asserts the count against the frames
 // the fake put on the wire, and the printed line is what the bench checks.
-// A Serial shim would have been the other way to do it and the Arduino-side
-// framework freeze rules it out.
+// A Serial shim would have been the other way to do it, and the framework
+// freeze of the time (the Arduino build) ruled it out.
 uint8_t intpBootRoundSent() { return boot_round_sent; }
 uint32_t intpBootRoundWaitUs() { return boot_round_wait_us; }
 
@@ -570,9 +494,9 @@ uint32_t intpBoundaryLogs() { return core ? core->boundaryLogs() : 0; }
 // value proves the same binary; a different value does not prove the code
 // changed. Check it against the artifact before flashing --
 // `esptool --chip esp32s3 image-info firmware.bin` prints `ELF file SHA256`
-// and the first four bytes are what the board reports. (Ignore that
-// command's Project name / App version / Compile time: those come from the
-// prebuilt Arduino library, not from this project.)
+// and the first four bytes are what the board reports. (Its Project name
+// and App version are this build's own from port step 2a, shared/tools R4;
+// under PlatformIO they came from the prebuilt Arduino library.)
 static const uint32_t DIAG_INTERVAL_MS = 1000;
 static const uint32_t DIAG_IDS[4] = {DIAG_STATUS_ID, DIAG_OBSERVED_ID,
                                      DIAG_COUNTERS_ID, DIAG_BUILD_ID};
@@ -794,7 +718,7 @@ static void applyVehicleMode(uint32_t t_ms) {
   if (drain_frames != lt_drained0) LT_CAUSE(LT_DRAIN);
 #endif
 
-  // micros() rather than millis(): the whole quantity is expected to be
+  // now_us() rather than now_ms(): the whole quantity is expected to be
   // under a millisecond, and a figure of "0 or 1 ms" would not answer how
   // many frames a 2,250 fps segment can lose across the switch.
   // THE SWITCH IS twai_port's kept-driver switch (spec 2.4, T14): the
@@ -823,14 +747,14 @@ static void applyVehicleMode(uint32_t t_ms) {
   // rx_discarded_teardown gains across this call. With the kept-driver
   // switch a fallback is the only teardown, so the gain is that fallback's.
   const uint32_t rx_torn0 = vehicle.status().rx_discarded_teardown;
-  const uint32_t t0_us = micros();
+  const uint32_t t0_us = now_us();
   const can_port_mode_t mode =
       want ? CAN_PORT_MODE_LISTEN_ONLY : CAN_PORT_MODE_NORMAL;
   esp_err_t err = twai_port_set_mode(mode);
   if (err == ESP_OK && !twai_port_is_installed()) err = twai_port_install();
   const bool switched = err == ESP_OK && twai_port_is_installed() &&
                         twai_port_mode() == mode;
-  const uint32_t dt_us = micros() - t0_us;
+  const uint32_t dt_us = now_us() - t0_us;
   veh_rx_fallback_lost += vehicle.status().rx_discarded_teardown - rx_torn0;
   if (switched) {
     switch_us_last = dt_us;
@@ -1126,21 +1050,21 @@ static void status(uint32_t t_ms) {
 
 void setup() {
   // Spec 2.3, "A hung bridge restarts the board" (T = 2 s; task_watchdog.h):
-  // this task, Arduino's loop task, is watched from here, its first line,
-  // and bridgeWatchReset() runs between the bring-up steps below and at the
-  // start of every loop() pass, so a hang at power-up restarts the board
-  // too. Its result is printed once the serial port is up.
+  // this task, the bridge task (app_task.cpp), is watched from here, its
+  // first line, and bridgeWatchReset() runs between the bring-up steps below
+  // and at the start of every loop() pass, so a hang at power-up restarts
+  // the board too. Its result is printed once the serial port is up.
   const bool watched = bridgeWatchStart();
-  // Framework logging needs nothing here (spec 8.3): ESP-IDF's and the
-  // Arduino core's log levels are none in the sdkconfig, so their log calls
-  // are compiled out of every build (shared/tools R28), the IDF libraries
-  // included, since this project compiles them. This firmware's own prints
-  // are compiled out of the truck build above (INTP_NO_SERIAL).
+  // Framework logging needs nothing here (spec 8.3): ESP-IDF's log level is
+  // none in the sdkconfig, so its log calls are compiled out of every build
+  // (shared/tools R28), the IDF libraries included, since this project
+  // compiles them. This firmware's own prints are compiled out of the truck
+  // build above (INTP_NO_SERIAL).
 #ifdef INTP_LOOP_TIME
   const int64_t lt_setup_t0 = esp_timer_get_time();
 #endif
-  INTP_SERIAL_BEGIN(115200);
-  delay(200);
+  INTP_SERIAL_BEGIN();
+  delay_ms(200);
 
   INTP_PRINTLN("");
   INTP_PRINTLN("Vtrux charge interposer");
@@ -1193,7 +1117,7 @@ void setup() {
   // Spec 2.3: the boot window starts HERE, the moment the vehicle
   // controller is up in normal mode, and ends when the first switch into
   // listen-only completes at the end of setup().
-  const uint32_t veh_up_us = micros();
+  const uint32_t veh_up_us = now_us();
   INTP_PRINTF("CAN1 (vehicle, TWAI)   : %s\n", v_ok ? "up" : "FAILED");
   // Spec 2.4: the charger port brought up through can_port. It was
   // registered whether or not its setup succeeded (charger_port.h), so a
@@ -1220,10 +1144,10 @@ void setup() {
   }
 
   configDefaults(cfg);
-  static InterposerCore instance(cfg, millis());
+  static InterposerCore instance(cfg, now_ms());
   core = &instance;
 
-  last_tick_ms = millis();
+  last_tick_ms = now_ms();
   last_status_ms = last_tick_ms;
 
   // Spec 2.3 (user, 2026-10-13): ONE round of the 8.2 status frames at
@@ -1246,7 +1170,7 @@ void setup() {
   // 2.3 records this timing as OPEN: at power-up a truck logger will
   // probably not be listening yet. It stays here until the user rules.
   if (vehicle_up) {
-    last_diag_ms = millis();
+    last_diag_ms = now_ms();
     const uint32_t dtf_before = diag_tx_fail;
     sendDiag(last_diag_ms, false);   // false = all four, not 0x7F4 alone
     last_diag_state = core->state();
@@ -1271,14 +1195,13 @@ void setup() {
     // TX_FAILED at all, it just keeps retrying (reviewer, 2026-10-14). So
     // on a quiet vehicle segment this spends the full 50 ms and reports 0,
     // which is the specified outcome rather than a fault.
-    // POLL WITH delayMicroseconds(), NOT A BARE SPIN. The host harness's
-    // clock is virtual and only moves when something advances it, so a
-    // `while (micros() - t0 < bound)` spin never ends there -- it hung the
-    // L2 suite on the first boot when this was written that way.
-    // Arduino.h's shim advances the virtual clock in delay() and
-    // delayMicroseconds() for exactly this reason, which is how setMode()'s
-    // own polling timeout is reachable in a test, and on the board they are
-    // a real delay. twai_port_poll_alerts() still runs each pass, so a
+    // POLL WITH delay_us(), NOT A BARE SPIN. The host harness's clock is
+    // virtual and only moves when something advances it, so a
+    // `while (now_us() - t0 < bound)` spin never ends there -- it hung the
+    // L2 suite on the first boot when this was written that way. The host
+    // harness's delay_ms() and delay_us() advance the virtual clock for
+    // exactly this reason (board_io.h), and on the board they are a real
+    // delay. twai_port_poll_alerts() still runs each pass, so a
     // bus-off during the wait is seen by the one alert reader (twai_port
     // T5), as the loop's service pass would. The port does not recover it
     // (spec 2, B-7c), and applyVehicleMode() below then requests no switch.
@@ -1298,13 +1221,13 @@ void setup() {
     // differ by this round's figures and nothing else.
     const uint32_t queued = 4 - (diag_tx_fail - dtf_before);
     const can_port_status_t before = vehicle.status();
-    const uint32_t t_round_us = micros();
+    const uint32_t t_round_us = now_us();
     while (vehicle.status().tx_pending > 0 &&
-           micros() - t_round_us < ROUND_WAIT_US) {
-      delayMicroseconds(ROUND_POLL_US);
+           now_us() - t_round_us < ROUND_WAIT_US) {
+      delay_us(ROUND_POLL_US);
       (void)twai_port_poll_alerts();
     }
-    boot_round_wait_us = micros() - t_round_us;
+    boot_round_wait_us = now_us() - t_round_us;
     // `queued` rather than a literal 4: if a send() had been refused the
     // frame was never on the wire and must not be counted as sent. It
     // cannot happen today -- the TX queue is 32 deep and nothing else has
@@ -1351,11 +1274,11 @@ void setup() {
   // queues anything, which is the same defect with a smaller number. The
   // same instant is handed to both ports and to applyVehicleMode(), so the
   // stamp and the comparison that reads it cannot disagree.
-  const uint32_t boot_pass_ms = millis();
+  const uint32_t boot_pass_ms = now_ms();
   vehicle.service(boot_pass_ms);
   charger.service(boot_pass_ms);
   applyVehicleMode(boot_pass_ms);
-  boot_window_us = micros() - veh_up_us;
+  boot_window_us = now_us() - veh_up_us;
   bridgeWatchReset();
   INTP_PRINTF("spec 2.3: vehicle port in normal mode for %lu us at boot, "
               "round %u of 4 sent in %lu us\n",
@@ -1372,7 +1295,7 @@ void setup() {
   INTP_PRINTF("looptime build: setup_us=%lu cost_ns=%lu (per pass, %lu passes)\n",
               (unsigned long)lt_setup_us, (unsigned long)lt_cost_ns,
               (unsigned long)LT_COST_PASSES);
-  last_lt_ms = millis();
+  last_lt_ms = now_ms();
   bridgeWatchReset();
 #endif
 }
@@ -1385,12 +1308,7 @@ void loop() {
   // healthy board's or not (task_watchdog.h). A pass that does not end
   // within T panics the board.
   bridgeWatchReset();
-  const uint32_t t_ms = millis();
-
-  // Spec 8.3: the zero-length USB packet after the last pass's output, if
-  // the host has taken it (usb_zlp.h). Here, before the !healthy return
-  // below, so a board that did not start sends it after its boot lines.
-  INTP_ZLP_SERVICE();
+  const uint32_t t_ms = now_ms();
 
 #ifdef INTP_LOOP_TIME
   // The looptime line (above), here, before the !healthy return below, so a
@@ -1403,8 +1321,8 @@ void loop() {
   // commands, so the work per pass stays bounded; each byte goes to both
   // parsers. The answer line confirms the arming, or comes before the
   // stall.
-  if (Serial.available() > 0) {
-    const int ch = Serial.read();
+  const int ch = con_read_byte();
+  if (ch >= 0) {
     uint32_t n = 0;
     if (lt_force_cmd.feed(ch, n)) {
       twai_port_force_fallback(n);
@@ -1432,8 +1350,8 @@ void loop() {
   // bounded -- the bridge loop is the one place in this firmware that
   // must not acquire an unbounded piece of work (spec 8.3 made the
   // same argument about a blocked CDC write).
-  if (Serial.available() > 0) {
-    const int ch = Serial.read();
+  const int ch = con_read_byte();
+  if (ch >= 0) {
     if (ch == 'w') witnessDump();
     if (ch == 'W') {
       mcp2515_port_witness_reset();

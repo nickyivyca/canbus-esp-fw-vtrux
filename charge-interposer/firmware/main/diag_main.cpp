@@ -26,10 +26,12 @@
 // shell (firmware/README.md),
 //     idf.py -B build/diag -D INTP_VARIANT=diag build flash monitor
 
-#include <Arduino.h>
+#include <stdint.h>
 
+#include "board_io.h"
 #include "board_ports.h"
 #include "charger_port.h"
+#include "driver/gpio.h"
 #include "port_view.h"
 #include "twai_port.h"
 #include "vehicle_port.h"
@@ -40,6 +42,26 @@ using namespace interposer;
 static const VehiclePins VEH = vehiclePins();
 static const int CAN1_TX_GPIO = VEH.tx;
 static const int CAN1_RX_GPIO = VEH.rx;
+
+// Phase 2's raw GPIO, with ESP-IDF's GPIO driver, as the Arduino core's
+// pinMode(), pinWrite() and pinRead() did it: a plain output or a
+// plain input, no pull, no interrupt. gpio_config() also takes the pin back
+// from the TWAI controller's signal to the GPIO's own.
+static void pinMode(int pin, gpio_mode_t mode) {
+  gpio_config_t c = {};
+  c.pin_bit_mask = 1ULL << pin;
+  c.mode = mode;
+  c.pull_up_en = GPIO_PULLUP_DISABLE;
+  c.pull_down_en = GPIO_PULLDOWN_DISABLE;
+  c.intr_type = GPIO_INTR_DISABLE;
+  (void)gpio_config(&c);
+}
+static void pinWrite(int pin, int level) {
+  (void)gpio_set_level((gpio_num_t)pin, (uint32_t)level);
+}
+static int pinRead(int pin) { return gpio_get_level((gpio_num_t)pin); }
+static const int HIGH = 1;
+static const int LOW = 0;
 
 static const uint32_t BITRATE = 500000UL;
 
@@ -62,7 +84,7 @@ static uint16_t checks_failed = 0;
 static void check(bool ok, const char* what) {
   checks_run++;
   if (!ok) checks_failed++;
-  Serial.printf("  [%s] %s\n", ok ? "PASS" : "FAIL", what);
+  con_printf("  [%s] %s\n", ok ? "PASS" : "FAIL", what);
 }
 
 struct Probe {
@@ -84,7 +106,7 @@ static const Probe PROBES[] = {
 
 // Send on a port and receive on the SAME port. No wire involved.
 static void phaseSelfLoop(CanPort& p, const char* label) {
-  Serial.printf("\n-- internal loopback, %s --\n", label);
+  con_printf("\n-- internal loopback, %s --\n", label);
   for (uint8_t i = 0; i < sizeof(PROBES) / sizeof(PROBES[0]); i++) {
     const Probe& pr = PROBES[i];
     uint8_t payload[8];
@@ -94,9 +116,9 @@ static void phaseSelfLoop(CanPort& p, const char* label) {
 
     RxFrame f;
     bool got = false;
-    const uint32_t end = millis() + 80;
-    while ((int32_t)(millis() - end) < 0 && !got) {
-      p.service(millis());
+    const uint32_t end = now_ms() + 80;
+    while ((int32_t)(now_ms() - end) < 0 && !got) {
+      p.service(now_ms());
       if (p.receive(f)) got = true;
     }
 
@@ -106,12 +128,12 @@ static void phaseSelfLoop(CanPort& p, const char* label) {
       if (f.data[k] != payload[k]) ok = false;
     }
     if (!ok) {
-      Serial.printf("       queued=%d got=%d", queued ? 1 : 0, got ? 1 : 0);
+      con_printf("       queued=%d got=%d", queued ? 1 : 0, got ? 1 : 0);
       if (got) {
-        Serial.printf(" id=%lX ext=%d dlc=%u", (unsigned long)f.id,
+        con_printf(" id=%lX ext=%d dlc=%u", (unsigned long)f.id,
                       f.ext ? 1 : 0, f.len);
       }
-      Serial.println();
+      con_println("");
     }
     check(ok, pr.what);
   }
@@ -127,11 +149,11 @@ static void dumpMcpState(const char* when) {
   const mcp2515_port_mode_t m = mcp2515_port_mode();
   const mcp2515_port_step_t st = mcp2515_port_last_step();
   const mcp2515_port_status_t s = chargerStatus();
-  Serial.printf("  MCP2515 (%s):\n", when);
-  Serial.printf("    up=%d mode=%s failed-step=%s\n", s.up ? 1 : 0,
+  con_printf("  MCP2515 (%s):\n", when);
+  con_printf("    up=%d mode=%s failed-step=%s\n", s.up ? 1 : 0,
                 (unsigned)m < 3 ? MODES[m] : "?",
                 (unsigned)st < 4 ? STEPS[st] : "?");
-  Serial.printf("    TEC=%u REC=%u EFLG=%02X busOff=%d\n", s.tec, s.rec,
+  con_printf("    TEC=%u REC=%u EFLG=%02X busOff=%d\n", s.tec, s.rec,
                 s.eflg, s.bus_off ? 1 : 0);
 }
 
@@ -144,23 +166,23 @@ static void dumpMcpState(const char* when) {
 // transceiver is dead, unpowered, or parked in standby -- and no amount of
 // rewiring fixes it.
 static void phaseTransceiverEcho() {
-  Serial.println("\n-- transceiver 1 (CAN1) local echo, raw GPIO --");
-  pinMode(CAN1_TX_GPIO, OUTPUT);
-  pinMode(CAN1_RX_GPIO, INPUT);
+  con_println("\n-- transceiver 1 (CAN1) local echo, raw GPIO --");
+  pinMode(CAN1_TX_GPIO, GPIO_MODE_OUTPUT);
+  pinMode(CAN1_RX_GPIO, GPIO_MODE_INPUT);
 
-  digitalWrite(CAN1_TX_GPIO, HIGH);  // recessive
-  delayMicroseconds(200);
-  const int rec = digitalRead(CAN1_RX_GPIO);
+  pinWrite(CAN1_TX_GPIO, HIGH);  // recessive
+  delay_us(200);
+  const int rec = pinRead(CAN1_RX_GPIO);
 
-  digitalWrite(CAN1_TX_GPIO, LOW);  // dominant
-  delayMicroseconds(200);
-  const int dom = digitalRead(CAN1_RX_GPIO);
+  pinWrite(CAN1_TX_GPIO, LOW);  // dominant
+  delay_us(200);
+  const int dom = pinRead(CAN1_RX_GPIO);
 
-  digitalWrite(CAN1_TX_GPIO, HIGH);  // leave the bus recessive
-  delayMicroseconds(200);
+  pinWrite(CAN1_TX_GPIO, HIGH);  // leave the bus recessive
+  delay_us(200);
 
-  Serial.printf("     TXD recessive -> RXD %d (want 1)\n", rec);
-  Serial.printf("     TXD dominant  -> RXD %d (want 0)\n", dom);
+  con_printf("     TXD recessive -> RXD %d (want 1)\n", rec);
+  con_printf("     TXD dominant  -> RXD %d (want 0)\n", dom);
   check(rec == HIGH && dom == LOW, "CAN1 transceiver drives and echoes the bus");
 }
 
@@ -169,19 +191,19 @@ static void phaseTransceiverEcho() {
 // frame forever -- which is exactly the continuous carrier this test wants.
 // CAN1 TXD is held recessive so it contributes nothing of its own.
 static void phaseBusActivityFromCan2() {
-  Serial.println("\n-- bus activity from CAN2, sampled on CAN1 RXD --");
-  digitalWrite(CAN1_TX_GPIO, HIGH);
-  pinMode(CAN1_RX_GPIO, INPUT);
+  con_println("\n-- bus activity from CAN2, sampled on CAN1 RXD --");
+  pinWrite(CAN1_TX_GPIO, HIGH);
+  pinMode(CAN1_RX_GPIO, GPIO_MODE_INPUT);
 
   uint8_t payload[8] = {0xDE, 0xAD, 0xBE, 0xEF, 0, 0, 0, 0};
   for (uint8_t i = 0; i < 8; i++) can2.send(0x123, false, payload, 8);
-  can2.service(millis());
+  can2.service(now_ms());
 
   uint32_t samples = 0, lows = 0, transitions = 0;
-  int prev = digitalRead(CAN1_RX_GPIO);
-  const uint32_t end = millis() + 50;
-  while ((int32_t)(millis() - end) < 0) {
-    const int v = digitalRead(CAN1_RX_GPIO);
+  int prev = pinRead(CAN1_RX_GPIO);
+  const uint32_t end = now_ms() + 50;
+  while ((int32_t)(now_ms() - end) < 0) {
+    const int v = pinRead(CAN1_RX_GPIO);
     if (v != prev) {
       transitions++;
       prev = v;
@@ -189,7 +211,7 @@ static void phaseBusActivityFromCan2() {
     if (v == LOW) lows++;
     samples++;
   }
-  Serial.printf("     %lu samples over 50 ms: %lu low, %lu transitions\n",
+  con_printf("     %lu samples over 50 ms: %lu low, %lu transitions\n",
                 (unsigned long)samples, (unsigned long)lows,
                 (unsigned long)transitions);
   check(transitions > 0,
@@ -200,39 +222,32 @@ static void phaseBusActivityFromCan2() {
 // is not an error and it neither retries nor emits an error frame) while CAN2
 // listens without ACKing. If the bits get through, real frames are received.
 static void phaseOneWay() {
-  Serial.println("\n-- one-way frames: CAN1 (NO_ACK) -> CAN2 (listen-only) --");
+  con_println("\n-- one-way frames: CAN1 (NO_ACK) -> CAN2 (listen-only) --");
   uint8_t payload[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   uint32_t got = 0;
   for (uint8_t i = 0; i < 10; i++) {
     can1.send(0x321, false, payload, 8);
-    const uint32_t end = millis() + 20;
+    const uint32_t end = now_ms() + 20;
     RxFrame f;
-    while ((int32_t)(millis() - end) < 0) {
-      can1.service(millis());
-      can2.service(millis());
+    while ((int32_t)(now_ms() - end) < 0) {
+      can1.service(now_ms());
+      can2.service(now_ms());
       while (can2.receive(f)) got++;
     }
   }
-  Serial.printf("     sent 10, CAN2 received %lu\n", (unsigned long)got);
+  con_printf("     sent 10, CAN2 received %lu\n", (unsigned long)got);
   check(got > 0, "CAN1 -> CAN2 carries frames");
 }
 
 void setup() {
-  // And the TX ring, BEFORE begin() so begin() leaves it alone: at the
-  // default 256 B a burst larger than the ring makes one no-progress pass,
-  // and at a 1 ms timeout that one pass latches connected = false and cuts
-  // the line in half. 8.3 allows that for a host that is not reading and not
-  // for one that is. Reasoning and the measurement at INTP_CDC_TX_RING_BYTES
-  // in main.cpp (reviewer, 2026-10-14).
-  Serial.setTxBufferSize(2048);
-  Serial.begin(115200);
-  // Spec 8.3 (user, 2026-10-14): never wait on the USB host. 1 ms and not 0 --
-  // 0 wraps HWCDC::write()'s uint32_t retry counter and the write never
-  // returns. The full reasoning is at INTP_CDC_TX_TIMEOUT_MS in main.cpp.
-  Serial.setTxTimeoutMs(1);
-  delay(1500);
-  Serial.println("\n\n=== ESP32-CAN-X2 diagnostic (Stage 0a) ===");
-  Serial.printf("bitrate %lu\n", (unsigned long)BITRATE);
+  // The console as the bridge has it (board_io.h): ESP-IDF's USB
+  // Serial/JTAG driver with a 2048 B TX ring, which never waits on the host
+  // (spec 8.3): a line with no room is dropped whole. The ring's size is
+  // reasoned at INTP_CDC_TX_RING_BYTES in main.cpp (reviewer, 2026-10-14).
+  (void)con_begin(2048);
+  delay_ms(1500);
+  con_println("\n\n=== ESP32-CAN-X2 diagnostic (Stage 0a) ===");
+  con_printf("bitrate %lu\n", (unsigned long)BITRATE);
 
   check(VEH.ok, "the board describes CAN1 as its TWAI port 0");
   // mcp2515_port's setup refuses a port that is not an MCP2515 with a
@@ -241,13 +256,13 @@ void setup() {
   check(chg_set, "the board describes CAN2 as an MCP2515, 16 MHz, set up");
   if (!VEH.ok || !chg_set) {
     // Phase 2 drives CAN1's pins by hand: never on pins the board did not give.
-    Serial.println("\nThe board's ports are not as this firmware expects; "
+    con_println("\nThe board's ports are not as this firmware expects; "
                    "nothing else runs.");
     return;
   }
 
   // --- phase 1 ---
-  Serial.println("\n### phase 1: drivers, self-reception (TWAI transmits on CAN1) ###");
+  con_println("\n### phase 1: drivers, self-reception (TWAI transmits on CAN1) ###");
   check(vehicleSetup(CAN_PORT_MODE_NO_ACK_SELF_TEST) && can1.begin(BITRATE),
         "CAN1 (TWAI) began in NO_ACK self-test mode");
   check(can2.begin(BITRATE), "CAN2 (MCP2515) began in loopback mode");
@@ -257,7 +272,7 @@ void setup() {
   const uint16_t phase1_failed = checks_failed;
 
   // --- phase 2 needs different modes, so tear both ports down first ---
-  Serial.println("\n### phase 2: physical layer ###");
+  con_println("\n### phase 2: physical layer ###");
   (void)twai_port_teardown();
   (void)can_port_down(CHARGER_PORT);
 
@@ -282,21 +297,21 @@ void setup() {
 
   dumpMcpState("final");
   const can_port_status_t s1 = can1.status();
-  Serial.printf("  TWAI TEC=%lu REC=%lu busOff=%d\n", (unsigned long)s1.tec,
+  con_printf("  TWAI TEC=%lu REC=%lu busOff=%d\n", (unsigned long)s1.tec,
                 (unsigned long)s1.rec, s1.bus_off ? 1 : 0);
 
-  Serial.printf("\n=== %u checks, %u failed ===\n", checks_run, checks_failed);
+  con_printf("\n=== %u checks, %u failed ===\n", checks_run, checks_failed);
   if (phase1_failed) {
-    Serial.println("A DRIVER is at fault. Fix that before touching wiring.");
+    con_println("A DRIVER is at fault. Fix that before touching wiring.");
   } else if (checks_failed) {
-    Serial.println("Drivers are sound; the fault is PHYSICAL. Read phase 2:");
-    Serial.println("  echo FAIL            -> CAN1 transceiver dead or in standby");
-    Serial.println("  echo PASS, rest FAIL -> break between CAN2 and CAN1");
+    con_println("Drivers are sound; the fault is PHYSICAL. Read phase 2:");
+    con_println("  echo FAIL            -> CAN1 transceiver dead or in standby");
+    con_println("  echo PASS, rest FAIL -> break between CAN2 and CAN1");
   } else {
-    Serial.println("Drivers and both directions of the wire are good.");
+    con_println("Drivers and both directions of the wire are good.");
   }
 }
 
 void loop() {
-  delay(1000);
+  delay_ms(1000);
 }
