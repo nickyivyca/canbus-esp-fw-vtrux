@@ -63,7 +63,12 @@ New:
   configuration mode was reached; a second line, the time it took. A
   request never taken is then aborted, so the next case starts from a chip
   that is not retrying. 80 lines; the whole sequence fits the recorder's
-  256 (170 on the fake).
+  256 (170 on the fake). The no-abort lines are MEASURED: the first run on
+  the X2 (2026-12-05, `bench_c17.txt` of `6ea50fc0`) showed configuration
+  mode reached once the attempt on the wire ends, acknowledged or not,
+  with the buffers not sent keeping TXREQ, not s10.0 as `../SPEC.md` M4
+  cites it. The abort lines stay UNKNOWN: which frame was on the wire is
+  the chip's.
 
 ## Build
 

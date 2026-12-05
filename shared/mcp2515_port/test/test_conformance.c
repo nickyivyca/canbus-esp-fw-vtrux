@@ -67,8 +67,15 @@ static const mcpc_target_t k_fake = {
     f_can_withhold, f_ack, f_can_inject, f_inject, "fake (shared/mcp2515_port/test)",
 };
 
+/* The board's SPI cost per byte, as the fake's SPI clock: the test app sends
+ * each byte as its own polling transaction, and C17 on the X2 measured a
+ * BIT MODIFY (4 bytes) at 121-122 us, about 30.5 us a byte (bench_c17.txt,
+ * 2026-12-05). At this clock the fake's C17 lines match the X2's case by
+ * case; C1 to C16 give the same lines at 10 MHz and here. */
+#define BOARD_SPI_BYTE_HZ 262295u
+
 static void fresh(void) {
-  mcp_fake_power_on(500000, 10000000);
+  mcp_fake_power_on(500000, BOARD_SPI_BYTE_HZ);
   g_wire_mark = 0;
 }
 
@@ -163,32 +170,51 @@ int main(void) {
   expect(&g_rec, "C16-abat-no-ack", "wire.when-acked-again", "(none)");
   /* C17, the teardown (M4, M14; the charge-interposer reviewer's item 3b,
    * 2026-12-05): every delay of the sweep, both acknowledgement cases, both
-   * abort cases. Without the abort the datasheet decides (s10.0); with it
-   * the chip does, so those lines only have to reach configuration mode. */
+   * abort cases, each the value the X2 gave in bench_c17.txt (the clean
+   * build of 6ea50fc0, 2026-12-05 14:23 PST), case by case. The times are
+   * the subject's own (SPI and polling), so only their form is checked. */
   {
     static const unsigned delays[] = {0, 40, 80, 120, 160, 200, 240, 280, 320, 400};
-    size_t k;
+    static const char *const ack_noabat[] = {
+        "wire 2 TXB 08 08 00 cfg yes",       "wire 2 TXB 08 08 00 cfg yes",
+        "wire 2 TXB 08 08 00 cfg yes",       "wire 2,1 TXB 08 00 00 cfg yes",
+        "wire 2,1 TXB 08 00 00 cfg yes",     "wire 2,1 TXB 08 00 00 cfg yes",
+        "wire 2,1 TXB 08 00 00 cfg yes",     "wire 2,1 TXB 08 00 00 cfg yes",
+        "wire 2,1 TXB 08 00 00 cfg yes",     "wire 2,1,0 TXB 00 00 00 cfg yes"};
+    static const char *const ack_abat[] = {
+        "wire 2 TXB 40 40 00 cfg yes",       "wire 2 TXB 40 40 00 cfg yes",
+        "wire 2 TXB 40 40 00 cfg yes",       "wire 2,1 TXB 40 00 00 cfg yes",
+        "wire 2,1 TXB 40 00 00 cfg yes",     "wire 2,1 TXB 40 00 00 cfg yes",
+        "wire 2,1 TXB 40 00 00 cfg yes",     "wire 2,1 TXB 40 00 00 cfg yes",
+        "wire 2,1,0 TXB 00 00 00 cfg yes",   "wire 2,1,0 TXB 00 00 00 cfg yes"};
+    static const char *const sfx[] = {"ack.noabat", "ack.abat", "noack.noabat", "noack.abat"};
+    size_t k, j;
     for (k = 0; k < sizeof delays / sizeof delays[0]; k++) {
-      char key[32];
+      char key[40];
       const char *v;
       snprintf(key, sizeof key, "d%03u.ack.noabat", delays[k]);
-      expect(&g_rec, "C17-teardown", key, "wire 2,1,0 TXB 00 00 00 cfg yes");
-      snprintf(key, sizeof key, "d%03u.noack.noabat", delays[k]);
-      expect(&g_rec, "C17-teardown", key, "wire (none) TXB 08 08 18 cfg no");
-      snprintf(key, sizeof key, "d%03u.noack.noabat.us", delays[k]);
-      expect(&g_rec, "C17-teardown", key, "none in 5000");
+      expect(&g_rec, "C17-teardown", key, ack_noabat[k]);
       snprintf(key, sizeof key, "d%03u.ack.abat", delays[k]);
-      v = mcpc_value(&g_rec, "C17-teardown", key);
-      snprintf(msg, sizeof msg, "C17-teardown/%s reaches configuration mode (%s)", key, v ? v : "MISSING");
-      check(v && strstr(v, "cfg yes") != NULL, msg);
+      if (delays[k] == 320) {
+        /* A frame boundary: the X2 gave each of these once (bench_c17.txt
+         * and the build before the commit, 2026-12-05). */
+        v = mcpc_value(&g_rec, "C17-teardown", key);
+        snprintf(msg, sizeof msg, "C17-teardown/%s is one of the X2's two (%s)", key, v ? v : "MISSING");
+        check(v && (!strcmp(v, "wire 2,1,0 TXB 00 00 00 cfg yes") || !strcmp(v, "wire 2,1 TXB 40 00 00 cfg yes")),
+              msg);
+      } else {
+        expect(&g_rec, "C17-teardown", key, ack_abat[k]);
+      }
+      snprintf(key, sizeof key, "d%03u.noack.noabat", delays[k]);
+      expect(&g_rec, "C17-teardown", key, "wire (none) TXB 08 08 18 cfg yes");
       snprintf(key, sizeof key, "d%03u.noack.abat", delays[k]);
-      v = mcpc_value(&g_rec, "C17-teardown", key);
-      snprintf(msg, sizeof msg, "C17-teardown/%s reaches configuration mode (%s)", key, v ? v : "MISSING");
-      check(v && strstr(v, "cfg yes") != NULL, msg);
-      snprintf(key, sizeof key, "d%03u.ack.abat.us", delays[k]);
-      v = mcpc_value(&g_rec, "C17-teardown", key);
-      snprintf(msg, sizeof msg, "C17-teardown/%s is a time in us (%s)", key, v ? v : "MISSING");
-      check(v && v[0] >= '0' && v[0] <= '9', msg);
+      expect(&g_rec, "C17-teardown", key, "wire (none) TXB 40 40 10 cfg yes");
+      for (j = 0; j < 4; j++) {
+        snprintf(key, sizeof key, "d%03u.%s.us", delays[k], sfx[j]);
+        v = mcpc_value(&g_rec, "C17-teardown", key);
+        snprintf(msg, sizeof msg, "C17-teardown/%s is a time in us (%s)", key, v ? v : "MISSING");
+        check(v && v[0] >= '0' && v[0] <= '9', msg);
+      }
     }
   }
 
@@ -248,17 +274,23 @@ int main(void) {
   mcpc_rec_init(&g_r2);
   check(!mcpc_run_named(&k_fake, &g_r2, "C18") && g_r2.n == 0, "run_named(C18) refused, nothing recorded");
 
-  /* C17 can fail: a chip that changes mode with a frame pending shows
-   * configuration mode reached without the abort. */
+  /* C17's expects can fail: on a chip that follows s10.0 as SPEC M4 cites
+   * it (the mode waits for every pending frame), the no-abort lines differ
+   * from the X2's. */
   fresh();
-  mcp_fake_set_mode_waits_for_tx(false);
+  mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_ALL_SENT);
   mcpc_rec_init(&g_r2);
   check(mcpc_run_named(&k_fake, &g_r2, "C17") && g_r2.n == 80 && g_r2.dropped == 0,
         "run_named(C17) records its 80 lines");
   {
     const char *v = mcpc_value(&g_r2, "C17-teardown", "d000.noack.noabat");
-    snprintf(msg, sizeof msg, "can-fail: a mode change with a frame pending shows (%s)", v ? v : "MISSING");
-    check(v && strcmp(v, "wire (none) TXB 08 08 18 cfg no") != 0 && strstr(v, "cfg yes") != NULL, msg);
+    const char *w = mcpc_value(&g_r2, "C17-teardown", "d000.ack.noabat");
+    snprintf(msg, sizeof msg, "can-fail: on the s10.0 reading, no ACK never reaches configuration (%s)",
+             v ? v : "MISSING");
+    check(v && strcmp(v, "wire (none) TXB 08 08 18 cfg no") == 0, msg);
+    snprintf(msg, sizeof msg, "can-fail: on the s10.0 reading, all three go before configuration (%s)",
+             w ? w : "MISSING");
+    check(w && strcmp(w, "wire 2,1,0 TXB 00 00 00 cfg yes") == 0, msg);
   }
   /* The wire run-length: a witness that hears a frame's retries (the
    * bench's listen-only adapter) gives its tag once with a count. */
@@ -268,7 +300,7 @@ int main(void) {
     fresh();
     mcpc_rec_init(&g_r2);
     mcpc_run_named(&rt, &g_r2, "C17");
-    expect(&g_r2, "C17-teardown", "d000.ack.noabat", "wire 2x3,1,0 TXB 00 00 00 cfg yes");
+    expect(&g_r2, "C17-teardown", "d400.ack.noabat", "wire 2x3,1,0 TXB 00 00 00 cfg yes");
   }
 
   if (g_fail) {

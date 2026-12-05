@@ -773,12 +773,11 @@ static void c17_case(const mcpc_target_t *t, mcpc_rec_t *r, uint32_t d, bool ack
   if (!ack) t->set_acknowledged(t->ctx, true);
   t->advance_us(t->ctx, ONE_FRAME_US);
   c17_wire(t, wire, sizeof wire);
-  if (ack && !abat) {
-    st = MCPC_DATASHEET;
-    cite = "s10.0: the mode changes once all three are sent";
-  } else if (!ack && !abat) {
-    st = MCPC_DATASHEET;
-    cite = "s10.0: an unacknowledged frame stays pending; no mode change";
+  /* Without the abort: C17 on the X2 (2026-12-05) overturned s10.0 as SPEC
+   * M4 cites it ("only once no transmission is pending"). */
+  if (!abat) {
+    st = MCPC_MEASURED;
+    cite = "C17, X2 2026-12-05: mode changes once the attempt on the wire ends; unsent keep TXREQ";
   }
   snprintf(key, sizeof key, "d%03u.%s.%s", (unsigned)d, ack ? "ack" : "noack", abat ? "abat" : "noabat");
   snprintf(val, sizeof val, "wire %s TXB %02X %02X %02X cfg %s", wire, f0, f1, f2, us < 0 ? "no" : "yes");

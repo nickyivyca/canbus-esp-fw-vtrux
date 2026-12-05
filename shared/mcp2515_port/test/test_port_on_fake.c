@@ -441,8 +441,8 @@ static void case_teardown(void) {
   CHECK(mcp2515_port_down() == ESP_OK);
   t = mcp_fake_now_ns();
   CHECK(!mcp2515_port_is_up());
-  /* Nobody acknowledging: the chip leaves normal mode only after the abort
-   * (M4, s10.0). */
+  /* Nobody acknowledging: configuration mode once the attempt on the wire
+   * ends (C17 on the X2), and the abort first (M4). */
   CHECK(mcp_fake_mode() == MCP_MODE_CONFIG);
   CHECK(!mcp_fake_acknowledging());
   CHECKF(mcp_fake_abat_sets() == 1, "%u aborts at the teardown", mcp_fake_abat_sets());

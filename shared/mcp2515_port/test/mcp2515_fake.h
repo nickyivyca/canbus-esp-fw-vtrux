@@ -294,11 +294,24 @@ void mcp_fake_set_mode_delay_ns(uint64_t ns);
 /* Mode requests in this mask of REQOP values (1u << (REQOP >> 5)) never take
  * effect: CANSTAT keeps its mode. */
 void mcp_fake_set_refuse_modes(uint8_t mask);
-/* M4, s10.0: a mode request takes effect only once no transmission is
- * pending (no TXREQ set, no frame on the wire), then after the mode delay
- * counted from the request. Default on; off, it takes effect regardless. */
-void mcp_fake_set_mode_waits_for_tx(bool on);
-uint32_t mcp_fake_mode_waits(void);         /* mode requests made with a transmission pending */
+/* M4: what a mode request waits for, then the mode delay counted from the
+ * request.
+ *   ATTEMPT   (default) the attempt on the wire, acknowledged or not; the
+ *             buffers not yet sent keep TXREQ (C17 on silicon, 2026-12-05,
+ *             bench_c17.txt of shared/mcp2515_port 6ea50fc0).
+ *   ALL_SENT  no TXREQ set and no frame on the wire: s10.0 as SPEC M4 cites
+ *             it. C17 contradicts it; kept so C17's expects can fail.
+ *   NONE      nothing: at once, a frame on the wire completes.
+ * Entering normal or loopback mode from a mode that does not transmit while
+ * a TXREQ is set was not measured: the fake prints a FAIL line naming
+ * "unmodelled" and exits 1, never a guess. */
+typedef enum {
+  MCP_FAKE_MODE_WAIT_ATTEMPT = 0,
+  MCP_FAKE_MODE_WAIT_ALL_SENT,
+  MCP_FAKE_MODE_WAIT_NONE
+} mcp_fake_mode_wait_t;
+void mcp_fake_set_mode_wait(mcp_fake_mode_wait_t w);
+uint32_t mcp_fake_mode_waits(void);         /* mode requests that had to wait under that rule */
 uint64_t mcp_fake_mode_request_ns(void);    /* the last mode request's time */
 uint64_t mcp_fake_mode_change_ns(void);     /* the last mode change's time */
 bool mcp_fake_mode_pending(void);           /* a request not yet taken */

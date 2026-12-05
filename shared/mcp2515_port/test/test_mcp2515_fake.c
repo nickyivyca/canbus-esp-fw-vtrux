@@ -7,6 +7,9 @@
  * 843558ae), with a case for each knob added. */
 #include <stdio.h>
 #include <string.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "mcp2515_fake.h"
 
@@ -711,8 +714,54 @@ static uint64_t last_end_ns(void) {
   return n ? mcp_fake_wire(n - 1)->end_ns : 0;
 }
 
-/* M4, s10.0 as the spec cites it: a mode request waits until no transmission
- * is pending. */
+static uint8_t txb(int n) { return rd((uint8_t)(MCP_R_TXB0CTRL + n * 0x10)); }
+
+/* Config mode with TXREQ set on buffers 0 and 1 (C17's no-ABAT state). */
+static void config_with_txreq(void) {
+  up(MCP_MODE_NORMAL);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8); load(2, 0x300, 2, 8);
+  rts(7);
+  mcp_fake_advance_us(20);
+  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
+  mcp_fake_advance_us(2 * ext8_us());
+}
+
+/* In a child process, stdout dropped: config_with_txreq(), then `then`.
+ * -> the child's exit status, -1 if it did not exit normally. */
+static int child_exit(void (*then)(void)) {
+  pid_t p;
+  int status = 0;
+  fflush(stdout);
+  p = fork();
+  if (p == 0) {
+    if (!freopen("/dev/null", "w", stdout)) _exit(3);
+    config_with_txreq();
+    then();
+    mcp_fake_advance_us(ext8_us());
+    _exit(0);
+  }
+  if (p < 0 || waitpid(p, &status, 0) != p || !WIFEXITED(status)) return -1;
+  return WEXITSTATUS(status);
+}
+static void then_normal(void) { wr(MCP_R_CANCTRL, MCP_MODE_NORMAL); }
+static void then_loopback(void) { wr(MCP_R_CANCTRL, MCP_MODE_LOOPBACK); }
+static void then_clear_then_normal(void) {
+  bm(MCP_R_TXB0CTRL, MCP_TXB_TXREQ, 0);
+  bm((uint8_t)(MCP_R_TXB0CTRL + 0x10), MCP_TXB_TXREQ, 0);
+  wr(MCP_R_CANCTRL, MCP_MODE_NORMAL);
+}
+static void then_reset_then_normal(void) {
+  mcp_fake_cs_low();
+  mcp_fake_transfer(MCP_OP_RESET);
+  mcp_fake_cs_high();
+  mcp_fake_advance_us(100);
+  cnf(0x00, 0xF0, 0x86);
+  wr(MCP_R_CANCTRL, MCP_MODE_NORMAL);
+}
+
+/* M4, C17 on silicon (2026-12-05): a mode request waits for the attempt on
+ * the wire, acknowledged or not, and no longer; the buffers not yet sent
+ * keep TXREQ. The s10.0 reading (ALL_SENT) and NONE are knobs. */
 static void case_mode_waits_for_tx(void) {
   uint64_t t;
   /* A frame on the wire, acknowledged: configuration only after it ends. */
@@ -726,66 +775,127 @@ static void case_mode_waits_for_tx(void) {
         "on the wire: the request waits, counted");
   CHECK(mcp_fake_mode_request_ns() > t && mcp_fake_mode_request_ns() <= mcp_fake_now_ns(),
         "on the wire: the request's time recorded");
+  {
+    const uint64_t r = mcp_fake_mode_request_ns();
+    mcp_fake_advance_us(5);
+    bm(MCP_R_CANCTRL, MCP_MODE_MASK, MCP_MODE_CONFIG);
+    CHECK(mcp_fake_mode_request_ns() == r && mcp_fake_mode_pending(),
+          "on the wire: a write that keeps REQOP is not a new request");
+  }
   mcp_fake_advance_us(ext8_us());
   CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_delivered() == 1,
         "on the wire: the frame is sent, then configuration");
   CHECK(mcp_fake_mode_change_ns() == last_end_ns(), "on the wire: the change at the frame's end");
 
-  /* One on the wire and two waiting: the change after all three. */
+  /* One on the wire and two waiting (C17 ack, no ABAT): the change after
+   * the first; the other two keep TXREQ (0x08), as on silicon. */
+  config_with_txreq();
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && sent_order() == 2 && mcp_fake_mode_change_ns() == last_end_ns(),
+        "three pending: the change once the frame on the wire ends");
+  CHECK(txb(0) == 0x08 && txb(1) == 0x08 && txb(2) == 0x00,
+        "three pending: TXB 08 08 00, the two not sent keep TXREQ");
+  mcp_fake_advance_us(3 * ext8_us());
+  CHECK(mcp_fake_delivered() == 1, "three pending: nothing sent in configuration mode");
+
+  /* Nobody acknowledging, no ABAT (C17 noack, no ABAT): the attempt on the
+   * wire ends with TXERR, the change follows before the retry. */
   up(MCP_MODE_NORMAL);
+  mcp_fake_set_acknowledged(false);
   load(0, 0x100, 0, 8); load(1, 0x200, 1, 8); load(2, 0x300, 2, 8);
   rts(7);
   mcp_fake_advance_us(20);
+  t = mcp_fake_now_ns();
   wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
-  mcp_fake_advance_us(2 * ext8_us());
-  CHECK(mcp_fake_mode() == MCP_MODE_NORMAL, "three pending: still normal after two frames");
-  mcp_fake_advance_us(2 * ext8_us());
-  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && sent_order() == 210,
-        "three pending: all three sent, then configuration");
-  CHECK(mcp_fake_mode_change_ns() == last_end_ns(), "three pending: the change at the last frame's end");
+  mcp_fake_advance_us(ext8_us());
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_change_ns() - t < ext8_us() * 1000ull,
+        "no ACK: configuration once the attempt on the wire ends, inside one frame");
+  CHECK(txb(0) == 0x08 && txb(1) == 0x08 && txb(2) == 0x18,
+        "no ACK: TXB 08 08 18, the attempted one TXREQ and TXERR");
+  CHECK(mcp_fake_attempts_since(mcp_fake_mode_change_ns()) == 0 && mcp_fake_delivered() == 0,
+        "no ACK: nothing on the wire after the change");
 
-  /* Nobody acknowledging: the chip stays in normal mode, retrying, until
-   * ABAT; the attempt on the wire then ends and the change follows. */
+  /* Nobody acknowledging, ABAT first (C17 noack, ABAT): the two not sent
+   * get ABTF, the attempt on the wire ends with TXERR, TXREQ clear. */
   up(MCP_MODE_NORMAL);
   mcp_fake_set_acknowledged(false);
-  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8);
-  rts(3);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8); load(2, 0x300, 2, 8);
+  rts(7);
   mcp_fake_advance_us(20);
-  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
-  mcp_fake_advance_us(100000);
-  CHECK(mcp_fake_mode() == MCP_MODE_NORMAL && (st() & (MCP_ST_TX0REQ | MCP_ST_TX1REQ)),
-        "no ACK: 100 ms on, still normal, still retrying");
-  while (mcp_fake_sending_buf() < 0) mcp_fake_advance_us(1);
   t = mcp_fake_now_ns();
   {
     const uint64_t r = mcp_fake_mode_request_ns();
     bm(MCP_R_CANCTRL, MCP_CANCTRL_ABAT, MCP_CANCTRL_ABAT);
-    CHECK(mcp_fake_mode_request_ns() == r, "no ACK: a write that keeps REQOP is not a new request");
+    CHECK(mcp_fake_mode_request_ns() == r, "ABAT: a write that keeps REQOP is not a new request");
   }
+  bm(MCP_R_CANCTRL, MCP_MODE_MASK, MCP_MODE_CONFIG);
   CHECK(mcp_fake_sending_buf() >= 0 && mcp_fake_mode() == MCP_MODE_NORMAL && mcp_fake_mode_pending(),
-        "no ACK: the aborted attempt still on the wire holds the mode");
+        "ABAT: the aborted attempt still on the wire holds the mode");
   mcp_fake_advance_us(ext8_us());
-  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG, "no ACK: after ABAT, configuration");
-  CHECK(mcp_fake_mode_change_ns() > t && mcp_fake_mode_change_ns() - t <= mcp_fake_abort_bound_ns(),
-        "no ACK: the change once the attempt on the wire ends, inside the abort bound");
-  CHECK(mcp_fake_attempts_since(mcp_fake_mode_change_ns()) == 0 && mcp_fake_delivered() == 0,
-        "no ACK: nothing on the wire after the change");
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_change_ns() - t <= mcp_fake_abort_bound_ns(),
+        "ABAT: configuration once the attempt ends, inside the abort bound");
+  CHECK(txb(0) == 0x40 && txb(1) == 0x40 && (txb(2) & (MCP_TXB_TXREQ | MCP_TXB_TXERR)) == MCP_TXB_TXERR,
+        "ABAT: TXB 40 40, the attempted one TXERR with TXREQ clear");
+  CHECK(txb(2) == 0x10, "ABAT: the attempted one 0x10, no ABTF (the fake's choice of C17's 0x10)");
+
+  /* Acknowledged, ABAT first (C17 ack, ABAT): the frame on the wire completes. */
+  up(MCP_MODE_NORMAL);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8); load(2, 0x300, 2, 8);
+  rts(7);
+  mcp_fake_advance_us(20);
+  bm(MCP_R_CANCTRL, MCP_CANCTRL_ABAT, MCP_CANCTRL_ABAT);
+  bm(MCP_R_CANCTRL, MCP_MODE_MASK, MCP_MODE_CONFIG);
+  mcp_fake_advance_us(ext8_us());
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && txb(0) == 0x40 && txb(1) == 0x40 && txb(2) == 0x00 &&
+            sent_order() == 2,
+        "ABAT, acknowledged: TXB 40 40 00, the frame on the wire sent");
 
   /* Nothing pending: at once. */
   up(MCP_MODE_NORMAL);
   wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
   CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_waits() == 0, "nothing pending: at once, not counted");
 
-  /* Knob off: at once, the frame on the wire completes, the waiting TXREQ stays. */
+  /* ALL_SENT (s10.0 as SPEC M4 cites it): the change after all three; with
+   * nobody acknowledging, never without ABAT. */
   up(MCP_MODE_NORMAL);
-  mcp_fake_set_mode_waits_for_tx(false);
+  mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_ALL_SENT);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8); load(2, 0x300, 2, 8);
+  rts(7);
+  mcp_fake_advance_us(20);
+  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
+  mcp_fake_advance_us(2 * ext8_us());
+  CHECK(mcp_fake_mode() == MCP_MODE_NORMAL, "ALL_SENT: still normal after two frames");
+  mcp_fake_advance_us(2 * ext8_us());
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && sent_order() == 210 && mcp_fake_mode_change_ns() == last_end_ns(),
+        "ALL_SENT: all three sent, then configuration");
+  up(MCP_MODE_NORMAL);
+  mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_ALL_SENT);
+  mcp_fake_set_acknowledged(false);
+  load(0, 0x100, 0, 8);
+  rts(1);
+  mcp_fake_advance_us(20);
+  wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
+  mcp_fake_advance_us(100000);
+  CHECK(mcp_fake_mode() == MCP_MODE_NORMAL && (st() & MCP_ST_TX0REQ),
+        "ALL_SENT, no ACK: 100 ms on, still normal, still retrying");
+
+  /* NONE: at once, the frame on the wire completes, the waiting TXREQ stays. */
+  up(MCP_MODE_NORMAL);
+  mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_NONE);
   load(0, 0x100, 0, 8); load(1, 0x200, 1, 8);
   rts(3);
   mcp_fake_advance_us(20);
   wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
-  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_waits() == 0, "knob off: at once");
+  CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_waits() == 0, "NONE: at once");
   mcp_fake_advance_us(3 * ext8_us());
-  CHECK(mcp_fake_delivered() == 1 && (st() & MCP_ST_TX0REQ), "knob off: the frame on the wire completes, TXREQ stays");
+  CHECK(mcp_fake_delivered() == 1 && (st() & MCP_ST_TX0REQ), "NONE: the frame on the wire completes, TXREQ stays");
+
+  /* Not measured, so not modelled: normal or loopback mode from
+   * configuration with a TXREQ still set ends the test (exit 1). Clearing
+   * the TXREQs, or the SPI reset M3 starts with, first is modelled. */
+  CHECK(child_exit(then_normal) == 1, "unmodelled: normal mode with TXREQ set from config exits 1");
+  CHECK(child_exit(then_loopback) == 1, "unmodelled: loopback mode with TXREQ set from config exits 1");
+  CHECK(child_exit(then_clear_then_normal) == 0, "TXREQs cleared first: normal mode, no exit");
+  CHECK(child_exit(then_reset_then_normal) == 0, "SPI reset first (M3): normal mode, no exit");
 }
 
 static void case_reset(void) {
