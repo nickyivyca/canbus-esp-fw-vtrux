@@ -88,6 +88,11 @@ def kvaser_module(bus):
     """The real kvaser_bus (its bus_error, bus_error_class), with the opener replaced by one that
     hands out bus: nothing here opens an adapter."""
     kb = load("kvaser_bus")
+    # The real opener loads canbench (layer()) on the caller's thread before any witness thread starts
+    # (_socketcan_bus). Done here too: left to the witness's threads (x2_jam_cases' reader and link
+    # sampler), both loaded can_tools_pin's core pin at once, and one got it half loaded (build.slice,
+    # 2026-12-04, at can-tools 400eaaa: "no attribute 'check'").
+    kb.layer()
     kb.kvaser_bus = lambda **kw: bus
     return kb
 
@@ -140,9 +145,11 @@ def site_e4():
 
 
 MUTANTS = [
-    ("x2_jam_cases.py", "                        if self.bus_error(m):\n", "                        if True:\n"),
-    ("x2_jam_cases.py", "                        if self.bus_error(m):\n", "                        if False:\n"),
-    ("x2_jam_cases.py", "                            self.not_bus_errors += 1\n", "                            pass\n"),
+    # x2_jam_cases' row code is take() since the reader_guard move (62b14fba, 2026-12-03), 8 spaces less
+    # indented; these three edits matched nothing from then until 2026-12-04
+    ("x2_jam_cases.py", "                if self.bus_error(m):\n", "                if True:\n"),
+    ("x2_jam_cases.py", "                if self.bus_error(m):\n", "                if False:\n"),
+    ("x2_jam_cases.py", "                    self.not_bus_errors += 1\n", "                    pass\n"),
     ("restart_error_frames.py", "        (errs if bus_error(kv, m) else not_bus).append(m.timestamp)\n",
      "        errs.append(m.timestamp)\n"),
     ("restart_error_frames.py", "        (errs if bus_error(kv, m) else not_bus).append(m.timestamp)\n",
