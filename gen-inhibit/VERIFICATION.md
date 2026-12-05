@@ -2673,8 +2673,9 @@ in its `README.md`.
 OTA upload into `vtrux/web_ota`, on gen-inhibit's image -- tester, 2026-12-04
 and 2026-12-05, `gen-inhibit/main` `4b35842c`, every `vtrux/*` component at
 shared tag `2026.12.04.5` (`90b97ec3`). Result: the URI set, the host tests and
-B27 PASS. The OTA rows are NOT complete: row 43 is run, the chain run's three
-checks and row 27 are NOT RUN.** The gen-inhibit reviewer's assignment
+B27 PASS. The OTA rows are NOT complete: row 43 is run; the chain run's three
+checks, NOT RUN in the chain run, PASS by hand (added 2026-12-05); row 27 and
+the flasher inside the bench suite are NOT RUN.** The gen-inhibit reviewer's assignment
 (2026-12-05): N13's proof on `4b35842c`, under the user's bench hold of
 2026-12-04 (no prod build and no full suite until the bench is in its
 powerless-USB state). The reviewer's rulings on the OTA rows (2026-12-05): (a) a
@@ -2682,7 +2683,11 @@ chain run of `man_app/B21`, `rxq/B17b` and `upload_cut/C1r`, which covers the
 flasher, rows 26 and 50 and an OTA to another image; (b) row 43 by hand, judged
 as on `e3d9437`, because N11.1 changes the failed-upload path and the moved
 behaviour must be on record before that fix; (c) C1, row 27 and the autoarm
-group wait for the powerless-USB bench. Run files: `runs/n13_2026.12.04.5/`,
+group wait for the powerless-USB bench. After the chain run stopped, the
+reviewer ruled that its three checks wait for the supply too; later the same
+day it had them run by hand in the bench's current state ("This changes my
+ruling (2) of 2026-12-05"), since none of them changes the supply; row 27 (C1), the autoarm group and the flasher inside
+the bench suite still wait. Run files: `runs/n13_2026.12.04.5/`,
 listed in its `README.md` (`SHA256SUMS` hashes every other file).
 - **Image:** `_man` of `4b35842c`, built by the tester in a clean detached
   worktree: `elf_sha256` `d4f923e4...`, code hash `130d68c9...` (on
@@ -2763,10 +2768,18 @@ listed in its `README.md` (`SHA256SUMS` hashes every other file).
     verdict) loaded the moved images 4 times by hand in this hold, each TOOK
     (01:12 `_man` over `3d88d5c1`'s, 01:21 `_man2`, 01:23 `_man`, 01:31
     `_rxq`);
-  - `man_app/B21`, `rxq/B17b` and `upload_cut/C1r` (ruling (a)) NOT RUN: the
-    chain run stopped at its start because the bench supply is off its
-    service;
-  - row 27, C1 and the autoarm group NOT RUN: the bench hold (ruling (c)).
+  - `man_app/B21`, `rxq/B17b` and `upload_cut/C1r` (ruling (a)) NOT RUN in
+    the chain run: it stopped at its start because the bench supply is off
+    its service;
+  - the same three by hand (10:30-10:49, the reviewer's changed ruling): B21
+    PASS (both guards hold; 20 of 20 multipart and 20 of 20 image requests got
+    the whole 403 with its reason), B17b PASS (the page names `_rxq`'s
+    `143bf36d`), C1r PASS (two kill cuts at about half the upload; each time
+    the device booted `_man` again, and the next `_rt` and `_man` uploads
+    took); the suite's "ota" flasher, called by hand, loaded `_rxq` and `_man`
+    back, each TOOK;
+  - row 27, C1 and the autoarm group NOT RUN: the bench hold (ruling (c));
+  - the flasher inside the bench suite, under the chain runner, NOT RUN.
 - **B27: PASS.** The 9.1 entry "B27 on the moved web server".
 - **Not run: gen-inhibit's full suite** (N13: "the image's code hash
   changes, so gen-inhibit's full suite runs again"). It waits for the
@@ -11736,15 +11749,17 @@ component at shared tag `2026.12.04.5`, harness `gen-inhibit/tester/uri-set`
 `73d2c63f` (the failed uploads re-judged from `52c28020`). Result: NOT complete.
 Row 43's OTA parts run by hand: OTA while armed AS SPECIFIED; the two failed
 uploads AS SPECIFIED (corrected 2026-12-05: first judged ERROR, see below); OTA
-while OFF TOOK both ways. Rows 26 and 50 and the OTA to another
-image (the chain run) NOT RUN; row 27 NOT RUN.** For shared/web_ota N13's
+while OFF TOOK both ways. The chain run's three checks (rows 26 and 50 and the
+OTA to another image), NOT RUN in the chain run, then run by hand: B21 PASS,
+B17b PASS, C1r PASS (added 2026-12-05). Row 27 and the flasher inside the
+bench suite NOT RUN.** For shared/web_ota N13's
 third bullet ("`shared/bench`'s OTA flasher in the bench suite, and spec
 12.4's OTA rows"); the 9.2 entry on N13 has the whole. The gen-inhibit
 reviewer's rulings (2026-12-05) are quoted there: (a) the chain run, (b) row 43
 by hand as on `e3d9437`, (c) row 27, C1 and the autoarm group wait. The
 `e3d9437` results for row 43 are the baseline, in the entry "OTA while armed"
-and the ones after it, above. Run files: `runs/n13_2026.12.04.5/row43/` and
-`bench/`.
+and the ones after it, above. Run files: `runs/n13_2026.12.04.5/row43/`,
+`bench/` and `bench_hand/`.
 - **Bench:** the tester's hand take, 01:11:32-01:52:45 (madhouse-debian
   clock). The WiCAN on `4b35842c` `_man`, mode 0, loaded by OTA at 01:12
   (TOOK). PCAN replays and the Kvaser witnesses, by their `canctl` roles;
@@ -11828,7 +11843,69 @@ and the ones after it, above. Run files: `runs/n13_2026.12.04.5/row43/` and
   carries out first (DEVICES-SPEC K8). Its end hook rebooted the WiCAN and
   found `wican_man`, but failed "the run does not know which image the board
   is on", since no start identify ran.
+- **The same three checks by hand (2026-12-05 10:30-10:49): B21 PASS, B17b
+  PASS, C1r PASS.** The gen-inhibit reviewer's message (2026-12-05) changed its
+  ruling (2): run them by hand in the bench's current state, since none of the
+  three changes the supply (C1r is the kill kind, with no power cut) and the
+  chain run's NOT-RUN came only from the runner's K6a stop. Run files:
+  `runs/n13_2026.12.04.5/bench_hand/`, one folder per step.
+  - **How:** a private driver ran the suite's own commands one by one, from
+    the reverse-it root, in bench.slice. It took the images, the hooks and
+    each check's environment from `suite_gen_inhibit.py` in
+    `gen-inhibit-tester-tools-73d2c63f`, as the chain runner builds them
+    (`hosts.local.env` and the suite's check environment). Not the runner, so
+    no run record.
+  - **Bench:** the tester's take by `bench_lock.py wait`, 10:30:03-10:49:16.
+    The WiCAN on its USB, with fixed 12 V from the bench supply, which is off
+    its service (the machine settings' `gi_wican_power`). `canmain` not
+    touched.
+  - **The boards before the checks.** The charge-interposer's run before
+    this take left the WiCAN in its ROM download mode (its `wican_mode`
+    hold) and the X2 on `68a49044`.
+    - WiCAN: `esptool --before no_reset --after hard_reset --no-stub
+      chip_id` (10:32:24) left it in the ROM loader: the suite's start hook
+      read no page, and a ROM check (`--after no_reset`) still got an answer.
+      `--after watchdog_reset` (10:35:36) took it out: the ROM check after it
+      got no answer (10:36:26).
+    - The suite's start hook (`wican_reboot.py`, first image `wican_man`,
+      10:36:36): PASS, found `wican_man` (`d4f923e4`), mode 0, not latched.
+    - X2: identify read `68a49044`; the core's esptool flasher wrote
+      `x2_app` ("4 writes verified; auto-reset check rc=0 before and
+      after"); identify then read `756d6714`, `x2_app`.
+  - **B21 (`baseline_b21.sh` on `_man`, 10:39-10:42): PASS**, judged by
+    `suite_judges.py`: "both guards hold; multipart 20 of 20 with the whole
+    403 and its reason; image 20 of 20 with the whole 403 and its reason". The
+    flash guard's line: "every flash writer is refused while gen_inhibit owns
+    the bus, and each 403 names the reason; /store_car_data and
+    /upload/car_data.json are not registered (404 in every mode)". The OTA
+    guard: "the OTA guard holds in every non-OFF mode". The device was reached
+    through the ota block's adb backend.
+  - **The OTA to `_rxq` (10:42:45): TOOK.** The suite's "ota" flasher (the
+    core's `vtrux_bench.run.ota`, called by hand under the take): attempt 1,
+    "VERDICT: (c) TOOK", boot 0 `d4f923e4` SW, boot 1 `143bf36d` SW 2.23-2.25
+    s after the upload's end. Identify after: `143bf36d`, as wanted.
+  - **B17b (`baseline_b_otagroup.sh ... rxq_page`, `GI_NO_OTA=1`, 10:44): PASS**,
+    judged by `suite_judges.py`: AS SPECIFIED. The page and the image both
+    `143bf36d1023...`; the other image `d4f923e4...`.
+  - **The OTA back to `_man` (10:44:37): TOOK**, the same way: boot 1
+    `d4f923e4` SW 2.23-2.25 s after the end. Identify after: `d4f923e4`.
+  - **C1r (`baseline_b_hand.sh C1r`, 10:46-10:48): PASS** on the script's
+    exit (0), as the suite judges it. Two runs of `upload_cut_probe.py --kind
+    kill --at 0.5`, `_rt` (`54e84e68`) uploaded over `_man`:
+
+    | Run | Cut | Boot after `/system_reboot` (200) | `_rt` upload | `_man` back | W14 (REC) |
+    |---|---|---|---|---|---|
+    | 1 | child killed (exit -9) at 561,320 of 1,116,658 bytes ACKed | 8.8 s after the POST, `d4f923e4`, mode 0, SW | 303, booted `54e84e68`, mode 0 | 303, booted `d4f923e4`, mode 0 | longest ACK stall 0.645 s and 0.666 s, limit 2.0 s |
+    | 2 | at 560,776 | 8.7 s, the same | the same | the same | 0.623 s and 0.422 s |
+
+  - **The end hook** (`wican_reboot.py`, want `wican_man`, 10:48:46): PASS,
+    found `wican_man`, mode 0, not latched.
+  - The two checks' judge output: `judge/suite_judges_B21_B17b_20261205T104856.txt`
+    (and `.json`).
 - **Row 27, C1 and the autoarm group: NOT RUN**, the bench hold (ruling (c)).
+- **The flasher inside the bench suite: NOT RUN.** The OTA loads above went
+  through the suite's "ota" flasher, called by hand, not by the chain runner
+  (the reviewer's message, 2026-12-05: it waits for the powerless-USB bench).
 
 ## 13 Known not to be implemented
 
