@@ -412,6 +412,11 @@ SHARED_BENCH_TESTS = [
     "test_run_core.py", "test_run_supply.py",
     "test_scratch.py", "test_scratch_helper.py", "test_serial_dev.py",
     "test_supply.py", "test_vbus.py", "test_wican_http.py", "test_wifi.py",
+    # the re-pin to 2026.12.05.2 (item V; the charge-interposer reviewer,
+    # 2026-12-05): gen-inhibit's group (b) modules and their helpers
+    "test_census.py", "test_console.py", "test_decode_names.py",
+    "test_http_probe.py", "test_link_check.py", "test_pins.py",
+    "test_serial_open.py", "test_vbus_open.py",
 ]
 # The pinned shared/bench tests the harness does not run, each with why.
 SHARED_BENCH_NOT_RUN = {

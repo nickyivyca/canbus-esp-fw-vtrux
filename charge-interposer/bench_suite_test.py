@@ -946,7 +946,9 @@ def test_suites():
     # 342: b-bridge/loop-pass and bench_loop_pass's self-test and can-fail
     #      (spec 2.3's watchdog time T, a VALIDATION measurement; the
     #      reviewer, 2026-12-02)
-    assert len(seen) == 342, "checks across the suites: %d" % len(seen)
+    # 358: the eight shared/bench tests the re-pin to 2026.12.05.2 brought,
+    #      each plain and with --can-fail (item V; the reviewer, 2026-12-05)
+    assert len(seen) == 358, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
