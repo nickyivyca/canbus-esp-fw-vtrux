@@ -9,9 +9,11 @@
 // happened:
 //
 //   * an RX queue overflowed on either port, or the emit list overflowed;
-//   * either controller ENTERED bus-off. The edge, not the level: recovery
-//     is automatic (spec 2, B-7c), so a transient that begins and ends
-//     between two status frames is invisible to a busOff() read;
+//   * either controller ENTERED bus-off. The edge, not the level: the
+//     charger-side controller recovers by itself (spec 2, B-7c), so a
+//     transient that begins and ends between two status frames is
+//     invisible to a busOff() read. The vehicle side never recovers, so
+//     its level stays set and keeps the flag clear (below);
 //   * a bridged frame failed to reach the VEHICLE (added 2026-10-04). Once
 //     the spec 2.2 counter became charger-only, a charger frame that never
 //     reached the VCU was in no CAN field at all, and that is a

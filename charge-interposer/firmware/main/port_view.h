@@ -31,9 +31,11 @@
 // interposer only bridged ones. From the vehicle port's status read
 // (twai_port T7):
 //
-//   rxDropped()     rx_lost: the receive queue full, the FIFO overrun, and
-//                   the frames waiting when the restart after bus-off
-//                   recovery reset the queue (rx_lost_restart, D3);
+//   rxDropped()     rx_lost: the receive queue full and the FIFO overrun.
+//                   Its third part, the frames waiting when the restart
+//                   after bus-off recovery reset the queue
+//                   (rx_lost_restart, D3), stays 0: the vehicle port never
+//                   recovers (spec 2, B-7c; vehicle_port.h);
 //   txDropped()     tx_dropped + tx_refused: sends refused with the queue
 //                   full, and for any other reason, the port down included
 //                   (D2);
