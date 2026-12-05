@@ -34,6 +34,19 @@ static size_t f_tags(void *c, uint8_t *out, size_t max) {
   return n;
 }
 static void f_clear(void *c) { (void)c; g_wire_mark = mcp_fake_wire_count(); }
+/* A witness that hears retries: the fake's tags, the first one three times. */
+static size_t f_tags_retries(void *c, uint8_t *out, size_t max) {
+  uint8_t t[64];
+  size_t n = f_tags(c, t, sizeof t), i, m = 0;
+  for (i = 0; i < n && m < max; i++) {
+    out[m++] = t[i];
+    if (i == 0 && m + 2 <= max) {
+      out[m++] = t[i];
+      out[m++] = t[i];
+    }
+  }
+  return m;
+}
 static bool f_can_withhold(void *c) { (void)c; return true; }
 static void f_ack(void *c, bool y) { (void)c; mcp_fake_set_acknowledged(y); }
 static bool f_can_inject(void *c) { (void)c; return true; }
@@ -78,7 +91,7 @@ int main(void) {
                                 "C4-txflags-on-request", "C5-rts-one-instruction", "C6-rts-per-buffer",
                                 "C7-txp-priority", "C8-same-id-varying-dlc", "C9-no-ack", "C10-abort",
                                 "C11-rx-overrun", "C12-rx-rollover", "C13-held-frames", "C14-loopback",
-                                "C15-abat", "C16-abat-no-ack"};
+                                "C15-abat", "C16-abat-no-ack", "C17-teardown"};
   size_t i, open = 0, full;
   char msg[200];
 
@@ -148,6 +161,36 @@ int main(void) {
   expect(&g_rec, "C16-abat-no-ack", "TXB0CTRL.after-abat", "0x10");
   expect(&g_rec, "C16-abat-no-ack", "CANSTAT.mode", "0x00");
   expect(&g_rec, "C16-abat-no-ack", "wire.when-acked-again", "(none)");
+  /* C17, the teardown (M4, M14; the charge-interposer reviewer's item 3b,
+   * 2026-12-05): every delay of the sweep, both acknowledgement cases, both
+   * abort cases. Without the abort the datasheet decides (s10.0); with it
+   * the chip does, so those lines only have to reach configuration mode. */
+  {
+    static const unsigned delays[] = {0, 40, 80, 120, 160, 200, 240, 280, 320, 400};
+    size_t k;
+    for (k = 0; k < sizeof delays / sizeof delays[0]; k++) {
+      char key[32];
+      const char *v;
+      snprintf(key, sizeof key, "d%03u.ack.noabat", delays[k]);
+      expect(&g_rec, "C17-teardown", key, "wire 2,1,0 TXB 00 00 00 cfg yes");
+      snprintf(key, sizeof key, "d%03u.noack.noabat", delays[k]);
+      expect(&g_rec, "C17-teardown", key, "wire (none) TXB 08 08 18 cfg no");
+      snprintf(key, sizeof key, "d%03u.noack.noabat.us", delays[k]);
+      expect(&g_rec, "C17-teardown", key, "none in 5000");
+      snprintf(key, sizeof key, "d%03u.ack.abat", delays[k]);
+      v = mcpc_value(&g_rec, "C17-teardown", key);
+      snprintf(msg, sizeof msg, "C17-teardown/%s reaches configuration mode (%s)", key, v ? v : "MISSING");
+      check(v && strstr(v, "cfg yes") != NULL, msg);
+      snprintf(key, sizeof key, "d%03u.noack.abat", delays[k]);
+      v = mcpc_value(&g_rec, "C17-teardown", key);
+      snprintf(msg, sizeof msg, "C17-teardown/%s reaches configuration mode (%s)", key, v ? v : "MISSING");
+      check(v && strstr(v, "cfg yes") != NULL, msg);
+      snprintf(key, sizeof key, "d%03u.ack.abat.us", delays[k]);
+      v = mcpc_value(&g_rec, "C17-teardown", key);
+      snprintf(msg, sizeof msg, "C17-teardown/%s is a time in us (%s)", key, v ? v : "MISSING");
+      check(v && v[0] >= '0' && v[0] <= '9', msg);
+    }
+  }
 
   {
     uint8_t b[13] = {0};
@@ -203,7 +246,30 @@ int main(void) {
   check(mcpc_run_named(&k_fake, &g_r2, "all") && g_r2.n == full, "run_named(all) records the whole sequence");
   fresh();
   mcpc_rec_init(&g_r2);
-  check(!mcpc_run_named(&k_fake, &g_r2, "C17") && g_r2.n == 0, "run_named(C17) refused, nothing recorded");
+  check(!mcpc_run_named(&k_fake, &g_r2, "C18") && g_r2.n == 0, "run_named(C18) refused, nothing recorded");
+
+  /* C17 can fail: a chip that changes mode with a frame pending shows
+   * configuration mode reached without the abort. */
+  fresh();
+  mcp_fake_set_mode_waits_for_tx(false);
+  mcpc_rec_init(&g_r2);
+  check(mcpc_run_named(&k_fake, &g_r2, "C17") && g_r2.n == 80 && g_r2.dropped == 0,
+        "run_named(C17) records its 80 lines");
+  {
+    const char *v = mcpc_value(&g_r2, "C17-teardown", "d000.noack.noabat");
+    snprintf(msg, sizeof msg, "can-fail: a mode change with a frame pending shows (%s)", v ? v : "MISSING");
+    check(v && strcmp(v, "wire (none) TXB 08 08 18 cfg no") != 0 && strstr(v, "cfg yes") != NULL, msg);
+  }
+  /* The wire run-length: a witness that hears a frame's retries (the
+   * bench's listen-only adapter) gives its tag once with a count. */
+  {
+    mcpc_target_t rt = k_fake;
+    rt.wire_tags = f_tags_retries;
+    fresh();
+    mcpc_rec_init(&g_r2);
+    mcpc_run_named(&rt, &g_r2, "C17");
+    expect(&g_r2, "C17-teardown", "d000.ack.noabat", "wire 2x3,1,0 TXB 00 00 00 cfg yes");
+  }
 
   if (g_fail) {
     printf("\ntest_conformance: %d of %d checks FAILED\n", g_fail, g_checks);

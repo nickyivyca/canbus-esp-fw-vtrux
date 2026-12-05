@@ -8,7 +8,7 @@
  * Moved to C from the charge-interposer's host_bridge conformance.cpp
  * (charge-interposer/main 843558ae), with the same steps, keys and line
  * format, so a transcript diffs against the interposer's earlier silicon
- * records; C14 to C16 are new (2026-12-02).
+ * records; C14 to C16 are new (2026-12-02), C17 too (2026-12-05).
  *
  * Every frame sent carries a tag in data[0], and the order of tags on the
  * wire is the observable: a CAN frame carries no trace of the buffer it
@@ -85,7 +85,7 @@ const char *mcpc_status_name(mcpc_status_t s);
 /* The value recorded for step/key, NULL if none. */
 const char *mcpc_value(const mcpc_rec_t *r, const char *step, const char *key);
 
-/* The whole sequence, or one step by name ("C1" .. "C16", or "all"); false,
+/* The whole sequence, or one step by name ("C1" .. "C17", or "all"); false,
  * with nothing recorded, for any other name. */
 void mcpc_run(const mcpc_target_t *t, mcpc_rec_t *r);
 bool mcpc_run_named(const mcpc_target_t *t, mcpc_rec_t *r, const char *name);
