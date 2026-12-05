@@ -1094,6 +1094,10 @@ was read as a logger on the truck dropping frames).
   self-certified, and on a device with no console no visible signal at all.
 - **Status:** validated for the gate; basis pending for rollback on the
   v5.4.2 bootloader, until the WiCAN rehearsal.
+  **Changed 2026-12-04 (gen-inhibit reviewer): validated.** The WiCAN
+  rehearsal ran on the WiCAN's v5.4.2 bootloader (the `3d88d5c1` build) and
+  rolled the `_flt` image back (`VERIFICATION.md` 9.1, "The WiCAN rollback
+  rehearsal, B27"), which is the condition the user set on 2026-11-03.
 
 ### 9.2 The OTA upload path
 - **Items 4-6** rest on `shared/wican` W12-W14, whose basis is in
