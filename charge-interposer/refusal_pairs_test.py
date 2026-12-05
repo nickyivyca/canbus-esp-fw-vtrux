@@ -19,7 +19,12 @@ cannot be read; OFF failing the whole R20 check; witness's image under the
 truck's name (trace's until the charger port's adoption, 2026-12-02, which
 retired the interposer's own trace switch); a bridge release that came out
 truck; a new test-only switch no label expects; a rule EXPECT names that the
-table does not have; a test-only entry with no rules.
+table does not have; a test-only entry with no rules. Since 2026-12-05 (spec
+9 C2b, the measurement images s3probe and looptime): a looptime without its
+marks, truck as looptime's ON, the looptime marks in OFF, s3probe under
+bridge's name, an OFF named s3probe or looptime, and either token or the
+INTP_LOOP_TIME row dropped from the table (test_looptime_rows,
+test_table_vs_expect).
 
 The --component form (2026-11-28) is tested the same way on twai_port's real
 table, read from the shared-<tag> checkout the pins name: a bridge or truck
@@ -66,11 +71,17 @@ def _rule(t, sw, kind, value=None):
     raise KeyError((sw, kind, value))
 
 
-def outputs(t, variant, serial=False, witness=False):
+def outputs(t, variant, serial=False, witness=False, looptime=False):
     img = b"\0app\0"
     syms = {"app_main", "setup", "loop"}
     if serial:
         img += b"\0".join(s.encode() for s in _rule(t, "INTP_NO_SERIAL", "bin_strings_absent")) + b"\0"
+    if looptime:
+        # the looptime image: INTP_LOOP_TIME's stall symbol and answers, and
+        # twai_port's forced fallback, which main.cpp needs with it
+        img += b"\0".join(s.encode() for s in _rule(t, "INTP_LOOP_TIME", "bin_strings_absent")) + b"\0"
+        syms |= set(_rule(t, "INTP_LOOP_TIME", "elf_symbols_absent"))
+        syms |= set(_rule(t, "TWAI_PORT_FORCE_FALLBACK", "elf_symbols_absent"))
     if witness:
         # the witness image has both switches (main.cpp stops the build
         # otherwise): each row's symbols
@@ -89,6 +100,8 @@ def builds(t):
         "selftest": {"outputs": outputs(t, "selftest")},
         "diag": {"outputs": outputs(t, "diag")},
         "bridge-release": {"outputs": outputs(t, "bridge", serial=True)},
+        "s3probe": {"outputs": outputs(t, "s3probe")},
+        "looptime": {"outputs": outputs(t, "looptime", serial=True, looptime=True)},
     }
     return off, ons
 
@@ -116,8 +129,56 @@ def test_control(M, SW):
     assert "ON bridge-release: INTP_NO_SERIAL rule project_name_token_absent bridge fails" in names
     assert "ON witness: MCP2515_PORT_ORDER_WITNESS rule elf_symbols_absent fails" in names
     assert not any("INTP_TX_TRACE" in n for n in names), names
-    # 49 checks since the trace label retired (2026-12-02; 50-odd before)
-    assert len(res) > 45, len(res)
+    # spec 9 C2b (2026-12-05): the measurement images' rows
+    for n in ("ON s3probe: INTP_NO_SERIAL rule project_name_token_absent s3probe fails",
+              "ON looptime: INTP_NO_SERIAL rule project_name_token_absent looptime fails",
+              "ON looptime: INTP_NO_SERIAL rule bin_strings_absent fails",
+              "ON looptime: INTP_LOOP_TIME rule elf_symbols_absent fails",
+              "ON looptime: INTP_LOOP_TIME rule bin_strings_absent fails",
+              "ON looptime: TWAI_PORT_FORCE_FALLBACK rule elf_symbols_absent fails",
+              "OFF: INTP_LOOP_TIME rule elf_symbols_absent passes",
+              "OFF: TWAI_PORT_FORCE_FALLBACK rule elf_symbols_absent passes"):
+        assert n in names, n
+    # 49 checks since the trace label retired (2026-12-02; 50-odd before);
+    # 72 with the measurement images (2026-12-05)
+    assert len(res) > 65, len(res)
+
+
+def test_looptime_rows(M, SW):
+    """spec 9 C2b (2026-12-05): a looptime build without its marks, the
+    truck as looptime's ON, the marks in OFF, s3probe under another name:
+    each FAILs on its own check"""
+    t = table()
+    off, ons = builds(t)
+    ons["looptime"] = {"outputs": outputs(t, "looptime", serial=True)}
+    res = M.checks(t, off, ons, SW.judge_rule)
+    for rid in ("INTP_LOOP_TIME rule elf_symbols_absent", "INTP_LOOP_TIME rule bin_strings_absent",
+                "TWAI_PORT_FORCE_FALLBACK rule elf_symbols_absent"):
+        assert fails_on(res, "ON looptime: " + rid + " fails"), (rid, failed(res))
+    assert len(failed(res)) == 3, failed(res)
+    off, ons = builds(t)
+    ons["looptime"] = {"outputs": outputs(t, "truck")}
+    res = M.checks(t, off, ons, SW.judge_rule)
+    assert fails_on(res, "ON looptime is interposer_looptime")
+    assert fails_on(res, "ON looptime: INTP_NO_SERIAL rule project_name_token_absent looptime fails")
+    off, ons = builds(t)
+    off["outputs"] = outputs(t, "truck", looptime=True)
+    res = M.checks(t, off, ons, SW.judge_rule)
+    for rid in ("INTP_LOOP_TIME rule elf_symbols_absent", "INTP_LOOP_TIME rule bin_strings_absent",
+                "TWAI_PORT_FORCE_FALLBACK rule elf_symbols_absent"):
+        assert fails_on(res, "OFF: %s passes" % rid), (rid, failed(res))
+    off, ons = builds(t)
+    ons["s3probe"] = {"outputs": outputs(t, "bridge")}
+    res = M.checks(t, off, ons, SW.judge_rule)
+    assert fails_on(res, "ON s3probe is interposer_s3probe")
+    assert fails_on(res, "ON s3probe: INTP_NO_SERIAL rule project_name_token_absent s3probe fails")
+    # a release named for either measurement image is refused by its token
+    for v in ("s3probe", "looptime"):
+        off, ons = builds(t)
+        off["outputs"] = outputs(t, "truck")
+        off["outputs"]["project_name"] = "interposer_" + v
+        assert fails_on(M.checks(t, off, ons, SW.judge_rule),
+                        "OFF: INTP_NO_SERIAL rule project_name_token_absent %s passes" % v), v
 
 
 def test_label_left_out(M, SW):
@@ -222,6 +283,17 @@ def test_table_vs_expect(M, SW):
     t4 = copy.deepcopy(t)
     t4["INTP_ORDER_WITNESS"]["refusal"] = []
     assert fails_on(M.checks(t4, off, ons, SW.judge_rule), "INTP_ORDER_WITNESS has refusal rules")
+    for v in ("s3probe", "looptime"):
+        t5 = copy.deepcopy(t)
+        t5["INTP_NO_SERIAL"]["refusal"] = [r for r in t5["INTP_NO_SERIAL"]["refusal"]
+                                           if r != {"project_name_token_absent": v}]
+        assert fails_on(M.checks(t5, off, ons, SW.judge_rule),
+                        "%s: INTP_NO_SERIAL rule project_name_token_absent %s is in the table"
+                        % (v, v)), v
+    t6 = copy.deepcopy(t)
+    del t6["INTP_LOOP_TIME"]
+    assert fails_on(M.checks(t6, off, ons, SW.judge_rule),
+                    "looptime: INTP_LOOP_TIME rule elf_symbols_absent is in the table")
 
 
 # ---- a shared component's table (--component) -------------------------------
@@ -435,7 +507,7 @@ def test_component_mcp(M, SW):
 TESTS = [test_control, test_label_left_out, test_unknown_label, test_truck_as_witness,
          test_bridge_as_off, test_witness_symbols_in_off, test_unreadable,
          test_off_whole_check, test_witness_named_bridge, test_release_came_out_truck,
-         test_table_vs_expect, test_component_control, test_component_off_with_switch,
+         test_table_vs_expect, test_looptime_rows, test_component_control, test_component_off_with_switch,
          test_component_on_without, test_component_off_whole_check, test_component_tables,
          test_component_names_and_labels, test_component_mcp]
 
@@ -533,7 +605,9 @@ def test_worktree_layout(R):
     edge = work + "x" * (R.MAX_BUILD_DIR - longest)
     assert R.too_deep(R.worktree_paths(top, edge)) == []
     deep = R.too_deep(R.worktree_paths(top, edge + "y"))
-    assert len(deep) == 1 and deep[0].endswith("selftest"), deep
+    # the longest variant names, selftest and looptime (2026-12-05), alone
+    assert sorted(os.path.basename(d) for d in deep) == ["looptime", "selftest"], deep
+    assert {"s3probe", "looptime"} <= set(R.DEV), R.DEV
     pins = {"shared/tools": {"tag": "2026.11.03"}, "shared/bench": {"tag": "2026.11.04.4"},
             "shared/twai_port": {"tag": "2026.11.03"}}
     assert R.shared_tags(json.dumps(pins)) == ["2026.11.03", "2026.11.04.4"]
@@ -713,10 +787,33 @@ MUTANTS = [
      '        "trace": ("bridge", {"MCP2515_PORT_TX_TRACE": [SYMBOLS]}),\n', ''),
     ("tokens compared with their underscores", '    return "%s %s" % (k, v.strip("_")) if k == TOKEN else k',
      '    return "%s %s" % (k, "_" + v) if k == TOKEN else k'),
+    # spec 9 C2b, the measurement images (2026-12-05)
+    ("the s3probe label dropped",
+     '    "s3probe": ("s3probe", {"INTP_NO_SERIAL": [TOKEN + " s3probe"]}),\n', ''),
+    ("the s3probe token not expected on s3probe",
+     '    "s3probe": ("s3probe", {"INTP_NO_SERIAL": [TOKEN + " s3probe"]}),',
+     '    "s3probe": ("s3probe", {}),'),
+    ("the looptime token not expected on looptime",
+     '    "looptime": ("looptime", {"INTP_NO_SERIAL": [STRINGS, TOKEN + " looptime"],',
+     '    "looptime": ("looptime", {"INTP_NO_SERIAL": [STRINGS],'),
+    ("INTP_LOOP_TIME's symbol not expected on looptime",
+     '                              "INTP_LOOP_TIME": [SYMBOLS, STRINGS],',
+     '                              "INTP_LOOP_TIME": [STRINGS],'),
+    ("INTP_LOOP_TIME's strings not expected on looptime",
+     '                              "INTP_LOOP_TIME": [SYMBOLS, STRINGS],',
+     '                              "INTP_LOOP_TIME": [SYMBOLS],'),
+    ("the project's FORCE_FALLBACK row not expected on looptime",
+     '                              "TWAI_PORT_FORCE_FALLBACK": [SYMBOLS]}),',
+     '                              }),'),
+    ("the looptime image held to the bridge's name",
+     '    "looptime": ("looptime", {"INTP_NO_SERIAL"', '    "looptime": ("bridge", {"INTP_NO_SERIAL"'),
 ]
 
 
 RUNS_MUTANTS = [
+    ("the measurement images not built (spec 9 C2b)",
+     'DEV = ("bridge", "witness", "selftest", "diag", "s3probe", "looptime")',
+     'DEV = ("bridge", "witness", "selftest", "diag")'),
     ("the fixture's changed lines not checked",
      '    if body != ["-" + FIXTURE_OLD, "+" + FIXTURE_NEW]:\n', "    if False:\n"),
     ("the fixture's files not checked",

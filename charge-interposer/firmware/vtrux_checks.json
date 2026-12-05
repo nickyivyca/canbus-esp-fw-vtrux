@@ -48,7 +48,7 @@
   "build_switches": {
     "INTP_VARIANT": {
       "class": "shipping variant",
-      "reason": "the CMake option choosing the image (spec 8.2: bridge, witness, truck, selftest, diag; project name interposer_<variant>); variants under ESP-IDF are CMake build options (user, 2026-10-25). Only truck is a release image (spec 8.2, 8.3): INTP_NO_SERIAL's name rows refuse the others"
+      "reason": "the CMake option choosing the image (spec 8.2: bridge, witness, truck, selftest, diag; the test images s3probe and looptime, firmware/README.md; project name interposer_<variant>); variants under ESP-IDF are CMake build options (user, 2026-10-25). Only truck is a release image (spec 8.2, 8.3): INTP_NO_SERIAL's name rows refuse the others (s3probe and looptime from 2026-12-05, spec 9 C2b: each measurement image refused in a release image, user 2026-12-04)"
     },
     "INTP_NO_SERIAL": {
       "class": "test-only",
@@ -58,7 +58,24 @@
         {"project_name_token_absent": "bridge"},
         {"project_name_token_absent": "witness"},
         {"project_name_token_absent": "selftest"},
-        {"project_name_token_absent": "diag"}
+        {"project_name_token_absent": "diag"},
+        {"project_name_token_absent": "s3probe"},
+        {"project_name_token_absent": "looptime"}
+      ]
+    },
+    "INTP_LOOP_TIME": {
+      "class": "test-only",
+      "reason": "the looptime measurement image's test-only code (spec 9 C2b, user 2026-12-04; firmware/README.md, looptime): the pass timing, the S<ms> stall command and the reset-reason line, compiled in only by this switch, which firmware/CMakeLists.txt sets for the looptime variant only. main.cpp stops a build that sets it with INTP_NO_SERIAL, so an image with the switch always prints. Rows: the stall's extern \"C\" function intp_looptime_stall absent from the ELF (the implementor's mark for this row, 2026-12-04), and the stall and reset-reason answers absent from the .bin. Dev builds at charge-interposer/tester/bridge-watchdog 01fa1ca8: both in the looptime image, neither in bridge, witness, truck or s3probe",
+      "refusal": [
+        {"elf_symbols_absent": ["intp_looptime_stall"]},
+        {"bin_strings_absent": ["looptime stall: ms=", "looptime reset: reason="]}
+      ]
+    },
+    "TWAI_PORT_FORCE_FALLBACK": {
+      "class": "test-only",
+      "reason": "shared/twai_port's forced fallback (T20), set for the looptime image only by firmware/CMakeLists.txt; main.cpp tests it to stop an INTP_LOOP_TIME build without it. The component's own table has the same row (the charge-interposer reviewer, 2026-12-03: the three functions and the mark). Row: the four symbols absent from the ELF. Dev builds at 01fa1ca8: all four in the looptime image, none in bridge, witness, truck or s3probe",
+      "refusal": [
+        {"elf_symbols_absent": ["twai_port_force_fallback", "twai_port_force_left", "twai_port_forced_fallbacks", "twai_port_force_fallback_build"]}
       ]
     },
     "INTP_ORDER_WITNESS": {
@@ -74,6 +91,11 @@
       "refusal": [
         {"elf_symbols_absent": ["mcp2515_port_witness_reset", "mcp2515_port_witness", "mcp2515_port_witness_count", "mcp2515_port_witness_completions", "s_wit", "s_wit_id_key"]}
       ]
+    },
+    "ESP_PLATFORM": {
+      "class": "not a switch",
+      "kind": "a value the build injects",
+      "reason": "ESP-IDF defines it in every ESP-IDF build; main/task_watchdog.h tests it to take ESP-IDF's task watchdog headers and spec 2.3's configuration checks only in an ESP-IDF build, not in the host tests' builds (shared/twai_port's table has the same entry)"
     },
     "__cplusplus": {
       "class": "not a switch",
