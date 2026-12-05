@@ -20,7 +20,15 @@
 //     transparency failure. The board's own diagnostic frames -- the spec
 //     8.1 mirrors and the 8.2 status frames -- do not count: they are not
 //     bridged traffic, and a diagnostic that cannot be sent is already
-//     visible by its own absence.
+//     visible by its own absence. That holds for the frames this board
+//     fails to hand to the port (queue full, refused) and for the ones a
+//     switch to listen-only holds;
+//   * the vehicle-side controller reported a frame failed (twai_port T7,
+//     `tx_failed`), bridged or the board's own: the port cannot tell them
+//     apart (spec 8.2; user, 2026-12-04). With retries on, ESP-IDF v5.4.2
+//     counts a failure only when the chip frees its transmit buffer with
+//     the frame not sent (twai.c:186), which the source leaves possible
+//     only at a bus-off; an abort reports the frame as sent.
 //
 // ...or the controllers did not both start, or one is bus-off right now.
 //
@@ -59,19 +67,24 @@ namespace interposer {
 
 class BridgeHealth {
  public:
-  BridgeHealth() : prev_ovf_(0), prev_bus_off_events_(0), prev_veh_fail_(0) {}
+  BridgeHealth()
+      : prev_ovf_(0), prev_bus_off_events_(0), prev_veh_fail_(0),
+        prev_veh_tx_failed_(0) {}
 
   // Call once per status frame. Returns the flag for THIS frame and moves
   // the baselines on. The counters are all "since boot" and monotonic;
   // starting them at 0 means the first frame's interval is "since boot",
-  // which is correct for that one frame.
+  // which is correct for that one frame. veh_tx_failed is the vehicle
+  // port's tx_failed (twai_port T7).
   bool sample(bool healthy, uint32_t ovf, uint32_t bus_off_events,
-              uint32_t veh_bridge_fail, bool bus_off_now) {
+              uint32_t veh_bridge_fail, uint32_t veh_tx_failed,
+              bool bus_off_now) {
     const bool ok = evaluate(healthy, ovf, bus_off_events, veh_bridge_fail,
-                             bus_off_now);
+                             veh_tx_failed, bus_off_now);
     prev_ovf_ = ovf;
     prev_bus_off_events_ = bus_off_events;
     prev_veh_fail_ = veh_bridge_fail;
+    prev_veh_tx_failed_ = veh_tx_failed;
     return ok;
   }
 
@@ -88,22 +101,26 @@ class BridgeHealth {
   // flag means, and a long listen-only stretch keeps printing a cleared
   // flag until a frame actually carries it.
   bool peek(bool healthy, uint32_t ovf, uint32_t bus_off_events,
-            uint32_t veh_bridge_fail, bool bus_off_now) const {
+            uint32_t veh_bridge_fail, uint32_t veh_tx_failed,
+            bool bus_off_now) const {
     return evaluate(healthy, ovf, bus_off_events, veh_bridge_fail,
-                    bus_off_now);
+                    veh_tx_failed, bus_off_now);
   }
 
  private:
   bool evaluate(bool healthy, uint32_t ovf, uint32_t bus_off_events,
-                uint32_t veh_bridge_fail, bool bus_off_now) const {
+                uint32_t veh_bridge_fail, uint32_t veh_tx_failed,
+                bool bus_off_now) const {
     return healthy && !bus_off_now && ovf == prev_ovf_ &&
            bus_off_events == prev_bus_off_events_ &&
-           veh_bridge_fail == prev_veh_fail_;
+           veh_bridge_fail == prev_veh_fail_ &&
+           veh_tx_failed == prev_veh_tx_failed_;
   }
 
   uint32_t prev_ovf_;
   uint32_t prev_bus_off_events_;
   uint32_t prev_veh_fail_;
+  uint32_t prev_veh_tx_failed_;
 };
 
 }  // namespace interposer

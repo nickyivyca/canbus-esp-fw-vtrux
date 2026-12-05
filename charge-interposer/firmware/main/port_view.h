@@ -41,7 +41,10 @@
 //                   (D2);
 //   busErrors()     bus_errors, the driver's own count, one per error (D1);
 //   busOff()        bus_off, the level; busOffEvents() bus_off_entries,
-//                   once per episode.
+//                   once per episode;
+//   snapshot().tx_failed  the transmissions the controller reported
+//                   failed, bridged or the board's own, which clear
+//                   bridge_ok (spec 8.2; user, 2026-12-04; main.cpp).
 //
 // The frames a teardown discards (tx_discarded_teardown,
 // rx_discarded_teardown) feed nothing (D6, spec 12's 2.3 entry). The

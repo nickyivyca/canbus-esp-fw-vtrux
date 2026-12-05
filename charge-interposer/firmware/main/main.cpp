@@ -605,10 +605,17 @@ static void sendDiag(uint32_t t_ms, bool status_only) {
   // real frame covers and silently drop an overflow that happened during
   // listen-only from the frame that should have carried it. The method
   // comment in bridge_health.h says the same beside the code.
+  //
+  // The vehicle port's tx_failed counts every frame the controller reported
+  // failed, bridged or the board's own (spec 8.2; user, 2026-12-04), from
+  // this pass's snapshot, taken by vehicle.service().
+  const uint32_t veh_tx_failed = vehicle.snapshot().tx_failed;
   const bool bridge_ok =
       quiet ? bridge_health.peek(healthy, ovf, boe, veh_bridge_fail,
+                                 veh_tx_failed,
                                  vehicle.busOff() || charger.busOff())
             : bridge_health.sample(healthy, ovf, boe, veh_bridge_fail,
+                                   veh_tx_failed,
                                    vehicle.busOff() || charger.busOff());
 
   const uint32_t build_id = diag_build_id();

@@ -31,13 +31,13 @@ static void check(bool cond, const char* what) {
 // A running bench: the counters only ever go up, as the real ones do.
 struct Bus {
   BridgeHealth h;
-  uint32_t ovf = 0, boe = 0, vfail = 0;
+  uint32_t ovf = 0, boe = 0, vfail = 0, vtxf = 0;
   bool off_now = false;
   bool healthy = true;
-  bool frame() { return h.sample(healthy, ovf, boe, vfail, off_now); }
+  bool frame() { return h.sample(healthy, ovf, boe, vfail, vtxf, off_now); }
   // A printed 8.3 line rather than a status frame: same verdict, baselines
   // untouched.
-  bool line() { return h.peek(healthy, ovf, boe, vfail, off_now); }
+  bool line() { return h.peek(healthy, ovf, boe, vfail, vtxf, off_now); }
 };
 
 int main() {
@@ -56,6 +56,29 @@ int main() {
     b.vfail += 3;
     check(!b.frame(), "three in one interval clear it once");
     check(b.frame(), "then clean again");
+  }
+
+  // --- the vehicle port's tx_failed, bridged or the board's own (spec 8.2;
+  //     user, 2026-12-04) ------------------------------------------------
+  {
+    Bus b;
+    check(b.frame(), "clean before any reported failure");
+    b.vtxf++;                        // the controller reported one failed
+    check(!b.frame(), "a frame the vehicle controller reported failed "
+                      "clears the flag");
+    check(b.frame(), "for that frame only");
+    b.vtxf += 5;
+    check(!b.frame(), "several in one interval clear it once");
+    check(b.frame(), "then clean again");
+    b.vtxf++;
+    check(!b.line(), "a printed line reports it");
+    check(!b.frame(), "and the frame still carries it");
+    check(b.frame(), "and only then is the bridge clean again");
+
+    Bus c;
+    c.vtxf = 7;
+    check(!c.frame(), "the first frame compares against zero");
+    check(c.frame(), "a standing tx_failed that is not moving is healthy");
   }
 
   // --- it must not be satisfied by the other inputs ----------------------
@@ -93,7 +116,8 @@ int main() {
     b.ovf++;
     b.boe++;
     b.vfail++;
-    check(!b.frame(), "all three in one interval clear it");
+    b.vtxf++;
+    check(!b.frame(), "all four in one interval clear it");
     check(b.frame(), "and one clean interval restores it");
 
     // The counters are monotonic "since boot": a large standing value with
