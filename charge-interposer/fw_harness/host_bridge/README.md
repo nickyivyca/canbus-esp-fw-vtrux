@@ -350,10 +350,7 @@ with nothing discarded by a recovery:
 - `busoff-vehicle`: 6 s of bus-off with the charger talking, silent past
   2.3's 2 s, then talking again. No switch (`twai_port_last_switch`'s
   `seq`), no install and no mode-register change after the fake's own
-  listen-only write at the bus-off; nothing on the vehicle wire. What the
-  board hands the driver while bus-off (refused for the driver's state)
-  is printed, with each `0x7F4`'s `bridge_ok`; the reading of that is the
-  reviewer's question of 2026-12-05.
+  listen-only write at the bus-off; nothing on the vehicle wire.
 - `switch-wait-busoff` (twai_port T21): the controller goes bus-off at the
   kept-driver switch's first busy wait, its 1 ms wait for a head frame
   nothing acknowledges. No fallback, no install, still bus-off 3 s later,
@@ -368,11 +365,29 @@ with nothing discarded by a recovery:
   clear in the first status frame after the bus-off and set again later,
   bridging both ways after it.
 
+`bridge_ok` while the vehicle side is bus-off: no status frame reaches a
+wire then, since the status frames go out on the vehicle controller. By
+the charge-interposer reviewer's ruling of 2026-12-05 (Q1, answer (b)),
+each vehicle case above judges every `0x7F4` the board hands the
+vehicle driver while that side is bus-off (the tx hook sees each
+`twai_transmit()` before the fake refuses it): each must carry `bridge_ok`
+clear. If the board hands none over, the case prints "bridge_ok not
+judged: no status frame handed over while bus-off" and a `NOT JUDGED`
+line, and exits 3 with no "all checks OK" line; the suite's judge makes
+such a case VOID, never PASS (`notJudged()`; any FAIL in the case still
+makes it FAIL). On charge-interposer/main 97175bd5 the board hands over 6
+(`busoff-vehicle`), 4 (`switch-wait-busoff`) and 3 (each `round-busoff`
+case) status frames, each with `bridge_ok` clear.
+
 `rx-lost-at-recovery` retired: no restart after recovery exists. Its
 can-fails: `l2_mutations.sh` H-H4 (the vehicle port set up with automatic
 recovery, against each vehicle case and the contract), SW and SW2 (a switch
-asked for whatever the bus-off level), W and X (port_view.h's `busOff()` and
-`busOffEvents()` lines, now against `busoff-charger`).
+asked for whatever the bus-off level), BO-BO3 (`main.cpp`'s bus-off input
+to `bridge_ok` reading the charger port only, against each vehicle case),
+NJ (no status frame while the vehicle port is bus-off: `busoff-vehicle`
+must exit 3, not judged, with no FAIL; with its own self-test, that a
+FAILing case is not taken as not judged), W and X (port_view.h's `busOff()`
+and `busOffEvents()` lines, now against `busoff-charger`).
 
 Spec 8.2 as changed 2026-12-04: a frame the vehicle-side controller reports
 failed counts, bridged or the board's own. `bridge-ok-diag-failed` now

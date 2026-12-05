@@ -73,10 +73,19 @@ using mcpfake::ChipView;
 using twaifake::fake;
 
 static int failures = 0;
+// Checks whose premise did not hold, so they were not judged (the
+// charge-interposer reviewer, 2026-12-05, item C Q1). A case with one is
+// neither PASS nor FAIL: main() exits 3 and prints no "all checks OK".
+static int not_judged = 0;
 
 static void check(bool cond, const char* what) {
   std::printf(cond ? "  ok  %s\n" : "FAIL  %s\n", what);
   if (!cond) failures++;
+}
+
+static void notJudged(const char* what) {
+  std::printf("NOT JUDGED  %s\n", what);
+  not_judged++;
 }
 
 namespace {
@@ -214,6 +223,31 @@ void countListenOnlyTx(const twai_message_t* m, void*) {
   }
 }
 uint32_t loTxAttempts() { return g_lo_tx_calls; }
+
+// Spec 2 (B-7c; user, 2026-12-04): "bridge_ok is clear while a controller
+// is bus-off". The status frames go out on the vehicle controller, so none
+// reaches a wire while it is bus-off. The charge-interposer reviewer's
+// ruling (2026-12-05, item C Q1, answer (b)): judge every 0x7F4 the board
+// hands the vehicle driver while that side is bus-off; each must carry
+// bridge_ok clear. The board need not hand any over: then the check is not
+// judged, and the case is not PASS. Read from the tx hook's record since
+// the last watchController(). The can-fail is l2_mutations.sh's BO.
+void judgeBridgeOkWhileVehBusOff() {
+  const size_t n = g_busoff_status_ok.size();
+  if (n == 0) {
+    std::printf("  --  bridge_ok not judged: no status frame handed over "
+                "while bus-off\n");
+    notJudged("spec 2 (B-7c): bridge_ok of the 0x7F4s handed to the vehicle "
+              "driver while it was bus-off (none handed over)");
+    return;
+  }
+  char msg[200];
+  std::snprintf(msg, sizeof(msg), "spec 2 (B-7c): bridge_ok is clear while "
+                "a controller is bus-off -- every 0x7F4 handed to the "
+                "vehicle driver while it was bus-off carries it clear (%u: "
+                "%.40s)", (unsigned)n, g_busoff_status_ok.c_str());
+  check(g_busoff_status_ok.find('1') == std::string::npos, msg);
+}
 
 // The vehicle port's count of kept-driver switches that fell back to a
 // teardown (twai_port T14, T7 switch_fallbacks); UINT32_MAX if unread.
@@ -1262,9 +1296,8 @@ uint32_t vehSwitchSeq() {
 // the fake's install count, the mode register's log); nothing reaches the
 // vehicle wire. The can-fails are l2_mutations.sh's H (the port set up
 // with automatic recovery) and SW (a switch asked for while bus-off).
-// The status frames go out on this controller, so no 0x7F4 can carry
-// bridge_ok while it is bus-off; what the board hands the driver then is
-// printed, not judged.
+// The 0x7F4s the board hands the driver while it is bus-off are judged on
+// bridge_ok by judgeBridgeOkWhileVehBusOff() (reviewer, 2026-12-05).
 void caseBusOffVehicle() {
   boot();
   feed(15);
@@ -1344,6 +1377,7 @@ void caseBusOffVehicle() {
         "change)");
   check(sent_during == 0, "nothing reached the vehicle wire while it was "
                           "bus-off");
+  judgeBridgeOkWhileVehBusOff();
   assertPathsExercised();
 }
 
@@ -1424,6 +1458,7 @@ void caseSwitchWaitBusOff() {
         "the charger talking again");
   check(twai_fake_wire_count() == wire0,
         "nothing reached the vehicle wire (nothing acknowledges)");
+  judgeBridgeOkWhileVehBusOff();
 }
 
 // rx-lost-at-recovery RETIRED 2026-12-05 (tester, item C): it checked spec
@@ -2487,6 +2522,7 @@ void roundBusOff(void (*arm)()) {
         "wait (no switch, one install only)");
   check(vehSince(0) == w_boot, "...and nothing more reaches the vehicle "
                                "side");
+  judgeBridgeOkWhileVehBusOff();
 }
 
 void caseRoundBusOff() { roundBusOff(armBusOffAfterOne); }
@@ -3802,6 +3838,11 @@ int main(int argc, char** argv) {
     if (failures) {
       std::printf("\n%d failure(s) in %s\n", failures, kCases[i].name);
       return 1;
+    }
+    if (not_judged) {
+      std::printf("\n%d check(s) not judged in %s\n", not_judged,
+                  kCases[i].name);
+      return 3;
     }
     std::printf("test_l2_bridge[%s]: all checks OK\n", kCases[i].name);
     return 0;

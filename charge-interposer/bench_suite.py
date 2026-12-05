@@ -719,7 +719,10 @@ def host_bridge_judge(run):
     l2: X ---) but never closed. A listed test that closed: PASS on exit 0
     with its "all checks OK" line, otherwise FAIL. A test in HB_CASED:
     PASS on exit 0 with at least one case opened and each opened case's
-    "<test>[<case>]: all checks OK" line, otherwise FAIL."""
+    "<test>[<case>]: all checks OK" line, otherwise FAIL. An L2 case with no
+    failure and "N check(s) not judged in <case>" (a check whose premise did
+    not hold; the charge-interposer reviewer, 2026-12-05) is VOID, with its
+    NOT JUDGED lines as the detail."""
     text = run.log_text()
     out = []
     tests, why = _hb_list(text)
@@ -745,14 +748,23 @@ def host_bridge_judge(run):
     passed = set(re.findall(r"^test_l2_bridge\[(\S+?)\]: all checks OK", text, re.M))
     failed = dict((c, n) for n, c in re.findall(r"^(\d+) failure\(s\) in (\S+)",
                                                 text, re.M))
+    unjudged = dict((c, n) for n, c in re.findall(
+        r"^(\d+) check\(s\) not judged in (\S+)", text, re.M))
     for c in opened:
+        body = text.split("--- l2: %s ---" % c, 1)[1].split("\n--- l2:", 1)[0]
         if c in passed:
             out.append(Result(Verdict.PASS, "l2." + c, detail="all checks OK"))
         elif c in failed:
-            fl = [ln for ln in text.split("--- l2: %s ---" % c, 1)[1]
-                  .split("\n--- l2:", 1)[0].splitlines() if ln.startswith("FAIL")]
+            fl = [ln for ln in body.splitlines() if ln.startswith("FAIL")]
             out.append(Result(Verdict.FAIL, "l2." + c, detail="%s failure(s): %s"
                               % (failed[c], " | ".join(fl)[:300])))
+        elif c in unjudged:
+            # A check whose premise did not hold (test_l2_bridge's
+            # notJudged(); the charge-interposer reviewer, 2026-12-05):
+            # VOID, the runner's verdict for not judged, never PASS.
+            nj = [ln for ln in body.splitlines() if ln.startswith("NOT JUDGED")]
+            out.append(Result(Verdict.VOID, "l2." + c, detail="%s check(s) not "
+                              "judged: %s" % (unjudged[c], " | ".join(nj)[:300])))
         else:
             out.append(Result(Verdict.ERROR, "l2." + c,
                               detail="case opened but never reported"))

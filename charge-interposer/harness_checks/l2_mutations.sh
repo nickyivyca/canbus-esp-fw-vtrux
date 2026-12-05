@@ -224,6 +224,52 @@ mutate() {
   cp "PRISTINE/$file" "$file"
 }
 
+# A check whose premise does not hold is not judged (test_l2_bridge's
+# notJudged(), the charge-interposer reviewer, 2026-12-05): the case exits
+# 3 with a "NOT JUDGED" line and no "all checks OK", so it is never PASS.
+# mutate_nj shows that path works: the mutant takes the premise away, and
+# the case must exit 3, print a NOT JUDGED line with the expected text, and
+# print no FAIL line. Same arguments as mutate, test_l2_bridge cases only.
+mutate_nj() {
+  local label="$1" file="$2" expr="$3" case_name="$4" want="$5" got
+  echo
+  echo "=== $label ==="
+  if [ ! -f "PRISTINE/$file" ]; then
+    echo "*** no such file '$file' -- the mutation names nothing; meaningless"
+    rc=1
+    return
+  fi
+  cp "PRISTINE/$file" "$file"
+  sed -i "$expr" "$file"
+  if cmp -s "PRISTINE/$file" "$file"; then
+    echo "*** MUTATION DID NOT APPLY (file unchanged) -- meaningless"
+    rc=1
+    return
+  fi
+  if ! build; then
+    echo "*** the mutated tree did not build -- meaningless, not caught"
+    rc=1
+    cp "PRISTINE/$file" "$file"
+    return
+  fi
+  "$WORK/run" "$case_name" > "$WORK/out.txt" 2>&1
+  got=$?
+  grep -E '^(FAIL|NOT JUDGED)' "$WORK/out.txt" | sed 's/^/    /' | head -3
+  if [ "$got" -ne 3 ]; then
+    echo "*** case '$case_name' exited $got, not 3 (not judged) ***"
+    rc=1
+  elif grep -q '^FAIL' "$WORK/out.txt" || grep -q 'all checks OK' "$WORK/out.txt"; then
+    echo "*** exit 3, but with a FAIL or an 'all checks OK' line ***"
+    rc=1
+  elif grep '^NOT JUDGED' "$WORK/out.txt" | grep -qF "$want"; then
+    echo "not judged, on the expected check"
+  else
+    echo "*** exit 3, but not on the expected check ***"
+    rc=1
+  fi
+  cp "PRISTINE/$file" "$file"
+}
+
 # A: THE regression this coverage assertion exists for. With the INT pin
 # unmodelled the driver's drain loop never runs, the receive path never
 # executes, and before the assertion existed everything stayed green.
@@ -351,6 +397,57 @@ mutate "TF2: the vehicle port's tx_failed is left out of bridge_ok (bridged fram
   's|^           veh_tx_failed == prev_veh_tx_failed_;$|           true;|' \
   bridge-ok-veh-failed \
   'accepted and then failed toward the vehicle clears it'
+
+# BO-BO3 (2026-12-05, item C; the charge-interposer reviewer's answer (b)
+# to Q1): spec 2 B-7c, "bridge_ok is clear while a controller is bus-off",
+# judged on every 0x7F4 the board hands the vehicle driver while that side
+# is bus-off. main.cpp's bus-off input to bridge_ok reads the charger port
+# only, so the flag stays set while the vehicle side is bus-off.
+mutate "BO: bridge_ok kept set while the vehicle port is bus-off (busoff-vehicle)" \
+  fw/main.cpp \
+  's#vehicle.busOff() || charger.busOff())#charger.busOff())#' \
+  busoff-vehicle \
+  'bridge_ok is clear while a controller is bus-off'
+
+mutate "BO2: bridge_ok kept set while the vehicle port is bus-off (switch-wait-busoff)" \
+  fw/main.cpp \
+  's#vehicle.busOff() || charger.busOff())#charger.busOff())#' \
+  switch-wait-busoff \
+  'bridge_ok is clear while a controller is bus-off'
+
+mutate "BO3: bridge_ok kept set while the vehicle port is bus-off (round-busoff)" \
+  fw/main.cpp \
+  's#vehicle.busOff() || charger.busOff())#charger.busOff())#' \
+  round-busoff \
+  'bridge_ok is clear while a controller is bus-off'
+
+# NJ (2026-12-05, same ruling): with no 0x7F4 handed over while bus-off,
+# the check is not judged and the case is not PASS. The board sends no
+# status frame while the vehicle port is bus-off (allowed by the spec), so
+# the premise is gone.
+mutate_nj "NJ: no status frame handed over while the vehicle port is bus-off" \
+  fw/main.cpp \
+  's#^  const bool quiet = vehicleListenOnly();$#  const bool quiet = vehicleListenOnly() || vehicle.busOff();#' \
+  busoff-vehicle \
+  "bridge_ok of the 0x7F4s handed to the vehicle driver while it was bus-off"
+
+# mutate_nj's own can-fail: BO's mutant makes the case FAIL (exit 1), which
+# is not "not judged", so mutate_nj must mark it.
+rc_kept=$rc
+rc=0
+mutate_nj "NJ self-test: a case that FAILs is not taken as not judged" \
+  fw/main.cpp \
+  's#vehicle.busOff() || charger.busOff())#charger.busOff())#' \
+  busoff-vehicle \
+  "bridge_ok of the 0x7F4s handed to the vehicle driver while it was bus-off" \
+  > /dev/null
+if [ "$rc" -eq 0 ]; then
+  echo "*** mutate_nj SELF-TEST FAILED: it took a FAILing case as not judged ***"
+  rc_kept=1
+else
+  echo "mutate_nj self-test: a FAILing case is not taken as not judged"
+fi
+rc=$rc_kept
 
 # I (2026-10-09): spec 2.1 B-7d, a half-open bridge -- the board bridges
 # when EITHER controller started. Expected check changed 2026-10-16: since
