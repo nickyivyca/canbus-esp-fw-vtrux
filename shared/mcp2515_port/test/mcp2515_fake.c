@@ -3,6 +3,8 @@
  * rests on. */
 #include "mcp2515_fake.h"
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define WIRE_CAP 65536
@@ -40,7 +42,7 @@ static struct {
   uint64_t reset_busy_ns;
   uint64_t mode_delay_ns;
   uint8_t refuse_modes;
-  bool mode_waits_tx;
+  mcp_fake_mode_wait_t mode_wait;
 
   /* mode request in flight */
   bool mode_pending;
@@ -137,15 +139,25 @@ static struct {
 static uint8_t mode_now(void) { return (uint8_t)(g.regs[MCP_R_CANSTAT] & MCP_MODE_MASK); }
 static bool tx_req(int n) { return (g.regs[MCP_R_TXB0CTRL + n * 0x10] & MCP_TXB_TXREQ) != 0; }
 
-/* s10.0 (as SPEC M4 cites it): the chip changes mode only once no
- * transmission is pending: no TXREQ set and no frame on the wire (an aborted
- * frame still on the wire counts until it ends). */
+/* What a mode request waits for (mcp_fake_set_mode_wait()). ATTEMPT, C17 on
+ * silicon: the attempt on the wire (an aborted or unacknowledged attempt
+ * counts until it ends). ALL_SENT, s10.0 as SPEC M4 cites it: also every
+ * TXREQ set. */
 static bool mode_blocked(void) {
   int n;
-  if (!g.mode_waits_tx) return false;
+  if (g.mode_wait == MCP_FAKE_MODE_WAIT_NONE) return false;
   for (n = 0; n < 3; n++)
-    if (tx_req(n) || g.tx[n].sending) return true;
+    if (g.tx[n].sending || (g.mode_wait == MCP_FAKE_MODE_WAIT_ALL_SENT && tx_req(n))) return true;
   return false;
+}
+
+static bool mode_transmits(uint8_t m) { return m == MCP_MODE_NORMAL || m == MCP_MODE_LOOPBACK; }
+
+/* A state no measurement covers: the test fails, the fake does not guess. */
+static void unmodelled(const char *what) {
+  printf("  FAIL mcp2515 fake: unmodelled: %s\n", what);
+  fflush(stdout);
+  exit(1);
 }
 
 uint32_t mcp_fake_can_frame_bits(const mcp_fake_frame_t *f) {
@@ -532,8 +544,14 @@ static void complete_tx(int n) {
 }
 
 static void apply_mode(uint8_t m) {
+  int n;
   g.mode_pending = false;
   if (g.refuse_modes & (1u << (m >> 5))) return;
+  if (mode_transmits(m) && !mode_transmits(mode_now()))
+    for (n = 0; n < 3; n++)
+      if (tx_req(n))
+        unmodelled("normal or loopback mode entered while a TXREQ set in a mode that does not "
+                   "transmit is still set (not measured; M3 resets the chip first)");
   g.regs[MCP_R_CANSTAT] = (uint8_t)((g.regs[MCP_R_CANSTAT] & ~MCP_MODE_MASK) | m);
   g.mode_done_ns = g.t_ns;
 }
@@ -574,6 +592,9 @@ static void run_to(uint64_t target) {
         segment_frame(&g.after0);
         break;
     }
+    /* A mode request no longer held takes effect before the next attempt
+     * starts: an unacknowledged frame's retry does not hold it (C17). */
+    if (g.mode_pending && !mode_blocked() && g.mode_at_ns <= g.t_ns) apply_mode(g.mode_req);
     start_if_idle();
   }
   if (target > g.t_ns) g.t_ns = target;
@@ -974,7 +995,7 @@ void mcp_fake_power_on(uint32_t bitrate, uint32_t spi_hz) {
   g.reload_mode = MCP_FAKE_RELOAD_IGNORED;
   g.ovf_mode = MCP_FAKE_OVF_KEEP_NEWEST;
   g.foreign_burst = 1;
-  g.mode_waits_tx = true;
+  g.mode_wait = MCP_FAKE_MODE_WAIT_ATTEMPT;
   chip_reset();
 }
 
@@ -1061,7 +1082,7 @@ uint32_t mcp_fake_rx_stored(void) { return g.store_counter; }
 void mcp_fake_set_reset_busy_ns(uint64_t ns) { g.reset_busy_ns = ns; }
 void mcp_fake_set_mode_delay_ns(uint64_t ns) { g.mode_delay_ns = ns; }
 void mcp_fake_set_refuse_modes(uint8_t mask) { g.refuse_modes = mask; }
-void mcp_fake_set_mode_waits_for_tx(bool on) { g.mode_waits_tx = on; }
+void mcp_fake_set_mode_wait(mcp_fake_mode_wait_t w) { g.mode_wait = w; }
 uint32_t mcp_fake_mode_waits(void) { return g.mode_waits; }
 uint64_t mcp_fake_abat_set_ns(void) { return g.abat_ns; }
 uint64_t mcp_fake_mode_request_ns(void) { return g.mode_req_ns; }
@@ -1179,13 +1200,22 @@ static const mcp_fake_assumption_t k_assumptions[] = {
     {MCP_FAKE_RECALLED, "section 10",
      "configuration and sleep: no transmit, no receive; listen-only: receive, no transmit, no "
      "ACK; loopback: frames sent are received, nothing from the segment, no ACK needed"},
-    {MCP_FAKE_RECALLED, "s10.0, as SPEC M4 cites it (C17 measures it on the board)",
-     "a mode request takes effect only once no transmission is pending: no TXREQ set and no "
-     "frame on the wire. Nobody acknowledging, a pending frame keeps the chip in its mode until "
-     "an abort; mcp_fake_set_mode_waits_for_tx(false) gives the change at once"},
+    {MCP_FAKE_MEASURED, "C17 on the X2, 2026-12-05 (bench_c17.txt, shared/mcp2515_port 6ea50fc0)",
+     "a request for configuration mode takes effect once the attempt on the wire ends, "
+     "acknowledged or not; the buffers not yet sent keep TXREQ (TXnCTRL 0x08, an unacknowledged "
+     "one 0x18). With ABAT first: the buffers not yet sent end 0x40 (ABTF), an acknowledged "
+     "frame on the wire completes (0x00), an unacknowledged attempt ends 0x10 (TXERR, no ABTF; "
+     "0x50 seen once in 20, so no test rests on ABTF for a failed frame). The fake gives the "
+     "same rule for every mode request (default mcp_fake_set_mode_wait(ATTEMPT))"},
+    {MCP_FAKE_RECALLED, "s10.0, as SPEC M4 cites it; C17 contradicts it",
+     "mcp_fake_set_mode_wait(ALL_SENT): a mode request takes effect only once no TXREQ is set "
+     "and no frame is on the wire"},
     {MCP_FAKE_ASSUMED, "no evidence",
-     "with mcp_fake_set_mode_waits_for_tx(false): a frame on the wire when the mode leaves normal "
-     "completes; pending TXREQs stay"},
+     "mcp_fake_set_mode_wait(NONE): the change at once; a frame on the wire completes, pending "
+     "TXREQs stay"},
+    {MCP_FAKE_NOT_MODELLED, "not measured; M3 resets the chip before normal mode",
+     "normal or loopback mode entered from a mode that does not transmit while a TXREQ is set: "
+     "the fake prints a FAIL line and exits 1"},
     {MCP_FAKE_ASSUMED, "M3",
      "mcp_fake_set_reset_busy_ns(): bytes in the oscillator wait after RESET do nothing"},
     {MCP_FAKE_DATASHEET, "p23 s4.1.3, p26 Fig 4-3",

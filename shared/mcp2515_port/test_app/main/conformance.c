@@ -1,6 +1,6 @@
 /* The MCP2515 conformance sequence (conformance.h). C1 to C13 are the
  * charge-interposer's host_bridge sequence (843558ae) step for step; each
- * step's comments there give the history behind it. C14 to C16 are new. */
+ * step's comments there give the history behind it. C14 to C17 are new. */
 #include "conformance.h"
 
 #include <stdio.h>
@@ -697,6 +697,116 @@ static void c16(const mcpc_target_t *t, mcpc_rec_t *r) {
             "the aborted frame never reaches a node that returns (M12)");
 }
 
+/* ---- C17: the teardown on the chip (M4, M14) ---------------------------- */
+
+/* The delays swept, from the request of three loaded buffers to the
+ * teardown: 0 to past one frame time. A frame here (standard identifier,
+ * DLC 8) is 111 bits before stuffing, 222 us at 500 kbit/s. */
+static const uint32_t k_c17_delay_us[] = {0, 40, 80, 120, 160, 200, 240, 280, 320, 400};
+/* The bounded wait for configuration mode, and the poll step inside it. */
+#define C17_WAIT_US 5000u
+#define C17_POLL_US 5u
+
+/* The tags since clear_wire(), run-length: "2,1x3,0", "(none)". A witness
+ * that hears unacknowledged retries (the bench's listen-only adapter) gives
+ * one tag many times over. */
+static void c17_wire(const mcpc_target_t *t, char *out, size_t len) {
+  uint8_t tags[64];
+  size_t n = t->wire_tags(t->ctx, tags, sizeof tags), i = 0, used = 0;
+  if (n == 0) {
+    snprintf(out, len, "(none)");
+    return;
+  }
+  out[0] = 0;
+  while (i < n && used + 8 < len) {
+    size_t j = i;
+    int k;
+    while (j < n && tags[j] == tags[i]) j++;
+    k = (j - i > 1) ? snprintf(out + used, len - used, "%s%ux%u", used ? "," : "", tags[i], (unsigned)(j - i))
+                    : snprintf(out + used, len - used, "%s%u", used ? "," : "", tags[i]);
+    if (k < 0) break;
+    used += (size_t)k;
+    i = j;
+  }
+}
+
+/* The configuration-mode request, then CANSTAT polled until it shows
+ * configuration mode or the bounded wait ends. -> the time it took, in us,
+ * or -1 if it never did. ABAT, if set, stays set. */
+static int64_t c17_into_config(const mcpc_target_t *t) {
+  const uint64_t t0 = t->now_us(t->ctx);
+  mcpc_bit_modify(t, MCPR_CANCTRL, MCPR_MODE_MASK, MCPR_MODE_CONFIG);
+  for (;;) {
+    const uint64_t now = t->now_us(t->ctx);
+    if ((mcpc_read_reg(t, MCPR_CANSTAT) & MCPR_MODE_MASK) == MCPR_MODE_CONFIG) return (int64_t)(now - t0);
+    if (now - t0 > C17_WAIT_US) return -1;
+    t->advance_us(t->ctx, C17_POLL_US);
+  }
+}
+
+static void c17_case(const mcpc_target_t *t, mcpc_rec_t *r, uint32_t d, bool ack, bool abat) {
+  const char *S = "C17-teardown";
+  char key[32], val[64], wire[38];
+  int64_t us;
+  uint8_t f0, f1, f2;
+  mcpc_status_t st = MCPC_UNKNOWN;
+  const char *cite = "s3.4, s10.0: silicon decides which frame was on the wire";
+  reset(t);
+  into_normal(t);
+  t->set_acknowledged(t->ctx, ack);
+  t->clear_wire(t->ctx);
+  three_loaded(t, 0x280);
+  rts_together(t, 0x07);
+  wait_until(t, t->now_us(t->ctx) + d);
+  if (abat) mcpc_bit_modify(t, MCPR_CANCTRL, MCPR_CANCTRL_ABAT, MCPR_CANCTRL_ABAT);
+  us = c17_into_config(t);
+  f0 = mcpc_read_reg(t, MCPR_TXB0CTRL);
+  f1 = mcpc_read_reg(t, MCPR_TXB0CTRL + 0x10);
+  f2 = mcpc_read_reg(t, MCPR_TXB0CTRL + 0x20);
+  /* Clean up a request the chip never took: abort, so the next case starts
+   * from a chip that is not retrying. */
+  if (us < 0) {
+    mcpc_bit_modify(t, MCPR_CANCTRL, MCPR_CANCTRL_ABAT, MCPR_CANCTRL_ABAT);
+    t->advance_us(t->ctx, ONE_FRAME_US);
+  }
+  mcpc_bit_modify(t, MCPR_CANCTRL, MCPR_CANCTRL_ABAT, 0x00);
+  if (!ack) t->set_acknowledged(t->ctx, true);
+  t->advance_us(t->ctx, ONE_FRAME_US);
+  c17_wire(t, wire, sizeof wire);
+  /* Without the abort: C17 on the X2 (2026-12-05) overturned s10.0 as SPEC
+   * M4 cites it ("only once no transmission is pending"). */
+  if (!abat) {
+    st = MCPC_MEASURED;
+    cite = "C17, X2 2026-12-05: mode changes once the attempt on the wire ends; unsent keep TXREQ";
+  }
+  snprintf(key, sizeof key, "d%03u.%s.%s", (unsigned)d, ack ? "ack" : "noack", abat ? "abat" : "noabat");
+  snprintf(val, sizeof val, "wire %s TXB %02X %02X %02X cfg %s", wire, f0, f1, f2, us < 0 ? "no" : "yes");
+  mcpc_note(r, S, key, val, st, cite);
+  snprintf(key, sizeof key, "d%03u.%s.%s.us", (unsigned)d, ack ? "ack" : "noack", abat ? "abat" : "noabat");
+  if (us < 0)
+    snprintf(val, sizeof val, "none in %u", (unsigned)C17_WAIT_US);
+  else
+    snprintf(val, sizeof val, "%lld", (long long)us);
+  mcpc_note(r, S, key, val, MCPC_UNKNOWN, "the mode change's time, request to CANSTAT, polled");
+}
+
+static void c17(const mcpc_target_t *t, mcpc_rec_t *r) {
+  const char *S = "C17-teardown";
+  const bool withhold = t->can_withhold_ack(t->ctx);
+  size_t i;
+  int ack, abat;
+  if (!withhold)
+    mcpc_note(r, S, "noack-skipped", "subject cannot withhold ACK", MCPC_NOT_MODELLED,
+              "bench: needs a segment with no other node");
+  for (ack = 1; ack >= 0; ack--) {
+    if (!ack && !withhold) continue;
+    for (abat = 0; abat <= 1; abat++)
+      for (i = 0; i < sizeof k_c17_delay_us / sizeof k_c17_delay_us[0]; i++)
+        c17_case(t, r, k_c17_delay_us[i], ack != 0, abat != 0);
+  }
+  t->set_acknowledged(t->ctx, true);
+}
+
 /* ---- running ----------------------------------------------------------- */
 
 typedef void (*step_fn)(const mcpc_target_t *, mcpc_rec_t *);
@@ -706,7 +816,7 @@ static const struct {
 } k_steps[] = {
     {"C1", c1},   {"C2", c2},   {"C3", c3},   {"C4", c4},   {"C5", c5},   {"C6", c6},
     {"C7", c7},   {"C8", c8},   {"C9", c9},   {"C10", c10}, {"C11", c11}, {"C12", c12},
-    {"C13", c13}, {"C14", c14}, {"C15", c15}, {"C16", c16},
+    {"C13", c13}, {"C14", c14}, {"C15", c15}, {"C16", c16}, {"C17", c17},
 };
 
 void mcpc_run(const mcpc_target_t *t, mcpc_rec_t *r) {

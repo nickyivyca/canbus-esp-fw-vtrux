@@ -20,9 +20,9 @@ fake; that transcript is the one the board's is diffed against.
 
 | File | What |
 |---|---|
-| `main/conformance.h`, `main/conformance.c` | the sequence, C1 to C16, and its recorder; run on any subject that gives the target calls |
+| `main/conformance.h`, `main/conformance.c` | the sequence, C1 to C17, and its recorder; run on any subject that gives the target calls |
 | `main/mcp2515_regs.h` | the instructions, registers and bits the sequence uses, from the datasheet, apart from the host fake's |
-| `main/test_app_main.c` | the board's target (CS as a GPIO, 1 MHz SPI, the esp_timer clock, the wire and the injector by request to the host) and the console protocol: `HELLO?`, `RUN <C1..C16\|all>`, and the board's `@REQ` lines |
+| `main/test_app_main.c` | the board's target (CS as a GPIO, 1 MHz SPI, the esp_timer clock, the wire and the injector by request to the host) and the console protocol: `HELLO?`, `RUN <C1..C17\|all>`, and the board's `@REQ` lines |
 | `main/CMakeLists.txt`, `CMakeLists.txt`, `sdkconfig.defaults` | the project: esp32s3, 8 MB flash, console on USB Serial/JTAG, 1 kHz tick, logs at WARN, task watchdog off; the x2 board component from this checkout's `shared/boards/x2`, for `board_spi_can()` only |
 | `.gitignore` | the build's own files |
 
@@ -47,6 +47,28 @@ New:
   retrying for 5 ms, then ABAT: TXREQ clears once the attempt on the wire
   fails, the mode stays normal, and once acknowledgement returns the aborted
   frame never reaches the wire.
+- **C17, the teardown** (M4, M14's teardown measurement; the
+  charge-interposer reviewer's item 3b, 2026-12-05): three standard
+  frames of DLC 8 (222 us each at 500 kbit/s before stuffing) loaded and
+  requested together, then, after a delay swept over 0, 40, 80, 120, 160,
+  200, 240, 280, 320 and 400 us, a teardown: ABAT set or not, then a
+  request for configuration mode and CANSTAT polled every 5 us for up to
+  5 ms. On the board each SPI byte is its own 1 MHz transaction, so the
+  ABAT and the mode request land some tens of microseconds after the
+  delay, and the time is known to the poll's own length. With
+  acknowledgement on the wire and, where the subject can
+  withhold it, without. One line per case: the tags on the wire
+  (run-length: a listen-only witness hears an unacknowledged frame's
+  retries), the three TXBnCTRL after the teardown, and whether
+  configuration mode was reached; a second line, the time it took. A
+  request never taken is then aborted, so the next case starts from a chip
+  that is not retrying. 80 lines; the whole sequence fits the recorder's
+  256 (170 on the fake). The no-abort lines are MEASURED: the first run on
+  the X2 (2026-12-05, `bench_c17.txt` of `6ea50fc0`) showed configuration
+  mode reached once the attempt on the wire ends, acknowledged or not,
+  with the buffers not sent keeping TXREQ, not s10.0 as `../SPEC.md` M4
+  cites it. The abort lines stay UNKNOWN: which frame was on the wire is
+  the chip's.
 
 ## Build
 

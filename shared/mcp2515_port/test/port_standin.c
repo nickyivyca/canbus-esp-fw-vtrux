@@ -263,8 +263,9 @@ esp_err_t mcp2515_port_down(void) {
   uint8_t st;
   int n;
   if (!s_up) return ESP_OK;
-  /* M4: abort first, because the chip changes mode only with no
-   * transmission pending (s10.0); a frame on the wire completes. Then
+  /* M4: abort first, so no buffer keeps TXREQ in configuration mode (C17 on
+   * the X2: the mode changes once the attempt on the wire ends, and the
+   * buffers not sent keep TXREQ); a frame on the wire completes. Then
    * configuration mode, in a bounded wait. */
   if (B(62)) {
     wr(R_CANCTRL, MODE_CONFIG);

@@ -17,7 +17,7 @@
  *   @REQ ACK <0|1>                         @OK (the host's adapter listen-only, or normal)
  *
  * The host drives the board with `HELLO?` (the image's identity) and
- * `RUN <C1..C16|all>` (the transcript between `@BEGIN` and `@END`).
+ * `RUN <C1..C17|all>` (the transcript between `@BEGIN` and `@END`).
  *
  * The chip's pins and host come from the x2 board component
  * (board_spi_can(), shared/boards B5). CS is driven as a GPIO, because the
