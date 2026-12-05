@@ -294,6 +294,14 @@ void mcp_fake_set_mode_delay_ns(uint64_t ns);
 /* Mode requests in this mask of REQOP values (1u << (REQOP >> 5)) never take
  * effect: CANSTAT keeps its mode. */
 void mcp_fake_set_refuse_modes(uint8_t mask);
+/* M4, s10.0: a mode request takes effect only once no transmission is
+ * pending (no TXREQ set, no frame on the wire), then after the mode delay
+ * counted from the request. Default on; off, it takes effect regardless. */
+void mcp_fake_set_mode_waits_for_tx(bool on);
+uint32_t mcp_fake_mode_waits(void);         /* mode requests made with a transmission pending */
+uint64_t mcp_fake_mode_request_ns(void);    /* the last mode request's time */
+uint64_t mcp_fake_mode_change_ns(void);     /* the last mode change's time */
+bool mcp_fake_mode_pending(void);           /* a request not yet taken */
 uint8_t mcp_fake_mode(void);                /* CANSTAT's OPMOD */
 /* In normal mode, on the bus, the chip acknowledges other nodes' frames. */
 bool mcp_fake_acknowledging(void);
@@ -310,6 +318,7 @@ uint64_t mcp_fake_bus_off_recovery_ns(void);
  * TXREQ set is aborted at once. RESET clears it. These count the edges. */
 uint32_t mcp_fake_abat_sets(void);
 uint32_t mcp_fake_abat_aborts(void);        /* buffers ABAT aborted */
+uint64_t mcp_fake_abat_set_ns(void);        /* the last ABAT 0 -> 1's time */
 
 /* ---- inspection ------------------------------------------------------- */
 uint8_t mcp_fake_reg(uint8_t a);

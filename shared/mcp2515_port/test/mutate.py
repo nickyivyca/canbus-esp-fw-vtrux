@@ -7,6 +7,12 @@ mcp2515_fake.c under the worktree's scratch/, and builds test_mcp2515_fake.c
 against the copy. The run passes only if the unmutated build passes and
 every mutant build fails.
 
+A test run that does not end in RUN_TIMEOUT_S counts as a fail ("killed
+(timed out)"): its process is killed. The unmutated run takes about 0.5 s
+on madhouse, so 60 s is far above any run that ends. Without it, mutant
+"a mode request waits for nothing" spun for 23.5 h in a run of 2026-12-04.
+A timed-out unmutated run fails the whole run.
+
     python3 -B shared/mcp2515_port/test/mutate.py [--out DIR] [--cc gcc]
 
 DIR must not exist: the run makes it and removes it when it ends, pass or fail
@@ -26,6 +32,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, "..", "..", ".."))
 RUNS = os.path.join(ROOT, "scratch", "mcp2515_fake-mutants")
+RUN_TIMEOUT_S = 60.0        # one test binary's run; a build has none
 
 
 def long_path(p):
@@ -156,8 +163,21 @@ MUTANTS = [
      "if (m == MCP_MODE_CONFIG) return;"),
     ("acknowledging in listen-only", "return mode_now() == MCP_MODE_NORMAL &&",
      "return mode_now() != MCP_MODE_CONFIG &&"),
-    ("mode delay ignored", "if (g.mode_delay_ns == 0) {", "if (1) {"),
+    ("mode delay ignored", "if (g.mode_delay_ns == 0 && !blocked) {", "if (!blocked) {"),
     ("refused mode taken", "if (g.refuse_modes & (1u << (m >> 5))) return;", "(void)0;"),
+    # M4, s10.0: a mode request waits for the pending transmissions
+    ("a mode request waits for nothing", "if (!g.mode_waits_tx) return false;", "if (1) return false;"),
+    ("an aborted frame on the wire holds no mode",
+     "if (tx_req(n) || g.tx[n].sending) return true;", "if (tx_req(n)) return true;"),
+    ("the mode waits off by default", "g.mode_waits_tx = true;", "g.mode_waits_tx = false;"),
+    ("a waiting mode request not counted", "if (blocked) g.mode_waits++;", "(void)blocked;"),
+    ("the ABAT time not recorded", "    g.abat_ns = g.t_ns;\n", ""),
+    ("the mode change time not recorded", "  g.mode_done_ns = g.t_ns;\n", ""),
+    ("the mode request time not recorded",
+     "    if ((v & MCP_MODE_MASK) != (was & MCP_MODE_MASK)) g.mode_req_ns = g.t_ns;\n", ""),
+    ("a write that keeps REQOP moves the request time",
+     "    if ((v & MCP_MODE_MASK) != (was & MCP_MODE_MASK)) g.mode_req_ns = g.t_ns;\n",
+     "    g.mode_req_ns = g.t_ns;\n"),
     ("foreign frames do not hold the wire",
      "  if (m == MCP_MODE_NORMAL && g.t_ns < g.foreign_busy_ns) return;\n", ""),
     # receive (M9, M11)
@@ -256,14 +276,20 @@ IDF_MUTANTS = [
 ]
 
 
-def run(cmd):
-    return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                          text=True).returncode
+def run(cmd, timeout=None):
+    """cmd's exit code, or None when it did not end in timeout s (subprocess.run
+    kills it then)."""
+    try:
+        return subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=timeout).returncode
+    except subprocess.TimeoutExpired:
+        return None
 
 
 def build_and_run(cc, src, out, name, idf=None):
     """test_mcp2515_fake.c on the chip src, or, with idf, test_mcp_fake_idf.c on
-    the chip src and the ESP-IDF side idf: "did not build", "fail" or "pass"."""
+    the chip src and the ESP-IDF side idf: "did not build", "fail", "timed out"
+    (no end in RUN_TIMEOUT_S, killed) or "pass"."""
     exe = os.path.join(out, name)
     if idf is None:
         cmd = [cc, "-std=c11", "-O1", "-w", "-I" + HERE, "-o", exe,
@@ -273,7 +299,10 @@ def build_and_run(cc, src, out, name, idf=None):
                os.path.join(HERE, "test_mcp_fake_idf.c"), idf, src]
     if run(cmd) != 0:
         return "did not build"
-    return "pass" if run([exe]) == 0 else "fail"
+    rc = run([exe], timeout=RUN_TIMEOUT_S)
+    if rc is None:
+        return "timed out"
+    return "pass" if rc == 0 else "fail"
 
 
 def main(argv=None):
@@ -322,8 +351,10 @@ def run_mutants(a):
                 verdict = build_and_run(a.cc, chip, a.out, label, idf=src)
             else:
                 verdict = build_and_run(a.cc, src, a.out, label)
-            killed = verdict == "fail"
-            print("%s %-48s %s" % (label, name, "killed" if killed else "SURVIVED (" + verdict + ")"))
+            killed = verdict in ("fail", "timed out")
+            print("%s %-48s %s" % (label, name, ("killed (timed out)" if verdict == "timed out"
+                                                 else "killed") if killed
+                                   else "SURVIVED (" + verdict + ")"), flush=True)
             ok = ok and killed
     total = len(MUTANTS) + len(IDF_MUTANTS)
     print("mutants: %d (%d of the chip, %d of the ESP-IDF side), %s" % (

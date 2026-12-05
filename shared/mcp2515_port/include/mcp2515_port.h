@@ -91,9 +91,12 @@ esp_err_t mcp2515_port_setup(const mcp2515_port_config_t *cfg);
 esp_err_t mcp2515_port_up(void);
 
 /*
- * Tear down (M4): configuration mode, where the chip neither transmits nor
- * acknowledges, read back; both rings cleared, the frames each held counted
- * (rx_discarded_teardown, tx_discarded_teardown). ESP_OK if already down.
+ * Tear down (M4): the chip's pending transmissions aborted (CANCTRL ABAT),
+ * then configuration mode, where the chip neither transmits nor
+ * acknowledges, read back in a bounded wait; both rings cleared. The frames
+ * each ring held, and each frame in a transmit buffer that did not
+ * complete, are counted (rx_discarded_teardown, tx_discarded_teardown); an
+ * abandoned frame (M8) that completed is counted late. ESP_OK if already down.
  * The port is down afterwards in every case; ESP_ERR_TIMEOUT if the chip did
  * not read back configuration mode.
  */
@@ -180,8 +183,9 @@ typedef struct {
                                  * counted on the first pass that stops it */
     uint32_t bus_errors;        /* changes of the error flags, the overrun flags apart */
     uint32_t bus_off_entries;
-    uint32_t rx_discarded_teardown; /* frames each ring held at a teardown (M4) */
-    uint32_t tx_discarded_teardown;
+    uint32_t rx_discarded_teardown; /* frames the receive ring held at a teardown (M4) */
+    uint32_t tx_discarded_teardown; /* the transmit ring's, with the frames in
+                                     * transmit buffers that did not complete */
     uint32_t rx_high_water;     /* the most frames each ring held at once */
     uint32_t tx_high_water;
     uint32_t rx_flushed;

@@ -260,13 +260,29 @@ esp_err_t mcp2515_port_up(void) {
 
 esp_err_t mcp2515_port_down(void) {
   bool ok;
+  uint8_t st;
+  int n;
   if (!s_up) return ESP_OK;
-  wr(R_CANCTRL, MODE_CONFIG);
-  ok = mode_reads(MODE_CONFIG);
+  /* M4: abort first, because the chip changes mode only with no
+   * transmission pending (s10.0); a frame on the wire completes. Then
+   * configuration mode, in a bounded wait. */
+  if (B(62)) {
+    wr(R_CANCTRL, MODE_CONFIG);
+    bm(R_CANCTRL, 0x10, 0x10);
+  } else {
+    if (!B(58)) bm(R_CANCTRL, 0x10, 0x10);
+    wr(R_CANCTRL, (uint8_t)(MODE_CONFIG | (B(58) ? 0 : 0x10)));
+  }
+  ok = B(61) ? (rd(R_CANSTAT) & 0xE0) == MODE_CONFIG : mode_reads(MODE_CONFIG);
+  st = rs();
   if (!B(7)) {
     s_c.rx_discarded_teardown += s_rx_n;
     s_c.tx_discarded_teardown += s_tx_n;
   }
+  /* M4, M9: each frame in a transmit buffer that did not complete (TXnIF
+   * clear) is discarded with the rings'. */
+  for (n = 0; n < 3; n++)
+    if (s_b[n].busy && (!((st >> (3 + 2 * n)) & 1) || B(60)) && !B(59)) s_c.tx_discarded_teardown++;
   s_rx_n = s_tx_n = 0;
   memset(s_b, 0, sizeof s_b);
   s_up = false;

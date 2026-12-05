@@ -364,11 +364,16 @@ static void case_down(void)
     for (int i = 0; i < 6; i++) CHECK(send(0x200 + i, false) == ESP_OK);
     mcp2515_port_service(2);
     CHECK(status().tx_ring_used == 3 && status().rx_ring_used == 2);
+    CHECK(status().tx_buffers_busy == 3);
     CHECK(mcp2515_port_down() == ESP_OK);
     CHECK((chip_reg[R_CANSTAT_] & 0xE0) == 0x80);
     CHECK(!mcp2515_port_is_up());
+    CHECK(!chip_txreq(0) && !chip_txreq(1) && !chip_txreq(2));
+    /* The ring's three, and the three in the buffers that did not complete
+     * (M4, M9). */
     mcp2515_port_status_t s = status();
-    CHECK(s.tx_discarded_teardown == 3 && s.rx_discarded_teardown == 2);
+    CHECK(s.tx_discarded_teardown == 6 && s.rx_discarded_teardown == 2);
+    CHECK(s.tx_failed == 0 && s.tx_late == 0);
     CHECK(s.tx_ring_used == 0 && s.rx_ring_used == 0 && s.tx_buffers_busy == 0);
     twai_message_t m;
     CHECK(mcp2515_port_receive(&m) == ESP_ERR_INVALID_STATE);
@@ -381,7 +386,7 @@ static void case_down(void)
     /* The counts carry across the next bring-up. */
     CHECK(mcp2515_port_up() == ESP_OK);
     s = status();
-    CHECK(s.bring_ups == 2 && s.tx_discarded_teardown == 3 && s.rx_read == 2 && s.tx_queued == 6);
+    CHECK(s.bring_ups == 2 && s.tx_discarded_teardown == 6 && s.rx_read == 2 && s.tx_queued == 6);
     /* A new bring-up starts with no buffer remembered. */
     CHECK(s.tx_buffers_busy == 0);
 }
@@ -393,6 +398,137 @@ static void case_down_timeout(void)
     chip_hold_mode = true;
     CHECK(mcp2515_port_down() == ESP_ERR_TIMEOUT);
     CHECK(!mcp2515_port_is_up() && status().tx_discarded_teardown == 1);
+}
+
+/* The index in the log of the first BIT MODIFY of CANCTRL with this mask and
+ * value, from `from`; -1 if none. */
+static int canctrl_modify(int from, uint8_t mask, uint8_t value)
+{
+    for (int i = from; i < stub_log_n; i++)
+    {
+        if (stub_log[i].ins == I_MODIFY && stub_log[i].a1 == R_CANCTRL_
+            && stub_log[i].a2 == mask && stub_log[i].a3 == value)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* Three frames in the buffers and none in the ring. */
+static void three_loaded(void)
+{
+    bring_up();
+    mcp2515_port_service(0);
+    for (int i = 0; i < 3; i++) CHECK(send(0x200 + i, false) == ESP_OK);
+    mcp2515_port_service(1);
+    CHECK(status().tx_buffers_busy == 3 && status().tx_ring_used == 0);
+}
+
+/* M4: the abort first, by one BIT MODIFY of ABAT alone, then the request
+ * for configuration mode; the chip changes mode only once no transmission
+ * is pending, so the abort lets it. */
+static void case_down_aborts_first(void)
+{
+    three_loaded();
+    const int n = stub_log_n;
+    CHECK(mcp2515_port_down() == ESP_OK);
+    const int abat = canctrl_modify(n, 0x10, 0x10);
+    const int cfg = canctrl_modify(n, 0xE0, 0x80);
+    CHECK(abat >= 0 && cfg > abat);
+    CHECK(canctrl_modify(abat + 1, 0x10, 0x10) < 0);    /* once */
+    CHECK((chip_reg[R_CANSTAT_] & 0xE0) == 0x80);
+    CHECK(status().tx_discarded_teardown == 3);
+}
+
+/* The frame on the wire completes in the mode wait: not discarded, and not
+ * counted otherwise; the other two discarded; the mode follows. */
+static int s_wire_reads;
+static void complete_on_wire(uint8_t ins)
+{
+    if (ins == I_READ && chip_on_wire >= 0 && ++s_wire_reads == 3)
+    {
+        chip_tx_complete(chip_on_wire);
+    }
+}
+static void fail_on_wire(uint8_t ins)
+{
+    if (ins == I_READ && chip_on_wire >= 0 && ++s_wire_reads == 3)
+    {
+        chip_tx_fail(chip_on_wire);
+    }
+}
+
+static void case_down_on_wire_completes(void)
+{
+    three_loaded();
+    chip_on_wire = 1;
+    s_wire_reads = 0;
+    stub_after_xfer = complete_on_wire;
+    const uint64_t t0 = stub_us;
+    CHECK(mcp2515_port_down() == ESP_OK);
+    CHECK(s_wire_reads >= 3 && stub_us - t0 >= 2 * MODE_POLL_US);
+    CHECK((chip_reg[R_CANSTAT_] & 0xE0) == 0x80);
+    mcp2515_port_status_t s = status();
+    CHECK(s.tx_discarded_teardown == 2 && s.tx_late == 0 && s.tx_failed == 0);
+}
+
+/* The frame on the wire fails after the abort and is not retried: it did not
+ * complete, so all three are discarded. */
+static void case_down_on_wire_fails(void)
+{
+    three_loaded();
+    chip_on_wire = 0;
+    s_wire_reads = 0;
+    stub_after_xfer = fail_on_wire;
+    CHECK(mcp2515_port_down() == ESP_OK);
+    CHECK((chip_reg[R_CANSTAT_] & 0xE0) == 0x80);
+    mcp2515_port_status_t s = status();
+    CHECK(s.tx_discarded_teardown == 3 && s.tx_failed == 0);
+}
+
+/* A transmission that never ends: the mode wait runs out, bounded, and the
+ * port is down; every buffer without TXnIF counted as discarded. */
+static void case_down_on_wire_stuck(void)
+{
+    three_loaded();
+    chip_on_wire = 2;
+    const uint64_t t0 = stub_us;
+    CHECK(mcp2515_port_down() == ESP_ERR_TIMEOUT);
+    CHECK(!mcp2515_port_is_up());
+    CHECK(stub_us - t0 >= MODE_POLLS * MODE_POLL_US);
+    CHECK(stub_us - t0 < MODE_POLLS * MODE_POLL_US + 1000u);
+    CHECK((chip_reg[R_CANSTAT_] & 0xE0) == 0x00 && chip_txreq(2));
+    CHECK(status().tx_discarded_teardown == 3);
+}
+
+/* A frame being abandoned (M8) at the teardown: one that completed is
+ * counted late, as its resolve would count it; one that did not is
+ * discarded at the teardown, not counted failed. */
+static void case_down_abandoned(void)
+{
+    bring_up();
+    mcp2515_port_service(0);
+    CHECK(send(0x10, false) == ESP_OK && send(0x11, false) == ESP_OK);
+    mcp2515_port_service(0);
+    mcp2515_port_service(101);              /* both abandoned */
+    CHECK(s_buf[0].aborting && s_buf[1].aborting);
+    chip_reg[R_CANINTF_] |= 0x04;           /* buffer 0 was on the wire: TX0IF */
+    CHECK(mcp2515_port_down() == ESP_OK);
+    mcp2515_port_status_t s = status();
+    CHECK(s.tx_late == 1 && s.tx_failed == 0 && s.tx_discarded_teardown == 1);
+}
+
+/* No frame in a buffer: the teardown reads no status for them. */
+static void case_down_no_buffer(void)
+{
+    bring_up();
+    mcp2515_port_service(0);
+    CHECK(send(0x10, false) == ESP_OK);     /* in the ring only */
+    const int st = stub_count(I_STATUS, -1);
+    CHECK(mcp2515_port_down() == ESP_OK);
+    CHECK(stub_count(I_STATUS, -1) == st);
+    CHECK(status().tx_discarded_teardown == 1);
 }
 
 static void case_set_mode(void)
@@ -1473,6 +1609,12 @@ int main(void)
         { "up_fail_mode", case_up_fail_mode },
         { "down", case_down },
         { "down_timeout", case_down_timeout },
+        { "down_aborts_first", case_down_aborts_first },
+        { "down_on_wire_completes", case_down_on_wire_completes },
+        { "down_on_wire_fails", case_down_on_wire_fails },
+        { "down_on_wire_stuck", case_down_on_wire_stuck },
+        { "down_abandoned", case_down_abandoned },
+        { "down_no_buffer", case_down_no_buffer },
         { "set_mode", case_set_mode },
         { "send", case_send },
         { "send_stamp", case_send_stamp },

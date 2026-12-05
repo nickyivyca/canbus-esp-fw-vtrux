@@ -84,6 +84,11 @@ BROKEN = {
     55: "a frame waiting behind a held frame counted as held (M7, M9)",
     56: "mcp2515_port_can_status() reads the status again, not the one handed in (the header)",
     57: "mcp2515_port_can_status() gives rx_queue_len 0 (the header, can_port C2)",
+    58: "no abort before the teardown's mode change (M4)",
+    59: "the teardown does not count the transmit buffers' frames (M4, M9)",
+    60: "the teardown counts a buffer's frame that completed (M4, M9)",
+    61: "the teardown reads the mode once, no bounded wait (M4)",
+    62: "the teardown asks for configuration mode before the abort (M4)",
 }
 
 

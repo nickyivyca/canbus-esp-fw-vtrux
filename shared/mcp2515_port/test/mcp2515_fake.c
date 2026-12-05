@@ -40,6 +40,7 @@ static struct {
   uint64_t reset_busy_ns;
   uint64_t mode_delay_ns;
   uint8_t refuse_modes;
+  bool mode_waits_tx;
 
   /* mode request in flight */
   bool mode_pending;
@@ -120,6 +121,10 @@ static struct {
   uint32_t bus_off_entries;
   uint32_t abat_sets;
   uint32_t abat_aborts;
+  uint32_t mode_waits;
+  uint64_t abat_ns;
+  uint64_t mode_req_ns;
+  uint64_t mode_done_ns;
   uint32_t tx_requests;
   uint32_t rx_errors_injected;
   size_t wire_n;
@@ -131,6 +136,17 @@ static struct {
 
 static uint8_t mode_now(void) { return (uint8_t)(g.regs[MCP_R_CANSTAT] & MCP_MODE_MASK); }
 static bool tx_req(int n) { return (g.regs[MCP_R_TXB0CTRL + n * 0x10] & MCP_TXB_TXREQ) != 0; }
+
+/* s10.0 (as SPEC M4 cites it): the chip changes mode only once no
+ * transmission is pending: no TXREQ set and no frame on the wire (an aborted
+ * frame still on the wire counts until it ends). */
+static bool mode_blocked(void) {
+  int n;
+  if (!g.mode_waits_tx) return false;
+  for (n = 0; n < 3; n++)
+    if (tx_req(n) || g.tx[n].sending) return true;
+  return false;
+}
 
 uint32_t mcp_fake_can_frame_bits(const mcp_fake_frame_t *f) {
   uint8_t bits[256];
@@ -519,6 +535,7 @@ static void apply_mode(uint8_t m) {
   g.mode_pending = false;
   if (g.refuse_modes & (1u << (m >> 5))) return;
   g.regs[MCP_R_CANSTAT] = (uint8_t)((g.regs[MCP_R_CANSTAT] & ~MCP_MODE_MASK) | m);
+  g.mode_done_ns = g.t_ns;
 }
 
 /* Every timed event up to `target`, in order. */
@@ -534,7 +551,10 @@ static void run_to(uint64_t target) {
     if ((g.regs[MCP_R_EFLG] & MCP_EFLG_TXBO) && (kind == 0 || g.bus_off_recover_ns <= when)) {
       kind = 2; when = g.bus_off_recover_ns;
     }
-    if (g.mode_pending && (kind == 0 || g.mode_at_ns <= when)) { kind = 3; when = g.mode_at_ns; }
+    if (g.mode_pending && !mode_blocked()) {
+      const uint64_t at = g.mode_at_ns > g.t_ns ? g.mode_at_ns : g.t_ns;
+      if (kind == 0 || at <= when) { kind = 3; when = at; }
+    }
     if (g.after0_scheduled && (kind == 0 || g.after0_at_ns <= when)) { kind = 4; when = g.after0_at_ns; }
     if (g.foreign_busy_pending && (kind == 0 || g.foreign_busy_ns <= when)) { kind = 6; when = g.foreign_busy_ns; }
     /* A foreign request at the same time as our completion comes after it
@@ -639,6 +659,7 @@ static void write_canctrl(uint8_t v) {
   g.regs[MCP_R_CANCTRL] = v;
   if (!(was & MCP_CANCTRL_ABAT) && (v & MCP_CANCTRL_ABAT)) {
     g.abat_sets++;
+    g.abat_ns = g.t_ns;
     for (n = 0; n < 3; n++) {
       if (!tx_req(n)) continue;
       if (g.tx[n].sending) {
@@ -651,8 +672,11 @@ static void write_canctrl(uint8_t v) {
   }
   if ((v & MCP_MODE_MASK) != (was & MCP_MODE_MASK) || g.mode_pending ||
       (v & MCP_MODE_MASK) != mode_now()) {
+    const bool blocked = mode_blocked();
     g.mode_req = (uint8_t)(v & MCP_MODE_MASK);
-    if (g.mode_delay_ns == 0) {
+    if ((v & MCP_MODE_MASK) != (was & MCP_MODE_MASK)) g.mode_req_ns = g.t_ns;
+    if (blocked) g.mode_waits++;
+    if (g.mode_delay_ns == 0 && !blocked) {
       apply_mode(g.mode_req);
     } else {
       g.mode_pending = true;
@@ -950,6 +974,7 @@ void mcp_fake_power_on(uint32_t bitrate, uint32_t spi_hz) {
   g.reload_mode = MCP_FAKE_RELOAD_IGNORED;
   g.ovf_mode = MCP_FAKE_OVF_KEEP_NEWEST;
   g.foreign_burst = 1;
+  g.mode_waits_tx = true;
   chip_reset();
 }
 
@@ -1036,6 +1061,12 @@ uint32_t mcp_fake_rx_stored(void) { return g.store_counter; }
 void mcp_fake_set_reset_busy_ns(uint64_t ns) { g.reset_busy_ns = ns; }
 void mcp_fake_set_mode_delay_ns(uint64_t ns) { g.mode_delay_ns = ns; }
 void mcp_fake_set_refuse_modes(uint8_t mask) { g.refuse_modes = mask; }
+void mcp_fake_set_mode_waits_for_tx(bool on) { g.mode_waits_tx = on; }
+uint32_t mcp_fake_mode_waits(void) { return g.mode_waits; }
+uint64_t mcp_fake_abat_set_ns(void) { return g.abat_ns; }
+uint64_t mcp_fake_mode_request_ns(void) { return g.mode_req_ns; }
+uint64_t mcp_fake_mode_change_ns(void) { return g.mode_done_ns; }
+bool mcp_fake_mode_pending(void) { return g.mode_pending; }
 uint8_t mcp_fake_mode(void) { return mode_now(); }
 bool mcp_fake_acknowledging(void) {
   return mode_now() == MCP_MODE_NORMAL && !(g.regs[MCP_R_EFLG] & MCP_EFLG_TXBO) && rate_ok();
@@ -1148,8 +1179,13 @@ static const mcp_fake_assumption_t k_assumptions[] = {
     {MCP_FAKE_RECALLED, "section 10",
      "configuration and sleep: no transmit, no receive; listen-only: receive, no transmit, no "
      "ACK; loopback: frames sent are received, nothing from the segment, no ACK needed"},
+    {MCP_FAKE_RECALLED, "s10.0, as SPEC M4 cites it (C17 measures it on the board)",
+     "a mode request takes effect only once no transmission is pending: no TXREQ set and no "
+     "frame on the wire. Nobody acknowledging, a pending frame keeps the chip in its mode until "
+     "an abort; mcp_fake_set_mode_waits_for_tx(false) gives the change at once"},
     {MCP_FAKE_ASSUMED, "no evidence",
-     "a frame on the wire when the mode leaves normal completes; pending TXREQs stay"},
+     "with mcp_fake_set_mode_waits_for_tx(false): a frame on the wire when the mode leaves normal "
+     "completes; pending TXREQs stay"},
     {MCP_FAKE_ASSUMED, "M3",
      "mcp_fake_set_reset_busy_ns(): bytes in the oscillator wait after RESET do nothing"},
     {MCP_FAKE_DATASHEET, "p23 s4.1.3, p26 Fig 4-3",
