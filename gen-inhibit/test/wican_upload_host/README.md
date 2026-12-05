@@ -23,6 +23,18 @@ use-after-poison: that is W16's "only within the bytes received", observed direc
 The handlers' text and names are read only to build the fake. The cases come from the
 spec.
 
+**Since the web_ota move (2026-12-04, the gen-inhibit reviewer's request).** The OTA
+upload and the multipart start reader (now `web_ota_multipart_start_read()`, its enum in
+`web_ota.h`) moved to `vtrux/web_ota`'s `web_ota.c` (shared/web_ota SPEC N7). The
+car_data.json handler stays in `config_server.c` and calls that reader. In the moved
+layout the text read is `web_ota.h`'s items, then `web_ota.c`, then `config_server.c`;
+where a name is in both `.c` files, `web_ota.c`'s is taken. The folders are found as
+`../wican_ota_host/` finds them: by default both pinned and checked (`--web-ota DIR`
+names one; `--wican DIR` alone reads the `web_ota` beside it, else `config_server.c`
+alone, the layout before the move). `test_run_upload_host.py` adds the moved layout:
+every row passes, and each planted defect, made in the moved text, fails exactly as in
+`2026.11.23.2`'s.
+
 | File | What |
 |---|---|
 | `run_upload_host.py` | Extracts, builds in `scratch/wican-upload-host/<pid>/` (removed afterwards), runs each case of each handler in its own process, and judges. Exit 0 pass, 1 a row fails or the run is VOID, 2 refused. `--json` writes the records and rows. |

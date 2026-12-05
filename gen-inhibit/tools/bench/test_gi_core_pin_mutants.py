@@ -44,8 +44,15 @@ MUTANTS = [
      "        if False:\n            return m.group(2)"),
     ("the new components are not checked by this file",
      "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS, \"shared/can_port\", \"shared/boards/wican_v3\",\n"
-     "              \"shared/wican\", \"shared/diag\")",
+     "              \"shared/wican\", \"shared/diag\", \"shared/web_ota\")",
      "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS)"),
+    # 2026-12-04: shared/web_ota (the web_ota move). The second is killed only where the
+    # pinned tag has shared/web_ota (test_gi_core_pin's made-up project case).
+    ("shared/web_ota is not checked by this file",
+     "              \"shared/wican\", \"shared/diag\", \"shared/web_ota\")",
+     "              \"shared/wican\", \"shared/diag\")"),
+    ("shared/web_ota is not paired with the manifest",
+     ", \"shared/web_ota\": \"vtrux/web_ota\"}", "}"),
     # 2026-12-04: shared/can_port (its pin entry on gen-inhibit/main 06fb3c7c)
     ("shared/can_port is not checked by this file",
      "TOOLS, \"shared/can_port\", \"shared/boards/wican_v3\",", "TOOLS, \"shared/boards/wican_v3\","),
