@@ -60,6 +60,9 @@ gen-inhibit reviewer before merge.
 - **T7. Only a tag's build is pinned.** A build from a shared tag's
   read-only checkout, with a clean tree, may be pinned (T9). Any other build
   is a dev build, for its builder's own bench work only.
+- The tools that carry out T6, T7 and T11 are `shared/test_image_tools`'s
+  (its I3 and I5). They were this component's `tools/` until 2026-12-05
+  (user).
 - **T8. The jammer moves to ESP-IDF in the move** (user, 2026-11-12, here,
   approving the reviewers' default; and in the methodology owner's session,
   "lean towards yes, using shared codebase when possible": the shared board
