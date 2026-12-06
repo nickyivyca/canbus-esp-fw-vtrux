@@ -782,8 +782,9 @@ packet already in its serial IN endpoint (EP1) without a reset of the whole
 USB device, which takes the device off the host's bus. The comment in
 `main/board_io.cpp`, at the host's return, names the registers. So the host
 reads that packet first when it reads again. Before the next data the feed
-sends a line break: `\r\n`, or `\n` alone if the last byte sent was `\r`.
-The fragment is then a line of its own and the line after it is whole. If
+sends a line break, `\n` alone, never `\r\n`: the bridge's lines end in a
+bare LF, and 8.3 keeps them unchanged in format (the charge-interposer
+reviewer, 2026-12-06). The fragment is then a line of its own and the line after it is whole. If
 the last byte sent was already `\n`, no break is sent.
 
 **Before, under the Arduino core** (port step 2a until 2026-12-05), the

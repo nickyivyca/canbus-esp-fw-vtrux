@@ -44,8 +44,9 @@
 //   (board_io.cpp gives the registers). It is spec 8.3's one exception
 //   (user, 2026-12-06): the host reads it first when it reads again, and
 //   the feed sends a line break before the next line, so the fragment is a
-//   line of its own and the line after it is whole. No break if the last
-//   byte sent was already '\n'; "\n" alone if it was '\r'.
+//   line of its own and the line after it is whole. The break is "\n"
+//   alone, as the bridge's lines end. None if the last byte sent was
+//   already '\n'.
 // - The zero-length packet that ends a transfer whose last packet was a
 //   full 64 bytes is the feed's: when the host has taken it and the ring is
 //   empty. That is the rule usb_zlp.h coded before (charge-interposer

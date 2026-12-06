@@ -169,13 +169,11 @@ void conTick(void*) {
   const bool reading = s_reading.load(std::memory_order_relaxed);
   if (queued > 0 && reading && taken_now) {
     uint8_t pkt[USJ_EP_BYTES];
-    // The line break after a held fragment, first in the packet: "\r\n",
-    // con_println()'s end, or "\n" alone if the fragment ended with '\r'.
+    // The line break after a held fragment, first in the packet: "\n" alone,
+    // never "\r\n", since the bridge's lines end in a bare LF (spec 8.3,
+    // "unchanged in format"; charge-interposer reviewer, 2026-12-06).
     uint32_t brk = 0;
-    if (s_need_break) {
-      if (s_last_sent != '\r') pkt[brk++] = '\r';
-      pkt[brk++] = '\n';
-    }
+    if (s_need_break) pkt[brk++] = '\n';
     const uint32_t room = USJ_EP_BYTES - brk;
     const uint32_t n = queued < room ? queued : room;
     for (uint32_t i = 0; i < n; i++) {
@@ -183,7 +181,7 @@ void conTick(void*) {
     }
     const uint32_t sent = usb_serial_jtag_ll_write_txfifo(pkt, brk + n);
     if (sent > 0) s_last_sent = pkt[sent - 1];
-    // A break cut short is sent again from what s_last_sent now is.
+    // A break not sent is sent with the next packet.
     if (sent >= brk) {
       s_need_break = false;
       s_tail.store(tail + (sent - brk), std::memory_order_release);
