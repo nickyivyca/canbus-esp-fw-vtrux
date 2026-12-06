@@ -2524,6 +2524,72 @@ esptool, and stay in reverse-it.
 
 **Run files.** `runs/n13_2026.12.04.5/b27/`, described in `runs/n13_2026.12.04.5/README.md`.
 
+### B27 on the flight code, `b401a782` (tester, 2026-12-06, `b401a782` `_man` and `_flt`)
+
+**What was tested.** The same rehearsal as the two entries above, on the flight code at
+`gen-inhibit/main` `b401a782`. Its `vtrux/*` components are pinned at shared tag
+`2026.12.06`, and the code of shared/web_ota and shared/wican changed at that tag. So
+the pass on `4b35842c` (code hash `130d68c9...`) does not carry to it (spec 13). Spec 9.1
+makes the rehearsal a bring-up precondition (bring-up doc 1.9). The gen-inhibit reviewer
+asked for this run on 2026-12-06. The tool is `ota_rollback_rehearsal.py`, run by hand
+under a hand take of the bench lock (09:10:37-09:29:51, madhouse-debian clock). The bench
+was in its powerless-USB state: the bench supply is the WiCAN's only power. The tester's
+driver switched the supply on (09:10:47, 12.0 V, 0.2 A) and off (09:29:44) through its
+service, as the hand take's holder.
+
+**Build.** Each image was built by the tester (ESP-IDF v5.4.2) in the clean worktree
+`gen-inhibit-tester-b401a782`, detached at `b401a782`.
+
+| Image | `elf_sha256` | Code hash | Bytes | md5 |
+|---|---|---|---|---|
+| `_man`, the good image | `46f8cc4e...` | `ce287582...` | 1,014,416 | `05d9a46e...` |
+| `_flt`, the faulty image | `593d2772...` | `48455661...` | 1,115,152 | `ca450c3e...` |
+| the prod build `2bb236c4`, for comparison (12.3 entry "The prod build on `b4700450`") | `2bb236c4...` | `ce287582...` | 1,014,416 | not read |
+
+- **The code the rehearsal covers:** the good image's code hash, `ce287582...`, is the
+  prod build `2bb236c4`'s. So this result carries to the prod build (shared/tools R3,
+  spec 13). The faulty image, code `48455661...`, is the rehearsal build (fault injection
+  compiled in, mask 0x01, WIFI_AP). It is not flight code.
+- **The WiCAN before control:** `2bb236c4...`, the prod build's image, found on the WiCAN
+  at the baseline, mode 0. Control's row "the device ran another image before the OTA"
+  compares the page's `elf_sha256`, and `2bb236c4` is not `46f8cc4e`. So no `_rxq` was
+  loaded first.
+- **The WiCAN's bootloader:** byte-identical to `b401a782`'s `build/man/bootloader/bootloader.bin`
+  (19,088 bytes, sha256 `a2a167d2...`, log level error): the same bootloader as in the
+  two entries above. It was read, not written.
+- **Harness:** `ota_rollback_rehearsal.py` of `gen-inhibit/main` `b401a782`, from the clean
+  detached worktree `gen-inhibit-tester-tools-b401a782`; the shared core at shared/bench
+  tag `2026.12.04.2`. The tool and `wican_reboot.py` are the same files as at `73d2c63f`,
+  the entry above.
+- The X2 was not touched.
+
+**Result: PASS.**
+
+| Phase | Result |
+|---|---|
+| images | PASS: the pair is the `_man` and `_flt` above, the same version in both. |
+| baseline | PASS: mode 0, not live, bus not ours, the unit row matches. |
+| otadata | Read before control (09:11): ota_0 seq 85 VALID, ota_1 seq 86 VALID; boot ota_1. |
+| bootloader | RECORDED, as in the two entries above: the device's bootloader is this build's. The row "remainder to 0x8000 is erased" fails: 1,454 bytes from 0x5000 to 0x55bf are not 0xFF, and every byte from the bootloader's end (0x4A90) to 0x4FFF is 0xFF. The dump `bootloader_on_device_20261206_091109.bin` is byte-identical to the 2026-12-05 dump. The cause is in the first entry above (the old v5.4.1 bootloader's tail). The row is recorded, not judged. |
+| control | PASS. The device ran `2bb236c4...` before the OTA. POST 200 in 17 s; one boot (ROM banner at 20.43 s); the page names `46f8cc4e...`, up past 75 s; after a reboot it still does, so the gate marked it valid. otadata after: ota_0 seq 87 VALID, boot ota_0. |
+| fault | PASS, 14 rows. POST 200 in 17 s. First boot at 20.43 s: the gate armed on `PENDING_VERIFY` (need 3, timeout 60,000 ms), bits 2 (HTTPD) and 4 reported, WIFI_AP did not, and the `FAULT INJECT` line gave mask 0x01. Second boot at 80.92 s, **60.49 s later**, with no fault line. The page then named `46f8cc4e...` again. otadata after: ota_1 seq 88 INVALID (skipped by the bootloader), boot ota_0 seq 87 VALID. |
+| restore | PASS. POST 200 in 20 s; one boot; the page names `46f8cc4e...`; the reboot passed and the page still names it. otadata after: ota_0 seq 87 VALID, ota_1 seq 88 VALID; boot ota_1. |
+| verify | PASS at 09:29:35, 80 s after the last phase record (09:28:16): `46f8cc4e...`, mode 0, not live, no latched abort, the unit row matches. A reading before it, at 09:28:42, failed only the row that asks for 60 s after the last OTA (26 s; bring-up row 1.5b). Both records are kept. |
+
+Against 9.1's outcome, on the flight code: the `_flt` image named the missing bit (mask
+0x01, with HTTPD reported); the WiCAN rolled back with no action from the bench, 60.49 s
+after the first boot; and it came up on ota_0, `VALID`, running the good image. The
+control shows that the gate marks a good image valid on the same unit. The rollback
+times on `4b35842c` and `3d88d5c1` were 60.58 s and 60.56 s.
+
+**Credentials.** As in the entries above, `rollback_fault_console.log` holds the WiCAN's
+config.json with its credentials. It stays in the run folder, and nothing here quotes it.
+The phase records and the driver's output hold no credential (checked value-blind); the
+records hold the WiCAN's MAC, from esptool, and stay in reverse-it.
+
+**Run files.** `runs/b27_b401a782/b27/` (with the builds in `runs/b27_b401a782/builds/`),
+described in `runs/b27_b401a782/README.md`.
+
 > **Implementor self-test, not tester evidence.** Produced by the implementing session while it was testing its own work, before the tester role existed (user, 2026-10-07). It closes nothing and is expected to go stale; the tester replaces it with its own result.
 
 **Rollback rehearsal on the WiCAN itself, 2026-10-04, on `b492dee`.** Run by
