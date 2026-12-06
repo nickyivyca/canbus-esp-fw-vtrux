@@ -104,15 +104,35 @@ verification").
 - **Status:** validated.
 
 ### M7. Transmit order
-- **Basis:** charge-interposer spec section 2, the two bounded exceptions
-  (B-8, 2026-10-03), and the same-identifier hold (user, 2026-10-04,
-  confirmed 2026-10-05). The paged `0x18EFC000` carries sequence meaning.
-  The chip's buffer choice: DS20001801J p15 s3.2. On the board, over 10 s
-  of truck traffic (22,316 frames at about 2,230 fps), 5 frames left out
-  of load order, displaced by at most 4, and with the hold no frame of one
-  identifier left out of order (bench, 2026-10-05). The hold counters
-  show that a bench arm exercised the hold, not only that it passed.
-- **Status:** validated.
+- **Basis:** the load rule (user, 2026-12-05, in the charge-interposer
+  reviewer's session): errata DS80000179H item 1 (DS80179G item 4). A
+  transmit buffer can be corrupted if a higher-priority buffer is
+  requested during the 1 tOSC pulse that starts a waiting lower-priority
+  buffer, and no silicon revision fixes it. Its revision H workaround is
+  written for equal TXP: request TXB2, then TXB1, then TXB0, so with
+  equal TXP the buffer number is the priority. The chip's buffer choice:
+  DS20001801J p15 s3.2. Under the rule each request goes to a buffer
+  below every waiting one, so the chip's order is the load order. The
+  errata's other two workarounds (request all full buffers together; one
+  frame at a time) give fewer frames per second (implementor, 2026-12-05).
+- **The order:** charge-interposer spec section 2: the paged `0x18EFC000`
+  carries sequence meaning (user, 2026-10-04/05). The rule keeps the
+  order of every frame, so the same-identifier hold (user, 2026-10-04,
+  confirmed 2026-10-05) and section 2's allowance for frames of different
+  identifiers out of order (B-8, 2026-10-03) were deleted (user,
+  2026-12-05). Before the rule, on the board, over 10 s of truck traffic
+  (22,316 frames at about 2,230 fps), 5 frames left out of load order,
+  displaced by at most 4 (bench, 2026-10-05).
+- **The cost** (implementor's estimate, 2026-12-05, from the measured
+  mean service interval of 114-142 us under bridge load): the chip sends
+  up to 3 frames, then the bus idles until a pass loads the next. At
+  saturation about 2,650-3,350 frames/s of 8-byte extended frames at
+  500 kbit/s, 80-89 % of the rate before the rule, against the truck's
+  peak of 2,250 frames/s (charge-interposer spec section 2). A pass of
+  1.5-2 ms idles the bus for that pass.
+- **Status:** validated for the load rule. Basis pending for the
+  throughput margin: the cost is an estimate until the bench measures the
+  rule under the 3,000 frames/s stimulus.
 
 ### M8. The transmit age bound
 - **Basis:** charge-interposer spec 2.2: frames are discarded, not
