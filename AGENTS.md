@@ -12,7 +12,7 @@ pushed, so every push passes the pre-push check first (see "Pushing").
 | Project | Hardware | Framework | Branch | Code |
 |---|---|---|---|---|
 | Generator inhibitor (`gen-inhibit`) | MeatPi WiCAN OBD, ESP32-C3 | ESP-IDF | `gen-inhibit/main` | the WiCAN tree in `gen-inhibit/firmware/`, with its tooling in `gen-inhibit/tools/` and tests in `gen-inhibit/test/` |
-| Charge interposer (`charge-interposer`) | Autosport Labs ESP32-CAN-X2, ESP32-S3 | ESP-IDF, with arduino-esp32 as a component | `charge-interposer/main` | `charge-interposer/` |
+| Charge interposer (`charge-interposer`) | Autosport Labs ESP32-CAN-X2, ESP32-S3 | ESP-IDF | `charge-interposer/main` | `charge-interposer/` |
 | Shared code | used by both | | `shared/main` | `shared/<component>/` |
 
 `main` is upstream WiCAN. Nobody works on it.
@@ -588,9 +588,9 @@ release build, and none is made during the shared-code port. gen-inhibit's
 bench and dev builds are `idf.py` / `ninja` builds, which need not meet the
 release rules (shared/tools R14).
 
-The interposer's ESP-IDF project is `charge-interposer/firmware/`, with
-arduino-esp32 3.2.1 as a component. Its build identity follows shared/tools,
-at the version `charge-interposer/firmware/shared_pins.json` pins. Its bench
+The interposer's ESP-IDF project is `charge-interposer/firmware/`. Its
+build identity follows shared/tools, at the version
+`charge-interposer/firmware/shared_pins.json` pins. Its bench
 and dev builds are the shared tooling's dev builds (shared/tools R31), one
 build folder per variant, made by `charge-interposer/vtrux_tools.py build
 <variant>`, with the variants in `charge-interposer/firmware/vtrux_build.json`.
