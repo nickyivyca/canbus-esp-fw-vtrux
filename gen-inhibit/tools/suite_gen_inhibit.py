@@ -227,6 +227,16 @@ CYCLE_FROM = "wican_autoarm"
 CYCLE_OFF_S = 2.0           # case B's cut was 2 s off, and gave a power-on boot
 CYCLE_TRIES = 20
 CYCLE_GAP_S = 3.0
+# The start hook's way out of the WiCAN's ROM download mode (make_hooks, rom_release; the gen-inhibit
+# reviewer, 2026-12-05, item 2): the charge-interposer's runs leave the WiCAN there (their wican_mode
+# hold), and its page does not answer. Their runs in wican_mode off leave it unpowered and off USB
+# instead (user ruling, 2026-12-05), and the runner's supply step powers it on just before the start
+# hook. On an unread page the start runs bench/wican_rom.py release (an esptool watchdog reset, only
+# when the chip answers its ROM loader; nothing when it does not, or is not on USB), then reads the
+# page until it answers: on 2026-12-05 the page answered within a minute of the reset. A page still
+# unread is left to wican_reboot.py, which fails saying so.
+ROM_BOOT_TRIES = 12
+ROM_BOOT_GAP_S = 5.0
 # the pinned esptool's verify_flash line, once per file; only the pinned version's counts
 VERIFY_OK = GE.VERIFY_OK
 
@@ -309,8 +319,9 @@ def kvaser_link_down(settings, logdir):
     return got
 
 
-B27_SKIP = ("needs the WiCAN's USB: the USB console checks stay out of the suite, and the user plugs the USB in "
-            "by hand for one last manual run later (user, 2026-11-30, option (a))")
+B27_SKIP = ("needs the WiCAN's USB console: the USB console checks stay out of the suite and run by hand "
+            "(user, 2026-11-30, option (a)); from 2026-12-05 the WiCAN's USB stays plugged in through an "
+            "adapter that cuts its 5 V, so the WiCAN is on USB only while the bench supply is on")
 
 # No check captures the host's Wi-Fi since topic (E) (spec 3 and 9.3, user 2026-11-19: B11raw judged
 # in the request-to-reply window, B21 at the client), so the capture checks and their skip on a host
@@ -752,6 +763,42 @@ def make_hooks(settings, ssid, images=None):
                                 "(reset_since_open), which nothing in identify explains")
         return "jammer:banner" if jrec.get("banner_ok") else None
 
+    def rom_release(logdir, stamp):
+        """The start's way out of the ROM download mode the charge-interposer's runs leave the
+        WiCAN in (its wican_mode hold; gen-inhibit reviewer, 2026-12-05, item 2), run when the
+        page cannot be read: bench/wican_rom.py release, its record wican_rom_start_<stamp>.json
+        in logdir. Released, not held, or not on USB yet, the page is then read until it answers
+        (ROM_BOOT_TRIES reads ROM_BOOT_GAP_S apart, each with wican_read's rejoin): after a
+        charge-interposer run in wican_mode off the WiCAN was unpowered and off USB, and the
+        runner's supply step has only just powered it on. -> {ok, detail, held, released,
+        record, page}: not ok when the tool refused, left no record, or could not release."""
+        rec_path = os.path.join(logdir, "wican_rom_start_%s.json" % stamp)
+        rc = run(_py(settings) + [os.path.join(harness, "wican_rom.py"), "release", "--out", rec_path],
+                 rec_path[:-len(".json")] + ".txt", base_env, 300)
+        try:
+            with open(rec_path, encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            return dict(ok=False, detail="wican_rom.py left no record (rc %s)" % rc, record=None)
+        out = dict(held=rec.get("held"), released=rec.get("released"), record=os.path.basename(rec_path),
+                   detail="wican_rom.py: %s" % rec.get("detail"))
+        if rc != 0 or rec.get("exit") != 0:
+            what = "held in its ROM download mode, not released" if rec.get("held") else "refused"
+            return dict(out, ok=False, detail="START: the WiCAN's page did not answer, and wican_rom.py %s "
+                        "(rc %s): %s" % (what, rc, rec.get("detail")))
+        # Released, or not held: either way the board may still be booting (released, or just
+        # powered on by the runner's supply step after a run that left it unpowered and off USB;
+        # user ruling, 2026-12-05). The page is read until it answers.
+        out["page"] = "no answer in %d reads" % ROM_BOOT_TRIES
+        for i in range(ROM_BOOT_TRIES):
+            try:
+                wican_sha()
+                out["page"] = "answered at read %d" % (i + 1)
+                break
+            except IdentifyError:
+                _sleep(ROM_BOOT_GAP_S)
+        return dict(out, ok=True)
+
     def board_step(step):
         """The core's on_start / on_end for the WiCAN (port plan, board images step 4; user
         2026-10-20): wican_reboot.py reboots it, reads the page until a new boot shows,
@@ -760,7 +807,10 @@ def make_hooks(settings, ssid, images=None):
         suite's or not; an unknown one is recorded as found_unknown with its hash and as
         differing from the first, so the core's flasher loads the first image over it
         (gen-inhibit reviewer, 2026-11-18); end: the one the core believes the board is
-        on). The X2 has no such step."""
+        on). The X2 has no such step. At the start, a page that cannot be read first goes to
+        rom_release (bench/wican_rom.py: out of the ROM download mode the charge-interposer's
+        runs leave the WiCAN in; 2026-12-05), whose result is found["rom"]; one that fails
+        fails the step before wican_reboot.py runs."""
         def hook(board, image, ctx, logdir):
             if board != "wican":
                 return dict(ok=True, detail="no %s step for the %s" % (step, board))
@@ -774,10 +824,15 @@ def make_hooks(settings, ssid, images=None):
                 want = ["--first", image.name]
             else:
                 want = ["--want", image.name] if image is not None else ["--want-unknown"]
+            rom = None
             try:
                 wican_sha()          # joins the WiCAN's AP when its page cannot be read
             except IdentifyError:
-                pass                 # wican_reboot.py finds no page and fails, saying so
+                if step == "start":
+                    rom = rom_release(logdir, stamp)
+                    if not rom["ok"]:
+                        return dict(ok=False, detail=rom["detail"], found={"rom": rom})
+                # else wican_reboot.py finds no page and fails, saying so
             rc = run(_py(settings) + [os.path.join(harness, "wican_reboot.py"), "--label", "%s %s" % (step, board),
                                       "--out", rec_path] + known + want,
                      rec_path[:-len(".json")] + ".txt", base_env, 300)
@@ -792,6 +847,8 @@ def make_hooks(settings, ssid, images=None):
             found.update(before_mode=before.get("mode"),
                          before_latched=(before.get("reasons") or {}).get("abort_latched"),
                          record=os.path.basename(rec_path))
+            if rom is not None:
+                found["rom"] = rom
             return dict(ok=rc == 0 and rec.get("verdict") == "PASS",
                         detail=rec.get("detail") or "wican_reboot.py rc %s" % rc, found=found)
         return hook

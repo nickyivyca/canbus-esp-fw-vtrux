@@ -1369,6 +1369,24 @@ def reboot_tool(verdict="PASS", rc=0, write=True, extra=None, seen=None, envs=No
     return fn
 
 
+def rom_tool(held=False, released=None, code=0, write=True, seen=None, calls=None):
+    """Stands in for bench/wican_rom.py (2026-12-05): writes its record where --out says, with
+    held, released and exit as given, and exits code; seen gets "wican_rom" in call order,
+    calls each argv."""
+    def fn(argv, env):
+        if seen is not None:
+            seen.append("wican_rom")
+        if calls is not None:
+            calls.append(list(argv))
+        if write:
+            rec = dict(tool="wican_rom.py", op=argv[argv.index("--out") - 1], held=held, released=released,
+                       exit=code, detail="stand-in: held %s, released %s" % (held, released), calls=[])
+            with open(argv[argv.index("--out") + 1], "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+        return "stand-in\n", code, {}
+    return fn
+
+
 def opts(argv, flag):
     return [argv[i + 1] for i, a in enumerate(argv) if a == flag and i + 1 < len(argv)]
 
@@ -1388,11 +1406,12 @@ def test_board_hooks(settings, bench, emu):
         order.append("page")
         return {"elf_sha256": "ab" * 32}
 
-    def call(which, board, image, tool=None, page=page_up):
+    def call(which, board, image, tool=None, page=page_up, rom=None):
         def t(tt):
             SG.wican_page = page
             if tool is not None:
                 tt.do["wican_reboot.py"] = tool
+            tt.do["wican_rom.py"] = rom or rom_tool()
             d = logdir()
             try:
                 out = getattr(bench, which)(board, image, {}, d)
@@ -1464,6 +1483,67 @@ def test_board_hooks(settings, bench, emu):
           "join" in order and "wican_reboot" in order and order.index("join") < order.index("wican_reboot"), order)
     check("board hooks: a page still unreadable is left to the tool (it runs and decides)",
           len(calls) == 1 and out["ok"] is True, (calls, out))
+
+    # The WiCAN's ROM download mode (the charge-interposer's hold; gen-inhibit reviewer, 2026-12-05,
+    # item 2): an unread page at the start runs wican_rom.py release first; up, it does not run.
+    order.clear()
+    roms = []
+    out, calls, d = call("on_start", "wican", wm, reboot_tool(seen=order), page=down,
+                         rom=rom_tool(True, True, seen=order, calls=roms))
+    argv = roms[0] if roms else []
+    check("board hooks: an unread page at the start runs wican_rom.py release once, before the reboot tool",
+          len(roms) == 1 and "release" in argv and order.index("wican_rom") < order.index("wican_reboot")
+          and os.path.normpath(argv[len(SG._py(settings))])
+          == os.path.normpath(os.path.join(SG.harness_dir(settings), "wican_rom.py")), (order, roms))
+    check("board hooks: wican_rom.py's record is in the hook's log folder, named for the start",
+          opts(argv, "--out") and os.path.dirname(opts(argv, "--out")[0]) == d
+          and os.path.basename(opts(argv, "--out")[0]).startswith("wican_rom_start_")
+          and os.path.exists(opts(argv, "--out")[0]), argv)
+    check("board hooks: a release then the reboot tool's PASS passes, and found says it was released",
+          out["ok"] is True and (out["found"].get("rom") or {}).get("released") is True
+          and (out["found"].get("rom") or {}).get("held") is True, out)
+    check("board hooks: after a release the page is read again before the reboot tool runs",
+          order.count("page") >= 2 and order.index("wican_rom") < len(order) - 1 - order[::-1].index("page")
+          < order.index("wican_reboot"), order)
+    # Not held: after a charge-interposer run in wican_mode off the WiCAN was unpowered and off USB,
+    # and the runner's supply step has just powered it on (user ruling, 2026-12-05). wican_rom.py
+    # finds no ROM loader; the page is read until it answers, then the reboot tool runs.
+    order.clear()
+    n_reads = [0]
+
+    def late():
+        order.append("page")
+        n_reads[0] += 1
+        if n_reads[0] <= 4:         # the start's own read (3 tries), then one more
+            raise OSError("booting")
+        return {"elf_sha256": "ab" * 32}
+    out, calls, _ = call("on_start", "wican", wm, reboot_tool(seen=order), page=late,
+                         rom=rom_tool(False, None, seen=order))
+    rom = out["found"].get("rom") or {}
+    check("board hooks: not held (just powered on): the page is read until it answers, then the reboot tool runs",
+          out["ok"] is True and rom.get("held") is False and rom.get("page") == "answered at read 1"
+          and order.index("wican_rom") < len(order) - 1 - order[::-1].index("page") < order.index("wican_reboot"),
+          (order, out))
+    order.clear()
+    roms = []
+    out, calls, _ = call("on_start", "wican", wm, reboot_tool(seen=order), page=down,
+                         rom=rom_tool(True, False, code=1, calls=roms))
+    check("board hooks: held and not released fails the start, and the reboot tool does not run",
+          out["ok"] is False and "not released" in out["detail"] and calls == [] and len(roms) == 1, (out, calls))
+    out, calls, _ = call("on_start", "wican", wm, reboot_tool(), page=down, rom=rom_tool(code=2))
+    check("board hooks: wican_rom.py refusing fails the start, saying so", out["ok"] is False
+          and "refused" in out["detail"] and calls == [], (out, calls))
+    out, calls, _ = call("on_start", "wican", wm, reboot_tool(), page=down, rom=rom_tool(write=False, code=1))
+    check("board hooks: wican_rom.py leaving no record fails the start, saying so",
+          out["ok"] is False and "no record" in out["detail"] and calls == [], (out, calls))
+    roms = []
+    out, calls, _ = call("on_start", "wican", wm, reboot_tool(), rom=rom_tool(True, True, calls=roms))
+    check("board hooks: a page that answers at the start runs no wican_rom.py",
+          roms == [] and out["ok"] is True and "rom" not in out["found"], (roms, out))
+    roms = []
+    out, calls, _ = call("on_end", "wican", wm, reboot_tool(), page=down, rom=rom_tool(True, True, calls=roms))
+    check("board hooks: an unread page at the end runs no wican_rom.py (the end only reads)",
+          roms == [] and len(calls) == 1, (roms, calls))
 
 
 def test_board_hooks_e2e(settings, bench):

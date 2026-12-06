@@ -2675,7 +2675,11 @@ and 2026-12-05, `gen-inhibit/main` `4b35842c`, every `vtrux/*` component at
 shared tag `2026.12.04.5` (`90b97ec3`). Result: the URI set, the host tests and
 B27 PASS. The OTA rows are NOT complete: row 43 is run; the chain run's three
 checks, NOT RUN in the chain run, PASS by hand (added 2026-12-05); row 27 and
-the flasher inside the bench suite are NOT RUN.** The gen-inhibit reviewer's assignment
+the flasher inside the bench suite are NOT RUN. On the powerless-USB bench
+(added 2026-12-06): the chain run of B21, B17b, C1r and C1 gave PASS 3, FAIL
+1. The flasher inside the bench suite loaded each image it was given. C1 (row
+27) failed on one upload that took but got no reply; its re-run PASS. Whether
+row 27 asks for the reply is with the reviewer.** The gen-inhibit reviewer's assignment
 (2026-12-05): N13's proof on `4b35842c`, under the user's bench hold of
 2026-12-04 (no prod build and no full suite until the bench is in its
 powerless-USB state). The reviewer's rulings on the OTA rows (2026-12-05): (a) a
@@ -2695,7 +2699,8 @@ listed in its `README.md` (`SHA256SUMS` hashes every other file).
   same image. The other images are in the 12.3 entry "The run on `4b35842c`".
 - **Harness:** `gen-inhibit/tester/uri-set` `73d2c63f`, from the clean detached
   worktree `gen-inhibit-tester-tools-73d2c63f`, for everything here;
-  `09f598b1` for 12.3's second run only (the 12.3 entry). The shared core is
+  `09f598b1` for 12.3's second run only (the 12.3 entry); `087efc83` for the
+  two chain runs on the powerless-USB bench (2026-12-06). The shared core is
   shared/bench tag `2026.12.04.2`. `gi_core_pin` checked the `shared/web_ota`
   pin: `2026.12.04.5`, `90b97ec3`, digest `21ba25ef...`
   (`host/gi_core_pin_check_web_ota.txt`).
@@ -2779,7 +2784,22 @@ listed in its `README.md` (`SHA256SUMS` hashes every other file).
     took); the suite's "ota" flasher, called by hand, loaded `_rxq` and `_man`
     back, each TOOK;
   - row 27, C1 and the autoarm group NOT RUN: the bench hold (ruling (c));
-  - the flasher inside the bench suite, under the chain runner, NOT RUN.
+  - the flasher inside the bench suite, under the chain runner, NOT RUN;
+  - on the powerless-USB bench (added 2026-12-06; the reviewer's message of
+    2026-12-05 evening; harness `087efc83`, whose start hook also takes the
+    WiCAN out of its ROM download mode): the chain run
+    `gen-inhibit-bench_20261206T001101_f6f3` gave B21 PASS, B17b PASS, C1r
+    PASS and C1 FAIL. Under the chain runner, the flasher inside the bench
+    suite wrote `x2_app` to the X2 with the core's esptool flasher and loaded
+    `_rxq` and `_man` back by OTA, each TOOK. C1 (row 27): in each of the
+    two power cuts the device booted the image it ran before. In run 1 the
+    later `_rt` upload was taken (the device then ran `_rt`), but no reply
+    came within 120 s, and the check requires the 303. The resource record
+    is clean, but the phone's Wi-Fi link is not in it, so C1 was re-run once
+    (`gen-inhibit-bench_20261206T003228_f3f3`): PASS, both cuts, every upload
+    303 and taken. Whether row 27's "a later upload takes" asks for the
+    reply is a question for the reviewer;
+  - the autoarm group is not part of N13 (the reviewer, 2026-12-05 evening).
 - **B27: PASS.** The 9.1 entry "B27 on the moved web server".
 - **Not run: gen-inhibit's full suite** (N13: "the image's code hash
   changes, so gen-inhibit's full suite runs again"). It waits for the
@@ -11752,14 +11772,18 @@ uploads AS SPECIFIED (corrected 2026-12-05: first judged ERROR, see below); OTA
 while OFF TOOK both ways. The chain run's three checks (rows 26 and 50 and the
 OTA to another image), NOT RUN in the chain run, then run by hand: B21 PASS,
 B17b PASS, C1r PASS (added 2026-12-05). Row 27 and the flasher inside the
-bench suite NOT RUN.** For shared/web_ota N13's
+bench suite NOT RUN. On the powerless-USB bench (added 2026-12-06, harness
+`087efc83`): the chain run of B21, B17b, C1r and C1 gave PASS 3, FAIL 1. C1
+(row 27) failed on one later upload that took but got no reply; its re-run
+PASS. The flasher inside the bench suite: the X2 flash and two OTA loads,
+each TOOK.** For shared/web_ota N13's
 third bullet ("`shared/bench`'s OTA flasher in the bench suite, and spec
 12.4's OTA rows"); the 9.2 entry on N13 has the whole. The gen-inhibit
 reviewer's rulings (2026-12-05) are quoted there: (a) the chain run, (b) row 43
 by hand as on `e3d9437`, (c) row 27, C1 and the autoarm group wait. The
 `e3d9437` results for row 43 are the baseline, in the entry "OTA while armed"
 and the ones after it, above. Run files: `runs/n13_2026.12.04.5/row43/`,
-`bench/` and `bench_hand/`.
+`bench/`, `bench_hand/` and `bench2/`.
 - **Bench:** the tester's hand take, 01:11:32-01:52:45 (madhouse-debian
   clock). The WiCAN on `4b35842c` `_man`, mode 0, loaded by OTA at 01:12
   (TOOK). PCAN replays and the Kvaser witnesses, by their `canctl` roles;
@@ -11903,9 +11927,108 @@ and the ones after it, above. Run files: `runs/n13_2026.12.04.5/row43/`,
   - The two checks' judge output: `judge/suite_judges_B21_B17b_20261205T104856.txt`
     (and `.json`).
 - **Row 27, C1 and the autoarm group: NOT RUN**, the bench hold (ruling (c)).
+  Row 27 and C1 were run on 2026-12-06; see below. The autoarm group is not
+  part of N13 (the reviewer's message of 2026-12-05 evening).
 - **The flasher inside the bench suite: NOT RUN.** The OTA loads above went
   through the suite's "ota" flasher, called by hand, not by the chain runner
   (the reviewer's message, 2026-12-05: it waits for the powerless-USB bench).
+  Run on 2026-12-06; see below.
+- **On the powerless-USB bench (added 2026-12-06): the chain run of B21, B17b,
+  C1r and C1, PASS 3, FAIL 1; C1's re-run PASS.** The gen-inhibit reviewer's
+  message of 2026-12-05 evening: "finish N13 on 4b35842c", with a chain run
+  (`--from-hold`) of `man_app/B21`, `rxq/B17b` and `upload_cut` (C1r and C1),
+  for the flasher inside the bench suite and row 27. Run files:
+  `runs/n13_2026.12.04.5/bench2/`; the runs are in `runs/chain/`.
+  - **The bench:** the WiCAN's USB cable goes through an adapter that cuts its
+    5 V (from 2026-12-05 21:02), so the bench supply, under its service, is
+    its only power. It is on USB only while the supply is on (AGENTS.md at
+    methodology `5d58baa2`, picked as `86015535`).
+  - **Harness:** `gen-inhibit/tester/uri-set` `087efc83`, from the clean
+    detached worktree `gen-inhibit-tester-tools-087efc83`, which was clean
+    before and after. The shared core: shared/bench tag `2026.12.04.2`.
+    `087efc83` changes the suite's start hook. If the WiCAN's page does not
+    answer at the start, `bench/wican_rom.py` checks for its ROM download
+    mode (the charge-interposer's `wican_mode` hold leaves it there). If the
+    WiCAN is held there, the hook takes it out with an esptool watchdog
+    reset. Then the hook reads the page until it answers (up to 12 reads, 5 s
+    apart), which also covers a WiCAN that the supply has just powered on.
+    `test_wican_rom.py` 16 ok, `--mutants` 9 of 9 killed; the can-fail is the
+    RTS hard reset, which leaves the chip in the ROM loader (seen on the bench
+    on 2026-12-05 10:32). `test_suite_gen_inhibit.py` 520 ok.
+  - **The emulated precondition:** `gen-inhibit-emulated_20261205T011056_01af`
+    (the entry above), matched on `4b35842c`.
+  - **Run `gen-inhibit-bench_20261206T001101_f6f3` (00:11:01-00:31:20,
+    madhouse-debian clock), taken by `bench_lock.py wait` and handed over by
+    `--from-hold`.** The charge-interposer's run before it
+    (`bench_pair3_04c156e0`, `wican_mode` off) left the supply off and the
+    WiCAN off USB.
+    - The supply plan: power_up 12.00 V, 0.200 A (00:11:03). The start hook
+      (00:11:27): PASS, found `wican_man` (`d4f923e4`), mode 0, not latched.
+      The page answered at the first read, so `wican_rom.py` did not run: the
+      ROM download mode was not on the bench in either run.
+    - **The flasher inside the bench suite: each load took.**
+      - X2: identify read `36ffbfbe`; the core's esptool flasher wrote
+        `x2_app` ("4 writes verified; auto-reset check rc=0 before and
+        after", 00:12:12); identify then read `756d6714`.
+      - The OTA to `_rxq`, before B17b (00:19:16): "VERDICT: (c) TOOK", boot
+        1 `143bf36d` SW 2.27-2.29 s after the upload's end.
+      - The OTA back to `_man`, before C1r (00:22:26): TOOK, boot 1
+        `d4f923e4` SW 2.21-2.23 s after the end.
+    - **B21: PASS.** "both guards hold; multipart 20 of 20 with the whole 403
+      and its reason; image 20 of 20 with the whole 403 and its reason". The
+      flash guard: "every flash writer is refused while gen_inhibit owns the
+      bus, and each 403 names the reason; /store_car_data and
+      /upload/car_data.json are not registered (404 in every mode)". The OTA
+      guard: "the OTA guard holds in every non-OFF mode".
+    - **B17b: PASS**, AS SPECIFIED: the page and the image `143bf36d...`, the
+      other image `d4f923e4...`.
+    - **C1r: PASS** (rc 0). Two kill cuts at 0.5 (564,872 and 558,792 of
+      1,116,658 bytes ACKed). After each, `/system_reboot` (200), then a new
+      boot 8.7 s and 8.6 s later, on `d4f923e4`, mode 0, SW. Then the `_rt`
+      (`54e84e68`) and `_man` uploads: 303 each, and each booted. W14
+      (recorded): longest ACK stall 0.32-0.60 s, limit 2.0 s.
+    - **C1 (row 27): FAIL** (rc 1). `baseline_b_hand.sh C1`: two
+      `upload_cut_probe.py --kind powercut` runs, each cutting the supply
+      output for 3.0 s during an upload of `_rt` over `_man`.
+
+      | Run | Cut | Boot after the power-on | `_rt` upload | `_man` back |
+      |---|---|---|---|---|
+      | 1, `--at 0.25` | output off at 281,800 of 1,116,658 bytes ACKed, read back off | 6.3 s, `d4f923e4`, mode 0, POWERON: PASS | **FAIL:** reply "none". Every byte was sent and ACKed 17.4 s into the upload; no reply byte and no close came within the 120 s wait. The first page read after the wait showed `54e84e68`, mode 0, SW, uptime 121.6 s | 303, booted `d4f923e4`, mode 0: PASS |
+      | 2, `--at 0.75` | at 838,536, read back off | 6.4 s, the same: PASS | 303, booted `54e84e68`: PASS | 303, booted `d4f923e4`: PASS |
+
+      W14 (recorded): longest ACK stall 0.40-0.66 s, limit 2.0 s.
+    - The end hook (00:31:20): PASS, found `wican_man`, mode 0, not latched;
+      the end identify read `d4f923e4` and `756d6714`.
+  - **Observed vs spec, C1 run 1.** Row 27: "the 12 V is cut while an upload
+    is being written; at the next power-on the device boots the image it ran
+    before, and a later upload takes". Observed: at the power-on the device
+    booted the image it ran before. The later upload of `_rt` was taken: the
+    device then ran `_rt`, after a software restart. But the client got no
+    reply to that upload. The C1 check requires the 303 as part of "the
+    upload took", so it FAILs. Whether row 27's "a later upload takes" asks
+    for the reply is a question for the reviewer.
+  - **Triage:** the resource record over run 1 (00:25:40-00:28:10,
+    `resource_C1_run1_f6f3_002540-002810.txt`) is clean. bench.slice CPU
+    pressure ("some") was 3.0 % on average and 7.6 % at most, with no memory
+    or disk pressure; the logger's longest gap was 5.0 s. The upload's reply
+    comes over the phone's Wi-Fi link (the ota block's adb backend), which
+    the record does not cover. So it was judged unclear and re-run once.
+  - **Run `gen-inhibit-bench_20261206T003228_f3f3` (00:32:28-00:38:06, C1 alone,
+    taken the same way): PASS 1.** The start hook: PASS, found `wican_man`;
+    the X2 already on `x2_app`.
+    - Run 1 (`--at 0.25`): cut at 282,792 of 1,116,658 bytes. New boot 6.4 s
+      after the power-on, on `d4f923e4`, POWERON. `_rt` 303 and booted;
+      `_man` 303 and booted.
+    - Run 2 (`--at 0.75`): cut at 837,768. New boot 6.3 s after the
+      power-on, the same. `_rt` 303 and booted; `_man` 303 and booted.
+    - W14 (recorded): longest ACK stall 0.42-0.68 s.
+    - The end hook: PASS, found `wican_man`, mode 0, not latched.
+    - The resource record over the two cuts
+      (`resource_C1_rerun_f3f3_003407-003635.txt`) is clean: bench.slice CPU
+      pressure 1.2 % on average and 3.8 % at most.
+  - **So, across the four power cuts:** every power-on booted the image the
+    device ran before, and every later upload was taken. One of the four
+    later uploads got no reply.
 
 ## 13 Known not to be implemented
 
