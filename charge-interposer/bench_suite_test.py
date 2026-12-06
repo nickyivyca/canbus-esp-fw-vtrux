@@ -959,7 +959,10 @@ def test_suites():
     #      Arduino removal, 2026-12-05)
     # 365: board-io-host-mutations, the can-fail of host_bridge's board_io.h
     #      stand-in (the Arduino removal, 2026-12-05)
-    assert len(seen) == 365, "checks across the suites: %d" % len(seen)
+    # 366: b-bridge/usb-first-open, bench_usb_lines --case first-open (spec
+    #      8.3's drop for the lines printed before a host first opens the
+    #      port; the reviewer, 2026-12-06)
+    assert len(seen) == 366, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in

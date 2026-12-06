@@ -1568,6 +1568,16 @@ def bench(settings):
         bpy("usb-lines", "bench_usb_lines.py",
             ["--port", "{serial_port}", "--out", "{outdir}/usb_lines"],
             timeout_s=3600),
+        # spec 8.3's drop for the lines printed before a host first opens
+        # the port (the charge-interposer reviewer, 2026-12-06): a reset
+        # with the port closed at once, 22.8 s with no host, 30 s of reads;
+        # no status, boot or extra diag line printed before the open
+        # arrives, every line whole; ROM and bootloader lines recorded, not
+        # judged (reviewer, 2026-12-06, answer (a)). About 1 min
+        bpy("usb-first-open", "bench_usb_lines.py",
+            ["--port", "{serial_port}", "--case", "first-open",
+             "--out", "{outdir}/usb_first_open"],
+            timeout_s=600),
         Check("brownout-cold-boot", ["-"], skip=(
             "spec 10 hardware mechanics, 'reset and brownout': a power cycle "
             "or brownout needs hands (no-hands sheet, DEFERRED)")),

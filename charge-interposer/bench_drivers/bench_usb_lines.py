@@ -55,10 +55,36 @@ the host time and the phase (read, stop, resume). The implementor's note
 for the pair: it reads 1 from the plug at boot, and 0 from a dropped line
 until a line is taken.
 
+THE FIRST OPEN (--case first-open, check usb-first-open; the
+charge-interposer reviewer, 2026-12-06): spec 8.3's drop covers the lines
+printed before a host first opens the port too, and no other check reads
+them (each opens the port before the board's reset). The port is opened
+quiet, esptool's hard reset sent, and the port closed at once, so no host
+reads from the boot on. FIRST_OPEN_S after the reset (about 2.5 s after
+the t=20 status line) the port is opened and read for FIRST_READ_S. The
+board's clock is placed from the status lines read (host time minus t=,
+the smallest). Judged:
+  - no line printed before the open arrives: no status line printed more
+    than HELD_MARGIN_S before the open, no boot line (the banner, the
+    CAN lines, "at boot"), and no more diag lines than 1 Hz ticks from the
+    open to the last read;
+  - the first line read starts a line (a status, diag, event, MODE or boot
+    line, not a line's tail);
+  - every line whole, as in 1.
+VOID: fewer than two status lines read, the board's t=0 not within
+BOOT_MAX_S after the reset (no reboot), or fewer than MIN_NO_HOST_S from
+the boot to the open. RECORDED, NOT JUDGED: the ROM's and the
+bootloader's lines read at the open, in a list of their own (the
+reviewer's answer (a), 2026-12-06: the application cannot drop what was
+printed before it started); serial_attached from the diag lines' flags=
+bit 7 and from 0x7F4, per phase (no host, read).
+
     python3.13 -B bench_usb_lines.py --self-test
     python3.13 -B bench_usb_lines.py --can-fail
     python3.13 -B bench_usb_lines.py --port /dev/ttyACM0 --out DIR \\
         [--read-s 900] [--stop-s 300] [--resume-s 60]
+    python3.13 -B bench_usb_lines.py --port /dev/ttyACM0 --out DIR \\
+        --case first-open [--first-open-s 22.8] [--first-read-s 30]
 
 Exit 0 PASS, 1 FAIL, 3 VOID (a part VOID and none FAILED). Run in
 bench.slice under the bench lock, with the image whose console is judged on
@@ -90,6 +116,23 @@ EVENT_START = re.compile(r"^\[\d+\] ")
 EVENT_FORM = re.compile(r"^\[\d+\] \S+ +.+ a=-?\d+ b=-?\d+ c=-?\d+$")
 KEY_RE = re.compile(r"(?:^| )([A-Za-z_][\w.()]*)=")
 DIAG_ID = 0x7F4
+# the first open (--case first-open)
+FIRST_OPEN_S = 22.8     # reset to open: about 2.5 s after the t=20 status line
+FIRST_READ_S = 30.0
+HELD_MARGIN_S = 1.0     # a status line printed this long before the open is held
+BOOT_MAX_S = 3.0        # the reset to the board's t=0 (0.3 s on the bench)
+MIN_NO_HOST_S = 10.0    # at least two status lines printed with no host
+MODE_START = "  MODE "
+FLAGS_RE = re.compile(r"\bflags=0x([0-9a-fA-F]+)")
+ROM_LINE = re.compile(r"^(ESP-ROM:|Build:|rst:0x|Saved PC:|SPIWP:|mode:|"
+                      r"load:0x|entry 0x)")
+BOOT_LINES = (re.compile(r"^Vtrux charge interposer"), re.compile(r"^bitrate \d"),
+              re.compile(r"^task watchdog"), re.compile(r"^CAN[12] \("),
+              re.compile(r"\bat boot\b"))
+# The ROM's and the bootloader's lines at the open are recorded, not judged:
+# the application cannot drop what was printed before it started (the
+# charge-interposer reviewer, 2026-12-06, answer (a))
+ROM_JUDGED = False
 
 
 # --- what the host received (pure) -------------------------------------------
@@ -367,6 +410,121 @@ def judge_run(chunks, marks, rows):
     return rc, lines
 
 
+# --- the first open (--case first-open; pure) -----------------------------------
+
+def is_rom(r):
+    """A line the chip's ROM or the bootloader prints before the
+    application starts (CRLF ends, unlike the application's lines)."""
+    return bool(ROM_LINE.match(r.text)) or (r.cr and not r.text.strip())
+
+
+def is_boot(text):
+    return any(p.search(text) for p in BOOT_LINES)
+
+
+def first_line_ok(text):
+    """The first line read at the open must be a line's start: a status,
+    diag or event line, a status line's MODE line, or a boot line."""
+    return (kind(text) is not None or text.startswith(MODE_START)
+            or is_boot(text))
+
+
+def diag_flags(recs):
+    """RECORD lines: serial_attached as the diag lines carry it (flags=
+    bit 7): the first diag line's value, then each change."""
+    out, last = [], None
+    for r in recs:
+        if kind(r.text) != "diag":
+            continue
+        m = FLAGS_RE.search(r.text)
+        if not m:
+            continue
+        v = (int(m.group(1), 16) >> 7) & 1
+        if v != last:
+            out.append("RECORD diag flags bit 7 (serial_attached) %d from %.3f%s"
+                       % (v, r.t1, "" if last is not None else
+                          ", the first diag line read"))
+            last = v
+    return out or ["RECORD diag flags bit 7: no diag line with flags= read"]
+
+
+def judge_first_open(chunks, marks, rows, rom_judged=ROM_JUDGED):
+    """The first-open case from what was recorded. chunks: [(host, bytes)],
+    every read from the open on; marks: {"reset", "close", "open", "end"}
+    host times; rows: PCAN rows. -> (exit code, lines)."""
+    recs = split_lines(chunks)
+    rom = [r for r in recs if is_rom(r)]
+    app = [r for r in recs if not is_rom(r)]
+    st = [(r, int(STATUS_T.match(r.text).group(1))) for r in app
+          if STATUS_T.match(r.text)]
+    lines, oks = [], []
+    if len(st) < 2:
+        return 3, ["VOID first open: %d status line(s) read, too few to place "
+                   "the board's clock" % len(st),
+                   "RESULT: usb-first-open VOID rc=3"]
+    # host time of the board's t=0: the smallest delay is closest to the print
+    off = min(r.t1 - t for r, t in st)
+    if not marks["reset"] <= off <= marks["reset"] + BOOT_MAX_S:
+        return 3, ["VOID first open: no reboot at the reset (board t=0 at host "
+                   "%.3f, the reset at %.3f)" % (off, marks["reset"]),
+                   "RESULT: usb-first-open VOID rc=3"]
+    no_host = marks["open"] - off
+    if no_host < MIN_NO_HOST_S:
+        return 3, ["VOID first open: the open %.1f s after the boot, under %.0f "
+                   "s: too few lines printed with no host" % (no_host,
+                                                             MIN_NO_HOST_S),
+                   "RESULT: usb-first-open VOID rc=3"]
+    lines.append("first open: the reset at %.3f, the port closed at %.3f, the "
+                 "board's boot at %.3f, the open at %.3f (%.1f s with no host)"
+                 % (marks["reset"], marks["close"], off, marks["open"], no_host))
+    held = []
+    for r, t in st:
+        if off + t < marks["open"] - HELD_MARGIN_S:
+            held.append("  status line printed %.1f s before the open, read at "
+                        "%.3f: %r" % (marks["open"] - off - t, r.t1, r.text[:80]))
+    for r in app:
+        if is_boot(r.text):
+            held.append("  boot line (printed at the boot, %.1f s before the "
+                        "open), read at %.3f: %r" % (no_host, r.t1, r.text[:80]))
+    n_diag = sum(1 for r in app if kind(r.text) == "diag")
+    last = max(r.t1 for r in recs)
+    ticks = int(last - marks["open"]) + 1
+    if n_diag > ticks:
+        held.append("  %d diag line(s) read, more than the %d 1 Hz tick(s) "
+                    "from the open to the last read" % (n_diag, ticks))
+    ok = not held
+    oks.append(ok)
+    lines.append("%s first open: no line printed before the open arrived (%d "
+                 "status line(s) from t=%d, %d diag line(s) of at most %d)"
+                 % ("PASS" if ok else "FAIL", len(st), st[0][1], n_diag, ticks))
+    lines += held[:20]
+    first = app[0] if app else None
+    if first is not None and not first_line_ok(first.text):
+        oks.append(False)
+        lines.append("FAIL first open: the first bytes read are not a line's "
+                     "start: %r" % first.text[:120])
+    else:
+        oks.append(True)
+        lines.append("PASS first open: the first line read starts a line")
+    ok, ls = judge_whole(app, usual_keys(app), "first open:")
+    oks.append(ok)
+    lines += ls
+    rl = ("%d ROM or bootloader line(s) read at the open%s" % (
+        len(rom), (": " + "; ".join(repr(r.text[:40]) for r in rom[:4]))
+        if rom else ""))
+    if rom_judged:
+        oks.append(not rom)
+        lines.append("%s first open: %s" % ("PASS" if not rom else "FAIL", rl))
+    else:
+        lines.append("RECORD first open: %s (not judged)" % rl)
+    lines += diag_flags(app)
+    lines += serial_attached(rows, [(marks["reset"], "no host"),
+                                    (marks["open"], "read")])
+    rc, word = verdict(oks)
+    lines.append("RESULT: usb-first-open %s rc=%d" % (word, rc))
+    return rc, lines
+
+
 # --- the bench (not in the self-test) -----------------------------------------
 
 class ByteReader(object):
@@ -471,6 +629,67 @@ def run_bench(a):
     return rc
 
 
+def reset_no_host(port):
+    """The port opened quiet, esptool's USB-Serial/JTAG hard reset with no
+    settle, and the port closed at once, so no host reads from the boot on
+    (bench_usb_host.case_close_boots's Linux path). -> (reset, close) host
+    times."""
+    import serial_open
+    s = serial_open.open_quiet(port, 115200, 0.05)
+    try:
+        s.dtr = False
+        t0 = time.perf_counter()
+        s.rts = True
+        s.dtr = s.dtr
+        time.sleep(0.2)
+        s.rts = False
+        s.dtr = s.dtr
+    finally:
+        s.close()
+    return t0, time.perf_counter()
+
+
+def run_first_open(a):
+    import kvaser_link
+    import bench_usb_host as H
+    os.makedirs(a.out, exist_ok=True)
+    print("usb-first-open start %s" % datetime.datetime.now().isoformat())
+    print(H.wican_usb_figure(H.usb_ports(), a.port))
+    t0 = time.time()
+    try:
+        print(kvaser_link.set_link(True))
+    except kvaser_link.LinkError as e:
+        print(kvaser_link.link_void(e, t0, time.time()))
+        return 3
+    rx = H.Rx(H.open_pcan(False), "pcan")
+    marks, rd = {}, None
+    try:
+        marks["reset"], marks["close"] = reset_no_host(a.port)
+        time.sleep(max(0.0, marks["reset"] + a.first_open_s - time.perf_counter()))
+        marks["open"] = time.perf_counter()
+        rd = ByteReader(a.port, os.path.join(a.out, "chunks.txt"))
+        time.sleep(a.first_read_s)
+        marks["end"] = time.perf_counter()
+    finally:
+        if rd is not None:
+            rd.close()
+        rx.close()
+    rows = rx.take()
+    with open(os.path.join(a.out, "pcan_7f4.txt"), "w", encoding="ascii") as f:
+        for st, h, i, err, data in rows:
+            if i == DIAG_ID and not err:
+                f.write("%.6f\t%.6f\t%s\n" % (st, h, data.hex()))
+    with open(os.path.join(a.out, "marks.txt"), "w", encoding="ascii") as f:
+        for k in ("reset", "close", "open", "end"):
+            f.write("%s\t%.6f\n" % (k, marks[k]))
+    rc, lines = judge_first_open(rd.chunks, marks, rows)
+    lines += reader_note(H.void_if_dead(True, [], rx, "pcan"))
+    for ln in lines:
+        print(ln)
+    print("end %s rc=%d" % (datetime.datetime.now().isoformat(), rc))
+    return rc
+
+
 # --- self-test ------------------------------------------------------------------
 
 def _status(t, extra=""):
@@ -537,6 +756,126 @@ def _synth(n=900, cut_at=None, glue_at=None, hold_at=None, hole=None,
     marks = {"reset": reset, "stop": reset + n + 0.5,
              "resume": reset + n + 300.2, "end": reset + n + 360.5}
     return chunks, marks, rows
+
+
+_ROM = ["ESP-ROM:esp32s3-20210327", "Build:Mar 27 2021",
+        "rst:0x15 (USB_UART_CHIP_RESET),boot:0x28 (SPI_FAST_FLASH_BOOT)",
+        "entry 0x403c88b8", ""]
+_BOOT = ["Vtrux charge interposer", "bitrate 500000, tick 10 ms",
+         "task watchdog (spec 2.3, 2 s): watching the bridge",
+         "CAN1 (vehicle, TWAI)   : up", "CAN2 (charger, MCP2515): up",
+         "vehicle port -> LISTEN-ONLY (58 us)",
+         "spec 2.3: vehicle port in normal mode for 12058 us at boot, "
+         "round 4 of 4 sent in 819 us"]
+
+
+def _fdiag(flags):
+    return ("diag st=PASSTHROUGH trip=0 flags=0x%02x ilim=- vmax=0 chgmax=0 "
+            "soc=0.0 evap=0 chg=0 mod=0 synth=0 ovf=0 txf=0 silent=0 "
+            "build=53fb02aa schema=5" % flags)
+
+
+def _fstatus(t):
+    return ("t=%ds state=PASSTHROUGH vmax=0mV chgmax=0cA ibat=0cA soc=0.0%% "
+            "chg=0 | v2c=0 c2v=0 mod=0 synth=0" % t)
+
+
+def _synth_first(open_at=FIRST_OPEN_S, read_s=FIRST_READ_S, held=None,
+                 rom=False, no_reboot=False):
+    """A recorded first open: the reset at 100.0, the board's t=0 0.32 s
+    later (with no_reboot, the board's clock runs on from 3000 s before),
+    the boot lines at t=0.13, a diag line each second, a status line and its
+    MODE line every 5 s. What is printed from the open on arrives 3 ms
+    later, one read a second. held: bytes that arrive first at the open
+    (held from before it); rom: the ROM's lines arrive first."""
+    reset = 100.0
+    boot = reset + 0.32 if not no_reboot else reset - 3000.0
+    t_open, end = reset + open_at, reset + open_at + read_s
+    printed = [(0.13, ln) for ln in _BOOT]
+    for k in range(1, int(end - boot) + 2):
+        printed.append((k, _fdiag(0xC0)))
+        if k % 5 == 0:
+            printed.append((k + 0.0005, _fstatus(k)))
+            printed.append((k + 0.0006, MODE_START + "veh=listen-only"))
+    chunks, first_diag = [], True
+    if rom:
+        chunks.append((t_open + 0.005, b"".join(x.encode() + b"\r\n"
+                                                for x in _ROM)))
+    if held:
+        chunks.append((t_open + 0.01, held))
+    per = {}
+    for bt, ln in printed:
+        ph = boot + bt
+        if t_open <= ph <= end:
+            if ln.startswith(DIAG_START) and first_diag:
+                ln, first_diag = _fdiag(0x40), False
+            per.setdefault(int(bt), []).append((ph, ln))
+    for k in sorted(per):
+        ph = per[k][-1][0]
+        chunks.append((ph + 0.003, b"".join(ln.encode() + b"\n"
+                                            for _, ln in per[k])))
+    rows = []
+    for k in range(1, int(end - reset) + 1):
+        h = reset + k
+        rows.append((0.0, h, DIAG_ID, False,
+                     bytes([0, 0, 0, 0, 0x80 if h > t_open + 0.5 else 0, 0, 0, 0])))
+    marks = {"reset": reset, "close": reset + 0.2, "open": t_open, "end": end}
+    return chunks, marks, rows
+
+
+def first_open_self_test(check):
+    rc, lines = judge_first_open(*_synth_first())
+    print("\n".join("    " + ln for ln in lines))
+    check(rc == 0, "first open: a clean first open PASSES (rc %d)" % rc)
+    check(any(ln.startswith("PASS first open: no line printed before")
+              for ln in lines), "first open: the held-line part is judged")
+    check(any(ln.startswith("PASS first open: whole lines") for ln in lines),
+          "first open: whole lines judged")
+    check(any("RECORD diag flags bit 7 (serial_attached) 0 from" in ln
+              and "first diag line" in ln for ln in lines)
+          and any("RECORD diag flags bit 7 (serial_attached) 1 from" in ln
+                  for ln in lines), "first open: diag flags bit 7 recorded")
+    check(any("RECORD serial_attached 0 from" in ln for ln in lines)
+          and any("(no host)" in ln for ln in lines),
+          "first open: 0x7F4's serial_attached recorded per phase")
+    tail = _fdiag(0xC0)[40:].encode() + b"\n"
+    head64 = _fdiag(0xC0).encode()[:64]
+    for label, kw, want in (
+            ("a status line printed before the open",
+             dict(held=_fstatus(20).encode() + b"\n"), "status line printed"),
+            ("a boot line", dict(held=_BOOT[0].encode() + b"\n"), "boot line"),
+            ("a boot line with 'at boot'", dict(held=_BOOT[6].encode() + b"\n"),
+             "boot line"),
+            ("a diag line held", dict(held=_fdiag(0xC0).encode() + b"\n"),
+             "1 Hz tick"),
+            ("a line's tail first", dict(held=tail), "not a line's start"),
+            ("a 64-byte head glued to the next line", dict(held=head64),
+             "diag line starts inside it")):
+        rc, lines = judge_first_open(*_synth_first(**kw))
+        check(rc == 1 and any(want in ln for ln in lines),
+              "first open: %s FAILS (rc %d)" % (label, rc))
+    rc, lines = judge_first_open(*_synth_first(rom=True))
+    check(rc == 0 and any(ln.startswith("RECORD first open: 5 ROM") for ln in lines),
+          "first open: ROM lines recorded, not judged (rc %d)" % rc)
+    rc, _ = judge_first_open(*_synth_first(rom=True), rom_judged=True)
+    check(rc == 1, "first open: ROM lines FAIL when judged (rc %d)" % rc)
+    check(is_rom(split_lines([(1.0, b"\r\n")])[0])
+          and not is_rom(split_lines([(1.0, b"\n")])[0]),
+          "first open: a bare CRLF is the ROM's, a bare LF is not")
+    for label, kw, want in (
+            ("no reboot", dict(no_reboot=True), "no reboot at the reset"),
+            ("an open 8 s after the boot", dict(open_at=8.0),
+             "too few lines printed with no host"),
+            ("a 4 s read", dict(read_s=4.0), "too few to place")):
+        rc, lines = judge_first_open(*_synth_first(**kw))
+        check(rc == 3 and any(want in ln for ln in lines),
+              "first open: %s is VOID (rc %d)" % (label, rc))
+    import inspect
+    src = inspect.getsource(run_first_open)
+    check(src.index("reset_no_host(a.port)") < src.index("ByteReader(a.port"),
+          "first open: the reset with no host comes before the open")
+    check("s.close()" in inspect.getsource(reset_no_host),
+          "first open: the port is closed after the reset")
 
 
 def self_test():
@@ -610,6 +949,7 @@ def self_test():
     check(verdict([True, None, True]) == (3, "VOID")
           and verdict([None, False]) == (1, "FAIL")
           and verdict([True, True]) == (0, "PASS"), "verdict")
+    first_open_self_test(check)
     print("\nbench_usb_lines self-test: %s" % (
         "all checks OK" if not fails else "%d FAILED" % len(fails)))
     return 1 if fails else 0
@@ -625,6 +965,9 @@ def main():
     ap.add_argument("--read-s", type=float, default=READ_S)
     ap.add_argument("--stop-s", type=float, default=STOP_S)
     ap.add_argument("--resume-s", type=float, default=RESUME_S)
+    ap.add_argument("--case", choices=("lines", "first-open"), default="lines")
+    ap.add_argument("--first-open-s", type=float, default=FIRST_OPEN_S)
+    ap.add_argument("--first-read-s", type=float, default=FIRST_READ_S)
     a = ap.parse_args()
     if a.self_test:
         return self_test()
@@ -633,6 +976,8 @@ def main():
         return script_can_fail.run(__file__, MUTANTS)
     if not (a.port and a.out):
         ap.error("--port and --out are required for a bench run")
+    if a.case == "first-open":
+        return run_first_open(a)
     return run_bench(a)
 
 
@@ -674,6 +1019,38 @@ MUTANTS = [
      " and r.t0 > marks[\"reset\"]), None)", "), None)"),
     ("serial_attached's bit 6 read",
      "        v = (data[4] >> 7) & 1", "        v = (data[4] >> 6) & 1"),
+    # the first open (--case first-open)
+    ("first open: a held status line not seen",
+     "        if off + t < marks[\"open\"] - HELD_MARGIN_S:", "        if False:"),
+    ("first open: a boot line not seen",
+     "        if is_boot(r.text):\n            held.append",
+     "        if False:\n            held.append"),
+    ("first open: extra diag lines not seen", "    if n_diag > ticks:",
+     "    if False:"),
+    ("first open: one tick too many allowed",
+     "    ticks = int(last - marks[\"open\"]) + 1",
+     "    ticks = int(last - marks[\"open\"]) + 2"),
+    ("first open: the first line's start not checked",
+     "    if first is not None and not first_line_ok(first.text):",
+     "    if False:"),
+    ("first open: whole lines not judged",
+     "    ok, ls = judge_whole(app, usual_keys(app), \"first open:\")\n    oks.append(ok)",
+     "    ok, ls = judge_whole(app, usual_keys(app), \"first open:\")\n    oks.append(True)"),
+    ("first open: the board's clock from the largest delay",
+     "    off = min(r.t1 - t for r, t in st)", "    off = max(r.t1 - t for r, t in st)"),
+    ("first open: no reboot judged",
+     "    if not marks[\"reset\"] <= off <= marks[\"reset\"] + BOOT_MAX_S:",
+     "    if False:"),
+    ("first open: a short time with no host judged",
+     "    if no_host < MIN_NO_HOST_S:", "    if False:"),
+    ("first open: ROM lines taken as the application's",
+     "    rom = [r for r in recs if is_rom(r)]\n    app = [r for r in recs if not is_rom(r)]",
+     "    rom = []\n    app = list(recs)"),
+    ("first open: ROM lines judged", "ROM_JUDGED = False", "ROM_JUDGED = True"),
+    ("first open: the diag flags' bit 6 read",
+     "        v = (int(m.group(1), 16) >> 7) & 1", "        v = (int(m.group(1), 16) >> 6) & 1"),
+    ("first open: the port left open after the reset",
+     "    finally:\n        s.close()\n    return t0", "    finally:\n        pass\n    return t0"),
 ]
 
 
