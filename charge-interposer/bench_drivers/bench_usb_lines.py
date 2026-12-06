@@ -40,7 +40,20 @@ shows, on the board, the parts of that the usb-host checks
      --stop-s, then resume for --resume-s. The stop is judged only if a
      hole in the board's t= sequence overlaps it (the host side filled:
      bench_usb_host.stop_premise), else VOID. Every line read after the
-     stop, those around the hole included, must be whole, as in 1.
+     stop, those around the hole included, must be whole, as in 1, but for
+     spec 8.3's exception (user, 2026-12-06): the USB packet the chip held
+     when the host stopped reading is read first when the host reads again,
+     as a line of its own, and the line after it is whole. Its check form
+     (the charge-interposer reviewer, 2026-12-06, Q1 (a), Q2 (b), Q3 (c)):
+     one broken line may sit at the hole, between the last whole status
+     line before it and the first after it (the port stays open, so the
+     lines the host's own driver buffered come first at the resume, then
+     the chip's packet). It must be a proper prefix of one line the board
+     prints, never parts of two (no line starts inside it, a status or diag
+     line's keys a prefix of its kind's), printable, and end in a bare LF.
+     Its length and bytes are recorded, not judged: 64 bytes is the chip's
+     packet size, and the host cannot tell the packet from the bytes of the
+     same line it read before the stop. Any other broken line FAILs.
 
 That the bridge does not wait while a host stops reading (0 ms, inside the
 2 ms bound) is the usb-host-bridge-cycles check's (bench_usb_host.py
@@ -71,6 +84,11 @@ the smallest). Judged:
   - the first line read starts a line (a status, diag, event, MODE or boot
     line, not a line's tail);
   - every line whole, as in 1.
+Spec 8.3's exception, as in 3: if the first line read is broken and no ROM
+line came before it, it is the packet the chip held from before the open
+(the host stopped reading at the close). It is judged as the held line in
+3 and left out of the three parts above; the line after it must start a
+line.
 VOID: fewer than two status lines read, the board's t=0 not within
 BOOT_MAX_S after the reset (no reboot), or fewer than MIN_NO_HOST_S from
 the boot to the open. RECORDED, NOT JUDGED: the ROM's and the
@@ -133,6 +151,19 @@ BOOT_LINES = (re.compile(r"^Vtrux charge interposer"), re.compile(r"^bitrate \d"
 # the application cannot drop what was printed before it started (the
 # charge-interposer reviewer, 2026-12-06, answer (a))
 ROM_JUDGED = False
+# Spec 8.3's exception (user, 2026-12-06): the USB packet, at most 64 bytes,
+# that the chip holds for the host when the host stops reading is read first
+# when the host reads again, as a line of its own; the line after it is whole.
+# Its check form (the charge-interposer reviewer, 2026-12-06, Q1 (a), Q2 (b),
+# Q3 (c)): the broken line is a proper prefix of one line the board prints,
+# never parts of two, ends in the bare-LF break, and sits at the hole in the
+# t= sequence (usb-lines: after the lines the host's own driver buffered;
+# first-open: the first line read). The 64 bytes are the chip's packet size,
+# which the host cannot measure: the line's length is recorded, not judged.
+RELIEVED = ("cut", "form")
+LINE_STARTS = ("t=", DIAG_START, "[", MODE_START, "Vtrux charge interposer",
+               "bitrate ", "task watchdog", "CAN1 (", "CAN2 (",
+               "vehicle port -> ", "spec 2.3: ")
 
 
 # --- what the host received (pure) -------------------------------------------
@@ -206,29 +237,81 @@ def usual_keys(recs):
             for k, c in counts.items()}
 
 
-def judge_whole(recs, usual, tag):
-    """1 and 3's line checks. -> (ok, lines); ok False on any bad line."""
-    bad = []
-    for r in recs:
-        why = []
-        if r.cr:
-            why.append("a CR (the line end is a bare LF)")
-        if any(c < 0x20 or c > 0x7E for c in r.raw[:-1].replace(b"\r", b"")):
-            why.append("a byte outside printable ASCII")
-        m = STATUS_START.search(r.text, 1)
-        if m:
-            why.append("a status line starts inside it at %d" % m.start())
-        i = r.text.find(DIAG_START, 1)
-        if i > 0:
-            why.append("a diag line starts inside it at %d" % i)
-        k = kind(r.text)
-        if k in usual:
-            sig, want = keys(r.text), usual[k]
-            if len(sig) < len(want) and want[:len(sig)] == sig:
-                why.append("%s line cut: %d of its %d keys" % (k, len(sig),
-                                                              len(want)))
-        if k == "event" and not EVENT_FORM.match(r.text):
-            why.append("event line not in 8.3's form")
+def line_problems(r, usual):
+    """One line's faults as [(code, why)]. The codes "cut" and "form" are
+    the ones spec 8.3's exception relieves the held packet's line of: it may
+    be a line's head (cut, or an event line not in form); every other fault
+    counts on it too."""
+    why = []
+    if r.cr:
+        why.append(("cr", "a CR (the line end is a bare LF)"))
+    if any(c < 0x20 or c > 0x7E for c in r.raw[:-1].replace(b"\r", b"")):
+        why.append(("ascii", "a byte outside printable ASCII"))
+    m = STATUS_START.search(r.text, 1)
+    if m:
+        why.append(("inside", "a status line starts inside it at %d" % m.start()))
+    i = r.text.find(DIAG_START, 1)
+    if i > 0:
+        why.append(("inside", "a diag line starts inside it at %d" % i))
+    k = kind(r.text)
+    if k in usual:
+        sig, want = keys(r.text), usual[k]
+        if len(sig) < len(want) and want[:len(sig)] == sig:
+            why.append(("cut", "%s line cut: %d of its %d keys" % (
+                k, len(sig), len(want))))
+    if k == "event" and not EVENT_FORM.match(r.text):
+        why.append(("form", "event line not in 8.3's form"))
+    return why
+
+
+def is_line_prefix(text):
+    """text is the start of a line the board prints (a status, diag, event,
+    MODE or boot line), whole or cut."""
+    return bool(text) and any(text.startswith(s) or s.startswith(text)
+                              for s in LINE_STARTS)
+
+
+def broken(r, usual):
+    """A line with a fault, one held_problems finds a fault in (not a board
+    line's start, keys not its kind's), or one that is not a whole line of a
+    known kind (first_line_ok)."""
+    return (bool(line_problems(r, usual)) or bool(held_problems(r, usual))
+            or not first_line_ok(r.text))
+
+
+def held_problems(r, usual):
+    """The faults of the line spec 8.3's exception allows (the USB packet
+    the chip held when the host stopped reading, read first as a line of its
+    own): not the start of a board line, a status or diag line whose keys
+    are not a prefix of its kind's usual keys (parts of two lines), or any
+    fault but the relieved ones (a CR included: the break is a bare LF)."""
+    why = [w for c, w in line_problems(r, usual) if c not in RELIEVED]
+    if not is_line_prefix(r.text):
+        why.append("the held line is not the start of a line the board prints")
+    k = kind(r.text)
+    if k in usual:
+        sig, want = keys(r.text), usual[k]
+        if want[:len(sig)] != sig:
+            why.append("the held line's keys are not a prefix of a %s line's" % k)
+    return why
+
+
+def judge_whole(recs, usual, tag, held=None):
+    """1 and 3's line checks. held: the index in recs of the line spec
+    8.3's exception allows, judged by held_problems; None for none. -> (ok,
+    lines); ok False on any bad line."""
+    bad, note = [], []
+    for k_i, r in enumerate(recs):
+        exempt = k_i == held
+        if exempt:
+            why = held_problems(r, usual)
+            if not why:
+                note.append("RECORD %s spec 8.3's held packet: the broken line "
+                            "at %.3f, %d bytes before its line end (not "
+                            "judged), read as a line of its own: %r" % (
+                                tag, r.t1, len(r.raw) - 1, r.raw))
+        else:
+            why = [w for _, w in line_problems(r, usual)]
         if why:
             bad.append("  bad line (%s) at %.3f: %r" % ("; ".join(why), r.t1,
                                                         r.text[:120]))
@@ -242,7 +325,34 @@ def judge_whole(recs, usual, tag):
                                    n_k.get(None, 0), len(bad)))
     if not recs:
         return None, ["VOID %s whole lines: no line received" % tag]
-    return not bad, [head] + bad[:20]
+    return not bad, [head] + note + bad[:20]
+
+
+def held_after_stop(read, after, usual):
+    """usb-lines: the index in after of the line spec 8.3's exception
+    allows, or None. The port stays open through the stop, so the lines the
+    host's own driver buffered before it filled come first at the resume,
+    and the packet the chip held comes after them, at the hole in the t=
+    sequence (the reviewer's Q1 (a)). The hole: the first whole status line
+    whose t= is more than one period after the whole status line before it.
+    The held line is the first broken line between those two status lines;
+    a broken line anywhere else is judged as any line."""
+    def anchor(r):
+        return bool(STATUS_T.match(r.text)) and not broken(r, usual)
+    per = own_period(status_ts(read + after))
+    if per is None:
+        return None
+    prev = [int(STATUS_T.match(r.text).group(1)) for r in read if anchor(r)]
+    prev_t, start = (prev[-1] if prev else None), 0
+    for j, r in enumerate(after):
+        if not anchor(r):
+            continue
+        t = int(STATUS_T.match(r.text).group(1))
+        if prev_t is not None and t - prev_t > per:
+            return next((k for k in range(start, j)
+                         if broken(after[k], usual)), None)
+        prev_t, start = t, j + 1
+    return None
 
 
 def judge_split(recs, n_bursts, tag, split_max=SPLIT_MAX_S,
@@ -397,7 +507,8 @@ def judge_run(chunks, marks, rows):
     met, why = judge_stop(read, after, marks["stop"], marks["resume"])
     lines.append(why)
     if met:
-        ok, ls = judge_whole(after, usual, "after the stop:")
+        ok, ls = judge_whole(after, usual, "after the stop:",
+                             held=held_after_stop(read, after, usual))
         oks.append(ok)
         lines += ls
     else:
@@ -477,16 +588,26 @@ def judge_first_open(chunks, marks, rows, rom_judged=ROM_JUDGED):
     lines.append("first open: the reset at %.3f, the port closed at %.3f, the "
                  "board's boot at %.3f, the open at %.3f (%.1f s with no host)"
                  % (marks["reset"], marks["close"], off, marks["open"], no_host))
+    # spec 8.3's exception: the first line read, if no ROM line came before
+    # it and it is broken, may be the packet the chip held from before the
+    # open (the host stopped reading at the close); judged by held_problems
+    usual = usual_keys(app)
+    hi = 0 if app and app[0] is recs[0] and broken(app[0], usual) else None
+    hl = app[hi] if hi is not None else None
     held = []
     for r, t in st:
+        if r is hl:
+            continue
         if off + t < marks["open"] - HELD_MARGIN_S:
             held.append("  status line printed %.1f s before the open, read at "
                         "%.3f: %r" % (marks["open"] - off - t, r.t1, r.text[:80]))
     for r in app:
+        if r is hl:
+            continue
         if is_boot(r.text):
             held.append("  boot line (printed at the boot, %.1f s before the "
                         "open), read at %.3f: %r" % (no_host, r.t1, r.text[:80]))
-    n_diag = sum(1 for r in app if kind(r.text) == "diag")
+    n_diag = sum(1 for r in app if kind(r.text) == "diag" and r is not hl)
     last = max(r.t1 for r in recs)
     ticks = int(last - marks["open"]) + 1
     if n_diag > ticks:
@@ -498,15 +619,19 @@ def judge_first_open(chunks, marks, rows, rom_judged=ROM_JUDGED):
                  "status line(s) from t=%d, %d diag line(s) of at most %d)"
                  % ("PASS" if ok else "FAIL", len(st), st[0][1], n_diag, ticks))
     lines += held[:20]
-    first = app[0] if app else None
+    # after the held packet's line, the line after it must start a line
+    rest = [r for r in app if r is not hl]
+    first = rest[0] if rest else None
     if first is not None and not first_line_ok(first.text):
         oks.append(False)
-        lines.append("FAIL first open: the first bytes read are not a line's "
-                     "start: %r" % first.text[:120])
+        lines.append("FAIL first open: the first bytes read%s are not a line's "
+                     "start: %r" % (" after the held packet" if hl else "",
+                                    first.text[:120]))
     else:
         oks.append(True)
-        lines.append("PASS first open: the first line read starts a line")
-    ok, ls = judge_whole(app, usual_keys(app), "first open:")
+        lines.append("PASS first open: the first line read%s starts a line" % (
+            " after the held packet" if hl else ""))
+    ok, ls = judge_whole(app, usual_keys(app), "first open:", held=hi)
     oks.append(ok)
     lines += ls
     rl = ("%d ROM or bootloader line(s) read at the open%s" % (
@@ -702,9 +827,12 @@ def _diag(t):
 
 def _synth(n=900, cut_at=None, glue_at=None, hold_at=None, hole=None,
            stop_hole=True, event=None, crlf_at=None, glue_status_at=None,
-           stale=False):
+           stale=False, packet=None, packet_in_buffer=False):
     """A recorded run: one burst a second, a status, a diag and sometimes
-    an event line, the reads stopped at n s for 300 s, resumed for 60 s."""
+    an event line, the reads stopped at n s for 300 s, resumed for 60 s.
+    packet: bytes the chip held when the host side filled, read after what
+    the host's buffer held and before the lines printed after the resume
+    (with packet_in_buffer, among the buffer's lines instead)."""
     chunks, rows = [], []
     reset = 100.0
     hold = b""
@@ -748,7 +876,11 @@ def _synth(n=900, cut_at=None, glue_at=None, hold_at=None, hole=None,
     for t in range(n + 1, n + (121 if stop_hole else 301)):
         held.append(_status(t).encode() + b"\n" + _diag(t).encode()
                     + b"\n")
+        if packet and packet_in_buffer and t == n + 60:
+            held.append(packet)
     chunks.append((reset + n + 300.5, b"".join(held)))
+    if packet and not packet_in_buffer:
+        chunks.append((reset + n + 300.6, packet))
     if stale:
         # the old boot's last status line, read at the open, before the reset
         chunks.append((reset - 0.001, _status(3205).encode() + b"\n"))
@@ -843,17 +975,34 @@ def first_open_self_test(check):
     for label, kw, want in (
             ("a status line printed before the open",
              dict(held=_fstatus(20).encode() + b"\n"), "status line printed"),
-            ("a boot line", dict(held=_BOOT[0].encode() + b"\n"), "boot line"),
+            ("a whole boot line first (not broken, so not the held packet)",
+             dict(held=_BOOT[0].encode() + b"\n"), "boot line"),
+            ("a boot line after the held packet's line",
+             dict(held=b"Vtrux charge int\n" + _BOOT[1].encode() + b"\n"),
+             "boot line"),
+            ("a line's tail after the held packet's line",
+             dict(held=b"Vtrux charge int\n" + tail), "not a line's start"),
+            ("a broken boot line after the ROM's lines",
+             dict(held=b"Vtrux charge int\n", rom=True), "not a line's start"),
             ("a boot line with 'at boot'", dict(held=_BOOT[6].encode() + b"\n"),
              "boot line"),
             ("a diag line held", dict(held=_fdiag(0xC0).encode() + b"\n"),
              "1 Hz tick"),
-            ("a line's tail first", dict(held=tail), "not a line's start"),
+            ("a line's tail first", dict(held=tail), "not the start of a line"),
             ("a 64-byte head glued to the next line", dict(held=head64),
-             "diag line starts inside it")):
+             "diag line starts inside it"),
+            ("a CR on the held line", dict(held=head64 + b"\r\n"), "a CR")):
         rc, lines = judge_first_open(*_synth_first(**kw))
         check(rc == 1 and any(want in ln for ln in lines),
               "first open: %s FAILS (rc %d)" % (label, rc))
+    for label, kw in (("a broken boot line", dict(held=b"Vtrux charge int\n")),
+                      ("a 64-byte diag head", dict(held=head64 + b"\n")),
+                      ("a 90-byte diag head",
+                       dict(held=_fdiag(0xC0).encode()[:90] + b"\n"))):
+        rc, lines = judge_first_open(*_synth_first(**kw))
+        check(rc == 0 and any("spec 8.3's held packet" in ln for ln in lines),
+              "first open, 8.3 exception: %s read first as a line of its own "
+              "PASSES and is recorded (rc %d)" % (label, rc))
     rc, lines = judge_first_open(*_synth_first(rom=True))
     check(rc == 0 and any(ln.startswith("RECORD first open: 5 ROM") for ln in lines),
           "first open: ROM lines recorded, not judged (rc %d)" % rc)
@@ -931,6 +1080,38 @@ def self_test():
         rc, lines = judge_run(*_synth(**kw))
         check(rc == 1 and any(want in ln for ln in lines),
               "%s FAILS (rc %d)" % (label, rc))
+    # spec 8.3's exception: the packet the chip held, read as a line of its own
+    head = b"diag st=1 build=7f197bfd up=9"
+    rc, lines = judge_run(*_synth(packet=head + b"\n"))
+    check(rc == 0 and any("spec 8.3's held packet" in ln for ln in lines),
+          "8.3 exception: a held head at the hole, a line of its own, PASSES "
+          "and is recorded (rc %d)" % rc)
+    p76 = b"diag st=1 build=" + b"7" * 60
+    rc, lines = judge_run(*_synth(packet=p76 + b"\n"))
+    check(rc == 0 and any("76 bytes before its line end (not judged)" in ln
+                          for ln in lines),
+          "8.3 exception: a 76-byte held line PASSES, its length recorded, "
+          "not judged (rc %d)" % rc)
+    for label, kw, want in (
+            ("a held head glued to the next line", dict(packet=head),
+             "status line starts inside it"),
+            ("two lines glued at the hole",
+             dict(packet=b"diag st=1 bu" + b"t=1105s state=MON\n"),
+             "status line starts inside it"),
+            ("two diag lines' parts glued at the hole",
+             dict(packet=b"diag st=1 up=9 bok=1\n"), "keys are not a prefix"),
+            ("a line's tail at the hole", dict(packet=b"7bfd up=9 bok=1 sa=1\n"),
+             "not the start of a line"),
+            ("an empty line at the hole", dict(packet=b"\n"),
+             "not the start of a line"),
+            ("a held head with a CR", dict(packet=head + b"\r\n"), "a CR"),
+            ("a broken line among the host buffer's lines",
+             dict(packet=head + b"\n", packet_in_buffer=True), "diag line cut"),
+            ("a second broken line after the held one",
+             dict(packet=head + b"\n", cut_at=1230), "diag line cut")):
+        rc, lines = judge_run(*_synth(**kw))
+        check(rc == 1 and any(want in ln for ln in lines),
+              "8.3 exception: %s FAILS (rc %d)" % (label, rc))
     rc, lines = judge_run(*_synth(event=(95, "[95] MONITOR      charge a=1 b=-2 c=3")))
     check(rc == 0, "a well-formed event line passes (rc %d)" % rc)
     rc, lines = judge_run(*_synth(n=300))
@@ -982,18 +1163,18 @@ def main():
 
 
 MUTANTS = [
-    ("a CR accepted", "        if r.cr:\n            why.append",
-     "        if False:\n            why.append"),
+    ("a CR accepted", "    if r.cr:\n        why.append",
+     "    if False:\n        why.append"),
     ("a cut line not seen",
-     "            if len(sig) < len(want) and want[:len(sig)] == sig:",
-     "            if False:"),
-    ("a glued status line not seen",
-     "        m = STATUS_START.search(r.text, 1)", "        m = None"),
-    ("a glued diag line not seen",
-     "        i = r.text.find(DIAG_START, 1)", "        i = -1"),
-    ("the event form not checked",
-     "        if k == \"event\" and not EVENT_FORM.match(r.text):",
+     "        if len(sig) < len(want) and want[:len(sig)] == sig:",
      "        if False:"),
+    ("a glued status line not seen",
+     "    m = STATUS_START.search(r.text, 1)", "    m = None"),
+    ("a glued diag line not seen",
+     "    i = r.text.find(DIAG_START, 1)", "    i = -1"),
+    ("the event form not checked",
+     "    if k == \"event\" and not EVENT_FORM.match(r.text):",
+     "    if False:"),
     ("a split line not seen",
      "    split = [r for r in recs if r.t1 - r.t0 > split_max]",
      "    split = []"),
@@ -1034,8 +1215,8 @@ MUTANTS = [
      "    if first is not None and not first_line_ok(first.text):",
      "    if False:"),
     ("first open: whole lines not judged",
-     "    ok, ls = judge_whole(app, usual_keys(app), \"first open:\")\n    oks.append(ok)",
-     "    ok, ls = judge_whole(app, usual_keys(app), \"first open:\")\n    oks.append(True)"),
+     "    ok, ls = judge_whole(app, usual_keys(app), \"first open:\", held=hi)\n    oks.append(ok)",
+     "    ok, ls = judge_whole(app, usual_keys(app), \"first open:\", held=hi)\n    oks.append(True)"),
     ("first open: the board's clock from the largest delay",
      "    off = min(r.t1 - t for r, t in st)", "    off = max(r.t1 - t for r, t in st)"),
     ("first open: no reboot judged",
@@ -1051,6 +1232,38 @@ MUTANTS = [
      "        v = (int(m.group(1), 16) >> 7) & 1", "        v = (int(m.group(1), 16) >> 6) & 1"),
     ("first open: the port left open after the reset",
      "    finally:\n        s.close()\n    return t0", "    finally:\n        pass\n    return t0"),
+    # spec 8.3's exception (user, 2026-12-06)
+    ("8.3 exception: the held line relieved of every fault",
+     "    why = [w for c, w in line_problems(r, usual) if c not in RELIEVED]",
+     "    why = []"),
+    ("8.3 exception: the held line's start not checked",
+     "    if not is_line_prefix(r.text):\n        why.append(\"the held line",
+     "    if False:\n        why.append(\"the held line"),
+    ("8.3 exception: the held line's keys not checked",
+     "        if want[:len(sig)] != sig:", "        if False:"),
+    ("8.3 exception: an empty line taken as a line's start",
+     "    return bool(text) and any(", "    return any("),
+    ("8.3 exception: every broken line taken as the held one",
+     "        exempt = k_i == held", "        exempt = True"),
+    ("8.3 exception: the held line's place at the hole not checked",
+     "        if prev_t is not None and t - prev_t > per:",
+     "        if prev_t is not None:"),
+    ("8.3 exception: the held line searched past the hole",
+     "            return next((k for k in range(start, j)",
+     "            return next((k for k in range(0, len(after))"),
+    ("8.3 exception: not applied after the stop",
+     "                             held=held_after_stop(read, after, usual))",
+     "                             held=None)"),
+    ("first open, 8.3 exception: a held line taken after a ROM line",
+     " app and app[0] is recs[0] and broken(", " app and broken("),
+    ("first open, 8.3 exception: a whole first line taken as the held one",
+     " app and app[0] is recs[0] and broken(app[0], usual) else None",
+     " app and app[0] is recs[0] else None"),
+    ("first open, 8.3 exception: not applied",
+     "    hl = app[hi] if hi is not None else None", "    hi = hl = None"),
+    ("first open, 8.3 exception: the next line's start not checked",
+     "    rest = [r for r in app if r is not hl]\n    first = rest[0] if rest else None",
+     "    rest = [r for r in app if r is not hl]\n    first = None"),
 ]
 
 
