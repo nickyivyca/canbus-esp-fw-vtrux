@@ -84,6 +84,10 @@ size_t s_len = 0;
 bool s_inflight = false;
 int64_t s_inflight_us = 0;
 bool s_need_zlp = false;
+// The consumer's: the last data byte handed to the FIFO ('\n' before any),
+// and whether a line break goes before the next data (conTick()).
+uint8_t s_last_sent = '\n';
+bool s_need_break = false;
 
 void conHand(int64_t now) {
   usb_serial_jtag_ll_txfifo_flush();
@@ -109,8 +113,37 @@ void conTick(void*) {
       if (!s_reading.load(std::memory_order_relaxed)) {
         // A host took the packet that waited: it reads again. What is still
         // queued was printed while no host read, so it is dropped.
+        //
+        // THE HELD PACKET (spec 8.3's one exception, user 2026-12-06). The
+        // packet that waited may be data: the last packet handed before the
+        // host stopped, part of a line whose rest the stop dropped. The S3
+        // cannot drop a packet already in the serial IN endpoint (EP1)
+        // without taking the whole USB device off the bus (ESP-IDF v5.4.2,
+        // soc/esp32s3/register/soc/usb_serial_jtag_struct.h and
+        // hal/esp32s3/include/hal/usb_serial_jtag_ll.h, as the S3 TRM's
+        // register list):
+        // - EP1_CONF has 3 bits only: WR_DONE (write-only, commits the
+        //   packet), SERIAL_IN_EP_DATA_FREE (read-only, 0 after WR_DONE
+        //   until the host reads the packet) and SERIAL_OUT_EP_DATA_AVAIL
+        //   (read-only). No clear, abort or reset bit for EP1.
+        // - IN_EP1_ST (state, wr_addr, rd_addr) is read-only.
+        // - JFIFO_ST's IN_FIFO_RESET and OUT_FIFO_RESET are the JTAG FIFO's.
+        // - MEM_CONF.USB_MEM_PD powers down the USB RAM, not the endpoint's
+        //   state: the endpoint still sends a packet of the old length.
+        // - Only a reset of the whole peripheral, SYSTEM
+        //   PERIP_RST_EN1.USB_DEVICE_RST (usb_serial_jtag_ll_reset_register),
+        //   empties EP1. It clears the device's USB address too, so the host
+        //   loses the device and its open port, and JTAG goes. Clearing
+        //   USB_PAD_ENABLE or the D+ pull-up is a disconnect, the same.
+        // - The LL header has no other EP1 call: write_txfifo, txfifo_flush
+        //   (WR_DONE) and txfifo_writable.
+        // So the host reads that packet first, and a line break goes before
+        // the next data, so the fragment is a line of its own and the line
+        // after it is whole. None if the last data byte handed was already
+        // '\n': the host's stream then ends at a line's end.
         conDropQueued();
         s_need_zlp = false;
+        s_need_break = s_last_sent != '\n';
         s_reading.store(true, std::memory_order_release);
       }
     } else {
@@ -136,10 +169,25 @@ void conTick(void*) {
   const bool reading = s_reading.load(std::memory_order_relaxed);
   if (queued > 0 && reading && taken_now) {
     uint8_t pkt[USJ_EP_BYTES];
-    const uint32_t n = queued < USJ_EP_BYTES ? queued : USJ_EP_BYTES;
-    for (uint32_t i = 0; i < n; i++) pkt[i] = s_ring[(tail + i) % s_ring_bytes];
-    const uint32_t sent = usb_serial_jtag_ll_write_txfifo(pkt, n);
-    s_tail.store(tail + sent, std::memory_order_release);
+    // The line break after a held fragment, first in the packet: "\r\n",
+    // con_println()'s end, or "\n" alone if the fragment ended with '\r'.
+    uint32_t brk = 0;
+    if (s_need_break) {
+      if (s_last_sent != '\r') pkt[brk++] = '\r';
+      pkt[brk++] = '\n';
+    }
+    const uint32_t room = USJ_EP_BYTES - brk;
+    const uint32_t n = queued < room ? queued : room;
+    for (uint32_t i = 0; i < n; i++) {
+      pkt[brk + i] = s_ring[(tail + i) % s_ring_bytes];
+    }
+    const uint32_t sent = usb_serial_jtag_ll_write_txfifo(pkt, brk + n);
+    if (sent > 0) s_last_sent = pkt[sent - 1];
+    // A break cut short is sent again from what s_last_sent now is.
+    if (sent >= brk) {
+      s_need_break = false;
+      s_tail.store(tail + (sent - brk), std::memory_order_release);
+    }
     s_need_zlp = sent == USJ_EP_BYTES;
     conHand(now);
   } else if (s_need_zlp && queued == 0) {

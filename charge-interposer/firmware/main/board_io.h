@@ -39,8 +39,13 @@
 //   first sends a zero-length packet, the probe, which no host shows to its
 //   reader. So what waits in the FIFO for a host that stopped is the probe,
 //   or at most one packet of output handed to the FIFO within one tick
-//   after the host's last read. That packet stays: the S3's serial FIFO has
-//   no reset (soc/esp32s3/register/soc/usb_serial_jtag_struct.h).
+//   after the host's last read. That packet stays: the S3's serial IN
+//   endpoint has no reset short of resetting the whole USB device
+//   (board_io.cpp gives the registers). It is spec 8.3's one exception
+//   (user, 2026-12-06): the host reads it first when it reads again, and
+//   the feed sends a line break before the next line, so the fragment is a
+//   line of its own and the line after it is whole. No break if the last
+//   byte sent was already '\n'; "\n" alone if it was '\r'.
 // - The zero-length packet that ends a transfer whose last packet was a
 //   full 64 bytes is the feed's: when the host has taken it and the ring is
 //   empty. That is the rule usb_zlp.h coded before (charge-interposer
