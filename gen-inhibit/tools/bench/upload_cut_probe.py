@@ -29,9 +29,12 @@ Rows (each PASS or FAIL; REC is recorded, not judged):
            the child died by SIGKILL; for powercut, the output read back off, then on.
   boot     after the cut: a new boot; elf_sha256 the image it ran before (--image), not
            --other; mode 0; for kill, reset_reason SW. For powercut the reset reason is REC.
-  other    the full upload of --other answered 200 or 303, and the next boot runs --other.
-  back     the full upload of --image answered 200 or 303, and the next boot runs --image,
-           mode 0.
+  other    after the full upload of --other, a new boot runs --other: the device installed
+           and booted it.
+  back     after the full upload of --image, a new boot runs --image, mode 0.
+  reply    REC: each full upload's reply (its status line, or how the connection ended).
+           Row 27 judges the device's state, not the reply (Q27, user, 2026-12-06): the
+           device starts its restart before it sends the 303, so a slow link can lose it.
   W14      REC: the longest ACK stall of each full upload (ota_failpaths_bench's judge).
 Refused (exit 2, nothing sent) unless the page answers, in mode 0, running --image's
 elf_sha256, and --other's differs. Exit 0 every row passes, 1 a row fails, 2 refused.
@@ -223,28 +226,28 @@ def await_boot(before, t_event, a, rec_list):
 
 
 def full_upload(path, label, before, a, rec):
-    """A full upload of path and the next boot: (rows, the boot's read or None)."""
+    """A full upload of path and the next boot: (rows, the boot's read or None). The row is
+    judged on the device's state alone; the reply is recorded (Q27, user, 2026-12-06)."""
     data = open(path, "rb").read()
     want = IMG.read_desc(data)["elf_sha256"]
     host, port = host_port()
     try:
         up = FP.run_kind("full", data, host, port)
-    except OSError as e:
-        rec[label] = {"error": "%s: %s" % (type(e).__name__, e)}
-        return [(label, False, "the upload of %s: %s" % (os.path.basename(path), e))], None
-    jr = FP.judge(up, (0.0, 0.0), 2.0)
-    up.pop("samples", None)
+        jr = FP.judge(up, (0.0, 0.0), 2.0)
+        up.pop("samples", None)
+    except OSError as e:        # the device's state is still read, and judged
+        up, jr = {"error": "%s: %s" % (type(e).__name__, e), "epoch_end": time.time()}, []
     rec[label] = {"upload": up, "judge": [list(r) for r in jr]}
-    st = up.get("status") or ""
-    took = st.split(" ")[1:2] in (["200"], ["303"])
+    reply = up.get("status") or up.get("end") or up.get("error")
     rows = [("W14", None, "%s: %s" % (label, d)) for r, _, d in jr if r == "W14"]
+    rows.append(("reply", None, "%s: the upload of %s: %s" % (label, os.path.basename(path), reply)))
     after, why, br = await_boot(before, up.get("epoch_end", time.time()), a, rec.setdefault("boots", []))
     pg = after[0] if after else {}
-    ok = took and after is not None and pg.get("elf_sha256") == want
+    ok = after is not None and pg.get("elf_sha256") == want
     if label == "back":
         ok = ok and pg.get("mode") == 0
-    rows.append((label, ok, "upload of %s: %s; next boot: %s; runs %s... (want %s...), mode %s"
-                 % (os.path.basename(path), st or up.get("end"), why if after is None else "seen",
+    rows.append((label, ok, "upload of %s (reply recorded: %s); next boot: %s; runs %s... (want %s...), mode %s"
+                 % (os.path.basename(path), reply, why if after is None else "seen",
                     str(pg.get("elf_sha256"))[:8], want[:8], pg.get("mode"))))
     return rows, after
 
