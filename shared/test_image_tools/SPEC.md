@@ -43,8 +43,12 @@ the same tools rather than a copy.
 - **I4. Image check** checks a build against its image's json: the checks
   the image component's SPEC asks of that image.
 - **I5. Flash** goes through the shared flasher (`shared/bench`), to the
-  board's own port only, never another board's. Who may flash under a hand
-  take is `shared/bench` SPEC section 8's.
+  board's own port only, never another board's. It writes only the files
+  of the row, each at its own offset. It never erases the whole chip and
+  never writes outside those files, because `wican_test_images` W10 (the
+  WiCAN's settings survive) rests on it (gen-inhibit reviewer,
+  2026-12-05). Who may flash under a hand take is `shared/bench` SPEC
+  section 8's.
 
 ## 3. Changes
 
