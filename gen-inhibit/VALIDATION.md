@@ -1116,6 +1116,13 @@ was read as a logger on the truck dropping frames).
   the overflow size is the multipart preamble length, which the uploading
   client chooses, so it varies by browser and tool rather than being a
   property of the firmware.
+- **The success reply is recorded, not judged:** user, Q27, 2026-12-06.
+  In row 27's chain run of 2026-12-06 (`gen-inhibit-bench_20261206T001101_f6f3`),
+  one upload after a power cut was taken, and the device then ran the new
+  image, but no reply reached the client. The handler starts its 2 s restart
+  timer before it sends the 303, so a slow link can lose the reply. The
+  device's state is what row 27 needs. Unlike 9.3's refusal, a lost success
+  reply leaves nothing wrong on the device.
 - **Status:** validated.
 
 ### 9.3 OTA is refused while armed

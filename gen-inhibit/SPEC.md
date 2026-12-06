@@ -2003,7 +2003,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | receive-error self-disarm is reported | host mock-HAL | 7, C2a |
 | quiesce: INHIBIT and PASSIVE -> OBSERVE -> back, under traffic | bench + host mock-HAL | 8, D5 |
 | OTA refused (403) while armed in any non-OFF mode; accepted when OFF; `offset > 4000` rejected; arm refused when the bus will not come up | bench (OTA) + host mock-HAL (rest) | 3, 9.3, D6 |
-| **a power cut during an OTA upload** (*added 2026-11-30, user*): the 12 V is cut while an upload is being written; at the next power-on the device boots the image it ran before, and a later upload takes | bench | 9.1, 9.2 |
+| **a power cut during an OTA upload** (*added 2026-11-30, user*): the 12 V is cut while an upload is being written; at the next power-on the device boots the image it ran before, and a later upload takes: the device installs and boots the uploaded image. The upload's reply is recorded, not judged (Q27, user, 2026-12-06) | bench | 9.1, 9.2 |
 | OBSERVE is listen-only **in hardware**: with the WiCAN as the only node able to ACK, the transmitter sees ACK errors; with the WiCAN in RESPOND, it does not. `tx_ok=0` is not evidence | bench (framework rework) | 3, D7 |
 | PASSIVE: never a `0x051` from the device (witness), diag present, would-transmit count matches the VCM frames the witness saw while would-be-live, every release and trip reported as in INHIBIT | host differential + bench | 3.1, B1 |
 | no other transmitter: SLCAN commands on TCP, UART and websocket do nothing to the bus; `can_send()` refused while owned | host mock-HAL + bench | 3.2, A3 |
