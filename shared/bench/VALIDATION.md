@@ -206,6 +206,20 @@ fat-fingering things. simplicity is generally better."
   because a case's process descends from the runner that holds the bench
   (K7). A board reset by such a case is identified again before the next
   case, as after a cycle at entry.
+- **A case may turn the output on in a run that keeps it off** (user,
+  2026-12-05, in the charge-interposer reviewer's session). The interposer
+  sets the WiCAN's power per case, as gen-inhibit does, but its normal
+  state is off: the WiCAN takes part only in the cases that need it, such
+  as the jammer's and the vehicle-side bus-off case. The user preferred
+  this to keeping the WiCAN powered and held in its ROM loader between
+  cases, which is checked only at a run's start and end: a WiCAN reset
+  during the run would boot gen-inhibit's app and could acknowledge on the
+  vehicle segment. The run's end reads the output off as before, so the
+  supply's idle state does not change. A case that leaves the output on
+  did not run the steps it was written to run, so it cannot PASS, and the
+  runner turns the output off so that the next case starts with the
+  boards unpowered (the gen-inhibit reviewer's suggestion; user,
+  2026-12-05).
 - **Status:** validated.
 
 ### K8a. The service turns the output off itself

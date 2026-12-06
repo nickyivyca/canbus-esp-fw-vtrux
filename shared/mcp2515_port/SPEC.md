@@ -49,10 +49,14 @@ Requirements are numbered M1 to M14. The numbers are stable.
   wait. A failed step reports which step failed, and the port stays down.
   The port reports itself up only after the read-back.
 - **M4. Teardown and mode changes.** A teardown first aborts the chip's
-  pending transmissions (CANCTRL ABAT), because the chip changes mode only
-  once no transmission is pending (DS20001801J s10.0). A frame already on
-  the wire completes. Then the teardown puts the chip into configuration
-  mode, where it neither transmits nor acknowledges, in a bounded wait, and
+  pending transmissions (CANCTRL ABAT). The abort clears the transmit
+  requests of the frames that wait, so that none stays set in
+  configuration mode, and so that the mode change does not depend on how
+  a chip treats waiting requests (DS20001801J s10.0; C17, 2026-12-05). A
+  frame already on the wire completes, or fails and is not retried
+  (changed 2026-12-05, user). Then the teardown puts the chip into
+  configuration mode, where it neither transmits nor acknowledges, in a
+  bounded wait, and
   clears both rings. The port counts as discarded at the teardown the
   frames each ring held and each frame in a transmit buffer that did not
   complete (M9) (changed 2026-12-03, user). A mode change is a teardown,
@@ -75,27 +79,24 @@ Requirements are numbered M1 to M14. The numbers are stable.
   buffer's TXREQ and TXnIF bits, so keeping the buffers fed costs one SPI
   transaction per pass.
 - **M7. Transmit order.** The port leaves every transmit buffer's TXP
-  priority equal, so the chip chooses among waiting buffers by buffer
-  number, not by load order (DS20001801J p15 s3.2):
-  - **Frames of the same identifier leave in the order they were sent.**
-    The chip never holds two frames of one identifier at once. A frame
-    whose identifier is in any transmit buffer stays at the head of the
-    ring, and nothing behind it is loaded, until that buffer is free. A
-    buffer whose frame is being abandoned (M8) holds its identifier until
-    the outcome is known. The age bound (M8) still applies to the waiting
-    frame.
-  - **Frames of different identifiers can leave out of load order,** only
-    while two or more loaded frames wait in the chip at once, so a frame
-    can be overtaken only by frames loaded while it waits in a buffer.
-  - The port counts the service passes in which the hold stopped the
-    loading, and the frames it stopped at least once (M9).
+  priority equal, so the chip sends the highest-numbered waiting buffer
+  first (DS20001801J p15 s3.2). The port requests a buffer only while
+  every lower-numbered buffer is free, and it requests the
+  highest-numbered buffer that meets this. A buffer whose frame is being
+  abandoned (M8) is not free until its outcome is read. So the port never
+  requests a buffer above one that waits, as errata DS80000179H item 1
+  requires, and frames leave in the order they were sent. A frame that
+  loses arbitration or meets an error retries in its buffer, and the
+  frames behind it wait (changed 2026-12-05, user: the same-identifier
+  hold and its counters deleted).
 - **M8. The transmit age bound.** A frame is sent only if it was sent to
   the port at most the bound before; the bound counts from the frame's
   stamp (M5), not from when it was loaded into a buffer:
   - a frame at the head of the ring past the bound is discarded and
     counted as aged;
   - a frame in a transmit buffer past the bound is abandoned: the port
-    clears its TXREQ. A frame already on the wire then completes, so the
+    clears its TXREQ. A frame already on the wire then completes, or
+    fails and is not retried (changed 2026-12-05, user), so the
     port waits for the longest frame, an error frame and the interframe
     space at the bit rate (183 bit times, with margin for the SPI read),
     before it reads TXnIF. Set, the frame was sent late and is counted as
@@ -119,7 +120,6 @@ Requirements are numbered M1 to M14. The numbers are stable.
   - frames aged in the ring, frames failed in a buffer (M8, unexplained
     ones included), frames sent late and unexplained buffers. A frame
     counts in at most one of refused, aged and failed;
-  - the hold's passes and frames (M7);
   - bus errors: each change of the error flags, other than the overrun
     flags;
   - bus-off as a level and as a count of entries;
@@ -153,7 +153,8 @@ Requirements are numbered M1 to M14. The numbers are stable.
   - otherwise it touches nothing.
 
   The abort clears every pending TXREQ. A frame already on the wire
-  completes. The chip stays in its mode: in normal mode it still
+  completes, or fails and is not retried (changed 2026-12-05, user). The
+  chip stays in its mode: in normal mode it still
   acknowledges frames on its bus through the restart (charge-interposer
   spec 2.3). The next bring-up's SPI reset (M3) clears the abort bit. The
   stop reports whether the port was set up, the TXREQ bits before the
