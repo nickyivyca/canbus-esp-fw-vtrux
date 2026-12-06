@@ -16,7 +16,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 #   b_only  test only: no deadline timer
 # The project name is the image's name, so it says NOT FOR VEHICLE (SPEC T14):
 # it is the .bin's name and the app description's project_name, which the
-# identity answer (V, N) and the banner print, and from which ../tools/ judge
+# identity answer (V, N) and the banner print, and from which ../../test_image_tools/ judge
 # the variant. The names must match x2_image.json.
 set(SLCAN_SPI_TEST_STOP "none" CACHE STRING "test-only stop variant: none, a_only or b_only")
 if(SLCAN_SPI_TEST_STOP STREQUAL "none")

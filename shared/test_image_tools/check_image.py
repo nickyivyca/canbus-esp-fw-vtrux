@@ -1,31 +1,38 @@
-"""Checks one built X2 test image against its image folder's x2_image.json.
+"""Checks one built test image against its image folder's json.
 
-TEST EQUIPMENT. Shared harness of x2_test_images (owner: the testers, the
-gen-inhibit reviewer's ruling of 2026-11-12), generic over the image folder
-and its variants: everything image-specific is in <image>/x2_image.json.
+TEST EQUIPMENT. Shared harness of shared/test_image_tools (SPEC I4; owner:
+the testers, SPEC I7), generic over the image folder and its variants:
+everything image-specific is in the image's json, and everything
+board-specific in boards.json (SPEC I2). The image's json is the one
+data_file of boards.json found in the folder: x2_image.json for an X2
+image (x2_test_images), wican_image.json for a WiCAN image
+(wican_test_images).
 
     python3.13 -B check_image.py IMAGE_DIR VARIANT [--build-dir DIR]
 
-IMAGE_DIR is an image folder (jammer/, slcan_spi/, ...); VARIANT one of its
-x2_image.json variants; the build is IMAGE_DIR/build/VARIANT unless
+IMAGE_DIR is an image folder (x2_test_images/jammer/, ...); VARIANT one of
+its json's variants; the build is IMAGE_DIR/build/VARIANT unless
 --build-dir names another. Exit 0 PASS, 1 FAIL, 2 REFUSED (nothing checked:
-no x2_image.json, an unknown variant, a build file missing).
+no image json or more than one, a json that names no board, a board with
+no entry in boards.json, a json not that board's data_file, a chip not the
+board's, an unknown variant, a build file missing).
 
 The variant is judged from the image, never from the argument (the
 reviewer's ruling, after shared/tools R20): the app descriptor's
-project_name must be exactly one variant's project_name in x2_image.json,
-and that variant must be the one offered. So a stop_a_only image offered as
+project_name must be exactly one variant's project_name in the json, and
+that variant must be the one offered. So a stop_a_only image offered as
 the jammer FAILs, and a name ESP-IDF cut at 31 characters matches nothing.
 
 The checks (each names what it rests on):
   app_image        the .bin parses, its checksum and SHA-256 match
                    (shared/tools vtrux_build.image)
-  chip             the image's chip id is x2_image.json's chip
+  chip             the image's chip id is the json's chip (which is the
+                   board's)
   project_name     exactly one variant's name; names fit the 31-character
                    descriptor field
   variant          the image's variant is the one offered
   not_for_vehicle  if the image is NOT FOR VEHICLE: the name says so
-                   (x2_test_images SPEC T8, T14)
+                   (x2_test_images SPEC T8, T14; wican_test_images W3)
   strings          every required_strings entry is in the .bin
   elf_hash         the .elf's SHA-256 is the descriptor's (shared/tools R1)
   elf_symbols      the ELF's symbol table reads, holds over 100 symbols and
@@ -36,6 +43,9 @@ The checks (each names what it rests on):
   config           every required_config value in the build's
                    config/sdkconfig.json
   build_metadata   project_description.json names the same project
+
+Until 2026-12-05 this was shared/x2_test_images/tools/check_image.py, for
+X2 images only (user, 2026-12-05: the tools move here).
 """
 
 import argparse
@@ -47,10 +57,10 @@ import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 # The same checkout's shared tooling: one shared/main commit holds both.
-sys.path.insert(0, os.path.join(HERE, "..", "..", "tools"))
+sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 from vtrux_build.image import AppImage, ImageError  # noqa: E402
 
-DATA_FILE = "x2_image.json"
+BOARDS_FILE = os.path.join(HERE, "boards.json")
 NAME_MAX = 31           # esp_app_desc_t.project_name is 32 bytes with its NUL
 SYMBOLS_MIN = 100
 
@@ -59,14 +69,60 @@ class Refused(Exception):
     """Nothing was checked."""
 
 
+def load_boards():
+    """boards.json's entries, {board: entry} (SPEC I2). Raises Refused."""
+    try:
+        with open(BOARDS_FILE, encoding="utf-8") as f:
+            raw = json.load(f)
+    except (OSError, ValueError) as e:
+        raise Refused("%s: %s" % (BOARDS_FILE, e))
+    return {k: v for k, v in raw.items() if not k.startswith("_")}
+
+
+def data_file(image_dir, boards=None):
+    """The image's json: the one boards.json data_file in image_dir.
+    Raises Refused for none or more than one."""
+    boards = boards if boards is not None else load_boards()
+    names = sorted({b["data_file"] for b in boards.values()})
+    have = [n for n in names if os.path.isfile(os.path.join(image_dir, n))]
+    if len(have) != 1:
+        raise Refused("%s holds %s of the image jsons %s, not exactly one"
+                      % (image_dir, " and ".join(have) or "none",
+                         " ".join(names)))
+    return have[0]
+
+
+def board_of(data, boards=None):
+    """The boards.json entry of a load_data() result."""
+    boards = boards if boards is not None else load_boards()
+    return boards[data["board"]]
+
+
 def load_data(image_dir):
-    """x2_image.json, validated. Raises Refused."""
-    path = os.path.join(image_dir, DATA_FILE)
+    """The image's json, validated, its board checked against boards.json
+    (SPEC I2: an image with no board, or a board with no entry, is refused
+    before anything runs). Raises Refused."""
+    boards = load_boards()
+    name = data_file(image_dir, boards)
+    path = os.path.join(image_dir, name)
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except (OSError, ValueError) as e:
         raise Refused("%s: %s" % (path, e))
+    board = data.get("board") if isinstance(data, dict) else None
+    if not isinstance(board, str) or not board:
+        raise Refused("%s names no board" % path)
+    entry = boards.get(board)
+    if entry is None:
+        raise Refused("%s: board %r has no entry in %s" % (path, board,
+                                                           BOARDS_FILE))
+    if entry["data_file"] != name:
+        raise Refused("%s: board %s's images hold %s, not %s"
+                      % (path, board, entry["data_file"], name))
+    if data.get("chip") != entry["chip"]:
+        raise Refused("%s: chip %r, but board %s is %s"
+                      % (path, data.get("chip"), board, entry["chip"]))
     variants = data.get("variants")
     if not isinstance(data.get("image"), str) or not isinstance(variants, dict) \
             or not variants:
@@ -187,7 +243,8 @@ def check(image_dir, variant, build_dir=None):
     data = load_data(image_dir)
     if variant not in data["variants"]:
         raise Refused("no variant %r in %s; the variants are: %s"
-                      % (variant, DATA_FILE, " ".join(data["variants"])))
+                      % (variant, data_file(image_dir),
+                         " ".join(data["variants"])))
     if build_dir is None:
         build_dir = os.path.join(image_dir, "build", variant)
     paths = build_paths(build_dir)
@@ -215,7 +272,8 @@ def check(image_dir, variant, build_dir=None):
           "image %r -> variant %s%s" % (
               app.project_name, found or "NONE (matches no variant)",
               "; names over %d characters in %s: %s"
-              % (NAME_MAX, DATA_FILE, " ".join(long_names)) if long_names else ""))
+              % (NAME_MAX, data_file(image_dir), " ".join(long_names))
+              if long_names else ""))
     r.add("variant", found == variant,
           "image is %s, offered as %s" % (found, variant))
 

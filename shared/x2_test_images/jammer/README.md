@@ -10,7 +10,7 @@ demand: gen-inhibit's bus-off runs (spec 11, the armed bus-off run) and the
 12.4 error-frame row at the trip threshold.
 
 It never sends a CAN frame. CAN1's TWAI driver is not in the image, so the
-controller is never started (`../tools/check_image.py` checks the ELF for
+controller is never started (`../../test_image_tools/check_image.py` checks the ELF for
 it). At boot the MCP2515 (CAN2) is sent the SPI RESET instruction, which
 puts it in configuration mode, where it neither transmits nor ACKs; its
 CANSTAT is read back and printed in the banner.
@@ -26,7 +26,7 @@ passed the bench checks below (SPEC T8).
 Build variants are CMake options (shared/tools R20), listed in
 `vtrux_build.json`. Each has its own project name, which is the image's
 name, its `.bin`'s name and its app descriptor's `project_name`.
-`../tools/` judges the variant from that name, never from what a caller
+`../../test_image_tools/` judges the variant from that name, never from what a caller
 says (gen-inhibit reviewer, 2026-11-12). ESP-IDF cuts `project_name` at 31
 characters without an error, so `CMakeLists.txt` stops a configure whose
 name is longer.
@@ -139,7 +139,7 @@ the port before any image runs.
 |---|---|
 | `CMakeLists.txt` | the ESP-IDF project; the variant option and its project name |
 | `vtrux_build.json` | the shared tooling's project data (shared/tools R22, R31): the three variants |
-| `x2_image.json` | what `../tools/` checks in a build of this image: each variant's project name and whether it may be pinned, the banner strings, the forbidden TWAI symbols, the required symbols and config values |
+| `x2_image.json` | what `../../test_image_tools/` checks in a build of this image: each variant's project name and whether it may be pinned, the banner strings, the forbidden TWAI symbols, the required symbols and config values |
 | `sdkconfig.defaults`, `sdkconfig` | the options, and the full configuration generated from them (regenerate with `idf.py -B build/jammer reconfigure` after deleting `sdkconfig`) |
 | `dependencies.lock` | the Component Manager's lock: the board at its tag |
 | `main/` | the app: start-up, console, MCP2515 reset; see `main/README.md` |
@@ -161,8 +161,8 @@ A dev build, for the builder's own bench work (SPEC T7):
 The image is `build/<variant>/<project name>.bin`.
 
 A build to archive, and to pin when it is from a tag:
-`../tools/archive.py build . <variant> --builder "<role>"` (see
-`../tools/README.md`). It is pinnable only from a worktree of its own,
+`../../test_image_tools/archive.py build . <variant> --builder "<role>"` (see
+`../../test_image_tools/README.md`). It is pinnable only from a worktree of its own,
 detached at a shared tag, with a clean tree.
 
 ## Host tests
