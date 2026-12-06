@@ -98,5 +98,11 @@ dependencies:
   # compile on 5.4.1 and the baseline's prebuilt Arduino libraries were built
   # on 5.4.2. Exact, so a shell exported for the wrong IDF stops at the
   # dependency check, not partway through the compile.
+  # A CHANGE OF THIS VERSION RE-READS board_io.cpp: its console drives the
+  # S3's USB Serial/JTAG at register level through ESP-IDF's LL header
+  # (hal/usb_serial_jtag_ll.h), written against v5.4.2 (the HAL ruling of
+  # 2026-10-16: one file that uses the HAL, naming the versions its build
+  # links, with a pointer beside the version pin; charge-interposer
+  # reviewer, 2026-12-05).
   idf:
     version: "5.4.2"
