@@ -22,7 +22,7 @@ dependencies:
       git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
       path: shared/can_port
       type: git
-    version: 90b97ec38ffec4f80baecbc8416e153d21547746
+    version: f913ec2864bb9667b69e6097e5c298f943fecb7b
   vtrux/debug_logs:
     component_hash: 4720f983a978f36005220c8d1c5df0e83843852bf0f740e65eebaab69bbefbe0
     dependencies: []
@@ -30,7 +30,7 @@ dependencies:
       git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
       path: shared/debug_logs
       type: git
-    version: 90b97ec38ffec4f80baecbc8416e153d21547746
+    version: f913ec2864bb9667b69e6097e5c298f943fecb7b
   vtrux/diag:
     component_hash: 80e1f2569f10358b03ad2b664821575d2b1f1bad551c325ce77c7c8cd9ee9c1e
     dependencies:
@@ -43,7 +43,7 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: 90b97ec38ffec4f80baecbc8416e153d21547746
+    version: f913ec2864bb9667b69e6097e5c298f943fecb7b
   vtrux/restart_guard:
     component_hash: c8788d5510280438cf18e2484e7cbbf03b7013eecc2912bbf62983bd1ff98e7b
     dependencies:
@@ -56,7 +56,7 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: 90b97ec38ffec4f80baecbc8416e153d21547746
+    version: f913ec2864bb9667b69e6097e5c298f943fecb7b
   vtrux/twai_port:
     component_hash: e18de43e5c5197aa96ee78e761959eb1f5942a514a0e81fede484959cc0585ee
     dependencies:
@@ -69,9 +69,9 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: 90b97ec38ffec4f80baecbc8416e153d21547746
+    version: f913ec2864bb9667b69e6097e5c298f943fecb7b
   vtrux/web_ota:
-    component_hash: e8328fac5f748816f197c2d5da04bbdf7d6dcda78d5647979e58c5cf4a41cb6e
+    component_hash: c7275a1e84e04808f631bdd6c75b7d98cd43aeb364558b66c87e91326037cbac
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -79,9 +79,9 @@ dependencies:
       git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
       path: shared/web_ota
       type: git
-    version: 90b97ec38ffec4f80baecbc8416e153d21547746
+    version: f913ec2864bb9667b69e6097e5c298f943fecb7b
   vtrux/wican:
-    component_hash: fe5e86887aadeb73947d3bf6523b3c803f6930bb291b7212357c726d3d36d1f6
+    component_hash: 51c3854e22e16c4c49b460be991e9651ff8c6c281d41857d7c8e1d4ac568e620
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -91,7 +91,7 @@ dependencies:
       git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
       path: shared/wican
       type: git
-    version: 90b97ec38ffec4f80baecbc8416e153d21547746
+    version: f913ec2864bb9667b69e6097e5c298f943fecb7b
   vtrux/wican_v3:
     component_hash: 3d88a14f344477840e9bf524fc117cf19befadea7ecf6e086a9492243ca19548
     dependencies:
@@ -103,7 +103,7 @@ dependencies:
       type: git
     targets:
     - esp32c3
-    version: 90b97ec38ffec4f80baecbc8416e153d21547746
+    version: f913ec2864bb9667b69e6097e5c298f943fecb7b
 direct_dependencies:
 - idf
 - vtrux/can_port
@@ -114,6 +114,6 @@ direct_dependencies:
 - vtrux/web_ota
 - vtrux/wican
 - vtrux/wican_v3
-manifest_hash: 90e06546afd19ced3d3fc8696ac7c1e91a25a75f441e8e8424f191f906e13758
+manifest_hash: a26d3d1e29e54fd7315fc6cd41bd46213cdc208bfbc8a25724da9cafbd0d3bdb
 target: esp32c3
 version: 2.0.0
