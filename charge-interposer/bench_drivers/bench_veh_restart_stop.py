@@ -18,8 +18,9 @@ wrap). Both are built beforehand by `bench_coredump_readback.py build`
 THE RIG. Nothing acknowledges on the vehicle segment: the PCAN, the
 witness, is listen-only (in a process of its own, rx_proc.ProcReader), the
 Kvaser's link is taken down and read back (an up kvaser_usb link
-acknowledges), and the WiCAN is unpowered with its USB unplugged (the
-run's wican_mode off). The Innomaker, normal on the charger segment, sends
+acknowledges), and the WiCAN is unpowered and not on USB (the bench
+supply's output off between checks: spec 9, "The WiCAN during interposer
+bench runs"). The Innomaker, normal on the charger segment, sends
 STREAM_ID (extended, source address 0xC0: a valid charger frame) at
 CHG_RATE fps, which puts the vehicle port in normal mode, and the board
 bridges it toward the vehicle (spec 2.3, "To normal mode"). With nothing
