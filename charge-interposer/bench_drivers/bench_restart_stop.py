@@ -27,7 +27,9 @@ USB chip reset delays them 0.4-0.9 s.
 
 Phase NOACK (M12's abort): the Innomaker, the charger segment's only other
 node, is LISTEN-ONLY, so nothing acknowledges there. The PCAN, normal and
-acknowledging on CAN1, sends VEH_ID at VEH_RATE fps, which the board
+acknowledging on CAN1, sends VEH_ID at VEH_RATE fps (the Kvaser's link,
+brought up and read back at the check's start, acknowledges it: can1_acker;
+a send that fails makes the check VOID: stream_fault), which the board
 bridges toward the charger (spec 2.3: frames still cross toward the charger
 while the vehicle port listens), so the MCP2515 always has a frame it
 retries. Once it is error passive, each retry ends in a passive error flag,
@@ -380,6 +382,35 @@ def mapped(rows):
     return None if f is None else sorted(f(d) for d in dev)
 
 
+def can1_acker(run, kvaser_link, faults):
+    """The vehicle stream needs a node on CAN1 that acknowledges it: the PCAN
+    sends it, and the board's vehicle port listens after the boot (spec
+    2.3). The Kvaser's link is brought up here and read back, never left to
+    the check before (kvaser_link: an ACK check brings it up). Found in
+    bench_pair_f8de242a: loop-pass ended with the link down, so the
+    watchdog's phase NOACK had nothing on CAN1 to acknowledge the stream
+    (10573 sends failed, no boot seen on CAN1). -> True, or False with the
+    fault added to faults (the check is VOID)."""
+    t0 = time.time()
+    try:
+        run.note("kvaser link (acknowledging the vehicle stream): %s"
+                 % kvaser_link.set_link(True))
+    except kvaser_link.LinkError as e:
+        faults.append(kvaser_link.link_void(e, t0, time.time()))
+        return False
+    return True
+
+
+def stream_fault(sent, failed):
+    """The vehicle stream's premise: the PCAN's every send accepted. A failed
+    send means nothing acknowledged the stream on CAN1. -> fault text, or
+    None."""
+    if failed:
+        return ("vehicle stream: %d of %d sends failed: nothing acknowledged it on CAN1"
+                % (failed, sent + failed))
+    return None
+
+
 def flash(run, esp, port, baud, folder, erase):
     import bench_boot_reset_fixture as brf
     with open(os.path.join(folder, "flasher_args.json"), encoding="utf-8") as f:
@@ -467,6 +498,9 @@ def bench(a):
             faults.append("the crash-a fixture was not flashed")
             raise RuntimeError("flash")
         time.sleep(CYCLE_S)            # it crashes once after the flash's reset
+        import kvaser_link
+        if not can1_acker(run, kvaser_link, faults):
+            raise RuntimeError("kvaser")
         bus = MR.open_innomaker(500000)[0]
         gs = bus.gs_usb
         pc = U.Rx(U.open_pcan(True), "pcan")
@@ -535,6 +569,9 @@ def bench(a):
                 f.write("send %.6f %d\n" % (t, ok))
         run.note("vehicle stream: %d sent, %d failed; Innomaker error frames %d (noack), "
                  "%d (ack)" % (veh.sent, veh.failed, rx.err, ech.err))
+        f = stream_fault(veh.sent, veh.failed)
+        if f:
+            faults.append(f)
         run.note("phase NOACK: %d cycles run, %d counted live (at least %d; at most %d "
                  "repeated)" % (len(marks_n), counted_n, a.cycles, MAX_EXTRA))
         noack = [(w,) + judge_noack(w, chg) for w in windows(marks_n, can1, stamped)]
@@ -562,6 +599,54 @@ def bench(a):
 
 
 # ---- self-test ----------------------------------------------------------------
+def acker_self_test(check, bench_fn):
+    """can1_acker and stream_fault on fakes, and bench_fn's source: the
+    acknowledger brought up before the vehicle stream starts, and the
+    stream's premise applied. Shared with bench_watchdog.py."""
+    import inspect
+
+    class FakeKv(object):
+        class LinkError(RuntimeError):
+            pass
+
+        def __init__(self, fail=False):
+            self.calls, self.fail = [], fail
+
+        def set_link(self, up, **kw):
+            self.calls.append(up)
+            if self.fail:
+                raise self.LinkError("read back not UP")
+            return "kvaser link up (fake)"
+
+        def link_void(self, e, t0, t1):
+            return "kvaser link: %s" % e
+
+    class FakeRun(object):
+        def __init__(self):
+            self.lines = []
+
+        def note(self, s):
+            self.lines.append(s)
+    kv, fr, fl = FakeKv(), FakeRun(), []
+    ok = can1_acker(fr, kv, fl)
+    check(ok is True and kv.calls == [True] and not fl
+          and any("kvaser link" in s for s in fr.lines),
+          "can1_acker: the link brought up, read back and noted -> %s %s %s"
+          % (ok, kv.calls, fl))
+    kv, fl = FakeKv(fail=True), []
+    ok = can1_acker(FakeRun(), kv, fl)
+    check(ok is False and kv.calls == [True] and len(fl) == 1,
+          "can1_acker: a LinkError is a fault -> %s %s" % (ok, fl))
+    check(stream_fault(26586, 0) is None, "stream_fault: every send accepted, no fault")
+    check(stream_fault(16243, 10573) is not None, "stream_fault: failed sends are a fault")
+    check(stream_fault(100, 1) is not None, "stream_fault: one failed send is a fault")
+    src = inspect.getsource(bench_fn)
+    i_ack, i_veh = src.find("can1_acker(run, kvaser_link, faults)"), src.find("VehSender(")
+    check(0 <= i_ack < i_veh, "bench: the acknowledger brought up before the vehicle stream")
+    check("stream_fault(veh.sent, veh.failed)" in src and "faults.append(f)" in src,
+          "bench: the vehicle stream's premise applied")
+
+
 def self_test():
     bad = 0
 
@@ -748,6 +833,9 @@ def self_test():
           and overall(np_c + n_ok, a_ok, need=2) == "VOID",
           "overall: need 2, one counted hard or crash window, VOID")
     check(overall(n_ok + n_ok, a_ok, need=2) == "PASS", "overall: need 2, two counted, PASS")
+    # the CAN1 acknowledger and the stream's premise (bench_pair_f8de242a's
+    # watchdog: the Kvaser left down by loop-pass)
+    acker_self_test(check, bench)
     print("\nbench_restart_stop --self-test: %s" % ("all checks OK" if not bad
                                                    else "%d FAILED" % bad))
     return 1 if bad else 0
@@ -827,6 +915,23 @@ MUTANTS = [
      "    return phase(\"noack\", tap, cycles, None, MAX_EXTRA)"),
     ("phase: the counts not passed to repeat", "    return repeat(cycles, extra, one, counts)",
      "    return repeat(cycles, extra, one, None)"),
+    # the CAN1 acknowledger (bench_pair_f8de242a's watchdog)
+    ("acker: the link not brought up",
+     "        run.note(\"kvaser link (acknowledging the vehicle stream): %s\"\n"
+     "                 % kvaser_link.set_link(True))", "        pass"),
+    ("acker: the link brought down", "kvaser_link.set_link(True))", "kvaser_link.set_link(False))"),
+    ("acker: a LinkError ignored",
+     "        faults.append(kvaser_link.link_void(e, t0, time.time()))\n        return False",
+     "        return True"),
+    ("stream: failed sends ignored", "    if failed:\n        return (\"vehicle stream",
+     "    if False:\n        return (\"vehicle stream"),
+    ("stream: one failed send passes", "    if failed:\n        return (\"vehicle stream",
+     "    if failed > 1:\n        return (\"vehicle stream"),
+    ("bench: no acknowledger",
+     "        if not can1_acker(run, kvaser_link, faults):\n            raise RuntimeError(\"kvaser\")",
+     "        pass"),
+    ("bench: the stream's premise not applied", "        f = stream_fault(veh.sent, veh.failed)",
+     "        f = None"),
 ]
 
 

@@ -37,7 +37,10 @@ The looptime image answers "looptime stall: ms=<ms>" before the stall
 (firmware/README.md, "looptime") and prints "looptime t=..." once a second.
 
 Each cycle, in each phase (NOACK, then ACK, as bench_restart_stop.py sets
-up the Innomaker, the PCAN and the vehicle stream):
+up the Innomaker, the PCAN and the vehicle stream; the Kvaser's link is
+brought up first to acknowledge the stream, RS.can1_acker, and a stream
+send that fails makes the check VOID, RS.stream_fault; bench_pair_f8de242a,
+where loop-pass had left it down):
   0 s          a USB-Serial-JTAG chip reset (run_scenario's reset_board()),
                boot B1: the hard window (reset -> B1), the can-fail;
   LONG_AT      "S2500": the long window (the command -> boot B2);
@@ -356,6 +359,9 @@ def bench(a):
         if not RS.flash(run, esp, a.port, a.baud, os.path.abspath(a.image), erase=False):
             faults.append("the looptime image was not flashed")
             raise RuntimeError("flash")
+        import kvaser_link
+        if not RS.can1_acker(run, kvaser_link, faults):
+            raise RuntimeError("kvaser")
         bus = MR.open_innomaker(500000)[0]
         gs = bus.gs_usb
         pc = U.Rx(U.open_pcan(True), "pcan")
@@ -426,6 +432,9 @@ def bench(a):
                 fh.write("send %.6f %d\n" % (t, ok))
         run.note("vehicle stream: %d sent, %d failed; Innomaker error frames %d (noack), "
                  "%d (ack)" % (veh.sent, veh.failed, rx.err, ech.err))
+        f = RS.stream_fault(veh.sent, veh.failed)
+        if f:
+            faults.append(f)
         run.note("phase NOACK: %d cycles run, %d counted live (at least %d; at most %d "
                  "repeated)" % (len(marks_n), counted_n, a.cycles, RS.MAX_EXTRA))
         if len(marks_n) < MIN_CYCLES or len(marks_a) < MIN_CYCLES:
@@ -695,6 +704,9 @@ def self_test():
           "cycles noack: at most MAX_EXTRA repeats -> %d run" % len(none[0]))
     check(len(ack_c[0]) == 3 and all(x["long"] is not None for x in ack_c[0]),
           "cycles ack: no premise, n cycles")
+    # the CAN1 acknowledger and the stream's premise, as bench_restart_stop's
+    # (bench_pair_f8de242a: the Kvaser left down by loop-pass)
+    RS.acker_self_test(check, bench)
     print("\nbench_watchdog --self-test: %s" % ("all checks OK" if not bad
                                                else "%d FAILED" % bad))
     return 1 if bad else 0
@@ -774,6 +786,12 @@ MUTANTS = [
      "        if lw[\"boot\"] is not None:", "        if lw[\"verdict\"] == \"PASS\":"),
     ("long: the ack window from the answer, not the Backtrace line",
      "    w[\"start\"] = p[0] if p else None", "    w[\"start\"] = ans[0]"),
+    # the CAN1 acknowledger (bench_pair_f8de242a: the Kvaser left down by loop-pass)
+    ("bench: no acknowledger",
+     "        if not RS.can1_acker(run, kvaser_link, faults):\n            raise RuntimeError(\"kvaser\")",
+     "        pass"),
+    ("bench: the stream's premise not applied", "        f = RS.stream_fault(veh.sent, veh.failed)",
+     "        f = None"),
 ]
 
 
