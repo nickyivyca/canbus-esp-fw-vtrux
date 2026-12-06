@@ -308,12 +308,13 @@ hb_test_inputs() {
       ;;
     # Spec 8.3's event-line form. The test #includes main.cpp itself (to
     # reach its static reportEvents() and core without a src change), so
-    # main.cpp is NOT listed; built WITH serial, into the capturing Serial
-    # of Arduino.h, which only HOST_SERIAL_CAPTURE compiles in.
+    # main.cpp is NOT listed; built WITH serial, through board_io.h's
+    # console, which board_io_host.cpp (globbed above) captures. Until the
+    # Arduino removal (spec 9) the capture was Arduino.h's Serial, under
+    # -DHOST_SERIAL_CAPTURE=1, retired with it.
     test_event_layout)
       HB_T_SRCS+=("${ports[@]}" "$fw/machine.cpp")
       HB_T_OBJS+=("${port_objs[@]}" "${diag_objs[@]}")
-      HB_T_DEFS+=(-DHOST_SERIAL_CAPTURE=1)
       ;;
     # L2 is the whole bridge: main.cpp itself, both ports and the core.
     # Built with INTP_NO_SERIAL so it is the TRUCK image's code path --

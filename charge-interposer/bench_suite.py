@@ -293,6 +293,9 @@ MADHOUSE_MUTANTS = [
     ("hold-cadence-gate-mutation", ["bash", "harness_checks/hold_cadence_gate_mutation.sh"]),
     ("rx-order-prefix-control", ["bash", "harness_checks/rx_order_prefix_control.sh"]),
     ("switch-discard-witness", ["@python", "harness_checks/switch_discard_witness.py"]),
+    # 2026-12-05: host_bridge's board_io.h stand-in (the Arduino removal,
+    # spec 9), its test shown able to fail
+    ("board-io-host-mutations", ["@python", "harness_checks/board_io_host_mutations.py"]),
     ("monitor-6h-diff-canfail", ["@python", "harness_checks/monitor_6h_diff.py", "--can-fail"]),
     ("monitor-6h-diff-corrupt-pin", ["@python", "harness_checks/monitor_6h_diff.py", "--corrupt-pin"]),
 ]
@@ -336,6 +339,9 @@ SELF_TESTS = [
     # 2026-12-05 (PST), the reviewer's item B: spec 9 "Bridge watchdog"
     # (watchdog)
     "bench_watchdog",
+    # 2026-12-05 (PST), the reviewer's item 3 for the Arduino removal: spec
+    # 8.3 on the board's ESP-IDF console (usb-lines)
+    "bench_usb_lines",
 ]
 # Bench drivers whose --can-fail runs their self-test against each of their
 # MUTANTS (script_can_fail.py), run locally (test_script_coverage).
@@ -382,6 +388,9 @@ CAN_FAILS = [
     "bench_loop_pass",
     # 2026-12-05 (PST), watchdog (spec 9 "Bridge watchdog"; item B)
     "bench_watchdog",
+    # 2026-12-05 (PST), usb-lines (spec 8.3 on the ESP-IDF console; the
+    # Arduino removal's item 3)
+    "bench_usb_lines",
 ]
 # A can-fail's timeout when it is not CAN_FAIL_TIMEOUT_S. bench_vport's ran
 # past 3600 s in run 69d8 (2026-11-21) after 83 of its 149 mutants: about
@@ -1550,6 +1559,25 @@ def bench(settings):
              "--out", "{outdir}",
              "--baseline-dir", "{outdir}/../usb-host-bridge-absent"],
             timeout_s=3 * 3600),
+        # spec 8.3 on the board's console from the Arduino removal (spec 9;
+        # the charge-interposer reviewer's item 3 for the pair with the
+        # implementor's 5dfdf3b6, 2026-12-05): every line whole while
+        # reading, no stall at a burst's end (the driver's zero-length
+        # packet), whole lines lost when the reads stop; serial_attached
+        # recorded. 900 s reading, a 300 s stop, 60 s after: about 21 min
+        bpy("usb-lines", "bench_usb_lines.py",
+            ["--port", "{serial_port}", "--out", "{outdir}/usb_lines"],
+            timeout_s=3600),
+        # spec 8.3's drop for the lines printed before a host first opens
+        # the port (the charge-interposer reviewer, 2026-12-06): a reset
+        # with the port closed at once, 22.8 s with no host, 30 s of reads;
+        # no status, boot or extra diag line printed before the open
+        # arrives, every line whole; ROM and bootloader lines recorded, not
+        # judged (reviewer, 2026-12-06, answer (a)). About 1 min
+        bpy("usb-first-open", "bench_usb_lines.py",
+            ["--port", "{serial_port}", "--case", "first-open",
+             "--out", "{outdir}/usb_first_open"],
+            timeout_s=600),
         Check("brownout-cold-boot", ["-"], skip=(
             "spec 10 hardware mechanics, 'reset and brownout': a power cycle "
             "or brownout needs hands (no-hands sheet, DEFERRED)")),

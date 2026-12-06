@@ -732,8 +732,11 @@ def bench(a, canfail):
 
 
 # ---- self-test ------------------------------------------------------------------------
-MAIN = ("#include <Arduino.h>\n\nstatic void x() {\n}\n\n" + SETUP
-        + "  // logging\n  Serial.begin(115200);\n}\n\nvoid loop() {\n}\n")
+# The product main.cpp's form since the Arduino removal (spec 9): board_io.h
+# for the console, setup() and loop() called from app_task.cpp's "bridge"
+# task (until 2026-12-05, Arduino.h and Serial.begin()).
+MAIN = ("#include \"board_io.h\"\n\nstatic void x() {\n}\n\n" + SETUP
+        + "  // logging\n  interposer::con_begin(2048);\n}\n\nvoid loop() {\n}\n")
 SDK = ("CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH=y\n# CONFIG_ESP_COREDUMP_CHECK_BOOT is not set\n"
        + NOOV_OLD + "\nCONFIG_X=y\n")
 
@@ -786,7 +789,7 @@ pc             0x40379d4a          0x40379d4a <panic_abort+22>
 ---------- ---------------- -------- ----------------
 0x3fcf2c58    fixture_crash        1             x/y
 
-==================== THREAD 3 (TCB: 0x3fcf1234, name: 'loopTask') =====================
+==================== THREAD 3 (TCB: 0x3fcf1234, name: 'bridge') =====================
 #0  0x4200b000 in intp_fixture_crash_trap () at /x/y.c:1
 #1  0x4037c1d5 in vPortTaskWrapper (pxCode=0x0, pvParameters=0x0) at /x/port.c:139
 
@@ -928,7 +931,7 @@ def self_test():
     check(judge_read(0, REPORT_A.replace("#4  0x4200a1c3 in intp_fixture_crash_task",
                                          "#4  0x4200a1c3 in %s" % B), A, B)[0] == "FAIL",
           "a backtrace naming both fails")
-    check(judge_read(0, REPORT_A.replace("name: 'fixture_crash'", "name: 'loopTask'"), A, B)[0]
+    check(judge_read(0, REPORT_A.replace("name: 'fixture_crash'", "name: 'bridge'"), A, B)[0]
           == "FAIL", "another crashed task fails")
     check(judge_read(0, REPORT_A.replace(DUMP_END, "x"), A, B)[0] == "FAIL",
           "a report with no end fails")

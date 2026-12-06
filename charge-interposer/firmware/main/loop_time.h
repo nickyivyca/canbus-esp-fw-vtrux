@@ -7,10 +7,10 @@
 // the last print, with the causes of the pass that set it:
 //
 //   pass  from loop()'s entry to its return: the pass itself.
-//   gap   from one loop() entry to the next: the pass, Arduino's loopTask
-//         around it, and any time the task was not running. A task watchdog
-//         fed once per pass, as loopTask feeds it before each loop() call,
-//         sees this interval, not the pass.
+//   gap   from one loop() entry to the next: the pass, the bridge task's
+//         loop around it (app_task.cpp), and any time the task was not
+//         running. A task watchdog fed once per pass, as loop() feeds it at
+//         its start, sees this interval, not the pass.
 //
 // A gap is recorded at the start of the pass after it, with the causes of
 // the pass it holds. Causes are bits the loop sets while the pass runs;
