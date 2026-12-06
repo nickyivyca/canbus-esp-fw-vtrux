@@ -109,6 +109,14 @@ in the supply's hardware (user, 2026-11-29).
     reads that back, with no setpoint, no on and no settle. At each case's
     entry and at its end it reads the output back as off. Its record says
     so (added 2026-11-30, user).
+  - In such a run, a case that needs a board on the supply powered may
+    turn the output on itself, at the setpoint and current limit its suite
+    gives it: off, setpoint and limit, on, each read back and settled, as
+    at a run's start. Before it ends, it turns the output off and reads
+    that back. Which cases may do this is each suite's, in committed code.
+    If the read at a case's end finds the output on, the runner turns it
+    off and reads that back, and the case cannot PASS. Before the next
+    case, the runner identifies the boards again (added 2026-12-05, user).
   - If the measured voltage has not settled within the tolerance 3 s after
     the output turns on, the output is turned off and read back, and the
     caller gets an error. No fault latches. The tolerance is in the
