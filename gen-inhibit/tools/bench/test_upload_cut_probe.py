@@ -9,18 +9,24 @@ restart into it), and restarts on /system_reboot with reset_reason SW or on a po
 POWERON. Its faults, one per case, each of which the probe must FAIL:
   boot_partial   the next boot after a cut runs the partly uploaded image
   refuse_upload  a whole upload answered 403, no restart
-  bad_status     a whole upload answered 500, then a restart into it anyway
   upload_noop    a whole upload answered 200, then a restart on the old image
+  noreply_noop   a whole upload closed with no reply, then a restart on the old image
   no_reboot      /system_reboot does nothing
   panic_reason   the reboot after the kill reports reset_reason PANIC
   armed_back     the boot after the upload back comes up in mode 3
   reject_early   the cut's upload closed after its head, so the cut never comes (the
                  full uploads after it are taken, so only the cut row can fail it)
   supply_on      (powercut) the supply's off reads back on
+Two faults the probe must PASS, with the reply recorded and not judged (row 27 under Q27,
+user, 2026-12-06: the device's state is judged, not the upload's reply):
+  no_reply       a whole upload closed with no reply, then a restart into it (the shape of
+                 chain run f6f3's C1 run 1)
+  bad_status     a whole upload answered 500, then a restart into it anyway
 Both kinds PASS on the good device. The refusals (exit 2, nothing uploaded): the device in
 mode 3, running another image, --other the same image, --at outside (0, 1). A supply refusal
 at the cut is reported to the runner (report_refusal) and exits 1.
---mutants: copies of the probe with one check removed; each must fail a case.
+--mutants: copies of the probe with one check removed, or with the reply judged again (the
+check before Q27); each must fail a case.
 
     python3.13 -B test_upload_cut_probe.py [--mutants]
 """
@@ -147,6 +153,10 @@ def handler_for(dev):
                 dev.active -= 1
                 return
             dev.active -= 1
+            if dev.fault in ("no_reply", "noreply_noop"):
+                self.close_connection = True    # taken, but no reply reaches the client
+                dev.boot("SW", new if dev.fault == "no_reply" else None)
+                return
             if dev.fault == "refuse_upload":
                 self.reply(403, b"refused")
                 return
@@ -273,11 +283,22 @@ def suite(target):
                                                                               ("power_up", 12.0, 0.2)],
               sup.calls)
         for kind, fault in (("kill", "boot_partial"), ("powercut", "boot_partial"),
-                            ("kill", "refuse_upload"), ("kill", "bad_status"), ("kill", "upload_noop"),
+                            ("kill", "refuse_upload"), ("kill", "upload_noop"),
+                            ("powercut", "noreply_noop"),
                             ("kill", "no_reboot"), ("kill", "panic_reason"), ("kill", "armed_back"),
                             ("kill", "reject_early"), ("powercut", "supply_on")):
             rc, rec, dev, sup = case(P, tmp, kind, fault)
             check("%s: FAIL on %s" % (kind, fault), rc == 1, (rc, rec and rec["rows"]))
+        # the reply is recorded, not judged (Q27): an upload installed and booted passes
+        for kind, fault, want in (("powercut", "no_reply", "fin"), ("kill", "bad_status", " 500")):
+            rc, rec, dev, sup = case(P, tmp, kind, fault)
+            r = rows_of(rec)
+            replies = [x[2] for x in (rec or {}).get("rows", []) if x[0] == "reply"]
+            check("%s: PASS on %s (installed and booted)" % (kind, fault),
+                  rc == 0 and r.get("other") and r.get("back"), (rc, rec and rec["rows"]))
+            check("%s: %s's reply recorded, not judged" % (kind, fault),
+                  len(replies) == 2 and all(want in x for x in replies) and r.get("reply") is None,
+                  replies)
         # refusals: nothing uploaded
         for label, kw in (("mode 3", {"mode": 3}), ("another image", {"running": "ab" * 32}),
                           ("--other the same", {"other": image(0x11)}), ("--at 1.5", {"at": 1.5})):
@@ -296,9 +317,11 @@ MUTANTS = [
      'ok = pg.get("mode") == 0'),
     ("kill reason", 'ok = ok and pg.get("reset_reason") == "SW"', 'ok = ok'),
     ("kill child", 'ok = bool(st.get("reached")) and rc == -signal.SIGKILL', 'ok = True'),
-    ("upload status", 'took = st.split(" ")[1:2] in (["200"], ["303"])', 'took = True'),
-    ("upload elf", 'ok = took and after is not None and pg.get("elf_sha256") == want',
-     'ok = took and after is not None'),
+    ("reply judged", 'ok = after is not None and pg.get("elf_sha256") == want',
+     'ok = (up.get("status") or "").split(" ")[1:2] in (["200"], ["303"]) and after is not None '
+     'and pg.get("elf_sha256") == want'),
+    ("upload elf", 'ok = after is not None and pg.get("elf_sha256") == want',
+     'ok = after is not None'),
     ("back mode", 'ok = ok and pg.get("mode") == 0\n', 'ok = ok\n'),
     ("off read back", 'off_ok = (rec["off"]["read_back"] or {}).get("on") is False', 'off_ok = True'),
 ]
