@@ -60,6 +60,27 @@ is the check's to report: report_refusal() writes refusal_file, and the
 runner then records each of the check's results NOT-RUN with the refusal's
 text (check_refusal()).
 
+AN OFF RUN'S CHECKS (DEVICES-SPEC K8: the off-run bullet of 2026-11-30 and
+the case-on bullet of 2026-12-05; the charge-interposer reviewer's
+acceptance of the design, 2026-12-06):
+  end_read  after each bench check's judge, before its results are
+           recorded, whatever its verdict: the output read back off. Found
+           on, it is turned off and read back, and the check cannot PASS:
+           the engine makes each PASS result ERROR and adds an ERROR result
+           "supply-end" (a FAIL stays FAIL). A read or an off that fails
+           stops the bench. Until 2026-12-06 the runner had no read at an
+           off-run check's end, though K8's off-run bullet asked for one.
+  CaseOn   a check whose Check.supply is model.CaseOn(volts, amps) may turn
+           the output on itself: VTRUX_SUPPLY's plan carries its setpoint
+           and "case_on": true, and it calls client.power_up() and, before
+           it ends, client.output(False). At the run's start each CaseOn's
+           setpoint is checked against the service's absolute limits (K3,
+           from hello); one above them stops the bench before the start
+           hooks.
+  identify after every CaseOn check, and after any check whose end read
+           found the output on, the next entry returns "identify" and the
+           engine identifies the boards again before that check.
+
 RULES: each is switched off by a mutant in tests/test_run_supply.py, which
 must then fail.
 """
@@ -68,7 +89,7 @@ import json
 import os
 
 from ..supply import client as SC
-from .model import SupplyPlan, SuiteError, plan_problems
+from .model import CaseOn, SupplyPlan, SuiteError, plan_problems
 from .record import stamp
 
 SETTING = "supply"
@@ -81,7 +102,10 @@ RULES = {k: True for k in (
     "start_stops", "entry_cycle", "entry_own", "restore", "mismatch",
     "entry_stops", "entry_first", "off_entry", "resume", "resume_stops", "end_off",
     "end_line", "lost_skip", "journal", "check_env", "check_refusal",
-    "hello_masked", "cycles_after", "dirty_entry", "dirty_group")}
+    "hello_masked", "cycles_after", "dirty_entry", "dirty_group",
+    # the off run's checks (2026-12-06)
+    "off_end", "end_not_pass", "end_stops", "case_on_env", "case_on_limits",
+    "off_identify")}
 
 
 def config(settings):
@@ -215,11 +239,37 @@ class RunSupply:
             ok, r = self._power_up("start", self.plan)
         return None if ok else "supply at the run's start: %s" % r
 
+    def case_on_limits(self, checks):
+        """At the run's start, after start(): None, or the text the bench
+        stops with when a CaseOn's setpoint is above the service's
+        absolute limits (K3, from hello). checks: [(name, model.Check)]."""
+        if not self.plan.off or not RULES["case_on_limits"]:
+            return None
+        ab = (self.hello or {}).get("absolute") or {}
+        over = []
+        for name, c in checks:
+            s = getattr(c, "supply", "keep")
+            if not isinstance(s, CaseOn):
+                continue
+            if not isinstance(ab.get("volts"), (int, float)) or \
+                    not isinstance(ab.get("amps"), (int, float)):
+                return "supply at the run's start: the service gave no " \
+                    "absolute limits (K3) to check %s against" % name
+            if s.volts > ab["volts"] or s.amps > ab["amps"]:
+                over.append("%s (%s)" % (name, s.text()))
+        if over:
+            return "supply at the run's start: CaseOn above the service's " \
+                "absolute limits %.2f V, %.3f A (K3): %s" % (
+                    ab["volts"], ab["amps"], ", ".join(over))
+        return None
+
     def entry(self, check, name):
         """Before a bench check (a model.Check, named name): (kind, text).
         kind is "ok", "cycled", "restored" (the engine identifies the boards
-        again), "not-run" (that check is NOT-RUN with text; outside an off
-        run the boards are identified again) or "stop" (the bench stops with
+        again), "identify" (an off run, after a CaseOn check or an end read
+        that found the output on: the engine identifies the boards again),
+        "not-run" (that check is NOT-RUN with text; outside an off run the
+        boards are identified again) or "stop" (the bench stops with
         text)."""
         at = "entry %s" % name
         if self.plan.off:
@@ -229,6 +279,9 @@ class RunSupply:
             if not ok:
                 return "stop", "supply at %s: %s" % (at, r)
             if not r.get("on"):
+                if self.dirty and RULES["off_identify"]:
+                    by, self.dirty = self.dirty, None
+                    return "identify", "after %s" % by
                 return "ok", ""
             ok2, r2 = self._off(at)
             if not ok2:
@@ -282,6 +335,39 @@ class RunSupply:
         self.own, self.in_force = False, self.plan
         return "not-run", "supply not in force at entry (%s); cycled to %s" \
             % (r, self.plan.text())
+
+    def end_read(self, check, name):
+        """After a bench check's judge, before its results are recorded,
+        whatever its verdict (a model.Check, named name): (kind, text).
+        Outside an off run always ("ok", ""). In an off run the output is
+        read back off: "ok"; found on, turned off and read back: "on" (the
+        check cannot PASS); a read or an off that fails: "stop". A CaseOn
+        check, and any check that left the output on, marks the run, so
+        the next entry returns "identify"."""
+        if not self.plan.off or not RULES["off_end"]:
+            return "ok", ""
+        at = "end %s" % name
+        if isinstance(getattr(check, "supply", "keep"), CaseOn):
+            self._mark(name)
+        ok, r = self._call(at, "read", self.client.live_read)
+        if not ok:
+            self._mark(name)
+            return "stop", "supply at %s: %s" % (at, r)
+        if not r.get("on"):
+            return "ok", ""
+        self._mark(name)
+        seen = json.dumps(_reading(r), sort_keys=True)
+        ok2, r2 = self._off(at)
+        if not ok2:
+            return "stop", "supply at %s: on at the check's end in an off run " \
+                "(%s), and the off failed: %s" % (at, seen, r2)
+        return "on", ("supply on at the check's end in an off run (%s); "
+                      "turned off and read back (DEVICES-SPEC K8)" % seen)
+
+    def _mark(self, name):
+        self.dirty = name
+        if self.rec is not None:
+            self.rec.event("supply-dirty", check=name)
 
     def after(self, check, name):
         """After a bench check that ran (a model.Check, named name),
@@ -378,12 +464,18 @@ class RunSupply:
         return self.journal
 
     # ---- a check's own steps ------------------------------------------------
-    def env(self, outdir):
-        """VTRUX_SUPPLY for a check of a bench group."""
+    def env(self, outdir, check=None):
+        """VTRUX_SUPPLY for a check of a bench group. A CaseOn check of an
+        off run gets its own setpoint as the plan, with "case_on": true."""
         if not RULES["check_env"]:
             return None
+        plan = plan_dict(self.in_force)
+        s = getattr(check, "supply", "keep")
+        if self.plan.off and isinstance(s, CaseOn) and RULES["case_on_env"]:
+            plan = {"off": False, "volts": s.volts, "amps": s.amps,
+                    "case_on": True}
         return json.dumps({"socket": self.cfg["socket"], "role": self.role,
-                           "pid": self.pid, "plan": plan_dict(self.in_force),
+                           "pid": self.pid, "plan": plan,
                            "refusal_file": os.path.join(outdir, REFUSAL_FILE)},
                           sort_keys=True)
 

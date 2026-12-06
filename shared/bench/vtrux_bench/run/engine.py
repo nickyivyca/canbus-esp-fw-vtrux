@@ -1717,7 +1717,7 @@ class Engine:
             argv = list(py) + argv
         env = dict(cfg.get("env") or {})
         env.update(c_env)
-        supply_env = (self.supply.env(outdir) if self.supply is not None
+        supply_env = (self.supply.env(outdir, c) if self.supply is not None
                       and g.needs_lock and host == "local" else None)
         if supply_env is not None:
             env[SR.ENV] = supply_env
@@ -1784,6 +1784,20 @@ class Engine:
             res.append(Result(Verdict.ERROR, "timeout",
                               detail="timed out after %.0f s; tree killed"
                               % timeout_s))
+        if self.supply is not None and g.needs_lock:
+            # DEVICES-SPEC K8 (2026-11-30, 2026-12-05): an off run reads the
+            # output at each check's end; a check that left it on cannot
+            # PASS (ERROR, as the timeout rule; a FAIL stays FAIL)
+            kind, text = self.supply.end_read(c, fid)
+            if kind in ("on", "stop") and SR.RULES["end_not_pass"]:
+                res = [r if r.verdict != Verdict.PASS else
+                       Result(Verdict.ERROR, r.sub, r.figures,
+                              "%s (judge said PASS: %s)" % (text, r.detail))
+                       for r in res]
+                res.append(Result(Verdict.ERROR, "supply-end", detail=text))
+            if kind == "stop" and SR.RULES["end_stops"]:
+                self.bench_stopped = text
+                self.out(text)
         refusal = SR.check_refusal(outdir) if supply_env is not None else None
         if self.suite.redact and c.outputs:
             paths = [os.path.join(outdir, o) for o in c.outputs]
@@ -1840,6 +1854,10 @@ class Engine:
         if self.supply is None or self.bench_stopped:
             return
         why = self.supply.start()
+        if not why:
+            why = self.supply.case_on_limits(
+                [("%s/%s" % (g.name, c.id), c) for g in self.suite.groups
+                 if g.needs_lock for c in g.checks])
         if why and SR.RULES["start_stops"]:
             self.bench_stopped = why
             self.out(why)
@@ -1859,7 +1877,9 @@ class Engine:
             return False
         if kind == "not-run":
             self.out("%s/%s: %s" % (g.name, c.id, text))
-        if not self.supply_plan.off:
+        if not self.supply_plan.off or kind == "identify":
+            # an off run: after a CaseOn check, or a check that left the
+            # output on (DEVICES-SPEC K8, 2026-12-05)
             # a cycle may have reset a board: identify again every board the
             # remaining checks use, as at a resume
             logdir = os.path.join(self.run_dir, "_bench", g.name, "supply")
@@ -1869,8 +1889,9 @@ class Engine:
                 self.rec.event("supply-identify", check="%s/%s" % (g.name, c.id),
                                board=board, ok=ok, reason=why)
                 if not ok:
-                    self.bench_stopped = "supply: after the cycle at %s/%s, %s" \
-                        % (g.name, c.id, why)
+                    self.bench_stopped = "supply: after the %s at %s/%s, %s" \
+                        % ("cycle" if kind != "identify" else
+                           "output was on (%s)" % text, g.name, c.id, why)
                     self._not_run(g, c, self.bench_stopped)
                     return False
         if kind == "not-run":
