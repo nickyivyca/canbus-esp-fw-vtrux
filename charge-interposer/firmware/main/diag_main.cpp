@@ -240,10 +240,10 @@ static void phaseOneWay() {
 }
 
 void setup() {
-  // The console as the bridge has it (board_io.h): ESP-IDF's USB
-  // Serial/JTAG driver with a 2048 B TX ring, which never waits on the host
-  // (spec 8.3): a line with no room is dropped whole. The ring's size is
-  // reasoned at INTP_CDC_TX_RING_BYTES in main.cpp (reviewer, 2026-10-14).
+  // The console as the bridge has it (board_io.h), with a 2048 B TX ring,
+  // which never waits on the host (spec 8.3): a line is dropped whole when
+  // no host reads or the ring has no room. The ring's size is reasoned at
+  // INTP_CDC_TX_RING_BYTES in main.cpp (reviewer, 2026-10-14).
   (void)con_begin(2048);
   delay_ms(1500);
   con_println("\n\n=== ESP32-CAN-X2 diagnostic (Stage 0a) ===");
