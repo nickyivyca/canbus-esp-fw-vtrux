@@ -32,6 +32,15 @@ per call:
                         detect_chip sleeps 120 s; "<command>=writetimeout": it prints
                         4.13.0's lines for that case, read on the X2 on 2026-11-30 ("A serial
                         exception error occurred: Write timeout"), and exits 1
+  FAKE_ESPTOOL_STATE    a file holding "rom" or "app" (2026-12-05, wican_rom.py): chip_id
+                        answers only in "rom", printing FAKE_ESPTOOL_CHIP's chip line
+                        (default "ESP32-C3 (QFN32) (revision v0.4)"); in "app" it gives the
+                        writetimeout lines and exit 1, as a running app does. In "rom",
+                        --after watchdog_reset prints 4.13.0's watchdog line and writes "app"
+                        (unless FAKE_ESPTOOL_WDT is "stays"); --after hard_reset prints the
+                        RTS line and leaves "rom", as the WiCAN did after the charge-
+                        interposer's hold on 2026-12-05; no_reset prints "Staying in
+                        bootloader." Unset, chip_id is as above
 `run` prints esptool's reset line and exits 0.
 """
 import os
@@ -78,7 +87,30 @@ if block.get(cmd) == "writetimeout":
           "but with the hardware connection or drivers.")
     sys.exit(1)
 rest = argv[k + 1:]
-regs = {int(a, 16): v for a, v in json.loads(os.environ.get("FAKE_ESPTOOL_REGS") or "{}").items()}
+state_file = os.environ.get("FAKE_ESPTOOL_STATE")
+if state_file and cmd == "chip_id":
+    state = open(state_file).read().strip()
+    after = argv[argv.index("--after") + 1] if "--after" in argv else "hard_reset"
+    if state != "rom":          # the app runs: it takes no input on the port
+        print("Connecting...")
+        print("")
+        print("A serial exception error occurred: Write timeout")
+        print("Note: This error originates from pySerial. It is likely not a problem with esptool, "
+              "but with the hardware connection or drivers.")
+        sys.exit(1)
+    print("Chip is %s" % os.environ.get("FAKE_ESPTOOL_CHIP", "ESP32-C3 (QFN32) (revision v0.4)"))
+    print("MAC: 00:00:5e:00:53:01")
+    if after == "watchdog_reset":
+        print("Hard resetting with a watchdog...")
+        if os.environ.get("FAKE_ESPTOOL_WDT") != "stays":
+            with open(state_file, "w") as f:
+                f.write("app")
+    elif after == "hard_reset":
+        print("Hard resetting via RTS pin...")   # still in the ROM loader after it (the WiCAN, 2026-12-05)
+    else:
+        print("Staying in bootloader.")
+    sys.exit(0)
+regs ={int(a, 16): v for a, v in json.loads(os.environ.get("FAKE_ESPTOOL_REGS") or "{}").items()}
 chip = open(os.environ["FAKE_ESPTOOL_CHIP_FLASH"], "rb").read() if os.environ.get("FAKE_ESPTOOL_CHIP_FLASH") else None
 if cmd == "chip_id":
     print("Chip is ESP32-S3 (QFN56) (revision v0.2)")

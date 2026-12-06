@@ -51,8 +51,10 @@ export GI_WICAN_SSID=${GI_WICAN_SSID:-$(grep -o 'SoftAP `WiCAN_[0-9a-fA-F]*`' fi
 G=$A
 GD=$(hpath "$PWD/$DATA")
 # The WiCAN's power as given (gen-inhibit reviewer, 2026-11-16): the records said "USB unplugged"
-# whatever the bench had. From 2026-11-30 the WiCAN is on the bench supply's 12 V, with its USB
-# unplugged (user, 2026-11-30); the settings' gi_wican_power says so.
+# whatever the bench had. From 2026-11-30 the WiCAN is on the bench supply's 12 V (user, 2026-11-30).
+# From 2026-12-05 its USB stays plugged in through an adapter that cuts the 5 V, so the supply is its
+# only power and it is on USB only while the supply is on (AGENTS.md); the settings' gi_wican_power
+# says so.
 [ -n "${GI_WICAN_POWER:-}" ] || { echo "baseline_b_hand.sh needs GI_WICAN_POWER (how the WiCAN is powered, as read on the bench by a person; 2026-11-16): nothing run"; exit 2; }
 PW_APP="$GI_WICAN_POWER; no WiCAN console capture; $GI_PW_IMAGE; X2 756d6714 not held"
 PW_HELD="$GI_WICAN_POWER; no WiCAN console capture; $GI_PW_IMAGE; X2 756d6714 held in ROM (x2_hold.py)"
