@@ -45,6 +45,7 @@ typedef struct
     esp_partition_t running, next;
     bool have_next;
     esp_err_t begin_ret, write_ret, end_ret, set_boot_ret;
+    bool begin_fails_after_record;  /* a failing begin makes its record and gives its handle first */
     size_t begin_size;
     int begins, open, aborts, ends, set_boots;
     size_t written;

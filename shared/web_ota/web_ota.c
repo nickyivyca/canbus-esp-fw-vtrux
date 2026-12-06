@@ -29,7 +29,6 @@
  * the project's, and this file calls no CAN function) and N9's (the core).
  */
 
-#include <assert.h>
 #include <string.h>
 #include <sys/param.h>
 #include "freertos/FreeRTOS.h"
@@ -59,8 +58,10 @@
  */
 #define OTA_RECV_MAX_TIMEOUTS  4
 
-#define MAX_FILE_SIZE   (2000*1024) // 200 KB
-#define MAX_FILE_SIZE_STR "200KB"
+/* The largest body the upload takes: 2,000 KiB, stated as applied in this
+ * comment and in the 400 reply (SPEC N11 item 3; both said "200KB"). */
+#define MAX_FILE_SIZE   (2000*1024)
+#define MAX_FILE_SIZE_STR "2000 KiB"
 
 struct file_server_data {
     /* Base path of file storage */
@@ -420,7 +421,17 @@ static esp_err_t upload_post_body(httpd_req_t *req, bool *succeeded)
              running->type, running->subtype, running->address);
 
     update_partition = esp_ota_get_next_update_partition(NULL);
-    assert(update_partition != NULL);
+    if (update_partition == NULL)
+    {
+        /*
+         * SPEC N11 item 2: with no update partition the upload answers 500
+         * and writes nothing. It was an assert(), which stopped the chip.
+         * Nothing has been started, so this exit ends no session.
+         */
+        ESP_LOGE(TAG, "no OTA update partition");
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "no OTA update partition");
+        return ESP_FAIL;
+    }
     ESP_LOGI(TAG, "Writing to partition subtype %d at offset 0x%lx",
              update_partition->subtype, update_partition->address);
     /*
@@ -435,6 +446,17 @@ static esp_err_t upload_post_body(httpd_req_t *req, bool *succeeded)
     if (err != ESP_OK)
     {
         ESP_LOGE(TAG, "esp_ota_begin failed (%s)", esp_err_to_name(err));
+        /*
+         * SPEC N11 item 1: esp_ota_begin() can fail after it has made its
+         * update record and given its handle (ESP-IDF v5.4.2: a failed erase
+         * of a sized start), so a refused start ends that record too and
+         * leaks nothing. The handle is still 0 if none was given; ESP-IDF's
+         * handles start at 1.
+         */
+        if (update_handle != 0)
+        {
+            esp_ota_abort(update_handle);
+        }
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "esp_ota_begin failed");
         return ESP_FAIL;
     }

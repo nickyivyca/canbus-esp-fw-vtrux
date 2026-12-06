@@ -387,6 +387,40 @@ static void test_failed_begin(void)
     CHECK(upload() == ESP_FAIL);
     CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
     CHECK(failed_calls == 1 && S.written == 0);
+    CHECK(S.aborts == 0);               /* no handle given, nothing to end */
+}
+
+static void test_failed_begin_frees_its_record(void)
+{
+    /* N11 item 1: a begin that fails after making its update record (v5.4.2,
+     * a failed erase) has that record ended too. */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    S.begin_ret = ESP_ERR_INVALID_ARG;
+    S.begin_fails_after_record = true;
+    CHECK(upload() == ESP_FAIL);
+    CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
+    CHECK(S.open == 0);
+    CHECK(S.aborts == 1);
+    CHECK(failed_calls == 1 && S.written == 0);
+}
+
+static void test_no_update_partition(void)
+{
+    /* N11 item 2: no update partition gives 500 and writes nothing; no
+     * assert (on the moved code the assert stops this binary here). */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    S.have_next = false;
+    CHECK(upload() == ESP_FAIL);
+    CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
+    CHECK(strcmp(S.body, "no OTA update partition") == 0);
+    CHECK(S.begins == 0 && S.written == 0 && S.open == 0);
+    CHECK(failed_calls == 1);
 }
 
 static void test_too_large(void)
@@ -399,6 +433,22 @@ static void test_too_large(void)
     CHECK(upload() == ESP_FAIL);
     CHECK(S.err_code == HTTPD_400_BAD_REQUEST);
     CHECK(S.begins == 0 && failed_calls == 1);
+    /* N11 item 3: the reply states the limit as applied, 2,000 KiB */
+    CHECK(strcmp(S.body, "File size must be less than 2000 KiB!") == 0);
+    CHECK(MAX_FILE_SIZE == 2000 * 1024);
+}
+
+static void test_at_the_limit(void)
+{
+    /* A body of exactly 2,000 KiB is within the limit. */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    body_len = 2000 * 1024;
+    upload();
+    CHECK(S.begins == 1);
+    CHECK(strcmp(S.body, "File size must be less than 2000 KiB!") != 0);
 }
 
 static void test_multipart_start_for_projects(void)
@@ -435,7 +485,10 @@ int main(void)
     test_three_timeouts_do_not_drop();
     test_malformed_start();
     test_failed_begin();
+    test_failed_begin_frees_its_record();
+    test_no_update_partition();
     test_too_large();
+    test_at_the_limit();
     test_multipart_start_for_projects();
     printf("test_web_ota: %d checks, %d failed: %s\n", checks, failures, failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
