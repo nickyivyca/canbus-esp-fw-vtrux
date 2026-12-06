@@ -49,10 +49,14 @@ Requirements are numbered M1 to M14. The numbers are stable.
   wait. A failed step reports which step failed, and the port stays down.
   The port reports itself up only after the read-back.
 - **M4. Teardown and mode changes.** A teardown first aborts the chip's
-  pending transmissions (CANCTRL ABAT), because the chip changes mode only
-  once no transmission is pending (DS20001801J s10.0). A frame already on
-  the wire completes. Then the teardown puts the chip into configuration
-  mode, where it neither transmits nor acknowledges, in a bounded wait, and
+  pending transmissions (CANCTRL ABAT). The abort clears the transmit
+  requests of the frames that wait, so that none stays set in
+  configuration mode, and so that the mode change does not depend on how
+  a chip treats waiting requests (DS20001801J s10.0; C17, 2026-12-05). A
+  frame already on the wire completes, or fails and is not retried
+  (changed 2026-12-05, user). Then the teardown puts the chip into
+  configuration mode, where it neither transmits nor acknowledges, in a
+  bounded wait, and
   clears both rings. The port counts as discarded at the teardown the
   frames each ring held and each frame in a transmit buffer that did not
   complete (M9) (changed 2026-12-03, user). A mode change is a teardown,
@@ -95,7 +99,8 @@ Requirements are numbered M1 to M14. The numbers are stable.
   - a frame at the head of the ring past the bound is discarded and
     counted as aged;
   - a frame in a transmit buffer past the bound is abandoned: the port
-    clears its TXREQ. A frame already on the wire then completes, so the
+    clears its TXREQ. A frame already on the wire then completes, or
+    fails and is not retried (changed 2026-12-05, user), so the
     port waits for the longest frame, an error frame and the interframe
     space at the bit rate (183 bit times, with margin for the SPI read),
     before it reads TXnIF. Set, the frame was sent late and is counted as
@@ -153,7 +158,8 @@ Requirements are numbered M1 to M14. The numbers are stable.
   - otherwise it touches nothing.
 
   The abort clears every pending TXREQ. A frame already on the wire
-  completes. The chip stays in its mode: in normal mode it still
+  completes, or fails and is not retried (changed 2026-12-05, user). The
+  chip stays in its mode: in normal mode it still
   acknowledges frames on its bus through the restart (charge-interposer
   spec 2.3). The next bring-up's SPI reset (M3) clears the abort bit. The
   stop reports whether the port was set up, the TXREQ bits before the

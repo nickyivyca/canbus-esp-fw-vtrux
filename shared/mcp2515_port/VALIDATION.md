@@ -52,17 +52,42 @@ verification").
   discarded frames the same way. Configuration mode neither transmits nor
   acknowledges (DS20001801J).
 - **The abort before the mode change** (user, 2026-12-03, on the
-  charge-interposer reviewer's draft): the chip changes mode only once no
-  transmission is pending (DS20001801J s10.0). Without the abort, a frame
-  that no node acknowledges keeps the chip out of configuration mode. A
-  frame in a transmit buffer that does not complete is discarded like the
+  charge-interposer reviewer's draft; reason replaced 2026-12-05, user):
+  the abort clears the transmit requests of the frames that wait. A frame
+  in a transmit buffer that does not complete is discarded like the
   rings' frames, so it is counted with them (M9).
-- **The measurement:** M14's teardown measurement in `test_app/` (C17).
-  Only the test app measures it for now (user, 2026-12-03). The test app
-  drives the chip over `spi_master` with no port code, so it measures the
-  chip, not the port's teardown.
-- **Status:** basis pending: the datasheet only. C17 has not run on the
-  board.
+- **Withdrawn 2026-12-05 (user):** "Without the abort, a frame that no
+  node acknowledges keeps the chip out of configuration mode." C17 showed
+  it is false: with no node acknowledging and no abort, configuration
+  mode came in 20 of 20 rows.
+- **The measurement:** M14's teardown measurement in `test_app/` (C17),
+  on the X2, 2026-12-05: run `c17_teardown_6ea50fc0` and one earlier run
+  from a dirty build, 80 rows. The test app drives the chip over
+  `spi_master` with no port code, so it measures the chip, not the port's
+  teardown. The rule that fits every row: a mode request takes effect
+  when the attempt on the wire ends, in success or in an error, and at
+  once if no frame is on the wire. Waiting transmit requests do not hold
+  the change, and they stay set in configuration mode. TXBnCTRL after the
+  change: `08` for a waiting frame without the abort, `40` with it; `00`
+  for a frame that completed; `18` for a failed frame without the abort,
+  `10` with it (`50` in 1 row of 20).
+- **The datasheet:** DS20001801J s10.0 says the mode does not change
+  "until all pending message transmissions are complete", and the same
+  datasheet calls a buffer with TXREQ set pending (Register 3-1). C17
+  does not confirm that literal reading. The abort makes the teardown
+  correct under either reading, on a chip not measured. s3.6 note 1: a
+  frame transmitting at the abort continues, and if it does not complete
+  it is aborted, so it is not retried.
+- **Supporting context, other devices of the same Microchip CAN design**
+  (not a basis): the same s10.0 sentence is in the MCP2510 (DS21291F
+  s9.0) and PIC18FXX8 (DS41159E s19.3) data sheets. The dsPIC30F manual
+  (DS70070D s23.6) says the mode changes "generally during bus idle
+  time", and DS70070D s23.6.5 and DS41159E s19.3.1 say configuration mode
+  is not entered "while a transmission is taking place". Errata
+  DS80000179H (2018) has no item on mode changes.
+- **Limits:** one chip, 500 kbit/s, error-active only (TEC at most 24),
+  and a poll of about 100 us.
+- **Status:** validated, within the limits named.
 
 ### M5. Send
 - **Basis:** the reason the interposer wrote its own driver
@@ -93,8 +118,9 @@ verification").
 - **Basis:** charge-interposer spec 2.2: frames are discarded, not
   delivered late; the bound counts from when the frame was queued (user,
   2026-10-15); retries continue inside it (2026-10-03). The interposer's
-  bound is 100 ms. A frame on the wire runs to completion after TXREQ is
-  cleared (DS20001801J p16 s3.6 note 1). 183 bit times: the longest
+  bound is 100 ms. A frame on the wire continues after TXREQ is cleared;
+  it completes, or fails and is not retried (DS20001801J p16 s3.6 note 1;
+  wording corrected 2026-12-05, user, from C17). 183 bit times: the longest
   stuffed extended 8-byte frame (about 160 bits), an error frame and the
   interframe space (about 23); 366 us at 500 kbit/s, and the driver waits
   400 us. A successful transmission sets TXnIF (p15 s3.3).
@@ -144,8 +170,10 @@ verification").
   charger-side controller stays on the charger segment, acknowledging,
   through any reset (step 4, 2026-10-16). So the stop aborts the
   transmissions and does not change the mode: configuration mode would
-  stop the acknowledgements. A frame already on the wire completes after
-  an abort (DS20001801J p16 s3.6 note 1).
+  stop the acknowledgements. A frame already on the wire continues after
+  an abort; it completes, or fails and is not retried (DS20001801J p16
+  s3.6 note 1; C17 with no acknowledgement: `TXB2CTRL` `10`, no retry;
+  wording corrected 2026-12-05, user).
 - **The other core and the interrupted transaction:** on the S3 the bridge
   loop runs on the other core and may be inside an SPI transaction when
   the restart starts. The chip discards a partly sent instruction when CS
