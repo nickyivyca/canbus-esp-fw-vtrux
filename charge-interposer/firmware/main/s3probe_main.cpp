@@ -120,7 +120,7 @@ bool restartRecord(char *buf, size_t n) {
 }  // namespace
 
 void setup() {
-  (void)interposer::con_begin(S3P_CDC_TX_RING_BYTES);
+  (void)interposer::con_begin_waiting(S3P_CDC_TX_RING_BYTES);
 
   // A power-on leaves no valid record; the first restart then reads 1.
   if (!restart_guard_record_valid()) {

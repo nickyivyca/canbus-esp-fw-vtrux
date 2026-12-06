@@ -48,19 +48,19 @@
 // needed:
 // - The truck build compiles the calls OUT under INTP_NO_SERIAL (the truck
 //   variant, main/CMakeLists.txt) rather than guarding them at run time, so
-//   there is no call left to block on at all, and the console's driver is
-//   never installed. The spec 8.2 diagnostic frames are unaffected --
+//   there is no call left to block on at all, and the console is never
+//   started. The spec 8.2 diagnostic frames are unaffected --
 //   0x7F4-0x7F7 are how the truck build is observed, and `intp_serial`
 //   reads 0 there, which is what identifies it as a truck image on the wire.
-// - The bench and bring-up builds print through board_io.h's console, ESP-IDF's
-//   USB Serial/JTAG driver (spec 9, "no Arduino"), which never waits: a line
-//   the TX ring has no room for is dropped whole, and the zero-length
-//   packet after each burst is the driver's own (board_io.h says how, with
-//   the ESP-IDF v5.4.2 lines). That meets 8.3's "output a host is not
-//   reading is dropped rather than held, after at most 2 ms once each time a
-//   host stops reading" with no wait at all. Before, the Arduino core's
-//   HWCDC waited up to 1 ms (setTxTimeoutMs(1)) once each time a host
-//   stopped reading.
+// - The bench and bring-up builds print through board_io.h's console, the
+//   S3's USB Serial/JTAG at register level (spec 9, "no Arduino"), which
+//   never waits: a line is dropped whole when no host reads or the TX ring
+//   has no room, and when a host stops reading, the ring is dropped at most
+//   2 ms after its last read (board_io.h says how). That meets 8.3's
+//   "output a host is not reading is dropped rather than held, after at
+//   most 2 ms once each time a host stops reading" with no wait at all.
+//   Before, the Arduino core's HWCDC waited up to 1 ms (setTxTimeoutMs(1))
+//   once each time a host stopped reading.
 #ifdef INTP_NO_SERIAL
 #define INTP_SERIAL_BEGIN()     ((void)0)
 #define INTP_PRINTF(...)        ((void)0)
@@ -85,7 +85,10 @@
 // whole: this bounds the realistic pass, it does not prove the
 // pathological one. The witness build's dump ('w', about 11 KB in one pass)
 // is such a pass: its first lines, the reconciliation and the order
-// counts, come first and fit.
+// counts, come first and fit. From the 8.3 send-back of 2026-12-05 the
+// console drops the whole ring when a host stops reading (board_io.h), so
+// the ring's size no longer sets what a stopped host is left; it sets
+// what one pass can print.
 #define INTP_CDC_TX_RING_BYTES  2048
 #define INTP_SERIAL_BEGIN()     ((void)con_begin(INTP_CDC_TX_RING_BYTES))
 #define INTP_PRINTF(...)        con_printf(__VA_ARGS__)
@@ -159,9 +162,8 @@ static PortView charger(CHARGER_PORT, mcp2515_port_clock, chargerRead);
 // (intp_looptime_stall(), below), with interrupts on and the task watchdog
 // not reset, so a stall longer than spec 2.3's T restarts the board and a
 // shorter one does not. The answer line reaches the host during it: the
-// console driver's interrupt sends it and its zero-length packet
-// (board_io.h), and interrupts stay on. A pass with a stall has the cause
-// "stall".
+// console's feed, a timer on the other core, sends it (board_io.h). A pass
+// with a stall has the cause "stall".
 //
 // THE RESET REASON (spec 9, "Bridge watchdog": "with a task watchdog reset
 // reason"; the charge-interposer reviewer, 2026-12-05): the line
