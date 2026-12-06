@@ -215,7 +215,11 @@ fat-fingering things. simplicity is generally better."
   cases, which is checked only at a run's start and end: a WiCAN reset
   during the run would boot gen-inhibit's app and could acknowledge on the
   vehicle segment. The run's end reads the output off as before, so the
-  supply's idle state does not change.
+  supply's idle state does not change. A case that leaves the output on
+  did not run the steps it was written to run, so it cannot PASS, and the
+  runner turns the output off so that the next case starts with the
+  boards unpowered (the gen-inhibit reviewer's suggestion; user,
+  2026-12-05).
 - **Status:** validated.
 
 ### K8a. The service turns the output off itself

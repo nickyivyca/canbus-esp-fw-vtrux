@@ -114,8 +114,9 @@ in the supply's hardware (user, 2026-11-29).
     gives it: off, setpoint and limit, on, each read back and settled, as
     at a run's start. Before it ends, it turns the output off and reads
     that back. Which cases may do this is each suite's, in committed code.
-    Before the next case, the runner identifies the boards again (added
-    2026-12-05, user).
+    If the read at a case's end finds the output on, the runner turns it
+    off and reads that back, and the case cannot PASS. Before the next
+    case, the runner identifies the boards again (added 2026-12-05, user).
   - If the measured voltage has not settled within the tolerance 3 s after
     the output turns on, the output is turned off and read back, and the
     caller gets an error. No fault latches. The tolerance is in the
