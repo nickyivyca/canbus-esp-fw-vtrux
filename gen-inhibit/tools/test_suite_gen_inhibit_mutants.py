@@ -437,8 +437,8 @@ MUTANTS = [
     ("C1r: the prod folder back (ruling (a), 2026-12-01)", '                1800),\n            chk("C1", ',
      '                1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}),\n            chk("C1", '),
     ("C1r: a record not declared", '"C1r_upload_cut_kill_at0.5_run%d.json")]', ')]'),
-    ("B27: the old skip reason", '"by hand for one last manual run later (user, 2026-11-30, option (a))")',
-     '"by hand for one last manual run later")'),
+    ("B27: the old skip reason", '"(user, 2026-11-30, option (a)); from 2026-12-05 the WiCAN',
+     '"(user); from 2026-12-05 the WiCAN'),
     # the auto-arm supply batch, part 2 (core 2026.11.30.1; gen-inhibit reviewer, 2026-11-30)
     ("autoarm: the image not marked",
      '    "wican_autoarm": "boots armed in INHIBIT at every boot (the auto-arm build, spec 7: firmware/vtrux_build.json "\n'
