@@ -25,6 +25,14 @@ compiled out (spec 8.3), so the task watchdog's lines are not in the image:
   - the arms: S2500 and S1500, at least 5 cycles each. S1500 shows no
     reset, no boot, no new reset-reason line and no panic report.
 
+The hard window's premise (the reviewer, 2026-12-06, after
+bench_pair2_04c156e0 noack 1 and bench_pair3_04c156e0 noack 2, where the
+retries stopped at the reset itself): a charger-segment frame later than
+PREMISE_S after the reset and before B1. A window without one is NO
+PREMISE: recorded, not counted. Phase NOACK judges it after each cycle and
+repeats a NO PREMISE cycle whole, at most MAX_EXTRA times in the phase; the
+can-fail needs --cycles counted windows, every one SHOWN.
+
 The looptime image answers "looptime stall: ms=<ms>" before the stall
 (firmware/README.md, "looptime") and prints "looptime t=..." once a second.
 
@@ -41,7 +49,7 @@ Boots are bench_restart_stop's: a 0x7F4 whose seconds in state fall back.
     python3.13 -B bench_watchdog.py run --image DIR --restore DIR \
         --port P --out DIR [--cycles N]
 
-PASS only if every hard window of phase NOACK is SHOWN and every long
+PASS only if every counted hard window of phase NOACK is SHOWN and every long
 window (reason, guard) and short window PASSES; a FAIL of the reason or of
 a short window FAILS it; a guard FAIL FAILS it with the can-fail shown;
 anything else is VOID (exit 3). The X2 gets --restore at the end (the
@@ -209,6 +217,22 @@ def hard_window(m, can1):
     return w
 
 
+def noack_windows(m, can1, stamped):
+    """One NOACK cycle's hard and guard windows, as RS.judge_noack takes
+    them: [hard] or [hard, guard] (no guard without the stall's boot)."""
+    ws = [hard_window(m, can1)]
+    lw = long_window(m, can1, stamped)
+    if lw["boot"] is not None:
+        ws.append({"name": lw["name"], "kind": "crash", "boot": lw["boot"],
+                   "start": lw["start"], "faults": []})
+    return ws
+
+
+def cycle_counts(m, can1, stamped, chg):
+    """One NOACK cycle -> (counts, lines), by RS's premise (RS.cycle_counts)."""
+    return RS.cycle_counts(noack_windows(m, can1, stamped), chg)
+
+
 def judge_phase(marks, can1, stamped, chg=None, sends=None, echoes=None):
     """-> {"hard": [...], "reason": [...], "guard": [...], "short": [...]},
     each [(name, verdict, line)]. chg given: phase NOACK (hard windows and
@@ -234,19 +258,23 @@ def judge_phase(marks, can1, stamped, chg=None, sends=None, echoes=None):
     return out
 
 
-def overall(noack, ack):
-    """Both phases' judge_phase -> PASS / FAIL / VOID."""
-    hard = [v for _n, v, _l in noack["hard"]]
-    shown = bool(hard) and all(v == "SHOWN" for v in hard)
+def overall(noack, ack, need=1):
+    """Both phases' judge_phase -> PASS / FAIL / VOID. NO PREMISE windows
+    (RS.premise) are left out; PASS needs at least need counted hard and
+    need counted guard windows in phase NOACK."""
+    hard = [v for _n, v, _l in noack["hard"] if v != RS.NO_PREMISE]
+    shown = len(hard) >= max(need, 1) and all(v == "SHOWN" for v in hard)
     reason = [v for p in (noack, ack) for _n, v, _l in p["reason"]]
     short = [v for p in (noack, ack) for _n, v, _l in p["short"]]
-    guard = [v for p in (noack, ack) for _n, v, _l in p["guard"]]
+    guard_n = [v for _n, v, _l in noack["guard"] if v != RS.NO_PREMISE]
+    left_out = len(noack["guard"]) - len(guard_n)
+    guard = guard_n + [v for _n, v, _l in ack["guard"]]
     if "FAIL" in reason or "FAIL" in short:
         return "FAIL"
     if shown and "FAIL" in guard:
         return "FAIL"
     n = len(noack["reason"]) + len(ack["reason"])
-    if (shown and reason and short and len(guard) == n
+    if (shown and reason and short and len(guard) + left_out == n and len(guard_n) >= need
             and all(v == "PASS" for v in reason + short + guard)):
         return "PASS"
     return "VOID"
@@ -274,10 +302,10 @@ def make_tap(R, port, path):
     return CmdTap(port, 115200, path)
 
 
-def cycles(name, tap, n, faults):
-    """n cycles of reset, S2500, S1500. -> marks [{name, reset, long, short}]."""
-    out = []
-    for i in range(n):
+def cycles(name, tap, n, faults, counts=None, extra=0):
+    """Cycles of reset, S2500, S1500, through RS.repeat: until n count, at
+    most n + extra. -> (marks [{name, reset, long, short}], counted)."""
+    def one(i):
         prev = tap.reset_host_t
         tap.reset_board()
         end = time.perf_counter() + 5.0
@@ -286,7 +314,7 @@ def cycles(name, tap, n, faults):
         if tap.reset_host_t == prev:
             faults.append("%s %d: the reset was not sent" % (name, i + 1))
             time.sleep(CYCLE_S)
-            continue
+            return None
         m = {"name": "%s %d" % (name, i + 1), "reset": tap.reset_host_t}
         time.sleep(max(0.0, m["reset"] + LONG_AT - time.perf_counter()))
         m["long"] = tap.send_cmd(b"S%d\n" % LONG_MS)
@@ -295,9 +323,15 @@ def cycles(name, tap, n, faults):
         time.sleep(max(0.0, m["reset"] + CYCLE_S - time.perf_counter()))
         if m["long"] is None or m["short"] is None:
             faults.append("%s: a stall command was not sent (port not open)" % m["name"])
-            continue
-        out.append(m)
-    return out
+            return None
+        return m
+    return RS.repeat(n, extra, one, counts)
+
+
+def noack_cycles(tap, n, faults, counts):
+    """Phase NOACK's cycles: a cycle that does not count (counts(m) False)
+    is repeated, at most RS.MAX_EXTRA times."""
+    return cycles("noack", tap, n, faults, counts, RS.MAX_EXTRA)
 
 
 def bench(a):
@@ -329,15 +363,26 @@ def bench(a):
         tap.start()
         veh = RS.VehSender(pc.bus)
         time.sleep(RS.SETTLE_S)
+        marks_n, marks_a, counted_n = [], [], 0
+
+        def live(m):
+            # the cycle's premise (RS.premise), judged on the rows so far
+            c1, ch = RS.live_rows(pc, rx)
+            if ch is None:
+                return None
+            ok, lines = cycle_counts(m, c1, diag_cadence.read_stamped(tap.stamped_path), ch)
+            for ln in lines:
+                run.note("%s does not count, repeated: %s" % (m["name"], ln))
+            return ok
         try:
             RS.set_mode(gs, True)
             rx = RS.ChgRx(bus)
-            marks_n = cycles("noack", tap, a.cycles, faults)
+            marks_n, counted_n = noack_cycles(tap, a.cycles, faults, live)
             rx.stop()
             RS.set_mode(gs, False)
             ech = MR.Echoes(bus)
             snd = MR.Sender(bus, MR.RATE)
-            marks_a = cycles("ack", tap, a.cycles, faults)
+            marks_a, _n = cycles("ack", tap, a.cycles, faults)
             snd.stop()
             time.sleep(1.0)
             ech.stop()
@@ -381,6 +426,8 @@ def bench(a):
                 fh.write("send %.6f %d\n" % (t, ok))
         run.note("vehicle stream: %d sent, %d failed; Innomaker error frames %d (noack), "
                  "%d (ack)" % (veh.sent, veh.failed, rx.err, ech.err))
+        run.note("phase NOACK: %d cycles run, %d counted live (at least %d; at most %d "
+                 "repeated)" % (len(marks_n), counted_n, a.cycles, RS.MAX_EXTRA))
         if len(marks_n) < MIN_CYCLES or len(marks_a) < MIN_CYCLES:
             faults.append("cycles run: noack %d, ack %d; at least %d each" % (
                 len(marks_n), len(marks_a), MIN_CYCLES))
@@ -392,7 +439,7 @@ def bench(a):
                     run.note("== %s %s" % (title, part))
                 for n, v, ln in ph[part]:
                     run.note("%-14s %-9s %s" % (n, v, ln))
-        result = overall(noack, ack)
+        result = overall(noack, ack, need=a.cycles)
     except RuntimeError:
         pass
     except Exception as e:                                 # noqa: BLE001
@@ -520,8 +567,10 @@ def self_test():
           % sv)
     check(short_window(m, can1, sorted(good + [(122.5, "rst:0xc")]))[0] == "FAIL",
           "short: a reset just after the watch, as its rst: line lags, FAILS")
-    # hard window, phases, overall
-    chg = retries(98.0, 100.495) + retries(100.6, 106.9)
+    # hard window, phases, overall. The retries run through the reset (100)
+    # to B1, and to 3 ms before the Backtrace line (107.05), as on the bench
+    # (bench_pair3_04c156e0: 2.9-4.2 ms before it)
+    chg = retries(98.0, 100.495) + retries(100.6, 107.047)
     ph_n = judge_phase([m], can1, good, chg=chg)
     check([v for _n, v, _l in ph_n["hard"]] == ["SHOWN"]
           and [v for _n, v, _l in ph_n["guard"]] == ["PASS"],
@@ -544,8 +593,8 @@ def self_test():
     nobt = without(good, "Backtrace:")
     check([v for _n, v, _l in judge_phase([dict(m, name="ack 1")], can1, nobt, sends=sends,
                                           echoes=echoes)["guard"]] == ["VOID"]
-          and [v for _n, v, _l in judge_phase([m], can1, nobt, chg=chg)["guard"]] == ["PASS"],
-          "guard: no Backtrace line VOIDS the ack guard only")
+          and [v for _n, v, _l in judge_phase([m], can1, nobt, chg=chg)["guard"]] == ["VOID"],
+          "guard: no Backtrace line VOIDS both guards (noack: the premise cannot be judged)")
     # Q2: the guard is judged on every restart, whatever the reason's verdict
     norst = without(good, "rst:0xc")
     gv = [[v for _n, v, _l in judge_phase([m], can1, s, chg=c)["guard"]]
@@ -559,8 +608,10 @@ def self_test():
     check([v for _n, v, _l in ph_a2["guard"]] == ["FAIL"], "phase ack: echoes stop FAIL")
     check(overall(ph_n, ph_a) == "PASS", "overall: all met PASS")
     check(overall(ph_bad, ph_a) == "FAIL", "overall: a guard FAIL with the can-fail shown FAILS")
-    early = retries(98.0, 99.0) + retries(100.6, 106.9)
+    early = retries(98.0, 100.3) + retries(100.6, 107.047)
     ph_ns = judge_phase([m], can1, good, chg=early)
+    check([v for _n, v, _l in ph_ns["hard"]] == ["NOT SHOWN"],
+          "phase noack: hard retries that stop 200 ms before B1, after the reset, NOT SHOWN")
     check(overall(ph_ns, ph_a) == "VOID", "overall: the can-fail not shown is VOID")
     check(overall(judge_phase([m], can1, wrong, chg=early), ph_a) == "FAIL",
           "overall: a reason FAIL FAILS even with the can-fail not shown")
@@ -575,6 +626,75 @@ def self_test():
     check(overall(ph_n, judge_phase([dict(m, name="ack 1")], can1, good, sends=sends,
                                     echoes=echoes[:20])) == "FAIL",
           "overall: an ACK-phase guard FAIL FAILS")
+    # the retry premise (RS.premise; the reviewer, 2026-12-06): the same
+    # cases as bench_restart_stop's, through this script's judge
+    crash_ok = retries(100.6, 107.047)
+
+    def hv(hard_chg):
+        return judge_phase([m], can1, good, chg=hard_chg + crash_ok)["hard"][0][1:]
+
+    v, ln = hv(retries(98.0, 99.9996))
+    check(v == RS.NO_PREMISE and "stopped at the reset" in ln,
+          "premise: hard retries that stop 0.4 ms before the reset are NO PREMISE -> %s %s"
+          % (v, ln))
+    check(hv(retries(98.0, 100.005))[0] == RS.NO_PREMISE,
+          "premise: hard, a last retry 5 ms after the reset (inside PREMISE_S) is NO PREMISE")
+    check(hv(retries(98.0, 100.02))[0] == "NOT SHOWN",
+          "premise: hard, a last retry 20 ms after the reset meets it (then NOT SHOWN)")
+
+    def gv_(crash_chg):
+        return judge_phase([m], can1, good, chg=retries(98.0, 100.495) + crash_chg)["guard"][0][1:]
+
+    v, ln = gv_(retries(100.6, 104.98))
+    check(v == RS.NO_PREMISE and "nothing was pending" in ln,
+          "premise: guard retries that stop 2.07 s before the Backtrace line are NO PREMISE "
+          "(bench_pair2_04c156e0 noack 2) -> %s %s" % (v, ln))
+    check(gv_(retries(100.6, 107.035))[0] == RS.NO_PREMISE,
+          "premise: guard, a last retry 15 ms before the Backtrace line is NO PREMISE")
+    check(gv_(retries(100.6, 107.0465))[0] == "PASS",
+          "premise: guard, a last retry 3.5 ms before the Backtrace line meets it (then PASS)")
+    hard_np = retries(98.0, 99.9996) + crash_ok
+    guard_np = retries(98.0, 100.495) + retries(100.6, 104.98)
+    cc = [cycle_counts(m, can1, good, c) for c in (chg, hard_np, guard_np)]
+    check(cc[0] == (True, []) and cc[1][0] is False and cc[1][1][0].startswith("noack 1 hard:")
+          and cc[2][0] is False and cc[2][1][0].startswith("noack 1 S2500:"),
+          "cycle_counts: both met counts; a hard or a guard NO PREMISE does not -> %s" % (cc,))
+    check(cycle_counts(m, rnd(100.5), good, chg) == (True, []),
+          "cycle_counts: no stall boot, no guard window to judge, the cycle counts")
+
+    def both(p1, p2):
+        return {k: p1[k] + p2[k] for k in p1}
+    ph_hnp = judge_phase([m], can1, good, chg=hard_np)
+    ph_gnp = judge_phase([m], can1, good, chg=guard_np)
+    check(overall(ph_hnp, ph_a) == "VOID", "overall: a NO PREMISE hard window is not SHOWN")
+    check(overall(ph_gnp, ph_a) == "VOID", "overall: a NO PREMISE guard window is not a PASS")
+    check(overall(both(ph_hnp, ph_n), ph_a) == "PASS"
+          and overall(both(ph_gnp, ph_n), ph_a) == "PASS",
+          "overall: NO PREMISE hard and guard windows left out")
+    check(overall(both(ph_hnp, ph_n), ph_a, need=2) == "VOID"
+          and overall(both(ph_gnp, ph_n), ph_a, need=2) == "VOID",
+          "overall: need 2, one counted hard or guard window, VOID")
+    check(overall(both(ph_n, ph_n), ph_a, need=2) == "PASS", "overall: need 2, two counted, PASS")
+    # phase NOACK repeats a cycle that does not count, on a fake clock and tap
+    global time
+    real_time, fc = time, RS.FakeClock()
+    got = none = ack_c = ([], -1)
+    try:
+        time = fc
+        got = noack_cycles(fc, 3, [], lambda mk: mk["name"] != "noack 1")
+        none = noack_cycles(fc, 3, [], lambda mk: False)
+        ack_c = cycles("ack", fc, 3, [])
+    except RuntimeError as e:
+        check(False, "cycles: %s" % e)
+    finally:
+        time = real_time
+    check([x["name"] for x in got[0]] == ["noack 1", "noack 2", "noack 3", "noack 4"]
+          and got[1] == 3, "cycles noack: a cycle that does not count is run again -> %s"
+          % ([x["name"] for x in got[0]],))
+    check(len(none[0]) == 3 + RS.MAX_EXTRA and none[1] == 0,
+          "cycles noack: at most MAX_EXTRA repeats -> %d run" % len(none[0]))
+    check(len(ack_c[0]) == 3 and all(x["long"] is not None for x in ack_c[0]),
+          "cycles ack: no premise, n cycles")
     print("\nbench_watchdog --self-test: %s" % ("all checks OK" if not bad
                                                else "%d FAILED" % bad))
     return 1 if bad else 0
@@ -620,7 +740,28 @@ MUTANTS = [
      "    if False:\n        fails.append"),
     ("short: a silent board passes", "    if not after:", "    if False:"),
     ("overall: the can-fail not needed",
-     "    shown = bool(hard) and all(v == \"SHOWN\" for v in hard)", "    shown = True"),
+     "    shown = len(hard) >= max(need, 1) and all(v == \"SHOWN\" for v in hard)",
+     "    shown = True"),
+    # the retry premise (RS.premise; the reviewer, 2026-12-06)
+    ("overall: NO PREMISE hard windows counted",
+     "    hard = [v for _n, v, _l in noack[\"hard\"] if v != RS.NO_PREMISE]",
+     "    hard = [v for _n, v, _l in noack[\"hard\"]]"),
+    ("overall: NO PREMISE guards counted",
+     "    guard_n = [v for _n, v, _l in noack[\"guard\"] if v != RS.NO_PREMISE]",
+     "    guard_n = [v for _n, v, _l in noack[\"guard\"]]"),
+    ("overall: too few counted hard windows pass",
+     "    shown = len(hard) >= max(need, 1) and", "    shown = bool(hard) and"),
+    ("overall: too few counted guards pass", " and len(guard_n) >= need\n", "\n"),
+    ("overall: a left-out guard VOIDS", "len(guard) + left_out == n", "len(guard) == n"),
+    ("cycle_counts: the guard not judged",
+     "    if lw[\"boot\"] is not None:\n        ws.append", "    if False:\n        ws.append"),
+    ("cycles noack: no repeats", "    return cycles(\"noack\", tap, n, faults, counts, RS.MAX_EXTRA)",
+     "    return cycles(\"noack\", tap, n, faults, counts, 0)"),
+    ("cycles noack: the premise not passed",
+     "    return cycles(\"noack\", tap, n, faults, counts, RS.MAX_EXTRA)",
+     "    return cycles(\"noack\", tap, n, faults, None, RS.MAX_EXTRA)"),
+    ("cycles: the counts not passed to repeat", "    return RS.repeat(n, extra, one, counts)",
+     "    return RS.repeat(n, extra, one, None)"),
     ("overall: a reason FAIL needs the can-fail",
      "    if \"FAIL\" in reason or \"FAIL\" in short:", "    if shown and \"FAIL\" in short:"),
     ("overall: a VOID passes", "all(v == \"PASS\" for v in reason + short + guard)",

@@ -44,6 +44,20 @@ the second before the last one at >= RETRY_FACTOR x VEH_RATE fps), the boot
 was seen, and for crash the panic line and rst:0xc. A window without it is
 VOID.
 
+The retry premise at the window's start (the charge-interposer reviewer,
+2026-12-06; one rule for this script and bench_watchdog.py, premise()):
+  hard    a charger-segment frame later than PREMISE_S after the reset and
+          before the boot (bench_pair2_04c156e0 noack 1 and
+          bench_pair3_04c156e0 noack 2: the retries stopped at the reset
+          itself, so nothing was left to run until the bring-up);
+  crash   a charger-segment frame in the PREMISE_S before the window's
+          start (bench_pair2_04c156e0 noack 2's guard: the last retry 2.07 s
+          before the panic report, so nothing was pending to stop).
+A window without it is NO PREMISE: recorded, not counted. Phase NOACK
+judges it after each cycle (repeat(), cycle_counts()) and repeats a cycle
+with a NO PREMISE window, whole, at most MAX_EXTRA times; the check needs
+--cycles counted hard and crash windows in phase NOACK (overall()).
+
 Phase ACK (spec 2.3: it still acknowledges through the restart): the
 Innomaker NORMAL streams STREAM_ID at RATE fps and keeps its echoes (gs_usb
 returns an echo only for a frame that completed, i.e. was acknowledged;
@@ -97,6 +111,9 @@ SETTLE_S = 4.0
 SW_RESET = "rst:0xc"
 PANIC = ("Guru Meditation Error", "abort() was called")
 ANY_RESET = "rst:0x"
+PREMISE_S = 0.010          # hard: a retry later than this after the reset; crash: within this before the start
+MAX_EXTRA = 5              # NO PREMISE cycles repeated, at most, in phase NOACK
+NO_PREMISE = "NO PREMISE"
 
 
 # ---- judging (pure) ---------------------------------------------------------
@@ -180,11 +197,72 @@ def windows(marks, can1, stamped):
     return out
 
 
+def premise(w, chg):
+    """The retry premise at a NOACK window's start (chg sorted host times)
+    -> None if met, else the NO PREMISE line. A window with faults, no boot
+    or (crash) no start is not judged here: judge_noack VOIDS it."""
+    if w["faults"] or w["boot"] is None or w["start"] is None:
+        return None
+    t0 = w["start"]
+    if w["kind"] == "hard":
+        if any(t0 + PREMISE_S < t < w["boot"] for t in chg):
+            return None
+        before = [t for t in chg if t <= t0 + PREMISE_S]
+        return "no charger-segment frame from %.0f ms after the reset to the boot %.1f ms " \
+               "after it (the last %s): the retries stopped at the reset" % (
+                   PREMISE_S * 1000, (w["boot"] - t0) * 1000,
+                   ("%.1f ms before the reset" % ((t0 - before[-1]) * 1000)) if before
+                   else "none before it")
+    if any(t0 - PREMISE_S <= t <= t0 for t in chg):
+        return None
+    before = [t for t in chg if t < t0]
+    return "no charger-segment frame in the %.0f ms before the window's start (the last %s): " \
+           "nothing was pending to stop" % (
+               PREMISE_S * 1000, ("%.1f ms before it" % ((t0 - before[-1]) * 1000))
+               if before else "none before it")
+
+
+def cycle_counts(ws, chg):
+    """One NOACK cycle's windows -> (counts, lines): counts False when any
+    window is NO PREMISE, its lines naming each."""
+    lines = ["%s: %s" % (w["name"], p) for w in ws for p in [premise(w, chg)] if p]
+    return not lines, lines
+
+
+def repeat(n, extra, one, counts):
+    """Runs one(i) until n of its marks count, at most n + extra times.
+    one(i) -> a mark, or None (not run); counts(mark) -> False when the
+    cycle does not count (True or None: it counts). -> (marks, counted)."""
+    marks, counted, i = [], 0, 0
+    while counted < n and i < n + extra:
+        m = one(i)
+        i += 1
+        if m is None:
+            continue
+        marks.append(m)
+        if counts is None or counts(m) is not False:
+            counted += 1
+    return marks, counted
+
+
+def live_rows(pc, rx):
+    """The rows so far, mid-phase: (can1 [(host, id, err, data)], chg
+    mapped host times or None). pc a bench_usb_host.Rx, rx a ChgRx."""
+    with pc.lock:
+        rows = list(pc.rows)
+    return ([(r[1], r[2], bool(r[3]), bytes(r[4])) for r in rows], mapped(list(rx.rows)))
+
+
 def judge_noack(w, chg):
-    """One NOACK window -> (verdict, line). crash: PASS / FAIL / VOID; hard:
-    SHOWN / NOT SHOWN / VOID."""
+    """One NOACK window -> (verdict, line). crash: PASS / FAIL / VOID /
+    NO PREMISE; hard: SHOWN / NOT SHOWN / VOID / NO PREMISE."""
     if w["faults"]:
         return "VOID", "; ".join(w["faults"])
+    if w["kind"] == "crash" and w["start"] is None:
+        return "VOID", "no window start (panic report): the retry premise cannot be judged"
+    p = premise(w, chg)
+    if p:
+        return NO_PREMISE, p
     s, rate = stop_margin(chg, w["boot"])
     if s is None:
         return "VOID", "no charger-segment frame in the %.0f s before the boot" % LOOKBACK_S
@@ -213,12 +291,16 @@ def judge_ack(w, sends, echoes):
     return ("PASS" if ne >= ACK_FRACTION * ns else "FAIL"), txt
 
 
-def overall(noack, ack):
-    """noack, ack: [(window, verdict, line)] -> PASS / FAIL / VOID."""
-    crash = [v for w, v, _l in noack + ack if w["kind"] == "crash"]
-    hard = [v for w, v, _l in noack if w["kind"] == "hard"]
-    shown = bool(hard) and all(v == "SHOWN" for v in hard)
-    if crash and shown and all(v == "PASS" for v in crash):
+def overall(noack, ack, need=1):
+    """noack, ack: [(window, verdict, line)] -> PASS / FAIL / VOID. NO
+    PREMISE windows are left out; PASS needs at least need counted hard and
+    need counted crash windows in phase NOACK."""
+    kept = [x for x in noack if x[1] != NO_PREMISE]
+    crash = [v for w, v, _l in kept + ack if w["kind"] == "crash"]
+    hard = [v for w, v, _l in kept if w["kind"] == "hard"]
+    n_crash = sum(1 for w, _v, _l in kept if w["kind"] == "crash")
+    shown = len(hard) >= max(need, 1) and all(v == "SHOWN" for v in hard)
+    if crash and shown and n_crash >= need and all(v == "PASS" for v in crash):
         return "PASS"
     if shown and "FAIL" in crash:
         return "FAIL"
@@ -318,16 +400,50 @@ def flash(run, esp, port, baud, folder, erase):
     return True
 
 
-def phase(name, marks_out, tap, cycles):
-    for i in range(cycles):
+def phase(name, tap, cycles, counts=None, extra=0):
+    """Cycles of one reset each, through repeat(). -> (marks [(name,
+    reset host time)], counted)."""
+    def one(i):
         prev = tap.reset_host_t
         tap.reset_board()
         end = time.perf_counter() + 5.0
         while tap.reset_host_t == prev and time.perf_counter() < end:
             time.sleep(0.01)
-        if tap.reset_host_t != prev:
-            marks_out.append(("%s %d" % (name, i + 1), tap.reset_host_t))
+        m = ("%s %d" % (name, i + 1), tap.reset_host_t) if tap.reset_host_t != prev else None
         time.sleep(CYCLE_S)
+        return m
+    return repeat(cycles, extra, one, counts)
+
+
+def noack_phase(tap, cycles, counts):
+    """Phase NOACK's cycles: a cycle that does not count (counts(mark)
+    False) is repeated, at most MAX_EXTRA times."""
+    return phase("noack", tap, cycles, counts, MAX_EXTRA)
+
+
+class FakeClock(object):
+    """The self-tests' stand-in for the time module and the serial tap: a
+    clock that sleep() moves on, and a reset that is sent at once. More
+    than LIMIT resets raise: a loop with no cap ends the self-test."""
+    LIMIT = 100
+
+    def __init__(self):
+        self.now, self.reset_host_t, self.resets = 1000.0, None, 0
+
+    def perf_counter(self):
+        return self.now
+
+    def sleep(self, s):
+        self.now += max(0.0, s)
+
+    def reset_board(self):
+        self.resets += 1
+        if self.resets > self.LIMIT:
+            raise RuntimeError("more than %d resets: no cap" % self.LIMIT)
+        self.reset_host_t = self.now + 0.001
+
+    def send_cmd(self, data):
+        return self.now
 
 
 def bench(a):
@@ -358,16 +474,27 @@ def bench(a):
         tap.start()
         veh = VehSender(pc.bus)
         time.sleep(SETTLE_S)
-        marks_n, marks_a = [], []
+        marks_n, marks_a, counted_n = [], [], 0
+
+        def live(mark):
+            # the cycle's premise, judged on the rows so far (premise())
+            c1, ch = live_rows(pc, rx)
+            if ch is None:
+                return None
+            ok, lines = cycle_counts(windows([mark], c1, diag_cadence.read_stamped(
+                tap.stamped_path)), ch)
+            for ln in lines:
+                run.note("%s does not count, repeated: %s" % (mark[0], ln))
+            return ok
         try:
             set_mode(gs, True)
             rx = ChgRx(bus)
-            phase("noack", marks_n, tap, a.cycles)
+            marks_n, counted_n = noack_phase(tap, a.cycles, live)
             rx.stop()
             set_mode(gs, False)
             ech = MR.Echoes(bus)
             snd = MR.Sender(bus, MR.RATE)
-            phase("ack", marks_a, tap, a.cycles)
+            marks_a, _n = phase("ack", tap, a.cycles)
             snd.stop()
             time.sleep(1.0)
             ech.stop()
@@ -408,6 +535,8 @@ def bench(a):
                 f.write("send %.6f %d\n" % (t, ok))
         run.note("vehicle stream: %d sent, %d failed; Innomaker error frames %d (noack), "
                  "%d (ack)" % (veh.sent, veh.failed, rx.err, ech.err))
+        run.note("phase NOACK: %d cycles run, %d counted live (at least %d; at most %d "
+                 "repeated)" % (len(marks_n), counted_n, a.cycles, MAX_EXTRA))
         noack = [(w,) + judge_noack(w, chg) for w in windows(marks_n, can1, stamped)]
         ack = [(w,) + judge_ack(w, sends, ech_t)
                for w in windows(marks_a, can1, stamped) if w["kind"] == "crash"]
@@ -416,7 +545,7 @@ def bench(a):
             run.note("== " + title)
             for w, v, line in rows_:
                 run.note("%-14s %-9s %s" % (w["name"], v, line))
-        result = overall(noack, ack)
+        result = overall(noack, ack, need=a.cycles)
     except RuntimeError:
         pass
     finally:
@@ -490,10 +619,95 @@ def self_test():
     nostop = retries(8.0, 9.995) + retries(10.1, 16.49)
     v2 = [judge_noack(w, nostop)[0] for w in ws]
     check(v2 == ["SHOWN", "FAIL"], "noack: retries to the crash's boot FAIL -> %s" % v2)
-    # the can-fail not shown: the hard window's retries stop early
-    early = retries(8.0, 9.0) + retries(10.1, 15.9)
+    # the can-fail not shown: the hard window's retries stop early, after
+    # the reset (its premise met)
+    early = retries(8.0, 9.8) + retries(10.1, 15.9)
     v3 = [judge_noack(w, early)[0] for w in ws]
     check(v3 == ["NOT SHOWN", "PASS"], "noack: hard stop early is NOT SHOWN -> %s" % v3)
+    # the retry premise (the reviewer, 2026-12-06): hard, a frame later than
+    # PREMISE_S after the reset (9.7); crash, a frame in the PREMISE_S
+    # before its start (the panic line, 15.0)
+    crash_ok = retries(10.1, 15.9)
+
+    def hv(hard_chg):
+        return judge_noack(ws[0], hard_chg + crash_ok)
+
+    v, ln = hv(retries(8.0, 9.6996))
+    check(v == NO_PREMISE and "stopped at the reset" in ln,
+          "premise: hard retries that stop 0.4 ms before the reset are NO PREMISE -> %s %s"
+          % (v, ln))
+    check(hv(retries(8.0, 9.705))[0] == NO_PREMISE,
+          "premise: hard, a last retry 5 ms after the reset (inside PREMISE_S) is NO PREMISE")
+    check(hv(retries(8.0, 9.72))[0] == "NOT SHOWN",
+          "premise: hard, a last retry 20 ms after the reset meets it (then NOT SHOWN)")
+    check(hv([])[0] == NO_PREMISE, "premise: hard, no retry at all is NO PREMISE")
+
+    def cv(crash_chg):
+        return judge_noack(ws[1], retries(8.0, 9.995) + crash_chg)
+
+    v, ln = cv(retries(10.1, 12.93))
+    check(v == NO_PREMISE and "nothing was pending" in ln,
+          "premise: crash retries that stop 2.07 s before the start are NO PREMISE -> %s %s"
+          % (v, ln))
+    check(cv(retries(10.1, 14.985))[0] == NO_PREMISE,
+          "premise: crash, a last retry 15 ms before the start is NO PREMISE")
+    check(cv(retries(10.1, 14.9965))[0] == "PASS",
+          "premise: crash, a last retry 3.5 ms before the start meets it (then PASS)")
+    check(judge_noack(dict(ws[1], start=None), good)[0] == "VOID",
+          "premise: a crash window with no start is VOID, not judged")
+    ok, lines = cycle_counts(ws, good)
+    check(ok is True and lines == [], "cycle_counts: both premises met, the cycle counts")
+    ok, lines = cycle_counts(ws, retries(8.0, 9.6996) + crash_ok)
+    check(ok is False and len(lines) == 1 and lines[0].startswith("noack 1 hard:"),
+          "cycle_counts: one window NO PREMISE, the cycle does not count -> %s" % lines)
+    ok, lines = cycle_counts(ws, retries(8.0, 9.6996) + retries(10.1, 12.93))
+    check(ok is False and len(lines) == 2, "cycle_counts: both NO PREMISE, both named")
+
+    # repeat: a cycle that does not count is run again, at most extra times
+    def rep(n, extra, verdicts, limit=100):
+        calls = []
+
+        def one(i):
+            calls.append(i)
+            if len(calls) > limit:
+                raise RuntimeError("no cap")
+            return None if verdicts[min(i, len(verdicts) - 1)] == "skip" else i
+
+        def counts(i):
+            return verdicts[min(i, len(verdicts) - 1)]
+        try:
+            marks, counted = repeat(n, extra, one, counts)
+        except RuntimeError:
+            return None
+        return marks, counted, len(calls)
+    check(rep(3, 5, [True]) == ([0, 1, 2], 3, 3), "repeat: all count, n run")
+    check(rep(3, 5, [False, True]) == ([0, 1, 2, 3], 3, 4),
+          "repeat: one does not count, one more run -> %s" % (rep(3, 5, [False, True]),))
+    check(rep(3, 5, [False]) == ([0, 1, 2, 3, 4, 5, 6, 7], 0, 8),
+          "repeat: none counts, stopped at n + extra -> %s" % (rep(3, 5, [False]),))
+    check(rep(3, 5, [None]) == ([0, 1, 2], 3, 3), "repeat: not judgeable (None) counts")
+    check(rep(3, 0, [False, True]) == ([0, 1, 2], 2, 3), "repeat: extra 0 runs n only")
+    check(rep(3, 5, ["skip", True]) == ([1, 2, 3], 3, 4),
+          "repeat: a cycle not run is not counted -> %s" % (rep(3, 5, ["skip", True]),))
+    # phase NOACK repeats through repeat(), on a fake clock and tap
+    global time
+    real_time, fc = time, FakeClock()
+    got = none = ack = ([], -1)
+    try:
+        time = fc
+        got = noack_phase(fc, 3, lambda mk: mk[0] != "noack 1")
+        none = noack_phase(fc, 3, lambda mk: False)
+        ack = phase("ack", fc, 3)
+    except RuntimeError as e:
+        check(False, "phase: %s" % e)
+    finally:
+        time = real_time
+    check([n for n, _t in got[0]] == ["noack 1", "noack 2", "noack 3", "noack 4"]
+          and got[1] == 3, "phase noack: a cycle that does not count is run again -> %s"
+          % ([n for n, _t in got[0]],))
+    check(len(none[0]) == 3 + MAX_EXTRA and none[1] == 0,
+          "phase noack: at most MAX_EXTRA repeats -> %d run" % len(none[0]))
+    check(len(ack[0]) == 3, "phase ack: no premise, n cycles")
     # not retrying: only the vehicle stream's rate reaches the segment
     slow = retries(8.0, 9.995, 100.0) + retries(10.1, 15.9, 100.0)
     v4 = [judge_noack(w, slow)[0] for w in ws]
@@ -525,6 +739,15 @@ def self_test():
     check(overall([(ws[0], "SHOWN", ""), (ws[1], "VOID", "")], a_ok) == "VOID",
           "overall: a VOID crash window is VOID")
     check(overall([], []) == "VOID", "overall: nothing measured is VOID")
+    np_h = [(ws[0], NO_PREMISE, ""), (ws[1], "PASS", "")]
+    np_c = [(ws[0], "SHOWN", ""), (ws[1], NO_PREMISE, "")]
+    check(overall(np_h, a_ok) == "VOID", "overall: a NO PREMISE hard window is not SHOWN")
+    check(overall(np_c, a_ok) == "VOID", "overall: a NO PREMISE crash window is not a PASS")
+    check(overall(np_h + n_ok, a_ok) == "PASS", "overall: NO PREMISE windows left out")
+    check(overall(np_h + n_ok, a_ok, need=2) == "VOID"
+          and overall(np_c + n_ok, a_ok, need=2) == "VOID",
+          "overall: need 2, one counted hard or crash window, VOID")
+    check(overall(n_ok + n_ok, a_ok, need=2) == "PASS", "overall: need 2, two counted, PASS")
     print("\nbench_restart_stop --self-test: %s" % ("all checks OK" if not bad
                                                    else "%d FAILED" % bad))
     return 1 if bad else 0
@@ -556,8 +779,9 @@ MUTANTS = [
      "    return (\"SHOWN\" if s < S_MIN else \"NOT SHOWN\"), txt",
      "    return \"SHOWN\", txt"),
     ("noack: no retry premise", "    if rate < RETRY_FACTOR * VEH_RATE:", "    if False:"),
-    ("noack: faults ignored", "    if w[\"faults\"]:\n        return \"VOID\", \"; \".join(w[\"faults\"])\n    s, rate",
-     "    if False:\n        return \"VOID\", \"\"\n    s, rate"),
+    ("noack: faults ignored", "    if w[\"faults\"]:\n        return \"VOID\", \"; \".join(w[\"faults\"])\n"
+     "    if w[\"kind\"] == \"crash\" and",
+     "    if False:\n        return \"VOID\", \"\"\n    if w[\"kind\"] == \"crash\" and"),
     ("windows: any reset a software one", "                if r is None or SW_RESET not in r[1]:",
      "                if r is None:"),
     ("windows: no panic accepted", "            if p is None:\n                crash[\"faults\"]",
@@ -565,10 +789,44 @@ MUTANTS = [
     ("windows: three boots accepted", "        elif len(bs) > 2:", "        elif False:"),
     ("ack: half the echoes enough", "ne >= ACK_FRACTION * ns", "ne >= 0.2 * ns"),
     ("ack: no minimum of sends", "    if ns < MIN_SENDS:", "    if False:"),
-    ("overall: the can-fail not needed", "    shown = bool(hard) and all(v == \"SHOWN\" for v in hard)",
+    ("overall: the can-fail not needed",
+     "    shown = len(hard) >= max(need, 1) and all(v == \"SHOWN\" for v in hard)",
      "    shown = True"),
     ("overall: a VOID crash passes", "all(v == \"PASS\" for v in crash)",
      "all(v in (\"PASS\", \"VOID\") for v in crash)"),
+    # the retry premise (the reviewer, 2026-12-06)
+    ("premise: hard not judged",
+     "        if any(t0 + PREMISE_S < t < w[\"boot\"] for t in chg):", "        if True:"),
+    ("premise: hard, a frame from before the reset counted",
+     "t0 + PREMISE_S < t < w[\"boot\"]", "t0 - PREMISE_S < t < w[\"boot\"]"),
+    ("premise: hard, no margin after the reset",
+     "t0 + PREMISE_S < t < w[\"boot\"]", "t0 < t < w[\"boot\"]"),
+    ("premise: crash not judged",
+     "    if any(t0 - PREMISE_S <= t <= t0 for t in chg):", "    if True:"),
+    ("premise: crash, any retry before the start enough",
+     "t0 - PREMISE_S <= t <= t0", "t <= t0"),
+    ("judge: NO PREMISE ignored", "    if p:\n        return NO_PREMISE, p",
+     "    if False:\n        return NO_PREMISE, p"),
+    ("judge: a crash with no start judged",
+     "    if w[\"kind\"] == \"crash\" and w[\"start\"] is None:", "    if False:"),
+    ("cycle_counts: one window's premise enough",
+     "    return not lines, lines", "    return len(lines) < len(ws), lines"),
+    ("overall: NO PREMISE windows counted",
+     "    kept = [x for x in noack if x[1] != NO_PREMISE]", "    kept = list(noack)"),
+    ("overall: too few counted hard windows pass",
+     "    shown = len(hard) >= max(need, 1) and", "    shown = bool(hard) and"),
+    ("overall: too few counted crash windows pass", " and n_crash >= need and", " and"),
+    ("repeat: no repeat", "        if counts is None or counts(m) is not False:",
+     "        if True:"),
+    ("repeat: no cap", "    while counted < n and i < n + extra:", "    while counted < n:"),
+    ("repeat: a cycle not run counted", "        if m is None:\n            continue",
+     "        if m is None:\n            counted += 1\n            continue"),
+    ("phase noack: no repeats", "    return phase(\"noack\", tap, cycles, counts, MAX_EXTRA)",
+     "    return phase(\"noack\", tap, cycles, counts, 0)"),
+    ("phase noack: the premise not passed", "    return phase(\"noack\", tap, cycles, counts, MAX_EXTRA)",
+     "    return phase(\"noack\", tap, cycles, None, MAX_EXTRA)"),
+    ("phase: the counts not passed to repeat", "    return repeat(cycles, extra, one, counts)",
+     "    return repeat(cycles, extra, one, None)"),
 ]
 
 
