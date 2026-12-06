@@ -6,7 +6,8 @@
  * transmit buffers at a restart keep retrying until the next bring-up resets
  * the chip. A charger that returns in that time could receive a stale
  * command and be wrongly enabled. CANCTRL ABAT clears every pending TXREQ; a
- * frame already on the wire completes (DS20001801J p16 s3.6 note 1). The
+ * frame already on the wire completes, or fails and is not retried
+ * (DS20001801J p16 s3.6 note 1). The
  * chip stays in its mode, so in normal mode it still acknowledges through
  * the restart (charge-interposer spec 2.3). The next bring-up's SPI reset
  * clears ABAT (M3).

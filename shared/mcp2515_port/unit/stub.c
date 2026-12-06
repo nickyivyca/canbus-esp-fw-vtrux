@@ -139,24 +139,14 @@ static void chip_in(int k, uint8_t b)
     t_n = k + 1;
 }
 
-static bool tx_pending(void)
-{
-    for (int n = 0; n < 3; n++)
-    {
-        if (chip_reg[R_TXB(n)] & TXB_TXREQ)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* The requested mode shows in CANSTAT, but only once no transmission is
- * pending (DS20001801J s10.0); a case may hold it too. Called again when a
+/* The requested mode shows in CANSTAT when the attempt on the wire ends, in
+ * success or in an error, and at once if no frame is on the wire. Waiting
+ * transmit requests do not hold it, and they stay set in the new mode
+ * (VALIDATION.md M4, C17). A case may hold it too. Called again when a
  * transmission ends. */
 static void mode_request(void)
 {
-    if (!chip_hold_mode && !tx_pending())
+    if (!chip_hold_mode && chip_on_wire < 0)
     {
         chip_reg[R_CANSTAT] = (uint8_t)((chip_reg[R_CANSTAT] & 0x1F) | (chip_reg[R_CANCTRL] & 0xE0));
     }
