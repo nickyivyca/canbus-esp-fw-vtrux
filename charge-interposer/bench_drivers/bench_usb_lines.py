@@ -13,9 +13,13 @@ shows, on the board, the parts of that the usb-host checks
 (bench_usb_host.py) do not:
 
   1. A HOST THAT READS GETS EVERY LINE WHOLE. Over --read-s of reading,
-     from the first status line: every line ends in CRLF and is printable
-     ASCII; no status or diag line starts inside another line; no status
-     or diag line's keys are a strict prefix of its kind's usual keys (a
+     from the first status line: every line ends in a bare LF, with no CR
+     in it, and is printable ASCII (spec 8.3, "unchanged in format", and
+     spec 9, "8.3's lines ... are unchanged": the bridge before the removal,
+     de7c30ab, ends every line with a bare LF -- 43 of 43 lines, no CR, read
+     raw on the bench 2026-12-05 by a diagnostic probe, bench_pair_11b1a1e1's
+     follow-up; until then this check wrongly required CRLF); no status
+     or diag line starts inside another line; no status or diag line's keys are a strict prefix of its kind's usual keys (a
      cut line); every event line has spec 8.3's form, `[t] STATE event
      a=<int> b=<int> c=<int>`; and the board's t= status sequence has no
      hole.
@@ -92,16 +96,15 @@ DIAG_ID = 0x7F4
 
 class Rec(object):
     """One line as received: t0 the arrival of the read holding its first
-    byte, t1 of the read holding its '\\n', text without the line end,
-    crlf whether it ended in CRLF, raw its bytes."""
+    byte, t1 of the read holding its '\\n', text without the '\\n' (a CR
+    kept), cr whether a CR is anywhere in it, raw its bytes."""
 
-    __slots__ = ("t0", "t1", "text", "crlf", "raw")
+    __slots__ = ("t0", "t1", "text", "cr", "raw")
 
     def __init__(self, t0, t1, raw):
         self.t0, self.t1, self.raw = t0, t1, raw
-        self.crlf = raw.endswith(b"\r\n")
-        body = raw[:-2] if self.crlf else raw[:-1]
-        self.text = body.decode("ascii", errors="replace")
+        self.cr = b"\r" in raw
+        self.text = raw[:-1].decode("ascii", errors="replace")
 
 
 def split_lines(chunks):
@@ -165,9 +168,9 @@ def judge_whole(recs, usual, tag):
     bad = []
     for r in recs:
         why = []
-        if not r.crlf:
-            why.append("no CRLF")
-        if any(c < 0x20 or c > 0x7E for c in r.raw.rstrip(b"\r\n")):
+        if r.cr:
+            why.append("a CR (the line end is a bare LF)")
+        if any(c < 0x20 or c > 0x7E for c in r.raw[:-1].replace(b"\r", b"")):
             why.append("a byte outside printable ASCII")
         m = STATUS_START.search(r.text, 1)
         if m:
@@ -268,6 +271,19 @@ def judge_stop(before, after, stop_h0, stop_h1):
         why, fill)
 
 
+def reader_note(void):
+    """void: bench_usb_host.void_if_dead's (ok, lines) for the PCAN reader.
+    -> [] while it lived, else RECORD lines saying serial_attached covers
+    only what it read (the record is not judged, so its death voids
+    nothing; until 2026-12-05 this compared the tuple with None and never
+    printed)."""
+    ok, vl = void
+    if ok is True:
+        return []
+    return ["RECORD the PCAN reader stopped; serial_attached above covers "
+            "only what it read: " + "; ".join(vl)]
+
+
 def serial_attached(rows, marks):
     """rows: PCAN (stamp, host, id, err, data); marks: [(host, phase)] in
     order. -> RECORD lines: the first 0x7F4's bit, then each change."""
@@ -315,8 +331,12 @@ def judge_run(chunks, marks, rows):
     marks: {"reset", "stop", "resume", "end"} host times; rows: PCAN rows.
     -> (exit code, lines)."""
     recs = split_lines(chunks)
-    app = next((i for i, r in enumerate(recs) if STATUS_T.match(r.text)),
-               None)
+    # the board's first status line after the reset: output from before it
+    # (the open can read the old boot's last lines, t= in the thousands)
+    # would set the board clock's offset and put the stop outside the t=
+    # sequence (bench_pair_11b1a1e1, 2026-12-05: "no hole", with one)
+    app = next((i for i, r in enumerate(recs)
+                if STATUS_T.match(r.text) and r.t0 > marks["reset"]), None)
     if app is None:
         return 3, ["VOID: no status line from the board"]
     t_app = recs[app].t0
@@ -443,11 +463,8 @@ def run_bench(a):
     with open(os.path.join(a.out, "marks.txt"), "w", encoding="ascii") as f:
         for k in ("reset", "stop", "resume", "end"):
             f.write("%s\t%.6f\n" % (k, marks[k]))
-    died = H.void_if_dead(True, [], rx, "pcan")
     rc, lines = judge_run(rd.chunks, marks, rows)
-    if died is None:
-        lines.append("RECORD the PCAN reader died; serial_attached above "
-                     "covers only what it read")
+    lines += reader_note(H.void_if_dead(True, [], rx, "pcan"))
     for ln in lines:
         print(ln)
     print("end %s rc=%d" % (datetime.datetime.now().isoformat(), rc))
@@ -465,7 +482,8 @@ def _diag(t):
 
 
 def _synth(n=900, cut_at=None, glue_at=None, hold_at=None, hole=None,
-           stop_hole=True, event=None, nocrlf_at=None, glue_status_at=None):
+           stop_hole=True, event=None, crlf_at=None, glue_status_at=None,
+           stale=False):
     """A recorded run: one burst a second, a status, a diag and sometimes
     an event line, the reads stopped at n s for 300 s, resumed for 60 s."""
     chunks, rows = [], []
@@ -493,7 +511,7 @@ def _synth(n=900, cut_at=None, glue_at=None, hold_at=None, hole=None,
         if t == glue_status_at:
             # a diag line's start, then a whole status line inside it
             lines[1] = "diag st=1 build=7f197bfd up=" + _status(t)
-        data = b"".join(ln.encode() + (b"\n" if t == nocrlf_at else b"\r\n")
+        data = b"".join(ln.encode() + (b"\r\n" if t == crlf_at else b"\n")
                         for ln in lines)
         if hold:
             chunks.append((h, hold))
@@ -509,9 +527,12 @@ def _synth(n=900, cut_at=None, glue_at=None, hold_at=None, hole=None,
     # stop_hole it never filled, and all of them come
     held = []
     for t in range(n + 1, n + (121 if stop_hole else 301)):
-        held.append(_status(t).encode() + b"\r\n" + _diag(t).encode()
-                    + b"\r\n")
+        held.append(_status(t).encode() + b"\n" + _diag(t).encode()
+                    + b"\n")
     chunks.append((reset + n + 300.5, b"".join(held)))
+    if stale:
+        # the old boot's last status line, read at the open, before the reset
+        chunks.append((reset - 0.001, _status(3205).encode() + b"\n"))
     chunks.sort(key=lambda c: c[0])
     marks = {"reset": reset, "stop": reset + n + 0.5,
              "resume": reset + n + 300.2, "end": reset + n + 360.5}
@@ -526,11 +547,16 @@ def self_test():
         if not cond:
             fails.append(what)
 
-    recs = split_lines([(1.0, b"ab"), (2.0, b"c\r\nd"), (3.0, b"e\r\n")])
-    check([(r.t0, r.t1, r.text, r.crlf) for r in recs]
-          == [(1.0, 2.0, "abc", True), (2.0, 3.0, "de", True)],
+    recs = split_lines([(1.0, b"ab"), (2.0, b"c\nd"), (3.0, b"e\n")])
+    check([(r.t0, r.t1, r.text, r.cr) for r in recs]
+          == [(1.0, 2.0, "abc", False), (2.0, 3.0, "de", False)],
           "split_lines: a line's first byte's read and its end's read")
-    check(split_lines([(1.0, b"x\n")])[0].crlf is False, "a bare LF is no CRLF")
+    check(split_lines([(1.0, b"x\r\n")])[0].cr is True, "a CRLF line end has a CR")
+    check(split_lines([(1.0, b"x\ry\n")])[0].cr is True, "a CR inside a line is a CR")
+    check(reader_note((True, [])) == [], "a live PCAN reader: no note")
+    note = reader_note(("reader died", ["VOID pcan: the pcan reader lost frames"]))
+    check(len(note) == 1 and "covers only what it read" in note[0]
+          and "lost frames" in note[0], "a stopped PCAN reader is noted")
     check(bursts([(1.0, b"aa"), (1.1, b"b"), (1.5, b"c")]) ==
           [(1.0, 1.1, 3), (1.5, 1.5, 1)], "bursts split on a gap over 0.2 s")
     check(keys(_status(5)) == ("t", "state", "v2c", "c2v"), "keys in order")
@@ -559,7 +585,7 @@ def self_test():
             ("a held tail (no zero-length packet)", dict(hold_at=70),
              "line(s) with first byte and line end"),
             ("a hole while reading", dict(hole=(80, 83)), "hole(s) in the t="),
-            ("a bare LF", dict(nocrlf_at=90), "no CRLF"),
+            ("a CRLF line end", dict(crlf_at=90), "a CR"),
             ("an event line out of form",
              dict(event=(95, "[95] MONITOR      charge a=1 b=2")),
              "event line not in 8.3's form")):
@@ -571,6 +597,10 @@ def self_test():
     rc, lines = judge_run(*_synth(n=300))
     check(rc == 3 and any(ln.startswith("VOID read: no stall") for ln in lines),
           "too few bursts: the stall part VOID, the run VOID (rc %d)" % rc)
+    rc, lines = judge_run(*_synth(stale=True))
+    check(rc == 0 and any("stop premise met" in ln for ln in lines),
+          "a status line read before the reset is not the board's clock "
+          "(rc %d)" % rc)
     rc, lines = judge_run(*_synth(stop_hole=False))
     check(rc == 3 and any("no hole" in ln for ln in lines),
           "a stop with no hole is VOID (rc %d)" % rc)
@@ -607,7 +637,7 @@ def main():
 
 
 MUTANTS = [
-    ("CRLF not required", "        if not r.crlf:\n            why.append",
+    ("a CR accepted", "        if r.cr:\n            why.append",
      "        if False:\n            why.append"),
     ("a cut line not seen",
      "            if len(sig) < len(want) and want[:len(sig)] == sig:",
@@ -638,6 +668,10 @@ MUTANTS = [
     ("FAIL read as PASS",
      "    if any(o is False for o in oks):\n        return 1, \"FAIL\"",
      "    if False:\n        return 1, \"FAIL\""),
+    ("a stopped PCAN reader not noted", "    if ok is True:\n        return []",
+     "    if True:\n        return []"),
+    ("output from before the reset taken as the board's",
+     " and r.t0 > marks[\"reset\"]), None)", "), None)"),
     ("serial_attached's bit 6 read",
      "        v = (data[4] >> 7) & 1", "        v = (data[4] >> 6) & 1"),
 ]

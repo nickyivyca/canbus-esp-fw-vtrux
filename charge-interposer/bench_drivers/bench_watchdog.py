@@ -112,6 +112,17 @@ def long_window(m, can1, stamped):
         return w
     bs = RS.boots(can1, t0, t1)
     if not bs:
+        # the boots are read off CAN1 (RS.boots); a reset the serial shows
+        # where CAN1 shows no boot is the CAN witness's miss, not the
+        # board's (bench_pair_11b1a1e1, 2026-12-05: a Kvaser fault, every
+        # noack S2500 with rst:0xc and reason=6 on the serial)
+        rs = first_line(stamped, ans[0], t1, ANY_RESET)
+        if rs is not None:
+            w["faults"].append("no boot on CAN1 within %.1f s of S%d, but the serial "
+                               "shows a reset at +%.2f s (%s): the CAN witness missed it"
+                               % (t1 - t0, LONG_MS, rs[0] - t0, rs[1].strip()[:60]))
+            w["verdict"], w["line"] = "VOID", "; ".join(w["faults"])
+            return w
         w["verdict"] = "FAIL"
         w["line"] = "no boot within %.1f s of S%d: the stall did not restart the board" % (
             t1 - t0, LONG_MS)
@@ -488,7 +499,13 @@ def self_test():
           "long: two rst:0xc lines before the boot FAIL as 2 resets")
     check(lv(without(good, "rst:0xc")) == "VOID", "long: no rst: line is VOID")
     check(lv(without(good, answer(2500))) == "VOID", "long: no answer is VOID")
-    check(lv(good, rnd(100.5)) == "FAIL", "long: no restart FAILS")
+    norestart = [x for x in good if x not in panic and "rst:0xc" not in x[1]
+                 and reason6 not in x[1]]
+    check(lv(norestart, rnd(100.5)) == "FAIL",
+          "long: no boot on CAN1 and no reset on the serial FAILS")
+    check(lv(good, rnd(100.5)) == "VOID"
+          and "the CAN witness missed it" in long_window(m, rnd(100.5), good)["line"],
+          "long: no boot on CAN1 where the serial shows the reset is VOID")
     check(lv(good, rnd(100.5) + rnd(107.4) + rnd(110.0)) == "VOID", "long: two boots VOID")
     # short
     sv = [short_window(m, c, s)[0] for c, s in (
@@ -586,6 +603,9 @@ MUTANTS = [
     ("long: the panic text not recorded", "panic[:PANIC_TEXT_MAX] or \"none\"", "\"none\""),
     ("long: any reset a software one", "    if SW_RESET not in r_ln:", "    if False:"),
     ("long: a second reset accepted", "    if len(rsts) > 1:", "    if False:"),
+    ("long: a CAN1 miss with a serial reset a FAIL",
+     "        if rs is not None:\n            w[\"faults\"]",
+     "        if False:\n            w[\"faults\"]"),
     ("long: no restart a pass", "        w[\"verdict\"] = \"FAIL\"\n        w[\"line\"] = \"no boot",
      "        w[\"verdict\"] = \"PASS\"\n        w[\"line\"] = \"no boot"),
     ("long: no answer accepted", "    if ans is None:\n        w[\"faults\"]",
