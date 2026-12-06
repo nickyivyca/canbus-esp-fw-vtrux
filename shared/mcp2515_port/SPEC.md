@@ -79,20 +79,16 @@ Requirements are numbered M1 to M14. The numbers are stable.
   buffer's TXREQ and TXnIF bits, so keeping the buffers fed costs one SPI
   transaction per pass.
 - **M7. Transmit order.** The port leaves every transmit buffer's TXP
-  priority equal, so the chip chooses among waiting buffers by buffer
-  number, not by load order (DS20001801J p15 s3.2):
-  - **Frames of the same identifier leave in the order they were sent.**
-    The chip never holds two frames of one identifier at once. A frame
-    whose identifier is in any transmit buffer stays at the head of the
-    ring, and nothing behind it is loaded, until that buffer is free. A
-    buffer whose frame is being abandoned (M8) holds its identifier until
-    the outcome is known. The age bound (M8) still applies to the waiting
-    frame.
-  - **Frames of different identifiers can leave out of load order,** only
-    while two or more loaded frames wait in the chip at once, so a frame
-    can be overtaken only by frames loaded while it waits in a buffer.
-  - The port counts the service passes in which the hold stopped the
-    loading, and the frames it stopped at least once (M9).
+  priority equal, so the chip sends the highest-numbered waiting buffer
+  first (DS20001801J p15 s3.2). The port requests a buffer only while
+  every lower-numbered buffer is free, and it requests the
+  highest-numbered buffer that meets this. A buffer whose frame is being
+  abandoned (M8) is not free until its outcome is read. So the port never
+  requests a buffer above one that waits, as errata DS80000179H item 1
+  requires, and frames leave in the order they were sent. A frame that
+  loses arbitration or meets an error retries in its buffer, and the
+  frames behind it wait (changed 2026-12-05, user: the same-identifier
+  hold and its counters deleted).
 - **M8. The transmit age bound.** A frame is sent only if it was sent to
   the port at most the bound before; the bound counts from the frame's
   stamp (M5), not from when it was loaded into a buffer:
@@ -124,7 +120,6 @@ Requirements are numbered M1 to M14. The numbers are stable.
   - frames aged in the ring, frames failed in a buffer (M8, unexplained
     ones included), frames sent late and unexplained buffers. A frame
     counts in at most one of refused, aged and failed;
-  - the hold's passes and frames (M7);
   - bus errors: each change of the error flags, other than the overrun
     flags;
   - bus-off as a level and as a count of entries;
