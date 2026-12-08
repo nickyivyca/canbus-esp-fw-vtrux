@@ -171,7 +171,7 @@ MUTANTS = [
     ("the attempt on the wire holds no mode",
      "if (g.tx[n].sending || (g.mode_wait == MCP_FAKE_MODE_WAIT_ALL_SENT && tx_req(n))) return true;",
      "if (g.mode_wait == MCP_FAKE_MODE_WAIT_ALL_SENT && tx_req(n)) return true;"),
-    ("every TXREQ holds the mode (the s10.0 reading) by default",
+    ("every TXREQ holds the mode (s10.0's literal reading) by default",
      "if (g.tx[n].sending || (g.mode_wait == MCP_FAKE_MODE_WAIT_ALL_SENT && tx_req(n))) return true;",
      "if (g.tx[n].sending || tx_req(n)) return true;"),
     ("ALL_SENT by default", "g.mode_wait = MCP_FAKE_MODE_WAIT_ATTEMPT;", "g.mode_wait = MCP_FAKE_MODE_WAIT_ALL_SENT;"),

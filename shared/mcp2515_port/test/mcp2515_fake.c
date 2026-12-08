@@ -141,7 +141,7 @@ static bool tx_req(int n) { return (g.regs[MCP_R_TXB0CTRL + n * 0x10] & MCP_TXB_
 
 /* What a mode request waits for (mcp_fake_set_mode_wait()). ATTEMPT, C17 on
  * silicon: the attempt on the wire (an aborted or unacknowledged attempt
- * counts until it ends). ALL_SENT, s10.0 as SPEC M4 cites it: also every
+ * counts until it ends). ALL_SENT, s10.0's literal reading: also every
  * TXREQ set. */
 static bool mode_blocked(void) {
   int n;
@@ -1168,7 +1168,8 @@ static const mcp_fake_assumption_t k_assumptions[] = {
     {MCP_FAKE_DATASHEET, "p15 s3.2", "equal TXP: the higher-numbered buffer transmits first "
      "(mcp_fake_set_tiebreak() gives the other orders as knobs)"},
     {MCP_FAKE_DATASHEET, "p16 s3.6 note 1",
-     "clearing TXREQ aborts only a frame that has not started; one on the wire completes"},
+     "clearing TXREQ aborts only a frame that has not started; one on the wire completes, "
+     "or fails and is then aborted"},
     {MCP_FAKE_MEASURED, "the interposer's step 4 item 8 C10-abort, 2026-10-15",
      "clearing TXREQ of a waiting frame sets ABTF"},
     {MCP_FAKE_UNKNOWN, "p15 s3.3 vs p17 flowchart",
@@ -1207,7 +1208,7 @@ static const mcp_fake_assumption_t k_assumptions[] = {
      "frame on the wire completes (0x00), an unacknowledged attempt ends 0x10 (TXERR, no ABTF; "
      "0x50 seen once in 20, so no test rests on ABTF for a failed frame). The fake gives the "
      "same rule for every mode request (default mcp_fake_set_mode_wait(ATTEMPT))"},
-    {MCP_FAKE_RECALLED, "s10.0, as SPEC M4 cites it; C17 contradicts it",
+    {MCP_FAKE_RECALLED, "s10.0's literal reading; C17 contradicts it",
      "mcp_fake_set_mode_wait(ALL_SENT): a mode request takes effect only once no TXREQ is set "
      "and no frame is on the wire"},
     {MCP_FAKE_ASSUMED, "no evidence",

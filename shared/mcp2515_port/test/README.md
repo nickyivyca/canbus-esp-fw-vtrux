@@ -77,7 +77,7 @@ on every value, is a knob, so a port can be tested on every choice.
 | `mcp_fake_set_rx_overflow()` | M9 | both buffers full with BUKT: KEEP_NEWEST (RX0OVR, the frame kept and written into the first buffer freed, a later one replacing it; silicon for one frame), KEEP_OLDEST, LOSE (RX1OVR, the frame lost: Figure 4-3 as first read). `mcp_fake_rx_overflow_events()` counts the frames that met two full buffers, `mcp_fake_rx_lost()` the frames never stored |
 | `mcp_fake_deliver_when_freed()`, `mcp_fake_deliver_during_read()`, `mcp_fake_deliver_after_rxb0_read()` | M11 | a frame placed when a buffer is freed; after the first data byte of a READ RX of a full buffer; or a given time after the CS high ending a READ RX of RXB0, inside the gap before the status read. Each frame stored gets an arrival sequence number; `mcp_fake_rx_taken_seq()` gives, in order, the frame each buffer take freed |
 | `mcp_fake_set_reset_busy_ns()`, `mcp_fake_set_mode_delay_ns()`, `mcp_fake_set_refuse_modes()` | M3, M4 | the oscillator wait after RESET (bytes in it do nothing, counted in `mcp_fake_spi_while_resetting()`); a mode request taking effect late; modes that never take effect |
-| `mcp_fake_set_mode_wait()` | M4 | what a mode request waits for. ATTEMPT: the attempt on the wire, acknowledged or not; the buffers not yet sent keep TXREQ (MEASURED: C17 on the X2, 2026-12-05, `bench_c17.txt` of `6ea50fc0`). ALL_SENT: also every TXREQ set (s10.0 as `../SPEC.md` M4 cites it, which C17 contradicts; kept so C17's expects can fail). NONE: at once, a frame on the wire completes, the pending TXREQs kept. `mcp_fake_mode_waits()` counts the requests that had to wait; `mcp_fake_mode_request_ns()` (the last change of REQOP), `mcp_fake_mode_change_ns()` and `mcp_fake_abat_set_ns()` give the times |
+| `mcp_fake_set_mode_wait()` | M4 | what a mode request waits for. ATTEMPT: the attempt on the wire, acknowledged or not; the buffers not yet sent keep TXREQ (MEASURED: C17 on the X2, 2026-12-05, `bench_c17.txt` of `6ea50fc0`). ALL_SENT: also every TXREQ set (s10.0's literal reading, which C17 contradicts; kept so C17's expects can fail). NONE: at once, a frame on the wire completes, the pending TXREQs kept. `mcp_fake_mode_waits()` counts the requests that had to wait; `mcp_fake_mode_request_ns()` (the last change of REQOP), `mcp_fake_mode_change_ns()` and `mcp_fake_abat_set_ns()` give the times |
 
 **Not modelled: normal or loopback mode with a TXREQ left set.** C17
 measured configuration mode entered with TXREQ still set, but not what such
@@ -89,7 +89,8 @@ exits 1: the test fails, and the fake does not guess.
 | `mcp_fake_set_acknowledged()`, `mcp_fake_set_bus_errors()`, `mcp_fake_set_foreign_traffic()`, `mcp_fake_inject_receive_errors()` | M8, M10 | nobody acknowledging (TEC stops at 128, never bus-off); form, bit or stuff errors (bus-off when TEC passes 255, recovery after 128 x 11 bits by itself); another node's frames holding the wire; error frames while receiving |
 
 **ABAT (M12).** CANCTRL ABAT 0 -> 1 clears every TXREQ whose frame is not on
-the wire and sets its ABTF; a frame on the wire completes, sent or failed.
+the wire and sets its ABTF; a frame on the wire completes, or fails and is
+not retried (`../SPEC.md` M12).
 While ABAT stays set, a TXREQ set is aborted at once. RESET clears it. The
 mode does not change, so in normal mode the chip still acknowledges
 (`mcp_fake_acknowledging()`). `mcp_fake_abat_sets()` and

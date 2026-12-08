@@ -274,8 +274,8 @@ int main(void) {
   mcpc_rec_init(&g_r2);
   check(!mcpc_run_named(&k_fake, &g_r2, "C18") && g_r2.n == 0, "run_named(C18) refused, nothing recorded");
 
-  /* C17's expects can fail: on a chip that follows s10.0 as SPEC M4 cites
-   * it (the mode waits for every pending frame), the no-abort lines differ
+  /* C17's expects can fail: on a chip that follows s10.0's literal reading
+   * (the mode waits for every pending frame), the no-abort lines differ
    * from the X2's. */
   fresh();
   mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_ALL_SENT);
@@ -285,10 +285,10 @@ int main(void) {
   {
     const char *v = mcpc_value(&g_r2, "C17-teardown", "d000.noack.noabat");
     const char *w = mcpc_value(&g_r2, "C17-teardown", "d000.ack.noabat");
-    snprintf(msg, sizeof msg, "can-fail: on the s10.0 reading, no ACK never reaches configuration (%s)",
+    snprintf(msg, sizeof msg, "can-fail: on s10.0's literal reading, no ACK never reaches configuration (%s)",
              v ? v : "MISSING");
     check(v && strcmp(v, "wire (none) TXB 08 08 18 cfg no") == 0, msg);
-    snprintf(msg, sizeof msg, "can-fail: on the s10.0 reading, all three go before configuration (%s)",
+    snprintf(msg, sizeof msg, "can-fail: on s10.0's literal reading, all three go before configuration (%s)",
              w ? w : "MISSING");
     check(w && strcmp(w, "wire 2,1,0 TXB 00 00 00 cfg yes") == 0, msg);
   }

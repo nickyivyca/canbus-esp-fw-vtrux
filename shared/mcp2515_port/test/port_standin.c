@@ -265,7 +265,8 @@ esp_err_t mcp2515_port_down(void) {
   if (!s_up) return ESP_OK;
   /* M4: abort first, so no buffer keeps TXREQ in configuration mode (C17 on
    * the X2: the mode changes once the attempt on the wire ends, and the
-   * buffers not sent keep TXREQ); a frame on the wire completes. Then
+   * buffers not sent keep TXREQ); a frame on the wire completes, or fails
+   * and is not retried. Then
    * configuration mode, in a bounded wait. */
   if (B(62)) {
     wr(R_CANCTRL, MODE_CONFIG);

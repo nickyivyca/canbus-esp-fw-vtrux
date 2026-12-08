@@ -299,8 +299,8 @@ void mcp_fake_set_refuse_modes(uint8_t mask);
  *   ATTEMPT   (default) the attempt on the wire, acknowledged or not; the
  *             buffers not yet sent keep TXREQ (C17 on silicon, 2026-12-05,
  *             bench_c17.txt of shared/mcp2515_port 6ea50fc0).
- *   ALL_SENT  no TXREQ set and no frame on the wire: s10.0 as SPEC M4 cites
- *             it. C17 contradicts it; kept so C17's expects can fail.
+ *   ALL_SENT  no TXREQ set and no frame on the wire: s10.0's literal
+ *             reading. C17 contradicts it; kept so C17's expects can fail.
  *   NONE      nothing: at once, a frame on the wire completes.
  * Entering normal or loopback mode from a mode that does not transmit while
  * a TXREQ is set was not measured: the fake prints a FAIL line naming
@@ -327,7 +327,8 @@ uint64_t mcp_fake_bus_off_recovery_ns(void);
 
 /* ---- M12: the abort-all bit ------------------------------------------- */
 /* CANCTRL ABAT 1 -> clears every TXREQ whose frame is not on the wire and
- * sets its ABTF. A frame on the wire completes. While ABAT stays set, a
+ * sets its ABTF. A frame on the wire completes, or fails and is not
+ * retried (SPEC M12). While ABAT stays set, a
  * TXREQ set is aborted at once. RESET clears it. These count the edges. */
 uint32_t mcp_fake_abat_sets(void);
 uint32_t mcp_fake_abat_aborts(void);        /* buffers ABAT aborted */

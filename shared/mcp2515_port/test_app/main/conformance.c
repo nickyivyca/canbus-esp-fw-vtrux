@@ -703,13 +703,17 @@ static void c16(const mcpc_target_t *t, mcpc_rec_t *r) {
  * teardown: 0 to past one frame time. A frame here (standard identifier,
  * DLC 8) is 111 bits before stuffing, 222 us at 500 kbit/s. */
 static const uint32_t k_c17_delay_us[] = {0, 40, 80, 120, 160, 200, 240, 280, 320, 400};
-/* The bounded wait for configuration mode, and the poll step inside it. */
+/* The bounded wait for configuration mode, and the pause between CANSTAT
+ * reads inside it. On the board one read is three 1 MHz SPI transactions of
+ * about 30.5 us each, so the poll period is about 100 us, not 5 us. */
 #define C17_WAIT_US 5000u
 #define C17_POLL_US 5u
 
 /* The tags since clear_wire(), run-length: "2,1x3,0", "(none)". A witness
- * that hears unacknowledged retries (the bench's listen-only adapter) gives
- * one tag many times over. */
+ * that heard unacknowledged retries would give one tag many times over. The
+ * bench's listen-only adapter does not: it delivers whole valid frames only,
+ * and every board line without acknowledgement is "(none)" (C17 on the X2,
+ * 2026-12-05). */
 static void c17_wire(const mcpc_target_t *t, char *out, size_t len) {
   uint8_t tags[64];
   size_t n = t->wire_tags(t->ctx, tags, sizeof tags), i = 0, used = 0;
@@ -732,7 +736,10 @@ static void c17_wire(const mcpc_target_t *t, char *out, size_t len) {
 
 /* The configuration-mode request, then CANSTAT polled until it shows
  * configuration mode or the bounded wait ends. -> the time it took, in us,
- * or -1 if it never did. ABAT, if set, stays set. */
+ * or -1 if it never did: from the start of the request's own BIT MODIFY
+ * (about 122 us on the board) to the start of the read that showed
+ * configuration mode, not the moment CANSTAT was sampled. ABAT, if set,
+ * stays set. */
 static int64_t c17_into_config(const mcpc_target_t *t) {
   const uint64_t t0 = t->now_us(t->ctx);
   mcpc_bit_modify(t, MCPR_CANCTRL, MCPR_MODE_MASK, MCPR_MODE_CONFIG);
@@ -773,8 +780,9 @@ static void c17_case(const mcpc_target_t *t, mcpc_rec_t *r, uint32_t d, bool ack
   if (!ack) t->set_acknowledged(t->ctx, true);
   t->advance_us(t->ctx, ONE_FRAME_US);
   c17_wire(t, wire, sizeof wire);
-  /* Without the abort: C17 on the X2 (2026-12-05) overturned s10.0 as SPEC
-   * M4 cites it ("only once no transmission is pending"). */
+  /* Without the abort: C17 on the X2 (2026-12-05) overturned s10.0's
+   * literal reading ("until all pending message transmissions are
+   * complete"). */
   if (!abat) {
     st = MCPC_MEASURED;
     cite = "C17, X2 2026-12-05: mode changes once the attempt on the wire ends; unsent keep TXREQ";

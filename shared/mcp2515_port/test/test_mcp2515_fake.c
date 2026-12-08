@@ -761,7 +761,7 @@ static void then_reset_then_normal(void) {
 
 /* M4, C17 on silicon (2026-12-05): a mode request waits for the attempt on
  * the wire, acknowledged or not, and no longer; the buffers not yet sent
- * keep TXREQ. The s10.0 reading (ALL_SENT) and NONE are knobs. */
+ * keep TXREQ. s10.0's literal reading (ALL_SENT) and NONE are knobs. */
 static void case_mode_waits_for_tx(void) {
   uint64_t t;
   /* A frame on the wire, acknowledged: configuration only after it ends. */
@@ -854,7 +854,7 @@ static void case_mode_waits_for_tx(void) {
   wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
   CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_waits() == 0, "nothing pending: at once, not counted");
 
-  /* ALL_SENT (s10.0 as SPEC M4 cites it): the change after all three; with
+  /* ALL_SENT (s10.0's literal reading): the change after all three; with
    * nobody acknowledging, never without ABAT. */
   up(MCP_MODE_NORMAL);
   mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_ALL_SENT);

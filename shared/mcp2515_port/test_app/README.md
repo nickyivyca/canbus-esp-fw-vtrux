@@ -10,7 +10,8 @@ It is the charge-interposer's `c12_bench` (`fw_harness/c12_bench`,
 `charge-interposer/main` `843558ae`) moved to C, with its console protocol
 unchanged, so the interposer's host driver
 (`charge-interposer/bench_drivers/bench_c12.py`) can drive it. It builds
-(ESP-IDF v5.4.2, 2026-12-02); it has not run on the board yet. The sequence is
+(ESP-IDF v5.4.2, 2026-12-02). On the board it has run C17 only
+(2026-12-05, `bench_c17.txt` of `6ea50fc0`). The sequence is
 the interposer's `conformance.cpp`, step for step, with the same keys and
 line format, so a transcript diffs against the interposer's earlier silicon
 records. `../test/test_conformance.c` runs the same sequence on the host
@@ -52,23 +53,32 @@ New:
   frames of DLC 8 (222 us each at 500 kbit/s before stuffing) loaded and
   requested together, then, after a delay swept over 0, 40, 80, 120, 160,
   200, 240, 280, 320 and 400 us, a teardown: ABAT set or not, then a
-  request for configuration mode and CANSTAT polled every 5 us for up to
-  5 ms. On the board each SPI byte is its own 1 MHz transaction, so the
-  ABAT and the mode request land some tens of microseconds after the
-  delay, and the time is known to the poll's own length. With
+  request for configuration mode and CANSTAT polled, with a 5 us pause
+  between reads, for up to 5 ms. On the board each SPI byte is its own
+  1 MHz transaction of about 30.5 us, so the ABAT and the mode request land
+  some tens of microseconds after the delay, and one CANSTAT read (three
+  bytes) makes the poll period about 100 us, not 5 us. With
   acknowledgement on the wire and, where the subject can
   withhold it, without. One line per case: the tags on the wire
-  (run-length: a listen-only witness hears an unacknowledged frame's
-  retries), the three TXBnCTRL after the teardown, and whether
-  configuration mode was reached; a second line, the time it took. A
+  (run-length), the three TXBnCTRL after the teardown, and whether
+  configuration mode was reached; a second line, the time it took. The
+  time runs from the start of the mode request's own BIT MODIFY (about
+  122 us on the board) to the start of the CANSTAT read that showed
+  configuration mode, not to the moment the chip sampled CANSTAT (61 to
+  92 us later). So 122 means configuration mode at the first read, and
+  every board value so far is 121-133, 221-231 or 321-323. The bench's
+  listen-only witness does not hear an unacknowledged frame's retries: it
+  delivers whole valid frames only, and the sender's own error flag
+  destroys an unacknowledged frame. All 40 board lines without
+  acknowledgement are `wire (none)` (`bench_c17.txt` and the run before
+  it), so C17 does not count retries. A
   request never taken is then aborted, so the next case starts from a chip
   that is not retrying. 80 lines; the whole sequence fits the recorder's
   256 (170 on the fake). The no-abort lines are MEASURED: the first run on
   the X2 (2026-12-05, `bench_c17.txt` of `6ea50fc0`) showed configuration
   mode reached once the attempt on the wire ends, acknowledged or not,
-  with the buffers not sent keeping TXREQ, not s10.0 as `../SPEC.md` M4
-  cites it. The abort lines stay UNKNOWN: which frame was on the wire is
-  the chip's.
+  with the buffers not sent keeping TXREQ, not s10.0's literal reading.
+  The abort lines stay UNKNOWN: which frame was on the wire is the chip's.
 
 ## Build
 
