@@ -693,7 +693,8 @@ def _all():
                "harness": B.harness(s)}
 
 
-M_GROUPS = {"emulated": ("m-host", "m-sims"), "harness": ("m-harness", "m-mutants")}
+M_GROUPS = {"emulated": ("m-host", "m-fidelity", "m-sims"),
+            "harness": ("m-harness", "m-mutants")}
 
 
 def _check_text(c):
@@ -970,7 +971,9 @@ def test_suites():
     #      2026-12-07; test_l3_order_checks)
     # 384: the harness suite's sim_fidelity_test.py and its can-fail (spec
     #      12 "9.1", the reviewer's design acceptance, 2026-12-08, step (1))
-    assert len(seen) == 384, "checks across the suites: %d" % len(seen)
+    # 390: group m-fidelity, spec 12 "9.1"'s five fid- checks and
+    #      fid-reference (step (2); test_fidelity_checks)
+    assert len(seen) == 390, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -998,8 +1001,9 @@ def test_suites():
                     assert c.env.get("CANRE_DIR") == "{work}/canre",                         "%s/%s has CANRE_DIR %r" % (g.name, c.id, c.env.get("CANRE_DIR"))
                     assert c.env.get("TWAI_FAKE_DIR") == "{work}/shared/twai_port/test", \
                         "%s/%s has TWAI_FAKE_DIR %r" % (g.name, c.id, c.env.get("TWAI_FAKE_DIR"))
-    # m-build is no longer a madhouse group: its checks retired at 2a
-    assert mad == 4, "madhouse groups seen: %d" % mad
+    # m-build is no longer a madhouse group: its checks retired at 2a;
+    # m-fidelity is one from 2026-12-08 (spec 12 "9.1" step (2))
+    assert mad == 5, "madhouse groups seen: %d" % mad
     # retired at port step 2a (Part B): listed with the reason, never run,
     # so a baseline comparison lists them and counts nothing (2a acceptance
     # (c)); the same ids as before, so the comparison can pair them
@@ -3367,6 +3371,44 @@ def test_l3_order_checks():
         scratch_dir.remove(root)
 
 
+def test_fidelity_checks():
+    """Spec 12 "9.1" step (2) (the charge-interposer reviewer's design
+    acceptance, 2026-12-08): group m-fidelity in the emulated suite, after
+    m-host and before the wall-clock m-sims, on the m lanes host, with one
+    check per behaviour, fid-startup-transient B1, fid-stale-soc B2a,
+    fid-bms-reset B2b, fid-hold-dither B3, fid-charger-retry B4, each
+    running sim_fidelity_check.py <behaviour>, build class, script_judge;
+    then fid-reference, sim_fidelity_ref.py --check. Each of the five is a
+    KNOWN-FAIL naming step (3), the models; fid-reference is not."""
+    s = _settings()
+    e = B.emulated(s)
+    names = [g.name for g in e.groups]
+    assert "m-fidelity" in names and \
+        names.index("m-host") < names.index("m-fidelity") < names.index("m-sims"), names
+    g = next(x for x in e.groups if x.name == "m-fidelity")
+    want = [("fid-startup-transient", "B1"), ("fid-stale-soc", "B2a"),
+            ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3"),
+            ("fid-charger-retry", "B4")]
+    got = [(c.id, c.argv) for c in g.checks]
+    assert got == [(cid, ["sim_fidelity_check.py", beh]) for cid, beh in want] + \
+        [("fid-reference", ["sim_fidelity_ref.py", "--check"])], got
+    assert all(c.cls == "build" and c.judge is B.script_judge and not c.skip
+               and c.python for c in g.checks), [(c.id, c.cls) for c in g.checks]
+    kf = {k.id: k.ref for k in e.known_fails if k.id.startswith("m-fidelity/")}
+    assert sorted(kf) == sorted("m-fidelity/" + cid for cid, _b in want), sorted(kf)
+    assert all("step (3)" in r for r in kf.values()), kf
+
+
+def _fid_dropped(s):
+    s.groups = [g for g in s.groups if g.name != "m-fidelity"]
+
+
+def _fid_after_sims(s):
+    g = next(x for x in s.groups if x.name == "m-fidelity")
+    s.groups.remove(g)
+    s.groups.insert([x.name for x in s.groups].index("m-sims") + 1, g)
+
+
 def test_busoff_checks():
     """Spec 9 "Vehicle-side bus-off", group b-busoff (the charge-interposer
     reviewer's check form, 2026-12-07): after w-jammer, holding the lock,
@@ -3468,7 +3510,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
          test_mcp_reset_build, test_wjam_checks, test_busoff_checks,
-         test_l3_order_checks,
+         test_l3_order_checks, test_fidelity_checks,
          test_mutants_restorable]
 
 
@@ -5041,6 +5083,18 @@ MUTANTS["test_l3_order_checks"] = [
     ("prerule_image", lambda settings: None, "the pre-rule build never read"),
     ("bench", _wrap_suite("bench", _l3_order_dropped), "no b-witness/l3-order"),
     ("bench", _wrap_suite("bench", _prerule_after_truck), "b-prerule after b-truck")]
+
+
+# spec 12 "9.1" (group m-fidelity)
+for _n in ("FID_CHECKS", "EMULATED_KNOWN_FAILS"):
+    _ORIG[_n] = getattr(B, _n)
+MUTANTS["test_fidelity_checks"] = [
+    ("FID_CHECKS", [x for x in B.FID_CHECKS if x[1] != "B3"], "no fid-hold-dither"),
+    ("FID_CHECKS", [(c, "B1") for c, _b in B.FID_CHECKS],
+     "every fid- check runs B1"),
+    ("EMULATED_KNOWN_FAILS", [], "the fid- checks not known fails"),
+    ("emulated", _wrap_suite("emulated", _fid_dropped), "no m-fidelity group"),
+    ("emulated", _wrap_suite("emulated", _fid_after_sims), "m-fidelity after m-sims")]
 
 
 # spec 9 "Vehicle-side bus-off" (group b-busoff)

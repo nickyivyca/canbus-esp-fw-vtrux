@@ -45,18 +45,21 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 69874,
+    "frames": 70456,
     "t0": 0.0,
     "t1": 583.59
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.111,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.212,
      "then": null
@@ -209,40 +212,49 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 64382,
+    "frames": 64917,
     "t0": 0.0,
     "t1": 696.537
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.097,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.21,
      "then": null
     },
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.106,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 372.04,
      "then": null
     },
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.101,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 554.225,
      "then": null
@@ -380,7 +392,7 @@
     }
    ],
    "span": {
-    "frames": 23184,
+    "frames": 23377,
     "t0": 0.0,
     "t1": 194.519
    },
@@ -424,7 +436,7 @@
      "ready_back_s": null,
      "ready_drop": null,
      "reset": false,
-     "seen_s": 1.592,
+     "seen_s": 1.593,
      "t": 58.825
     }
    ],
@@ -452,18 +464,21 @@
     }
    ],
    "span": {
-    "frames": 7128,
+    "frames": 7189,
     "t0": 0.0,
-    "t1": 60.417
+    "t1": 60.418
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": 3.152,
      "ended_in_hold": false,
+     "est_from_start_s": -0.078,
      "hold_s": 46.715,
      "ilim_max": 0.0,
      "ilim_min": 0.0,
      "lp_t": 12.362,
+     "return_from_est_s": null,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -557,18 +572,21 @@
     }
    ],
    "span": {
-    "frames": 19915,
+    "frames": 20080,
     "t0": 0.0,
     "t1": 166.925
    },
    "startup_transients": [
     {
+     "arm_margin_s": 8.145,
      "delay_s": 3.099,
      "ended_in_hold": false,
+     "est_from_start_s": -0.11,
      "hold_s": 63.645,
      "ilim_max": 19.15,
      "ilim_min": 6.2,
      "lp_t": 11.929,
+     "return_from_est_s": 66.855,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -654,18 +672,21 @@
     }
    ],
    "span": {
-    "frames": 330061,
+    "frames": 332811,
     "t0": 0.0,
     "t1": 2754.441
    },
    "startup_transients": [
     {
+     "arm_margin_s": 8.178,
      "delay_s": 3.148,
      "ended_in_hold": false,
+     "est_from_start_s": -0.109,
      "hold_s": 63.565,
      "ilim_max": 15.7,
      "ilim_min": 6.6,
      "lp_t": 11.962,
+     "return_from_est_s": 66.822,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -1077,18 +1098,21 @@
     }
    ],
    "span": {
-    "frames": 1105368,
+    "frames": 1114591,
     "t0": 0.0,
     "t1": 9222.926
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": 7338.028,
      "ended_in_hold": false,
+     "est_from_start_s": -0.116,
      "hold_s": 1872.388,
      "ilim_max": 19.8,
      "ilim_min": 0.0,
      "lp_t": 7349.266,
+     "return_from_est_s": null,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -1147,18 +1171,21 @@
     }
    ],
    "span": {
-    "frames": 315254,
+    "frames": 317884,
     "t0": 0.0,
     "t1": 2633.114
    },
    "startup_transients": [
     {
+     "arm_margin_s": 8.557,
      "delay_s": 3.103,
      "ended_in_hold": false,
+     "est_from_start_s": -0.126,
      "hold_s": 63.214,
      "ilim_max": 19.45,
      "ilim_min": 6.6,
      "lp_t": 12.34,
+     "return_from_est_s": 66.443,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -1244,18 +1271,21 @@
     }
    ],
    "span": {
-    "frames": 880290,
+    "frames": 887632,
     "t0": 0.0,
     "t1": 7342.689
    },
    "startup_transients": [
     {
+     "arm_margin_s": 8.175,
      "delay_s": 3.1,
      "ended_in_hold": false,
+     "est_from_start_s": -0.117,
      "hold_s": 63.608,
      "ilim_max": 15.95,
      "ilim_min": 6.2,
      "lp_t": 11.923,
+     "return_from_est_s": 66.825,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -1484,18 +1514,21 @@
     }
    ],
    "span": {
-    "frames": 38876,
+    "frames": 39201,
     "t0": 0.0,
     "t1": 325.951
    },
    "startup_transients": [
     {
+     "arm_margin_s": 0.208,
      "delay_s": 3.086,
      "ended_in_hold": false,
+     "est_from_start_s": -0.113,
      "hold_s": 71.593,
      "ilim_max": 8.6,
      "ilim_min": 5.3,
      "lp_t": 14.319,
+     "return_from_est_s": 74.792,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -1572,18 +1605,21 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 200105,
+    "frames": 201773,
     "t0": 0.0,
     "t1": 1669.962
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.09,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.221,
      "then": null
@@ -1718,40 +1754,49 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 42687,
+    "frames": 43040,
     "t0": 0.0,
     "t1": 3454.589
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.09,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.216,
      "then": null
     },
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.089,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 1608.102,
      "then": null
     },
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.09,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 3441.5,
      "then": null
@@ -1885,18 +1930,21 @@
     }
    ],
    "span": {
-    "frames": 4100229,
+    "frames": 4134429,
     "t0": 0.0,
     "t1": 34201.945
    },
    "startup_transients": [
     {
+     "arm_margin_s": 8.56,
      "delay_s": 3.12,
      "ended_in_hold": false,
+     "est_from_start_s": -0.098,
      "hold_s": 63.222,
      "ilim_max": 19.6,
      "ilim_min": 7.0,
      "lp_t": 12.334,
+     "return_from_est_s": 66.44,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -1973,18 +2021,21 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 441031,
+    "frames": 444709,
     "t0": 0.0,
     "t1": 3679.738
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.107,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.231,
      "then": null
@@ -2377,18 +2428,21 @@
     }
    ],
    "span": {
-    "frames": 215896,
+    "frames": 217696,
     "t0": 0.0,
     "t1": 1801.687
    },
    "startup_transients": [
     {
+     "arm_margin_s": 8.553,
      "delay_s": 3.101,
      "ended_in_hold": false,
+     "est_from_start_s": -0.144,
      "hold_s": 63.201,
      "ilim_max": 19.0,
      "ilim_min": 6.7,
      "lp_t": 12.347,
+     "return_from_est_s": 66.447,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -2465,18 +2519,21 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 4415,
+    "frames": 4440,
     "t0": 0.0,
     "t1": 66.007
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.136,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.25,
      "then": null
@@ -2661,51 +2718,63 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 663453,
+    "frames": 668983,
     "t0": 0.0,
     "t1": 11656.137
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.105,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.241,
      "then": null
     },
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.117,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 7846.803,
      "then": null
     },
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.138,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 8804.913,
      "then": null
     },
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.104,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 11129.368,
      "then": null
@@ -2850,18 +2919,21 @@
     }
    ],
    "span": {
-    "frames": 27293,
+    "frames": 27520,
     "t0": 0.0,
     "t1": 228.384
    },
    "startup_transients": [
     {
+     "arm_margin_s": 0.073,
      "delay_s": 3.1,
      "ended_in_hold": false,
+     "est_from_start_s": -0.116,
      "hold_s": 71.711,
      "ilim_max": 8.6,
      "ilim_min": 5.3,
      "lp_t": 11.93,
+     "return_from_est_s": 74.927,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1",
@@ -5379,18 +5451,21 @@
     }
    ],
    "span": {
-    "frames": 2037145,
+    "frames": 2054124,
     "t0": 0.0,
     "t1": 17023.119
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": 3381.975,
      "ended_in_hold": true,
+     "est_from_start_s": -0.11,
      "hold_s": null,
      "ilim_max": 19.5,
      "ilim_min": 0.0,
      "lp_t": 3435.602,
+     "return_from_est_s": null,
      "sequence": [
       "CHARGER/1",
       "LOW_POWER/1"
@@ -5485,18 +5560,21 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 315716,
+    "frames": 318348,
     "t0": 0.0,
     "t1": 2634.361
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.106,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.233,
      "then": null
@@ -5569,18 +5647,21 @@
    ],
    "hold_dither": [],
    "span": {
-    "frames": 173394,
+    "frames": 174839,
     "t0": 0.0,
     "t1": 1447.094
    },
    "startup_transients": [
     {
+     "arm_margin_s": null,
      "delay_s": null,
      "ended_in_hold": false,
+     "est_from_start_s": -0.119,
      "hold_s": null,
      "ilim_max": null,
      "ilim_min": null,
      "lp_t": null,
+     "return_from_est_s": null,
      "sequence": [],
      "start_t": 9.233,
      "then": null
@@ -5627,6 +5708,16 @@
     3.148
    ],
    "ended_in_hold": 0,
+   "est_from_start_s": [
+    -0.144,
+    -0.126,
+    -0.117,
+    -0.116,
+    -0.113,
+    -0.11,
+    -0.109,
+    -0.098
+   ],
    "holds_s": [
     63.201,
     63.214,
@@ -5638,7 +5729,42 @@
     71.711
    ],
    "other_low_power": 0,
+   "return_from_est_s": [
+    [
+     "chargingafterturning",
+     66.855
+    ],
+    [
+     "debuglog_M3",
+     66.822
+    ],
+    [
+     "evaplogattempt2",
+     66.443
+    ],
+    [
+     "full-charge-then-fail",
+     66.825
+    ],
+    [
+     "megearevse2",
+     74.792
+    ],
+    [
+     "partstruck",
+     66.44
+    ],
+    [
+     "rainychargedebug3",
+     66.447
+    ],
+    [
+     "scottsvalley2-16a",
+     74.927
+    ]
+   ],
    "returned_to_charger": 8,
+   "smallest_arm_margin_s": 0.073,
    "starts_without_low_power": 0,
    "startup_max_s": 10.0,
    "transients": 8

@@ -348,9 +348,218 @@ def test_summary():
             b1["ended_in_hold"], b1["holds_s"]) == (3, 2, 1, 1, [27.5, 66.5]), b1
 
 
+# ---- B1: "charge established" (the reviewer's figure, 2026-12-08) -------------
+def pilot(t, minutes=0):
+    return (t, SF.CHG_PILOT, P.encode(P.BEL, SF.CHG_PILOT,
+                                      {"BELINV_chargePilotOnlineTime": minutes}))
+
+
+def est_frames(quiet=False, pilot_t=0.5, pilot_min=0, early=False,
+               standby=False):
+    """CHARGER/1 at 1.0 s, Low Power at 4.5 s, CHARGER again at 70 s. The
+    charger in 12 from 2.0 s (status every 0.1 s; with quiet, silent from
+    2.45 s to 5.0 s); the contactors (0x440) closed from 3.0 s; the BMS
+    every 0.1 s; the first pilot frame at pilot_t with value pilot_min,
+    then every 0.9 s. With early, the charger is in 12 and the contactors
+    closed from 0.5 s, before the VCU's CHARGER. With standby too, a
+    STAND_BY at 0.8 s ends a session, and the charger is out of 12 from
+    0.7 s to 2.0 s."""
+    f = cmd_cyclic(0, 100)
+    if standby:
+        f += page00(0.8, 0, P.MODE_STANDBY)
+    f += page00(1.0, 1, P.MODE_CHARGER) + page00(4.5, 1, P.MODE_LOW_POWER)
+    f += page00(70.0, 1, P.MODE_CHARGER)
+    on12, onc = (0.5, 0.5) if early else (2.0, 3.0)
+    for t in grid(0.0, 100.0, 0.1):
+        in12 = t >= on12 and not (standby and 0.7 <= t < 2.0)
+        if not (quiet and 2.45 < t < 5.0):
+            f.append(bel(t, 12 if in12 else 0))
+        f.append(m410(t))
+        f.append(m440(t, 12 if t >= onc else 0))
+    f += [pilot(t, pilot_min) for t in grid(pilot_t, 100.0, 0.9)]
+    return f
+
+
+def test_established():
+    """Established at the first BMS frame with the charger's latest status
+    12 and fresh, and the contactors closed: 3.0 s (2.0 s after the start);
+    the return to CHARGER at 70 s is 67.0 s after it, 8.0 s inside the
+    75 s arm delay. With the charger silent from 2.45 s, its 12 goes stale
+    and the charge is established only when it speaks again, at 5.0 s. With
+    the first pilot frame at 4.0 s, not before 4.0 s; with a first pilot
+    value of 5 min, never (the core is boot-locked). Can-fail: est_fresh,
+    est_mainc, est_pilot, est_boundary."""
+    rows = measure(est_frames(), SF.startup_transients)
+    r = rows[0]
+    assert (r["start_t"], r["est_from_start_s"], r["return_from_est_s"],
+            r["arm_margin_s"]) == (1.0, 2.0, 67.0, 8.0), r
+    r = measure(est_frames(quiet=True), SF.startup_transients)[0]
+    assert r["est_from_start_s"] == 4.0, r
+    r = measure(est_frames(pilot_t=4.0), SF.startup_transients)[0]
+    assert r["est_from_start_s"] == 3.0, r
+    r = measure(est_frames(pilot_min=5), SF.startup_transients)[0]
+    assert (r["est_from_start_s"], r["return_from_est_s"]) == (None, None), r
+    # the boundary, not the VCU's CHARGER, opens the search: a charge in 12
+    # with the contactors closed from 0.5 s is established at 0.5 s, 0.5 s
+    # before the command (as the core arms in all 8 B1 captures, ~0.1 s
+    # before it); a STAND_BY at 0.8 s is a boundary, so the 12 before it
+    # does not count and the charge is established at 2.0 s
+    r = measure(est_frames(early=True), SF.startup_transients)[0]
+    assert (r["est_from_start_s"], r["return_from_est_s"]) == (-0.5, 69.5), r
+    rows = measure(est_frames(early=True, standby=True), SF.startup_transients)
+    assert rows[0]["est_from_start_s"] == 1.0, rows
+
+
+# ---- the m-fidelity judges (sim_fidelity_check.py) ----------------------------
+def syn_ref():
+    """A reference with round figures, in the json's shape."""
+    hold = {"dwells": {"0.00": [1.0, 2.0, 2.0, 3.0, 9.0],
+                       "2.90": [5.0, 9.0, 9.0, 10.0, 20.0]}}
+    return {
+        "summary": {
+            "B1": {"delays_s": [3.1, 3.15], "holds_s": [63.2, 71.7],
+                   "returned_to_charger": 2, "transients": 2},
+            "B2a": {"trusted": 1},
+            "B2b": {"resets": 2, "ready_drop_s": [1.5, 1.6],
+                    "ready_back_s": [2.1, 2.2]},
+            "B3": {"ramp_start_s": [155.4, 161.8], "ramp_s": [21.0, 21.9],
+                   "ramp_steps": [[1.4, 2.9, 3.2]], "values": [0.0, 2.9]},
+            "B4": {"retries": 2, "source3_edges": 3,
+                   "retry_from_drop_s": [0.2, 0.6],
+                   "next_edge_from_drop_s": [1.0, 1.1], "retry_s": [0.4, 0.9],
+                   "retry_then_source14": 2}},
+        "captures": {
+            "w": {"for": ["B2a"], "wakes": [{"soc0_s": 1.03, "soc_offset": 4.0},
+                                            {"soc0_s": 1.04, "soc_offset": 20.0}]},
+            "h": {"for": ["B3"], "hold_dither": [hold]}}}
+
+
+GOOD = {
+    "B1": {"delay_s": 3.0, "hold_s": 66.0, "then": "CHARGER",
+           "sequence": ["CHARGER/1", "CHARGER/1", "LOW_POWER/1", "CHARGER/1"],
+           "ilim_min": 19.0, "ilim_max": 19.0, "est_from_start_s": 1.5,
+           "return_from_est_s": 67.5},
+    "B2a": {"soc0_s": 1.0, "soc_offset": 10.0, "chg_max0": SF.FILL_CHG_MAX,
+            "vmax0": SF.FILL_VMAX},
+    "B2b": {"reset": True, "ready_drop": {"s": 1.55}, "ready_back_s": 2.15},
+    "B3": {"ramp_start_s": 158.0, "ramp_s": 21.5, "ramp_steps": [1.5, 2.9, 3.0],
+           "values": [0.0, 2.9],
+           "dwells": {"0.00": [2.0, 2.0, 2.5], "2.90": [9.0, 9.5, 9.0]}},
+    "B4": {"retry": True, "retry_from_drop_s": 0.5, "next_edge_from_drop_s": 1.05,
+           "retry_s": 0.5, "next_src": 14, "drop_from_edge_s": 0.6},
+}
+
+# behaviour -> [(rule whose band the change breaks, field changes)]
+BAD = {
+    "B1": [("b1_delay", {"delay_s": 4.0}), ("b1_delay", {"delay_s": None}),
+           ("b1_hold", {"hold_s": 60.0}), ("b1_then", {"then": "STAND_BY"}),
+           ("b1_sequence", {"sequence": ["CHARGER/1", "STAND_BY/0"]})],
+    "B2a": [("b2a_soc0_s", {"soc0_s": 1.3}), ("b2a_soc0_s", {"soc0_s": None}),
+            ("b2a_offset", {"soc_offset": -5.0}),
+            ("b2a_fill", {"chg_max0": 300.0})],
+    "B2b": [("b2b_reset", {"reset": False}),
+            ("b2b_drop", {"ready_drop": {"s": 1.8}}),
+            ("b2b_back", {"ready_back_s": 1.9})],
+    "B3": [("b3_ramp_start", {"ramp_start_s": 162.5}),
+           ("b3_ramp_s", {"ramp_s": 30.0}), ("b3_steps", {"ramp_steps": [5.0]}),
+           ("b3_steps", {"ramp_steps": []}),
+           ("b3_values", {"values": [0.0, 2.4]}),
+           ("b3_dwell_median", {"dwells": {"0.00": [3.5, 3.5], "2.90": [9.0]}}),
+           ("b3_dwell_range", {"dwells": {"0.00": [2.0, 2.0, 2.0, 10.0],
+                                          "2.90": [9.0]}})],
+    "B4": [("b4_retry", {"retry": False}),
+           ("b4_retry_from_drop", {"retry_from_drop_s": 0.9}),
+           ("b4_next_edge", {"next_edge_from_drop_s": 0.5}),
+           ("b4_retry_s", {"retry_s": 1.5}), ("b4_next_src", {"next_src": 3})],
+}
+
+
+def _judge(beh):
+    """GOOD passes with no FAIL; each BAD row FAILs, on its own band only
+    (the band's line names it); no rows is VOID."""
+    import sim_fidelity_check as CK
+    ref = syn_ref()
+    v = CK.JUDGES[beh]([dict(GOOD[beh])], ref)
+    assert not v.fail and not v.void and v.ok, (beh, v.fail, v.void)
+    n_ok = len(v.ok)
+    for rule, change in BAD[beh]:
+        v = CK.JUDGES[beh]([dict(GOOD[beh], **change)], ref)
+        assert v.fail and not v.void, (beh, rule, change, v.ok)
+        assert len(v.fail) + len(v.ok) == n_ok, (beh, rule, v.fail, v.ok)
+    v = CK.JUDGES[beh]([], ref)
+    assert v.void and not v.fail and not v.ok, (beh, v.void)
+
+
+def test_judge_b1():
+    """fid-startup-transient's bands. Can-fail: b1_*, premise."""
+    _judge("B1")
+
+
+def test_judge_b2a():
+    """fid-stale-soc's bands. Can-fail: b2a_*."""
+    _judge("B2a")
+
+
+def test_judge_b2b():
+    """fid-bms-reset's bands. Can-fail: b2b_*."""
+    _judge("B2b")
+
+
+def test_judge_b3():
+    """fid-hold-dither's bands: the median dwell inside the reference's
+    interquartile range, every dwell inside its min..max. Can-fail: b3_*."""
+    _judge("B3")
+
+
+def test_judge_b4():
+    """fid-charger-retry's bands. Can-fail: b4_*."""
+    _judge("B4")
+
+
+def test_report_exit():
+    """The check's exit code: 0 PASS, 1 FAIL, 3 VOID."""
+    import sim_fidelity_check as CK
+    import contextlib
+    import io
+    ref = syn_ref()
+    codes = []
+    for rows in ([GOOD["B4"]], [dict(GOOD["B4"], retry=False)], []):
+        with contextlib.redirect_stdout(io.StringIO()):
+            codes.append(CK.report("B4", CK.judge_b4(rows, ref), "test"))
+    assert codes == [0, 1, 3], codes
+
+
+# ---- the closed loop (sim_fidelity_loop.py) ----------------------------------
+def test_loop():
+    """The models in closed loop: the VCU's CHARGER/1 reaches the charger,
+    which goes to 12; its pilot frames come every 0.9 s and the BMS's 0x410
+    every 0.1 s; a handle pull at 20 s reaches the VCU, which drops the flow
+    bit 0.8-1.1 s later (spec 9's measured reaction to source 11 with the
+    plug out). Can-fail: the loop's vcu_to_charger, charger_to_vcu."""
+    import sim_fidelity_loop as L
+    lp = L.Loop(soc=50.0)
+    lp.at(20.0, lambda x: x.charger.unplug(x.t))
+    s = SF.streams(lp.run(30.0), DEC)
+    p0 = s.changes("page00")
+    assert p0 and p0[0][1] == (P.MODE_CHARGER, 1) and abs(p0[0][0] - 1.0) < 0.02, p0
+    bel12 = [t for t, (st, _src) in s.samples.get("bel", []) if st == 12]
+    assert bel12 and bel12[0] < 2.0, bel12[:3]
+    pt = s.times("pilot")
+    # one 10 ms step either way: the loop sends on its 10 ms steps
+    gaps = [b - a for a, b in zip(pt, pt[1:])]
+    assert pt and all(abs(g - 0.9) < 0.015 for g in gaps), sorted(set(gaps))
+    bt = s.times("bms_410")
+    gaps = [b - a for a, b in zip(bt, bt[1:])]
+    assert all(abs(g - 0.1) < 0.015 for g in gaps), sorted(set(gaps))
+    drops = SF.flow_drops(s)
+    assert drops and 20.8 <= drops[0] <= 21.1, drops
+
+
 TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_hold_dither, test_charger_retries, test_pins_refuse, test_diff,
-         test_summary]
+         test_summary, test_established, test_judge_b1, test_judge_b2a,
+         test_judge_b2b, test_judge_b3, test_judge_b4, test_report_exit,
+         test_loop]
 
 
 def _sf(name):
@@ -361,6 +570,21 @@ def _sf(name):
 def _ref(name):
     return (lambda: REF.RULES.__setitem__(name, False),
             lambda: REF.RULES.__setitem__(name, True), "extractor " + name)
+
+
+import sim_fidelity_check as CK                             # noqa: E402
+import sim_fidelity_loop as LP                              # noqa: E402
+_CK_RULES = tuple(CK.RULES)
+
+
+def _ck(name):
+    return (lambda: CK.RULES.__setitem__(name, False),
+            lambda: CK.RULES.__setitem__(name, True), "check " + name)
+
+
+def _lp(name):
+    return (lambda: LP.RULES.__setitem__(name, False),
+            lambda: LP.RULES.__setitem__(name, True), "loop " + name)
 
 
 MUTANTS = [
@@ -376,6 +600,18 @@ MUTANTS = [
     (_sf("retry_src3"), test_charger_retries),
     (_sf("drop_window"), test_charger_retries),
     (_ref("pin_check"), test_pins_refuse),
+    (_sf("est_fresh"), test_established),
+    (_sf("est_mainc"), test_established),
+    (_sf("est_pilot"), test_established),
+    (_sf("est_boundary"), test_established),
+] + [
+    (_ck(r), {"b1": test_judge_b1, "b2a": test_judge_b2a, "b2b": test_judge_b2b,
+              "b3": test_judge_b3, "b4": test_judge_b4,
+              "premise": test_judge_b1}[r.split("_")[0]])
+    for r in sorted(_CK_RULES)
+] + [
+    (_lp("vcu_to_charger"), test_loop),
+    (_lp("charger_to_vcu"), test_loop),
 ]
 
 

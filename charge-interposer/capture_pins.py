@@ -244,7 +244,7 @@ FIDELITY_PINS = {
             "890f14fd3ffea8d959171b56327db03adcd2d3e98e82b90cadf277192734f6e1",
     },
     "ref_json":
-        "24bb45dbe64f09c348892ea360ccf2a2bb892c0d47a66f168899cf806a603c26",
+        "49060340c76953d0bc76e0c8b2119db14f2be93e61901ef8bb34377ddb685f74",
 }
 
 

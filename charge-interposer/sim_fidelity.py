@@ -71,12 +71,19 @@ RULES = {k: True for k in (
     "cut_last_dwell",     # the dwell cut by the hold's end is left out
     "retry_src3",         # B4 takes only edges with shutdownSource 3
     "drop_window",        # B4's flow drop only in [-5, +10] s of the edge
+    "est_fresh",          # B1 established: the charger's 12 is its latest
+                          # status, no older than CHG_STALE_S
+    "est_mainc",          # B1 established: the contactors are closed now
+    "est_pilot",          # B1 established: a pilot frame was read first
+    "est_boundary",       # B1 established: searched from the session's
+                          # boundary, not from the VCU's CHARGER
 )}
 
 CMD = protocol.CMD_ID                    # 0x18EFC000, VCU -> charger
 BEL_STATUS = 0x18FFD4C0                  # BINV_status, source C0
+CHG_PILOT = 0x18FFD8C0                   # BELINV_j1772Info, source C0
 BMS_IDS = (0x410, 0x411, 0x420, 0x430, 0x440)
-IDS = frozenset((CMD, BEL_STATUS) + BMS_IDS)
+IDS = frozenset((CMD, BEL_STATUS, CHG_PILOT) + BMS_IDS)
 
 GAP_S = 2.0                # soc_wake_transient_scan.py GAP_S
 PRE_S = 0.5                # soc_wake_transient_scan.py PRE_S: trusted first wake
@@ -88,6 +95,14 @@ RAMP_STEP_MIN_A = 1.0      # the CC setpoint dithers +/-0.5 A (protocol.py)
 FILL_CHG_MAX = 1023.5      # bcm_chg_max fill value (0x420)
 FILL_VMAX = 8.19           # bcm_cell_vmax sentinel 0x1FFE (0x430)
 DITHER_VALUES = (0.0, 2.9)
+# B1's "charge established" (spec 3: the charger's latest status is state 12
+# and the contactors are closed now; A3: not before the first pilot value,
+# and never if that value is 2 min or more), as machine.py's _maybe_arm
+# tests it, on each 0x410 and 0x440 frame (the reviewer's ask, 2026-12-08)
+CHG_STALE_S = 0.5          # machine.py Config.chg_stale_ms
+MAINC_CLOSED = (11, 12)    # machine.py MAINC_CLOSED, 0x440 bcm_mainc_stat
+PILOT_BOOT_LOCK_MIN = 2    # machine.py: first pilot value >= 2 -> boot lock
+ARM_DELAY_S = 75.0         # spec 3, the arm delay
 STATE_CHARGING = protocol.CHG_STATE_CHARGING     # 12
 SRC_INTERNAL = 3
 MODE_CHARGER = protocol.MODE_CHARGER
@@ -103,6 +118,7 @@ _DECODE = {
     BEL_STATUS: ("BelInverter-v2.dbc",
                  ("BELINV_statusMultiplexer", "BELINV_state",
                   "BELINV_shutdownSource")),
+    CHG_PILOT: ("BelInverter-v2.dbc", ("BELINV_chargePilotOnlineTime",)),
     0x410: ("epri-pt-bus.dbc", ("bcm_soc", "bcm_ready", "bcm_epo",
                                 "bcm_chg_done")),
     0x411: ("vtrux-powertrain-experimental.dbc", ("bms_soc_hires",)),
@@ -153,6 +169,8 @@ class Decoder:
                     if d.get("BELINV_statusMultiplexer") == 0:
                         out = {"bel": (int(d["BELINV_state"]),
                                        int(d["BELINV_shutdownSource"]))}
+                elif arb == CHG_PILOT:
+                    out = {"pilot": int(d["BELINV_chargePilotOnlineTime"])}
                 else:
                     out = {n: d[n] for n in names if n in d}
         if len(self.cache) < 200000:
@@ -237,6 +255,8 @@ def streams(frames, decoder=None):
             s.add(t, "ilim", d["ilim"])
         elif arb == BEL_STATUS:
             s.add(t, "bel", d["bel"])
+        elif arb == CHG_PILOT:
+            s.add(t, "pilot", d["pilot"])
         else:
             for k, v in d.items():
                 s.add(t, k, round(v, 4) if isinstance(v, float) else v)
@@ -251,6 +271,45 @@ def _r(x, n=3):
 # B1: VCU start-up transient
 # --------------------------------------------------------------------------
 
+def established(s, ts, t_hi):
+    """The first moment in [ts, t_hi] the core counts the charge as
+    established (spec 3; machine.py _maybe_arm, the reviewer's definition,
+    2026-12-08): a 0x410 or 0x440 frame at which the charger's latest
+    BELINV_state is 12 and no older than CHG_STALE_S (RULES est_fresh), a
+    12 has come since ts (the session's boundary, which the caller gives:
+    the core's chg_seen_charging is cleared at a boundary, not at the
+    VCU's CHARGER, so the charge can be established before the command
+    is seen), the latest bcm_mainc_stat is 11 or 12
+    (RULES est_mainc), and a pilot frame has been read (RULES est_pilot)
+    whose first value is under PILOT_BOOT_LOCK_MIN (else the core is
+    boot-locked and never arms). -> t or None."""
+    pil = s.samples.get("pilot", [])
+    if RULES["est_pilot"] and (not pil or pil[0][1] >= PILOT_BOOT_LOCK_MIN):
+        return None
+    bel = s.samples.get("bel", [])
+    bel_ts = s.times("bel")
+    j = bisect.bisect_left(bel_ts, ts)
+    first12 = next((t for t, (st, _src) in bel[j:]
+                    if st == STATE_CHARGING), None)
+    if first12 is None:
+        return None
+    cand = sorted([t for t, _v in s.window("bms_410", first12, t_hi)] +
+                  [t for t, _v in s.window("bms_440", first12, t_hi)])
+    for t in cand:
+        if RULES["est_pilot"] and pil[0][0] > t:
+            continue
+        i = bisect.bisect_right(bel_ts, t)
+        t_b, (st, _src) = bel[i - 1]
+        if st != STATE_CHARGING:
+            continue
+        if RULES["est_fresh"] and t - t_b > CHG_STALE_S:
+            continue
+        if RULES["est_mainc"] and s.value_at("bcm_mainc_stat", t) not in MAINC_CLOSED:
+            continue
+        return t
+    return None
+
+
 def startup_transients(s):
     """One row per session start: a page-00 change to CHARGER with flow 1,
     the first of the stream, the first after STAND_BY (RULES
@@ -261,7 +320,10 @@ def startup_transients(s):
     change, RULES lp_hold_end; None if the stream ends first), the mode it
     went to, the page-00 mode sequence from the start to the hold's end, and
     the setpoint's range during the hold (recorded only: the reviewer's Q4
-    is open)."""
+    is open). Also the moment the charge is established (established()),
+    from the start, and the return to CHARGER timed from it, with its margin
+    to the arm delay (ARM_DELAY_S less that time): the reviewer's figure,
+    2026-12-08."""
     cmd = s.times("cmd")
     # the ends of the VCU's silences of SESSION_GAP_S or more
     gap_ends = [b for a, b in zip(cmd, cmd[1:]) if b - a >= SESSION_GAP_S]
@@ -298,7 +360,16 @@ def startup_transients(s):
                    and (t_next is None or t < t_next)), None)
         row = {"start_t": _r(ts), "lp_t": None, "delay_s": None,
                "hold_s": None, "then": None, "ended_in_hold": False,
-               "sequence": [], "ilim_min": None, "ilim_max": None}
+               "sequence": [], "ilim_min": None, "ilim_max": None,
+               "est_from_start_s": None, "return_from_est_s": None,
+               "arm_margin_s": None}
+        # the session's boundary before this start: the latest of the
+        # stream's start, the last STAND_BY and the last VCU silence's end
+        lo = max([s.t0] + [t for t, k in p0 if t <= ts and k[0] == MODE_STANDBY]
+                 + [g for g in gap_ends if g <= ts]) if RULES["est_boundary"] else ts
+        t_est = established(s, lo, t_next if t_next is not None else s.t1)
+        if t_est is not None:
+            row["est_from_start_s"] = _r(t_est - ts)
         if lp is not None:
             t_lp = lp[0]
             after = [(t, k) for t, k in p0 if t > t_lp
@@ -309,6 +380,10 @@ def startup_transients(s):
                        hold_s=_r(t_end - t_lp) if t_end is not None else None,
                        then=MODE_NAMES.get(after[0][1][0]) if after else None,
                        ended_in_hold=t_end is None)
+            if (t_est is not None and t_end is not None
+                    and row["then"] == "CHARGER"):
+                row["return_from_est_s"] = _r(t_end - t_est)
+                row["arm_margin_s"] = _r(ARM_DELAY_S - (t_end - t_est))
             hi = t_end if t_end is not None else s.t1
             row["sequence"] = ["%s/%d" % (MODE_NAMES.get(k[0], k[0]), k[1])
                                for t, k in p0 if ts <= t <= hi]

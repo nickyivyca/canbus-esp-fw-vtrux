@@ -163,6 +163,14 @@ def summarise(caps):
                "holds_s": sorted(r["hold_s"] for _n, r in b1
                                  if r["hold_s"] is not None and r["then"] == "CHARGER"),
                "ended_in_hold": sum(1 for _n, r in b1 if r["ended_in_hold"]),
+               # the reviewer's figure, 2026-12-08: the return to CHARGER
+               # timed from "charge established", and its margin to 75 s
+               "est_from_start_s": sorted(r["est_from_start_s"] for _n, r in b1
+                                          if r["est_from_start_s"] is not None),
+               "return_from_est_s": [[n, r["return_from_est_s"]] for n, r in b1],
+               "smallest_arm_margin_s": min(
+                   (r["arm_margin_s"] for _n, r in b1
+                    if r["arm_margin_s"] is not None), default=None),
                "other_low_power": sum(1 for _n, r in rows("B1", "startup_transients")
                                       if r["delay_s"] is not None
                                       and r["delay_s"] > STARTUP_MAX_S),

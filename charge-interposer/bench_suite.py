@@ -211,6 +211,14 @@ FORCED_ORDER_SCENARIOS = ["charger-fault-stop-flow-first",
                           "fault-during-override-flow-first"]
 PHASE_OFFSETS_S = (0.13, 0.27)
 SIM_SCENARIOS = BOARD_SCENARIOS + NOT_ON_BOARD
+# Spec 12 "9.1", simulator fidelity (the reviewer's design acceptance,
+# 2026-12-08, step (2)): group m-fidelity, one check per behaviour, the
+# models stepped in one process on a virtual clock (sim_fidelity_check.py,
+# no bus, no wall clock), and fid-reference, which re-extracts the pinned
+# captures and compares with sim_fidelity_ref.json.
+FID_CHECKS = [("fid-startup-transient", "B1"), ("fid-stale-soc", "B2a"),
+              ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3"),
+              ("fid-charger-retry", "B4")]
 
 # Python tests in charge-interposer/ that run on madhouse (no pyserial).
 # Tests of the product's logic (emulated suite):
@@ -513,7 +521,12 @@ RETIRED_2A = (
     "build_check / digest_recheck_check family went with Part B "
     "(reviewer 2026-11-03, Q3); the IDF builds are 2a acceptance (h)")
 
-EMULATED_KNOWN_FAILS = []
+EMULATED_KNOWN_FAILS = [
+    KnownFail("m-fidelity/" + cid,
+              "spec 12 9.1 step (2): the simulators do not model %s yet; the "
+              "models come in step (3) (the charge-interposer reviewer's "
+              "design acceptance, 2026-12-08)" % beh)
+    for cid, beh in FID_CHECKS]
 # l2.bridge-ok-veh-failed's KNOWN-FAIL went on 2026-12-05 (tester, item C of
 # the charge-interposer reviewer's batch of 2026-12-04): spec 8.2 since the
 # user's change of 2026-12-04 counts every frame the vehicle-side controller
@@ -1282,11 +1295,17 @@ def emulated(settings):
               cls="wallclock", timeout_s=4 * 3600, judge=scenario_judge,
               bus=list(SIM_BUS))
         for s in SIM_SCENARIOS])
+    # spec 12 9.1: emulated time, so build class; before the wall-clock sims
+    m_fidelity = b.mgroup("m-fidelity", [
+        b.mpy(cid, ["sim_fidelity_check.py", beh], cls="build", timeout_s=1800)
+        for cid, beh in FID_CHECKS] + [
+        b.mpy("fid-reference", ["sim_fidelity_ref.py", "--check"],
+              cls="build", timeout_s=7200)])
     l_emulated = Group("l-emulated", checks=[
         b.lpy(cid, argv, timeout_s=3600) for cid, argv in EMULATED_LOCAL])
     return Suite(
         name="charge-interposer-emulated", role=ROLE,
-        groups=[m_build, m_host, m_sims, l_emulated],
+        groups=[m_build, m_host, m_fidelity, m_sims, l_emulated],
         known_fails=EMULATED_KNOWN_FAILS, code_info=b.code_info(),
         product_files=product_files)
 
