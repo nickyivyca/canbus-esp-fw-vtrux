@@ -126,6 +126,7 @@ prints its own boot lines on the port before any image runs.
 | `main/` | the app; see `main/README.md` |
 | `test/` | the host test on fakes and its mutants; see `test/README.md` |
 | `bench/` | the bench checks (SPEC W13) and their test; see `bench/README.md` |
+| `VERIFICATION.md` | test evidence that a build meets SPEC W12 and W13: the bench checks' results, by build |
 | `.gitignore` | the build's own files |
 
 ## Building
@@ -148,7 +149,9 @@ flashing use the shared image tools in `../../test_image_tools/` (their
 
 ## Bench checks before a result rests on it (SPEC W13)
 
-Written, not run yet: `bench/wican_jammer_bench.py` (its docstring has
+All four PASS on the builds of tag `2026.12.07.2`, each with its can-fail
+(run `wjam_1dbd390b`, 2026-12-07; `VERIFICATION.md`). The script is
+`bench/wican_jammer_bench.py` (its docstring has
 every judge and bound; the gen-inhibit tester reviewed them before the
 code, SPEC W4, 2026-12-06). Each is judged from an independent witness on
 the WiCAN's CAN segment (the Kvaser), never from what was commanded:
