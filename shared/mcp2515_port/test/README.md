@@ -32,14 +32,14 @@ scratch").
 | `mcp2515_fake.h`, `mcp2515_fake.c` | the chip: its register file, the SPI instructions byte by byte and edge by edge, the transmit engine, the receive buffers, the error counters and bus-off, the clock, the knobs below, and `mcp_fake_assumptions()`, what each behaviour rests on |
 | `mcp_fake_idf.h`, `mcp_fake_idf.c` | the ESP-IDF calls the port makes, answered on the chip ("The ESP-IDF calls" below) |
 | `host/` | the ESP-IDF headers those calls need, for a host build; `host/README.md` |
-| `test_mcp2515_fake.c` | the chip's own tests: 33 cases, 202 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
+| `test_mcp2515_fake.c` | the chip's own tests: 34 cases, 208 checks, each a datasheet behaviour, a measured one, or a knob, through the chip's SPI byte stream |
 | `test_mcp_fake_idf.c` | the ESP-IDF side's own tests: 11 cases, 72 checks |
 | `port_standin.c` | the port cases' can-fail: the tester's own port, the whole of `../include/mcp2515_port.h` but the bench diagnostics, written from the spec and the datasheet on the fake's calls, not from the port's code. Unbroken it passes every case on the three chips; `STANDIN_BROKEN=<n>` breaks one rule (60 of them, named in `standins.py`) |
 | `standins.py` | builds the cases against `port_standin.c`: unbroken on the three chips, every case must pass; each broken rule on the S3 must end in a check's FAIL line (exit 1), not a sanitizer, a signal or the 60 s alarm. Its folder under `scratch/mcp2515_standins/` is removed when it ends |
-| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 69 on the S3 and the C3 builds, 58 on the build for a two-core chip M12's stop does not know |
+| `test_port_on_fake.c` | the port's cases ("The port's cases" below), each in its own process: 70 on the S3 and the C3 builds, 59 on the build for a two-core chip M12's stop does not know |
 | `test_switch_rows.py` | the build-switch tables, `../vtrux_checks.json` and `../../can_port/vtrux_checks.json` (shared/tools R20): the names R20's scanner finds are the tables' names; each test-only row's symbols defined with its switch and absent without, in the port's object built on the host; `--can-fail` refuses five broken tables |
 | `test_conformance.c` | the board's conformance sequence (`../test_app/main/conformance.c`, C1 to C17) on the fake: prints the fake's transcript, the one the board's is diffed against, and makes 182 checks of its lines and the sequence's own behaviour. Its witness (`f_tags`) receives what the bench's listen-only adapter does: every acknowledged frame, and every unacknowledged attempt that failed while the chip was error-passive; a can-fail shows that a witness of acknowledged frames only fails the C9 and run A lines. Its fake runs at the board's SPI cost per byte (`BOARD_SPI_BYTE_HZ`, about 30.5 us a byte, from C17 on the X2), so C17's lines match the X2's `bench_c17.txt` case by case: its d320 ack-with-abort line, at a frame boundary, may be either value the X2 gave. C17's expects can fail: on the fake's ALL_SENT reading, the no-abort lines differ (2026-12-05). C17's run A lines (the teardown in the error-passive state) are the X2's of 2026-12-07, TEC 128 and EFLG 15 before it, with C17's rule after; their wire count is the subject's timing, so only its form is checked (`2x26` on the X2, `2x29` here); on ALL_SENT the one without the abort never reaches configuration. C16's `wire.when-acked-again` holds only what came after acknowledgement returned; a can-fail with the wire never cleared gives the retries, as the X2's line did before the clear (2026-12-07). C1 to C13 give the same lines as the interposer's C++ fake at `843558ae`, but C4's `TXB0CTRL.dirtied`: 0x00 here, as on silicon (ABTF, MLOA and TXERR are read-only), 0x70 there |
-| `mutate.py` | 126 mutants, one behaviour each: 87 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 39 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails. A test run that does not end in 60 s (`RUN_TIMEOUT_S`; an unmutated run takes about 0.5 s) is killed and counts as a fail, "killed (timed out)"; an unmutated run that times out fails the run |
+| `mutate.py` | 131 mutants, one behaviour each: 92 of `mcp2515_fake.c`, which `test_mcp2515_fake.c` must fail, and 39 of `mcp_fake_idf.c`, which `test_mcp_fake_idf.c` must fail; the run passes only if both unmutated builds pass and every mutant fails. A test run that does not end in 60 s (`RUN_TIMEOUT_S`; an unmutated run takes about 0.5 s) is killed and counts as a fail, "killed (timed out)"; an unmutated run that times out fails the run |
 | `Makefile` | the builds above |
 | `README.md` | this |
 
@@ -70,7 +70,7 @@ on every value, is a knob, so a port can be tested on every choice.
 
 | Knob | For | Choices (default first) |
 |---|---|---|
-| `mcp_fake_set_tiebreak()` | M7 | among pending buffers of equal TXP: HIGHEST buffer number (p15 s3.2), LOWEST, OLDEST request, NEWEST request. `mcp_fake_same_id_coresident()` counts a TXREQ set while another buffer holds the same identifier (its TXREQ set, or its frame on the wire after its abort); `mcp_fake_txp_unequal_choices()` counts a choice among unequal TXP |
+| `mcp_fake_set_tiebreak()` | M7 | among pending buffers of equal TXP: HIGHEST buffer number (p15 s3.2), LOWEST, OLDEST request, NEWEST request. `mcp_fake_requests_above_pending()` counts a TXREQ set while a lower-numbered buffer is not free, its TXREQ set or its frame on the wire after its abort (errata DS80000179H item 1; counted, the corruption not modelled; buffers one RTS requests together do not count against each other, the errata's own workaround); `mcp_fake_same_id_coresident()` counts a TXREQ set while another buffer holds the same identifier (its TXREQ set, or its frame on the wire after its abort); `mcp_fake_txp_unequal_choices()` counts a choice among unequal TXP |
 | `mcp_fake_set_abort_worst_case()` | M8 | off: a frame on the wire at its abort ends with its own bits; on: it ends at the latest M8's bound allows, 183 bit times after the clear, less 1 ns |
 | `mcp_fake_inject_unexplained()` | M8 | the next successful attempt of a buffer ends with TXREQ clear and TXnIF clear, not sent (p15 s3.3 says this cannot happen) |
 | `mcp_fake_set_reload_while_sending()` | M8 | a buffer reloaded while its aborted frame is still on the wire: IGNORED (the wire carries the frame at SOF) or CORRUPTS. Counted in `mcp_fake_reloads_while_sending()`; any write to a buffer with TXREQ set in `mcp_fake_tx_writes_while_pending()` |
@@ -223,14 +223,24 @@ the stop does not know, where only its refusal is a case).
   refusals counted apart; the stamp is the last pass's; no delay call in any
   pass; a stuck INT ends the pass; nothing while down; frames waiting cost a
   pass no more transactions than an idle one.
-- **M7:** TXP equal and same-identifier order under each of the four
-  tie-breaks; nothing loaded behind a held frame; the hold kept through an
-  abandon; free buffers loaded from the ring in order. `hold_frames`
-  counts a frame on the first pass the hold stops it, while it waits, once
-  however many passes stop it, and still once after it is loaded or aged;
-  only the frame stopped at the head counts, not one waiting behind it
-  (the charge-interposer reviewer's rulings, 2026-12-02; the port at
-  `65657eea` fails `hold_stops_behind` and `hold_then_ages`).
+- **M7** (the load rule, 2026-12-05; the same-identifier hold and its
+  cases deleted): TXP equal under each of the four tie-breaks; frames leave
+  in send order at the chip's highest-buffer choice (p15 s3.2), identifiers
+  mixed and repeated, and under every tie-break no request is made above a
+  buffer that is not free (`mcp_fake_requests_above_pending()`, errata
+  DS80000179H item 1); one frame at a time goes to TXB2, then TXB1 and TXB0
+  below it, and four frames with every buffer free go to TXB2, TXB1 and
+  TXB0 in one pass, TXB2 requested first; once TXB2's frame has gone, TXB2
+  stays empty while TXB1 and TXB0 retry, then the next frame goes to TXB2;
+  a buffer whose frame is abandoned on the wire is not free until that
+  attempt has ended, so the next frame starts after it, in TXB2; a 2 s soak
+  with the acknowledgement coming and going, another node's frames and a
+  30 ms bound, every frame sent at most once and in send order, and each
+  one sent, aged, failed or refused. The port at `3588366d` (before the
+  rule) fails `load_order_kept`, `loads_from_top`, `loads_together`,
+  `none_above_waiting`, `abandoned_not_free` and `tx_order_soak`, and M8's
+  `bound_from_stamp`, whose fourth frame now goes to TXB2 once every
+  buffer is free; at `89c61e8b` it passes.
 - **M8:** aged at the head and failed in a buffer, each counted once; the
   head aged in a pass with no buffer free (the charge-interposer reviewer's
   reading, 2026-12-02; the port at `a6420ee9` fails it, at `65657eea`
