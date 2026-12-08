@@ -268,7 +268,9 @@ MADHOUSE_MUTANTS = [
     # charger port's adoption: their subjects, test_mcp2515_busoff and this
     # project's own MCP2515 model, are gone; shared/mcp2515_port's VERIFICATION.md
     # (M10, the fake's tests, mutants and conformance sequence) covers them
-    ("hold-mutations", ["bash", "harness_checks/hold_mutations.sh"]),
+    # load-order-mutations: hold-mutations until 2026-12-07, when
+    # mcp2515_port M7's load rule replaced the same-identifier hold
+    ("load-order-mutations", ["bash", "harness_checks/load_order_mutations.sh"]),
     ("tx-fail-banking-mutation", ["bash", "harness_checks/tx_fail_banking_mutation.sh"]),
     ("hold-cadence-gate-mutation", ["bash", "harness_checks/hold_cadence_gate_mutation.sh"]),
     ("rx-order-prefix-control", ["bash", "harness_checks/rx_order_prefix_control.sh"]),

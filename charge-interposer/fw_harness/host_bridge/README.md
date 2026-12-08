@@ -125,8 +125,9 @@ each by the reviewer's choices (a) re-aim, (b) retire, (c) move:
 Each has shared/mcp2515_port VERIFICATION.md's host-fake entries. The
 harness checks of the retired model and driver went with them
 (`busoff_mutations.sh`, `rx_hook_mutations.sh`, `conformance_mutations.sh`);
-`hold_mutations.sh` and `rx_order_prefix_control.sh` now mutate a copy of the
-pinned shared/mcp2515_port.
+`hold_mutations.sh` (from 2026-12-07 `load_order_mutations.sh`, for
+mcp2515_port M7's load rule) and `rx_order_prefix_control.sh` now mutate a
+copy of the pinned shared/mcp2515_port.
 
 Until 2b, an option `TWAI_FAKE` chose between this folder's own fake
 (`twai_fake.h` / `.cpp`, `driver/twai.h`, the default) and the shared one

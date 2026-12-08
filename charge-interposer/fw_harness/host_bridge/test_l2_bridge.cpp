@@ -40,7 +40,6 @@
 #include "host_clock.h"
 #include "l3_replay.h"
 #include "machine.h"
-#include "mcp2515_port.h"   // the charger port's own status (hold_frames)
 #include "twai_fake.h"
 #include "twai_port.h"   // the shared vehicle port's own counters (T7)
 
@@ -2012,6 +2011,13 @@ void caseReplay() {
   // check would fail on correct behaviour, which is why this walks each
   // id separately.
   //
+  // FROM mcp2515_port 2026.12.07.3 (SPEC M7's load rule, user 2026-12-05;
+  // interposer spec 2: "the charger port keeps the order of every
+  // frame") the global sequence IS judged as well: the displacement block
+  // below counts the frames that reach the charger after a frame the
+  // vehicle sent later, and asserts 0 (the charge-interposer reviewer's
+  // M7 item 2, 2026-12-07). The text below is the history before it.
+  //
   // WHY reordering across ids happens, stated correctly. An earlier
   // version of this comment said "the three hardware buffers arbitrate
   // by id, so a low-id frame loaded later can and should win the wire
@@ -2112,10 +2118,15 @@ void caseReplay() {
     check(out_of_order == 0,
           "spec 2: for every identifier, the charger sees that id's "
           "frames in the order the vehicle sent them");
-    check(g_chip->sameIdCoresident() == 0,
-          "spec 2: the chip never holds two frames of one identifier at "
-          "once -- the precondition for a same-id transposition is "
-          "absent, not merely unobserved");
+    // Until mcp2515_port 2026.12.07.3 a check here said the chip never
+    // held two frames of one identifier at once (the hold). M7's load
+    // rule deleted the hold (user, 2026-12-05): two frames of one
+    // identifier may now wait together, and the order of every frame is
+    // judged below, across identifiers (the charge-interposer reviewer's
+    // M7 item 2, 2026-12-07: "0 frames out of load order").
+    check(g_chip->requestsAbovePending() == 0,
+          "mcp2515_port M7: no transmit request above a buffer that is not "
+          "free (errata DS80000179H item 1), over the whole replay");
 
     // The historical note, kept because the reasoning in it was the
     // reason the check could not be written sooner.
@@ -2177,10 +2188,18 @@ void caseReplay() {
       }
 
       size_t wire_i = 0;
+      // M7 (2026.12.07.3): a frame is out of order when it reaches the
+      // charger after a frame the vehicle sent later. Counted against
+      // the latest offer position seen so far, so one late frame counts
+      // once, not once per frame behind it.
+      size_t late = 0, latest = 0;
+      bool any = false;
+      uint32_t by_buffer[3] = {0, 0, 0};
       for (size_t k = 0; k < w.size(); k++) {
         if (!w[k].delivered) continue;
         const mcpfake::CanFrame& f = w[k].frame;
         if (f.id == interposer::CMD_ID) continue;
+        if (w[k].buffer < 3) by_buffer[w[k].buffer]++;
         const size_t n = cursor[f.id]++;
         std::vector<size_t>& pos = offer_pos[f.id];
         if (n < pos.size()) {
@@ -2189,11 +2208,27 @@ void caseReplay() {
           if (d > worst) worst = d;
           if (-d > worst) worst = -d;
           paired++;
+          if (any && pos[n] < latest) late++;
+          if (!any || pos[n] > latest) latest = pos[n];
+          any = true;
         }
         wire_i++;
       }
       std::printf("  --  global displacement over %u paired frames, "
                   "max |d| = %d\n", (unsigned)paired, worst);
+      std::printf("  --  M7: %u of %u paired frames out of send order, every "
+                  "identifier; delivered from TXB0/1/2: %u/%u/%u\n",
+                  (unsigned)late, (unsigned)paired, by_buffer[0],
+                  by_buffer[1], by_buffer[2]);
+      // The premise: under M7's rule TXB0 is requested only while TXB1
+      // and TXB2 are busy, so a frame sent from TXB0 means three frames
+      // waited in the chip at once, where an order fault can show.
+      check(paired > 1000 && by_buffer[0] > 0,
+            "setup: the replay had all three transmit buffers in use at "
+            "once (frames sent from TXB0) over a thousand paired frames");
+      check(late == 0,
+            "spec 2 (M7): the charger sees every frame in the order the "
+            "vehicle sent it, across identifiers -- 0 out of order");
       // Print the middle of the distribution plus anything beyond 1,
       // since the spec's claim is specifically about 1.
       uint32_t beyond1 = 0;
@@ -2212,9 +2247,12 @@ void caseReplay() {
     //
     // The precondition for a same-id transposition. If it never
     // happens, the 0x3FE pair came from somewhere else and the
-    // buffer-number explanation is wrong.
+    // buffer-number explanation is wrong. Recorded only from M7
+    // (2026.12.07.3): the load rule keeps the order with no hold, so a
+    // nonzero count here is allowed.
     std::printf("  --  moments with the same id loaded in two or more "
-                "buffers at once: %u\n", g_chip->sameIdCoresident());
+                "buffers at once: %u (recorded; M7 deleted the hold)\n",
+                g_chip->sameIdCoresident());
 
     if (out_of_order == 0) {
       std::printf("  --  per-id order HOLDS on this run\n");
@@ -3620,27 +3658,34 @@ void caseSaC0VehiclePort() {
   assertPathsExercised();
 }
 
-// ---- spec 2: frames of the same identifier are never reordered ------------
+// ---- spec 2: the charger port keeps the order of every frame ---------------
 //
-// Spec 2: "Frames of the same identifier are never reordered ... the chip
-// never holds two frames of one identifier at once. A frame whose
-// identifier is in any transmit buffer stays at the head of the driver's
-// queue, and nothing behind it is loaded, until that buffer is free."
-// Through the whole bridge since the charger port's adoption (tester,
-// 2026-12-02; the charge-interposer reviewer's choice (a) for
-// test_sameid_hold, which drove the interposer's own driver directly):
-// vehicle frames, forwarded by main.cpp through can_port to mcp2515_port,
-// judged on the charger wire and on the MCP2515 fake's own count of a
-// transmit request made while another buffer holds the same identifier
-// (mcp_fake_same_id_coresident(), sampled by the chip at each request, so
-// a violation that resolves before the end is still counted). Under each
-// of the fake's four tie-breaks among equal TXP (mcp2515_port M7's knob):
-// the datasheet's highest buffer number, and the three others, so the
-// order cannot rest on the tie-break. The rule's third part (a buffer whose
-// frame is being given up on still holds it) is mcp2515_port M7's
-// hold_through_abandon case (shared/mcp2515_port VERIFICATION.md); the old
-// test could not show it at host level either (one transmit engine).
-// Can-fail: ../../harness_checks/hold_mutations.sh, the port's hold
+// Spec 2 (changed 2026-12-05, user): "The charger port keeps the order of
+// every frame ... mcp2515_port M7 gives it." M7's load rule: every TXP
+// equal; a buffer is requested only while every lower-numbered buffer is
+// free, the highest such buffer first; a buffer being abandoned is not free
+// until its outcome is read. With equal TXP the chip sends the
+// highest-numbered waiting buffer first (DS20001801J p15 s3.2), so frames
+// leave in load order. Through the whole bridge: vehicle frames, forwarded
+// by main.cpp through can_port to mcp2515_port, judged on the charger wire
+// (every frame, across identifiers, in the order the vehicle sent it) and
+// on the MCP2515 fake's own count of a request above a buffer that is not
+// free (mcp_fake_requests_above_pending(), errata DS80000179H item 1;
+// sampled at each request). The order rests on the datasheet's tie-break,
+// so it is judged under that one (highest buffer number); under the fake's
+// three other tie-breaks the cases judge the request rule and delivery,
+// which do not rest on it. The rule's third part (an abandoned buffer) is
+// mcp2515_port M7's abandoned_not_free case (shared/mcp2515_port
+// VERIFICATION.md); the host level has one transmit engine and cannot show
+// it either.
+//
+// Until mcp2515_port 2026.12.07.3 (tester, 2026-12-02 to 2026-12-07) these
+// cases judged the same-identifier hold: the chip never held two frames of
+// one identifier at once, and the port's hold_frames above 0 as the
+// premise. M7 deleted the hold and its counters (user, 2026-12-05; the
+// charge-interposer reviewer's M7 item 2, 2026-12-07: "0 frames out of load
+// order"). The case names are kept.
+// Can-fail: ../../harness_checks/load_order_mutations.sh, the load rule
 // broken in a copy of the pinned shared/mcp2515_port.
 
 const uint32_t SAMEID_A = 0x18FF5EE5;   // PGNs the core does not parse
@@ -3667,23 +3712,29 @@ void sameIdOnWire(uint32_t id, size_t from, uint32_t* n, bool* in_order) {
   }
 }
 
-uint32_t chargerHoldFrames() {
-  mcp2515_port_status_t s;
-  std::memset(&s, 0, sizeof(s));
-  if (mcp2515_port_status(&s) != ESP_OK) return UINT32_MAX;
-  return s.hold_frames;
+// Delivered frames from event `from` by the buffer they were sent from.
+void sentFromBuffers(size_t from, uint32_t by_buffer[3]) {
+  const std::vector<mcpfake::WireEvent>& w = g_chip->wire();
+  by_buffer[0] = by_buffer[1] = by_buffer[2] = 0;
+  for (size_t k = from; k < w.size(); k++)
+    if (w[k].delivered && w[k].buffer < 3) by_buffer[w[k].buffer]++;
 }
 
 // One identifier, enough frames to want every buffer: 60 arrive on the
 // vehicle side at once (the vehicle receive queue is 64), and the bridge
 // forwards them into the charger ring (64) faster than one 500 kbit/s
-// wire carries them, so a backlog wants all three buffers.
+// wire carries them, so a backlog wants all three buffers. The premise is
+// shown, not assumed: under M7's rule TXB0 is requested only while TXB1
+// and TXB2 are busy, so a frame sent from TXB0 means three frames waited
+// in the chip at once.
 void sameIdBurst(mcp_fake_tiebreak_t tb, const char* tb_name) {
   boot();
   feed(12);
-  mcp_fake_set_tiebreak(tb);
+  g_chip->setTiebreak(tb);
+  const bool datasheet = tb == MCP_FAKE_TIE_HIGHEST;
   const size_t w0 = g_chip->wire().size();
   const uint32_t co0 = g_chip->sameIdCoresident();
+  const uint32_t ab0 = g_chip->requestsAbovePending();
   const uint32_t req0 = g_chip->txRequests();
   const uint32_t N = 60;
   for (uint32_t i = 0; i < N; i++) sameIdVehicleFrame(SAMEID_A, (uint8_t)i);
@@ -3691,27 +3742,36 @@ void sameIdBurst(mcp_fake_tiebreak_t tb, const char* tb_name) {
   uint32_t n = 0;
   bool in_order = false;
   sameIdOnWire(SAMEID_A, w0, &n, &in_order);
+  uint32_t bufs[3];
+  sentFromBuffers(w0, bufs);
   const uint32_t co = g_chip->sameIdCoresident() - co0;
-  const uint32_t held = chargerHoldFrames();
+  const uint32_t above = g_chip->requestsAbovePending() - ab0;
   std::printf("  --  tie-break %s: %u of %u frames of 0x%X on the charger "
-              "wire, in order %d; same-id co-resident requests %u; port "
-              "hold_frames %u; transmit requests %u; wire log dropped %u\n",
-              tb_name, n, N, SAMEID_A, in_order, co, held,
-              g_chip->txRequests() - req0, g_chip->wireDropped());
+              "wire, in order %d; requests above a buffer not free %u; "
+              "sent from TXB0/1/2 %u/%u/%u; same-id co-resident requests %u "
+              "(recorded); transmit requests %u; wire log dropped %u\n",
+              tb_name, n, N, SAMEID_A, in_order, above, bufs[0], bufs[1],
+              bufs[2], co, g_chip->txRequests() - req0,
+              g_chip->wireDropped());
   check(g_chip->wireDropped() == 0,
         "setup: the charger wire log is whole (nothing past the fake's log)");
-  check(held != UINT32_MAX && held > 0,
-        "setup: the burst made the hold stop frames (the port's "
-        "hold_frames), so a backlog of one identifier wanted the buffers");
+  check(bufs[0] > 0,
+        "setup: the backlog of one identifier had all three transmit "
+        "buffers in use at once (frames sent from TXB0)");
   check(n == N,
-        "spec 2: every frame of the burst reaches the charger wire -- the "
-        "hold delays, it does not discard");
-  check(co == 0,
-        "spec 2: the chip never holds two frames of one identifier at once "
-        "(no transmit request while another buffer holds it)");
-  check(n == N && in_order,
-        "spec 2: the frames of one identifier reach the charger wire in the "
-        "order they arrived, read from the payload");
+        "spec 2: every frame of the burst reaches the charger wire");
+  check(above == 0,
+        "mcp2515_port M7: no transmit request above a buffer that is not "
+        "free (errata DS80000179H item 1)");
+  if (datasheet) {
+    check(n == N && in_order,
+          "spec 2 (M7): the frames reach the charger wire in the order they "
+          "arrived, read from the payload, under the datasheet's tie-break "
+          "(highest buffer number, p15 s3.2)");
+  } else {
+    std::printf("  --  order under tie-break %s recorded, not judged: M7's "
+                "order rests on the datasheet's tie-break\n", tb_name);
+  }
   assertPathsExercised();
 }
 void caseSameIdHighest() { sameIdBurst(MCP_FAKE_TIE_HIGHEST, "highest"); }
@@ -3719,17 +3779,17 @@ void caseSameIdLowest() { sameIdBurst(MCP_FAKE_TIE_LOWEST, "lowest"); }
 void caseSameIdOldest() { sameIdBurst(MCP_FAKE_TIE_OLDEST, "oldest"); }
 void caseSameIdNewest() { sameIdBurst(MCP_FAKE_TIE_NEWEST, "newest"); }
 
-// TWO IDENTIFIERS INTERLEAVED. The hold blocks at the HEAD, so a run of one
-// identifier must not stall a different identifier behind it forever --
-// and both must stay internally ordered. This is the case where a port
-// that "skips past" the blocked head to keep the buffers fed would look
-// better on throughput and be wrong. 30 of each, interleaved, so 60 fit
-// the vehicle receive queue and the charger ring.
+// TWO IDENTIFIERS INTERLEAVED, under the datasheet's tie-break. Spec 2
+// (M7): every frame in order, so the charger wire reads A0 B0 A1 B1 ...,
+// exactly the vehicle's order. Until M7 this case judged each identifier
+// on its own and that the hold did not starve the other identifier. 30 of
+// each, interleaved, so 60 fit the vehicle receive queue and the charger
+// ring.
 void caseSameIdInterleaved() {
   boot();
   feed(12);
   const size_t w0 = g_chip->wire().size();
-  const uint32_t co0 = g_chip->sameIdCoresident();
+  const uint32_t ab0 = g_chip->requestsAbovePending();
   const uint32_t N = 30;
   for (uint32_t i = 0; i < N; i++) {
     sameIdVehicleFrame(SAMEID_A, (uint8_t)i);
@@ -3740,17 +3800,37 @@ void caseSameIdInterleaved() {
   bool oa = false, ob = false;
   sameIdOnWire(SAMEID_A, w0, &na, &oa);
   sameIdOnWire(SAMEID_B, w0, &nb, &ob);
-  const uint32_t co = g_chip->sameIdCoresident() - co0;
+  // the merged sequence: the k-th frame of A or B must be A then B in turn,
+  // with payload k / 2
+  const std::vector<mcpfake::WireEvent>& w = g_chip->wire();
+  uint32_t k = 0, wrong = 0;
+  for (size_t e = w0; e < w.size(); e++) {
+    if (!w[e].delivered) continue;
+    const uint32_t id = w[e].frame.id;
+    if (id != SAMEID_A && id != SAMEID_B) continue;
+    if (id != (k % 2 == 0 ? SAMEID_A : SAMEID_B) ||
+        w[e].frame.data[0] != (uint8_t)(k / 2))
+      wrong++;
+    k++;
+  }
+  uint32_t bufs[3];
+  sentFromBuffers(w0, bufs);
+  const uint32_t above = g_chip->requestsAbovePending() - ab0;
   std::printf("  --  interleaved: %u of 0x%X (in order %d) and %u of 0x%X "
-              "(in order %d) on the charger wire; same-id co-resident "
-              "requests %u\n", na, SAMEID_A, oa, nb, SAMEID_B, ob, co);
-  check(na == N && nb == N,
-        "spec 2: both identifiers get through -- the head-of-line hold "
-        "delays the blocked identifier, it does not starve the other one");
-  check(oa && ob, "spec 2: and each identifier is internally in order");
-  check(co == 0,
-        "spec 2: and the chip never holds two frames of one identifier at "
-        "once");
+              "(in order %d) on the charger wire; %u of %u out of the "
+              "vehicle's order; requests above a buffer not free %u; sent "
+              "from TXB0/1/2 %u/%u/%u\n", na, SAMEID_A, oa, nb, SAMEID_B, ob,
+              wrong, k, above, bufs[0], bufs[1], bufs[2]);
+  check(bufs[0] > 0,
+        "setup: all three transmit buffers in use at once (frames sent "
+        "from TXB0)");
+  check(na == N && nb == N, "spec 2: both identifiers get through");
+  check(above == 0,
+        "mcp2515_port M7: no transmit request above a buffer that is not "
+        "free (errata DS80000179H item 1)");
+  check(k == 2 * N && wrong == 0,
+        "spec 2 (M7): the charger wire carries the two identifiers in the "
+        "vehicle's order, A0 B0 A1 B1 ..., 0 out of order");
   assertPathsExercised();
 }
 

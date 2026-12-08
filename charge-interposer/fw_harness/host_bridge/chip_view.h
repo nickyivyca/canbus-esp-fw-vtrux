@@ -90,6 +90,12 @@ class ChipView {
   uint32_t txFrameId(int n) const { return mcp_fake_tx_frame(n).id; }
   uint8_t txFrameByte0(int n) const { return mcp_fake_tx_frame(n).data[0]; }
   uint32_t sameIdCoresident() const { return mcp_fake_same_id_coresident(); }
+  // M7's load rule (errata DS80000179H item 1): TXREQ set on a buffer while
+  // a lower-numbered one is not free; the rule keeps it 0
+  uint32_t requestsAbovePending() const {
+    return mcp_fake_requests_above_pending();
+  }
+  void setTiebreak(mcp_fake_tiebreak_t t) { mcp_fake_set_tiebreak(t); }
   uint32_t delivered() const { return mcp_fake_delivered(); }
 
   // ---- error state -----------------------------------------------------
