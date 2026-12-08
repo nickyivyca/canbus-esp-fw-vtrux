@@ -49,8 +49,11 @@ project", 2026-10-18):
             a CaseOn check, Check.supply = WICAN_SUPPLY (12 V, 0.2 A): it
             turns the output on itself, loads its image over the WiCAN's
             USB, and before it ends turns the output off, reads that back
-            and waits until the WiCAN is off USB. No check is a CaseOn
-            check yet, and none cycles the supply or has its own plan.
+            and waits until the WiCAN is off USB. The CaseOn checks are
+            group w-jammer's, the WiCAN jammer's bench checks
+            (wican_test_images SPEC W13, wjam_checks); no check cycles
+            the supply or has its own plan. The X2's end hook names the
+            image they left on the WiCAN (wjam_image).
             The machine settings name the service: "supply": {"socket":
             ...}; without it the runner refuses the run before its take.
             The settings wican_mode and wican_state are retired with the
@@ -1320,6 +1323,206 @@ def supply_plan(settings):
     return SupplyPlan(off=True)
 
 
+# ---- the WiCAN jammer's bench checks (group w-jammer) --------------------
+# wican_test_images SPEC W13: the WiCAN jammer's own bench checks, before any
+# result rests on it (the interposer spec 9's "Vehicle-side bus-off" uses
+# it), as CaseOn checks of this suite's off run (the charge-interposer
+# reviewer's placement, 2026-12-06). The judges were reviewed by the
+# gen-inhibit tester before the code (W4, 2026-12-06), and are the
+# script's: shared/wican_test_images jammer/bench/wican_jammer_bench.py,
+# one check per process. It takes ../../test_image_tools and
+# ../../x2_test_images by path and imports ../../bench, so it runs from one
+# shared checkout: the pins of WJAM_PINS name shared/bench's tag.
+#
+# In this order, so the WiCAN is never left on stop_b_only, which has no
+# deadline timer (W4 review, item 5); each check's can-fail follows it.
+WJAM_CHECKS = (("jam-stop-a", "jam-stop", "stop_a_only"),
+               ("jam-stop-b", "jam-stop", "stop_b_only"),
+               ("jam-cap", "jam-cap", "jammer"),
+               ("jam-boot-silence", "jam-boot-silence", "jammer"))
+WJAM_PINS = ("shared/wican_test_images", "shared/test_image_tools",
+             "shared/x2_test_images")
+WJAM_SCRIPT = ("wican_test_images", "jammer", "bench", "wican_jammer_bench.py")
+# The variant a tag may pin (the jammer's README, "Variants"); stop_a_only and
+# stop_b_only are never pinnable, so their rows are dev rows (--dev).
+WJAM_PINNABLE = ("jammer",)
+# Settings: the archived rows' folders, {variant: "<app sha256, 16 hex>"};
+# the local settings the script and its flasher read (the WiCAN's USB IDs and
+# MAC, the X2's esptool device, esptool.argv); and, for a trial only, a
+# shared/ folder to run the script from in place of the pinned checkout.
+WJAM_BUILDS = "wican_jammer_builds"
+WJAM_SETTINGS = "wican_jammer_settings"
+WJAM_TRIAL = "wican_jammer_trial_shared"
+WJAM_TIMEOUT_S = 900
+WJAM_RESULT = "result.json"
+
+
+def wjam_shared(settings):
+    """-> (shared folder, trial, None), or (None, False, why not).
+
+    With settings WJAM_TRIAL, that folder (it must hold the script), as a
+    trial: every check's PASS is then VOID (wjam_judge), so a trial is never
+    a result. Otherwise the pinned checkout: each pin of WJAM_PINS checked
+    (shared_pin.folder) and at shared/bench's tag."""
+    trial = settings.get(WJAM_TRIAL)
+    if trial is not None:
+        if not (isinstance(trial, str) and
+                os.path.isfile(os.path.join(trial, *WJAM_SCRIPT))):
+            raise ValueError("settings %s is %r, not a shared/ folder that holds "
+                             "%s" % (WJAM_TRIAL, trial, "/".join(WJAM_SCRIPT)))
+        return os.path.abspath(trial), True, None
+    try:
+        tag = shared_pin.read("shared/bench")["tag"]
+        dirs = []
+        for name in WJAM_PINS:
+            got = shared_pin.read(name)["tag"]
+            if got != tag:
+                raise shared_pin.SharedPinError(
+                    "the %s pin is at %s, not at shared/bench's tag %s (the "
+                    "script runs from one checkout)" % (name, got, tag))
+            dirs.append(shared_pin.folder(name))
+    except shared_pin.SharedPinError as e:
+        return None, False, str(e)
+    return os.path.dirname(dirs[0]), False, None
+
+
+def _wjam_verdict(run, can_fail):
+    """The script's verdict -> Result. It prints "RESULT: <verdict>" and
+    writes WJAM_RESULT; it exits 0 on PASS (with --can-fail, on FAIL), 1
+    otherwise, 2 refused."""
+    if run.rc is None:
+        return Result(Verdict.ERROR, detail="no exit code (killed or timed out)")
+    res = _lines(run, r"^RESULT: ")
+    got = res[-1].split(":", 1)[1].strip() if res else None
+    try:
+        with open(os.path.join(run.outdir, WJAM_RESULT), encoding="utf-8") as f:
+            rec = json.load(f)
+    except (OSError, ValueError):
+        rec = {}
+    recs = (rec.get("detail") or {}).get("records") or {}
+    figs = {k: Figure(v) for k, v in sorted(recs.items())
+            if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    why = "; ".join(str(p) for p in (rec.get("problems") or [])[:4])
+    if run.rc == 2:
+        return Result(Verdict.ERROR, detail="refused (rc=2): %s" % "; ".join(
+            _lines(run, r"^REFUSED: ")[:2]))
+    if rec.get("verdict") != got:
+        return Result(Verdict.ERROR, detail="%s says %s, the log's RESULT %s (rc=%d)"
+                      % (WJAM_RESULT, rec.get("verdict"), got, run.rc))
+    if got in ("VOID", "NOT-RUN"):
+        return Result(Verdict.VOID, figures=figs, detail="%s (rc=%d): %s"
+                      % (got, run.rc, why))
+    if can_fail:
+        if got == "FAIL" and run.rc == 0:
+            return Result(Verdict.PASS, figures=figs, detail="can-fail shown: "
+                          "the broken condition FAILs: %s" % why)
+        if got == "PASS" and run.rc == 1:
+            return Result(Verdict.FAIL, figures=figs, detail="can-fail NOT "
+                          "shown: the broken condition passed")
+    else:
+        if got == "PASS" and run.rc == 0:
+            return Result(Verdict.PASS, figures=figs, detail="rc=0; RESULT: PASS")
+        if got == "FAIL" and run.rc == 1:
+            return Result(Verdict.FAIL, figures=figs, detail="rc=1; %s" % why)
+    return Result(Verdict.ERROR, detail="rc=%d with RESULT %s" % (run.rc, got))
+
+
+def wjam_judge(can_fail, trial):
+    """The judge of one w-jammer check; a trial's PASS is VOID."""
+    def judge(run):
+        r = _wjam_verdict(run, can_fail)
+        if trial and r.verdict == Verdict.PASS:
+            return Result(Verdict.VOID, figures=r.figures, detail=(
+                "trial: the script from settings %s, not its pinned tag; "
+                "would be PASS (%s)" % (WJAM_TRIAL, r.detail)))
+        return r
+    return judge
+
+
+def wjam_checks(settings):
+    """The w-jammer checks, in WJAM_CHECKS' order, each followed by its
+    can-fail; each skipped with the reason when its script, build or
+    settings is missing."""
+    shared, trial, why = wjam_shared(settings)
+    builds = settings.get(WJAM_BUILDS) or {}
+    if not isinstance(builds, dict):
+        raise ValueError("settings %s is %r, not {variant: build folder}"
+                         % (WJAM_BUILDS, builds))
+    js = settings.get(WJAM_SETTINGS)
+    out = []
+    for cid, check, variant in WJAM_CHECKS:
+        build = builds.get(variant)
+        for can_fail in (False, True):
+            name = cid + ("-canfail" if can_fail else "")
+            skip = None
+            if shared is None:
+                skip = ("the WiCAN jammer's bench check (wican_test_images "
+                        "spec W13): its script is not pinned: %s" % why)
+            elif not (isinstance(build, str) and build):
+                skip = ("the WiCAN jammer's bench check (wican_test_images "
+                        "spec W13): needs settings %s.%s, the archived row's "
+                        "folder" % (WJAM_BUILDS, variant))
+            elif not (isinstance(js, str) and js):
+                skip = ("the WiCAN jammer's bench check (wican_test_images "
+                        "spec W13): needs settings %s, the local settings the "
+                        "script reads" % WJAM_SETTINGS)
+            if skip:
+                out.append(Check(name, ["-"], skip=skip))
+                continue
+            script = os.path.join(shared, *WJAM_SCRIPT)
+            argv = [script, "--check", check, "--build", build,
+                    "--settings", js, "--role", ROLE, "--out", "{outdir}"]
+            if trial or variant not in WJAM_PINNABLE:
+                argv.append("--dev")
+            if can_fail:
+                argv.append("--can-fail")
+            out.append(Check(name, argv, python=True, cls="wallclock",
+                             cwd=os.path.dirname(script),
+                             timeout_s=WJAM_TIMEOUT_S, supply=WICAN_SUPPLY,
+                             outputs=[WJAM_RESULT],
+                             judge=wjam_judge(can_fail, trial)))
+    return out
+
+
+def wjam_image(run_dir):
+    """The WiCAN's image after the run's w-jammer checks, as text for the
+    release (W4 review, item 5: named by the last banner's elf=). A check
+    that loaded a build and read no banner after it leaves it unknown."""
+    last = "WiCAN image: no w-jammer check loaded one in this run"
+    for cid, _check, _variant in WJAM_CHECKS:
+        for name in (cid, cid + "-canfail"):
+            p = os.path.join(run_dir or "", "w-jammer", name, WJAM_RESULT)
+            try:
+                with open(p, encoding="utf-8") as f:
+                    d = (json.load(f).get("detail") or {})
+            except (OSError, ValueError):
+                continue
+            if not d.get("flash"):
+                continue
+            banners = [b.get("banner") for b in d.get("boots") or []]
+            banners.insert(0, (d.get("identity") or {}).get("banner"))
+            banners = [b for b in banners if b]
+            if banners and banners[-1].get("elf"):
+                last = ("WiCAN image: %s elf=%s (the last banner, w-jammer/%s)"
+                        % (banners[-1].get("project"), banners[-1]["elf"], name))
+            else:
+                last = ("WiCAN image: UNKNOWN (w-jammer/%s loaded a build and "
+                        "read no banner after it)" % name)
+    return last
+
+
+def wjam_end(end, x2_board):
+    """The end hook with the WiCAN's image (wjam_image) added on the X2's
+    step, where the WiCAN's checks run."""
+    def hook(board, img, ctx, logdir):
+        out = end(board, img, ctx, logdir)
+        if board != x2_board:
+            return out
+        return dict(out, detail="%s; %s" % (out.get("detail"),
+                                             wjam_image((ctx or {}).get("run_dir"))))
+    return hook
+
+
 def bench(settings):
     """Hardware only, the lock from start to finish; requires a matched
     emulated run on the same code."""
@@ -1649,6 +1852,14 @@ def bench(settings):
             ["--port", "{serial_port}", "--elf-sha256",
              images["s3probe"].expect.split(":", 1)[1], "--out", "{outdir}"])])
 
+    # wican_test_images SPEC W13 (wjam_checks): the WiCAN jammer's bench
+    # checks, each a CaseOn check that powers the WiCAN itself and turns it
+    # off before it ends. The X2 is on the bridge, which each check holds in
+    # its ROM download mode and resets back to; the runner identifies it
+    # again after each check (DEVICES-SPEC K8)
+    w_jammer = Group("w-jammer", needs_lock=True, image="bridge",
+                     checks=wjam_checks(settings))
+
     truck_only =Group("truck-only", checks=[
         Check("spec10-item%d" % i, ["-"], skip=(
             "spec 10 item %d: only the truck can answer" % i))
@@ -1665,6 +1876,8 @@ def bench(settings):
     # it as not read (the reviewer, 2026-11-29). A CaseOn check that loads
     # an image on it does that itself, over the WiCAN's USB
     wican_start, wican_end = wican_off.hooks(settings)
+    # and the release names the image the w-jammer checks left on it
+    wican_end = wjam_end(wican_end, wican_off.X2_BOARD)
     # the core flasher's esptool for a driver that runs esptool itself, and
     # where a check that met a Kvaser TX stall it could not recover from
     # stops the bench: the run's own STOP file, so every later case is
@@ -1673,7 +1886,8 @@ def bench(settings):
     # opened by its role (adapter_roles; SPEC section 8, 2026-11-18)
     env = dict(esptool_env(settings))
     env[KVASER_STOP_ENV] = "{run_dir}/STOP"
-    for g in (b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, truck_only):
+    for g in (b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, w_jammer,
+              truck_only):
         for c in g.checks:
             c.env.update(env)
 
@@ -1698,7 +1912,8 @@ def bench(settings):
 
     return Suite(
         name="charge-interposer-bench", role=ROLE,
-        groups=[b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, truck_only],
+        groups=[b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, w_jammer,
+                truck_only],
         images=images,
         idle_safe_images=dict(X2_IDLE_SAFE),
         flashers={},

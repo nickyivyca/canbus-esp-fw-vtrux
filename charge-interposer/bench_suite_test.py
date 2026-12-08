@@ -958,7 +958,10 @@ def test_suites():
     # 366: b-bridge/usb-first-open, bench_usb_lines --case first-open (spec
     #      8.3's drop for the lines printed before a host first opens the
     #      port; the reviewer, 2026-12-06)
-    assert len(seen) == 366, "checks across the suites: %d" % len(seen)
+    # 374: group w-jammer, the WiCAN jammer's four bench checks and their
+    #      can-fails (wican_test_images SPEC W13; the reviewer's placement,
+    #      2026-12-06; test_wjam_checks)
+    assert len(seen) == 374, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1597,7 +1600,9 @@ def test_wican_off_run():
     s = _settings()
     b = B.bench(s)
     locked = [g for g in b.groups if g.needs_lock]
-    assert len(locked) == 6, [g.name for g in locked]
+    assert [g.name for g in locked] == ["b-bridge", "b-witness", "b-truck", "b-c12",
+                                        "b-vport", "b-s3probe", "w-jammer"], \
+        [g.name for g in locked]
     for g in locked:
         assert [b.images[x].board for x in g.image_list] == ["x2"], \
             (g.name, g.image_list)
@@ -1633,6 +1638,8 @@ def test_wican_off_run():
         out = b.on_end("x2", b.images["bridge"], None, d)
         assert out["ok"] is True and [c[0] for c in calls][5:] == \
             ["client", "live_read", "listen", "end"], (out, calls)
+        # the image the w-jammer checks left on the WiCAN (test_wjam_checks)
+        assert "WiCAN image: no w-jammer check loaded" in out["detail"], out
         _off_restore(okeep)
         okeep = _off_stubs(calls, os.path.join(d, "heard"), msgs=[0x7F4, 0x7F1])
         out = b.on_start("x2", b.images["bridge"], None, d)
@@ -1671,9 +1678,10 @@ def test_supply_plan():
     gives SupplyPlan(off=True) and refuses settings that name wican_mode or
     wican_state. WICAN_SUPPLY, the Check.supply of a check that needs the
     WiCAN powered, is CaseOn(12.0, 0.2), spec 9's 12 V and 0.2 A, with no
-    problem of its own on a check of a group that holds the lock. No check
-    of any suite is a CaseOn check yet, and none cycles the supply (every
-    Check.supply is "keep"); the emulated and harness suites name no
+    problem of its own on a check of a group that holds the lock. Without
+    the w-jammer settings no check of any suite is a CaseOn check (the
+    w-jammer checks are, test_wjam_checks), and none cycles the supply
+    (every Check.supply is "keep"); the emulated and harness suites name no
     supply. Through the pinned core's supply_run.resolve: settings naming
     the service give the off plan; a bench check given WICAN_SUPPLY still
     resolves, and one given "cycle" is refused (an off run); a plan with no
@@ -3041,6 +3049,217 @@ def test_mutants_restorable():
     assert not stale, sorted(set(stale))
 
 
+WJAM_ORDER = ["jam-stop-a", "jam-stop-a-canfail", "jam-stop-b", "jam-stop-b-canfail",
+              "jam-cap", "jam-cap-canfail", "jam-boot-silence",
+              "jam-boot-silence-canfail"]
+WJAM_BUILDS = {"jammer": "35006dc065444929", "stop_a_only": "8fa5245b3de1a19d",
+               "stop_b_only": "ae2c5176db0ac2d8"}
+
+
+def _wjam_settings(d, **kw):
+    """_settings() with the w-jammer's: a stand-in shared/ folder holding
+    the script's path (trial), the three builds and a settings path."""
+    sh = os.path.join(d, "shared")
+    p = os.path.join(sh, *B.WJAM_SCRIPT)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write("# stand-in\n")
+    s = dict(_settings(), wican_jammer_trial_shared=sh,
+             wican_jammer_builds=dict(WJAM_BUILDS),
+             wican_jammer_settings=os.path.join(d, "local.json"))
+    s.update(kw)
+    return {k: v for k, v in s.items() if v is not None}
+
+
+def _wjam_group(s):
+    return next(g for g in B.bench(s).groups if g.name == "w-jammer")
+
+
+def _wjam_run(verdict, rc, problems=(), records=None, log=None):
+    rec = {"verdict": verdict, "problems": list(problems),
+           "detail": {"records": records or {}}}
+    return _run(log if log is not None else "say lines\nRESULT: %s\n" % verdict,
+                rc=rc, files={B.WJAM_RESULT: json.dumps(rec)})
+
+
+def _wjam_result(d, name, detail):
+    p = os.path.join(d, "w-jammer", name)
+    os.makedirs(p, exist_ok=True)
+    with open(os.path.join(p, B.WJAM_RESULT), "w") as f:
+        json.dump({"verdict": "PASS", "detail": detail}, f)
+
+
+def test_wjam_checks():
+    """The WiCAN jammer's bench checks, group w-jammer (wican_test_images
+    SPEC W13; the charge-interposer reviewer's placement, 2026-12-06; the
+    gen-inhibit tester's W4 review, 2026-12-06).
+
+    The group holds the lock with the X2 on the bridge, after b-s3probe.
+    Its checks, in this order, each followed by its can-fail: jam-stop on
+    stop_a_only, jam-stop on stop_b_only, jam-cap and jam-boot-silence on
+    jammer (review item 5: the WiCAN is never left on stop_b_only). Each is
+    a wall-clock CaseOn check, WICAN_SUPPLY, running the pinned
+    wican_jammer_bench.py with --check, --build (the variant's row from
+    settings), --settings, --role (the suite's), --out {outdir}; --dev on
+    stop_a_only and stop_b_only (never pinnable) and, in a trial, on
+    jammer too; --can-fail on the can-fails only. The suite with them
+    validates, and the pinned core's supply_run resolves it as an off run.
+    Without the pins, a build or the settings path, each check is skipped
+    with the reason. Pinned: the three pins at shared/bench's tag give
+    the checkout's shared/; one at another tag skips the checks.
+
+    The judge: RESULT and result.json must agree; PASS rc 0 is PASS, FAIL
+    rc 1 is FAIL, VOID or NOT-RUN is VOID, rc 2 (refused) and anything
+    else is ERROR; the records are figures. A can-fail's FAIL rc 0 is PASS
+    and its PASS rc 1 is FAIL. A trial's PASS is VOID. The X2's end hook
+    names the WiCAN's image by the last banner's elf= of the last check
+    that loaded a build (review item 5), UNKNOWN when that check read no
+    banner after its load, and nothing loaded when no check did."""
+    from vtrux_bench.run import supply_run as SR
+    from vtrux_bench.run.model import SupplyPlan
+    d = os.path.join(TMP, "wjam")
+    scratch_dir.remove(d)
+    os.makedirs(d)
+    # unconfigured: every check listed and skipped, the pins named
+    g = _wjam_group(_settings())
+    assert [c.id for c in g.checks] == WJAM_ORDER, [c.id for c in g.checks]
+    assert all(c.skip and "not pinned" in c.skip for c in g.checks), \
+        [c.skip for c in g.checks]
+    b = B.bench(_settings())
+    names = [x.name for x in b.groups]
+    assert names.index("w-jammer") == names.index("b-s3probe") + 1, names
+    # a trial
+    s = _wjam_settings(d)
+    b = B.bench(s)
+    g = next(x for x in b.groups if x.name == "w-jammer")
+    assert g.needs_lock and g.image == "bridge", (g.needs_lock, g.image)
+    assert [c.id for c in g.checks] == WJAM_ORDER, [c.id for c in g.checks]
+    script = os.path.join(s["wican_jammer_trial_shared"], *B.WJAM_SCRIPT)
+    want_v = {"jam-stop-a": ("jam-stop", "stop_a_only"),
+              "jam-stop-b": ("jam-stop", "stop_b_only"),
+              "jam-cap": ("jam-cap", "jammer"),
+              "jam-boot-silence": ("jam-boot-silence", "jammer")}
+    for c in g.checks:
+        cf = c.id.endswith("-canfail")
+        chk, variant = want_v[c.id[:-len("-canfail")] if cf else c.id]
+        assert not c.skip, (c.id, c.skip)
+        assert c.supply == CaseOn(12.0, 0.2) and c.supply == B.WICAN_SUPPLY, \
+            (c.id, c.supply)
+        assert c.python and c.cls == "wallclock" and c.timeout_s >= 600, c.id
+        want = [script, "--check", chk, "--build", WJAM_BUILDS[variant],
+                "--settings", s["wican_jammer_settings"], "--role", B.ROLE,
+                "--out", "{outdir}", "--dev"] + (["--can-fail"] if cf else [])
+        assert c.argv == want, (c.id, c.argv, want)
+    validate(b, s, builtin_flashers=("esptool",))
+    st = dict(s, supply={"socket": "/run/x/supply.sock"})
+    cfg, plan = SR.resolve(B.bench(st), st)
+    assert plan == SupplyPlan(off=True), plan
+    # skipped with the reason
+    g = _wjam_group(_wjam_settings(d, wican_jammer_builds={"jammer": "x"}))
+    for c in g.checks:
+        v = {"jam-stop-a": "stop_a_only", "jam-stop-b": "stop_b_only"}.get(
+            c.id.replace("-canfail", ""))
+        assert (bool(c.skip) == bool(v)) and (not v or (
+            "wican_jammer_builds." + v) in c.skip), (c.id, c.skip)
+    g = _wjam_group(_wjam_settings(d, wican_jammer_settings=None))
+    assert all(c.skip and "wican_jammer_settings" in c.skip for c in g.checks), \
+        [c.skip for c in g.checks]
+    try:
+        _wjam_group(_wjam_settings(d, wican_jammer_trial_shared=d))
+    except ValueError as e:
+        assert "wican_jammer_trial_shared" in str(e), str(e)
+    else:
+        raise AssertionError("a trial folder without the script taken")
+    # pinned, through stand-in pins
+    P = B.shared_pin
+    keep = (P.read, P.folder)
+    co = os.path.join(d, "shared-9.9")
+    tags = {"shared/bench": "9.9", "shared/wican_test_images": "9.9",
+            "shared/test_image_tools": "9.9", "shared/x2_test_images": "9.9"}
+
+    def read(name, path=None):
+        if name not in tags:
+            return keep[0](name, path)
+        return {"tag": tags[name], "commit": "0" * 40, "digest": "0" * 64}
+
+    def folder(name, path=None, start=None):
+        if name not in B.WJAM_PINS:
+            return keep[1](name, path, start)
+        return os.path.join(co, *name.split("/"))
+    P.read, P.folder = read, folder
+    try:
+        s = _wjam_settings(d, wican_jammer_trial_shared=None)
+        g = _wjam_group(s)
+        pin_script = os.path.join(co, "shared", *B.WJAM_SCRIPT)
+        for c in g.checks:
+            assert not c.skip and c.argv[0] == pin_script, (c.id, c.argv)
+        jam =[c for c in g.checks if c.id.startswith(("jam-cap", "jam-boot"))]
+        assert jam and not any("--dev" in c.argv for c in jam), [c.argv for c in jam]
+        assert all("--dev" in c.argv for c in g.checks if c.id.startswith("jam-stop")), \
+            [c.argv for c in g.checks]
+        tags["shared/x2_test_images"] = "9.8"
+        g = _wjam_group(s)
+        assert all(c.skip and "shared/bench's tag" in c.skip for c in g.checks), \
+            [c.skip for c in g.checks]
+    finally:
+        P.read, P.folder = keep
+    # the judge
+    J = B.wjam_judge
+    cases = [  # (verdict, rc, can_fail, trial) -> want
+        (("PASS", 0, False, False), Verdict.PASS),
+        (("FAIL", 1, False, False), Verdict.FAIL),
+        (("VOID", 1, False, False), Verdict.VOID),
+        (("NOT-RUN", 1, False, False), Verdict.VOID),
+        (("PASS", 1, False, False), Verdict.ERROR),
+        (("FAIL", 0, False, False), Verdict.ERROR),
+        (("FAIL", 0, True, False), Verdict.PASS),
+        (("PASS", 1, True, False), Verdict.FAIL),
+        (("FAIL", 1, True, False), Verdict.ERROR),
+        (("VOID", 1, True, False), Verdict.VOID),
+        (("PASS", 0, False, True), Verdict.VOID),
+        (("FAIL", 0, True, True), Verdict.VOID),
+        (("FAIL", 1, False, True), Verdict.FAIL)]
+    for (v, rc, cf, tr), want in cases:
+        r = J(cf, tr)(_wjam_run(v, rc, problems=["p1"],
+                                records={"elapsed_us": 3000123, "x": "y"}))
+        assert r.verdict == want, ((v, rc, cf, tr), r.verdict, r.detail)
+        if want in (Verdict.PASS, Verdict.FAIL):
+            assert r.figures["elapsed_us"].value == 3000123 and \
+                "x" not in r.figures, r.figures
+    r = J(False, False)(_wjam_run("PASS", 0, log="RESULT: FAIL\n"))
+    assert r.verdict == Verdict.ERROR, (r.verdict, r.detail)
+    r = J(False, False)(_run("REFUSED: lock\nRESULT: NOT-RUN\n", rc=2))
+    assert r.verdict == Verdict.ERROR and "refused" in r.detail, r.detail
+    r = J(False, False)(_run("RESULT: PASS\n", rc=0))
+    assert r.verdict == Verdict.ERROR, (r.verdict, "a PASS with no result.json")
+    run = _wjam_run("PASS", 0)
+    run.rc = None
+    assert J(False, False)(run).verdict == Verdict.ERROR
+    # the WiCAN's image at the release
+    rd = os.path.join(d, "run")
+    assert "no w-jammer check loaded" in B.wjam_image(rd), B.wjam_image(rd)
+    ban = lambda e: {"project": "wican_jammer_NOT_FOR_VEHICLE", "elf": e}
+    _wjam_result(rd, "jam-stop-a", {"flash": {"rc": 0},
+                                    "identity": {"banner": ban("a" * 64)}})
+    assert "elf=" + "a" * 64 in B.wjam_image(rd), B.wjam_image(rd)
+    _wjam_result(rd, "jam-boot-silence", {
+        "flash": {"rc": 0}, "identity": {"banner": ban("b" * 64)},
+        "boots": [{"banner": ban("b" * 64)}, {"banner": ban("c" * 64)}]})
+    _wjam_result(rd, "jam-cap", {"flash": {"rc": 0},
+                                 "identity": {"banner": ban("d" * 64)}})
+    _wjam_result(rd, "jam-cap-canfail", {"supply_entry": {}})
+    t = B.wjam_image(rd)
+    assert "elf=" + "c" * 64 in t and "jam-boot-silence" in t, t
+    _wjam_result(rd, "jam-boot-silence-canfail", {"flash": {"rc": 1}})
+    t = B.wjam_image(rd)
+    assert "UNKNOWN" in t and "jam-boot-silence-canfail" in t, t
+    end = B.wjam_end(lambda b, i, c, l: {"ok": True, "detail": "x2 step"}, "x2")
+    out = end("x2", None, {"run_dir": rd}, d)
+    assert out["ok"] is True and out["detail"].startswith("x2 step; WiCAN image: "), out
+    assert end("wican", None, {"run_dir": rd}, d)["detail"] == "x2 step"
+    assert "no w-jammer check" in end("x2", None, None, d)["detail"]
+
+
 TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_corrupt_pin_judge, test_c12_judge, test_switch_pending_judge,
          test_host_bridge_judge,
@@ -3059,7 +3278,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_canchg_mode_hooks, test_canx2_slcan_hooks, test_wican_off_run,
          test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
-         test_mcp_reset_build, test_mutants_restorable]
+         test_mcp_reset_build, test_wjam_checks, test_mutants_restorable]
 
 
 # ---- can-fail -----------------------------------------------------------
@@ -4522,6 +4741,63 @@ MUTANTS = {
             ""),
          "parse_args's inner parse_known_args ends the probe (extras unchecked)")],
 }
+
+
+# the WiCAN jammer's bench checks (group w-jammer)
+for _n in ("WJAM_CHECKS", "WJAM_PINNABLE", "wjam_judge", "_wjam_verdict",
+           "wjam_shared", "wjam_image", "wjam_end"):
+    _ORIG[_n] = getattr(B, _n)
+
+
+def _wjam_exit_only(run, can_fail):
+    return Result(Verdict.PASS if run.rc == 0 else Verdict.FAIL, detail="mutant")
+
+
+def _wjam_shared_any_tag(settings):
+    if settings.get(B.WJAM_TRIAL) is not None:
+        return _ORIG["wjam_shared"](settings)
+    try:
+        dirs = [B.shared_pin.folder(n) for n in B.WJAM_PINS]
+    except B.shared_pin.SharedPinError as e:
+        return None, False, str(e)
+    return os.path.dirname(dirs[0]), False, None
+
+
+def _wjam_supply_keep(s):
+    for c in next(g for g in s.groups if g.name == "w-jammer").checks:
+        c.supply = "keep"
+
+
+def _wjam_no_image(s):
+    next(g for g in s.groups if g.name == "w-jammer").image = None
+
+
+def _wjam_dropped(s):
+    s.groups = [g for g in s.groups if g.name != "w-jammer"]
+
+
+MUTANTS["test_wjam_checks"] = [
+    ("WJAM_CHECKS", tuple(reversed(B.WJAM_CHECKS)),
+     "the checks in reverse (the WiCAN left on stop_b_only)"),
+    ("WJAM_CHECKS", (B.WJAM_CHECKS[1], B.WJAM_CHECKS[0]) + B.WJAM_CHECKS[2:],
+     "stop_b_only first"),
+    ("WJAM_PINNABLE", ("jammer", "stop_a_only"), "stop_a_only loaded without --dev"),
+    ("WJAM_PINNABLE", (), "the pinned jammer loaded with --dev"),
+    ("wjam_judge", lambda can_fail, trial: (
+        lambda run: _ORIG["_wjam_verdict"](run, can_fail)),
+     "a trial's PASS kept as PASS"),
+    ("_wjam_verdict", lambda run, can_fail: _ORIG["_wjam_verdict"](run, False),
+     "a can-fail judged as a plain check"),
+    ("_wjam_verdict", _wjam_exit_only, "the exit code alone, RESULT unread"),
+    ("wjam_shared", _wjam_shared_any_tag, "a pin at another tag than shared/bench's"),
+    ("wjam_image", lambda run_dir: "WiCAN image: unknown",
+     "the release names no elf="),
+    ("bench", _wrap_suite("bench", _wjam_supply_keep),
+     "the jammer checks not CaseOn checks"),
+    ("bench", _wrap_suite("bench", _wjam_no_image), "w-jammer with no X2 image"),
+    ("bench", _wrap_suite("bench", _wjam_dropped), "no w-jammer group")]
+MUTANTS["test_wican_off_run"].append(
+    ("wjam_end", lambda end, x2_board: end, "the release names no WiCAN image"))
 _ORIG["self.MUTANTS"] = MUTANTS
 _ORIG["self._ORIG"] = _ORIG
 MUTANTS["test_mutants_restorable"] = [
