@@ -60,9 +60,12 @@ never left on stop_b_only, which has no deadline timer):
                     --no-stub chip_id; recorded). Each window opens before
                     the output-on call or the esptool process starts and
                     ends 5 s after the image is shown running (its boot
-                    banner's receipt, or its ID reply's). Each boot must be
-                    a new boot: uptime_us no more than the time since the
-                    window opened (else NOT-RUN "boot not shown"); the
+                    banner's receipt, or its ID reply's: the console opens
+                    after the power-on boot's banner, so ID is sent up to
+                    ID_TRIES times, ID_WAIT_S apart). Each boot must be
+                    shown, and be a new boot: uptime_us no more than the
+                    time since the window opened (else NOT-RUN "boot not
+                    shown"); the
                     power-on boot's reset_reason 1; elf= and
                     transceiver=normal every boot; reset_reason recorded.
                     PASS: 0 error frames and 0 data frames in each window.
@@ -132,6 +135,10 @@ POWERON_REASON = "1"   # ESP_RST_POWERON
 USB_WAIT_S = 10.0
 BANNER_WAIT_S = 2.0
 ID_WAIT_S = 2.0
+# ID sent this many times at most: an ID sent while the C3 is still in its
+# ROM or bootloader gets no reply (trial_wjam_32923be1, 2026-12-07: the
+# power-on boot of jam-boot-silence-canfail, one ID, no reply)
+ID_TRIES = 3
 CLOSING = "PULSES 20 1 10"
 CAPPED_RE = re.compile(r"^JAMMER CAPPED ms %d -> %d$" % (CAP_ASK_MS, CAP_MS))
 DEADLINE_STOPS = (("stopped", "deadline_timer"), ("deadline_layer_b", "none"))
@@ -486,15 +493,19 @@ class Run:
         self.problems, self.w, self.train_open = [], None, False
 
     def shown(self, since, t_open=None):
-        """Waits for the boot banner from line `since`; sends ID if none
-        came. -> (banner or None, how)."""
+        """Waits for the boot banner from line `since`; sends ID, up to
+        ID_TRIES times, if none came. -> (banner or None, how)."""
         c = self.b.console
         b = c.wait(banner, BANNER_WAIT_S, since)
         if b:
             return b, "boot banner"
-        n = len(c.lines)
-        c.send("ID")
-        return c.wait(banner, ID_WAIT_S, n), "ID reply"
+        for k in range(1, ID_TRIES + 1):
+            n = len(c.lines)
+            c.send("ID")
+            b = c.wait(banner, ID_WAIT_S, n)
+            if b:
+                return b, "ID reply" + ("" if k == 1 else " (ID %d of %d)" % (k, ID_TRIES))
+        return None, "no banner and no reply to %d ID" % ID_TRIES
 
     def cmd(self, text, kind, sub, timeout):
         c = self.b.console
@@ -675,8 +686,8 @@ class Run:
         boots = self.d["boots"]
         for i, bt in enumerate(boots, 1):
             if not bt.get("banner"):
-                p.append("boot %d (%s): no banner and no ID reply" % (i, bt["kind"]))
-                continue
+                raise Fail("boot not shown: boot %d (%s): %s" % (i, bt["kind"],
+                                                                   bt.get("how")))
             if not bt.get("new_boot"):
                 raise Fail("boot not shown: boot %d (%s): %s" % (i, bt["kind"],
                                                                    bt.get("new_boot_why")))

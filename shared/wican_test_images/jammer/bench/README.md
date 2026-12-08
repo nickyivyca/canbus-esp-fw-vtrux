@@ -10,7 +10,7 @@ of 2026-12-06, (b) accepted with changes). Results go in the image's
 | File | What |
 |---|---|
 | `wican_jammer_bench.py` | one check per process, run by shared/bench's chain runner as a `model.CaseOn(12, 0.2)` check of an off run: `jam-stop` (on `stop_a_only` and on `stop_b_only`), `jam-cap` and `jam-boot-silence` (on `jammer`); its docstring has every judge, bound and step. It powers the WiCAN through `VTRUX_SUPPLY`'s client, loads the build through `../../../test_image_tools/flash_row.py`, holds the X2 in its ROM download mode, and judges from CAN1's witness, the Kvaser (`../../../x2_test_images/slcan_spi/bench/witness.py`, with `jam_host.py`'s reply parser, both by path and unchanged). `--can-fail` judges the same record against a broken condition, which must FAIL |
-| `test_wican_jammer_bench.py` | its test, no hardware: the judges, and each check's whole run on a stand-in bench under a stand-in clock; `--mutants`, its can-fail, breaks one judge or step at a time in the source (30 mutants, loaded in memory) and each must make a test fail. Its folder is `<worktree>/scratch/wican-jammer-bench-tests/<pid>/`, removed at the end |
+| `test_wican_jammer_bench.py` | its test, no hardware: the judges, and each check's whole run on a stand-in bench under a stand-in clock; `--mutants`, its can-fail, breaks one judge or step at a time in the source (32 mutants, loaded in memory) and each must make a test fail. Its folder is `<worktree>/scratch/wican-jammer-bench-tests/<pid>/`, removed at the end |
 
 ## Running a check
 

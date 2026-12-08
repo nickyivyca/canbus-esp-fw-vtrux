@@ -84,7 +84,10 @@ class FakeWitness:
 class FakeConsole:
     def __init__(self, bench):
         self.b, self.all, self.sent = bench, [], []
-        if bench.boot_at is not None:
+        # poweron_late_console: the console opens after the power-on boot's
+        # banner, as on the bench (trial_wjam_32923be1)
+        if bench.boot_at is not None and not (
+                bench.boot_kind == "power-on" and bench.sc.get("poweron_late_console")):
             self.boot_lines(bench.boot_at + 0.3, bench.boot_kind)
 
     @property
@@ -98,6 +101,8 @@ class FakeConsole:
     def boot_lines(self, t, kind):
         sc, var = self.b.sc, self.b.variant
         uptime = sc.get("uptime_us", 290000) if kind != "id" else int((t - self.b.boot_at) * 1e6)
+        if kind == "id":         # ID prints the running boot's banner
+            kind = self.b.boot_kind
         reason = {"power-on": "1"}.get(kind, sc.get("reset_reason_usb", "21"))
         if kind == "power-on":
             reason = sc.get("reset_reason_poweron", "1")
@@ -122,7 +127,11 @@ class FakeConsole:
         sc, w = self.b.sc, self.b.wit
         words = text.split()
         if words[0] == "ID":
-            if not sc.get("no_id"):
+            # id_ignore: that many IDs get no reply first (the C3 still in
+            # its ROM or bootloader)
+            if sc.get("id_ignore", 0) > 0:
+                sc["id_ignore"] -= 1
+            elif not sc.get("no_id"):
                 self.boot_lines(t + 0.01, "id")
         elif words[0] == "TRAIN":
             ms = int(words[3])
@@ -355,6 +364,22 @@ def t_boot_stale(m):
     assert v == "NOT-RUN" and "boot not shown" in p[0], p
 
 
+def t_boot_late_console(m):
+    """The console opens after the power-on boot's banner (as on the bench,
+    trial_wjam_32923be1): the boot is shown by an ID reply, ID sent up to
+    ID_TRIES times; a boot with no banner and no reply is NOT-RUN "boot not
+    shown" (W4 review 2a), never a FAIL, in the check and in its can-fail."""
+    sc = {"poweron_late_console": True, "id_ignore": 2}
+    v, p, d, b = run(m, "jam-boot-silence", "jammer", sc)
+    assert v == "PASS", p
+    assert d["boots"][0]["how"].startswith("ID reply") and \
+        b.calls.count(("send", "ID")) == 3, (d["boots"][0]["how"], b.calls)
+    for cf in (False, True):
+        sc = {"poweron_late_console": True, "id_ignore": 99}
+        v, p, d, b = run(m, "jam-boot-silence", "jammer", sc, can_fail=cf)
+        assert v == "NOT-RUN" and "boot not shown: boot 1 (power-on)" in p[0], (cf, v, p)
+
+
 def t_data_frames(m):
     v, p, _, _ = run(m, "jam-stop", "stop_a_only", {"data_frames": [(-0.5, 0x123)]})
     # the frame lands before the train: outside the judged window
@@ -419,8 +444,8 @@ def t_main_refusals(m):
 
 TESTS = [t_judges, t_stop_pass, t_stop_late, t_stop_wrong_done, t_stop_missed, t_stop_backstop,
          t_stop_canfail,
-         t_cap, t_boot_pass, t_boot_fails, t_boot_stale, t_data_frames, t_witness, t_identity,
-         t_main_refusals]
+         t_cap, t_boot_pass, t_boot_fails, t_boot_stale, t_boot_late_console, t_data_frames,
+         t_witness, t_identity, t_main_refusals]
 
 
 def run_tests(m, quiet=False):
@@ -478,6 +503,13 @@ MUTANTS = [
     ("            bp = banner_problems(bt[\"banner\"], self.variant, self.elf)",
      "            bp = []"),
     ("          \"jam-cap\": (\"jammer\",),", "          \"jam-cap\": (\"jammer\", \"stop_b_only\"),"),
+    # trial_wjam_32923be1 (2026-12-07): the power-on boot shown by a later ID;
+    # a boot not shown is NOT-RUN, not a FAIL problem
+    ("ID_TRIES = 3", "ID_TRIES = 1"),
+    ("                raise Fail(\"boot not shown: boot %d (%s): %s\" % (i, bt[\"kind\"],\n"
+     "                                                                   bt.get(\"how\")))",
+     "                p.append(\"boot %d (%s): no banner\" % (i, bt[\"kind\"]))\n"
+     "                continue"),
 ]
 
 
