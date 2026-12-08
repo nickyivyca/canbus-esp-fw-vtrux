@@ -863,6 +863,16 @@ loop. Auto-arm is safe at any setting because the trail is reactive.
 **Arming logs loudly**, and mode 3 is distinct from OBSERVE/RESPOND so the
 real-ID transmit is never reached by accident.
 
+**Armed and live** (*added 2026-12-08, user, Q31*). The spec uses the two
+words with these meanings only:
+- **Armed:** in a mode other than OFF: OBSERVE, RESPOND, INHIBIT or PASSIVE
+  (8.1, ARMED).
+- **Live:** armed in INHIBIT or PASSIVE, with the arm gate passed
+  (`inhibit_live` reads 1). Live ends when a release, trip or abort latches,
+  and at every mode request, which re-arms. In INHIBIT a live device answers
+  `0x051` while the key reads on (7.1). In PASSIVE it reports what it would
+  send.
+
 **Freshness** below means received within the signal's freshness window of
 now, never a last-known value, and never-seen is never fresh. The window is
 `fresh_us` (**0.5 s**) for every signal **except `0x617`, which gets 1.0 s**.
@@ -1084,8 +1094,9 @@ running-generator regime.
   a history cleared on re-arm would let repeated re-arms hide a real rate. A
   re-arm still clears the trip's latch, as for every trip; only the history
   carries over.
-- **Error frames are recorded whenever the device is armed**, not only while
-  the inhibit is live. The trip is also evaluated **before going live**. Each
+- **Error frames are recorded whenever the device is armed in INHIBIT or
+  PASSIVE, live or not** (*changed 2026-12-08, user, Q30*: was "whenever the
+  device is armed"). OBSERVE and RESPOND record none. The trip is also evaluated **before going live**. Each
   time the arm gate passes, trip 6 is checked first, and if a recent
   qualifying burst exists it latches there. The device never goes live, and
   no inhibit frame is sent.

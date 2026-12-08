@@ -697,6 +697,16 @@ waiting, with no special rule.
 
 ## 7. Arming
 
+### Armed and live
+- **Basis:** user, 2026-12-08 (Q31). Before this, "armed" was defined only
+  by 8.1's ARMED state and section 3, and "live" only by use ("go live").
+  Q30 showed that "whenever the device is armed" read wider than the code.
+  The definitions name what the spec already meant, with no behaviour change.
+  "Live" was checked against the core's `inhibit_live`, on `2cebaee5`: set
+  when the arm gate passes and trip 6 does not latch, cleared by a release,
+  trip or abort latch, by OFF, and by every mode request.
+- **Status:** validated.
+
 ### The interlocks and freshness
 - **Basis:** the interlocks come from the laptop tool, where each fired or
   would have during real truck testing. Rewritten 2026-09-24 (review B2,
@@ -863,6 +873,11 @@ stop mid-drive for no observed reason.
 - **Checked before going live:** added 2026-10-10 (user). Before this, the
   first check came after the first answer, so one inhibit frame went out
   before the latch (bench `trip6_rearm_check` A3 on `fb61892`; shim case 38).
+- **Recorded in INHIBIT and PASSIVE only:** user, 2026-12-08 (Q30). "Armed"
+  also covers OBSERVE and RESPOND, where the core records no error frames
+  (`gi_mode_decides()`). Those modes run no trips and never go live. Each
+  move into INHIBIT or PASSIVE passes the arm gate, where trip 6 is checked
+  first. The spec was changed to match the code; no code change.
 - **Status:** validated.
 
 ### 7.1 Key state gates transmission, and a key-on clears every latch
