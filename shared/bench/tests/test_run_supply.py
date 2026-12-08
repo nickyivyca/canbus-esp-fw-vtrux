@@ -379,10 +379,8 @@ def test_off_entry():
     """C2: in an off run each entry reads the output back off; found on,
     that check is NOT-RUN with the reading and the output goes off, read
     back, before the next check."""
-    with Rig() as rig:
-        def panel():
-            rig.sim.out = True
-        s = rig.suite([Group("g", [chk("a", judge=sees(rig, False, then=panel)),
+    with Rig() as rig, panel_after_end(rig, "g/a"):
+        s = rig.suite([Group("g", [chk("a", judge=sees(rig, False)),
                                    chk("b"),
                                    chk("c", judge=sees(rig, False))],
                              needs_lock=True)], supply=SupplyPlan(off=True))
@@ -390,6 +388,30 @@ def test_off_entry():
         v = verdicts(rec)
         check(v == {"g/a": "PASS", "g/b": "NOT-RUN", "g/c": "PASS"}, v)
         check("on at entry in an off run" in detail(rec, "g/b"), detail(rec, "g/b"))
+
+
+class panel_after_end:
+    """The front panel turns the output on just after check fid's end read
+    (since 2026-12-06 every off-run check's end reads the output), so the
+    next check's entry is the first read to find it on."""
+
+    def __init__(self, rig, fid):
+        self.rig, self.fid = rig, fid
+
+    def __enter__(self):
+        self.orig = SR.RunSupply.end_read
+        rig, fid, orig = self.rig, self.fid, self.orig
+
+        def end_read(sup, check, name):
+            out = orig(sup, check, name)
+            if name == fid:
+                rig.sim.out = True
+            return out
+        SR.RunSupply.end_read = end_read
+        return self
+
+    def __exit__(self, *exc):
+        SR.RunSupply.end_read = self.orig
 
 
 def test_entry_stops():
@@ -690,6 +712,162 @@ def test_cycles_pause():
         check(_identified(rec, "g/b"), "no identify before g/b")
 
 
+# ---- an off run's checks: the end read and CaseOn (2026-12-06) ----------
+CASE_ON = ("import sys; sys.path.insert(0, %r)\n"
+           "from vtrux_bench.run import supply_run as S\n"
+           "c, i = S.from_env(); p = i['plan']\n"
+           "assert p.get('case_on') is True and not p['off'], p\n"
+           "c.power_up(p['volts'], p['amps']); print('on at', p['volts'])\n"
+           "%s\n")
+CUT_END = ("r = c.output(False)\n"       # no braces: the runner formats argv
+           "assert (r.get('read_back') or dict()).get('on') is False, r\n"
+           "print('off')")
+LEFT_ON = "print('left on')"
+OFF = SupplyPlan(off=True)
+ON12 = M.CaseOn(12.0, 0.2)
+
+
+def off_board_suite(rig, groups):
+    """An off run with a made-up board that does not hang on the supply
+    (as the X2 on its own USB): its identify reads it with the output off,
+    and every identify is counted."""
+    s = rig.suite(groups, supply=OFF, image=True)
+    rig.idents = []
+
+    def ident(image, ctx, logdir):
+        rig.idents.append(image.name)
+        if not os.path.exists(rig.board):
+            return None
+        with open(rig.board) as f:
+            return f.read()
+    s.identify = ident
+    return s
+
+
+def test_case_on_validate():
+    """K8 (2026-12-05): a CaseOn only in an off run, on a check of a group
+    that holds the lock, with a setpoint above 0; "cycles" still refused in
+    an off run. Can-fail: a CaseOn in a run that keeps the output on is
+    accepted."""
+    with Rig() as rig:
+        def suite(supply, plan):
+            return rig.suite([Group("g", [chk("a", supply=supply)],
+                                    needs_lock=True)], supply=plan)
+        errs = M.plan_problems(suite(ON12, PLAN), PLAN)
+        check(errs and "a CaseOn is an off run's" in errs[0], errs)
+        check(M.plan_problems(suite(ON12, OFF), OFF) == [],
+              M.plan_problems(suite(ON12, OFF), OFF))
+        errs = M.plan_problems(suite("cycles", OFF), OFF)
+        check(errs and "in an off run" in errs[0], errs)
+        check(M.check_supply_problems(ON12, True) == [],
+              M.check_supply_problems(ON12, True))
+        check(M.check_supply_problems(ON12, False), "CaseOn off the lock")
+        check(M.check_supply_problems(M.CaseOn(-1.0, 0.2), True),
+              "CaseOn below 0")
+
+
+def test_case_on_env():
+    """K8 (2026-12-05): a CaseOn check gets its own setpoint in
+    VTRUX_SUPPLY with "case_on": true, turns the output on itself as the
+    runner's child (K7), and off again before it ends. Can-fail: the off
+    run's plan given ({"off": true}, no setpoint)."""
+    with Rig() as rig:
+        s = rig.suite([Group("g", [chk("a", CASE_ON % (ROOT, CUT_END),
+                                       supply=ON12),
+                                   chk("b", judge=sees(rig, False))],
+                             needs_lock=True)], supply=OFF)
+        eng, rec = rig.run(s)
+        check(verdicts(rec) == {"g/a": "PASS", "g/b": "PASS"},
+              (verdicts(rec), detail(rec, "g/a")))
+        cmds = commands(journal(eng))
+        check("OUT1" in cmds and "VSET1:12.00" in cmds and cmds[-1] == "OUT0",
+              cmds)
+
+
+def test_off_end():
+    """K8 (2026-11-30: "at each case's entry and at its end it reads the
+    output back as off"; 2026-12-05: a case that leaves it on cannot
+    PASS): a CaseOn check that leaves the output on is ERROR, with an ERROR
+    "supply-end"; the output is turned off, read back, and the next check
+    runs after an identify. Can-fail: no end read, so the check PASSES and
+    the next one finds the output on at its entry."""
+    with Rig() as rig:
+        s = off_board_suite(rig, [Group("g", [
+            chk("a", CASE_ON % (ROOT, LEFT_ON), supply=ON12),
+            chk("b", judge=sees(rig, False))], needs_lock=True, image="w1")])
+        eng, rec = rig.run(s)
+        v = verdicts(rec)
+        check(v == {"g/a": "ERROR", "g/a/supply-end": "ERROR", "g/b": "PASS"},
+              (v, detail(rec, "g/b")))
+        check("on at the check's end in an off run" in
+              detail(rec, "g/a/supply-end"), detail(rec, "g/a/supply-end"))
+        check("judge said PASS" in detail(rec, "g/a"), detail(rec, "g/a"))
+        ids = _identified(rec, "g/b")
+        check(ids and all(e["ok"] for e in ids), "no identify before g/b: %s"
+              % ids)
+
+
+def test_end_fail_stays():
+    """A check that FAILS and leaves the output on stays FAIL, and gets the
+    ERROR "supply-end" beside it. Can-fail: the end read's finding not put
+    into the results."""
+    with Rig() as rig:
+        s = rig.suite([Group("g", [
+            chk("a", CASE_ON % (ROOT, LEFT_ON + "; sys.exit(1)"),
+                supply=ON12)], needs_lock=True)], supply=OFF)
+        eng, rec = rig.run(s)
+        v = verdicts(rec)
+        check(v == {"g/a": "FAIL", "g/a/supply-end": "ERROR"}, v)
+
+
+def test_end_stops():
+    """An end read that fails (the supply unplugged while the check ran)
+    stops the bench at that check's end: the check cannot PASS and the
+    later checks are NOT-RUN with the end's text. Can-fail: the bench not
+    stopped there, so the next entry is the first to stop it."""
+    with Rig() as rig:
+        s = rig.suite([Group("g", [
+            chk("a", judge=sees(rig, False, then=rig.b.unplug)),
+            chk("b")], needs_lock=True)], supply=OFF)
+        eng, rec = rig.run(s)
+        v = verdicts(rec)
+        check(v.get("g/a") == "ERROR" and v.get("g/a/supply-end") == "ERROR"
+              and v.get("g/b") == "NOT-RUN", v)
+        check("end g/a" in detail(rec, "g/b"), detail(rec, "g/b"))
+
+
+def test_off_identify():
+    """K8 (2026-12-05): after a CaseOn check that turned the output on and
+    off again, the next check's entry identifies the boards again; the one
+    after it does not. Can-fail: no identify after the CaseOn check."""
+    with Rig() as rig:
+        s = off_board_suite(rig, [Group("g", [
+            chk("a", CASE_ON % (ROOT, CUT_END), supply=ON12),
+            chk("b"), chk("c")], needs_lock=True, image="w1")])
+        eng, rec = rig.run(s)
+        check(verdicts(rec) == {"g/a": "PASS", "g/b": "PASS", "g/c": "PASS"},
+              verdicts(rec))
+        ids = _identified(rec, "g/b")
+        check(ids and all(e["ok"] for e in ids), "no identify before g/b: %s"
+              % ids)
+        check(not _identified(rec, "g/c"), _identified(rec, "g/c"))
+
+
+def test_case_on_limits():
+    """K3: a CaseOn above the service's absolute limits (14.5 V, 0.2 A on
+    the test bench) stops the bench at the run's start, before the start
+    hooks, with the limits named. Can-fail: not checked, so the check runs
+    and the service refuses its own power_up."""
+    with Rig() as rig:
+        s = rig.suite([Group("g", [
+            chk("a", CASE_ON % (ROOT, CUT_END), supply=M.CaseOn(20.0, 0.2))],
+            needs_lock=True)], supply=OFF)
+        eng, rec = rig.run(s)
+        check(verdicts(rec) == {"g/a": "NOT-RUN"}, verdicts(rec))
+        check("above the service's absolute limits" in detail(rec, "g/a"),
+              detail(rec, "g/a"))
+
+
 def test_hello_masked():
     """D1: the record keeps the service's protocol, limits and settle
     tolerance from hello, and not the supply's identity (its serial)."""
@@ -736,6 +914,9 @@ TESTS = [test_need_plan, test_need_setting, test_settings_keys,
          test_end_off, test_end_line, test_lost_skip, test_journal,
          test_check_env, test_check_refusal, test_cycles_entry,
          test_cycles_killed, test_cycles_group, test_cycles_pause,
+         test_case_on_validate, test_case_on_env, test_off_end,
+         test_end_fail_stays, test_end_stops, test_off_identify,
+         test_case_on_limits,
          test_hello_masked,
          test_index_mode, test_no_bench_no_supply]
 
@@ -786,6 +967,14 @@ MUTANTS = {
     # the run never marked dirty by a "cycles" check: the pause's next
     # entry reads the output back and identifies nothing
     "test_cycles_pause": _rule("cycles_after"),
+    "test_case_on_validate": _set(M, "RULES", dict(M.RULES,
+                                                   case_on_off_only=False)),
+    "test_case_on_env": _rule("case_on_env"),
+    "test_off_end": _rule("off_end"),
+    "test_end_fail_stays": _rule("end_not_pass"),
+    "test_end_stops": _rule("end_stops"),
+    "test_off_identify": _rule("off_identify"),
+    "test_case_on_limits": _rule("case_on_limits"),
     "test_hello_masked": _rule("hello_masked"),
     "test_index_mode": _set(R, "SUPPLY_LINE", False),
     # the supply resolved and started for a run with no bench group
