@@ -324,6 +324,22 @@ static void case_no_ack(void) {
   CHECK(!mcp_fake_bus_off() && mcp_fake_bus_off_entries() == 0, "no ACK: never bus-off (DEFERRED)");
   CHECK((rd(MCP_R_CANINTF) & (MCP_INTF_MERRF | MCP_INTF_ERRIF)) == (MCP_INTF_MERRF | MCP_INTF_ERRIF),
         "no ACK: MERRF, and ERRIF from EFLG changing");
+  {
+    /* TEC is 8 x (k - 1) before failure k, so failures 1-16 are made
+     * error-active and 17 on error-passive (the passive flag leaves the
+     * frame whole for a listen-only node: the X2's C9 and C17 run A). */
+    size_t i, k = 0, active = 0, passive = 0, wrong = 0;
+    for (i = 0; i < mcp_fake_wire_count(); i++) {
+      const mcp_fake_wire_t *w = mcp_fake_wire(i);
+      if (w->outcome != MCP_FAKE_TX_NO_ACK) continue;
+      k++;
+      if (w->error_passive) passive++;
+      else active++;
+      if (w->error_passive != (k >= 17)) wrong++;
+    }
+    CHECK(active == 16 && passive > 100 && wrong == 0,
+          "no ACK: failures 1-16 error-active, 17 on error-passive (wire record error_passive)");
+  }
   mcp_fake_set_acknowledged(true);
   mcp_fake_advance_us(200000);
   CHECK(mcp_fake_delivered() == 1, "acknowledged again: the frame goes");
@@ -761,7 +777,7 @@ static void then_reset_then_normal(void) {
 
 /* M4, C17 on silicon (2026-12-05): a mode request waits for the attempt on
  * the wire, acknowledged or not, and no longer; the buffers not yet sent
- * keep TXREQ. The s10.0 reading (ALL_SENT) and NONE are knobs. */
+ * keep TXREQ. s10.0's literal reading (ALL_SENT) and NONE are knobs. */
 static void case_mode_waits_for_tx(void) {
   uint64_t t;
   /* A frame on the wire, acknowledged: configuration only after it ends. */
@@ -854,7 +870,7 @@ static void case_mode_waits_for_tx(void) {
   wr(MCP_R_CANCTRL, MCP_MODE_CONFIG);
   CHECK(mcp_fake_mode() == MCP_MODE_CONFIG && mcp_fake_mode_waits() == 0, "nothing pending: at once, not counted");
 
-  /* ALL_SENT (s10.0 as SPEC M4 cites it): the change after all three; with
+  /* ALL_SENT (s10.0's literal reading): the change after all three; with
    * nobody acknowledging, never without ABAT. */
   up(MCP_MODE_NORMAL);
   mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_ALL_SENT);

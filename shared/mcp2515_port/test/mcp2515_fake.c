@@ -141,7 +141,7 @@ static bool tx_req(int n) { return (g.regs[MCP_R_TXB0CTRL + n * 0x10] & MCP_TXB_
 
 /* What a mode request waits for (mcp_fake_set_mode_wait()). ATTEMPT, C17 on
  * silicon: the attempt on the wire (an aborted or unacknowledged attempt
- * counts until it ends). ALL_SENT, s10.0 as SPEC M4 cites it: also every
+ * counts until it ends). ALL_SENT, s10.0's literal reading: also every
  * TXREQ set. */
 static bool mode_blocked(void) {
   int n;
@@ -266,10 +266,10 @@ static mcp_fake_frame_t decode_tx(int n) {
   return f;
 }
 
-static void log_wire(int n, uint64_t start, const mcp_fake_frame_t *f,
-                     mcp_fake_tx_outcome_t o, bool final_attempt) {
+static mcp_fake_wire_t *log_wire(int n, uint64_t start, const mcp_fake_frame_t *f,
+                                 mcp_fake_tx_outcome_t o, bool final_attempt) {
   mcp_fake_wire_t *w;
-  if (g.wire_n >= WIRE_CAP) { g.wire_dropped++; return; }
+  if (g.wire_n >= WIRE_CAP) { g.wire_dropped++; return NULL; }
   w = &g.wire[g.wire_n++];
   w->start_ns = start;
   w->end_ns = g.t_ns;
@@ -277,6 +277,8 @@ static void log_wire(int n, uint64_t start, const mcp_fake_frame_t *f,
   w->frame = *f;
   w->outcome = o;
   w->final_attempt = final_attempt;
+  w->error_passive = false;
+  return w;
 }
 
 static void eflg_set(uint8_t e) {
@@ -489,6 +491,8 @@ static void complete_tx(int n) {
   txb_t *b = &g.tx[n];
   const uint8_t c = (uint8_t)(MCP_R_TXB0CTRL + n * 0x10);
   const bool loop = mode_now() == MCP_MODE_LOOPBACK;
+  const bool was_passive = g.tec >= 128;  /* before this attempt's count */
+  mcp_fake_wire_t *w;
   b->sending = false;
 
   if (!loop && (g.bus_errors_on || !rate_ok())) {
@@ -529,18 +533,16 @@ static void complete_tx(int n) {
   }
 
   /* No acknowledgement (p47 s6.2): error frame, repeated. TEC stops at 128
-   * (DEFERRED: the ISO exception for an error-passive transmitter). */
+   * (DEFERRED: the ISO exception for an error-passive transmitter). The
+   * error flag is passive if TEC was 128 or more before this failure. */
   g.regs[c] |= MCP_TXB_TXERR;
   g.regs[MCP_R_CANINTF] |= MCP_INTF_MERRF;
   tec_set((uint16_t)(g.tec + 8));
   if (g.tec >= 128) tec_set(128);
   refresh_error_flags();
-  if (b->abort_requested) {
-    free_buffer(n, 0);
-    log_wire(n, b->start_ns, &b->on_wire, MCP_FAKE_TX_NO_ACK, true);
-    return;
-  }
-  log_wire(n, b->start_ns, &b->on_wire, MCP_FAKE_TX_NO_ACK, false);
+  if (b->abort_requested) free_buffer(n, 0);
+  w = log_wire(n, b->start_ns, &b->on_wire, MCP_FAKE_TX_NO_ACK, b->abort_requested);
+  if (w) w->error_passive = was_passive;
 }
 
 static void apply_mode(uint8_t m) {
@@ -1168,7 +1170,8 @@ static const mcp_fake_assumption_t k_assumptions[] = {
     {MCP_FAKE_DATASHEET, "p15 s3.2", "equal TXP: the higher-numbered buffer transmits first "
      "(mcp_fake_set_tiebreak() gives the other orders as knobs)"},
     {MCP_FAKE_DATASHEET, "p16 s3.6 note 1",
-     "clearing TXREQ aborts only a frame that has not started; one on the wire completes"},
+     "clearing TXREQ aborts only a frame that has not started; one on the wire completes, "
+     "or fails and is then aborted"},
     {MCP_FAKE_MEASURED, "the interposer's step 4 item 8 C10-abort, 2026-10-15",
      "clearing TXREQ of a waiting frame sets ABTF"},
     {MCP_FAKE_UNKNOWN, "p15 s3.3 vs p17 flowchart",
@@ -1207,7 +1210,7 @@ static const mcp_fake_assumption_t k_assumptions[] = {
      "frame on the wire completes (0x00), an unacknowledged attempt ends 0x10 (TXERR, no ABTF; "
      "0x50 seen once in 20, so no test rests on ABTF for a failed frame). The fake gives the "
      "same rule for every mode request (default mcp_fake_set_mode_wait(ATTEMPT))"},
-    {MCP_FAKE_RECALLED, "s10.0, as SPEC M4 cites it; C17 contradicts it",
+    {MCP_FAKE_RECALLED, "s10.0's literal reading; C17 contradicts it",
      "mcp_fake_set_mode_wait(ALL_SENT): a mode request takes effect only once no TXREQ is set "
      "and no frame is on the wire"},
     {MCP_FAKE_ASSUMED, "no evidence",

@@ -1,14 +1,17 @@
-"""Builds one X2 test image and archives it to Seafile with its manifest row.
+"""Builds one test image and archives it to Seafile with its manifest row.
 
-TEST EQUIPMENT. Shared harness of x2_test_images (owner: the testers, the
-gen-inhibit reviewer's ruling of 2026-11-12), generic over the image folder
-and its variants (x2_image.json).
+TEST EQUIPMENT. Shared harness of shared/test_image_tools (SPEC I3; owner:
+the testers, SPEC I7), generic over the image folder and its variants (the
+image's json, check_image.load_data) and over the boards (boards.json:
+the board the image's json names gives the archive folder, SPEC I2). Until
+2026-12-05 this was shared/x2_test_images/tools/archive.py, for X2 images
+only (user, 2026-12-05).
 
     systemd-run --user --scope --slice=build.slice \\
       python3.13 -B archive.py build IMAGE_DIR VARIANT --builder ROLE [--jobs N]
 
-from a shell exported for ESP-IDF v5.4.2 (x2_test_images SPEC T6). In one
-go it:
+from a shell exported for ESP-IDF v5.4.2 (x2_test_images SPEC T6,
+wican_test_images W6). In one go it:
   1. reads the tree's git state before the configure: HEAD, the exact tag
      at HEAD, and `git status --porcelain --ignored --untracked-files=all`;
   2. makes the shared tooling's dev build of the variant (shared/tools R31,
@@ -18,14 +21,22 @@ go it:
   4. checks the build with check_image.py (the variant is the image's own,
      from its project_name; a mismatch refuses);
   5. copies every flash file and the .elf into
-     $REVERSE_IT_DIR/projects/vtrux/notes/artifacts/x2_test_images/<image>/
+     $REVERSE_IT_DIR/projects/vtrux/notes/artifacts/<component>/<image>/
      builds/<app sha256, 16 digits>/, and appends one row to manifest.jsonl
      beside builds/ (SPEC T2, T6: rows are appended, never replaced).
+     <component> is the board's (boards.json): x2_test_images for the X2,
+     wican_test_images for the WiCAN.
+
+The X2 archive stays as it was before the move (SPEC I3): the folder,
+manifest.jsonl, schema 1 and the row's fields. The board is read from the
+image's json and is not written into the row; gen-inhibit's
+x2_flash_custody.py refuses any row that is not schema 1. A WiCAN row has
+the same fields.
 
 Every build that gets to step 5 gets a row, dev builds too. `pinnable` is
 true only when all of these hold (SPEC T7; the reviewer's rulings of
 2026-11-12):
-  variant_pinnable     the image's own variant is pinnable in x2_image.json
+  variant_pinnable     the image's own variant is pinnable in its json
                        (a test variant never is, whatever the caller says)
   head_is_tag          HEAD is a shared/main tag's commit (YYYY.MM.DD[.N])
   clean_before         the status was empty before the configure
@@ -133,32 +144,34 @@ def _hashes(path):
     return {"size": size, "sha256": sha.hexdigest(), "md5": md5.hexdigest()}
 
 
-def archive_root(image):
+def archive_root(image, board):
+    """The image's archive folder: <artifacts>/<the board's component>/
+    <image> (SPEC I3). board is the image's boards.json entry."""
     rid = os.environ.get("REVERSE_IT_DIR")
     if not rid:
         raise Refused("REVERSE_IT_DIR is not set")
     base = os.path.join(rid, ARCHIVE_REL)
     if not os.path.isdir(base):
         raise Refused("%s does not exist" % base)
-    return os.path.join(base, "x2_test_images", image)
+    return os.path.join(base, board["component"], image)
 
 
-IMAGE_README = """# x2_test_images/{image}/
+IMAGE_README = """# {component}/{image}/
 
-Built images of the X2 test image `{image}` (x2_test_images SPEC T2, T6),
-written by `shared/x2_test_images/tools/archive.py`. Not in git.
+Built images of the {board} test image `{image}` ({component} SPEC),
+written by `shared/test_image_tools/archive.py`. Not in git.
 
 - `manifest.jsonl`: one JSON row per build, appended, never rewritten.
 - `builds/<app sha256, 16 digits>/`: the build's flash files and `.elf`,
   each folder with its own README.
 
-Only a row with `"pinnable": true` may be pinned (SPEC T7, T9).
+Only a row with `"pinnable": true` may be pinned.
 """
 
 BUILD_README = """# {folder_id}
 
-One build of the X2 test image `{image}`, variant `{variant}`
-(`{project_name}`), archived by `shared/x2_test_images/tools/archive.py`
+One build of the {board} test image `{image}`, variant `{variant}`
+(`{project_name}`), archived by `shared/test_image_tools/archive.py`
 at {built_utc}. Its manifest row (`../../manifest.jsonl`, the rows naming
 this folder) has every file's offset, size, SHA-256 and MD5, the shared
 commit and tag, the code hash and whether it may be pinned.
@@ -169,9 +182,11 @@ commit and tag, the code hash and whether it may be pinned.
 """
 
 
-def write_archive(image_data, paths, app, row, dest):
+def write_archive(image_data, paths, app, row, dest, board):
     """Copies the files into dest/builds/<id>/ and appends row to
-    dest/manifest.jsonl. Returns the folder's path."""
+    dest/manifest.jsonl. Returns the folder's path. board (the image's
+    boards.json entry) names the board in the READMEs only, never in the
+    row (SPEC I3)."""
     folder_id = row["app_sha256"][:16]
     folder = os.path.join(dest, "builds", folder_id)
     files = [(off, p) for off, p in paths["flash"]] + [(None, paths["elf"])]
@@ -193,12 +208,15 @@ def write_archive(image_data, paths, app, row, dest):
                           for off, p in files)
         with open(os.path.join(tmp, "README.md"), "w", encoding="utf-8",
                   newline="\n") as f:
-            f.write(BUILD_README.format(folder_id=folder_id, table=table, **row))
+            f.write(BUILD_README.format(folder_id=folder_id, table=table,
+                                        board=board["label"], **row))
         os.rename(tmp, folder)
     readme = os.path.join(dest, "README.md")
     if not os.path.exists(readme):
         with open(readme, "w", encoding="utf-8", newline="\n") as f:
-            f.write(IMAGE_README.format(image=image_data["image"]))
+            f.write(IMAGE_README.format(image=image_data["image"],
+                                        component=board["component"],
+                                        board=board["label"]))
     with open(os.path.join(dest, "manifest.jsonl"), "a", encoding="utf-8",
               newline="\n") as f:
         f.write(json.dumps(row, sort_keys=True) + "\n")
@@ -222,14 +240,15 @@ def run(image_dir, variant, builder, tools_dir=None, jobs=None,
                       % (variant, " ".join(data["variants"])))
     if not builder:
         raise Refused("--builder (the role that builds) is required")
-    dest = archive_root(data["image"])
+    board = check_image.board_of(data)
+    dest = archive_root(data["image"], board)
     before = git_state(image_dir)
     if os.path.realpath(dest).startswith(os.path.realpath(before["top"]) + os.sep):
         raise Refused("the archive %s is inside the git tree" % dest)
     unclean_before = unclean(before, image_dir)
 
     if tools_dir is None:
-        tools_dir = os.path.normpath(os.path.join(HERE, "..", "..", "tools"))
+        tools_dir = os.path.normpath(os.path.join(HERE, "..", "tools"))
     if build_fn is None:
         rc, command = devbuild(image_dir, variant, tools_dir, jobs)
     else:
@@ -297,7 +316,7 @@ def run(image_dir, variant, builder, tools_dir=None, jobs=None,
         "build_command": command,
         "check_image": res.as_rows(),
     }
-    folder = write_archive(data, paths, app, row, dest)
+    folder = write_archive(data, paths, app, row, dest, board)
     return row, folder
 
 

@@ -66,9 +66,13 @@ BARE_SHELLS = ("bash", "bash.exe", "sh", "sh.exe")
 # supply_check: Check.supply is "keep", "cycle", "cycles" or a SupplyPlan with a setpoint;
 # anything but "keep" only on a check of a group that holds the lock (a
 # check that runs side by side in slots never does), and never in an off
-# run (DEVICES-SPEC K8; the K8 runner design, approved 2026-11-30).
+# run (DEVICES-SPEC K8; the K8 runner design, approved 2026-11-30), except a
+# CaseOn (K8's bullet of 2026-12-05).
+# case_on_off_only: a CaseOn only in an off run (the charge-interposer
+# reviewer's acceptance of the per-check supply design, 2026-12-06).
 RULES = {"bare_shell": True, "standing_refused": True, "idle_safe_named": True,
-         "ota_stops_bench": True, "supply_check": True}
+         "ota_stops_bench": True, "supply_check": True,
+         "case_on_off_only": True}
 
 
 @dataclasses.dataclass
@@ -156,6 +160,26 @@ class SupplyPlan:
         return "%.2f V, %.3f A" % (self.volts, self.amps)
 
 
+@dataclasses.dataclass
+class CaseOn:
+    """A check of an off run that may turn the output on itself, at this
+    setpoint and current limit (DEVICES-SPEC K8, the bullet of 2026-12-05):
+    off, the setpoint and limit, on, each read back and settled, through
+    from_env()'s client; before it ends, the output off, read back. Only in
+    an off run (plan_problems). The runner checks the setpoint against the
+    service's absolute limits (K3) at the run's start, reads the output at
+    the check's end as at every off-run check's end, and identifies the
+    boards again before the next check (supply_run.RunSupply)."""
+    volts: float
+    amps: float
+
+    def problems(self):
+        return SupplyPlan(volts=self.volts, amps=self.amps).problems()
+
+    def text(self):
+        return "on in the check at %.2f V, %.3f A" % (self.volts, self.amps)
+
+
 SUPPLY_CHECK = ("keep", "cycle", "cycles")
 
 
@@ -206,7 +230,10 @@ class Check:
              a power cut during a replay), through from_env()'s client; its
              entry is as "keep", and before the next check the runner cycles
              the output and identifies the boards again
-             (supply_run.RunSupply.after). Only "keep" in an off run.
+             (supply_run.RunSupply.after). In an off run only "keep" or
+             a CaseOn(volts, amps): the check may turn the output on
+             itself at that setpoint and must turn it off before it ends
+             (DEVICES-SPEC K8, 2026-12-05); refused in any other run.
     """
     id: str
     argv: List[str]
@@ -355,11 +382,13 @@ def check_supply_problems(value, needs_lock):
         if value.off:
             return ["supply: an off plan is the run's, not a check's"]
         out = ["supply: %s" % p for p in value.problems()]
+    elif isinstance(value, CaseOn):
+        out = ["supply: %s" % p for p in value.problems()]
     elif value in SUPPLY_CHECK:
         out = []
     else:
-        return ["supply %r: not \"keep\", \"cycle\", \"cycles\" or a "
-                "SupplyPlan" % (value,)]
+        return ["supply %r: not \"keep\", \"cycle\", \"cycles\", a "
+                "SupplyPlan or a CaseOn" % (value,)]
     if value != "keep" and not needs_lock:
         out.append("supply %r on a check of a group that does not hold the "
                    "lock (such a check may run side by side with another in "
@@ -377,11 +406,21 @@ def plan_problems(suite, plan):
     if plan.off and RULES["supply_check"]:
         for g in suite.groups:
             for c in g.checks:
-                if isinstance(c, Check) and c.supply != "keep":
+                if isinstance(c, Check) and c.supply != "keep" and \
+                        not isinstance(c.supply, CaseOn):
                     errs.append("%s/%s: supply %r in an off run (DEVICES-SPEC "
-                                "K8: the output stays off for the whole run)"
+                                "K8: the output stays off between checks; a "
+                                "check that needs it on is a CaseOn)"
                                 % (g.name, c.id, c.supply if isinstance(
                                     c.supply, str) else c.supply.text()))
+    if not plan.off and RULES["case_on_off_only"]:
+        for g in suite.groups:
+            for c in g.checks:
+                if isinstance(c, Check) and isinstance(c.supply, CaseOn):
+                    errs.append("%s/%s: supply %s in a run that keeps the "
+                                "output on (a CaseOn is an off run's: "
+                                "DEVICES-SPEC K8, 2026-12-05)"
+                                % (g.name, c.id, c.supply.text()))
     return errs
 
 

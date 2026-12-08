@@ -29,6 +29,7 @@ charge interposer.
 | `debug_logs/` | Stock WiCAN's UDP debug log, as its own ESP-IDF component, used by `wican/`. See `debug_logs/README.md`. |
 | `mcp2515_port/` | The driver for an MCP2515 CAN controller on SPI, behind `can_port`, to `mcp2515_port/SPEC.md` (spec approved 2026-12-02). See `mcp2515_port/README.md`. |
 | `restart_guard/` | Takes the CAN ports off the bus at every software restart, through each port's driver and the board's standby, to `restart_guard/SPEC.md`. See `restart_guard/README.md`. |
+| `test_image_tools/` | The tools that check, archive and flash the shared test images of every board (the X2's and the WiCAN's), board data per board, to `test_image_tools/SPEC.md` (they were `x2_test_images/tools/` until 2026-12-05). See `test_image_tools/README.md`. |
 | `tools/` | The shared build tooling (`vtrux_build`): the image library, the release build and its record, to `tools/SPEC.md`. See `tools/README.md`. |
 | `twai_port/` | The driver for the chip's built-in CAN controller, behind `can_port`, with the one host fake of the TWAI driver, to `twai_port/SPEC.md`. See `twai_port/README.md`. |
 | `x2_test_images/` | Sources of the X2's test-equipment images (the jammer and the SLCANs), tester-owned per image, to `x2_test_images/SPEC.md`. See `x2_test_images/README.md`. |

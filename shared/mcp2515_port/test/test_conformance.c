@@ -25,15 +25,31 @@ static uint8_t f_transfer(void *c, uint8_t o) { (void)c; return mcp_fake_transfe
 static void f_cs_high(void *c) { (void)c; mcp_fake_cs_high(); }
 static void f_advance(void *c, uint64_t us) { (void)c; mcp_fake_advance_us(us); }
 static uint64_t f_now(void *c) { (void)c; return mcp_fake_now_us(); }
-/* Acknowledged frames only: a witness on the bench sees no more. */
+/* What the bench's witness receives: every acknowledged frame, and every
+ * unacknowledged attempt that failed while the chip was error-passive (its
+ * error flag does not destroy the frame). Not an attempt that failed while
+ * the chip was error-active. */
 static size_t f_tags(void *c, uint8_t *out, size_t max) {
+  size_t i, n = 0;
+  (void)c;
+  for (i = g_wire_mark; i < mcp_fake_wire_count() && n < max; i++) {
+    const mcp_fake_wire_t *w = mcp_fake_wire(i);
+    if (w->outcome == MCP_FAKE_TX_SENT || (w->outcome == MCP_FAKE_TX_NO_ACK && w->error_passive))
+      out[n++] = w->frame.data[0];
+  }
+  return n;
+}
+static void f_clear(void *c) { (void)c; g_wire_mark = mcp_fake_wire_count(); }
+/* For the can-fails: a witness that receives acknowledged frames only, and
+ * a clear that does nothing. */
+static size_t f_tags_acked_only(void *c, uint8_t *out, size_t max) {
   size_t i, n = 0;
   (void)c;
   for (i = g_wire_mark; i < mcp_fake_wire_count() && n < max; i++)
     if (mcp_fake_wire(i)->outcome == MCP_FAKE_TX_SENT) out[n++] = mcp_fake_wire(i)->frame.data[0];
   return n;
 }
-static void f_clear(void *c) { (void)c; g_wire_mark = mcp_fake_wire_count(); }
+static void f_clear_never(void *c) { (void)c; }
 /* A witness that hears retries: the fake's tags, the first one three times. */
 static size_t f_tags_retries(void *c, uint8_t *out, size_t max) {
   uint8_t t[64];
@@ -93,6 +109,33 @@ static void expect(const mcpc_rec_t *r, const char *step, const char *key, const
   check(!strcmp(got, want), msg);
 }
 
+/* A line whose count is the subject's timing: its form only. */
+static void expect_form(const mcpc_rec_t *r, const char *step, const char *key, const char *prefix,
+                        const char *suffix) {
+  const char *got = mcpc_value(r, step, key);
+  const size_t lp = strlen(prefix), ls = strlen(suffix);
+  char msg[256];
+  snprintf(msg, sizeof msg, "%s/%s = %s (want %s<count>%s)", step, key, got ? got : "MISSING", prefix, suffix);
+  check(got && strlen(got) > lp + ls && !strncmp(got, prefix, lp) && !strcmp(got + strlen(got) - ls, suffix),
+        msg);
+}
+
+/* A comma list of one tag, at least once: "0,0,0". */
+static void expect_tag_repeated(const mcpc_rec_t *r, const char *step, const char *key, const char *tag) {
+  const char *got = mcpc_value(r, step, key), *p = got;
+  const size_t lt = strlen(tag);
+  int ok = got != NULL;
+  char msg[256];
+  while (ok) {
+    if (strncmp(p, tag, lt)) ok = 0;
+    else if (p[lt] == 0) break;
+    else if (p[lt] != ',') ok = 0;
+    else p += lt + 1;
+  }
+  snprintf(msg, sizeof msg, "%s/%s = %s (want tag %s, once or more)", step, key, got ? got : "MISSING", tag);
+  check(ok, msg);
+}
+
 int main(void) {
   static const char *steps[] = {"C1-reset-defaults", "C2-bit-modify", "C3-read-status-map",
                                 "C4-txflags-on-request", "C5-rts-one-instruction", "C6-rts-per-buffer",
@@ -129,7 +172,8 @@ int main(void) {
   expect(&g_rec, "C9-no-ack", "TEC.at-1000ms", "128");
   expect(&g_rec, "C9-no-ack", "EFLG.TXBO-set", "0x00");
   expect(&g_rec, "C9-no-ack", "EFLG.final", "0x15");
-  expect(&g_rec, "C9-no-ack", "wire.delivered", "(none)");
+  /* The retries from TEC 128 on reach the witness whole (the X2, 2026-10-14). */
+  expect_tag_repeated(&g_rec, "C9-no-ack", "wire.delivered", "0");
   expect(&g_rec, "C10-abort", "wire.after-abort-of-waiting", "1");
   expect(&g_rec, "C10-abort", "TXB0CTRL.after-abort", "0x40");
   expect(&g_rec, "C12-rx-rollover", "AB.rx-flags", "0x03");
@@ -167,6 +211,10 @@ int main(void) {
   expect(&g_rec, "C16-abat-no-ack", "TXB0CTRL.retrying", "0x18");
   expect(&g_rec, "C16-abat-no-ack", "TXB0CTRL.after-abat", "0x10");
   expect(&g_rec, "C16-abat-no-ack", "CANSTAT.mode", "0x00");
+  /* The 5 ms withheld reach TEC 128, so the witness hears retries; the line
+   * after acknowledgement returns holds none of them (the X2's did until
+   * the wire was cleared between the two, 2026-12-07). */
+  expect_tag_repeated(&g_rec, "C16-abat-no-ack", "wire.while-withheld", "0");
   expect(&g_rec, "C16-abat-no-ack", "wire.when-acked-again", "(none)");
   /* C17, the teardown (M4, M14; the charge-interposer reviewer's item 3b,
    * 2026-12-05): every delay of the sweep, both acknowledgement cases, both
@@ -215,6 +263,26 @@ int main(void) {
         snprintf(msg, sizeof msg, "C17-teardown/%s is a time in us (%s)", key, v ? v : "MISSING");
         check(v && v[0] >= '0' && v[0] <= '9', msg);
       }
+    }
+    /* Run A, the teardown in the error-passive state (the charge-interposer
+     * reviewer's queue, 2026-12-05): TEC 128 and TXEP before it, then C17's
+     * rule: configuration mode reached, the waiting buffers' flags kept
+     * without the abort, ABTF with it, the failed frame TXERR. The X2 gave
+     * these, with the wire "2x26" (runs/c17_passive_7235e291, 2026-12-07):
+     * the retries made error-passive, a count that is the subject's timing. */
+    for (j = 0; j < 2; j++) {
+      char key[40];
+      const char *v;
+      const char *ab = j ? "abat" : "noabat";
+      snprintf(key, sizeof key, "passive.noack.%s.state", ab);
+      expect(&g_rec, "C17-teardown", key, "TEC 128 EFLG 15");
+      snprintf(key, sizeof key, "passive.noack.%s", ab);
+      expect_form(&g_rec, "C17-teardown", key, "wire 2x",
+                  j ? " TXB 40 40 10 cfg yes" : " TXB 08 08 18 cfg yes");
+      snprintf(key, sizeof key, "passive.noack.%s.us", ab);
+      v = mcpc_value(&g_rec, "C17-teardown", key);
+      snprintf(msg, sizeof msg, "C17-teardown/%s is a time in us (%s)", key, v ? v : "MISSING");
+      check(v && v[0] >= '0' && v[0] <= '9', msg);
     }
   }
 
@@ -274,26 +342,34 @@ int main(void) {
   mcpc_rec_init(&g_r2);
   check(!mcpc_run_named(&k_fake, &g_r2, "C18") && g_r2.n == 0, "run_named(C18) refused, nothing recorded");
 
-  /* C17's expects can fail: on a chip that follows s10.0 as SPEC M4 cites
-   * it (the mode waits for every pending frame), the no-abort lines differ
+  /* C17's expects can fail: on a chip that follows s10.0's literal reading
+   * (the mode waits for every pending frame), the no-abort lines differ
    * from the X2's. */
   fresh();
   mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_ALL_SENT);
   mcpc_rec_init(&g_r2);
-  check(mcpc_run_named(&k_fake, &g_r2, "C17") && g_r2.n == 80 && g_r2.dropped == 0,
-        "run_named(C17) records its 80 lines");
+  check(mcpc_run_named(&k_fake, &g_r2, "C17") && g_r2.n == 86 && g_r2.dropped == 0,
+        "run_named(C17) records its 86 lines");
   {
     const char *v = mcpc_value(&g_r2, "C17-teardown", "d000.noack.noabat");
     const char *w = mcpc_value(&g_r2, "C17-teardown", "d000.ack.noabat");
-    snprintf(msg, sizeof msg, "can-fail: on the s10.0 reading, no ACK never reaches configuration (%s)",
+    const char *p = mcpc_value(&g_r2, "C17-teardown", "passive.noack.noabat");
+    /* Each still retrying through the 5 ms wait, so error-passive, so the
+     * witness hears retries: the wire part is a count. */
+    static const char no_cfg[] = " TXB 08 08 18 cfg no";
+    const size_t ln = sizeof no_cfg - 1;
+    snprintf(msg, sizeof msg, "can-fail: on s10.0's literal reading, error-passive without the abort "
+             "never reaches configuration (%s)", p ? p : "MISSING");
+    check(p && !strncmp(p, "wire 2x", 7) && strlen(p) > ln && !strcmp(p + strlen(p) - ln, no_cfg), msg);
+    snprintf(msg, sizeof msg, "can-fail: on s10.0's literal reading, no ACK never reaches configuration (%s)",
              v ? v : "MISSING");
-    check(v && strcmp(v, "wire (none) TXB 08 08 18 cfg no") == 0, msg);
-    snprintf(msg, sizeof msg, "can-fail: on the s10.0 reading, all three go before configuration (%s)",
+    check(v && !strncmp(v, "wire 2x", 7) && strlen(v) > ln && !strcmp(v + strlen(v) - ln, no_cfg), msg);
+    snprintf(msg, sizeof msg, "can-fail: on s10.0's literal reading, all three go before configuration (%s)",
              w ? w : "MISSING");
     check(w && strcmp(w, "wire 2,1,0 TXB 00 00 00 cfg yes") == 0, msg);
   }
-  /* The wire run-length: a witness that hears a frame's retries (the
-   * bench's listen-only adapter) gives its tag once with a count. */
+  /* The wire run-length: a witness that hears a frame's retries (a stand-in
+   * here, on an acknowledged case) gives its tag once with a count. */
   {
     mcpc_target_t rt = k_fake;
     rt.wire_tags = f_tags_retries;
@@ -301,6 +377,42 @@ int main(void) {
     mcpc_rec_init(&g_r2);
     mcpc_run_named(&rt, &g_r2, "C17");
     expect(&g_r2, "C17-teardown", "d400.ack.noabat", "wire 2x3,1,0 TXB 00 00 00 cfg yes");
+  }
+  /* The witness expects can fail: a witness that receives acknowledged
+   * frames only (this file's model until 2026-12-07) gives no retry, which
+   * the run A and C9 lines refuse. */
+  {
+    mcpc_target_t rt = k_fake;
+    const char *v, *u;
+    rt.wire_tags = f_tags_acked_only;
+    fresh();
+    mcpc_rec_init(&g_r2);
+    mcpc_run_named(&rt, &g_r2, "C17");
+    v = mcpc_value(&g_r2, "C17-teardown", "passive.noack.noabat");
+    snprintf(msg, sizeof msg, "can-fail: an acknowledged-only witness gives run A's wire as (none) (%s)",
+             v ? v : "MISSING");
+    check(v && !strcmp(v, "wire (none) TXB 08 08 18 cfg yes"), msg);
+    fresh();
+    mcpc_rec_init(&g_r2);
+    mcpc_run_named(&rt, &g_r2, "C9");
+    u = mcpc_value(&g_r2, "C9-no-ack", "wire.delivered");
+    snprintf(msg, sizeof msg, "can-fail: ...and C9's as (none) (%s)", u ? u : "MISSING");
+    check(u && !strcmp(u, "(none)"), msg);
+  }
+  /* C16's last line can fail: with the wire never cleared, it holds the
+   * retries heard while nothing acknowledged, as the X2's did before the
+   * clear (runs/c17_passive_7235e291, "0,0,0,0,0,0"). */
+  {
+    mcpc_target_t rt = k_fake;
+    const char *v;
+    rt.clear_wire = f_clear_never;
+    fresh();
+    mcpc_rec_init(&g_r2);
+    mcpc_run_named(&rt, &g_r2, "C16");
+    v = mcpc_value(&g_r2, "C16-abat-no-ack", "wire.when-acked-again");
+    snprintf(msg, sizeof msg, "can-fail: C16 with the wire never cleared gives retries after the return (%s)",
+             v ? v : "MISSING");
+    check(v && v[0] == '0', msg);
   }
 
   if (g_fail) {

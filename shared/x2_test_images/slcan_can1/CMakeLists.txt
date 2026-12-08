@@ -9,7 +9,7 @@
 #
 # One variant, dev (vtrux_build.json), with no option. The project name is
 # the image's name: the .bin's name and the app description's project_name,
-# from which ../tools/ judge the variant; it must match x2_image.json.
+# from which ../../test_image_tools/ judge the variant; it must match x2_image.json.
 cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 project(slcan_can1)

@@ -1,0 +1,25 @@
+{
+  "_comment": "The board data of shared/test_image_tools (SPEC I2): one entry per board, keyed by the board name an image's json gives as 'board'. component: the shared folder that holds the board's images, and the archive folder's name (I3). data_file: the json each image folder of that component holds. chip: the ESP-IDF target every image for the board must be. label: the board's name in the archive's READMEs. note: the board's name in the FLASHED line. chip_setting: a key path whose value, if set, must be the image's chip type (null: none read). device: where the board's USB IDs are read from the local settings (DEVICES-SPEC S1), each a key path, the first one present used; [] keeps the flasher's own esptool.device. mac: the same for the board's MAC. before_flash: the steps run before a write; detach_canx2 is the X2's (shared/bench SPEC section 8).",
+  "x2": {
+    "component": "x2_test_images",
+    "data_file": "x2_image.json",
+    "chip": "esp32s3",
+    "label": "X2",
+    "note": "x2",
+    "device": [],
+    "mac": [["esptool", "chip", "mac"], ["x2_mac"]],
+    "chip_setting": ["esptool", "chip", "type"],
+    "before_flash": ["detach_canx2"]
+  },
+  "wican_v3": {
+    "component": "wican_test_images",
+    "data_file": "wican_image.json",
+    "chip": "esp32c3",
+    "label": "WiCAN",
+    "note": "wican",
+    "device": [["wican", "usb_device"], ["wican_esptool_device"]],
+    "mac": [["wican", "base_mac"], ["wican_mac"]],
+    "chip_setting": null,
+    "before_flash": []
+  }
+}

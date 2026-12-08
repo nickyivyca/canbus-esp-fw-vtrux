@@ -1,0 +1,9 @@
+{
+  "project": "wican-jammer",
+  "shared_components": ["vtrux/wican_v3"],
+  "variants": {
+    "jammer": {"WJAM_TEST_STOP": "none"},
+    "stop_a_only": {"WJAM_TEST_STOP": "a_only"},
+    "stop_b_only": {"WJAM_TEST_STOP": "b_only"}
+  }
+}
