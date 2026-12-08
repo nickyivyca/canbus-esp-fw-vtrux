@@ -1579,6 +1579,10 @@ static void case_diagnostics(void)
     chip_tx_complete(1);
     mcp2515_port_service(5);
     CHECK(mcp2515_port_witness_multi_passes() == 1);
+    /* The pass noted 4 then 3: one in-pass inversion more, no cross-pass
+     * one; the cross-pass one is 2 completing a pass after 1. */
+    CHECK(mcp2515_port_witness_inversions() == 2 && mcp2515_port_witness_cross_inversions() == 1);
+    CHECK(mcp2515_port_witness_cross_max_displacement() == 1);
     /* An abandoned frame not sent: recorded 'F', not a completion. */
     CHECK(send(0x7, false) == ESP_OK);
     mcp2515_port_service(6);
@@ -1590,6 +1594,8 @@ static void case_diagnostics(void)
     CHECK(mcp2515_port_witness_completions() == 5);
     mcp2515_port_witness_reset();
     CHECK(mcp2515_port_witness_count() == 0 && mcp2515_port_witness_loads() == 0);
+    CHECK(mcp2515_port_witness_cross_inversions() == 0);
+    CHECK(mcp2515_port_witness_cross_max_displacement() == 0);
 #endif
 #if defined(MCP2515_PORT_TX_TRACE) && MCP2515_PORT_TX_TRACE
     port_reset(); stub_reset();
@@ -1611,6 +1617,89 @@ static void case_diagnostics(void)
     mcp2515_port_service(203);      /* aged at the head */
     CHECK(mcp2515_port_trace_count() == 5);
     CHECK(p[4].aged == 1 && p[4].ring == 1 && p[4].loaded == 0);
+#endif
+}
+
+/* The witness's cross-pass figures: completions of one pass are unordered
+ * among themselves, so only a completion below the highest load of an
+ * earlier pass counts, whole-run and per identifier. */
+static void case_witness_cross_pass(void)
+{
+#if defined(MCP2515_PORT_ORDER_WITNESS) && MCP2515_PORT_ORDER_WITNESS
+    bring_up();
+    mcp2515_port_service(0);
+    /* A pass of 2: loads 0 and 1 in buffers 2 and 1, noted 1 then 0. */
+    CHECK(send(0x10, false) == ESP_OK && send(0x10, false) == ESP_OK);
+    mcp2515_port_service(1);
+    chip_tx_complete(2);
+    chip_tx_complete(1);
+    mcp2515_port_service(2);
+    CHECK(mcp2515_port_witness_completions() == 2 && mcp2515_port_witness_multi_passes() == 1);
+    CHECK(mcp2515_port_witness_inversions() == 1 && mcp2515_port_witness_id_inversions() == 1);
+    CHECK(mcp2515_port_witness_cross_inversions() == 0);
+    CHECK(mcp2515_port_witness_cross_id_inversions() == 0);
+    /* A pass of 3: loads 2, 3 and 4 in buffers 2, 1 and 0, noted 4, 3, 2. */
+    CHECK(send(0x10, false) == ESP_OK && send(0x10, false) == ESP_OK);
+    CHECK(send(0x10, false) == ESP_OK);
+    mcp2515_port_service(3);
+    chip_tx_complete(2);
+    chip_tx_complete(1);
+    chip_tx_complete(0);
+    mcp2515_port_service(4);
+    CHECK(mcp2515_port_witness_completions() == 5 && mcp2515_port_witness_multi_passes() == 2);
+    CHECK(mcp2515_port_witness_inversions() == 3 && mcp2515_port_witness_id_inversions() == 3);
+    CHECK(mcp2515_port_witness_cross_inversions() == 0);
+    CHECK(mcp2515_port_witness_cross_max_displacement() == 0);
+    CHECK(mcp2515_port_witness_cross_id_inversions() == 0);
+    /* Load 5 (0x10) in buffer 2 and 6 (0x20) in buffer 1; 6 completes a
+     * pass before 5: one cross-pass inversion, displacement 1. Not one
+     * within an identifier: 5 is above 0x10's 4, and 0x20 is new. */
+    CHECK(send(0x10, false) == ESP_OK && send(0x20, false) == ESP_OK);
+    mcp2515_port_service(5);
+    chip_tx_complete(1);
+    mcp2515_port_service(6);
+    CHECK(mcp2515_port_witness_cross_inversions() == 0);
+    chip_tx_complete(2);
+    mcp2515_port_service(7);
+    CHECK(mcp2515_port_witness_cross_inversions() == 1);
+    CHECK(mcp2515_port_witness_cross_max_displacement() == 1);
+    CHECK(mcp2515_port_witness_cross_id_inversions() == 0);
+    /* Loads 7 and 8, both 0x30, the same way: one more each, and one
+     * within 0x30. */
+    CHECK(send(0x30, false) == ESP_OK && send(0x30, false) == ESP_OK);
+    mcp2515_port_service(8);
+    chip_tx_complete(1);
+    mcp2515_port_service(9);
+    chip_tx_complete(2);
+    mcp2515_port_service(10);
+    CHECK(mcp2515_port_witness_cross_inversions() == 2);
+    CHECK(mcp2515_port_witness_cross_id_inversions() == 1);
+    /* 0x30 extended is another identifier: load 9 (extended) completes a
+     * pass after load 10 (standard), and only the whole-run figure counts
+     * it, with displacement 1. */
+    CHECK(send(0x30, true) == ESP_OK && send(0x30, false) == ESP_OK);
+    mcp2515_port_service(11);
+    chip_tx_complete(1);
+    mcp2515_port_service(12);
+    chip_tx_complete(2);
+    mcp2515_port_service(13);
+    CHECK(mcp2515_port_witness_cross_inversions() == 3);
+    CHECK(mcp2515_port_witness_cross_id_inversions() == 1);
+    /* A wider gap: loads 11, 12, 13 in buffers 2, 1, 0; 13 completes, then
+     * 11 and 12 in one later pass: two cross-pass inversions, the larger
+     * displacement 2. */
+    CHECK(send(0x40, false) == ESP_OK && send(0x41, false) == ESP_OK);
+    CHECK(send(0x42, false) == ESP_OK);
+    mcp2515_port_service(14);
+    chip_tx_complete(0);
+    mcp2515_port_service(15);
+    chip_tx_complete(1);
+    chip_tx_complete(2);
+    mcp2515_port_service(16);
+    CHECK(mcp2515_port_witness_cross_inversions() == 5);
+    CHECK(mcp2515_port_witness_cross_max_displacement() == 2);
+    CHECK(mcp2515_port_witness_cross_id_inversions() == 1);
+    CHECK(mcp2515_port_witness_loads() == 14 && mcp2515_port_witness_completions() == 14);
 #endif
 }
 
@@ -1675,6 +1764,7 @@ int main(void)
         { "stop_stall", case_stop_stall },
         { "stop_high_pins", case_stop_high_pins },
         { "diagnostics", case_diagnostics },
+        { "witness_cross_pass", case_witness_cross_pass },
     };
     for (unsigned i = 0; i < sizeof cases / sizeof cases[0]; i++)
     {

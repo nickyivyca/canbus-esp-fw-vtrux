@@ -241,6 +241,21 @@ MUTANTS = [
     ("can_port view fields not cleared", MP,
      "        return ESP_ERR_INVALID_ARG;\n    }\n    memset(out, 0, sizeof *out);\n    out->state",
      "        return ESP_ERR_INVALID_ARG;\n    }\n    out->state"),
+    # The witness's cross-pass figures (bench diagnostic, M14).
+    ("cross-pass against the pass's own completions", MP,
+     "    if (seq + 1u > *pass_hi)\n    {\n        *pass_hi = seq + 1u;\n    }\n",
+     "    if (seq + 1u > *pass_hi)\n    {\n        *pass_hi = seq + 1u;\n    }\n"
+     "    if (*pass_hi > *hi)\n    {\n        *hi = *pass_hi;\n    }\n"),
+    ("cross-pass never folds a pass", MP,
+     "        if (*pass_hi > *hi)\n        {\n            *hi = *pass_hi;\n        }\n", ""),
+    ("cross-pass displacement off by one", MP,
+     "*hi - 1u - seq : 0;", "*hi - seq : 0;"),
+    ("cross-pass per identifier not counted", MP, "                s_wit_id_xp_inv++;\n", ""),
+    ("cross-pass per identifier from the whole-run high", MP,
+     "            if (witness_cross(seq, &s_wit_id_xp_hi[i], &s_wit_id_xp_pass_hi[i],\n"
+     "                              &s_wit_id_xp_pass[i]) > 0)",
+     "            if (xd > 0)"),
+    ("cross-pass figures not reset", MP, "    s_wit_xp_inv = 0;\n", ""),
     # M12: the restart stop.
     ("no stall", MR, "            esp_cpu_stall(other);\n", ""),
     ("stalls a stalled core", MR,

@@ -22,9 +22,10 @@ idf_component_register(SRCS ${mcp2515_port_srcs}
 #
 #   idf.py -B build-witness -DMCP2515_PORT_ORDER_WITNESS=1 build
 #
-# The completion-order witness: 8 KB of .bss at 512 entries. PUBLIC, so the
-# project sees the header's witness calls. MCP2515_PORT_TX_TRACE, the
-# transmit trace, is for host builds: its 65,536 passes are 1 MB.
+# The completion-order witness: 8 KB of .bss at 512 entries, and 5 KB of
+# per-identifier tables at 256 identifiers. PUBLIC, so the project sees the
+# header's witness calls. MCP2515_PORT_TX_TRACE, the transmit trace, is for
+# host builds: its 65,536 passes are 1 MB.
 if(MCP2515_PORT_ORDER_WITNESS)
     target_compile_definitions(${COMPONENT_LIB} PUBLIC MCP2515_PORT_ORDER_WITNESS=1)
     message(STATUS "vtrux/mcp2515_port: ORDER WITNESS ENABLED (bench build)")
