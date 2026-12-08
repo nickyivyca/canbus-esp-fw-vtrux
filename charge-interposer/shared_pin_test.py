@@ -15,7 +15,8 @@ executable and, off Windows, a symbolic link to a file.
 
   1. read(): a good entry reads; refused are no file, bad JSON, no entry, no
      tag, a tag that is a commit id, a tag with a slash, a short commit, a
-     bad digest, and a component the harness does not pin.
+     bad digest, and a component the harness does not pin. The three
+     components bench_suite.py's group w-jammer pins read (2026-12-07).
   2. folder(): the pinned shared/bench and shared/twai_port pass; refused
      are a missing checkout (the refusal prints the create command), a
      checkout at another commit, a tag the repository lacks, a tag marking
@@ -175,7 +176,11 @@ def fixture(base):
                 "shared/can_port/can_port.c": "int port;\n",
                 "shared/diag/diag_pack.c": "int pack;\n",
                 # the charger port's adoption (2026-12-02)
-                "shared/mcp2515_port/mcp2515_port.c": "int chg;\n"})
+                "shared/mcp2515_port/mcp2515_port.c": "int chg;\n",
+                # the WiCAN jammer's bench checks (2026-12-07)
+                "shared/wican_test_images/jammer/bench/j.py": "J = 1\n",
+                "shared/test_image_tools/flash_row.py": "F = 1\n",
+                "shared/x2_test_images/witness/w.py": "W = 1\n"})
     if UNIX:
         os.symlink("tests/test_x.py", os.path.join(src, "shared", "bench", "link.py"))
     git(src, "add", "-A")
@@ -409,6 +414,13 @@ def checks():
         set_pins(fx, good)
         refused("1 a component the harness does not pin", P.read, "shared/tools",
                 fx["pins"], has="not a component this harness pins")
+        # bench_suite.py's group w-jammer reads these three pins (2026-12-07)
+        for name in WJAM_PINS:
+            try:
+                check("1 the jammer's %s reads" % name,
+                      P.read(name, fx["pins"]) == good[name])
+            except (P.SharedPinError, KeyError) as e:
+                check("1 the jammer's %s reads" % name, False, str(e))
 
         # 2. folder()
         for name in P.OURS:
@@ -723,7 +735,15 @@ YML_CAN_NO_VERSION = """dependencies:
 """
 
 
+# the pins bench_suite.py's group w-jammer reads (its WJAM_PINS, 2026-12-07)
+WJAM_PINS = ("shared/wican_test_images", "shared/test_image_tools",
+             "shared/x2_test_images")
+
 MUTANTS = [
+    ("the jammer's pins not the harness's",
+     '        "shared/wican_test_images", "shared/test_image_tools",\n'
+     '        "shared/x2_test_images")',
+     ")"),
     ("no worktree check of the tag's commit",
      "    if tagged != pin[\"commit\"]:\n        raise SharedPinError(\"the tag %s marks",
      "    if False:\n        raise SharedPinError(\"the tag %s marks"),
@@ -822,7 +842,7 @@ MUTANTS = [
      "    for name, dep in IDF_OWN_TAG + IDF_DEPS:\n        tag = read",
      "    for name, dep in IDF_OWN_TAG + IDF_DEPS[:2]:\n        tag = read"),
     ("mcp2515_port not a component this harness pins",
-     '        "shared/mcp2515_port")\n', ')\n'),
+     '        "shared/mcp2515_port",\n', ''),
     ("the diag pin not compared (schema 5)",
      "    for name, dep in IDF_OWN_TAG + IDF_DEPS:\n        tag = read",
      "    for name, dep in IDF_DEPS:\n        tag = read"),

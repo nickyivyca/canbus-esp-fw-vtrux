@@ -3120,11 +3120,30 @@ def test_wjam_checks():
     d = os.path.join(TMP, "wjam")
     scratch_dir.remove(d)
     os.makedirs(d)
-    # unconfigured: every check listed and skipped, the pins named
-    g = _wjam_group(_settings())
+    # unconfigured: every check listed and skipped; with no jammer pins (a
+    # stand-in read that has none), the pins named
+    P = B.shared_pin
+    keep = (P.read, P.folder)
+
+    def unpinned(name, path=None):
+        if name in B.WJAM_PINS:
+            raise P.SharedPinError("%r: not pinned (stand-in)" % name)
+        return keep[0](name, path)
+    P.read = unpinned
+    try:
+        g = _wjam_group(_settings())
+    finally:
+        P.read = keep[0]
     assert [c.id for c in g.checks] == WJAM_ORDER, [c.id for c in g.checks]
     assert all(c.skip and "not pinned" in c.skip for c in g.checks), \
         [c.skip for c in g.checks]
+    # the real pins (from 2026-12-07) and no builds: the builds named where
+    # the pins pass on this host, else the pins' refusal
+    sh, _trial, why = B.wjam_shared(_settings())
+    want = "wican_jammer_builds." if sh else why
+    g = _wjam_group(_settings())
+    assert want and all(c.skip and want in c.skip for c in g.checks), \
+        (want, [c.skip for c in g.checks])
     b = B.bench(_settings())
     names = [x.name for x in b.groups]
     assert names.index("w-jammer") == names.index("b-s3probe") + 1, names
@@ -3171,9 +3190,7 @@ def test_wjam_checks():
     else:
         raise AssertionError("a trial folder without the script taken")
     # pinned, through stand-in pins
-    P = B.shared_pin
-    keep = (P.read, P.folder)
-    co = os.path.join(d, "shared-9.9")
+    co =os.path.join(d, "shared-9.9")
     tags = {"shared/bench": "9.9", "shared/wican_test_images": "9.9",
             "shared/test_image_tools": "9.9", "shared/x2_test_images": "9.9"}
 

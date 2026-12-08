@@ -25,7 +25,12 @@ host_bridge compiles on it), "shared/can_port" (since port step 2b: the
 port interface host_bridge compiles twai_port behind) and
 "shared/mcp2515_port" (since the charger port's adoption, 2026-12-02: the
 one host fake of the MCP2515, test/, and the real charger port host_bridge
-compiles on it; idf-match holds it to the other two's tag). A pin moves only on
+compiles on it; idf-match holds it to the other two's tag), and
+"shared/wican_test_images", "shared/test_image_tools" and
+"shared/x2_test_images" (since 2026-12-07: the WiCAN jammer's bench
+script, which bench_suite.py's group w-jammer runs, and the two
+components it takes by path; the suite takes all three, and shared/bench,
+from one checkout, so they are pinned at shared/bench's tag). A pin moves only on
 a batch from the reviewer, since moving it is also the decision to re-test
 (goal 12). "shared/diag" (diag schema 5, spec 8.2, user 2026-11-23) is the
 implementor's entry, the status frames' packer the firmware takes as
@@ -113,7 +118,12 @@ PIN_FILE = os.path.join(HERE, "firmware", "shared_pins.json")
 IDF_YML = os.path.join(HERE, "firmware", "main", "idf_component.yml")
 START = HERE            # where worktree() starts looking; tests move it
 OURS = ("shared/bench", "shared/twai_port", "shared/can_port", "shared/diag",
-        "shared/mcp2515_port")
+        "shared/mcp2515_port",
+        # the WiCAN jammer's bench checks (bench_suite.py group w-jammer,
+        # wican_test_images SPEC W13; the charge-interposer reviewer,
+        # 2026-12-07): one checkout, at shared/bench's tag
+        "shared/wican_test_images", "shared/test_image_tools",
+        "shared/x2_test_images")
 # the pins idf-match compares, and each one's dependency in IDF_YML: one tag
 # for all three (each port is taken with can_port at the same shared/main
 # tag); shared/mcp2515_port since the charger port's adoption (port stage
