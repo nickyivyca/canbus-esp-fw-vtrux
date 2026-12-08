@@ -855,13 +855,26 @@ static void witnessDump() {
   // WHOLE-RUN ORDER, which the stored entries below do NOT cover: they
   // are the first WITNESS_N completions, about 2% of a truck-rate
   // replay. These counters see every completion.
+  //
+  // Two sets of figures (mcp2515_port 2026.12.08). The first three count
+  // against every earlier completion, those of the same service pass
+  // included. A pass notes its completions in buffer order 0, 1, 2, and
+  // the load rule puts the oldest frame in buffer 2, so a pass that
+  // completes k buffers adds k - 1 to them that are not on the wire. The
+  // cross* figures count a completion only against the highest load that
+  // completed in an earlier pass.
   INTP_PRINTF("  ORDER (whole run): inversions=%lu maxDisplacement=%lu "
-              "perIdInversions=%lu idsTracked=%lu idTableOverflow=%lu%s\n",
+              "perIdInversions=%lu idsTracked=%lu idTableOverflow=%lu "
+              "crossInversions=%lu crossMaxDisplacement=%lu "
+              "crossPerIdInversions=%lu%s\n",
               (unsigned long)mcp2515_port_witness_inversions(),
               (unsigned long)mcp2515_port_witness_max_displacement(),
               (unsigned long)mcp2515_port_witness_id_inversions(),
               (unsigned long)mcp2515_port_witness_ids_tracked(),
               (unsigned long)mcp2515_port_witness_id_overflow(),
+              (unsigned long)mcp2515_port_witness_cross_inversions(),
+              (unsigned long)mcp2515_port_witness_cross_max_displacement(),
+              (unsigned long)mcp2515_port_witness_cross_id_inversions(),
               mcp2515_port_witness_id_overflow()
                   ? "  *** per-id count is a LOWER BOUND: identifiers did "
                     "not fit the table ***"
