@@ -12,7 +12,8 @@ unchanged, so the interposer's host driver
 (`charge-interposer/bench_drivers/bench_c12.py`) can drive it. It builds
 (ESP-IDF v5.4.2, 2026-12-02). On the board it has run C17
 (2026-12-05, `bench_c17.txt` of `6ea50fc0`), and C17, C15 and C16
-(2026-12-07, `runs/c17_passive_7235e291` of `7235e291`). The sequence is
+(2026-12-07, `runs/c17_passive_7235e291` of `7235e291`), then C16 and C17
+again (2026-12-07, `runs/c16_witness_cc07f908` of `cc07f908`). The sequence is
 the interposer's `conformance.cpp`, step for step, with the same keys and
 line format, so a transcript diffs against the interposer's earlier silicon
 records. `../test/test_conformance.c` runs the same sequence on the host
@@ -53,7 +54,9 @@ New:
   records them. Then the wire is cleared, so `wire.when-acked-again` holds
   only what came after acknowledgement returned. Until 2026-12-07 it was
   not cleared, and the X2's line held six retries
-  (`runs/c17_passive_7235e291/bench_c16.txt`).
+  (`runs/c17_passive_7235e291/bench_c16.txt`). With the clear, the X2 gave
+  six retries while withheld and `(none)` once acknowledgement returned
+  (`runs/c16_witness_cc07f908/bench_c16.txt`).
 - **C17, the teardown** (M4, M14's teardown measurement; the
   charge-interposer reviewer's item 3b, 2026-12-05): three standard
   frames of DLC 8 (222 us each at 500 kbit/s before stuffing) loaded and
@@ -72,7 +75,7 @@ New:
   122 us on the board) to the start of the CANSTAT read that showed
   configuration mode, not to the moment the chip sampled CANSTAT (61 to
   92 us later). So 122 means configuration mode at the first read, and
-  every board value so far is 121-133, 221-231 or 321-323. The bench's
+  every board value so far is 121-133, 221-231 or 321-324. The bench's
   listen-only witness delivers whole valid frames only. An unacknowledged
   attempt is whole only if the chip is error-passive (TEC 128 or more):
   an error-active chip's error flag destroys it. The sweep's cases without
