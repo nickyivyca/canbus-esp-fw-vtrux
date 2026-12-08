@@ -64,7 +64,6 @@
 typedef struct {
   twai_message_t m;
   uint32_t stamp;
-  bool held;
 } txe_t;
 
 typedef struct {
@@ -327,7 +326,6 @@ esp_err_t mcp2515_port_send(const twai_message_t *m) {
   e = &s_tx[(s_tx_head + s_tx_n) % s_cfg.tx_ring_len];
   e->m = *m;
   e->stamp = B(10) ? (uint32_t)(esp_timer_get_time() / 1000) : s_last_ms;
-  e->held = false;
   s_tx_n++;
   s_c.tx_queued++;
   if (s_tx_n > s_c.tx_high_water && !B(43)) s_c.tx_high_water = s_tx_n;
@@ -400,7 +398,13 @@ static void service_rx(void) {
   }
 }
 
-static void load(int n, const twai_message_t *m) {
+static void rts_mask(uint8_t mask) {
+  uint8_t r = (uint8_t)(0x80 | (mask & 7));
+  xfer(&r, NULL, 1);
+}
+
+/* Buffer n loaded with m and marked busy; requested by RTS if `request`. */
+static void fill(int n, const twai_message_t *m, bool request) {
   uint8_t tx[14];
   int i;
   memset(tx, 0, sizeof tx);
@@ -418,15 +422,24 @@ static void load(int n, const twai_message_t *m) {
   for (i = 0; i < 8; i++) tx[6 + i] = m->data[i];
   xfer(tx, NULL, 14);
   if (B(12)) wr((uint8_t)(R_TXB0CTRL + n * 0x10), (uint8_t)(3 - n));
-  {
-    uint8_t r = (uint8_t)(0x80 | (1 << n));
-    xfer(&r, NULL, 1);
-  }
+  if (request) rts_mask((uint8_t)(1 << n));
   s_b[n].busy = true;
   s_b[n].abandoned = false;
   s_b[n].id = m->identifier;
   s_b[n].ext = m->extd;
   s_c.tx_loaded++;
+}
+
+static void load(int n, const twai_message_t *m) { fill(n, m, true); }
+
+/* M7: buffer j may be requested only while every lower buffer is free. A
+ * buffer being abandoned is busy until its outcome is read. */
+static bool lower_free(int j) {
+  int i;
+  if (B(13)) return true;
+  for (i = 0; i < j; i++)
+    if (s_b[i].busy && !(B(14) && s_b[i].abandoned)) return false;
+  return true;
 }
 
 static bool past(uint32_t stamp, uint32_t now) { return now - stamp > s_cfg.tx_max_age_ms; }
@@ -436,7 +449,7 @@ static void service_tx(uint32_t now) {
   int64_t t_st;
   uint8_t st;
   int n;
-  bool any_free = false, hold_pass = false;
+  bool any_free = false;
   t_st = esp_timer_get_time();
   st = rs();
   for (n = 0; n < 3; n++) {
@@ -474,32 +487,41 @@ static void service_tx(uint32_t now) {
     s_tx_n--;
     s_c.tx_aged++;
   }
-  for (n = 0; n < 3 && s_tx_n; n++) {
-    const int k = B(15) ? 2 - n : n;
-    txe_t *h;
-    int j;
-    bool same = false;
-    if (s_b[k].busy) continue;
-    h = &s_tx[(s_tx_head + (B(15) ? s_tx_n - 1 : 0)) % s_cfg.tx_ring_len];
-    for (j = 0; j < 3; j++)
-      if (s_b[j].busy && (!s_b[j].abandoned || !B(14)) && s_b[j].id == h->m.identifier &&
-          s_b[j].ext == (bool)h->m.extd)
-        same = true;
-    if (same && !B(13)) {
-      hold_pass = true;
-      if (!h->held || B(54)) {
-        if (!B(53)) s_c.hold_frames++;
-        if (B(55) && !h->held && s_tx_n > 1) s_c.hold_frames++;
-        h->held = true;
-      }
-      break;
+  /* B(54), B(55): with every buffer free, the three loaded first and
+   * requested after, from TXB0 up by one RTS, or TXB0 first one by one. */
+  if ((B(54) || B(55)) && !s_b[0].busy && !s_b[1].busy && !s_b[2].busy && s_tx_n) {
+    uint8_t mask = 0;
+    for (n = 0; n < 3 && s_tx_n; n++) {
+      const int k = B(54) ? n : 2 - n;
+      txe_t *h = &s_tx[s_tx_head];
+      fill(k, &h->m, false);
+      s_b[k].stamp = B(16) ? now : h->stamp;
+      s_tx_head = (s_tx_head + 1) % s_cfg.tx_ring_len;
+      s_tx_n--;
+      mask = (uint8_t)(mask | (1 << k));
     }
-    if (B(53) && h->held) s_c.hold_frames++;
+    if (B(54)) rts_mask(mask);
+    else
+      for (n = 0; n < 3; n++)
+        if (mask & (1 << n)) rts_mask((uint8_t)(1 << n));
+    return;
+  }
+  /* M7: the highest buffer whose lower buffers are all free, again and
+   * again, from the head of the ring. */
+  while (s_tx_n) {
+    int k = -1, j;
+    txe_t *h;
+    for (j = 2; j >= 0; j--)
+      if (!s_b[j].busy && lower_free(j)) {
+        k = j;
+        if (!B(53)) break;  /* B(53): the lowest such buffer */
+      }
+    if (k < 0) break;
+    h = &s_tx[(s_tx_head + (B(15) ? s_tx_n - 1 : 0)) % s_cfg.tx_ring_len];
     load(k, &h->m);
     s_b[k].stamp = B(16) ? now : h->stamp;
     if (B(15)) s_tx_n--; else { s_tx_head = (s_tx_head + 1) % s_cfg.tx_ring_len; s_tx_n--; }
   }
-  if (hold_pass) s_c.hold_passes++;
 }
 
 static void service_err(void) {

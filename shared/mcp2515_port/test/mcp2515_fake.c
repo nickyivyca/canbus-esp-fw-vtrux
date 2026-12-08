@@ -111,6 +111,8 @@ static struct {
   uint32_t spi_bytes;
   uint32_t rate_mismatches;
   uint32_t same_id_coresident;
+  uint32_t requests_above_pending;
+  uint8_t rts_together;          /* the buffers one RTS is requesting now */
   uint32_t txp_unequal;
   uint32_t reloads_while_sending;
   uint32_t tx_writes_while_pending;
@@ -646,6 +648,14 @@ static void request(int n) {
   g.regs[c] = (uint8_t)((g.regs[c] | MCP_TXB_TXREQ) &
                         ~(MCP_TXB_ABTF | MCP_TXB_MLOA | MCP_TXB_TXERR));
   g.tx[n].req_order = ++g.req_counter;
+  /* Errata DS80000179H item 1: a request above a buffer that waits, or whose
+   * frame is still on the wire, can corrupt a buffer. Counted, not modelled.
+   * Buffers requested by one RTS are requested together, the errata's own
+   * workaround, so they do not count against each other. */
+  for (m = 0; m < n; m++) {
+    if (g.rts_together & (1 << m)) continue;
+    if (tx_req(m) || g.tx[m].sending) { g.requests_above_pending++; break; }
+  }
   f = decode_tx(n);
   for (m = 0; m < 3; m++) {
     mcp_fake_frame_t o;
@@ -826,9 +836,14 @@ static void complete_byte(uint8_t out) {
       g.phase = 2;
     } else if ((out & 0xF8) == MCP_OP_RTS) {
       int n;
+      uint8_t together = 0;
       g.op = MCP_OP_RTS;
       for (n = 0; n < 3; n++)
-        if ((out & (1 << n)) && !tx_req(n)) request(n);
+        if ((out & (1 << n)) && !tx_req(n)) together = (uint8_t)(together | (1 << n));
+      g.rts_together = together;
+      for (n = 0; n < 3; n++)
+        if (together & (1 << n)) request(n);
+      g.rts_together = 0;
       start_if_idle();
     } else if ((out & 0xF9) == MCP_OP_READ_RX) {
       g.op = MCP_OP_READ_RX;
@@ -1037,6 +1052,7 @@ void mcp_fake_inject_rx_overrun_flag(bool rxb1) {
 
 void mcp_fake_set_tiebreak(mcp_fake_tiebreak_t t) { g.tiebreak = t; }
 uint32_t mcp_fake_same_id_coresident(void) { return g.same_id_coresident; }
+uint32_t mcp_fake_requests_above_pending(void) { return g.requests_above_pending; }
 uint32_t mcp_fake_txp_unequal_choices(void) { return g.txp_unequal; }
 
 void mcp_fake_set_abort_worst_case(bool on) { g.abort_worst_case = on; }
@@ -1208,7 +1224,8 @@ static const mcp_fake_assumption_t k_assumptions[] = {
      "acknowledged or not; the buffers not yet sent keep TXREQ (TXnCTRL 0x08, an unacknowledged "
      "one 0x18). With ABAT first: the buffers not yet sent end 0x40 (ABTF), an acknowledged "
      "frame on the wire completes (0x00), an unacknowledged attempt ends 0x10 (TXERR, no ABTF; "
-     "0x50 seen once in 20, so no test rests on ABTF for a failed frame). The fake gives the "
+     "0x50 in 3 of the 40 noack.abat lines to 2026-12-07, so no test rests on ABTF for a failed "
+     "frame). The fake gives the "
      "same rule for every mode request (default mcp_fake_set_mode_wait(ATTEMPT))"},
     {MCP_FAKE_RECALLED, "s10.0's literal reading; C17 contradicts it",
      "mcp_fake_set_mode_wait(ALL_SENT): a mode request takes effect only once no TXREQ is set "

@@ -729,27 +729,49 @@ static void case_txp_equal(void) {
   }
 }
 
-static void case_same_id_order(void) {
+/* The frame's first data byte in buffer k while its TXREQ is set, else -1. */
+static int buf_tag(int k) { return mcp_fake_tx_req(k) ? mcp_fake_tx_frame(k).data[0] : -1; }
+
+/* Acknowledged until `n` more frames are SENT, in 1 us steps with no service
+ * pass, then nobody acknowledging. The fake judges the acknowledgement at
+ * an attempt's end, so the attempt after the n-th fails. */
+static void let_n_go(uint32_t n) {
+  const uint32_t d = mcp_fake_delivered();
+  uint32_t guard = 0;
+  mcp_fake_set_acknowledged(true);
+  while (mcp_fake_delivered() < d + n && guard++ < 100000) mcp_fake_idf_advance_us(1);
+  mcp_fake_set_acknowledged(false);
+  CHECKF(mcp_fake_delivered() == d + n, "%u frames sent, %u expected", mcp_fake_delivered() - d, n);
+}
+
+/* Frames leave in the order they were sent (M7, 2026-12-05). Under the
+ * chip's own choice among equal TXP, the highest buffer first (p15 s3.2), the
+ * wire carries them in send order, identifiers mixed and repeated. Under
+ * every tie-break the port makes no request above a buffer that is not free
+ * (errata DS80000179H item 1), since the rule does not depend on the chip's
+ * choice. */
+static void case_load_order_kept(void) {
   int t, i;
   for (t = 0; t < 4; t++) {
     pid_t p = fork();
     if (p == 0) {
-      uint8_t tags[16];
-      uint32_t ids[16];
+      uint8_t tags[40];
       size_t n;
-      mcp2515_port_status_t s;
       g_fails = 0;
       start();
       mcp_fake_set_tiebreak(k_ties[t]);
-      for (i = 0; i < 9; i++) CHECK(send(0x0AA, (uint8_t)i) == ESP_OK);
+      for (i = 0; i < 30; i++) {
+        CHECK(send(i % 3 == 0 ? 0x0AAu : (uint32_t)(0x700 - i * 5), (uint8_t)i) == ESP_OK);
+        if (i % 5 == 4) run_us(300, 50);
+      }
       run_us(20000, 50);
-      n = sent_log(ids, tags, 16);
-      CHECKF(n == 9, "tie-break %d: %u sent", t, (unsigned)n);
-      for (i = 0; i < (int)n && i < 9; i++) CHECKF(tags[i] == i, "tie-break %d: frame %d left %d-th", t, tags[i], i);
-      CHECK(mcp_fake_same_id_coresident() == 0);
-      s = st();
-      CHECK(s.hold_passes > 0);
-      CHECKF(s.hold_frames >= 1 && s.hold_frames <= 8, "hold_frames %u", s.hold_frames);
+      n = sent_log(NULL, tags, 40);
+      CHECKF(n == 30, "tie-break %d: %u sent", t, (unsigned)n);
+      CHECKF(mcp_fake_requests_above_pending() == 0,
+             "tie-break %d: %u requests above a buffer not free (errata DS80000179H item 1)", t,
+             mcp_fake_requests_above_pending());
+      if (k_ties[t] == MCP_FAKE_TIE_HIGHEST)
+        for (i = 0; i < (int)n && i < 30; i++) CHECKF(tags[i] == i, "frame %d left %d-th", tags[i], i);
       fflush(stdout);
       _exit(g_fails ? 1 : 0);
     }
@@ -761,124 +783,196 @@ static void case_same_id_order(void) {
   }
 }
 
-static void case_hold_stops_behind(void) {
-  mcp2515_port_status_t s;
-  uint8_t tags[8];
-  uint32_t ids[8];
-  size_t n, i, a1 = 99, a2 = 99;
-  uint32_t h1;
+/* The port requests the highest buffer whose lower buffers are all free
+ * (M7): one frame at a time, TXB2, then TXB1 and TXB0 below it; with every
+ * buffer free and four frames waiting, the same three in one pass
+ * (case_loads_together). */
+static void case_loads_from_top(void) {
   start();
   mcp_fake_set_acknowledged(false);
-  CHECK(send(0x0A1, 1) == ESP_OK);
-  CHECK(send(0x0A1, 2) == ESP_OK);
-  CHECK(send(0x0B2, 3) == ESP_OK);
   pass();
-  /* A frame is counted on the first pass the hold stops it, while it still
-   * waits; only the frame stopped at the head counts, not B3 waiting behind
-   * it (the charge-interposer reviewer's rulings, 2026-12-02). */
-  h1 = st().hold_frames;
-  CHECKF(h1 == 1, "hold_frames %u after the first pass the hold stopped A2", h1);
+  CHECK(send(0x101, 0) == ESP_OK);
   pass();
-  s = st();
-  CHECKF(s.tx_buffers_busy == 1 && busy_buffers() == 1, "%u buffers loaded behind a held frame",
-         s.tx_buffers_busy);
-  CHECK(s.tx_ring_used == 2);
-  CHECKF(s.hold_passes >= 1, "hold_passes %u", s.hold_passes);
-  CHECKF(s.hold_frames == h1, "hold_frames %u after a second pass stopped the same frames, %u after the first",
-         s.hold_frames, h1);
-  mcp_fake_set_acknowledged(true);
-  run_us(5000, 50);
-  CHECKF(st().hold_frames == h1, "hold_frames %u after the held frame left, %u while it waited", st().hold_frames,
-         h1);
-  n = sent_log(ids, tags, 8);
-  CHECK(n == 3);
-  for (i = 0; i < n && i < 8; i++) {
-    if (tags[i] == 1) a1 = i;
-    if (tags[i] == 2) a2 = i;
-  }
-  CHECK(a1 < a2);
-  CHECK(mcp_fake_same_id_coresident() == 0);
+  CHECKF(buf_tag(2) == 0 && buf_tag(1) < 0 && buf_tag(0) < 0,
+         "one frame, every buffer free: TXB0..2 hold %d %d %d, not the frame in TXB2", buf_tag(0), buf_tag(1),
+         buf_tag(2));
+  CHECK(send(0x102, 1) == ESP_OK);
+  pass();
+  CHECKF(buf_tag(1) == 1 && buf_tag(0) < 0, "TXB2 waiting: the next frame in TXB1, not %d %d", buf_tag(0),
+         buf_tag(1));
+  CHECK(send(0x103, 2) == ESP_OK);
+  pass();
+  CHECKF(buf_tag(0) == 2, "TXB2 and TXB1 waiting: the next frame in TXB0, not %d", buf_tag(0));
+  CHECK(mcp_fake_requests_above_pending() == 0);
 }
 
-/* A frame the hold stopped and that then ages at the head is still counted
- * once (M7, M9; the charge-interposer reviewer, 2026-12-02). */
-static void case_hold_then_ages(void) {
-  mcp2515_port_status_t s;
-  fresh(SEG_DEFAULT);
-  g_cfg.tx_max_age_ms = 20;
-  start_cfg();
+static void case_loads_together(void) {
+  start();
   mcp_fake_set_acknowledged(false);
   pass();
-  CHECK(send(0x0D4, 1) == ESP_OK);
-  CHECK(send(0x0D4, 2) == ESP_OK);
+  CHECK(send(0x111, 0) == ESP_OK);
+  CHECK(send(0x112, 1) == ESP_OK);
+  CHECK(send(0x113, 2) == ESP_OK);
+  CHECK(send(0x114, 3) == ESP_OK);
   pass();
-  s = st();
-  CHECKF(s.tx_buffers_busy == 1 && s.tx_ring_used == 1, "busy %u, ring %u: the second frame not held",
-         s.tx_buffers_busy, s.tx_ring_used);
-  CHECKF(s.hold_frames == 1, "hold_frames %u while the held frame waits", s.hold_frames);
-  /* To 25 ms: past the 20 ms bound however the millisecond clock rounds. */
-  run_us(25000, 100);
-  s = st();
-  CHECKF(s.tx_aged == 1, "aged %u: the held frame not aged at the head", s.tx_aged);
-  CHECKF(s.tx_ring_used == 0, "ring %u", s.tx_ring_used);
-  CHECKF(s.hold_frames == 1, "hold_frames %u after the held frame aged", s.hold_frames);
-  CHECK(sent_log(NULL, NULL, 0) == 0);
+  CHECKF(buf_tag(2) == 0 && buf_tag(1) == 1 && buf_tag(0) == 2,
+         "four frames, every buffer free: TXB0..2 hold %d %d %d, not 2 1 0", buf_tag(0), buf_tag(1), buf_tag(2));
+  CHECKF(st().tx_ring_used == 1, "ring %u", st().tx_ring_used);
+  CHECKF(mcp_fake_requests_above_pending() == 0, "%u requests above a buffer not free: TXB2 not requested first",
+         mcp_fake_requests_above_pending());
 }
 
-/* A buffer being abandoned holds its identifier until the outcome is known. */
-static void case_hold_through_abandon(void) {
+/* No buffer is requested above one that waits (M7, errata DS80000179H item
+ * 1): once TXB2's frame has gone, TXB2 stays empty while TXB1 and TXB0
+ * retry, and the ring waits. Then every frame leaves in send order, and the
+ * next frame goes to TXB2 again. */
+static void case_none_above_waiting(void) {
   uint8_t tags[8];
-  size_t n;
+  size_t n, i;
+  mcp2515_port_status_t s;
+  start();
+  mcp_fake_set_acknowledged(false);
+  pass();
+  for (i = 0; i < 5; i++) CHECK(send(0x120 + (uint32_t)i, (uint8_t)i) == ESP_OK);
+  pass();
+  CHECK(busy_buffers() == 3 && st().tx_ring_used == 2);
+  let_n_go(1);
+  run_us(3000, 50);
+  s = st();
+  CHECKF(buf_tag(2) < 0 && buf_tag(1) == 1 && buf_tag(0) == 2,
+         "TXB2 sent, TXB1 and TXB0 retrying: TXB0..2 hold %d %d %d", buf_tag(0), buf_tag(1), buf_tag(2));
+  CHECKF(s.tx_ring_used == 2, "ring %u: a frame loaded above a waiting buffer", s.tx_ring_used);
+  CHECKF(mcp_fake_requests_above_pending() == 0, "%u requests above a waiting buffer",
+         mcp_fake_requests_above_pending());
+  mcp_fake_set_acknowledged(true);
+  run_us(5000, 50);
+  n = sent_log(NULL, tags, 8);
+  CHECKF(n == 5, "%u sent", (unsigned)n);
+  for (i = 0; i < n && i < 8; i++) CHECKF(tags[i] == i, "frame %d left %u-th", tags[i], (unsigned)i);
+  mcp_fake_set_acknowledged(false);
+  CHECK(send(0x130, 5) == ESP_OK);
+  pass();
+  CHECKF(buf_tag(2) == 5, "every buffer free again: the next frame not in TXB2 (TXB0..2 hold %d %d %d)",
+         buf_tag(0), buf_tag(1), buf_tag(2));
+  CHECK(mcp_fake_requests_above_pending() == 0);
+}
+
+/* A buffer whose frame is being abandoned (M8) is not free until its outcome
+ * is read (M7). TXB0's frame is abandoned while it is on the wire, with the
+ * abort's worst case, and TXB1 and TXB2 are free: the next frame is not
+ * requested until that attempt has ended, and then in TXB2. */
+static void case_abandoned_not_free(void) {
+  size_t i;
+  uint64_t t0, c_end = 0, d_start = 0;
+  int d_buf = -1;
+  mcp2515_port_status_t s;
   fresh(SEG_DEFAULT);
   g_cfg.tx_max_age_ms = 20;
   start_cfg();
   mcp_fake_set_abort_worst_case(true);
   mcp_fake_set_acknowledged(false);
   pass();
-  CHECK(send(0x0C3, 1) == ESP_OK);
-  run_us(15000, 100);
-  CHECK(send(0x0C3, 2) == ESP_OK);
-  /* To 22 ms: past the first frame's 20 ms bound however the millisecond
-   * clock rounds, so it is abandoned, with nobody acknowledging. */
-  run_us(7000, 20);
-  CHECKF(st().tx_failed == 1, "the first frame not abandoned: failed %u", st().tx_failed);
+  t0 = mcp_fake_now_us();
+  CHECK(send(0x140, 0) == ESP_OK);
+  CHECK(send(0x141, 1) == ESP_OK);
+  CHECK(send(0x142, 2) == ESP_OK);
+  pass();
+  CHECK(buf_tag(2) == 0 && buf_tag(1) == 1 && buf_tag(0) == 2);
+  let_n_go(2);
+  run_us(10000, 1000);
+  CHECK(send(0x143, 3) == ESP_OK);  /* its bound ends about 10 ms after TXB0's */
+  while (mcp_fake_now_us() < t0 + 19000) run_us(1000, 1000);
+  CHECKF(buf_tag(0) == 2 && buf_tag(1) < 0 && buf_tag(2) < 0 && st().tx_ring_used == 1,
+         "before the bound: TXB0..2 hold %d %d %d, ring %u", buf_tag(0), buf_tag(1), buf_tag(2),
+         st().tx_ring_used);
+  if (g_fails) return;  /* the rest rests on that state */
+  /* 21.5 ms after the stamp's pass: past the 20 ms bound however the
+   * millisecond clock rounds; then to the next attempt on the wire. */
+  mcp_fake_idf_advance_us(t0 + 21500 - mcp_fake_now_us());
+  for (i = 0; mcp_fake_sending_buf() != 0 && i < 1000; i++) mcp_fake_idf_advance_us(2);
+  pass();  /* past the bound: TXREQ cleared, the frame on the wire */
+  CHECKF(!mcp_fake_tx_req(0) && mcp_fake_sending_buf() == 0, "TXB0 not abandoned on the wire");
   mcp_fake_set_acknowledged(true);
   run_us(3000, 20);
-  CHECKF(mcp_fake_same_id_coresident() == 0, "two frames of one identifier in the chip: %u",
-         mcp_fake_same_id_coresident());
-  n = sent_log(NULL, tags, 8);
-  CHECK(n == 1 && tags[0] == 2);
+  CHECKF(mcp_fake_requests_above_pending() == 0,
+         "%u requests above TXB0 while its abandoned frame was on the wire", mcp_fake_requests_above_pending());
+  for (i = 0; i < mcp_fake_wire_count(); i++) {
+    const mcp_fake_wire_t *w = mcp_fake_wire(i);
+    if (w->frame.data[0] == 2 && w->end_ns > c_end) c_end = w->end_ns;
+    if (w->frame.data[0] == 3 && d_buf < 0) {
+      d_buf = w->buffer;
+      d_start = w->start_ns;
+    }
+  }
+  CHECKF(d_buf == 2, "the next frame went in TXB%d, not TXB2", d_buf);
+  CHECKF(d_start >= c_end, "the next frame started at %llu ns, before TXB0's abandoned attempt ended at %llu",
+         (unsigned long long)d_start, (unsigned long long)c_end);
+  s = st();
+  CHECKF(s.tx_late + s.tx_failed == 1, "late %u, failed %u: TXB0's outcome not settled once", s.tx_late,
+         s.tx_failed);
 }
 
-/* Free buffers are loaded from the head of the ring, in order. */
-static void case_load_order(void) {
-  int i, k;
-  start();
-  mcp_fake_set_acknowledged(false);
-  for (i = 0; i < 7; i++) CHECK(send(0x100 + (uint32_t)i * 0x10, (uint8_t)i) == ESP_OK);
-  pass();
-  {
-    bool seen[7] = {false};
-    for (k = 0; k < 3; k++) {
-      mcp_fake_frame_t f = mcp_fake_tx_frame(k);
-      if (mcp_fake_tx_req(k) && f.data[0] < 7) seen[f.data[0]] = true;
+/* A 2 s soak at the highest-buffer choice: frames sent at random, passes at
+ * random times, the acknowledgement coming and going, another node's frames,
+ * and a 30 ms age bound. Every frame sent leaves at most once and in send
+ * order; none is requested above a buffer not free; each frame is sent,
+ * aged, failed or refused. */
+static void case_tx_order_soak(void) {
+  uint32_t lcg = 12345u, seq = 0, last = 0, sent = 0;
+  uint64_t end, next_ack;
+  size_t i;
+  bool first = true, in_order = true;
+  mcp2515_port_status_t s;
+  fresh(SEG_DEFAULT);
+  g_cfg.tx_max_age_ms = 30;
+  start_cfg();
+  mcp_fake_set_foreign_traffic(400, 2, 8);
+  end = mcp_fake_now_us() + 2000000u;
+  next_ack = mcp_fake_now_us() + 20000u;
+  while (mcp_fake_now_us() < end) {
+    uint32_t k;
+    lcg = lcg * 1103515245u + 12345u;
+    for (k = (lcg >> 16) % 4; k > 0; k--) {
+      twai_message_t m = frame(0x300 + (seq % 7) * 3, (seq % 5) == 0, 8, 0);
+      m.data[0] = (uint8_t)seq;
+      m.data[1] = (uint8_t)(seq >> 8);
+      (void)mcp2515_port_send(&m);
+      seq++;
     }
-    CHECK(seen[0] && seen[1] && seen[2] && !seen[3]);
-  }
-  for (i = 3; i < 7; i++) {
-    uint32_t d = mcp_fake_delivered();
-    bool found = false;
-    mcp_fake_set_acknowledged(true);
-    while (mcp_fake_delivered() == d) mcp_fake_idf_advance_us(5);
-    mcp_fake_set_acknowledged(false);
+    lcg = lcg * 1103515245u + 12345u;
+    mcp_fake_idf_advance_us(100 + (lcg >> 16) % 900);
     pass();
-    for (k = 0; k < 3; k++) {
-      mcp_fake_frame_t f = mcp_fake_tx_frame(k);
-      if (mcp_fake_tx_req(k) && f.data[0] == i) found = true;
-      if (mcp_fake_tx_req(k)) CHECKF(f.data[0] <= i, "frame %d loaded before frame %d", f.data[0], i);
+    if (mcp_fake_now_us() >= next_ack) {
+      lcg = lcg * 1103515245u + 12345u;
+      mcp_fake_set_acknowledged(((lcg >> 16) % 10) < 8);
+      next_ack = mcp_fake_now_us() + 5000 + (lcg >> 16) % 40000;
     }
-    CHECKF(found, "frame %d not loaded into the freed buffer", i);
   }
+  mcp_fake_set_foreign_traffic(0, 0, 0);
+  mcp_fake_set_acknowledged(true);
+  run_us(100000, 200);
+  for (i = 0; i < mcp_fake_wire_count(); i++) {
+    const mcp_fake_wire_t *w = mcp_fake_wire(i);
+    uint32_t v;
+    if (w->outcome != MCP_FAKE_TX_SENT) continue;
+    v = (uint32_t)w->frame.data[0] | ((uint32_t)w->frame.data[1] << 8);
+    if (!first && v <= last && in_order) {
+      in_order = false;
+      CHECKF(0, "frame %u sent after frame %u", v, last);
+    }
+    first = false;
+    last = v;
+    sent++;
+  }
+  s = st();
+  CHECKF(sent > 1000, "only %u frames sent in the soak", sent);
+  CHECKF(mcp_fake_requests_above_pending() == 0, "%u requests above a buffer not free",
+         mcp_fake_requests_above_pending());
+  CHECKF(s.tx_ring_used == 0 && s.tx_buffers_busy == 0, "ring %u, buffers %u after the drain", s.tx_ring_used,
+         s.tx_buffers_busy);
+  CHECKF(sent + s.tx_aged + s.tx_failed + s.tx_dropped + s.tx_refused == seq,
+         "%u sent + %u aged + %u failed + %u dropped + %u refused != %u frames", sent, s.tx_aged, s.tx_failed,
+         s.tx_dropped, s.tx_refused, seq);
 }
 
 /* ======================================================================== */
@@ -934,11 +1028,12 @@ static void case_aged_no_buffer_free(void) {
          s.tx_ring_used);
 }
 
-/* The bound counts from the stamp, not from the load. */
+/* The bound counts from the stamp, not from the load. Four frames with one
+ * stamp; the three in the buffers go at 40 ms, so the fourth is loaded then,
+ * once every buffer is free (M7), and abandoned at its stamp's bound. */
 static void case_bound_from_stamp(void) {
-  uint32_t d;
   uint64_t t0;
-  int k, dbuf = -1;
+  int k;
   fresh(SEG_DEFAULT);
   g_cfg.tx_max_age_ms = 50;
   start_cfg();
@@ -947,17 +1042,13 @@ static void case_bound_from_stamp(void) {
   t0 = mcp_fake_now_us();
   for (k = 0; k < 4; k++) CHECK(send(0x210 + (uint32_t)k, (uint8_t)k) == ESP_OK);
   run_us(40000, 1000);
-  d = mcp_fake_delivered();
-  mcp_fake_set_acknowledged(true);
-  while (mcp_fake_delivered() == d) mcp_fake_idf_advance_us(5);
-  mcp_fake_set_acknowledged(false);
+  let_n_go(3);
   pass();
-  for (k = 0; k < 3; k++)
-    if (mcp_fake_tx_req(k) && mcp_fake_tx_frame(k).data[0] == 3) dbuf = k;
-  CHECKF(dbuf >= 0, "the fourth frame was not loaded at 40 ms");
+  CHECKF(busy_buffers() == 1 && buf_tag(2) == 3, "the fourth frame was not loaded at 40 ms (TXB0..2 hold %d %d %d)",
+         buf_tag(0), buf_tag(1), buf_tag(2));
   while (mcp_fake_now_us() < t0 + 56000) run_us(500, 500);
   CHECKF(busy_buffers() == 0, "frames still requested 6 ms past their bound: %d", busy_buffers());
-  CHECKF(st().tx_failed == 3, "failed %u (the fourth frame's bound counts from its send)", st().tx_failed);
+  CHECKF(st().tx_failed == 1, "failed %u (the fourth frame's bound counts from its send)", st().tx_failed);
 }
 
 static void case_late(void) {
@@ -1731,11 +1822,12 @@ static const case_t k_cases[] = {
     {"service_down", case_service_down},
     {"service_feed_cost", case_service_feed_cost},
     {"txp_equal", case_txp_equal},
-    {"same_id_order", case_same_id_order},
-    {"hold_stops_behind", case_hold_stops_behind},
-    {"hold_then_ages", case_hold_then_ages},
-    {"hold_through_abandon", case_hold_through_abandon},
-    {"load_order", case_load_order},
+    {"load_order_kept", case_load_order_kept},
+    {"loads_from_top", case_loads_from_top},
+    {"loads_together", case_loads_together},
+    {"none_above_waiting", case_none_above_waiting},
+    {"abandoned_not_free", case_abandoned_not_free},
+    {"tx_order_soak", case_tx_order_soak},
     {"aged_and_failed", case_aged_and_failed},
     {"aged_no_buffer_free", case_aged_no_buffer_free},
     {"bound_from_stamp", case_bound_from_stamp},

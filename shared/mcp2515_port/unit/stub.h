@@ -6,9 +6,11 @@
  * THE CHIP is the datasheet's SPI instruction set over a register array,
  * and nothing more: RESET, READ, WRITE, BIT MODIFY, READ STATUS, READ RX
  * BUFFER, LOAD TX BUFFER and RTS act on the registers as DS20001801J
- * section 12 says. A mode request shows in CANSTAT once no TXREQ is set
- * (s10.0), at once if none is, unless the case holds it. ABAT clears every
- * TXREQ but the one of the frame the case put on the wire. It has no bus: nothing is received, sent, acknowledged or
+ * section 12 says. A mode request shows in CANSTAT when the frame the case
+ * put on the wire ends, in success or in an error, and at once if none is
+ * on the wire, unless the case holds it; waiting TXREQs do not hold it and
+ * stay set (VALIDATION.md M4, C17). ABAT clears every TXREQ but the one of
+ * the frame the case put on the wire. It has no bus: nothing is received, sent, acknowledged or
  * lost unless the case does it with the calls below. INT is low while
  * CANINTE & CANINTF is non-zero.
  *

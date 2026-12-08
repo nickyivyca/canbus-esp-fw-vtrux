@@ -282,6 +282,43 @@ static void case_same_id(void) {
   CHECK(mcp_fake_same_id_coresident() == 0, "the buffer free again: not counted");
 }
 
+/* Errata DS80000179H item 1 (M7): a request above a buffer that is not free. */
+static void case_requests_above(void) {
+  up(MCP_MODE_NORMAL);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8);
+  rts(1); rts(2);
+  CHECK(mcp_fake_requests_above_pending() == 1, "errata: TXB1 requested while TXB0 is pending: counted");
+  up(MCP_MODE_NORMAL);
+  load(1, 0x200, 1, 8); load(0, 0x100, 0, 8);
+  rts(2); rts(1);
+  CHECK(mcp_fake_requests_above_pending() == 0, "errata: TXB0 requested below a pending TXB1: not counted");
+  up(MCP_MODE_NORMAL);
+  load(0, 0x100, 0, 8);
+  rts(1);
+  mcp_fake_advance_us(50);
+  bm(MCP_R_TXB0CTRL, MCP_TXB_TXREQ, 0);  /* abandoned, still on the wire */
+  load(2, 0x300, 2, 8);
+  rts(4);
+  CHECK(mcp_fake_requests_above_pending() == 1,
+        "errata: TXB2 requested while TXB0's abandoned frame is on the wire: counted");
+  up(MCP_MODE_NORMAL);
+  load(0, 0x100, 0, 8);
+  rts(1);
+  mcp_fake_advance_us(ext8_us() + 5);
+  load(2, 0x300, 2, 8);
+  rts(4);
+  CHECK(mcp_fake_requests_above_pending() == 0, "errata: TXB0 sent and free: not counted");
+  up(MCP_MODE_NORMAL);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8); load(2, 0x300, 2, 8);
+  rts(7);
+  CHECK(mcp_fake_requests_above_pending() == 0, "errata: one RTS for all three (its workaround): not counted");
+  up(MCP_MODE_NORMAL);
+  load(0, 0x100, 0, 8); load(1, 0x200, 1, 8);
+  rts(1); rts(3);
+  CHECK(mcp_fake_requests_above_pending() == 1,
+        "errata: TXB0 pending, then one RTS for TXB0 and TXB1: TXB1 counted");
+}
+
 static void case_abort_on_wire(void) {
   up(MCP_MODE_NORMAL);
   load(0, 0x111, 1, 8);
@@ -1063,7 +1100,7 @@ typedef void (*case_fn)(void);
 static const struct { const char *name; case_fn fn; } k_cases[] = {
     {"register_file", case_register_file}, {"cnf", case_cnf}, {"rate_mismatch", case_rate_mismatch},
     {"tx_engine", case_tx_engine}, {"tiebreak", case_tiebreak}, {"txp", case_txp},
-    {"same_id", case_same_id}, {"abort_on_wire", case_abort_on_wire},
+    {"same_id", case_same_id}, {"requests_above", case_requests_above}, {"abort_on_wire", case_abort_on_wire},
     {"abort_waiting", case_abort_waiting}, {"no_ack", case_no_ack}, {"receive_errors", case_receive_errors},{"bus_off", case_bus_off},
     {"abort_bound", case_abort_bound}, {"unexplained", case_unexplained}, {"spi_time", case_spi_time},
     {"frame_bits", case_frame_bits}, {"stamp", case_stamp}, {"reselect", case_reselect},

@@ -57,7 +57,6 @@ static void port_reset(void)
     s_now_ms = 0;
     s_clock_ms = 0;
     memset(s_buf, 0, sizeof s_buf);
-    s_head_deferred = false;
     s_eflg = 0;
     s_last_eflg = 0;
     s_bus_off = false;
@@ -426,8 +425,9 @@ static void three_loaded(void)
 }
 
 /* M4: the abort first, by one BIT MODIFY of ABAT alone, then the request
- * for configuration mode; the chip changes mode only once no transmission
- * is pending, so the abort lets it. */
+ * for configuration mode. The mode changes with no frame on the wire
+ * whether or not requests wait (C17), so the abort is what leaves no
+ * request set in configuration mode. */
 static void case_down_aborts_first(void)
 {
     three_loaded();
@@ -438,6 +438,7 @@ static void case_down_aborts_first(void)
     CHECK(abat >= 0 && cfg > abat);
     CHECK(canctrl_modify(abat + 1, 0x10, 0x10) < 0);    /* once */
     CHECK((chip_reg[R_CANSTAT_] & 0xE0) == 0x80);
+    CHECK(!chip_txreq(0) && !chip_txreq(1) && !chip_txreq(2));
     CHECK(status().tx_discarded_teardown == 3);
 }
 
@@ -511,9 +512,9 @@ static void case_down_abandoned(void)
     mcp2515_port_service(0);
     CHECK(send(0x10, false) == ESP_OK && send(0x11, false) == ESP_OK);
     mcp2515_port_service(0);
-    mcp2515_port_service(101);              /* both abandoned */
-    CHECK(s_buf[0].aborting && s_buf[1].aborting);
-    chip_reg[R_CANINTF_] |= 0x04;           /* buffer 0 was on the wire: TX0IF */
+    mcp2515_port_service(101);              /* both abandoned, in buffers 2 and 1 */
+    CHECK(s_buf[2].aborting && s_buf[1].aborting);
+    chip_reg[R_CANINTF_] |= 0x10;           /* buffer 2 was on the wire: TX2IF */
     CHECK(mcp2515_port_down() == ESP_OK);
     mcp2515_port_status_t s = status();
     CHECK(s.tx_late == 1 && s.tx_failed == 0 && s.tx_discarded_teardown == 1);
@@ -629,22 +630,26 @@ static void case_load(void)
     CHECK(mcp2515_port_send(&b) == ESP_OK);
     CHECK(mcp2515_port_send(&r) == ESP_OK);
     mcp2515_port_service(1);
+    /* The load rule (M7): the first frame in buffer 2, then 1, then 0. */
     bool ext, rtr;
     uint8_t dlc, data[8];
-    CHECK(chip_tx_id(0, &ext, &rtr, &dlc, data) == 0x123 && !ext && !rtr && dlc == 3);
+    CHECK(chip_tx_id(2, &ext, &rtr, &dlc, data) == 0x123 && !ext && !rtr && dlc == 3);
     CHECK(data[0] == 0xA0 && data[2] == 0xA2);
     CHECK(chip_tx_id(1, &ext, &rtr, &dlc, data) == 0x18EFC000 && ext && !rtr && dlc == 8);
     CHECK(data[7] == 0xB7);
-    CHECK(chip_tx_id(2, &ext, &rtr, &dlc, NULL) == 0x456 && !ext && rtr && dlc == 2);
+    CHECK(chip_tx_id(0, &ext, &rtr, &dlc, NULL) == 0x456 && !ext && rtr && dlc == 2);
     CHECK(chip_txreq(0) && chip_txreq(1) && chip_txreq(2));
     CHECK((chip_reg[R_CANINTF_] & 0x1C) == 0);
     mcp2515_port_status_t s = status();
     CHECK(s.tx_loaded == 3 && s.tx_buffers_busy == 3 && s.tx_ring_used == 0);
-    /* Completions free the buffers: booked, refilled, nothing failed. */
+    /* Completions free the buffers: booked, refilled once buffer 0 is free,
+     * nothing failed. */
     CHECK(send(0x124, false) == ESP_OK);
+    chip_tx_complete(2);
     chip_tx_complete(1);
+    chip_tx_complete(0);
     mcp2515_port_service(2);
-    CHECK(buf_id(1) == 0x124 && chip_txreq(1));
+    CHECK(buf_id(2) == 0x124 && chip_txreq(2));
     s = status();
     CHECK(s.tx_loaded == 4 && s.tx_failed == 0 && s.tx_late == 0 && s.tx_unexplained == 0);
     /* An idle pass costs: the status read for the buffers and the error flags. */
@@ -653,99 +658,109 @@ static void case_load(void)
     CHECK(stub_log_n - n == 2);
 }
 
-/* M7: the same-identifier hold. */
-static void case_hold(void)
+/* The buffers in the order of their requests to send (RTS), from the log
+ * index `from`; returns how many. */
+static int rts_order(int from, int *out, int max)
+{
+    int k = 0;
+    for (int i = from; i < stub_log_n && k < max; i++)
+    {
+        if ((stub_log[i].ins & 0xF8) == 0x80)
+        {
+            const uint8_t bits = stub_log[i].ins & 0x07;
+            out[k++] = bits == 4 ? 2 : bits == 2 ? 1 : bits == 1 ? 0 : -1;
+        }
+    }
+    return k;
+}
+
+/* M7, THE LOAD RULE: with every buffer free, the requests go to buffer 2,
+ * then 1, then 0, one buffer per request, in one pass, the frames in send
+ * order; the chip sends buffer 2 first, so frames leave in send order. */
+static void case_load_order(void)
 {
     bring_up();
     mcp2515_port_service(0);
-    CHECK(send(0x3FE, false) == ESP_OK);
-    CHECK(send(0x3FE, false) == ESP_OK);
-    CHECK(send(0x100, false) == ESP_OK);
+    for (int i = 0; i < 4; i++) CHECK(send(0x3FE, false) == ESP_OK);
+    const int from = stub_log_n;
     mcp2515_port_service(1);
-    CHECK(buf_id(0) == 0x3FE && chip_txreq(0) && !chip_txreq(1) && !chip_txreq(2));
-    mcp2515_port_service(2);
-    mcp2515_port_status_t s = status();
-    /* Counted on the first pass that stops it, once. */
-    CHECK(s.hold_passes == 2 && s.hold_frames == 1 && s.tx_ring_used == 2);
-    /* An extended frame with the same number is another identifier. */
+    int order[4];
+    CHECK(rts_order(from, order, 4) == 3);
+    CHECK(order[0] == 2 && order[1] == 1 && order[2] == 0);
+    /* Frames of one identifier do not wait for each other (no hold). */
+    CHECK(status().tx_loaded == 3 && status().tx_ring_used == 1);
+    CHECK(buf_id(2) == 0x3FE && buf_id(1) == 0x3FE && buf_id(0) == 0x3FE);
+    /* Different identifiers, to see the order. */
     port_reset(); stub_reset();
     bring_up();
     mcp2515_port_service(0);
-    CHECK(send(0x3FE, false) == ESP_OK);
-    CHECK(send(0x3FE, true) == ESP_OK);
+    CHECK(send(0x30, false) == ESP_OK && send(0x20, false) == ESP_OK && send(0x10, false) == ESP_OK);
     mcp2515_port_service(1);
-    CHECK(chip_txreq(0) && chip_txreq(1) && status().hold_passes == 0);
-    /* Back to the held pair: released when the outcome is known. */
-    port_reset(); stub_reset();
+    CHECK(buf_id(2) == 0x30 && buf_id(1) == 0x20 && buf_id(0) == 0x10);
+}
+
+/* M7: no buffer is requested above one that waits. Buffer 2 alone, then
+ * buffer 1 below it; once 2 completes, the next goes to 0, below the waiting
+ * 1, never back to 2; once 1 completes too, nothing is requested while 0
+ * waits, though 2 and 1 are free; once 0 completes, 2 again. */
+static void case_no_request_above_waiting(void)
+{
     bring_up();
     mcp2515_port_service(0);
-    CHECK(send(0x3FE, false) == ESP_OK);
-    CHECK(send(0x3FE, false) == ESP_OK);
-    CHECK(send(0x100, false) == ESP_OK);
+    CHECK(send(0x1, false) == ESP_OK);
     mcp2515_port_service(1);
+    CHECK(buf_id(2) == 0x1 && chip_txreq(2) && !chip_txreq(1) && !chip_txreq(0));
+    CHECK(send(0x2, false) == ESP_OK);
     mcp2515_port_service(2);
-    chip_tx_complete(0);
+    CHECK(buf_id(1) == 0x2 && chip_txreq(1) && !chip_txreq(0));
+    chip_tx_complete(2);
+    CHECK(send(0x3, false) == ESP_OK);
+    int from = stub_log_n;
     mcp2515_port_service(3);
-    CHECK(buf_id(0) == 0x3FE && chip_txreq(0));         /* the second, in order */
-    CHECK(buf_id(1) == 0x100 && chip_txreq(1));
-    s = status();
-    CHECK(s.hold_frames == 1 && s.hold_passes == 2 && s.tx_loaded == 3);
-    /* A held frame loaded, and the one behind it held in turn: each counted. */
-    port_reset(); stub_reset();
-    bring_up();
-    mcp2515_port_service(0);
-    CHECK(send(0x3FE, false) == ESP_OK);
-    CHECK(send(0x3FE, false) == ESP_OK);
-    CHECK(send(0x3FE, false) == ESP_OK);
-    mcp2515_port_service(1);
-    CHECK(status().hold_frames == 1);
+    int order[3];
+    CHECK(rts_order(from, order, 3) == 1 && order[0] == 0);
+    CHECK(buf_id(0) == 0x3 && !chip_txreq(2) && buf_id(2) == 0x1);
+    chip_tx_complete(1);
+    CHECK(send(0x4, false) == ESP_OK);
+    from = stub_log_n;
+    mcp2515_port_service(4);
+    CHECK(rts_order(from, order, 3) == 0);
+    CHECK(!chip_txreq(2) && !chip_txreq(1) && chip_txreq(0));
+    CHECK(status().tx_ring_used == 1 && status().tx_buffers_busy == 1);
+    mcp2515_port_service(5);            /* still waiting: still nothing */
+    CHECK(status().tx_ring_used == 1 && status().tx_loaded == 3);
     chip_tx_complete(0);
-    mcp2515_port_service(2);
-    s = status();
-    CHECK(s.tx_loaded == 2 && s.tx_ring_used == 1 && s.hold_frames == 2);
+    mcp2515_port_service(6);
+    CHECK(buf_id(2) == 0x4 && chip_txreq(2) && status().tx_ring_used == 0);
+    /* With 2 waiting and two frames in the ring, 1 and 0 take them in send
+     * order, in one pass. */
+    CHECK(send(0x5, false) == ESP_OK && send(0x6, false) == ESP_OK);
+    mcp2515_port_service(7);
+    CHECK(buf_id(1) == 0x5 && buf_id(0) == 0x6 && chip_txreq(1) && chip_txreq(0));
 }
 
-/* M7: an abandoned frame holds its identifier until its outcome is known. */
-static void case_hold_through_abort(void)
+/* M7: a buffer whose frame is being abandoned (M8) is not free until its
+ * outcome is read, so nothing is requested above it meanwhile. */
+static void case_abandoned_not_free(void)
 {
     stub_xfer_us = 0;               /* the clock moves only as the case says */
     bring_up();
     mcp2515_port_service(0);
-    CHECK(send(0x10, false) == ESP_OK);
+    for (int i = 0; i < 3; i++) CHECK(send(0x10 + i, false) == ESP_OK);
     mcp2515_port_service(0);
-    mcp2515_port_service(101);
-    CHECK(send(0x10, false) == ESP_OK);     /* stamped 101 */
-    mcp2515_port_service(101);              /* abort placed at the first, the second held */
-    CHECK(!chip_txreq(0) && !chip_txreq(1) && status().tx_ring_used == 1);
+    chip_tx_complete(2);
+    chip_tx_complete(1);
+    mcp2515_port_service(50);       /* 2 and 1 booked free; 0 waits */
+    mcp2515_port_service(101);      /* 0 past the bound: abandoned */
+    CHECK(s_buf[0].aborting && !chip_txreq(0));
+    CHECK(send(0x20, false) == ESP_OK);     /* stamped 101 */
     stub_us += 399;
-    mcp2515_port_service(102);
-    CHECK(!chip_txreq(1) && status().tx_ring_used == 1);
+    mcp2515_port_service(102);      /* inside the resolve time */
+    CHECK(!chip_txreq(2) && !chip_txreq(1) && status().tx_ring_used == 1);
     stub_us += 1;
-    mcp2515_port_service(103);
+    mcp2515_port_service(103);      /* the outcome read: failed; then 2 */
     CHECK(status().tx_failed == 1);
-    CHECK(chip_txreq(0) || chip_txreq(1));
-    CHECK(status().tx_ring_used == 0 && status().hold_frames == 1);
-}
-
-/* M7: a held frame that ages at the head is counted all the same, on the
- * first pass the hold stopped it; the next head starts clean. */
-static void case_hold_aged(void)
-{
-    stub_xfer_us = 0;               /* the clock moves only as the case says */
-    bring_up();
-    mcp2515_port_service(0);
-    CHECK(send(0x10, false) == ESP_OK);
-    CHECK(send(0x10, false) == ESP_OK);
-    mcp2515_port_service(0);                /* the first loaded, the second held */
-    mcp2515_port_status_t s = status();
-    CHECK(s.tx_loaded == 1 && s.hold_passes == 1 && s.hold_frames == 1);
-    mcp2515_port_service(101);              /* the first abandoned, the second aged */
-    s = status();
-    CHECK(s.tx_aged == 1 && s.tx_ring_used == 0 && s.hold_frames == 1);
-    CHECK(send(0x10, false) == ESP_OK);     /* held by the abandoned frame */
-    mcp2515_port_service(101);
-    s = status();
-    CHECK(s.tx_ring_used == 1 && s.hold_frames == 2 && s.tx_loaded == 1);
+    CHECK(buf_id(2) == 0x20 && chip_txreq(2) && status().tx_ring_used == 0);
 }
 
 /* The refill loads no buffer the settle step has not booked: a completion
@@ -755,7 +770,7 @@ static void complete_after_first_status(uint8_t ins)
 {
     if (ins == I_STATUS && s_complete_on_status-- == 1)
     {
-        chip_tx_complete(0);
+        chip_tx_complete(2);
     }
 }
 
@@ -772,11 +787,16 @@ static void case_refill_after_booking(void)
     stub_after_xfer = complete_after_first_status;
     mcp2515_port_service(2);
     stub_after_xfer = NULL;
-    /* Buffer 0's frame completed after the pass's status read: not loaded over. */
-    CHECK(buf_id(0) == 0x1 && buf_id(1) == 0x2 && buf_id(2) == 0x3);
+    /* Buffer 2's frame completed after the pass's status read: not loaded
+     * over; 1 and 0 below it loaded. */
+    CHECK(buf_id(2) == 0x1 && buf_id(1) == 0x2 && buf_id(0) == 0x3);
     CHECK(status().tx_ring_used == 1);
-    mcp2515_port_service(3);
-    CHECK(buf_id(0) == 0x4 && chip_txreq(0) && status().tx_ring_used == 0);
+    mcp2515_port_service(3);        /* 2 booked; 0 waits, so nothing yet */
+    CHECK(status().tx_ring_used == 1 && status().tx_buffers_busy == 2);
+    chip_tx_complete(1);
+    chip_tx_complete(0);
+    mcp2515_port_service(4);
+    CHECK(buf_id(2) == 0x4 && chip_txreq(2) && status().tx_ring_used == 0);
 }
 
 /* ------------------------------------------------ M8: the age bound -- */
@@ -827,19 +847,20 @@ static void case_abort_failed(void)
     mcp2515_port_service(0);
     CHECK(send(0x10, false) == ESP_OK);
     mcp2515_port_service(0);
-    CHECK(chip_txreq(0));
+    CHECK(chip_txreq(2));
     mcp2515_port_service(100);
-    CHECK(chip_txreq(0));           /* not past the bound yet */
-    const int n = stub_count(I_MODIFY, 0x30);
+    CHECK(chip_txreq(2));           /* not past the bound yet */
+    const int n = stub_count(I_MODIFY, 0x50);
     mcp2515_port_service(101);
-    CHECK(!chip_txreq(0) && stub_count(I_MODIFY, 0x30) == n + 1);
+    CHECK(!chip_txreq(2) && stub_count(I_MODIFY, 0x50) == n + 1);
     mcp2515_port_status_t s = status();
     CHECK(s.tx_failed == 0 && s.tx_late == 0 && s.tx_buffers_busy == 1);
-    /* Inside the resolve time: no decision, the buffer not loaded. */
+    /* Inside the resolve time: no decision, the buffer not loaded; buffer
+     * 1, below it, may be. */
     CHECK(send(0x20, false) == ESP_OK);
     stub_us += 399;
     mcp2515_port_service(102);
-    CHECK(status().tx_failed == 0 && buf_id(0) == 0x10);
+    CHECK(status().tx_failed == 0 && buf_id(2) == 0x10);
     CHECK(chip_txreq(1) && buf_id(1) == 0x20);
     stub_us += 1;
     mcp2515_port_service(103);
@@ -854,12 +875,12 @@ static void case_abort_late(void)
     CHECK(send(0x10, false) == ESP_OK);
     mcp2515_port_service(0);
     mcp2515_port_service(101);
-    chip_reg[R_CANINTF_] |= 0x04;   /* it was on the wire: TX0IF */
+    chip_reg[R_CANINTF_] |= 0x10;   /* it was on the wire: TX2IF */
     stub_us += 400;
     mcp2515_port_service(102);
     mcp2515_port_status_t s = status();
     CHECK(s.tx_late == 1 && s.tx_failed == 0 && s.tx_buffers_busy == 0);
-    CHECK((chip_reg[R_CANINTF_] & 0x04) == 0);
+    CHECK((chip_reg[R_CANINTF_] & 0x10) == 0);
 }
 
 /* The outcome is read fresh when it becomes certain, not from the pass's
@@ -869,7 +890,7 @@ static void tx0if_after_first_status(uint8_t ins)
 {
     if (ins == I_STATUS && s_late_on_status-- == 1)
     {
-        chip_reg[R_CANINTF_] |= 0x04;
+        chip_reg[R_CANINTF_] |= 0x10;   /* TX2IF */
     }
 }
 
@@ -930,7 +951,7 @@ static void case_unexplained(void)
     mcp2515_port_service(0);
     CHECK(send(0x10, false) == ESP_OK);
     mcp2515_port_service(0);
-    chip_tx_vanish(0);
+    chip_tx_vanish(2);
     mcp2515_port_service(1);
     mcp2515_port_status_t s = status();
     CHECK(s.tx_unexplained == 1 && s.tx_failed == 1 && s.tx_buffers_busy == 0);
@@ -1258,7 +1279,7 @@ static void case_ops_counts(void)
     CHECK(send(0x2, false) == ESP_ERR_TIMEOUT);
     CHECK(mcp2515_port_send(NULL) == ESP_ERR_INVALID_ARG);
     mcp2515_port_service(0);
-    chip_tx_vanish(0);
+    chip_tx_vanish(2);
     chip_reg[R_EFLG_] = 0x01;
     mcp2515_port_service(1);
     CHECK(send(0x3, false) == ESP_OK);
@@ -1458,7 +1479,7 @@ static void case_stop_interrupted(void)
     const esp_err_t e = mcp2515_port_restart_stop(1, &r);
 #if EXPECT_STOP
     CHECK(e == ESP_OK && !stub_hw_cs_low);
-    CHECK(r.abort_set && r.txreq == 0x1 && !chip_txreq(0));
+    CHECK(r.abort_set && r.txreq == 0x4 && !chip_txreq(2));
     CHECK((chip_reg[R_CANCTRL_] & 0xE0) == 0x00);
 #else
     CHECK(e == ESP_ERR_NOT_SUPPORTED);
@@ -1517,7 +1538,7 @@ static void case_stop_high_pins(void)
     mcp2515_port_service(0);
     can_port_restart_report_t r;
     CHECK(mcp2515_port_restart_stop(1, &r) == ESP_OK);
-    CHECK(r.txreq == 1 && r.abort_set && !chip_txreq(0) && stub_bad_writes == 0);
+    CHECK(r.txreq == 4 && r.abort_set && !chip_txreq(2) && stub_bad_writes == 0);
     CHECK((stub_iomux[35] & FUN_IE) != 0);
 #endif
 }
@@ -1532,10 +1553,10 @@ static void case_diagnostics(void)
     CHECK(send(0x1, false) == ESP_OK);
     CHECK(send(0x2, false) == ESP_OK);
     CHECK(send(0x1, false) == ESP_OK);
-    mcp2515_port_service(0);        /* 1 and 2 loaded; the second 1 held */
+    mcp2515_port_service(0);        /* in buffers 2, 1 and 0 */
     chip_tx_complete(1);
     mcp2515_port_service(1);        /* 2 completes first: an inversion */
-    chip_tx_complete(0);
+    chip_tx_complete(2);
     mcp2515_port_service(2);
     chip_tx_complete(0);
     mcp2515_port_service(3);
@@ -1543,17 +1564,18 @@ static void case_diagnostics(void)
     CHECK(mcp2515_port_witness_completions() == 3 && mcp2515_port_witness_multi_passes() == 0);
     const mcp2515_port_completion_t *w = mcp2515_port_witness();
     CHECK(w[0].id == 0x2 && w[0].load_seq == 1 && w[0].outcome == 'C' && w[0].buf == 1);
-    CHECK(w[1].id == 0x1 && w[1].load_seq == 0 && w[2].load_seq == 2);
+    CHECK(w[1].id == 0x1 && w[1].load_seq == 0 && w[1].buf == 2);
+    CHECK(w[2].load_seq == 2 && w[2].buf == 0);
     CHECK(mcp2515_port_witness_inversions() == 1 && mcp2515_port_witness_max_displacement() == 1);
     CHECK(mcp2515_port_witness_id_inversions() == 0 && mcp2515_port_witness_ids_tracked() == 2);
-    /* Loads with no other buffer requested: the first 1, and the second 1
-     * after both had completed; with one: 2, beside the first 1. */
-    CHECK(mcp2515_port_witness_busy_at_load(0) == 2 && mcp2515_port_witness_busy_at_load(1) == 1);
-    CHECK(mcp2515_port_witness_busy_at_load(3) == 0);
+    /* Loads with no other buffer requested, with one and with two: one
+     * each, as buffers 2, 1 and 0 were loaded in one pass. */
+    CHECK(mcp2515_port_witness_busy_at_load(0) == 1 && mcp2515_port_witness_busy_at_load(1) == 1);
+    CHECK(mcp2515_port_witness_busy_at_load(2) == 1 && mcp2515_port_witness_busy_at_load(3) == 0);
     /* Two in one pass: counted as unordered. */
     CHECK(send(0x5, false) == ESP_OK && send(0x6, false) == ESP_OK);
     mcp2515_port_service(4);
-    chip_tx_complete(0);
+    chip_tx_complete(2);
     chip_tx_complete(1);
     mcp2515_port_service(5);
     CHECK(mcp2515_port_witness_multi_passes() == 1);
@@ -1576,14 +1598,14 @@ static void case_diagnostics(void)
     mcp2515_port_service(0);
     CHECK(send(0x1, false) == ESP_OK);
     CHECK(send(0x2, false) == ESP_OK);
-    mcp2515_port_service(1);
-    chip_tx_complete(0);
+    mcp2515_port_service(1);        /* in buffers 2 and 1 */
+    chip_tx_complete(2);
     mcp2515_port_service(2);
     mcp2515_port_service(102);      /* buffer 1 past the bound: abort */
     CHECK(mcp2515_port_trace_count() == 4 && mcp2515_port_trace_passes() == 4);
     const mcp2515_port_tx_pass_t *p = mcp2515_port_trace();
     CHECK(p[1].loaded == 2 && p[1].ring == 2 && p[1].ms == 1);
-    CHECK(p[2].state[0] == 'C' && p[2].state[1] == 'B' && p[2].state[2] == '.');
+    CHECK(p[2].state[2] == 'C' && p[2].state[1] == 'B' && p[2].state[0] == '.');
     CHECK(p[3].state[1] == 'X' && p[3].aged == 0);
     CHECK(send(0x5, false) == ESP_OK);      /* stamped 102 */
     mcp2515_port_service(203);      /* aged at the head */
@@ -1619,9 +1641,9 @@ int main(void)
         { "send", case_send },
         { "send_stamp", case_send_stamp },
         { "load", case_load },
-        { "hold", case_hold },
-        { "hold_through_abort", case_hold_through_abort },
-        { "hold_aged", case_hold_aged },
+        { "load_order", case_load_order },
+        { "no_request_above_waiting", case_no_request_above_waiting },
+        { "abandoned_not_free", case_abandoned_not_free },
         { "refill_after_booking", case_refill_after_booking },
         { "age_at_head", case_age_at_head },
         { "age_no_buffer_free", case_age_no_buffer_free },

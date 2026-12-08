@@ -107,8 +107,9 @@
 #define RX_ROUNDS_MAX   8u      /* receive rounds per service pass (M6) */
 
 /*
- * M8: after TXREQ is cleared, a frame already on the wire completes (p16
- * s3.6 note 1), so the outcome is certain only after the longest stuffed
+ * M8: after TXREQ is cleared, a frame already on the wire completes, or
+ * fails and is not retried (p16 s3.6 note 1), so the outcome is certain
+ * only after the longest stuffed
  * extended 8-byte frame (about 160 bits), an error frame and the interframe
  * space (about 23): 183 bit times, 366 us at 500 kbit/s. The margin covers
  * the SPI read of TXnIF; 400 us at 500 kbit/s, as the interposer's driver
@@ -169,15 +170,14 @@ static uint32_t ring_clear(ring_t *r)
 
 /* ------------------------------------------------------- the state -- */
 
-/* Each transmit buffer, as the port knows it. */
+/* Each transmit buffer, as the port knows it. A buffer is free (M7) only
+ * while `busy` is clear: an abandoned one stays busy until its outcome is
+ * read (M8). */
 typedef struct {
     bool busy;          /* loaded, outcome not yet booked */
     bool aborting;      /* TXREQ cleared by the port, outcome not yet known (M8) */
-    bool holds;         /* holds its identifier (M7) until the outcome is known */
     uint32_t queued_at; /* the frame's stamp from the ring, not the load time (M8) */
     uint32_t abort_us;  /* when TXREQ was cleared */
-    uint32_t id;
-    bool ext;
 } txbuf_t;
 
 static mcp2515_port_config_t s_cfg;
@@ -194,7 +194,6 @@ static ring_t s_tx;
 static uint32_t s_now_ms;       /* the last service pass's clock (M5) */
 static uint32_t s_clock_ms;     /* mcp2515_port_clock(), for the op's service */
 static txbuf_t s_buf[3];
-static bool s_head_deferred;    /* the ring's head has been held, and counted in hold_frames */
 static uint8_t s_eflg;          /* as the last service read it */
 static uint8_t s_last_eflg;     /* the last value counted, overrun flags masked */
 static bool s_bus_off;
@@ -462,7 +461,6 @@ esp_err_t mcp2515_port_setup(const mcp2515_port_config_t *cfg)
 static void buffers_forget(void)
 {
     memset(s_buf, 0, sizeof s_buf);
-    s_head_deferred = false;
 }
 
 esp_err_t mcp2515_port_up(void)
@@ -558,13 +556,14 @@ esp_err_t mcp2515_port_down(void)
     {
         return ESP_OK;
     }
-    /* M4: the abort first, because the chip changes mode only once no
-     * transmission is pending (DS20001801J s10.0). A frame already on the
-     * wire completes, or fails and is not retried, within the mode wait at
-     * every bit rate: 183 bit times (RESOLVE_BITS) are 1.5 ms at 125 kbit/s,
-     * and the wait is MODE_POLLS x MODE_POLL_US, 4 ms. The mode bits are not
-     * in the mask. ABAT stays set until the next bring-up's SPI reset clears
-     * it (M3). */
+    /* M4: the abort first. It clears the transmit requests of the frames
+     * that wait, so that none stays set in configuration mode, and so that
+     * the mode change does not depend on how a chip treats waiting requests
+     * (VALIDATION.md M4, C17). A frame already on the wire completes, or
+     * fails and is not retried, within the mode wait at every bit rate: 183
+     * bit times (RESOLVE_BITS) are 1.5 ms at 125 kbit/s, and the wait is
+     * MODE_POLLS x MODE_POLL_US, 4 ms. The mode bits are not in the mask.
+     * ABAT stays set until the next bring-up's SPI reset clears it (M3). */
     modify_reg(REG_CANCTRL, CANCTRL_ABAT, CANCTRL_ABAT);
     const bool config = chip_mode(MODE_CONFIG);
     s_cnt.rx_discarded_teardown += ring_clear(&s_rx);
@@ -767,19 +766,6 @@ static void load(int n, const twai_message_t *m)
 #endif
 }
 
-/* True if a transmit buffer holds this identifier (M7). */
-static bool id_held(uint32_t id, bool ext)
-{
-    for (int n = 0; n < 3; n++)
-    {
-        if (s_buf[n].holds && s_buf[n].id == id && s_buf[n].ext == ext)
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 #if defined(MCP2515_PORT_ORDER_WITNESS) && MCP2515_PORT_ORDER_WITNESS
 /* The whole-run order figures for one completion, every completion
  * included, past the stored window too. */
@@ -863,8 +849,7 @@ static void witness(int n, uint8_t oc, uint8_t *in_pass)
 #endif
 
 /*
- * M8: discard the frames at the head of the ring past the bound, in place,
- * since the hold (M7) decides about the head without moving it. Returns how
+ * M8: discard the frames at the head of the ring past the bound. Returns how
  * many it discarded.
  */
 static uint16_t age_head(void)
@@ -879,17 +864,14 @@ static uint16_t age_head(void)
         }
         ring_pop(&s_tx, NULL);
         s_cnt.tx_aged++;
-        /* Counted in hold_frames already if the hold stopped it (M7); the
-         * next head starts clean. */
-        s_head_deferred = false;
         aged++;
     }
 }
 
 /*
  * Settle each transmit buffer's outcome (M8), discard the stale frames at
- * the head of the ring (M8), then load free buffers from the head in order
- * (M7).
+ * the head of the ring (M8), then load free buffers from the head of the
+ * ring by the load rule (M7).
  */
 static void drain_tx(void)
 {
@@ -916,8 +898,9 @@ static void drain_tx(void)
         if (b->aborting)
         {
             /* M8: TXREQ was cleared, and a frame already on the wire
-             * completes, so the outcome is certain only after the resolve
-             * time. Until then the buffer stays unloaded. */
+             * completes, or fails and is not retried, so the outcome is
+             * certain only after the resolve time. Until then the buffer
+             * stays unloaded. */
             if ((uint32_t)(now_us() - b->abort_us) < s_resolve_us)
             {
                 TXTRACE(n, 'W');
@@ -939,8 +922,7 @@ static void drain_tx(void)
             }
             modify_reg(REG_CANINTF, (uint8_t)(INTF_TX0IF << n), 0x00);
             b->aborting = false;
-            b->busy = false;
-            b->holds = false;   /* M7: released only once the outcome is known */
+            b->busy = false;    /* M7: free only once the outcome is read */
             continue;
         }
 
@@ -980,7 +962,6 @@ static void drain_tx(void)
             }
             modify_reg(REG_CANINTF, (uint8_t)(INTF_TX0IF << n), 0x00);
             b->busy = false;
-            b->holds = false;
         }
     }
 
@@ -995,60 +976,41 @@ static void drain_tx(void)
 #endif
     }
 
-    for (int n = 0; n < 3; n++)
+    /*
+     * M7, THE LOAD RULE (errata DS80000179H item 1): a buffer is requested
+     * only while every lower-numbered buffer is free, and the highest such
+     * buffer first. With TXP equal the chip sends the highest-numbered
+     * waiting buffer first, so each request goes below every frame that
+     * waits: the port never requests a buffer above one that waits, and
+     * frames leave in load order. The free buffers that may be requested are
+     * those below the lowest busy one. Free means booked by the loop above:
+     * a frame that completed after `st` stays busy until the next pass, and
+     * an abandoned one until its outcome is read (M8). So the port's own
+     * view decides, with no fresh status read: a buffer the port counts
+     * free has TXREQ clear.
+     */
+    int low = 0;
+    while (low < 3 && !s_buf[low].busy)
+    {
+        low++;
+    }
+    for (int n = low - 1; n >= 0; n--)
     {
         if (s_tx.used == 0)
         {
             break;
         }
-        txbuf_t *b = &s_buf[n];
-        if (b->aborting)
-        {
-            continue;
-        }
-        /* Only a buffer the loop above has booked: one still busy was found
-         * busy in `st`, and the fresh read below could see it complete since,
-         * and load over a completion never booked. */
-        if (b->busy)
-        {
-            continue;
-        }
-        const uint8_t st_now = read_status();
-        if (st_now & busy[n])
-        {
-            continue;
-        }
-
         /* The head is fresh: age_head() ran this pass, and every frame
          * behind it was stamped no earlier (M5). */
-        const slot_t *head = ring_peek(&s_tx);
-        if (head == NULL)
-        {
-            break;
-        }
-
-        /* M7, THE SAME-IDENTIFIER HOLD: the head stays, and nothing behind
-         * it is loaded, while its identifier is in a buffer. A frame counts
-         * in hold_frames on the first pass the hold stops it, whether it is
-         * later loaded or aged (M7, M9). */
-        if (id_held(head->m.identifier, head->m.extd != 0))
-        {
-            s_cnt.hold_passes++;
-            if (!s_head_deferred)
-            {
-                s_cnt.hold_frames++;
-                s_head_deferred = true;
-            }
-            break;
-        }
-
         slot_t f;
         ring_pop(&s_tx, &f);
-        s_head_deferred = false;    /* the next head starts clean */
+        txbuf_t *b = &s_buf[n];
 #if defined(MCP2515_PORT_ORDER_WITNESS) && MCP2515_PORT_ORDER_WITNESS
         {
             /* The other buffers holding a requested frame now, from the
-             * chip's view; and those loaded in an earlier pass. */
+             * chip's view; and those loaded in an earlier pass. The status
+             * read is the witness's own. */
+            const uint8_t st_now = read_status();
             uint8_t others = 0;
             uint8_t older = 0;
             for (int k = 0; k < 3; k++)
@@ -1077,9 +1039,6 @@ static void drain_tx(void)
         load(n, &f.m);
         b->busy = true;
         b->queued_at = f.t_ms;      /* M8: the queue stamp, not now */
-        b->holds = true;
-        b->id = f.m.identifier;
-        b->ext = f.m.extd != 0;
 #if defined(MCP2515_PORT_TX_TRACE) && MCP2515_PORT_TX_TRACE
         pass.loaded++;
 #endif

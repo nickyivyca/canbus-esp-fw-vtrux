@@ -133,7 +133,8 @@ esp_err_t mcp2515_port_receive(twai_message_t *out);
  * Service (M6), on every pass of the project's loop, with its clock in
  * milliseconds. Non-blocking: the receive buffers while INT is low, for at
  * most 8 rounds; each transmit buffer's outcome settled and free buffers
- * loaded from the ring in order (M7, M8); the error flags, the counters and
+ * loaded from the ring by the load rule, so frames leave in the order they
+ * were sent (M7, M8); the error flags, the counters and
  * bus-off (M9, M10). Nothing while the port is down.
  */
 void mcp2515_port_service(uint32_t now_ms);
@@ -177,10 +178,6 @@ typedef struct {
     uint32_t tx_failed;         /* abandoned in a buffer and not sent, unexplained ones included */
     uint32_t tx_late;           /* abandoned in a buffer and sent after all */
     uint32_t tx_unexplained;    /* a buffer found idle, not abandoned, TXnIF clear */
-    /* M7 */
-    uint32_t hold_passes;       /* service passes in which the hold stopped the loading */
-    uint32_t hold_frames;       /* frames the hold stopped at least once, each
-                                 * counted on the first pass that stops it */
     uint32_t bus_errors;        /* changes of the error flags, the overrun flags apart */
     uint32_t bus_off_entries;
     uint32_t rx_discarded_teardown; /* frames the receive ring held at a teardown (M4) */
@@ -267,7 +264,7 @@ uint32_t mcp2515_port_trace_passes(void);    /* every pass, stored or not */
  * shared/tools R20). The port's own record of the order it saw frames
  * complete in, beside a capture of what arrived, so a capture's drop or
  * reorder is not taken for the port's. It keeps its own copy of each loaded
- * frame's identifier, not the hold's (M7), so it does not vouch for itself.
+ * frame's identifier; the port keeps none.
  * It stops when full and never wraps; the whole-run figures cover every
  * completion. Completions found in one pass are unordered among themselves
  * (the same pass number). Static storage, one port.

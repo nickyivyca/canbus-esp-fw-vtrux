@@ -221,8 +221,15 @@ typedef enum {
 void mcp_fake_set_tiebreak(mcp_fake_tiebreak_t t);
 /* TXREQ set on a buffer while another buffer holds a frame of the same
  * identifier: its TXREQ set, or its frame on the wire after its TXREQ was
- * cleared. The port's hold keeps it 0. */
+ * cleared. M7's load rule (2026-12-05) deleted the hold that kept it 0. */
 uint32_t mcp_fake_same_id_coresident(void);
+/* TXREQ set on a buffer while a lower-numbered buffer is not free: its TXREQ
+ * set, or its frame on the wire after its TXREQ was cleared (errata
+ * DS80000179H item 1: such a request can corrupt a buffer; counted here, not
+ * modelled). Buffers one RTS requests together do not count against each
+ * other: that is the errata's own workaround. A request while ABAT stays set
+ * is not counted: it is aborted at once. M7's load rule keeps it 0. */
+uint32_t mcp_fake_requests_above_pending(void);
 /* Starts of transmission chosen among pending buffers whose TXP differ.
  * The port leaves every TXP equal and keeps it 0. */
 uint32_t mcp_fake_txp_unequal_choices(void);

@@ -162,30 +162,20 @@ MUTANTS = [
     # The replacements keep every variable and function in use: -Werror
     # would refuse an unused one, and a mutant that does not build counts
     # for nothing.
-    ("no same-identifier hold", MP,
-     "        if (id_held(head->m.identifier, head->m.extd != 0))",
-     "        if (id_held(head->m.identifier, head->m.extd != 0) && 0)"),
-    ("hold ignores the format", MP, " && s_buf[n].ext == ext", " && (ext || !ext)"),
-    ("identifier released at the abort", MP,
-     "                b->aborting = true;\n", "                b->aborting = true;\n                b->holds = false;\n"),
-    ("held frames not counted", MP, "                s_cnt.hold_frames++;\n", ""),
-    ("held frame counted on every pass", MP,
-     "            if (!s_head_deferred)\n", "            if (1)\n"),
-    ("held frame counted only at load", MP,
-     "            if (!s_head_deferred)\n            {\n                s_cnt.hold_frames++;\n                s_head_deferred = true;\n            }",
-     "            s_head_deferred = true;"),
-    ("held head carried to the next frame at load", MP,
-     "        s_head_deferred = false;    /* the next head starts clean */\n", ""),
-    ("aged head's hold carried to the next frame", MP,
-     "         * next head starts clean. */\n        s_head_deferred = false;\n",
-     "         * next head starts clean. */\n"),
-    ("hold passes not counted", MP, "            s_cnt.hold_passes++;\n", ""),
-    ("hold tries every buffer", MP,
-     "                s_head_deferred = true;\n            }\n            break;",
-     "                s_head_deferred = true;\n            }\n            continue;"),
-    ("loads over a buffer not booked", MP,
-     "        if (b->busy)\n        {\n            continue;\n        }\n        const uint8_t st_now",
-     "        const uint8_t st_now"),
+    # M7, the load rule (errata DS80000179H item 1).
+    ("loads from buffer 0 up", MP,
+     "    for (int n = low - 1; n >= 0; n--)", "    for (int n = 0; n < low; n++)"),
+    ("requests a buffer above a waiting one", MP,
+     "    while (low < 3 && !s_buf[low].busy)\n    {\n        low++;\n    }\n"
+     "    for (int n = low - 1; n >= 0; n--)\n    {\n",
+     "    low = 3;\n"
+     "    for (int n = low - 1; n >= 0; n--)\n    {\n"
+     "        if (s_buf[n].busy)\n        {\n            continue;\n        }\n"),
+    ("abandoned buffer free before its outcome", MP,
+     "    while (low < 3 && !s_buf[low].busy)",
+     "    while (low < 3 && (!s_buf[low].busy || s_buf[low].aborting))"),
+    ("one load per pass", MP,
+     "    for (int n = low - 1; n >= 0; n--)", "    for (int n = low - 1; n >= 0 && n == low - 1; n--)"),
     # M8: the age bound.
     ("bound from the load", MP, "        b->queued_at = f.t_ms;", "        b->queued_at = s_now_ms;"),
     ("head aged at the bound", MP,
