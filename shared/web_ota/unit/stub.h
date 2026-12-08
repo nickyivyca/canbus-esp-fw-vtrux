@@ -45,6 +45,7 @@ typedef struct
     esp_partition_t running, next;
     bool have_next;
     esp_err_t begin_ret, write_ret, end_ret, set_boot_ret;
+    bool begin_fails_after_record;  /* a failing begin makes its record and gives its handle first */
     size_t begin_size;
     int begins, open, aborts, ends, set_boots;
     size_t written;
@@ -56,14 +57,16 @@ typedef struct
     TickType_t timer_period;
     int timer_reload;
     TimerCallbackFunction_t timer_cb;
-    int timer_starts;
+    int timer_starts, timer_stops;
     int restarts;
 
     /* tasks */
     int tasks;
+    bool task_create_fails;     /* xTaskCreatePinnedToCore() fails */
     const char *task_name[STUB_MAX_TASKS];
     BaseType_t task_core[STUB_MAX_TASKS];
     TaskFunction_t task_fn[STUB_MAX_TASKS];
+    uint32_t task_stack[STUB_MAX_TASKS];
 
     /* the event group */
     int groups;

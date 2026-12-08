@@ -233,6 +233,12 @@ esp_err_t esp_ota_begin(const esp_partition_t *p, size_t size, esp_ota_handle_t 
     stub_log("esp_ota_begin 0x%zx", size);
     if (S.begin_ret != ESP_OK)
     {
+        if (S.begin_fails_after_record)
+        {
+            /* as ESP-IDF v5.4.2's esp_ota_begin() when its erase fails */
+            S.open = 1;
+            *out = 7;
+        }
         return S.begin_ret;
     }
     S.open = 1;
@@ -303,12 +309,18 @@ BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name, uint32_t
                                    void *arg, UBaseType_t prio, TaskHandle_t *out,
                                    BaseType_t core)
 {
-    (void)stack; (void)arg; (void)prio;
+    (void)arg; (void)prio;
+    if (S.task_create_fails)
+    {
+        stub_log("task %s not created", name);
+        return pdFALSE;
+    }
     if (S.tasks < STUB_MAX_TASKS)
     {
         S.task_name[S.tasks] = name;
         S.task_core[S.tasks] = core;
         S.task_fn[S.tasks] = fn;
+        S.task_stack[S.tasks] = stack;
     }
     S.tasks++;
     stub_log("task %s core=%d", name, (int)core);
@@ -344,6 +356,19 @@ BaseType_t xTimerStart(TimerHandle_t t, TickType_t wait)
     }
     S.timer_starts++;
     stub_log("timer_start");
+    return pdPASS;
+}
+
+BaseType_t xTimerStop(TimerHandle_t t, TickType_t wait)
+{
+    (void)wait;
+    if (t != &s_timer_obj)
+    {
+        stub_log("timer_stop on no timer");
+        return pdFALSE;
+    }
+    S.timer_stops++;
+    stub_log("timer_stop");
     return pdPASS;
 }
 

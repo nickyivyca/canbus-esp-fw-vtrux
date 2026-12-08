@@ -1,8 +1,8 @@
 /*
  * web_ota.c's unit tests (the implementor's; README.md): the server's start,
  * the hooks and the worked-out handler table (SPEC N5), the upload gate
- * (N6), the restart timer (N7, N8), the core (N9), and the upload's own
- * rules (W12, W13, W14, W16) on a few bodies. The file includes web_ota.c, so
+ * (N6), the restart timer (N7, N8), the core (N9), the upload's own
+ * rules (W12, W13, W14, W16) on a few bodies, and the restart gate (N15). The file includes web_ota.c, so
  * each case resets its statics. ota_health_report() is this file's, and logs.
  * Self-checks, not verification.
  */
@@ -31,6 +31,9 @@ static void reset(void)
     s_hook_n = 0;
     s_started = false;
     memset(&s_gate, 0, sizeof(s_gate));
+    memset(&s_rgate, 0, sizeof(s_rgate));
+    s_pending = PENDING_NONE;
+    s_pending_image = NULL;
 }
 
 /* ---- two hooks that log their calls and register their handlers ---- */
@@ -188,6 +191,7 @@ static void test_restart_timer_and_reboot(void)
     CHECK(S.restarts == 0);
     S.timer_cb(NULL);
     CHECK(S.restarts == 1);
+    CHECK(S.timer_stops == 0 && S.tasks == 0);  /* no restart gate: as before (N15) */
     /* the reboot endpoint: its reply, then the timer */
     S.log_len = 0;
     S.log[0] = 0;
@@ -265,6 +269,10 @@ static void test_upload_complete(void)
     CHECK(strcmp(S.status, "303 See Other") == 0);
     CHECK(stub_logged("resp_hdr Location: /"));
     CHECK(stub_before("esp_ota_set_boot_partition", "timer_start"));
+    /* no restart gate: the timer restarts, with nothing asked (N15) */
+    S.timer_cb(NULL);
+    CHECK(S.restarts == 1 && S.set_boots == 1 && S.timer_stops == 0 && S.tasks == 0);
+    CHECK(failed_calls == 0);
 }
 
 static void test_upload_without_gate(void)
@@ -387,6 +395,40 @@ static void test_failed_begin(void)
     CHECK(upload() == ESP_FAIL);
     CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
     CHECK(failed_calls == 1 && S.written == 0);
+    CHECK(S.aborts == 0);               /* no handle given, nothing to end */
+}
+
+static void test_failed_begin_frees_its_record(void)
+{
+    /* N11 item 1: a begin that fails after making its update record (v5.4.2,
+     * a failed erase) has that record ended too. */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    S.begin_ret = ESP_ERR_INVALID_ARG;
+    S.begin_fails_after_record = true;
+    CHECK(upload() == ESP_FAIL);
+    CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
+    CHECK(S.open == 0);
+    CHECK(S.aborts == 1);
+    CHECK(failed_calls == 1 && S.written == 0);
+}
+
+static void test_no_update_partition(void)
+{
+    /* N11 item 2: no update partition gives 500 and writes nothing; no
+     * assert (on the moved code the assert stops this binary here). */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    S.have_next = false;
+    CHECK(upload() == ESP_FAIL);
+    CHECK(S.err_code == HTTPD_500_INTERNAL_SERVER_ERROR);
+    CHECK(strcmp(S.body, "no OTA update partition") == 0);
+    CHECK(S.begins == 0 && S.written == 0 && S.open == 0);
+    CHECK(failed_calls == 1);
 }
 
 static void test_too_large(void)
@@ -399,6 +441,22 @@ static void test_too_large(void)
     CHECK(upload() == ESP_FAIL);
     CHECK(S.err_code == HTTPD_400_BAD_REQUEST);
     CHECK(S.begins == 0 && failed_calls == 1);
+    /* N11 item 3: the reply states the limit as applied, 2,000 KiB */
+    CHECK(strcmp(S.body, "File size must be less than 2000 KiB!") == 0);
+    CHECK(MAX_FILE_SIZE == 2000 * 1024);
+}
+
+static void test_at_the_limit(void)
+{
+    /* A body of exactly 2,000 KiB is within the limit. */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    body_len = 2000 * 1024;
+    upload();
+    CHECK(S.begins == 1);
+    CHECK(strcmp(S.body, "File size must be less than 2000 KiB!") != 0);
 }
 
 static void test_multipart_start_for_projects(void)
@@ -419,6 +477,219 @@ static void test_multipart_start_for_projects(void)
     CHECK(trailer == strlen("--" BOUNDARY "\r\n") + 4);
 }
 
+/* ---- the restart gate (N15) ---- */
+static int rgate_calls[2][2];               /* [cause][moment] */
+static web_ota_answer_t rgate_answer[2];    /* [moment] */
+static web_ota_answer_t rgate_fake(web_ota_restart_cause_t c, web_ota_restart_moment_t m)
+{
+    rgate_calls[c][m]++;
+    stub_log("restart gate cause=%d moment=%d", (int)c, (int)m);
+    return rgate_answer[m];
+}
+
+static void rgate_with(web_ota_answer_t requested, web_ota_answer_t now, bool body)
+{
+    memset(rgate_calls, 0, sizeof(rgate_calls));
+    rgate_answer[WEB_OTA_RESTART_REQUESTED] = requested;
+    rgate_answer[WEB_OTA_RESTART_NOW] = now;
+    const web_ota_restart_gate_t g = { .restart = rgate_fake,
+                                       .refused_body = body ? "project restart refusal" : NULL };
+    CHECK(web_ota_register_restart_gate(&g) == ESP_OK);
+}
+
+/* The 2 s timer fires; the task it starts, if any, runs. */
+static void fire(void)
+{
+    const int before = S.tasks;
+    S.timer_cb(NULL);
+    if (S.tasks > before)
+    {
+        S.task_fn[S.tasks - 1](NULL);
+    }
+}
+
+static esp_err_t reboot_request(void)
+{
+    httpd_req_t r = { .uri = "/system_reboot", .content_len = 0 };
+    return system_reboot.handler(&r);
+}
+
+static void test_restart_gate_registration(void)
+{
+    reset();
+    rgate_with(WEB_OTA_GO, WEB_OTA_GO, true);
+    CHECK(s_rgate.restart == rgate_fake);
+    CHECK(web_ota_register_restart_gate(NULL) == ESP_OK);
+    CHECK(s_rgate.restart == NULL);
+    web_ota_server_start();
+    const web_ota_restart_gate_t g = { .restart = rgate_fake };
+    CHECK(web_ota_register_restart_gate(&g) == ESP_ERR_INVALID_STATE);
+    CHECK(s_rgate.restart == NULL);
+}
+
+static void test_restart_gate_reboot(void)
+{
+    /* go ahead twice: the reply, the timer, then the task restarts */
+    reset();
+    rgate_with(WEB_OTA_GO, WEB_OTA_GO, true);
+    web_ota_set_core(1);
+    web_ota_server_start();
+    CHECK(reboot_request() == ESP_OK);
+    CHECK(rgate_calls[WEB_OTA_RESTART_REBOOT][WEB_OTA_RESTART_REQUESTED] == 1);
+    CHECK(strcmp(S.body, "Reboot scheduled (2 s); no configuration was saved.") == 0);
+    CHECK(stub_before("restart gate cause=1 moment=0", "resp_send"));
+    CHECK(S.timer_starts == 1 && S.restarts == 0);
+    fire();
+    CHECK(S.timer_stops == 1);
+    CHECK(S.tasks == 1 && strcmp(S.task_name[0], "web_ota_rst") == 0);
+    CHECK(S.task_core[0] == 1 && S.task_stack[0] == RESTART_TASK_STACK);
+    CHECK(rgate_calls[WEB_OTA_RESTART_REBOOT][WEB_OTA_RESTART_NOW] == 1);
+    CHECK(rgate_calls[WEB_OTA_RESTART_IMAGE][WEB_OTA_RESTART_NOW] == 0);
+    CHECK(S.restarts == 1 && S.set_boots == 0);
+    CHECK(stub_before("restart gate cause=1 moment=1", "esp_restart"));
+
+    /* refused when requested: 403 with the project's body, nothing restarts */
+    reset();
+    rgate_with(WEB_OTA_REFUSED, WEB_OTA_GO, true);
+    web_ota_server_start();
+    CHECK(reboot_request() == ESP_OK);
+    CHECK(S.err_code == HTTPD_403_FORBIDDEN && strcmp(S.body, "project restart refusal") == 0);
+    CHECK(S.timer_starts == 0 && S.restarts == 0);
+
+    /* a NULL body sends a generic one; any answer but go ahead refuses */
+    reset();
+    rgate_with(WEB_OTA_NO_ANSWER, WEB_OTA_GO, false);
+    web_ota_server_start();
+    CHECK(reboot_request() == ESP_OK);
+    CHECK(S.err_code == HTTPD_403_FORBIDDEN
+          && strcmp(S.body, "restart refused; nothing restarts") == 0);
+    CHECK(S.timer_starts == 0);
+
+    /* refused at the moment: nothing restarts, and the timer is stopped */
+    reset();
+    rgate_with(WEB_OTA_GO, WEB_OTA_REFUSED, true);
+    web_ota_server_start();
+    CHECK(reboot_request() == ESP_OK);
+    fire();
+    CHECK(rgate_calls[WEB_OTA_RESTART_REBOOT][WEB_OTA_RESTART_NOW] == 1);
+    CHECK(S.restarts == 0 && S.timer_stops == 1 && s_pending == PENDING_NONE);
+
+    /* the task does not start: nothing restarts */
+    reset();
+    rgate_with(WEB_OTA_GO, WEB_OTA_GO, true);
+    web_ota_server_start();
+    CHECK(reboot_request() == ESP_OK);
+    S.task_create_fails = true;
+    fire();
+    CHECK(S.restarts == 0 && s_pending == PENDING_NONE);
+    CHECK(rgate_calls[WEB_OTA_RESTART_REBOOT][WEB_OTA_RESTART_NOW] == 0);
+}
+
+static void test_restart_gate_image(void)
+{
+    /* go ahead twice: 303, and the boot partition only at the moment */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    rgate_with(WEB_OTA_GO, WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    CHECK(upload() == ESP_OK);
+    CHECK(rgate_calls[WEB_OTA_RESTART_IMAGE][WEB_OTA_RESTART_REQUESTED] == 1);
+    CHECK(stub_before("esp_ota_end", "restart gate cause=0 moment=0"));
+    CHECK(S.ends == 1 && S.open == 0 && S.written == 3000);
+    CHECK(S.set_boots == 0 && S.timer_starts == 1);
+    CHECK(strcmp(S.status, "303 See Other") == 0);
+    CHECK(failed_calls == 0);
+    fire();
+    CHECK(rgate_calls[WEB_OTA_RESTART_IMAGE][WEB_OTA_RESTART_NOW] == 1);
+    CHECK(S.set_boots == 1 && S.restarts == 1 && failed_calls == 0);
+    CHECK(stub_before("restart gate cause=0 moment=1", "esp_ota_set_boot_partition"));
+    CHECK(stub_before("esp_ota_set_boot_partition", "esp_restart"));
+
+    /* refused when requested: 403, the update ended, no boot partition,
+     * ota_failed(), nothing restarts */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    rgate_with(WEB_OTA_REFUSED, WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    CHECK(upload() == ESP_OK);
+    CHECK(S.err_code == HTTPD_403_FORBIDDEN && strcmp(S.body, "project restart refusal") == 0);
+    CHECK(S.ends == 1 && S.open == 0);
+    CHECK(S.set_boots == 0 && S.timer_starts == 0 && S.restarts == 0);
+    CHECK(failed_calls == 1);
+
+    /* refused at the moment: the running image stays the boot image,
+     * ota_failed(), nothing restarts */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    rgate_with(WEB_OTA_GO, WEB_OTA_REFUSED, true);
+    web_ota_server_start();
+    make_upload(3000);
+    CHECK(upload() == ESP_OK);
+    CHECK(failed_calls == 0);
+    fire();
+    CHECK(S.set_boots == 0 && S.restarts == 0 && failed_calls == 1);
+    CHECK(s_pending == PENDING_NONE && s_pending_image == NULL);
+
+    /* go ahead at the moment, but the boot partition is not set */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    rgate_with(WEB_OTA_GO, WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    CHECK(upload() == ESP_OK);
+    S.set_boot_ret = ESP_FAIL;
+    fire();
+    CHECK(S.set_boots == 1 && S.restarts == 0 && failed_calls == 1);
+
+    /* the task does not start */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    rgate_with(WEB_OTA_GO, WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    CHECK(upload() == ESP_OK);
+    S.task_create_fails = true;
+    fire();
+    CHECK(S.set_boots == 0 && S.restarts == 0 && failed_calls == 1);
+}
+
+static void test_restart_gate_causes(void)
+{
+    /* a reboot request while a new image waits: the image is asked */
+    reset();
+    gate_with(WEB_OTA_GO, true);
+    rgate_with(WEB_OTA_GO, WEB_OTA_GO, true);
+    web_ota_server_start();
+    make_upload(3000);
+    CHECK(upload() == ESP_OK);
+    CHECK(reboot_request() == ESP_OK);
+    fire();
+    CHECK(rgate_calls[WEB_OTA_RESTART_IMAGE][WEB_OTA_RESTART_NOW] == 1);
+    CHECK(rgate_calls[WEB_OTA_RESTART_REBOOT][WEB_OTA_RESTART_NOW] == 0);
+    CHECK(S.set_boots == 1 && S.restarts == 1);
+
+    /* a project's own restart after a reboot request: the reboot is asked */
+    reset();
+    rgate_with(WEB_OTA_GO, WEB_OTA_REFUSED, true);
+    web_ota_server_start();
+    CHECK(reboot_request() == ESP_OK);
+    web_ota_restart_later();
+    fire();
+    CHECK(rgate_calls[WEB_OTA_RESTART_REBOOT][WEB_OTA_RESTART_NOW] == 1);
+    CHECK(S.restarts == 0);
+
+    /* a project's own restart alone is not gated */
+    reset();
+    rgate_with(WEB_OTA_REFUSED, WEB_OTA_REFUSED, true);
+    web_ota_server_start();
+    web_ota_restart_later();
+    fire();
+    CHECK(S.restarts == 1 && S.tasks == 0 && S.timer_stops == 0);
+    CHECK(rgate_calls[0][0] + rgate_calls[0][1] + rgate_calls[1][0] + rgate_calls[1][1] == 0);
+}
+
 int main(void)
 {
     test_start_and_table();
@@ -435,8 +706,15 @@ int main(void)
     test_three_timeouts_do_not_drop();
     test_malformed_start();
     test_failed_begin();
+    test_failed_begin_frees_its_record();
+    test_no_update_partition();
     test_too_large();
+    test_at_the_limit();
     test_multipart_start_for_projects();
+    test_restart_gate_registration();
+    test_restart_gate_reboot();
+    test_restart_gate_image();
+    test_restart_gate_causes();
     printf("test_web_ota: %d checks, %d failed: %s\n", checks, failures, failures ? "FAIL" : "PASS");
     return failures ? 1 : 0;
 }

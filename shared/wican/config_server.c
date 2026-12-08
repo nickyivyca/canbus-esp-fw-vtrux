@@ -1429,7 +1429,7 @@ static void config_server_load_cfg(char *cfg)
 		goto config_error;
 	}
 	strcpy(device_config.sta_pass, key->valuestring);
-	ESP_LOGI(TAG, "device_config.sta_pass: %s", device_config.sta_pass);
+	ESP_LOGI(TAG, "device_config.sta_pass: (not logged, W17)");
 
 	key = cJSON_GetObjectItem(root,"can_datarate");
 	if(key == 0)
@@ -1474,7 +1474,7 @@ static void config_server_load_cfg(char *cfg)
 		goto config_error;
 	}
 	strcpy(device_config.ap_pass, key->valuestring);
-	ESP_LOGE(TAG, "device_config.ap_pass: %s", device_config.ap_pass);
+	ESP_LOGE(TAG, "device_config.ap_pass: (not logged, W17)");
 
 	key = cJSON_GetObjectItem(root,"protocol");
 	if(key == 0)
@@ -1498,7 +1498,7 @@ static void config_server_load_cfg(char *cfg)
 		goto config_error;
 	}
 	strcpy(device_config.ble_pass, key->valuestring);
-	ESP_LOGE(TAG, "device_config.ble_pass: %s", device_config.ble_pass);
+	ESP_LOGE(TAG, "device_config.ble_pass: (not logged, W17)");
 
 	key = cJSON_GetObjectItem(root,"sleep_status");
 	if(key == 0)
@@ -1557,7 +1557,7 @@ static void config_server_load_cfg(char *cfg)
 	}
 
 	strcpy(device_config.batt_alert_pass, key->valuestring);
-	ESP_LOGE(TAG, "device_config.batt_alert_pass: %s", device_config.batt_alert_pass);
+	ESP_LOGE(TAG, "device_config.batt_alert_pass: (not logged, W17)");
 	//*****
 
 	//*****
@@ -1634,7 +1634,7 @@ static void config_server_load_cfg(char *cfg)
 	}
 
 	strcpy(device_config.batt_mqtt_pass, key->valuestring);
-	ESP_LOGE(TAG, "device_config.batt_mqtt_pass: %s", device_config.batt_mqtt_pass);
+	ESP_LOGE(TAG, "device_config.batt_mqtt_pass: (not logged, W17)");
 	//*****
 
 	//*****
@@ -1702,7 +1702,7 @@ static void config_server_load_cfg(char *cfg)
 	}
 
 	strcpy(device_config.mqtt_pass, key->valuestring);
-	ESP_LOGE(TAG, "device_config.mqtt_pass: %s", device_config.mqtt_pass);
+	ESP_LOGE(TAG, "device_config.mqtt_pass: (not logged, W17)");
 	//*****
 
 	//*****
@@ -1996,6 +1996,39 @@ static web_ota_answer_t wican_gate_begin(void)
 }
 
 
+/*
+ * SPEC W17 (shared/web_ota N11 item 4): config.json for the start-up log,
+ * with every password left out. Each value whose key ends "_pass" -- the
+ * AP's, the STA's, BLE's, MQTT's and the battery alert's two -- is logged as
+ * "(not logged)". A file that does not parse is not logged at all, since it
+ * may hold one. Until W17 the whole file was logged at INFO, so a test-only
+ * build, which keeps INFO, printed every password at boot.
+ */
+static void config_server_log_config(const char *json)
+{
+	cJSON *root = cJSON_Parse(json);
+	if (root == NULL)
+	{
+		ESP_LOGI(TAG, "config.json: not JSON (%u bytes), not logged", (unsigned)strlen(json));
+		return;
+	}
+	for (cJSON *item = root->child; item != NULL; )
+	{
+		cJSON *next = item->next;
+		const size_t n = (item->string != NULL) ? strlen(item->string) : 0;
+		if (n >= 5 && strcmp(item->string + n - 5, "_pass") == 0)
+		{
+			cJSON_ReplaceItemInObjectCaseSensitive(root, item->string,
+			                                       cJSON_CreateString("(not logged)"));
+		}
+		item = next;
+	}
+	char *text = cJSON_PrintUnformatted(root);
+	ESP_LOGI(TAG, "config.json: %s", (text != NULL) ? text : "(no memory to print it)");
+	cJSON_free(text);
+	cJSON_Delete(root);
+}
+
 //static char* device_config = NULL;
 static uint8_t esp_spiffs_flag = 0;
 static httpd_handle_t config_server_init(void)
@@ -2097,7 +2130,7 @@ static httpd_handle_t config_server_init(void)
 		fread(device_config_file, sizeof(char), filesize, f);
 		device_config_file[filesize] = 0;
 		fseek(f, 0, SEEK_SET);
-		ESP_LOGI(TAG, "config.json: %s", device_config_file);
+		config_server_log_config(device_config_file);   /* W17: no password */
 		config_server_load_cfg(device_config_file);
 		
 		FILE* f1 = fopen(FS_MOUNT_POINT"/mqtt_canfilt.json", "r");
