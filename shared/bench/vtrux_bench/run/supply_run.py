@@ -105,7 +105,9 @@ RULES = {k: True for k in (
     "hello_masked", "cycles_after", "dirty_entry", "dirty_group",
     # the off run's checks (2026-12-06)
     "off_end", "end_not_pass", "end_stops", "case_on_env", "case_on_limits",
-    "off_identify")}
+    "off_identify",
+    # index.txt names the CaseOn checks that turned the output on (2026-12-08)
+    "case_on_named")}
 
 
 def config(settings):
@@ -191,6 +193,11 @@ class RunSupply:
         self.hello = None
         self.end_line = None
         self.journal = None
+        # an off run: which checks turned the output on (index.txt's line)
+        self._journal_at = {}         # CaseOn check -> journal offset at entry
+        self.turned_on_by = []        # CaseOn checks with an OUT1 of their own
+        self.turned_on_unknown = []   # CaseOn checks whose journal was not read
+        self.found_on = []            # checks whose end read found it on
 
     # ---- the calls --------------------------------------------------------
     def _call(self, at, what, fn):
@@ -279,6 +286,9 @@ class RunSupply:
             if not ok:
                 return "stop", "supply at %s: %s" % (at, r)
             if not r.get("on"):
+                if isinstance(getattr(check, "supply", "keep"), CaseOn):
+                    # where its own writes start in the holder's journal
+                    self._journal_at[name] = self._journal_size()
                 if self.dirty and RULES["off_identify"]:
                     by, self.dirty = self.dirty, None
                     return "identify", "after %s" % by
@@ -349,6 +359,7 @@ class RunSupply:
         at = "end %s" % name
         if isinstance(getattr(check, "supply", "keep"), CaseOn):
             self._mark(name)
+            self._case_on_done(name)
         ok, r = self._call(at, "read", self.client.live_read)
         if not ok:
             self._mark(name)
@@ -356,6 +367,7 @@ class RunSupply:
         if not r.get("on"):
             return "ok", ""
         self._mark(name)
+        self.found_on.append(name)
         seen = json.dumps(_reading(r), sort_keys=True)
         ok2, r2 = self._off(at)
         if not ok2:
@@ -363,6 +375,43 @@ class RunSupply:
                 "(%s), and the off failed: %s" % (at, seen, r2)
         return "on", ("supply on at the check's end in an off run (%s); "
                       "turned off and read back (DEVICES-SPEC K8)" % seen)
+
+    def _journal_size(self):
+        """The holder's journal's size now (bytes), or None if unreadable."""
+        try:
+            path = self.client.journal_path()
+            return os.path.getsize(path) if path else None
+        except CALL_ERRORS:
+            return None
+
+    def _case_on_done(self, name):
+        """At a CaseOn check's end in an off run: did it turn the output on?
+        An OUT1 command in the holder's journal since its entry names it in
+        turned_on_by; a journal that cannot be read, in turned_on_unknown
+        (index.txt's SUPPLY line, the charge-interposer reviewer's Q3,
+        2026-12-08)."""
+        if not RULES["case_on_named"]:
+            return
+        start = self._journal_at.pop(name, None)
+        try:
+            path = self.client.journal_path()
+            if start is None or not path:
+                raise OSError("no journal offset or path")
+            with open(path, "rb") as f:
+                f.seek(start)
+                lines = f.read().splitlines()
+        except CALL_ERRORS:
+            self.turned_on_unknown.append(name)
+            return
+        for ln in lines:
+            try:
+                e = json.loads(ln)
+            except ValueError:
+                continue
+            if isinstance(e, dict) and e.get("kind") == "command" and \
+                    e.get("command") == "OUT1":
+                self.turned_on_by.append(name)
+                return
 
     def _mark(self, name):
         self.dirty = name
@@ -483,7 +532,9 @@ class RunSupply:
         return {"plan": plan_dict(self.plan), "mode": "off" if self.plan.off
                 else "on", "text": self.plan.text(), "hello": self.hello,
                 "calls": self.calls, "end_line": self.end_line,
-                "journal": self.journal}
+                "journal": self.journal, "turned_on_by": self.turned_on_by,
+                "turned_on_unknown": self.turned_on_unknown,
+                "found_on_at_end": self.found_on}
 
 
 def check_refusal(outdir):

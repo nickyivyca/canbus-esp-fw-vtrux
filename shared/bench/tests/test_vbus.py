@@ -497,10 +497,232 @@ def test_fork_copy_rule():
     assert m._is_runner(101) and not m._is_runner(103), m.fork_copies
 
 
+FAKE_SS = os.path.join(SCRATCH, "_fake_ss_lines.py")    # not test_unattributed_void's
+with open(FAKE_SS, "w", encoding="utf-8", newline="\n") as _f:
+    _f.write("import sys\n"
+             "assert sys.argv[2:] == ['-H', '-uanpe'], sys.argv\n"
+             "sys.stdout.write(open(sys.argv[1]).read())\n")
+
+RUN_CMD = b"python3.13\0-m\0vtrux_bench.run\0run\0"
+
+
+class FakeHost:
+    """A made-up /proc and an ss that prints the lines given (the re-check,
+    2026-12-08). The runner is PID 100. A holder is a made-up process with
+    its parent, command line, environment, stat and socket fds; the ss line
+    names it on a port with an inode. sleep() stands for the re-check's
+    wait: it runs what was asked to happen in the meantime (the holder
+    lets go of its fds)."""
+
+    def __init__(self):
+        self.proc = os.path.join(SCRATCH, "_proc_%d" % time.monotonic_ns())
+        os.makedirs(self.proc)
+        self.lines_file = self.proc + ".ss"
+        self.lines = []
+        self.meanwhile = []
+        self.slept = []
+        self.mk(100, 1, RUN_CMD)
+
+    def mk(self, pid, ppid, cmd, env=(), fds=(), start=123456):
+        d = os.path.join(self.proc, str(pid))
+        os.makedirs(os.path.join(d, "fd"))
+        with open(os.path.join(d, "status"), "w", encoding="ascii") as f:
+            f.write("Name:\tx\nPid:\t%d\nPPid:\t%d\n" % (pid, ppid))
+        with open(os.path.join(d, "cmdline"), "wb") as f:
+            f.write(cmd)
+        with open(os.path.join(d, "environ"), "wb") as f:
+            f.write(b"".join(e.encode() + b"\0" for e in ("HOME=/h",) + tuple(env)))
+        with open(os.path.join(d, "stat"), "w", encoding="ascii") as f:
+            # a comm holding ") " (split after the last ')'), then field 22
+            f.write("%d (x) y) S %d %s %d 0 0\n" % (pid, ppid, " ".join(["0"] * 17), start))
+        for i, ino in enumerate(fds):
+            os.symlink("socket:[%d]" % ino, os.path.join(d, "fd", str(3 + i)))
+
+    def hold(self, pid, port, ino):
+        self.lines.append(
+            'UNCONN 0 0 0.0.0.0:%d 0.0.0.0:* users:(("x",pid=%d,fd=3)) '
+            'uid:1000 ino:%d sk:1 <->' % (port, pid, ino))
+
+    def let_go(self, pid):
+        """In the re-check's wait, pid closes every fd (it exec'd)."""
+        def go():
+            d = os.path.join(self.proc, str(pid), "fd")
+            for n in os.listdir(d):
+                os.unlink(os.path.join(d, n))
+        self.meanwhile.append(go)
+
+    def sleep(self, s):
+        self.slept.append(s)
+        for fn in self.meanwhile:
+            fn()
+
+    def monitor(self, alloc, token="tok-mine"):
+        with open(self.lines_file, "w") as f:
+            f.write("".join(ln + "\n" for ln in self.lines))
+        return VB.Monitor(alloc, token, ss=(PY, "-B", FAKE_SS, self.lines_file),
+                          runner_pids={100}, proc=self.proc, sleep=self.sleep)
+
+
+def test_recheck_let_go():
+    """The re-check, case (i) (the charge-interposer reviewer's Q2 ruling
+    (b), 2026-12-08): a holder without the token on an allocated port,
+    child of the runner, that has exec'd (another command line) and holds
+    none of the inodes ss gave for it at the re-check, about 0.05 s later.
+    It is recorded (recheck "gone", parent_is "runner") and does not make
+    the check VOID. Can-fail: no re-check, so it is VOID as before."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(201, 100, b"ss\0-H\0-uanpe\0", fds=[5001])
+    h.hold(201, port, 5001)
+    h.let_go(201)
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    d = rep["holders"].get("201", {})
+    assert rep["void"] is None and not rep["foreign_holders"], rep
+    assert d.get("recheck") == "gone" and d.get("parent_is") == "runner" \
+        and d.get("void") is False and rep["excused_holders"] == 1, rep
+    assert h.slept == [VB.RECHECK_S], h.slept
+
+
+def test_recheck_check_parent():
+    """The re-check, case (i) with the parent a process of the same check
+    (it carries the check's token): let go at the re-check, so recorded
+    (parent_is "check") and not VOID. Can-fail: only a runner PID counts as
+    the parent, so it is VOID."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(300, 100, b"sim\0", env=["%s=tok-mine" % VB.TOKEN_ENV])
+    h.mk(202, 300, b"date\0", fds=[5002])
+    h.hold(202, port, 5002)
+    h.let_go(202)
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    d = rep["holders"].get("202", {})
+    assert rep["void"] is None and d.get("parent_is") == "check" \
+        and d.get("recheck") == "gone", rep
+
+
+def test_recheck_still_held():
+    """The re-check, case (ii): a real holder, child of the runner, that
+    still holds the inode at the re-check: VOID, as before. Every field is
+    recorded: port, inodes, PPid, parent_is, command line, start time,
+    another check's token (none here; test_recheck_other_check has one),
+    the re-check's result. Can-fail: the inode not
+    looked at (only the parent), so it is not VOID; and with the fields
+    off, they are missing."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(203, 100, b"other-sim\0--x\0", fds=[7, 5003], start=987654)
+    h.hold(203, port, 5003)
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    d = rep["holders"].get("203", {})
+    assert rep["foreign_holders"] == {"203": port} and \
+        "held an allocated port" in (rep["void"] or ""), rep
+    want = {"port": port, "inodes": [5003], "ppid": 100, "parent_is": "runner",
+            "env_read": True, "cmdline": "other-sim --x", "start_time": 987654,
+            "other_token": None, "recheck": "held", "void": True}
+    assert d == want, d
+
+
+def test_recheck_foreign_parent():
+    """The re-check, case (iii): a holder that lets go of the inode by the
+    re-check but whose parent is neither a runner PID nor a process of the
+    check: VOID. Can-fail: the parent not looked at (only the inode), so it
+    is not VOID."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(555, 1, b"someone-else\0")
+    h.mk(204, 555, b"tool\0", fds=[5004])
+    h.hold(204, port, 5004)
+    h.let_go(204)
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    d = rep["holders"].get("204", {})
+    assert rep["foreign_holders"] == {"204": port} and d.get("recheck") == "gone" \
+        and d.get("parent_is") == "other" and d.get("void") is True, rep
+
+
+def test_recheck_other_check():
+    """The re-check, condition (3) (the tester's addition, 2026-12-08):
+    another check's process is a runner child too. One that carries
+    another check's token and lets go of the inode by the re-check (it
+    ended) is VOID. Can-fail: the other token not looked at, so it is not
+    VOID (test_same_allocation_void then passes or fails by timing)."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(208, 100, b"other-check-sim\0", env=["%s=tok-other" % VB.TOKEN_ENV],
+         fds=[5008])
+    h.hold(208, port, 5008)
+    h.let_go(208)
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    d = rep["holders"].get("208", {})
+    assert rep["foreign_holders"] == {"208": port} and d.get("recheck") == "gone" \
+        and d.get("other_token") == ["tok-other"] and d.get("void") is True, rep
+
+
+def test_recheck_gone_process():
+    """A holder whose process is gone by the re-check holds nothing
+    (recheck "gone"); with the runner as its parent it is not VOID. A
+    holder whose fds cannot be read (recheck "not read") is VOID. And
+    fd_inodes, start_time and tokens on the made-up /proc."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(205, 100, b"x\0", fds=[5005])
+    h.hold(205, port, 5005)
+    h.meanwhile.append(lambda: _remove(os.path.join(h.proc, "205")))
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    assert rep["void"] is None and rep["holders"]["205"]["recheck"] == "gone", rep
+    assert VB.fd_inodes(205, h.proc) == set() and VB.fd_inodes(100, h.proc) == set()
+    h.mk(206, 100, b"x\0", fds=[11, 12], start=42)
+    assert VB.fd_inodes(206, h.proc) == {11, 12}, VB.fd_inodes(206, h.proc)
+    assert VB.start_time(206, h.proc) == 42 and VB.start_time(999, h.proc) is None
+    assert VB.tokens(206, h.proc) == [] and VB.tokens(999, h.proc) is None
+    h2 = FakeHost()
+    h2.mk(207, 100, b"x\0", fds=[5007])
+    h2.hold(207, port, 5007)
+    os.chmod(os.path.join(h2.proc, "207", "fd"), 0)
+    try:
+        m2 = h2.monitor(a)
+        m2.attribute()
+        rep2 = m2.report()
+    finally:
+        os.chmod(os.path.join(h2.proc, "207", "fd"), 0o755)
+    assert rep2["holders"]["207"]["recheck"] == "not read" and \
+        rep2["foreign_holders"] == {"207": port}, rep2
+
+
+def _remove(path):
+    for root_, dirs, files in os.walk(path, topdown=False):
+        for n in files + dirs:
+            p = os.path.join(root_, n)
+            if os.path.islink(p) or os.path.isfile(p):
+                os.unlink(p)
+            else:
+                os.rmdir(p)
+    os.rmdir(path)
+
+
 TESTS = [test_slots_side_by_side, test_alloc_given, test_bound_refused, test_listen_refused,
          test_same_allocation_void, test_foreign_sender_void, test_foreign_holder_void,
          test_unattributed_void, test_parse_alloc, test_slots_need_alloc,
-         test_fork_copy_not_foreign, test_fork_copy_then_exec, test_fork_copy_rule]
+         test_fork_copy_not_foreign, test_fork_copy_then_exec, test_fork_copy_rule,
+         test_recheck_let_go, test_recheck_check_parent, test_recheck_still_held,
+         test_recheck_foreign_parent, test_recheck_other_check, test_recheck_gone_process]
 
 
 def _vb(name):
@@ -531,6 +753,12 @@ MUTANTS = [
     (_vb("fork_copy_rescan"), test_fork_copy_then_exec),
     (_vb("fork_copy_cmdline"), test_fork_copy_then_exec),
     (_vb("fork_copy_parent"), test_fork_copy_rule),
+    (_vb("holder_recheck"), test_recheck_let_go),
+    (_vb("recheck_parent_check"), test_recheck_check_parent),
+    (_vb("recheck_inode"), test_recheck_still_held),
+    (_vb("holder_fields"), test_recheck_still_held),
+    (_vb("recheck_parent"), test_recheck_foreign_parent),
+    (_vb("recheck_other_token"), test_recheck_other_check),
 ]
 
 

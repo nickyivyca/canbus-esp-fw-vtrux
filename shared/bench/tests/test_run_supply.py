@@ -897,6 +897,41 @@ def test_index_mode():
         check("supply: 12.00 V, 0.200 A" in text, text[:600])
 
 
+def test_index_case_on():
+    """index.txt's SUPPLY line in an off run whose CaseOn checks turned the
+    output on (the charge-interposer reviewer's Q3, 2026-12-08: the line
+    names them; "output off for the whole run" only when no check turned
+    it on). Check g/a turns it on and off itself; g/b is a CaseOn check
+    that never turns it on; g/c turns it on and leaves it on (ERROR, found
+    on at its end). The record names each. Can-fail: the CaseOn checks not
+    named, so the line still says off for the whole run."""
+    with Rig() as rig:
+        s = rig.suite([Group("g", [
+            chk("a", CASE_ON % (ROOT, CUT_END), supply=ON12),
+            chk("b", "print('no output on')", supply=ON12),
+            chk("c", CASE_ON % (ROOT, LEFT_ON), supply=ON12),
+            chk("d")], needs_lock=True)], supply=OFF)
+        eng, rec = rig.run(s)
+        v = verdicts(rec)
+        check(v.get("g/a") == "PASS" and v.get("g/b") == "PASS" and
+              v.get("g/c") == "ERROR", v)
+        sup = rec["supply"]
+        check(sup.get("turned_on_by") == ["g/a", "g/c"] and
+              sup.get("found_on_at_end") == ["g/c"] and
+              not sup.get("turned_on_unknown"), sup)
+        with open(os.path.join(eng.run_dir, "index.txt")) as f:
+            text = f.read()
+        want = ("SUPPLY: off between checks; turned on by 2 CaseOn check(s): "
+                "g/a, g/c; found on at the end of 1 check(s), turned off and "
+                "read back: g/c")
+        check(want in text and "off for the whole run" not in text, text[:900])
+    check(R.supply_off_line({"turned_on_unknown": ["g/x"]}) ==
+          "SUPPLY: off between checks; 1 CaseOn check(s) whose journal could "
+          "not be read: g/x", R.supply_off_line({"turned_on_unknown": ["g/x"]}))
+    check(R.supply_off_line({}) == "SUPPLY: output off for the whole run",
+          R.supply_off_line({}))
+
+
 def test_no_bench_no_supply():
     """A run that needs no bench makes no supply call and needs no plan."""
     with Rig() as rig:
@@ -918,7 +953,7 @@ TESTS = [test_need_plan, test_need_setting, test_settings_keys,
          test_end_fail_stays, test_end_stops, test_off_identify,
          test_case_on_limits,
          test_hello_masked,
-         test_index_mode, test_no_bench_no_supply]
+         test_index_mode, test_index_case_on, test_no_bench_no_supply]
 
 
 # ---- mutants: each test's rule switched off -----------------------------
@@ -977,6 +1012,7 @@ MUTANTS = {
     "test_case_on_limits": _rule("case_on_limits"),
     "test_hello_masked": _rule("hello_masked"),
     "test_index_mode": _set(R, "SUPPLY_LINE", False),
+    "test_index_case_on": _rule("case_on_named"),
     # the supply resolved and started for a run with no bench group
     "test_no_bench_no_supply": _set(E.Engine, "needs_bench", lambda self: True),
 }
