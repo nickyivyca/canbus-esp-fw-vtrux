@@ -722,6 +722,16 @@ k - 1 to them that are not on the wire. `crossInversions`,
 against the highest load that completed in an earlier pass (the
 charge-interposer reviewer's batch, 2026-12-08).
 
+**The OUTCOMES line follows it, always, zeros included:**
+`OUTCOMES (whole run): late=<n> failed=<n> unexplained=<n>`, mcp2515_port's
+`tx_late`, `tx_failed` and `tx_unexplained` from the last pass's status
+read. They are counts since boot, and `W` does not reset them. `failed`
+includes `unexplained`, and late plus failed is every abandoned frame. An
+abandoned frame's outcome is booked only after the resolve time, so a newer
+frame in a lower buffer can be booked before it, and the cross figures can
+count that. The LOSS line prints only when something dropped, so a late
+send alone shows only here (the charge-interposer reviewer, 2026-12-08).
+
 ### No HOLD line from mcp2515_port 2026.12.07.3
 
 Until that tag the dump had a line `HOLD: deferrals(passes)=<n>`, the

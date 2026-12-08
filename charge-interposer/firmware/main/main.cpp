@@ -879,6 +879,21 @@ static void witnessDump() {
                   ? "  *** per-id count is a LOWER BOUND: identifiers did "
                     "not fit the table ***"
                   : "");
+  // THE TRANSMIT OUTCOMES, printed always, zeros included: the status
+  // block's LOSS line prints only when something dropped, so a late send
+  // alone would not show there. An abandoned frame's outcome (late or
+  // failed) is booked only after the resolve time, and a newer frame in a
+  // lower buffer can be booked first, so a run with late=0 is the one whose
+  // cross figures carry no such booking (the charge-interposer reviewer,
+  // 2026-12-08). The port's whole-boot counts, from the last pass's status
+  // read (chargerSnapshot()): 'W' does not reset them. failed includes
+  // unexplained; late plus failed is every abandoned frame.
+  {
+    const mcp2515_port_status_t& out = chargerSnapshot();
+    INTP_PRINTF("  OUTCOMES (whole run): late=%lu failed=%lu unexplained=%lu\n",
+                (unsigned long)out.tx_late, (unsigned long)out.tx_failed,
+                (unsigned long)out.tx_unexplained);
+  }
   // No HOLD line from mcp2515_port 2026.12.07.3: SPEC M7's load rule keeps
   // the send order with no same-identifier hold, and its counters
   // hold_passes and hold_frames are gone (user, 2026-12-05).
