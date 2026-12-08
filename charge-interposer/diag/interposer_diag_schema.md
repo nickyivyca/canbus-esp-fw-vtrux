@@ -74,12 +74,11 @@ held:
 
 ...and neither controller is bus-off right now, and both started.
 
-**The board's own diagnostic frames do not count** toward that third item:
-neither the 8.2 status frames (tallied separately, and a status frame that
-cannot be sent is already visible by its absence) nor the 8.1 mirrors, which
-are not bridged traffic. Mirrors travel the same path toward the vehicle, so
-the firmware tells them apart by their 0xE1 source address -- the same
-premise the mirror scheme itself rests on.
+**A frame the vehicle-side controller reports failed counts** toward that
+third item, bridged or the board's own (the 8.2 status frames and the 8.1
+mirrors): the port cannot tell them apart. With retries on, a frame is
+reported failed only at a bus-off, where `bridge_ok` is clear anyway (spec
+8.2; user, 2026-12-04; until then the board's own frames did not count).
 
 **No schema bump for this.** The bit and its meaning -- "the bridge was
 healthy over the last interval" -- are unchanged; only the set of things
