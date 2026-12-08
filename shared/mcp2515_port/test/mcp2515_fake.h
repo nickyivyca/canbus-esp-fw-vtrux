@@ -135,6 +135,13 @@ typedef struct {
   mcp_fake_frame_t frame;      /* what went on the wire (the snapshot at SOF) */
   mcp_fake_tx_outcome_t outcome;
   bool final_attempt;          /* the buffer is free after it (TXREQ clear) */
+  /* NO_ACK only: the chip was error-passive (TEC 128 or more) when the
+   * attempt failed. Its error flag is then passive (recessive bits), so the
+   * frame is not destroyed, and a node that does not acknowledge, such as a
+   * listen-only witness, receives it whole. An error-active chip's flag is
+   * dominant and destroys it. On the X2: C17 run A heard 26 retries in
+   * 10 ms (2026-12-07); C9 heard every retry (2026-10-14). */
+  bool error_passive;
 } mcp_fake_wire_t;
 
 /* ---- life cycle and clock --------------------------------------------- */
@@ -299,8 +306,8 @@ void mcp_fake_set_refuse_modes(uint8_t mask);
  *   ATTEMPT   (default) the attempt on the wire, acknowledged or not; the
  *             buffers not yet sent keep TXREQ (C17 on silicon, 2026-12-05,
  *             bench_c17.txt of shared/mcp2515_port 6ea50fc0).
- *   ALL_SENT  no TXREQ set and no frame on the wire: s10.0 as SPEC M4 cites
- *             it. C17 contradicts it; kept so C17's expects can fail.
+ *   ALL_SENT  no TXREQ set and no frame on the wire: s10.0's literal
+ *             reading. C17 contradicts it; kept so C17's expects can fail.
  *   NONE      nothing: at once, a frame on the wire completes.
  * Entering normal or loopback mode from a mode that does not transmit while
  * a TXREQ is set was not measured: the fake prints a FAIL line naming
@@ -327,7 +334,8 @@ uint64_t mcp_fake_bus_off_recovery_ns(void);
 
 /* ---- M12: the abort-all bit ------------------------------------------- */
 /* CANCTRL ABAT 1 -> clears every TXREQ whose frame is not on the wire and
- * sets its ABTF. A frame on the wire completes. While ABAT stays set, a
+ * sets its ABTF. A frame on the wire completes, or fails and is not
+ * retried (SPEC M12). While ABAT stays set, a
  * TXREQ set is aborted at once. RESET clears it. These count the edges. */
 uint32_t mcp_fake_abat_sets(void);
 uint32_t mcp_fake_abat_aborts(void);        /* buffers ABAT aborted */
