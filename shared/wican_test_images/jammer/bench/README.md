@@ -1,0 +1,31 @@
+# jammer/bench/ -- NOT FOR VEHICLE
+
+The charge-interposer tester's bench checks of the WiCAN jammer, against
+`../../SPEC.md` W12 and W13: committed harness, each check with its
+can-fail (AGENTS.md "Spec, validation and verification"). The gen-inhibit
+tester reviewed the judges and bounds before the code (SPEC W4; its answer
+of 2026-12-06, (b) accepted with changes). Results go in the image's
+`VERIFICATION.md`, beside `../README.md`, once the first run is judged.
+
+| File | What |
+|---|---|
+| `wican_jammer_bench.py` | one check per process, run by shared/bench's chain runner as a `model.CaseOn(12, 0.2)` check of an off run: `jam-stop` (on `stop_a_only` and on `stop_b_only`), `jam-cap` and `jam-boot-silence` (on `jammer`); its docstring has every judge, bound and step. It powers the WiCAN through `VTRUX_SUPPLY`'s client, loads the build through `../../../test_image_tools/flash_row.py`, holds the X2 in its ROM download mode, and judges from CAN1's witness, the Kvaser (`../../../x2_test_images/slcan_spi/bench/witness.py`, with `jam_host.py`'s reply parser, both by path and unchanged). `--can-fail` judges the same record against a broken condition, which must FAIL |
+| `test_wican_jammer_bench.py` | its test, no hardware: the judges, and each check's whole run on a stand-in bench under a stand-in clock; `--mutants`, its can-fail, breaks one judge or step at a time in the source (30 mutants, loaded in memory) and each must make a test fail. Its folder is `<worktree>/scratch/wican-jammer-bench-tests/<pid>/`, removed at the end |
+
+## Running a check
+
+Through the charge-interposer bench suite, which gives each check its
+`Check.supply` and the build, in this order: `jam-stop` on `stop_a_only`,
+`jam-stop` on `stop_b_only`, then `jam-cap` and `jam-boot-silence` on
+`jammer`. So the WiCAN is never left on `stop_b_only`, which has no deadline
+timer. The release note names the WiCAN's image by the last banner's
+`elf=`. By hand, only inside a chain runner's check (it refuses without
+`VTRUX_SUPPLY`'s `case_on`):
+
+    python3.13 -B wican_jammer_bench.py --check <check> --build <row folder> \
+      --settings <local bench settings> --role "tester (charge-interposer)" \
+      --out <folder outside any git worktree> [--dev] [--can-fail]
+
+The build is an archived row (`../../../test_image_tools/archive.py`); a
+dev row needs `--dev`. The result is `<out>/result.json`, with the
+esptool and flash logs beside it.

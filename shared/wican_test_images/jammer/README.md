@@ -125,6 +125,7 @@ prints its own boot lines on the port before any image runs.
 | `dependencies.lock` | the Component Manager's lock: the board at its tag |
 | `main/` | the app; see `main/README.md` |
 | `test/` | the host test on fakes and its mutants; see `test/README.md` |
+| `bench/` | the bench checks (SPEC W13) and their test; see `bench/README.md` |
 | `.gitignore` | the build's own files |
 
 ## Building
@@ -138,8 +139,8 @@ build, for the builder's own bench work (SPEC W7):
       python3.13 -B -m vtrux_build build <variant>
 
 The image is `build/<variant>/<project name>.bin`. Archiving, pinning and
-flashing use the image tools in `../../x2_test_images/tools/`, once they
-take WiCAN images (not yet merged).
+flashing use the shared image tools in `../../test_image_tools/` (their
+`README.md`; image `wican_test_images/jammer`).
 
 ## Host test
 
@@ -147,13 +148,17 @@ take WiCAN images (not yet merged).
 
 ## Bench checks before a result rests on it (SPEC W13)
 
-Not run yet. Each judged from an independent witness on the WiCAN's CAN
-segment (the Kvaser), never from what was commanded; the gen-inhibit tester
-reviews them (SPEC W4):
+Written, not run yet: `bench/wican_jammer_bench.py` (its docstring has
+every judge and bound; the gen-inhibit tester reviewed them before the
+code, SPEC W4, 2026-12-06). Each is judged from an independent witness on
+the WiCAN's CAN segment (the Kvaser), never from what was commanded:
 
-- boot silence: no frame and no error frame from a reset to 5 s after the
-  banner;
-- stop (a) alone on `stop_a_only`, and stop (b) alone on `stop_b_only`:
-  the last error frame within the bound of the deadline (on the C3, stop
-  (b)'s overshoot measured, above);
-- the 30 s cap: a longer command capped, the last error frame by 30 s.
+- `jam-boot-silence` on `jammer`: no frame and no error frame from each of
+  three boots (one at power-on, two esptool resets) to 5 s after the image
+  is shown running;
+- `jam-stop` on `stop_a_only` and on `stop_b_only`: the last error frame
+  within 0.5 s of the deadline and none after, to deadline + 3 s; the DONE
+  line names the variant's stop (on the C3, stop (b)'s overshoot recorded,
+  above);
+- `jam-cap` on `jammer`: a 60 s command capped at 30 s, the last error frame
+  within 0.5 s of 30 s, DONE naming a deadline stop.
