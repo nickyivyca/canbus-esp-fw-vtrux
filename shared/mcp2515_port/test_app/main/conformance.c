@@ -428,7 +428,12 @@ static void c9(const mcpc_target_t *t, mcpc_rec_t *r) {
        "p47 s6.7: bus-off reachability is the open question");
   hex8(r, S, "TXB0CTRL.final", mcpc_read_reg(t, MCPR_TXB0CTRL), MCPC_DEFERRED,
        "TXREQ should still be set: the message is retried forever");
-  note_tags(t, r, S, "wire.delivered", MCPC_DATASHEET, "nothing is acknowledged, so nothing is delivered");
+  /* Not s6.2's "nothing delivered": an error-passive chip's flag does not
+   * destroy the frame, so a node that does not acknowledge receives every
+   * retry from TEC 128 on. The X2 gave a tag 0 per retry (2026-10-14,
+   * runs/step4_nohands_20261014T1730). */
+  note_tags(t, r, S, "wire.delivered", MCPC_MEASURED,
+            "X2 2026-10-14: an error-passive chip's unacknowledged retries reach a non-acknowledging node whole");
   t->set_acknowledged(t->ctx, true);
 }
 
@@ -691,6 +696,12 @@ static void c16(const mcpc_target_t *t, mcpc_rec_t *r) {
        "TXREQ clear once the attempt on the wire fails (silicon decides the flags)");
   hex8(r, S, "CANSTAT.mode", (uint8_t)(mcpc_read_reg(t, MCPR_CANSTAT) & MCPR_MODE_MASK), MCPC_RECALLED,
        "still normal: still acknowledging others");
+  /* The retries the witness heard while nothing acknowledged: those from
+   * TEC 128 on (error-passive; C9). Then the wire is cleared, so the last
+   * line holds only what came after acknowledgement returned. Until
+   * 2026-12-07 it was not, and the X2's line held these retries. */
+  note_tags(t, r, S, "wire.while-withheld", MCPC_UNKNOWN, "the retries from TEC 128 on, whole (C9)");
+  t->clear_wire(t->ctx);
   t->set_acknowledged(t->ctx, true);
   t->advance_us(t->ctx, ONE_FRAME_US * 3);
   note_tags(t, r, S, "wire.when-acked-again", MCPC_RECALLED,
@@ -709,11 +720,13 @@ static const uint32_t k_c17_delay_us[] = {0, 40, 80, 120, 160, 200, 240, 280, 32
 #define C17_WAIT_US 5000u
 #define C17_POLL_US 5u
 
-/* The tags since clear_wire(), run-length: "2,1x3,0", "(none)". A witness
- * that heard unacknowledged retries would give one tag many times over. The
- * bench's listen-only adapter does not: it delivers whole valid frames only,
- * and every board line without acknowledgement is "(none)" (C17 on the X2,
- * 2026-12-05). */
+/* The tags since clear_wire(), run-length: "2,1x3,0", "(none)". The
+ * bench's listen-only adapter delivers whole valid frames only. An
+ * unacknowledged attempt is whole only if the chip is error-passive (TEC
+ * 128 or more): an error-active chip's flag destroys it. So the sweep's
+ * lines without acknowledgement, all made error-active, are "(none)" (C17 on
+ * the X2, 2026-12-05), and run A's give one tag many times over ("2x26",
+ * 2026-12-07). */
 static void c17_wire(const mcpc_target_t *t, char *out, size_t len) {
   uint8_t tags[64];
   size_t n = t->wire_tags(t->ctx, tags, sizeof tags), i = 0, used = 0;
@@ -803,15 +816,18 @@ static void c17_case(const mcpc_target_t *t, mcpc_rec_t *r, uint32_t d, bool ack
  * then after C17_PASSIVE_US (TEC 128 from 10 ms on: C9 on the board) TEC
  * and EFLG are read, then the teardown, with ABAT or not. Three lines: the
  * state before the teardown, then the line and the time as in c17_case.
- * UNKNOWN until the board gives them: C17's rule predicts configuration
- * mode within one attempt, TXB 08 08 18 without the abort and 40 40 10 (or
- * 40 40 50) with it. */
+ * The X2 gave (2026-12-07, runs/c17_passive_7235e291): TEC 128 EFLG 15;
+ * configuration mode within one attempt; TXB 08 08 18 without the abort and
+ * 40 40 10 with it; and the wire "2x26", the retries made error-passive
+ * (C9). The no-abort line is MEASURED; the abort line stays UNKNOWN, as in
+ * c17_case. */
 #define C17_PASSIVE_US 10000u
 
 static void c17_passive_case(const mcpc_target_t *t, mcpc_rec_t *r, bool abat) {
   const char *S = "C17-teardown";
   const char *ab = abat ? "abat" : "noabat";
-  const char *cite = "run A: C17's rule predicts the change within one attempt";
+  const char *cite = abat ? "s3.4, s10.0: silicon decides which frame was on the wire"
+                          : "run A, X2 2026-12-07: error-passive too, the mode changes once the attempt ends";
   char key[32], val[64], wire[38];
   int64_t us;
   uint8_t tec, eflg, f0, f1, f2;
@@ -842,7 +858,7 @@ static void c17_passive_case(const mcpc_target_t *t, mcpc_rec_t *r, bool abat) {
   mcpc_note(r, S, key, val, MCPC_UNKNOWN, "before the teardown: TEC 128 and TXEP mean error-passive (p47 s6.7)");
   snprintf(key, sizeof key, "passive.noack.%s", ab);
   snprintf(val, sizeof val, "wire %s TXB %02X %02X %02X cfg %s", wire, f0, f1, f2, us < 0 ? "no" : "yes");
-  mcpc_note(r, S, key, val, MCPC_UNKNOWN, cite);
+  mcpc_note(r, S, key, val, abat ? MCPC_UNKNOWN : MCPC_MEASURED, cite);
   snprintf(key, sizeof key, "passive.noack.%s.us", ab);
   if (us < 0)
     snprintf(val, sizeof val, "none in %u", (unsigned)C17_WAIT_US);

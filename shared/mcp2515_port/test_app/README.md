@@ -10,8 +10,9 @@ It is the charge-interposer's `c12_bench` (`fw_harness/c12_bench`,
 `charge-interposer/main` `843558ae`) moved to C, with its console protocol
 unchanged, so the interposer's host driver
 (`charge-interposer/bench_drivers/bench_c12.py`) can drive it. It builds
-(ESP-IDF v5.4.2, 2026-12-02). On the board it has run C17 only
-(2026-12-05, `bench_c17.txt` of `6ea50fc0`). The sequence is
+(ESP-IDF v5.4.2, 2026-12-02). On the board it has run C17
+(2026-12-05, `bench_c17.txt` of `6ea50fc0`), and C17, C15 and C16
+(2026-12-07, `runs/c17_passive_7235e291` of `7235e291`). The sequence is
 the interposer's `conformance.cpp`, step for step, with the same keys and
 line format, so a transcript diffs against the interposer's earlier silicon
 records. `../test/test_conformance.c` runs the same sequence on the host
@@ -47,7 +48,12 @@ New:
 - **C16, ABAT with nothing acknowledging** (M12's restart case): a frame
   retrying for 5 ms, then ABAT: TXREQ clears once the attempt on the wire
   fails, the mode stays normal, and once acknowledgement returns the aborted
-  frame never reaches the wire.
+  frame never reaches the wire. The 5 ms reach TEC 128, so the witness
+  hears the retries from then on (as in C9): a `wire.while-withheld` line
+  records them. Then the wire is cleared, so `wire.when-acked-again` holds
+  only what came after acknowledgement returned. Until 2026-12-07 it was
+  not cleared, and the X2's line held six retries
+  (`runs/c17_passive_7235e291/bench_c16.txt`).
 - **C17, the teardown** (M4, M14's teardown measurement; the
   charge-interposer reviewer's item 3b, 2026-12-05): three standard
   frames of DLC 8 (222 us each at 500 kbit/s before stuffing) loaded and
@@ -67,11 +73,11 @@ New:
   configuration mode, not to the moment the chip sampled CANSTAT (61 to
   92 us later). So 122 means configuration mode at the first read, and
   every board value so far is 121-133, 221-231 or 321-323. The bench's
-  listen-only witness does not hear an unacknowledged frame's retries: it
-  delivers whole valid frames only, and the sender's own error flag
-  destroys an unacknowledged frame. All 40 board lines without
-  acknowledgement are `wire (none)` (`bench_c17.txt` and the run before
-  it), so C17 does not count retries. A
+  listen-only witness delivers whole valid frames only. An unacknowledged
+  attempt is whole only if the chip is error-passive (TEC 128 or more):
+  an error-active chip's error flag destroys it. The sweep's cases without
+  acknowledgement end long before TEC 128, so all 40 of their board lines
+  are `wire (none)` (`bench_c17.txt` and the run before it). A
   request never taken is then aborted, so the next case starts from a chip
   that is not retrying. Then, where the subject can withhold
   acknowledgement, run A (the charge-interposer reviewer's queue,
@@ -79,8 +85,11 @@ New:
   requested with nothing acknowledging, TEC and EFLG are read 10 ms later
   (TEC 128 from 10 ms on, C9), then the teardown, without and with ABAT:
   a `passive.noack.<abat|noabat>.state` line, then the line and the time as
-  above. These six lines are UNKNOWN until the board gives them. 86 lines;
-  the whole sequence fits the recorder's 256 (176 on the fake). The no-abort lines are MEASURED: the first run on
+  above. The X2 gave TEC 128 EFLG 15, configuration mode within one
+  attempt, `TXB 08 08 18` without the abort and `40 40 10` with it, and
+  the wire `2x26`: the retries made error-passive (2026-12-07,
+  `runs/c17_passive_7235e291`). 86 lines;
+  the whole sequence fits the recorder's 256 (177 on the fake). The no-abort lines, the sweep's and run A's, are MEASURED: the first run on
   the X2 (2026-12-05, `bench_c17.txt` of `6ea50fc0`) showed configuration
   mode reached once the attempt on the wire ends, acknowledged or not,
   with the buffers not sent keeping TXREQ, not s10.0's literal reading.

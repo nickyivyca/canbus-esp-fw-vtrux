@@ -135,6 +135,13 @@ typedef struct {
   mcp_fake_frame_t frame;      /* what went on the wire (the snapshot at SOF) */
   mcp_fake_tx_outcome_t outcome;
   bool final_attempt;          /* the buffer is free after it (TXREQ clear) */
+  /* NO_ACK only: the chip was error-passive (TEC 128 or more) when the
+   * attempt failed. Its error flag is then passive (recessive bits), so the
+   * frame is not destroyed, and a node that does not acknowledge, such as a
+   * listen-only witness, receives it whole. An error-active chip's flag is
+   * dominant and destroys it. On the X2: C17 run A heard 26 retries in
+   * 10 ms (2026-12-07); C9 heard every retry (2026-10-14). */
+  bool error_passive;
 } mcp_fake_wire_t;
 
 /* ---- life cycle and clock --------------------------------------------- */
