@@ -64,8 +64,9 @@ held:
 
 - no RX overflow on either port, and no emit-list overflow;
 - neither controller **entered** bus-off. The edge, not the level: recovery
-  is automatic (spec 2, B-7c), so a transient that begins and ends between
-  two status frames is invisible to `busOff()` alone. Each port carries a
+  is automatic on the charger side (spec 2, B-7c), so a transient that
+  begins and ends between two status frames is invisible to `busOff()`
+  alone. Each port carries a
   monotonic `busOffEvents()` and the flag compares counts across the
   interval;
 - **no bridged frame failed to reach the vehicle** (added 2026-10-04). Once
