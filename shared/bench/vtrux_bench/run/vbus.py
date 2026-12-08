@@ -57,8 +57,14 @@ gives the engine four things, none of them project-specific:
         it is gone), (2) its parent is a runner PID or a process that
         carries the check's token, and (3) its environment was read and
         carries no other check's token (another check's process is a runner
-        child too: the tester's addition, for the reviewer). Every other
-        foreign holder makes the check VOID, as before. Why: in the charge-interposer's runs
+        child too: the tester's addition, accepted by the reviewer
+        2026-12-08). Every other foreign holder makes the check VOID, as
+        before. The re-check fails closed: if ss gave no inode for the
+        holder, there is nothing to look for, so it records "no inode" and
+        is VOID (the gen-inhibit reviewer's objection to 20d18d9b, upheld
+        2026-12-08). If the PID's start time at the re-check differs from
+        the one recorded, another process has the PID: it records "pid
+        reused" and is VOID. Why: in the charge-interposer's runs
         emulated_sc_1cb44702 and _r1, 12 checks were VOID on foreign
         holders only, with no foreign datagram, each on its slot's first
         port, and one PID on the ports of two slots at once. A runner child
@@ -94,7 +100,9 @@ RULES = {k: True for k in (
     "fork_copy", "fork_copy_parent", "fork_copy_cmdline", "fork_copy_rescan",
     # the re-check (2026-12-08)
     "holder_recheck", "recheck_inode", "recheck_parent", "recheck_parent_check",
-    "recheck_other_token", "holder_fields")}
+    "recheck_other_token", "holder_fields",
+    # the send-back of 20d18d9b (2026-12-08)
+    "recheck_no_inode", "recheck_pid_reused")}
 
 TOKEN_ENV = "VTRUX_CHECK_TOKEN"
 ALLOC_ENV = "VTRUX_BUS_ALLOC"
@@ -469,8 +477,20 @@ class Monitor:
             d["recheck"] = None
             if RULES["holder_recheck"]:
                 now = fd_inodes(pid, self.proc)
-                d["recheck"] = ("not read" if now is None else
-                                "held" if inos & now else "gone")
+                st = start_time(pid, self.proc)
+                if not inos and RULES["recheck_no_inode"]:
+                    # ss gave no inode: nothing to look for, so the re-check
+                    # cannot show that it let go (fail closed)
+                    d["recheck"] = "no inode"
+                elif (RULES["recheck_pid_reused"] and st is not None
+                      and d["start_time"] is not None
+                      and st != d["start_time"]):
+                    # another process now has the PID: what was recorded
+                    # (parent, token) is not of the process found now
+                    d["recheck"] = "pid reused"
+                else:
+                    d["recheck"] = ("not read" if now is None else
+                                    "held" if inos & now else "gone")
                 gone = d["recheck"] == "gone" or not RULES["recheck_inode"]
                 parent_ok = (d["parent_is"] in ("runner", "check")
                              or not RULES["recheck_parent"])

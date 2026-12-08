@@ -539,9 +539,11 @@ class FakeHost:
             os.symlink("socket:[%d]" % ino, os.path.join(d, "fd", str(3 + i)))
 
     def hold(self, pid, port, ino):
+        """ino None: an ss line with no "ino:" field."""
         self.lines.append(
             'UNCONN 0 0 0.0.0.0:%d 0.0.0.0:* users:(("x",pid=%d,fd=3)) '
-            'uid:1000 ino:%d sk:1 <->' % (port, pid, ino))
+            'uid:1000 %ssk:1 <->'
+            % (port, pid, "" if ino is None else "ino:%d " % ino))
 
     def let_go(self, pid):
         """In the re-check's wait, pid closes every fd (it exec'd)."""
@@ -706,6 +708,49 @@ def test_recheck_gone_process():
         rep2["foreign_holders"] == {"207": port}, rep2
 
 
+def test_recheck_no_inode():
+    """The re-check fails closed (the gen-inhibit reviewer's objection to
+    20d18d9b, upheld by the charge-interposer reviewer, 2026-12-08): an ss
+    line with no "ino:" gives no inode to look for. A runner child with no
+    other token on that line, that still holds a socket, is recorded
+    (recheck "no inode") and makes the check VOID. Can-fail: the empty
+    inode set read as "gone", so it is excused."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(209, 100, b"x\0", fds=[5009])
+    h.hold(209, port, None)
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    d = rep["holders"].get("209", {})
+    assert rep["foreign_holders"] == {"209": port} and d.get("inodes") == [] \
+        and d.get("recheck") == "no inode" and d.get("void") is True, rep
+
+
+def test_recheck_pid_reused():
+    """The re-check: the holder ends in the wait and another process gets
+    its PID (another start time, no fds). What was recorded is not of the
+    process found now: recheck "pid reused", VOID. Can-fail: the start
+    time not compared, so it reads "gone" and is excused."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(210, 100, b"x\0", fds=[5010], start=1000)
+    h.hold(210, port, 5010)
+
+    def reuse():
+        _remove(os.path.join(h.proc, "210"))
+        h.mk(210, 100, b"y\0", start=2000)
+    h.meanwhile.append(reuse)
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    d = rep["holders"].get("210", {})
+    assert rep["foreign_holders"] == {"210": port} and d.get("start_time") == 1000 \
+        and d.get("recheck") == "pid reused" and d.get("void") is True, rep
+
+
 def _remove(path):
     for root_, dirs, files in os.walk(path, topdown=False):
         for n in files + dirs:
@@ -722,7 +767,8 @@ TESTS = [test_slots_side_by_side, test_alloc_given, test_bound_refused, test_lis
          test_unattributed_void, test_parse_alloc, test_slots_need_alloc,
          test_fork_copy_not_foreign, test_fork_copy_then_exec, test_fork_copy_rule,
          test_recheck_let_go, test_recheck_check_parent, test_recheck_still_held,
-         test_recheck_foreign_parent, test_recheck_other_check, test_recheck_gone_process]
+         test_recheck_foreign_parent, test_recheck_other_check, test_recheck_gone_process,
+         test_recheck_no_inode, test_recheck_pid_reused]
 
 
 def _vb(name):
@@ -759,6 +805,8 @@ MUTANTS = [
     (_vb("holder_fields"), test_recheck_still_held),
     (_vb("recheck_parent"), test_recheck_foreign_parent),
     (_vb("recheck_other_token"), test_recheck_other_check),
+    (_vb("recheck_no_inode"), test_recheck_no_inode),
+    (_vb("recheck_pid_reused"), test_recheck_pid_reused),
 ]
 
 
