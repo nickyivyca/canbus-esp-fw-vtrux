@@ -143,35 +143,32 @@ your skill, re-read its `SKILL.md`. Each worktree has its own
 **Never build WiCAN firmware from an interposer worktree or branch.** A
 WiCAN image's name and compiled-in commit come from the whole tree, so
 interposer commits or files would change or block WiCAN builds. An
-interposer run flashes the WiCAN only with a gen-inhibit image built
-elsewhere and pinned as a tool of its harness, as gen-inhibit pins its X2
-images (`gen-inhibit/tools/x2_pin.json`: the gen-inhibit commit and the
-image's size and hashes). The run's setting `wican_mode` says how the bench
-is set up. The run does with the WiCAN what that set-up allows
-(`charge-interposer/wican_off.py`).
+interposer run flashes the WiCAN only with an image built elsewhere and
+pinned as a tool of its harness: a gen-inhibit image, as gen-inhibit pins
+its X2 images (`gen-inhibit/tools/x2_pin.json`: the gen-inhibit commit and
+the image's size and hashes), or a WiCAN test image from
+`shared/wican_test_images`, built from its shared tag's read-only checkout
+(its SPEC W7, W8).
 
 The WiCAN's USB cable stays plugged in, through an adapter that cuts its
 5 V (installed 2026-12-05). So the bench supply is the WiCAN's only power,
-and the WiCAN is on USB only while the supply is on. The settings' `supply`
-names the supply service.
-- **`off`, the default:** the supply is off, so the WiCAN is unpowered and
-  not on USB. The run never reaches it. The run keeps the supply off and
-  reads it back, so the settings must name the supply; without it the run
-  refuses before its take. At the run's start and end it checks that the
-  supply is off, the WiCAN is not on USB, and nothing comes from it on the
-  vehicle segment.
-- **`hold`:** the supply is on (charge-interposer spec 9, "The WiCAN during
-  interposer bench runs"). At the run's start, the run resets the WiCAN
-  into its ROM download mode over its USB and holds it there, so it neither
-  sends nor acknowledges. At the start and the end, the run checks two
-  things: the chip still answers the ROM loader, with no reset, and nothing
-  comes from it on the vehicle segment. If the settings name the supply,
-  the run powers the WiCAN as in `usb`. If not, the run neither sets nor
-  reads the supply, and records that it is not under the service. The
-  WiCAN then answers only if the supply was left on by hand.
-- **`usb`:** the run powers the WiCAN from the supply, loads the pinned
-  image at its start over USB, with the shared flasher's esptool path, and
-  reads the board's identity before and after.
+and the WiCAN is on USB only while the supply is on. An interposer run
+keeps the supply off between checks (charge-interposer spec 9, "The WiCAN
+during interposer bench runs", 2026-12-06; `charge-interposer/wican_off.py`).
+The settings' `supply` names the supply service; without it the run
+refuses before its take.
+- At the run's start and end, the run checks that the supply reads off,
+  the WiCAN is not on USB, and nothing comes from it on the vehicle
+  segment.
+- A check that needs the WiCAN powered turns the supply on itself at 12 V
+  and 0.2 A (a shared/bench CaseOn check), and loads its image over the
+  WiCAN's USB with the shared flasher's esptool path.
+- Before such a check ends, it turns the supply off, reads that back, and
+  waits until the WiCAN is off USB. The WiCAN keeps the image the check
+  loaded, because nothing is put back.
+
+The settings `wican_mode` and `wican_state` are retired. A run refuses
+settings that name either.
 
 An OTA load over the WiCAN's hotspot needs run settings that choose a Wi-Fi
 backend that reaches the hotspot (a USB Wi-Fi adapter, or the phone over
