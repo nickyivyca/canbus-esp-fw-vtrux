@@ -33,7 +33,7 @@ bench artifacts stayed there when this folder moved into
 |------|------|
 | `CMakeLists.txt` | The ESP-IDF project (port step 2a). Defines the variant option `INTP_VARIANT` (bridge, witness, truck, selftest, diag, spec 8.2; the test image s3probe, which sets shared/twai_port's two probe switches; and the measurement image looptime, which sets its forced-fallback switch, T20), and names the project `interposer_<variant>`. No Arduino component (spec 9; until then it set the Arduino component's two fixed USB lines). |
 | `main/CMakeLists.txt` | The `main` component: **each variant's sources and switches**. A variant lists exactly the `*_main.cpp` it links, so no variant can pick up another's `setup()`. The PlatformIO build excluded them instead, and the SLCAN transmitter's `slcan_main.cpp`, added 2026-09-29 without updating the others, stopped the bridge linking at all until 2026-10-03. |
-| `main/idf_component.yml`, `dependencies.lock` | The dependencies: no Arduino component (spec 9, "The interposer builds on ESP-IDF v5.4.2 with no Arduino component"; until then arduino-esp32 3.2.1 from the Component Manager and five of its own dependencies held at the baseline's versions), six shared components from git at one `shared/main` tag (2026.12.05: stage (b) batch 1, its T13 answer fix, the S3 file's `S3_PROBE_BUILD` guard and the T19 app's switch through `can_port_set_mode` (T14, T19), all by 2026.11.28; then the T17 fix, by 2026-11-29: the kept-driver switch aborts the driver's frame, aborts again at each read with TS = 0, waits up to 1 ms, and falls back to a teardown and an install, counted in can_port's `switch_fallbacks`; and the T19 app's `switchloop n=`, in `s3probe` only; then, by 2026-12-01, T17's head frame counted as sent only if TEC fell or stayed at 0, and T12's restart stop stalls the other core without resetting it first (user, 2026-12-01), leaving an already-stalled core alone; then, by 2026-12-02, T19's measurement passed (`shared/twai_port/VERIFICATION.md` "T19 on the X2's S3: the kept-driver switch and the restart stop, tag 2026.12.01", run `bench_t19_843558ae`), so the S3's T8, T12 and kept-driver switch act in every build, and shared/mcp2515_port, with can_port C7 calling its restart stop for an SPI port; then the X2's charger port on `SPI2_HOST`, the IO MUX host of its four SPI pins, shared/boards B5; then, by 2026-12-03, twai_port T20, the forced fallback behind `TWAI_PORT_FORCE_FALLBACK`, which only the `looptime` variant sets; then, by 2026-12-05, twai_port T21, a kept-driver switch that finds the controller bus-off refused with no fallback under recovery never, reported in the new switch-report field `refused_bus_off`, and mcp2515_port M4 and M9, the teardown's abort and bounded mode wait, with the transmit buffers' unfinished frames counted in `tx_discarded_teardown`): the board `vtrux/x2`, the CAN port interface `vtrux/can_port`, the vehicle port's driver `vtrux/twai_port`, the charger port's driver `vtrux/mcp2515_port`, and `vtrux/restart_guard` in every variant, which takes both ports off the bus at a restart (twai_port T12, mcp2515_port M12) and writes its record; spec 2.4), the diag frames' packer and build-id read `vtrux/diag` (at 2026.11.23.5 from diag schema 5 and the fit checks, at 2026.12.05 with no build input changed; spec 8.2, shared/diag D2-D4 and D6), ESP-IDF v5.4.2 exactly. The lock records what they resolved to. |
+| `main/idf_component.yml`, `dependencies.lock` | The dependencies: no Arduino component (spec 9, "The interposer builds on ESP-IDF v5.4.2 with no Arduino component"; until then arduino-esp32 3.2.1 from the Component Manager and five of its own dependencies held at the baseline's versions), five shared components from git at one `shared/main` tag, and the sixth, `vtrux/diag`, at its own (2026.12.07.3: stage (b) batch 1, its T13 answer fix, the S3 file's `S3_PROBE_BUILD` guard and the T19 app's switch through `can_port_set_mode` (T14, T19), all by 2026.11.28; then the T17 fix, by 2026-11-29: the kept-driver switch aborts the driver's frame, aborts again at each read with TS = 0, waits up to 1 ms, and falls back to a teardown and an install, counted in can_port's `switch_fallbacks`; and the T19 app's `switchloop n=`, in `s3probe` only; then, by 2026-12-01, T17's head frame counted as sent only if TEC fell or stayed at 0, and T12's restart stop stalls the other core without resetting it first (user, 2026-12-01), leaving an already-stalled core alone; then, by 2026-12-02, T19's measurement passed (`shared/twai_port/VERIFICATION.md` "T19 on the X2's S3: the kept-driver switch and the restart stop, tag 2026.12.01", run `bench_t19_843558ae`), so the S3's T8, T12 and kept-driver switch act in every build, and shared/mcp2515_port, with can_port C7 calling its restart stop for an SPI port; then the X2's charger port on `SPI2_HOST`, the IO MUX host of its four SPI pins, shared/boards B5; then, by 2026-12-03, twai_port T20, the forced fallback behind `TWAI_PORT_FORCE_FALLBACK`, which only the `looptime` variant sets; then, by 2026-12-05, twai_port T21, a kept-driver switch that finds the controller bus-off refused with no fallback under recovery never, reported in the new switch-report field `refused_bus_off`, and mcp2515_port M4 and M9, the teardown's abort and bounded mode wait, with the transmit buffers' unfinished frames counted in `tx_discarded_teardown`; then, by 2026-12-07, mcp2515_port M7's load rule, so frames leave in the order they were sent, with the same-identifier hold and its counters `hold_passes` and `hold_frames` deleted (user, 2026-12-05), and no other built file of the five changed): the board `vtrux/x2`, the CAN port interface `vtrux/can_port`, the vehicle port's driver `vtrux/twai_port`, the charger port's driver `vtrux/mcp2515_port`, and `vtrux/restart_guard` in every variant, which takes both ports off the bus at a restart (twai_port T12, mcp2515_port M12) and writes its record; spec 2.4), the diag frames' packer and build-id read `vtrux/diag` (at 2026.11.23.5 from diag schema 5 and the fit checks, at 2026.12.05 with no build input changed, and kept there at 2026.12.07.3, where it has no change; spec 8.2, shared/diag D2-D4 and D6), ESP-IDF v5.4.2 exactly. The lock records what they resolved to. |
 | `sdkconfig` | The one configuration every variant builds from (spec 9's settings, 8.3's log levels, the X2's fixed values; spec 2.3's task watchdog time T, `CONFIG_ESP_TASK_WDT_TIMEOUT_S=2`, from 2026-12-04, for every watched task, CPU0's idle task included). Committed. |
 | `shared_pins.json`, `vtrux_build.json` | The pins of the shared code, and the project's name, shared components and dev-build variants for the shared build tooling (`shared/tools/SPEC.md`; the variants are R31's, each with the `-D INTP_VARIANT` it is configured with). |
 | `main/board_ports.h` | Each port's pins from the board layer (`vtrux/x2`, shared/boards B5), never constants: CAN1 from `board_twai_pins(0)`; CAN2's, `board_spi_can(1)`, `vtrux/mcp2515_port` looks up itself at its setup. A board that does not describe a port as expected makes that port fail to start, which is spec 8.2's bridge-down path, never an abort. |
@@ -420,6 +420,15 @@ unproven, exactly as after Stage 0.
 
 #### Frame ordering: a bounded, deliberate exception
 
+**From mcp2515_port 2026.12.07.3 the charger port keeps the order of every
+frame** (shared/mcp2515_port SPEC M7, user 2026-12-05; interposer spec 2).
+Every buffer's TXP stays equal. The port requests a buffer only while every
+lower-numbered buffer is free, and it requests the highest such buffer. A
+buffer being abandoned is not free until its outcome is read. The
+same-identifier hold and its counters are deleted. The rest of this section
+is the history of the port before that tag: the exception, the hold and
+their measurements.
+
 The MCP2515 egress direction transposes frames of **different
 identifiers**.
 
@@ -446,7 +455,7 @@ overtaken repeatedly while the other two are refilled.
 | At 4000 fps, synthetic | ~13 in 10,000 frames |
 | Displacement, synthetic | +/-1 |
 | Displacement, real traffic (host model) | 469 of 22,117 beyond +/-1, max 36 (moves a few frames with the driver -- see below) |
-| Same identifier | guaranteed by the hold (spec 2), **not yet implemented on silicon** -- see below |
+| Same identifier | guaranteed by the hold (spec 2), **not yet implemented on silicon** -- see below (the hold is deleted from mcp2515_port 2026.12.07.3: above) |
 | TWAI egress direction | never |
 | Uniform DLC | never reproduced; frame-length variation is required |
 
@@ -695,7 +704,7 @@ the confusion that cost a day on the L3 shortfall, where four separate
 equipment. The witness is the board's own view, so the two can be compared.
 Its properties (it stops when full and never wraps, passes with more than one
 completion are counted rather than ordered, and it keeps its own copy of each
-loaded frame's identifier rather than the hold's) are mcp2515_port's, in its
+loaded frame's identifier; the port keeps none) are mcp2515_port's, in its
 header and SPEC M14.
 
 **The dump's first line is the reconciliation:** the witness's completions
@@ -703,37 +712,14 @@ against the frames the core forwarded to the charger. A witness that quietly
 misses completions would be used to exonerate the firmware, so the entries
 are read only after that line balances.
 
-### The hold's deferral count, in the same dump
+### No HOLD line from mcp2515_port 2026.12.07.3
 
-The dump also publishes **the same-identifier hold's deferral count**, which
-is what makes spec 12 entry 2's arm scoreable: the arm passes only with that
-count above zero. An in-order result with no deferral did not exercise the
-hold at all, whatever its ordering says -- and on 2026-10-05 the then-approved
-arm turned out to be exactly that once the stimulus was modelled physically.
-The line reads
-
-```
-  HOLD: deferrals(passes)=1234
-```
-
-and when the count is zero it says so in words, because a reader scanning the
-dump for a failure would otherwise take the clean order record below it at
-face value.
-
-**It counts PASSES, not frames** -- section F item 27 of the review tracker
-asked which, and this is the answer: mcp2515_port's `hold_passes` (M7, M9).
-The service pass re-tests the blocked head on every pass, about six passes
-per frame at truck rate, so the figure is a yes/no instrument and not a
-rate: nothing should be divided by it. `hold_frames` is the per-frame
-companion, frames the hold stopped at least once, and it is deliberately
-**not** in the dump, so the published number is the one the arm is scored
-on rather than one that invites arithmetic.
-
-**The counter is in every build; only the dump is gated.** `hold_passes` is
-in mcp2515_port's status read in every image, so the bridge and truck images
-count deferrals as well and simply never print them. `witnessDump()` is what
-`INTP_ORDER_WITNESS` compiles in, which is why spec 12 entry 2 reads the count
-from the witness build.
+Until that tag the dump had a line `HOLD: deferrals(passes)=<n>`, the
+same-identifier hold's deferral count (mcp2515_port's `hold_passes`), which
+spec 12 entry 2's arm needed above zero. SPEC M7's load rule (user,
+2026-12-05) deleted the hold and its counters `hold_passes` and
+`hold_frames`, so the dump has no such line (the charge-interposer
+reviewer's batch, 2026-12-07).
 
 ## The truck build (spec 8.3)
 

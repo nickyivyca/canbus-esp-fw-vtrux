@@ -843,7 +843,6 @@ static void reportEvents() {
 // read FIRST and the entries only after it balances.
 static void witnessDump() {
   const uint32_t comp = mcp2515_port_witness_completions();
-  const uint32_t hold_passes = chargerSnapshot().hold_passes;
   const uint32_t fwd = (uint32_t)core->fwdV2C();
   INTP_PRINTLN("");
   INTP_PRINTLN("*** WITNESS BUILD (env esp32-can-x2-witness) -- "
@@ -867,22 +866,9 @@ static void witnessDump() {
                   ? "  *** per-id count is a LOWER BOUND: identifiers did "
                     "not fit the table ***"
                   : "");
-  // Spec 12 entry 2 (user, 2026-10-13): the hold's deferral count, beside
-  // the order record it qualifies. The arm passes only with this above
-  // zero -- an in-order result with no deferral did not exercise the hold
-  // at all, whatever the ordering says, and on 2026-10-05 the approved arm
-  // turned out to be exactly that once the stimulus was modelled.
-  //
-  // It counts PASSES in which the refill loop found the head blocked, not
-  // frames: at truck rate one frame is re-tested about six times, so this
-  // is a yes/no instrument and not a rate. mcp2515_port's hold_frames is
-  // the per-frame figure and is deliberately not in this dump.
-  INTP_PRINTF("  HOLD: deferrals(passes)=%lu%s\n",
-              (unsigned long)hold_passes,
-              hold_passes
-                  ? ""
-                  : "  *** the hold never bit in this window: the order "
-                    "record below does not test it ***");
+  // No HOLD line from mcp2515_port 2026.12.07.3: SPEC M7's load rule keeps
+  // the send order with no same-identifier hold, and its counters
+  // hold_passes and hold_frames are gone (user, 2026-12-05).
   INTP_PRINTF("  BUSY-AT-LOAD: 0 others=%lu  1 other=%lu  2 others=%lu  "
               "loadsWithOlderPending=%lu\n",
               (unsigned long)mcp2515_port_witness_busy_at_load(0),

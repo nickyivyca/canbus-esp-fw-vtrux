@@ -123,10 +123,11 @@ class FrameRing {
 
   // The frame at the head WITHOUT removing it, or null if empty.
   //
-  // Spec 2's same-identifier hold needs to ask "may I send this one
-  // yet?" before committing to taking it. Popping and pushing back
-  // would put it at the TAIL, which is precisely the reordering the
-  // hold exists to prevent, so the question has to be asked in place.
+  // Written for spec 2's same-identifier hold, which asked "may I send
+  // this one yet?" before taking it: popping and pushing back would put
+  // it at the TAIL, the reordering the hold existed to prevent. The hold
+  // is gone (mcp2515_port 2026.12.07.3, SPEC M7), and nothing here calls
+  // this now.
   const RxFrame* peek() const {
     if (head_ == tail_) return 0;
     return &buf_[tail_];

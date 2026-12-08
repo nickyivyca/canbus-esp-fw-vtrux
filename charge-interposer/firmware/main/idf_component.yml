@@ -6,7 +6,8 @@ dependencies:
   # here, with five of its own dependencies held at the PlatformIO
   # baseline's versions (esp_modem 1.4.0, esp_secure_cert_mgr 2.5.0,
   # libsodium 1.0.20~2, mdns 1.8.2, littlefs 1.20.0); none of them stays.
-  # THE SHARED COMPONENTS, ALL SIX AT ONE shared/main TAG (spec 2.4, port
+  # THE SHARED COMPONENTS: FIVE AT ONE shared/main TAG, AND THE DIAG PACKER
+  # AT ITS OWN (all six at one tag until 2026.12.07.3; spec 2.4, port
   # step 2b; 2026.11.28 from the T19 app's switch through can_port_set_mode,
   # T14, T19, and the S3 file's S3_PROBE_BUILD guard; 2026.11.28.3, with no
   # built file changed, so the harness's twai_port pin can name the tag with
@@ -31,9 +32,14 @@ dependencies:
   # with the report field refused_bus_off, and the C3 file's R20 mark,
   # which the S3 does not build; and from mcp2515_port M4 and M9, the
   # teardown's abort, its bounded mode wait, and the transmit buffers'
-  # unfinished frames counted in tx_discarded_teardown): the board, the CAN port interface, the vehicle
-  # port's driver, the charger port's driver, the restart guard and the
-  # diag packer.
+  # unfinished frames counted in tx_discarded_teardown; 2026.12.07.3 from
+  # mcp2515_port M7's load rule, so frames leave in send order, with the
+  # same-identifier hold and its counters removed (SPEC M7, user
+  # 2026-12-05; the charge-interposer reviewer's batch, 2026-12-07), with no
+  # other built file changed in the five): the board, the CAN port
+  # interface, the vehicle port's driver, the charger port's driver and the
+  # restart guard. The diag packer stays at 2026.12.05 (below), the tag
+  # shared_pins.json pins for it.
   # vtrux/twai_port and vtrux/mcp2515_port are each taken "with
   # vtrux/can_port and its board at the same shared/main tag" (their
   # CMakeLists.txt), and restart_guard "with vtrux/can_port, its CAN drivers
@@ -49,20 +55,20 @@ dependencies:
   vtrux/x2:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/boards/x2
-    version: "2026.12.05"
+    version: "2026.12.07.3"
   # The CAN port interface both ports present (can_port C1), with a backend
   # registered per port index.
   vtrux/can_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
-    version: "2026.12.05"
+    version: "2026.12.07.3"
   # The vehicle port (twai_port T1), the S3's TWAI controller on board port 0.
   # The s3probe variant's two switches (../CMakeLists.txt) add its T19 app;
   # the looptime variant's switch adds the forced fallback (T20).
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.12.05"
+    version: "2026.12.07.3"
   # The charger port (mcp2515_port M1; spec 2.4, port stage (b)), the
   # MCP2515 on board port 1, behind can_port (charger_port.h). It replaced
   # this firmware's own driver, port_mcp2515.cpp. The witness variant's
@@ -70,7 +76,7 @@ dependencies:
   vtrux/mcp2515_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/mcp2515_port
-    version: "2026.12.05"
+    version: "2026.12.07.3"
   # Every software restart, a crash included, takes the CAN ports off the bus
   # first (restart_guard G1, G2: a link-time wrap, in every variant; the
   # reviewer, 2026-11-28, the start of stage (b) step 3). The S3's TWAI stop
@@ -80,15 +86,16 @@ dependencies:
   vtrux/restart_guard:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/restart_guard
-    version: "2026.12.05"
+    version: "2026.12.07.3"
   # The diag frames' packer and build-id read (shared/diag D2-D4; spec 8.2,
   # schema 5, user 2026-11-23): 0x7F4-0x7F7 are packed from
   # intp_diag_table.c, generated from diag/vtrux-interposer-diag.dbc by this
   # tag's tools/diag_table_gen.py, with the fit checks (D6) in its header.
   # The tag shared_pins.json pins as "shared/diag"; at 2026.12.05, the
-  # five above's tag, from 2026.11.23.5, with no build input changed
-  # (vtrux_checks.json, README.md, VERIFICATION.md and test/ only, all by
-  # 2026.11.27.5).
+  # five above's tag until 2026.12.07.3, from 2026.11.23.5, with no build
+  # input changed (vtrux_checks.json, README.md, VERIFICATION.md and test/
+  # only, all by 2026.11.27.5). shared/diag has no change from 2026.12.05 to
+  # 2026.12.07.3; its pin moves only on a batch from the reviewer.
   vtrux/diag:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/diag
