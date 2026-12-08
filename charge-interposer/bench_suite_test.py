@@ -3220,12 +3220,20 @@ def test_wjam_checks():
         (("FAIL", 0, True, True), Verdict.VOID),
         (("FAIL", 1, False, True), Verdict.FAIL)]
     for (v, rc, cf, tr), want in cases:
-        r = J(cf, tr)(_wjam_run(v, rc, problems=["p1"],
-                                records={"elapsed_us": 3000123, "x": "y"}))
+        # DONE's fields are its line's text (trial_wjam_32923be1)
+        r = J(cf, tr)(_wjam_run(v, rc, problems=["p1"], records={
+            "elapsed_us": "3000123", "over_deadline_us": "-465",
+            "ack_latency_s": 0.0494, "x": "y", "flag": True}))
         assert r.verdict == want, ((v, rc, cf, tr), r.verdict, r.detail)
         if want in (Verdict.PASS, Verdict.FAIL):
-            assert r.figures["elapsed_us"].value == 3000123 and \
-                "x" not in r.figures, r.figures
+            f = {k: x.value for k, x in r.figures.items()}
+            assert f == {"elapsed_us": 3000123, "over_deadline_us": -465,
+                         "ack_latency_s": 0.0494}, f
+    r = J(False, False)(_run("RESULT: PASS\n", rc=0, files={B.WJAM_RESULT: json.dumps(
+        {"verdict": "PASS", "problems": [],
+         "detail": {"records": {}, "last_offset_s": -0.0039}})}))
+    assert r.verdict == Verdict.PASS and \
+        r.figures["last_offset_s"].value == -0.0039, (r.verdict, r.figures)
     r = J(False, False)(_wjam_run("PASS", 0, log="RESULT: FAIL\n"))
     assert r.verdict == Verdict.ERROR, (r.verdict, r.detail)
     r = J(False, False)(_run("REFUSED: lock\nRESULT: NOT-RUN\n", rc=2))
@@ -4745,7 +4753,7 @@ MUTANTS = {
 
 # the WiCAN jammer's bench checks (group w-jammer)
 for _n in ("WJAM_CHECKS", "WJAM_PINNABLE", "wjam_judge", "_wjam_verdict",
-           "wjam_shared", "wjam_image", "wjam_end"):
+           "wjam_shared", "wjam_image", "wjam_end", "_wjam_num"):
     _ORIG[_n] = getattr(B, _n)
 
 
@@ -4789,6 +4797,12 @@ MUTANTS["test_wjam_checks"] = [
     ("_wjam_verdict", lambda run, can_fail: _ORIG["_wjam_verdict"](run, False),
      "a can-fail judged as a plain check"),
     ("_wjam_verdict", _wjam_exit_only, "the exit code alone, RESULT unread"),
+    ("_wjam_num", lambda v: v if isinstance(v, (int, float)) else None,
+     "DONE's text fields not figures, a flag taken as one"),
+    ("_wjam_verdict", lambda run, can_fail: (lambda r: (
+        r.figures.pop("last_offset_s", None), r)[1])(
+            _ORIG["_wjam_verdict"](run, can_fail)),
+     "the last error frame's offset not a figure"),
     ("wjam_shared", _wjam_shared_any_tag, "a pin at another tag than shared/bench's"),
     ("wjam_image", lambda run_dir: "WiCAN image: unknown",
      "the release names no elf="),

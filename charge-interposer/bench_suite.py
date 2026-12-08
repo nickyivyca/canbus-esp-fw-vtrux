@@ -1386,6 +1386,21 @@ def wjam_shared(settings):
     return os.path.dirname(dirs[0]), False, None
 
 
+def _wjam_num(v):
+    """A record's value as a number, or None: DONE's fields are the line's
+    text ("elapsed_us": "3000516", trial_wjam_32923be1)."""
+    if isinstance(v, bool):
+        return None
+    if isinstance(v, (int, float)):
+        return v
+    for conv in (int, float):
+        try:
+            return conv(v)
+        except (TypeError, ValueError):
+            pass
+    return None
+
+
 def _wjam_verdict(run, can_fail):
     """The script's verdict -> Result. It prints "RESULT: <verdict>" and
     writes WJAM_RESULT; it exits 0 on PASS (with --can-fail, on FAIL), 1
@@ -1399,9 +1414,12 @@ def _wjam_verdict(run, can_fail):
             rec = json.load(f)
     except (OSError, ValueError):
         rec = {}
-    recs = (rec.get("detail") or {}).get("records") or {}
-    figs = {k: Figure(v) for k, v in sorted(recs.items())
-            if isinstance(v, (int, float)) and not isinstance(v, bool)}
+    det = rec.get("detail") or {}
+    recs = dict(det.get("records") or {})
+    if "last_offset_s" in det:
+        recs["last_offset_s"] = det["last_offset_s"]
+    figs = {k: Figure(n) for k, n in sorted((k, _wjam_num(v)) for k, v in recs.items())
+            if n is not None}
     why = "; ".join(str(p) for p in (rec.get("problems") or [])[:4])
     if run.rc == 2:
         return Result(Verdict.ERROR, detail="refused (rc=2): %s" % "; ".join(
