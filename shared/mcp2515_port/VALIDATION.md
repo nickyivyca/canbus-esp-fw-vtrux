@@ -71,6 +71,14 @@ verification").
   change: `08` for a waiting frame without the abort, `40` with it; `00`
   for a frame that completed; `18` for a failed frame without the abort,
   `10` with it (`50` in 1 row of 20).
+- **Run A, error-passive** (the X2, 2026-12-07; runs
+  `c17_passive_7235e291` and `c16_witness_cc07f908`): the same rule holds
+  with the chip error-passive. Nothing acknowledged for 10 ms, so TEC was
+  128 and EFLG `15` before the teardown. Configuration mode came within
+  one attempt: 223 and 231 us without the abort, 121 us with it. TXBnCTRL
+  after the change: `08 08 18` without the abort, `40 40 10` with it. Two
+  more sweeps gave `50` for the failed frame with the abort in 2 more
+  rows, so `50` came in 3 of 40 rows in all (user, 2026-12-07).
 - **The datasheet:** DS20001801J s10.0 says the mode does not change
   "until all pending message transmissions are complete", and the same
   datasheet calls a buffer with TXREQ set pending (Register 3-1). C17
@@ -85,8 +93,9 @@ verification").
   time", and DS70070D s23.6.5 and DS41159E s19.3.1 say configuration mode
   is not entered "while a transmission is taking place". Errata
   DS80000179H (2018) has no item on mode changes.
-- **Limits:** one chip, 500 kbit/s, error-active only (TEC at most 24),
-  and a poll of about 100 us.
+- **Limits:** one chip, 500 kbit/s, error-active (TEC at most 24) and
+  error-passive (TEC 128, run A), and a poll of about 100 us (changed
+  2026-12-07, user).
 - **Status:** validated, within the limits named.
 
 ### M5. Send
@@ -193,7 +202,10 @@ verification").
   stop the acknowledgements. A frame already on the wire continues after
   an abort; it completes, or fails and is not retried (DS20001801J p16
   s3.6 note 1; C17 with no acknowledgement: `TXB2CTRL` `10`, no retry;
-  wording corrected 2026-12-05, user).
+  wording corrected 2026-12-05, user). C16 on the X2, 2026-12-07 (run
+  `c16_witness_cc07f908`): after the abort with nothing acknowledging, the
+  aborted frame did not reach the wire once acknowledgement returned
+  (user, 2026-12-07).
 - **The other core and the interrupted transaction:** on the S3 the bridge
   loop runs on the other core and may be inside an SPI transaction when
   the restart starts. The chip discards a partly sent instruction when CS
