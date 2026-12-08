@@ -16,7 +16,8 @@ Each scenario runs the whole modelled truck: every spec 12 "9.1" model on
 meet in a session. `--models` names the ones to switch on (step (2)'s
 record of the sims before the models: `--models none`, which also turns
 off B2a and B2b, on by default in the sims since the user's Q1 and Q2
-rulings, 2026-12-08).
+rulings, 2026-12-08, and B3, on by default since the charge-interposer
+reviewer's call, 2026-12-08).
 
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).

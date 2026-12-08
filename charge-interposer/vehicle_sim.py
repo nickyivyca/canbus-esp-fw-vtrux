@@ -139,7 +139,8 @@ P12_PARTS_W = 266.0
 # Spec 12 "9.1", simulator fidelity (the charge-interposer reviewer's go for
 # step (3), 2026-12-08). Each model has a switch. B2a and B2b are ON by
 # default (the user's Q1 and Q2 rulings, 2026-12-08; STALE_WAKE_DEFAULT,
-# RESET_ON_PULL_DEFAULT); B1 and B3 are OFF by default until the user's
+# RESET_ON_PULL_DEFAULT), and B3 too (the charge-interposer reviewer,
+# 2026-12-08; HOLD_DITHER_DEFAULT); B1 is OFF by default until the user's
 # ruling on the reviewer's Q4. The figures
 # are the pinned captures' (sim_fidelity_ref.json, made by
 # sim_fidelity_ref.py with the measures in sim_fidelity.py).
@@ -188,8 +189,14 @@ STALE_WAKE_DEFAULT = True
 # B2b is on by default too (the user's Q2 ruling, 2026-12-08, relayed by the
 # charge-interposer reviewer: the BMS resets at every handle pull where it
 # keeps sending); --no-bms-reset-on-pull (BMS(reset_on_pull=False)) turns it
-# off. B1 and B3 stay off until the user's Q4 ruling (step (5)).
+# off.
 RESET_ON_PULL_DEFAULT = True
+# B3 is on by default (the charge-interposer reviewer, 2026-12-08: it rests
+# on no spec reading, and the captures show the dither in every measured
+# hold); --no-hold-dither (VCU(hold_dither=False)) turns it off, and the
+# hold then walks to I_FLOOR after --cutoff-ilim-delay. B1 stays off until
+# the user's Q4 ruling.
+HOLD_DITHER_DEFAULT = True
 # B2b, the BMS's reset after a handle pull (spec 7; the 2 captures where the
 # BMS kept sending, termination_ordering_raw.txt): from the VCU's flow drop,
 # Ready, chg_done and EPO drop and bcm_chg_max reads the fill at
@@ -349,20 +356,22 @@ class VCU(object):
 
     def __init__(self, evap=False, cutoff_ilim_delay=155.0, seed=7,
                  hold_max_s=0.0, start_soc=50.0, startup_transient=False,
-                 transient_hold_s=None, hold_dither=False,
+                 transient_hold_s=None, hold_dither=None,
                  dwells=None):
         self.evap = evap
-        # Spec 12 "9.1" models (off by default, see TRANSIENT_DELAY_S and
-        # HOLD_RAMP_START_S). B1: a Low Power transient at every session
-        # start. B3: the ramp and the 0 / 2.9 A dither in the hold after the
-        # cutoff, in place of the walk to I_FLOOR.
+        # Spec 12 "9.1" models (see TRANSIENT_DELAY_S and
+        # HOLD_RAMP_START_S). B1 (off by default): a Low Power transient at
+        # every session start. B3 (None: HOLD_DITHER_DEFAULT, on): the ramp
+        # and the 0 / 2.9 A dither in the hold after the cutoff, in place of
+        # the walk to I_FLOOR.
         self.startup_transient = startup_transient
         # None: TRANSIENT_HOLD_S, read when the hold runs (a mutant changes it)
         self.transient_hold_s = transient_hold_s
         self.start_t = None          # sim time of this session's CHARGER
         self.transient = None        # None, "due", "held" or "done"
         self.transient_lp_t = None
-        self.hold_dither = hold_dither
+        self.hold_dither = (HOLD_DITHER_DEFAULT if hold_dither is None
+                            else hold_dither)
         self._dwells = dwells
         self._drng = random.Random(seed + 1)
         self._t = 0.0                # the time of the last update()
@@ -1341,7 +1350,9 @@ def main():
                     help="replay mode: only replay this log bus/channel")
     ap.add_argument("--cutoff-ilim-delay", type=float, default=155.0,
                     help="seconds the VCU holds Ilim after the low-power command before "
-                         "walking it down (observed 155 s)")
+                         "walking it down (observed 155 s). Used only with "
+                         "--no-hold-dither: the hold dither (on by default) "
+                         "has its own ramp")
     ap.add_argument("--hold-max-s", type=float, default=0.0,
                     help="end a mode-3 hold after at most this many simulated "
                          "seconds, through the VCU's normal reaction path. 0 "
@@ -1381,7 +1392,8 @@ def main():
                          "STAND_BY and so cuts the second session off before "
                          "it begins.")
     # spec 12 "9.1" models: B2a and B2b on by default (the user's Q1 and Q2
-    # rulings, 2026-12-08), B1 and B3 off until the user's Q4 ruling;
+    # rulings, 2026-12-08), B3 on by default (the charge-interposer
+    # reviewer, 2026-12-08), B1 off until the user's Q4 ruling;
     # sim_fidelity_check.py judges each one
     ap.add_argument("--startup-transient", action="store_true",
                     help="spec 12 9.1 (B1): at every session start the VCU "
@@ -1391,13 +1403,16 @@ def main():
     ap.add_argument("--transient-hold-s", type=float, default=None,
                     help="B1's hold (default %.1f s; the captures "
                          "63.20-63.65 s and 71.59-71.71 s)" % TRANSIENT_HOLD_S)
-    ap.add_argument("--hold-dither", action="store_true",
+    ap.add_argument("--hold-dither", action=argparse.BooleanOptionalAction,
+                    default=None,
                     help="spec 12 9.1 (B3): in the hold after the cutoff, "
                          "the setpoint holds %.2f A, ramps through %s A from "
                          "%.1f s after the Low Power, then alternates 0 and "
                          "2.9 A with dwells drawn from the captures "
                          "(sim_fidelity_ref.json), in place of the walk to "
-                         "I_FLOOR; --cutoff-ilim-delay is then not used"
+                         "I_FLOOR; --cutoff-ilim-delay is then not used. ON "
+                         "by default (the charge-interposer reviewer, "
+                         "2026-12-08); --no-hold-dither turns it off"
                          % (HOLD_LEVEL_A, "/".join("%g" % x for x in HOLD_RAMP_A),
                             HOLD_RAMP_START_S))
     ap.add_argument("--stale-wake-soc", action=argparse.BooleanOptionalAction,

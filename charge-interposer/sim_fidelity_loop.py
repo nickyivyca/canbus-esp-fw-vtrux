@@ -10,7 +10,7 @@ current (charger_sim.delivered_a of the reported one), as the physics link
 does between the sim processes. The spec 12 "9.1" models switched on are
 the ones the loop is given (`models`, from MODELS); without `models`, the
 sims' defaults (SIM_DEFAULTS: B2a and B2b, the user's Q1 and Q2 rulings,
-2026-12-08).
+2026-12-08, and B3, the charge-interposer reviewer's call, 2026-12-08).
 
 The objects and the encoders are the ones vehicle_sim.py and charger_sim.py
 run (VCU, BMS, Pack, Charger), with the cadences of their main loops:
@@ -57,9 +57,10 @@ RULES = {"vcu_to_charger": True,      # each VCU frame reaches the charger
 MODELS = ("B1", "B2a", "B2b", "B3")
 # The models the sims switch on by default: B2a (vehicle_sim
 # STALE_WAKE_DEFAULT, the user's Q1 ruling, 2026-12-08) and B2b
-# (RESET_ON_PULL_DEFAULT, the user's Q2 ruling, 2026-12-08). B1 and B3 stay
-# off until the user's Q4 ruling (step (5)).
-SIM_DEFAULTS = ("B2a", "B2b")
+# (RESET_ON_PULL_DEFAULT, the user's Q2 ruling, 2026-12-08) and B3
+# (HOLD_DITHER_DEFAULT, the charge-interposer reviewer, 2026-12-08). B1 stays
+# off until the user's Q4 ruling.
+SIM_DEFAULTS = ("B2a", "B2b", "B3")
 
 DT = 0.01                 # 10 ms of virtual time per step
 BMS_PERIOD = 0.100        # vehicle_sim run_model

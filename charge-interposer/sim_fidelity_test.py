@@ -626,28 +626,35 @@ def test_model_b3():
     through HOLD_RAMP_A from HOLD_RAMP_START_S (one value per 12 pages,
     21.6 s), then alternates 0 / 2.9 A for whole pages of the drawn dwells
     (here 0.9 s and 3.0 s), with no frame noise; the dwells come from the
-    reference json; with the model off, no 0 / 2.9 A. Can-fail:
-    HOLD_RAMP_PAGES 20."""
+    reference json; with the model off, no 0 / 2.9 A. The model is ON by
+    default (the charge-interposer reviewer, 2026-12-08), in VCU() and in
+    the loop without `models`. Can-fail: HOLD_RAMP_PAGES 20;
+    HOLD_DITHER_DEFAULT False; SIM_DEFAULTS without B3."""
     import vehicle_sim as VS
     d = VS.load_dwells()
     assert sorted(d) == [0.0, 2.9] and len(d[0.0]) > 1000 and len(d[2.9]) > 1000, \
         {k: len(v) for k, v in d.items()}
-    vcu = VS.VCU(evap=True, hold_dither=True, dwells={0.0: [0.9], 2.9: [3.0]})
-    fr = vcu_run(vcu, 230.0, soc=80.0)
-    lp = vcu.complete_t
-    assert lp is not None and lp < 2.0, lp
-    r = measure(fr, SF.hold_dither)[0]
-    # the captures' figures (evap80, truk1log), not the model's constants
-    assert 155.436 <= r["ramp_start_s"] <= 161.826, r
-    assert 19.2 <= r["level_before"] <= 19.55, r
-    assert r["ramp_values"] == [17.85, 14.9, 12.0, 9.05, 5.85, 2.9, 0.0], \
-        r["ramp_values"]
-    assert abs(r["ramp_s"] - 21.6) < 0.02, r["ramp_s"]
-    assert r["values"] == [0.0, 2.9], r["values"]
-    assert set(r["dwells"]["0.00"]) == {0.9} and set(r["dwells"]["2.90"]) == {3.0}, \
-        r["dwells"]
-    r = measure(vcu_run(VS.VCU(evap=True), 230.0, soc=80.0), SF.hold_dither)[0]
+    for on in ({"hold_dither": True}, {}):          # {}: the default
+        vcu = VS.VCU(evap=True, dwells={0.0: [0.9], 2.9: [3.0]}, **on)
+        fr = vcu_run(vcu, 230.0, soc=80.0)
+        lp = vcu.complete_t
+        assert lp is not None and lp < 2.0, lp
+        r = measure(fr, SF.hold_dither)[0]
+        # the captures' figures (evap80, truk1log), not the model's constants
+        assert 155.436 <= r["ramp_start_s"] <= 161.826, (on, r)
+        assert 19.2 <= r["level_before"] <= 19.55, (on, r)
+        assert r["ramp_values"] == [17.85, 14.9, 12.0, 9.05, 5.85, 2.9, 0.0], \
+            (on, r["ramp_values"])
+        assert abs(r["ramp_s"] - 21.6) < 0.02, (on, r["ramp_s"])
+        assert r["values"] == [0.0, 2.9], (on, r["values"])
+        assert (set(r["dwells"]["0.00"]) == {0.9}
+                and set(r["dwells"]["2.90"]) == {3.0}), (on, r["dwells"])
+    r = measure(vcu_run(VS.VCU(evap=True, hold_dither=False), 230.0, soc=80.0),
+                SF.hold_dither)[0]
     assert r["values"] != [0.0, 2.9], r["values"]
+    import sim_fidelity_loop as L
+    assert L.Loop().vcu.hold_dither is True, L.Loop().models
+    assert L.Loop(models=()).vcu.hold_dither is False
 
 
 def bms_run(bms, vcu, until_s):
@@ -683,7 +690,7 @@ def test_model_b2a():
                 SF.wakes)[0]
     assert r["soc0_s"] is None and r["chg_max0"] != SF.FILL_CHG_MAX, r
     assert L.Loop().bms.stale_wake is True, L.Loop().models
-    assert L.Loop().models == {"B2a", "B2b"}, L.Loop().models
+    assert L.Loop().models == {"B2a", "B2b", "B3"}, L.Loop().models
     assert L.Loop(models=()).bms.stale_wake is False
 
 
@@ -808,7 +815,7 @@ def test_model_cli():
                                 "--stale-wake-soc", "--no-stale-wake-soc",
                                 "--stale-wake-soc-s",
                                 "--bms-reset-on-pull", "--no-bms-reset-on-pull",
-                                "--hold-dither"), ()),
+                                "--hold-dither", "--no-hold-dither"), ()),
             # B4's switch went with its check (the user's Q3 ruling)
             ("charger_sim.py", (), ("--fault-retry",))):
         p = subprocess.run([sys.executable, "-B", os.path.join(here, script),
@@ -903,6 +910,8 @@ MUTANTS = [
     (_const("sim_fidelity_loop", "SIM_DEFAULTS", ("B2a",)), test_model_b2b),
     (_const("vehicle_sim", "RESET_AFTER_DROP_S", 3.0), test_model_b2b),
     (_const("vehicle_sim", "HOLD_RAMP_PAGES", 20), test_model_b3),
+    (_const("vehicle_sim", "HOLD_DITHER_DEFAULT", False), test_model_b3),
+    (_const("sim_fidelity_loop", "SIM_DEFAULTS", ("B2a", "B2b")), test_model_b3),
     (_bms_drops_wake_soc_s(), test_model_b2a_extended),
     (_const("sim_fidelity_loop", "MODELS", LP.MODELS + ("B4",)), test_no_b4_check),
     (_mu("new_band_only"), test_mutations_runner),
