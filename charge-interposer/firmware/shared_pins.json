@@ -5,9 +5,9 @@
     "digest": "7403f7032e5cc07e139ac5d6820e186ec93de52bce88b96a11957027f594d3eb"
   },
   "shared/bench": {
-    "tag": "2026.12.05.2",
-    "commit": "beebfaf6ae18f252602442c505b6539a19e8afdf",
-    "digest": "af89ebe58a999c07f4f379adc4d025721f3fde44b0b2762ee32d73aabe5c2dd9"
+    "tag": "2026.12.07",
+    "commit": "cffa0148ef2ec72918b90557c58ca3420c6627e4",
+    "digest": "96bcd695a77d53bf547bdbb596e96afb56f4816df37f3883f956dea931f3d578"
   },
   "shared/mcp2515_port": {
     "tag": "2026.12.05",

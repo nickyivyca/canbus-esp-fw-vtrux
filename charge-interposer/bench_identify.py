@@ -38,8 +38,8 @@ so a diag image is never sent HELLO? or V. If the boot capture itself
 cannot run, identify RAISES: the runner then stops rather than flash a
 board whose state nobody read. Returns None when nothing answers.
 
-Settings used: serial_port, wican_mode and wican_state (the boot's
---wican-state, wican_off.state_text), hosts.local.python and hosts.local.env (the boot
+Settings used: serial_port (the boot's --wican-state is wican_off.STATE_TEXT,
+the WiCAN off between checks), hosts.local.python and hosts.local.env (the boot
 capture imports the clone's run_scenario). bench_powerup_round.py is the
 one in this tree's bench_drivers/ (port step 0, 2026-10-26; it was in
 reverse-it's interposer-firmware/ folder before). The key interposer_dbc is
@@ -135,7 +135,7 @@ def read_7f7(settings, logdir, tag):
     cmd = _python(settings) + [os.path.join(drivers, "bench_powerup_round.py"),
                                "--port", settings["serial_port"], "--mode", "ack",
                                "--boots", "1", "--wican-state",
-                               wican_off.state_text(settings),
+                               wican_off.STATE_TEXT,
                                "--out", out]
     with open(log, "w", encoding="utf-8") as f:
         subprocess.run(cmd, stdout=f, stderr=subprocess.STDOUT,

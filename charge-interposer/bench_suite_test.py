@@ -66,14 +66,13 @@ import bench_suite as B                                   # noqa: E402
 # objects as B.<name>, which bench() then imports from sys.modules, so what
 # a test sets on one is what bench() uses
 import bench_identify                                     # noqa: E402
-import bench_wican                                        # noqa: E402
 import canchg_mode                                        # noqa: E402
 import canx2_slcan                                        # noqa: E402
 import wican_off                                          # noqa: E402
-for _m in (bench_identify, bench_wican, canchg_mode, canx2_slcan, wican_off):
+for _m in (bench_identify, canchg_mode, canx2_slcan, wican_off):
     setattr(B, _m.__name__, _m)
 from vtrux_bench.run import Result, Verdict               # noqa: E402
-from vtrux_bench.run.model import CheckRun, validate      # noqa: E402
+from vtrux_bench.run.model import CaseOn, CheckRun, validate  # noqa: E402
 
 # this run's scratch_dir folder, made by main() and removed in its finally
 # (2026-10-31: before, a fixed folder in the machine temp folder)
@@ -99,6 +98,17 @@ B.canchg_mode.BIND_WAIT_S = 0
 B.canx2_slcan.CANCTL = [sys.executable, "-B", "-c", "import sys; sys.exit(9)"]
 B.canx2_slcan.SYSFS_NET = B.canx2_slcan.PROC = os.path.join(HERE, "no-such-sysfs")
 B.canx2_slcan.DETACH_WAIT_S = 0
+# Nor wican_off's (the X2's start and end hooks check that the WiCAN is
+# off): a supply client and a PCAN that refuse, and a sysfs root that does
+# not exist; the tests that drive the hooks stub them (_off_stubs).
+
+
+def _no_wican_off(*a, **kw):
+    raise RuntimeError("bench_suite_test: no supply service or PCAN (wican_off)")
+
+
+B.wican_off.CLIENT = B.wican_off.OPENER = _no_wican_off
+B.wican_off.SYSFS = os.path.join(HERE, "no-such-sysfs")
 
 
 def _canchg_stubs(calls):
@@ -665,30 +675,16 @@ def _settings():
             f.write(name.encode())
     for v, sha in IMG_SHA.items():
         _idf_build(os.path.join(d, "images"), v, sha)
-    # the WiCAN's image folder, bench_wican_test's (made-up files, so the
-    # committed pin's load refuses); test_wican_board adds its USB settings
-    import bench_wican_test as WT
-    ws, _root = WT.fixture("for-bench-suite-test", TMP)
-    # the WiCAN in usb mode, as before wican_off.py: test_wican_off_mode
-    # builds the suite in off mode
+    # the WiCAN off between checks (wican_off.py; spec 9, 2026-12-06): its
+    # USB IDs and the supply service, wican_off_test's made-up ones
+    import wican_off_test as OT
     return {"interposer_code": HERE,
             "images_dir": os.path.join(d, "images"),
             "images_src": IMG_SRC,
             "x2_mac": "02:00:00:00:00:01",
-            "wican_mode": "usb",
-            "wican_image_dir": ws["wican_image_dir"],
+            "wican_esptool_device": dict(OT.WICAN, interface=0),
+            "supply": {"socket": OT.SOCKET},
             "hosts": {"local": {}, "madhouse": {}}}
-
-
-def _wican_usb(s, name):
-    """s with the WiCAN's USB settings from bench_wican_test's made-up
-    boards and fake esptool (the WiCAN on the pinned image) -> (s, root);
-    run what identifies or resets the WiCAN under WT.Linux(root)."""
-    import bench_wican_test as WT
-    ws, root = WT.fixture(name, TMP)
-    s = dict(s, wican_esptool_device=ws["wican_esptool_device"],
-             wican_mac=ws["wican_mac"], esptool=ws["esptool"])
-    return s, root
 
 
 def _all():
@@ -1042,8 +1038,6 @@ def test_suites():
     # every X2 image names the X2's chip, so a port that reaches another
     # board writes nothing (methodology, 2026-10-20)
     for n, im in su["bench"].images.items():
-        if n == B.bench_wican.IMAGE:
-            continue        # its chip is set at the load: bench_wican_test
         assert im.board == "x2" and (im.params or {}).get("chip") == {
             "type": "ESP32-S3", "mac": s["x2_mac"]}, (n, im.params)
     # the public repo holds no MAC: none in the suite's source
@@ -1077,7 +1071,7 @@ def test_interposer_images():
         if v == "s3probe":
             g = [g for g in su["bench"].groups if g.name == "b-s3probe"][0]
             argv = g.checks[0].argv
-            assert g.image == ["s3probe", B.bench_wican.IMAGE] and \
+            assert g.image_list == ["s3probe"] and \
                 argv[argv.index("--elf-sha256") + 1] == sha, (g.image, argv)
         files = im.params["files"]
         assert [o for o, _p in files] == ["0x0", "0x8000", "0xe000",
@@ -1467,71 +1461,24 @@ def _unretire_build_check(s):
                 c.argv = ["firmware/test/build_check.py"]
 
 
-def test_wican_board():
-    """The bench suite carries the WiCAN (bench_wican.py; reviewer,
-    2026-10-23, for the bench-lock cutover): every bench group that holds
-    the lock names wican_man beside its X2 image; wican_man is idle-safe
-    and the WiCAN has no idle-safe image of its own (the runner's end pass
-    never loads one), its identity is the committed pin's image hash, its
-    flasher is bench_wican's USB load (2026-11-12), which checks the pinned
-    files first and so runs nothing on the fixture's made-up files, its
-    hooks are bench_wican's USB hard reset (the X2 gets no step), and
-    identify sends the WiCAN to bench_wican's USB read, not to the X2's
-    identify (bench_wican_test's made-up boards and fake esptool)."""
-    import bench_wican_test as WT
-    s, wroot = _wican_usb(_settings(), "wican-board")
-    b = B.bench(s)
-    W = B.bench_wican
-    locked = [g for g in b.groups if g.needs_lock]
-    assert len(locked) == 6, [g.name for g in locked]      # b-s3probe, 2026-11-27
-    for g in locked:
-        il = g.image_list
-        assert len(il) == 2 and [b.images[x].board for x in il] == [
-            "x2", W.BOARD] and il[1] == W.IMAGE, (g.name, il)
-    assert b.images[W.IMAGE].idle_safe and W.BOARD not in b.idle_safe_images, \
-        (b.images[W.IMAGE].idle_safe, b.idle_safe_images)
-    im = b.images[W.IMAGE]
-    assert (im.board, im.flasher, im.expect) == (W.BOARD, W.FLASHER,
-                                                 WT.MAN_SHA), im
-    res = b.flashers[W.FLASHER](im, {}, s, TMP)
-    assert res["ok"] is False and res["phase"] == "pin" and \
-        "nothing run" in res["detail"], res
-    d = os.path.join(TMP, "wican_hooks")
-    os.makedirs(d, exist_ok=True)
-    with WT.Linux(wroot):
-        assert b.identify(im, None, d) == WT.MAN_SHA
-    keep = _canchg_stubs([])            # the X2's canchg step: test_canchg_mode_hooks
-    try:
-        x2 = b.on_start("x2", b.images["bridge"], None, d)
-    finally:
-        _canchg_restore(keep)
-    assert x2["ok"] is True and "no start step" in x2["detail"], x2
-    port = WT.root_ports(wroot)["wican"]
-    for hook in (b.on_start, b.on_end):
-        n = len(WT.esptool_calls(wroot))
-        with WT.Linux(wroot):
-            out = hook(W.BOARD, im, None, d)
-        a = WT.esptool_calls(wroot)[n:]
-        assert out["ok"] is True and a == [["--port", port, "--after", "hard_reset",
-                                            "chip_id"]], (out, a)
-
-
 def test_canchg_mode_hooks():
     """The bench suite's hooks set canchg's mode (canchg_mode.py; tester,
     2026-11-12, the reviewer's canchg-mode batch): on the X2, on_start runs
     canchg_mode.start and on_end canchg_mode.end, once each (canchg by its
-    role, nothing from the settings: SPEC section 8, 2026-11-18); on the
-    WiCAN neither runs (bench_wican's hooks alone). The emulated and harness
+    role, nothing from the settings: SPEC section 8, 2026-11-18); on any
+    other board, such as the WiCAN, neither runs. The emulated and harness
     suites have no hooks. canchg_mode_test.py tests the steps themselves,
-    and the end step running whatever the WiCAN's hook returned or raised."""
+    and the end step running whatever the wrapped hook returned or raised.
+    The X2's WiCAN-off steps run on stand-ins (_off_stubs)."""
     s = _settings()
     want = {}
     b = B.bench(s)
-    W = B.bench_wican
     d = os.path.join(TMP, "canchg_hooks")
-    os.makedirs(d, exist_ok=True)
+    scratch_dir.remove(d)
+    os.makedirs(d)
     calls = []
     keep = _canchg_stubs(calls)
+    okeep = _off_stubs([], d)
     try:
         out = b.on_start("x2", b.images["bridge"], None, d)
         chg = [c for c in calls if c[0] != "canx2"]     # canx2's: test_canx2_slcan_hooks
@@ -1539,11 +1486,11 @@ def test_canchg_mode_hooks():
         out = b.on_end("x2", b.images["bridge"], None, d)
         chg = [c for c in calls if c[0] != "canx2"]
         assert out["ok"] is True and chg == [("start", want), ("end", want)], (out, calls)
-        im = b.images[W.IMAGE]
         for hook in (b.on_start, b.on_end):
-            hook(W.BOARD, im, None, d)
+            hook("wican", None, None, d)
         assert len([c for c in calls if c[0] != "canx2"]) == 2, calls
     finally:
+        _off_restore(okeep)
         _canchg_restore(keep)
     for su in (B.emulated(s), B.harness(s)):
         assert su.on_start is None and su.on_end is None, (su.name, su.on_start, su.on_end)
@@ -1553,19 +1500,20 @@ def test_canx2_slcan_hooks():
     """The bench suite's X2 start hook detaches canx2 from the kernel's
     SLCAN first (canx2_slcan.py; tester, 2026-11-13, the reviewer's
     run-start batch): on the X2, on_start runs canx2_slcan.start once,
-    before canchg's start step (and so before bench_wican's hook given and
+    before canchg's start step (and so before the WiCAN-off steps given and
     before the runner identifies or flashes the X2); its failure makes the
     X2's start hook fail at once, with nothing more of it run (no canchg
     step), which stops the bench; on_end runs no canx2 step
-    (nothing put back); on the WiCAN neither hook runs it.
-    canx2_slcan_test.py tests the step itself."""
+    (nothing put back); on any other board, such as the WiCAN, neither
+    hook runs it. canx2_slcan_test.py tests the step itself."""
     s = _settings()
     b = B.bench(s)
-    W = B.bench_wican
     d = os.path.join(TMP, "canx2_hooks")
-    os.makedirs(d, exist_ok=True)
+    scratch_dir.remove(d)
+    os.makedirs(d)
     calls = []
     keep = _canchg_stubs(calls)
+    okeep = _off_stubs([], d)
     try:
         out = b.on_start("x2", b.images["bridge"], None, d)
         steps = [c[0] for c in calls]
@@ -1573,9 +1521,8 @@ def test_canx2_slcan_hooks():
         assert "canx2 stub" in out["detail"], out
         b.on_end("x2", b.images["bridge"], None, d)
         assert [c[0] for c in calls] == ["canx2", "start", "end"], calls
-        im = b.images[W.IMAGE]
         for hook in (b.on_start, b.on_end):
-            hook(W.BOARD, im, None, d)
+            hook("wican", None, None, d)
         assert [c[0] for c in calls].count("canx2") == 1, calls
 
         def failed(logdir, platform=None):
@@ -1589,6 +1536,7 @@ def test_canx2_slcan_hooks():
         # nothing more of the X2's start hook runs (the reviewer, 2026-11-13)
         assert [c[0] for c in calls[n:]] == ["canx2"], calls[n:]
     finally:
+        _off_restore(okeep)
         _canchg_restore(keep)
 
 
@@ -1629,53 +1577,41 @@ def _off_restore(keep):
      B.wican_off.CLIENT) = keep
 
 
-def _off_settings():
-    import wican_off_test as OT
-    s = _settings()
-    del s["wican_mode"]
-    s["wican_esptool_device"] = dict(OT.WICAN, interface=0)
-    s["supply"] = {"socket": OT.SOCKET}
-    return s
-
-
-def test_wican_off_mode():
-    """The WiCAN's mode (wican_off.py; the reviewer, 2026-11-29): with no
-    wican_mode the bench suite is off mode. No group carries wican_man, the
-    images and flashers have no WiCAN, every --wican-state is
-    wican_off.STATE_TEXT, the record's code names "off (default)", and
-    identify refuses a WiCAN image. The X2's start hook runs canx2's and
-    canchg's steps and then off mode's checks (one supply read at the
-    settings' socket, one listen), and is ok with the WiCAN off USB and
-    silent and the supply off; the end hook runs off mode's checks before
-    canchg's end step. The WiCAN heard on the vehicle segment, or the
-    supply read on, fails the start hook (the runner then stops the bench),
-    and the WiCAN on USB fails the end hook (RELEASE NOT CONFIRMED). wican_mode usb keeps the
-    usb form and its record names "usb (settings)"; any other value, or off
-    mode without the WiCAN's USB IDs, refuses the suite.
+def test_wican_off_run():
+    """The WiCAN off between checks (wican_off.py; spec 9, "The WiCAN during
+    interposer bench runs", user 2026-12-04, changed 2026-12-06): every
+    bench group that holds the lock carries the X2 alone, the images and
+    idle-safe images are the X2's alone and there is no flasher of the
+    suite's own, every --wican-state is wican_off.STATE_TEXT, and the
+    record's code names no WiCAN mode and no supply. The X2's start hook
+    runs canx2's and canchg's steps and then the WiCAN-off checks (one
+    supply read at the settings' socket, one listen), and is ok with the
+    WiCAN off USB and silent and the supply off; the end hook runs the
+    checks before canchg's end step. The WiCAN heard on the vehicle
+    segment, or the supply read on, fails the start hook (the runner then
+    stops the bench), and the WiCAN on USB fails the end hook (RELEASE NOT
+    CONFIRMED). Settings that name wican_mode or wican_state, whatever the
+    value, or have no USB IDs for the WiCAN, refuse the suite.
     wican_off_test.py tests the checks themselves."""
     W = B.wican_off
-    s = _off_settings()
+    s = _settings()
     b = B.bench(s)
     locked = [g for g in b.groups if g.needs_lock]
     assert len(locked) == 6, [g.name for g in locked]
     for g in locked:
-        assert B.bench_wican.IMAGE not in g.image_list and \
-            [b.images[x].board for x in g.image_list] == ["x2"], (g.name, g.image_list)
-    assert B.bench_wican.IMAGE not in b.images, sorted(b.images)
-    assert B.bench_wican.FLASHER not in b.flashers, sorted(b.flashers)
+        assert [b.images[x].board for x in g.image_list] == ["x2"], \
+            (g.name, g.image_list)
+    assert {im.board for im in b.images.values()} == {"x2"}, \
+        sorted((n, im.board) for n, im in b.images.items())
+    assert set(b.idle_safe_images) == {"x2"}, b.idle_safe_images
+    assert not b.flashers, sorted(b.flashers)
     states = [c.argv[c.argv.index("--wican-state") + 1]
               for g in b.groups for c in g.checks if "--wican-state" in c.argv]
-    assert len(states) >= 10 and set(states) == {W.STATE_TEXT}, states
+    assert len(states) >= 10 and set(states) == {W.STATE_TEXT}, set(states)
     assert not any("{wican_state}" in str(a) for g in b.groups for c in g.checks
-                   for a in c.argv), "a {wican_state} left in off mode"
-    assert b.code_info(None).get("wican_mode") == "off (default)", \
-        b.code_info(None).get("wican_mode")
-    try:
-        b.identify(types.SimpleNamespace(board=B.bench_wican.BOARD), None, TMP)
-    except B.bench_wican.IdentifyError:
-        pass
-    else:
-        raise AssertionError("identify read a WiCAN image in off mode")
+                   for a in c.argv), "a {wican_state} left in the suite"
+    info = b.code_info(None)
+    assert "wican_mode" not in info and "supply" not in info, info
     # a fresh folder each time: the can-fail runs this test once per mutant
     # in one TMP, and a made-up sysfs tree left from the last run must not
     # be what fails it
@@ -1691,7 +1627,7 @@ def test_wican_off_mode():
         assert [c[0] for c in calls] == \
             ["canx2", "start", "client", "live_read", "listen"], (out, calls)
         assert out["ok"] is True and calls[2] == ("client", OT.SOCKET), (out, calls)
-        assert "WiCAN mode off (default)" in out["detail"] and \
+        assert "WiCAN off between checks (spec 9" in out["detail"] and \
             W.PROVES in out["detail"] and "supply: off, read by this step " \
             "through the supply service" in out["detail"], out
         out = b.on_end("x2", b.images["bridge"], None, d)
@@ -1712,168 +1648,84 @@ def test_wican_off_mode():
     finally:
         _off_restore(okeep)
         _canchg_restore(keep)
-    u = B.bench(dict(s, wican_mode="usb"))
-    assert u.code_info(None).get("wican_mode") == "usb (settings)", \
-        u.code_info(None).get("wican_mode")
-    assert all(B.bench_wican.IMAGE in g.image_list for g in u.groups if g.needs_lock)
-    assert {c.argv[c.argv.index("--wican-state") + 1] for g in u.groups
-            for c in g.checks if "--wican-state" in c.argv} == {"{wican_state}"}
-    for bad in (dict(s, wican_mode="none"),
-                {k: v for k, v in s.items() if k != "wican_esptool_device"}):
+    for bad in ({"wican_mode": "off"}, {"wican_mode": "usb"},
+                {"wican_mode": "hold"}, {"wican_state": "mode 0, 12 V only"}):
         try:
-            B.bench(bad)
-        except W.WicanModeError:
+            B.bench(dict(s, **bad))
+        except W.WicanSettingsError as e:
+            assert list(bad)[0] in str(e) and "retired" in str(e), str(e)
             continue
-        raise AssertionError("suite built with %r" % (bad.get("wican_mode"),))
-
-
-class _HoldEsptool:
-    """A stand-in for bench_wican's esptool runner in hold mode: each
-    chip_check recorded in calls as ("esptool", tag, opts); raises
-    IdentifyError where fail names the call ("enter" or "check")."""
-    def __init__(self, calls, tag, fail=None):
-        self.calls, self.tag, self.fail = calls, tag, fail
-        self.port = "/dev/ttyACM-wican-stub"
-
-    def chip_check(self, before=()):
-        what = "enter" if tuple(before) == B.wican_off.HOLD_ENTER else "check"
-        self.calls.append(("esptool", self.tag, tuple(before)))
-        if self.fail == what:
-            raise B.bench_wican.IdentifyError("esptool chip_id stub failed")
-        return "ESP32-C3", "aa:bb:cc:00:11:22"
-
-
-def _hold_settings(supply=False):
-    s = _off_settings()
-    s["wican_mode"] = "hold"
-    s["wican_mac"] = "aa:bb:cc:00:11:22"
-    if not supply:
-        del s["supply"]
-    return s
-
-
-def test_wican_hold_mode():
-    """The WiCAN held in its ROM download mode (wican_mode hold; spec 9, "The
-    WiCAN during interposer bench runs"; the charge-interposer reviewer,
-    2026-12-04): no group carries wican_man and the images and flashers
-    have no WiCAN, every --wican-state is wican_off.HOLD_STATE_TEXT, and
-    the record's code names "hold (settings)". With no supply in the
-    settings the suite has no supply plan, the pinned core's resolve takes
-    the run with none, and the record's code says the supply is not under
-    the service; with a supply in the settings the plan is SUPPLY_USB
-    (equal to wican_off.SUPPLY_ON) and the code says nothing of it. The
-    X2's start hook runs canx2's and canchg's steps, then the hold's
-    esptool calls (HOLD_ENTER, then HOLD_CHECK) and one listen, with no
-    supply read; the end hook runs HOLD_CHECK alone and the listen before
-    canchg's end step. A chip that does not answer at the end fails the
-    end hook. No wican_mac refuses the suite. wican_off_test.py tests the
-    steps themselves."""
-    from vtrux_bench.run import supply_run as SR
-    from vtrux_bench.run.model import SupplyPlan
-    W = B.wican_off
-    s = _hold_settings()
-    b = B.bench(s)
-    locked = [g for g in b.groups if g.needs_lock]
-    assert len(locked) == 6, [g.name for g in locked]
-    for g in locked:
-        assert [b.images[x].board for x in g.image_list] == ["x2"], \
-            (g.name, g.image_list)
-    assert B.bench_wican.IMAGE not in b.images and \
-        B.bench_wican.FLASHER not in b.flashers, (sorted(b.images), sorted(b.flashers))
-    states = [c.argv[c.argv.index("--wican-state") + 1]
-              for g in b.groups for c in g.checks if "--wican-state" in c.argv]
-    assert len(states) >= 10 and set(states) == {W.HOLD_STATE_TEXT}, set(states)
-    info = b.code_info(None)
-    assert info.get("wican_mode") == "hold (settings)", info.get("wican_mode")
-    assert info.get("supply") == W.NO_SUPPLY_TEXT, info.get("supply")
-    assert b.supply is None, b.supply
-    assert SR.resolve(b, s) == (None, None), SR.resolve(b, s)
-    sp = _hold_settings(supply=True)
-    bs = B.bench(sp)
-    assert bs.supply is B.supply_plan and "supply" not in bs.code_info(None), \
-        (bs.supply, bs.code_info(None))
-    import wican_off_test as OT
-    assert SR.resolve(bs, sp) == ({"socket": OT.SOCKET},
-                                  SupplyPlan(volts=12.0, amps=0.2)), SR.resolve(bs, sp)
-    assert B.SUPPLY_USB == W.SUPPLY_ON, (B.SUPPLY_USB, W.SUPPLY_ON)
-    d = os.path.join(TMP, "wican_hold_hooks")
-    scratch_dir.remove(d)
-    os.makedirs(d)
-    calls = []
-    keep = _canchg_stubs(calls)
-    okeep = _off_stubs(calls, os.path.join(d, "quiet"), msgs=[0x7F4])
-    ekeep = W.ESPTOOL
+        raise AssertionError("suite built with %r" % (bad,))
     try:
-        W.ESPTOOL = lambda settings, logdir, tag: _HoldEsptool(calls, tag)
-        out = b.on_start("x2", b.images["bridge"], None, d)
-        assert [c[0] for c in calls] == \
-            ["canx2", "start", "esptool", "esptool", "listen"], (out, calls)
-        assert calls[2] == ("esptool", "hold_start", W.HOLD_ENTER) and \
-            calls[3] == ("esptool", "hold_start", W.HOLD_CHECK), calls
-        assert out["ok"] is True and "WiCAN mode hold (settings)" in out["detail"] \
-            and W.NO_SUPPLY_TEXT in out["detail"] and W.PROVES_HOLD in out["detail"], out
-        out = b.on_end("x2", b.images["bridge"], None, d)
-        assert out["ok"] is True and calls[5:] == \
-            [("esptool", "hold_release", W.HOLD_CHECK), ("listen", {}), calls[7]] \
-            and calls[7][0] == "end", (out, calls)
-        W.ESPTOOL = lambda settings, logdir, tag: _HoldEsptool(calls, tag, "check")
-        out = b.on_end("x2", b.images["bridge"], None, d)
-        assert out["ok"] is False and "DOWNLOAD MODE NOT CONFIRMED" in out["detail"], out
-    finally:
-        W.ESPTOOL = ekeep
-        _off_restore(okeep)
-        _canchg_restore(keep)
-    try:
-        B.bench({k: v for k, v in s.items() if k != "wican_mac"})
-    except B.bench_wican.WicanSourceError:
+        B.bench({k: v for k, v in s.items() if k != "wican_esptool_device"})
+    except W.WicanSettingsError:
         pass
     else:
-        raise AssertionError("hold mode built with no wican_mac")
+        raise AssertionError("suite built with no USB IDs for the WiCAN")
 
 
 def test_supply_plan():
-    """The bench supply (shared/bench 2026.11.30 supply_run.py, DEVICES-SPEC
-    K8; the charge-interposer reviewer, 2026-11-30): the bench suite's
-    Suite.supply is supply_plan, a callable of the settings; off mode (the
-    default, and "off") gives SupplyPlan(off=True), usb SupplyPlan(12.0,
-    0.2); any other wican_mode raises. Every check of every suite keeps
-    Check.supply "keep" (no cycle, no setpoint of its own), and the emulated
-    and harness suites name no supply. Through the pinned core's
-    supply_run.resolve: settings naming the service give that plan, a plan
-    with no service named is refused before the take, and the plan passes
-    the core's own plan check."""
+    """The bench supply (shared/bench supply_run.py, DEVICES-SPEC K8; spec
+    9, "The WiCAN during interposer bench runs", 2026-12-06): the bench
+    suite's Suite.supply is supply_plan, a callable of the settings, which
+    gives SupplyPlan(off=True) and refuses settings that name wican_mode or
+    wican_state. WICAN_SUPPLY, the Check.supply of a check that needs the
+    WiCAN powered, is CaseOn(12.0, 0.2), spec 9's 12 V and 0.2 A, with no
+    problem of its own on a check of a group that holds the lock. No check
+    of any suite is a CaseOn check yet, and none cycles the supply (every
+    Check.supply is "keep"); the emulated and harness suites name no
+    supply. Through the pinned core's supply_run.resolve: settings naming
+    the service give the off plan; a bench check given WICAN_SUPPLY still
+    resolves, and one given "cycle" is refused (an off run); a plan with no
+    service named is refused before the take, and so is a retired key."""
     from vtrux_bench.run import supply_run as SR
-    from vtrux_bench.run.model import SupplyPlan, SuiteError
-    s = _off_settings()
+    from vtrux_bench.run.model import (CaseOn, SupplyPlan, SuiteError,
+                                       check_supply_problems)
+    s = _settings()
     assert B.supply_plan(s) == SupplyPlan(off=True), B.supply_plan(s)
-    assert B.supply_plan(dict(s, wican_mode="off")) == SupplyPlan(off=True)
-    assert B.supply_plan(dict(s, wican_mode="usb")) == \
-        SupplyPlan(volts=12.0, amps=0.2), B.supply_plan(dict(s, wican_mode="usb"))
-    try:
-        B.supply_plan(dict(s, wican_mode="on"))
-    except B.wican_off.WicanModeError:
-        pass
-    else:
-        raise AssertionError("supply_plan took wican_mode on")
-    su = {"bench": B.bench(s), "emulated": B.emulated(_settings()),
-          "harness": B.harness(_settings())}
+    for bad in ({"wican_mode": "off"}, {"wican_state": "x"}):
+        try:
+            B.supply_plan(dict(s, **bad))
+        except B.wican_off.WicanSettingsError:
+            continue
+        raise AssertionError("supply_plan took %r" % (bad,))
+    assert B.WICAN_SUPPLY == CaseOn(12.0, 0.2), B.WICAN_SUPPLY
+    assert check_supply_problems(B.WICAN_SUPPLY, True) == [], \
+        check_supply_problems(B.WICAN_SUPPLY, True)
+    su = {"bench": B.bench(s), "emulated": B.emulated(s),
+          "harness": B.harness(s)}
     assert su["bench"].supply is B.supply_plan, su["bench"].supply
     assert su["emulated"].supply is None and su["harness"].supply is None
     for name, suite in su.items():
         for g in suite.groups:
             for c in g.checks:
                 assert c.supply == "keep", (name, g.name, c.id, c.supply)
-    for mode, want in (("off", SupplyPlan(off=True)),
-                       ("usb", SupplyPlan(volts=12.0, amps=0.2))):
-        st = dict(s, wican_mode=mode, supply={"socket": "/run/x/supply.sock"})
-        cfg, plan = SR.resolve(B.bench(st), st)
-        assert cfg == {"socket": "/run/x/supply.sock"} and plan == want, (mode, cfg, plan)
+    st = dict(s, supply={"socket": "/run/x/supply.sock"})
+    cfg, plan = SR.resolve(B.bench(st), st)
+    assert cfg == {"socket": "/run/x/supply.sock"} and \
+        plan == SupplyPlan(off=True), (cfg, plan)
+    for value, ok in ((B.WICAN_SUPPLY, True), ("cycle", False)):
+        b = B.bench(st)
+        g = next(x for x in b.groups if x.needs_lock)
+        g.checks[0].supply = value
+        try:
+            SR.resolve(b, st)
+        except SuiteError as e:
+            assert not ok and "in an off run" in str(e), (value, str(e))
+            continue
+        assert ok, "a bench check with supply %r resolved in an off run" % (value,)
     try:
         SR.resolve(su["bench"], {k: v for k, v in s.items() if k != "supply"})
     except SuiteError as e:
         assert "the settings name no bench supply" in str(e), str(e)
     else:
         raise AssertionError("a supply plan with no service named was taken")
+    try:
+        SR.resolve(su["bench"], dict(st, wican_mode="off"))
+    except B.wican_off.WicanSettingsError:
+        pass
+    else:
+        raise AssertionError("resolve took settings with wican_mode")
 
 
 # a made-up Innomaker serial (24 hex digits, the real ones' shape)
@@ -1998,7 +1850,7 @@ def test_idle_safe():
     """shared/bench 2026.11.11.2 (user, 2026-11-11: no end restore): the
     bench suite names no standing image; exactly witness, c12_bench and
     vport_bench are marked not safe to leave idle (X2_IDLE_UNSAFE), the
-    bridge, truck and WiCAN images are idle-safe, and the X2's idle-safe
+    bridge and truck images are idle-safe, and the X2's idle-safe
     image is the bridge (spec 2.3; X2_IDLE_SAFE). The emulated and harness
     suites have no images to mark."""
     s, su = _all()
@@ -2009,7 +1861,7 @@ def test_idle_safe():
     assert unsafe == {"witness", "c12_bench", "vport_bench", "s3probe"} \
         == set(B.X2_IDLE_UNSAFE), unsafe
     assert b.idle_safe_images == {"x2": "bridge"}, b.idle_safe_images
-    for n in ("bridge", "truck", B.bench_wican.IMAGE):
+    for n in ("bridge", "truck"):
         assert b.images[n].idle_safe, n
     validate(b, s, builtin_flashers=("esptool",))
     for k in ("emulated", "harness"):
@@ -2425,11 +2277,8 @@ def test_x2_test_image_flash_first():
     the checks and their placement are recorded, never run."""
     from vtrux_bench.run.engine import Engine
     from vtrux_bench.run.record import Recorder
-    import bench_wican_test as WT
     s, su = _all()
     s["serial_port"] = "fake-x2"
-    # the groups carry the WiCAN too: identified over the fake USB
-    s, wroot = _wican_usb(s, "flash-first-wican")
     b = B.bench(s)
     x2_images = sorted(n for n, im in b.images.items() if im.board == "x2")
     assert len(x2_images) == 6, x2_images                  # s3probe, 2026-11-27
@@ -2497,8 +2346,7 @@ def test_x2_test_image_flash_first():
             eng, seq = engine("g%03d" % n, board, take=take)
             keep = _on_board(board)
             try:
-                with WT.Linux(wroot):
-                    eng.run_group(g, list(g.checks), {})
+                eng.run_group(g, list(g.checks), {})
             finally:
                 _off_board(keep)
                 eng.rec.close()
@@ -3204,12 +3052,12 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_usb_baselines, test_usb_stops, test_reopen_skip,
          test_script_coverage, test_shared_bench_tests,
          test_harness_py_canfails, test_strict_port_on,
-         test_vport_listen, test_bench_argv, test_wican_board,
+         test_vport_listen, test_bench_argv,
          test_scripts_in_tree, test_can_tools_record, test_runner_stage,
          test_m_lanes_host, test_idle_safe, test_adapters_by_role,
          test_x2_port_from_settings, test_reset_check_verdict, test_esptool_env,
-         test_canchg_mode_hooks, test_canx2_slcan_hooks, test_wican_off_mode,
-         test_wican_hold_mode, test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
+         test_canchg_mode_hooks, test_canx2_slcan_hooks, test_wican_off_run,
+         test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
          test_mcp_reset_build, test_mutants_restorable]
 
@@ -3616,7 +3464,7 @@ def _x2_after_hook(on_start, on_end, **kw):
 
 
 def _x2_on_wican(on_start, on_end, **kw):
-    return _ORIG["canx2_slcan.hooks"](on_start, on_end, board=B.bench_wican.BOARD, **kw)
+    return _ORIG["canx2_slcan.hooks"](on_start, on_end, board="wican", **kw)
 
 
 def _x2_also_at_end(on_start, on_end, **kw):
@@ -3656,8 +3504,7 @@ def _hooks_end_only(on_start, on_end, **kw):
 
 
 def _hooks_on_wican(on_start, on_end, **kw):
-    return _ORIG["canchg_mode.hooks"](on_start, on_end,
-                                      board=B.bench_wican.BOARD, **kw)
+    return _ORIG["canchg_mode.hooks"](on_start, on_end, board="wican", **kw)
 
 
 def _esptool_unchecked(settings):
@@ -4097,17 +3944,6 @@ def _make_no_prune(tool, start=None):
 
 
 # test -> [(module attribute, replacement, what the mutant does)]
-def _no_wican_in(group):
-    def fn(s):
-        g = [x for x in s.groups if x.name == group][0]
-        g.image = [x for x in g.image_list if x != B.bench_wican.IMAGE][0]
-    return fn
-
-
-def _wican_marked_unsafe(s):
-    s.images[B.bench_wican.IMAGE].idle_safe = False
-
-
 def _vport_left_safe(s):
     s.images["vport_bench"].idle_safe = True
 
@@ -4132,24 +3968,13 @@ def _no_release_hook(s):
     s.on_end = None
 
 
-def _wican_flasher_not_the_load(s):
-    s.flashers[B.bench_wican.FLASHER] = lambda *a, **k: dict(
-        ok=False, phase="refused", recoverable=False, detail="never flashes")
-
-
-def _wican_identify_off(s):
-    x2_identify = s.identify
-    s.identify = lambda image, ctx, logdir: (
-        None if image.board == B.bench_wican.BOARD
-        else x2_identify(image, ctx, logdir))
-
-
+# the WiCAN off between checks (spec 9, 2026-12-06)
 def _off_wican_back(s):
-    if B.bench_wican.IMAGE not in s.images:
-        s.images[B.bench_wican.IMAGE] = B.Image(B.bench_wican.IMAGE, "esptool", {},
-                                                "x" * 64, board=B.bench_wican.BOARD)
+    if "wican_man" not in s.images:
+        s.images["wican_man"] = B.Image("wican_man", "esptool", {}, "x" * 64,
+                                        board="wican")
     g = [x for x in s.groups if x.name == "b-bridge"][0]
-    g.image = [g.image_list[0], B.bench_wican.IMAGE]
+    g.image = [g.image_list[0], "wican_man"]
 
 
 def _off_checks_dropped(s):
@@ -4170,7 +3995,7 @@ def _off_end_checks_dropped(s):
 
 
 def _off_flasher_back(s):
-    s.flashers[B.bench_wican.FLASHER] = lambda *a, **k: dict(
+    s.flashers["wican_usb"] = lambda *a, **k: dict(
         ok=False, phase="refused", recoverable=False, detail="stand-in")
 
 
@@ -4181,26 +4006,21 @@ def _off_state_placeholder(s):
                 c.argv[c.argv.index("--wican-state") + 1] = "{wican_state}"
 
 
-def _off_mode_unrecorded(s):
+def _off_mode_recorded(s):
     info = s.code_info
 
     def fn(ctx):
-        out = info(ctx)
-        out.pop("wican_mode", None)
-        return out
+        return dict(info(ctx), wican_mode="off (default)")
     s.code_info = fn
 
 
-def _off_identify_open(s):
-    x2_identify = s.identify
-    s.identify = lambda image, ctx, logdir: (
-        None if image.board == B.bench_wican.BOARD
-        else x2_identify(image, ctx, logdir))
-
-
-# the bench supply (the re-pin to shared/bench 2026.11.30)
+# the bench supply (the re-pin to shared/bench 2026.11.30; off only from
+# 2026-12-06)
 _ORIG["supply_plan"] = B.supply_plan
+_ORIG["WICAN_SUPPLY"] = B.WICAN_SUPPLY
 _ORIG["wican_off.supply_read"] = B.wican_off.supply_read
+_ORIG["wican_off.check_settings"] = B.wican_off.check_settings
+_ORIG["wican_off.RETIRED"] = B.wican_off.RETIRED
 
 
 def _supply_none(s):
@@ -4209,6 +4029,11 @@ def _supply_none(s):
 
 def _supply_cycle(s):
     s.groups[0].checks[0].supply = "cycle"
+
+
+def _supply_case_on(s):
+    g = next(x for x in s.groups if x.needs_lock)
+    g.checks[0].supply = B.WICAN_SUPPLY
 
 
 def _supply_fixed_off(s):
@@ -4221,112 +4046,46 @@ def _plan_usb_always(settings):
     return SupplyPlan(volts=12.0, amps=0.2)
 
 
-def _plan_off_always(settings):
+def _plan_unchecked(settings):
     from vtrux_bench.run.model import SupplyPlan
     return SupplyPlan(off=True)
-
-
-def _plan_limit_03(settings):
-    from vtrux_bench.run.model import SupplyPlan
-    if B.wican_off.mode(settings)[0] == "off":
-        return SupplyPlan(off=True)
-    return SupplyPlan(volts=12.0, amps=0.3)
-
-
-def _plan_unknown_off(settings):
-    from vtrux_bench.run.model import SupplyPlan
-    if settings.get("wican_mode") == "usb":
-        return SupplyPlan(volts=12.0, amps=0.2)
-    return SupplyPlan(off=True)
-
-
-# hold mode (spec 9, "The WiCAN during interposer bench runs"; 2026-12-04)
-_ORIG["wican_off.hold_step"] = B.wican_off.hold_step
-_ORIG["wican_off.state_text"] = B.wican_off.state_text
-_ORIG["wican_off.has_supply"] = B.wican_off.has_supply
-
-
-def _hold_supply_back(s):
-    s.supply = B.supply_plan
-
-
-def _hold_supply_unrecorded(s):
-    info = s.code_info
-
-    def fn(ctx):
-        out = info(ctx)
-        out.pop("supply", None)
-        return out
-    s.code_info = fn
-
-
-def _hold_as_off_step(name, settings, logdir, source):
-    return B.wican_off.step(name, settings, logdir, source, "linux")
-
-
-def _hold_no_enter(name, settings, logdir, source):
-    return _ORIG["wican_off.hold_step"]("release", settings, logdir, source)
-
-
-def _hold_state_off(settings):
-    return B.wican_off.STATE_TEXT
-
-
-def _plan_hold_off(settings):
-    from vtrux_bench.run.model import SupplyPlan
-    if B.wican_off.mode(settings)[0] in ("off", "hold"):
-        return SupplyPlan(off=True)
-    return SupplyPlan(volts=12.0, amps=0.2)
 
 
 MUTANTS = {
-    "test_wican_hold_mode": [
-        ("bench", _wrap_suite("bench", _hold_supply_back),
-         "hold mode with no supply in the settings: a supply plan all the same"),
-        ("bench", _wrap_suite("bench", _hold_supply_unrecorded),
-         "hold mode with no supply: the record does not say so"),
-        ("wican_off.has_supply", lambda settings: False,
-         "a supply in the settings ignored in hold mode"),
-        ("wican_off.hold_step", _hold_as_off_step,
-         "hold mode runs off mode's steps"),
-        ("wican_off.hold_step", _hold_no_enter,
-         "hold mode never resets the WiCAN into download mode"),
-        ("wican_off.state_text", _hold_state_off,
-         "hold mode: the drivers record off mode's state"),
-        ("supply_plan", _plan_hold_off,
-         "hold mode with a supply: the output kept off"),
-        ("bench", _wrap_suite("bench", _off_wican_back),
-         "hold mode: a group still carries the WiCAN"),
-        ("bench", _wrap_suite("bench", _off_mode_unrecorded),
-         "hold mode: the record does not name the WiCAN's mode")],
     "test_supply_plan": [
-        ("supply_plan", _plan_usb_always, "off mode powers the WiCAN"),
-        ("supply_plan", _plan_off_always, "usb mode keeps the supply off"),
-        ("supply_plan", _plan_limit_03, "usb mode's limit 0.3 A"),
-        ("supply_plan", _plan_unknown_off, "an unknown wican_mode taken as off"),
+        ("supply_plan", _plan_usb_always, "the run powers the WiCAN"),
+        ("supply_plan", _plan_unchecked, "the plan takes a retired setting"),
+        ("WICAN_SUPPLY", CaseOn(12.0, 0.3), "the WiCAN's limit 0.3 A"),
+        ("WICAN_SUPPLY", CaseOn(13.0, 0.2), "the WiCAN at 13 V"),
+        ("WICAN_SUPPLY", "keep", "WICAN_SUPPLY not a CaseOn"),
         ("bench", _wrap_suite("bench", _supply_none), "the bench suite names no supply"),
         ("bench", _wrap_suite("bench", _supply_fixed_off),
          "a fixed off plan, not the callable of the settings"),
-        ("bench", _wrap_suite("bench", _supply_cycle), "a bench check cycles the supply")],
-    "test_wican_off_mode": [
+        ("bench", _wrap_suite("bench", _supply_cycle), "a bench check cycles the supply"),
+        ("bench", _wrap_suite("bench", _supply_case_on),
+         "a bench check is a CaseOn check already")],
+    "test_wican_off_run": [
         ("wican_off.supply_read",
          lambda settings: (True, "supply: off, read by this step through the "
                            "supply service (stand-in)", {}),
-         "off mode: the supply's read not made or not judged"),
+         "the supply's read not made or not judged"),
+        ("wican_off.check_settings", lambda settings: None,
+         "a retired setting, or no USB IDs, taken"),
+        ("wican_off.RETIRED", ("wican_mode",), "wican_state not retired"),
         ("bench", _wrap_suite("bench", _off_wican_back),
-         "off mode: a group still carries the WiCAN"),
+         "a group still carries the WiCAN"),
         ("bench", _wrap_suite("bench", _off_checks_dropped),
-         "off mode: the WiCAN heard or on USB taken as ok"),
+         "the WiCAN heard or on USB taken as ok"),
         ("bench", _wrap_suite("bench", _off_end_checks_dropped),
-         "off mode: the end hook's checks ignored"),
+         "the end hook's checks ignored"),
+        ("bench", _wrap_suite("bench", _no_release_hook),
+         "no release hook (the WiCAN unchecked at the end)"),
         ("bench", _wrap_suite("bench", _off_flasher_back),
-         "off mode: the WiCAN's flasher kept"),
+         "a WiCAN flasher kept"),
         ("bench", _wrap_suite("bench", _off_state_placeholder),
-         "off mode: the drivers record the settings' wican_state"),
-        ("bench", _wrap_suite("bench", _off_mode_unrecorded),
-         "the record does not name the WiCAN's mode"),
-        ("bench", _wrap_suite("bench", _off_identify_open),
-         "off mode: identify answers for a WiCAN image")],
+         "the drivers record the settings' wican_state"),
+        ("bench", _wrap_suite("bench", _off_mode_recorded),
+         "the record still names a WiCAN mode")],
     "test_mcp_reset_build": [
         ("bench", _wrap_suite("bench", _mcp_build_dropped),
          "mcp-reset given no --build"),
@@ -4391,17 +4150,6 @@ MUTANTS = {
          "a local m-check left in {work}/code"),
         ("M_LANES_HOSTS", ("madhouse", "local", "ssh", "", "Local", "madhouse-debian"),
          "any m_lanes_host taken")],
-    "test_wican_board": [
-        ("bench", _wrap_suite("bench", _no_wican_in("b-vport")),
-         "a bench group without the WiCAN"),
-        ("bench", _wrap_suite("bench", _wican_marked_unsafe),
-         "the WiCAN image marked not idle-safe"),
-        ("bench", _wrap_suite("bench", _no_release_hook),
-         "no release hook (the WiCAN unread at every release)"),
-        ("bench", _wrap_suite("bench", _wican_identify_off),
-         "identify never reads the WiCAN"),
-        ("bench", _wrap_suite("bench", _wican_flasher_not_the_load),
-         "the WiCAN's flasher is not bench_wican's load")],
     "test_canchg_mode_hooks": [
         ("canchg_mode.hooks", _hooks_start_only,
          "the canchg end step left out of the bench suite's end hook"),
