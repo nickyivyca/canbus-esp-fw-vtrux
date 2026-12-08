@@ -10,6 +10,13 @@ captures, and judges the figures against bands from the pinned reference
     python3.13 -B sim_fidelity_check.py B3      # fid-hold-dither
     python3.13 -B sim_fidelity_check.py B4      # fid-charger-retry
 
+    python3.13 -B sim_fidelity_check.py B1 --models none   # today's sims
+
+Each scenario runs the whole modelled truck: every spec 12 "9.1" model on
+(sim_fidelity_loop.MODELS), so the models are judged together, as they
+meet in a session. `--models` names the ones to switch on (step (2)'s
+record of the sims before the models: `--models none`).
+
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).
 
@@ -57,6 +64,7 @@ import sim_fidelity as SF                                   # noqa: E402
 REF_JSON = os.path.join(HERE, "sim_fidelity_ref.json")
 TOL_S = 0.1
 HOLD_RUN_S = 900.0        # B3: how long after the Low Power the run goes on
+EVENT_S = 90.0            # B2b, B4: the pull or the fault, after B1's transient
 LP_WAIT_S = 3600.0        # B3: the evap cutoff must come by then
 SPEC_B1_DELAY = (2.0, 3.0)    # spec 3 (S:336-340)
 SPEC_B1_HOLD = (63.0, 72.0)   # spec 3
@@ -180,11 +188,19 @@ def judge_b2b(rows, ref):
     row = rows[0] if rows else None
     if not v.premise(row is not None, "no flow drop in the run"):
         return v
+    lo, hi = _rng(s["ready_drop_s"])
+    # a flow drop where the BMS kept sending: its last 0x410 in the window
+    # comes after the earliest reset of the captures (evap80's BMS stops
+    # 0.51 s after its drop, so no reset can show there)
+    rr = [r for c in ref["captures"].values() if "B2b" in c["for"]
+          for r in c["bms_resets"]]
+    kept = [r for r in rr if r["bms_until_s"] is not None
+            and lo is not None and r["bms_until_s"] >= lo]
     v.need("b2b_reset", row["reset"],
            "Ready 1 -> 0 after the flow drop: %s (the captures: %d of %d "
-           "drops where the BMS kept sending)"
-           % ("yes" if row["reset"] else "no", s["resets"], s["resets"]))
-    lo, hi = _rng(s["ready_drop_s"])
+           "flow drops, %d of %d where the BMS kept sending)"
+           % ("yes" if row["reset"] else "no", s["resets"], s["flow_drops"],
+              sum(1 for r in kept if r["reset"]), len(kept)))
     rd = row["ready_drop"]["s"] if row["ready_drop"] else None
     v.band("b2b_drop", "Ready 1 -> 0 after the drop (s)", rd,
            lo - TOL_S, hi + TOL_S, "the captures' %s..%s +/- %s" % (lo, hi, TOL_S))
@@ -281,38 +297,49 @@ def judge_b4(rows, ref):
 # scenarios
 # --------------------------------------------------------------------------
 
-def scenario(beh):
-    """Run behaviour beh's scenario -> (measured rows, what the run did)."""
+def scenario(beh, models=None):
+    """Run behaviour beh's scenario with the given spec 12 "9.1" models on
+    (default: all of them, the whole modelled truck) -> (measured rows,
+    what the run did)."""
     import sim_fidelity_loop as L
+    models = L.MODELS if models is None else models
+    on = "models %s" % ("+".join(models) if models else "none")
     if beh in ("B1", "B2a"):
-        lp = L.Loop(soc=50.0)
+        lp = L.Loop(soc=50.0, models=models)
         fr = lp.run(200.0 if beh == "B1" else 30.0)
-        what = "a session start at 50 %% SoC, %0.f s" % lp.t
+        what = "a session start at 50 %% SoC, %.0f s, %s" % (lp.t, on)
     elif beh == "B2b":
-        lp = L.Loop(soc=50.0)
-        lp.at(60.0, lambda x: x.charger.unplug(x.t))
-        fr = lp.run(80.0)
-        what = "a session at 50 % SoC, the handle pulled at 60 s"
+        lp = L.Loop(soc=50.0, models=models)
+        lp.at(EVENT_S, lambda x: x.charger.unplug(x.t))
+        fr = lp.run(EVENT_S + 20.0)
+        what = ("a session at 50 %% SoC, the handle pulled at %.0f s, %s"
+                % (EVENT_S, on))
     elif beh == "B4":
-        lp = L.Loop(soc=50.0)
-        lp.at(60.0, lambda x: x.charger.inject_fault("inverter", x.t))
-        fr = lp.run(80.0)
-        what = "a session at 50 % SoC, an inverter fault at 60 s"
+        lp = L.Loop(soc=50.0, models=models)
+        lp.at(EVENT_S, lambda x: x.charger.inject_fault("inverter", x.t))
+        fr = lp.run(EVENT_S + 20.0)
+        what = ("a session at 50 %% SoC, an inverter fault at %.0f s, %s"
+                % (EVENT_S, on))
     elif beh == "B3":
-        lp = L.Loop(soc=79.9, evap=True)
+        lp = L.Loop(soc=79.9, evap=True, models=models)
         while lp.vcu.complete_t is None and lp.t < LP_WAIT_S:
             lp.step()
         end = (lp.vcu.complete_t or lp.t) + HOLD_RUN_S
         fr = lp.run(end)
-        what = ("an evap session from 79.9 %% SoC, Low Power at %s, run to "
-                "%.0f s" % ("%.1f s" % lp.vcu.complete_t
-                            if lp.vcu.complete_t else "never", end))
+        what = ("an evap session from 79.9 %% SoC, the cutoff's Low Power at "
+                "%s, run to %.0f s, %s"
+                % ("%.1f s" % lp.vcu.complete_t if lp.vcu.complete_t
+                   else "never", end, on))
     else:
         raise ValueError(beh)
     m = SF.measure_all(fr)
     key = {"B1": "startup_transients", "B2a": "wakes", "B2b": "bms_resets",
            "B3": "hold_dither", "B4": "charger_retries"}[beh]
-    return m[key], what
+    rows = m[key]
+    if beh == "B3" and lp.vcu.complete_t is not None:
+        # the cutoff's hold, not B1's start-up transient (also a Low Power)
+        rows = [r for r in rows if r["lp_t"] >= lp.vcu.complete_t - 0.1]
+    return rows, what
 
 
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
@@ -355,15 +382,22 @@ def report(beh, v, what):
 
 
 def main(argv):
-    if len(argv) != 1 or argv[0] not in JUDGES:
-        print("usage: sim_fidelity_check.py {%s}" % ",".join(sorted(JUDGES)))
+    import sim_fidelity_loop as L
+    models = None
+    if len(argv) == 3 and argv[1] == "--models":
+        models = () if argv[2] == "none" else tuple(argv[2].split(","))
+        argv = argv[:1]
+    if (len(argv) != 1 or argv[0] not in JUDGES
+            or (models is not None and set(models) - set(L.MODELS))):
+        print("usage: sim_fidelity_check.py {%s} [--models none|%s]"
+              % (",".join(sorted(JUDGES)), ",".join(L.MODELS)))
         return 2
     beh = argv[0]
     ref, probs = load_ref()
     if probs:
         print("REFUSED -- %s" % "; ".join(probs))
         return 2
-    rows, what = scenario(beh)
+    rows, what = scenario(beh, models)
     return report(beh, JUDGES[beh](rows, ref), what)
 
 

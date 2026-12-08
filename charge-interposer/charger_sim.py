@@ -102,6 +102,16 @@ def mode3_report_a(setpoint_a, cap_a=6.0, cv_a=1e9):
     return max(LOW_POWER_FLOOR_A, min(setpoint_a, cap_a, cv_a))
 MAX_CATCHUP = 8
 PHYS_PERIOD = 0.020              # physics-link update interval, simulated s
+# Spec 12 "9.1" (B4), the retry after an internal fault (spec 7, 9: "an
+# internal fault goes 12 -> 15 with source 3, retries 12, then 15 with source
+# 14"). In the pinned captures (sim_fidelity_ref.json) 16 of 19 source-3
+# edges out of 12 have a retry: back in 12 1.2 s after the edge in 15 of the
+# 16 (0.8 s in one), for 0.4-0.5 s (0.9 s in one), then 15 with source 14.
+# The status page with the state goes out every 0.4 s here (_status_rot),
+# so the retry lasts 0.4 s. Off by default (the reviewer's Q3 to the user:
+# a retry after every internal fault, or by the flow drop's timing).
+RETRY_AFTER_S = 1.2
+RETRY_S = 0.4
 
 
 
@@ -146,7 +156,10 @@ def sp_record(fh, data, host):
 class Charger(object):
 
     def __init__(self, evse_a=16.0, hold_a=6.0, ac_v=240.0, ramp_s=1.5,
-                 pilot_duty=52.0):
+                 pilot_duty=52.0, fault_retry=False):
+        # spec 12 "9.1" (B4): retry 12 after an internal fault from 12
+        # (RETRY_AFTER_S); off by default
+        self.fault_retry = fault_retry
         self.state = P.CHG_STATE_OFF
         self.veh_state = P.VEH_STATE_B
         self.mode = P.MODE_EXPORT
@@ -456,11 +469,22 @@ class Charger(object):
                 self.fault_t = t
                 self.state_before = prev_state
             self.dip_until = None
-            if self.mode == P.MODE_STANDBY or self.shutdown_source == 14:
-                self.shutdown_source = 14
-            else:
+            # B4 (spec 12 "9.1"): a fault from 12 retries 12 at
+            # RETRY_AFTER_S for RETRY_S, whatever the VCU has sent since,
+            # then goes to 15 with source 14
+            retry = (self.fault_retry
+                     and self.state_before == P.CHG_STATE_CHARGING)
+            age = t - self.fault_t
+            if retry and RETRY_AFTER_S <= age + 1e-6 < RETRY_AFTER_S + RETRY_S:
+                self.state = P.CHG_STATE_CHARGING
                 self.shutdown_source = 3
-            self.state = P.CHG_STATE_FAULT
+            else:
+                if (self.mode == P.MODE_STANDBY or self.shutdown_source == 14
+                        or (retry and age + 1e-6 >= RETRY_AFTER_S + RETRY_S)):
+                    self.shutdown_source = 14
+                else:
+                    self.shutdown_source = 3
+                self.state = P.CHG_STATE_FAULT
             target = 0.0
         elif self.unplugged_t is not None or self.stop11_t is not None:
             target = 0.0
@@ -663,6 +687,12 @@ def main():
                          "recv): spec 9's hold on a board run is judged on "
                          "what reached the charger (run_scenario, "
                          "hold_series_from_wire; reviewer, 2026-10-15)")
+    ap.add_argument("--fault-retry", action="store_true",
+                    help="spec 12 9.1 (B4): after an internal fault from "
+                         "state 12, the charger goes back to 12 %.1f s after "
+                         "the 12 -> 15 edge for %.1f s, then to 15 with "
+                         "shutdownSource 14. Off by default (the reviewer's "
+                         "Q3 to the user)" % (RETRY_AFTER_S, RETRY_S))
     ap.add_argument("--debug", action="store_true")
     args = ap.parse_args()
 
@@ -677,7 +707,8 @@ def main():
     # duty 26 % -> maxAvail 8 A, duty 52 % -> maxAvail 16 A (8/26 == 16/52).
     evse_a = (args.evse_a if args.evse_a is not None
               else round(args.pilot_duty * (8.0 / 26.0), 2))
-    c = Charger(evse_a=evse_a, hold_a=args.hold_a, pilot_duty=args.pilot_duty)
+    c = Charger(evse_a=evse_a, hold_a=args.hold_a, pilot_duty=args.pilot_duty,
+                fault_retry=args.fault_retry)
     c.pilot_start_min = args.pilot_start_min
     c.pilot_reset_after_standby_s = args.pilot_reset_after_standby_s
     c.fault_flag_lead_s = args.fault_flag_lead_s

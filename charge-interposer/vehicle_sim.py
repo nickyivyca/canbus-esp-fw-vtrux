@@ -136,6 +136,76 @@ P12_GAIN = 1.512
 P12_MAIN_W = 54.0
 P12_PARTS_W = 266.0
 
+# Spec 12 "9.1", simulator fidelity (the charge-interposer reviewer's go for
+# step (3), 2026-12-08). Each model has a switch, OFF by default: the
+# defaults wait for the user's rulings on the reviewer's Q2-Q4. The figures
+# are the pinned captures' (sim_fidelity_ref.json, made by
+# sim_fidelity_ref.py with the measures in sim_fidelity.py).
+#
+# B1, the VCU's start-up transient (spec 3): Low Power 3.09-3.15 s after the
+# first CHARGER in the 8 captures, held 63.20-63.65 s (6) or 71.59-71.71 s
+# (2), then CHARGER again. The page-00 burst goes out on the next 50 ms
+# frame slot, so 3.08 s lands on the 3.10 s slot.
+TRANSIENT_DELAY_S = 3.08
+TRANSIENT_HOLD_S = 63.4
+# B3, the hold after the cutoff (spec 4): the setpoint held, then a ramp to
+# 0 A in fixed values, then 0 / 2.9 A. Both captures (evap80, truk1log) ramp
+# through the same values. The ramp starts 155.44 s and 161.83 s after the
+# Low Power; HOLD_RAMP_START_S is the middle of the two. The level before it
+# was 19.55 A and 19.20 A; HOLD_LEVEL_A is the middle. The ramp took 21.0 s
+# and 21.9 s for its 6 steps after the first: one step every 12 setpoint
+# pages (3.6 s, 21.6 s in all). The setpoint page goes out every 6th frame
+# of the 50 ms rotation (0.3 s), so the model changes the value only on that
+# page, and each dither dwell is a whole number of pages: round(d / 0.3) for
+# a dwell d drawn (seeded) from the captures' dwell list of that value.
+HOLD_RAMP_START_S = 158.6
+HOLD_LEVEL_A = 19.4
+HOLD_RAMP_A = (17.85, 14.9, 12.0, 9.05, 5.85, 2.9, 0.0)
+HOLD_RAMP_PAGES = 12
+SETPOINT_PAGE_S = ROTATION_PERIOD * len(P.CYCLIC_ROTATION)    # 0.3 s
+DITHER_A = (0.0, 2.9)
+FIDELITY_REF = Path(__file__).resolve().parent / "sim_fidelity_ref.json"
+# B2a, the BMS's first frames after it wakes (A7; the 4 reference wakes):
+# the first bcm_soc lasts 1.030-1.035 s and reads 4.0-20.5 % under the next
+# value; bcm_chg_max reads the fill 1023.5 A for 0.39-0.49 s and
+# bcm_cell_vmax the fill 8.19 V for 0.064-0.065 s; Ready comes up after
+# 0.430-0.433 s. The BMS sends every 100 ms, so each run is a whole number
+# of frames.
+WAKE_SOC_S = 1.03
+WAKE_SOC_LOW_PCT = 10.0
+WAKE_FILL_CHG_MAX_S = 0.43
+WAKE_FILL_VMAX_S = 0.064
+WAKE_READY_S = 0.43
+FILL_CHG_MAX = 1023.5
+FILL_VMAX = 8.19
+# B2b, the BMS's reset after a handle pull (spec 7; the 2 captures where the
+# BMS kept sending, termination_ordering_raw.txt): from the VCU's flow drop,
+# Ready, chg_done and EPO drop and bcm_chg_max reads the fill at
+# +1.497/+1.592 s, the contactor state goes to 0 about 15 ms later, Ready
+# comes back at +2.074/+2.171 s, and bcm_chg_max then ramps from
+# 150.75/153.25 A (partstruck: to 229.5 A in 1.3 s, about 60 A/s).
+RESET_AFTER_DROP_S = 1.55
+RESET_MAINC0_S = 0.015
+RESET_READY_BACK_S = 2.12
+RESET_RAMP_FROM_A = 150.75
+RESET_RAMP_A_PER_S = 60.0
+
+
+def load_dwells(path=FIDELITY_REF):
+    """{value_a: [dwell_s]}: every B3 capture's dither dwells, from the
+    pinned reference json (B3's hold model draws from them)."""
+    import json
+    with open(path, encoding="utf-8") as f:
+        ref = json.load(f)
+    out = {}
+    for c in ref["captures"].values():
+        if "B3" not in c["for"]:
+            continue
+        for r in c["hold_dither"]:
+            for val, xs in r["dwells"].items():
+                out.setdefault(float(val), []).extend(xs)
+    return out
+
 
 # Logged once, when bcm_soc first reads 100 on the bus (spec 9's high-cell
 # scenarios release before it; run_scenario.SOC100 reads it). Its time, like
@@ -266,8 +336,26 @@ class VCU(object):
     """
 
     def __init__(self, evap=False, cutoff_ilim_delay=155.0, seed=7,
-                 hold_max_s=0.0, start_soc=50.0):
+                 hold_max_s=0.0, start_soc=50.0, startup_transient=False,
+                 transient_hold_s=TRANSIENT_HOLD_S, hold_dither=False,
+                 dwells=None):
         self.evap = evap
+        # Spec 12 "9.1" models (off by default, see TRANSIENT_DELAY_S and
+        # HOLD_RAMP_START_S). B1: a Low Power transient at every session
+        # start. B3: the ramp and the 0 / 2.9 A dither in the hold after the
+        # cutoff, in place of the walk to I_FLOOR.
+        self.startup_transient = startup_transient
+        self.transient_hold_s = transient_hold_s
+        self.start_t = None          # sim time of this session's CHARGER
+        self.transient = None        # None, "due", "held" or "done"
+        self.transient_lp_t = None
+        self.hold_dither = hold_dither
+        self._dwells = dwells
+        self._drng = random.Random(seed + 1)
+        self._t = 0.0                # the time of the last update()
+        self._hold = None            # the hold's page-driven state (B3)
+        self.closeout_src = None     # the shutdownSource the reaction is for
+        self.flow_off_src = None     # ... and the one the flow drop was for
         self.cutoff_ilim_delay = cutoff_ilim_delay
         # A charge that starts above the ceiling with evap pending: the truck
         # commanded CHARGER with a 0.0 A setpoint from the first frame and
@@ -313,7 +401,39 @@ class VCU(object):
     def start(self, t):
         self.flow = 1
         self.mode = P.MODE_CHARGER
+        self.start_t = t
+        self.transient = "due" if self.startup_transient else None
+        self.transient_lp_t = None
+        self._hold = None
         self._burst(P.enc_master(1, P.MODE_CHARGER))
+
+    def _transient_step(self, t):
+        """B1 (spec 12 "9.1"): Low Power TRANSIENT_DELAY_S after the
+        session's CHARGER, held transient_hold_s, then CHARGER again. It is
+        not the cutoff: complete_t stays unset, and the cutoff logic waits
+        until it is over. A reaction to the charger ends it."""
+        if self.transient is None or self.flow_off_t is not None:
+            return
+        if self.transient == "due" and (self.complete_t is not None
+                                        or self.mode != P.MODE_CHARGER):
+            self.transient = "done"      # the cutoff (or a stimulus) came first
+            return
+        if self.transient == "due" and t - self.start_t >= TRANSIENT_DELAY_S:
+            self.transient = "held"
+            self.transient_lp_t = t
+            self.mode = P.MODE_LOW_POWER
+            self._burst(P.enc_master(self.flow, P.MODE_LOW_POWER))
+            log.info("VCU: start-up transient, CHARGER_LOW_POWER at t=%.2fs "
+                     "for %.1f s", t, self.transient_hold_s)
+        elif (self.transient == "held"
+              and t - self.transient_lp_t >= self.transient_hold_s):
+            self.transient = "done"
+            self.mode = P.MODE_CHARGER
+            self._burst(P.enc_master(self.flow, P.MODE_CHARGER))
+            log.info("VCU: start-up transient over, CHARGER at t=%.2fs", t)
+
+    def in_transient(self):
+        return self.transient == "held"
 
     def _burst(self, payload):
         # A new master-page announcement REPLACES whatever burst is still
@@ -395,6 +515,7 @@ class VCU(object):
             self.chg_out_since = t
             self.closeout_due = due
             self.closeout_why = why
+            self.closeout_src = shutdown_src
             log.info("VCU: charger left state 12 (now %d, shutdownSource %d) "
                      "at t=%.1fs; dropping energy flow in %.2f s",
                      state, shutdown_src, t, due - t)
@@ -403,6 +524,7 @@ class VCU(object):
             # the handle-pull reaction runs from that edge
             self.closeout_due = due
             self.closeout_why = why
+            self.closeout_src = shutdown_src
             log.info("VCU: %s at t=%.1fs; dropping energy flow in %.2f s",
                      why, t, due - t)
 
@@ -432,6 +554,9 @@ class VCU(object):
                 else:
                     self._chgmax_low_since = None
 
+        self._t = t
+        self._transient_step(t)
+
         if self.restart_due is not None and t >= self.restart_due:
             self._restart(t)
 
@@ -456,6 +581,7 @@ class VCU(object):
                      "bound, not the truck", self.hold_max_s)
             self.closeout_due = t
             self.closeout_why = "hold cap"
+            self.closeout_src = None
 
         # aux pages flip a few seconds after the master burst
         if (self.complete_t is not None and not self.aux_complete
@@ -467,13 +593,17 @@ class VCU(object):
         # that it tracks it down, with a floor it never goes under.
         if self.mode == P.MODE_STANDBY:
             target = 0.0
+        elif self.mode == P.MODE_LOW_POWER and self.complete_t is None:
+            # B1's transient (or a flow drop in it): the CC command is kept
+            # (the captures' setpoint in it is the reviewer's Q4, open)
+            target = max(I_FLOOR, min(I_CC_CMD, chg_max))
         elif self.mode == P.MODE_LOW_POWER:
             if t - self.complete_t < self.cutoff_ilim_delay:
                 target = self.ilim                      # held, then walked down
             else:
-                # the measured ramp: 19.8 -> 0 A over ~21 s starting 155 s
-                # after the mode command, then the 0/2.9 A dither whose
-                # delivered average is the I_FLOOR hold (spec 4, 7)
+                # a smooth walk to the I_FLOOR hold, NOT the truck's ramp
+                # and 0 / 2.9 A dither: --hold-dither models those (spec
+                # 12 9.1, B3; _hold_setpoint drives the setpoint page then)
                 walk = (t - self.complete_t - self.cutoff_ilim_delay) / 20.0
                 target = max(I_FLOOR, min(self.ilim, I_CC_CMD * (1.0 - walk)))
         elif self.above_ceiling_start:
@@ -514,6 +644,7 @@ class VCU(object):
         self.flow = 0
         self.flow_off_t = t
         self.flow_off_mode = mode
+        self.flow_off_src = self.closeout_src
         self.mode = mode
         self._burst(P.enc_master(0, mode))
         log.info("VCU: dropping energy flow, mode left at %s (%s) %s",
@@ -535,6 +666,8 @@ class VCU(object):
         self.chg_out_since = None
         self.closeout_due = None
         self.closeout_why = None
+        self.closeout_src = None
+        self.flow_off_src = None
         self.complete_t = None
         self.aux_complete = False
         self._soc_80_since = None
@@ -579,6 +712,45 @@ class VCU(object):
         roles are unresolved in charge mode); the counter stays 0."""
         return bytes((0, 0, 0, 0, 0x80 if self.evap else 0, 0, 0, 0))
 
+    def _draw_pages(self, val):
+        """A dither dwell for val, in setpoint pages: round(d / 0.3) for a
+        dwell d drawn from the captures' list of val, at least 1."""
+        if self._dwells is None:
+            self._dwells = load_dwells()
+        d = self._drng.choice(self._dwells[val])
+        return max(1, int(round(d / SETPOINT_PAGE_S)))
+
+    def _hold_setpoint(self):
+        """B3 (spec 12 "9.1"): the setpoint on this page of the hold after
+        the cutoff. HOLD_LEVEL_A until HOLD_RAMP_START_S after the Low
+        Power, then HOLD_RAMP_A, one value per HOLD_RAMP_PAGES pages, then
+        0 / 2.9 A for drawn dwells (_draw_pages), with no frame noise."""
+        h = self._hold
+        if h is None:
+            h = self._hold = {"phase": "level", "val": HOLD_LEVEL_A,
+                              "i": 0, "left": 0}
+        if h["phase"] == "level":
+            if self._t - self.complete_t >= HOLD_RAMP_START_S:
+                # this page is the first of the value's HOLD_RAMP_PAGES
+                h.update(phase="ramp", i=0, val=HOLD_RAMP_A[0],
+                         left=HOLD_RAMP_PAGES - 1)
+                log.info("VCU: hold ramp starts at t=%.2fs", self._t)
+            return h["val"]
+        if h["left"] <= 0:
+            if h["phase"] == "ramp":
+                h["i"] += 1
+                h["val"] = HOLD_RAMP_A[h["i"]]
+                if h["i"] == len(HOLD_RAMP_A) - 1:
+                    h["phase"] = "dither"
+                    h["left"] = self._draw_pages(h["val"])
+                else:
+                    h["left"] = HOLD_RAMP_PAGES
+            else:
+                h["val"] = DITHER_A[1] if h["val"] == DITHER_A[0] else DITHER_A[0]
+                h["left"] = self._draw_pages(h["val"])
+        h["left"] -= 1
+        return h["val"]
+
     def next_frame(self, soc_pct):
         """One frame of the 20 Hz stream: pending event frames first."""
         if self.pending:
@@ -586,6 +758,10 @@ class VCU(object):
         key = P.CYCLIC_ROTATION[self._rot % len(P.CYCLIC_ROTATION)]
         self._rot += 1
         if key == P.PAGE_SETPOINT:
+            if (self.hold_dither and self.mode == P.MODE_LOW_POWER
+                    and self.complete_t is not None):
+                counts = int(round(self._hold_setpoint() / P.UNIT))
+                return P.enc_setpoint(P.VLIM_DEFAULT_COUNTS, counts)
             dither = self.rng.uniform(-0.25, 0.25)
             counts = int(round(max(0.0, self.ilim + dither) / P.UNIT))
             return P.enc_setpoint(P.VLIM_DEFAULT_COUNTS, counts)
@@ -604,8 +780,22 @@ class BMS(object):
     """The A123 BMS half: derives its broadcasts from the pack model."""
 
     def __init__(self, pk, stuck_chg_max=None,
-                 fault_at=0.0, fault_kind=None, hvil_early=False):
+                 fault_at=0.0, fault_kind=None, hvil_early=False,
+                 stale_wake=False, reset_on_pull=False,
+                 wake_soc_low_pct=WAKE_SOC_LOW_PCT):
         self.pack = pk
+        # Spec 12 "9.1" models (off by default, see WAKE_SOC_S and
+        # RESET_AFTER_DROP_S). B2a: the stale first SoC and the fill values
+        # at the wake. B2b: the reset after a handle pull.
+        self.stale_wake = stale_wake
+        self.wake_soc_low_pct = wake_soc_low_pct
+        self.reset_on_pull = reset_on_pull
+        self.ready = 1
+        self.t = 0.0                 # the time of the last update()
+        self.wake_t = None           # the time of the first frames()
+        self.reset_t = None          # B2b: when the reset comes
+        self.ready_back_t = None
+        self.ramp_t0 = None          # B2b: the first frame of the ramp
         self.stuck_chg_max = stuck_chg_max
         self.chg_done = 0
         self.mainc_stat = 11
@@ -637,6 +827,10 @@ class BMS(object):
         self.hvil = 1
         self.epo_due = None
         self.mainc_due = None
+        self.ready = 1
+        self.reset_t = None
+        self.ready_back_t = None
+        self.ramp_t0 = None
         log.info("BMS: contactors re-closed, EPO and HVIL cleared "
                  "(new session)")
 
@@ -644,7 +838,36 @@ class BMS(object):
     def contactors_closed(self):
         return self.mainc_stat in MAINC_CLOSED
 
+    def _reset_step(self, t, vcu):
+        """B2b (spec 12 "9.1"): RESET_AFTER_DROP_S after the VCU's flow
+        drop for a handle pull (shutdownSource 11), Ready, chg_done and EPO
+        drop and bcm_chg_max reads the fill; the contactor state goes to 0;
+        Ready comes back at RESET_READY_BACK_S. -> True once it has come
+        (the close-out latches below then stay off)."""
+        if (self.reset_on_pull and self.reset_t is None
+                and vcu.flow_off_t is not None and vcu.flow_off_src == 11):
+            self.reset_t = vcu.flow_off_t + RESET_AFTER_DROP_S
+            self.ready_back_t = vcu.flow_off_t + RESET_READY_BACK_S
+        if self.reset_t is None or t < self.reset_t:
+            return False
+        if self.ready_back_t is not None and t >= self.ready_back_t:
+            if not self.ready:
+                log.info("BMS: Ready back after the reset at t=%.2fs", t)
+            self.ready = 1
+        elif self.ready:
+            self.ready = 0
+            log.info("BMS: reset after the handle pull at t=%.2fs (Ready, "
+                     "chg_done and EPO drop, chg_max fill)", t)
+        self.chg_done = 0
+        self.epo = 0
+        if t >= self.reset_t + RESET_MAINC0_S:
+            self.mainc_stat = 0
+        return True
+
     def update(self, t, vcu):
+        self.t = t
+        if self._reset_step(t, vcu):
+            return
         # chg_done follows the VCU's command, not the pack: it latched at
         # 80.5 % SoC with 300 A still granted in the evap capture (spec 7).
         if vcu.mode == P.MODE_LOW_POWER or (vcu.flow == 0 and vcu.complete_t):
@@ -719,25 +942,60 @@ class BMS(object):
             return self.stuck_chg_max
         return packmod.bms_chg_max_soc(self.pack.soc_pct)
 
+    def wire_values(self, t):
+        """(bcm_soc, bcm_chg_max, bcm_cell_vmax, bcm_ready) as the frames
+        sent at t carry them: the model's values, except in B2a's first
+        frames after the wake and after B2b's reset (spec 12 "9.1")."""
+        pk = self.pack
+        soc = min(100.0, pk.soc_pct)
+        chg_max = min(1023.0, self.chg_max)
+        vmax = min(3.799, pk.vmax)
+        ready = self.ready
+        if self.wake_t is None:
+            self.wake_t = t
+        age = t - self.wake_t
+        if self.stale_wake:
+            if age < WAKE_SOC_S:
+                soc = max(0.0, soc - self.wake_soc_low_pct)
+            if age < WAKE_FILL_CHG_MAX_S:
+                chg_max = FILL_CHG_MAX
+            if age < WAKE_FILL_VMAX_S:
+                vmax = FILL_VMAX
+            if age < WAKE_READY_S:
+                ready = 0
+        if self.reset_t is not None and t >= self.reset_t:
+            if self.ready_back_t is None or t < self.ready_back_t:
+                chg_max = FILL_CHG_MAX
+            else:
+                # timed from the first frame after Ready is back, which
+                # carries RESET_RAMP_FROM_A (partstruck: 150.75 A, 12 ms
+                # after Ready)
+                if self.ramp_t0 is None:
+                    self.ramp_t0 = t
+                chg_max = min(chg_max, RESET_RAMP_FROM_A + RESET_RAMP_A_PER_S
+                              * (t - self.ramp_t0))
+        return soc, chg_max, vmax, ready
+
     def frames(self):
         pk = self.pack
+        soc, chg_max, vmax, ready = self.wire_values(self.t)
         out = {}
         out[0x410] = P.encode(P.EPRI, 0x410, {
-            "bcm_ready": 1, "bcm_epo": self.epo, "bcm_on_plug": 1,
+            "bcm_ready": ready, "bcm_epo": self.epo, "bcm_on_plug": 1,
             "bcm_hvil_mon": self.hvil, "bcm_alarm": self.alarm,
             "bcm_mainc_stat": min(3, self.mainc_stat),
             "bcm_chgc_stat": 1, "bcm_cpwr_cmd": 1,
-            "bcm_soc": min(100.0, pk.soc_pct), "bcm_ibat": pk.current_a,
+            "bcm_soc": soc, "bcm_ibat": pk.current_a,
             "bcm_vbat": min(1023.0, pk.pack_v), "bcm_chg_done": self.chg_done,
             "bcm_gfd": 1000.0})
         out[0x420] = P.encode(P.EPRI, 0x420, {
-            "bcm_chg_max": min(1023.0, self.chg_max), "bcm_dis_max": 612.0,
+            "bcm_chg_max": chg_max, "bcm_dis_max": 612.0,
             "bcm_cell_overvolt": 1 if (pk.vmax > 3.75 or self.overvolt) else 0,
             "bcm_cell_undervolt": 1 if pk.vmin < 2.0 else 0})
         out[0x430] = P.encode(P.EPRI, 0x430, {
             "bcm_chga_ena": 1, "bcm_mod_ena": 1, "bcm_veh_mon": 1,
             "bcm_chga_mon": 1,
-            "bcm_cell_vmax": min(3.799, pk.vmax),
+            "bcm_cell_vmax": vmax,
             "bcm_cell_vmin": min(3.799, pk.vmin),
             "bcm_cell_tmax": pk.temp_c, "bcm_cell_tmin": pk.temp_c - 2,
             "bcm_lvbat": 13.4})
@@ -808,7 +1066,10 @@ def run_model(args, b, phys):
                       outlier_pct=args.outlier_pct,
                       balance_model=args.balance_model, seed=args.seed)
     vcu = VCU(evap=args.evap, cutoff_ilim_delay=args.cutoff_ilim_delay,
-              hold_max_s=args.hold_max_s, start_soc=args.soc)
+              hold_max_s=args.hold_max_s, start_soc=args.soc,
+              startup_transient=args.startup_transient,
+              transient_hold_s=args.transient_hold_s,
+              hold_dither=args.hold_dither)
     vcu.no_standby = args.no_standby_on_unplug
     vcu.restart_on_replug = args.restart_on_replug
     # --vcu-charger-after-override-s: wall time the first 0x7F4 reporting
@@ -817,7 +1078,9 @@ def run_model(args, b, phys):
     recommand_fired = False
     bms = BMS(pk, stuck_chg_max=args.bms_stuck_chg_max,
               fault_at=args.bms_fault_at, fault_kind=args.bms_fault_kind,
-              hvil_early=args.hvil_before_flow_drop)
+              hvil_early=args.hvil_before_flow_drop,
+              stale_wake=args.stale_wake_soc,
+              reset_on_pull=args.bms_reset_on_pull)
 
     soc100_t = None
     aux = AuxSchedule(args.p12_w, [parse_aux_step(s)
@@ -1093,6 +1356,41 @@ def main():
                          "--stop-on-done, which ends the run at the FIRST "
                          "STAND_BY and so cuts the second session off before "
                          "it begins.")
+    # spec 12 "9.1" models, each off by default (the reviewer's Q2-Q4 to
+    # the user decide the defaults); sim_fidelity_check.py judges each one
+    ap.add_argument("--startup-transient", action="store_true",
+                    help="spec 12 9.1 (B1): at every session start the VCU "
+                         "commands Low Power %.2f s after CHARGER, holds it "
+                         "--transient-hold-s, then commands CHARGER again"
+                         % TRANSIENT_DELAY_S)
+    ap.add_argument("--transient-hold-s", type=float,
+                    default=TRANSIENT_HOLD_S,
+                    help="B1's hold (default %(default)s s; the captures "
+                         "63.20-63.65 s and 71.59-71.71 s)")
+    ap.add_argument("--hold-dither", action="store_true",
+                    help="spec 12 9.1 (B3): in the hold after the cutoff, "
+                         "the setpoint holds %.2f A, ramps through %s A from "
+                         "%.1f s after the Low Power, then alternates 0 and "
+                         "2.9 A with dwells drawn from the captures "
+                         "(sim_fidelity_ref.json), in place of the walk to "
+                         "I_FLOOR; --cutoff-ilim-delay is then not used"
+                         % (HOLD_LEVEL_A, "/".join("%g" % x for x in HOLD_RAMP_A),
+                            HOLD_RAMP_START_S))
+    ap.add_argument("--stale-wake-soc", action="store_true",
+                    help="spec 12 9.1 (B2a): the BMS's first bcm_soc reads "
+                         "%.0f %%%% low for %.2f s after its first frame, with "
+                         "the fill values bcm_chg_max %.1f A and "
+                         "bcm_cell_vmax %.2f V and Ready 0 at the wake"
+                         % (WAKE_SOC_LOW_PCT, WAKE_SOC_S, FILL_CHG_MAX,
+                            FILL_VMAX))
+    ap.add_argument("--bms-reset-on-pull", action="store_true",
+                    help="spec 12 9.1 (B2b): %.2f s after the VCU's flow "
+                         "drop for a handle pull (shutdownSource 11) the BMS "
+                         "resets: Ready, chg_done and EPO drop, bcm_chg_max "
+                         "reads the fill, the contactor state goes to 0, "
+                         "Ready comes back at %.2f s and bcm_chg_max ramps "
+                         "from %.2f A" % (RESET_AFTER_DROP_S,
+                                         RESET_READY_BACK_S, RESET_RAMP_FROM_A))
     ap.add_argument("--p12-w", type=float, default=P12_MAIN_W,
                     help="the 12 V side's load in W (default %%(default)s, the "
                          "main truck's median at its full-charge holds; the "

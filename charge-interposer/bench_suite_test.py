@@ -3378,8 +3378,9 @@ def test_fidelity_checks():
     check per behaviour, fid-startup-transient B1, fid-stale-soc B2a,
     fid-bms-reset B2b, fid-hold-dither B3, fid-charger-retry B4, each
     running sim_fidelity_check.py <behaviour>, build class, script_judge;
-    then fid-reference, sim_fidelity_ref.py --check. Each of the five is a
-    KNOWN-FAIL naming step (3), the models; fid-reference is not."""
+    then fid-reference, sim_fidelity_ref.py --check. Step (3), the models
+    (2026-12-08): only fid-charger-retry is a KNOWN-FAIL, naming the
+    question to the reviewer; the other four and fid-reference are not."""
     s = _settings()
     e = B.emulated(s)
     names = [g.name for g in e.groups]
@@ -3395,8 +3396,8 @@ def test_fidelity_checks():
     assert all(c.cls == "build" and c.judge is B.script_judge and not c.skip
                and c.python for c in g.checks), [(c.id, c.cls) for c in g.checks]
     kf = {k.id: k.ref for k in e.known_fails if k.id.startswith("m-fidelity/")}
-    assert sorted(kf) == sorted("m-fidelity/" + cid for cid, _b in want), sorted(kf)
-    assert all("step (3)" in r for r in kf.values()), kf
+    assert sorted(kf) == ["m-fidelity/fid-charger-retry"], sorted(kf)
+    assert all("step (3)" in r and "question" in r for r in kf.values()), kf
 
 
 def _fid_dropped(s):
@@ -5092,7 +5093,10 @@ MUTANTS["test_fidelity_checks"] = [
     ("FID_CHECKS", [x for x in B.FID_CHECKS if x[1] != "B3"], "no fid-hold-dither"),
     ("FID_CHECKS", [(c, "B1") for c, _b in B.FID_CHECKS],
      "every fid- check runs B1"),
-    ("EMULATED_KNOWN_FAILS", [], "the fid- checks not known fails"),
+    ("EMULATED_KNOWN_FAILS", [], "fid-charger-retry not a known fail"),
+    ("EMULATED_KNOWN_FAILS",
+     [B.KnownFail("m-fidelity/" + c, "spec 12 9.1 step (3) question")
+      for c, _b in B.FID_CHECKS], "all five fid- checks known fails"),
     ("emulated", _wrap_suite("emulated", _fid_dropped), "no m-fidelity group"),
     ("emulated", _wrap_suite("emulated", _fid_after_sims), "m-fidelity after m-sims")]
 

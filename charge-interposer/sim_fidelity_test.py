@@ -5,12 +5,16 @@
 Each measure runs on a hand-made frame stream, encoded with protocol.py's
 encoders and the vehicle DBCs (the bytes the simulators send), whose figures
 are known by construction. Needs the public repo's DBCs (paths.dbc_dir), not
-REVERSE_IT_DIR.
+REVERSE_IT_DIR. Also: the m-fidelity judges (step (2)), the closed loop,
+and the spec 12 "9.1" models in vehicle_sim.py and charger_sim.py (step
+(3)), each model alone, switched on and off, measured with the same
+measures.
 
     python3.13 -B sim_fidelity_test.py [--can-fail]
 
 --can-fail switches off each of sim_fidelity.RULES in turn (and the
-extractor's pin check) and runs the test that guards it, which must then
+extractor's pin check, the checks' and the loop's RULES), and changes one
+figure of each model, and runs the test that guards it, which must then
 fail; a control run with nothing switched off must pass first.
 """
 
@@ -420,7 +424,7 @@ def syn_ref():
             "B1": {"delays_s": [3.1, 3.15], "holds_s": [63.2, 71.7],
                    "returned_to_charger": 2, "transients": 2},
             "B2a": {"trusted": 1},
-            "B2b": {"resets": 2, "ready_drop_s": [1.5, 1.6],
+            "B2b": {"resets": 2, "flow_drops": 3, "ready_drop_s": [1.5, 1.6],
                     "ready_back_s": [2.1, 2.2]},
             "B3": {"ramp_start_s": [155.4, 161.8], "ramp_s": [21.0, 21.9],
                    "ramp_steps": [[1.4, 2.9, 3.2]], "values": [0.0, 2.9]},
@@ -431,7 +435,12 @@ def syn_ref():
         "captures": {
             "w": {"for": ["B2a"], "wakes": [{"soc0_s": 1.03, "soc_offset": 4.0},
                                             {"soc0_s": 1.04, "soc_offset": 20.0}]},
-            "h": {"for": ["B3"], "hold_dither": [hold]}}}
+            "h": {"for": ["B3"], "hold_dither": [hold]},
+            # 3 flow drops: 2 resets; the BMS stopped 0.5 s after the third
+            "r": {"for": ["B2b"], "bms_resets": [
+                {"bms_until_s": 3.5, "reset": True},
+                {"bms_until_s": 3.6, "reset": True},
+                {"bms_until_s": 0.5, "reset": False}]}}}
 
 
 GOOD = {
@@ -501,8 +510,15 @@ def test_judge_b2a():
 
 
 def test_judge_b2b():
-    """fid-bms-reset's bands. Can-fail: b2b_*."""
+    """fid-bms-reset's bands, and its count line: the flow drops, and those
+    where the BMS kept sending past the earliest reset (the reviewer's
+    nit, 2026-12-08). Can-fail: b2b_*."""
     _judge("B2b")
+    import sim_fidelity_check as CK
+    v = CK.judge_b2b([dict(GOOD["B2b"])], syn_ref())
+    line = [x for x in v.ok if x.startswith("Ready 1 -> 0 after the flow drop:")]
+    assert line and ("2 of 3 flow drops, 2 of 2 where the BMS kept sending"
+                     in line[0]), v.ok
 
 
 def test_judge_b3():
@@ -553,13 +569,191 @@ def test_loop():
     assert all(abs(g - 0.1) < 0.015 for g in gaps), sorted(set(gaps))
     drops = SF.flow_drops(s)
     assert drops and 20.8 <= drops[0] <= 21.1, drops
+    # the pack took the delivered current less the HV draw (RULES delivered)
+    import charger_sim as CS
+    import vehicle_sim as VS
+    lp = L.Loop(soc=50.0)
+    lp.run(30.0)
+    want = (CS.delivered_a(lp.charger.current)
+            - VS.hv_draw_a(lp.p12_w, lp.pack.pack_v))
+    assert abs(lp.pack.current_a - want) < 0.02, (lp.pack.current_a, want)
+
+
+# ---- the spec 12 "9.1" models (vehicle_sim.py, charger_sim.py) ---------------
+STEP = 0.01
+
+
+def vcu_run(vcu, until_s, soc=50.0, chg_max=300.0):
+    """Step a VCU alone on the 10 ms grid from start(0), with its frames
+    every 50 ms as the sims send them -> [(t, CMD, data)]."""
+    out = []
+    vcu.start(0.0)
+    out.append((0.0, SF.CMD, vcu.next_frame(soc)))
+    for k in range(1, int(round(until_s / STEP)) + 1):
+        t = round(k * STEP, 4)
+        vcu.update(t, STEP, soc, chg_max)
+        if k % 5 == 0:
+            out.append((t, SF.CMD, vcu.next_frame(soc)))
+    return out
+
+
+def test_model_b1():
+    """B1: Low Power on the 3.10 s frame slot after the session's CHARGER,
+    held TRANSIENT_HOLD_S, then CHARGER; none with the model off.
+    Can-fail: TRANSIENT_DELAY_S 5 s."""
+    import vehicle_sim as VS
+    rows = measure(vcu_run(VS.VCU(startup_transient=True), 80.0),
+                   SF.startup_transients)
+    r = rows[0]
+    assert r["delay_s"] is not None and abs(r["delay_s"] - 3.1) < 0.03, r
+    assert abs(r["hold_s"] - 63.4) < 0.06 and r["then"] == "CHARGER", r
+    rows = measure(vcu_run(VS.VCU(), 80.0), SF.startup_transients)
+    assert rows and rows[0]["lp_t"] is None, rows
+
+
+def test_model_b3():
+    """B3: after the evap cutoff the setpoint holds HOLD_LEVEL_A, ramps
+    through HOLD_RAMP_A from HOLD_RAMP_START_S (one value per 12 pages,
+    21.6 s), then alternates 0 / 2.9 A for whole pages of the drawn dwells
+    (here 0.9 s and 3.0 s), with no frame noise; the dwells come from the
+    reference json; with the model off, no 0 / 2.9 A. Can-fail:
+    HOLD_RAMP_PAGES 20."""
+    import vehicle_sim as VS
+    d = VS.load_dwells()
+    assert sorted(d) == [0.0, 2.9] and len(d[0.0]) > 1000 and len(d[2.9]) > 1000, \
+        {k: len(v) for k, v in d.items()}
+    vcu = VS.VCU(evap=True, hold_dither=True, dwells={0.0: [0.9], 2.9: [3.0]})
+    fr = vcu_run(vcu, 230.0, soc=80.0)
+    lp = vcu.complete_t
+    assert lp is not None and lp < 2.0, lp
+    r = measure(fr, SF.hold_dither)[0]
+    # the captures' figures (evap80, truk1log), not the model's constants
+    assert 155.436 <= r["ramp_start_s"] <= 161.826, r
+    assert 19.2 <= r["level_before"] <= 19.55, r
+    assert r["ramp_values"] == [17.85, 14.9, 12.0, 9.05, 5.85, 2.9, 0.0], \
+        r["ramp_values"]
+    assert abs(r["ramp_s"] - 21.6) < 0.02, r["ramp_s"]
+    assert r["values"] == [0.0, 2.9], r["values"]
+    assert set(r["dwells"]["0.00"]) == {0.9} and set(r["dwells"]["2.90"]) == {3.0}, \
+        r["dwells"]
+    r = measure(vcu_run(VS.VCU(evap=True), 230.0, soc=80.0), SF.hold_dither)[0]
+    assert r["values"] != [0.0, 2.9], r["values"]
+
+
+def bms_run(bms, vcu, until_s):
+    out = []
+    for k in range(0, int(round(until_s / 0.1)) + 1):
+        t = round(k * 0.1, 4)
+        bms.update(t, vcu)
+        out += [(t, fid, data) for fid, data in bms.frames().items()]
+    return out
+
+
+def test_model_b2a():
+    """B2a: the BMS's first bcm_soc reads WAKE_SOC_LOW_PCT low for its
+    first 1.03 s (11 frames), with bcm_chg_max 1023.5, bcm_cell_vmax 8.19
+    and Ready 0 in its first frame(s); with the model off, the true values.
+    Can-fail: WAKE_SOC_S 0."""
+    import pack as packmod
+    import vehicle_sim as VS
+    pk = packmod.Pack(soc_pct=50.0, imbalance_pct=0.4, seed=1)
+    r = measure(bms_run(VS.BMS(pk, stale_wake=True), VS.VCU(), 3.0), SF.wakes)[0]
+    assert 1.05 <= (r["soc0_s"] or 0) <= 1.135, r
+    assert r["soc_offset"] == 10.0, r      # inside the captures' 4.0-20.5 %
+    assert r["chg_max0"] == SF.FILL_CHG_MAX and r["vmax0"] == SF.FILL_VMAX, r
+    assert r["ready_up_s"] is not None and 0.4 <= r["ready_up_s"] <= 0.55, r
+    pk = packmod.Pack(soc_pct=50.0, imbalance_pct=0.4, seed=1)
+    r = measure(bms_run(VS.BMS(pk), VS.VCU(), 3.0), SF.wakes)[0]
+    assert r["soc0_s"] is None and r["chg_max0"] != SF.FILL_CHG_MAX, r
+
+
+def test_model_b2b():
+    """B2b: after the VCU's flow drop for a handle pull (source 11) at 1 s,
+    Ready drops with the chg_max fill at the first frame from +1.55 s and
+    comes back at the first from +2.12 s, the contactor state goes to 0 and
+    chg_max ramps from 150.75 A; no reset after a drop for source 3, nor
+    with the model off. Can-fail: RESET_AFTER_DROP_S 3 s."""
+    import types
+    import pack as packmod
+    import vehicle_sim as VS
+
+    def run(src, on=True):
+        vcu = types.SimpleNamespace(
+            mode=P.MODE_CHARGER, flow=0, complete_t=None, flow_off_t=1.0,
+            flow_off_src=src, standby_t=1.65, flow_off_mode=P.MODE_CHARGER,
+            closeout_due=None)
+        pk = packmod.Pack(soc_pct=50.0, imbalance_pct=0.4, seed=1)
+        f = bms_run(VS.BMS(pk, reset_on_pull=on), vcu, 6.0)
+        f += cmd_cyclic(0.0, 6.0) + page00(0.5, 1, P.MODE_CHARGER, burst=1)
+        f += page00(1.0, 0, P.MODE_CHARGER, burst=1)
+        return measure(f, SF.bms_resets)[0]
+    r = run(11)
+    assert r["reset"] and abs(r["ready_drop"]["s"] - 1.6) < 0.02, r
+    assert abs(r["ready_back_s"] - 2.2) < 0.02, r
+    assert r["fill_s"] is not None and abs(r["fill_s"] - 1.6) < 0.02, r
+    assert r["mainc0_s"] is not None and r["mainc0_s"] <= 1.75, r
+    assert r["ramp_from"] == 150.75, r     # partstruck's first ramp value
+    assert not run(3)["reset"] and not run(11, on=False)["reset"]
+
+
+def test_model_b4():
+    """B4: an internal fault from 12 (flag at 10 s, edge 0.3 s later), the
+    flow drop at 10.9 s: back in 12 1.2 s after the edge, for 0.4 s, then
+    15 with source 14; with the model off, no retry. Can-fail:
+    RETRY_AFTER_S 0.4 s."""
+    import charger_sim as CS
+
+    def run(on):
+        c = CS.Charger(fault_retry=on)
+        c.pack_v = 350.0
+        c.on_command(P.enc_master(1, P.MODE_CHARGER), 0.0)
+        out = page00(0.0, 1, P.MODE_CHARGER, burst=1) + cmd_cyclic(0.0, 20.0)
+        out += page00(10.9, 0, P.MODE_CHARGER, burst=1)
+        for k in range(1, 2001):
+            t = round(k * STEP, 4)
+            if k == 1000:
+                c.inject_fault("inverter", t)
+            if k == 1090:
+                c.on_command(P.enc_master(0, P.MODE_CHARGER), t)
+            c.update(STEP, t)
+            if k % 10 == 0:
+                out += [(t, fid, data) for fid, data in c.frames().items()]
+        return measure(out, SF.charger_retries)
+    rows = run(True)
+    assert len(rows) == 1, rows
+    r = rows[0]
+    # the captures' figures, not the model's constants (a mutant changes those)
+    assert r["retry"] and abs(r["retry_from_edge_s"] - 1.2) < 0.02, r
+    assert 0.38 <= r["retry_s"] <= 0.52 and r["next_src"] == 14, r
+    rows = run(False)
+    assert rows and not rows[0]["retry"], rows
+
+
+def test_model_cli():
+    """Each model's switch is on the sims' command lines, and --help
+    renders (a bare % in a help text breaks it)."""
+    import subprocess
+    here = os.path.dirname(os.path.abspath(__file__))
+    for script, flags in (("vehicle_sim.py", ("--startup-transient",
+                                              "--transient-hold-s",
+                                              "--stale-wake-soc",
+                                              "--bms-reset-on-pull",
+                                              "--hold-dither")),
+                          ("charger_sim.py", ("--fault-retry",))):
+        p = subprocess.run([sys.executable, "-B", os.path.join(here, script),
+                            "--help"], capture_output=True, text=True,
+                           timeout=60)
+        assert p.returncode == 0, (script, p.stderr[-400:])
+        missing = [f for f in flags if f not in p.stdout]
+        assert not missing, (script, missing)
 
 
 TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_hold_dither, test_charger_retries, test_pins_refuse, test_diff,
          test_summary, test_established, test_judge_b1, test_judge_b2a,
          test_judge_b2b, test_judge_b3, test_judge_b4, test_report_exit,
-         test_loop]
+         test_loop, test_model_b1, test_model_b2a, test_model_b2b,
+         test_model_b3, test_model_b4, test_model_cli]
 
 
 def _sf(name):
@@ -587,6 +781,15 @@ def _lp(name):
             lambda: LP.RULES.__setitem__(name, True), "loop " + name)
 
 
+def _const(module, name, value):
+    """A model figure changed: the model's own test must then fail."""
+    import importlib
+    mod = importlib.import_module(module)
+    old = getattr(mod, name)
+    return (lambda: setattr(mod, name, value),
+            lambda: setattr(mod, name, old), "%s.%s=%s" % (module, name, value))
+
+
 MUTANTS = [
     (_sf("sort_series"), test_sorted),
     (_sf("exact_id"), test_charger_retries),
@@ -612,6 +815,12 @@ MUTANTS = [
 ] + [
     (_lp("vcu_to_charger"), test_loop),
     (_lp("charger_to_vcu"), test_loop),
+    (_lp("delivered"), test_loop),
+    (_const("vehicle_sim", "TRANSIENT_DELAY_S", 5.0), test_model_b1),
+    (_const("vehicle_sim", "WAKE_SOC_S", 0.0), test_model_b2a),
+    (_const("vehicle_sim", "RESET_AFTER_DROP_S", 3.0), test_model_b2b),
+    (_const("vehicle_sim", "HOLD_RAMP_PAGES", 20), test_model_b3),
+    (_const("charger_sim", "RETRY_AFTER_S", 0.4), test_model_b4),
 ]
 
 
