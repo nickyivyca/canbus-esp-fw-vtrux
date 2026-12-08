@@ -73,8 +73,14 @@ New:
   acknowledgement are `wire (none)` (`bench_c17.txt` and the run before
   it), so C17 does not count retries. A
   request never taken is then aborted, so the next case starts from a chip
-  that is not retrying. 80 lines; the whole sequence fits the recorder's
-  256 (170 on the fake). The no-abort lines are MEASURED: the first run on
+  that is not retrying. Then, where the subject can withhold
+  acknowledgement, run A (the charge-interposer reviewer's queue,
+  2026-12-05): the teardown in the error-passive state. The three are
+  requested with nothing acknowledging, TEC and EFLG are read 10 ms later
+  (TEC 128 from 10 ms on, C9), then the teardown, without and with ABAT:
+  a `passive.noack.<abat|noabat>.state` line, then the line and the time as
+  above. These six lines are UNKNOWN until the board gives them. 86 lines;
+  the whole sequence fits the recorder's 256 (176 on the fake). The no-abort lines are MEASURED: the first run on
   the X2 (2026-12-05, `bench_c17.txt` of `6ea50fc0`) showed configuration
   mode reached once the attempt on the wire ends, acknowledged or not,
   with the buffers not sent keeping TXREQ, not s10.0's literal reading.

@@ -798,6 +798,59 @@ static void c17_case(const mcpc_target_t *t, mcpc_rec_t *r, uint32_t d, bool ack
   mcpc_note(r, S, key, val, MCPC_UNKNOWN, "the mode change's time, request to CANSTAT, polled");
 }
 
+/* Run A (the charge-interposer reviewer's queue, 2026-12-05): the teardown
+ * in the error-passive state. Nothing acknowledges; the three are requested,
+ * then after C17_PASSIVE_US (TEC 128 from 10 ms on: C9 on the board) TEC
+ * and EFLG are read, then the teardown, with ABAT or not. Three lines: the
+ * state before the teardown, then the line and the time as in c17_case.
+ * UNKNOWN until the board gives them: C17's rule predicts configuration
+ * mode within one attempt, TXB 08 08 18 without the abort and 40 40 10 (or
+ * 40 40 50) with it. */
+#define C17_PASSIVE_US 10000u
+
+static void c17_passive_case(const mcpc_target_t *t, mcpc_rec_t *r, bool abat) {
+  const char *S = "C17-teardown";
+  const char *ab = abat ? "abat" : "noabat";
+  const char *cite = "run A: C17's rule predicts the change within one attempt";
+  char key[32], val[64], wire[38];
+  int64_t us;
+  uint8_t tec, eflg, f0, f1, f2;
+  reset(t);
+  into_normal(t);
+  t->set_acknowledged(t->ctx, false);
+  t->clear_wire(t->ctx);
+  three_loaded(t, 0x280);
+  rts_together(t, 0x07);
+  wait_until(t, t->now_us(t->ctx) + C17_PASSIVE_US);
+  tec = mcpc_read_reg(t, MCPR_TEC);
+  eflg = mcpc_read_reg(t, MCPR_EFLG);
+  if (abat) mcpc_bit_modify(t, MCPR_CANCTRL, MCPR_CANCTRL_ABAT, MCPR_CANCTRL_ABAT);
+  us = c17_into_config(t);
+  f0 = mcpc_read_reg(t, MCPR_TXB0CTRL);
+  f1 = mcpc_read_reg(t, MCPR_TXB0CTRL + 0x10);
+  f2 = mcpc_read_reg(t, MCPR_TXB0CTRL + 0x20);
+  if (us < 0) {
+    mcpc_bit_modify(t, MCPR_CANCTRL, MCPR_CANCTRL_ABAT, MCPR_CANCTRL_ABAT);
+    t->advance_us(t->ctx, ONE_FRAME_US);
+  }
+  mcpc_bit_modify(t, MCPR_CANCTRL, MCPR_CANCTRL_ABAT, 0x00);
+  t->set_acknowledged(t->ctx, true);
+  t->advance_us(t->ctx, ONE_FRAME_US);
+  c17_wire(t, wire, sizeof wire);
+  snprintf(key, sizeof key, "passive.noack.%s.state", ab);
+  snprintf(val, sizeof val, "TEC %u EFLG %02X", (unsigned)tec, eflg);
+  mcpc_note(r, S, key, val, MCPC_UNKNOWN, "before the teardown: TEC 128 and TXEP mean error-passive (p47 s6.7)");
+  snprintf(key, sizeof key, "passive.noack.%s", ab);
+  snprintf(val, sizeof val, "wire %s TXB %02X %02X %02X cfg %s", wire, f0, f1, f2, us < 0 ? "no" : "yes");
+  mcpc_note(r, S, key, val, MCPC_UNKNOWN, cite);
+  snprintf(key, sizeof key, "passive.noack.%s.us", ab);
+  if (us < 0)
+    snprintf(val, sizeof val, "none in %u", (unsigned)C17_WAIT_US);
+  else
+    snprintf(val, sizeof val, "%lld", (long long)us);
+  mcpc_note(r, S, key, val, MCPC_UNKNOWN, "the mode change's time, request to CANSTAT, polled");
+}
+
 static void c17(const mcpc_target_t *t, mcpc_rec_t *r) {
   const char *S = "C17-teardown";
   const bool withhold = t->can_withhold_ack(t->ctx);
@@ -812,6 +865,8 @@ static void c17(const mcpc_target_t *t, mcpc_rec_t *r) {
       for (i = 0; i < sizeof k_c17_delay_us / sizeof k_c17_delay_us[0]; i++)
         c17_case(t, r, k_c17_delay_us[i], ack != 0, abat != 0);
   }
+  if (withhold)
+    for (abat = 0; abat <= 1; abat++) c17_passive_case(t, r, abat != 0);
   t->set_acknowledged(t->ctx, true);
 }
 

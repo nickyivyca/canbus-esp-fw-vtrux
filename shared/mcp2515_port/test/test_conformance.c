@@ -216,6 +216,25 @@ int main(void) {
         check(v && v[0] >= '0' && v[0] <= '9', msg);
       }
     }
+    /* Run A, the teardown in the error-passive state (the charge-interposer
+     * reviewer's queue, 2026-12-05): TEC 128 and TXEP before it, then C17's
+     * rule: configuration mode reached, the waiting buffers' flags kept
+     * without the abort, ABTF with it, the failed frame TXERR. Not yet
+     * measured on the board. */
+    for (j = 0; j < 2; j++) {
+      char key[40];
+      const char *v;
+      const char *ab = j ? "abat" : "noabat";
+      snprintf(key, sizeof key, "passive.noack.%s.state", ab);
+      expect(&g_rec, "C17-teardown", key, "TEC 128 EFLG 15");
+      snprintf(key, sizeof key, "passive.noack.%s", ab);
+      expect(&g_rec, "C17-teardown", key,
+             j ? "wire (none) TXB 40 40 10 cfg yes" : "wire (none) TXB 08 08 18 cfg yes");
+      snprintf(key, sizeof key, "passive.noack.%s.us", ab);
+      v = mcpc_value(&g_rec, "C17-teardown", key);
+      snprintf(msg, sizeof msg, "C17-teardown/%s is a time in us (%s)", key, v ? v : "MISSING");
+      check(v && v[0] >= '0' && v[0] <= '9', msg);
+    }
   }
 
   {
@@ -280,11 +299,15 @@ int main(void) {
   fresh();
   mcp_fake_set_mode_wait(MCP_FAKE_MODE_WAIT_ALL_SENT);
   mcpc_rec_init(&g_r2);
-  check(mcpc_run_named(&k_fake, &g_r2, "C17") && g_r2.n == 80 && g_r2.dropped == 0,
-        "run_named(C17) records its 80 lines");
+  check(mcpc_run_named(&k_fake, &g_r2, "C17") && g_r2.n == 86 && g_r2.dropped == 0,
+        "run_named(C17) records its 86 lines");
   {
     const char *v = mcpc_value(&g_r2, "C17-teardown", "d000.noack.noabat");
     const char *w = mcpc_value(&g_r2, "C17-teardown", "d000.ack.noabat");
+    const char *p = mcpc_value(&g_r2, "C17-teardown", "passive.noack.noabat");
+    snprintf(msg, sizeof msg, "can-fail: on s10.0's literal reading, error-passive without the abort "
+             "never reaches configuration (%s)", p ? p : "MISSING");
+    check(p && strcmp(p, "wire (none) TXB 08 08 18 cfg no") == 0, msg);
     snprintf(msg, sizeof msg, "can-fail: on s10.0's literal reading, no ACK never reaches configuration (%s)",
              v ? v : "MISSING");
     check(v && strcmp(v, "wire (none) TXB 08 08 18 cfg no") == 0, msg);
@@ -292,8 +315,9 @@ int main(void) {
              w ? w : "MISSING");
     check(w && strcmp(w, "wire 2,1,0 TXB 00 00 00 cfg yes") == 0, msg);
   }
-  /* The wire run-length: a witness that hears a frame's retries (the
-   * bench's listen-only adapter) gives its tag once with a count. */
+  /* The wire run-length: a witness that hears a frame's retries (a stand-in
+   * here; the bench's listen-only adapter does not hear them) gives its tag
+   * once with a count. */
   {
     mcpc_target_t rt = k_fake;
     rt.wire_tags = f_tags_retries;
