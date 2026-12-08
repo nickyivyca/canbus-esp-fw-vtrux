@@ -4,17 +4,27 @@ flash_row.py runs shared/bench's real esptool flasher against a stand-in
 esptool (a script that prints what esptool prints), a lock log of its own,
 and made-up /sys/class/net and /proc trees, never this machine's.
 
-TEST EQUIPMENT. Shared harness of x2_test_images (owner: the testers).
+TEST EQUIPMENT. Shared harness of shared/test_image_tools (owner: the
+testers, SPEC I7).
 
-    python3.13 -B tools/test_tools.py        from x2_test_images/, or anywhere
+    python3.13 -B shared/test_image_tools/test_tools.py   (or from anywhere)
 
 The stand-ins are real formats, small: an ESP-IDF app image the shared
 tooling's reader parses and verifies (vtrux_build.image), an ELF32 with a
 symbol table, a build folder laid out as ESP-IDF lays it out, and a git
-tree with a tag. The image data is the jammer's own x2_image.json, read
-from ../jammer/. Everything is written under
-<worktree>/scratch/x2-tools-tests/<pid>/ and removed at the end, pass or
-fail; REVERSE_IT_DIR points into it, never at the real archive.
+tree with a tag. The X2 image data is the jammer's own x2_image.json, read
+from ../x2_test_images/jammer/; the WiCAN image data is a stand-in
+wican_image.json (WICAN_DATA, board wican_v3, chip esp32c3). Everything is
+written under <worktree>/scratch/test-image-tools-tests/<pid>/ and removed
+at the end, pass or fail; REVERSE_IT_DIR points into it, never at the real
+archive.
+
+test_boards covers each board's path (SPEC I8): the board from the image's
+json and its refusals (I2), each board's archive folder and the X2 row's
+form unchanged (I3), and each board's flash: the X2 path as before the
+move, the WiCAN's to its own USB IDs and chip with only the row's files
+written and no erase (I5). mutate.py's board mutants send one board's image
+down the other board's path.
 Exit 0: ALL PASS.
 """
 
@@ -34,7 +44,32 @@ sys.path.insert(0, HERE)
 import archive  # noqa: E402
 import check_image  # noqa: E402
 
-JAMMER_DATA = os.path.join(HERE, "..", "jammer", "x2_image.json")
+JAMMER_DATA = os.path.join(HERE, "..", "x2_test_images", "jammer",
+                           "x2_image.json")
+WICAN_DATA = {
+    "image": "wjam",
+    "board": "wican_v3",
+    "owner": "charge-interposer tester",
+    "chip": "esp32c3",
+    "variants": {"jammer": {"project_name": "wjam_NOT_FOR_VEHICLE",
+                            "pinnable": True}},
+    "not_for_vehicle": True,
+    "required_strings": ["wjam -- TEST EQUIPMENT, NOT FOR VEHICLE"],
+    "forbidden_symbol_prefixes": ["twai_", "nvs_flash_"],
+    "required_symbols": ["app_main", "jam_init"],
+    "required_config": {"CONFIG_ESP_CONSOLE_NONE": True},
+}
+C3_ID = 5                # esp_chip_id_t ESP_CHIP_ID_ESP32C3
+# The X2 row's fields before the move (shared/x2_test_images/tools/
+# archive.py at shared/main 8b09b1d4; the same keys as the rows in the X2
+# archive's manifests): SPEC I3 keeps them, schema 1, and no board key.
+ROW_KEYS_SCHEMA1 = sorted([
+    "schema", "image", "variant", "project_name", "pinnable",
+    "pinnable_checks", "unclean_before", "unclean_after", "shared_commit",
+    "shared_tag", "describe", "version", "idf_ver", "code_hash",
+    "image_hash", "app_elf_sha256", "app_sha256", "app_offset", "files",
+    "elf", "folder", "built_utc", "host", "builder", "build_command",
+    "check_image"])
 FAILED = []
 COUNT = [0]
 
@@ -122,8 +157,8 @@ def good_symbols(data, extra=()):
 
 def make_build(build_dir, project_name, version="2026.01.01", symbols=None,
                strings=None, config=None, chip_id=9, elf_sha=None,
-               corrupt=False):
-    data = jammer_data()
+               corrupt=False, data=None):
+    data = data or jammer_data()
     if symbols is None:
         symbols = good_symbols(data)
     if strings is None:
@@ -159,11 +194,16 @@ def make_build(build_dir, project_name, version="2026.01.01", symbols=None,
         json.dump(cfg, f)
 
 
-def image_folder(root, data=None):
-    d = os.path.join(root, "img")
+def image_folder(root, data=None, fname=None, name="img"):
+    """An image folder holding data as its board's json (fname: another
+    file name, for the refusals)."""
+    data = data or jammer_data()
+    if fname is None:
+        fname = check_image.load_boards()[data["board"]]["data_file"]
+    d = os.path.join(root, name)
     os.makedirs(d, exist_ok=True)
-    with open(os.path.join(d, "x2_image.json"), "w", encoding="utf-8") as f:
-        json.dump(data or jammer_data(), f, indent=2)
+    with open(os.path.join(d, fname), "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2)
     with open(os.path.join(d, ".gitignore"), "w") as f:
         f.write("/build/\n/managed_components/\n")
     return d
@@ -285,12 +325,12 @@ def git(cwd, *args):
     return r.stdout.strip()
 
 
-def make_repo(root, tag="2026.01.01"):
+def make_repo(root, tag="2026.01.01", data=None):
     os.makedirs(root)
     git(root, "init", "-q", "-b", "trunk")
     git(root, "config", "user.email", "tester@example.invalid")
     git(root, "config", "user.name", "tester")
-    img = image_folder(root)
+    img = image_folder(root, data)
     with open(os.path.join(img, "tracked.txt"), "w") as f:
         f.write("tracked\n")
     git(root, "add", "-A")
@@ -300,24 +340,25 @@ def make_repo(root, tag="2026.01.01"):
     return img
 
 
-def builder(pn_for=None, side_effect=None, rc=0):
+def builder(pn_for=None, side_effect=None, rc=0, data=None, chip_id=9):
     """A stand-in dev build: version from git describe at its start, as
-    ESP-IDF's configure takes it."""
+    ESP-IDF's configure takes it. data and chip_id: another board's image
+    (the X2 jammer's by default)."""
     def fn(image_dir, variant):
         version = git(image_dir, "describe", "--always", "--tags", "--dirty")
         if side_effect:
             side_effect(image_dir)
         if rc != 0:
             return rc, "stand-in"
-        pn = (pn_for or names())[variant]
+        pn = (pn_for or names(data))[variant]
         make_build(os.path.join(image_dir, "build", variant), pn,
-                   version=version)
+                   version=version, data=data, chip_id=chip_id)
         return 0, "stand-in build %s" % variant
     return fn
 
 
-def manifest_rows(rit):
-    p = os.path.join(rit, archive.ARCHIVE_REL, "x2_test_images", "jammer",
+def manifest_rows(rit, component="x2_test_images", image="jammer"):
+    p = os.path.join(rit, archive.ARCHIVE_REL, component, image,
                      "manifest.jsonl")
     if not os.path.exists(p):
         return [], b""
@@ -521,8 +562,14 @@ a = sys.argv[1:]
 with open(os.environ["FAKE_ESPTOOL_LOG"], "a") as f:
     f.write(" ".join(a) + "\n")
 if "chip_id" in a:
-    print("Chip is ESP32-S3 (QFN56) (revision v0.2)")
-    print("MAC: 02:00:00:00:00:01")
+    # the chip at the port (FAKE_ESPTOOL_CHIPS {port: [type, mac]}), else
+    # an S3
+    import json
+    port = a[a.index("--port") + 1] if "--port" in a else None
+    typ, mac = json.loads(os.environ.get("FAKE_ESPTOOL_CHIPS", "{}")).get(
+        port, ["ESP32-S3", "02:00:00:00:00:01"])
+    print("Chip is %s (QFN56) (revision v0.2)" % typ)
+    print("MAC: %s" % mac)
     sys.exit(0)
 if "write_flash" in a:
     n = len(a[a.index("write_flash") + 1:]) // 2
@@ -888,6 +935,267 @@ def test_flash_row(tmp):
             os.environ.pop(v, None)
 
 
+# ---- boards (SPEC I2, I3, I5, I8) ----
+
+WICAN_MAC = "02:00:00:00:00:02"     # locally administered, made up
+
+
+def test_boards(tmp):
+    import flash_row as FR
+    root = os.path.join(tmp, "b")
+    k = [0]
+
+    def nxt(prefix):
+        k[0] += 1
+        return os.path.join(root, "%s%d" % (prefix, k[0]))
+
+    # I2: one entry per board; the shared X2 images name their board
+    boards = check_image.load_boards()
+    x2, wc = boards.get("x2") or {}, boards.get("wican_v3") or {}
+    CHECK(sorted(boards) == ["wican_v3", "x2"], "boards: %s" % sorted(boards))
+    CHECK((x2.get("component"), x2.get("data_file"), x2.get("chip"))
+          == ("x2_test_images", "x2_image.json", "esp32s3")
+          and x2.get("before_flash") == ["detach_canx2"]
+          and x2.get("device") == [], "the X2's entry: %s" % x2)
+    CHECK((wc.get("component"), wc.get("data_file"), wc.get("chip"))
+          == ("wican_test_images", "wican_image.json", "esp32c3")
+          and wc.get("before_flash") == []
+          and ["esptool", "device"] not in (wc.get("device") or [])
+          and wc.get("device"), "the WiCAN's entry: %s" % wc)
+    for name in ("jammer", "slcan_can1", "slcan_spi"):
+        d = check_image.load_data(os.path.join(HERE, "..", "x2_test_images",
+                                               name))
+        CHECK(d.get("board") == "x2", "x2_test_images/%s names board x2" % name)
+
+    def refusal(what, data, fname, needle, extra=None):
+        d = image_folder(nxt("r"), data, fname)
+        if extra:
+            image_folder(os.path.dirname(d), extra[0], extra[1])
+        try:
+            check_image.load_data(d)
+            CHECK(False, "%s: not refused" % what)
+        except check_image.Refused as e:
+            CHECK(needle in str(e), "%s refused naming %r: %s" % (what, needle, e))
+    nob = jammer_data()
+    del nob["board"]
+    refusal("no board", nob, "x2_image.json", "names no board")
+    refusal("a board with no entry", dict(jammer_data(), board="nano"),
+            "x2_image.json", "has no entry")
+    refusal("a WiCAN json as x2_image.json", WICAN_DATA, "x2_image.json",
+            "images hold wican_image.json")
+    refusal("an X2 json as wican_image.json", jammer_data(),
+            "wican_image.json", "images hold x2_image.json")
+    refusal("a WiCAN json for an S3", dict(WICAN_DATA, chip="esp32s3"), None,
+            "board wican_v3 is esp32c3")
+    refusal("an X2 json for a C3", dict(jammer_data(), chip="esp32c3"), None,
+            "board x2 is esp32s3")
+    refusal("two image jsons", jammer_data(), None, "not exactly one",
+            (WICAN_DATA, None))
+    try:
+        check_image.load_data(nxt("empty"))
+        CHECK(False, "a folder with no image json: not refused")
+    except check_image.Refused as e:
+        CHECK("none" in str(e), "no image json refused: %s" % e)
+
+    # I4 on a WiCAN build: its own json, its own chip
+    wimg = image_folder(nxt("wc"), WICAN_DATA)
+    bd = os.path.join(wimg, "build", "jammer")
+    make_build(bd, "wjam_NOT_FOR_VEHICLE", data=WICAN_DATA, chip_id=C3_ID)
+    r = check_image.check(wimg, "jammer")
+    CHECK(r.ok, "a WiCAN build passes: %s" % failed_checks(r))
+    shutil.rmtree(bd)
+    make_build(bd, "wjam_NOT_FOR_VEHICLE", data=WICAN_DATA, chip_id=9)
+    r = check_image.check(wimg, "jammer")
+    CHECK(failed_checks(r) == ["chip"], "an S3 app as the WiCAN's fails chip: %s"
+          % failed_checks(r))
+
+    # I3: each board's archive folder; the X2 row's form unchanged
+    rit = os.path.join(tmp, "brit")
+    os.makedirs(os.path.join(rit, archive.ARCHIVE_REL))
+    os.environ["REVERSE_IT_DIR"] = rit
+    art = os.path.join(rit, archive.ARCHIVE_REL)
+    ximg = make_repo(nxt("bx"))
+    xrow, xfolder = archive.run(ximg, "jammer", "t", build_fn=builder())
+    CHECK(xfolder == os.path.join(art, "x2_test_images", "jammer", "builds",
+                                  xrow["app_sha256"][:16]),
+          "an X2 build is archived under x2_test_images/jammer: %s" % xfolder)
+    xrows = manifest_rows(rit)[0]
+    CHECK(len(xrows) == 1 and sorted(xrows[0]) == ROW_KEYS_SCHEMA1
+          and xrows[0]["schema"] == 1 and "board" not in xrows[0],
+          "the X2 row as written: schema 1, the same keys as before the move, "
+          "no board: %s" % (sorted(set(xrows[0]) ^ set(ROW_KEYS_SCHEMA1))
+                            if xrows else "no row"))
+    wimg = make_repo(nxt("bw"), data=WICAN_DATA)
+    wrow, wfolder = archive.run(wimg, "jammer", "t",
+                                build_fn=builder(data=WICAN_DATA, chip_id=C3_ID))
+    CHECK(wfolder == os.path.join(art, "wican_test_images", "wjam", "builds",
+                                  wrow["app_sha256"][:16]),
+          "a WiCAN build is archived under wican_test_images/wjam: %s" % wfolder)
+    wrows = manifest_rows(rit, "wican_test_images", "wjam")[0]
+    CHECK(len(wrows) == 1 and sorted(wrows[0]) == ROW_KEYS_SCHEMA1
+          and "board" not in wrows[0], "the WiCAN row has the same fields")
+    CHECK(len(manifest_rows(rit)[0]) == 1
+          and not os.path.exists(os.path.join(art, "x2_test_images", "wjam")),
+          "no WiCAN row or folder in the X2 archive")
+    with open(os.path.join(wfolder, "README.md")) as f:
+        wr = f.read()
+    with open(os.path.join(xfolder, "README.md")) as f:
+        xr = f.read()
+    CHECK("WiCAN test image `wjam`" in wr and "X2 test image `jammer`" in xr
+          and "shared/test_image_tools/archive.py" in xr,
+          "each build README names its board and the tool")
+
+    # I5, I2: each board's flash, through the real flasher, to its own port
+    tree = os.path.join(tmp, "btree")           # stands in for shared/
+    image_folder(os.path.join(tree, "x2_test_images"), jammer_data(),
+                 name="jammer")
+    image_folder(os.path.join(tree, "wican_test_images"), WICAN_DATA,
+                 name="wjam")
+    image_folder(os.path.join(tree, "wican_test_images"), jammer_data(),
+                 name="jammer")         # an X2 image in the WiCAN's folder
+    fake = os.path.join(tmp, "bfake_esptool.py")
+    with open(fake, "w") as f:
+        f.write(FAKE_ESPTOOL)
+    elog = os.path.join(tmp, "besptool_calls.txt")
+    clog = os.path.join(tmp, "bcanctl_calls.txt")
+    fake_canctl = os.path.join(tmp, "bfake_canctl.py")
+    with open(fake_canctl, "w") as f:
+        f.write(FAKE_CANCTL)
+    net, proc = os.path.join(tmp, "bnet"), os.path.join(tmp, "bproc")
+    os.makedirs(net)
+    os.makedirs(proc)
+    lockdir = os.path.join(tmp, "block")
+    os.makedirs(lockdir)
+    lock = os.path.join(lockdir, "bench-log.jsonl")
+    FR.BL.init(lock, FLASH_ROLE)
+    FR.BL.take(lock, FLASH_ROLE, os.getpid())
+    x2dev = {"vid": "303a", "pid": "1001", "serial": "X2SERIAL"}
+    wdev = {"vid": "303a", "pid": "1001", "serial": "WICANSERIAL"}
+    base = {"esptool": {"argv": [sys.executable, fake], "device": x2dev,
+                        "baud": 115200, "chip": {"mac": TEST_MAC}}}
+    s_ip = dict(base, wican_esptool_device=wdev, wican_mac=WICAN_MAC)
+    s_gi = dict(base, wican={"usb_device": wdev, "base_mac": WICAN_MAC})
+
+    def fake_resolve(dev, what="device", env=None, root=None, by_id=None):
+        return {"port": "/dev/fake-%s" % dev["serial"], "vid": dev.get("vid"),
+                "pid": dev.get("pid"), "serial": dev["serial"],
+                "interface": None, "usb": None, "tty": None}
+    saved = (FR.SHARED, FR.FL.this_env, FR.FL.SD.resolve, FR.SYSFS_NET,
+             FR.PROC, FR.CANCTL)
+    os.environ.update(
+        FAKE_ESPTOOL_LOG=elog, FAKE_CANCTL_LOG=clog, FAKE_NET=net,
+        FAKE_PROC=proc, FAKE_ESPTOOL_CHIPS=json.dumps({
+            "/dev/fake-X2SERIAL": ["ESP32-S3", TEST_MAC],
+            "/dev/fake-WICANSERIAL": ["ESP32-C3", WICAN_MAC]}))
+
+    def calls(path=elog):
+        if not os.path.exists(path):
+            return []
+        with open(path) as f:
+            out = f.read().splitlines()
+        os.remove(path)
+        return out
+
+    def go(image, build, settings, flasher=None):
+        d = nxt("flog")
+        os.makedirs(d)
+        return FR.run(image, build, settings, FLASH_ROLE, d, lock_log=lock,
+                      flasher=flasher)
+
+    def row_args(row, folder):
+        return " ".join("%s %s" % (f["offset"], os.path.join(folder, f["name"]))
+                        for f in row["files"])
+    try:
+        FR.SHARED = tree
+        FR.FL.this_env = lambda: "linux"
+        FR.FL.SD.resolve = fake_resolve
+        FR.SYSFS_NET, FR.PROC = net, proc
+        FR.CANCTL = [sys.executable, fake_canctl]
+        xb, wb = xrow["app_sha256"][:16], wrow["app_sha256"][:16]
+
+        # the X2 path, as before the move: a bare name, the X2's port,
+        # canx2 looked at, "FLASHED x2"
+        rc, res = go("jammer", xb, s_ip)
+        c = calls()
+        CHECK(rc == 0 and res.get("board") == "x2", "the X2 image flashes: rc "
+              "%s, %s" % (rc, res.get("detail")))
+        CHECK(len(c) == 3 and all("--port /dev/fake-X2SERIAL" in l for l in c)
+              and c[1].endswith("write_flash " + row_args(xrow, xfolder)),
+              "the X2's flash: its port, exactly the row's files: %s" % c)
+        CHECK(res.get("canx2", {}).get("before") == "not attached"
+              and (res.get("note") or "").startswith("FLASHED x2 jammer "),
+              "the X2's record: canx2 looked at, note %s" % res.get("note"))
+
+        # the WiCAN path: its own USB IDs and chip, only the row's files, no
+        # erase, no canx2, "FLASHED wican"
+        for what, s in (("the interposer's setting names", s_ip),
+                        ("gen-inhibit's setting names", s_gi)):
+            rc, res = go("wican_test_images/wjam", wb, s)
+            c, cc = calls(), calls(clog)
+            CHECK(rc == 0 and res.get("board") == "wican_v3",
+                  "the WiCAN image flashes (%s): rc %s, %s"
+                  % (what, rc, res.get("detail")))
+            CHECK(len(c) == 3
+                  and all("--port /dev/fake-WICANSERIAL" in l for l in c)
+                  and not any("X2SERIAL" in l for l in c),
+                  "the WiCAN's flash goes to the WiCAN's port only (%s): %s"
+                  % (what, c))
+            CHECK(len(c) == 3 and c[1].endswith("write_flash "
+                                                + row_args(wrow, wfolder))
+                  and c[1].count("write_flash") == 1
+                  and not any("erase" in l for l in c),
+                  "I5: the WiCAN's write is exactly the row's files at their "
+                  "offsets, no erase (%s): %s" % (what, c))
+            CHECK("canx2" not in res and cc == []
+                  and (res.get("note") or "").startswith("FLASHED wican wjam "),
+                  "the WiCAN's record: no canx2 step, note %s" % res.get("note"))
+
+        # what reaches the flasher: the WiCAN's IDs and chip, none of the X2's
+        got = []
+
+        def capture(img, params, settings, logdir):
+            got.append((params, settings))
+            return {"ok": True, "phase": "done"}
+        rc, _res = go("wican_test_images/wjam", wb, s_ip, capture)
+        p, s = got[-1]
+        et = s.get("esptool") or {}
+        CHECK(rc == 0 and p.get("device") == wdev
+              and p.get("chip") == {"type": "ESP32-C3", "mac": WICAN_MAC}
+              and not ({"port", "device", "chip"} & set(et))
+              and et.get("argv") == base["esptool"]["argv"],
+              "the WiCAN's flasher gets its own IDs and chip, and no esptool "
+              "port, device or chip: %s %s" % (p.get("device"), sorted(et)))
+        rc, _res = go("jammer", xb, s_ip, capture)
+        p, s = got[-1]
+        CHECK(rc == 0 and "device" not in p and s == s_ip
+              and p.get("chip") == {"type": "ESP32-S3", "mac": TEST_MAC},
+              "the X2's flasher gets the settings as they are")
+
+        # refusals, nothing run
+        for what, image, build, s, needle in (
+                ("a WiCAN flash with no WiCAN USB IDs", "wican_test_images/wjam",
+                 wb, dict(base, wican_mac=WICAN_MAC), "no USB IDs for the WiCAN"),
+                ("a WiCAN flash with no WiCAN MAC", "wican_test_images/wjam", wb,
+                 dict(base, wican_esptool_device=wdev), "no WiCAN MAC"),
+                ("an X2 image in the WiCAN's folder",
+                 "wican_test_images/jammer", xb, s_ip,
+                 "whose images are in x2_test_images"),
+                ("a WiCAN image by its bare name", "wjam", wb, s_ip,
+                 "no image"),
+                ("a path that is not <component>/<image>", "a/b/c", wb, s_ip,
+                 "not an image folder name")):
+            rc, res = go(image, build, s)
+            CHECK(rc == 2 and needle in (res.get("detail") or "")
+                  and calls() == [], "%s refused naming %r: rc %s, %s"
+                  % (what, needle, rc, res.get("detail")))
+    finally:
+        (FR.SHARED, FR.FL.this_env, FR.FL.SD.resolve, FR.SYSFS_NET, FR.PROC,
+         FR.CANCTL) = saved
+        for v in ("FAKE_ESPTOOL_LOG", "FAKE_CANCTL_LOG", "FAKE_NET",
+                  "FAKE_PROC", "FAKE_ESPTOOL_CHIPS"):
+            os.environ.pop(v, None)
+
+
 def _onerror(func, path, exc):
     try:
         os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
@@ -900,7 +1208,8 @@ def main():
     top = subprocess.run(["git", "-C", HERE, "rev-parse", "--show-toplevel"],
                          capture_output=True, text=True,
                          check=True).stdout.strip()
-    tmp = os.path.join(top, "scratch", "x2-tools-tests", str(os.getpid()))
+    tmp = os.path.join(top, "scratch", "test-image-tools-tests",
+                       str(os.getpid()))
     if subprocess.run(["git", "-C", top, "check-ignore", "-q", tmp]).returncode:
         print("REFUSED: %s is not ignored by git" % tmp)
         return 1
@@ -910,6 +1219,7 @@ def main():
         test_check_image(tmp)
         test_archive(tmp)
         test_flash_row(tmp)
+        test_boards(tmp)
     finally:
         if saved is None:
             os.environ.pop("REVERSE_IT_DIR", None)

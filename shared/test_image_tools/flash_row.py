@@ -1,19 +1,27 @@
-"""Flashes one archived X2 test-image build onto the bench X2, from its
-manifest row (x2_test_images SPEC T9-T11).
+"""Flashes one archived test-image build onto its bench board, from its
+manifest row (shared/test_image_tools SPEC I5; x2_test_images SPEC T9-T11,
+wican_test_images W8-W10).
 
-TEST EQUIPMENT. Shared harness of x2_test_images (owner: the testers, the
-gen-inhibit reviewer's ruling of 2026-11-12), generic over the images.
+TEST EQUIPMENT. Shared harness of shared/test_image_tools (owner: the
+testers, SPEC I7), generic over the images and the boards (boards.json,
+SPEC I2). Until 2026-12-05 this was shared/x2_test_images/tools/
+flash_row.py, for X2 images only (user, 2026-12-05).
 
     python3.13 -B flash_row.py IMAGE BUILD --settings FILE --role ROLE \\
         --log-dir DIR [--dev] [--archive DIR] [--lock-log FILE]
     python3.13 -B flash_row.py IMAGE BUILD --check-only --log-dir DIR \\
         [--dev] [--archive DIR]
 
-IMAGE is the image's folder name (slcan_spi, slcan_can1, jammer). BUILD is
-the app's SHA-256 as archive.py names its build folder: at least its first
-16 hex digits (the folder name), or all 64. The rows are read from
+IMAGE is the image's folder: <component>/<image> under shared/ (e.g.
+wican_test_images/jammer), or a bare image name, which is an X2 image
+(x2_test_images/<image>: slcan_spi, slcan_can1, jammer), as before the move.
+The board is the one the image's json names; boards.json gives its
+component, which must be the folder's. An image with no board, or a board
+with no entry, is refused before anything runs (I2). BUILD is the app's
+SHA-256 as archive.py names its build folder: at least its first 16 hex
+digits (the folder name), or all 64. The rows are read from
 <archive>/manifest.jsonl, the archive being
-$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/x2_test_images/<image>/
+$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/<component>/<image>/
 unless --archive names another copy laid out the same way. Run it from a
 checkout of the shared tag you pin (T9), not one newer by chance: the
 flasher, the lock code and the app reader it uses are that checkout's own
@@ -31,15 +39,16 @@ In order, stopping at the first refusal, with nothing written:
      app_sha256; and the app, read by shared/tools' reader (vtrux_build,
      its checksum and SHA verified), must name the row's project, ELF hash
      (image_hash, R1) and code hash (R2), for the chip in the image's own
-     x2_image.json.
+     json (which is the board's).
   3. --check-only stops here, exit 0. It needs no --settings or --role
      (no lock, settings or board are read); without --check-only both are
      required, and a call without either is refused.
-  4. the chip the flasher must find (T11, never the WiCAN): its type from
-     the image's x2_image.json chip, its MAC from the local settings,
-     esptool.chip.mac or else the top-level x2_mac. A settings
-     esptool.chip.type naming another chip is refused. The repo is public,
-     so the MAC is only ever read from the settings file at run time.
+  4. the chip the flasher must find (T11, W9: the board's own, never
+     another board's): its type from the image's json chip, its MAC from
+     the local settings, at the board's keys (below); the board's USB IDs
+     the same way. A settings chip type naming another chip is refused.
+     The repo is public, so the MAC is only ever read from the settings
+     file at run time.
   5. the bench lock (AGENTS.md "The shared bench"): the log's holder must
      be ROLE, with its pid alive in the bench environment.
   6. canx2 (shared/bench SPEC section 8: "If canx2 is attached as SLCAN,
@@ -54,9 +63,21 @@ In order, stopping at the first refusal, with nothing written:
      re-attaches it afterwards (the lock is a mutex: nothing is put back).
   7. the flash: shared/bench's esptool flasher (vtrux_bench.run.flash.
      esptool_flash) with the row's files at their offsets and their MD5s,
-     which checks them again, finds the X2's port from its USB IDs
-     (settings esptool.device), checks auto-reset and the chip before and
-     after, and needs "Hash of data verified" for every file.
+     and nothing else (I5: only the row's files, each at its own offset;
+     no erase of the chip, no write outside those files; the flasher's
+     write_flash takes no erase option), which checks them again, finds
+     the board's port from its USB IDs, checks auto-reset and the chip
+     before and after, and needs "Hash of data verified" for every file.
+
+Steps 4, 6 and 7 are the board's (boards.json):
+  x2        the chip type from settings esptool.chip.type if set, the MAC
+            from esptool.chip.mac or x2_mac, the port from esptool.device
+            (the settings as they are, as before the move); step 6 runs;
+  wican_v3  the MAC from wican.base_mac or wican_mac, the USB IDs from
+            wican.usb_device or wican_esptool_device (gen-inhibit's and the
+            interposer's setting names); the flasher gets the settings with
+            esptool's port, device and chip taken out, so nothing of the
+            X2's can reach the WiCAN's flash (W9); step 6 does not run.
 
 Every step's result goes to DIR/flash_row.json beside the flasher's own
 logs; DIR must not exist yet, and must be outside the checkout this tool
@@ -80,7 +101,7 @@ import time
 import types
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHARED = os.path.normpath(os.path.join(HERE, "..", ".."))
+SHARED = os.path.normpath(os.path.join(HERE, ".."))
 CHECKOUT = os.path.dirname(SHARED)      # the tree holding shared/
 sys.path.insert(0, HERE)
 import archive  # noqa: E402
@@ -111,10 +132,10 @@ class Refused(Exception):
 
 
 def chip_type(chip):
-    """x2_image.json's chip (an ESP-IDF target) as esptool names it:
+    """The image json's chip (an ESP-IDF target) as esptool names it:
     esp32s3 -> ESP32-S3."""
     if not chip or not chip.startswith("esp32"):
-        raise Refused("x2_image.json names no ESP32 chip (%r)" % (chip,))
+        raise Refused("the image's json names no ESP32 chip (%r)" % (chip,))
     rest = chip[len("esp32"):]
     return "ESP32" + ("-" + rest.upper() if rest else "")
 
@@ -252,18 +273,69 @@ def check_files(row, archive_dir, chip):
     return [(o, p, m) for o, p, m, _s, _h in out]
 
 
-def want_chip(settings, typ):
-    """{"type", "mac"} for the flasher. Step 4."""
-    et = settings.get("esptool") or {}
-    sc = et.get("chip") or {}
-    if sc.get("type") and sc["type"] != typ:
-        raise Refused("settings esptool.chip.type is %s, but the image is for "
-                      "%s" % (sc["type"], typ))
-    mac = sc.get("mac") or settings.get("x2_mac")
+def setting(settings, path):
+    """The value at a key path of the settings, or None."""
+    v = settings
+    for k in path:
+        if not isinstance(v, dict):
+            return None
+        v = v.get(k)
+    return v
+
+
+def first_setting(settings, paths):
+    """The value of the first key path set in the settings, or None."""
+    for p in paths:
+        v = setting(settings, p)
+        if v:
+            return v
+    return None
+
+
+def _keys(paths):
+    return " or ".join(".".join(p) for p in paths)
+
+
+def want_chip(settings, typ, board):
+    """{"type", "mac"} for the flasher, from the board's settings keys
+    (boards.json chip_setting and mac). Step 4."""
+    cs = board.get("chip_setting")
+    st = setting(settings, cs) if cs else None
+    if st and st != typ:
+        raise Refused("settings %s is %s, but the image is for %s"
+                      % (".".join(cs), st, typ))
+    mac = first_setting(settings, board["mac"])
     if not mac:
-        raise Refused("the settings name no X2 MAC (esptool.chip.mac or "
-                      "x2_mac): the flasher writes nothing without it")
+        raise Refused("the settings name no %s MAC (%s): the flasher writes "
+                      "nothing without it" % (board["label"],
+                                              _keys(board["mac"])))
     return {"type": typ, "mac": mac}
+
+
+def want_device(settings, board):
+    """The board's USB IDs for the flasher (boards.json device), or None
+    for a board whose port is the flasher's own esptool.device (the X2, as
+    before the move). Step 4."""
+    if not board["device"]:
+        return None
+    dev = first_setting(settings, board["device"])
+    if not dev:
+        raise Refused("the settings name no USB IDs for the %s (%s): the "
+                      "flasher writes nothing without them"
+                      % (board["label"], _keys(board["device"])))
+    return dev
+
+
+def flasher_settings(settings, board):
+    """The settings the flasher gets: as they are for a board whose port is
+    esptool.device (the X2); for any other board, with esptool's port,
+    device and chip taken out, so nothing of another board's reaches its
+    flash (W9)."""
+    if not board["device"]:
+        return settings
+    et = {k: v for k, v in (settings.get("esptool") or {}).items()
+          if k not in ("port", "device", "chip")}
+    return dict(settings, esptool=et)
 
 
 def check_lock(log, role):
@@ -353,9 +425,25 @@ class DetachFailed(Exception):
         self.rec = rec
 
 
-def note_line(row, pinnable, lines):
-    return ("FLASHED x2 %s %s build %s app_sha256 %s (%s, manifest line%s %s)"
-            % (row["image"], row.get("variant"), row["folder"],
+DEFAULT_BOARD = "x2"     # a bare IMAGE is this board's image, as before the move
+NAME_RE = re.compile(r"[A-Za-z0-9_]+\Z")
+
+
+def image_folder(image):
+    """IMAGE -> (component, name): <component>/<name>, or a bare name in
+    DEFAULT_BOARD's component."""
+    parts = (image or "").split("/")
+    if len(parts) == 1:
+        parts = [check_image.load_boards()[DEFAULT_BOARD]["component"]] + parts
+    if len(parts) != 2 or not all(NAME_RE.match(p) for p in parts):
+        raise Refused("IMAGE %r is not an image folder name or "
+                      "<component>/<image>" % image)
+    return parts[0], parts[1]
+
+
+def note_line(row, pinnable, lines, board):
+    return ("FLASHED %s %s %s build %s app_sha256 %s (%s, manifest line%s %s)"
+            % (board["note"], row["image"], row.get("variant"), row["folder"],
                row["app_sha256"],
                "shared tag %s" % row.get("shared_tag") if pinnable
                else "dev build, not pinnable",
@@ -372,20 +460,26 @@ def run(image, build, settings, role, logdir, dev=False, check_only=False,
            .strftime("%Y-%m-%dT%H:%M:%SZ")}
     try:
         own_bench()
-        if not re.match(r"[A-Za-z0-9_]+\Z", image or ""):
-            raise Refused("IMAGE %r is not an image folder name" % image)
-        data = check_image.load_data(os.path.join(HERE, "..", image))
-        if data is None or data.get("image") != image:
-            raise Refused("this checkout has no image %s (%s)"
-                          % (image, os.path.normpath(os.path.join(HERE, "..",
-                                                                  image))))
+        component, name = image_folder(image)
+        folder = os.path.join(SHARED, component, name)
+        if not os.path.isdir(folder):
+            raise Refused("this checkout has no image %s (%s)" % (image, folder))
+        data = check_image.load_data(folder)
+        board = check_image.board_of(data)
+        if data.get("image") != name:
+            raise Refused("%s's json names image %r" % (folder, data.get("image")))
+        if board["component"] != component:
+            raise Refused("%s's json names board %s, whose images are in %s, "
+                          "not %s" % (folder, data["board"], board["component"],
+                                      component))
+        res["board"] = data["board"]
         if archive_dir is None:
             try:
-                archive_dir = archive.archive_root(image)
+                archive_dir = archive.archive_root(name, board)
             except archive.Refused as e:
                 raise Refused(str(e))
         res["archive"] = archive_dir
-        row, lines, pinnable = select_row(read_rows(archive_dir), image,
+        row, lines, pinnable = select_row(read_rows(archive_dir), name,
                                           build, dev)
         res.update(row={k: row.get(k) for k in (
             "image", "variant", "project_name", "folder", "app_sha256",
@@ -397,24 +491,33 @@ def run(image, build, settings, role, logdir, dev=False, check_only=False,
         if check_only:
             res.update(ok=True, phase="checked")
             return 0, res
-        chip = want_chip(settings, chip_type(data.get("chip")))
+        chip = want_chip(settings, chip_type(data.get("chip")), board)
+        device = want_device(settings, board)
         res["holder"] = check_lock(lock_log or BL.default_log(), role)
-        res["canx2"] = detach_canx2(logdir)
+        for step in board["before_flash"]:
+            if step != "detach_canx2":
+                raise Refused("boards.json: board %s has an unknown step %r"
+                              % (data["board"], step))
+            res["canx2"] = detach_canx2(logdir)
     except DetachFailed as e:
         res.update(canx2=e.rec, ok=False, phase="refused", detail=str(e))
         return 2, res
     except (Refused, BL.Refused, check_image.Refused) as e:
         res.update(ok=False, phase="refused", detail=str(e))
         return 2, res
+    # I5: the row's files at their offsets, and nothing else
     params = {"files": [["0x%x" % o, p] for o, p, _m in files],
               "md5": {p: m for _o, p, m in files},
               "chip": chip}
-    img = types.SimpleNamespace(name="%s_%s" % (image, row["folder"][-16:]))
-    out = (flasher or FL.esptool_flash)(img, params, settings, logdir)
+    if device is not None:
+        params["device"] = device
+    img = types.SimpleNamespace(name="%s_%s" % (name, row["folder"][-16:]))
+    out = (flasher or FL.esptool_flash)(img, params,
+                                        flasher_settings(settings, board), logdir)
     res["flash"] = {k: v for k, v in out.items() if k != "device"}
     res.update(ok=bool(out.get("ok")), phase="flash-" + str(out.get("phase")))
     if res["ok"]:
-        res["note"] = note_line(row, pinnable, lines)
+        res["note"] = note_line(row, pinnable, lines, board)
         return 0, res
     res["detail"] = out.get("detail")
     return 1, res
@@ -433,8 +536,12 @@ def main(argv=None):
     ap.add_argument("image")
     ap.add_argument("build")
     ap.add_argument("--settings",
-                    help="local settings JSON: esptool {argv, device, baud, "
-                    "chip}, or x2_mac (required unless --check-only)")
+                    help="local settings JSON: esptool {argv, baud}, and the "
+                    "board's USB IDs and MAC at its boards.json keys (the "
+                    "X2: esptool.device, esptool.chip.mac or x2_mac; the "
+                    "WiCAN: wican.usb_device or wican_esptool_device, "
+                    "wican.base_mac or wican_mac) (required unless "
+                    "--check-only)")
     ap.add_argument("--role",
                     help="the bench lock holder, e.g. 'tester "
                     "(charge-interposer)' (required unless --check-only)")

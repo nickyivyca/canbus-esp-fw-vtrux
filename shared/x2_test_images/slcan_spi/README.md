@@ -130,7 +130,7 @@ open normal, open listen-only or closed alike.
 
 Build variants are CMake options (shared/tools R20), listed in
 `vtrux_build.json`. Each has its own project name, which is the image's
-name, so `../tools/` judges the variant from the image itself.
+name, so `../../test_image_tools/` judges the variant from the image itself.
 
 | Variant | `SLCAN_SPI_TEST_STOP` | Project name | Pinnable |
 |---|---|---|---|
@@ -186,7 +186,7 @@ attached and up through a reset, counts one `rx_over_errors` (`attach`).
 | `dependencies.lock` | the Component Manager's lock: the board at its tag |
 | `vtrux_build.json` | the shared tooling's project data (shared/tools R22): the three variants |
 | `VERIFICATION.md` | the test results, by build (the charge-interposer tester's) |
-| `x2_image.json` | what `../tools/check_image.py` and `../tools/archive.py` check of a build (format in `../tools/README.md`): each variant's name and whether it may be pinned, the boot line and the CAN1 banner line, no `twai_` symbol (the TWAI driver; the board layer's pin lookup `board_twai_pins` is not one), the jam engine's symbols, the console and log off, the whole ELF hash in the identity |
+| `x2_image.json` | what `../../test_image_tools/check_image.py` and `../../test_image_tools/archive.py` check of a build (format in `../../test_image_tools/README.md`): each variant's name and whether it may be pinned, the boot line and the CAN1 banner line, no `twai_` symbol (the TWAI driver; the board layer's pin lookup `board_twai_pins` is not one), the jam engine's symbols, the console and log off, the whole ELF hash in the identity |
 | `main/` | the image's source; see `main/README.md` |
 | `test/` | the protocol layer's host unit tests and their mutants; see `test/README.md` |
 | `bench/` | the checks of the image on the bench, each with its can-fail; see `bench/README.md` |

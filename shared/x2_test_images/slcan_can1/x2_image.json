@@ -1,5 +1,6 @@
 {
   "image": "slcan_can1",
+  "board": "x2",
   "owner": "charge-interposer tester",
   "chip": "esp32s3",
   "variants": {

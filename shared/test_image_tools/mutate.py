@@ -1,17 +1,19 @@
-"""Mutants of check_image.py, archive.py and flash_row.py: the can-fail of
-test_tools.py.
+"""Mutants of check_image.py, archive.py, flash_row.py and boards.json: the
+can-fail of test_tools.py.
 
-TEST EQUIPMENT. Shared harness of x2_test_images (owner: the testers).
+TEST EQUIPMENT. Shared harness of shared/test_image_tools (owner: the
+testers, SPEC I7).
 
 Each mutant breaks one check by a text substitution that must match exactly
 once; test_tools.py must FAIL on every mutant and PASS on the unmutated
 files first. Each run gets a copy of the tools folder, laid out as in the
-tree (shared/x2_test_images/tools/, ../jammer/x2_image.json, and
-shared/tools and shared/bench, which are linked, not copied), under
-<worktree>/scratch/x2-tools-mutants/<pid>/, removed at the end, pass or
-fail.
+tree (shared/test_image_tools/, the three X2 images' x2_image.json under
+shared/x2_test_images/, and shared/tools and shared/bench, which are
+linked, not copied), under <worktree>/scratch/test-image-tools-mutants/
+<pid>/, removed at the end, pass or fail. The board mutants (SPEC I8) send
+one board's image down the other board's path.
 
-    python3.13 -B tools/mutate.py
+    python3.13 -B shared/test_image_tools/mutate.py
 Exit 0: the original passes and every mutant fails. Exit 1 otherwise.
 """
 
@@ -22,8 +24,10 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-SHARED = os.path.normpath(os.path.join(HERE, "..", ".."))
-FILES = ("check_image.py", "archive.py", "flash_row.py", "test_tools.py")
+SHARED = os.path.normpath(os.path.join(HERE, ".."))
+X2_IMAGES = ("jammer", "slcan_can1", "slcan_spi")
+FILES = ("check_image.py", "archive.py", "flash_row.py", "test_tools.py",
+         "boards.json")
 TIMEOUT_S = 300
 
 # (name, file, the check it breaks, old text, new text)
@@ -101,7 +105,7 @@ MUTANTS = [
     ("fr-rows-agree", "flash_row.py", "rows naming different files pass",
      "if _files_key(r) != _files_key(first):", "if False:"),
     ("fr-chip-type", "flash_row.py", "a settings chip type for another chip",
-     'if sc.get("type") and sc["type"] != typ:', "if False:"),
+     "    if st and st != typ:\n", "    if False:\n"),
     ("fr-lock-role", "flash_row.py", "a lock held by another role is enough",
      'if h is None or h["who"] != role:', "if h is None:"),
     ("fr-canx2-skip", "flash_row.py", "canx2 is not detached before the flash",
@@ -131,6 +135,53 @@ MUTANTS = [
      '    if res["ok"]:\n', "    if True:\n"),
     ("fr-in-checkout", "flash_row.py", "a log folder in the checkout is used",
      "return p != top and not p.startswith(top + os.sep)", "return True"),
+    # the boards (SPEC I2, I3, I5, I8): one board's image down the other's path
+    ("board-x2-for-all", "check_image.py", "every image takes the X2's path",
+     '    return boards[data["board"]]', '    return boards["x2"]'),
+    ("board-none-ok", "check_image.py", "an image with no board is checked",
+     "    if not isinstance(board, str) or not board:", "    if False:"),
+    ("board-file-any", "check_image.py", "a json not its board's data_file passes",
+     '    if entry["data_file"] != name:', "    if False:"),
+    ("board-chip-any", "check_image.py", "a json chip not its board's passes",
+     '    if data.get("chip") != entry["chip"]:', "    if False:"),
+    ("board-first-json", "check_image.py", "two image jsons: the first is taken",
+     "    if len(have) != 1:", "    if not have:"),
+    ("archive-x2-folder", "archive.py", "every board archives into x2_test_images",
+     'return os.path.join(base, board["component"], image)',
+     'return os.path.join(base, "x2_test_images", image)'),
+    ("archive-board-in-row", "archive.py", "the board is written into the row",
+     '        "schema": SCHEMA,\n', '        "schema": SCHEMA,\n        "board": data["board"],\n'),
+    ("archive-schema-2", "archive.py", "the row's schema moves", "SCHEMA = 1\n",
+     "SCHEMA = 2\n"),
+    ("fr-component-any", "flash_row.py", "an image in another board's folder flashes",
+     '        if board["component"] != component:', "        if False:"),
+    ("fr-device-x2", "flash_row.py", "the WiCAN's flash takes the X2's esptool.device",
+     '    if not board["device"]:\n        return None\n    dev =',
+     '    if True:\n        return None\n    dev ='),
+    ("fr-settings-kept", "flash_row.py", "the X2's esptool port, device and chip reach the WiCAN's flash",
+     '    if not board["device"]:\n        return settings\n',
+     '    if True:\n        return settings\n'),
+    ("fr-canx2-for-all", "flash_row.py", "canx2 is detached before any board's flash",
+     '        for step in board["before_flash"]:', '        for step in ["detach_canx2"]:'),
+    ("fr-note-x2", "flash_row.py", "every FLASHED line says x2",
+     '            % (board["note"], row["image"],', '            % ("x2", row["image"],'),
+    ("fr-extra-write", "flash_row.py", "I5: a file outside the row is written",
+     '    params = {"files": [["0x%x" % o, p] for o, p, _m in files],\n',
+     '    params = {"files": [["0x%x" % o, p] for o, p, _m in files] + [["0x3f0000", files[0][1]]],\n'),
+    ("fr-erase", "flash_row.py", "I5: the WiCAN's flash erases the chip",
+     "    return dict(settings, esptool=et)",
+     '    return dict(settings, esptool=dict(et, argv=list(et.get("argv") or []) + ["--erase-all"]))'),
+    ("boards-wican-device", "boards.json", "the WiCAN's USB IDs are the X2's",
+     '"device": [["wican", "usb_device"], ["wican_esptool_device"]]',
+     '"device": [["esptool", "device"]]'),
+    ("boards-wican-mac", "boards.json", "the WiCAN's MAC is the X2's",
+     '"mac": [["wican", "base_mac"], ["wican_mac"]]', '"mac": [["esptool", "chip", "mac"]]'),
+    ("boards-wican-canx2", "boards.json", "the WiCAN's flash detaches canx2",
+     '"before_flash": []', '"before_flash": ["detach_canx2"]'),
+    ("boards-wican-folder", "boards.json", "WiCAN images live in x2_test_images",
+     '"component": "wican_test_images"', '"component": "x2_test_images"'),
+    ("boards-wican-chip", "boards.json", "the WiCAN is an S3",
+     '"chip": "esp32c3"', '"chip": "esp32s3"'),
 ]
 
 
@@ -151,11 +202,13 @@ def remove(path):
 
 def layout(d, originals, override=None):
     """A copy of the tools folder in the tree's shape; returns its tests."""
-    tools = os.path.join(d, "shared", "x2_test_images", "tools")
+    tools = os.path.join(d, "shared", "test_image_tools")
     os.makedirs(tools)
-    os.makedirs(os.path.join(d, "shared", "x2_test_images", "jammer"))
-    shutil.copy2(os.path.join(SHARED, "x2_test_images", "jammer", "x2_image.json"),
-                 os.path.join(d, "shared", "x2_test_images", "jammer"))
+    for image in X2_IMAGES:
+        dest = os.path.join(d, "shared", "x2_test_images", image)
+        os.makedirs(dest)
+        shutil.copy2(os.path.join(SHARED, "x2_test_images", image,
+                                  "x2_image.json"), dest)
     os.symlink(os.path.join(SHARED, "tools"), os.path.join(d, "shared", "tools"))
     os.symlink(os.path.join(SHARED, "bench"), os.path.join(d, "shared", "bench"))
     for name, text in originals.items():
@@ -180,7 +233,8 @@ def main():
     top = subprocess.run(["git", "-C", HERE, "rev-parse", "--show-toplevel"],
                          capture_output=True, text=True,
                          check=True).stdout.strip()
-    scratch = os.path.join(top, "scratch", "x2-tools-mutants", str(os.getpid()))
+    scratch = os.path.join(top, "scratch", "test-image-tools-mutants",
+                           str(os.getpid()))
     if subprocess.run(["git", "-C", top, "check-ignore", "-q",
                        scratch]).returncode:
         print("REFUSED: %s is not ignored by git" % scratch)

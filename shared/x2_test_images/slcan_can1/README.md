@@ -130,7 +130,7 @@ transmit 64 (a filler's burst is not reported as a drop), receive 16.
 | `sdkconfig.defaults`, `sdkconfig` | the options, and the full configuration generated from them (regenerate with `idf.py -B build/dev reconfigure` after deleting `sdkconfig`) |
 | `dependencies.lock` | the Component Manager's lock: the board, `can_port` and `twai_port` at their tag |
 | `vtrux_build.json` | the shared tooling's project data (shared/tools R22): one variant, `dev` |
-| `x2_image.json` | what `../tools/check_image.py` and `../tools/archive.py` check of a build (format in `../tools/README.md`): the name, pinnable; the `V`, `N` and `?` strings; the image's and the ports' symbols; the console and logs off |
+| `x2_image.json` | what `../../test_image_tools/check_image.py` and `../../test_image_tools/archive.py` check of a build (format in `../../test_image_tools/README.md`): the name, pinnable; the `V`, `N` and `?` strings; the image's and the ports' symbols; the console and logs off |
 | `main/` | the image's source; see `main/README.md` |
 | `test/` | the host tests, T8a's among them, and their mutants; see `test/README.md` |
 
@@ -146,4 +146,4 @@ folder:
 
 The image is `build/dev/slcan_can1.bin`. Such a build is a dev build (T7);
 only a build from a shared tag's read-only checkout with a clean tree is
-pinned, with its manifest row (`../tools/README.md`, T6, T9).
+pinned, with its manifest row (`../../test_image_tools/README.md`, T6, T9).

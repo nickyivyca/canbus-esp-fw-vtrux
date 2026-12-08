@@ -3,8 +3,8 @@
 The charge-interposer tester's checks of slcan_spi against
 `../../SPEC.md` section 5 and T8a: committed harness, each with its
 can-fail (AGENTS.md "Spec, validation and verification"). A built image is
-checked off the board by the shared `../../tools/check_image.py` with
-`../x2_image.json`, whose can-fails are its own tests (`../../tools/`).
+checked off the board by the shared `../../../test_image_tools/check_image.py` with
+`../x2_image.json`, whose can-fails are its own tests (`../../../test_image_tools/`).
 
 | File | What |
 |---|---|

@@ -12,7 +12,7 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 #   b_only  test only, never pinnable: no deadline timer
 # Each variant has its own project name, which is the image's name, its
 # .bin's name and its app descriptor's project_name; it says NOT FOR VEHICLE
-# (SPEC T8), and the tools in ../tools/ judge the variant from it (gen-inhibit
+# (SPEC T8), and the tools in ../../test_image_tools/ judge the variant from it (gen-inhibit
 # reviewer, 2026-11-12). The names must match x2_image.json.
 set(JAMMER_TEST_STOP "none" CACHE STRING "test-only stop variant: none, a_only or b_only")
 if(JAMMER_TEST_STOP STREQUAL "none")
