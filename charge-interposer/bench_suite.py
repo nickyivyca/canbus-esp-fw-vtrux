@@ -324,6 +324,9 @@ SELF_TESTS = [
     # 2026-12-05 (PST), the reviewer's item 3 for the Arduino removal: spec
     # 8.3 on the board's ESP-IDF console (usb-lines)
     "bench_usb_lines",
+    # 2026-12-07 (PST), spec 9 "Vehicle-side bus-off" (busoff-veh; the
+    # reviewer's check form, 2026-12-07)
+    "bench_busoff_veh",
 ]
 # Bench drivers whose --can-fail runs their self-test against each of their
 # MUTANTS (script_can_fail.py), run locally (test_script_coverage).
@@ -373,6 +376,8 @@ CAN_FAILS = [
     # 2026-12-05 (PST), usb-lines (spec 8.3 on the ESP-IDF console; the
     # Arduino removal's item 3)
     "bench_usb_lines",
+    # 2026-12-07 (PST), busoff-veh (spec 9 "Vehicle-side bus-off")
+    "bench_busoff_veh",
 ]
 # A can-fail's timeout when it is not CAN_FAIL_TIMEOUT_S. bench_vport's ran
 # past 3600 s in run 69d8 (2026-11-21) after 83 of its 149 mutants: about
@@ -1357,6 +1362,12 @@ WJAM_SETTINGS = "wican_jammer_settings"
 WJAM_TRIAL = "wican_jammer_trial_shared"
 WJAM_TIMEOUT_S = 900
 WJAM_RESULT = "result.json"
+# spec 9's "Vehicle-side bus-off" (group b-busoff, busoff_checks): the check
+# and its can-fail (--control: no train), after w-jammer, so the jammer's own
+# checks come first in a run; the driver's folder under each check's outdir
+BUSOFF_CHECKS = (("busoff-veh", False), ("busoff-veh-canfail", True))
+BUSOFF_OUT = "busoff_veh"
+BUSOFF_TIMEOUT_S = 900
 
 
 def wjam_shared(settings):
@@ -1504,30 +1515,83 @@ def wjam_checks(settings):
     return out
 
 
-def wjam_image(run_dir):
-    """The WiCAN's image after the run's w-jammer checks, as text for the
-    release (W4 review, item 5: named by the last banner's elf=). A check
-    that loaded a build and read no banner after it leaves it unknown."""
-    last = "WiCAN image: no w-jammer check loaded one in this run"
+def busoff_checks(settings):
+    """b-busoff's checks: spec 9 "Vehicle-side bus-off" (spec 2, B-7c), in
+    the check form the charge-interposer reviewer accepted on 2026-12-07
+    (bench_drivers/bench_busoff_veh.py's docstring), and its can-fail (no
+    train: J1 must FAIL). Each a wall-clock CaseOn check, WICAN_SUPPLY,
+    that loads the pinned jammer row (settings WJAM_BUILDS' jammer) from
+    the pinned checkout wjam_shared gives, never a dev row or a trial's
+    folder (the reviewer, 2026-12-07); each skipped with the reason when
+    the pins, the row or the settings path are missing."""
+    shared, trial, why = wjam_shared(settings)
+    builds = settings.get(WJAM_BUILDS) or {}
+    build = builds.get("jammer") if isinstance(builds, dict) else None
+    js = settings.get(WJAM_SETTINGS)
+    out = []
+    for cid, control in BUSOFF_CHECKS:
+        skip = None
+        if trial:
+            skip = ("spec 9 \"Vehicle-side bus-off\": settings %s names a trial "
+                    "folder; this check loads only the pinned jammer row" % WJAM_TRIAL)
+        elif shared is None:
+            skip = ("spec 9 \"Vehicle-side bus-off\": the WiCAN jammer is not "
+                    "pinned: %s" % why)
+        elif not (isinstance(build, str) and build):
+            skip = ("spec 9 \"Vehicle-side bus-off\": needs settings %s.jammer, "
+                    "the pinned row's folder" % WJAM_BUILDS)
+        elif not (isinstance(js, str) and js):
+            skip = ("spec 9 \"Vehicle-side bus-off\": needs settings %s, the "
+                    "local settings the WiCAN side reads" % WJAM_SETTINGS)
+        if skip:
+            out.append(Check(cid, ["-"], skip=skip))
+            continue
+        tag = shared_pin.read("shared/wican_test_images")["tag"]
+        argv = ["{interposer_code}/bench_drivers/bench_busoff_veh.py", "run",
+                "--port", "{serial_port}", "--shared", shared, "--pin-tag", tag,
+                "--jammer-build", build, "--wican-settings", js, "--role", ROLE,
+                "--out", "{outdir}/" + BUSOFF_OUT] + (["--control"] if control else [])
+        out.append(Check(cid, argv, python=True, cls="wallclock",
+                         cwd="{interposer_code}", timeout_s=BUSOFF_TIMEOUT_S,
+                         supply=WICAN_SUPPLY, judge=script_judge))
+    return out
+
+
+def wican_results():
+    """Where each check that loads the WiCAN writes its result, in run
+    order: (label, path parts under the run folder)."""
     for cid, _check, _variant in WJAM_CHECKS:
         for name in (cid, cid + "-canfail"):
-            p = os.path.join(run_dir or "", "w-jammer", name, WJAM_RESULT)
-            try:
-                with open(p, encoding="utf-8") as f:
-                    d = (json.load(f).get("detail") or {})
-            except (OSError, ValueError):
-                continue
-            if not d.get("flash"):
-                continue
-            banners = [b.get("banner") for b in d.get("boots") or []]
-            banners.insert(0, (d.get("identity") or {}).get("banner"))
-            banners = [b for b in banners if b]
-            if banners and banners[-1].get("elf"):
-                last = ("WiCAN image: %s elf=%s (the last banner, w-jammer/%s)"
-                        % (banners[-1].get("project"), banners[-1]["elf"], name))
-            else:
-                last = ("WiCAN image: UNKNOWN (w-jammer/%s loaded a build and "
-                        "read no banner after it)" % name)
+            yield "w-jammer/" + name, ("w-jammer", name, WJAM_RESULT)
+    for cid, _control in BUSOFF_CHECKS:
+        yield "b-busoff/" + cid, ("b-busoff", cid, BUSOFF_OUT, WJAM_RESULT)
+
+
+def wjam_image(run_dir):
+    """The WiCAN's image after the run's w-jammer and b-busoff checks, as
+    text for the release (W4 review, item 5: named by the last banner's
+    elf=; the charge-interposer reviewer, 2026-12-07, for b-busoff). A
+    check that loaded a build and read no banner after it leaves it
+    unknown."""
+    last = "WiCAN image: no w-jammer check loaded one in this run, nor a b-busoff check"
+    for name, parts in wican_results():
+        p = os.path.join(run_dir or "", *parts)
+        try:
+            with open(p, encoding="utf-8") as f:
+                d = (json.load(f).get("detail") or {})
+        except (OSError, ValueError):
+            continue
+        if not d.get("flash"):
+            continue
+        banners = [b.get("banner") for b in d.get("boots") or []]
+        banners.insert(0, (d.get("identity") or {}).get("banner"))
+        banners = [b for b in banners if b]
+        if banners and banners[-1].get("elf"):
+            last = ("WiCAN image: %s elf=%s (the last banner, %s)"
+                    % (banners[-1].get("project"), banners[-1]["elf"], name))
+        else:
+            last = ("WiCAN image: UNKNOWN (%s loaded a build and read no banner "
+                    "after it)" % name)
     return last
 
 
@@ -1880,6 +1944,12 @@ def bench(settings):
     w_jammer = Group("w-jammer", needs_lock=True, image="bridge",
                      checks=wjam_checks(settings))
 
+    # spec 9 "Vehicle-side bus-off" (spec 2, B-7c; busoff_checks): the
+    # pinned jammer drives the bridge's vehicle port bus-off; each check
+    # powers the WiCAN itself and turns it off before it ends
+    b_busoff = Group("b-busoff", needs_lock=True, image="bridge",
+                     checks=busoff_checks(settings))
+
     truck_only =Group("truck-only", checks=[
         Check("spec10-item%d" % i, ["-"], skip=(
             "spec 10 item %d: only the truck can answer" % i))
@@ -1907,7 +1977,7 @@ def bench(settings):
     env = dict(esptool_env(settings))
     env[KVASER_STOP_ENV] = "{run_dir}/STOP"
     for g in (b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, w_jammer,
-              truck_only):
+              b_busoff, truck_only):
         for c in g.checks:
             c.env.update(env)
 
@@ -1933,7 +2003,7 @@ def bench(settings):
     return Suite(
         name="charge-interposer-bench", role=ROLE,
         groups=[b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, w_jammer,
-                truck_only],
+                b_busoff, truck_only],
         images=images,
         idle_safe_images=dict(X2_IDLE_SAFE),
         flashers={},
