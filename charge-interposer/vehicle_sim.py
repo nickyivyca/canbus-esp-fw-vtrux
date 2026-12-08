@@ -137,8 +137,10 @@ P12_MAIN_W = 54.0
 P12_PARTS_W = 266.0
 
 # Spec 12 "9.1", simulator fidelity (the charge-interposer reviewer's go for
-# step (3), 2026-12-08). Each model has a switch, OFF by default: the
-# defaults wait for the user's rulings on the reviewer's Q2-Q4. The figures
+# step (3), 2026-12-08). Each model has a switch. B2a and B2b are ON by
+# default (the user's Q1 and Q2 rulings, 2026-12-08; STALE_WAKE_DEFAULT,
+# RESET_ON_PULL_DEFAULT); B1 and B3 are OFF by default until the user's
+# ruling on the reviewer's Q4. The figures
 # are the pinned captures' (sim_fidelity_ref.json, made by
 # sim_fidelity_ref.py with the measures in sim_fidelity.py).
 #
@@ -178,6 +180,16 @@ WAKE_FILL_VMAX_S = 0.064
 WAKE_READY_S = 0.43
 FILL_CHG_MAX = 1023.5
 FILL_VMAX = 8.19
+# B2a is on by default, in the sim and in BMS() (the user's Q1 ruling,
+# 2026-12-08, relayed by the charge-interposer reviewer): the BMS's first
+# frames carry the captures' stale SoC and fill values unless
+# --no-stale-wake-soc (BMS(stale_wake=False)) turns it off.
+STALE_WAKE_DEFAULT = True
+# B2b is on by default too (the user's Q2 ruling, 2026-12-08, relayed by the
+# charge-interposer reviewer: the BMS resets at every handle pull where it
+# keeps sending); --no-bms-reset-on-pull (BMS(reset_on_pull=False)) turns it
+# off. B1 and B3 stay off until the user's Q4 ruling (step (5)).
+RESET_ON_PULL_DEFAULT = True
 # B2b, the BMS's reset after a handle pull (spec 7; the 2 captures where the
 # BMS kept sending, termination_ordering_raw.txt): from the VCU's flow drop,
 # Ready, chg_done and EPO drop and bcm_chg_max reads the fill at
@@ -783,20 +795,23 @@ class BMS(object):
 
     def __init__(self, pk, stuck_chg_max=None,
                  fault_at=0.0, fault_kind=None, hvil_early=False,
-                 stale_wake=False, reset_on_pull=False,
+                 stale_wake=None, reset_on_pull=None,
                  wake_soc_low_pct=WAKE_SOC_LOW_PCT, wake_soc_s=None):
         self.pack = pk
-        # Spec 12 "9.1" models (off by default, see WAKE_SOC_S and
-        # RESET_AFTER_DROP_S). B2a: the stale first SoC and the fill values
-        # at the wake. B2b: the reset after a handle pull.
-        self.stale_wake = stale_wake
+        # Spec 12 "9.1" models (see WAKE_SOC_S and RESET_AFTER_DROP_S).
+        # B2a: the stale first SoC and the fill values at the wake; None:
+        # STALE_WAKE_DEFAULT (on). B2b: the reset after a handle pull; None:
+        # RESET_ON_PULL_DEFAULT (on).
+        self.stale_wake = (STALE_WAKE_DEFAULT if stale_wake is None
+                           else stale_wake)
         self.wake_soc_low_pct = wake_soc_low_pct
         # B2a's stale SoC run (s); None: WAKE_SOC_S, the captures' figure,
         # read at the wake. A longer run tests the spec (S:333, "up to
         # ~60 s"), not the simulator's fidelity (the user's Q1 ruling,
         # 2026-12-08).
         self.wake_soc_s = wake_soc_s
-        self.reset_on_pull = reset_on_pull
+        self.reset_on_pull = (RESET_ON_PULL_DEFAULT if reset_on_pull is None
+                              else reset_on_pull)
         self.ready = 1
         self.t = 0.0                 # the time of the last update()
         self.wake_t = None           # the time of the first frames()
@@ -1087,9 +1102,9 @@ def run_model(args, b, phys):
     bms = BMS(pk, stuck_chg_max=args.bms_stuck_chg_max,
               fault_at=args.bms_fault_at, fault_kind=args.bms_fault_kind,
               hvil_early=args.hvil_before_flow_drop,
-              stale_wake=args.stale_wake_soc,
+              stale_wake=args.stale_wake_soc,       # None: the default (on)
               wake_soc_s=args.stale_wake_soc_s,     # None: the default
-              reset_on_pull=args.bms_reset_on_pull)
+              reset_on_pull=args.bms_reset_on_pull)  # None: the default (on)
 
     soc100_t = None
     aux = AuxSchedule(args.p12_w, [parse_aux_step(s)
@@ -1365,8 +1380,9 @@ def main():
                          "--stop-on-done, which ends the run at the FIRST "
                          "STAND_BY and so cuts the second session off before "
                          "it begins.")
-    # spec 12 "9.1" models, each off by default (the reviewer's Q2-Q4 to
-    # the user decide the defaults); sim_fidelity_check.py judges each one
+    # spec 12 "9.1" models: B2a and B2b on by default (the user's Q1 and Q2
+    # rulings, 2026-12-08), B1 and B3 off until the user's Q4 ruling;
+    # sim_fidelity_check.py judges each one
     ap.add_argument("--startup-transient", action="store_true",
                     help="spec 12 9.1 (B1): at every session start the VCU "
                          "commands Low Power %.2f s after CHARGER, holds it "
@@ -1384,26 +1400,32 @@ def main():
                          "I_FLOOR; --cutoff-ilim-delay is then not used"
                          % (HOLD_LEVEL_A, "/".join("%g" % x for x in HOLD_RAMP_A),
                             HOLD_RAMP_START_S))
-    ap.add_argument("--stale-wake-soc", action="store_true",
+    ap.add_argument("--stale-wake-soc", action=argparse.BooleanOptionalAction,
+                    default=None,
                     help="spec 12 9.1 (B2a): the BMS's first bcm_soc reads "
                          "%.0f %%%% low for %.2f s after its first frame, with "
                          "the fill values bcm_chg_max %.1f A and "
-                         "bcm_cell_vmax %.2f V and Ready 0 at the wake"
+                         "bcm_cell_vmax %.2f V and Ready 0 at the wake. ON "
+                         "by default (the user's Q1 ruling, 2026-12-08); "
+                         "--no-stale-wake-soc turns it off"
                          % (WAKE_SOC_LOW_PCT, WAKE_SOC_S, FILL_CHG_MAX,
                             FILL_VMAX))
     ap.add_argument("--stale-wake-soc-s", type=float, default=None,
-                    help="with --stale-wake-soc: how long the first bcm_soc "
+                    help="with the stale SoC on: how long the first bcm_soc "
                          "reads low, in s (default %.2f s, the captures' "
                          "figure). A longer run, up to the spec's ~60 s, "
                          "tests the spec, not the simulator's fidelity"
                          % WAKE_SOC_S)
-    ap.add_argument("--bms-reset-on-pull", action="store_true",
+    ap.add_argument("--bms-reset-on-pull",
+                    action=argparse.BooleanOptionalAction, default=None,
                     help="spec 12 9.1 (B2b): %.2f s after the VCU's flow "
                          "drop for a handle pull (shutdownSource 11) the BMS "
                          "resets: Ready, chg_done and EPO drop, bcm_chg_max "
                          "reads the fill, the contactor state goes to 0, "
                          "Ready comes back at %.2f s and bcm_chg_max ramps "
-                         "from %.2f A" % (RESET_AFTER_DROP_S,
+                         "from %.2f A. ON by default (the user's Q2 ruling, "
+                         "2026-12-08); --no-bms-reset-on-pull turns it off"
+                         % (RESET_AFTER_DROP_S,
                                          RESET_READY_BACK_S, RESET_RAMP_FROM_A))
     ap.add_argument("--p12-w", type=float, default=P12_MAIN_W,
                     help="the 12 V side's load in W (default %%(default)s, the "
@@ -1457,9 +1479,10 @@ def main():
         ap.error("--bms-taper-shift-mv was removed 2026-10-10: chg_max now "
                  "follows the BMS's SoC, so a leader-voltage shift means "
                  "nothing")
-    if args.stale_wake_soc_s is not None and (not args.stale_wake_soc
+    if args.stale_wake_soc_s is not None and (args.stale_wake_soc is False
                                               or args.stale_wake_soc_s <= 0):
-        ap.error("--stale-wake-soc-s needs --stale-wake-soc and a time above 0")
+        ap.error("--stale-wake-soc-s needs the stale SoC on (no "
+                 "--no-stale-wake-soc) and a time above 0")
 
     logging.basicConfig(
         level=logging.DEBUG if args.debug else logging.INFO,

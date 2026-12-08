@@ -9,18 +9,20 @@ captures, and judges the figures against bands from the pinned reference
     python3.13 -B sim_fidelity_check.py B2b     # fid-bms-reset
     python3.13 -B sim_fidelity_check.py B3      # fid-hold-dither
 
-    python3.13 -B sim_fidelity_check.py B1 --models none   # today's sims
+    python3.13 -B sim_fidelity_check.py B1 --models none   # no model
 
 Each scenario runs the whole modelled truck: every spec 12 "9.1" model on
 (sim_fidelity_loop.MODELS), so the models are judged together, as they
 meet in a session. `--models` names the ones to switch on (step (2)'s
-record of the sims before the models: `--models none`).
+record of the sims before the models: `--models none`, which also turns
+off B2a and B2b, on by default in the sims since the user's Q1 and Q2
+rulings, 2026-12-08).
 
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).
 
 THE BANDS ARE PROVISIONAL (the charge-interposer reviewer, 2026-12-08:
-step (2) may use provisional bands; the user's Q2 and Q4 are open). Each
+step (2) may use provisional bands; the user's Q4 is open). Each
 band line says where it comes from:
   B1  delay from the first CHARGER to Low Power: spec 3's 2-3 s, widened to
       the captures' min..max (3.086-3.148 s raw); the hold: spec 3's
@@ -35,8 +37,8 @@ band line says where it comes from:
       captures' delay); vehicle_sim's --stale-wake-soc-s extends it to test
       the spec, which is not a fidelity check.
   B2b after a flow drop: Ready 1 -> 0 and back to 1, the captures' min..max
-      +/- TOL_S (Q2 open: a reset on every pull or a chosen one; here the
-      scenario's one pull).
+      +/- TOL_S (the user's Q2 ruling, 2026-12-08: the BMS resets at every
+      handle pull where it keeps sending; here the scenario's one pull).
   B3  the ramp start from the Low Power: the two captures' range (the
       reviewer, 2026-12-08); the ramp's length and each step: the captures'
       min..max; the values after the ramp exactly 0.0 and 2.9 A; each

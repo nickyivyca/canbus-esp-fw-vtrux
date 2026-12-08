@@ -663,18 +663,28 @@ def test_model_b2a():
     """B2a: the BMS's first bcm_soc reads WAKE_SOC_LOW_PCT low for its
     first 1.03 s (11 frames), with bcm_chg_max 1023.5, bcm_cell_vmax 8.19
     and Ready 0 in its first frame(s); with the model off, the true values.
-    Can-fail: WAKE_SOC_S 0."""
+    The model is ON by default (the user's Q1 ruling, 2026-12-08), in
+    BMS() and in the loop without `models`; models () turns it off.
+    Can-fail: WAKE_SOC_S 0; STALE_WAKE_DEFAULT False; SIM_DEFAULTS ()."""
     import pack as packmod
+    import sim_fidelity_loop as L
     import vehicle_sim as VS
+    for kw in ({"stale_wake": True}, {}):          # {}: the default
+        pk = packmod.Pack(soc_pct=50.0, imbalance_pct=0.4, seed=1)
+        r = measure(bms_run(VS.BMS(pk, **kw), VS.VCU(), 3.0), SF.wakes)[0]
+        assert 1.05 <= (r["soc0_s"] or 0) <= 1.135, (kw, r)
+        assert r["soc_offset"] == 10.0, r  # inside the captures' 4.0-20.5 %
+        assert (r["chg_max0"] == SF.FILL_CHG_MAX
+                and r["vmax0"] == SF.FILL_VMAX), r
+        assert (r["ready_up_s"] is not None
+                and 0.4 <= r["ready_up_s"] <= 0.55), r
     pk = packmod.Pack(soc_pct=50.0, imbalance_pct=0.4, seed=1)
-    r = measure(bms_run(VS.BMS(pk, stale_wake=True), VS.VCU(), 3.0), SF.wakes)[0]
-    assert 1.05 <= (r["soc0_s"] or 0) <= 1.135, r
-    assert r["soc_offset"] == 10.0, r      # inside the captures' 4.0-20.5 %
-    assert r["chg_max0"] == SF.FILL_CHG_MAX and r["vmax0"] == SF.FILL_VMAX, r
-    assert r["ready_up_s"] is not None and 0.4 <= r["ready_up_s"] <= 0.55, r
-    pk = packmod.Pack(soc_pct=50.0, imbalance_pct=0.4, seed=1)
-    r = measure(bms_run(VS.BMS(pk), VS.VCU(), 3.0), SF.wakes)[0]
+    r = measure(bms_run(VS.BMS(pk, stale_wake=False), VS.VCU(), 3.0),
+                SF.wakes)[0]
     assert r["soc0_s"] is None and r["chg_max0"] != SF.FILL_CHG_MAX, r
+    assert L.Loop().bms.stale_wake is True, L.Loop().models
+    assert L.Loop().models == {"B2a", "B2b"}, L.Loop().models
+    assert L.Loop(models=()).bms.stale_wake is False
 
 
 def test_model_b2a_extended():
@@ -682,7 +692,7 @@ def test_model_b2a_extended():
     2026-12-08: up to the spec's ~60 s): with wake_soc_s 60 the first
     bcm_soc reads low for 60 s (601 frames), the fill values and Ready
     keep their capture figures; vehicle_sim refuses --stale-wake-soc-s
-    without --stale-wake-soc, or at 0. Can-fail: the BMS drops wake_soc_s."""
+    with --no-stale-wake-soc, or at 0. Can-fail: the BMS drops wake_soc_s."""
     import subprocess
     import pack as packmod
     import vehicle_sim as VS
@@ -697,7 +707,8 @@ def test_model_b2a_extended():
     assert d0 is not None and 60.0 <= d0 <= 60.15, (v0, d0, v1)
     assert v1 is not None and v1 - v0 == 10.0, (v0, d0, v1)
     here = os.path.dirname(os.path.abspath(__file__))
-    for argv in (["--stale-wake-soc-s", "60"],
+    for argv in (["--no-stale-wake-soc", "--stale-wake-soc-s", "60"],
+                 ["--stale-wake-soc-s", "0"],
                  ["--stale-wake-soc", "--stale-wake-soc-s", "0"]):
         p = subprocess.run([sys.executable, "-B",
                             os.path.join(here, "vehicle_sim.py")] + argv,
@@ -724,7 +735,10 @@ def test_model_b2b():
     Ready drops with the chg_max fill at the first frame from +1.55 s and
     comes back at the first from +2.12 s, the contactor state goes to 0 and
     chg_max ramps from 150.75 A; no reset after a drop for source 3, nor
-    with the model off. Can-fail: RESET_AFTER_DROP_S 3 s."""
+    with the model off. The model is ON by default (the user's Q2 ruling,
+    2026-12-08), in BMS() and in the loop without `models`. Can-fail:
+    RESET_AFTER_DROP_S 3 s; RESET_ON_PULL_DEFAULT False; SIM_DEFAULTS
+    without B2b."""
     import types
     import pack as packmod
     import vehicle_sim as VS
@@ -746,6 +760,10 @@ def test_model_b2b():
     assert r["mainc0_s"] is not None and r["mainc0_s"] <= 1.75, r
     assert r["ramp_from"] == 150.75, r     # partstruck's first ramp value
     assert not run(3)["reset"] and not run(11, on=False)["reset"]
+    assert run(11, on=None)["reset"]                  # None: the default
+    import sim_fidelity_loop as L
+    assert L.Loop().bms.reset_on_pull is True, L.Loop().models
+    assert L.Loop(models=()).bms.reset_on_pull is False
 
 
 def test_mutations_runner():
@@ -787,8 +805,10 @@ def test_model_cli():
     here = os.path.dirname(os.path.abspath(__file__))
     for script, flags, gone in (
             ("vehicle_sim.py", ("--startup-transient", "--transient-hold-s",
-                                "--stale-wake-soc", "--stale-wake-soc-s",
-                                "--bms-reset-on-pull", "--hold-dither"), ()),
+                                "--stale-wake-soc", "--no-stale-wake-soc",
+                                "--stale-wake-soc-s",
+                                "--bms-reset-on-pull", "--no-bms-reset-on-pull",
+                                "--hold-dither"), ()),
             # B4's switch went with its check (the user's Q3 ruling)
             ("charger_sim.py", (), ("--fault-retry",))):
         p = subprocess.run([sys.executable, "-B", os.path.join(here, script),
@@ -877,6 +897,10 @@ MUTANTS = [
     (_lp("delivered"), test_loop),
     (_const("vehicle_sim", "TRANSIENT_DELAY_S", 5.0), test_model_b1),
     (_const("vehicle_sim", "WAKE_SOC_S", 0.0), test_model_b2a),
+    (_const("vehicle_sim", "STALE_WAKE_DEFAULT", False), test_model_b2a),
+    (_const("sim_fidelity_loop", "SIM_DEFAULTS", ()), test_model_b2a),
+    (_const("vehicle_sim", "RESET_ON_PULL_DEFAULT", False), test_model_b2b),
+    (_const("sim_fidelity_loop", "SIM_DEFAULTS", ("B2a",)), test_model_b2b),
     (_const("vehicle_sim", "RESET_AFTER_DROP_S", 3.0), test_model_b2b),
     (_const("vehicle_sim", "HOLD_RAMP_PAGES", 20), test_model_b3),
     (_bms_drops_wake_soc_s(), test_model_b2a_extended),

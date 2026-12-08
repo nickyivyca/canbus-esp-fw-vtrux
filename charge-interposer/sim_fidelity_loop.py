@@ -7,8 +7,10 @@ core is bypassed. Each VCU frame goes straight to the charger's
 on_command, and each charger status page straight to the VCU's on_charger,
 at the instant it is made. The pack is charged by the charger's delivered
 current (charger_sim.delivered_a of the reported one), as the physics link
-does between the sim processes. The spec 12 "9.1" models are off unless
-the loop is given them (`models`, from MODELS), as in the sims.
+does between the sim processes. The spec 12 "9.1" models switched on are
+the ones the loop is given (`models`, from MODELS); without `models`, the
+sims' defaults (SIM_DEFAULTS: B2a and B2b, the user's Q1 and Q2 rulings,
+2026-12-08).
 
 The objects and the encoders are the ones vehicle_sim.py and charger_sim.py
 run (VCU, BMS, Pack, Charger), with the cadences of their main loops:
@@ -53,6 +55,11 @@ RULES = {"vcu_to_charger": True,      # each VCU frame reaches the charger
 # 2026-05-03 (the user's Q3 ruling, 2026-12-08: no retry support for the
 # faulty pre-swap charger).
 MODELS = ("B1", "B2a", "B2b", "B3")
+# The models the sims switch on by default: B2a (vehicle_sim
+# STALE_WAKE_DEFAULT, the user's Q1 ruling, 2026-12-08) and B2b
+# (RESET_ON_PULL_DEFAULT, the user's Q2 ruling, 2026-12-08). B1 and B3 stay
+# off until the user's Q4 ruling (step (5)).
+SIM_DEFAULTS = ("B2a", "B2b")
 
 DT = 0.01                 # 10 ms of virtual time per step
 BMS_PERIOD = 0.100        # vehicle_sim run_model
@@ -64,10 +71,12 @@ class Loop(object):
     """One truck (VCU, BMS, pack) and one charger, in closed loop."""
 
     def __init__(self, soc=50.0, evap=False, seed=1, vcu_start_s=1.0,
-                 cutoff_ilim_delay=155.0, p12_w=VS.P12_MAIN_W, models=(),
+                 cutoff_ilim_delay=155.0, p12_w=VS.P12_MAIN_W, models=None,
                  dwells=None):
         """models: the spec 12 "9.1" models to switch on, any of MODELS
-        (all of them: MODELS); none by default, as in the sims."""
+        (all of them: MODELS; none: ()); None: SIM_DEFAULTS, as in the
+        sims."""
+        models = SIM_DEFAULTS if models is None else models
         bad = set(models) - set(MODELS)
         if bad:
             raise ValueError("unknown model(s): %s" % sorted(bad))
