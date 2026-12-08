@@ -152,6 +152,101 @@ REGRESS_PINS = {
         frames_in=28668),
 }
 
+# Spec 12 "9.1" simulator fidelity (sim_fidelity_ref.py; the charge-
+# interposer reviewer's acceptance of the design, 2026-12-08): "raw", the
+# sha256 of every raw capture the extractor reads, keyed by its path under
+# logs/ (the extractor refuses a file that does not match, or has no pin);
+# "ref_json", the sha256 of the sim_fidelity_ref.json it wrote, which the
+# m-fidelity checks read (fid-reference re-extracts and compares). Measured
+# on madhouse-debian 2026-12-08. Three of the raws are also regress pins,
+# with the same hashes.
+FIDELITY_PINS = {
+    "raw": {
+        "after-battery-swap-charges/charge_M0_T59.log":
+            "e04578e6dd7b5dde753be621c319fe681a7a4e399cbd2b6cff78653f76fa5a8c",
+        "big-logs/vtrux_partstruck_charge.log":
+            "30ac4800224278cda0c591c6d2d46ea6db4dc77dbedc65ca0cc59d17d9d97af9",
+        "chargingafterturningaroundandnotusingextension.log":
+            "438bf76121b2c2f2db522141600723fe07a250235c1925ae30a6d0ad66336b37",
+        "debuglog_M3.log":
+            "3caec2fd55343836e63324b659c2ac61a9be7c63075ede877a03b0dcadeabd81",
+        "full-charge-then-fail.log":
+            "3068b424dd82877c15b83a666eb1e54d53e177dd98ea4f52df6d2902e63cb34d",
+        "rainychargedebug.log":
+            "3ec5061d01c7690e2fa8d2b8fe69572e49b8090e1a29b7690cdfa6ce44d74ac4",
+        "rainychargedebug3.log":
+            "bf0eb25931a617e9a7817936c068c997efe6d926996662d77320096fc7c86b7d",
+        "rainychargedebug4.log":
+            "856975d09edcfc35c9f482cdf66599f14ab67196f9aa296855ba9df8dd3b0077",
+        "truk1log_M0_T0.log":
+            "da5c761cfa268b75ae4f07a0b0ebb35348b2d31a641d9194024539465c6bc3c6",
+        "truk1log_M1_T0.log":
+            "37768f56a8aaa3db470525d863e73b0afb827fc998e202b8e60a68a4edefd3c7",
+        "truk1log_M1_T1.log":
+            "af2dc9c84e562e818d3b081acdcb9cd29b50aae39a75a930730042de201db8e5",
+        "truk1log_M1_T10.log":
+            "693d67ea64342d96e220490fa4baa1a7ecea1f31daaaa06674a0634484fcda4d",
+        "truk1log_M1_T11.log":
+            "b2a5149b570cec19091a6e67d933e9c05dc19124a9366f6f151da273b97f4b46",
+        "truk1log_M1_T12.log":
+            "1b38b3e6b66597342f15cdbb5e9e8a740cbba91b54744535d49d0d9061e7fe1f",
+        "truk1log_M1_T13.log":
+            "8ad734793ce4a955dcb30b02a54c112fc1f9cf0924db3b62f2c32abb226298fa",
+        "truk1log_M1_T14.log":
+            "209c04b5e8b60a8c2b7508f8058cd3aef187c0dd1001b04b1e2ff587b398799c",
+        "truk1log_M1_T15.log":
+            "2d4adbc62b528db819bab03edc462bda17fcb1d09655aa49b83037b05e6f27de",
+        "truk1log_M1_T16.log":
+            "43d78152d3a034d361b17a6302e0b0683e541725a8f8dfe680e3f177d5d1690f",
+        "truk1log_M1_T17.log":
+            "eeaf5bafa2ac89f831a1559b7a4e0a317944ce402923247a7a1fa5b0b18031f9",
+        "truk1log_M1_T18.log":
+            "981e140d3e4e7fc422f91bf6d5966f4f4cf97fde577b5cfa95f7dc0097d4e1cc",
+        "truk1log_M1_T2.log":
+            "863557d4cebb6c84e390f526a0680154866851f12a4200f963bebd140c35e5f6",
+        "truk1log_M1_T3.log":
+            "720f46e57feb2a8e6c05241a4e7d74118dd04109ce6f5a7686752a41f10e3de9",
+        "truk1log_M1_T4.log":
+            "1016fe5b203dbf3dc67ffa5725d05c5f26785d3b1f25840b620090a65fad1b6f",
+        "truk1log_M1_T5.log":
+            "3de41590216e843498882de0179ec87334a7f6390bfc007881f9f08c3abe87c7",
+        "truk1log_M1_T6.log":
+            "a2d4208cdc27c2ea55b94bd4e97fbd73011f7b60f8c226456a60ec802bfea139",
+        "truk1log_M1_T7.log":
+            "6ef8bf847f6678330ec2230054a25a26dae98e079a6a976c5a71cbe386618608",
+        "truk1log_M1_T8.log":
+            "aaa66028ba50fc43a2b30c8e285a1e194b330bb9b38710d978acd45bc7013450",
+        "truk1log_M1_T9.log":
+            "a8abecdfa154d354e915546feba57a999561251597318196ccb0212fdc48ca5e",
+        "unidentified-bus/vtrux_partstruck_chargeagain3.log":
+            "0f9ea6e8f1265051db9a3c00275bb81351ba23deb94338ea0e0f5bbdac011199",
+        "vtruxchargeafterafterucscexport.log":
+            "6647c7afae45a690fb5d82d26730994d308f0537fda335792b9e30646433b57b",
+        "vtruxchargeafterafterucscexport2.log":
+            "466488b49df84656972e14c50530aa0a103f3b45ae6be24a5934748d37898089",
+        "vtruxchargeafterevaplogattempt2.log":
+            "53d11fe3939b99c4cb4d180b1828d17da5bb94ba13eba2ff7c74f680662855f2",
+        "vtruxchargeafterexportchargetest-80pctcv.log":
+            "22190d6c0b98d37912f8d4da9f69942844bfc385bd2ec0ccbeee7ca04adc131d",
+        "vtruxchargeafteroverheattest-16asetpoint.log":
+            "bf4754a31eb35c52cf87f1ea5de34f6aa6229f7059f7d0fd9475ca09a5d520db",
+        "vtruxchargeafteroverheattest-32asetpoint.log":
+            "31de3765a3039f1abc15a77557f6520fd09a4ff8e051e200cee3e6c5fd44b78b",
+        "vtruxchargeafterscottsvalley.log":
+            "7f3a13212f07f9ec8cb5fd3d7f950597c8942d4e051b5920369f05d3b5774ef1",
+        "vtruxchargeafterscottsvalley2-16asetpoint.log":
+            "e0ade7a6b2fec499decaae508d190bc0f77c08c5f23822f6291da5e9e15ae2a0",
+        "vtruxchargeafterucsc.log":
+            "401e6e109bf9627da55e9054d02d14741b786d42ffe6073decffb4b934979b2a",
+        "vtruxchargeafterucsc2.log":
+            "29c9f1026eab991c679f26d10c29bcb7671538aa0adbb7fcbe729ca60e77d7a7",
+        "vtruxchargemegearevse2.log":
+            "890f14fd3ffea8d959171b56327db03adcd2d3e98e82b90cadf277192734f6e1",
+    },
+    "ref_json":
+        "24bb45dbe64f09c348892ea360ccf2a2bb892c0d47a66f168899cf806a603c26",
+}
+
 
 def sha256_file(path):
     h = hashlib.sha256()

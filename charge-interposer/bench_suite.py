@@ -230,6 +230,9 @@ HARNESS_PY_TESTS = [
     "kvaser_link_test.py", "bus_alloc_test.py",
     # 2026-11-21, after run 69d8: undefined and rebound names
     "harness_names_test.py",
+    # 2026-12-08, spec 12 "9.1": the simulator fidelity measures and the
+    # extractor's pins (the reviewer's design acceptance, step (1))
+    "sim_fidelity_test.py",
 ]
 # The ones of those also run with --can-fail, as <name>-canfail. One list
 # for the harness suite and accept_adapter's catalogue, so they can't drift.
@@ -242,6 +245,8 @@ HARNESS_PY_CANFAILS = [
     "harness_names_test.py",
     # 2026-11-23, after run e599: a new boot starts the state changes afresh
     "diag_cadence_test.py",
+    # 2026-12-08, spec 12 "9.1" (step (1))
+    "sim_fidelity_test.py",
 ]
 MADHOUSE_PIO_PATH = "{madhouse_pio_dir}:/usr/local/bin:/usr/bin:/bin"
 # settings m_lanes_host: where the m-* groups run (module docstring)

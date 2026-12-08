@@ -968,7 +968,9 @@ def test_suites():
     #      order under the L3 stimulus, M7 part (3)), and bench_l3_order's
     #      self-test and can-fail (the reviewer's design acceptance,
     #      2026-12-07; test_l3_order_checks)
-    assert len(seen) == 382, "checks across the suites: %d" % len(seen)
+    # 384: the harness suite's sim_fidelity_test.py and its can-fail (spec
+    #      12 "9.1", the reviewer's design acceptance, 2026-12-08, step (1))
+    assert len(seen) == 384, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
