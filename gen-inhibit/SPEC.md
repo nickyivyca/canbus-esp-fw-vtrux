@@ -20,7 +20,8 @@ and the agent sessions. The human reviews and edits *this*, not the code. An
 agent session working on the inhibitor is doing one of two things:
 implementing this spec, or auditing the implementation (`gen_inhibit.c`,
 the shared stock WiCAN code at the version this project pins,
-`shared/wican`, with its `ota_health.c` and config server, the shared CAN
+`shared/wican`, with its config server, and `shared/web_ota`, with its
+`ota_health.c` and web server, the shared CAN
 port, `shared/can_port` and `shared/twai_port`, the hooks section 3.3 lists, the bench harnesses, the diag DBC) against it. Any session that finds code, a test, a note or a measurement
 that contradicts this spec -- whether or not it is working on that area --
 must fix it if the fix is unambiguous, and in every case bring it to the
@@ -1322,8 +1323,8 @@ HTTP server and only those:
 
 | Bit | Subsystem | Reported from |
 |---|---|---|
-| `OTA_HEALTH_WIFI_AP` | SoftAP started | `wifi_network.c` (shared stock code) |
-| `OTA_HEALTH_HTTPD` | OTA endpoint registered | `config_server.c`, both `httpd_start` sites (shared stock code) |
+| `OTA_HEALTH_WIFI_AP` | SoftAP started | `wifi_network.c` (`shared/web_ota`) |
+| `OTA_HEALTH_HTTPD` | OTA endpoint registered | `web_ota.c`, both `httpd_start` sites (`shared/web_ota`) |
 | `OTA_HEALTH_CAN` | reported for the boot log only, **not gated** | |
 
 Gate outcomes:
