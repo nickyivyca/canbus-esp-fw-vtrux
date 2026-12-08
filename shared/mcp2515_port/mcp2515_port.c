@@ -226,6 +226,18 @@ static uint32_t s_wit_id_last[WIT_IDS];
 static uint32_t s_wit_id_inv;
 static uint32_t s_wit_id_over;
 static uint32_t s_wit_id_used;
+/* The cross-pass figures (witness_cross()): highest load_seq + 1 that
+ * completed in an earlier pass, and in the pass named beside it; 0 = none.
+ * Whole-run, and per identifier on the slots of s_wit_id_key. */
+static uint32_t s_wit_xp_hi;
+static uint32_t s_wit_xp_pass_hi;
+static uint32_t s_wit_xp_pass;
+static uint32_t s_wit_xp_inv;
+static uint32_t s_wit_xp_max_disp;
+static uint32_t s_wit_id_xp_hi[WIT_IDS];
+static uint32_t s_wit_id_xp_pass_hi[WIT_IDS];
+static uint32_t s_wit_id_xp_pass[WIT_IDS];
+static uint32_t s_wit_id_xp_inv;
 static uint32_t s_wit_busy_hist[3];
 static uint32_t s_wit_older;
 static uint32_t s_wit_load_pass[3];
@@ -767,10 +779,50 @@ static void load(int n, const twai_message_t *m)
 }
 
 #if defined(MCP2515_PORT_ORDER_WITNESS) && MCP2515_PORT_ORDER_WITNESS
+/*
+ * One cross-pass order figure. A completion is out of load order only
+ * against the highest load_seq that completed in an EARLIER pass: the
+ * completions of one pass are unordered among themselves. The loop in
+ * drain_tx() notes them in buffer order 0, 1, 2, and the load rule (M7)
+ * puts the oldest frame in the highest buffer, which the chip sends first.
+ * So a pass that completes k buffers notes them newest first, k - 1
+ * inversions by the in-pass figure that are not on the wire.
+ *
+ * `hi` is the highest load_seq + 1 of the earlier passes, `pass_hi` that of
+ * pass `*pass`; 0 is none. A note from a later pass first folds `pass_hi`
+ * into `hi`. Returns how far `seq` lies below `hi`: 0 is in order.
+ */
+static uint32_t witness_cross(uint32_t seq, uint32_t *hi, uint32_t *pass_hi, uint32_t *pass)
+{
+    if (*pass != s_wit_pass)
+    {
+        if (*pass_hi > *hi)
+        {
+            *hi = *pass_hi;
+        }
+        *pass_hi = 0;
+        *pass = s_wit_pass;
+    }
+    if (seq + 1u > *pass_hi)
+    {
+        *pass_hi = seq + 1u;
+    }
+    return *hi > seq + 1u ? *hi - 1u - seq : 0;
+}
+
 /* The whole-run order figures for one completion, every completion
  * included, past the stored window too. */
 static void witness_note(uint32_t seq, uint32_t id, uint8_t ext)
 {
+    const uint32_t xd = witness_cross(seq, &s_wit_xp_hi, &s_wit_xp_pass_hi, &s_wit_xp_pass);
+    if (xd > 0)
+    {
+        s_wit_xp_inv++;
+        if (xd > s_wit_xp_max_disp)
+        {
+            s_wit_xp_max_disp = xd;
+        }
+    }
     if (s_wit_have_hi && seq < s_wit_hi_seq)
     {
         s_wit_inv++;
@@ -795,10 +847,18 @@ static void witness_note(uint32_t seq, uint32_t id, uint8_t ext)
             s_wit_id_key[i] = key;
             s_wit_id_last[i] = seq;
             s_wit_id_used++;
+            s_wit_id_xp_hi[i] = 0;
+            s_wit_id_xp_pass_hi[i] = seq + 1u;
+            s_wit_id_xp_pass[i] = s_wit_pass;
             return;
         }
         if (s_wit_id_key[i] == key)
         {
+            if (witness_cross(seq, &s_wit_id_xp_hi[i], &s_wit_id_xp_pass_hi[i],
+                              &s_wit_id_xp_pass[i]) > 0)
+            {
+                s_wit_id_xp_inv++;
+            }
             if (seq < s_wit_id_last[i])
             {
                 s_wit_id_inv++;
@@ -1330,10 +1390,19 @@ void mcp2515_port_witness_reset(void)
     s_wit_id_over = 0;
     s_wit_id_used = 0;
     s_wit_older = 0;
+    s_wit_xp_hi = 0;
+    s_wit_xp_pass_hi = 0;
+    s_wit_xp_pass = 0;
+    s_wit_xp_inv = 0;
+    s_wit_xp_max_disp = 0;
+    s_wit_id_xp_inv = 0;
     memset(s_wit_busy_hist, 0, sizeof s_wit_busy_hist);
     memset(s_wit_load_pass, 0, sizeof s_wit_load_pass);
     memset(s_wit_id_key, 0, sizeof s_wit_id_key);
     memset(s_wit_id_last, 0, sizeof s_wit_id_last);
+    memset(s_wit_id_xp_hi, 0, sizeof s_wit_id_xp_hi);
+    memset(s_wit_id_xp_pass_hi, 0, sizeof s_wit_id_xp_pass_hi);
+    memset(s_wit_id_xp_pass, 0, sizeof s_wit_id_xp_pass);
 }
 
 const mcp2515_port_completion_t *mcp2515_port_witness(void) { return s_wit; }
@@ -1349,4 +1418,7 @@ uint32_t mcp2515_port_witness_id_overflow(void) { return s_wit_id_over; }
 uint32_t mcp2515_port_witness_ids_tracked(void) { return s_wit_id_used; }
 uint32_t mcp2515_port_witness_busy_at_load(uint8_t k) { return k < 3 ? s_wit_busy_hist[k] : 0; }
 uint32_t mcp2515_port_witness_loads_with_older_pending(void) { return s_wit_older; }
+uint32_t mcp2515_port_witness_cross_inversions(void) { return s_wit_xp_inv; }
+uint32_t mcp2515_port_witness_cross_max_displacement(void) { return s_wit_xp_max_disp; }
+uint32_t mcp2515_port_witness_cross_id_inversions(void) { return s_wit_id_xp_inv; }
 #endif

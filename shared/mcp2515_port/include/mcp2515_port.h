@@ -268,6 +268,15 @@ uint32_t mcp2515_port_trace_passes(void);    /* every pass, stored or not */
  * It stops when full and never wraps; the whole-run figures cover every
  * completion. Completions found in one pass are unordered among themselves
  * (the same pass number). Static storage, one port.
+ *
+ * Two sets of order figures. The in-pass figures (inversions,
+ * max_displacement, id_inversions) count against the highest load seen so
+ * far, the earlier completions of the same pass included. A pass notes its
+ * completions in buffer order 0, 1, 2, and the load rule (M7) puts the
+ * oldest frame in the highest buffer, so a pass that completes k buffers
+ * adds k - 1 to them that are not on the wire. The cross-pass figures
+ * (cross_*) count a completion only against the highest load that
+ * completed in an earlier pass.
  */
 typedef struct {
     uint32_t load_seq;  /* which load, counted from the reset */
@@ -296,6 +305,9 @@ uint32_t mcp2515_port_witness_id_overflow(void);    /* identifiers that did not 
 uint32_t mcp2515_port_witness_ids_tracked(void);
 uint32_t mcp2515_port_witness_busy_at_load(uint8_t k);  /* loads with k other buffers requested */
 uint32_t mcp2515_port_witness_loads_with_older_pending(void);
+uint32_t mcp2515_port_witness_cross_inversions(void);        /* below the highest load of an earlier pass */
+uint32_t mcp2515_port_witness_cross_max_displacement(void);
+uint32_t mcp2515_port_witness_cross_id_inversions(void);     /* the same, within one identifier */
 #endif
 
 #ifdef __cplusplus
