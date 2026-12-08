@@ -91,7 +91,10 @@ identify must read its build id, the ELF hash's first four bytes, back
 (_interposer_image). In an acceptance run they are the list's own builds
 instead (interposer_builds, from the build records: ACCEPT-SPEC A9), each
 app's sha256 and descriptor ELF hash the record's. The two test images are
-identified by their @HELLO and ELF sha256.
+identified by their @HELLO and ELF sha256. witness_prerule, the pre-rule
+witness build for b-prerule (M7 part (3)), is read the same way from the
+setting prerule_builds ({"witness": an interposer_builds entry}), not
+idle-safe; with no such setting the group's check is skipped.
 
 Settings beyond the core's (see the NICKY-XPS settings JSON in reverse-it
 interposer-firmware/): interposer_code,
@@ -327,6 +330,9 @@ SELF_TESTS = [
     # 2026-12-07 (PST), spec 9 "Vehicle-side bus-off" (busoff-veh; the
     # reviewer's check form, 2026-12-07)
     "bench_busoff_veh",
+    # 2026-12-07 (PST), M7 part (3): l3-order and l3-order-prerule (the
+    # reviewer's design acceptance, 2026-12-07)
+    "bench_l3_order",
 ]
 # Bench drivers whose --can-fail runs their self-test against each of their
 # MUTANTS (script_can_fail.py), run locally (test_script_coverage).
@@ -378,6 +384,8 @@ CAN_FAILS = [
     "bench_usb_lines",
     # 2026-12-07 (PST), busoff-veh (spec 9 "Vehicle-side bus-off")
     "bench_busoff_veh",
+    # 2026-12-07 (PST), l3-order (M7 part (3))
+    "bench_l3_order",
 ]
 # A can-fail's timeout when it is not CAN_FAIL_TIMEOUT_S. bench_vport's ran
 # past 3600 s in run 69d8 (2026-11-21) after 83 of its 149 mutants: about
@@ -1557,6 +1565,52 @@ def busoff_checks(settings):
     return out
 
 
+# M7 part (3) (the charge-interposer reviewer's design acceptance,
+# 2026-12-07): b-witness/l3-order, spec 2's order of every frame under the
+# pinned L3 stimulus (bench_drivers/bench_l3_order.py), and its hardware
+# can-fail record b-prerule/l3-order-prerule, the same replays on the
+# pre-rule witness build, inversions recorded, not judged
+L3_ORDER_REPLAYS = 3
+L3_ORDER_ARGS = ["run", "--port", "{serial_port}", "--stimulus",
+                 "{madhouse_artifacts}/l3_stimulus.txt", "--replays",
+                 str(L3_ORDER_REPLAYS), "--out", "{outdir}"]
+PRERULE_IMAGE = "witness_prerule"
+# settings: {"witness": {"dir", "build", "elf_sha256", "app_sha256"}}, an
+# interposer_builds entry (the form the acceptance build records give) for
+# the pre-rule witness build
+PRERULE_BUILDS = "prerule_builds"
+
+
+def prerule_image(settings):
+    """The pre-rule witness image from settings PRERULE_BUILDS, or None
+    when the settings name none. Read as an interposer_builds entry, so its
+    app's sha256 and its descriptor's ELF hash must be the entry's, and
+    identify reads that ELF hash back from 0x7F7; marked not idle-safe, as
+    the witness is."""
+    import dataclasses
+    builds = settings.get(PRERULE_BUILDS)
+    if not builds:
+        return None
+    img = _interposer_image("witness", dict(settings, interposer_builds=builds))
+    return dataclasses.replace(img, name=PRERULE_IMAGE, idle_safe=False,
+                               note="pre-rule build: " + img.note)
+
+
+def prerule_checks(settings, bpy):
+    """b-prerule's check: l3-order-prerule, the order check's replays with
+    --record-only (recorded_judge: rc 0 with the inversions recorded, VOID
+    only on a premise line); skipped with the reason when the settings
+    name no pre-rule build."""
+    if not settings.get(PRERULE_BUILDS):
+        return [Check("l3-order-prerule", ["-"], skip=(
+            "spec 2's order check, its hardware can-fail record (the "
+            "reviewer's M7 part (3)): needs settings %s, the pre-rule witness "
+            "build" % PRERULE_BUILDS))]
+    return [bpy("l3-order-prerule", "bench_l3_order.py",
+                L3_ORDER_ARGS[:-2] + ["--record-only", "--out", "{outdir}"],
+                judge=recorded_judge)]
+
+
 def wican_results():
     """Where each check that loads the WiCAN writes its result, in run
     order: (label, path parts under the run folder)."""
@@ -1632,6 +1686,9 @@ def bench(settings):
         "vport_bench": _idf_image("vport_bench", settings),
         "s3probe": _interposer_image("s3probe", settings, hello="s3probe"),
     }
+    pre = prerule_image(settings)
+    if pre is not None:
+        images[PRERULE_IMAGE] = pre
     board_args = ["--external-interposer", "--serial-port", "{serial_port}",
                   "--vehicle-transport", "kvaser", "--vehicle-channel",
                   "kvaser", "--charger-transport", "gs_usb",
@@ -1844,6 +1901,11 @@ def bench(settings):
         bpy("topology", "bench_topology.py", [], judge=recorded_judge),
         bpy("hold12", "bench_hold12.py",
             ["--port", "{serial_port}", "--out", "{outdir}"]),
+        # spec 2's order of every frame under the truck's own traffic
+        # (mcp2515_port M7; the charge-interposer reviewer's design
+        # acceptance, 2026-12-07, M7 part (3)): 3 replays of the pinned L3
+        # stimulus, the board's witness the judge
+        bpy("l3-order", "bench_l3_order.py", L3_ORDER_ARGS),
         bpy("switch-loss", "bench_switch_loss.py",
             ["--port", "{serial_port}", "--out", "{outdir}"]),
         bpy("innomaker-clock", "bench_innomaker_clock.py",
@@ -1950,6 +2012,15 @@ def bench(settings):
     b_busoff = Group("b-busoff", needs_lock=True, image="bridge",
                      checks=busoff_checks(settings))
 
+    # the order check's hardware can-fail record (M7 part (3)): the same
+    # replays on the pre-rule witness build, inversions recorded, not
+    # judged; its image from settings prerule_builds (prerule_image). With
+    # none, its one check is skipped and the group names the witness, the
+    # image b-witness left on the X2
+    b_prerule = Group("b-prerule", needs_lock=True,
+                      image=PRERULE_IMAGE if PRERULE_IMAGE in images else "witness",
+                      checks=prerule_checks(settings, bpy))
+
     truck_only =Group("truck-only", checks=[
         Check("spec10-item%d" % i, ["-"], skip=(
             "spec 10 item %d: only the truck can answer" % i))
@@ -1959,8 +2030,9 @@ def bench(settings):
             "truck (spec 10 item 6)")),
     ])
 
-    for name in X2_IDLE_UNSAFE:
-        images[name].idle_safe = False
+    for name in X2_IDLE_UNSAFE + (PRERULE_IMAGE,):
+        if name in images:
+            images[name].idle_safe = False
     # the WiCAN (wican_off.py) is a board of no group, so the runner never
     # reaches it; its checks run in the X2's hooks, and the release records
     # it as not read (the reviewer, 2026-11-29). A CaseOn check that loads
@@ -1976,8 +2048,8 @@ def bench(settings):
     # opened by its role (adapter_roles; SPEC section 8, 2026-11-18)
     env = dict(esptool_env(settings))
     env[KVASER_STOP_ENV] = "{run_dir}/STOP"
-    for g in (b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, w_jammer,
-              b_busoff, truck_only):
+    for g in (b_bridge, b_witness, b_prerule, b_truck, b_c12, b_vport, b_s3probe,
+              w_jammer, b_busoff, truck_only):
         for c in g.checks:
             c.env.update(env)
 
@@ -2002,8 +2074,8 @@ def bench(settings):
 
     return Suite(
         name="charge-interposer-bench", role=ROLE,
-        groups=[b_bridge, b_witness, b_truck, b_c12, b_vport, b_s3probe, w_jammer,
-                b_busoff, truck_only],
+        groups=[b_bridge, b_witness, b_prerule, b_truck, b_c12, b_vport,
+                b_s3probe, w_jammer, b_busoff, truck_only],
         images=images,
         idle_safe_images=dict(X2_IDLE_SAFE),
         flashers={},
