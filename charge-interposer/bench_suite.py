@@ -217,8 +217,9 @@ SIM_SCENARIOS = BOARD_SCENARIOS + NOT_ON_BOARD
 # no bus, no wall clock), and fid-reference, which re-extracts the pinned
 # captures and compares with sim_fidelity_ref.json.
 FID_CHECKS = [("fid-startup-transient", "B1"), ("fid-stale-soc", "B2a"),
-              ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3"),
-              ("fid-charger-retry", "B4")]
+              ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3")]
+# fid-charger-retry (B4) went on 2026-12-08: every retry in the captures is
+# from the old charger, replaced 2026-05-03 (the user's Q3 ruling).
 
 # Python tests in charge-interposer/ that run on madhouse (no pyserial).
 # Tests of the product's logic (emulated suite):
@@ -523,9 +524,8 @@ RETIRED_2A = (
     "build_check / digest_recheck_check family went with Part B "
     "(reviewer 2026-11-03, Q3); the IDF builds are 2a acceptance (h)")
 
-# Spec 12 9.1 step (3): the models are in and the five fid- checks pass on
-# them, so none is a KNOWN-FAIL (fid-charger-retry judges the retry from
-# the fault edge: the charge-interposer reviewer's Q-B4 answer, 2026-12-08).
+# Spec 12 9.1 step (3): the models are in and the four fid- checks pass on
+# them, so none is a KNOWN-FAIL.
 EMULATED_KNOWN_FAILS = []
 # l2.bridge-ok-veh-failed's KNOWN-FAIL went on 2026-12-05 (tester, item C of
 # the charge-interposer reviewer's batch of 2026-12-04): spec 8.2 since the

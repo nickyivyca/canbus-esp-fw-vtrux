@@ -47,9 +47,12 @@ RULES = {"vcu_to_charger": True,      # each VCU frame reaches the charger
 
 # The spec 12 "9.1" models, by behaviour: B1 the VCU's start-up transient,
 # B2a the BMS's stale wake SoC and fill values, B2b the BMS's reset after a
-# handle pull, B3 the VCU's hold ramp and dither, B4 the charger's retry
-# after an internal fault. Each is a switch in vehicle_sim / charger_sim.
-MODELS = ("B1", "B2a", "B2b", "B3", "B4")
+# handle pull, B3 the VCU's hold ramp and dither. Each is a switch in
+# vehicle_sim. B4, the charger's retry after an internal fault, is not
+# modelled: every retry in the captures is from the old charger, replaced
+# 2026-05-03 (the user's Q3 ruling, 2026-12-08: no retry support for the
+# faulty pre-swap charger).
+MODELS = ("B1", "B2a", "B2b", "B3")
 
 DT = 0.01                 # 10 ms of virtual time per step
 BMS_PERIOD = 0.100        # vehicle_sim run_model
@@ -76,7 +79,7 @@ class Loop(object):
                           hold_dither="B3" in self.models, dwells=dwells)
         self.bms = VS.BMS(self.pack, stale_wake="B2a" in self.models,
                           reset_on_pull="B2b" in self.models)
-        self.charger = CS.Charger(fault_retry="B4" in self.models)
+        self.charger = CS.Charger()
         self.p12_w = p12_w
         self.vcu_start_s = vcu_start_s
         self.t = 0.0

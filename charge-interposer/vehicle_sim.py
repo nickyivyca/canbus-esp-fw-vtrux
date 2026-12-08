@@ -784,13 +784,18 @@ class BMS(object):
     def __init__(self, pk, stuck_chg_max=None,
                  fault_at=0.0, fault_kind=None, hvil_early=False,
                  stale_wake=False, reset_on_pull=False,
-                 wake_soc_low_pct=WAKE_SOC_LOW_PCT):
+                 wake_soc_low_pct=WAKE_SOC_LOW_PCT, wake_soc_s=None):
         self.pack = pk
         # Spec 12 "9.1" models (off by default, see WAKE_SOC_S and
         # RESET_AFTER_DROP_S). B2a: the stale first SoC and the fill values
         # at the wake. B2b: the reset after a handle pull.
         self.stale_wake = stale_wake
         self.wake_soc_low_pct = wake_soc_low_pct
+        # B2a's stale SoC run (s); None: WAKE_SOC_S, the captures' figure,
+        # read at the wake. A longer run tests the spec (S:333, "up to
+        # ~60 s"), not the simulator's fidelity (the user's Q1 ruling,
+        # 2026-12-08).
+        self.wake_soc_s = wake_soc_s
         self.reset_on_pull = reset_on_pull
         self.ready = 1
         self.t = 0.0                 # the time of the last update()
@@ -957,7 +962,8 @@ class BMS(object):
             self.wake_t = t
         age = t - self.wake_t
         if self.stale_wake:
-            if age < WAKE_SOC_S:
+            soc_s = WAKE_SOC_S if self.wake_soc_s is None else self.wake_soc_s
+            if age < soc_s:
                 soc = max(0.0, soc - self.wake_soc_low_pct)
             if age < WAKE_FILL_CHG_MAX_S:
                 chg_max = FILL_CHG_MAX
@@ -1082,6 +1088,7 @@ def run_model(args, b, phys):
               fault_at=args.bms_fault_at, fault_kind=args.bms_fault_kind,
               hvil_early=args.hvil_before_flow_drop,
               stale_wake=args.stale_wake_soc,
+              wake_soc_s=args.stale_wake_soc_s,     # None: the default
               reset_on_pull=args.bms_reset_on_pull)
 
     soc100_t = None
@@ -1384,6 +1391,12 @@ def main():
                          "bcm_cell_vmax %.2f V and Ready 0 at the wake"
                          % (WAKE_SOC_LOW_PCT, WAKE_SOC_S, FILL_CHG_MAX,
                             FILL_VMAX))
+    ap.add_argument("--stale-wake-soc-s", type=float, default=None,
+                    help="with --stale-wake-soc: how long the first bcm_soc "
+                         "reads low, in s (default %.2f s, the captures' "
+                         "figure). A longer run, up to the spec's ~60 s, "
+                         "tests the spec, not the simulator's fidelity"
+                         % WAKE_SOC_S)
     ap.add_argument("--bms-reset-on-pull", action="store_true",
                     help="spec 12 9.1 (B2b): %.2f s after the VCU's flow "
                          "drop for a handle pull (shutdownSource 11) the BMS "
@@ -1444,6 +1457,9 @@ def main():
         ap.error("--bms-taper-shift-mv was removed 2026-10-10: chg_max now "
                  "follows the BMS's SoC, so a leader-voltage shift means "
                  "nothing")
+    if args.stale_wake_soc_s is not None and (not args.stale_wake_soc
+                                              or args.stale_wake_soc_s <= 0):
+        ap.error("--stale-wake-soc-s needs --stale-wake-soc and a time above 0")
 
     logging.basicConfig(
         level=logging.DEBUG if args.debug else logging.INFO,

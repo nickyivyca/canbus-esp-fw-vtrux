@@ -427,19 +427,12 @@ def syn_ref():
             "B2b": {"resets": 2, "flow_drops": 3, "ready_drop_s": [1.5, 1.6],
                     "ready_back_s": [2.1, 2.2]},
             "B3": {"ramp_start_s": [155.4, 161.8], "ramp_s": [21.0, 21.9],
-                   "ramp_steps": [[1.4, 2.9, 3.2]], "values": [0.0, 2.9]},
-            "B4": {"retries": 2, "source3_edges": 3,
-                   "retry_from_drop_s": [0.2, 0.6],
-                   "next_edge_from_drop_s": [1.0, 1.1], "retry_s": [0.4, 0.9],
-                   "retry_then_source14": 2}},
+                   "ramp_steps": [[1.4, 2.9, 3.2]], "values": [0.0, 2.9]}},
         "captures": {
             "w": {"for": ["B2a"], "wakes": [{"soc0_s": 1.03, "soc_offset": 4.0},
                                             {"soc0_s": 1.04, "soc_offset": 20.0}]},
             "h": {"for": ["B3"], "hold_dither": [hold]},
             # 3 flow drops: 2 resets; the BMS stopped 0.5 s after the third
-            "e": {"for": ["B4"], "charger_retries": [
-                {"retry_from_edge_s": 1.2}, {"retry_from_edge_s": 0.8},
-                {"retry_from_edge_s": None}]},
             "r": {"for": ["B2b"], "bms_resets": [
                 {"bms_until_s": 3.5, "reset": True},
                 {"bms_until_s": 3.6, "reset": True},
@@ -457,10 +450,6 @@ GOOD = {
     "B3": {"ramp_start_s": 158.0, "ramp_s": 21.5, "ramp_steps": [1.5, 2.9, 3.0],
            "values": [0.0, 2.9],
            "dwells": {"0.00": [2.0, 2.0, 2.5], "2.90": [9.0, 9.5, 9.0]}},
-    # retry_from_drop_s 2.0 is outside the captures' range: recorded only
-    "B4": {"retry": True, "retry_from_edge_s": 1.2, "retry_from_drop_s": 2.0,
-           "next_edge_from_drop_s": 1.05,
-           "retry_s": 0.5, "next_src": 14, "drop_from_edge_s": 0.6},
 }
 
 # behaviour -> [(rule whose band the change breaks, field changes)]
@@ -481,11 +470,6 @@ BAD = {
            ("b3_dwell_median", {"dwells": {"0.00": [3.5, 3.5], "2.90": [9.0]}}),
            ("b3_dwell_range", {"dwells": {"0.00": [2.0, 2.0, 2.0, 10.0],
                                           "2.90": [9.0]}})],
-    "B4": [("b4_retry", {"retry": False}),
-           ("b4_retry_from_edge", {"retry_from_edge_s": 1.9}),
-           ("b4_retry_from_edge", {"retry_from_edge_s": None}),
-           ("b4_next_edge", {"next_edge_from_drop_s": 0.5}),
-           ("b4_retry_s", {"retry_s": 1.5}), ("b4_next_src", {"next_src": 3})],
 }
 
 
@@ -533,9 +517,29 @@ def test_judge_b3():
     _judge("B3")
 
 
-def test_judge_b4():
-    """fid-charger-retry's bands. Can-fail: b4_*."""
-    _judge("B4")
+def test_no_b4_check():
+    """No fid-charger-retry: B4 has no judge, no scenario, no model and no
+    mutant (the user's Q3 ruling, 2026-12-08: every retry in the captures
+    is from the old charger). The reference keeps B4's figures, recorded.
+    Can-fail: B4 back in the loop's MODELS."""
+    import charger_sim as CS
+    import sim_fidelity_check as CK
+    import sim_fidelity_loop as L
+    import sim_fidelity_mutations as MU
+    assert "B4" not in CK.JUDGES and "B4" not in CK.NAMES, CK.NAMES
+    assert "B4" not in L.MODELS and "B4" not in MU.BEHAVIOURS, L.MODELS
+    assert not [m for m in MU.MUTANTS if m[0] == "B4"]
+    try:
+        CK.scenario("B4")
+    except ValueError:
+        pass
+    else:
+        raise AssertionError("a B4 scenario ran")
+    assert not hasattr(CS, "RETRY_AFTER_S")
+    import inspect
+    assert "fault_retry" not in inspect.signature(CS.Charger).parameters
+    ref, probs = CK.load_ref()
+    assert not probs and "B4" in ref["summary"], probs
 
 
 def test_report_exit():
@@ -545,9 +549,9 @@ def test_report_exit():
     import io
     ref = syn_ref()
     codes = []
-    for rows in ([GOOD["B4"]], [dict(GOOD["B4"], retry=False)], []):
+    for rows in ([GOOD["B2b"]], [dict(GOOD["B2b"], reset=False)], []):
         with contextlib.redirect_stdout(io.StringIO()):
-            codes.append(CK.report("B4", CK.judge_b4(rows, ref), "test"))
+            codes.append(CK.report("B2b", CK.judge_b2b(rows, ref), "test"))
     assert codes == [0, 1, 3], codes
 
 
@@ -673,6 +677,48 @@ def test_model_b2a():
     assert r["soc0_s"] is None and r["chg_max0"] != SF.FILL_CHG_MAX, r
 
 
+def test_model_b2a_extended():
+    """B2a's stale SoC run extended to test the spec (the user's Q1 ruling,
+    2026-12-08: up to the spec's ~60 s): with wake_soc_s 60 the first
+    bcm_soc reads low for 60 s (601 frames), the fill values and Ready
+    keep their capture figures; vehicle_sim refuses --stale-wake-soc-s
+    without --stale-wake-soc, or at 0. Can-fail: the BMS drops wake_soc_s."""
+    import subprocess
+    import pack as packmod
+    import vehicle_sim as VS
+    pk = packmod.Pack(soc_pct=50.0, imbalance_pct=0.4, seed=1)
+    fr = bms_run(VS.BMS(pk, stale_wake=True, wake_soc_s=60.0), VS.VCU(), 65.0)
+    # the fill values and Ready: the wake measure (it follows WAKE_LOOK_S)
+    r = measure(fr, SF.wakes)[0]
+    assert r["chg_max0"] == SF.FILL_CHG_MAX and r["vmax0"] == SF.FILL_VMAX, r
+    assert r["ready_up_s"] is not None and 0.4 <= r["ready_up_s"] <= 0.55, r
+    # the stale SoC's whole run, past the measure's window
+    v0, d0, v1 = measure(fr, lambda s: SF._first_run(s, "bcm_soc", 0.0, 65.0))
+    assert d0 is not None and 60.0 <= d0 <= 60.15, (v0, d0, v1)
+    assert v1 is not None and v1 - v0 == 10.0, (v0, d0, v1)
+    here = os.path.dirname(os.path.abspath(__file__))
+    for argv in (["--stale-wake-soc-s", "60"],
+                 ["--stale-wake-soc", "--stale-wake-soc-s", "0"]):
+        p = subprocess.run([sys.executable, "-B",
+                            os.path.join(here, "vehicle_sim.py")] + argv,
+                           capture_output=True, text=True, timeout=60)
+        assert p.returncode == 2 and "--stale-wake-soc-s needs" in p.stderr, \
+            (argv, p.returncode, p.stderr[-300:])
+
+
+def _bms_drops_wake_soc_s():
+    """Mutant: the BMS ignores its wake_soc_s (always the default)."""
+    import vehicle_sim as VS
+    orig = VS.BMS.__init__
+
+    def init(self, *a, **k):
+        k.pop("wake_soc_s", None)
+        orig(self, *a, **k)
+    return (lambda: setattr(VS.BMS, "__init__", init),
+            lambda: setattr(VS.BMS, "__init__", orig),
+            "vehicle_sim.BMS drops wake_soc_s")
+
+
 def test_model_b2b():
     """B2b: after the VCU's flow drop for a handle pull (source 11) at 1 s,
     Ready drops with the chg_max fill at the first frame from +1.55 s and
@@ -702,39 +748,6 @@ def test_model_b2b():
     assert not run(3)["reset"] and not run(11, on=False)["reset"]
 
 
-def test_model_b4():
-    """B4: an internal fault from 12 (flag at 10 s, edge 0.3 s later), the
-    flow drop at 10.9 s: back in 12 1.2 s after the edge, for 0.4 s, then
-    15 with source 14; with the model off, no retry. Can-fail:
-    RETRY_AFTER_S 0.4 s."""
-    import charger_sim as CS
-
-    def run(on):
-        c = CS.Charger(fault_retry=on)
-        c.pack_v = 350.0
-        c.on_command(P.enc_master(1, P.MODE_CHARGER), 0.0)
-        out = page00(0.0, 1, P.MODE_CHARGER, burst=1) + cmd_cyclic(0.0, 20.0)
-        out += page00(10.9, 0, P.MODE_CHARGER, burst=1)
-        for k in range(1, 2001):
-            t = round(k * STEP, 4)
-            if k == 1000:
-                c.inject_fault("inverter", t)
-            if k == 1090:
-                c.on_command(P.enc_master(0, P.MODE_CHARGER), t)
-            c.update(STEP, t)
-            if k % 10 == 0:
-                out += [(t, fid, data) for fid, data in c.frames().items()]
-        return measure(out, SF.charger_retries)
-    rows = run(True)
-    assert len(rows) == 1, rows
-    r = rows[0]
-    # the captures' figures, not the model's constants (a mutant changes those)
-    assert r["retry"] and abs(r["retry_from_edge_s"] - 1.2) < 0.02, r
-    assert 0.38 <= r["retry_s"] <= 0.52 and r["next_src"] == 14, r
-    rows = run(False)
-    assert rows and not rows[0]["retry"], rows
-
-
 def test_mutations_runner():
     """sim_fidelity_mutations.py: a mutant is caught only on a band the
     control passes (not on the control's own FAIL), a VOID run survives;
@@ -751,8 +764,8 @@ def test_mutations_runner():
         v.void = list(void)
         return v
     assert MU.caught(verd(), verd(["b1_delay"]))[0]
-    assert not MU.caught(verd(["b4_x"]), verd(["b4_x"]))[0]
-    assert MU.caught(verd(["b4_x"]), verd(["b4_x", "b4_y"]))[0]
+    assert not MU.caught(verd(["b3_x"]), verd(["b3_x"]))[0]
+    assert MU.caught(verd(["b3_x"]), verd(["b3_x", "b3_y"]))[0]
     assert not MU.caught(verd(), verd(void=["no event"]))[0]
     assert not MU.caught(verd(), verd())[0]
     ref, probs = CK.load_ref()
@@ -772,26 +785,28 @@ def test_model_cli():
     renders (a bare % in a help text breaks it)."""
     import subprocess
     here = os.path.dirname(os.path.abspath(__file__))
-    for script, flags in (("vehicle_sim.py", ("--startup-transient",
-                                              "--transient-hold-s",
-                                              "--stale-wake-soc",
-                                              "--bms-reset-on-pull",
-                                              "--hold-dither")),
-                          ("charger_sim.py", ("--fault-retry",))):
+    for script, flags, gone in (
+            ("vehicle_sim.py", ("--startup-transient", "--transient-hold-s",
+                                "--stale-wake-soc", "--stale-wake-soc-s",
+                                "--bms-reset-on-pull", "--hold-dither"), ()),
+            # B4's switch went with its check (the user's Q3 ruling)
+            ("charger_sim.py", (), ("--fault-retry",))):
         p = subprocess.run([sys.executable, "-B", os.path.join(here, script),
                             "--help"], capture_output=True, text=True,
                            timeout=60)
         assert p.returncode == 0, (script, p.stderr[-400:])
         missing = [f for f in flags if f not in p.stdout]
         assert not missing, (script, missing)
+        still = [f for f in gone if f in p.stdout]
+        assert not still, (script, still)
 
 
 TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_hold_dither, test_charger_retries, test_pins_refuse, test_diff,
          test_summary, test_established, test_judge_b1, test_judge_b2a,
-         test_judge_b2b, test_judge_b3, test_judge_b4, test_report_exit,
-         test_loop, test_model_b1, test_model_b2a, test_model_b2b,
-         test_model_b3, test_model_b4, test_model_cli, test_mutations_runner]
+         test_judge_b2b, test_judge_b3, test_no_b4_check, test_report_exit,
+         test_loop, test_model_b1, test_model_b2a, test_model_b2a_extended,
+         test_model_b2b, test_model_b3, test_model_cli, test_mutations_runner]
 
 
 def _sf(name):
@@ -853,7 +868,7 @@ MUTANTS = [
     (_sf("est_boundary"), test_established),
 ] + [
     (_ck(r), {"b1": test_judge_b1, "b2a": test_judge_b2a, "b2b": test_judge_b2b,
-              "b3": test_judge_b3, "b4": test_judge_b4,
+              "b3": test_judge_b3,
               "premise": test_judge_b1}[r.split("_")[0]])
     for r in sorted(_CK_RULES)
 ] + [
@@ -864,7 +879,8 @@ MUTANTS = [
     (_const("vehicle_sim", "WAKE_SOC_S", 0.0), test_model_b2a),
     (_const("vehicle_sim", "RESET_AFTER_DROP_S", 3.0), test_model_b2b),
     (_const("vehicle_sim", "HOLD_RAMP_PAGES", 20), test_model_b3),
-    (_const("charger_sim", "RETRY_AFTER_S", 0.4), test_model_b4),
+    (_bms_drops_wake_soc_s(), test_model_b2a_extended),
+    (_const("sim_fidelity_loop", "MODELS", LP.MODELS + ("B4",)), test_no_b4_check),
     (_mu("new_band_only"), test_mutations_runner),
     (_mu("void_survives"), test_mutations_runner),
 ]

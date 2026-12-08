@@ -975,7 +975,8 @@ def test_suites():
     #      fid-reference (step (2); test_fidelity_checks)
     # 391: the harness suite's sim_fidelity_mutations.py, the sim mutants
     #      (step (4); test_fidelity_checks)
-    assert len(seen) == 391, "checks across the suites: %d" % len(seen)
+    # 390: fid-charger-retry gone (the user's Q3 ruling, 2026-12-08)
+    assert len(seen) == 390, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -3378,10 +3379,11 @@ def test_fidelity_checks():
     acceptance, 2026-12-08): group m-fidelity in the emulated suite, after
     m-host and before the wall-clock m-sims, on the m lanes host, with one
     check per behaviour, fid-startup-transient B1, fid-stale-soc B2a,
-    fid-bms-reset B2b, fid-hold-dither B3, fid-charger-retry B4, each
-    running sim_fidelity_check.py <behaviour>, build class, script_judge;
-    then fid-reference, sim_fidelity_ref.py --check. Step (3), the models
-    (2026-12-08): none of them is a KNOWN-FAIL. Step (4): the sim mutants,
+    fid-bms-reset B2b, fid-hold-dither B3, each running
+    sim_fidelity_check.py <behaviour>, build class, script_judge; then
+    fid-reference, sim_fidelity_ref.py --check. No fid-charger-retry (the
+    user's Q3 ruling, 2026-12-08). Step (3), the models (2026-12-08): none
+    of them is a KNOWN-FAIL. Step (4): the sim mutants,
     sim_fidelity_mutations.py, are a harness test, run by the harness
     suite (HARNESS_MARKS keeps mutation runs out of the emulated suite)."""
     s = _settings()
@@ -3391,8 +3393,7 @@ def test_fidelity_checks():
         names.index("m-host") < names.index("m-fidelity") < names.index("m-sims"), names
     g = next(x for x in e.groups if x.name == "m-fidelity")
     want = [("fid-startup-transient", "B1"), ("fid-stale-soc", "B2a"),
-            ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3"),
-            ("fid-charger-retry", "B4")]
+            ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3")]
     got = [(c.id, c.argv) for c in g.checks]
     assert got == [(cid, ["sim_fidelity_check.py", beh]) for cid, beh in want] + \
         [("fid-reference", ["sim_fidelity_ref.py", "--check"])], got
@@ -5100,11 +5101,13 @@ MUTANTS["test_fidelity_checks"] = [
     ("FID_CHECKS", [(c, "B1") for c, _b in B.FID_CHECKS],
      "every fid- check runs B1"),
     ("EMULATED_KNOWN_FAILS",
-     [B.KnownFail("m-fidelity/fid-charger-retry", "spec 12 9.1 step (3)")],
-     "fid-charger-retry a known fail"),
+     [B.KnownFail("m-fidelity/fid-stale-soc", "spec 12 9.1 step (3)")],
+     "fid-stale-soc a known fail"),
     ("EMULATED_KNOWN_FAILS",
      [B.KnownFail("m-fidelity/" + c, "spec 12 9.1 step (3) question")
-      for c, _b in B.FID_CHECKS], "all five fid- checks known fails"),
+      for c, _b in B.FID_CHECKS], "all four fid- checks known fails"),
+    ("FID_CHECKS", B.FID_CHECKS + [("fid-charger-retry", "B4")],
+     "fid-charger-retry back"),
     ("emulated", _wrap_suite("emulated", _fid_dropped), "no m-fidelity group"),
     ("HARNESS_PY_TESTS",
      [t for t in B.HARNESS_PY_TESTS if t != "sim_fidelity_mutations.py"],

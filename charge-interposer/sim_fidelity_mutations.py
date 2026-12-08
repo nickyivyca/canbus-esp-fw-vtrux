@@ -1,7 +1,7 @@
 """Spec 12 "9.1" step (4): the simulator mutants of the m-fidelity checks
 (the charge-interposer reviewer's design acceptance, 2026-12-08, design
 point 5). Each mutant changes one behaviour of one model, in this process:
-a figure of vehicle_sim.py or charger_sim.py, or one of their methods. It
+a figure of vehicle_sim.py, or one of its methods. It
 then runs its behaviour's check scenario (sim_fidelity_check.scenario,
 every model on) and judge, against the pinned reference.
 
@@ -27,7 +27,6 @@ import traceback
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import charger_sim as CS                                    # noqa: E402
 import sim_fidelity_check as CK                             # noqa: E402
 import vehicle_sim as VS                                    # noqa: E402
 
@@ -62,11 +61,8 @@ def _values_0_5(orig):
 # (behaviour, name, apply -> undo). The design's list (point 5): B1 no
 # transient / hold 60 s / no return to CHARGER / delay 5 s; B2 no stale SoC
 # / stale SoC held 60 s / no reset / reset at +3 s; B3 flat 2.4 A / dither
-# period 20 s / values 0 and 5 A / no ramp; B4 no retry / retry before the
-# flow drop / source 14 before the retry. Two more: B2a no fill values, and
-# for B4 the measure reads only state edges, so "source 14 before the
-# retry" (a source change inside state 15) is not on the wire it judges;
-# its place is taken by the retry ending with source 3, not 14.
+# period 20 s / values 0 and 5 A / no ramp. One more: B2a no fill values.
+# B4's mutants went with its check (the user's Q3 ruling, 2026-12-08).
 MUTANTS = [
     ("B1", "no transient",
      lambda: wrap(VS.VCU, "_transient_step", lambda o: lambda self, t: None)),
@@ -86,13 +82,8 @@ MUTANTS = [
      lambda: wrap(VS.VCU, "_draw_pages", lambda o: lambda self, val: 33)),
     ("B3", "values 0 and 5 A", lambda: wrap(VS.VCU, "_hold_setpoint", _values_0_5)),
     ("B3", "no ramp", lambda: setattrs(VS, HOLD_RAMP_A=(0.0, 0.0))),
-    ("B4", "no retry", lambda: setattrs(CS, RETRY_AFTER_S=1e9)),
-    # 0.4 s: one status page after the edge, before the VCU's drop (0.45 s);
-    # at 0.1 s the 15 / source 3 state ends before any page shows it
-    ("B4", "retry before the flow drop", lambda: setattrs(CS, RETRY_AFTER_S=0.4)),
-    ("B4", "the retry ends with source 3", lambda: setattrs(CS, RETRY_THEN_SRC=3)),
 ]
-BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "B4")
+BEHAVIOURS = ("B1", "B2a", "B2b", "B3")
 
 
 def judge(beh, ref):
