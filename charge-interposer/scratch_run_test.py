@@ -119,7 +119,7 @@ WIN = os.name == "nt"
 # retired 2026-12-02 with the charger port's adoption)
 WRITERS = {
     "harness_checks/hold_cadence_gate_mutation.sh": ("hold-cadence-gate-mutation", []),
-    "harness_checks/hold_mutations.sh": ("hold-mutations", []),
+    "harness_checks/load_order_mutations.sh": ("load-order-mutations", []),
     "harness_checks/l2_mutations.sh": ("l2-mutations", []),
     "harness_checks/rx_order_prefix_control.sh": ("rx-order-prefix-control", []),
     "harness_checks/tx_fail_banking_mutation.sh": ("tx-fail-banking-mutation", []),
@@ -131,7 +131,7 @@ WRITERS = {
 # the writers that copy the pinned checkout themselves and refuse a
 # TWAI_FAKE_DIR (2026-12-02): run without it, the stand-in python3's
 # `where` naming the stand-in checkout
-FAKE_DIR_REFUSED = {"harness_checks/hold_mutations.sh",
+FAKE_DIR_REFUSED = {"harness_checks/load_order_mutations.sh",
                     "harness_checks/rx_order_prefix_control.sh"}
 # the only .sh files that may call mktemp
 MKTEMP_OK = {"scratch_run.sh", "fw_harness/host_bridge/run.sh"}
@@ -1022,10 +1022,12 @@ MUTANTS = [
      '    tmp=$(mktemp "${TMPDIR:-/tmp}/stop_all_mutant.XXXXXX")', None),
     ("tx_fail under another tool's name", "harness_checks/tx_fail_banking_mutation.sh",
      "scratch_run tx-fail-banking-mutation || exit 2",
-     "scratch_run hold-mutations || exit 2", None),
-    # hold_mutations.sh takes a TWAI_FAKE_DIR it was given, instead of
-    # refusing it: it would mutate a checkout it did not copy (2026-12-02)
-    ("hold_mutations takes a given TWAI_FAKE_DIR", "harness_checks/hold_mutations.sh",
+     "scratch_run load-order-mutations || exit 2", None),
+    # load_order_mutations.sh (hold_mutations.sh until 2026-12-07) takes a
+    # TWAI_FAKE_DIR it was given, instead of refusing it: it would mutate a
+    # checkout it did not copy (2026-12-02)
+    ("load_order_mutations takes a given TWAI_FAKE_DIR",
+     "harness_checks/load_order_mutations.sh",
      'if [ -n "${TWAI_FAKE_DIR:-}" ]; then\n  echo "TWAI_FAKE_DIR is set: this check',
      'if false; then\n  echo "TWAI_FAKE_DIR is set: this check', None),
 ]

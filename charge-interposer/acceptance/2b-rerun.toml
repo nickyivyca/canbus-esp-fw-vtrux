@@ -84,7 +84,9 @@ id = "hold-mutations"
 tree = "madhouse"
 shell = "git-bash"
 cls = "build"
-run = ["charge-interposer/harness_checks/hold_mutations.sh"]
+# load_order_mutations.sh was hold_mutations.sh until 2026-12-07 (M7 deleted
+# the hold). Run b467's re-run read this list at its own commit; the id stays.
+run = ["charge-interposer/harness_checks/load_order_mutations.sh"]
 
 [[check]]
 id = "rx-hook-mutations"

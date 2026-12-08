@@ -2,7 +2,8 @@
 # How the host_bridge tests are built on the shared vehicle port (port step
 # 2b; tester, 2026-11-08), in one place, for run.sh and for the harness
 # checks that build a host_bridge test from a copy (l2_mutations.sh,
-# hold_mutations.sh, rx_order_prefix_control.sh, tx_fail_banking_mutation.sh,
+# load_order_mutations.sh (hold_mutations.sh until 2026-12-07),
+# rx_order_prefix_control.sh, tx_fail_banking_mutation.sh,
 # switch_discard_witness.py; conformance_mutations.sh and
 # rx_hook_mutations.sh until 2026-12-02): a second hand-kept source or include list is
 # how a check ends up building something other than what run.sh builds.

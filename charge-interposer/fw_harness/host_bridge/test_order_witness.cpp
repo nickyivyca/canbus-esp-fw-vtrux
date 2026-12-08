@@ -140,9 +140,11 @@ void caseOneId() {
         "the completion order the board recorded IS the order on the "
         "wire, load sequence number against payload sequence number");
 
-  // Ambiguity is reported, never resolved. With the hold in force only
-  // one buffer may carry this identifier, so no pass should complete
-  // two of them.
+  // Ambiguity is reported, never resolved. A pass that completes two
+  // frames leaves them mutually unordered in the record, so the
+  // comparison above is complete only if no pass did. (Until
+  // mcp2515_port 2026.12.07.3 the hold was the reason none could; M7
+  // deleted it, and the service passes here still complete one each.)
   check(mcp2515_port_witness_multi_passes() == 0,
         "no pass completed more than one frame of this identifier, so "
         "no two entries here are mutually unordered");
@@ -154,8 +156,7 @@ void caseOneId() {
   }
   check(mcp2515_port_witness_count() > 0 && ids_ok && ext_ok,
         "every entry carries the right (id, ext), kept by the witness at "
-        "load time rather than read back from the hold bookkeeping it "
-        "exists to check");
+        "load time rather than read back from the port's buffers");
 }
 
 // --- IT MUST STOP, NOT WRAP --------------------------------------------
@@ -213,7 +214,8 @@ void caseStopsNotWraps() {
 // in which this witness cannot fail: the same-identifier hold stops a
 // buffer being refilled while another carries that id, which happens to
 // close the window a dropped completion lives in. Caught by the review
-// session, not by this file.
+// session, not by this file. (The hold existed until mcp2515_port
+// 2026.12.07.3, M7; the mixed cases stay, as they need no hold.)
 //
 // Returns true if the witness accounted for every delivered frame.
 bool mixedLoad(Rig& r, uint32_t svc_us, uint32_t want, uint32_t nids) {
@@ -260,8 +262,9 @@ bool mixedLoad(Rig& r, uint32_t svc_us, uint32_t want, uint32_t nids) {
 // THE CHECK THE REST OF THIS FILE COULD NOT MAKE. A witness that silently
 // drops completions is worse than no witness, because it would be used to
 // exonerate the firmware -- and the single-identifier cases are where the
-// hold prevents a buffer being refilled before its completion is resolved
-// and the gap cannot appear. Mixed ids at a short service period open it.
+// hold prevented a buffer being refilled before its completion was resolved
+// (until mcp2515_port 2026.12.07.3) and the gap could not appear. Mixed ids
+// at a short service period open it.
 // One period per case (a process each, as the port is set up once).
 //
 // `completions == delivered` is the reconciliation every bench witness
@@ -296,13 +299,14 @@ void caseMixed200() {
 void caseSingleIdCounters() {
   Rig r;
   const uint32_t N = 400;
-  // One identifier, so the hold serialises it and the completion order
-  // must equal the load order exactly.
+  // One identifier: the completion order must equal the load order
+  // exactly (until mcp2515_port 2026.12.07.3 because the hold serialised
+  // it; from M7 because the load rule keeps every frame's order).
   //
   // OFFERED AS THE RUN PROGRESSES, not queued up front. The ring is 64
-  // deep and the hold limits a single identifier to roughly one frame per
-  // 300 us; queueing 400 at once overflows the RING and measures that
-  // instead.
+  // deep; queueing 400 at once overflows the RING and measures that
+  // instead. (The spacing dates from the hold, which limited a single
+  // identifier to roughly one frame per 300 us.)
   for (uint32_t i = 0; i < N; i++) {
     sendSeq(r, ONE_ID, (uint8_t)i);
     for (uint32_t k = 0; k < 16; k++) {      // ~320 us of service
@@ -329,20 +333,32 @@ void caseSingleIdCounters() {
         "WITNESS_N that were never stored");
   check(mcp2515_port_witness_inversions() == 0 &&
             mcp2515_port_witness_id_inversions() == 0,
-        "and a single identifier under the hold has no inversions at all");
+        "and a single identifier has no inversions at all");
   check(mcp2515_port_witness_ids_tracked() == 1 &&
             mcp2515_port_witness_id_overflow() == 0,
         "one identifier tracked, nothing overflowed the per-id table");
 }
 
-// THE COUNTER MUST BE ABLE TO REPORT A NON-ZERO, or every zero above is
-// worthless. There is no way to make the port reorder a single identifier
-// -- the hold forbids it -- so this drives the counter through a case it
-// MUST count: many identifiers, where the chip's own tie-break (TXP, then
-// highest buffer number, p15 s3.2; the fake's default) reorders across
-// identifiers freely.
-void caseCrossIdCounter() {
+// MANY IDENTIFIERS, THREE AT ONCE IN THE CHIP. From mcp2515_port
+// 2026.12.07.3 (SPEC M7's load rule, user 2026-12-05; interposer spec 2:
+// "the charger port keeps the order of every frame") the port requests
+// each buffer below every waiting one, and with the datasheet's tie-break
+// (equal TXP, highest buffer number first, p15 s3.2; the fake's default)
+// the chip sends in load order: the board's own record must show 0
+// completions out of load order, every identifier counted (the
+// charge-interposer reviewer's M7 item 2, 2026-12-07). The premise is the
+// witness's own count of loads made while two other buffers were
+// requested: three frames waited at once, where the order could break.
+//
+// THE COUNTER MUST STILL BE ABLE TO REPORT A NON-ZERO, or every zero is
+// worthless. Until M7 the port transposed frames of different identifiers
+// with the datasheet's tie-break, and this case required inversions above
+// 0 there. Under M7 it does not, so the non-zero is shown with the fake's
+// lowest-buffer-first tie-break, which sends against the load order the
+// rule relies on (cross-id-counter-canfail).
+void crossIdRun(mcp_fake_tiebreak_t tb, bool datasheet) {
   Rig r;
+  mcp_fake_set_tiebreak(tb);
   const uint32_t N = 600, NIDS = 12;
   uint8_t d[8];
   // OFFERED IN BURSTS OF THREE DISTINCT IDENTIFIERS, which is what the
@@ -376,21 +392,33 @@ void caseCrossIdCounter() {
               mcp2515_port_witness_id_overflow());
   check(mcp2515_port_witness_completions() == r.chip.delivered(),
         "mixed-id run still reconciles against the wire");
-  check(mcp2515_port_witness_id_inversions() == 0,
-        "spec 2 holds per identifier even with twelve of them interleaved");
   check(mcp2515_port_witness_ids_tracked() == NIDS &&
             mcp2515_port_witness_id_overflow() == 0,
         "all twelve identifiers tracked, none lost to the table");
-  // THE ANTI-VACUITY CHECK FOR THE COUNTER ITSELF. If this is 0 the
-  // stimulus never produced a cross-id transposition, and every
-  // "inversions == 0" above would be evidence of nothing.
-  std::printf("  --  cross-id inversions observed: %u (maxDisp %u)\n", inv,
+  const uint32_t three = mcp2515_port_witness_busy_at_load(2);
+  std::printf("  --  loads with two other buffers requested: %u; "
+              "%u of %u completions out of load order (maxDisp %u)\n",
+              three, inv, mcp2515_port_witness_completions(),
               mcp2515_port_witness_max_displacement());
-  check(inv > 0 && mcp2515_port_witness_max_displacement() > 0,
-        "the inversion counter DOES report non-zero when frames are "
-        "genuinely transposed -- without this, every zero it reports "
-        "would be unfalsifiable");
+  check(three > 0,
+        "setup: three frames waited in the chip at once (loads made while "
+        "two other buffers were requested)");
+  if (datasheet) {
+    check(mcp2515_port_witness_id_inversions() == 0,
+          "spec 2 holds per identifier with twelve of them interleaved");
+    check(inv == 0 && mcp2515_port_witness_max_displacement() == 0,
+          "spec 2 (M7): 0 completions out of load order, every identifier "
+          "counted, under the datasheet's tie-break");
+  } else {
+    // THE ANTI-VACUITY CHECK FOR THE COUNTER ITSELF.
+    check(inv > 0 && mcp2515_port_witness_max_displacement() > 0,
+          "can-fail: with the chip sending lowest buffer first, the "
+          "inversion counter DOES report completions out of load order -- "
+          "without this, every zero it reports would be unfalsifiable");
+  }
 }
+void caseCrossIdCounter() { crossIdRun(MCP_FAKE_TIE_HIGHEST, true); }
+void caseCrossIdCounterCanFail() { crossIdRun(MCP_FAKE_TIE_LOWEST, false); }
 
 struct Case {
   const char* name;
@@ -405,6 +433,7 @@ const Case kCases[] = {
     {"mixed-200us", caseMixed200},
     {"single-id-counters", caseSingleIdCounters},
     {"cross-id-counter", caseCrossIdCounter},
+    {"cross-id-counter-canfail", caseCrossIdCounterCanFail},
 };
 
 }  // namespace

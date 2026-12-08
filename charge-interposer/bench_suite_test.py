@@ -961,7 +961,14 @@ def test_suites():
     # 374: group w-jammer, the WiCAN jammer's four bench checks and their
     #      can-fails (wican_test_images SPEC W13; the reviewer's placement,
     #      2026-12-06; test_wjam_checks)
-    assert len(seen) == 374, "checks across the suites: %d" % len(seen)
+    # 378: group b-busoff, spec 9 "Vehicle-side bus-off" and its can-fail,
+    #      and bench_busoff_veh's self-test and can-fail (the reviewer's
+    #      check form, 2026-12-07; test_busoff_checks)
+    # 382: b-witness/l3-order and group b-prerule's l3-order-prerule (spec 2's
+    #      order under the L3 stimulus, M7 part (3)), and bench_l3_order's
+    #      self-test and can-fail (the reviewer's design acceptance,
+    #      2026-12-07; test_l3_order_checks)
+    assert len(seen) == 382, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1600,8 +1607,9 @@ def test_wican_off_run():
     s = _settings()
     b = B.bench(s)
     locked = [g for g in b.groups if g.needs_lock]
-    assert [g.name for g in locked] == ["b-bridge", "b-witness", "b-truck", "b-c12",
-                                        "b-vport", "b-s3probe", "w-jammer"], \
+    assert [g.name for g in locked] == ["b-bridge", "b-witness", "b-prerule", "b-truck",
+                                        "b-c12", "b-vport", "b-s3probe", "w-jammer",
+                                        "b-busoff"], \
         [g.name for g in locked]
     for g in locked:
         assert [b.images[x].board for x in g.image_list] == ["x2"], \
@@ -3285,6 +3293,160 @@ def test_wjam_checks():
     assert "no w-jammer check" in end("x2", None, None, d)["detail"]
 
 
+def _busoff_group(s):
+    return next(g for g in B.bench(s).groups if g.name == "b-busoff")
+
+
+PRERULE_SHA = "d5fdd8eb" + "5" * 56
+
+
+def test_l3_order_checks():
+    """M7 part (3) (the charge-interposer reviewer's design acceptance,
+    2026-12-07): b-witness/l3-order right after hold12, running
+    bench_drivers/bench_l3_order.py run with the X2's port, the pinned L3
+    stimulus ({madhouse_artifacts}/l3_stimulus.txt), 3 replays and its
+    output file, script_judge. Group b-prerule right after b-witness,
+    holding the lock: with no settings prerule_builds its check
+    l3-order-prerule is skipped (the reason names the setting) and the
+    group names the witness; with prerule_builds the group's image is
+    witness_prerule, from that build's folder, its expect the build's ELF
+    hash, not idle-safe, its note naming it the pre-rule build, and the
+    check the same argv with --record-only, recorded_judge. A pre-rule
+    build whose app bytes are not its entry's is refused."""
+    s = _settings()
+    b = B.bench(s)
+    names = [g.name for g in b.groups]
+    assert names.index("b-prerule") == names.index("b-witness") + 1, names
+    w = next(g for g in b.groups if g.name == "b-witness")
+    ids = [c.id for c in w.checks]
+    assert ids.index("l3-order") == ids.index("hold12") + 1, ids
+    c = w.checks[ids.index("l3-order")]
+    want = ["{interposer_code}/bench_drivers/bench_l3_order.py", "run", "--port",
+            "{serial_port}", "--stimulus", "{madhouse_artifacts}/l3_stimulus.txt",
+            "--replays", "3", "--out", "{outdir}/l3-order.txt"]
+    assert c.argv == want and c.judge is B.script_judge and c.python \
+        and c.cls == "wallclock" and not c.skip, (c.argv, c.judge)
+    g = next(x for x in b.groups if x.name == "b-prerule")
+    assert g.needs_lock and g.image == "witness" and len(g.checks) == 1 \
+        and g.checks[0].id == "l3-order-prerule" and g.checks[0].skip \
+        and "prerule_builds" in g.checks[0].skip, (g.image, g.checks[0].skip)
+    assert B.PRERULE_IMAGE not in b.images, sorted(b.images)
+    root = os.path.join(TMP, "prerule")
+    scratch_dir.remove(root)
+    try:
+        d = _idf_build(os.path.join(root, "pre"), "witness", PRERULE_SHA,
+                       version="v0.0-1-g92906743")
+        with open(os.path.join(d, "interposer_witness.bin"), "rb") as f:
+            app_sha = hashlib.sha256(f.read()).hexdigest()
+        pin = {"dir": d, "build": "witness-92906743", "elf_sha256": PRERULE_SHA,
+               "app_sha256": app_sha}
+        t = dict(s, prerule_builds={"witness": pin})
+        b = B.bench(t)
+        g = next(x for x in b.groups if x.name == "b-prerule")
+        im = b.images[B.PRERULE_IMAGE]
+        assert g.image == B.PRERULE_IMAGE and im.expect == PRERULE_SHA[:8] \
+            and im.idle_safe is False and im.note.startswith("pre-rule build: ") \
+            and all(p.startswith(d) for _o, p in im.params["files"]), \
+            (g.image, im.expect, im.idle_safe, im.note)
+        assert b.images["witness"].expect != im.expect
+        c = g.checks[0]
+        assert not c.skip and c.judge is B.recorded_judge \
+            and c.argv == want[:-2] + ["--record-only", "--out",
+                                       "{outdir}/l3-order-prerule.txt"], (c.argv, c.judge)
+        validate(b, t, builtin_flashers=("esptool",))
+        bad = dict(t, prerule_builds={"witness": dict(pin, app_sha256="f" * 64)})
+        try:
+            B.bench(bad)
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("a pre-rule build with other app bytes not refused")
+    finally:
+        scratch_dir.remove(root)
+
+
+def test_busoff_checks():
+    """Spec 9 "Vehicle-side bus-off", group b-busoff (the charge-interposer
+    reviewer's check form, 2026-12-07): after w-jammer, holding the lock,
+    the X2 on the bridge. busoff-veh then busoff-veh-canfail, each a
+    wall-clock CaseOn check (WICAN_SUPPLY) running
+    bench_drivers/bench_busoff_veh.py run with the X2's port, the pinned
+    checkout, the wican_test_images pin's tag, the jammer row from
+    settings, the WiCAN settings, the suite's role and {outdir}/busoff_veh;
+    --control on the can-fail only; script_judge. Skipped with the reason
+    with no pins, a pin off shared/bench's tag, no jammer row, no settings
+    path, or a trial folder (only the pinned row is loaded). The release
+    names the WiCAN's image from b-busoff's result after w-jammer's."""
+    d = os.path.join(TMP, "busoff")
+    scratch_dir.remove(d)
+    os.makedirs(d)
+    b = B.bench(_settings())
+    names = [x.name for x in b.groups]
+    assert names.index("b-busoff") == names.index("w-jammer") + 1, names
+    assert [c.id for c in _busoff_group(_settings()).checks] == \
+        ["busoff-veh", "busoff-veh-canfail"]
+    # a trial folder: skipped, never run on a trial's script
+    g = _busoff_group(_wjam_settings(d))
+    assert all(c.skip and "trial" in c.skip for c in g.checks), [c.skip for c in g.checks]
+    P = B.shared_pin
+    keep = (P.read, P.folder)
+    co = os.path.join(d, "shared-9.9")
+    tags = {"shared/bench": "9.9", "shared/wican_test_images": "9.9",
+            "shared/test_image_tools": "9.9", "shared/x2_test_images": "9.9"}
+
+    def read(name, path=None):
+        if name not in tags:
+            return keep[0](name, path)
+        return {"tag": tags[name], "commit": "0" * 40, "digest": "0" * 64}
+
+    def folder(name, path=None, start=None):
+        if name not in B.WJAM_PINS:
+            return keep[1](name, path, start)
+        return os.path.join(co, *name.split("/"))
+    P.read, P.folder = read, folder
+    try:
+        s = _wjam_settings(d, wican_jammer_trial_shared=None)
+        b = B.bench(s)
+        g = next(x for x in b.groups if x.name == "b-busoff")
+        assert g.needs_lock and g.image == "bridge", (g.needs_lock, g.image)
+        for c in g.checks:
+            cf = c.id.endswith("-canfail")
+            assert not c.skip, (c.id, c.skip)
+            assert c.supply == B.WICAN_SUPPLY and c.python and c.cls == "wallclock" \
+                and c.timeout_s >= 600 and c.judge is B.script_judge, c.id
+            want = ["{interposer_code}/bench_drivers/bench_busoff_veh.py", "run",
+                    "--port", "{serial_port}", "--shared", os.path.join(co, "shared"),
+                    "--pin-tag", "9.9", "--jammer-build", WJAM_BUILDS["jammer"],
+                    "--wican-settings", s["wican_jammer_settings"], "--role", B.ROLE,
+                    "--out", "{outdir}/busoff_veh"] + (["--control"] if cf else [])
+            assert c.argv == want, (c.id, c.argv, want)
+        validate(b, s, builtin_flashers=("esptool",))
+        for bad, why in ((dict(wican_jammer_builds={"stop_a_only": "x"}),
+                          "wican_jammer_builds.jammer"),
+                         (dict(wican_jammer_settings=None), "wican_jammer_settings")):
+            g = _busoff_group(_wjam_settings(d, wican_jammer_trial_shared=None, **bad))
+            assert all(c.skip and why in c.skip for c in g.checks), \
+                (why, [c.skip for c in g.checks])
+        tags["shared/wican_test_images"] = "9.8"
+        g = _busoff_group(s)
+        assert all(c.skip and "shared/bench's tag" in c.skip for c in g.checks), \
+            [c.skip for c in g.checks]
+    finally:
+        P.read, P.folder = keep
+    # the release: b-busoff's banner after w-jammer's
+    rd = os.path.join(d, "run")
+    ban = lambda e: {"project": "wican_jammer_NOT_FOR_VEHICLE", "elf": e}
+    _wjam_result(rd, "jam-boot-silence", {"flash": {"rc": 0},
+                                          "identity": {"banner": ban("a" * 64)}})
+    p = os.path.join(rd, "b-busoff", "busoff-veh-canfail", "busoff_veh")
+    os.makedirs(p)
+    with open(os.path.join(p, "result.json"), "w") as f:
+        json.dump({"verdict": "PASS", "detail": {"flash": {"rc": 0, "line": "FLASHED x"},
+                                                 "identity": {"banner": ban("e" * 64)}}}, f)
+    t = B.wjam_image(rd)
+    assert "elf=" + "e" * 64 in t and "b-busoff/busoff-veh-canfail" in t, t
+
+
 TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_corrupt_pin_judge, test_c12_judge, test_switch_pending_judge,
          test_host_bridge_judge,
@@ -3303,7 +3465,9 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_canchg_mode_hooks, test_canx2_slcan_hooks, test_wican_off_run,
          test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
-         test_mcp_reset_build, test_wjam_checks, test_mutants_restorable]
+         test_mcp_reset_build, test_wjam_checks, test_busoff_checks,
+         test_l3_order_checks,
+         test_mutants_restorable]
 
 
 # ---- can-fail -----------------------------------------------------------
@@ -4829,6 +4993,93 @@ MUTANTS["test_wjam_checks"] = [
     ("bench", _wrap_suite("bench", _wjam_dropped), "no w-jammer group")]
 MUTANTS["test_wican_off_run"].append(
     ("wjam_end", lambda end, x2_board: end, "the release names no WiCAN image"))
+
+
+# M7 part (3): b-witness/l3-order and group b-prerule
+for _n in ("L3_ORDER_ARGS", "prerule_checks", "prerule_image"):
+    _ORIG[_n] = getattr(B, _n)
+
+
+def _l3_order_dropped(s):
+    w = next(g for g in s.groups if g.name == "b-witness")
+    w.checks = [c for c in w.checks if c.id != "l3-order"]
+
+
+def _prerule_after_truck(s):
+    g = next(x for x in s.groups if x.name == "b-prerule")
+    s.groups.remove(g)
+    s.groups.insert([x.name for x in s.groups].index("b-truck") + 1, g)
+
+
+def _prerule_judged(settings, bpy):
+    out = _ORIG["prerule_checks"](settings, bpy)
+    for c in out:
+        c.judge = B.script_judge
+    return out
+
+
+def _prerule_idle_safe(s):
+    # on the built suite: prerule_image and bench()'s loop both mark it
+    if B.PRERULE_IMAGE in s.images:
+        s.images[B.PRERULE_IMAGE].idle_safe = True
+
+
+MUTANTS["test_l3_order_checks"] = [
+    ("L3_ORDER_ARGS", [x if x != "3" else "1" for x in B.L3_ORDER_ARGS],
+     "one replay, not 3"),
+    ("L3_ORDER_ARGS", [x for x in B.L3_ORDER_ARGS
+                       if x not in ("--stimulus", "{madhouse_artifacts}/l3_stimulus.txt")],
+     "the stimulus left to the driver's default"),
+    ("prerule_checks", lambda settings, bpy: [
+        bpy("l3-order-prerule", "bench_l3_order.py", B.L3_ORDER_ARGS,
+            judge=B.recorded_judge)], "the pre-rule check without --record-only"),
+    ("prerule_checks", _prerule_judged, "the pre-rule check judged by script_judge"),
+    ("bench", _wrap_suite("bench", _prerule_idle_safe),
+     "the pre-rule image marked idle-safe"),
+    ("prerule_image", lambda settings: None, "the pre-rule build never read"),
+    ("bench", _wrap_suite("bench", _l3_order_dropped), "no b-witness/l3-order"),
+    ("bench", _wrap_suite("bench", _prerule_after_truck), "b-prerule after b-truck")]
+
+
+# spec 9 "Vehicle-side bus-off" (group b-busoff)
+for _n in ("BUSOFF_CHECKS", "busoff_checks", "wican_results"):
+    _ORIG[_n] = getattr(B, _n)
+
+
+def _busoff_supply_keep(s):
+    for c in next(g for g in s.groups if g.name == "b-busoff").checks:
+        c.supply = "keep"
+
+
+def _busoff_no_image(s):
+    next(g for g in s.groups if g.name == "b-busoff").image = None
+
+
+def _busoff_dropped(s):
+    s.groups = [g for g in s.groups if g.name != "b-busoff"]
+
+
+def _busoff_first(s):
+    g = next(x for x in s.groups if x.name == "b-busoff")
+    s.groups.remove(g)
+    s.groups.insert(0, g)
+
+
+MUTANTS["test_busoff_checks"] = [
+    ("BUSOFF_CHECKS", (("busoff-veh", False), ("busoff-veh-canfail", False)),
+     "the can-fail run without --control"),
+    ("BUSOFF_CHECKS", (("busoff-veh", True), ("busoff-veh-canfail", True)),
+     "the check run with --control"),
+    ("busoff_checks", lambda settings: _ORIG["busoff_checks"](
+        dict(settings, wican_jammer_trial_shared=None)),
+     "a trial folder's settings run, not skipped"),
+    ("wican_results", lambda: (x for x in _ORIG["wican_results"]()
+                               if x[0].startswith("w-jammer")),
+     "the release ignores b-busoff's banner"),
+    ("bench", _wrap_suite("bench", _busoff_supply_keep), "the bus-off checks not CaseOn"),
+    ("bench", _wrap_suite("bench", _busoff_no_image), "b-busoff with no X2 image"),
+    ("bench", _wrap_suite("bench", _busoff_first), "b-busoff before w-jammer"),
+    ("bench", _wrap_suite("bench", _busoff_dropped), "no b-busoff group")]
 _ORIG["self.MUTANTS"] = MUTANTS
 _ORIG["self._ORIG"] = _ORIG
 MUTANTS["test_mutants_restorable"] = [

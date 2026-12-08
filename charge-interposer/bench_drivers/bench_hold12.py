@@ -58,9 +58,15 @@ JUDGED (judge(), pure; --self-test drives it):
         dropped IN THE RUN WINDOW (witnessed on the vehicle wire, never
         received on the charger side), any received twice; on the witness
         build: RECONCILE
-        not BALANCED, ORDER perIdInversions not 0, HOLD deferrals(passes) 0
-        or absent ("a run in which the hold never deferred a frame did not
-        test it").
+        not BALANCED, or ORDER's whole-run inversions or perIdInversions
+        not 0 or absent. ORDER's inversions are the completions out of load
+        order, every identifier counted (spec 2, "the charger port keeps the
+        order of every frame"; mcp2515_port M7, the charge-interposer
+        reviewer's M7 item 2, 2026-12-07: "0 frames out of load order").
+        Until the adoption of mcp2515_port 2026.12.07.3 this FAILed a HOLD
+        deferrals(passes) of 0 or absent ("a run in which the hold never
+        deferred a frame did not test it"). M7 deleted the hold, so a HOLD
+        line is not judged; one that a board prints is recorded.
   PASS  otherwise. With --flight (the TRUCK image, spec 8.3's flight image -- not the bridge) the board's dump is not
         read: order and drops only, as the spec says.
   Drops outside the run window are recorded with their seq and time from
@@ -134,6 +140,9 @@ DIAG_GAP_MAX_S = 1.5        # 0x7F4's 1 Hz cadence, with margin
 # the stars are skipped so a MISMATCH is read as one, not as no line at all
 RECONCILE_RE = re.compile(r"RECONCILE: completions=(\d+) forwarded\(v2c\)=(\d+)[\s*]*(\w+)")
 ORDER_RE = re.compile(r"perIdInversions=(\d+)")
+# the whole-run line: "ORDER (whole run): inversions=N maxDisplacement=..."
+LOAD_ORDER_RE = re.compile(r"ORDER \(whole run\): inversions=(\d+)")
+# recorded only, from a board before mcp2515_port 2026.12.07.3 (M7)
 HOLD_RE = re.compile(r"HOLD: deferrals\(passes\)=(\d+)")
 LISTEN_RE = re.compile(r"vehicle port -> LISTEN-ONLY")
 V2C_RE = re.compile(r"\| v2c=(\d+) ")
@@ -409,21 +418,28 @@ def judge(veh, chg, serial, dump, t_pre0, t_pre1, t_id0, t_id1,
         text = "\n".join(dump)
         m = RECONCILE_RE.search(text)
         o = ORDER_RE.search(text)
+        lo = LOAD_ORDER_RE.search(text)
         h = HOLD_RE.search(text)
-        rec.append("board dump: %s; %s; %s"
+        rec.append("board dump: %s; %s; %s; %s"
                    % (m.group(0) if m else "NO RECONCILE line",
+                      ("%s of %s completions out of load order"
+                       % (lo.group(1), m.group(1) if m else "?")) if lo else
+                      "NO whole-run ORDER line",
                       ("perIdInversions=%s" % o.group(1)) if o else
-                      "NO ORDER line",
-                      h.group(0) if h else "NO HOLD line"))
+                      "NO perIdInversions",
+                      ("%s (from before mcp2515_port M7; recorded, not "
+                       "judged)" % h.group(0)) if h else "no HOLD line"))
         if not m or m.group(3) != "BALANCED":
             fail.append("RECONCILE not BALANCED (%s)"
                         % (m.group(0) if m else "absent"))
+        if not lo or int(lo.group(1)) != 0:
+            fail.append("the board's ORDER record shows %s completions out of "
+                        "load order (spec 2: the charger port keeps the order "
+                        "of every frame)" % (lo.group(1) if lo else "absent:"
+                                             " no whole-run ORDER line, so"))
         if not o or int(o.group(1)) != 0:
             fail.append("the board's ORDER record shows perIdInversions=%s"
                         % (o.group(1) if o else "absent"))
-        if not h or int(h.group(1)) == 0:
-            fail.append("the hold never deferred: %s"
-                        % (h.group(0) if h else "no HOLD line"))
     if void:
         return ("VOID", rec + ["VOID: " + x for x in void]
                 + ["(not judged: " + x + ")" for x in fail])
@@ -544,8 +560,8 @@ def gate_self_test(check):
 
 def _synth(n_run=50400, pre_s=6.0, pre_jitter=None, run_gap=0.0005,
            run_jitter=None, filler_rate=1000.0, burst=8, split_every=None,
-           swap=None, drop=None, dupe=None, listen_at=None, dump_hold=1234,
-           dump_rec="BALANCED", dump_inv=0, dlc=3, w_rel=-0.7, v2c_before=0,
+           swap=None, drop=None, dupe=None, listen_at=None, dump_hold=None,
+           dump_rec="BALANCED", dump_inv=0, dump_load_inv=0, dlc=3, w_rel=-0.7, v2c_before=0,
            dump_v2c=None):
     """A synthetic record: the identifier alone for pre_s, then the filler
     starts and runs LEAD_S before the run window, which holds n_run frames.
@@ -615,9 +631,12 @@ def _synth(n_run=50400, pre_s=6.0, pre_jitter=None, run_gap=0.0005,
                        "vehicle port -> LISTEN-ONLY (300 us)"))
     dump = ["RECONCILE: completions=%d forwarded(v2c)=%d %s"
             % (n_run, n_run if dump_v2c is None else dump_v2c, dump_rec),
-            "ORDER (whole run): inversions=0 maxDisplacement=0 "
-            "perIdInversions=%d idsTracked=2 idTableOverflow=0" % dump_inv,
-            "HOLD: deferrals(passes)=%d" % dump_hold]
+            "ORDER (whole run): inversions=%d maxDisplacement=%d "
+            "perIdInversions=%d idsTracked=2 idTableOverflow=0"
+            % (dump_load_inv, min(dump_load_inv, 1), dump_inv)]
+    if dump_hold is not None:
+        # a board from before mcp2515_port M7 (2026.12.07.3)
+        dump.append("HOLD: deferrals(passes)=%d" % dump_hold)
     return veh, chg, serial, dump, t_pre0, t_pre1, t_id0, t_id1
 
 
@@ -858,9 +877,29 @@ def self_test():
     v, lines = run(dupe=22000)
     check(v == "FAIL" and has(lines, "received twice"),
           "can-fail: one frame received twice -> FAIL")
+    # mcp2515_port M7 (the charge-interposer reviewer's M7 item 2,
+    # 2026-12-07): no HOLD line is judged; the whole-run ORDER inversions,
+    # every identifier, are "frames out of load order" and must be 0
+    v, lines = run()
+    check(v == "PASS" and has(lines, "0 of 50400 completions out of load "
+                                     "order") and has(lines, "no HOLD line"),
+          "M7: no HOLD line, 0 of N out of load order recorded -> PASS")
     v, lines = run(dump_hold=0)
-    check(v == "FAIL" and has(lines, "never deferred"),
-          "can-fail: HOLD deferrals(passes)=0 -> FAIL")
+    check(v == "PASS" and has(lines, "HOLD: deferrals(passes)=0 (from before")
+          and not has(lines, "never deferred"),
+          "M7: a HOLD line of 0 from an older board is recorded, not judged "
+          "-> PASS")
+    v, lines = run(dump_load_inv=1)
+    check(v == "FAIL" and has(lines, "FAIL: the board's ORDER record shows 1 "
+                                     "completions out of load order"),
+          "can-fail: 1 completion out of load order, perIdInversions 0 -> FAIL")
+    veh, chg, serial, dump, a0, a1, t0, t1 = _synth()
+    dump = [x.replace("ORDER (whole run): inversions=0 ", "ORDER: ")
+            for x in dump]
+    v, lines = judge(veh, chg, serial, dump, a0, a1, t0, t1, t_fgo=a1)
+    check(v == "FAIL" and has(lines, "absent: no whole-run ORDER line"),
+          "can-fail: no whole-run inversions in the dump -> FAIL, not a "
+          "silent pass")
     v, lines = run(dump_rec="MISMATCH")
     check(v == "FAIL" and has(lines, "RECONCILE"),
           "can-fail: RECONCILE MISMATCH -> FAIL")
@@ -1678,6 +1717,21 @@ MUTANTS = [
      "    try:\n        hp = U.HostPort(a.port, base + \"_serial.txt\")\n"
      "    except Exception as e:                                 # noqa: BLE001\n",
      "    hp = U.HostPort(a.port, base + \"_serial.txt\")\n    if False:\n"),
+    # 2026-12-07, the charge-interposer reviewer's M7 item 2: "0 frames out
+    # of load order" in place of the HOLD deferrals
+    ("M7: frames out of load order not judged",
+     "        if not lo or int(lo.group(1)) != 0:", "        if False:"),
+    ("M7: an absent whole-run ORDER line passes",
+     "        if not lo or int(lo.group(1)) != 0:",
+     "        if lo and int(lo.group(1)) != 0:"),
+    ("M7: the load order read from perIdInversions",
+     'LOAD_ORDER_RE = re.compile(r"ORDER \\(whole run\\): inversions=(\\d+)")',
+     'LOAD_ORDER_RE = re.compile(r"perIdInversions=(\\d+)")'),
+    ("M7: the HOLD line still required",
+     '        if not m or m.group(3) != "BALANCED":\n',
+     '        if not h or int(h.group(1)) == 0:\n'
+     '            fail.append("the hold never deferred")\n'
+     '        if not m or m.group(3) != "BALANCED":\n'),
     ("premise: the filler's process not ready, the run goes on",
      "    if not fready.wait(30):\n        # the filler's process never reached its offer",
      "    if fready.wait(30) and False:\n        # the filler's process never reached its offer"),
