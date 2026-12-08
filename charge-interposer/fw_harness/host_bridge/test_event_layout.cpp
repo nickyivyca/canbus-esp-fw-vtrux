@@ -13,8 +13,11 @@
 // this translation unit, and opens log() with `#define private public`
 // around the includes -- a test-side device; nothing under firmware/src is
 // edited. main.cpp is built WITH serial (the bench images' path, not the
-// truck's, which prints nothing: spec 8.3 A8b), into the capturing Serial
-// that Arduino.h compiles in under HOST_SERIAL_CAPTURE.
+// truck's, which prints nothing: spec 8.3 A8b), through board_io.h's
+// console, which board_io_host.cpp captures (hostcon::out()). main()
+// begins the console as main.cpp's setup() does (INTP_SERIAL_BEGIN()).
+// Until the Arduino removal (spec 9) the capture was the capturing Serial of
+// the Arduino shim, Arduino.h, under HOST_SERIAL_CAPTURE.
 //
 // What it does: for every state the core has and every event code from
 // EV_ARMED to EV_VEHICLE_MODE, log one event with extreme field values and
@@ -40,6 +43,7 @@
 #define private public
 #include "../../firmware/main/main.cpp"
 #undef private
+#include "board_io_host.h"
 
 namespace {
 
@@ -120,10 +124,10 @@ const uint8_t STATES[] = {S_PASSTHROUGH, S_MONITOR, S_OVERRIDE,
 std::string printOne(uint8_t st, uint32_t t, uint8_t code, int32_t a,
                      int32_t b, int32_t c) {
   core->state_ = st;
-  Serial.out.clear();
+  hostcon::out().clear();
   core->log(t, code, a, b, c);
   reportEvents();
-  return Serial.out;
+  return hostcon::out();
 }
 
 }  // namespace
@@ -134,6 +138,10 @@ int main() {
   configDefaults(cfg);
   static InterposerCore inst(cfg, 0);
   core = &inst;
+  hostcon::reset();
+  INTP_SERIAL_BEGIN();
+  check(hostcon::state().begun && hostcon::state().ring_bytes == 2048,
+        "the console begun as setup() begins it, with its 2048 B ring");
 
   // the judge itself: what it must refuse (the can-fails)
   const char* N = "charge established";
@@ -208,11 +216,11 @@ int main() {
   // several events in one pass: one line each, in order
   {
     core->state_ = S_MONITOR;
-    Serial.out.clear();
+    hostcon::out().clear();
     const uint8_t codes[] = {EV_ARMED, EV_TRIP, EV_VEHICLE_MODE, EV_REPEAT};
     for (int i = 0; i < 4; i++) core->log(100 + i, codes[i], i, -i, 7 * i);
     reportEvents();
-    std::vector<std::string> ls = lines(Serial.out);
+    std::vector<std::string> ls = lines(hostcon::out());
     bool ok = ls.size() == 4;
     for (int i = 0; ok && i < 4; i++)
       ok = judgeLine(ls[i], 100 + i, "MONITOR", eventName(codes[i]), i, -i,

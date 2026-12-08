@@ -2,14 +2,17 @@
 // (shared/mcp2515_port/test, M14), since the charger port's adoption
 // (tester, 2026-12-02). Until then it was this folder's own chip model's.
 //
-// ONE clock serves micros() and millis(), the MCP2515 fake's chip and
+// ONE clock serves micros() and millis() (and board_io.h's now_us() and
+// now_ms()), the MCP2515 fake's chip and
 // ESP-IDF side, and, through joinTwai(), the TWAI fake, so no two parts of
 // a test can disagree about when something happened -- which matters here
 // because the abort bound is 366 us and the age-out is 100 ms, and a test
 // has to reason about both in the same run.
 //
 // Nothing advances time by itself. The test grants it (advance()), and
-// delay() / delayMicroseconds(), vTaskDelay(), esp_rom_delay_us() through
+// board_io.h's delay_ms() / delay_us() (board_io_host.cpp; Arduino's
+// delay() / delayMicroseconds() until the Arduino removal), vTaskDelay(),
+// esp_rom_delay_us() through
 // the TWAI fake's wait hook, and each SPI byte (8 bits at the SPI clock)
 // spend it. A polling loop that never gets a grant spins forever rather
 // than quietly passing, which is the behaviour we want: it is a real hang,

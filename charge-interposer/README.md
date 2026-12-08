@@ -1,8 +1,9 @@
 # charge-interposer/
 
 The Vtrux charge interposer: firmware for the Autosport Labs ESP32-CAN-X2
-(ESP32-S3), built on ESP-IDF v5.4.2 with arduino-esp32 3.2.1 as a component
-since port step 2a (user, 2026-11-03), on branch
+(ESP32-S3), built on ESP-IDF v5.4.2 since port step 2a (user, 2026-11-03),
+with no Arduino component since 2026-12-06 (spec 9, "The interposer builds
+on ESP-IDF v5.4.2 with no Arduino component"), on branch
 `charge-interposer/main`. It sits between the Bel Fuse charger and the rest
 of the powertrain bus. The simulation bench is described in `SIMULATOR.md`.
 

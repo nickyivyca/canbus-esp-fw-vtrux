@@ -31,9 +31,9 @@ bench artifacts stayed there when this folder moved into
 
 | Path | What |
 |------|------|
-| `CMakeLists.txt` | The ESP-IDF project (port step 2a). Defines the variant option `INTP_VARIANT` (bridge, witness, truck, selftest, diag, spec 8.2; the test image s3probe, which sets shared/twai_port's two probe switches; and the measurement image looptime, which sets its forced-fallback switch, T20), names the project `interposer_<variant>`, and sets the two fixed USB lines on the Arduino component. |
+| `CMakeLists.txt` | The ESP-IDF project (port step 2a). Defines the variant option `INTP_VARIANT` (bridge, witness, truck, selftest, diag, spec 8.2; the test image s3probe, which sets shared/twai_port's two probe switches; and the measurement image looptime, which sets its forced-fallback switch, T20), and names the project `interposer_<variant>`. No Arduino component (spec 9; until then it set the Arduino component's two fixed USB lines). |
 | `main/CMakeLists.txt` | The `main` component: **each variant's sources and switches**. A variant lists exactly the `*_main.cpp` it links, so no variant can pick up another's `setup()`. The PlatformIO build excluded them instead, and the SLCAN transmitter's `slcan_main.cpp`, added 2026-09-29 without updating the others, stopped the bridge linking at all until 2026-10-03. |
-| `main/idf_component.yml`, `dependencies.lock` | The dependencies: arduino-esp32 3.2.1 from the Component Manager, five of its own dependencies held at the baseline's versions, six shared components from git at one `shared/main` tag (2026.12.05: stage (b) batch 1, its T13 answer fix, the S3 file's `S3_PROBE_BUILD` guard and the T19 app's switch through `can_port_set_mode` (T14, T19), all by 2026.11.28; then the T17 fix, by 2026-11-29: the kept-driver switch aborts the driver's frame, aborts again at each read with TS = 0, waits up to 1 ms, and falls back to a teardown and an install, counted in can_port's `switch_fallbacks`; and the T19 app's `switchloop n=`, in `s3probe` only; then, by 2026-12-01, T17's head frame counted as sent only if TEC fell or stayed at 0, and T12's restart stop stalls the other core without resetting it first (user, 2026-12-01), leaving an already-stalled core alone; then, by 2026-12-02, T19's measurement passed (`shared/twai_port/VERIFICATION.md` "T19 on the X2's S3: the kept-driver switch and the restart stop, tag 2026.12.01", run `bench_t19_843558ae`), so the S3's T8, T12 and kept-driver switch act in every build, and shared/mcp2515_port, with can_port C7 calling its restart stop for an SPI port; then the X2's charger port on `SPI2_HOST`, the IO MUX host of its four SPI pins, shared/boards B5; then, by 2026-12-03, twai_port T20, the forced fallback behind `TWAI_PORT_FORCE_FALLBACK`, which only the `looptime` variant sets; then, by 2026-12-05, twai_port T21, a kept-driver switch that finds the controller bus-off refused with no fallback under recovery never, reported in the new switch-report field `refused_bus_off`, and mcp2515_port M4 and M9, the teardown's abort and bounded mode wait, with the transmit buffers' unfinished frames counted in `tx_discarded_teardown`): the board `vtrux/x2`, the CAN port interface `vtrux/can_port`, the vehicle port's driver `vtrux/twai_port`, the charger port's driver `vtrux/mcp2515_port`, and `vtrux/restart_guard` in every variant, which takes both ports off the bus at a restart (twai_port T12, mcp2515_port M12) and writes its record; spec 2.4), the diag frames' packer and build-id read `vtrux/diag` (at 2026.11.23.5 from diag schema 5 and the fit checks, at 2026.12.05 with no build input changed; spec 8.2, shared/diag D2-D4 and D6), ESP-IDF v5.4.2 exactly. The lock records what they resolved to. |
+| `main/idf_component.yml`, `dependencies.lock` | The dependencies: no Arduino component (spec 9, "The interposer builds on ESP-IDF v5.4.2 with no Arduino component"; until then arduino-esp32 3.2.1 from the Component Manager and five of its own dependencies held at the baseline's versions), six shared components from git at one `shared/main` tag (2026.12.05: stage (b) batch 1, its T13 answer fix, the S3 file's `S3_PROBE_BUILD` guard and the T19 app's switch through `can_port_set_mode` (T14, T19), all by 2026.11.28; then the T17 fix, by 2026-11-29: the kept-driver switch aborts the driver's frame, aborts again at each read with TS = 0, waits up to 1 ms, and falls back to a teardown and an install, counted in can_port's `switch_fallbacks`; and the T19 app's `switchloop n=`, in `s3probe` only; then, by 2026-12-01, T17's head frame counted as sent only if TEC fell or stayed at 0, and T12's restart stop stalls the other core without resetting it first (user, 2026-12-01), leaving an already-stalled core alone; then, by 2026-12-02, T19's measurement passed (`shared/twai_port/VERIFICATION.md` "T19 on the X2's S3: the kept-driver switch and the restart stop, tag 2026.12.01", run `bench_t19_843558ae`), so the S3's T8, T12 and kept-driver switch act in every build, and shared/mcp2515_port, with can_port C7 calling its restart stop for an SPI port; then the X2's charger port on `SPI2_HOST`, the IO MUX host of its four SPI pins, shared/boards B5; then, by 2026-12-03, twai_port T20, the forced fallback behind `TWAI_PORT_FORCE_FALLBACK`, which only the `looptime` variant sets; then, by 2026-12-05, twai_port T21, a kept-driver switch that finds the controller bus-off refused with no fallback under recovery never, reported in the new switch-report field `refused_bus_off`, and mcp2515_port M4 and M9, the teardown's abort and bounded mode wait, with the transmit buffers' unfinished frames counted in `tx_discarded_teardown`): the board `vtrux/x2`, the CAN port interface `vtrux/can_port`, the vehicle port's driver `vtrux/twai_port`, the charger port's driver `vtrux/mcp2515_port`, and `vtrux/restart_guard` in every variant, which takes both ports off the bus at a restart (twai_port T12, mcp2515_port M12) and writes its record; spec 2.4), the diag frames' packer and build-id read `vtrux/diag` (at 2026.11.23.5 from diag schema 5 and the fit checks, at 2026.12.05 with no build input changed; spec 8.2, shared/diag D2-D4 and D6), ESP-IDF v5.4.2 exactly. The lock records what they resolved to. |
 | `sdkconfig` | The one configuration every variant builds from (spec 9's settings, 8.3's log levels, the X2's fixed values; spec 2.3's task watchdog time T, `CONFIG_ESP_TASK_WDT_TIMEOUT_S=2`, from 2026-12-04, for every watched task, CPU0's idle task included). Committed. |
 | `shared_pins.json`, `vtrux_build.json` | The pins of the shared code, and the project's name, shared components and dev-build variants for the shared build tooling (`shared/tools/SPEC.md`; the variants are R31's, each with the `-D INTP_VARIANT` it is configured with). |
 | `main/board_ports.h` | Each port's pins from the board layer (`vtrux/x2`, shared/boards B5), never constants: CAN1 from `board_twai_pins(0)`; CAN2's, `board_spi_can(1)`, `vtrux/mcp2515_port` looks up itself at its setup. A board that does not describe a port as expected makes that port fail to start, which is spec 8.2's bridge-down path, never an abort. |
@@ -48,12 +48,13 @@ bench artifacts stayed there when this folder moved into
 | `main/charger_port.h` | CAN2, the charger segment: the shared `vtrux/mcp2515_port` on board port 1, registered with `vtrux/can_port` for that index and set up with the interposer's settings (10 MHz SPI, 500 kbit/s, rings 64/64, spec 2.2's 100 ms age bound, RTR dropped), in the mode a variant chooses: normal for the bridge's images and selftest, the chip's internal loopback for diag's phase 1. Registered even if the setup fails, so a send still reaches the driver and is counted. Header-only. Port stage (b); it replaced `port_mcp2515.h` / `.cpp`, this firmware's own driver, and `charger_port.cpp`, its `can_port` glue. Spec 2.2's counters are read from mcp2515_port's own status, never through `can_port`: the bridge's view takes each pass's one `mcp2515_port_status()` through `chargerRead()`, its status hook, which keeps it as `chargerSnapshot()` and gives the view the same read in `can_port`'s form (`mcp2515_port_can_status()`). `chargerStatus()` is a fresh read, for selftest and diag. |
 | `main/bridge_health.h` | Spec 8.2's `bridge_ok`: health **since the previous status frame**, not since boot. Its inputs: the RX overflows, the bus-off entries, the bridged frames that failed to reach the vehicle, the vehicle port's `tx_failed` (every frame its controller reported failed, bridged or the board's own; user, 2026-12-04), and the two levels (both started, a controller bus-off now). `sample()` answers and moves the baselines, for a frame; `peek()` answers without moving them, for 8.3's serial line in listen-only where no frame goes out. Pure and header-only, kept out of `main.cpp` so `../host_unit/` can compile it. |
 | `main/charger_tx_failures.h` | Spec 2.2's `0x7F6` B7 counter: the sum of the charger port's three disjoint tallies (queue full, controller failure, the 100 ms age-out), accrued only while the VCU's flow bit is 1, with a delta that arrives outside a session DISCARDED rather than banked for the next one. Lifted out of `main.cpp` on 2026-10-13 for the same reason as `bridge_health.h`: the rule is the whole of it, and nothing could test it where it was. |
-| `main/main.cpp` | Wiring only. Moves frames, reports losses. Owns spec 2.3's two caller duties: the one round of status frames at power-up, and applying the core's `vehicleListenOnly()` to the port BEFORE dispatching that pass's frames, with no switch requested while the vehicle port is bus-off (`vehicle_mode.h`; spec 2, B-7c). The bridge task is on the task watchdog from the top of `setup()` (`task_watchdog.h`; spec 2.3), and prints `task watchdog (spec 2.3, 2 s): watching the bridge` or `FAILED` after its `bitrate` line. The build id is shared/diag's `diag_build_id()` (D2) from diag schema 5, printed on the serial `diag` line as `build=%08x` (spec 8.3). With serial (every variant but `truck`), each print marks a zero-length USB packet due, and the top of each loop pass sends it once HWCDC's ring is empty and the host has taken the last packet, never waiting (`usb_zlp.h`; the charge-interposer reviewer, 2026-11-28). |
+| `main/main.cpp` | Wiring only. Moves frames, reports losses. Owns spec 2.3's two caller duties: the one round of status frames at power-up, and applying the core's `vehicleListenOnly()` to the port BEFORE dispatching that pass's frames, with no switch requested while the vehicle port is bus-off (`vehicle_mode.h`; spec 2, B-7c). The bridge task is on the task watchdog from the top of `setup()` (`task_watchdog.h`; spec 2.3), and prints `task watchdog (spec 2.3, 2 s): watching the bridge` or `FAILED` after its `bitrate` line. The build id is shared/diag's `diag_build_id()` (D2) from diag schema 5, printed on the serial `diag` line as `build=%08x` (spec 8.3). With serial (every variant but `truck`), it prints through `board_io.h`'s console, which never waits (spec 8.3). |
 | `main/loop_time.h` | The `looptime` image's pass times (spec 2.3's watchdog time T): each `loop()` pass from entry to return, and from one entry to the next, each kept as its largest since boot and since the last line, with the causes of the pass that set it; a bus-off pass told from the ports' snapshots; the parser of the serial command `F<n>` (`ForceCmd`); the parser of the serial command `S<ms>` (`StallCmd`) and its range, 1 to 10,000 ms (`stallTaken`). Pure and header-only, so `../host_unit/` can compile it. Only `main.cpp` under `INTP_LOOP_TIME` includes it. |
-| `main/usb_zlp.h` | Spec 8.3's serial lines: the rule for the zero-length USB packet at the end of a burst. HWCDC sends none after a full 64-byte packet, so without it a line can wait on the host until the next write, up to ~1 s on the bridge. Due after any print; sent only when the ring is empty and the FIFO writable; once per burst; a poll that cannot send returns at once. Pure and header-only, so `../host_unit/` can compile it. |
+| `main/app_task.cpp` | In every variant: the entry point, `app_main()` (spec 9, "no Arduino": "The bridge runs in a task of its own"). It marks an image in the state PENDING_VERIFY valid at boot, with no check, as the Arduino core's `initArduino()` did (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE` is set; today's behaviour, pending the held OTA spec), then starts the task `bridge` (8192-byte stack, priority 1, CPU1: the Arduino loop task's), which runs the variant's `setup()` once and its `loop()` forever. |
+| `main/board_io.h`, `main/board_io.cpp` | In every variant: the one platform layer for time and the USB console, which replaced the Arduino core's `millis()`, `micros()`, `delay()`, `delayMicroseconds()` and `Serial` (spec 9). `now_ms()` and `now_us()` are the 64-bit `esp_timer` clock cut to 32 bits, as `millis()` and `micros()` were; `delay_ms()` is `vTaskDelay`, `delay_us()` a busy wait. The console is the S3's USB Serial/JTAG at register level (`hal/usb_serial_jtag_ll.h`): `con_begin(ring)`, `con_printf()`, `con_print()`, `con_println()` (ending `\r\n`), `con_read_byte()` (from the RX FIFO), `con_ready()`. Output is kept per line, and each line goes whole into the console's TX ring with no wait, or is dropped whole when no host reads or the ring has no room. A periodic `esp_timer`, every 0.5 ms on CPU0, feeds the ring to the 64-byte FIFO one packet per tick and tells whether a host reads: a host reads from when it takes a packet, and has stopped when a packet stays 1.4 ms. Then the ring is dropped, at most 2 ms after the host's last read, and dropped again when a host takes the packet that waited, so nothing printed while no host reads reaches a host that opens later (spec 8.3; the charge-interposer reviewer's send-back, 2026-12-05). Data goes to the FIFO only in the tick that saw the host take the packet before it; after an idle time a zero-length probe packet goes first. What stays in the FIFO for a host that stopped is that probe, or at most one packet handed over within one tick after the host's last read: the S3's serial FIFO has no reset. That packet is spec 8.3's one exception (user, 2026-12-06): when the host reads again, the feed sends a line break before the next data, so the fragment is a line of its own and the line after it is whole. ESP-IDF's driver is not used for this console: its TX ring keeps what a host does not read and has no call to empty it. The feed also sends the zero-length packet that ends a transfer whose last packet was a full 64 bytes, the rule `usb_zlp.h` had (the charge-interposer reviewer, 2026-11-28; deleted with `../host_unit/test_usb_zlp.cpp`). `con_ready()`, 8.2's `serial_attached`, is USB plugged in (`usb_serial_jtag_is_connected()`), a host reading, and the last line not dropped. Only the `s3probe` image uses ESP-IDF's driver, through `con_begin_waiting()`, `con_write_wait()` and `con_wait_tx_done()`. The header only declares: without ESP-IDF, the tester's host build of `main.cpp` defines the calls on its virtual clock. |
 | `main/selftest_main.cpp` | Stage 0. Cross-port identity, DLC and throughput over the loopback jumpers. |
 | `main/diag_main.cpp` | Stage 0a. Controller internal loopback + physical-layer probes. Flash this when Stage 0 fails and the cause could be either wiring or driver. |
-| `main/s3probe_main.cpp` | The `s3probe` test image: reads serial lines (CR or LF ends one, 255 characters at most, a longer one refused whole) and hands each to shared/twai_port's T19 app, `twai_port_t19_line()`, on the Arduino loop task, the core that installs the TWAI driver. The line `HELLO?` is answered here instead, and at boot, with `@HELLO s3probe version=<v> elf_sha256=<64 hex> idf=<v>` from the app descriptor, the form `../bench_identify.py` reads off the wire (the tester, 2026-11-28). Prints shared/restart_guard's record (G4) for the app's `g4` command. Each line it sends ends with a zero-length USB packet once the host has taken the last bytes, since Arduino's HWCDC sends none and a last packet of a full 64 bytes stays in the host's buffer until more comes (ESP-IDF's `usb_serial_jtag_ll.h`). |
+| `main/s3probe_main.cpp` | The `s3probe` test image: reads serial lines (CR or LF ends one, 255 characters at most, a longer one refused whole) and hands each to shared/twai_port's T19 app, `twai_port_t19_line()`, on the task `app_task.cpp` starts (CPU1), the core that installs the TWAI driver. The line `HELLO?` is answered here instead, and at boot, with `@HELLO s3probe version=<v> elf_sha256=<64 hex> idf=<v>` from the app descriptor, the form `../bench_identify.py` reads off the wire (the tester, 2026-11-28). Prints shared/restart_guard's record (G4) for the app's `g4` command. Its console is ESP-IDF's USB Serial/JTAG driver (`con_begin_waiting()`, `board_io.h`). Each line it sends ends with a zero-length USB packet, the driver's own (ESP-IDF v5.4.2 `components/esp_driver_usb_serial_jtag/src/usb_serial_jtag.c` lines 117-122: the interrupt handler, with the host's last packet taken and the ring empty, flushes the empty FIFO again), since a last packet of a full 64 bytes would stay in the host's buffer until more came; after each line it waits up to 50 ms for the driver to send it. Unlike the bridge's console, its writes wait up to 2 s for room in its 8192-byte ring: the host reads every answer. |
 | `main/boot_partitions.c` | In every variant: reads the partition table in ESP-IDF's core startup stage, on core 0 at priority 150, after `init_flash` (130) and while core 1 is still held, so the core dump setup in the secondary stage reads no flash (spec 9, the X2 settings, core dumps; user, 2026-11-18). Before the scheduler starts, ESP-IDF v5.4.2 turns the cache off on both cores whenever core 0 touches flash, assuming core 1 waits in IRAM, but in the secondary stage core 1 runs `do_system_init_fn` from flash; with the dump checked at boot, core 1 panicked on almost every chip reset 0x15. Nothing calls it: `main/CMakeLists.txt` keeps it in the link with `-u intp_boot_partitions_include`. If the table cannot be read it prints one line (not in `truck`), and the core dump setup reads the table itself. `../coredump_config_check.py` checks, after a dev build of every variant, that the committed `sdkconfig` and each variant's generated configuration have core dumps to flash with `CONFIG_ESP_COREDUMP_CHECK_BOOT` and `CONFIG_ESP_COREDUMP_FLASH_NO_OVERWRITE` not set, and that each variant's link map has this file's init function; `--can-fail` shows each rule failing. |
 | `datasheets/` | **Not in this repo.** The vendor data sheets (MCP2515 DS20001801J) were deliberately left out of the move and stay in the reverse-it project, at `projects/vtrux/tools/interposer/firmware/datasheets/`. Findings taken from them need both text extraction and the rendered page -- see that folder's `README.md`. |
 | `../fw_harness/host_diff/make_golden.py` | The tester's. Freezes what `machine.py` does over a real capture into a trace + golden pair. |
@@ -63,10 +64,10 @@ bench artifacts stayed there when this folder moved into
 
 ## Build
 
-An ESP-IDF project since port step 2a: ESP-IDF **v5.4.2** with the Arduino
-core, arduino-esp32 3.2.1, as a component of `main` (user, 2026-11-03:
-arduino-esp32 3.2.1 does not compile on v5.4.1, gen-inhibit's IDF, so this
-project has its own install; `main/idf_component.yml` requires 5.4.2
+An ESP-IDF project since port step 2a: ESP-IDF **v5.4.2**, with no Arduino
+component (spec 9; from port step 2a until then the Arduino core,
+arduino-esp32 3.2.1, was a component of `main`, and it is why the version
+is 5.4.2: user, 2026-11-03; `main/idf_component.yml` requires 5.4.2
 exactly). Seven variants, each a value of the CMake option `INTP_VARIANT`,
 each in its own build folder, all from the one committed `sdkconfig`.
 
@@ -78,7 +79,7 @@ each in its own build folder, all from the one committed `sdkconfig`.
 | `selftest` | Stage 0 board self-test (needs jumpers). |
 | `diag` | Stage 0a fault-isolation build. |
 | `s3probe` | **Test image, never released.** shared/twai_port's T19 measurement app on the S3's TWAI (board port 0), driven by serial commands (shared/twai_port `test_app/README.md`, "The T19 app on the S3: serial commands"). Sets `TWAI_PORT_TXABORT_PROBE` and `TWAI_PORT_S3_PROBE`; runs no bridge and never sets up the MCP2515 (the charge-interposer reviewer, 2026-11-27). |
-| `looptime` | **Measurement image, never released.** The bridge with its passes timed (`INTP_LOOP_TIME`), the basis for spec 2.3's watchdog time T (the charge-interposer reviewer, 2026-12-02). Keeps serial. Its changes to what the bridge prints are these lines. At boot, right after the task watchdog line and before the bridge starts, `looptime reset: reason=<n> <name>`: `<n>` is `esp_reset_reason()` as a number and `<name>` its `esp_reset_reason_t` name in ESP-IDF v5.4.2's `esp_system.h` (`unnamed` for a value it does not list), for spec 9's "Bridge watchdog" ("with a task watchdog reset reason"; the charge-interposer reviewer, 2026-12-05), since ESP-IDF's own log lines are compiled out (8.3). A task watchdog restart gives `reason=6 ESP_RST_TASK_WDT`: ESP-IDF v5.4.2 stores the hint at `components/esp_system/task_wdt/task_wdt.c:376`, the panic handler keeps it and restarts (`panic.c:439-456`), and the next boot's software CPU reset (rst:0xc) takes it (`port/soc/esp32s3/reset_reason.c:23-29`). Then `looptime build: setup_us=<us> cost_ns=<ns> (per pass, 1000 passes)` at the end of `setup()`, then once a second `looptime t=<ms> n=<passes> pass_us=<us> cause=<c> gap_us=<us> gap_cause=<c> boot_pass_us=<us> boot_cause=<c> boot_gap_us=<us> boot_gap_cause=<c> setup_us=<us> cost_ns=<ns> forced=<n> armed=<n>`. `pass` is `loop()` from entry to return, `gap` from one entry to the next (what a watchdog fed once per pass sees); `n`, `pass_us` and `gap_us` are since the previous line, `boot_*` since boot; `setup_us` is `setup()`, the power-up window included; `cost_ns` is the timing's own cost per pass, measured on the board at boot. `<c>` is `loop_time.h`'s causes joined by `+` (`vbusoff`, `cbusoff`, `listen`, `normal`, `fallback`, `refused`, `drain`, `events`, `diag`, `status`, `print`, `forced`, `stall`), or `-`. The clock is `esp_timer_get_time()`, 1 us resolution. It sets shared/twai_port's test-only switch `TWAI_PORT_FORCE_FALLBACK` (T20): the serial command `F<n>`, then Enter, arms the next n switches of the vehicle port to listen-only to fall back, `F0` disarms, and the board answers `looptime force: armed=<n>`. `forced` is the forced fallbacks since boot, counted apart from `switch_fallbacks`, and `armed` the armings left. The serial command `S<ms>`, then Enter, is spec 9's "Bridge watchdog" test (user, 2026-12-04). It stalls the pass that reads it for `<ms>` milliseconds, 1 to 10,000: the board first answers `looptime stall: ms=<ms>`, and the time counts from just before that line. The stall is a busy wait, `intp_looptime_stall()` in `main.cpp`, with interrupts on and the task watchdog not reset, so a stall longer than T (2 s) restarts the board. During it only the zero-length USB packet is serviced (`usb_zlp.h`), so the answer line reaches the host. Out of range, the answer is `looptime stall: refused ms=<ms> max=10000` and nothing stalls. A pass with a stall has the cause `stall`. `intp_looptime_stall` is an `extern "C"` symbol in this image only, for a shared/tools R20 row (spec 9, C2b). |
+| `looptime` | **Measurement image, never released.** The bridge with its passes timed (`INTP_LOOP_TIME`), the basis for spec 2.3's watchdog time T (the charge-interposer reviewer, 2026-12-02). Keeps serial. Its changes to what the bridge prints are these lines. At boot, right after the task watchdog line and before the bridge starts, `looptime reset: reason=<n> <name>`: `<n>` is `esp_reset_reason()` as a number and `<name>` its `esp_reset_reason_t` name in ESP-IDF v5.4.2's `esp_system.h` (`unnamed` for a value it does not list), for spec 9's "Bridge watchdog" ("with a task watchdog reset reason"; the charge-interposer reviewer, 2026-12-05), since ESP-IDF's own log lines are compiled out (8.3). A task watchdog restart gives `reason=6 ESP_RST_TASK_WDT`: ESP-IDF v5.4.2 stores the hint at `components/esp_system/task_wdt/task_wdt.c:376`, the panic handler keeps it and restarts (`panic.c:439-456`), and the next boot's software CPU reset (rst:0xc) takes it (`port/soc/esp32s3/reset_reason.c:23-29`). Then `looptime build: setup_us=<us> cost_ns=<ns> (per pass, 1000 passes)` at the end of `setup()`, then once a second `looptime t=<ms> n=<passes> pass_us=<us> cause=<c> gap_us=<us> gap_cause=<c> boot_pass_us=<us> boot_cause=<c> boot_gap_us=<us> boot_gap_cause=<c> setup_us=<us> cost_ns=<ns> forced=<n> armed=<n>`. `pass` is `loop()` from entry to return, `gap` from one entry to the next (what a watchdog fed once per pass sees); `n`, `pass_us` and `gap_us` are since the previous line, `boot_*` since boot; `setup_us` is `setup()`, the power-up window included; `cost_ns` is the timing's own cost per pass, measured on the board at boot. `<c>` is `loop_time.h`'s causes joined by `+` (`vbusoff`, `cbusoff`, `listen`, `normal`, `fallback`, `refused`, `drain`, `events`, `diag`, `status`, `print`, `forced`, `stall`), or `-`. The clock is `esp_timer_get_time()`, 1 us resolution. It sets shared/twai_port's test-only switch `TWAI_PORT_FORCE_FALLBACK` (T20): the serial command `F<n>`, then Enter, arms the next n switches of the vehicle port to listen-only to fall back, `F0` disarms, and the board answers `looptime force: armed=<n>`. `forced` is the forced fallbacks since boot, counted apart from `switch_fallbacks`, and `armed` the armings left. The serial command `S<ms>`, then Enter, is spec 9's "Bridge watchdog" test (user, 2026-12-04). It stalls the pass that reads it for `<ms>` milliseconds, 1 to 10,000: the board first answers `looptime stall: ms=<ms>`, and the time counts from just before that line. The stall is a busy wait, `intp_looptime_stall()` in `main.cpp`, with interrupts on and the task watchdog not reset, so a stall longer than T (2 s) restarts the board. The answer line reaches the host during it: the console's feed, a timer on CPU0, sends it (`board_io.h`). Out of range, the answer is `looptime stall: refused ms=<ms> max=10000` and nothing stalls. A pass with a stall has the cause `stall`. `intp_looptime_stall` is an `extern "C"` symbol in this image only, for a shared/tools R20 row (spec 9, C2b). |
 
 The SLCAN transmitter on CAN1, a sixth variant `slcan` until 2026-11-13, is
 no longer built here: it is test equipment, and its source is
@@ -101,12 +102,12 @@ builds are ESP-IDF's `CONFIG_APP_REPRODUCIBLE_BUILD`, on in `sdkconfig`
 **No release build is made while the port is under way** (spec 8.2; port
 plan goal 21): everything below is a bench or dev build (shared/tools R14).
 
-`ARDUINO_USB_CDC_ON_BOOT=1` and `ARDUINO_USB_MODE=1` are set on the Arduino
-component and on `main` in every variant (`CMakeLists.txt`,
-`main/CMakeLists.txt`), and they are not optional: arduino-esp32 has no
-Kconfig option for either, and without CDC on boot Arduino `Serial` is UART0
-on GPIO43/44 -- pins with nothing attached on this board. Every
-`Serial.printf` is then lost and the board looks like it crashed on boot.
+**The serial console is the S3's USB Serial/JTAG** (`main/board_io.h`),
+never UART0: UART0 is GPIO43/44, pins with nothing attached on this board,
+so output there is lost and the board looks like it crashed on boot (the
+2026-09-10 silence, under Arduino before `ARDUINO_USB_CDC_ON_BOOT=1`).
+ESP-IDF's own console stays UART0 primary with USB Serial/JTAG secondary
+(`sdkconfig`), so a panic report still reaches USB.
 
 **Build from PowerShell, never Git Bash** (`idf_tools.py` refuses under
 `MSYSTEM`), in a shell exported for this project's ESP-IDF. The install, its
@@ -201,6 +202,11 @@ bytes used in every variant.
 | `witness` | 311,282 | 168,324 | 66,776 | 82,035 (24.0 %) |
 | `selftest` | 300,698 | 160,300 | 64,292 | 69,871 (20.44 %) |
 | `diag` | 301,306 | 160,484 | 64,716 | 69,879 (20.45 %) |
+
+With no Arduino component (2026-12-05, dev builds through `vtrux_tools.py
+build`), the images are, in bytes: `bridge` 279,120, `witness` 281,680,
+`truck` 256,464, `selftest` 268,080, `diag` 268,608, `s3probe` 273,856 and
+`looptime` 282,464.
 
 **After flashing, confirm what is actually on the board rather than assuming.**
 `0x7F7` B0-B3 carries the first four bytes of the image's ELF SHA-256, as a
@@ -739,63 +745,81 @@ formatting block is `#ifdef`-ed out with it. The calls are removed at compile
 time rather than guarded at run time, so there is no CDC write left for an
 attached-but-not-reading USB host to block the bridge loop on.
 
-The bench and bring-up builds keep their prints and bound the block instead:
-`INTP_SERIAL_BEGIN` sets the CDC TX timeout to `INTP_CDC_TX_TIMEOUT_MS`,
-1 ms, so output a host is not reading is dropped rather than held (spec 8.3,
-user 2026-10-14). `diag` and `selftest` set the same value beside their
-own `Serial.begin()`.
+The bench and bring-up builds keep their prints, and their console never
+waits (`main/board_io.h`; spec 9, "no Arduino", 2026-12-05). It is the
+S3's USB Serial/JTAG at register level, with its own TX ring and a feed, a
+periodic `esp_timer` every 0.5 ms on CPU0. Output is kept per line, and
+each line goes whole into the ring, or is dropped whole when no host reads
+or the ring has no room. The feed moves the ring to the FIFO one packet
+per tick. A host that leaves a packet in the FIFO for 1.4 ms has stopped
+reading: the feed drops the whole ring, at most 2 ms after the host's last
+read, and every later line is dropped as it is printed. When a host takes
+the packet that waited, the feed drops the ring again before it sends
+anything, so nothing printed while no host reads reaches a host that opens
+later. The bridge loop never waits. That meets 8.3's "output a host is not
+reading is dropped rather than held, after at most 2 ms once each time a
+host stops reading" with no wait at all. `diag` and `selftest` use the same
+console, so their lines printed before a host reads are dropped too.
 
-**The setting is 1 and 8.3's bound is 2 ms** (`6505ded27e460190`), and they
-are different numbers. The macro is what `setTxTimeoutMs()` gets, and in
-that loop the timeout doubles as the retry counter, so 1 buys exactly one
-pass; 2 ms is what the spec allows the episode that one pass produces, after
-E10 measured it at more than a millisecond (below). **Do not raise the macro
-to 2 to match the bound** -- nothing asks for a second pass. **And 1 and not
-0**: 0 makes the counter wrap on a `uint32_t` so the write never returns at
-all -- the comment at `INTP_CDC_TX_TIMEOUT_MS` in `main.cpp` has the
-mechanism and the measurement it came from.
+**Not ESP-IDF's driver** (the charge-interposer reviewer's send-back,
+2026-12-05). From 5dfdf3b6 the console was ESP-IDF's driver, whose TX ring
+keeps what a host does not read and has no call to empty it. Run
+`bench_pair3_04c156e0` (check `usb-host-bridge-cycles`) got a line printed
+about 135 s before the host opened the port. **What a host that stopped
+can still get:** the probe, a zero-length packet that no host shows to its
+reader, or at most one packet (64 bytes) handed to the FIFO within one tick
+after the host's last read. The feed hands data to the FIFO only in the
+tick that saw the host take the packet before it, and after an idle time
+sends the probe first. The S3's serial FIFO has no reset bit
+(`soc/esp32s3/register/soc/usb_serial_jtag_struct.h`: the FIFO resets in
+`jfifo_st` are the JTAG FIFOs').
 
-**And the TX ring is sized, which the 1 ms timeout made necessary** (spec
-8.3, reviewer 2026-10-14, found on the bench in step 4 item 2). 8.3 lets
-output be dropped for a host that is **not** reading; a host that **is**
-reading must get every line, and it was not: 42 of 1,250 lines were cut
-mid-line, tail and newline missing, with `run_scenario`'s tap reading
-throughout. 33 inside the first line of the 5 s status block, 223-257 B from
-its start, and 9 in the `charger tx:` line at 468-504 B. E8's `6b54c67d`,
-before the 1 ms timeout, has **0 splices in 211 complete blocks**.
+**The held packet: spec 8.3's one exception** (user, 2026-12-06; the
+charge-interposer reviewer's send-back of a8e2593c: run
+`bench_pair_f8de242a`, check `usb-lines`, got 64 bytes of a diag line from
+before a 300 s stop, with the next line glued to it). The S3 cannot drop a
+packet already in its serial IN endpoint (EP1) without a reset of the whole
+USB device, which takes the device off the host's bus. The comment in
+`main/board_io.cpp`, at the host's return, names the registers. So the host
+reads that packet first when it reads again. Before the next data the feed
+sends a line break, `\n` alone, never `\r\n`: the bridge's lines end in a
+bare LF, and 8.3 keeps them unchanged in format (the charge-interposer
+reviewer, 2026-12-06). The fragment is then a line of its own and the line after it is whole. If
+the last byte sent was already `\n`, no break is sent.
 
-The cause is the ring, and the timeout is what made it fatal. `begin()`
-creates the TX ring at 256 B (`HWCDC.cpp:315`) and a status block is
-430-515 B, written in one pass while USB-Serial/JTAG drains 64 B per IN
-token -- so the ring **must** fill part-way through however fast the host
-reads. `HWCDC::write()` then finds no free space and calls
-`xRingbufferSend()` for 0 bytes, which on a `RINGBUF_TYPE_BYTEBUF` returns
-`pdTRUE` without copying (the same fact that makes a 0 ms timeout hang), so
-the pass makes no progress, `tries` goes 1 -> 0, `connected` latches false
-and the rest of the line goes to `flushTXBuffer()`. The 256 B and ~500 B
-clusters are the ring filling once and twice. At the old 100 ms default that
-same pass cost one `delay(1)` and the next pass made progress, which
-**resets** `tries` (`HWCDC.cpp:473`) -- so a reading host never reached 0,
-which is why E8 shows none of it.
+**Before, under the Arduino core** (port step 2a until 2026-12-05), the
+console was Arduino's HWCDC with `setTxTimeoutMs(1)`, which waited up to
+1 ms once each time a host stopped reading and could cut a line. E10
+measured that episode at +0.850 to +1.223 ms, which is why 8.3's bound is
+2 ms (`6505ded27e460190`). The mechanism and its measurements are in git
+history at the comment `INTP_CDC_TX_TIMEOUT_MS` in `main/main.cpp`.
 
-`INTP_CDC_TX_RING_BYTES` is 2048, set with `setTxBufferSize()` **before**
-`begin()`, which is what makes it stick: `begin()` creates a ring only
-`if (tx_ring_buf == NULL)`, so an existing one is left alone and nothing
-buffered is discarded, while calling it afterwards would delete the ring
-`begin()` had just made. `diag` and `selftest` do the same beside their
-own `Serial.begin()`.
+**The TX ring is 2048 B, so a reading host gets every line** (spec 8.3,
+reviewer 2026-10-14, found on the bench in step 4 item 2). Under HWCDC at
+its default 256 B ring, 42 of 1,250 lines were cut mid-line with
+`run_scenario`'s tap reading throughout, because a status block of
+430-515 B is written in one pass while USB-Serial/JTAG drains 64 B per IN
+token. `INTP_CDC_TX_RING_BYTES` is 2048, and `diag` and `selftest` use the
+same size. **Why 2048 and not the ~11 KB the worst case would need.** One
+pass fits with room -- 515 B of status block, ~140 B of diag line, and an
+event line is at most ~154 B. `MAX_EVENTS` is 64, so a pathological pass
+could still overrun it and drop its later lines whole; this bounds the
+realistic pass and does not prove the pathological one. A ring large
+enough for 64 events would hold **minutes** of output for a host that had
+stopped reading, and the tester's 8.3 method scores a stop only when a hole
+appears in the board's own `t=` sequence -- so it would lengthen the
+buffer-fill times E10 measured and could stop a hole appearing at all. The
+witness build's dump (about 11 KB in one pass) is such a pass: its first
+lines, the reconciliation and the order counts, fit, and its later entry
+lines are dropped whole. From 2026-12-05 the ring is dropped when a host
+stops reading, so its size no longer sets what a stopped host is left; it
+sets what one pass can print.
 
-**Why 2048 and not the ~11 KB the worst case would need.** One pass fits
-with room -- 515 B of status block, ~140 B of diag line, and an event line
-is at most ~154 B. `MAX_EVENTS` is 64, so a pathological pass could still
-overrun it and splice exactly as it does today; this bounds the realistic
-pass and does not prove the pathological one. A ring large enough for 64
-events would hold **minutes** of output for a host that had stopped reading,
-and the tester's 8.3 method scores a stop only when a hole appears in the
-board's own `t=` sequence -- so it would lengthen the buffer-fill times E10
-measured and could stop a hole appearing at all. `tx_timeout_ms` is
-unchanged at 1, so what E10 measured for a host that is not reading is
-unchanged.
+**The zero-length USB packet** after each burst, without which a line whose
+last packet is a full 64 bytes stays in the host's buffer until the board
+sends more, is the feed's: when the host has taken a full packet and the
+ring is empty. Under HWCDC, `main/usb_zlp.h` sent it (the charge-interposer
+reviewer, 2026-11-28).
 
 Verified from the PlatformIO images, not the source (2026-10-03; the
 PlatformIO environment `esp32-can-x2` is today's `bridge` variant):
@@ -920,9 +944,9 @@ LISTEN-ONLY` line inside `applyVehicleMode()`, which is inside the measured
 window -- and the published fields localise it without reading the source,
 because `round=` and `switch=` are normal on those boots and `drained=0`,
 which leaves that print as the only code in the span. Spec 8.3 now forbids
-the wait and `INTP_CDC_TX_TIMEOUT_MS` sets the timeout to 1 ms on every
-serial-enabled build -- the setting stays 1 although the bound is now 2 ms,
-see above. **E10 settled it on silicon and the figures above do hold whether
+the wait. Under Arduino `INTP_CDC_TX_TIMEOUT_MS` set the timeout to 1 ms on
+every serial-enabled build, against a bound of 2 ms; from 2026-12-05 the
+console does not wait at all (above). **E10 settled it on silicon and the figures above do hold whether
 or not a host is reading** (`charge-interposer-test-evidence.md`, 8.3).
 Three sets, and they are not interchangeable:
 

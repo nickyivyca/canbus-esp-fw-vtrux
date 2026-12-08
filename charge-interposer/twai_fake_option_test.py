@@ -146,10 +146,15 @@ WITNESS_OBJS = ("twai_port.o", "twai_port_ll.o", "can_port.o",
 PORT_TESTS = ("test_canport_contract", "test_event_layout", "test_l2_bridge",
               "test_order_witness")
 # each test's -D flags (none for the rest)
+# (test_event_layout's -DHOST_SERIAL_CAPTURE=1 retired with Arduino.h, the
+# Arduino removal, spec 9: it reads board_io_host.cpp's capture)
 TEST_DEFS = {"test_l2_bridge": ("-DINTP_NO_SERIAL=1",),
-             "test_event_layout": ("-DHOST_SERIAL_CAPTURE=1",),
              "test_order_witness": ("-DMCP2515_PORT_ORDER_WITNESS=1",)}
-RETIRED = ("twai_fake.h", "twai_fake.cpp", "driver/twai.h")
+# Retired stand-ins, which must not be in the folder the tests are built
+# from: our own TWAI fake (port step 2b), and the Arduino shim and its USB
+# Serial/JTAG HAL stand-in (the Arduino removal, spec 9, 2026-12-05)
+RETIRED = ("twai_fake.h", "twai_fake.cpp", "driver/twai.h", "Arduino.h",
+           "hal/usb_serial_jtag_ll.h")
 
 
 def bash():
@@ -202,7 +207,7 @@ done
   printf 'CALL\t%s' "$tool"
   for a in "$@"; do printf '\t%s' "$a"; done
   printf '\n'
-  for f in twai_fake.h twai_fake.cpp driver/twai.h test_l2_bridge.cpp; do
+  for f in twai_fake.h twai_fake.cpp driver/twai.h Arduino.h hal/usb_serial_jtag_ll.h test_l2_bridge.cpp; do
     if [ -e "$first/$f" ]; then printf 'HAS\t%s\n' "$f"; else printf 'NO\t%s\n' "$f"; fi
   done
   f="../../firmware/main/main.cpp"
@@ -1035,9 +1040,10 @@ MUTANTS = [
      '      HB_T_DEFS+=(-DINTP_NO_SERIAL=1)\n',
      '      HB_T_OBJS+=("${port_objs[@]}")\n      HB_T_DEFS+=(-DINTP_NO_SERIAL=1)\n'),
     ("l2_build.sh", "the event layout without the diag objects",
-     '      HB_T_OBJS+=("${port_objs[@]}" "${diag_objs[@]}")\n'
-     '      HB_T_DEFS+=(-DHOST_SERIAL_CAPTURE=1)\n',
-     '      HB_T_OBJS+=("${port_objs[@]}")\n      HB_T_DEFS+=(-DHOST_SERIAL_CAPTURE=1)\n'),
+     '      HB_T_SRCS+=("${ports[@]}" "$fw/machine.cpp")\n'
+     '      HB_T_OBJS+=("${port_objs[@]}" "${diag_objs[@]}")\n',
+     '      HB_T_SRCS+=("${ports[@]}" "$fw/machine.cpp")\n'
+     '      HB_T_OBJS+=("${port_objs[@]}")\n'),
     ("l2_build.sh", "can_port from beside twai_port when pinned",
      '      HB_CP="$(python3 "$pin" where shared/can_port)" || {',
      '      HB_CP="$HB_TP/../can_port" || {'),
@@ -1147,8 +1153,11 @@ MUTANTS = [
      '"$obj/mcp2515_port.o" "$obj/mcp2515_port_restart.o")'),
     ("l2_build.sh", "the witness test without its switch",
      "      HB_T_DEFS+=(-DMCP2515_PORT_ORDER_WITNESS=1)\n", ""),
-    ("l2_build.sh", "the event layout without the capturing Serial",
-     "      HB_T_DEFS+=(-DHOST_SERIAL_CAPTURE=1)\n", ""),
+    # the Arduino shim's capture switch, retired with Arduino.h (spec 9)
+    ("l2_build.sh", "the event layout with the retired capture switch",
+     '      HB_T_OBJS+=("${port_objs[@]}" "${diag_objs[@]}")\n      ;;\n',
+     '      HB_T_OBJS+=("${port_objs[@]}" "${diag_objs[@]}")\n'
+     '      HB_T_DEFS+=(-DHOST_SERIAL_CAPTURE=1)\n      ;;\n'),
 ]
 
 
