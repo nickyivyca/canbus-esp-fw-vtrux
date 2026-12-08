@@ -41,10 +41,13 @@ band line says where it comes from:
       min..max; the values after the ramp exactly 0.0 and 2.9 A; each
       value's median dwell inside the captures' interquartile range, every
       dwell inside their min..max.
-  B4  after a source-3 edge: a retry to 12, its time from the flow drop, the
-      next edge out of 12 from the drop, its source 14, the retry's length:
-      the captures' min..max +/- TOL_S (Q3 open: a retry after every
-      internal fault, or by the drop's timing).
+  B4  after a source-3 edge: a retry to 12, its time from the fault edge
+      (the reviewer's Q-B4 answer (b), 2026-12-08: the retry's timing is
+      the charger's; its time from the flow drop is recorded only, since
+      the VCU's reaction sets it and spec 9 bands that), the next edge out
+      of 12 from the drop, its source 14, the retry's length: the captures'
+      min..max +/- TOL_S (Q3 open: a retry after every internal fault, or
+      by the drop's timing).
 TOL_S is one period of the 100 ms frames those figures are read from (the
 BMS pages and the charger's status page).
 
@@ -76,7 +79,7 @@ RULES = {k: True for k in (
     "b2b_reset", "b2b_drop", "b2b_back",
     "b3_ramp_start", "b3_ramp_s", "b3_steps", "b3_values",
     "b3_dwell_median", "b3_dwell_range",
-    "b4_retry", "b4_retry_from_drop", "b4_next_edge", "b4_next_src",
+    "b4_retry", "b4_retry_from_edge", "b4_next_edge", "b4_next_src",
     "b4_retry_s",
 )}
 
@@ -84,6 +87,7 @@ RULES = {k: True for k in (
 class Verdicts(object):
     def __init__(self):
         self.ok, self.fail, self.void, self.rec = [], [], [], []
+        self.fail_rules = []      # the rule of each FAIL line, in order
 
     def band(self, rule, what, x, lo, hi, src):
         """x inside [lo, hi] -> ok, else FAIL (RULES[rule] off: never FAIL)."""
@@ -93,6 +97,7 @@ class Verdicts(object):
             self.ok.append(line)
         elif RULES[rule]:
             self.fail.append(line)
+            self.fail_rules.append(rule)
         else:
             self.ok.append(line)
 
@@ -101,6 +106,7 @@ class Verdicts(object):
             self.ok.append(line)
         else:
             self.fail.append(line)
+            self.fail_rules.append(rule)
 
     def premise(self, cond, line):
         if not cond and RULES["premise"]:
@@ -275,9 +281,17 @@ def judge_b4(rows, ref):
            "back to 12 before the next edge (the retry): %s (the captures: %d "
            "of %d source-3 edges)" % ("yes" if row["retry"] else "no",
                                       s["retries"], s["source3_edges"]))
+    # the retry timed from the fault edge: its timing is the charger's (the
+    # reviewer's Q-B4 answer (b), 2026-12-08); the time from the flow drop
+    # is set by the VCU's reaction, which spec 9 bands, so it is recorded
+    rows4 = [r for c in ref["captures"].values() if "B4" in c["for"]
+             for r in c["charger_retries"]]
+    lo, hi = _rng([r["retry_from_edge_s"] for r in rows4])
+    v.band("b4_retry_from_edge", "retry after the fault edge (s)",
+           row["retry_from_edge_s"], lo - TOL_S, hi + TOL_S,
+           "the %d retry captures' %s..%s +/- %s"
+           % (s["retries"], lo, hi, TOL_S))
     for rule, what, key, ref_key in (
-            ("b4_retry_from_drop", "retry after the flow drop (s)",
-             "retry_from_drop_s", "retry_from_drop_s"),
             ("b4_next_edge", "next edge out of 12 after the drop (s)",
              "next_edge_from_drop_s", "next_edge_from_drop_s"),
             ("b4_retry_s", "the retry's time in 12 (s)", "retry_s", "retry_s")):
@@ -288,8 +302,11 @@ def judge_b4(rows, ref):
            "the next edge's shutdownSource %s (the captures: 14 after every "
            "retry, %d of %d)" % (row["next_src"], s["retry_then_source14"],
                                  s["retries"]))
-    v.rec.append("flow drop %s s after the edge (recorded; the VCU's reaction "
-                 "is spec 9's)" % row["drop_from_edge_s"])
+    lo, hi = _rng(s["retry_from_drop_s"])
+    v.rec.append("flow drop %s s after the edge, the retry %s s after the drop "
+                 "(the captures: %s..%s; recorded: the VCU's reaction is spec "
+                 "9's)" % (row["drop_from_edge_s"], row["retry_from_drop_s"],
+                           lo, hi))
     return v
 
 

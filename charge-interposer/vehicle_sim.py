@@ -337,7 +337,7 @@ class VCU(object):
 
     def __init__(self, evap=False, cutoff_ilim_delay=155.0, seed=7,
                  hold_max_s=0.0, start_soc=50.0, startup_transient=False,
-                 transient_hold_s=TRANSIENT_HOLD_S, hold_dither=False,
+                 transient_hold_s=None, hold_dither=False,
                  dwells=None):
         self.evap = evap
         # Spec 12 "9.1" models (off by default, see TRANSIENT_DELAY_S and
@@ -345,6 +345,7 @@ class VCU(object):
         # start. B3: the ramp and the 0 / 2.9 A dither in the hold after the
         # cutoff, in place of the walk to I_FLOOR.
         self.startup_transient = startup_transient
+        # None: TRANSIENT_HOLD_S, read when the hold runs (a mutant changes it)
         self.transient_hold_s = transient_hold_s
         self.start_t = None          # sim time of this session's CHARGER
         self.transient = None        # None, "due", "held" or "done"
@@ -418,15 +419,16 @@ class VCU(object):
                                         or self.mode != P.MODE_CHARGER):
             self.transient = "done"      # the cutoff (or a stimulus) came first
             return
+        hold_s = (TRANSIENT_HOLD_S if self.transient_hold_s is None
+                  else self.transient_hold_s)
         if self.transient == "due" and t - self.start_t >= TRANSIENT_DELAY_S:
             self.transient = "held"
             self.transient_lp_t = t
             self.mode = P.MODE_LOW_POWER
             self._burst(P.enc_master(self.flow, P.MODE_LOW_POWER))
             log.info("VCU: start-up transient, CHARGER_LOW_POWER at t=%.2fs "
-                     "for %.1f s", t, self.transient_hold_s)
-        elif (self.transient == "held"
-              and t - self.transient_lp_t >= self.transient_hold_s):
+                     "for %.1f s", t, hold_s)
+        elif self.transient == "held" and t - self.transient_lp_t >= hold_s:
             self.transient = "done"
             self.mode = P.MODE_CHARGER
             self._burst(P.enc_master(self.flow, P.MODE_CHARGER))
@@ -1068,7 +1070,7 @@ def run_model(args, b, phys):
     vcu = VCU(evap=args.evap, cutoff_ilim_delay=args.cutoff_ilim_delay,
               hold_max_s=args.hold_max_s, start_soc=args.soc,
               startup_transient=args.startup_transient,
-              transient_hold_s=args.transient_hold_s,
+              transient_hold_s=args.transient_hold_s,   # None: the default
               hold_dither=args.hold_dither)
     vcu.no_standby = args.no_standby_on_unplug
     vcu.restart_on_replug = args.restart_on_replug
@@ -1363,10 +1365,9 @@ def main():
                          "commands Low Power %.2f s after CHARGER, holds it "
                          "--transient-hold-s, then commands CHARGER again"
                          % TRANSIENT_DELAY_S)
-    ap.add_argument("--transient-hold-s", type=float,
-                    default=TRANSIENT_HOLD_S,
-                    help="B1's hold (default %(default)s s; the captures "
-                         "63.20-63.65 s and 71.59-71.71 s)")
+    ap.add_argument("--transient-hold-s", type=float, default=None,
+                    help="B1's hold (default %.1f s; the captures "
+                         "63.20-63.65 s and 71.59-71.71 s)" % TRANSIENT_HOLD_S)
     ap.add_argument("--hold-dither", action="store_true",
                     help="spec 12 9.1 (B3): in the hold after the cutoff, "
                          "the setpoint holds %.2f A, ramps through %s A from "

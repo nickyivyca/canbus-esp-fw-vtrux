@@ -437,6 +437,9 @@ def syn_ref():
                                             {"soc0_s": 1.04, "soc_offset": 20.0}]},
             "h": {"for": ["B3"], "hold_dither": [hold]},
             # 3 flow drops: 2 resets; the BMS stopped 0.5 s after the third
+            "e": {"for": ["B4"], "charger_retries": [
+                {"retry_from_edge_s": 1.2}, {"retry_from_edge_s": 0.8},
+                {"retry_from_edge_s": None}]},
             "r": {"for": ["B2b"], "bms_resets": [
                 {"bms_until_s": 3.5, "reset": True},
                 {"bms_until_s": 3.6, "reset": True},
@@ -454,7 +457,9 @@ GOOD = {
     "B3": {"ramp_start_s": 158.0, "ramp_s": 21.5, "ramp_steps": [1.5, 2.9, 3.0],
            "values": [0.0, 2.9],
            "dwells": {"0.00": [2.0, 2.0, 2.5], "2.90": [9.0, 9.5, 9.0]}},
-    "B4": {"retry": True, "retry_from_drop_s": 0.5, "next_edge_from_drop_s": 1.05,
+    # retry_from_drop_s 2.0 is outside the captures' range: recorded only
+    "B4": {"retry": True, "retry_from_edge_s": 1.2, "retry_from_drop_s": 2.0,
+           "next_edge_from_drop_s": 1.05,
            "retry_s": 0.5, "next_src": 14, "drop_from_edge_s": 0.6},
 }
 
@@ -477,7 +482,8 @@ BAD = {
            ("b3_dwell_range", {"dwells": {"0.00": [2.0, 2.0, 2.0, 10.0],
                                           "2.90": [9.0]}})],
     "B4": [("b4_retry", {"retry": False}),
-           ("b4_retry_from_drop", {"retry_from_drop_s": 0.9}),
+           ("b4_retry_from_edge", {"retry_from_edge_s": 1.9}),
+           ("b4_retry_from_edge", {"retry_from_edge_s": None}),
            ("b4_next_edge", {"next_edge_from_drop_s": 0.5}),
            ("b4_retry_s", {"retry_s": 1.5}), ("b4_next_src", {"next_src": 3})],
 }
@@ -729,6 +735,38 @@ def test_model_b4():
     assert rows and not rows[0]["retry"], rows
 
 
+def test_mutations_runner():
+    """sim_fidelity_mutations.py: a mutant is caught only on a band the
+    control passes (not on the control's own FAIL), a VOID run survives;
+    end to end on B2a, a mutant that changes nothing survives and "no stale
+    SoC" is caught, with a passing control. Can-fail: new_band_only,
+    void_survives."""
+    import sim_fidelity_check as CK
+    import sim_fidelity_mutations as MU
+
+    def verd(fails=(), void=()):
+        v = CK.Verdicts()
+        v.fail_rules = list(fails)
+        v.fail = ["x"] * len(fails)
+        v.void = list(void)
+        return v
+    assert MU.caught(verd(), verd(["b1_delay"]))[0]
+    assert not MU.caught(verd(["b4_x"]), verd(["b4_x"]))[0]
+    assert MU.caught(verd(["b4_x"]), verd(["b4_x", "b4_y"]))[0]
+    assert not MU.caught(verd(), verd(void=["no event"]))[0]
+    assert not MU.caught(verd(), verd())[0]
+    ref, probs = CK.load_ref()
+    assert not probs, probs
+    noop = ("B2a", "nothing changed", lambda: (lambda: None))
+    real = next(m for m in MU.MUTANTS if m[:2] == ("B2a", "no stale SoC"))
+    bad_ctrl, survived = MU.run(["B2a"], ref, mutants=[noop, real],
+                                out=lambda *a: None)
+    assert bad_ctrl == [] and survived == ["B2a nothing changed"], \
+        (bad_ctrl, survived)
+    import vehicle_sim as VS
+    assert VS.WAKE_SOC_S == 1.03, VS.WAKE_SOC_S      # put back after the run
+
+
 def test_model_cli():
     """Each model's switch is on the sims' command lines, and --help
     renders (a bare % in a help text breaks it)."""
@@ -753,7 +791,7 @@ TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_summary, test_established, test_judge_b1, test_judge_b2a,
          test_judge_b2b, test_judge_b3, test_judge_b4, test_report_exit,
          test_loop, test_model_b1, test_model_b2a, test_model_b2b,
-         test_model_b3, test_model_b4, test_model_cli]
+         test_model_b3, test_model_b4, test_model_cli, test_mutations_runner]
 
 
 def _sf(name):
@@ -779,6 +817,12 @@ def _ck(name):
 def _lp(name):
     return (lambda: LP.RULES.__setitem__(name, False),
             lambda: LP.RULES.__setitem__(name, True), "loop " + name)
+
+
+def _mu(name):
+    import sim_fidelity_mutations as MU
+    return (lambda: MU.RULES.__setitem__(name, False),
+            lambda: MU.RULES.__setitem__(name, True), "mutations " + name)
 
 
 def _const(module, name, value):
@@ -821,6 +865,8 @@ MUTANTS = [
     (_const("vehicle_sim", "RESET_AFTER_DROP_S", 3.0), test_model_b2b),
     (_const("vehicle_sim", "HOLD_RAMP_PAGES", 20), test_model_b3),
     (_const("charger_sim", "RETRY_AFTER_S", 0.4), test_model_b4),
+    (_mu("new_band_only"), test_mutations_runner),
+    (_mu("void_survives"), test_mutations_runner),
 ]
 
 

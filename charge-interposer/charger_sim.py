@@ -112,6 +112,7 @@ PHYS_PERIOD = 0.020              # physics-link update interval, simulated s
 # a retry after every internal fault, or by the flow drop's timing).
 RETRY_AFTER_S = 1.2
 RETRY_S = 0.4
+RETRY_THEN_SRC = 14            # the source of the edge that ends the retry
 
 
 
@@ -478,9 +479,11 @@ class Charger(object):
             if retry and RETRY_AFTER_S <= age + 1e-6 < RETRY_AFTER_S + RETRY_S:
                 self.state = P.CHG_STATE_CHARGING
                 self.shutdown_source = 3
+            elif retry and age + 1e-6 >= RETRY_AFTER_S + RETRY_S:
+                self.shutdown_source = RETRY_THEN_SRC
+                self.state = P.CHG_STATE_FAULT
             else:
-                if (self.mode == P.MODE_STANDBY or self.shutdown_source == 14
-                        or (retry and age + 1e-6 >= RETRY_AFTER_S + RETRY_S)):
+                if self.mode == P.MODE_STANDBY or self.shutdown_source == 14:
                     self.shutdown_source = 14
                 else:
                     self.shutdown_source = 3

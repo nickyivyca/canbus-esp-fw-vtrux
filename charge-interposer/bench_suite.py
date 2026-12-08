@@ -241,6 +241,8 @@ HARNESS_PY_TESTS = [
     # 2026-12-08, spec 12 "9.1": the simulator fidelity measures and the
     # extractor's pins (the reviewer's design acceptance, step (1))
     "sim_fidelity_test.py",
+    # step (4): each simulator mutant must FAIL its m-fidelity check
+    "sim_fidelity_mutations.py",
 ]
 # The ones of those also run with --can-fail, as <name>-canfail. One list
 # for the harness suite and accept_adapter's catalogue, so they can't drift.
@@ -521,19 +523,10 @@ RETIRED_2A = (
     "build_check / digest_recheck_check family went with Part B "
     "(reviewer 2026-11-03, Q3); the IDF builds are 2a acceptance (h)")
 
-# Spec 12 9.1 step (3): the models are in, and four of the five fid- checks
-# pass on them. fid-charger-retry stays a KNOWN-FAIL: the charger's retry
-# comes 1.2 s after its fault edge, as in 15 of the 16 captures, but the
-# simulated VCU drops the flow 0.45 s after the edge (spec 9's reaction to
-# source 3), earlier than the 16 retry captures' 0.55-0.66 s, so the retry
-# is 0.75 s after the drop against the band's 0.748 s. A question to the
-# charge-interposer reviewer (tester, 2026-12-08).
-EMULATED_KNOWN_FAILS = [
-    KnownFail("m-fidelity/fid-charger-retry",
-              "spec 12 9.1 step (3): the retry is 0.75 s after the simulated "
-              "VCU's flow drop (spec 9's 0.45 s reaction to source 3), the "
-              "band ends at 0.748 s; question to the charge-interposer "
-              "reviewer (tester, 2026-12-08)")]
+# Spec 12 9.1 step (3): the models are in and the five fid- checks pass on
+# them, so none is a KNOWN-FAIL (fid-charger-retry judges the retry from
+# the fault edge: the charge-interposer reviewer's Q-B4 answer, 2026-12-08).
+EMULATED_KNOWN_FAILS = []
 # l2.bridge-ok-veh-failed's KNOWN-FAIL went on 2026-12-05 (tester, item C of
 # the charge-interposer reviewer's batch of 2026-12-04): spec 8.2 since the
 # user's change of 2026-12-04 counts every frame the vehicle-side controller

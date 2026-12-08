@@ -973,7 +973,9 @@ def test_suites():
     #      12 "9.1", the reviewer's design acceptance, 2026-12-08, step (1))
     # 390: group m-fidelity, spec 12 "9.1"'s five fid- checks and
     #      fid-reference (step (2); test_fidelity_checks)
-    assert len(seen) == 390, "checks across the suites: %d" % len(seen)
+    # 391: the harness suite's sim_fidelity_mutations.py, the sim mutants
+    #      (step (4); test_fidelity_checks)
+    assert len(seen) == 391, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -3379,8 +3381,9 @@ def test_fidelity_checks():
     fid-bms-reset B2b, fid-hold-dither B3, fid-charger-retry B4, each
     running sim_fidelity_check.py <behaviour>, build class, script_judge;
     then fid-reference, sim_fidelity_ref.py --check. Step (3), the models
-    (2026-12-08): only fid-charger-retry is a KNOWN-FAIL, naming the
-    question to the reviewer; the other four and fid-reference are not."""
+    (2026-12-08): none of them is a KNOWN-FAIL. Step (4): the sim mutants,
+    sim_fidelity_mutations.py, are a harness test, run by the harness
+    suite (HARNESS_MARKS keeps mutation runs out of the emulated suite)."""
     s = _settings()
     e = B.emulated(s)
     names = [g.name for g in e.groups]
@@ -3393,11 +3396,14 @@ def test_fidelity_checks():
     got = [(c.id, c.argv) for c in g.checks]
     assert got == [(cid, ["sim_fidelity_check.py", beh]) for cid, beh in want] + \
         [("fid-reference", ["sim_fidelity_ref.py", "--check"])], got
+    # step (4)'s sim mutants: a harness test, in the harness suite
+    hc = [(c.id, c.argv) for g in B.harness(s).groups for c in g.checks
+          if not c.skip and c.argv[:1] == ["sim_fidelity_mutations.py"]]
+    assert hc == [("sim-fidelity-mutations", ["sim_fidelity_mutations.py"])], hc
     assert all(c.cls == "build" and c.judge is B.script_judge and not c.skip
                and c.python for c in g.checks), [(c.id, c.cls) for c in g.checks]
     kf = {k.id: k.ref for k in e.known_fails if k.id.startswith("m-fidelity/")}
-    assert sorted(kf) == ["m-fidelity/fid-charger-retry"], sorted(kf)
-    assert all("step (3)" in r and "question" in r for r in kf.values()), kf
+    assert not kf, sorted(kf)
 
 
 def _fid_dropped(s):
@@ -5087,17 +5093,22 @@ MUTANTS["test_l3_order_checks"] = [
 
 
 # spec 12 "9.1" (group m-fidelity)
-for _n in ("FID_CHECKS", "EMULATED_KNOWN_FAILS"):
-    _ORIG[_n] = getattr(B, _n)
+for _n in ("FID_CHECKS", "EMULATED_KNOWN_FAILS", "HARNESS_PY_TESTS"):
+    _ORIG.setdefault(_n, getattr(B, _n))
 MUTANTS["test_fidelity_checks"] = [
     ("FID_CHECKS", [x for x in B.FID_CHECKS if x[1] != "B3"], "no fid-hold-dither"),
     ("FID_CHECKS", [(c, "B1") for c, _b in B.FID_CHECKS],
      "every fid- check runs B1"),
-    ("EMULATED_KNOWN_FAILS", [], "fid-charger-retry not a known fail"),
+    ("EMULATED_KNOWN_FAILS",
+     [B.KnownFail("m-fidelity/fid-charger-retry", "spec 12 9.1 step (3)")],
+     "fid-charger-retry a known fail"),
     ("EMULATED_KNOWN_FAILS",
      [B.KnownFail("m-fidelity/" + c, "spec 12 9.1 step (3) question")
       for c, _b in B.FID_CHECKS], "all five fid- checks known fails"),
     ("emulated", _wrap_suite("emulated", _fid_dropped), "no m-fidelity group"),
+    ("HARNESS_PY_TESTS",
+     [t for t in B.HARNESS_PY_TESTS if t != "sim_fidelity_mutations.py"],
+     "no sim mutants in the harness suite"),
     ("emulated", _wrap_suite("emulated", _fid_after_sims), "m-fidelity after m-sims")]
 
 
