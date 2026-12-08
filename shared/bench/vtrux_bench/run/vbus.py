@@ -15,7 +15,7 @@ gives the engine four things, none of them project-specific:
         variable VTRUX_BUS_ALLOC, both "seg=group:port,seg=group:port"
         (format_alloc; parse_alloc reads it back).
   bound(ports)
-        the UDP sockets bound to any of the ports now (ss -H -uanp): the
+        the UDP sockets bound to any of the ports now (ss -H -uanpe): the
         check is refused if there is one, before anything of it starts.
   Monitor(alloc, token)
         joins each allocated segment as the check's own sockets do (bound to
@@ -46,6 +46,33 @@ gives the engine four things, none of them project-specific:
         scan, never cached, so a copy that then execs a program without
         the token and keeps a port is judged by the token from that scan.
 
+        The re-check (item V, the charge-interposer reviewer's Q2 ruling
+        (b), 2026-12-08). Each foreign holder is recorded when it is found:
+        its parent (PPid), its command line, its start time (field 22 of
+        /proc/<pid>/stat) and any other check's token in its environment.
+        About recheck_s (0.05 s) later the monitor reads /proc/<pid>/fd
+        again for the socket inodes that ss -e gave for it on the allocated
+        port. Such a holder is recorded and does NOT make the check VOID
+        only when all are true: (1) it holds none of those inodes now (or
+        it is gone), (2) its parent is a runner PID or a process that
+        carries the check's token, and (3) its environment was read and
+        carries no other check's token (another check's process is a runner
+        child too: the tester's addition, accepted by the reviewer
+        2026-12-08). Every other foreign holder makes the check VOID, as
+        before. The re-check fails closed: if ss gave no inode for the
+        holder, there is nothing to look for, so it records "no inode" and
+        is VOID (the gen-inhibit reviewer's objection to 20d18d9b, upheld
+        2026-12-08). If the PID's start time at the re-check differs from
+        the one recorded, another process has the PID: it records "pid
+        reused" and is VOID. Why: in the charge-interposer's runs
+        emulated_sc_1cb44702 and _r1, 12 checks were VOID on foreign
+        holders only, with no foreign datagram, each on its slot's first
+        port, and one PID on the ports of two slots at once. A runner child
+        seen by ss before its exec and read from /proc after it fits that,
+        but was not reproduced. Exec closes the runner's sockets (Python
+        opens them close-on-exec), so such a child no longer holds the
+        inode.
+
 The rate is recorded for the comparison with a serial run (a symptom of
 crossed buses is a rate many times the serial one: 5,780 fps against 351 on
 2026-09-19); the judging of it is the comparison's, not this module's.
@@ -70,12 +97,20 @@ import time
 RULES = {k: True for k in (
     "distinct_slots", "bound_check", "listen_first", "foreign_sender", "foreign_holder",
     "unattributed_foreign", "token_owner", "runner_excluded",
-    "fork_copy", "fork_copy_parent", "fork_copy_cmdline", "fork_copy_rescan")}
+    "fork_copy", "fork_copy_parent", "fork_copy_cmdline", "fork_copy_rescan",
+    # the re-check (2026-12-08)
+    "holder_recheck", "recheck_inode", "recheck_parent", "recheck_parent_check",
+    "recheck_other_token", "holder_fields",
+    # the send-back of 20d18d9b (2026-12-08)
+    "recheck_no_inode", "recheck_pid_reused")}
 
 TOKEN_ENV = "VTRUX_CHECK_TOKEN"
 ALLOC_ENV = "VTRUX_BUS_ALLOC"
 DEFAULTS = {"group_third": 3, "port_base": 43300, "port_stride": 10}
 PID = re.compile(r"pid=(\d+)")
+INO = re.compile(r"\bino:(\d+)")
+SOCKET_LINK = re.compile(r"^socket:\[(\d+)\]$")
+RECHECK_S = 0.05
 
 
 class BusError(Exception):
@@ -141,9 +176,12 @@ def parse_alloc(text):
 
 
 def ss_lines(ss=("ss",)):
-    r = subprocess.run(list(ss) + ["-H", "-uanp"], capture_output=True, text=True, timeout=30)
+    """ss -H -uanpe: every UDP socket, with its holders (-p) and its inode
+    (-e, "ino:<n>")."""
+    r = subprocess.run(list(ss) + ["-H", "-uanpe"], capture_output=True, text=True,
+                       timeout=30)
     if r.returncode:
-        raise BusError("ss -H -uanp: rc %s %s" % (r.returncode, r.stderr.strip()[:200]))
+        raise BusError("ss -H -uanpe: rc %s %s" % (r.returncode, r.stderr.strip()[:200]))
     return [ln for ln in r.stdout.splitlines() if ln.strip()]
 
 
@@ -164,6 +202,64 @@ def holders(port, lines):
     return out
 
 
+def holder_inodes(port, lines):
+    """{pid: set of socket inodes} for the sockets bound to port, from ss -e
+    lines (a line with no "ino:" gives its pids an empty set)."""
+    out = {}
+    for ln in lines:
+        if local_port(ln) == port:
+            inos = {int(i) for i in INO.findall(ln)}
+            for p in PID.findall(ln):
+                out.setdefault(int(p), set()).update(inos)
+    return out
+
+
+def fd_inodes(pid, proc="/proc"):
+    """The socket inodes process pid holds now, from /proc/<pid>/fd: a set
+    (empty when the process is gone), or None when its fds cannot be read
+    (not this user's)."""
+    d = os.path.join(proc, str(pid), "fd")
+    try:
+        names = os.listdir(d)
+    except FileNotFoundError:
+        return set()
+    except OSError:
+        return None
+    out = set()
+    for n in names:
+        try:
+            m = SOCKET_LINK.match(os.readlink(os.path.join(d, n)))
+        except OSError:
+            continue                      # closed meanwhile
+        if m:
+            out.add(int(m.group(1)))
+    return out
+
+
+def start_time(pid, proc="/proc"):
+    """Process pid's start time, field 22 of /proc/<pid>/stat (clock ticks
+    after boot), or None. The comm field is split off after its last ')'."""
+    try:
+        with open(os.path.join(proc, str(pid), "stat"), encoding="ascii",
+                  errors="replace") as f:
+            rest = f.read().rsplit(")", 1)[1].split()
+        return int(rest[19])
+    except (OSError, IndexError, ValueError):
+        return None
+
+
+def tokens(pid, proc="/proc"):
+    """The VTRUX_CHECK_TOKEN values in process pid's environment (a list),
+    or None if it cannot be read."""
+    try:
+        with open(os.path.join(proc, str(pid), "environ"), "rb") as f:
+            env = f.read().split(b"\0")
+    except OSError:
+        return None
+    pre = ("%s=" % TOKEN_ENV).encode()
+    return [e[len(pre):].decode("ascii", "replace") for e in env if e.startswith(pre)]
+
+
 def bound(ports, lines=None):
     """The ss lines of UDP sockets bound to any of ports."""
     if not RULES["bound_check"]:
@@ -173,11 +269,11 @@ def bound(ports, lines=None):
     return [ln for ln in lines if local_port(ln) in ports]
 
 
-def has_token(pid, token):
+def has_token(pid, token, proc="/proc"):
     """Whether process pid carries token in its environment (None if it
     cannot be read: gone, or not this user's)."""
     try:
-        with open("/proc/%d/environ" % pid, "rb") as f:
+        with open(os.path.join(proc, str(pid), "environ"), "rb") as f:
             env = f.read().split(b"\0")
     except OSError:
         return None
@@ -244,7 +340,7 @@ class Monitor:
     """One check's isolation monitor (see the module's docstring)."""
 
     def __init__(self, alloc, token, poll_s=0.5, ss=("ss",), runner_pids=None,
-                 proc="/proc"):
+                 proc="/proc", recheck_s=RECHECK_S, sleep=time.sleep):
         self.alloc = dict(alloc)
         self.token = token
         self.poll_s = poll_s
@@ -262,7 +358,10 @@ class Monitor:
         self.sender_seg = {}         # port -> set of segments
         self.owner = {}              # port -> True / False (attributed)
         self.pid_own = {}            # pid -> True / False / None
-        self.foreign_holders = {}    # pid -> port
+        self.foreign_holders = {}    # pid -> port (each makes the check VOID)
+        self.holder_details = {}     # pid -> what was recorded of it (re-check)
+        self.recheck_s = recheck_s
+        self._sleep = sleep
         self.before = 0
         self.errors = []
         self._stop = threading.Event()
@@ -322,7 +421,8 @@ class Monitor:
 
     def _own(self, pid):
         if pid not in self.pid_own or self.pid_own[pid] is None:
-            self.pid_own[pid] = has_token(pid, self.token) if RULES["token_owner"] else True
+            self.pid_own[pid] = has_token(pid, self.token, self.proc) \
+                if RULES["token_owner"] else True
         return self.pid_own[pid]
 
     def _is_runner(self, pid):
@@ -360,12 +460,73 @@ class Monitor:
             own = [self._own(p) for p in pids]
             if all(o is not None for o in own):
                 self.owner[port] = all(own)
+        found = []
         for seg, (_g, port) in self.alloc.items():
-            for pid in holders(port, lines):
-                if self._is_runner(pid):
+            for pid, inos in sorted(holder_inodes(port, lines).items()):
+                if self._is_runner(pid) or pid in self.foreign_holders:
                     continue
                 if self._own(pid) is False:
-                    self.foreign_holders.setdefault(pid, port)
+                    found.append((pid, port, inos, self._describe(pid)))
+        if not found:
+            return
+        if RULES["holder_recheck"]:
+            self._sleep(self.recheck_s)
+        for pid, port, inos, d in found:
+            d.update(port=port, inodes=sorted(inos))
+            excused = False
+            d["recheck"] = None
+            if RULES["holder_recheck"]:
+                now = fd_inodes(pid, self.proc)
+                st = start_time(pid, self.proc)
+                if not inos and RULES["recheck_no_inode"]:
+                    # ss gave no inode: nothing to look for, so the re-check
+                    # cannot show that it let go (fail closed)
+                    d["recheck"] = "no inode"
+                elif (RULES["recheck_pid_reused"] and st is not None
+                      and d["start_time"] is not None
+                      and st != d["start_time"]):
+                    # another process now has the PID: what was recorded
+                    # (parent, token) is not of the process found now
+                    d["recheck"] = "pid reused"
+                else:
+                    d["recheck"] = ("not read" if now is None else
+                                    "held" if inos & now else "gone")
+                gone = d["recheck"] == "gone" or not RULES["recheck_inode"]
+                parent_ok = (d["parent_is"] in ("runner", "check")
+                             or not RULES["recheck_parent"])
+                # another check's process is a runner child too: one that
+                # carries another check's token (or whose environment could
+                # not be read) is never excused
+                not_other = ((d["other_token"] is None and d["env_read"])
+                             or not RULES["recheck_other_token"])
+                excused = gone and parent_ok and not_other
+            d["void"] = not excused
+            if not RULES["holder_fields"]:
+                d = {"port": port, "void": d["void"]}
+            self.holder_details[pid] = d
+            if not excused:
+                self.foreign_holders.setdefault(pid, port)
+
+    def _describe(self, pid):
+        """What is recorded of a foreign holder when it is found (re-check)."""
+        ppid = parent(pid, self.proc)
+        if ppid is None:
+            is_ = None
+        elif ppid in self.runner:
+            is_ = "runner"
+        elif RULES["recheck_parent_check"] and \
+                has_token(ppid, self.token, self.proc) is True:
+            is_ = "check"
+        else:
+            is_ = "other"
+        cmd = cmdline(pid, self.proc)
+        toks = tokens(pid, self.proc)
+        return {"ppid": ppid, "parent_is": is_, "env_read": toks is not None,
+                "cmdline": None if cmd is None else
+                cmd.replace(b"\0", b" ").decode("ascii", "replace").strip()[:200],
+                "start_time": start_time(pid, self.proc),
+                "other_token": None if toks is None else
+                ([t for t in toks if t != self.token] or None)}
 
     def _attr_loop(self):
         while not self._stop.wait(self.poll_s):
@@ -394,9 +555,12 @@ class Monitor:
 
     def report(self):
         """{counts, fps, senders, foreign {port: count}, unattributed {port:
-        count}, foreign_holders {pid: port}, foreign_datagrams, fork_copies
-        (how many PIDs were seen as a runner's fork copy), void (why or
-        None), errors}."""
+        count}, foreign_holders {pid: port} (those that make it VOID),
+        holders {pid: what was recorded: port, inodes, ppid, parent_is,
+        cmdline, start_time, other_token, recheck, void} (every foreign
+        holder found, VOID or not), excused_holders (how many did not make
+        it VOID), foreign_datagrams, fork_copies (how many PIDs were seen
+        as a runner's fork copy), void (why or None), errors}."""
         dur = max((self.t1 or time.monotonic()) - (self.t0 or time.monotonic()), 1e-9)
         foreign = {p: n for p, n in self.senders.items()
                    if self.owner.get(p) is False and RULES["foreign_sender"]}
@@ -421,6 +585,9 @@ class Monitor:
                 "foreign": {str(p): n for p, n in sorted(foreign.items())},
                 "unattributed": {str(p): n for p, n in sorted(unattr.items())},
                 "foreign_holders": {str(k): v for k, v in sorted(holders_.items())},
+                "holders": {str(k): v for k, v in sorted(self.holder_details.items())},
+                "excused_holders": sum(1 for d in self.holder_details.values()
+                                       if not d.get("void")),
                 "foreign_datagrams": sum(bad.values()),
                 "fork_copies": len(self.fork_copies),
                 "void": "; ".join(whys) or None,

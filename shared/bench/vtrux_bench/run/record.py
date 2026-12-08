@@ -25,6 +25,25 @@ SCHEMA = 1
 SUPPLY_LINE = True
 
 
+def supply_off_line(sup):
+    """index.txt's SUPPLY line for an off run (record.json's "supply")."""
+    on = sup.get("turned_on_by") or []
+    unknown = sup.get("turned_on_unknown") or []
+    left = sup.get("found_on_at_end") or []
+    if not (on or unknown or left):
+        return "SUPPLY: output off for the whole run"
+    parts = ["SUPPLY: off between checks"]
+    if on:
+        parts.append("turned on by %d CaseOn check(s): %s" % (len(on), ", ".join(on)))
+    if unknown:
+        parts.append("%d CaseOn check(s) whose journal could not be read: %s"
+                     % (len(unknown), ", ".join(unknown)))
+    if left:
+        parts.append("found on at the end of %d check(s), turned off and read "
+                     "back: %s" % (len(left), ", ".join(left)))
+    return "; ".join(parts)
+
+
 def _now():
     return datetime.datetime.now().astimezone()
 
@@ -159,10 +178,14 @@ def index_text(record):
                          or "none"))
     sup = record.get("supply")
     if sup and SUPPLY_LINE:
-        # DEVICES-SPEC K8: the run's supply mode; an off run says so
-        lines.append("SUPPLY: output off for the whole run" if sup.get("mode")
-                     == "off" else "supply: %s (DEVICES-SPEC K8); calls and "
-                     "journal in record.json and supply/" % sup.get("text"))
+        # DEVICES-SPEC K8: the run's supply mode; an off run says so, and
+        # names the checks that turned the output on (the charge-interposer
+        # reviewer's Q3, 2026-12-08: "off for the whole run" only when none)
+        if sup.get("mode") == "off":
+            lines.append(supply_off_line(sup))
+        else:
+            lines.append("supply: %s (DEVICES-SPEC K8); calls and journal in "
+                         "record.json and supply/" % sup.get("text"))
     if record.get("requires_met"):
         lines.append("requires: %s" % record["requires_met"])
     if record.get("subset"):

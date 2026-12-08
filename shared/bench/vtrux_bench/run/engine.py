@@ -221,8 +221,10 @@ fails when the rule is switched off through RULES):
                   ports"); while it runs its isolation monitor records each
                   datagram's sender ("isolation" event, with each segment's
                   rate), and a datagram from a sender not the check's, or a
-                  socket on its ports held by a process not the check's,
-                  makes its results VOID with the count (isolation_void)
+                  socket on its ports held by a process not the check's
+                  (but one vbus's re-check finds has let go, with the runner
+                  or the check as its parent), makes its results VOID with
+                  the count (isolation_void)
   hand_roles_wallclock
                   under bench_lock_log, a hand take (android, can-tools)
                   is recorded as not a wall-clock test
