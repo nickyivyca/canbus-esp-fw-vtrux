@@ -155,8 +155,23 @@ missing.
 - **A brown-out reset is not a software restart:** added 2026-12-08 (user,
   Q39). The gate review of 2026-12-08 (finding F8) read that the brown-out
   handler resets the chip through the ROM directly, without the restart
-  guard. A slow sag is not measured; the tester's brown-out measurement on
-  2bb236c4 (Q40, user, 2026-12-08) is pending.
+  guard. The tester's brown-out measurement on 2bb236c4 (Q40, user,
+  2026-12-08; reverse-it `runs/brownout_20261208.md`, tool
+  `gen-inhibit/tools/bench/brownout_sag.py` at gen-inhibit/main `25e10584`),
+  with the device live in INHIBIT on the replay:
+  - 5 slow sags (0.1 V steps of 1.78 s from 12 V): the chip reset at
+    5.8-6.4 V at the supply output; `reset_reason` read POWERON every time,
+    never BROWNOUT;
+  - the witness saw 0 error frames in 358,740 frames, none within 2 s of a
+    reset, and 0 device frames from each reset to the step back to 12 V;
+    after each boot, mode 0 and no device `0x051` or diag;
+  - at 5.8-5.9 V the chip reset 7 or 8 times in a 5 s hold;
+  - 16 dips to 6.6-10 V for 0.27 s and 1.0 s: 15 stayed live with every
+    `0x051` answered; one 6.6 V, 1.0 s dip reset (POWERON), and its repeat
+    did not.
+  So on this unit a sag reaches the chip as a power-on reset, not as a
+  brown-out reset. Limits: one board, one supply; the voltage is the supply
+  output, read once per step.
 - **Status:** validated.
 
 ### OBSERVE is silent in hardware
