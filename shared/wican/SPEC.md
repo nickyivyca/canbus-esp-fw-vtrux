@@ -171,3 +171,13 @@ Requirements are numbered W1 to W17. The numbers are stable.
   logs `config.json` at start-up, it leaves out every password: the AP's,
   the STA's, MQTT's and the battery alert's. A build that keeps INFO
   logging then prints none of them (`shared/web_ota` N11 item 4).
+- **W18. A websocket frame longer than the receive buffer is refused**
+  (*added 2026-12-08, user, Q42, in the gen-inhibit reviewer's session*).
+  The `/ws` handler copies a frame only if it fits the receive buffer's
+  payload. A longer frame is dropped, nothing past the buffer is written,
+  and the drop is logged at most once in 5 s.
+- **W19. Station mode is a build switch** (*added 2026-12-08, user, Q39,
+  in the gen-inhibit reviewer's session*). `WICAN_FEATURE_STATION`, a CMake
+  option of the component in W7's form, on by default, as upstream. Off,
+  the Wi-Fi start brings up the access point only, whatever the stored
+  `wifi_mode` says, and the station is never enabled.

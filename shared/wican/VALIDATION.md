@@ -298,3 +298,28 @@ The readings for W12 to W14 are of `shared/main` `2ab5be6d`,
   This was the reason for the WiCAN console rule, lifted 2026-12-04 after
   the WiCAN's factory reset.
 - **Status:** validated.
+
+### W18. A websocket frame longer than the receive buffer is refused
+- **Basis:** user, Q42, 2026-12-08, in the gen-inhibit reviewer's session,
+  from gen-inhibit's gate review (finding F1).
+- **Reading** (tag `2026.12.06`): the `/ws` handler does
+  `memcpy(rx_buffer.ucElement, ws_pkt.payload, ws_pkt.len)` with no length
+  check (`config_server.c:1028-1029`), into a 65-byte payload (`types.h`).
+  The client sets the length. In gen-inhibit's `_man` image a frame over
+  about 148 bytes overwrites `device_config`, and one of about 4.6 KB
+  reaches `twai_port`'s bit timing and hook pointers. It needs a client
+  that holds the hotspot password. The line is stock code.
+- **Status:** validated.
+
+### W19. Station mode is a build switch
+- **Basis:** user, Q39, 2026-12-08, in the gen-inhibit reviewer's session:
+  gen-inhibit's `wifi_mode` stays AP whatever is stored (gen-inhibit spec
+  8), from its gate review (finding F6).
+- **Reading:** `wican_wifi_start()` sets `sta_enabled` from the stored
+  `wifi_mode` (`wican.c:584`), and no project hook reaches it: the
+  bus-owner callbacks (W5) carry no Wi-Fi setting, and `device_config` is
+  static in `config_server.c` (the gen-inhibit implementor, 2026-12-08).
+  With "APStation" and its auto-disable, the hotspot goes away when the
+  station joins. A build switch in W7's form keeps every other project's
+  behaviour, the interposer's included.
+- **Status:** validated.
