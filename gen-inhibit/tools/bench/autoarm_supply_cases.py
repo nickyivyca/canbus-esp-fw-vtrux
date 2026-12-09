@@ -50,8 +50,10 @@ Cases (--case):
       and the replay running. Then a /system_reboot cycle (A1r's) on the same image. 2 runs.
       The OTA cycle passes when: a boot is seen; the device goes live after it; condition 9
       holds; the page after reads the uploaded image (elf_sha256); and over the page's reads
-      from the first live one to the end, no skip (skips_late, skips_withdrawn not rising), no
-      abort (trip 7 or any other), rx_overrun and rx_missed not rising. The reboot cycle passes
+      from the first live one to the replay's end, no skip (skips_late, skips_withdrawn not
+      rising), no abort (trip 7 or any other), rx_overrun and rx_missed not rising (after the
+      replay's end the 0x051 stops, and the bus-lost trip then is not judged; 2026-12-09, run
+      f205). The reboot cycle passes
       when a new boot is seen after the POST and the page still reads the uploaded image: a
       pending image that the health gate did not mark valid rolls back at that boot (9.1), so
       this stands for "VALID" and "no roll back" (the page has no image-state field). Recorded,
@@ -128,6 +130,15 @@ def arm_blocks(witness_gz, t0, t1):
             if i == 0x7F8 and pg and t0 <= t < t1]
 
 
+def replay_end(rec):
+    """The replay's end, epoch, or None: its first frame on the wire (the boot less
+    restart_from_first_frame_s, both on the wire clock) plus the seconds replayed."""
+    boot, rel, secs = rec.get("boot_epoch"), rec.get("restart_from_first_frame_s"), rec.get("seconds")
+    if boot is None or rel is None or secs is None:
+        return None
+    return boot - rel + secs
+
+
 def a4_ota(rec, sha):
     """(ok, detail) for A4's OTA cycle."""
     bad = []
@@ -144,6 +155,14 @@ def a4_ota(rec, sha):
     if not sha or after != sha:
         bad.append("the page after reads %s, not the uploaded image %s" % (after[:8] or None, (sha or "")[:8]))
     reads = [r for r in rec.get("reads") or [] if r and r[1] is not None]
+    # only the reads while the replay runs: after its end the VCM's 0x051 stops, and the bus-lost
+    # trip that follows is the device's answer to that, not an abort after going live (run f205,
+    # 2026-12-09: the OTA tool reads on to +124 s of a 70 s replay; trip 1 at +70.7 s)
+    end = replay_end(rec)
+    if end is None:
+        bad.append("the replay's end not known (no boot_epoch, restart_from_first_frame_s or seconds)")
+    else:
+        reads = [r for r in reads if r[0] < end]
     lv = [r for r in reads if r[3]]
     if live is not None and not lv:
         bad.append("no page read while live")
@@ -163,7 +182,7 @@ def a4_ota(rec, sha):
         if ab:
             bad.append("abort after going live: %s" % ab[0])
         if not r1[3]:
-            bad.append("not live at the last page read")
+            bad.append("not live at the last page read before the replay's end")
     return not bad, "boot->live %s s, live at %s s on the wire" % (rec.get("boot_to_live_s"), live) \
         if not bad else "; ".join(bad)
 

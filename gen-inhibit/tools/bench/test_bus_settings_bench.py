@@ -88,6 +88,32 @@ def main():
             ("restore with no page -> FAIL", {"restored": {"fields": B.three(CFG), "page": False}}, "restored", "FAIL")):
         v, o = B.judge(dict(good, **change))
         check("judge: %s" % label, v[key][0] == want and o == want, (v[key], o))
+    v, o = B.judge(dict(good, stored=B.three(CFG), inhibit=dict(good["inhibit"], answers=0)))
+    check("judge: the stored values did not land, beside a failed check -> VOID (the stimulus was not given)",
+          o == "VOID", (v, o))
+    # a witness that cannot be judged (run f205, 2026-12-09: its counts None read as FAILs)
+    dead = dict(good, witness_clock="VOID: WitnessFailed: the witness thread failed: OSError: x",
+                inhibit=dict(good["inhibit"], answers=None, errors=None),
+                observe=dict(good["observe"], device_frames=None, errors=None))
+    v, o = B.judge(dead)
+    check("judge: the witness VOID -> inhibit and observe VOID, the run VOID, not FAIL",
+          v["inhibit"][0] == "VOID" and v["observe"][0] == "VOID" and o == "VOID", (v, o))
+    v, o = B.judge(dict(dead, inhibit=dict(dead["inhibit"], live_after_s=None)))
+    check("judge: the witness VOID, never live on the page -> FAIL stands", v["inhibit"][0] == "FAIL" and o == "FAIL",
+          (v["inhibit"], o))
+    v, o = B.judge(dict(dead, observe=dict(dead["observe"], mode=0)))
+    check("judge: the witness VOID, OBSERVE not mode 1 on the page -> FAIL stands",
+          v["observe"][0] == "FAIL" and o == "FAIL", (v["observe"], o))
+    v, o = B.judge(dict(dead, restored={"fields": dict(B.CHANGED), "page": True}))
+    check("judge: the witness VOID beside a failed restore -> FAIL", o == "FAIL", o)
+    v, o = B.judge(dict(good, witness_clock="hardware stamps, offset 0.001 s"))
+    check("judge: a witness on a judging clock is judged as before (the control)", o == "PASS", (v, o))
+    # the witness is closed before it is read, so it is read with closed_clocked(): clocked() after
+    # close() reads every closed witness as dead (run f205's B29)
+    src = open(os.path.join(os.path.dirname(os.path.abspath(B.__file__)), "bus_settings_bench.py")).read()
+    tail = src[src.index("                wit.close()\n"):]
+    check("run: the closed witness is read with closed_clocked(), not clocked()",
+          "wit.closed_clocked()" in tail and "wit.clocked()" not in src, "")
     print("PASS" if not FAILS else "FAIL: %d" % len(FAILS))
     return 1 if FAILS else 0
 
@@ -102,6 +128,10 @@ MUTANTS = [
     ("OBSERVE frames not judged", "    if ob.get(\"device_frames\") != 0:", "    if False:"),
     ("restore not judged", "if rs.get(\"fields\") == rec.get(\"original\") and rs.get(\"page\")", "if True"),
     ("the stored check not VOID", "    overall = \"VOID\" if v[\"stored\"][0] == \"VOID\" else", "    overall ="),
+    ("a witness VOID read as FAIL", "    if isinstance(wc, str) and wc.startswith(\"VOID\"):", "    if False:"),
+    ("a VOID part read as PASS", "(\"VOID\" if \"VOID\" in order else \"PASS\")", "\"PASS\""),
+    ("the closed witness read with clocked()", "frames, errs, clock = wit.closed_clocked()",
+     "frames, errs, clock = wit.clocked()"),
 ]
 
 

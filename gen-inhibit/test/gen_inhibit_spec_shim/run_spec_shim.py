@@ -7,7 +7,9 @@ names the binary", into build_id.txt; its RESULT lines join the summary. Since
 2026-11-23 also probe_judge_test (probe_judge_test.txt) and probe_test (probe.txt):
 spec 7 trip 7, "What the device can see of lateness", and spec 11's probe on the same
 path; their RESULT lines join the summary too. Since 2026-12-09 also fixbatch_test
-(fixbatch.txt): the gate review fix batch's F5, F3 and F4 rows (its header).
+(fixbatch.txt): the gate review fix batch's F5, F3 and F4 rows (its header), and the
+same file as the auto-arm build (fixbatch_autoarm.txt, AUTOARM_ARGS): the worker state
+machine row's clause changed 2026-12-08, case f3_autoarm.
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437]                       (on madhouse-debian: the run that counts)
@@ -242,6 +244,23 @@ def main():
     if not fres:
         fails.append("no RESULT line from fixbatch_test: the build or the run failed")
     res += fres
+
+    # Since 2026-12-09 (at gen-inhibit/main 35c8b565): fixbatch_test.c again as the auto-arm
+    # build, the worker state machine row's clause changed 2026-12-08 (case f3_autoarm).
+    work = host_env.scratch_dir("spec_shim_run")
+    fa = host_env.build_path(os.path.join(work, "fixbatch_autoarm"), a.local)
+    rc, out = build('cd "%s" && NN_TEST=fixbatch_test.c bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
+                    'do echo "=== $c"; timeout 600 "%s" $c; echo "=== rc $?"; done; rm -f "%s"'
+                    % (here, fa, host_env.AUTOARM_ARGS, fa, fa, fa))
+    try:
+        os.rmdir(work)
+    except OSError:
+        pass
+    open(os.path.join(a.out, "fixbatch_autoarm.txt"), "w", encoding="utf-8", newline="\n").write(out)
+    ares = [l.split(" ", 4) for l in out.splitlines() if l.startswith("RESULT ")]
+    if not ares:
+        fails.append("no RESULT line from fixbatch_test's auto-arm build: the build or the run failed")
+    res += ares
     bad =[r for r in res if len(r) < 4 or r[3] != "PASS"]
     if bad:
         fails.append("%d RESULT line(s) not PASS" % len(bad))

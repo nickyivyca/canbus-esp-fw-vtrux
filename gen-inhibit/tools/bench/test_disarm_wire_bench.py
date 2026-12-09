@@ -81,6 +81,13 @@ def main():
           D.device_answers([(1.0, 0x051, "aa"), (1.0003, 0x051, "aa"), (1.01, 0x051, "ab")], 0.0, 2.0) == 1)
     check("device_answers: no repeat, no device frame",
           D.device_answers([(1.0, 0x051, "aa"), (1.01, 0x051, "ab")], 0.0, 2.0) == 0)
+    # the witness is closed before it is read, so it is read with closed_clocked(): clocked() after
+    # close() reads every closed witness as dead (run f205's B28: VOID with 30 of 30 cycles done).
+    # closed_clocked() itself, on a live, a closed and a dead witness: test_busywait_witnesses.py.
+    src = open(os.path.join(os.path.dirname(os.path.abspath(D.__file__)), "disarm_wire_bench.py")).read()
+    tail = src[src.index("        wit.close()\n"):]
+    check("run: the closed witness is read with closed_clocked(), not clocked()",
+          "wit.closed_clocked()" in tail and "wit.clocked()" not in src, "")
     print("PASS" if not FAILS else "FAIL: %d" % len(FAILS))
     return 1 if FAILS else 0
 
@@ -93,6 +100,8 @@ MUTANTS = [
     ("the window before a disarm dropped", "            row[\"errors_near\"] = count_in(errs, tp - BEFORE_S, tp + AFTER_S)",
      "            row[\"errors_near\"] = count_in(errs, tp, tp + AFTER_S)"),
     ("FAIL read as PASS", "        out[\"verdict\"] = \"FAIL\"", "        out[\"verdict\"] = \"PASS\""),
+    ("the closed witness read with clocked()", "frames, errs, clock = wit.closed_clocked()",
+     "frames, errs, clock = wit.clocked()"),
 ]
 
 

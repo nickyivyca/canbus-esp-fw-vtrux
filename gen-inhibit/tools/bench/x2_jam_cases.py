@@ -654,6 +654,17 @@ class Witness(PW.ThreadWitness):
         WC.require(note)
         return fr, er, note
 
+    def closed_clocked(self):
+        """clocked(), for a witness already closed (stopped and joined): a loop that died
+        during the run, or did not end at the join, still raises PW.WitnessFailed (its error
+        is kept in proc_info), but the stop itself is not taken for a death. clocked() after
+        close() read every closed witness as "not running" (B28 and B29 in bench run f205,
+        2026-12-09: VOID with every cycle exercised)."""
+        fr, er, note = self.recorded()
+        PW.require(self, running=False)
+        WC.require(note)
+        return fr, er, note
+
 
 class Poller(threading.Thread):
     def __init__(self, every=0.1):
