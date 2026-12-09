@@ -581,7 +581,10 @@ static void wican_wifi_start(void)
 		.ap_channel         = (uint8_t)channel,
 		.ap_ip              = BOARD_AP_IP_ADDR,
 		.ap_netmask         = BOARD_AP_NETMASK,
-		.sta_enabled        = (config_server_get_wifi_mode() == APSTA_MODE),
+		/* SPEC W19: with WICAN_FEATURE_STATION off, the access point only,
+		 * whatever the stored wifi_mode says. */
+		.sta_enabled        = WICAN_FEATURE_STATION
+		                      && (config_server_get_wifi_mode() == APSTA_MODE),
 		.sta_ssid           = config_server_get_sta_ssid(),
 		.sta_password       = config_server_get_sta_pass(),
 		.sta_auth_threshold = (config_server_get_sta_security() == WIFI_WPA3_PSK)

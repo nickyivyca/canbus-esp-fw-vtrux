@@ -23,6 +23,10 @@
 #if !defined(WICAN_SLCAN_COMMANDS)
 #error "WICAN_SLCAN_COMMANDS must be defined to 0 or 1 (vtrux/wican's CMakeLists.txt)"
 #endif
+/* W19: off, the Wi-Fi start brings up the access point only. */
+#if !defined(WICAN_FEATURE_STATION)
+#error "WICAN_FEATURE_STATION must be defined to 0 or 1 (vtrux/wican's CMakeLists.txt)"
+#endif
 
 /*
  * AutoPID drives the ELM327 command path (elm327_process_cmd(), its ATSP

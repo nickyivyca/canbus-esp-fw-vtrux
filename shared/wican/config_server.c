@@ -61,6 +61,7 @@
 #include "lwip/sockets.h"
 
 #include "esp_http_server.h"
+#include "esp_timer.h"     /* esp_timer_get_time(): W18's log limit */
 #include "comm_server.h"
 #include "types.h"
 #include "driver/gpio.h"
@@ -1026,6 +1027,28 @@ static esp_err_t ws_handler(httpd_req_t *req)
 //    ESP_LOGI(TAG, "Packet type: %d", ws_pkt.type);
 
     static xdev_buffer rx_buffer;
+    /*
+     * SPEC W18: a frame is copied only if it fits the receive buffer's
+     * payload (DEV_BUFFER_LENGTH, types.h). The client sets the length, and
+     * stock copied it unchecked, so a longer frame wrote past rx_buffer into
+     * whatever the linker put next (VALIDATION W18). A longer frame is read
+     * off the socket above, then dropped: nothing is copied or queued, the
+     * connection stays open, and the drop is logged at most once in 5 s.
+     */
+    if (ws_pkt.len > sizeof(rx_buffer.ucElement))
+    {
+        static int64_t s_last_ws_drop_log;
+        const int64_t now_us = esp_timer_get_time();
+        if (now_us - s_last_ws_drop_log > 5000000 || s_last_ws_drop_log == 0)
+        {
+            s_last_ws_drop_log = now_us;
+            ESP_LOGW(TAG, "websocket frame of %u bytes dropped: the receive "
+                     "buffer holds %u (W18)", (unsigned)ws_pkt.len,
+                     (unsigned)sizeof(rx_buffer.ucElement));
+        }
+        free(buf);
+        return ESP_OK;
+    }
     memcpy(rx_buffer.ucElement, ws_pkt.payload, ws_pkt.len);
     rx_buffer.dev_channel = DEV_WIFI_WS;
     rx_buffer.usLen = ws_pkt.len;
