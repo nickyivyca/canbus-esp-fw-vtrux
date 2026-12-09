@@ -141,7 +141,9 @@ Not from upstream:
   `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT`; and the stock-feature images
   for the build checks' refusal pairs, `fmqtt`, `felm`, `fmqttelm`,
   `fautopid`, `frealdash`, `fall` and `fslcan`, with their `WICAN_*`
-  switches `ON`; and the C3 images for the refusal proof of
+  switches `ON`; `fstation`, `WICAN_FEATURE_STATION=ON`, the ON image for
+  the can-fail of shared/wican W19's row (spec 8, from 2026-12-09); and the
+  C3 images for the refusal proof of
   `vtrux/twai_port`'s two other test-only switches (spec 12.3, from
   2026-12-04), `s3probe` `TWAI_PORT_S3_PROBE=1` and `forcefb`
   `TWAI_PORT_FORCE_FALLBACK=1`. The release build, `wican_prod`, is not a
