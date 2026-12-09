@@ -43,6 +43,15 @@ void gi_config_defaults(gi_config_t *c)
     c->soc_debounce = 5;
 
     /*
+     * Spec 6.2's BMS wake guard (user, 2026-12-08, Q41): a 0x411 counts only
+     * from 1.5 s after the BMS wakes. The wrong wake reading lasts about 1 s;
+     * the first counting reading comes about 1.3 s after key-on, so going
+     * live moves by at most about 0.3 s, and the earliest engine request in
+     * the corpus came 5.74 s after the first close (VALIDATION 6.2).
+     */
+    c->soc_wake_guard_us = 1500000;
+
+    /*
      * 300 rpm sustained for 0.3 s, from the laptop tool's --start-abort-rpm.
      * The debounce is not optional: a momentary crank blip is exactly what a
      * WORKING inhibit produces, and aborting on it would end the run the
@@ -117,6 +126,8 @@ const char *gi_block_name(gi_block_t b)
     case GI_BLOCK_DISABLED:            return "latched disable";
     case GI_BLOCK_ABORTED:             return "latched abort (key-on clears)";
     case GI_BLOCK_RX_NOT_DRAINED:      return "receive queue not drained";
+    case GI_BLOCK_SOC_LOW:             return "SoC below 21 %";
+    case GI_BLOCK_BOOT_WRITES:         return "boot flash writes pending";
     }
     return "?";
 }
@@ -390,7 +401,7 @@ void gi_reset_stats(gi_state_t *st)
      * interlocks could pass. The spec 6.2 SoC-valid marker is not cleared
      * here for the same reason: it says whether the BMS has published since
      * it last woke, which an arm cycle does not change. Contrast fb_ever
-     * below, which IS per-arm-cycle by definition.
+     * below, which spec 7 resets at every arm and at every key-on.
      */
     st->inhibit_live = false;
     st->arm_block    = GI_BLOCK_GATE_NOT_EVALUATED;
@@ -584,9 +595,11 @@ void gi_notify_off(gi_state_t *st)
  * WHAT DID NOT CHANGE. Nothing is less latched than it was. The gate does not
  * run while abort_latched is set, inhibit_live is false, and the transmit
  * dispatch tests both -- so the device transmits nothing, which is the whole
- * content of the old mode-OFF. This is the same shape as the section 6
- * `disabled` latch it now sits beside, and it has the same two exits: an
- * explicit re-arm, or (new) a key-on.
+ * content of the old mode-OFF. It has two exits: an explicit re-arm, or (new)
+ * a key-on. The section 6 `disabled` latch it now sits beside has a different
+ * pair: it clears only on a key-on or a reboot, never on a re-arm (spec 6,
+ * 7.1 decision 1, corrected 2026-12-08, user, Q39; gi_reset_stats() leaves
+ * `disabled` alone).
  *
  * WHAT IT BUYS BESIDES. Diag keeps going out, because gi_tick() emits the
  * heartbeat whenever mode != OFF. A latched device now says so on the wire
@@ -685,14 +698,12 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * 0x471 and 0x054 are deliberately NOT required here, and that is a
      * correction (2026-09-19) rather than an omission.
      *
-     * Measured across bus wake events in the corpus: after the bus comes
-     * alive, 0x051 appears within ~0.17 s, but the GENE family (0x471, 0x054)
-     * appears +28 s later, or not at all within 60 s -- the inverter powers
-     * up long after the VCM, and in sessions where the generator is never
-     * used it never appears. Requiring them to arm would mean the inhibit
-     * went live ~28 s after key-on at best and never at worst, while the
-     * evap-driven start it exists to prevent follows key-on almost
-     * immediately.
+     * Measured across key-ons in the corpus (VALIDATION 7, the key-on timing
+     * sweep, 2026-12-08; it corrected an earlier "~28 s" that ran from the
+     * bus wake): the GENE family (0x471, 0x054) appears 0.30-1.86 s after
+     * key-on, in some key-ons 0.13-0.43 s after the contactors close, and on
+     * the U0120 days not at all. Requiring them to arm would mean the inhibit
+     * went live later than it could at best and never at worst.
      *
      * It is also self-defeating: requiring fresh 0x471 means arming only once
      * the inverter is powered, which is the neighbourhood of the state spec 7
@@ -770,8 +781,10 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
     }
     /*
      * Spec 7 condition 2, spec 6.2 (review A1). The main contactors must
-     * report closed and an 0x411 must have arrived since, so the inhibit never
-     * goes live on a SoC the BMS has not published since waking.
+     * report closed and an 0x411 that counts must have arrived since (past
+     * the BMS wake guard, non-zero; Q41), so the inhibit never goes live on a
+     * SoC the BMS has not published since waking. During the guard this
+     * reads 9 (diag schema 10).
      *
      * This costs nothing in coverage: the engine is cranked by the HV
      * generator inverter, which cannot run with the contactors open, so there
@@ -789,6 +802,26 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
     if (!st->soc_valid || !st->soc_since_valid)
     {
         st->arm_block = GI_BLOCK_NO_SOC_VALID;
+        return false;
+    }
+    /*
+     * ...and the latest reading that counts must be 21.00 % or more (spec 7
+     * condition 2, 6.2; added 2026-12-08, user, F7). One reading, no
+     * debounce: a refusal to go live latches nothing, so there is nothing to
+     * protect against a single low sample. Without it the device went live
+     * at the first counting 0x411 while the release latched only at the
+     * fifth, about 0.2 s later, and inhibited a low pack in that window (gate
+     * review F7).
+     *
+     * Same threshold as the release (cfg.soc_min_raw), same comparison: a
+     * reading below it blocks, one at it passes.
+     *
+     * Directly after the "no reading yet" test, since it is the same
+     * condition's SoC half; the contactors' current reading follows.
+     */
+    if (st->soc_gate_raw < st->cfg.soc_min_raw)
+    {
+        st->arm_block = GI_BLOCK_SOC_LOW;
         return false;
     }
     /*
@@ -812,6 +845,23 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
         && st->mainc_stat != GI_MAINC_CLOSED_CHARGE)
     {
         st->arm_block = GI_BLOCK_CONTACTORS_OPEN;
+        return false;
+    }
+    /*
+     * SPEC 7 CONDITION 10, THE BOOT'S FLASH WRITES ARE DONE (user,
+     * 2026-12-08, Q43; 5.1 item 3): the running image is not pending verify
+     * (9.1), and no radio calibration store is still to come. Spec 5.1 item 3
+     * allows both writes after an arm, before going live, so the device waits
+     * them out here. gen_inhibit.c works out the flag (boot_writes_pending);
+     * the core only refuses while it is set.
+     *
+     * After the truck's conditions and before condition 9, which stays last:
+     * like condition 9 it is about this device, not the truck, and it lasts
+     * about 1 s on the first boot after an OTA load and nothing on any other.
+     */
+    if (st->boot_writes_pending)
+    {
+        st->arm_block = GI_BLOCK_BOOT_WRITES;
         return false;
     }
     /*
@@ -966,9 +1016,10 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * bus can satisfy. Latching turns an intermittent connection into one
      * clean stand-down instead of an oscillation.
      *
-     * Latched like the section 6 releases, with the same two exits: an
-     * explicit re-arm, or a key-off -> key-on transition (spec 7.1 rule 2,
-     * key_monitor() below). Before 7.1 the only exit was a reboot, and a
+     * Latched, with two exits: an explicit re-arm, or a key-off -> key-on
+     * transition (spec 7.1 rule 2, key_monitor() below). The section 6
+     * releases differ: they clear only on a key-on or a reboot, never on a
+     * re-arm (7.1 decision 1, corrected 2026-12-08, user, Q39). Before 7.1 the only exit was a reboot, and a
      * re-key quick enough that the relay never opened left the inhibit
      * latched off for that second drive; that was recorded as an intended
      * reading of "do not resume" and the user overruled it on 2026-09-20.
@@ -1051,10 +1102,14 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
     /*
      * "Disarm if the inverter goes QUIET (0x471 STOPS)" -- so this can only
      * fire once 0x471 has actually been heard. Without fb_ever the trip would
-     * fire the instant we went live on a bus whose inverter has not powered
-     * up yet, which measurement says is the normal case for the first ~28 s
-     * after key-on and is permanent in sessions where the generator is never
-     * used. Never-seen is not the same as stopped.
+     * fire the instant we went live on a bus whose inverter has not started
+     * sending yet. Timed from key-on, 0x471 starts 0.30-1.86 s after it, in
+     * some key-ons 0.13-0.43 s after the contactors close, and on the U0120
+     * days not at all (VALIDATION 7, the key-on timing sweep, 2026-12-08). It
+     * stops 0.15-0.36 s after a key-off. Never-seen is not the same as
+     * stopped. "Heard" means since the later of the last arm and the last
+     * key-on (spec 7 trip 3, user 2026-12-08, Q39): gi_reset_stats() and
+     * key_monitor() reset fb_ever.
      *
      * 0x051 is known fresh by this point, AND bus_alive_since() requires an
      * 0x051 to have arrived after 0x471's window closed -- so this is
@@ -1386,7 +1441,7 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
                                        | (st->emit_refused    ? 0x08 : 0));
         GI_PUT(v, WICAN_Diag_Status2, diag_flags2, flags2);
         GI_PUT_ENUM(v, WICAN_Diag_Status2, diag_arm_block, st->arm_block,
-                    GI_BLOCK_RX_NOT_DRAINED);
+                    GI_BLOCK_BOOT_WRITES);
         /*
          * The would-transmit count (spec 3.1), as its OWN field rather than
          * tx_ok reinterpreted by mode. Spec 10 allowed either; a separate
@@ -1480,6 +1535,58 @@ static void soc_marker_tick(gi_state_t *st, int64_t now, gi_events_t *ev)
     st->soc_low_count = 0;
     ev_add(ev, now, GI_EV_SOC_VALID, 0, (int32_t)(soc_gone ? GI_SOC_ID
                                                           : GI_CONTACTOR_ID), 0);
+}
+
+/*
+ * Spec 6.2's BMS wake guard (added 2026-12-08, user, Q41): does a 0x411
+ * received at `now` count? Only while the marker is set, and only from
+ * cfg.soc_wake_guard_us after the BMS woke. "Less than 1.5 s after" is
+ * ignored, so a reading exactly at the guard counts.
+ */
+static bool soc_reading_counts(const gi_state_t *st, int64_t now)
+{
+    return st->soc_valid
+        && (now - st->soc_wake_at) >= st->cfg.soc_wake_guard_us;
+}
+
+/*
+ * Spec 6.2: the BMS wakes at the first 0x411 received after boot or after
+ * 0x411 was not fresh. Runs on every frame, BEFORE disable_monitor() and
+ * interlock_monitor(): the first needs the wake time for this very frame, and
+ * the second stamps seen_soc, after which "was not fresh" can no longer be
+ * asked.
+ *
+ * At a wake the marker is also cleared if it is still set. Spec 6.2 clears it
+ * whenever 0x411 stops being fresh, which soc_marker_tick() does at the next
+ * tick; a waking 0x411 handled before any tick saw the gap would otherwise
+ * find a marker set, and a soc_since_valid, from before the BMS slept.
+ * Clearing it here makes "arm_block reads 9 during the guard" hold in that
+ * order too.
+ */
+static void soc_wake_monitor(gi_state_t *st, uint32_t id, int64_t now,
+                             gi_events_t *ev)
+{
+    if (id != GI_SOC_ID)
+    {
+        return;
+    }
+    if (st->have_soc && gi_fresh(st, st->have_soc, st->seen_soc, now))
+    {
+        return;                 /* the BMS was already awake */
+    }
+    st->soc_wake_at = now;
+    /*
+     * Only a 0x411 that was seen can have stopped being fresh: the first one
+     * after boot wakes the guard but clears nothing (soc_marker_tick()'s
+     * never-seen rule).
+     */
+    if (st->have_soc && st->soc_valid)
+    {
+        st->soc_valid = false;
+        st->soc_since_valid = false;
+        st->soc_low_count = 0;
+        ev_add(ev, now, GI_EV_SOC_VALID, 0, (int32_t)GI_SOC_ID, 0);
+    }
 }
 
 void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
@@ -1666,7 +1773,8 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
      * is live, never on the path to going live. The bus-loss trip inside it
      * latches, and before key-on there is legitimately no 0x051 at all
      * (measured: the PT bus is silent until the key turns, and the GENE
-     * family for ~28 s after that). Running the trips on a not-yet-live
+     * family for 0.30-1.86 s after that, or the whole drive on the U0120
+     * days; VALIDATION 7, the key-on timing sweep). Running the trips on a not-yet-live
      * inhibit would therefore latch the device off during the ordinary
      * pre-key-on wait -- on an auto-arm build, before it had ever inhibited
      * anything. Absence of the bus BEFORE going live is "not ready yet",
@@ -1749,10 +1857,11 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
 /*
  * Conditions that DISABLE the inhibit, latched. Both mean the
  * engine/generator is legitimately wanted, so we stop transmitting and stay
- * stopped. Two exits, neither of them SoC or M mode going away again: an
- * explicit re-arm, or a key-off -> key-on transition (spec 7.1 rule 2). A
- * power cycle also clears them, the relay dropping at truck sleep being the
- * ordinary case, but it is no longer the only way out.
+ * stopped. Two exits, neither of them SoC or M mode going away again: a
+ * key-off -> key-on transition (spec 7.1 rule 2), or a power cycle, the relay
+ * dropping at truck sleep being the ordinary case. A re-arm does NOT clear
+ * them: gi_reset_stats() leaves `disabled` alone (spec 6; 7.1 decision 1,
+ * corrected 2026-12-08, user, Q39).
  *
  *   M mode  -- driver manually commanding the engine (0x639 shift_lever_pos
  *              == 4, "Manual_generator_mode", confirmed in the powertrain
@@ -1832,7 +1941,13 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          * the BMS said would make a log unreadable. It just does not vote.
          */
         st->soc_raw = raw ? raw : st->soc_raw;
-        if (!st->soc_valid)
+        /*
+         * ...and only from cfg.soc_wake_guard_us after the BMS woke (spec 6.2,
+         * added 2026-12-08, user, Q41). A reading inside the guard is ignored
+         * as one taken while the marker is clear is: it neither counts toward
+         * the debounce nor restarts it.
+         */
+        if (!soc_reading_counts(st, now))
         {
             return;
         }
@@ -1884,10 +1999,15 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
  * 0x411 -- about five frames. Clearing them is a re-evaluation, not an
  * override.
  *
- * fb_ever IS reset, and that is not optional. The inverter powers up ~28 s
- * after the bus does, so re-entering the gate with fb_ever still true would
- * abort on GI_ABORT_INVERTER_LOST the instant the inhibit went live -- which
- * is bug 2 from 2026-09-19 reintroduced through a different door.
+ * fb_ever and rpm_ever ARE reset, at EVERY key-off -> key-on, latched or not
+ * (spec 7 trips 3 and 5, 7.1 "Every key-on resets the once-heard rules"; user
+ * 2026-12-08, Q39). The inverter stops sending 0.15-0.36 s after a key-off and
+ * starts again 0.30-1.86 s after a key-on (VALIDATION 7, the key-on timing
+ * sweep), and in some key-ons only after the contactors close. A hearing from
+ * before the key-off says nothing about the inverter now, so going live with
+ * either flag still true would abort on GI_ABORT_INVERTER_LOST (or a trip 5
+ * stale_rpm) the instant the inhibit went live -- bug 2 from 2026-09-19
+ * reintroduced through a different door.
  *
  * Statistics are deliberately NOT reset: tx_ok and the histograms span the
  * device's whole powered life, and a re-key is not a new measurement.
@@ -1951,6 +2071,19 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
     st->err_last      = 0;
     st->have_err_last = false;
 
+    /*
+     * The once-heard flags of trips 3 and 5, also BEFORE the "nothing was
+     * latched" return (spec 7.1, "Every key-on resets the once-heard rules";
+     * user 2026-12-08, Q39). With them below the return, as before 2026-12-08
+     * (gate review F2), a device armed and not live that heard 0x471, then
+     * sat through a key cycle with nothing latched, latched "inverter lost"
+     * when it went live if 0x471 had not yet returned. Like the error history,
+     * they are not about a latch: they record what the bus did, and spec 7
+     * ties them to the later of the last arm and the last key-on.
+     */
+    st->fb_ever       = false;
+    st->rpm_ever      = false;
+
     if (!st->abort_latched && !st->disabled)
     {
         return;                 /* nothing was latched */
@@ -1986,22 +2119,14 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
 
     st->inhibit_live  = false;
     st->arm_block     = GI_BLOCK_GATE_NOT_EVALUATED;
-    st->fb_ever       = false;
     st->rpm_over      = false;
     st->rpm_over_since = 0;
     /*
-     * The trip 6 error history was cleared earlier in this function, above the
-     * "nothing was latched" return, because spec 7 makes it unconditional on
-     * the key transition. It is deliberately NOT repeated here.
+     * The trip 6 error history and the once-heard flags fb_ever and rpm_ever
+     * were cleared earlier in this function, above the "nothing was latched"
+     * return, because spec 7 and 7.1 make them unconditional on the key
+     * transition. They are deliberately NOT repeated here.
      */
-    /*
-     * rpm_ever goes with fb_ever, and for the same reason: the key-on clear
-     * re-enters the arm gate, and the inverter powers up ~28 s after the bus.
-     * Carrying either flag across the clear would abort the instant the
-     * inhibit went live -- bug 2 of 2026-09-19 through a third door, this one
-     * via trip 5.
-     */
-    st->rpm_ever      = false;
 }
 
 /*
@@ -2069,9 +2194,22 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          */
         st->have_soc = true;
         st->seen_soc = now;
-        if (st->soc_valid)
+        /*
+         * The gate's half of spec 6.2: soc_since_valid and the reading the
+         * gate tests (condition 2) move only on a reading that COUNTS -- the
+         * marker set, past the BMS wake guard (Q41), and a non-zero value,
+         * since "a raw 0 never counts". A frame too short to carry the value
+         * is not a reading either. Kept here rather than in disable_monitor()
+         * because that returns early once a release has latched.
+         */
+        if (dlc >= 2 && soc_reading_counts(st, now))
         {
-            st->soc_since_valid = true;
+            const uint32_t raw = gi_soc_raw(data);
+            if (raw != 0)
+            {
+                st->soc_since_valid = true;
+                st->soc_gate_raw    = raw;
+            }
         }
         break;
     case GI_CONTACTOR_ID:
@@ -2185,6 +2323,12 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
      * disable_monitor() can re-latch from.
      */
     key_monitor(st, id, dlc, data, now, ev);
+
+    /*
+     * Spec 6.2's BMS wake (Q41), before both readers of it below and before
+     * interlock_monitor() stamps this frame's freshness.
+     */
+    soc_wake_monitor(st, id, now, ev);
 
     /* Watch for M mode / low SoC on every frame -- latches the disable. */
     disable_monitor(st, id, dlc, data, now, ev);

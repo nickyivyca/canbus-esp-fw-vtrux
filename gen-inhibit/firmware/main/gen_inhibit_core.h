@@ -8,7 +8,9 @@
  * from a particular ORDER of received frames, and invisible to a compiler:
  *
  *   1. the arm gate required fresh 0x471/0x054, so the inhibit would have gone
- *      live ~28 s after key-on or never;
+ *      live only once the inverter woke, or never (the "~28 s" once written
+ *      here ran from the bus wake; from key-on it is 0.30-1.86 s, VALIDATION
+ *      7, corrected 2026-12-08);
  *   2. the 0x471 runtime trip fired without ever having seen 0x471, so it
  *      aborted instantly on every normal key-on;
  *   3. inhibit_live survived an ordinary disarm, so telemetry claimed a live
@@ -306,6 +308,8 @@ typedef struct
 {
     uint32_t soc_min_raw;       /* percent * 100; below this, latch disabled */
     uint32_t soc_debounce;      /* consecutive valid sub-threshold samples */
+    int64_t  soc_wake_guard_us; /* spec 6.2: 0x411 counts only this long
+                                 * after the BMS wakes */
     int32_t  start_abort_rpm;   /* GENE rpm that counts as "engine turning" */
     int64_t  rpm_debounce_us;   /* how long it must hold before it trips */
     int64_t  fresh_us;          /* a signal older than this is not evidence */
@@ -498,6 +502,20 @@ typedef enum
      * value above this one renumbers a published wire field.
      */
     GI_BLOCK_RX_NOT_DRAINED,
+    /*
+     * Spec 7 condition 2's SoC test (added 2026-12-08, user, F7): the latest
+     * 0x411 reading that counts (spec 6.2) is below 21.00 %. One reading, no
+     * debounce; the low-SoC release still needs five. `diag_arm_block` 16
+     * "soc_low", diag schema 10. Append only, as above.
+     */
+    GI_BLOCK_SOC_LOW,
+    /*
+     * Spec 7 condition 10 (added 2026-12-08, user, Q43; 5.1 item 3): the
+     * boot's flash writes are not done -- the running image is still pending
+     * verify (9.1), or the radio calibration store may still come.
+     * `diag_arm_block` 17 "boot_writes", diag schema 11. Append only.
+     */
+    GI_BLOCK_BOOT_WRITES,
 } gi_block_t;
 
 typedef enum
@@ -649,15 +667,50 @@ typedef struct
      *                    0x440 stops being fresh (the BMS went away, so its
      *                    next reading is a wake reading), on every key-on
      *                    latch clear, and at init.
-     * soc_since_valid -- an 0x411 has arrived since it was set. The arm gate
+     * soc_since_valid -- an 0x411 that counts (below) has arrived since it
+     *                    was set. The arm gate
      *                    needs this as well, so the inhibit never goes live on
      *                    a close with no reading behind it.
      */
     bool         soc_valid;
     bool         soc_since_valid;
 
+    /*
+     * --- the BMS wake guard (spec 6.2, added 2026-12-08, user, Q41) ---
+     *
+     * The BMS wakes at the first 0x411 received after boot or after 0x411 was
+     * not fresh. A reading received less than cfg.soc_wake_guard_us (1.5 s)
+     * after that counts toward nothing: not the low-SoC release, not the
+     * gate. The contactor rule above alone held only because the correction
+     * has always come before the close, by as little as 0.035 s
+     * (VALIDATION 6.2, the key-on timing sweep).
+     *
+     * A reading COUNTS when the marker is set, it arrived at least the guard
+     * after soc_wake_at, and (for the gate) it carries a non-zero raw value
+     * (spec 6.2: "A raw 0 never counts"). soc_since_valid now means "a
+     * reading that counts has arrived since the marker was set".
+     *
+     * soc_wake_at  -- arrival time of the 0x411 that woke the BMS.
+     * soc_gate_raw -- the latest reading that counts; spec 7 condition 2
+     *                 needs it at 21.00 % or more (F7). Meaningful only
+     *                 while soc_since_valid is set.
+     */
+    int64_t      soc_wake_at;
+    uint32_t     soc_gate_raw;
+
     /* --- non-latching shutdown suppression (section 6.3) --- */
     bool shutdown_suppressed;
+
+    /*
+     * --- the boot's flash writes (spec 7 condition 10, 5.1 item 3; user
+     * 2026-12-08, Q43) ---
+     * Set by the platform code while the running image is pending verify or
+     * the radio calibration store may still come; the gate does not let the
+     * device go live while it is set. False after gi_init(), so a host build
+     * of the core alone has nothing pending; gen_inhibit.c sets it at boot,
+     * before anything can arm, and clears it once both writes are done.
+     */
+    bool       boot_writes_pending;
 
     /* --- interlocks (section 7) --- */
     bool       inhibit_live;
@@ -694,14 +747,20 @@ typedef struct
      */
     bool    have_cmd;   int64_t seen_cmd;
     bool    have_fb;    int64_t seen_fb;
-    bool    fb_ever;    /* 0x471 heard at least once THIS arm cycle */
+    /*
+     * 0x471 heard since the later of the last arm and the last key-on (spec 7
+     * trip 3; user 2026-12-08, Q39). Reset by gi_reset_stats() and at every
+     * key-off -> key-on in key_monitor(), latched or not.
+     */
+    bool    fb_ever;
     bool    have_rpm;   int64_t seen_rpm;
     /*
      * Spec 7 trip 5. 0x054 gets the same once-heard qualification as 0x471:
-     * the GENE family is legitimately absent until the inverter wakes (~28 s
-     * after key-on, or never on a drive that does not use the generator), so
-     * a never-seen-is-stale rule would reintroduce bug 2 of 2026-09-19 through
-     * a second door. Per arm cycle, like fb_ever.
+     * the GENE family is legitimately absent until the inverter wakes
+     * (0.30-1.86 s after key-on, VALIDATION 7, the key-on timing sweep; never
+     * on the U0120 days), so a never-seen-is-stale rule would reintroduce bug
+     * 2 of 2026-09-19 through a second door. Reset with fb_ever: at every arm
+     * and every key-on.
      */
     bool    rpm_ever;
     bool    have_soc;   int64_t seen_soc;

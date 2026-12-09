@@ -257,7 +257,46 @@ static void keep_alive(int64_t us, uint8_t *ctr)
     }
 }
 
-/* Bring the device live: the whole interlock set, then a few VCM frames. */
+/*
+ * PAST THE BMS WAKE GUARD, NOT LIVE (spec 6.2, Q41, 2026-12-08). Called right
+ * after an arm from mode 0: to the core the first 0x411 after it is the BMS
+ * waking, and no 0x411 counts for 1.5 s. This feeds the key, the contactors,
+ * 0x411, 0x617 and (with_shift) 0x639 for 1.6 s and no 0x051, so the gate
+ * is held by condition 1 and the case's own stimulus then starts past the guard,
+ * with the device not yet live. The case must go on feeding 0x411 within
+ * 0.5 s, or the next one is a new wake.
+ */
+static void past_wake_guard(bool with_shift)
+{
+    static const uint8_t KEY[8]  = { 0x10 };
+    static const uint8_t CONT[8] = { 11 << 2 };
+    static const uint8_t SOC[8]  = { 0x4E, 0x20 };      /* 50.00 % */
+    static const uint8_t FLT[8]  = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
+    static const uint8_t SHF[8]  = { 0, 0, 0, 0, 0, 0, 2 << 4 };
+    const int64_t end = ft_now() + 1600000;
+    while (ft_now() < end)
+    {
+        feed(0x592, KEY, 8, 10000);
+        feed(0x440, CONT, 8, 10000);
+        feed(0x411, SOC, 8, 10000);
+        feed(0x617, FLT, 8, 10000);
+        if (with_shift)
+        {
+            feed(0x639, SHF, 8, 10000);
+        }
+    }
+}
+
+/*
+ * Bring the device live: the whole interlock set, with VCM frames, for at least
+ * 12 rounds and until the device reads live.
+ *
+ * "UNTIL LIVE" SINCE 2026-12-08. Spec 6.2's BMS wake guard (Q41): a 0x411
+ * counts only from 1.5 s after the BMS wakes, and to the core the first 0x411
+ * after an arm from mode 0 is a wake, since nothing is received in mode 0.
+ * Twelve 30 ms rounds (0.36 s) no longer reach live. The bound, 100 rounds
+ * (3 s), is twice the guard; a case that needs live checks it itself.
+ */
 static void go_live(void)
 {
     static const uint8_t KEY[8]  = { 0x10 };
@@ -268,7 +307,7 @@ static void go_live(void)
     uint8_t cmd[6];
 
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < 100 && (i < 12 || !json_has("\"inhibit_live\":true")); i++)
     {
         memcpy(cmd, VCM, sizeof(cmd));
         cmd[5] = (uint8_t)(i & 0x0F);
@@ -387,7 +426,26 @@ static void setup(void)
     ft_set_step_hook(invariant_hook);
     ml_clear();
     port_once();
-    gen_inhibit_init(CAN_500K, 0);  /* can.c's defaults, as the cases always ran */
+    gen_inhibit_init();     /* the fixed 500K, normal mode (spec 3.2) */
+    /*
+     * As main.c does once wican_start() has returned (spec 7 condition 10,
+     * Q43); cases 75 and 76 leave it out or stage the image instead.
+     */
+    gen_inhibit_radio_started();
+    ft_start_worker();
+    ft_run(1000);
+}
+
+/* setup() without the radio report: the boot before Wi-Fi has started. */
+static void setup_before_radio(void)
+{
+    ft_reset();
+    ft_deliver_at_count_reset();
+    g_wv_reported = 0;
+    ft_set_step_hook(invariant_hook);
+    ml_clear();
+    port_once();
+    gen_inhibit_init();
     ft_start_worker();
     ft_run(1000);
 }
@@ -508,6 +566,22 @@ static void teardown(void)
         ft_run(1000);
     }
     ft_run(100000);
+    /*
+     * AND THEN UNTIL PORT 0 IS DOWN. Since 2026-12-08 the release waits up to
+     * 1 ms for a frame on the wire (spec 8.1 rows 6 and 7, F5), polling every
+     * 2 us, and each of the ROM's busy waits is a turn back to the test here
+     * (twai_fake's wait hook). One ft_run() is one turn, so a release that
+     * meets a frame on the wire (case 9's 600 ms air time) took more turns
+     * than the two above, and ft_stop_worker() stopped the worker mid-wait,
+     * past s_release_bus, with the driver still up for the next case. The
+     * bound is far above the 500 polls the wait can take.
+     */
+    for (int i = 0; i < 2000 && can_is_enabled(); i++)
+    {
+        ft_run(10);
+    }
+    CHECK(!can_is_enabled(),
+          "port 0 was still up after the release in mode 0 (spec 8.1 row 6)");
     drain_wire_violations();
     /*
      * SPEC 8, CHECKED IN EVERY CASE. The driver must never be torn down while a
@@ -942,12 +1016,18 @@ static void case_passive_emits_nothing(void)
      * not look at: a frame on some OTHER id, emitted from a path this
      * scenario happens not to walk, at a moment nothing is counting.
      */
-    static const uint32_t passive_ok[] = { 0x7F1, 0x7F2, 0x7F3, 0x7F8 };
+    /*
+     * 0x7F9 too: it is a diag page (spec 10). The case ran 0.6 s until
+     * 2026-12-08, too short for its turn in the rotation; with the BMS wake
+     * guard (spec 6.2, Q41) it runs 2.4 s, and the page goes out.
+     */
+    static const uint32_t passive_ok[] = { 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9 };
     ft_allow_ids(passive_ok, (int)(sizeof(passive_ok) / sizeof(passive_ok[0])),
                  "PASSIVE decides everything and transmits none of it "
                  "(spec 3.1) -- only the diag pages may go out");
 
     gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    past_wake_guard(true);
     for (int i = 0; i < 20; i++)
     {
         memcpy(cmd, VCM, sizeof(cmd));
@@ -3965,8 +4045,13 @@ static void case_errors_before_live_still_trip(void)
      */
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
 
-    /* Then the remaining interlocks arrive and the gate opens. */
-    for (int i = 8; i < 20; i++)
+    /*
+     * Then the remaining interlocks arrive and the gate opens. 72 rounds of
+     * 30 ms (2.2 s), not 12: the first 0x411 is the BMS waking, and none
+     * counts for 1.5 s (spec 6.2, Q41, 2026-12-08). The burst is still well
+     * inside its 10 s window when the device goes live.
+     */
+    for (int i = 8; i < 80; i++)
     {
         memcpy(cmd, VCM, sizeof(cmd));
         cmd[5] = (uint8_t)(i & 0x0F);
@@ -4035,7 +4120,8 @@ static void case_wake_has_a_target_before_the_worker_runs(void)
     ml_clear();
 
     port_once();
-    gen_inhibit_init(CAN_500K, 0);
+    gen_inhibit_init();
+    gen_inhibit_radio_started();    /* spec 7 condition 10, as main.c */
     /* Deliberately NOT ft_start_worker() yet: that is the boot ordering. */
 
     CHECK(ft_wakes_sent() == 0,
@@ -4074,6 +4160,7 @@ static void case_wake_has_a_target_before_the_worker_runs(void)
     static const uint8_t SHF[8]  = { 0, 0, 0, 0, 0, 0, 2 << 4 };
     uint8_t cmd[6];
 
+    past_wake_guard(true);          /* spec 6.2's BMS wake guard (Q41) */
     for (int i = 0; i < 12; i++)
     {
         memcpy(cmd, VCM, sizeof(cmd));
@@ -4129,6 +4216,7 @@ static void case_no_going_live_behind_a_backlog(void)
     uint8_t cmd[6];
 
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    past_wake_guard(false);     /* spec 6.2's BMS wake guard (Q41); no shift */
 
     /* Everything but the shift signal, one frame at a time: queue drained. */
     for (int i = 0; i < 6; i++)
@@ -4266,6 +4354,7 @@ static void case_rearm_from_observe_goes_live_clean(void)
     /* OBSERVE, with the whole interlock set alive and the device silent. */
     ft_allow_ids(NULL, -1, "OBSERVE is hardware listen-only (spec 3)");
     gen_inhibit_set_mode(GEN_INHIBIT_OBSERVE, 500);
+    past_wake_guard(true);      /* spec 6.2's BMS wake guard (Q41) */
     for (int i = 0; i < 6; i++)
     {
         memcpy(cmd, VCM, sizeof(cmd));
@@ -4599,6 +4688,7 @@ static void case_would_tx_is_per_arm(void)
     uint8_t cmd[6];
 
     gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    past_wake_guard(true);      /* spec 6.2's BMS wake guard (Q41) */
     for (int i = 0; i < 20; i++)
     {
         memcpy(cmd, VCM, sizeof(cmd));
@@ -5728,7 +5818,8 @@ static void case_ota_goes_through_the_worker(void)
           "row 11: a failed upload did not return the worker to idle: %s",
           stats());
     r = gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
-    keep_alive(200000, &ctr);
+    /* 1.7 s, not 0.2: spec 6.2's BMS wake guard (Q41, 2026-12-08). */
+    keep_alive(1700000, &ctr);
     CHECK(r == ESP_OK && json_has("\"worker\":\"armed\"")
           && json_has("\"inhibit_live\":true"),
           "row 11: the arm after a failed upload came back %s: %s",
@@ -6577,6 +6668,323 @@ static void case_withdrawn_on_a_gi_on_frame_latch(void)
     case_end();
 }
 
+/* ---------------------------------------- the gate review fixes, 2026-12-08 -- */
+
+/*
+ * ONE ROUND OF THE GATE'S FRAMES, each part chosen (cases 71 to 74): 0x051, the
+ * key, the contactors (closed: 11 MAIN_PN_CLOSED_DRIVE; open: 0 ALL_OPEN),
+ * 0x411 at `soc` (0.01 %), 0x617 with no fault, 0x639 in Neutral, and, with
+ * `gene`, 0x471 and 0x054 at 0 rpm. 30 ms a round, 35 with the GENE pair.
+ * Returns the time just before its 0x411 was delivered.
+ */
+typedef struct
+{
+    bool     key;
+    bool     closed;
+    uint32_t soc;
+    bool     gene;
+} gate_round_t;
+
+static int64_t gate_round(const gate_round_t *r, uint8_t *ctr)
+{
+    static const uint8_t FLT[8] = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
+    static const uint8_t SHF[8] = { 0, 0, 0, 0, 0, 0, 2 << 4 };
+    static const uint8_t FB[8]  = { 0 };
+    static const uint8_t RPM[8] = { 0xFF, 0x7F };        /* GI_RPM_ZERO: 0 rpm */
+    uint8_t cmd[6];
+    memcpy(cmd, VCM, sizeof(cmd));
+    cmd[5] = (uint8_t)((*ctr)++ & 0x0F);
+    const uint8_t key[8]  = { (uint8_t)(r->key ? 0x10 : 0x00) };
+    const uint8_t cont[8] = { (uint8_t)(r->closed ? (11 << 2) : 0) };
+    const uint8_t soc[8]  = { (uint8_t)(r->soc >> 6), (uint8_t)((r->soc & 0x3F) << 2) };
+
+    feed(0x051, cmd, 6, 5000);
+    feed(0x592, key, 8, 5000);
+    feed(0x440, cont, 8, 5000);
+    const int64_t soc_at = ft_now();
+    feed(0x411, soc, 8, 5000);
+    feed(0x617, FLT, 8, 5000);
+    feed(0x639, SHF, 8, 5000);
+    if (r->gene)
+    {
+        feed(0x471, FB, 8, 2500);
+        feed(0x054, RPM, 8, 2500);
+    }
+    return soc_at;
+}
+
+static bool is_live(void)
+{
+    return json_has("\"inhibit_live\":true");
+}
+
+/*
+ * CASE 71 -- A KEY-ON RESETS THE ONCE-HEARD RULES (spec 7 trips 3 and 5, 7.1
+ * "Every key-on resets the once-heard rules"; user 2026-12-08, Q39; gate review
+ * F2). Armed and not live (the contactors open), 0x471 and 0x054 heard, then a
+ * key-off -> key-on with nothing latched and the GENE pair silent; the
+ * contactors close. The device goes live and stays live: trips 3 and 5 wait
+ * for the GENE pair to be heard again. Until 2026-12-08 the flags were reset
+ * only by a key-on that cleared a latch, so this aborted "inverter lost" on
+ * going live.
+ */
+static void case_keyon_resets_once_heard(void)
+{
+    case_begin("case 71: a key-on with nothing latched resets the once-heard "
+               "rules of trips 3 and 5 (spec 7.1, Q39)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = false, .soc = 5000, .gene = true };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    for (int i = 0; i < 60; i++)
+    {
+        gate_round(&r, &ctr);
+    }
+    CHECK(!is_live() && json_has("\"fb_ever\":true") && json_has("\"rpm_ever\":true"),
+          "PRECONDITION: not live with 0x471 and 0x054 heard: %s", stats());
+
+    /* The key-off, the GENE pair silent from here on. */
+    r.key = false;
+    r.gene = false;
+    for (int i = 0; i < 20; i++)
+    {
+        gate_round(&r, &ctr);
+    }
+    CHECK(json_has("\"abort_latched\":false") && json_has("\"disabled\":false"),
+          "PRECONDITION: something latched during the key-off: %s", stats());
+
+    /* The key-on, nothing latched. */
+    r.key = true;
+    gate_round(&r, &ctr);
+    CHECK(json_has("\"fb_ever\":false") && json_has("\"rpm_ever\":false"),
+          "the key-on with nothing latched did not reset fb_ever and rpm_ever: %s",
+          stats());
+
+    /* The contactors close, the GENE pair still silent. */
+    r.closed = true;
+    for (int i = 0; i < 40; i++)
+    {
+        gate_round(&r, &ctr);
+    }
+    CHECK(is_live() && json_has("\"abort_reason\":\"\""),
+          "went live and tripped, or never went live, with 0x471 silent since "
+          "the key-on (trip 3 must wait for it to be heard again): %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 72 -- A LOW SoC HOLDS THE GATE, ONE READING EACH WAY (spec 7 condition
+ * 2, 6.2; user 2026-12-08, F7). The contactors closed throughout, 0x411 at
+ * 20.99 %: never live; past the BMS wake guard, arm_block reads "SoC below
+ * 21 %" (16) after two counting readings, before the release's fifth. Then
+ * one reading at 21.00 % lets it go live: no debounce on the way in. Until
+ * 2026-12-08 the device went live at the first counting reading, whatever it
+ * read.
+ */
+static void case_low_soc_holds_the_gate(void)
+{
+    case_begin("case 72: a counting 0x411 below 21.00 % holds the gate, and one "
+               "at 21.00 % opens it (spec 7 condition 2, F7)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 2099, .gene = false };
+    bool live_ever = false;
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    const int64_t wake = gate_round(&r, &ctr);
+    while (ft_now() < wake + 1500000)
+    {
+        gate_round(&r, &ctr);
+        live_ever = live_ever || is_live();
+    }
+    gate_round(&r, &ctr);
+    gate_round(&r, &ctr);
+    live_ever = live_ever || is_live();
+    CHECK(!live_ever, "went live on readings of 20.99 %%: %s", stats());
+    CHECK(json_has("\"arm_block\":\"SoC below 21 %\"") && json_has("\"disabled\":false"),
+          "arm_block does not read \"SoC below 21 %%\" after two counting readings "
+          "of 20.99 %%, or the release latched early: %s", stats());
+    CHECK(json_has("\"soc_since_valid\":true"),
+          "no reading counted past the BMS wake guard, so the block above is not "
+          "the SoC test: %s", stats());
+
+    r.soc = 2100;
+    gate_round(&r, &ctr);
+    CHECK(is_live(), "one counting reading of 21.00 %% did not let it go live: %s",
+          stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 73 -- THE RELEASE STILL NEEDS FIVE (spec 6.2, 7 condition 2, F7): with
+ * 0x411 held at 20.99 % the device never goes live, and the low-SoC release
+ * latches at the fifth counting reading.
+ */
+static void case_low_soc_releases_at_five(void)
+{
+    case_begin("case 73: 0x411 held below 21.00 %: never live, and the release "
+               "latches at the fifth counting reading (spec 6.2)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 2099, .gene = false };
+    bool live_ever = false;
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    /*
+     * Up to the first reading that counts, which sets soc_since_valid: a
+     * round started just inside the guard can deliver its 0x411 past it, so
+     * the count starts there, not at a round boundary.
+     */
+    for (int i = 0; i < 100 && !json_has("\"soc_since_valid\":true"); i++)
+    {
+        gate_round(&r, &ctr);
+        live_ever = live_ever || is_live();
+    }
+    CHECK(json_has("\"soc_since_valid\":true"),
+          "PRECONDITION: no reading counted within 3 s: %s", stats());
+    for (int i = 0; i < 3; i++)
+    {
+        gate_round(&r, &ctr);
+        live_ever = live_ever || is_live();
+    }
+    CHECK(json_has("\"disabled\":false"),
+          "the release latched before the fifth counting reading: %s", stats());
+    gate_round(&r, &ctr);
+    live_ever = live_ever || is_live();
+    CHECK(json_has("\"disabled\":true"),
+          "the release did not latch at the fifth counting reading: %s", stats());
+    CHECK(!live_ever, "went live on readings of 20.99 %%: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 74 -- THE BMS WAKE GUARD (spec 6.2, "A reading counts only from 1.5 s
+ * after the BMS wakes"; user 2026-12-08, Q41). The contactors read closed from
+ * the first round, and 0x411 reads a wrong 15.00 % for 1.2 s after the wake,
+ * then 50.00 %. Nothing in the guard counts: no release, arm_block "SoC not yet
+ * valid" (9) at 1.3 s, not live before 1.5 s; the first reading at 1.5 s or
+ * more counts, and the device goes live by 1.6 s. Until 2026-12-08 the
+ * contactor rule alone let the five wrong readings latch the release.
+ */
+static void case_bms_wake_guard(void)
+{
+    case_begin("case 74: 0x411 within 1.5 s of the BMS wake counts toward nothing "
+               "(spec 6.2, Q41)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 1500, .gene = false };
+    bool live_early = false;
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    const int64_t wake = gate_round(&r, &ctr);
+    while (ft_now() < wake + 1200000)
+    {
+        gate_round(&r, &ctr);
+        live_early = live_early || is_live();
+    }
+    r.soc = 5000;
+    while (ft_now() < wake + 1300000)
+    {
+        gate_round(&r, &ctr);
+        live_early = live_early || is_live();
+    }
+    CHECK(json_has("\"disabled\":false"),
+          "readings of 15.00 %% inside the guard latched the release: %s", stats());
+    CHECK(json_has("\"arm_block\":\"SoC not yet valid (contactors)\""),
+          "arm_block inside the guard is not 9, \"SoC not yet valid\": %s", stats());
+    while (ft_now() < wake + 1440000)
+    {
+        gate_round(&r, &ctr);
+        live_early = live_early || is_live();
+    }
+    CHECK(!live_early, "went live inside the BMS wake guard: %s", stats());
+    while (ft_now() < wake + 1600000)
+    {
+        gate_round(&r, &ctr);
+    }
+    CHECK(is_live(), "not live 1.6 s after the wake, though readings from 1.5 s "
+          "count: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 75 -- A NEW IMAGE GOES LIVE ONLY ONCE IT IS MARKED VALID (spec 7
+ * condition 10, 5.1 item 3, 9.1; user 2026-12-08, Q43). The running image is
+ * pending verify; past the BMS wake guard with every other condition met, the
+ * device is not live and arm_block reads "boot flash writes pending" (17).
+ * Once the image reads valid, it goes live within the 50 ms poll.
+ */
+static void case_pending_image_holds_the_gate(void)
+{
+    case_begin("case 75: a running image pending verify holds the gate until it "
+               "is marked valid (spec 7 condition 10, Q43)");
+    ft_set_image_state(ESP_OTA_IMG_PENDING_VERIFY);
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+    bool live_ever = false;
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    for (int i = 0; i < 70; i++)
+    {
+        gate_round(&r, &ctr);
+        live_ever = live_ever || is_live();
+    }
+    CHECK(!live_ever, "went live with the running image pending verify: %s", stats());
+    CHECK(json_has("\"arm_block\":\"boot flash writes pending\""),
+          "arm_block does not read 17 with the image pending verify: %s", stats());
+
+    ft_set_image_state(ESP_OTA_IMG_VALID);
+    for (int i = 0; i < 4; i++)
+    {
+        gate_round(&r, &ctr);
+    }
+    CHECK(is_live(), "not live within 120 ms of the image reading valid: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 76 -- NOTHING GOES LIVE BEFORE THE RADIO HAS STARTED (spec 7 condition
+ * 10, 5.1 item 3; Q43): the boot's radio calibration, and its store, come in
+ * esp_wifi_start(), which main.c reports through gen_inhibit_radio_started().
+ * Before that report the device is not live and arm_block reads 17; after it,
+ * it goes live.
+ */
+static void case_radio_start_holds_the_gate(void)
+{
+    case_begin("case 76: the device does not go live before Wi-Fi has started "
+               "(spec 7 condition 10, Q43)");
+    setup_before_radio();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+    bool live_ever = false;
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    for (int i = 0; i < 70; i++)
+    {
+        gate_round(&r, &ctr);
+        live_ever = live_ever || is_live();
+    }
+    CHECK(!live_ever, "went live before the radio started: %s", stats());
+    CHECK(json_has("\"arm_block\":\"boot flash writes pending\""),
+          "arm_block does not read 17 before the radio started: %s", stats());
+
+    gen_inhibit_radio_started();
+    for (int i = 0; i < 2; i++)
+    {
+        gate_round(&r, &ctr);
+    }
+    CHECK(is_live(), "not live after the radio started: %s", stats());
+    teardown();
+    case_end();
+}
+
 #if !SHIM_AUTOARM_BUILD
 int main(int argc, char **argv)
 {
@@ -6669,6 +7077,12 @@ int main(int argc, char **argv)
     case_tt_probe_not_among_them();
     case_withdrawn_on_a_gi_tick_latch();
     case_withdrawn_on_a_gi_on_frame_latch();
+    case_keyon_resets_once_heard();
+    case_low_soc_holds_the_gate();
+    case_low_soc_releases_at_five();
+    case_bms_wake_guard();
+    case_pending_image_holds_the_gate();
+    case_radio_start_holds_the_gate();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;
@@ -6676,33 +7090,37 @@ int main(int argc, char **argv)
 
 #else   /* SHIM_AUTOARM_BUILD */
 /*
- * THE AUTO-ARM BUILD (spec 3.2, "The boot-time configuration stays, and arming
- * comes after it"; spec 12.4 "the worker state machine"; user 2026-10-16).
- * Compiled with GEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_PASSIVE (Makefile,
- * shim_test_autoarm). gen_inhibit_init() is handed a configuration that differs
- * from can.c's defaults in both fields -- 250K and listen-only, against 500K and
- * normal -- and the arm it makes must install with it. On 65e9446 main.c stored
- * the configuration after gen_inhibit_init()'s arm, which had installed the
- * defaults.
+ * THE AUTO-ARM BUILD (spec 3.2, "The bus settings are fixed, not configured",
+ * user 2026-12-08, Q39, which replaced "the boot-time configuration stays" of
+ * 2026-10-16; spec 12.4 "the worker state machine"). Compiled with
+ * GEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_PASSIVE (Makefile, shim_test_autoarm).
+ *
+ * Before gen_inhibit_init(), the stock setters are given what a stored
+ * configuration other than the fixed one would give -- 250K and listen-only,
+ * as main.c passed them in until 2026-12-08 -- and the arm gen_inhibit_init()
+ * makes must still install at 500K in normal mode. Fails on the old code,
+ * which kept the configured values.
  */
 int main(void)
 {
-    printf("  auto-arm build: the boot arm installs with the configured bitrate "
-           "and can_mode\n");
+    printf("  auto-arm build: the boot arm installs at the fixed 500K, normal "
+           "mode, whatever was set before\n");
     ft_reset();
     ft_set_step_hook(invariant_hook);
     ml_clear();
     ft_autostart_worker(true);
     port_once();
-    gen_inhibit_init(CAN_250K, 1);
+    can_set_bitrate(CAN_250K);
+    can_set_silent(1);
+    gen_inhibit_init();
     ft_run(10000);
     CHECK(ft_install_count() == 1,
           "the auto-arm made %d installs, not 1", ft_install_count());
-    CHECK(ft_installed_brp() == 16,
-          "the auto-arm installed prescaler %u, not 250K's 16 (500K's is 8)",
+    CHECK(ft_installed_brp() == 8,
+          "the auto-arm installed prescaler %u, not 500K's 8 (250K's is 16)",
           (unsigned)ft_installed_brp());
-    CHECK(ft_installed_mode() == TWAI_MODE_LISTEN_ONLY,
-          "the auto-arm installed mode %d, not the configured listen-only",
+    CHECK(ft_installed_mode() == (int)TWAI_MODE_NORMAL,
+          "the auto-arm installed mode %d, not normal (spec 3.2)",
           ft_installed_mode());
     CHECK(json_has("\"mode\":4") && json_has("\"worker\":\"armed\""),
           "the auto-arm did not leave PASSIVE armed: %s", stats());

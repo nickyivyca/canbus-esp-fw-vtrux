@@ -5,10 +5,6 @@
  * calls, so the order stays visible here: the hooks, then stock start-up up to
  * the CAN driver's init, then the inhibitor, then the rest of stock start-up.
  */
-#include <stdint.h>
-
-#include "can.h"
-#include "config_server.h"
 #include "wican.h"
 #include "gen_inhibit.h"
 #include "gi_wican.h"
@@ -21,16 +17,23 @@ void app_main(void)
 	wican_init();
 
 	/*
-	 * SPEC 3.2, "THE BOOT-TIME CONFIGURATION STAYS, AND ARMING COMES AFTER IT"
-	 * (user, 2026-10-16). The configured bitrate and can_mode used to be
-	 * stored here AFTER gen_inhibit_init(), whose auto-arm had already
-	 * installed the driver with can.c's defaults; both setters then did
-	 * nothing (ON_BUS). gen_inhibit_init() now stores them first and only then
-	 * starts the worker and arms.
+	 * SPEC 3.2, "THE BUS SETTINGS ARE FIXED, NOT CONFIGURED" (user,
+	 * 2026-12-08, Q39). gen_inhibit_init() stores 500 kbit/s and normal mode
+	 * itself, then starts the worker and arms, so arming still comes after
+	 * the bus settings are stored. The stored can_datarate and can_mode are
+	 * not read: until 2026-12-08 this passed them in, and the config page can
+	 * change them in mode 0.
 	 */
-	const int8_t can_datarate = config_server_get_can_rate();
-	gen_inhibit_init((can_datarate != -1) ? (uint8_t)can_datarate : CAN_500K,
-	                 (config_server_get_can_mode() == CAN_NORMAL) ? 0 : 1);
+	gen_inhibit_init();
 
 	wican_start();
+
+	/*
+	 * SPEC 7 CONDITION 10 (user, 2026-12-08, Q43): Wi-Fi has started inside
+	 * wican_start() (vtrux/web_ota's wifi_network_init(), esp_wifi_start()),
+	 * and with it the boot's one radio calibration and its store, if any. The
+	 * device goes live only after this, and after the health gate has
+	 * settled a new image.
+	 */
+	gen_inhibit_radio_started();
 }

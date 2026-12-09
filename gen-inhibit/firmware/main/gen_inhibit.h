@@ -39,9 +39,9 @@
  *
  *   OBSERVE mode never transmits. Note it cannot use transceiver standby to
  *   guarantee that: on MCP2561/2 the STBY pin disables the receiver as well,
- *   so standby is fully silent rather than listen-only. Set the device's
- *   can_mode to "silent" (TWAI_MODE_LISTEN_ONLY) for a hardware-backed
- *   guarantee.
+ *   so standby is fully silent rather than listen-only. Arming OBSERVE
+ *   installs the controller in TWAI_MODE_LISTEN_ONLY itself (spec 3), which
+ *   is the hardware-backed guarantee; the stored can_mode is not read (3.2).
  */
 #ifndef GEN_INHIBIT_H
 #define GEN_INHIBIT_H
@@ -86,12 +86,23 @@ typedef enum
 /*
  * Start the worker. Call once, after can_init(). Starts in OFF (IDLE).
  *
- * `bitrate` (a CAN_* code) and `silent` are the boot configuration: stored
- * first, then the worker is started and an auto-arm build arms (spec 3.2,
- * "arming comes after it"). They are what the worker installs with and what
- * leaving OBSERVE restores.
+ * Stores the fixed bus settings first -- 500 kbit/s, normal mode -- then
+ * starts the worker, and an auto-arm build arms (spec 3.2, "The bus settings
+ * are fixed, not configured", user 2026-12-08, Q39). It takes no bus
+ * settings and reads none: the stored can_datarate and can_mode are not
+ * used. Every install sets the same fixed settings again (listen-only in
+ * OBSERVE), and leaving OBSERVE restores normal mode.
  */
-void gen_inhibit_init(uint8_t bitrate, uint8_t silent);
+void gen_inhibit_init(void);
+
+/*
+ * Spec 7 condition 10 (user, 2026-12-08, Q43): tell the worker that Wi-Fi has
+ * started, so the boot's one radio calibration, and its store if the build
+ * stores it, is done. main.c calls it once wican_start() has returned, which
+ * is after esp_wifi_start() has. Until it is called the device does not go
+ * live (arm_block "boot flash writes pending", 17). Any task.
+ */
+void gen_inhibit_radio_started(void);
 
 /*
  * Mode change. `offset_us` applies to RESPOND: delay from RX to probe TX.

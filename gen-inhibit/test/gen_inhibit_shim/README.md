@@ -795,3 +795,54 @@ And the cases:
   defaults. **It has no wall-clock budget**: its `main()` does not go through
   `case_begin()`, so the watchdog below never arms. Whoever gates it wraps it
   in an outer timeout.
+
+### 2026-12-08: the gate review fixes
+
+The gen-inhibit reviewer's batch of 2026-12-08 (spec at `gen-inhibit/main`
+`24a81a0a`, then `2e113ec7`). Model changes:
+
+* `gen_inhibit_init()` takes no bus settings (spec 3.2, Q39): it stores 500K
+  and normal mode itself. `setup()` calls it with nothing, then
+  `gen_inhibit_radio_started()`, as `main.c` does after `wican_start()`
+  (spec 7 condition 10, Q43). `setup_before_radio()` leaves that call out.
+* `mock/esp_ota_ops.h` and `ft_set_image_state()`: the running image's state
+  for condition 10, VALID unless a case stages another, kept across cases
+  like the reset reason.
+* **The 1.5 s BMS wake guard** (spec 6.2, Q41): the core receives nothing in
+  mode 0, so to it the first `0x411` after every arm from mode 0 is the BMS
+  waking, and nothing goes live for 1.5 s. `go_live()` now feeds until the
+  device reads live (at least 12 rounds, at most 3 s). `past_wake_guard()`
+  feeds every interlock but `0x051` for 1.6 s right after an arm, so a case's
+  own stimulus starts past the guard, not live. Cases 7, 39, 40, 41 and 44
+  call it; case 38's last loop and case 56's last `keep_alive()` are longer.
+* **`teardown()` turns the worker until port 0 is down.** The release now
+  waits up to 1 ms for a frame on the wire (8.1 rows 6 and 7, F5), and each
+  of its 2 us polls is a turn back to the test, so two `ft_run()` calls were
+  not enough when a frame was on the wire (case 9's 600 ms air time), and the
+  driver was left up for the next case. It then checks the port is down.
+* **Case 7** allows `0x7F9` too: a diag page (spec 10) that the case's old
+  0.6 s never reached.
+
+And the cases:
+
+* **Case 71** (spec 7.1, Q39, F2): armed, not live, `0x471` and `0x054`
+  heard, then a key-off -> key-on with nothing latched resets `fb_ever` and
+  `rpm_ever`; the contactors close with the GENE pair silent, and the device
+  goes live without a trip.
+* **Case 72** (spec 7 condition 2, F7): counting `0x411` at 20.99 % holds the
+  gate with `arm_block` "SoC below 21 %" (16) before the release latches; one
+  reading at 21.00 % lets it go live.
+* **Case 73** (spec 6.2): held at 20.99 %, never live, and the release
+  latches at the fifth counting reading, counted from the first reading
+  that sets `soc_since_valid`.
+* **Case 74** (spec 6.2, Q41): wrong 15.00 % readings within 1.2 s of the BMS
+  wake, with the contactors closed, latch nothing; `arm_block` reads 9 at
+  1.3 s; not live before 1.5 s, live by 1.6 s.
+* **Case 75** (spec 7 condition 10, Q43): the running image pending verify
+  holds the gate with `arm_block` "boot flash writes pending" (17); it goes
+  live once the image reads valid.
+* **Case 76** (condition 10): before `gen_inhibit_radio_started()` the device
+  is not live and `arm_block` reads 17; after it, it goes live.
+* **`shim_test_autoarm`** now sets 250K and listen-only through the stock
+  setters before `gen_inhibit_init()`, and the boot arm must still install at
+  500K in normal mode (spec 3.2, Q39).

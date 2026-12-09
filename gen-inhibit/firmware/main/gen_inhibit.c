@@ -40,6 +40,7 @@
 #include "esp_rom_sys.h"     /* esp_rom_delay_us(): the re-read's wait, spec 5.2 item 5 */
 #include "esp_system.h"      /* esp_reset_reason(), spec 11 */
 #include "esp_app_desc.h"    /* the image hash, spec 11 */
+#include "esp_ota_ops.h"     /* the running image's state, spec 7 condition 10 */
 #include "diag_build_id.h"   /* shared/diag D2: 0x7F3's build id, spec 10 */
 #include "driver/twai.h"
 
@@ -466,12 +467,19 @@ esp_err_t gen_inhibit_await_mode(uint32_t ticket)
 static can_port_status_t s_at_install;
 
 /*
- * Spec 13 item 1: we put the controller into listen-only for OBSERVE.
- * Remember that we did, and what the configured value was, so leaving OBSERVE
- * restores the user's setting rather than asserting one of our own.
+ * SPEC 3.2, THE BUS SETTINGS ARE FIXED (user, 2026-12-08, Q39): 500 kbit/s,
+ * normal mode, or listen-only in OBSERVE (spec 3, 13 item 1). Through the
+ * stock setters, which only take effect while the port is off the bus, so
+ * this is called with the driver down: at init and before every install in
+ * apply_mode(). Nothing here reads the stored can_datarate or can_mode. Until
+ * 2026-12-08 leaving OBSERVE restored a saved stored can_mode; now it
+ * restores normal mode.
  */
-static bool     s_forced_silent;
-static uint8_t  s_silent_saved;
+static void gi_fixed_bus_settings(bool listen_only)
+{
+    can_set_bitrate(CAN_500K);
+    can_set_silent(listen_only ? 1 : 0);
+}
 
 /*
  * The driver's own loss and error counters, read once per status page.
@@ -1464,6 +1472,60 @@ static bool controller_running(void)
 }
 
 /*
+ * SPEC 8.1 ROWS 5 AND 6, THE WAIT BEFORE A TEARDOWN (added 2026-12-08, user,
+ * F5): wait up to GI_TEARDOWN_WAIT_US for a frame already on the wire to
+ * complete, then tear down whether or not it did.
+ *
+ * Why: the teardown puts the transceiver in standby and stops the controller
+ * with no wait (twai_port, tag 2026.12.06), so a disarm on the pass after an
+ * 0x051 could cut the answer already on the wire, and the other nodes then
+ * send an error frame (gate review F5; about 1 disarm in 25). The restart
+ * path already waits up to 1 ms (twai_port T12). Here, in the worker, not in
+ * shared/twai_port: the interposer does not need it there (VALIDATION 8).
+ *
+ * Only a frame on the wire (TS = 1) is waited for. Answers not yet started
+ * were withdrawn just before, by withdraw_pending(), and anything still
+ * waiting for arbitration is discarded by the teardown, as before. The read
+ * changes nothing in the controller, so the scheduler's accounting is
+ * untouched. UNSUPPORTED reads as transmitting (buf_from_port()), the
+ * direction that waits; it is unreachable on the C3. Polled in steps of
+ * 2 us, as T12 does, against esp_timer, so a pass that loses the CPU still
+ * ends at the bound.
+ */
+#define GI_TEARDOWN_WAIT_US  1000
+#define GI_TEARDOWN_STEP_US  2
+
+static void wait_frame_on_wire(void)
+{
+    if (!can_is_enabled())
+    {
+        return;                 /* no controller up, nothing on the wire */
+    }
+    const int64_t t0 = esp_timer_get_time();
+    while (buf_from_port(twai_port_buf_state()) == GS_BUF_TRANSMITTING
+           && esp_timer_get_time() - t0 < GI_TEARDOWN_WAIT_US)
+    {
+        esp_rom_delay_us(GI_TEARDOWN_STEP_US);
+    }
+}
+
+/*
+ * THE WORKER'S TEARDOWN: the wait above, then the ordinary can_disable(). Every
+ * place the worker takes port 0 down calls this (8.1 rows 5, 6 and 7, and the
+ * re-arm reinstalls), never can_disable() alone.
+ *
+ * Always inlined, so the ELF's can_disable call sites stay in apply_mode() and
+ * gen_inhibit_task(), the callers spec 3.2's bus-state row names
+ * (test/build_checks/build_output.py BUS_STATE_CALLERS). A call through a
+ * helper of its own would add a caller the row does not list.
+ */
+static inline __attribute__((always_inline)) void worker_teardown(void)
+{
+    wait_frame_on_wire();
+    can_disable();
+}
+
+/*
  * WITHDRAW THE PENDING ANSWERS (spec 8.1 rows 5, 6, 7 and 9, the exit action of
  * ARMED; 5.2 item 5): every inhibit still queued or in the controller is given
  * up as a stand-down. The item 4 loop finishes removing one already in the
@@ -1558,7 +1620,7 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
         {
             ESP_LOGW(TAG, "arming mode %d: controller not running, "
                           "reinstalling the driver (spec 7)", (int)mode);
-            can_disable();
+            worker_teardown();
         }
 
         /*
@@ -1573,25 +1635,28 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
          * already up in the wrong mode has to be torn down first. can_disable()
          * quiesces this worker itself, so that is safe from here.
          *
-         * Two consequences worth stating. The diag frames of section 10 cannot
-         * go out in OBSERVE -- twai_transmit fails in listen-only -- which is
-         * the documented cost of a genuinely passive tap. And we undo ONLY our
-         * own forcing when leaving OBSERVE: a user who configured can_mode as
-         * silent keeps that, rather than having us quietly hand them a
-         * transmitting device.
+         * The diag frames of section 10 cannot go out in OBSERVE --
+         * twai_transmit fails in listen-only -- which is the documented cost
+         * of a genuinely passive tap.
+         *
+         * Leaving OBSERVE restores NORMAL mode (spec 3, 3.2; user,
+         * 2026-12-08, Q39). Until then it restored the stored can_mode, so a
+         * stored "silent" made every other mode a listen-only device; the
+         * bus settings are fixed now, so any listen-only driver is torn down
+         * for a mode other than OBSERVE.
          */
         const bool want_listen_only = (mode == GEN_INHIBIT_OBSERVE);
 
         if (want_listen_only && can_is_enabled() && !can_is_silent())
         {
             ESP_LOGW(TAG, "OBSERVE: re-opening bus listen-only");
-            can_disable();
+            worker_teardown();
         }
-        else if (!want_listen_only && s_forced_silent && can_is_enabled())
+        else if (!want_listen_only && can_is_silent() && can_is_enabled())
         {
             /* Leaving OBSERVE for a mode that must transmit. */
             ESP_LOGW(TAG, "leaving listen-only for mode %d", (int)mode);
-            can_disable();
+            worker_teardown();
         }
 
         /*
@@ -1625,7 +1690,7 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
                           "mode %d (spec 5.1 item 2)", (int)mode);
             if (can_is_enabled())
             {
-                can_disable();
+                worker_teardown();
             }
             can_set_filter(0);
             can_set_mask(0xFFFFFFFF);
@@ -1633,12 +1698,12 @@ static esp_err_t apply_mode(gen_inhibit_mode_t mode, uint32_t offset_us)
 
         if (!can_is_enabled())
         {
-            if (!s_forced_silent)
-            {
-                s_silent_saved = can_is_silent();
-            }
-            can_set_silent(want_listen_only ? 1 : s_silent_saved);
-            s_forced_silent = want_listen_only;
+            /*
+             * Spec 3.2: every install is at the fixed settings, set again here
+             * with the driver down, so nothing stored since boot, and no stock
+             * setter, decides the timing or the mode of this install.
+             */
+            gi_fixed_bus_settings(want_listen_only);
             /*
              * SPEC 3.3, AN INSTALL FAILURE REFUSES (user, 2026-10-31): the
              * reporting form of the stock enable, not can_enable(), which
@@ -1956,8 +2021,68 @@ static void serve_self_off(void)
  * off -- each seeing the state the one before it left. The OTA start shares the
  * slot with a mode request, so at most one of those two is pending.
  */
+/*
+ * SPEC 7 CONDITION 10, THE BOOT'S FLASH WRITES ARE DONE (user, 2026-12-08,
+ * Q43; 5.1 item 3). Two writes may come at boot after an arm, before the
+ * device goes live, and the gate waits for both:
+ *
+ *  - THE HEALTH GATE'S MARK-VALID OR ROLLBACK (9.1). Done once the running
+ *    image is not pending verify. Read with esp_ota_get_state_partition(),
+ *    every GI_IMAGE_POLL_US until it is settled, which it then stays for the
+ *    rest of the boot. A read that fails, or an image with no OTA state (one
+ *    loaded over USB), counts as settled: only PENDING_VERIFY waits.
+ *
+ *  - THE RADIO CALIBRATION STORE. ESP-IDF v5.4.2 (esp_phy, phy_init.c,
+ *    esp_phy_load_cal_and_init()) stores it to NVS at the first PHY enable of
+ *    a boot, inside esp_wifi_start(), and only when NVS holds no valid
+ *    calibration for this chip's MAC and the PHY library's format, or the
+ *    partial calibration fails its check (CONFIG_ESP_PHY_CALIBRATION_AND_
+ *    DATA_STORAGE=y). Later enables in the same boot do not calibrate again.
+ *    esp_wifi_start() runs in wifi_network_init(), from vtrux/wican's
+ *    wican_start(), after gen_inhibit_init(); main.c calls
+ *    gen_inhibit_radio_started() once wican_start() has returned, and from
+ *    then on no store is still to come.
+ *
+ * Worked out here, at the update point, in the worker, which is the only
+ * writer of s_core; s_radio_started is the one value another task sets.
+ */
+#define GI_IMAGE_POLL_US  50000
+
+static volatile bool s_radio_started;
+static bool          s_image_settled;       /* worker only */
+static bool          s_image_polled;        /* worker only */
+static int64_t       s_image_polled_at;     /* worker only */
+
+void gen_inhibit_radio_started(void)
+{
+    s_radio_started = true;
+}
+
+static void track_boot_writes(void)
+{
+    if (!s_image_settled)
+    {
+        const int64_t now = esp_timer_get_time();
+        if (!s_image_polled || now - s_image_polled_at >= GI_IMAGE_POLL_US)
+        {
+            s_image_polled = true;
+            s_image_polled_at = now;
+            esp_ota_img_states_t state = ESP_OTA_IMG_UNDEFINED;
+            const esp_partition_t *running = esp_ota_get_running_partition();
+            if (running == NULL
+                || esp_ota_get_state_partition(running, &state) != ESP_OK
+                || state != ESP_OTA_IMG_PENDING_VERIFY)
+            {
+                s_image_settled = true;
+            }
+        }
+    }
+    s_core.boot_writes_pending = !(s_image_settled && s_radio_started);
+}
+
 static void update_point(void)
 {
+    track_boot_writes();
     serve_teardown();
     serve_ota_end();
     take_request();
@@ -2156,8 +2281,9 @@ static void at_install_copy(can_port_status_t *out)
 
 /*
  * PORT 0 AS SPEC 3.3 SETS IT UP (port step 1b, user, 2026-10-31): the board's
- * port 0; the configured bitrate and listen-only from the install for OBSERVE,
- * both through the stock calls (can_set_bitrate(), can_set_silent()), which
+ * port 0; 500 kbit/s, and listen-only from the install for OBSERVE or normal
+ * mode otherwise, both fixed (3.2, user 2026-12-08, Q39) and set through the
+ * stock calls (can_set_bitrate(), can_set_silent(); gi_fixed_bus_settings()), which
  * replace the timing and mode below at every can_enable(); accept-all, forced
  * by the install hook while owned (5.1 item 2); an RX queue of 64 (5.1 item
  * 1); the TX queue of 5 that can.c's TWAI_GENERAL_CONFIG_DEFAULT gave; no
@@ -2231,17 +2357,14 @@ static void gen_inhibit_task(void *arg)
             {
                 s_release_bus = false;
                 s_we_enabled_bus = false;
-                can_disable();
+                worker_teardown();      /* spec 8.1 rows 6 and 7 */
                 /*
-                 * Undo an OBSERVE listen-only forcing now that the driver is
-                 * down -- can_set_silent() is a no-op while ON_BUS, so this
-                 * has to happen after can_disable() and not before it.
+                 * Back to the fixed normal-mode settings now that the driver
+                 * is down -- can_set_silent() is a no-op while ON_BUS, so this
+                 * has to happen after can_disable() and not before it (spec
+                 * 3.2; the next install sets them again anyway).
                  */
-                if (s_forced_silent)
-                {
-                    can_set_silent(s_silent_saved);
-                    s_forced_silent = false;
-                }
+                gi_fixed_bus_settings(false);
                 ESP_LOGW(TAG, "bus released");
             }
             worker_sleep(50);
@@ -2970,21 +3093,23 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
 
 /* ------------------------------------------------------------------ init -- */
 
-void gen_inhibit_init(uint8_t bitrate, uint8_t silent)
+void gen_inhibit_init(void)
 {
     /* Spec 11: read once at boot, not once per page. See reset_reason_name(). */
     s_reset_reason = esp_reset_reason();
 
     /*
-     * SPEC 3.2, "THE BOOT-TIME CONFIGURATION STAYS, AND ARMING COMES AFTER IT"
-     * (user, 2026-10-16). The configured bitrate and can_mode are what the
-     * worker installs with and what leaving OBSERVE restores, so they are
-     * stored here, before the worker exists or anything can arm. On 65e9446
-     * main.c stored them after gen_inhibit_init(), whose auto-arm had already
-     * installed the stock defaults; the setters then did nothing (ON_BUS).
+     * SPEC 3.2, "THE BUS SETTINGS ARE FIXED, NOT CONFIGURED" (user,
+     * 2026-12-08, Q39; was "the boot-time configuration stays", 2026-10-16).
+     * 500 kbit/s and normal mode, whatever the stored can_datarate and
+     * can_mode say: the config page can change those in mode 0, and a wrong
+     * rate puts an active node on the powertrain bus at the wrong timing (gate
+     * review F3; a stored "auto", 11, also read past the stock timing table).
+     * Stored here, before the worker exists or anything can arm, so an
+     * auto-arm build still arms only after they are stored. apply_mode() sets
+     * them again before every install (gi_fixed_bus_settings()).
      */
-    can_set_bitrate(bitrate);
-    can_set_silent(silent);
+    gi_fixed_bus_settings(false);
 
     /*
      * Spec 8.1: IDLE at boot, nothing posted, nothing counted. Reset here as
@@ -3010,6 +3135,20 @@ void gen_inhibit_init(uint8_t bitrate, uint8_t silent)
     cfg.autoarm_configured = (GEN_INHIBIT_AUTOARM_MODE != GEN_INHIBIT_OFF);
 
     gi_init(&s_core, &cfg);
+
+    /*
+     * SPEC 7 CONDITION 10 (Q43): pending from boot until track_boot_writes()
+     * sees both writes done, so nothing can go live before the worker's first
+     * update point has looked. The image is read afresh and the radio is not
+     * started yet: main.c reports it after wican_start(). Reset here as well
+     * as by the statics' initialisers because the host suite calls this once
+     * per case.
+     */
+    s_core.boot_writes_pending = true;
+    s_radio_started   = false;
+    s_image_settled   = false;
+    s_image_polled    = false;
+    s_image_polled_at = 0;
 
     /*
      * The handle comes out of xTaskCreate() rather than out of the task
