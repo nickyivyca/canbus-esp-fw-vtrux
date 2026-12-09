@@ -376,6 +376,72 @@ def diag_frames_ok():
     return ("diag_frames_ok", None)
 
 
+# Spec 3, the arm delay and the VCU's start-up transient (S:339-349; the
+# user's Q4 ruling, 2026-12-08: B1 runs only in the scenarios that ask for
+# it; the charge-interposer reviewer's five b1- scenarios, 2026-12-08).
+# Every time is read off ONE clock, the vehicle sim's: its VCU lines and the
+# 0x7F4 frames it taps off the segment (a frame on every core state change,
+# spec 8.2, logged at once with its sim time to 0.1 s).
+ARM_DELAY_S = 75.0
+# "Not before 75 s": the 0x7F4 times are logged to 0.1 s, and the core's
+# clock and the vehicle sim's are two processes' wall clocks with their
+# stalls subtracted. 0.2 s covers both; a core that decides 0.3 s early
+# fails.
+ARM_EARLY_S = 0.2
+# "At 75 s": the decision is evaluated on every tick (spec 3), and the state
+# frame goes out at the change; 1.5 s is the tester's bound for both.
+ARM_LATE_S = 1.5
+# The re-arm after the VCU's return to CHARGER needs the charger observed in
+# state 12 again: its reset on the mode change is 0.8-1.2 s (spec 3, 7),
+# then the charger-state debounce. 5 s is the tester's bound.
+REARM_MAX_S = 5.0
+# What the run must cover after the last event a b1- judge times, so the
+# core is seen to hold its state, not just to have held it at the end.
+B1_AFTER_S = 5.0
+B1_LP = re.compile(r"VCU: start-up transient, CHARGER_LOW_POWER at "
+                   r"t=([\d.]+)s for ([\d.]+) s")
+B1_BACK = re.compile(r"VCU: start-up transient over, CHARGER at t=([\d.]+)s")
+VCU_FLOW_DROP = re.compile(r"VCU: dropping energy flow")
+# B1's hold in the vehicle log: its two lines are the sim's step times, so
+# the hold read from them is the setting to one step and one frame slot.
+B1_HOLD_TOL_S = 0.1
+
+
+def b1_transient(hold_s):
+    """A PREMISE for the b1- scenarios: the VCU's start-up transient ran as
+    the scenario sets it, read from the vehicle sim's log. `hold_s` None:
+    no transient at all (B1 off). Otherwise one Low Power, held hold_s
+    +/- B1_HOLD_TOL_S, then CHARGER, unless the run ends first. If it did not
+    hold, the case did not exercise what it names: NOT EXERCISED (VOID),
+    never PASS or FAIL. The transient's shape against the captures is
+    fid-startup-transient's (sim_fidelity_check.py B1)."""
+    return ("b1_transient", None if hold_s is None else float(hold_s))
+
+
+def arm_delay(outcome):
+    """Spec 3, the arm delay against the start-up transient, from the
+    0x7F4 frames and the VCU's lines on the vehicle sim's one clock.
+    `established` is the first 0x7F4 reporting MONITOR (it must read 0 s in
+    the state, so it is the state-change frame).
+      "none": the core never leaves MONITOR, `modified` (0x7F6) does not
+        move, and the run goes on past the delay's end and past the
+        VCU's return to CHARGER by B1_AFTER_S. A Low Power inside the delay
+        reaches the charger untouched (A7).
+      "terminated": the core's first state after MONITOR is TERMINATED,
+        ARM_DELAY_S after `established` (-ARM_EARLY_S, +ARM_LATE_S), while
+        the transient still holds; then MONITOR again at the VCU's return
+        to CHARGER with the flow bit on (not before it, within
+        REARM_MAX_S), held to the end, with at most a PASSTHROUGH between
+        them, not before that return (spec 6.1: the command makes the core
+        re-armable, and it arms on an observed charge); `modified` does not
+        move.
+      "override": the core's first state after MONITOR is OVERRIDE, at
+        ARM_DELAY_S after `established` (same window), while the transient
+        still holds; `modified` does not move before it."""
+    assert outcome in ("none", "terminated", "override"), outcome
+    return ("arm_delay", outcome)
+
+
 
 
 def hold_follows_loads(band=(2.6, 3.3), settle_s=120.0, drop_exempt_s=2.0):
@@ -1576,6 +1642,101 @@ SCENARIOS = [
                 ev(r"charger reports the plug out"),
                 no_ev(r"TRIP"),
                 final_state("PASSTHROUGH"),
+                diag_frames_ok()]),
+
+    # Spec 3, the arm delay against the VCU's start-up transient (S:339-349;
+    # the user's Q4 ruling, 2026-12-08: B1 runs only in the scenarios that
+    # ask for it; the charge-interposer reviewer's five scenarios,
+    # 2026-12-08). Each sets B1 itself, with its own hold. In vehicle_sim
+    # the charge is established about 0.2 s after the first CHARGER and the
+    # Low Power comes 3.1 s after it (fid-startup-transient), so a hold of
+    # H s returns to CHARGER about H + 2.9 s after established. A start at
+    # 80 % or more with the evap flag gets the sim's own cutoff at about
+    # 1.2 s, before B1's 3.1 s (evap-override-above-ceiling): the evap
+    # starts here are at 79 %, at or above the core's 78 % and under the
+    # VCU's 80 % ceiling. Each run ends at --max-sim-s, after the last event
+    # its judge times.
+    Scenario(
+        "b1-no-transient",
+        "Spec 3, the control for the b1- cases: a start with B1 off (the "
+        "default). No Low Power comes, and the core stays in MONITOR past "
+        "the 75 s arm delay with no frame modified.",
+        vehicle=["--soc", "50", "--max-sim-s", "100"],
+        timeout=60,
+        expect=[b1_transient(None),
+                arm_delay("none"),
+                no_ev(r"TRIP"),
+                final_state("MONITOR"),
+                diag_frames_ok()]),
+
+    Scenario(
+        "b1-normal-transient",
+        "Spec 3: a normal start-up transient, Low Power about 3.1 s after "
+        "the first CHARGER, held 63 s, with the evap flag clear at 50 %. It "
+        "ends inside the 75 s arm delay: the core neither accepts nor "
+        "overrides it, the Low Power reaches the charger untouched, and the "
+        "core is still armed after the VCU's return to CHARGER.",
+        vehicle=["--soc", "50", "--startup-transient",
+                 "--transient-hold-s", "63", "--max-sim-s", "100"],
+        timeout=60,
+        expect=[b1_transient(63.0),
+                arm_delay("none"),
+                chg_ev(r"mode CHARGER -> CHARGER_LOW_POWER"),
+                chg_ev(r"mode CHARGER_LOW_POWER -> CHARGER"),
+                no_ev(r"TRIP"),
+                final_state("MONITOR"),
+                diag_frames_ok()]),
+
+    Scenario(
+        "b1-long-transient",
+        "Spec 3: a long start-up transient held 72 s, with the evap flag set "
+        "at 79 %, so a core that acts early overrides. The VCU returns to "
+        "CHARGER about 0.1 s before the 75 s arm delay ends: the core must "
+        "not act, the Low Power reaches the charger untouched, and the core "
+        "is still armed after the return.",
+        vehicle=["--evap", "--soc", "79", "--startup-transient",
+                 "--transient-hold-s", "72", "--max-sim-s", "100"],
+        timeout=60,
+        expect=[b1_transient(72.0),
+                arm_delay("none"),
+                chg_ev(r"mode CHARGER -> CHARGER_LOW_POWER"),
+                chg_ev(r"mode CHARGER_LOW_POWER -> CHARGER"),
+                no_ev(r"LOW_POWER overridden"),
+                no_ev(r"TRIP"),
+                final_state("MONITOR"),
+                diag_frames_ok()]),
+
+    Scenario(
+        "b1-transient-accepted",
+        "Spec 3: a start-up transient held 116 s, with the evap flag clear "
+        "at 50 %. It outlasts the arm delay: at 75 s the core accepts it "
+        "(TERMINATED, untouched), and the VCU's next CHARGER command with "
+        "the flow bit on re-arms it.",
+        vehicle=["--soc", "50", "--startup-transient",
+                 "--transient-hold-s", "116", "--max-sim-s", "140"],
+        timeout=60,
+        expect=[b1_transient(116.0),
+                arm_delay("terminated"),
+                chg_ev(r"mode CHARGER -> CHARGER_LOW_POWER"),
+                chg_ev(r"mode CHARGER_LOW_POWER -> CHARGER"),
+                no_ev(r"LOW_POWER overridden"),
+                no_ev(r"TRIP"),
+                final_state("MONITOR"),
+                diag_frames_ok()]),
+
+    Scenario(
+        "b1-transient-overridden",
+        "Spec 3: a start with the evap flag set at 79 % (at or above 78 %) "
+        "and a start-up transient held 116 s. The VCU is still holding at "
+        "75 s, so the core overrides it then, and not before.",
+        vehicle=["--evap", "--soc", "79", "--startup-transient",
+                 "--transient-hold-s", "116", "--max-sim-s", "100"],
+        timeout=60,
+        expect=[b1_transient(116.0),
+                arm_delay("override"),
+                ev(r"LOW_POWER overridden"),
+                no_ev(r"TRIP"),
+                final_state("OVERRIDE"),
                 diag_frames_ok()]),
 
 ]
@@ -3269,6 +3430,164 @@ def _no_rewrite_after_terminated(diag):
                   "modified=%d" % (len(mods), t_term, mods[0]))
 
 
+def _b1_lines(veh):
+    """-> (lp_t, hold_s, back_t, flow_dropped_before_back) from the
+    vehicle sim's VCU lines; None where a line is missing."""
+    m = B1_LP.search(veh)
+    lp_t, hold_s = (float(m.group(1)), float(m.group(2))) if m else (None,
+                                                                    None)
+    b = B1_BACK.search(veh)
+    back_t = float(b.group(1)) if b else None
+    fd = VCU_FLOW_DROP.search(veh)
+    dropped = fd is not None and (b is None or fd.start() < b.start())
+    return lp_t, hold_s, back_t, dropped
+
+
+def _b1_transient(veh, diag, hold_s):
+    """-> (ok, why) for the b1_transient premise."""
+    lp_t, logged_hold, back_t, _ = _b1_lines(veh)
+    if hold_s is None:
+        if lp_t is not None or back_t is not None:
+            return (False, "B1 is off in this case, but the VCU ran a "
+                           "start-up transient (Low Power at t=%s s)" % lp_t)
+        return (True, "no start-up transient (B1 off)")
+    if lp_t is None:
+        return (False, "no start-up transient in the vehicle log")
+    t_end = diag[-1][0] if diag else None
+    if back_t is None:
+        if t_end is not None and t_end < lp_t + hold_s:
+            return (True, "Low Power at t=%.2f s, held past the run's end "
+                          "(t=%.1f s, set %.1f s)" % (lp_t, t_end, hold_s))
+        return (False, "Low Power at t=%.2f s and no return to CHARGER "
+                       "although the run went on past the %.1f s hold"
+                % (lp_t, hold_s))
+    held = back_t - lp_t
+    ok = abs(held - hold_s) <= B1_HOLD_TOL_S
+    return (ok, "Low Power at t=%.2f s, CHARGER again at t=%.2f s: held "
+                "%.2f s (set %.1f s +/- %.1f)"
+            % (lp_t, back_t, held, hold_s, B1_HOLD_TOL_S))
+
+
+def _arm_delay(veh, diag, outcome):
+    """-> (ok, why) for arm_delay(); see there."""
+    st = [(t, DIAG_STATES.get(b[2], "state %d" % b[2]),
+           int.from_bytes(b[6:8], "little"))
+          for t, fid, b in diag if fid == 0x7F4]
+    if not st:
+        return (False, "no 0x7F4 frame in the vehicle log")
+    t_end = st[-1][0]
+    est = next(((t, s) for t, n, s in st if n == "MONITOR"), None)
+    if est is None:
+        return (False, "the core never reported MONITOR")
+    e, in_state = est
+    if in_state != 0:
+        return (False, "the first MONITOR frame (t=%.1f s) reads %d s in the "
+                       "state, so the moment the charge was established is "
+                       "not known" % (e, in_state))
+    changes = []                 # (t, state) after `established`
+    prev = "MONITOR"
+    for t, n, _s in st:
+        if t >= e and n != prev:
+            changes.append((t, n))
+            prev = n
+    mods = [(t, int.from_bytes(b[0:4], "little"))
+            for t, fid, b in diag if fid == 0x7F6 and t >= e]
+    lp_t, _h, back_t, dropped = _b1_lines(veh)
+    seen = ", ".join("%s at t=%.1f s" % (n, t) for t, n in changes) or "none"
+    head = "established at t=%.1f s; changes after it: %s" % (e, seen)
+
+    def mod_moved(before=None):
+        vals = [v for t, v in mods if before is None or t < before]
+        return len(set(vals)) > 1, (vals[0] if vals else None), len(vals)
+
+    def at_delay(t, name):
+        d = t - e
+        ok = ARM_DELAY_S - ARM_EARLY_S <= d <= ARM_DELAY_S + ARM_LATE_S
+        why = ("%s %.1f s after established (spec 3: at %.0f s, window "
+               "-%.1f/+%.1f)" % (name, d, ARM_DELAY_S, ARM_EARLY_S,
+                                ARM_LATE_S))
+        return ok, why
+
+    if outcome == "none":
+        if changes:
+            return (False, "%s; the core acted, spec 3 says it waits"
+                    % head)
+        need = e + ARM_DELAY_S + B1_AFTER_S
+        if back_t is not None:
+            need = max(need, back_t + B1_AFTER_S)
+        if t_end < need:
+            return (False, "%s; the run ended at t=%.1f s, before t=%.1f s "
+                           "(the delay's end and the return to CHARGER, "
+                           "+%.0f s), so the wait is not shown"
+                    % (head, t_end, need, B1_AFTER_S))
+        moved, v0, n = mod_moved()
+        if moved or n < 2:
+            return (False, "%s; modified %s over %d counter frame(s)"
+                    % (head, "moved" if moved else "not shown", n))
+        return (True, "%s; MONITOR to t=%.1f s, past the delay's end and "
+                      "the return to CHARGER%s; modified=%d over %d counter "
+                      "frames" % (head, t_end, "" if back_t is None else
+                                  " (t=%.2f s)" % back_t, v0, n))
+
+    want = "TERMINATED" if outcome == "terminated" else "OVERRIDE"
+    if not changes or changes[0][1] != want:
+        return (False, "%s; the first change must be %s" % (head, want))
+    t1 = changes[0][0]
+    ok, why = at_delay(t1, want)
+    if not ok:
+        return (False, "%s; %s" % (head, why))
+    if lp_t is None or t1 < lp_t or (back_t is not None and t1 >= back_t):
+        return (False, "%s; %s, but not while the transient held (Low Power "
+                       "t=%s s, CHARGER again t=%s s)"
+                % (head, why, lp_t, back_t))
+    if outcome == "override":
+        moved, v0, n = mod_moved(before=t1)
+        if moved or n < 2:
+            return (False, "%s; %s; modified before it %s over %d counter "
+                           "frame(s)" % (head, why, "moved" if moved
+                                         else "not shown", n))
+        return (True, "%s; %s; modified=%d over the %d counter frames "
+                      "before it" % (head, why, v0, n))
+    # terminated: then the re-arm at the VCU's CHARGER with the flow bit on
+    if back_t is None or dropped:
+        return (False, "%s; %s; no return to CHARGER with the flow bit on "
+                       "to re-arm on (CHARGER again t=%s s, flow dropped "
+                       "before it: %s)" % (head, why, back_t, dropped))
+    # spec 6.1: the CHARGER with the flow bit on makes the core re-armable
+    # (PASSTHROUGH), and it arms on the observed charge (MONITOR); the
+    # PASSTHROUGH may not show between two 0x7F4 frames
+    rest = changes[1:]
+    pt = None
+    if rest and rest[0][1] == "PASSTHROUGH":
+        pt = rest[0][0]
+        rest = rest[1:]
+    if not rest or rest[0][1] != "MONITOR":
+        return (False, "%s; %s; no MONITOR after TERMINATED"
+                % (head, why))
+    t2 = rest[0][0]
+    # diag times are to 0.1 s, the VCU's to 0.01 s
+    if pt is not None and pt < back_t - 0.1:
+        return (False, "%s; %s; PASSTHROUGH at t=%.1f s, before the VCU's "
+                       "CHARGER (t=%.2f s)" % (head, why, pt, back_t))
+    if not (back_t - 0.1 <= t2 <= back_t + REARM_MAX_S):
+        return (False, "%s; %s; re-armed %.1f s after the VCU's CHARGER "
+                       "(t=%.2f s; must be at it, within %.0f s)"
+                % (head, why, t2 - back_t, back_t, REARM_MAX_S))
+    if len(rest) > 1:
+        return (False, "%s; %s; the core left MONITOR again after the "
+                       "re-arm" % (head, why))
+    if t_end < t2 + B1_AFTER_S:
+        return (False, "%s; %s; the run ended %.1f s after the re-arm "
+                       "(needs %.0f s)" % (head, why, t_end - t2, B1_AFTER_S))
+    moved, v0, n = mod_moved()
+    if moved or n < 2:
+        return (False, "%s; %s; modified %s over %d counter frame(s)"
+                % (head, why, "moved" if moved else "not shown", n))
+    return (True, "%s; %s; re-armed %.1f s after the VCU's CHARGER (t=%.2f "
+                  "s), MONITOR to t=%.1f s; modified=%d over %d counter "
+                  "frames" % (head, why, t2 - back_t, back_t, t_end, v0, n))
+
+
 def fault_and_drop_order(trace_path):
     """-> (t_flag_ms, t_drop_ms) from the core's own flight trace: when the
     first 0x18FFD4C0 mux-3 page with a spec 6 fault flag set, and the first
@@ -4241,6 +4560,10 @@ def evaluate(sc, veh_log, chg_log, int_log, timed_out, l1=None, inv=None,
             ok, why = _forced_order(order, val["first"], val["min_gap_s"])
             premises.append((ok, "premise, the forced order: %s" % why))
             continue
+        if kind == "b1_transient":
+            ok, why = _b1_transient(veh, diag, val)
+            premises.append((ok, "premise, the start-up transient: %s" % why))
+            continue
         if kind == "intp_event":
             ok = re.search(val, intp) is not None
             results.append((ok, "event matches /%s/" % val))
@@ -4345,6 +4668,9 @@ def evaluate(sc, veh_log, chg_log, int_log, timed_out, l1=None, inv=None,
             ok, why = _fault_or_flow_first(intp, veh, chg, diag, val,
                                            order, intp_wall=intp_wall)
             results.append((ok, "fault vs flow drop: %s" % why))
+        elif kind == "arm_delay":
+            ok, why = _arm_delay(veh, diag, val)
+            results.append((ok, "spec 3 arm delay (%s): %s" % (val, why)))
         elif kind == "diag_no_rewrite_after_release":
             ok, why = _no_rewrite_after_terminated(diag)
             results.append((ok, "no frame rewritten after the release: %s"

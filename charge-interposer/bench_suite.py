@@ -210,7 +210,23 @@ NOT_ON_BOARD = ["evap-bypass", "hard-ceiling-failsafe"]
 FORCED_ORDER_SCENARIOS = ["charger-fault-stop-flow-first",
                           "fault-during-override-flow-first"]
 PHASE_OFFSETS_S = (0.13, 0.27)
-SIM_SCENARIOS = BOARD_SCENARIOS + NOT_ON_BOARD
+# Spec 3, the arm delay against the VCU's start-up transient: the five b1-
+# scenarios (the user's Q4 ruling, 2026-12-08: B1 runs only in the
+# scenarios that ask for it; the charge-interposer reviewer's five cases,
+# 2026-12-08). Emulated only (m-sims); not in the board list until the
+# reviewer adds them to a bench list.
+B1_SCENARIOS = ["b1-no-transient", "b1-normal-transient", "b1-long-transient",
+                "b1-transient-accepted", "b1-transient-overridden"]
+SIM_SCENARIOS = BOARD_SCENARIOS + NOT_ON_BOARD + B1_SCENARIOS
+# Spec 12 "9.1", simulator fidelity (the reviewer's design acceptance,
+# 2026-12-08, step (2)): group m-fidelity, one check per behaviour, the
+# models stepped in one process on a virtual clock (sim_fidelity_check.py,
+# no bus, no wall clock), and fid-reference, which re-extracts the pinned
+# captures and compares with sim_fidelity_ref.json.
+FID_CHECKS = [("fid-startup-transient", "B1"), ("fid-stale-soc", "B2a"),
+              ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3")]
+# fid-charger-retry (B4) went on 2026-12-08: every retry in the captures is
+# from the old charger, replaced 2026-05-03 (the user's Q3 ruling).
 
 # Python tests in charge-interposer/ that run on madhouse (no pyserial).
 # Tests of the product's logic (emulated suite):
@@ -230,6 +246,13 @@ HARNESS_PY_TESTS = [
     "kvaser_link_test.py", "bus_alloc_test.py",
     # 2026-11-21, after run 69d8: undefined and rebound names
     "harness_names_test.py",
+    # 2026-12-08, spec 12 "9.1": the simulator fidelity measures and the
+    # extractor's pins (the reviewer's design acceptance, step (1))
+    "sim_fidelity_test.py",
+    # step (4): each simulator mutant must FAIL its m-fidelity check
+    "sim_fidelity_mutations.py",
+    # spec 3, the b1- scenarios' judges (the user's Q4 ruling, 2026-12-08)
+    "b1_scenarios_test.py",
 ]
 # The ones of those also run with --can-fail, as <name>-canfail. One list
 # for the harness suite and accept_adapter's catalogue, so they can't drift.
@@ -242,6 +265,10 @@ HARNESS_PY_CANFAILS = [
     "harness_names_test.py",
     # 2026-11-23, after run e599: a new boot starts the state changes afresh
     "diag_cadence_test.py",
+    # 2026-12-08, spec 12 "9.1" (step (1))
+    "sim_fidelity_test.py",
+    # 2026-12-08, spec 3's b1- scenarios
+    "b1_scenarios_test.py",
 ]
 MADHOUSE_PIO_PATH = "{madhouse_pio_dir}:/usr/local/bin:/usr/bin:/bin"
 # settings m_lanes_host: where the m-* groups run (module docstring)
@@ -508,6 +535,8 @@ RETIRED_2A = (
     "build_check / digest_recheck_check family went with Part B "
     "(reviewer 2026-11-03, Q3); the IDF builds are 2a acceptance (h)")
 
+# Spec 12 9.1 step (3): the models are in and the four fid- checks pass on
+# them, so none is a KNOWN-FAIL.
 EMULATED_KNOWN_FAILS = []
 # l2.bridge-ok-veh-failed's KNOWN-FAIL went on 2026-12-05 (tester, item C of
 # the charge-interposer reviewer's batch of 2026-12-04): spec 8.2 since the
@@ -1277,11 +1306,17 @@ def emulated(settings):
               cls="wallclock", timeout_s=4 * 3600, judge=scenario_judge,
               bus=list(SIM_BUS))
         for s in SIM_SCENARIOS])
+    # spec 12 9.1: emulated time, so build class; before the wall-clock sims
+    m_fidelity = b.mgroup("m-fidelity", [
+        b.mpy(cid, ["sim_fidelity_check.py", beh], cls="build", timeout_s=1800)
+        for cid, beh in FID_CHECKS] + [
+        b.mpy("fid-reference", ["sim_fidelity_ref.py", "--check"],
+              cls="build", timeout_s=7200)])
     l_emulated = Group("l-emulated", checks=[
         b.lpy(cid, argv, timeout_s=3600) for cid, argv in EMULATED_LOCAL])
     return Suite(
         name="charge-interposer-emulated", role=ROLE,
-        groups=[m_build, m_host, m_sims, l_emulated],
+        groups=[m_build, m_host, m_fidelity, m_sims, l_emulated],
         known_fails=EMULATED_KNOWN_FAILS, code_info=b.code_info(),
         product_files=product_files)
 
