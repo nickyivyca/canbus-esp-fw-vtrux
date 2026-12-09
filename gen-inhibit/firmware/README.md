@@ -95,8 +95,9 @@ dependency:
 - for a lightweight tag, it must be the tag's commit;
 - for an annotated tag, it is the tag object, not the commit. shared/tools
   R17 follows it to the commit. Tag 2026.12.03 is annotated, so its lock
-  entries named its tag object; the pinned tag 2026.12.06 is lightweight,
-  so its lock entries name its commit.
+  entries named its tag object; tag 2026.12.06 is lightweight, so its lock
+  entries named its commit. The pinned tag 2026.12.08.2 is annotated, so
+  its lock entries name its tag object.
 
 Not from upstream:
 

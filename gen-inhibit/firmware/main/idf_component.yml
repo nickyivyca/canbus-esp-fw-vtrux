@@ -1,8 +1,9 @@
 ## IDF Component Manager Manifest File
 dependencies:
-  # Every vtrux/* dependency below is at one shared/main tag, 2026.12.06
-  # (gen-inhibit reviewer, 2026-12-06: shared/web_ota N11 items 1-4 and N15,
-  # and shared/wican W17). Move them together: the host builds
+  # Every vtrux/* dependency below is at one shared/main tag, 2026.12.08.2
+  # (gen-inhibit reviewer, 2026-12-08: shared/wican W18 and W19; from
+  # 2026.12.06 only shared/wican changed among them, the rest move tag only).
+  # Move them together: the host builds
   # take every shared component from one checkout of that tag
   # (../../test/gen_inhibit_shim/wican_ref.py refuses components from
   # different checkouts). Neither ../../vtrux_tools.py nor twai_port's own
@@ -20,18 +21,18 @@ dependencies:
   vtrux/wican:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/wican
-    version: "2026.12.06"
+    version: "2026.12.08.2"
   vtrux/debug_logs:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/debug_logs
-    version: "2026.12.06"
+    version: "2026.12.08.2"
   # The HTTP server, the OTA upload, the reboot endpoint, Wi-Fi bring-up and
   # the boot health gate (shared/web_ota N1), which vtrux/wican calls; the
   # rollback rehearsal's switch, OTA_HEALTH_FAULT_INJECT, is its (N10).
   vtrux/web_ota:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/web_ota
-    version: "2026.12.06"
+    version: "2026.12.08.2"
   # Port 0 (spec 3.3, port step 1b): the CAN port interface, whose stock calls
   # vtrux/wican's files make, and the TWAI port behind it, with T13's
   # no-acknowledge modes (gen-inhibit tracker F5). gen_inhibit.c leaves the
@@ -40,24 +41,24 @@ dependencies:
   vtrux/can_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/can_port
-    version: "2026.12.06"
+    version: "2026.12.08.2"
   vtrux/twai_port:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/twai_port
-    version: "2026.12.06"
+    version: "2026.12.08.2"
   # Every software restart takes port 0 off the bus first (spec 3, port step
   # 1c): the guard sets its own link-time wrap, so depending on it is enough.
   vtrux/restart_guard:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/restart_guard
-    version: "2026.12.06"
+    version: "2026.12.08.2"
   # The diag frames' packer and build-id read (shared/diag D2, D3; spec 10,
   # stage (b)): the table it packs from is main's gi_diag_table.c, generated
   # from gen-inhibit/diag/vtrux-wican-diag.dbc.
   vtrux/diag:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/diag
-    version: "2026.12.06"
+    version: "2026.12.08.2"
   # The board (shared/boards SPEC B1 and B2): the one shared/boards/*
   # component, at the shared/main tag this project pins, from git, never
   # through override_path. sdkconfig names its partition table by this
@@ -65,7 +66,7 @@ dependencies:
   vtrux/wican_v3:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/boards/wican_v3
-    version: "2026.12.06"
+    version: "2026.12.08.2"
   # The ESP-IDF version, exactly (spec 15, port step 1d; shared/tools R33):
   # a configure under another IDF fails without a lock, and with the committed
   # lock it rewrites the lock, which a release build refuses (R8).
