@@ -423,9 +423,87 @@ def run_row(runner, build, judge):
         return "ERROR", "diag decode: %s" % e
 
 
+CORE_MUTANTS = ("G1_", "G2_", "G3_", "G4_", "G5_")
+
+
+def impl_mutants():
+    """The implementor's G1-G5 (F2, F7, Q41 in gen_inhibit_core.c) from its
+    ../gen_inhibit_shim/mutate.py MUT table, read with ast, never imported."""
+    import ast
+    path = os.path.join(os.path.dirname(HERE), "gen_inhibit_shim", "mutate.py")
+    tree = ast.parse(open(path, encoding="utf-8").read())
+    table = next(n.value for n in tree.body if isinstance(n, ast.Assign)
+                 and any(getattr(t, "id", None) == "MUT" for t in n.targets))
+    out = {}
+    for k, v in zip(table.keys, table.values):
+        name = ast.literal_eval(k)
+        if name.startswith(CORE_MUTANTS):
+            out[name] = ast.literal_eval(v)
+    return out
+
+
+def mutants():
+    """--mutants: each of the implementor's G1-G5 applied to a copy of firmware/main in
+    the worktree's scratch/, host_runner built against it (build_control), every row
+    run: CAUGHT when a row does not PASS. The unmutated copy runs first and must give
+    seven PASS. Exit 0 only when the control passes and every mutant is caught."""
+    import shutil
+    import tempfile
+    top = subprocess.run(["git", "-C", HERE, "rev-parse", "--show-toplevel"], capture_output=True,
+                         text=True).stdout.strip()
+    root = os.path.join(top, "scratch", "gen-inhibit-tests")
+    os.makedirs(root, exist_ok=True)
+    base = tempfile.mkdtemp(prefix="gate_fix_mutants-", dir=root)
+    core = os.path.normpath(os.path.join(HERE, "..", "..", "firmware", "main"))
+    muts = impl_mutants()
+    rc = 0
+    try:
+        def rows_of(coredir):
+            runner = build_control(coredir)
+            try:
+                return [(n, run_row(runner, b, j)[0]) for n, _r, b, j in ROWS]
+            finally:
+                os.remove(runner)
+        ctl = os.path.join(base, "control")
+        shutil.copytree(core, ctl)
+        got = rows_of(ctl)
+        ok = all(v == "PASS" for _n, v in got)
+        print("%s control: %s" % ("ok      " if ok else "ERROR   ", ", ".join("%s %s" % x for x in got)))
+        if not ok:
+            return 1
+        caught = 0
+        for name in sorted(muts):
+            f, edits = muts[name]
+            d = os.path.join(base, name)
+            shutil.copytree(core, d)
+            p = os.path.join(d, os.path.basename(f))
+            src = open(p, encoding="utf-8", newline="").read()
+            bad = [old for old, _new in edits if src.count(old) != 1]
+            if bad:
+                print("ERROR    %s: an edit matched %d times" % (name, src.count(bad[0])))
+                rc = 1
+                continue
+            for old, new in edits:
+                src = src.replace(old, new)
+            open(p, "w", encoding="utf-8", newline="").write(src)
+            got = rows_of(d)
+            hits = [n for n, v in got if v != "PASS"]
+            caught += bool(hits)
+            print("%s %s  (%s)" % ("CAUGHT  " if hits else "SURVIVED", name,
+                                   "not PASS: " + ", ".join(hits) if hits else "every row PASS"))
+        print("\n%d of %d caught by a row" % (caught, len(muts)))
+        if caught != len(muts) or len(muts) != len(CORE_MUTANTS):
+            rc = 1
+    finally:
+        shutil.rmtree(base)
+    return rc
+
+
 def main():
     if "--selftest" in sys.argv:
         return selftest()
+    if "--mutants" in sys.argv:
+        return mutants()
     runner, want = RUNNER, "PASS"
     if "--control" in sys.argv:
         runner, want = build_control(sys.argv[sys.argv.index("--control") + 1]), "FAIL"

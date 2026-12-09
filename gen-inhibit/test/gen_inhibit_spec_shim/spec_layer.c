@@ -205,10 +205,13 @@ void sl_step(void)
     if (L.next) L.next();
 }
 
+static int g_nstop;     /* the stop log's length (the log is beside its wraps, below) */
+
 void sl_reset(void (*next)(void))
 {
     memset(&L, 0, sizeof(L));
     memset(&S, 0, sizeof(S));
+    g_nstop = 0;
     S.idx = -1;
     S.removed_at = S.wire_at = -1;
     L.retry_t0 = -1;
@@ -331,6 +334,44 @@ esp_err_t __wrap_twai_initiate_recovery(void)
 {
     L.recovery_calls++;
     return __real_twai_initiate_recovery();
+}
+
+/* The controller's stops and uninstalls, with their virtual times (2026-12-09,
+ * for the fix batch's F5 row: a disarm waits for the frame on the wire). Passed
+ * straight through. Cleared by sl_reset(). */
+#define SL_MAX_STOPS 64
+static int64_t g_stop_t[SL_MAX_STOPS];
+static char    g_stop_kind[SL_MAX_STOPS];
+/* g_nstop is declared above sl_reset(), which clears it */
+
+static void log_stop(char kind)
+{
+    if (g_nstop < SL_MAX_STOPS) { g_stop_t[g_nstop] = ft_now(); g_stop_kind[g_nstop] = kind; g_nstop++; }
+}
+
+esp_err_t __real_twai_stop(void);
+esp_err_t __wrap_twai_stop(void)
+{
+    log_stop('s');
+    return __real_twai_stop();
+}
+
+esp_err_t __real_twai_driver_uninstall(void);
+esp_err_t __wrap_twai_driver_uninstall(void)
+{
+    log_stop('u');
+    return __real_twai_driver_uninstall();
+}
+
+int     sl_stop_count(void)     { return g_nstop; }
+int64_t sl_stop_time(int i)     { return i >= 0 && i < g_nstop ? g_stop_t[i] : -1; }
+char    sl_stop_kind(int i)     { return i >= 0 && i < g_nstop ? g_stop_kind[i] : 0; }
+
+int64_t sl_first_stop_after(int64_t t)
+{
+    for (int i = 0; i < g_nstop; i++)
+        if (g_stop_t[i] >= t) return g_stop_t[i];
+    return -1;
 }
 
 /* The stuck frame's attempts over the fake's register model (spec_layer.h):

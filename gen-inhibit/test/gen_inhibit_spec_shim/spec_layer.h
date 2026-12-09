@@ -125,6 +125,13 @@ int            sl_err_count(void);
 int64_t        sl_err_time(int i);
 uint32_t       sl_tec(void);
 int            sl_recovery_calls(void);
+/* Every twai_stop() ('s') and twai_driver_uninstall() ('u') the device made, with its
+ * virtual time, through two more wraps that pass each call through (2026-12-09, the
+ * fix batch's F5 row). sl_first_stop_after(t): the first at or after t, or -1. */
+int            sl_stop_count(void);
+int64_t        sl_stop_time(int i);
+char           sl_stop_kind(int i);
+int64_t        sl_first_stop_after(int64_t t);
 uint32_t       sl_alerts_enabled(void);
 uint32_t       sl_alerts_delivered(void);   /* every injected alert bit the device read */
 
