@@ -7,8 +7,10 @@ reviewer's five cases, 2026-12-08).
 
 The tests:
   - the five scenarios as the reviewer set them (B1 off in the control; the
-    holds 63, 72, 116, 116 s; the evap flag and SoC; each one's outcome),
-    and the bench suite runs them in m-sims, not on the board;
+    holds 63, 71.9, 116, 116 s; the evap flag and SoC; each one's outcome),
+    and the bench suite runs all five in m-sims and b1-transient-accepted
+    and b1-transient-overridden also on the board (the reviewer's answers 1
+    and 2, 2026-12-08);
   - arm_delay("none"), ("terminated") and ("override") on vehicle logs made
     here (0x7F4 and 0x7F6 frames and the VCU's lines, as vehicle_sim writes
     them), each passing case beside the cases that must fail: a core that
@@ -21,7 +23,9 @@ The tests:
 --can-fail runs the tests against mutants (the windows widened, the run
 length not required, the hold tolerance widened, `modified` not read, the
 flow drop not read, the premise always held, a scenario's evap start
-changed) and requires each to fail; exit 0 only if every mutant is caught.
+changed, b1-long-transient's hold back at 72 s, a b1- case added to or left
+out of the board list) and requires each to fail; exit 0 only if every
+mutant is caught.
 """
 
 import os
@@ -104,7 +108,9 @@ def test_scenarios():
     want = {  # name: (hold, evap, outcome)
         "b1-no-transient": (None, False, "none"),
         "b1-normal-transient": (63.0, False, "none"),
-        "b1-long-transient": (72.0, True, "none"),
+        # 71.9 s: the return about 74.9 s after established, about 0.1 s
+        # before the delay's end (the reviewer's answer 1, 2026-12-08)
+        "b1-long-transient": (71.9, True, "none"),
         "b1-transient-accepted": (116.0, False, "terminated"),
         "b1-transient-overridden": (116.0, True, "override"),
     }
@@ -132,8 +138,13 @@ def test_scenarios():
     assert ("intp_event", r"LOW_POWER overridden") in \
         exp["b1-transient-overridden"].expect
     assert list(B.B1_SCENARIOS) == list(B1)
+    # all five in m-sims; on the board, the two that show the board's own
+    # 75 s decision (the reviewer's answer 2, 2026-12-08)
+    on_board = ("b1-transient-accepted", "b1-transient-overridden")
     for n in B1:
-        assert n in B.SIM_SCENARIOS and n not in B.BOARD_SCENARIOS, n
+        assert B.SIM_SCENARIOS.count(n) == 1, n
+        assert B.BOARD_SCENARIOS.count(n) == (1 if n in on_board else 0), n
+    assert list(B.SIM_SCENARIOS[-5:]) == list(B1), B.SIM_SCENARIOS[-5:]
 
 
 def test_arm_delay_none():
@@ -261,6 +272,8 @@ _ORIG = {k: getattr(R, k) for k in (
     "ARM_EARLY_S", "ARM_LATE_S", "REARM_MAX_S", "B1_AFTER_S",
     "B1_HOLD_TOL_S", "_arm_delay", "_b1_lines", "_b1_transient",
     "SCENARIOS", "BY_NAME")}
+_ORIG_B = {k: list(getattr(B, k)) for k in (
+    "BOARD_SCENARIOS", "SIM_SCENARIOS")}
 
 
 def _mods_unread():
@@ -298,6 +311,21 @@ def _overridden_without_evap():
     return scs
 
 
+def _long_hold_72():
+    import copy
+    scs = []
+    for s in _ORIG["SCENARIOS"]:
+        if s.name == "b1-long-transient":
+            s = copy.copy(s)
+            v = list(s.vehicle)
+            v[v.index("--transient-hold-s") + 1] = "72"
+            s.vehicle = v
+            s.expect = [("b1_transient", 72.0) if e[0] == "b1_transient"
+                        else e for e in s.expect]
+        scs.append(s)
+    return scs
+
+
 def _set_scenarios(scs):
     R.SCENARIOS = scs
     R.BY_NAME = {s.name: s for s in scs}
@@ -308,7 +336,16 @@ MUTANTS = {
         (lambda: _set_scenarios(_overridden_without_evap()),
          "b1-transient-overridden started without the evap flag"),
         (lambda: setattr(R, "B1_AFTER_S", 40.0),
-         "a run length the scenarios do not give (B1_AFTER_S 40)")],
+         "a run length the scenarios do not give (B1_AFTER_S 40)"),
+        (lambda: _set_scenarios(_long_hold_72()),
+         "b1-long-transient held 72 s (a margin of about 0.02 s)"),
+        (lambda: setattr(B, "BOARD_SCENARIOS", _ORIG_B["BOARD_SCENARIOS"]
+                         + ["b1-long-transient"]),
+         "b1-long-transient on the board"),
+        (lambda: setattr(B, "BOARD_SCENARIOS", [
+            s for s in _ORIG_B["BOARD_SCENARIOS"]
+            if s != "b1-transient-overridden"]),
+         "b1-transient-overridden not on the board")],
     "test_arm_delay_none": [
         (lambda: setattr(R, "B1_AFTER_S", 0.0),
          "the run need not go past the delay's end (B1_AFTER_S 0)"),
@@ -366,6 +403,8 @@ def main():
             finally:
                 for k, v in _ORIG.items():
                     setattr(R, k, v)
+                for k, v in _ORIG_B.items():
+                    setattr(B, k, list(v))
     print("\n%d of %d %s" % (n - bad, n, "mutants caught" if can_fail
                                          else "passed"))
     return 1 if bad else 0

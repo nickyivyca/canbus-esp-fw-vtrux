@@ -186,7 +186,8 @@ def product_files(root):
 ROLE = "tester (charge-interposer)"
 
 # The board scenarios: every run_scenario scenario except the two that are
-# not runnable on a board as written (plan Step 4 run sheet, item 4).
+# not runnable on a board as written (plan Step 4 run sheet, item 4) and
+# three of spec 3's b1- scenarios (B1_ON_BOARD, below, adds the other two).
 BOARD_SCENARIOS = [
     "charger-fault-stop", "charger-fault-stop-flow-first",
     "boot-mid-session", "restart-no-standby", "restart-after-standby",
@@ -213,11 +214,16 @@ PHASE_OFFSETS_S = (0.13, 0.27)
 # Spec 3, the arm delay against the VCU's start-up transient: the five b1-
 # scenarios (the user's Q4 ruling, 2026-12-08: B1 runs only in the
 # scenarios that ask for it; the charge-interposer reviewer's five cases,
-# 2026-12-08). Emulated only (m-sims); not in the board list until the
-# reviewer adds them to a bench list.
+# 2026-12-08). All five run in m-sims. The two that show the board's own
+# 75 s decision, one termination and one takeover, also run on the board;
+# the other three stay emulated only (the charge-interposer reviewer's
+# answer 2, 2026-12-08). They join the board list after SIM_SCENARIOS is
+# made, so m-sims keeps its order.
 B1_SCENARIOS = ["b1-no-transient", "b1-normal-transient", "b1-long-transient",
                 "b1-transient-accepted", "b1-transient-overridden"]
+B1_ON_BOARD = ["b1-transient-accepted", "b1-transient-overridden"]
 SIM_SCENARIOS = BOARD_SCENARIOS + NOT_ON_BOARD + B1_SCENARIOS
+BOARD_SCENARIOS = BOARD_SCENARIOS + B1_ON_BOARD
 # Spec 12 "9.1", simulator fidelity (the reviewer's design acceptance,
 # 2026-12-08, step (2)): group m-fidelity, one check per behaviour, the
 # models stepped in one process on a virtual clock (sim_fidelity_check.py,
