@@ -194,13 +194,18 @@ transceiver into standby, and both stay that way until the driver is
 installed again. This is done at the point every software restart passes
 through, after the last code that could skip it.
 
+**A brown-out reset is not a software restart** (*added 2026-12-08, user,
+Q39*). The hardware resets the chip at once, with no software involved, so it
+can cut a frame on the wire. The transceiver's standby pin then floats, and
+its pull-up holds the transceiver in standby (14 q1).
+
 **OBSERVE is silent in hardware.** Arming OBSERVE puts the TWAI
 controller into `TWAI_MODE_LISTEN_ONLY` itself, tearing down and re-installing
 the driver if it is up in another mode, and refuses to arm if it cannot.
 Listen-only means the WiCAN does not ACK, cannot emit error frames and cannot
 transmit, so **no diag frames go out in OBSERVE** -- a capture that contains
 `0x7F1`-`0x7F3` during OBSERVE means the tap was not passive. Leaving OBSERVE
-restores the configured `can_mode`, and only undoes the forcing OBSERVE
+restores normal mode (3.2), and only undoes the forcing OBSERVE
 applied. Transceiver standby does not serve as a silent tap.
 
 ### 3.1 PASSIVE -- a dry run of INHIBIT, with telemetry
@@ -277,12 +282,14 @@ Required:
   only through the worker (8.1 rows 4 and 8). **Exempt:** the instrument-only
   abort probe (`twai_port`'s test app, its T13), which is never in a flight
   build, is refused by the integrity check, and refuses while armed.
-- **The boot-time configuration stays, and arming comes after it.** The
-  configured bitrate and `can_mode` that
-  boot stores are what `gen_inhibit` installs with and restores on leaving
-  OBSERVE (section 3). They change nothing while the bus is up and are not
-  bus-state changes under the rule above. An auto-arm build arms only after
-  they are applied.
+- **The bus settings are fixed, not configured** (*changed 2026-12-08,
+  user, Q39*: was "the boot-time configuration stays", which used the stored
+  bitrate and `can_mode`). `gen_inhibit` installs at 500 kbit/s, in normal
+  mode, or listen-only in OBSERVE (section 3), whatever the stored
+  `can_datarate` and `can_mode` say. It does not read them. Why: the config
+  page can change the stored values in mode 0, and a wrong rate puts an
+  active node on the powertrain bus at the wrong timing. An auto-arm build
+  still arms only after `gen_inhibit_init()` has stored the fixed settings.
 - A refused attempt is counted, never silently dropped: the status page
   carries `refused_slcan` and `refused_can_send`, both since boot (section
   11).
@@ -293,9 +300,9 @@ The stock WiCAN code is a shared component, `shared/wican`, which this
 project takes at a pinned tag. Every rule in 3.2, 5.1 item 3, 8.1 and 9.3
 that the stock code carries out, it carries out through these hooks:
 
-- **Start-up** (shared/wican W4): `wican_init()`, then `gen_inhibit_init()`
-  with the configured bitrate and CAN mode, then `wican_start()`, so arming
-  still comes after the boot-time configuration (3.2).
+- **Start-up** (shared/wican W4): `wican_init()`, then `gen_inhibit_init()`,
+  which stores the fixed bus settings (3.2), then `wican_start()`, so arming
+  still comes after the bus settings are stored.
 - **Bus-owner callbacks** (shared/wican W5):
   - `owns_bus()` is `gen_inhibit_owns_bus()`: true in every non-OFF mode;
   - `ota_begin()` is the worker's update request (8.1 rows 4 and 8, 9.3):
@@ -313,8 +320,8 @@ that the stock code carries out, it carries out through these hooks:
 - **The CAN port:** the stock code's CAN
   functions are `can_port`'s on port 0 (shared/wican W3), backed by
   `twai_port` (`shared/can_port`, `shared/twai_port`). gen-inhibit sets
-  port 0 up with: the board's port 0; the configured bitrate; listen-only
-  from the install for OBSERVE (3, 13 item 1), and the stored `can_mode`
+  port 0 up with: the board's port 0; 500 kbit/s; listen-only
+  from the install for OBSERVE (3, 13 item 1), and normal mode
   otherwise (3.2);
   accept-all, forced by its install hook while it owns the bus (5.1 item
   2); an RX queue of at least 64 (5.1 item 1); no bus-off recovery (7);
@@ -773,9 +780,17 @@ reading is a false low-SoC release waiting to happen.
   while the marker is set. Readings received while it is clear are ignored and
   do not count toward the debounce (and the debounce count restarts when the
   marker clears).
+- **A reading counts only from 1.5 s after the BMS wakes** (*added
+  2026-12-08, user, Q41*). The BMS wakes at the first `0x411` received after
+  boot or after `0x411` was not fresh. A reading received less than 1.5 s
+  after that is ignored, for the low-SoC release and for the gate, as a
+  reading received while the marker is clear is. Why: the wrong wake reading
+  lasts about 1 s. The contactors have always closed after it corrected, but
+  by as little as 0.035 s, so this rule removes the dependence on that order.
 - The inhibit may not go live until the marker is set, at least one `0x411`
-  has been received since it was set, **and `0x440` currently reads closed**
-  (section 7 condition 2). The marker alone is not enough: it deliberately
+  that counts has been received since it was set, **the latest such reading
+  is 21.00 % or more** (*added 2026-12-08, user, F7*), **and `0x440`
+  currently reads closed** (section 7 condition 2). The marker alone is not enough: it deliberately
   survives the contactors opening while the BMS stays awake, and a gate
   evaluated then (for example an arm during a key-off) must not go live with
   the contactors open.
@@ -881,7 +896,11 @@ now, never a last-known value, and never-seen is never fresh. The window is
 
 1. `0x051` fresh.
 2. **Main contactors closed**: `0x440` `bcm_mainc_stat` fresh and reading 11
-   or 12, **and at least one `0x411` received since** (section 6.2).
+   or 12, **and at least one `0x411` that counts received since** (section
+   6.2), **and the latest such reading 21.00 % or more** (*added 2026-12-08,
+   user, F7*). This takes one reading, with no debounce: a refusal to go live
+   latches nothing. While the latest reading is below 21.00 %, `arm_block`
+   reads `soc_low` (16). The low-SoC release still needs 5 readings (6.2).
 3. `0x617` fresh, and B7 not `0xCA` (VCM fault active).
 4. `0x639` fresh (so the M-mode release is evaluating a real reading).
 5. Generator not running: if `0x054` is fresh, `GENE_RotSpd` below 300 rpm.
@@ -917,15 +936,20 @@ hold.
 
 1. **VCM fault active**: `0x617` B7 = `0xCA`.
 2. **Link loss**: `0x051` not fresh (below).
-3. **Inverter lost**: `0x471` not fresh, **once it has been heard in this arm
-   cycle**, and subject to the evidence rule below. "Stops" presupposes it was
-   going; never-seen is not stopped.
+3. **Inverter lost**: `0x471` not fresh, **once it has been heard since the
+   later of the last arm and the last key-on** (*changed 2026-12-08, user,
+   Q39*: was "in this arm cycle"; 7.1), and subject to the evidence rule
+   below. "Stops" presupposes it was going; never-seen is not stopped.
 4. **Engine turning**: `GENE_RotSpd` >= 300 rpm sustained for 0.3 s. It must
    be debounced, because a momentary crank blip is exactly what a *working*
-   inhibit produces.
+   inhibit produces. Trip 4 reads the last `GENE_RotSpd` without a freshness
+   test, where condition 5 tests freshness (*added 2026-12-08, user, Q39*;
+   no behaviour change). Once live, the last reading that the engine is
+   turning is the safe one to act on, and a loss of the whole bus is trip 2.
 5. **Stale interlock signal.** Any
    of `0x411`, `0x440`, `0x617`, `0x639` not fresh, and `0x054` not fresh once
-   heard in this arm cycle (the same once-heard rule as trip 3). `0x411` and
+   heard since the later of the last arm and the last key-on (the same
+   once-heard rule as trip 3). `0x411` and
    `0x440` stop shortly after a key-off, so this trip fires at the end of
    every drive *after* the key
    has read off, and the next key-on clears it -- the same shape as trip 3.
@@ -1134,6 +1158,14 @@ WiCAN should be designed so that distinction survives into the disarm reason.
 2. **A key-off -> key-on transition clears any latch**, and the device
    re-enters the normal arm gate on the way back in.
 
+**Every key-on resets the once-heard rules** of trips 3 and 5 (*added
+2026-12-08, user, Q39*), whether or not a latch was set. The inverter stops
+sending at key-off (0.15-0.36 s after it in the corpus), so a hearing from
+before the key-off says nothing about the inverter now. Without the reset, a
+device that heard `0x471` while armed and not live, and then sat through a key
+cycle with nothing latched, latched "inverter lost" when it went live if
+`0x471` had not yet returned.
+
 **The device stays armed through the key-off.** Every arm-gate condition is
 satisfied during a key-off -- `0x051` is fresh (it
 outlives the key), the generator is stopped, `gen_rpm_ref` reads its
@@ -1202,8 +1234,9 @@ A fixture names both its time window and its powertrain channel;
 `inhibit_abort()` sets `abort_latched` and leaves
 the mode alone. Nothing is less latched for it: the gate does not run while
 the flag is set, `inhibit_live` stays false, and the transmit dispatch tests
-both. The latch has the same two exits as the section 6 one it now sits beside
--- an explicit re-arm, or a key-on. A latched device **says so on the wire**
+both. The latch has two exits: an explicit re-arm, or a key-on. The section 6
+latch beside it clears only on a key-on or a reboot (section 6) (*corrected
+2026-12-08, user, Q39*: this said the two latches had the same exits). A latched device **says so on the wire**
 for as long as it stays latched: `gi_tick()` emits the diag heartbeat
 whenever the mode is not OFF. **`diag_mode` therefore does not drop to 0 on
 an abort**; read `diag_flags` bit7 instead.
@@ -1300,8 +1333,8 @@ switching itself off.
 | 2 | IDLE | mode request, not OFF; install fails | -- | reply with the refusal reason | IDLE |
 | 3 | IDLE | mode request OFF | -- | reply OK | IDLE |
 | 4 | IDLE | the OTA handler posts an update request | -- | confirm the worker is outside the driver; the handler then tears down | UPDATING |
-| 5 | ARMED(m) | mode request, another non-OFF mode | withdraw pending answers (stand-downs, 5.2 item 5); reinstall the driver only if the new mode needs other driver settings (OBSERVE listen-only, the filter) | re-arm the scheduler, set the core's mode; reply OK. If the reinstall fails, reply with the reason and go to IDLE, because the old driver is already gone | ARMED(m2) |
-| 6 | ARMED(m) | mode request OFF | withdraw pending answers; release the bus | reply OK | IDLE |
+| 5 | ARMED(m) | mode request, another non-OFF mode | withdraw pending answers (stand-downs, 5.2 item 5); reinstall the driver only if the new mode needs other driver settings (OBSERVE listen-only, the filter), first waiting up to 1 ms for a frame already on the wire to complete (*added 2026-12-08, user, F5*) | re-arm the scheduler, set the core's mode; reply OK. If the reinstall fails, reply with the reason and go to IDLE, because the old driver is already gone | ARMED(m2) |
+| 6 | ARMED(m) | mode request OFF | withdraw pending answers; wait up to 1 ms for a frame already on the wire to complete, then release the bus whether or not it did (*added 2026-12-08, user, F5*) | reply OK | IDLE |
 | 7 | ARMED(m) | the core switches itself off (receive errors, section 7) | withdraw pending answers; release the bus | report why | IDLE |
 | 8 | ARMED(m) | the OTA handler posts an update request | -- | refused; the handler replies 403 (9.3) with nothing touched | ARMED(m) |
 | 9 | ARMED(m) | **backstop**: another caller tears the bus down | withdraw pending answers; mode OFF | report the forced quiesce (JSON reason and log line), count a violation; confirm the worker is outside the driver before the caller goes on | IDLE |
@@ -1318,7 +1351,8 @@ the relay is its power management (section 2.1). `can_disable()`,
 `wifi_network_deinit()` and `esp_light_sleep_start()` are excised from it;
 the task only samples battery voltage for `/check_status`.
 
-`wifi_mode` stays `AP`, permanently.
+`wifi_mode` stays `AP`, permanently, whatever the stored `wifi_mode` says
+(*2026-12-08, user, Q39*: the gate review found nothing that holds it).
 
 ## 9. Firmware integrity
 
@@ -2008,6 +2042,12 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | **a bus with no other node** (added 2026-10-20, user): with the inhibit live, every other node stops transmitting and acknowledging, and the witness stays in listen-only mode. Required: the witness sees the device's frame repeat unacknowledged (otherwise the run is void); the device sends no `0x051` after its answer to the last VCM command; it latches within 0.7 s of that command (`0x051`'s 0.5 s window plus up to one 200 ms receive timeout; corrected 2026-10-20, user); when the nodes return without a key-on it stays latched and its diag pages resume; a key-on then clears the latch (7.1). Recorded, not judged: which trip latched (2 or 6) and when; the device's TEC, REC and driver state throughout; whether it reached bus-off. Part of the before-port suite on `e3d9437`, then of every full bench run, including each build during the port (user, 2026-10-20) | bench | 5, 7 trips 2 and 6, 7.1 |
 | **a bus with no other node, emulated** (added 2026-10-20, user): with the inhibit live, the fake driver stops delivering frames, the device's own frames stay unacknowledged (never complete, error-passive, a bus-error alert per retry), and in a second case the controller goes bus-off. Required: no `0x051` after its answer to the last VCM command; the trips are evaluated once per received frame or per 200 ms receive timeout, and at those points the latch and its reason follow spec 7 for the injected timing: trip 6 if its threshold is met at an earlier check than the one that finds `0x051` stale, otherwise trip 2 (0.5-0.7 s after the last `0x051`; corrected 2026-10-20, user); a stuck diag frame does not block the worker, the status page or the latch; when traffic returns without a key-on the device stays latched and the stuck frame completes; a key-on then clears the latch (7.1); in the bus-off case the device starts no recovery and stays off until a re-arm or reboot (7). Once the bench row has measured the real alert pattern, the fake replays that pattern. **A withdrawn inhibit frame stuck in the controller** (added 2026-11-26, user): the trip lands while the device's inhibit frame is in the controller and unacknowledged; the fake retries it at the bench row's measured pattern (one retry every 262-274 us) and reports it transmitting during each retry. Between retries, TS follows the C3's measurement (added 2026-11-27, user): it stays 1 in error active, and in error passive it reads 0 for about 16 us before each retry. Required: the scheduler aborts it again on later passes until the buffer is free (5.2 item 5); it never completes; no `0x051` reaches the wire when traffic returns; the queued telemetry then goes out. Emulated only: no bench run (user, 2026-11-26) | host (shim fault injection) | 5, 5.2 item 5, 7 trips 2 and 6, 7.1, 12.3 item 1 |
 | GENE family quiet together (`0x054` and `0x471`) reports trip 3 regardless of which frame arrived last; `0x054` alone stale with `0x471` fresh reports trip 5 | host | 7 trips 3, 5 |
+| **A key-on resets the once-heard rules** (added 2026-12-08, user, Q39): armed and not live, `0x471` and `0x054` heard and then silent, a key-off -> key-on with nothing latched, the contactors close with `0x471` still silent: the device goes live, and trips 3 and 5 do not fire until `0x471` or `0x054` has been heard again and gone quiet | host | 7 trips 3, 5; 7.1 |
+| **A low SoC holds the gate** (added 2026-12-08, user, F7): the contactors close with counting `0x411` readings below 21.00 %: the device never goes live, `arm_block` reads 16, and the low-SoC release latches at the 5th reading; a reading at 21.00 % or more lets it go live | host | 6.2; 7 condition 2 |
+| **The BMS wake guard** (added 2026-12-08, user, Q41): wrong low readings that go on past the contactor close, within 1.5 s of the BMS wake, count toward nothing and do not let the device go live; the first reading 1.5 s or more after the wake counts | host | 6.2 |
+| **A disarm waits for the frame on the wire** (added 2026-12-08, user, F5): rows 5 and 6 taken while an answer is on the wire: the frame completes before the controller stops; on the bench, repeated disarms from a live INHIBIT on the replay put no error frame on the witness | host (shim) + bench | 8.1 rows 5, 6 |
+| **The bus settings are fixed** (added 2026-12-08, user, Q39): stored `can_datarate` and `can_mode` other than 500K and normal: the device installs at 500 kbit/s in normal mode (listen-only in OBSERVE); a stored `wifi_mode` other than AP: the hotspot still comes up | host + bench | 3.2, 3.3, 8 |
+| **The restart guard is linked** (added 2026-12-08, user, Q39): the image links the wrapper that every software restart passes through | build check | 3 |
 | SoC debounce: 4 consecutive sub-threshold readings do not release, the 5th does, and one reading at/above the threshold restarts the count | host | 6.2 |
 | error-frame rate trip. One way to test it, not the only one: error frames from a spare adapter at the wrong bit rate, in three regimes (error-active, error-passive, and at the trip threshold), with the device's `state`, TEC and REC, its `bus_error` count and the witness's error-frame count read throughout. The regimes may be split across methods (*user, 2026-10-12*). On the 2026-10-10 bench the wrong bit rate reached only error-passive; error-active and at-threshold were taken with the X2 GPIO jammer (2026-10-09, `VERIFICATION.md` 7) | bench | 7, D4, 14 q8 |
 | **no error frames at a restart** (3; added 2026-10-13, user): a `/system_reboot` and a forced crash, each while live in INHIBIT under replayed traffic, put 0 error frames on the bus per an independent witness, and the restart record shows the step ran. The crash trigger exists only in a test build of the same commit, never in a prod build | bench | 3 |
@@ -2031,7 +2071,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | **per-class counts balance on every reading** (user, 2026-09-29): `queued + carried_in = sent + dropped + withdrawn + depth + held` for every class, including a reading after a withdrawn skip. It must hold with a frame in the controller at the reading, and across a re-arm with a frame still held. A carried-in frame's completion never sets the new arm's longest hold. The bench check applies the same identity to every arm's end-of-arm status | host (sched + E1) + bench (every E4 arm) | 5.2 item 6, section 11 |
 | **a stand-down with an answer pending** (added 2026-10-16, user): an answer queued or still in the controller when a section 6 release or a section 7 trip lands is counted as `standdown`, never as a skip; skips unchanged; diag pages on cadence afterwards (section 10); the balance identity holds. The latch is phase-locked on a `0x051` so the answer is pending. Fails on `c65c45e` | host (sched + shim) + bench (`liveflag-mmode-hold`) | 5.2 items 5 and 6, 10, 11 |
 | **the worker makes every mode change** (added 2026-10-16, user): a second thread issues mode changes against a live replay, and every arm's balance holds; on the bench, repeated 3->3 and 3->4->3 changes on a live bus, each reply correct, the balance and the diag cadence held; a request not taken within 1 s of the setter's call is refused and never applied, and one already taken is finished and reported; a re-arm while an old-arm withdrawal is still running counts it as `standdown` in the new arm; no task but the worker writes the mode (added 2026-10-16, user) | host (second thread + sched) + bench | 3, 5.2 item 6, 8 |
-| **the worker state machine** (added 2026-10-16, user): every row of the 8.1 table, each from its own starting state, including the refusals (rows 2, 8, 12); an OTA while armed is refused by the worker with nothing touched; an OTA that fails returns the worker to IDLE and a later arm works; a teardown by another caller while armed (the backstop) leaves the worker OFF, reported and counted, and one while IDLE or by the OTA handler counts nothing; an auto-arm build installs with the configured bitrate and `can_mode`; no disabled caller (3.2) can change bus state in any mode | host (shim, a second thread) + bench (OTA while armed and while OFF; a failed upload) + build check (3.2 callers) | 3, 3.2, 8.1, 9.3 |
+| **the worker state machine** (added 2026-10-16, user): every row of the 8.1 table, each from its own starting state, including the refusals (rows 2, 8, 12); an OTA while armed is refused by the worker with nothing touched; an OTA that fails returns the worker to IDLE and a later arm works; a teardown by another caller while armed (the backstop) leaves the worker OFF, reported and counted, and one while IDLE or by the OTA handler counts nothing; an auto-arm build installs at 500 kbit/s in normal mode, whatever the stored `can_datarate` and `can_mode` say (changed 2026-12-08, user, Q39); no disabled caller (3.2) can change bus state in any mode | host (shim, a second thread) + bench (OTA while armed and while OFF; a failed upload) + build check (3.2 callers) | 3, 3.2, 8.1, 9.3 |
 | **a status reading is one snapshot**: the page is built from a copy taken in one critical section against the worker, never from the live counters | E1 (the page is built during worker activity and every reading balances) | section 11 |
 | **every case whose stimulus comes from a capture is pinned to it** (user, 2026-10-02; widened 2026-10-03 from "every golden"): each golden records a checksum of the scenario it was made from, and a case with no golden (a replay-driven shim case) records it against the case. The suite FAILS when a regenerated stimulus does not match, and when a golden has no scenario. Comment lines are checked separately and only give a notice. Replay scenarios are rebuilt from captures through the project parser and are not in git. On 2026-09-27 a parser fix changed six of them silently, and the goldens stopped reproducing from the repo while a stale local copy kept passing | host (`run_tests.py`, E1) | 12.3 item 2 |
 | **every emulation case declares its transmit-timing configuration** (user, 2026-10-03): the contention flag, air-time overrides and stall settings are reported with the case. A claim about contention can then be read beside the setting that produced it, and a load-dependent case cannot pass unnoticed because a setting was left at its default | host (E1 + sched) | 5.2 item 10 |

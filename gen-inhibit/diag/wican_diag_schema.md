@@ -29,7 +29,7 @@ the firmware's `diag_period_ms` of 240.)
 ### 0x7F1 — WICAN_Diag_Status
 | Byte | Field | Meaning |
 |---|---|---|
-| B0 | diag_schema_ver | on-wire schema version (currently **9**) |
+| B0 | diag_schema_ver | on-wire schema version (currently **10**) |
 | B1 | diag_reserved_b1 | reserved, sent 0 (schema 9). Through schema 8 this was `diag_fw_ver`, the hand-bumped behaviour/capability revision (its rule and table below are history) |
 | B2 | diag_mode | 0 OFF, 1 OBSERVE, 2 RESPOND, 3 INHIBIT, **4 PASSIVE** |
 | B3 | diag_flags | bit0 disabled, bit1 bus_on (**controller running**, not driver installed -- meaning changed at schema 6), bit2 bus_ours, bit3 autoarm_build, bit4 shutdown_suppressed, bit5 inhibit_live, bit6 key_on, bit7 abort_latched |
@@ -132,11 +132,11 @@ pages. This replaces the 2026-09-27 wording, which put all of them on one page.
 
 ## Versions
 
-`diag_schema_ver` = **9**. Bump on any layout change, and update the DBC and this
+`diag_schema_ver` = **10**. Bump on any layout change, and update the DBC and this
 doc together; the firmware's table is then regenerated from the DBC. The DBC carries the shared decoder's identity attributes
 (`shared/bench`, `vtrux_bench.decode`): `DiagSchemaVersion`, the schema byte its
-frames carry, and `DiagSchemaHash`, its own layout hash (`0c2c4b82529f74e1` at
-schema 9, `00401e953c405902` at schema 8, `7af6adef1d948197` at schema 7); a bump changes the version, and the
+frames carry, and `DiagSchemaHash`, its own layout hash (`2dcb8da0f6851e4c` at
+schema 10, `0c2c4b82529f74e1` at schema 9, `00401e953c405902` at schema 8, `7af6adef1d948197` at schema 7); a bump changes the version, and the
 hash whenever a name, position or value table changes. The schema byte sits at `0x7F1` B0 and `0x7F3`
 B6. **A change of meaning counts too**, even when no field moves --
 see version 6.
@@ -205,6 +205,8 @@ schema 8, `diag_fw_ver` was a **behaviour/capability revision**, not a build ide
   rename it at the next schema bump after 7.
 
 The table:
+
+**Version 10** (2026-12-08, user, Q39 and Q41 of the gate review) adds `diag_arm_block` value **16**, "SoC below 21 %" (spec 7 gate condition 2: the latest counting `0x411` reads below 21.00 %), and moves no field. It also widens what value **9** means: SoC not yet valid also while the BMS wake guard runs (spec 6.2, the first 1.5 s after the BMS wakes). A schema-9 decoder reads every field correctly but has no name for 16. The bump follows this doc's rule that an appended value bumps the schema. `0x7F1` B0 reads 10, so the Android app must accept it (above).
 
 **Version 9** (2026-11-23, user; stage (b) of the shared-code port) retires
 the hand-kept revision and moves no field. `0x7F1` B1 and `0x7F3` B4-B5 are
@@ -308,13 +310,14 @@ to the end and bump the schema.
 | 6 | VCM requesting engine |
 | 7 | VCM commanding torque |
 | 8 | VCM commanding `0x10` |
-| 9 | SoC not yet valid (contactors) |
+| 9 | SoC not yet valid (contactors, or within 1.5 s of the BMS wake; widened 2026-12-08, user) |
 | 10 | main contactors not closed |
 | 11 | no fresh `0x617` |
 | 12 | no fresh `0x639` |
 | 13 | latched disable (section 6) |
 | 14 | latched abort (section 7) |
 | 15 | receive queue not drained (spec 7 condition 9; added 2026-10-10, user) |
+| 16 | SoC below 21 % (spec 7 condition 2; added 2026-12-08, user) |
 
 `gi_block_t` in `gen_inhibit_core.h`, same rule: append only.
 

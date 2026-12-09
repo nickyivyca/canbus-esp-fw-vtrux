@@ -152,6 +152,11 @@ missing.
   which is not measured. What they put on the bus is measured with the
   power cut in 12.4's auto-arm row (VERIFICATION.md 12.4: armed after the
   new boot, never live, 0 device 0x051).
+- **A brown-out reset is not a software restart:** added 2026-12-08 (user,
+  Q39). The gate review of 2026-12-08 (finding F8) read that the brown-out
+  handler resets the chip through the ROM directly, without the restart
+  guard. A slow sag is not measured; the tester's brown-out measurement on
+  2bb236c4 (Q40, user, 2026-12-08) is pending.
 - **Status:** validated.
 
 ### OBSERVE is silent in hardware
@@ -192,6 +197,15 @@ missing.
   On `65e9446` an auto-arm build armed before it and installed with the
   stock defaults (500K, not listen-only), which match this device's
   configuration only by coincidence.
+- **The bus settings are fixed, not configured:** changed 2026-12-08 (user,
+  Q39). The gate review (findings F3 and F6) found that nothing held the
+  stored `can_datarate`, `can_mode` or `wifi_mode`: the config page sets
+  them in mode 0, and the status page does not show the bit rate. A stored
+  rate other than 500K makes PASSIVE an active node at the wrong timing on
+  the powertrain bus. A stored "auto" (value 11) made the next enable read
+  past the 11-entry timing table (`shared/can_port/can_stock.c`). Fixing the
+  settings in gen-inhibit removes both. `wifi_mode` AP was already required
+  (section 8); the review found nothing that held it.
 - **Refusals counted:** changed 2026-10-12 (user). It previously said
   "logged", but every log is muted after boot, so nothing recorded a
   refusal.
@@ -582,6 +596,35 @@ the contactors makes the wake reading unusable by construction rather than by
 a timing window, and does not depend on the BMS's ~1 s behaviour staying the
 same (`soc_wake_vs_contactor.py`).
 
+*Corrected 2026-12-08 (reviewer, from the key-on timing sweep below; user,
+Q41):* the contactor rule does depend on a timing window. It holds because
+the correction has always come before the close; if the close came more than
+about 0.25 s before the correction, five wrong readings would count. The
+1.5 s wake guard (below) removes that dependence.
+
+- **The BMS wake guard (1.5 s):** added 2026-12-08 (user, Q41). The key-on
+  timing sweep (`notes/artifacts/gen-inhibit/keyon_timing_sweep.py`,
+  `keyon_timing_summary.py` and their outputs, 2026-12-08; key-on, the
+  `0x592` key bit's 0 -> 1 edge, as t = 0; 44 key-ons with the bus waking and
+  9 with the bus awake through a key-off of 3.2-35 s) found:
+  - the BMS sleeps at every key-off: `0x411` stops 0.24-0.53 s after it (100
+    of 100), so every key-on carries the wake reading, a re-key included
+    (9 of 9 show the step);
+  - the correction comes before the first close in every key-on that closed,
+    by 0.035 s at the least (one capture whose key edge is uncertain by
+    0.68 s), 0.052-0.185 s otherwise, 0.13 s typically;
+  - the first counting reading comes about 1.3 s after key-on. 1.5 s after
+    the BMS wake moves going live by at most about 0.3 s, and the earliest
+    engine request came 5.74 s after the first close.
+- **The gate tests the latest reading (F7):** added 2026-12-08 (user). The
+  gate review (finding F7) found that the device went live at the first
+  counting `0x411` while the release latches at the fifth, about 0.2 s later,
+  so a low pack was inhibited in that window. In the sweep no engine request
+  came within 0.5 s of the first close (17 key-ons with a request, the
+  earliest 5.74 s after it), so the window has not met a request; the gate
+  test closes it anyway. Only one key-on in the corpus started below 21 %
+  (`vtruxstartingat20.log`: 20.55 %, the request 17.19 s after the close).
+
 - **The debounce:** decided 2026-09-25, the value the firmware already used,
   previously stated only in code. Because the release latches for the rest
   of the run, one spurious sample costs the whole drive's inhibiting.
@@ -749,12 +792,34 @@ catches a silent VCM first.
   2026-09-19. The VCM never satisfies condition 6 while the generator runs
   (21,925 real frames at >= 300 rpm, none with the engine-off null and zero
   torque).
+  - *Corrected 2026-12-08 (reviewer, from the key-on timing sweep, 6.2
+    above):* the "~28 s" ran from the bus wake, which can come long before
+    key-on. Timed from key-on, `0x471` starts 0.30-1.86 s after it (46
+    key-ons with an inverter), and stops 0.15-0.36 s after a key-off (100 of
+    the 101 key-offs where it was present). 8 key-ons had no GENE family at
+    all, the known U0120 "generator inverter not communicating" days. The
+    requirement stands: the inverter can still come 0.13-0.43 s after the
+    first close, and on those days not at all.
+- **Condition 2's SoC test:** added 2026-12-08 (user, F7); see 6.2, "The
+  gate tests the latest reading".
 - **Condition 5 and resets:** review A2, accepted 2026-09-24.
 - **Status:** validated.
 
 ### The trips
 - **Trip 3:** firing on never-seen was bug 2 of 2026-09-19.
+- **Trips 3 and 5, heard since the last arm or key-on:** changed 2026-12-08
+  (user, Q39). The gate review (finding F2) found that the once-heard flags
+  were reset only at an arm and at a key-on that cleared a latch. A device
+  armed and not live that heard `0x471`, then sat through a key cycle with
+  nothing latched, latched "inverter lost" on going live if `0x471` had not
+  returned. The key-on timing sweep (6.2): `0x471` stops at key-off, and on
+  re-keys returned about 0.46 s before the first close, but in 30 key-ons it
+  came 0.13-0.43 s after it. So the failure needs that order, and the fix
+  does not depend on it.
 - **Trip 4:** from the laptop tool (`vehicle_runner.py --start-abort-rpm`).
+  Its reading without a freshness test: stated 2026-12-08 (user, Q39), from
+  the gate review (finding F9); the core's comment had recorded it as
+  pre-refactor behaviour kept deliberately. No behaviour change.
 - **Trip 5:** review B3, decided 2026-09-24: option c. The user's reasoning
   for why a latched abort is the right severity: if the VCM or BMS genuinely
   goes offline the truck stops, or the inhibitor has lost the truck; either
@@ -995,6 +1060,15 @@ it is withdrawn.
   re-entering the gate with it still set would abort on
   `GI_ABORT_INVERTER_LOST` the instant the inhibit went live -- bug 2 of
   2026-09-19 reintroduced through a different door.
+  - *Corrected 2026-12-08 (reviewer, from the key-on timing sweep, 6.2):*
+    the "~28 s" ran from the bus wake. The inverter stops 0.15-0.36 s after
+    a key-off and starts 0.30-1.86 s after a key-on. The reset is still
+    required, and from 2026-12-08 it is done at every key-on, not only at
+    one that clears a latch (user, Q39; section 7, "Trips 3 and 5").
+- **Decision 1, the latch's exits:** corrected 2026-12-08 (user, Q39). The
+  gate review (finding F9) found that it said the section 7 latch had the
+  same exits as the section 6 one. Section 6 and the code clear the section
+  6 latch only on a key-on or a reboot.
 - **Status:** validated.
 
 #### `0x592` cadence
@@ -1068,7 +1142,18 @@ was read as a logger on the truck dropping frames).
   this truck.
 - **`wifi_mode` AP:** the `APStation` reconnect path calls
   `esp_wifi_stop()`/`start()`, which has no place on a device transmitting
-  to a live powertrain bus.
+  to a live powertrain bus. "Whatever the stored `wifi_mode` says": added
+  2026-12-08 (user, Q39), from the gate review (finding F6).
+- **A teardown waits for the frame on the wire (rows 5 and 6):** added
+  2026-12-08 (user, F5). The gate review (finding F5) found that the
+  teardown puts the transceiver in standby and stops the controller with no
+  wait for a frame in transmission (`shared/twai_port/twai_port.c`, tag
+  `2026.12.06`), while the restart path waits up to 1 ms (twai_port T12).
+  A disarm on the pass after a `0x051` could cut the answer already on the
+  wire, about 1 disarm in 25 by the share of frames that are `0x051`, and the
+  other nodes then send an error frame. The wait is in gen-inhibit's worker:
+  the interposer reviewer answered on 2026-12-08 that the interposer does
+  not need it in shared code.
 - **Status:** validated.
 
 ## 9. Firmware integrity
@@ -1219,6 +1304,10 @@ was read as a logger on the truck dropping frames).
   `RenamedFrom`, tools gating on it moved to `diag_schema_ver`, the rev
   table kept as history); shared/diag D3 (2026-11-23) for the generated
   table.
+- **Schema 10, `diag_arm_block` 16 `soc_low`:** user, 2026-12-08 (Q39, F7,
+  Q41). The gate's SoC test (spec 7 condition 2) needs its own reason on the
+  wire; value 9 widens to cover the BMS wake guard. An appended value bumps
+  the schema (`diag/wican_diag_schema.md`, "Versions").
 - **Status:** validated.
 
 ## 11. Control surface
