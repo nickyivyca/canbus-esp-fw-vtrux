@@ -53,17 +53,27 @@ JUDGED (judge(), pure; --self-test drives it):
         run on a fresh board ('W' not before the identifier's first frame,
         or the last status line before W not v2c=0), since RECONCILE's v2c
         counts since boot and its completions since W (reviewer,
-        2026-10-16).
+        2026-10-16). And a late or failed send toward the charger
+        (late_premise(): the dump's "OUTCOMES (whole run): late= failed=
+        unexplained=" line with late or failed above 0, or no such line, or
+        a stored witness entry L or F): a completion aborted and then sent
+        late is booked after newer ones, so it can show a cross-pass
+        inversion that is not on the wire (the charge-interposer reviewer's
+        Q1 item 3, 2026-12-08). The status block's "charger tx:" line after
+        the run is recorded only.
   FAIL  any identifier frame out of sequence on the charger side, any
         dropped IN THE RUN WINDOW (witnessed on the vehicle wire, never
         received on the charger side), any received twice; on the witness
         build: RECONCILE
-        not BALANCED, or ORDER's whole-run inversions or perIdInversions
-        not 0 or absent. ORDER's inversions are the completions out of load
-        order, every identifier counted (spec 2, "the charger port keeps the
-        order of every frame"; mcp2515_port M7, the charge-interposer
-        reviewer's M7 item 2, 2026-12-07: "0 frames out of load order").
-        Until the adoption of mcp2515_port 2026.12.07.3 this FAILed a HOLD
+        not BALANCED, or ORDER's crossInversions or crossPerIdInversions
+        not 0 or absent: the completions out of load order across service
+        passes, every identifier counted (spec 2, "the charger port keeps the
+        order of every frame"; mcp2515_port M7; the charge-interposer
+        reviewer's Q1 item 2, 2026-12-08). From 2026-12-07 to 2026-12-08 the
+        judged figures were ORDER's inversions and perIdInversions, which
+        count a pass's completions in buffer order, not wire order; they
+        are recorded. Until the adoption of mcp2515_port 2026.12.07.3 this
+        FAILed a HOLD
         deferrals(passes) of 0 or absent ("a run in which the hold never
         deferred a frame did not test it"). M7 deleted the hold, so a HOLD
         line is not judged; one that a board prints is recorded.
@@ -144,6 +154,35 @@ ORDER_RE = re.compile(r"perIdInversions=(\d+)")
 LOAD_ORDER_RE = re.compile(r"ORDER \(whole run\): inversions=(\d+)")
 # recorded only, from a board before mcp2515_port 2026.12.07.3 (M7)
 HOLD_RE = re.compile(r"HOLD: deferrals\(passes\)=(\d+)")
+# the cross-pass order figures, on the ORDER line from mcp2515_port
+# 2026.12.08: a completion counted only against the highest load that
+# completed in an earlier service pass (the firmware README, "The ORDER line
+# has two sets of figures"; the charge-interposer reviewer's Q1 item 2,
+# 2026-12-08). The judged figures; the in-pass ones above are recorded.
+CROSS_RE = re.compile(r"crossInversions=(\d+) crossMaxDisplacement=(\d+) "
+                      r"crossPerIdInversions=(\d+)")
+# the dump's whole-run transmit outcomes, the order judge's premise: frames
+# sent late after an abort, frames not sent, unexplained buffers (the
+# charge-interposer reviewer's Q1 item 3, 2026-12-08: always printed on the
+# witness build; the judge VOIDs on late or failed above 0, or no line)
+OUTCOMES_RE = re.compile(r"OUTCOMES \(whole run\): late=(\d+) failed=(\d+) "
+                         r"unexplained=(\d+)")
+# the board's status block: a head line "t=<n>s state=..." every 5 s, then
+# its indented lines. The LOSS block, with its "charger tx:" line, is
+# printed only once a loss counts (the firmware README, "CLOSING THE USB
+# SERIAL PORT RESETS THE BOARD"). Recorded only: whether a late send alone
+# prints it is not documented, so it could fail open (the reviewer, Q1).
+STATUS_HEAD_RE = re.compile(r"^t=\d+s state=")
+CHG_TX_RE = re.compile(r"charger tx: abandoned=(\d+) aged=(\d+) queue-full=(\d+) "
+                       r"delivered-late=(\d+)")
+# a stored witness entry, "seq,buf,id,ext,pass,outcome": outcome C
+# completed, L sent late after an abort, F not sent, U unexplained
+# (mcp2515_port's witness header)
+WIT_ENTRY_RE = re.compile(r"^\s*\d+,[0-2],[0-9A-Fa-f]+,[01],\d+,([CLUF])\s*$")
+# from the last frame toward the charger to the status block recorded for
+# it: the age bound (100 ms, mcp2515_port M8) and the abort's resolve wait,
+# with margin
+LATE_AFTER_S = 0.2
 LISTEN_RE = re.compile(r"vehicle port -> LISTEN-ONLY")
 V2C_RE = re.compile(r"\| v2c=(\d+) ")
 W_MARK = "W SENT"
@@ -165,6 +204,67 @@ def frame_bits(ext, dlc):
 def pct(xs, q):
     s = sorted(xs)
     return s[min(len(s) - 1, int(q * len(s)))]
+
+
+# --- the board's late and abandoned sends (the order judge's premise) ---------
+
+def status_block_after(serial, t_after):
+    """The board's first status block whose head line came after host
+    t_after: (t_head, [its lines]), or None. A block is its head line and
+    the indented lines after it."""
+    for i, (h, s) in enumerate(serial):
+        if h > t_after and STATUS_HEAD_RE.match(s):
+            block = [s]
+            for _h2, s2 in serial[i + 1:]:
+                if not s2.strip() or s2[:1] not in (" ", "\t"):
+                    break
+                block.append(s2)
+            return h, block
+    return None
+
+
+def late_premise(serial, t_last, dump):
+    """The order judge's premise (the charge-interposer reviewer's Q1 item
+    3, 2026-12-08): a completion aborted and then sent late (outcome L) is
+    booked after newer ones, so it can show a cross-pass inversion that is
+    not on the wire. Judged: the dump's OUTCOMES (whole run) line, late= or
+    failed= above 0, or no such line, is VOID with the counts; a stored
+    witness entry L or F is VOID too. The OUTCOMES counts run since boot and
+    W does not reset them (firmware README); the fresh-board gate (v2c=0
+    before W: nothing sent toward the charger before it) makes them the
+    window's. failed includes unexplained; late plus failed is every
+    abandoned frame. Recorded only: the "charger tx:" line
+    of the board's first status block after t_last + LATE_AFTER_S (t_last:
+    host time of the last frame toward the charger on the vehicle wire), if
+    there is one. -> (void reason or None, record line)."""
+    o = OUTCOMES_RE.search("\n".join(dump))
+    wl = [m.group(1) for m in (WIT_ENTRY_RE.match(x) for x in dump) if m]
+    n_l, n_f = wl.count("L"), wl.count("F")
+    sb = status_block_after(serial, t_last + LATE_AFTER_S) if t_last is not None else None
+    m = None
+    for x in (sb[1] if sb else []):
+        m = CHG_TX_RE.search(x)
+        if m:
+            break
+    rec = ("board's charger transmit: %s; stored witness entries: %d late (L), %d "
+           "not sent (F) of %d; recorded only: %s"
+           % (o.group(0) if o else "NO OUTCOMES line", n_l, n_f, len(wl),
+              ("the status block %.1f s after the last frame toward the charger: %s"
+               % (sb[0] - t_last, m.group(0) if m else "no LOSS block")) if sb else
+              "no status block after the last frame toward the charger"))
+    void = []
+    if o is None:
+        void.append("no OUTCOMES (whole run) line in the dump: the board's late and "
+                    "failed sends are not read")
+    elif int(o.group(1)) or int(o.group(2)):
+        void.append("the board sent %s frame(s) late and %s failed (OUTCOMES)"
+                    % (o.group(1), o.group(2)))
+    if n_l or n_f:
+        void.append("%d stored witness entries late (L) and %d not sent (F)" % (n_l, n_f))
+    if void:
+        return ("; ".join(void) + ": a completion aborted and then sent late is "
+                "booked after newer ones, so the order figures are not judged"), rec
+    return None, rec
 
 
 # --- the verdict, pure --------------------------------------------------------
@@ -419,27 +519,42 @@ def judge(veh, chg, serial, dump, t_pre0, t_pre1, t_id0, t_id1,
         m = RECONCILE_RE.search(text)
         o = ORDER_RE.search(text)
         lo = LOAD_ORDER_RE.search(text)
+        cx = CROSS_RE.search(text)
         h = HOLD_RE.search(text)
-        rec.append("board dump: %s; %s; %s; %s"
+        rec.append("board dump: %s; %s; %s; %s; %s"
                    % (m.group(0) if m else "NO RECONCILE line",
-                      ("%s of %s completions out of load order"
-                       % (lo.group(1), m.group(1) if m else "?")) if lo else
-                      "NO whole-run ORDER line",
-                      ("perIdInversions=%s" % o.group(1)) if o else
+                      ("%s of %s completions out of load order across service "
+                       "passes (crossMaxDisplacement %s), %s within one "
+                       "identifier" % (cx.group(1), m.group(1) if m else "?",
+                                       cx.group(2), cx.group(3)))
+                      if cx else "NO cross-pass figures",
+                      ("recorded, not judged: in-pass inversions=%s"
+                       % lo.group(1)) if lo else "NO whole-run ORDER line",
+                      ("perIdInversions=%s (recorded)" % o.group(1)) if o else
                       "NO perIdInversions",
                       ("%s (from before mcp2515_port M7; recorded, not "
                        "judged)" % h.group(0)) if h else "no HOLD line"))
+        # the premise: no late or abandoned send toward the charger (the
+        # charge-interposer reviewer's Q1 item 3, 2026-12-08)
+        lv, lrec = late_premise(serial, max(r[1] for r in vid), dump)
+        rec.append(lrec)
+        if lv:
+            void.append(lv)
         if not m or m.group(3) != "BALANCED":
             fail.append("RECONCILE not BALANCED (%s)"
                         % (m.group(0) if m else "absent"))
-        if not lo or int(lo.group(1)) != 0:
+        # the judged figures: the cross-pass ones (the reviewer's Q1 item 2,
+        # 2026-12-08); the in-pass ones count a pass's completions in buffer
+        # order, which is not wire order, and are recorded above
+        if not cx or int(cx.group(1)) != 0:
             fail.append("the board's ORDER record shows %s completions out of "
-                        "load order (spec 2: the charger port keeps the order "
-                        "of every frame)" % (lo.group(1) if lo else "absent:"
-                                             " no whole-run ORDER line, so"))
-        if not o or int(o.group(1)) != 0:
-            fail.append("the board's ORDER record shows perIdInversions=%s"
-                        % (o.group(1) if o else "absent"))
+                        "load order across service passes (spec 2: the charger "
+                        "port keeps the order of every frame)"
+                        % (cx.group(1) if cx else "absent: no cross-pass figures "
+                           "on the ORDER line, so"))
+        if not cx or int(cx.group(3)) != 0:
+            fail.append("the board's ORDER record shows crossPerIdInversions=%s"
+                        % (cx.group(3) if cx else "absent"))
     if void:
         return ("VOID", rec + ["VOID: " + x for x in void]
                 + ["(not judged: " + x + ")" for x in fail])
@@ -562,9 +677,15 @@ def _synth(n_run=50400, pre_s=6.0, pre_jitter=None, run_gap=0.0005,
            run_jitter=None, filler_rate=1000.0, burst=8, split_every=None,
            swap=None, drop=None, dupe=None, listen_at=None, dump_hold=None,
            dump_rec="BALANCED", dump_inv=0, dump_load_inv=0, dlc=3, w_rel=-0.7, v2c_before=0,
-           dump_v2c=None):
+           dump_v2c=None, dump_cross_inv=0, dump_cross_perid=0, dump_cross=True,
+           status_after=1.0, chg_tx=None, wit=None, outcomes=(0, 0)):
     """A synthetic record: the identifier alone for pre_s, then the filler
     starts and runs LEAD_S before the run window, which holds n_run frames.
+    A status block mid-run with no LOSS block, and one status_after s after
+    the last identifier frame (None: none), with a LOSS block whose charger
+    tx line reads chg_tx = (abandoned, delivered-late) when given; wit: the
+    stored witness entries' outcomes; outcomes: the dump's OUTCOMES line's
+    (late, failed), None for no line.
     -> veh, chg, serial, dump, t_pre0, t_pre1, t_id0, t_id1."""
     t_pre0 = 100.0
     t_pre1 = t_pre0 + pre_s
@@ -629,15 +750,47 @@ def _synth(n_run=50400, pre_s=6.0, pre_jitter=None, run_gap=0.0005,
     if listen_at is not None:
         serial.append((t_id0 + listen_at,
                        "vehicle port -> LISTEN-ONLY (300 us)"))
+    serial.extend(_status_block(t_id0 + 5.0, 30, None))
+    if status_after is not None:
+        serial.extend(_status_block(t_id1 + status_after, 45, chg_tx))
     dump = ["RECONCILE: completions=%d forwarded(v2c)=%d %s"
             % (n_run, n_run if dump_v2c is None else dump_v2c, dump_rec),
             "ORDER (whole run): inversions=%d maxDisplacement=%d "
-            "perIdInversions=%d idsTracked=2 idTableOverflow=0"
-            % (dump_load_inv, min(dump_load_inv, 1), dump_inv)]
+            "perIdInversions=%d idsTracked=2 idTableOverflow=0%s"
+            % (dump_load_inv, min(dump_load_inv, 1), dump_inv,
+               (" crossInversions=%d crossMaxDisplacement=%d "
+                "crossPerIdInversions=%d" % (dump_cross_inv, min(dump_cross_inv, 1),
+                                             dump_cross_perid))
+               if dump_cross else "")]
     if dump_hold is not None:
         # a board from before mcp2515_port M7 (2026.12.07.3)
         dump.append("HOLD: deferrals(passes)=%d" % dump_hold)
+    if outcomes is not None:
+        dump.append("  OUTCOMES (whole run): late=%d failed=%d unexplained=0" % outcomes)
+    dump.append("seq,buf,id,ext,pass,outcome")
+    for k, o in enumerate(wit or "CCCC"):
+        dump.append("%d,%d,18FFDEC0,1,%d,%s" % (k, 2 - k % 3, 100 + k, o))
     return veh, chg, serial, dump, t_pre0, t_pre1, t_id0, t_id1
+
+
+def _status_block(t, t_s, chg_tx):
+    """The board's status block at host t, as the witness build prints it
+    (bench_m7_98ef6c4c), with a LOSS block when chg_tx = (abandoned,
+    delivered-late) is given, then a diag line."""
+    b = [(t, "t=%ds state=MONITOR     vmax=3325mV chgmax=27100cA ibat=-318cA "
+             "soc=83.0%% chg=12 | v2c=4198 c2v=59 mod=0 synth=0" % t_s),
+         (t, "  MODE veh=normal core wants normal | switches=2 refused=0 "
+             "suppressed=0 | held bridged=0 own=0 fallbacks=0 | round=4/4 in 825us")]
+    if chg_tx is not None:
+        b += [(t, "  LOSS veh(rx=0 tx=0 err=0 off=0 peak=2) chg(rx=0 tx=0 err=0 "
+                  "off=0 ring=0/0) bridge=0 emit=0"),
+              (t, "       bridged frames that missed the vehicle: 0 (clears "
+                  "bridge_ok for that interval)"),
+              (t, "       charger tx: abandoned=%d aged=0 queue-full=0 "
+                  "delivered-late=%d" % chg_tx)]
+    b.append((t + 0.0001, "diag st=MONITOR trip=0 flags=0xcf ilim=- vmax=3325 "
+                          "txf=0 silent=0 build=2881b1d6 schema=5"))
+    return b
 
 
 SPIN_FRAMES = 4000                   # 8 bytes each: 32,000 bytes, under a pipe's 64 KiB
@@ -889,17 +1042,73 @@ def self_test():
           and not has(lines, "never deferred"),
           "M7: a HOLD line of 0 from an older board is recorded, not judged "
           "-> PASS")
-    v, lines = run(dump_load_inv=1)
+    # the charge-interposer reviewer's Q1 item 2 (2026-12-08): the
+    # cross-pass figures judged, the in-pass ones recorded
+    v, lines = run(dump_load_inv=4, dump_inv=2)
+    check(v == "PASS" and has(lines, "recorded, not judged: in-pass inversions=4")
+          and has(lines, "perIdInversions=2 (recorded)"),
+          "Q1: in-pass inversions=4 and perIdInversions=2 with the cross-pass "
+          "figures 0 are recorded, not judged -> PASS")
+    v, lines = run(dump_cross_inv=1)
     check(v == "FAIL" and has(lines, "FAIL: the board's ORDER record shows 1 "
-                                     "completions out of load order"),
-          "can-fail: 1 completion out of load order, perIdInversions 0 -> FAIL")
+                                     "completions out of load order across "
+                                     "service passes"),
+          "can-fail: crossInversions=1, crossPerIdInversions 0 -> FAIL")
+    v, lines = run(dump_cross_perid=1)
+    check(v == "FAIL" and has(lines, "FAIL: the board's ORDER record shows "
+                                     "crossPerIdInversions=1"),
+          "can-fail: crossPerIdInversions=1 -> FAIL")
+    v, lines = run(dump_cross=False)
+    check(v == "FAIL" and has(lines, "absent: no cross-pass figures")
+          and has(lines, "crossPerIdInversions=absent"),
+          "can-fail: an ORDER line without the cross-pass figures (a board "
+          "before mcp2515_port 2026.12.08) -> FAIL, not a silent pass")
     veh, chg, serial, dump, a0, a1, t0, t1 = _synth()
-    dump = [x.replace("ORDER (whole run): inversions=0 ", "ORDER: ")
-            for x in dump]
+    dump = [x for x in dump if not x.startswith("ORDER")]
     v, lines = judge(veh, chg, serial, dump, a0, a1, t0, t1, t_fgo=a1)
-    check(v == "FAIL" and has(lines, "absent: no whole-run ORDER line"),
-          "can-fail: no whole-run inversions in the dump -> FAIL, not a "
-          "silent pass")
+    check(v == "FAIL" and has(lines, "absent: no cross-pass figures"),
+          "can-fail: no ORDER line in the dump -> FAIL, not a silent pass")
+    # the premise (the reviewer's Q1 item 3, 2026-12-08): no late or failed
+    # send toward the charger, read from the dump's OUTCOMES line
+    v, lines = run()
+    check(v == "PASS" and has(lines, "OUTCOMES (whole run): late=0 failed=0")
+          and has(lines, "recorded only: the status block 1.0 s after the last "
+                         "frame toward the charger: no LOSS block"),
+          "OUTCOMES late=0 failed=0, no stored L or F -> PASS; the status block "
+          "after the run recorded")
+    v, lines = run(outcomes=(1, 0))
+    check(v == "VOID" and has(lines, "VOID: the board sent 1 frame(s) late and 0 failed"),
+          "can-fail: OUTCOMES late=1 -> VOID with the counts")
+    v, lines = run(outcomes=(0, 2))
+    check(v == "VOID" and has(lines, "late and 2 failed (OUTCOMES)"),
+          "can-fail: OUTCOMES failed=2 -> VOID with the counts")
+    v, lines = run(outcomes=None)
+    check(v == "VOID" and has(lines, "no OUTCOMES (whole run) line"),
+          "can-fail: no OUTCOMES line in the dump -> VOID (not read)")
+    v, lines = run(wit="CCLC")
+    check(v == "VOID" and has(lines, "1 stored witness entries late (L) and 0"),
+          "can-fail: a stored witness entry L -> VOID")
+    v, lines = run(wit="CFCC")
+    check(v == "VOID" and has(lines, "late (L) and 1 not sent (F)"),
+          "can-fail: a stored witness entry F -> VOID")
+    v, lines = run(chg_tx=(2, 3))
+    check(v == "PASS" and has(lines, "recorded only: the status block")
+          and has(lines, "charger tx: abandoned=2 aged=0 queue-full=0 delivered-late=3"),
+          "the status block's charger tx line is recorded only: abandoned=2 "
+          "delivered-late=3 with OUTCOMES 0 -> PASS (the reviewer: the LOSS "
+          "block can fail open)")
+    v, lines = run(status_after=None)
+    check(v == "PASS" and has(lines, "no status block after the last frame"),
+          "no status block after the run: recorded, not a VOID")
+    v, lines = run(outcomes=(1, 0), dump_cross_inv=2)
+    check(v == "VOID" and has(lines, "(not judged: the board's ORDER record shows 2"),
+          "a cross-pass FAIL with a late send is VOID, the FAIL kept as not judged")
+    v, lines = run(flight=True, outcomes=(1, 0))
+    check(v == "PASS", "--flight: no dump, so no premise on late sends -> PASS")
+    sb = status_block_after(_status_block(10.0, 5, (1, 2)) + [(11.0, "  LOSS stray")], 9.0)
+    check(sb is not None and len(sb[1]) == 5 and sb[1][-1].strip().startswith("charger tx"),
+          "status_block_after: the head line and its indented lines, up to the "
+          "next unindented line")
     v, lines = run(dump_rec="MISMATCH")
     check(v == "FAIL" and has(lines, "RECONCILE"),
           "can-fail: RECONCILE MISMATCH -> FAIL")
@@ -912,8 +1121,9 @@ def self_test():
           "can-fail: the board's '*** MISMATCH' line is read as a MISMATCH, "
           "not as an absent line -> FAIL")
     v, lines = run(dump_inv=1)
-    check(v == "FAIL" and has(lines, "perIdInversions=1"),
-          "can-fail: the board's ORDER perIdInversions=1 -> FAIL")
+    check(v == "PASS" and has(lines, "perIdInversions=1 (recorded)"),
+          "Q1: the board's in-pass perIdInversions=1 is recorded, not judged "
+          "-> PASS")
     v, lines = run(pre_jitter=lambda k: 0.0012 if k % 50 == 0 else 0.00049)
     check(v == "VOID" and has(lines, "not offered steadily"),
           "can-fail: the pre-phase with 2 %% of gaps at 1.2 ms (the mean "
@@ -1719,14 +1929,55 @@ MUTANTS = [
      "    hp = U.HostPort(a.port, base + \"_serial.txt\")\n    if False:\n"),
     # 2026-12-07, the charge-interposer reviewer's M7 item 2: "0 frames out
     # of load order" in place of the HOLD deferrals
-    ("M7: frames out of load order not judged",
-     "        if not lo or int(lo.group(1)) != 0:", "        if False:"),
-    ("M7: an absent whole-run ORDER line passes",
-     "        if not lo or int(lo.group(1)) != 0:",
-     "        if lo and int(lo.group(1)) != 0:"),
-    ("M7: the load order read from perIdInversions",
-     'LOAD_ORDER_RE = re.compile(r"ORDER \\(whole run\\): inversions=(\\d+)")',
-     'LOAD_ORDER_RE = re.compile(r"perIdInversions=(\\d+)")'),
+    # 2026-12-08, the charge-interposer reviewer's Q1 item 2: the cross-pass
+    # figures judged, the in-pass ones recorded
+    ("Q1: frames out of load order across passes not judged",
+     "        if not cx or int(cx.group(1)) != 0:", "        if False:"),
+    ("Q1: absent cross-pass figures pass",
+     "        if not cx or int(cx.group(1)) != 0:",
+     "        if cx and int(cx.group(1)) != 0:"),
+    ("Q1: crossPerIdInversions not judged",
+     "        if not cx or int(cx.group(3)) != 0:", "        if False:"),
+    ("Q1: crossPerIdInversions read from crossMaxDisplacement",
+     "        if not cx or int(cx.group(3)) != 0:",
+     "        if not cx or int(cx.group(2)) > 1:"),
+    ("Q1: the in-pass inversions still judged",
+     "        # the judged figures: the cross-pass ones",
+     "        if not lo or int(lo.group(1)) != 0:\n"
+     "            fail.append(\"in-pass inversions\")\n"
+     "        # the judged figures: the cross-pass ones"),
+    ("Q1: the in-pass perIdInversions still judged",
+     "        # the judged figures: the cross-pass ones",
+     "        if not o or int(o.group(1)) != 0:\n"
+     "            fail.append(\"in-pass perIdInversions\")\n"
+     "        # the judged figures: the cross-pass ones"),
+    # 2026-12-08, the reviewer's Q1 item 3: late or abandoned sends VOID
+    ("Q1 premise: OUTCOMES late= not judged",
+     "    elif int(o.group(1)) or int(o.group(2)):",
+     "    elif int(o.group(2)):"),
+    ("Q1 premise: OUTCOMES failed= not judged",
+     "    elif int(o.group(1)) or int(o.group(2)):",
+     "    elif int(o.group(1)):"),
+    ("Q1 premise: OUTCOMES failed= read from unexplained=",
+     'OUTCOMES_RE = re.compile(r"OUTCOMES \\(whole run\\): late=(\\d+) failed=(\\d+) "\n'
+     '                         r"unexplained=(\\d+)")',
+     'OUTCOMES_RE = re.compile(r"OUTCOMES \\(whole run\\): late=(\\d+) failed=\\d+ "\n'
+     '                         r"unexplained=(\\d+)()")'),
+    ("Q1 premise: no OUTCOMES line passes",
+     "    if o is None:\n        void.append(\"no OUTCOMES",
+     "    if o is None:\n        pass\n    if False:\n        void.append(\"no OUTCOMES"),
+    ("Q1 premise: stored L entries not counted",
+     '    n_l, n_f = wl.count("L"), wl.count("F")',
+     '    n_l, n_f = 0, wl.count("F")'),
+    ("Q1 premise: stored F entries not counted",
+     '    n_l, n_f = wl.count("L"), wl.count("F")',
+     '    n_l, n_f = wl.count("L"), 0'),
+    ("Q1 premise: the LOSS block's charger tx line judged",
+     "    void = []\n    if o is None:",
+     "    void = [\"charger tx\"] if m and (int(m.group(1)) or int(m.group(4))) else []\n"
+     "    if o is None:"),
+    ("Q1 premise: its VOID not applied",
+     "        if lv:\n            void.append(lv)", "        if False:\n            void.append(lv)"),
     ("M7: the HOLD line still required",
      '        if not m or m.group(3) != "BALANCED":\n',
      '        if not h or int(h.group(1)) == 0:\n'

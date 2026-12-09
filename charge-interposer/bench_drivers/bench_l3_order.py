@@ -44,13 +44,25 @@ JUDGED PER REPLAY (judge_replay(), pure; --self-test drives it):
         the replay's first frame, or the board not shown fresh (hold12's
         rule); BUSY-AT-LOAD "2 others" 0 or absent (no load was made while
         two other buffers were requested, so the order was never at
-        risk); no dump.
-  FAIL  RECONCILE not BALANCED; ORDER's whole-run inversions not 0 or
-        absent ("N of M completions out of load order"); perIdInversions
-        not 0 or absent.
-  Recorded: maxDisplacement, BUSY-AT-LOAD's counts, loadsWithOlderPending,
-  any HOLD line, the vehicle wire's rate, the Kvaser's lag, and the
-  Innomaker's capture (count only).
+        risk); no dump; a late or failed send toward the charger
+        (bench_hold12.late_premise: the dump's "OUTCOMES (whole run):
+        late= failed= unexplained=" line with late or failed above 0, or no
+        such line, or a stored witness entry L or F), since a completion
+        aborted and then sent late is booked after newer ones and can show
+        a cross-pass inversion that is not on the wire (the
+        charge-interposer reviewer's Q1 item 3, 2026-12-08). The status
+        block's "charger tx:" line after the replay is recorded only.
+  FAIL  RECONCILE not BALANCED; ORDER's crossInversions not 0 or absent
+        ("N of M completions out of load order across service passes");
+        crossPerIdInversions not 0 or absent (the reviewer's Q1 item 2,
+        2026-12-08). From 2026-12-07 to 2026-12-08 the judged figures were
+        ORDER's inversions and perIdInversions, which count a pass's
+        completions in buffer order, not wire order.
+  Recorded: ORDER's in-pass inversions, maxDisplacement and
+  perIdInversions, crossMaxDisplacement, BUSY-AT-LOAD's counts,
+  loadsWithOlderPending, any HOLD line, the board's charger transmit
+  counts, the vehicle wire's rate, the Kvaser's lag, and the Innomaker's
+  capture (count only).
 The check FAILs if any replay FAILs; VOID if any is VOID and none FAILs.
 
 --record-only (b-prerule/l3-order-prerule, the pre-rule witness build,
@@ -139,12 +151,16 @@ def parse_dump(lines):
     md = MAXDISP_RE.search(text)
     b = BUSY_RE.search(text)
     h = H.HOLD_RE.search(text)
+    cx = H.CROSS_RE.search(text)
     return dict(
         reconcile=(int(m.group(1)), int(m.group(2)), m.group(3)) if m else None,
         reconcile_text=m.group(0) if m else None,
         inv=int(lo.group(1)) if lo else None,
         perid=int(o.group(1)) if o else None,
         maxdisp=int(md.group(1)) if md else None,
+        cross=int(cx.group(1)) if cx else None,
+        cross_maxdisp=int(cx.group(2)) if cx else None,
+        cross_perid=int(cx.group(3)) if cx else None,
         busy=tuple(int(b.group(k)) for k in (1, 2, 3)) if b else None,
         older=int(b.group(4)) if b else None,
         hold=h.group(0) if h else None)
@@ -215,29 +231,41 @@ def judge_replay(r, facts):
     elif d["busy"][2] == 0:
         void.append("BUSY-AT-LOAD 2 others=0: no load was made while two other "
                     "buffers were requested, so the order was never at risk")
-    rec.append("board dump: %s; %s of %s completions out of load order "
-               "(maxDisplacement %s); perIdInversions %s; BUSY-AT-LOAD %s, "
-               "loadsWithOlderPending %s; %s"
+    rec.append("board dump: %s; %s of %s completions out of load order across "
+               "service passes (crossMaxDisplacement %s), crossPerIdInversions "
+               "%s; recorded, not judged: in-pass inversions %s (maxDisplacement "
+               "%s), perIdInversions %s; BUSY-AT-LOAD %s, loadsWithOlderPending "
+               "%s; %s"
                % (d["reconcile_text"] or "NO RECONCILE line",
-                  "?" if d["inv"] is None else d["inv"],
+                  "?" if d["cross"] is None else d["cross"],
                   d["reconcile"][0] if d["reconcile"] else "?",
-                  d["maxdisp"], d["perid"],
+                  d["cross_maxdisp"], d["cross_perid"], d["inv"], d["maxdisp"],
+                  d["perid"],
                   "0/1/2 others=%d/%d/%d" % d["busy"] if d["busy"] else "absent",
                   d["older"], d["hold"] + " (recorded)" if d["hold"]
                   else "no HOLD line"))
+    # the premise: no late or abandoned send toward the charger (the
+    # charge-interposer reviewer's Q1 item 3, 2026-12-08)
+    lv, lrec = H.late_premise(r["serial"], stim[-1][1] if stim else None, r["dump"])
+    rec.append(lrec)
+    if lv:
+        void.append(lv)
     rec.append("recorded: the Innomaker received %s frames on the charger wire "
                "(a record only: a capture reorders, 2026-10-05); the Kvaser's "
                "max lag %s ms" % (r.get("chg_n"), r.get("lag_ms")))
     if d["reconcile"] is None or d["reconcile"][2] != "BALANCED":
         fail.append("RECONCILE not BALANCED (%s)" % (d["reconcile_text"] or "absent"))
-    if d["inv"] is None or d["inv"] != 0:
-        fail.append("%s completions out of load order (spec 2: the charger port "
-                    "keeps the order of every frame)"
-                    % ("absent: no whole-run ORDER line, so unknown"
-                       if d["inv"] is None else d["inv"]))
-    if d["perid"] is None or d["perid"] != 0:
-        fail.append("perIdInversions=%s" % ("absent" if d["perid"] is None
-                                            else d["perid"]))
+    # the judged figures: the cross-pass ones (the reviewer's Q1 item 2,
+    # 2026-12-08); the in-pass ones count a pass's completions in buffer
+    # order, which is not wire order, and are recorded above
+    if d["cross"] is None or d["cross"] != 0:
+        fail.append("%s completions out of load order across service passes "
+                    "(spec 2: the charger port keeps the order of every frame)"
+                    % ("absent: no cross-pass figures on the ORDER line, so unknown"
+                       if d["cross"] is None else d["cross"]))
+    if d["cross_perid"] is None or d["cross_perid"] != 0:
+        fail.append("crossPerIdInversions=%s" % ("absent" if d["cross_perid"] is None
+                                                 else d["cross_perid"]))
     if void:
         return "VOID", (rec + ["VOID: " + x for x in void]
                         + ["(not judged: %s)" % x for x in fail])
@@ -285,7 +313,9 @@ def _facts():
 
 def _replay(n=1000, span=9.99, w_rel=-1.0, v2c_status=0, inv=0, perid=0,
             rec="BALANCED", busy2=40, dump=True, order_line=True,
-            stall=None, wit=None, gate=True, comp=None):
+            stall=None, wit=None, gate=True, comp=None, cross=0, cross_perid=0,
+            cross_fields=True, status_after=1.5, chg_tx=None, outcomes="CCCC",
+            late_failed=(0, 0)):
     t0 = 100.0
     veh = []
     for k in range(n):
@@ -297,16 +327,31 @@ def _replay(n=1000, span=9.99, w_rel=-1.0, v2c_status=0, inv=0, perid=0,
     w_at = None if w_rel is None else t0 + w_rel
     if w_at is not None:
         serial.append((w_at, "# W SENT (replay 1)"))
+    # a status block mid-replay with no LOSS block, and one status_after s
+    # after the last vehicle row (None: none), its charger tx line chg_tx
+    serial.extend(H._status_block(t0 + 4.0, 15, None))
+    if status_after is not None:
+        serial.extend(H._status_block(t0 + span + status_after, 20, chg_tx))
     lines = []
     if dump:
         lines.append("RECONCILE: completions=%d forwarded(v2c)=%d %s"
                      % (n if comp is None else comp, n, rec))
         if order_line:
             lines.append("ORDER (whole run): inversions=%d maxDisplacement=%d "
-                         "perIdInversions=%d idsTracked=73 idTableOverflow=0"
-                         % (inv, min(inv, 4), perid))
+                         "perIdInversions=%d idsTracked=73 idTableOverflow=0%s"
+                         % (inv, min(inv, 4), perid,
+                            (" crossInversions=%d crossMaxDisplacement=%d "
+                             "crossPerIdInversions=%d" % (cross, min(cross, 3),
+                                                          cross_perid))
+                            if cross_fields else ""))
         lines.append("BUSY-AT-LOAD: 0 others=%d  1 other=50  2 others=%d  "
                      "loadsWithOlderPending=3" % (n - 50 - busy2, busy2))
+        if late_failed is not None:
+            lines.append("OUTCOMES (whole run): late=%d failed=%d unexplained=0"
+                         % late_failed)
+        lines.append("seq,buf,id,ext,pass,outcome")
+        for k, o in enumerate(outcomes):
+            lines.append("%d,%d,308,0,%d,%s" % (k, 2 - k % 3, 14536 + k, o))
     return dict(gate=(gate, ["fresh board: status v2c=0 before the run; no reset"]
                       if gate else ["VOID: no status line"]),
                 sent_void=("VOID: kvaser TX stall: %s" % stall) if stall else None,
@@ -329,18 +374,62 @@ def self_test():
     check(v == "PASS" and has(ls, "0 of 1000 completions out of load order")
           and has(ls, "0/1/2 others=910/50/40"),
           "a clean replay, 0 of N out of load order, the premise shown -> PASS")
-    v, ls = judge_replay(_replay(inv=1), f)
-    check(v == "FAIL" and has(ls, "FAIL: 1 completions out of load order"),
-          "can-fail: 1 completion out of load order -> FAIL")
-    v, ls = judge_replay(_replay(perid=1), f)
-    check(v == "FAIL" and has(ls, "FAIL: perIdInversions=1"),
-          "can-fail: perIdInversions=1 -> FAIL")
+    # the charge-interposer reviewer's Q1 item 2 (2026-12-08): the
+    # cross-pass figures judged, the in-pass ones recorded
+    v, ls = judge_replay(_replay(cross=1), f)
+    check(v == "FAIL" and has(ls, "FAIL: 1 completions out of load order across "
+                                  "service passes"),
+          "can-fail: crossInversions=1 -> FAIL")
+    v, ls = judge_replay(_replay(cross_perid=1), f)
+    check(v == "FAIL" and has(ls, "FAIL: crossPerIdInversions=1"),
+          "can-fail: crossPerIdInversions=1 -> FAIL")
+    v, ls = judge_replay(_replay(inv=4, perid=2), f)
+    check(v == "PASS" and has(ls, "recorded, not judged: in-pass inversions 4 "
+                                  "(maxDisplacement 4), perIdInversions 2"),
+          "Q1: in-pass inversions=4 and perIdInversions=2 with the cross-pass "
+          "figures 0 are recorded, not judged -> PASS")
+    v, ls = judge_replay(_replay(cross_fields=False), f)
+    check(v == "FAIL" and has(ls, "absent: no cross-pass figures")
+          and has(ls, "FAIL: crossPerIdInversions=absent"),
+          "can-fail: an ORDER line without the cross-pass figures (a board "
+          "before mcp2515_port 2026.12.08) -> FAIL, not a silent pass")
+    # the premise (the reviewer's Q1 item 3, 2026-12-08): no late or failed
+    # send toward the charger, read from the dump's OUTCOMES line
+    v, ls = judge_replay(_replay(), f)
+    check(v == "PASS" and has(ls, "OUTCOMES (whole run): late=0 failed=0")
+          and has(ls, "recorded only: the status block 1.5 s after the last "
+                      "frame toward the charger: no LOSS block"),
+          "OUTCOMES late=0 failed=0, no stored L or F -> PASS; the status block "
+          "after the replay recorded")
+    v, ls = judge_replay(_replay(late_failed=(3, 0)), f)
+    check(v == "VOID" and has(ls, "VOID: the board sent 3 frame(s) late and 0 failed"),
+          "can-fail: OUTCOMES late=3 -> VOID with the counts")
+    v, ls = judge_replay(_replay(late_failed=(0, 1)), f)
+    check(v == "VOID" and has(ls, "late and 1 failed (OUTCOMES)"),
+          "can-fail: OUTCOMES failed=1 -> VOID with the counts")
+    v, ls = judge_replay(_replay(late_failed=None), f)
+    check(v == "VOID" and has(ls, "no OUTCOMES (whole run) line"),
+          "can-fail: no OUTCOMES line in the dump -> VOID (not read)")
+    v, ls = judge_replay(_replay(outcomes="CLCC"), f)
+    check(v == "VOID" and has(ls, "1 stored witness entries late (L) and 0"),
+          "can-fail: a stored witness entry L -> VOID")
+    v, ls = judge_replay(_replay(outcomes="CCCF"), f)
+    check(v == "VOID" and has(ls, "late (L) and 1 not sent (F)"),
+          "can-fail: a stored witness entry F -> VOID")
+    v, ls = judge_replay(_replay(chg_tx=(1, 3)), f)
+    check(v == "PASS" and has(ls, "charger tx: abandoned=1 aged=0 queue-full=0 "
+                                  "delivered-late=3"),
+          "the status block's charger tx line is recorded only -> PASS")
+    v, ls = judge_replay(_replay(late_failed=(1, 0), cross=2), f)
+    check(v == "VOID" and has(ls, "(not judged: 2 completions out of load order "
+                                  "across"),
+          "a cross-pass FAIL with a late send is VOID, the FAIL kept as not judged")
     v, ls = judge_replay(_replay(rec="*** MISMATCH -- entries below are NOT a "
                                      "complete record ***", comp=990), f)
     check(v == "FAIL" and has(ls, "FAIL: RECONCILE not BALANCED"),
           "can-fail: a RECONCILE MISMATCH -> FAIL")
     v, ls = judge_replay(_replay(order_line=False), f)
-    check(v == "FAIL" and has(ls, "absent: no whole-run ORDER line"),
+    check(v == "FAIL" and has(ls, "absent: no cross-pass figures"),
           "can-fail: no ORDER line -> FAIL, not a silent pass")
     v, ls = judge_replay(_replay(busy2=0), f)
     check(v == "VOID" and has(ls, "BUSY-AT-LOAD 2 others=0"),
@@ -375,11 +464,11 @@ def self_test():
     check(v == "VOID" and has(ls, "gate refused"), "can-fail: the gate refused -> VOID")
     v, ls = judge_replay(_replay(dump=False), f)
     check(v == "VOID" and has(ls, "no dump"), "can-fail: no dump -> VOID")
-    v, ls = judge_replay(_replay(busy2=0, inv=3), f)
+    v, ls = judge_replay(_replay(busy2=0, cross=3), f)
     check(v == "VOID" and has(ls, "(not judged: 3 completions"),
           "a FAIL on a failed premise is VOID, the FAIL kept as not judged")
     # the run: three replays
-    ok, bad = _replay(), _replay(inv=2)
+    ok, bad = _replay(), _replay(cross=2)
     v, rc, ls = judge_run([ok, bad, ok], f)
     check(v == "FAIL" and rc == 1 and has(ls, "replay 2 of 3: FAIL"),
           "can-fail: a FAIL in replay 2 of 3 -> the check FAILs (rc 1)")
@@ -398,7 +487,7 @@ def self_test():
     v, rc, ls = judge_run([ok, ok, ok], f, record_only=True)
     check(v == "RECORDED" and rc == 0,
           "--record-only: 0 inversions on the pre-rule build is not a FAIL")
-    v, rc, ls = judge_run([ok, _replay(busy2=0, inv=1), ok], f, record_only=True)
+    v, rc, ls = judge_run([ok, _replay(busy2=0, cross=1), ok], f, record_only=True)
     check(v == "VOID" and rc == 3, "--record-only: a replay's premise not met -> VOID")
     # the stimulus parser and the dump parser
     rows = parse_stimulus("# head\n400 V 18E8FFC0 1 8 0000FFFF0000EF00\n"
@@ -413,14 +502,17 @@ def self_test():
           "the stimulus parser: rows, segments, counts and the vehicle span")
     d = parse_dump(["  RECONCILE: completions=22316 forwarded(v2c)=22316 BALANCED",
                     "  ORDER (whole run): inversions=5 maxDisplacement=4 "
-                    "perIdInversions=0 idsTracked=73 idTableOverflow=0",
+                    "perIdInversions=1 idsTracked=73 idTableOverflow=0 "
+                    "crossInversions=2 crossMaxDisplacement=3 crossPerIdInversions=0",
                     "  HOLD: deferrals(passes)=10",
                     "  BUSY-AT-LOAD: 0 others=21000  1 other=1171  2 others=145  "
                     "loadsWithOlderPending=12"])
     check(d["reconcile"] == (22316, 22316, "BALANCED") and d["inv"] == 5
-          and d["perid"] == 0 and d["maxdisp"] == 4 and d["busy"] == (21000, 1171, 145)
-          and d["older"] == 12 and d["hold"] == "HOLD: deferrals(passes)=10",
-          "the dump parser, on the board's own wording")
+          and d["perid"] == 1 and d["maxdisp"] == 4 and d["busy"] == (21000, 1171, 145)
+          and d["older"] == 12 and d["hold"] == "HOLD: deferrals(passes)=10"
+          and d["cross"] == 2 and d["cross_maxdisp"] == 3 and d["cross_perid"] == 0,
+          "the dump parser, on the board's own wording (the ORDER line with "
+          "the cross-pass figures, from mcp2515_port 2026.12.08)")
     # the stimulus file and its pin, when it is here
     path = default_stimulus()
     if path and os.path.isfile(path):
@@ -696,13 +788,37 @@ def run_bench(a):
 
 # --can-fail (script_can_fail.py): each edit must make --self-test fail
 MUTANTS = [
-    ("load order not judged",
-     '    if d["inv"] is None or d["inv"] != 0:', '    if False:'),
-    ("an absent ORDER line passes",
-     '    if d["inv"] is None or d["inv"] != 0:',
-     '    if d["inv"] is not None and d["inv"] != 0:'),
-    ("perIdInversions not judged",
-     '    if d["perid"] is None or d["perid"] != 0:', '    if False:'),
+    # the charge-interposer reviewer's Q1 item 2, 2026-12-08
+    ("Q1: load order across passes not judged",
+     '    if d["cross"] is None or d["cross"] != 0:', '    if False:'),
+    ("Q1: absent cross-pass figures pass",
+     '    if d["cross"] is None or d["cross"] != 0:',
+     '    if d["cross"] is not None and d["cross"] != 0:'),
+    ("Q1: crossPerIdInversions not judged",
+     '    if d["cross_perid"] is None or d["cross_perid"] != 0:', '    if False:'),
+    ("Q1: absent crossPerIdInversions passes",
+     '    if d["cross_perid"] is None or d["cross_perid"] != 0:',
+     '    if d["cross_perid"] is not None and d["cross_perid"] != 0:'),
+    ("Q1: crossPerIdInversions read from crossMaxDisplacement",
+     '        cross_perid=int(cx.group(3)) if cx else None,',
+     '        cross_perid=int(cx.group(2)) if cx else None,'),
+    ("Q1: the in-pass inversions still judged",
+     '    # the judged figures: the cross-pass ones',
+     '    if d["inv"] is None or d["inv"] != 0:\n'
+     '        fail.append("in-pass inversions")\n'
+     '    # the judged figures: the cross-pass ones'),
+    ("Q1: the in-pass perIdInversions still judged",
+     '    # the judged figures: the cross-pass ones',
+     '    if d["perid"] is None or d["perid"] != 0:\n'
+     '        fail.append("in-pass perIdInversions")\n'
+     '    # the judged figures: the cross-pass ones'),
+    # the reviewer's Q1 item 3, 2026-12-08 (bench_hold12.late_premise has its
+    # own mutants there)
+    ("Q1 premise: its VOID not applied",
+     '    if lv:\n        void.append(lv)', '    if False:\n        void.append(lv)'),
+    ("Q1 premise: read from the serial, not the dump",
+     '    lv, lrec = H.late_premise(r["serial"], stim[-1][1] if stim else None, r["dump"])',
+     '    lv, lrec = H.late_premise(r["serial"], stim[-1][1] if stim else None, [])'),
     ("RECONCILE not judged",
      '    if d["reconcile"] is None or d["reconcile"][2] != "BALANCED":',
      '    if False:'),
