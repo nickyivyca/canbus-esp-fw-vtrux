@@ -264,6 +264,10 @@ def a4_checks():
     check("A4 OTA: the bus-lost trip after the replay's end, not live at reads after it -> PASS", ok, d)
     r = dict(good_rec, reads=good_rec["reads"] + [rd(163.5, False, ab=lost)])
     check("A4 OTA: an abort before the replay's end -> FAIL", not M.a4_ota(r, sha)[0], M.a4_ota(r, sha)[1])
+    r = dict(good_rec, reads=[rd(104.0, True), rd(110.0, False, ab="3 inhibit frames skipped within 1 s"),
+                              rd(130.0, True)])
+    check("A4 OTA: an abort on a read, live again by the last read -> FAIL on the abort itself",
+          not M.a4_ota(r, sha)[0] and "abort after going live" in M.a4_ota(r, sha)[1], M.a4_ota(r, sha)[1])
     last = list(rd(160.0, True))
     last[10] = 2
     r = dict(good_rec, reads=good_rec["reads"] + [tuple(last), rd(170.0, True)])
