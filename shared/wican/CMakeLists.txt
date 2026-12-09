@@ -33,6 +33,11 @@ set(requires   hal soc esp_timer esp_wifi nvs_flash fatfs vfs driver esp-tls esp
 # in the stock build at all; RealDash's code here is its boot branch in
 # wican.c. AutoPID calls elm327_process_cmd() and mqtt_publish() directly, so
 # it needs both; wican_features.h stops a build that asks for it without them.
+#
+# WICAN_FEATURE_STATION (W19): on, as upstream, the stored wifi_mode
+# "APStation" also brings up the station. Off, wican_wifi_start() asks
+# vtrux/web_ota for the access point only, whatever wifi_mode says, and the
+# station is never enabled. No source file leaves the build for it.
 if(NOT DEFINED WICAN_SLCAN_COMMANDS)
     set(WICAN_SLCAN_COMMANDS ON)
 endif()
@@ -47,6 +52,9 @@ if(NOT DEFINED WICAN_FEATURE_AUTOPID)
 endif()
 if(NOT DEFINED WICAN_FEATURE_REALDASH)
     set(WICAN_FEATURE_REALDASH ON)
+endif()
+if(NOT DEFINED WICAN_FEATURE_STATION)
+    set(WICAN_FEATURE_STATION ON)
 endif()
 if(NOT WICAN_FEATURE_MQTT)
     list(REMOVE_ITEM srcs "mqtt.c")
@@ -95,7 +103,7 @@ target_link_libraries(${COMPONENT_LIB} PUBLIC ${wican_board_lib})
 # refuses to compile without them, so an #if cannot read a missing definition
 # as off.
 foreach(sw WICAN_SLCAN_COMMANDS WICAN_FEATURE_MQTT WICAN_FEATURE_ELM327
-           WICAN_FEATURE_AUTOPID WICAN_FEATURE_REALDASH)
+           WICAN_FEATURE_AUTOPID WICAN_FEATURE_REALDASH WICAN_FEATURE_STATION)
     if(${sw})
         target_compile_definitions(${COMPONENT_LIB} PRIVATE ${sw}=1)
     else()
@@ -105,7 +113,8 @@ endforeach()
 message(STATUS "vtrux/wican: SLCAN_COMMANDS=${WICAN_SLCAN_COMMANDS} "
                "MQTT=${WICAN_FEATURE_MQTT} ELM327=${WICAN_FEATURE_ELM327} "
                "AUTOPID=${WICAN_FEATURE_AUTOPID} "
-               "REALDASH=${WICAN_FEATURE_REALDASH}, board ${wican_boards}")
+               "REALDASH=${WICAN_FEATURE_REALDASH} "
+               "STATION=${WICAN_FEATURE_STATION}, board ${wican_boards}")
 
 # The rollback rehearsal's fault hook, OTA_HEALTH_FAULT_INJECT (W7), moved with
 # ota_health.c to vtrux/web_ota (shared/web_ota N10), whose CMakeLists.txt
