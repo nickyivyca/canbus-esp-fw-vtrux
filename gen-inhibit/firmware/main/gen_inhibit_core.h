@@ -235,12 +235,17 @@ extern "C" {
  * diag_reserved16). No byte moves. The frames are packed through shared/diag
  * from here on, from a table generated from the DBC.
  *
+ * 9 -> 11 in the gate review fix batch (user, 2026-12-08, Q39, Q41, Q43):
+ * diag_arm_block gains 16 soc_low (spec 7 condition 2) and 17 boot_writes
+ * (condition 10), and 9 also covers the BMS wake guard (6.2). No byte moves.
+ * Schema 10 was in no build.
+ *
  * wican_diag_schema.md's entry for each version and the DBC's VERSION line and
  * DiagSchemaVersion carry the same number; they move together or a log becomes
  * unreadable. gen_inhibit_core.c checks this number against the generated
  * table's DiagSchemaVersion at compile time.
  */
-#define GI_DIAG_SCHEMA_VER  9
+#define GI_DIAG_SCHEMA_VER  11
 
 /*
  * Slots in the trip 6 error-frame history. It only ever has to hold
