@@ -79,11 +79,15 @@ Judges (judge(), pure):
              most SWITCH_LOSS_MAX (the reviewer's Q2 (a)). VOID if no diag
              line came, or the reset is not shown (no rst: line or USB
              re-enumeration between the reset and that line).
+  J5         MODE's switches= unchanged over the window (the bench status
+             block's completed mode switches; the charge-interposer
+             reviewer, 2026-12-08). A rise: FAIL, with it. No MODE line in
+             the window: VOID.
   MEASURED   diag txf= before the train and before the restart (the
              implementor's note of 2026-12-05: whether the S3 counts the
-             frame a bus-off clears); MODE's switches= and refused= rise
-             over the window (the bench status block's completed and
-             refused mode switch calls, recorded, not judged); LOSS veh
+             frame a bus-off clears); MODE's refused= rise over the window
+             (the refused mode switch calls, recorded, not judged; until
+             2026-12-08 switches= was recorded beside it); LOSS veh
              off= rise; error frames from the train's send to the window;
              the board's last frame on the vehicle segment after the
              train's first error frame.
@@ -340,14 +344,27 @@ def judge(d, control=False):
                       "restart (%d lost, at most %d)" % (n - len(miss), n, len(miss),
                                                          SWITCH_LOSS_MAX))
 
+    # J5: no mode switch while bus-off (the charge-interposer reviewer,
+    # 2026-12-08): the bench status block's MODE switches= unchanged over
+    # the window; its refused= is recorded below, not judged
+    sw = growth(P["mode"], 3, w0, w1)
+    if sw is None:
+        void.append("J5: no MODE line in the window")
+    elif sw:
+        fail.append("J5 (no mode switch while bus-off): MODE switches= +%d over the "
+                    "window" % sw)
+    else:
+        ok.append("J5 (no mode switch while bus-off): MODE switches= +0 over the "
+                  "%.1f s window" % (w1 - w0))
+
     # measured, not judged
     t_jam = m["tr"] if not control else m["p1"]
     pre = [r for r in P["diag"] if r[0] <= t_jam]
     end = [r for r in P["diag"] if r[0] <= w1]
     meas.append("diag txf= %s before the train, %s before the restart" % (
         pre[-1][2] if pre else "-", end[-1][2] if end else "-"))
-    meas.append("MODE switches= +%s, refused= +%s over the window" % (
-        growth(P["mode"], 3, w0, w1), growth(P["mode"], 4, w0, w1)))
+    meas.append("MODE refused= +%s over the window (recorded, not judged)"
+                % growth(P["mode"], 4, w0, w1))
     if not control:
         errs = [t for t in ve if m["tr"] <= t <= w0]
         last = frames_in(vf, errs[0], w0) if errs else []
@@ -758,10 +775,13 @@ def _diag(t, flags, txf=0, build="7f197bfd"):
 
 def _record(jam=True, recover_at=None, lit_in_window=False, restart_bridges=True,
             premise_ok=True, closing=1, diag_stop=False, acked=True, boot_in_window=False,
-            loss=True, reset_shown=True, gap_sends=False):
+            loss=True, reset_shown=True, gap_sends=False, switch_at=None, refused_at=None,
+            mode_lines=True):
     """A synthetic record of the steps' timeline (t0 = 1000 s): the board
     bridges, the jam at 1010, bus-off, the window 1015-1038, the restart
-    at 1038, bridging again from 1040."""
+    at 1038, bridging again from 1040. MODE's switches= reads 1, and 2
+    from switch_at on; refused= 0, and 1 from refused_at on; no MODE line
+    at all with mode_lines False."""
     T = 1000.0
     inf = float("inf")
     m = {"p0": T + 2, "p1": T + 7, "tr": T + 7.5 if jam else None, "done": T + 10.5,
@@ -799,9 +819,11 @@ def _record(jam=True, recover_at=None, lit_in_window=False, restart_bridges=True
                 (recover_at and recover_at < k < m["w1"]):
             if premise_ok or k > m["p1"]:
                 vf.append((k + 0.6, STATUS_ID, b"\0" * 8))
-        if k % 5 == 0:
-            serial.append((k + 0.7, "  MODE veh=normal core wants normal | switches=1 "
-                                    "refused=0 suppressed=0 | boot=12000us"))
+        if k % 5 == 0 and mode_lines:
+            serial.append((k + 0.7, "  MODE veh=normal core wants normal | switches=%d "
+                                    "refused=%d suppressed=0 | boot=12000us"
+                           % (2 if switch_at is not None and k >= switch_at else 1,
+                              1 if refused_at is not None and k >= refused_at else 0)))
             if loss and k > tr:
                 serial.append((k + 0.71, "  LOSS veh(rx=0 tx=4 err=300 off=1 peak=2) "
                                          "chg(rx=0 tx=0 err=0 off=0 peak=0)"))
@@ -837,7 +859,23 @@ def self_test():
     check(has(ls, "MEASURED LOSS veh off= +1"), "...the LOSS rise measured")
     check(has(ls, "MEASURED diag txf= 0 before the train, 3 before the restart"),
           "...txf= before and after recorded")
-    check(has(ls, "MEASURED MODE switches= +0, refused= +0"), "...MODE's rise recorded")
+    check(has(ls, "PASS  J5") and has(ls, "MODE switches= +0 over the"),
+          "...J5 PASS: MODE's switches= unchanged over the window")
+    check(has(ls, "MEASURED MODE refused= +0 over the window"), "...MODE's refused= recorded")
+    # J5 (the charge-interposer reviewer, 2026-12-08): MODE switches=
+    # unchanged over the bus-off window; refused= recorded, not judged
+    v, ls = judge(_record(switch_at=1020))
+    check(v == "FAIL" and has(ls, "FAIL  J5") and has(ls, "MODE switches= +1"),
+          "can-fail: a mode switch in the bus-off window -> J5 FAIL with the count")
+    v, ls = judge(_record(switch_at=1040))
+    check(v == "PASS" and has(ls, "PASS  J5"),
+          "a mode switch after the restart is outside the window -> J5 PASS")
+    v, ls = judge(_record(refused_at=1020))
+    check(v == "PASS" and has(ls, "MEASURED MODE refused= +1 over the window"),
+          "a refused switch in the window is recorded, not judged -> PASS")
+    v, ls = judge(_record(mode_lines=False))
+    check(v == "VOID" and has(ls, "VOID  J5: no MODE line in the window"),
+          "can-fail: no MODE line in the window -> VOID, not a silent J5 pass")
 
     v, ls = judge(_record(recover_at=1020.0))
     check(v == "FAIL" and has(ls, "FAIL  J1") and has(ls, "0xCFF01C0"),
@@ -955,6 +993,14 @@ MUTANTS = [
      "        if True:\n"),
     ("a VOID premise judged anyway", "    if void:\n        return \"VOID\"",
      "    if False:\n        return \"VOID\""),
+    # J5, the charge-interposer reviewer, 2026-12-08
+    ("J5 never fails", "    elif sw:\n        fail.append(\"J5", "    elif False:\n        fail.append(\"J5"),
+    ("J5 reads refused=, not switches=", "    sw = growth(P[\"mode\"], 3, w0, w1)\n",
+     "    sw = growth(P[\"mode\"], 4, w0, w1)\n"),
+    ("J5 over the whole record, not the window", "    sw = growth(P[\"mode\"], 3, w0, w1)\n",
+     "    sw = growth(P[\"mode\"], 3, 0.0, 1e12)\n"),
+    ("J5: no MODE line passes", "    if sw is None:\n        void.append(\"J5",
+     "    if False:\n        void.append(\"J5"),
 ]
 
 

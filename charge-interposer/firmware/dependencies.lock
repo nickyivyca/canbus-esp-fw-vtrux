@@ -12,7 +12,7 @@ dependencies:
       git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
       path: shared/can_port
       type: git
-    version: 1f158d2eca15e287f2265734bb27f2f257343647
+    version: 376c4ec6cd15645b87d67fdcda1fea00202d31d9
   vtrux/diag:
     component_hash: 80e1f2569f10358b03ad2b664821575d2b1f1bad551c325ce77c7c8cd9ee9c1e
     dependencies:
@@ -27,7 +27,7 @@ dependencies:
     - esp32s3
     version: e994381d97e52cf05663fa3f09000c50232607c1
   vtrux/mcp2515_port:
-    component_hash: 18f19416e61f02f0032eeb324f491e11230f9911326d9d49fa41c4776e9cf183
+    component_hash: 05af3d848dbed5e6ac729424451e8cad2d34a81a40d8ad36123072add58b327b
     dependencies:
     - name: idf
       version: '>=5.4'
@@ -38,7 +38,7 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: 1f158d2eca15e287f2265734bb27f2f257343647
+    version: 376c4ec6cd15645b87d67fdcda1fea00202d31d9
   vtrux/restart_guard:
     component_hash: c8788d5510280438cf18e2484e7cbbf03b7013eecc2912bbf62983bd1ff98e7b
     dependencies:
@@ -51,7 +51,7 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: 1f158d2eca15e287f2265734bb27f2f257343647
+    version: 376c4ec6cd15645b87d67fdcda1fea00202d31d9
   vtrux/twai_port:
     component_hash: e18de43e5c5197aa96ee78e761959eb1f5942a514a0e81fede484959cc0585ee
     dependencies:
@@ -64,7 +64,7 @@ dependencies:
     targets:
     - esp32c3
     - esp32s3
-    version: 1f158d2eca15e287f2265734bb27f2f257343647
+    version: 376c4ec6cd15645b87d67fdcda1fea00202d31d9
   vtrux/x2:
     component_hash: 1ce92416c51f9fa3defe4cfefc5c5e30816ebddea98648b3f2581152df8fa5fc
     dependencies:
@@ -76,7 +76,7 @@ dependencies:
       type: git
     targets:
     - esp32s3
-    version: 1f158d2eca15e287f2265734bb27f2f257343647
+    version: 376c4ec6cd15645b87d67fdcda1fea00202d31d9
 direct_dependencies:
 - idf
 - vtrux/can_port
@@ -85,6 +85,6 @@ direct_dependencies:
 - vtrux/restart_guard
 - vtrux/twai_port
 - vtrux/x2
-manifest_hash: 2b5a295e21898130bc6e9ca3ba23ff5c82e08bdb68b40b1102f48528f9b0803c
+manifest_hash: 7815df42632b0f72df5c84ff05ca67d0a6ee46346a90c22a3fb0ec75c7c5a83b
 target: esp32s3
 version: 2.0.0
