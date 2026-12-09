@@ -363,6 +363,13 @@ EXPECT: (a) raw 0 is the startup sentinel and never counts as 0% -- no latch
 however many arrive; (b) four consecutive sub-threshold samples do not latch;
 (c) a sample above the floor resets the count, so 4-high-4 does not latch
 either; (d) the fifth consecutive sub-threshold sample latches low_soc.
+
+Since the gate review fix batch (2026-12-08, user): the first 0x411 (1.0 s) is
+the BMS wake, so nothing before 2.5 s counts (spec 6.2, Q41); a raw 0 does not
+let the device go live either (6.2), and a counting reading below 21.00 % holds
+the gate (7 condition 2, F7: arm_block "SoC below 21 %" at 2.6 s), so the device
+goes live at the 25.00 % reading at 3.0 s. (b)-(d) are then the 3.2-3.8 s run,
+the 4.0 s reading and the 4.2-5.0 s run (latch at 5.0 s).
 """)
 def s_low_soc():
     L = ["mode 0 3 500"]
@@ -689,8 +696,20 @@ def s_tx_fail():
     return sorted_directives(L)
 
 
+# SPEC 6.2's BMS WAKE GUARD (added 2026-12-08, user, Q41). A 0x411 counts only from
+# 1.5 s after the BMS wakes, and the first 0x411 after an arm from mode 0 is the wake
+# (the user accepted that every arm from mode 0 takes at least 1.5 s to go live,
+# 2026-12-09). These scenarios start the VCM and the BMS at 1 s, so the device goes live
+# at 2.5 s, not 1.0 s. The trip 6 rows that need the device live before their first
+# error (spec_expect_check.py's LIVE_FIRST) had errors from 1.5-2.1 s; their error,
+# key and mode times moved later by WAKE_SHIFT, so each keeps its place relative to
+# going live (gen-inhibit tester, 2026-12-09).
+WAKE_SHIFT = 1500 * MS
+
+
 @scenario("err-rate-trip", """
-The controller's bus_error_count climbs by 12 inside one 10 s window.
+The controller's bus_error_count climbs by 12 inside one 10 s window, from
+3.6 s (the device is live from 2.5 s).
 
 EXPECT: abort "error-frame rate exceeded" once the delta reaches 10. Rate
 based, never first-strike: aborting on the first error frame ended three
@@ -701,13 +720,13 @@ def s_err_rate():
     L = ["mode 0 3 500"]
     L += cmd_train(1 * S, 8 * S, 20 * MS)
     for i in range(1, 13):
-        L.append("bus %d 1 1 1 %d" % (2 * S + i * 100 * MS, i))
+        L.append("bus %d 1 1 1 %d" % (2 * S + WAKE_SHIFT + i * 100 * MS, i))
     L += ["end %d" % (9 * S)]
     return sorted_directives(L)
 
 
 @scenario("err-rate-under", """
-The same climb but stopping at 9 within the window.
+The same climb but stopping at 9 within the window (3.6 .. 4.4 s).
 
 EXPECT: no abort. Pins the threshold from the other side -- 10 in 10 s keeps
 2.5x headroom over the worst observed burst, and this is the scenario that
@@ -717,7 +736,7 @@ def s_err_under():
     L = ["mode 0 3 500"]
     L += cmd_train(1 * S, 8 * S, 20 * MS)
     for i in range(1, 10):
-        L.append("bus %d 1 1 1 %d" % (2 * S + i * 100 * MS, i))
+        L.append("bus %d 1 1 1 %d" % (2 * S + WAKE_SHIFT + i * 100 * MS, i))
     L += ["end %d" % (9 * S)]
     return sorted_directives(L)
 
@@ -803,7 +822,10 @@ def _spread_at(offset_us):
     return lambda: live_run(err_bus(spread(offset_us, 10, 9 * S)), (offset_us + 15 * S) // S + 1)
 
 
-for _off, _tag in ((1500 * MS, "1p5"), (2500 * MS, "2p5"), (9 * S, "9p0"), (11500 * MS, "11p5")):
+# 1p5 and 2p5 until 2026-12-09: 0.5 s and 1.5 s after going live at 1.0 s. With spec
+# 6.2's wake guard the device goes live at 2.5 s, so they are 3p0 and 4p0 (WAKE_SHIFT).
+for _off, _tag in ((1500 * MS + WAKE_SHIFT, "3p0"), (2500 * MS + WAKE_SHIFT, "4p0"), (9 * S, "9p0"),
+                   (11500 * MS, "11p5")):
     scenario("err-rate-spread-10-at-%s" % _tag, """
 err-rate-spread-10 with the first error %.1f s after arming instead of 5 s:
 ten errors at 1 per second, the tenth 9.0 s after the first. One offset can
@@ -849,13 +871,17 @@ def s_err_edge_10p5():
 
 
 @scenario("err-rate-two-spans", """
-Nine errors at 1 per second from 2 s (2..10 s), then nothing for over two
-window spans, then ten at 1 per second from 33.5 s (33.5..42.5 s). Runs the
+Nine errors at 1 per second from 3.5 s (3.5..11.5 s), then nothing for over two
+window spans, then ten at 1 per second from 35.0 s (35.0..44.0 s). Runs the
 window-expiry path, which nothing else in the suite reaches.
 
-EXPECT: no trip 6 before 42.5 s (the first nine never share a 10 s window
+EXPECT: no trip 6 before 44.0 s (the first nine never share a 10 s window
 with the later ten), and trip 6 by the tenth error of the second batch at
-42.5 s (10 in 9 s).
+44.0 s (10 in 9 s).
+
+2026-12-09: every time here moved 1.5 s later (WAKE_SHIFT), with going live
+(2.5 s, spec 6.2's wake guard), so the 0.5 s margins below still hold: the text
+below gives the times before the move.
 
 WHY 33.5 s AND NOT 32 s (2026-10-08, reviewer). The first version started the
 second batch at 32 s, which put its tenth error at 41.0 s -- within one tick
@@ -865,20 +891,21 @@ one. At 33.5 s every error is at least 0.5 s from such an edge, and the
 readings disagree (sliding: trip at 42.5 s; tumbling: never).
 """)
 def s_err_two_spans():
-    first = [2 * S + k * S for k in range(9)]
-    second = [33500 * MS + k * S for k in range(10)]
-    return live_run(err_bus(first + second), 49)
+    first = [2 * S + WAKE_SHIFT + k * S for k in range(9)]
+    second = [33500 * MS + WAKE_SHIFT + k * S for k in range(10)]
+    return live_run(err_bus(first + second), 51)
 
 
 @scenario("err-rate-sustained-4", """
 Spec 7's worst observed burst, sustained: one error every 2.5 s for 60 s
-(2..62 s), so four in every 10 s.
+(3.5..63.5 s; 2..62 s until the wake guard moved going live to 2.5 s), so four
+in every 10 s.
 
 EXPECT: no trip 6, ever. Never ten in any 10 s, and spec 7's 2.5x headroom
 is over exactly this rate.
 """)
 def s_err_sustained_4():
-    return live_run(err_bus([2 * S + k * 2500 * MS for k in range(25)]), 66)
+    return live_run(err_bus([2 * S + WAKE_SHIFT + k * 2500 * MS for k in range(25)]), 68)
 
 
 @scenario("err-rate-jump-12", """
@@ -892,22 +919,29 @@ def s_err_jump_12():
 
 
 @scenario("err-rate-rearm-carries", """
-Nine errors at 1 per second from 2 s (2..10 s), a disarm at 10.5 s, a re-arm
-at 11.0 s, then one more error at 11.5 s: ten errors in 9.5 s across the
+Nine errors at 1 per second from 3.5 s (3.5..11.5 s), a disarm at 12.0 s, a
+re-arm at 12.5 s, then one more error at 13.0 s: ten errors in 9.5 s across the
 re-arm. The controller's count is left cumulative (10), as the 'bus'
 directive models it.
 
-EXPECT: trip 6 at 11.5 s. Spec 7: "Only a key-on (7.1) clears the error
-history. Arming, an explicit re-arm and going live do not." The tenth error
-completes ten in 9.5 s, and it is the newest, so the burst is recent.
+EXPECT: trip 6 when the gate passes after the re-arm (~14.0 s), never live in
+that arm cycle. Spec 7: "Only a key-on (7.1) clears the error history. Arming,
+an explicit re-arm and going live do not." The tenth error completes ten in
+9.5 s, it is recorded while armed, and at the gate pass it is 1.0 s old, so the
+burst is recent and latches there ("Checked before going live").
+
+Until 2026-12-09 the times were 1.5 s earlier (2..10 s, disarm 10.5 s, re-arm
+11.0 s, the tenth at 11.5 s) and the trip came at the tenth error, live. Spec
+6.2's wake guard (WAKE_SHIFT) holds the gate for 1.5 s after the re-arm's first
+0x411, so the tenth error now lands while armed and not live.
 
 Named err-rate-rearm-clears until the user's ruling of 2026-10-08: it was
 written to ask whether a re-arm clears the count, and the answer is no.
 """)
 def s_err_rearm_clears():
-    errs = err_bus([2 * S + k * S for k in range(9)] + [11500 * MS])
-    return live_run(errs, 18, extra=["mode %d 0 500" % (10500 * MS),
-                                     "mode %d 3 500" % (11 * S)])
+    errs = err_bus([2 * S + WAKE_SHIFT + k * S for k in range(9)] + [11500 * MS + WAKE_SHIFT])
+    return live_run(errs, 20, extra=["mode %d 0 500" % (10500 * MS + WAKE_SHIFT),
+                                     "mode %d 3 500" % (11 * S + WAKE_SHIFT)])
 
 
 def _key_off_on(t_off, t_on, t_end):
@@ -917,31 +951,32 @@ def _key_off_on(t_off, t_on, t_end):
 
 
 @scenario("err-rate-keyon-clears", """
-Nine errors at 1 per second from 2 s (2..10 s), the key off from 10.2 s and
-on again from 10.8 s, then one more error at 11.5 s. Without the key cycle
-that would be ten in 9.5 s (err-rate-keyon-control).
+Nine errors at 1 per second from 3.5 s (3.5..11.5 s), the key off from 11.7 s
+and on again from 12.3 s, then one more error at 13.0 s. Without the key cycle
+that would be ten in 9.5 s (err-rate-keyon-control). (Every time 1.5 s later
+than before 2026-12-09, WAKE_SHIFT: the device goes live at 2.5 s.)
 
 EXPECT: no trip 6. Spec 7: "Only a key-on (7.1) clears the error history",
-so after the key-on at 10.8 s the history holds one error. Spec 7.1: the
+so after the key-on at 12.3 s the history holds one error. Spec 7.1: the
 device stays armed through the key-off, and a device already live stays
 live. spec_expect_check.py requires the trace to show the key reading off
 and then on (key=0 then key=1) between the ninth and tenth errors, or the
 row is INCONCLUSIVE rather than a pass.
 """, autokey=False)
 def s_err_keyon_clears():
-    errs = err_bus([2 * S + k * S for k in range(9)] + [11500 * MS])
-    return live_run(errs, 18, extra=_key_off_on(10200 * MS, 10800 * MS, 18 * S + 1))
+    errs = err_bus([2 * S + WAKE_SHIFT + k * S for k in range(9)] + [11500 * MS + WAKE_SHIFT])
+    return live_run(errs, 20, extra=_key_off_on(10200 * MS + WAKE_SHIFT, 10800 * MS + WAKE_SHIFT, 20 * S + 1))
 
 
 @scenario("err-rate-keyon-control", """
-The control for err-rate-keyon-clears: the same ten errors (2..10 s, then
-11.5 s) with the key on throughout.
+The control for err-rate-keyon-clears: the same ten errors (3.5..11.5 s, then
+13.0 s) with the key on throughout.
 
-EXPECT: trip 6 at 11.5 s (ten in 9.5 s). Without it, err-rate-keyon-clears
+EXPECT: trip 6 at 13.0 s (ten in 9.5 s). Without it, err-rate-keyon-clears
 would pass on a core that never trips at all.
 """)
 def s_err_keyon_control():
-    return live_run(err_bus([2 * S + k * S for k in range(9)] + [11500 * MS]), 18)
+    return live_run(err_bus([2 * S + WAKE_SHIFT + k * S for k in range(9)] + [11500 * MS + WAKE_SHIFT]), 20)
 
 
 def _held_by_617(errs, t_617, end_s):
@@ -1007,37 +1042,40 @@ def s_err_stale_edge_10p0():
 
 
 def _trip_then_rearm(t_rearm, end_s):
-    """Trip 6 from twelve errors (2.1 .. 3.2 s), disarm at 5 s, re-arm at t_rearm."""
-    L = err_bus([2 * S + i * 100 * MS for i in range(1, 13)])
-    return live_run(L, end_s, extra=["mode %d 0 500" % (5 * S),
+    """Trip 6 from twelve errors (3.6 .. 4.7 s), disarm at 6.5 s, re-arm at t_rearm.
+    1.5 s later than before 2026-12-09 (WAKE_SHIFT): the device goes live at 2.5 s."""
+    L = err_bus([2 * S + WAKE_SHIFT + i * 100 * MS for i in range(1, 13)])
+    return live_run(L, end_s, extra=["mode %d 0 500" % (5 * S + WAKE_SHIFT),
                                      "mode %d 3 500" % t_rearm])
 
 
 @scenario("err-rate-rearm-after-trip-expired", """
-Trip 6 from twelve errors (2.1 .. 3.2 s; the tenth at 3.0 s), a disarm at
-5 s and a re-arm at 14 s, when the newest error is 10.8 s old. No more
-errors.
+Trip 6 from twelve errors (3.6 .. 4.7 s; the tenth at 4.5 s), a disarm at
+6.5 s and a re-arm at 15.5 s, when the newest error is 10.8 s old. No more
+errors. (Every time 1.5 s later than before 2026-12-09, WAKE_SHIFT.)
 
-EXPECT: trip 6 at 3.0 s, then after the re-arm the inhibit goes live and
-does NOT trip again. Spec 7: "After a trip 6 latch, a re-arm can therefore
-go live once the bus has been free of a qualifying burst for 10 s."
+EXPECT: trip 6 at 4.5 s, then after the re-arm the inhibit goes live (from
+about 17.0 s: spec 6.2's wake guard) and does NOT trip again. Spec 7: "After a
+trip 6 latch, a re-arm can therefore go live once the bus has been free of a
+qualifying burst for 10 s."
 """)
 def s_err_rearm_after_trip_expired():
-    return _trip_then_rearm(14 * S, 20)
+    return _trip_then_rearm(14 * S + WAKE_SHIFT, 22)
 
 
 @scenario("err-rate-rearm-after-trip-recent", """
-As err-rate-rearm-after-trip-expired, but the re-arm is at 8 s, when the
-newest error is 4.8 s old.
+As err-rate-rearm-after-trip-expired, but the re-arm is at 9.5 s, when the
+newest error is 4.8 s old. The gate can pass from about 11.0 s (spec 6.2's
+wake guard), when it is 6.3 s old.
 
-EXPECT: trip 6 at 3.0 s, and again when the gate passes after the re-arm
-(~8 s), without going live and without an inhibit frame ("Checked before
+EXPECT: trip 6 at 4.5 s, and again when the gate passes after the re-arm
+(~11.0 s), without going live and without an inhibit frame ("Checked before
 going live", user, 2026-10-10): the history carries across the re-arm and the
 burst is still recent. With the expired case, this pins the recency test
 across a re-arm.
 """)
 def s_err_rearm_after_trip_recent():
-    return _trip_then_rearm(8 * S, 14)
+    return _trip_then_rearm(8 * S + WAKE_SHIFT, 16)
 
 
 @scenario("observe-never-transmits", """
@@ -1154,7 +1192,9 @@ Live and transmitting, then the key goes off for 2 s and comes back, with
 EXPECT: transmission stops at the key-off frame and resumes at the key-on
 frame. No abort, because nothing went quiet. No KEY_CLEAR either -- there was
 no latch to clear, and a key-on with nothing latched must be a no-op rather
-than a re-arm.
+than a re-arm. One thing does change at the key-on (spec 7.1, added
+2026-12-08, user, Q39): every key-on resets the once-heard rules, so fb_ever
+reads 0 at 6.0 s and 1 again at the next 0x471.
 
 This is rule 1 on its own, with every other input held still.
 """, autokey=False)

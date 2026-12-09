@@ -273,6 +273,7 @@ tar --mode=u+w -C "$FW" -czf - \
     test/gen_inhibit_host/spec_expect_check.py \
     test/gen_inhibit_host/bus_on_check.py \
     test/gen_inhibit_host/drained_check.py \
+    test/gen_inhibit_host/gate_fix_check.py \
     test/gen_inhibit_host/test_cfg_build_id.py \
     test/gen_inhibit_host/replay_stimulus_delta.py \
     test/gen_inhibit_host/golden \
@@ -333,6 +334,7 @@ case "$mode" in
       && echo '--- spec_expect_check (trip 6)' && $PY spec_expect_check.py \
       && echo '--- bus_on_check' && $PY bus_on_check.py \
       && echo '--- drained_check (gate condition 9)' && $PY drained_check.py \
+      && echo '--- gate_fix_check (F2, F7, Q41)' && $PY gate_fix_check.py \
       && echo '--- test_cfg_build_id (0x7F3 build id, port step 0c)' && $PY test_cfg_build_id.py"
     ;;
   margin)

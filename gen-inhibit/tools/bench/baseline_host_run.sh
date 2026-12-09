@@ -250,6 +250,8 @@ step spec_expect_check $PY spec_expect_check.py
 step bus_on_check $PY bus_on_check.py
 step drained_selftest $PY drained_check.py --selftest
 step drained_check $PY drained_check.py
+# The gate review fix batch's host rows (F2, F7, Q41; spec 12.4, 2026-12-08), where the archive has them.
+if [ -e gate_fix_check.py ]; then step gate_fix_selftest $PY gate_fix_check.py --selftest; step gate_fix_check $PY gate_fix_check.py; fi
 # 0x7F3's build id through the runner's cfg key (port step 0c, 2026-10-25), where the archive has it.
 if [ -e test_cfg_build_id.py ]; then step test_cfg_build_id $PY test_cfg_build_id.py; fi
 # Shim case 33's long-arm stimulus is generated, not in git (test/gen_inhibit_shim/

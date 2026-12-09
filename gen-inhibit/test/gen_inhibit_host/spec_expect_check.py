@@ -29,7 +29,9 @@ GATE PASSES. The instant the gate passes is read from the trace: the first
 live STATE of an arm cycle, or a trip 6 latch reached from armed, not live and
 not latched. Its timing is checked against the stimulus: within
 TICK_SLACK_US of the release (the first 0x617 at or after arming for a
-HOLD_617 row, else the arming), or the latch is a FAIL ("latched while held").
+HOLD_617 row, else the arming, and since 2026-12-09 no earlier than the first
+0x411 that counts after spec 6.2's BMS wake guard: Stimulus.wake_release), or
+the latch is a FAIL ("latched while held").
 An INHIBIT_LIVE event or an inhibit frame printed in the call that latched
 means the device went live first, which is judged as going live.
 
@@ -72,6 +74,7 @@ TRIP6 = "error-frame rate exceeded"
 THRESHOLD = 10              # spec 7
 WINDOW_US = 10 * 1000000    # spec 7: tightness AND recency, both inclusive
 TICK_SLACK_US = 100000      # test tolerance, not spec (see above)
+WAKE_GUARD_US = 1500000     # spec 6.2, the BMS wake guard (Q41, 2026-12-08)
 S = 1000000
 
 LIVE_FIRST = "live-first"   # precondition: live before the first error
@@ -80,33 +83,36 @@ KEY_CYCLE = "key-cycle"     # precondition: key read off then on, 9th..10th erro
 
 ROWS = [
     # name, hand expectation per live interval, precondition, why
-    ("err-rate-trip", [3.0], LIVE_FIRST, "control: 12 errors in 1.2 s"),
+    # 2026-12-09: the device goes live at 2.5 s, not 1.0 s (spec 6.2's BMS wake guard), so
+    # the rows with errors before then moved 1.5 s later (make_scenarios.WAKE_SHIFT), and
+    # their hand expectations with them; -at-1p5 and -at-2p5 became -at-3p0 and -at-4p0
+    ("err-rate-trip", [4.5], LIVE_FIRST, "control: 12 errors in 1.2 s"),
     ("err-rate-under", [None], LIVE_FIRST, "control: 9 errors in 0.9 s"),
     ("err-rate-spread-9", [None], LIVE_FIRST, "9 errors at 1.1 s"),
     ("err-rate-spread-10", [14.0], LIVE_FIRST, "10 at 1/s from 5 s"),
-    ("err-rate-spread-10-at-1p5", [10.5], LIVE_FIRST, "10 at 1/s from 1.5 s"),
-    ("err-rate-spread-10-at-2p5", [11.5], LIVE_FIRST, "10 at 1/s from 2.5 s"),
+    ("err-rate-spread-10-at-3p0", [12.0], LIVE_FIRST, "10 at 1/s from 3.0 s"),
+    ("err-rate-spread-10-at-4p0", [13.0], LIVE_FIRST, "10 at 1/s from 4.0 s"),
     ("err-rate-spread-10-at-9p0", [18.0], LIVE_FIRST, "10 at 1/s from 9.0 s"),
     ("err-rate-spread-10-at-11p5", [20.5], LIVE_FIRST, "10 at 1/s from 11.5 s"),
     ("err-rate-edge-9p5", [14.5], LIVE_FIRST, "10 over 9.5 s"),
     ("err-rate-edge-10p0", [15.0], LIVE_FIRST, "10 over exactly 10.0 s: inclusive"),
     ("err-rate-edge-10p5", [None], LIVE_FIRST, "10 over 10.5 s"),
-    ("err-rate-two-spans", [42.5], LIVE_FIRST, "9 early, 10 at 1/s from 33.5 s"),
+    ("err-rate-two-spans", [44.0], LIVE_FIRST, "9 early, 10 at 1/s from 35.0 s"),
     ("err-rate-sustained-4", [None], LIVE_FIRST, "4 in every 10 s for 60 s"),
     ("err-rate-jump-12", [5.0], LIVE_FIRST, "+12 in one reading at 5 s"),
-    ("err-rate-rearm-carries", [None, 11.5], LIVE_FIRST,
-     "9, disarm, re-arm, 1: the history carries across a re-arm"),
+    ("err-rate-rearm-carries", [None, "gate"], LIVE_FIRST,
+     "9, disarm, re-arm, 1 while the wake guard holds: the history carries across a re-arm"),
     ("err-rate-keyon-clears", [None], KEY_CYCLE, "9, key off/on, 1: a key-on clears"),
-    ("err-rate-keyon-control", [11.5], LIVE_FIRST, "control: the same, key on throughout"),
+    ("err-rate-keyon-control", [13.0], LIVE_FIRST, "control: the same, key on throughout"),
     ("err-rate-armed-not-live", ["gate"], HOLD_617,
      "10 while armed, gate held on 0x617, passes 1.5 s after the newest: latch, never live"),
     ("err-rate-stale-burst", [None], HOLD_617,
      "10 while armed, gate held on 0x617, live 11.5 s after the newest"),
     ("err-rate-stale-edge-10p0", ["gate"], HOLD_617,
      "10 while armed, gate passes exactly 10.0 s after the newest: latch at the gate"),
-    ("err-rate-rearm-after-trip-expired", [3.0, None], LIVE_FIRST,
+    ("err-rate-rearm-after-trip-expired", [4.5, None], LIVE_FIRST,
      "trip, re-arm 10.8 s after the newest: live, no re-trip"),
-    ("err-rate-rearm-after-trip-recent", [3.0, "gate"], LIVE_FIRST,
+    ("err-rate-rearm-after-trip-recent", [4.5, "gate"], LIVE_FIRST,
      "trip, re-arm 4.8 s after the newest: latch at the gate, never live"),
 ]
 
@@ -114,6 +120,7 @@ BUS_RE = re.compile(r"^bus (\d+) (\d+) (\d+) (\d+) (\d+)\s*$")
 MODE_RE = re.compile(r"^mode (\d+) (\d+)\b")
 KEY_RE = re.compile(r"^f (\d+) 592 \d+ ([0-9A-Fa-f]{2})")
 F617_RE = re.compile(r"^f (\d+) 617 ")
+F411_RE = re.compile(r"^f (\d+) 411 ")
 END_RE = re.compile(r"^end (\d+)")
 STATE_RE = re.compile(r"^(\d+) STATE mode=(\d+) live=(\d) block=(.*?) abort=(.*?) "
                       r"latched=(\d) .*?\bkey=(\d)")
@@ -125,7 +132,7 @@ WENT_LIVE_RE = re.compile(r"^\d+ (EV INHIBIT_LIVE|TX INHIBIT) ")
 class Stimulus:
     def __init__(self, text):
         self.errs, self.modes, self.keys, self.end = [], [], [], None
-        self.f617 = []
+        self.f617, self.f411 = [], []
         last = 0
         for ln in text.splitlines():
             ln = ln.strip()
@@ -148,10 +155,15 @@ class Stimulus:
             if m:
                 self.f617.append(int(m.group(1)))
                 continue
+            m = F411_RE.match(ln)
+            if m:
+                self.f411.append(int(m.group(1)))
+                continue
             m = END_RE.match(ln)
             if m:
                 self.end = int(m.group(1))
         self.errs.sort()
+        self.f411.sort()
 
     def mode_at(self, t):
         m = 0
@@ -188,14 +200,34 @@ class Stimulus:
             prev = v
         return since
 
+    def wake_release(self, a):
+        """Spec 6.2's BMS wake guard (added 2026-12-08, user, Q41): a 0x411 counts
+        only from 1.5 s after the BMS wakes, and the gate needs one that counts
+        (7 condition 2). The arm is from mode 0, so the first 0x411 at or after it
+        is the wake (the user accepted that every arm from mode 0 takes at least
+        1.5 s to go live, 2026-12-09). Returns the first 0x411 at or after the wake
+        + 1.5 s, or None with no 0x411 then. With no 0x411 in the file at all
+        (an older scenario, or one without the BMS), the arming."""
+        if not self.f411:
+            return a
+        w = next((f for f in self.f411 if f >= a), None)
+        if w is None:
+            return None
+        return next((f for f in self.f411 if f >= w + WAKE_GUARD_US), None)
+
     def release(self, t, pre):
         """The stimulus event that lets the gate pass for the cycle in force at
-        t: the first 0x617 at or after arming for a HOLD_617 row (0x617 is
-        withheld), else the arming itself."""
+        t: the later of the first 0x617 at or after arming for a HOLD_617 row
+        (0x617 is withheld), else the arming itself, and the first 0x411 that
+        counts after the BMS wake guard (wake_release; since 2026-12-09)."""
         a = self.armed_since(t)
-        if a is None or pre != HOLD_617:
-            return a
-        return next((f for f in sorted(self.f617) if f >= a), None)
+        if a is None:
+            return None
+        base = a if pre != HOLD_617 else next((f for f in sorted(self.f617) if f >= a), None)
+        w = self.wake_release(a)
+        if base is None or w is None:
+            return None
+        return max(base, w)
 
 
 # ---------------------------------------------------------------- the model
@@ -496,6 +528,21 @@ def selftest():
          8 * S),
         ("release: disarmed -> none",
          Stimulus("mode 0 3 500\nmode 5000000 0 500").release(6 * S, LIVE_FIRST), None),
+        # spec 6.2's BMS wake guard (2026-12-09): the first 0x411 at or after the arm is the
+        # wake, and the gate passes no earlier than the first 0x411 1.5 s or more after it
+        ("release: the wake guard -> the first 0x411 at or after the wake + 1.5 s",
+         Stimulus("mode 0 3 500\n" + "\n".join("f %d 411 8 00" % (S + k * 50000) for k in range(60)))
+         .release(5 * S, LIVE_FIRST), 2500000),
+        ("release: the wake is the first 0x411 after the latest arming, not before it",
+         Stimulus("mode 0 3 500\nmode 5000000 0 500\nmode 8000000 3 500\n"
+                  + "\n".join("f %d 411 8 00" % (S + k * 100000) for k in range(120))).release(9 * S, LIVE_FIRST),
+         9500000),
+        ("release: HOLD_617 later than the guard -> the 0x617",
+         Stimulus("mode 0 3 500\nf 8000000 617 8 00\n"
+                  + "\n".join("f %d 411 8 00" % (S + k * 100000) for k in range(100))).release(9 * S, HOLD_617),
+         8 * S),
+        ("release: no 0x411 after the wake + 1.5 s -> none",
+         Stimulus("mode 0 3 500\nf 1000000 411 8 00\nf 2000000 411 8 00").release(3 * S, LIVE_FIRST), None),
     ]
     for label, got, want in tcases:
         ok = got == want
