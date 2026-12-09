@@ -440,7 +440,7 @@ def syn_ref():
 
 
 GOOD = {
-    "B1": {"delay_s": 3.0, "hold_s": 66.0, "then": "CHARGER",
+    "B1": {"delay_s": 3.11, "hold_s": 66.0, "then": "CHARGER",
            "sequence": ["CHARGER/1", "CHARGER/1", "LOW_POWER/1", "CHARGER/1"],
            "ilim_min": 19.0, "ilim_max": 19.0, "est_from_start_s": 1.5,
            "return_from_est_s": 67.5},
@@ -454,7 +454,10 @@ GOOD = {
 
 # behaviour -> [(rule whose band the change breaks, field changes)]
 BAD = {
+    # spec 3's 3.09-3.15 s (the user's Q4 ruling, 2026-12-08): 3.0 s, in the
+    # old 2-3 s band, and 3.2 s fail
     "B1": [("b1_delay", {"delay_s": 4.0}), ("b1_delay", {"delay_s": None}),
+           ("b1_delay", {"delay_s": 3.0}), ("b1_delay", {"delay_s": 3.2}),
            ("b1_hold", {"hold_s": 60.0}), ("b1_then", {"then": "STAND_BY"}),
            ("b1_sequence", {"sequence": ["CHARGER/1", "STAND_BY/0"]})],
     "B2a": [("b2a_soc0_s", {"soc0_s": 1.3}), ("b2a_soc0_s", {"soc0_s": None}),

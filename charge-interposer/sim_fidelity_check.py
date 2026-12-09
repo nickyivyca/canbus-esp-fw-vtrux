@@ -22,15 +22,18 @@ reviewer's call, 2026-12-08).
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).
 
-THE BANDS ARE PROVISIONAL (the charge-interposer reviewer, 2026-12-08:
-step (2) may use provisional bands; the user's Q4 is open). Each
+THE B2a, B2b AND B3 BANDS ARE PROVISIONAL (the charge-interposer
+reviewer, 2026-12-08: step (2) may use provisional bands). B1's are spec
+3's (S:339-349, written after the user's Q4 ruling, 2026-12-08). Each
 band line says where it comes from:
-  B1  delay from the first CHARGER to Low Power: spec 3's 2-3 s, widened to
-      the captures' min..max (3.086-3.148 s raw); the hold: spec 3's
-      63-72 s, widened likewise; then CHARGER; the page-00 sequence
-      CHARGER/1, LOW_POWER/1, CHARGER/1. The setpoint in the hold and the
-      return timed from "charge established" are recorded only (Q4; the
-      reviewer's figure is a capture figure).
+  B1  delay from the first CHARGER to Low Power: spec 3's 3.09-3.15 s; the
+      hold: spec 3's 63-72 s, widened to the captures' min..max; then
+      CHARGER; the page-00 sequence CHARGER/1, LOW_POWER/1, CHARGER/1. The
+      setpoint in the hold and the return timed from "charge established"
+      are recorded only (no ruling judges the setpoint; the reviewer's
+      figure is a capture figure). B1 is off by default in the sims (the
+      user's Q4 ruling); this check and run_scenario.py's b1- scenarios
+      turn it on.
   B2a the first 0x410 bcm_soc's run and the offset to the next value: the
       captures' min..max, +/- TOL_S; the offset positive; bcm_chg_max
       1023.5 and bcm_cell_vmax 8.19 at the wake. The check judges the
@@ -69,7 +72,7 @@ TOL_S = 0.1
 HOLD_RUN_S = 900.0        # B3: how long after the Low Power the run goes on
 EVENT_S = 90.0            # B2b: the pull, after B1's transient
 LP_WAIT_S = 3600.0        # B3: the evap cutoff must come by then
-SPEC_B1_DELAY = (2.0, 3.0)    # spec 3 (S:336-340)
+SPEC_B1_DELAY = (3.09, 3.15)  # spec 3 (S:339-349; the user's Q4 ruling)
 SPEC_B1_HOLD = (63.0, 72.0)   # spec 3
 
 RULES = {k: True for k in (
@@ -89,8 +92,10 @@ class Verdicts(object):
 
     def band(self, rule, what, x, lo, hi, src):
         """x inside [lo, hi] -> ok, else FAIL (RULES[rule] off: never FAIL)."""
-        line = "%s = %s, band %s..%s (%s; provisional)" % (
-            what, x, _f(lo), _f(hi), src)
+        # B1's bands are spec 3's (the user's Q4 ruling); the rest provisional
+        line = "%s = %s, band %s..%s (%s%s)" % (
+            what, x, _f(lo), _f(hi), src,
+            "" if rule.startswith("b1_") else "; provisional")
         if x is not None and lo - 1e-9 <= x <= hi + 1e-9:
             self.ok.append(line)
         elif RULES[rule]:
@@ -132,11 +137,11 @@ def judge_b1(rows, ref):
     row = rows[0] if rows else None
     if not v.premise(row is not None, "no session start in the run"):
         return v
-    lo = min(SPEC_B1_DELAY[0], min(s["delays_s"]))
-    hi = max(SPEC_B1_DELAY[1], max(s["delays_s"]))
+    lo, hi = SPEC_B1_DELAY
     v.band("b1_delay", "CHARGER -> Low Power delay (s)", row["delay_s"], lo, hi,
-           "spec 3 2-3 s, widened to the %d captures' %s..%s"
-           % (len(s["delays_s"]), min(s["delays_s"]), max(s["delays_s"])))
+           "spec 3 %s-%s s (the %d captures' %s..%s)"
+           % (lo, hi, len(s["delays_s"]), min(s["delays_s"]),
+              max(s["delays_s"])))
     lo = min(SPEC_B1_HOLD[0], min(s["holds_s"]))
     hi = max(SPEC_B1_HOLD[1], max(s["holds_s"]))
     v.band("b1_hold", "Low Power hold (s)", row["hold_s"], lo, hi,
@@ -340,12 +345,13 @@ def report(beh, v, what):
         print("VOID  " + x)
     if v.void:
         return 3
+    kind = "spec 3 bands" if beh == "B1" else "provisional bands"
     if v.fail:
-        print("RESULT: %s FAIL, %d of %d band(s) missed (provisional bands)"
-              % (name, len(v.fail), len(v.fail) + len(v.ok)))
+        print("RESULT: %s FAIL, %d of %d band(s) missed (%s)"
+              % (name, len(v.fail), len(v.fail) + len(v.ok), kind))
         return 1
     print("PASS  %s" % name)
-    print("RESULT: %s PASS, %d band(s) (provisional bands)" % (name, len(v.ok)))
+    print("RESULT: %s PASS, %d band(s) (%s)" % (name, len(v.ok), kind))
     return 0
 
 

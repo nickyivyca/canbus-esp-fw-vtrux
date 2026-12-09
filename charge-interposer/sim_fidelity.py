@@ -319,8 +319,8 @@ def startup_transients(s):
     next start), its delay from the start, the hold (to the next page-00 mode
     change, RULES lp_hold_end; None if the stream ends first), the mode it
     went to, the page-00 mode sequence from the start to the hold's end, and
-    the setpoint's range during the hold (recorded only: the reviewer's Q4
-    is open). Also the moment the charge is established (established()),
+    the setpoint's range during the hold (recorded only: no ruling judges
+    it). Also the moment the charge is established (established()),
     from the start, and the return to CHARGER timed from it, with its margin
     to the arm delay (ARM_DELAY_S less that time): the reviewer's figure,
     2026-12-08."""

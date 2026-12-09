@@ -140,8 +140,9 @@ P12_PARTS_W = 266.0
 # step (3), 2026-12-08). Each model has a switch. B2a and B2b are ON by
 # default (the user's Q1 and Q2 rulings, 2026-12-08; STALE_WAKE_DEFAULT,
 # RESET_ON_PULL_DEFAULT), and B3 too (the charge-interposer reviewer,
-# 2026-12-08; HOLD_DITHER_DEFAULT); B1 is OFF by default until the user's
-# ruling on the reviewer's Q4. The figures
+# 2026-12-08; HOLD_DITHER_DEFAULT); B1 is OFF by default and runs only in
+# the scenarios that ask for it (the user's Q4 ruling, 2026-12-08;
+# run_scenario.py's b1- scenarios). The figures
 # are the pinned captures' (sim_fidelity_ref.json, made by
 # sim_fidelity_ref.py with the measures in sim_fidelity.py).
 #
@@ -194,8 +195,8 @@ RESET_ON_PULL_DEFAULT = True
 # B3 is on by default (the charge-interposer reviewer, 2026-12-08: it rests
 # on no spec reading, and the captures show the dither in every measured
 # hold); --no-hold-dither (VCU(hold_dither=False)) turns it off, and the
-# hold then walks to I_FLOOR after --cutoff-ilim-delay. B1 stays off until
-# the user's Q4 ruling.
+# hold then walks to I_FLOOR after --cutoff-ilim-delay. B1 is off by
+# default (the user's Q4 ruling, 2026-12-08).
 HOLD_DITHER_DEFAULT = True
 # B2b, the BMS's reset after a handle pull (spec 7; the 2 captures where the
 # BMS kept sending, termination_ordering_raw.txt): from the VCU's flow drop,
@@ -618,7 +619,8 @@ class VCU(object):
             target = 0.0
         elif self.mode == P.MODE_LOW_POWER and self.complete_t is None:
             # B1's transient (or a flow drop in it): the CC command is kept
-            # (the captures' setpoint in it is the reviewer's Q4, open)
+            # (the captures' setpoint in it is recorded only, by
+            # sim_fidelity_check.py; no ruling judges it)
             target = max(I_FLOOR, min(I_CC_CMD, chg_max))
         elif self.mode == P.MODE_LOW_POWER:
             if t - self.complete_t < self.cutoff_ilim_delay:
@@ -1393,7 +1395,8 @@ def main():
                          "it begins.")
     # spec 12 "9.1" models: B2a and B2b on by default (the user's Q1 and Q2
     # rulings, 2026-12-08), B3 on by default (the charge-interposer
-    # reviewer, 2026-12-08), B1 off until the user's Q4 ruling;
+    # reviewer, 2026-12-08), B1 off by default, on only in the scenarios
+    # that ask for it (the user's Q4 ruling, 2026-12-08);
     # sim_fidelity_check.py judges each one
     ap.add_argument("--startup-transient", action="store_true",
                     help="spec 12 9.1 (B1): at every session start the VCU "

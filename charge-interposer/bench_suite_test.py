@@ -976,7 +976,10 @@ def test_suites():
     # 391: the harness suite's sim_fidelity_mutations.py, the sim mutants
     #      (step (4); test_fidelity_checks)
     # 390: fid-charger-retry gone (the user's Q3 ruling, 2026-12-08)
-    assert len(seen) == 390, "checks across the suites: %d" % len(seen)
+    # 397: spec 3's five b1- scenarios in m-sims, and the harness suite's
+    #      b1_scenarios_test.py and its can-fail (the user's Q4 ruling,
+    #      2026-12-08; the charge-interposer reviewer's five cases)
+    assert len(seen) == 397, "checks across the suites: %d" % len(seen)
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in
@@ -1065,8 +1068,11 @@ def test_suites():
     assert not macs, "MAC literal(s) in bench_suite.py: %s" % macs
     e_sims = [c for g in su["emulated"].groups for c in g.checks
               if c.id.startswith("sim.")]
-    assert len(e_sims) == 27 and all("--time-scale 1 " in _argv(c) + " "
-                                     for c in e_sims), "27 sims at 1x"
+    # 32: spec 3's five b1- scenarios (2026-12-08)
+    assert len(e_sims) == 32 and all("--time-scale 1 " in _argv(c) + " "
+                                     for c in e_sims), "32 sims at 1x"
+    assert [c.id for c in e_sims][-5:] == ["sim." + s for s in
+                                           B.B1_SCENARIOS], e_sims[-5:]
 
 
 def test_interposer_images():

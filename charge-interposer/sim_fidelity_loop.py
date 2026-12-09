@@ -58,8 +58,9 @@ MODELS = ("B1", "B2a", "B2b", "B3")
 # The models the sims switch on by default: B2a (vehicle_sim
 # STALE_WAKE_DEFAULT, the user's Q1 ruling, 2026-12-08) and B2b
 # (RESET_ON_PULL_DEFAULT, the user's Q2 ruling, 2026-12-08) and B3
-# (HOLD_DITHER_DEFAULT, the charge-interposer reviewer, 2026-12-08). B1 stays
-# off until the user's Q4 ruling.
+# (HOLD_DITHER_DEFAULT, the charge-interposer reviewer, 2026-12-08). B1 is
+# off by default and runs only in the scenarios that ask for it (the user's
+# Q4 ruling, 2026-12-08).
 SIM_DEFAULTS = ("B2a", "B2b", "B3")
 
 DT = 0.01                 # 10 ms of virtual time per step

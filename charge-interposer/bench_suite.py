@@ -210,7 +210,14 @@ NOT_ON_BOARD = ["evap-bypass", "hard-ceiling-failsafe"]
 FORCED_ORDER_SCENARIOS = ["charger-fault-stop-flow-first",
                           "fault-during-override-flow-first"]
 PHASE_OFFSETS_S = (0.13, 0.27)
-SIM_SCENARIOS = BOARD_SCENARIOS + NOT_ON_BOARD
+# Spec 3, the arm delay against the VCU's start-up transient: the five b1-
+# scenarios (the user's Q4 ruling, 2026-12-08: B1 runs only in the
+# scenarios that ask for it; the charge-interposer reviewer's five cases,
+# 2026-12-08). Emulated only (m-sims); not in the board list until the
+# reviewer adds them to a bench list.
+B1_SCENARIOS = ["b1-no-transient", "b1-normal-transient", "b1-long-transient",
+                "b1-transient-accepted", "b1-transient-overridden"]
+SIM_SCENARIOS = BOARD_SCENARIOS + NOT_ON_BOARD + B1_SCENARIOS
 # Spec 12 "9.1", simulator fidelity (the reviewer's design acceptance,
 # 2026-12-08, step (2)): group m-fidelity, one check per behaviour, the
 # models stepped in one process on a virtual clock (sim_fidelity_check.py,
@@ -244,6 +251,8 @@ HARNESS_PY_TESTS = [
     "sim_fidelity_test.py",
     # step (4): each simulator mutant must FAIL its m-fidelity check
     "sim_fidelity_mutations.py",
+    # spec 3, the b1- scenarios' judges (the user's Q4 ruling, 2026-12-08)
+    "b1_scenarios_test.py",
 ]
 # The ones of those also run with --can-fail, as <name>-canfail. One list
 # for the harness suite and accept_adapter's catalogue, so they can't drift.
@@ -258,6 +267,8 @@ HARNESS_PY_CANFAILS = [
     "diag_cadence_test.py",
     # 2026-12-08, spec 12 "9.1" (step (1))
     "sim_fidelity_test.py",
+    # 2026-12-08, spec 3's b1- scenarios
+    "b1_scenarios_test.py",
 ]
 MADHOUSE_PIO_PATH = "{madhouse_pio_dir}:/usr/local/bin:/usr/bin:/bin"
 # settings m_lanes_host: where the m-* groups run (module docstring)
