@@ -1050,8 +1050,8 @@ def test_modes_at(scratch):
     check("modes_at: the arm kept, the later mode lines replaced, the arm's offset carried",
           held["modes"] == [plain["modes"][0], (8500000, 0, 500), (8800000, 3, 500)], held["modes"])
     _, held2 = B.build("liveflag-lowsoc-hold", gen)
-    check("modes_at: low SoC held to 8.0 s, re-armed at 8.1 s",
-          [m[:2] for m in held2["modes"]] == [(0, 3), (8000000, 0), (8100000, 3)], held2["modes"])
+    check("modes_at: low SoC held to 9.5 s, re-armed at 9.6 s (1.5 s later from 2026-12-09, the wake guard)",
+          [m[:2] for m in held2["modes"]] == [(0, 3), (9500000, 0), (9600000, 3)], held2["modes"])
     row = B.BY_NAME["liveflag-mmode-hold"]
     B.BY_NAME["_modes_at_past_end"] = ("_modes_at_past_end",) + row[1:3] + (
         ("derived", "disable-clears-live-flag", "modes_at", [(8500000, 0), (9500000, 3)]), {})

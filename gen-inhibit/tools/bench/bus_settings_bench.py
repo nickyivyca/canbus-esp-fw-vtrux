@@ -145,11 +145,21 @@ def judge(rec):
     if ob.get("errors") != 0:
         bad.append("%s bus-error frames" % ob.get("errors"))
     v["observe"] = ("FAIL", "; ".join(bad)) if bad else ("PASS", "mode 1, 0 device frames, 0 error frames in 3 s")
+    wc = rec.get("witness_clock")
+    if isinstance(wc, str) and wc.startswith("VOID"):
+        # the witness cannot be judged (dead, or on receipt time): its counts are not FAILs (run
+        # f205, 2026-12-09: "None bus-error frames" was a FAIL); a page part that fails still does
+        for key, page_bad in (("inhibit", [x for x in (
+                "never live" if inh.get("live_after_s") is None else None,
+                "page bus_on %s" % inh.get("bus_on") if inh.get("bus_on") is not True else None) if x]),
+                ("observe", ["page mode %s" % ob.get("mode")] if ob.get("mode") != 1 else [])):
+            v[key] = ("FAIL", "; ".join(page_bad)) if page_bad else ("VOID", "the witness: %s" % wc)
     rs = rec.get("restored") or {}
     v["restored"] = ("PASS", "%s" % rs.get("fields")) if rs.get("fields") == rec.get("original") and rs.get("page") \
         else ("FAIL", "read back %s (want %s), page %s" % (rs.get("fields"), rec.get("original"), rs.get("page")))
     order = [x[0] for x in v.values()]
-    overall = "VOID" if v["stored"][0] == "VOID" else ("FAIL" if "FAIL" in order else "PASS")
+    overall = "VOID" if v["stored"][0] == "VOID" else (
+        "FAIL" if "FAIL" in order else ("VOID" if "VOID" in order else "PASS"))
     return v, overall
 
 
@@ -251,7 +261,7 @@ def run(a):
                 rec["sender"] = snd.close()
                 wit.close()
             try:
-                frames, errs, clock = wit.clocked()
+                frames, errs, clock = wit.closed_clocked()     # closed above: clocked() would read it as dead
             except Exception as e:      # noqa: BLE001  VOID, never judged on a receipt clock
                 frames, errs, clock = [], None, "VOID: %s: %s" % (type(e).__name__, e)
             rec["witness_clock"] = clock

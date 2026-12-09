@@ -103,11 +103,13 @@ CASES = [
     # The two above with the device kept armed >= 5 s after the latch (reviewer,
     # 2026-10-16): the host scenarios' frames verbatim, only the later mode lines
     # moved, so spec 10's diag cadence can be seen across the latched state. The
-    # M-mode latch is at 3.0 s and the low-SoC one at ~2.25 s.
+    # M-mode latch is at 3.0 s and the low-SoC one at 3.7 s (~2.25 s until
+    # 2026-12-09, when rearm-keeps-section6-latch moved 1.5 s later for spec 6.2's
+    # wake guard, make_scenarios.WAKE_SHIFT; its mode lines here moved with it).
     ("liveflag-mmode-hold", "6.4 m_mode latch, armed 5.5 s after it; spec 10 cadence", "mmode_latch",
      ("derived", "disable-clears-live-flag", "modes_at", [(8500000, 0), (8800000, 3)]), {}),
-    ("liveflag-lowsoc-hold", "6.4 low_soc latch, armed 5.75 s after it; spec 10 cadence", "soc_latch",
-     ("derived", "rearm-keeps-section6-latch", "modes_at", [(8000000, 0), (8100000, 3)]), {}),
+    ("liveflag-lowsoc-hold", "6.4 low_soc latch, armed 5.8 s after it; spec 10 cadence", "soc_latch",
+     ("derived", "rearm-keeps-section6-latch", "modes_at", [(9500000, 0), (9600000, 3)]), {}),
     ("wake-ignored", "6.2 BMS wake reading does not release", "wake",
      ("host", "soc-wake-transient-ignored"), {}),
     ("low-after-close", "6.2 a low SoC after the close does release", "soc_latch",

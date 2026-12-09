@@ -306,21 +306,29 @@ here would mean a pass could come from the clear-on-arm path rather than from
 the recompute. D3 says one power cycle, so there is one arm.
 
 THE TRACE ENDS IN A BUS-LOST LATCH, AND IT IS NOT PART OF D3. The command
-train stops at 10 s and the scenario runs to 11 s, so 0x051 goes stale and
-spec 7 trip 2 latches at ~10.58 s -- exactly as shutdown-suppress ends, for
+train stops at 11.5 s and the scenario runs to 12.5 s, so 0x051 goes stale and
+spec 7 trip 2 latches at ~12.08 s -- exactly as shutdown-suppress ends, for
 the same reason. Do not read that final abort as the second episode failing
-to release: the release is the susp=0 edge at 8 s, with 100 inhibit frames
+to release: the release is the susp=0 edge at 9.5 s, with 100 inhibit frames
 after it. `ctr_bad` reaching 4 is likewise expected, 2 per episode, matching
 shutdown-suppress's 2 for its one.
+
+2026-12-09: every time after 1 s moved 1.5 s later (WAKE_SHIFT). Spec 6.2's
+wake guard (Q41) puts going live at 2.5 s, so the first episode, at 2 s until
+then, came before the device was live: the first non-0x10 stretch had no
+inhibit frame, and B20's suppress-twice (this stimulus on the bench) was
+INCONCLUSIVE, "not live before the event" (bench run f205). Now the device is
+live from 2.5 s, 1 s before the first episode at 3.5 s.
 """)
 def s_shutdown_suppress_twice():
+    W = WAKE_SHIFT
     L = ["mode 0 3 500"]
-    L += cmd_train(1 * S, 2 * S, 20 * MS)
-    L += cmd_train(2 * S, 4 * S, 20 * MS, b0=0x10)
-    L += cmd_train(4 * S, 6 * S, 20 * MS)
-    L += cmd_train(6 * S, 8 * S, 20 * MS, b0=0x10)
-    L += cmd_train(8 * S, 10 * S, 20 * MS)
-    L += ["end %d" % (11 * S)]
+    L += cmd_train(1 * S, 2 * S + W, 20 * MS)
+    L += cmd_train(2 * S + W, 4 * S + W, 20 * MS, b0=0x10)
+    L += cmd_train(4 * S + W, 6 * S + W, 20 * MS)
+    L += cmd_train(6 * S + W, 8 * S + W, 20 * MS, b0=0x10)
+    L += cmd_train(8 * S + W, 10 * S + W, 20 * MS)
+    L += ["end %d" % (11 * S + W)]
     return sorted_directives(L)
 
 
@@ -2132,19 +2140,27 @@ cycle as exits, and spec 7.1 adds the re-arm to the section 7 one alone. The two
 are adjacent lines in the same function, which is exactly how they would come to
 be conflated by someone tidying it.
 
-EXPECT: low_soc latches, the re-arm at 7.1 s changes nothing, and the device
+EXPECT: low_soc latches, the re-arm at 8.6 s changes nothing, and the device
 never transmits again -- block "latched disable", dcode low_soc, tx_ok frozen.
+
+2026-12-09: every time after 1 s moved 1.5 s later (WAKE_SHIFT). Spec 6.2's
+wake guard (Q41) puts going live at 2.5 s, so the low readings, from 2 s until
+then, latched low_soc before the device was ever live: B20's liveflag-lowsoc
+(this stimulus on the bench, spec 6.4 "the live flag clears on a latched
+release") was INCONCLUSIVE, "not live before the event" (bench run f205). Now
+the device is live from 2.5 s, 1 s before the first low reading at 3.5 s.
 """, autokey=False, autobms=False)
 def s_rearm_keeps_section6():
+    W = WAKE_SHIFT
     L = ["mode 0 3 500"]
-    L += cmd_train(1 * S, 12 * S, 20 * MS)
-    L += key_train(1 * S, 12 * S, on=True)
-    L += _healthy_bg(1 * S, 12 * S, skip=(0x411,))
-    L += periodic(1 * S, 2 * S, 50 * MS, lambda t: soc(t, 5000))
-    L += periodic(2 * S, 12 * S, 50 * MS, lambda t: soc(t, 1500))   # low_soc
-    L += ["mode %d 0 500" % (7 * S)]
-    L += ["mode %d 3 500" % (7100 * MS)]
-    L += ["end %d" % (13 * S)]
+    L += cmd_train(1 * S, 12 * S + W, 20 * MS)
+    L += key_train(1 * S, 12 * S + W, on=True)
+    L += _healthy_bg(1 * S, 12 * S + W, skip=(0x411,))
+    L += periodic(1 * S, 2 * S + W, 50 * MS, lambda t: soc(t, 5000))
+    L += periodic(2 * S + W, 12 * S + W, 50 * MS, lambda t: soc(t, 1500))   # low_soc
+    L += ["mode %d 0 500" % (7 * S + W)]
+    L += ["mode %d 3 500" % (7100 * MS + W)]
+    L += ["end %d" % (13 * S + W)]
     return sorted_directives(L)
 
 

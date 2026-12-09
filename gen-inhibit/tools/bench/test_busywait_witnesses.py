@@ -690,6 +690,30 @@ def void_cases():
     xw.close()
     check("x2_jam_cases clocked(): a dead witness raises WitnessFailed",
           (raised or "").startswith("the witness thread failed"), raised)
+
+    # closed_clocked() (2026-12-09, run f205's B28 and B29): for a witness already closed
+    def raised_by(fn):
+        try:
+            fn()
+            return None
+        except PW.WitnessFailed as e:
+            return e.reason
+        except WC.ReceiptClock as e:
+            return "ReceiptClock: %s" % e
+    dw = dead(X2J_W)
+    dw.close()
+    got = raised_by(dw.closed_clocked)
+    check("x2_jam_cases closed_clocked(): a witness that died before its close raises WitnessFailed",
+          (got or "").startswith("the witness thread failed"), got)
+    cw = X2J_W(SockBus(socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)[0], KEEP_X2J))
+    cw.start()
+    time.sleep(0.3)
+    cw.close()
+    check("x2_jam_cases closed_clocked(): a witness that ended whole at its close is judged (the control)",
+          raised_by(cw.closed_clocked) is None, raised_by(cw.closed_clocked))
+    got = raised_by(cw.clocked)
+    check("x2_jam_cases clocked(): the same closed witness reads as not running (why closed_clocked exists)",
+          got == "the witness thread is not running", got)
     rec = {}
 
     def case(a, rec, con, wit):
@@ -1077,6 +1101,12 @@ MUTANTS = [
     ("suite_judges", "load", "suite jam judge misses a load VOID", "|witness load: )", ")"),
     # the load limit's basis (answer (1) to f29f2626, 2026-11-19)
     ("proc_witness", "feed", "the limit over half the feed shown", "LOAD_LIMIT = 1200\n", "LOAD_LIMIT = 1300\n"),
+    ("x2_jam_cases", "void", "closed_clocked() reads a closed witness as dead",
+     "        fr, er, note = self.recorded()\n        PW.require(self, running=False)\n",
+     "        fr, er, note = self.recorded()\n        PW.require(self)\n"),
+    ("x2_jam_cases", "void", "closed_clocked() ignores a dead witness",
+     "        fr, er, note = self.recorded()\n        PW.require(self, running=False)\n",
+     "        fr, er, note = self.recorded()\n"),
     ("skip_method_bench", "feed", "the Player a continuous spin",
      "wait=\"hybrid\", spin_s=0.002, stop=self.stop_flag)", "wait=\"spin\", spin_s=0.002, stop=self.stop_flag)"),
     ("interlock_bench", "feed", "interlock_bench.play a continuous spin",

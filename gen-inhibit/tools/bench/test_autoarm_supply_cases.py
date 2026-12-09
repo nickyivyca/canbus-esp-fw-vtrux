@@ -213,6 +213,11 @@ MUTANTS = [
     ("A4 counters", '            elif d != 0:', '            elif False:'),
     ("A4 rollback", '        bad.append("after the reboot the page reads %s, not %s: rolled back"', '        (lambda *x: None)("after the reboot the page reads %s, not %s: rolled back"'),
     ("A4 image", '        bad.append("the page after reads %s, not the uploaded image %s"', '        (lambda *x: None)("the page after reads %s, not the uploaded image %s"'),
+    # A4's replay window (2026-12-09, run f205)
+    ("A4 abort", '        if ab:\n', '        if False:\n'),
+    ("A4 window ignored", '        reads = [r for r in reads if r[0] < end]', '        reads = reads'),
+    ("A4 end unknown passes", '        bad.append("the replay\'s end not known', '        (lambda *x: None)("the replay\'s end not known'),
+    ("A4 end without seconds", '    return boot - rel + secs', '    return boot - rel + 1e9'),
     ("A1 live", '    if case in ("A1", "A1r"):\n        if live is None:', '    if case in ("A1", "A1r"):\n        if False:'),
     ("A1 cond 9", '        if gl != "as specified":\n            bad.append("condition 9: %s" % gl)\n        rec_txt = "OUT1->boot',
      '        rec_txt = "OUT1->boot'),
@@ -245,9 +250,28 @@ def a4_checks():
     spec.loader.exec_module(M)
     sha = "ab" * 32
     rd = lambda t, live, sk=0, sw=0, mi=0, ov=0, ab="": (t, 1000, 3, live, "" if live else "x", "SW", ab, sk, sw, mi, ov)  # noqa: E731
+    # the replay's first frame at 94.0 (the boot 6.0 s after it), 70 s replayed: it ends at 164.0
     good_rec = {"boot_epoch": 100.0, "live_wire": 102.0, "live_from_first_frame_s": 8.0, "boot_to_live_s": 1.9,
+                "restart_from_first_frame_s": 6.0, "seconds": 70.0,
                 "golive_verdict": "as specified", "build_after": {"elf_sha256": sha},
                 "reads": [rd(104.0, True), rd(110.0, True), rd(130.0, True)]}
+    lost = "bus lost -- no 0x051 (latched; CAN link down)"
+    check("replay_end: the first frame (boot less restart_from_first_frame_s) plus seconds",
+          M.replay_end(good_rec) == 164.0, M.replay_end(good_rec))
+    # run f205 (2026-12-09): the OTA tool read on past the replay's end; the bus-lost trip then
+    r = dict(good_rec, reads=good_rec["reads"] + [rd(164.7, False, ab=lost), rd(190.0, False, ab=lost)])
+    ok, d = M.a4_ota(r, sha)
+    check("A4 OTA: the bus-lost trip after the replay's end, not live at reads after it -> PASS", ok, d)
+    r = dict(good_rec, reads=good_rec["reads"] + [rd(163.5, False, ab=lost)])
+    check("A4 OTA: an abort before the replay's end -> FAIL", not M.a4_ota(r, sha)[0], M.a4_ota(r, sha)[1])
+    last = list(rd(160.0, True))
+    last[10] = 2
+    r = dict(good_rec, reads=good_rec["reads"] + [tuple(last), rd(170.0, True)])
+    check("A4 OTA: rx_overrun rising before the replay's end, flat to a read after it -> FAIL",
+          not M.a4_ota(r, sha)[0], M.a4_ota(r, sha)[1])
+    for k in ("seconds", "restart_from_first_frame_s"):
+        r = dict(good_rec, **{k: None})
+        check("A4 OTA: no %s, so no replay end -> FAIL" % k, not M.a4_ota(r, sha)[0], M.a4_ota(r, sha)[1])
     ok, d = M.a4_ota(good_rec, sha)
     check("A4 OTA: live after the boot, counters flat, the uploaded image -> PASS", ok, d)
     for label, change in (("never live", {"live_wire": None, "live_from_first_frame_s": None}),

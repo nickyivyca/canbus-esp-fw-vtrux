@@ -177,7 +177,7 @@ def run(a):
         wit.close()
     verdict = None
     try:
-        frames, errs, clock = wit.clocked()
+        frames, errs, clock = wit.closed_clocked()     # closed above: clocked() would read it as dead
     except Exception as e:      # noqa: BLE001  a receipt clock or a dead witness: VOID, never judged
         frames, errs, clock = wit.recorded()
         verdict = {"verdict": "VOID", "why": "the witness: %s: %s" % (type(e).__name__, e)}
