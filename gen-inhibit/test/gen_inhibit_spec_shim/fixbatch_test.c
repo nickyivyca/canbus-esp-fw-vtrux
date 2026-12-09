@@ -27,6 +27,10 @@
  *                       the three answer cases (product_mutants.py X1, X2).
  *       Recorded, not judged: the time from the request to the stop (NOTE line);
  *       the row states no bound on the withdrawal and the wait together.
+ *       The setter's wait and the worker's tick delays run through sl_fine_setter()
+ *       during the request (spec_layer.h): 2 us turns for the test thread, and the
+ *       worker's vTaskDelay(n) at n-1 ticks, FreeRTOS's shortest. Without it every stop
+ *       came 2.0 ms after the request and a product without the row 6 wait passed.
  *   F3  "The bus settings are fixed" (added 2026-12-08, user, Q39; 3.2, 3.3),
  *       the install half: with the port set to 250 kbit/s and listen-only
  *       before gen_inhibit_init() (what a stored can_datarate and can_mode
@@ -288,7 +292,9 @@ static void f5_case(const char *cs, gen_inhibit_mode_t to, int64_t air_us, bool 
     static const uint8_t PAD[8] = { 0 };
     ft_deliver(0x7FF, PAD, 8);
     const int64_t t_req = ft_now();
+    sl_fine_setter(FINE_US);            /* the setter's wait in FINE_US turns (spec_layer.h) */
     gen_inhibit_set_mode(to, 500);
+    sl_fine_setter(0);
     /* Each busy wait of the device's (esp_rom_delay_us(), through the fake's wait
      * hook) lasts until the end of the test's turn, so the turns after the request
      * are FINE_US long, as nonode_test's withdrawn cases grant them (2026-11-27):

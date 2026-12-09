@@ -22,6 +22,9 @@
 #include "hal/twai_ll.h"
 
 #include <string.h>
+#include <pthread.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /* The alert bits the layer causes: the fake raises BUS_ERROR (each error) and
  * BUS_OFF itself, the layer the two TEC thresholds. */
@@ -361,6 +364,45 @@ esp_err_t __wrap_twai_driver_uninstall(void)
 {
     log_stop('u');
     return __real_twai_driver_uninstall();
+}
+
+/* THE SETTER'S WAIT IN FINE TURNS (2026-12-09, F5). gen_inhibit_set_mode() waits for the
+ * worker with vTaskDelay(), which the shim turns, on the test thread, into ft_run() of the
+ * whole delay: one turn of 1 ms. A busy wait of the worker's inside that turn (the row 6
+ * wait polls every 2 us) then lasts the whole turn, so the wait could not wait. With
+ * sl_fine_setter(us) on, the test thread's vTaskDelay() runs as turns of `us` instead;
+ * every other call (the worker's, or with it off) is passed through unchanged. */
+static int64_t   g_fine_us;
+static pthread_t g_fine_thread;
+
+void sl_fine_setter(int64_t us)
+{
+    g_fine_us = us;
+    g_fine_thread = pthread_self();
+}
+
+/* AND THE WORKER'S OWN DELAYS AT THEIR SHORTEST, while it is on. On FreeRTOS,
+ * vTaskDelay(n) returns at the n-th tick from the call, and the first tick can come at
+ * once: n ticks are between n-1 and n tick periods. The shim gives them all n. A
+ * vTaskDelay(1) of the worker's between the row 6 wait and the stop (seen on 5fd0b4b1)
+ * then held every stop 1 ms past the frame, so a product without the wait passed. With
+ * the setting on, the worker's delays get n-1 ticks (the next tick at once, the device's
+ * worst phase for this row). */
+void __real_vTaskDelay(TickType_t ticks);
+void __wrap_vTaskDelay(TickType_t ticks)
+{
+    if (g_fine_us > 0 && pthread_equal(pthread_self(), g_fine_thread))
+    {
+        const int64_t end = ft_now() + (int64_t)ticks * 1000;
+        while (ft_now() < end) ft_run(g_fine_us);
+        return;
+    }
+    if (g_fine_us > 0)
+    {
+        __real_vTaskDelay(ticks > 0 ? ticks - 1 : 0);
+        return;
+    }
+    __real_vTaskDelay(ticks);
 }
 
 int     sl_stop_count(void)     { return g_nstop; }

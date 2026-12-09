@@ -55,4 +55,4 @@ $CC -std=c11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable "$@
     -Wl,--wrap=twai_receive,--wrap=twai_get_status_info,--wrap=twai_read_alerts \
     -Wl,--wrap=twai_reconfigure_alerts,--wrap=twai_initiate_recovery \
     -Wl,--wrap=twai_ll_get_status,--wrap=twai_ll_set_cmd_abort_tx \
-    -Wl,--wrap=twai_stop,--wrap=twai_driver_uninstall
+    -Wl,--wrap=twai_stop,--wrap=twai_driver_uninstall,--wrap=vTaskDelay
