@@ -28,7 +28,9 @@ One segment (CAN1). The X2 is held in ROM before this runs (x2_hold.py); canmain
             abort, uptime_ms, reset_reason, elf_sha256.
 
 Case A, a sag (--sags N): arm INHIBIT and wait for live; BASE_S live; then from 12 V down in --step-v steps,
---dwell-s each, to --floor-v (or a guard stop); --hold-s at the last step; back to 12 V in one step; the page
+--dwell-s each, until the console drops after a step's dwell (the chip reset: first_lost), or to --floor-v
+with --to-floor, or a guard stop; --hold-s at the last step (none after a guard stop), so a boot loop at the
+reset voltage shows as more console drops; back to 12 V in one step; the page
 recovered (the hotspot rejoined through gi_wifi); QUIET_S with the replay on and the device not armed.
 Case B, a dip (--dips V,V,.. x --dip-holds S,S,.. x --dip-repeats): with the device live, BASE_S, then the
 setpoint to V, held S seconds (0: the shortest the service allows, one set's read-back), back to 12 V; AFTER_S.
@@ -48,7 +50,7 @@ LIMIT: the supply's output voltage is set, not measured at the device, and betwe
 Each step's read gives the measured output once; the profile within a dip is not measured.
 
     python3.13 -B brownout_sag.py run --want-sha-prefix 2bb236c4 --out <dir> --holder-role R --holder-pid P
-            --supply-socket S [--sags 5] [--step-v 0.1] [--dwell-s 1.0] [--floor-v 3.0] [--hold-s 5]
+            --supply-socket S [--sags 5] [--step-v 0.1] [--dwell-s 1.0] [--floor-v 3.0] [--hold-s 5] [--to-floor]
             [--dips 7.0,6.0] [--dip-holds 0,1.0] [--dip-repeats 2]
     python3.13 -B brownout_sag.py analyse <dir>/brownout_<stamp>.json      (off the bench)
 Needs GI_OTA_SETTINGS (gi_wifi), GI_WICAN_DEVICE (gi_serial) and the bench lock held by a gen-inhibit role.
@@ -233,6 +235,11 @@ def boot_instant(samples, t_from, t_to=None):
                     "reset_reason": s.get("reset_reason"), "mode": s.get("mode"),
                     "elf_sha256": s.get("elf_sha256")}
     return None
+
+
+def first_lost(events, since):
+    """The time of the first console "lost" event at or after since, or None (events: (t, what))."""
+    return next((t for t, w in events if t >= since and w.startswith("lost")), None)
 
 
 def console_in(events, banners, steps, t0, t1):
@@ -540,7 +547,7 @@ def back_to_nominal(psu, phase, item):
     return row
 
 
-def run_sag(k, a, psu, pol, select):
+def run_sag(k, a, psu, pol, select, cons=None):
     s = {"n": k, "phases": {}}
     ph = s["phases"]
     cv = psu.read()
@@ -557,6 +564,7 @@ def run_sag(k, a, psu, pol, select):
     before = pol.latest()
     up_before = before.get("uptime_ms") if before else None
     ph["ramp_start"] = time.time()
+    p0 = time.perf_counter()
     try:
         for v in ramp_volts(V_NOM, a.floor_v, a.step_v):
             row = psu.set(v, "sag %d" % k)
@@ -565,8 +573,11 @@ def run_sag(k, a, psu, pol, select):
                 s["stopped"] = {"v": v, "why": why}
                 break
             time.sleep(a.dwell_s)
+            if cons is not None and not a.to_floor and first_lost(list(cons.events), p0) is not None:
+                s["stopped"] = {"v": v, "why": "the console dropped: the chip reset", "reset": True}
+                break
         ph["hold_start"] = time.time()
-        if not s.get("stopped"):
+        if not s.get("stopped") or s["stopped"].get("reset"):
             time.sleep(a.hold_s)
     finally:
         back_to_nominal(psu, "sag %d back" % k, s)
@@ -664,7 +675,7 @@ def run(a):
     snd.start()
     try:
         for k in range(a.sags):
-            s = run_sag(k, a, psu, pol, select)
+            s = run_sag(k, a, psu, pol, select, cons)
             rec["sags"].append(s)
             print("sag %d done%s" % (k, " (skipped: %s)" % s["skipped"] if s.get("skipped") else ""), flush=True)
         n = 0
@@ -744,6 +755,7 @@ def main(argv=None):
     r.add_argument("--dwell-s", type=float, default=1.0)
     r.add_argument("--floor-v", type=float, default=3.0)
     r.add_argument("--hold-s", type=float, default=5.0)
+    r.add_argument("--to-floor", action="store_true")
     r.add_argument("--current-guard-a", type=float, default=CURRENT_GUARD_A)
     r.add_argument("--dips", default="")
     r.add_argument("--dip-holds", default="0,1.0")

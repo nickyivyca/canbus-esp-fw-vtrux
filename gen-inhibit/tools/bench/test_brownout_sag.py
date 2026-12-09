@@ -227,9 +227,85 @@ def boot_checks():
     ]
 
 
+class FakePsu:
+    """set() returns a step row; the console drops while the setpoint is at or below drop_v; status_at
+    gives a STATUS byte per setpoint."""
+
+    def __init__(self, cons, drop_v, status_at=lambda v: CV_ON):
+        self.cons, self.drop_v, self.status_at, self.sets, self.t = cons, drop_v, status_at, [], T0
+
+    def read(self):
+        return step(12.0, self.t)
+
+    def set(self, v, label, read=True):
+        self.t += 1.0
+        self.sets.append(v)
+        if self.drop_v is not None and v <= self.drop_v + 1e-9 and v < 12.0:
+            self.cons.events.append((B.time.perf_counter(), "lost: gone"))
+        return step(v, self.t, status=self.status_at(v))
+
+    def power_up(self, label):
+        pass
+
+
+class FakePol:
+    def latest(self, since=None):
+        return {"mode": 0, "uptime_ms": 1}
+
+
+class FakeCons:
+    def __init__(self):
+        self.events = []
+
+
+class Args:
+    def __init__(self, to_floor=False):
+        self.floor_v, self.step_v, self.dwell_s, self.hold_s = 3.0, 0.5, 0.25, 7.5
+        self.current_guard_a, self.to_floor = 0.17, to_floor
+
+
+def sag_run(drop_v, to_floor=False, status_at=lambda v: CV_ON, with_cons=True):
+    """run_sag with the bench calls faked; returns (record, setpoints, sleeps)."""
+    sleeps, saved = [], (B.arm, B.recover, B.time.sleep)
+    B.arm = lambda pol, item: True
+    B.recover = lambda *x, **kw: {"ok": True}
+    B.time.sleep = sleeps.append
+    try:
+        cons = FakeCons()
+        psu = FakePsu(cons, drop_v, status_at)
+        s = B.run_sag(0, Args(to_floor), psu, FakePol(), None, cons if with_cons else None)
+    finally:
+        B.arm, B.recover, B.time.sleep = saved
+    return s, psu.sets, sleeps
+
+
+def stop_checks():
+    lost = [(5.0, "open"), (6.0, "reopened"), (7.0, "lost: SerialException"), (8.0, "lost: x")]
+    s1, v1, z1 = sag_run(6.0)
+    s2, v2, z2 = sag_run(6.0, to_floor=True)
+    s3, v3, z3 = sag_run(6.0, status_at=lambda v: CC_ON if v <= 7.0 else CV_ON)
+    s4, v4, z4 = sag_run(None)
+    s5, v5, z5 = sag_run(6.0, with_cons=False)
+    return [
+        ("first_lost: the first lost at or after since", B.first_lost(lost, 6.5) == 7.0),
+        ("first_lost: a lost before since does not count", B.first_lost(lost[:3], 7.5) is None),
+        ("first_lost: open and reopened are not lost", B.first_lost(lost[:2], 0.0) is None),
+        ("first_lost: a lost at since counts", B.first_lost(lost, 7.0) == 7.0),
+        ("run_sag: stops at the step where the console dropped", s1.get("stopped", {}).get("reset") is True
+         and s1["stopped"]["v"] == 6.0 and v1[:-1][-1] == 6.0 and v1[-1] == 12.0),
+        ("run_sag: holds after a reset stop", 7.5 in z1),
+        ("run_sag: --to-floor ramps to the floor through a drop", "stopped" not in s2 and v2[-2] == 3.0
+         and 7.5 in z2),
+        ("run_sag: a guard stop does not hold", s3["stopped"]["v"] == 7.0 and "reset" not in s3["stopped"]
+         and 7.5 not in z3),
+        ("run_sag: no drop ramps to the floor", "stopped" not in s4 and v4[-2] == 3.0),
+        ("run_sag: no console ramps to the floor", "stopped" not in s5 and v5[-2] == 3.0),
+    ]
+
+
 def main():
     checks = (basic_checks() + frame_checks() + sag_checks() + after_boot_frame_check() + dip_checks()
-              + edge_checks() + boot_checks())
+              + edge_checks() + boot_checks() + stop_checks())
     bad = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print("%s %s" % ("ok  " if ok else "FAIL", n))
