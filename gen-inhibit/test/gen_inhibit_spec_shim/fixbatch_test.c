@@ -39,6 +39,14 @@
  *         f3_fixed      INHIBIT, OBSERVE, INHIBIT again.
  *       The bit rate is worked from the timing the install was given: the C3's
  *       80 MHz source / (brp x (1 + tseg_1 + tseg_2)).
+ *       The worker state machine row's clause changed 2026-12-08 (user, Q39):
+ *       "an auto-arm build installs at 500 kbit/s in normal mode, whatever the
+ *       stored can_datarate and can_mode say". A second build, with
+ *       -DGEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_INHIBIT (the autoarm variant's
+ *       value), runs one case:
+ *         f3_autoarm    the same 250K listen-only port before init; the boot
+ *                       arm installs at 500 kbit/s, normal, the page reads the
+ *                       build's mode, and the device then goes live.
  *   F4  "The boot's flash writes come before going live" (added 2026-12-08,
  *       user, Q43; 5.1 item 3; 7 condition 10), the host half: clause (a), the
  *       hold and then live with no skip, trip 7 or overrun; clause (b), an image
@@ -389,6 +397,44 @@ static void f3_case(void)
     teardown();
 }
 
+#ifdef GEN_INHIBIT_AUTOARM_MODE
+/* ------------------------------------------- the auto-arm build's install -- */
+/* The worker state machine row's clause changed 2026-12-08 (user, Q39): "an
+ * auto-arm build installs at 500 kbit/s in normal mode, whatever the stored
+ * can_datarate and can_mode say". Built with -DGEN_INHIBIT_AUTOARM_MODE as the
+ * autoarm variant of vtrux_build.json gives it (GEN_INHIBIT_INHIBIT). The port is
+ * set to 250 kbit/s and listen-only before gen_inhibit_init(), as in f3_fixed;
+ * the boot arm must install at 500 kbit/s, normal mode, and the page must read
+ * the build's mode, armed. Then live: the arm works on the fixed settings. */
+static void f3_autoarm_case(void)
+{
+    const char *cs = "f3_autoarm";
+    char d[256];
+    ft_reset();
+    sl_reset(NULL);
+    gen_inhibit_port_register();
+    can_set_bitrate(CAN_250K);            /* what a stored 250K gave until 2026-12-08 */
+    can_set_silent(1);                    /* ... and a stored listen-only can_mode */
+    ft_autostart_worker(true);            /* the harness's auto-arm model: the worker
+                                             starts when xTaskCreate() makes it */
+    gen_inhibit_init();                   /* the auto-arm build arms here (spec 3.2) */
+    gen_inhibit_radio_started();
+    traffic(20 * MS);
+    const char *p = page();
+    const long bps = (long)installed_bps(), mode = page_num(p, "mode");
+    snprintf(d, sizeof d, "%d install(s) at boot; installed %ld bit/s, twai mode %d (want 500000, mode %d); "
+             "page mode %ld (want %d)", twai_fake_install_count(), bps, (int)twai_fake_mode(),
+             (int)TWAI_MODE_NORMAL, mode, (int)GEN_INHIBIT_AUTOARM_MODE);
+    judge(cs, "boot_install", twai_fake_install_count() >= 1 && twai_fake_installed() && bps == 500000
+          && twai_fake_mode() == TWAI_MODE_NORMAL && mode == (long)GEN_INHIBIT_AUTOARM_MODE, d);
+    const int64_t t0 = ft_now(), tl = traffic_until_live(GO_LIVE_US + LIVE_BY_US);
+    snprintf(d, sizeof d, "with the interlock set: %s", tl < 0 ? "never live within 3.5 s" : "live");
+    if (tl >= 0) snprintf(d + strlen(d), sizeof d - strlen(d), " at %.3f s", (tl - t0) / 1e6);
+    judge(cs, "then_live", tl >= 0, d);
+    teardown();
+}
+#endif
+
 /* ------------------------------------------------------- boot writes, F4 -- */
 
 static bool block_is_boot_writes(const char *p, char *out, int n)
@@ -456,8 +502,13 @@ static void f4_case(const char *cs, esp_ota_img_states_t first, bool radio, bool
 
 /* ------------------------------------------------------------------ main -- */
 
+#ifdef GEN_INHIBIT_AUTOARM_MODE
+/* The auto-arm build (run_spec_shim.py's second build) runs only its own case. */
+static const char *CASES[] = { "f3_autoarm" };
+#else
 static const char *CASES[] = { "f5_off", "f5_off_long", "f5_observe", "f5_off_diag", "f5_off_diag_long", "f3_fixed",
                                "f4_pending", "f4_never", "f4_radio" };
+#endif
 
 int main(int argc, char **argv)
 {
@@ -467,6 +518,12 @@ int main(int argc, char **argv)
         return 0;
     }
     const char *c = argv[1];
+#ifdef GEN_INHIBIT_AUTOARM_MODE
+    if (!strcmp(c, "f3_autoarm")) f3_autoarm_case();
+    else { fprintf(stderr, "unknown case %s (the auto-arm build runs f3_autoarm only)\n", c); return 2; }
+    printf("SUMMARY %s %d PASS, %d NOT-AS-SPECIFIED, %d VOID\n", c, g_pass, g_bad, g_void);
+    return (g_bad || g_void) ? 1 : 0;
+#endif
     if      (!strcmp(c, "f5_off"))      f5_case(c, GEN_INHIBIT_OFF, 600, false);
     else if (!strcmp(c, "f5_off_long")) f5_case(c, GEN_INHIBIT_OFF, 3000, false);
     else if (!strcmp(c, "f5_observe"))  f5_case(c, GEN_INHIBIT_OBSERVE, 600, false);

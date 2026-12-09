@@ -11,6 +11,10 @@ halves) and the tester's own X-series below, each run through every fixbatch cas
 implementor's table has no mutant of the F5 wait or the F3 settings, so X1-X4 are the
 tester's, written against the shipped gen_inhibit.c of gen-inhibit/main 5fd0b4b1; each
 names what it breaks. An X edit that no longer matches is an ERROR, as any edit.
+fixbatch_test.c is built twice, plainly and as the auto-arm build (AUTOARM_ARGS, its one
+case f3_autoarm, the worker state machine row's clause changed 2026-12-08); every copy runs
+both, and the control must give only PASS lines from each. X5 (2026-12-09, at
+gen-inhibit/main 35c8b565) changes only the auto-arm build, so only f3_autoarm can catch it.
 
 The mutants are not written here. They are the T-series entries of the implementor's
 ../gen_inhibit_shim/mutate.py (its MUT table: name -> (file under the project folder,
@@ -59,7 +63,16 @@ TESTER_MUT = {
     # spec 3 (F3's "listen-only in OBSERVE"): OBSERVE installs in normal mode
     "X4_observe_not_listen_only": ("firmware/main/gen_inhibit.c", [(
         "    can_set_silent(listen_only ? 1 : 0);\n", "    can_set_silent(0);\n")]),
+    # the worker state machine row (changed 2026-12-08, Q39): an auto-arm build keeps the
+    # stored settings (only the auto-arm build: f3_fixed's manual build is unchanged, so
+    # only f3_autoarm can catch it)
+    "X5_autoarm_keeps_stored": ("firmware/main/gen_inhibit.c", [
+        ("     */\n    gi_fixed_bus_settings(false);\n",
+         "     */\n    if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(false);\n"),
+        ("            gi_fixed_bus_settings(want_listen_only);\n",
+         "            if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(want_listen_only);\n")]),
 }
+AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one case f3_autoarm
 
 
 def t_mutants(path=IMPL_MUTATE, prefix="T"):
@@ -148,10 +161,20 @@ def main(argv):
         impl, skipped = t_mutants(prefix="G")
         muts = {k: v for k, v in impl.items() if k.startswith(FIXBATCH_IMPL)}
         muts.update(TESTER_MUT)
-        test, bargs = "fixbatch_test.c", ""
+        test, builds = "fixbatch_test.c", ["", AUTOARM_ARGS]
     else:
         muts, skipped = t_mutants()
-        test, bargs = "probe_test.c", None
+        test, builds = "probe_test.c", [None]
+
+    def run_builds(d):
+        """Every build's RESULT lines (fixbatch: the plain build, then the auto-arm one)."""
+        out, logs = [], []
+        for bargs in builds:
+            res, log = run_cases(d, env, test, bargs)
+            out += res
+            if log or not res:
+                logs.append(log or "no RESULT line from the build with %r" % (bargs,))
+        return out, "; ".join(logs)
     if only:
         muts = {k: v for k, v in muts.items() if k.split("_")[0] in only or k in only}
     ident = host_env.host_identity(True)
@@ -176,11 +199,12 @@ def main(argv):
     try:
         ctl = os.path.join(base, "control")
         make_copy(ctl)
-        res, log = run_cases(ctl, env, test, bargs)
+        res, log = run_builds(ctl)
         bad = [l for l in res if l.split()[3] != "PASS"]
-        print("%s control: %d RESULT lines, %d not PASS%s" % ("ok      " if res and not bad else "ERROR   ", len(res),
+        print("%s control: %d RESULT lines, %d not PASS%s" % ("ok      " if res and not bad and not log
+                                                              else "ERROR   ", len(res),
                                                               len(bad), ("; " + log) if log else ""))
-        if not res or bad:
+        if not res or bad or log:
             for l in bad[:5]:
                 print("         " + l)
             return 1
@@ -194,7 +218,7 @@ def main(argv):
                 print("ERROR    %s: %s" % (name, err))
                 errors += 1
                 continue
-            res, log = run_cases(d, env, test, bargs)
+            res, log = run_builds(d)
             hits = [l for l in res if l.split()[3] != "PASS"]
             caught += bool(hits)
             print("%s %s  (%s%s)" % ("CAUGHT  " if hits else "SURVIVED", name,

@@ -21,6 +21,11 @@ IDENTITY_CMD = ('printf "host=%s\\n" "$(uname -n)"; '
 # product_mutants.py build it the same way.
 PROBE_BUILD_ARGS = ("probe_judge.c ../gen_inhibit_shim/deliver_at_count.c "
                     "-Wl,--wrap=twai_port_status,--wrap=can_msgs_to_rx,--wrap=gen_inhibit_get_stats_json")
+# fixbatch_test.c's auto-arm build (2026-12-09): the define the autoarm variant of
+# vtrux_build.json gives (GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT, which main/CMakeLists.txt
+# passes as GEN_INHIBIT_AUTOARM_MODE); its one case is f3_autoarm. One string, so
+# run_spec_shim.py and product_mutants.py build it the same way.
+AUTOARM_ARGS = "-Wno-unused-function -DGEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_INHIBIT"
 
 
 def _gi_paths():
