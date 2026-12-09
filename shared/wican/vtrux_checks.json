@@ -39,6 +39,13 @@
         {"project_row": "no boot-time bus enable at start-up"}
       ]
     },
+    "WICAN_FEATURE_STATION": {
+      "class": "stock feature off in this product",
+      "reason": "W19: station mode. Off, wican.c's wican_wifi_start() asks vtrux/web_ota for the access point only, whatever the stored wifi_mode says. No source file leaves the build and vtrux/web_ota keeps its station code, so no string or symbol marks it; the project's row judges the Wi-Fi start's call sites (it calls config_server_get_wifi_mode() only with the switch on)",
+      "refusal": [
+        {"project_row": "the Wi-Fi start reads no stored wifi_mode"}
+      ]
+    },
     "ADC_CALI_SCHEME_CURVE_FITTING_SUPPORTED": {
       "class": "not a switch",
       "reason": "ESP-IDF ADC calibration capability (soc caps), not a CONFIG_ option; sleep_mode.c",
@@ -66,7 +73,7 @@
     },
     "sw": {
       "class": "not a switch",
-      "reason": "CMakeLists.txt's foreach() over the five switches above, forwarding each as 1 or 0 (W6, W7)",
+      "reason": "CMakeLists.txt's foreach() over the six switches above, forwarding each as 1 or 0 (W6, W7, W19)",
       "kind": "loop variable"
     }
   }
