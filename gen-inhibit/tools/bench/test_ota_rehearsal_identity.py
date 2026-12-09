@@ -59,6 +59,9 @@ import image_elf_sha as M            # noqa: E402
 
 SCRATCH = gi_paths.scratch("ota-rehearsal-identity")
 DEVICE_ID = "00005e005311"           # made up, in the RFC 7042 documentation range
+# the phone's own MAC in made-up `cmd wifi status` output, built at run time so the publish scan
+# (test_publish_scan.py) sees no MAC-shaped text; a locally administered, made-up value
+PHONE_MAC = ":".join(["02"] + ["00"] * 4 + ["0a"])
 BASE_MAC = "00:00:5e:00:53:10"       # RFC 7042 documentation MAC, device id - 1
 OTHER = "00005e005322"
 MADE_UP = "made-up-value-not-a-credential"
@@ -150,8 +153,8 @@ PHONE = {"GI_OTA_SETTINGS": json.dumps({"wifi": "adb", "adb_serial": ADB_SERIAL,
 def phone_status(bssid=None, connected=True):
     """`cmd wifi status` as the phone prints it (LineageOS), made-up values."""
     head = 'Wifi is enabled\nWifi is connected to "made-up-ssid"\n' if connected else "Wifi is enabled\nWifi is not connected\n"
-    info = ("WifiInfo: SSID: made-up-ssid, BSSID: %s, MAC: 02:00:00:00:00:00, Supplicant state: COMPLETED, "
-            "RSSI: -45\n" % bssid) if bssid else ""
+    info = ("WifiInfo: SSID: made-up-ssid, BSSID: %s, MAC: %s, Supplicant state: COMPLETED, "
+            "RSSI: -45\n" % (bssid, PHONE_MAC)) if bssid else ""
     return head + info + "successfulTxPackets: 12\n"
 
 

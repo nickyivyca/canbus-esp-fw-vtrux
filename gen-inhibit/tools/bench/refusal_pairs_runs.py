@@ -21,6 +21,10 @@ Since 2026-12-04 (twai_port pinned at 2026.12.04.4) vtrux/twai_port's TWAI_PORT_
 and TWAI_PORT_FORCE_FALLBACK have C3 ON images, s3probe and forcefb, and four more
 negatives, one per table rule: the product image as each switch's ON, and each
 switch's image as OFF.
+
+Since 2026-12-09 (shared/wican pinned at 2026.12.08.2, W19) vtrux/wican's
+WICAN_FEATURE_STATION has its ON image, fstation, and two more negatives: the product
+image as its ON (its project_row rule, the station row) and the fstation image as OFF.
 """
 import argparse
 import glob
@@ -38,7 +42,10 @@ ON = {"RESTART_GUARD_TEST": "rt", "GI_INSTRUMENT_RXQ": "rxq", "TWAI_PORT_TXABORT
       "WICAN_SLCAN_COMMANDS": "fslcan",     # vtrux/wican's table's (known anomaly 8, 2026-10-30)
       # vtrux/twai_port's table's T19 and T20 switches, C3 variants since its pin moved to
       # 2026.12.04.4 (gen-inhibit tester, 2026-12-04)
-      "TWAI_PORT_S3_PROBE": "s3probe", "TWAI_PORT_FORCE_FALLBACK": "forcefb"}
+      "TWAI_PORT_S3_PROBE": "s3probe", "TWAI_PORT_FORCE_FALLBACK": "forcefb",
+      # vtrux/wican's W19 switch (shared tag 2026.12.08.2), ON image fstation (gen-inhibit/main
+      # b25fe99a; gen-inhibit tester, 2026-12-09)
+      "WICAN_FEATURE_STATION": "fstation"}
 CONTROL = {"WICAN_FEATURE_AUTOPID": "fmqttelm"}
 AP = "WICAN_FEATURE_AUTOPID"
 
@@ -121,6 +128,11 @@ def main():
          "TWAI_PORT_FORCE_FALLBACK ON: vtrux/twai_port table rule elf_symbols_absent twai_port_force_fallback"),
         ("the forced-fallback image as OFF", argv(t, off="forcefb"),
          "OFF: TWAI_PORT_FORCE_FALLBACK vtrux/twai_port table rule elf_symbols_absent twai_port_force_fallback"),
+        # vtrux/wican's W19 switch, its project_row rule (2026-12-09)
+        ("the product image as STATION's ON (a project_row rule)", argv(t, on={"WICAN_FEATURE_STATION": "man"}),
+         "WICAN_FEATURE_STATION ON: 'the Wi-Fi start reads no stored wifi_mode' fails"),
+        ("the station image as OFF", argv(t, off="fstation"),
+         "OFF: 'the Wi-Fi start reads no stored wifi_mode' passes"),
     ]
     out = ["test_refusal_pairs.py on %s, tree %s (names relative to it)" % (args.sha, os.path.basename(t)), ""]
     code, text = run(argv(t))

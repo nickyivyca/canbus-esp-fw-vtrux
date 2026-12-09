@@ -298,6 +298,10 @@ def held_first_request(vcm_times, device_times, q):
 # closed overstated by up to 1.24 s (reviewer, 2026-10-10); with condition 2 in
 # gate_closed_windows they no longer do.
 NEVER_LIVE_MARGIN_S = 1.0
+# Spec 6.2's BMS wake guard (added 2026-12-08, user, Q41): an 0x411 counts only from 1.5 s after
+# the BMS wakes, and the first 0x411 after a boot is the wake, so after a boot the gate can pass no
+# earlier than that 0x411 + WAKE_GUARD_S (the never-live branch of restart_verdict; 2026-12-09).
+WAKE_GUARD_S = 1.5
 
 
 def open_spans(windows, t0, t1):
@@ -317,12 +321,13 @@ def open_spans(windows, t0, t1):
     return [(a, b) for a, b in out if b > a]
 
 
-def restart_verdict(golive, live_rel, windows, held, request_at, boot_rel, end_rel):
+def restart_verdict(golive, live_rel, windows, held, request_at, boot_rel, end_rel, wake_rel=None):
     """One restart timed to a key-on. golive: golive_stale_check's verdict on the frames
     after the boot (a VOID there just means never live, judged here); live_rel: first
     live, s from the key-on frame, or None; windows: the gate-closed windows; held:
     held_first_request; request_at: the first request, s from key-on; boot_rel: the
-    reset instant, s from key-on; end_rel: the replay's last frame, s from key-on."""
+    reset instant, s from key-on; end_rel: the replay's last frame, s from key-on; wake_rel: the
+    first 0x411 on the wire after the boot, s from key-on (spec 6.2's wake), or None."""
     if golive.startswith(("NOT", "UNRESOLVED")):
         return golive
     if live_in_closed(live_rel, windows):
@@ -334,13 +339,14 @@ def restart_verdict(golive, live_rel, windows, held, request_at, boot_rel, end_r
         return "as specified"
     if boot_rel is None:
         return "VOID: no boot instant"
-    usable = [(a, b) for a, b in open_spans(windows, max(boot_rel, 0.0), end_rel)
+    t_from = max(boot_rel, 0.0) if wake_rel is None else max(boot_rel, 0.0, wake_rel + WAKE_GUARD_S)
+    usable = [(a, b) for a, b in open_spans(windows, t_from, end_rel)
               if b - a > NEVER_LIVE_MARGIN_S]
     if usable:
         return ("NOT as specified: never live, though the gate signals allowed it for %.3f s from %.3f s "
                 "after the boot at %.3f s" % (usable[0][1] - usable[0][0], usable[0][0], boot_rel))
-    return "as specified: never live; booted at %.3f s, no gate-open span over %.1f s after it" % (
-        boot_rel, NEVER_LIVE_MARGIN_S)
+    return "as specified: never live; booted at %.3f s, no gate-open span over %.1f s after it%s" % (
+        boot_rel, NEVER_LIVE_MARGIN_S, "" if wake_rel is None else " and the wake guard (from %.3f s)" % t_from)
 
 
 def wire_restart(sent_wire, pt_db, epri_db, keyon_wire, golive, live_rel, held, boot_rel):
@@ -359,8 +365,13 @@ def wire_restart(sent_wire, pt_db, epri_db, keyon_wire, golive, live_rel, held, 
     cmds = [t for t, i, _d, _x in sent_wire if i == 0x051]
     req = round(cmds[q] - keyon_wire, 4) if q is not None else None
     end = round(sent_wire[-1][0] - keyon_wire, 4)
+    wake = None
+    if boot_rel is not None:
+        w = next((t for t, i, _d, _x in sent_wire if i == 0x411 and t - keyon_wire >= boot_rel), None)
+        wake = None if w is None else round(w - keyon_wire, 4)
     return {"gate_closed_windows_wire_s": win, "first_request_wire_rel_s": req, "end_wire_s": end,
-            "restart_verdict": restart_verdict(golive, live_rel, win, held, req, boot_rel, end)}
+            "wake_wire_rel_s": wake,
+            "restart_verdict": restart_verdict(golive, live_rel, win, held, req, boot_rel, end, wake)}
 
 
 def after_last_reboot(reads):
@@ -570,7 +581,8 @@ def main():
                 drv = p.get("drv") or {}
                 reads.append((t, p.get("uptime_ms"), p.get("mode"), p.get("inhibit_live"),
                               p.get("arm_block"), p.get("reset_reason"), p.get("abort_reason"),
-                              p.get("skips_late"), p.get("skips_withdrawn"), drv.get("rx_missed")))
+                              p.get("skips_late"), p.get("skips_withdrawn"), drv.get("rx_missed"),
+                              drv.get("rx_overrun")))       # index 10 since 2026-12-09 (A4)
             stop.wait(0.2)
     send_epoch = []
     sent_k = []                     # indices of the frames that were sent
@@ -701,7 +713,7 @@ def main():
                 "boot_epoch": boot, "reads_after_boot": len(post),
                 "first_read": post[0] if post else None, "last_read": post[-1] if post else None,
                 # every read after the boot (time, uptime_ms, mode, live, arm_block, reset_reason,
-                # abort, skips_late, skips_withdrawn, rx_missed): the first runs kept only the
+                # abort, skips_late, skips_withdrawn, rx_missed, and from 2026-12-09 rx_overrun): the first runs kept only the
                 # first and last, so condition 5's block
                 # reason DURING the generator request was not recorded (2026-10-10)
                 "reads": post,

@@ -194,10 +194,10 @@ def block_checks():
     or 9 the reviewer's, by the schema's diag_arm_block meanings."""
     for text in ("no fresh 0x051", "VCM fault active", "generator running", "VCM requesting engine",
                  "VCM commanding torque", "SoC not yet valid (contactors)", "main contactors not closed",
-                 "no fresh 0x617", "no fresh 0x639", "No Fresh 0x639"):
+                 "no fresh 0x617", "no fresh 0x639", "No Fresh 0x639", "SoC below 21 %"):
         check("block_class: %r is a wire condition" % text, AR.block_class(blk(text)) == AR.BLOCK_WIRE)
     for text in ("VCM commanding 0x10", "latched disable (section 6)", "latched abort (section 7)",
-                 "receive queue not drained"):
+                 "receive queue not drained", "boot flash writes pending"):
         check("block_class: %r is device state 7-9" % text, AR.block_class(blk(text)) == AR.BLOCK_STATE)
     check("block_class: '' (the gate satisfied) names nothing", AR.block_class(blk("")) == AR.BLOCK_NONE)
     for text in ("not armed", "gate not yet evaluated", "the moon", None):
@@ -209,7 +209,8 @@ def block_checks():
           AR.block_class(blk("error-frame rate exceeded", abort_latched=True)) == AR.BLOCK_STATE)
     for n, c in ((0, AR.BLOCK_NONE), (3, AR.BLOCK_WIRE), (7, AR.BLOCK_WIRE), (9, AR.BLOCK_WIRE), (12, AR.BLOCK_WIRE),
                  (8, AR.BLOCK_STATE), (13, AR.BLOCK_STATE), (14, AR.BLOCK_STATE), (15, AR.BLOCK_STATE),
-                 (1, AR.BLOCK_OTHER), (2, AR.BLOCK_OTHER), (16, AR.BLOCK_OTHER)):
+                 (16, AR.BLOCK_WIRE), (17, AR.BLOCK_STATE),
+                 (1, AR.BLOCK_OTHER), (2, AR.BLOCK_OTHER), (18, AR.BLOCK_OTHER)):
         check("block_class: the number %d is %s (the schema's table)" % (n, c), AR.block_class(blk(n)) == c)
     sp = [(2.0, 5.0), (6.0, 6.5)]
     ss = lambda *tb: [(t, None if b == "x" else blk(b)) for t, b in tb]

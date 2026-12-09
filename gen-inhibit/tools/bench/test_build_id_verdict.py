@@ -59,7 +59,15 @@ def main():
     other = hashlib.sha256(b"another image").hexdigest()
     check("the 0x7F3 schema is %d" % BUILD_ID_SCHEMA, BUILD_ID_SCHEMA == 8)
     # Schema 9 (stage (b) batch 2, 2026-11-23) moves no field: 0x7F3 B0-B3 stay diag_build_id.
-    check("the DBC set from git has schema 9 at its head", SCHEMAS.head().version == 9, repr(SCHEMAS.head().version))
+    # Schema 11 since the gate review fix batch (2e113ec7, 2026-12-08; 10 was in no build) moves no
+    # field either: B0-B3 stay diag_build_id, B4-B5 diag_reserved16.
+    check("the DBC set from git has schema 11 at its head", SCHEMAS.head().version == 11,
+          repr(SCHEMAS.head().version))
+    h11 = decode(payload(first4, 11, b45=0), 11)
+    check("schema 11 decodes B0-B3 as diag_build_id, the same value as schema 8",
+          isinstance(h11.get("diag_build_id"), int) and "%08x" % h11["diag_build_id"] == h[:8], repr(h11))
+    check("schema 11 names B4-B5 diag_reserved16", "diag_reserved16" in h11 and "diag_fw_ver16" not in h11,
+          ", ".join(sorted(h11)))
     h9 = decode(payload(first4, 9, b45=0), 9)
     check("schema 9 decodes B0-B3 as diag_build_id, the same value as schema 8",
           isinstance(h9.get("diag_build_id"), int) and "%08x" % h9["diag_build_id"] == h[:8], repr(h9))

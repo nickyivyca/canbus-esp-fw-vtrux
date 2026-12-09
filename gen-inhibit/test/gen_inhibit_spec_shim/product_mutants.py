@@ -3,6 +3,14 @@
 mutants of the shipped code, each run through the tester's probe cases.
 
     python3.13 -B product_mutants.py [--only T3,T4] [--keep]     (Linux, madhouse-debian)
+    python3.13 -B product_mutants.py --fixbatch [--only X1] [--keep]
+
+--fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
+F5, F3 and F4 rows) instead: the implementor's G6 and G7 (spec 7 condition 10's two
+halves) and the tester's own X-series below, each run through every fixbatch case. The
+implementor's table has no mutant of the F5 wait or the F3 settings, so X1-X4 are the
+tester's, written against the shipped gen_inhibit.c of gen-inhibit/main 5fd0b4b1; each
+names what it breaks. An X edit that no longer matches is an ERROR, as any edit.
 
 The mutants are not written here. They are the T-series entries of the implementor's
 ../gen_inhibit_shim/mutate.py (its MUT table: name -> (file under the project folder,
@@ -36,6 +44,22 @@ import host_env  # noqa: E402
 
 PROJECT = os.path.normpath(os.path.join(HERE, "..", ".."))
 IMPL_MUTATE = os.path.join(PROJECT, "test", "gen_inhibit_shim", "mutate.py")
+FIXBATCH_IMPL = ("G6_", "G7_")
+# The tester's mutants for --fixbatch (2026-12-09), at gen-inhibit/main 5fd0b4b1.
+TESTER_MUT = {
+    # spec 8.1 rows 5, 6 (F5): no wait for the frame on the wire
+    "X1_teardown_no_wait": ("firmware/main/gen_inhibit.c", [(
+        "#define GI_TEARDOWN_WAIT_US  1000\n", "#define GI_TEARDOWN_WAIT_US  0\n")]),
+    # ... a wait shorter than the 1 ms the rows give
+    "X2_teardown_wait_400us": ("firmware/main/gen_inhibit.c", [(
+        "#define GI_TEARDOWN_WAIT_US  1000\n", "#define GI_TEARDOWN_WAIT_US  400\n")]),
+    # spec 3.2, 3.3 (F3): the fixed rate is not 500 kbit/s
+    "X3_fixed_rate_250k": ("firmware/main/gen_inhibit.c", [(
+        "    can_set_bitrate(CAN_500K);\n", "    can_set_bitrate(CAN_250K);\n")]),
+    # spec 3 (F3's "listen-only in OBSERVE"): OBSERVE installs in normal mode
+    "X4_observe_not_listen_only": ("firmware/main/gen_inhibit.c", [(
+        "    can_set_silent(listen_only ? 1 : 0);\n", "    can_set_silent(0);\n")]),
+}
 
 
 def t_mutants(path=IMPL_MUTATE, prefix="T"):
@@ -91,11 +115,13 @@ def apply(dst, f, edits):
     return None
 
 
-def run_cases(dst, env):
-    """Build probe_test in the copy and run every case: (RESULT lines, build log)."""
+def run_cases(dst, env, test="probe_test.c", args=None):
+    """Build the test (probe_test.c by default) in the copy and run every case:
+    (RESULT lines, build log)."""
     spec = os.path.join(dst, "test", "gen_inhibit_spec_shim")
-    exe = os.path.join(spec, "probe_test_bin")
-    b = subprocess.run("NN_TEST=probe_test.c bash build.sh %s %s" % (exe, host_env.PROBE_BUILD_ARGS),
+    exe = os.path.join(spec, test[:-2] + "_bin")
+    b = subprocess.run("NN_TEST=%s bash build.sh %s %s" % (test, exe, host_env.PROBE_BUILD_ARGS if args is None
+                                                            else args),
                        shell=True, cwd=spec, capture_output=True, text=True, env=env)
     if b.returncode or not os.path.exists(exe):
         return [], (b.stdout + b.stderr)[-400:]
@@ -117,7 +143,15 @@ def main(argv):
     only = None
     if "--only" in argv:
         only = set(argv[argv.index("--only") + 1].split(","))
-    muts, skipped = t_mutants()
+    fixbatch = "--fixbatch" in argv
+    if fixbatch:
+        impl, skipped = t_mutants(prefix="G")
+        muts = {k: v for k, v in impl.items() if k.startswith(FIXBATCH_IMPL)}
+        muts.update(TESTER_MUT)
+        test, bargs = "fixbatch_test.c", ""
+    else:
+        muts, skipped = t_mutants()
+        test, bargs = "probe_test.c", None
     if only:
         muts = {k: v for k, v in muts.items() if k.split("_")[0] in only or k in only}
     ident = host_env.host_identity(True)
@@ -142,7 +176,7 @@ def main(argv):
     try:
         ctl = os.path.join(base, "control")
         make_copy(ctl)
-        res, log = run_cases(ctl, env)
+        res, log = run_cases(ctl, env, test, bargs)
         bad = [l for l in res if l.split()[3] != "PASS"]
         print("%s control: %d RESULT lines, %d not PASS%s" % ("ok      " if res and not bad else "ERROR   ", len(res),
                                                               len(bad), ("; " + log) if log else ""))
@@ -160,7 +194,7 @@ def main(argv):
                 print("ERROR    %s: %s" % (name, err))
                 errors += 1
                 continue
-            res, log = run_cases(d, env)
+            res, log = run_cases(d, env, test, bargs)
             hits = [l for l in res if l.split()[3] != "PASS"]
             caught += bool(hits)
             print("%s %s  (%s%s)" % ("CAUGHT  " if hits else "SURVIVED", name,

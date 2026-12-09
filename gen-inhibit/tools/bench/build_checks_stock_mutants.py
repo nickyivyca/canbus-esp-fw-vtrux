@@ -49,6 +49,17 @@ MUTANTS = [
      "        hits = [x for x in syms if x in defined]", "        hits = []"),
     ("build_output.py", "the boot-enable row never fails",
      "    out.append((REALDASH_ROW, not at,", "    out.append((REALDASH_ROW, True,"),
+    # shared/wican W19's station row (2026-12-09)
+    ("build_output.py", "the station row never fails",
+     "    out.append((STATION_ROW, not wm,", "    out.append((STATION_ROW, True,"),
+    ("build_output.py", "the stored wifi_mode getter's call sites never looked for",
+     "    sites = call_sites(d.stdout, tuple(BUS_STATE_CALLERS) + BUS_STATE_ABSENT + (WIFI_MODE_GETTER,))",
+     "    sites = call_sites(d.stdout, tuple(BUS_STATE_CALLERS) + BUS_STATE_ABSENT)"),
+    # spec 12.4 "The restart guard is linked" (2026-12-09)
+    ("build_output.py", "the restart guard row ignores direct callers of the real function",
+     "    other = sorted(f for f in real if f != RESTART_WRAP)", "    other = []"),
+    ("build_output.py", "the restart guard row ignores the restart paths",
+     "    missing = [f for f in RESTART_PATHS if f not in wrap]", "    missing = []"),
     ("build_output.py", "bus-state callers not checked",
      "            if caller not in allowed:", "            if False:"),
     ("build_output.py", "can_flush_rx / can_send presence not checked",

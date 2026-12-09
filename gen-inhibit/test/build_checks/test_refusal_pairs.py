@@ -74,6 +74,9 @@ ROWS = {
     "WICAN_FEATURE_AUTOPID": (BO.check_no_stock_features,
                               ("no AutoPID feature in the image", "no AutoPID feature in the ELF"), True),
     "WICAN_FEATURE_REALDASH": (BO.check_no_stock_features, (BO.REALDASH_ROW,), False),
+    # shared/wican W19 (tag 2026.12.08.2): the station row counts the stored wifi_mode
+    # getter's call sites, which only this switch adds, so its detail names it
+    "WICAN_FEATURE_STATION": (BO.check_no_stock_features, (BO.STATION_ROW,), True),
     # vtrux/wican's SLCAN command parser (W6): no row of build_output.py's names it, so
     # its rows are its table's rule alone, judged below (known anomaly 8, 2026-10-30).
     "WICAN_SLCAN_COMMANDS": (None, (), False),

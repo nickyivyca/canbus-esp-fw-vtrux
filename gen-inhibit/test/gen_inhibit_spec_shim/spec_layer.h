@@ -125,6 +125,20 @@ int            sl_err_count(void);
 int64_t        sl_err_time(int i);
 uint32_t       sl_tec(void);
 int            sl_recovery_calls(void);
+/* Every twai_stop() ('s') and twai_driver_uninstall() ('u') the device made, with its
+ * virtual time, through two more wraps that pass each call through (2026-12-09, the
+ * fix batch's F5 row). sl_first_stop_after(t): the first at or after t, or -1. */
+int            sl_stop_count(void);
+int64_t        sl_stop_time(int i);
+char           sl_stop_kind(int i);
+int64_t        sl_first_stop_after(int64_t t);
+/* With us > 0, the calling (test) thread's vTaskDelay() runs as ft_run() turns of `us`
+ * rather than one turn of the whole delay (through a wrap of vTaskDelay; 0 turns it off).
+ * gen_inhibit_set_mode() waits for the worker that way, so a busy wait of the worker's
+ * while it waits (spec 8.1 row 6's 1 ms wait) lasts what it asks, to within a turn. While
+ * it is on, the worker's own vTaskDelay(n) lasts n-1 ticks (FreeRTOS's shortest: the next
+ * tick at once), so a tick delay cannot stand in for the row 6 wait. */
+void           sl_fine_setter(int64_t us);
 uint32_t       sl_alerts_enabled(void);
 uint32_t       sl_alerts_delivered(void);   /* every injected alert bit the device read */
 

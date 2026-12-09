@@ -22,6 +22,9 @@
 #include "hal/twai_ll.h"
 
 #include <string.h>
+#include <pthread.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 /* The alert bits the layer causes: the fake raises BUS_ERROR (each error) and
  * BUS_OFF itself, the layer the two TEC thresholds. */
@@ -205,10 +208,13 @@ void sl_step(void)
     if (L.next) L.next();
 }
 
+static int g_nstop;     /* the stop log's length (the log is beside its wraps, below) */
+
 void sl_reset(void (*next)(void))
 {
     memset(&L, 0, sizeof(L));
     memset(&S, 0, sizeof(S));
+    g_nstop = 0;
     S.idx = -1;
     S.removed_at = S.wire_at = -1;
     L.retry_t0 = -1;
@@ -331,6 +337,83 @@ esp_err_t __wrap_twai_initiate_recovery(void)
 {
     L.recovery_calls++;
     return __real_twai_initiate_recovery();
+}
+
+/* The controller's stops and uninstalls, with their virtual times (2026-12-09,
+ * for the fix batch's F5 row: a disarm waits for the frame on the wire). Passed
+ * straight through. Cleared by sl_reset(). */
+#define SL_MAX_STOPS 64
+static int64_t g_stop_t[SL_MAX_STOPS];
+static char    g_stop_kind[SL_MAX_STOPS];
+/* g_nstop is declared above sl_reset(), which clears it */
+
+static void log_stop(char kind)
+{
+    if (g_nstop < SL_MAX_STOPS) { g_stop_t[g_nstop] = ft_now(); g_stop_kind[g_nstop] = kind; g_nstop++; }
+}
+
+esp_err_t __real_twai_stop(void);
+esp_err_t __wrap_twai_stop(void)
+{
+    log_stop('s');
+    return __real_twai_stop();
+}
+
+esp_err_t __real_twai_driver_uninstall(void);
+esp_err_t __wrap_twai_driver_uninstall(void)
+{
+    log_stop('u');
+    return __real_twai_driver_uninstall();
+}
+
+/* THE SETTER'S WAIT IN FINE TURNS (2026-12-09, F5). gen_inhibit_set_mode() waits for the
+ * worker with vTaskDelay(), which the shim turns, on the test thread, into ft_run() of the
+ * whole delay: one turn of 1 ms. A busy wait of the worker's inside that turn (the row 6
+ * wait polls every 2 us) then lasts the whole turn, so the wait could not wait. With
+ * sl_fine_setter(us) on, the test thread's vTaskDelay() runs as turns of `us` instead;
+ * every other call (the worker's, or with it off) is passed through unchanged. */
+static int64_t   g_fine_us;
+static pthread_t g_fine_thread;
+
+void sl_fine_setter(int64_t us)
+{
+    g_fine_us = us;
+    g_fine_thread = pthread_self();
+}
+
+/* AND THE WORKER'S OWN DELAYS AT THEIR SHORTEST, while it is on. On FreeRTOS,
+ * vTaskDelay(n) returns at the n-th tick from the call, and the first tick can come at
+ * once: n ticks are between n-1 and n tick periods. The shim gives them all n. A
+ * vTaskDelay(1) of the worker's between the row 6 wait and the stop (seen on 5fd0b4b1)
+ * then held every stop 1 ms past the frame, so a product without the wait passed. With
+ * the setting on, the worker's delays get n-1 ticks (the next tick at once, the device's
+ * worst phase for this row). */
+void __real_vTaskDelay(TickType_t ticks);
+void __wrap_vTaskDelay(TickType_t ticks)
+{
+    if (g_fine_us > 0 && pthread_equal(pthread_self(), g_fine_thread))
+    {
+        const int64_t end = ft_now() + (int64_t)ticks * 1000;
+        while (ft_now() < end) ft_run(g_fine_us);
+        return;
+    }
+    if (g_fine_us > 0)
+    {
+        __real_vTaskDelay(ticks > 0 ? ticks - 1 : 0);
+        return;
+    }
+    __real_vTaskDelay(ticks);
+}
+
+int     sl_stop_count(void)     { return g_nstop; }
+int64_t sl_stop_time(int i)     { return i >= 0 && i < g_nstop ? g_stop_t[i] : -1; }
+char    sl_stop_kind(int i)     { return i >= 0 && i < g_nstop ? g_stop_kind[i] : 0; }
+
+int64_t sl_first_stop_after(int64_t t)
+{
+    for (int i = 0; i < g_nstop; i++)
+        if (g_stop_t[i] >= t) return g_stop_t[i];
+    return -1;
 }
 
 /* The stuck frame's attempts over the fake's register model (spec_layer.h):

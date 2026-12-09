@@ -7,11 +7,12 @@
 3000 STATE mode=3 live=0 block=no fresh 0x617 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=0 socsince=0
 38000 EV SOC_VALID a=1 b=11 c=0
 38000 STATE mode=3 live=0 block=no fresh 0x617 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=1 socsince=0
-53000 STATE mode=3 live=0 block=no fresh 0x617 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=1 socsince=1
 57000 EV KEY a=1 b=0 c=0
-57000 STATE mode=3 live=0 block=no fresh 0x617 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
-69000 EV INHIBIT_LIVE a=0 b=0 c=0
-69000 STATE mode=3 live=1 block= abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
+57000 STATE mode=3 live=0 block=no fresh 0x617 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=0
+69000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=0
+1504000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
+1504000 EV INHIBIT_LIVE a=0 b=0 c=0
+1504000 STATE mode=3 live=1 block= abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
 167246900 EV KEY a=0 b=0 c=0
 167246900 STATE mode=3 live=1 block= abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=1 socsince=1
 168091900 EV ABORT a=4 b=0 c=0
@@ -25,13 +26,13 @@
 203012000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=0 socsince=0
 203476000 EV SOC_VALID a=1 b=11 c=0
 203476000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=0
-203488000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
-203488000 EV INHIBIT_LIVE a=0 b=0 c=0
-203488000 STATE mode=3 live=1 block= abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
+203845000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
+203845000 EV INHIBIT_LIVE a=0 b=0 c=0
+203845000 STATE mode=3 live=1 block= abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
 220295900 EV KEY a=0 b=0 c=0
 220295900 STATE mode=3 live=1 block= abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=1 socsince=1
 221002000 EV ABORT a=4 b=0 c=0
 221002000 STATE mode=3 live=0 block=latched abort (key-on clears) abort=0x471 stopped while 0x051 still live -- inverter lost latched=1 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=1 socsince=1
 221198900 EV SOC_VALID a=0 b=1088 c=0
 221198900 STATE mode=3 live=0 block=latched abort (key-on clears) abort=0x471 stopped while 0x051 still live -- inverter lost latched=1 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=0 socsince=0
-225187900 FINAL mode=3 live=0 tx_ok=18396 tx_fail=0 other=69903 ctr_ok=22374 ctr_bad=0 rx_gap_n=22374 resp_n=18396 disabled=0 dcode= block=latched abort (key-on clears) abort=0x471 stopped while 0x051 still live -- inverter lost latched=1 soc=2436 shift=0 key=0 socv=0 mainc=14 would_tx=0 emit_refused=0
+225187900 FINAL mode=3 live=0 tx_ok=18216 tx_fail=0 other=69903 ctr_ok=22374 ctr_bad=0 rx_gap_n=22374 resp_n=18216 disabled=0 dcode= block=latched abort (key-on clears) abort=0x471 stopped while 0x051 still live -- inverter lost latched=1 soc=2436 shift=0 key=0 socv=0 mainc=14 would_tx=0 emit_refused=0

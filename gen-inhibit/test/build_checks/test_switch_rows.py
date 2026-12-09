@@ -285,7 +285,7 @@ def stock_checks():
 
     r = rows()
     out.append(("stock_rows: the product shape passes every row", all(ok for ok, _ in r.values())
-                and len(r) == len(BO.STOCK_FEATURES) + 2))
+                and len(r) == len(BO.STOCK_FEATURES) + 3))
     for flag, name, syms, prefixes in BO.STOCK_FEATURES:
         for sym in syms:
             r = rows({sym})
@@ -305,6 +305,51 @@ def stock_checks():
         out.append(("stock_rows: ... and the bus-state row", r[BO.BUS_STATE_ROW][0] is False))
     out.append(("stock_rows: the boot-enable row is the name vtrux/wican's table gives RealDash",
                 BO.REALDASH_ROW == "no boot-time bus enable at start-up"))
+    # shared/wican W19 (2026-12-09): every caller of the stored wifi_mode's getter fails the
+    # station row, naming the caller and the switch; the static Wi-Fi start inlined into
+    # wican_start counts as much as the Wi-Fi start itself
+    for caller in ("wican_wifi_start", "wican_start", "app_main"):
+        sites = dict(PRODUCT_SITES, **{BO.WIFI_MODE_GETTER: {caller: 1}})
+        r = rows(sites=sites)
+        out.append(("stock_rows: %s calling %s fails the station row, naming it and the switch"
+                    % (caller, BO.WIFI_MODE_GETTER),
+                    r[BO.STATION_ROW][0] is False and caller in r[BO.STATION_ROW][1]
+                    and "WICAN_FEATURE_STATION" in r[BO.STATION_ROW][1]
+                    and sum(1 for ok, _ in r.values() if not ok) == 1))
+    out.append(("stock_rows: the station row passes with the getter defined but never called",
+                rows({BO.WIFI_MODE_GETTER}, dict(PRODUCT_SITES, **{BO.WIFI_MODE_GETTER: {}}))[BO.STATION_ROW][0]
+                is True))
+    out.append(("stock_rows: the station row is the name vtrux/wican's table gives WICAN_FEATURE_STATION",
+                BO.STATION_ROW == "the Wi-Fi start reads no stored wifi_mode"))
+    s = BO.call_sites("42000100 <wican_start>:\n42000104:\tjal\tra,42000500 <config_server_get_wifi_mode>\n"
+                      "42000500 <config_server_get_wifi_mode>:\n42000504:\tret\n", (BO.WIFI_MODE_GETTER,))
+    out.append(("call_sites: the getter's call from wican_start is found", s[BO.WIFI_MODE_GETTER] == {"wican_start": 1}))
+
+    # spec 12.4 "The restart guard is linked" (2026-12-09): the shape of b4700450's man ELF passes
+    guard_sites = {BO.RESTART_REAL: {BO.RESTART_WRAP: 1},
+                   BO.RESTART_WRAP: {"call_start_cpu0": 1, "esp_restart": 1, "panic_restart": 1}}
+    guard_def = {BO.RESTART_WRAP, BO.RESTART_REAL, "esp_restart", "panic_restart"}
+    n, ok, det = BO.restart_guard_row(guard_def, guard_sites)
+    out.append(("restart guard: the linked shape passes, and the row has the spec row's name",
+                ok is True and n == "the restart guard is linked"))
+    n, ok, det = BO.restart_guard_row(guard_def - {BO.RESTART_WRAP}, guard_sites)
+    out.append(("restart guard: no wrapper defined fails", ok is False and BO.RESTART_WRAP in det))
+    unwrapped = {BO.RESTART_REAL: {"call_start_cpu0": 1, "esp_restart": 1, "panic_restart": 1}, BO.RESTART_WRAP: {}}
+    n, ok, det = BO.restart_guard_row({BO.RESTART_REAL, "esp_restart", "panic_restart"}, unwrapped)
+    out.append(("restart guard: an image without the wrap (the real function called directly) fails",
+                ok is False and "esp_restart" in det))
+    for extra in ("esp_restart", "panic_restart", "my_reset"):
+        s2 = {BO.RESTART_REAL: {BO.RESTART_WRAP: 1, extra: 1}, BO.RESTART_WRAP: guard_sites[BO.RESTART_WRAP]}
+        n, ok, det = BO.restart_guard_row(guard_def, s2)
+        out.append(("restart guard: %s calling the real function too fails, naming it" % extra,
+                    ok is False and extra in det))
+    for gone in BO.RESTART_PATHS:
+        s2 = {BO.RESTART_REAL: {BO.RESTART_WRAP: 1},
+              BO.RESTART_WRAP: {k: 1 for k in guard_sites[BO.RESTART_WRAP] if k != gone}}
+        n, ok, det = BO.restart_guard_row(guard_def, s2)
+        out.append(("restart guard: %s not calling the wrapper fails, naming it" % gone, ok is False and gone in det))
+    n, ok, det = BO.restart_guard_row(guard_def, {BO.RESTART_REAL: {}, BO.RESTART_WRAP: guard_sites[BO.RESTART_WRAP]})
+    out.append(("restart guard: a wrapper that never calls the real function fails", ok is False))
     # the OTA handler's begin hook may tear the bus down, never bring it up; and since the
     # web server's move to vtrux/web_ota (2026-12-05) the upload handler itself is no
     # longer an allowed caller: its teardown goes through the hook

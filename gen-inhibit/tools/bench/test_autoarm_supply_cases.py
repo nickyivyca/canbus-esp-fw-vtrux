@@ -209,6 +209,10 @@ MUTANTS = [
     ("OUT0", 'if not power_on and s.get("out0_epoch") is None:', 'if False:'),
     ("found all", 'and p.get("replayed_found") == p.get("replayed_frames"))', ')'),
     ("boot", 'if rec.get("boot_epoch") is None:', 'if False:'),
+    # A4 (2026-12-09)
+    ("A4 counters", '            elif d != 0:', '            elif False:'),
+    ("A4 rollback", '        bad.append("after the reboot the page reads %s, not %s: rolled back"', '        (lambda *x: None)("after the reboot the page reads %s, not %s: rolled back"'),
+    ("A4 image", '        bad.append("the page after reads %s, not the uploaded image %s"', '        (lambda *x: None)("the page after reads %s, not the uploaded image %s"'),
     ("A1 live", '    if case in ("A1", "A1r"):\n        if live is None:', '    if case in ("A1", "A1r"):\n        if False:'),
     ("A1 cond 9", '        if gl != "as specified":\n            bad.append("condition 9: %s" % gl)\n        rec_txt = "OUT1->boot',
      '        rec_txt = "OUT1->boot'),
@@ -230,6 +234,49 @@ MUTANTS = [
     ("B verdict", 'if not v.startswith("as specified"):', 'if False:'),
     ("refusal", 'return 3 if refused else', 'return 0 if refused else'),
 ]
+
+
+def a4_checks():
+    """A4's judges (2026-12-09) on made-up records, through the module under test (TARGET)."""
+    import importlib.util
+    import gzip
+    spec = importlib.util.spec_from_file_location("as_under_test", TARGET)
+    M = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(M)
+    sha = "ab" * 32
+    rd = lambda t, live, sk=0, sw=0, mi=0, ov=0, ab="": (t, 1000, 3, live, "" if live else "x", "SW", ab, sk, sw, mi, ov)  # noqa: E731
+    good_rec = {"boot_epoch": 100.0, "live_wire": 102.0, "live_from_first_frame_s": 8.0, "boot_to_live_s": 1.9,
+                "golive_verdict": "as specified", "build_after": {"elf_sha256": sha},
+                "reads": [rd(104.0, True), rd(110.0, True), rd(130.0, True)]}
+    ok, d = M.a4_ota(good_rec, sha)
+    check("A4 OTA: live after the boot, counters flat, the uploaded image -> PASS", ok, d)
+    for label, change in (("never live", {"live_wire": None, "live_from_first_frame_s": None}),
+                          ("condition 9 failed", {"golive_verdict": "NOT as specified: stale"}),
+                          ("another image after (the upload did not take)", {"build_after": {"elf_sha256": "cd" * 32}}),
+                          ("no boot", {"boot_epoch": None})):
+        r = dict(good_rec, **change)
+        check("A4 OTA: %s -> FAIL" % label, not M.a4_ota(r, sha)[0], M.a4_ota(r, sha)[1])
+    for i, label in ((7, "a late skip"), (8, "a withdrawn skip"), (9, "rx_missed"), (10, "rx_overrun")):
+        last = list(rd(130.0, True))
+        last[i] = 1
+        r = dict(good_rec, reads=[rd(104.0, True), tuple(last)])
+        check("A4 OTA: %s rising after live -> FAIL" % label, not M.a4_ota(r, sha)[0], M.a4_ota(r, sha)[1])
+    r = dict(good_rec, reads=[rd(104.0, True), rd(110.0, False, ab="3 inhibit frames skipped within 1 s")])
+    check("A4 OTA: an abort (trip 7) after live -> FAIL", not M.a4_ota(r, sha)[0], M.a4_ota(r, sha)[1])
+    reb = {"boot_epoch": 210.0, "ota": {"start": 208.0}, "post_to_boot_s": 2.3, "build_after": {"elf_sha256": sha},
+           "first_read": [211.0, 900, 3, False, "", "SW"]}
+    check("A4 reboot: a new boot after the POST, same image -> PASS", M.a4_reboot(reb, sha)[0], M.a4_reboot(reb, sha)[1])
+    check("A4 reboot: rolled back (another image) -> FAIL", not M.a4_reboot(dict(reb, build_after={"elf_sha256": "cd" * 32}), sha)[0])
+    check("A4 reboot: no boot after the POST -> FAIL", not M.a4_reboot(dict(reb, boot_epoch=207.0), sha)[0])
+    d = gi_paths.scratch("test_autoarm_a4")
+    try:
+        img = os.path.join(d, "img.bin")
+        with open(img, "wb") as fh:
+            fh.write(bytes(0xB0) + bytes.fromhex(sha) + bytes(16))
+        check("image_sha: the 32 bytes at 0xB0", M.image_sha(img) == sha, M.image_sha(img))
+        check("image_sha: no file -> None", M.image_sha(os.path.join(d, "none.bin")) is None)
+    finally:
+        gi_paths.remove_tree(d)
 
 
 def mutants():
@@ -258,5 +305,6 @@ if __name__ == "__main__":
     if "--mutants" in sys.argv:
         sys.exit(mutants())
     suite()
+    a4_checks()
     print("\n%s" % ("all ok" if not FAILS else "%d FAILED: %s" % (len(FAILS), ", ".join(FAILS))))
     sys.exit(1 if FAILS else 0)

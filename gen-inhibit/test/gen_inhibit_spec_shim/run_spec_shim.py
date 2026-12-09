@@ -6,7 +6,8 @@ build_id_test, the rows "0x7F3 carries the build id" (host half) and "the page
 names the binary", into build_id.txt; its RESULT lines join the summary. Since
 2026-11-23 also probe_judge_test (probe_judge_test.txt) and probe_test (probe.txt):
 spec 7 trip 7, "What the device can see of lateness", and spec 11's probe on the same
-path; their RESULT lines join the summary too.
+path; their RESULT lines join the summary too. Since 2026-12-09 also fixbatch_test
+(fixbatch.txt): the gate review fix batch's F5, F3 and F4 rows (its header).
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437]                       (on madhouse-debian: the run that counts)
@@ -225,13 +226,30 @@ def main():
     if not pres:
         fails.append("no RESULT line from probe_test: the build or the run failed")
     res += pres
-    bad = [r for r in res if len(r) < 4 or r[3] != "PASS"]
+
+    # Since 2026-12-09: the gate review fix batch's F5, F3 and F4 rows (fixbatch_test.c).
+    work = host_env.scratch_dir("spec_shim_run")
+    ft = host_env.build_path(os.path.join(work, "fixbatch_test"), a.local)
+    rc, out = build('cd "%s" && NN_TEST=fixbatch_test.c bash build.sh "%s" 2>&1 | grep -ci error; for c in $("%s"); '
+                    'do echo "=== $c"; timeout 600 "%s" $c; echo "=== rc $?"; done; rm -f "%s"'
+                    % (here, ft, ft, ft, ft))
+    try:
+        os.rmdir(work)
+    except OSError:
+        pass
+    open(os.path.join(a.out, "fixbatch.txt"), "w", encoding="utf-8", newline="\n").write(out)
+    fres = [l.split(" ", 4) for l in out.splitlines() if l.startswith("RESULT ")]
+    if not fres:
+        fails.append("no RESULT line from fixbatch_test: the build or the run failed")
+    res += fres
+    bad =[r for r in res if len(r) < 4 or r[3] != "PASS"]
     if bad:
         fails.append("%d RESULT line(s) not PASS" % len(bad))
     cases = sorted({r[1] for r in res})
 
     summary = ["spec 12.4 'a bus with no other node, emulated', and '0x7F3 carries the build id' (host half) "
-               "with 'the page names the binary', and spec 7 trip 7 / spec 11 (probe_test), run %s" % ident["started"],
+               "with 'the page names the binary', spec 7 trip 7 / spec 11 (probe_test), and the fix batch's F5, F3 and "
+               "F4 rows (fixbatch_test), run %s" % ident["started"],
                "head %s; main/ tree %s; %s's %s; main_is_base %s; modified: %s" % (
                    ident["head"][:12], ident["main_tree"][:12], a.base, ident["base_main_tree"][:12],
                    ident["main_is_base"], ident["modified"] or "nothing"),
