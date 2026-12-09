@@ -11,15 +11,19 @@ with AddressSanitizer against stand-ins for the HTTP server, the queue, the
 log and esp_timer, and run on these frames:
   1. 65 bytes, the receive buffer's whole payload (types.h): queued once,
      with its length, its bytes and the websocket channel.
-  2. 66 bytes: not queued, and the handler returns ESP_OK.
+  2. 66 bytes: not queued, nothing allocated, the payload not read, and the
+     handler returns ESP_FAIL, so the HTTP server closes the connection (the
+     unread payload is still on the socket; gen-inhibit reviewer,
+     2026-12-08).
   3. 4600 bytes, about the size that reached twai_port's state in
-     gen-inhibit's image (VALIDATION W18): not queued. Without the check the
+     gen-inhibit's image (VALIDATION W18): the same. Without the check the
      copy runs past the handler's static buffer, and AddressSanitizer stops
      the run.
-  4. a 10-byte frame after the drops: queued, so the connection still works.
+  4. a 10-byte frame after the drops, as on a new connection: queued.
   5. the log: drops at 1 s, 2 s and 7 s give two warning lines, at 1 s and
      7 s ("at most once in 5 s").
-LeakSanitizer also checks that a dropped frame's buffer is freed.
+calloc is counted through a stand-in, and LeakSanitizer checks that nothing
+the handler allocates is left behind.
 
 --mutants is its can-fail: each edit in MUTANTS, made to a copy of
 config_server.c, must fail the run on the copy, and the unmutated copy must
@@ -96,11 +100,17 @@ static int g_logs;
 #define ESP_LOGI(tag, fmt, ...) do { } while (0)
 #define TAG "config_server"
 
+static int g_allocs;
+static void *counted_calloc(size_t n, size_t size) { g_allocs++; return calloc(n, size); }
+#define calloc counted_calloc
+
 static size_t g_frame_len;
+static int g_payload_reads;
 static esp_err_t httpd_ws_recv_frame(httpd_req_t *req, httpd_ws_frame_t *pkt, size_t max_len)
 {
     (void)req;
     if (max_len == 0) { pkt->len = g_frame_len; return ESP_OK; }
+    g_payload_reads++;
     for (size_t i = 0; i < pkt->len && i < max_len; i++) pkt->payload[i] = (uint8_t)(0x30 + i % 64);
     return ESP_OK;
 }
@@ -147,14 +157,23 @@ int main(void)
     CHECK(g_last.usLen == 65 && same && g_last.dev_channel == DEV_WIFI_WS,
           "it carries its length, its bytes and the websocket channel (len=%d)", g_last.usLen);
 
+    int allocs = g_allocs, reads = g_payload_reads;
     g_now = 1000000;
     r = send_frame(66);
-    CHECK(r == ESP_OK && g_queued == 1, "a 66-byte frame is not queued (r=%d, queued=%d)", r, g_queued);
+    CHECK(r == ESP_FAIL && g_queued == 1,
+          "a 66-byte frame is not queued and closes the connection (r=%d, queued=%d)", r, g_queued);
+    CHECK(g_allocs == allocs && g_payload_reads == reads,
+          "nothing is allocated and the payload is not read for it (allocs +%d, reads +%d)",
+          g_allocs - allocs, g_payload_reads - reads);
     CHECK(g_logs == 1, "the drop is logged (logs=%d)", g_logs);
 
     g_now = 2000000;
     r = send_frame(4600);
-    CHECK(r == ESP_OK && g_queued == 1, "a 4600-byte frame is not queued (r=%d, queued=%d)", r, g_queued);
+    CHECK(r == ESP_FAIL && g_queued == 1,
+          "a 4600-byte frame is not queued and closes the connection (r=%d, queued=%d)", r, g_queued);
+    CHECK(g_allocs == allocs && g_payload_reads == reads,
+          "nothing is allocated and the payload is not read for it (allocs +%d, reads +%d)",
+          g_allocs - allocs, g_payload_reads - reads);
     CHECK(g_logs == 1, "a second drop 1 s later is not logged (logs=%d)", g_logs);
 
     g_now = 2500000;
@@ -164,7 +183,7 @@ int main(void)
 
     g_now = 7000001;
     r = send_frame(100);
-    CHECK(r == ESP_OK && g_queued == 2, "a 100-byte frame at 7 s is not queued (queued=%d)", g_queued);
+    CHECK(r == ESP_FAIL && g_queued == 2, "a 100-byte frame at 7 s is not queued (queued=%d)", g_queued);
     CHECK(g_logs == 2, "a drop more than 5 s after the last logged one is logged (logs=%d)", g_logs);
 
     printf("RESULT: %s\n", g_fail ? "FAIL" : "PASS");
@@ -199,8 +218,10 @@ MUTANTS = [
      "        if (1)\n"),
     ("a drop never logged", "            s_last_ws_drop_log = now_us;\n            ESP_LOGW(",
      "            s_last_ws_drop_log = now_us;\n            if (0) ESP_LOGW("),
-    ("the dropped frame's buffer not freed", "        free(buf);\n        return ESP_OK;\n    }\n    memcpy(",
-     "        return ESP_OK;\n    }\n    memcpy("),
+    ("the connection kept open", "        return ESP_FAIL;\n    }\n\n    if (ws_pkt.len)\n",
+     "        return ESP_OK;\n    }\n\n    if (ws_pkt.len)\n"),
+    ("the frame allocated before it is dropped", "        return ESP_FAIL;\n    }\n\n    if (ws_pkt.len)\n",
+     "        buf = calloc(1, ws_pkt.len + 1);\n        free(buf);\n        return ESP_FAIL;\n    }\n\n    if (ws_pkt.len)\n"),
 ]
 
 
