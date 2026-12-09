@@ -17,6 +17,7 @@
     "frealdash": {"WICAN_FEATURE_REALDASH": "ON"},
     "fall": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON", "WICAN_FEATURE_AUTOPID": "ON", "WICAN_FEATURE_REALDASH": "ON"},
     "fslcan": {"WICAN_SLCAN_COMMANDS": "ON"},
+    "fstation": {"WICAN_FEATURE_STATION": "ON"},
     "s3probe": {"TWAI_PORT_S3_PROBE": "1"},
     "forcefb": {"TWAI_PORT_FORCE_FALLBACK": "1"}
   }
