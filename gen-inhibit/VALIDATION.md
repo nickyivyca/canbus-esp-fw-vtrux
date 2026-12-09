@@ -155,8 +155,23 @@ missing.
 - **A brown-out reset is not a software restart:** added 2026-12-08 (user,
   Q39). The gate review of 2026-12-08 (finding F8) read that the brown-out
   handler resets the chip through the ROM directly, without the restart
-  guard. A slow sag is not measured; the tester's brown-out measurement on
-  2bb236c4 (Q40, user, 2026-12-08) is pending.
+  guard. The tester's brown-out measurement on 2bb236c4 (Q40, user,
+  2026-12-08; reverse-it `runs/brownout_20261208.md`, tool
+  `gen-inhibit/tools/bench/brownout_sag.py` at gen-inhibit/main `25e10584`),
+  with the device live in INHIBIT on the replay:
+  - 5 slow sags (0.1 V steps of 1.78 s from 12 V): the chip reset at
+    5.8-6.4 V at the supply output; `reset_reason` read POWERON every time,
+    never BROWNOUT;
+  - the witness saw 0 error frames in 358,740 frames, none within 2 s of a
+    reset, and 0 device frames from each reset to the step back to 12 V;
+    after each boot, mode 0 and no device `0x051` or diag;
+  - at 5.8-5.9 V the chip reset 7 or 8 times in a 5 s hold;
+  - 16 dips to 6.6-10 V for 0.27 s and 1.0 s: 15 stayed live with every
+    `0x051` answered; one 6.6 V, 1.0 s dip reset (POWERON), and its repeat
+    did not.
+  So on this unit a sag reaches the chip as a power-on reset, not as a
+  brown-out reset. Limits: one board, one supply; the voltage is the supply
+  output, read once per step.
 - **Status:** validated.
 
 ### OBSERVE is silent in hardware
@@ -379,6 +394,17 @@ has no VCM and no inverter:
   gen-inhibit's build: `shared/wican` W7 (user, 2026-11-07) registers them
   only with AutoPID on, which gen-inhibit leaves off (3.2), so 12.4's row
   checks that each answers 404 in every mode instead of 403.
+- **Item 3, writes after an arm and before going live:** added 2026-12-08
+  (user, Q43). The gate review of 2026-12-08 (finding F4) found that an
+  auto-arm build arms inside `gen_inhibit_init()`, before `wican_start()`,
+  and that two flash writes come after it: the health gate's mark-valid on
+  the first boot after an OTA (`shared/web_ota` `ota_health.c`; its
+  rollback write on failure), and the radio calibration store
+  (`wifi_network.c`). The mark-valid cannot move before the reboot: only
+  the new image, after it has run, can show it works. So the writes are
+  allowed while armed and not live, and gate condition 10 holds the device
+  back from going live until they are done. A normal boot has neither
+  write, so it goes live as before.
 - **Item 4, diag placement.** Changed 2026-09-26 (user). This item
   previously added "and if no inhibit completion has been observed for 1 s
   the normal cadence resumes". **That 1 s fallback is withdrawn**, and the
@@ -802,6 +828,8 @@ catches a silent VCM first.
     first close, and on those days not at all.
 - **Condition 2's SoC test:** added 2026-12-08 (user, F7); see 6.2, "The
   gate tests the latest reading".
+- **Condition 10, the boot's flash writes:** added 2026-12-08 (user, Q43);
+  see 5.1, "Item 3, writes after an arm and before going live".
 - **Condition 5 and resets:** review A2, accepted 2026-09-24.
 - **Status:** validated.
 
@@ -1308,6 +1336,10 @@ was read as a logger on the truck dropping frames).
   Q41). The gate's SoC test (spec 7 condition 2) needs its own reason on the
   wire; value 9 widens to cover the BMS wake guard. An appended value bumps
   the schema (`diag/wican_diag_schema.md`, "Versions").
+- **Schema 11, `diag_arm_block` 17 `boot_writes`:** user, 2026-12-08 (Q43),
+  for spec 7 condition 10. Schema 10 was in no build; it is still a version
+  of its own, because each schema version has one layout hash in the DBC's
+  history.
 - **Status:** validated.
 
 ## 11. Control surface
