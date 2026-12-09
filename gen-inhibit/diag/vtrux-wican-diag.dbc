@@ -79,13 +79,13 @@ BA_DEF_ SG_ "RenamedFrom" STRING ;
 BA_DEF_DEF_ "DiagSchemaVersion" 0;
 BA_DEF_DEF_ "DiagSchemaHash" "";
 BA_DEF_DEF_ "RenamedFrom" "";
-BA_ "DiagSchemaVersion" 10;
-BA_ "DiagSchemaHash" "2dcb8da0f6851e4c";
+BA_ "DiagSchemaVersion" 11;
+BA_ "DiagSchemaHash" "4f96b855daab3019";
 BA_ "RenamedFrom" SG_ 2033 diag_reserved_b1 "diag_fw_ver";
 BA_ "RenamedFrom" SG_ 2035 diag_reserved16 "diag_fw_ver16";
 
 VAL_ 2033 diag_mode 0 "OFF" 1 "OBSERVE" 2 "RESPOND" 3 "INHIBIT" 4 "PASSIVE";
 VAL_ 2040 diag_abort_reason 0 "none" 1 "tx_failed" 2 "vcm_fault" 3 "bus_lost" 4 "inverter_lost" 5 "engine_turning" 6 "error_rate" 7 "stale_soc" 8 "stale_contactor" 9 "stale_fault" 10 "stale_shift" 11 "stale_rpm" 12 "short_vcm_frame" 13 "tx_not_queued" 14 "tx_late_retired_2026_09_27" 15 "skips_3_in_1s";
-VAL_ 2040 diag_arm_block 0 "none" 1 "not_armed" 2 "gate_not_evaluated" 3 "no_fresh_cmd" 4 "vcm_fault" 5 "gen_running" 6 "vcm_req_engine" 7 "vcm_torque" 8 "shutdown_cmd" 9 "no_soc_valid" 10 "contactors_open" 11 "no_fresh_fault" 12 "no_fresh_shift" 13 "disabled" 14 "aborted" 15 "rx_not_drained" 16 "soc_low";
+VAL_ 2040 diag_arm_block 0 "none" 1 "not_armed" 2 "gate_not_evaluated" 3 "no_fresh_cmd" 4 "vcm_fault" 5 "gen_running" 6 "vcm_req_engine" 7 "vcm_torque" 8 "shutdown_cmd" 9 "no_soc_valid" 10 "contactors_open" 11 "no_fresh_fault" 12 "no_fresh_shift" 13 "disabled" 14 "aborted" 15 "rx_not_drained" 16 "soc_low" 17 "boot_writes";
 VAL_ 2033 diag_disable_reason 0 "none" 1 "m_mode" 2 "low_soc";
 VAL_ 2033 diag_shift_pos 0 "Park" 1 "Reverse" 2 "Neutral" 3 "Drive" 4 "Manual_generator_mode" 255 "unseen";

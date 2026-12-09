@@ -379,6 +379,17 @@ has no VCM and no inverter:
   gen-inhibit's build: `shared/wican` W7 (user, 2026-11-07) registers them
   only with AutoPID on, which gen-inhibit leaves off (3.2), so 12.4's row
   checks that each answers 404 in every mode instead of 403.
+- **Item 3, writes after an arm and before going live:** added 2026-12-08
+  (user, Q43). The gate review of 2026-12-08 (finding F4) found that an
+  auto-arm build arms inside `gen_inhibit_init()`, before `wican_start()`,
+  and that two flash writes come after it: the health gate's mark-valid on
+  the first boot after an OTA (`shared/web_ota` `ota_health.c`; its
+  rollback write on failure), and the radio calibration store
+  (`wifi_network.c`). The mark-valid cannot move before the reboot: only
+  the new image, after it has run, can show it works. So the writes are
+  allowed while armed and not live, and gate condition 10 holds the device
+  back from going live until they are done. A normal boot has neither
+  write, so it goes live as before.
 - **Item 4, diag placement.** Changed 2026-09-26 (user). This item
   previously added "and if no inhibit completion has been observed for 1 s
   the normal cadence resumes". **That 1 s fallback is withdrawn**, and the
@@ -802,6 +813,8 @@ catches a silent VCM first.
     first close, and on those days not at all.
 - **Condition 2's SoC test:** added 2026-12-08 (user, F7); see 6.2, "The
   gate tests the latest reading".
+- **Condition 10, the boot's flash writes:** added 2026-12-08 (user, Q43);
+  see 5.1, "Item 3, writes after an arm and before going live".
 - **Condition 5 and resets:** review A2, accepted 2026-09-24.
 - **Status:** validated.
 
@@ -1308,6 +1321,10 @@ was read as a logger on the truck dropping frames).
   Q41). The gate's SoC test (spec 7 condition 2) needs its own reason on the
   wire; value 9 widens to cover the BMS wake guard. An appended value bumps
   the schema (`diag/wican_diag_schema.md`, "Versions").
+- **Schema 11, `diag_arm_block` 17 `boot_writes`:** user, 2026-12-08 (Q43),
+  for spec 7 condition 10. Schema 10 was in no build; it is still a version
+  of its own, because each schema version has one layout hash in the DBC's
+  history.
 - **Status:** validated.
 
 ## 11. Control surface
