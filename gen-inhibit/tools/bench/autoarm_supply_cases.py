@@ -42,6 +42,22 @@ Cases (--case):
       5.7 s), the output off at 27 s for 2 s; 2 runs. Each passes on --expect-no-live's
       verdict (armed, mode 3, after the boot; never inhibit_live; 0 device 0x051 after the
       boot by provenance) with every frame found and a new boot seen.
+  A4  the boot's flash writes come before going live (spec 12.4 row added 2026-12-08, user, Q43;
+      5.1 item 3, 7 condition 10; bench clause (a), the gen-inhibit reviewer's reading of
+      2026-12-09): scottsvalley_armable_300s.log, 70 s; the device disarmed, then the auto-arm
+      image itself uploaded by OTA 5 s into the replay (--ota-at, --disarm-first), so its next
+      boot is the first boot after an OTA load, armed by the build, with the contactors closed
+      and the replay running. Then a /system_reboot cycle (A1r's) on the same image. 2 runs.
+      The OTA cycle passes when: a boot is seen; the device goes live after it; condition 9
+      holds; the page after reads the uploaded image (elf_sha256); and over the page's reads
+      from the first live one to the end, no skip (skips_late, skips_withdrawn not rising), no
+      abort (trip 7 or any other), rx_overrun and rx_missed not rising. The reboot cycle passes
+      when a new boot is seen after the POST and the page still reads the uploaded image: a
+      pending image that the health gate did not mark valid rolls back at that boot (9.1), so
+      this stands for "VALID" and "no roll back" (the page has no image-state field). Recorded,
+      not judged: diag_arm_block on every 0x7F8 on the wire from the boot to live (17 is not
+      expected here: the wake guard's 9 outlasts the mark; "17 until valid" is host only), the
+      page's arm_block reads, boot -> live. Needs --bin, the image uploaded (wican_autoarm).
 Every cycle also needs the supply's own steps to have gone through (no error).
 
 A supply refusal in a cycle (its exit 3) stops the case: it is reported to the runner by the
@@ -72,7 +88,101 @@ CASES = {
            "offsets": [-3, -1, 0, 1, 3, 6, 7, 9], "resolved": 2, "tries": 4},
     "B": {"capture": "runs/truck_passive2.log", "seconds": 70,
           "runs": [["--power-cut-at", "27", "--off-s", "2", "--expect-no-live"]] * 2},
+    # A4 (2026-12-09): each run an OTA cycle then a reboot cycle; {bin} is --bin
+    "A4": {"capture": "runs/scottsvalley_armable_300s.log", "seconds": 70,
+           "runs": [["--ota-at", "5", "--disarm-first", "--bin", "{bin}"], ["--reboot-at", "20"]] * 2},
 }
+DIAG_IDS = (0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9)
+APP_ELF_SHA_OFF = 0xB0           # esp_app_desc_t.app_elf_sha256 in the image (shared/tools R1)
+
+
+def image_sha(path):
+    """The ELF SHA-256 the image embeds, hex, or None."""
+    try:
+        with open(path, "rb") as fh:
+            fh.seek(APP_ELF_SHA_OFF)
+            b = fh.read(32)
+    except OSError:
+        return None
+    return b.hex() if len(b) == 32 else None
+
+
+def arm_blocks(witness_gz, t0, t1):
+    """[(t - t0, diag_arm_block)] for every 0x7F8 in the witness log (autoarm_boot_to_live's
+    "(t) can0 ID#DATA" lines, wire clock) in [t0, t1), decoded by name through gi_diag on the
+    schema the log's own schema pages state."""
+    import gzip
+    import gi_diag
+    frames = []
+    with gzip.open(witness_gz, "rt") as fh:
+        for ln in fh:
+            try:
+                ts, _bus, f = ln.split()
+                i, d = f.split("#")
+                frames.append((float(ts.strip("()")), int(i, 16), d))
+            except ValueError:
+                continue
+    frames = [x for x in frames if x[1] in DIAG_IDS]
+    pages, _dec = gi_diag.decode_pages(frames, None, decode_choices=False)
+    return [(round(t - t0, 3), int(pg["diag_arm_block"])) for t, i, pg in pages
+            if i == 0x7F8 and pg and t0 <= t < t1]
+
+
+def a4_ota(rec, sha):
+    """(ok, detail) for A4's OTA cycle."""
+    bad = []
+    boot = rec.get("boot_epoch")
+    if boot is None:
+        bad.append("no boot seen")
+    live = rec.get("live_from_first_frame_s")
+    if live is None or rec.get("live_wire") is None:
+        bad.append("never live after the boot")
+    gl = rec.get("golive_verdict") or ""
+    if gl != "as specified":
+        bad.append("condition 9: %s" % gl)
+    after = ((rec.get("build_after") or {}).get("elf_sha256") or "").lower()
+    if not sha or after != sha:
+        bad.append("the page after reads %s, not the uploaded image %s" % (after[:8] or None, (sha or "")[:8]))
+    reads = [r for r in rec.get("reads") or [] if r and r[1] is not None]
+    lv = [r for r in reads if r[3]]
+    if live is not None and not lv:
+        bad.append("no page read while live")
+    if lv:
+        r0, r1 = lv[0], reads[-1]
+
+        def rise(i):
+            a, b = (r0[i] if len(r0) > i else None), (r1[i] if len(r1) > i else None)
+            return None if a is None or b is None else b - a
+        for i, name in ((7, "skips_late"), (8, "skips_withdrawn"), (9, "rx_missed"), (10, "rx_overrun")):
+            d = rise(i)
+            if d is None:
+                bad.append("%s not read" % name)
+            elif d != 0:
+                bad.append("%s rose by %s after going live" % (name, d))
+        ab = [r[6] for r in reads if r[0] >= r0[0] and r[6]]
+        if ab:
+            bad.append("abort after going live: %s" % ab[0])
+        if not r1[3]:
+            bad.append("not live at the last page read")
+    return not bad, "boot->live %s s, live at %s s on the wire" % (rec.get("boot_to_live_s"), live) \
+        if not bad else "; ".join(bad)
+
+
+def a4_reboot(rec, sha):
+    """(ok, detail) for A4's reboot cycle: a new boot after the POST, on the uploaded image."""
+    bad = []
+    post, boot = (rec.get("ota") or {}).get("start"), rec.get("boot_epoch")
+    if boot is None:
+        bad.append("no boot seen")
+    elif post is None or boot <= post:
+        bad.append("no boot after the /system_reboot")
+    after = ((rec.get("build_after") or {}).get("elf_sha256") or "").lower()
+    if not sha or after != sha:
+        bad.append("after the reboot the page reads %s, not %s: rolled back" % (after[:8] or None, (sha or "")[:8]))
+    rr = (rec.get("first_read") or [None] * 6)[5]
+    return not bad, ("POST->boot %s s, reset reason %s, still %s" % (rec.get("post_to_boot_s"), rr, sha[:8])
+                     if not bad else "; ".join(bad))
+
 WROTE = re.compile(r"wrote (\S+\.json)\s*$", re.M)
 
 
@@ -191,17 +301,24 @@ def main(argv=None):
     ap.add_argument("--out-dir", default=os.environ.get("GI_RUNS_DIR"))
     ap.add_argument("--gap-s", type=float, default=5.0)
     ap.add_argument("--cycle-timeout", type=float, default=300.0)
+    ap.add_argument("--bin", default=None, help="A4: the image uploaded (the auto-arm image)")
     a = ap.parse_args(argv)
     if not a.out_dir:
         print("REFUSED: no --out-dir and no GI_RUNS_DIR")
         return 2
+    sha = None
+    if a.case == "A4":
+        sha = image_sha(a.bin) if a.bin else None
+        if not sha:
+            print("REFUSED: A4 needs --bin, an image with an embedded ELF SHA-256")
+            return 2
     os.makedirs(a.out_dir, exist_ok=True)
     c = CASES[a.case]
     rows, refused = [], None
     if "offsets" in c:
         plan = [(str(o), ["--power-on-at", str(o)]) for o in c["offsets"]]
     else:
-        plan = [(str(k + 1), args) for k, args in enumerate(c["runs"])]
+        plan = [(str(k + 1), [x.replace("{bin}", a.bin or "") for x in args]) for k, args in enumerate(c["runs"])]
     for n, (label, args) in enumerate(plan):
         tries = c.get("tries", 1)
         need = c.get("resolved", 1)
@@ -227,8 +344,23 @@ def main(argv=None):
                                  (rec.get("provenance") or {}).get("replayed_found"),
                                  (rec.get("provenance") or {}).get("replayed_frames"))})
                 continue
-            ok, detail = judge(a.case, rec)
-            rows.append({"name": name, "ok": ok, "record": os.path.basename(path), "detail": detail})
+            extra = {}
+            if a.case == "A4" and "--ota-at" in args:
+                ok, detail = a4_ota(rec, sha)
+                try:
+                    b0, l0 = rec.get("boot_wire"), rec.get("live_wire")
+                    extra["arm_block_on_wire"] = arm_blocks(os.path.join(a.out_dir, rec["witness_raw"]), b0,
+                                                            l0 if l0 else b0 + 30.0) if b0 else None
+                except Exception as e:      # noqa: BLE001  recorded, not judged
+                    extra["arm_block_on_wire"] = "not decoded: %s: %s" % (type(e).__name__, e)
+                extra["arm_block_page"] = [r[4] for r in rec.get("reads") or [] if r and not r[3]][:20]
+                name += " (OTA, first boot)"
+            elif a.case == "A4":
+                ok, detail = a4_reboot(rec, sha)
+                name += " (reboot)"
+            else:
+                ok, detail = judge(a.case, rec)
+            rows.append(dict({"name": name, "ok": ok, "record": os.path.basename(path), "detail": detail}, **extra))
             got += 1
             if got >= need:
                 break

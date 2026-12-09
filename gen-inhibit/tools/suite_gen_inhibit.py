@@ -1101,6 +1101,13 @@ def suite(settings):
             # F4 (gen-inhibit reviewer, 2026-11-26; tester, 2026-11-27): RESPOND's receive loss over
             # time from the mode POST, into live traffic. A measurement, so no judge: the arms pass on
             # their exit, the desk step on the profile's (1 when it counts a record out).
+            # B28 (spec 12.4 "A disarm waits for the frame on the wire", bench half; added 2026-12-08, user,
+            # F5; tester, 2026-12-09): repeated disarms from live INHIBIT on the replay, 0 witness error
+            # frames; disarm_wire_bench.py, judged on its exit
+            chk("B28", "baseline_b_hand.sh", ["B28"], None, ["B28_disarm_wire_bench.txt"], 1800),
+            # B29 (spec 12.4 "The bus settings are fixed", bench half; added 2026-12-08, user, Q39; the config
+            # round trip as the user ruled Q45, 2026-12-09): bus_settings_bench.py, judged on its exit
+            chk("B29", "baseline_b_hand.sh", ["B29"], None, ["B29_bus_settings_bench.txt"], 1800),
             chk("F4arms", "baseline_b_hand.sh", ["F4"], None, timeout=3600),
             desk("F4", "F4", ["man_app/F4arms"], None, ["F4_respond_entry_profile.txt", "F4_mode_entry_analysis.txt"]),
         ]),
@@ -1160,11 +1167,17 @@ def suite(settings):
         # bench supply's output off and on itself (DEVICES-SPEC K8, supply "cycles"), judged on its exit.
         # A1r (gen-inhibit reviewer, 2026-12-01): A1's restart figure, a /system_reboot in place of the
         # power-on, so the output stays on at the setpoint in force (supply "keep").
+        # A4 (2026-12-09; the gen-inhibit reviewer's reading of the F4 row's bench clause): the first boot
+        # after an OTA load of the auto-arm image into the replay goes live with no skip, trip 7 or
+        # overrun, and a reboot keeps the image (marked valid, no roll back); supply "keep".
         Group("autoarm", needs_lock=True, image=["wican_autoarm", "x2_app"], checks=[
             chk(cid, "baseline_b_hand.sh", [cid], None, ["%s_autoarm_supply_cases.txt" % cid, "%s_summary.json" % cid],
                 t, "wican_autoarm", supply=sup)
             for cid, t, sup in (("A1", 1800, "cycles"), ("A1r", 1800, "keep"), ("A2", 1200, "cycles"),
-                                ("A3", 3600, "cycles"), ("B", 1200, "cycles"))]),
+                                ("A3", 3600, "cycles"), ("B", 1200, "cycles"),
+                                # A4 (spec 12.4 "The boot's flash writes come before going live", bench
+                                # clause (a); 2026-12-09): an OTA of the image itself, then a reboot
+                                ("A4", 2400, "keep"))]),
         # C1r (the auto-arm supply batch, gen-inhibit reviewer, 2026-11-30): upload_cut_probe.py's kill kind,
         # the rehearsal of spec 12.4's "a power cut during an OTA upload" (not a spec row; user, 2026-11-30:
         # a rehearsal for our own testing, because the USB recovery is not set up yet). wican_rt is

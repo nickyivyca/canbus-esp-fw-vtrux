@@ -198,6 +198,20 @@ def main():
          A.restart_verdict("VOID: never live", None, [(7.741, 70.0)], None, 7.741, 7.0, 70.0).startswith("as specified")),
         ("restart: never live, booted 3 s before key-on, 7.7 s open -> NOT",
          A.restart_verdict("VOID: never live", None, [(7.741, 70.0)], None, 7.741, -3.0, 70.0).startswith("NOT")),
+        # spec 6.2's wake guard (2026-12-09): the gate can pass no earlier than the first 0x411 after
+        # the boot + 1.5 s, so an open span shorter than that from the wake is no fail
+        ("restart: never live, 2.0 s open after the boot but the wake at 6.0 s leaves 0.2 s -> as specified",
+         A.restart_verdict("VOID: never live", None, [(7.741, 70.0)], None, 7.741, 5.741, 70.0, 6.0)
+         .startswith("as specified")),
+        ("restart: never live, the wake at the boot leaves 2.0 - 1.5 = 0.5 s -> as specified",
+         A.restart_verdict("VOID: never live", None, [(7.741, 70.0)], None, 7.741, 5.741, 70.0, 5.741)
+         .startswith("as specified")),
+        ("restart: never live, the wake guard ends 3 s before the window -> NOT",
+         A.restart_verdict("VOID: never live", None, [(7.741, 70.0)], None, 7.741, 3.0, 70.0, 3.2)
+         .startswith("NOT")),
+        ("restart: no wake given -> the boot as before (2.0 s open -> NOT)",
+         A.restart_verdict("VOID: never live", None, [(7.741, 70.0)], None, 7.741, 5.741, 70.0)
+         .startswith("NOT")),
     ]
     checks += [
         ("send_summary: none failed", A.send_summary([]) == {"send_failures": 0, "first_send_failure_s": None}),

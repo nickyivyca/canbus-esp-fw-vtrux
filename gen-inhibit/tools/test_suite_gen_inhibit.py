@@ -486,14 +486,15 @@ def test_suites(settings, shas):
           (SG.WICAN_BUILDS.get("wican_autoarm"), bench.idle_safe_images))
     aa = [gg for gg in bench.groups if gg.name == "autoarm"]
     aac = {c.id: c for gg in aa for c in gg.checks}
-    check("bench: autoarm holds the lock on wican_autoarm and x2_app, with A1, A1r, A2, A3 and B in that order",
+    check("bench: autoarm holds the lock on wican_autoarm and x2_app, with A1, A1r, A2, A3, B and A4 in that order",
           aa and aa[0].needs_lock and aa[0].image_list == ["wican_autoarm", "x2_app"]
-          and [c.id for c in aa[0].checks] == ["A1", "A1r", "A2", "A3", "B"], aa and [c.id for c in aa[0].checks])
+          and [c.id for c in aa[0].checks] == ["A1", "A1r", "A2", "A3", "B", "A4"], aa and [c.id for c in aa[0].checks])
     # A1r (gen-inhibit reviewer, 2026-12-01): the restart beside A1 keeps the output on
-    check("bench: each autoarm check is baseline_b_hand.sh's step of its name, supply cycles (A1r keep), judged on "
-          "its exit, its two outputs declared, its power line naming the auto-arm image",
-          len(aac) == 5 and all(c.argv[1].endswith("/baseline_b_hand.sh") and c.argv[2:] == [i]
-                                and c.supply == ("keep" if i == "A1r" else "cycles")
+    # A4 (2026-12-09): an OTA of the image and a reboot, so the output stays on as A1r's
+    check("bench: each autoarm check is baseline_b_hand.sh's step of its name, supply cycles (A1r, A4 keep), "
+          "judged on its exit, its two outputs declared, its power line naming the auto-arm image",
+          len(aac) == 6 and all(c.argv[1].endswith("/baseline_b_hand.sh") and c.argv[2:] == [i]
+                                and c.supply == ("keep" if i in ("A1r", "A4") else "cycles")
                                 and c.judge.__name__ == "exit_code_judge"
                                 and {"%s_autoarm_supply_cases.txt" % i, "%s_summary.json" % i} <= set(c.outputs)
                                 and " autoarm " in c.env.get("GI_PW_IMAGE", "") for i, c in aac.items()),
@@ -510,6 +511,17 @@ def test_suites(settings, shas):
           names[-2:] == ["autoarm", "upload_cut"], names[-3:])
     check("bench: B27's skip names the user's ruling of 2026-11-30 (no WiCAN USB, option (a))",
           "2026-11-30" in SG.B27_SKIP and "option (a)" in SG.B27_SKIP, SG.B27_SKIP)
+    b28 = [c for g in bench.groups for c in g.checks if c.id == "B28"]
+    check("bench: B28 (F5's bench half, 2026-12-09) is in man_app: baseline_b_hand.sh B28, judged on its exit, "
+          "its output declared",
+          len(b28) == 1 and b28[0].argv[2:] == ["B28"] and b28[0].judge.__name__ == "exit_code_judge"
+          and "B28_disarm_wire_bench.txt" in b28[0].outputs
+          and any(c is b28[0] for g in bench.groups if g.name == "man_app" for c in g.checks), b28)
+    b29 = [c for g in bench.groups for c in g.checks if c.id == "B29"]
+    check("bench: B29 (F3/F6's bench half, 2026-12-09) is in man_app: baseline_b_hand.sh B29, judged on its exit",
+          len(b29) == 1 and b29[0].argv[2:] == ["B29"] and b29[0].judge.__name__ == "exit_code_judge"
+          and "B29_bus_settings_bench.txt" in b29[0].outputs
+          and any(c is b29[0] for g in bench.groups if g.name == "man_app" for c in g.checks), b29)
     b21 = [c for g in bench.groups for c in g.checks if c.id == "B21"]
     check("bench: B21's image is the man variant's, {gi_images}/build/man/<its file>",
           b21 and b21[0].argv[2] == "{gi_images}/build/man/wican-fw_obd_t.bin", b21 and b21[0].argv)

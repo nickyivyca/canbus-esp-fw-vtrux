@@ -148,6 +148,24 @@ for s in "$@"; do
       GI_RUNS_DIR=$D $PY -B $A/unacked_bench.py ${GI_F5_PLAN:+--plan "$GI_F5_PLAN"} \
         > "$D/F5_unacked_bench.txt" 2>&1; F5_RC=$?; echo "F5 exit $F5_RC"
       red "$D/F5_unacked_bench.txt" ;;
+    A4)   # spec 12.4 "the boot's flash writes come before going live", bench clause (a) (2026-12-09): the
+          # auto-arm image uploaded by OTA into the replay, then a reboot on it; autoarm_supply_cases.py, its exit
+      [ -n "$W" ] || { echo "A4 needs GI_IMAGES"; exit 2; }
+      M=$(ls "$W"/build/autoarm/wican-fw_obd_*auto*.bin 2>/dev/null)
+      [ "$(echo $M | wc -w)" = 1 ] || { echo "A4: not one auto-arm image in $W/build/autoarm: $M"; exit 2; }
+      $PY -B $A/autoarm_supply_cases.py --case A4 --bin "$M" --power "$PW_APP" --out-dir "$D" \
+        > "$D/A4_autoarm_supply_cases.txt" 2>&1; rc=$?; echo "A4 exit $rc"
+      red "$D/A4_autoarm_supply_cases.txt"
+      [ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;
+    B28)  # spec 12.4 "a disarm waits for the frame on the wire", bench half (2026-12-09): repeated disarms from
+          # live INHIBIT on the replay, 0 witness error frames; disarm_wire_bench.py, judged on its exit
+      $PY -B $A/disarm_wire_bench.py --out "$D" --cycles "${GI_B28_CYCLES:-30}" \
+        > "$D/B28_disarm_wire_bench.txt" 2>&1; B28_RC=$?; echo "B28 exit $B28_RC"
+      red "$D/B28_disarm_wire_bench.txt" ;;
+    B29)  # spec 12.4 "the bus settings are fixed", bench half (2026-12-09; the config round trip as the user
+          # ruled Q45): stored 250K, silent, APStation; hotspot up, 500 kbit/s normal, listen-only OBSERVE; restored
+      $PY -B $A/bus_settings_bench.py --out "$D" > "$D/B29_bus_settings_bench.txt" 2>&1; B29_RC=$?; echo "B29 exit $B29_RC"
+      red "$D/B29_bus_settings_bench.txt" ;;
     A1|A1r|A2|A3|B)   # autoarm_supply_cases.py (2026-11-30; A1r 2026-12-01): the auto-arm image's power cases; no judge, its exit is the script's
       $PY -B $A/autoarm_supply_cases.py --case "$s" --power "$PW_APP" --out-dir "$D" \
         > "$D/${s}_autoarm_supply_cases.txt" 2>&1; rc=$?; echo "$s exit $rc"
@@ -172,5 +190,7 @@ done
 echo "== $(date +%H:%M:%S) done"
 [ "$ARMS_FAILED" -eq 0 ] || { echo "$ARMS_FAILED B2 or F4 arm(s) exited non-zero"; exit 1; }
 [ "${F5_RC:-0}" -eq 0 ] || { echo "F5 exited $F5_RC"; exit "$F5_RC"; }
+[ "${B28_RC:-0}" -eq 0 ] || { echo "B28 exited $B28_RC"; exit "$B28_RC"; }
+[ "${B29_RC:-0}" -eq 0 ] || { echo "B29 exited $B29_RC"; exit "$B29_RC"; }
 [ "$CUT_FAILED" -eq 0 ] || { echo "$CUT_FAILED upload cut run(s) exited non-zero"; exit 1; }
 [ "${CASE_RC:-0}" -eq 0 ] || { echo "an auto-arm supply case exited $CASE_RC"; exit "$CASE_RC"; }
