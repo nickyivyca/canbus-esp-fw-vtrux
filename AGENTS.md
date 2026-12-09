@@ -274,6 +274,20 @@ for a session to type into its own input.
 
 The procedure, and the rules for the two messages, are in the skill.
 
+### Long commands run in the background
+
+If a command can take more than a minute, start it with the Bash tool's
+`run_in_background`. This covers builds, test suites, mutant runs, manifest
+checks and harness runs. A foreground run blocks the session and the user's
+chat until it ends (user, 2026-12-09).
+- A heavy job still goes in its slice (see "Parallel work", point 1):
+  background the `systemd-run --user --scope` command itself.
+- Read the output when the completion notice comes. Do not poll it in a
+  loop: the notice wakes the session.
+- While it runs, do other work that does not need its result.
+- The exception is the self-compact tool, which runs in the foreground (see
+  its skill).
+
 ### Pausing
 
 To wait for a fixed time, run `bash session_pause.sh <seconds>` at the repo
