@@ -163,14 +163,25 @@ def t1():
     e, e8, e9 = real.get(7), real.get(8), real.get(9)
     # Schema 9 since gen-inhibit/main d2902fbf (stage (b) batch 2, 2026-11-23): the hand-kept
     # revision retired, 0x7F1 B1 and 0x7F3 B4-B5 renamed diag_reserved_b1 and diag_reserved16.
+    # Schemas 10 (24a81a0a, in no build) and 11 (2e113ec7, at HEAD) since the gate review fix batch
+    # (2026-12-08): diag_arm_block 16 soc_low and 17 boot_writes, no field moved.
+    e10, e11 = real.get(10), real.get(11)
     check("1 the real repo: schema 7 at 9c54669, hash 7af6adef1d948197; schema 8 at 50f4f63, hash "
-          "00401e953c405902; schema 9 at d2902fb, hash 0c2c4b82529f74e1, at HEAD",
+          "00401e953c405902; schema 9 at d2902fb, hash 0c2c4b82529f74e1; schema 10 at 24a81a0, hash "
+          "2dcb8da0f6851e4c; schema 11 at 2e113ec, hash 4f96b855daab3019, at HEAD",
           lambda: (sorted(real.entries), e.commit[:7], e.hash, e8.commit[:7], e8.hash, e9.commit[:7], e9.hash,
-                   real.head_version) ==
-          ([7, 8, 9], "9c54669", "7af6adef1d948197", "50f4f63", "00401e953c405902", "d2902fb",
-           "0c2c4b82529f74e1", 9),
+                   e10.commit[:7], e10.hash, e11.commit[:7], e11.hash, real.head_version) ==
+          ([7, 8, 9, 10, 11], "9c54669", "7af6adef1d948197", "50f4f63", "00401e953c405902", "d2902fb",
+           "0c2c4b82529f74e1", "24a81a0", "2dcb8da0f6851e4c", "2e113ec", "4f96b855daab3019", 11),
           (sorted(real.entries), e.commit[:7], e.hash, e8.commit[:7], e8.hash, e9.commit[:7], e9.hash,
            real.head_version))
+    check("1 schema 11 names diag_arm_block 16 soc_low and 17 boot_writes; schema 9 has neither",
+          lambda: (lambda c11, c9: (c11.get(16), c11.get(17), 16 in c9, 17 in c9))(
+              {int(k): str(v) for k, v in e11.db.get_message_by_frame_id(0x7F8)
+               .get_signal_by_name("diag_arm_block").choices.items()},
+              {int(k): str(v) for k, v in e9.db.get_message_by_frame_id(0x7F8)
+               .get_signal_by_name("diag_arm_block").choices.items()})
+          == ("soc_low", "boot_writes", False, False))
     check("1 the real repo's renames: diag_fw_ver and diag_fw_ver16 are diag_reserved_b1 and diag_reserved16",
           lambda: {k: v for k, v in real.renames().items() if k.startswith("diag_fw_ver")} ==
           {"diag_fw_ver": "diag_reserved_b1", "diag_fw_ver16": "diag_reserved16"}, real.renames())

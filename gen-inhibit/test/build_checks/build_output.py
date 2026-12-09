@@ -973,6 +973,18 @@ REALDASH_ROW = "no boot-time bus enable at start-up"
 # boot branches were in app_main; since, they are in wican_start(). The row's name
 # is the one vtrux/wican's switch table names for WICAN_FEATURE_REALDASH.
 STARTUP = ("app_main", "wican_init", "wican_start")
+STATION_ROW = "the Wi-Fi start reads no stored wifi_mode"
+# shared/wican W19 (tag 2026.12.08.2), spec 8: "wifi_mode stays AP, permanently, whatever
+# the stored wifi_mode says" (2026-12-08, user, Q39). With WICAN_FEATURE_STATION off the
+# Wi-Fi start (wican.c's static wican_wifi_start) asks for the access point only; on, it
+# reads the stored wifi_mode through config_server_get_wifi_mode(). No source file leaves
+# the build and vtrux/web_ota keeps its station code, so no string or symbol marks the
+# switch: the row counts the getter's call sites in the ELF, from every function, because
+# the static Wi-Fi start may be inlined into its caller (gen-inhibit reviewer, 2026-12-09:
+# every call site, not one function name). The row's name is the one vtrux/wican's switch
+# table names for WICAN_FEATURE_STATION. In the 2026.12.08.2 tree the getter's only caller
+# is the Wi-Fi start.
+WIFI_MODE_GETTER = "config_server_get_wifi_mode"
 BUS_STATE_ROW = "bus state changed only by gen_inhibit and the OTA handler (ELF call sites)"
 # Spec 3.2: in every mode only gen_inhibit and the OTA handler bring the bus up or
 # down or flush it, and the OTA handler takes it only through the worker (8.1 rows 4
@@ -1048,8 +1060,8 @@ def stock_image_rows(img):
 
 def stock_rows(defined, sites):
     """[(row, ok, detail)] for the stock-feature rows, from the ELF's defined
-    symbols and its call sites (call_sites over can_enable, can_disable and the
-    absent ones). Pure, so it is tested without a build."""
+    symbols and its call sites (call_sites over can_enable, can_disable, the
+    absent ones and WIFI_MODE_GETTER). Pure, so it is tested without a build."""
     out = []
     for flag, name, syms, prefixes in STOCK_FEATURES:
         hits = [x for x in syms if x in defined]
@@ -1059,6 +1071,13 @@ def stock_rows(defined, sites):
                                  flag) if hits else "none of %s's %d symbols%s are defined"
                     % (flag, len(syms), (" or %s* names" % "/".join(prefixes)) if prefixes else "")))
     at = {f: k for f, k in sites.get("can_enable", {}).items() if f in STARTUP}
+    wm = sites.get(WIFI_MODE_GETTER, {})
+    out.append((STATION_ROW, not wm,
+                "%s call%s %s (%s) -- the stored wifi_mode is read: built with WICAN_FEATURE_STATION, a "
+                "stock feature off in this product" % (" and ".join(sorted(wm)), "s" if len(wm) == 1 else "",
+                                                       WIFI_MODE_GETTER,
+                                                       ", ".join("%d in %s" % (wm[f], f) for f in sorted(wm)))
+                if wm else "no function calls %s" % WIFI_MODE_GETTER))
     out.append((REALDASH_ROW, not at,
                 "%s call%s can_enable (%s) -- a boot-time bus enable (the RealDash, MQTT, ELM327 "
                 "or AutoPID boot branch)" % (" and ".join(sorted(at)), "s" if len(at) == 1 else "",
@@ -1099,7 +1118,7 @@ def check_no_stock_features(path):
     if img is not None:
         for n, ok, detail in stock_image_rows(img):
             row(n, ok, detail)
-    names = [r[1] for r in STOCK_FEATURES] + [REALDASH_ROW, BUS_STATE_ROW]
+    names = [r[1] for r in STOCK_FEATURES] + [STATION_ROW, REALDASH_ROW, BUS_STATE_ROW]
     elf = os.path.splitext(path)[0] + ".elf"
     if not os.path.exists(elf):
         for n in names:
@@ -1117,9 +1136,68 @@ def check_no_stock_features(path):
             row(n, None, "nm exit %d / objdump exit %d on %s" % (r.returncode, d.returncode,
                 os.path.basename(elf)), ref_missing=True)
         return
-    sites = call_sites(d.stdout, tuple(BUS_STATE_CALLERS) + BUS_STATE_ABSENT)
+    sites = call_sites(d.stdout, tuple(BUS_STATE_CALLERS) + BUS_STATE_ABSENT + (WIFI_MODE_GETTER,))
     for n, ok, detail in stock_rows(defined_symbols(r.stdout), sites):
         row(n, ok, detail)
+
+
+RESTART_GUARD_ROW = "the restart guard is linked"
+# Spec 12.4 row "The restart guard is linked" (added 2026-12-08, user, Q39; spec 3, "No
+# restart leaves the controller on the bus"): the image links the wrapper that every
+# software restart passes through. The wrapper is shared/restart_guard's (its SPEC G2):
+# a link-time wrap of esp_restart_noos(), set by the component itself, so every caller in
+# esp_system reaches __wrap_esp_restart_noos and only the wrapper reaches the real
+# function. Judged from the ELF: the wrapper is defined, nothing but the wrapper calls
+# esp_restart_noos, and the software restart (esp_restart) and the crash restart
+# (panic_restart) both call the wrapper. On b4700450's man image the wrapper's callers
+# were call_start_cpu0, esp_restart and panic_restart, and esp_restart_noos's only caller
+# the wrapper (tester's objdump, 2026-12-09).
+RESTART_WRAP = "__wrap_esp_restart_noos"
+RESTART_REAL = "esp_restart_noos"
+RESTART_PATHS = ("esp_restart", "panic_restart")
+
+
+def restart_guard_row(defined, sites):
+    """(row, ok, detail) for the restart guard row, from the ELF's defined symbols and
+    call_sites over RESTART_REAL and RESTART_WRAP. Pure, so it is tested without a build."""
+    bad = []
+    if RESTART_WRAP not in defined:
+        bad.append("%s is not defined (the wrap is not on the link)" % RESTART_WRAP)
+    real = sites.get(RESTART_REAL, {})
+    other = sorted(f for f in real if f != RESTART_WRAP)
+    if other:
+        bad.append("%s is called from %s, not only through the wrapper" % (RESTART_REAL, ", ".join(other)))
+    if RESTART_WRAP not in real:
+        bad.append("the wrapper does not call the real %s" % RESTART_REAL)
+    wrap = sites.get(RESTART_WRAP, {})
+    missing = [f for f in RESTART_PATHS if f not in wrap]
+    if missing:
+        bad.append("%s do%s not call the wrapper" % (" and ".join(missing), "es" if len(missing) == 1 else ""))
+    if bad:
+        return RESTART_GUARD_ROW, False, "; ".join(bad)
+    return RESTART_GUARD_ROW, True, "%s called from %s; %s only from the wrapper" % (
+        RESTART_WRAP, ", ".join(sorted(wrap)), RESTART_REAL)
+
+
+def check_restart_guard_linked(path):
+    """Spec 12.4 "The restart guard is linked" (build check): restart_guard_row on the
+    ELF beside the image."""
+    elf = os.path.splitext(path)[0] + ".elf"
+    if not os.path.exists(elf):
+        row(RESTART_GUARD_ROW, None, "no ELF beside the image, so the check has no reference", ref_missing=True)
+        return
+    tools, why = _elf_tools()
+    if tools is None:
+        row(RESTART_GUARD_ROW, None, why, ref_missing=True)
+        return
+    r = subprocess.run((tools[0], "--defined-only", elf), capture_output=True, text=True)
+    d = subprocess.run((tools[1], "-d", "--no-show-raw-insn", elf), capture_output=True, text=True)
+    if r.returncode != 0 or d.returncode != 0 or not d.stdout:
+        row(RESTART_GUARD_ROW, None, "nm exit %d / objdump exit %d on %s"
+            % (r.returncode, d.returncode, os.path.basename(elf)), ref_missing=True)
+        return
+    n, ok, detail = restart_guard_row(defined_symbols(r.stdout), call_sites(d.stdout, (RESTART_REAL, RESTART_WRAP)))
+    row(n, ok, detail)
 
 
 def check_switches_classified(build_dir=None):
@@ -1980,6 +2058,7 @@ def main():
         check_no_instrument(b)
         check_not_rollback_rehearsal(b)
         check_no_restart_test(b)
+        check_restart_guard_linked(b)
         check_no_stock_features(b)
         check_prod_record(b, args.records)
     else:
@@ -1993,8 +2072,10 @@ def main():
             row(n, None, "no image to inspect", ref_missing=True)
         for _f, n, _s, _p in STOCK_FEATURES:
             row(n, None, "no image to inspect", ref_missing=True)
+        row(STATION_ROW, None, "no image to inspect", ref_missing=True)
         row(REALDASH_ROW, None, "no image to inspect", ref_missing=True)
         row(BUS_STATE_ROW, None, "no image to inspect", ref_missing=True)
+        row(RESTART_GUARD_ROW, None, "no image to inspect", ref_missing=True)
         row("prod-build record present", None,
             "no image to inspect", ref_missing=True)
     check_test_only_refused(b)

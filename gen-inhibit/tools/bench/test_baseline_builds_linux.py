@@ -193,8 +193,9 @@ def cases(d):
     import baseline_builds as B
     with open(REAL_VARIANTS, encoding="utf-8") as f:
         real = list(json.load(f)["variants"])
-    # 17 since the implementor's s3probe and forcefb (twai_port pin 2026.12.04.4, 2026-12-04)
-    check("names: the real vtrux_build.json was read (17 variants)", len(real) == 17, real)
+    # 17 since the implementor's s3probe and forcefb (twai_port pin 2026.12.04.4, 2026-12-04);
+    # 18 since fstation (shared/wican W19's ON image, gen-inhibit/main b25fe99a, 2026-12-09)
+    check("names: the real vtrux_build.json was read (18 variants)", len(real) == 18, real)
     sb = suite_builds()
     check("--bench: exactly the bench suite's WiCAN images, in order", sb is not None and list(B.BENCH) == sb,
           (B.BENCH, sb))

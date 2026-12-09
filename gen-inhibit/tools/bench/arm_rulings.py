@@ -174,12 +174,17 @@ def gate_spans(frames, t0, t1, decode):
 # tell), "unread" (no answered page read while it held).
 BLOCK_NONE, BLOCK_WIRE, BLOCK_STATE, BLOCK_OTHER, BLOCK_UNREAD = "none", "wire", "state 7-9", "other", "unread"
 BLOCK_DEVICE = (BLOCK_NONE, BLOCK_WIRE)
+# Diag schema 11 (2026-12-08, user): 16 "SoC below 21 %" is spec 7 condition 2's reading of
+# 0x411 on the wire, so a wire condition, as 9 and 10 are; 17 "boot flash writes pending" is
+# condition 10, the device's own boot state, so a state, as 15 (condition 9) is (gen-inhibit
+# tester, 2026-12-09; put to the gen-inhibit reviewer with the fix-batch report).
 WIRE_BLOCKS = ("no fresh 0x051", "vcm fault active", "generator running", "vcm requesting engine",
                "vcm commanding torque", "soc not yet valid", "main contactors not closed",
-               "no fresh 0x617", "no fresh 0x639")
-STATE_BLOCKS = ("vcm commanding 0x10", "latched disable", "latched abort", "receive queue not drained")
-WIRE_NUMBERS = (3, 4, 5, 6, 7, 9, 10, 11, 12)
-STATE_NUMBERS = (8, 13, 14, 15)
+               "no fresh 0x617", "no fresh 0x639", "soc below 21")
+STATE_BLOCKS = ("vcm commanding 0x10", "latched disable", "latched abort", "receive queue not drained",
+                "boot flash writes pending")
+WIRE_NUMBERS = (3, 4, 5, 6, 7, 9, 10, 11, 12, 16)
+STATE_NUMBERS = (8, 13, 14, 15, 17)
 
 
 def block_class(snap):
