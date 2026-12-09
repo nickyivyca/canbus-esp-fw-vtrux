@@ -145,6 +145,15 @@ static void traffic(const uint8_t *key, int64_t us)
     while (ft_now() < end) round_of(key, 1500);
 }
 
+/*
+ * How long the interlock set runs after an arm before a case expects the device
+ * live. Spec 6.2 (added 2026-12-08, user, Q41): an 0x411 counts only from 1.5 s
+ * after the BMS wakes, and the first 0x411 after the arm is the wake here (the
+ * user accepted that every arm from mode 0 takes at least 1.5 s to go live). So
+ * 2.5 s; 1.5 s until the fix batch.
+ */
+#define GO_LIVE_US (2500 * MS)
+
 static int diag_on_wire(void)
 {
     return ft_wire_count_id(0x7F1) + ft_wire_count_id(0x7F2) + ft_wire_count_id(0x7F3) + ft_wire_count_id(0x7F8);
@@ -158,7 +167,8 @@ static void setup(void)
     sl_reset(NULL);
     ml_clear();
     gen_inhibit_port_register();
-    gen_inhibit_init(CAN_500K, 0);
+    gen_inhibit_init();                   /* the fixed 500 kbit/s, normal mode (spec 3.2) */
+    gen_inhibit_radio_started();          /* as main.c once wican_start() returns (spec 7 condition 10) */
     ft_start_worker();
     ft_run(1000);
 }
@@ -178,7 +188,7 @@ static void teardown(void)
 static bool live_and_answered(const char *cs, int64_t *t_last, int *sent_after_answer)
 {
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
-    traffic(KEY_ON, 1500 * MS);
+    traffic(KEY_ON, GO_LIVE_US);
     if (getenv("NN_PAGE")) printf("PAGE %s\n", page());
     if (!is_live(page()))
     {
@@ -537,7 +547,7 @@ static void answer_case(void)
     char reason[160] = "", bal_first[160] = "", eq_first[160] = "";
     setup();
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
-    traffic(KEY_ON, 1500 * MS);
+    traffic(KEY_ON, GO_LIVE_US);
     if (!is_live(page()))
     {
         nn_verdict_t v = { "VOID", "never went live on the interlock set" };
@@ -700,7 +710,7 @@ static bool live_and_stuck(const char *cs, int64_t active_us, int64_t passive_us
                            int64_t *t_last)
 {
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
-    traffic(KEY_ON, 1500 * MS);
+    traffic(KEY_ON, GO_LIVE_US);
     if (!is_live(page()))
     {
         nn_verdict_t v = { "VOID", "never went live on the interlock set" };

@@ -192,7 +192,8 @@ static void run_case(const case_t *c)
     sl_reset(NULL);
     ml_clear();
     gen_inhibit_port_register();          /* port 0, as app_main sets it up (spec 3.3) */
-    gen_inhibit_init(CAN_500K, 0);
+    gen_inhibit_init();                   /* the fixed 500 kbit/s, normal mode (spec 3.2) */
+    gen_inhibit_radio_started();          /* as main.c once wican_start() returns (spec 7 condition 10) */
     ft_start_worker();
     ft_run(1000);
     if (c->respond)
@@ -213,7 +214,9 @@ static void run_case(const case_t *c)
     else
     {
         gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
-        traffic(1500 * MS);
+        /* 2.5 s (1.5 s until the fix batch): spec 6.2's BMS wake guard (Q41) lets no
+         * 0x411 count until 1.5 s after the first one, which comes after the arm */
+        traffic(2500 * MS);
         if (!strstr(page(), "\"inhibit_live\":true")) void_(&o, "never went live on the interlock set");
         ft_run(2000);
         ft_deliver(0x617, FLT, 8);        /* the last answer seen, nothing waiting */

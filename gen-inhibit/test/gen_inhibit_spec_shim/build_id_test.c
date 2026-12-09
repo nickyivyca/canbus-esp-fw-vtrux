@@ -12,7 +12,8 @@
  *     wire are hash[3], hash[2], hash[1], hash[0], and the value printed %08x
  *     reads as the hash's first four bytes in order;
  *   - spec 10: the schema states itself in 0x7F3 B6 (diag_schema_ver_build): 8
- *     until 2026-11-23, 9 since stage (b) batch 2 (DIAG_SCHEMA below);
+ *     until 2026-11-23, 9 since stage (b) batch 2, 11 since the gate review fix
+ *     batch, 2026-12-08 (DIAG_SCHEMA below; schema 10 was in no build);
  *   - spec 10, schema 9: B4-B5, diag_fw_ver16 through schema 8, are reserved and
  *     sent 0 (the "reserved" result);
  *   - spec 11 / 12.4: the page's elf_sha256 is the image hash, and its first four
@@ -31,8 +32,8 @@
 #include "can.h"
 #include "spec_layer.h"
 
-/* The schema the DBC at gen-inhibit/main d2902fbf states (DiagSchemaVersion 9). */
-#define DIAG_SCHEMA 9
+/* The schema the DBC at gen-inhibit/main 2e113ec7 states (DiagSchemaVersion 11). */
+#define DIAG_SCHEMA 11
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -90,7 +91,8 @@ int main(int argc, char **argv)
     ft_reset();
     sl_reset(NULL);
     gen_inhibit_port_register();        /* port 0, as app_main sets it up (spec 3.3, port step 1b) */
-    gen_inhibit_init(CAN_500K, 0);
+    gen_inhibit_init();                   /* the fixed 500 kbit/s, normal mode (spec 3.2) */
+    gen_inhibit_radio_started();          /* as main.c once wican_start() returns (spec 7 condition 10) */
     ft_start_worker();
     ft_run(1000);
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
