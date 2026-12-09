@@ -114,6 +114,33 @@ static esp_reset_reason_t g_reset_reason = ESP_RST_POWERON;
 esp_reset_reason_t esp_reset_reason(void) { return g_reset_reason; }
 void ft_set_reset_reason(esp_reset_reason_t r) { g_reset_reason = r; }
 
+/*
+ * Spec 7 condition 10's image state (9.1; user 2026-12-08, Q43): what
+ * esp_ota_get_state_partition() answers for the running image. VALID unless a
+ * case stages another; like the reset reason it is not cleared by ft_reset(),
+ * so a case that changes it puts it back.
+ */
+static esp_ota_img_states_t g_image_state = ESP_OTA_IMG_VALID;
+static const esp_partition_t g_running_partition;
+
+const esp_partition_t *esp_ota_get_running_partition(void)
+{
+    return &g_running_partition;
+}
+
+esp_err_t esp_ota_get_state_partition(const esp_partition_t *partition,
+                                      esp_ota_img_states_t *ota_state)
+{
+    if (partition == NULL || ota_state == NULL)
+    {
+        return ESP_ERR_INVALID_ARG;
+    }
+    *ota_state = g_image_state;
+    return ESP_OK;
+}
+
+void ft_set_image_state(esp_ota_img_states_t s) { g_image_state = s; }
+
 /* -------------------------------------------------------------- logging -- */
 
 #define LOGMAX 512

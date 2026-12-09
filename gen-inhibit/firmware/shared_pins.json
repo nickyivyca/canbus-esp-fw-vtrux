@@ -10,33 +10,33 @@
     "digest": "015f29014c6c460626114a1ff13e406f75c4918ef9253d2c2757f5aec66cf1f1"
   },
   "shared/twai_port": {
-    "tag": "2026.12.06",
-    "commit": "f913ec2864bb9667b69e6097e5c298f943fecb7b",
+    "tag": "2026.12.08.2",
+    "commit": "ce17d4bb926df7fc7a9455203cd96571cedd6c15",
     "digest": "ceb51c7b9c8aa9d31bb4c341f3391a0dccbbe453d71869484d13a68433b7745f"
   },
   "shared/can_port": {
-    "tag": "2026.12.06",
-    "commit": "f913ec2864bb9667b69e6097e5c298f943fecb7b",
+    "tag": "2026.12.08.2",
+    "commit": "ce17d4bb926df7fc7a9455203cd96571cedd6c15",
     "digest": "9d74e6c4dcd6a0c31409c7f1c355c62700e6666c0f325f7fd2ea03c638826e9d"
   },
   "shared/boards/wican_v3": {
-    "tag": "2026.12.06",
-    "commit": "f913ec2864bb9667b69e6097e5c298f943fecb7b",
+    "tag": "2026.12.08.2",
+    "commit": "ce17d4bb926df7fc7a9455203cd96571cedd6c15",
     "digest": "8e20e00c13a7c06c772518929e39d30f8d0742abecb9bb5c47176de6b1973446"
   },
   "shared/wican": {
-    "tag": "2026.12.06",
-    "commit": "f913ec2864bb9667b69e6097e5c298f943fecb7b",
-    "digest": "c3716b8a44596cfbdbf85a757ff2aa7df7cfdf5c7d8b5ebadf52e89fbaacdce9"
+    "tag": "2026.12.08.2",
+    "commit": "ce17d4bb926df7fc7a9455203cd96571cedd6c15",
+    "digest": "0af4f4f28bb3beb7c726aa22c517b8982e8687269aaf15624c2722dd3c1fdc84"
   },
   "shared/diag": {
-    "tag": "2026.12.06",
-    "commit": "f913ec2864bb9667b69e6097e5c298f943fecb7b",
+    "tag": "2026.12.08.2",
+    "commit": "ce17d4bb926df7fc7a9455203cd96571cedd6c15",
     "digest": "d5e53cc14310e1e5f7cad9c77715acc549971e168b068931ba80a228010c5b3b"
   },
   "shared/web_ota": {
-    "tag": "2026.12.06",
-    "commit": "f913ec2864bb9667b69e6097e5c298f943fecb7b",
+    "tag": "2026.12.08.2",
+    "commit": "ce17d4bb926df7fc7a9455203cd96571cedd6c15",
     "digest": "b80355dfa9c4db0a62e5fc5354808b8de83c1983f6981cfbf0fc47dd8ec153bf"
   }
 }

@@ -62,7 +62,8 @@ set(HW_PREF "obd")   # must match the board dependency, vtrux/wican_v3 in main/i
 # STOCK FEATURES, OFF IN THIS PRODUCT (spec 3.2, 3.3 and 12.3 item 3, user
 # 2026-10-16 and 2026-10-29). They are the shared stock code's switches,
 # CMake options of vtrux/wican that default ON (shared/wican W6, W7);
-# gen-inhibit's build turns all five OFF here, so their code is not compiled
+# gen-inhibit's build turns all five OFF here, and W19's station switch below,
+# so their code is not compiled
 # into this product: the SLCAN command parser on every channel, and the four
 # features that changed bus state from outside gen_inhibit. CACHE, so
 # `idf.py -D<switch>=ON` still overrides it. That also means a build directory
@@ -75,6 +76,10 @@ set(WICAN_FEATURE_MQTT     OFF CACHE BOOL "MQTT CAN logging and transmit (mqtt.c
 set(WICAN_FEATURE_ELM327   OFF CACHE BOOL "ELM327 command path (elm327.c); off in gen-inhibit, spec 3.2")
 set(WICAN_FEATURE_AUTOPID  OFF CACHE BOOL "AutoPID (autopid.c), needs ELM327 and MQTT; off in gen-inhibit, spec 3.2")
 set(WICAN_FEATURE_REALDASH OFF CACHE BOOL "RealDash boot branch (wican.c); off in gen-inhibit, spec 3.2")
+# Station mode (shared/wican W19, from tag 2026.12.08.2): OFF, the Wi-Fi start
+# brings up the access point only, whatever the stored wifi_mode says (spec 8,
+# "wifi_mode stays AP, permanently"; user 2026-12-08, Q39).
+set(WICAN_FEATURE_STATION  OFF CACHE BOOL "station mode, APStation (wican.c); off in gen-inhibit, spec 8")
 
 # Form the project binary name
 #

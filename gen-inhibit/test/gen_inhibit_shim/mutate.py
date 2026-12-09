@@ -84,8 +84,9 @@ which is the argument for E2 stating properties instead.
 K08 is the one to reread if any of this is ever simplified: with rpm_ever
 surviving a key-on clear, the device goes live on the way back in (correctly --
 the gate does not require the GENE family) and then aborts STALE_RPM
-immediately, about 28 s before the inverter wakes, on a healthy truck, every
-re-key. That is bug 2 of 2026-09-19 in a third place.
+immediately, before the inverter wakes (0.30-1.86 s after key-on, VALIDATION 7;
+the "about 28 s" once written here ran from the bus wake), on a healthy truck,
+every re-key. That is bug 2 of 2026-09-19 in a third place.
 
 N1-N7 were added by the reviewing session in a SECOND round against bea8d51,
 after M1-M6 were all being caught. Five of them survived: N2, N3, N4, N5 and
@@ -244,8 +245,11 @@ MUT = {
  "K06_rearm_keeps_abort_latch": ("firmware/main/gen_inhibit_core.c", [(
   "    st->abort_latched = false;\n    st->rpm_over = false;",
   "    st->rpm_over = false;")]),
+ # K08's text moved on 2026-12-08: the key-on reset of fb_ever and rpm_ever is
+ # above the "nothing was latched" return now (spec 7.1, Q39).
  "K08_keyon_keeps_rpm_ever": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->rpm_ever      = false;\n}", "}")]),
+  "    st->fb_ever       = false;\n    st->rpm_ever      = false;\n\n    if (!st->abort_latched",
+  "    st->fb_ever       = false;\n\n    if (!st->abort_latched")]),
  "K17_soc_threshold_le": ("firmware/main/gen_inhibit_core.c", [(
   "            if (raw < st->cfg.soc_min_raw)",
   "            if (raw <= st->cfg.soc_min_raw)")]),
@@ -383,6 +387,32 @@ MUT = {
  # readings now release, the build check because 4 != 5.
  "W04_soc_debounce_4": ("firmware/main/gen_inhibit_core.c", [(
   "c->soc_debounce = 5;", "c->soc_debounce = 4;")]),
+
+ # The gate review fixes (gen-inhibit reviewer's batch of 2026-12-08). G1 is
+ # F2 as it was: the once-heard flags reset only by a key-on that lifts a
+ # latch (case 71). G2 and G3 take out F7's gate test or move its boundary
+ # (case 72). G4 takes out Q41's guard (case 74), G5 shortens it to 1 s (case
+ # 74). G6 and G7 take out condition 10's two halves (cases 75, 76).
+ "G1_keyon_once_heard_only_on_a_latch": ("firmware/main/gen_inhibit_core.c", [(
+  "    st->fb_ever       = false;\n    st->rpm_ever      = false;\n\n    if (!st->abort_latched && !st->disabled)\n    {\n        return;                 /* nothing was latched */\n    }\n",
+  "    if (!st->abort_latched && !st->disabled)\n    {\n        return;                 /* nothing was latched */\n    }\n    st->fb_ever       = false;\n    st->rpm_ever      = false;\n")]),
+ "G2_gate_ignores_soc": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (st->soc_gate_raw < st->cfg.soc_min_raw)\n",
+  "    if (0)\n")]),
+ "G3_gate_soc_le": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (st->soc_gate_raw < st->cfg.soc_min_raw)\n",
+  "    if (st->soc_gate_raw <= st->cfg.soc_min_raw)\n")]),
+ "G4_no_wake_guard": ("firmware/main/gen_inhibit_core.c", [(
+  "    return st->soc_valid\n        && (now - st->soc_wake_at) >= st->cfg.soc_wake_guard_us;\n",
+  "    return st->soc_valid;\n")]),
+ "G5_wake_guard_1s": ("firmware/main/gen_inhibit_core.c", [(
+  "c->soc_wake_guard_us = 1500000;", "c->soc_wake_guard_us = 1000000;")]),
+ "G6_image_state_ignored": ("firmware/main/gen_inhibit.c", [(
+  "                || state != ESP_OTA_IMG_PENDING_VERIFY)\n",
+  "                || 1)\n")]),
+ "G7_radio_ignored": ("firmware/main/gen_inhibit.c", [(
+  "    s_core.boot_writes_pending = !(s_image_settled && s_radio_started);\n",
+  "    s_core.boot_writes_pending = !s_image_settled;\n")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both

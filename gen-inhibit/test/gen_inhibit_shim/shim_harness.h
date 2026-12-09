@@ -44,6 +44,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include "esp_system.h"
+#include "esp_ota_ops.h"
 #include "twai_fake.h"
 
 /* ------------------------------------------------------------ the model -- */
@@ -478,6 +479,13 @@ void    ft_stop_worker(void);
  * afterwards -- ft_reset() does not clear it, and shim_harness.c says why.
  */
 void    ft_set_reset_reason(esp_reset_reason_t r);
+
+/*
+ * Stage the running image's state that esp_ota_get_state_partition() answers
+ * (spec 7 condition 10, 9.1). ESP_OTA_IMG_VALID unless set; ft_reset() does not
+ * clear it, so a case that changes it puts it back.
+ */
+void    ft_set_image_state(esp_ota_img_states_t s);
 
 /*
  * The controller's cumulative error-frame count (spec 7 trip 6), as a target:
