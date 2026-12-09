@@ -979,7 +979,13 @@ def test_suites():
     # 397: spec 3's five b1- scenarios in m-sims, and the harness suite's
     #      b1_scenarios_test.py and its can-fail (the user's Q4 ruling,
     #      2026-12-08; the charge-interposer reviewer's five cases)
-    assert len(seen) == 397, "checks across the suites: %d" % len(seen)
+    # 399: b1-transient-accepted and b1-transient-overridden also on the
+    #      board (the reviewer's answer 2, 2026-12-08)
+    assert len(seen) == 399, "checks across the suites: %d" % len(seen)
+    b1_board = [c.id for g in su["bench"].groups for c in g.checks
+                if c.id.startswith("board.b1-")]
+    assert b1_board == ["board.b1-transient-accepted",
+                        "board.b1-transient-overridden"], b1_board
     phased = sorted(c.id for g in su["bench"].groups for c in g.checks
                     if ".phase-" in c.id)
     assert phased == ["board.%s.phase-%dms" % (s, ms) for s in

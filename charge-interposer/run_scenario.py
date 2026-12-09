@@ -1689,15 +1689,20 @@ SCENARIOS = [
 
     Scenario(
         "b1-long-transient",
-        "Spec 3: a long start-up transient held 72 s, with the evap flag set "
-        "at 79 %, so a core that acts early overrides. The VCU returns to "
-        "CHARGER about 0.1 s before the 75 s arm delay ends: the core must "
-        "not act, the Low Power reaches the charger untouched, and the core "
-        "is still armed after the return.",
+        "Spec 3: a long start-up transient held 71.9 s, with the evap flag "
+        "set at 79 %, so a core that acts early overrides. The VCU returns "
+        "to CHARGER about 74.9 s after the charge is established, about "
+        "0.1 s before the 75 s arm delay ends: the core must not act, the "
+        "Low Power reaches the charger untouched, and the core is still "
+        "armed after the return.",
+        # 71.9 s, not 72 s: at 72 s the return came 74.98 s after
+        # established (run emulated_b1r_1ceaf069), about 0.02 s before the
+        # delay's end; 71.9 s gives about 0.1 s, the corpus figure of 74.9 s
+        # (the charge-interposer reviewer's answer 1, 2026-12-08)
         vehicle=["--evap", "--soc", "79", "--startup-transient",
-                 "--transient-hold-s", "72", "--max-sim-s", "100"],
+                 "--transient-hold-s", "71.9", "--max-sim-s", "100"],
         timeout=60,
-        expect=[b1_transient(72.0),
+        expect=[b1_transient(71.9),
                 arm_delay("none"),
                 chg_ev(r"mode CHARGER -> CHARGER_LOW_POWER"),
                 chg_ev(r"mode CHARGER_LOW_POWER -> CHARGER"),
