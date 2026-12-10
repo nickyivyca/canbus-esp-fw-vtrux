@@ -92,6 +92,18 @@ for a shared change in progress, and extra worktrees named
 anchor worktree add --detach ../shared-<tag> <tag>`. Work moves between
 machines only through origin.
 
+**Remove a worktree when its work is done.** Extra worktrees filled the disk
+on 2026-12-10: 241 worktrees held 67 GB (user, 2026-12-10).
+- When the work a worktree was made for is closed, the session that made it
+  removes it.
+- A session removes its build-only worktrees once nothing names them: no
+  pin, settings file, run in progress, open tracker item or next work.
+- Before removal, check that `git status` is clean and that HEAD is on an
+  origin branch.
+- Remove with `git -C anchor worktree remove <path>`, then `git -C anchor
+  worktree prune`. For a `shared-<tag>/` checkout, run `chmod -R u+w` on its
+  `shared/` first.
+
 **A `shared-<tag>/` checkout is checked through git** by a pin check that
 follows shared/tools SPEC R23: HEAD and the tag, the pin's digest taken from
 git's objects, every tracked file's bytes and git mode on disk (read-only
