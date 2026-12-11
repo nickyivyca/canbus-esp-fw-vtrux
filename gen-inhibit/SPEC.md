@@ -2126,13 +2126,16 @@ do not always match error frames on the bus:
   That delays trip 6 by one error frame.
 - Why the controller sometimes counts one error frame several times is not
   shown (tracker B6 hypothesis).
-- **A realistic wire fault counts once** (*added 2026-12-10, user, Q48*).
-  A node at the wrong bit timing (+1.05 % and +1.66 %) put error frames on
-  the bench bus. The device counted each one once: 89 of 89 at +1.05 %, and
-  at +1.66 % no count over the witness. The multi-count is seen only with
-  the jammer's pulse, a full short of the bus. Trip 6's count and threshold
-  stay as they are. Delete this entry when trip 6's count or threshold is
-  changed.
+- **A single wire error on the truck can count 10-12 times** (*corrected
+  2026-12-10, user, Q59; replaces Q48's "A realistic wire fault counts
+  once"*). With the generator running, a reporting adapter on the truck's
+  bus recorded single errors on the wire. The device counted most of them
+  once. It counted some 10-12 times: three of four CRC errors and one form
+  error. Two such errors each took trip 6's count past 10 within one
+  minute. The B6 jammer's multi-count is the same effect. Trip 6 is to
+  count error interrupts that come close together as one error event; the
+  bench measures the interrupt timing before the spec states the rule (7,
+  13).
 
 **Mode 3 is bench-only until the hardware test suite has been run against the
 build that will fly.** Transmitting a real `0x051` onto a live powertrain bus

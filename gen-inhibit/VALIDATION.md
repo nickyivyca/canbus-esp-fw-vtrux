@@ -1000,6 +1000,20 @@ stop mid-drive for no observed reason.
   rare multi-count on a realistic fault is not excluded at the jammer's
   rate (7 in 1,891). Not a `VERIFICATION.md` entry: the run was a
   characterisation, with no pass condition.
+  - **Corrected 2026-12-10 (user, Q59).** The Q29 result stands for that
+    fault, a node at the wrong bit timing, which counts once. It does not
+    stand for the truck's own wire errors. In the first parked truck
+    session (autopassive image `30356025`, generator running), the truck
+    session's Ixxat in normal mode with error reporting (23:09:57-23:12:10)
+    recorded single errors on the wire, and each step of the device's
+    `drv.bus_error` fell in the same second as one of them. Most counted
+    once (form and stuff errors, one CRC error). Three of four CRC errors
+    counted +11, and one form error +12. In PASSIVE, two such errors each
+    took `err_n` from 1-2 to 12-13 within one minute, and a third followed
+    at 23:12:16. Records: reverse-it
+    `projects/vtrux/notes/artifacts/gen-inhibit-truck/runs/`
+    `witness_20261210T230957` (`.asc`, `.json`, `_errors.jsonl`) and
+    `page_20261210T224521.jsonl`, kept unchanged as this basis.
 - **Recorded in INHIBIT and PASSIVE only:** user, 2026-12-08 (Q30). "Armed"
   also covers OBSERVE and RESPOND, where the core records no error frames
   (`gi_mode_decides()`). Those modes run no trips and never go live. Each
