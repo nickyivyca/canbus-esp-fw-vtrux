@@ -121,6 +121,28 @@
         }
       ]
     },
+    "GI_INSTRUMENT_ERRTIME": {
+      "class": "test-only",
+      "reason": "error-interrupt timing measurement build (variants errtime and errtimeap; spec 7 trip 6's W, user Q58, 2026-12-10): GET /gi_errtime, and the TWAI interrupt's event decoder, twai_start() and twai_get_status_info() wrapped at link time. Markers read from the built image and ELF at gen-inhibit/implementor 90f4942e, not from the source",
+      "refusal": [
+        {
+          "bin_strings_absent": [
+            "\"probe\":\"gi_errtime\"",
+            "/gi_errtime"
+          ]
+        },
+        {
+          "elf_symbols_absent": [
+            "gi_errtime_register",
+            "errtime_handler",
+            "errtime_uri",
+            "__wrap_twai_hal_get_events",
+            "__wrap_twai_start",
+            "__wrap_twai_get_status_info"
+          ]
+        }
+      ]
+    },
     "OTA_HEALTH_FAULT_INJECT": {
       "class": "test-only",
       "reason": "rollback-rehearsal build; fails its health gate and rolls back 60 s after every boot. The content marker is the hook's own function, ota_health_fault_inject_suppress() (shared/wican W7); its log string \"FAULT INJECT: suppressing report of\" did not survive at release log levels (shared/tools R28) and was dropped",
@@ -231,6 +253,19 @@
       "effect": "an \"abortwin\" object on the page (present at 0 when the state is not reached)",
       "observe": [
         "page_key:abortwin"
+      ]
+    },
+    "GI_INSTRUMENT_ERRTIME": {
+      "probes": [
+        [
+          "GET",
+          "/gi_errtime"
+        ]
+      ],
+      "state": "any mode; the driver installed (armed) for the counts to move",
+      "effect": "a JSON answer, \"probe\":\"gi_errtime\", with the isr, starts and reads rows",
+      "observe": [
+        "http_status"
       ]
     },
     "OTA_HEALTH_FAULT_INJECT": {

@@ -45,7 +45,10 @@ ON = {"RESTART_GUARD_TEST": "rt", "GI_INSTRUMENT_RXQ": "rxq", "TWAI_PORT_TXABORT
       "TWAI_PORT_S3_PROBE": "s3probe", "TWAI_PORT_FORCE_FALLBACK": "forcefb",
       # vtrux/wican's W19 switch (shared tag 2026.12.08.2), ON image fstation (gen-inhibit/main
       # b25fe99a; gen-inhibit tester, 2026-12-09)
-      "WICAN_FEATURE_STATION": "fstation"}
+      "WICAN_FEATURE_STATION": "fstation",
+      # trip 6's W measurement (Q58), variant errtime (gen-inhibit/main b5917a46; gen-inhibit
+      # tester, 2026-12-10)
+      "GI_INSTRUMENT_ERRTIME": "errtime"}
 CONTROL = {"WICAN_FEATURE_AUTOPID": "fmqttelm"}
 AP = "WICAN_FEATURE_AUTOPID"
 

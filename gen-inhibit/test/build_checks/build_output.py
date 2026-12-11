@@ -720,6 +720,14 @@ def check_no_instrument(path):
         ("GI_INSTRUMENT_ABORTWIN",
          (b'"abortwin":{',),
          ("gs_abortwin_note",)),
+        # Added 2026-12-10 with the instrument (trip 6's W measurement, Q58). The
+        # symbols are what nm reports on the errtime build at 90f4942e: the URI's
+        # register function (T), handler (t) and struct (d), and the three link-time
+        # wraps (T).
+        ("GI_INSTRUMENT_ERRTIME",
+         (b'"probe":"gi_errtime"', b"/gi_errtime"),
+         ("gi_errtime_register", "errtime_handler", "errtime_uri", "__wrap_twai_hal_get_events",
+          "__wrap_twai_start", "__wrap_twai_get_status_info")),
     )
 
     img_hits = []
