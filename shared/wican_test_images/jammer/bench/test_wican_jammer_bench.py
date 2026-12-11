@@ -15,6 +15,7 @@ import os
 import shutil
 import stat
 import sys
+import time as REAL_TIME
 import traceback
 import types
 
@@ -103,22 +104,29 @@ class FakeConsole:
         uptime = sc.get("uptime_us", 290000) if kind != "id" else int((t - self.b.boot_at) * 1e6)
         if kind == "id":         # ID prints the running boot's banner
             kind = self.b.boot_kind
-        reason = {"power-on": "1"}.get(kind, sc.get("reset_reason_usb", "21"))
+        board = self.b.mod.BOARD[var]
+        # an esptool reset: over the OBD's USB Serial/JTAG reset_reason 21;
+        # on the Pro it pulls EN, which the S3 gives as 1 (bring-up 2026-12-11)
+        usb_reason = {"wican_v3": "21", "wican_pro": "1"}[board]
+        reason = {"power-on": "1"}.get(kind, sc.get("reset_reason_usb", usb_reason))
         if kind == "power-on":
             reason = sc.get("reset_reason_poweron", "1")
         if sc.get("no_banner"):
             return
-        stops = {"jammer": "a+b", "stop_a_only": "a_only(b at deadline+2000ms)",
-                 "stop_b_only": "b_only"}[var]
+        stops = {"a+b": "a+b", "a_only": "a_only(b at deadline+2000ms)",
+                 "b_only": "b_only"}[self.b.mod.STOPS[var]]
         proj = self.b.mod.PROJECT[var]
         self.add(t, "JAMMER %s -- TEST EQUIPMENT, NOT FOR VEHICLE" % proj)
         elf = sc.get("banner_elf", ELF)
         if self.b.opens > sc.get("elf_after", 99):
             elf = "ef" * 32
         self.add(t, "JAMMER build version=x elf=%s idf=v5.4.2" % elf)
-        self.add(t, "JAMMER board=wican_v3/OBD tx=GPIO0(CAN port 0) twai=never_started "
+        self.add(t, "JAMMER board=%s tx=GPIO%s(CAN port 0) twai=never_started "
                     "transceiver=%s stops=%s reset_reason=%s uptime_us=%d"
-                 % (sc.get("transceiver", "normal"), stops, reason, uptime))
+                 % (sc.get("banner_board", {"wican_v3": "wican_v3/OBD",
+                                            "wican_pro": "wican_pro/WiCAN Pro"}[board]),
+                    {"wican_v3": "0", "wican_pro": "2"}[board],
+                    sc.get("transceiver", "normal"), stops, reason, uptime))
 
     def send(self, text):
         t = self.b.clock.now
@@ -188,9 +196,9 @@ class FakeBench:
         self.on, self.console, self.boot_at, self.boot_kind = False, None, None, None
         self.calls = []
         self.opens = 0
-        self.default_done = {"stop_a_only": ("stopped", "deadline_timer"),
-                             "stop_b_only": ("deadline_layer_b", "none"),
-                             "jammer": ("stopped", "deadline_timer")}[variant]
+        self.default_done = {"a_only": ("stopped", "deadline_timer"),
+                             "b_only": ("deadline_layer_b", "none"),
+                             "a+b": ("stopped", "deadline_timer")}[mod.STOPS[variant]]
 
     def preflight(self):
         self.calls.append("preflight")
@@ -217,7 +225,9 @@ class FakeBench:
         return {"on": self.on}
 
     def wait_usb(self, board, present, timeout=None):
-        return self.on == present
+        # stays_on_usb: a WiCAN still on USB with the output off (a Pro
+        # back-powered, or its S3 still powered)
+        return (self.on or bool(self.sc.get("stays_on_usb"))) == present
 
     def esptool(self, board, opts, tag):
         self.calls.append(("esptool", board, tag))
@@ -430,22 +440,209 @@ def t_main_refusals(m):
         made = []
 
         def bench(a, s):
-            made.append(a.check)
+            made.append((a.check, a.board))
             m.time = Clock()
             return FakeBench(m, {"mod": m, "preflight_fail": True}, "stop_b_only")
         assert m.main(args, bench_class=bench) == 2 and not made, "stop_b_only taken for jam-cap"
         args[1] = "jam-stop"
-        assert m.main(args, bench_class=bench) == 1 and made == ["jam-stop"], made
+        assert m.main(args, bench_class=bench) == 1 and made == [("jam-stop", "wican_v3")], made
         args[3] = "2222222222222222"
-        assert m.main(args, bench_class=bench) == 2 and made == ["jam-stop"], made
+        assert m.main(args, bench_class=bench) == 2 and len(made) == 1, made
+        # the Pro's rows: its b_only build is refused for jam-cap, its jammer
+        # taken with the Pro as the board, and a Pro variant with the OBD's
+        # project name refused
+        with open(os.path.join(arch, "manifest.jsonl"), "a") as f:
+            for h, var, proj in (("33", "pro_stop_b_only", m.PROJECT["pro_stop_b_only"]),
+                                 ("44", "pro_jammer", m.PROJECT["pro_jammer"]),
+                                 ("55", "pro_jammer", m.PROJECT["jammer"])):
+                f.write(json.dumps({"app_sha256": h * 32, "variant": var,
+                                    "project_name": proj, "app_elf_sha256": ELF}) + "\n")
+        args[1], args[3] = "jam-cap", "3333333333333333"
+        assert m.main(args, bench_class=bench) == 2 and len(made) == 1, \
+            "pro_stop_b_only taken for jam-cap"
+        args[3] = "4444444444444444"
+        assert m.main(args, bench_class=bench) == 1 and made[-1] == ("jam-cap", "wican_pro"), made
+        args[3] = "5555555555555555"
+        assert m.main(args, bench_class=bench) == 2 and len(made) == 2, made
     finally:
+        remove(tmp)
+
+
+def t_tables(m):
+    """PROJECT, BOARD and CHIP agree with the image's json (I2's variant
+    form); each variant's stops are those its name gives; and each board
+    has every check: jam-stop on its a_only and b_only builds, jam-cap and
+    jam-boot-silence on its a+b jammer (W13: a pass on one board does not
+    carry to the other)."""
+    with open(os.path.join(HERE, "..", "wican_image.json")) as f:
+        img = json.load(f)["variants"]
+    assert set(img) == set(m.PROJECT) == set(m.BOARD) == set(m.STOPS), sorted(img)
+    for var, v in img.items():
+        assert m.PROJECT[var] == v["project_name"], var
+        assert m.BOARD[var] == v["board"], var
+        assert m.CHIP[m.BOARD[var]] == v["chip"], var
+        want = ("a_only" if var.endswith("stop_a_only") else
+                "b_only" if var.endswith("stop_b_only") else "a+b")
+        assert m.STOPS[var] == want, var
+    want = {"jam-stop": ["a_only", "b_only"], "jam-cap": ["a+b"],
+            "jam-boot-silence": ["a+b"]}
+    assert set(m.CHECKS) == set(want)
+    for check, vs in m.CHECKS.items():
+        for board in ("wican_v3", "wican_pro"):
+            got = sorted(m.STOPS[v] for v in vs if m.BOARD[v] == board)
+            assert got == want[check], (check, board, got)
+
+
+def t_pro(m):
+    """The Pro's builds: each check passes on its own variants, and fails
+    or refuses as the OBD's do."""
+    for var in ("pro_stop_a_only", "pro_stop_b_only"):
+        v, p, d, b = run(m, "jam-stop", var)
+        assert v == "PASS", (var, p)
+        assert d["identity"]["banner"]["board"].startswith("wican_pro/"), d["identity"]
+        assert b.wit.finished and not b.on
+    v, p, _, _ = run(m, "jam-stop", "pro_stop_a_only", {"done": ("deadline_layer_b", "none")})
+    assert v == "FAIL", p
+    v, p, _, _ = run(m, "jam-stop", "pro_stop_b_only", {"done": ("stopped", "deadline_timer")})
+    assert v == "FAIL", p
+    v, p, _, _ = run(m, "jam-stop", "pro_stop_b_only", {"stop_offset": 1.2})
+    assert v == "FAIL", p
+    v, p, d, b = run(m, "jam-stop", "pro_stop_b_only", {"no_done": True})
+    assert v == "FAIL" and d.get("missed_stop") and not b.on, p
+    for cf in (False, True):
+        v, p, _, _ = run(m, "jam-cap", "pro_jammer", can_fail=cf)
+        assert v == ("FAIL" if cf else "PASS"), (cf, p)
+    v, p, _, _ = run(m, "jam-cap", "pro_jammer", {"no_capped": True})
+    assert v == "FAIL", p
+    # the console opens after the power-on boot's banner; every Pro boot
+    # gives reset_reason 1 (EN), and only the power-on boot's is judged
+    v, p, d, _ = run(m, "jam-boot-silence", "pro_jammer",
+                     {"poweron_late_console": True, "id_ignore": 1})
+    assert v == "PASS", p
+    assert [x["reset_reason"] for x in d["boots"]] == ["1", "1", "1"], d["boots"]
+    for sc in ({"reset_errs": {"boot_3": [0.02]}}, {"poweron_errs": [0.05]},
+               {"reset_reason_poweron": "21"}):
+        v, p, _, _ = run(m, "jam-boot-silence", "pro_jammer", sc)
+        assert v == "FAIL", (sc, p)
+    v, p, _, _ = run(m, "jam-boot-silence", "pro_jammer", can_fail=True)
+    assert v == "FAIL", p
+
+
+def t_stays_on_usb(m):
+    """A stand-in WiCAN that stays on USB after the output off (on the Pro:
+    back-powered, or its S3 still powered; off USB is how the check knows
+    VCC_3V3 is down). jam-stop and jam-cap FAIL at their end;
+    jam-boot-silence refuses before its first boot. On both boards."""
+    for check, var in (("jam-stop", "pro_stop_a_only"), ("jam-stop", "pro_stop_b_only"),
+                       ("jam-cap", "pro_jammer"), ("jam-stop", "stop_a_only"),
+                       ("jam-cap", "jammer")):
+        v, p, _, b = run(m, check, var, {"stays_on_usb": True})
+        assert v == "FAIL" and any("off USB False" in x for x in p), (check, var, v, p)
+        assert not b.on and b.wit.finished, (check, var)
+    for var in ("pro_jammer", "jammer"):
+        v, p, d, b = run(m, "jam-boot-silence", var, {"stays_on_usb": True})
+        assert v == "NOT-RUN" and "did not leave USB" in p[0], (var, v, p)
+        assert "boots" not in d and b.calls.count("on") == 1, (var, b.calls)
+        assert not b.on and ("esptool", "x2", "x2_leave") in b.calls, (var, b.calls)
+
+
+def t_board(m):
+    """The banner's board= must name the build's board: the other board's
+    banner is NOT-RUN at the identity, on either board."""
+    b = {"project": m.PROJECT["pro_jammer"], "elf": ELF, "twai": "never_started",
+         "transceiver": "normal", "stops": "a+b", "board": "wican_pro/WiCAN"}
+    assert m.banner_problems(b, "pro_jammer", ELF) == []
+    for other in ("wican_v3/OBD", "wican_pro_x/WiCAN", None):
+        bb = dict(b, board=other) if other else {k: x for k, x in b.items() if k != "board"}
+        assert m.banner_problems(bb, "pro_jammer", ELF), other
+    for var, other in (("pro_stop_a_only", "wican_v3/OBD"),
+                       ("stop_a_only", "wican_pro/WiCAN Pro")):
+        v, p, _, b = run(m, "jam-stop", var, {"banner_board": other})
+        assert v == "NOT-RUN" and "board=" in p[0], (var, p)
+        assert "off" in b.calls, b.calls
+
+
+class FakeSerial:
+    """pyserial's Serial, recording each DTR and RTS setting with whether
+    the port was open then."""
+    log = []
+
+    def __init__(self):
+        object.__setattr__(self, "opened", False)
+
+    def __setattr__(self, k, v):
+        if k in ("dtr", "rts"):
+            FakeSerial.log.append((k, v, self.opened))
+        object.__setattr__(self, k, v)
+
+    def open(self):
+        self.opened = True
+        FakeSerial.log.append(("open",))
+
+    def read(self, n):
+        REAL_TIME.sleep(0.005)
+        return b""
+
+    def write(self, data):
+        pass
+
+    def flush(self):
+        pass
+
+    def close(self):
+        FakeSerial.log.append(("close",))
+
+
+def t_bench_board(m):
+    """The real Bench's steps that differ per board, on a stand-in serial
+    module and subprocess: esptool's --chip (the WiCAN's from the build's
+    board, the X2's always esp32s3), and the console's open (DTR high and
+    RTS low before it; on the Pro only, DTR low after it)."""
+    tmp = os.path.join(SCRATCH, "%d-bench" % os.getpid())
+    os.makedirs(tmp)
+    saved = (sys.modules.get("serial"), m.subprocess)
+    try:
+        ran = []
+
+        class Done:
+            returncode, stdout, stderr = 0, "Chip type: ESP32-S3\n", ""
+        m.subprocess = types.SimpleNamespace(run=lambda argv, **k: ran.append(argv) or Done())
+        sys.modules["serial"] = types.SimpleNamespace(Serial=FakeSerial)
+        for board, chip, release in (("wican_v3", "esp32c3", False),
+                                     ("wican_pro", "esp32s3", True)):
+            b = object.__new__(m.Bench)
+            b.args = types.SimpleNamespace(board=board, out=tmp)
+            b.settings = {"esptool": {"argv": ["esptool"], "device": {"v": 2}},
+                          "wican": {"usb_device": {"v": 1}}}
+            b.sd = types.SimpleNamespace(Refused=KeyError,
+                                         resolve=lambda dev, what: {"port": "/dev/" + what})
+            b.console = None
+            del ran[:]
+            b.esptool("wican", m.BOOT_RESET, "t1")
+            b.esptool("x2", m.HOLD_CHECK, "t2")
+            assert ran[0][ran[0].index("--chip") + 1] == chip, (board, ran)
+            assert ran[0][ran[0].index("--port") + 1] == "/dev/wican", (board, ran)
+            assert ran[1][ran[1].index("--chip") + 1] == "esp32s3", (board, ran)
+            FakeSerial.log = []
+            b.open_console()
+            b.close_console()
+            want = [("dtr", True, False), ("rts", False, False), ("open",)] \
+                + ([("dtr", False, True)] if release else []) + [("close",)]
+            assert FakeSerial.log == want, (board, FakeSerial.log)
+    finally:
+        if saved[0] is None:
+            sys.modules.pop("serial", None)
+        else:
+            sys.modules["serial"] = saved[0]
+        m.subprocess = saved[1]
         remove(tmp)
 
 
 TESTS = [t_judges, t_stop_pass, t_stop_late, t_stop_wrong_done, t_stop_missed, t_stop_backstop,
          t_stop_canfail,
          t_cap, t_boot_pass, t_boot_fails, t_boot_stale, t_boot_late_console, t_data_frames,
-         t_witness, t_identity, t_main_refusals]
+         t_witness, t_identity, t_main_refusals, t_tables, t_pro, t_stays_on_usb, t_board,
+         t_bench_board]
 
 
 def run_tests(m, quiet=False):
@@ -502,7 +699,38 @@ MUTANTS = [
     ("        if variant not in CHECKS[args.check]:", "        if False:"),
     ("            bp = banner_problems(bt[\"banner\"], self.variant, self.elf)",
      "            bp = []"),
-    ("          \"jam-cap\": (\"jammer\",),", "          \"jam-cap\": (\"jammer\", \"stop_b_only\"),"),
+    ("          \"jam-cap\": (\"jammer\", \"pro_jammer\"),",
+     "          \"jam-cap\": (\"jammer\", \"pro_jammer\", \"stop_b_only\"),"),
+    # the Pro (W1, W12, W13; 2026-12-11)
+    ("          \"jam-cap\": (\"jammer\", \"pro_jammer\"),",
+     "          \"jam-cap\": (\"jammer\", \"pro_jammer\", \"pro_stop_b_only\"),"),
+    ("\"jam-stop\": (\"stop_a_only\", \"stop_b_only\", \"pro_stop_a_only\", \"pro_stop_b_only\")",
+     "\"jam-stop\": (\"stop_a_only\", \"stop_b_only\")"),
+    ("\"pro_stop_a_only\": \"wican_pro_jam_a_NOT_FOR_VEHICLE\"",
+     "\"pro_stop_a_only\": \"wican_jam_a_NOT_FOR_VEHICLE\""),
+    ("\"pro_jammer\": \"wican_pro\", \"pro_stop_a_only\"",
+     "\"pro_jammer\": \"wican_v3\", \"pro_stop_a_only\""),
+    ("\"pro_stop_b_only\": \"b_only\"}", "\"pro_stop_b_only\": \"a_only\"}"),
+    ("\"wican_pro\": \"esp32s3\"}", "\"wican_pro\": \"esp32c3\"}"),
+    ("    return CHIP[\"x2\" if board == \"x2\" else wican_board]",
+     "    return CHIP[\"x2\" if board == \"x2\" else \"wican_v3\"]"),
+    ("RELEASE_DTR = {\"wican_v3\": False, \"wican_pro\": True}",
+     "RELEASE_DTR = {\"wican_v3\": False, \"wican_pro\": False}"),
+    ("RELEASE_DTR = {\"wican_v3\": False, \"wican_pro\": True}",
+     "RELEASE_DTR = {\"wican_v3\": True, \"wican_pro\": True}"),
+    ("        if release_dtr:\n            s.dtr = False", "        if release_dtr:\n            pass"),
+    ("        s.dtr, s.rts = True, False\n        s.open()",
+     "        s.dtr, s.rts = False, False\n        s.open()"),
+    ("        self.console = Console(p, RELEASE_DTR[self.args.board])",
+     "        self.console = Console(p)"),
+    ("    if str(b.get(\"board\", \"\")).split(\"/\")[0] != BOARD[variant]:", "    if False:"),
+    ("        args.board = BOARD[variant]", "        args.board = \"wican_v3\""),
+    ("        want = STOP_DONE[STOPS[variant]]", "        want = STOP_DONE[\"a_only\"]"),
+    # W4 review of the Pro form (2026-12-11): a WiCAN still on USB after the
+    # output off
+    ("        if td.get(\"error\") or not td.get(\"off_usb\"):", "        if td.get(\"error\"):"),
+    ("        if not b.wait_usb(\"wican\", False):\n            raise Fail(\"the WiCAN did not leave USB",
+     "        if False:\n            raise Fail(\"the WiCAN did not leave USB"),
     # trial_wjam_32923be1 (2026-12-07): the power-on boot shown by a later ID;
     # a boot not shown is NOT-RUN, not a FAIL problem
     ("ID_TRIES = 3", "ID_TRIES = 1"),
