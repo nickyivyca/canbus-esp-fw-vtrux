@@ -195,8 +195,10 @@ def cases(d):
         real = list(json.load(f)["variants"])
     # 17 since the implementor's s3probe and forcefb (twai_port pin 2026.12.04.4, 2026-12-04);
     # 18 since fstation (shared/wican W19's ON image, gen-inhibit/main b25fe99a, 2026-12-09);
-    # 19 since autopassive (the parked truck steps, user Q53; gen-inhibit/main 7c593a3b, 2026-12-10)
-    check("names: the real vtrux_build.json was read (19 variants)", len(real) == 19, real)
+    # 19 since autopassive (the parked truck steps, user Q53; gen-inhibit/main 7c593a3b, 2026-12-10);
+    # 21 since errtime and errtimeap (trip 6's W measurement, Q58; gen-inhibit/main b5917a46 and c5203a16,
+    # 2026-12-10)
+    check("names: the real vtrux_build.json was read (21 variants)", len(real) == 21, real)
     sb = suite_builds()
     check("--bench: exactly the bench suite's WiCAN images, in order", sb is not None and list(B.BENCH) == sb,
           (B.BENCH, sb))

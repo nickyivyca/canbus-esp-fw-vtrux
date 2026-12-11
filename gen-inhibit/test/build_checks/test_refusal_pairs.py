@@ -58,6 +58,7 @@ ROWS = {
     # restart_guard G5), which their components' tables list beside the project's
     "TWAI_PORT_TXABORT_PROBE": (BO.check_no_instrument, INSTR_ROWS, True),
     "GI_INSTRUMENT_ABORTWIN": (BO.check_no_instrument, INSTR_ROWS, True),
+    "GI_INSTRUMENT_ERRTIME": (BO.check_no_instrument, INSTR_ROWS, True),     # 2026-12-10, Q58
     "OTA_HEALTH_FAULT_INJECT": (BO.check_not_rollback_rehearsal,
                                 ("no OTA fault injection in the image", "project name is not a rehearsal build"), False),
     "RESTART_GUARD_TEST": (BO.check_no_restart_test,
