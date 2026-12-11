@@ -973,6 +973,20 @@ stop mid-drive for no observed reason.
 - **Checked before going live:** added 2026-10-10 (user). Before this, the
   first check came after the first answer, so one inhibit frame went out
   before the latch (bench `trip6_rearm_check` A3 on `fb61892`; shim case 38).
+- **Trip 6's count on a realistic fault:** user, 2026-12-10 (Q48), which
+  answered spec 14 q12 and deleted it. Bench run of 2026-12-07 (Q29;
+  `gen-inhibit/tools/bench/q29_wrong_timing.py`, merged `54d1c1a2`; run
+  folder `artifacts/gen-inhibit/runs/q29_wrong_timing_20261207/` in
+  reverse-it): a PCAN replay at 453.5 fps, an Innomaker at +1.05 % and
+  +1.66 % bit timing as the offender, the Kvaser as witness, the flight
+  code in OBSERVE then PASSIVE. At +1.05 %, 89 of 89 error frames counted
+  once. At +1.66 %, about 18,900 error frames per arm, and no window where
+  the count exceeded the witness. Trip 6 in PASSIVE latched 6.2-6.3 s after
+  the first error frame at +1.05 %, and 0.135-0.230 s at +1.66 %. The
+  multi-count of spec 13 is seen only with the B6 jammer's full short. A
+  rare multi-count on a realistic fault is not excluded at the jammer's
+  rate (7 in 1,891). Not a `VERIFICATION.md` entry: the run was a
+  characterisation, with no pass condition.
 - **Recorded in INHIBIT and PASSIVE only:** user, 2026-12-08 (Q30). "Armed"
   also covers OBSERVE and RESPOND, where the core records no error frames
   (`gi_mode_decides()`). Those modes run no trips and never go live. Each

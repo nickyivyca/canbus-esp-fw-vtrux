@@ -2123,10 +2123,13 @@ do not always match error frames on the bus:
   That delays trip 6 by one error frame.
 - Why the controller sometimes counts one error frame several times is not
   shown (tracker B6 hypothesis).
-- No change is made until realistic wire faults have been characterised
-  (14 q12). That decides between counting each error frame once, raising the
-  threshold, or leaving it. Delete this entry when trip 6's count or
-  threshold is changed for it.
+- **A realistic wire fault counts once** (*added 2026-12-10, user, Q48*).
+  A node at the wrong bit timing (+1.05 % and +1.66 %) put error frames on
+  the bench bus. The device counted each one once: 89 of 89 at +1.05 %, and
+  at +1.66 % no count over the witness. The multi-count is seen only with
+  the jammer's pulse, a full short of the bus. Trip 6's count and threshold
+  stay as they are. Delete this entry when trip 6's count or threshold is
+  changed.
 
 **Mode 3 is bench-only until the hardware test suite has been run against the
 build that will fly.** Transmitting a real `0x051` onto a live powertrain bus
@@ -2257,13 +2260,6 @@ Nothing here binds an implementation.
    transmitting USB adapter batches outbound frames, and on whether an intended
    schedule plus a few milliseconds of host noise reproduces the 4.69 ms floor
    that actually matters.
-12. **How do wire faults the truck can actually have present to the
-   controller?** (*added 2026-10-21, user*) The B6 jammer's pulse is the full
-   short case. Whether realistic faults also make the controller count one
-   error frame as several, or produce one count per error frame, decides
-   whether trip 6 counts each error frame once, its threshold rises, or
-   neither (13, trip 6's count). Related: where the background error frames
-   originate (q6).
 
 ## 15. Toolchain
 
