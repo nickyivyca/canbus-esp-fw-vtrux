@@ -138,7 +138,10 @@ Not from upstream:
   `man` and `man2` none; `rt` `RESTART_GUARD_TEST=1`; `rxq`
   `GI_INSTRUMENT_RXQ=1`; `txabort` `TWAI_PORT_TXABORT_PROBE=1`; `abortwin`
   `GI_INSTRUMENT_ABORTWIN=1`; `flt` `OTA_HEALTH_FAULT_INJECT=1`; `autoarm`
-  `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT`; and the stock-feature images
+  `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT`; `autopassive`
+  `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_PASSIVE`, a measurement image that boots
+  armed in PASSIVE, for the parked truck steps (Q53, from 2026-12-10); and
+  the stock-feature images
   for the build checks' refusal pairs, `fmqtt`, `felm`, `fmqttelm`,
   `fautopid`, `frealdash`, `fall` and `fslcan`, with their `WICAN_*`
   switches `ON`; `fstation`, `WICAN_FEATURE_STATION=ON`, the ON image for

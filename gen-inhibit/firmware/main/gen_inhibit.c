@@ -79,7 +79,7 @@ _Static_assert(GEN_INHIBIT_PROBE_ID == GI_PROBE_ID, "id drift");
  *                       boot -> inhibiting, no human in the loop. The deployed
  *                       configuration. The Via harness powers the dongle at
  *                       truck-wake, well before any crank, so this arms in time.
- *   GEN_INHIBIT_OBSERVE / _RESPOND also valid (measurement builds).
+ *   GEN_INHIBIT_OBSERVE / _RESPOND / _PASSIVE also valid (measurement builds).
  *
  * Safe at any setting: reactive trail transmits only in response to a received
  * 0x051, so an armed-but-idle bus produces no traffic. Override at build time
