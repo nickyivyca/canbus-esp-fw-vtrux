@@ -359,7 +359,9 @@ class Launcher(unittest.TestCase):
 # 2026-12-04 (gen-inhibit reviewer), the C3 images for the refusal proof of
 # vtrux/twai_port's T19 and T20 switches, s3probe and forcefb; from 2026-12-09
 # (gen-inhibit reviewer), fstation, the ON image for the can-fail of
-# shared/wican W19's row (spec 8).
+# shared/wican W19's row (spec 8); from 2026-12-10 (gen-inhibit reviewer,
+# user Q53), autopassive, the measurement image that boots armed in PASSIVE
+# for the parked truck steps.
 VARIANTS = {
     "man": {},
     "man2": {},
@@ -369,6 +371,7 @@ VARIANTS = {
     "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"},
     "flt": {"OTA_HEALTH_FAULT_INJECT": "1"},
     "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
+    "autopassive": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_PASSIVE"},
     "fmqtt": {"WICAN_FEATURE_MQTT": "ON"},
     "felm": {"WICAN_FEATURE_ELM327": "ON"},
     "fmqttelm": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON"},

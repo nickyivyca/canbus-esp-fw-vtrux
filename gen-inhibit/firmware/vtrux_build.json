@@ -10,6 +10,7 @@
     "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"},
     "flt": {"OTA_HEALTH_FAULT_INJECT": "1"},
     "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
+    "autopassive": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_PASSIVE"},
     "fmqtt": {"WICAN_FEATURE_MQTT": "ON"},
     "felm": {"WICAN_FEATURE_ELM327": "ON"},
     "fmqttelm": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON"},
