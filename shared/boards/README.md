@@ -9,6 +9,7 @@ which a project takes at a pinned tag (port plan goal 5 and Layer 1).
 | `VALIDATION.md` | Why each requirement is written as it is. |
 | `wican_v3/` | The MeatPi WiCAN OBD, hardware v3 (SPEC section 2), from gen-inhibit's port step 1a. See `wican_v3/README.md`. |
 | `x2/` | The Autosport Labs ESP32-CAN-X2 (SPEC section 3), from the charge interposer's port step 2a. See `x2/README.md`. |
+| `wican_pro/` | The MeatPi WiCAN Pro (SPEC section 4), for the WiCAN jammer test image. See `wican_pro/README.md`. |
 
 Each board's own
 `README.md` records who owns each of its files (SPEC B7). `VERIFICATION.md`
