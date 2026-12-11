@@ -1,7 +1,7 @@
 # The hash manifest of gen-inhibit/VERIFICATION.md: every SeaDrive file or folder it cites, by path under
 # $REVERSE_IT_DIR. Written by gen-inhibit/tools/verification_manifest.py; do not edit.
-# document sha256 b371e54571448e06842ef7babe2026ee281670d5a7220a13a913a93368114390
-# 758 rows: 511 file, 192 tree, 2 root, 8 living, 2 moved, 38 absent, 0 missing, 5 pattern
+# document sha256 1e9d21ea46ed8a8e6127752d44bf1ebe4a09098fbd145668fca9054b2dab3fa4
+# 760 rows: 511 file, 194 tree, 2 root, 8 living, 2 moved, 38 absent, 0 missing, 5 pattern
 ba392340fefa52d3ea5027476a22429178c4d67c82d9fa04c0397249e3ec9ac7  file     android-app/notes/artifacts/vtrux_bench_replay_captures/README.md  L2199
 -  living   firmware/bench-holder.md  L23
 -  living   firmware/bench-log.jsonl  L8204
@@ -57,6 +57,8 @@ ca8ebe697b1a93f8508dc1c682299a39f56e0e8c66ba247c719b40321de6487b  tree     proje
 65c08a461a85b738ed0adc0ebf00fb1a91b6e411f8126df01cb4fbf45bf8646e  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/b6_rate_e3d9437_20261020T013136/  L1767
 66c6837aa53d9d9503ed04bdc17876a7da8751d12150c75eb744123ebbcef913  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/b6_rate_e3d9437_20261020T013658/  L1765
 5c167b8888d20682364dc6f5d55bce78366d38a56222efd061294decd861854a  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/b6_tie_rejudge_20261021_before_fix.txt  L1782
+d1fdcfbbfcb66f97a451c5238584d6ab86c791069021815f3ce8cfed3dbf5f38  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/b6resend_d4712768/  L13284
+ff98e5ee7d232acd53118dd8df479e82beaa11297babcb91fe40d356c920ad2e  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/b6resend_d4712768/harness/  L13299
 f556ceaabe26b872c1dd7e8015e3aef92477c056a9bed9919c611ed34ab6e156  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/b7reopen_a34c5d5_20261117T000827/  L9956
 e063bc56e92db68ce32936330abe25fae91bfc3ec91edfccc33ef802c9e3d50d  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/baseline_5575b3b/host/host_run.log  L2361
 1858385e759085624d3450ceb77eadd24479bb6ae2c4400ae363763c92ed740b  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/baseline_887c000/host/host_run.log  L6902
@@ -346,7 +348,7 @@ a944128c0521f66e5c825eb07938c9609e9a74cbe7e39bade72bad661fa538ea  file     proje
 0cb75a2493082de6ae5c9a1b73054481cb37b80334249c6293345a5a57ffe1e1  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/inert_63eb50f_autoarm_20261013.txt  L6213
 85ad9e10f5d984298548347a5bbe12d22b7079c7e41723dca61aacaa7375211c  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/inert_63eb50f_flight_ota_20261013.txt  L6213
 0f1806dfca5f73892b446136675ae716ddaa73e5dfaf27044f554524678f400e  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/keyon_drivetrainoverheat_70s.log  L6021
-fdff49660c6936a2757a258972df3fdd78b5fb802397745455eca165cc281c0a  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/lf_4de33c9/  L13453
+fdff49660c6936a2757a258972df3fdd78b5fb802397745455eca165cc281c0a  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/lf_4de33c9/  L13514
 e7f7586b072fc7b6e3bda83588d116b5532e72c55444ad072c6427a8f0b7480b  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/live_jam_arm_20261007T234117.json  L880
 8eaa93bed555f44fbba24a2a7a620b64e5d1aa1dee6f03436cb00c3da61d93d4  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/man7f2d_madhouse/  L10465
 54f9cb83da4e02e742afc4b9f93b68db542c44849a19e9fbec70bb383449381d  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/mode_entry_analysis_20261010T182419.jsonl  L548
@@ -445,7 +447,7 @@ e996780c0e3223fac146f7fa88450704bd48db7e2a47d663e08f13eb9482c224  file     proje
 3396d1c1447841ded0064ecbef2ddae129391f957a18a01934355620396fd5c6  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/reply_golive_respond3_e998385_20261014T0758_arm4.json  L6006
 272a62e95a48d4dbe562cf9df387c2e062a49e078c027a17fdce099babaced3d  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/reply_golive_respond3_e998385_20261014T0758_arm5.json  L6006
 96fcf553f9650de0df439cfcb29ee3bdd6d49b1ca2b5c5b8bca1ad5a41961df7  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/reply_golive_respond3_e998385_20261014T0758_arm6.json  L6006
-492d430d89678b68ec5e7c1355ce082a5ec24e56ed1b274be00a434adcddbaa3  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/repro_a24de99/  L13349
+492d430d89678b68ec5e7c1355ce082a5ec24e56ed1b274be00a434adcddbaa3  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/repro_a24de99/  L13410
 5e04d98a76ea6268e00c79f57d98baf96b13fba20e6a8285303381ee09917c42  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/reset_matrix_baseline_20261009T000120.json  L1328
 ee204c2e3ddad7f396efba410ff29de378419f53e7c8409c8e9494044df8476a  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/reset_matrix_baseline_20261009T040315.json  L1389
 ca08d4918a76e6b05792f7282d8ad748cd8b3786a0bc27accc1733c2a7bd5dde  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/reset_matrix_baseline_20261009T092717.json  L1545
