@@ -265,11 +265,13 @@ extern "C" {
  * measured from the event's FIRST interrupt, never from the latest one, so a
  * continuous storm still counts about one event per W. A build constant, in
  * microseconds, on the interrupt times (spec 7, corrected 2026-12-10, user,
- * Q64). The planned value is 1 ms, pending the bench measurement of the
- * interrupt timing (variants errtime and errtimeap). A plain define, not a
- * -D override: an override would be a build switch (shared/tools R20).
+ * Q64). Spec 7: W is 200 us (user, 2026-12-11, Q65), from the bench
+ * measurement of the interrupt timing (variants errtime and errtimeap;
+ * VALIDATION 7). A W of 300 us or more joins separate error frames 250-270 us
+ * apart. A plain define, not a -D override: an override would be a build
+ * switch (shared/tools R20).
  */
-#define GI_ERR_EVENT_W_US 1000
+#define GI_ERR_EVENT_W_US 200
 
 /* ---------------------------------------------------------------- modes -- */
 
