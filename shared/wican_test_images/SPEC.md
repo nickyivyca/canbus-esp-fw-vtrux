@@ -95,8 +95,9 @@ the Pro's USB (option A).
   - Pulses only. Each command has a duration capped at 30 s, with two
     independent stops at the deadline.
   - On the Pro, it holds the board's USB 5 V output switch off (GPIO10 low)
-    from boot, so the board never drives the cable's 5 V (user,
-    2026-12-10).
+    from the application's start, through the board layer (`shared/boards`
+    `wican_pro`). Through the ROM and the bootloader GPIO10 is not driven
+    (user, 2026-12-10; wording 2026-12-11, user).
   - Commands come as `jam_pulse` text lines over the WiCAN's USB serial
     port. On the Pro, that is UART0 through the CH342F. The image never
     sets the USB switch to the S3, so the board's USB identity is the
