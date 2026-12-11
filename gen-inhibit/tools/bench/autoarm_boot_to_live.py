@@ -422,6 +422,38 @@ def error_summary(err_times, boot_wire, window=1.0):
     return out
 
 
+# The page read's row. Fields are only ever appended, so earlier indices keep their meaning:
+# 0 t, 1 uptime_ms, 2 mode, 3 inhibit_live, 4 arm_block, 5 reset_reason, 6 abort_reason,
+# 7 skips_late, 8 skips_withdrawn, 9 drv.rx_missed, 10 drv.rx_overrun (2026-12-09, A4),
+# and from 2026-12-10 (gen-inhibit reviewer, E2: trip 6's count at a cold start, spec 11's
+# error history and the driver's counters) 11 drv.bus_error, 12 err_n, 13 err_age_ms,
+# 14 drv.rec, 15 err_burst, 16 drv.tec, 17 drv.state.
+ERR_FIELDS = (("bus_error", 11), ("err_n", 12), ("err_age_ms", 13), ("rec", 14), ("err_burst", 15),
+              ("tec", 16), ("state", 17))
+
+
+def read_row(t, p):
+    """One page read as the row kept in the record; `drv` is null while no driver is installed."""
+    drv = p.get("drv") or {}
+    return (t, p.get("uptime_ms"), p.get("mode"), p.get("inhibit_live"),
+            p.get("arm_block"), p.get("reset_reason"), p.get("abort_reason"),
+            p.get("skips_late"), p.get("skips_withdrawn"), drv.get("rx_missed"),
+            drv.get("rx_overrun"), drv.get("bus_error"), p.get("err_n"), p.get("err_age_ms"),
+            drv.get("rec"), p.get("err_burst"), drv.get("tec"), drv.get("state"))
+
+
+def first_read_errors(reads_after):
+    """The error counters at the earliest page read after the boot, by name (None: no read).
+    A row from a record written before 2026-12-10 has none of them, and they read None."""
+    if not reads_after:
+        return None
+    r = reads_after[0]
+    out = {"uptime_ms": r[1], "abort_reason": r[6]}
+    for name, i in ERR_FIELDS:
+        out[name] = r[i] if len(r) > i else None
+    return out
+
+
 def reboot_plan(reboot_at, delay=REBOOT_DELAY_S, margin=1.0):
     """Restart timed to a key-on (12.4 auto-arm row, user 2026-10-10). The replay starts
     at its key-on edge, so `reboot_at` is the wanted reset instant in s from the edge
@@ -578,11 +610,7 @@ def main():
                 # appended last so earlier indices keep their meaning: the skip counters
                 # and rx_missed, so a stale or late frame at a boot can be checked against
                 # what the device counted (reviewer, 2026-10-10)
-                drv = p.get("drv") or {}
-                reads.append((t, p.get("uptime_ms"), p.get("mode"), p.get("inhibit_live"),
-                              p.get("arm_block"), p.get("reset_reason"), p.get("abort_reason"),
-                              p.get("skips_late"), p.get("skips_withdrawn"), drv.get("rx_missed"),
-                              drv.get("rx_overrun")))       # index 10 since 2026-12-09 (A4)
+                reads.append(read_row(t, p))
             stop.wait(0.2)
     send_epoch = []
     sent_k = []                     # indices of the frames that were sent
@@ -712,9 +740,10 @@ def main():
                 "clock_offset_s": {"min": off_min, "median": off_med, "max": off_max, "pairs": len(pairs)},
                 "boot_epoch": boot, "reads_after_boot": len(post),
                 "first_read": post[0] if post else None, "last_read": post[-1] if post else None,
-                # every read after the boot (time, uptime_ms, mode, live, arm_block, reset_reason,
-                # abort, skips_late, skips_withdrawn, rx_missed, and from 2026-12-09 rx_overrun): the first runs kept only the
-                # first and last, so condition 5's block
+                # 2026-12-10 (gen-inhibit reviewer, E2): trip 6's counters at the earliest read
+                "first_read_errors": first_read_errors(post),
+                # every read after the boot, as read_row keeps it (see ERR_FIELDS' comment): the
+                # first runs kept only the first and last, so condition 5's block
                 # reason DURING the generator request was not recorded (2026-10-10)
                 "reads": post,
                 "first_live_read": next((x for x in post if x[3]), None),
@@ -779,7 +808,8 @@ def main():
     path = os.path.join(runs, "autoarm_%s.json" % stamp)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(rec, fh, indent=1)
-    for k in ("ota", "reboot_plan", "power_plan", "build_after", "boot_epoch", "first_read", "first_live_read",
+    for k in ("ota", "reboot_plan", "power_plan", "build_after", "boot_epoch", "first_read", "first_read_errors",
+              "first_live_read",
               "boot_to_live_s", "out1_to_boot_s", "out1_to_live_s", "restart_from_first_frame_s",
               "live_from_first_frame_s", "contactors_open_s", "contactors_open_wire_s", "first_request_wire_s",
               "live_after_contactors_wire_s", "post_to_boot_s", "replay_lag", "capture_load", "device_0x051_after_boot",
