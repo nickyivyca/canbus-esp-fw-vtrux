@@ -77,14 +77,19 @@ AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one
 # --trip6ev (2026-12-11, gen-inhibit/main 3638091d): the can-fail of trip6ev_test.c (spec 7 trip 6's
 # error events, spec 11's err_n, drv.bus_error and ctr_bad). The implementor's E1-E7 and these two,
 # for what E1-E7 leave: X6 the page's drv.bus_error giving the events, not the raw count (case e,
-# bus_error_raw); X7 a W of 100 ms, not the planned 1 ms (case b: a storm then counts far fewer
-# than one event per planned W, and trips late). The implementor's E4 is caught by ev_both from
-# 2026-12-11 (an interrupt carrying both a frame and an error, raised by the case).
+# bus_error_raw); X7 a W of 100 ms, not spec 7's W (case b: a storm then counts far fewer
+# events than spec 7's grouping makes, and trips late). The implementor's E4 is caught by ev_both
+# from 2026-12-11 (an interrupt carrying both a frame and an error, raised by the case).
+# W is 200 us from 2026-12-11 (user, Q65; gen-inhibit/main 71b7f197; it was "planned: 1 ms"): X7
+# matches the 200 us define, and X8 puts back the old 1 ms (ev_storm_n: 3 events for 12; ev_edge:
+# W + 1 us apart is still one event).
 TRIP6_TESTER_MUT = {
     "X6_page_bus_error_events": ("firmware/main/gen_inhibit.c", [(
         "(unsigned long)(info->bus_errors - at->bus_errors),", "(unsigned long)errev_since_install(),")]),
     "X7_w_100ms": ("firmware/main/gen_inhibit_core.h", [(
-        "#define GI_ERR_EVENT_W_US 1000", "#define GI_ERR_EVENT_W_US 100000")]),
+        "#define GI_ERR_EVENT_W_US 200", "#define GI_ERR_EVENT_W_US 100000")]),
+    "X8_w_1ms": ("firmware/main/gen_inhibit_core.h", [(
+        "#define GI_ERR_EVENT_W_US 200", "#define GI_ERR_EVENT_W_US 1000")]),
 }
 
 
