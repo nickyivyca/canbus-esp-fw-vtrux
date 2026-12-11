@@ -228,6 +228,9 @@ session. The first user is the WiCAN jammer test image
 gen-inhibit has no plan to build for the Pro, and would use this entry if
 it did (gen-inhibit reviewer, 2026-12-10).
 
+The USB 5 V output switch and the USB switch's GPIO added 2026-12-10 (user,
+option A for the Pro's USB).
+
 - **Target** `esp32s3`, dual core, an ESP32-S3-WROOM-1-N16R8 module.
   **Hardware name** `WiCAN Pro`.
 - **Fixed by the board:**
@@ -246,11 +249,16 @@ it did (gen-inhibit reviewer, 2026-12-10).
   - the OBD co-processor's reset (GPIO41). The board carries a second chip
     for the other OBD buses. The published schematic sheet does not show
     whether it reaches the CAN pins of the OBD connector.
-  - the USB switch's select line (`ESP_USB_EN`; its GPIO is read from the
-    board with the partition table). The board's USB-C connector reaches
-    either the S3's USB-Serial/JTAG or a CH342F USB-to-UART bridge on UART0,
-    by that line.
-- **Console hardware:** the USB-C connector, through the switch above.
-  Which console a project uses is project data.
+  - the USB switch's select line (`ESP_USB_EN`, GPIO11). The board's USB-C
+    connector reaches the CH342F USB-to-UART bridge on UART0 while the line
+    is low, which a pull-down holds while nothing drives it, and the S3's
+    USB-Serial/JTAG while it is high. The CH342F takes its power from the
+    USB cable's 5 V.
+- **The USB 5 V output switch** (`USB_5V_OUT_EN`, GPIO10) can put the
+  board's own 5 V onto the USB cable. Every image built for `wican_pro`
+  drives GPIO10 low at start-up, through the board layer's start-up call,
+  so the board never drives the cable's 5 V (user, 2026-12-10).
+- **Console hardware:** the USB-C connector, through the switch above; the
+  CH342F side by default. Which console a project uses is project data.
 - **Per-model values** (B5): not set until a project builds stock WiCAN code
   for the Pro.

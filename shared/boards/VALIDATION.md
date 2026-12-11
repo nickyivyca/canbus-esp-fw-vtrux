@@ -233,7 +233,26 @@ gen-inhibit's spec is
     USB-C connector through a PI3USB102 switch, whose select line
     `ESP_USB_EN` has a pull-down, to the S3's USB or a CH342F bridge. The
     sheets with the OBD co-processor are not published.
-- **Open:** the partition table and the `ESP_USB_EN` GPIO, read off the
-  bench's board by the implementor; the pins, confirmed on the board by the
-  tester.
-- **Status:** basis pending (the partition table and the `ESP_USB_EN` GPIO).
+- **The USB switch and the USB 5 V output** (charge-interposer
+  implementor's read, 2026-12-10, from the same sheet at 600 dpi, and the
+  Diodes PI3USB102E datasheet DS44731 Rev 2-2):
+  - `ESP_USB_EN` leaves the module at pin 19, IO11. Pin 17 (IO9) is
+    `POWER_DOWN`, and pin 18 (IO10) goes through R268 to `USB_5V_OUT_EN`.
+    The SD-card pins on the same sheet match `hw_config.h`, which confirms
+    the reading of the pin columns.
+  - The switch's truth table: OE# low and SEL low connect Y to M; SEL high
+    connects Y to D. Y is the USB-C connector, M the CH342F, D the S3. OE#
+    is tied to ground, and R85 (51k) pulls SEL down, so the CH342F is the
+    default side.
+  - The CH342F's VDD5 and VBUS are on `BUS_5V`, the cable's 5 V. Through
+    the adapter that cuts the 5 V, the Pro powered at 12 V (32-48 mA for
+    60 s) never came on USB, and the kernel logged no USB event
+    (2026-12-10, nothing written to the board).
+  - GPIO10 low is the user's condition for a normal USB cable on the Pro
+    (2026-12-10, option A): the risk the user weighed is an overcurrent on
+    the cable's 5 V, not damage.
+- **Open:** the partition table and flash size, read off the bench's board
+  by the implementor through the CH342F; the pins, confirmed on the board by
+  the tester; whether the cable's 5 V alone powers the S3 with the supply
+  off.
+- **Status:** basis pending (the partition table).
