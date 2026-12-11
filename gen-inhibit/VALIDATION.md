@@ -830,6 +830,13 @@ catches a silent VCM first.
   gate tests the latest reading".
 - **Condition 10, the boot's flash writes:** added 2026-12-08 (user, Q43);
   see 5.1, "Item 3, writes after an arm and before going live".
+- **The check order:** added 2026-12-10 (user, Q46). The spec 12 row for
+  condition 10 said `arm_block` reads 17 until the image is marked valid.
+  On the bench the mark-valid comes about 1 s after boot, while condition 2
+  still fails, so `arm_block` reads 9 and 17 never shows. The core checks
+  the conditions in a fixed order and reports only the first that fails
+  (`gen_inhibit_core.c`, `arm_gate_ok`). The spec now states the order, and
+  the row's `arm_block` 17 clause is judged on the host only. No code change.
 - **Condition 5 and resets:** review A2, accepted 2026-09-24.
 - **Status:** validated.
 

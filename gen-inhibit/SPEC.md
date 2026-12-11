@@ -930,6 +930,10 @@ now, never a last-known value, and never-seen is never fresh. The window is
    image that fails the health gate never goes live, and rolls back (9.1).
    While this condition fails, `arm_block` reads `boot_writes` (17).
 
+**The check order** (*added 2026-12-10, user, Q46*). When more than one
+condition fails, `arm_block` names only the first in the core's fixed check
+order: condition 2 before condition 10, and condition 9 last.
+
 **The GENE family (`0x054`, `0x471`) is deliberately not required to be
 present.** Taking over a *loaded* generator (the load-dump hazard) is
 covered by condition 6.
@@ -2060,7 +2064,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | **A disarm waits for the frame on the wire** (added 2026-12-08, user, F5): rows 5 and 6 taken while an answer is on the wire: the frame completes before the controller stops; on the bench, repeated disarms from a live INHIBIT on the replay put no error frame on the witness | host (shim) + bench | 8.1 rows 5, 6 |
 | **The bus settings are fixed** (added 2026-12-08, user, Q39): stored `can_datarate` and `can_mode` other than 500K and normal: the device installs at 500 kbit/s in normal mode (listen-only in OBSERVE); a stored `wifi_mode` other than AP: the hotspot still comes up | host + bench | 3.2, 3.3, 8 |
 | **The restart guard is linked** (added 2026-12-08, user, Q39): the image links the wrapper that every software restart passes through | build check | 3 |
-| **The boot's flash writes come before going live** (added 2026-12-08, user, Q43): an auto-arm build, the first boot after an OTA load, with the contactors closed and the replay running: `arm_block` reads 17 until the image is marked valid, the device then goes live, and no skip, trip 7 or receive overrun follows; an image that fails the health gate never goes live and rolls back; the radio calibration is stored, if at all, before the device goes live | host + bench (auto-arm group) | 5.1 item 3; 7 condition 10; 9.1 |
+| **The boot's flash writes come before going live** (added 2026-12-08, user, Q43): an auto-arm build, the first boot after an OTA load, with the contactors closed and the replay running: the device goes live only after the image is marked valid, and no skip, trip 7 or receive overrun follows; the image then reads VALID, with no rollback; an image that fails the health gate never goes live and rolls back; the radio calibration is stored, if at all, before the device goes live. **Host only** (changed 2026-12-10, user, Q46): with every other condition passing, `arm_block` reads 17 until the image is marked valid. On the bench, condition 2 still fails at that time, so `arm_block` reads 9 (7, "The check order") | host + bench (auto-arm group) | 5.1 item 3; 7 condition 10; 9.1 |
 | SoC debounce: 4 consecutive sub-threshold readings do not release, the 5th does, and one reading at/above the threshold restarts the count | host | 6.2 |
 | error-frame rate trip. One way to test it, not the only one: error frames from a spare adapter at the wrong bit rate, in three regimes (error-active, error-passive, and at the trip threshold), with the device's `state`, TEC and REC, its `bus_error` count and the witness's error-frame count read throughout. The regimes may be split across methods (*user, 2026-10-12*). On the 2026-10-10 bench the wrong bit rate reached only error-passive; error-active and at-threshold were taken with the X2 GPIO jammer (2026-10-09, `VERIFICATION.md` 7) | bench | 7, D4, 14 q8 |
 | **no error frames at a restart** (3; added 2026-10-13, user): a `/system_reboot` and a forced crash, each while live in INHIBIT under replayed traffic, put 0 error frames on the bus per an independent witness, and the restart record shows the step ran. The crash trigger exists only in a test build of the same commit, never in a prod build | bench | 3 |
