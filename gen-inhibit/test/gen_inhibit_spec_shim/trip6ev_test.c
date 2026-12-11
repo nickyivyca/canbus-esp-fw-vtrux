@@ -8,9 +8,10 @@
  *   spec 7 trip 6, "Trip 6 counts error events, not interrupts" (user, 2026-12-10, Q58,
  *   Q61, Q64): an event starts at an error interrupt; every error interrupt within W
  *   after that start belongs to it; the next interrupt after W starts a new event;
- *   grouped on interrupt times. W is set from the bench (planned 1 ms): the cases put
- *   an event's interrupts within 60 us of its first and the next event at least
- *   2 ms later, so they hold for any W from 60 us to 2 ms. "A continuous error storm
+ *   grouped on interrupt times. W is 200 us (user, 2026-12-11, Q65; was "planned:
+ *   1 ms" until then). The cases put an event's interrupts within 60 us of its first
+ *   and the next event at least 2 ms later, so they hold for any W from 60 us to 2 ms;
+ *   only ev_storm_n and ev_edge use W itself (W_SPEC_US). "A continuous error storm
  *   still counts about one event per W, so it trips at once."
  *   spec 7, "No count before the controller has received a frame": after each driver
  *   start, error interrupts before the first frame received without error are not
@@ -24,9 +25,12 @@
  *               trip 6 latches at the worker pass after it.               (a, e)
  *   ev_storm    live INHIBIT, the traffic on; an interrupt every 270 us: trip 6 latches before
  *               10 x (2 ms + 270 us) + 20 ms have passed.                 (b)
- *   ev_storm_n  PASSIVE (records, never transmits); a 5 ms storm, one interrupt
- *               every 270 us: err_n from 5 ms / (W + 270 us) to 5 ms / W + 1,
- *               with W 1 ms: 3 to 6; drv.bus_error +19.                     (b)
+ *   ev_storm_n  PASSIVE (records, never transmits); a 3 ms storm, one interrupt
+ *               every 270 us (12 interrupts): err_n the number of events spec 7's
+ *               grouping makes of those interrupt times at W; at W 200 us each
+ *               interrupt is its own event (270 us > W), so 12; drv.bus_error +12.
+ *               3 ms keeps it under err_n's cap of 16 (spec 11). (b; at W 1 ms,
+ *               until 2026-12-11: a 5 ms storm, 3 to 6 events.)
  *   ev_prerx    armed INHIBIT on a silent bus (the driver started, no frame yet);
  *               12 interrupts 2 ms apart; then the interlock traffic: goes live,
  *               no trip 6, err_n 0, drv.bus_error 12.                       (c)
@@ -38,9 +42,12 @@
  *               go-live check, never live.                              (c, E4)
  *   ev_restart  a frame received, then a re-arm (the driver restarts) and 12 interrupts
  *               before any frame: err_n 0, then live with no trip 6.        (c)
- *   ev_edge     at the planned W of 1 ms: interrupts exactly W apart are one event,
- *               W + 1 us apart two ("within" inclusive, as spec 7 reads it for the
- *               10.0 s window; this case moves with the W the user sets).   (a)
+ *   ev_edge     at W (200 us): interrupts exactly W apart are one event, W + 1 us
+ *               apart two ("within" inclusive, as spec 7 reads it for the 10.0 s
+ *               window; this case moves with W); three interrupts 3W/4 apart are
+ *               two events (W runs from the event's first interrupt, Q64; added
+ *               2026-12-11 at W 200 us, where ev_storm_n's 270 us spacing no
+ *               longer tells the two readings apart).                       (a)
  *   ctr_stale   OBSERVE; 0x051 counter steps +1; 0x051 then absent 700 ms (the rest
  *               of the traffic on); the next 0x051 jumps by 5: ctr_bad unchanged;
  *               the one after jumps by 3: ctr_bad +1.                       (d)
@@ -63,9 +70,10 @@
 
 #define MS          1000LL
 #define GO_LIVE_US  (2500 * MS)    /* spec 6.2's 1.5 s wake guard, and 1 s more */
-#define W_SPEC_US   1000           /* spec 7: W "planned: 1 ms" */
+#define W_SPEC_US   200            /* spec 7: "W is 200 us" (user, 2026-12-11, Q65) */
+#define ERR_N_CAP   16             /* spec 11: "err_n counts at most 16" */
 #define IN_EVENT_US 5              /* an event's interrupts: 5 us apart, 11 within 50 us */
-#define APART_US    (2 * MS)       /* separate events: 2 ms apart, more than any planned W */
+#define APART_US    (2 * MS)       /* separate events: 2 ms apart, 10 x W */
 #define STORM_US    270            /* one retry interval of an unacknowledged frame (bench 2026-12-11) */
 
 static int g_pass, g_bad, g_void;
@@ -298,18 +306,24 @@ static void ev_storm_n(const char *cs)
     const long be0 = bus_error(), n0 = err_n();
     const int64_t t0 = ft_now();
     int k = 0;
-    while (ft_now() - t0 < 5 * MS)
+    /* Spec 7's grouping on the interrupt times, as the case raises them: an event starts
+     * at an interrupt; every interrupt within W (inclusive) of that start belongs to it. */
+    long want = 0;
+    int64_t ev_start = 0;
+    while (ft_now() - t0 < 3 * MS)
     {
-        ft_err_irq_at(ft_now());
+        const int64_t t = ft_now();
+        if (want == 0 || t - ev_start > W_SPEC_US) { want++; ev_start = t; }
+        ft_err_irq_at(t);
         k++;
         ft_run(STORM_US);
     }
     traffic(20 * MS);
     const long n = err_n() - n0, be = bus_error() - be0;
-    const long lo = (5 * MS) / (W_SPEC_US + STORM_US), hi = (5 * MS) / W_SPEC_US + 1;
-    snprintf(d, sizeof d, "5 ms storm, %d interrupts: err_n %ld (want %ld..%ld, about one per W of %d us)", k, n, lo,
-             hi, W_SPEC_US);
-    judge(cs, "storm_one_per_w", n >= lo && n <= hi, d);
+    if (want > ERR_N_CAP) want = ERR_N_CAP;
+    snprintf(d, sizeof d, "3 ms storm, %d interrupts %d us apart: err_n %ld (want %ld, spec 7's events at W %d us)", k,
+             STORM_US, n, want, W_SPEC_US);
+    judge(cs, "storm_events_at_w", n0 == 0 && n == want, d);
     snprintf(d, sizeof d, "drv.bus_error +%ld (want +%d, raw)", be, k);
     judge(cs, "bus_error_raw", be == k, d);
     teardown();
@@ -479,9 +493,9 @@ static void ev_restart(const char *cs)
 }
 
 /* Spec 7: "Every error interrupt within W after that start belongs to the same event";
- * "within" inclusive, as the section reads it for the 10.0 s window. At the planned W
- * (W_SPEC_US; this case moves with the W the user sets): interrupts at t0 and t0 + W are
- * one event; at t1 and t1 + W + 1 us, two. */
+ * "within" inclusive, as the section reads it for the 10.0 s window. At W (W_SPEC_US,
+ * 200 us; this case moves with W): interrupts at t0 and t0 + W are one event; at t1 and
+ * t1 + W + 1 us, two. */
 static void ev_edge(const char *cs)
 {
     char d[256];
@@ -503,6 +517,16 @@ static void ev_edge(const char *cs)
     snprintf(d, sizeof d, "two interrupts exactly W (%d us) apart: %ld event(s) (want 1); W + 1 us apart: %ld (want 2)",
              W_SPEC_US, n1, n2);
     judge(cs, "within_w_inclusive", n1 == 1 && n2 == 2, d);
+    /* W runs from the event's first interrupt, not from the one before (Q64): three
+     * interrupts 3W/4 apart; the third is 3W/2 after the first, so it starts a new event. */
+    const int64_t t2 = ft_now(), step = (3 * W_SPEC_US) / 4;
+    for (int i = 0; i < 3; i++) ft_err_irq_at(t2 + i * step);
+    ft_run(2 * step + 10);
+    traffic(20 * MS);
+    const long n3 = err_n() - n0 - n1 - n2;
+    snprintf(d, sizeof d, "three interrupts %lld us apart (W %d us): %ld event(s) (want 2; the third is %lld us after "
+             "the event's first)", (long long)step, W_SPEC_US, n3, (long long)(2 * step));
+    judge(cs, "w_from_event_first", n3 == 2, d);
     teardown();
 }
 
