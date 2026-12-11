@@ -22,11 +22,10 @@ The charge interposer's implementor wrote the product files first, for the
 WiCAN jammer test image (`shared/wican_test_images` W1). Writing a file
 first does not make a project its owner.
 
-**Placeholders until the read.** `partitions.csv` and the flash lines of
-`sdkconfig.board` are placeholders until the partition table, flash size,
-frequency and mode are read off the bench's Pro and go into SPEC section 4.
-The placeholder `partitions.csv` makes every build fail at the partition
-table step, so no image is built with a made-up table.
+**The partition table and flash settings** were read off the bench's Pro
+as delivered, through its CH342F, on 2026-12-10: the table at 0x8000 (3072
+bytes, sha256 `0d08abf3...4c02b0a`), which `partitions.csv` builds to byte
+for byte; 16 MB of quad flash; the image header's 80 MHz.
 
 ## Taking it into a project
 

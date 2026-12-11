@@ -5,14 +5,19 @@
 # Target: the ESP32-S3.
 CONFIG_IDF_TARGET="esp32s3"
 
-# Flash: PLACEHOLDER. The size, frequency and mode are set from the read off
-# the bench's Pro (section 4: the module's 16 MB, unless the read says
-# otherwise; the frequency and mode from the delivered image's header).
+# Flash: 16 MB, 80 MHz, QIO. Read off the bench's Pro (2026-12-10): esptool
+# detects 16 MB, the eFuse sets a quad flash, and the delivered image's
+# header says 16 MB, 80 MHz, DIO. ESP-IDF writes DIO into the image headers
+# for QIO too, and the bootloader switches to quad itself, so the header
+# does not tell QIO from DIO; QIO as for wican_v3 and x2.
+CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+CONFIG_ESPTOOLPY_FLASHFREQ_80M=y
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 
 # Partition table: this component's partitions.csv, byte-identical to the
 # table the bench's Pro carries as delivered, at 0x8000, with its MD5 entry.
 # The path is from the project root, so the project names the dependency
-# vtrux/wican_pro. partitions.csv is a PLACEHOLDER until the read.
+# vtrux/wican_pro.
 CONFIG_PARTITION_TABLE_CUSTOM=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="managed_components/vtrux__wican_pro/partitions.csv"
 CONFIG_PARTITION_TABLE_OFFSET=0x8000

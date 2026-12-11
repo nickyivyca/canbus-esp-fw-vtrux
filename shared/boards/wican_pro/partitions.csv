@@ -1,8 +1,11 @@
-# wican_pro: MeatPi WiCAN Pro (shared/boards/SPEC.md section 4).
-# PLACEHOLDER: the table is read off the bench's Pro as delivered, through
-# its CH342F, and goes into section 4 before this file is written (section
-# 4: the table before the component is built). Until then the line below
-# makes every build fail at the partition table step, so no image is built
-# with a made-up table.
-# Name,   Type, SubType, Offset,  Size, Flags
-PLACEHOLDER-not-read-yet
+# wican_pro: MeatPi WiCAN Pro, 16 MB flash (shared/boards/SPEC.md section 4).
+# The table the bench's Pro carries as delivered, read off it at 0x8000
+# through its CH342F (2026-12-10); it must build byte-identical to that read.
+# nvs and storage (FAT) are the stock firmware's settings partitions.
+# Name,   Type, SubType, Offset,   Size,     Flags
+nvs,      data, nvs,     0x9000,   0x4000,
+otadata,  data, ota,     0xd000,   0x2000,
+phy_init, data, phy,     0xf000,   0x1000,
+ota_0,    app,  ota_0,   0x10000,  0x4ee000,
+ota_1,    app,  ota_1,   0x500000, 0x4ee000,
+storage,  data, fat,     0x9ee000, 0x600000,
