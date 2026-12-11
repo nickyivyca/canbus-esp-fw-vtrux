@@ -1,4 +1,4 @@
-VERSION "wican-gen-inhibit-diag schema 9"
+VERSION "wican-gen-inhibit-diag schema 11"
 
 NS_ :
 	CM_
