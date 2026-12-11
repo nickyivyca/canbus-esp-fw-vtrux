@@ -267,12 +267,17 @@ option A for the Pro's USB).
   - the USB switch's select line (`ESP_USB_EN`, GPIO11). The board's USB-C
     connector reaches the CH342F USB-to-UART bridge on UART0 while the line
     is low, which a pull-down holds while nothing drives it, and the S3's
-    USB-Serial/JTAG while it is high. The CH342F takes its power from the
-    USB cable's 5 V.
+    USB-Serial/JTAG while it is high. The CH342F takes its 5 V from the
+    USB cable and its I/O supply from the board, so it is on USB only while
+    the cable has its 5 V and the board has its 12 V (observed 2026-12-10;
+    corrected 2026-12-11, user).
 - **The USB 5 V output switch** (`USB_5V_OUT_EN`, GPIO10) can put the
-  board's own 5 V onto the USB cable. Every image built for `wican_pro`
-  drives GPIO10 low at start-up, through the board layer's start-up call,
-  so the board never drives the cable's 5 V (user, 2026-12-10).
+  board's own 5 V onto the USB cable. R267 pulls its enable up, so the
+  switch is on unless GPIO10 or Q12 (gate `USB_ID`, from the USB-C
+  controller) pulls it low. Every image built for `wican_pro` drives GPIO10
+  low from the application's start, through the board layer's start-up
+  call (user, 2026-12-10; wording 2026-12-11, user). Through the ROM and
+  the bootloader, at each reset, GPIO10 is not driven.
 - **Console hardware:** the USB-C connector, through the switch above; the
   CH342F side by default. Which console a project uses is project data.
 - **Per-model values** (B5): not set until a project builds stock WiCAN code
