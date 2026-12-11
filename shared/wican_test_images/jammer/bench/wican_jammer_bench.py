@@ -43,7 +43,9 @@ The check:
   5. runs its body, then one closing pulse (PULSES 20 1 10) the witness
      must count exactly once;
   6. always, at the end: STOP if a train may still run, the output off and
-     read back off, the WiCAN off USB (spec 9 of the charge interposer),
+     read back off, the WiCAN off USB (spec 9 of the charge interposer;
+     still on USB is FAIL: on either board it means the WiCAN still has
+     power, on the Pro VCC_3V3, as jam-boot-silence below),
      the witness closed, the X2's hold confirmed again (no reset), then
      the X2 reset to its own image (--after hard_reset).
 
@@ -87,7 +89,14 @@ The names below are the OBD's; the Pro's are the same with pro_ in front:
                     On the Pro an esptool reset pulls EN, so its boots
                     also give reset_reason 1: there the power-on boot is
                     told apart by the output off, the WiCAN off USB, and
-                    uptime_us alone.
+                    uptime_us alone. Off USB on the Pro means VCC_3V3 is
+                    down: the CH342F's I/O supply is VCC_3V3, the rail the
+                    S3 runs on (a schematic reading). The measured part is
+                    that the CH342F follows the 12 V (bench-holder.md,
+                    2026-12-10 23:52; charge-interposer spec 9 as the user
+                    corrected it, 2026-12-11). So the next banner is a cold
+                    boot. A WiCAN still on USB after the output off refuses
+                    the check before its first boot (NOT-RUN).
                     PASS: 0 error frames and 0 data frames in each window.
 
 Every check:

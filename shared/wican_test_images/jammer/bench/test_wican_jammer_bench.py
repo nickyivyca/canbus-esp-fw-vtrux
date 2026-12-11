@@ -225,7 +225,9 @@ class FakeBench:
         return {"on": self.on}
 
     def wait_usb(self, board, present, timeout=None):
-        return self.on == present
+        # stays_on_usb: a WiCAN still on USB with the output off (a Pro
+        # back-powered, or its S3 still powered)
+        return (self.on or bool(self.sc.get("stays_on_usb"))) == present
 
     def esptool(self, board, opts, tag):
         self.calls.append(("esptool", board, tag))
@@ -526,6 +528,24 @@ def t_pro(m):
     assert v == "FAIL", p
 
 
+def t_stays_on_usb(m):
+    """A stand-in WiCAN that stays on USB after the output off (on the Pro:
+    back-powered, or its S3 still powered; off USB is how the check knows
+    VCC_3V3 is down). jam-stop and jam-cap FAIL at their end;
+    jam-boot-silence refuses before its first boot. On both boards."""
+    for check, var in (("jam-stop", "pro_stop_a_only"), ("jam-stop", "pro_stop_b_only"),
+                       ("jam-cap", "pro_jammer"), ("jam-stop", "stop_a_only"),
+                       ("jam-cap", "jammer")):
+        v, p, _, b = run(m, check, var, {"stays_on_usb": True})
+        assert v == "FAIL" and any("off USB False" in x for x in p), (check, var, v, p)
+        assert not b.on and b.wit.finished, (check, var)
+    for var in ("pro_jammer", "jammer"):
+        v, p, d, b = run(m, "jam-boot-silence", var, {"stays_on_usb": True})
+        assert v == "NOT-RUN" and "did not leave USB" in p[0], (var, v, p)
+        assert "boots" not in d and b.calls.count("on") == 1, (var, b.calls)
+        assert not b.on and ("esptool", "x2", "x2_leave") in b.calls, (var, b.calls)
+
+
 def t_board(m):
     """The banner's board= must name the build's board: the other board's
     banner is NOT-RUN at the identity, on either board."""
@@ -621,7 +641,8 @@ def t_bench_board(m):
 TESTS = [t_judges, t_stop_pass, t_stop_late, t_stop_wrong_done, t_stop_missed, t_stop_backstop,
          t_stop_canfail,
          t_cap, t_boot_pass, t_boot_fails, t_boot_stale, t_boot_late_console, t_data_frames,
-         t_witness, t_identity, t_main_refusals, t_tables, t_pro, t_board, t_bench_board]
+         t_witness, t_identity, t_main_refusals, t_tables, t_pro, t_stays_on_usb, t_board,
+         t_bench_board]
 
 
 def run_tests(m, quiet=False):
@@ -705,6 +726,11 @@ MUTANTS = [
     ("    if str(b.get(\"board\", \"\")).split(\"/\")[0] != BOARD[variant]:", "    if False:"),
     ("        args.board = BOARD[variant]", "        args.board = \"wican_v3\""),
     ("        want = STOP_DONE[STOPS[variant]]", "        want = STOP_DONE[\"a_only\"]"),
+    # W4 review of the Pro form (2026-12-11): a WiCAN still on USB after the
+    # output off
+    ("        if td.get(\"error\") or not td.get(\"off_usb\"):", "        if td.get(\"error\"):"),
+    ("        if not b.wait_usb(\"wican\", False):\n            raise Fail(\"the WiCAN did not leave USB",
+     "        if False:\n            raise Fail(\"the WiCAN did not leave USB"),
     # trial_wjam_32923be1 (2026-12-07): the power-on boot shown by a later ID;
     # a boot not shown is NOT-RUN, not a FAIL problem
     ("ID_TRIES = 3", "ID_TRIES = 1"),
