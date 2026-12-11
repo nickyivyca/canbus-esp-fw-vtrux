@@ -20,8 +20,8 @@
  * as its check and this project's refusal body; the restart-test URIs in the
  * restart-test build, at the first start only. Both are the shared
  * components' test apps since port step 1c (twai_port T13, restart_guard G5).
- * The extra handler slots are the restart-test URIs' count in that build,
- * none otherwise: the rest fit in stock's 21, as before the move.
+ * /gi_errtime in the error-timing build (gi_errtime_probe.h). Every handler
+ * is counted in GI_URI_COUNT (below).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -44,6 +44,10 @@
 /* Restart test build only, spec 12.4: vtrux/restart_guard's test app (G5). */
 #include "restart_guard_test.h"
 #endif
+#if GI_INSTRUMENT_ERRTIME
+/* Measurement build only, spec 7 trip 6's W (Q58): the error-timing probe. */
+#include "gi_errtime_probe.h"
+#endif
 
 /*
  * THE HANDLERS gi_register_uris() ADDS, every one counted (shared/web_ota N5,
@@ -63,7 +67,13 @@
 #else
 #define GI_RESTART_TEST_URI_COUNT 0
 #endif
-#define GI_URI_COUNT (GI_OWN_URI_COUNT + GI_TXABORT_URI_COUNT + GI_RESTART_TEST_URI_COUNT)
+#if GI_INSTRUMENT_ERRTIME
+#define GI_ERRTIME_COUNT GI_ERRTIME_URI_COUNT   /* /gi_errtime */
+#else
+#define GI_ERRTIME_COUNT 0
+#endif
+#define GI_URI_COUNT (GI_OWN_URI_COUNT + GI_TXABORT_URI_COUNT + GI_RESTART_TEST_URI_COUNT \
+                      + GI_ERRTIME_COUNT)
 
 /* ---- gen_inhibit control --------------------------------------------------
  * GET  /gen_inhibit                       -> state and statistics as JSON
@@ -188,6 +198,9 @@ static void gi_register_uris(httpd_handle_t server, bool restart)
     twai_port_txabort_register(server, gen_inhibit_owns_bus,
                                "gen_inhibit owns the bus; POST "
                                "/gen_inhibit_set?mode=0 first");
+#endif
+#if GI_INSTRUMENT_ERRTIME
+    gi_errtime_register(server);
 #endif
 #if RESTART_GUARD_TEST
     /* At the first start only. A full table cannot displace an existing

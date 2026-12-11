@@ -8,6 +8,7 @@
     "rxq": {"GI_INSTRUMENT_RXQ": "1"},
     "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
     "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"},
+    "errtime": {"GI_INSTRUMENT_ERRTIME": "1"},
     "flt": {"OTA_HEALTH_FAULT_INJECT": "1"},
     "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
     "autopassive": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_PASSIVE"},

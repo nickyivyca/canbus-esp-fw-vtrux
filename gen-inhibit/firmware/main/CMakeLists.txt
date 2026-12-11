@@ -10,6 +10,21 @@
 # idf_component.yml; a managed dependency of main is one of its requirements
 # without being listed below.
 set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_diag_table.c" "gi_sched.c" "gi_wican.c")
+
+# ERROR-TIMING MEASUREMENT BUILD (spec 7 trip 6's W; user, 2026-12-10, Q58).
+#
+#   vtrux_tools.py build errtime      (-DGI_INSTRUMENT_ERRTIME=1)
+#
+# Records the time and the error code capture of every bus-error interrupt,
+# and the time of each driver start and of the first frame received after
+# it; read on GET /gi_errtime, never on CAN (gi_errtime_probe.h). The source
+# is added to the component only here, so a build without the switch cannot
+# link it. The link wraps twai_hal_get_events() and twai_start() (below).
+#
+# Never flash a build configured this way to the truck.
+if(GI_INSTRUMENT_ERRTIME)
+    list(APPEND srcs "gi_errtime_probe.c")
+endif()
 # hal and soc: the restart step's register reads are twai_port's now (T12),
 # and the abort command with them (T8), which E3 confines to its one site;
 # they stay listed so this component's graph is as it was.
@@ -78,6 +93,23 @@ endif()
 if(GI_INSTRUMENT_ABORTWIN)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE GI_INSTRUMENT_ABORTWIN=1)
     message(STATUS "gen_inhibit: ABORT WINDOW counters ENABLED (measurement build)")
+endif()
+
+# The error-timing probe, above. twai.c's call to twai_hal_get_events() and
+# twai_port.c's calls to twai_start() and twai_get_status_info() are each in
+# another object file from the definition, so --wrap redirects them to
+# gi_errtime_probe.c. The twai_hal_get_events() wrapper does not call the
+# real function: it is a pinned copy of it (gi_errtime_probe.c says why). The
+# other two call the real one first.
+if(GI_INSTRUMENT_ERRTIME)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE GI_INSTRUMENT_ERRTIME=1)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=twai_hal_get_events" "-Wl,--wrap=twai_start"
+        "-Wl,--wrap=twai_get_status_info")
+    message(STATUS "gen_inhibit: ERROR TIMING probe ENABLED (measurement build) -- "
+                   "twai_hal_get_events(), twai_start() and "
+                   "twai_get_status_info() are wrapped and /gi_errtime is "
+                   "registered")
 endif()
 
 # AUTO-ARM BUILD, for spec 12.4's auto-arm row.
