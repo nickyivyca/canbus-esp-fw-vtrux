@@ -8,7 +8,8 @@ its owner and its safety properties follow the gen-inhibit reviewer's answer
 of 2026-12-04. It is modelled on `shared/x2_test_images`. W1 and W9 to W13
 amended for the WiCAN Pro (user, 2026-12-10, in the same session): the WiCAN
 OBD leaves the bench for the truck, and the Pro takes its place as the
-jammer; the bench knows both boards.
+jammer; the bench knows both boards. W9 and W12 amended the same day for
+the Pro's USB (option A).
 
 ## 1. What the component holds
 
@@ -54,9 +55,14 @@ jammer; the bench knows both boards.
 - **W9. Flashing** goes over the USB of the WiCAN the bench carries,
   through the shared flasher (`shared/bench`), to its port resolved by that
   board's USB identifiers, never the X2's. The bench gives the WiCAN USB and
-  fixed power (user, 2026-12-04). Either board is connected the same way:
-  USB through the adapter that cuts its 5 V, and power from the bench supply
-  (user, 2026-12-10).
+  fixed power (user, 2026-12-04). Both boards take their power from the
+  bench supply (user, 2026-12-10):
+  - The OBD connects through the adapter that cuts its USB 5 V.
+  - The Pro connects with a normal USB cable, which keeps its 5 V. It is
+    flashed through its CH342F bridge, which the board's USB switch selects
+    by default. The CH342F takes its power from the cable's 5 V, so the
+    Pro is not on USB through the cut adapter (implementor, 2026-12-10;
+    user, 2026-12-10, option A).
 - The tools that carry out W6, W7 and W9 are `shared/test_image_tools`'s
   (its I3 and I5; user, 2026-12-05).
 - **W10. The WiCAN's settings survive.** The image uses the board's
@@ -88,9 +94,13 @@ jammer; the bench knows both boards.
     of the OBD connector (user, 2026-12-10).
   - Pulses only. Each command has a duration capped at 30 s, with two
     independent stops at the deadline.
+  - On the Pro, it holds the board's USB 5 V output switch off (GPIO10 low)
+    from boot, so the board never drives the cable's 5 V (user,
+    2026-12-10).
   - Commands come as `jam_pulse` text lines over the WiCAN's USB serial
-    port. On the Pro, the image sets the board's USB switch to the S3 if
-    the board does not select it by default.
+    port. On the Pro, that is UART0 through the CH342F. The image never
+    sets the USB switch to the S3, so the board's USB identity is the
+    CH342F's at every step (user, 2026-12-10).
 - **W13. New code.** The X2 jammer's passes do not carry to this image
   (AGENTS.md, "Spec, validation and verification"), and a pass on one
   board does not carry to the other board's build. Before a result rests
