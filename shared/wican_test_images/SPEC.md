@@ -5,13 +5,19 @@ reviewer's session, which drafted it for the interposer spec's bench item
 "Vehicle-side bus-off" (its section 9, and section 2, B-7c). Read by the
 gen-inhibit reviewer before merge (AGENTS.md "Shared code"). The component,
 its owner and its safety properties follow the gen-inhibit reviewer's answer
-of 2026-12-04. It is modelled on `shared/x2_test_images`.
+of 2026-12-04. It is modelled on `shared/x2_test_images`. W1 and W9 to W13
+amended for the WiCAN Pro (user, 2026-12-10, in the same session): the WiCAN
+OBD leaves the bench for the truck, and the Pro takes its place as the
+jammer; the bench knows both boards.
 
 ## 1. What the component holds
 
 - **W1. Sources only.** `shared/wican_test_images/` holds the source of each
-  test image for the MeatPi WiCAN OBD (`shared/boards` `wican_v3`, ESP32-C3),
-  one folder per image:
+  test image for the MeatPi WiCAN boards in `shared/boards`: the WiCAN OBD
+  (`wican_v3`, ESP32-C3) and the WiCAN Pro (`wican_pro`, ESP32-S3). One
+  folder per image, and one build per board from the same source. Each
+  build's project name names its board, and the image tools judge the board
+  from that name, as they judge the variant:
   - `jammer/`: puts dominant pulses on the WiCAN's CAN port, so that a bench
     can drive another node on that segment into bus-off.
 
@@ -29,7 +35,7 @@ of 2026-12-04. It is modelled on `shared/x2_test_images`.
   interposer needs it, as `x2_test_images` T4 gives `slcan_spi` to that
   tester. The component's `README.md` records this as its per-file
   exception. The pulse engine `jam_pulse` stays in `x2_test_images` and
-  stays the gen-inhibit tester's. A change it needs for the C3 is made by
+  stays the gen-inhibit tester's. A change it needs for a WiCAN board is made by
   its owner on a `shared/x2_test_images/<topic>` branch. The gen-inhibit
   tester reviews the jamming checks.
 - **W5. Changes** follow the shared code rules, on
@@ -45,10 +51,12 @@ of 2026-12-04. It is modelled on `shared/x2_test_images`.
 - **W8. Consumers pin by hash and confirm identity,** as `x2_test_images` T9
   and T10: by the boot banner if it names the build, otherwise by esptool's
   `verify_flash` against the pinned files.
-- **W9. Flashing** goes over the WiCAN's USB, through the shared flasher
-  (`shared/bench`), to the WiCAN's port resolved by its USB identifiers,
-  never the X2's. The bench gives the WiCAN USB and fixed power (user,
-  2026-12-04).
+- **W9. Flashing** goes over the USB of the WiCAN the bench carries,
+  through the shared flasher (`shared/bench`), to its port resolved by that
+  board's USB identifiers, never the X2's. The bench gives the WiCAN USB and
+  fixed power (user, 2026-12-04). Either board is connected the same way:
+  USB through the adapter that cuts its 5 V, and power from the bench supply
+  (user, 2026-12-10).
 - The tools that carry out W6, W7 and W9 are `shared/test_image_tools`'s
   (its I3 and I5; user, 2026-12-05).
 - **W10. The WiCAN's settings survive.** The image uses the board's
@@ -57,28 +65,37 @@ of 2026-12-04. It is modelled on `shared/x2_test_images`.
   formatting on a failed mount. So the image never mounts the `storage`
   partition. Nothing it flashes, and nothing it does when it runs, writes
   or erases the `storage` or the NVS partition. Then a plain reflash brings
-  back gen-inhibit's image with its settings.
+  back gen-inhibit's image with its settings. On the Pro, the same holds
+  for its own settings partitions, as `shared/boards` `wican_pro` names
+  them, so a plain reflash brings back the firmware it carried.
 
 ## 4. jammer
 
 - **W11. The pulse engine is `jam_pulse`, unchanged,** linked from
   `x2_test_images/jammer/components/jam_pulse` in the same shared tag, as
-  `slcan_spi` does. Its limits are checked against the C3's RMT (2 TX
-  channels, 48-symbol blocks): `JAM_LOOPS_MAX` was measured on the S3. A
-  limit that does not hold on the C3 is a `jam_pulse` change (W4).
+  `slcan_spi` does. Its limits are checked against each board's RMT: on the
+  C3, 2 TX channels and 48-symbol blocks; on the Pro's S3, the chip on
+  which `JAM_LOOPS_MAX` was measured (the X2). A limit that does not hold on
+  a board is a `jam_pulse` change (W4).
 - **W12. Safety properties,** carried from `x2_test_images` T8 and T13:
   - The TWAI controller is never started, and the image sends no CAN frame.
-  - At boot it drives TXD (GPIO0) recessive first, before anything that can
-    take time. Only then does it take the transceiver out of standby (GPIO6
+  - At boot it drives TXD (the board layer's port 0 TX: OBD GPIO0, Pro
+    GPIO2) recessive first, before anything that can take time. Only then
+    does it take the transceiver out of standby (OBD GPIO6, Pro GPIO38,
     low). It boots silent.
+  - On the Pro, it holds the OBD co-processor in reset (GPIO41) from boot,
+    so that chip cannot reach the bench segment if it shares the CAN pins
+    of the OBD connector (user, 2026-12-10).
   - Pulses only. Each command has a duration capped at 30 s, with two
     independent stops at the deadline.
   - Commands come as `jam_pulse` text lines over the WiCAN's USB serial
-    port.
+    port. On the Pro, the image sets the board's USB switch to the S3 if
+    the board does not select it by default.
 - **W13. New code.** The X2 jammer's passes do not carry to this image
-  (AGENTS.md, "Spec, validation and verification"). Before a result rests
-  on it, it passes its own bench checks of each stop alone, the 30 s cap,
-  and boot silence.
+  (AGENTS.md, "Spec, validation and verification"), and a pass on one
+  board does not carry to the other board's build. Before a result rests
+  on a board's build, that build passes its own bench checks of each stop
+  alone, the 30 s cap, and boot silence, on that board.
 - **W14. OTA later.** When the shared OTA mechanism exists, the jammer
   carries it, so that it can also be loaded and restored over the air (user,
   2026-12-04). Until then it is loaded and restored over USB only (W9).
