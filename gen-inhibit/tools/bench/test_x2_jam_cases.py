@@ -41,11 +41,13 @@ def req_at(ss, lo, hi, req):
 
 
 def samples(n, interval, latch_at=None, reason=T6, start=110.0, reset_at=None,
-            live_before=True, prelatched=False):
-    """Page readings every 0.1 s from 100.5 to 135; bus_error follows the pulses."""
+            live_before=True, prelatched=False, be_per=None):
+    """Page readings every 0.1 s from 100.5 to 135; bus_error follows the pulses, be_per[i]
+    interrupts for pulse i (default 1 each: a device multi-counting a pulse, 2026-12-11)."""
     out, t, tx = [], 100.5, 100
+    per = be_per or [1] * n
     while t < 135.0:
-        k = sum(1 for i in range(n) if start + 0.001 + i * interval < t)
+        k = sum(per[i] for i in range(n) if start + 0.001 + i * interval < t)
         latched = prelatched or (latch_at is not None and t >= latch_at)
         tx += 10
         if reset_at is not None and t >= reset_at:
@@ -66,6 +68,12 @@ CASES = [
     ("10 at 1 s, no trip", errs(10, 1.0), samples(10, 1.0), 10, 1.0, "FAIL"),
     ("10 at 1 s, trip 6 before the 10th (device over-counts)", errs(10, 1.0),
      samples(10, 1.0, latch_at=117.5), 10, 1.0, "FAIL"),
+    # spec 7 trip 6 counts error EVENTS (2026-12-10, Q58/Q61/Q64): a pulse the device takes as
+    # 7 interrupts (bench 2026-12-11, errtime_w_20261211) is one delivered error frame, one event.
+    ("one pulse multi-counted (7 interrupts), trip 6 after the 10th delivered", errs(10, 1.0),
+     samples(10, 1.0, latch_at=119.15, be_per=[1] * 4 + [7] + [1] * 5), 10, 1.0, "PASS"),
+    ("one pulse multi-counted, trip 6 at the 7th delivered (interrupts counted)", errs(10, 1.0),
+     samples(10, 1.0, latch_at=116.15, be_per=[1] * 4 + [7] + [1] * 5), 10, 1.0, "FAIL"),
     ("9 at 1.1 s, no trip", errs(9, 1.1), samples(9, 1.1), 9, 1.1, "PASS"),
     ("9 at 1.1 s, trip 6 anyway", errs(9, 1.1), samples(9, 1.1, latch_at=119.5), 9, 1.1,
      "FAIL"),

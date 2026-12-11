@@ -7,7 +7,13 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-import q29_wrong_timing as Q                                       # noqa: E402
+if os.environ.get("Q29_TARGET"):        # --mutants: a copy of the tool with one rule broken
+    import importlib.util
+    _spec = importlib.util.spec_from_file_location("q29_wrong_timing_t", os.environ["Q29_TARGET"])
+    Q = importlib.util.module_from_spec(_spec)
+    _spec.loader.exec_module(Q)
+else:
+    import q29_wrong_timing as Q                                   # noqa: E402
 
 T0 = 1000.0
 
@@ -176,9 +182,88 @@ def case_checks():
     ]
 
 
+def errtime_checks():
+    """--errtime (2026-12-11): the /gi_errtime fetch after a window."""
+    import json
+    import tempfile
+    import gi_paths
+    d = tempfile.mkdtemp(prefix="q29e_", dir=gi_paths.scratch("test_q29_wrong_timing"))
+    w = {"case": "p105", "mode": 4}
+    calls = []
+
+    def ok(path):
+        calls.append(path)
+        return 200, '{"probe":"gi_errtime","isr_total":7,"isr_overwritten":0,"isr":[]}'
+
+    def down(path):
+        raise OSError("unreachable")
+    try:
+        s1 = Q.errtime_after(3, w, d, "STAMP", ok)
+        f1 = os.path.join(d, "q29_STAMP_errtime_03_p105_PASSIVE.json")
+        r1 = json.load(open(f1)) if os.path.exists(f1) else {}
+        s2 = Q.errtime_after(4, dict(w, case="p166"), d, "STAMP", lambda p: (200, "not json"))
+        try:                        # a raise is this check failing, not the test crashing
+            s3 = Q.errtime_after(5, dict(w, case="control_nom", mode=1), d, "STAMP", down)
+        except Exception as e:      # noqa: BLE001
+            s3 = {"error": "raised %s" % type(e).__name__, "http_status": None}
+        f3 = os.path.join(d, "q29_STAMP_errtime_05_control_nom_OBSERVE.json")
+        r3 = json.load(open(f3)) if os.path.exists(f3) else {}
+    finally:
+        gi_paths.remove_tree(d)
+    return [
+        ("errtime: one GET of /gi_errtime", calls == ["/gi_errtime"]),
+        ("errtime: the answer kept in fetch form beside the record, named by window, case and mode",
+         r1.get("answer", {}).get("isr_total") == 7 and r1.get("http_status") == 200
+         and s1["file"] == "q29_STAMP_errtime_03_p105_PASSIVE.json"),
+        ("errtime: the window keeps the ring's totals", s1["isr_total"] == 7 and s1["isr_overwritten"] == 0
+         and s1["error"] is None),
+        ("errtime: a body that is not JSON kept as text, no totals invented",
+         s2["http_status"] == 200 and s2["isr_total"] is None),
+        ("errtime: an unreachable device recorded as the error, the file still written",
+         s3["error"] == "OSError: unreachable" and s3["http_status"] is None and r3.get("error") == s3["error"]),
+    ]
+
+
+MUTANTS = [
+    ("errtime: the wrong path", 'getter("/gi_errtime")', 'getter("/gen_inhibit")'),
+    ("errtime: no file", '    with open(os.path.join(out, name), "w", encoding="ascii") as fh:\n        json.dump(rec, fh, indent=1)\n',
+     ""),
+    ("errtime: totals from the wrong key", '"isr_total": ans.get("isr_total")', '"isr_total": ans.get("isr")'),
+    ("errtime: an error raises", '    except Exception as e:      # noqa: BLE001  recorded; the run goes on\n        rec["error"]',
+     '    except ValueError as e:\n        rec["error"]'),
+]
+
+
+def mutants():
+    import subprocess
+    import tempfile
+    import gi_paths
+    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), "q29_wrong_timing.py")
+    src = open(tool).read()
+    d = tempfile.mkdtemp(prefix="q29m_", dir=gi_paths.scratch("test_q29_wrong_timing"))
+    caught = 0
+    try:
+        for name, old, new in MUTANTS:
+            if src.count(old) != 1:
+                print("NOT APPLIED  %s (%d matches)" % (name, src.count(old)))
+                continue
+            p = os.path.join(d, "q29_wrong_timing.py")
+            open(p, "w").write(src.replace(old, new, 1))
+            r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], env=dict(os.environ, Q29_TARGET=p),
+                               capture_output=True, text=True, timeout=120)
+            ok = r.returncode == 1 and "FAIL" in r.stdout and "Traceback" not in r.stderr
+            caught += ok
+            print("%s  mutant %-40s %s" % ("ok  " if ok else "FAIL", name, "caught" if ok else
+                                          "NOT CAUGHT (exit %d)" % r.returncode), flush=True)
+    finally:
+        gi_paths.remove_tree(d)
+    print("\n%d of %d mutants caught" % (caught, len(MUTANTS)))
+    return 0 if caught == len(MUTANTS) else 1
+
+
 def main():
     checks = (per_read_checks() + total_checks() + trip6_checks() + state_checks() + gap_checks()
-              + window_checks() + case_checks())
+              + window_checks() + case_checks() + errtime_checks())
     bad = [n for n, ok in checks if not ok]
     for n, ok in checks:
         print("%s %s" % ("ok  " if ok else "FAIL", n))
@@ -187,4 +272,6 @@ def main():
 
 
 if __name__ == "__main__":
+    if "--mutants" in sys.argv:
+        sys.exit(mutants())
     sys.exit(main())

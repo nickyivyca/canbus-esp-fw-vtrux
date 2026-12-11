@@ -4,6 +4,7 @@ mutants of the shipped code, each run through the tester's probe cases.
 
     python3.13 -B product_mutants.py [--only T3,T4] [--keep]     (Linux, madhouse-debian)
     python3.13 -B product_mutants.py --fixbatch [--only X1] [--keep]
+    python3.13 -B product_mutants.py --trip6ev [--only E1] [--keep]    (2026-12-11, trip6ev_test.c)
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
 F5, F3 and F4 rows) instead: the implementor's G6 and G7 (spec 7 condition 10's two
@@ -73,6 +74,17 @@ TESTER_MUT = {
          "            if (GEN_INHIBIT_AUTOARM_MODE == GEN_INHIBIT_OFF) gi_fixed_bus_settings(want_listen_only);\n")]),
 }
 AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one case f3_autoarm
+# --trip6ev (2026-12-11, gen-inhibit/main 3638091d): the can-fail of trip6ev_test.c (spec 7 trip 6's
+# error events, spec 11's err_n, drv.bus_error and ctr_bad). The implementor's E1-E7 and these two,
+# for what E1-E7 leave: X6 the page's drv.bus_error giving the events, not the raw count (case e,
+# bus_error_raw); X7 a W of 100 ms, not the planned 1 ms (case b: a storm then counts far fewer
+# than one event per planned W, and trips late).
+TRIP6_TESTER_MUT = {
+    "X6_page_bus_error_events": ("firmware/main/gen_inhibit.c", [(
+        "(unsigned long)(info->bus_errors - at->bus_errors),", "(unsigned long)errev_since_install(),")]),
+    "X7_w_100ms": ("firmware/main/gen_inhibit_core.h", [(
+        "#define GI_ERR_EVENT_W_US 1000", "#define GI_ERR_EVENT_W_US 100000")]),
+}
 
 
 def t_mutants(path=IMPL_MUTATE, prefix="T"):
@@ -157,7 +169,11 @@ def main(argv):
     if "--only" in argv:
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
-    if fixbatch:
+    if "--trip6ev" in argv:
+        muts, skipped = t_mutants(prefix="E")
+        muts.update(TRIP6_TESTER_MUT)
+        test, builds = "trip6ev_test.c", [""]
+    elif fixbatch:
         impl, skipped = t_mutants(prefix="G")
         muts = {k: v for k, v in impl.items() if k.startswith(FIXBATCH_IMPL)}
         muts.update(TESTER_MUT)

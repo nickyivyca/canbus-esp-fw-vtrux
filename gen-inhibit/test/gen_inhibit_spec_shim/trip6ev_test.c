@@ -1,0 +1,508 @@
+/*
+ * Trip 6's error events and ctr_bad's stale rule on the mock-HAL shim (gen-inhibit
+ * tester, 2026-12-11; the gen-inhibit reviewer's job of 2026-12-11 after the fix,
+ * gen-inhibit/main 3638091d). Built by build.sh with NN_TEST=trip6ev_test.c. One case
+ * per process (`trip6ev_test <case>`; no argument lists them), as nonode_test.
+ *
+ * What correct looks like comes from the spec, not the product:
+ *   spec 7 trip 6, "Trip 6 counts error events, not interrupts" (user, 2026-12-10, Q58,
+ *   Q61, Q64): an event starts at an error interrupt; every error interrupt within W
+ *   after that start belongs to it; the next interrupt after W starts a new event;
+ *   grouped on interrupt times. W is set from the bench (planned 1 ms): the cases put
+ *   an event's interrupts within 60 us of its first and the next event at least
+ *   2 ms later, so they hold for any W from 60 us to 2 ms. "A continuous error storm
+ *   still counts about one event per W, so it trips at once."
+ *   spec 7, "No count before the controller has received a frame": after each driver
+ *   start, error interrupts before the first frame received without error are not
+ *   recorded for trip 6.
+ *   spec 11: err_n counts section 7's events; drv.bus_error stays the raw interrupt
+ *   count. ctr_bad does not count the counter jump of the first 0x051 after 0x051 was
+ *   stale (Q62); it counts real missed steps.
+ *
+ *   ev_burst    live INHIBIT; 9 bursts of 11 interrupts each (5 us apart), 200 ms
+ *               apart: not latched, err_n 9, drv.bus_error +99; a 10th burst:
+ *               trip 6 latches at the worker pass after it.               (a, e)
+ *   ev_storm    live INHIBIT, the traffic on; an interrupt every 270 us: trip 6 latches before
+ *               10 x (2 ms + 270 us) + 20 ms have passed.                 (b)
+ *   ev_storm_n  PASSIVE (records, never transmits); a 5 ms storm, one interrupt
+ *               every 270 us: err_n from 5 ms / (W + 270 us) to 5 ms / W + 1,
+ *               with W 1 ms: 3 to 6; drv.bus_error +19.                     (b)
+ *   ev_prerx    armed INHIBIT on a silent bus (the driver started, no frame yet);
+ *               12 interrupts 2 ms apart; then the interlock traffic: goes live,
+ *               no trip 6, err_n 0, drv.bus_error 12.                       (c)
+ *   ev_postrx   the control: the same, but one frame received before the 12
+ *               interrupts: trip 6 latches at the go-live check, never live. (c)
+ *   ev_restart  a frame received, then a re-arm (the driver restarts) and 12 interrupts
+ *               before any frame: err_n 0, then live with no trip 6.        (c)
+ *   ev_edge     at the planned W of 1 ms: interrupts exactly W apart are one event,
+ *               W + 1 us apart two ("within" inclusive, as spec 7 reads it for the
+ *               10.0 s window; this case moves with the W the user sets).   (a)
+ *   ctr_stale   OBSERVE; 0x051 counter steps +1; 0x051 then absent 700 ms (the rest
+ *               of the traffic on); the next 0x051 jumps by 5: ctr_bad unchanged;
+ *               the one after jumps by 3: ctr_bad +1.                       (d)
+ *   ctr_jump    the control: the jump by 5 with no gap: ctr_bad +1.         (d)
+ *
+ * One line per verdict: RESULT <case> <req> PASS|NOT-AS-SPECIFIED|VOID <detail>.
+ * Exit 0 only when every line is PASS.
+ */
+#include "shim_harness.h"
+#include "gen_inhibit.h"
+#include "driver/twai.h"
+#include "esp_log.h"
+#include "can.h"
+#include "spec_layer.h"
+#include "twai_fake.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define MS          1000LL
+#define GO_LIVE_US  (2500 * MS)    /* spec 6.2's 1.5 s wake guard, and 1 s more */
+#define W_SPEC_US   1000           /* spec 7: W "planned: 1 ms" */
+#define IN_EVENT_US 5              /* an event's interrupts: 5 us apart, 11 within 50 us */
+#define APART_US    (2 * MS)       /* separate events: 2 ms apart, more than any planned W */
+#define STORM_US    270            /* one retry interval of an unacknowledged frame (bench 2026-12-11) */
+
+static int g_pass, g_bad, g_void;
+
+static void result(const char *cs, const char *req, const char *v, const char *detail)
+{
+    printf("RESULT %s %s %s %s\n", cs, req, v, detail);
+    if (!strcmp(v, "PASS")) g_pass++;
+    else if (!strcmp(v, "VOID")) g_void++;
+    else g_bad++;
+    fflush(stdout);
+}
+
+static void judge(const char *cs, const char *req, bool ok, const char *detail)
+{
+    result(cs, req, ok ? "PASS" : "NOT-AS-SPECIFIED", detail);
+}
+
+/* ------------------------------------------------------- the status page -- */
+
+static const char *page(void)
+{
+    static char buf[8192];
+    buf[0] = 0;
+    gen_inhibit_get_stats_json(buf, sizeof(buf));
+    return buf;
+}
+
+static bool is_live(const char *p) { return strstr(p, "\"inhibit_live\":true") != NULL; }
+
+/* A number after "key": in p, from `from` (a sub-object's own key, or NULL for the page). */
+static long num_in(const char *p, const char *from, const char *key)
+{
+    char k[64];
+    if (from)
+    {
+        snprintf(k, sizeof(k), "\"%s\":{", from);
+        p = strstr(p, k);
+        if (!p) return -1;
+    }
+    snprintf(k, sizeof(k), "\"%s\":", key);
+    const char *q = strstr(p, k);
+    return q ? strtol(q + strlen(k), NULL, 10) : -1;
+}
+
+static long err_n(void)     { return num_in(page(), NULL, "err_n"); }
+static long bus_error(void) { return num_in(page(), "drv", "bus_error"); }
+static long ctr_bad(void)   { return num_in(page(), NULL, "ctr_bad"); }
+
+static void abort_reason(char *out, int n)
+{
+    const char *p = page();
+    const char *q = strstr(p, "\"abort_reason\":\"");
+    out[0] = 0;
+    if (!q) { snprintf(out, (size_t)n, "<none>"); return; }
+    q += strlen("\"abort_reason\":\"");
+    int i = 0;
+    while (q[i] && q[i] != '"' && i < n - 1) { out[i] = q[i]; i++; }
+    out[i] = 0;
+}
+
+static bool trip6(void)
+{
+    char r[96];
+    abort_reason(r, sizeof r);
+    return strstr(r, "error-frame") != NULL;
+}
+
+/* ----------------------------------------------------------- the traffic -- */
+/* The interlock set, as fixbatch_test.c sends it. */
+static const uint8_t KEY_ON[8] = { 0x10 };
+static const uint8_t CONT[8]   = { 11 << 2 };
+static const uint8_t SOC[8]    = { 0x4E, 0x20 };
+static const uint8_t FLT[8]    = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
+static const uint8_t SHF[8]    = { 0, 0, 0, 0, 0, 0, 2 << 4 };
+static const uint8_t VCM[6]    = { 0x08, 0x00, 0x80, 0xFF, 0x7F, 0x00 };
+
+static uint8_t g_ctr;
+
+static void feed(uint32_t id, const uint8_t *d, uint8_t dlc, int64_t us)
+{
+    ft_deliver(id, d, dlc);
+    ft_run(us);
+    if (ft_rx_pending() > 0 && ft_in_receive()) ft_run(0);
+}
+
+static void vcm(int64_t us)
+{
+    uint8_t cmd[6];
+    memcpy(cmd, VCM, sizeof(cmd));
+    cmd[5] = (uint8_t)(g_ctr++ & 0x0F);
+    feed(0x051, cmd, 6, us);
+}
+
+static void round_of(int64_t us_each, bool with_051)
+{
+    feed(0x592, KEY_ON, 8, us_each);
+    feed(0x440, CONT, 8, us_each);
+    feed(0x411, SOC, 8, us_each);
+    feed(0x617, FLT, 8, us_each);
+    feed(0x639, SHF, 8, us_each);
+    if (with_051) vcm(us_each);
+}
+
+static void traffic(int64_t us)
+{
+    const int64_t end = ft_now() + us;
+    while (ft_now() < end) round_of(1500, true);
+}
+
+static int64_t traffic_until_live(int64_t us)
+{
+    const int64_t end = ft_now() + us;
+    while (ft_now() < end)
+    {
+        round_of(1500, true);
+        if (is_live(page())) return ft_now();
+    }
+    return -1;
+}
+
+static void setup(void)
+{
+    ft_reset();
+    sl_reset(NULL);
+    gen_inhibit_port_register();
+    gen_inhibit_init();
+    gen_inhibit_radio_started();
+    ft_start_worker();
+    ft_run(1000);
+}
+
+static void teardown(void)
+{
+    static const uint8_t PAD[8] = { 0 };
+    gen_inhibit_set_mode(GEN_INHIBIT_OFF, 500);
+    ft_deliver(0x7FF, PAD, 8);
+    for (int i = 0; i < 3000 && can_is_enabled(); i++) ft_run(10);
+    ft_run(1000);
+    ft_stop_worker();
+}
+
+/* One event: n interrupts IN_EVENT_US apart from now, then the clock past them. */
+static void event_of(int n)
+{
+    const int64_t t0 = ft_now();
+    for (int i = 0; i < n; i++) ft_err_irq_at(t0 + (int64_t)i * IN_EVENT_US);
+    ft_run((int64_t)n * IN_EVENT_US + 10);
+}
+
+/* ------------------------------------------------------------- the cases -- */
+
+static bool arm_live(const char *cs, gen_inhibit_mode_t mode)
+{
+    gen_inhibit_set_mode(mode, 500);
+    ft_run(1000);
+    if (traffic_until_live(GO_LIVE_US) < 0)
+    {
+        result(cs, "setup", "VOID", "never went (would-be) live on the interlock set");
+        return false;
+    }
+    traffic(100 * MS);
+    return true;
+}
+
+static void ev_burst(const char *cs)
+{
+    char d[256];
+    setup();
+    if (!arm_live(cs, GEN_INHIBIT_INHIBIT)) { teardown(); return; }
+    const long be0 = bus_error(), n0 = err_n();
+    for (int b = 0; b < 9; b++)
+    {
+        event_of(11);
+        traffic(200 * MS);
+    }
+    const long be9 = bus_error(), n9 = err_n();
+    const bool t9 = trip6();
+    snprintf(d, sizeof d, "after 9 bursts of 11 interrupts: err_n %ld (want 9), trip 6 %s (want no)", n9 - n0,
+             t9 ? "latched" : "not latched");
+    judge(cs, "multi_counts_one", n0 == 0 && n9 - n0 == 9 && !t9, d);
+    snprintf(d, sizeof d, "drv.bus_error +%ld (want +99, the raw interrupts) beside err_n %ld", be9 - be0, n9);
+    judge(cs, "bus_error_raw", be9 - be0 == 99, d);
+    const int64_t t10 = ft_now();
+    event_of(11);
+    int64_t latched = -1;
+    for (int i = 0; i < 400 && latched < 0; i++)
+    {
+        round_of(250, true);
+        if (trip6()) latched = ft_now();
+    }
+    snprintf(d, sizeof d, "10th burst: trip 6 %s %lld us after it (want within 20 ms)",
+             latched >= 0 ? "latched" : "NOT latched", latched >= 0 ? (long long)(latched - t10) : -1LL);
+    judge(cs, "trips_at_10th_event", latched >= 0 && latched - t10 <= 20 * MS, d);
+    teardown();
+}
+
+static void ev_storm(const char *cs)
+{
+    char d[256];
+    setup();
+    if (!arm_live(cs, GEN_INHIBIT_INHIBIT)) { teardown(); return; }
+    const int64_t t0 = ft_now(), bound = 10 * (APART_US + STORM_US) + 20 * MS;
+    int64_t latched = -1;
+    /* The traffic goes on through the storm, so the worker passes after each frame
+     * (spec 8.1); with none, a pass comes only at the 200 ms receive timeout, and
+     * spec 7 records each event at its pass. */
+    static const uint32_t IDS[5] = { 0x592, 0x440, 0x411, 0x617, 0x639 };
+    static const uint8_t *DATA[5] = { KEY_ON, CONT, SOC, FLT, SHF };
+    int k = 0;
+    while (ft_now() - t0 < 200 * MS && latched < 0)
+    {
+        ft_err_irq_at(ft_now());
+        feed(IDS[k % 5], DATA[k % 5], 8, STORM_US);
+        k++;
+        if (trip6()) latched = ft_now();
+    }
+    snprintf(d, sizeof d, "storm of one interrupt every %d us: trip 6 %s %lld us after its start (want within %lld)",
+             STORM_US, latched >= 0 ? "latched" : "NOT latched", latched >= 0 ? (long long)(latched - t0) : -1LL,
+             (long long)bound);
+    judge(cs, "storm_trips_at_once", latched >= 0 && latched - t0 <= bound, d);
+    teardown();
+}
+
+static void ev_storm_n(const char *cs)
+{
+    char d[256];
+    setup();
+    if (!arm_live(cs, GEN_INHIBIT_PASSIVE)) { teardown(); return; }
+    const long be0 = bus_error(), n0 = err_n();
+    const int64_t t0 = ft_now();
+    int k = 0;
+    while (ft_now() - t0 < 5 * MS)
+    {
+        ft_err_irq_at(ft_now());
+        k++;
+        ft_run(STORM_US);
+    }
+    traffic(20 * MS);
+    const long n = err_n() - n0, be = bus_error() - be0;
+    const long lo = (5 * MS) / (W_SPEC_US + STORM_US), hi = (5 * MS) / W_SPEC_US + 1;
+    snprintf(d, sizeof d, "5 ms storm, %d interrupts: err_n %ld (want %ld..%ld, about one per W of %d us)", k, n, lo,
+             hi, W_SPEC_US);
+    judge(cs, "storm_one_per_w", n >= lo && n <= hi, d);
+    snprintf(d, sizeof d, "drv.bus_error +%ld (want +%d, raw)", be, k);
+    judge(cs, "bus_error_raw", be == k, d);
+    teardown();
+}
+
+/* Armed on a silent bus, 12 interrupts, then the interlock set. rx_first: one frame
+ * received (delivered whole) before the interrupts. */
+static void ev_rx(const char *cs, bool rx_first)
+{
+    char d[256];
+    setup();
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    ft_run(50 * MS);
+    if (!can_is_enabled())
+    {
+        result(cs, "setup", "VOID", "the driver was not started by the arm");
+        teardown();
+        return;
+    }
+    if (rx_first) feed(0x7FF, KEY_ON, 8, 1000);
+    const long be0 = bus_error();
+    for (int i = 0; i < 12; i++)
+    {
+        ft_err_irq_at(ft_now());
+        ft_run(APART_US);
+    }
+    const long be = bus_error() - be0;
+    if (be != 12)
+    {
+        snprintf(d, sizeof d, "the 12 interrupts did not reach the driver (bus_error +%ld)", be);
+        result(cs, "setup", "VOID", d);
+        teardown();
+        return;
+    }
+    /* 400 ms quiet in 10 ms steps, so the worker takes its 200 ms receive-timeout pass
+     * (spec 7: each event is recorded at the pass that sees it; a single long
+     * ft_run() step gave it no turn). When err_n moves is recorded, not judged. */
+    {
+        const int64_t q0 = ft_now();
+        long prev = err_n();
+        for (int i = 0; i < 40; i++)
+        {
+            ft_run(10 * MS);
+            const long cur = err_n();
+            if (cur != prev)
+            {
+                printf("NOTE %s err_n %ld -> %ld at +%lld ms after the last interrupt\n", cs, prev, cur,
+                       (long long)((ft_now() - q0) / 1000));
+                prev = cur;
+            }
+        }
+    }
+    const long n = err_n();
+    const int64_t live = traffic_until_live(GO_LIVE_US);
+    const bool t = trip6();
+    if (!rx_first)
+    {
+        snprintf(d, sizeof d, "12 interrupts before the first frame: err_n %ld (want 0), drv.bus_error +%ld (want 12)",
+                 n, be);
+        judge(cs, "not_counted_before_first_rx", n == 0 && be == 12, d);
+        snprintf(d, sizeof d, "then the interlock set: %s, trip 6 %s (want live, no trip 6)",
+                 live >= 0 ? "live" : "never live", t ? "latched" : "not latched");
+        judge(cs, "goes_live", live >= 0 && !t, d);
+    }
+    else
+    {
+        snprintf(d, sizeof d, "12 interrupts after a frame received: err_n %ld (want 12)", n);
+        judge(cs, "counted_after_first_rx", n == 12, d);
+        snprintf(d, sizeof d, "then the interlock set: %s, trip 6 %s (want never live, trip 6 at the go-live check)",
+                 live >= 0 ? "live" : "never live", t ? "latched" : "not latched");
+        judge(cs, "trips_at_go_live", live < 0 && t, d);
+    }
+    teardown();
+}
+
+/* Spec 7: "After each driver start" -- a frame received before a restart opens nothing
+ * after it. Armed, a frame received, a re-arm (OFF, then INHIBIT: the driver restarts),
+ * 12 interrupts on the silent bus, then the interlock set. */
+static void ev_restart(const char *cs)
+{
+    char d[256];
+    setup();
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    ft_run(50 * MS);
+    feed(0x7FF, KEY_ON, 8, 1000);
+    gen_inhibit_set_mode(GEN_INHIBIT_OFF, 500);
+    for (int i = 0; i < 100; i++) ft_run(10 * MS);
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    ft_run(50 * MS);
+    if (!can_is_enabled())
+    {
+        result(cs, "setup", "VOID", "the driver was not restarted by the re-arm");
+        teardown();
+        return;
+    }
+    for (int i = 0; i < 12; i++)
+    {
+        ft_err_irq_at(ft_now());
+        ft_run(APART_US);
+    }
+    for (int i = 0; i < 40; i++) ft_run(10 * MS);
+    const long n = err_n();
+    const int64_t live = traffic_until_live(GO_LIVE_US);
+    snprintf(d, sizeof d, "a frame before the restart, 12 interrupts after it before any frame: err_n %ld (want 0); "
+             "then %s, trip 6 %s (want live, no trip 6)", n, live >= 0 ? "live" : "never live",
+             trip6() ? "latched" : "not latched");
+    judge(cs, "gate_closed_at_restart", n == 0 && live >= 0 && !trip6(), d);
+    teardown();
+}
+
+/* Spec 7: "Every error interrupt within W after that start belongs to the same event";
+ * "within" inclusive, as the section reads it for the 10.0 s window. At the planned W
+ * (W_SPEC_US; this case moves with the W the user sets): interrupts at t0 and t0 + W are
+ * one event; at t1 and t1 + W + 1 us, two. */
+static void ev_edge(const char *cs)
+{
+    char d[256];
+    setup();
+    if (!arm_live(cs, GEN_INHIBIT_PASSIVE)) { teardown(); return; }
+    const long n0 = err_n();
+    const int64_t t0 = ft_now();
+    ft_err_irq_at(t0);
+    ft_err_irq_at(t0 + W_SPEC_US);
+    ft_run(W_SPEC_US + 10);
+    traffic(20 * MS);
+    const long n1 = err_n() - n0;
+    const int64_t t1 = ft_now();
+    ft_err_irq_at(t1);
+    ft_err_irq_at(t1 + W_SPEC_US + 1);
+    ft_run(W_SPEC_US + 10);
+    traffic(20 * MS);
+    const long n2 = err_n() - n0 - n1;
+    snprintf(d, sizeof d, "two interrupts exactly W (%d us) apart: %ld event(s) (want 1); W + 1 us apart: %ld (want 2)",
+             W_SPEC_US, n1, n2);
+    judge(cs, "within_w_inclusive", n1 == 1 && n2 == 2, d);
+    teardown();
+}
+
+static void ctr_case(const char *cs, bool stale)
+{
+    char d[256];
+    setup();
+    gen_inhibit_set_mode(GEN_INHIBIT_OBSERVE, 500);
+    ft_run(1000);
+    for (int i = 0; i < 20; i++) round_of(1500, true);
+    const long c0 = ctr_bad();
+    if (stale)
+    {
+        const int64_t end = ft_now() + 700 * MS;
+        while (ft_now() < end) round_of(1500, false);
+    }
+    g_ctr = (uint8_t)(g_ctr + 4);       /* the next 0x051's counter jumps by 5 */
+    vcm(1500);
+    for (int i = 0; i < 3; i++) round_of(1500, false);
+    const long c1 = ctr_bad();
+    if (stale)
+    {
+        snprintf(d, sizeof d, "the first 0x051 after 700 ms without one jumps by 5: ctr_bad +%ld (want +0)", c1 - c0);
+        judge(cs, "stale_jump_not_counted", c1 - c0 == 0, d);
+        g_ctr = (uint8_t)(g_ctr + 2);   /* the next jumps by 3 */
+        vcm(1500);
+        for (int i = 0; i < 3; i++) round_of(1500, false);
+        const long c2 = ctr_bad();
+        snprintf(d, sizeof d, "the 0x051 after it jumps by 3: ctr_bad +%ld (want +1)", c2 - c1);
+        judge(cs, "next_jump_counted", c2 - c1 == 1, d);
+    }
+    else
+    {
+        snprintf(d, sizeof d, "a jump by 5 with 0x051 fresh: ctr_bad +%ld (want +1)", c1 - c0);
+        judge(cs, "fresh_jump_counted", c1 - c0 == 1, d);
+    }
+    teardown();
+}
+
+/* ------------------------------------------------------------------ main -- */
+
+static const char *CASES[] = { "ev_burst", "ev_storm", "ev_storm_n", "ev_prerx", "ev_postrx", "ev_restart",
+                               "ev_edge", "ctr_stale", "ctr_jump" };
+
+int main(int argc, char **argv)
+{
+    if (argc < 2)
+    {
+        for (unsigned i = 0; i < sizeof CASES / sizeof CASES[0]; i++) printf("%s\n", CASES[i]);
+        return 0;
+    }
+    const char *c = argv[1];
+    if      (!strcmp(c, "ev_burst"))   ev_burst(c);
+    else if (!strcmp(c, "ev_storm"))   ev_storm(c);
+    else if (!strcmp(c, "ev_storm_n")) ev_storm_n(c);
+    else if (!strcmp(c, "ev_prerx"))   ev_rx(c, false);
+    else if (!strcmp(c, "ev_postrx"))  ev_rx(c, true);
+    else if (!strcmp(c, "ev_restart")) ev_restart(c);
+    else if (!strcmp(c, "ev_edge"))    ev_edge(c);
+    else if (!strcmp(c, "ctr_stale"))  ctr_case(c, true);
+    else if (!strcmp(c, "ctr_jump"))   ctr_case(c, false);
+    else { fprintf(stderr, "unknown case %s\n", c); return 2; }
+    printf("SUMMARY %s %d PASS, %d NOT-AS-SPECIFIED, %d VOID\n", c, g_pass, g_bad, g_void);
+    return (g_bad || g_void) ? 1 : 0;
+}
