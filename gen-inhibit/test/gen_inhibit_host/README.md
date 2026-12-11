@@ -817,8 +817,15 @@ window, with zero gaps over it. Keeping it is deliberate: it is the only
 fixture that says what the gate does under frame loss, and the answer is that
 it degrades by transmitting less, never by transmitting wrongly.
 
-Across the replays, `ctr_bad` is 0 in seven of the nine goldens. The two
-exceptions are `replay-bench-frame-loss` (4,363, for the reason above) and
-`replay-bus-sleeps` (1). (Until 2026-10-31 this line read "+1 on every
-transition in seven of the eight goldens", with only the frame-loss fixture
-excepted.)
+Across the replays, `ctr_bad` is 0 in eight of the nine goldens. The one
+exception is `replay-bench-frame-loss` (4,363, for the reason above).
+`replay-bus-sleeps` had 1 until 2026-12-11: its one counter jump is the
+first `0x051` after a 15.1 s gap, which spec 11 no longer counts (Q62, "a
+counter jump in the first `0x051` after `0x051` was stale is not a missed
+step"). The goldens of `bus-dropout-600-reports-link`, `bus-loss-latches`
+and `rearm-after-abort` were re-blessed the same day for the same rule:
+each has one jump, the first `0x051` after a gap of 0.62 s, 1.52 s and
+3.02 s. Only `ctr_bad` changed, in the `0x7F2` frames and the `FINAL` line
+(11 lines). (Until 2026-12-11 this line read "0 in seven of the nine
+goldens", `replay-bus-sleeps` 1; until 2026-10-31, "+1 on every transition
+in seven of the eight goldens", with only the frame-loss fixture excepted.)
