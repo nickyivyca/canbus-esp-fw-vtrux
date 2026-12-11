@@ -234,14 +234,29 @@ option A for the Pro's USB).
 - **Target** `esp32s3`, dual core, an ESP32-S3-WROOM-1-N16R8 module.
   **Hardware name** `WiCAN Pro`.
 - **Fixed by the board:**
-  - Flash: the module's 16 MB.
+  - Flash: 16 MB, 80 MHz, QIO. As for `wican_v3` and `x2`, ESP-IDF writes
+    DIO into the image headers and the bootloader switches to quad itself;
+    R21 checks the size, not the mode.
   - Partition table: byte-identical to the one the bench's Pro carries as
-    delivered. The implementor reads it off the board, and its reference
-    `.bin`, sha256 and table go into this section before the component is
-    built.
+    delivered, read off it at 0x8000 through its CH342F (implementor,
+    2026-12-10):
+
+    | Name | Type | Offset | Size |
+    |---|---|---|---|
+    | `nvs` | data, nvs | 0x9000 | 16K |
+    | `otadata` | data, ota | 0xd000 | 8K |
+    | `phy_init` | data, phy | 0xf000 | 4K |
+    | `ota_0` | app | 0x10000 | 0x4ee000 (5,169,152 bytes) |
+    | `ota_1` | app | 0x500000 | 0x4ee000 (5,169,152 bytes) |
+    | `storage` | data, fat | 0x9ee000 | 6M, the stock firmware's settings |
+
+    The reference is that read, 3072 bytes, sha256
+    `0d08abf355882a26bc8c0aceb15844a90df8fddeaa944ee72b0ddf5254c02b0a`. The
+    application slot is 5,169,152 bytes. The settings partitions are `nvs`
+    and `storage`.
   - `CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM=y`, as for `x2`.
-- **Required of the project:** as for `x2`, less the core dump choice if
-  the table has no `coredump` partition. The module carries 8 MB of PSRAM.
+- **Required of the project:** as for `x2`, less the core dump choice: the
+  table has no `coredump` partition. The module carries 8 MB of PSRAM.
 - **CAN:** one port. Port 0 is the S3's TWAI, TX on GPIO2 and RX on GPIO1,
   through a TJA1044 transceiver. Standby is GPIO38: high is standby, low is
   normal. No SPI CAN.
