@@ -1037,10 +1037,49 @@ stop mid-drive for no observed reason.
   key already on. An event is measured from its first interrupt, not its
   last, so that a storm of errors every 270 us does not chain into one
   endless event. W waits on the bench measurement of interrupt timing.
+- **W is 200 us:** user, 2026-12-11 (Q65). Basis: the bench's recorded
+  `/gi_errtime` interrupt times, grouped by spec 7's rule for W = 50, 100,
+  200, 300, 500 and 1000 us (reverse-it
+  `projects/vtrux/notes/artifacts/gen-inhibit/runs/errtime_w_20261211.md`,
+  section "Spec 7's events for each W"; tool `errtime_events.py events`,
+  41 ok, mutants 22 of 22).
+  - The B6 jammer's pulse, 7 interrupts within 32 us, is 1 event at every
+    W. Its trip comes about 9.0 s after the arm's first event.
+  - A node 1.05 % off the bit timing (p105) gives separate error frames
+    250-270 us apart. At W 200 us or less it trips 12.3 s after its first
+    event. At W 300 us or more it joins them and does not trip (at most 9
+    in 10 s). This is why W is not 1 ms.
+  - A storm at the wrong bit rate (p166) trips in its first sender bus-off
+    cycle at W 500 us or less, and in its second at 1 ms. Its closest
+    separate error frames are 185 us apart.
+  - The truck's multi-count interrupts were not timed: the truck session's
+    witness gives the error, not the interrupt spread. If one wire error's
+    10-12 interrupts span more than 200 us, it counts as 2 or more events.
+    The bench's largest measured spread is the jammer's 32 us.
+- **An interrupt that carries the first frame and an error:** user,
+  2026-12-11 (Q66). Its error is counted. The code already did this, and
+  the host case `ev_both` (`trip6ev_test.c`) shows it: err_n 10 and trip 6
+  at the go-live check (reverse-it
+  `projects/vtrux/notes/artifacts/gen-inhibit/runs/trip6ev_host_20261211/`).
+  Spec 7 was silent until the mutant E4 survived without such a case.
+- **No count before the first frame, on the bench:** the cold-start
+  records E3 and E3b (reverse-it
+  `projects/vtrux/notes/artifacts/gen-inhibit/runs/coldstart_e3_20261211.md`).
+  - 12 jammer pulses between the driver start and the first frame (E3):
+    trip 6 latched 5 of 5 on old code, and 0 of 5 on the fix at
+    gen-inhibit/main `3638091d`.
+  - The same pulses after the key-on edge (E3b): trip 6 latched 5 of 5 on
+    both, as required.
+  - On the truck the WiCAN is powered from the head unit's IGN line, so the
+    driver starts about 1 s after power-on into full traffic. On a busy
+    bench bus the first frame came 0.3-3 ms after the driver start. So the
+    truck's counts came after the first frame, and the event grouping is
+    what stops the truck's latch.
 - **`ctr_bad` across a stale `0x051`:** user, 2026-12-10 (Q62). On the
   truck `ctr_bad` rose by 1 at every wake (2, 3, 4): the VCM's counter
   restarts after a sleep, which is not a lost frame.
-- **Status:** basis pending (the rates above; W).
+- **Status:** basis pending (the rates above). W and the first-frame rule
+  are validated on the rulings and records above.
 
 ### 7.1 Key state gates transmission, and a key-on clears every latch
 - **Basis:** decided by the user 2026-09-20. Section 7 asks that the device

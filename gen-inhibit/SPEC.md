@@ -1138,13 +1138,17 @@ running-generator regime.
   interrupt after W starts a new event. The grouping uses the interrupt
   times. Each event is then recorded at the time of the worker pass that
   sees it, as above, for the 10 s window and the recency test (*corrected
-  2026-12-10, user, Q64*). W is set from the bench measurement of the interrupt timing (planned:
-  1 ms). A continuous error storm still counts about one event per W, so it
+  2026-12-10, user, Q64*). W is 200 us (*set 2026-12-11, user, Q65*;
+  was "planned: 1 ms"). A W of 300 us or more joins separate error frames
+  250-270 us apart, and a node at the wrong bit timing then does not trip.
+  A continuous error storm still counts about one event per W, so it
   trips at once. "Error frame" in this section means one error event.
 - **No count before the controller has received a frame** (*added
   2026-12-10, user, Q58 and Q61*). After each driver start, error interrupts
   before the first frame received without error are not recorded for
-  trip 6.
+  trip 6. If one interrupt carries both the first frame and an error, that
+  error is not before the first frame, so it is recorded (*added
+  2026-12-11, user, Q66*).
 - **Only a key-on (7.1) clears the error history.** Arming, an explicit
   re-arm and going live do not. The error rate is a property of the bus, and
   a history cleared on re-arm would let repeated re-arms hide a real rate. A
@@ -2152,7 +2156,8 @@ do not always match error frames on the bus:
   minute. The B6 jammer's multi-count is the same effect. Trip 6 is to
   count error interrupts that come close together as one error event; the
   bench measures the interrupt timing before the spec states the rule (7,
-  13).
+  13). *Stated 2026-12-11 (user, Q65):* section 7 groups the interrupts
+  within 200 us of an event's first interrupt into one event.
 
 **Mode 3 is bench-only until the hardware test suite has been run against the
 build that will fly.** Transmitting a real `0x051` onto a live powertrain bus
