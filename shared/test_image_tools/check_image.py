@@ -15,7 +15,13 @@ its json's variants; the build is IMAGE_DIR/build/VARIANT unless
 --build-dir names another. Exit 0 PASS, 1 FAIL, 2 REFUSED (nothing checked:
 no image json or more than one, a json that names no board, a board with
 no entry in boards.json, a json not that board's data_file, a chip not the
-board's, an unknown variant, a build file missing).
+board's, a board for the folder and for a variant both, boards in more
+than one component, an unknown variant, a build file missing).
+
+The json names one board and chip for the folder ("board", "chip"), or,
+where the folder builds for more than one board, one per variant (each
+variant's "board" and "chip"; SPEC I2, amended 2026-12-10, user). The
+tools judge a build's board from its project name (board_for_project).
 
 The variant is judged from the image, never from the argument (the
 reviewer's ruling, after shared/tools R20): the app descriptor's
@@ -26,8 +32,10 @@ the jammer FAILs, and a name ESP-IDF cut at 31 characters matches nothing.
 The checks (each names what it rests on):
   app_image        the .bin parses, its checksum and SHA-256 match
                    (shared/tools vtrux_build.image)
-  chip             the image's chip id is the json's chip (which is the
-                   board's)
+  chip             the image's chip id is the json's chip for the build's
+                   board (which is the board's)
+  board            the board judged from the image's project name (SPEC
+                   I2) is the offered variant's board
   project_name     exactly one variant's name; names fit the 31-character
                    descriptor field
   variant          the image's variant is the one offered
@@ -92,16 +100,77 @@ def data_file(image_dir, boards=None):
     return have[0]
 
 
-def board_of(data, boards=None):
-    """The boards.json entry of a load_data() result."""
+def board_name(data, variant):
+    """The board of a load_data() result's variant (SPEC I2): the folder's
+    board, or the variant's own where the folder builds for more than one
+    board. Raises Refused for a variant the json does not have."""
+    if variant not in data["variants"]:
+        raise Refused("no variant %r; the variants are: %s"
+                      % (variant, " ".join(data["variants"])))
+    return data["variants"][variant].get("board") or data["board"]
+
+
+def chip_of(data, variant):
+    """The chip of a variant's build: its board's (load_data checked the
+    json's chip against the board's)."""
+    d = data["variants"][variant]
+    return d.get("chip") or data.get("chip")
+
+
+def board_for_project(data, project_name):
+    """(variant, board) of the build whose project name is project_name
+    (SPEC I2: the tools judge a build's board from its project name).
+    Raises Refused for a project name the json does not map."""
+    for v, d in data["variants"].items():
+        if d["project_name"] == project_name:
+            return v, board_name(data, v)
+    raise Refused("project name %r is not in the image json, so it maps to "
+                  "no board (SPEC I2); the json's names are: %s"
+                  % (project_name, " ".join(
+                      d["project_name"] for d in data["variants"].values())))
+
+
+def boards_of(data):
+    """The json's boards, each once, in variant order."""
+    out = []
+    for v in data["variants"]:
+        b = board_name(data, v)
+        if b not in out:
+            out.append(b)
+    return out
+
+
+def board_of(data, variant, boards=None):
+    """The boards.json entry of a load_data() result's variant's board
+    (board_name). Raises Refused."""
     boards = boards if boards is not None else load_boards()
-    return boards[data["board"]]
+    return boards[board_name(data, variant)]
+
+
+def _check_board(path, name, boards, board, chip, where):
+    """One board and chip of the json, against boards.json."""
+    if not isinstance(board, str) or not board:
+        raise Refused("%s names no board%s" % (path, where))
+    entry = boards.get(board)
+    if entry is None:
+        raise Refused("%s: board %r%s has no entry in %s"
+                      % (path, board, where, BOARDS_FILE))
+    if entry["data_file"] != name:
+        raise Refused("%s: board %s's images hold %s, not %s"
+                      % (path, board, entry["data_file"], name))
+    if chip != entry["chip"]:
+        raise Refused("%s: chip %r%s, but board %s is %s"
+                      % (path, chip, where, board, entry["chip"]))
+    return entry
 
 
 def load_data(image_dir):
-    """The image's json, validated, its board checked against boards.json
-    (SPEC I2: an image with no board, or a board with no entry, is refused
-    before anything runs). Raises Refused."""
+    """The image's json, validated, its board or boards checked against
+    boards.json (SPEC I2: an image with no board, or a board with no entry,
+    is refused before anything runs). The json names one board and chip for
+    the folder, or one per variant where the folder builds for more than
+    one board, never both; a folder's boards share one component, so one
+    archive folder (SPEC I3). Raises Refused."""
     boards = load_boards()
     name = data_file(image_dir, boards)
     path = os.path.join(image_dir, name)
@@ -110,19 +179,8 @@ def load_data(image_dir):
             data = json.load(f)
     except (OSError, ValueError) as e:
         raise Refused("%s: %s" % (path, e))
-    board = data.get("board") if isinstance(data, dict) else None
-    if not isinstance(board, str) or not board:
+    if not isinstance(data, dict):
         raise Refused("%s names no board" % path)
-    entry = boards.get(board)
-    if entry is None:
-        raise Refused("%s: board %r has no entry in %s" % (path, board,
-                                                           BOARDS_FILE))
-    if entry["data_file"] != name:
-        raise Refused("%s: board %s's images hold %s, not %s"
-                      % (path, board, entry["data_file"], name))
-    if data.get("chip") != entry["chip"]:
-        raise Refused("%s: chip %r, but board %s is %s"
-                      % (path, data.get("chip"), board, entry["chip"]))
     variants = data.get("variants")
     if not isinstance(data.get("image"), str) or not isinstance(variants, dict) \
             or not variants:
@@ -136,6 +194,23 @@ def load_data(image_dir):
         names.append(d["project_name"])
     if len(set(names)) != len(names):
         raise Refused("%s: two variants share a project_name" % path)
+    per_variant = [v for v, d in variants.items() if "board" in d or "chip" in d]
+    if "board" in data or "chip" in data:
+        if per_variant:
+            raise Refused("%s names a board for the folder and for variant%s "
+                          "%s: one or the other (SPEC I2)"
+                          % (path, "s" if len(per_variant) > 1 else "",
+                             " ".join(per_variant)))
+        entries = [_check_board(path, name, boards, data.get("board"),
+                                data.get("chip"), "")]
+    else:
+        entries = [_check_board(path, name, boards, d.get("board"), d.get("chip"),
+                                " for variant %s" % v)
+                   for v, d in variants.items()]
+    comps = sorted({e["component"] for e in entries})
+    if len(comps) != 1:
+        raise Refused("%s: its boards' images are in %s, not one component"
+                      % (path, " and ".join(comps)))
     for key in ("required_strings", "forbidden_symbol_prefixes",
                 "required_symbols"):
         if not isinstance(data.get(key, []), list):
@@ -223,6 +298,7 @@ class Result:
     def __init__(self):
         self.checks = []        # [(name, ok, detail)]
         self.image_variant = None
+        self.image_board = None     # SPEC I2: judged from the project name
         self.app = None
         self.paths = None
 
@@ -260,14 +336,21 @@ def check(image_dir, variant, build_dir=None):
         r.add("app_image", False, str(e))
         return r
 
-    want_chip = data.get("chip")
-    r.add("chip", want_chip is None or app.chip == want_chip,
-          "image %s, want %s" % (app.chip, want_chip))
-
+    # SPEC I2: the build's board is judged from its project name; a name the
+    # json does not map judges the chip against the offered variant's board
     by_name = {d["project_name"]: v for v, d in data["variants"].items()}
     long_names = [n for n in by_name if len(n) > NAME_MAX]
     found = by_name.get(app.project_name)
     r.image_variant = found
+    r.image_board = board_name(data, found) if found is not None else None
+    want_chip = chip_of(data, found if found is not None else variant)
+    r.add("chip", want_chip is None or app.chip == want_chip,
+          "image %s, want %s" % (app.chip, want_chip))
+    offered_board = board_name(data, variant)
+    r.add("board", r.image_board == offered_board,
+          "image %r -> board %s, offered as variant %s of board %s"
+          % (app.project_name, r.image_board or "NONE (maps to no board)",
+             variant, offered_board))
     r.add("project_name", found is not None and not long_names,
           "image %r -> variant %s%s" % (
               app.project_name, found or "NONE (matches no variant)",
