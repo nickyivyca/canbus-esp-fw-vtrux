@@ -6,7 +6,7 @@ cmake_minimum_required(VERSION 3.5)
 # sdkconfig has the release levels: ESP-IDF default and maximum none,
 # bootloader error. Release and bench builds take it as it is. A test-only
 # build keeps info, so the rollback rehearsal reads its log lines: with one of
-# the project table's test-only switches on (vtrux_checks.json, the five
+# the project table's test-only switches on (vtrux_checks.json, the six
 # below), the build uses its own sdkconfig in its build directory, layered
 # from the committed sdkconfig and then sdkconfig.log_info. It is deleted here
 # at every configure and made afresh, so it follows the committed file, and a
@@ -21,7 +21,7 @@ cmake_minimum_required(VERSION 3.5)
 # images (variants s3probe and forcefb, only for the refusal proof) take the
 # release levels.
 if(OTA_HEALTH_FAULT_INJECT OR RESTART_GUARD_TEST OR TWAI_PORT_TXABORT_PROBE
-   OR GI_INSTRUMENT_RXQ OR GI_INSTRUMENT_ABORTWIN)
+   OR GI_INSTRUMENT_RXQ OR GI_INSTRUMENT_ABORTWIN OR GI_INSTRUMENT_ERRTIME)
     set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig")
     set(SDKCONFIG_DEFAULTS
         "${CMAKE_CURRENT_LIST_DIR}/sdkconfig;${CMAKE_CURRENT_LIST_DIR}/sdkconfig.log_info")

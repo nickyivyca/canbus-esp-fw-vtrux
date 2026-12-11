@@ -137,7 +137,10 @@ Not from upstream:
   R31). Each variant names the `-D` options its image was built with before:
   `man` and `man2` none; `rt` `RESTART_GUARD_TEST=1`; `rxq`
   `GI_INSTRUMENT_RXQ=1`; `txabort` `TWAI_PORT_TXABORT_PROBE=1`; `abortwin`
-  `GI_INSTRUMENT_ABORTWIN=1`; `flt` `OTA_HEALTH_FAULT_INJECT=1`; `autoarm`
+  `GI_INSTRUMENT_ABORTWIN=1`; `errtime` `GI_INSTRUMENT_ERRTIME=1`, a
+  measurement image that records each bus-error interrupt's time and error
+  code on `GET /gi_errtime`, for trip 6's W (spec 7; Q58, from 2026-12-10);
+  `flt` `OTA_HEALTH_FAULT_INJECT=1`; `autoarm`
   `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT`; `autopassive`
   `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_PASSIVE`, a measurement image that boots
   armed in PASSIVE, for the parked truck steps (Q53, from 2026-12-10); and

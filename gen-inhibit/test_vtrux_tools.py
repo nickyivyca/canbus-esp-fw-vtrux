@@ -361,7 +361,9 @@ class Launcher(unittest.TestCase):
 # (gen-inhibit reviewer), fstation, the ON image for the can-fail of
 # shared/wican W19's row (spec 8); from 2026-12-10 (gen-inhibit reviewer,
 # user Q53), autopassive, the measurement image that boots armed in PASSIVE
-# for the parked truck steps.
+# for the parked truck steps; from 2026-12-10 (gen-inhibit reviewer, user
+# Q58), errtime, the measurement image that records each bus-error
+# interrupt's time and error code.
 VARIANTS = {
     "man": {},
     "man2": {},
@@ -369,6 +371,7 @@ VARIANTS = {
     "rxq": {"GI_INSTRUMENT_RXQ": "1"},
     "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
     "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"},
+    "errtime": {"GI_INSTRUMENT_ERRTIME": "1"},
     "flt": {"OTA_HEALTH_FAULT_INJECT": "1"},
     "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
     "autopassive": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_PASSIVE"},
