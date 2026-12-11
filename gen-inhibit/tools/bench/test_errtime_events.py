@@ -1,6 +1,8 @@
 """Harness test for errtime_events.py (trip 6's W measurement, 2026-12-10). Made-up /gi_errtime
 answers in the published row layout; every value chosen so a wrong grouping, a wrong pass mapping
-or a wrong first-frame window shows. Each check runs on its own: an exception in one is that check
+or a wrong first-frame window shows; from 2026-12-11 also spec 7's events and trip 6 (ev_answer: W
+from the event's first interrupt, inclusive; recorded at the first interrupt's pass; the 10 s window
+inclusive on the recorded times). Each check runs on its own: an exception in one is that check
 failing, so a broken tool fails checks rather than crashing the test.
 
     python3.13 -B test_errtime_events.py              the checks
@@ -48,6 +50,35 @@ def answer():
             "starts": [[500, 0, 1500, 2, 0], [2500000, 7, 3001000, 8, 0]],
             "reads": [[1100, 2, 2], [1000150, 4, 4], [1000400, 5, 5], [2000600, 6, 6], [2009100, 7, 7],
                       [3010000, 10, 10]]}
+
+
+SEG2_T = [20001000 + k * 1111111 for k in range(9)] + [30001500]    # start 2's ten counted interrupts
+
+
+def ev_answer():
+    """For spec 7's events (W 1,000 us in the checks).
+    Start 1 (seq 0, first frame at seq 2): seqs 1-2 (t 900, 1,000) before its first frame, so not
+      recorded (counted, seq 1 would start an event that took seq 3); seq 3 (1,500) starts event A;
+      seq 4 (2,100) and seq 5 (2,500, exactly W after A's start) are in A; seq 6 (3,000) is 1,500
+      after A's start but 500 after seq 5, so event B only if W runs from the event's first
+      interrupt; seq 7 (4,001, 1,001 after B) is event C. Pass 2,000 takes seq 3, pass 2,600 seqs
+      4-5, pass 3,100 seq 6, pass 4,100 seq 7: A is recorded at 2,000, not at its interrupt (1,500)
+      nor at its last interrupt's pass (2,600).
+    Start 2 (seq 7, first frame at seq 8): seq 8 (20,000,400) before the first frame; seqs 9-18,
+      one event each, the interrupts 10,000,500 us apart first to tenth (over 10 s) and each
+      recorded 100,000 later except the tenth 99,500 later, so the recorded span is exactly 10 s:
+      trip 6 trips at the tenth's pass, 30,101,000, on the recorded times only; seq 19
+      (40,000,000) taken by no pass."""
+    isr_ = [isr(900, 1), isr(1000, 2), isr(1500, 3), isr(2100, 4), isr(2500, 5), isr(3000, 6), isr(4001, 7),
+            isr(20000400, 8)] + [isr(t, 9 + k) for k, t in enumerate(SEG2_T)] + [isr(40000000, 19)]
+    reads = [[1100, 2, 2], [2000, 3, 3], [2600, 5, 5], [3100, 6, 6], [4100, 7, 7]] + \
+        [[t + 100000, k + 1, 9 + k] for k, t in enumerate(SEG2_T[:9])] + [[30101000, 10, 18]]
+    return {"probe": "gi_errtime", "now_us": 50000000, "isr_total": 19, "isr_overwritten": 0, "reads_overwritten": 0,
+            "isr": isr_[::-1], "starts": [[100, 0, 1000, 2, 0], [20000000, 7, 20000500, 8, 0]], "reads": reads}
+
+
+def evs_at(t_recs):
+    return [{"first_us": t, "first_seq": k, "n": 1, "spread_us": 0, "t_rec_us": t} for k, t in enumerate(t_recs)]
 
 
 def run_checks(checks):
@@ -117,6 +148,46 @@ def main():
         ("another probe's answer is refused", lambda: refused({"probe": "gi_txabort"})),
         ("a list, not an answer, is refused", lambda: refused([])),
     ]
+    EV = lambda w=1000: E.events_by_start(ev_answer(), w)["by_start"]                   # noqa: E731
+    seg1 = lambda w=1000: E.spec_events(E.isr_rows(ev_answer())[:7], sorted(ev_answer()["reads"]),  # noqa: E731
+                                        ev_answer()["starts"], w)
+
+    def ev_refused(ans):
+        try:
+            E.events_by_start(ans, 1000)
+        except ValueError:
+            return True
+        return False
+
+    checks += [
+        ("events: interrupts before the first frame start none; A 3 (W from its first, inclusive), B 1, C 1",
+         lambda: [(e["first_seq"], e["n"]) for e in seg1()] == [(3, 3), (6, 1), (7, 1)]),
+        ("events: exactly W after the start is in the event; W - 1 puts it in its own",
+         lambda: [e["n"] for e in seg1(999)] == [2, 2, 1] and [e["n"] for e in seg1()][0] == 3),
+        ("events: spread first to last of the event (A 1,000)", lambda: [e["spread_us"] for e in seg1()] == [1000, 0, 0]),
+        ("events: recorded at the pass that took the first interrupt (A 2,000; B 3,100; C 4,100)",
+         lambda: [e["t_rec_us"] for e in seg1()] == [2000, 3100, 4100]),
+        ("events: W 50 makes each interrupt its own event", lambda: len(seg1(50)) == 5),
+        ("by start: 3 events under start 1, 11 under start 2 (seq 8 before its first frame not one)",
+         lambda: [b["events"] for b in EV()] == [3, 11] and [b["n_per_event"] for b in EV()] == [[[1, 2], [3, 1]], [[1, 11]]]),
+        ("by start: the untaken event is not recorded",
+         lambda: [(b["recorded"], b["untaken"]) for b in EV()] == [(3, 0), (10, 1)]),
+        ("trip 6: ten events recorded exactly 10 s apart trip at the tenth's pass (interrupts 10.0005 s apart)",
+         lambda: (EV()[1]["trip_at_us"], EV()[1]["trip_after_first_us"]) == (30101000, 10000000)),
+        ("trip 6: three events do not trip; most in 10 s 3 and 10",
+         lambda: EV()[0]["trip_at_us"] is None and [b["most_in_window"] for b in EV()] == [3, 10]),
+        ("trip6: 10.0 s inclusive trips, 10.000001 s does not",
+         lambda: E.trip6(evs_at([k * 1000000 for k in range(9)] + [10000000]))["trip_at_us"] == 10000000
+         and E.trip6(evs_at([k * 1000000 for k in range(9)] + [10000001]))["trip_at_us"] is None),
+        ("trip6: needs 10, not 9 (nine at 1 s, then one 20 s later)",
+         lambda: E.trip6(evs_at([k * 1000000 for k in range(9)] + [30000000]))["trip_at_us"] is None),
+        ("trip6: most in a window inclusive of 10 s (0 and 10 s: 2)",
+         lambda: E.trip6(evs_at([0, 10000000]))["most_in_window"] == 2
+         and E.trip6(evs_at([0, 10000001]))["most_in_window"] == 1),
+        ("trip6: events with the same pass time all count (ten in one pass)",
+         lambda: E.trip6(evs_at([5000] * 10))["trip_at_us"] == 5000),
+        ("events: another probe's answer is refused", lambda: ev_refused({"probe": "gi_txabort"})),
+    ]
     d = tempfile.mkdtemp(prefix="ee_", dir=gi_paths.scratch("test_errtime_events"))
     try:
         p1, p2, p3 = (os.path.join(d, n) for n in ("fetch.json", "bare.json", "other.json"))
@@ -134,6 +205,17 @@ def main():
             ("analyze: another probe's answer, exit 2", lambda: E.main(["analyze", p3]) == 2),
             ("analyze: exit 0 and a summary per file",
              lambda: E.main(["analyze", p1, "--out", out]) == 0 and json.load(open(out))["fetch.json"]["bursts"] == 6),
+        ]
+        p4 = os.path.join(d, "ev.json")
+        with open(p4, "w") as f:
+            json.dump({"label": "e", "answer": ev_answer()}, f)
+        checks += [
+            ("events: exit 0, per W and per start",
+             lambda: E.main(["events", p4, "--w-us", "50,1000", "--out", out]) == 0
+             and [[b["events"] for b in s["by_start"]] for s in json.load(open(out))["ev.json"]] == [[5, 11], [3, 11]]),
+            ("events: a W that is not a number, exit 2", lambda: E.main(["events", p4, "--w-us", "1ms"]) == 2),
+            ("events: a missing file, exit 2", lambda: E.main(["events", os.path.join(d, "no.json")]) == 2),
+            ("events: another probe's answer, exit 2", lambda: E.main(["events", p3]) == 2),
         ]
         fails = run_checks(checks)
     finally:
@@ -154,7 +236,27 @@ MUTANTS = [
     ("no first frame counts nothing", "(hi is None or seq <= hi)", "(hi is not None and seq <= hi)"),
     ("gap to next from the first", "nxt = bs[k + 1][0][0] - b[-1][0]", "nxt = bs[k + 1][0][0] - b[0][0]"),
     ("spread from the second", '"spread_us": b[-1][0] - b[0][0]', '"spread_us": b[-1][0] - b[min(1, len(b) - 1)][0]'),
-    ("other probes accepted", 'ans.get("probe") != "gi_errtime"', 'ans.get("probe") == "nothing"'),
+    ("other probes accepted", 'ans.get("probe") != "gi_errtime":\n        raise ValueError("not a /gi_errtime answer")\n    rows = isr_rows(ans)\n    reads = sorted((r for r in ans.get("reads") or [] if isinstance(r, list) and len(r) >= 3), key=lambda r: r[0])\n    starts = [',
+     'ans.get("probe") == "nothing":\n        raise ValueError("not a /gi_errtime answer")\n    rows = isr_rows(ans)\n    reads = sorted((r for r in ans.get("reads") or [] if isinstance(r, list) and len(r) >= 3), key=lambda r: r[0])\n    starts = ['),
+    # spec 7's events and trip 6 (2026-12-11)
+    ("event W from the previous interrupt", 'if evs and r[0] - evs[-1]["first_us"] <= w_us:',
+     'if evs and r[0] - evs[-1]["first_us"] - evs[-1]["spread_us"] <= w_us:'),
+    ("event W exclusive", 'if evs and r[0] - evs[-1]["first_us"] <= w_us:', 'if evs and r[0] - evs[-1]["first_us"] < w_us:'),
+    ("interrupts before the first frame make events", "        if before_first_rx(r[1], starts):\n            continue\n",
+     "        if False:\n            continue\n"),
+    ("event recorded at its interrupt time", 'e["t_rec_us"] = reads[k][0] if k is not None else None',
+     'e["t_rec_us"] = e["first_us"] if k is not None else None'),
+    ("event recorded at its last interrupt's pass", 'k = pass_of(e["first_seq"], reads)',
+     'k = pass_of(e["first_seq"] + e["n"] - 1, reads)'),
+    ("trip window exclusive", "if ts[i] - ts[i - n + 1] <= window_us)", "if ts[i] - ts[i - n + 1] < window_us)"),
+    ("trip at 9", "TRIP_N = 10 ", "TRIP_N = 9 "),
+    ("most in window exclusive", "while ts[i] - ts[j] > window_us:", "while ts[i] - ts[j] >= window_us:"),
+    ("untaken events recorded at 0", 'ts = sorted(e["t_rec_us"] for e in evs if e["t_rec_us"] is not None)',
+     'ts = sorted((e["t_rec_us"] or 0) for e in evs)'),
+    ("events not split by driver start", "es = [e for e in evs if e[\"first_seq\"] > s[1] and (hi is None or e[\"first_seq\"] <= hi)]",
+     "es = list(evs)"),
+    ("events: other probes accepted", 'ans.get("probe") != "gi_errtime":\n        raise ValueError("not a /gi_errtime answer")\n    rows = isr_rows(ans)\n    reads = sorted((r for r in ans.get("reads") or [] if isinstance(r, list) and len(r) >= 3), key=lambda r: r[0])\n    starts = sorted(',
+     'ans.get("probe") == "nothing":\n        raise ValueError("not a /gi_errtime answer")\n    rows = isr_rows(ans)\n    reads = sorted((r for r in ans.get("reads") or [] if isinstance(r, list) and len(r) >= 3), key=lambda r: r[0])\n    starts = sorted('),
 ]
 
 

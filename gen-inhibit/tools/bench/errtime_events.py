@@ -11,6 +11,14 @@ be set from the bench.
         first, us), the worker passes it spans (the "reads" rows), and whether it fell between a
         driver start and that start's first received frame. Also the gaps between consecutive
         interrupts as a histogram, which shows where bursts separate.
+    python3.13 -B errtime_events.py events <file.json> [...] [--w-us 50,100,200,300,500,1000] [--out <f.json>]
+        Spec 7 trip 6's error events for each W (2026-12-11; spec_events, trip6): interrupts before
+        a driver start's first frame dropped; an event is every interrupt within W (inclusive) of
+        the event's first interrupt; each event recorded at the worker pass that took its first
+        interrupt. Per driver start: the events, interrupts per event, the largest spread, the
+        most events in any 10 s (inclusive) on the recorded times, and the first recorded time at
+        which 10 events lie within 10 s (trip 6). A key-on, which clears the history, is not in
+        the answer: the caller says where one fell.
 
 The answer's rows, as the build's GET /gi_errtime publishes them (oldest first in each array):
   isr:    [t_us, seq, ecc, type, dir, seg, tec, rec, status, events]
@@ -76,6 +84,75 @@ def bursts(rows, gap_us=GAP_US):
         else:
             out.append([r])
     return out
+
+
+TRIP_N = 10                    # spec 7 trip 6: 10 or more error events ...
+TRIP_WINDOW_US = 10000000      # ... within 10 s, inclusive, on the recorded times
+
+
+def spec_events(rows, reads, starts, w_us):
+    """Spec 7 trip 6's error events (user Q58, Q61, Q64) from the isr rows, in seq order. An
+    interrupt between a driver start and that start's first received frame is not recorded and
+    starts no event. An event starts at an interrupt; every later interrupt within w_us of that
+    start (inclusive, by interrupt time) belongs to it; the next one after w_us starts a new event.
+    Each event is recorded at the time of the worker pass that took its first interrupt (t_rec_us;
+    None if no pass has taken it yet)."""
+    evs = []
+    for r in rows:
+        if before_first_rx(r[1], starts):
+            continue
+        if evs and r[0] - evs[-1]["first_us"] <= w_us:
+            evs[-1]["n"] += 1
+            evs[-1]["spread_us"] = r[0] - evs[-1]["first_us"]
+        else:
+            evs.append({"first_us": r[0], "first_seq": r[1], "n": 1, "spread_us": 0})
+    for e in evs:
+        k = pass_of(e["first_seq"], reads)
+        e["t_rec_us"] = reads[k][0] if k is not None else None
+    return evs
+
+
+def trip6(evs, n=TRIP_N, window_us=TRIP_WINDOW_US):
+    """Spec 7's threshold on the events' recorded times: trip_at_us is the first recorded time at
+    which n events lie within window_us of each other (inclusive), when trip 6 trips if the device
+    is live, or latches at the next arm-gate check if not; most_in_window is the most events in any
+    window_us (inclusive). Events no pass has taken are not recorded and do not count."""
+    ts = sorted(e["t_rec_us"] for e in evs if e["t_rec_us"] is not None)
+    trip = next((ts[i] for i in range(n - 1, len(ts)) if ts[i] - ts[i - n + 1] <= window_us), None)
+    most, j = 0, 0
+    for i in range(len(ts)):
+        while ts[i] - ts[j] > window_us:
+            j += 1
+        most = max(most, i - j + 1)
+    return {"recorded": len(ts), "trip_at_us": trip,
+            "trip_after_first_us": trip - ts[0] if trip is not None else None, "most_in_window": most}
+
+
+def events_by_start(ans, w_us):
+    """spec_events and trip6 per driver start: the events whose first interrupt has seq above the
+    start's seq_start and up to the next start's (the device's history is cleared only by a key-on,
+    which the answer does not show, so the caller says where a key-on fell)."""
+    if not isinstance(ans, dict) or ans.get("probe") != "gi_errtime":
+        raise ValueError("not a /gi_errtime answer")
+    rows = isr_rows(ans)
+    reads = sorted((r for r in ans.get("reads") or [] if isinstance(r, list) and len(r) >= 3), key=lambda r: r[0])
+    starts = sorted((s for s in ans.get("starts") or [] if isinstance(s, list) and len(s) >= 4 and s[1] is not None),
+                    key=lambda s: s[1])
+    evs = spec_events(rows, reads, starts, w_us)
+    out = []
+    for k, s in enumerate(starts):
+        hi = starts[k + 1][1] if k + 1 < len(starts) else None
+        es = [e for e in evs if e["first_seq"] > s[1] and (hi is None or e["first_seq"] <= hi)]
+        ns = [e["n"] for e in es]
+        out.append(dict({"start_us": s[0], "first_rx_us": s[2], "events": len(es),
+                         "n_per_event": sorted([[x, ns.count(x)] for x in set(ns)]),
+                         "spread_us_max": max((e["spread_us"] for e in es), default=None),
+                         "untaken": sum(1 for e in es if e["t_rec_us"] is None)}, **trip6(es)))
+    before = [e for e in evs if not starts or e["first_seq"] <= starts[0][1]]
+    return {"w_us": w_us, "isr_rows": len(rows), "isr_overwritten": ans.get("isr_overwritten"),
+            "reads_overwritten": ans.get("reads_overwritten"),
+            "first_isr_us": rows[0][0] if rows else None, "first_read_us": reads[0][0] if reads else None,
+            "events_before_first_start": len(before), "by_start": out}
 
 
 def histogram(rows):
@@ -156,7 +233,40 @@ def main(argv=None):
     an.add_argument("files", nargs="+")
     an.add_argument("--gap-us", type=int, default=GAP_US)
     an.add_argument("--out", default=None)
+    ev = sub.add_parser("events")
+    ev.add_argument("files", nargs="+")
+    ev.add_argument("--w-us", default="50,100,200,300,500,1000")
+    ev.add_argument("--out", default=None)
     a = ap.parse_args(argv)
+    if a.cmd == "events":
+        try:
+            ws = [int(x) for x in a.w_us.split(",")]
+        except ValueError:
+            print("REFUSED: --w-us must be integers, comma-separated")
+            return 2
+        res = {}
+        for p in a.files:
+            if not os.path.exists(p):
+                print("REFUSED: no file %s" % p)
+                return 2
+            try:
+                ans = load_answer(p)
+                res[os.path.basename(p)] = [events_by_start(ans, w) for w in ws]
+            except ValueError as e:
+                print("REFUSED: %s: %s" % (p, e))
+                return 2
+            for s in res[os.path.basename(p)]:
+                for k, b in enumerate(s["by_start"]):
+                    print("%s W %d start %d: events %d %s spread max %s; recorded %d, most in 10 s %d, trip %s"
+                          % (os.path.basename(p), s["w_us"], k, b["events"], b["n_per_event"], b["spread_us_max"],
+                             b["recorded"], b["most_in_window"],
+                             "at %.3f s (%.3f s after the first)" % (b["trip_at_us"] / 1e6,
+                                                                     b["trip_after_first_us"] / 1e6)
+                             if b["trip_at_us"] is not None else "no"))
+        if a.out:
+            with open(a.out, "w", encoding="ascii") as f:
+                json.dump(res, f, indent=1)
+        return 0
     if a.cmd == "fetch":
         rec = fetch(a.out, a.label)
         ans = rec["answer"] or {}
