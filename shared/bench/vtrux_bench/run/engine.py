@@ -271,6 +271,16 @@ fails when the rule is switched off through RULES):
                   (user 2026-10-20: a subset run never satisfies a
                   whole-run requirement)
   resume_code     --resume refuses a run of another suite or other code
+  resume_selection  --resume of a subset run selects only the checks that
+                  run selected (its start event's subset_cases); a --group
+                  or --check given with it narrows that selection further.
+                  The resume is itself a subset run, with those ids. Before
+                  2026-12-10 a resume selected the whole suite, so the
+                  charge-interposer's bench_q1_ab733c20_r1, a resume of a
+                  run of one check, ran 4 checks the first run had not
+                  selected and listed 102 more NOT-RUN (the charge-interposer
+                  reviewer's batch of 2026-12-10, user approved). A subset
+                  run whose start event names no subset_cases is refused
   identify_error  an identify hook that fails (raises) stops the bench; it
                   never leads to a flash
   board_hooks     Suite.on_start runs for every board the bench lane uses
@@ -339,7 +349,7 @@ RULES = {k: True for k in (
     "identify_error", "after",
     "own_wallclock_wait", "placement_readback", "runner_slice",
     "requires", "requires_run", "requires_whole", "resume_code",
-    "subset_mark", "subset_not_whole", "start_identify", "end_identify",
+    "resume_selection", "subset_mark", "subset_not_whole", "start_identify", "end_identify",
     "idle_safe_end", "idle_unsafe_line", "product_digest", "digest_bridge",
     "board_hooks",
     "start_hook_stops", "release_line", "end_crash_boards", "carry_finished",
@@ -479,6 +489,9 @@ class Engine:
         self.sel_groups = list(groups or [])
         self.sel_checks = list(checks or [])
         self.resume = resume
+        # the ids the resumed run selected, when it was a subset run, else
+        # None (rule resume_selection)
+        self.resume_cases = self._resume_cases()
         self.bench_holder = settings.get("bench_holder")
         # The lock's source (sections 6, 7): the log when the settings name
         # it, else the Holder line. took: this run holds a take in the log.
@@ -538,16 +551,40 @@ class Engine:
                 raise SuiteError("no group %r in suite %s" % (g, suite.name))
 
     # ---- selection ------------------------------------------------------
+    def _resume_cases(self):
+        """The set of ids the run --resume names selected, read from its
+        start event, if it was a subset run; None for a whole run, with no
+        --resume, or with the rule off. A start event that cannot be read
+        gives None here: resume_matches refuses it at the start."""
+        if not self.resume or not RULES["resume_selection"]:
+            return None
+        try:
+            start = next((e for e in load_progress(self.resume)
+                          if e.get("type") == "event" and e.get("kind") == "start"),
+                         None)
+        except (OSError, ValueError):
+            return None
+        if not start or not start.get("subset"):
+            return None
+        cases = start.get("subset_cases")
+        if not isinstance(cases, list) or not cases:
+            raise SuiteError("refusing to resume: %s was a subset run and its "
+                             "start event names no subset_cases" % self.resume)
+        return set(cases)
+
     def selected(self):
-        """[(group, [checks])] after --group / --check."""
+        """[(group, [checks])] after --group / --check and, on a resume of a
+        subset run, that run's selection (rule resume_selection)."""
         out = []
         for g in self.suite.groups:
             if self.sel_groups and g.name not in self.sel_groups:
                 continue
             items = [c for c in g.checks
-                     if not self.sel_checks or any(
+                     if (not self.sel_checks or any(
                          fnmatch.fnmatchcase("%s/%s" % (g.name, c.id), p)
-                         for p in self.sel_checks)]
+                         for p in self.sel_checks))
+                     and (self.resume_cases is None
+                          or "%s/%s" % (g.name, c.id) in self.resume_cases)]
             if items:
                 out.append((g, items))
         return out
@@ -2741,7 +2778,8 @@ class Engine:
                                        rec=self.rec, out=self.out)
         carried = self._carried()
         sel = self.selected()
-        subset = bool(self.sel_groups or self.sel_checks) and RULES["subset_mark"]
+        subset = bool(self.sel_groups or self.sel_checks
+                      or self.resume_cases is not None) and RULES["subset_mark"]
         cases = (["%s/%s" % (g.name, c.id) for g, items in sel for c in items]
                  if subset else None)
         header = dict(

@@ -2204,6 +2204,76 @@ def test_resume():
     assert verdicts(rec2)["g/again"] == "PASS"
 
 
+def _start_event(eng):
+    return next(json.loads(ln) for ln in open(os.path.join(eng.run_dir, "progress.jsonl"))
+                if '"kind": "start"' in ln)
+
+
+def test_resume_subset():
+    """--resume of a subset run selects only the checks that run selected
+    and runs only those of them that did not pass (the charge-interposer
+    reviewer's batch of 2026-12-10, user approved; run
+    bench_q1_ab733c20_r1 resumed a run of one check and queued the whole
+    suite). The resume is a subset run with those ids, and so is a resume
+    of it. A --check given with the resume narrows the selection, and a
+    subset run whose start event names no subset_cases is refused. A
+    resume of a whole run still selects the whole suite. Can-fail: the
+    rule resume_selection off, so the unselected check runs."""
+    env = Env("resume_subset")
+    marker = os.path.join(env.root, "count.txt")
+    bump = lambda tag: "open(%r,'a').write(%r)" % (marker, tag)      # noqa: E731
+    s = suite([Group("g", [chk("a", bump("a")), chk("b", bump("b")),
+                           chk("c", bump("c"))])])
+    eng1, rec1 = run(env, s, checks=["g/a", "g/b"])
+    assert sorted(verdicts(rec1)) == ["g/a", "g/b"], verdicts(rec1)
+    # make 'b' look unfinished in the first run's progress
+    p = os.path.join(eng1.run_dir, "progress.jsonl")
+    lines = [ln for ln in open(p) if '"id": "g/b"' not in ln]
+    open(p, "w").writelines(lines)
+    open(marker, "w").close()
+    eng2, rec2 = run(env, s, resume=eng1.run_dir)
+    v2 = verdicts(rec2)
+    assert open(marker).read() == "b", "ran: %r (want only b)" % open(marker).read()
+    assert sorted(v2) == ["g/a", "g/b"] and v2["g/b"] == "PASS", v2
+    assert [r for r in rec2["results"] if r["id"] == "g/a"][0].get("carried_from") \
+        == eng1.run_id, rec2["results"]
+    st2 = _start_event(eng2)
+    assert st2["subset"] is True and st2["subset_cases"] == ["g/a", "g/b"], st2
+    assert rec2.get("subset") is True, rec2.get("subset")
+    # a resume of the resume keeps the first run's selection
+    open(marker, "w").close()
+    eng3, rec3 = run(env, s, resume=eng2.run_dir)
+    assert open(marker).read() == "" and sorted(verdicts(rec3)) == ["g/a", "g/b"], \
+        (open(marker).read(), verdicts(rec3))
+    # a --check with the resume narrows it: c stays out, a is carried
+    eng4, rec4 = run(env, s, resume=eng1.run_dir, checks=["g/a", "g/c"])
+    assert sorted(verdicts(rec4)) == ["g/a"], verdicts(rec4)
+    # a resume of a whole run selects the whole suite
+    eng5, rec5 = run(env, s)
+    p5 = os.path.join(eng5.run_dir, "progress.jsonl")
+    lines = [ln for ln in open(p5) if '"id": "g/c"' not in ln]
+    open(p5, "w").writelines(lines)
+    open(marker, "w").close()
+    eng6, rec6 = run(env, s, resume=eng5.run_dir)
+    assert open(marker).read() == "c" and sorted(verdicts(rec6)) == ["g/a", "g/b", "g/c"] \
+        and _start_event(eng6)["subset"] is False, (open(marker).read(), verdicts(rec6))
+    # a subset run that names no subset_cases is refused
+    lines = open(p).readlines()
+    with open(p, "w") as f:
+        for ln in lines:
+            e = json.loads(ln)
+            if e.get("kind") == "start":
+                e.pop("subset_cases", None)
+                ln = json.dumps(e) + "\n"
+            f.write(ln)
+    try:
+        run(env, s, resume=eng1.run_dir)
+    except E.SuiteError as e:
+        assert "names no subset_cases" in str(e), e
+    else:
+        raise AssertionError("a subset run with no subset_cases was resumed")
+
+
 def _killed_copy(env, eng, keep):
     """A copy of a finished run's folder whose progress.jsonl stops where a
     kill would have stopped it: the first `keep` lines, the rest never
@@ -3515,7 +3585,7 @@ TESTS = [test_validate, test_bare_shell, test_basic_verdicts, test_never_overwri
          test_redact_scope, test_gate, test_skip, test_missing_setting, test_base_env,
          test_record_settings,
          test_timeout,
-         test_resume, test_carry_finished, test_carry_check_end, test_compare,
+         test_resume, test_resume_subset, test_carry_finished, test_carry_check_end, test_compare,
          test_esptool_flasher, test_esptool_commands, test_esptool_v5_output,
          test_esptool_two_flashes, test_esptool_device, test_esptool_port_refused,
          test_esptool_windows_port, test_record_device,
@@ -3686,6 +3756,7 @@ MUTANTS = {
     "test_record_settings": _rule("record_settings"),
     "test_timeout": _rule("timeout"),
     "test_resume": _patch(E.Engine, "_carried", lambda self: {}),
+    "test_resume_subset": _rule("resume_selection"),
     "test_carry_finished": _rule("carry_finished"),
     "test_carry_check_end": _rule("carry_check_end"),
     "test_compare": _patch(R, "_within", lambda a, b, t: True),
