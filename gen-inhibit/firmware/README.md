@@ -143,8 +143,11 @@ Not from upstream:
   `flt` `OTA_HEALTH_FAULT_INJECT=1`; `autoarm`
   `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT`; `autopassive`
   `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_PASSIVE`, a measurement image that boots
-  armed in PASSIVE, for the parked truck steps (Q53, from 2026-12-10); and
-  the stock-feature images
+  armed in PASSIVE, for the parked truck steps (Q53, from 2026-12-10);
+  `errtimeap` `GI_INSTRUMENT_ERRTIME=1` and
+  `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_PASSIVE`, the `errtime` image booting
+  armed in PASSIVE, so the driver runs from a cold power-on (from
+  2026-12-10); and the stock-feature images
   for the build checks' refusal pairs, `fmqtt`, `felm`, `fmqttelm`,
   `fautopid`, `frealdash`, `fall` and `fslcan`, with their `WICAN_*`
   switches `ON`; `fstation`, `WICAN_FEATURE_STATION=ON`, the ON image for

@@ -26,7 +26,8 @@ build      a dev build of one variant (R31), in firmware/build/<variant>.
            The variants are firmware/vtrux_build.json's (port stage (b),
            2026-11-28): the bench images, each with the -D options it was
            built with before (man, man2, rt, rxq, txabort, abortwin,
-           errtime, flt, autoarm, autopassive, and the stock-feature images
+           errtime, flt, autoarm, autopassive, errtimeap, and the
+           stock-feature images
            fmqtt ... fstation). A
            variant not listed is refused, naming the list. wican_prod is
            the release build, not a variant.

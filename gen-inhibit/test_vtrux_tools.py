@@ -363,7 +363,8 @@ class Launcher(unittest.TestCase):
 # user Q53), autopassive, the measurement image that boots armed in PASSIVE
 # for the parked truck steps; from 2026-12-10 (gen-inhibit reviewer, user
 # Q58), errtime, the measurement image that records each bus-error
-# interrupt's time and error code.
+# interrupt's time and error code, and errtimeap, the same image booting
+# armed in PASSIVE, so the driver runs from a cold power-on.
 VARIANTS = {
     "man": {},
     "man2": {},
@@ -375,6 +376,8 @@ VARIANTS = {
     "flt": {"OTA_HEALTH_FAULT_INJECT": "1"},
     "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
     "autopassive": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_PASSIVE"},
+    "errtimeap": {"GI_INSTRUMENT_ERRTIME": "1",
+                  "GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_PASSIVE"},
     "fmqtt": {"WICAN_FEATURE_MQTT": "ON"},
     "felm": {"WICAN_FEATURE_ELM327": "ON"},
     "fmqttelm": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON"},
