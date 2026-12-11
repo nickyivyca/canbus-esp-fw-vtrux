@@ -538,12 +538,13 @@ class FakeHost:
         for i, ino in enumerate(fds):
             os.symlink("socket:[%d]" % ino, os.path.join(d, "fd", str(3 + i)))
 
-    def hold(self, pid, port, ino):
-        """ino None: an ss line with no "ino:" field."""
+    def hold(self, pid, port, ino, name="x"):
+        """ino None: an ss line with no "ino:" field. name: the process
+        name ss gives."""
         self.lines.append(
-            'UNCONN 0 0 0.0.0.0:%d 0.0.0.0:* users:(("x",pid=%d,fd=3)) '
+            'UNCONN 0 0 0.0.0.0:%d 0.0.0.0:* users:(("%s",pid=%d,fd=3)) '
             'uid:1000 %ssk:1 <->'
-            % (port, pid, "" if ino is None else "ino:%d " % ino))
+            % (port, name, pid, "" if ino is None else "ino:%d " % ino))
 
     def let_go(self, pid):
         """In the re-check's wait, pid closes every fd (it exec'd)."""
@@ -627,9 +628,11 @@ def test_recheck_still_held():
     d = rep["holders"].get("203", {})
     assert rep["foreign_holders"] == {"203": port} and \
         "held an allocated port" in (rep["void"] or ""), rep
-    want = {"port": port, "inodes": [5003], "ppid": 100, "parent_is": "runner",
-            "env_read": True, "cmdline": "other-sim --x", "start_time": 987654,
-            "other_token": None, "recheck": "held", "void": True}
+    want = {"port": port, "ports": [port], "inodes": [5003], "ppid": 100,
+            "parent_is": "runner", "env_read": True, "cmdline": "other-sim --x",
+            "start_time": 987654, "other_token": None, "recheck": "held",
+            "void": True,
+            "seen": {"ss_name": "x", "cmdline": "other-sim --x", "ppid": 100}}
     assert d == want, d
 
 
@@ -751,6 +754,76 @@ def test_recheck_pid_reused():
         and d.get("recheck") == "pid reused" and d.get("void") is True, rep
 
 
+def _void_ports(void_text):
+    """{pid: [ports]} as the VOID text names the holders."""
+    import re
+    return {int(p): [int(x) for x in ports.split("+")]
+            for p, ports in re.findall(r"pid (\d+) on ([\d+]+)", void_text or "")}
+
+
+def test_holder_two_ports():
+    """One record per holder (the charge-interposer reviewer's batch of
+    2026-12-10, user approved): a holder found on two allocated ports in one
+    scan gets one record, with the first port as "port", both as "ports"
+    and the inodes of both, and the VOID text names the same ports as the
+    record. In run emulated_sc_ab733c20 the VOID text said "pid 2272868 on
+    31351" and the record 31352. Can-fail: a record per port, so the VOID
+    index keeps the first port and the record the last."""
+    a = slot0()
+    pa, pb = a["a"][1], a["b"][1]
+    h = FakeHost()
+    h.mk(211, 100, b"sim\0--two\0", fds=[5011, 5012])
+    h.hold(211, pa, 5011)
+    h.hold(211, pb, 5012)
+    m = h.monitor(a)
+    m.attribute()
+    rep = m.report()
+    d = rep["holders"].get("211", {})
+    assert rep["foreign_holders"] == {"211": pa}, rep
+    assert d.get("port") == pa and d.get("ports") == [pa, pb] \
+        and d.get("inodes") == [5011, 5012] and d.get("void") is True, d
+    named = _void_ports(rep["void"])
+    assert named == {211: [pa, pb]}, (named, rep["void"])
+    for pid, port in rep["foreign_holders"].items():
+        rd = rep["holders"][pid]
+        assert rd["port"] == port and named[int(pid)] == rd["ports"], (pid, rd, named)
+
+
+def test_holder_seen():
+    """What is seen of a holder right after the scan (the charge-interposer
+    reviewer's batch of 2026-12-10): a holder that ends after its
+    environment is read and before it is described has no parent or
+    command line in its record (as in run emulated_sc_ab733c20), but its
+    "seen" holds the process name ss gave, its command line and its parent
+    as read right after the scan. It is still VOID: "seen" is recorded
+    only. Can-fail: nothing seen is recorded."""
+    a = slot0()
+    port = a["a"][1]
+    h = FakeHost()
+    h.mk(212, 100, b"sim-ending\0--y\0", fds=[5013])
+    h.hold(212, port, 5013, name="python3.13")
+    real = VB.has_token
+
+    def has_token_then_end(pid, token, proc="/proc"):
+        out = real(pid, token, proc)
+        if pid == 212:
+            _remove(os.path.join(h.proc, "212"))      # it ends just after
+        return out
+    VB.has_token = has_token_then_end
+    try:
+        m = h.monitor(a)
+        m.attribute()
+        rep = m.report()
+    finally:
+        VB.has_token = real
+    d = rep["holders"].get("212", {})
+    assert d.get("cmdline") is None and d.get("ppid") is None, d
+    assert d.get("seen") == {"ss_name": "python3.13", "cmdline": "sim-ending --y",
+                             "ppid": 100}, d
+    assert rep["foreign_holders"] == {"212": port} and d.get("void") is True, rep
+    assert VB.holder_names(port, h.lines) == {212: "python3.13"}
+
+
 def _remove(path):
     for root_, dirs, files in os.walk(path, topdown=False):
         for n in files + dirs:
@@ -768,7 +841,8 @@ TESTS = [test_slots_side_by_side, test_alloc_given, test_bound_refused, test_lis
          test_fork_copy_not_foreign, test_fork_copy_then_exec, test_fork_copy_rule,
          test_recheck_let_go, test_recheck_check_parent, test_recheck_still_held,
          test_recheck_foreign_parent, test_recheck_other_check, test_recheck_gone_process,
-         test_recheck_no_inode, test_recheck_pid_reused]
+         test_recheck_no_inode, test_recheck_pid_reused, test_holder_two_ports,
+         test_holder_seen]
 
 
 def _vb(name):
@@ -807,6 +881,8 @@ MUTANTS = [
     (_vb("recheck_other_token"), test_recheck_other_check),
     (_vb("recheck_no_inode"), test_recheck_no_inode),
     (_vb("recheck_pid_reused"), test_recheck_pid_reused),
+    (_vb("holder_one_record"), test_holder_two_ports),
+    (_vb("holder_seen"), test_holder_seen),
 ]
 
 

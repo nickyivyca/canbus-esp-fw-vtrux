@@ -73,6 +73,22 @@ gives the engine four things, none of them project-specific:
         opens them close-on-exec), so such a child no longer holds the
         inode.
 
+        One record per holder (the charge-interposer reviewer's batch of
+        2026-12-10, user approved). A process found on more than one
+        allocated port in one scan gets one record: "port" is the first of
+        them, "ports" all of them, "inodes" those of every one, and the
+        VOID text names the record's ports. Before, each port was a record
+        of its own: the VOID index kept the first port and the holder
+        record the last, so in the charge-interposer's run
+        emulated_sc_ab733c20 the VOID text said "pid 2272868 on 31351" and
+        the record 31352. Each record also carries "seen": what was read of
+        the holder right after the ss scan that found it, before anything
+        else: its process name as ss gave it, its command line and its
+        parent. Why: in that run the holder was gone when the record was
+        made, so its command line and parent were null. "seen" is recorded
+        only; the re-check judges by the fields read when it is described,
+        as before.
+
 The rate is recorded for the comparison with a serial run (a symptom of
 crossed buses is a rate many times the serial one: 5,780 fps against 351 on
 2026-09-19); the judging of it is the comparison's, not this module's.
@@ -102,12 +118,15 @@ RULES = {k: True for k in (
     "holder_recheck", "recheck_inode", "recheck_parent", "recheck_parent_check",
     "recheck_other_token", "holder_fields",
     # the send-back of 20d18d9b (2026-12-08)
-    "recheck_no_inode", "recheck_pid_reused")}
+    "recheck_no_inode", "recheck_pid_reused",
+    # one record per holder, and what was seen of it at the scan (2026-12-10)
+    "holder_one_record", "holder_seen")}
 
 TOKEN_ENV = "VTRUX_CHECK_TOKEN"
 ALLOC_ENV = "VTRUX_BUS_ALLOC"
 DEFAULTS = {"group_third": 3, "port_base": 43300, "port_stride": 10}
 PID = re.compile(r"pid=(\d+)")
+USER = re.compile(r'\("((?:[^"\\]|\\.)*)",pid=(\d+)')
 INO = re.compile(r"\bino:(\d+)")
 SOCKET_LINK = re.compile(r"^socket:\[(\d+)\]$")
 RECHECK_S = 0.05
@@ -212,6 +231,22 @@ def holder_inodes(port, lines):
             for p in PID.findall(ln):
                 out.setdefault(int(p), set()).update(inos)
     return out
+
+
+def holder_names(port, lines):
+    """{pid: process name as ss -p gives it} for the sockets bound to port."""
+    out = {}
+    for ln in lines:
+        if local_port(ln) == port:
+            for name, p in USER.findall(ln):
+                out.setdefault(int(p), name)
+    return out
+
+
+def cmd_text(cmd):
+    """A command line read from /proc (bytes or None) as recorded text."""
+    return None if cmd is None else \
+        cmd.replace(b"\0", b" ").decode("ascii", "replace").strip()[:200]
 
 
 def fd_inodes(pid, proc="/proc"):
@@ -449,6 +484,17 @@ class Monitor:
         except (BusError, OSError, subprocess.SubprocessError) as e:
             self.errors.append(str(e))
             return
+        # what is seen of each possible holder right after the scan, before
+        # anything else is read (recorded only, rule holder_seen)
+        seen = {}
+        if RULES["holder_seen"]:
+            for _seg, (_g, port) in self.alloc.items():
+                for pid, name in holder_names(port, lines).items():
+                    if pid in seen or pid in self.runner or self.pid_own.get(pid) is True:
+                        continue
+                    seen[pid] = {"ss_name": name,
+                                 "cmdline": cmd_text(cmdline(pid, self.proc)),
+                                 "ppid": parent(pid, self.proc)}
         with self._lock:
             pending = [p for p in self.senders if p not in self.owner]
         for port in pending:
@@ -460,19 +506,29 @@ class Monitor:
             own = [self._own(p) for p in pids]
             if all(o is not None for o in own):
                 self.owner[port] = all(own)
-        found = []
+        found = []                        # [pid, [ports], inodes, record]
+        by_pid = {}
         for seg, (_g, port) in self.alloc.items():
             for pid, inos in sorted(holder_inodes(port, lines).items()):
                 if self._is_runner(pid) or pid in self.foreign_holders:
                     continue
                 if self._own(pid) is False:
-                    found.append((pid, port, inos, self._describe(pid)))
+                    if pid in by_pid and RULES["holder_one_record"]:
+                        # the same holder on another allocated port: one record
+                        by_pid[pid][1].append(port)
+                        by_pid[pid][2] |= inos
+                        continue
+                    by_pid[pid] = [pid, [port], set(inos), self._describe(pid)]
+                    found.append(by_pid[pid])
         if not found:
             return
         if RULES["holder_recheck"]:
             self._sleep(self.recheck_s)
-        for pid, port, inos, d in found:
-            d.update(port=port, inodes=sorted(inos))
+        for pid, ports, inos, d in found:
+            port = ports[0]
+            d.update(port=port, ports=ports, inodes=sorted(inos))
+            if pid in seen:
+                d["seen"] = seen[pid]
             excused = False
             d["recheck"] = None
             if RULES["holder_recheck"]:
@@ -502,7 +558,7 @@ class Monitor:
                 excused = gone and parent_ok and not_other
             d["void"] = not excused
             if not RULES["holder_fields"]:
-                d = {"port": port, "void": d["void"]}
+                d = {"port": port, "ports": ports, "void": d["void"]}
             self.holder_details[pid] = d
             if not excused:
                 self.foreign_holders.setdefault(pid, port)
@@ -522,8 +578,7 @@ class Monitor:
         cmd = cmdline(pid, self.proc)
         toks = tokens(pid, self.proc)
         return {"ppid": ppid, "parent_is": is_, "env_read": toks is not None,
-                "cmdline": None if cmd is None else
-                cmd.replace(b"\0", b" ").decode("ascii", "replace").strip()[:200],
+                "cmdline": cmd_text(cmd),
                 "start_time": start_time(pid, self.proc),
                 "other_token": None if toks is None else
                 ([t for t in toks if t != self.token] or None)}
@@ -556,8 +611,9 @@ class Monitor:
     def report(self):
         """{counts, fps, senders, foreign {port: count}, unattributed {port:
         count}, foreign_holders {pid: port} (those that make it VOID),
-        holders {pid: what was recorded: port, inodes, ppid, parent_is,
-        cmdline, start_time, other_token, recheck, void} (every foreign
+        holders {pid: what was recorded: port, ports, inodes, ppid,
+        parent_is, cmdline, start_time, other_token, recheck, void, and
+        seen {ss_name, cmdline, ppid} when it was read} (every foreign
         holder found, VOID or not), excused_holders (how many did not make
         it VOID), foreign_datagrams, fork_copies (how many PIDs were seen
         as a runner's fork copy), void (why or None), errors}."""
@@ -576,8 +632,14 @@ class Monitor:
                     "port %d x%d%s" % (p, n, "" if p in foreign else " unattributed")
                     for p, n in sorted(bad.items())[:5])))
         if holders_:
+            # each holder's ports as its record gives them (rule holder_one_record)
+            def on(pid, port):
+                ports = self.holder_details.get(pid, {}).get("ports") \
+                    if RULES["holder_one_record"] else None
+                return "+".join(str(p) for p in (ports or [port]))
             whys.append("%d process(es) not this check's held an allocated port (%s)" % (
-                len(holders_), ", ".join("pid %d on %d" % kv for kv in sorted(holders_.items())[:5])))
+                len(holders_), ", ".join("pid %d on %s" % (pid, on(pid, port))
+                                         for pid, port in sorted(holders_.items())[:5])))
         return {"counts": dict(self.counts),
                 "fps": {s: round(n / dur, 1) for s, n in self.counts.items()},
                 "duration_s": round(dur, 1),
