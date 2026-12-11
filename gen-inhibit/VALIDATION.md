@@ -1030,7 +1030,17 @@ stop mid-drive for no observed reason.
   single wire errors counted 10-12 times (spec 13). The threshold is
   re-based on the bench's interrupt-timing measurement and the truck's own
   counts when trip 6's count is changed (user, 2026-12-10, Q58).
-- **Status:** basis pending (the rates above; the count rule of Q58).
+- **Error events and the first good frame:** user, 2026-12-10 (Q58 plan,
+  Q61 text). The truck session's normal-mode witness (spec 13) showed single
+  wire errors counted 10-12 times, and cold wake 3 latched trip 6 at go-live
+  from 10 counts in the first 0.4 s after the controller started, with the
+  key already on. An event is measured from its first interrupt, not its
+  last, so that a storm of errors every 270 us does not chain into one
+  endless event. W waits on the bench measurement of interrupt timing.
+- **`ctr_bad` across a stale `0x051`:** user, 2026-12-10 (Q62). On the
+  truck `ctr_bad` rose by 1 at every wake (2, 3, 4): the VCM's counter
+  restarts after a sleep, which is not a lost frame.
+- **Status:** basis pending (the rates above; W).
 
 ### 7.1 Key state gates transmission, and a key-on clears every latch
 - **Basis:** decided by the user 2026-09-20. Section 7 asks that the device

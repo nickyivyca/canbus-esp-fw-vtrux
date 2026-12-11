@@ -1132,6 +1132,17 @@ running-generator regime.
   result complies. A test that judges the 10 s edge takes the span from the
   device's recorded times. A test that judges from the bus keeps the span at
   least 0.25 s away from 10 s.
+- **Trip 6 counts error events, not interrupts** (*added 2026-12-10, user,
+  Q58 and Q61*). An error event starts at an error interrupt. Every error
+  interrupt within W after that start belongs to the same event. The next
+  interrupt after W starts a new event. Times are the recorded times above.
+  W is set from the bench measurement of the interrupt timing (planned:
+  1 ms). A continuous error storm still counts about one event per W, so it
+  trips at once. "Error frame" in this section means one error event.
+- **No count before the controller has received a frame** (*added
+  2026-12-10, user, Q58 and Q61*). After each driver start, error interrupts
+  before the first frame received without error are not recorded for
+  trip 6.
 - **Only a key-on (7.1) clears the error history.** Arming, an explicit
   re-arm and going live do not. The error rate is a property of the bus, and
   a history cleared on re-arm would let repeated re-arms hide a real rate. A
@@ -1628,7 +1639,9 @@ as a cheap check that no frames are being dropped.
 **Every received `0x051` updates the counter check and `rx_gap`, including
 the one that triggers a section 7 abort.** The abort is still attributed
 to the frame that triggered it. `ctr_bad` counts real missed counter steps
-only.
+only. A counter jump in the first `0x051` after `0x051` was stale is not a
+missed step, and `ctr_bad` does not count it (*added 2026-12-10, user, Q62*:
+the VCM's counter restarts after a sleep).
 
 **The TWAI driver's own counters are reported**,
 as a `drv` object: `rx_missed` (a frame dropped because the driver's
@@ -1735,7 +1748,9 @@ running image's app descriptor, in hex. It is on the page only, not on CAN.
 
 **Trip 6's error history is reported.**
 `/gen_inhibit` carries:
-- `err_n`: the number of error frames recorded in the 10 s before the reading.
+- `err_n`: the number of error frames recorded in the 10 s before the reading,
+  counted as section 7's error events (*Q61*); `drv.bus_error` stays the raw
+  interrupt count.
   `err_n` counts at most 16, the depth of the device's error history, so 16
   means 16 or more;
 - `err_age_ms`: the time since the newest recorded error frame, or `null` if
