@@ -13,7 +13,9 @@ restart guard's port loop (port step 1c). The `x2` section (3) is
 drafted by the charge-interposer reviewer and ruled in its session; its
 console members listed 2026-10-28, its SPI host corrected from SPI2 to
 SPI3 2026-11-03, the move to SPI2 set for the interposer's port stage
-(b) 2026-11-08, and written for it 2026-12-02. As a
+(b) 2026-11-08, and written for it 2026-12-02. The `wican_pro` section
+(4) is drafted by the charge-interposer reviewer and ruled in its session
+(2026-12-10). As a
 shared component's spec this follows port plan goal 20: the reviewer whose
 project needs a section drafts it, the user rules in that reviewer's
 session, and the other project's reviewer reads it before it merges into
@@ -217,3 +219,38 @@ session.
 - **Console hardware:** nothing is attached to UART0 (GPIO43/44); the USB
   connector reaches the S3's USB-Serial/JTAG. Which console a project uses
   is project data.
+
+## 4. `wican_pro`: MeatPi WiCAN Pro
+
+Approved by the user on 2026-12-10, in the charge-interposer reviewer's
+session. The first user is the WiCAN jammer test image
+(`shared/wican_test_images` W1), on the bench in the WiCAN OBD's place.
+gen-inhibit has no plan to build for the Pro, and would use this entry if
+it did (gen-inhibit reviewer, 2026-12-10).
+
+- **Target** `esp32s3`, dual core, an ESP32-S3-WROOM-1-N16R8 module.
+  **Hardware name** `WiCAN Pro`.
+- **Fixed by the board:**
+  - Flash: the module's 16 MB.
+  - Partition table: byte-identical to the one the bench's Pro carries as
+    delivered. The implementor reads it off the board, and its reference
+    `.bin`, sha256 and table go into this section before the component is
+    built.
+  - `CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM=y`, as for `x2`.
+- **Required of the project:** as for `x2`, less the core dump choice if
+  the table has no `coredump` partition. The module carries 8 MB of PSRAM.
+- **CAN:** one port. Port 0 is the S3's TWAI, TX on GPIO2 and RX on GPIO1,
+  through a TJA1044 transceiver. Standby is GPIO38: high is standby, low is
+  normal. No SPI CAN.
+- **Offered:**
+  - the OBD co-processor's reset (GPIO41). The board carries a second chip
+    for the other OBD buses. The published schematic sheet does not show
+    whether it reaches the CAN pins of the OBD connector.
+  - the USB switch's select line (`ESP_USB_EN`; its GPIO is read from the
+    board with the partition table). The board's USB-C connector reaches
+    either the S3's USB-Serial/JTAG or a CH342F USB-to-UART bridge on UART0,
+    by that line.
+- **Console hardware:** the USB-C connector, through the switch above.
+  Which console a project uses is project data.
+- **Per-model values** (B5): not set until a project builds stock WiCAN code
+  for the Pro.
