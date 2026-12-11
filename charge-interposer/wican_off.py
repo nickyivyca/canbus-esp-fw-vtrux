@@ -46,6 +46,16 @@ modes (spec 9, 2026-12-06). Settings that still name one are refused before
 anything runs (check_settings), so a value nobody reads cannot look like it
 is in force.
 
+The bench carries the WiCAN OBD or the WiCAN Pro, and the run settings name
+which one (spec 9, user, 2026-12-10): "wican_board" is "wican_v3" (the
+OBD) or "wican_pro" (the Pro), shared/boards' component names. Settings
+with no wican_board, or another value, are refused (check_settings). Both
+boards take the steps above, unchanged: either board is on USB only while
+its 12 V is on, and the Pro takes the OBD's start and end form, with no form
+of its own (spec 9 as corrected by the user, 2026-12-11, relayed by the
+charge-interposer reviewer). The settings' wican_esptool_device holds the
+USB IDs of the board the bench carries: for the Pro, its CH342F bridge's.
+
 The runner's release reads each board only through that board's identify
 or end hook, so a release records the WiCAN as "not read: run has no image
 or end hook for the wican", and the bench state shows BOARD STATE UNKNOWN
@@ -54,8 +64,12 @@ or end hook for the wican", and the bench state shows BOARD STATE UNKNOWN
 Off Linux the usb check cannot run, so the steps fail there.
 
     check_settings(settings) -> None; raises WicanSettingsError if the
-                               settings name a retired key, or have no
-                               USB IDs for the WiCAN
+                               settings name a retired key, name no
+                               board this module has steps for, or have
+                               no USB IDs for the WiCAN
+    board(settings)         -> the settings' wican_board; raises
+                               WicanSettingsError if it is missing, not a
+                               known board, or a board with no steps yet
     usb_ids(settings)       -> {vid, pid, serial} from wican_esptool_device;
                                raises WicanSettingsError if one is missing
     usb_present(ids, root)  -> the sysfs names of the USB devices with those
@@ -92,6 +106,10 @@ if HERE not in sys.path:
 
 # settings keys retired with the usb and hold modes (spec 9, 2026-12-06)
 RETIRED = ("wican_mode", "wican_state")
+# the WiCAN the bench carries (spec 9, user, 2026-12-10), by shared/boards'
+# component names; each takes the same steps (spec 9, user, 2026-12-11)
+BOARD_KEY = "wican_board"
+BOARDS = {"wican_v3": "the WiCAN OBD", "wican_pro": "the WiCAN Pro"}
 X2_BOARD = "x2"
 SYSFS = "/sys/bus/usb/devices"
 OPENER = None               # () -> bus; None: adapter_roles.pcanfd_report PASSIVE
@@ -133,7 +151,21 @@ def check_settings(settings):
             "2026-12-06: the run keeps the supply off between checks, and a "
             "check that needs the WiCAN turns it on itself); remove %s"
             % (", ".join(named), SPEC, "them" if len(named) > 1 else "it"))
+    board(settings)
     usb_ids(settings)
+
+
+def board(settings):
+    """The WiCAN the bench carries, from settings.wican_board (spec 9:
+    the run settings name it). Raises WicanSettingsError if it is missing
+    or not one of BOARDS."""
+    b = settings.get(BOARD_KEY)
+    if not isinstance(b, str) or b not in BOARDS:
+        raise WicanSettingsError(
+            "settings %s is %r: it must name the WiCAN the bench carries, "
+            "one of %s (%s)" % (BOARD_KEY, b, ", ".join(
+                "%s (%s)" % kv for kv in sorted(BOARDS.items())), SPEC))
+    return b
 
 
 def usb_ids(settings):
@@ -279,6 +311,7 @@ def step(name, settings, logdir, platform=None):
         found["usb"] = "not checked"
     else:
         try:
+            b = board(settings)
             present = usb_present(usb_ids(settings))
         except (OSError, WicanSettingsError) as e:
             ok = False
@@ -291,8 +324,9 @@ def step(name, settings, logdir, platform=None):
                 parts.append("WICAN ON USB at %s: it must be off USB "
                              "between checks" % ", ".join(present))
             else:
-                parts.append("USB: absent (no device with the WiCAN's vid, "
-                             "pid and serial in %s)" % SYSFS)
+                parts.append("USB: absent (no device with the vid, pid and "
+                             "serial of %s (%s) in %s)"
+                             % (BOARDS[b], b, SYSFS))
     ok = _listen_part(parts, found) and ok
     parts.append(PROVES)
     out = dict(ok=ok, detail="; ".join(parts), found=found)
