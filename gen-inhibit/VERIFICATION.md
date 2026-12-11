@@ -13272,6 +13272,67 @@ event names no other wall-clock test and no process.
   The shortfall is on the wire: the witness saw fewer error frames than the jammer
   reported pulses. `6411` had it in two arms.
 
+**B6 with the re-send harness on `d4712768` -- tester, 2026-12-11, madhouse-debian, the
+powerless-USB bench. Result: B6 PASS, 10 of 10 arms over 5 runs; B5, B7 and B8 PASS. One
+arm's delivery fell short (9 error frames for 10 pulses); it was recorded and re-sent, and
+the re-send PASSed.**
+The gen-inhibit reviewer's B6 ruling (b) of 2026-12-11, after the full run on `d4712768`
+above: the judge's rule that every arm of one run is delivered in full stays. The harness
+re-sends an arm whose delivery falls short, judges only fully delivered arms, and records
+each short arm and its re-send. Then man_jammer runs again on `d4712768`. Sections: spec 7,
+trip 6 at the threshold (W 200 us, Q65); the 12.4 row "error-frame rate trip". Run files:
+the chain run in `runs/chain/`, and `runs/b6resend_d4712768/` (its `README.md`).
+- **Code.** `d4712768`'s `_man`, `ad650315...`, code hash `31812d9c...`: the prod image (the
+  12.3 entry "The prod build on `d4712768`").
+- **Harness.** `gen-inhibit/tester/b6-resend-2026.12.11` `74a85f6d`, from the clean detached
+  worktree `gen-inhibit-tester-tools-74a85f6d` (can-tools `400eaaa` and canre `ffbe0291`
+  installed). `x2_jam_cases.py threshold --resend-short N`:
+  - A short arm is the judge's INCONCLUSIVE "delivery was not one error frame per pulse"
+    with fewer groups of error frames than pulses and one error frame in each group.
+  - It goes to the record's `short_arms`, with the first latch the page showed in it. It
+    prints a `short arm <k> try <t>` line that the suite's B6 judge does not read as an arm.
+    Its slot then runs again, up to N times.
+  - The slot's judged arm records how many short tries came before it.
+  - `baseline_b_jam.sh` passes `--resend-short 2` to B6's calls.
+  - Settings: `gi_tools` and `gi_checks_clone` moved to that worktree. `gi_commit` and the
+    image keys stay at `d4712768`; the shared core as above.
+- **The harness's own test** (`runs/b6resend_d4712768/harness/`): `test_x2_jam_cases_b6ecc.py`
+  105 checks ok, its mutants 64 of 64 killed by a check (19 new for the re-send);
+  `test_baseline_b_jam.py` mutants 11 of 11, the control passing. The other tests that load
+  `x2_jam_cases.py` pass.
+- **The emulated suite:** `gen-inhibit-emulated_20261211T100325_d814` on `d4712768`, as for
+  `86c8`; the run names it as the run it requires.
+- **Bench run:** `gen-inhibit-bench_20261211T144345_dbfc` (2026-12-11 14:43:45-15:12:59,
+  `--check man_jammer/B5_B8`). The runner marks it a subset run: evidence for this one check
+  alone. PASS 4. The lock was taken by `bench_lock.py wait` and handed to the runner by
+  `--from-hold`. The placement read back bench.slice. The `wallclock-others` event names no
+  other wall-clock test and no process.
+- **Boards.** WiCAN: the start hook found `wican_man` (`ad650315...`), mode 0, not latched,
+  so no load. X2: the jammer row `ea762c62044cb5c6` under custody, verify-row PASS
+  (14:44:46), banner read. At the end pass the runner loaded `x2_app` and read `756d6714`.
+  The end hook found `wican_man`, mode 0, not latched.
+- **B6 (7, trip 6 at the threshold; the 12.4 row "error-frame rate trip"): PASS, 10 of 10
+  arms over 5 runs.**
+  - With 10 pulses (`n10_lead1.5`, `n10_lead5`, `n10_lead8.5`; 6 arms): trip 6 ("error-frame
+    rate exceeded") latched, and the page first showed it 0.036-0.148 s after the 10th
+    delivered error frame (spec 7: recorded within 0.2 s). That is 8.992-9.110 s after the
+    jammer's ACK of the pulses.
+  - With 9 pulses (`n9_lead1.5`, `n9_lead5`; 4 arms): no latch.
+  - Every judged arm: one error frame per pulse on the witness, and `bus_error` deltas of 1
+    per pulse.
+  - The short arm: `n10_lead5` slot 1, try 1 (`x2_jam_threshold_20261211T145549.json`,
+    `short_arms`; 14:56:49-14:57:20). The jammer reported 10 pulses complete; the witness saw
+    9 error frames, and the device's `bus_error` deltas for those 9 were 1 each. The page
+    showed no latch, as specified for 9. The re-send (slot 1, `after_short_tries` 1) PASSed:
+    10 delivered, latched 0.122 s after the 10th. Its line ends "re-sent after 1 short", and
+    the run prints "short arms re-sent in this call: 1".
+  - Resource record over the short arm (`bench/resource_B6_dbfc_n10_lead5_arm1_short_145649-145720.txt`):
+    bench.slice 1.4 cores, CPU pressure (some) 5.2 % (7.5 % at most), no memory or IO
+    pressure in the slice, no logger gap over 5 s. Recorded, not judged: the short arm is not
+    a result. Over the whole run: `bench/resource_run_dbfc.txt`.
+- **B5: PASS,** 200/s 3 of 3, 500/s 9 of 9. **B7: PASS,** 3 of 3 arms AS SPECIFIED. **B8:
+  PASS,** train 3 of 3; the control INCONCLUSIVE, as in the baseline.
+
 ## 13 Known not to be implemented
 
 

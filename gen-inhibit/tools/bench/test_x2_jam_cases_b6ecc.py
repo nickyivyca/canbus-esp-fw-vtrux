@@ -12,7 +12,9 @@ is n x interval + 100 ms <= 30 s), trip 6 judged on the first 10 as B6 does, eve
 pulse recorded, /gi_ecc read after each arm with a reset before each. Gen-inhibit tester.
 """
 import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import os
 import subprocess
@@ -251,6 +253,7 @@ def checks(C):
           (arm.get("ecc") or {}).get("problems") and arm.get("ecc_page") is None, arm.get("ecc"))
     gate_checks(C)
     band_checks(C)
+    resend_checks(C)
 
 
 def band_checks(C):
@@ -324,6 +327,146 @@ def gate_checks(C):
     check("main exits 4 on an over-count stop, 3 on the gate, else 0",
           'return 4 if rec.get("stopped_by") == "over-count" else 3 if rec.get("stopped") else 0' in src)
     over_checks(C)
+
+
+def short_errs(n, missing):
+    """wit_errs(n) with the pulses in missing (1-based) not delivered: the shortfall of runs
+    86c8 and c827 (2026-12-11), the jammer reporting every pulse and the witness one fewer."""
+    return [t for k, t in enumerate(wit_errs(n), 1) if k not in missing]
+
+
+class SeqWit:
+    """A witness that gives each arm its own error frames, in order."""
+    def __init__(self, seq):
+        self.seq, self.calls = list(seq), 0
+
+    def clocked(self):
+        e = self.seq[min(self.calls, len(self.seq) - 1)]
+        self.calls += 1
+        return [], list(e), {"stub": True}
+
+
+def run_seq(C, a, seq, latches=None):
+    """case_threshold with the bench stubbed, one (errs, latch_at) per arm try; returns
+    (rec, printed text, the witness)."""
+    end = 110.0 + a.n + 12.0
+    ph = {"replay_start": 95.0, "arm_posted": 100.0, "pulses_start": 110.0,
+          "pulses_end": 110.0 + a.n, "mode0_posted": end}
+    latches = list(latches or [None] * len(seq))
+    tries = []
+
+    def arm_live(a_, con, wit, k, body):
+        i = len(tries)
+        tries.append(k)
+        lat = latches[min(i, len(latches) - 1)]
+        return {"n": k, "phases": dict(ph), "samples": page_samples(a.n, lat, end)}
+    C.reset_wican_to_off = lambda: {"ok": True, "why": "stub"}
+    C.arm_live = arm_live
+    C.replay_rate_device_off = lambda frames, ph_: 100.0
+    C.time.sleep = lambda s: None
+    wit = SeqWit(seq)
+    rec, buf = {}, io.StringIO()
+    with contextlib.redirect_stdout(buf):
+        C.case_threshold(a, rec, None, wit)
+    return rec, buf.getvalue(), tries
+
+
+def resend_checks(C):
+    """--resend-short (gen-inhibit reviewer, B6 ruling (b), 2026-12-11): an arm whose delivery
+    falls short is recorded and re-sent in its slot; only fully delivered arms are judged."""
+    p = tried(lambda: C.build_parser().parse_args(["threshold", "--power", "x", "--jammer", "j", "--resend-short", "2"]))
+    check("the parser takes --resend-short N", getattr(p, "resend_short", None) == 2, p)
+    p = tried(lambda: C.build_parser().parse_args(["threshold", "--power", "x", "--jammer", "j"]))
+    check("--resend-short defaults to 0, no re-send", getattr(p, "resend_short", None) == 0, p)
+    r = C.threshold_refusal(ns(n=10, judge_first=None, ecc=False, resend_short=-1))
+    check("--resend-short -1 is refused", r is not None and "--resend-short" in str(r), r)
+    check("--resend-short 2 runs", C.threshold_refusal(ns(n=10, judge_first=None, ecc=False, resend_short=2)) is None)
+
+    sd = lambda j: tried(lambda: C.short_delivery(j))
+    pp = lambda counts, n: {"commanded": n, "per_pulse": counts}
+    check("short_delivery: 9 single frames for 10 pulses is short",
+          sd({"verdict": "INCONCLUSIVE", "why": C.SHORT_WHY, "per_pulse": pp([1] * 9, 10)}) is True)
+    check("short_delivery: a pulse with 2 frames is not short, even with one missing",
+          sd({"verdict": "INCONCLUSIVE", "why": C.SHORT_WHY, "per_pulse": pp([1] * 7 + [2], 10)}) is False)
+    check("short_delivery: 11 frames for 10 pulses is not short",
+          sd({"verdict": "INCONCLUSIVE", "why": C.SHORT_WHY, "per_pulse": pp([1] * 11, 10)}) is False)
+    check("short_delivery: another INCONCLUSIVE reason is not short",
+          sd({"verdict": "INCONCLUSIVE", "why": "not live at the start of the pulses", "per_pulse": pp([1] * 9, 10)}) is False)
+    check("short_delivery: a PASS or FAIL is not short",
+          sd({"verdict": "PASS", "why": "", "per_pulse": pp([1] * 9, 10)}) is False
+          and sd({"verdict": "FAIL", "why": C.SHORT_WHY, "per_pulse": pp([1] * 9, 10)}) is False)
+    check("short_delivery: one frame for each of 10 pulses is not short",
+          sd({"verdict": "INCONCLUSIVE", "why": C.SHORT_WHY, "per_pulse": pp([1] * 10, 10)}) is False)
+    check("short_delivery: no per-pulse record is not short", sd({"verdict": "INCONCLUSIVE", "why": C.SHORT_WHY}) is False)
+
+    full, short = wit_errs(10), short_errs(10, {5})
+    a = ns(n=10, judge_first=None, ecc=False, arms=2, resend_short=2)
+    rec, out, tries = tried(lambda: run_seq(C, a, [short, full, full], [None, 119.15, 119.15])) or ({}, "", [])
+    arms, sh = rec.get("arms") or [], rec.get("short_arms") or []
+    check("a short arm 0 is re-sent in slot 0: tries in slots 0, 0, 1", tries == [0, 0, 1], tries)
+    check("both judged arms are fully delivered and PASS, the run PASS",
+          [x["judge"].get("verdict") for x in arms] == ["PASS", "PASS"] and rec.get("verdict") == "PASS",
+          ([x["judge"].get("verdict") for x in arms], rec.get("verdict")))
+    check("the short arm is recorded beside them, try 1, slot 0, never judged as an arm",
+          len(sh) == 1 and sh[0].get("short_try") == 1 and sh[0].get("n") == 0
+          and sh[0]["judge"].get("why") == C.SHORT_WHY, [(x.get("short_try"), x.get("n")) for x in sh])
+    check("the re-sent arm records the short try before it; the next slot none",
+          arms and arms[0].get("after_short_tries") == 1 and "after_short_tries" not in arms[1],
+          [x.get("after_short_tries") for x in arms])
+    sys.path.insert(0, os.path.dirname(HERE))
+    import suite_judges as SJ                                    # noqa: E402
+    got = SJ.jam_arms(out)
+    check("the suite's B6 judge reads 2 arms, both PASS, from the printed lines",
+          [(n, v.split()[0]) for n, v in got] == [("0", "PASS"), ("1", "PASS")], got)
+    lines = out.splitlines()
+    check("the short arm prints one 'short arm 0 try 1' line with its delivery, ending re-sent",
+          sum(1 for ln in lines if ln.startswith("short arm 0 try 1 (replay 100.0/s): SHORT 9 of 10 pulses delivered")
+              and ln.endswith("| re-sent")) == 1, [ln for ln in lines if "short" in ln])
+    check("arm 0's line says it was re-sent after 1 short; arm 1's says nothing of it",
+          any(ln.startswith("arm 0 ") and ln.endswith(" | re-sent after 1 short") for ln in lines)
+          and not any(ln.startswith("arm 1 ") and "re-sent" in ln for ln in lines), lines)
+    check("the call prints its count of re-sent short arms", "short arms re-sent in this call: 1" in lines, lines[-2:])
+    check("the record keeps the re-send limit", rec.get("resend_short") == 2, rec.get("resend_short"))
+
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2),
+                                            [short, short, short, full])) or ({}, "", [])
+    arms, sh = rec.get("arms") or [], rec.get("short_arms") or []
+    check("short three times with --resend-short 2: 3 tries, then the last is the judged arm, INCONCLUSIVE",
+          tries == [0, 0, 0] and len(arms) == 1 and arms[0]["judge"].get("verdict") == "INCONCLUSIVE"
+          and arms[0].get("after_short_tries") == 2 and rec.get("verdict") == "INCONCLUSIVE",
+          (tries, [x["judge"].get("verdict") for x in arms], rec.get("verdict")))
+    check("its 2 short tries are recorded, try 1 and try 2",
+          [x.get("short_try") for x in sh] == [1, 2], [x.get("short_try") for x in sh])
+    check("the suite reads it as one INCONCLUSIVE arm",
+          [(n, v.split()[0]) for n, v in SJ.jam_arms(out)] == [("0", "INCONCLUSIVE")], SJ.jam_arms(out))
+
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1),
+                                            [short, full])) or ({}, "", [])
+    check("without --resend-short a short arm is judged as before: INCONCLUSIVE, one try, no short arms",
+          tries == [0] and [x["judge"].get("verdict") for x in rec.get("arms") or []] == ["INCONCLUSIVE"]
+          and rec.get("short_arms") == [] and "short arms re-sent" not in out, (tries, rec.get("short_arms")))
+
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2),
+                                            [wit_errs(10, per={3: 2}), full])) or ({}, "", [])
+    check("an over-delivered arm (2 frames on pulse 3) is not re-sent: INCONCLUSIVE, one try",
+          tries == [0] and [x["judge"].get("verdict") for x in rec.get("arms") or []] == ["INCONCLUSIVE"]
+          and rec.get("short_arms") == [], (tries, rec.get("short_arms")))
+
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2),
+                                            [short, full], [115.2, 119.15])) or ({}, "", [])
+    sh = rec.get("short_arms") or []
+    check("a latch in a short arm is recorded with it and printed in its line",
+          len(sh) == 1 and (sh[0].get("short_latch") or [None])[0] == T6
+          and 5.15 <= (sh[0].get("short_latch") or [0, 0])[1] <= 5.35
+          and any(ln.startswith("short arm 0 try 1") and "latch %s 5." % T6 in ln for ln in out.splitlines()),
+          (sh[0].get("short_latch") if sh else None, out.splitlines()[:1]))
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=9, judge_first=None, ecc=False, arms=2, interval_ms=1100,
+                                                  resend_short=2),
+                                            [wit_errs(9), short_errs(9, {2}), wit_errs(9)])) or ({}, "", [])
+    check("a short arm 1 is re-sent in slot 1, slot 0's count does not carry over",
+          tries == [0, 1, 1] and [x.get("after_short_tries") for x in rec.get("arms") or []] == [None, 1]
+          and [x.get("n") for x in rec.get("short_arms") or []] == [1],
+          (tries, [x.get("after_short_tries") for x in rec.get("arms") or []]))
 
 
 def over_checks(C):
@@ -447,6 +590,32 @@ MUTANTS = [
     ("the band is 0.1 s", "TRIP6_BAND_S = 0.25\n", "TRIP6_BAND_S = 0.1\n"),
     ("ecc_entry hides a failed read", '        return None, {"problems": ["/gi_ecc not read: %s" % txt], "caveats": []}',
      '        return None, {"problems": [], "caveats": []}'),
+    # --resend-short (gen-inhibit reviewer, B6 ruling (b), 2026-12-11)
+    ("a short arm is never re-sent", "        if short_delivery(j) and tries < resend:\n", "        if False:\n"),
+    ("a short arm is re-sent once too often", "        if short_delivery(j) and tries < resend:\n",
+     "        if short_delivery(j) and tries <= resend:\n"),
+    ("a re-sent short arm is also judged", '            rec["arms"].pop()\n', ""),
+    ("a re-sent short arm is not recorded", '            rec["short_arms"].append(arm)\n', ""),
+    ("the short tries carry over to the next slot", "        k, tries = k + 1, 0\n    if resend:", "        k += 1\n    if resend:"),
+    ("an over-delivered arm counts as short", "            and all(c == 1 for c in counts))", "            )"),
+    ("any INCONCLUSIVE counts as short", '(j or {}).get("why") == SHORT_WHY', "True"),
+    ("a FAIL counts as short", '(j or {}).get("verdict") == "INCONCLUSIVE" and', ""),
+    ("a full delivery counts as short", 'and len(counts) < pp["commanded"]', 'and len(counts) <= pp["commanded"]'),
+    ("the short line reads as an arm", '"short arm %d try %d (replay %s/s): SHORT ', '"arm %d (replay %s/s): try %d SHORT '),
+    ("a short arm's latch is not recorded", '            arm["short_latch"] = list(short_latch(arm))\n', ""),
+    ("a short arm's latch is the first sample's",
+     "and s is not None and s.get(\"abort_latched\")), None)\n    return (None, None) if lat",
+     "and s is not None), None)\n    return (None, None) if lat"),
+    ("the re-sent arm does not record its short tries", '            arm["after_short_tries"] = tries\n', "            pass\n"),
+    ("the re-sent arm's line does not say so", '" | re-sent after %d short" % tries if tries else ""', '""'),
+    ("the call does not count its short arms", '        print("short arms re-sent in this call: %d" % len(rec["short_arms"]))\n',
+     "        pass\n"),
+    ("the record does not keep the limit", '    rec["resend_short"] = resend\n', ""),
+    ("--resend-short below 0 runs", '    if getattr(a, "resend_short", 0) < 0:\n', "    if False:\n"),
+    ("--resend-short is not in the parser", 'ap.add_argument("--resend-short", type=int, default=0,',
+     'ap.add_argument("--resend-shorts", type=int, default=0,'),
+    ("--resend-short defaults on", 'ap.add_argument("--resend-short", type=int, default=0,',
+     'ap.add_argument("--resend-short", type=int, default=2,'),
 ]
 
 

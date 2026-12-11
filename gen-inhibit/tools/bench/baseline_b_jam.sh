@@ -13,7 +13,9 @@
 #            jammer a89ece8c, read its banner (x2_jammer.py id)
 #   jam      B5 livetrain 200/s (--p 5000) once and 500/s (--p 2000) three times;
 #            B6 threshold n10 at 1.0 s with leads 1.5/5/8.5, controls n9 at 1.1 s
-#            with leads 1.5/5, 2 arms each, --reset-wican; B7 busoff-rearm
+#            with leads 1.5/5, 2 arms each, --reset-wican, --resend-short 2 (an arm
+#            whose delivery fell short is recorded and re-sent, up to twice; gen-inhibit
+#            reviewer, B6 ruling (b), 2026-12-11); B7 busoff-rearm
 #            --expect reinstalls; B8 busoff --control; 3 arms where not stated.
 #            jam refuses (exit 2, nothing run) without GI_JAMMER, what the X2 runs as
 #            the step that flashed it names it, and GI_WICAN_POWER, how the WiCAN is
@@ -53,8 +55,8 @@ case ${1:?custody, jam or restore} in
     j() { local n=$1; shift; echo "$(date +%H:%M:%S) $n"; $PY -B $A/x2_jam_cases.py "$@" --power "$PW" --jammer "$GI_JAMMER" --no-wican-console > "$D/$n.txt" 2>&1; echo "  exit $?"; }
     j B5_livetrain_p5000 livetrain --arms 3 --p 5000 --ms 5000
     for r in 1 2 3; do j B5_livetrain_p2000_run$r livetrain --arms 3 --p 2000 --ms 5000; done
-    for l in 1.5 5 8.5; do j B6_threshold_n10_lead$l threshold --arms 2 --n 10 --interval-ms 1000 --lead-s $l --reset-wican; done
-    for l in 1.5 5; do j B6_threshold_n9_lead$l threshold --arms 2 --n 9 --interval-ms 1100 --lead-s $l --reset-wican; done
+    for l in 1.5 5 8.5; do j B6_threshold_n10_lead$l threshold --arms 2 --n 10 --interval-ms 1000 --lead-s $l --reset-wican --resend-short 2; done
+    for l in 1.5 5; do j B6_threshold_n9_lead$l threshold --arms 2 --n 9 --interval-ms 1100 --lead-s $l --reset-wican --resend-short 2; done
     j B7_busoff_rearm busoff-rearm --arms 3 --expect reinstalls
     j B8_busoff busoff --arms 3 --control
     ;;
