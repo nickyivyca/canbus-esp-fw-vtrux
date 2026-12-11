@@ -259,6 +259,18 @@ extern "C" {
  */
 #define GI_ERR_RING 16
 
+/*
+ * Spec 7 trip 6's W (user, 2026-12-10, Q58 and Q61): every error interrupt
+ * within W after an error event's first interrupt belongs to that event. W is
+ * measured from the event's FIRST interrupt, never from the latest one, so a
+ * continuous storm still counts about one event per W. A build constant, in
+ * microseconds, on the interrupt times (spec 7, corrected 2026-12-10, user,
+ * Q64). The planned value is 1 ms, pending the bench measurement of the
+ * interrupt timing (variants errtime and errtimeap). A plain define, not a
+ * -D override: an override would be a build switch (shared/tools R20).
+ */
+#define GI_ERR_EVENT_W_US 1000
+
 /* ---------------------------------------------------------------- modes -- */
 
 /*
@@ -918,7 +930,13 @@ typedef struct
     bool     can_enabled;       /* controller RUNNING, as spec 11 bus_on; name is a misnomer */
     bool     bus_ours;          /* we were the ones who enabled it */
     bool     err_valid;         /* bus_error_count below is meaningful */
-    uint32_t bus_error_count;   /* controller's own counter, free-running */
+    /*
+     * Trip 6's error EVENTS since the driver's install (gi_errev_t, spec 7,
+     * from 2026-12-10, Q58 and Q61), not the driver's raw interrupt count,
+     * which the page reports as drv.bus_error. The name stays: the host runner
+     * sets it, and each count it gives reads as one event.
+     */
+    uint32_t bus_error_count;
     /*
      * Frames STILL WAITING in the receive queue, not counting the one the
      * caller has just taken (spec 7 condition 9, added 2026-10-10, user).
@@ -965,6 +983,41 @@ typedef struct
 } gi_err_view_t;
 
 void gi_err_view(const gi_state_t *st, int64_t now, gi_err_view_t *out);
+
+/*
+ * Spec 7 trip 6's error EVENTS, from the controller's interrupts (user,
+ * 2026-12-10, Q58 and Q61). Pure: the platform calls it from the TWAI
+ * interrupt with that interrupt's decoded events and its time, and reads
+ * `events` from the worker. `events` is what gi_bus_t's bus_error_count
+ * carries to the core, so the core's ring holds events, recorded at the pass
+ * that saw them, and its window and recency tests are unchanged.
+ *
+ * Two rules:
+ *   - No count before the controller has received a frame. gi_errev_start()
+ *     closes the gate at each driver start; the first interrupt that carries
+ *     a frame received without error opens it. Until then error interrupts
+ *     are dropped.
+ *   - An event starts at an error interrupt, and every error interrupt within
+ *     w_us after that START (inclusive) belongs to it. The first one after
+ *     that starts the next event.
+ *
+ * ONE INTERRUPT CARRYING BOTH a received frame and a bus error is taken frame
+ * first, so its error counts: the controller had received a frame whole by
+ * the time it was read. Counting is the trip's conservative side.
+ */
+typedef struct
+{
+    bool     gate_open;     /* a frame has been received since the start */
+    bool     in_event;      /* ev_start_us holds the current event's start */
+    int64_t  ev_start_us;   /* time of the current event's first interrupt */
+    uint32_t events;        /* error events counted, free-running */
+    uint32_t dropped;       /* error interrupts before the gate opened */
+} gi_errev_t;
+
+void gi_errev_init(gi_errev_t *ev);
+void gi_errev_start(gi_errev_t *ev);
+void gi_errev_irq(gi_errev_t *ev, bool rx_frame, bool bus_error,
+                  int64_t t_us, int64_t w_us);
 
 /* Full initialisation. `cfg` is copied; pass NULL for gi_config_defaults(). */
 void gi_init(gi_state_t *st, const gi_config_t *cfg);

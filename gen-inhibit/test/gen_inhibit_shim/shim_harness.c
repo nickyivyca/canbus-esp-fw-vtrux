@@ -33,6 +33,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "gen_inhibit_core.h"
+#include "gen_inhibit.h"        /* gen_inhibit_err_irq(), trip 6's events */
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -902,7 +903,46 @@ static void on_accepted(const twai_message_t *m, void *ctx)
  */
 static uint32_t g_bus_errors_target;
 
-static void apply_bus_errors(void)
+/*
+ * THE TWAI INTERRUPT, for trip 6's error events (spec 7, from 2026-12-10,
+ * Q58, Q61 and Q64). On the device gi_err_isr.c hands each interrupt's events
+ * to gen_inhibit_err_irq(); the fake has no interrupt, so this harness calls
+ * it where the fake's controller would have raised one: a bus error a case
+ * adds, and a frame delivered to a running controller.
+ *
+ * EACH ERROR A CASE ADDS WITH ft_set_bus_errors() IS ONE EVENT, as each count
+ * was one error frame before events: its interrupt is placed more than W
+ * after the previous one, ahead of the clock if it has to be. The interrupt
+ * times are used only for the grouping, and the core records each event at
+ * the worker pass that sees it, so a time ahead of the clock moves nothing
+ * else. A case that tests the grouping gives the times itself (ft_err_irq_at()).
+ */
+static int64_t g_isr_last;
+static bool    g_isr_have;
+
+static void err_irq_at(int64_t t_us)
+{
+    gen_inhibit_err_irq(false, true, t_us);
+    g_isr_last = t_us;
+    g_isr_have = true;
+}
+
+static bool controller_running(void)
+{
+    twai_status_info_t st;
+    if (!twai_fake_installed())
+    {
+        return false;
+    }
+    twai_fake_driver_status(&st);
+    return st.state == TWAI_STATE_RUNNING;
+}
+
+/*
+ * as_events: the errors are new on the bus, so each is an interrupt too. The
+ * top-up after an install is not: it puts back a count the install cleared.
+ */
+static void apply_bus_errors(bool as_events)
 {
     twai_status_info_t st;
     if (!twai_fake_installed())
@@ -912,7 +952,17 @@ static void apply_bus_errors(void)
     twai_fake_driver_status(&st);
     if (g_bus_errors_target > st.bus_error_count)
     {
-        twai_fake_bus_error(g_bus_errors_target - st.bus_error_count);
+        const uint32_t k = g_bus_errors_target - st.bus_error_count;
+        twai_fake_bus_error(k);
+        for (uint32_t i = 0; as_events && i < k; i++)
+        {
+            int64_t t = g_now;
+            if (g_isr_have && t <= g_isr_last + GI_ERR_EVENT_W_US)
+            {
+                t = g_isr_last + GI_ERR_EVENT_W_US + 1;
+            }
+            err_irq_at(t);
+        }
     }
     else if (g_bus_errors_target < st.bus_error_count)
     {
@@ -926,7 +976,24 @@ static void apply_bus_errors(void)
 void ft_set_bus_errors(uint32_t n)
 {
     g_bus_errors_target = n;
-    apply_bus_errors();
+    apply_bus_errors(true);
+}
+
+void ft_err_irq_at(int64_t t_us)
+{
+    /* A controller that is not running raises no interrupt. */
+    if (!controller_running())
+    {
+        return;
+    }
+    g_bus_errors_target++;
+    twai_fake_bus_error(1);
+    err_irq_at(t_us);
+}
+
+void ft_rx_irq_at(int64_t t_us)
+{
+    gen_inhibit_err_irq(true, false, t_us);
 }
 
 /*
@@ -951,7 +1018,7 @@ esp_err_t __wrap_twai_driver_install(const twai_general_config_t *g,
         {
             g_install_off_worker++;
         }
-        apply_bus_errors();
+        apply_bus_errors(false);
     }
     return err;
 }
@@ -977,7 +1044,14 @@ bool ft_foreign_transmit(uint32_t id, const uint8_t *data, uint8_t dlc)
 void ft_deliver(uint32_t id, const uint8_t *data, uint8_t dlc)
 {
     deliv_note(id);
+    /* Running before the delivery: the receive interrupt is the
+     * controller's, for a frame it received whole (trip 6's gate). */
+    const bool rx = controller_running();
     twai_fake_deliver_std(id, data, dlc);
+    if (rx)
+    {
+        gen_inhibit_err_irq(true, false, g_now);
+    }
 }
 
 /*
@@ -1126,6 +1200,8 @@ const char *esp_err_to_name(esp_err_t e)
 void ft_reset(void)
 {
     g_now = 0;
+    g_isr_have = false;
+    g_isr_last = 0;
     g_turn_grant = 0;
     g_nlog = 0;
     g_air_time_set = 0;

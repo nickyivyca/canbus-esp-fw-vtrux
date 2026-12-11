@@ -48,7 +48,10 @@ retired. `main/` holds only gen-inhibit's own code: `app_main` in `main.c`
 (the hooks, then `wican_init()`, `gen_inhibit_init()`, `wican_start()`), the
 inhibitor, with port 0's setup in `gen_inhibit.c` (spec 3.3), and its hooks
 into the stock code (`gi_wican.c`: port 0's registration, the bus-owner
-callbacks, the two endpoints, the probe and restart-test registrations). Since
+callbacks, the two endpoints, the probe and restart-test registrations), and
+`gi_err_isr.c`, a link-time wrap of the TWAI HAL's event read that gives
+each interrupt's events and time to trip 6's error-event grouping (spec 7,
+from 2026-12-10). Since
 port step 1c every software restart takes port 0 off the bus first through
 `vtrux/restart_guard`, at the same tag, which sets its own link-time wrap of
 `esp_restart_noos()`; the TX-abort probe and the restart test are the test

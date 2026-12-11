@@ -498,4 +498,18 @@ void    ft_set_image_state(esp_ota_img_states_t s);
  */
 void    ft_set_bus_errors(uint32_t n);
 
+/*
+ * Trip 6's error events (spec 7, from 2026-12-10, Q58, Q61 and Q64). Each
+ * error ft_set_bus_errors() adds is one event: the harness places its
+ * interrupt more than W after the previous one. ft_deliver() to a running
+ * controller is a receive interrupt at the clock's time, which opens the
+ * first-good-frame gate. For the grouping itself:
+ *   ft_err_irq_at(t)  one bus-error interrupt at interrupt time t (us),
+ *                     raising the driver's raw count by 1; nothing when the
+ *                     controller is not running, which raises none;
+ *   ft_rx_irq_at(t)   one receive interrupt at t, with no frame queued.
+ */
+void    ft_err_irq_at(int64_t t_us);
+void    ft_rx_irq_at(int64_t t_us);
+
 #endif /* SHIM_HARNESS_H */
