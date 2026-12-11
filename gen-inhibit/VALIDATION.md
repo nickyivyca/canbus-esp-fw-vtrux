@@ -1019,7 +1019,18 @@ stop mid-drive for no observed reason.
   (`gi_mode_decides()`). Those modes run no trips and never go live. Each
   move into INHIBIT or PASSIVE passes the arm gate, where trip 6 is checked
   first. The spec was changed to match the code; no code change.
-- **Status:** validated.
+- **The basis rates are unconfirmed** (*dated note 2026-12-10, user,
+  Q60*). The 0.07-0.21 error frames/s, bursting to 4 in 10 s, came from
+  captures with the Android logger connected in normal mode, and since
+  2026-10-21 (user; review tracker, the truck background row) they may be
+  measurement error; with traction speed held equal, generator state does
+  not separate the rate. In the first parked truck session (2026-12-10) the
+  device's own count was about 2.8/s with the engine running, about 8.6/s
+  just after a run, and about none in key cycles before any run, with some
+  single wire errors counted 10-12 times (spec 13). The threshold is
+  re-based on the bench's interrupt-timing measurement and the truck's own
+  counts when trip 6's count is changed (user, 2026-12-10, Q58).
+- **Status:** basis pending (the rates above; the count rule of Q58).
 
 ### 7.1 Key state gates transmission, and a key-on clears every latch
 - **Basis:** decided by the user 2026-09-20. Section 7 asks that the device

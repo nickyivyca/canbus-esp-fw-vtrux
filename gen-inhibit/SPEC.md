@@ -2242,8 +2242,13 @@ Nothing here binds an implementation.
    yet links our transmissions to error frames, and the passive error rate was
    *higher* than the armed one. The device's measured trail
    (`VERIFICATION.md`, section 5) makes this close to moot for the firmware.
-6. **Where the background error frames originate.** Unlocalised; they
-   appear only with the generator running.
+6. **Where the background error frames originate.** Unlocalised. With
+   traction speed held equal, generator state does not separate the rate
+   (2026-10-21). On the truck on 2026-12-10, the device counted errors with
+   the engine off and with it running: about 8.6/s just after a run, about
+   2.8/s running, and about none in key cycles before any run. Some single
+   wire errors counted 10-12 times (13). (*Corrected 2026-12-10, user,
+   Q60.*)
 7. **What the ECM stores after a blocked start.** Not yet read. The MIL
    did not illuminate and the VCM never raised a fault, but DTCs have not been
    pulled; `$REVERSE_IT_DIR/projects/vtrux/tools/vtrux_dtc_interrogation.py`
