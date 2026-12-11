@@ -40,8 +40,11 @@ def p7f2():
     return struct.pack("<I", 0) + bytes([0, 0, 0, 0])
 
 
-def p7f3(sha=SHA, schema=11):
-    return bytes.fromhex(sha[:8]) + b"\x00\x00" + bytes([schema, 0])
+def p7f3(sha=SHA, schema=11, swap=False):
+    """diag_build_id as the DBC packs it: hash byte 0 most significant, sent little-endian
+    (swap: the hash's bytes sent in order, which decodes to them reversed)."""
+    bid = bytes.fromhex(sha[:8]) if swap else struct.pack("<I", int(sha[:8], 16))
+    return bid + b"\x00\x00" + bytes([schema, 0])
 
 
 def p7f8(block, would):
@@ -131,6 +134,9 @@ def cases(d):
         "no 0x7F9 on the wire": ("pages", record(), frames(drop=(0x7F9,))),
         "no 0x7F2 on the wire": ("pages", record(), frames(drop=(0x7F2,))),
         "0x7F3 names another image": ("pages", record(), frames(f3=lambda: p7f3(sha="deadbeef" + SHA[8:]))),
+        # the byte order the first version of the tool expected (bench, 2026-12-10: the device's
+        # 0x7F3 read 30356025 for image 30356025... and that version wanted 25603530)
+        "0x7F3 build id byte-swapped": ("pages", record(), frames(f3=lambda: p7f3(swap=True))),
     }
     for k, (name, (rule, rec, fr)) in enumerate(faults.items()):
         rules = rule if isinstance(rule, tuple) else (rule,)

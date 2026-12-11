@@ -77,8 +77,10 @@ def decode(frames):
 
 
 def build_id_of(sha):
-    """diag_build_id as decoded (little-endian, 32 bits) for an image hash."""
-    return int.from_bytes(bytes.fromhex(sha[:8]), "little")
+    """diag_build_id as decoded for an image hash. The DBC: "hash byte 0 most significant, sent
+    little-endian, so this unsigned value printed as eight hex digits reads as the hash's first
+    four bytes in order"."""
+    return int(sha[:8], 16)
 
 
 def judge(rec, pages, sha):
