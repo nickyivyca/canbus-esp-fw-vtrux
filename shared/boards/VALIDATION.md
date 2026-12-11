@@ -251,8 +251,20 @@ gen-inhibit's spec is
   - GPIO10 low is the user's condition for a normal USB cable on the Pro
     (2026-12-10, option A): the risk the user weighed is an overcurrent on
     the cable's 5 V, not damage.
-- **Open:** the partition table and flash size, read off the bench's board
-  by the implementor through the CH342F; the pins, confirmed on the board by
-  the tester; whether the cable's 5 V alone powers the S3 with the supply
-  off.
-- **Status:** basis pending (the partition table).
+- **The flash and the partition table** (charge-interposer implementor's
+  read, 2026-12-10, read only, through the CH342F, esptool v4.13.0 from
+  ESP-IDF v5.4.2, auto-reset by DTR/RTS):
+  - esptool `flash_id`: 16 MB (JEDEC manufacturer 0x46, device 0x4018);
+    eFuse flash type quad; the chip an ESP32-S3 (QFN56) v0.2 with 8 MB
+    embedded PSRAM.
+  - `read_flash 0x8000 0xC00`: 3072 bytes, sha256 `0d08abf3...4c02b0a`, its
+    MD5 entry correct, decoded by ESP-IDF's `gen_esp32part.py` to the table
+    in section 4.
+  - The image header at 0x0: `e9 03 02 4f`, DIO, 16 MB, 80 MHz. ESP-IDF
+    writes DIO for QIO too, so the header does not tell them apart. QIO
+    follows `wican_v3` and `x2` and the quad eFuse (reviewer, 2026-12-10).
+- **On USB only with the 12 V** (tester, 2026-12-10): with a normal cable,
+  the CH342F (`1a86:55d2`) came on USB when the Pro's 12 V was on and left
+  when it went off; with the 12 V off, no USB event at all.
+- **Open:** the pins, confirmed on the board by the tester.
+- **Status:** validated, except the pins on the board.
