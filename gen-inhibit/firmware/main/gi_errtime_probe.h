@@ -1,6 +1,7 @@
 /*
- * gi_errtime_probe -- MEASUREMENT BUILD ONLY (GI_INSTRUMENT_ERRTIME, variant
- * errtime). Never flash it to the truck.
+ * gi_errtime_probe -- MEASUREMENT BUILD ONLY (GI_INSTRUMENT_ERRTIME, variants
+ * errtime and errtimeap; errtimeap boots armed in PASSIVE, so the driver runs
+ * from a cold power-on). Never flash it to the truck.
  *
  * Why (spec 7 trip 6, spec 13, VALIDATION 7; user, 2026-12-10, Q58 and Q61).
  * Trip 6 is to count error events, and an event is every error interrupt
