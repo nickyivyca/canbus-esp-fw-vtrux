@@ -22,6 +22,12 @@ The charge interposer's implementor wrote the product files first, for the
 WiCAN jammer test image (`shared/wican_test_images` W1). Writing a file
 first does not make a project its owner.
 
+**Placeholders until the read.** `partitions.csv` and the flash lines of
+`sdkconfig.board` are placeholders until the partition table, flash size,
+frequency and mode are read off the bench's Pro and go into SPEC section 4.
+The placeholder `partitions.csv` makes every build fail at the partition
+table step, so no image is built with a made-up table.
+
 ## Taking it into a project
 
 A project takes this component from git, at a tag of `shared/main` it pins

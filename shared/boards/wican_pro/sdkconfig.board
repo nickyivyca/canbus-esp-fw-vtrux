@@ -1,0 +1,22 @@
+# wican_pro: what the hardware fixes (shared/boards/SPEC.md B3.1 and section 4).
+# ESP-IDF's own options only (B3). A project's build has these values
+# (shared/tools R29), checked on its release build.
+
+# Target: the ESP32-S3.
+CONFIG_IDF_TARGET="esp32s3"
+
+# Flash: PLACEHOLDER. The size, frequency and mode are set from the read off
+# the bench's Pro (section 4: the module's 16 MB, unless the read says
+# otherwise; the frequency and mode from the delivered image's header).
+
+# Partition table: this component's partitions.csv, byte-identical to the
+# table the bench's Pro carries as delivered, at 0x8000, with its MD5 entry.
+# The path is from the project root, so the project names the dependency
+# vtrux/wican_pro. partitions.csv is a PLACEHOLDER until the read.
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="managed_components/vtrux__wican_pro/partitions.csv"
+CONFIG_PARTITION_TABLE_OFFSET=0x8000
+CONFIG_PARTITION_TABLE_MD5=y
+
+# Chip-bug workaround: TWAI sends no dominant bits in listen-only mode.
+CONFIG_TWAI_ERRATA_FIX_LISTEN_ONLY_DOM=y

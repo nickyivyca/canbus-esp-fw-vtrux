@@ -1,0 +1,8 @@
+# wican_pro: MeatPi WiCAN Pro (shared/boards/SPEC.md section 4).
+# PLACEHOLDER: the table is read off the bench's Pro as delivered, through
+# its CH342F, and goes into section 4 before this file is written (section
+# 4: the table before the component is built). Until then the line below
+# makes every build fail at the partition table step, so no image is built
+# with a made-up table.
+# Name,   Type, SubType, Offset,  Size, Flags
+PLACEHOLDER-not-read-yet
