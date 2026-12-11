@@ -217,3 +217,23 @@ gen-inhibit's spec is
     the X2's LED1 is on GPIO2", 2026-10-27). Its polarity was not
     separated.
 - **Status:** validated.
+
+## 4. `wican_pro`
+
+- **Basis:** the user's ruling of 2026-12-10, in the charge-interposer
+  reviewer's session: the WiCAN OBD leaves the bench for the truck, and the
+  WiCAN Pro takes its place on the bench as the jammer; the bench knows both
+  boards, and the Pro's USB is set up as the OBD's. The values come from
+  upstream WiCAN v4.13 (supporting context, not measured on this board):
+  - `main/hw_config.h`, `HARDWARE_VER == WICAN_PRO`: TX GPIO2, RX GPIO1,
+    CAN standby GPIO38, `OBD_RESET_PIN` GPIO41. GPIO38 and GPIO41 do not
+    exist on the C3, so the board is an S3;
+  - `sch/wican_obd_pro_sch_v151.pdf` (one sheet, page 3 of 3, 2024-08-30):
+    the ESP32-S3-WROOM-1-N16R8 module, the TJA1044 on HS_CAN_H/L, and the
+    USB-C connector through a PI3USB102 switch, whose select line
+    `ESP_USB_EN` has a pull-down, to the S3's USB or a CH342F bridge. The
+    sheets with the OBD co-processor are not published.
+- **Open:** the partition table and the `ESP_USB_EN` GPIO, read off the
+  bench's board by the implementor; the pins, confirmed on the board by the
+  tester.
+- **Status:** basis pending (the partition table and the `ESP_USB_EN` GPIO).
