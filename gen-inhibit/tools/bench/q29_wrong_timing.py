@@ -540,6 +540,8 @@ def run(a):
                     w = run_window(c, m, a if c != "sound_check" else argparse.Namespace(window_s=a.sound_s),
                                    off, wit, stim, select)
                     rec["windows"].append(w)
+                    if a.errtime and not w.get("skipped"):
+                        w["errtime"] = errtime_after(len(rec["windows"]) - 1, w, a.out, stamp, http_get)
                     print("%s %s done%s" % (c, MODES[m], " (skipped: %s)" % w["skipped"] if w.get("skipped") else ""),
                           flush=True)
             finally:
@@ -576,6 +578,37 @@ def run(a):
     return 0
 
 
+def http_get(path, timeout=8.0):
+    import urllib.request
+    import lowid_flood_skip_bench as LF
+    with urllib.request.urlopen("http://%s%s" % (LF.HOST, path), timeout=timeout) as r:
+        return r.status, r.read().decode("utf-8", "replace")
+
+
+def errtime_after(k, w, out, stamp, getter):
+    """--errtime (2026-12-11, trip 6's W measurement; the gen-inhibit reviewer): GET /gi_errtime once
+    window k has ended (mode 0, the replay stopped) and before the next window's reset clears the
+    ring. The answer goes beside the record, in errtime_events.py's fetch form ("answer"); the
+    window keeps its file name and the ring's totals."""
+    name = "q29_%s_errtime_%02d_%s_%s.json" % (stamp, k, w["case"], MODES.get(w["mode"], w["mode"]))
+    rec = {"label": "q29 window %d %s %s" % (k, w["case"], MODES.get(w["mode"], w["mode"])),
+           "t_sent": time.time(), "t_done": None, "http_status": None, "answer": None, "body": None, "error": None}
+    try:
+        status, body = getter("/gi_errtime")
+        rec["t_done"], rec["http_status"] = time.time(), status
+        try:
+            rec["answer"] = json.loads(body)
+        except ValueError:
+            rec["body"] = body[:2000]
+    except Exception as e:      # noqa: BLE001  recorded; the run goes on
+        rec["error"] = "%s: %s" % (type(e).__name__, str(e)[:120])
+    with open(os.path.join(out, name), "w", encoding="ascii") as fh:
+        json.dump(rec, fh, indent=1)
+    ans = rec["answer"] or {}
+    return {"file": name, "http_status": rec["http_status"], "isr_total": ans.get("isr_total"),
+            "isr_overwritten": ans.get("isr_overwritten"), "error": rec["error"]}
+
+
 def analyse(path):
     import gzip
     rec = json.load(open(path, encoding="ascii"))
@@ -598,6 +631,8 @@ def main(argv=None):
     r.add_argument("--modes", default="1,4")
     r.add_argument("--window-s", type=float, default=60.0)
     r.add_argument("--sound-s", type=float, default=20.0)
+    r.add_argument("--errtime", action="store_true",
+                   help="an errtime build: GET /gi_errtime after each window, before the next reset clears it")
     s = sub.add_parser("analyse")
     s.add_argument("record")
     a = ap.parse_args(argv)
