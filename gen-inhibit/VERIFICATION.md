@@ -1968,6 +1968,61 @@ more error frames within a 10 s window.
     - Lag: min 16 us, median 1,158 us, p95 5,075 us, max 6,880 us.
     - Lag minus the gap to the next received frame: at most +258 us. No row is over the gap by 500 us.
 
+**Trip 6 counts error events, host half, on `d4712768` -- tester, 2026-12-11,
+madhouse-debian, gcc 14.2.0. Result: PASS.** The gen-inhibit reviewer's step 2 of
+2026-12-11. Spec 7, trip 6: "Trip 6 counts error events, not interrupts" (user,
+2026-12-10, Q58, Q61; corrected Q64; W 200 us, Q65) and "No count before the controller
+has received a frame" (Q58, Q61; the interrupt that carries the first frame, Q66). Spec
+11: `err_n` counts section 7's events, at most 16; `drv.bus_error` stays the raw
+interrupt count; `ctr_bad` does not count the jump of the first `0x051` after `0x051`
+was stale (Q62).
+- **Code.** `gen-inhibit/main` `d4712768`: the implementor's trip 6 events
+  (`3638091d`) and W 200 us (`15088431`), with the tester's harness. `firmware/main`
+  tree `5e91d8d7` (recorded by `run_spec_shim.py`: "main_is_base True; modified:
+  nothing"). Shared code: the checkout of tag `2026.12.08.2` (`ce17d4bb`), unmodified.
+- **Harness.** `trip6ev_test.c` and `product_mutants.py` from `d4712768`, run from the
+  clean detached worktree `gen-inhibit-tester-tools-d4712768`. The cases raise interrupts
+  through the shim harness's interrupt hook (`ft_err_irq_at`, a frame delivered to a
+  running controller); `ev_both` raises one interrupt carrying both a frame and an error
+  on top of the fakes, as the device's `gi_err_isr.c` passes both flags from one read.
+- **`run_spec_shim.py --local --base d4712768`: VERDICT PASS.** `trip6ev.txt`, ten
+  cases, 18 RESULT lines, all PASS:
+  - `ev_burst`: 9 bursts of 11 interrupts 5 us apart, 200 ms apart: `err_n` 9, no trip,
+    `drv.bus_error` +99; the 10th burst trips at the next pass, 1,568 us after it.
+  - `ev_storm`: one interrupt every 270 us with the traffic on: trip 6 latched 2,730 us
+    after the storm's start, within the bound of 42,700 us ("it trips at once").
+  - `ev_storm_n`: a 3 ms storm in PASSIVE, 12 interrupts 270 us apart: `err_n` 12, the
+    events spec 7's grouping makes of those times at W 200 us; `drv.bus_error` +12.
+  - `ev_prerx`: 12 interrupts after the arm and before any frame: live, no trip 6,
+    `err_n` 0, `drv.bus_error` 12. `ev_postrx`, the control: after one frame, trip 6
+    latches at the go-live check, never live.
+  - `ev_both` (Q66): the first interrupt carries the first frame and an error, then 9
+    errors: `err_n` 10, trip 6 at the go-live check, never live.
+  - `ev_restart`: a frame before a re-arm opens nothing after the driver restarts.
+  - `ev_edge`: two interrupts exactly W (200 us) apart are one event, W + 1 us apart two;
+    three interrupts 150 us apart are two events (W runs from the event's first
+    interrupt, Q64).
+  - `ctr_stale` / `ctr_jump` (Q62): the first `0x051` after 700 ms without one jumps by 5
+    and `ctr_bad` does not move, the next jump counts; a jump with `0x051` fresh counts.
+  - The other spec_shim files of the same run (`probe.txt`, `fixbatch.txt`,
+    `fixbatch_autoarm.txt`, `build_id.txt`, `cases.txt`) all PASS.
+- **Can-fail: `product_mutants.py --trip6ev`: 10 of 10 caught, 0 errors;** the
+  unmutated control 18 RESULT lines, all PASS. The implementor's E1-E7 (window from the
+  previous interrupt; no first-frame gate; gate kept across a restart; the combined
+  interrupt's error taken before its frame; "within W" exclusive; raw count to the core;
+  the stale jump counted) and the tester's X6 (the page's `drv.bus_error` giving the
+  events), X7 (W 100 ms) and X8 (W 1 ms, the planned value before Q65). E1 is caught by
+  `ev_edge`'s three interrupts 150 us apart, X8 by `ev_storm_n` (`err_n` 3).
+- **The host goldens.** The emulated suite's H on `d4712768`
+  (`gen-inhibit-emulated_20261211T100325_d814`): 81 goldens passed, 0 failed. Four of
+  them were re-blessed for Q62 in `f126b862` (`bus-dropout-600-reports-link`,
+  `bus-loss-latches`, `rearm-after-abort`, `replay-bus-sleeps`): each has one `0x051`
+  counter jump, the first `0x051` after a gap of 0.62 s, 1.52 s, 3.02 s and 15.1 s, and
+  only `ctr_bad` changed (1 to 0, 11 lines). On `bc7f4ecb`, before the re-bless, the
+  same four failed (`gen-inhibit-emulated_20261211T091119_6612`: 77 passed, 4 failed).
+- **Run files:** `runs/prod_d4712768/host/` (`host_t6.sh`, `exit.txt`, `specshim/` with
+  `summary.txt` and `trip6ev.txt`, `trip6ev_mutants.txt`).
+
 ### Trip 7 at bus-off (bench, 2026-10-06)
 
 > **Implementor self-test, not tester evidence.** Produced by the implementing session while it was testing its own work, before the tester role existed (user, 2026-10-07). It closes nothing and is expected to go stale; the tester replaces it with its own result.
@@ -5293,6 +5348,102 @@ wifi_mode", and shared/tools R17, R20, R21, R29 and R30.
   a copy of its record, the image ids), `build_checks/` (the driver and each
   tool's output), `emulated/` (the emulated run's console), `harness/` (the
   suite's mutant run).
+
+**The prod build on `d4712768`, the build checks and the refusal proof --
+tester, 2026-12-11, `gen-inhibit/main` `d4712768`, shared/tools `2026.12.03`,
+shared/bench `2026.12.04.2`, every `vtrux/*` component at `2026.12.08.2`
+(`ce17d4bb`). Result: PASS.** The gen-inhibit reviewer's step 2 of 2026-12-11:
+the host rerun of record, one prod build and one full bench run on the main
+that holds W 200 us (spec 7 trip 6, Q65). The full run is the 12.4 entry "The
+full run on `d4712768`"; the trip 6 host half is in section 7, "Trip 6 counts
+error events, host half, on `d4712768`". The step began on `bc7f4ecb`; the
+emulated suite there failed four host goldens that were stale for Q62, the
+tester re-blessed them (`f126b862`), and the reviewer merged that as
+`d4712768`. From `bc7f4ecb` to `d4712768` only the four goldens and the host
+README change. Sections: spec 12.3 item 3 (build-output checks, E3; prod
+builds; every build-time switch classified; the refusal proof), and
+shared/tools R17, R20, R21, R29 and R30.
+- **The prod build.** The `2026.12.03` tooling's release build
+  (`gen-inhibit/vtrux_tools.py release`) of `d4712768` in a clean detached
+  worktree (`gen-inhibit-tester-prod-d4712768`), madhouse-debian, ESP-IDF
+  v5.4.2, build.slice, with the real reverse-it folder: exit 0, 33 rows,
+  every row `[ ok ]`, the worktree clean at the start, after the reconfigure
+  and at the end. Its record:
+  `firmware/builds/gen-inhibit/ad650315b0382f7187364b77f8c527f9c82c4f8869ff08db68af921ea47904f8.json`.
+  Image hash `ad650315...`, 1,015,168 bytes, code hash `31812d9c...`,
+  version `d4712768`. It is byte-identical to the bench `man` and `man2`
+  images (sha256 `4e2a6e3c...`), so the bench results on `_man` are results
+  on the prod image.
+- **The bench images.** Built at `d4712768` by `baseline_builds.py` in a
+  clean detached worktree (`gen-inhibit-tester-d4712768`), madhouse-debian,
+  ESP-IDF v5.4.2, build.slice, clean before and after. All 21 variants of
+  `vtrux_build.json` exit 0 (`errtime`, `autopassive` and `errtimeap` are new
+  since `35c8b565`). Each image's version is `d4712768`:
+
+  | Variant | Image | Image hash | Code hash |
+  |---|---|---|---|
+  | `man`, `man2` | `wican-fw_obd_man.bin` | `ad650315...` | `31812d9c...` |
+  | `rt` | `wican-fw_obd_man_rt.bin` | `6d458052...` | `07889962...` |
+  | `rxq` | `wican-fw_obd_man.bin` | `3600bdd9...` | `f575f4d8...` |
+  | `txabort` | `wican-fw_obd_man.bin` | `25de00fd...` | `a0a3b8fa...` |
+  | `abortwin` | `wican-fw_obd_man.bin` | `7bab1a85...` | `d0718fda...` |
+  | `errtime` | `wican-fw_obd_man.bin` | `14c15ae5...` | `ef0449fc...` |
+  | `flt` | `wican-fw_obd_man_flt.bin` | `b1572be3...` | `75d4af0a...` |
+  | `autoarm` | `wican-fw_obd_auto.bin` | `16266828...` | `dd082318...` |
+  | `autopassive` | `wican-fw_obd_auto.bin` | `1422fb42...` | `f2b88e8b...` |
+  | `errtimeap` | `wican-fw_obd_auto.bin` | `6eacef7b...` | `a95a76c2...` |
+  | `fmqtt` | `wican-fw_obd_man.bin` | `6efccbc5...` | `ebea746e...` |
+  | `felm` | `wican-fw_obd_man.bin` | `e2f4dc5a...` | `61ee9ebf...` |
+  | `fmqttelm` | `wican-fw_obd_man.bin` | `09f7d220...` | `4f63a7eb...` |
+  | `fautopid` | `wican-fw_obd_man.bin` | `b744f592...` | `320850a8...` |
+  | `frealdash` | `wican-fw_obd_man.bin` | `e14085ae...` | `a4d65f4e...` |
+  | `fall` | `wican-fw_obd_man.bin` | `94ca7639...` | `cf4712ce...` |
+  | `fslcan` | `wican-fw_obd_man.bin` | `6d5926c2...` | `55960c51...` |
+  | `fstation` | `wican-fw_obd_man.bin` | `11e3c36d...` | `2cf93b19...` |
+  | `s3probe` | `wican-fw_obd_man.bin` | `3ddfa066...` | `065cf572...` |
+  | `forcefb` | `wican-fw_obd_man.bin` | `8a351466...` | `94d2a384...` |
+
+- **Build checks on the prod build's folder: PASS.** Run in build.slice with
+  the system Python 3.13; the three worktrees (prod, bench images, harness)
+  clean before and after.
+  - `build_output.py` (`d4712768`'s own, `--records` the real
+    `firmware/builds/gen-inhibit/`): exit 0, 54 rows, every row `[ ok ]`, no
+    NO REF ("every check with a reference passed"). "every build-time switch
+    classified": 11 symbols tested, all listed (2 not a switch, 3 shipping
+    variant, 6 test-only); "no measurement instrument in the image": none of
+    the 4 instruments' markers; "no instrument symbols in the ELF": none of
+    the 13.
+  - `vtrux_checks` (`2026.12.03` checkout, `--build build`): `switches` PASS
+    R20, `pins` PASS R30, `board` PASS R21, `options` PASS R29; `scope
+    --release` PASS R17.
+- **The refusal proof (`refusal_pairs_runs.py --tree` on the 21 images,
+  `--sha d4712768`): positive PASS; 22 of 22 negatives caught on their own
+  check.** `GI_INSTRUMENT_ERRTIME` ON fails "no measurement instrument in the
+  image", naming it.
+- **`build_checks_stock_mutants.py --tree` on the same images:** 20 of 20
+  killed by a check, 0 errors; the control passes.
+- **The emulated suite** on the same commit,
+  `gen-inhibit-emulated_20261211T100325_d814` (`runs/chain/`, 10:03:25-10:09:12,
+  build.slice): H PASS (27 steps, 81 goldens passed, 0 failed), B15host PASS,
+  C2scan PASS (4 of 4 steps); C1C7 and C3 NOT-RUN, as the suite declares.
+  Not results, recorded: `gen-inhibit-emulated_20261211T093014_a23e` on the
+  same commit had H PASS (81 of 81) and C2scan FAIL (0 of 3 steps,
+  `FileNotFoundError` on the prod worktree's `managed_components`): the tester
+  started it while the prod build was still running. On `bc7f4ecb`,
+  `gen-inhibit-emulated_20261211T091119_6612` and `..._092026_6457` had H FAIL,
+  77 passed and 4 failed, the four goldens above.
+- **Harness:** `gen-inhibit/main` `d4712768`, from the clean detached worktree
+  `gen-inhibit-tester-tools-d4712768` (can-tools `400eaaa` and canre
+  `ffbe0291` installed). The harness's own test,
+  `test_suite_gen_inhibit_mutants.py`, ran from the clean detached worktree of
+  `bc7f4ecb` (build.slice): 222 of 222 killed by a check, 0 errors, the control
+  passing (`harness/tsg_mut_bc7f4ecb.txt`). `bc7f4ecb..d4712768` changes nothing
+  under `gen-inhibit/tools/`, only four host goldens and their README.
+- **Run files:** `runs/prod_d4712768/` (`README.md`; `SHA256SUMS`):
+  `builds/` (the driver, each variant's build log, the prod release log and
+  a copy of its record, the image ids), `build_checks/` (the driver and each
+  tool's output), `emulated/` (the emulated runs' consoles), `host/` (the
+  host rerun), `harness/` (the suite's mutant run).
 
 ## 12.4 Required tests
 
@@ -12623,8 +12774,10 @@ F3/F6, F8, F4), the worker state machine row's clause changed 2026-12-08, and di
     clean. Host only.
   - Can-fail: the implementor's G6 (the image state ignored) and G7 (the radio start
     ignored) caught.
-  - The row's wording and the arm_block order sentence are with the user as Q46; this
-    entry judges the reading the reviewer gave.
+  - The row's wording and the arm_block order follow SPEC 7 "The check order" and the
+    row's "Host only" clause (user, 2026-12-10, Q46; `gen-inhibit/main` `0f06e6bc`). The
+    user approved the reading this entry judged; when the entry was written, Q46 was still
+    open.
 - **The fix batch's mutants together:** `product_mutants.py --fixbatch` from
   `cd93b9a2`, both builds in every copy: the control's 23 RESULT lines all PASS; G6, G7 and
   X1-X5 all caught, 7 of 7, 0 errors.
@@ -12675,6 +12828,15 @@ the chain runs in `runs/chain/`, and `runs/prod_35c8b565/` (its `README.md`).
   steps; 81 goldens passed, 0 failed, `rearm-keeps-section6-latch` and
   `shutdown-suppress-twice` among them; `spec_expect_check.py` 22 of 22; `gate_fix_check.py`
   exit 0), B15host PASS, C2scan PASS 4 of 4; C1C7 and C3 the declared skips.
+  - *Correction (tester, 2026-12-11):* `7588` did not run `6faae2fc`'s two re-blessed
+    goldens. The H step (`baseline_host_run.sh`) runs a `git archive` of the run's commit,
+    `gi_commit`, which was still `35c8b565`; only `gi_tools` had moved. Its
+    `host_run.log` shows the old goldens: `shutdown-suppress-twice` 270 lines (325 at
+    `6faae2fc`) and `rearm-keeps-section6-latch` 76 lines (143 at `6faae2fc`). So `7588`
+    is a second pass of `35c8b565`'s own goldens, not a check of the re-bless. The two
+    re-blessed goldens first ran in H on `gen-inhibit/main` `bc7f4ecb`
+    (`gen-inhibit-emulated_20261211T091119_6612`) and on `d4712768`
+    (`gen-inhibit-emulated_20261211T100325_d814`), and both passed each time.
 - **The fixes' own tests** (`6faae2fc`, `runs/prod_35c8b565/harness/`):
   `test_disarm_wire_bench.py` 12 checks, mutants 6 of 6; `test_bus_settings_bench.py` 36
   checks, mutants 11 of 11; `test_busywait_witnesses.py` (`closed_clocked()` on a live, a
@@ -12902,6 +13064,213 @@ alone. PASS 7, FAIL 1. Every group's placement read back bench.slice. The
     with 2 (`f205`) and 8 (`6411`) error frames on the wire. Spec 7, trip 6: 10 or more
     within a 10 s window. It is one more case of the open item "One pulse counted 10-12
     times".
+
+**The full run on `d4712768`, the prod build -- tester, 2026-12-11, madhouse-debian, the
+powerless-USB bench. Result: the emulated suite PASS (H, B15host, C2scan; C1C7 and C3 the
+declared skips). The bench suite (`86c8`): PASS 50, INCONCLUSIVE 1 (B6), NOT-RUN 1 (B27, the
+declared skip). B6: 9 of 10 arms PASS. In the tenth arm the jammer delivered 9 error frames
+for 10 pulses, so that arm did not test the threshold. The triage re-run of man_jammer
+(`c827`): B5, B7 and B8 PASS, B6 INCONCLUSIVE again, 9 of 10 arms PASS. A different arm was
+short this time: 8 error frames for 9 pulses. Over the two runs, all 18 arms with full
+delivery behaved as specified. Trip 6 latched at the 10th error frame in each of the 11
+arms with 10 pulses, and did not latch in any of the 7 arms with 9 pulses.**
+The gen-inhibit reviewer's step 2 of 2026-12-11: the host rerun of record, one prod build and
+one full bench run on `gen-inhibit/main` `d4712768`, which holds W 200 us (spec 7, trip 6,
+Q65). It is the first full run since trip 6 counts error events (spec 7, Q58, Q61, Q64,
+Q65). The prod build and the build checks are the 12.3 entry "The prod build on
+`d4712768`"; the trip 6 host half is the section 7 entry "Trip 6 counts error events, host
+half, on `d4712768`". Run files: the chain runs in `runs/chain/`, and `runs/prod_d4712768/`
+(its `README.md`).
+- **Code.** The images of the 12.3 entry "The prod build on `d4712768`": the prod build (the
+  shared tooling's release build, record `ad650315...json` in `firmware/builds/gen-inhibit/`)
+  and the bench `_man` and `_man2` are one image, `ad650315...`, code hash `31812d9c...`.
+  The other bench images' code hashes: `_rt` `07889962`, `_txabort` `a0a3b8fa`,
+  `_abortwin` `d0718fda`, `_rxq` `f575f4d8`, `_autoarm` `dd082318`.
+- **Harness.** `gi_tools` is the detached worktree `gen-inhibit-tester-tools-d4712768`, at
+  `d4712768`, clean, with its pinned can-tools `400eaaa` and canre `ffbe0291` installed.
+  Settings `chain_settings_madhouse-debian.json`: `gi_commit`, `gi_tools`,
+  `gi_checks_clone` and the `gi_fw`, `gi_images`, `gi_prod_dir` and `gi_components` keys at
+  the `d4712768` worktrees. The run record reads every tree at `d4712768` and clean. The
+  shared core is the checkout of shared/bench tag `2026.12.04.2` (commit `8fdfe23f`).
+- **The harness's own test:** `test_suite_gen_inhibit_mutants.py` on `bc7f4ecb`: 222 of 222
+  killed by a check, 0 errors, the control passing
+  (`runs/prod_d4712768/harness/tsg_mut_bc7f4ecb.txt`). `bc7f4ecb..d4712768` changes nothing
+  under `gen-inhibit/tools/` (the 12.3 entry).
+- **The emulated suite:** `gen-inhibit-emulated_20261211T100325_d814` (10:03:25-10:09:12,
+  build.slice): H PASS (81 goldens passed, 0 failed), B15host PASS, C2scan PASS 4 of 4; C1C7
+  and C3 NOT-RUN, the declared skips. The bench run names it as the run it requires. Not
+  results: `gen-inhibit-emulated_20261211T093014_a23e` on `d4712768` (C2scan FAIL 0 of 3;
+  it started while the prod build was still running, before the prod worktree had its
+  managed components), and `_6612` and `_6457` on `bc7f4ecb` (H FAIL on the four goldens
+  stale for Q62, see the 12.3 entry).
+- **Bench run:** `gen-inhibit-bench_20261211T100924_86c8` (2026-12-11 10:09:24-14:01:41),
+  the whole suite, paired with `d814`. The lock was taken by `bench_lock.py wait` and handed
+  to the runner by `--from-hold`. Every group's placement read back bench.slice. The 38
+  `wallclock-others` events name no other wall-clock test and no process.
+- **Boards.** The runner read both boards before and after every group (`progress.jsonl`).
+  - WiCAN: the start hook found `55f2d967...`, an image this run does not name, mode 0, not
+    latched. Each load went through the shared `ota.py` and took on attempt 1 ("(c)
+    TOOK"): `_man` (10:11:40), `_rt` (11:49:49), `_txabort` (11:59:59), `_abortwin`
+    (12:13:39), `_rxq` (12:17:15), the prod image `ad650315...` (12:23:02), `_autoarm`
+    (13:02:33), and `_man` again for upload_cut (13:54:41, after a power cycle by the
+    supply, off 2.0 s, since the WiCAN read `_autoarm`). The end hook found `wican_man`,
+    mode 0, not latched.
+  - Power: 12 V on OBD pin 16 from the bench supply (12.00 V, 0.200 A limit), under the
+    supply service. The WiCAN's USB is through the adapter that cuts its 5 V.
+  - X2: `x2_app` `756d6714`, flashed at 10:11:47, 11:49:56, 12:13:45 and 13:03:15 (4 writes
+    verified each time). Held, not driving TX, for man_held (11:36:39) and txabort_held
+    (12:02:34). The jammer row `ea762c62044cb5c6` under custody, verify-row PASS
+    (12:30:43), for man_jammer. `slcan` (12:55:27) for man_slcan. The end read `x2_app`.
+
+**Passes** (`86c8`)
+- **B1 (3.2): PASS,** 20 of 20 refused and counted.
+- **B2 (5): PASS,** 6 arms as specified, X2 frames 0; B2app and B2held exit 0.
+- **B3 (the go-live batch): PASS,** 20 arms, stale 0. Recorded, not judged: the first answer
+  after the POST, OFF 1571.2-1572.2 ms, OBSERVE 25.7-91.3 ms, RESPOND 20.8-40.4 ms, PASSIVE
+  8.4-21.4 ms.
+- **B24 (4.1): PASS,** 22 arms as specified, 1 RESPOND arm with no device frames.
+- **B4 (5.2 item 5 and 7 trip 7, bench half): PASS,** 6 of 6 cases.
+- **B11: PASS,** 6 arms as specified, `tx_ok` agrees with every INHIBIT span.
+- **B11raw: PASS,** 12 of 12 POSTs in the request-to-reply window, 3 with nothing to show
+  on the witness (NOT APPLICABLE).
+- **B13 (12.4, PASSIVE on the wire; 11, the page fields): PASS,** 8 arms ok, booking 8 of 8.
+- **B15 (spec 10): PASS,** 3 adapters on CAN1 by role: the Kvaser 20 frames, the PCAN
+  20628, `canmain` 22; the non-ACK repeat on `0x7F2`.
+- **B16 (spec 11): PASS,** 360 polls, 0 unanswered, no outage.
+- **B17a / B17b: PASS,** `elf_sha256` `ad650315` on `_man` and `3600bdd9` on `_rxq`.
+- **B18: PASS,** "MATCH, 7 rows ok", `diag_build_id` `ad650315`.
+- **B20: PASS,** 28 of 28 AS SPECIFIED.
+- **B25 (7.1): PASS,** 0 of 18211 frames against rule 1; gate open 203.483 s, resumed
+  203.849 s.
+- **B21 (spec 9.3): PASS,** both guards hold; 20 of 20 multipart and 20 of 20 image
+  requests got the whole 403 with its reason.
+- **B28 (F5, bench half): PASS,** "30 disarms from live INHIBIT, 0 bus-error frames on the
+  witness". Every cycle went live 1.56-1.67 s after the arm. Mode 0 read back 0.07-0.15 s
+  after each disarm. Per cycle, the device's `0x051` were 35-51 before the disarm and 0
+  after.
+- **B29 (F3/F6, bench half): PASS,** all five parts.
+  - stored: `250K`, `silent`, `APStation` read back.
+  - hotspot: the page answered 6.02 s after the store, uptime 6,709 ms against 341,007 ms
+    before (a new boot).
+  - inhibit: live 1.62 s after the arm, 300 answers in 3 s, 0 error frames, `bus_on`.
+  - observe: mode 1, 0 device frames, 0 error frames in 3 s.
+  - restored: `500K`, `normal`, `AP` read back.
+- **F4 (RESPOND's receive loss from the mode POST; a measurement): rc 0.** 9 RESPOND entry
+  arms, each "as specified", 0 device answers before the POST.
+- **B9 (7, trip 6, wrong bit rate; X2 held): PASS,** 9 bursts, 236 witness error frames
+  (10 to 42 per burst), TEC max 0, trip 6 latched at +0.85 s.
+- **B10: PASS,** 3 of 3 judged arms as specified, 2 flood arms.
+- **B14: PASS,** 5 mode checks, mode 0 at the end.
+- **NONODE: PASS,** 3 main arms, trips "bus lost -- no 0x051 (latched; CAN link down)" and
+  "error-frame rate exceeded", latched by 0.658 s at most, no answer stuck.
+- **B12 (`_rt`): PASS,** 7 of 7 cycles, 0 error frames, 7 restart records `did_twai` and
+  `did_stdby` true, `timed_out` false; SW 2.315-2.356 s, PANIC 0.591-0.597 s.
+- **B23 (`_txabort`): PASS,** contend 69 aborted / 6 no effect / 3 lost-then-aborted; retry
+  78 of 78 free, 0 on the wire. abortwin (`_abortwin`): PASS, rc 0.
+- **F5 (the probe's no-acknowledge modes, `_txabort`, X2 held; a measurement): rc 0,** the
+  control passed.
+- **B26 (`_rxq`): PASS,** max backlog 1 / 2 / 9.
+- **B19: PASS.** B19present: all four present on their test builds. B19absent: all five
+  absent on the prod image `ad650315...`. B19page: `elf_sha256` `ad650315`.
+- **B5: PASS,** 200/s 3 of 3, 500/s 9 of 9.
+- **B7: PASS,** 3 of 3 arms AS SPECIFIED.
+- **B8: PASS,** train 3 of 3; the control INCONCLUSIVE, as in the baseline.
+- **B22 (X2 `slcan`): PASS,** both arms: provenance clean, 0 `tx_fail`, 0 error frames,
+  8842 of ours each; response 581 us on average, 1560 us and 1441 us at most.
+- **The auto-arm build (`_autoarm`): A1, A1r, A2, A3, B and A4 PASS.**
+  - A1 (power-on by the supply, 5 cycles): OUT1 to boot 0.398-0.402 s, OUT1 to live
+    2.053-2.104 s, boot to live 1.654-1.705 s.
+  - A1r (`/system_reboot`, 5 cycles): POST to boot 2.284-2.327 s, boot to live
+    1.635-1.711 s, reset reason SW.
+  - A2 (3 cycles): live 0.993-0.994 s after condition 2 on the wire.
+  - A3 (the restart timed to a key-on, offsets -3 to 9 s, 2 tries each): live at offsets -3
+    to 3 s, key-on to live 1.602-5.654 s; never live at 6, 7 and 9 s, as specified (no
+    gate-open span over 1.0 s after the boot and the wake guard).
+  - B (condition 5, 2 cycles): armed after the restart, never live, 0 device `0x051`.
+  - A4 (F4 clause (a), bench half): OTA cycles live 1.643 s and 1.719 s after the first
+    boot after the OTA load; reboot cycles POST to boot 2.330 s and 2.310 s, reset reason
+    SW, still `16266828`.
+- **upload_cut: C1r and C1 PASS** (spec 12.4 row 27, "a power cut during an OTA upload").
+  - C1r: the child killed at 563,336 and 562,069 of 1,119,298 bytes ACKed, then
+    `/system_reboot`. The device booted the image it ran before (`ad650315...`, reset
+    reason SW) 8.7 s and 8.8 s later. The next `_rt` and `_man` uploads each booted the
+    uploaded image.
+  - C1: the power cut at 284,257 (`--at 0.25`) and 842,897 (`--at 0.75`) of 1,119,298
+    bytes ACKed, 3.0 s off. Each time the new boot came 6.3 s after the power-on, reset
+    reason POWERON, on the image it ran before. The next `_rt` and `_man` uploads each
+    booted the uploaded image.
+  - Recorded, not judged: every upload's reply, `HTTP/1.1 303 See Other`; the longest ACK
+    stall 0.40-1.25 s (limit 2.0 s).
+
+**B6 in `86c8`**
+- **B6 (7, trip 6 at the threshold; the 12.4 row "error-frame rate trip"): INCONCLUSIVE, 9
+  of 10 arms PASS over 5 runs.** The judge counts the error frames the witness saw, one
+  per pulse. Spec 7 counts error events (W 200 us); `drv.bus_error` stays the raw interrupt
+  count (spec 11).
+  - With 10 pulses (`n10_lead1.5` arm 1, `n10_lead5`, `n10_lead8.5`; 5 arms): trip 6
+    ("error-frame rate exceeded") latched 9.045-9.136 s after the first pulse. The 10th
+    pulse is at +9.0 s.
+  - With 9 pulses (`n9_lead1.5`, `n9_lead5`; 4 arms): no latch.
+  - `n10_lead5` arm 1 (`x2_jam_threshold_20261211T124050.json`): the device's `bus_error`
+    deltas per pulse were `[1, 4, 1, 1, 1, 1, 1, 1, 1, 1]`, so the second pulse raised 4
+    interrupts. Trip 6 latched 9.045 s after the first pulse, at the 10th delivered error
+    frame and not before, as spec 7's event rule requires. In `f205` and `6411` this shape
+    latched early and failed B6. Every other arm's deltas were 1 per pulse.
+  - `n10_lead1.5` arm 0 (`x2_jam_threshold_20261211T123918.json`, pulses
+    12:39:36.8-12:39:45.8): INCONCLUSIVE, "delivery was not one error frame per pulse". The
+    jammer reported 10 pulses complete; the witness saw 9 error frames. The device's
+    `bus_error` deltas for those 9 were 1 each, and trip 6 did not latch, as specified for
+    9. So the arm did not test the threshold. `6411` had the same shortfall in two arms.
+  - Triage: `resource-log window` over the arm (12:39:30-12:39:58,
+    `bench/resource_B6_86c8_n10_lead1.5_arm0_123930-123958.txt`): bench.slice 1.2 cores,
+    CPU pressure (some) 4.7 % (6.2 % at most), no memory or IO pressure, 0 major faults in
+    the slice, no logger gap over 5 s; the box used 14.7 of 16 cores, 11.8 of them the
+    local LLM. Arm 1 of the same run (12:40:13-12:40:41,
+    `bench/resource_B6_86c8_n10_lead1.5_arm1_124013-124041.txt`) PASSed on the same
+    record: CPU pressure 4.9 % (7.9 % at most). So the record does not tell the two arms
+    apart; the tester judged it unclear and re-ran man_jammer once. Over the whole run:
+    `bench/resource_run_86c8.txt`.
+- **B27: NOT-RUN,** the declared skip (needs the WiCAN's USB console).
+
+**The re-run: `gen-inhibit-bench_20261211T140309_c827`** (2026-12-11 14:03:09-14:31:40,
+`--check man_jammer/B5_B8`, paired with `d814`). The harness, the settings, the images and
+the shared core as for `86c8`. The lock was taken by `bench_lock.py wait` and handed to the
+runner by `--from-hold`. The runner marks it a subset run: evidence for this one check
+alone. PASS 3, INCONCLUSIVE 1. The placement read back bench.slice. The `wallclock-others`
+event names no other wall-clock test and no process.
+- **Boards.** WiCAN: the start hook found `wican_man` (`ad650315...`), mode 0, not latched,
+  so no load. X2: the jammer row `ea762c62044cb5c6` under custody, verify-row PASS
+  (14:04:10), banner read. At the end pass the runner loaded `x2_app` (14:30:49, 4 writes
+  verified) and read `756d6714`. The end hook found `wican_man`, mode 0, not latched.
+- **B5: PASS,** 200/s 3 of 3, 500/s 9 of 9. **B7: PASS,** 3 of 3 arms AS SPECIFIED. **B8:
+  PASS,** train 3 of 3; the control INCONCLUSIVE, as in the baseline.
+- **B6 (7, trip 6 at the threshold): INCONCLUSIVE, 9 of 10 arms PASS over 5 runs.**
+  - With 10 pulses (`n10_lead1.5`, `n10_lead5`, `n10_lead8.5`; 6 arms): trip 6 latched
+    9.006-9.081 s after the first pulse.
+  - `n10_lead1.5` arm 0 (`x2_jam_threshold_20261211T141340.json`): the `bus_error` deltas
+    per pulse were `[1, 1, 1, 1, 1, 3, 1, 1, 1, 1]`, so the sixth pulse raised 3
+    interrupts. Trip 6 latched 9.006 s after the first pulse, at the 10th delivered error
+    frame and not before. Every other arm's deltas were 1 per pulse.
+  - With 9 pulses (`n9_lead1.5` arm 0, `n9_lead5`; 3 arms): no latch.
+  - `n9_lead1.5` arm 1 (`x2_jam_threshold_20261211T141844.json`, pulses from 14:19:46.5):
+    INCONCLUSIVE, "delivery was not one error frame per pulse". The jammer reported 9
+    pulses complete; the witness saw 8 error frames. The device's `bus_error` deltas for
+    those 8 were 1 each, and trip 6 did not latch.
+  - Triage: `resource-log window` over the arm (14:19:40-14:20:08,
+    `bench/resource_B6_c827_n9_lead1.5_arm1_141940-142008.txt`): bench.slice 1.4 cores, CPU
+    pressure (some) 4.7 % (6.2 % at most), no memory or IO pressure, 0 major faults in the
+    slice, no logger gap over 5 s; the box used 14.1 of 16 cores, 11.9 of them the local
+    LLM. Arm 0 of the same check (14:18:57-14:19:25) PASSed with CPU pressure 3.1 % (5.4 %
+    at most). Unclear again. Over the whole run: `bench/resource_run_c827.txt`.
+- **So B6 is INCONCLUSIVE on `d4712768`.** In each run one arm, a different one each time,
+  got one error frame fewer than its pulses, and in each such arm the device's count
+  matched what the wire delivered. The judge needs every arm of one run to be delivered in
+  full. Over both runs, all 18 fully delivered arms are as specified: the 11 arms with 10
+  pulses latched 9.006-9.136 s after the first pulse, at the 10th error frame, and none of
+  the 7 arms with 9 pulses latched. In 2 of those 18 arms one pulse raised several
+  interrupts (`bus_error` deltas 4 and 3), and trip 6 still latched at the 10th error frame.
+  The shortfall is on the wire: the witness saw fewer error frames than the jammer
+  reported pulses. `6411` had it in two arms.
 
 ## 13 Known not to be implemented
 
