@@ -123,7 +123,7 @@
     },
     "GI_INSTRUMENT_ERRTIME": {
       "class": "test-only",
-      "reason": "error-interrupt timing measurement build (variants errtime and errtimeap; spec 7 trip 6's W, user Q58, 2026-12-10): GET /gi_errtime, and the TWAI interrupt's event decoder, twai_start() and twai_get_status_info() wrapped at link time. Markers read from the built image and ELF at gen-inhibit/implementor 90f4942e, not from the source",
+      "reason": "error-interrupt timing measurement build (variants errtime and errtimeap; spec 7 trip 6's W, user Q58, 2026-12-10): GET /gi_errtime, and the TWAI interrupt's event decoder, twai_start() and twai_get_status_info() wrapped at link time. Markers read from the built image and ELF at gen-inhibit/implementor 90f4942e, not from the source. __wrap_twai_hal_get_events is not a marker: from gen-inhibit/main 08844621 (trip 6's error events) every build wraps twai_hal_get_events",
       "refusal": [
         {
           "bin_strings_absent": [
@@ -136,7 +136,6 @@
             "gi_errtime_register",
             "errtime_handler",
             "errtime_uri",
-            "__wrap_twai_hal_get_events",
             "__wrap_twai_start",
             "__wrap_twai_get_status_info"
           ]
