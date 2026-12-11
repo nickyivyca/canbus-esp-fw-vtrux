@@ -6985,6 +6985,268 @@ static void case_radio_start_holds_the_gate(void)
     case_end();
 }
 
+/*
+ * SPEC 7 TRIP 6 COUNTS ERROR EVENTS (user, 2026-12-10, Q58, Q61 and Q64).
+ * Cases 77 and 78 drive the core's grouping, gi_errev_t, directly; 79 and 80
+ * drive it through gen_inhibit.c, as the TWAI interrupt does on the device;
+ * 81 is spec 11's ctr_bad after a stale 0x051 (Q62).
+ */
+static uint32_t errev_count(const int64_t *t, int n, int64_t w)
+{
+    gi_errev_t ev;
+    gi_errev_init(&ev);
+    gi_errev_start(&ev);
+    gi_errev_irq(&ev, true, false, 0, w);       /* a good frame opens the gate */
+    for (int i = 0; i < n; i++)
+    {
+        gi_errev_irq(&ev, false, true, t[i], w);
+    }
+    return ev.events;
+}
+
+/*
+ * "Every error interrupt within W after that START belongs to the same
+ * event." Measured from the event's first interrupt: a window measured from
+ * the latest interrupt chains, and a storm becomes one event that never ends.
+ * Each check below fails on a chained window.
+ */
+static void case_errev_window_from_first(void)
+{
+    case_begin("case 77: an error event is every interrupt within W of its FIRST "
+               "interrupt; a chained window fails (spec 7 trip 6, Q58, Q64)");
+    const int64_t W = 1000;
+
+    /* 600 us apart: 0 and 600 are one event; 1200 is 1200 after its start. */
+    static const int64_t spaced[] = { 0, 600, 1200, 1800 };
+    uint32_t n = errev_count(spaced, 4, W);
+    CHECK(n == 2, "interrupts at 0, 600, 1200, 1800 us with W 1000 us counted "
+          "%u events, not 2 (0-600 and 1200-1800). 1 is a window measured from "
+          "the latest interrupt", (unsigned)n);
+
+    /* A storm: an interrupt every 100 us for 10 ms is one event per 1.1 ms. */
+    int64_t storm[100];
+    for (int i = 0; i < 100; i++)
+    {
+        storm[i] = (int64_t)i * 100;
+    }
+    n = errev_count(storm, 100, W);
+    CHECK(n == 10, "a 10 ms storm of interrupts 100 us apart counted %u events, "
+          "not 10 (starts 0, 1100, ..., 9900): spec 7 says a storm still counts "
+          "about one event per W", (unsigned)n);
+
+    /* The edge: W after the start is "within"; one microsecond more is not. */
+    static const int64_t edge_in[]  = { 0, 1000 };
+    static const int64_t edge_out[] = { 0, 1001 };
+    n = errev_count(edge_in, 2, W);
+    CHECK(n == 1, "an interrupt exactly W after the event's start started a new "
+          "event (%u events); 'within W' includes W", (unsigned)n);
+    n = errev_count(edge_out, 2, W);
+    CHECK(n == 2, "an interrupt W + 1 us after the event's start joined it (%u "
+          "events)", (unsigned)n);
+
+    /* Widely spaced errors are one event each, as one error frame was. */
+    static const int64_t apart[] = { 0, 5000, 10000 };
+    n = errev_count(apart, 3, W);
+    CHECK(n == 3, "three interrupts 5 ms apart counted %u events, not 3",
+          (unsigned)n);
+    case_end();
+}
+
+/*
+ * "After each driver start, error interrupts before the first frame received
+ * without error are not recorded for trip 6."
+ */
+static void case_errev_first_good_frame(void)
+{
+    case_begin("case 78: after each driver start, no error event before the first "
+               "frame received without error (spec 7 trip 6, Q58, Q61)");
+    const int64_t W = 1000;
+    gi_errev_t ev;
+    gi_errev_init(&ev);
+
+    gi_errev_start(&ev);
+    gi_errev_irq(&ev, false, true, 0, W);
+    gi_errev_irq(&ev, false, true, 5000, W);
+    CHECK(ev.events == 0 && ev.dropped == 2,
+          "two error interrupts before any frame after the start counted %u "
+          "events (dropped %u); none may count", (unsigned)ev.events,
+          (unsigned)ev.dropped);
+
+    gi_errev_irq(&ev, true, false, 6000, W);
+    gi_errev_irq(&ev, false, true, 7000, W);
+    CHECK(ev.events == 1, "the first error after a good frame counted %u events, "
+          "not 1", (unsigned)ev.events);
+
+    /* A new start closes the gate again, and ends the event in progress. */
+    gi_errev_start(&ev);
+    gi_errev_irq(&ev, false, true, 7100, W);
+    CHECK(ev.events == 1, "an error after the next driver start and before its "
+          "first frame counted (%u events): the gate is per start",
+          (unsigned)ev.events);
+
+    /* One interrupt with a received frame and a bus error: frame first. */
+    gi_errev_irq(&ev, true, true, 7200, W);
+    CHECK(ev.events == 2, "an interrupt carrying a received frame and a bus "
+          "error did not count its error (%u events), or joined the event the "
+          "start ended", (unsigned)ev.events);
+
+    /* The gate stays open for the rest of this start. */
+    gi_errev_irq(&ev, false, true, 20000, W);
+    CHECK(ev.events == 3, "an error well after the first frame counted %u "
+          "events in all, not 3", (unsigned)ev.events);
+    case_end();
+}
+
+/* Armed in INHIBIT and the driver installed by the worker; no frame yet. */
+static void arm_without_frames(void)
+{
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    ft_run(50000);
+}
+
+/*
+ * A worker pass, which is where the core records new events. On a quiet bus
+ * ft_run() alone gives the worker no pass (case 38), so this feeds a 0x051.
+ * The frame is a receive interrupt too, so it opens the gate, after the
+ * errors before it were already judged.
+ */
+static void pass_with_frame(uint8_t ctr)
+{
+    uint8_t cmd[6];
+    memcpy(cmd, VCM, sizeof(cmd));
+    cmd[5] = (uint8_t)(ctr & 0x0F);
+    feed(0x051, cmd, 6, 5000);
+    ft_run(20000);
+}
+
+static void case_errev_device_gate(void)
+{
+    case_begin("case 79: on the device path, error interrupts before the first "
+               "received frame count on drv.bus_error but not in err_n (spec 7 "
+               "trip 6, spec 11, Q61)");
+    ft_set_bus_errors(0);
+    setup();
+    arm_without_frames();
+
+    int64_t t = ft_now();
+    for (int i = 0; i < 12; i++)
+    {
+        ft_err_irq_at(t + (int64_t)i * 5000);
+    }
+    /* The first good frame: it gives the pass, and opens the gate after. */
+    pass_with_frame(0);
+    CHECK(json_need("\"bus_error\":") == 12,
+          "drv.bus_error does not read the 12 raw interrupts: %s", stats());
+    CHECK(json_need("\"err_n\":") == 0,
+          "error interrupts before the first received frame were recorded for "
+          "trip 6: %s", stats());
+
+    /* The gate is open now; the same 12 errors count. */
+    t = ft_now() + 10000;
+    for (int i = 0; i < 12; i++)
+    {
+        ft_err_irq_at(t + (int64_t)i * 5000);
+    }
+    pass_with_frame(1);
+    CHECK(json_need("\"err_n\":") == 12,
+          "12 error interrupts 5 ms apart after the first frame did not read as "
+          "12 events: %s", stats());
+    CHECK(json_has("\"err_burst\":true"),
+          "12 events in the window do not read as a burst: %s", stats());
+    CHECK(json_need("\"bus_error\":") == 24, "drv.bus_error is not raw: %s",
+          stats());
+
+    /* A re-arm from OFF reinstalls the driver, and the gate closes again. */
+    gen_inhibit_set_mode(GEN_INHIBIT_OFF, 500);
+    ft_run(300000);
+    ft_set_bus_errors(0);
+    arm_without_frames();
+    t = ft_now();
+    for (int i = 0; i < 12; i++)
+    {
+        ft_err_irq_at(t + (int64_t)i * 5000);
+    }
+    pass_with_frame(2);
+    CHECK(json_need("\"bus_error\":") == 12,
+          "drv.bus_error after the reinstall is not the 12 new interrupts: %s",
+          stats());
+    /*
+     * err_n still holds the 12 of the first arm: only a key-on clears the
+     * history (spec 7). None of the 12 after the reinstall may join them.
+     */
+    CHECK(json_need("\"err_n\":") == 12,
+          "error interrupts after a reinstall and before its first frame were "
+          "recorded: %s", stats());
+    teardown();
+    case_end();
+    ft_set_bus_errors(0);
+}
+
+static void case_errev_device_grouping(void)
+{
+    case_begin("case 80: on the device path, a 3 ms run of interrupts 100 us "
+               "apart is 3 events in err_n and 30 on drv.bus_error (spec 7 "
+               "trip 6, spec 11, Q58, Q64)");
+    ft_set_bus_errors(0);
+    setup();
+    arm_without_frames();
+    pass_with_frame(0);
+
+    const int64_t t = ft_now() + 10000;
+    for (int i = 0; i < 30; i++)
+    {
+        ft_err_irq_at(t + (int64_t)i * 100);
+    }
+    pass_with_frame(1);
+    CHECK(json_need("\"err_n\":") == 3,
+          "30 interrupts 100 us apart over 2.9 ms read as %u events, not 3 "
+          "(starts at 0, 1.1 and 2.2 ms; 1 is a chained window, 30 is no "
+          "grouping): %s", (unsigned)json_u32("\"err_n\":"), stats());
+    CHECK(json_need("\"bus_error\":") == 30, "drv.bus_error is not raw: %s",
+          stats());
+    teardown();
+    case_end();
+    ft_set_bus_errors(0);
+}
+
+/*
+ * Spec 11 (user, 2026-12-10, Q62): "A counter jump in the first 0x051 after
+ * 0x051 was stale is not a missed step, and ctr_bad does not count it." The
+ * control first: a jump while 0x051 is fresh still counts.
+ */
+static void case_ctr_jump_after_stale(void)
+{
+    case_begin("case 81: a counter jump in the first 0x051 after 0x051 was stale "
+               "is not counted in ctr_bad; one while fresh is (spec 11, Q62)");
+    setup();
+    arm_without_frames();
+    uint8_t cmd[6];
+    memcpy(cmd, VCM, sizeof(cmd));
+    for (int i = 0; i < 5; i++)
+    {
+        cmd[5] = (uint8_t)i;
+        feed(0x051, cmd, 6, 10000);
+    }
+    cmd[5] = 9;                         /* fresh: 4 -> 9 is a missed step */
+    feed(0x051, cmd, 6, 10000);
+    CHECK(json_need("\"ctr_bad\":") == 1,
+          "a counter jump while 0x051 was fresh is not counted: %s", stats());
+
+    ft_run(700000);                     /* 0x051 stale: over fresh_us, 0.5 s */
+    cmd[5] = 2;                         /* the VCM's counter restarted */
+    feed(0x051, cmd, 6, 10000);
+    CHECK(json_need("\"ctr_bad\":") == 1,
+          "the first 0x051 after 0x051 was stale counted its counter jump: %s",
+          stats());
+    cmd[5] = 7;                         /* fresh again: 2 -> 7 is a missed step */
+    feed(0x051, cmd, 6, 10000);
+    CHECK(json_need("\"ctr_bad\":") == 2,
+          "a counter jump after 0x051 was fresh again is not counted: %s",
+          stats());
+    teardown();
+    case_end();
+}
+
 #if !SHIM_AUTOARM_BUILD
 int main(int argc, char **argv)
 {
@@ -7083,6 +7345,11 @@ int main(int argc, char **argv)
     case_bms_wake_guard();
     case_pending_image_holds_the_gate();
     case_radio_start_holds_the_gate();
+    case_errev_window_from_first();
+    case_errev_first_good_frame();
+    case_errev_device_gate();
+    case_errev_device_grouping();
+    case_ctr_jump_after_stale();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

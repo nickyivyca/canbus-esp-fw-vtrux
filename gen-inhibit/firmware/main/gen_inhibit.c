@@ -467,6 +467,35 @@ esp_err_t gen_inhibit_await_mode(uint32_t ticket)
 static can_port_status_t s_at_install;
 
 /*
+ * SPEC 7 TRIP 6'S ERROR EVENTS (user, 2026-12-10, Q58, Q61 and Q64). The
+ * grouping and the first-good-frame gate are the core's (gi_errev_t); this
+ * holds the one instance, fed from the TWAI interrupt by
+ * gen_inhibit_err_irq() (gi_err_isr.c, or the errtime probe's copy of the
+ * HAL's event read), and closed at each install by port_install_hook().
+ * bus_snapshot() hands the core the events since that install.
+ *
+ * THE LOCK IS TAKEN ON THE TASK SIDE ONLY. The ESP32-C3 has one core, and
+ * taskENTER_CRITICAL() masks interrupts there, so a task inside it cannot be
+ * interrupted by the TWAI interrupt. The interrupt itself cannot be
+ * preempted by a task, and no other interrupt touches this.
+ */
+static portMUX_TYPE s_errev_lock = portMUX_INITIALIZER_UNLOCKED;
+static gi_errev_t   s_errev;
+static uint32_t     s_errev_at_install;
+
+void gen_inhibit_err_irq(bool rx_frame, bool bus_error, int64_t t_us)
+{
+    gi_errev_irq(&s_errev, rx_frame, bus_error, t_us, GI_ERR_EVENT_W_US);}
+
+static uint32_t errev_since_install(void)
+{
+    taskENTER_CRITICAL(&s_errev_lock);
+    const uint32_t n = s_errev.events - s_errev_at_install;
+    taskEXIT_CRITICAL(&s_errev_lock);
+    return n;
+}
+
+/*
  * SPEC 3.2, THE BUS SETTINGS ARE FIXED (user, 2026-12-08, Q39): 500 kbit/s,
  * normal mode, or listen-only in OBSERVE (spec 3, 13 item 1). Through the
  * stock setters, which only take effect while the port is off the bus, so
@@ -779,9 +808,11 @@ static void bus_snapshot(gi_bus_t *b)
     {
         b->can_enabled     = (st.state == CAN_PORT_STATE_RUNNING);
         b->err_valid       = true;
-        /* Per install, as the driver's own count was (s_at_install). */
-        b->bus_error_count = st.bus_errors - s_at_install.bus_errors;
-    }
+        /*
+         * Trip 6's error EVENTS since this install (spec 7, Q58 and Q61), not
+         * the raw count st.bus_errors, which stays the page's drv.bus_error.
+         */
+        b->bus_error_count = errev_since_install();    }
     /*
      * Spec 7 condition 9 (user, 2026-10-10). NOT st.msgs_to_rx from the read
      * above: that is the queue as it stands at the top of the worker loop,
@@ -2267,6 +2298,19 @@ static void port_install_hook(void *ctx, twai_port_filter_t *f)
         taskEXIT_CRITICAL(&s_abort_lock);
     }
 
+    /*
+     * SPEC 7 TRIP 6, "after each driver start" (Q58, Q61): the start that
+     * follows this install closes the first-good-frame gate. Here, before the
+     * install, because port 0 has no other start: its recovery is
+     * TWAI_PORT_RECOVERY_NEVER (gen_inhibit_port_register()), so twai_port
+     * never restarts the driver without a new install. No interrupt can come
+     * between this and the start: the driver is not installed yet.
+     */
+    taskENTER_CRITICAL(&s_errev_lock);
+    gi_errev_start(&s_errev);
+    s_errev_at_install = s_errev.events;
+    taskEXIT_CRITICAL(&s_errev_lock);
+
 #if RESTART_GUARD_TEST
     restart_guard_test_pre_install();
 #endif
@@ -2305,6 +2349,9 @@ void gen_inhibit_port_register(void)
     c.mode            = CAN_PORT_MODE_NORMAL;
     c.rx_queue_len    = GEN_INHIBIT_RX_QUEUE_LEN;
     c.tx_queue_len    = 5;
+    /* NEVER is also what lets port_install_hook() close trip 6's
+     * first-good-frame gate for every driver start (spec 7). A recovery that
+     * restarts the driver would need a start hook of its own. */
     c.recovery        = TWAI_PORT_RECOVERY_NEVER;
     c.drop_rtr        = false;
     c.single_shot     = false;

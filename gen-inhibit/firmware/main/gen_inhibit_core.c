@@ -1234,6 +1234,10 @@ void gi_err_view(const gi_state_t *st, int64_t now, gi_err_view_t *out)
  * because the user ruled 2026-10-08 that error frames are recorded whenever
  * the device is armed while the trip is evaluated only while live.
  *
+ * bus_error_count counts error EVENTS since 2026-12-10 (gi_errev_t; spec 7,
+ * Q58, Q61 and Q64): the platform groups the interrupts on their own times,
+ * and each event is recorded here at the pass that sees it.
+ *
  * WHAT ONE READ SHOWING SEVERAL NEW ERRORS MEANS. bus_error_count is a
  * counter, not a stream, so a delta of N tells us N error frames happened
  * since the last read but not when. They are recorded as N entries at this
@@ -1281,6 +1285,57 @@ static void err_history_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus)
             st->err_n++;
         }
     }
+}
+
+/*
+ * Spec 7 trip 6's error events (user, 2026-12-10, Q58, Q61 and Q64): see
+ * gi_errev_t in the header. The platform calls these, from the interrupt and
+ * from the driver's install; nothing in the core's tick reads the struct.
+ */
+void gi_errev_init(gi_errev_t *ev)
+{
+    memset(ev, 0, sizeof(*ev));
+}
+
+void gi_errev_start(gi_errev_t *ev)
+{
+    /*
+     * "After each driver start": the gate closes, and the current event ends
+     * with it, so the first error after the next good frame starts an event
+     * of its own however soon it comes.
+     */
+    ev->gate_open = false;
+    ev->in_event  = false;
+}
+
+void gi_errev_irq(gi_errev_t *ev, bool rx_frame, bool bus_error,
+                  int64_t t_us, int64_t w_us)
+{
+    if (rx_frame)
+    {
+        ev->gate_open = true;
+    }
+    if (!bus_error)
+    {
+        return;
+    }
+    if (!ev->gate_open)
+    {
+        ev->dropped++;
+        return;
+    }
+    /*
+     * From the event's START, not from the latest interrupt: a test against
+     * the latest one would chain a storm into one endless event. `<=` because
+     * "within W" includes W.
+     */
+    if (ev->in_event && (t_us - ev->ev_start_us) <= w_us)
+    {
+        return;
+    }
+    ev->in_event    = true;
+    ev->ev_start_us = t_us;
+    ev->events++;
 }
 
 /* ------------------------------------------------------------------ diag -- */
@@ -2374,7 +2429,13 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
      *
      * The abort below is still attributed to the frame that triggered it, which
      * is what the early return was for. Only the counting moved.
+     *
+     * A COUNTER JUMP AFTER 0x051 WAS STALE IS NOT A MISSED STEP (spec 11,
+     * user, 2026-12-10, Q62: the VCM's counter restarts after a sleep). Stale
+     * as section 7 judges 0x051, fresh_us, and judged on the previous 0x051
+     * before this one replaces it. No previous one reads stale.
      */
+    const bool stale_051 = !gi_fresh(st, st->have_prev_051, st->prev_051, now);
     if (st->have_prev_051)
     {
         gi_hist_add(&st->rx_gap, (uint32_t)(now - st->prev_051));
@@ -2388,7 +2449,7 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
         if (st->have_last_ctr)
         {
             if (((st->last_ctr + 1) & 0x0F) == ctr_now) st->ctr_steps_ok++;
-            else                                       st->ctr_steps_bad++;
+            else if (!stale_051)                       st->ctr_steps_bad++;
         }
         st->last_ctr = ctr_now;
         st->have_last_ctr = true;

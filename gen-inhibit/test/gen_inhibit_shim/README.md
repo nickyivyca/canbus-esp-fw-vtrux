@@ -846,3 +846,42 @@ And the cases:
 * **`shim_test_autoarm`** now sets 250K and listen-only through the stock
   setters before `gen_inhibit_init()`, and the boot arm must still install at
   500K in normal mode (spec 3.2, Q39).
+
+### 2026-12-10: trip 6 counts error events
+
+The gen-inhibit reviewer's batch of 2026-12-10 (spec 7 trip 6 and spec 11,
+user Q58, Q61, Q62 and Q64; spec at `gen-inhibit/main` `91ae1b96`). On the
+device the TWAI interrupt hands each interrupt's events and time to
+`gen_inhibit_err_irq()` (`main/gi_err_isr.c`, a wrap of the HAL's event
+read). The shim has no HAL, so the harness calls it in its place. Model
+changes:
+
+* **A frame delivered to a running controller** (`ft_deliver()`) is a
+  receive interrupt at the clock's time. It opens the first-good-frame gate
+  that each install closes.
+* **Each error `ft_set_bus_errors()` adds is one error event,** as each count
+  was one error frame before. Its interrupt is placed more than W after the
+  previous one, ahead of the clock if needed. The interrupt times are used
+  only for the grouping; the core records each event at the worker pass that
+  sees it. The top-up after an install raises the raw count only.
+* **`ft_err_irq_at(t)`** is one bus-error interrupt at interrupt time `t`,
+  and raises the raw count by 1; with the controller not running it does
+  nothing. **`ft_rx_irq_at(t)`** is one receive interrupt.
+
+And the cases, with mutants E1-E7 (`mutate.py`):
+
+* **Case 77:** the core's grouping. W is measured from an event's first
+  interrupt: 0, 600, 1200 and 1800 us are 2 events, and a 10 ms storm 100 us
+  apart is 10. A chained window gives 1 for both. W itself is inside the
+  event, W + 1 us is not.
+* **Case 78:** the core's gate. Errors before the first frame after a start
+  are dropped; a new start closes the gate again; one interrupt with a frame
+  and an error counts its error.
+* **Case 79:** through `gen_inhibit.c`. Twelve errors before the first frame
+  count on `drv.bus_error` and not in `err_n`; after a frame, twelve more read
+  as 12 events and a burst. After a re-arm from OFF, errors before the first
+  frame are not recorded.
+* **Case 80:** 30 interrupts 100 us apart are 3 events in `err_n` and 30 on
+  `drv.bus_error`.
+* **Case 81:** spec 11's `ctr_bad` (Q62). A counter jump while `0x051` is
+  fresh counts; the first `0x051` after 0.7 s without one does not.

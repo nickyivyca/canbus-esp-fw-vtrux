@@ -276,6 +276,16 @@ void gen_inhibit_reset_stats(void);
  */
 void gen_inhibit_port_register(void);
 
+/*
+ * Spec 7 trip 6's error events: one TWAI interrupt's decoded events, at its
+ * esp_timer time (us). Called from the interrupt, by gi_err_isr.c's wrap of
+ * the HAL's event read, or by the errtime probe's copy of it; on the host, by
+ * the shim harness in their place. rx_frame is a frame received without
+ * error (TWAI_HAL_EVENT_RX_BUFF_FRAME), bus_error the bus error event
+ * (TWAI_HAL_EVENT_BUS_ERR), the one the driver's bus_error_count counts.
+ */
+void gen_inhibit_err_irq(bool rx_frame, bool bus_error, int64_t t_us);
+
 #ifdef __cplusplus
 }
 #endif
