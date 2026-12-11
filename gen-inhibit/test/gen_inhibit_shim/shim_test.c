@@ -7013,30 +7013,32 @@ static uint32_t errev_count(const int64_t *t, int n, int64_t w)
 static void case_errev_window_from_first(void)
 {
     case_begin("case 77: an error event is every interrupt within W of its FIRST "
-               "interrupt; a chained window fails (spec 7 trip 6, Q58, Q64)");
-    const int64_t W = 1000;
+               "interrupt; a chained window fails (spec 7 trip 6, Q58, Q64, Q65)");
+    const int64_t W = GI_ERR_EVENT_W_US;
+    CHECK(W == 200, "GI_ERR_EVENT_W_US is %lld us; spec 7 sets W to 200 us "
+          "(user, 2026-12-11, Q65)", (long long)W);
 
-    /* 600 us apart: 0 and 600 are one event; 1200 is 1200 after its start. */
-    static const int64_t spaced[] = { 0, 600, 1200, 1800 };
+    /* 120 us apart: 0 and 120 are one event; 240 is 240 after its start. */
+    static const int64_t spaced[] = { 0, 120, 240, 360 };
     uint32_t n = errev_count(spaced, 4, W);
-    CHECK(n == 2, "interrupts at 0, 600, 1200, 1800 us with W 1000 us counted "
-          "%u events, not 2 (0-600 and 1200-1800). 1 is a window measured from "
+    CHECK(n == 2, "interrupts at 0, 120, 240, 360 us with W 200 us counted "
+          "%u events, not 2 (0-120 and 240-360). 1 is a window measured from "
           "the latest interrupt", (unsigned)n);
 
-    /* A storm: an interrupt every 100 us for 10 ms is one event per 1.1 ms. */
+    /* A storm: an interrupt every 20 us for 2 ms is one event per 220 us. */
     int64_t storm[100];
     for (int i = 0; i < 100; i++)
     {
-        storm[i] = (int64_t)i * 100;
+        storm[i] = (int64_t)i * 20;
     }
     n = errev_count(storm, 100, W);
-    CHECK(n == 10, "a 10 ms storm of interrupts 100 us apart counted %u events, "
-          "not 10 (starts 0, 1100, ..., 9900): spec 7 says a storm still counts "
+    CHECK(n == 10, "a 2 ms storm of interrupts 20 us apart counted %u events, "
+          "not 10 (starts 0, 220, ..., 1980): spec 7 says a storm still counts "
           "about one event per W", (unsigned)n);
 
     /* The edge: W after the start is "within"; one microsecond more is not. */
-    static const int64_t edge_in[]  = { 0, 1000 };
-    static const int64_t edge_out[] = { 0, 1001 };
+    static const int64_t edge_in[]  = { 0, 200 };
+    static const int64_t edge_out[] = { 0, 201 };
     n = errev_count(edge_in, 2, W);
     CHECK(n == 1, "an interrupt exactly W after the event's start started a new "
           "event (%u events); 'within W' includes W", (unsigned)n);
@@ -7059,8 +7061,8 @@ static void case_errev_window_from_first(void)
 static void case_errev_first_good_frame(void)
 {
     case_begin("case 78: after each driver start, no error event before the first "
-               "frame received without error (spec 7 trip 6, Q58, Q61)");
-    const int64_t W = 1000;
+               "frame received without error (spec 7 trip 6, Q58, Q61, Q66)");
+    const int64_t W = GI_ERR_EVENT_W_US;
     gi_errev_t ev;
     gi_errev_init(&ev);
 
@@ -7184,9 +7186,9 @@ static void case_errev_device_gate(void)
 
 static void case_errev_device_grouping(void)
 {
-    case_begin("case 80: on the device path, a 3 ms run of interrupts 100 us "
+    case_begin("case 80: on the device path, a 0.6 ms run of interrupts 20 us "
                "apart is 3 events in err_n and 30 on drv.bus_error (spec 7 "
-               "trip 6, spec 11, Q58, Q64)");
+               "trip 6, spec 11, Q58, Q64, Q65)");
     ft_set_bus_errors(0);
     setup();
     arm_without_frames();
@@ -7195,13 +7197,13 @@ static void case_errev_device_grouping(void)
     const int64_t t = ft_now() + 10000;
     for (int i = 0; i < 30; i++)
     {
-        ft_err_irq_at(t + (int64_t)i * 100);
+        ft_err_irq_at(t + (int64_t)i * 20);
     }
     pass_with_frame(1);
     CHECK(json_need("\"err_n\":") == 3,
-          "30 interrupts 100 us apart over 2.9 ms read as %u events, not 3 "
-          "(starts at 0, 1.1 and 2.2 ms; 1 is a chained window, 30 is no "
-          "grouping): %s", (unsigned)json_u32("\"err_n\":"), stats());
+          "30 interrupts 20 us apart over 580 us read as %u events, not 3 "
+          "(W 200 us: starts at 0, 220 and 440 us; 1 is a chained window, 30 "
+          "is no grouping): %s", (unsigned)json_u32("\"err_n\":"), stats());
     CHECK(json_need("\"bus_error\":") == 30, "drv.bus_error is not raw: %s",
           stats());
     teardown();

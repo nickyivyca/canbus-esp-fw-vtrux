@@ -870,18 +870,19 @@ changes:
 
 And the cases, with mutants E1-E7 (`mutate.py`):
 
-* **Case 77:** the core's grouping. W is measured from an event's first
-  interrupt: 0, 600, 1200 and 1800 us are 2 events, and a 10 ms storm 100 us
-  apart is 10. A chained window gives 1 for both. W itself is inside the
-  event, W + 1 us is not.
+* **Case 77:** the core's grouping. `GI_ERR_EVENT_W_US` is 200 us (spec 7,
+  user 2026-12-11, Q65). W is measured from an event's first interrupt: 0,
+  120, 240 and 360 us are 2 events, and a 2 ms storm 20 us apart is 10. A
+  chained window gives 1 for both. W itself is inside the event, W + 1 us is
+  not.
 * **Case 78:** the core's gate. Errors before the first frame after a start
   are dropped; a new start closes the gate again; one interrupt with a frame
-  and an error counts its error.
+  and an error counts its error (Q66).
 * **Case 79:** through `gen_inhibit.c`. Twelve errors before the first frame
   count on `drv.bus_error` and not in `err_n`; after a frame, twelve more read
   as 12 events and a burst. After a re-arm from OFF, errors before the first
   frame are not recorded.
-* **Case 80:** 30 interrupts 100 us apart are 3 events in `err_n` and 30 on
+* **Case 80:** 30 interrupts 20 us apart are 3 events in `err_n` and 30 on
   `drv.bus_error`.
 * **Case 81:** spec 11's `ctr_bad` (Q62). A counter jump while `0x051` is
   fresh counts; the first `0x051` after 0.7 s without one does not.
