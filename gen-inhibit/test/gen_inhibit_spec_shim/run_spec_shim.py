@@ -9,7 +9,9 @@ spec 7 trip 7, "What the device can see of lateness", and spec 11's probe on the
 path; their RESULT lines join the summary too. Since 2026-12-09 also fixbatch_test
 (fixbatch.txt): the gate review fix batch's F5, F3 and F4 rows (its header), and the
 same file as the auto-arm build (fixbatch_autoarm.txt, AUTOARM_ARGS): the worker state
-machine row's clause changed 2026-12-08, case f3_autoarm.
+machine row's clause changed 2026-12-08, case f3_autoarm. Since 2026-12-11 also
+trip6ev_test (trip6ev.txt): spec 7 trip 6's error events, spec 11's err_n, drv.bus_error
+and ctr_bad after a stale 0x051 (its header).
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437]                       (on madhouse-debian: the run that counts)
@@ -261,6 +263,24 @@ def main():
     if not ares:
         fails.append("no RESULT line from fixbatch_test's auto-arm build: the build or the run failed")
     res += ares
+
+    # Since 2026-12-11 (at gen-inhibit/main 3638091d): trip 6's error events, err_n and
+    # drv.bus_error, and ctr_bad after a stale 0x051 (trip6ev_test.c; spec 7 and 11, Q58,
+    # Q61, Q62, Q64).
+    work = host_env.scratch_dir("spec_shim_run")
+    te = host_env.build_path(os.path.join(work, "trip6ev_test"), a.local)
+    rc, out = build('cd "%s" && NN_TEST=trip6ev_test.c bash build.sh "%s" 2>&1 | grep -ci error; for c in $("%s"); '
+                    'do echo "=== $c"; timeout 600 "%s" $c; echo "=== rc $?"; done; rm -f "%s"'
+                    % (here, te, te, te, te))
+    try:
+        os.rmdir(work)
+    except OSError:
+        pass
+    open(os.path.join(a.out, "trip6ev.txt"), "w", encoding="utf-8", newline="\n").write(out)
+    tres = [l.split(" ", 4) for l in out.splitlines() if l.startswith("RESULT ")]
+    if not tres:
+        fails.append("no RESULT line from trip6ev_test: the build or the run failed")
+    res += tres
     bad =[r for r in res if len(r) < 4 or r[3] != "PASS"]
     if bad:
         fails.append("%d RESULT line(s) not PASS" % len(bad))
@@ -268,7 +288,7 @@ def main():
 
     summary = ["spec 12.4 'a bus with no other node, emulated', and '0x7F3 carries the build id' (host half) "
                "with 'the page names the binary', spec 7 trip 7 / spec 11 (probe_test), and the fix batch's F5, F3 and "
-               "F4 rows (fixbatch_test), run %s" % ident["started"],
+               "F4 rows (fixbatch_test), and trip 6's error events and ctr_bad (trip6ev_test), run %s" % ident["started"],
                "head %s; main/ tree %s; %s's %s; main_is_base %s; modified: %s" % (
                    ident["head"][:12], ident["main_tree"][:12], a.base, ident["base_main_tree"][:12],
                    ident["main_is_base"], ident["modified"] or "nothing"),
