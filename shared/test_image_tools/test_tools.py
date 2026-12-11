@@ -23,8 +23,14 @@ test_boards covers each board's path (SPEC I8): the board from the image's
 json and its refusals (I2), each board's archive folder and the X2 row's
 form unchanged (I3), and each board's flash: the X2 path as before the
 move, the WiCAN's to its own USB IDs and chip with only the row's files
-written and no erase (I5). mutate.py's board mutants send one board's image
-down the other board's path.
+written and no erase (I5). A stand-in two-board folder (WICAN2_DATA, a
+board and chip per variant; I2 amended 2026-12-10) covers the board judged
+from the project name: its refusals, check_image on each board's build and
+on one build offered as the other's, both builds in one archive folder,
+each flashed to its own port and chip, each on the other board's settings
+writing nothing, and a row whose variant is not its project name's.
+mutate.py's board mutants send one board's image down the other board's
+path, the OBD's and the Pro's among them.
 Exit 0: ALL PASS.
 """
 
@@ -59,6 +65,17 @@ WICAN_DATA = {
     "required_symbols": ["app_main", "jam_init"],
     "required_config": {"CONFIG_ESP_CONSOLE_NONE": True},
 }
+# A folder that builds for both WiCAN boards (SPEC I2, amended 2026-12-10;
+# wican_test_images W1): no folder board, a board and chip per variant
+WICAN2_DATA = dict(
+    {k: v for k, v in WICAN_DATA.items() if k not in ("board", "chip")},
+    image="wjam2",
+    variants={"obd": {"project_name": "wjam_v3_NOT_FOR_VEHICLE",
+                      "pinnable": True, "board": "wican_v3",
+                      "chip": "esp32c3"},
+              "pro": {"project_name": "wjam_pro_NOT_FOR_VEHICLE",
+                      "pinnable": True, "board": "wican_pro",
+                      "chip": "esp32s3"}})
 C3_ID = 5                # esp_chip_id_t ESP_CHIP_ID_ESP32C3
 # The X2 row's fields before the move (shared/x2_test_images/tools/
 # archive.py at shared/main 8b09b1d4; the same keys as the rows in the X2
@@ -199,7 +216,9 @@ def image_folder(root, data=None, fname=None, name="img"):
     file name, for the refusals)."""
     data = data or jammer_data()
     if fname is None:
-        fname = check_image.load_boards()[data["board"]]["data_file"]
+        # the folder's board, or the first variant's (a board per variant)
+        b = data.get("board") or next(iter(data["variants"].values()))["board"]
+        fname = check_image.load_boards()[b]["data_file"]
     d = os.path.join(root, name)
     os.makedirs(d, exist_ok=True)
     with open(os.path.join(d, fname), "w", encoding="utf-8") as f:
@@ -233,7 +252,7 @@ def test_check_image(tmp):
     r = run()
     CHECK(r.ok and r.image_variant == "jammer", "good build passes: %s"
           % failed_checks(r))
-    CHECK(len(r.checks) == 11, "11 checks ran, not %d" % len(r.checks))
+    CHECK(len(r.checks) == 12, "12 checks ran, not %d" % len(r.checks))
     r = run("stop_a_only")
     CHECK(r.ok and r.image_variant == "stop_a_only", "stop_a_only as itself")
 
@@ -865,10 +884,26 @@ def test_flash_row(tmp):
         stays("canctl exiting 0 with canx2 left", "leave", "still attached")
         os.environ.pop("FAKE_CANCTL_MODE", None)
 
-        # The descriptor's project name and chip.
-        refuses("a project name the app does not have", go(copy(
+        # The descriptor's project name and chip. I2: a row's project name
+        # the json does not map is refused before the files are read; a row
+        # whose variant is not its project name's is refused; a mapped name
+        # and variant the app does not have is refused at the files.
+        refuses("a project name the json does not map", go(copy(
             set_key("project_name", "vtrux_jammer_x2_NOT_FOR_VEHICLX"))),
-            "project_name")
+            "maps to no board")
+        refuses("a row's variant that is not its project name's", go(copy(
+            set_key("project_name", "jammer_stop_a_NOT_FOR_VEHICLE"))),
+            "is variant stop_a_only's")
+
+        def set_keys(**kv):
+            def ed(rows):
+                for r in rows:
+                    r.update(kv)
+                return rows
+            return ed
+        refuses("a project name the app does not have", go(copy(
+            set_keys(project_name="jammer_stop_a_NOT_FOR_VEHICLE",
+                     variant="stop_a_only"))), "project_name")
         try:
             FR.check_files(row, arch, "esp32c3")
             CHECK(False, "an app for another chip than x2_image.json's passes")
@@ -938,6 +973,7 @@ def test_flash_row(tmp):
 # ---- boards (SPEC I2, I3, I5, I8) ----
 
 WICAN_MAC = "02:00:00:00:00:02"     # locally administered, made up
+PRO_MAC = "02:00:00:00:00:03"       # the same
 
 
 def test_boards(tmp):
@@ -952,7 +988,17 @@ def test_boards(tmp):
     # I2: one entry per board; the shared X2 images name their board
     boards = check_image.load_boards()
     x2, wc = boards.get("x2") or {}, boards.get("wican_v3") or {}
-    CHECK(sorted(boards) == ["wican_v3", "x2"], "boards: %s" % sorted(boards))
+    wp = boards.get("wican_pro") or {}
+    CHECK(sorted(boards) == ["wican_pro", "wican_v3", "x2"],
+          "boards: %s" % sorted(boards))
+    CHECK((wp.get("component"), wp.get("data_file"), wp.get("chip"),
+           wp.get("label")) == ("wican_test_images", "wican_image.json",
+                                "esp32s3", "WiCAN Pro")
+          and wp.get("before_flash") == []
+          and ["esptool", "device"] not in (wp.get("device") or [])
+          and wp.get("device") == wc.get("device")
+          and wp.get("mac") == wc.get("mac"),
+          "the WiCAN Pro's entry (its CH342F at the WiCAN's keys): %s" % wp)
     CHECK((x2.get("component"), x2.get("data_file"), x2.get("chip"))
           == ("x2_test_images", "x2_image.json", "esp32s3")
           and x2.get("before_flash") == ["detach_canx2"]
@@ -996,6 +1042,99 @@ def test_boards(tmp):
         CHECK(False, "a folder with no image json: not refused")
     except check_image.Refused as e:
         CHECK("none" in str(e), "no image json refused: %s" % e)
+
+    # I2 (amended 2026-12-10): a board per variant, never with a folder board
+    def with_variant(data, v, **kv):
+        d = json.loads(json.dumps(data))
+        d["variants"][v].update(kv)
+        for k in [k for k, val in kv.items() if val is None]:
+            del d["variants"][v][k]
+        return d
+    refusal("a folder board and a variant board",
+            dict(WICAN2_DATA, board="wican_v3", chip="esp32c3"), None,
+            "one or the other")
+    refusal("a variant board beside a folder board",
+            with_variant(WICAN_DATA, "jammer", board="wican_v3"), None,
+            "one or the other")
+    refusal("a variant with no board where the others have one",
+            with_variant(WICAN2_DATA, "pro", board=None), None,
+            "names no board for variant pro")
+    refusal("a variant board with no entry",
+            with_variant(WICAN2_DATA, "pro", board="wican_v4"), None,
+            "board 'wican_v4' for variant pro has no entry")
+    refusal("the Pro's variant for a C3",
+            with_variant(WICAN2_DATA, "pro", chip="esp32c3"), None,
+            "board wican_pro is esp32s3")
+    refusal("the OBD's variant for an S3",
+            with_variant(WICAN2_DATA, "obd", chip="esp32s3"), None,
+            "board wican_v3 is esp32c3")
+    refusal("an X2 variant in a WiCAN json",
+            with_variant(WICAN2_DATA, "pro", board="x2"), None,
+            "images hold x2_image.json")
+    # a folder's boards in two components: no archive folder holds both
+    # (I3). No two boards.json entries share a data_file and differ in
+    # component today, so a stand-in boards.json adds one.
+    saved_bf = check_image.BOARDS_FILE
+    bf = os.path.join(tmp, "boards_two_components.json")
+    with open(saved_bf) as f:
+        braw = json.load(f)
+    braw["wican_other"] = dict(braw["wican_v3"], component="other_images")
+    with open(bf, "w") as f:
+        json.dump(braw, f)
+    try:
+        check_image.BOARDS_FILE = bf
+        refusal("a folder's boards in two components",
+                with_variant(WICAN2_DATA, "pro", board="wican_other",
+                             chip="esp32c3"), None, "not one component")
+    finally:
+        check_image.BOARDS_FILE = saved_bf
+    d2 = check_image.load_data(image_folder(nxt("w2"), WICAN2_DATA))
+    CHECK(check_image.boards_of(d2) == ["wican_v3", "wican_pro"]
+          and check_image.board_name(d2, "pro") == "wican_pro"
+          and check_image.chip_of(d2, "obd") == "esp32c3"
+          and check_image.board_for_project(d2, "wjam_pro_NOT_FOR_VEHICLE")
+          == ("pro", "wican_pro")
+          and check_image.board_of(d2, "obd")["chip"] == "esp32c3",
+          "a two-board json: each variant's board and chip")
+    try:
+        check_image.board_for_project(d2, "wjam_NOT_FOR_VEHICLE")
+        CHECK(False, "an unmapped project name: not refused")
+    except check_image.Refused as e:
+        CHECK("SPEC I2" in str(e), "an unmapped project name refused naming I2: %s" % e)
+    try:
+        check_image.board_of(d2, "nosuch")
+        CHECK(False, "a board asked for a variant the json does not have: not refused")
+    except check_image.Refused as e:
+        CHECK("no variant 'nosuch'" in str(e),
+              "a board asked for a variant the json does not have refused: %s" % e)
+
+    # I4 on a two-board folder: the board judged from the project name
+    w2img = image_folder(nxt("w2c"), WICAN2_DATA)
+    for v, pn, cid in (("obd", "wjam_v3_NOT_FOR_VEHICLE", C3_ID),
+                       ("pro", "wjam_pro_NOT_FOR_VEHICLE", 9)):
+        bd = os.path.join(w2img, "build", v)
+        make_build(bd, pn, data=WICAN2_DATA, chip_id=cid)
+        r = check_image.check(w2img, v)
+        CHECK(r.ok and r.image_board == ("wican_v3" if v == "obd" else "wican_pro"),
+              "the %s build passes as its board: %s" % (v, failed_checks(r)))
+    bd = os.path.join(w2img, "build", "obd")
+    shutil.rmtree(bd)
+    make_build(bd, "wjam_pro_NOT_FOR_VEHICLE", data=WICAN2_DATA, chip_id=9)
+    r = check_image.check(w2img, "obd")
+    CHECK(failed_checks(r) == ["board", "variant"] and r.image_board == "wican_pro",
+          "a Pro build offered as the OBD's variant fails board and variant: %s"
+          % failed_checks(r))
+    shutil.rmtree(bd)
+    make_build(bd, "wjam_v3_NOT_FOR_VEHICLE", data=WICAN2_DATA, chip_id=9)
+    r = check_image.check(w2img, "obd")
+    CHECK(failed_checks(r) == ["chip"], "an S3 app named as the OBD's build "
+          "fails chip: %s" % failed_checks(r))
+    shutil.rmtree(bd)
+    make_build(bd, "wjam_NOT_FOR_VEHICLE", data=WICAN2_DATA, chip_id=C3_ID)
+    r = check_image.check(w2img, "obd")
+    CHECK("board" in failed_checks(r) and "project_name" in failed_checks(r)
+          and r.image_board is None,
+          "an unmapped project name maps to no board: %s" % failed_checks(r))
 
     # I4 on a WiCAN build: its own json, its own chip
     wimg = image_folder(nxt("wc"), WICAN_DATA)
@@ -1041,9 +1180,34 @@ def test_boards(tmp):
         wr = f.read()
     with open(os.path.join(xfolder, "README.md")) as f:
         xr = f.read()
-    CHECK("WiCAN test image `wjam`" in wr and "X2 test image `jammer`" in xr
+    CHECK("WiCAN OBD test image `wjam`" in wr and "X2 test image `jammer`" in xr
           and "shared/test_image_tools/archive.py" in xr,
           "each build README names its board and the tool")
+    # a two-board folder: both builds in its one archive folder, each build
+    # README naming its own board, the rows unchanged in form
+    w2repo = make_repo(nxt("bw2"), data=WICAN2_DATA)
+    orow, ofolder = archive.run(w2repo, "obd", "t",
+                                build_fn=builder(data=WICAN2_DATA, chip_id=C3_ID))
+    prow, pfolder = archive.run(w2repo, "pro", "t",
+                                build_fn=builder(data=WICAN2_DATA, chip_id=9))
+    w2art = os.path.join(art, "wican_test_images", "wjam2")
+    w2rows = manifest_rows(rit, "wican_test_images", "wjam2")[0]
+    CHECK(os.path.dirname(ofolder) == os.path.dirname(pfolder)
+          == os.path.join(w2art, "builds") and len(w2rows) == 2
+          and [r["variant"] for r in w2rows] == ["obd", "pro"]
+          and all(sorted(r) == ROW_KEYS_SCHEMA1 and "board" not in r
+                  for r in w2rows),
+          "both boards' builds in one archive folder, rows of the same form")
+    with open(os.path.join(ofolder, "README.md")) as f:
+        orr = f.read()
+    with open(os.path.join(pfolder, "README.md")) as f:
+        prr = f.read()
+    with open(os.path.join(w2art, "README.md")) as f:
+        w2r = f.read()
+    CHECK("WiCAN OBD test image `wjam2`" in orr
+          and "WiCAN Pro test image `wjam2`" in prr
+          and "WiCAN OBD and WiCAN Pro test image `wjam2`" in w2r,
+          "each build README names its build's board, the image README both")
 
     # I5, I2: each board's flash, through the real flasher, to its own port
     tree = os.path.join(tmp, "btree")           # stands in for shared/
@@ -1053,6 +1217,8 @@ def test_boards(tmp):
                  name="wjam")
     image_folder(os.path.join(tree, "wican_test_images"), jammer_data(),
                  name="jammer")         # an X2 image in the WiCAN's folder
+    image_folder(os.path.join(tree, "wican_test_images"), WICAN2_DATA,
+                 name="wjam2")          # both WiCAN boards from one folder
     fake = os.path.join(tmp, "bfake_esptool.py")
     with open(fake, "w") as f:
         f.write(FAKE_ESPTOOL)
@@ -1086,7 +1252,11 @@ def test_boards(tmp):
         FAKE_ESPTOOL_LOG=elog, FAKE_CANCTL_LOG=clog, FAKE_NET=net,
         FAKE_PROC=proc, FAKE_ESPTOOL_CHIPS=json.dumps({
             "/dev/fake-X2SERIAL": ["ESP32-S3", TEST_MAC],
-            "/dev/fake-WICANSERIAL": ["ESP32-C3", WICAN_MAC]}))
+            "/dev/fake-WICANSERIAL": ["ESP32-C3", WICAN_MAC],
+            "/dev/fake-PROSERIAL": ["ESP32-S3", PRO_MAC]}))
+    # the Pro's CH342F (its USB IDs, made up) at the WiCAN's setting names
+    pdev = {"vid": "1a86", "pid": "55d2", "serial": "PROSERIAL"}
+    s_pro = dict(base, wican_esptool_device=pdev, wican_mac=PRO_MAC)
 
     def calls(path=elog):
         if not os.path.exists(path):
@@ -1176,7 +1346,7 @@ def test_boards(tmp):
                 ("a WiCAN flash with no WiCAN USB IDs", "wican_test_images/wjam",
                  wb, dict(base, wican_mac=WICAN_MAC), "no USB IDs for the WiCAN"),
                 ("a WiCAN flash with no WiCAN MAC", "wican_test_images/wjam", wb,
-                 dict(base, wican_esptool_device=wdev), "no WiCAN MAC"),
+                 dict(base, wican_esptool_device=wdev), "no WiCAN OBD MAC"),
                 ("an X2 image in the WiCAN's folder",
                  "wican_test_images/jammer", xb, s_ip,
                  "whose images are in x2_test_images"),
@@ -1188,6 +1358,57 @@ def test_boards(tmp):
             CHECK(rc == 2 and needle in (res.get("detail") or "")
                   and calls() == [], "%s refused naming %r: rc %s, %s"
                   % (what, needle, rc, res.get("detail")))
+
+        # I2, I5 for a two-board folder: each build to its own board's port
+        # and chip, judged from the row's project name
+        ob, pb = orow["app_sha256"][:16], prow["app_sha256"][:16]
+        for what, build, s, board, port, chip, mac, row, folder in (
+                ("the OBD build", ob, s_ip, "wican_v3", "WICANSERIAL",
+                 "ESP32-C3", WICAN_MAC, orow, ofolder),
+                ("the Pro build", pb, s_pro, "wican_pro", "PROSERIAL",
+                 "ESP32-S3", PRO_MAC, prow, pfolder)):
+            rc, res = go("wican_test_images/wjam2", build, s)
+            c = calls()
+            CHECK(rc == 0 and res.get("board") == board
+                  and len(c) == 3 and all("--port /dev/fake-%s" % port in l
+                                          for l in c)
+                  and c[1].endswith("write_flash " + row_args(row, folder))
+                  and (res.get("note") or "").startswith("FLASHED wican wjam2 "),
+                  "%s flashes as %s to its port: rc %s, %s, %s"
+                  % (what, board, rc, res.get("detail"), c))
+            rc, _res = go("wican_test_images/wjam2", build, s, capture)
+            p, _s = got[-1]
+            CHECK(rc == 0 and p.get("chip") == {"type": chip, "mac": mac},
+                  "%s: the flasher wants %s: %s" % (what, chip, p.get("chip")))
+        # the wrong path (I8): each build on the other board's settings; the
+        # flasher finds the other chip and writes nothing
+        for what, build, s in (("the Pro build to the OBD", pb, s_ip),
+                               ("the OBD build to the Pro", ob, s_pro)):
+            rc, res = go("wican_test_images/wjam2", build, s)
+            c = calls()
+            CHECK(rc != 0 and not res.get("ok")
+                  and not any("write_flash" in l for l in c),
+                  "%s: nothing written: rc %s, %s, %s"
+                  % (what, rc, res.get("detail"), c))
+        # a row whose variant is not its project name's
+        arch2 = os.path.join(tmp, "bw2arch")
+        shutil.copytree(w2art, arch2)
+        mp = os.path.join(arch2, "manifest.jsonl")
+        with open(mp) as f:
+            rows2 = [json.loads(l) for l in f if l.strip()]
+        for r in rows2:
+            if r["variant"] == "pro":
+                r["variant"] = "obd"
+        with open(mp, "w") as f:
+            f.write("".join(json.dumps(r) + "\n" for r in rows2))
+        d = nxt("flog")
+        os.makedirs(d)
+        rc, res = FR.run("wican_test_images/wjam2", pb, s_pro, FLASH_ROLE, d,
+                         lock_log=lock, archive_dir=arch2)
+        CHECK(rc == 2 and "is variant pro's" in (res.get("detail") or "")
+              and calls() == [],
+              "a Pro row named as the OBD's variant refused: rc %s, %s"
+              % (rc, res.get("detail")))
     finally:
         (FR.SHARED, FR.FL.this_env, FR.FL.SD.resolve, FR.SYSFS_NET, FR.PROC,
          FR.CANCTL) = saved

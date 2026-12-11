@@ -25,7 +25,10 @@ wican_test_images W6). In one go it:
      builds/<app sha256, 16 digits>/, and appends one row to manifest.jsonl
      beside builds/ (SPEC T2, T6: rows are appended, never replaced).
      <component> is the board's (boards.json): x2_test_images for the X2,
-     wican_test_images for the WiCAN.
+     wican_test_images for the WiCAN OBD and the WiCAN Pro. The board is
+     the variant's (SPEC I2: the folder's, or the variant's own where the
+     folder builds for more than one board); a folder's boards share one
+     component, so one archive folder.
 
 The X2 archive stays as it was before the move (SPEC I3): the folder,
 manifest.jsonl, schema 1 and the row's fields. The board is read from the
@@ -182,11 +185,12 @@ commit and tag, the code hash and whether it may be pinned.
 """
 
 
-def write_archive(image_data, paths, app, row, dest, board):
+def write_archive(image_data, paths, app, row, dest, board, image_label=None):
     """Copies the files into dest/builds/<id>/ and appends row to
-    dest/manifest.jsonl. Returns the folder's path. board (the image's
+    dest/manifest.jsonl. Returns the folder's path. board (the build's
     boards.json entry) names the board in the READMEs only, never in the
-    row (SPEC I3)."""
+    row (SPEC I3); image_label, if given, names the image folder's boards
+    in its README (a folder that builds for more than one board, I2)."""
     folder_id = row["app_sha256"][:16]
     folder = os.path.join(dest, "builds", folder_id)
     files = [(off, p) for off, p in paths["flash"]] + [(None, paths["elf"])]
@@ -216,7 +220,7 @@ def write_archive(image_data, paths, app, row, dest, board):
         with open(readme, "w", encoding="utf-8", newline="\n") as f:
             f.write(IMAGE_README.format(image=image_data["image"],
                                         component=board["component"],
-                                        board=board["label"]))
+                                        board=image_label or board["label"]))
     with open(os.path.join(dest, "manifest.jsonl"), "a", encoding="utf-8",
               newline="\n") as f:
         f.write(json.dumps(row, sort_keys=True) + "\n")
@@ -240,7 +244,16 @@ def run(image_dir, variant, builder, tools_dir=None, jobs=None,
                       % (variant, " ".join(data["variants"])))
     if not builder:
         raise Refused("--builder (the role that builds) is required")
-    board = check_image.board_of(data)
+    # I2: the variant's board (check_image then checks that the build's
+    # project name maps to this variant, so to this board); a folder's
+    # boards share one component, so one archive folder (load_data)
+    try:
+        board = check_image.board_of(data, variant)
+        boards = check_image.load_boards()
+        image_label = " and ".join(boards[b]["label"]
+                                   for b in check_image.boards_of(data))
+    except check_image.Refused as e:
+        raise Refused(str(e))
     dest = archive_root(data["image"], board)
     before = git_state(image_dir)
     if os.path.realpath(dest).startswith(os.path.realpath(before["top"]) + os.sep):
@@ -316,7 +329,7 @@ def run(image_dir, variant, builder, tools_dir=None, jobs=None,
         "build_command": command,
         "check_image": res.as_rows(),
     }
-    folder = write_archive(data, paths, app, row, dest, board)
+    folder = write_archive(data, paths, app, row, dest, board, image_label)
     return row, folder
 
 
