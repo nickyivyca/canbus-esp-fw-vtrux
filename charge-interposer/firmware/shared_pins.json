@@ -5,23 +5,23 @@
     "digest": "7403f7032e5cc07e139ac5d6820e186ec93de52bce88b96a11957027f594d3eb"
   },
   "shared/bench": {
-    "tag": "2026.12.08",
-    "commit": "a9eb1ff3382301ed7ed4f5d24f882382f9c9e427",
-    "digest": "82b4e55dad68c7c24873da4cba5d83f6f03823deafa5036a8b0182d2f6329f57"
+    "tag": "2026.12.10",
+    "commit": "b0b405b68b92111aac41fcc01a4439220c52b544",
+    "digest": "64109499b4e6958f39408480026cb23e81616663e29c8e3038e0c2c00d904a3d"
   },
   "shared/wican_test_images": {
-    "tag": "2026.12.08",
-    "commit": "a9eb1ff3382301ed7ed4f5d24f882382f9c9e427",
+    "tag": "2026.12.10",
+    "commit": "b0b405b68b92111aac41fcc01a4439220c52b544",
     "digest": "0d3fcad76685e3611eaca072d6340d1ba7e913ac8341db51283f483579eb3ccb"
   },
   "shared/test_image_tools": {
-    "tag": "2026.12.08",
-    "commit": "a9eb1ff3382301ed7ed4f5d24f882382f9c9e427",
+    "tag": "2026.12.10",
+    "commit": "b0b405b68b92111aac41fcc01a4439220c52b544",
     "digest": "a2e4fac127144839da3d4e6c94bc7375479d4d8cc69a4cf2d4045584dfb57753"
   },
   "shared/x2_test_images": {
-    "tag": "2026.12.08",
-    "commit": "a9eb1ff3382301ed7ed4f5d24f882382f9c9e427",
+    "tag": "2026.12.10",
+    "commit": "b0b405b68b92111aac41fcc01a4439220c52b544",
     "digest": "e45a97aa100f2a075902efc98929f2bf2f13680876a39f482c3ad9e3d45e2a0e"
   },
   "shared/mcp2515_port": {
