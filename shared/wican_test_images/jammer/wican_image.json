@@ -1,26 +1,48 @@
 {
   "image": "jammer",
-  "board": "wican_v3",
   "owner": "charge-interposer tester",
-  "chip": "esp32c3",
   "variants": {
     "jammer": {
+      "board": "wican_v3",
+      "chip": "esp32c3",
       "project_name": "wican_jammer_NOT_FOR_VEHICLE",
       "pinnable": true
     },
     "stop_a_only": {
+      "board": "wican_v3",
+      "chip": "esp32c3",
       "project_name": "wican_jam_a_NOT_FOR_VEHICLE",
       "pinnable": false
     },
     "stop_b_only": {
+      "board": "wican_v3",
+      "chip": "esp32c3",
       "project_name": "wican_jam_b_NOT_FOR_VEHICLE",
+      "pinnable": false
+    },
+    "pro_jammer": {
+      "board": "wican_pro",
+      "chip": "esp32s3",
+      "project_name": "wican_pro_jam_NOT_FOR_VEHICLE",
+      "pinnable": true
+    },
+    "pro_stop_a_only": {
+      "board": "wican_pro",
+      "chip": "esp32s3",
+      "project_name": "wican_pro_jam_a_NOT_FOR_VEHICLE",
+      "pinnable": false
+    },
+    "pro_stop_b_only": {
+      "board": "wican_pro",
+      "chip": "esp32s3",
+      "project_name": "wican_pro_jam_b_NOT_FOR_VEHICLE",
       "pinnable": false
     }
   },
   "not_for_vehicle": true,
   "required_strings": [
     "%s -- TEST EQUIPMENT, NOT FOR VEHICLE",
-    "board=wican_v3/%s tx=GPIO%d(CAN port %d) twai=never_started transceiver=%s stops=%s reset_reason=%d uptime_us=%lld"
+    "board=%s/%s tx=GPIO%d(CAN port %d) twai=never_started transceiver=%s stops=%s reset_reason=%d uptime_us=%lld"
   ],
   "forbidden_symbol_prefixes": [
     "twai_",
@@ -43,6 +65,7 @@
     "app_main",
     "jam_drive_recessive",
     "jam_init",
+    "wjam_board_start",
     "board_can_init",
     "board_can_standby",
     "wjam_banner"

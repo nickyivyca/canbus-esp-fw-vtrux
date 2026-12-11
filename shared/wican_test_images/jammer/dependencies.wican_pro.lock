@@ -1,0 +1,23 @@
+dependencies:
+  idf:
+    source:
+      type: idf
+    version: 5.4.2
+  vtrux/wican_pro:
+    component_hash: 421366fc2c3eca0b1f6730f56f45498411f221facf3dae3515929c1349b3ac3a
+    dependencies:
+    - name: idf
+      version: '>=5.4'
+    source:
+      git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+      path: shared/boards/wican_pro
+      type: git
+    targets:
+    - esp32s3
+    version: 48613dc0a0b4b113636241a172351baab1124622
+direct_dependencies:
+- idf
+- vtrux/wican_pro
+manifest_hash: 4e2fca80ea847ed6ca2d6d4fd3ae5b22d8a8f0cfdd3fb081993848d132bd9e2d
+target: esp32s3
+version: 2.0.0

@@ -18,6 +18,6 @@ dependencies:
 direct_dependencies:
 - idf
 - vtrux/wican_v3
-manifest_hash: 6d7c75025c96f7d65e81b05fe29fdcd7d7f3ab1874111f7a324e9f55c16bfada
+manifest_hash: 4e2fca80ea847ed6ca2d6d4fd3ae5b22d8a8f0cfdd3fb081993848d132bd9e2d
 target: esp32c3
 version: 2.0.0
