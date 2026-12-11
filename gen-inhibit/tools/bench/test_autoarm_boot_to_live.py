@@ -427,6 +427,54 @@ def main():
          and summ[0]["file"] == "autoarm_STAMP_get0.json" and summ[0]["http_status"] == 200
          and summ[1]["file"] is None and summ[1]["error"] == "not answered before the replay closed"),
     ]
+    # 2026-12-11 (E3): --x2-pulses AT:N:INTERVAL_MS[:W]
+    def bad_pulses(t):
+        try:
+            A.parse_pulses(t)
+        except ValueError:
+            return True
+        return False
+
+    class FakeCon:
+        def __init__(self, clock, ack=True, done=True):
+            self.clock, self.sent, self.ack, self.done = clock, [], ack, done
+            self.waits = []
+
+        def send(self, line):
+            self.sent.append((line, self.clock.t))
+
+        def wait(self, pred, timeout, since):
+            self.waits.append(timeout)
+            for p in ({"kind": "ACK", "raw": "JAMMER ACK PULSES"}, {"kind": "DONE", "raw": "JAMMER DONE n=12"}):
+                if pred(p) and (self.ack if p["kind"] == "ACK" else self.done):
+                    return since + 0.01, p
+            return None
+    pc = Clock()
+    con = FakeCon(pc)
+    spec = A.parse_pulses("-5.3:12:30")
+    pr = A.pulses_at(2.0, spec, con, perf=pc.perf, sleep=pc.sleep)
+    con2 = FakeCon(Clock(), ack=False, done=False)
+    pr2 = A.pulses_at(0.0, A.parse_pulses("1:3:100:40"), con2, perf=con2.clock.perf, sleep=con2.clock.sleep)
+    pt = A.pulse_times({"t_sent": 106.5, "t_done": 107.0, "n": 12}, 100.0, 105.8, 106.2)
+    checks += [
+        ("parse_pulses: AT:N:INTERVAL_MS, W defaults to B6's 20; a fourth field is W",
+         spec == {"at_s": -5.3, "n": 12, "interval_ms": 30, "w": 20}
+         and A.parse_pulses("1:3:100:40")["w"] == 40),
+        ("parse_pulses: wrong field count, non-numbers and zeros refused",
+         bad_pulses("1:2") and bad_pulses("1:2:3:4:5") and bad_pulses("x:2:3") and bad_pulses("1:0:3")
+         and bad_pulses("1:2:0")),
+        ("pulses_at: one PULSES W N INTERVAL, sent not before its time",
+         con.sent == [("PULSES 20 12 30", con.sent[0][1])] and con.sent[0][1] >= 2.0),
+        ("pulses_at: ACK and DONE kept; DONE waited for the pulses' span + 5 s",
+         pr["ack"] == "JAMMER ACK PULSES" and pr["done"] == "JAMMER DONE n=12" and con.waits == [3.0, 12 * 0.03 + 5.0]),
+        ("pulses_at: no ACK or DONE -> None kept, not invented", pr2["ack"] is None and pr2["done"] is None
+         and con2.sent[0][0] == "PULSES 40 3 100"),
+        ("pulse_times: from the first frame, the on and the boot",
+         pt["sent_from_first_frame_s"] == 6.5 and pt["sent_from_on_s"] == 0.7 and pt["sent_from_boot_s"] == 0.3
+         and pt["done_from_on_s"] == 1.2),
+        ("pulse_times: an unknown reference gives None", A.pulse_times({"t_sent": 1.0}, 0.0, None, None)
+         ["sent_from_on_s"] is None),
+    ]
     fails = []
     for label, ok in checks:
         print("  %-4s %s" % ("ok" if ok else "FAIL", label))
@@ -437,6 +485,16 @@ def main():
 
 
 MUTANTS = [
+    # 2026-12-11 (E3): --x2-pulses
+    ("pulses_at: no wait for its time", "    while perf() < due:\n        sleep(0.0005)\n    t = time.time()",
+     "    t = time.time()"),
+    ("pulses_at: N and W swapped", 'con.send("PULSES %d %d %d" % (spec["w"], spec["n"], spec["interval_ms"]))',
+     'con.send("PULSES %d %d %d" % (spec["n"], spec["w"], spec["interval_ms"]))'),
+    ("pulses_at: DONE waited 3 s", 'spec["n"] * spec["interval_ms"] / 1000.0 + 5.0, t)', '3.0, t)'),
+    ("parse_pulses: W default 10", "w = int(parts[3]) if len(parts) == 4 else 20", "w = int(parts[3]) if len(parts) == 4 else 10"),
+    ("parse_pulses: zero N accepted", "if n < 1 or iv < 1 or w < 1:", "if iv < 1 or w < 1:"),
+    ("pulse_times: from the boot is from the on", '(("first_frame", epoch_base), ("on", on_epoch), ("boot", boot_epoch))',
+     '(("first_frame", epoch_base), ("on", on_epoch), ("boot", on_epoch))'),
     # 2026-12-10 (W): --get
     ("get_at: no wait for its time", "    while perf() < due:\n        sleep(0.001)\n    out = {",
      "    out = {"),

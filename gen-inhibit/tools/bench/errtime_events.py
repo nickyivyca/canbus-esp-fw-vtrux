@@ -54,11 +54,15 @@ def pass_of(seq, reads):
 
 
 def before_first_rx(seq, starts):
-    """True if `seq` falls between a driver start and that start's first received frame (a start
-    whose first frame has not come counts every later interrupt)."""
-    for s in starts:
+    """True if `seq` falls between a driver start and that start's first received frame. A start
+    whose first frame never came covers the interrupts up to the next start (a mode change stops
+    the driver; bench 2026-12-11), or every later one if it is the last start."""
+    ss = sorted((s for s in starts if s[1] is not None), key=lambda s: s[1])
+    for k, s in enumerate(ss):
         lo, hi = s[1], s[3]
-        if lo is not None and seq > lo and (hi is None or seq <= hi):
+        if hi is None:
+            hi = ss[k + 1][1] if k + 1 < len(ss) else None
+        if seq > lo and (hi is None or seq <= hi):
             return True
     return False
 

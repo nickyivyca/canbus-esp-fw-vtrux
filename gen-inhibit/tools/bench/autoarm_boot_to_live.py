@@ -495,6 +495,49 @@ def get_at(due, path, getter, perf=time.perf_counter, sleep=time.sleep, deadline
         return out
 
 
+def parse_pulses(text):
+    """--x2-pulses AT:N:INTERVAL_MS[:W] (2026-12-11, the gen-inhibit reviewer's E3: the truck's cold-start
+    latch on the bench): the X2 jammer's PULSES W N INTERVAL_MS (x2_jammer, as B6 sends it; W defaults
+    to B6's 20) at AT s from the replay's first frame; negative is in the silent lead, so after a
+    --power-on-at that is earlier still, the pulses land between the driver's start and its first
+    received frame."""
+    parts = text.split(":")
+    if len(parts) not in (3, 4):
+        raise ValueError("--x2-pulses wants AT:N:INTERVAL_MS[:W], got %r" % text)
+    try:
+        at, n, iv = float(parts[0]), int(parts[1]), int(parts[2])
+        w = int(parts[3]) if len(parts) == 4 else 20
+    except ValueError:
+        raise ValueError("--x2-pulses wants numbers in AT:N:INTERVAL_MS[:W], got %r" % text)
+    if n < 1 or iv < 1 or w < 1:
+        raise ValueError("--x2-pulses: N, INTERVAL_MS and W must be at least 1, got %r" % text)
+    return {"at_s": at, "n": n, "interval_ms": iv, "w": w}
+
+
+def pulses_at(due, spec, con, perf=time.perf_counter, sleep=time.sleep):
+    """At perf time `due`, the jammer's PULSES command on console `con` (x2_jammer.Console); then its
+    ACK (or ERR) within 3 s and its DONE within the pulses' span + 5 s, as B6 waits for them."""
+    while perf() < due:
+        sleep(0.0005)
+    t = time.time()
+    con.send("PULSES %d %d %d" % (spec["w"], spec["n"], spec["interval_ms"]))
+    ack = con.wait(lambda x: x["kind"] in ("ACK", "ERR"), 3.0, t)
+    done = con.wait(lambda x: x["kind"] == "DONE", spec["n"] * spec["interval_ms"] / 1000.0 + 5.0, t)
+    return dict(spec, t_sent=t, t_ack=ack[0] if ack else None, ack=ack[1]["raw"] if ack else None,
+                t_done=done[0] if done else None, done=done[1]["raw"] if done else None)
+
+
+def pulse_times(p, epoch_base, on_epoch, boot_epoch):
+    """The pulses' record with the command's and DONE's times placed against the replay's first frame,
+    the supply's on (OUT1 sent) and the boot (host clock throughout)."""
+    out = dict(p)
+    for k, ref in (("first_frame", epoch_base), ("on", on_epoch), ("boot", boot_epoch)):
+        for t in ("t_sent", "t_done"):
+            v = p.get(t)
+            out["%s_from_%s_s" % (t[2:], k)] = round(v - ref, 4) if (v is not None and ref is not None) else None
+    return out
+
+
 def gets_summary(gets, got, runs, stamp):
     """Each --get's answer written beside the record as autoarm_<stamp>_get<k>.json; the record keeps
     a line per get (a get with no answer before the replay closed has no file)."""
@@ -555,11 +598,26 @@ def main():
     ap.add_argument("--get", action="append", default=[], metavar="PATH@S",
                     help="GET PATH on the WiCAN at S s from the replay's first frame, kept beside the record "
                          "as autoarm_<stamp>_get<k>.json (repeatable; e.g. /gi_errtime@38)")
+    ap.add_argument("--x2-pulses", default=None, metavar="AT:N:INTERVAL_MS[:W]",
+                    help="the X2 jammer's PULSES at AT s from the replay's first frame (negative: in the "
+                         "silent lead); the X2 must run the jammer (x2_flash_custody.py flash-jammer)")
     a = ap.parse_args()
     try:
         gets = [parse_get(g) for g in a.get]
+        pulses = parse_pulses(a.x2_pulses) if a.x2_pulses else None
     except ValueError as e:
         ap.error(str(e))
+    con = None
+    if pulses is not None:
+        import gi_serial as GSer
+        import x2_jammer as XJ
+        try:
+            con = XJ.Console(GSer.resolve("x2")["port"])
+        except GSer.Refused as e:
+            print("REFUSED: the X2's console: %s (nothing run, no record)" % e)
+            return 2
+        con.start()
+        time.sleep(0.5)
     modes = [m for m in (a.reboot_at, a.power_on_at, a.power_cut_at) if m is not None]
     if len(modes) > 1:
         ap.error("give one of --reboot-at, --power-on-at and --power-cut-at")
@@ -738,6 +796,14 @@ def main():
     def do_get(k, path, at_s):
         got_gets[k] = dict(get_at(base + at_s, path, http_get), at_s=at_s)
     get_ts = [threading.Thread(target=do_get, args=(k, p, s), daemon=True) for k, (p, s) in enumerate(gets)]
+    pulse_rec = {}
+    if pulses is not None:
+        def do_pulses():
+            try:
+                pulse_rec.update(pulses_at(base + pulses["at_s"], pulses, con))
+            except Exception as e:      # noqa: BLE001  recorded; the replay goes on
+                pulse_rec.update(pulses, error="%s: %s" % (type(e).__name__, e))
+        get_ts.append(threading.Thread(target=do_pulses, daemon=True))
     for t in get_ts:
         t.start()
     try:
@@ -775,6 +841,13 @@ def main():
             rec["pcan_status_end"] = "unread: %s" % type(e).__name__
         tx.shutdown()
         kv.shutdown()
+        if con is not None:
+            try:
+                con.send("STOP")
+                time.sleep(0.3)
+            except Exception:       # noqa: BLE001  the console may be gone; the jammer stops by DONE
+                pass
+            con.stop_flag.set()
     got.sort(key=lambda x: x[0])
     wl = os.path.join(runs, "autoarm_%s_witness.log.gz" % stamp)
     with gzip.open(wl, "wt") as fh:
@@ -887,6 +960,9 @@ def main():
         rec["live_inside_closed_window"] = live_in_closed(rec["live_from_first_frame_s"],
                                                           rec["gate_closed_windows_wire_s"] or [])
     rec["gets"] = gets_summary(gets, got_gets, runs, stamp)
+    if pulses is not None:
+        rec["x2_pulses"] = pulse_times(pulse_rec, epoch_base, (sup or {}).get("on", {}).get("epoch_sent")
+                                       if sup else None, rec.get("boot_epoch"))
     path = os.path.join(runs, "autoarm_%s.json" % stamp)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(rec, fh, indent=1)

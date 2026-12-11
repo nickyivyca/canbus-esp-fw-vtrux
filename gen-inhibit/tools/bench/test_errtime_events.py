@@ -98,6 +98,10 @@ def main():
         ("a start with no first frame yet: every later interrupt is before it",
          lambda: [p["before_first_rx"] for p in E.analyze(dict(answer(), starts=[[500, 0, None, None, 0]]))
                   ["per_burst"]] == [2, 3, 1, 1, 3, 1]),
+        ("a start with no first frame ends at the next start (seqs 1-7 under start 1, then start 2's 8)",
+         lambda: [p["before_first_rx"] for p in E.analyze(dict(answer(), starts=[[500, 0, None, None, 0],
+                                                                                [2500000, 7, 3001000, 8, 0]]))
+                  ["per_burst"]] == [2, 3, 1, 1, 1, 0]),
         ("summary: n counts, spread max, gap min",
          lambda: A()["n_per_burst"]["counts"] == [[1, 3], [2, 1], [3, 2]] and A()["spread_us_max"] == 6000
          and A()["gap_to_next_us_min"] == 8500),
@@ -144,7 +148,8 @@ MUTANTS = [
     ("gap wider than asked", "if out and r[0] - out[-1][-1][0] < gap_us:", "if out and r[0] - out[-1][-1][0] <= gap_us + 9000:"),
     ("rows by time order reversed", "key=lambda r: r[1])", "key=lambda r: -r[1])"),
     ("pass: the read before", "if r[2] is not None and r[2] >= seq:", "if r[2] is not None and r[2] > seq:"),
-    ("first-frame window inclusive at the start", "if lo is not None and seq > lo and", "if lo is not None and seq >= lo and"),
+    ("first-frame window inclusive at the start", "if seq > lo and (hi is None", "if seq >= lo and (hi is None"),
+    ("no first frame: not ended by the next start", "hi = ss[k + 1][1] if k + 1 < len(ss) else None", "hi = None"),
     ("first-frame window open at the frame", "(hi is None or seq <= hi)", "(hi is None or seq < hi)"),
     ("no first frame counts nothing", "(hi is None or seq <= hi)", "(hi is not None and seq <= hi)"),
     ("gap to next from the first", "nxt = bs[k + 1][0][0] - b[-1][0]", "nxt = bs[k + 1][0][0] - b[0][0]"),
