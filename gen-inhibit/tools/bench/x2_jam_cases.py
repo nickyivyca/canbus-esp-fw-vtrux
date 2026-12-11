@@ -299,18 +299,32 @@ def short_delivery(j):
 
 def short_latch(arm):
     """(reason, seconds after the pulses' start) of the first latch the page showed in a short
-    arm, or (None, None). The judge reads no latch on a short arm; it is recorded so a latch on
-    a short delivery is not lost when the arm is re-sent."""
+    arm, or (None, None). judge_threshold reads no latch on a short arm; with --resend-short,
+    a short arm with a latch is not re-sent but judged by early_latch_judge."""
     p0 = arm["phases"].get("pulses_start")
     lat = next(((t, s) for t, s in arm.get("samples") or [] if p0 is not None and t >= p0
                 and s is not None and s.get("abort_latched")), None)
     return (None, None) if lat is None else (lat[1].get("abort_reason"), round(lat[0] - p0, 3))
 
 
+def early_latch_judge(j, latch):
+    """The FAIL verdict of a short arm whose page showed a latch (latch: short_latch's pair).
+    A latch in a short arm is an early latch, with fewer error frames delivered than pulses,
+    so it FAILs B6 and is not re-sent (gen-inhibit reviewer, 2026-12-11, after B6 ruling (b)).
+    The short-delivery verdict is kept as short_verdict and short_why."""
+    pp = j.get("per_pulse") or {}
+    reason, at = latch
+    return dict(j, verdict="FAIL", short_verdict=j.get("verdict"), short_why=j.get("why"),
+                latched_reason=reason, latched_seen_rel_pulses_s=at,
+                why="latched on a short delivery (%d of %s pulses delivered): an early latch" % (
+                    len(pp.get("per_pulse") or []), pp.get("commanded")))
+
+
 def short_line(k, arm, tries):
     """The printed line of a short arm that is re-sent. It starts "short arm", so the suite's
     B6 judge (suite_judges.jam_arms, ^arm) does not count it as an arm. A short arm with no
-    re-send left is the slot's judged arm, printed as an arm (INCONCLUSIVE)."""
+    re-send left is the slot's judged arm, printed as an arm (INCONCLUSIVE). A short arm with
+    a latch is never re-sent: it is the slot's judged arm, printed as an arm (FAIL)."""
     j = arm["judge"]
     pp = j.get("per_pulse") or {}
     why, at = short_latch(arm)
@@ -1266,6 +1280,8 @@ def case_threshold(a, rec, con, wit):
     # A short arm is re-sent in its own slot up to --resend-short times (gen-inhibit reviewer, B6
     # ruling (b), 2026-12-11): it goes to rec["short_arms"], never into rec["arms"], so only fully
     # delivered arms are judged. The slot's judged arm records how many short tries came before it.
+    # A short arm whose page showed a latch is not re-sent: it is the slot's judged arm, FAIL
+    # (an early latch; gen-inhibit reviewer, 2026-12-11).
     resend = getattr(a, "resend_short", 0) or 0
     rec["resend_short"] = resend
     rec["short_arms"] = []
@@ -1322,11 +1338,16 @@ def case_threshold(a, rec, con, wit):
             if a.ecc:
                 arm["ecc_page"], arm["ecc"] = ecc_entry(LF.dev_get, pe, iv, jf)
         j = arm["judge"]
-        if short_delivery(j) and tries < resend:
+        latch = short_latch(arm) if resend and short_delivery(j) else (None, None)
+        if latch[1] is not None:
+            # an early latch: FAIL, not re-sent (gen-inhibit reviewer, 2026-12-11)
+            arm["short_latch"] = list(latch)
+            arm["judge"] = j = early_latch_judge(j, latch)
+        elif short_delivery(j) and tries < resend:
             rec["arms"].pop()
             tries += 1
             arm["short_try"] = tries
-            arm["short_latch"] = list(short_latch(arm))
+            arm["short_latch"] = list(latch)
             rec["short_arms"].append(arm)
             print(short_line(k, arm, tries))
             time.sleep(3.0)
@@ -1819,7 +1840,8 @@ def build_parser():
                     help="threshold: re-send an arm whose delivery fell short (fewer error frames "
                          "than pulses, one per group) up to N times; the short arm is recorded and "
                          "printed as a 'short arm' line, never judged (gen-inhibit reviewer, B6 ruling (b), "
-                         "2026-12-11)")
+                         "2026-12-11); a short arm with a latch is not re-sent but judged FAIL (an early "
+                         "latch; gen-inhibit reviewer, 2026-12-11)")
     ap.add_argument("--want-sha", default=None,
                     help="refuse unless the WiCAN's /gen_inhibit elf_sha256 is this")
     ap.add_argument("--no-wican-console", action="store_true",

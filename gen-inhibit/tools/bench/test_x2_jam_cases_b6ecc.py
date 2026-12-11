@@ -407,9 +407,10 @@ def resend_checks(C):
     check("both judged arms are fully delivered and PASS, the run PASS",
           [x["judge"].get("verdict") for x in arms] == ["PASS", "PASS"] and rec.get("verdict") == "PASS",
           ([x["judge"].get("verdict") for x in arms], rec.get("verdict")))
-    check("the short arm is recorded beside them, try 1, slot 0, never judged as an arm",
+    check("the short arm is recorded beside them, try 1, slot 0, never judged as an arm, no latch",
           len(sh) == 1 and sh[0].get("short_try") == 1 and sh[0].get("n") == 0
-          and sh[0]["judge"].get("why") == C.SHORT_WHY, [(x.get("short_try"), x.get("n")) for x in sh])
+          and sh[0]["judge"].get("why") == C.SHORT_WHY and sh[0].get("short_latch") == [None, None],
+          [(x.get("short_try"), x.get("n"), x.get("short_latch")) for x in sh])
     check("the re-sent arm records the short try before it; the next slot none",
           arms and arms[0].get("after_short_tries") == 1 and "after_short_tries" not in arms[1],
           [x.get("after_short_tries") for x in arms])
@@ -452,14 +453,7 @@ def resend_checks(C):
           tries == [0] and [x["judge"].get("verdict") for x in rec.get("arms") or []] == ["INCONCLUSIVE"]
           and rec.get("short_arms") == [], (tries, rec.get("short_arms")))
 
-    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2),
-                                            [short, full], [115.2, 119.15])) or ({}, "", [])
-    sh = rec.get("short_arms") or []
-    check("a latch in a short arm is recorded with it and printed in its line",
-          len(sh) == 1 and (sh[0].get("short_latch") or [None])[0] == T6
-          and 5.15 <= (sh[0].get("short_latch") or [0, 0])[1] <= 5.35
-          and any(ln.startswith("short arm 0 try 1") and "latch %s 5." % T6 in ln for ln in out.splitlines()),
-          (sh[0].get("short_latch") if sh else None, out.splitlines()[:1]))
+    early_latch_checks(C, short, full)
     rec, out, tries = tried(lambda: run_seq(C, ns(n=9, judge_first=None, ecc=False, arms=2, interval_ms=1100,
                                                   resend_short=2),
                                             [wit_errs(9), short_errs(9, {2}), wit_errs(9)])) or ({}, "", [])
@@ -467,6 +461,63 @@ def resend_checks(C):
           tries == [0, 1, 1] and [x.get("after_short_tries") for x in rec.get("arms") or []] == [None, 1]
           and [x.get("n") for x in rec.get("short_arms") or []] == [1],
           (tries, [x.get("after_short_tries") for x in rec.get("arms") or []]))
+
+
+def early_latch_checks(C, short, full):
+    """A latch in a short arm is an early latch, with fewer error frames delivered than
+    pulses: with --resend-short it FAILs B6 and is not re-sent (gen-inhibit reviewer,
+    2026-12-11, after B6 ruling (b))."""
+    sys.path.insert(0, os.path.dirname(HERE))
+    import suite_judges as SJ                                    # noqa: E402
+    j0 = {"verdict": "INCONCLUSIVE", "why": C.SHORT_WHY, "per_pulse": {"commanded": 10, "per_pulse": [1] * 9}}
+    j = tried(lambda: C.early_latch_judge(dict(j0), (T6, 5.2))) or {}
+    check("early_latch_judge: FAIL, naming 9 of 10 delivered, the latch and the short verdict kept",
+          j.get("verdict") == "FAIL" and "latched on a short delivery (9 of 10 pulses delivered)" in str(j.get("why"))
+          and j.get("latched_reason") == T6 and j.get("latched_seen_rel_pulses_s") == 5.2
+          and j.get("short_verdict") == "INCONCLUSIVE" and j.get("short_why") == C.SHORT_WHY
+          and j.get("per_pulse") == j0["per_pulse"], j)
+
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2),
+                                            [short, full], [115.2, 119.15])) or ({}, "", [])
+    arms = rec.get("arms") or []
+    aj = arms[0]["judge"] if arms else {}
+    check("a short arm with a latch is not re-sent: one try, no short arms",
+          tries == [0] and rec.get("short_arms") == [] and "short arms re-sent in this call: 0" in out.splitlines(),
+          (tries, len(rec.get("short_arms") or [])))
+    check("it is the slot's judged arm, FAIL on an early latch, and the run FAILs",
+          len(arms) == 1 and aj.get("verdict") == "FAIL" and "early latch" in str(aj.get("why"))
+          and rec.get("verdict") == "FAIL", ([x["judge"].get("verdict") for x in arms], rec.get("verdict")))
+    check("the arm records the latch (trip 6, about 5.2 s after the pulses' start) and the short verdict",
+          aj.get("latched_reason") == T6 and 5.15 <= (aj.get("latched_seen_rel_pulses_s") or 0) <= 5.35
+          and (arms[0].get("short_latch") or [None])[0] == T6 and aj.get("short_why") == C.SHORT_WHY
+          and "after_short_tries" not in arms[0],
+          (aj.get("latched_reason"), aj.get("latched_seen_rel_pulses_s"), arms[0].get("short_latch") if arms else None))
+    got = SJ.jam_arms(out)
+    check("the suite's B6 judge reads one FAIL arm whose line names the latch",
+          [(n, v.split()[0]) for n, v in got] == [("0", "FAIL")] and "latch %s 5." % T6 in (got[0][1] if got else ""),
+          got)
+
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2),
+                                            [short, short, full], [None, 115.2, 119.15])) or ({}, "", [])
+    arms = rec.get("arms") or []
+    check("a latch on the 2nd short try: the 1st is re-sent, the 2nd is the judged arm, FAIL, after 1 short",
+          tries == [0, 0] and len(rec.get("short_arms") or []) == 1 and len(arms) == 1
+          and arms[0]["judge"].get("verdict") == "FAIL" and arms[0].get("after_short_tries") == 1
+          and any(ln.startswith("arm 0 ") and " FAIL " in ln and ln.endswith(" | re-sent after 1 short")
+                  for ln in out.splitlines()),
+          (tries, [x["judge"].get("verdict") for x in arms], [x.get("after_short_tries") for x in arms]))
+
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=1),
+                                            [short, short], [None, 115.2])) or ({}, "", [])
+    check("a latch on the last short try (--resend-short 1, no re-send left): FAIL, not INCONCLUSIVE",
+          tries == [0, 0] and [x["judge"].get("verdict") for x in rec.get("arms") or []] == ["FAIL"]
+          and rec.get("verdict") == "FAIL", (tries, [x["judge"].get("verdict") for x in rec.get("arms") or []]))
+
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1),
+                                            [short], [115.2])) or ({}, "", [])
+    check("without --resend-short a short arm with a latch is judged as before: INCONCLUSIVE",
+          tries == [0] and [x["judge"].get("verdict") for x in rec.get("arms") or []] == ["INCONCLUSIVE"]
+          and "short_latch" not in (rec.get("arms") or [{}])[0], (tries, rec.get("arms") and rec["arms"][0]["judge"]))
 
 
 def over_checks(C):
@@ -591,9 +642,9 @@ MUTANTS = [
     ("ecc_entry hides a failed read", '        return None, {"problems": ["/gi_ecc not read: %s" % txt], "caveats": []}',
      '        return None, {"problems": [], "caveats": []}'),
     # --resend-short (gen-inhibit reviewer, B6 ruling (b), 2026-12-11)
-    ("a short arm is never re-sent", "        if short_delivery(j) and tries < resend:\n", "        if False:\n"),
-    ("a short arm is re-sent once too often", "        if short_delivery(j) and tries < resend:\n",
-     "        if short_delivery(j) and tries <= resend:\n"),
+    ("a short arm is never re-sent", "        elif short_delivery(j) and tries < resend:\n", "        elif False:\n"),
+    ("a short arm is re-sent once too often", "        elif short_delivery(j) and tries < resend:\n",
+     "        elif short_delivery(j) and tries <= resend:\n"),
     ("a re-sent short arm is also judged", '            rec["arms"].pop()\n', ""),
     ("a re-sent short arm is not recorded", '            rec["short_arms"].append(arm)\n', ""),
     ("the short tries carry over to the next slot", "        k, tries = k + 1, 0\n    if resend:", "        k += 1\n    if resend:"),
@@ -602,7 +653,9 @@ MUTANTS = [
     ("a FAIL counts as short", '(j or {}).get("verdict") == "INCONCLUSIVE" and', ""),
     ("a full delivery counts as short", 'and len(counts) < pp["commanded"]', 'and len(counts) <= pp["commanded"]'),
     ("the short line reads as an arm", '"short arm %d try %d (replay %s/s): SHORT ', '"arm %d (replay %s/s): try %d SHORT '),
-    ("a short arm's latch is not recorded", '            arm["short_latch"] = list(short_latch(arm))\n', ""),
+    ("a re-sent short arm's latch is not recorded",
+     '            arm["short_try"] = tries\n            arm["short_latch"] = list(latch)\n',
+     '            arm["short_try"] = tries\n'),
     ("a short arm's latch is the first sample's",
      "and s is not None and s.get(\"abort_latched\")), None)\n    return (None, None) if lat",
      "and s is not None), None)\n    return (None, None) if lat"),
@@ -616,6 +669,27 @@ MUTANTS = [
      'ap.add_argument("--resend-shorts", type=int, default=0,'),
     ("--resend-short defaults on", 'ap.add_argument("--resend-short", type=int, default=0,',
      'ap.add_argument("--resend-short", type=int, default=2,'),
+    # a latch in a short arm is an early latch: FAIL, not re-sent (gen-inhibit reviewer, 2026-12-11)
+    ("a short arm with a latch is re-sent", "        if latch[1] is not None:\n", "        if False:\n"),
+    ("the early latch is judged only while a re-send is left", "        if latch[1] is not None:\n",
+     "        if latch[1] is not None and tries < resend:\n"),
+    ("the early latch is judged without --resend-short",
+     "latch = short_latch(arm) if resend and short_delivery(j) else", "latch = short_latch(arm) if short_delivery(j) else"),
+    ("the early latch is judged on any arm, short or not",
+     "latch = short_latch(arm) if resend and short_delivery(j) else", "latch = short_latch(arm) if resend else"),
+    ("an early latch keeps the short INCONCLUSIVE", 'return dict(j, verdict="FAIL", short_verdict=',
+     'return dict(j, verdict=j.get("verdict"), short_verdict='),
+    ("the early latch's verdict is printed but not recorded", "            arm[\"judge\"] = j = early_latch_judge(j, latch)\n",
+     "            j = early_latch_judge(j, latch)\n"),
+    ("the early latch's reason and time are not recorded", "                latched_reason=reason, latched_seen_rel_pulses_s=at,\n",
+     ""),
+    ("the short verdict is not kept", 'short_verdict=j.get("verdict"), short_why=j.get("why"),', ""),
+    ("the early latch's arm does not record its latch",
+     '            arm["short_latch"] = list(latch)\n            arm["judge"] = j = early_latch_judge',
+     '            arm["judge"] = j = early_latch_judge'),
+    ("the early latch's why counts the pulses, not the delivery",
+     '                    len(pp.get("per_pulse") or []), pp.get("commanded")))',
+     '                    pp.get("commanded") or 0, pp.get("commanded")))'),
 ]
 
 

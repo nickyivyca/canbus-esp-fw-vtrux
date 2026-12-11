@@ -15,7 +15,8 @@
 #            B6 threshold n10 at 1.0 s with leads 1.5/5/8.5, controls n9 at 1.1 s
 #            with leads 1.5/5, 2 arms each, --reset-wican, --resend-short 2 (an arm
 #            whose delivery fell short is recorded and re-sent, up to twice; gen-inhibit
-#            reviewer, B6 ruling (b), 2026-12-11); B7 busoff-rearm
+#            reviewer, B6 ruling (b), 2026-12-11; a short arm with a latch is not
+#            re-sent but FAILs, gen-inhibit reviewer, 2026-12-11); B7 busoff-rearm
 #            --expect reinstalls; B8 busoff --control; 3 arms where not stated.
 #            jam refuses (exit 2, nothing run) without GI_JAMMER, what the X2 runs as
 #            the step that flashed it names it, and GI_WICAN_POWER, how the WiCAN is
