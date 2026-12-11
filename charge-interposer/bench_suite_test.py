@@ -682,6 +682,7 @@ def _settings():
             "images_dir": os.path.join(d, "images"),
             "images_src": IMG_SRC,
             "x2_mac": "02:00:00:00:00:01",
+            "wican_board": "wican_v3",
             "wican_esptool_device": dict(OT.WICAN, interface=0),
             "supply": {"socket": OT.SOCKET},
             "hosts": {"local": {}, "madhouse": {}}}
@@ -1698,6 +1699,18 @@ def test_wican_off_run():
         pass
     else:
         raise AssertionError("suite built with no USB IDs for the WiCAN")
+    # the WiCAN the bench carries (spec 9, user, 2026-12-10): none, or an
+    # unknown one, refuses the suite; the Pro builds it (it takes the OBD's
+    # steps, user, 2026-12-11)
+    B.bench(dict(s, wican_board="wican_pro"))
+    for tag, bad in (("noboard", {k: v for k, v in s.items() if k != "wican_board"}),
+                     ("unknown", dict(s, wican_board="wican_v4"))):
+        try:
+            B.bench(bad)
+        except W.WicanSettingsError as e:
+            assert "wican_board" in str(e), (tag, str(e))
+            continue
+        raise AssertionError("suite built with %s" % tag)
 
 
 def test_supply_plan():

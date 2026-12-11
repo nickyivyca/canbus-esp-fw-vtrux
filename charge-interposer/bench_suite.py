@@ -58,7 +58,11 @@ project", 2026-10-18):
             ...}; without it the runner refuses the run before its take.
             The settings wican_mode and wican_state are retired with the
             usb and hold modes, and settings that name either are refused
-            (wican_off.check_settings)
+            (wican_off.check_settings). The settings' wican_board names
+            the WiCAN the bench carries (spec 9, user, 2026-12-10):
+            "wican_v3", the OBD, or "wican_pro", the Pro, each with the
+            steps above (the Pro takes the OBD's form: spec 9, user,
+            2026-12-11); none, or another value, is refused
   harness   charge-interposer-harness: the tester's harness tests and
             mutants -- the checks that test the checks. Run when the
             harness changes.
@@ -99,7 +103,8 @@ idle-safe; with no such setting the group's check is skipped.
 Settings beyond the core's (see the NICKY-XPS settings JSON in reverse-it
 interposer-firmware/): interposer_code,
 images_dir, images_src, serial_port, madhouse_pio, "supply" (the bench
-supply service), and wican_esptool_device's vid, pid and serial, for the
+supply service), wican_board (the WiCAN the bench carries: "wican_v3"),
+and wican_esptool_device's vid, pid and serial, for the
 check that the WiCAN is not on USB (wican_off.py; wican_mode and
 wican_state are refused). No CAN adapter is named in the settings:
 each is opened by its canctl role (adapter_roles; shared/bench SPEC section

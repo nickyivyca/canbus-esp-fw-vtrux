@@ -12,36 +12,46 @@ Each case names what it checks:
                   without a supply (the runner refuses no supply); any
                   wican_mode or wican_state, whatever its value, is refused
                   as retired, naming the key and spec 9, and both together
-                  are named together; no USB IDs are refused; the usb and
+                  are named together; the Pro is taken (spec 9, user,
+                  2026-12-11); no USB IDs and no wican_board are refused;
+                  the usb and
                   hold modes' names are gone from the module; STATE_TEXT
                   says off and not on USB, names spec 9 and not wican_mode
-  2. usb-ids      no wican_esptool_device, or one without vid, pid or
+  2. board        wican_board (spec 9, user, 2026-12-10): "wican_v3", the
+                  OBD, and "wican_pro", the Pro, are taken (the Pro takes
+                  the OBD's steps, user, 2026-12-11); missing, empty,
+                  another name, another case, the X2, a number or a list
+                  is refused, naming the key, both boards and spec 9
+  3. usb-ids      no wican_esptool_device, or one without vid, pid or
                   serial, raises; vid and pid come back lower-case
-  3. usb-present  in the made-up tree: the WiCAN (upper-case vid, serial in
+  4. usb-present  in the made-up tree: the WiCAN (upper-case vid, serial in
                   another case) is found by its name; the X2 (same vid and
                   pid, another serial), an interface folder and another
                   device are not; with the WiCAN gone nothing is found; a
                   root that cannot be listed raises OSError
-  4. listen       every frame counted by identifier, error frames apart;
+  5. listen       every frame counted by identifier, error frames apart;
                   only standard frames with the WiCAN's identifiers (0x051,
                   0x7F0-0x7F3, 0x7F8, 0x7F9) count as the WiCAN, so the
                   X2's 0x7F4 and an extended 0x7F1 do not; the bus is shut
                   down, also when recv raises
-  5. step         Linux, USB absent, nothing heard, the supply read off:
+  6. step         Linux, USB absent, nothing heard, the supply read off:
                   ok, naming spec 9, the supply's read, USB absent, the
                   frames heard and none from the WiCAN, and what the three
                   checks prove; its log in logdir. Not ok,
                   each naming why: the WiCAN on USB (the listen still
                   runs), the WiCAN heard, the PCAN not opening, sysfs not
                   listable, no USB IDs in the settings, off Linux, the
-                  supply read on (USB and the listen still checked)
-  6. hooks        on the X2, on_start runs the step "start" and on_end the
+                  supply read on (USB and the listen still checked), and no
+                  wican_board or an unknown one (USB not checked, the
+                  listen still run). The Pro takes the same step: USB
+                  absent ok, naming the Pro; its CH342F on USB not ok
+  7. hooks        on the X2, on_start runs the step "start" and on_end the
                   step "release" (each with its own log and its own supply
                   read, at the settings' socket); on any other board
                   neither opens the PCAN nor reads the supply nor fails
-  7. opener       with no stand-in, the PCAN is adapter_roles.pcanfd_report
+  8. opener       with no stand-in, the PCAN is adapter_roles.pcanfd_report
                   at 500000 with state PASSIVE
-  8. supply       supply_read through a stand-in client (FakeClient): the
+  9. supply       supply_read through a stand-in client (FakeClient): the
                   output off is ok and names on, the setpoints and the
                   fault; on, a read that does not say, a reply that is not
                   an object, a refusal (the service's no-supply, named by
@@ -194,7 +204,8 @@ def setup(M, work, wican_usb=False, msgs=(), opener_fail=False, supply=None):
 
 
 def settings(**kw):
-    s = {"wican_esptool_device": dict(WICAN, interface=0),
+    s = {"wican_board": "wican_v3",
+         "wican_esptool_device": dict(WICAN, interface=0),
          "supply": {"socket": SOCKET}}
     s.update(kw)
     return s
@@ -202,7 +213,8 @@ def settings(**kw):
 
 def case_settings(M, work):
     must(M.check_settings(settings()) is None, "good settings refused")
-    must(M.check_settings({"wican_esptool_device": dict(WICAN)}) is None,
+    must(M.check_settings({"wican_board": "wican_v3",
+                           "wican_esptool_device": dict(WICAN)}) is None,
          "settings with no supply refused here (the runner refuses them)")
     for kw in ({"wican_mode": "off"}, {"wican_mode": "usb"},
                {"wican_mode": "hold"}, {"wican_mode": None},
@@ -222,7 +234,12 @@ def case_settings(M, work):
     else:
         raise AssertionError("settings with both retired keys taken")
     must(raises(M.WicanSettingsError, M.check_settings,
-                {"supply": {"socket": SOCKET}}), "no USB IDs taken")
+                {"wican_board": "wican_v3", "supply": {"socket": SOCKET}}),
+         "no USB IDs taken")
+    s = settings()
+    del s["wican_board"]
+    must(raises(M.WicanSettingsError, M.check_settings, s), "no board taken")
+    M.check_settings(settings(wican_board="wican_pro"))
     must(M.RETIRED == ("wican_mode", "wican_state"), M.RETIRED)
     for gone in ("mode", "state_text", "has_supply", "hold_step", "HOLD_ENTER",
                  "SUPPLY_ON", "MODES", "DEFAULT"):
@@ -230,6 +247,27 @@ def case_settings(M, work):
     must("off" in M.STATE_TEXT and "not on USB" in M.STATE_TEXT and
          "spec 9" in M.STATE_TEXT and "wican_mode" not in M.STATE_TEXT,
          M.STATE_TEXT)
+
+
+def case_board(M, work):
+    must(M.board(settings()) == "wican_v3", "the OBD not taken")
+    must(M.BOARD_KEY == "wican_board", M.BOARD_KEY)
+    must(set(M.BOARDS) == {"wican_v3", "wican_pro"}, M.BOARDS)
+    for bad in (None, "", "obd", "WICAN_V3", "wican_v4", "x2", 3, ["wican_v3"]):
+        s = settings(wican_board=bad)
+        if bad is None:
+            del s["wican_board"]
+        try:
+            M.board(s)
+        except M.WicanSettingsError as e:
+            t = str(e)
+            must("wican_board" in t and "wican_v3 (the WiCAN OBD)" in t and
+                 "wican_pro (the WiCAN Pro)" in t and
+                 "The WiCAN during interposer bench runs" in t, t)
+            continue
+        raise AssertionError("board %r taken" % (bad,))
+    must(M.board(settings(wican_board="wican_pro")) == "wican_pro",
+         "the Pro not taken")
 
 
 def case_usb_ids(M, work):
@@ -293,6 +331,7 @@ def case_step(M, work):
                  "interposer bench runs\")",
                  "supply: off, read by this step through the supply service "
                  "(on False", "USB: absent", "2 frame(s)",
+                 "serial of the WiCAN OBD (wican_v3)",
                  "none from the WiCAN's identifiers", M.PROVES):
         must(want in t, "%r not in %r" % (want, t))
     must(out["found"]["usb"] == [] and out["found"]["supply"]["on"] is False, out)
@@ -338,9 +377,40 @@ def case_step(M, work):
     d = os.path.join(work, "noids")
     os.makedirs(d)
     setup(M, d)
-    out = M.step("start", {}, d, platform="linux")
+    s = settings()
+    del s["wican_esptool_device"]
+    out = M.step("start", s, d, platform="linux")
     must(out["ok"] is False and "USB NOT CHECKED" in out["detail"] and
          "wican_esptool_device" in out["detail"], out)
+
+    # the board the settings name (spec 9, 2026-12-10): none or an unknown
+    # one fails the step, the WiCAN's USB IDs absent from the tree all the
+    # same, and the listen still runs
+    for tag, s in (("noboard", {k: v for k, v in settings().items()
+                                if k != "wican_board"}),
+                   ("unknown", settings(wican_board="wican_v4"))):
+        d = os.path.join(work, tag)
+        os.makedirs(d)
+        buses = setup(M, d)
+        out = M.step("start", s, d, platform="linux")
+        must(out["ok"] is False and "USB NOT CHECKED" in out["detail"] and
+             "wican_board" in out["detail"] and len(buses) == 1, (tag, out))
+
+    # the Pro takes the OBD's step (spec 9, user, 2026-12-11), by the USB
+    # IDs the settings give, which for the Pro are its CH342F's
+    d = os.path.join(work, "pro")
+    os.makedirs(d)
+    buses = setup(M, d, msgs=[Msg(0x7F4)])
+    out = M.step("start", settings(wican_board="wican_pro"), d, platform="linux")
+    must(out["ok"] is True and "USB: absent" in out["detail"] and
+         "serial of the WiCAN Pro (wican_pro)" in out["detail"] and
+         len(buses) == 1, out)
+    d = os.path.join(work, "pro_onusb")
+    os.makedirs(d)
+    buses = setup(M, d, wican_usb=True)
+    out = M.step("release", settings(wican_board="wican_pro"), d, platform="linux")
+    must(out["ok"] is False and "WICAN ON USB at 1-3.1" in out["detail"] and
+         len(buses) == 1, out)
 
     d = os.path.join(work, "win")
     os.makedirs(d)
@@ -448,8 +518,8 @@ def case_opener(M, work):
     must(calls == [(500000, {"state": "PASSIVE-STATE"})], calls)
 
 
-CASES = [case_settings, case_usb_ids, case_usb_present, case_listen,
-         case_step, case_hooks, case_opener, case_supply]
+CASES = [case_settings, case_board, case_usb_ids, case_usb_present,
+         case_listen, case_step, case_hooks, case_opener, case_supply]
 
 MUTANTS = [
     # the retired settings (spec 9, 2026-12-06)
@@ -462,8 +532,8 @@ MUTANTS = [
     ("a retired setting refused without the spec named",
      '"settings %s: retired with the WiCAN\'s usb and hold modes (%s, "',
      '"settings %s: retired with the WiCAN\'s usb and hold modes (%.0s, "'),
-    ("check_settings not checking the USB IDs", "            % (\", \".join(named), SPEC, \"them\" if len(named) > 1 else \"it\"))\n    usb_ids(settings)\n",
-     "            % (\", \".join(named), SPEC, \"them\" if len(named) > 1 else \"it\"))\n"),
+    ("check_settings not checking the USB IDs", "            % (\", \".join(named), SPEC, \"them\" if len(named) > 1 else \"it\"))\n    board(settings)\n    usb_ids(settings)\n",
+     "            % (\", \".join(named), SPEC, \"them\" if len(named) > 1 else \"it\"))\n    board(settings)\n"),
     ("no USB IDs taken as none", '    if not isinstance(dev, dict):\n        raise',
      '    if not isinstance(dev, dict):\n        return {"vid": "", "pid": "", "serial": ""}\n        raise'),
     ("the serial not compared", "        if ser is not None and ser.lower() == ids[\"serial\"].lower():",
@@ -546,6 +616,33 @@ MUTANTS = [
     ("the listen not judged",
      "    ok = _listen_part(parts, found) and ok\n",
      "    _listen_part(parts, found)\n"),
+    # the board the settings name (spec 9, user, 2026-12-10)
+    ("check_settings not checking the board",
+     "    board(settings)\n    usb_ids(settings)\n", "    usb_ids(settings)\n"),
+    ("no board taken as the OBD",
+     "    b = settings.get(BOARD_KEY)\n",
+     "    b = settings.get(BOARD_KEY, \"wican_v3\")\n"),
+    ("any string taken as a board",
+     "    if not isinstance(b, str) or b not in BOARDS:\n",
+     "    if not isinstance(b, str):\n"),
+    ("the board compared without its case",
+     "    if not isinstance(b, str) or b not in BOARDS:\n",
+     "    if not isinstance(b, str) or b.lower() not in BOARDS:\n"),
+    ("the Pro refused (spec 9, user, 2026-12-11: it takes the OBD's steps)",
+     "    if not isinstance(b, str) or b not in BOARDS:\n",
+     "    if not isinstance(b, str) or b not in BOARDS or b == \"wican_pro\":\n"),
+    ("the Pro's USB result naming the OBD",
+     "                             % (BOARDS[b], b, SYSFS))",
+     "                             % (BOARDS[\"wican_v3\"], \"wican_v3\", SYSFS))"),
+    ("the step not checking the board",
+     "            b = board(settings)\n",
+     "            b = settings.get(BOARD_KEY) or \"wican_v3\"\n"),
+    ("a bad board refused without the boards named",
+     '                "%s (%s)" % kv for kv in sorted(BOARDS.items())), SPEC))',
+     '                "%s" % kv[0] for kv in sorted(BOARDS.items())), SPEC))'),
+    ("the board not named in the USB result",
+     "                             % (BOARDS[b], b, SYSFS))",
+     "                             % (\"the WiCAN\", \"\", SYSFS))"),
 ]
 
 
