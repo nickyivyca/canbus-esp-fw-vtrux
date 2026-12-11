@@ -32,6 +32,10 @@
  *               no trip 6, err_n 0, drv.bus_error 12.                       (c)
  *   ev_postrx   the control: the same, but one frame received before the 12
  *               interrupts: trip 6 latches at the go-live check, never live. (c)
+ *   ev_both     the same silent bus; the first interrupt carries both the first
+ *               frame and an error (an interrupt that carries the first frame is
+ *               not before it), then 9 error interrupts: err_n 10, trip 6 at the
+ *               go-live check, never live.                              (c, E4)
  *   ev_restart  a frame received, then a re-arm (the driver restarts) and 12 interrupts
  *               before any frame: err_n 0, then live with no trip 6.        (c)
  *   ev_edge     at the planned W of 1 ms: interrupts exactly W apart are one event,
@@ -381,6 +385,64 @@ static void ev_rx(const char *cs, bool rx_first)
     teardown();
 }
 
+/* ONE INTERRUPT CARRYING BOTH A RECEIVED FRAME AND A BUS ERROR (added 2026-12-11, the
+ * gen-inhibit reviewer's job: E4 survived because the harness had none). On the device one
+ * read of the controller's events can hold both, and both go to gen_inhibit_err_irq()
+ * together. The shim harness raises only one or the other, so this case raises it on top
+ * of the fakes, not in them: the driver's raw count +1 (the fake's own call, as the
+ * harness makes for an error), then the interrupt with both flags and no frame queued
+ * (as ft_rx_irq_at()). */
+static void both_irq_at(int64_t t_us)
+{
+    twai_fake_bus_error(1);
+    gen_inhibit_err_irq(true, true, t_us);
+}
+
+/* Spec 7: error interrupts "before the first frame received without error are not
+ * recorded". An interrupt that carries the first frame is not before it, so its error is
+ * recorded. Armed on a silent bus; the first interrupt carries the first frame and an
+ * error; 9 error interrupts follow, 2 ms apart; then the interlock set. */
+static void ev_both(const char *cs)
+{
+    char d[256];
+    setup();
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    ft_run(50 * MS);
+    if (!can_is_enabled())
+    {
+        result(cs, "setup", "VOID", "the driver was not started by the arm");
+        teardown();
+        return;
+    }
+    const long be0 = bus_error();
+    both_irq_at(ft_now());
+    ft_run(APART_US);
+    for (int i = 0; i < 9; i++)
+    {
+        ft_err_irq_at(ft_now());
+        ft_run(APART_US);
+    }
+    const long be = bus_error() - be0;
+    if (be != 10)
+    {
+        snprintf(d, sizeof d, "the 10 interrupts' errors did not reach the driver (bus_error +%ld)", be);
+        result(cs, "setup", "VOID", d);
+        teardown();
+        return;
+    }
+    for (int i = 0; i < 40; i++) ft_run(10 * MS);    /* the 200 ms receive-timeout pass (ev_rx) */
+    const long n = err_n();
+    const int64_t live = traffic_until_live(GO_LIVE_US);
+    const bool t = trip6();
+    snprintf(d, sizeof d, "first interrupt with the first frame and an error, then 9 errors: err_n %ld (want 10), "
+             "drv.bus_error +%ld (want 10)", n, be);
+    judge(cs, "frame_and_error_counted", n == 10, d);
+    snprintf(d, sizeof d, "then the interlock set: %s, trip 6 %s (want never live, trip 6 at the go-live check)",
+             live >= 0 ? "live" : "never live", t ? "latched" : "not latched");
+    judge(cs, "trips_at_go_live", live < 0 && t, d);
+    teardown();
+}
+
 /* Spec 7: "After each driver start" -- a frame received before a restart opens nothing
  * after it. Armed, a frame received, a re-arm (OFF, then INHIBIT: the driver restarts),
  * 12 interrupts on the silent bus, then the interlock set. */
@@ -482,8 +544,8 @@ static void ctr_case(const char *cs, bool stale)
 
 /* ------------------------------------------------------------------ main -- */
 
-static const char *CASES[] = { "ev_burst", "ev_storm", "ev_storm_n", "ev_prerx", "ev_postrx", "ev_restart",
-                               "ev_edge", "ctr_stale", "ctr_jump" };
+static const char *CASES[] = { "ev_burst", "ev_storm", "ev_storm_n", "ev_prerx", "ev_postrx", "ev_both",
+                               "ev_restart", "ev_edge", "ctr_stale", "ctr_jump" };
 
 int main(int argc, char **argv)
 {
@@ -498,6 +560,7 @@ int main(int argc, char **argv)
     else if (!strcmp(c, "ev_storm_n")) ev_storm_n(c);
     else if (!strcmp(c, "ev_prerx"))   ev_rx(c, false);
     else if (!strcmp(c, "ev_postrx"))  ev_rx(c, true);
+    else if (!strcmp(c, "ev_both"))    ev_both(c);
     else if (!strcmp(c, "ev_restart")) ev_restart(c);
     else if (!strcmp(c, "ev_edge"))    ev_edge(c);
     else if (!strcmp(c, "ctr_stale"))  ctr_case(c, true);
