@@ -7,9 +7,24 @@ reviewed by the gen-inhibit tester before this code (W4; its answer of
 
 Each check is one process, run by shared/bench's chain runner as a check
 whose Check.supply is model.CaseOn(12, 0.2): the bench supply is the
-WiCAN's only power (its USB cable's 5 V is cut), the runner keeps the
-output off between checks, and VTRUX_SUPPLY's plan carries this check's
-setpoint with "case_on": true (shared/bench supply_run.py). The check:
+WiCAN's only power, the runner keeps the output off between checks, and
+VTRUX_SUPPLY's plan carries this check's setpoint with "case_on": true
+(shared/bench supply_run.py).
+
+The WiCAN is the board of the build given (W1, W13), the OBD (wican_v3)
+or the Pro (wican_pro): its variants are jammer, stop_a_only and
+stop_b_only on the OBD, and pro_jammer, pro_stop_a_only and
+pro_stop_b_only on the Pro, each named by its project name (PROJECT,
+BOARD). The settings name the WiCAN the bench carries at the same keys for
+both boards, and flash_row.py refuses a build for another chip. Per board:
+  - esptool's --chip: esp32c3 on the OBD, esp32s3 on the Pro;
+  - the console: the OBD's USB Serial/JTAG, the Pro's CH342F interface 0
+    (UART0, W12), both at 115200, found by the settings' USB IDs; it opens
+    with DTR high and RTS low, which resets neither board, and on the Pro
+    DTR then goes low, so the CH342F's auto-reset circuit holds IO0 free;
+  - the banner's board= must name the build's board (identity, W8).
+
+The check:
 
   1. confirms the bench lock is held by --role, canmain is down, and the
      supply reads off;
@@ -23,8 +38,8 @@ setpoint with "case_on": true (shared/bench supply_run.py). The check:
   4. turns the output on (client.power_up), waits for the WiCAN on USB,
      loads the build through test_image_tools/flash_row.py (by path, same
      checkout), and reads its banner: elf= the row's ELF SHA-256 (all 64
-     hex, W8), the variant's project name and stops=, twai=never_started,
-     transceiver=normal;
+     hex, W8), the variant's project name, board= and stops=,
+     twai=never_started, transceiver=normal;
   5. runs its body, then one closing pulse (PULSES 20 1 10) the witness
      must count exactly once;
   6. always, at the end: STOP if a train may still run, the output off and
@@ -32,9 +47,10 @@ setpoint with "case_on": true (shared/bench supply_run.py). The check:
      the witness closed, the X2's hold confirmed again (no reset), then
      the X2 reset to its own image (--after hard_reset).
 
-Checks (--check, one per process; run the two jam-stop builds first and
-jam-cap and jam-boot-silence on the pinnable jammer last, so the WiCAN is
-never left on stop_b_only, which has no deadline timer):
+Checks (--check, one per process; on each board, run the two jam-stop
+builds first and jam-cap and jam-boot-silence on the pinnable jammer last,
+so the WiCAN is never left on a b_only build, which has no deadline timer).
+The names below are the OBD's; the Pro's are the same with pro_ in front:
 
   jam-stop          on stop_a_only and on stop_b_only (the build given):
                     TRAIN 20 5000 3000. The witness: the last error frame
@@ -45,7 +61,7 @@ never left on stop_b_only, which has no deadline timer):
                     stop_by=deadline_timer; stop_b_only end=deadline_layer_b
                     stop_by=none. No DONE by deadline + 3 s: STOP, output
                     off, FAIL. Recorded: the last error frame's offset from
-                    the deadline (on stop_b_only, the C3's stop (b)
+                    the deadline (on stop_b_only, the board's stop (b)
                     overshoot), the ACK's receipt minus the send, DONE's
                     elapsed_us and over_deadline_us.
   jam-cap           on jammer: TRAIN 20 5000 60000. CAPPED 60000 -> 30000,
@@ -68,6 +84,10 @@ never left on stop_b_only, which has no deadline timer):
                     shown"); the
                     power-on boot's reset_reason 1; elf= and
                     transceiver=normal every boot; reset_reason recorded.
+                    On the Pro an esptool reset pulls EN, so its boots
+                    also give reset_reason 1: there the power-on boot is
+                    told apart by the output off, the WiCAN off USB, and
+                    uptime_us alone.
                     PASS: 0 error frames and 0 data frames in each window.
 
 Every check:
@@ -115,13 +135,30 @@ import witness  # noqa: E402  CAN1's witness (x2_test_images, unchanged)
 
 IMAGE = "wican_test_images/jammer"
 ARCHIVE = "projects/vtrux/notes/artifacts/wican_test_images/jammer"
+# Each variant's project name and board (W1: the name names the board; the
+# test checks these against ../wican_image.json)
 PROJECT = {"jammer": "wican_jammer_NOT_FOR_VEHICLE",
            "stop_a_only": "wican_jam_a_NOT_FOR_VEHICLE",
-           "stop_b_only": "wican_jam_b_NOT_FOR_VEHICLE"}
-STOPS = {"jammer": "a+b", "stop_a_only": "a_only", "stop_b_only": "b_only"}
-CHECKS = {"jam-stop": ("stop_a_only", "stop_b_only"),
-          "jam-cap": ("jammer",),
-          "jam-boot-silence": ("jammer",)}
+           "stop_b_only": "wican_jam_b_NOT_FOR_VEHICLE",
+           "pro_jammer": "wican_pro_jam_NOT_FOR_VEHICLE",
+           "pro_stop_a_only": "wican_pro_jam_a_NOT_FOR_VEHICLE",
+           "pro_stop_b_only": "wican_pro_jam_b_NOT_FOR_VEHICLE"}
+BOARD = {"jammer": "wican_v3", "stop_a_only": "wican_v3", "stop_b_only": "wican_v3",
+         "pro_jammer": "wican_pro", "pro_stop_a_only": "wican_pro",
+         "pro_stop_b_only": "wican_pro"}
+STOPS = {"jammer": "a+b", "stop_a_only": "a_only", "stop_b_only": "b_only",
+         "pro_jammer": "a+b", "pro_stop_a_only": "a_only", "pro_stop_b_only": "b_only"}
+CHECKS = {"jam-stop": ("stop_a_only", "stop_b_only", "pro_stop_a_only", "pro_stop_b_only"),
+          "jam-cap": ("jammer", "pro_jammer"),
+          "jam-boot-silence": ("jammer", "pro_jammer")}
+# esptool's --chip for the X2 and for each WiCAN board
+CHIP = {"x2": "esp32s3", "wican_v3": "esp32c3", "wican_pro": "esp32s3"}
+# DTR after the console's open. The open sets DTR high and RTS low, which
+# resets neither board. The OBD keeps it (its USB Serial/JTAG; W13 passed
+# so). The Pro's CH342F drives EN and IO0 through esptool's auto-reset
+# circuit: DTR high alone holds IO0 low, so it is released after the open,
+# and an open with both low resets the S3 (bring-up read, 2026-12-11).
+RELEASE_DTR = {"wican_v3": False, "wican_pro": True}
 PREFIX = "JAMMER "
 
 W_US, P_US = 20, 5000
@@ -142,8 +179,8 @@ ID_TRIES = 3
 CLOSING = "PULSES 20 1 10"
 CAPPED_RE = re.compile(r"^JAMMER CAPPED ms %d -> %d$" % (CAP_ASK_MS, CAP_MS))
 DEADLINE_STOPS = (("stopped", "deadline_timer"), ("deadline_layer_b", "none"))
-STOP_DONE = {"stop_a_only": ("stopped", "deadline_timer"),
-             "stop_b_only": ("deadline_layer_b", "none")}
+STOP_DONE = {"a_only": ("stopped", "deadline_timer"),
+             "b_only": ("deadline_layer_b", "none")}
 HOLD_ENTER = ("--before", "default_reset", "--after", "no_reset", "--no-stub")
 HOLD_CHECK = ("--before", "no_reset", "--after", "no_reset", "--no-stub")
 HOLD_LEAVE = ("--before", "no_reset", "--after", "hard_reset", "--no-stub")
@@ -209,6 +246,8 @@ def banner_problems(b, variant, elf):
     p = []
     if b.get("project") != PROJECT[variant]:
         p.append("project %s, expected %s" % (b.get("project"), PROJECT[variant]))
+    if str(b.get("board", "")).split("/")[0] != BOARD[variant]:
+        p.append("board=%s, expected %s" % (b.get("board"), BOARD[variant]))
     if b.get("elf") != elf:
         p.append("elf=%s, expected the row's %s" % (b.get("elf"), elf))
     if b.get("twai") != "never_started":
@@ -236,7 +275,7 @@ def done_problems(check, variant, done):
         return ["no DONE TRAIN"]
     got = (done.get("end"), done.get("stop_by"))
     if check == "jam-stop":
-        want = STOP_DONE[variant]
+        want = STOP_DONE[STOPS[variant]]
         if got != want:
             return ["%s: end=%s stop_by=%s, expected end=%s stop_by=%s"
                     % ((variant,) + got + want)]
@@ -311,18 +350,33 @@ def row_of(build, reverse_it):
     return rows[-1]
 
 
-class Console(threading.Thread):
-    """The WiCAN's USB Serial/JTAG port: every line with its host receipt
-    time. DTR stays high and RTS low at the open, so the open resets
-    nothing (the X2's tty_open, slcan_spi_bench.py)."""
+def chip_of(board, wican_board):
+    """esptool's --chip for board "x2" or "wican", the WiCAN being
+    wican_board (the build's board)."""
+    return CHIP["x2" if board == "x2" else wican_board]
 
-    def __init__(self, port):
+
+def esptool_argv(settings, chip, port, opts):
+    return list(settings["esptool"]["argv"]) + ["--chip", chip, "--port", port] \
+        + list(opts) + ["chip_id"]
+
+
+class Console(threading.Thread):
+    """The WiCAN's serial port (the OBD's USB Serial/JTAG, the Pro's CH342F
+    interface 0 to UART0, both at 115200): every line with its host receipt
+    time. DTR high and RTS low at the open, so the open resets nothing (the
+    X2's tty_open, slcan_spi_bench.py); with release_dtr, DTR goes low after
+    the open (RELEASE_DTR)."""
+
+    def __init__(self, port, release_dtr=False):
         super().__init__(daemon=True)
         import serial
         s = serial.Serial()
         s.port, s.baudrate, s.timeout = port, 115200, 0.05
         s.dtr, s.rts = True, False
         s.open()
+        if release_dtr:
+            s.dtr = False
         self.s, self.lines, self.raw, self.stop_ev = s, [], b"", threading.Event()
         self.start()
 
@@ -444,9 +498,7 @@ class Bench:
         port = self.port(board)
         if port is None:
             return {"rc": None, "opts": list(opts), "why": "%s not on USB" % board}
-        chip = "esp32c3" if board == "wican" else "esp32s3"
-        argv = list(self.settings["esptool"]["argv"]) + ["--chip", chip, "--port", port] \
-            + list(opts) + ["chip_id"]
+        argv = esptool_argv(self.settings, chip_of(board, self.args.board), port, opts)
         r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
         with open(os.path.join(self.args.out, "esptool_%s.txt" % tag), "w") as f:
             f.write("$ %s\n%s%s" % (" ".join(argv), r.stdout, r.stderr))
@@ -472,7 +524,7 @@ class Bench:
         p = self.port("wican")
         if p is None:
             raise Fail("the WiCAN is not on USB")
-        self.console = Console(p)
+        self.console = Console(p, RELEASE_DTR[self.args.board])
         return self.console
 
     def close_console(self):
@@ -760,6 +812,7 @@ def main(argv=None, bench_class=Bench):
                                                           " or ".join(CHECKS[args.check])))
         if row.get("project_name") != PROJECT[variant]:
             raise Fail("row project %s, expected %s" % (row.get("project_name"), PROJECT[variant]))
+        args.board = BOARD[variant]
         with open(args.settings) as f:
             settings = json.load(f)
         bench = bench_class(args, settings)
@@ -768,7 +821,7 @@ def main(argv=None, bench_class=Bench):
         print("REFUSED: %s" % e)
         print("RESULT: NOT-RUN")
         return 2
-    result.update({"variant": variant, "elf": row["app_elf_sha256"],
+    result.update({"variant": variant, "board": args.board, "elf": row["app_elf_sha256"],
                    "row": {k: row.get(k) for k in ("folder", "app_sha256", "version",
                                                    "shared_tag", "pinnable")}})
     say("check %s on %s%s" % (args.check, variant, " (can-fail)" if args.can_fail else ""))

@@ -206,8 +206,10 @@ flashing use the shared image tools in `../../test_image_tools/` (their
 The OBD: all four PASS on the builds of tag `2026.12.07.2`, each with its
 can-fail (run `wjam_1dbd390b`, 2026-12-07; `VERIFICATION.md`). Those
 builds are older code: a pass carries only to a build with the same code
-hash. The Pro: none run yet; the script takes the OBD only so far. The
-script is
+hash. The Pro: none run yet; the script takes the Pro's builds from
+2026-12-11 (the same checks on `pro_stop_a_only`, `pro_stop_b_only` and
+`pro_jammer`), and that form goes to the gen-inhibit tester's review (SPEC
+W4) before any run. The script is
 `bench/wican_jammer_bench.py` (its docstring has
 every judge and bound; the gen-inhibit tester reviewed them before the
 code, SPEC W4, 2026-12-06). Each is judged from an independent witness on
