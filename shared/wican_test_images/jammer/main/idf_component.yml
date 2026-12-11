@@ -1,14 +1,26 @@
-## The WiCAN jammer's dependencies, recorded in ../dependencies.lock.
-## TEST EQUIPMENT, NOT FOR VEHICLE (wican_test_images SPEC W3).
+## The WiCAN jammer's dependencies, recorded in each board's lock:
+## ../dependencies.lock for wican_v3, ../dependencies.wican_pro.lock for
+## wican_pro (../CMakeLists.txt). TEST EQUIPMENT, NOT FOR VEHICLE
+## (wican_test_images SPEC W3).
 dependencies:
   # The board (shared/boards SPEC B1, B2): the WiCAN's port and pins, at a
-  # shared/main tag, from git, never through override_path. sdkconfig names
-  # its partition table by this dependency's managed_components/ folder,
-  # vtrux__wican_v3.
+  # shared/main tag, from git, never through override_path. Each board's
+  # build takes only its own board, by the build's target (SPEC W1), so each
+  # lock holds one shared/boards component. Each configuration names its
+  # partition table by its board's managed_components/ folder,
+  # vtrux__wican_v3 or vtrux__wican_pro.
   vtrux/wican_v3:
     git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
     path: shared/boards/wican_v3
     version: "2026.12.05.2"
+    rules:
+      - if: "target == esp32c3"
+  vtrux/wican_pro:
+    git: https://github.com/nickyivyca/canbus-esp-fw-vtrux.git
+    path: shared/boards/wican_pro
+    version: "2026.12.11"
+    rules:
+      - if: "target == esp32s3"
   # ESP-IDF v5.4.2 exactly (wican_test_images SPEC W6, shared/tools R33).
   idf:
     version: "5.4.2"

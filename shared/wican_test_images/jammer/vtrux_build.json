@@ -1,9 +1,12 @@
 {
   "project": "wican-jammer",
-  "shared_components": ["vtrux/wican_v3"],
+  "shared_components": ["vtrux/wican_v3", "vtrux/wican_pro"],
   "variants": {
-    "jammer": {"WJAM_TEST_STOP": "none"},
-    "stop_a_only": {"WJAM_TEST_STOP": "a_only"},
-    "stop_b_only": {"WJAM_TEST_STOP": "b_only"}
+    "jammer": {"WJAM_BOARD": "wican_v3", "WJAM_TEST_STOP": "none"},
+    "stop_a_only": {"WJAM_BOARD": "wican_v3", "WJAM_TEST_STOP": "a_only"},
+    "stop_b_only": {"WJAM_BOARD": "wican_v3", "WJAM_TEST_STOP": "b_only"},
+    "pro_jammer": {"WJAM_BOARD": "wican_pro", "WJAM_TEST_STOP": "none"},
+    "pro_stop_a_only": {"WJAM_BOARD": "wican_pro", "WJAM_TEST_STOP": "a_only"},
+    "pro_stop_b_only": {"WJAM_BOARD": "wican_pro", "WJAM_TEST_STOP": "b_only"}
   }
 }
