@@ -43,7 +43,7 @@ is implemented, its note is **deleted**, not replaced with a note saying it is
 done.
 
 The device: a MeatPi **WiCAN OBD** (ESP32-C3) on the Vtrux powertrain bus,
-powered from a relay on the Via harness (section 2.1).
+powered from a switched line on the Vtrux harness (section 2.1).
 **It is deliberately not a permanent modification.** It is removable at any
 time by unplugging it, with no other change to the truck, so the vehicle can
 be handed to someone else carrying no modifications at all. Nothing in this
@@ -118,11 +118,14 @@ reverse-it in the same library):
 This is the one place the spec states how the device is powered. Other
 sections refer here.
 
-- **Supply.** 12 V on OBD pin 16, ground on pins 4-5, switched by a relay on
-  the Via harness. The device sits in the exact physical location of the
+- **Supply.** 12 V on OBD pin 16, ground on pins 4-5, from the Vtrux
+  harness's cigarette-lighter power, the line that also powers the head
+  unit's IGN input (*corrected 2026-12-10, user, Q56*). The device sits in
+  the exact physical location of the
   Bluetooth CAN dongle EPRI used to have.
-- **The relay** is driven by an auxiliary power line that turns on when the
-  truck is unlocked. So the device is powered while the truck is **awake** and
+- **The line is on while the truck is awake.** It comes on when the truck
+  wakes and goes off when it sleeps. So the device is powered while the truck
+  is **awake** and
   unpowered while it is **asleep**.
 - **USB is not connected on the truck.** 12 V is the only supply. With HV
   up, the DC-DC holds 12 V at about 14 V.
@@ -131,7 +134,7 @@ sections refer here.
     into INHIBIT (section 7, auto-arm);
   - the latching releases clear only on power loss or a key-on edge (sections
     6 and 7);
-  - the device has no sleep logic of its own, because the relay does that job
+  - the device has no sleep logic of its own, because the switched line does that job
     (section 8);
   - nothing may assume the device is present (preamble).
 
@@ -1079,7 +1082,7 @@ does not start bus-off recovery. A controller
 that has gone bus-off stays off the bus, transmitting, receiving and
 acknowledging nothing, so the device sees no key-on and does not re-arm
 itself. The inhibit stays off until a re-arm or a reboot; on the truck, the
-relay drop at truck sleep reboots it.
+power loss at truck sleep reboots it.
 
 **Self-disarm on receive errors.** A run of 20 consecutive hard (non-timeout)
 receive errors means
@@ -1363,7 +1366,7 @@ switching itself off.
 inside ARMED; the worker stays ARMED until a mode request or row 7.
 
 **The sleep state machine is removed.** Nothing is wanted from it here --
-the relay is its power management (section 2.1). `can_disable()`,
+the switched supply is its power management (section 2.1). `can_disable()`,
 `wifi_network_deinit()` and `esp_light_sleep_start()` are excised from it;
 the task only samples battery voltage for `/check_status`.
 

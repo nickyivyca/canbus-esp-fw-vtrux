@@ -94,6 +94,19 @@ missing.
 ### 2.1 Power on the truck
 - **Basis:** added 2026-10-12 (user). USB not connected on the truck, and
   the DC-DC holding 12 V at about 14 V with HV up: user, 2026-10-09.
+- **The supply line:** corrected 2026-12-10 (user, Q56). In the first
+  parked truck session (autopassive image, 2026-12-10) the device was first
+  wired to a line that stayed on while the truck slept: its uptime ran on
+  through two sleeps, and with no other node on the bus it retried one diag
+  page for 67 s and for about 6 min. The user moved it to the harness's
+  cigarette-lighter power, the line of the head unit's IGN input, as first
+  planned. On that line (truck session's witness, a listen-only Ixxat):
+  - at 3 cold wakes the device's first diag page came 0.415 s after the
+    truck's first frame;
+  - at 2 sleeps the device's last diag page came 0.40 s and 0.455 s before
+    the truck's last frame, with no retries.
+  Records: reverse-it `projects/vtrux/notes/artifacts/gen-inhibit-truck/`
+  (its README, the 2026-12-10 truck session).
 - **Status:** validated.
 
 ## 3. Modes and ownership of the bus
