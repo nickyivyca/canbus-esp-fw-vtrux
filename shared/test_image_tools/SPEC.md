@@ -14,14 +14,20 @@ the same tools rather than a copy.
   `shared/x2_test_images/tools/` until 2026-12-05 (user). It holds no
   image.
 - **I2. The board comes from the image.** Each image folder's json names
-  its board. The board selects the archive folder, the port and any step
-  the board needs before a flash. Board data lives in this component, one
-  entry per board:
+  the board of each build: one board for the whole folder, or one per
+  variant where the folder builds for more than one board
+  (`shared/wican_test_images` W1). The tools judge a build's board from its
+  project name, and refuse a project name that the json does not map to a
+  board (amended 2026-12-10, user). The board selects the archive folder,
+  the port and any step the board needs before a flash. Board data lives
+  in this component, one entry per board:
   - **X2:** the X2's port, resolved by its USB identifiers
     (`shared/bench` DEVICES-SPEC S1), with the `canx2` detach first, as
     before the move;
-  - **WiCAN:** the WiCAN's port, resolved by its USB identifiers, as
-    `shared/wican_test_images` W9 says.
+  - **WiCAN OBD** (`wican_v3`): its port, resolved by its USB identifiers,
+    as `shared/wican_test_images` W9 says;
+  - **WiCAN Pro** (`wican_pro`): the port of its CH342F bridge, resolved by
+    the CH342F's USB identifiers, as W9 says (2026-12-10, user).
 
   An image with no board, or a board with no entry, is refused before
   anything runs.
