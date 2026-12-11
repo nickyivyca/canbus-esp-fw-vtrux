@@ -65,6 +65,11 @@ exact defect it was written to catch.
       (spec 5.2 item 5, reviewer ruling 2026-11-27). Case 69 kills it
   L2  the same for a gi_on_frame() latch. SURVIVES, as an equivalent mutant:
       the loop top's sched_advance() withdraws a few microseconds later
+  E1-E7 spec 7 trip 6's error events and spec 11's ctr_bad after a stale
+      0x051 (user, 2026-12-10, Q58, Q61, Q62 and Q64): see their entries.
+      Cases 77-81 kill them. gi_err_isr.c, the wrap of the HAL's event read,
+      is not in the shim (no HAL on the host); the harness calls
+      gen_inhibit_err_irq() in its place
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -413,6 +418,35 @@ MUT = {
  "G7_radio_ignored": ("firmware/main/gen_inhibit.c", [(
   "    s_core.boot_writes_pending = !(s_image_settled && s_radio_started);\n",
   "    s_core.boot_writes_pending = !s_image_settled;\n")]),
+ # Spec 7 trip 6's error events and spec 11's ctr_bad (user, 2026-12-10, Q58,
+ # Q61, Q62 and Q64), cases 77-81. E1 chains the window: it is measured from
+ # the latest interrupt, not the event's first (cases 77, 80). E2 drops the
+ # first-good-frame gate (78, 79); E3 keeps it open across a driver start (78,
+ # 79). E4 judges a frame-and-error interrupt's error before its frame (78).
+ # E5 makes "within W" strict (77). E6 hands the core the raw count, not the
+ # events (79, 80). E7 counts a jump after 0x051 was stale (81).
+ "E1_window_chained": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (ev->in_event && (t_us - ev->ev_start_us) <= w_us)\n    {\n        return;\n    }",
+  "    if (ev->in_event && (t_us - ev->ev_start_us) <= w_us)\n    {\n        ev->ev_start_us = t_us;\n        return;\n    }")]),
+ "E2_no_first_frame_gate": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (!ev->gate_open)\n    {\n        ev->dropped++;",
+  "    if (0)\n    {\n        ev->dropped++;")]),
+ "E3_gate_kept_at_start": ("firmware/main/gen_inhibit_core.c", [(
+  "    ev->gate_open = false;\n    ev->in_event  = false;",
+  "    ev->in_event  = false;")]),
+ "E4_error_before_frame": ("firmware/main/gen_inhibit_core.c", [
+  ("    if (rx_frame)\n    {\n        ev->gate_open = true;\n    }\n    if (!bus_error)\n    {\n        return;\n    }",
+   "    if (!bus_error)\n    {\n        ev->gate_open = ev->gate_open || rx_frame;\n        return;\n    }"),
+  ("    if (!ev->gate_open)\n    {\n        ev->dropped++;\n        return;",
+   "    if (!ev->gate_open)\n    {\n        ev->dropped++;\n        ev->gate_open = rx_frame;\n        return;")]),
+ "E5_window_strict": ("firmware/main/gen_inhibit_core.c", [(
+  "(t_us - ev->ev_start_us) <= w_us)", "(t_us - ev->ev_start_us) < w_us)")]),
+ "E6_raw_count_to_core": ("firmware/main/gen_inhibit.c", [(
+  "        b->bus_error_count = errev_since_install();",
+  "        b->bus_error_count = st.bus_errors - s_at_install.bus_errors;")]),
+ "E7_ctr_jump_after_stale": ("firmware/main/gen_inhibit_core.c", [(
+  "            else if (!stale_051)                       st->ctr_steps_bad++;",
+  "            else                                       st->ctr_steps_bad++;")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both

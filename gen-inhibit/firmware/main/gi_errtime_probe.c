@@ -4,6 +4,7 @@
  * the error code capture is read without changing the count.
  */
 #include "gi_errtime_probe.h"
+#include "gen_inhibit.h"     /* gen_inhibit_err_irq(), trip 6's events */
 
 #include <inttypes.h>
 #include <stdbool.h>
@@ -203,6 +204,10 @@ uint32_t __wrap_twai_hal_get_events(twai_hal_context_t *hal_ctx)
             s_await_rx = false;
         }
         portEXIT_CRITICAL_ISR(&s_mux);
+        /* Trip 6's error events, as gi_err_isr.c feeds them in a shipping
+         * build (spec 7); that file's wrap is not built with this one. */
+        gen_inhibit_err_irq((events & TWAI_HAL_EVENT_RX_BUFF_FRAME) != 0,
+                            (events & TWAI_HAL_EVENT_BUS_ERR) != 0, now);
     }
     return events;
 }

@@ -40,7 +40,9 @@
  *
  * HOW ECC IS READ WITHOUT CHANGING THE COUNT. The link wraps
  * twai_hal_get_events() (-Wl,--wrap), and the wrapper is a copy of the v5.4.2
- * function that keeps the value of the HAL's own ECC read. The ESP32-C3 TRM's
+ * function that keeps the value of the HAL's own ECC read. It also feeds
+ * trip 6's error events (gen_inhibit_err_irq()), as gi_err_isr.c's wrap does
+ * in every other build, so trip 6 counts as in the shipping build. The ESP32-C3 TRM's
  * TWAI chapter says the register records nothing new until a CPU read clears
  * it, and it resets to 0, so only that read sees the capture (B6 session 1,
  * 2026-10-20: a later read saw 0x00 in every row). The copy makes the same

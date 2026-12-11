@@ -9,7 +9,7 @@
 # Those, vtrux/debug_logs and the board all come from main's
 # idf_component.yml; a managed dependency of main is one of its requirements
 # without being listed below.
-set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_diag_table.c" "gi_sched.c" "gi_wican.c")
+set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_diag_table.c" "gi_sched.c" "gi_wican.c" "gi_err_isr.c")
 
 # ERROR-TIMING MEASUREMENT BUILD (spec 7 trip 6's W; user, 2026-12-10, Q58).
 #
@@ -19,7 +19,9 @@ set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_diag_table.c" "gi_sch
 # and the time of each driver start and of the first frame received after
 # it; read on GET /gi_errtime, never on CAN (gi_errtime_probe.h). The source
 # is added to the component only here, so a build without the switch cannot
-# link it. The link wraps twai_hal_get_events() and twai_start() (below).
+# link it. Its copy of twai_hal_get_events() takes the place of
+# gi_err_isr.c's wrap (below), and the link also wraps twai_start() and
+# twai_get_status_info().
 #
 # Never flash a build configured this way to the truck.
 if(GI_INSTRUMENT_ERRTIME)
@@ -95,17 +97,26 @@ if(GI_INSTRUMENT_ABORTWIN)
     message(STATUS "gen_inhibit: ABORT WINDOW counters ENABLED (measurement build)")
 endif()
 
-# The error-timing probe, above. twai.c's call to twai_hal_get_events() and
-# twai_port.c's calls to twai_start() and twai_get_status_info() are each in
-# another object file from the definition, so --wrap redirects them to
-# gi_errtime_probe.c. The twai_hal_get_events() wrapper does not call the
-# real function: it is a pinned copy of it (gi_errtime_probe.c says why). The
-# other two call the real one first.
+# SPEC 7 TRIP 6'S ERROR EVENTS, in every build (user, 2026-12-10, Q58, Q61
+# and Q64). twai.c's call to twai_hal_get_events() is in another object file
+# from the definition, so --wrap redirects it to gi_err_isr.c, which calls the
+# real function and hands each interrupt's events and time to the trip's
+# grouping; in the errtime builds, to the probe's copy instead. The `-u`
+# pulls the wrap's object out of this component's archive: nothing else in
+# gi_err_isr.c is called, and the linker reads the archive before the driver
+# asks for the symbol.
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+    "-Wl,--wrap=twai_hal_get_events" "-u __wrap_twai_hal_get_events")
+
+# The error-timing probe, above. twai_port.c's calls to twai_start() and
+# twai_get_status_info() are in another object file from the definition, so
+# --wrap redirects them to gi_errtime_probe.c, which calls the real one
+# first. Its twai_hal_get_events() wrapper does not call the real function:
+# it is a pinned copy of it (gi_errtime_probe.c says why).
 if(GI_INSTRUMENT_ERRTIME)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE GI_INSTRUMENT_ERRTIME=1)
     target_link_libraries(${COMPONENT_LIB} INTERFACE
-        "-Wl,--wrap=twai_hal_get_events" "-Wl,--wrap=twai_start"
-        "-Wl,--wrap=twai_get_status_info")
+        "-Wl,--wrap=twai_start" "-Wl,--wrap=twai_get_status_info")
     message(STATUS "gen_inhibit: ERROR TIMING probe ENABLED (measurement build) -- "
                    "twai_hal_get_events(), twai_start() and "
                    "twai_get_status_info() are wrapped and /gi_errtime is "
