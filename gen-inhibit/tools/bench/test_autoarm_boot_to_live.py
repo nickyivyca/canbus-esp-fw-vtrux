@@ -338,6 +338,37 @@ def main():
          and A.capture_load(one)["peak"] == round(111 / 50000.0, 3)),
         ("capture_load: no frames -> None", A.capture_load([]) is None),
     ]
+    # 2026-12-10 (gen-inhibit reviewer, E2): the page read keeps trip 6's counters (spec 11:
+    # drv.bus_error, drv.rec, drv.tec, drv.state; err_n, err_age_ms, err_burst at the top);
+    # every value distinct, so a field read from the wrong key or the wrong level shows
+    page = {"uptime_ms": 4321, "mode": 4, "inhibit_live": False, "arm_block": 9, "reset_reason": "POWERON",
+            "abort_reason": "", "skips_late": 0, "skips_withdrawn": 0, "err_n": 7, "err_age_ms": 3900,
+            "err_burst": True, "bus_error": 999, "rec": 998,
+            "drv": {"rx_missed": 1, "rx_overrun": 2, "bus_error": 12, "rec": 5, "tec": 6, "state": "running",
+                    "err_n": 997}}
+    row = A.read_row(100.0, page)
+    fre = A.first_read_errors([row, A.read_row(100.2, dict(page, uptime_ms=4521, err_n=8))])
+    nodrv = A.read_row(100.0, dict(page, drv=None))
+    try:                            # a raise is this check failing, not the test crashing
+        old = A.first_read_errors([(100.0, 4321, 4, False, 9, "POWERON", "", 0, 0, 1, 2)])
+    except Exception:               # noqa: BLE001
+        old = None
+    checks += [
+        ("read_row: indices 0-10 keep their meaning",
+         row[:11] == (100.0, 4321, 4, False, 9, "POWERON", "", 0, 0, 1, 2)),
+        ("read_row: 11 drv.bus_error, 12 err_n, 13 err_age_ms, 14 drv.rec, 15 err_burst, 16 drv.tec, 17 drv.state",
+         row[11:] == (12, 7, 3900, 5, True, 6, "running")),
+        ("read_row: drv null (no driver) -> its fields None, the page's own kept",
+         nodrv[9:12] == (None, None, None) and nodrv[14] is None and nodrv[16:] == (None, None)
+         and nodrv[12] == 7 and nodrv[15] is True),
+        ("first_read_errors: the earliest read, by name",
+         fre == {"uptime_ms": 4321, "abort_reason": "", "bus_error": 12, "err_n": 7, "err_age_ms": 3900,
+                 "rec": 5, "err_burst": True, "tec": 6, "state": "running"}),
+        ("first_read_errors: no read -> None", A.first_read_errors([]) is None),
+        ("first_read_errors: a row from before 2026-12-10 -> the counters None",
+         old is not None and old["uptime_ms"] == 4321
+         and all(old[k] is None for k in ("bus_error", "err_n", "err_age_ms", "rec", "err_burst", "tec", "state"))),
+    ]
     fails = []
     for label, ok in checks:
         print("  %-4s %s" % ("ok" if ok else "FAIL", label))
@@ -348,6 +379,15 @@ def main():
 
 
 MUTANTS = [
+    # 2026-12-10 (E2): trip 6's counters in the page read
+    ("read_row: bus_error from the page's top", 'drv.get("rx_overrun"), drv.get("bus_error"), p.get("err_n")',
+     'drv.get("rx_overrun"), p.get("bus_error"), p.get("err_n")'),
+    ("read_row: err_n from drv", 'drv.get("bus_error"), p.get("err_n"), p.get("err_age_ms")',
+     'drv.get("bus_error"), drv.get("err_n"), p.get("err_age_ms")'),
+    ("read_row: rec from the page's top", 'drv.get("rec"), p.get("err_burst")', 'p.get("rec"), p.get("err_burst")'),
+    ("read_row: err_burst dropped", 'drv.get("rec"), p.get("err_burst")', 'drv.get("rec"), None'),
+    ("first_read_errors: the last read", "    r = reads_after[0]\n", "    r = reads_after[-1]\n"),
+    ("first_read_errors: an old row raises", "out[name] = r[i] if len(r) > i else None", "out[name] = r[i]"),
     ("no 0x411 since the marker", "return self.marker and self.since and self.closed",
      "return self.marker and self.closed"),
     ("the marker never clears", "if self.marker and ((self.t440 is not None and t - self.t440 > FRESH_S)",
@@ -381,8 +421,8 @@ MUTANTS = [
      "win = [(round(a - keyon_wire, 4), round(b - keyon_wire, 4)) for a, b in win]",
      "win = [(round(a, 4), round(b, 4)) for a, b in win]"),
     ("wire_restart: the verdict without the windows",
-     "restart_verdict(golive, live_rel, win, held, req, boot_rel, end)",
-     "restart_verdict(golive, live_rel, [], held, req, boot_rel, end)"),
+     "restart_verdict(golive, live_rel, win, held, req, boot_rel, end, wake)",
+     "restart_verdict(golive, live_rel, [], held, req, boot_rel, end, wake)"),
     ("wire_restart: the wrong request", "req = round(cmds[q] - keyon_wire, 4) if q is not None else None",
      "req = round(cmds[0] - keyon_wire, 4) if q is not None else None"),
     ("wire_restart: the end at the first frame", "end = round(sent_wire[-1][0] - keyon_wire, 4)",
