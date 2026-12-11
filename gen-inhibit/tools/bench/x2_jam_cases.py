@@ -276,7 +276,48 @@ def threshold_refusal(a):
         return "--stop-over-counts needs --ecc: the over-counts are read from each arm's /gi_ecc page"
     if so is not None and so < 1:
         return "--stop-over-counts %d is below 1" % so
+    if getattr(a, "resend_short", 0) < 0:
+        return "--resend-short %d is below 0" % a.resend_short
     return None
+
+
+SHORT_WHY = "delivery was not one error frame per pulse"
+
+
+def short_delivery(j):
+    """True when judge_threshold's verdict is the short delivery the gen-inhibit reviewer ruled
+    on (B6 ruling (b), 2026-12-11): INCONCLUSIVE on delivery, with fewer groups of error frames
+    than pulses and one error frame in each group. Runs 86c8 and c827 (2026-12-11): the jammer
+    reported every pulse complete, and the witness saw one error frame fewer. A pulse with more
+    than one error frame is not short, and stays INCONCLUSIVE."""
+    pp = (j or {}).get("per_pulse") or {}
+    counts = pp.get("per_pulse") or []
+    return ((j or {}).get("verdict") == "INCONCLUSIVE" and (j or {}).get("why") == SHORT_WHY
+            and pp.get("commanded") is not None and len(counts) < pp["commanded"]
+            and all(c == 1 for c in counts))
+
+
+def short_latch(arm):
+    """(reason, seconds after the pulses' start) of the first latch the page showed in a short
+    arm, or (None, None). The judge reads no latch on a short arm; it is recorded so a latch on
+    a short delivery is not lost when the arm is re-sent."""
+    p0 = arm["phases"].get("pulses_start")
+    lat = next(((t, s) for t, s in arm.get("samples") or [] if p0 is not None and t >= p0
+                and s is not None and s.get("abort_latched")), None)
+    return (None, None) if lat is None else (lat[1].get("abort_reason"), round(lat[0] - p0, 3))
+
+
+def short_line(k, arm, tries):
+    """The printed line of a short arm that is re-sent. It starts "short arm", so the suite's
+    B6 judge (suite_judges.jam_arms, ^arm) does not count it as an arm. A short arm with no
+    re-send left is the slot's judged arm, printed as an arm (INCONCLUSIVE)."""
+    j = arm["judge"]
+    pp = j.get("per_pulse") or {}
+    why, at = short_latch(arm)
+    return ("short arm %d try %d (replay %s/s): SHORT %d of %d pulses delivered | per pulse %s | bus_error deltas %s | "
+            "latch %s %s | re-sent" % (
+                k, tries, arm.get("replay_0x051_per_s_device_off"), len(pp.get("per_pulse") or []), pp.get("commanded"),
+                pp.get("per_pulse"), pp.get("bus_error_delta_per_pulse"), why, at))
 
 
 def ecc_gate_stop(e):
@@ -1222,7 +1263,14 @@ def case_threshold(a, rec, con, wit):
     rec["lead_s"] = a.lead_s
     rec["wican_reset_before_each_arm"] = bool(a.reset_wican)
     rec["arms"] = []
-    for k in range(a.arms):
+    # A short arm is re-sent in its own slot up to --resend-short times (gen-inhibit reviewer, B6
+    # ruling (b), 2026-12-11): it goes to rec["short_arms"], never into rec["arms"], so only fully
+    # delivered arms are judged. The slot's judged arm records how many short tries came before it.
+    resend = getattr(a, "resend_short", 0) or 0
+    rec["resend_short"] = resend
+    rec["short_arms"] = []
+    k, tries = 0, 0
+    while k < a.arms:
         pre_reset = reset_wican_to_off() if a.reset_wican else None
         if pre_reset is not None and not pre_reset["ok"]:
             arm = {"k": k, "wican_reset_before": pre_reset,
@@ -1230,6 +1278,7 @@ def case_threshold(a, rec, con, wit):
                              "why": "not armed: the reset before it was not shown (%s)" % pre_reset["why"]}}
             rec["arms"].append(arm)
             print("arm %d: INCONCLUSIVE %s" % (k, arm["judge"]["why"]))
+            k, tries = k + 1, 0
             continue
 
         def body(arm, ph, tl):
@@ -1273,11 +1322,23 @@ def case_threshold(a, rec, con, wit):
             if a.ecc:
                 arm["ecc_page"], arm["ecc"] = ecc_entry(LF.dev_get, pe, iv, jf)
         j = arm["judge"]
-        print("arm %d (replay %s/s): %s %s | per pulse %s | bus_error deltas %s | max in window %s | latch %s %s" % (
+        if short_delivery(j) and tries < resend:
+            rec["arms"].pop()
+            tries += 1
+            arm["short_try"] = tries
+            arm["short_latch"] = list(short_latch(arm))
+            rec["short_arms"].append(arm)
+            print(short_line(k, arm, tries))
+            time.sleep(3.0)
+            continue
+        if tries:
+            arm["after_short_tries"] = tries
+        print("arm %d (replay %s/s): %s %s | per pulse %s | bus_error deltas %s | max in window %s | latch %s %s%s" % (
             k, arm.get("replay_0x051_per_s_device_off"), j.get("verdict"), j.get("why"),
             (j.get("per_pulse") or {}).get("per_pulse"),
             (j.get("per_pulse") or {}).get("bus_error_delta_per_pulse"),
-            j.get("max_in_window"), j.get("latched_reason"), j.get("latched_seen_rel_pulses_s")))
+            j.get("max_in_window"), j.get("latched_reason"), j.get("latched_seen_rel_pulses_s"),
+            " | re-sent after %d short" % tries if tries else ""))
         if a.judge_first and arm.get("all_pulses"):
             print("  all %d pulses: per pulse %s | bus_error deltas %s" % (
                 a.n, arm["all_pulses"]["per_pulse"], arm["all_pulses"]["bus_error_delta_per_pulse"]))
@@ -1305,6 +1366,9 @@ def case_threshold(a, rec, con, wit):
                 print("STOPPED %s" % why)
                 break
         time.sleep(3.0)
+        k, tries = k + 1, 0
+    if resend:
+        print("short arms re-sent in this call: %d" % len(rec["short_arms"]))
     if getattr(a, "stop_over_counts", None) is not None:
         rec["over_count_pulses"] = sum(len((x.get("ecc") or {}).get("overcounts") or []) for x in rec["arms"])
         print("over-count pulses in this call: %d" % rec["over_count_pulses"])
@@ -1751,6 +1815,11 @@ def build_parser():
     ap.add_argument("--stop-over-counts", type=int, default=None,
                     help="threshold: stop at the end of the arm where this call's over-count pulses "
                          "(from each arm's /gi_ecc summary) reach N; exit 4. Needs --ecc")
+    ap.add_argument("--resend-short", type=int, default=0,
+                    help="threshold: re-send an arm whose delivery fell short (fewer error frames "
+                         "than pulses, one per group) up to N times; the short arm is recorded and "
+                         "printed as a 'short arm' line, never judged (gen-inhibit reviewer, B6 ruling (b), "
+                         "2026-12-11)")
     ap.add_argument("--want-sha", default=None,
                     help="refuse unless the WiCAN's /gen_inhibit elf_sha256 is this")
     ap.add_argument("--no-wican-console", action="store_true",
