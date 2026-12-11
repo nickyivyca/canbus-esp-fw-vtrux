@@ -1135,8 +1135,10 @@ running-generator regime.
 - **Trip 6 counts error events, not interrupts** (*added 2026-12-10, user,
   Q58 and Q61*). An error event starts at an error interrupt. Every error
   interrupt within W after that start belongs to the same event. The next
-  interrupt after W starts a new event. Times are the recorded times above.
-  W is set from the bench measurement of the interrupt timing (planned:
+  interrupt after W starts a new event. The grouping uses the interrupt
+  times. Each event is then recorded at the time of the worker pass that
+  sees it, as above, for the 10 s window and the recency test (*corrected
+  2026-12-10, user, Q64*). W is set from the bench measurement of the interrupt timing (planned:
   1 ms). A continuous error storm still counts about one event per W, so it
   trips at once. "Error frame" in this section means one error event.
 - **No count before the controller has received a frame** (*added
