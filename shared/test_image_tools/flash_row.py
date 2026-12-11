@@ -15,9 +15,13 @@ flash_row.py, for X2 images only (user, 2026-12-05).
 IMAGE is the image's folder: <component>/<image> under shared/ (e.g.
 wican_test_images/jammer), or a bare image name, which is an X2 image
 (x2_test_images/<image>: slcan_spi, slcan_can1, jammer), as before the move.
-The board is the one the image's json names; boards.json gives its
-component, which must be the folder's. An image with no board, or a board
-with no entry, is refused before anything runs (I2). BUILD is the app's
+The board is the build's: the image's json maps the row's project name to
+a variant and its board (the folder's, or the variant's own where the
+folder builds for more than one board; I2, amended 2026-12-10). A project
+name the json does not map, or a row whose variant is not that name's, is
+refused. boards.json gives each board's component, which must be the
+folder's. An image with no board, or a board with no entry, is refused
+before anything runs (I2). BUILD is the app's
 SHA-256 as archive.py names its build folder: at least its first 16 hex
 digits (the folder name), or all 64. The rows are read from
 <archive>/manifest.jsonl, the archive being
@@ -78,6 +82,10 @@ Steps 4, 6 and 7 are the board's (boards.json):
             interposer's setting names); the flasher gets the settings with
             esptool's port, device and chip taken out, so nothing of the
             X2's can reach the WiCAN's flash (W9); step 6 does not run.
+  wican_pro as wican_v3, at the same keys, for the port of the Pro's
+            CH342F bridge (I2, W9); its chip is esp32s3, so the flasher's
+            chip check refuses an OBD on the Pro's settings and the
+            reverse.
 
 Every step's result goes to DIR/flash_row.json beside the flasher's own
 logs; DIR must not exist yet, and must be outside the checkout this tool
@@ -465,17 +473,20 @@ def run(image, build, settings, role, logdir, dev=False, check_only=False,
         if not os.path.isdir(folder):
             raise Refused("this checkout has no image %s (%s)" % (image, folder))
         data = check_image.load_data(folder)
-        board = check_image.board_of(data)
         if data.get("image") != name:
             raise Refused("%s's json names image %r" % (folder, data.get("image")))
-        if board["component"] != component:
-            raise Refused("%s's json names board %s, whose images are in %s, "
-                          "not %s" % (folder, data["board"], board["component"],
-                                      component))
-        res["board"] = data["board"]
+        boards = check_image.load_boards()
+        for bname in check_image.boards_of(data):
+            if boards[bname]["component"] != component:
+                raise Refused("%s's json names board %s, whose images are in "
+                              "%s, not %s" % (folder, bname,
+                                              boards[bname]["component"],
+                                              component))
         if archive_dir is None:
             try:
-                archive_dir = archive.archive_root(name, board)
+                # one component for all of a folder's boards (load_data)
+                archive_dir = archive.archive_root(
+                    name, boards[check_image.boards_of(data)[0]])
             except archive.Refused as e:
                 raise Refused(str(e))
         res["archive"] = archive_dir
@@ -485,19 +496,29 @@ def run(image, build, settings, role, logdir, dev=False, check_only=False,
             "image", "variant", "project_name", "folder", "app_sha256",
             "image_hash", "code_hash", "shared_tag", "shared_commit",
             "version", "pinnable")}, manifest_lines=lines, pinnable=pinnable)
-        files = check_files(row, archive_dir, data.get("chip"))
+        # I2: the build's board from its project name, never from its row's
+        # variant alone; a row whose variant is not that name's is refused
+        variant, bname = check_image.board_for_project(data, row.get("project_name"))
+        if row.get("variant") != variant:
+            raise Refused("manifest row variant %r, but its project name %r is "
+                          "variant %s's" % (row.get("variant"),
+                                            row.get("project_name"), variant))
+        board = boards[bname]
+        res["board"] = bname
+        build_chip = check_image.chip_of(data, variant)
+        files = check_files(row, archive_dir, build_chip)
         res["files"] = [["0x%x" % o, os.path.basename(p), m]
                         for o, p, m in files]
         if check_only:
             res.update(ok=True, phase="checked")
             return 0, res
-        chip = want_chip(settings, chip_type(data.get("chip")), board)
+        chip = want_chip(settings, chip_type(build_chip), board)
         device = want_device(settings, board)
         res["holder"] = check_lock(lock_log or BL.default_log(), role)
         for step in board["before_flash"]:
             if step != "detach_canx2":
                 raise Refused("boards.json: board %s has an unknown step %r"
-                              % (data["board"], step))
+                              % (bname, step))
             res["canx2"] = detach_canx2(logdir)
     except DetachFailed as e:
         res.update(canx2=e.rec, ok=False, phase="refused", detail=str(e))

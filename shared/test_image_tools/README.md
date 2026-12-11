@@ -18,12 +18,12 @@ everything board-specific is in `boards.json` (SPEC I2).
 | File | What |
 |---|---|
 | `SPEC.md` | the specification (I1-I8) |
-| `boards.json` | the board data, one entry per board (I2): the board's component (its images' folder and its archive folder), its image json's name, its chip, where the local settings hold its USB IDs and MAC, and the steps before a flash. Today `x2` and `wican_v3` |
-| `check_image.py` | checks one build against its image's json (I4): the image's board first (refused before anything runs if the json names no board, a board with no entry, a json that is not that board's, or a chip that is not the board's), then the image parses, its chip, its variant read from its own `project_name` (exactly one variant's, and the one offered), NOT_FOR_VEHICLE in the name where the image needs it, the banner strings in the `.bin`, the `.elf` hash against the descriptor's, the symbol table (read, non-empty, required symbols), no forbidden symbols, the required config values. Exit 0 PASS, 1 FAIL, 2 REFUSED |
+| `boards.json` | the board data, one entry per board (I2): the board's component (its images' folder and its archive folder), its image json's name, its chip, where the local settings hold its USB IDs and MAC, and the steps before a flash. Today `x2`, `wican_v3` (the WiCAN OBD) and `wican_pro` (the WiCAN Pro, its CH342F bridge's USB IDs at the same setting keys as the OBD's) |
+| `check_image.py` | checks one build against its image's json (I4): the image's board or boards first (refused before anything runs if the json names no board, a board with no entry, a json that is not that board's, a chip that is not the board's, a board for the folder and for a variant both, or boards in more than one component), then the image parses, its board judged from its own `project_name` (I2, amended 2026-12-10) and its chip that board's, its variant read from its own `project_name` (exactly one variant's, and the one offered), NOT_FOR_VEHICLE in the name where the image needs it, the banner strings in the `.bin`, the `.elf` hash against the descriptor's, the symbol table (read, non-empty, required symbols), no forbidden symbols, the required config values. Exit 0 PASS, 1 FAIL, 2 REFUSED |
 | `archive.py` | `build`: the git state, the shared tooling's dev build, the git state again, `check_image.py`, then the files and one appended row in Seafile, in the board's archive folder (I3); `pinnable` only for a pinnable variant built at a shared tag from a clean tree whose version is the tag. Exit 0 archived, 2 refused |
-| `flash_row.py` | flashes one archived build onto its board from its manifest row (I5): the row, every file's size, SHA-256 and MD5, the offsets and the app's descriptor checked against the row first, then the same checkout's shared/bench esptool flasher, to the board's own port, with only the row's files. Exit 0 flashed (or checked), 1 the flash failed, 2 refused, nothing written |
+| `flash_row.py` | flashes one archived build onto its board from its manifest row (I5): the build's board from the row's project name (I2; an unmapped name, or a row whose variant is not that name's, refused), the row, every file's size, SHA-256 and MD5, the offsets and the app's descriptor checked against the row first, then the same checkout's shared/bench esptool flasher, to the board's own port, with only the row's files. Exit 0 flashed (or checked), 1 the flash failed, 2 refused, nothing written |
 | `test_tools.py` | the three tools' tests on stand-in builds (real formats, small), each check shown failing, the flasher driven through a stand-in esptool and the canx2 detach through a stand-in canctl, and each board's path (I8, `test_boards`); under `<worktree>/scratch/test-image-tools-tests/<pid>/`, removed at the end |
-| `mutate.py` | breaks one check at a time (64 mutants, among them the board mutants that send one board's image down the other board's path) and checks `test_tools.py` fails on each |
+| `mutate.py` | breaks one check at a time (77 mutants, among them the board mutants that send one board's image down the other board's path, the OBD's and the Pro's builds of one folder among them) and checks `test_tools.py` fails on each |
 
 The tools import `vtrux_build.image` from the same checkout's
 `shared/tools`, so the image is read as the shared tooling reads it (R1,
@@ -39,9 +39,9 @@ Each image folder holds one: `x2_image.json` in `x2_test_images/<image>/`,
 | Key | What |
 |---|---|
 | `image` | the image folder's name, and the archive folder's |
-| `board` | the board, a `boards.json` key: `x2` or `wican_v3` (I2) |
-| `chip` | the ESP-IDF target the image must be for; must be the board's |
-| `variants` | `{variant: {"project_name", "pinnable"}}`; the variant names are `vtrux_build.json`'s, the project names the image's own (at most 31 characters, the descriptor's limit) |
+| `board` | the folder's board, a `boards.json` key: `x2`, `wican_v3` or `wican_pro` (I2). Left out where the folder builds for more than one board: then each variant names its own |
+| `chip` | the ESP-IDF target the folder's images must be for; must be the board's. Left out with `board` |
+| `variants` | `{variant: {"project_name", "pinnable"}}`, and `"board"` and `"chip"` in each where the folder names no board (I2, amended 2026-12-10: one build per board from one source, wican_test_images W1); the variant names are `vtrux_build.json`'s, the project names the image's own (at most 31 characters, the descriptor's limit). The tools judge a build's board from its project name, and refuse a name the json does not map |
 | `not_for_vehicle` | true: the project name must say NOT_FOR_VEHICLE (x2_test_images SPEC T8, T14; wican_test_images W3) |
 | `required_strings` | strings the `.bin` must hold, e.g. the banner's |
 | `forbidden_symbol_prefixes` | symbols the `.elf` must not have, e.g. the TWAI driver's |
@@ -98,9 +98,12 @@ the board's keys (boards.json):
 |---|---|---|---|
 | `x2` | `esptool.device` | `esptool.chip.mac`, else `x2_mac` | canx2 detached (below) |
 | `wican_v3` | `wican.usb_device` (gen-inhibit's name), else `wican_esptool_device` (the interposer's) | `wican.base_mac`, else `wican_mac` | nothing |
+| `wican_pro` | the same keys, holding the Pro's CH342F bridge's IDs (the settings name the WiCAN the bench carries) | the same keys | nothing |
 
 `esptool.argv` is esptool for every board (e.g. from the ESP-IDF v5.4.2
-python env); the chip type comes from the image's json. A WiCAN flash gets
+python env); the chip type comes from the image's json, for the build's
+board. So a Pro build on settings that name the OBD, or the reverse, meets
+the other chip at the flasher's check and writes nothing. A WiCAN flash gets
 the settings with esptool's `port`, `device` and `chip` taken out, so
 nothing of the X2's reaches it (wican_test_images W9).
 
