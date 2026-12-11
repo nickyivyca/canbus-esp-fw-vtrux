@@ -454,6 +454,71 @@ def first_read_errors(reads_after):
     return out
 
 
+GET_DEADLINE_S = 10.0   # a --get retries this long after its time (the hotspot can be unreadable)
+
+
+def parse_get(text):
+    """--get PATH@S: a GET of PATH on the WiCAN at S s from the replay's first frame (2026-12-10,
+    trip 6's W measurement: /gi_errtime read while the replay still ACKs, before the ring fills
+    with the retries of a bus nobody acknowledges)."""
+    path, sep, at = text.rpartition("@")
+    if not sep or not path.startswith("/"):
+        raise ValueError("--get wants PATH@S with PATH starting /, got %r" % text)
+    return path, float(at)
+
+
+def get_at(due, path, getter, perf=time.perf_counter, sleep=time.sleep, deadline_s=GET_DEADLINE_S):
+    """Wait for perf time `due`, then GET `path` through getter(path) -> (status, body), retrying
+    on an exception until deadline_s after `due`. The body is kept parsed when it is JSON."""
+    while perf() < due:
+        sleep(0.001)
+    out = {"path": path, "attempts": 0, "t_sent": None, "t_done": None, "http_status": None,
+           "answer": None, "body": None, "error": None}
+    while True:
+        out["attempts"] += 1
+        out["t_sent"] = time.time()
+        try:
+            status, body = getter(path)
+        except Exception as e:      # noqa: BLE001  retried; the last one is kept
+            out["error"] = "%s: %s" % (type(e).__name__, str(e)[:120])
+            if perf() - due >= deadline_s:
+                return out
+            sleep(0.5)
+            continue
+        out["t_done"] = time.time()
+        out["http_status"] = status
+        out["error"] = None
+        try:
+            out["answer"] = json.loads(body)
+        except ValueError:
+            out["body"] = body[:2000]
+        return out
+
+
+def gets_summary(gets, got, runs, stamp):
+    """Each --get's answer written beside the record as autoarm_<stamp>_get<k>.json; the record keeps
+    a line per get (a get with no answer before the replay closed has no file)."""
+    out = []
+    for k, (path, at_s) in enumerate(gets):
+        g = got[k]
+        name = None
+        if g is not None:
+            name = "autoarm_%s_get%d.json" % (stamp, k)
+            with open(os.path.join(runs, name), "w", encoding="utf-8") as fh:
+                json.dump(g, fh, indent=1)
+        out.append({"path": path, "at_s": at_s, "file": name,
+                    "http_status": g.get("http_status") if g else None,
+                    "attempts": g.get("attempts") if g else None,
+                    "error": g.get("error") if g else "not answered before the replay closed"})
+    return out
+
+
+def http_get(path, timeout=4.0):
+    import urllib.request
+    with urllib.request.urlopen("http://%s%s" % (PS.HOST, path), timeout=timeout) as r:
+        return r.status, r.read().decode("utf-8", "replace")
+
+
 def reboot_plan(reboot_at, delay=REBOOT_DELAY_S, margin=1.0):
     """Restart timed to a key-on (12.4 auto-arm row, user 2026-10-10). The replay starts
     at its key-on edge, so `reboot_at` is the wanted reset instant in s from the edge
@@ -487,7 +552,14 @@ def main():
     ap.add_argument("--disarm-first", action="store_true")
     ap.add_argument("--expect-no-live", action="store_true")
     ap.add_argument("--power", required=True)
+    ap.add_argument("--get", action="append", default=[], metavar="PATH@S",
+                    help="GET PATH on the WiCAN at S s from the replay's first frame, kept beside the record "
+                         "as autoarm_<stamp>_get<k>.json (repeatable; e.g. /gi_errtime@38)")
     a = ap.parse_args()
+    try:
+        gets = [parse_get(g) for g in a.get]
+    except ValueError as e:
+        ap.error(str(e))
     modes = [m for m in (a.reboot_at, a.power_on_at, a.power_cut_at) if m is not None]
     if len(modes) > 1:
         ap.error("give one of --reboot-at, --power-on-at and --power-cut-at")
@@ -661,6 +733,13 @@ def main():
     else:
         base = perf()
     epoch_base = time.time() + (base - perf())
+    got_gets = [None] * len(gets)
+
+    def do_get(k, path, at_s):
+        got_gets[k] = dict(get_at(base + at_s, path, http_get), at_s=at_s)
+    get_ts = [threading.Thread(target=do_get, args=(k, p, s), daemon=True) for k, (p, s) in enumerate(gets)]
+    for t in get_ts:
+        t.start()
     try:
         for k in range(len(msgs)):
             due = base + offs[k]
@@ -682,6 +761,8 @@ def main():
                 send_epoch.append((len(sent_k) - 1, epoch_base + (perf() - base)))
         if ota_t is not None:
             ota_t.join(120)
+        for t in get_ts:            # the PCAN stays open (and ACKs) until every --get has answered
+            t.join(GET_DEADLINE_S + 15)
         time.sleep(1.0)
     finally:
         stop.set()
@@ -805,6 +886,7 @@ def main():
                                 held, rec["restart_from_first_frame_s"]))
         rec["live_inside_closed_window"] = live_in_closed(rec["live_from_first_frame_s"],
                                                           rec["gate_closed_windows_wire_s"] or [])
+    rec["gets"] = gets_summary(gets, got_gets, runs, stamp)
     path = os.path.join(runs, "autoarm_%s.json" % stamp)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(rec, fh, indent=1)

@@ -15,6 +15,7 @@ Since 2026-12-02 (gen-inhibit reviewer, batch item 3) also restart_verdict on th
 (wire_restart).
 """
 import importlib.util
+import json
 import os
 import shutil
 import subprocess
@@ -369,6 +370,63 @@ def main():
          old is not None and old["uptime_ms"] == 4321
          and all(old[k] is None for k in ("bus_error", "err_n", "err_age_ms", "rec", "err_burst", "tec", "state"))),
     ]
+    # 2026-12-10 (trip 6's W measurement): --get PATH@S, a GET at S s from the replay's first frame
+    def bad_get(t):
+        try:
+            A.parse_get(t)
+        except ValueError:
+            return True
+        return False
+
+    class Clock:
+        def __init__(self):
+            self.t = 0.0
+
+        def perf(self):
+            return self.t
+
+        def sleep(self, s):
+            self.t += s
+
+    ck = Clock()
+    calls = []
+
+    def flaky(path):
+        calls.append((path, ck.t))
+        if len(calls) < 3:
+            raise OSError("unreachable")
+        return 200, '{"probe":"gi_errtime","isr":[]}'
+    g = A.get_at(5.0, "/gi_errtime", flaky, perf=ck.perf, sleep=ck.sleep)
+    ck2 = Clock()
+    never = A.get_at(1.0, "/x", lambda p: (_ for _ in ()).throw(OSError("down")), perf=ck2.perf, sleep=ck2.sleep,
+                     deadline_s=3.0)
+    ck3 = Clock()
+    text = A.get_at(0.0, "/x", lambda p: (200, "not json"), perf=ck3.perf, sleep=ck3.sleep)
+    d = tempfile.mkdtemp(prefix="ab_get_", dir=gi_paths.scratch("test_autoarm_boot_to_live"))
+    try:
+        summ = A.gets_summary([("/gi_errtime", 38.0), ("/gi_errtime", 70.0)],
+                              [dict(g, at_s=38.0), None], d, "STAMP")
+        files = sorted(os.listdir(d))
+        kp = os.path.join(d, "autoarm_STAMP_get0.json")
+        kept = json.load(open(kp)) if os.path.exists(kp) else {}
+    finally:
+        gi_paths.remove_tree(d)
+    checks += [
+        ("parse_get: PATH@S", A.parse_get("/gi_errtime@38") == ("/gi_errtime", 38.0)
+         and A.parse_get("/a@b@-1.5") == ("/a@b", -1.5)),
+        ("parse_get: no @, no leading /, or no number refused",
+         bad_get("/gi_errtime") and bad_get("gi_errtime@3") and bad_get("/x@soon")),
+        ("get_at: not before its time; retried on an error until it answers",
+         calls[0][1] >= 5.0 and len(calls) == 3 and g["attempts"] == 3 and g["http_status"] == 200
+         and g["error"] is None and g["answer"] == {"probe": "gi_errtime", "isr": []}),
+        ("get_at: never answering gives up past the deadline with the error kept",
+         never["http_status"] is None and never["error"].startswith("OSError") and 3.0 <= ck2.t - 1.0 < 4.0),
+        ("get_at: a body that is not JSON kept as text", text["answer"] is None and text["body"] == "not json"),
+        ("gets_summary: an answered get written beside the record; an unanswered one has no file",
+         files == ["autoarm_STAMP_get0.json"] and kept["answer"] == g["answer"]
+         and summ[0]["file"] == "autoarm_STAMP_get0.json" and summ[0]["http_status"] == 200
+         and summ[1]["file"] is None and summ[1]["error"] == "not answered before the replay closed"),
+    ]
     fails = []
     for label, ok in checks:
         print("  %-4s %s" % ("ok" if ok else "FAIL", label))
@@ -379,6 +437,16 @@ def main():
 
 
 MUTANTS = [
+    # 2026-12-10 (W): --get
+    ("get_at: no wait for its time", "    while perf() < due:\n        sleep(0.001)\n    out = {",
+     "    out = {"),
+    ("get_at: no retry", "            if perf() - due >= deadline_s:\n                return out",
+     "            if True:\n                return out"),
+    ("get_at: retries forever", "            if perf() - due >= deadline_s:\n                return out",
+     "            if perf() - due >= deadline_s * 1000:\n                return out"),
+    ("gets_summary: no file written", "            with open(os.path.join(runs, name), \"w\", encoding=\"utf-8\") as fh:\n                json.dump(g, fh, indent=1)",
+     "            pass"),
+    ("parse_get: a path without / accepted", 'if not sep or not path.startswith("/"):', "if not sep:"),
     # 2026-12-10 (E2): trip 6's counters in the page read
     ("read_row: bus_error from the page's top", 'drv.get("rx_overrun"), drv.get("bus_error"), p.get("err_n")',
      'drv.get("rx_overrun"), p.get("bus_error"), p.get("err_n")'),
