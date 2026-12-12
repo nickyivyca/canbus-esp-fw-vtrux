@@ -1642,6 +1642,19 @@ it) and `response` (RX to probe TX), with bucket edges
 50/100/200/400/800/1600/3200/6400/12800 us. The B5 rolling counter is tracked
 as a cheap check that no frames are being dropped.
 
+**A third histogram, `decide`, times the decision** (*added 2026-12-12,
+user, Q68*).
+- It runs from the receipt of a `0x051` to the end of the decision on that
+  frame.
+- It is updated in INHIBIT and PASSIVE, the modes that run the decision
+  path (3).
+- It has the same bucket edges and the same fields as `rx_gap` and
+  `response`.
+- Its ceiling is set by the full bench run (12.3, "Three layers"; 12.4).
+
+Why: PASSIVE sends no `0x051`, so `response` stays empty there. Without
+`decide`, a PASSIVE truck night cannot show what the decision costs.
+
 **Every received `0x051` updates the counter check and `rx_gap`, including
 the one that triggers a section 7 abort.** The abort is still attributed
 to the frame that triggered it. `ctr_bad` counts real missed counter steps
@@ -2060,8 +2073,74 @@ behaviour (ACK, listen-only, error counters and error frames, bus-off), real
 timing and preemption under WiFi load, the transceiver, the MeatPi
 bootloader's rollback, and the OTA handler against a real client. A change
 that touches none of these -- the core, or shim logic the mock-HAL covers --
-may be flashed to the truck on a green emulation run. A change that touches
+may be flashed to the truck on a green emulation run, and runs one truck
+night in PASSIVE before INHIBIT ("Three layers", below). A change that touches
 any of them needs the matching hardware test below.
+
+**Three layers, and the proof a change needs** (*added 2026-12-12, user,
+Q67, Q68 and Q70*). The timing of the interception does not change once it is
+proven. What the device decides is expected to change. A change needs the
+proof of the highest layer it touches.
+
+- **Layer A, interception.** It is not expected to change once proven on the
+  truck. It holds:
+  - the receive path and its queue depth;
+  - the reactive trail, the transmit scheduler (5.1, 5.2) and the inhibit
+    frame's contents;
+  - the driver's install and teardown (8);
+  - the error-interrupt intake: interrupt time and grouping into events by
+    W (7, trip 6);
+  - trip 7's skip detection;
+  - the build settings that set timing: tick, task priorities, IRAM
+    placement, the ESP-IDF version and the `shared/twai_port` pin;
+  - coexistence with Wi-Fi and HTTP.
+
+  Proof: a full bench run (12.4), then a truck check of answer timing.
+- **Layer B, decision.** It is expected to change. It holds:
+  - the arm gate, the trip rules and their thresholds, the releases (6), the
+    latches, the key logic (7.1) and the modes;
+  - trip 6's "10 within 10 s" and its first-frame rule, and trip 7's
+    "3 within 1 s";
+  - the reported fields, the diag pages and the telemetry.
+
+  Proof: a green emulation run, then one truck night in PASSIVE. On that
+  night, `decide` (11) must stay at or below its ceiling. After that night,
+  the change may run INHIBIT on the truck under the bring-up doc's
+  stand-down rules. It needs no full bench run.
+- **Layer C, platform:** power, boot, OTA, rollback and flash writes. Proof:
+  their hardware rows in 12.4.
+
+**The interface between A and B.**
+- A gives B each received frame with its time, each error event with the
+  time of its first interrupt, and each transmit outcome: on time, skipped
+  or stood down.
+- B gives A one decision per `0x051`, and any telemetry frames.
+
+**How to classify a change.**
+1. If it touches the interface or any layer A item, in any file, it is
+   layer A.
+2. If it touches only layer C items, it is layer C.
+3. Otherwise it is layer B.
+4. If the layer is unclear, the reviewer classifies it.
+
+**The `decide` ceiling.** It is the largest `decide` max of the last full
+bench run that passed on the current layer A. Until `decide` is in the
+image and a full bench run has set its ceiling, a layer B change that adds
+work per `0x051` is layer A. Why: the decision runs between the receipt of a
+`0x051` and the queueing of the answer, so its cost is part of the answer's
+timing.
+
+**What only the truck shows.** Emulation cases are built from the truck's
+records of these:
+- the wire's error rate and pattern;
+- the wake and sleep sequences;
+- the power wiring;
+- a real start sequence;
+- that the inverter obeys our frame;
+- the VCM's reaction, and its DTCs.
+
+Once the last two are proven, a layer B change does not alter them, because
+layer A fixes the frame.
 
 ### 12.4 Required tests
 
@@ -2093,6 +2172,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | error-frame rate trip. One way to test it, not the only one: error frames from a spare adapter at the wrong bit rate, in three regimes (error-active, error-passive, and at the trip threshold), with the device's `state`, TEC and REC, its `bus_error` count and the witness's error-frame count read throughout. The regimes may be split across methods (*user, 2026-10-12*). On the 2026-10-10 bench the wrong bit rate reached only error-passive; error-active and at-threshold were taken with the X2 GPIO jammer (2026-10-09, `VERIFICATION.md` 7) | bench | 7, D4, 14 q8 |
 | **no error frames at a restart** (3; added 2026-10-13, user): a `/system_reboot` and a forced crash, each while live in INHIBIT under replayed traffic, put 0 error frames on the bus per an independent witness, and the restart record shows the step ran. The crash trigger exists only in a test build of the same commit, never in a prod build | bench | 3 |
 | failed transmit, all three forms (not queued, reported failed, late past the next `0x051`) | host mock-HAL | 7, C1 |
+| **The `decide` histogram** (added 2026-12-12, user, Q68): updated for every `0x051` in INHIBIT and PASSIVE and in no other mode, with the `rx_gap` bucket edges. On the bench, every full bench run records its `decide` max, in INHIBIT and in PASSIVE, as the ceiling for layer B changes (12.3) | host + bench | 11, 12.3 |
 | receive-error self-disarm is reported | host mock-HAL | 7, C2a |
 | quiesce: INHIBIT and PASSIVE -> OBSERVE -> back, under traffic | bench + host mock-HAL | 8, D5 |
 | OTA refused (403) while armed in any non-OFF mode; accepted when OFF; `offset > 4000` rejected; arm refused when the bus will not come up | bench (OTA) + host mock-HAL (rest) | 3, 9.3, D6 |

@@ -1471,6 +1471,11 @@ was read as a logger on the truck dropping frames).
 ## 11. Control surface
 
 - **The JSON's additions:** 2026-09-24.
+- **`decide`:** added 2026-12-12 (user, Q68). Before it, PASSIVE reported
+  no decision timing: `response` covers real transmits only. So a PASSIVE
+  truck night could not show the cost of the decision, which runs between
+  the receipt of a `0x051` and the queueing of the answer (`gen_inhibit.c`,
+  `gi_on_frame()` in the worker).
 - **The counter check on the aborting frame:** changed 2026-09-26 (user).
   The TX_LATE path used to return before this bookkeeping, so the next
   `0x051` failed the +1 test and `ctr_bad` reported a dropped frame that
@@ -1634,6 +1639,18 @@ was read as a logger on the truck dropping frames).
   SLCAN command switch the same, user, 2026-10-29. What a build option is:
   added 2026-10-13 (user).
 - **Item 5:** section 5.2, 2026-09-27.
+- **Three layers:** added 2026-12-12. The user asked for the line between
+  interception timing and decision logic, after the first truck night
+  (2026-12-11): "The timing characteristics of the inverter command
+  interception are going to stay the same, while what is done with it
+  could change over time." The split and the classify rule: user, Q67. The
+  tier for layer B, emulation then one PASSIVE truck night: user, Q70. The
+  `decide` ceiling: user, Q68. The rule that a layer B change adding work
+  per `0x051` is layer A until the ceiling exists: the reviewer's, accepted
+  by the user with Q67 and Q70 (2026-12-12). The truck-only list comes from
+  night 1 (`gen-inhibit-truck-bringup.md`, section 1): every finding of that
+  night was a decision input or power. Interception was not exercised on the
+  truck that night: no RESPOND and no transmit.
 - **Status:** validated.
 
 ### 12.4 Required tests
