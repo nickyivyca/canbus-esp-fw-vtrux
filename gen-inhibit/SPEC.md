@@ -2135,29 +2135,14 @@ one is implemented, delete its entry -- do not replace it with a note saying it
 is done.
 
 **Known to differ from spec 7, trip 6's count** (*added 2026-10-21, user;
-tracker B6*). Trip 6 counts the controller's bus-error interrupts, and these
-do not always match error frames on the bus:
+tracker B6; cut 2026-12-11, user, Q71*). Trip 6 counts the controller's
+bus-error interrupts, grouped into events (7), and these do not always
+match error frames on the bus:
 
-- **One error frame can count as several.** On the bench (B6, jammer pulses
-  1 s apart), 7 of 1,891 pulses were counted 7-12 times each, against one
-  error frame on the witness: 4 of 679 at 10-12 on builds before the port,
-  and 3 of 1,212 at 7-8 on the measurement build. So trip 6 can latch after
-  1-2 real error frames, and the device then stands down until a key-on.
-- **An error frame can go uncounted:** 1 of 1,212 on the measurement build.
-  That delays trip 6 by one error frame.
-- Why the controller sometimes counts one error frame several times is not
-  shown (tracker B6 hypothesis).
-- **A single wire error on the truck can count 10-12 times** (*corrected
-  2026-12-10, user, Q59; replaces Q48's "A realistic wire fault counts
-  once"*). With the generator running, a reporting adapter on the truck's
-  bus recorded single errors on the wire. The device counted most of them
-  once. It counted some 10-12 times: three of four CRC errors and one form
-  error. Two such errors each took trip 6's count past 10 within one
-  minute. The B6 jammer's multi-count is the same effect. Trip 6 is to
-  count error interrupts that come close together as one error event; the
-  bench measures the interrupt timing before the spec states the rule (7,
-  13). *Stated 2026-12-11 (user, Q65):* section 7 groups the interrupts
-  within 200 us of an event's first interrupt into one event.
+- **An error frame can go uncounted:** 1 of 1,212 on the bench's
+  measurement build. That delays trip 6 by one error frame.
+- Why the controller sometimes raises several interrupts for one error
+  frame is not shown (tracker B6 hypothesis).
 
 **Mode 3 is bench-only until the hardware test suite has been run against the
 build that will fly.** Transmitting a real `0x051` onto a live powertrain bus
@@ -2269,7 +2254,7 @@ Nothing here binds an implementation.
    (2026-10-21). On the truck on 2026-12-10, the device counted errors with
    the engine off and with it running: about 8.6/s just after a run, about
    2.8/s running, and about none in key cycles before any run. Some single
-   wire errors counted 10-12 times (13). (*Corrected 2026-12-10, user,
+   wire errors counted 10-12 times (VALIDATION 7). (*Corrected 2026-12-10, user,
    Q60.*)
 7. **What the ECM stores after a blocked start.** Not yet read. The MIL
    did not illuminate and the VCM never raised a fault, but DTCs have not been

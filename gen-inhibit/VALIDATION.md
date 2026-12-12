@@ -996,10 +996,11 @@ stop mid-drive for no observed reason.
   once. At +1.66 %, about 18,900 error frames per arm, and no window where
   the count exceeded the witness. Trip 6 in PASSIVE latched 6.2-6.3 s after
   the first error frame at +1.05 %, and 0.135-0.230 s at +1.66 %. The
-  multi-count of spec 13 is seen only with the B6 jammer's full short. A
-  rare multi-count on a realistic fault is not excluded at the jammer's
-  rate (7 in 1,891). Not a `VERIFICATION.md` entry: the run was a
-  characterisation, with no pass condition.
+  multi-count ("One error frame counted as several", below) is seen only
+  with the B6 jammer's full short. A rare multi-count on a realistic
+  fault is not excluded at the jammer's rate (7 in 1,891). Not a
+  `VERIFICATION.md` entry: the run was a characterisation, with no pass
+  condition.
   - **Corrected 2026-12-10 (user, Q59).** The Q29 result stands for that
     fault, a node at the wrong bit timing, which counts once. It does not
     stand for the truck's own wire errors. In the first parked truck
@@ -1027,11 +1028,28 @@ stop mid-drive for no observed reason.
   not separate the rate. In the first parked truck session (2026-12-10) the
   device's own count was about 2.8/s with the engine running, about 8.6/s
   just after a run, and about none in key cycles before any run, with some
-  single wire errors counted 10-12 times (spec 13). The threshold is
+  single wire errors counted 10-12 times ("One error frame counted as
+  several", below). The threshold is
   re-based on the bench's interrupt-timing measurement and the truck's own
   counts when trip 6's count is changed (user, 2026-12-10, Q58).
+- **One error frame counted as several** (*moved from spec 13, 2026-12-11,
+  user, Q71*). Spec 7's event grouping resolves it, and spec 13 keeps only
+  the uncounted error frame and the unknown cause.
+  - On the bench (B6, jammer pulses 1 s apart), 7 of 1,891 pulses were
+    counted 7-12 times each, against one error frame on the witness: 4 of
+    679 at 10-12 on builds before the port, and 3 of 1,212 at 7-8 on the
+    measurement build. Trip 6 could then latch after 1-2 real error
+    frames.
+  - On the truck (Q59, 2026-12-10), single wire errors counted 10-12
+    times: three of four CRC errors and one form error. Two such errors
+    each took trip 6's count past 10 within one minute. Basis: "Trip 6's
+    count on a realistic fault" above, corrected 2026-12-10.
+  - With events, B6 passes 10 of 10 arms on `d4712768` (run dbfc,
+    `VERIFICATION.md` 12.4). In the two earlier runs on that code, one
+    pulse raised 3 or 4 interrupts in 2 of the 18 fully delivered arms, and
+    trip 6 still latched at the 10th error frame.
 - **Error events and the first good frame:** user, 2026-12-10 (Q58 plan,
-  Q61 text). The truck session's normal-mode witness (spec 13) showed single
+  Q61 text). The truck session's normal-mode witness (Q59, above) showed single
   wire errors counted 10-12 times, and cold wake 3 latched trip 6 at go-live
   from 10 counts in the first 0.4 s after the controller started, with the
   key already on. An event is measured from its first interrupt, not its
