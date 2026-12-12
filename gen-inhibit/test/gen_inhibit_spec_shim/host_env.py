@@ -26,6 +26,10 @@ PROBE_BUILD_ARGS = ("probe_judge.c ../gen_inhibit_shim/deliver_at_count.c "
 # passes as GEN_INHIBIT_AUTOARM_MODE); its one case is f3_autoarm. One string, so
 # run_spec_shim.py and product_mutants.py build it the same way.
 AUTOARM_ARGS = "-Wno-unused-function -DGEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_INHIBIT"
+# decide_test.c's extra build.sh argument (2026-12-12): the wrap of esp_timer_get_time()
+# through which the case sets the cost of a clock read (its header, "THE CLOCK MODEL").
+# One string, so run_spec_shim.py and product_mutants.py build it the same way.
+DECIDE_BUILD_ARGS = "-Wl,--wrap=esp_timer_get_time"
 
 
 def _gi_paths():
