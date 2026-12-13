@@ -228,6 +228,8 @@ def cases(b):
             ("seq 1 VALID, the other blank", [(1, 2), None], 0, (0, 1, "ota_0", "VALID")),
             ("seq 1 VALID, seq 2 PENDING_VERIFY", [(1, 2), (2, 1)], 0, (1, 2, "ota_1", "PENDING_VERIFY")),
             ("seq 3 VALID over seq 2", [(3, 2), (2, 2)], 0, (0, 3, "ota_0", "VALID")),
+            # the slot comes from the seq, not the sector: seq 2 in sector 0 runs ota_1
+            ("seq 2 in sector 0 over seq 1 in sector 1", [(2, 2), (1, 2)], 0, (0, 2, "ota_1", "VALID")),
             ("seq 2 INVALID is skipped (a rollback)", [(1, 2), (2, 3)], 0, (0, 1, "ota_0", "VALID")),
             ("seq 2 ABORTED is skipped", [(1, 2), (2, 4)], 0, (0, 1, "ota_0", "VALID")),
             ("seq 2 with a bad crc is skipped", [(1, 2), (2, 2, "badcrc")], 0, (0, 1, "ota_0", "VALID")),
