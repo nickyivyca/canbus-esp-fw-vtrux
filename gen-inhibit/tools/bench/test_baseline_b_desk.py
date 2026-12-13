@@ -51,6 +51,8 @@ REJUDGED = {"B5": {"verdict": "PASS", "figures": {
     "B11raw": {"verdict": "VOID", "figures": {
         "posts": 12, "pass": 0, "fail": 0, "error": 0, "void": 12, "witness_not_applicable": 3,
         "window_ms_min": 8.3, "window_ms_max": 37.5, "margin_ms_max": 0.46}}}
+# B19present's fifth file (2026-12-13, spec 6.5, gen-inhibit reviewer Q1), which e3d9437 has not
+FORCE_PRESENT = "GI_FORCE_INHIBIT           PASS  present: ['http_status', 'page_key:force_inhibit']\n"
 fails = []
 oks = 0
 
@@ -140,11 +142,17 @@ def main():
                 check("B21client: each VOID (no page read around a request), 20 of 20 whole 403s",
                       lasts == [[CLIENT_LAST % "multipart"], [CLIENT_LAST % "image"]], lasts)
                 continue
+            if s == "B19present":
+                # e3d9437 ran no forceinh step (2026-12-13, spec 6.5): its row is added to the output
+                with open(os.path.join(out, "B19_present_forceinh.txt"), "w", encoding="utf-8") as f:
+                    f.write(FORCE_PRESENT)
             res = SJ.judge_one(s, out)
             v = [r["verdict"] for r in res]
             fg = {k: x["value"] for r in res for k, x in r["figures"].items()}
             want = dict(idx[s], figures={new_name.get(k, k): x for k, x in idx[s]["figures"].items()})
             want.update(REJUDGED.get(s, {}))
+            if s == "B19present":
+                want["figures"] = dict(want["figures"], GI_FORCE_INHIBIT="PASS")
             check("%s: judged as the index (%s)" % (s, want["verdict"]), v == [want["verdict"]],
                   [(r["verdict"], r["detail"][:120]) for r in res])
             check("%s: every figure is the index's, and no other" % s, fg == want["figures"],
@@ -191,6 +199,22 @@ def main():
                 shutil.copy(os.path.join(bench, "B19_present_%s.txt" % t), three)
             rc, log = desk("B19present", [three] * 4, os.path.join(tmp, "b19three_out"))
             check("B19present: three of the four files exits 2", rc == 2, (rc, log[-200:]))
+            # the fifth folder, forceinh (2026-12-13, spec 6.5): e3d9437 has no forceinh file, so one is made
+            five = os.path.join(tmp, "b19five")
+            os.makedirs(five)
+            for t in ("rt", "txabort", "abortwin", "rxq"):
+                shutil.copy(os.path.join(bench, "B19_present_%s.txt" % t), five)
+            rc, log = desk("B19present", [five] * 5, os.path.join(tmp, "b19nofi_out"))
+            check("B19present: five folders, no forceinh file, exits 2", rc == 2, (rc, log[-200:]))
+            with open(os.path.join(five, "B19_present_forceinh.txt"), "w", encoding="utf-8") as f:
+                f.write(FORCE_PRESENT)
+            out = os.path.join(tmp, "b19five_out")
+            rc, log = desk("B19present", [five] * 5, out)
+            check("B19present: five folders copies the five files", rc == 0 and written(out) == sorted(
+                "B19_present_%s.txt" % t for t in ("rt", "txabort", "abortwin", "rxq", "forceinh")),
+                (rc, written(out), log[-200:]))
+            rc, log = desk("B19present", [five] * 6, os.path.join(tmp, "b19six_out"))
+            check("B19present: six folders exits 2", rc == 2, (rc, log[-200:]))
         if "B5" in steps:
             # three of the four outputs; then all four with one run's record missing: exit 2,
             # nothing written (every record is found before anything is written)

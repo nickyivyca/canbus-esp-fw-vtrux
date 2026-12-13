@@ -7,7 +7,12 @@
 #
 #   GI_COMMIT=e3d9437 REVERSE_IT_DIR=<reverse-it root> GI_WICAN_SSID=... GI_WICAN_POWER=<how the WiCAN is powered> \
 #     bash baseline_b_otagroup.sh <worktree> <prod build dir> [step ...]
-#   steps: rt txabort abortwin rxq rxq_page prod man   (default: all, in that order)
+#   steps: rt txabort abortwin forceinh forcereplay rxq rxq_page prod man   (default: all, in that order)
+#   forceinh (2026-12-13): B19 present on the forceinh image (GI_FORCE_INHIBIT, spec 6.5)
+#   forcereplay (2026-12-13): spec 12.4 "force-inhibit", bench half, on the board already on forceinh:
+#   the night-1 M-mode slice replayed with INHIBIT armed, force turned on once the page reads key_on and
+#   before the slice's first shift_lever_pos 4 (10.7332 s), then force_replay_judge.py. The step exits
+#   with the replay's exit; the suite reads the judge's verdict from FORCE_judge.json.
 #   rxq_page (2026-10-25, reviewer): B17b on the board already on rxq, --other man. With reproducible
 #   builds (step 0b) a second clean build (_man2, the old step) is byte-identical to _man, so the
 #   rxq image, a different binary, is the control here and in the prod page check.
@@ -26,7 +31,7 @@ DATA=projects/vtrux/notes/artifacts/gen-inhibit   # the SeaDrive half, relative 
 C=${GI_COMMIT:?set GI_COMMIT}
 D=${GI_OUT:-$DATA/runs/baseline_$C/bench}   # GI_OUT: the chain runner's check folder (2026-10-18)
 mkdir -p "$D"
-STEPS=${*:-rt txabort abortwin rxq rxq_page prod man}
+STEPS=${*:-rt txabort abortwin forceinh forcereplay rxq rxq_page prod man}
 # The WiCAN's power as given (gen-inhibit reviewer, 2026-11-16), not a fixed "USB unplugged".
 [ -n "${GI_WICAN_POWER:-}" ] || { echo "baseline_b_otagroup.sh needs GI_WICAN_POWER (how the WiCAN is powered, as read on the bench by a person; 2026-11-16): nothing run"; exit 2; }
 PWR="$GI_WICAN_POWER; no WiCAN console capture; X2 756d6714 not held"
@@ -81,6 +86,21 @@ for s in $STEPS; do
       ota abortwin "$(img abortwin)"
       inert abortwin present --switch GI_INSTRUMENT_ABORTWIN
       ;;
+    forceinh)   # spec 6.5's test build (2026-12-13, gen-inhibit reviewer, Q1)
+      ota forceinh "$(img forceinh)"
+      inert forceinh present --switch GI_FORCE_INHIBIT
+      ;;
+    forcereplay)   # spec 12.4 "force-inhibit", bench half (gen-inhibit/main 5943d7f6; reviewer's order, 2026-12-13)
+      $PY -B $A/e4_device_calibration.py --capture "$(hpath "$PWD/$DATA/runs/night1_m_230017_23s.log")" \
+        --window-start 0.0 --seconds 23 --arm idle --force-on-key 10.73 \
+        --out "$D/FORCE_replay.json" > "$D/FORCE_replay.txt" 2>&1
+      FORCE_RC=$?; echo "FORCE replay exit $FORCE_RC"
+      if [ "$FORCE_RC" -eq 0 ]; then
+        $PY -B $A/force_replay_judge.py "$D/FORCE_replay.json" --arm idle --out "$D/FORCE_judge.json" \
+          > "$D/FORCE_judge.txt" 2>&1
+        echo "FORCE judge exit $?"; head -1 "$D/FORCE_judge.txt"
+      fi
+      ;;
     rxq)
       ota rxq "$(img rxq)"
       inert rxq present --switch GI_INSTRUMENT_RXQ
@@ -93,8 +113,11 @@ for s in $STEPS; do
       ;;
     prod)
       ota prod "$(img_in "$P" "")"
+      # GI_FORCE_INHIBIT and GI_INSTRUMENT_ERRTIME from 2026-12-13 (gen-inhibit reviewer, Q1),
+      # before the rollback probe, which may leave the other slot running.
       inert prod absent --switch RESTART_GUARD_TEST --switch GI_INSTRUMENT_RXQ \
-        --switch GI_INSTRUMENT_ABORTWIN --switch OTA_HEALTH_FAULT_INJECT
+        --switch GI_INSTRUMENT_ABORTWIN --switch GI_FORCE_INHIBIT --switch GI_INSTRUMENT_ERRTIME \
+        --switch OTA_HEALTH_FAULT_INJECT
       inert prod_txabort absent --switch TWAI_PORT_TXABORT_PROBE
       $PY -B $A/spec11_page_check.py --image "$(img_in "$P" "")" --other "$(img rxq)" \
         --out "$D/B19_spec11_page_prod.json" > "$D/B19_spec11_page_prod.txt" 2>&1; echo "prod page exit $?"
@@ -114,5 +137,7 @@ for s in $STEPS; do
     *) echo "unknown step $s"; exit 2 ;;
   esac
 done
-sed -i "s/$GI_WICAN_SSID/<GI_WICAN_SSID>/g" "$D"/B12_*.txt "$D"/B19_*.txt "$D"/B23_*.txt "$D"/B26_*.txt "$D"/B17_*.txt 2>/dev/null
+sed -i "s/$GI_WICAN_SSID/<GI_WICAN_SSID>/g" "$D"/B12_*.txt "$D"/B19_*.txt "$D"/B23_*.txt "$D"/B26_*.txt "$D"/B17_*.txt \
+  "$D"/FORCE_*.txt 2>/dev/null
 echo "== $(date +%H:%M:%S) done"
+[ "${FORCE_RC:-0}" -eq 0 ] || { echo "the force replay exited $FORCE_RC"; exit "$FORCE_RC"; }

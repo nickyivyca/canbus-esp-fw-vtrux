@@ -21,6 +21,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -430,7 +431,51 @@ def test_suites(settings, shas):
     check("bench: B17b is the OTA group's rxq_page step, its file _rxq",
           b17b and b17b[0][1].argv[-1] == "rxq_page" and any("_rxq.txt" in o for o in b17b[0][1].outputs),
           b17b and (b17b[0][1].argv, b17b[0][1].outputs))
+    # B19 for spec 6.5's force-inhibit (gen-inhibit reviewer, 2026-12-13, Q1): a forceinh group whose one
+    # check is the OTA group's forceinh step, before rxq, and its file copied in by the desk B19present
+    gnames = [g.name for g in bench.groups]
+    fgrp = [g for g in bench.groups if g.name == "forceinh"]
+    fchk = fgrp[0].checks if fgrp else []
+    check("bench: a forceinh group on wican_forceinh, before rxq, its first check the OTA group's forceinh step",
+          SG.WICAN_BUILDS.get("wican_forceinh") == "forceinh" and len(fgrp) == 1
+          and fgrp[0].image[0] == "wican_forceinh" and "rxq" in gnames
+          and gnames.index("forceinh") < gnames.index("rxq") and len(fchk) == 2
+          and fchk[0].argv[-1] == "forceinh" and "B19_present_forceinh.txt" in fchk[0].outputs,
+          (gnames, fgrp and (fgrp[0].image, [(c.id, c.argv, c.outputs) for c in fchk])))
+    # FORCEreplay (spec 12.4 "force-inhibit", bench half; gen-inhibit/main 5943d7f6, 2026-12-13): the second
+    # check, on the board the forceinh step left, judged on the judge file's verdict, not the exit alone
+    fr = fchk[1] if len(fchk) == 2 else None
+    check("bench: FORCEreplay is forceinh's second check, the OTA group's forcereplay step on wican_forceinh, "
+          "judged by force_replay_judged, wall-clock, its two text files declared",
+          fr is not None and fr.id == "FORCEreplay" and fr.argv[1].endswith("/baseline_b_otagroup.sh")
+          and fr.argv[-1] == "forcereplay" and fr.judge is SG.force_replay_judged and fr.cls == "wallclock"
+          and fr.env.get("GI_NO_OTA") == "1" and "forceinh" in fr.env.get("GI_PW_IMAGE", "")
+          and {"FORCE_replay.txt", "FORCE_judge.txt"} <= set(fr.outputs),
+          fr and (fr.id, fr.argv, fr.judge, fr.cls, fr.outputs, fr.env.get("GI_PW_IMAGE")))
+    b19p = [c for g in bench.groups for c in g.checks if c.id == "B19present"]
+    check("bench: the desk B19present copies five, forceinh's last",
+          len(b19p) == 1 and len(b19p[0].argv) == 8 and b19p[0].argv[-1] == "{run_dir}/forceinh/forceinh",
+          b19p and b19p[0].argv)
     otag_sh = open(os.path.join(HERE, "bench", "baseline_b_otagroup.sh"), encoding="utf-8").read()
+    check("baseline_b_otagroup.sh: a forceinh step (present GI_FORCE_INHIBIT) in the default list; prod's absent "
+          "run takes GI_FORCE_INHIBIT and GI_INSTRUMENT_ERRTIME before the rollback probe",
+          "\n    forceinh)" in otag_sh and "inert forceinh present --switch GI_FORCE_INHIBIT\n" in otag_sh
+          and "abortwin forceinh forcereplay rxq" in otag_sh
+          and re.search(r"inert prod absent [^\n]*\\\n[^\n]*--switch GI_FORCE_INHIBIT --switch GI_INSTRUMENT_ERRTIME"
+                        r" \\\n\s*--switch OTA_HEALTH_FAULT_INJECT\n", otag_sh) is not None, "")
+    fstep = otag_sh.split("\n    forcereplay)", 1)[-1].split("\n      ;;", 1)[0] if "\n    forcereplay)" in otag_sh else ""
+    check("baseline_b_otagroup.sh: forcereplay replays the night-1 slice from 0 for 23 s, one idle arm, force on "
+          "by 10.73 s (before the first shift 4 at 10.7332 s), then judges it into FORCE_judge.json",
+          '--capture "$(hpath "$PWD/$DATA/runs/night1_m_230017_23s.log")"' in fstep
+          and "--window-start 0.0 --seconds 23 --arm idle --force-on-key 10.73" in fstep
+          and '--out "$D/FORCE_replay.json"' in fstep
+          and '$A/force_replay_judge.py "$D/FORCE_replay.json" --arm idle --out "$D/FORCE_judge.json"' in fstep,
+          fstep[:400])
+    check("baseline_b_otagroup.sh: the judge runs only after a replay that exited 0, and the script exits "
+          "with the replay's exit",
+          'FORCE_RC=$?' in fstep and 'if [ "$FORCE_RC" -eq 0 ]; then' in fstep
+          and '[ "${FORCE_RC:-0}" -eq 0 ] || { echo "the force replay exited $FORCE_RC"; exit "$FORCE_RC"; }'
+          in otag_sh and '"$D"/FORCE_*.txt' in otag_sh, "")
     hand_sh = open(os.path.join(HERE, "bench", "baseline_b_hand.sh"), encoding="utf-8").read()
     check("baseline_b_otagroup.sh: rxq_page checks rxq against man; the prod page's other is rxq; no man2 step",
           '--image "$(img rxq)" --other "$(img man)"' in otag_sh and '--other "$(img rxq)"' in otag_sh
@@ -725,6 +770,36 @@ def test_adapter():
         r = SG.judged("B5", "B6", "B7", "B8")(cr(bench_dir, 0))
         check("adapter: several judges give one result each, in order",
               [x.sub for x in r] == ["B5", "B6", "B7", "B8"], [x.sub for x in r])
+    # FORCEreplay's judge (spec 12.4 "force-inhibit", bench half, 2026-12-13): force_replay_judge.py's verdict
+    # from FORCE_judge.json, VOID kept VOID (the core's exit_code_judge would read its exit 2 as FAIL)
+    fj = SG.force_replay_judged
+    fdir = os.path.join(BASE, "force")
+    os.makedirs(fdir)
+
+    def fput(body):
+        with open(os.path.join(fdir, "FORCE_judge.json"), "w", encoding="utf-8") as f:
+            f.write(body if isinstance(body, str) else json.dumps(body))
+
+    def vs(r):
+        return [(x.verdict, x.sub) for x in r]
+    r = fj(cr(fdir, 0))
+    check("force judge: no FORCE_judge.json is ERROR", vs(r) == [("ERROR", "FORCEreplay")], vs(r))
+    facts = {"first_unanswered": 20.5, "first_unanswered_place": 2}
+    for v in ("PASS", "FAIL", "VOID"):
+        fput({"verdict": v, "reasons": [] if v == "PASS" else ["reason %s" % v], "facts": facts})
+        r = fj(cr(fdir, 0))
+        check("force judge: a %s judge file is %s, its reasons and the first unanswered in the detail" % (v, v),
+              vs(r) == [(v, "FORCEreplay")] and "20.5" in r[0].detail and "place 2" in r[0].detail
+              and (v == "PASS" or "reason %s" % v in r[0].detail), [(x.verdict, x.detail) for x in r])
+    for bad in ({"verdict": "OK", "reasons": []}, {"reasons": []}, "not json", "[1]"):
+        fput(bad)
+        r = fj(cr(fdir, 0))
+        check("force judge: %r is ERROR" % (bad,), vs(r) == [("ERROR", "FORCEreplay")], vs(r))
+    fput({"verdict": "PASS", "reasons": [], "facts": facts})
+    r = fj(cr(fdir, 2))
+    check("force judge: a PASS file with the step's exit 2 adds ERROR sub=rc",
+          vs(r) == [("PASS", "FORCEreplay"), ("ERROR", "rc")], vs(r))
+    check("force judge: not in the baseline index (no .ids)", not getattr(fj, "ids", ()), getattr(fj, "ids", None))
 
 
 # ------------------------------------------------------------------ hooks with stand-in tools

@@ -46,8 +46,61 @@ def probe_json_run(body='{"probe":"gi_ecc"}'):
     return calls, out
 
 
+class _Thread:
+    @staticmethod
+    def join(_t=None):
+        pass
+
+
+def page_key_run(sends, page='{"mode":3,"inhibit_live":true,"force_inhibit":0}', status=200):
+    """probe_page_key with the replay, the clock's waits and the device faked: every
+    request in the order made, and the probe's result."""
+    calls = []
+    reals = (T.http, T.lf, T.replay_thread)
+
+    class LF:
+        @staticmethod
+        def dev_post(path):
+            calls.append(("POST", path))
+
+    def fake(method, path, timeout=60.0):
+        calls.append((method, path))
+        return (200, page) if path == "/gen_inhibit" else (status, "")
+    T.http, T.lf = fake, (lambda: LF)
+    T.replay_thread = lambda seconds, stop: (_Thread, -1000.0)     # every wait already over
+    try:
+        out = T.probe_page_key("force_inhibit", sends)
+    finally:
+        T.http, T.lf, T.replay_thread = reals
+    return calls, out
+
+
+def probe_ok(trig):
+    kind, fills = T.probe_plan(trig)
+    return kind is not None and set(trig["observe"]) <= fills
+
+
+def http_run():
+    calls = []
+    real = T.http
+
+    def fake(method, path, timeout=60.0):
+        calls.append((method, path))
+        return 404, ""
+    T.http = fake
+    try:
+        out = T.probe_http((("GET", "/gi_errtime"), ("POST", "/x?y=1")))
+    finally:
+        T.http = real
+    return calls, out
+
+
 def main():
     triggers = T.load_triggers()
+    fi = triggers.get("GI_FORCE_INHIBIT") or {"probes": (), "observe": ()}
+    fi_obs = fi["observe"]
+    fi_absent = {"live": True, "key_present": False, "kept_running": True,
+                 "http_status": {"/gen_inhibit_force?on=1": 404, "/gen_inhibit_force?on=0": 404}}
     crash_obs = triggers["RESTART_GUARD_TEST"]["observe"]
     tx_obs = triggers["TWAI_PORT_TXABORT_PROBE"]["observe"]
     rxq_obs = triggers["GI_INSTRUMENT_RXQ"]["observe"]
@@ -153,6 +206,50 @@ def main():
          all(all(T.effect_present(o, {}) is None and (o in ("http_status", "reset", "tagged_frames", "rollback")
                                                       or o.startswith("page_key:") or o.startswith("probe_json:"))
                  for o in t["observe"]) for t in triggers.values())),
+        # 2026-12-13: the probe main() runs for a trigger must record every observable the
+        # trigger names; GI_INSTRUMENT_ERRTIME's lone http_status had no probe until then.
+        ("every trigger in the table gets a probe that records each of its observables",
+         lambda: all(probe_ok(t) for t in triggers.values())),
+        ("probe plan: a lone http_status gets the plain requests; an unknown observable no probe",
+         lambda: T.probe_plan({"observe": ["http_status"], "probes": [["GET", "/x"]]}) == ("http", {"http_status"})
+         and T.probe_plan({"observe": ["nothing"]}) == (None, set())),
+        ("probe plan: a page key with only the page's GET records no http_status",
+         lambda: T.probe_plan({"observe": ["page_key:rxq"], "probes": [["GET", "/gen_inhibit"]]})
+         == ("page_key", {"page_key:rxq"})),
+        ("the plain probe sends every request in the table, in order, and records each status",
+         lambda: http_run() == ([("GET", "/gi_errtime"), ("POST", "/x?y=1")],
+                                {"http_status": {"/gi_errtime": 404, "/x?y=1": 404}})),
+        # GI_FORCE_INHIBIT (spec 6.5, 2026-12-13): the trigger is the request a test run
+        # sends, POST /gen_inhibit_force?on=1 (then on=0), and the effect looked for is the
+        # page field spec 11 gives the forceinh build only, and the URI answering.
+        ("force-inhibit trigger: the spec's URI with on=1 and on=0, then the page; http_status and page_key",
+         [tuple(p) for p in fi["probes"]] == [("POST", "/gen_inhibit_force?on=1"),
+                                              ("POST", "/gen_inhibit_force?on=0"), ("GET", "/gen_inhibit")]
+         and set(fi_obs) == {"http_status", "page_key:force_inhibit"}),
+        ("page-key probe: arms, sends on=1 then on=0 while live, then reads the page, then disarms",
+         lambda: page_key_run(T.page_sends(fi["probes"]))[0] == [
+             ("POST", "/gen_inhibit_set?mode=3"), ("POST", "/gen_inhibit_force?on=1"),
+             ("POST", "/gen_inhibit_force?on=0"), ("GET", "/gen_inhibit"), ("POST", "/gen_inhibit_set?mode=0")]),
+        ("page-key probe: the POSTs' statuses are the http_status observable, the page's GET is not",
+         lambda: (lambda out: out["http_status"] == {"/gen_inhibit_force?on=1": 404, "/gen_inhibit_force?on=0": 404}
+                  and out["key_present"] is True and out["live"] is True)(
+             page_key_run(T.page_sends(fi["probes"]), status=404)[1])),
+        ("page-key probe with nothing to send: no http_status, as before",
+         lambda: "http_status" not in page_key_run(())[1]),
+        ("force-inhibit absent: 404 to both POSTs and no page field, kept running, passes",
+         T.judge("absent", fi_obs, fi_absent)[0] is True),
+        ("force-inhibit absent: the page field alone fails",
+         T.judge("absent", fi_obs, dict(fi_absent, key_present=True))[0] is False),
+        ("force-inhibit absent: the URI answering alone fails",
+         T.judge("absent", fi_obs, dict(fi_absent, http_status={"/gen_inhibit_force?on=1": 200,
+                                                               "/gen_inhibit_force?on=0": 404}))[0] is False),
+        ("force-inhibit present: the URI answering and the page field passes; neither fails",
+         T.judge("present", fi_obs, dict(fi_absent, key_present=True,
+                                         http_status={"/gen_inhibit_force?on=1": 200,
+                                                      "/gen_inhibit_force?on=0": 200}))[0] is True
+         and T.judge("present", fi_obs, fi_absent)[0] is False),
+        ("force-inhibit: not live is undetermined, never a pass",
+         T.judge("absent", fi_obs, dict(fi_absent, live=False))[0] is False),
         # probe_json (GI_INSTRUMENT_ECC, 2026-10-20): the body must name the probe.
         ("probe_json: an answer naming the probe is the effect",
          T.effect_present("probe_json:gi_ecc", {"probe_json": {"/gi_ecc": "gi_ecc"}}) is True),

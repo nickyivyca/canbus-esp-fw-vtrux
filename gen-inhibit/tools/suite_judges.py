@@ -1020,13 +1020,14 @@ def inert_verdicts(rows, switch):
 def b19present(F):
     figs, bad = {}, []
     for tag, switch in (("rt", "RESTART_GUARD_TEST"), ("txabort", "TWAI_PORT_TXABORT_PROBE"),
-                        ("abortwin", "GI_INSTRUMENT_ABORTWIN"), ("rxq", "GI_INSTRUMENT_RXQ")):
+                        ("abortwin", "GI_INSTRUMENT_ABORTWIN"), ("rxq", "GI_INSTRUMENT_RXQ"),
+                        ("forceinh", "GI_FORCE_INHIBIT")):   # forceinh from 2026-12-13 (spec 6.5, reviewer Q1)
         rows = inert_rows(text(F.one(r"B19_present_%s\.txt" % tag)))
         v = inert_verdicts(rows, switch)
         figs[switch] = fig(v[0] if len(v) == 1 else None)
         if v != ["PASS"]:
             bad.append("%s %s" % (switch, v))
-    return [result("B19present", "FAIL" if bad else "PASS", figs, "; ".join(bad) or "all four present on their test builds")]
+    return [result("B19present", "FAIL" if bad else "PASS", figs, "; ".join(bad) or "all five present on their test builds")]
 
 
 @judge("B19absent", "B")
@@ -1035,14 +1036,17 @@ def b19absent(F):
     # straight after it, it read undetermined twice on e3d9437.
     want = (("RESTART_GUARD_TEST", r"B19_absent_prod\.txt"), ("GI_INSTRUMENT_ABORTWIN", r"B19_absent_prod\.txt"),
             ("OTA_HEALTH_FAULT_INJECT", r"B19_absent_prod\.txt"), ("GI_INSTRUMENT_RXQ", r"B19_absent_prod_rxq_gap30\.txt"),
-            ("TWAI_PORT_TXABORT_PROBE", r"B19_absent_prod_txabort\.txt"))
+            ("TWAI_PORT_TXABORT_PROBE", r"B19_absent_prod_txabort\.txt"),
+            # from 2026-12-13 (gen-inhibit reviewer, Q1): spec 6.5's switch, and the error-time
+            # instrument's, which no B19 step probed before
+            ("GI_FORCE_INHIBIT", r"B19_absent_prod\.txt"), ("GI_INSTRUMENT_ERRTIME", r"B19_absent_prod\.txt"))
     figs, bad = {}, []
     for switch, pat in want:
         v = inert_verdicts(inert_rows(text(F.one(pat))), switch)
         figs[switch] = fig(v[0] if len(v) == 1 else None)
         if v != ["PASS"]:
             bad.append("%s %s" % (switch, v))
-    return [result("B19absent", "FAIL" if bad else "PASS", figs, "; ".join(bad) or "all five absent on prod")]
+    return [result("B19absent", "FAIL" if bad else "PASS", figs, "; ".join(bad) or "all seven absent on prod")]
 
 
 @judge("B19page", "B")

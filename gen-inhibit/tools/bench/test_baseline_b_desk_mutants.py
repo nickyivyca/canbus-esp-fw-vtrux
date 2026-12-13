@@ -36,6 +36,11 @@ MUTANTS = [   # (name, step, old, new)
      '[ $# -eq 1 ] || { echo "B25: $# rekey-long records, want 1"; exit 2; }', 'true'),
     ("B19present: a missing file is skipped", "B19present",
      '[ -f "$f" ] || { echo "B19present: no $f"; exit 2; }', '[ -f "$f" ] || continue'),
+    # the fifth folder, forceinh (2026-12-13, spec 6.5)
+    ("B19present: a fifth folder is not copied", "B19present",
+     '[ $n -eq 5 ] && tags="$tags forceinh"', 'true'),
+    ("B19present: any number of folders from four will do", "B19present",
+     '[ $# -eq 4 ] || [ $# -eq 5 ] ||', '[ $# -ge 4 ] ||'),
     ("B13: a missing held arm is not looked for", "B13",
      'for j in "$@"; do [ -f "$j" ] || { echo "B13: no $j"; exit 2; }; done', 'true'),
     ("B13: B2's RESPOND arms by glob again", "B13",

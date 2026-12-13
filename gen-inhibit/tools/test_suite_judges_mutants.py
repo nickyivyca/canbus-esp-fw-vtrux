@@ -25,6 +25,13 @@ SRC = "suite_judges.py"
 TEST = "test_suite_judges.py"
 
 MUTANTS = [
+    # B19 for spec 6.5's force-inhibit (2026-12-13, gen-inhibit reviewer Q1)
+    ("B19present: forceinh not judged", '                        ("forceinh", "GI_FORCE_INHIBIT")):',
+     '                        ):'),
+    ("B19absent: the error-time instrument not judged",
+     ' ("GI_INSTRUMENT_ERRTIME", r"B19_absent_prod\\.txt"))', ')'),
+    ("B19absent: force-inhibit read from the txabort file",
+     '("GI_FORCE_INHIBIT", r"B19_absent_prod\\.txt")', '("GI_FORCE_INHIBIT", r"B19_absent_prod_txabort\\.txt")'),
     ("C7: a short commit is exactly 7 characters, as before port step 1d", 'C7 = r"[0-9a-f]{7,40}"', 'C7 = r"[0-9a-f]{7}"'),
     ("C7: any run of hex digits is a short commit", 'C7 = r"[0-9a-f]{7,40}"', 'C7 = r"[0-9a-f]+"'),
     ("B11: an analysis row's error is ignored", 'return [result("B11", "ERROR" if err else', 'return [result("B11", "ERROR" if False else'),

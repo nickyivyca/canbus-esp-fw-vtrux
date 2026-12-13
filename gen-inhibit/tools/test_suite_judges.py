@@ -810,7 +810,10 @@ RENAMED_FROM = {old: new for new, old in J.RENAMED.items()}
 
 # Figures added since the e3d9437 index, with what the baseline's files give for them:
 # host_mode, where H and B15host ran (2026-11-12), which no baseline file records.
-ADDED_SINCE = {"H": {"host_mode": None}, "B15host": {"host_mode": None}}
+ADDED_SINCE = {"H": {"host_mode": None}, "B15host": {"host_mode": None},
+               # B19's 2026-12-13 rows (spec 6.5, gen-inhibit reviewer Q1), added to the copy (b19_force_now)
+               "B19present": {"GI_FORCE_INHIBIT": "PASS"},
+               "B19absent": {"GI_FORCE_INHIBIT": "PASS", "GI_INSTRUMENT_ERRTIME": "PASS"}}
 
 # Section 2g: the host mode line (host_target.sh, 2026-11-12) on the baseline's own H and
 # B15host files: (label, how the file changes, host_mode, what the detail ends with).
@@ -832,8 +835,11 @@ HOST_MODE_FILES = [("H", "host", "host_run.log"), ("B15host", "bench", "B15_diag
 B19_PRESENT = {"B19_present_rt.txt": "RESTART_GUARD_TEST         PASS  present: ['reset', 'http_status']\n",
                "B19_present_txabort.txt": "TWAI_PORT_TXABORT_PROBE    PASS  present: ['tagged_frames', 'http_status']\n",
                "B19_present_abortwin.txt": "GI_INSTRUMENT_ABORTWIN     PASS  present: ['page_key:abortwin']\n",
-               "B19_present_rxq.txt": "GI_INSTRUMENT_RXQ          PASS  present: ['page_key:rxq']\n"}
+               "B19_present_rxq.txt": "GI_INSTRUMENT_RXQ          PASS  present: ['page_key:rxq']\n",
+               "B19_present_forceinh.txt": "GI_FORCE_INHIBIT           PASS  present: ['http_status', "
+                                           "'page_key:force_inhibit']\n"}
 B19_ABSENT = {"B19_absent_prod.txt": "RESTART_GUARD_TEST         PASS  absent\nGI_INSTRUMENT_ABORTWIN     PASS  absent\n"
+                                     "GI_FORCE_INHIBIT           PASS  absent\nGI_INSTRUMENT_ERRTIME      PASS  absent\n"
                                      "OTA_HEALTH_FAULT_INJECT    PASS  absent\n",
               "B19_absent_prod_rxq_gap30.txt": "GI_INSTRUMENT_RXQ          PASS  absent\n",
               "B19_absent_prod_txabort.txt": "TWAI_PORT_TXABORT_PROBE    PASS  absent\n"}
@@ -855,6 +861,19 @@ B19_NEW = [
     ("absent, the restart test's row missing",
      dict(B19_ABSENT, **{"B19_absent_prod.txt": B19_ABSENT["B19_absent_prod.txt"].split("\n", 1)[1]}),
      "B19absent", "FAIL"),
+    # 2026-12-13 (spec 6.5, gen-inhibit reviewer Q1): forceinh present, and GI_FORCE_INHIBIT and
+    # GI_INSTRUMENT_ERRTIME absent on prod
+    ("present, no forceinh file",
+     {k: v for k, v in B19_PRESENT.items() if k != "B19_present_forceinh.txt"}, "B19present", "ERROR"),
+    ("present, force-inhibit FAIL",
+     dict(B19_PRESENT, **{"B19_present_forceinh.txt": B19_PRESENT["B19_present_forceinh.txt"].replace("PASS", "FAIL")}),
+     "B19present", "FAIL"),
+    ("absent, force-inhibit FAIL",
+     dict(B19_ABSENT, **{"B19_absent_prod.txt": B19_ABSENT["B19_absent_prod.txt"].replace(
+         "GI_FORCE_INHIBIT           PASS", "GI_FORCE_INHIBIT           FAIL")}), "B19absent", "FAIL"),
+    ("absent, the error-time row missing",
+     dict(B19_ABSENT, **{"B19_absent_prod.txt": B19_ABSENT["B19_absent_prod.txt"].replace(
+         "GI_INSTRUMENT_ERRTIME      PASS  absent\n", "")}), "B19absent", "FAIL"),
 ]
 
 KEEP = (".txt", ".json", ".log")
@@ -911,6 +930,24 @@ def b21_now(dest):
     return True
 
 
+B19_FORCE_PRESENT = "GI_FORCE_INHIBIT           PASS  present: ['http_status', 'page_key:force_inhibit']\n"
+B19_FORCE_ABSENT = "GI_FORCE_INHIBIT           PASS  absent\nGI_INSTRUMENT_ERRTIME      PASS  absent\n"
+
+
+def b19_force_now(dest):
+    """B19's 2026-12-13 rows (spec 6.5, gen-inhibit reviewer Q1), which e3d9437 never ran, added to
+    the copy in dest/bench: a forceinh present file, and GI_FORCE_INHIBIT and GI_INSTRUMENT_ERRTIME
+    absent on prod. False if the forceinh file was there already, or the prod file was not."""
+    pres = os.path.join(dest, "bench", "B19_present_forceinh.txt")
+    absent = os.path.join(dest, "bench", "B19_absent_prod.txt")
+    if os.path.exists(pres) or not os.path.isfile(absent):
+        return False
+    open(pres, "w", encoding="utf-8").write(B19_FORCE_PRESENT)
+    s = open(absent, encoding="utf-8").read()
+    open(absent, "w", encoding="utf-8").write(s + ("" if s.endswith("\n") else "\n") + B19_FORCE_ABSENT)
+    return True
+
+
 def copy_tree(base, dest):
     """The baseline's text files (no captures, no witness logs), into dest/{bench,host,root},
     and B12's restart records beside its cycle files (b12_records)."""
@@ -954,6 +991,8 @@ def main():
           lambda: [r["verdict"] for r in own] == ["FAIL"] and "not shown unregistered" in own[0]["detail"],
           [(r["verdict"], r["detail"]) for r in own])
     check("B21: the copy's flash guard file takes its 2026-11-16 PASS line", lambda: b21_now(real))
+    check("B19: the copy takes the 2026-12-13 rows (forceinh present; force-inhibit and error-time absent)",
+          lambda: b19_force_now(real))
     recs = b12_records(base)
     check("B12: the 7 cycle files name 7 restart records, each found and copied beside them",
           lambda: len(recs) == 7 and all(os.path.isfile(os.path.join(real, "bench", n)) for n, _p in recs),

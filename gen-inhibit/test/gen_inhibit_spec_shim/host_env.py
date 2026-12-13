@@ -30,6 +30,11 @@ AUTOARM_ARGS = "-Wno-unused-function -DGEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_INHI
 # through which the case sets the cost of a clock read (its header, "THE CLOCK MODEL").
 # One string, so run_spec_shim.py and product_mutants.py build it the same way.
 DECIDE_BUILD_ARGS = "-Wl,--wrap=esp_timer_get_time"
+# force_test.c's forceinh build (2026-12-13, spec 6.5): the define the forceinh variant
+# gives (CMake option GI_FORCE_INHIBIT, passed to C as GI_FORCE_INHIBIT=1; the
+# implementor's answer, 2026-12-13). The same file built without it has one case,
+# fi_absent. One string, so run_spec_shim.py and product_mutants.py build it the same way.
+FORCE_BUILD_ARGS = "-DGI_FORCE_INHIBIT=1"
 
 
 def _gi_paths():

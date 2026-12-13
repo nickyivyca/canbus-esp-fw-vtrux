@@ -75,6 +75,23 @@ MUTANTS = [
      '[ -n "${GI_WICAN_POWER:-}" ] || { echo "b6_rate_run.sh needs', ': || { echo "b6_rate_run.sh needs'),
     ("b6_ecc: no GI_WICAN_POWER refusal", "b6_ecc_run.sh",
      '[ -n "${GI_WICAN_POWER:-}" ] || { echo "b6_ecc_run.sh needs', ': || { echo "b6_ecc_run.sh needs'),
+    # forcereplay (spec 12.4 "force-inhibit", bench half, 2026-12-13)
+    ("forcereplay: force on after the first shift 4", "baseline_b_otagroup.sh",
+     "--force-on-key 10.73 \\\n", "--force-on-key 10.74 \\\n"),
+    ("forcereplay: no force request", "baseline_b_otagroup.sh",
+     "--arm idle --force-on-key 10.73 \\\n", "--arm idle \\\n"),
+    ("forcereplay: the slice's window from the default start", "baseline_b_otagroup.sh",
+     "        --window-start 0.0 --seconds 23 --arm idle", "        --seconds 23 --arm idle"),
+    ("forcereplay: both arms", "baseline_b_otagroup.sh",
+     "--seconds 23 --arm idle --force-on-key", "--seconds 23 --arm both --force-on-key"),
+    ("forcereplay: the judge after a failed replay", "baseline_b_otagroup.sh",
+     '      if [ "$FORCE_RC" -eq 0 ]; then\n', "      if true; then\n"),
+    ("forcereplay: the replay's exit not passed on", "baseline_b_otagroup.sh",
+     '[ "${FORCE_RC:-0}" -eq 0 ] || { echo "the force replay exited $FORCE_RC"; exit "$FORCE_RC"; }\n', ""),
+    ("forcereplay: the judge's file under another name", "baseline_b_otagroup.sh",
+     '--arm idle --out "$D/FORCE_judge.json"', '--arm idle --out "$D/FORCE_replay_judge.json"'),
+    ("forcereplay: the FORCE files not masked", "baseline_b_otagroup.sh",
+     ' \\\n  "$D"/FORCE_*.txt 2>/dev/null\n', " 2>/dev/null\n"),
 ]
 
 

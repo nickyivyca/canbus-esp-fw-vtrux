@@ -22,7 +22,8 @@
 #                                  runs' records, into <output>_rejudged.txt (2026-11-19)
 #   B21client <B21 dir> <records dir>  ota_guard_client_judge on B21's two probe records, into
 #                                  B21_client_<body>_<commit>.txt (topic (E), 2026-11-19)
-#   B19present <rt dir> <txabort dir> <abortwin dir> <rxq dir>   copy the four in
+#   B19present <rt dir> <txabort dir> <abortwin dir> <rxq dir> [<forceinh dir>]   copy the four in,
+#                                  or five with forceinh (2026-12-13, spec 6.5)
 #   F4      <F4 dir>               respond_entry_profile and mode_entry_analysis over the F4
 #                                  arms (2026-11-27); exit 1 when the profile counts one out
 #   DECIDEceil <run dir>           decide_ceiling.py collect over the whole run (2026-12-12): the
@@ -144,12 +145,14 @@ case $s in
     echo "$o"; [ "$rc" -ne 2 ] || exit 2           # no DECIDE record: nothing written
     printf '%s\n' "$o" > "$D/decide_ceiling.txt"; exit $rc ;;
   B19present)
-    [ $# -eq 4 ] || { echo "B19present: 4 dirs, got $#"; exit 2; }
-    for t in rt txabort abortwin rxq; do
+    # the fifth, forceinh, from 2026-12-13 (spec 6.5, gen-inhibit reviewer Q1); e3d9437's run has four
+    [ $# -eq 4 ] || [ $# -eq 5 ] || { echo "B19present: 4 or 5 dirs, got $#"; exit 2; }
+    n=$#; tags="rt txabort abortwin rxq"; [ $n -eq 5 ] && tags="$tags forceinh"
+    for t in $tags; do
       f="$1/B19_present_$t.txt"; shift
       [ -f "$f" ] || { echo "B19present: no $f"; exit 2; }
       cp "$f" "$D/"
     done
-    echo "B19present copied 4" ;;
+    echo "B19present copied $n" ;;
   *) echo "unknown step $s"; exit 2 ;;
 esac

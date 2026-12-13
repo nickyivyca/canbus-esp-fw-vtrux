@@ -181,6 +181,33 @@ MUTANTS = [
      'Image(name, "ota", {"bin": b, "retry": OTA_RETRY}, elf_sha256_of_bin(b)[:8], board="wican")'),
     ("B8 is judged nowhere", 'judged("B5", "B6", "B7", "B8")', 'judged("B5", "B6", "B7")'),
     ("B19page is judged nowhere", 'judged("B19absent", "B19page")', 'judged("B19absent")'),
+    # B19 for spec 6.5's force-inhibit (2026-12-13, reviewer Q1)
+    ("the forceinh group on the abortwin image", 'Group("forceinh", needs_lock=True, image=["wican_forceinh",',
+     'Group("forceinh", needs_lock=True, image=["wican_abortwin",'),
+    ("no forceinh image", '    "wican_forceinh": "forceinh",', '    "wican_forceinh_": "forceinh",'),
+    ("B19present does not copy forceinh's file", '"rxq/B26",\n                                              "forceinh/forceinh"],',
+     '"rxq/B26"],'),
+    # FORCEreplay (spec 12.4 "force-inhibit", bench half, 2026-12-13)
+    ("no FORCEreplay check",
+     'otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh"),\n'
+     '            otag("FORCEreplay", "forcereplay", force_replay_judged, ["FORCE_replay.txt", "FORCE_judge.txt"],\n'
+     '                 "wican_forceinh", 1800)]),',
+     'otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh")]),'),
+    ("FORCEreplay judged on its exit (VOID read as FAIL)",
+     'otag("FORCEreplay", "forcereplay", force_replay_judged,', 'otag("FORCEreplay", "forcereplay", None,'),
+    ("FORCEreplay runs the forceinh step", 'otag("FORCEreplay", "forcereplay",', 'otag("FORCEreplay", "forceinh",'),
+    ("FORCEreplay's power line names prod", '"wican_forceinh", 1800)]),', '"wican_prod", 1800)]),'),
+    ("FORCEreplay's judge text not declared", '["FORCE_replay.txt", "FORCE_judge.txt"]', '["FORCE_replay.txt"]'),
+    ("force judge: VOID read as FAIL", 'out.append(Result(v, sub="FORCEreplay", detail=detail))',
+     'out.append(Result("FAIL" if v == "VOID" else v, sub="FORCEreplay", detail=detail))'),
+    ("force judge: no file is PASS", 'out.append(Result("ERROR", sub="FORCEreplay", detail="no %s to read',
+     'out.append(Result("PASS", sub="FORCEreplay", detail="no %s to read'),
+    ("force judge: any verdict word passed on", '        if v in ("PASS", "FAIL", "VOID"):\n', '        if v:\n'),
+    ("force judge: the step's exit not read",
+     '    if run.rc != 0:\n        out.append(Result("ERROR", sub="rc",', '    if False:\n        out.append(Result("ERROR", sub="rc",'),
+    ("force judge: the reasons not in the detail",
+     'detail = "; ".join(d.get("reasons") or []) or "no reason against the row"',
+     'detail = "no reason against the row"'),
     ("B27 is dropped instead of skipped", 'Check(id="B27", argv=["true"], skip=B27_SKIP)', 'Check(id="B27", argv=["true"])'),
     ("a bench group does not hold the lock", 'Group("prod", needs_lock=True,', 'Group("prod",'),
     # B17b on rxq (reviewer, 2026-10-25: reproducible builds made _man2 = _man)
