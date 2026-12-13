@@ -308,6 +308,22 @@ fails when the rule is switched off through RULES):
   record_device   a flash's serial port and the USB IDs it was found by
                   (the flasher's result: port, device) go into record.json's
                   images_used, as `ports` (DEVICES-SPEC S3)
+  boot_check      (shared/boards SPEC B11, user 2026-12-12) after the start
+                  hooks and before the start pass, every board the bench
+                  lane uses has its bootloader checked through the first
+                  esptool image the lane needs on it (flash.boot_check:
+                  0x0 read over the board's bootloader.bin and compared,
+                  even when the app matches; on a mismatch written and
+                  read back); a board with no esptool image in the run is
+                  "BOOTLOADER NOT CHECKED"
+  boot_every_board  every such board is checked, not only the first
+  boot_stops      a check that fails (still differs, not read or written,
+                  refused) stops the bench: nothing is identified or
+                  flashed after it, every bench group NOT-RUN
+  boot_record     record.json's bootloader_checks (each board's result,
+                  the SHA-256 found among it) and bootloader_lines (one
+                  per board, "BOOTLOADER MISMATCH" on a mismatch), in
+                  index.txt and board_state.txt too
 """
 
 import fnmatch
@@ -331,6 +347,7 @@ from . import lock as lockmod
 from . import procs
 from . import supply_run as SR
 from . import vbus as VB
+from . import flash as flashmod
 from .flash import BUILTIN as BUILTIN_FLASHERS
 from .model import Check, CheckRun, Result, SuiteError, Verdict, validate
 from .record import (Recorder, compare, load_progress, make_run_id,
@@ -356,7 +373,8 @@ RULES = {k: True for k in (
     "carry_check_end", "missing_setting", "record_device",
     "hand_roles_wallclock", "wallclock_default", "wallclock_slots",
     "slot_concurrency", "bus_alloc",
-    "bus_precheck", "isolation_void")}
+    "bus_precheck", "isolation_void",
+    "boot_check", "boot_stops", "boot_record", "boot_every_board")}
 
 # sys.platform, read at each placement; the tests set it
 PLATFORM = sys.platform
@@ -542,6 +560,10 @@ class Engine:
         self._ship_lock = threading.Lock()
         self.group_done = {}
         self.images_used = {}
+        # shared/boards B11: {bench board: boot_check's result, or why the
+        # board was not checked}, and the record's BOOTLOADER lines
+        self.boot_checks = {}
+        self.boot_lines = []
         # the bench supply (supply_run.py, DEVICES-SPEC K8): resolved at the
         # run's start, before the take
         self.supply_cfg = self.supply_plan = self.supply = None
@@ -2403,6 +2425,84 @@ class Engine:
                 for board, out in sorted(self.hook_out["on_end"].items())
                 if not out.get("ok")]
 
+    def start_boot_check(self, work):
+        """shared/boards SPEC B11: before the start pass identifies or
+        flashes anything (and so before the first check), each board the
+        lane uses has its bootloader checked (flash.boot_check), even when
+        its app already matches: 0x0 read over the length of the board's
+        bootloader.bin and compared; on a mismatch the mismatch and the
+        SHA-256 found recorded, the board's bootloader written (B10) and
+        read back. A board is read through the first esptool image the
+        lane needs on it (its params' board, chip and device). A board
+        with no esptool image in the run is not checked, and says so. A
+        check that fails (the bytes still differ, 0x0 not read or not
+        written, a refusal) stops the bench; an auto-reset check that
+        fails forbids any further flash of that board, as in a flash."""
+        if not RULES["boot_check"]:
+            return
+        boards = list(self._first_images(work))
+        if not boards:
+            return
+        esp = {}
+        for g, _items in work:
+            for name in g.image_list:
+                im = self.suite.images[name]
+                if im.flasher == "esptool":
+                    esp.setdefault(im.board, name)
+        t0 = time.monotonic()
+        started = stamp()
+        logdir = os.path.join(self.run_dir, "_bench", "bootcheck")
+        os.makedirs(logdir, exist_ok=True)
+        for n, board in enumerate(boards):
+            if n and not RULES["boot_every_board"]:
+                break
+            name = esp.get(board)
+            if self.bench_stopped:
+                res = dict(ok=None, detail="not checked: bench stopped (%s)"
+                           % self.bench_stopped)
+            elif name is None:
+                res = dict(ok=None, detail=(
+                    "not checked: the run has no esptool image on %s, so no "
+                    "shared/boards board and USB device to read it by"
+                    % board))
+            else:
+                params = fmt_any(self.suite.images[name].params,
+                                 self.base_ctx())
+                try:
+                    res = flashmod.boot_check(board, params, self.settings,
+                                              logdir)
+                except Exception as e:
+                    res = dict(ok=False, phase="crash", detail=(
+                        "%s: the bootloader check raised %r" % (board, e)))
+                res["image"] = name
+                if res.get("written"):
+                    self.board_touched.add(board)
+                if res.get("recoverable") is False and RULES["flash_gate"]:
+                    self.no_more_flash.add(board)
+                    self.no_flash_why.setdefault(board, res.get("detail"))
+            self.boot_checks[board] = res
+            self.rec.event("boot-check", bench_board=board, result=res)
+            if res["ok"] is None:
+                line = "BOOTLOADER NOT CHECKED: %s: %s" % (board, res["detail"])
+            elif not res["ok"]:
+                line = "BOOTLOADER CHECK FAILED: %s" % res["detail"]
+            elif res.get("mismatch"):
+                line = res["detail"]
+            else:
+                line = "bootloader: %s" % res["detail"]
+            self.boot_lines.append(line)
+            self.out(line)
+            if res["ok"] is False and RULES["boot_stops"] and \
+                    not self.bench_stopped:
+                self.bench_stopped = "bootloader check (shared/boards B11): " \
+                    "%s" % res["detail"]
+        self.groups_out.append(dict(
+            name="bootloader-check", lane="bench", host="local",
+            needs_lock=True, image=[esp.get(b) for b in boards],
+            started=started, ended=stamp(),
+            wall_s=round(time.monotonic() - t0, 1),
+            status="; ".join(self.boot_lines), checks=0))
+
     def start_identify(self, work):
         """Identify every board the lane uses against the first image the
         run needs on it, before the first group; flash it if it reads
@@ -2488,6 +2588,7 @@ class Engine:
                 self.bench_work = work
                 self.supply_start()
                 self.start_hooks(work)
+                self.start_boot_check(work)
             if lane == "bench" and RULES["start_identify"]:
                 self.start_identify(work)
             for g, items in work:
@@ -2837,6 +2938,11 @@ class Engine:
         unconfirmed = self.release_lines() if RULES["release_line"] else []
         header["release_not_confirmed"] = unconfirmed
         header["board_hooks"] = self.hook_out
+        if RULES["boot_record"]:
+            # shared/boards B11: each board's check, the SHA-256 found on a
+            # mismatch among it, and one line per board for index.txt
+            header["bootloader_checks"] = self.boot_checks
+            header["bootloader_lines"] = self.boot_lines
         header["supply"] = self.supply.record() if self.supply is not None \
             else None
         locklines = self.lock_lines()
@@ -2868,6 +2974,8 @@ class Engine:
                         lines.append("    %s: %s, %s" % (
                             which, "ok" if o.get("ok") else "FAILED",
                             o.get("detail")))
+            if RULES["boot_record"]:
+                lines.extend("  %s" % ln for ln in self.boot_lines)
             lines.append("  bench stopped: %s" % self.bench_stopped)
             r = self.lock_release
             if r is not None and r["ok"]:

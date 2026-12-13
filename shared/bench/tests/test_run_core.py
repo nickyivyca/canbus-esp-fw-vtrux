@@ -193,6 +193,10 @@ class Env:
         os.environ["FAKE_ESPTOOL_LOG"] = self.esplog
         os.environ["FAKE_BOARD"] = self.board
         os.environ["FAKE_ESPTOOL_MODE"] = "ok"
+        # the board starts with its board's bootloader at 0x0, so a run's
+        # bootloader check (shared/boards B11) finds a match and writes
+        # nothing; the B11 tests put other bytes there
+        _preload(self, _boot_bytes())
 
     def set_holder(self, h):
         with open(self.holder, "w", encoding="utf-8") as f:
@@ -430,9 +434,13 @@ def test_chip_mismatch():
                   images={"A": a, "B": b}, identify=env.identify)
         eng, rec = run(env, s)
         calls = env.esptool_calls()
-        assert not any("write_flash" in c for c in calls), (name, calls)
+        assert not any("write_flash" in c or "read_flash" in c
+                       for c in calls), (name, calls)
         assert verdicts(rec) == {"g1/x": "NOT-RUN", "g2/y": "NOT-RUN"}, verdicts(rec)
-        ev = [e for e in rec["events"] if e["kind"] == "flash"]
+        # the run's bootloader check (shared/boards B11) makes the same
+        # chip check before the start pass, so it is the one that refuses
+        ev = [e.get("result", e) for e in rec["events"]
+              if e["kind"] in ("flash", "boot-check")]
         assert len(ev) == 1 and ev[0]["phase"] == "chip-mismatch" and \
             "chip_id mismatch" in ev[0]["detail"], (name, ev)
     # the same check passes on the right chip (the control)
@@ -464,7 +472,9 @@ def test_chip_required():
         eng, rec = run(env, s)
         assert not env.esptool_calls(), (name, env.esptool_calls())
         assert verdicts(rec) == {"g1/x": "NOT-RUN"}, verdicts(rec)
-        ev = [e for e in rec["events"] if e["kind"] == "flash"]
+        # refused first by the run's bootloader check (B11), as a flash is
+        ev = [e.get("result", e) for e in rec["events"]
+              if e["kind"] in ("flash", "boot-check")]
         assert ev and ev[0]["phase"] == "chip-unnamed" and "names no chip" in \
             ev[0]["detail"], (name, ev)
 
@@ -2754,6 +2764,240 @@ def test_params_unchanged():
         "set the flash params" in r["detail"] and r["recoverable"], r
 
 
+def _boot_bytes(board=None):
+    with open(_boot_file(board or CHIP_BOARD), "rb") as f:
+        return f.read()
+
+
+def _preload(env, data):
+    """Make the fake board's flash hold `data` at 0x0."""
+    os.makedirs(env.board + ".flash", exist_ok=True)
+    with open(os.path.join(env.board + ".flash", "0.bin"), "wb") as f:
+        f.write(data)
+
+
+def _boot(env, params=None, logname="bootlog"):
+    logd = os.path.join(env.root, logname)
+    os.makedirs(logd, exist_ok=True)
+    im = env.image("A", "IMG-A")
+    return FL.boot_check("x2", params or im.params, env.settings(), logd), logd
+
+
+OTHER_BOOT = b"\xe9\x03\x02\x4fOTHER-BOOTLOADER"
+
+
+def test_boot_check_match():
+    """shared/boards B11: 0x0 read over the length of the board's
+    bootloader.bin (read_flash 0x0 <size>) and compared byte for byte; the
+    board's own bytes there are a match, with nothing written. The result
+    names the board's file and the SHA-256 found."""
+    import hashlib
+    data = _boot_bytes()
+    env = Env("boot_match")
+    _preload(env, data)
+    r, logd = _boot(env)
+    assert r["ok"] and r["mismatch"] is False and not r["written"] and \
+        r["phase"] == "done", r
+    assert r["found_sha256"] == hashlib.sha256(data).hexdigest() == \
+        r["expected"]["sha256"] and r["expected"]["board"] == "x2", r
+    calls = env.esptool_calls()
+    assert not [c for c in calls if "write_flash" in c], calls
+    rd = [c.split() for c in calls if "read_flash" in c]
+    assert len(rd) == 1 and rd[0][rd[0].index("read_flash") + 1:][:2] == \
+        ["0x0", str(len(data))], rd
+    with open(os.path.join(logd, "bootcheck_x2_found.bin"), "rb") as f:
+        assert f.read() == data
+
+
+def test_boot_check_mismatch():
+    """On a mismatch (B11, Q82): the mismatch and the SHA-256 of the
+    bootloader found are recorded; the board's bootloader is written as
+    B10 writes it (0x0, the header's flash settings kept) and read back;
+    the bytes read back are the file's, so the check passes, saying so."""
+    import hashlib
+    data = _boot_bytes()
+    env = Env("boot_mismatch")
+    _preload(env, OTHER_BOOT)
+    r, _ = _boot(env)
+    found = (OTHER_BOOT + b"\xff" * len(data))[:len(data)]
+    assert r["ok"] and r["mismatch"] is True and r["written"] and \
+        r["found_sha256"] == hashlib.sha256(found).hexdigest() and \
+        r["readback_sha256"] == hashlib.sha256(data).hexdigest(), r
+    assert "BOOTLOADER MISMATCH" in r["detail"] and \
+        r["found_sha256"] in r["detail"] and "read back the same" in \
+        r["detail"], r
+    assert env.flash_at(0) == data, env.flash_at(0)[:16]
+    calls = env.esptool_calls()
+    w = [c for c in calls if "write_flash" in c]
+    assert len(w) == 1 and ("write_flash --flash_mode keep --flash_freq keep "
+                            "--flash_size keep 0x0 %s"
+                            % r["expected"]["path"]) in w[0], w
+    assert len([c for c in calls if "read_flash" in c]) == 2, calls
+
+
+def test_boot_check_still_differs():
+    """A write that does not take (the bytes read back still differ) fails
+    the check (B11: it stops only if the bytes still differ), naming the
+    SHA-256 read back."""
+    env = Env("boot_stuck")
+    _preload(env, OTHER_BOOT)
+    os.environ["FAKE_ESPTOOL_MODE"] = "boot-stuck"
+    r, _ = _boot(env)
+    assert not r["ok"] and r["phase"] == "readback" and r["written"] and \
+        "STILL DIFFERS" in r["detail"] and r["readback_sha256"] == \
+        r["found_sha256"], r
+
+
+def test_boot_check_read_fails():
+    """0x0 that cannot be read is no check: it fails, nothing written."""
+    env = Env("boot_readfail")
+    _preload(env, _boot_bytes())
+    os.environ["FAKE_ESPTOOL_MODE"] = "read-fail"
+    r, _ = _boot(env)
+    assert not r["ok"] and r["phase"] == "read" and r["mismatch"] is None \
+        and "0x0 not read" in r["detail"], r
+    assert not [c for c in env.esptool_calls() if "write_flash" in c]
+
+
+def test_boot_check_chip():
+    """The chip check runs first, as in a flash: a chip_id that reads
+    another MAC reads and writes nothing, and no further flash of that
+    board is allowed (recoverable false)."""
+    env = Env("boot_chip")
+    _preload(env, OTHER_BOOT)
+    os.environ["FAKE_ESPTOOL_MAC"] = "02:00:00:00:00:99"
+    r, _ = _boot(env)
+    assert not r["ok"] and r["phase"] == "chip-mismatch" and \
+        r["recoverable"] is False, r
+    calls = env.esptool_calls()
+    assert calls and all("chip_id" in c for c in calls), calls
+
+
+def test_boot_found_sha256():
+    """B11: on a mismatch the SHA-256 of the bootloader found is recorded,
+    the found bytes' own, not the board's file's."""
+    import hashlib
+    data = _boot_bytes()
+    env = Env("boot_found")
+    _preload(env, OTHER_BOOT)
+    r, _ = _boot(env)
+    found = (OTHER_BOOT + b"\xff" * len(data))[:len(data)]
+    assert r["found_sha256"] == hashlib.sha256(found).hexdigest() != \
+        r["expected"]["sha256"], r
+
+
+def test_boot_rewrite():
+    """B11: after a mismatch the flash holds the board's bootloader, and
+    the result says it was written."""
+    env = Env("boot_rewrite")
+    _preload(env, OTHER_BOOT)
+    r, _ = _boot(env)
+    assert r["written"] and env.flash_at(0) == _boot_bytes(), r
+
+
+def _boot_suite(env, extra=None):
+    """Two bench boards, `board` and `gear`, each with an esptool image (the
+    fake has one flash, so both read it), and the board already on its app:
+    no flash is needed."""
+    a = env.image("A", "IMG-A")
+    g = env.image("G", "IMG-A")
+    g.board = "gear"
+    with open(env.board, "w") as f:
+        f.write("IMG-A")
+    images = {"A": a, "G": g}
+    images.update(extra or {})
+    return suite([Group("g1", [chk("x", "pass")], needs_lock=True,
+                        image=["A", "G"] + sorted(extra or {}))],
+                 images=images, identify=env.identify)
+
+
+def test_boot_check_run():
+    """The runner (B11): after the start hooks and before the start pass,
+    every board the run uses is checked, even when its app already
+    matches (no flash in the run). On a mismatch the run goes on once the
+    board's bootloader reads back the same, and record.json
+    (bootloader_checks: the SHA-256 found), index.txt and board_state.txt
+    say BOOTLOADER MISMATCH."""
+    import hashlib
+    data = _boot_bytes()
+    env = Env("boot_run")
+    _preload(env, data)
+    eng, rec = run(env, _boot_suite(env))
+    assert verdicts(rec) == {"g1/x": "PASS"}, verdicts(rec)
+    ev = [e for e in rec["events"] if e["kind"] == "boot-check"]
+    assert [e["bench_board"] for e in ev] == ["board", "gear"] and \
+        all(e["result"]["ok"] and e["result"]["mismatch"] is False
+            for e in ev), ev
+    kinds = [e["kind"] for e in rec["events"]]
+    assert kinds.index("boot-check") < kinds.index("identify"), kinds
+    assert not [e for e in rec["events"] if e["kind"] == "flash"]
+    env = Env("boot_run_mismatch")
+    _preload(env, OTHER_BOOT)
+    eng, rec = run(env, _boot_suite(env))
+    assert verdicts(rec) == {"g1/x": "PASS"}, verdicts(rec)
+    found = hashlib.sha256((OTHER_BOOT + b"\xff" * len(data))[:len(data)]) \
+        .hexdigest()
+    bc = rec.get("bootloader_checks") or {}
+    assert bc.get("board", {}).get("mismatch") is True and \
+        bc["board"]["found_sha256"] == found and bc["board"]["written"], bc
+    assert bc.get("gear", {}).get("mismatch") is False, bc
+    with open(os.path.join(eng.run_dir, "index.txt")) as f:
+        index = f.read()
+    with open(os.path.join(eng.run_dir, "board_state.txt")) as f:
+        state = f.read()
+    for text in (index, state):
+        assert "board: BOOTLOADER MISMATCH: 0x0 held sha256 %s" % found \
+            in text, text
+    assert env.flash_at(0) == data
+
+
+def test_boot_every_board():
+    """Every board the run uses is checked, the second one too."""
+    env = Env("boot_every")
+    _preload(env, _boot_bytes())
+    eng, rec = run(env, _boot_suite(env))
+    assert sorted(rec.get("bootloader_checks") or {}) == ["board", "gear"], \
+        rec.get("bootloader_checks")
+
+
+def test_boot_check_stops():
+    """A check that fails (the bytes still differ after the write) stops
+    the bench: no identify, no flash, the bench group NOT-RUN naming B11,
+    and BOOTLOADER CHECK FAILED in the record."""
+    env = Env("boot_stops")
+    _preload(env, OTHER_BOOT)
+    os.environ["FAKE_ESPTOOL_MODE"] = "boot-stuck"
+    eng, rec = run(env, _boot_suite(env))
+    assert verdicts(rec) == {"g1/x": "NOT-RUN"}, verdicts(rec)
+    r = [x for x in rec["results"] if x["id"] == "g1/x"][0]
+    assert "bootloader check (shared/boards B11)" in r["detail"], r
+    assert any(ln.startswith("BOOTLOADER CHECK FAILED: board:")
+               for ln in rec["bootloader_lines"]), rec["bootloader_lines"]
+    assert not [e for e in rec["events"]
+                if e["kind"] in ("flash", "flash-start")], rec["events"]
+
+
+def test_boot_not_checked():
+    """A board the run has no esptool image on (another flasher) is not
+    checked, and the record says BOOTLOADER NOT CHECKED, naming it."""
+    env = Env("boot_not_checked")
+    _preload(env, _boot_bytes())
+    tb = TwoBoards(env)
+    other = Image("O", "fake", expect="O-1", params={})
+    other.board = "other"
+    tb.set("other", "O-1")
+    s = _boot_suite(env, extra={"O": other})
+    ident = s.identify
+    s.identify = lambda im, ctx, logdir: tb.identify(im, ctx, logdir) \
+        if im.board == "other" else ident(im, ctx, logdir)
+    s.flashers = {"fake": tb.flasher}
+    eng, rec = run(env, s)
+    assert verdicts(rec) == {"g1/x": "PASS"}, verdicts(rec)
+    assert any(ln.startswith("BOOTLOADER NOT CHECKED: other: not checked: "
+                             "the run has no esptool image on other")
+               for ln in rec["bootloader_lines"]), rec["bootloader_lines"]
+
+
 def test_record_device():
     """The run record keeps the port resolved and the IDs matched
     (DEVICES-SPEC S3): record.json's images_used has them under `ports`
@@ -3755,7 +3999,12 @@ TESTS = [test_validate, test_bare_shell, test_basic_verdicts, test_never_overwri
          test_esptool_two_flashes, test_esptool_device, test_esptool_port_refused,
          test_esptool_windows_port, test_board_bootloader, test_board_required,
          test_board_chip, test_own_boot_refused, test_keep_params,
-         test_params_unchanged, test_record_device,
+         test_params_unchanged, test_boot_check_match,
+         test_boot_check_mismatch, test_boot_check_still_differs,
+         test_boot_check_read_fails, test_boot_check_chip,
+         test_boot_found_sha256, test_boot_rewrite, test_boot_check_run,
+         test_boot_every_board, test_boot_check_stops, test_boot_not_checked,
+         test_record_device,
          test_remote_command,
          test_remote_stop,
          test_lock_each_case, test_lost_record, test_pause_own_lock,
@@ -3949,6 +4198,25 @@ MUTANTS = {
     "test_keep_params": _patch(FL, "RULES", dict(FL.RULES, keep_params=False)),
     # "Flash params set to" not read
     "test_params_unchanged": _patch(FL, "RULES", dict(FL.RULES, params_unchanged=False)),
+    # shared/boards B11, flash.boot_check and the runner's start check:
+    # the dashed read-flash, which esptool v4 refuses, so 0x0 is not read
+    "test_boot_check_match": _patch(FL, "COMMANDS", dict(FL.COMMANDS,
+                                                         read_flash="read-flash")),
+    # no compare: every read is a match
+    "test_boot_check_mismatch": _patch(FL, "RULES", dict(FL.RULES, boot_compare=False)),
+    # no read-back: a write that did not take passes
+    "test_boot_check_still_differs": _patch(FL, "RULES", dict(FL.RULES, boot_readback=False)),
+    # a failed read taken as a match
+    "test_boot_check_read_fails": _patch(FL, "RULES", dict(FL.RULES, boot_read_fails=False)),
+    # no chip_id first: another board's 0x0 is read and written
+    "test_boot_check_chip": _patch(FL, "RULES", dict(FL.RULES, boot_chip_check=False)),
+    "test_boot_found_sha256": _patch(FL, "RULES", dict(FL.RULES, boot_found_sha=False)),
+    # a mismatch recorded, nothing written
+    "test_boot_rewrite": _patch(FL, "RULES", dict(FL.RULES, boot_rewrite=False)),
+    "test_boot_check_run": _rule("boot_check"),
+    "test_boot_every_board": _rule("boot_every_board"),
+    "test_boot_check_stops": _rule("boot_stops"),
+    "test_boot_not_checked": _rule("boot_record"),
     # the remote line niced again
     "test_remote_command": _patch(P, "remote_command", _niced_remote_command),
     "test_remote_stop": _patch(P, "RULES", {"remote_stop": False}),
