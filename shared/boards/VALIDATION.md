@@ -156,6 +156,13 @@ gen-inhibit's spec is
   image's bootloader needs must be defined and controlled; Q78, one pinned
   bootloader per board for all projects; Q79, the file and the bytes in
   flash cannot differ when the write keeps the header (B10); Q80, this text.
+- **B11 per board, and recovery** (user, 2026-12-12, Q81 and Q82, after the
+  charge-interposer reviewer's read): an interposer run keeps the WiCAN
+  unpowered between checks, and the WiCAN is on USB only while its 12 V is
+  on, so its bootloader can be read only inside a check that powers it.
+  After a load the pinned bootloader is already written, so a mismatch
+  remains only when nothing was loaded; writing it there lets the run go on,
+  and the run record keeps the bootloader found, so the cause is still seen.
 - **Status:** validated.
 
 ## 2. `wican_v3`

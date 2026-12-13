@@ -17,8 +17,8 @@ SPI3 2026-11-03, the move to SPI2 set for the interposer's port stage
 (4) is drafted by the charge-interposer reviewer and ruled in its session
 (2026-12-10). B8 to B11, one bootloader per board, were drafted by the
 gen-inhibit reviewer and approved by the user on 2026-12-12 (Q78, Q80), in
-that reviewer's session; the charge-interposer reviewer read the design the
-same day. As a
+that reviewer's session; the charge-interposer reviewer read the design and
+the text the same day, and B11 was amended after its read (Q81, Q82). As a
 shared component's spec this follows port plan goal 20: the reviewer whose
 project needs a section drafts it, the user rules in that reviewer's
 session, and the other project's reviewer reads it before it merges into
@@ -139,10 +139,15 @@ Requirements in section 1 are numbered B1 to B11. The numbers are stable.
   image's own build's. It writes the file unchanged: the write must not
   change the flash mode, frequency or size in its header, so the bytes in
   flash are the file's bytes. An OTA load never writes the bootloader.
-- **B11. Every bench run checks the bootloader** before its first check. It
-  reads `0x0` over the file's length, compares the bytes with the board's
-  `bootloader.bin`, and stops on a mismatch. It does this even when the
-  running app already matches.
+- **B11. Every bench run checks the bootloader** of each board it loads or
+  runs an image on, before the first check that uses that board (*user,
+  2026-12-12, Q81*). It reads `0x0` over the file's length and compares the
+  bytes with the board's `bootloader.bin`. It does this even when the
+  running app already matches. On a mismatch (*user, 2026-12-12, Q82*):
+  - it records the mismatch and the SHA-256 of the bootloader found in the
+    run record;
+  - it writes the board's bootloader (B10) and reads it back;
+  - it stops only if the bytes still differ.
 
 ## 2. `wican_v3`: MeatPi WiCAN OBD, hardware v3
 
