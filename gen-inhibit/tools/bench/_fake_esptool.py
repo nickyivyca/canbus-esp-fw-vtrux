@@ -48,7 +48,8 @@ per call:
                         that image at its offset (--options and their values skipped)
   FAKE_ESPTOOL_WRITE_LOST  (2026-12-12) with FAKE_ESPTOOL_STATE: write_flash prints its lines
                         but leaves the chip's flash as it was
-`run` prints esptool's reset line and exits 0.
+`run` prints esptool's reset line and exits 0. From 2026-12-13 write_flash and verify_flash
+skip every --option and its value in all forms (x2_flash_custody's keep options).
 """
 import os
 
@@ -94,6 +95,17 @@ if block.get(cmd) == "writetimeout":
           "but with the hardware connection or drivers.")
     sys.exit(1)
 rest = argv[k + 1:]
+if cmd in ("write_flash", "verify_flash"):
+    # (2026-12-13) the header options and their values are skipped in every form, as
+    # x2_flash_custody passes --flash_mode/--flash_freq/--flash_size keep (shared/boards B10)
+    i, kept = 0, []
+    while i < len(rest):
+        if rest[i].startswith("--"):
+            i += 2
+            continue
+        kept.append(rest[i])
+        i += 1
+    rest = kept
 state_file = os.environ.get("FAKE_ESPTOOL_STATE")
 if state_file and cmd == "chip_id":
     state = open(state_file).read().strip()
