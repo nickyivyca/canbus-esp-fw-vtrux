@@ -5686,6 +5686,110 @@ the refusal proof), and shared/tools R17, R20, R21, R29 and R30.
   tool's output), `emulated/` (the emulated run's console), `host/` (the
   host rerun), `harness/` (the suite's mutant run).
 
+**The prod build on `8adf6e80`, the build checks and the refusal proof --
+tester, 2026-12-13, `gen-inhibit/main` `8adf6e80`, shared/tools `2026.12.03`,
+shared/bench `2026.12.04.2`, every `vtrux/*` component at `2026.12.08.2`
+(`ce17d4bb`). Result: PASS.** The gen-inhibit reviewer's job 1 of 2026-12-13,
+after the merge of `boot_sha256` (spec 11; user Q74). `boot_sha256` is a layer
+C change (spec 12.3, "Three layers"), so no full bench run is made on this
+code: run 915f on `7edc49af` stands for the phase 1 night (the gen-inhibit
+reviewer, 2026-12-13). The bench row "the page names the bootloader" is a
+separate 12.4 entry. Sections: spec 12.3 item 3 (build-output checks, E3;
+prod builds; every build-time switch classified; the refusal proof), and
+shared/tools R17, R20, R21, R29 and R30.
+- **The prod build.** The `2026.12.03` tooling's release build
+  (`gen-inhibit/vtrux_tools.py release`) of `8adf6e80` in a clean detached
+  worktree (`gen-inhibit-tester-prod-8adf6e80`), madhouse-debian, ESP-IDF
+  v5.4.2, build.slice, with the real reverse-it folder: exit 0, 33 rows,
+  every row `[ ok ]`, the worktree clean at the start, after the reconfigure
+  and at the end. Its record:
+  `firmware/builds/gen-inhibit/0f49a4a48e98a68d6b87824ef1a2e161edbd5f45642883fbd55eed17c0cc5d89.json`.
+  Image hash `0f49a4a4...`, 1,016,112 bytes, code hash `46aa410d...`,
+  version `8adf6e80`. It is byte-identical to the bench `man` and `man2`
+  images (sha256 `37e53368...`), so the bench results on `_man` are results
+  on the prod image. Its bootloader (`bootloader/bootloader.bin`) is the
+  same file as `shared/boards/wican_v3/bootloader.bin` at tag `2026.12.12`
+  (sha256 `a2a167d2...`).
+- **The bench images.** Built at `8adf6e80` by `baseline_builds.py` in a
+  clean detached worktree (`gen-inhibit-tester-8adf6e80`), madhouse-debian,
+  ESP-IDF v5.4.2, build.slice, clean before and after. All 21 variants of
+  `vtrux_build.json` exit 0. Each image's version is `8adf6e80`:
+
+  | Variant | Image | Image hash | Code hash |
+  |---|---|---|---|
+  | `man`, `man2` | `wican-fw_obd_man.bin` | `0f49a4a4...` | `46aa410d...` |
+  | `rt` | `wican-fw_obd_man_rt.bin` | `2710a057...` | `92ee8f13...` |
+  | `rxq` | `wican-fw_obd_man.bin` | `65d7298b...` | `c8033051...` |
+  | `txabort` | `wican-fw_obd_man.bin` | `8b59533a...` | `c2c2fe92...` |
+  | `abortwin` | `wican-fw_obd_man.bin` | `f5dc10ec...` | `6be4e68d...` |
+  | `errtime` | `wican-fw_obd_man.bin` | `bebd6320...` | `17f03cdd...` |
+  | `flt` | `wican-fw_obd_man_flt.bin` | `7576e2df...` | `0eb81047...` |
+  | `autoarm` | `wican-fw_obd_auto.bin` | `c699affe...` | `49631e48...` |
+  | `autopassive` | `wican-fw_obd_auto.bin` | `da465c44...` | `28e48e32...` |
+  | `errtimeap` | `wican-fw_obd_auto.bin` | `1bed5ff6...` | `922bf712...` |
+  | `fmqtt` | `wican-fw_obd_man.bin` | `f9e0716a...` | `6ba46470...` |
+  | `felm` | `wican-fw_obd_man.bin` | `7d14694b...` | `05f657d0...` |
+  | `fmqttelm` | `wican-fw_obd_man.bin` | `7da633ec...` | `b397f1fb...` |
+  | `fautopid` | `wican-fw_obd_man.bin` | `0c69adfb...` | `588b96d4...` |
+  | `frealdash` | `wican-fw_obd_man.bin` | `b7118e65...` | `6e9f9b57...` |
+  | `fall` | `wican-fw_obd_man.bin` | `66e3aec0...` | `36add491...` |
+  | `fslcan` | `wican-fw_obd_man.bin` | `b85a72cc...` | `de42020b...` |
+  | `fstation` | `wican-fw_obd_man.bin` | `ff840c50...` | `fc831702...` |
+  | `s3probe` | `wican-fw_obd_man.bin` | `f339a844...` | `bf9847e4...` |
+  | `forcefb` | `wican-fw_obd_man.bin` | `bbde4fe5...` | `6cfa4ce4...` |
+
+- **Build checks on the prod build's folder: PASS.** Run in build.slice with
+  the system Python 3.13, harness `0c658aec`; the three worktrees (prod,
+  bench images, harness) clean before and after.
+  - `build_output.py` (`8adf6e80`'s own, `--records` the real
+    `firmware/builds/gen-inhibit/`): exit 0, 54 rows, every row `[ ok ]`, no
+    NO REF ("every check with a reference passed"). "every build-time switch
+    classified": 11 symbols tested, all listed (2 not a switch, 3 shipping
+    variant, 6 test-only); "no measurement instrument in the image": none of
+    the 4 instruments' markers; "no instrument symbols in the ELF": none of
+    the 13.
+  - `vtrux_checks` (`2026.12.03` checkout, `--build build`): `switches` PASS
+    R20, `pins` PASS R30, `board` PASS R21, `options` PASS R29; `scope
+    --release` PASS R17.
+- **The refusal proof (`refusal_pairs_runs.py --tree` on the 21 images,
+  `--sha 8adf6e80`): positive PASS; 22 of 22 negatives caught on their own
+  check.** `GI_INSTRUMENT_ERRTIME` ON fails "no measurement instrument in the
+  image", naming it.
+- **`build_checks_stock_mutants.py --tree` on the same images:** 20 of 20
+  killed by a check, 0 errors; the control passes.
+- **The host rerun on `8adf6e80`** (`host_dec.sh`, from the clean detached
+  harness worktree `gen-inhibit-tester-tools-3dd5161c`, build.slice; clean
+  before and after): `run_spec_shim.py --local --base 8adf6e80` VERDICT PASS
+  (`main/` tree `c564a531`, the same as `8adf6e80`'s; modified nothing),
+  `decide.txt` 53 RESULT lines PASS; `product_mutants.py --decide` 7 of 7
+  caught by a case, 0 errors; `--trip6ev` 10 of 10 caught by a case, 0
+  errors. The first rerun, on harness `e1237540`, gave the same except
+  `--trip6ev` 10 of 15: it took every implementor E mutant but E8, so it
+  also took E9-E13, the implementor's `boot_sha256` mutants of `8adf6e80`,
+  which no host case reads. `3dd5161c` takes trip 6's E1-E7 by name and
+  names the others as not run (`gen_inhibit_spec_shim/README.md`). The
+  can-fail of `boot_sha256` is the bench row's other bootloader.
+- **The emulated suite** on the same commit,
+  `gen-inhibit-emulated_20261213T012030_d666` (`runs/chain/`, 01:20:30-01:27:25,
+  build.slice, harness `e1237540`): H PASS (27 steps, 81 goldens passed, 0
+  failed), B15host PASS, C2scan PASS (4 of 4 steps); C1C7 and C3 NOT-RUN, as
+  the suite declares.
+- **Harness:** `gen-inhibit/tester/boot-page-2026.12.13` `e1237540` (the
+  emulated run) and `3dd5161c` (the host rerun), from clean detached
+  worktrees (can-tools `400eaaa7` and canre `ffbe0291` installed);
+  `e1237540..3dd5161c` changes only `product_mutants.py` and its README row.
+  The build checks: `0c658aec` (now in `gen-inhibit/main` `7678dbae`). The
+  harness's own test, `test_suite_gen_inhibit_mutants.py`, on `0c658aec`
+  (build.slice): 237 of 237 mutants killed by a check, 0 errors, the control
+  passing (`harness/tsg_mut_0c658aec.txt`). `suite_gen_inhibit.py` is the
+  same in `0c658aec`, `e1237540` and `3dd5161c`.
+- **Run files:** `runs/prod_8adf6e80/` (`README.md`; `SHA256SUMS`):
+  `builds/` (the driver, each variant's build log, the prod release log and
+  a copy of its record, the image ids), `build_checks/` (the driver and each
+  tool's output), `emulated/` (the emulated run's console), `host/` (the
+  host rerun, and the first one in `host/first_e1237540/`), `harness/` (the
+  suite's mutant run).
+
 ## 12.4 Required tests
 
 **B11raw and B21 under the wording of 2026-11-19 -- tester, 2026-11-19, harness topic (E) on
