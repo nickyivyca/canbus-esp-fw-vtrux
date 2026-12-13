@@ -2574,16 +2574,18 @@ path. Run files: `runs/verdict_hold_cca06f36/spec_shim/` (`probe.txt`,
   - B13, RESPOND's probe: the late probes are in neither on-time count, and the witness
     saw each one on the wire (section 11, "The probe on the inhibit frame's path").
 
-### Truck night 1 replayed, host_runner (tester, 2026-12-13, `a4e4d3d4`)
+### Truck night 1 replayed, host_runner (tester, 2026-12-13, `dd6ff103`)
 
 **Truck night 1 (2026-12-10) on host_runner -- tester, 2026-12-13, madhouse-debian, gcc
 14.2.0. Result: PASS, 8 of 8.** Spec 12.3 "What only the truck shows" (user, Q69): the
 gen-inhibit reviewer's job g57 (2026-12-12) makes night 1's wake and key sequences
 emulation cases. The cases are judged against spec 6.1, 6.2, 7 trips 3 and 6, and 7.1, by
 expectations worked out by hand from each scenario's frames, not by goldens.
-- **Code.** `gen-inhibit/main` `a4e4d3d4`, `firmware/main` tree `64bbc8e7` (the tree of
-  `155d6986`). Run on the tester's branch `gen-inhibit/tester/night1-emu-2026.12.13` at
-  `7fff8c9d`, nothing modified.
+- **Code.** `gen-inhibit/main` `dd6ff103` (the implementor's trip 6 window fix `229986e8`
+  merged), `firmware/main` tree `33810246`. Run on the tester's branch
+  `gen-inhibit/tester/burst-gate-2026.12.13` at `4e0efb77`, nothing modified. Before the
+  fix, on `a4e4d3d4` (tree `64bbc8e7`, run `runs/night1emu_7fff8c9d/`), the result was the
+  same: 8 of 8 PASS.
 - **Harness.** `test/gen_inhibit_host/night1_spec_check.py` (`c4d2ea34`). The scenarios are
   windows of the Ixxat witness captures `witness_20261210T224521.asc` and
   `witness_20261210T213651.asc` (the truck runs folder), emitted by `from_capture.py`. Each
@@ -2612,23 +2614,25 @@ expectations worked out by hand from each scenario's frames, not by goldens.
   - K1: a 1 s wake guard.
   - K2: a key-on that keeps the abort latch.
   - K3: no `m_mode` latch.
-- **Run files:** `runs/night1emu_7fff8c9d/` (`host_check.txt`, `host_selftest.txt`,
+- **Run files:** `runs/anyten_4e0efb77/` (`host_check.txt`, `host_selftest.txt`,
   `host_mutants.txt`).
 
-### Truck night 1 replayed with its bus errors, spec shim (tester, 2026-12-13, `a4e4d3d4`)
+### Truck night 1 replayed with its bus errors, spec shim (tester, 2026-12-13, `dd6ff103`)
 
 **Truck night 1's error cases on the mock-HAL shim -- tester, 2026-12-13, madhouse-debian,
-gcc 14.2.0. Result: NOT AS SPECIFIED, 14 of 16 PASS; `norm-wide` fails `err_burst` in
-PASSIVE and in INHIBIT.** Spec 7 trip 6 and spec 11's error fields, on night 1's traffic
-(spec 12.3, user Q69; the reviewer's job g57 and its answers of 2026-12-13).
-- **Code.** As in the entry above: `a4e4d3d4`, `firmware/main` tree `64bbc8e7`, run at
-  `7fff8c9d`, `firmware/main` and `test/` unmodified.
+gcc 14.2.0. Result: PASS, 16 of 16.** Spec 7 trip 6 and spec 11's error fields, on night
+1's traffic (spec 12.3, user Q69; the reviewer's job g57 and its answers of 2026-12-13).
+- **Code.** As in the entry above: `dd6ff103`, `firmware/main` tree `33810246`, run at
+  `4e0efb77`, `firmware/main` and `test/` unmodified.
 - **Harness.** `test/gen_inhibit_spec_shim/night1_test.c` plays each case into the
   device. The errors go in through `ft_err_irq_at()`, the device's own interrupt path.
   `night1_shim_check.py` builds the cases and judges each page read against its model of
   spec 7's grouping (W 200 us, inclusive, from the event's first interrupt). It gives
   `err_n`, `err_age_ms`, `err_burst` and `drv.bus_error` for each read. A read within 50 ms
-  of an edge of those tests is not judged.
+  of an edge of those tests is not judged. The burst test takes every event since the
+  key-on (spec 7, "wherever they fall in time"). Until `5f5603f8` it took only the newest
+  16. Re-judged with the change, the outputs on `a4e4d3d4` give the same verdicts and the
+  same failing reads.
 - **The night-1 record cannot tell which spread, or which side of the first frame, was
   real.** The night-1 build counted interrupts. The Ixxat on the bus was listen-only for
   the wakes, so it logged no error frames. The page gives only each step of
@@ -2660,8 +2664,11 @@ PASSIVE and in INHIBIT.** Spec 7 trip 6 and spec 11's error fields, on night 1's
     judged, 4 near an edge not judged. The M-mode latch comes at 60.54 s; never live after
     it.
   - `norm-tight` (13 events from 33 interrupts): PASS. 61 reads judged, 1 not.
-  - `norm-wide` (33 events): NOT AS SPECIFIED, below.
-- **Observed vs spec, `norm-wide`, both modes.**
+  - `norm-wide` (33 events): PASS. 61 reads judged, 1 not. `err_burst` reads 1 from
+    23:11:29.8 to 23:11:35.8, where `a4e4d3d4` read 0 (below).
+- **What it found on `a4e4d3d4`** (run `runs/night1emu_7fff8c9d/`: 14 of 16, `norm-wide`
+  NOT AS SPECIFIED in both modes). The implementor's fix `229986e8` corrected it, and the
+  entry "Trip 6, any 10 wherever they fall, host" below verifies the fix.
   - Observed: `err_burst` reads 1 at 23:11:28.8. One more event comes at 23:11:29.106.
     From the read at 23:11:29.8 to the read at 23:11:35.8, `err_burst` reads 0.
   - The history at 23:11:29.8 holds 16 events, its depth:
@@ -2677,17 +2684,72 @@ PASSIVE and in INHIBIT.** Spec 7 trip 6 and spec 11's error fields, on night 1's
     within 8.6 s. Their newest is 3.5 s before the read at 23:11:29.8. So `err_burst` must
     read 1 until 23:11:36.27. The reads from 23:11:36.8 on read 0, as the spec gives.
   - The night-1 page, from the night-1 build, also read `err_burst` false at 23:11:29.817.
-  - Not tested: whether the go-live check misses the same burst. No case passes the arm
-    gate with such a history.
-- **Can-fail.** The judge's selftest: 41 of 41, each verdict shown to pass and to fail.
-  Mutants: 7 of 7 caught, each by a case that passes on the unmutated control (14 of 16
-  PASS; `norm-wide` catches nothing):
-  - the implementor's E2 (no first-frame gate) and E6 (the raw count to the core);
+  - The go-live check missed the same burst. `trip6ev_test.c`'s `ev_anyten_gate` showed it
+    on `7f552a9b`, the same product (the entry below).
+- **Can-fail.** The judge's selftest: 42 of 42, each verdict shown to pass and to fail.
+  Mutants: 8 of 8 caught, each by a case that passes on the unmutated control (16 of 16
+  PASS):
+  - the implementor's E2 (no first-frame gate), E6 (the raw count to the core) and E25
+    (the verdict on the newest 10 only; caught by `norm-wide`);
   - `product_mutants.py`'s X7 and X8 (W 100 ms, W 1 ms);
   - the tester's X21 (a key-on keeps the history), X22 (a 5 s window) and X23 (11 events
     trip).
-- **Run files:** `runs/night1emu_7fff8c9d/` (`shim_check.txt`, `shim/` with each case's
-  output and `summary.txt`, `shim_selftest.txt`, `shim_mutants.txt`).
+- **Run files:** `runs/anyten_4e0efb77/` (`night1_check.txt`, `night1/` with each case's
+  output and `summary.txt`, `night1_selftest.txt`, `night1_mutants.txt`). The run on
+  `a4e4d3d4`: `runs/night1emu_7fff8c9d/`.
+
+### Trip 6, any 10 wherever they fall, host (tester, 2026-12-13, `dd6ff103`)
+
+**Trip 6's tightness and recency tests on any 10 events, the page's `err_burst` and the
+go-live check, spec shim -- tester, 2026-12-13, madhouse-debian, gcc 14.2.0. Result: PASS.**
+Spec 7 trip 6, "How the window moves": "The trip fires when any 10 error frames fall within
+10 s of each other, wherever they fall in time"; "Only a recent burst trips"; "Checked
+before going live"; "Only a key-on (7.1) clears the error history". Spec 11: `err_burst` is
+"section 7's trip 6 test, evaluated at the time of the reading". The defect came from
+night 1's `norm-wide` case (the entry above). The reviewer asked for the gate and page
+cases (2026-12-13), and for a burst that outlives the ring.
+- **Code.** `gen-inhibit/main` `dd6ff103`: the implementor's fix `229986e8` and
+  `f6c2b58d`, merged as `e6c90e48`. `firmware/main` tree `33810246`. Run on the tester's
+  branch at `4e0efb77`, nothing modified. Shared tag `2026.12.08.2` unmodified.
+- **Harness.** `trip6ev_test.c` on the mock-HAL shim, one case per process. The arm gate is
+  held with `0x440` reading 0 (spec 7 condition 2), so nothing trips before the gate.
+  - The events: E1 at t0, E2 at t0 + 0.1 s, E3-E9 at t0 + 0.2 .. 0.8 s, E10 at t0 + 9.5 s.
+    E1-E10 are a qualifying burst over 9.5 s.
+  - E11 at t0 + 10.5 s: the newest 10 span 10.4 s.
+  - Every span is 0.25 s or more from 10 s (spec 7's margin for a test judged from the
+    bus).
+- **`run_spec_shim.py --local --base dd6ff103`: VERDICT PASS.** `trip6ev.txt`: 24 RESULT
+  lines, all PASS. The new cases:
+  - `ev_anyten_page` (PASSIVE, gate held): `err_burst` 1 after E10, after E11 and at
+    t0 + 19.0 s; 0 at t0 + 20.0 s, when E10 is 10.5 s old.
+  - `ev_anyten_gate` (INHIBIT): the contactors close at t0 + 10.7 s. Trip 6 latches 9 ms
+    later, at the go-live check; never live.
+  - `ev_anyten_ctl`, the control: the same without E11. Trip 6 latches 9 ms after the
+    close.
+  - `ev_ring_page`, `ev_ring_gate`: a burst that outlives the ring. E11-E17 at t0 + 10.5 ..
+    11.1 s, 0.1 s apart. After E17 the history's 16 (spec 11) hold E2-E17, and every run
+    of 10 from E2 on spans 10.4 s. `err_burst` reads 1 after E17 and at t0 + 19.0 s, and 0
+    at t0 + 20.0 s. The contactors close at t0 + 11.3 s, and trip 6 latches 9 ms later;
+    never live.
+  - `ev_burst_keyon` (INHIBIT, gate held): 10 events 0.1 s apart, then the key off for
+    0.3 s and on. After the key-on, `err_burst` reads 0 and `err_n` 0. The contactors then
+    close: live, no trip 6.
+- **Before the fix,** on `7f552a9b` (the same product as `a4e4d3d4`; a run from the
+  scratch folder, not a record run):
+  - `ev_anyten_page`: NOT AS SPECIFIED, `err_burst` 0 after E11 and at t0 + 19.0 s.
+  - `ev_anyten_gate`: NOT AS SPECIFIED. The device went live with E1-E10 qualifying and
+    E10 1.2 s old.
+  - `ev_anyten_ctl`: PASS.
+- **Can-fail: `product_mutants.py --trip6ev`: 13 of 13 caught, 0 errors;** the control's
+  24 RESULT lines all PASS:
+  - the implementor's E1-E7;
+  - the implementor's E25 (the verdict on the newest 10 only): 4 of 24 lines not PASS,
+    the first `ev_anyten_page`;
+  - E26 (a scan of the 16-entry ring), caught by `ev_ring_page` and `ev_ring_gate`;
+  - E27 (the burst kept at a key-on), caught by `ev_burst_keyon`;
+  - the tester's X6-X8.
+- **Run files:** `runs/anyten_4e0efb77/` (`specshim/` with `trip6ev.txt` and
+  `summary.txt`, `run_spec_shim.txt`, `mut_trip6ev.txt`).
 
 ## 7.1 Key state
 
