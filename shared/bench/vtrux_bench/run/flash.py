@@ -14,10 +14,27 @@ Ported from the charge-interposer tester's flash_custody*.sh (2026-10-14 to
      and no further flash is allowed on that board (methodology,
      2026-10-20: the X2's image must never reach the WiCAN, and a check an
      image can skip by naming nothing is no check);
-  3. `write_flash` of every (offset, file), and esptool must report "Hash
-     of data verified" once per file;
+  3. `write_flash` of the board's bootloader at 0x0 and then every
+     (offset, file), and esptool must report "Hash of data verified" once
+     per file, the bootloader's included;
   4. the auto-reset check again, first thing after the write.
 No step is retried. Every step's output is kept in the log folder.
+
+The bootloader (shared/boards SPEC B10, user 2026-12-12): a USB load writes
+the board's bootloader at 0x0, never the image's own build's. The board is
+`params["board"]`, a shared/boards board name (not the bench label
+Image.board), and is required. Its bootloader is this checkout's
+`shared/boards/<board>/bootloader.bin` (BOARDS_DIR, found from this file's
+own folder), so the flasher writes the bootloader of the shared tag it runs
+from. Before anything is run, the flasher refuses an image with no board, a
+board with no bootloader.bin, a board whose board.json target is not the
+image's chip type, and an image that gives a file of its own at offset 0.
+The write passes `--flash_mode keep --flash_freq keep --flash_size keep`,
+so esptool does not change the flash settings in the bootloader's header
+(B10: the bytes in flash are the file's bytes; esptool v4 otherwise takes
+them from ESPTOOL_FM, ESPTOOL_FF and ESPTOOL_FS). A write whose output says
+esptool set the flash params ("Flash params set to") fails. The result's
+`bootloader` is {board, path, size, sha256}, for the run record.
 
 One log folder can take several flashes: a start that loads both boards
 writes both into its `start` folder, and run_local appends. So each file
@@ -51,7 +68,10 @@ and `device` (the IDs matched; None on Windows) go into the run record, and
 into `serial_device.txt` in the log folder.
 
 Image.params:
-    files     [[offset, path], ...]  e.g. [["0x0", ".../bootloader.bin"], ...]
+    board     a shared/boards board name ("wican_v3", "x2", "wican_pro"),
+              REQUIRED: its bootloader.bin is written at 0x0 (B10)
+    files     [[offset, path], ...]  e.g. [["0x8000", ".../partition-table.bin"],
+              ["0x10000", ".../app.bin"]]; nothing at offset 0
     md5       {path: md5}            optional expected digests
     device    {"vid", "pid", "serial", "interface"} (serial_dev.config),
               Linux; default settings["esptool"]["device"]. From local
@@ -69,6 +89,7 @@ Settings:
 """
 
 import hashlib
+import json
 import os
 import re
 import subprocess
@@ -78,9 +99,18 @@ from .. import serial_dev as SD
 from .procs import run_local
 
 RULES = {"chip_match": True, "chip_required": True, "port_refused": True,
-         "resolve_first": True, "windows_port": True, "per_call_log": True}
+         "resolve_first": True, "windows_port": True, "per_call_log": True,
+         "board_bootloader": True, "board_required": True,
+         "board_chip": True, "own_boot_refused": True,
+         "keep_params": True, "params_unchanged": True}
 # esptool's command names: underscore, which v4 and v5 both take
 COMMANDS = {"chip_id": "chip_id", "write_flash": "write_flash"}
+# write_flash's options that keep the bootloader header's flash settings (B10)
+KEEP = ["--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep"]
+# shared/boards in this checkout: .../shared/bench/vtrux_bench/run -> .../shared/boards
+BOARDS_DIR = os.path.normpath(os.path.join(
+    os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "boards"))
+BOARD_NAME = re.compile(r"^[a-z0-9_]+$")
 this_env = BL.this_env      # tests set the environment here
 
 
@@ -144,6 +174,50 @@ def chip_mismatch(text, want):
     return "; ".join(bad) or None
 
 
+def offset_zero(off):
+    """True if a files entry's offset is 0 ("0x0", "0", 0, "0x00000")."""
+    try:
+        return int(str(off).strip(), 0) == 0
+    except ValueError:
+        return False
+
+
+def board_bootloader(params, chip):
+    """(info, why): the board's bootloader for this image (B10), as
+    {board, path, size, sha256}, or a reason it cannot be had. (None, None)
+    when no bootloader is to be written (the rules switched off)."""
+    if not RULES["board_bootloader"]:
+        return None, None
+    board = params.get("board")
+    if not board:
+        if not RULES["board_required"]:
+            return None, None
+        return None, ("names no board (params['board'], a shared/boards "
+                      "board name)")
+    if not isinstance(board, str) or not BOARD_NAME.match(board):
+        return None, "board %r is not a shared/boards board name" % (board,)
+    folder = os.path.join(BOARDS_DIR, board)
+    path = os.path.join(folder, "bootloader.bin")
+    if not os.path.isfile(path):
+        return None, "board %s has no bootloader.bin in %s" % (board,
+                                                              BOARDS_DIR)
+    typ = (chip or {}).get("type")
+    if typ and RULES["board_chip"]:
+        try:
+            with open(os.path.join(folder, "board.json"), encoding="utf-8") as f:
+                target = json.load(f)["target"]
+        except (OSError, ValueError, KeyError, TypeError) as e:
+            return None, "board %s: no target read from its board.json (%s)" % (
+                board, type(e).__name__)
+        if typ.replace("-", "").lower() != str(target).lower():
+            return None, ("board %s is %s, but the image's chip is %s"
+                          % (board, target, typ))
+    with open(path, "rb") as f:
+        data = f.read()
+    return dict(board=board, path=path, size=len(data),
+                sha256=hashlib.sha256(data).hexdigest()), None
+
+
 def md5_of(path):
     h = hashlib.md5()
     with open(path, "rb") as f:
@@ -186,7 +260,7 @@ def esptool_flash(image, params, settings, logdir):
     # recoverable: may another flash be attempted in this run? False once
     # an auto-reset check has failed.
     out = dict(ok=False, phase="device", detail="", md5={}, recoverable=True,
-               port=None, device=None)
+               port=None, device=None, bootloader=None)
 
     # DEVICES-SPEC S1-S3: the port is found when the flash starts, before
     # anything else, and kept in the result for the record
@@ -218,6 +292,24 @@ def esptool_flash(image, params, settings, logdir):
             out["detail"] = "md5 of %s is %s, expected %s" % (
                 path, out["md5"].get(path), m)
             return out
+
+    # B10: the board's bootloader at 0x0, never the image's own build's
+    out["phase"] = "bootloader"
+    own = [off for off, _ in files if offset_zero(off)]
+    if own and RULES["own_boot_refused"]:
+        out["detail"] = ("image %s gives a file of its own at offset %s: the "
+                         "board's bootloader is written at 0x0 (shared/boards "
+                         "B10); nothing written" % (image.name, own[0]))
+        return out
+    boot, why = board_bootloader(params, params.get("chip") or et.get("chip"))
+    if why:
+        out["detail"] = "image %s %s: nothing written" % (image.name, why)
+        return out
+    writes = list(files)
+    if boot:
+        out["bootloader"] = boot
+        out["md5"][boot["path"]] = md5_of(boot["path"])
+        writes = [["0x0", boot["path"]]] + writes
     with open(os.path.join(logdir, "flash_md5.txt"),
               "a" if RULES["per_call_log"] else "w") as f:
         f.write("# image: %s\n" % image.name)
@@ -251,13 +343,20 @@ def esptool_flash(image, params, settings, logdir):
     out["phase"] = "write"
     log = os.path.join(logdir, "flash.txt")
     cmd = argv0 + ["--port", port, "--baud", baud, COMMANDS["write_flash"]]
-    for off, path in files:
+    if RULES["keep_params"]:
+        cmd += KEEP
+    for off, path in writes:
         cmd += [str(off), path]
     rc, to, text = _run_read(cmd, env, 600, log)
     verified = text.count("Hash of data verified")
-    if rc != 0 or verified != len(files):
+    changed = RULES["params_unchanged"] and "Flash params set to" in text
+    if rc != 0 or verified != len(writes) or changed:
         out["detail"] = ("write_flash rc=%s, %d of %d writes verified"
-                         % (rc, verified, len(files)))
+                         % (rc, verified, len(writes)))
+        if changed:
+            out["detail"] += ("; esptool set the flash params in the "
+                              "bootloader's header, so the bytes in flash "
+                              "are not the file's (shared/boards B10)")
         # Still run the after-check: it says whether USB recovery works.
         log2 = os.path.join(logdir, "autoreset_after.txt")
         rc2, _ = run_local(argv0 + ["--port", port, COMMANDS["chip_id"]],
@@ -277,8 +376,11 @@ def esptool_flash(image, params, settings, logdir):
         out["recoverable"] = False
         return out
     out.update(ok=True, phase="done",
-               detail="%d writes verified; auto-reset check rc=0 before and "
-                      "after" % verified)
+               detail="%d writes verified%s; auto-reset check rc=0 before "
+                      "and after" % (verified, (
+                          ", the board's bootloader (%s, sha256 %s) at 0x0 "
+                          "among them" % (boot["board"], boot["sha256"][:8]))
+                          if boot else ""))
     return out
 
 
