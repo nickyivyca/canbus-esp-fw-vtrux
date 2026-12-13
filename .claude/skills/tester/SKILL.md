@@ -26,6 +26,7 @@ looks like.
 **Reporting**
 - Write a result for each spec section in the build into `VERIFICATION.md`, following its conventions: what was tested, the build, the result and the run files.
 - Then send the reviewer a pointer to those entries. Report failures as "observed vs spec". Do not diagnose the code.
+- End every report to the reviewer with one line: `Waiting on: <what>` or `Not waiting: next I do <X>` (AGENTS.md, "Messages between sessions").
 - Do not discuss failures with the implementor. Tell it about a harness change only when it has to act on it, such as re-running its self-check against the changed harness, and then say only what changed and where.
 - If the spec is ambiguous while you write a case, ask the reviewer. Do not choose a reading yourself, and do not take it to the user yourself; it is ruled on in the reviewer's session.
 
