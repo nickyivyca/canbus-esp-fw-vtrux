@@ -24,6 +24,11 @@ let through, the whole output not kept, otadata not read, its verdict ignored or
 to PASS, no run, run's exit ignored, run before the otadata read, a FAIL reading ERROR, and the
 otadata table check dropped.
 
+Since 2026-12-13 also the X2's bootloader at 0x0 (shared/boards B8, B10; x2_test_images T10,
+T11): the row's own bootloader written or judged at 0x0, the header options not kept in either,
+the pin's tag, size or sha256 not checked, a refusal going on to the write, and the record
+naming no bootloader.
+
 Needs REVERSE_IT_DIR and INTERPOSER_CODE, as the test does. Each mutant is a copy of
 x2_flash_custody.py with one edit, in the worktree's scratch/, imported by the test
 through CUSTODY_DIR. A few seconds each. Gen-inhibit tester, 2026-10-23.
@@ -122,8 +127,9 @@ MUTANTS = [
      '        print("REFUSED: %s (nothing written)" % e)\n'),
     ("--row: the record has no dev_builder",
      '    rec["jammer"]["dev_builder"] = a.dev_builder\n    rec["jammer"]["files"] = [{"offset": hex(o), "name": '
-     'os.path.basename(p)} for o, p in files]\n    args',
-     '    rec["jammer"]["files"] = [{"offset": hex(o), "name": os.path.basename(p)} for o, p in files]\n    args'),
+     'os.path.basename(p)} for o, p in files]\n    rec["jammer"]["bootloader"]',
+     '    rec["jammer"]["files"] = [{"offset": hex(o), "name": os.path.basename(p)} for o, p in files]\n'
+     '    rec["jammer"]["bootloader"]'),
     ("flash-jammer: --build and --row together", "    if (a.build is None) == (a.row is None):\n",
      "    if a.build is None and a.row is None:\n"),
     ("flash-jammer: --row without --variant", "    if a.row is not None and not a.variant:\n", "    if False:\n"),
@@ -177,8 +183,8 @@ MUTANTS = [
     ("verify-row: its row arguments not taken", '    if a.sub in ("check-row", "read-otadata", "verify-row"):\n',
      '    if a.sub in ("check-row", "read-otadata"):\n'),
     ("verify-row: a refused row goes on to the board",
-     '        print("REFUSED: %s (nothing run)" % e)\n        return\n    with open(dict(files)[PT_AT]',
-     '        print("REFUSED: %s (nothing run)" % e)\n    with open(dict(files)[PT_AT]'),
+     '        print("REFUSED: %s (nothing run)" % e)\n        return\n    files = board_files(row_files, boot)\n',
+     '        print("REFUSED: %s (nothing run)" % e)\n    files = board_files(row_files, boot)\n'),
     ("verify-row: otadata judged too", "    judged = [(o, p) for o, p in files if o != ota_off]\n",
      "    judged = list(files)\n"),
     ("verify-row: the app not judged", "    judged = [(o, p) for o, p in files if o != ota_off]\n",
@@ -199,6 +205,28 @@ MUTANTS = [
      '    elif vv != "PASS":\n'),
     ("verify-row: no run", '    rrc, rtail = esptool(a.port, "run")\n', '    rrc, rtail = 0, []\n'),
     ("verify-row: run's exit ignored", "    elif rrc != 0:\n", "    elif False:\n"),
+    # the X2's bootloader at 0x0 (2026-12-13; shared/boards B8, B10; x2_test_images T10, T11)
+    ("--row: the row's own bootloader written at 0x0",
+     "    for off, p in board_files(files, boot):\n", "    for off, p in files:\n"),
+    ("--row: the header options not kept", '    args = ["write_flash"] + list(KEEP)\n',
+     '    args = ["write_flash"]\n'),
+    ("verify-row: the row's own bootloader judged at 0x0",
+     "    files = board_files(row_files, boot)\n", "    files = row_files\n"),
+    ("verify-row: the header options not kept", '    args = ["verify_flash"] + list(KEEP)\n',
+     '    args = ["verify_flash"]\n'),
+    ("the X2's bootloader: the tag not checked", "        if tagged != X2_BOOT[\"commit\"]:\n",
+     "        if False:\n"),
+    ("the X2's bootloader: the blob's size not checked",
+     '    if len(blob) != X2_BOOT["size"] or hashlib', "    if hashlib"),
+    ("the X2's bootloader: the blob's sha256 not checked",
+     ' or hashlib.sha256(blob).hexdigest() != X2_BOOT["sha256"]:\n        raise RowRefused("%s at',
+     ':\n        raise RowRefused("%s at'),
+    ("the X2's bootloader: a refusal goes on to the write",
+     "        row, folder, files = jsonl_row(a)\n        boot = x2_bootloader()\n",
+     "        row, folder, files = jsonl_row(a)\n        try:\n            boot = x2_bootloader()\n"
+     "        except RowRefused:\n            boot = dict(files)[0x0]\n"),
+    ("the X2's bootloader: the row's record names no bootloader",
+     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n', ""),
     ("verify-row: run before the otadata read",
      '    orec = {"when": rec["when"]}\n    sub_read_otadata(a, orec)\n    rec["otadata_read"] = orec\n'
      '    rrc, rtail = esptool(a.port, "run")\n',

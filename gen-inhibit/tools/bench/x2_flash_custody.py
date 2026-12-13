@@ -45,7 +45,9 @@ full read-back of its flash, never from a rebuild or from .pio.
   verify-row     board, no dump: x2_test_images SPEC T10's identity for a row's build, the
                  banner's elf= not naming it (gen-inhibit reviewer, ruling (a) and its merge
                  reply, 2026-11-13). --row, --variant, --dev-builder as check-row. In order:
-                   1. one esptool verify_flash of every file of the row at its offset, the
+                   1. one esptool verify_flash of every file of the row at its offset, but at
+                      0x0 the X2's bootloader in place of the row's (T10 as amended
+                      2026-12-12; X2_BOOT, as flash-jammer --row; the keep options), the
                       whole output kept beside the record (x2_verify_<row>_<stamp>.log);
                       every file must have a result line, and every file but the one at the
                       row's otadata partition must verify OK. The otadata file is not judged
@@ -111,7 +113,12 @@ writes:
     NOT_FOR_VEHICLE (the variant is judged from the image, gen-inhibit reviewer, 2026-11-12);
   - a row with pinnable not true is a dev build, "for its builder's own bench work only"
     (T7): it needs --dev-builder equal to the row's builder. A pinnable row needs none.
-Then every file of the row is written at its offset, in offset order, in one write_flash. The
+Then every file of the row is written at its offset, in offset order, in one write_flash, but at
+0x0 the X2's bootloader in place of the row's (shared/boards B8, B10; x2_test_images T11, 2026-12-13):
+X2_BOOT pins it (tag 2026.12.13, its commit, size and sha256), it is read from git's objects at
+that commit and must match the pin, or the record is REFUSED before esptool. The write passes
+--flash_mode keep --flash_freq keep --flash_size keep, so the header is not changed. The row's own
+0x0 file is still checked as above, never written; the record's jammer.bootloader names both. The
 record keeps the row's folder, variant, project_name, image hash, code hash, shared commit and
 tag, pinnable, builder and the --dev-builder given. --build and --row exclude each other, one
 is required, and --variant and --dev-builder are refused without --row: REFUSED in main,
@@ -447,6 +454,62 @@ class RowRefused(Exception):
     """A manifest.jsonl row that may not be flashed; nothing has been written."""
 
 
+# The X2's bootloader (shared/boards SPEC B8, B10; x2_test_images SPEC T10, T11; the gen-inhibit
+# reviewer's bootloader item 2, 2026-12-13): every load writes it at 0x0 in place of the row's own
+# bootloader, and verify-row checks it there. Pinned to the shared tag whose B9 entry shows it is
+# the build of the board's settings (shared/boards VERIFICATION.md, "B9 on tag 2026.12.13"), and
+# read from git's objects at that commit, never from a working tree.
+X2_BOOT = {"board": "x2", "tag": "2026.12.13", "commit": "4f29394a3513bbf449e6189386da87795d2b915e",
+           "path": "shared/boards/x2/bootloader.bin", "size": 19808,
+           "sha256": "4240e70ccd5e3aaa0a301298379488fe0796c306cd0b44149fb30439f5fe57bb"}
+# write_flash and verify_flash keep the bootloader header's flash settings (B10: the bytes in flash
+# are the file's), whatever ESPTOOL_FM, ESPTOOL_FF or ESPTOOL_FS say
+KEEP = ("--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep")
+
+
+def _git(*args):
+    p = subprocess.run(["git", "-C", HERE] + list(args), capture_output=True, timeout=60)
+    if p.returncode != 0:
+        raise RowRefused("git %s: exit %d: %s" % (" ".join(args), p.returncode,
+                                                  p.stderr.decode("utf-8", "replace").strip()[:200]))
+    return p.stdout
+
+
+def x2_bootloader():
+    """Path of the X2 board's bootloader.bin as X2_BOOT pins it: the tag must name the commit, and
+    the blob at the commit must have the pinned size and sha256. Written beside the records as
+    x2_bootloader_<sha256, 16 digits>.bin (it holds no credentials). RowRefused otherwise, before
+    any esptool call."""
+    try:
+        tagged = _git("rev-parse", "%s^{commit}" % X2_BOOT["tag"]).decode("ascii").strip()
+        if tagged != X2_BOOT["commit"]:
+            raise RowRefused("tag %s names %s, not the pinned %s" % (X2_BOOT["tag"], tagged[:8], X2_BOOT["commit"][:8]))
+        blob = _git("cat-file", "blob", "%s:%s" % (X2_BOOT["commit"], X2_BOOT["path"]))
+    except (OSError, subprocess.SubprocessError) as e:
+        raise RowRefused("the X2's bootloader cannot be read from git: %s: %s" % (type(e).__name__, e))
+    if len(blob) != X2_BOOT["size"] or hashlib.sha256(blob).hexdigest() != X2_BOOT["sha256"]:
+        raise RowRefused("%s at %s is %d bytes, sha256 %s: not the pinned %d bytes, %s"
+                         % (X2_BOOT["path"], X2_BOOT["commit"][:8], len(blob), hashlib.sha256(blob).hexdigest()[:16],
+                            X2_BOOT["size"], X2_BOOT["sha256"][:16]))
+    os.makedirs(RUNS, exist_ok=True)
+    p = os.path.join(RUNS, "x2_bootloader_%s.bin" % X2_BOOT["sha256"][:16])
+    if not os.path.isfile(p) or sha256_file(p) != X2_BOOT["sha256"]:
+        with open(p, "wb") as fh:
+            fh.write(blob)
+    return p
+
+
+def board_files(files, boot):
+    """The row's [(offset, path)] with the X2's bootloader at 0x0 in place of the row's (B10)."""
+    return [(0x0, boot)] + [(o, p) for o, p in files if o != 0x0]
+
+
+def boot_record(files, boot):
+    """What a record keeps of the bootloader at 0x0: the board's, and the row's not written."""
+    return dict({k: X2_BOOT[k] for k in ("board", "tag", "commit", "sha256")}, file=os.path.basename(boot),
+                row_file=os.path.basename(dict(files)[0x0]), row_file_used=False)
+
+
 def app_project_name(path):
     """project_name from an app image's descriptor, or None without the descriptor magic."""
     with open(path, "rb") as fh:
@@ -530,9 +593,11 @@ def jsonl_row(a):
 
 
 def flash_row(a, rec):
-    """--row: the ESP-IDF port's build from manifest.jsonl, every file at its offset."""
+    """--row: the ESP-IDF port's build from manifest.jsonl, every file at its offset, but the X2's
+    bootloader at 0x0 in place of the row's (B10)."""
     try:
         row, folder, files = jsonl_row(a)
+        boot = x2_bootloader()
     except (RowRefused, OSError) as e:
         rec.update(verdict="REFUSED", why=str(e))
         print("REFUSED: %s (nothing written)" % e)
@@ -542,8 +607,9 @@ def flash_row(a, rec):
         "shared_tag", "version", "pinnable", "builder")}
     rec["jammer"]["dev_builder"] = a.dev_builder
     rec["jammer"]["files"] = [{"offset": hex(o), "name": os.path.basename(p)} for o, p in files]
-    args = ["write_flash"]
-    for off, p in files:
+    rec["jammer"]["bootloader"] = boot_record(files, boot)
+    args = ["write_flash"] + list(KEEP)
+    for off, p in board_files(files, boot):
         args += [hex(off), p]
     rc, tail = esptool(a.port, *args)
     rec.update({"rc": rc, "esptool_tail": tail, "verdict": "FLASHED" if rc == 0 else "FAIL"})
@@ -714,13 +780,15 @@ def verify_results(lines):
 
 def sub_verify_row(a, rec):
     """T10's identity for a row's build: verify_flash of the row's files, read-otadata, then
-    esptool run (module docstring, verify-row)."""
+    esptool run (module docstring, verify-row). At 0x0 the X2's bootloader, not the row's (T10)."""
     try:
-        row, _folder, files = jsonl_row(a)
+        row, _folder, row_files = jsonl_row(a)
+        boot = x2_bootloader()
     except (RowRefused, OSError) as e:
         rec.update(verdict="REFUSED", why=str(e))
         print("REFUSED: %s (nothing run)" % e)
         return
+    files = board_files(row_files, boot)
     with open(dict(files)[PT_AT], "rb") as fh:
         ota = [p for p in partitions(b"\xff" * PT_AT + fh.read()) if p[0] == 1 and p[1] == 0]
     if len(ota) != 1:
@@ -731,9 +799,10 @@ def sub_verify_row(a, rec):
     rec["row"] = {k: row.get(k) for k in ("folder", "variant", "project_name", "app_elf_sha256", "app_offset",
                                           "code_hash", "shared_commit", "shared_tag", "version", "pinnable", "builder")}
     rec["row"]["dev_builder"] = a.dev_builder
+    rec["bootloader"] = boot_record(row_files, boot)
     os.makedirs(RUNS, exist_ok=True)
     log = os.path.join(RUNS, "x2_verify_%s_%s.log" % (a.row, rec["when"]))
-    args = ["verify_flash"]
+    args = ["verify_flash"] + list(KEEP)
     for off, p in files:
         args += [hex(off), p]
     rc, _tail = esptool(a.port, *args, log=log)

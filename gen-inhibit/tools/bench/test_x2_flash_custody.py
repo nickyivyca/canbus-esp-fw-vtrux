@@ -58,6 +58,16 @@ import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 WORK = gi_paths.scratch("x2_flash_custody")   # the worktree's scratch/ (AGENTS.md)
+# The X2 board's bootloader at 0x0 (shared/boards B8, B10; x2_test_images T10, T11): the file
+# committed at tag 2026.12.13, read here on its own from git, and its sha256 from that tag's B9
+# entry (shared/boards VERIFICATION.md), not from the tool's pin.
+X2_BOOT_SHA = "4240e70ccd5e3aaa0a301298379488fe0796c306cd0b44149fb30439f5fe57bb"
+
+
+def x2_boot_bytes():
+    import subprocess
+    return subprocess.run(["git", "-C", HERE, "cat-file", "blob", "2026.12.13:shared/boards/x2/bootloader.bin"],
+                          capture_output=True, check=True).stdout
 FAKE_DATA = os.path.join(WORK, "data")      # stands in for gi_paths.data_dir() in the record cases
 APP_DESC_AT = 32
 ELF_SHA_AT = APP_DESC_AT + 4 + 4 + 8 + 32 + 32 + 16 + 16 + 32
@@ -455,8 +465,9 @@ def row_cases():
         if not ok:
             bad.append(label)
 
-    saved = C.esptool, C.X2IMG, C.JAMMER
-    C.esptool, C.X2IMG = fake_esptool, X2IMG_FAKE
+    saved = C.esptool, C.X2IMG, C.JAMMER, C.RUNS, dict(C.X2_BOOT)
+    # the X2's bootloader is written beside the records: the test's own folder, never runs/
+    C.esptool, C.X2IMG, C.RUNS = fake_esptool, X2IMG_FAKE, os.path.join(WORK, "row_runs")
     try:
         with fake_data():
             dump = os.path.join(C.BACKUPS, "synthetic_dump.bin")
@@ -491,11 +502,38 @@ def row_cases():
             row = x2img_fixture()
             rec = flash(rid(row))
             folder = os.path.join(X2IMG_FAKE, "builds", rid(row))
-            want = [("write_flash", "0x0", os.path.join(folder, "bootloader.bin"), "0x8000",
+            boot = os.path.join(C.RUNS, "x2_bootloader_%s.bin" % X2_BOOT_SHA[:16])
+            want = [("write_flash", "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
+                     "0x0", boot, "0x8000",
                      os.path.join(folder, "partition-table.bin"), "0xe000",
                      os.path.join(folder, "ota_data_initial.bin"), "0x10000", os.path.join(folder, JAMMER_PN + ".bin"))]
-            check("--row: a pinnable row, FLASHED, every file at its offset in order",
+            check("--row: a pinnable row, FLASHED, the X2's bootloader at 0x0 and every other file of the row at "
+                  "its offset in order, the header kept (B10)",
                   rec.get("verdict") == "FLASHED" and calls == want, (rec, calls))
+            with open(boot, "rb") as fh:
+                got_boot = fh.read()
+            check("--row: the bootloader written is the pinned x2 board file, read from git (tag 2026.12.13)",
+                  got_boot == x2_boot_bytes() and len(got_boot) == 19808
+                  and hashlib.sha256(got_boot).hexdigest() == X2_BOOT_SHA, len(got_boot))
+            jb = (rec.get("jammer") or {}).get("bootloader") or {}
+            check("--row: the record names the board's bootloader and the row's, not written",
+                  jb.get("board") == "x2" and jb.get("tag") == "2026.12.13" and jb.get("sha256") == X2_BOOT_SHA
+                  and jb.get("row_file") == "bootloader.bin" and jb.get("row_file_used") is False
+                  and not any(os.path.join(folder, "bootloader.bin") in c for c in calls), jb)
+            # the pin (B10's file, from git): a tag naming another commit, or a blob that is not
+            # the pinned one, refuses before esptool
+            for label, edit, why in (
+                    ("the pin's sha256 not the blob's", {"sha256": "0" * 64}, "not the pinned"),
+                    ("the pin's size not the blob's", {"size": 19807}, "not the pinned"),
+                    ("the tag naming another commit", {"tag": "2026.12.08.2"}, "not the pinned"),
+                    ("a path with no blob at the commit", {"path": "shared/boards/x2/nothing.bin"}, "git cat-file")):
+                C.X2_BOOT.update(edit)
+                rec_p = flash(rid(row))
+                C.X2_BOOT.clear()
+                C.X2_BOOT.update(saved[4])
+                check("--row: %s: REFUSED, nothing written" % label,
+                      rec_p.get("verdict") == "REFUSED" and why in rec_p.get("why", "") and not calls,
+                      (rec_p.get("verdict"), rec_p.get("why"), calls))
             j = rec.get("jammer") or {}
             check("--row: the record keeps the row (folder, variant, name, hashes, tag, pinnable, builder)",
                   j.get("folder") == row["folder"] and j.get("variant") == "jammer" and j.get("project_name") == JAMMER_PN
@@ -621,7 +659,9 @@ def row_cases():
                   and list(calls[0][1::2]) == ["0x0", "0x8000", "0xe000", "0x10000"]
                   and (rec.get("jammer") or {}).get("app_md5") == md5, (rec, calls))
     finally:
-        C.esptool, C.X2IMG, C.JAMMER = saved
+        C.esptool, C.X2IMG, C.JAMMER, C.RUNS = saved[:4]
+        C.X2_BOOT.clear()
+        C.X2_BOOT.update(saved[4])
         gi_paths.remove_tree(os.path.dirname(X2IMG_FAKE))
         gi_paths.remove_tree(os.path.join(WORK, "x2_jammer"))
     return bad
@@ -738,8 +778,10 @@ def esptool_main_cases():
             rc, rec9, cli = run(["flash-jammer", "--dump-record", record, "--row", rid, "--variant", "jammer"])
             check("main flash-jammer --row: the version, then one write_flash of the row, FLASHED",
                   rc == 0 and rec9 and rec9.get("verdict") == "FLASHED" and cli[:1] == ["version"] and len(cli) == 2
-                  and cli[1].startswith("--chip esp32s3 --port %s --baud 921600 write_flash 0x0 " % port)
-                  and cli[1].split()[7::2] == ["0x0", "0x8000", "0xe000", "0x10000"]
+                  and cli[1].startswith("--chip esp32s3 --port %s --baud 921600 write_flash --flash_mode keep "
+                                        "--flash_freq keep --flash_size keep 0x0 " % port)
+                  and cli[1].split()[13::2] == ["0x0", "0x8000", "0xe000", "0x10000"]
+                  and os.path.basename(cli[1].split()[14]) == "x2_bootloader_%s.bin" % X2_BOOT_SHA[:16]
                   and rec9.get("esptool_version") == "4.13.0" and rec9.get("port") == port,
                   (rc, rec9 and rec9.get("verdict"), cli))
             for label, args, want in (
@@ -883,14 +925,18 @@ def verify_row_cases(run, last, check, port):
     check("verify-row: a result line not the pinned version's gives None",
           got == {0x0: None}, got)
 
-    def chip_from(row, ota=None, flip_at=None):
-        """A whole-flash image holding row's files at their offsets, otadata replaced by ota,
-        one byte flipped at flip_at."""
+    def chip_from(row, ota=None, flip_at=None, row_boot=False):
+        """A whole-flash image holding row's files at their offsets, but the X2's bootloader at
+        0x0 (B10, as a load leaves it) unless row_boot (the row's own, as before B10), otadata
+        replaced by ota, one byte flipped at flip_at."""
         img = bytearray(b"\xff" * 0x20000)
         folder = os.path.join(X2IMG_FAKE, row["folder"])
         for f in row["files"]:
             data = open(os.path.join(folder, f["name"]), "rb").read()
             o = int(f["offset"], 16)
+            if o == 0 and not row_boot:
+                img[0:0x8000] = b"\xff" * 0x8000
+                data = x2_boot_bytes()
             img[o:o + len(data)] = data
         if ota is not None:
             img[0xE000:0xE000 + len(ota)] = ota
@@ -917,8 +963,15 @@ def verify_row_cases(run, last, check, port):
           rc == 0 and rec and rec.get("verdict") == "PASS", (rc, rec and rec.get("why")))
     check("verify-row: version, verify_flash, read_flash of otadata, run, in that order",
           cmds(cli) == ["version", "verify_flash", "read_flash", "run"]
-          and cli[1].split()[7::2] == ["0x0", "0x8000", "0xe000", "0x10000"]
+          and cli[1].split()[7:13] == list(C.KEEP)
+          and cli[1].split()[13::2] == ["0x0", "0x8000", "0xe000", "0x10000"]
+          and os.path.basename(cli[1].split()[14]) == "x2_bootloader_%s.bin" % X2_BOOT_SHA[:16]
           and cli[2].split()[7:9] == ["0xe000", "0x2000"] and cli[1].split()[3] == port, cli)
+    b = (rec or {}).get("bootloader") or {}
+    check("verify-row: the X2's bootloader judged at 0x0 in place of the row's (T10), named in the record",
+          b.get("board") == "x2" and b.get("sha256") == X2_BOOT_SHA and b.get("row_file") == "bootloader.bin"
+          and b.get("row_file_used") is False and (v.get("files") or [{}])[0].get("name")
+          == "x2_bootloader_%s.bin" % X2_BOOT_SHA[:16], (b, v.get("files")))
     check("verify-row: otadata differs and is not judged; every other file OK and judged",
           [(f.get("offset"), f.get("result"), f.get("judged")) for f in v.get("files", [])]
           == [("0x0", "OK", True), ("0x8000", "OK", True), ("0xe000", "FAILED", False), ("0x10000", "OK", True)]
@@ -943,8 +996,14 @@ def verify_row_cases(run, last, check, port):
           cmds(cli) == ["version", "verify_flash", "read_flash", "run"], cli)
     rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip_from(row, valid, flip_at=0x10)})
     check("verify-row: a changed bootloader -> FAIL, naming it",
-          rc == 1 and rec and rec.get("verdict") == "FAIL" and "bootloader.bin" in rec.get("why", ""),
+          rc == 1 and rec and rec.get("verdict") == "FAIL" and "x2_bootloader_" in rec.get("why", ""),
           (rc, rec and rec.get("why")))
+    # T10 as amended 2026-12-12: the row's own bootloader at 0x0 (a load before B10) is not
+    # the X2's, so the board does not hold what a load writes
+    rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip_from(row, valid, row_boot=True)})
+    check("verify-row can-fail: the row's own bootloader at 0x0, not the X2's -> FAIL, naming the X2's",
+          rc == 1 and rec and rec.get("verdict") == "FAIL" and "x2_bootloader_" in rec.get("why", "")
+          and JAMMER_PN not in rec.get("why", ""), (rc, rec and rec.get("why")))
     rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip_from(row, ota_blob([(0, 2, 2, False)]))})
     check("verify-row: files match but otadata selects app1 -> FAIL (OTHER-SLOT)",
           rc == 1 and rec and rec.get("verdict") == "FAIL"
