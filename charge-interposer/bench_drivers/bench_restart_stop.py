@@ -418,13 +418,15 @@ def flash(run, esp, port, baud, folder, erase):
     pt = [v for k, v in fa["flash_files"].items() if int(k, 16) == 0x8000]
     with open(os.path.join(folder, *pt[0].split("/")), "rb") as f:
         region = brf.coredump_region(f.read())
-    steps = brf.esptool_steps(esp, port, baud, fa, region)
+    # shared/boards B10: the X2's bootloader at 0x0, never the image's own
+    boot = brf.x2_bootloader()
+    run.note("0x0: the board's bootloader (%s, sha256 %s)" % (boot["board"], boot["sha256"]))
+    steps = brf.esptool_steps(esp, port, baud, fa, region, boot["path"])
     for name, argv in (steps if erase else steps[1:]):
         rc, text = run.sh("%s-%s" % (name, os.path.basename(folder.rstrip("/"))), argv,
                           cwd=folder, timeout=600)
-        want = len(fa["flash_files"]) if name == "write-flash" else 0
-        got = text.count("Hash of data verified")
-        ok = rc == 0 and (name != "write-flash" or got == want)
+        wok = brf.write_check(fa, text)[0] if name == "write-flash" else True
+        ok = rc == 0 and wok
         run.note("%s %s exit %s%s" % (name, folder, rc, "" if ok else "  FAIL"))
         if not ok:
             return False
@@ -647,6 +649,55 @@ def acker_self_test(check, bench_fn):
           "bench: the vehicle stream's premise applied")
 
 
+def flash_self_test(check):
+    """flash() (this driver's and bench_loop_pass's, bench_veh_restart_stop's
+    and bench_watchdog's load) on a stand-in image folder and a fake run:
+    shared/boards B10, the X2's bootloader at 0x0, never the image's own, the
+    flash settings kept, and the write judged by every file verified and no
+    flash params set (the charge-interposer reviewer, 2026-12-13)."""
+    import bench_boot_reset_fixture as brf
+    import scratch_dir
+    boot = brf.x2_bootloader()
+    d = scratch_dir.make("restart-stop-flash-test")
+    try:
+        for rel in brf.image_files(brf.FA):
+            p = os.path.join(d, *rel.split("/"))
+            os.makedirs(os.path.dirname(p), exist_ok=True)
+            with open(p, "wb") as f:
+                f.write(brf.TABLE if rel.startswith("partition_table") else b"x")
+        with open(os.path.join(d, "flasher_args.json"), "w", encoding="utf-8") as f:
+            json.dump(brf.FA, f)
+
+        class _Run(object):
+            def __init__(self, out):
+                self.calls, self.out, self.notes = [], out, []
+
+            def sh(self, name, argv, cwd=None, timeout=None):
+                self.calls.append((name, argv))
+                return 0, self.out if name.startswith("write-flash") else ""
+
+            def note(self, s):
+                self.notes.append(s)
+
+        ok4 = "Hash of data verified.\n" * 4
+        r = _Run(ok4)
+        good = flash(r, ["esptool"], "/dev/x", 460800, d, erase=True)
+        w = [a for n, a in r.calls if n.startswith("write-flash")]
+        check(good and len(w) == 1, "flash: erase, then one write, ok")
+        w = w[0][w[0].index("write_flash"):] if w else []
+        check(w[1:7] == brf.KEEP and w[7:9] == ["0x0", boot["path"]],
+              "flash: B10, the X2's bootloader at 0x0, the flash settings kept")
+        check("bootloader/bootloader.bin" not in w and w[9::2] == ["0x8000", "0xe000", "0x10000"],
+              "flash: the image's own bootloader not written; its other files are")
+        check(any(boot["sha256"] in n for n in r.notes), "flash: the bootloader's sha256 noted")
+        check(not flash(_Run("Hash of data verified.\n" * 3), ["esptool"], "/dev/x", 460800, d,
+                        erase=False), "flash: 3 of 4 verified -> not ok")
+        check(not flash(_Run(ok4 + "Flash params set to 0x0240\n"), ["esptool"], "/dev/x",
+                        460800, d, erase=False), "flash: esptool set the flash params -> not ok")
+    finally:
+        scratch_dir.remove(d)
+
+
 def self_test():
     bad = 0
 
@@ -836,6 +887,7 @@ def self_test():
     # the CAN1 acknowledger and the stream's premise (bench_pair_f8de242a's
     # watchdog: the Kvaser left down by loop-pass)
     acker_self_test(check, bench)
+    flash_self_test(check)
     print("\nbench_restart_stop --self-test: %s" % ("all checks OK" if not bad
                                                    else "%d FAILED" % bad))
     return 1 if bad else 0
@@ -932,6 +984,13 @@ MUTANTS = [
      "        pass"),
     ("bench: the stream's premise not applied", "        f = stream_fault(veh.sent, veh.failed)",
      "        f = None"),
+    # B10 (the charge-interposer reviewer, 2026-12-13)
+    ("flash: the image's own bootloader at 0x0",
+     "    steps = brf.esptool_steps(esp, port, baud, fa, region, boot[\"path\"])",
+     "    steps = brf.esptool_steps(esp, port, baud, fa, region, fa[\"flash_files\"][\"0x0\"])"),
+    ("flash: the write not judged",
+     "        wok = brf.write_check(fa, text)[0] if name == \"write-flash\" else True",
+     "        wok = True"),
 ]
 
 

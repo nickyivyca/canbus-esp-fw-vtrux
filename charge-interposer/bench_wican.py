@@ -154,16 +154,35 @@ def wican_port_params(settings, env):
     return {"device": dict(dev)}
 
 
+def wican_board(settings):
+    """The WiCAN's shared/boards name, settings.wican_board (wican_off.board:
+    "wican_v3" or "wican_pro"). WicanSourceError if it is missing or not
+    one of them."""
+    import wican_off
+    try:
+        return wican_off.board(settings)
+    except wican_off.WicanSettingsError as e:
+        raise WicanSourceError(str(e))
+
+
 def wican_params(pin, folder, settings, env):
-    """The esptool flasher's params for the pinned image: files, md5, chip
-    and the WiCAN's own device (env "linux") or port (env "windows").
-    WicanSourceError when a setting it needs is missing or malformed."""
+    """The esptool flasher's params for the pinned image: files, md5, the
+    board, chip and the WiCAN's own device (env "linux") or port (env
+    "windows"). The pin's file at 0x0 is not loaded: the board is the
+    settings' wican_board, and the core writes that board's bootloader.bin
+    at 0x0 (shared/boards B10, user 2026-12-12; the charge-interposer
+    reviewer, 2026-12-13). wican_pin.check still checks the pin's 0x0
+    file. WicanSourceError when a setting it needs is missing or
+    malformed."""
     files, md5 = [], {}
     for f in pin["image"]["files"]:
+        if int(str(f["offset"]), 0) == 0:
+            continue
         path = os.path.join(folder, *f["name"].split("/"))
         files.append([f["offset"], path])
         md5[path] = f["md5"]
-    out = {"files": files, "md5": md5, "chip": wican_chip(pin, settings)}
+    out = {"files": files, "md5": md5, "board": wican_board(settings),
+           "chip": wican_chip(pin, settings)}
     out.update(wican_port_params(settings, env))
     return out
 

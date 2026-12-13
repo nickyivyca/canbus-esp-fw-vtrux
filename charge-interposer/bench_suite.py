@@ -912,6 +912,28 @@ def _x2_chip(settings):
     return {"type": X2_CHIP_TYPE, "mac": settings.get("x2_mac")}
 
 
+# shared/boards B10 (user, 2026-12-12; the charge-interposer reviewer,
+# 2026-12-13): a USB load writes the board's own bootloader.bin at 0x0,
+# never the image's build's. The pinned core flasher writes it from the
+# pinned checkout's shared/boards/<board>/, and refuses an image with no
+# params["board"] or with a file of its own at 0x0. So every X2 image
+# gives the board, and no file at 0x0. The runner's bootloader check
+# (B11, Engine.start_boot_check) reads 0x0 of the X2 at the run's start
+# from the same params.
+X2_BOARD = "x2"
+X2_LOAD_OFFS = ("0x8000", "0xe000", "0x10000")
+
+
+def _x2_params(files, settings, md5=None):
+    """An X2 image's esptool params: its files (none at 0x0), their md5s
+    when given, the board's shared/boards name and its chip."""
+    p = {"files": [[o, f] for o, f in files], "board": X2_BOARD,
+         "chip": _x2_chip(settings)}
+    if md5 is not None:
+        p["md5"] = md5
+    return p
+
+
 # The interposer's images are built with ESP-IDF v5.4.2 (user, 2026-11-03);
 # the bench's own test images (c12_bench, vport_bench) stay on v5.4.1
 # (reviewer, 2026-11-03), so _idf_image does not check this.
@@ -950,9 +972,14 @@ def _interposer_image(variant, settings, hello=None):
     """An ESP-IDF image of the interposer (port step 2a), from the folder
     images_dir/<images_src>/<variant>/, which holds the build's
     flasher_args.json and the files it names at their paths (the build's
-    bootloader, partition table, otadata and application). Flashed exactly
-    as flasher_args.json gives them, otadata included (the build's
-    ota_data_initial.bin, not PlatformIO's boot_app0.bin).
+    bootloader, partition table, otadata and application). Flashed as
+    flasher_args.json gives them, otadata included (the build's
+    ota_data_initial.bin, not PlatformIO's boot_app0.bin), except the
+    build's own bootloader: no file at 0x0 is loaded, and the image names
+    the board, "x2", whose bootloader.bin the core writes there
+    (shared/boards B10; X2_BOARD). The build's files other than 0x0 must
+    be the X2's partition table, otadata and app (X2_LOAD_OFFS); a 0x0
+    file in flasher_args.json is neither required nor loaded.
 
     The identity is the application's own descriptor (spec 8.2): its
     project name must be interposer_<variant>, its version the folder's
@@ -996,14 +1023,14 @@ def _interposer_image(variant, settings, hello=None):
         fa = json.load(f)
     app_rel = (fa.get("app") or {}).get("file")
     files = sorted(((off, os.path.join(d, *rel.split("/")))
-                    for off, rel in (fa.get("flash_files") or {}).items()),
+                    for off, rel in (fa.get("flash_files") or {}).items()
+                    if int(off, 16) != 0),
                    key=lambda x: int(x[0], 16))
-    want_offs = {"0x0", "0x8000", "0xe000", "0x10000"}
-    if set(o for o, _p in files) != want_offs:
-        raise ValueError("%s: flash_files at %s, not the X2's bootloader, "
+    if set(o for o, _p in files) != set(X2_LOAD_OFFS):
+        raise ValueError("%s: flash_files other than 0x0 at %s, not the X2's "
                          "partition table, otadata and app (%s)"
                          % (fa_path, sorted(o for o, _p in files),
-                            sorted(want_offs)))
+                            sorted(X2_LOAD_OFFS)))
     app = os.path.join(d, *(app_rel or "?").split("/"))
     if dict(files).get("0x10000") != app:
         raise ValueError("%s: its app is not the file at 0x10000" % fa_path)
@@ -1034,9 +1061,8 @@ def _interposer_image(variant, settings, hello=None):
                                                          pin["elf_sha256"])
     expect = "%s:%s" % (hello, sha) if hello else sha[:8]
     return Image(variant, "esptool", board="x2", expect=expect,
-                 params={"files": [[o, p] for o, p in files],
-                         "md5": {p: _md5(p) for _o, p in files},
-                         "chip": _x2_chip(settings)},
+                 params=_x2_params(files, settings,
+                                   md5={p: _md5(p) for _o, p in files}),
                  note="%s %s, %s, ELF %s%s" % (project, desc["version"],
                                                desc["idf_ver"], sha[:16], build_note))
 
@@ -1046,11 +1072,11 @@ def _idf_image(name, settings):
     elf = os.path.join(d, "%s.elf" % name)
     with open(elf, "rb") as f:
         sha = hashlib.sha256(f.read()).hexdigest()
+    # B10: the folder's bootloader.bin is not loaded; the board's is
     return Image(name, "esptool", board="x2", expect="%s:%s" % (name, sha),
-                 params={"files": [["0x0", os.path.join(d, "bootloader.bin")],
-                                   ["0x8000", os.path.join(d, "partition-table.bin")],
-                                   ["0x10000", os.path.join(d, "%s.bin" % name)]],
-                         "chip": _x2_chip(settings)},
+                 params=_x2_params(
+                     [["0x8000", os.path.join(d, "partition-table.bin")],
+                      ["0x10000", os.path.join(d, "%s.bin" % name)]], settings),
                  note="ELF %s" % sha[:8])
 
 
@@ -1577,7 +1603,10 @@ def busoff_checks(settings):
     that loads the pinned jammer row (settings WJAM_BUILDS' jammer) from
     the pinned checkout wjam_shared gives, never a dev row or a trial's
     folder (the reviewer, 2026-12-07); each skipped with the reason when
-    the pins, the row or the settings path are missing."""
+    the pins, the row or the settings path are missing. Each passes the
+    settings' wican_board, for the WiCAN's bootloader check (shared/boards
+    B11) the driver runs after the power-up."""
+    import wican_off
     shared, trial, why = wjam_shared(settings)
     builds = settings.get(WJAM_BUILDS) or {}
     build = builds.get("jammer") if isinstance(builds, dict) else None
@@ -1601,9 +1630,13 @@ def busoff_checks(settings):
             out.append(Check(cid, ["-"], skip=skip))
             continue
         tag = shared_pin.read("shared/wican_test_images")["tag"]
+        # --wican-board: the board whose bootloader the check's B11 check
+        # compares 0x0 with (the settings' wican_board, checked by
+        # wican_off.check_settings before the suite is built)
         argv = ["{interposer_code}/bench_drivers/bench_busoff_veh.py", "run",
                 "--port", "{serial_port}", "--shared", shared, "--pin-tag", tag,
-                "--jammer-build", build, "--wican-settings", js, "--role", ROLE,
+                "--jammer-build", build, "--wican-settings", js,
+                "--wican-board", wican_off.board(settings), "--role", ROLE,
                 "--out", "{outdir}/" + BUSOFF_OUT] + (["--control"] if control else [])
         out.append(Check(cid, argv, python=True, cls="wallclock",
                          cwd="{interposer_code}", timeout_s=BUSOFF_TIMEOUT_S,

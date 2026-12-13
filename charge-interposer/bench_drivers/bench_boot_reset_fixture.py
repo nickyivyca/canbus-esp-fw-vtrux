@@ -30,9 +30,22 @@ left off (cf1) on 0 of 50, so the boot check is part of the fixture.
              copied to DIR/image/, and the worktree removed, pass or fail.
     flash    --image DIR --port P --out DIR [--baud B]
              esptool erase_region over the image's coredump partition (from
-             its partition table), then write_flash of flasher_args.json's
-             files, each "Hash of data verified". For any image with that
-             layout (the product's bridge, witness, truck builds too).
+             its partition table), then write_flash of the X2's bootloader
+             at 0x0 and flasher_args.json's other files, each "Hash of data
+             verified". For any image with that layout (the product's
+             bridge, witness, truck builds too).
+
+The X2's bootloader (shared/boards B10, user 2026-12-12; the
+charge-interposer reviewer, 2026-12-13): every load here and in the drivers
+that use esptool_steps (bench_restart_stop.flash, and through it
+bench_loop_pass, bench_veh_restart_stop and bench_watchdog;
+bench_coredump_readback) writes the board's bootloader.bin at 0x0, never
+the image's build's. The file is the pinned core's (x2_bootloader: the
+pinned shared/bench's flash.board_bootloader for board "x2", from the same
+checkout's shared/boards). The write passes --flash_mode keep --flash_freq
+keep --flash_size keep, so esptool does not change the header's flash
+settings, and a write whose output says esptool set them fails
+(write_check).
     canfail  --image DIR --port P --out DIR [--resets N] [--window-s S]
              flash, then bench_boot_reset.py with the bridge's banner as its
              app line; the can-fail is SHOWN only if that run FAILS with at
@@ -150,19 +163,55 @@ def image_files(flasher_args):
     return [ff[k] for k in sorted(ff, key=lambda a: int(a, 16))]
 
 
-def esptool_steps(base, port, baud, flasher_args, region):
+X2_BOARD = "x2"             # its shared/boards name
+X2_CHIP = "ESP32-S3"        # esptool's chip type, which the board's target must match
+KEEP = ["--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep"]
+PARAMS_SET = "Flash params set to"   # esptool changed the header's flash settings
+
+
+def x2_bootloader():
+    """The X2's bootloader as the pinned core gives it (shared/boards B10):
+    {board, path, size, sha256}, from the pinned shared/bench's
+    flash.board_bootloader, which reads its own checkout's shared/boards.
+    Raises SystemExit (refused) when it cannot be had."""
+    sys.path.insert(0, os.path.dirname(HERE))
+    import shared_pin
+    shared_pin.use_bench()
+    from vtrux_bench.run import flash
+    boot, why = flash.board_bootloader({"board": X2_BOARD}, {"type": X2_CHIP})
+    if why or not boot:
+        raise SystemExit("bench_boot_reset_fixture: REFUSED: the X2's bootloader: %s"
+                         % (why or "none given"))
+    return boot
+
+
+def written_files(flasher_args):
+    """[(offset, file)] the write puts after the board's bootloader: the
+    image's flash files other than 0x0, in offset order."""
+    ff = flasher_args["flash_files"]
+    return [(k, ff[k]) for k in sorted(ff, key=lambda a: int(a, 16)) if int(k, 16) != 0]
+
+
+def write_check(flasher_args, text):
+    """(ok, verified, want) of a write-flash step's output: one "Hash of
+    data verified" per file written (the board's bootloader and
+    written_files), and no sign that esptool set the flash params."""
+    want = 1 + len(written_files(flasher_args))
+    verified = text.count("Hash of data verified")
+    return verified == want and PARAMS_SET not in text, verified, want
+
+
+def esptool_steps(base, port, baud, flasher_args, region, boot):
     """[(name, argv)] for the flash: erase the coredump region, then write
-    every flash file at its offset with the image's flash settings."""
+    the board's bootloader `boot` (a path) at 0x0 and every other flash
+    file at its offset, the header's flash settings kept (B10)."""
     x = flasher_args.get("extra_esptool_args", {})
     head = base + ["--chip", x.get("chip", "esp32s3"), "-p", port, "-b", str(baud),
                    "--before", x.get("before", "default_reset"),
                    "--after", x.get("after", "hard_reset")]
-    fs = flasher_args["flash_settings"]
-    ff = flasher_args["flash_files"]
-    write = head + ["write_flash", "--flash_mode", fs["flash_mode"], "--flash_freq",
-                    fs["flash_freq"], "--flash_size", fs["flash_size"]]
-    for k in sorted(ff, key=lambda a: int(a, 16)):
-        write += [k, ff[k]]
+    write = head + ["write_flash"] + KEEP + ["0x0", boot]
+    for k, f in written_files(flasher_args):
+        write += [k, f]
     return [("erase-coredump", head + ["erase_region", "0x%x" % region[0], "0x%x" % region[1]]),
             ("write-flash", write)]
 
@@ -371,12 +420,14 @@ def flash(run, a):
     for e in [n for n in os.listdir(img) if n.endswith(".elf")]:
         run.note("  %-40s sha256 %s" % (e, sha256(os.path.join(img, e))))
     run.note("coredump partition 0x%x, 0x%x bytes" % region)
+    boot = x2_bootloader()
+    run.note("0x0: the board's bootloader %s (%s, sha256 %s), not the image's (B10)"
+             % (boot["path"], boot["board"], boot["sha256"]))
     ok = True
-    for name, argv in esptool_steps(esptool_base(a), a.port, a.baud, fa, region):
+    for name, argv in esptool_steps(esptool_base(a), a.port, a.baud, fa, region, boot["path"]):
         rc, text = run.sh(name, argv, cwd=img, timeout=600)
-        verified = text.count("Hash of data verified")
-        want = len(fa["flash_files"]) if name == "write-flash" else 0
-        good = rc == 0 and (name != "write-flash" or verified == want)
+        wok, verified, want = write_check(fa, text) if name == "write-flash" else (True, 0, 0)
+        good = rc == 0 and wok
         run.note("%s exit %s%s%s" % (name, rc, ", %d of %d verified" % (verified, want)
                                      if name == "write-flash" else "",
                                      "" if good else "  FAIL (logs/%s.log)" % name))
@@ -517,19 +568,39 @@ def self_test():
     check(raises(coredump_region, TABLE[:96] + TABLE[128:]), "no coredump partition is refused")
     check(raises(coredump_region, TABLE[:128] + TABLE[96:]), "two coredump partitions are refused")
     check(raises(coredump_region, b"\xff" * 64), "an empty table is refused")
-    st = esptool_steps(["esptool"], "/dev/x", 460800, FA, (0x7F0000, 0x10000))
+    st = esptool_steps(["esptool"], "/dev/x", 460800, FA, (0x7F0000, 0x10000), "/b/x2/boot.bin")
     check([n for n, _ in st] == ["erase-coredump", "write-flash"], "erase, then write")
     check(st[0][1][-3:] == ["erase_region", "0x7f0000", "0x10000"] and "/dev/x" in st[0][1],
           "the erase covers the coredump partition, on the port")
     w = st[1][1]
-    check(w[w.index("write_flash"):] == ["write_flash", "--flash_mode", "dio", "--flash_freq",
-                                         "80m", "--flash_size", "8MB",
-                                         "0x0", "bootloader/bootloader.bin",
+    # B10: the board's bootloader at 0x0, the header's flash settings kept
+    check(w[w.index("write_flash"):] == ["write_flash", "--flash_mode", "keep", "--flash_freq",
+                                         "keep", "--flash_size", "keep",
+                                         "0x0", "/b/x2/boot.bin",
                                          "0x8000", "partition_table/partition-table.bin",
                                          "0xe000", "ota_data_initial.bin",
                                          "0x10000", "interposer_bridge.bin"],
-          "every flash file written at its offset with the image's settings")
+          "B10: the board's bootloader at 0x0, the image's other files at their offsets, "
+          "the flash settings kept")
+    check("bootloader/bootloader.bin" not in w, "B10: the image's own bootloader not written")
+    fa0 = dict(FA, flash_files={k: v for k, v in FA["flash_files"].items() if k != "0x0"})
+    w0 = esptool_steps(["esptool"], "/dev/x", 460800, fa0, (0x7F0000, 0x10000), "/b")[1][1]
+    check(w0[w0.index("write_flash") + 7:w0.index("write_flash") + 9] == ["0x0", "/b"],
+          "B10: a build with no 0x0 file still gets the board's bootloader")
     check(w[:3] == ["esptool", "--chip", "esp32s3"] and "/dev/x" in w, "the chip and port")
+    ok4 = "Hash of data verified.\n" * 4
+    check(write_check(FA, ok4) == (True, 4, 4), "write_check: 4 of 4 verified -> ok")
+    check(not write_check(FA, "Hash of data verified.\n" * 3)[0], "write_check: 3 of 4 -> not ok")
+    check(not write_check(FA, ok4 + "Flash params set to 0x0240\n")[0],
+          "write_check: esptool set the flash params -> not ok (B10)")
+    check(write_check(fa0, ok4)[2] == 4, "write_check: the bootloader counted with no 0x0 file")
+    boot = x2_bootloader()
+    check(boot["board"] == "x2" and boot["path"].endswith(os.path.join("boards", "x2",
+                                                                       "bootloader.bin"))
+          and os.path.isfile(boot["path"]),
+          "x2_bootloader: the pinned core's shared/boards/x2/bootloader.bin")
+    check(len(boot["sha256"]) == 64 and boot["size"] == os.path.getsize(boot["path"]),
+          "x2_bootloader: its size and sha256")
     check(image_files(FA) == ["bootloader/bootloader.bin", "partition_table/partition-table.bin",
                               "ota_data_initial.bin", "interposer_bridge.bin"],
           "the image's files in offset order")
@@ -577,11 +648,25 @@ MUTANTS = [
      "\"erase_region\", \"0x%x\" % region[0], \"0x%x\" % region[1]",
      "\"erase_region\", \"0x%x\" % region[1], \"0x%x\" % region[1]"),
     ("the files out of offset order in the write",
-     "    for k in sorted(ff, key=lambda a: int(a, 16)):\n        write",
-     "    for k in sorted(ff):\n        write"),
-    ("the image's flash settings dropped", "    write = head + [\"write_flash\", \"--flash_mode\", "
-     "fs[\"flash_mode\"], \"--flash_freq\",\n                    fs[\"flash_freq\"], "
-     "\"--flash_size\", fs[\"flash_size\"]]", "    write = head + [\"write_flash\"]"),
+     "    return [(k, ff[k]) for k in sorted(ff, key=lambda a: int(a, 16)) if int(k, 16) != 0]",
+     "    return [(k, ff[k]) for k in sorted(ff) if int(k, 16) != 0]"),
+    # B10 (the charge-interposer reviewer, 2026-12-13)
+    ("the image's own bootloader written at 0x0",
+     "    return [(k, ff[k]) for k in sorted(ff, key=lambda a: int(a, 16)) if int(k, 16) != 0]",
+     "    return [(k, ff[k]) for k in sorted(ff, key=lambda a: int(a, 16))]"),
+    ("the board's bootloader not written",
+     "    write = head + [\"write_flash\"] + KEEP + [\"0x0\", boot]",
+     "    write = head + [\"write_flash\"] + KEEP"),
+    ("the flash settings not kept (esptool rewrites the header)",
+     "    write = head + [\"write_flash\"] + KEEP + [\"0x0\", boot]",
+     "    write = head + [\"write_flash\", \"--flash_mode\", \"dio\"] + [\"0x0\", boot]"),
+    ("a write whose flash params esptool set passes",
+     "    return verified == want and PARAMS_SET not in text, verified, want",
+     "    return verified == want, verified, want"),
+    ("the bootloader not counted among the writes",
+     "    want = 1 + len(written_files(flasher_args))",
+     "    want = len(written_files(flasher_args))"),
+    ("another board's bootloader", "X2_BOARD = \"x2\"", "X2_BOARD = \"wican_v3\""),
     ("exit 0 judged", "    if rc == 0:\n        return False", "    if False:\n        return False"),
     ("a VOID shows the can-fail", "    if verdict != \"FAIL\":", "    if verdict == \"PASS\":"),
     ("a FAIL on no panic shows it", "    if not panics:\n        return False",

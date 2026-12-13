@@ -484,6 +484,8 @@ class Bench:
         pt = [v for k, v in self.fa["product"]["flash_files"].items() if int(k, 16) == 0x8000]
         with open(os.path.join(self.img["product"], *pt[0].split("/")), "rb") as f:
             self.region = brf.coredump_region(f.read())
+        # shared/boards B10: every load writes the X2's bootloader at 0x0
+        self.boot = brf.x2_bootloader()
         self.fixture_on = False
 
     def elf(self, n):
@@ -495,19 +497,23 @@ class Bench:
                 self.run.note("image-%s %-40s sha256 %s" % (
                     n, rel, brf.sha256(os.path.join(self.img[n], *rel.split("/")))))
         self.run.note("coredump partition 0x%x, 0x%x bytes" % self.region)
+        self.run.note("0x0 on every load: the board's bootloader %s (%s, sha256 %s), not an "
+                      "image's (B10)" % (self.boot["path"], self.boot["board"],
+                                         self.boot["sha256"]))
 
     def flash(self, n, erase):
         """True if every file of image n was written and verified (after the
         coredump region's erase, if erase)."""
-        steps = brf.esptool_steps(self.esp, self.a.port, self.a.baud, self.fa[n], self.region)
+        steps = brf.esptool_steps(self.esp, self.a.port, self.a.baud, self.fa[n], self.region,
+                                  self.boot["path"])
         if not erase:
             steps = steps[1:]
         for name, argv in steps:
             step = "%s-%s" % (name, n)
             rc, text = self.run.sh(step, argv, cwd=self.img[n], timeout=600)
-            verified = text.count("Hash of data verified")
-            want = len(self.fa[n]["flash_files"]) if name == "write-flash" else 0
-            good = rc == 0 and (name != "write-flash" or verified == want)
+            wok, verified, want = (brf.write_check(self.fa[n], text) if name == "write-flash"
+                                   else (True, 0, 0))
+            good = rc == 0 and wok
             self.run.note("%s exit %s%s%s" % (step, rc, ", %d of %d verified" % (verified, want)
                                               if name == "write-flash" else "",
                                               "" if good else "  FAIL (logs/%s.log)" % step))
@@ -594,7 +600,7 @@ class Bench:
 
     def erase(self, name):
         st = brf.esptool_steps(self.esp, self.a.port, self.a.baud, self.fa["product"],
-                               self.region)[0]
+                               self.region, self.boot["path"])[0]
         rc, _t = self.run.sh(name, st[1], timeout=300)
         self.run.note("%s (esptool erase_region 0x%x 0x%x) exit %s" % ((name,) + self.region
                                                                        + (rc,)))

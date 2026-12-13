@@ -32,6 +32,10 @@
       "value": "unset",
       "spec": "charge-interposer spec 9, 'Settings the X2 board leaves to this project': CONFIG_SPIRAM not set (a change from the baseline; user, 2026-10-26)"
     },
+    "CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP": {
+      "value": "unset",
+      "spec": "charge-interposer spec 9, 'Settings the X2 board leaves to this project': CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP not set, so the application reserves no RTC memory for the bootloader; the X2's one bootloader has no such reserve (shared/boards B8; user, 2026-12-12)"
+    },
     "CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH": {
       "value": true,
       "spec": "charge-interposer spec 9, 'Settings the X2 board leaves to this project': core dumps to flash (CONFIG_ESP_COREDUMP_ENABLE_TO_FLASH), into the coredump partition (shared/boards x2, a required choice)"
