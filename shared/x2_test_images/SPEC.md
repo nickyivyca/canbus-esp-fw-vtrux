@@ -11,7 +11,9 @@ jammer's README, `slcan_main.cpp`'s header and the interposer's variant table
 described them. Section 5 (T12-T15, `slcan_spi`) was approved by the user on
 2026-11-12, in the charge-interposer reviewer's session, which drafted it
 from the Android session's needs for its two-bus replay; read by the
-gen-inhibit reviewer before merge.
+gen-inhibit reviewer before merge. T10 and T11 amended 2026-12-12 (user,
+in the charge-interposer reviewer's session) for the one bootloader per
+board of `shared/boards` B8 to B11.
 
 ## 1. What the component holds
 
@@ -95,11 +97,19 @@ gen-inhibit reviewer before merge.
 - **T10. Identity.** A consumer confirms which image a board runs before it
   relies on it: by the image's own identity answer where it gives one that
   names the build, otherwise by esptool's `verify_flash` against the pinned
-  files.
+  files, with the X2's bootloader (`shared/boards` B8) in place of the
+  row's at `0x0`.
 - **T11. Flashing** goes through the shared flasher (`shared/bench`), to the
   X2's own port resolved by its USB identifiers (`DEVICES-SPEC.md` S1),
   never the WiCAN's. Who may flash the X2 under a hand take is
   `shared/bench/SPEC.md` section 8's (`shared/main` from `1e33234d`).
+  A load writes the X2's bootloader at `0x0` (`shared/boards` B8, B10),
+  not the bootloader of the image's own build. Each image runs on it
+  (user, 2026-12-12). When the X2 gets the shared OTA mechanism that the
+  WiCAN images use (`wican_test_images` W14), an image loaded over the air
+  marks itself valid at boot, after the boot steps this spec requires of
+  it. The board's bootloader has rollback on, so an image that does not
+  mark itself valid rolls back at its next reboot (user, 2026-12-12).
 
 ## 5. slcan_spi
 
