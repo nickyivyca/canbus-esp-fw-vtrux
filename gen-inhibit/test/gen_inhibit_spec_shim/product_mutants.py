@@ -139,8 +139,8 @@ BOOTSHA_IMPL = ("E9_boot_sha_every_page", "E10_boot_sha_app_digest", "E11_boot_s
                 "E12_boot_sha_at_init", "E13_boot_sha_retried")
 # --force (2026-12-13, spec 6.5 force-inhibit and its 12.4 row with "a miss still stands down"): the
 # can-fail of force_test.c, both builds (FORCE_BUILD_ARGS, then plain). The implementor's E14-E24
-# (gen-inhibit/implementor ac625397) by name, and the tester's X17-X19 against that commit's code: the
-# page's force_inhibit always 0; trip 4 with no debounce; trip 4's debounce doubled.
+# (gen-inhibit/implementor ac625397) by name, and the tester's X17-X20 against that commit's code: the
+# page's force_inhibit always 0; trip 4 with no debounce; trip 4's debounce doubled; and 0.35 s.
 FORCE_IMPL = ("E14_force_m_mode_releases", "E15_force_kept_at_key_on", "E16_force_off_only_with_a_latch",
               "E17_force_off_at_arm", "E18_force_stops_low_soc", "E19_force_lifts_m_mode",
               "E20_force_not_by_the_worker", "E21_force_on_at_boot", "E22_force_inhibit_only",
@@ -153,6 +153,10 @@ FORCE_TESTER_MUT = {
     "X19_trip4_debounce_doubled": ("firmware/main/gen_inhibit_core.c", [(
         "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us)\n",
         "        else if (now - st->rpm_over_since > 2 * st->cfg.rpm_debounce_us)\n")]),
+    # trip 4's debounce 0.35 s (the gen-inhibit reviewer, 2026-12-13: a 400 ms bound let it pass)
+    "X20_trip4_debounce_350ms": ("firmware/main/gen_inhibit_core.c", [(
+        "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us)\n",
+        "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us + 50000)\n")]),
 }
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)

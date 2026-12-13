@@ -53,13 +53,14 @@
  *                  (the page still reads 0 after the worker runs 300 ms).
  *   fi_trip4       "a miss still stands down" (12.4 row, user, 2026-12-13, ef07d179): force
  *                  on, live through shift 4, then GENE_RotSpd 1000 rpm: trip 4 latches
- *                  300-400 ms after the first such 0x054, live ends, no device 0x051 after,
+ *                  0.3 s to 0.3 s + two rounds (321 ms) after the first such 0x054, live
+ *                  ends, no device 0x051 after,
  *                  0x7F8 diag_abort_reason 5.
  *   fi_trip1       the same with 0x617 B7 = 0xCA: trip 1 latches, live ends, no device 0x051
  *                  after, 0x7F8 diag_abort_reason 2.
  *   fi_passive_trip4 the PASSIVE case of a miss (b91e4a22, user, 2026-12-13): force on,
  *                  would-be live through shift 4 (would_tx rising), then GENE_RotSpd 1000 rpm:
- *                  trip 4 latches 300-400 ms after, and would_tx stops at the latch.
+ *                  trip 4 latches 300-321 ms after, and would_tx stops at the latch.
  * The plain build:
  *   fi_absent      the page has no force_inhibit key, at boot and live in INHIBIT.
  *
@@ -551,10 +552,13 @@ static void fi_passive_case(const char *cs, bool with_force)
  * B7 = 0xCA). Spec 7: each trip ends live and latches (abort_latched, section 7 decision 1);
  * the device's 0x051 stops; 0x7F8 B0 diag_abort_reason reads 5 (engine turning) or 2 (VCM
  * fault), the schema doc's table. Trip 4 is debounced: not before 0.3 s of >= 300 rpm, and
- * here by 0.4 s (one 0x051 gap of slack on the host's 10.5 ms rounds). */
+ * by 0.3 s plus two host rounds (the gen-inhibit reviewer, 2026-12-13: the core evaluates on
+ * every frame, so the latch comes at the first frame after 0.3 s, read on the page at the end
+ * of that round; a round with 0x054 is 7 frames of 1.5 ms, 10.5 ms, so 321 ms). */
 #define TRIP4_RPM      1000
+#define ROUND_054_US   (7 * 1500)
 #define TRIP4_HOLD_US  (300 * MS)
-#define TRIP4_LATE_US  (400 * MS)
+#define TRIP4_LATE_US  (TRIP4_HOLD_US + 2 * ROUND_054_US)
 
 static bool is_latched(const char *p) { return strstr(p, "\"abort_latched\":true") != NULL; }
 
@@ -599,8 +603,9 @@ static void fi_passive_trip4(const char *cs)
         const char *p = page();
         const long w_end = would_tx(p);
         snprintf(d, sizeof d, "PASSIVE, force on, shift 4, GENE_RotSpd %d rpm: abort_latched %d, would-be live %d, "
-                 "first latched read at +%lld ms (want 1, 0, 300-400 ms)", TRIP4_RPM, is_latched(p), is_live(p),
-                 t_latch < 0 ? -1LL : (long long)((t_latch - t_first) / MS));
+                 "first latched read at +%lld us (want 1, 0, %lld-%lld us)", TRIP4_RPM, is_latched(p), is_live(p),
+                 t_latch < 0 ? -1LL : (long long)(t_latch - t_first), (long long)TRIP4_HOLD_US,
+                 (long long)TRIP4_LATE_US);
         judge(cs, "latches", is_latched(p) && !is_live(p) && t_latch >= 0 && t_latch - t_first >= TRIP4_HOLD_US &&
               t_latch - t_first <= TRIP4_LATE_US, d);
         snprintf(d, sizeof d, "would_tx %ld over the shift 4 hold, %ld at the first latched read, %ld 1.5 s after the "
@@ -650,9 +655,9 @@ static void fi_trip_case(const char *cs, int trip)
             if (trip == 4)
             {
                 const int64_t dt = t_latch - t_first;
-                snprintf(d, sizeof d, "latched %lld ms after the first 0x054 at %d rpm; live last read at +%lld ms "
-                         "(want 300-400 ms: sustained 0.3 s, then the next round)", (long long)(dt / MS), TRIP4_RPM,
-                         (long long)((t_last_live - t_first) / MS));
+                snprintf(d, sizeof d, "latched %lld us after the first 0x054 at %d rpm; live last read at +%lld us "
+                         "(want %lld-%lld us: sustained 0.3 s, then at most two rounds)", (long long)dt, TRIP4_RPM,
+                         (long long)(t_last_live - t_first), (long long)TRIP4_HOLD_US, (long long)TRIP4_LATE_US);
                 judge(cs, "debounce", dt >= TRIP4_HOLD_US && dt <= TRIP4_LATE_US, d);
             }
             uint8_t b[8];
