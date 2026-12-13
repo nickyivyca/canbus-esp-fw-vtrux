@@ -49,6 +49,8 @@ the branch and the range. If the reviewer sends back a conflict, merge
 **When a batch lands,** send the tester the commit or build id, the spec
 sections touched and the files changed, and the reviewer the branch and range
 to merge, in one message each. Do not say what you tested or what passed.
+End every report to the reviewer with one line: `Waiting on: <what>` or
+`Not waiting: next I do <X>` (AGENTS.md, "Messages between sessions").
 
 **Self-compact.** You have two compaction points:
 - **The end of a step:** the step is committed and you have sent the
