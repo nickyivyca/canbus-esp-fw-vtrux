@@ -53,6 +53,22 @@
  *               the one after jumps by 3: ctr_bad +1.                       (d)
  *   ctr_jump    the control: the jump by 5 with no gap: ctr_bad +1.         (d)
  *
+ * (f) "Any 10 ... wherever they fall in time" (spec 7, "How the window moves"; added
+ * 2026-12-13, the gen-inhibit reviewer's job after night 1's norm-wide case,
+ * night1_shim_check.py). Armed with the arm gate held (0x440 reading open, spec 7
+ * condition 2), so nothing trips before the gate: one event each at t0 (E1), t0 + 0.1 s
+ * (E2), t0 + 0.2 .. 0.8 s (E3-E9) and t0 + 9.5 s (E10): E1-E10 are a qualifying burst
+ * (9.5 s). Then E11 at t0 + 10.5 s: the newest 10 (E2-E11) span 10.4 s, but E1-E10 still
+ * qualify, and their newest is under 10 s old until t0 + 19.5 s. Every span is 0.25 s or
+ * more from 10 s (spec 7's margin for a test judged from the bus).
+ *   ev_anyten_page  PASSIVE, gate held throughout: err_burst reads 1 after E10 (t0 +
+ *                   9.6 s), after E11 (t0 + 10.6 s) and at t0 + 19.0 s; 0 at t0 + 20.0 s,
+ *                   E10 10.5 s old (spec 11: err_burst is spec 7's test at the read).
+ *   ev_anyten_gate  INHIBIT; after E11 the contactors close (t0 + 10.7 s): trip 6 latches
+ *                   at the go-live check, never live (spec 7: "Each time the arm gate
+ *                   passes, trip 6 is checked first").
+ *   ev_anyten_ctl   the control: the same without E11: trip 6 at the go-live check.
+ *
  * One line per verdict: RESULT <case> <req> PASS|NOT-AS-SPECIFIED|VOID <detail>.
  * Exit 0 only when every line is PASS.
  */
@@ -151,6 +167,9 @@ static const uint8_t FLT[8]    = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
 static const uint8_t SHF[8]    = { 0, 0, 0, 0, 0, 0, 2 << 4 };
 static const uint8_t VCM[6]    = { 0x08, 0x00, 0x80, 0xFF, 0x7F, 0x00 };
 
+static const uint8_t CONT_OPEN[8] = { 0 };   /* bcm_mainc_stat 0: not 11 or 12 (spec 7 cond. 2) */
+static const uint8_t *g_cont = CONT;
+
 static uint8_t g_ctr;
 
 static void feed(uint32_t id, const uint8_t *d, uint8_t dlc, int64_t us)
@@ -171,7 +190,7 @@ static void vcm(int64_t us)
 static void round_of(int64_t us_each, bool with_051)
 {
     feed(0x592, KEY_ON, 8, us_each);
-    feed(0x440, CONT, 8, us_each);
+    feed(0x440, g_cont, 8, us_each);
     feed(0x411, SOC, 8, us_each);
     feed(0x617, FLT, 8, us_each);
     feed(0x639, SHF, 8, us_each);
@@ -566,10 +585,103 @@ static void ctr_case(const char *cs, bool stale)
     teardown();
 }
 
+/* (f) Any 10 events, wherever they fall in time. The traffic runs to t (in rounds), then
+ * one interrupt is raised at the clock's time. */
+static void traffic_to(int64_t t)
+{
+    while (ft_now() < t) round_of(1500, true);
+}
+
+static bool burst_flag(void) { return strstr(page(), "\"err_burst\":true") != NULL; }
+
+/* kind: 0 the page case (PASSIVE, gate held), 1 the gate case, 2 its control (no E11). */
+static void ev_anyten(const char *cs, int kind)
+{
+    char d[320];
+    setup();
+    g_cont = CONT_OPEN;
+    gen_inhibit_set_mode(kind == 0 ? GEN_INHIBIT_PASSIVE : GEN_INHIBIT_INHIBIT, 500);
+    ft_run(1000);
+    traffic(2 * GO_LIVE_US);           /* past spec 6.2's wake guard, the gate held on 0x440 */
+    if (is_live(page()) || err_n() != 0 || trip6())
+    {
+        result(cs, "setup", "VOID", "live, latched or errors recorded with the contactors open, before any error");
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    const int64_t t0 = ft_now();
+    static const int64_t AT_MS[] = { 0, 100, 200, 300, 400, 500, 600, 700, 800, 9500 };   /* E1-E10 */
+    for (unsigned i = 0; i < sizeof AT_MS / sizeof AT_MS[0]; i++)
+    {
+        traffic_to(t0 + AT_MS[i] * MS);
+        ft_err_irq_at(ft_now());
+    }
+    traffic_to(t0 + 9600 * MS);
+    const long n10 = err_n();
+    const bool b10 = burst_flag();
+    if (n10 != 10 || is_live(page()) || trip6())
+    {
+        snprintf(d, sizeof d, "after E1-E10 with the gate held: err_n %ld (want 10), %s, trip 6 %s", n10,
+                 is_live(page()) ? "live" : "not live", trip6() ? "latched" : "not latched");
+        result(cs, "setup", "VOID", d);
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    if (kind != 2)
+    {
+        traffic_to(t0 + 10500 * MS);
+        ft_err_irq_at(ft_now());       /* E11: the newest 10 (E2-E11) span 10.4 s */
+    }
+    traffic_to(t0 + 10600 * MS);
+    const bool b11 = burst_flag();
+    if (kind == 0)
+    {
+        traffic_to(t0 + 19000 * MS);
+        const bool b19 = burst_flag();
+        traffic_to(t0 + 20000 * MS);
+        const bool b20 = burst_flag();
+        snprintf(d, sizeof d, "err_burst after E10 %d, after E11 %d, at t0 + 19.0 s %d (want 1 each: E1-E10 within "
+                 "9.5 s, newest under 10 s old); at t0 + 20.0 s %d (want 0: E10 10.5 s old)", b10, b11, b19, b20);
+        judge(cs, "any_ten_on_page", b10 && b11 && b19 && !b20, d);
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    if (is_live(page()) || trip6())
+    {
+        result(cs, "setup", "VOID", "live or latched before the contactors closed");
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    traffic_to(t0 + 10700 * MS);
+    g_cont = CONT;                     /* the contactors close: the gate can pass */
+    const int64_t rel = ft_now();
+    int64_t live = -1, latched = -1;
+    while (ft_now() - rel < GO_LIVE_US && live < 0 && latched < 0)
+    {
+        round_of(1500, true);
+        if (trip6()) latched = ft_now();
+        else if (is_live(page())) live = ft_now();
+    }
+    traffic(100 * MS);
+    const bool ever_live = live >= 0 || is_live(page());
+    snprintf(d, sizeof d, "%s; the contactors close at t0 + 10.7 s: %s, trip 6 %s (want never live, trip 6 at the "
+             "go-live check: E1-E10 qualify, E10 1.2 s old)", kind == 1 ? "E11 at t0 + 10.5 s (newest 10 span 10.4 s)"
+             : "no E11 (the control)", ever_live ? "live" : "never live",
+             latched >= 0 ? "latched" : "not latched");
+    judge(cs, kind == 1 ? "any_ten_at_gate" : "ten_at_gate", !ever_live && latched >= 0, d);
+    if (latched >= 0) printf("NOTE %s trip 6 %lld us after the contactors closed\n", cs, (long long)(latched - rel));
+    teardown();
+}
+
 /* ------------------------------------------------------------------ main -- */
 
 static const char *CASES[] = { "ev_burst", "ev_storm", "ev_storm_n", "ev_prerx", "ev_postrx", "ev_both",
-                               "ev_restart", "ev_edge", "ctr_stale", "ctr_jump" };
+                               "ev_restart", "ev_edge", "ctr_stale", "ctr_jump", "ev_anyten_page",
+                               "ev_anyten_gate", "ev_anyten_ctl" };
 
 int main(int argc, char **argv)
 {
@@ -589,6 +701,9 @@ int main(int argc, char **argv)
     else if (!strcmp(c, "ev_edge"))    ev_edge(c);
     else if (!strcmp(c, "ctr_stale"))  ctr_case(c, true);
     else if (!strcmp(c, "ctr_jump"))   ctr_case(c, false);
+    else if (!strcmp(c, "ev_anyten_page")) ev_anyten(c, 0);
+    else if (!strcmp(c, "ev_anyten_gate")) ev_anyten(c, 1);
+    else if (!strcmp(c, "ev_anyten_ctl"))  ev_anyten(c, 2);
     else { fprintf(stderr, "unknown case %s\n", c); return 2; }
     printf("SUMMARY %s %d PASS, %d NOT-AS-SPECIFIED, %d VOID\n", c, g_pass, g_bad, g_void);
     return (g_bad || g_void) ? 1 : 0;
