@@ -18,7 +18,8 @@ SPI3 2026-11-03, the move to SPI2 set for the interposer's port stage
 (2026-12-10). B8 to B11, one bootloader per board, were drafted by the
 gen-inhibit reviewer and approved by the user on 2026-12-12 (Q78, Q80), in
 that reviewer's session; the charge-interposer reviewer read the design and
-the text the same day, and B11 was amended after its read (Q81, Q82). As a
+the text the same day, and B11 was amended after its read (Q81, Q82), and again on 2026-12-13
+(Q86, the check at each resume). As a
 shared component's spec this follows port plan goal 20: the reviewer whose
 project needs a section drafts it, the user rules in that reviewer's
 session, and the other project's reviewer reads it before it merges into
@@ -154,6 +155,10 @@ Requirements in section 1 are numbered B1 to B11. The numbers are stable.
     run record;
   - it writes the board's bootloader (B10) and reads it back;
   - it stops only if the bytes still differ.
+
+  The run checks each such board again at each resume after a pause,
+  before the next check that uses that board, in the same way (*user,
+  2026-12-13, Q86*).
 
 ## 2. `wican_v3`: MeatPi WiCAN OBD, hardware v3
 

@@ -177,6 +177,13 @@ gen-inhibit's spec is
   After a load the pinned bootloader is already written, so a mismatch
   remains only when nothing was loaded; writing it there lets the run go on,
   and the run record keeps the bootloader found, so the cause is still seen.
+- **B11 at each resume** (user, 2026-12-13, Q86): during a pause another
+  role may hold the bench and load a board (shared/bench SPEC section 8).
+  Not every load writes the board's bootloader: a pin older than
+  `2026.12.13.2` writes the image's own. So the check at the run's start
+  says nothing about the board after a pause. The cost is one read of
+  `0x0` per board; the runner already checks `canmain` again at each
+  resume.
 - **Status:** validated.
 
 ## 2. `wican_v3`
