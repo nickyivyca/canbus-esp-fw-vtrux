@@ -35,6 +35,11 @@ pinned image in the record, flash-pin without --no-dump, the otadata table check
 FAIL reading ERROR, a verify ERROR or run's exit let through, an image not pinned, the required
 offsets, and the --image and --pin-dir rules.
 
+Since 2026-12-13 (later still) also flash-jammer --build on the X2's bootloader (the gen-inhibit
+reviewer's answer to item 4): the row's own bootloader written at 0x0, the header options not
+kept, a refused pin going on to the write, a row's bootloader not at 0x0 let through, and the
+record naming no bootloader.
+
 Needs REVERSE_IT_DIR and INTERPOSER_CODE, as the test does. Each mutant is a copy of
 x2_flash_custody.py with one edit, in the worktree's scratch/, imported by the test
 through CUSTODY_DIR. A few seconds each. Gen-inhibit tester, 2026-10-23.
@@ -51,6 +56,7 @@ import gi_paths  # noqa: E402  scratch/ folders (harness-defects row, 2026-10-24
 HERE = os.path.dirname(os.path.abspath(__file__))
 SRC = "x2_flash_custody.py"
 TEST = "test_x2_flash_custody.py"
+ROWF = '    rec["jammer"]["files"] = [{"offset": hex(o), "name": os.path.basename(p)} for o, p in files]\n'
 MUTANTS = [
     ("dump: path recorded relative to bench/ again (a24de99)",
      'os.path.relpath(p, gi_paths.data_dir()).replace(', 'os.path.relpath(p, HERE).replace('),
@@ -223,14 +229,15 @@ MUTANTS = [
      '    rrc, rtail = esptool(a.port, "run")\n',
      '    vv, vwhy = verify_board(a, rec, files, ota[0][2], a.image, "the pin")\n    rrc, rtail = 0, []\n'),
     # the X2's bootloader at 0x0 (2026-12-13; shared/boards B8, B10; x2_test_images T10, T11)
+    # ROWF anchors these on flash_row's files line: --build's write has the same lines (2026-12-13)
     ("--row: the row's own bootloader written at 0x0",
-     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n'
+     ROWF + '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n'
      "    for off, p in board_files(files, boot):\n",
-     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n'
+     ROWF + '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n'
      "    for off, p in files:\n"),
     ("--row: the header options not kept",
-     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n',
-     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"]\n'),
+     ROWF + '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n',
+     ROWF + '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"]\n'),
     ("verify-row: the row's own bootloader judged at 0x0",
      "    files = board_files(row_files, boot)\n", "    files = row_files\n"),
     ("verify-row: the header options not kept", '    args = ["verify_flash"] + list(KEEP)\n',
@@ -247,7 +254,7 @@ MUTANTS = [
      "        row, folder, files = jsonl_row(a)\n        try:\n            boot = x2_bootloader()\n"
      "        except RowRefused:\n            boot = dict(files)[0x0]\n"),
     ("the X2's bootloader: the row's record names no bootloader",
-     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n', ""),
+     ROWF + '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n', ROWF),
     ("verify-row: run before the otadata read",
      '    orec = {"when": rec["when"]}\n    sub_read_otadata(a, orec)\n    rec["otadata_read"] = orec\n'
      '    rrc, rtail = esptool(a.port, "run")\n',
@@ -294,6 +301,31 @@ MUTANTS = [
     ("the pin arguments: other subcommands take --image",
      '    return "%s takes no %s" % (a.sub, ", ".join(given)) if given else None\n\n\ndef dump_args_why',
      '    return None\n\n\ndef dump_args_why'),
+    # flash-jammer --build, the PlatformIO jammer, on the X2's bootloader (gen-inhibit reviewer, 2026-12-13)
+    ("--build: the row's own bootloader written at 0x0",
+     "B10; x2_test_images T11; gen-inhibit reviewer, 2026-12-13)\n    rec[\"jammer\"][\"bootloader\"] = "
+     "boot_record(files, boot)\n    args = [\"write_flash\"] + list(KEEP)\n    for off, p in board_files(files, boot):\n",
+     "B10; x2_test_images T11; gen-inhibit reviewer, 2026-12-13)\n    rec[\"jammer\"][\"bootloader\"] = "
+     "boot_record(files, boot)\n    args = [\"write_flash\"] + list(KEEP)\n    for off, p in files:\n"),
+    ("--build: the header options not kept",
+     "B10; x2_test_images T11; gen-inhibit reviewer, 2026-12-13)\n    rec[\"jammer\"][\"bootloader\"] = "
+     "boot_record(files, boot)\n    args = [\"write_flash\"] + list(KEEP)\n",
+     "B10; x2_test_images T11; gen-inhibit reviewer, 2026-12-13)\n    rec[\"jammer\"][\"bootloader\"] = "
+     "boot_record(files, boot)\n    args = [\"write_flash\"]\n"),
+    ("--build: a refused pin going on to the write with the row's bootloader",
+     "        boot = x2_bootloader()\n    except (RowRefused, OSError) as e:\n        rec.update(verdict=\"REFUSED\", "
+     "why=str(e))\n        print(\"REFUSED: %s (nothing written)\" % e)\n        return\n    # the X2's",
+     "        boot = x2_bootloader()\n    except (RowRefused, OSError) as e:\n"
+     "        boot = os.path.join(bdir, row[\"files\"][\"bootloader\"])\n    # the X2's"),
+    ("--build: a row's bootloader not at 0x0 let through", "        if 0x0 not in dict(files):\n",
+     "        if False:\n"),
+    ("--build: the record naming no bootloader",
+     "    rec[\"jammer\"][\"bootloader\"] = boot_record(files, boot)\n    args = [\"write_flash\"] + list(KEEP)\n"
+     "    for off, p in board_files(files, boot):\n        args += [hex(off), p]\n    rc, tail = esptool(a.port, *args)\n"
+     "    rec.update({\"rc\": rc, \"esptool_tail\": tail,\n",
+     "    args = [\"write_flash\"] + list(KEEP)\n"
+     "    for off, p in board_files(files, boot):\n        args += [hex(off), p]\n    rc, tail = esptool(a.port, *args)\n"
+     "    rec.update({\"rc\": rc, \"esptool_tail\": tail,\n"),
 ]
 
 

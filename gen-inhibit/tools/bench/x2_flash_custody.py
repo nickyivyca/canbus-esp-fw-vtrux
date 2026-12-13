@@ -20,10 +20,12 @@ full read-back of its flash, never from a rebuild or from .pio.
                  no_dump true and dump_record None. Then it writes one jammer build,
                  named by exactly one of:
                    --build <md5>   the PlatformIO jammer: one builds/<md5>/ row of
-                                   x2_jammer/builds/manifest.json; writes its
-                                   bootloader, partition table, otadata and app
-                                   after checking the app's md5 and ELF sha256
-                                   against that row;
+                                   x2_jammer/builds/manifest.json; writes the
+                                   X2's bootloader (X2_BOOT) at 0x0 in place of
+                                   the row's, then the row's partition table,
+                                   otadata and app, with the keep options, after
+                                   checking the app's md5 and ELF sha256 against
+                                   that row (as --row, 2026-12-13);
                    --row <16 hex> --variant <v> [--dev-builder <who>]
                                    the ESP-IDF port in shared/x2_test_images: the
                                    one row of x2_test_images/jammer/manifest.jsonl
@@ -537,7 +539,7 @@ def board_files(files, boot):
 def boot_record(files, boot):
     """What a record keeps of the bootloader at 0x0: the board's, and the row's not written."""
     return dict({k: X2_BOOT[k] for k in ("board", "tag", "commit", "sha256")}, file=os.path.basename(boot),
-                row_file=os.path.basename(dict(files)[0x0]), row_file_used=False)
+                row_file=os.path.basename(dict(files).get(0x0, "")) or None, row_file_used=False)
 
 
 def app_project_name(path):
@@ -674,9 +676,22 @@ def sub_flash_jammer(a, rec):
         raise SystemExit("app ELF sha256 %s != manifest %s" % (elf, row["elf_sha256"]))
     rec["jammer"] = {"progname": row["progname"], "app_md5": row["app_md5"],
                      "elf_sha256": elf}
-    args = ["write_flash"]
-    for k in ("bootloader", "partitions", "boot_app0", "app"):
-        args += [row["flash_offsets"][k], os.path.join(bdir, row["files"][k])]
+    files = sorted((int(row["flash_offsets"][k], 16), os.path.join(bdir, row["files"][k]))
+                   for k in ("bootloader", "partitions", "boot_app0", "app"))
+    try:
+        if 0x0 not in dict(files):
+            raise RowRefused("the row's bootloader is at %s, not 0x0" % row["flash_offsets"]["bootloader"])
+        boot = x2_bootloader()
+    except (RowRefused, OSError) as e:
+        rec.update(verdict="REFUSED", why=str(e))
+        print("REFUSED: %s (nothing written)" % e)
+        return
+    # the X2's bootloader at 0x0 in place of the row's, the header kept, as --row (shared/boards
+    # B10; x2_test_images T11; gen-inhibit reviewer, 2026-12-13)
+    rec["jammer"]["bootloader"] = boot_record(files, boot)
+    args = ["write_flash"] + list(KEEP)
+    for off, p in board_files(files, boot):
+        args += [hex(off), p]
     rc, tail = esptool(a.port, *args)
     rec.update({"rc": rc, "esptool_tail": tail,
                 "verdict": "FLASHED" if rc == 0 else "FAIL"})
