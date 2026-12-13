@@ -72,6 +72,14 @@ In order, stopping at the first refusal, with nothing written:
      write_flash takes no erase option), which checks them again, finds
      the board's port from its USB IDs, checks auto-reset and the chip
      before and after, and needs "Hash of data verified" for every file.
+     At 0x0 (I5 as amended 2026-12-12, shared/boards B10) the row's file is
+     not written: the flasher is given the board (its shared/boards name,
+     the boards.json key) and writes that board's bootloader.bin from this
+     checkout's shared/boards in its place. The row's file at 0x0 is still
+     checked in step 2, and --check-only checks it too. A flash the
+     flasher reports ok without the board's bootloader written fails
+     (exit 1). The record's `bootloader` names the board, the row's file
+     (not written) and what the flasher wrote.
 
 Steps 4, 6 and 7 are the board's (boards.json):
   x2        the chip type from settings esptool.chip.type if set, the MAC
@@ -526,17 +534,32 @@ def run(image, build, settings, role, logdir, dev=False, check_only=False,
     except (Refused, BL.Refused, check_image.Refused) as e:
         res.update(ok=False, phase="refused", detail=str(e))
         return 2, res
-    # I5: the row's files at their offsets, and nothing else
-    params = {"files": [["0x%x" % o, p] for o, p, _m in files],
-              "md5": {p: m for _o, p, m in files},
+    # I5: the row's files at their offsets, and nothing else, except at 0x0:
+    # there the flasher writes the board's bootloader from shared/boards
+    # (B10), named by the board, in place of the row's
+    written = [(o, p, m) for o, p, m in files if o != 0]
+    params = {"board": bname,
+              "files": [["0x%x" % o, p] for o, p, _m in written],
+              "md5": {p: m for _o, p, m in written},
               "chip": chip}
     if device is not None:
         params["device"] = device
+    res["bootloader"] = {"board": bname, "row_file_written": False,
+                         "row_file": next((os.path.basename(p) for o, p, _m
+                                           in files if o == 0), None)}
     img = types.SimpleNamespace(name="%s_%s" % (name, row["folder"][-16:]))
     out = (flasher or FL.esptool_flash)(img, params,
                                         flasher_settings(settings, board), logdir)
     res["flash"] = {k: v for k, v in out.items() if k != "device"}
     res.update(ok=bool(out.get("ok")), phase="flash-" + str(out.get("phase")))
+    boot = out.get("bootloader") or {}
+    res["bootloader"]["written"] = boot or None
+    if res["ok"] and boot.get("board") != bname:
+        res.update(ok=False, phase="flash-bootloader")
+        res["detail"] = ("the flasher reports no write of the %s's bootloader "
+                         "at 0x0 (it reports %r): I5 and shared/boards B10 "
+                         "need it" % (bname, boot.get("board")))
+        return 1, res
     if res["ok"]:
         res["note"] = note_line(row, pinnable, lines, board)
         return 0, res
