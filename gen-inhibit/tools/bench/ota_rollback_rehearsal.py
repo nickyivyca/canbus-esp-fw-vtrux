@@ -72,7 +72,8 @@ ota_health's `gate armed`, `subsystem up` or `marking image valid` appears. So:
     PENDING_VERIFY, FAULT INJECT, HTTPD up and WIFI_AP not -- are still read
     and required;
   - the bootloader phase records the unit's bootloader: the sha256 of its image
-    in flash, and the log level its strings show.
+    in flash, and the log level its strings show. From 2026-12-12 a bootloader
+    that is not this build's stops the run (see PHASES, bootloader).
 
 WHICH SLOT, FROM THREE PATHS -- and the first draft of this paragraph named two
 that do not exist. The bootloader prints `Loaded app from partition at offset`
@@ -127,17 +128,22 @@ PHASES
             by comparing 0x0..0x8000 against `build/bootloader/bootloader.bin`.
             Added 2026-10-05 because spec 9.1 says the WiCAN runs MeatPi's and
             that it cannot be tested directly, and on a serially flashed unit
-            that is not so: `idf.py flash` writes bootloader.bin at 0x0. Either
-            answer is a legitimate state, so this phase RECORDS rather than
-            passing or failing the device. Since port step 1a2 it also records
-            the device bootloader's sha256 and the log level its strings show.
+            that is not so: `idf.py flash` writes bootloader.bin at 0x0. Since
+            port step 1a2 it also records the device bootloader's sha256 and the
+            log level its strings show. From 2026-12-12 it is a STOP CONDITION
+            (gen-inhibit reviewer, item (c)): a device bootloader that is not
+            this build's FAILs the phase and stops the run. The remainder to
+            0x8000 is recorded, not judged. The fault phase refuses to start
+            unless this phase ran earlier in the same call, on the device
+            (not --bootloader-file): the rollback it tests is the bootloader's.
 
-    py -3.14 gen-inhibit/tools/bench/ota_rollback_rehearsal.py \
-        --phase images
-    ... --phase baseline
-    ... --phase control
-    ... --phase fault
-    ... --phase restore --phase verify
+    python3.13 -B gen-inhibit/tools/bench/ota_rollback_rehearsal.py \
+        --phase images --phase baseline --phase otadata --phase bootloader \
+        --phase control --phase fault --phase restore
+    ... --phase verify            (60 s or more after the last OTA)
+
+The fault phase refuses unless the bootloader phase comes before it in the same call
+(2026-12-12). Each call stops at the first phase that does not pass.
 
 Run from the repo root. The host must be joined to the WiCAN's SoftAP, or reach it through
 the phone (madhouse-debian, 2026-12-04): with GI_OTA_SETTINGS (the suite's settings.ota
@@ -1536,16 +1542,26 @@ def phase_bootloader(args):
             log("  -> the device bootloader DIFFERS from this build. It may be "
                 "MeatPi's, or another build; compare before concluding which.")
 
-    fails = [n for n, ok in rows if not ok]
+    # A STOP CONDITION from 2026-12-12 (gen-inhibit reviewer, item (c) of the jammer
+    # bootloader finding): any row but the remainder's FAILs the phase, and main() stops
+    # B27 there, before control and fault. Until then the phase only recorded, and B27
+    # try 1 on 7edc49af ran its fault phase on the charge interposer's jammer test image's
+    # bootloader: the new image booted in state NEW, never PENDING_VERIFY, and was never
+    # rolled back. The remainder past the image is recorded, not judged: a shorter
+    # bootloader written over a longer one leaves the longer one's tail, which no boot reads.
+    recorded_only = ("remainder to 0x8000 is erased",)
+    fails = [n for n, ok in rows if not ok and n not in recorded_only]
     for n, ok in rows:
-        log("  %-4s %s" % ("ok" if ok else "FAIL", n))
+        log("  %-4s %s%s" % ("ok" if ok else "FAIL", n, "  (recorded, not judged)" if n in recorded_only else ""))
     rec["rows"] = dict(rows)
+    rec["recorded_only"] = list(recorded_only)
     rec["fails"] = fails
-    # NOT a pass/fail of the device: either answer is a legitimate state of a
-    # WiCAN. The row says which, and the verdict records that it was measured.
-    rec["verdict"] = "RECORDED"
+    rec["verdict"] = "PASS" if not fails else "FAIL"
+    if fails:
+        log("  STOP: the device bootloader is not this project's build. Write this build's "
+            "bootloader.bin at 0x0 before B27; the rollback depends on it.")
     save("bootloader", rec)
-    return 0
+    return 0 if not fails else 1
 
 
 def rejudge(args, label):
@@ -1696,6 +1712,22 @@ def phase_verify(args):
 
 # ---------------------------------------------------------------- main
 
+def fault_refusal(phases, bootloader_file):
+    """Why the fault phase may not run in this call, or None (2026-12-12, gen-inhibit
+    reviewer, item (c)). The rollback the fault phase tests is the bootloader's, so the
+    bootloader phase must read the device earlier in the same call, and main() stops at
+    its FAIL before the fault phase starts. A dump given with --bootloader-file is not a
+    read of the device now."""
+    if "fault" not in phases:
+        return None
+    if "bootloader" not in phases[:phases.index("fault")]:
+        return ("the fault phase needs the bootloader phase earlier in the same call "
+                "(--phase bootloader before --phase fault)")
+    if bootloader_file:
+        return "the fault phase needs the bootloader read from the device, not --bootloader-file"
+    return None
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--phase", action="append", default=[],
@@ -1737,6 +1769,10 @@ def main():
 
     if not args.phase and not args.rejudge:
         ap.error("give at least one --phase or --rejudge")
+    refused = fault_refusal(args.phase, args.bootloader_file)
+    if refused:
+        log("REFUSED: %s (nothing run on the board)" % refused)
+        return 2
 
     rc = 0
     for label in args.rejudge:

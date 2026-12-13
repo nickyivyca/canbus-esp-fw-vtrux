@@ -40,7 +40,14 @@ per call:
                         (unless FAKE_ESPTOOL_WDT is "stays"); --after hard_reset prints the
                         RTS line and leaves "rom", as the WiCAN did after the charge-
                         interposer's hold on 2026-12-05; no_reset prints "Staying in
-                        bootloader." Unset, chip_id is as above
+                        bootloader." Unset, chip_id is as above. From 2026-12-12 (wican_boot.py),
+                        with it set, read_flash, write_flash and verify_flash print the chip
+                        and MAC lines and write "rom" under --before default_reset (the
+                        default); under no_reset in "app" they get no answer (exit 1); and
+                        write_flash, with FAKE_ESPTOOL_CHIP_FLASH set, writes each file into
+                        that image at its offset (--options and their values skipped)
+  FAKE_ESPTOOL_WRITE_LOST  (2026-12-12) with FAKE_ESPTOOL_STATE: write_flash prints its lines
+                        but leaves the chip's flash as it was
 `run` prints esptool's reset line and exits 0.
 """
 import os
@@ -110,8 +117,44 @@ if state_file and cmd == "chip_id":
     else:
         print("Staying in bootloader.")
     sys.exit(0)
+if state_file and cmd in ("read_flash", "write_flash", "verify_flash"):
+    # the WiCAN over USB (2026-12-12, wican_boot.py): default_reset takes it into its ROM loader,
+    # and the call connects; no_reset on a running app gets no answer
+    before = argv[argv.index("--before") + 1] if "--before" in argv else "default_reset"
+    if before == "default_reset":
+        with open(state_file, "w") as f:
+            f.write("rom")
+    elif open(state_file).read().strip() != "rom":
+        print("Connecting...")
+        print("")
+        print("A serial exception error occurred: Write timeout")
+        sys.exit(1)
+    print("Chip is %s" % os.environ.get("FAKE_ESPTOOL_CHIP", "ESP32-C3 (QFN32) (revision v0.4)"))
+    print("MAC: 00:00:5e:00:53:01")
 regs ={int(a, 16): v for a, v in json.loads(os.environ.get("FAKE_ESPTOOL_REGS") or "{}").items()}
 chip = open(os.environ["FAKE_ESPTOOL_CHIP_FLASH"], "rb").read() if os.environ.get("FAKE_ESPTOOL_CHIP_FLASH") else None
+if state_file and cmd == "write_flash" and chip is not None:
+    # with FAKE_ESPTOOL_STATE set, a write changes the chip's flash (unless FAKE_ESPTOOL_WRITE_LOST)
+    i, pairs = 0, []
+    while i < len(rest):
+        if rest[i].startswith("--"):
+            i += 2
+            continue
+        pairs.append((int(rest[i], 0), rest[i + 1]))
+        i += 2
+    img = bytearray(chip)
+    for off, p in pairs:
+        data = open(p, "rb").read()
+        if not os.environ.get("FAKE_ESPTOOL_WRITE_LOST"):
+            img[off:off + len(data)] = data
+        print("Wrote %d bytes at 0x%08x" % (len(data), off))
+        print("Hash of data verified.")
+    with open(os.environ["FAKE_ESPTOOL_CHIP_FLASH"], "wb") as f:
+        f.write(bytes(img))
+    for spec in (os.environ.get("FAKE_ESPTOOL_RC") or "").split(","):
+        if spec.partition("=")[0] == cmd:
+            sys.exit(int(spec.partition("=")[2]))
+    sys.exit(0)
 if cmd == "chip_id":
     print("Chip is ESP32-S3 (QFN56) (revision v0.2)")
     print("MAC: 00:00:5e:00:53:01")

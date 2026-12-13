@@ -24,7 +24,14 @@ Made-up identities and images only, in this worktree's scratch/:
                   the good image (--want), and refuses with no hash
   bootloader      bootloader_facts on fake images: the length (segments, the checksum at
                   the 16-byte boundary, the appended hash), the sha256 of the image only,
-                  the level from the markers; phase_bootloader records them
+                  the level from the markers; phase_bootloader records them; this
+                  build's bootloader passes (exit 0) with the rest erased or with a
+                  longer one's tail left (the remainder row recorded, not judged);
+                  another bootloader, or no build to compare, FAILs (exit 1)
+  stop            (2026-12-12, gen-inhibit reviewer, item (c)) the fault phase refuses
+                  unless the bootloader phase comes earlier in the same call and reads
+                  the device (not --bootloader-file); main() stops at a bootloader FAIL
+                  before control and fault; stand-in phases, no device
   esptool MAC     the otadata and bootloader phases compare esptool's MAC value-blind: a
                   fake esptool printing a made-up MAC; neither MAC printed or in the run
                   file, the match recorded, another unit fails (2026-10-30); esptool's
@@ -358,8 +365,81 @@ def bootloader_cases(R):
         dev = rec.get("device_bootloader") or {}
         check("phase_bootloader: the record names the device bootloader's sha256 and level",
               dev.get("sha256") == hashlib.sha256(img).hexdigest() and dev.get("level") == "error", dev)
+        # The stop condition (2026-12-12, gen-inhibit reviewer, item (c)): this build's
+        # bootloader passes, any other fails and returns 1; the remainder is recorded only.
+        other = fake_bootloader(info)
+        fw_none = os.path.join(SCRATCH, "fw_none")
+        os.makedirs(fw_none, exist_ok=True)
+        for label, fwdir, blob, want_rc, want_rem in (
+                ("this build's bootloader, the rest erased", fw, img + b"\xff" * (0x8000 - len(img)), 0, True),
+                ("this build's bootloader, a longer one's tail left", fw,
+                 img + b"\x5a" * 64 + b"\xff" * (0x8000 - len(img) - 64), 0, False),
+                ("another bootloader (the jammer test image's case)", fw,
+                 other + b"\xff" * (0x8000 - len(other)), 1, False),   # it is longer than this build's
+                ("no built bootloader to compare", fw_none, img + b"\xff" * (0x8000 - len(img)), 1, None)):
+            gi_paths.remove_tree(runs)
+            os.makedirs(runs)
+            open(dump, "wb").write(blob)
+            rc = R.phase_bootloader(types.SimpleNamespace(fw=fwdir, bootloader_file=dump))
+            recs = sorted(f for f in os.listdir(runs) if f.startswith("rollback_bootloader_2"))
+            rec = json.load(open(os.path.join(runs, recs[-1]), encoding="utf-8")) if recs else {}
+            want_v = "PASS" if want_rc == 0 else "FAIL"
+            check("phase_bootloader: %s: exit %d, verdict %s" % (label, want_rc, want_v),
+                  rc == want_rc and rec.get("verdict") == want_v, (rc, rec.get("verdict"), rec.get("fails")))
+            if want_rem is not None:
+                rows = rec.get("rows") or {}
+                check("phase_bootloader: %s: the remainder row says %s and is not judged" % (label, want_rem),
+                      rows.get("remainder to 0x8000 is erased") is want_rem
+                      and "remainder to 0x8000 is erased" not in (rec.get("fails") or []), rec)
     finally:
         R.RUNS, R.log = real
+
+
+def stop_cases(R):
+    """The bootloader is a stop condition for B27 (2026-12-12, gen-inhibit reviewer, item
+    (c)): the fault phase refuses unless the bootloader phase read the device earlier in the
+    same call, and a bootloader FAIL stops the call before control and fault. The phase
+    functions are stand-ins; nothing reads a device."""
+    for phases, bfile, refused in ((["fault"], None, True),
+                                   (["control", "fault", "bootloader"], None, True),
+                                   (["bootloader", "control", "fault"], "dump.bin", True),
+                                   (["bootloader", "control", "fault", "restore"], None, False),
+                                   (["images", "baseline", "control", "restore", "verify"], None, False)):
+        why = R.fault_refusal(phases, bfile)
+        check("fault_refusal: %s%s -> %s" % (" ".join(phases), " with --bootloader-file" if bfile else "",
+                                             "refused" if refused else "allowed"),
+              bool(why) is refused, why)
+    names = ("phase_images", "phase_baseline", "phase_otadata", "phase_bootloader", "phase_verify", "run_ota_phase")
+    real = {n: getattr(R, n) for n in names}
+    real_log, real_argv = R.log, sys.argv
+    ran = []
+
+    def stand_in(name, rc):
+        def f(args, *rest):
+            ran.append(rest[0] if name == "run_ota_phase" else name[len("phase_"):])
+            return rc
+        return f
+    try:
+        R.log = lambda m: None
+        for label, boot_rc, argv, want_ran, want_rc in (
+                ("a bootloader FAIL stops before control and fault", 1,
+                 ["images", "bootloader", "control", "fault", "restore"], ["images", "bootloader"], 1),
+                ("a bootloader PASS goes on to fault", 0,
+                 ["bootloader", "control", "fault"], ["bootloader", "control", "fault"], 0),
+                ("fault without the bootloader phase runs nothing", 0,
+                 ["images", "control", "fault"], [], 2)):
+            ran.clear()
+            for n in names:
+                setattr(R, n, stand_in(n, boot_rc if n == "phase_bootloader" else 0))
+            sys.argv = ["ota_rollback_rehearsal.py", "--good", "g.bin", "--faulty", "f.bin"] + \
+                [a for p in argv for a in ("--phase", p)]
+            rc = R.main()
+            check("main: %s (ran %s, exit %d)" % (label, want_ran, want_rc), ran == want_ran and rc == want_rc,
+                  (ran, rc))
+    finally:
+        for n, f in real.items():
+            setattr(R, n, f)
+        R.log, sys.argv = real_log, real_argv
 
 
 def mac_cases(R):
@@ -492,7 +572,7 @@ def main():
         check("the module loads", False, "%s: %s" % (type(e).__name__, e))
         print("\nFAIL, %d FAIL" % len(FAILS))
         return 1
-    for part in (boot_cases, control_cases, fault_cases, wiring_cases, bootloader_cases, mac_cases):
+    for part in (boot_cases, control_cases, fault_cases, wiring_cases, bootloader_cases, stop_cases, mac_cases):
         try:
             part(R)
         except Exception as e:      # noqa: BLE001  a crash is this part's FAIL

@@ -238,6 +238,14 @@ MUTANTS = [
     ("A3 resolved count", 'if "offsets" in c and got < need:', 'if False:'),
     ("B verdict", 'if not v.startswith("as specified"):', 'if False:'),
     ("refusal", 'return 3 if refused else', 'return 0 if refused else'),
+    # A4's otadata read (2026-12-12, the gen-inhibit reviewer's reading of the Q73 rerun)
+    ("A4 otadata any state", '    if run_.get("state_name") != "VALID":\n', '    if False:\n'),
+    ("A4 otadata exit ignored", '    if rc != 0 or od.get("exit") != 0:\n', '    if False:\n'),
+    ("A4 otadata not judged", "ok, detail = ok and ok2,", "ok, detail = ok,"),
+    ("A4 otadata not read", "                od, odrc = otadata_read(a.out_dir, label)\n",
+     "                od, odrc = {\"exit\": 0, \"otadata\": {\"running\": {\"state_name\": \"VALID\"}}}, 0\n"),
+    ("A4 otadata no record passes", '        return False, "otadata: no record (exit %s)" % rc',
+     '        return True, "otadata: no record (exit %s)" % rc'),
 ]
 
 
@@ -296,6 +304,17 @@ def a4_checks():
     check("A4 reboot: a new boot after the POST, same image -> PASS", M.a4_reboot(reb, sha)[0], M.a4_reboot(reb, sha)[1])
     check("A4 reboot: rolled back (another image) -> FAIL", not M.a4_reboot(dict(reb, build_after={"elf_sha256": "cd" * 32}), sha)[0])
     check("A4 reboot: no boot after the POST -> FAIL", not M.a4_reboot(dict(reb, boot_epoch=207.0), sha)[0])
+    # the otadata read after each OTA cycle (2026-12-12): the running entry must read VALID
+    od = lambda state, ex=0: {"exit": ex, "detail": "x", "otadata": {"running": {"slot": "ota_1", "ota_seq": 4,  # noqa: E731
+                                                                               "state_name": state}}}
+    check("A4 otadata: the running entry VALID -> PASS", M.a4_otadata(od("VALID"), 0)[0], M.a4_otadata(od("VALID"), 0))
+    for label, rec_, rc in (("PENDING_VERIFY (the gate did not mark it)", od("PENDING_VERIFY"), 0),
+                            ("NEW (the jammer bootloader's case)", od("NEW"), 0),
+                            ("no running entry", {"exit": 1, "detail": "x", "otadata": {"running": None}}, 1),
+                            ("VALID in a record whose exit is 1 (release failed)", od("VALID", 1), 1),
+                            ("VALID, the process exit 1", od("VALID"), 1),
+                            ("no record", None, 2)):
+        check("A4 otadata: %s -> FAIL" % label, not M.a4_otadata(rec_, rc)[0], M.a4_otadata(rec_, rc))
     d = gi_paths.scratch("test_autoarm_a4")
     try:
         img = os.path.join(d, "img.bin")
@@ -303,8 +322,48 @@ def a4_checks():
             fh.write(bytes(0xB0) + bytes.fromhex(sha) + bytes(16))
         check("image_sha: the 32 bytes at 0xB0", M.image_sha(img) == sha, M.image_sha(img))
         check("image_sha: no file -> None", M.image_sha(os.path.join(d, "none.bin")) is None)
+        # A4 through main(): the OTA cycles run the otadata read (a stand-in wican_boot.py) and
+        # fail on anything but VALID; the reboot cycles do not run it
+        a4_main(d, img, sha, good_rec, reb)
     finally:
         gi_paths.remove_tree(d)
+
+
+BOOT_FAKE = r'''import json, os, sys
+with open(os.environ["FAKE_BOOT_ARGS"], "a") as f:
+    f.write(" ".join(sys.argv[1:]) + "\n")
+out = sys.argv[sys.argv.index("--out") + 1]
+st = os.environ["FAKE_OTA_STATE"]
+json.dump({"exit": 0, "detail": "stand-in", "otadata": {"running": {"slot": "ota_1", "ota_seq": 4, "state_name": st}}},
+          open(out, "w"))
+'''
+
+
+def a4_main(d, img, sha, ota_rec, reb_rec):
+    fake = os.path.join(d, "fake_tool.py")
+    open(fake, "w").write(FAKE)
+    bfake = os.path.join(d, "fake_boot.py")
+    open(bfake, "w").write(BOOT_FAKE)
+    for state, want_rc in (("VALID", 0), ("PENDING_VERIFY", 1)):
+        w = os.path.join(d, "a4_" + state)
+        os.makedirs(w)
+        pf = os.path.join(w, "plan.json")
+        json.dump([{"rec": ota_rec}, {"rec": reb_rec}] * 2, open(pf, "w"))
+        bargs = os.path.join(w, "boot_args")
+        env = dict(os.environ, GI_AUTOARM_TOOL=fake, FAKE_PLAN=pf, FAKE_COUNT=os.path.join(w, "count"),
+                   FAKE_ARGS=os.path.join(w, "args"), GI_WICAN_BOOT_TOOL=bfake, FAKE_BOOT_ARGS=bargs,
+                   FAKE_OTA_STATE=state)
+        p = subprocess.run([sys.executable, "-B", TARGET, "--case", "A4", "--power", "test power", "--out-dir", w,
+                            "--gap-s", "0", "--bin", img], env=env, capture_output=True, text=True, timeout=120)
+        calls = open(bargs).read().splitlines() if os.path.exists(bargs) else []
+        summ = json.load(open(os.path.join(w, "A4_summary.json"))) if os.path.exists(os.path.join(w, "A4_summary.json")) else {}
+        rows = summ.get("rows") or []
+        ota_rows = [r for r in rows if "(OTA" in r["name"]]
+        check("A4 main, otadata %s: exit %d, an otadata read after each of the 2 OTA cycles only, recorded" % (state, want_rc),
+              p.returncode == want_rc and len(calls) == 2 and all(c.startswith("otadata --out ") for c in calls)
+              and len(ota_rows) == 2 and all((r.get("otadata") or {}).get("running", {}).get("state_name") == state
+                                              for r in ota_rows),
+              (p.returncode, calls, rows, p.stdout[-300:]))
 
 
 def mutants():

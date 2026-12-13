@@ -56,10 +56,17 @@ Cases (--case):
       f205). The reboot cycle passes
       when a new boot is seen after the POST and the page still reads the uploaded image: a
       pending image that the health gate did not mark valid rolls back at that boot (9.1), so
-      this stands for "VALID" and "no roll back" (the page has no image-state field). Recorded,
+      this stands for "VALID" and "no roll back" (the page has no image-state field). From
+      2026-12-12 (the gen-inhibit reviewer's reading of the Q73 rerun) the OTA cycle also reads
+      otadata over the WiCAN's USB after the cycle (wican_boot.py otadata; it resets the WiCAN
+      and releases it), and passes only when the running entry reads VALID. The suite's start
+      hook has checked that the project's bootloader is at 0x0, so the image booted
+      PENDING_VERIFY, and VALID shows the health gate marked it valid. The order of the mark
+      and going live is not judged here: it is the host row's (Q46, "Host only"). Recorded,
       not judged: diag_arm_block on every 0x7F8 on the wire from the boot to live (17 is not
-      expected here: the wake guard's 9 outlasts the mark; "17 until valid" is host only), the
-      page's arm_block reads, boot -> live. Needs --bin, the image uploaded (wican_autoarm).
+      expected here: on the bench condition 2 still fails then, so it reads 9; "17 until
+      valid" is host only), the page's arm_block reads, boot -> live, and the otadata read.
+      Needs --bin, the image uploaded (wican_autoarm).
 Every cycle also needs the supply's own steps to have gone through (no error).
 
 A supply refusal in a cycle (its exit 3) stops the case: it is reported to the runner by the
@@ -81,6 +88,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TOOL = os.environ.get("GI_AUTOARM_TOOL") or os.path.join(HERE, "autoarm_boot_to_live.py")
+BOOT_TOOL = os.environ.get("GI_WICAN_BOOT_TOOL") or os.path.join(HERE, "wican_boot.py")   # A4's otadata read
 
 CASES = {
     "A1": {"capture": "runs/scottsvalley_armable_300s.log", "seconds": 40, "runs": [["--power-on-at", "20"]] * 5},
@@ -185,6 +193,40 @@ def a4_ota(rec, sha):
             bad.append("not live at the last page read before the replay's end")
     return not bad, "boot->live %s s, live at %s s on the wire" % (rec.get("boot_to_live_s"), live) \
         if not bad else "; ".join(bad)
+
+
+def otadata_read(out_dir, label):
+    """(record or None, exit) of `wican_boot.py otadata` over the WiCAN's USB (2026-12-12, A4,
+    the gen-inhibit reviewer's reading of the Q73 rerun), its record in out_dir. The read resets
+    the WiCAN into its ROM loader, and the tool releases it after (wican_rom.py's release)."""
+    path = os.path.join(out_dir, "A4_otadata_cycle%s_%s.json" % (label, time.strftime("%Y%m%dT%H%M%S")))
+    try:
+        p = subprocess.run([sys.executable, "-B", BOOT_TOOL, "otadata", "--out", path], capture_output=True,
+                           text=True, timeout=600)
+        rc = p.returncode
+    except (OSError, subprocess.TimeoutExpired) as e:
+        rc = "%s: %s" % (type(e).__name__, e)
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.load(f), rc
+    except (OSError, ValueError):
+        return None, rc
+
+
+def a4_otadata(od, rc):
+    """(ok, detail) for the otadata read after an A4 OTA cycle: spec 12.4's "the image then reads
+    VALID". With the start hook's bootloader check (the project's bootloader at 0x0) the image
+    booted PENDING_VERIFY, so VALID here means the health gate marked it valid. When, against
+    going live, is the host row's (Q46, "Host only"), not this one's."""
+    if od is None:
+        return False, "otadata: no record (exit %s)" % rc
+    run_ = (od.get("otadata") or {}).get("running") or {}
+    if rc != 0 or od.get("exit") != 0:
+        return False, "otadata: wican_boot.py exit %s: %s" % (rc, od.get("detail"))
+    if run_.get("state_name") != "VALID":
+        return False, "otadata: the running entry (%s, seq %s) reads %s, not VALID" % (
+            run_.get("slot"), run_.get("ota_seq"), run_.get("state_name"))
+    return True, "otadata: the running entry (%s, seq %s) reads VALID" % (run_.get("slot"), run_.get("ota_seq"))
 
 
 def a4_reboot(rec, sha):
@@ -373,6 +415,12 @@ def main(argv=None):
                 except Exception as e:      # noqa: BLE001  recorded, not judged
                     extra["arm_block_on_wire"] = "not decoded: %s: %s" % (type(e).__name__, e)
                 extra["arm_block_page"] = [r[4] for r in rec.get("reads") or [] if r and not r[3]][:20]
+                # the otadata over USB after the cycle (2026-12-12): the running entry must read VALID
+                od, odrc = otadata_read(a.out_dir, label)
+                ok2, d2 = a4_otadata(od, odrc)
+                extra["otadata"] = {"ok": ok2, "detail": d2, "exit": odrc,
+                                    "running": ((od or {}).get("otadata") or {}).get("running")}
+                ok, detail = ok and ok2, "%s; %s" % (detail, d2)
                 name += " (OTA, first boot)"
             elif a.case == "A4":
                 ok, detail = a4_reboot(rec, sha)
