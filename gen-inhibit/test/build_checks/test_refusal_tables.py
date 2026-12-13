@@ -136,7 +136,8 @@ def main():
     checks.append(("no rule, or a malformed one, is no pass either way",
                    not any(J(x, on, {}, w)[0] for x in (None, {}, {"a": 1, "b": 2}) for w in (True, False)), ""))
     # twai_port's two since 2026-12-04 (its C3 variants s3probe and forcefb)
-    for sw in ("WICAN_SLCAN_COMMANDS", "TWAI_PORT_S3_PROBE", "TWAI_PORT_FORCE_FALLBACK"):
+    # and spec 6.5's force-inhibit since 2026-12-13 (variant forceinh)
+    for sw in ("WICAN_SLCAN_COMMANDS", "TWAI_PORT_S3_PROBE", "TWAI_PORT_FORCE_FALLBACK", "GI_FORCE_INHIBIT"):
         checks.append(("%s is proved by its table rules alone" % sw,
                        P.ROWS.get(sw, (0,))[0] is None, P.ROWS.get(sw)))
     # main() runs every --on and --control switch's row function through run(); the first

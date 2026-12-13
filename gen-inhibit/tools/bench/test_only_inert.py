@@ -19,11 +19,18 @@ Probes, by the table's "observe":
                  --restart crash (live INHIBIT under replay, the request at 20 s), the
                  test run's own rig, and reads whether the device reset;
   http_status    each GET/POST in the table: the HTTP status (404 = no such endpoint);
+                 alone, the requests are sent as they are (2026-12-13: until then a trigger
+                 with only http_status, GI_INSTRUMENT_ERRTIME's, ran no probe and read
+                 undetermined); with page_key:<k>, they are sent while live, below;
   tagged_frames  TWAI_PORT_TXABORT_PROBE (GI_INSTRUMENT_TXABORT until 1c): in mode 0 with the PCAN open as the ACKing node
                  and the Kvaser witnessing, POST the request and count frames whose
                  bytes 2-3 are AB 7E or AB 7F (the probe's trial tag) in the 3 s after;
   page_key:<k>   under a replay, arm mode 3 at 5 s, read /gen_inhibit at 12 s while
                  live, and look for key <k> at any depth (page_has_key); disarm at 14 s;
+                 the table's other requests (not the GET of /gen_inhibit) are sent from
+                 8 s, one a second, and their statuses are the http_status observable
+                 (GI_FORCE_INHIBIT, 2026-12-13: POST /gen_inhibit_force?on=1, then on=0);
+                 probe_plan() says which probe a trigger gets;
   rollback       OTA_HEALTH_FAULT_INJECT: the image must be OTA'd first (bench/gi_ota.py);
                  then 70 s with no request, and the build and uptime are read again.
   probe_json:<n> GI_INSTRUMENT_ECC (2026-10-20): GET each path in the table and read the
@@ -252,15 +259,63 @@ def wait_before(index, gap_s):
     return gap_s if index > 0 else 0.0
 
 
-def probe_page_key(key):
+PAGE = ("GET", "/gen_inhibit")
+
+
+def page_sends(probes):
+    """The table's requests a page-key probe sends while live: every probe but the GET of
+    the normal page, in the table's order (GI_FORCE_INHIBIT, 2026-12-13: the POST that
+    turns force-inhibit on, then the one that turns it off)."""
+    return tuple(tuple(p) for p in probes if tuple(p) != PAGE)
+
+
+def probe_plan(trig):
+    """(the probe main() runs, the observables its result holds) for one trigger. A
+    trigger whose observables are not all in the second item cannot be judged by this rig
+    (every one would read undetermined), so test_test_only_inert.py checks the table
+    against it."""
+    obs = tuple(trig.get("observe", ()))
+    if "reset" in obs:
+        return "crash", {"reset", "http_status"}
+    if "tagged_frames" in obs:
+        return "txabort", {"tagged_frames", "http_status"}
+    keys = [o for o in obs if o.startswith("page_key:")]
+    if keys:
+        return "page_key", {keys[0]} | ({"http_status"} if page_sends(trig.get("probes", ())) else set())
+    if any(o.startswith("probe_json:") for o in obs):
+        return "probe_json", {o for o in obs if o.startswith("probe_json:")} | {"http_status"}
+    if "rollback" in obs:
+        return "rollback", {"rollback"}
+    if "http_status" in obs:
+        return "http", {"http_status"}
+    return None, set()
+
+
+def probe_http(probes):
+    """Each request in the table, as sent, and its HTTP status (404 = no such endpoint)."""
+    out = {"http_status": {}}
+    for method, path in probes:
+        st, _body = http(method, path)
+        out["http_status"][path] = st
+    return out
+
+
+def probe_page_key(key, sends=()):
+    """Under a replay: arm mode 3 at 5 s; send each of `sends` from 8 s, one a second,
+    recording its HTTP status; read /gen_inhibit at 12 s; disarm at 14 s."""
     LF = lf()
     stop = threading.Event()
     th, base = replay_thread(20.0, stop)
     out = {}
+    statuses = {}
     try:
         while time.perf_counter() < base + 5.0:
             time.sleep(0.05)
         LF.dev_post("/gen_inhibit_set?mode=3")
+        for k, (method, path) in enumerate(sends):
+            while time.perf_counter() < base + 8.0 + k:
+                time.sleep(0.05)
+            statuses[path] = http(method, path)[0]
         while time.perf_counter() < base + 12.0:
             time.sleep(0.05)
         st, body = http("GET", "/gen_inhibit")
@@ -272,6 +327,8 @@ def probe_page_key(key):
         stop.set()
         th.join(25)
     out.pop("http_status", None)          # a GET of the normal page is not the observable
+    if sends:
+        out["http_status"] = statuses     # the table's own requests are
     return out
 
 
@@ -383,18 +440,21 @@ def main():
         time.sleep(wait_before(k, a.gap_s))
         before = alive()
         result = {}
-        if "reset" in observes:
+        kind, _fills = probe_plan(trig)
+        if kind == "crash":
             result.update(probe_crash(name, a.power))
             st, _b = http("GET", [p for m, p in trig["probes"] if m == "GET"][0])
             result["http_status"] = {"GET": st, "POST": post_status(result.get("post_answer"))}
-        elif "tagged_frames" in observes:
+        elif kind == "txabort":
             result.update(probe_txabort(trig["probes"]))
-        elif any(o.startswith("page_key:") for o in observes):
+        elif kind == "page_key":
             key = [o for o in observes if o.startswith("page_key:")][0].split(":", 1)[1]
-            result.update(probe_page_key(key))
-        elif any(o.startswith("probe_json:") for o in observes):
+            result.update(probe_page_key(key, page_sends(trig["probes"])))
+        elif kind == "probe_json":
             result.update(probe_json(trig["probes"]))
-        elif "rollback" in observes:
+        elif kind == "http":
+            result.update(probe_http(trig["probes"]))
+        elif kind == "rollback":
             b0 = alive()
             time.sleep(ROLLBACK_WAIT_S)
             b1 = alive()

@@ -13,7 +13,9 @@ machine row's clause changed 2026-12-08, case f3_autoarm. Since 2026-12-11 also
 trip6ev_test (trip6ev.txt): spec 7 trip 6's error events, spec 11's err_n, drv.bus_error
 and ctr_bad after a stale 0x051 (its header). Since 2026-12-12 also decide_test
 (decide.txt), built with host_env.DECIDE_BUILD_ARGS: spec 11's decide histogram, its
-spec 12.4 row's host half (its header).
+spec 12.4 row's host half (its header). Since 2026-12-13 also force_test as the forceinh
+build (force.txt, host_env.FORCE_BUILD_ARGS) and without the switch (force_plain.txt):
+spec 6.5 force-inhibit, its spec 12.4 row's host half (its header).
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437]                       (on madhouse-debian: the run that counts)
@@ -300,6 +302,25 @@ def main():
     if not dres:
         fails.append("no RESULT line from decide_test: the build or the run failed")
     res += dres
+
+    # Since 2026-12-13 (spec 6.5 force-inhibit, its 12.4 row's host half; user, Q91):
+    # force_test.c as the forceinh build (FORCE_BUILD_ARGS), then without the switch (the
+    # one case fi_absent: other builds do not carry force_inhibit, spec 11).
+    for label, args in (("force", host_env.FORCE_BUILD_ARGS), ("force_plain", "")):
+        work = host_env.scratch_dir("spec_shim_run")
+        fo = host_env.build_path(os.path.join(work, label), a.local)
+        rc, out = build('cd "%s" && NN_TEST=force_test.c bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
+                        'do echo "=== $c"; timeout 600 "%s" $c; echo "=== rc $?"; done; rm -f "%s"'
+                        % (here, fo, args, fo, fo, fo))
+        try:
+            os.rmdir(work)
+        except OSError:
+            pass
+        open(os.path.join(a.out, label + ".txt"), "w", encoding="utf-8", newline="\n").write(out)
+        fores = [l.split(" ", 4) for l in out.splitlines() if l.startswith("RESULT ")]
+        if not fores:
+            fails.append("no RESULT line from force_test's %s build: the build or the run failed" % label)
+        res += fores
     bad =[r for r in res if len(r) < 4 or r[3] != "PASS"]
     if bad:
         fails.append("%d RESULT line(s) not PASS" % len(bad))
@@ -308,7 +329,7 @@ def main():
     summary = ["spec 12.4 'a bus with no other node, emulated', and '0x7F3 carries the build id' (host half) "
                "with 'the page names the binary', spec 7 trip 7 / spec 11 (probe_test), and the fix batch's F5, F3 and "
                "F4 rows (fixbatch_test), and trip 6's error events and ctr_bad (trip6ev_test), and spec 11's decide "
-               "histogram (decide_test), run %s" % ident["started"],
+               "histogram (decide_test), and spec 6.5 force-inhibit (force_test), run %s" % ident["started"],
                "head %s; main/ tree %s; %s's %s; main_is_base %s; modified: %s" % (
                    ident["head"][:12], ident["main_tree"][:12], a.base, ident["base_main_tree"][:12],
                    ident["main_is_base"], ident["modified"] or "nothing"),

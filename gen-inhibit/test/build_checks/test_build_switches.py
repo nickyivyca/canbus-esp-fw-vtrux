@@ -486,6 +486,17 @@ def main():
          len(B.classify({}, {}, {"Z": PRB})[2]) == 1, ""),
         ("the real tables agree: every test-only switch has a trigger, every trigger a test-only switch",
          sorted(k for k, e in B.SWITCHES.items() if e[0] == B.TEST) == sorted(B.TRIGGERS), ""),
+        # spec 6.5 (2026-12-13, user Q87-Q91): GI_FORCE_INHIBIT is test-only and a prod image
+        # with it on is refused (12.3 item 3); the refusal looks for the two names the spec
+        # gives the feature, the URI (3.3) and the page field (11), and the inert row's
+        # trigger is the request a test run sends
+        ("GI_FORCE_INHIBIT: test-only, refused by the spec's URI and page field in the image",
+         (B.SWITCHES.get("GI_FORCE_INHIBIT") or (None,))[0] == B.TEST
+         and any(set(r.get("bin_strings_absent", ())) >= {"/gen_inhibit_force", "force_inhibit"}
+                 for r in (B.SWITCHES["GI_FORCE_INHIBIT"][3] or ())), B.SWITCHES.get("GI_FORCE_INHIBIT")),
+        ("GI_FORCE_INHIBIT: its inert trigger is POST /gen_inhibit_force?on=1",
+         ("POST", "/gen_inhibit_force?on=1") in (B.TRIGGERS.get("GI_FORCE_INHIBIT") or {}).get("probes", ()),
+         B.TRIGGERS.get("GI_FORCE_INHIBIT")),
         ("classify: a stock feature off in this product is a class (2026-10-16)",
          B.classify({"S": []}, {"S": (B.STOCK, None, "why", ROW)}, {}) == ([], [], []), ""),
         ("classify: a stock feature needs a refusal row",

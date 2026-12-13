@@ -142,6 +142,18 @@
         }
       ]
     },
+    "GI_FORCE_INHIBIT": {
+      "class": "test-only",
+      "reason": "force-inhibit build (variant forceinh, armed by hand; spec 6.5, user Q87-Q91, 2026-12-13): POST /gen_inhibit_force turns off the 6.1 M-mode release, and the page carries force_inhibit. Spec 6.5: a prod build does not contain it, and the build checks refuse a prod image with the switch on (12.3 item 3). The markers are the two names the spec gives the feature, the URI (3.3, 6.5) and the page field (11: other builds do not carry it), not read from the source",
+      "refusal": [
+        {
+          "bin_strings_absent": [
+            "/gen_inhibit_force",
+            "force_inhibit"
+          ]
+        }
+      ]
+    },
     "OTA_HEALTH_FAULT_INJECT": {
       "class": "test-only",
       "reason": "rollback-rehearsal build; fails its health gate and rolls back 60 s after every boot. The content marker is the hook's own function, ota_health_fault_inject_suppress() (shared/wican W7); its log string \"FAULT INJECT: suppressing report of\" did not survive at release log levels (shared/tools R28) and was dropped",
@@ -265,6 +277,28 @@
       "effect": "a JSON answer, \"probe\":\"gi_errtime\", with the isr, starts and reads rows",
       "observe": [
         "http_status"
+      ]
+    },
+    "GI_FORCE_INHIBIT": {
+      "probes": [
+        [
+          "POST",
+          "/gen_inhibit_force?on=1"
+        ],
+        [
+          "POST",
+          "/gen_inhibit_force?on=0"
+        ],
+        [
+          "GET",
+          "/gen_inhibit"
+        ]
+      ],
+      "state": "live INHIBIT under replay (mode 3 at 5 s, on=1 at 8 s, on=0 at 9 s, the page at 12 s)",
+      "effect": "the POSTs answer (not 404), and the page carries \"force_inhibit\" (spec 6.5, 11); the effect force-inhibit exists for, the inhibit held through shift_lever_pos 4, is the spec 12.4 force-inhibit row's bench replay",
+      "observe": [
+        "http_status",
+        "page_key:force_inhibit"
       ]
     },
     "OTA_HEALTH_FAULT_INJECT": {

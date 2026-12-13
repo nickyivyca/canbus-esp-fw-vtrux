@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Mutants of test_only_inert's page-key record and spacing (page_key_result,
-REASON_FIELDS, wait_before; reviewer, 2026-10-17); test_test_only_inert.py must
+REASON_FIELDS, wait_before; reviewer, 2026-10-17), and since 2026-12-13 of its probe
+plan, its plain requests and the page-key probe's requests sent while live
+(probe_plan, probe_http, page_sends; GI_FORCE_INHIBIT); test_test_only_inert.py must
 fail on each BY A CHECK. A crash is not a kill, and an edit that does not apply
 is an error.
 
@@ -32,6 +34,17 @@ MUTANTS = [
     ("a non-object page is used as one", "    if not isinstance(p, dict):\n        p = {}\n", ""),
     ("no spacing at all", "return gap_s if index > 0 else 0.0", "return 0.0"),
     ("spacing before the first switch too", "return gap_s if index > 0 else 0.0", "return gap_s"),
+    # 2026-12-13 (GI_FORCE_INHIBIT, spec 6.5): the probe plan, the plain requests, and the
+    # page-key probe's requests sent while live
+    ("a lone http_status gets no probe", '    if "http_status" in obs:\n        return "http", {"http_status"}\n', ""),
+    ("a page key never records http_status",
+     ' | ({"http_status"} if page_sends(trig.get("probes", ())) else set())', ""),
+    ("the page's own GET is sent as a request", "if tuple(p) != PAGE)", "if True)"),
+    ("the requests are not sent while live", "statuses[path] = http(method, path)[0]", "statuses[path] = 404"),
+    ("the requests' statuses are not recorded",
+     '        out["http_status"] = statuses     # the table\'s own requests are', "        pass"),
+    ("the plain probe sends nothing", '        st, _body = http(method, path)\n        out["http_status"][path] = st',
+     '        st, _body = 404, ""\n        out["http_status"][path] = st'),
 ]
 
 
