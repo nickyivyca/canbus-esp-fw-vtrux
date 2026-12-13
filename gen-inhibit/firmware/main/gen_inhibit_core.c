@@ -366,6 +366,7 @@ void gi_reset_stats(gi_state_t *st)
 {
     gi_hist_reset(&st->rx_gap);
     gi_hist_reset(&st->response);
+    gi_hist_reset(&st->decide);
     st->tx_ok = st->tx_fail = st->other_frames = 0;
     /*
      * SPEC 3.1 ITEM 2 (user, 2026-10-12): the would-transmit count resets on
@@ -2566,6 +2567,26 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
         build_inhibit(data, now, &f);
         emit(st, out, &f);
     }
+}
+
+void gi_on_decided(gi_state_t *st, uint32_t id, gi_mode_t mode, int64_t t_rx,
+                   int64_t t_end)
+{
+    /*
+     * Spec 11 (user, 2026-12-12, Q68): every 0x051 in INHIBIT and PASSIVE,
+     * and in no other mode. Every such frame, not only those that reach the
+     * transmit decision: a frame the gate holds still ran the decision path.
+     * PASSIVE is here because it queues nothing, so `response` stays empty
+     * there and only this shows what the decision costs (12.3, layer B).
+     */
+    if (id != GI_VCM_ID || !gi_mode_decides(mode))
+    {
+        return;
+    }
+    const int64_t d = t_end - t_rx;
+    gi_hist_add(&st->decide,
+                (d <= 0) ? 0u : (d >= (int64_t)0xFFFFFFFF) ? 0xFFFFFFFFu
+                                                            : (uint32_t)d);
 }
 
 void gi_on_tx_result(gi_state_t *st, const gi_frame_t *f, bool queued,

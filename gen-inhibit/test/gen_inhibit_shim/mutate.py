@@ -70,6 +70,8 @@ exact defect it was written to catch.
       Cases 77-81 kill them. gi_err_isr.c, the wrap of the HAL's event read,
       is not in the shim (no HAL on the host); the harness calls
       gen_inhibit_err_irq() in its place
+  E8  spec 11's decide histogram is recorded in every mode, not only INHIBIT
+      and PASSIVE (user, 2026-12-12, Q68). Case 82 kills it
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -447,6 +449,11 @@ MUT = {
  "E7_ctr_jump_after_stale": ("firmware/main/gen_inhibit_core.c", [(
   "            else if (!stale_051)                       st->ctr_steps_bad++;",
   "            else                                       st->ctr_steps_bad++;")]),
+ # Spec 11's decide histogram (user, 2026-12-12, Q68), case 82. E8 records it
+ # in every mode, not only INHIBIT and PASSIVE.
+ "E8_decide_every_mode": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (id != GI_VCM_ID || !gi_mode_decides(mode))\n",
+  "    if (id != GI_VCM_ID)\n")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both

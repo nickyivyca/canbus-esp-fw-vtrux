@@ -2576,9 +2576,23 @@ static void gen_inhibit_task(void *arg)
                 sched_advance(t_rx, &ev);
             }
 
+            /*
+             * SPEC 11's `decide` (user, 2026-12-12, Q68): receipt to the end
+             * of gi_on_frame()'s decision. Only the clock read sits before
+             * dispatch_emits(), and only for a 0x051 in a deciding mode: the
+             * histogram is updated after the answer is queued, so the
+             * measurement adds as little as it can to the answer's timing
+             * (12.3, layer A). gi_on_decided() decides what is recorded;
+             * `timed` only spares the clock read where nothing is.
+             */
+            const gi_mode_t decide_mode = s_core.mode;
             gi_on_frame(&s_core, rx.identifier, rx.data_length_code, rx.data,
                         t_rx, &em, &ev);
+            const bool timed = (rx.identifier == GI_VCM_ID)
+                               && gi_mode_decides(decide_mode);
+            const int64_t t_decided = timed ? esp_timer_get_time() : t_rx;
             dispatch_emits(&em, &ev);
+            gi_on_decided(&s_core, rx.identifier, decide_mode, t_rx, t_decided);
             /* The same for a release or a trip gi_on_frame() latched. */
             if (live_fell())
             {
@@ -3094,6 +3108,10 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                  buflen);
     n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
     n = gi_clamp(n + hist_json(&st->response, "response", buf + n, buflen - n),
+                 buflen);
+    /* Spec 11's `decide` (user, 2026-12-12, Q68): the same fields and edges. */
+    n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
+    n = gi_clamp(n + hist_json(&st->decide, "decide", buf + n, buflen - n),
                  buflen);
     n = gi_clamp(n + snprintf(buf + n, buflen - n, ",\"bucket_edges_us\":["),
                  buflen);
