@@ -2,7 +2,7 @@
 
 The board component for the MeatPi WiCAN Pro: an ESP32-S3-WROOM-1-N16R8
 module (16 MB of flash, 8 MB of PSRAM) with one CAN port. Its spec is
-`../SPEC.md`, the common rules (B1 to B7) and section 4.
+`../SPEC.md`, the common rules (B1 to B11) and section 4.
 
 ## Who owns which file (SPEC B7)
 
@@ -13,6 +13,8 @@ module (16 MB of flash, 8 MB of PSRAM) with one CAN port. Its spec is
 | `include/board_pins.h` | the pins (B6) | the same |
 | `sdkconfig.board` | the ESP-IDF options the hardware fixes (B3.1) | the same |
 | `partitions.csv` | the partition table, byte-identical to the one the bench's Pro carries as delivered | the same |
+| `sdkconfig.bootloader` | the bootloader's own settings (B8) | the same |
+| `bootloader.bin` | the board's one bootloader, built from `sdkconfig.board` and `sdkconfig.bootloader` (B8, B9) | the same |
 | `CMakeLists.txt`, `idf_component.yml`, `README.md` | the component itself | the same |
 | `board.json` | the checks' data (B4): target, flash size, the reference table's path, the settings required of the project, the hardware name | the tester of the project that needs the change |
 | the reference partition table `.bin` | the table read off the bench's Pro: what `partitions.csv` must build to (B4, `shared/tools` R21) | the same |
@@ -61,6 +63,26 @@ before `app_main`, so the board never drives the USB cable's 5 V (SPEC
 section 4). `board.c` does it in a constructor, and `CMakeLists.txt` links
 the component with `WHOLE_ARCHIVE`, so the constructor is in the image
 whatever board calls the project makes. The project calls nothing for it.
+
+## The bootloader (SPEC B8 to B11)
+
+`bootloader.bin` is the one bootloader every image for this board runs on.
+A USB load writes it at `0x0` unchanged (B10). It is built with ESP-IDF
+v5.4.2 from two files in this folder (B9):
+- `sdkconfig.board`: the target and the flash settings;
+- `sdkconfig.bootloader`: rollback on, log level ERROR, no build date (a
+  reproducible build), no RTC reserve, no anti-rollback, secure boot or
+  flash encryption, and the console the bootloader starts. The console
+  changes the bootloader's bytes; this board's is UART default at 115200
+  baud, since UART0 reaches the board's USB through its CH342F (user,
+  2026-12-12, Q83).
+
+The build is `shared/tools`' bootloader command, from a tag's checkout:
+
+    python -B -m vtrux_build bootloader wican_pro --tag <tag> --out <new folder>
+
+Built on 2026-12-12, it is 19,808 bytes, sha256
+`e8dff6f7abedab701d440595e5d5eb145d69f9741d0d9784c7bd7aec703713bb`.
 
 ## The interface
 
