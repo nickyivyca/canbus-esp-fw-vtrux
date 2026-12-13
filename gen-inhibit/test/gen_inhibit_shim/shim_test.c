@@ -7525,7 +7525,419 @@ static void case_page_names_the_bootloader(void)
     case_end();
 }
 
-#if !SHIM_AUTOARM_BUILD
+/* ------------------------------ force-inhibit, spec 6.5 (user, 2026-12-13) -- */
+
+/*
+ * CASE 84 -- NO force_inhibit OUTSIDE THE forceinh BUILD (spec 11, Q89: "Other
+ * builds do not carry the field"). This binary is built without
+ * GI_FORCE_INHIBIT, as every build but forceinh is.
+ */
+static void case_no_force_field_without_the_switch(void)
+{
+    case_begin("case 84: the page has no force_inhibit without GI_FORCE_INHIBIT "
+               "(spec 11, Q89)");
+    setup();
+    CHECK(!GI_FORCE_INHIBIT, "PRECONDITION: this binary has GI_FORCE_INHIBIT on");
+    CHECK(json_has("\"boot_sha256\":") && !json_has("force_inhibit"),
+          "the page carries force_inhibit, or the page could not be read: %s",
+          stats());
+    teardown();
+    case_end();
+}
+
+#if GI_FORCE_INHIBIT
+/*
+ * What force_round() sends that gate_round() fixes (cases 91 and 92): 0x617's
+ * B7, 0xC8 no fault or 0xCA GI_FAULT_ACTIVE; and, with r->gene, 0x054 at this
+ * many rpm. A case that changes either puts it back before it ends.
+ */
+static uint8_t  g_force_flt_b7 = 0xC8;
+static uint16_t g_force_rpm    = 0;
+
+/*
+ * ONE ROUND OF THE GATE'S FRAMES with 0x639 at lever position `pos` (cases 85
+ * to 92): gate_round()'s frames, each as it sends them, with this 0x639 in
+ * place of its Neutral one, and 0x617 and the GENE pair as set above. 30 ms a
+ * round, 35 with the GENE pair.
+ */
+static void force_round(const gate_round_t *r, uint8_t pos, uint8_t *ctr)
+{
+    const uint8_t FLT[8] = { 0, 0, 0, 0, 0, 0, 0, g_force_flt_b7 };
+    static const uint8_t FB[8] = { 0 };
+    const uint16_t raw = (uint16_t)(32767u + g_force_rpm);   /* GI_RPM_ZERO = 0 rpm */
+    const uint8_t rpm[8] = { (uint8_t)(raw & 0xFF), (uint8_t)(raw >> 8) };
+    uint8_t cmd[6];
+    memcpy(cmd, VCM, sizeof(cmd));
+    cmd[5] = (uint8_t)((*ctr)++ & 0x0F);
+    const uint8_t key[8]  = { (uint8_t)(r->key ? 0x10 : 0x00) };
+    const uint8_t cont[8] = { (uint8_t)(r->closed ? (11 << 2) : 0) };
+    const uint8_t soc[8]  = { (uint8_t)(r->soc >> 6), (uint8_t)((r->soc & 0x3F) << 2) };
+    const uint8_t shf[8]  = { 0, 0, 0, 0, 0, 0, (uint8_t)(pos << 4) };
+
+    feed(0x051, cmd, 6, 5000);
+    feed(0x592, key, 8, 5000);
+    feed(0x440, cont, 8, 5000);
+    feed(0x411, soc, 8, 5000);
+    feed(0x617, FLT, 8, 5000);
+    feed(0x639, shf, 8, 5000);
+    if (r->gene)
+    {
+        feed(0x471, FB, 8, 2500);
+        feed(0x054, rpm, 8, 2500);
+    }
+}
+
+/* Rounds in Neutral until live; false if not live within 3 s. */
+static bool force_live(gate_round_t *r, uint8_t *ctr)
+{
+    for (int i = 0; i < 100 && !is_live(); i++)
+    {
+        force_round(r, 2, ctr);
+    }
+    return is_live();
+}
+
+/*
+ * CASE 85 -- FORCE-INHIBIT HOLDS THE INHIBIT IN M MODE (spec 6.5, Q87 to Q91).
+ * Boot reads it off. Turned on in mode 0, by the worker through the slot, it
+ * survives the arm. Live in INHIBIT, 1 s of shift_lever_pos 4: no m_mode
+ * latch, still live, and the device answers the VCM throughout (tx_ok rises).
+ * Turned off with M still selected: the next 0x639 latches m_mode, as without
+ * the feature.
+ */
+static void case_force_holds_in_m_mode(void)
+{
+    case_begin("case 85: with force-inhibit on, M mode does not release and the "
+               "inhibit stays live; off, it releases (spec 6.5)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(json_has("\"force_inhibit\":0,"), "boot does not read force-inhibit "
+          "off, or the page has no force_inhibit: %s", stats());
+    CHECK(gen_inhibit_set_force(true) == ESP_OK, "turning it on was refused");
+    CHECK(json_has("\"force_inhibit\":1,"), "on, the page does not read 1: %s",
+          stats());
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(json_has("\"force_inhibit\":1,"), "the arm turned it off: %s", stats());
+    CHECK(force_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+
+    const uint32_t tx0 = json_need("\"tx_ok\":");
+    bool dropped = false;
+    for (int i = 0; i < 33; i++)            /* 1 s of M mode */
+    {
+        force_round(&r, 4, &ctr);
+        dropped = dropped || !is_live();
+    }
+    const uint32_t tx1 = json_need("\"tx_ok\":");
+    CHECK(json_has("\"disabled\":false") && json_has("\"disable_reason\":\"\""),
+          "M mode latched a release with force-inhibit on: %s", stats());
+    CHECK(!dropped && is_live(), "the inhibit stopped being live in M mode: %s",
+          stats());
+    CHECK(tx1 >= tx0 + 25, "the device answered %u of 33 commands in M mode, so "
+          "the inhibit did not continue: %s", tx1 - tx0, stats());
+
+    CHECK(gen_inhibit_set_force(false) == ESP_OK, "turning it off was refused");
+    CHECK(json_has("\"force_inhibit\":0,"), "off, the page does not read 0: %s",
+          stats());
+    force_round(&r, 4, &ctr);
+    CHECK(json_has("\"disabled\":true") && json_has("\"disable_reason\":\"m_mode\"")
+          && !is_live(),
+          "with force-inhibit off, M mode did not release: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 86 -- A LOW SoC STILL RELEASES (spec 6.5, "the 6.2 low-SoC release ...
+ * still apply"; user, 2026-12-13: "21% soc is never ignored"). Force-inhibit
+ * on, live, in M mode, 0x411 at 20.99 %: the release latches at the fifth
+ * reading, as low_soc.
+ */
+static void case_force_keeps_low_soc(void)
+{
+    case_begin("case 86: with force-inhibit on, a low SoC still latches its "
+               "release (spec 6.5, 6.2)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(gen_inhibit_set_force(true) == ESP_OK, "turning it on was refused");
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(force_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    r.soc = 2099;
+    for (int i = 0; i < 4; i++)
+    {
+        force_round(&r, 4, &ctr);
+    }
+    CHECK(json_has("\"disabled\":false"), "latched before the fifth low reading: %s",
+          stats());
+    force_round(&r, 4, &ctr);
+    CHECK(json_has("\"disabled\":true") && json_has("\"disable_reason\":\"low_soc\"")
+          && !is_live(),
+          "five readings of 20.99 %% with force-inhibit on did not release as "
+          "low_soc: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 87 -- A KEY-ON TURNS IT OFF (spec 6.5, 7.1; Q88). Armed, force-inhibit
+ * on, nothing latched; a key-off, then a key-on: the page reads 0, and once
+ * live again M mode latches m_mode.
+ */
+static void case_force_off_at_key_on(void)
+{
+    case_begin("case 87: a key-on turns force-inhibit off, and M mode then "
+               "releases (spec 6.5, 7.1, Q88)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(gen_inhibit_set_force(true) == ESP_OK, "turning it on was refused");
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(force_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    r.key = false;
+    for (int i = 0; i < 10; i++)
+    {
+        force_round(&r, 2, &ctr);
+    }
+    CHECK(json_has("\"force_inhibit\":1,") && json_has("\"disabled\":false")
+          && json_has("\"abort_latched\":false"),
+          "PRECONDITION: the key-off alone turned it off, or something latched: %s",
+          stats());
+    r.key = true;
+    force_round(&r, 2, &ctr);
+    CHECK(json_has("\"force_inhibit\":0,"), "the key-on with nothing latched did "
+          "not turn force-inhibit off: %s", stats());
+    CHECK(force_live(&r, &ctr), "not live again within 3 s of the key-on: %s",
+          stats());
+    force_round(&r, 4, &ctr);
+    CHECK(json_has("\"disable_reason\":\"m_mode\"") && !is_live(),
+          "after the key-on, M mode did not release: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 88 -- AN m_mode LATCH ALREADY SET STAYS (spec 6.5). Live, M mode
+ * latches m_mode; force-inhibit turned on after it does not lift it, through
+ * more M mode and a return to Neutral.
+ */
+static void case_force_keeps_an_m_mode_latch(void)
+{
+    case_begin("case 88: an m_mode latch set before force-inhibit is turned on "
+               "stays latched (spec 6.5)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(force_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    force_round(&r, 4, &ctr);
+    CHECK(json_has("\"disable_reason\":\"m_mode\""),
+          "PRECONDITION: M mode did not latch with force-inhibit off: %s", stats());
+    CHECK(gen_inhibit_set_force(true) == ESP_OK, "turning it on was refused");
+    for (int i = 0; i < 10; i++)
+    {
+        force_round(&r, (uint8_t)(i < 5 ? 4 : 2), &ctr);
+    }
+    CHECK(json_has("\"force_inhibit\":1,") && json_has("\"disabled\":true")
+          && json_has("\"disable_reason\":\"m_mode\"") && !is_live(),
+          "turning force-inhibit on lifted the m_mode latch: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 89 -- PASSIVE'S DRY RUN IGNORES M MODE THE SAME WAY (spec 6.5). Armed
+ * in PASSIVE with force-inhibit on, 1 s of M mode: no latch, and would_tx goes
+ * on rising. Turned off, the next M frame latches m_mode.
+ */
+static void case_force_in_passive(void)
+{
+    case_begin("case 89: in PASSIVE with force-inhibit on, M mode does not "
+               "release the dry run (spec 6.5)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(gen_inhibit_set_force(true) == ESP_OK, "turning it on was refused");
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    CHECK(force_live(&r, &ctr), "PRECONDITION: the dry run not live within 3 s: "
+          "%s", stats());
+    const uint32_t w0 = json_need("\"would_tx\":");
+    for (int i = 0; i < 33; i++)
+    {
+        force_round(&r, 4, &ctr);
+    }
+    const uint32_t w1 = json_need("\"would_tx\":");
+    CHECK(json_has("\"disabled\":false") && is_live() && w1 >= w0 + 25,
+          "M mode stopped the dry run with force-inhibit on (would_tx %u -> %u): "
+          "%s", w0, w1, stats());
+    CHECK(ft_wire_count_id(0x051) == 0, "PASSIVE transmitted 0x051");
+    CHECK(gen_inhibit_set_force(false) == ESP_OK, "turning it off was refused");
+    force_round(&r, 4, &ctr);
+    CHECK(json_has("\"disable_reason\":\"m_mode\""),
+          "with force-inhibit off, M mode did not release the dry run: %s",
+          stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 90 -- THE WORKER APPLIES IT (spec 6.5, section 3). With the worker held
+ * for over 1 s, the request is refused with ESP_ERR_TIMEOUT and never
+ * applied, even once the worker runs again; with the worker free it is
+ * applied.
+ */
+static void case_force_through_the_worker(void)
+{
+    case_begin("case 90: force-inhibit is applied by the worker, within the "
+               "slot's 1 s (spec 6.5, 3)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    ft_hold_worker(true);
+    const esp_err_t e = gen_inhibit_set_force(true);
+    ft_hold_worker(false);
+    CHECK(e == ESP_ERR_TIMEOUT, "a request the worker could not take came back "
+          "%d, not ESP_ERR_TIMEOUT", (int)e);
+    for (int i = 0; i < 10; i++)
+    {
+        force_round(&r, 2, &ctr);
+    }
+    CHECK(json_has("\"force_inhibit\":0,"),
+          "the withdrawn request was applied: %s", stats());
+    CHECK(gen_inhibit_set_force(true) == ESP_OK && json_has("\"force_inhibit\":1,"),
+          "with the worker free, it was not applied: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * After a trip in cases 91 and 92: latched, not live, and no 0x051 of the
+ * device's reaches the wire after the two rounds that let a frame already in
+ * the controller finish.
+ */
+static void force_trip_stands_down(const char *which, const char *reason,
+                                   gate_round_t *r, uint8_t *ctr)
+{
+    CHECK(json_has("\"abort_latched\":true") && strstr(stats(), reason) != NULL
+          && !is_live(),
+          "%s: with force-inhibit on in M mode, the trip did not end the live "
+          "inhibit and latch \"%s\": %s", which, reason, stats());
+    force_round(r, 4, ctr);
+    force_round(r, 4, ctr);
+    const int w = ft_wire_count_id(0x051);
+    for (int i = 0; i < 10; i++)
+    {
+        force_round(r, 4, ctr);
+    }
+    CHECK(ft_wire_count_id(0x051) == w,
+          "%s: %d more 0x051 reached the wire after the trip", which,
+          ft_wire_count_id(0x051) - w);
+    CHECK(json_has("\"abort_latched\":true") && json_has("\"force_inhibit\":1,"),
+          "%s: the latch did not hold, or force-inhibit went off: %s", which,
+          stats());
+}
+
+/*
+ * CASE 91 -- A MISS STILL STANDS DOWN: TRIP 4 (spec 6.5, "A miss still stands
+ * down", user, 2026-12-13). Force-inhibit on, live in INHIBIT with the GENE
+ * pair at 0 rpm, 0.5 s of M mode: still live. Then the engine turns, 500 rpm,
+ * still in M mode: trip 4 latches within its 0.3 s and two rounds, and the
+ * device's 0x051 stops.
+ */
+static void case_force_trip4_stands_down(void)
+{
+    case_begin("case 91: with force-inhibit on in M mode, the engine turning "
+               "still trips 4 and latches (spec 6.5)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = true };
+
+    CHECK(gen_inhibit_set_force(true) == ESP_OK, "turning it on was refused");
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(force_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    for (int i = 0; i < 15; i++)
+    {
+        force_round(&r, 4, &ctr);
+    }
+    CHECK(is_live() && json_has("\"disabled\":false"),
+          "PRECONDITION: not live through 0.5 s of M mode: %s", stats());
+
+    g_force_rpm = 500;
+    const int64_t t0 = ft_now();
+    for (int i = 0; i < 40 && !json_has("\"abort_latched\":true"); i++)
+    {
+        force_round(&r, 4, &ctr);
+    }
+    const int64_t took = ft_now() - t0;
+    CHECK(took <= 300000 + 2 * 35000,
+          "trip 4 took %lld us from the first 500 rpm reading", (long long)took);
+    force_trip_stands_down("trip 4", "engine turning", &r, &ctr);
+    g_force_rpm = 0;
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 92 -- A MISS STILL STANDS DOWN: TRIP 1 (spec 6.5, user, 2026-12-13).
+ * Force-inhibit on, live, in M mode, 0x617 B7 reads 0xCA: trip 1 latches at
+ * once, and the device's 0x051 stops.
+ */
+static void case_force_trip1_stands_down(void)
+{
+    case_begin("case 92: with force-inhibit on in M mode, a VCM fault still "
+               "trips 1 and latches (spec 6.5)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(gen_inhibit_set_force(true) == ESP_OK, "turning it on was refused");
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(force_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    for (int i = 0; i < 15; i++)
+    {
+        force_round(&r, 4, &ctr);
+    }
+    CHECK(is_live(), "PRECONDITION: not live through 0.5 s of M mode: %s",
+          stats());
+    g_force_flt_b7 = 0xCA;
+    force_round(&r, 4, &ctr);
+    force_trip_stands_down("trip 1", "VCM fault active", &r, &ctr);
+    g_force_flt_b7 = 0xC8;
+    teardown();
+    case_end();
+}
+#endif  /* GI_FORCE_INHIBIT */
+
+#if SHIM_FORCEINH_BUILD
+/*
+ * THE FORCE-INHIBIT BUILD (spec 6.5), compiled with GI_FORCE_INHIBIT=1
+ * (Makefile, shim_test_forceinh). It runs only the cases for that feature: the
+ * other cases are this suite's for every build, and run in shim_test.
+ */
+int main(void)
+{
+    port_once();
+    setvbuf(stdout, NULL, _IONBF, 0);
+    printf("E1 -- shim tests, force-inhibit build (spec 6.5)\n\n");
+    case_force_holds_in_m_mode();
+    case_force_keeps_low_soc();
+    case_force_off_at_key_on();
+    case_force_keeps_an_m_mode_latch();
+    case_force_in_passive();
+    case_force_through_the_worker();
+    case_force_trip4_stands_down();
+    case_force_trip1_stands_down();
+    printf("\n%s\n", g_fail ? "FAILURES" : "all force-inhibit cases pass");
+    return g_fail ? 1 : 0;
+}
+
+#elif !SHIM_AUTOARM_BUILD
 int main(int argc, char **argv)
 {
     /*
@@ -7630,6 +8042,7 @@ int main(int argc, char **argv)
     case_ctr_jump_after_stale();
     case_decide_histogram();
     case_page_names_the_bootloader();
+    case_no_force_field_without_the_switch();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

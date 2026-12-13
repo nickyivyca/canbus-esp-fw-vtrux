@@ -123,6 +123,23 @@ if(GI_INSTRUMENT_ERRTIME)
                    "registered")
 endif()
 
+# FORCE-INHIBIT TEST BUILD (spec 6.5; user, 2026-12-13, Q87 to Q91).
+#
+#   vtrux_tools.py build forceinh     (-DGI_FORCE_INHIBIT=1)
+#
+# POST /gen_inhibit_force?on=1|0 (gi_wican.c), applied by the worker through
+# the mode change's slot; while on, shift_lever_pos 4 does not latch the 6.1
+# release (gen_inhibit_core.c); the page carries force_inhibit. Off at boot
+# and at every key-on. Armed by hand: the variant sets no auto-arm. Every
+# other build defines GI_FORCE_INHIBIT 0 (gen_inhibit_core.h), and its code
+# is compiled out there, so the prod image's code hash does not change.
+if(GI_FORCE_INHIBIT)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE GI_FORCE_INHIBIT=1)
+    message(STATUS "gen_inhibit: FORCE-INHIBIT build (spec 6.5) -- "
+                   "/gen_inhibit_force is registered; M mode does not release "
+                   "while it is on")
+endif()
+
 # AUTO-ARM BUILD, for spec 12.4's auto-arm row.
 #
 #   idf.py -B build-autoarm -DGEN_INHIBIT_AUTOARM=GEN_INHIBIT_INHIBIT build

@@ -17,7 +17,7 @@ invisible to a suite that was green throughout:
 ```sh
 export REVERSE_IT_DIR=<the reverse-it project folder>   # required, no default
 python3 -B ../../tools/bench/canre_pin.py install         # once per worktree
-make && ./shim_test && ./shim_test_autoarm    # or: make run
+make && ./shim_test && ./shim_test_autoarm && ./shim_test_forceinh    # or: make run
 make asan && ./shim_test
 ```
 
@@ -76,6 +76,10 @@ for 17 minutes with the budget silent.
 `shim_test_autoarm` is the same sources with the boot auto-arm compiled in
 (`GEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_PASSIVE`). It runs the one case that
 needs it (spec 3.2, "arming comes after it"); every other case arms by hand.
+
+`shim_test_forceinh` is the same sources with `GI_FORCE_INHIBIT=1`, as the
+`forceinh` variant builds them (spec 6.5). It runs only cases 85 to 92, the
+force-inhibit cases. `mutate.py` runs it after `shim_test` for every mutant.
 
 ## What the model has to get right
 
@@ -939,3 +943,52 @@ calls ESP-IDF's `esp_image_get_metadata()` for the length and
     failure. Case 83 kills them.
 * **Case 26** bounds `boot_sha256` at 64 characters, as it does
   `elf_sha256`.
+* **Spec 11's failure rule** (user, 2026-12-13, Q85): `null` until the next
+  boot when the header does not parse or the read fails. Case 83's failure
+  part above is that rule; the code did not change for it.
+
+## Force-inhibit (spec 6.5, 11; user, 2026-12-13, Q87 to Q91)
+
+In the `forceinh` build, `POST /gen_inhibit_force?on=1|0` calls
+`gen_inhibit_set_force()`. It posts a request of kind `REQ_KIND_FORCE` to the
+mode change's slot, and the worker applies it with the core's
+`gi_set_force_inhibit()`. While it is on, `shift_lever_pos` 4 does not latch
+`m_mode`. It is off at boot and at every key-on. The page carries
+`force_inhibit`.
+
+Every other build has `GI_FORCE_INHIBIT` 0 (`gen_inhibit_core.h`). The
+worker's one call is `GI_FORCE_INHIBIT && kind == REQ_KIND_FORCE`, which the
+compiler drops there. So no line of `gen_inhibit.c` above its two
+`ESP_ERROR_CHECK` calls moves, and the prod image's code hash does not change
+(assertions are on, so each puts its `__LINE__` in the image).
+
+* **Case 84** (`shim_test`, built without the switch): the page has no
+  `force_inhibit`.
+* **`shim_test_forceinh`**, cases 85 to 92, on the gate's frames with 0x639
+  at a chosen lever position, 0x617's B7 and the GENE pair's speed as the
+  case sets them (`force_round()`):
+  - **85:** boot reads 0. Turned on in mode 0, it reads 1 and survives the
+    arm. Live in INHIBIT, 1 s of lever position 4: no release, still live,
+    and at least 25 of 33 commands answered. Turned off, the next position 4
+    latches `m_mode`.
+  - **86:** on, live, in M mode, five readings of 20.99 % latch `low_soc`.
+  - **87:** on, a key-off leaves it on; the key-on with nothing latched turns
+    it off. Live again, position 4 latches `m_mode`.
+  - **88:** an `m_mode` latch set before it is turned on stays latched,
+    through more M mode and Neutral.
+  - **89:** in PASSIVE, on, 1 s of M mode: no release and `would_tx` rises.
+    No `0x051` is sent. Turned off, position 4 latches `m_mode`.
+  - **90:** with the worker held over 1 s, the request returns
+    `ESP_ERR_TIMEOUT` and is never applied; with the worker free it is.
+  - **91 and 92, a miss still stands down** (user, 2026-12-13): on, live in
+    INHIBIT, 0.5 s of M mode, then the engine at 500 rpm (trip 4), or 0x617
+    B7 0xCA (trip 1). The trip latches, trip 4 within 0.3 s and two rounds,
+    the inhibit is no longer live, and no `0x051` reaches the wire after
+    two more rounds.
+  - Mutants E14 to E24 (`mutate.py`): M mode releases anyway; a key-on
+    leaves it on; a key-on turns it off only when it lifts a latch; an arm
+    turns it off; it also stops the low-SoC release; turning it on lifts an
+    `m_mode` latch; the poster applies it, not the worker; it is on at boot;
+    it holds in INHIBIT only, not in PASSIVE; it stops trip 4; it stops
+    trip 1. A mutant that names `force_inhibit` outside the switch's own
+    code is wrapped in `#if GI_FORCE_INHIBIT`, so `shim_test` still builds.

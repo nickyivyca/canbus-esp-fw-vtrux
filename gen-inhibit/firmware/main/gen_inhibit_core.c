@@ -343,6 +343,14 @@ bool gi_key_on(const gi_state_t *st, int64_t now)
     return st->key_on && gi_fresh(st, st->have_key, st->seen_key, now);
 }
 
+#if GI_FORCE_INHIBIT
+int gi_set_force_inhibit(gi_state_t *st, bool on)
+{
+    st->force_inhibit = on;     /* spec 6.5; see the header */
+    return 0;
+}
+#endif
+
 bool gi_fresh_w(const gi_state_t *st, bool have, int64_t stamp, int64_t now,
                 int64_t window_us)
 {
@@ -1978,7 +1986,17 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
     {
         uint8_t pos = gi_shift_pos(data);
         st->last_shift_pos = pos;
+#if GI_FORCE_INHIBIT
+        /*
+         * Spec 6.5: force-inhibit on, so M mode does not release. Only this
+         * latch: the position is still recorded above (0x7F1's shift_pos reads
+         * 4), and the low-SoC branch below is untouched. In PASSIVE the dry
+         * run comes through here too, so it ignores M mode the same way.
+         */
+        if (pos == GI_MMODE_VALUE && !st->force_inhibit)
+#else
         if (pos == GI_MMODE_VALUE)
+#endif
         {
             latch_disable(st, GI_DISABLE_M_MODE, 0, now, ev);
         }
@@ -2139,6 +2157,15 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
      */
     st->fb_ever       = false;
     st->rpm_ever      = false;
+
+#if GI_FORCE_INHIBIT
+    /*
+     * Spec 6.5: every key-on turns force-inhibit off (Q88), latched or not, so
+     * each drive starts with the normal M-mode release. Above the return for
+     * the same reason as the two clears before it: it is not about a latch.
+     */
+    st->force_inhibit = false;
+#endif
 
     if (!st->abort_latched && !st->disabled)
     {

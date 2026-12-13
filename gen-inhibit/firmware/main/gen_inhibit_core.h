@@ -71,6 +71,14 @@
 #include <stdint.h>
 #include <stdbool.h>
 
+/*
+ * SPEC 6.5, FORCE-INHIBIT: a test-only build switch, set to 1 by the forceinh
+ * variant (main/CMakeLists.txt) and 0 in every other build.
+ */
+#ifndef GI_FORCE_INHIBIT
+#define GI_FORCE_INHIBIT 0
+#endif
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -663,6 +671,21 @@ typedef struct
     uint32_t     soc_raw;           /* last valid SoC, percent * 100 */
     uint32_t     soc_low_count;
     uint8_t      last_shift_pos;    /* 0xFF = never seen */
+#if GI_FORCE_INHIBIT
+    /*
+     * Spec 6.5, force-inhibit, in the forceinh test build only: while set,
+     * shift_lever_pos 4 does not latch the 6.1 release. Off at boot (gi_init()
+     * zeroes the struct), set and cleared only by gi_set_force_inhibit(), and
+     * cleared at every key-off -> key-on (key_monitor()). An arm or a re-arm
+     * leaves it alone. Only disable_monitor()'s M-mode test reads it: no trip
+     * does, so a miss still stands down (spec 6.5, user, 2026-12-13; trip 4,
+     * the engine turning, ends a forced inhibit and latches). Not in any
+     * other build, so the prod image's struct and
+     * code are as they were (spec 6.5, "must not change the prod image's code
+     * hash").
+     */
+    bool         force_inhibit;
+#endif
 
     /*
      * --- the SoC-valid marker (spec 6.2, review A1) ---
@@ -1179,6 +1202,22 @@ bool gi_fresh_w(const gi_state_t *st, bool have, int64_t stamp, int64_t now,
  * asserts is the point.
  */
 bool gi_key_on(const gi_state_t *st, int64_t now);
+
+/*
+ * Spec 6.5: turn force-inhibit on or off. The worker calls it, through the
+ * request slot, as it applies a mode change (spec 3), and hands its 0 back as
+ * the request's result (ESP_OK). It changes nothing else: an m_mode latch
+ * already set stays, and turning it off does not latch one either -- the next
+ * 0x639 does that, as it would on any frame.
+ *
+ * Defined in the forceinh build only. It is declared in every build because
+ * gen_inhibit.c's one call to it is `GI_FORCE_INHIBIT && ...`, which is a
+ * constant 0 elsewhere, so the compiler drops the call: no line of
+ * gen_inhibit.c moves, and with it no __LINE__ an ESP_ERROR_CHECK puts in the
+ * image (the prod code hash must not change, spec 6.5). A build that kept the
+ * call would fail to link, not ship it.
+ */
+int gi_set_force_inhibit(gi_state_t *st, bool on);
 
 /* Histogram helpers, pure. */
 void gi_hist_reset(gi_hist_t *h);

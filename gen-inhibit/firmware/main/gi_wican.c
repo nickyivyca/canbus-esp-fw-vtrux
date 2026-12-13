@@ -20,8 +20,9 @@
  * as its check and this project's refusal body; the restart-test URIs in the
  * restart-test build, at the first start only. Both are the shared
  * components' test apps since port step 1c (twai_port T13, restart_guard G5).
- * /gi_errtime in the error-timing build (gi_errtime_probe.h). Every handler
- * is counted in GI_URI_COUNT (below).
+ * /gi_errtime in the error-timing build (gi_errtime_probe.h).
+ * /gen_inhibit_force in the force-inhibit build (spec 6.5), at every server
+ * start like the two above. Every handler is counted in GI_URI_COUNT (below).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -72,8 +73,13 @@
 #else
 #define GI_ERRTIME_COUNT 0
 #endif
+#if GI_FORCE_INHIBIT
+#define GI_FORCE_URI_COUNT 1            /* /gen_inhibit_force (spec 3.3, 6.5) */
+#else
+#define GI_FORCE_URI_COUNT 0
+#endif
 #define GI_URI_COUNT (GI_OWN_URI_COUNT + GI_TXABORT_URI_COUNT + GI_RESTART_TEST_URI_COUNT \
-                      + GI_ERRTIME_COUNT)
+                      + GI_ERRTIME_COUNT + GI_FORCE_URI_COUNT)
 
 /* ---- gen_inhibit control --------------------------------------------------
  * GET  /gen_inhibit                       -> state and statistics as JSON
@@ -180,6 +186,55 @@ static esp_err_t gen_inhibit_set_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+#if GI_FORCE_INHIBIT
+/*
+ * POST /gen_inhibit_force?on=1|0 -> force-inhibit on or off (spec 6.5), in the
+ * forceinh build only. POST for the setter's reason. The worker applies it
+ * (gen_inhibit_set_force()); the answer is the status page, which carries
+ * `force_inhibit`, as the setter's is. Every error exit returns ESP_OK after
+ * its error status, for the reason gen_inhibit_set_handler() gives.
+ */
+static esp_err_t gen_inhibit_force_handler(httpd_req_t *req)
+{
+    char query[64];
+    char val[8];
+
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK
+        || httpd_query_key_value(query, "on", val, sizeof(val)) != ESP_OK
+        || (val[0] != '0' && val[0] != '1') || val[1] != '\0')
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "expected ?on=1|0");
+        return ESP_OK;
+    }
+    const esp_err_t ferr = gen_inhibit_set_force(val[0] == '1');
+    if (ferr == ESP_ERR_TIMEOUT)
+    {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "force-inhibit change not taken by the gen_inhibit "
+                            "worker within 1 s; withdrawn, not applied");
+        return ESP_OK;
+    }
+    if (ferr != ESP_OK)     /* ESP_ERR_NOT_FINISHED: the slot was busy */
+    {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "another change held the slot for 1 s; "
+                            "this one was not posted, not applied");
+        return ESP_OK;
+    }
+
+    static char out[GI_STATUS_PAGE_CAP];    /* D10, as above */
+    int n = gen_inhibit_get_stats_json(out, sizeof(out));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, out, n);
+    return ESP_OK;
+}
+
+static const httpd_uri_t gen_inhibit_force_uri = {
+    .uri = "/gen_inhibit_force", .method = HTTP_POST,
+    .handler = gen_inhibit_force_handler, .user_ctx = NULL
+};
+#endif
+
 static const httpd_uri_t gen_inhibit_uri = {
     .uri = "/gen_inhibit", .method = HTTP_GET,
     .handler = gen_inhibit_get_handler, .user_ctx = NULL
@@ -201,6 +256,9 @@ static void gi_register_uris(httpd_handle_t server, bool restart)
 #endif
 #if GI_INSTRUMENT_ERRTIME
     gi_errtime_register(server);
+#endif
+#if GI_FORCE_INHIBIT
+    httpd_register_uri_handler(server, &gen_inhibit_force_uri);
 #endif
 #if RESTART_GUARD_TEST
     /* At the first start only. A full table cannot displace an existing
