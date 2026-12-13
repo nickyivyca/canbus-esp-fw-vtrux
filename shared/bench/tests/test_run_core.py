@@ -3234,7 +3234,7 @@ def test_lost_record():
 
 def _pause_scenario(name, mode="log", during=None, fail_flash=False,
                     second=None, image=("w1", "x2app"), keep_lock=None,
-                    gate_delay=0, settings_kw=None):
+                    gate_delay=0, settings_kw=None, esp_image=False):
     """check 1 writes PAUSE. Another role takes the bench while the run is
     paused (log: once free_paused is in the log; holder: by the Holder
     line, once the run's record shows its pause), `during` runs, the PAUSE
@@ -3250,7 +3250,10 @@ def _pause_scenario(name, mode="log", during=None, fail_flash=False,
     person waits for the run to stop before editing the Holder line; so
     does the role now. `gate_delay` makes the runner that slow on purpose:
     it sleeps that long before each case gate. `settings_kw` are added to
-    the run's settings (test_canmain_resume: the link probe)."""
+    the run's settings (test_canmain_resume: the link probe). `esp_image`
+    (test_boot_check_resume): the group's one image is the esptool image
+    A on the fake esptool's board, already on its app, so the bootloader
+    check reads that board; no board hooks."""
     env, p = log_env(name)
     env.set_holder(CI)
     tb = Hooked(env)
@@ -3268,9 +3271,16 @@ def _pause_scenario(name, mode="log", during=None, fail_flash=False,
             "import sys; t = open(sys.argv[1]).read(); "
             "sys.exit(0 if '**Holder:** %s' in t else 1)" % CI),
             env.holder], python=True)
-    s = tb.suite([Group("a", [Check("first", ["-c", mk, "{run_dir}"],
-                                    python=True), second],
-                        needs_lock=True, image=list(image))], role=CI)
+    checks = [Check("first", ["-c", mk, "{run_dir}"], python=True), second]
+    if esp_image:
+        with open(env.board, "w") as f:
+            f.write("IMG-A")
+        s = suite([Group("a", checks, needs_lock=True, image="A")],
+                  images={"A": env.image("A", "IMG-A")},
+                  identify=env.identify, role=CI)
+    else:
+        s = tb.suite([Group("a", checks, needs_lock=True, image=list(image))],
+                     role=CI)
     st = env.settings(bench_lock_log=p) if mode == "log" else env.settings()
     st.update(settings_kw or {})
     eng = E.Engine(s, st, out=lambda *a: None, keep_lock=keep_lock)
@@ -3970,6 +3980,70 @@ def test_canmain_resume():
     assert tb.flashes == [], tb.flashes
 
 
+def test_boot_check_resume():
+    """shared/boards B11 at each resume (user, 2026-12-13, Q86): another
+    role takes the bench during the pause and leaves another bootloader at
+    0x0. At the resume, after the take and before the resume's identify
+    and the next check, the board is checked again as at the start: the
+    mismatch and the SHA-256 found recorded (record.json's
+    bootloader_resume_checks; a line ending "(at resume 1)" in
+    bootloader_lines, index.txt and board_state.txt), the board's
+    bootloader written and read back, and the run goes on. A write that
+    does not take at the resume stops the bench by the start's rule: the
+    next check NOT-RUN naming B11 and the resume, BOOTLOADER CHECK FAILED,
+    nothing flashed."""
+    import hashlib
+    data = _boot_bytes()
+
+    def other_boot(tb, eng, seen):
+        _preload(tb.env, OTHER_BOOT)
+    env, p, tb, eng, rec, seen = _pause_scenario(
+        "boot_resume", during=other_boot, esp_image=True)
+    assert verdicts(rec) == {"a/first": "PASS", "a/second": "PASS"}, \
+        verdicts(rec)
+    found = hashlib.sha256((OTHER_BOOT + b"\xff" * len(data))[:len(data)]) \
+        .hexdigest()
+    ev = [e for e in rec["events"] if e["kind"] == "boot-check"]
+    assert [(e.get("at"), e["bench_board"], e["result"].get("mismatch"))
+            for e in ev] == [(None, "board", False),
+                             ("resume 1", "board", True)], ev
+    kinds = [e["kind"] for e in rec["events"]]
+    last = len(kinds) - 1 - kinds[::-1].index("boot-check")
+    assert kinds.index("resume-identify") > last > \
+        len(kinds) - 1 - kinds[::-1].index("resume"), kinds
+    rc = rec.get("bootloader_resume_checks") or []
+    assert len(rc) == 1 and rc[0]["at"] == "resume 1" and \
+        rc[0]["bench_board"] == "board" and \
+        rc[0]["result"]["found_sha256"] == found and \
+        rc[0]["result"]["written"], rc
+    assert rec["bootloader_checks"]["board"]["mismatch"] is False, \
+        rec["bootloader_checks"]
+    want = "board: BOOTLOADER MISMATCH: 0x0 held sha256 %s" % found
+    assert [ln for ln in rec["bootloader_lines"] if want in ln and
+            ln.endswith("(at resume 1)")], rec["bootloader_lines"]
+    for name in ("index.txt", "board_state.txt"):
+        with open(os.path.join(eng.run_dir, name)) as f:
+            text = f.read()
+        assert want in text and "(at resume 1)" in text, (name, text)
+    assert env.flash_at(0) == data
+
+    def stuck(tb, eng, seen):
+        _preload(tb.env, OTHER_BOOT)
+        os.environ["FAKE_ESPTOOL_MODE"] = "boot-stuck"
+    env, p, tb, eng, rec, seen = _pause_scenario(
+        "boot_resume_stuck", during=stuck, esp_image=True)
+    os.environ["FAKE_ESPTOOL_MODE"] = "ok"
+    sec = [r for r in rec["results"] if r["id"] == "a/second"][0]
+    assert sec["verdict"] == "NOT-RUN" and \
+        "bootloader check (shared/boards B11) at resume 1" in \
+        sec["detail"], sec
+    assert [ln for ln in rec["bootloader_lines"]
+            if ln.startswith("BOOTLOADER CHECK FAILED: board:")
+            and ln.endswith("(at resume 1)")], rec["bootloader_lines"]
+    assert not [e for e in rec["events"]
+                if e["kind"] in ("flash", "flash-start")], rec["events"]
+
+
 TESTS = [test_validate, test_bare_shell, test_basic_verdicts, test_never_overwrite,
          test_known_fail, test_lock_guard, test_flash_gate,
          test_chip_mismatch, test_chip_required, test_image_schedule,
@@ -4013,7 +4087,7 @@ TESTS = [test_validate, test_bare_shell, test_basic_verdicts, test_never_overwri
          test_own_pid, test_take_first, test_folder_release, test_release_end,
          test_keep_lock, test_from_hold, test_canmain_check, test_canmain_down,
          test_canmain_holder, test_canmain_after_take, test_canmain_stops,
-         test_canmain_resume]
+         test_canmain_resume, test_boot_check_resume]
 
 
 # ---- mutants: each test's rule switched off -----------------------------
@@ -4248,6 +4322,8 @@ MUTANTS = {
     "test_canmain_after_take": _rule("canmain_after_take"),
     "test_canmain_stops": _rule("canmain_stops"),
     "test_canmain_resume": _rule("canmain_resume"),
+    # the check once per run, at the start, as before 2026-12-13
+    "test_boot_check_resume": _rule("boot_resume"),
 }
 
 
