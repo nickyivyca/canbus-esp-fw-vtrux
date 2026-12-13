@@ -4,7 +4,9 @@ Approved by the user 2026-12-05, in the charge-interposer reviewer's
 session, which drafted it; read by the gen-inhibit reviewer before merge
 (AGENTS.md "Shared code"). The user ruled the same day that the tools in
 `shared/x2_test_images/tools/` move here, so that the WiCAN test images use
-the same tools rather than a copy.
+the same tools rather than a copy. I5 amended 2026-12-12 (user, in the
+same session) for the one bootloader per board of `shared/boards` B8 to
+B11.
 
 ## 1. Scope
 
@@ -49,8 +51,10 @@ the same tools rather than a copy.
 - **I4. Image check** checks a build against its image's json: the checks
   the image component's SPEC asks of that image.
 - **I5. Flash** goes through the shared flasher (`shared/bench`), to the
-  board's own port only, never another board's. It writes only the files
-  of the row, each at its own offset. It never erases the whole chip and
+  board's own port only, never another board's. It writes the files of
+  the row, each at its own offset, except at `0x0`. There it writes the
+  board's bootloader from `shared/boards` (B10) in place of the row's
+  bootloader (user, 2026-12-12). It never erases the whole chip and
   never writes outside those files, because `wican_test_images` W10 (the
   WiCAN's settings survive) rests on it (gen-inhibit reviewer,
   2026-12-05). Who may flash under a hand take is `shared/bench` SPEC
