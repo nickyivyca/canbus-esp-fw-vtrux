@@ -799,6 +799,32 @@ def make_hooks(settings, ssid, images=None):
                 _sleep(ROM_BOOT_GAP_S)
         return dict(out, ok=True)
 
+    def boot_check(logdir, stamp):
+        """The start's bootloader check (gen-inhibit tester, 2026-12-12; the gen-inhibit reviewer's
+        item (c) of the jammer bootloader finding): bench/wican_boot.py check of the bootloader at
+        0x0 against the prod build's (gi_prod_dir's bootloader/bootloader.bin), over the WiCAN's
+        USB, which the bench has whenever the supply is on. Its verify resets the WiCAN into its
+        ROM loader, and the tool releases it after. A serial load that writes 0x0 (the charge
+        interposer's WiCAN test images do) changes the bootloader, and OTA and the USB loads at
+        0xd000 and 0x10000 never put it back; on the jammer test image's bootloader a new image
+        booted in state NEW and was never rolled back (B27 try 1 on 7edc49af). -> {ok, detail,
+        exit, before, record}: ok only on exit 0 (the build's bootloader, and released)."""
+        rec_path = os.path.join(logdir, "wican_boot_start_%s.json" % stamp)
+        built = os.path.join(need(settings, "gi_prod_dir"), "bootloader", "bootloader.bin")
+        rc = run(_py(settings) + [os.path.join(harness, "wican_boot.py"), "check", "--built", built,
+                                  "--out", rec_path], rec_path[:-len(".json")] + ".txt", base_env, 600)
+        try:
+            with open(rec_path, encoding="utf-8") as f:
+                rec = json.load(f)
+        except (OSError, ValueError):
+            return dict(ok=False, detail="START: wican_boot.py left no record (rc %s)" % rc, record=None)
+        out = dict(exit=rec.get("exit"), before=rec.get("before"), record=os.path.basename(rec_path),
+                   detail="wican_boot.py: %s" % rec.get("detail"))
+        if rc != 0 or rec.get("exit") != 0:
+            return dict(out, ok=False, detail="START: the WiCAN's bootloader check did not pass (wican_boot.py "
+                        "rc %s): %s" % (rc, rec.get("detail")))
+        return dict(out, ok=True)
+
     def board_step(step):
         """The core's on_start / on_end for the WiCAN (port plan, board images step 4; user
         2026-10-20): wican_reboot.py reboots it, reads the page until a new boot shows,
@@ -810,7 +836,10 @@ def make_hooks(settings, ssid, images=None):
         on). The X2 has no such step. At the start, a page that cannot be read first goes to
         rom_release (bench/wican_rom.py: out of the ROM download mode the charge-interposer's
         runs leave the WiCAN in; 2026-12-05), whose result is found["rom"]; one that fails
-        fails the step before wican_reboot.py runs."""
+        fails the step before wican_reboot.py runs. Before all of that, the start (and so every
+        resume) runs boot_check (bench/wican_boot.py check, 2026-12-12), whose result is
+        found["boot"]; a bootloader that is not the prod build's fails the step, and nothing
+        else runs."""
         def hook(board, image, ctx, logdir):
             if board != "wican":
                 return dict(ok=True, detail="no %s step for the %s" % (step, board))
@@ -824,7 +853,13 @@ def make_hooks(settings, ssid, images=None):
                 want = ["--first", image.name]
             else:
                 want = ["--want", image.name] if image is not None else ["--want-unknown"]
-            rom = None
+            rom = boot = None
+            if step == "start":
+                # the bootloader first, at every start and resume (2026-12-12): a mismatch stops
+                # the bench before anything is identified or flashed
+                boot = boot_check(logdir, stamp)
+                if not boot["ok"]:
+                    return dict(ok=False, detail=boot["detail"], found={"boot": boot})
             try:
                 wican_sha()          # joins the WiCAN's AP when its page cannot be read
             except IdentifyError:
@@ -849,6 +884,8 @@ def make_hooks(settings, ssid, images=None):
                          record=os.path.basename(rec_path))
             if rom is not None:
                 found["rom"] = rom
+            if boot is not None:
+                found["boot"] = boot
             return dict(ok=rc == 0 and rec.get("verdict") == "PASS",
                         detail=rec.get("detail") or "wican_reboot.py rc %s" % rc, found=found)
         return hook

@@ -1413,6 +1413,23 @@ def rom_tool(held=False, released=None, code=0, write=True, seen=None, calls=Non
     return fn
 
 
+def boot_tool(code=0, before="match", write=True, seen=None, calls=None):
+    """Stands in for bench/wican_boot.py (2026-12-12): writes its record where --out says, with
+    exit and before as given, and exits code; seen gets "wican_boot" in call order, calls each argv."""
+    def fn(argv, env):
+        if seen is not None:
+            seen.append("wican_boot")
+        if calls is not None:
+            calls.append(list(argv))
+        if write:
+            rec = dict(tool="wican_boot.py", op=argv[argv.index("--built") - 1], before=before, exit=code,
+                       detail="stand-in: before %s, exit %s" % (before, code), calls=[])
+            with open(argv[argv.index("--out") + 1], "w", encoding="utf-8") as f:
+                json.dump(rec, f)
+        return "stand-in\n", code, {}
+    return fn
+
+
 def opts(argv, flag):
     return [argv[i + 1] for i, a in enumerate(argv) if a == flag and i + 1 < len(argv)]
 
@@ -1432,12 +1449,13 @@ def test_board_hooks(settings, bench, emu):
         order.append("page")
         return {"elf_sha256": "ab" * 32}
 
-    def call(which, board, image, tool=None, page=page_up, rom=None):
+    def call(which, board, image, tool=None, page=page_up, rom=None, boot=None):
         def t(tt):
             SG.wican_page = page
             if tool is not None:
                 tt.do["wican_reboot.py"] = tool
             tt.do["wican_rom.py"] = rom or rom_tool()
+            tt.do["wican_boot.py"] = boot or boot_tool()
             d = logdir()
             try:
                 out = getattr(bench, which)(board, image, {}, d)
@@ -1571,6 +1589,46 @@ def test_board_hooks(settings, bench, emu):
     check("board hooks: an unread page at the end runs no wican_rom.py (the end only reads)",
           roms == [] and len(calls) == 1, (roms, calls))
 
+    # The bootloader at 0x0 (2026-12-12, the gen-inhibit reviewer's item (c) of the jammer
+    # bootloader finding): the start runs wican_boot.py check first, against the prod build's
+    # bootloader; anything but its exit 0 fails the start, and nothing else runs.
+    order.clear()
+    boots, roms = [], []
+    out, calls, d = call("on_start", "wican", wm, reboot_tool(seen=order), page=down,
+                         rom=rom_tool(True, True, seen=order, calls=roms), boot=boot_tool(seen=order, calls=boots))
+    argv = boots[0] if boots else []
+    check("board hooks: the start runs wican_boot.py check once, first, from the harness folder",
+          len(boots) == 1 and order and order[0] == "wican_boot" and argv[len(SG._py(settings))
+                                                                          + 1:][:1] == ["check"]
+          and os.path.normpath(argv[len(SG._py(settings))])
+          == os.path.normpath(os.path.join(SG.harness_dir(settings), "wican_boot.py")), (order, boots))
+    check("board hooks: wican_boot.py checks against the prod build's bootloader (gi_prod_dir)",
+          opts(argv, "--built") == [os.path.join(settings["gi_prod_dir"], "bootloader", "bootloader.bin")], argv)
+    check("board hooks: wican_boot.py's record is in the hook's log folder, named for the start, and in found",
+          opts(argv, "--out") and os.path.dirname(opts(argv, "--out")[0]) == d
+          and os.path.basename(opts(argv, "--out")[0]).startswith("wican_boot_start_")
+          and os.path.exists(opts(argv, "--out")[0]) and out["ok"] is True
+          and (out["found"].get("boot") or {}).get("before") == "match", (argv, out))
+    def rc0_record1(argv, env, _t=boot_tool(code=1, before="mismatch")):
+        _t(argv, env)                   # the record says exit 1; the process exits 0
+        return "stand-in\n", 0, {}
+    for label, tool in (("a bootloader that is not the build's (exit 1)", boot_tool(code=1, before="mismatch")),
+                        ("wican_boot.py refusing (exit 2)", boot_tool(code=2, before=None)),
+                        ("a record saying exit 1 under rc 0", rc0_record1),
+                        ("no record", boot_tool(code=1, write=False))):
+        order.clear()
+        out, calls, _ = call("on_start", "wican", wm, reboot_tool(seen=order), page=page_up,
+                             rom=rom_tool(seen=order), boot=tool)
+        check("board hooks: %s fails the start, and nothing else runs (no page, wican_rom.py or reboot tool)"
+              % label, out["ok"] is False and "START" in out["detail"] and calls == [] and order == [], (out, order))
+    order.clear()
+    boots = []
+    out, calls, _ = call("on_end", "wican", wm, reboot_tool(), boot=boot_tool(calls=boots))
+    check("board hooks: the end runs no wican_boot.py", boots == [] and out["ok"] is True, (boots, out))
+    boots = []
+    out, calls, _ = call("on_start", "x2", xa, reboot_tool(), boot=boot_tool(calls=boots))
+    check("board hooks: the X2's start runs no wican_boot.py", boots == [] and out["ok"] is True, (boots, out))
+
 
 def test_board_hooks_e2e(settings, bench):
     """Reviewer condition 5: a killed run leaves the WiCAN armed and latched; the next
@@ -1589,9 +1647,21 @@ def test_board_hooks_e2e(settings, bench):
         sys.path.remove(src)
     srv = TW.http.server.ThreadingHTTPServer(("127.0.0.1", 0), TW.Fake)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
-    saved_host, saved_page = os.environ.get("GI_WICAN_HOST"), SG.wican_page
+    saved_host, saved_page, saved_run = os.environ.get("GI_WICAN_HOST"), SG.wican_page, SG._run
     os.environ["GI_WICAN_HOST"] = "127.0.0.1:%d" % srv.server_address[1]
     man, rt = bench.images["wican_man"], bench.images["wican_rt"]
+    # wican_boot.py (2026-12-12) reads the WiCAN's flash over USB: a stand-in that passes here,
+    # so no esptool runs; every other tool is the real one
+    boot_pass = boot_tool()
+
+    def run_e2e(argv, logpath, env_extra, cwd, timeout):
+        if any(os.path.basename(a) == "wican_boot.py" for a in argv):
+            out, rc, _ = boot_pass(argv, env_extra)
+            with open(logpath, "w", encoding="utf-8") as f:
+                f.write(out)
+            return rc
+        return saved_run(argv, logpath, env_extra, cwd, timeout)
+    SG._run = run_e2e
 
     def case(which, image, dev):
         TW.Fake.dev = dev
@@ -1646,7 +1716,7 @@ def test_board_hooks_e2e(settings, bench):
     finally:
         srv.shutdown()
         srv.server_close()
-        SG.wican_page = saved_page
+        SG.wican_page, SG._run = saved_page, saved_run
         if saved_host is None:
             os.environ.pop("GI_WICAN_HOST", None)
         else:
