@@ -901,3 +901,41 @@ here is a count of clock reads, not a device time.
   in INHIBIT, with 10 more `0x051` answered, `decide` counts one more than
   `rx_gap`, and its max is under `response`'s min. Mutant E8 (`mutate.py`)
   records `decide` in every mode; case 82 kills it.
+
+## `boot_sha256` (spec 11, 12.4; user, 2026-12-12, Q74)
+
+`boot_sha256` is the SHA-256 of the bootloader at `0x0`, over the length its
+header gives. `gen_inhibit.c` makes it once, at the first page request. It
+calls ESP-IDF's `esp_image_get_metadata()` for the length and
+`bootloader_common_get_sha256_of_partition()` for the hash.
+`mock/bootloader_common.h` declares both, and `shim_harness.c` answers them:
+- `ft_set_boot_image()` stages the header's answer and the hash's answer.
+- The hash call returns the staged hash only for `0x0`, the header's length
+  and plain data (`PART_TYPE_DATA`). For any other range or type it returns
+  another value.
+- `ft_boot_calls()` counts both calls and keeps the last arguments.
+
+`ft_reset()` stages a parsed 19,088-byte image and clears the counts.
+
+* **Case 83:**
+  - Through init and 20 s of the worker, neither call is made. The case
+    sets up without the invariant hook, which reads the page at every
+    step, and stages the image before `gen_inhibit_init()`.
+  - The first page carries the staged hash as 64 lowercase hex characters,
+    a literal in the case. The header is read once, at `0x0`, within the
+    0x8000 bytes below the partition table. The hash is made once, over
+    `0x0` and the header's 19,088 bytes, as plain data.
+  - Later pages, live, carry the same value with no further call.
+  - With a 21,888-byte image by the header, the hash is made over 21,888
+    bytes.
+  - These failures give `null`, and a later page with a good image still
+    gives `null` with no new read:
+    - a header that does not parse;
+    - a length past the region;
+    - no length;
+    - a hash that fails.
+  - Mutants E9 to E13 (`mutate.py`) read on every page, ask for the
+    appended digest, hash the whole region, hash at init, and retry after a
+    failure. Case 83 kills them.
+* **Case 26** bounds `boot_sha256` at 64 characters, as it does
+  `elf_sha256`.

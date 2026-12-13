@@ -1328,6 +1328,14 @@ was read as a logger on the truck dropping frames).
 - Cost 1,680 bytes; the correct behaviour was never a space trade-off.
 - **The WiCAN rehearsal as a bring-up precondition:** user, 2026-10-04. It
   is postponed until after the port (user, 2026-11-05).
+- **The board's bootloader:** user, 2026-12-12 (Q74, Q78). What exposed it:
+  B27 on `7edc49af`, try 1 (`VERIFICATION.md` 9.1, "B27 on the flight code,
+  `7edc49af`"). The WiCAN carried the jammer test image's bootloader, with
+  rollback off, from that image's USB load on 2026-12-08 until 2026-12-12.
+  A new image then booted already valid, and the faulty one was not rolled
+  back. Truck night 1 and the full run `29cc` ran on that bootloader. The
+  rule for every board is `shared/boards` B8 to B11 and its `VALIDATION.md`.
+- **Status of the board's bootloader paragraph:** validated.
 - **Context, a known limit: what such a test cannot establish.** The bench
   bootloader is built from the project's own IDF with the rollback flag
   set. A serially flashed WiCAN runs that same bootloader, because
@@ -1512,6 +1520,13 @@ was read as a logger on the truck dropping frames).
   hash's first four bytes (section 10), and the page carries all of it, so
   the page ties a reading to one image file beyond doubt. The image file
   carries the same value in its descriptor, so the two can be compared.
+- **`boot_sha256`:** added 2026-12-12 (user, Q74: the truck check of the
+  bootloader without USB; option (a), on the page, so no diag schema
+  change). Computed at the first page request so that the boot path and the
+  CAN path do not change. No CAN sign can stand in for it: `arm_block` 17
+  (condition 10) is masked by 9 for the wake guard's 1.5 s, and the gate
+  marks an image valid at about 1 s (gen-inhibit tester, 2026-12-12; run
+  `29cc` A4).
 - **Trip 6's error history:** added 2026-10-12 (user); `err_n`'s cap added
   2026-10-14 (user). The reason: on 2026-10-10 a re-arm latched trip 6 with
   `bus_error` reading 0, and nothing on the page showed the history it
