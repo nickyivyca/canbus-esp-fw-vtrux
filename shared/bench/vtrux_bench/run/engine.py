@@ -324,6 +324,13 @@ fails when the rule is switched off through RULES):
                   the SHA-256 found among it) and bootloader_lines (one
                   per board, "BOOTLOADER MISMATCH" on a mismatch), in
                   index.txt and board_state.txt too
+  boot_resume     (shared/boards SPEC B11, user 2026-12-13, Q86) at each
+                  resume, after the resume's start hooks and before its
+                  identify, every board the remaining cases use is checked
+                  again in the same way, with the same stop rule; the
+                  results are in record.json's bootloader_resume_checks,
+                  and their lines, each ending "(at resume <n>)", in
+                  bootloader_lines with the start's
 """
 
 import fnmatch
@@ -374,7 +381,8 @@ RULES = {k: True for k in (
     "hand_roles_wallclock", "wallclock_default", "wallclock_slots",
     "slot_concurrency", "bus_alloc",
     "bus_precheck", "isolation_void",
-    "boot_check", "boot_stops", "boot_record", "boot_every_board")}
+    "boot_check", "boot_stops", "boot_record", "boot_every_board",
+    "boot_resume")}
 
 # sys.platform, read at each placement; the tests set it
 PLATFORM = sys.platform
@@ -564,6 +572,10 @@ class Engine:
         # board was not checked}, and the record's BOOTLOADER lines
         self.boot_checks = {}
         self.boot_lines = []
+        # B11 at each resume (user, 2026-12-13, Q86): [{at, bench_board,
+        # result}], one per board per resume; resumes counts the resumes
+        self.boot_resume_checks = []
+        self.resumes = 0
         # the bench supply (supply_run.py, DEVICES-SPEC K8): resolved at the
         # run's start, before the take
         self.supply_cfg = self.supply_plan = self.supply = None
@@ -908,14 +920,18 @@ class Engine:
         return self.board_reads(hooks=hooks, why_unread="paused between "
                                 "cases")
 
+    def _remaining_work(self):
+        """The bench lane's work from the current group on."""
+        names = [g.name for g, _items in self.bench_work]
+        cur = getattr(self, "current_group", None)
+        start = names.index(cur) if cur in names else 0
+        return self.bench_work[start:]
+
     def _expected_images(self):
         """{board: image} the remaining cases use: the current group's
         image on each of its boards, then the first image a later group
         needs on any other board."""
-        names = [g.name for g, _items in self.bench_work]
-        cur = getattr(self, "current_group", None)
-        start = names.index(cur) if cur in names else 0
-        return self._first_images(self.bench_work[start:])
+        return self._first_images(self._remaining_work())
 
     def canmain_start(self, at):
         """SPEC section 8 (user, 2026-11-13): canmain brought down if it is
@@ -998,6 +1014,14 @@ class Engine:
                         "resume: %s" % (board, out["detail"])
                     break
             self.rec.event("resume-start-hooks", hooks=hooks)
+        self.resumes += 1
+        if RULES["boot_resume"]:
+            # shared/boards B11 at each resume (user, 2026-12-13, Q86): during
+            # the pause another role may have loaded a board, and not every
+            # load writes the board's bootloader; checked as at the start,
+            # after the hooks and before the identify, with its stop rule
+            statuses.extend(self.start_boot_check(
+                self._remaining_work(), at="resume %d" % self.resumes))
         lost = None
         if RULES["resume_identify"] and not self.bench_stopped:
             for board, name in expected.items():
@@ -2425,7 +2449,7 @@ class Engine:
                 for board, out in sorted(self.hook_out["on_end"].items())
                 if not out.get("ok")]
 
-    def start_boot_check(self, work):
+    def start_boot_check(self, work, at=None):
         """shared/boards SPEC B11: before the start pass identifies or
         flashes anything (and so before the first check), each board the
         lane uses has its bootloader checked (flash.boot_check), even when
@@ -2437,12 +2461,19 @@ class Engine:
         with no esptool image in the run is not checked, and says so. A
         check that fails (the bytes still differ, 0x0 not read or not
         written, a refusal) stops the bench; an auto-reset check that
-        fails forbids any further flash of that board, as in a flash."""
+        fails forbids any further flash of that board, as in a flash.
+
+        at: None at the run's start; "resume <n>" at the n-th resume
+        (B11, user 2026-12-13, Q86), where `work` is what remains: the
+        same check and stop rule, its results in boot_resume_checks, its
+        files in _bench/bootcheck/resume<n>/, and each line ending
+        "(at resume <n>)". Returns the lines it added."""
         if not RULES["boot_check"]:
-            return
+            return []
         boards = list(self._first_images(work))
         if not boards:
-            return
+            return []
+        added = []
         esp = {}
         for g, _items in work:
             for name in g.image_list:
@@ -2452,6 +2483,8 @@ class Engine:
         t0 = time.monotonic()
         started = stamp()
         logdir = os.path.join(self.run_dir, "_bench", "bootcheck")
+        if at:
+            logdir = os.path.join(logdir, at.replace(" ", ""))
         os.makedirs(logdir, exist_ok=True)
         for n, board in enumerate(boards):
             if n and not RULES["boot_every_board"]:
@@ -2480,8 +2513,14 @@ class Engine:
                 if res.get("recoverable") is False and RULES["flash_gate"]:
                     self.no_more_flash.add(board)
                     self.no_flash_why.setdefault(board, res.get("detail"))
-            self.boot_checks[board] = res
-            self.rec.event("boot-check", bench_board=board, result=res)
+            if at:
+                self.boot_resume_checks.append(dict(at=at, bench_board=board,
+                                                    result=res))
+                self.rec.event("boot-check", bench_board=board, result=res,
+                               at=at)
+            else:
+                self.boot_checks[board] = res
+                self.rec.event("boot-check", bench_board=board, result=res)
             if res["ok"] is None:
                 line = "BOOTLOADER NOT CHECKED: %s: %s" % (board, res["detail"])
             elif not res["ok"]:
@@ -2490,18 +2529,24 @@ class Engine:
                 line = res["detail"]
             else:
                 line = "bootloader: %s" % res["detail"]
+            if at:
+                line = "%s (at %s)" % (line, at)
             self.boot_lines.append(line)
+            added.append(line)
             self.out(line)
             if res["ok"] is False and RULES["boot_stops"] and \
                     not self.bench_stopped:
-                self.bench_stopped = "bootloader check (shared/boards B11): " \
-                    "%s" % res["detail"]
+                self.bench_stopped = "bootloader check (shared/boards B11)%s" \
+                    ": %s" % (" at %s" % at if at else "", res["detail"])
         self.groups_out.append(dict(
-            name="bootloader-check", lane="bench", host="local",
+            name="bootloader-check" + ("-%s" % at.replace(" ", "")
+                                       if at else ""),
+            lane="bench", host="local",
             needs_lock=True, image=[esp.get(b) for b in boards],
             started=started, ended=stamp(),
             wall_s=round(time.monotonic() - t0, 1),
-            status="; ".join(self.boot_lines), checks=0))
+            status="; ".join(added), checks=0))
+        return added
 
     def start_identify(self, work):
         """Identify every board the lane uses against the first image the
@@ -2942,6 +2987,7 @@ class Engine:
             # shared/boards B11: each board's check, the SHA-256 found on a
             # mismatch among it, and one line per board for index.txt
             header["bootloader_checks"] = self.boot_checks
+            header["bootloader_resume_checks"] = self.boot_resume_checks
             header["bootloader_lines"] = self.boot_lines
         header["supply"] = self.supply.record() if self.supply is not None \
             else None
