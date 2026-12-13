@@ -65,7 +65,9 @@ Cases (--case):
       and going live is not judged here: it is the host row's (Q46, "Host only"). Recorded,
       not judged: diag_arm_block on every 0x7F8 on the wire from the boot to live (17 is not
       expected here: on the bench condition 2 still fails then, so it reads 9; "17 until
-      valid" is host only), the page's arm_block reads, boot -> live, and the otadata read.
+      valid" is host only), the page's arm_block reads before its first live read (at most
+      20; from 2026-12-13, before which the field took any 20 reads not live, after the
+      replay's end too), boot -> live, and the otadata read.
       Needs --bin, the image uploaded (wican_autoarm).
 Every cycle also needs the supply's own steps to have gone through (no error).
 
@@ -136,6 +138,21 @@ def arm_blocks(witness_gz, t0, t1):
     pages, _dec = gi_diag.decode_pages(frames, None, decode_choices=False)
     return [(round(t - t0, 3), int(pg["diag_arm_block"])) for t, i, pg in pages
             if i == 0x7F8 and pg and t0 <= t < t1]
+
+
+def page_blocks_before_live(reads, limit=20):
+    """The page's arm_block on each read before the first live one, in read order, at most
+    limit. reads: the record's [(t, uptime_ms, mode, live, arm_block, ...)], in time order.
+    Recorded, not judged (A4). A read that is not live after the first live one is not taken:
+    it is after live, such as the bus-lost trip after the replay's end."""
+    out = []
+    for r in reads or []:
+        if not r:
+            continue
+        if r[3]:
+            break
+        out.append(r[4])
+    return out[:limit]
 
 
 def replay_end(rec):
@@ -414,7 +431,7 @@ def main(argv=None):
                                                             l0 if l0 else b0 + 30.0) if b0 else None
                 except Exception as e:      # noqa: BLE001  recorded, not judged
                     extra["arm_block_on_wire"] = "not decoded: %s: %s" % (type(e).__name__, e)
-                extra["arm_block_page"] = [r[4] for r in rec.get("reads") or [] if r and not r[3]][:20]
+                extra["arm_block_page"] = page_blocks_before_live(rec.get("reads"))
                 # the otadata over USB after the cycle (2026-12-12): the running entry must read VALID
                 od, odrc = otadata_read(a.out_dir, label)
                 ok2, d2 = a4_otadata(od, odrc)
