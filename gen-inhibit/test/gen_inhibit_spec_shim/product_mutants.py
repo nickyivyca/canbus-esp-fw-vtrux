@@ -84,6 +84,12 @@ AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one
 # W is 200 us from 2026-12-11 (user, Q65; gen-inhibit/main 71b7f197; it was "planned: 1 ms"): X7
 # matches the 200 us define, and X8 puts back the old 1 ms (ev_storm_n: 3 events for 12; ev_edge:
 # W + 1 us apart is still one event).
+# The implementor's trip 6 mutants by name (2026-12-13): the E prefix is not trip 6's alone (E8 is
+# --decide's; E9-E13, with boot_sha256 at gen-inhibit/main 8adf6e80, are the page's, and no host case
+# reads that field: its can-fail is the bench row's other bootloader). A listed name missing from the
+# table is an error; every other E mutant is named in the output as not run here.
+TRIP6_IMPL = ("E1_window_chained", "E2_no_first_frame_gate", "E3_gate_kept_at_start", "E4_error_before_frame",
+              "E5_window_strict", "E6_raw_count_to_core", "E7_ctr_jump_after_stale")
 TRIP6_TESTER_MUT = {
     "X6_page_bus_error_events": ("firmware/main/gen_inhibit.c", [(
         "(unsigned long)(info->bus_errors - at->bus_errors),", "(unsigned long)errev_since_install(),")]),
@@ -207,14 +213,20 @@ def main(argv):
     if "--only" in argv:
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
+    left = []
     if "--decide" in argv:
         impl, skipped = t_mutants(prefix="E")
         muts = {k: v for k, v in impl.items() if k in DECIDE_IMPL}
         muts.update(DECIDE_TESTER_MUT)
         test, builds = "decide_test.c", [host_env.DECIDE_BUILD_ARGS]
     elif "--trip6ev" in argv:
-        muts, skipped = t_mutants(prefix="E")
-        muts = {k: v for k, v in muts.items() if k not in DECIDE_IMPL}   # E8 is --decide's (2026-12-12)
+        impl, skipped = t_mutants(prefix="E")
+        muts = {k: v for k, v in impl.items() if k in TRIP6_IMPL}
+        gone = [k for k in TRIP6_IMPL if k not in impl]
+        if gone:
+            print("ERROR    trip 6 mutants not in the implementor's table: %s; nothing run" % ", ".join(gone))
+            return 1
+        left = sorted(k for k in impl if k not in TRIP6_IMPL)
         muts.update(TRIP6_TESTER_MUT)
         test, builds = "trip6ev_test.c", [""]
     elif fixbatch:
@@ -244,6 +256,8 @@ def main(argv):
         return 1
     if skipped:
         print("note     not plain literals, not run: %s" % ", ".join(skipped))
+    if left:
+        print("note     E mutants that are not trip 6's, not run here: %s" % ", ".join(left))
     py = sys.executable
     env = dict(os.environ, PYTHONDONTWRITEBYTECODE="1", PYTHON=py)
     for var, cmd in (("WICANDIR", [py, "-B", os.path.join(PROJECT, "test", "gen_inhibit_shim", "wican_ref.py")]),

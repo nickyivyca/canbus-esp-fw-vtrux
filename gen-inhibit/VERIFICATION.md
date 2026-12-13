@@ -2739,6 +2739,77 @@ records hold the WiCAN's MAC, from esptool, and stay in reverse-it.
 `try2_project_bootloader/`), with the bootloader rewrite and the driver in
 `runs/truck_prep_20261212/`, described in `runs/truck_prep_20261212.md`.
 
+### B27 on `8adf6e80` (tester, 2026-12-13, `8adf6e80` `_man` and `_flt`)
+
+**What was tested.** The same rehearsal as the entries above, on the code of
+`gen-inhibit/main` `8adf6e80`. Its prod build `0f49a4a4` has code hash `46aa410d...`, and the
+`7edc49af` pass (code hash `797053cf...`) does not carry to it (spec 13). The gen-inhibit
+reviewer's job 3 on `8adf6e80` (2026-12-13). The tool is `ota_rollback_rehearsal.py`, run by hand
+under a hand take of the bench lock (01:31:25-01:56:58, madhouse-debian clock), after the 12.4
+row "the page names the bootloader" in the same take (12.4 entry "The page names the
+bootloader, on `8adf6e80`"). The tester's driver switched the bench supply on (01:31:34, 12.0 V,
+0.2 A) and off (01:56:30; read back at 01:56:42: off, 0.0 V), and the WiCAN was then off USB.
+
+**Build.** Each image was built by the tester (ESP-IDF v5.4.2) in the clean worktree
+`gen-inhibit-tester-8adf6e80`, detached at `8adf6e80` (`runs/prod_8adf6e80/builds/`).
+
+| Image | `elf_sha256` | Code hash | Bytes | md5 |
+|---|---|---|---|---|
+| `_man`, the good image | `0f49a4a4...` | `46aa410d...` | 1,016,112 | `a9749b63...` |
+| `_flt`, the faulty image | `7576e2df...` | `0eb81047...` | 1,117,008 | `b5e2066c...` |
+| the prod build `0f49a4a4`, for comparison (12.3 entry "The prod build on `8adf6e80`") | `0f49a4a4...` | `46aa410d...` | 1,016,112 | -- |
+
+- **The code the rehearsal covers:** the good image is the prod build's image, `0f49a4a4`.
+  So this result is on the prod build itself. The faulty image is the rehearsal build
+  (fault injection compiled in, mask 0x01, WIFI_AP). It is not flight code.
+- **The WiCAN before control:** the prod image, loaded over USB at 01:31:37 for the 12.4 row.
+  Control's row "the device ran another image before the OTA" compares the page's
+  `elf_sha256`, so `_rxq` (`65d7298b...`) was loaded by `gi_ota.py` first (01:37:06-01:38:59,
+  "(c) TOOK").
+- **The bootloader at 0x0:** the `wican_v3` board's `bootloader.bin` at shared/main tag
+  `2026.12.12`, 19,088 B, sha256 `a2a167d2...`, the same file as the prod build's. The 12.4
+  row's last step wrote it at 01:35:15 and read it back at 01:36:02.
+- **Harness:** `ota_rollback_rehearsal.py` of `gen-inhibit/tester/boot-page-2026.12.13`
+  `3dd5161c` (on `8adf6e80`), from the clean detached worktree
+  `gen-inhibit-tester-tools-3dd5161c`; the shared core at shared/bench tag `2026.12.04.2`.
+- The X2 was held in its ROM loader and released after; it was not otherwise touched.
+
+**Result: PASS.** One call ran the eight phases (01:38:59-01:55:09). Its verify phase failed one
+row, and the phase was run again by itself, twice.
+
+| Phase | Result |
+|---|---|
+| images | PASS: the pair is the `_man` and `_flt` above, the same version in both. |
+| baseline | PASS: `_rxq` running, mode 0, not live, bus not ours. |
+| otadata | Read before control (01:39): sector 0 seq 1 VALID, sector 1 seq 2 VALID; boot ota_1. |
+| bootloader | RECORDED: the device's bootloader is this build's (19,088 B, `a2a167d2...`, log level error). The row "remainder to 0x8000 is erased" fails, as in the entries above; it is recorded, not judged. |
+| control | PASS. The device ran `65d7298b` before the OTA. POST 200 in 16 s; one boot (ROM banner at 19.63 s); the page names `0f49a4a4`, up past 75 s; after a reboot it still does, so the gate marked it valid. |
+| fault | PASS, 14 rows. POST 200 in 19 s. First boot at 21.64 s: the gate armed on `PENDING_VERIFY` in ota_1 (need 3, timeout 60,000 ms), and the `FAULT INJECT` line gave mask 0x01; HTTPD reported and WIFI_AP did not. Second boot at 82.09 s, **60.45 s later**, with no fault line. The page then named `0f49a4a4` again. |
+| restore | PASS. POST 200 in 17 s; one boot (ROM banner at 19.63 s, as in control); the page names `0f49a4a4`; the reboot passed and the page still names it. |
+| verify | 01:55:09, 0 s after the last phase record (01:55:09): FAIL, one row, "reading is >= 60 s after the last OTA (bring-up row 1.5b)". 01:55:38, 29 s after: the same row fails. **01:56:30, 82 s after: PASS:** the device answered, `0f49a4a4`, mode 0, not live, no latched abort. The other rows passed each time. |
+
+The tool measures the wait from the last phase record, which restore writes after its own
+reboot, so the 82 s understates the time since the last OTA. The two failed reads were made
+too early by the tester; the row did what it is for.
+
+Against 9.1's outcome, on `8adf6e80`: the `_flt` image named the missing bit (mask 0x01,
+with HTTPD reported); the WiCAN rolled back with no action from the bench, 60.45 s after
+the first boot; and it came up running the good image. The control shows that the gate
+marks a good image valid on the same unit. The rollback times on `7edc49af`, `b401a782`,
+`4b35842c` and `3d88d5c1` were 60.59 s, 60.49 s, 60.58 s and 60.56 s.
+
+**After the rehearsal:** the good image `0f49a4a4` runs, restored by OTA. The truck's bench
+prep (prod in both slots) is a separate job.
+
+**Credentials.** As in the entries above, `rollback_fault_console.log` holds the WiCAN's
+config.json with its credentials. It stays in the run folder, and nothing here quotes it. The
+driver's output withholds every line that names a credential; the phase records hold the
+WiCAN's MAC, from esptool, and stay in reverse-it.
+
+**Run files.** `runs/bootpage_b27_8adf6e80_20261213/b27/` (the phase records, the three verify
+records, the otadata and bootloader dumps), with the `_rxq` load and the driver in
+`runs/bootpage_b27_8adf6e80_20261213/` (README).
+
 > **Implementor self-test, not tester evidence.** Produced by the implementing session while it was testing its own work, before the tester role existed (user, 2026-10-07). It closes nothing and is expected to go stale; the tester replaces it with its own result.
 
 **Rollback rehearsal on the WiCAN itself, 2026-10-04, on `b492dee`.** Run by
@@ -5685,6 +5756,110 @@ the refusal proof), and shared/tools R17, R20, R21, R29 and R30.
   a copy of its record, the image ids), `build_checks/` (the driver and each
   tool's output), `emulated/` (the emulated run's console), `host/` (the
   host rerun), `harness/` (the suite's mutant run).
+
+**The prod build on `8adf6e80`, the build checks and the refusal proof --
+tester, 2026-12-13, `gen-inhibit/main` `8adf6e80`, shared/tools `2026.12.03`,
+shared/bench `2026.12.04.2`, every `vtrux/*` component at `2026.12.08.2`
+(`ce17d4bb`). Result: PASS.** The gen-inhibit reviewer's job 1 of 2026-12-13,
+after the merge of `boot_sha256` (spec 11; user Q74). `boot_sha256` is a layer
+C change (spec 12.3, "Three layers"), so no full bench run is made on this
+code: run 915f on `7edc49af` stands for the phase 1 night (the gen-inhibit
+reviewer, 2026-12-13). The bench row "the page names the bootloader" is a
+separate 12.4 entry. Sections: spec 12.3 item 3 (build-output checks, E3;
+prod builds; every build-time switch classified; the refusal proof), and
+shared/tools R17, R20, R21, R29 and R30.
+- **The prod build.** The `2026.12.03` tooling's release build
+  (`gen-inhibit/vtrux_tools.py release`) of `8adf6e80` in a clean detached
+  worktree (`gen-inhibit-tester-prod-8adf6e80`), madhouse-debian, ESP-IDF
+  v5.4.2, build.slice, with the real reverse-it folder: exit 0, 33 rows,
+  every row `[ ok ]`, the worktree clean at the start, after the reconfigure
+  and at the end. Its record:
+  `firmware/builds/gen-inhibit/0f49a4a48e98a68d6b87824ef1a2e161edbd5f45642883fbd55eed17c0cc5d89.json`.
+  Image hash `0f49a4a4...`, 1,016,112 bytes, code hash `46aa410d...`,
+  version `8adf6e80`. It is byte-identical to the bench `man` and `man2`
+  images (sha256 `37e53368...`), so the bench results on `_man` are results
+  on the prod image. Its bootloader (`bootloader/bootloader.bin`) is the
+  same file as `shared/boards/wican_v3/bootloader.bin` at tag `2026.12.12`
+  (sha256 `a2a167d2...`).
+- **The bench images.** Built at `8adf6e80` by `baseline_builds.py` in a
+  clean detached worktree (`gen-inhibit-tester-8adf6e80`), madhouse-debian,
+  ESP-IDF v5.4.2, build.slice, clean before and after. All 21 variants of
+  `vtrux_build.json` exit 0. Each image's version is `8adf6e80`:
+
+  | Variant | Image | Image hash | Code hash |
+  |---|---|---|---|
+  | `man`, `man2` | `wican-fw_obd_man.bin` | `0f49a4a4...` | `46aa410d...` |
+  | `rt` | `wican-fw_obd_man_rt.bin` | `2710a057...` | `92ee8f13...` |
+  | `rxq` | `wican-fw_obd_man.bin` | `65d7298b...` | `c8033051...` |
+  | `txabort` | `wican-fw_obd_man.bin` | `8b59533a...` | `c2c2fe92...` |
+  | `abortwin` | `wican-fw_obd_man.bin` | `f5dc10ec...` | `6be4e68d...` |
+  | `errtime` | `wican-fw_obd_man.bin` | `bebd6320...` | `17f03cdd...` |
+  | `flt` | `wican-fw_obd_man_flt.bin` | `7576e2df...` | `0eb81047...` |
+  | `autoarm` | `wican-fw_obd_auto.bin` | `c699affe...` | `49631e48...` |
+  | `autopassive` | `wican-fw_obd_auto.bin` | `da465c44...` | `28e48e32...` |
+  | `errtimeap` | `wican-fw_obd_auto.bin` | `1bed5ff6...` | `922bf712...` |
+  | `fmqtt` | `wican-fw_obd_man.bin` | `f9e0716a...` | `6ba46470...` |
+  | `felm` | `wican-fw_obd_man.bin` | `7d14694b...` | `05f657d0...` |
+  | `fmqttelm` | `wican-fw_obd_man.bin` | `7da633ec...` | `b397f1fb...` |
+  | `fautopid` | `wican-fw_obd_man.bin` | `0c69adfb...` | `588b96d4...` |
+  | `frealdash` | `wican-fw_obd_man.bin` | `b7118e65...` | `6e9f9b57...` |
+  | `fall` | `wican-fw_obd_man.bin` | `66e3aec0...` | `36add491...` |
+  | `fslcan` | `wican-fw_obd_man.bin` | `b85a72cc...` | `de42020b...` |
+  | `fstation` | `wican-fw_obd_man.bin` | `ff840c50...` | `fc831702...` |
+  | `s3probe` | `wican-fw_obd_man.bin` | `f339a844...` | `bf9847e4...` |
+  | `forcefb` | `wican-fw_obd_man.bin` | `bbde4fe5...` | `6cfa4ce4...` |
+
+- **Build checks on the prod build's folder: PASS.** Run in build.slice with
+  the system Python 3.13, harness `0c658aec`; the three worktrees (prod,
+  bench images, harness) clean before and after.
+  - `build_output.py` (`8adf6e80`'s own, `--records` the real
+    `firmware/builds/gen-inhibit/`): exit 0, 54 rows, every row `[ ok ]`, no
+    NO REF ("every check with a reference passed"). "every build-time switch
+    classified": 11 symbols tested, all listed (2 not a switch, 3 shipping
+    variant, 6 test-only); "no measurement instrument in the image": none of
+    the 4 instruments' markers; "no instrument symbols in the ELF": none of
+    the 13.
+  - `vtrux_checks` (`2026.12.03` checkout, `--build build`): `switches` PASS
+    R20, `pins` PASS R30, `board` PASS R21, `options` PASS R29; `scope
+    --release` PASS R17.
+- **The refusal proof (`refusal_pairs_runs.py --tree` on the 21 images,
+  `--sha 8adf6e80`): positive PASS; 22 of 22 negatives caught on their own
+  check.** `GI_INSTRUMENT_ERRTIME` ON fails "no measurement instrument in the
+  image", naming it.
+- **`build_checks_stock_mutants.py --tree` on the same images:** 20 of 20
+  killed by a check, 0 errors; the control passes.
+- **The host rerun on `8adf6e80`** (`host_dec.sh`, from the clean detached
+  harness worktree `gen-inhibit-tester-tools-3dd5161c`, build.slice; clean
+  before and after): `run_spec_shim.py --local --base 8adf6e80` VERDICT PASS
+  (`main/` tree `c564a531`, the same as `8adf6e80`'s; modified nothing),
+  `decide.txt` 53 RESULT lines PASS; `product_mutants.py --decide` 7 of 7
+  caught by a case, 0 errors; `--trip6ev` 10 of 10 caught by a case, 0
+  errors. The first rerun, on harness `e1237540`, gave the same except
+  `--trip6ev` 10 of 15: it took every implementor E mutant but E8, so it
+  also took E9-E13, the implementor's `boot_sha256` mutants of `8adf6e80`,
+  which no host case reads. `3dd5161c` takes trip 6's E1-E7 by name and
+  names the others as not run (`gen_inhibit_spec_shim/README.md`). The
+  can-fail of `boot_sha256` is the bench row's other bootloader.
+- **The emulated suite** on the same commit,
+  `gen-inhibit-emulated_20261213T012030_d666` (`runs/chain/`, 01:20:30-01:27:25,
+  build.slice, harness `e1237540`): H PASS (27 steps, 81 goldens passed, 0
+  failed), B15host PASS, C2scan PASS (4 of 4 steps); C1C7 and C3 NOT-RUN, as
+  the suite declares.
+- **Harness:** `gen-inhibit/tester/boot-page-2026.12.13` `e1237540` (the
+  emulated run) and `3dd5161c` (the host rerun), from clean detached
+  worktrees (can-tools `400eaaa7` and canre `ffbe0291` installed);
+  `e1237540..3dd5161c` changes only `product_mutants.py` and its README row.
+  The build checks: `0c658aec` (now in `gen-inhibit/main` `7678dbae`). The
+  harness's own test, `test_suite_gen_inhibit_mutants.py`, on `0c658aec`
+  (build.slice): 237 of 237 mutants killed by a check, 0 errors, the control
+  passing (`harness/tsg_mut_0c658aec.txt`). `suite_gen_inhibit.py` is the
+  same in `0c658aec`, `e1237540` and `3dd5161c`.
+- **Run files:** `runs/prod_8adf6e80/` (`README.md`; `SHA256SUMS`):
+  `builds/` (the driver, each variant's build log, the prod release log and
+  a copy of its record, the image ids), `build_checks/` (the driver and each
+  tool's output), `emulated/` (the emulated run's console), `host/` (the
+  host rerun, and the first one in `host/first_e1237540/`), `harness/` (the
+  suite's mutant run).
 
 ## 12.4 Required tests
 
@@ -13880,6 +14055,54 @@ now also reads the boot state over USB after each OTA cycle (the reviewer's answ
   2026-12-12 23:56): bench.slice 0.3 cores on average, 1.0 at most; CPU pressure (some) 0.3 %, 1.0 % at
   most; no memory or IO pressure in the slice; longest logger gap 5.0 s. No check failed on
   timing, so no check needed triage.
+
+**The page names the bootloader, on `8adf6e80` -- tester, 2026-12-13, madhouse-debian, the
+powerless-USB bench. Result: PASS, 3 of 3 steps.**
+Spec 12.4 row "the page names the bootloader" (spec 11, `boot_sha256`; user, Q74): on the bench,
+`boot_sha256` on the page equals the SHA-256 of the board's `bootloader.bin` and of the bytes read
+at `0x0` over USB, and it changes when another bootloader is written there. The gen-inhibit
+reviewer's job 2 on `gen-inhibit/main` `8adf6e80` (2026-12-13).
+- **Code.** The prod build of the 12.3 entry "The prod build on `8adf6e80`": `0f49a4a4...`, code
+  hash `46aa410d...`. It was loaded over USB at 01:31:37 (`ota_data_initial.bin` at `0xd000` and
+  the image at `0x10000`, the shared flasher: "2 writes verified"). Every page read below names
+  `elf_sha256` `0f49a4a4...`.
+- **The two bootloaders.**
+  - The board's: `shared/boards/wican_v3/bootloader.bin` at shared/main tag `2026.12.12`, 19,088
+    B, sha256 `a2a167d2...`. It is the same file as the `8adf6e80` prod build's bootloader (12.3
+    entry).
+  - The other one, the can-fail: the charge interposer's WiCAN jammer test image's bootloader
+    (`artifacts/wican_test_images/jammer/builds/286fd01b605032ea/bootloader.bin`), 13,632 B,
+    sha256 `383cbe0f...`.
+  - For each, the header gives the file's length, so the SHA-256 over the header's length is the
+    file's SHA-256 (`boot_judge_*.out`).
+- **Harness.** `wican_boot.py` (`ensure`, `read`) and `boot_page_check.py` (`page`, `judge`) of
+  `gen-inhibit/tester/boot-page-2026.12.13` `3dd5161c`, from the clean detached worktree
+  `gen-inhibit-tester-tools-3dd5161c`; the shared core at shared/bench tag `2026.12.04.2`. Their
+  tests and mutants are in the bench README's rows: `test_wican_boot.py` 44 checks, 27 of 27
+  mutants killed; `test_boot_page_check.py` 42 checks, 23 of 23 mutants killed.
+- **Bench.** A hand take of the bench lock (`bench_lock.py wait`, 01:31:25). The tester's driver
+  switched the bench supply on (01:31:34, 12.0 V, 0.2 A) and held the X2 in its ROM loader.
+  `esptool chip_id` gave an ESP32-C3 with the WiCAN's MAC in `bench-holder.md` and the settings.
+
+| Step | 0x0 before | Write (`ensure`) | Read at 0x0 over USB | Page `boot_sha256` | Page uptime, reset reason | Result |
+|---|---|---|---|---|---|---|
+| b1, the board's | -- | none | 19,088 B, `a2a167d2...` (01:32:34) | `a2a167d2...` (01:33:25) | 47.9 s, POWERON | ok |
+| o1, the other | the board's | 01:33:36: mismatch, written, the verify after it matched | 13,632 B, `383cbe0f...` (01:34:24) | `383cbe0f...` (01:35:15) | 48.3 s, POWERON | ok |
+| b2, the board's | the other | 01:35:15: mismatch, written, the verify after it matched | 19,088 B, `a2a167d2...` (01:36:02) | `a2a167d2...` (01:36:53) | 47.9 s, POWERON | ok |
+
+- **The judge** (`boot_page_check.py judge`, 01:36:54): PASS. Each step's read is that step's
+  file, and the page's value equals that file's SHA-256 over its header's length. The first step
+  is the board's, the later steps each have a write, and one step is the other's: the value
+  changed from `a2a167d2...` to `383cbe0f...` and back.
+- **Each page read is a new boot.** `ensure` and `read` each end with a watchdog reset out of
+  the ROM loader (`wican_rom.py` release), so each page read above is the first one of a new boot,
+  and the device computed the value again. Recorded, not judged: the page gave reset reason
+  `POWERON` after each of these resets.
+- **The bootloader after the row:** the board's (`a2a167d2...`), so B27 on `8adf6e80` (9.1) ran
+  on it.
+- **Run files.** `runs/bootpage_b27_8adf6e80_20261213/` (README): the `boot_read_*`,
+  `boot_ensure_*` and `bpage_*` records, `boot_ledger.jsonl`, `boot_judge_*.json` and `.out`, the
+  USB load, and the driver.
 
 ## 13 Known not to be implemented
 

@@ -9,7 +9,7 @@ the bootloader of the last load that wrote there. From 2026-12-08 13:09 to 2026-
 that was the charge interposer's WiCAN jammer test image's. On it a new image boots in state
 NEW, never PENDING_VERIFY, and is never rolled back (B27 try 1 on 7edc49af, 2026-12-12).
 
-    python3.13 -B wican_boot.py check|ensure --built <bootloader.bin> --out <record.json> [--usb-wait S]
+    python3.13 -B wican_boot.py check|ensure|read --built <bootloader.bin> --out <record.json> [--usb-wait S]
     python3.13 -B wican_boot.py otadata --out <record.json> [--usb-wait S]
 
   check    VERIFY: esptool verify_flash of --built at 0x0 (on-chip digest). Nothing written.
@@ -20,7 +20,11 @@ NEW, never PENDING_VERIFY, and is never rolled back (B27 try 1 on 7edc49af, 2026
            the otadata partition (0xd000, 0x2000 bytes) to <out>_otadata.bin, and record both
            entries and the one the bootloader runs, with its state (parse_otadata). No --built.
            Exit 0 when the read gave a running entry, whatever its state: the caller judges it.
-  All three end with wican_rom.py's release (its watchdog reset): VERIFY and WRITE reset the WiCAN
+  read     (added 2026-12-13 for the 12.4 row "the page names the bootloader": "the bytes read
+           at 0x0 over USB") READ 0x0 over --built's length to <out>_boot.bin, and record the
+           bytes' SHA-256 and whether they are --built's. Nothing written. Exit 0 when the read
+           gave that many bytes, whether or not they are --built's: the caller judges it.
+  All four end with wican_rom.py's release (its watchdog reset): VERIFY and WRITE reset the WiCAN
   into its ROM loader and leave it there (--after no_reset), and its application runs only
   after the release.
 
@@ -35,7 +39,7 @@ outcome but a usage error.
 Exit 0: the bootloader at 0x0 is --built's (ensure: after a write if it was not), and the
 release passed. 1: it is not (check), or the write or the verify after it failed (ensure), or
 the release failed; for otadata, the read failed or gave no running entry, or the release
-failed. 2: refused, nothing sent: --built not usable, esptool not usable, the
+failed; for read, the read failed or gave another length, or the release failed. 2: refused, nothing sent: --built not usable, esptool not usable, the
 WiCAN not on USB or several devices matching, or the verify could not read the chip.
 
 Tested by test_wican_boot.py against the stand-in esptool (_fake_esptool.py: its
@@ -165,8 +169,29 @@ def run_otadata(rec, argv, port, out_bin, environ, release):
                    % (r["sector"], r["ota_seq"], r["slot"], r["state_name"]))
 
 
+def run_read(rec, argv, port, facts, out_bin, environ, release):
+    """The read op, once the port is known: 0x0 over --built's length into out_bin."""
+    rec["dump"] = os.path.basename(out_bin)
+    n = facts["bytes"]
+    c = WR.call(argv, port, ["--before", "default_reset", "--after", "no_reset", "read_flash", OFFSET,
+                             "0x%x" % n, out_bin], environ, CALL_TIMEOUT_S)
+    rec["calls"].append(dict(c, what="read 0x0"))
+    rec["chip"] = chip_in(c)
+    try:
+        blob = open(out_bin, "rb").read() if c["rc"] == 0 else b""
+    except OSError:
+        blob = b""
+    if len(blob) != n:
+        return release(1, "the read of 0x0 failed (esptool exit %s, %d of %d bytes)" % (c["rc"], len(blob), n))
+    sha = hashlib.sha256(blob).hexdigest()
+    rec["read"] = {"bytes": len(blob), "sha256": sha, "is_built": sha == facts["sha256"]}
+    return release(0, "read 0x0 over %d B: sha256 %s, %s --built's (sha256 %s)"
+                   % (n, sha[:8], "the same as" if sha == facts["sha256"] else "NOT", facts["sha256"][:8]))
+
+
 def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bin=None):
-    """(exit, record) of check, ensure or otadata (out_bin: where otadata's read goes)."""
+    """(exit, record) of check, ensure, otadata or read (out_bin: where the otadata or read
+    op's bytes go)."""
     environ = os.environ if environ is None else environ
     rec = {"tool": "wican_boot.py", "op": op, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "calls": [],
            "offset": OFFSET, "before": None, "written": None, "after": None, "release": None}
@@ -183,6 +208,8 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
         rec["built"] = facts
         if facts is None:
             return done(2, "refused, nothing sent to the WiCAN: %s" % why)
+        if op == "read" and not out_bin:
+            return done(2, "refused, nothing sent: no file for the read")
     try:
         rec["esptool"] = GE.checked(environ)
         if not wait_usb(environ, sleep, usb_wait_s):
@@ -204,6 +231,8 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
 
     if op == "otadata":
         return run_otadata(rec, argv, port, out_bin, environ, release)
+    if op == "read":
+        return run_read(rec, argv, port, facts, out_bin, environ, release)
     first = WR.call(argv, port, VERIFY + [OFFSET, facts["path"]], environ, CALL_TIMEOUT_S)
     rec["calls"].append(dict(first, what="verify"))
     rec["chip"] = chip_in(first)
@@ -234,8 +263,8 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("op", choices=["check", "ensure", "otadata"])
-    ap.add_argument("--built", help="the build's bootloader.bin (check and ensure)")
+    ap.add_argument("op", choices=["check", "ensure", "otadata", "read"])
+    ap.add_argument("--built", help="a bootloader.bin (check, ensure and read)")
     ap.add_argument("--out", required=True, help="the record (JSON); refused if it exists")
     ap.add_argument("--usb-wait", type=float, default=USB_WAIT_S,
                     help="seconds to wait for the WiCAN on USB (default %(default)s)")
@@ -246,8 +275,9 @@ def main(argv=None):
     if a.op != "otadata" and not a.built:
         print("refused: %s needs --built" % a.op)
         return 2
-    out_bin = (a.out[:-len(".json")] if a.out.endswith(".json") else a.out) + "_otadata.bin"
-    code, rec = run(a.op, a.built, usb_wait_s=a.usb_wait, out_bin=out_bin if a.op == "otadata" else None)
+    stem = a.out[:-len(".json")] if a.out.endswith(".json") else a.out
+    out_bin = {"otadata": stem + "_otadata.bin", "read": stem + "_boot.bin"}.get(a.op)
+    code, rec = run(a.op, a.built, usb_wait_s=a.usb_wait, out_bin=out_bin)
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(rec, f, indent=1, sort_keys=True)
     for c in rec["calls"]:
