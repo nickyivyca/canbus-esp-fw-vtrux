@@ -6,6 +6,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --fixbatch [--only X1] [--keep]
     python3.13 -B product_mutants.py --trip6ev [--only E1] [--keep]    (2026-12-11, trip6ev_test.c)
     python3.13 -B product_mutants.py --decide [--only X9] [--keep]     (2026-12-12, decide_test.c)
+    python3.13 -B product_mutants.py --bootsha [--only X15] [--keep]   (2026-12-13, boot_sha_test.c)
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
 F5, F3 and F4 rows) instead: the implementor's G6 and G7 (spec 7 condition 10's two
@@ -85,8 +86,8 @@ AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one
 # matches the 200 us define, and X8 puts back the old 1 ms (ev_storm_n: 3 events for 12; ev_edge:
 # W + 1 us apart is still one event).
 # The implementor's trip 6 mutants by name (2026-12-13): the E prefix is not trip 6's alone (E8 is
-# --decide's; E9-E13, with boot_sha256 at gen-inhibit/main 8adf6e80, are the page's, and no host case
-# reads that field: its can-fail is the bench row's other bootloader). A listed name missing from the
+# --decide's; E9-E13, with boot_sha256 at gen-inhibit/main 8adf6e80, are the page's: --bootsha's from
+# 2026-12-13, and the bench row's other bootloader before that). A listed name missing from the
 # table is an error; every other E mutant is named in the output as not run here.
 TRIP6_IMPL = ("E1_window_chained", "E2_no_first_frame_gate", "E3_gate_kept_at_start", "E4_error_before_frame",
               "E5_window_strict", "E6_raw_count_to_core", "E7_ctr_jump_after_stale")
@@ -128,6 +129,21 @@ DECIDE_TESTER_MUT = {
     # the page's decide is rx_gap's histogram (dec_observe, dec_respond)
     "X14_page_decide_is_rx_gap": ("firmware/main/gen_inhibit.c", [(
         'hist_json(&st->decide, "decide"', 'hist_json(&st->rx_gap, "decide"')]),
+}
+# --bootsha (2026-12-13, spec 11's boot_sha256 null rule, user, Q85; the reviewer's answer of
+# 2026-12-13, Q2): the can-fail of boot_sha_test.c. The implementor's E9-E13 (boot_sha256 at
+# gen-inhibit/main 8adf6e80) by name, and the tester's X15-X16 against the shipped gen_inhibit.c of
+# 7ea77353: each makes a failure give a hash on the page instead of null.
+BOOTSHA_IMPL = ("E9_boot_sha_every_page", "E10_boot_sha_app_digest", "E11_boot_sha_whole_region",
+                "E12_boot_sha_at_init", "E13_boot_sha_retried")
+BOOTSHA_TESTER_MUT = {
+    # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
+    "X15_boot_sha_read_err_ignored": ("firmware/main/gen_inhibit.c", [(
+        "PART_TYPE_DATA, sha) != ESP_OK)", "PART_TYPE_DATA, sha) != ESP_OK && 0)")]),
+    # a header that does not parse falls back to the whole region (bs_header)
+    "X16_boot_sha_header_err_whole_region": ("firmware/main/gen_inhibit.c", [(
+        "    if (esp_image_get_metadata(&region, &md) != ESP_OK\n",
+        "    if (esp_image_get_metadata(&region, &md) != ESP_OK && (md.image_len = region.size, 0)\n")]),
 }
 
 
@@ -214,7 +230,16 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--decide" in argv:
+    if "--bootsha" in argv:
+        impl, skipped = t_mutants(prefix="E")
+        muts = {k: v for k, v in impl.items() if k in BOOTSHA_IMPL}
+        gone = [k for k in BOOTSHA_IMPL if k not in impl]
+        if gone:
+            print("ERROR    boot_sha256 mutants not in the implementor's table: %s; nothing run" % ", ".join(gone))
+            return 1
+        muts.update(BOOTSHA_TESTER_MUT)
+        test, builds = "boot_sha_test.c", [""]
+    elif "--decide" in argv:
         impl, skipped = t_mutants(prefix="E")
         muts = {k: v for k, v in impl.items() if k in DECIDE_IMPL}
         muts.update(DECIDE_TESTER_MUT)

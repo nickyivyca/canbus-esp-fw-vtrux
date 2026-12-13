@@ -282,6 +282,7 @@ WICAN_BUILDS = {   # image name -> its variant (firmware/vtrux_build.json), buil
     # no wican_man2 since 2026-10-25: reproducible builds (step 0b) make it byte-identical to wican_man
     "wican_man": "man", "wican_rt": "rt", "wican_txabort": "txabort",
     "wican_abortwin": "abortwin", "wican_rxq": "rxq",
+    "wican_forceinh": "forceinh",   # spec 6.5's force-inhibit test build (2026-12-13)
     "wican_autoarm": "autoarm",     # boots armed in INHIBIT: in IDLE_UNSAFE (2026-11-30)
 }
 SHA_RX = re.compile(r"^[0-9a-f]{64}$")
@@ -1181,13 +1182,17 @@ def suite(settings):
             chk("F5unacked", "baseline_b_hand.sh", ["F5"], None, ["F5_unacked_bench.txt"], 1800, "wican_txabort")]),
         Group("abortwin", needs_lock=True, image=["wican_abortwin", "x2_app"], checks=[
             otag("abortwin", "abortwin", None, ["B19_present_abortwin.txt"], "wican_abortwin")]),
+        # B19 present on spec 6.5's forceinh build (gen-inhibit reviewer, 2026-12-13, Q1); judged in B19present
+        Group("forceinh", needs_lock=True, image=["wican_forceinh", "x2_app"], checks=[
+            otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh")]),
         Group("rxq", needs_lock=True, image=["wican_rxq", "x2_app"], checks=[
             otag("B26", "rxq", judged("B26"), ["B26_rxq_idle_a.txt", "B26_rxq_idle_b.txt", "B26_rxq_loaded.txt",
                                                "B19_present_rxq.txt"], "wican_rxq"),
             # B17b on rxq after B26 (reviewer, 2026-10-25): an OTA to a different binary, then the page names
             # it; until then on _man2, which reproducible builds made identical to _man.
             otag("B17b", "rxq_page", judged("B17b"), ["B17_spec11_page_%s_rxq.txt" % C], "wican_rxq"),
-            desk("B19present", "B19present", ["rt/B12", "txabort/B23", "abortwin/abortwin", "rxq/B26"],
+            desk("B19present", "B19present", ["rt/B12", "txabort/B23", "abortwin/abortwin", "rxq/B26",
+                                              "forceinh/forceinh"],
                  judged("B19present"), [])]),
         Group("prod", needs_lock=True, image=["wican_prod", "x2_app"], checks=[
             otag("B19absent", "prod prod_rxq30", judged("B19absent", "B19page"),

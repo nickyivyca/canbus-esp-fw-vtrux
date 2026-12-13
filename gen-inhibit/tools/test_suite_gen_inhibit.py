@@ -21,6 +21,7 @@ import contextlib
 import io
 import json
 import os
+import re
 import shlex
 import shutil
 import sys
@@ -430,7 +431,28 @@ def test_suites(settings, shas):
     check("bench: B17b is the OTA group's rxq_page step, its file _rxq",
           b17b and b17b[0][1].argv[-1] == "rxq_page" and any("_rxq.txt" in o for o in b17b[0][1].outputs),
           b17b and (b17b[0][1].argv, b17b[0][1].outputs))
+    # B19 for spec 6.5's force-inhibit (gen-inhibit reviewer, 2026-12-13, Q1): a forceinh group whose one
+    # check is the OTA group's forceinh step, before rxq, and its file copied in by the desk B19present
+    gnames = [g.name for g in bench.groups]
+    fgrp = [g for g in bench.groups if g.name == "forceinh"]
+    fchk = fgrp[0].checks if fgrp else []
+    check("bench: a forceinh group on wican_forceinh, before rxq, its one check the OTA group's forceinh step",
+          SG.WICAN_BUILDS.get("wican_forceinh") == "forceinh" and len(fgrp) == 1
+          and fgrp[0].image[0] == "wican_forceinh" and "rxq" in gnames
+          and gnames.index("forceinh") < gnames.index("rxq") and len(fchk) == 1
+          and fchk[0].argv[-1] == "forceinh" and "B19_present_forceinh.txt" in fchk[0].outputs,
+          (gnames, fgrp and (fgrp[0].image, [(c.id, c.argv, c.outputs) for c in fchk])))
+    b19p = [c for g in bench.groups for c in g.checks if c.id == "B19present"]
+    check("bench: the desk B19present copies five, forceinh's last",
+          len(b19p) == 1 and len(b19p[0].argv) == 8 and b19p[0].argv[-1] == "{run_dir}/forceinh/forceinh",
+          b19p and b19p[0].argv)
     otag_sh = open(os.path.join(HERE, "bench", "baseline_b_otagroup.sh"), encoding="utf-8").read()
+    check("baseline_b_otagroup.sh: a forceinh step (present GI_FORCE_INHIBIT) in the default list; prod's absent "
+          "run takes GI_FORCE_INHIBIT and GI_INSTRUMENT_ERRTIME before the rollback probe",
+          "\n    forceinh)" in otag_sh and "inert forceinh present --switch GI_FORCE_INHIBIT\n" in otag_sh
+          and "abortwin forceinh rxq" in otag_sh
+          and re.search(r"inert prod absent [^\n]*\\\n[^\n]*--switch GI_FORCE_INHIBIT --switch GI_INSTRUMENT_ERRTIME"
+                        r" \\\n\s*--switch OTA_HEALTH_FAULT_INJECT\n", otag_sh) is not None, "")
     hand_sh = open(os.path.join(HERE, "bench", "baseline_b_hand.sh"), encoding="utf-8").read()
     check("baseline_b_otagroup.sh: rxq_page checks rxq against man; the prod page's other is rxq; no man2 step",
           '--image "$(img rxq)" --other "$(img man)"' in otag_sh and '--other "$(img rxq)"' in otag_sh

@@ -181,6 +181,12 @@ MUTANTS = [
      'Image(name, "ota", {"bin": b, "retry": OTA_RETRY}, elf_sha256_of_bin(b)[:8], board="wican")'),
     ("B8 is judged nowhere", 'judged("B5", "B6", "B7", "B8")', 'judged("B5", "B6", "B7")'),
     ("B19page is judged nowhere", 'judged("B19absent", "B19page")', 'judged("B19absent")'),
+    # B19 for spec 6.5's force-inhibit (2026-12-13, reviewer Q1)
+    ("the forceinh group on the abortwin image", 'Group("forceinh", needs_lock=True, image=["wican_forceinh",',
+     'Group("forceinh", needs_lock=True, image=["wican_abortwin",'),
+    ("no forceinh image", '    "wican_forceinh": "forceinh",', '    "wican_forceinh_": "forceinh",'),
+    ("B19present does not copy forceinh's file", '"rxq/B26",\n                                              "forceinh/forceinh"],',
+     '"rxq/B26"],'),
     ("B27 is dropped instead of skipped", 'Check(id="B27", argv=["true"], skip=B27_SKIP)', 'Check(id="B27", argv=["true"])'),
     ("a bench group does not hold the lock", 'Group("prod", needs_lock=True,', 'Group("prod",'),
     # B17b on rxq (reviewer, 2026-10-25: reproducible builds made _man2 = _man)

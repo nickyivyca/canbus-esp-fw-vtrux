@@ -48,6 +48,15 @@
  *                  latches, would-be live stays.
  *   fi_passive_off as fi_passive with no force request: m_mode latches (the control that
  *                  shows the PASSIVE case reaches the release).
+ *   fi_trip4       "a miss still stands down" (12.4 row, user, 2026-12-13, ef07d179): force
+ *                  on, live through shift 4, then GENE_RotSpd 1000 rpm: trip 4 latches
+ *                  300-400 ms after the first such 0x054, live ends, no device 0x051 after,
+ *                  0x7F8 diag_abort_reason 5.
+ *   fi_trip1       the same with 0x617 B7 = 0xCA: trip 1 latches, live ends, no device 0x051
+ *                  after, 0x7F8 diag_abort_reason 2.
+ *   fi_passive_trip4 the PASSIVE case of a miss (b91e4a22, user, 2026-12-13): force on,
+ *                  would-be live through shift 4 (would_tx rising), then GENE_RotSpd 1000 rpm:
+ *                  trip 4 latches 300-400 ms after, and would_tx stops at the latch.
  * The plain build:
  *   fi_absent      the page has no force_inhibit key, at boot and live in INHIBIT.
  *
@@ -153,22 +162,35 @@ static void feed(uint32_t id, const uint8_t *d, uint8_t dlc, int64_t us)
     if (ft_rx_pending() > 0 && ft_in_receive()) ft_run(0);
 }
 
-static void round_of(bool key, int shift, int soc)
+/* One round with the 0x617 fault byte and, when rpm >= 0, a 0x054 carrying GENE_RotSpd
+ * (B0-B1 little-endian, raw = rpm + 32767; the published powertrain DBC, BO_ 84, 5 bytes). */
+static void round_ex(bool key, int shift, int soc, uint8_t flt_b7, int rpm)
 {
     const int64_t us = 1500;
     uint8_t k[8] = { key ? 0x10 : 0x00 };
     uint8_t s[8] = { (uint8_t)((soc >> 6) & 0xFF), (uint8_t)((soc & 0x3F) << 2) };
     uint8_t sh[8] = { 0, 0, 0, 0, 0, 0, (uint8_t)(shift << 4) };
+    uint8_t f[8];
     uint8_t cmd[6];
+    memcpy(f, FLT, sizeof f);
+    f[7] = flt_b7;
     feed(0x592, k, 8, us);
     feed(0x440, CONT, 8, us);
     feed(0x411, s, 8, us);
-    feed(0x617, FLT, 8, us);
+    feed(0x617, f, 8, us);
     feed(0x639, sh, 8, us);
+    if (rpm >= 0)
+    {
+        const unsigned raw = (unsigned)(rpm + 32767);
+        uint8_t g[5] = { (uint8_t)(raw & 0xFF), (uint8_t)(raw >> 8), 0, 0, 0 };
+        feed(0x054, g, 5, us);
+    }
     memcpy(cmd, VCM, sizeof(cmd));
     cmd[5] = (uint8_t)(g_ctr++ & 0x0F);
     feed(0x051, cmd, 6, us);
 }
+
+static void round_of(bool key, int shift, int soc) { round_ex(key, shift, soc, FLT[7], -1); }
 
 /* What a stretch of rounds showed, read from the page after every round. */
 typedef struct
@@ -212,20 +234,25 @@ static stretch_t stretch(int64_t us, bool key, int shift, int soc)
     return s;
 }
 
-/* The last 0x7F1 the device completed in [a, b): its bytes, or false. */
-__attribute__((unused)) static bool last_7f1(int64_t a, int64_t b, uint8_t out[8])
+/* The last frame `id` the device completed in [a, b): its bytes, or false. */
+__attribute__((unused)) static bool last_frame(uint32_t id, int64_t a, int64_t b, uint8_t out[8])
 {
     bool got = false;
     for (int i = 0; i < ft_wire_count(); i++)
     {
         const ft_frame_t *f = ft_wire(i);
-        if (f->id == 0x7F1 && f->t_done >= a && f->t_done < b && f->dlc == 8)
+        if (f->id == id && !f->foreign && f->t_done >= a && f->t_done < b && f->dlc == 8)
         {
             memcpy(out, f->data, 8);
             got = true;
         }
     }
     return got;
+}
+
+__attribute__((unused)) static bool last_7f1(int64_t a, int64_t b, uint8_t out[8])
+{
+    return last_frame(0x7F1, a, b, out);
 }
 
 static void setup(void)
@@ -486,6 +513,134 @@ static void fi_passive_case(const char *cs, bool with_force)
     teardown();
 }
 
+/* "A miss still stands down" (12.4 row, user, 2026-12-13; gen-inhibit/main ef07d179): force
+ * on, live in Drive, 1 s of shift 4 held live by force (setup), then shift 4 with the engine
+ * turning (trip 4: GENE_RotSpd 1000 rpm on 0x054 every round) or a VCM fault (trip 1: 0x617
+ * B7 = 0xCA). Spec 7: each trip ends live and latches (abort_latched, section 7 decision 1);
+ * the device's 0x051 stops; 0x7F8 B0 diag_abort_reason reads 5 (engine turning) or 2 (VCM
+ * fault), the schema doc's table. Trip 4 is debounced: not before 0.3 s of >= 300 rpm, and
+ * here by 0.4 s (one 0x051 gap of slack on the host's 10.5 ms rounds). */
+#define TRIP4_RPM      1000
+#define TRIP4_HOLD_US  (300 * MS)
+#define TRIP4_LATE_US  (400 * MS)
+
+static bool is_latched(const char *p) { return strstr(p, "\"abort_latched\":true") != NULL; }
+
+/* The page's would_tx, the PASSIVE would-transmit count (spec 11; 0x7F8 diag_would_tx); -1 absent. */
+static long would_tx(const char *p)
+{
+    const char *q = strstr(p, "\"would_tx\":");
+    return q ? strtol(q + strlen("\"would_tx\":"), NULL, 10) : -1;
+}
+
+/* PASSIVE (b91e4a22, user, 2026-12-13): force on, would-be live through shift 4, then
+ * GENE_RotSpd 1000 rpm: trip 4 latches (would-be live ends), and the would-transmit count
+ * stops at the latch: it rose over the shift 4 hold (the control), and it reads the same
+ * from the first latched read to the end. */
+static void fi_passive_trip4(const char *cs)
+{
+    char d[300];
+    setup();
+    if (force(cs, true) && arm_live(cs, GEN_INHIBIT_PASSIVE))
+    {
+        const long w0 = would_tx(page());
+        stretch_t s = stretch(1000 * MS, true, SHIFT_M, SOC_OK);
+        const long w1 = would_tx(page());
+        if (s.m_mode || s.live != s.reads || s.reads == 0 || w0 < 0 || w1 <= w0)
+        {
+            snprintf(d, sizeof d, "force did not hold PASSIVE would-be live through shift 4, or would_tx did not rise "
+                     "(m_mode on %d, would-be live on %d of %d reads; would_tx %ld -> %ld)", s.m_mode, s.live, s.reads,
+                     w0, w1);
+            result(cs, "setup", "VOID", d);
+            teardown();
+            return;
+        }
+        const int64_t t_first = ft_now();
+        int64_t t_latch = -1;
+        long w_latch = -1;
+        while (ft_now() < t_first + 1500 * MS)
+        {
+            round_ex(true, SHIFT_M, SOC_OK, FLT[7], TRIP4_RPM);
+            const char *p = page();
+            if (t_latch < 0 && is_latched(p)) { t_latch = ft_now(); w_latch = would_tx(p); }
+        }
+        const char *p = page();
+        const long w_end = would_tx(p);
+        snprintf(d, sizeof d, "PASSIVE, force on, shift 4, GENE_RotSpd %d rpm: abort_latched %d, would-be live %d, "
+                 "first latched read at +%lld ms (want 1, 0, 300-400 ms)", TRIP4_RPM, is_latched(p), is_live(p),
+                 t_latch < 0 ? -1LL : (long long)((t_latch - t_first) / MS));
+        judge(cs, "latches", is_latched(p) && !is_live(p) && t_latch >= 0 && t_latch - t_first >= TRIP4_HOLD_US &&
+              t_latch - t_first <= TRIP4_LATE_US, d);
+        snprintf(d, sizeof d, "would_tx %ld over the shift 4 hold, %ld at the first latched read, %ld 1.5 s after the "
+                 "first 0x054 (want the last two equal)", w1, w_latch, w_end);
+        judge(cs, "would_tx_stops", t_latch >= 0 && w_latch >= w1 && w_end == w_latch, d);
+    }
+    teardown();
+}
+
+static void fi_trip_case(const char *cs, int trip)
+{
+    char d[300];
+    setup();
+    if (force(cs, true) && arm_live(cs, GEN_INHIBIT_INHIBIT))
+    {
+        stretch_t s = stretch(1000 * MS, true, SHIFT_M, SOC_OK);
+        if (s.m_mode || s.live != s.reads || s.reads == 0)
+        {
+            snprintf(d, sizeof d, "force did not hold the inhibit live through shift 4 (m_mode on %d, live on %d of "
+                     "%d reads)", s.m_mode, s.live, s.reads);
+            result(cs, "setup", "VOID", d);
+            teardown();
+            return;
+        }
+        const int64_t t_first = ft_now();
+        int64_t t_latch = -1, t_last_live = -1;
+        while (ft_now() < t_first + 1500 * MS)
+        {
+            if (trip == 4) round_ex(true, SHIFT_M, SOC_OK, FLT[7], TRIP4_RPM);
+            else round_ex(true, SHIFT_M, SOC_OK, 0xCA, -1);
+            const char *p = page();
+            if (is_live(p)) t_last_live = ft_now();
+            if (t_latch < 0 && is_latched(p)) t_latch = ft_now();
+        }
+        const int64_t t_end = ft_now();
+        const char *p = page();
+        snprintf(d, sizeof d, "force on, shift 4, %s: abort_latched %d, live %d, disable_reason \"%s\" at %lld ms "
+                 "(want 1, 0, none: a section 7 latch, not a release)", trip == 4 ? "GENE_RotSpd 1000 rpm" :
+                 "0x617 B7 0xCA", is_latched(p), is_live(p), reason(p), (long long)((t_end - t_first) / MS));
+        judge(cs, "latches", is_latched(p) && !is_live(p) && strcmp(reason(p), "m_mode") != 0, d);
+        if (t_latch >= 0)
+        {
+            const int after = wire_051_between(t_latch, t_end + 1);
+            snprintf(d, sizeof d, "device 0x051 after the page first read abort_latched (+%lld ms): %d (want 0)",
+                     (long long)((t_latch - t_first) / MS), after);
+            judge(cs, "tx_stops", after == 0, d);
+            if (trip == 4)
+            {
+                const int64_t dt = t_latch - t_first;
+                snprintf(d, sizeof d, "latched %lld ms after the first 0x054 at %d rpm; live last read at +%lld ms "
+                         "(want 300-400 ms: sustained 0.3 s, then the next round)", (long long)(dt / MS), TRIP4_RPM,
+                         (long long)((t_last_live - t_first) / MS));
+                judge(cs, "debounce", dt >= TRIP4_HOLD_US && dt <= TRIP4_LATE_US, d);
+            }
+            uint8_t b[8];
+            /* 0x7F8 is one of five diag pages at 240 ms each: one every 1.2 s (spec 10) */
+            if (!last_frame(0x7F8, t_latch, t_end + 1, b))
+                result(cs, "diag", "VOID", "no 0x7F8 from the device after the latch");
+            else
+            {
+                const int want = trip == 4 ? 5 : 2;
+                snprintf(d, sizeof d, "last 0x7F8 after the latch: diag_abort_reason %d (want %d)", b[0], want);
+                judge(cs, "diag", b[0] == want, d);
+            }
+        }
+    }
+    teardown();
+}
+
+static void fi_trip4(const char *cs) { fi_trip_case(cs, 4); }
+static void fi_trip1(const char *cs) { fi_trip_case(cs, 1); }
+
 static void fi_passive(const char *cs) { fi_passive_case(cs, true); }
 static void fi_passive_off(const char *cs) { fi_passive_case(cs, false); }
 
@@ -520,6 +675,9 @@ static const case_t CASES[] = {
     { "fi_latched", fi_latched },
     { "fi_passive", fi_passive },
     { "fi_passive_off", fi_passive_off },
+    { "fi_trip4", fi_trip4 },
+    { "fi_trip1", fi_trip1 },
+    { "fi_passive_trip4", fi_passive_trip4 },
 #else
     { "fi_absent", fi_absent },
 #endif
