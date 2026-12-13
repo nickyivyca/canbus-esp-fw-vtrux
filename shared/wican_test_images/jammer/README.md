@@ -135,7 +135,9 @@ byte-identical to the table the bench's Pro carried as delivered (its
 settings partitions are `nvs` and `storage`, FAT). It has no file system,
 no NVS, no OTA writes and no core dump. `wican_image.json` forbids the symbols that
 would mount `storage`, open NVS or write or erase flash, and the image tools
-check the ELF for them. Flashing it writes the bootloader, the partition
+check the ELF for them. Flashing it writes the board's bootloader from
+`shared/boards` at `0x0`, not the build's own (SPEC W9; `shared/boards` B8,
+B10; from tag `2026.12.13.2`), the partition
 table, `ota_data_initial.bin` at `otadata` (so `ota_0` boots) and the app
 at `ota_0`, and never `nvs` or `storage` (the image tools, SPEC W9).
 
