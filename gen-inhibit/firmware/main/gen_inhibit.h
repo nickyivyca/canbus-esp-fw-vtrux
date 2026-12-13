@@ -135,6 +135,18 @@ esp_err_t gen_inhibit_post_mode(gen_inhibit_mode_t mode, uint32_t offset_us,
                                 uint32_t *ticket);
 esp_err_t gen_inhibit_await_mode(uint32_t ticket);
 
+#if GI_FORCE_INHIBIT
+/*
+ * Spec 6.5, force-inhibit, in the forceinh test build only: turn it on or
+ * off. Posted to the worker through the same one slot as a mode change, and
+ * applied by it between frames (spec 3), so the same 1 s bound and the same
+ * results apply: ESP_OK, ESP_ERR_TIMEOUT or ESP_ERR_NOT_FINISHED, and
+ * ESP_ERR_INVALID_STATE from the worker itself. It changes no mode and
+ * touches no driver.
+ */
+esp_err_t gen_inhibit_set_force(bool on);
+#endif
+
 /* True while this component owns the TWAI receive path, so wican-fw's
  * can_rx_task can stand down rather than race us for frames: the worker is
  * ARMED or UPDATING (spec 8.1), or the core is in a non-OFF mode. */

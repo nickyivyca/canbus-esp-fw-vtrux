@@ -13,6 +13,7 @@
     "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
     "autopassive": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_PASSIVE"},
     "errtimeap": {"GI_INSTRUMENT_ERRTIME": "1", "GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_PASSIVE"},
+    "forceinh": {"GI_FORCE_INHIBIT": "1"},
     "fmqtt": {"WICAN_FEATURE_MQTT": "ON"},
     "felm": {"WICAN_FEATURE_ELM327": "ON"},
     "fmqttelm": {"WICAN_FEATURE_MQTT": "ON", "WICAN_FEATURE_ELM327": "ON"},

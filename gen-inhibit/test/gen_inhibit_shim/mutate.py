@@ -75,6 +75,9 @@ exact defect it was written to catch.
   E9-E13 spec 11's boot_sha256 (user, 2026-12-12, Q74): read on every page,
       the appended digest, the whole region, at init, retried after a
       failure. Case 83 kills them
+  E14-E24 spec 6.5's force-inhibit (user, 2026-12-13, Q87 to Q91, and "a
+      miss still stands down"): see their entries. Cases 85-92 kill them, in
+      shim_test_forceinh, which score() runs after shim_test
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -168,6 +171,14 @@ COPY = """    twai_message_t tx = { 0 };
     memcpy(tx.data, f->data, 8);"""
 
 PREFIX = "\n    "
+
+
+def _IF_FORCE(on, off=""):
+    """Mutant text that names gi_state_t.force_inhibit, which exists only with
+    GI_FORCE_INHIBIT (spec 6.5): `on` in that build, `off` in every other, so
+    shim_test still builds and the mutant is judged by shim_test_forceinh."""
+    return "#if GI_FORCE_INHIBIT\n" + on + ("#else\n" + off if off else "") + "#endif\n"
+
 
 MUT = {
  "M2_no_diag_deferral": ("firmware/main/gen_inhibit_core.c", [(
@@ -474,6 +485,54 @@ MUT = {
   "    s_boot_sha_ok   = false;\n    boot_sha256_once();\n")]),
  "E13_boot_sha_retried": ("firmware/main/gen_inhibit.c", [(
   "    s_boot_sha_read = true;\n", "")]),
+ # Spec 6.5's force-inhibit (user, 2026-12-13, Q87 to Q91), cases 85-92 in
+ # shim_test_forceinh. E14 M mode releases anyway; E15 a key-on leaves it on;
+ # E16 a key-on turns it off only when it lifts a latch; E17 an arm turns it
+ # off; E18 it also stops the low-SoC release; E19 turning it on lifts an
+ # m_mode latch; E20 the poster applies it, not the worker; E21 it is on at
+ # boot; E22 it holds in INHIBIT only, not in PASSIVE's dry run.
+ "E14_force_m_mode_releases": ("firmware/main/gen_inhibit_core.c", [(
+  "        if (pos == GI_MMODE_VALUE && !st->force_inhibit)\n",
+  "        if (pos == GI_MMODE_VALUE)\n")]),
+ "E15_force_kept_at_key_on": ("firmware/main/gen_inhibit_core.c", [(
+  "    st->force_inhibit = false;\n", "")]),
+ "E16_force_off_only_with_a_latch": ("firmware/main/gen_inhibit_core.c", [(
+  "    st->force_inhibit = false;\n", ""), (
+  "    st->disable_code  = GI_DISABLE_NONE;\n",
+  "    st->disable_code  = GI_DISABLE_NONE;\n" + _IF_FORCE("    st->force_inhibit = false;\n"))]),
+ "E17_force_off_at_arm": ("firmware/main/gen_inhibit_core.c", [(
+  "    gi_hist_reset(&st->decide);\n",
+  "    gi_hist_reset(&st->decide);\n" + _IF_FORCE("    st->force_inhibit = false;\n"))]),
+ "E18_force_stops_low_soc": ("firmware/main/gen_inhibit_core.c", [(
+  "            if (raw < st->cfg.soc_min_raw)\n",
+  _IF_FORCE("            if (raw < st->cfg.soc_min_raw && !st->force_inhibit)\n",
+            "            if (raw < st->cfg.soc_min_raw)\n"))]),
+ "E19_force_lifts_m_mode": ("firmware/main/gen_inhibit_core.c", [(
+  "    st->force_inhibit = on;     /* spec 6.5; see the header */\n",
+  "    st->force_inhibit = on;\n    if (on) { st->disabled = false; "
+  "st->disable_code = GI_DISABLE_NONE; }\n")]),
+ "E20_force_not_by_the_worker": ("firmware/main/gen_inhibit.c", [(
+  "    /* The worker would wait for itself; nothing in it calls this. */\n",
+  "    gi_set_force_inhibit(&s_core, on);\n    return ESP_OK;\n")]),
+ "E21_force_on_at_boot": ("firmware/main/gen_inhibit_core.c", [(
+  "    memset(st, 0, sizeof(*st));\n",
+  "    memset(st, 0, sizeof(*st));\n" + _IF_FORCE("    st->force_inhibit = true;\n"))]),
+ "E22_force_inhibit_only": ("firmware/main/gen_inhibit_core.c", [(
+  "        if (pos == GI_MMODE_VALUE && !st->force_inhibit)\n",
+  "        if (pos == GI_MMODE_VALUE && !(st->force_inhibit && st->mode == GI_INHIBIT))\n")]),
+ # Spec 6.5, "a miss still stands down" (user, 2026-12-13), cases 91 and 92:
+ # E23 force-inhibit stops trip 4 (engine turning); E24 it stops trip 1 (the
+ # VCM fault).
+ "E23_force_stops_trip4": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (st->gene_rpm >= st->cfg.start_abort_rpm)\n",
+  _IF_FORCE("    if (st->gene_rpm >= st->cfg.start_abort_rpm && !st->force_inhibit)\n",
+            "    if (st->gene_rpm >= st->cfg.start_abort_rpm)\n"))]),
+ "E24_force_stops_trip1": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (st->vcm_fault == GI_FAULT_ACTIVE)\n    {\n"
+  "        inhibit_abort(st, GI_ABORT_VCM_FAULT",
+  _IF_FORCE("    if (st->vcm_fault == GI_FAULT_ACTIVE && !st->force_inhibit)\n",
+            "    if (st->vcm_fault == GI_FAULT_ACTIVE)\n")
+  + "    {\n        inhibit_abort(st, GI_ABORT_VCM_FAULT")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both
@@ -528,6 +587,11 @@ def score(d):
                        timeout=300, env=ENV)
     out = r.stdout + r.stderr
     rc = r.returncode
+    # Spec 6.5's cases are in their own build, with GI_FORCE_INHIBIT on.
+    f = subprocess.run(["./shim_test_forceinh"], cwd=t, capture_output=True,
+                       text=True, timeout=300, env=ENV)
+    out += f.stdout + f.stderr
+    rc = rc or f.returncode
     # THE CORE IS WHERE MOST OF THE LOGIC LIVES, so a mutation control that
     # only runs E1 scores the wrong thing. Round 3 mutated the core and found
     # that 15 of 15 caught mutations were caught by the GOLDENS alone -- never
