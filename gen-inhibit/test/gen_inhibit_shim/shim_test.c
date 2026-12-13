@@ -7545,6 +7545,135 @@ static void case_no_force_field_without_the_switch(void)
     case_end();
 }
 
+/* ------------------------- trip 6, any 10 wherever they fall, 2026-12-13 -- */
+
+/* n rounds of gate_round()'s frames, 30 ms each (cases 93 and 94). */
+static void t6_rounds(const gate_round_t *r, int n, uint8_t *ctr)
+{
+    for (int i = 0; i < n; i++)
+    {
+        (void)gate_round(r, ctr);
+    }
+}
+
+/*
+ * CASE 93 -- A QUALIFYING BURST OUTLIVES A WIDER NEWEST TEN (spec 7 trip 6:
+ * "any 10 error frames within 10 s of each other, wherever they fall in
+ * time", and "Only a recent burst trips"; the tester's g57 norm-wide on
+ * a4e4d3d4). Armed in INHIBIT, not live (the contactors open). Error frames:
+ * e1 at t0, e2-e9 at t0 + 0.51 s, e10 at t0 + 9.51 s, so e1-e10 qualify and
+ * the burst's newest frame is e10. Then e11 at t0 + 10.8 s: the newest ten,
+ * e2-e11, span 10.29 s, but e1-e10 still qualify and e10 is 1.3 s old. The
+ * page's err_burst must stay true, and when the contactors close the gate
+ * must latch trip 6 with no inhibit frame sent. Until 2026-12-13 the verdict
+ * tested only the newest ten, so the page read false and the device went
+ * live. The control at the end: once e10 is over 10 s old, err_burst is
+ * false.
+ */
+static void case_trip6_burst_outlives_a_wider_newest_ten(void)
+{
+    case_begin("case 93: a qualifying burst still holds after one more error "
+               "frame widens the newest ten past 10 s (spec 7 trip 6)");
+    ft_set_bus_errors(0);
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = false, .soc = 5000, .gene = false };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    t6_rounds(&r, 4, &ctr);
+    ft_set_bus_errors(1);               /* e1 at t0 */
+    t6_rounds(&r, 17, &ctr);
+    ft_set_bus_errors(9);               /* e2-e9 at t0 + 0.51 s */
+    t6_rounds(&r, 300, &ctr);
+    ft_set_bus_errors(10);              /* e10 at t0 + 9.51 s */
+    t6_rounds(&r, 43, &ctr);
+    CHECK(json_has("\"err_burst\":true"),
+          "PRECONDITION: e1-e10 span 9.51 s and e10 is 1.3 s old, and "
+          "err_burst reads false: %s", stats());
+
+    ft_set_bus_errors(11);              /* e11 at t0 + 10.8 s */
+    t6_rounds(&r, 2, &ctr);
+    CHECK(json_u32("\"err_n\":") == 2,
+          "PRECONDITION: only e10 and e11 should be within 10 s of now, so "
+          "the newest ten do not qualify; err_n reads %u: %s",
+          json_u32("\"err_n\":"), stats());
+    CHECK(json_has("\"err_burst\":true"),
+          "one more error frame hid a qualifying burst: e1-e10 span 9.51 s "
+          "and e10 is 1.3 s old, so spec 7 trips, and err_burst reads false: "
+          "%s", stats());
+
+    r.closed = true;
+    t6_rounds(&r, 100, &ctr);           /* the gate opens; e10 under 5 s old */
+    CHECK(json_has("\"abort_reason\":\"error-frame rate exceeded\""),
+          "the gate passed with a qualifying burst under 10 s old and did not "
+          "latch trip 6: %s", stats());
+    CHECK(ft_wire_count_id(0x051) == 0,
+          "%d inhibit frame(s) went out; spec 7 latches trip 6 at the gate, "
+          "so none may: %s", ft_wire_count_id(0x051), stats());
+
+    t6_rounds(&r, 200, &ctr);           /* to t0 + 19.9 s: e10 10.4 s old */
+    CHECK(json_has("\"err_burst\":false"),
+          "the burst still reads as recent with its newest frame over 10 s "
+          "old: %s", stats());
+
+    teardown();
+    case_end();
+    ft_set_bus_errors(0);
+}
+
+/*
+ * CASE 94 -- A QUALIFYING BURST OUTLIVES THE RING (spec 7 trip 6, as case
+ * 93). Armed in INHIBIT, not live. r1-r8 at t0, r9 and r10 at t0 + 5.01 s,
+ * so r1-r10 qualify and r10 is the burst's newest frame. Then e1-e7 at
+ * t0 + 10.53 s. The ring holds 16 times, so r1 has left it, and no run of
+ * ten in it qualifies: each starts at t0 and ends at t0 + 10.53 s. r10 is
+ * 5.5 s old, so the burst still trips. A verdict that scans every run in the
+ * ring misses it, as the newest-ten test did.
+ */
+static void case_trip6_burst_outlives_the_ring(void)
+{
+    case_begin("case 94: a qualifying burst still holds after its oldest "
+               "frame has left the error ring (spec 7 trip 6)");
+    ft_set_bus_errors(0);
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = false, .soc = 5000, .gene = false };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    t6_rounds(&r, 4, &ctr);
+    ft_set_bus_errors(8);               /* r1-r8 at t0 */
+    t6_rounds(&r, 167, &ctr);
+    ft_set_bus_errors(10);              /* r9, r10 at t0 + 5.01 s */
+    t6_rounds(&r, 184, &ctr);
+    ft_set_bus_errors(17);              /* e1-e7 at t0 + 10.53 s */
+    t6_rounds(&r, 2, &ctr);
+    CHECK(json_u32("\"err_n\":") == 9,
+          "PRECONDITION: r9, r10 and e1-e7 should be within 10 s of now; "
+          "err_n reads %u: %s", json_u32("\"err_n\":"), stats());
+    CHECK(json_has("\"err_burst\":true"),
+          "a qualifying burst whose oldest frame left the ring was lost: "
+          "r1-r10 span 5.01 s and r10 is 5.5 s old, and err_burst reads "
+          "false: %s", stats());
+
+    r.closed = true;
+    t6_rounds(&r, 100, &ctr);           /* the gate opens; r10 under 9 s old */
+    CHECK(json_has("\"abort_reason\":\"error-frame rate exceeded\""),
+          "the gate passed with a qualifying burst under 10 s old and did not "
+          "latch trip 6: %s", stats());
+    CHECK(ft_wire_count_id(0x051) == 0,
+          "%d inhibit frame(s) went out; spec 7 latches trip 6 at the gate, "
+          "so none may: %s", ft_wire_count_id(0x051), stats());
+
+    t6_rounds(&r, 60, &ctr);            /* to t0 + 15.4 s: r10 10.4 s old */
+    CHECK(json_has("\"err_burst\":false"),
+          "the burst still reads as recent with its newest frame over 10 s "
+          "old: %s", stats());
+
+    teardown();
+    case_end();
+    ft_set_bus_errors(0);
+}
+
 #if GI_FORCE_INHIBIT
 /*
  * What force_round() sends that gate_round() fixes (cases 91 and 92): 0x617's
@@ -8043,6 +8172,8 @@ int main(int argc, char **argv)
     case_decide_histogram();
     case_page_names_the_bootloader();
     case_no_force_field_without_the_switch();
+    case_trip6_burst_outlives_a_wider_newest_ten();
+    case_trip6_burst_outlives_the_ring();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;
