@@ -29,6 +29,12 @@ T11): the row's own bootloader written or judged at 0x0, the header options not 
 the pin's tag, size or sha256 not checked, a refusal going on to the write, and the record
 naming no bootloader.
 
+Since 2026-12-13 (later) also flash-pin and verify-pin (the gen-inhibit reviewer's bootloader
+item 4): the pin's own bootloader written or judged at 0x0, the header options not kept, no
+pinned image in the record, flash-pin without --no-dump, the otadata table check dropped, a
+FAIL reading ERROR, a verify ERROR or run's exit let through, an image not pinned, the required
+offsets, and the --image and --pin-dir rules.
+
 Needs REVERSE_IT_DIR and INTERPOSER_CODE, as the test does. Each mutant is a copy of
 x2_flash_custody.py with one edit, in the worktree's scratch/, imported by the test
 through CUSTODY_DIR. A few seconds each. Gen-inhibit tester, 2026-10-23.
@@ -123,8 +129,11 @@ MUTANTS = [
     ("--row: project_name not judged from the image", '    if pn != row.get("project_name"):\n', "    if False:\n"),
     ("--row: NOT_FOR_VEHICLE not required", '    if not pn or "NOT_FOR_VEHICLE" not in pn:\n', "    if not pn:\n"),
     ("--row: a refusal goes on to the write",
-     '        print("REFUSED: %s (nothing written)" % e)\n        return\n',
-     '        print("REFUSED: %s (nothing written)" % e)\n'),
+     '        print("REFUSED: %s (nothing written)" % e)\n        return\n    rec["jammer"] = {',
+     '        print("REFUSED: %s (nothing written)" % e)\n    rec["jammer"] = {'),
+    ("flash-pin: a refusal goes on to the write",
+     '        print("REFUSED: %s (nothing written)" % e)\n        return\n    rec["pinned"] = ',
+     '        print("REFUSED: %s (nothing written)" % e)\n    rec["pinned"] = '),
     ("--row: the record has no dev_builder",
      '    rec["jammer"]["dev_builder"] = a.dev_builder\n    rec["jammer"]["files"] = [{"offset": hex(o), "name": '
      'os.path.basename(p)} for o, p in files]\n    rec["jammer"]["bootloader"]',
@@ -174,12 +183,15 @@ MUTANTS = [
      "    if rc != 0 or not os.path.exists(out) or os.path.getsize(out) != size:\n",
      "    if not os.path.exists(out) or os.path.getsize(out) != size:\n"),
     ("otadata: read-otadata without the esptool checks",
-     'ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "read-otadata", "verify-row")',
-     'ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "verify-row")'),
+     'ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "read-otadata", "verify-row",\n',
+     'ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "verify-row",\n'),
     # verify-row (gen-inhibit reviewer, 2026-11-13: T10's identity with committed harness)
     ("verify-row: without the esptool checks",
-     'ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "read-otadata", "verify-row")',
-     'ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "read-otadata")'),
+     'ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "read-otadata", "verify-row",\n',
+     'ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "read-otadata",\n'),
+    ("the pinned images: without the esptool checks",
+     '                "flash-pin", "verify-pin")   # the subcommands that run esptool',
+     '                )   # the subcommands that run esptool'),
     ("verify-row: its row arguments not taken", '    if a.sub in ("check-row", "read-otadata", "verify-row"):\n',
      '    if a.sub in ("check-row", "read-otadata"):\n'),
     ("verify-row: a refused row goes on to the board",
@@ -203,13 +215,22 @@ MUTANTS = [
      '    if vv == "FAIL":\n'),
     ("verify-row: otadata not required to PASS", '    elif vv != "PASS" or ov != "PASS":\n',
      '    elif vv != "PASS":\n'),
-    ("verify-row: no run", '    rrc, rtail = esptool(a.port, "run")\n', '    rrc, rtail = 0, []\n'),
-    ("verify-row: run's exit ignored", "    elif rrc != 0:\n", "    elif False:\n"),
+    ("verify-row: no run", '    rec["otadata_read"] = orec\n    rrc, rtail = esptool(a.port, "run")\n',
+     '    rec["otadata_read"] = orec\n    rrc, rtail = 0, []\n'),
+    ("verify-row: run's exit ignored", '    elif rrc != 0:\n        rec["verdict"] = "ERROR"\n',
+     '    elif False:\n        rec["verdict"] = "ERROR"\n'),
+    ("verify-pin: no run", '    vv, vwhy = verify_board(a, rec, files, ota[0][2], a.image, "the pin")\n'
+     '    rrc, rtail = esptool(a.port, "run")\n',
+     '    vv, vwhy = verify_board(a, rec, files, ota[0][2], a.image, "the pin")\n    rrc, rtail = 0, []\n'),
     # the X2's bootloader at 0x0 (2026-12-13; shared/boards B8, B10; x2_test_images T10, T11)
     ("--row: the row's own bootloader written at 0x0",
-     "    for off, p in board_files(files, boot):\n", "    for off, p in files:\n"),
-    ("--row: the header options not kept", '    args = ["write_flash"] + list(KEEP)\n',
-     '    args = ["write_flash"]\n'),
+     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n'
+     "    for off, p in board_files(files, boot):\n",
+     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n'
+     "    for off, p in files:\n"),
+    ("--row: the header options not kept",
+     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"] + list(KEEP)\n',
+     '    rec["jammer"]["bootloader"] = boot_record(files, boot)\n    args = ["write_flash"]\n'),
     ("verify-row: the row's own bootloader judged at 0x0",
      "    files = board_files(row_files, boot)\n", "    files = row_files\n"),
     ("verify-row: the header options not kept", '    args = ["verify_flash"] + list(KEEP)\n',
@@ -239,6 +260,40 @@ MUTANTS = [
      "(nothing run)\"", "    if False:\n        rec.update(verdict=\"REFUSED\", "
      "why=\"the row's partition table has %d otadata partitions, not 1\" % len(ota))\n        print(\"REFUSED: %s "
      "(nothing run)\""),
+    # flash-pin and verify-pin (2026-12-13; the gen-inhibit reviewer's bootloader item 4)
+    ("flash-pin: the pin's own bootloader written at 0x0",
+     '    rec["pinned"] = pin_record(a, pin, im, files, boot)\n    args = ["write_flash"] + list(KEEP)\n'
+     '    for off, p in board_files(files, boot):\n',
+     '    rec["pinned"] = pin_record(a, pin, im, files, boot)\n    args = ["write_flash"] + list(KEEP)\n'
+     '    for off, p in files:\n'),
+    ("flash-pin: the header options not kept",
+     '    rec["pinned"] = pin_record(a, pin, im, files, boot)\n    args = ["write_flash"] + list(KEEP)\n',
+     '    rec["pinned"] = pin_record(a, pin, im, files, boot)\n    args = ["write_flash"]\n'),
+    ("flash-pin: the record names no pinned image",
+     '    rec["pinned"] = pin_record(a, pin, im, files, boot)\n    args = ["write_flash"]', '    args = ["write_flash"]'),
+    ("flash-pin: taken without --no-dump", '        if a.sub == "flash-pin" and not a.no_dump:', '        if False:'),
+    ("verify-pin: the pin's own bootloader judged at 0x0", "    files = board_files(pin_files, boot)\n",
+     "    files = pin_files\n"),
+    ("verify-pin: the otadata table check dropped",
+     "    if len(ota) != 1:\n        rec.update(verdict=\"REFUSED\", why=\"the pin's partition table",
+     "    if False:\n        rec.update(verdict=\"REFUSED\", why=\"the pin's partition table"),
+    ("verify-pin: a FAIL reads ERROR", '        rec.update(verdict="FAIL", why="the X2 does not hold %s on its',
+     '        rec.update(verdict="ERROR", why="the X2 does not hold %s on its'),
+    ("verify-pin: a verify ERROR let through",
+     '    elif vv != "PASS":\n        rec.update(verdict="ERROR", why="identity not read',
+     '    elif False:\n        rec.update(verdict="ERROR", why="identity not read'),
+    ("verify-pin: run's exit ignored",
+     '    elif rrc != 0:\n        rec.update(verdict="ERROR", why="identity matched, but esptool run exited %d: the X2 '
+     'may be left in "', '    elif False:\n        rec.update(verdict="ERROR", why="identity matched, but esptool run '
+     'exited %d: the X2 may be left in "'),
+    ("the pin: an image not pinned let through", "    if a.image not in PIN_IMAGES:\n", "    if False:\n"),
+    ("the pin: the required offsets not checked",
+     "    missing = [hex(o) for o in ROW_OFFSETS + (app_off,) if o not in dict(files)]\n", "    missing = []\n"),
+    ("the pin arguments: --image and --pin-dir not required",
+     "        if not a.image or not a.pin_dir:\n", "        if False:\n"),
+    ("the pin arguments: other subcommands take --image",
+     '    return "%s takes no %s" % (a.sub, ", ".join(given)) if given else None\n\n\ndef dump_args_why',
+     '    return None\n\n\ndef dump_args_why'),
 ]
 
 
