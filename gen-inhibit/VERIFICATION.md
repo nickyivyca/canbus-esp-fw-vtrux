@@ -863,6 +863,103 @@ full run in the 12.4 entry.
     skips, and pass a JSON with no counts.
 - Recorded, not judged: response time mean 580 us in both arms, max 1099 us and 1386 us.
 
+## 6.5 Force-inhibit
+
+### Force-inhibit, host half (tester, 2026-12-13, `155d6986`)
+
+**Force-inhibit, host half, on `155d6986` -- tester, 2026-12-13, madhouse-debian, gcc
+14.2.0. Result: PASS.** Spec 6.5 (user, 2026-12-13, Q87 to Q91) and the host half of its
+12.4 row "force-inhibit", with "a miss still stands down" (user, 2026-12-13). The bench half
+(the night-1 M-mode replay on the `forceinh` image) is not yet run.
+- **Code.** `gen-inhibit/main` `155d6986`, the implementor's `ac625397`. Run on the
+  tester's branch at `1b86ad82` (`155d6986` and `20397274` merged in); `firmware/main` tree
+  `64bbc8e7`, the same as `155d6986`'s ("main_is_base True; modified: nothing"). Shared
+  code: the checkout of tag `2026.12.08.2` (`ce17d4bb`), unmodified.
+- **Harness.** `force_test.c` on the mock-HAL shim, one case per process. It is built twice:
+  with `GI_FORCE_INHIBIT` (13 cases) and without it (`fi_absent`). Force is set through
+  `gen_inhibit_set_force()`, the call `POST /gen_inhibit_force` makes. The page is read
+  through the status handler. `0x054` carries `GENE_RotSpd` as the DBC gives it (B0-B1,
+  little-endian, raw = rpm + 32767).
+- **`run_spec_shim.py --local --base 155d6986`: VERDICT PASS.** `force.txt`, 32 RESULT
+  lines, and `force_plain.txt`, 1, all PASS:
+  - **Off at boot, and the page.** At boot, with no request, `force_inhibit` is 0 and
+    `shift_lever_pos` 4 latches `m_mode` (live 0, no device `0x051` in the last half
+    second). `on=1` gives 1, a second `on=1` keeps 1, `on=0` gives 0.
+  - **Force on: M mode ignored.** Live in INHIBIT, force on, 2 s of shift 4: `m_mode` on 0
+    of 223 page reads, live on 223 of 223. The device sent 112 `0x051` in the last second of
+    shift 4, as many as per second of Drive before it. The last `0x7F1` in shift 4 reads
+    flags `0x66` (bit 5, live), `disable_reason` 0, `shift_pos` 4.
+  - **Force off again.** After `on=1` then `on=0`, shift 4 latches `m_mode`.
+  - **Nothing else changes.** Force on, 1 s of `0x411` at 20.00 %: `low_soc` latches, live
+    0, no device `0x051` in the last half second.
+  - **A key-on turns it off.** After a key-off and key-on, `force_inhibit` is 0, and shift 4
+    then latches `m_mode`.
+  - **A latch set before.** `m_mode` latched, then `on=1`: 1 s of Drive and 1 s of shift 4
+    give `m_mode` on 224 of 224 reads, live on 0, no device `0x051`.
+  - **PASSIVE.** Force on, 2 s of shift 4: `m_mode` on 0 of 223 reads, would-be live on 223.
+    With no request, shift 4 latches `m_mode`.
+  - **The worker applies it (spec 3).** With the worker held through the call, `on=1`
+    returned 263 (not `ESP_OK`) after 1000002 us, and 300 ms of the worker running after it
+    left `force_inhibit` 0.
+  - **A miss still stands down: trip 4.** Force on, shift 4, then `GENE_RotSpd` 1000 rpm:
+    `abort_latched` 1, live 0, `disable_reason` empty (a section 7 latch, not a release).
+    The latch came 315090 us after the first `0x054` at 1000 rpm; the window is 300000 to
+    321000 us (0.3 s held, then at most two host rounds; reviewer, 2026-12-13). No device
+    `0x051` after the page first read the latch. The last `0x7F8` reads
+    `diag_abort_reason` 5.
+  - **Trip 1.** Force on, shift 4, then `0x617` B7 `0xCA`: `abort_latched` 1, live 0, no
+    device `0x051` after the latch, `diag_abort_reason` 2.
+  - **PASSIVE, trip 4.** Force on, shift 4, `GENE_RotSpd` 1000 rpm: `abort_latched` 1,
+    would-be live 0, first latched read at +315090 us (same window). `would_tx` was 154 at
+    the first latched read and 154 again 1.5 s after the first `0x054`.
+  - **Absent from other builds.** Built without `GI_FORCE_INHIBIT`: the page has no
+    `force_inhibit`, at boot and live in INHIBIT.
+  - The other spec_shim files of the same run (`cases.txt`, `build_id.txt`, `probe.txt`,
+    `fixbatch.txt`, `fixbatch_autoarm.txt`, `trip6ev.txt`, `decide.txt`, `boot_sha.txt`)
+    all PASS.
+- **Can-fail: `product_mutants.py --force`: 15 of 15 caught, 0 errors;** the control's 33
+  RESULT lines all PASS. The implementor's E14-E24: M mode releases while forced, force
+  kept at key-on, turned off only with a latch, turned off at arm, stops the low-SoC
+  release, lifts an `m_mode` latch, set outside the worker, on at boot, INHIBIT only (not
+  PASSIVE), stops trip 4, stops trip 1. The tester's X17-X20: the page's `force_inhibit`
+  always 0, trip 4 with no debounce, the debounce doubled, the debounce 0.35 s.
+- **Run files:** `runs/force_host_1b86ad82/` (`specshim/` with `summary.txt`, `force.txt`,
+  `force_plain.txt` and `boot_sha.txt`, `run_spec_shim.console.txt`, `mut_force.txt`,
+  `mut_bootsha.txt`, `tree_after.txt`: empty, the tree clean after the run).
+
+### Force-inhibit, build half (tester, 2026-12-13, `155d6986`)
+
+**Force-inhibit, build half, on `155d6986` -- tester, 2026-12-13, madhouse-debian, ESP-IDF
+v5.4.2. Result: PASS.** Spec 6.5, "Test builds only", and the build part of its 12.4 row: "the
+switch classified test-only with its refusal row, the URI absent from the prod build ... and
+the prod code hash unchanged by the change". The row "test-only features are inert in the build
+that will fly" for this switch is a bench check, not yet run.
+- **Code.** Built from the tester's branch at `5bbef33a`: `firmware/main` tree `64bbc8e7`, the
+  same as `155d6986`'s. `firmware/` differs from `155d6986`'s only in `vtrux_checks.json`, the
+  tester's check table (the `GI_FORCE_INHIBIT` row and its trigger, sent to the reviewer in
+  `73302cd2`); the table is not in the image. Shared tools tag `2026.12.03`.
+- **Builds.** All 22 variants of `vtrux_build.json` built, exit 0, `forceinh` among them, each
+  with check-env first and a clean tree before and after. The prod release build of `5bbef33a`
+  (`vtrux_tools.py release`, every R row ok, worktree clean): image `7fc32eec...`, code hash
+  `46aa410d...`, 1,016,112 bytes.
+- **The prod code hash is unchanged: EQUAL.** `prod_codehash_check.py` on the release records
+  of `7ea77353` (before the feature; image `7ff9c55e...`) and `5bbef33a` (with it; image
+  `7fc32eec...`): code hash `46aa410db74f1ea3` on both, each read from its image again. Can-fail:
+  its test, 30 checks; `--mutants` 19 of 19 killed (tools/bench README).
+- **Classified test-only.** `vtrux_checks switches` (R20): `GI_FORCE_INHIBIT` test-only; PASS.
+- **Its refusal row.** `refusal_pairs`: on the `forceinh` image the row `bin_strings_absent
+  /gen_inhibit_force, force_inhibit` fails (switch ON, refused); on the prod image it passes
+  (OFF). Positive PASS; 22 of 22 negatives caught on their own check.
+- **The URI is absent from the prod build.** `build_output` on the prod image: "every test-only
+  switch has a refusal row: all 7 pass their table rules on this image", `GI_FORCE_INHIBIT`'s
+  `bin_strings_absent /gen_inhibit_force, force_inhibit` among them; "every check with a
+  reference passed".
+- The other 12.3 checks of the same run: `vtrux_checks` pins (R30), board (R21), options (R29)
+  and `scope --release` (R17) exit 0; the stock-feature mutants 20 of 20 killed by a check, the control passing; the three trees clean
+  before and after.
+- **Run files:** `runs/force_host_1b86ad82/build_5bbef33a/` (`variants.txt`, `release_prod.txt`,
+  `build_forceinh.txt`, `c123/` with each check's output, `pcc.json`).
+
 ## 7 Arming
 
 ### Trip 6 on a live INHIBIT arm under a jam
@@ -3783,6 +3880,36 @@ The bench half of the 12.4 row "The `decide` histogram": the full bench run `29c
 `gen-inhibit/main` `7edc49af` records the `decide` max in INHIBIT and in PASSIVE and sets the
 first ceiling: INHIBIT 1315 us, PASSIVE 932 us. The figures, their checks and their files are
 in the 12.4 entry "The full run on `7edc49af`", under "The `decide` ceiling".
+
+### `boot_sha256` null and computed once, host (tester, 2026-12-13, `155d6986`)
+
+**`boot_sha256` null and computed once, host, on `155d6986` -- tester, 2026-12-13,
+madhouse-debian, gcc 14.2.0. Result: PASS.** Spec 11, "The page names the bootloader":
+computed once, at the first page request, not on the boot path (user, 2026-12-12, Q74), and
+`null` until the next boot if the header does not parse or the read fails (user,
+2026-12-13, Q85). The bench row "the page names the bootloader" is not part of this entry.
+- **Code.** As in the 6.5 entry "Force-inhibit, host half": `gen-inhibit/main` `155d6986`,
+  run on the tester's branch at `1b86ad82`, `firmware/main` tree `64bbc8e7`, shared tag
+  `2026.12.08.2` unmodified.
+- **Harness.** `boot_sha_test.c` on the mock-HAL shim, one case per process. The shim
+  serves a staged bootloader image at `0x0`, and fails its header parse or its read when a
+  case asks. It counts the header and read calls. The value case compares the page with a
+  fixed digest, ignoring case.
+- **`run_spec_shim.py --local --base 155d6986`: VERDICT PASS.** `boot_sha.txt`, 7 RESULT
+  lines, all PASS:
+  - **Not on the boot path.** Booted, 100 ms, no page request: header asked 0 times, read
+    asked 0 times.
+  - **The value.** The first and second page reads both give the staged image's digest.
+  - **Once.** After two page reads: header asked 1 time, read asked 1 time.
+  - **Header fails.** The first page read is `null`. The header then parses and the read
+    works, in the same boot: the second page read is still `null`.
+  - **Read fails.** The same: `null`, then still `null` in the same boot.
+- **Can-fail: `product_mutants.py --bootsha`: 7 of 7 caught, 0 errors;** the control's 7
+  RESULT lines all PASS. The implementor's E9-E13: computed at every page request, the app
+  descriptor's digest, the whole region hashed, computed at init, retried after a failure.
+  The tester's X15-X16: a read error ignored, a header error giving the whole region's
+  digest.
+- **Run files:** `runs/force_host_1b86ad82/` (`specshim/boot_sha.txt`, `mut_bootsha.txt`).
 
 ## 12.1 Reading the result
 

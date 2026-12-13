@@ -14,6 +14,9 @@ would touch the bench (reviewer, 2026-10-20):
      the hold and release records are moved into the output folder.
   5. baseline_b_otagroup.sh: no rt_self OTA; the rt step ends with page_state.py, after
      test_only_inert, writing B12_rt_end_page.json into GI_OUT (reviewer, 2026-10-20).
+  8. baseline_b_otagroup.sh forcereplay (spec 12.4 "force-inhibit", bench half, 2026-12-13): the
+     night-1 slice's replay arguments, force on before the first shift 4, the judge only after
+     a replay that exited 0, the script's exit, and the SSID masked in FORCE_replay.txt.
 
     py -3.14 -B gen-inhibit/tools/bench/test_baseline_capture_stop.py
 
@@ -55,7 +58,11 @@ case "$(basename "$script")" in
     [ -n "${FAKE_NO_PROBE_RECORD:-}" ] || echo '{"rows": []}' > "$rec"
     echo "uptime 1 -> 2 ms, mode after 0; wrote $rec" ;;
   ota_guard_client_judge.py) echo "CLIENT $*" >> "$FAKE_LOG"; echo "verdict PASS: 0 reps (fake)" ;;
-  e4_device_calibration.py) sleep 1; echo '{}' > "$(arg --out "$@")" ;;
+  e4_device_calibration.py) sleep 1; echo '{}' > "$(arg --out "$@")"
+    [ -z "${FAKE_E4_ECHO:-}" ] || echo "joined $GI_WICAN_SSID"
+    exit "${FAKE_E4_RC:-0}" ;;
+  force_replay_judge.py) echo "JUDGE $*" >> "$FAKE_LOG"; echo "force replay idle: VOID"
+    exit "${FAKE_JUDGE_RC:-0}" ;;
   x2_flash_custody.py)
     case "$1" in
       dump) [ -n "${FAKE_NO_DUMP:-}" ] || echo '{"verdict": "PASS"}' > "$GI_RUNS_DIR/x2_flash_custody_dump_20261020T000000.json"
@@ -293,6 +300,48 @@ def main():
         check("hand B1: the probe gets GI_WICAN_POWER as given, no console capture, the image, the X2 not held",
               len(b1) == 1 and "--power %s; no WiCAN console capture; image test; X2 756d6714 not held" % POWER in b1[0]
               and "USB unplugged" not in b1[0], (b1, text[-200:]))
+        # 8. otagroup forcereplay (spec 12.4 "force-inhibit", bench half; gen-inhibit/main 5943d7f6, 2026-12-13):
+        #    the night-1 slice from its start for 23 s, one idle arm, force on by 10.73 s, before the slice's
+        #    first shift_lever_pos 4 at 10.7332 s (the reviewer's order: force on before the first shift 4);
+        #    the judge only after a replay that exited 0; the script exits with the replay's exit
+        for e4rc, jrc in ((0, 2), (0, 1), (0, 0), (1, 0), (2, 0)):
+            # no space in the folder: the fake logs its argv joined by spaces, and the check splits it
+            o = os.path.join(tmp, "force_out_%d_%d" % (e4rc, jrc))
+            os.makedirs(o)
+            before = len(calls(tmp))
+            rc, text = bash("baseline_b_otagroup.sh", [fw(tmp), fw(tmp), "forcereplay"],
+                            env_for(tmp, os.path.join(tmp, "runs9"), o, GI_NO_OTA="1", FAKE_E4_RC=str(e4rc),
+                                    FAKE_JUDGE_RC=str(jrc), FAKE_E4_ECHO="1"))
+            new = calls(tmp)[before:].splitlines()
+            e4 = [l.split()[1:] for l in new if l.startswith("CALL") and "e4_device_calibration.py" in l]
+            judge = [l.split()[1:] for l in new if l.startswith("JUDGE ")]
+            a = e4[0] if len(e4) == 1 else []
+
+            def opt(k, args=a):
+                return args[args.index(k) + 1] if k in args and args.index(k) + 1 < len(args) else None
+            dl = opt("--force-on-key")
+            check("otagroup forcereplay (replay exit %d): one replay of runs/night1_m_230017_23s.log, from 0 for "
+                  "23 s, the idle arm only, into FORCE_replay.json" % e4rc,
+                  len(e4) == 1 and (opt("--capture") or "").endswith("/runs/night1_m_230017_23s.log")
+                  and opt("--window-start") == "0.0" and opt("--seconds") == "23" and opt("--arm") == "idle"
+                  and opt("--out") == fw(os.path.join(o, "FORCE_replay.json")), (e4, text[-300:]))
+            check("otagroup forcereplay (replay exit %d): force on by 10.73 s, before the first shift 4 at 10.7332 s"
+                  % e4rc, dl is not None and float(dl) == 10.73 and float(dl) < 10.7332, dl)
+            if e4rc == 0:
+                check("otagroup forcereplay (judge exit %d): the judge reads FORCE_replay.json's idle arm into "
+                      "FORCE_judge.json, its text into FORCE_judge.txt; the script exits 0 (the suite reads the "
+                      "verdict from the file)" % jrc,
+                      rc == 0 and len(judge) == 1
+                      and judge[0] == [fw(os.path.join(o, "FORCE_replay.json")), "--arm", "idle", "--out",
+                                       fw(os.path.join(o, "FORCE_judge.json"))]
+                      and os.path.exists(os.path.join(o, "FORCE_judge.txt")), (rc, judge, text[-300:]))
+            else:
+                check("otagroup forcereplay (replay exit %d): no judge, and the script exits %d" % (e4rc, e4rc),
+                      rc == e4rc and judge == [], (rc, judge, text[-300:]))
+            rp = os.path.join(o, "FORCE_replay.txt")
+            body = open(rp, encoding="utf-8").read() if os.path.exists(rp) else ""
+            check("otagroup forcereplay (replay exit %d): the SSID masked in FORCE_replay.txt" % e4rc,
+                  "joined <GI_WICAN_SSID>" in body and "WiCAN_testssid" not in body, body[-200:])
     except Exception as e:                      # a crash is reported, never a pass
         check("ran without raising", False, repr(e))
     finally:

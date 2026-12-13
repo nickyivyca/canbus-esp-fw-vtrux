@@ -386,6 +386,38 @@ def judged(*ids):
     return judge
 
 
+FORCE_JUDGE_FILE = "FORCE_judge.json"
+
+
+def force_replay_judged(run):
+    """The force-inhibit bench replay (spec 12.4 "force-inhibit", bench half; gen-inhibit tester,
+    2026-12-13): the verdict force_replay_judge.py wrote to FORCE_judge.json, PASS, FAIL or VOID,
+    with its reasons. Not the exit code alone: the core's exit_code_judge reads the judge's VOID
+    (exit 2) as FAIL. No judge file, or another verdict in it, is ERROR; a non-zero exit of the
+    step (the replay did not end) adds ERROR sub=rc. Not in the baseline index, so no .ids."""
+    out = []
+    try:
+        with open(os.path.join(run.outdir, FORCE_JUDGE_FILE), encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError) as e:
+        d = None
+        out.append(Result("ERROR", sub="FORCEreplay", detail="no %s to read: %s" % (FORCE_JUDGE_FILE, e)))
+    if d is not None:
+        v = d.get("verdict") if isinstance(d, dict) else None
+        if v in ("PASS", "FAIL", "VOID"):
+            facts = d.get("facts") or {}
+            detail = "; ".join(d.get("reasons") or []) or "no reason against the row"
+            detail += " (first unanswered VCM 0x051 at %s, place %s after t300 + 0.3 s)" % (
+                facts.get("first_unanswered"), facts.get("first_unanswered_place"))
+            out.append(Result(v, sub="FORCEreplay", detail=detail))
+        else:
+            out.append(Result("ERROR", sub="FORCEreplay",
+                              detail="%s's verdict %r is not PASS, FAIL or VOID" % (FORCE_JUDGE_FILE, v)))
+    if run.rc != 0:
+        out.append(Result("ERROR", sub="rc", detail="the runner script exited %s (see check.log)" % run.rc))
+    return out
+
+
 # ---------------------------------------------------------------- flashers and identify
 
 def _py(settings):
@@ -1182,9 +1214,13 @@ def suite(settings):
             chk("F5unacked", "baseline_b_hand.sh", ["F5"], None, ["F5_unacked_bench.txt"], 1800, "wican_txabort")]),
         Group("abortwin", needs_lock=True, image=["wican_abortwin", "x2_app"], checks=[
             otag("abortwin", "abortwin", None, ["B19_present_abortwin.txt"], "wican_abortwin")]),
-        # B19 present on spec 6.5's forceinh build (gen-inhibit reviewer, 2026-12-13, Q1); judged in B19present
+        # B19 present on spec 6.5's forceinh build (gen-inhibit reviewer, 2026-12-13, Q1); judged in B19present.
+        # FORCEreplay (spec 12.4 "force-inhibit", bench half; gen-inhibit/main 5943d7f6): the night-1 M-mode
+        # slice on the same board, judged on force_replay_judge.py's verdict (force_replay_judged)
         Group("forceinh", needs_lock=True, image=["wican_forceinh", "x2_app"], checks=[
-            otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh")]),
+            otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh"),
+            otag("FORCEreplay", "forcereplay", force_replay_judged, ["FORCE_replay.txt", "FORCE_judge.txt"],
+                 "wican_forceinh", 1800)]),
         Group("rxq", needs_lock=True, image=["wican_rxq", "x2_app"], checks=[
             otag("B26", "rxq", judged("B26"), ["B26_rxq_idle_a.txt", "B26_rxq_idle_b.txt", "B26_rxq_loaded.txt",
                                                "B19_present_rxq.txt"], "wican_rxq"),
