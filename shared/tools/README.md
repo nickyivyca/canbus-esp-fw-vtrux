@@ -14,7 +14,9 @@ as the machine's.
 The files in `vtrux_build/` and `tests/` listed below are the implementor's:
 product tooling and its unit tests (gen-inhibit reviewer, 2026-10-23, batch
 C6f). So are the pin tools in `vtrux_pins/` (R35, R36), from gen-inhibit's
-port step 4 items 6 and 7. The build checks, SPEC R17 to R21, R29 and R30 (apart from R21's
+port step 4 items 6 and 7, and the bootloader command
+(`vtrux_build/bootloader.py`, `shared/boards` B9; gen-inhibit reviewer,
+2026-12-12). The build checks, SPEC R17 to R21, R29 and R30 (apart from R21's
 one-board refusal, which the release build makes), and the comparison tool of port
 plan goal 6 are the tester's (the same ruling), in files of their own:
 `verification/` and `vtrux_checks/` in the table below, with the rest
@@ -100,6 +102,8 @@ root, with `REVERSE_IT_DIR` set:
     python -B -m vtrux_build check-env              # the IDF environment check (R32)
     python -B -m vtrux_build image <file.bin>...    # what an image holds, as JSON
     python -B -m vtrux_build digest <folder>...     # R7 digests
+    python -B -m vtrux_build bootloader <board> --tag <tag> --out <folder>
+                                                    # a board's bootloader
 
 `release` and `build` take `--project DIR`, the ESP-IDF project root, the
 current folder if not given.
@@ -443,6 +447,58 @@ is matched by any ignore rule (`git check-ignore --no-index`, so a tracked
 file is matched too). An ignored `sdkconfig` would otherwise pass the
 clean-worktree check whatever it held.
 
+## A board's bootloader (shared/boards B8, B9)
+
+Each board's component holds one bootloader, `bootloader.bin`, which every
+image for that board runs on (`shared/boards/SPEC.md` B8).
+`vtrux_build/bootloader.py` builds it from the board's two settings files,
+with ESP-IDF v5.4.2 (B9):
+- `sdkconfig.board`: the target and the flash settings (B3.1);
+- `sdkconfig.bootloader`: the bootloader's own settings (B8). It must not
+  name an option `sdkconfig.board` names.
+
+Both are in ESP-IDF's sdkconfig form: `CONFIG_X=value`, `# CONFIG_X is not
+set`, comments and blank lines.
+
+    python -B -m vtrux_build bootloader <board> --tag <tag> --out <folder>
+    python -B -m vtrux_build bootloader --folder <board folder> --out <folder>
+
+With `--tag`, the board is `shared/boards/<board>` in the checkout
+`../shared-<tag>/` beside the worktree's root, as for a pin (R23). Before
+the build and again after it, the build is refused unless:
+- the checkout's HEAD is the commit the tag marks;
+- the board's folder holds exactly that commit's files, with their bytes
+  and modes;
+- it holds no other file but those the checkout's committed `.gitignore`
+  files list.
+
+The build writes nothing into the checkout. `--folder` builds from a board
+folder as it is on disk, with no such checks, so that a new
+`bootloader.bin` can be made before its tag exists; its output says so.
+
+`--out` is a new or empty folder, outside the board's folder and the
+checkout. In it the command writes a project with an empty `app_main`
+(`project/`), with the board's partition table at the path
+`sdkconfig.board` names. Then:
+1. It runs the IDF environment check (R32).
+2. It runs `idf.py --no-ccache ... reconfigure`, in a release build's
+   environment (R24). The options are `SDKCONFIG` in the build folder,
+   `SDKCONFIG_DEFAULTS` as the two files, and `IDF_TARGET` as the board's.
+3. It refuses unless the configure reports ESP-IDF exactly `v5.4.2` (the
+   module's `IDF_VERSION`).
+4. It refuses unless every option the two files name is in the configured
+   sdkconfig with the files' value. So a misspelt name, or a value the
+   configure changed, is refused.
+5. It runs `idf.py ... bootloader`, which builds the bootloader alone.
+6. It refuses unless the result is an ESP image for the board's chip.
+7. It writes `<out>/bootloader.bin` and `<out>/bootloader.json`: the board,
+   where it was built from, the ESP-IDF version, the size and the SHA-256.
+
+The check that the build is byte-identical to the committed
+`bootloader.bin` (B9) is the tester's build check, not this command's. An
+ESP-IDF version change is made in `IDF_VERSION`, and the bootloaders are
+rebuilt at a new tag (B9).
+
 ## A project's build data (R22)
 
 The tooling holds no project facts. A project gives them in
@@ -576,8 +632,10 @@ the module docstring (`RECORD_SCHEMA` 1).
 | `vtrux_build/buildenv.py` | a release build's environment, from an empty one, with no defaults: R24, and R9's `SOURCE_DATE_EPOCH` |
 | `vtrux_build/pin.py` | the pins in `shared_pins.json`: the tooling's own, and the check that the tooling runs from the pinned checkout, made through git (HEAD and tag, R7 from git's objects, tracked files' bytes and modes, no other file but what committed `.gitignore` files list): R23, R16's tooling-pin clause; the same check for any other pinned component, the entry for a pin move, and the `pin` command (R23's last sentence) |
 | `vtrux_build/release.py` | the release build: R8 to R11, R13, R16 (both clauses, the tooling pin through `pin.py`), R21's one-board refusal, R23, R24, R32 (through `idfenv.py`), R33 |
+| `vtrux_build/bootloader.py` | a board's bootloader, built from its settings, from a tag's checkout checked through git: `shared/boards` B8, B9 |
 | `vtrux_build/cli.py`, `__main__.py`, `__init__.py` | the command line |
 | `tests/test_*.py` | unit tests, one file per module (`toolchain.py`'s and the command line's are in `test_release.py`, with the check that uses it; `project.py`'s variants are in `test_devbuild.py`); each runs alone (`python -B shared/tools/tests/test_image.py`) or all with `python -B -m unittest discover -s shared/tools/tests`. `test_buildenv.py`'s `RealConfigure` runs ESP-IDF itself, two configures of a small project (about 40 s), so it is skipped unless `VTRUX_IDF_TESTS=1` is set in an exported ESP-IDF shell; it runs in `build.slice` like a build (`AGENTS.md` "Parallel work on the shared machine") |
+| `tests/test_bootloader.py` | the bootloader command's tests, with a stand-in for idf.py: the settings files' forms and refusals (a line of another form, an option named twice, an option in both files, no target, a partition table path outside the project); the two idf.py calls and their options; the partition table placed where the settings say; R24's environment; the IDF version; every option checked in the configured sdkconfig; the image's magic and chip id; `--out` new or empty and outside the board and the checkout; R32 first; and, on scratch git repositories, the tag's checkout checked before and after the build (a changed, added or staged file, HEAD not the tag, no checkout, no board, a bad board name). `--can-fail` runs them against 19 edited copies of `bootloader.py` |
 | `tests/imagekit.py` | synthetic app images for the tests, so no firmware image is committed |
 | `tests/pinkit.py` | a pinned checkout for the tests: a small tagged repository at `<folder>/shared-<tag>/`, with a root `.gitignore` listing Python's bytecode as `shared/main`'s does, other components beside `shared/tools` if asked for, and the pin that matches each; `test_release.py` gives every test project one |
 | `tests/test_pin.py` | `pin.py`'s tests, among them R23's: a stray `__pycache__` or `.pyc` passes; a changed, CRLF-rewritten, missing or `.md` tracked file refuses; an execute bit flipped either way refuses and a read-only component passes; an untracked file refuses, and so does one staged in the index but not in the commit, or hidden only by `core.excludesFile` or `info/exclude`, or by a `.gitignore` that is not the commit's; a pin digest that is not the commit's refuses. For other components: a name that is not a folder below `shared/` refuses, and a board's folder two below it is checked like any other; each pin is checked in its own tag's checkout, against its own folder only (a changed `shared/tools` beside it does not refuse it), with the same refusals; `entry` takes its digest from git and writes nothing; the `pin` command checks the tooling first, so every action refuses when the tooling is a copy or changed. `--can-fail` runs them against 26 edited copies of `pin.py` and passes only if the unedited copy passes and every edited one fails |

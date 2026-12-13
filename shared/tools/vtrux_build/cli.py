@@ -13,6 +13,11 @@
     python -B -m vtrux_build pin entry TAG COMPONENT [--project DIR]
                                               pins on shared components
                                               (R23; pin.main)
+    python -B -m vtrux_build bootloader BOARD --tag TAG --out DIR
+    python -B -m vtrux_build bootloader --folder BOARD_DIR --out DIR
+                                              a board's bootloader
+                                              (shared/boards B8, B9;
+                                              bootloader.main)
 
 Exit 0 on success, 1 on a refusal or an unreadable input, 2 on a usage
 error.
@@ -22,7 +27,7 @@ import argparse
 import json
 import sys
 
-from . import devbuild, pin, release
+from . import bootloader, devbuild, pin, release
 from .digest import component_digest
 from .image import AppImage, ImageError
 
@@ -82,7 +87,21 @@ def main(argv=None):
     p.add_argument("--project", default=".",
                    help="the project root, which holds shared_pins.json "
                         "(default: here)")
+    bl = sub.add_parser("bootloader", help="a board's bootloader "
+                                           "(shared/boards B8, B9)")
+    bl.add_argument("board", nargs="?",
+                    help="the board's folder name below shared/boards/, "
+                         "with --tag")
+    bl.add_argument("--tag", help="build from ../shared-<TAG>/ beside this "
+                                  "worktree's root")
+    bl.add_argument("--folder", help="build from this board folder as it "
+                                     "is on disk (not from a tag)")
+    bl.add_argument("--out", required=True,
+                    help="a new or empty folder for the build and its "
+                         "bootloader.bin")
     args = ap.parse_args(argv)
+    if args.cmd == "bootloader":
+        return bootloader.main(args)
     if args.cmd == "release":
         return release.main(args)
     if args.cmd == "build":
