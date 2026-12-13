@@ -5,7 +5,7 @@ which a project takes at a pinned tag (port plan goal 5 and Layer 1).
 
 | File | What |
 |---|---|
-| `SPEC.md` | The board layer's spec: the common rules (B1 to B7) and one section per board. |
+| `SPEC.md` | The board layer's spec: the common rules (B1 to B11) and one section per board. |
 | `VALIDATION.md` | Why each requirement is written as it is. |
 | `wican_v3/` | The MeatPi WiCAN OBD, hardware v3 (SPEC section 2), from gen-inhibit's port step 1a. See `wican_v3/README.md`. |
 | `x2/` | The Autosport Labs ESP32-CAN-X2 (SPEC section 3), from the charge interposer's port step 2a. See `x2/README.md`. |
