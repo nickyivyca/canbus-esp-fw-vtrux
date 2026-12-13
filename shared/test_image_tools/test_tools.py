@@ -591,7 +591,14 @@ if "chip_id" in a:
     print("MAC: %s" % mac)
     sys.exit(0)
 if "write_flash" in a:
-    n = len(a[a.index("write_flash") + 1:]) // 2
+    rest, pairs = a[a.index("write_flash") + 1:], []
+    while rest:
+        t = rest.pop(0)
+        if t.startswith("--"):      # an option and its value
+            rest.pop(0)
+        else:
+            pairs.append(t)
+    n = len(pairs) // 2
     if os.environ.get("FAKE_ESPTOOL_MODE") == "short":
         n -= 1
     for _ in range(n):
@@ -623,6 +630,18 @@ sys.exit(0)
 '''
 FLASH_ROLE = "tester (charge-interposer)"
 TEST_MAC = "02:00:00:00:00:01"      # locally administered, made up
+
+
+def write_args(FR, row, folder, board):
+    """What esptool's write_flash must get for a row (I5, shared/boards
+    B10): the flasher's three keep options, the board's bootloader from
+    this checkout's shared/boards at 0x0, then the row's files but its
+    0x0 one, each at its own offset."""
+    boot = os.path.join(FR.FL.BOARDS_DIR, board, "bootloader.bin")
+    return ("write_flash --flash_mode keep --flash_freq keep --flash_size "
+            "keep 0x0 %s " % boot) + " ".join(
+                "%s %s" % (f["offset"], os.path.join(folder, f["name"]))
+                for f in row["files"] if int(f["offset"], 16) != 0)
 
 
 def test_flash_row(tmp):
@@ -717,13 +736,47 @@ def test_flash_row(tmp):
                                                "0x10000"], "the row's offsets")
         rc, res = go()
         c = calls()
-        want = " ".join("%s %s" % (f["offset"], os.path.join(folder, f["name"]))
-                        for f in row["files"])
         CHECK(rc == 0 and res["ok"], "the good row flashes: %s"
               % res.get("detail"))
-        CHECK(len(c) == 3 and c[1].endswith("write_flash " + want),
-              "write_flash got exactly the row's files at their offsets: %s"
+        CHECK(len(c) == 3 and c[1].endswith(write_args(FR, row, folder, "x2"))
+              and c[1].count(" 0x0 ") == 1
+              and os.path.join(folder, "bootloader.bin") not in c[1],
+              "I5: write_flash got the x2's bootloader at 0x0 and the row's "
+              "other files at their offsets, never the row's bootloader: %s"
               % c[1:2])
+        boot = res.get("bootloader") or {}
+        CHECK(boot.get("board") == "x2"
+              and boot.get("row_file") == "bootloader.bin"
+              and boot.get("row_file_written") is False
+              and (boot.get("written") or {}).get("board") == "x2"
+              and (boot.get("written") or {}).get("path") == os.path.join(
+                  FR.FL.BOARDS_DIR, "x2", "bootloader.bin"),
+              "the record names the board's bootloader written and the "
+              "row's not: %s" % boot)
+
+        # --check-only still checks the row's file at 0x0, which no flash
+        # writes
+        def flip_boot(d):
+            p = os.path.join(d, "bootloader.bin")
+            with open(p, "rb") as f:
+                b = bytearray(f.read())
+            b[5] ^= 1
+            with open(p, "wb") as f:
+                f.write(b)
+        refuses("check-only: the row's bootloader with a byte changed",
+                go(copy(edit_files=flip_boot), check_only=True), "sha256")
+
+        # a flasher that reports ok without the board's bootloader: exit 1
+        def no_boot(img, params, settings_, logdir_):
+            return {"ok": True, "phase": "done", "md5": {}}
+        rc_nb, res_nb = FR.run("jammer", build, settings, FLASH_ROLE,
+                               logdir(), archive_dir=arch, lock_log=lock,
+                               flasher=no_boot)
+        CHECK(rc_nb == 1 and not res_nb["ok"]
+              and "no write of the x2's bootloader" in (res_nb.get("detail")
+                                                         or ""),
+              "a flash with no board's bootloader written fails: rc %s, %s"
+              % (rc_nb, res_nb.get("detail")))
         CHECK(row["app_sha256"] in res["note"]
               and "shared tag 2026.01.01" in res["note"]
               and row["folder"] in res["note"], "note: %s" % res.get("note"))
@@ -1272,9 +1325,8 @@ def test_boards(tmp):
         return FR.run(image, build, settings, FLASH_ROLE, d, lock_log=lock,
                       flasher=flasher)
 
-    def row_args(row, folder):
-        return " ".join("%s %s" % (f["offset"], os.path.join(folder, f["name"]))
-                        for f in row["files"])
+    def row_args(row, folder, board):
+        return write_args(FR, row, folder, board)
     try:
         FR.SHARED = tree
         FR.FL.this_env = lambda: "linux"
@@ -1290,7 +1342,7 @@ def test_boards(tmp):
         CHECK(rc == 0 and res.get("board") == "x2", "the X2 image flashes: rc "
               "%s, %s" % (rc, res.get("detail")))
         CHECK(len(c) == 3 and all("--port /dev/fake-X2SERIAL" in l for l in c)
-              and c[1].endswith("write_flash " + row_args(xrow, xfolder)),
+              and c[1].endswith(row_args(xrow, xfolder, "x2")),
               "the X2's flash: its port, exactly the row's files: %s" % c)
         CHECK(res.get("canx2", {}).get("before") == "not attached"
               and (res.get("note") or "").startswith("FLASHED x2 jammer "),
@@ -1310,8 +1362,8 @@ def test_boards(tmp):
                   and not any("X2SERIAL" in l for l in c),
                   "the WiCAN's flash goes to the WiCAN's port only (%s): %s"
                   % (what, c))
-            CHECK(len(c) == 3 and c[1].endswith("write_flash "
-                                                + row_args(wrow, wfolder))
+            CHECK(len(c) == 3 and c[1].endswith(row_args(wrow, wfolder,
+                                                         "wican_v3"))
                   and c[1].count("write_flash") == 1
                   and not any("erase" in l for l in c),
                   "I5: the WiCAN's write is exactly the row's files at their "
@@ -1325,10 +1377,15 @@ def test_boards(tmp):
 
         def capture(img, params, settings, logdir):
             got.append((params, settings))
-            return {"ok": True, "phase": "done"}
+            return {"ok": True, "phase": "done",
+                    "bootloader": {"board": params.get("board")}}
         rc, _res = go("wican_test_images/wjam", wb, s_ip, capture)
         p, s = got[-1]
         et = s.get("esptool") or {}
+        CHECK(rc == 0 and p.get("board") == "wican_v3"
+              and not [f for f in p.get("files") or [] if int(f[0], 16) == 0],
+              "I5: the WiCAN's flasher is given its board, wican_v3, and no "
+              "file at 0x0: %s %s" % (p.get("board"), p.get("files")))
         CHECK(rc == 0 and p.get("device") == wdev
               and p.get("chip") == {"type": "ESP32-C3", "mac": WICAN_MAC}
               and not ({"port", "device", "chip"} & set(et))
@@ -1340,6 +1397,8 @@ def test_boards(tmp):
         CHECK(rc == 0 and "device" not in p and s == s_ip
               and p.get("chip") == {"type": "ESP32-S3", "mac": TEST_MAC},
               "the X2's flasher gets the settings as they are")
+        CHECK(rc == 0 and p.get("board") == "x2",
+              "I5: the X2's flasher is given its board, x2: %s" % p.get("board"))
 
         # refusals, nothing run
         for what, image, build, s, needle in (
@@ -1372,14 +1431,16 @@ def test_boards(tmp):
             CHECK(rc == 0 and res.get("board") == board
                   and len(c) == 3 and all("--port /dev/fake-%s" % port in l
                                           for l in c)
-                  and c[1].endswith("write_flash " + row_args(row, folder))
+                  and c[1].endswith(row_args(row, folder, board))
                   and (res.get("note") or "").startswith("FLASHED wican wjam2 "),
                   "%s flashes as %s to its port: rc %s, %s, %s"
                   % (what, board, rc, res.get("detail"), c))
             rc, _res = go("wican_test_images/wjam2", build, s, capture)
             p, _s = got[-1]
-            CHECK(rc == 0 and p.get("chip") == {"type": chip, "mac": mac},
-                  "%s: the flasher wants %s: %s" % (what, chip, p.get("chip")))
+            CHECK(rc == 0 and p.get("chip") == {"type": chip, "mac": mac}
+                  and p.get("board") == board,
+                  "%s: the flasher wants %s on board %s: %s %s"
+                  % (what, chip, board, p.get("chip"), p.get("board")))
         # the wrong path (I8): each build on the other board's settings; the
         # flasher finds the other chip and writes nothing
         for what, build, s in (("the Pro build to the OBD", pb, s_ip),

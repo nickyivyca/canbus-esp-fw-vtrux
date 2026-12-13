@@ -8,8 +8,8 @@ Each mutant breaks one check by a text substitution that must match exactly
 once; test_tools.py must FAIL on every mutant and PASS on the unmutated
 files first. Each run gets a copy of the tools folder, laid out as in the
 tree (shared/test_image_tools/, the three X2 images' x2_image.json under
-shared/x2_test_images/, and shared/tools and shared/bench, which are
-linked, not copied), under <worktree>/scratch/test-image-tools-mutants/
+shared/x2_test_images/, and shared/tools, shared/bench and shared/boards,
+which are linked, not copied), under <worktree>/scratch/test-image-tools-mutants/
 <pid>/, removed at the end, pass or fail. The board mutants (SPEC I8) send
 one board's image down the other board's path.
 
@@ -129,8 +129,17 @@ MUTANTS = [
     ("fr-own-bench", "flash_row.py", "another vtrux_bench is used",
      "    if got != want:\n", "    if False:\n"),
     ("fr-files-passed", "flash_row.py", "not every file reaches the flasher",
-     'params = {"files": [["0x%x" % o, p] for o, p, _m in files],',
-     'params = {"files": [["0x%x" % o, p] for o, p, _m in files][1:],'),
+     '"files": [["0x%x" % o, p] for o, p, _m in written],',
+     '"files": [["0x%x" % o, p] for o, p, _m in written][1:],'),
+    # I5 as amended 2026-12-12 (shared/boards B10): the board's bootloader
+    ("fr-row-boot", "flash_row.py", "I5: the row's own bootloader is passed at 0x0",
+     "written = [(o, p, m) for o, p, m in files if o != 0]", "written = list(files)"),
+    ("fr-no-board", "flash_row.py", "I5: the flasher is not given the board",
+     '    params = {"board": bname,\n', "    params = {\n"),
+    ("fr-board-x2", "flash_row.py", "I5: every flash names the X2's bootloader",
+     '    params = {"board": bname,\n', '    params = {"board": "x2",\n'),
+    ("fr-boot-unchecked", "flash_row.py", "I5: a flash with no board's bootloader written passes",
+     'if res["ok"] and boot.get("board") != bname:', "if False:"),
     ("fr-fail-ok", "flash_row.py", "a failed flash exits 0",
      '    if res["ok"]:\n', "    if True:\n"),
     ("fr-in-checkout", "flash_row.py", "a log folder in the checkout is used",
@@ -193,8 +202,8 @@ MUTANTS = [
     ("fr-note-x2", "flash_row.py", "every FLASHED line says x2",
      '            % (board["note"], row["image"],', '            % ("x2", row["image"],'),
     ("fr-extra-write", "flash_row.py", "I5: a file outside the row is written",
-     '    params = {"files": [["0x%x" % o, p] for o, p, _m in files],\n',
-     '    params = {"files": [["0x%x" % o, p] for o, p, _m in files] + [["0x3f0000", files[0][1]]],\n'),
+     '              "files": [["0x%x" % o, p] for o, p, _m in written],\n',
+     '              "files": [["0x%x" % o, p] for o, p, _m in written] + [["0x3f0000", files[0][1]]],\n'),
     ("fr-erase", "flash_row.py", "I5: the WiCAN's flash erases the chip",
      "    return dict(settings, esptool=et)",
      '    return dict(settings, esptool=dict(et, argv=list(et.get("argv") or []) + ["--erase-all"]))'),
@@ -249,6 +258,9 @@ def layout(d, originals, override=None):
                                   "x2_image.json"), dest)
     os.symlink(os.path.join(SHARED, "tools"), os.path.join(d, "shared", "tools"))
     os.symlink(os.path.join(SHARED, "bench"), os.path.join(d, "shared", "bench"))
+    # the flasher writes the board's bootloader from its own checkout's
+    # shared/boards (shared/boards B10), found beside shared/bench
+    os.symlink(os.path.join(SHARED, "boards"), os.path.join(d, "shared", "boards"))
     for name, text in originals.items():
         if override and override[0] == name:
             text = override[1]
