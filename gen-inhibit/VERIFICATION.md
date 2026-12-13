@@ -2574,6 +2574,121 @@ path. Run files: `runs/verdict_hold_cca06f36/spec_shim/` (`probe.txt`,
   - B13, RESPOND's probe: the late probes are in neither on-time count, and the witness
     saw each one on the wire (section 11, "The probe on the inhibit frame's path").
 
+### Truck night 1 replayed, host_runner (tester, 2026-12-13, `a4e4d3d4`)
+
+**Truck night 1 (2026-12-10) on host_runner -- tester, 2026-12-13, madhouse-debian, gcc
+14.2.0. Result: PASS, 8 of 8.** Spec 12.3 "What only the truck shows" (user, Q69): the
+gen-inhibit reviewer's job g57 (2026-12-12) makes night 1's wake and key sequences
+emulation cases. The cases are judged against spec 6.1, 6.2, 7 trips 3 and 6, and 7.1, by
+expectations worked out by hand from each scenario's frames, not by goldens.
+- **Code.** `gen-inhibit/main` `a4e4d3d4`, `firmware/main` tree `64bbc8e7` (the tree of
+  `155d6986`). Run on the tester's branch `gen-inhibit/tester/night1-emu-2026.12.13` at
+  `7fff8c9d`, nothing modified.
+- **Harness.** `test/gen_inhibit_host/night1_spec_check.py` (`c4d2ea34`). The scenarios are
+  windows of the Ixxat witness captures `witness_20261210T224521.asc` and
+  `witness_20261210T213651.asc` (the truck runs folder), emitted by `from_capture.py`. Each
+  step of the page's `drv.bus_error` between two reads goes in as that many error events,
+  at the read's time minus `err_age_ms`. Where `err_age_ms` reads null, they go 1 ms
+  before the key-on frame.
+- **Why these cases run on host_runner** (the reviewer's ruling, 2026-12-13): no window
+  holds 10 error events within 10 s while live. So the trip 6 verdict is the same for any
+  spread of the interrupts, and for either side of the first frame.
+- **The cases,** each armed in INHIBIT and in PASSIVE:
+  - `n1-wake1`, `n1-wake2`: cold wakes 1 and 2, to their key-offs. Each goes live at the
+    first `0x411` that counts after spec 6.2's wake guard. Each latches trip 3 "inverter
+    lost" after the key reads off.
+  - `n1-keycycle-mstart`: wake 3's key cycle, then the M-mode start. Trip 3; cleared at
+    the `0x592` that reads on; live again; the `m_mode` latch at the first `0x639`
+    reading 4.
+  - `n1-s1-keycycles`: session 1's four key cycles and a fifth key-off.
+- **Result.** In all 8 runs, every transition comes at the hand's frame, in the hand's
+  order. No trip 6 is due, and `spec_expect_check.py`'s model of spec 7 agrees with the
+  hand.
+- **Can-fail.** The judge's selftest: 18 of 18. Mutants: 6 of 6 caught, the control
+  8 of 8 PASS:
+  - C1: 0.6 s freshness.
+  - C2: trip 6 at 1 event.
+  - C3: trip 6 at 5 events.
+  - K1: a 1 s wake guard.
+  - K2: a key-on that keeps the abort latch.
+  - K3: no `m_mode` latch.
+- **Run files:** `runs/night1emu_7fff8c9d/` (`host_check.txt`, `host_selftest.txt`,
+  `host_mutants.txt`).
+
+### Truck night 1 replayed with its bus errors, spec shim (tester, 2026-12-13, `a4e4d3d4`)
+
+**Truck night 1's error cases on the mock-HAL shim -- tester, 2026-12-13, madhouse-debian,
+gcc 14.2.0. Result: NOT AS SPECIFIED, 14 of 16 PASS; `norm-wide` fails `err_burst` in
+PASSIVE and in INHIBIT.** Spec 7 trip 6 and spec 11's error fields, on night 1's traffic
+(spec 12.3, user Q69; the reviewer's job g57 and its answers of 2026-12-13).
+- **Code.** As in the entry above: `a4e4d3d4`, `firmware/main` tree `64bbc8e7`, run at
+  `7fff8c9d`, `firmware/main` and `test/` unmodified.
+- **Harness.** `test/gen_inhibit_spec_shim/night1_test.c` plays each case into the
+  device. The errors go in through `ft_err_irq_at()`, the device's own interrupt path.
+  `night1_shim_check.py` builds the cases and judges each page read against its model of
+  spec 7's grouping (W 200 us, inclusive, from the event's first interrupt). It gives
+  `err_n`, `err_age_ms`, `err_burst` and `drv.bus_error` for each read. A read within 50 ms
+  of an edge of those tests is not judged.
+- **The night-1 record cannot tell which spread, or which side of the first frame, was
+  real.** The night-1 build counted interrupts. The Ixxat on the bus was listen-only for
+  the wakes, so it logged no error frames. The page gives only each step of
+  `drv.bus_error` and the newest error's age. So each page step of k interrupts runs in
+  two spreads, and cold wake 3 also runs on both sides of the first frame. The spec
+  decides each one:
+  - tight: 4 us apart, one event;
+  - wide: 270 us apart, k events. This is the measured error-frame spacing that W was
+    set for (spec 7, Q65).
+- **The cases,** each in PASSIVE (night 1's mode: the page read `mode` 4) and INHIBIT:
+  - `w3-pre-{tight,wide}`, `w3-post-{tight,wide}`: cold wake 3 from its boot, for 25 s.
+    The page read `drv.bus_error` 10 and `err_age_ms` 11428 at uptime 11.832 s, so 10
+    interrupts end at uptime 0.404 s. The arm is at 0.390 s. Pre: no frame from the arm to
+    0.405 s. Post: the capture's frames throughout.
+  - `eng-{tight,wide}`: from 22:59:27.2 for 147 s: wake 3's key cycle, the M-mode start
+    and the engine running, with the page's steps to 23:01:42 (12 interrupts at
+    23:01:38).
+  - `norm-{tight,wide}`: the NORMAL-mode witness `witness_20261210T230957.asc`, from 1 s
+    before the PASSIVE arm of 23:11:08.595. Each of its 13 error records is at its own
+    time, with the k of the page step it matches.
+- **Results:**
+  - `w3-pre-tight`, `w3-pre-wide`: PASS. The errors are before the first frame. Every read
+    gives `err_n` 0, `err_age_ms` null and `drv.bus_error` 10. Live at 1.959 s, with no
+    trip 6.
+  - `w3-post-tight`: PASS. One event; live at 1.904 s, with no trip 6.
+  - `w3-post-wide`: PASS. Ten events. Trip 6 latches at 1.904 s: the time `w3-post-tight`
+    went live on the same frames, so at the go-live check. It is never live.
+  - `eng-tight` (13 events from 29 interrupts), `eng-wide` (29 events): PASS. 142 reads
+    judged, 4 near an edge not judged. The M-mode latch comes at 60.54 s; never live after
+    it.
+  - `norm-tight` (13 events from 33 interrupts): PASS. 61 reads judged, 1 not.
+  - `norm-wide` (33 events): NOT AS SPECIFIED, below.
+- **Observed vs spec, `norm-wide`, both modes.**
+  - Observed: `err_burst` reads 1 at 23:11:28.8. One more event comes at 23:11:29.106.
+    From the read at 23:11:29.8 to the read at 23:11:35.8, `err_burst` reads 0.
+  - The history at 23:11:29.8 holds 16 events, its depth:
+    - one at 23:11:12.957;
+    - 11 at 23:11:17.657, 270 us apart;
+    - one each at 23:11:22.989, 25.510, 26.270 and 29.106.
+  - Spec 7: "The trip fires when any 10 error frames fall within 10 s of each other,
+    wherever they fall in time". A qualifying burst trips "while its newest error frame is
+    no more than 10 s before the live check".
+  - Spec 11: `err_burst` is "section 7's trip 6 test, evaluated at the time of the
+    reading".
+  - The last 7 of the 11, with the events at 22.989, 25.510 and 26.270, are 10 events
+    within 8.6 s. Their newest is 3.5 s before the read at 23:11:29.8. So `err_burst` must
+    read 1 until 23:11:36.27. The reads from 23:11:36.8 on read 0, as the spec gives.
+  - The night-1 page, from the night-1 build, also read `err_burst` false at 23:11:29.817.
+  - Not tested: whether the go-live check misses the same burst. No case passes the arm
+    gate with such a history.
+- **Can-fail.** The judge's selftest: 41 of 41, each verdict shown to pass and to fail.
+  Mutants: 7 of 7 caught, each by a case that passes on the unmutated control (14 of 16
+  PASS; `norm-wide` catches nothing):
+  - the implementor's E2 (no first-frame gate) and E6 (the raw count to the core);
+  - `product_mutants.py`'s X7 and X8 (W 100 ms, W 1 ms);
+  - the tester's X21 (a key-on keeps the history), X22 (a 5 s window) and X23 (11 events
+    trip).
+- **Run files:** `runs/night1emu_7fff8c9d/` (`shim_check.txt`, `shim/` with each case's
+  output and `summary.txt`, `shim_selftest.txt`, `shim_mutants.txt`).
+
 ## 7.1 Key state
 
 The key-state scenarios pass in the host suite on `f363674` (the 78/78 run
