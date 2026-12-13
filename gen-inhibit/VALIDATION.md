@@ -1651,6 +1651,13 @@ was read as a logger on the truck dropping frames).
   night 1 (`gen-inhibit-truck-bringup.md`, section 1): every finding of that
   night was a decision input or power. Interception was not exercised on the
   truck that night: no RESPOND and no transmit.
+- **Emulation cases from truck nights:** user, Q69, 2026-12-12: "yes". The
+  truck's records of each night become emulation cases.
+- **The error spread on the truck:** user, Q69, 2026-12-12. Way 1 is the
+  primary way. On the current code, the witness's error records are compared
+  with the `err_n` steps on the page. A step of 2 or more from one error
+  means that error's interrupts spread over more than W (7). Way 2, the
+  error-timing build, stays available if way 1 shows it is needed.
 - **Status:** validated.
 
 ### 12.4 Required tests
