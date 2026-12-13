@@ -125,7 +125,13 @@ Requirements in section 1 are numbered B1 to B11. The numbers are stable.
   - no RTC memory reserve (`CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP`
     off);
   - anti-rollback, secure boot and flash encryption off;
-  - flash mode, frequency and size the board's (B3.1).
+  - flash mode, frequency and size the board's (B3.1);
+  - the console of the product that runs on the board (*user, 2026-12-12,
+    Q83*): `wican_v3` USB Serial/JTAG (gen-inhibit's), `x2` UART default
+    at 115200 baud (the charge interposer's), `wican_pro` UART default at
+    115200 baud (UART0 reaches the board's USB through its CH342F). The
+    baud rate is compiled into the bootloader too. It sets only where the bootloader's
+    own lines go. Each image sets its own console after boot.
 
   Rollback is on for every image because under it an image loaded over USB
   boots as usual and is never rolled back. Only an OTA load puts an image

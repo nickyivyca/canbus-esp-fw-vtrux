@@ -156,6 +156,20 @@ gen-inhibit's spec is
   image's bootloader needs must be defined and controlled; Q78, one pinned
   bootloader per board for all projects; Q79, the file and the bytes in
   flash cannot differ when the write keeps the header (B10); Q80, this text.
+- **B8's console** (user, 2026-12-12, Q83, raised by the gen-inhibit
+  implementor): ESP-IDF v5.4.2 compiles the bootloader's console start-up
+  from the primary console choice (`bootloader_support`,
+  `bootloader_console.c`), so the console changes the bootloader's bytes
+  and must be fixed per board. The secondary console does not reach the
+  bootloader. A `wican_v3` build with B8's settings and USB Serial/JTAG is
+  byte-identical to gen-inhibit `7edc49af`'s bootloader (sha256
+  `a2a167d2...`, 19,088 bytes; gen-inhibit implementor, 2026-12-12). The
+  charge interposer's checks put the bootloader's lines out of scope, so
+  UART on `x2` and `wican_pro` changes no interposer result. The UART
+  console's baud rate (`CONFIG_ESP_CONSOLE_UART_BAUDRATE`) is compiled into
+  the bootloader's console set-up as well, so B8 names it: 115200, the
+  interposer's (charge-interposer reviewer's read, 2026-12-12, from the IDF
+  source).
 - **B11 per board, and recovery** (user, 2026-12-12, Q81 and Q82, after the
   charge-interposer reviewer's read): an interposer run keeps the WiCAN
   unpowered between checks, and the WiCAN is on USB only while its 12 V is
