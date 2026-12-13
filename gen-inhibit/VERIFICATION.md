@@ -960,6 +960,65 @@ that will fly" for this switch is a bench check, not yet run.
 - **Run files:** `runs/force_host_1b86ad82/build_5bbef33a/` (`variants.txt`, `release_prod.txt`,
   `build_forceinh.txt`, `c123/` with each check's output, `pcc.json`).
 
+### Force-inhibit, bench half (tester, 2026-12-13, `155d6986`)
+
+**Force-inhibit, bench half, on `155d6986` -- tester, 2026-12-13 12:06-12:23, madhouse-debian.
+Result: PASS.** The bench part of the 12.4 row "force-inhibit": one replay of the night-1
+M-mode start on the `forceinh` image with force on, "a miss still stands down" (user,
+2026-12-13), with the row's trip 4 bound as worded in `gen-inhibit/main` `5943d7f6`. Also the
+12.4 row "test-only features are inert in the build that will fly" for `GI_FORCE_INHIBIT`.
+- **Code.** The images of the build half: built from the tester's branch at `5bbef33a`,
+  `firmware/main` tree `64bbc8e7`, the same as `155d6986`'s. The board read back `forceinh`
+  `elf_sha256` `766e965e...` and prod `7fc32eec...`, the prod release build's image. X2 on
+  `x2_app` `756d6714`. Harness: the tester's branch at `7dadae12`, clean; shared/bench tag
+  `2026.12.04.2`.
+- **Run.** Chain run `gen-inhibit-bench_20261213T120646_7345`, a subset run of 3 checks:
+  `forceinh/forceinh`, `forceinh/FORCEreplay` and `prod/B19absent`. Verdicts: PASS 4. The
+  emulated run it requires, `gen-inhibit-emulated_20261213T115752_becd` on `5bbef33a`, had no
+  FAIL, ERROR or VOID (PASS 3, NOT-RUN 2: C1C7 and C3, not yet in the suite).
+- **The replay.** `e4_device_calibration.py` replays the 23 s slice
+  `runs/night1_m_230017_23s.log` (night 1, from 23:00:17; the powertrain bus, 51625 frames,
+  with `0x7F0`-`0x7FF` dropped, `runs/night1_m_230017_23s_cut.txt`) into the WiCAN on the Kvaser.
+  The PCAN witness reads the bus in a forked process. In the slice, `shift_lever_pos` is 4 at
+  10.733 s for 10 ms, 2 from 11.013 s, 3 from 11.763 s and 4 from 12.325 s on.
+  - **Force on, as the reviewer ordered.** INHIBIT armed before the replay: HTTP 200, mode 3.
+    The page read `key_on` 0.0003 s into the replay. `POST /gen_inhibit_force?on=1` was sent at
+    0.1796 s and answered at 0.4896 s, HTTP 200. The page at 0.4897 s read `force_inhibit` 1,
+    not latched, mode 3. The deadline was the first shift 4, at 10.73 s.
+  - **The inhibit held through shift 4.** Every `0x7F1` from the first shift 4 to t300 reads
+    flags `0x66` (bit 5, live) and `disable_reason` 0: 7 frames, from 11.749 s (`shift_pos` 2,
+    as in the slice) and from 12.957 s to 19.152 s (`shift_pos` 4). The device's first `0x051`
+    came at 1.527 s, answering the VCM `0x051` of 1.527 s. The 152 VCM `0x051` before it, from
+    0.007 s, were not answered. From 1.527 s, every VCM `0x051` up to the first unanswered one
+    below was answered: 921 before the first shift 4 and 946 from it, 1867 in all. The judge
+    checks the last one before shift 4 and every one from shift 4. The count before shift 4 is
+    from the same provenance data, read after the run by hand (`provenance_classifier.rejudge`).
+    It is not part of the verdict.
+  - **Then trip 4 stood down.** t300 = 19.891 s (the reviewer's 19.891), after a shorter run at
+    300 rpm or more from 19.690 to 19.720 s that did not hold 0.3 s. t300 + 0.3 s = 20.191 s. The
+    first VCM `0x051` the device did not answer is at 20.199 s: the first after t300 + 0.3 s,
+    0.307883 s after t300. No device `0x051` came after it. The first `0x7F8` after it, at
+    21.117 s, reads `diag_abort_reason` 5. At the end the page read live False, mode 3, abort
+    "engine turning while armed -- the inhibit did not hold".
+  - **Judge.** `force_replay_judge.py`: "force replay idle: PASS", no reasons.
+  - **The replay itself.** 51625 of 51625 replayed frames found on the witness; start lag
+    1.484 ms (bound 5.0 ms), worst send lag 9.705 ms; carried load at least 48.8 %; 0 error
+    frames. Provenance "as specified": device `0x051` 1867, the device's `tx_ok` 1867,
+    `tx_fail` 0, late 0, double 0. Device response mean 583 us, max 4093 us. The superseded
+    trail-window count gives 1868 zero-torque `0x051`; it voids nothing, and provenance decides.
+    The witness clock fit: residual p99 0.001000 s, slope 51.091 ppm (bound 100).
+- **Inert in the build that will fly.** The probes of the check table's `GI_FORCE_INHIBIT` row:
+  `POST /gen_inhibit_force?on=1`, then `on=0`, then `GET /gen_inhibit`, in live INHIBIT under
+  replay.
+  - `forceinh` image: both POSTs HTTP 200, the page carries `force_inhibit`: present, PASS.
+  - prod image: both POSTs HTTP 404, the page has no `force_inhibit`, the device kept running
+    (uptime 256336 to 275006 ms, same build): absent, PASS. The other six switches of B19absent
+    also PASS absent on the prod image; B19page AS SPECIFIED, page `elf_sha256` `7fc32eec`.
+- **Run files:** `runs/chain/gen-inhibit-bench_20261213T120646_7345/` (`index.txt`,
+  `record.json`; `forceinh/FORCEreplay/` with `FORCE_replay.txt`, `FORCE_replay.json`,
+  `FORCE_judge.txt`, `FORCE_judge.json` and the witness log; `forceinh/forceinh/` with
+  `B19_present_forceinh.txt`; `prod/B19absent/`).
+
 ## 7 Arming
 
 ### Trip 6 on a live INHIBIT arm under a jam
