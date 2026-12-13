@@ -849,6 +849,27 @@ typedef struct
     bool     have_err_last;
 
     /*
+     * THE NEWEST QUALIFYING BURST (spec 7 trip 6, "wherever they fall in
+     * time"; the tester's g57 norm-wide, 2026-12-13). err_burst_at is the
+     * recorded time of the newest error frame that ends a qualifying run:
+     * err_min_trip consecutive frames within err_window_us of each other.
+     * err_history_tick() tests the run that ends at each frame as it records
+     * it, so every run is tested once, at the moment it is the newest one.
+     * Any err_min_trip frames within the window span at least the run that
+     * starts at their oldest, so testing runs of consecutive frames is enough.
+     *
+     * WHY NOT THE RING ALONE. The verdict used to test only the newest
+     * err_min_trip entries, so one more frame that widened that span past the
+     * window hid a qualifying burst still under 10 s old. Scanning every run
+     * in the ring is not enough either: a burst whose oldest frames have left
+     * the GI_ERR_RING ring is no longer a run in it, and its newest frame can
+     * still be recent. Kept here, the burst cannot leave until a newer one
+     * replaces it or a key-on clears the history.
+     */
+    int64_t  err_burst_at;          /* newest frame of the newest qualifying run */
+    bool     have_err_burst;        /* false: no qualifying run since key-on */
+
+    /*
      * Spec 7 trip 7 (review C1). One inhibit frame may be outstanding at a
      * time -- the controller has a single TX buffer -- so a flag and the
      * frame's own timestamps are enough. tx_ok is incremented on COMPLETION,

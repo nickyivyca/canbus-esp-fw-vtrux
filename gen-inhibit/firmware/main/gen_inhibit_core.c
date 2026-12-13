@@ -932,13 +932,24 @@ static bool err_burst_qualifies(const gi_state_t *st, int64_t now)
      * TWO SEPARATE TESTS, and keeping them separate is the whole design
      * (spec 7, "Only a recent burst trips", user 2026-10-08):
      *
-     *   newest - Nth-most-recent <= err_window_us    is the burst tight enough
-     *   now    - newest          <= err_window_us    is the burst still recent
+     *   run's newest - run's oldest <= err_window_us   is a run tight enough
+     *   now - err_burst_at          <= err_window_us   is it still recent
      *
      * The tightness test compares error frames with each other and never
      * consults `now`, which is what keeps the inclusive 10.0 s edge exact. A
      * single `now - oldest` test would have blurred the two questions together
      * and moved the edge with the phase of the tick.
+     *
+     * THE TIGHTNESS TEST RUNS WHEN A FRAME IS RECORDED, since 2026-12-13
+     * (err_history_tick(); the tester's g57 norm-wide on a4e4d3d4). It tests
+     * the run of err_min_trip frames that ends at each new frame and keeps the
+     * newest one that qualifies in err_burst_at, so this verdict needs only
+     * the recency test. Until then this function tested only the newest
+     * err_min_trip entries of the ring, so one more frame that widened their
+     * span past the window hid a qualifying burst whose newest frame was still
+     * under 10 s old: the gate went live and the page read false while spec 7
+     * ("wherever they fall in time") had it latch. gi_state_t's comment on
+     * err_burst_at says why a scan of the ring would not be enough either.
      *
      * The recency test is what stops a burst tripping forever. 477171a had the
      * tightness test alone, so any qualifying burst since the last key-on
@@ -960,27 +971,8 @@ static bool err_burst_qualifies(const gi_state_t *st, int64_t now)
      * payload-derived, so it stays distinct from the failed-transmit trip,
      * which is unambiguously about a frame of ours.
      */
-    if (st->err_n >= st->cfg.err_min_trip)
-    {
-        /*
-         * All unsigned, deliberately. gi_init() clamps err_min_trip to the
-         * ring, so `ring - err_min_trip` cannot go negative, and keeping the
-         * arithmetic in uint32_t avoids the signed/unsigned mixing that
-         * -Wconversion exists to catch here.
-         */
-        const uint32_t ring  = (uint32_t)GI_ERR_RING;
-        const uint8_t newest = (uint8_t)(((uint32_t)st->err_head
-                                          + ring - 1u) % ring);
-        const uint8_t nth    = (uint8_t)(((uint32_t)st->err_head
-                                          + ring - st->cfg.err_min_trip)
-                                         % ring);
-        if ((st->err_at[newest] - st->err_at[nth]) <= st->cfg.err_window_us
-            && (now - st->err_at[newest]) <= st->cfg.err_window_us)
-        {
-            return true;
-        }
-    }
-    return false;
+    return st->have_err_burst
+           && (now - st->err_burst_at) <= st->cfg.err_window_us;
 }
 
 /*
@@ -1292,6 +1284,31 @@ static void err_history_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus)
         if (st->err_n < GI_ERR_RING)
         {
             st->err_n++;
+        }
+
+        /*
+         * The tightness test, on the run of err_min_trip frames that ends at
+         * the frame just recorded (err_burst_qualifies() has the two tests;
+         * gi_state_t's err_burst_at says why here). Each frame is the newest
+         * once, so every run is tested once. A run that qualifies is the
+         * newest so far, because frames are recorded in time order.
+         *
+         * All unsigned, deliberately. gi_init() clamps err_min_trip to the
+         * ring, so `ring - err_min_trip` cannot go negative, and keeping the
+         * arithmetic in uint32_t avoids the signed/unsigned mixing that
+         * -Wconversion exists to catch here.
+         */
+        if (st->err_n >= st->cfg.err_min_trip)
+        {
+            const uint32_t ring  = (uint32_t)GI_ERR_RING;
+            const uint8_t oldest = (uint8_t)(((uint32_t)st->err_head
+                                              + ring - st->cfg.err_min_trip)
+                                             % ring);
+            if ((now - st->err_at[oldest]) <= st->cfg.err_window_us)
+            {
+                st->err_burst_at   = now;
+                st->have_err_burst = true;
+            }
         }
     }
 }
@@ -2140,10 +2157,12 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
      * have_err_last goes with it, so the first armed read after the key cycle
      * re-seeds rather than arriving as one delta spanning the whole key-off.
      */
-    st->err_head      = 0;
-    st->err_n         = 0;
-    st->err_last      = 0;
-    st->have_err_last = false;
+    st->err_head       = 0;
+    st->err_n          = 0;
+    st->err_last       = 0;
+    st->have_err_last  = false;
+    st->err_burst_at   = 0;
+    st->have_err_burst = false;
 
     /*
      * The once-heard flags of trips 3 and 5, also BEFORE the "nothing was
