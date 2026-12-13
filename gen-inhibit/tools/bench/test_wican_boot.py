@@ -71,7 +71,9 @@ def otadata_blob(sectors):
     return out
 
 
-BUILT = image(b"this build's bootloader", 4096)
+# Not a multiple of 0x1000, as the real bootloaders are not (19088 B on wican_v3), so a read of a
+# fixed round length is not the build's length.
+BUILT = image(b"this build's bootloader", 4112)
 OTHER = image(b"another build's bootloader (the jammer test image's case)", 3072)
 
 
