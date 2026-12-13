@@ -231,10 +231,18 @@ message it only reads costs as much as one it acts on.
   log or a file: name where it is only if it must act on it.
 - **A question is not a notice.** "Do you have, or need, X?" asks the
   receiver for an answer, so it is sent.
-- **A report that asks the reviewer to merge or review always gets one
-  answer:** merged, with the commit (and tag), or sent back, with why. Its
-  sender is waiting on it, so it is a go signal, not a notice; one line is
-  enough.
+- **Every report from a tester or implementor to its reviewer gets one
+  answer,** whether or not it asks for a merge:
+  - merged, with the commit (and tag);
+  - accepted, when there is nothing to merge;
+  - sent back, with why.
+
+  Its sender may be waiting on it, so it is a go signal, not a notice. One
+  line is enough. A tester waited on an answer to a report with nothing to
+  merge (gen-inhibit, 2026-12-13).
+- **A report to the reviewer ends with one line** that says whether its
+  sender waits: `Waiting on: <what>` or `Not waiting: next I do <X>`. The
+  reviewer then knows what its answer starts.
 - **Any other merge or cherry-pick is messaged only when it gives the
   receiver its next job:** pick this onto your branch, start this work from
   it, pin or read it, or fix what it broke. "Picked as X" is not sent, and a
