@@ -292,15 +292,15 @@ typedef enum
 } req_state_t;
 
 /*
- * WHAT THE SLOT HOLDS: a mode change, or the OTA handler asking for the bus
- * (spec 8.1 rows 4 and 8). Both want a reply and both obey the same 1 s, so
- * they share the slot; the web server runs one request at a time, so the OTA
- * handler and the HTTP setter never compete for it.
+ * WHAT THE SLOT HOLDS: a mode change, the OTA handler asking for the bus (8.1
+ * rows 4 and 8), or force-inhibit on (`mode` 1) or off (0), forceinh build only
+ * (6.5). Each wants a reply within the same 1 s; the server runs one at a time.
  */
 typedef enum
 {
     REQ_KIND_MODE = 0,
     REQ_KIND_OTA_BEGIN,
+    REQ_KIND_FORCE,
 } req_kind_t;
 
 static portMUX_TYPE s_req_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -1952,9 +1952,9 @@ static void take_request(void)
         return;
     }
 
-    const esp_err_t r = (kind == REQ_KIND_OTA_BEGIN)
-                            ? apply_ota_begin(poster)
-                            : apply_mode_request(mode, offset_us);
+    const esp_err_t r = (GI_FORCE_INHIBIT && kind == REQ_KIND_FORCE) ? gi_set_force_inhibit(&s_core, mode)
+                      : (kind == REQ_KIND_OTA_BEGIN) ? apply_ota_begin(poster)
+                      : apply_mode_request(mode, offset_us);
 
     taskENTER_CRITICAL(&s_req_lock);
     s_req.result = r;
@@ -3131,6 +3131,11 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      s_boot_sha_ok ? "\"" : "",
                      s_boot_sha_ok ? s_boot_sha : "null",
                      s_boot_sha_ok ? "\"" : ""), buflen);
+#if GI_FORCE_INHIBIT
+    /* Spec 11 and 6.5: the forceinh build reports its flag, from the snapshot. */
+    n = gi_clamp(n + snprintf(buf + n, buflen - n, "\"force_inhibit\":%d,",
+                              st->force_inhibit ? 1 : 0), buflen);
+#endif
 
     /*
      * SPEC 11, "TRIP 6's ERROR HISTORY IS REPORTED" (user, 2026-10-12). From
@@ -3324,3 +3329,38 @@ void gen_inhibit_init(void)
         gen_inhibit_set_mode(GEN_INHIBIT_AUTOARM_MODE, GEN_INHIBIT_AUTOARM_OFFSET_US);
     }
 }
+
+#if GI_FORCE_INHIBIT
+/* ------------------------------------------------------- force-inhibit -- */
+
+/*
+ * SPEC 6.5, FORCE-INHIBIT (user, 2026-12-13, Q87 to Q91), forceinh build only.
+ *
+ * Posted to the worker through the mode change's one slot, kind
+ * REQ_KIND_FORCE, `mode` 1 for on and 0 for off, and awaited the same way:
+ * the worker applies it at its update point, between frames (spec 3). So it
+ * has the slot's 1 s and its results.
+ *
+ * Here, at the end of the file, because nothing above it calls it: every line
+ * of this file above gen_inhibit_port_register()'s two ESP_ERROR_CHECKs is
+ * where it was, and with them the __LINE__ each puts in the image (spec 6.5,
+ * the prod code hash; gen_inhibit_core.h, gi_set_force_inhibit()).
+ */
+esp_err_t gen_inhibit_set_force(bool on)
+{
+    /* The worker would wait for itself; nothing in it calls this. */
+    if (s_worker != NULL && xTaskGetCurrentTaskHandle() == s_worker)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint32_t ticket = 0;
+    const esp_err_t perr = post_request(REQ_KIND_FORCE,
+                                        on ? (gen_inhibit_mode_t)1 : GEN_INHIBIT_OFF,
+                                        0, &ticket);
+    if (perr != ESP_OK)
+    {
+        return perr;
+    }
+    return gen_inhibit_await_mode(ticket);
+}
+#endif

@@ -150,7 +150,10 @@ Not from upstream:
   `errtimeap` `GI_INSTRUMENT_ERRTIME=1` and
   `GEN_INHIBIT_AUTOARM=GEN_INHIBIT_PASSIVE`, the `errtime` image booting
   armed in PASSIVE, so the driver runs from a cold power-on (from
-  2026-12-10); and the stock-feature images
+  2026-12-10); `forceinh` `GI_FORCE_INHIBIT=1`, the force-inhibit test
+  image (spec 6.5; Q87 to Q91, from 2026-12-13): `POST
+  /gen_inhibit_force?on=1|0`, and while it is on, M mode does not release;
+  armed by hand; and the stock-feature images
   for the build checks' refusal pairs, `fmqtt`, `felm`, `fmqttelm`,
   `fautopid`, `frealdash`, `fall` and `fslcan`, with their `WICAN_*`
   switches `ON`; `fstation`, `WICAN_FEATURE_STATION=ON`, the ON image for

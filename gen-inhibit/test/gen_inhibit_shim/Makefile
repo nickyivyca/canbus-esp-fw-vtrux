@@ -85,7 +85,7 @@ SRC := shim_test.c shim_harness.c deliver_at_count.c abort_reads.c \
        $(SHAREDDIR)/can_port/can_port.c $(SHAREDDIR)/can_port/can_stock.c \
        $(SHAREDDIR)/twai_port/twai_port.c $(SHAREDDIR)/twai_port/twai_port_ll_esp32c3.c
 
-all: shim_test shim_test_autoarm
+all: shim_test shim_test_autoarm shim_test_forceinh
 
 # THE LONG-ARM STIMULUS. Cases 33 and 53 replay a real 300 s capture, and the
 # file they replay is generated, not in git. build_longarm.py builds it from the
@@ -108,15 +108,22 @@ shim_test: $(SRC) shim_harness.h | longarm
 shim_test_autoarm: $(SRC) shim_harness.h
 	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_AUTOARM_BUILD=1 -DGEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_PASSIVE -o $@ $(SRC) $(LDFLAGS)
 
+# THE FORCE-INHIBIT BUILD (spec 6.5): the same sources with GI_FORCE_INHIBIT=1,
+# as the forceinh variant builds them, running the cases for that feature
+# only (85 to 92). The other cases run in shim_test, which is built without
+# the switch as every other build is.
+shim_test_forceinh: $(SRC) shim_harness.h
+	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_FORCEINH_BUILD=1 -DGI_FORCE_INHIBIT=1 -o $@ $(SRC) $(LDFLAGS)
+
 # The sanitiser build is where a mock-HAL suite earns its keep: it drives the
 # shim's pointer and lifetime handling, which the core-only harness never does.
 asan: CFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer
 asan: clean shim_test
 
-run: shim_test shim_test_autoarm
-	./shim_test && ./shim_test_autoarm
+run: shim_test shim_test_autoarm shim_test_forceinh
+	./shim_test && ./shim_test_autoarm && ./shim_test_forceinh
 
 clean:
-	rm -f shim_test shim_test_autoarm
+	rm -f shim_test shim_test_autoarm shim_test_forceinh
 
 .PHONY: all longarm asan run clean
