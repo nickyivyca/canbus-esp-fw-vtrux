@@ -12,7 +12,7 @@ jammer; the bench knows both boards. W9 and W12 amended the same day for
 the Pro's USB (option A). W12's GPIO10 line worded 2026-12-11 and its
 GPIO41 line 2026-12-12 (user, in the same session): each holds from the
 application's start, because the ROM and the bootloader do not drive it.
-W9 and W14 amended 2026-12-12 (user, in the same session) for the one
+W8, W9 and W14 amended 2026-12-12 (user, in the same session) for the one
 bootloader per board of `shared/boards` B8 to B11.
 
 ## 1. What the component holds
@@ -55,7 +55,8 @@ bootloader per board of `shared/boards` B8 to B11.
   a shared tag's read-only checkout, with a clean tree.
 - **W8. Consumers pin by hash and confirm identity,** as `x2_test_images` T9
   and T10: by the boot banner if it names the build, otherwise by esptool's
-  `verify_flash` against the pinned files.
+  `verify_flash` against the pinned files, with the board's bootloader
+  (`shared/boards` B8) in place of the row's at `0x0`.
 - **W9. Flashing** goes over the USB of the WiCAN the bench carries,
   through the shared flasher (`shared/bench`), to its port resolved by that
   board's USB identifiers, never the X2's. The bench gives the WiCAN USB and
