@@ -2375,7 +2375,7 @@ static void case_status_page_fits_the_handler_buffer(void)
      * and the longest comes from the table itself. `false` is one byte longer
      * than `true`, so every boolean reading true can still grow by one.
      */
-    bool found[7];
+    bool found[8];
     int text = 0;
     text += text_field_slack(page, "abort_reason",
                              longest_from(name_abort), &found[0]);
@@ -2403,7 +2403,10 @@ static void case_status_page_fits_the_handler_buffer(void)
      * rendering it short is still bounded at its full width.
      */
     text += text_field_slack(page, "elf_sha256", 64, &found[6]);
-    for (int k = 0; k < 7; k++)
+    /* boot_sha256 likewise (spec 11, "The page names the bootloader"): 64
+     * characters, or null, which is shorter. */
+    text += text_field_slack(page, "boot_sha256", 64, &found[7]);
+    for (int k = 0; k < 8; k++)
     {
         CHECK(found[k],
               "case 26 could not find text field %d on the page, so its term "
@@ -7397,6 +7400,131 @@ static void case_decide_histogram(void)
     case_end();
 }
 
+/*
+ * CASE 83 -- spec 11, "The page names the bootloader" (user, 2026-12-12, Q74).
+ *
+ * boot_sha256 is the SHA-256 of the bootloader at 0x0, over the length its
+ * header gives, made once at the first page request and not on the boot path.
+ * The bench (12.4, "the page names the bootloader") compares it with the
+ * board's bootloader.bin and the bytes at 0x0; what it cannot see is when the
+ * hash is made and how often, or a length or type slip that happens to give
+ * the same bytes on one board. The mock (shim_harness.c) answers the real hash
+ * only for address 0x0, the header's length and plain data, and another value
+ * for anything else. The expected text is a literal, so a formatting slip
+ * shows.
+ */
+/*
+ * setup() WITHOUT THE INVARIANT HOOK, with the bootloader staged before
+ * gen_inhibit_init(). The hook reads the page at every step (tx_ok), so under
+ * setup() the first page request comes from the harness inside setup() itself,
+ * and nothing would show whether init or the worker read 0x0. ft_reset()
+ * restages the default image, so the staging comes after it.
+ */
+static void setup_boot(esp_err_t meta_err, uint32_t len, esp_err_t sha_err)
+{
+    ft_reset();
+    ft_deliver_at_count_reset();
+    g_wv_reported = 0;
+    ft_set_step_hook(NULL);
+    ml_clear();
+    port_once();
+    ft_set_boot_image(meta_err, len, sha_err);
+    gen_inhibit_init();
+    gen_inhibit_radio_started();
+    ft_start_worker();
+    ft_run(1000);
+}
+
+static void case_page_names_the_bootloader(void)
+{
+    case_begin("case 83: the page names the bootloader (spec 11)");
+    static const char *const want =
+        "\"boot_sha256\":\"00b0071da2a167d288183a2d9c81b1dc"
+        "ea3d3ff09719fed4225df126e0fd450c\",";
+
+    /* Not on the boot path: init and the worker read nothing at 0x0. */
+    setup_boot(ESP_OK, 19088, ESP_OK);
+    ft_run(20000);
+    ft_boot_calls_t c = ft_boot_calls();
+    CHECK(c.meta_calls == 0 && c.sha_calls == 0,
+          "the bootloader was read before any page was asked for (%d header "
+          "reads, %d hashes): spec 11 makes it at the first page request, not "
+          "on the boot path", c.meta_calls, c.sha_calls);
+
+    /* The first page: the header's length, inside the region, as data. */
+    CHECK(json_has(want),
+          "the first page's boot_sha256 is not the bootloader's SHA-256 over "
+          "the header's length, as 64 lowercase hex characters");
+    c = ft_boot_calls();
+    CHECK(c.meta_calls == 1 && c.meta_offset == 0x0 && c.meta_size == 0x8000,
+          "the header is not read once, at 0x0, within the 0x8000 bytes below "
+          "the partition table (%d reads, last at 0x%lx size 0x%lx)",
+          c.meta_calls, (unsigned long)c.meta_offset,
+          (unsigned long)c.meta_size);
+    CHECK(c.sha_calls == 1 && c.sha_address == 0x0 && c.sha_size == 19088
+          && c.sha_type == 0x01,
+          "the hash is not made once over 0x0 and the header's 19088 bytes as "
+          "plain data (%d hashes, last at 0x%lx, %lu bytes, type %d)",
+          c.sha_calls, (unsigned long)c.sha_address,
+          (unsigned long)c.sha_size, c.sha_type);
+
+    /* Once: later pages, live or not, carry it without reading again. */
+    go_live();
+    feed_051_rounds(5);
+    for (int i = 0; i < 3; i++)
+    {
+        CHECK(json_has(want), "page %d after the first lost boot_sha256", i);
+    }
+    c = ft_boot_calls();
+    CHECK(c.meta_calls == 1 && c.sha_calls == 1,
+          "the bootloader was read again after the first page (%d header "
+          "reads, %d hashes): spec 11 makes it once", c.meta_calls,
+          c.sha_calls);
+    teardown();
+
+    /* Another length by the header: the hash follows it. */
+    setup_boot(ESP_OK, 21888, ESP_OK);
+    CHECK(json_has(want) && ft_boot_calls().sha_size == 21888,
+          "with a 21888-byte image by the header the hash was not made over "
+          "21888 bytes (made over %lu)",
+          (unsigned long)ft_boot_calls().sha_size);
+    teardown();
+
+    /*
+     * Failures: null, and latched, so a later page does not hash something
+     * else. A header that does not parse; a length outside the region, or
+     * none; a hash that fails.
+     */
+    static const struct {
+        esp_err_t meta_err;
+        uint32_t  len;
+        esp_err_t sha_err;
+        int       sha_calls;
+        const char *what;
+    } fail[] = {
+        { ESP_FAIL, 19088,  ESP_OK,   0, "the header does not parse" },
+        { ESP_OK,   0x8001, ESP_OK,   0, "the header's length passes the region" },
+        { ESP_OK,   0,      ESP_OK,   0, "the header gives no length" },
+        { ESP_OK,   19088,  ESP_FAIL, 1, "the hash fails" },
+    };
+    for (size_t k = 0; k < sizeof(fail) / sizeof(fail[0]); k++)
+    {
+        setup_boot(fail[k].meta_err, fail[k].len, fail[k].sha_err);
+        CHECK(json_has("\"boot_sha256\":null,"),
+              "%s, and the page's boot_sha256 is not null", fail[k].what);
+        ft_set_boot_image(ESP_OK, 19088, ESP_OK);
+        CHECK(json_has("\"boot_sha256\":null,"),
+              "%s, and a later page tried again: the outcome is latched",
+              fail[k].what);
+        c = ft_boot_calls();
+        CHECK(c.meta_calls == 1 && c.sha_calls == fail[k].sha_calls,
+              "%s: %d header reads and %d hashes, expected 1 and %d",
+              fail[k].what, c.meta_calls, c.sha_calls, fail[k].sha_calls);
+        teardown();
+    }
+    case_end();
+}
+
 #if !SHIM_AUTOARM_BUILD
 int main(int argc, char **argv)
 {
@@ -7501,6 +7629,7 @@ int main(int argc, char **argv)
     case_errev_device_grouping();
     case_ctr_jump_after_stale();
     case_decide_histogram();
+    case_page_names_the_bootloader();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

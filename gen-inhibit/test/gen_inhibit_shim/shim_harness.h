@@ -488,6 +488,26 @@ void    ft_set_reset_reason(esp_reset_reason_t r);
 void    ft_set_image_state(esp_ota_img_states_t s);
 
 /*
+ * The bootloader at 0x0, for the page's boot_sha256 (spec 11, "The page names
+ * the bootloader"; mock/bootloader_common.h). ft_set_boot_image() stages what
+ * esp_image_get_metadata() answers (meta_err, and image_len by the header) and
+ * what the hash call answers (sha_err). ft_reset() stages ESP_OK, 19088 bytes,
+ * ESP_OK, and clears the counts. ft_boot_calls() gives how many times each
+ * call was made since ft_reset(), and the arguments of the last one.
+ */
+typedef struct {
+    int      meta_calls;
+    uint32_t meta_offset, meta_size;
+    int      sha_calls;
+    uint32_t sha_address, sha_size;
+    int      sha_type;
+} ft_boot_calls_t;
+
+void    ft_set_boot_image(esp_err_t meta_err, uint32_t image_len,
+                          esp_err_t sha_err);
+ft_boot_calls_t ft_boot_calls(void);
+
+/*
  * The controller's cumulative error-frame count (spec 7 trip 6), as a target:
  * the driver's count is raised to it now and after every install, where the
  * fake restarts it at 0 as the driver does. So a case that wants a re-arm to
