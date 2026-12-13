@@ -56,8 +56,9 @@ import time
 
 VARIANTS_FILE = "vtrux_build.json"
 # the bench suite's WiCAN images (suite_gen_inhibit.WICAN_BUILDS' variants); its test checks
-# the two agree (autoarm since 2026-12-04: the suite gained wican_autoarm on 2026-11-30, 4d23ff41)
-BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "autoarm")
+# the two agree (autoarm since 2026-12-04: the suite gained wican_autoarm on 2026-11-30, 4d23ff41;
+# forceinh since 2026-12-13, spec 6.5's B19 present step)
+BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm")
 
 REFUSED_ENV = 3
 REFUSED = 2

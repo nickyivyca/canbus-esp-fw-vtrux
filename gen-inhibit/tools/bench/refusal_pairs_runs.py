@@ -48,7 +48,10 @@ ON = {"RESTART_GUARD_TEST": "rt", "GI_INSTRUMENT_RXQ": "rxq", "TWAI_PORT_TXABORT
       "WICAN_FEATURE_STATION": "fstation",
       # trip 6's W measurement (Q58), variant errtime (gen-inhibit/main b5917a46; gen-inhibit
       # tester, 2026-12-10)
-      "GI_INSTRUMENT_ERRTIME": "errtime"}
+      "GI_INSTRUMENT_ERRTIME": "errtime",
+      # spec 6.5 force-inhibit (Q91), variant forceinh (gen-inhibit/main 155d6986; gen-inhibit tester,
+      # 2026-12-13)
+      "GI_FORCE_INHIBIT": "forceinh"}
 CONTROL = {"WICAN_FEATURE_AUTOPID": "fmqttelm"}
 AP = "WICAN_FEATURE_AUTOPID"
 

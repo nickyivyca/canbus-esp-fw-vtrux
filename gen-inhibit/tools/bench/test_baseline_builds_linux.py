@@ -65,6 +65,7 @@ RESULTS = []
 # the fake tree's variants: the bench six, fall, and one name no real file has
 FAKE_VARIANTS = {"man": {}, "rt": {"RESTART_GUARD_TEST": "1"}, "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
                  "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"}, "rxq": {"GI_INSTRUMENT_RXQ": "1"},
+                 "forceinh": {"GI_FORCE_INHIBIT": "1"},
                  "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
                  "fall": {"WICAN_FEATURE_MQTT": "ON"}, "onlyhere": {}}
 
@@ -328,11 +329,14 @@ MUTANTS = [
      ' "fmqttelm", "fautopid", "frealdash", "fall", "fslcan"]\n'),
     ("a tree without variants accepted", '        raise ValueError("no variants in %s (%s: %s)" % (path, type(e).__name__, e))\n',
      "        v = {'man': {}}\n"),
-    ("--bench misses one", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "autoarm")',
-     'BENCH = ("man", "rt", "txabort", "rxq", "autoarm")'),
+    ("--bench misses one", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm")',
+     'BENCH = ("man", "rt", "txabort", "rxq", "forceinh", "autoarm")'),
     # BENCH as it was from 2026-11-30 (4d23ff41, the suite's wican_autoarm) to 2026-12-04
-    ("--bench misses autoarm", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "autoarm")',
-     'BENCH = ("man", "rt", "txabort", "abortwin", "rxq")'),
+    ("--bench misses autoarm", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm")',
+     'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh")'),
+    # BENCH as it was until 2026-12-13 (spec 6.5's forceinh)
+    ("--bench misses forceinh", 'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm")',
+     'BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "autoarm")'),
     ("a failed build exits 0", "    return 0 if code == 0 else FAILED\n", "    return 0\n"),
     ("a failure hides a refusal", "    for rc in (REFUSED_ENV, REFUSED, FAILED):\n", "    for rc in (FAILED, REFUSED_ENV, REFUSED):\n"),
     ("a failure hides an existing folder", "    for rc in (REFUSED_ENV, REFUSED, FAILED):\n",
