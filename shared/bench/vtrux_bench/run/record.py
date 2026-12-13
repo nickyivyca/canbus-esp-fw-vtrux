@@ -176,6 +176,9 @@ def index_text(record):
                          ", ".join("%s %s" % (k, v[:12]) for k, v in
                                    sorted((h.get("ship_lists") or {}).items()))
                          or "none"))
+    # shared/boards B11: each board's bootloader check, a mismatch and the
+    # SHA-256 found among them
+    lines.extend(record.get("bootloader_lines") or [])
     sup = record.get("supply")
     if sup and SUPPLY_LINE:
         # DEVICES-SPEC K8: the run's supply mode; an off run says so, and

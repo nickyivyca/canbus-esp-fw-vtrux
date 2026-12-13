@@ -2,9 +2,15 @@
 
 Every call is appended to $FAKE_ESPTOOL_LOG as one line of argv. The board
 is the file $FAKE_BOARD: a successful write_flash copies the LAST file
-written into it, so an identify hook that reads $FAKE_BOARD sees the image
-just flashed. Each file written is also kept, as the flash holds it, in
+written at an offset other than 0 into it, so an identify hook that reads
+$FAKE_BOARD sees the image just flashed; a write of the bootloader alone
+(0x0) leaves it as it was, as the app in flash is. Each file written is also kept, as the flash holds it, in
 $FAKE_BOARD.flash/<offset in hex>.bin ("0.bin" for 0x0).
+
+read_flash <offset> <size> <file> writes <size> bytes of that flash image
+from <offset> into <file>: the bytes $FAKE_BOARD.flash/<offset>.bin holds,
+then 0xff where it holds none (erased flash), and prints "Read <size> bytes
+at 0x...", as esptool v4 does. It takes no options.
 
 write_flash takes --flash_mode, --flash_freq and --flash_size, each
 defaulting to $ESPTOOL_FM, $ESPTOOL_FF and $ESPTOOL_FS or "keep", as esptool
@@ -30,6 +36,10 @@ $FAKE_ESPTOOL_MODE:
   after-fail   chip_id fails once any write_flash has happened
   params-ignored  write_flash changes the offset-0 header even when all
                three header options are "keep"
+  read-fail    every read_flash fails
+  boot-stuck   write_flash at offset 0 reports "Hash of data verified" but
+               leaves the flash at offset 0 as it was (a write that does
+               not take)
 $FAKE_ESPTOOL_CHIP / $FAKE_ESPTOOL_MAC: what chip_id reports (default
 ESP32-S3, 02:00:00:00:00:01).
 """
@@ -48,7 +58,7 @@ wrote = os.path.exists(board + ".written")
 chip = os.environ.get("FAKE_ESPTOOL_CHIP", "ESP32-S3")
 mac = os.environ.get("FAKE_ESPTOOL_MAC", "02:00:00:00:00:01")
 
-COMMANDS = ("chip_id", "write_flash")
+COMMANDS = ("chip_id", "write_flash", "read_flash")
 if form not in ("v4", "v5"):
     print("fake esptool: unknown FAKE_ESPTOOL_FORM %r" % form)
     sys.exit(1)
@@ -62,6 +72,7 @@ for a in argv:
             sys.stderr.write(
                 "usage: esptool [-h] ...\nesptool: error: argument operation: "
                 "invalid choice: '%s' (choose from 'chip_id', 'write_flash', "
+                "'read_flash', "
                 "...)\n" % a)
             sys.exit(2)
         cmd = a.replace("-", "_")
@@ -137,9 +148,37 @@ if cmd == "write_flash":
             print("Flash params set to 0x%02x%02x" % (data[2], data[3]))
         print("Wrote %s" % p)
         print("Hash of data verified.")
+        if mode == "boot-stuck" and int(off, 0) == 0:
+            continue
         with open(os.path.join(flash_dir, "%x.bin" % int(off, 0)), "wb") as f:
             f.write(bytes(data))
-    with open(pairs[-1], "rb") as src, open(board, "wb") as dst:
-        dst.write(src.read())
+    apps = [p for off, p in zip(pairs[0::2], pairs[1::2]) if int(off, 0) != 0]
+    if apps:
+        # a write of the bootloader alone (the bootloader check's) leaves
+        # the app, and so what an identify reads, as it was
+        with open(apps[-1], "rb") as src, open(board, "wb") as dst:
+            dst.write(src.read())
     open(board + ".written", "w").close()
+    sys.exit(0)
+
+if cmd == "read_flash":
+    if mode == "read-fail":
+        print("A fatal error occurred: read failed")
+        sys.exit(2)
+    i = argv.index(cmd) + 1
+    rest = argv[i:]
+    if len(rest) != 3 or any(a.startswith("-") for a in rest):
+        sys.stderr.write("esptool read_flash: error: expected address size "
+                         "filename, got %r\n" % rest)
+        sys.exit(2)
+    off, size, out = int(rest[0], 0), int(rest[1], 0), rest[2]
+    held = b""
+    path = os.path.join(board + ".flash", "%x.bin" % off)
+    if os.path.exists(path):
+        with open(path, "rb") as f:
+            held = f.read()
+    data = (held + b"\xff" * size)[:size]
+    with open(out, "wb") as f:
+        f.write(data)
+    print("Read %d bytes at 0x%08x in 0.1 seconds" % (size, off))
     sys.exit(0)

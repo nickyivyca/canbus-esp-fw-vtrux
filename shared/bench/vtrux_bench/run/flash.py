@@ -36,6 +36,14 @@ them from ESPTOOL_FM, ESPTOOL_FF and ESPTOOL_FS). A write whose output says
 esptool set the flash params ("Flash params set to") fails. The result's
 `bootloader` is {board, path, size, sha256}, for the run record.
 
+The bootloader check (shared/boards SPEC B11, user 2026-12-12), `boot_check`:
+every bench run reads 0x0 of each board over the length of the board's
+bootloader.bin (`read_flash`) and compares the bytes, even when the running
+app matches. On a mismatch it records the SHA-256 found, writes the board's
+bootloader as B10 does and reads it back, and fails only if the bytes still
+differ (or 0x0 cannot be read or written). Its RULES: boot_chip_check,
+boot_read_fails, boot_compare, boot_found_sha, boot_rewrite, boot_readback.
+
 One log folder can take several flashes: a start that loads both boards
 writes both into its `start` folder, and run_local appends. So each file
 keeps every flash's output, in order (`serial_device.txt` and
@@ -48,8 +56,8 @@ verified" lines of both writes: a WiCAN flashed after the X2 was refused as
 "the port reached another board" (the charge-interposer tester, run 8b8e's
 parts vp1-vp3, 2026-11-17).
 
-esptool's command names (COMMANDS) are the underscore ones, `chip_id` and
-`write_flash` (gen-inhibit reviewer, 2026-11-11). esptool v4, the one in
+esptool's command names (COMMANDS) are the underscore ones, `chip_id`,
+`write_flash` and `read_flash` (gen-inhibit reviewer, 2026-11-11). esptool v4, the one in
 ESP-IDF v5.4.x's python env, takes only those, and refuses `chip-id` as an
 invalid choice. esptool v5 takes both, and for the underscore names prints
 deprecation warnings on stdout ahead of its output (v5.0.2, help only,
@@ -102,9 +110,13 @@ RULES = {"chip_match": True, "chip_required": True, "port_refused": True,
          "resolve_first": True, "windows_port": True, "per_call_log": True,
          "board_bootloader": True, "board_required": True,
          "board_chip": True, "own_boot_refused": True,
-         "keep_params": True, "params_unchanged": True}
+         "keep_params": True, "params_unchanged": True,
+         "boot_compare": True, "boot_found_sha": True, "boot_rewrite": True,
+         "boot_readback": True, "boot_read_fails": True,
+         "boot_chip_check": True}
 # esptool's command names: underscore, which v4 and v5 both take
-COMMANDS = {"chip_id": "chip_id", "write_flash": "write_flash"}
+COMMANDS = {"chip_id": "chip_id", "write_flash": "write_flash",
+            "read_flash": "read_flash"}
 # write_flash's options that keep the bootloader header's flash settings (B10)
 KEEP = ["--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep"]
 # shared/boards in this checkout: .../shared/bench/vtrux_bench/run -> .../shared/boards
@@ -381,6 +393,152 @@ def esptool_flash(image, params, settings, logdir):
                           ", the board's bootloader (%s, sha256 %s) at 0x0 "
                           "among them" % (boot["board"], boot["sha256"][:8]))
                           if boot else ""))
+    return out
+
+
+def _read_boot(argv0, port, baud, size, path, env, log):
+    """(bytes or None, why): `read_flash 0x0 <size>` into `path`."""
+    if os.path.exists(path):
+        os.remove(path)
+    rc, to, _text = _run_read(argv0 + ["--port", port, "--baud", baud,
+                                       COMMANDS["read_flash"], "0x0",
+                                       str(size), path], env, 300, log)
+    data = None
+    if os.path.isfile(path):
+        with open(path, "rb") as f:
+            data = f.read()
+    if rc != 0 or data is None or len(data) != size:
+        return None, ("read_flash 0x0 %d rc=%s%s, %s bytes read" % (
+            size, rc, ", timeout" if to else "",
+            "no" if data is None else len(data)))
+    return data, None
+
+
+def boot_check(label, params, settings, logdir):
+    """The bootloader check (shared/boards SPEC B11, user 2026-12-12, Q81
+    and Q82): read 0x0 over the length of the board's bootloader.bin and
+    compare the bytes with it. On a mismatch, record it and the SHA-256 of
+    the bootloader found, write the board's bootloader (B10: at 0x0, with
+    the header's flash settings kept) and read it back; fail only if the
+    bytes still differ, or if 0x0 cannot be read or written.
+
+    `label` is the bench board (Image.board); `params` an esptool image's
+    params: its shared/boards `board`, its `chip` and its `device` (or
+    `port`), as esptool_flash takes them. The chip check runs first, as in
+    a flash: nothing is read or written on a board whose chip_id is not the
+    image's chip. The runner calls it at the start of every bench run for
+    each board with an esptool image (Engine.start_boot_check); a check
+    that powers a board itself (the charge-interposer's WiCAN) calls it
+    after the power-up, before it first uses the board.
+
+    Returns dict(ok, phase, detail, board, expected {board, path, size,
+    sha256}, found_sha256, mismatch, written, readback_sha256, port,
+    device, recoverable). Files in `logdir`: bootcheck.txt (every esptool
+    call's output), bootcheck_<label>_found.bin and, after a write,
+    bootcheck_<label>_readback.bin."""
+    argv0, et = _esptool(settings)
+    baud = str(params.get("baud") or et.get("baud") or 921600)
+    env = {"PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    chip = params.get("chip") or et.get("chip")
+    out = dict(ok=False, phase="device", detail="", board=params.get("board"),
+               expected=None, found_sha256=None, mismatch=None, written=False,
+               readback_sha256=None, port=None, device=None, recoverable=True)
+    try:
+        out["port"], out["device"] = device_port(params, et)
+    except SD.Refused as e:
+        out["detail"] = "%s: nothing read" % e
+        return out
+    port = out["port"]
+    out["phase"] = "bootloader"
+    boot, why = board_bootloader(params, chip)
+    if boot is None:
+        out["detail"] = "%s %s: nothing read" % (
+            label, why or "has no board bootloader")
+        return out
+    out["expected"] = boot
+    with open(boot["path"], "rb") as f:
+        want = f.read()
+    why = chip_unnamed(chip)
+    if why:
+        out["phase"] = "chip-unnamed"
+        out["detail"] = "%s %s: nothing read" % (label, why)
+        return out
+    log = os.path.join(logdir, "bootcheck.txt")
+    with open(log, "a", encoding="utf-8") as f:
+        f.write("# board %s (%s), port %s\n" % (label, boot["board"], port))
+    if RULES["boot_chip_check"]:
+        out["phase"] = "autoreset-before"
+        rc, to, text = _run_read(argv0 + ["--port", port, COMMANDS["chip_id"]],
+                                 env, 120, log)
+        if rc != 0:
+            out["detail"] = ("auto-reset check failed (rc=%s%s): nothing read"
+                             % (rc, ", timeout" if to else ""))
+            out["recoverable"] = False
+            return out
+        why = chip_mismatch(text, chip)
+        if why:
+            out["phase"] = "chip-mismatch"
+            out["detail"] = ("chip_id mismatch (%s): the port reached another "
+                             "board; nothing read" % why)
+            out["recoverable"] = False
+            return out
+    out["phase"] = "read"
+    found_path = os.path.join(logdir, "bootcheck_%s_found.bin" % label)
+    found, why = _read_boot(argv0, port, baud, boot["size"], found_path, env,
+                            log)
+    if found is None:
+        if RULES["boot_read_fails"]:
+            out["detail"] = "%s: 0x0 not read (%s)" % (label, why)
+            return out
+        found = want
+    if RULES["boot_found_sha"]:
+        out["found_sha256"] = hashlib.sha256(found).hexdigest()
+    same = found == want if RULES["boot_compare"] else True
+    out["mismatch"] = not same
+    if same:
+        out.update(ok=True, phase="done", detail=(
+            "%s: 0x0 holds the board's bootloader (%s, %d B, sha256 %s)" % (
+                label, boot["board"], boot["size"], boot["sha256"][:8])))
+        return out
+    mism = ("%s: BOOTLOADER MISMATCH: 0x0 held sha256 %s over %d B, not the "
+            "board's %s (%s)" % (label, out["found_sha256"], boot["size"],
+                                 boot["board"], boot["sha256"]))
+    if not RULES["boot_rewrite"]:
+        out.update(ok=True, phase="done", detail=mism)
+        return out
+    out["phase"] = "write"
+    cmd = argv0 + ["--port", port, "--baud", baud, COMMANDS["write_flash"]]
+    cmd += KEEP + ["0x0", boot["path"]]
+    rc, to, text = _run_read(cmd, env, 600, log)
+    verified = text.count("Hash of data verified")
+    changed = "Flash params set to" in text
+    if rc != 0 or verified != 1 or changed:
+        out["detail"] = "%s; the board's bootloader not written: write_flash " \
+            "rc=%s, %d of 1 writes verified%s" % (
+                mism, rc, verified, ", esptool set the flash params" if changed
+                else "")
+        rc2, _to, _t = _run_read(argv0 + ["--port", port, COMMANDS["chip_id"]],
+                                 env, 120, log)
+        out["detail"] += "; auto-reset check after: rc=%s" % rc2
+        out["recoverable"] = rc2 == 0
+        return out
+    out["written"] = True
+    if not RULES["boot_readback"]:
+        out.update(ok=True, phase="done", detail=mism + "; written")
+        return out
+    out["phase"] = "readback"
+    back, why = _read_boot(argv0, port, baud, boot["size"], os.path.join(
+        logdir, "bootcheck_%s_readback.bin" % label), env, log)
+    if back is None:
+        out["detail"] = "%s; written, but not read back (%s)" % (mism, why)
+        return out
+    out["readback_sha256"] = hashlib.sha256(back).hexdigest()
+    if back != want:
+        out["detail"] = ("%s; written, and read back as sha256 %s: STILL "
+                         "DIFFERS" % (mism, out["readback_sha256"]))
+        return out
+    out.update(ok=True, phase="done", detail=(
+        "%s; the board's bootloader written and read back the same" % mism))
     return out
 
 
