@@ -36,6 +36,10 @@ REFUSED before any board command (exit 2), with the reason:
   - an image name that is not one of IMAGES, or one given twice;
   - the settings' harness (settings.gi_tools/bench) is not this file's folder: identify runs
     the tools from there, and the custody subcommands must be this file's;
+  - settings.interposer_code is not a clean checkout at interposer_code_commit (the suite's
+    own check), or the charge-interposer's bench_identify, which identify uses, does not
+    import from it (2026-12-13; the suite's runner has the folder on PYTHONPATH, and this
+    driver puts it on sys.path itself);
   - the settings or the X2's pin do not load (suite_gen_inhibit.x2_pinned).
 
 The record is x2_boot_check_<stamp>/x2_boot_check_<stamp>.json under GI_RUNS_DIR (or
@@ -96,6 +100,28 @@ def harness_why(harness):
     if os.path.realpath(harness) != os.path.realpath(HERE):
         return ("settings.gi_tools/bench is %s, not this file's folder %s: identify runs the tools from "
                 "there, so the check runs from the same checkout" % (harness, HERE))
+    return None
+
+
+def interposer_why(settings, code_at):
+    """None when settings.interposer_code passes code_at (the suite's interposer_code_at: a clean
+    checkout at interposer_code_commit) and the charge-interposer's bench_identify imports from
+    it, else why not. The suite's runner is started with that folder on PYTHONPATH; this check
+    puts it first on sys.path (run x2_boot_check_20261213T043616: without it, identify raised
+    ModuleNotFoundError after each image's load and verify)."""
+    try:
+        code_at(settings)
+        ic = os.path.realpath(settings["interposer_code"])
+    except Exception as e:  # noqa: BLE001  the suite's own check, any failure refuses
+        return "settings.interposer_code: %s: %s" % (type(e).__name__, e)
+    sys.path.insert(0, ic)
+    try:
+        import bench_identify
+    except ImportError as e:
+        return "bench_identify does not import from settings.interposer_code %s: %s" % (ic, e)
+    got = os.path.realpath(os.path.dirname(os.path.abspath(bench_identify.__file__)))
+    if got != ic:
+        return "bench_identify is imported from %s, not settings.interposer_code %s" % (got, ic)
     return None
 
 
@@ -223,6 +249,9 @@ def main(argv=None):
         sys.path.insert(0, TOOLS)
         import suite_gen_inhibit as SG
         why = harness_why(SG.harness_dir(settings))
+        if why:
+            return refuse(why)
+        why = interposer_why(settings, SG.interposer_code_at)
         if why:
             return refuse(why)
         pin = SG.x2_pinned(settings)

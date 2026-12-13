@@ -7,6 +7,10 @@ What it checks:
   - slice_why: bench.slice passes; build.slice and a tmux scope refuse, naming systemd-run;
   - images_why: an unknown image and an image named twice refuse; the defaults pass;
   - harness_why: this folder passes, another refuses;
+  - interposer_why (2026-12-13), with stand-in folders: the suite's checkout check failing,
+    no interposer_code, and a folder with no bench_identify each refuse; a folder with one
+    passes, and the module is that folder's; a bench_identify already imported from another
+    folder refuses;
   - check_image, per image kind, with a stand-in custody that writes the record a plan names:
     the subcommands and arguments (flash-pin --no-dump --image --pin-dir, verify-pin; for the
     jammer flash-jammer --no-dump --row --variant, verify-row), PASS when all three steps pass;
@@ -109,6 +113,8 @@ def cases(work):
     check("harness_why: the tool's own folder passes", B.harness_why(B.HERE + "/") is None)
     check("harness_why: another folder refuses", "not this file's folder" in (B.harness_why(work) or ""))
 
+    interposer_cases(work)
+
     for name in ("x2_app", "x2_slcan"):
         r, c, i = one(work, name)
         check("%s: all three pass -> PASS" % name, r["verdict"] == "PASS", r)
@@ -185,7 +191,50 @@ def cases(work):
             os.environ["GI_RUNS_DIR"] = saved[0]
 
 
+def interposer_cases(work):
+    """interposer_why with stand-in interposer folders (2026-12-13, run x2_boot_check_20261213T043616)."""
+    def folder(name, with_bi):
+        d = os.path.join(work, name)
+        os.makedirs(d)
+        if with_bi:
+            with open(os.path.join(d, "bench_identify.py"), "w") as fh:
+                fh.write("WHERE = %r\n" % name)
+        return d
+
+    def ok_at(settings):
+        return None
+
+    def bad_at(settings):
+        raise ValueError("not a clean checkout at interposer_code_commit")
+    empty, ic_a, ic_b = folder("ic_empty", False), folder("ic_a", True), folder("ic_b", True)
+    saved = list(sys.path)
+    sys.modules.pop("bench_identify", None)
+    try:
+        w = B.interposer_why({"interposer_code": ic_a}, bad_at)
+        check("interposer_why: the suite's checkout check fails -> refuses, naming it",
+              w and "interposer_code_commit" in w and "bench_identify" not in sys.modules, w)
+        w = B.interposer_why({}, ok_at)
+        check("interposer_why: no interposer_code -> refuses", w and "interposer_code" in w, w)
+        w = B.interposer_why({"interposer_code": empty}, ok_at)
+        check("interposer_why: no bench_identify in the folder -> refuses", w and "does not import" in w, w)
+        w = B.interposer_why({"interposer_code": ic_a}, ok_at)
+        bi = sys.modules.get("bench_identify")
+        check("interposer_why: the folder's bench_identify imports -> passes, from that folder",
+              w is None and getattr(bi, "WHERE", None) == "ic_a", (w, bi))
+        w = B.interposer_why({"interposer_code": ic_b}, ok_at)
+        check("interposer_why: bench_identify already imported from another folder -> refuses",
+              w and "not settings.interposer_code" in w, w)
+    finally:
+        sys.path[:] = saved
+        sys.modules.pop("bench_identify", None)
+
+
 MUTANTS = [
+    ("the interposer checkout not checked", "        code_at(settings)\n", ""),
+    ("the interposer folder not on sys.path", "    sys.path.insert(0, ic)\n", ""),
+    ("bench_identify missing passes", '        return "bench_identify does not import from settings.interposer_code %s: %s" % (ic, e)',
+     "        return None"),
+    ("any folder's bench_identify passes", "    if got != ic:", "    if False:"),
     ("the slice check dropped", '    if "/%s/" % SLICE in cgroup_text', '    if True or "/%s/" % SLICE in cgroup_text'),
     ("an image twice let through", "    if len(set(names)) != len(names):", "    if False:"),
     ("the harness check dropped", "    if os.path.realpath(harness) != os.path.realpath(HERE):", "    if False:"),
