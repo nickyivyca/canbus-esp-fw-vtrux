@@ -2,7 +2,7 @@
 
 The board component for the MeatPi WiCAN OBD, hardware v3: an ESP32-C3 with
 4 MB of flash and one CAN port. Its spec is `../SPEC.md`, the common rules
-(B1 to B7) and section 2.
+(B1 to B11) and section 2.
 
 ## Who owns which file (SPEC B7)
 
@@ -13,6 +13,8 @@ The board component for the MeatPi WiCAN OBD, hardware v3: an ESP32-C3 with
 | `include/board_pins.h` | the pins, by upstream WiCAN's names (B6) | the same |
 | `sdkconfig.board` | the ESP-IDF options the hardware fixes (B3.1) | the same |
 | `partitions.csv` | the partition table, byte-identical to stock WiCAN v4.13 | the same |
+| `sdkconfig.bootloader` | the bootloader's own settings (B8) | the same |
+| `bootloader.bin` | the board's one bootloader, built from `sdkconfig.board` and `sdkconfig.bootloader` (B8, B9) | the same |
 | `CMakeLists.txt`, `idf_component.yml`, `README.md` | the component itself | the same |
 | `board.json` | the checks' data (B4): target, flash size, the reference table's path, the settings required of the project, the hardware name | the tester of the project that needs the change |
 | `stock-v4.13-partition-table.bin` | the reference partition table, extracted from the stock MeatPi v4.13 release: what `partitions.csv` must build to (B4, `shared/tools` R21) | the same |
@@ -47,6 +49,26 @@ names, with the board's value; a release build is checked for them
 but every project must decide (SPEC section 2, "Required of the project"): the
 console, the watchdogs' behaviour on a hang, and Bluetooth on or off. The
 project's spec sets them, and its release profile names them.
+
+## The bootloader (SPEC B8 to B11)
+
+`bootloader.bin` is the one bootloader every image for this board runs on.
+A USB load writes it at `0x0` unchanged (B10). It is built with ESP-IDF
+v5.4.2 from two files in this folder (B9):
+- `sdkconfig.board`: the target and the flash settings;
+- `sdkconfig.bootloader`: rollback on, log level ERROR, no build date (a
+  reproducible build), no RTC reserve, no anti-rollback, secure boot or
+  flash encryption, and the console the bootloader starts. The console
+  changes the bootloader's bytes; this board's is USB-Serial/JTAG,
+  gen-inhibit's (user, 2026-12-12, Q83).
+
+The build is `shared/tools`' bootloader command, from a tag's checkout:
+
+    python -B -m vtrux_build bootloader wican_v3 --tag <tag> --out <new folder>
+
+Built on 2026-12-12, it is 19,088 bytes, sha256
+`a2a167d288183a2d9c81b1dcea3d3ff09719fed4225df126e0fd450ac6374c22`: the same
+bytes as the bootloader of gen-inhibit's build at `7edc49af`.
 
 ## The interface
 

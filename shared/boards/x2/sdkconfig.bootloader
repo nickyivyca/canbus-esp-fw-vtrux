@@ -1,0 +1,31 @@
+# x2: the bootloader's own settings (shared/boards/SPEC.md B8).
+# bootloader.bin beside this file is built from sdkconfig.board (the target
+# and the flash settings, B3.1) and this file, with ESP-IDF v5.4.2, by
+# shared/tools' bootloader command (B9). ESP-IDF's own options only, in its
+# sdkconfig form. This file must not name an option sdkconfig.board names.
+
+# Rollback on, for every image (B8).
+CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y
+
+# Log level ERROR (B8).
+CONFIG_BOOTLOADER_LOG_LEVEL_ERROR=y
+
+# No build date or time (B8). With a reproducible build ESP-IDF hides
+# CONFIG_BOOTLOADER_COMPILE_TIME_DATE (it depends on !APP_REPRODUCIBLE_BUILD),
+# so the date is off and the option is not in the configured sdkconfig.
+CONFIG_APP_REPRODUCIBLE_BUILD=y
+
+# No RTC memory reserve (B8).
+# CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP is not set
+
+# Anti-rollback, secure boot and flash encryption off (B8).
+# CONFIG_BOOTLOADER_APP_ANTI_ROLLBACK is not set
+# CONFIG_SECURE_BOOT is not set
+# CONFIG_SECURE_FLASH_ENC_ENABLED is not set
+
+# The console the bootloader starts: the product's (B8; user, 2026-12-12,
+# Q83). UART default, as the charge interposer's image has it. It changes the
+# bootloader's bytes (ESP-IDF's bootloader_support/src/bootloader_console.c).
+CONFIG_ESP_CONSOLE_UART_DEFAULT=y
+# At 115200 baud (B8), which is compiled into the bootloader.
+CONFIG_ESP_CONSOLE_UART_BAUDRATE=115200
