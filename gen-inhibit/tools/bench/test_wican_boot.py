@@ -257,6 +257,36 @@ def cases(b):
     rc, out, rec, cli, st, fl = b.run(op="check", no_built_arg=True)
     check("check without --built: refused (2), nothing sent", rc == 2 and cli == [], (rc, out, cli))
 
+    # read (2026-12-13, the 12.4 row "the page names the bootloader": the bytes read at 0x0 over USB)
+    sha = lambda b_: hashlib.sha256(b_).hexdigest()  # noqa: E731
+    rc, out, rec, cli, st, fl = b.run(op="read", on_chip=BUILT)
+    c = cmds(cli)
+    r = (rec or {}).get("read") or {}
+    check("read, the build's bootloader on the chip: exit 0, its bytes, its sha256, is_built",
+          rc == 0 and r.get("bytes") == len(BUILT) and r.get("sha256") == sha(BUILT) and r.get("is_built") is True,
+          (rc, r, (rec or {}).get("detail")))
+    dump = os.path.join(b.work, "r%d" % b.n, "rec_boot.bin")
+    check("read: the bytes kept beside the record (<out>_boot.bin)",
+          rec and rec.get("dump") == "rec_boot.bin" and os.path.exists(dump) and open(dump, "rb").read() == BUILT,
+          (rec or {}).get("dump"))
+    check("read: one read_flash 0x0 over --built's length, reset in, then the release; nothing written; ends in app",
+          c and c[0][0] == "read_flash" and c[0][1][:2] == ["0x0", "0x%x" % len(BUILT)]
+          and "--before default_reset --after no_reset" in cli[0] and [x[0] for x in c[1:]] == ["chip_id"] * 3
+          and "write_flash" not in " ".join(cli) and "verify_flash" not in " ".join(cli) and st == "app"
+          and fl[:len(BUILT)] == BUILT, (c, st))
+    rc, out, rec, cli, st, fl = b.run(op="read", on_chip=OTHER)
+    r = (rec or {}).get("read") or {}
+    want = (OTHER + b"\xff" * len(BUILT))[:len(BUILT)]
+    check("read, another bootloader on the chip: exit 0 (the caller judges), the chip's bytes' sha256, not is_built",
+          rc == 0 and r.get("bytes") == len(BUILT) and r.get("sha256") == sha(want) and r.get("is_built") is False
+          and "NOT --built's" in rec["detail"] and fl[:len(OTHER)] == OTHER, (rc, r, (rec or {}).get("detail")))
+    rc, out, rec, cli, st, fl = b.run(op="read", on_chip=BUILT, extra={"FAKE_ESPTOOL_FAIL": "read_flash"})
+    check("read: a failed read exits 1, no read record, still released",
+          rc == 1 and "read of 0x0 failed" in rec["detail"] and "read" not in rec and rec["release"] is not None,
+          (rc, rec))
+    rc, out, rec, cli, st, fl = b.run(op="read", no_built_arg=True)
+    check("read without --built: refused (2), nothing sent", rc == 2 and cli == [], (rc, out, cli))
+
     print("\n%d failed" % len(FAILS))
     return 1 if FAILS else 0
 
@@ -293,6 +323,15 @@ MUTANTS = [
     ("otadata: the crc without the 0xFFFFFFFF init", "zlib.crc32(sec[:4], 0xFFFFFFFF)", "zlib.crc32(sec[:4])"),
     ("otadata: no release", '    if op == "otadata":\n        return run_otadata(rec, argv, port, out_bin, environ, release)\n',
      '    if op == "otadata":\n        return run_otadata(rec, argv, port, out_bin, environ, done)\n'),
+    # read (2026-12-13, the 12.4 row "the page names the bootloader")
+    ("read: the sha256 is --built's, not the bytes read", "    sha = hashlib.sha256(blob).hexdigest()\n",
+     '    sha = facts["sha256"]\n'),
+    ("read: is_built always true", '"is_built": sha == facts["sha256"]}', '"is_built": True}'),
+    ("read: a fixed length, not --built's", '                             "0x%x" % n, out_bin]', '                             "0x1000", out_bin]'),
+    ("read: at the partition table", '"read_flash", OFFSET,', '"read_flash", "0x8000",'),
+    ("read: a failed read exits 0", '        return release(1, "the read of 0x0 failed', '        return release(0, "the read of 0x0 failed'),
+    ("read: no release", "        return run_read(rec, argv, port, facts, out_bin, environ, release)\n",
+     "        return run_read(rec, argv, port, facts, out_bin, environ, done)\n"),
 ]
 
 
