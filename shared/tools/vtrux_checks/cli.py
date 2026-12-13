@@ -17,6 +17,10 @@
                                     R30: no project object read the board's
                                     board_pins.h unless it is on the project's list,
                                     nor a shared component's unless on its own list
+    python -B -m vtrux_checks bootloader --built DIR [--repo DIR]
+                                    shared/boards B9: a board's bootloader build
+                                    (vtrux_build bootloader --tag) is byte-identical
+                                    to the committed bootloader.bin
 
 Exit 0 when the check passes, 1 when it fails or cannot read the build, 2 on
 a usage error.
@@ -25,7 +29,7 @@ a usage error.
 import argparse
 import sys
 
-from . import board, options, pins, scope, switches
+from . import board, bootloader, options, pins, scope, switches
 
 
 def main(argv=None):
@@ -47,8 +51,14 @@ def main(argv=None):
     n = sub.add_parser("pins", help="R30: project and shared-component objects that read the board's board_pins.h "
                                    "against their lists")
     n.add_argument("--build", required=True, help="the build folder of a release build (<project>/build)")
+    t = sub.add_parser("bootloader", help="shared/boards B9: a board's bootloader build is byte-identical to the "
+                                          "committed bootloader.bin")
+    t.add_argument("--built", required=True, help="the folder vtrux_build bootloader --tag wrote (bootloader.bin, "
+                                                  "bootloader.json)")
+    t.add_argument("--repo", help="a folder in the repository that holds the tag (default: the current folder)")
     args = ap.parse_args(argv)
-    return {"scope": scope, "options": options, "switches": switches, "board": board, "pins": pins}[args.cmd].main(args)
+    return {"scope": scope, "options": options, "switches": switches, "board": board, "pins": pins,
+            "bootloader": bootloader}[args.cmd].main(args)
 
 
 if __name__ == "__main__":
