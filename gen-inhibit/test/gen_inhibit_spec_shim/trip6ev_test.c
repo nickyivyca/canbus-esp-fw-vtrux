@@ -74,6 +74,11 @@
  *                   E17 the history's 16 (spec 11) hold E2-E17, E1 has left, and every run
  *                   of 10 from E2 on spans 10.4 s; E1-E10 still qualify (spec 7, "wherever
  *                   they fall in time"). The contactors close at t0 + 11.3 s.
+ *   ev_burst_keyon  INHIBIT, gate held: 10 events 0.1 s apart (a qualifying burst), the
+ *                   key off for 0.3 s, then on, then the contactors close: err_burst 0 and
+ *                   err_n 0 after the key-on, live, no trip 6 (spec 7: "Only a key-on
+ *                   clears the error history"; 7.1). The implementor's E27 (the burst kept
+ *                   at a key-on) survived every other case.
  *
  * One line per verdict: RESULT <case> <req> PASS|NOT-AS-SPECIFIED|VOID <detail>.
  * Exit 0 only when every line is PASS.
@@ -175,6 +180,8 @@ static const uint8_t VCM[6]    = { 0x08, 0x00, 0x80, 0xFF, 0x7F, 0x00 };
 
 static const uint8_t CONT_OPEN[8] = { 0 };   /* bcm_mainc_stat 0: not 11 or 12 (spec 7 cond. 2) */
 static const uint8_t *g_cont = CONT;
+static const uint8_t KEY_OFF[8] = { 0x00 };   /* 0x592 B0 bit 4 clear: the key reads off (7.1) */
+static const uint8_t *g_key = KEY_ON;
 
 static uint8_t g_ctr;
 
@@ -195,7 +202,7 @@ static void vcm(int64_t us)
 
 static void round_of(int64_t us_each, bool with_051)
 {
-    feed(0x592, KEY_ON, 8, us_each);
+    feed(0x592, g_key, 8, us_each);
     feed(0x440, g_cont, 8, us_each);
     feed(0x411, SOC, 8, us_each);
     feed(0x617, FLT, 8, us_each);
@@ -700,11 +707,69 @@ static void ev_anyten(const char *cs, int kind)
     teardown();
 }
 
+/* Spec 7, "Only a key-on (7.1) clears the error history", and 7.1: a qualifying burst
+ * recorded with the gate held, then a key-off -> key-on, then the contactors close: the
+ * burst went with the history, so the device goes live with no trip 6. ev_anyten_ctl is the
+ * same burst at the gate with no key cycle: trip 6. */
+static void ev_burst_keyon(const char *cs)
+{
+    char d[320];
+    setup();
+    g_cont = CONT_OPEN;
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    ft_run(1000);
+    traffic(2 * GO_LIVE_US);
+    if (is_live(page()) || err_n() != 0 || trip6())
+    {
+        result(cs, "setup", "VOID", "live, latched or errors recorded with the contactors open, before any error");
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    const int64_t t0 = ft_now();
+    for (int i = 0; i < 10; i++)
+    {
+        traffic_to(t0 + (int64_t)i * 100 * MS);
+        ft_err_irq_at(ft_now());
+    }
+    traffic_to(t0 + 1000 * MS);
+    if (!burst_flag() || err_n() != 10)
+    {
+        snprintf(d, sizeof d, "10 events 0.1 s apart with the gate held: err_n %ld, err_burst %d (want 10, 1)", err_n(),
+                 burst_flag());
+        result(cs, "setup", "VOID", d);
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    g_key = KEY_OFF;
+    traffic_to(t0 + 1300 * MS);
+    g_key = KEY_ON;                    /* the key-off -> key-on: 7.1 */
+    traffic_to(t0 + 1400 * MS);
+    const bool b_on = burst_flag();
+    const long n_on = err_n();
+    g_cont = CONT;                     /* the contactors close */
+    const int64_t rel = ft_now();
+    int64_t live = -1, latched = -1;
+    while (ft_now() - rel < GO_LIVE_US && live < 0 && latched < 0)
+    {
+        round_of(1500, true);
+        if (trip6()) latched = ft_now();
+        else if (is_live(page())) live = ft_now();
+    }
+    snprintf(d, sizeof d, "a qualifying burst (10 events in 0.9 s), then the key off 0.3 s and on: err_burst %d, "
+             "err_n %ld (want 0, 0); the contactors close: %s, trip 6 %s (want live, no trip 6)", b_on, n_on,
+             live >= 0 ? "live" : "never live", latched >= 0 ? "latched" : "not latched");
+    judge(cs, "keyon_clears_burst", !b_on && n_on == 0 && live >= 0 && latched < 0, d);
+    teardown();
+}
+
 /* ------------------------------------------------------------------ main -- */
 
 static const char *CASES[] = { "ev_burst", "ev_storm", "ev_storm_n", "ev_prerx", "ev_postrx", "ev_both",
                                "ev_restart", "ev_edge", "ctr_stale", "ctr_jump", "ev_anyten_page",
-                               "ev_anyten_gate", "ev_anyten_ctl", "ev_ring_page", "ev_ring_gate" };
+                               "ev_anyten_gate", "ev_anyten_ctl", "ev_ring_page", "ev_ring_gate",
+                               "ev_burst_keyon" };
 
 int main(int argc, char **argv)
 {
@@ -729,6 +794,7 @@ int main(int argc, char **argv)
     else if (!strcmp(c, "ev_anyten_ctl"))  ev_anyten(c, 2);
     else if (!strcmp(c, "ev_ring_page"))   ev_anyten(c, 3);
     else if (!strcmp(c, "ev_ring_gate"))   ev_anyten(c, 4);
+    else if (!strcmp(c, "ev_burst_keyon")) ev_burst_keyon(c);
     else { fprintf(stderr, "unknown case %s\n", c); return 2; }
     printf("SUMMARY %s %d PASS, %d NOT-AS-SPECIFIED, %d VOID\n", c, g_pass, g_bad, g_void);
     return (g_bad || g_void) ? 1 : 0;
