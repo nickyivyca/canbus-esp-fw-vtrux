@@ -28,7 +28,8 @@ abort and send it back to be merged with `<project>/main` (never a rebase). If
 origin has moved, merge it into `<project>/main` yourself.
 
 **Answer every report from your tester or implementor** with one line:
-merged (the commit, and the tag if any) or sent back (why). It is their go
+merged (the commit, and the tag if any), accepted (nothing to merge) or
+sent back (why). It is their go
 signal. **Other merges and picks are messaged only when they give the
 receiver its next job** (AGENTS.md, "Messages between sessions"): the other
 reviewer has to read, pin or fix something. Cherry-pick a methodology commit
