@@ -12,6 +12,8 @@ jammer; the bench knows both boards. W9 and W12 amended the same day for
 the Pro's USB (option A). W12's GPIO10 line worded 2026-12-11 and its
 GPIO41 line 2026-12-12 (user, in the same session): each holds from the
 application's start, because the ROM and the bootloader do not drive it.
+W8, W9 and W14 amended 2026-12-12 (user, in the same session) for the one
+bootloader per board of `shared/boards` B8 to B11.
 
 ## 1. What the component holds
 
@@ -53,7 +55,8 @@ application's start, because the ROM and the bootloader do not drive it.
   a shared tag's read-only checkout, with a clean tree.
 - **W8. Consumers pin by hash and confirm identity,** as `x2_test_images` T9
   and T10: by the boot banner if it names the build, otherwise by esptool's
-  `verify_flash` against the pinned files.
+  `verify_flash` against the pinned files, with the board's bootloader
+  (`shared/boards` B8) in place of the row's at `0x0`.
 - **W9. Flashing** goes over the USB of the WiCAN the bench carries,
   through the shared flasher (`shared/bench`), to its port resolved by that
   board's USB identifiers, never the X2's. The bench gives the WiCAN USB and
@@ -65,6 +68,9 @@ application's start, because the ROM and the bootloader do not drive it.
     by default. The CH342F takes its power from the cable's 5 V, so the
     Pro is not on USB through the cut adapter (implementor, 2026-12-10;
     user, 2026-12-10, option A).
+  - A load writes the board's bootloader at `0x0` (`shared/boards` B8,
+    B10), not the bootloader of the image's own build. Each image runs on
+    it (user, 2026-12-12).
 - The tools that carry out W6, W7 and W9 are `shared/test_image_tools`'s
   (its I3 and I5; user, 2026-12-05).
 - **W10. The WiCAN's settings survive.** The image uses the board's
@@ -114,3 +120,7 @@ application's start, because the ROM and the bootloader do not drive it.
 - **W14. OTA later.** When the shared OTA mechanism exists, the jammer
   carries it, so that it can also be loaded and restored over the air (user,
   2026-12-04). Until then it is loaded and restored over USB only (W9).
+  An image loaded over the air marks itself valid at boot, after its W12
+  boot steps. The board's bootloader has rollback on (`shared/boards` B8),
+  so an image that does not mark itself valid rolls back at its next
+  reboot (user, 2026-12-12).
