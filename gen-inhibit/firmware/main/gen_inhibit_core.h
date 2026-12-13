@@ -889,6 +889,7 @@ typedef struct
     uint32_t rx_errors;
     gi_hist_t rx_gap;               /* 0x051 inter-arrival */
     gi_hist_t response;             /* RX of 0x051 -> our frame queued */
+    gi_hist_t decide;               /* RX of 0x051 -> gi_on_frame() done (spec 11) */
     bool     have_prev_051; int64_t prev_051;
 
     /* --- diag scheduling --- */
@@ -1061,6 +1062,16 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
 /* One received frame. */
 void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
                  int64_t now, gi_emit_t *out, gi_events_t *ev);
+
+/*
+ * Spec 11's `decide` histogram (user, 2026-12-12, Q68): the time from the
+ * receipt of a 0x051 (`t_rx`) to the end of gi_on_frame()'s decision on it
+ * (`t_end`). The core has no clock, so the caller reads both times. `mode`
+ * is the mode gi_on_frame() ran in, read before the call. Only a 0x051 in
+ * INHIBIT or PASSIVE is recorded, the modes that run the decision path (3).
+ */
+void gi_on_decided(gi_state_t *st, uint32_t id, gi_mode_t mode, int64_t t_rx,
+                   int64_t t_end);
 
 /*
  * The QUEUE attempt for a frame the core emitted: `queued` is whether
