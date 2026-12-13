@@ -239,6 +239,11 @@ class FakeBench:
             self.wit.errs.append(self.clock.now + t)
         return {"rc": 0, "opts": list(opts)}
 
+    def boot_check(self):
+        self.calls.append("boot")
+        return dict(self.sc.get("boot_check", {
+            "ok": True, "detail": "wican: 0x0 holds the board's bootloader"}))
+
     def flash(self, tag):
         self.calls.append("flash")
         self.boot_at, self.boot_kind = self.clock.now, "usb"
@@ -638,11 +643,128 @@ def t_bench_board(m):
         remove(tmp)
 
 
+BOOT_CASES = (("jam-stop", "stop_a_only"), ("jam-stop", "stop_b_only"), ("jam-cap", "jammer"),
+              ("jam-boot-silence", "jammer"), ("jam-stop", "pro_stop_a_only"),
+              ("jam-cap", "pro_jammer"), ("jam-boot-silence", "pro_jammer"))
+
+
+def t_boot_check_order(m):
+    """B11: every check, on both boards, runs the bootloader check once,
+    after the first output on and before the load and any other use of the
+    WiCAN (its esptool, its console), and records it."""
+    for check, var in BOOT_CASES:
+        for cf in (False, True):
+            v, p, d, b = run(m, check, var, can_fail=cf)
+            assert v == ("FAIL" if cf else "PASS"), (check, var, cf, v, p)
+            c = b.calls
+            assert c.count("boot") == 1, (check, var, c)
+            i = c.index("boot")
+            assert c.index("on") < i < c.index("flash"), (check, var, c)
+            assert not [x for x in c[:i] if isinstance(x, tuple) and x[:2] == ("esptool", "wican")
+                        or isinstance(x, tuple) and x[0] == "send"], (check, var, c)
+            assert d["boot_check"]["ok"] is True, d.get("boot_check")
+
+
+def t_boot_check_fails(m):
+    """A bootloader check that is not ok stops the check before the load:
+    NOT-RUN (VOID), in the check and in its can-fail, with the end steps
+    run (output off, the X2's hold checked and left)."""
+    for check, var in BOOT_CASES:
+        for cf in (False, True):
+            sc = {"boot_check": {"ok": False, "detail": "wican: written, and read back "
+                                 "as sha256 00: STILL DIFFERS"}}
+            v, p, d, b = run(m, check, var, sc, can_fail=cf)
+            assert v == "NOT-RUN" and p[0].startswith("VOID") and "B11" in p[0] \
+                and "STILL DIFFERS" in p[0], (check, var, cf, v, p)
+            assert "flash" not in b.calls and b.opens == 0, (check, var, b.calls)
+            assert "off" in b.calls and not b.on, (check, var, b.calls)
+            assert ("esptool", "x2", "x2_leave") in b.calls, (check, var, b.calls)
+            assert d["boot_check"]["ok"] is False, d.get("boot_check")
+
+
+X2_SETTINGS = {"argv": ["python3", "-m", "esptool"], "baud": 460800,
+               "device": {"vid": "303a", "serial": "X2SERIAL"}, "chip": "ESP32-S3",
+               "port": "/dev/x2port"}
+
+
+def t_boot_params(m):
+    """boot_params: the board, its chip type with the WiCAN's MAC, the
+    WiCAN's USB IDs, at the keys flash_row.py reads them; only esptool's
+    argv and baud from the settings, nothing of the X2's; refused when one
+    is missing or the board is not a WiCAN. BOOT_CHIP agrees with CHIP."""
+    for board in ("wican_v3", "wican_pro"):
+        assert m.BOOT_CHIP[board] == m.CHIP[board].upper().replace("ESP32", "ESP32-"), board
+    assert set(m.BOOT_CHIP) == set(m.BOARD.values())
+    s = {"esptool": dict(X2_SETTINGS), "wican_esptool_device": {"vid": "303a", "serial": "W1"},
+         "wican_mac": "m1"}
+    for board, chip in (("wican_v3", "ESP32-C3"), ("wican_pro", "ESP32-S3")):
+        p, st = m.boot_params(board, s)
+        assert p == {"board": board, "chip": {"type": chip, "mac": "m1"},
+                     "device": {"vid": "303a", "serial": "W1"}}, p
+        assert st == {"esptool": {"argv": X2_SETTINGS["argv"], "baud": 460800}}, st
+        text = json.dumps([p, st])
+        assert "X2SERIAL" not in text and "/dev/x2port" not in text, text
+    s2 = dict(s, wican={"usb_device": {"serial": "W2"}, "base_mac": "m2"})
+    p, _ = m.boot_params("wican_v3", s2)
+    assert p["device"] == {"serial": "W2"} and p["chip"]["mac"] == "m2", p
+    for board, bad in (("x2", s), ("wican_v4", s),
+                       ("wican_v3", {k: v for k, v in s.items() if k != "wican_esptool_device"}),
+                       ("wican_v3", {k: v for k, v in s.items() if k != "wican_mac"}),
+                       ("wican_v3", dict(s, esptool={"device": X2_SETTINGS["device"]}))):
+        try:
+            m.boot_params(board, bad)
+        except m.Fail:
+            continue
+        raise AssertionError("boot_params took %s with %s" % (board, sorted(bad)))
+
+
+def t_bench_boot_check(m):
+    """The real Bench.boot_check calls this checkout's core flash.boot_check
+    with the label "wican", the build's board's params, only esptool's argv
+    and baud, and <out>/bootcheck/; a flash module from elsewhere is
+    refused."""
+    tmp = os.path.join(SCRATCH, "%d-boot" % os.getpid())
+    os.makedirs(tmp)
+    if m.BENCH not in sys.path:
+        sys.path.insert(0, m.BENCH)
+    from vtrux_bench.run import flash
+    saved, f0 = flash.boot_check, flash.__file__
+    got = []
+    try:
+        flash.boot_check = lambda label, params, st, d: got.append((label, params, st, d)) \
+            or {"ok": True, "detail": "stand-in"}
+        s = {"esptool": dict(X2_SETTINGS), "wican_esptool_device": {"serial": "W1"},
+             "wican_mac": "m1"}
+        for board, chip in (("wican_v3", "ESP32-C3"), ("wican_pro", "ESP32-S3")):
+            b = object.__new__(m.Bench)
+            b.args = types.SimpleNamespace(board=board, out=tmp)
+            b.settings = s
+            assert b.boot_check() == {"ok": True, "detail": "stand-in"}
+            label, params, st, d = got[-1]
+            assert label == "wican" and params["board"] == board \
+                and params["chip"]["type"] == chip and params["device"] == {"serial": "W1"}, \
+                (board, label, params)
+            assert st == {"esptool": {"argv": X2_SETTINGS["argv"], "baud": 460800}}, st
+            assert d == os.path.join(tmp, "bootcheck") and os.path.isdir(d), d
+        flash.__file__ = os.path.join(tmp, "elsewhere", "vtrux_bench", "run", "flash.py")
+        n = len(got)
+        try:
+            b.boot_check()
+            raise AssertionError("a flash module from elsewhere was taken")
+        except m.Fail:
+            pass
+        assert len(got) == n, "boot_check ran from a flash module from elsewhere"
+    finally:
+        flash.boot_check, flash.__file__ = saved, f0
+        remove(tmp)
+
+
 TESTS = [t_judges, t_stop_pass, t_stop_late, t_stop_wrong_done, t_stop_missed, t_stop_backstop,
          t_stop_canfail,
          t_cap, t_boot_pass, t_boot_fails, t_boot_stale, t_boot_late_console, t_data_frames,
          t_witness, t_identity, t_main_refusals, t_tables, t_pro, t_stays_on_usb, t_board,
-         t_bench_board]
+         t_bench_board, t_boot_check_order, t_boot_check_fails, t_boot_params,
+         t_bench_boot_check]
 
 
 def run_tests(m, quiet=False):
@@ -738,6 +860,28 @@ MUTANTS = [
      "                                                                   bt.get(\"how\")))",
      "                p.append(\"boot %d (%s): no banner\" % (i, bt[\"kind\"]))\n"
      "                continue"),
+    # B11 (shared/boards; the charge-interposer reviewer, 2026-12-13): the
+    # WiCAN's bootloader check before its load
+    ("        bc = self.b.boot_check()\n", "        bc = {\"ok\": True, \"detail\": \"skipped\"}\n"),
+    ("        if not bc.get(\"ok\"):\n            raise Fail(\"VOID: the WiCAN's bootloader",
+     "        if False:\n            raise Fail(\"VOID: the WiCAN's bootloader"),
+    ("        # B11: 0x0 checked before the WiCAN is first used (its load)\n"
+     "        bc = self.b.boot_check()\n",
+     "        self.b.flash(self.variant)\n        bc = self.b.boot_check()\n"),
+    ("    return params, {\"esptool\": {k: et[k] for k in (\"argv\", \"baud\") if k in et}}",
+     "    return params, settings"),
+    ("              \"device\": dict(dev)}", "              \"device\": dict(et.get(\"device\") or dev)}"),
+    ("        params, st = boot_params(self.args.board, self.settings)",
+     "        params, st = boot_params(\"wican_v3\", self.settings)"),
+    ("        return flash.boot_check(\"wican\", params, st, d)",
+     "        return flash.boot_check(\"x2\", params, st, d)"),
+    ("BOOT_CHIP = {\"wican_v3\": \"ESP32-C3\", \"wican_pro\": \"ESP32-S3\"}",
+     "BOOT_CHIP = {\"wican_v3\": \"ESP32-C3\", \"wican_pro\": \"ESP32-C3\"}"),
+    ("        if not os.path.realpath(flash.__file__).startswith(",
+     "        if False and not os.path.realpath(flash.__file__).startswith("),
+    ("                    (\"the WiCAN's MAC (wican_mac)\", mac),\n", ""),
+    ("        d = os.path.join(self.args.out, \"bootcheck\")",
+     "        d = self.args.out"),
 ]
 
 

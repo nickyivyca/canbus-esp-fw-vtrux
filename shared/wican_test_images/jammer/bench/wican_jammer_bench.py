@@ -36,10 +36,11 @@ The check:
   3. opens CAN1's witness, the Kvaser (x2_test_images/slcan_spi/bench/
      witness.py, by path, unchanged), up normal, ACKing;
   4. turns the output on (client.power_up), waits for the WiCAN on USB,
-     loads the build through test_image_tools/flash_row.py (by path, same
-     checkout), and reads its banner: elf= the row's ELF SHA-256 (all 64
-     hex, W8), the variant's project name, board= and stops=,
-     twai=never_started, transceiver=normal;
+     checks its bootloader (B11, below), loads the build through
+     test_image_tools/flash_row.py (by path, same checkout), and reads its
+     banner: elf= the row's ELF SHA-256 (all 64 hex, W8), the variant's
+     project name, board= and stops=, twai=never_started,
+     transceiver=normal;
   5. runs its body, then one closing pulse (PULSES 20 1 10) the witness
      must count exactly once;
   6. always, at the end: STOP if a train may still run, the output off and
@@ -98,6 +99,24 @@ The names below are the OBD's; the Pro's are the same with pro_ in front:
                     boot. A WiCAN still on USB after the output off refuses
                     the check before its first boot (NOT-RUN).
                     PASS: 0 error frames and 0 data frames in each window.
+
+The bootloader check (shared/boards SPEC B11, user 2026-12-12; W9; the
+charge-interposer reviewer, 2026-12-13). The WiCAN is off at the run's
+start, so the runner's own check (Engine.start_boot_check) does not reach
+it. Each check calls the core's flash.boot_check("wican", ...), from the
+same checkout (../../../bench), after the first output on and the WiCAN on
+USB, before the load and any other use of the WiCAN. Its params
+(boot_params): the board, the build's (BOARD); the chip, that board's
+type (BOOT_CHIP) with the settings' WiCAN MAC; the device, the settings'
+WiCAN USB IDs. It gets only esptool's argv and baud from the settings, so
+the X2's device, port and chip never reach it. The core reads 0x0 over the
+length of the board's bootloader.bin and compares the bytes; on a mismatch
+it records it, writes the board's bootloader and reads it back. Its result
+is the detail's "boot_check", its files in <out>/bootcheck/. If it is not
+ok (0x0 not read, or still not the board's bootloader after the write),
+the check stops before the load: NOT-RUN, "VOID: the WiCAN's bootloader
+check ...". The load then writes the board's bootloader at 0x0 again
+(test_image_tools I5, B10).
 
 Every check:
   - data frames: if the X2's hold is confirmed at both ends, a data frame
@@ -162,6 +181,8 @@ CHECKS = {"jam-stop": ("stop_a_only", "stop_b_only", "pro_stop_a_only", "pro_sto
           "jam-boot-silence": ("jammer", "pro_jammer")}
 # esptool's --chip for the X2 and for each WiCAN board
 CHIP = {"x2": "esp32s3", "wican_v3": "esp32c3", "wican_pro": "esp32s3"}
+# each WiCAN board's chip type as the core's boot_check takes it (B11)
+BOOT_CHIP = {"wican_v3": "ESP32-C3", "wican_pro": "ESP32-S3"}
 # DTR after the console's open. The open sets DTR high and RTS low, which
 # resets neither board. The OBD keeps it (its USB Serial/JTAG; W13 passed
 # so). The Pro's CH342F drives EN and IO0 through esptool's auto-reset
@@ -365,6 +386,30 @@ def chip_of(board, wican_board):
     return CHIP["x2" if board == "x2" else wican_board]
 
 
+def boot_params(board, settings):
+    """(params, esptool settings) for the core's boot_check on the WiCAN
+    (B11): params {board, chip {type, mac}, device}, the device and MAC at
+    the keys flash_row.py and Bench._dev read them (wican.usb_device or
+    wican_esptool_device; wican.base_mac or wican_mac); the settings only
+    {"esptool": {argv, baud}}, so nothing of the X2's (its device, port or
+    chip) reaches the check. Fail when one is missing."""
+    if board not in BOOT_CHIP:
+        raise Fail("the WiCAN board %r is not one of %s"
+                   % (board, ", ".join(sorted(BOOT_CHIP))))
+    w = settings.get("wican") or {}
+    dev = w.get("usb_device") or settings.get("wican_esptool_device")
+    mac = w.get("base_mac") or settings.get("wican_mac")
+    et = settings.get("esptool") or {}
+    for what, v in (("the WiCAN's USB IDs (wican_esptool_device)", dev),
+                    ("the WiCAN's MAC (wican_mac)", mac),
+                    ("esptool.argv", et.get("argv"))):
+        if not v:
+            raise Fail("the bootloader check needs %s in the settings" % what)
+    params = {"board": board, "chip": {"type": BOOT_CHIP[board], "mac": mac},
+              "device": dict(dev)}
+    return params, {"esptool": {k: et[k] for k in ("argv", "baud") if k in et}}
+
+
 def esptool_argv(settings, chip, port, opts):
     return list(settings["esptool"]["argv"]) + ["--chip", chip, "--port", port] \
         + list(opts) + ["chip_id"]
@@ -515,6 +560,21 @@ class Bench:
         return {"rc": r.returncode, "opts": list(opts), "port": port,
                 "chip": typ.group(1) if typ else None}
 
+    # the bootloader check (B11)
+    def boot_check(self):
+        """The core's flash.boot_check on the WiCAN, from this checkout's
+        shared/bench (BENCH), its files in <out>/bootcheck/."""
+        if BENCH not in sys.path:
+            sys.path.insert(0, BENCH)
+        from vtrux_bench.run import flash
+        if not os.path.realpath(flash.__file__).startswith(os.path.realpath(BENCH) + os.sep):
+            raise Fail("vtrux_bench.run.flash is %s, not this checkout's (%s)"
+                       % (flash.__file__, BENCH))
+        params, st = boot_params(self.args.board, self.settings)
+        d = os.path.join(self.args.out, "bootcheck")
+        os.makedirs(d, exist_ok=True)
+        return flash.boot_check("wican", params, st, d)
+
     # the image
     def flash(self, tag):
         d = os.path.join(self.args.out, "flash_%s" % tag)
@@ -588,6 +648,14 @@ class Run:
         self.b.power_on()
         if not self.b.wait_usb("wican", True):
             raise Fail("the WiCAN did not come on USB within %g s of the output on" % USB_WAIT_S)
+        # B11: 0x0 checked before the WiCAN is first used (its load)
+        bc = self.b.boot_check()
+        self.d["boot_check"] = bc
+        say("WiCAN bootloader check (B11): %s: %s"
+            % ("ok" if bc.get("ok") else "FAILED", bc.get("detail")))
+        if not bc.get("ok"):
+            raise Fail("VOID: the WiCAN's bootloader check (shared/boards B11) failed: %s"
+                       % bc.get("detail"))
         rc, line = self.b.flash(self.variant)
         self.d["flash"] = {"rc": rc, "line": line}
         if rc != 0:
