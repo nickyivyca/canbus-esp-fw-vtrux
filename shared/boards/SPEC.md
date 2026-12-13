@@ -15,7 +15,10 @@ console members listed 2026-10-28, its SPI host corrected from SPI2 to
 SPI3 2026-11-03, the move to SPI2 set for the interposer's port stage
 (b) 2026-11-08, and written for it 2026-12-02. The `wican_pro` section
 (4) is drafted by the charge-interposer reviewer and ruled in its session
-(2026-12-10). As a
+(2026-12-10). B8 to B11, one bootloader per board, were drafted by the
+gen-inhibit reviewer and approved by the user on 2026-12-12 (Q78, Q80), in
+that reviewer's session; the charge-interposer reviewer read the design the
+same day. As a
 shared component's spec this follows port plan goal 20: the reviewer whose
 project needs a section drafts it, the user rules in that reviewer's
 session, and the other project's reviewer reads it before it merges into
@@ -29,7 +32,7 @@ session, and the other project's reviewer reads it before it merges into
   `$REVERSE_IT_DIR/projects/vtrux/notes/plans/esp-shared-code-port.md`
   (goal 5, Layer 1 of "The split"), and `shared/tools/SPEC.md` R21 and R22.
 
-Requirements in section 1 are numbered B1 to B7. The numbers are stable.
+Requirements in section 1 are numbered B1 to B11. The numbers are stable.
 
 ## 1. Common
 
@@ -110,6 +113,36 @@ Requirements in section 1 are numbered B1 to B7. The numbers are stable.
   and `partitions.csv` are product code, owned by the implementor of the
   project that needs the change. `board.json` and the reference partition
   table `.bin` are the checks' data, owned by that project's tester.
+  The bootloader's settings and `bootloader.bin` (B8) are product code,
+  owned by the implementor of the project that needs the change.
+- **B8. One bootloader per board** (*added 2026-12-12, user, Q78*). Each
+  board's component holds one bootloader, `bootloader.bin`, committed
+  beside its reference partition table. Every image for that board runs on
+  it, products and test images alike. Its settings:
+  - `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`;
+  - log level ERROR;
+  - no build date or time (`CONFIG_BOOTLOADER_COMPILE_TIME_DATE` off);
+  - no RTC memory reserve (`CONFIG_BOOTLOADER_SKIP_VALIDATE_IN_DEEP_SLEEP`
+    off);
+  - anti-rollback, secure boot and flash encryption off;
+  - flash mode, frequency and size the board's (B3.1).
+
+  Rollback is on for every image because under it an image loaded over USB
+  boots as usual and is never rolled back. Only an OTA load puts an image
+  in pending verify. So one bootloader serves every image.
+- **B9. The bootloader is built and checked like an image.** `shared/tools`
+  builds it from the board's settings (B8), with ESP-IDF v5.4.2, from a
+  tag's read-only checkout. A build check confirms that the build is
+  byte-identical to the committed `bootloader.bin`. An IDF version change
+  rebuilds it, at a new tag.
+- **B10. A USB load writes the board's bootloader at `0x0`,** never the
+  image's own build's. It writes the file unchanged: the write must not
+  change the flash mode, frequency or size in its header, so the bytes in
+  flash are the file's bytes. An OTA load never writes the bootloader.
+- **B11. Every bench run checks the bootloader** before its first check. It
+  reads `0x0` over the file's length, compares the bytes with the board's
+  `bootloader.bin`, and stops on a mismatch. It does this even when the
+  running app already matches.
 
 ## 2. `wican_v3`: MeatPi WiCAN OBD, hardware v3
 

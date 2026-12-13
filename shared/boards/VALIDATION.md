@@ -127,6 +127,37 @@ gen-inhibit's spec is
   (user, 2026-10-26).
 - **Status:** validated.
 
+### B8 to B11. One bootloader per board
+- **What exposed it:** from 2026-12-08 to 2026-12-12 the bench's WiCAN OBD
+  ran the WiCAN jammer test image's bootloader, written by that image's USB
+  load, which writes every file at `0x0` and up. gen-inhibit's USB loads
+  wrote only `0xd000` and `0x10000`, and an OTA load cannot write the
+  bootloader. On the jammer's bootloader (rollback off) a faulty OTA image
+  was not rolled back (gen-inhibit `VERIFICATION.md` 9.1, "B27 on the
+  flight code, `7edc49af`", try 1; gen-inhibit tester, 2026-12-12).
+- **The bootloaders compared** (2026-12-12):
+  - WiCAN OBD, gen-inhibit's `sdkconfig` against the jammer's (gen-inhibit
+    reviewer): only rollback (on, off), the log level (ERROR, NONE) and the
+    jammer's build date differ. Flash, secure boot, partition-table offset
+    and anti-rollback settings are the same. gen-inhibit's bootloader is
+    reproducible: `7edc49af` and `b401a782` give the same bytes.
+  - X2 (charge-interposer reviewer, `charge-interposer/main` `99c9019b`):
+    the interposer firmware has rollback on, ERROR, and an RTC reserve for
+    `SKIP_VALIDATE_IN_DEEP_SLEEP`, which it never uses; the
+    `x2_test_images` builds have rollback off, NONE and the build date;
+    gen-inhibit's X2 images carry the PlatformIO Arduino build's bootloader.
+    No image needs rollback off, and no interposer check depends on the
+    bootloader's log level.
+- **Rollback on serves every image:** a USB-loaded image boots as usual
+  under it and is never rolled back; only an OTA load puts an image in
+  pending verify.
+- **The user's rulings** (2026-12-12, in the gen-inhibit reviewer's
+  session): Q75, a test image's load may write a bootloader, but each
+  image's bootloader needs must be defined and controlled; Q78, one pinned
+  bootloader per board for all projects; Q79, the file and the bytes in
+  flash cannot differ when the write keeps the header (B10); Q80, this text.
+- **Status:** validated.
+
 ## 2. `wican_v3`
 
 - **Basis:**
