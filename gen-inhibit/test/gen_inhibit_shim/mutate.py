@@ -79,8 +79,8 @@ exact defect it was written to catch.
       miss still stands down"): see their entries. Cases 85-92 kill them, in
       shim_test_forceinh, which score() runs after shim_test
   E25-E27 spec 7 trip 6, any 10 error frames wherever they fall (the
-      tester's g57 norm-wide, 2026-12-13): see their entries. Cases 93 and
-      94 kill E25 and E26
+      tester's g57 norm-wide, 2026-12-13): see their entries. Cases 93, 94
+      and 95 kill them
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -537,8 +537,8 @@ MUT = {
             "    if (st->vcm_fault == GI_FAULT_ACTIVE)\n")
   + "    {\n        inhibit_abort(st, GI_ABORT_VCM_FAULT")]),
  # Spec 7 trip 6, "any 10 error frames within 10 s of each other, wherever
- # they fall in time" (the tester's g57 norm-wide, 2026-12-13), cases 93 and
- # 94: E25 the verdict follows only the newest ten again (a frame whose run
+ # they fall in time" (the tester's g57 norm-wide, 2026-12-13), cases 93 to
+ # 95: E25 the verdict follows only the newest ten again (a frame whose run
  # does not qualify forgets the burst), the defect on a4e4d3d4; E26 the
  # verdict scans every run of ten still in the ring, which loses a burst whose
  # oldest frame has left it; E27 a key-on keeps the burst (spec 7: only a

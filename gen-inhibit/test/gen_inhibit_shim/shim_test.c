@@ -7674,6 +7674,48 @@ static void case_trip6_burst_outlives_the_ring(void)
     ft_set_bus_errors(0);
 }
 
+/*
+ * CASE 95 -- A KEY-ON CLEARS THE BURST (spec 7 trip 6, "Only a key-on (7.1)
+ * clears the error history"). Armed in INHIBIT, not live: ten error frames at
+ * t0, a qualifying burst. Then 0.3 s of key off, and key on with the
+ * contactors closed. The device must go live, with no trip 6, while the
+ * burst is still under 10 s old: the key-on cleared it with the ring.
+ */
+static void case_trip6_burst_cleared_at_key_on(void)
+{
+    case_begin("case 95: a key-on clears a qualifying burst with the error "
+               "history (spec 7 trip 6, 7.1)");
+    ft_set_bus_errors(0);
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = false, .soc = 5000, .gene = false };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    t6_rounds(&r, 4, &ctr);
+    ft_set_bus_errors(10);              /* e1-e10 at t0 */
+    t6_rounds(&r, 4, &ctr);
+    CHECK(json_has("\"err_burst\":true"),
+          "PRECONDITION: ten error frames at one instant read as no burst: %s",
+          stats());
+
+    r.key = false;
+    t6_rounds(&r, 10, &ctr);            /* 0.3 s of key off */
+    r.key = true;
+    r.closed = true;
+    t6_rounds(&r, 100, &ctr);           /* key on; to about t0 + 4 s */
+    CHECK(json_has("\"err_burst\":false"),
+          "the burst survived the key-on: %s", stats());
+    CHECK(!json_has("\"abort_reason\":\"error-frame rate exceeded\""),
+          "trip 6 latched after a key-on on a burst from before it; spec 7 "
+          "says only a key-on clears the history, so it must: %s", stats());
+    CHECK(is_live(),
+          "the device did not go live after the key-on: %s", stats());
+
+    teardown();
+    case_end();
+    ft_set_bus_errors(0);
+}
+
 #if GI_FORCE_INHIBIT
 /*
  * What force_round() sends that gate_round() fixes (cases 91 and 92): 0x617's
@@ -8174,6 +8216,7 @@ int main(int argc, char **argv)
     case_no_force_field_without_the_switch();
     case_trip6_burst_outlives_a_wider_newest_ten();
     case_trip6_burst_outlives_the_ring();
+    case_trip6_burst_cleared_at_key_on();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

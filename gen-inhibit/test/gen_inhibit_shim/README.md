@@ -905,7 +905,7 @@ of 10 that ends at that frame. It keeps the newest qualifying frame in
 16-entry ring would not be enough: a burst whose oldest frame has left the
 ring is no longer a run in it.
 
-Both cases are armed in INHIBIT and not live. The contactors then close, and
+Cases 93 and 94 are armed in INHIBIT and not live. The contactors then close, and
 the gate must latch trip 6 with no `0x051` on the wire. At the end, once the
 burst's newest frame is over 10 s old, `err_burst` reads false.
 
@@ -913,8 +913,12 @@ burst's newest frame is over 10 s old, `err_burst` reads false.
   at t0 + 10.8 s. The newest 10 span 10.29 s; e1 to e10 still qualify.
 * **Case 94:** r1 to r8 at t0, r9 and r10 at t0 + 5.01 s, then 7 more at
   t0 + 10.53 s. r1 has left the ring, and no run of 10 in it qualifies.
+* **Case 95:** 10 frames at t0, then 0.3 s of key off, then key on with the
+  contactors closed. The device goes live with no trip 6: the key-on cleared
+  the burst with the ring.
 * Mutants E25 to E27 (`mutate.py`): the newest 10 only, the defect; a scan of
-  every run in the ring; a key-on that keeps the burst.
+  every run in the ring; a key-on that keeps the burst. Cases 93 to 95 kill
+  them.
 
 ## The `decide` histogram (spec 11, 12.4; user, 2026-12-12, Q68)
 
