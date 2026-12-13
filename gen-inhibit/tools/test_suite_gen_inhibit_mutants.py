@@ -475,8 +475,8 @@ MUTANTS = [
     ("CEIL: its record not declared", '["decide_ceiling.json", "decide_ceiling.txt"], 1800', '["decide_ceiling.txt"], 1800'),
     ("C1: runs C1r's step", 'chk("C1", "baseline_b_hand.sh", ["C1"], None,', 'chk("C1", "baseline_b_hand.sh", ["C1r"], None,'),
     # C1r and C1 upload wican_rt (gen-inhibit reviewer, ruling (a), 2026-12-01)
-    ("C1: the prod folder back", '1800, supply="cycles")]),',
-     '1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}, supply="cycles")]),'),
+    ("C1: the prod folder back", '1800, supply="cycles"),\n            # CEIL',
+     '1800, env={"GI_PROD_DIR": "{gi_prod_dir}"}, supply="cycles"),\n            # CEIL'),
     ("C1r and C1: a wican_rt with wican_man's ELF is not refused",
      '    if images["wican_rt"].expect == images["wican_man"].expect:\n', '    if False:\n'),
     # the power cycle before an OTA load off wican_autoarm (gen-inhibit reviewer, 2026-12-01)

@@ -181,12 +181,48 @@ def test_scan_and_collect(base):
           figs["INHIBIT"]["check"] == "g/d" and ok, figs)
 
 
+def test_samplers():
+    """(b) is run-wide only if the page samples the run's checks save keep decide beside mode (the
+    gen-inhibit reviewer, 2026-12-12): each sampler's sample of a page, made as that sampler makes it,
+    must be a page to pages_in()."""
+    print("the samplers keep decide (b)")
+    import importlib.util
+
+    def load(name):
+        """The module from this test's own folder, by its path: bench modules put their folder first on
+        sys.path when imported, so a plain import in a mutant's copy finds this folder's file instead."""
+        spec = importlib.util.spec_from_file_location(name, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                                         name + ".py"))
+        m = importlib.util.module_from_spec(spec)
+        sys.modules[name] = m
+        spec.loader.exec_module(m)
+        return m
+    import lowid_flood_skip_bench as LF
+    here = set(os.listdir(os.path.dirname(os.path.abspath(__file__))))
+    mods = {n: (load(n) if n + ".py" in here else __import__(n))
+            for n in ("brownout_sag", "interlock_bench", "q29_wrong_timing", "x2_jam_cases")}
+    BO, IB, Q, XJ = (mods[n] for n in ("brownout_sag", "interlock_bench", "q29_wrong_timing", "x2_jam_cases"))
+    p = page(3, 5, 321)
+    p.update(drv={}, sched={})
+    samples = {
+        "brownout_sag.Poller": {k: p.get(k) for k in BO.PAGE_FIELDS},
+        "interlock_bench.Poller": {k: p.get(k) for k in IB.PAGE_FIELDS},
+        "q29_wrong_timing.Poller": dict(LF.snap(p), **{k: p.get(k) for k in Q.PAGE_FIELDS}),
+        "x2_jam_cases.snapx": XJ.snapx(p),
+    }
+    for name, s in samples.items():
+        got = D.pages_in([1.0, s])
+        check("%s's sample is a page to (b), decide max 321" % name,
+              len(got) == 1 and D.decide_of(got[0])["max_us"] == 321, s)
+
+
 def main():
     base = gi_paths.scratch("decide_ceiling_test", start=HERE)
     try:
         test_phase()
         test_verdict()
         test_scan_and_collect(base)
+        test_samplers()
     finally:
         gi_paths.remove_tree(base)
     print("%d FAIL" % len(FAILS) if FAILS else "all ok")
@@ -234,11 +270,39 @@ MUTANTS = [
 ]
 
 
+# The samplers (2026-12-12): decide left out of each field list. (name, file, old, new)
+SAMPLER_MUTANTS = [
+    ("brownout_sag keeps no decide", "brownout_sag.py", '"elf_sha256", "bus_on", "decide")', '"elf_sha256", "bus_on")'),
+    ("interlock_bench keeps no decide", "interlock_bench.py", '"reset_reason",\n               "decide")',
+     '"reset_reason")'),
+    ("q29_wrong_timing keeps no decide", "q29_wrong_timing.py", '"would_tx",\n               "decide")', '"would_tx")'),
+    ("x2_jam_cases keeps no decide", "x2_jam_cases.py", '"reset_reason",\n                "decide")',
+     '"reset_reason")'),
+]
+
+
 def mutants():
     base = gi_paths.scratch("decide_ceiling_mutants", start=HERE)
     killed = 0
     try:
         src = open(os.path.join(HERE, "decide_ceiling.py"), encoding="utf-8").read()
+        for name, f, old, new in SAMPLER_MUTANTS:
+            s = open(os.path.join(HERE, f), encoding="utf-8").read()
+            if s.count(old) != 1:
+                print("ERROR    %s: the edit matched %d times" % (name, s.count(old)))
+                continue
+            d = os.path.join(base, "m")
+            if os.path.isdir(d):
+                gi_paths.remove_tree(d)
+            os.makedirs(d)
+            shutil.copy2(os.path.join(HERE, "test_decide_ceiling.py"), d)
+            shutil.copy2(os.path.join(HERE, "decide_ceiling.py"), d)
+            open(os.path.join(d, f), "w", encoding="utf-8").write(s.replace(old, new))
+            r = subprocess.run([sys.executable, "-B", "test_decide_ceiling.py"], cwd=d, capture_output=True,
+                               text=True, env=dict(os.environ, PYTHONPATH=HERE))
+            k = r.returncode != 0 and "Traceback" not in r.stderr
+            killed += k
+            print("%s %s" % ("killed  " if k else "SURVIVED", name))
         for name, old, new in MUTANTS:
             if src.count(old) != 1:
                 print("ERROR    %s: the edit matched %d times" % (name, src.count(old)))
@@ -255,10 +319,11 @@ def mutants():
             k = r.returncode != 0 and "Traceback" not in r.stderr
             killed += k
             print("%s %s" % ("killed  " if k else "SURVIVED", name))
-        print("%d of %d killed" % (killed, len(MUTANTS)))
+        n = len(MUTANTS) + len(SAMPLER_MUTANTS)
+        print("%d of %d killed" % (killed, n))
     finally:
         gi_paths.remove_tree(base)
-    return 0 if killed == len(MUTANTS) else 1
+    return 0 if killed == n else 1
 
 
 if __name__ == "__main__":

@@ -429,7 +429,8 @@ class Witness(PW.ThreadWitness):
 
 PAGE_FIELDS = ("mode", "inhibit_live", "abort_latched", "abort_reason", "arm_block", "disabled",
                "disable_reason", "shutdown_suppressed", "soc_valid", "soc_since_valid", "mainc_stat",
-               "soc_x100", "key_on", "tx_ok", "tx_fail", "uptime_ms", "reset_reason")
+               "soc_x100", "key_on", "tx_ok", "tx_fail", "uptime_ms", "reset_reason",
+               "decide")   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)
 
 
 class Poller(threading.Thread):
