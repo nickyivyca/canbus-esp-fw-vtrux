@@ -238,6 +238,11 @@ MUTANTS = [
     ("A3 resolved count", 'if "offsets" in c and got < need:', 'if False:'),
     ("B verdict", 'if not v.startswith("as specified"):', 'if False:'),
     ("refusal", 'return 3 if refused else', 'return 0 if refused else'),
+    # A4's arm_block_page (2026-12-13): the reads before the first live one only, at most 20
+    ("arm_block_page past live", "        if r[3]:\n            break\n", "        if r[3]:\n            continue\n"),
+    ("arm_block_page no limit", "    return out[:limit]", "    return out"),
+    ("arm_block_page old field", '                extra["arm_block_page"] = page_blocks_before_live(rec.get("reads"))',
+     '                extra["arm_block_page"] = [r[4] for r in rec.get("reads") or [] if r and not r[3]][:20]'),
     # A4's otadata read (2026-12-12, the gen-inhibit reviewer's reading of the Q73 rerun)
     ("A4 otadata any state", '    if run_.get("state_name") != "VALID":\n', '    if False:\n'),
     ("A4 otadata exit ignored", '    if rc != 0 or od.get("exit") != 0:\n', '    if False:\n'),
@@ -315,6 +320,23 @@ def a4_checks():
                             ("VALID, the process exit 1", od("VALID"), 1),
                             ("no record", None, 2)):
         check("A4 otadata: %s -> FAIL" % label, not M.a4_otadata(rec_, rc)[0], M.a4_otadata(rec_, rc))
+    # arm_block_page (2026-12-13): the page's arm_block on the reads before the first live one only
+    # (rerun 915f, 2026-12-11: the field took the bus-lost trip's reads after the replay's end)
+    rb = lambda t, live, blk, ab="": (t, 1000, 3, live, blk, "SW", ab, 0, 0, 0, 0)  # noqa: E731
+    blk_reads = [rb(100.5, False, 9), rb(100.9, False, 17), rb(104.0, True, 0), rb(130.0, True, 0),
+                 rb(164.7, False, 6, lost), rb(190.0, False, 6, lost)]
+    got = M.page_blocks_before_live(blk_reads)
+    check("arm_block_page: the reads before the first live one, not those after it", got == [9, 17], got)
+    got = M.page_blocks_before_live([rb(104.0, True, 0), rb(164.7, False, 6, lost)])
+    check("arm_block_page: the first read live -> none", got == [], got)
+    got = M.page_blocks_before_live([rb(100.0 + k, False, k % 3) for k in range(25)])
+    check("arm_block_page: never live, 25 reads -> the first 20", got == [k % 3 for k in range(20)], got)
+    for label, rs in (("no reads", None), ("an empty read list", [])):
+        check("arm_block_page: %s -> none" % label, M.page_blocks_before_live(rs) == [], M.page_blocks_before_live(rs))
+    blk_rec = dict(good_rec, reads=[rb(101.0, False, 9), rb(104.0, True, 0), rb(110.0, True, 0), rb(130.0, True, 0),
+                                    rb(164.7, False, 6, lost)])
+    ok, d = M.a4_ota(blk_rec, sha)
+    check("A4 OTA: a read before live, then the bus-lost trip after the replay's end -> PASS", ok, d)
     d = gi_paths.scratch("test_autoarm_a4")
     try:
         img = os.path.join(d, "img.bin")
@@ -324,7 +346,7 @@ def a4_checks():
         check("image_sha: no file -> None", M.image_sha(os.path.join(d, "none.bin")) is None)
         # A4 through main(): the OTA cycles run the otadata read (a stand-in wican_boot.py) and
         # fail on anything but VALID; the reboot cycles do not run it
-        a4_main(d, img, sha, good_rec, reb)
+        a4_main(d, img, sha, blk_rec, reb)
     finally:
         gi_paths.remove_tree(d)
 
@@ -364,6 +386,10 @@ def a4_main(d, img, sha, ota_rec, reb_rec):
               and len(ota_rows) == 2 and all((r.get("otadata") or {}).get("running", {}).get("state_name") == state
                                               for r in ota_rows),
               (p.returncode, calls, rows, p.stdout[-300:]))
+        # the record's reads: 9 before live, 6 after the replay's end (2026-12-13)
+        check("A4 main, otadata %s: arm_block_page in the summary holds the read before live only" % state,
+              len(ota_rows) == 2 and all(r.get("arm_block_page") == [9] for r in ota_rows),
+              [r.get("arm_block_page") for r in ota_rows])
 
 
 def mutants():

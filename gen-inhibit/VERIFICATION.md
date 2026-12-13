@@ -14039,7 +14039,10 @@ now also reads the boot state over USB after each OTA cycle (the reviewer's answ
     6.7 s, and read live. `arm_block_page` in `A4_summary.json` holds the cycle's first 20 reads that were
     not live, and here they all come after the replay's end (the bus-lost trip, latched). It is
     not the "reads before live" that the harness's README names. That is a harness fault in a
-    recorded field; it changes no verdict.
+    recorded field; it changes no verdict. (2026-12-13, the gen-inhibit tester: the harness
+    is fixed on branch `gen-inhibit/tester/arm-block-page-2026.12.13`. The field now holds
+    only the reads before the first live read, so for this run it would be empty. This run's
+    `A4_summary.json` is not rewritten.)
   - Reboot cycles: POST to boot 2.292 s and 2.283 s, reset reason SW, still `f29fd2d3`.
 - **upload_cut: C1r and C1 PASS** (spec 12.4 row 27, "a power cut during an OTA upload").
   - C1r: the child killed at 565,701 and 564,609 of 1,119,522 bytes ACKed, then
