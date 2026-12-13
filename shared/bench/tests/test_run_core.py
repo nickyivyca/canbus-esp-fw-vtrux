@@ -133,6 +133,9 @@ def cm_events(rec):
 ROLE = "tester (test-suite)"
 # fake_esptool's chip: a locally administered MAC, no real board's
 FAKE_CHIP = {"type": "ESP32-S3", "mac": "02:00:00:00:00:01"}
+# its shared/boards board (an ESP32-S3), whose bootloader.bin in this
+# checkout the flasher writes at 0x0 (shared/boards B10)
+CHIP_BOARD = "x2"
 
 # The esptool flasher finds its port by the board's USB IDs (DEVICES-SPEC
 # S1-S3, flash.device_port): a made-up /dev/serial/by-id/ and sysfs
@@ -211,16 +214,24 @@ class Env:
         return s
 
     def image(self, name, content):
+        """An esptool image for FAKE_CHIP's board, shared/boards' x2 (an
+        ESP32-S3): one app file at 0x10000. The flasher adds the board's
+        bootloader at 0x0 (shared/boards B10), so it writes two files."""
         p = os.path.join(self.root, "%s.bin" % name)
         with open(p, "w") as f:
             f.write(content)
-        boot = os.path.join(self.root, "boot.bin")
-        with open(boot, "w") as f:
-            f.write("BOOT")
-        return Image(name, "esptool", params={"files": [["0x0", boot],
-                                                        ["0x10000", p]],
+        return Image(name, "esptool", params={"board": CHIP_BOARD,
+                                              "files": [["0x10000", p]],
                                               "chip": dict(FAKE_CHIP)},
                      expect=content)
+
+    def flash_at(self, off):
+        """The bytes fake_esptool last wrote at offset `off`, or None."""
+        p = os.path.join(self.board + ".flash", "%x.bin" % off)
+        if not os.path.exists(p):
+            return None
+        with open(p, "rb") as f:
+            return f.read()
 
     def identify(self, image, ctx, logdir):
         if not os.path.exists(self.board):
@@ -2400,7 +2411,7 @@ def test_esptool_flasher():
     env = Env("esptool")
     im = env.image("A", "IMG-A")
     st = env.settings()
-    params = dict(im.params, md5={im.params["files"][1][1]: "0" * 32})
+    params = dict(im.params, md5={im.params["files"][0][1]: "0" * 32})
     logd = os.path.join(env.root, "log1")
     os.makedirs(logd)
     r = esptool_flash(im, params, st, logd)
@@ -2490,7 +2501,8 @@ def test_esptool_two_flashes():
     with open(extra, "w") as f:
         f.write("PART")
     pb = dict(b.params, files=b.params["files"] + [["0x8000", extra]],
-              chip={"type": "ESP32-C3", "mac": "02:00:00:00:00:0c"})
+              chip={"type": "ESP32-C3", "mac": "02:00:00:00:00:0c"},
+              board="wican_v3")
     os.environ["FAKE_ESPTOOL_CHIP"] = "ESP32-C3"
     os.environ["FAKE_ESPTOOL_MAC"] = "02:00:00:00:00:0c"
     r = FL.esptool_flash(b, pb, env.settings(), logd)
@@ -2504,7 +2516,7 @@ def test_esptool_two_flashes():
     with open(os.path.join(logd, "flash_md5.txt")) as f:
         text = f.read()
     assert text.index("# image: A\n") < text.index("# image: B\n") and \
-        text.count(a.params["files"][1][1]) == 1 and extra in text, text
+        text.count(a.params["files"][0][1]) == 1 and extra in text, text
     with open(os.path.join(logd, "serial_device.txt")) as f:
         text = f.read()
     assert text.index("image: A\n") < text.index("image: B\n"), text
@@ -2587,6 +2599,159 @@ def test_esptool_windows_port():
             assert want in str(e), (et, str(e))
         else:
             raise AssertionError("not refused: %r -> %r" % (et, got))
+
+
+def _flash(env, im, params, logname):
+    logd = os.path.join(env.root, logname)
+    os.makedirs(logd)
+    return FL.esptool_flash(im, params, env.settings(), logd), logd
+
+
+def _boot_file(board):
+    return os.path.join(os.path.dirname(os.path.dirname(HERE)), "boards",
+                        board, "bootloader.bin")
+
+
+def test_board_bootloader():
+    """shared/boards B10: a USB load writes the board's bootloader at 0x0,
+    this checkout's shared/boards/<board>/bootloader.bin, first in the one
+    write_flash, verified like every file; the flash then holds the file's
+    bytes. The result and the run record's flash event name it: board,
+    path, size and sha256; flash_md5.txt lists it."""
+    import hashlib
+    boot = _boot_file(CHIP_BOARD)
+    assert os.path.normcase(FL.BOARDS_DIR) == os.path.normcase(
+        os.path.dirname(os.path.dirname(boot))), FL.BOARDS_DIR
+    with open(boot, "rb") as f:
+        data = f.read()
+    env = Env("board_bootloader")
+    im = env.image("A", "IMG-A")
+    r, logd = _flash(env, im, im.params, "log")
+    assert r["ok"] and "2 writes verified" in r["detail"] and \
+        "bootloader (x2, sha256 %s)" % hashlib.sha256(data).hexdigest()[:8] \
+        in r["detail"], r
+    assert r["bootloader"] == {"board": "x2", "path": FL.os.path.normpath(boot),
+                               "size": len(data),
+                               "sha256": hashlib.sha256(data).hexdigest()}, r
+    assert env.flash_at(0) == data and env.flash_at(0x10000) == b"IMG-A", \
+        (env.flash_at(0), env.flash_at(0x10000))
+    w = [c.split() for c in env.esptool_calls() if "write_flash" in c]
+    assert len(w) == 1, w
+    pairs = [a for a in w[0][w[0].index("write_flash") + 1:]
+             if not a.startswith("--") and a != "keep"]
+    assert pairs == ["0x0", r["bootloader"]["path"], "0x10000",
+                     im.params["files"][0][1]], w
+    with open(os.path.join(logd, "flash_md5.txt")) as f:
+        text = f.read()
+    assert "%s  %s\n" % (hashlib.md5(data).hexdigest(),
+                         r["bootloader"]["path"]) in text, text
+    env = Env("board_bootloader_record")
+    a = env.image("A", "IMG-A")
+    s = suite([Group("g1", [chk("x", "pass")], needs_lock=True, image="A")],
+              images={"A": a}, identify=env.identify)
+    eng, rec = run(env, s)
+    assert verdicts(rec) == {"g1/x": "PASS"}, verdicts(rec)
+    ev = [e for e in rec["events"] if e["kind"] == "flash"]
+    assert len(ev) == 1 and (ev[0].get("bootloader") or {}).get("board") \
+        == "x2" and ev[0]["bootloader"]["sha256"] == \
+        hashlib.sha256(data).hexdigest(), ev
+
+
+def test_board_required():
+    """An image that names no shared/boards board is refused before any
+    esptool call, and so is a board with no bootloader.bin in this
+    checkout and a name that is not a board name: nothing is written."""
+    for board, want in ((None, "names no board"),
+                        ("", "names no board"),
+                        ("nosuch", "has no bootloader.bin"),
+                        ("../boards/x2", "is not a shared/boards board name"),
+                        ("X2", "is not a shared/boards board name")):
+        env = Env("board_required")
+        im = env.image("A", "IMG-A")
+        params = dict(im.params)
+        if board is None:
+            params.pop("board")
+        else:
+            params["board"] = board
+        r, _ = _flash(env, im, params, "log")
+        assert not r["ok"] and r["phase"] == "bootloader" and \
+            want in r["detail"] and "nothing written" in r["detail"] and \
+            r["recoverable"] and not env.esptool_calls(), \
+            (board, r, env.esptool_calls())
+
+
+def test_board_chip():
+    """A board whose board.json target is not the image's chip type is
+    refused before any esptool call: the ESP32-S3 image named for
+    wican_v3 (esp32c3), and an ESP32-C3 image named for x2 (esp32s3)."""
+    for board, chip in (("wican_v3", "ESP32-S3"), ("x2", "ESP32-C3")):
+        env = Env("board_chip")
+        os.environ["FAKE_ESPTOOL_CHIP"] = chip
+        im = env.image("A", "IMG-A")
+        params = dict(im.params, board=board, chip=dict(FAKE_CHIP, type=chip))
+        r, _ = _flash(env, im, params, "log")
+        assert not r["ok"] and r["phase"] == "bootloader" and \
+            ("board %s is " % board) in r["detail"] and \
+            "image's chip is %s" % chip in r["detail"] and \
+            not env.esptool_calls(), (board, r, env.esptool_calls())
+
+
+def test_own_boot_refused():
+    """An image that gives a file of its own at offset 0, in any spelling,
+    is refused before any esptool call (B10: never the image's own build's
+    bootloader); a file at another offset is not."""
+    for off in ("0x0", "0", "0x00000", 0):
+        env = Env("own_boot")
+        im = env.image("A", "IMG-A")
+        own = os.path.join(env.root, "own-bootloader.bin")
+        with open(own, "wb") as f:
+            f.write(b"\xe9OWN")
+        params = dict(im.params, files=[[off, own]] + im.params["files"])
+        r, _ = _flash(env, im, params, "log")
+        assert not r["ok"] and r["phase"] == "bootloader" and \
+            "a file of its own at offset" in r["detail"] and \
+            not env.esptool_calls(), (off, r, env.esptool_calls())
+    assert not FL.offset_zero("0x8000") and not FL.offset_zero("0x10000")
+
+
+def test_keep_params():
+    """write_flash keeps the flash settings in the bootloader's header
+    (B10): it passes --flash_mode keep --flash_freq keep --flash_size
+    keep, so the flash holds the file's bytes even when ESPTOOL_FM,
+    ESPTOOL_FF and ESPTOOL_FS are set in the environment esptool gets."""
+    saved = {k: os.environ.get(k) for k in ("ESPTOOL_FM", "ESPTOOL_FF",
+                                            "ESPTOOL_FS")}
+    try:
+        os.environ.update(ESPTOOL_FM="dio", ESPTOOL_FF="80m", ESPTOOL_FS="4MB")
+        env = Env("keep_params")
+        im = env.image("A", "IMG-A")
+        r, _ = _flash(env, im, im.params, "log")
+        with open(_boot_file(CHIP_BOARD), "rb") as f:
+            data = f.read()
+        assert r["ok"] and env.flash_at(0) == data, r
+        w = [c for c in env.esptool_calls() if "write_flash" in c]
+        assert len(w) == 1 and ("write_flash --flash_mode keep --flash_freq "
+                                "keep --flash_size keep 0x0 ") in w[0], w
+    finally:
+        for k, v in saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+
+def test_params_unchanged():
+    """A write whose esptool output says it set the flash params ("Flash
+    params set to") fails, though every file verified: the bytes in flash
+    are not the bootloader file's (B10). The after-check still runs and
+    passes, so the board stays recoverable."""
+    env = Env("params_unchanged")
+    os.environ["FAKE_ESPTOOL_MODE"] = "params-ignored"
+    im = env.image("A", "IMG-A")
+    r, _ = _flash(env, im, im.params, "log")
+    assert not r["ok"] and r["phase"] == "write" and \
+        "2 of 2 writes verified" in r["detail"] and \
+        "set the flash params" in r["detail"] and r["recoverable"], r
 
 
 def test_record_device():
@@ -3588,7 +3753,9 @@ TESTS = [test_validate, test_bare_shell, test_basic_verdicts, test_never_overwri
          test_resume, test_resume_subset, test_carry_finished, test_carry_check_end, test_compare,
          test_esptool_flasher, test_esptool_commands, test_esptool_v5_output,
          test_esptool_two_flashes, test_esptool_device, test_esptool_port_refused,
-         test_esptool_windows_port, test_record_device,
+         test_esptool_windows_port, test_board_bootloader, test_board_required,
+         test_board_chip, test_own_boot_refused, test_keep_params,
+         test_params_unchanged, test_record_device,
          test_remote_command,
          test_remote_stop,
          test_lock_each_case, test_lost_record, test_pause_own_lock,
@@ -3770,6 +3937,18 @@ MUTANTS = {
     # the whole log read, and serial_device.txt rewritten, as before
     # 2026-11-18: the second board judged on the first's chip_id
     "test_esptool_two_flashes": _patch(FL, "RULES", dict(FL.RULES, per_call_log=False)),
+    # shared/boards B10 (2026-12-13): no bootloader written, as before
+    "test_board_bootloader": _patch(FL, "RULES", dict(FL.RULES, board_bootloader=False)),
+    # an image with no board flashed without a bootloader
+    "test_board_required": _patch(FL, "RULES", dict(FL.RULES, board_required=False)),
+    # the board's target not compared with the image's chip
+    "test_board_chip": _patch(FL, "RULES", dict(FL.RULES, board_chip=False)),
+    # the image's own file at offset 0 written after the board's
+    "test_own_boot_refused": _patch(FL, "RULES", dict(FL.RULES, own_boot_refused=False)),
+    # no header options: esptool takes them from ESPTOOL_FM/FF/FS
+    "test_keep_params": _patch(FL, "RULES", dict(FL.RULES, keep_params=False)),
+    # "Flash params set to" not read
+    "test_params_unchanged": _patch(FL, "RULES", dict(FL.RULES, params_unchanged=False)),
     # the remote line niced again
     "test_remote_command": _patch(P, "remote_command", _niced_remote_command),
     "test_remote_stop": _patch(P, "RULES", {"remote_stop": False}),

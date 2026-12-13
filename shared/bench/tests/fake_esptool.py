@@ -3,7 +3,15 @@
 Every call is appended to $FAKE_ESPTOOL_LOG as one line of argv. The board
 is the file $FAKE_BOARD: a successful write_flash copies the LAST file
 written into it, so an identify hook that reads $FAKE_BOARD sees the image
-just flashed.
+just flashed. Each file written is also kept, as the flash holds it, in
+$FAKE_BOARD.flash/<offset in hex>.bin ("0.bin" for 0x0).
+
+write_flash takes --flash_mode, --flash_freq and --flash_size, each
+defaulting to $ESPTOOL_FM, $ESPTOOL_FF and $ESPTOOL_FS or "keep", as esptool
+v4 does. Unless all three are "keep", it changes the header of the file at
+offset 0 (its byte 2, made up; esptool sets bytes 2 and 3) and prints
+"Flash params set to 0x....", as esptool v4 does. Any other option is
+refused, exit 2.
 
 $FAKE_ESPTOOL_FORM, the esptool it stands in for:
   v4 (default) esptool v4, ESP-IDF v5.4.x's: only the underscore command
@@ -20,6 +28,8 @@ $FAKE_ESPTOOL_MODE:
   chipid-fail  every chip_id fails (auto-reset broken)
   write-fail   write_flash fails without "Hash of data verified"
   after-fail   chip_id fails once any write_flash has happened
+  params-ignored  write_flash changes the offset-0 header even when all
+               three header options are "keep"
 $FAKE_ESPTOOL_CHIP / $FAKE_ESPTOOL_MAC: what chip_id reports (default
 ESP32-S3, 02:00:00:00:00:01).
 """
@@ -90,12 +100,46 @@ if cmd == "write_flash":
         sys.exit(2)
     i = [n for n, a in enumerate(argv)
          if a.replace("-", "_") == "write_flash"][0] + 1
-    pairs = argv[i:]
-    files = pairs[1::2]
-    for p in files:
+    rest = argv[i:]
+    # write_flash's header options, as esptool v4 takes them: default
+    # ESPTOOL_FM / ESPTOOL_FF / ESPTOOL_FS, else "keep"
+    opts = {"flash_mode": os.environ.get("ESPTOOL_FM", "keep"),
+            "flash_freq": os.environ.get("ESPTOOL_FF", "keep"),
+            "flash_size": os.environ.get("ESPTOOL_FS", "keep")}
+    pairs = []
+    while rest:
+        a = rest.pop(0)
+        if a.startswith("--"):
+            k = a[2:].replace("-", "_")
+            if k not in opts or not rest:
+                sys.stderr.write("esptool write_flash: error: unrecognized "
+                                 "arguments: %s\n" % a)
+                sys.exit(2)
+            opts[k] = rest.pop(0)
+        else:
+            pairs.append(a)
+    if len(pairs) % 2:
+        sys.stderr.write("esptool write_flash: error: odd address/file list\n")
+        sys.exit(2)
+    flash_dir = board + ".flash"
+    if not os.path.isdir(flash_dir):
+        os.makedirs(flash_dir)
+    for off, p in zip(pairs[0::2], pairs[1::2]):
+        with open(p, "rb") as src:
+            data = bytearray(src.read())
+        # esptool v4 rewrites the header's flash settings of the file at the
+        # bootloader's offset (0x0 on the ESP32-S3 and -C3) unless all three
+        # are "keep"; mode params-ignored does so even then
+        if int(off, 0) == 0 and len(data) >= 4 and (
+                mode == "params-ignored" or
+                set(opts.values()) != {"keep"}):
+            data[2] = (data[2] + 1) & 0xFF
+            print("Flash params set to 0x%02x%02x" % (data[2], data[3]))
         print("Wrote %s" % p)
         print("Hash of data verified.")
-    with open(files[-1], "rb") as src, open(board, "wb") as dst:
+        with open(os.path.join(flash_dir, "%x.bin" % int(off, 0)), "wb") as f:
+            f.write(bytes(data))
+    with open(pairs[-1], "rb") as src, open(board, "wb") as dst:
         dst.write(src.read())
     open(board + ".written", "w").close()
     sys.exit(0)
