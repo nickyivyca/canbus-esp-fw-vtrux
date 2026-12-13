@@ -3569,6 +3569,50 @@ withdrawn or a skip. A late probe is in neither on-time count.
 - **Field names:** the page's `ontime`, `ontime_unverified` and `unverified_max_backlog` read
   as before. Only what `ontime_unverified` counts changed: on time, with frames waiting.
 
+### The `decide` histogram, host half (tester, 2026-12-12, `31202419`)
+
+**The `decide` histogram, host half, on `31202419` -- tester, 2026-12-12, madhouse-debian,
+gcc 14.2.0. Result: PASS.** Spec 11, "A third histogram, `decide`, times the decision"
+(user, 2026-12-12, Q68), and the host half of its spec 12.4 row: "updated for every
+`0x051` in INHIBIT and PASSIVE and in no other mode, with the `rx_gap` bucket edges". The
+bench half (every full bench run records the `decide` max per mode, the ceiling for layer B
+changes, 12.3) waits for the next full bench run.
+- **Code.** `gen-inhibit/main` `31202419`, the implementor's `d2979ea4`. Run on the
+  tester's branch at `f9489e60` (that main merged in); `firmware/main` tree `ac82d16b`, the
+  same as `31202419`'s ("main_is_base True; modified: nothing"). Shared code: the checkout
+  of tag `2026.12.08.2` (`ce17d4bb`), unmodified.
+- **Harness.** `decide_test.c` on the mock-HAL shim (16 cases, one per process), built with
+  a wrap of `esp_timer_get_time()` that makes each clock read cost D us during the worker's
+  turn on one `0x051` (a model of time passing while the code runs; with no cost it is the
+  shim's clock unchanged). Counts are differences between two page reads in one mode, with
+  `rx_gap`'s difference as the setup check that the frames were received.
+- **`run_spec_shim.py --local --base 31202419`: VERDICT PASS.** `decide.txt`, 53 RESULT
+  lines, all PASS:
+  - Every `0x051` in INHIBIT and PASSIVE: `decide.count` +40 for 40 `0x051`s in live
+    INHIBIT, in would-be-live PASSIVE, and in INHIBIT with the arm gate shut (never live);
+    +270 for the 270 `0x051`s across trip 6 and the latch after it (the trip's frame and
+    the latched ones included).
+  - No other mode: +0 for 40 `0x051`s in OBSERVE (after live INHIBIT), RESPOND (after
+    PASSIVE) and OFF, with `rx_gap` +40 in OBSERVE and RESPOND.
+  - The fields: `decide` has `rx_gap`'s keys in `rx_gap`'s order (`count`, `min_us`,
+    `max_us`, `mean_us`, `buckets`) and its 10 buckets; the page's `bucket_edges_us` are
+    spec 11's 50 to 12800 us, then `"inf"`.
+  - The edges: with each clock read costing D, the six new values were D each, and all six
+    fell in the bucket the page's edges give for D: 23 us in bucket 0, 71 in 1, 143 in 2,
+    307 in 3, 1201 in 5, 5003 in 7, 20011 in 9 (the catch-all), and 607 in 4 in INHIBIT.
+    No D falls on an edge; spec 11 does not say which bucket an edge value goes in.
+  - Every page read: the buckets sum to `count`, and `min_us` <= `mean_us` <= `max_us`.
+  - The other spec_shim files of the same run (`cases.txt`, `build_id.txt`, `probe.txt`,
+    `fixbatch.txt`, `fixbatch_autoarm.txt`, `trip6ev.txt`) all PASS.
+- **Can-fail: `product_mutants.py --decide`: 7 of 7 caught, 0 errors;** the control's 53
+  RESULT lines all PASS. The implementor's E8 (decide in every mode) and the tester's
+  X9-X14: not in PASSIVE, not while latched, every frame ID in a deciding mode, no time
+  measured (the bucket cases VOID), each value placed one bucket up, the page's `decide`
+  giving `rx_gap`. `--trip6ev` on the same code: 10 of 10, E8 left out (it is `--decide`'s).
+- **Run files:** `runs/decide_host_31202419/` (`specshim/` with `summary.txt` and
+  `decide.txt`, `run_spec_shim.console.txt`, `mut_decide.txt`, `mut_trip6ev.txt`,
+  `tree_after.txt`: empty, the tree clean after the run).
+
 ## 12.1 Reading the result
 
 > **Implementor self-test, not tester evidence.** Produced by the implementing session while it was testing its own work, before the tester role existed (user, 2026-10-07). It closes nothing and is expected to go stale; the tester replaces it with its own result.

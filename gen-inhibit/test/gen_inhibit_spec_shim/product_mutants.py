@@ -5,6 +5,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py [--only T3,T4] [--keep]     (Linux, madhouse-debian)
     python3.13 -B product_mutants.py --fixbatch [--only X1] [--keep]
     python3.13 -B product_mutants.py --trip6ev [--only E1] [--keep]    (2026-12-11, trip6ev_test.c)
+    python3.13 -B product_mutants.py --decide [--only X9] [--keep]     (2026-12-12, decide_test.c)
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
 F5, F3 and F4 rows) instead: the implementor's G6 and G7 (spec 7 condition 10's two
@@ -93,6 +94,37 @@ TRIP6_TESTER_MUT = {
 }
 
 
+# --decide (2026-12-12, spec 11's decide histogram, its 12.4 row's host half; gen-inhibit/implementor's
+# d2979ea4): the can-fail of decide_test.c. The implementor's E8 (decide in every mode) by its name, since
+# the E prefix is trip 6's too, and these, for what E8 leaves:
+DECIDE_IMPL = ("E8_decide_every_mode",)
+_DEC_END = "                                                            : (uint32_t)d);\n}\n"
+DECIDE_TESTER_MUT = {
+    # not in PASSIVE (dec_passive, dec_fields, the PASSIVE bucket cases)
+    "X9_decide_not_passive": ("firmware/main/gen_inhibit_core.c", [(
+        "    if (id != GI_VCM_ID || !gi_mode_decides(mode))\n",
+        "    if (id != GI_VCM_ID || mode != GI_INHIBIT)\n")]),
+    # not while latched (dec_latched)
+    "X10_decide_not_latched": ("firmware/main/gen_inhibit_core.c", [(
+        "    if (id != GI_VCM_ID || !gi_mode_decides(mode))\n",
+        "    if (id != GI_VCM_ID || !gi_mode_decides(mode) || st->abort_latched)\n")]),
+    # every frame in a deciding mode, not only 0x051 (the count cases)
+    "X11_decide_every_id": ("firmware/main/gen_inhibit_core.c", [(
+        "    if (id != GI_VCM_ID || !gi_mode_decides(mode))\n", "    if (!gi_mode_decides(mode))\n")]),
+    # no time measured: the end is the receipt (the bucket cases: VOID)
+    "X12_decide_no_time": ("firmware/main/gen_inhibit.c", [(
+        "const int64_t t_decided = timed ? esp_timer_get_time() : t_rx;", "const int64_t t_decided = t_rx;")]),
+    # placed one bucket up after each add, as by other edges (the bucket cases' placement)
+    "X13_decide_bucket_up": ("firmware/main/gen_inhibit_core.c", [(
+        _DEC_END, _DEC_END[:-2] + "    for (int i = GI_NBUCKETS - 1; i > 0; i--)\n    {\n"
+        "        st->decide.buckets[i] += st->decide.buckets[i - 1];\n        st->decide.buckets[i - 1] = 0;\n"
+        "    }\n}\n")]),
+    # the page's decide is rx_gap's histogram (dec_observe, dec_respond)
+    "X14_page_decide_is_rx_gap": ("firmware/main/gen_inhibit.c", [(
+        'hist_json(&st->decide, "decide"', 'hist_json(&st->rx_gap, "decide"')]),
+}
+
+
 def t_mutants(path=IMPL_MUTATE, prefix="T"):
     """{name: (file, [(old, new), ...])} for the MUT entries whose name starts with
     prefix, read from the file's text. An entry that is not a plain literal is skipped
@@ -175,8 +207,14 @@ def main(argv):
     if "--only" in argv:
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
-    if "--trip6ev" in argv:
+    if "--decide" in argv:
+        impl, skipped = t_mutants(prefix="E")
+        muts = {k: v for k, v in impl.items() if k in DECIDE_IMPL}
+        muts.update(DECIDE_TESTER_MUT)
+        test, builds = "decide_test.c", [host_env.DECIDE_BUILD_ARGS]
+    elif "--trip6ev" in argv:
         muts, skipped = t_mutants(prefix="E")
+        muts = {k: v for k, v in muts.items() if k not in DECIDE_IMPL}   # E8 is --decide's (2026-12-12)
         muts.update(TRIP6_TESTER_MUT)
         test, builds = "trip6ev_test.c", [""]
     elif fixbatch:

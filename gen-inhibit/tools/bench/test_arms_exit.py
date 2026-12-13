@@ -55,7 +55,8 @@ E4_NEW = """  e4_device_calibration.py) n=$(( $(cat "$FAKE_E4_COUNT" 2>/dev/null
   upload_cut_probe.py) n=$(( $(cat "$FAKE_UC_COUNT" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_UC_COUNT"
     echo "$*" >> "$FAKE_UC_ARGS"; echo '{}' > "$(arg --out "$@")"
     [ "$n" = "${FAKE_UC_FAIL_AT:-0}" ] && exit "${FAKE_UC_RC:-1}"; exit 0 ;;
-  autoarm_supply_cases.py) echo "$*" >> "$FAKE_AS_ARGS"; exit "${FAKE_AS_RC:-0}" ;;"""
+  autoarm_supply_cases.py) echo "$*" >> "$FAKE_AS_ARGS"; exit "${FAKE_AS_RC:-0}" ;;
+  decide_ceiling.py) [ -z "${FAKE_DC_ARGS:-}" ] || echo "$*" > "$FAKE_DC_ARGS"; exit "${FAKE_DC_RC:-0}" ;;"""
 assert T.FAKE_PY.count(E4_OLD) == 1
 FAKE_PY = T.FAKE_PY.replace(E4_OLD, E4_NEW)
 DC_OLD = "    sys.exit(0)\n"
@@ -196,6 +197,20 @@ def main():
         rc, n, text = case(tmp, "A1 B2app", "baseline_b_hand.sh", ["B2app", "A1"], 3, fail_at=2,
                            FAKE_AS_ARGS=T.fw(argf))
         check("B2app then A1 passing: a failed B2 arm still exits 1", rc == 1, (rc, text[-200:]))
+        # DECIDE (2026-12-12, spec 12.4 "The decide histogram", bench half): decide_ceiling.py measure is judged
+        # on its exit, so its exit is the script's
+        for dc_rc in (0, 1, 2):
+            argf = os.path.join(tmp, "dc_%d" % dc_rc)
+            rc, n, text = case(tmp, "DECIDE", "baseline_b_hand.sh", ["DECIDE"], 0, FAKE_DC_ARGS=T.fw(argf),
+                               FAKE_DC_RC=str(dc_rc))
+            args = open(argf).read() if os.path.exists(argf) else ""
+            check("DECIDE: decide_ceiling exits %d -> the script exits %d" % (dc_rc, dc_rc),
+                  rc == dc_rc and "DECIDE exit %d" % dc_rc in text, (rc, text[-200:]))
+            if dc_rc == 0:
+                check("DECIDE: measure, the check's folder, 600 s per mode",
+                      args.startswith("measure --out ") and "--seconds 600" in args, args)
+        rc, n, text = case(tmp, "B2app DECIDE", "baseline_b_hand.sh", ["B2app", "DECIDE"], 3, fail_at=2)
+        check("B2app then DECIDE passing: a failed B2 arm still exits 1", rc == 1, (rc, text[-200:]))
     finally:
         gi_paths.remove_tree(tmp)
     print("\n%d ok, %d FAIL" % (oks, len(fails)))

@@ -30,9 +30,10 @@ BASH = os.environ.get("GI_BASH") or shutil.which("bash")
 C = "e3d9437"
 STEPS = ["B2", "B3", "B24", "B25", "B11", "B11raw", "B13", "B5", "B21client", "B19present"]
 NDIRS = {"B2": 2, "B3": 1, "B24": 2, "B25": 1, "B11": 1, "B11raw": 1, "B13": 3, "B5": 2, "B21client": 2,
-         "B19present": 4, "F4": 1}
-# Steps with no e3d9437 files, tested on synthetic records only (section 5): F4 (2026-11-27)
-SYNTH = ["F4"]
+         "B19present": 4, "F4": 1, "DECIDEceil": 1}
+# Steps with no e3d9437 files, tested on synthetic records only (section 5): F4 (2026-11-27), DECIDEceil
+# (2026-12-12)
+SYNTH = ["F4", "DECIDEceil"]
 # B21client writes the half of B21 the client judges (topic (E), 2026-11-19); B21's own judge also reads
 # the guard steps' files, so this step is checked on its two files, not through the index: each the
 # baseline folder's byte for byte, VOID with 20 of 20 whole 403s (the reviewer's readings (t), (w)).
@@ -281,6 +282,37 @@ def main():
             check("F4: a record the profile counts out exits 1, the profile naming it",
                   rc == 1 and "COUNTED OUT" in open(os.path.join(out, "F4_respond_entry_profile.txt"),
                                                     encoding="utf-8").read(), (rc, log[-300:]))
+        if "DECIDEceil" in steps:
+            # 5. DECIDEceil on a made-up run (2026-12-12, spec 12.4 "The decide histogram", bench half): the
+            # ceiling per mode over the whole run folder, a folder with a space in its name; exit 1 when the
+            # DECIDE record gave a mode no figure
+            def dcrun(folder, phases):
+                d = os.path.join(folder, "man_app", "DECIDE")
+                os.makedirs(d)
+                with open(os.path.join(d, "decide_ceiling_20261212T100000.json"), "w", encoding="ascii") as f:
+                    json.dump({"tool": "decide_ceiling.py", "verdict": "PASS",
+                               "phases": [{"mode": m, "verdict": "PASS", "max_us": v} for m, v in phases]}, f)
+                d = os.path.join(folder, "man_app", "B20")
+                os.makedirs(d)
+                with open(os.path.join(d, "x.jsonl"), "w", encoding="ascii") as f:
+                    f.write(json.dumps({"page": {"mode": 3, "decide": {"count": 9, "max_us": 777}}}) + "\n")
+            good = os.path.join(tmp, "dc run")
+            dcrun(good, (("INHIBIT", 300), ("PASSIVE", 250)))
+            out = os.path.join(good, "upload_cut", "CEIL")
+            rc, log = desk("DECIDEceil", [good], out)
+            res = json.load(open(os.path.join(out, "decide_ceiling.json"))) \
+                if os.path.isfile(os.path.join(out, "decide_ceiling.json")) else {}
+            ce = res.get("ceiling", {})
+            check("DECIDEceil: a run with a DECIDE record exits 0, decide_ceiling.json and .txt written",
+                  rc == 0 and written(out) == ["decide_ceiling.json", "decide_ceiling.txt"], (rc, written(out), log[-300:]))
+            check("DECIDEceil: INHIBIT 777 from man_app/B20 (b), PASSIVE 250 from man_app/DECIDE (a)",
+                  [(ce.get(m, {}).get("ceiling_us"), ce.get(m, {}).get("check")) for m in ("INHIBIT", "PASSIVE")]
+                  == [(777, "man_app/B20"), (250, "man_app/DECIDE")], ce)
+            half = os.path.join(tmp, "dc half")
+            dcrun(half, (("INHIBIT", 300),))
+            out = os.path.join(tmp, "dc_half_out")
+            rc, log = desk("DECIDEceil", [half], out)
+            check("DECIDEceil: no PASSIVE figure from DECIDE exits 1", rc == 1 and "PASSIVE" in log, (rc, log[-300:]))
         if "B11raw" in steps:
             # 4. a run folder with a space in its path judges the same: the step hands each
             # record to the judge as its own word. The e3d9437 folder had spaces on Windows

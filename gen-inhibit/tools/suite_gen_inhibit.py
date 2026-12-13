@@ -1108,6 +1108,10 @@ def suite(settings):
             # B29 (spec 12.4 "The bus settings are fixed", bench half; added 2026-12-08, user, Q39; the config
             # round trip as the user ruled Q45, 2026-12-09): bus_settings_bench.py, judged on its exit
             chk("B29", "baseline_b_hand.sh", ["B29"], None, ["B29_bus_settings_bench.txt"], 1800),
+            # DECIDE (spec 12.4 "The decide histogram", bench half; added 2026-12-12, user, Q68; the gen-inhibit
+            # reviewer's ruling (c), 2026-12-12): INHIBIT then PASSIVE on the replay, 10 min each, part (a) of
+            # the run's decide ceiling (decide_ceiling/CEIL below); decide_ceiling.py measure, judged on its exit
+            chk("DECIDE", "baseline_b_hand.sh", ["DECIDE"], None, ["DECIDE_decide_ceiling.txt"], 3600),
             chk("F4arms", "baseline_b_hand.sh", ["F4"], None, timeout=3600),
             desk("F4", "F4", ["man_app/F4arms"], None, ["F4_respond_entry_profile.txt", "F4_mode_entry_analysis.txt"]),
         ]),
@@ -1193,7 +1197,15 @@ def suite(settings):
             chk("C1", "baseline_b_hand.sh", ["C1"], None,
                 [f % (at, n) for at, n in (("0.25", 1), ("0.75", 2)) for f in (
                     "C1_upload_cut_powercut_at%s_run%d.txt", "C1_upload_cut_powercut_at%s_run%d.json")],
-                1800, supply="cycles")]),
+                1800, supply="cycles"),
+            # CEIL, the run's decide ceiling (spec 12.4 "The decide histogram", bench half; 2026-12-12, the
+            # gen-inhibit reviewer's ruling (c)): the last check of the last group, so it reads every page the
+            # run saved before it. Per mode, the larger of (a) man_app/DECIDE's figure and (b) the largest
+            # decide.max_us over those pages, naming the check; a desk step, no hardware. Its argv names the
+            # whole run folder, not a check's, so reads() gives it no inputs: a re-run of CEIL alone reads only
+            # its own run.
+            chk("CEIL", "baseline_b_desk.sh", ["DECIDEceil", "{run_dir}"], None,
+                ["decide_ceiling.json", "decide_ceiling.txt"], 1800, cls="light")]),
     ]
 
     return Suite(

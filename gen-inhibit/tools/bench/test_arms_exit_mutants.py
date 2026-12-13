@@ -52,6 +52,12 @@ MUTANTS = [
     ("hand: F5 before the B2 check, a failed arm lost", HAND,
      '[ "$ARMS_FAILED" -eq 0 ] || { echo "$ARMS_FAILED B2 or F4 arm(s) exited non-zero"; exit 1; }\n[ "${F5_RC:-0}" -eq 0 ] || { echo "F5 exited $F5_RC"; exit "$F5_RC"; }',
      '[ "${F5_RC:-0}" -eq 0 ] || { echo "F5 exited $F5_RC"; exit "$F5_RC"; }\nexit 0'),
+    # DECIDE (2026-12-12): decide_ceiling.py measure's exit is the script's
+    ("hand: DECIDE's exit dropped", HAND,
+     '[ "${DECIDE_RC:-0}" -eq 0 ] || { echo "DECIDE exited $DECIDE_RC"; exit "$DECIDE_RC"; }', ""),
+    ("hand: DECIDE's exit flattened to 1", HAND, 'echo "DECIDE exited $DECIDE_RC"; exit "$DECIDE_RC"; }',
+     'echo "DECIDE exited $DECIDE_RC"; exit 1; }'),
+    ("hand: DECIDE 60 s per mode", HAND, '--seconds "${GI_DECIDE_S:-600}"', '--seconds "${GI_DECIDE_S:-60}"'),
     # C1r and C1 (2026-11-30): upload_cut_probe.py's runs
     ("hand: an upload cut run not counted", HAND, "[ $rc -eq 0 ] || CUT_FAILED=$((CUT_FAILED + 1))", "true"),
     ("hand: no exit for the upload cut runs", HAND,
@@ -70,7 +76,10 @@ MUTANTS = [
      '[ "${CASE_RC:-0}" -eq 0 ] || { echo "an auto-arm supply case exited $CASE_RC"; exit "$CASE_RC"; }', ""),
     ("hand: an auto-arm case's exit flattened to 1", HAND, 'echo "an auto-arm supply case exited $CASE_RC"; exit "$CASE_RC"; }',
      'echo "an auto-arm supply case exited $CASE_RC"; exit 1; }'),
-    ("hand: an auto-arm case's exit not kept", HAND, '[ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;', 'true ;;'),
+    # matched twice from A4's step (2026-12-09) until 2026-12-12: now the A1-B step's line alone
+    ("hand: an auto-arm case's exit not kept", HAND,
+     '      red "$D/${s}_autoarm_supply_cases.txt"\n      [ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;',
+     '      red "$D/${s}_autoarm_supply_cases.txt"\n      true ;;'),
     ("hand: the auto-arm cases all run A1", HAND, '--case "$s" --power "$PW_APP"', '--case A1 --power "$PW_APP"'),
     # A1r (2026-12-01, gen-inhibit reviewer)
     ("hand: no A1r step", HAND, '    A1|A1r|A2|A3|B)', '    A1|A2|A3|B)'),

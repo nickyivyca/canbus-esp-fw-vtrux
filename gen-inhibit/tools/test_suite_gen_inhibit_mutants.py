@@ -459,7 +459,20 @@ MUTANTS = [
     ("autoarm: the summary not declared", '["%s_autoarm_supply_cases.txt" % cid, "%s_summary.json" % cid]',
      '["%s_autoarm_supply_cases.txt" % cid]'),
     ("autoarm: no variant for the image", '    "wican_autoarm": "autoarm",     # boots', '    "wican_autoarm": "man",     # boots'),
-    ("C1: keeps the output on", '1800, supply="cycles")]),', '1800)]),'),
+    ("C1: keeps the output on", '1800, supply="cycles"),\n            # CEIL', '1800),\n            # CEIL'),
+    # DECIDE and CEIL (spec 12.4 "The decide histogram", bench half; the gen-inhibit reviewer's ruling (c), 2026-12-12)
+    ("DECIDE: not in the suite",
+     '            chk("DECIDE", "baseline_b_hand.sh", ["DECIDE"], None, ["DECIDE_decide_ceiling.txt"], 3600),\n', ''),
+    ("DECIDE: runs B29's step", 'chk("DECIDE", "baseline_b_hand.sh", ["DECIDE"],', 'chk("DECIDE", "baseline_b_hand.sh", ["B29"],'),
+    ("DECIDE: its output not declared", '["DECIDE"], None, ["DECIDE_decide_ceiling.txt"], 3600)', '["DECIDE"], None, [], 3600)'),
+    ("DECIDE: judged by B3's judge", '["DECIDE"], None, ["DECIDE_decide_ceiling.txt"]',
+     '["DECIDE"], judged("B3"), ["DECIDE_decide_ceiling.txt"]'),
+    ("CEIL: not in the suite", 'chk("CEIL", "baseline_b_desk.sh", ["DECIDEceil", "{run_dir}"], None,\n'
+     '                ["decide_ceiling.json", "decide_ceiling.txt"], 1800, cls="light")', 'chk("C1x", "baseline_b_hand.sh", ["C1"], None, [], 1800)'),
+    ("CEIL: over man_app only", '["DECIDEceil", "{run_dir}"]', '["DECIDEceil", "{run_dir}/man_app"]'),
+    ("CEIL: a wallclock check", '["decide_ceiling.json", "decide_ceiling.txt"], 1800, cls="light")',
+     '["decide_ceiling.json", "decide_ceiling.txt"], 1800)'),
+    ("CEIL: its record not declared", '["decide_ceiling.json", "decide_ceiling.txt"], 1800', '["decide_ceiling.txt"], 1800'),
     ("C1: runs C1r's step", 'chk("C1", "baseline_b_hand.sh", ["C1"], None,', 'chk("C1", "baseline_b_hand.sh", ["C1r"], None,'),
     # C1r and C1 upload wican_rt (gen-inhibit reviewer, ruling (a), 2026-12-01)
     ("C1: the prod folder back", '1800, supply="cycles")]),',
