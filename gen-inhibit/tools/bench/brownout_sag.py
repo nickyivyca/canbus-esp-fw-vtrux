@@ -83,8 +83,10 @@ PAGE_TIMEOUT_S = 1.0
 FULL_RATIO = 0.9                 # a step where the device answered at least this share of VCM 0x051
 MIN_VCM_IN_STEP = 3              # a step with fewer VCM 0x051 says nothing about the answers
 DEVICE_IDS = (0x7DF, 0x7E0, 0x7F0, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9)
+# "decide" (2026-12-12, the gen-inhibit reviewer): spec 11's decide histogram, kept in every sample so
+# decide_ceiling.py collect reads the run's decide max from it (ruling (c): run-wide)
 PAGE_FIELDS = ("mode", "inhibit_live", "abort_latched", "abort_reason", "arm_block", "tx_ok", "tx_fail",
-               "uptime_ms", "reset_reason", "elf_sha256", "bus_on")
+               "uptime_ms", "reset_reason", "elf_sha256", "bus_on", "decide")
 
 
 # ------------------------------------------------------------------ analysis (no bench)

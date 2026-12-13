@@ -495,7 +495,8 @@ def control_ok(jb):
 
 
 EXTRA_FIELDS = ("disabled", "disable_reason", "self_off", "key_on", "key_fresh",
-                "shutdown_suppressed", "uptime_ms", "reset_reason")
+                "shutdown_suppressed", "uptime_ms", "reset_reason",
+                "decide")   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)
 
 
 def snapx(p):
