@@ -15,10 +15,13 @@ symbolic links).
   source    the identity is the pin's image hash; wican_image_dir unset or
             not a folder refuses; gen-inhibit's tools are not needed
   params    the load's params: the pinned files at their offsets with their
-            md5s, the pin's chip with the WiCAN's MAC, and the WiCAN's own
-            device (Linux) or port (Windows) -- never the X2's, and refused
-            without one; the core's device_port takes the image's device
-            over settings.esptool.device (the precedence)
+            md5s, except the pin's file at 0x0 (shared/boards B10); the
+            board, settings.wican_board, refused when missing or not a
+            WiCAN board; the pin's chip with the WiCAN's MAC, and the
+            WiCAN's own device (Linux) or port (Windows) -- never the X2's,
+            and refused without one; the core's device_port takes the
+            image's device over settings.esptool.device (the precedence);
+            the core finds the board's bootloader for these params
   layout    the partition table, the otadata entries (CRC, state) and the
             boot slot as ESP-IDF's bootloader picks it, and the descriptor's
             elf_sha256; each malformed part raises
@@ -31,9 +34,13 @@ symbolic links).
             calls given the X2's IDs and MAC read the X2's own image, so the
             fake tells the boards apart
   flasher   through the core's esptool_flash: every call on the WiCAN's
-            port, write_flash of the four pinned files at their offsets, and
-            identify then reads the pinned image; a changed pinned file, no
-            WiCAN device or a chip with another MAC each write nothing
+            port, one write_flash with the header's flash settings kept: the
+            board's bootloader.bin from the pinned checkout's shared/boards
+            at 0x0 (B10), then the three pinned files other than the pin's
+            0x0 file at their offsets, and identify then reads the pinned
+            image; a changed pinned file, no WiCAN device, a chip with
+            another MAC, or wican_board the Pro (a bootloader for another
+            chip) each write nothing
   hooks     one `--after hard_reset chip_id` on the WiCAN's port per step,
             nothing read; a chip with another MAC or no device fails the
             step; no step for the X2
@@ -180,6 +187,8 @@ elif "read_flash" in a:
         sys.exit(2)
 elif "write_flash" in a:
     files = a[a.index("write_flash") + 1:]
+    while files and files[0].startswith("--"):      # write_flash's options
+        files = files[2:]
     with open(b["flash"], "r+b") as fl:
         for k in range(0, len(files), 2):
             with open(files[k + 1], "rb") as f:
@@ -278,6 +287,7 @@ def fixture(name, base=None, wican_ota0=None):
     for k in ("FAKE_ESPTOOL_FAIL", "FAKE_ESPTOOL_SHORT"):
         os.environ.pop(k, None)
     return {"wican_image_dir": images,
+            "wican_board": "wican_v3",
             "wican_esptool_device": dict(WICAN_DEV),
             "wican_mac": WICAN_MAC,
             "esptool": {"argv": [sys.executable, "-B", esptool],
@@ -369,12 +379,27 @@ def test_params():
     s, root = fixture("params")
     pin, folder = pin_of(root), s["wican_image_dir"]
     p = W.wican_params(pin, folder, s, "linux")
+    # shared/boards B10: the pin's file at 0x0 is not loaded; the board is
+    # the settings' wican_board, and the core writes its bootloader at 0x0
+    loaded = [f for f in pin["image"]["files"] if f["offset"] != "0x0"]
+    assert len(loaded) == len(pin["image"]["files"]) - 1, pin["image"]["files"]
     want_files = [[f["offset"], os.path.join(folder, *f["name"].split("/"))]
-                  for f in pin["image"]["files"]]
+                  for f in loaded]
     assert p["files"] == want_files, p["files"]
-    assert [x[0] for x in p["files"]] == ["0x0", "0x8000", "0xd000", "0x10000"], p
+    assert [x[0] for x in p["files"]] == ["0x8000", "0xd000", "0x10000"], p
     assert p["md5"] == {path: f["md5"] for (_o, path), f in
-                        zip(want_files, pin["image"]["files"])}, p["md5"]
+                        zip(want_files, loaded)}, p["md5"]
+    assert p["board"] == "wican_v3", p
+    assert W.wican_params(pin, folder, dict(s, wican_board="wican_pro"),
+                          "linux")["board"] == "wican_pro"
+    for b in (None, "", "x2", "wican"):
+        _params_refused(pin, folder, dict(s, wican_board=b), "linux", "wican_board")
+    # the core: no file of the image's own at 0x0, and the board's
+    # bootloader found in the pinned checkout's shared/boards
+    assert not [o for o, _f in p["files"] if F.offset_zero(o)], p["files"]
+    boot, why = F.board_bootloader(p, p["chip"])
+    assert why is None and boot["board"] == "wican_v3" and \
+        boot["path"] == os.path.join(F.BOARDS_DIR, "wican_v3", "bootloader.bin"), (boot, why)
     assert p["chip"] == {"type": "ESP32-C3", "mac": WICAN_MAC}, p["chip"]
     assert p["device"] == WICAN_DEV and "port" not in p, p
     pw = W.wican_params(pin, folder, dict(s, wican_esptool_port="COM9",
@@ -532,11 +557,25 @@ def test_flasher():
     wf = [a for a in ec if "write_flash" in a]
     assert len(wf) == 1, ec
     args = wf[0][wf[0].index("write_flash") + 1:]
+    # B10: the header's flash settings kept, then the board's bootloader
+    # (shared/boards/wican_v3 in the pinned checkout) at 0x0, then the
+    # pinned files other than the pin's 0x0 file
+    assert args[:6] == F.KEEP, args
+    args = args[6:]
     assert args[0::2] == ["0x0", "0x8000", "0xd000", "0x10000"], args
-    assert [os.path.basename(x) for x in args[1::2]] == [
-        os.path.basename(f["name"]) for f in pin["image"]["files"]], args
+    assert args[1] == os.path.join(F.BOARDS_DIR, "wican_v3", "bootloader.bin"), args
+    assert [os.path.basename(x) for x in args[3::2]] == [
+        os.path.basename(f["name"]) for f in pin["image"]["files"][1:]], args
+    assert res["bootloader"]["board"] == "wican_v3", res
+    assert s["wican_image_dir"] not in args[1], args
     sha, _rec, _ec, _d = _identify(s, root, "after_load")
     assert sha == MAN_SHA, sha
+    # the board named the Pro: its bootloader is for another chip, so the
+    # core writes nothing (the board reaches the core)
+    res, ec = _flash(w, dict(s, wican_board="wican_pro"), root, "pro")
+    assert res["ok"] is False and res["phase"] == "bootloader", res
+    assert "esp32s3" in res["detail"], res
+    assert not [a for a in ec if "write_flash" in a], ec
     # a pinned file changed: nothing run
     victim = os.path.join(s["wican_image_dir"], *pin["image"]["files"][3]["name"].split("/"))
     with open(victim, "ab") as f:
@@ -699,6 +738,16 @@ MUTANTS = [
     ("a malformed MAC accepted",
      "    if not (isinstance(mac, str) and MAC_RX.match(mac)):\n", "    if False:\n"),
     ("the md5s not passed", '        md5[path] = f["md5"]\n', ""),
+    # shared/boards B10 (the charge-interposer reviewer, 2026-12-13)
+    ("the pin's own 0x0 file loaded",
+     '        if int(str(f["offset"]), 0) == 0:\n            continue\n', ""),
+    ("no board given to the core",
+     '"board": wican_board(settings),\n', "\n"),
+    ("the board fixed to the OBD, not the settings'",
+     '"board": wican_board(settings),\n', '"board": "wican_v3",\n'),
+    ("a wican_board that is no WiCAN board accepted",
+     "        return wican_off.board(settings)\n",
+     '        return settings.get("wican_board")\n'),
     ("the WiCAN's params not given to the core",
      "core.esptool_flash(img, dict(params, **p), settings_, logdir)",
      "core.esptool_flash(img, dict(params), settings_, logdir)"),

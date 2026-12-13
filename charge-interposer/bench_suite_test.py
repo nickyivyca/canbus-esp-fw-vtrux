@@ -1106,8 +1106,9 @@ def test_interposer_images():
             assert g.image_list == ["s3probe"] and \
                 argv[argv.index("--elf-sha256") + 1] == sha, (g.image, argv)
         files = im.params["files"]
-        assert [o for o, _p in files] == ["0x0", "0x8000", "0xe000",
-                                          "0x10000"], files
+        # shared/boards B10: the build's own bootloader is not loaded
+        assert [o for o, _p in files] == ["0x8000", "0xe000", "0x10000"], files
+        assert im.params["board"] == "x2", im.params
         assert dict(files)["0xe000"] == os.path.join(d, "ota_data_initial.bin")
         assert dict(files)["0x10000"] == os.path.join(
             d, "interposer_%s.bin" % v), files
@@ -1126,13 +1127,27 @@ def test_interposer_images():
                "0x10000": "bootloader/bootloader.bin",
                "0x8000": "partition_table/partition-table.bin",
                "0xe000": "ota_data_initial.bin"}
+    extra = {"0x0": "bootloader/bootloader.bin",
+             "0x10000": "interposer_bridge.bin",
+             "0x8000": "partition_table/partition-table.bin",
+             "0xe000": "ota_data_initial.bin",
+             "0x9000": "nvs.bin"}
+    # a build with no file at 0x0: accepted, the same three files loaded
+    scratch_dir.remove(images)
+    d = _idf_build(images, "bridge", sha, flash_files={
+        "0x10000": "interposer_bridge.bin",
+        "0x8000": "partition_table/partition-table.bin",
+        "0xe000": "ota_data_initial.bin"})
+    im = B._interposer_image("bridge", t)
+    assert [o for o, _p in im.params["files"]] == ["0x8000", "0xe000", "0x10000"], im.params
     for why, kw in (("the witness in the bridge's folder",
                      {"project": "interposer_witness"}),
                     ("another commit's image", {"version": "def5678"}),
                     ("a dirty tree's image", {"version": IMG_SRC + "-dirty"}),
                     ("built with ESP-IDF v5.4.1", {"idf_ver": "v5.4.1"}),
                     ("no otadata", {"flash_files": no_ota}),
-                    ("the app not at 0x10000", {"flash_files": swapped})):
+                    ("the app not at 0x10000", {"flash_files": swapped}),
+                    ("a file at another offset", {"flash_files": extra})):
         scratch_dir.remove(images)
         _idf_build(images, "bridge", sha, **kw)
         try:
@@ -1151,6 +1166,56 @@ def test_interposer_images():
     except ValueError:
         pass
     scratch_dir.remove(images)
+
+
+def test_x2_board_bootloader():
+    """shared/boards B10 and B11 (user, 2026-12-12; the charge-interposer
+    reviewer, 2026-12-13): every X2 image the bench suite loads with the
+    core's esptool flasher names the board "x2" and gives no file at 0x0,
+    so the pinned core writes shared/boards/x2/bootloader.bin there and
+    the runner's start check (Engine.start_boot_check) reads 0x0 against
+    it. Judged by the pinned core's own functions: offset_zero, and
+    board_bootloader, which finds the board's file for the image's chip."""
+    from vtrux_bench.run import flash as F
+    s, su = _all()
+    ims = {n: im for n, im in su["bench"].images.items() if im.flasher == "esptool"}
+    assert {"bridge", "witness", "truck", "s3probe", "c12_bench",
+            "vport_bench"} <= set(ims), sorted(ims)
+    for n, im in ims.items():
+        assert im.board == "x2" and im.params.get("board") == "x2", (n, im.params)
+        own = [o for o, _p in im.params["files"] if F.offset_zero(o)]
+        assert not own, (n, own)
+        assert not [p for _o, p in im.params["files"]
+                    if os.path.basename(p) == "bootloader.bin"], (n, im.params["files"])
+        boot, why = F.board_bootloader(im.params, im.params["chip"])
+        assert why is None, (n, why)
+        assert boot["path"] == os.path.join(F.BOARDS_DIR, "x2", "bootloader.bin"), (n, boot)
+    # the idf test images: partition table and app only
+    for n in ("c12_bench", "vport_bench"):
+        assert [o for o, _p in ims[n].params["files"]] == ["0x8000", "0x10000"], \
+            (n, ims[n].params["files"])
+
+
+def _keep_own_boot(variant, settings, **kw):
+    """The build's own bootloader loaded at 0x0 again."""
+    im = _ORIG["_interposer_image"](variant, settings, **kw)
+    d = os.path.dirname(im.params["files"][0][1])
+    im.params["files"] = [["0x0", os.path.join(d, "bootloader", "bootloader.bin")]] + \
+        im.params["files"]
+    return im
+
+
+def _idf_own_boot(name, settings):
+    im = _ORIG["_idf_image"](name, settings)
+    d = os.path.dirname(im.params["files"][0][1])
+    im.params["files"] = [["0x0", os.path.join(d, "bootloader.bin")]] + im.params["files"]
+    return im
+
+
+def _x2_params_no_board(files, settings, md5=None):
+    p = _ORIG["_x2_params"](files, settings, md5)
+    p.pop("board")
+    return p
 
 
 LIST_VERSION = "v0.0-12-gabc1234"     # a list build's own version (git describe)
@@ -3494,9 +3559,14 @@ def test_busoff_checks():
             want = ["{interposer_code}/bench_drivers/bench_busoff_veh.py", "run",
                     "--port", "{serial_port}", "--shared", os.path.join(co, "shared"),
                     "--pin-tag", "9.9", "--jammer-build", WJAM_BUILDS["jammer"],
-                    "--wican-settings", s["wican_jammer_settings"], "--role", B.ROLE,
+                    "--wican-settings", s["wican_jammer_settings"],
+                    "--wican-board", "wican_v3", "--role", B.ROLE,
                     "--out", "{outdir}/busoff_veh"] + (["--control"] if cf else [])
             assert c.argv == want, (c.id, c.argv, want)
+        # the settings' wican_board, for the driver's B11 check
+        gp = _busoff_group(dict(s, wican_board="wican_pro"))
+        for c in gp.checks:
+            assert c.argv[c.argv.index("--wican-board") + 1] == "wican_pro", c.argv
         validate(b, s, builtin_flashers=("esptool",))
         for bad, why in ((dict(wican_jammer_builds={"stop_a_only": "x"}),
                           "wican_jammer_builds.jammer"),
@@ -3527,7 +3597,8 @@ def test_busoff_checks():
 TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_corrupt_pin_judge, test_c12_judge, test_switch_pending_judge,
          test_host_bridge_judge,
-         test_suites, test_interposer_images, test_list_build_images, test_idf_log_checks,
+         test_suites, test_interposer_images, test_x2_board_bootloader,
+         test_list_build_images, test_idf_log_checks,
          test_boot_reset_checks, test_restart_stop_check, test_loop_pass_check,
          test_watchdog_check,
          test_mutant_wiring,
@@ -4201,6 +4272,10 @@ _ORIG["_remove_at_exit"] = B._remove_at_exit
 _ORIG["_STAGED"] = B._STAGED
 _ORIG["scratch_dir.make"] = scratch_dir.make
 _ORIG["_interposer_image"] = B._interposer_image
+_ORIG["_idf_image"] = B._idf_image
+_ORIG["_x2_params"] = B._x2_params
+_ORIG["X2_BOARD"] = B.X2_BOARD
+_ORIG["X2_LOAD_OFFS"] = B.X2_LOAD_OFFS
 _ORIG["INTERPOSER_IDF"] = B.INTERPOSER_IDF
 _ORIG["BOOT_RESETS"] = B.BOOT_RESETS
 _ORIG["_md5"] = B._md5
@@ -4956,7 +5031,18 @@ MUTANTS = {
          "expect from the name, not the app's ELF hash"),
         ("INTERPOSER_IDF", "v5.4.1",
          "the interposer's images expected on ESP-IDF v5.4.1"),
-        ("_md5", lambda p: "0" * 32, "md5 not of the file")],
+        ("_md5", lambda p: "0" * 32, "md5 not of the file"),
+        # shared/boards B10 (the charge-interposer reviewer, 2026-12-13)
+        ("_interposer_image", _keep_own_boot,
+         "the build's own bootloader loaded at 0x0"),
+        ("X2_LOAD_OFFS", ("0x0", "0x8000", "0xe000", "0x10000"),
+         "a build's 0x0 file required and loaded")],
+    "test_x2_board_bootloader": [
+        ("_interposer_image", _keep_own_boot,
+         "the interposer build's own bootloader loaded at 0x0"),
+        ("_idf_image", _idf_own_boot, "the idf test image's own bootloader loaded at 0x0"),
+        ("_x2_params", _x2_params_no_board, "no board named (the core refuses the load)"),
+        ("X2_BOARD", "wican_v3", "the WiCAN OBD's bootloader for the X2")],
     "test_pycache_ignored": [
         ("self._PYCACHE_DROP", ("charge-interposer/.gitignore",),
          "charge-interposer without its .gitignore")],
@@ -5158,6 +5244,10 @@ def _busoff_dropped(s):
     s.groups = [g for g in s.groups if g.name != "b-busoff"]
 
 
+def _busoff_board_fixed(settings):
+    return _ORIG["busoff_checks"](dict(settings, wican_board="wican_v3"))
+
+
 def _busoff_first(s):
     g = next(x for x in s.groups if x.name == "b-busoff")
     s.groups.remove(g)
@@ -5178,7 +5268,8 @@ MUTANTS["test_busoff_checks"] = [
     ("bench", _wrap_suite("bench", _busoff_supply_keep), "the bus-off checks not CaseOn"),
     ("bench", _wrap_suite("bench", _busoff_no_image), "b-busoff with no X2 image"),
     ("bench", _wrap_suite("bench", _busoff_first), "b-busoff before w-jammer"),
-    ("bench", _wrap_suite("bench", _busoff_dropped), "no b-busoff group")]
+    ("bench", _wrap_suite("bench", _busoff_dropped), "no b-busoff group"),
+    ("busoff_checks", _busoff_board_fixed, "--wican-board fixed, not the settings'")]
 _ORIG["self.MUTANTS"] = MUTANTS
 _ORIG["self._ORIG"] = _ORIG
 MUTANTS["test_mutants_restorable"] = [

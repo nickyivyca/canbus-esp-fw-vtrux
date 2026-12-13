@@ -33,8 +33,9 @@ taken onto it by the stamped copy's "# wall=" line):
   1. setup: the WiCAN Bench's preflight; the supply reads off; the board's
      serial port opened and the board reset (a known start), BOOT_S; the
      Kvaser link up and its reader; canchg; the output on, the WiCAN on
-     USB, the pinned row loaded, its banner read: elf= the row's, the
-     jammer's project, twai=never_started, transceiver=normal.
+     USB; the bootloader check (below); the pinned row loaded, its banner
+     read: elf= the row's, the jammer's project, twai=never_started,
+     transceiver=normal.
   2. premise, PREMISE_S: the charger stream (STREAM_ID, source address
      0xC0, so the vehicle port goes to normal mode, spec 2.3) at
      STREAM_RATE, a counter in its data. VOID unless every stream frame
@@ -92,6 +93,25 @@ Judges (judge(), pure):
              the board's last frame on the vehicle segment after the
              train's first error frame.
 
+The bootloader check (shared/boards SPEC B11, user 2026-12-12; the
+charge-interposer reviewer, 2026-12-13). The WiCAN is off at the run's
+start, so the runner's own check (Engine.start_boot_check) does not reach
+it. This check calls the pinned core's flash.boot_check("wican", ...)
+after the output on and the WiCAN on USB, before the load and any other
+use of the WiCAN. Its params (boot_params): the board, --wican-board (the
+suite's wican_board setting); the chip, that board's type with the WiCAN
+settings' MAC; the device, the WiCAN settings' USB IDs. It gets only
+esptool's argv and baud from those settings, so the X2's device, port and
+chip never reach it. The check reads 0x0 over the length of the board's
+bootloader.bin and compares the bytes; on a mismatch it records it, writes
+the board's bootloader and reads it back. Its result is the result.json's
+detail "boot_check", and its line is in the record. If it is not ok (0x0
+not read, or still not the board's bootloader after the write), the check
+stops before the load: VOID. The load (flash_row.py) then writes the
+board's bootloader at 0x0 again (I5, B10). The jammer row is an OBD build
+(the jammer variant's board, wican_v3): a --wican-board of another board
+is refused before anything is touched.
+
 --control, the bench can-fail (busoff-veh-canfail): the same steps with no
 train. J1 must FAIL (the witness hears the board's bridged frames in the
 window): exit 0 "PASS can-fail shown"; J1 passing there exits 1.
@@ -99,8 +119,8 @@ window): exit 0 "PASS can-fail shown"; J1 passing there exits 1.
     python3.13 -B bench_busoff_veh.py --self-test
     python3.13 -B bench_busoff_veh.py --can-fail
     python3.13 -B bench_busoff_veh.py run --port P --shared DIR --pin-tag TAG
-        --jammer-build ROW --wican-settings FILE --role ROLE --out DIR
-        [--control]
+        --jammer-build ROW --wican-settings FILE --wican-board BOARD
+        --role ROLE --out DIR [--control]
 
 On Linux only in bench.slice; the bench lock is the caller's (the Bench
 preflight reads it). Writes DIR/record.txt, DIR/serial.txt(.stamped),
@@ -146,6 +166,9 @@ DIAG_GAP_MAX_S = 2.5       # the diag line is at 1 Hz (8.3)
 ACKED_MIN = 0.9            # canchg echoes per frame sent, each stream part
 BRIDGE_OK = 0x40           # 0x7F4 B4 bit 6, the diag line's flags=
 USB_WAIT_S = 10.0
+# the chip type esptool's chip_id prints, per WiCAN board (shared/boards
+# board.json targets esp32c3 and esp32s3)
+WICAN_CHIP = {"wican_v3": "ESP32-C3", "wican_pro": "ESP32-S3"}
 
 DIAG_RE = re.compile(r"\bdiag st=\S+ .*?\bflags=0x([0-9a-fA-F]{2})\b.*?\btxf=(\d+)\b"
                      r".*?\bbuild=([0-9a-f]{8})\b")
@@ -523,6 +546,39 @@ def check_row(row, tag, project):
     return p
 
 
+def board_refused(board, variant_board):
+    """Why the WiCAN the bench carries cannot take the jammer row (the
+    jammer variant's board, from the pinned Bench's BOARD), or None."""
+    if board != variant_board["jammer"]:
+        return ("the bench carries %s, and this check loads the jammer variant, "
+                "a %s build" % (board, variant_board["jammer"]))
+    return None
+
+
+def boot_params(board, settings):
+    """(params, esptool settings) for the core's boot_check on the WiCAN
+    (B11): params {board, chip {type, mac}, device}, the device and MAC at
+    the keys the WiCAN Bench and flash_row.py read them (wican.usb_device
+    or wican_esptool_device; wican.base_mac or wican_mac); the settings
+    only {"esptool": {argv, baud}}, so nothing of the X2's (its device,
+    port or chip) reaches the check. Refused when one is missing."""
+    if board not in WICAN_CHIP:
+        raise Refused("the WiCAN board %r is not one of %s"
+                      % (board, ", ".join(sorted(WICAN_CHIP))))
+    w = settings.get("wican") or {}
+    dev = w.get("usb_device") or settings.get("wican_esptool_device")
+    mac = w.get("base_mac") or settings.get("wican_mac")
+    et = settings.get("esptool") or {}
+    for what, v in (("the WiCAN's USB IDs (wican_esptool_device)", dev),
+                    ("the WiCAN's MAC (wican_mac)", mac),
+                    ("esptool.argv", et.get("argv"))):
+        if not v:
+            raise Refused("the bootloader check needs %s in the WiCAN settings" % what)
+    params = {"board": board, "chip": {"type": WICAN_CHIP[board], "mac": mac},
+              "device": dict(dev)}
+    return params, {"esptool": {k: et[k] for k in ("argv", "baud") if k in et}}
+
+
 class Hw(object):
     """Everything run() does to the hardware. The self-test replaces it."""
 
@@ -530,11 +586,27 @@ class Hw(object):
         self.a, self.wjb = a, wjb
         with open(a.wican_settings, encoding="utf-8") as f:
             settings = json.load(f)
+        # board: the pinned Bench reads it (its console and esptool's --chip)
         ns = types.SimpleNamespace(role=a.role, out=os.path.join(out, "wican"),
-                                   build=a.jammer_build, settings=a.wican_settings, dev=False)
+                                   build=a.jammer_build, settings=a.wican_settings, dev=False,
+                                   board=a.wican_board)
         os.makedirs(ns.out, exist_ok=True)
         self.wican = wjb.Bench(ns, settings)
+        self.settings = settings
         self.out = out
+
+    def boot_check(self):
+        """The core's flash.boot_check on the WiCAN (B11), from the pinned
+        checkout (--shared), its files in out/wican/bootcheck/."""
+        from vtrux_bench.run import flash
+        shared = os.path.realpath(self.a.shared)
+        if not os.path.realpath(flash.__file__).startswith(shared + os.sep):
+            raise Refused("vtrux_bench.run.flash is %s, not the pinned checkout's (%s)"
+                          % (flash.__file__, shared))
+        params, st = boot_params(self.a.wican_board, self.settings)
+        d = os.path.join(self.out, "wican", "bootcheck")
+        os.makedirs(d, exist_ok=True)
+        return flash.boot_check("wican", params, st, d)
 
     def open_tap(self):
         import run_scenario as R
@@ -603,6 +675,14 @@ def run(hw, control, elf, note, sleep=time.sleep):
         if not wican.wait_usb("wican", True, USB_WAIT_S):
             raise Refused("the WiCAN did not come on USB within %g s of the output on"
                           % USB_WAIT_S)
+        # B11: 0x0 checked before the WiCAN is first used (its load)
+        bc = hw.boot_check()
+        det["boot_check"] = bc
+        note("WiCAN bootloader check (B11): %s%s" % (
+            "ok" if bc.get("ok") else "FAILED", ": %s" % bc.get("detail")))
+        if not bc.get("ok"):
+            raise Refused("the WiCAN's bootloader check (shared/boards B11) failed: %s"
+                          % bc.get("detail"))
         rc, line = wican.flash("jammer")
         det["flash"] = {"rc": rc, "line": line}
         if rc != 0:
@@ -716,6 +796,9 @@ def bench(a):
               "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     try:
         wjb = load_jammer_bench(os.path.abspath(a.shared))
+        why = board_refused(a.wican_board, wjb.BOARD)
+        if why:
+            raise Refused(why)
         row = wjb.row_of(a.jammer_build, reverse_it)
         rp = check_row(row, a.pin_tag, wjb.PROJECT["jammer"])
         if rp:
@@ -942,6 +1025,84 @@ def self_test():
     check(growth([(1, 2), (2, 3), (3, 0), (4, 1)], 1, 1.5, 4) == 2,
           "growth: a drop counts from the drop")
 
+    # B11 (the charge-interposer reviewer, 2026-12-13): boot_params
+    ws = {"wican_esptool_device": {"vid": "1", "pid": "2", "serial": "W", "interface": 0},
+          "wican_mac": "02:00:00:00:00:0a",
+          "esptool": {"argv": ["esptool"], "baud": 921600,
+                      "device": {"vid": "1", "pid": "2", "serial": "X2", "interface": 0},
+                      "port": "/dev/x2", "chip": {"type": "ESP32-S3", "mac": "x2"}}}
+    p, st = boot_params("wican_v3", ws)
+    check(p == {"board": "wican_v3", "chip": {"type": "ESP32-C3", "mac": ws["wican_mac"]},
+                "device": ws["wican_esptool_device"]},
+          "boot_params: the board, its chip with the WiCAN's MAC, the WiCAN's device")
+    check(st == {"esptool": {"argv": ["esptool"], "baud": 921600}},
+          "boot_params: only esptool's argv and baud; nothing of the X2's")
+    check(boot_params("wican_pro", ws)[0]["chip"]["type"] == "ESP32-S3"
+          and boot_params("wican_pro", ws)[0]["board"] == "wican_pro",
+          "boot_params: the Pro's board and chip")
+    w2 = dict(ws, wican={"usb_device": {"serial": "W2"}, "base_mac": "m2"})
+    check(boot_params("wican_v3", w2)[0]["device"] == {"serial": "W2"}
+          and boot_params("wican_v3", w2)[0]["chip"]["mac"] == "m2",
+          "boot_params: wican.usb_device and wican.base_mac first, as the Bench reads them")
+    for bad, why in ((("x2", ws), "board x2"),
+                     (("wican_v3", dict(ws, wican_esptool_device=None)), "no device"),
+                     (("wican_v3", dict(ws, wican_mac=None)), "no MAC"),
+                     (("wican_v3", dict(ws, esptool={})), "no esptool argv")):
+        try:
+            boot_params(*bad)
+            check(False, "boot_params: %s refused" % why)
+        except Refused:
+            check(True, "boot_params: %s refused" % why)
+
+    vb = {"jammer": "wican_v3", "pro_jammer": "wican_pro"}
+    check(board_refused("wican_v3", vb) is None, "board: the OBD takes the jammer row")
+    check("wican_pro" in (board_refused("wican_pro", vb) or ""),
+          "board: the Pro refused for the jammer row (an OBD build)")
+
+    # B11 in run(): after the WiCAN is on USB, before the load; a failed
+    # check stops it before the load, and the teardown turns the output off
+    def _run(bc):
+        calls = []
+
+        class _Tap(object):
+            reset_host_t = 0
+
+            def reset_board(self):
+                self.reset_host_t += 1
+
+            def stop(self):
+                calls.append("tap-stop")
+        kvs = types.SimpleNamespace(finish=lambda: None)
+        chs = types.SimpleNamespace(stop=lambda: None)
+        wican = types.SimpleNamespace(
+            preflight=lambda: {}, read_supply=lambda: {"on": False},
+            power_on=lambda: calls.append("on"), console=None,
+            wait_usb=lambda *x: calls.append("usb") or True,
+            flash=lambda tag: calls.append("flash") or (1, None),
+            close_console=lambda: None,
+            power_off=lambda: calls.append("off") or {"on": False})
+        hw = types.SimpleNamespace(
+            wjb=types.SimpleNamespace(), wican=wican, open_tap=_Tap,
+            open_kvaser=lambda: ("k", kvs), open_chg=lambda: chs,
+            boot_check=lambda: calls.append("boot") or bc)
+        try:
+            run(hw, False, "e" * 64, lambda s: None, sleep=lambda s: None)
+            return calls, None
+        except Refused as e:
+            return calls, str(e)
+
+    calls, err = _run({"ok": True, "detail": "0x0 holds the board's bootloader"})
+    check(calls[:4] == ["on", "usb", "boot", "flash"] and "flash_row.py exit 1" in (err or ""),
+          "run: the bootloader check after the WiCAN is on USB, before the load")
+    calls, err = _run({"ok": True, "mismatch": True, "written": True,
+                       "detail": "BOOTLOADER MISMATCH ... written, read back"})
+    check("flash" in calls and "flash_row.py" in (err or ""),
+          "run: a mismatch rewritten and read back goes on to the load")
+    calls, err = _run({"ok": False, "detail": "0x0 not read"})
+    check("flash" not in calls and "B11" in (err or "") and "0x0 not read" in (err or ""),
+          "run: a failed bootloader check stops the check before the load")
+    check("off" in calls, "run: after a failed bootloader check the output is turned off")
+
     td = []
 
     class _Hw(object):
@@ -1001,6 +1162,26 @@ MUTANTS = [
      "    sw = growth(P[\"mode\"], 3, 0.0, 1e12)\n"),
     ("J5: no MODE line passes", "    if sw is None:\n        void.append(\"J5",
      "    if False:\n        void.append(\"J5"),
+    # B11, the charge-interposer reviewer, 2026-12-13
+    ("the bootloader check skipped", "        bc = hw.boot_check()\n",
+     "        bc = {\"ok\": True, \"detail\": \"not run\"}\n"),
+    ("a failed bootloader check does not stop the check",
+     "        if not bc.get(\"ok\"):\n            raise Refused(\"the WiCAN's bootloader",
+     "        if False:\n            raise Refused(\"the WiCAN's bootloader"),
+    ("the X2's esptool settings reach the bootloader check",
+     "    return params, {\"esptool\": {k: et[k] for k in (\"argv\", \"baud\") if k in et}}",
+     "    return params, {\"esptool\": dict(et)}"),
+    ("the WiCAN's MAC not given to the bootloader check",
+     "    params = {\"board\": board, \"chip\": {\"type\": WICAN_CHIP[board], \"mac\": mac},",
+     "    params = {\"board\": board, \"chip\": {\"type\": WICAN_CHIP[board]},"),
+    ("no device given (the core takes the X2's)",
+     "              \"device\": dict(dev)}\n", "              }\n"),
+    ("the board fixed to the OBD",
+     "    params = {\"board\": board,", "    params = {\"board\": \"wican_v3\","),
+    ("a missing setting accepted", "        if not v:\n            raise Refused(\"the bootloader",
+     "        if False:\n            raise Refused(\"the bootloader"),
+    ("another board takes the jammer row", "    if board != variant_board[\"jammer\"]:\n",
+     "    if False:\n"),
 ]
 
 
@@ -1015,6 +1196,8 @@ def main(argv=None):
     r.add_argument("--pin-tag", required=True)
     r.add_argument("--jammer-build", required=True)
     r.add_argument("--wican-settings", required=True)
+    r.add_argument("--wican-board", required=True, choices=sorted(WICAN_CHIP),
+                   help="the suite's wican_board setting")
     r.add_argument("--role", required=True)
     r.add_argument("--out", required=True)
     r.add_argument("--control", action="store_true")
