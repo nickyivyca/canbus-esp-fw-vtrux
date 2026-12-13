@@ -192,7 +192,8 @@ static hist_t hist(const char *p, const char *name)
     return h;
 }
 
-/* The page's bucket_edges_us; returns how many. */
+/* The page's bucket_edges_us: its numeric edges, in order, up to the first entry that is not
+ * a number (the page closes the list with the catch-all, "inf"); returns how many. */
 static int edges(const char *p, long *out, int max)
 {
     const char *q = strstr(p, "\"bucket_edges_us\":[");
@@ -202,7 +203,9 @@ static int edges(const char *p, long *out, int max)
     while (*q && *q != ']' && n < max)
     {
         char *e;
-        out[n++] = strtol(q, &e, 10);
+        const long v = strtol(q, &e, 10);
+        if (e == q) break;
+        out[n++] = v;
         q = (*e == ',') ? e + 1 : e;
     }
     return n;
