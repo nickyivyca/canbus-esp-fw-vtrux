@@ -38,6 +38,11 @@ verify-row (gen-inhibit reviewer, 2026-11-13: T10's identity with committed harn
 verify_row_cases(), through main() on _fake_esptool.py with a whole-flash image; its can-fail
 is another row's build on the flash, which must FAIL.
 
+flash-pin and verify-pin (the gen-inhibit reviewer's bootloader item 4, 2026-12-13): pin_cases(),
+through main() with a stand-in for the pin's loader (pin_fixture): the write is KEEP, the X2's
+bootloader at 0x0 and the pin's other files; verify-pin PASSes on that flash and FAILs with the
+pin's own bootloader at 0x0, another image's app or a changed table; the argument refusals.
+
 Run: python3.13 gen-inhibit/tools/bench/test_x2_flash_custody.py
 """
 import os
@@ -830,6 +835,7 @@ def esptool_main_cases():
                   rc == 1 and rec3 and rec3.get("verdict") == "REFUSED" and "takes no --row" in rec3.get("why", "")
                   and not cli and sorted(os.listdir(C.BACKUPS)) == kept, (rc, rec3, cli))
             verify_row_cases(run, last, check, port)   # its checks go to this function's bad
+            pin_cases(run, last, check, port)
         finally:
             C.X2IMG = saved_x2img
         for label, kw, want in (("esptool 5.0.2", {"version": "5.0.2"}, "5.0.2"),
@@ -1057,6 +1063,162 @@ def verify_row_cases(run, last, check, port):
     check("verify-row, a row table with no otadata: REFUSED, no board command",
           rc == 1 and rec and rec.get("verdict") == "REFUSED" and "otadata partitions" in rec.get("why", "")
           and not [c for c in cli if c != "version"], (rc, rec, cli))
+
+
+PIN_FAKE = os.path.join(WORK, "x2pin")     # stands in for the settings' x2_pin_dir
+
+
+def pin_fixture(no_pt=False, pt=JAMMER_PT):
+    """A stand-in for vtrux_pins.images.load's answer (its own checks are shared/tools'): x2_app
+    and x2_slcan with the PlatformIO bootloader at 0x0, a partition table, boot_app0 at 0xe000 and
+    an app at 0x10000, written under PIN_FAKE. no_pt leaves x2_app's table out of the pin."""
+    gi_paths.remove_tree(PIN_FAKE)
+    images = {}
+    for name, elf in (("x2_app", GOOD), ("x2_slcan", OTHER)):
+        d = os.path.join(PIN_FAKE, "36edf3e55552", name)
+        os.makedirs(d)
+        files = []
+        for off, fname, data in (("0x0", "bootloader.bin", b"\xe9pio" * 60), ("0x8000", "partitions.bin", pt),
+                                 ("0xe000", "boot_app0.bin", b"\xff" * 0x1000 + b"\x01" * 32),
+                                 ("0x10000", "interposer_%s.bin" % name, app_bin("interposer_" + name, elf))):
+            if no_pt and name == "x2_app" and off == "0x8000":
+                continue
+            p = os.path.join(d, fname)
+            with open(p, "wb") as fh:
+                fh.write(data)
+            files.append([off, p])
+        images[name] = {"files": files, "app": files[-1], "identity": "id-" + name, "image_hash": elf,
+                        "code_hash": "c0de" * 16, "sha256": {}, "md5": {}}
+    return {"pin": "36edf3e55552", "pin_sha256": "ab" * 32, "dir": PIN_FAKE, "images": images}
+
+
+def pin_cases(run, last, check, port):
+    """flash-pin and verify-pin (the gen-inhibit reviewer's bootloader item 4, 2026-12-13;
+    x2_test_images T10, T11): the pinned x2_app and x2_slcan written and checked with the X2's
+    bootloader at 0x0 in place of the pin's, through main() on the stand-in esptool. The pin's
+    loader is replaced by pin_fixture (C._load_pin). The can-fails: the pin's own bootloader at
+    0x0 must FAIL verify-pin, and so must a changed app or the other image's app."""
+    saved = C._load_pin
+    pin = {"v": pin_fixture()}
+    C._load_pin = lambda pin_dir: pin["v"] if pin_dir == PIN_FAKE else (_ for _ in ()).throw(
+        C.RowRefused("the image folder %r is not a folder" % pin_dir))
+
+    def cmds(cli):
+        return [c.split()[6] if len(c.split()) > 6 else c for c in cli]
+
+    def chip(name, own_boot=False, flip_at=None, app_of=None):
+        """A whole-flash image holding name's pinned files, the X2's bootloader at 0x0 unless
+        own_boot (the pin's own, as the pre-B10 flasher leaves it), app_of's app at 0x10000."""
+        img = bytearray(b"\xff" * 0x20000)
+        for off, p in pin["v"]["images"][name]["files"]:
+            o = int(off, 16)
+            data = open(p, "rb").read()
+            if o == 0 and not own_boot:
+                data = x2_boot_bytes()
+            if o == 0x10000 and app_of:
+                data = open(pin["v"]["images"][app_of]["app"][1], "rb").read()
+            img[o:o + len(data)] = data
+        if flip_at is not None:
+            img[flip_at] ^= 1
+        p = os.path.join(WORK, "pinchip_%d.bin" % len(os.listdir(WORK)))
+        with open(p, "wb") as fh:
+            fh.write(bytes(img))
+        return p
+
+    boot_name = "x2_bootloader_%s.bin" % X2_BOOT_SHA[:16]
+    try:
+        for name in ("x2_app", "x2_slcan"):
+            rc, rec, cli = run(["flash-pin", "--no-dump", "--image", name, "--pin-dir", PIN_FAKE])
+            w = [c.split() for c in cli if " write_flash " in c]
+            check("flash-pin %s: FLASHED, exit 0, one write_flash" % name,
+                  rc == 0 and rec and rec.get("verdict") == "FLASHED" and len(w) == 1
+                  and cmds(cli) == ["version", "write_flash"], (rc, rec and rec.get("why"), cli))
+            w = w[0] if w else []
+            check("flash-pin %s: KEEP, then the X2's bootloader at 0x0 and the pin's other files" % name,
+                  w[7:13] == list(C.KEEP) and w[13::2] == ["0x0", "0x8000", "0xe000", "0x10000"]
+                  and os.path.basename(w[14]) == boot_name
+                  and [os.path.basename(x) for x in w[16::2]]
+                  == ["partitions.bin", "boot_app0.bin", "interposer_%s.bin" % name] and w[3] == port, w)
+            pr = (rec or {}).get("pinned") or {}
+            b = pr.get("bootloader") or {}
+            check("flash-pin %s: the record keeps the pin, the image and the bootloader (the pin's not written)"
+                  % name, pr.get("pin") == "36edf3e55552" and pr.get("image") == name
+                  and pr.get("identity") == "id-" + name and b.get("sha256") == X2_BOOT_SHA
+                  and b.get("row_file") == "bootloader.bin" and b.get("row_file_used") is False
+                  and rec.get("no_dump") is True, rec)
+            args = ["verify-pin", "--image", name, "--pin-dir", PIN_FAKE]
+            rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip(name)})
+            v = (rec or {}).get("verify") or {}
+            check("verify-pin %s: on the X2's bootloader -> PASS; verify_flash with KEEP, then run" % name,
+                  rc == 0 and rec and rec.get("verdict") == "PASS" and cmds(cli) == ["version", "verify_flash", "run"]
+                  and cli[1].split()[7:13] == list(C.KEEP)
+                  and os.path.basename(cli[1].split()[14]) == boot_name, (rc, rec and rec.get("why"), cli))
+            check("verify-pin %s: every file judged but otadata's (0xe000), the log kept" % name,
+                  [(f.get("offset"), f.get("result"), f.get("judged")) for f in v.get("files", [])]
+                  == [("0x0", "OK", True), ("0x8000", "OK", True), ("0xe000", "OK", False), ("0x10000", "OK", True)]
+                  and v.get("log") == "x2_verify_%s_%s.log" % (name, rec.get("when")) and v.get("log") in last["files"],
+                  (v, last["files"]))
+            # the can-fails: the pin's own bootloader under the image, as the pinned core's flasher
+            # writes it today, is not the X2's
+            rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip(name, own_boot=True)})
+            check("verify-pin %s can-fail: the pin's own bootloader at 0x0 -> FAIL naming the X2's, run last" % name,
+                  rc == 1 and rec and rec.get("verdict") == "FAIL" and boot_name in rec.get("why", "")
+                  and cmds(cli)[-1] == "run", (rc, rec and rec.get("why"), cli))
+        args = ["verify-pin", "--image", "x2_app", "--pin-dir", PIN_FAKE]
+        rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip("x2_app", app_of="x2_slcan")})
+        check("verify-pin can-fail: x2_slcan's app where x2_app's should be -> FAIL naming the app",
+              rc == 1 and rec and rec.get("verdict") == "FAIL" and "interposer_x2_app.bin" in rec.get("why", ""),
+              (rc, rec and rec.get("why")))
+        rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip("x2_app", flip_at=0x8004)})
+        check("verify-pin can-fail: a changed partition table -> FAIL",
+              rc == 1 and rec and rec.get("verdict") == "FAIL" and "partitions.bin" in rec.get("why", ""),
+              (rc, rec and rec.get("why")))
+        rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip("x2_app"), "FAKE_ESPTOOL_FAIL": "verify_flash"})
+        check("verify-pin: verify_flash could not look -> ERROR, run still last",
+              rc == 1 and rec and rec.get("verdict") == "ERROR" and cmds(cli)[-1] == "run", (rc, rec, cli))
+        rc, rec, cli = run(args, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip("x2_app"), "FAKE_ESPTOOL_FAIL": "run"})
+        check("verify-pin: identity matched but run failed -> ERROR naming the stub",
+              rc == 1 and rec and rec.get("verdict") == "ERROR" and "stub" in rec.get("why", ""),
+              (rc, rec and rec.get("why")))
+        rc, rec, cli = run(["flash-pin", "--no-dump", "--image", "x2_app", "--pin-dir", PIN_FAKE],
+                           extra={"FAKE_ESPTOOL_FAIL": "write_flash"})
+        check("flash-pin: write_flash fails -> FAIL, exit 1",
+              rc == 1 and rec and rec.get("verdict") == "FAIL", (rc, rec))
+        for label, a2, want in (
+                ("flash-pin without --no-dump", ["flash-pin", "--image", "x2_app", "--pin-dir", PIN_FAKE],
+                 "needs --no-dump"),
+                ("flash-pin with --dump-record", ["flash-pin", "--no-dump", "--dump-record", "x.json", "--image",
+                                                  "x2_app", "--pin-dir", PIN_FAKE], "takes no --dump-record"),
+                ("verify-pin with --no-dump", ["verify-pin", "--no-dump", "--image", "x2_app", "--pin-dir", PIN_FAKE],
+                 "takes no --no-dump"),
+                ("no --image", ["verify-pin", "--pin-dir", PIN_FAKE], "needs --image"),
+                ("no --pin-dir", ["flash-pin", "--no-dump", "--image", "x2_app"], "needs --image"),
+                ("an image not pinned", ["flash-pin", "--no-dump", "--image", "x2_jammer", "--pin-dir", PIN_FAKE],
+                 "is not one of"),
+                ("--row", ["verify-pin", "--image", "x2_app", "--pin-dir", PIN_FAKE, "--row", "ab" * 8,
+                           "--variant", "jammer"], "takes no"),
+                ("a pin folder that does not load", ["flash-pin", "--no-dump", "--image", "x2_app", "--pin-dir",
+                                                     PIN_FAKE + "_none"], "not a folder"),
+                ("--image on verify-row", ["verify-row", "--row", "ab" * 8, "--variant", "jammer", "--image",
+                                           "x2_app"], "takes no --image")):
+            rc, rec, cli = run(a2, extra={"FAKE_ESPTOOL_CHIP_FLASH": chip("x2_app")})
+            check("%s: REFUSED, no board command" % label,
+                  rc == 1 and rec and rec.get("verdict") == "REFUSED" and want in rec.get("why", "")
+                  and not [c for c in cli if c != "version"], (rc, rec, cli))
+        pin["v"] = pin_fixture(no_pt=True)
+        rc, rec, cli = run(["flash-pin", "--no-dump", "--image", "x2_app", "--pin-dir", PIN_FAKE])
+        check("flash-pin, a pinned image with no file at 0x8000: REFUSED, nothing written",
+              rc == 1 and rec and rec.get("verdict") == "REFUSED" and "0x8000" in rec.get("why", "")
+              and not [c for c in cli if c != "version"], (rc, rec, cli))
+        pin["v"] = pin_fixture(pt=b"\xaa\x50" * 96)
+        rc, rec, cli = run(["verify-pin", "--image", "x2_app", "--pin-dir", PIN_FAKE],
+                           extra={"FAKE_ESPTOOL_CHIP_FLASH": chip("x2_app")})
+        check("verify-pin, a pin table with no otadata: REFUSED, no board command",
+              rc == 1 and rec and rec.get("verdict") == "REFUSED" and "otadata partitions" in rec.get("why", "")
+              and not [c for c in cli if c != "version"], (rc, rec, cli))
+    finally:
+        C._load_pin = saved
+        gi_paths.remove_tree(PIN_FAKE)
 
 
 def record_name_cases():

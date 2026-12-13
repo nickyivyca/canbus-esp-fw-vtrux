@@ -137,6 +137,32 @@ esptool and the CAN witness are separate steps and each is recorded.
   python3.13 ... restore --dump-record runs/x2_flash_custody_dump_<stamp>.json
   python3.13 ... read-otadata --row <16 hex> --variant jammer [--dev-builder "<builder>"]
   python3.13 ... verify-row --row <16 hex> --variant jammer [--dev-builder "<builder>"]
+  python3.13 ... flash-pin --no-dump --image x2_app|x2_slcan --pin-dir <x2_pin_dir>
+  python3.13 ... verify-pin --image x2_app|x2_slcan --pin-dir <x2_pin_dir>
+
+THE PINNED X2 IMAGES ON THE X2'S BOOTLOADER (2026-12-13; the gen-inhibit reviewer's bootloader
+item 4: shared/boards B8, x2_test_images T10, T11 "each image runs on it"). gen-inhibit's pinned
+X2 images, x2_app and x2_slcan of gen-inhibit/tools/x2_pin.json, carry the PlatformIO build's own
+bootloader at 0x0. These two subcommands put them on the X2 board's bootloader before the shared
+flasher does so in every run:
+  flash-pin      board, no dump (--no-dump is required: the found image is not put back,
+                 shared/bench SPEC section 8). The image's files as the pinned shared/tools'
+                 vtrux_pins.images.load checks them in --pin-dir (each file's size, sha256 and
+                 md5, the app's image hash and code hash), and one write_flash with KEEP of the
+                 X2's bootloader (X2_BOOT) at 0x0 and every pinned file at another offset. The
+                 pin's 0x0 file is never written. FLASHED or FAIL; REFUSED before esptool when
+                 the pin does not load or has no file at 0x0, 0x8000 or the app.
+  verify-pin     board, no dump. T10's identity for the pinned image on the X2's bootloader:
+                 one verify_flash with KEEP of the same files (X2_BOOT at 0x0), the whole output
+                 kept beside the record as x2_verify_<image>_<stamp>.log, then esptool run,
+                 always and last. Every file must have a result line, and every file but the
+                 one at the pin's otadata partition must verify OK (as verify-row: that file is
+                 recorded, not judged). PASS when they do and run exits 0; FAIL when a judged
+                 file differs; ERROR when it could not tell or run failed.
+Both records keep the pin id, the pin file's sha256, the image's name, identity, image hash and
+code hash, its files, and bootloader (as flash-jammer --row's: board, tag, commit, sha256, file,
+the pin's 0x0 file and row_file_used false). Neither reads the app's identity off the running
+board: bench/x2_boot_check.py does that with the suite's own identify.
 """
 import argparse
 import hashlib
@@ -158,7 +184,11 @@ RUNS = os.environ.get("GI_RUNS_DIR") or gi_paths.runs()
 BACKUPS = gi_paths.data_dir("board-backups")
 JAMMER = gi_paths.data_dir("x2_jammer")
 X2IMG = gi_paths.x2_test_images("jammer")   # the ESP-IDF port's builds (--row, 2026-11-13)
-ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "read-otadata", "verify-row")   # the subcommands that run esptool
+ESPTOOL_SUBS = ("dump", "flash-jammer", "restore", "read-otadata", "verify-row",
+                "flash-pin", "verify-pin")   # the subcommands that run esptool
+PIN_SUBS = ("flash-pin", "verify-pin")       # the pinned X2 images (--image, --pin-dir)
+X2_PIN_FILE = os.path.join(os.path.dirname(HERE), "x2_pin.json")   # the committed pin; never a setting
+PIN_IMAGES = ("x2_app", "x2_slcan")
 _ET = {}    # {"argv", "version"}, checked in main before a board subcommand runs
 
 
@@ -778,6 +808,38 @@ def verify_results(lines):
     return out
 
 
+def verify_board(a, rec, files, ota_off, tag, what):
+    """One verify_flash with KEEP of files [(offset, path)], the whole output kept beside the
+    record as x2_verify_<tag>_<when>.log; rec["verify"] set. -> (verdict, why): every file needs a
+    result line (else ERROR), every file but the one at ota_off must be OK (else FAIL), and
+    esptool's exit must match its lines (else ERROR). what names the source in the why."""
+    os.makedirs(RUNS, exist_ok=True)
+    log = os.path.join(RUNS, "x2_verify_%s_%s.log" % (tag, rec["when"]))
+    args = ["verify_flash"] + list(KEEP)
+    for off, p in files:
+        args += [hex(off), p]
+    rc, _tail = esptool(a.port, *args, log=log)
+    with open(log, encoding="ascii") as fh:
+        got = verify_results(fh.read().splitlines())
+    results = [got.get(o) for o, _ in files]
+    judged = [(o, p) for o, p in files if o != ota_off]
+    if None in results:
+        vv, vwhy = "ERROR", "no verify result line for %s" % ", ".join(
+            os.path.basename(p) for o, p in files if got.get(o) is None)
+    elif any(got[o] == "FAILED" for o, _ in judged):
+        vv, vwhy = "FAIL", "differs from %s: %s" % (what, ", ".join(
+            os.path.basename(p) for o, p in judged if got[o] == "FAILED"))
+    elif (rc == 0) != all(r == "OK" for r in results):
+        vv, vwhy = "ERROR", "esptool exit %d does not match its lines %s" % (rc, results)
+    else:
+        vv, vwhy = "PASS", "every file but otadata's matches %s (otadata %s)" % (what, got.get(ota_off))
+    rec["verify"] = {"rc": rc, "log": os.path.basename(log), "otadata_offset": hex(ota_off), "verdict": vv,
+                     "why": vwhy, "files": [{"offset": hex(o), "name": os.path.basename(p), "result": got.get(o),
+                                             "judged": o != ota_off} for o, p in files]}
+    print("verify_flash: %s: %s" % (vv, vwhy))
+    return vv, vwhy
+
+
 def sub_verify_row(a, rec):
     """T10's identity for a row's build: verify_flash of the row's files, read-otadata, then
     esptool run (module docstring, verify-row). At 0x0 the X2's bootloader, not the row's (T10)."""
@@ -800,30 +862,7 @@ def sub_verify_row(a, rec):
                                           "code_hash", "shared_commit", "shared_tag", "version", "pinnable", "builder")}
     rec["row"]["dev_builder"] = a.dev_builder
     rec["bootloader"] = boot_record(row_files, boot)
-    os.makedirs(RUNS, exist_ok=True)
-    log = os.path.join(RUNS, "x2_verify_%s_%s.log" % (a.row, rec["when"]))
-    args = ["verify_flash"] + list(KEEP)
-    for off, p in files:
-        args += [hex(off), p]
-    rc, _tail = esptool(a.port, *args, log=log)
-    with open(log, encoding="ascii") as fh:
-        got = verify_results(fh.read().splitlines())
-    results = [got.get(o) for o, _ in files]
-    judged = [(o, p) for o, p in files if o != ota_off]
-    if None in results:
-        vv, vwhy = "ERROR", "no verify result line for %s" % ", ".join(
-            os.path.basename(p) for o, p in files if got.get(o) is None)
-    elif any(got[o] == "FAILED" for o, _ in judged):
-        vv, vwhy = "FAIL", "differs from the row: %s" % ", ".join(
-            os.path.basename(p) for o, p in judged if got[o] == "FAILED")
-    elif (rc == 0) != all(r == "OK" for r in results):
-        vv, vwhy = "ERROR", "esptool exit %d does not match its lines %s" % (rc, results)
-    else:
-        vv, vwhy = "PASS", "every file but otadata's matches the row (otadata %s)" % got[ota_off]
-    rec["verify"] = {"rc": rc, "log": os.path.basename(log), "otadata_offset": hex(ota_off), "verdict": vv,
-                     "why": vwhy, "files": [{"offset": hex(o), "name": os.path.basename(p), "result": got.get(o),
-                                             "judged": o != ota_off} for o, p in files]}
-    print("verify_flash: %s: %s" % (vv, vwhy))
+    vv, vwhy = verify_board(a, rec, files, ota_off, a.row, "the row")
     orec = {"when": rec["when"]}
     sub_read_otadata(a, orec)
     rec["otadata_read"] = orec
@@ -846,11 +885,129 @@ def sub_verify_row(a, rec):
     print("%s: %s" % (rec["verdict"], rec["why"]))
 
 
+def _load_pin(pin_dir):
+    """vtrux_pins.images.load(X2_PIN_FILE, pin_dir) from the pinned shared/tools (R36), taken
+    through gi_core_pin.use_tools as the suite takes it. Any refusal is RowRefused."""
+    try:
+        GS.core_pin().use_tools()
+        from vtrux_pins import images as X2I
+    except Exception as e:  # noqa: BLE001  no pinned tooling is a refusal, nothing run
+        raise RowRefused("the pinned shared/tools (vtrux_pins) cannot be used: %s: %s" % (type(e).__name__, e))
+    try:
+        return X2I.load(X2_PIN_FILE, pin_dir)
+    except (X2I.Refused, X2I.Mismatch) as e:
+        raise RowRefused("the X2's pinned images: %s" % e)
+
+
+def pinned_files(a):
+    """(pin, image, [(offset, path)] in offset order) for --image from the X2's pin in --pin-dir,
+    every file checked by the loader; RowRefused when the pin does not load, has no such image, or
+    the image has no file at 0x0, at 0x8000 or for its app."""
+    if a.image not in PIN_IMAGES:
+        raise RowRefused("--image %r is not one of %s" % (a.image, ", ".join(PIN_IMAGES)))
+    pin = _load_pin(a.pin_dir)
+    im = (pin.get("images") or {}).get(a.image)
+    if not im:
+        raise RowRefused("the X2's pin %s has no image %s" % (pin.get("pin"), a.image))
+    try:
+        files = sorted((int(o, 16), p) for o, p in im["files"])
+        app_off = int(im["app"][0], 16)
+    except (KeyError, TypeError, ValueError) as e:
+        raise RowRefused("%s's files cannot be read from the pin: %s: %s" % (a.image, type(e).__name__, e))
+    missing = [hex(o) for o in ROW_OFFSETS + (app_off,) if o not in dict(files)]
+    if missing:
+        raise RowRefused("%s has no file at %s in the pin" % (a.image, ", ".join(missing)))
+    return pin, im, files
+
+
+def pin_record(a, pin, im, files, boot):
+    """What a flash-pin or verify-pin record keeps of the pinned image."""
+    return {"pin": pin.get("pin"), "pin_sha256": pin.get("pin_sha256"), "image": a.image,
+            "identity": im.get("identity"), "image_hash": im.get("image_hash"), "code_hash": im.get("code_hash"),
+            "files": [{"offset": hex(o), "name": os.path.basename(p)} for o, p in files],
+            "bootloader": boot_record(files, boot)}
+
+
+def sub_flash_pin(a, rec):
+    """flash-pin (module docstring): the pinned image on the X2's bootloader, one write_flash."""
+    rec["no_dump"] = True
+    try:
+        pin, im, files = pinned_files(a)
+        boot = x2_bootloader()
+    except (RowRefused, OSError) as e:
+        rec.update(verdict="REFUSED", why=str(e))
+        print("REFUSED: %s (nothing written)" % e)
+        return
+    rec["pinned"] = pin_record(a, pin, im, files, boot)
+    args = ["write_flash"] + list(KEEP)
+    for off, p in board_files(files, boot):
+        args += [hex(off), p]
+    rc, tail = esptool(a.port, *args)
+    rec.update({"rc": rc, "esptool_tail": tail, "verdict": "FLASHED" if rc == 0 else "FAIL"})
+    print("%s (pin %s) on the X2's bootloader %s: write_flash rc %d"
+          % (a.image, pin.get("pin"), X2_BOOT["sha256"][:8], rc))
+    print("\n".join(tail))
+
+
+def sub_verify_pin(a, rec):
+    """verify-pin (module docstring): T10's identity for the pinned image on the X2's bootloader,
+    then esptool run."""
+    try:
+        pin, im, pin_files = pinned_files(a)
+        boot = x2_bootloader()
+    except (RowRefused, OSError) as e:
+        rec.update(verdict="REFUSED", why=str(e))
+        print("REFUSED: %s (nothing run)" % e)
+        return
+    files = board_files(pin_files, boot)
+    with open(dict(files)[PT_AT], "rb") as fh:
+        ota = [p for p in partitions(b"\xff" * PT_AT + fh.read()) if p[0] == 1 and p[1] == 0]
+    if len(ota) != 1:
+        rec.update(verdict="REFUSED", why="the pin's partition table has %d otadata partitions, not 1" % len(ota))
+        print("REFUSED: %s (nothing run)" % rec["why"])
+        return
+    rec["pinned"] = pin_record(a, pin, im, pin_files, boot)
+    vv, vwhy = verify_board(a, rec, files, ota[0][2], a.image, "the pin")
+    rrc, rtail = esptool(a.port, "run")
+    rec["run"] = {"rc": rrc, "esptool_tail": rtail}
+    print("esptool run: exit %d" % rrc)
+    if vv == "FAIL":
+        rec.update(verdict="FAIL", why="the X2 does not hold %s on its bootloader: %s" % (a.image, vwhy))
+    elif vv != "PASS":
+        rec.update(verdict="ERROR", why="identity not read: verify_flash %s (%s)" % (vv, vwhy))
+    elif rrc != 0:
+        rec.update(verdict="ERROR", why="identity matched, but esptool run exited %d: the X2 may be left in "
+                                        "esptool's stub" % rrc)
+    else:
+        rec.update(verdict="PASS", why="verify_flash %s; esptool run exit 0" % vwhy)
+    print("%s: %s" % (rec["verdict"], rec["why"]))
+
+
+def pin_args_why(a):
+    """None when --image and --pin-dir fit the subcommand: flash-pin and verify-pin need both,
+    and no other subcommand takes either."""
+    if a.sub in PIN_SUBS:
+        if not a.image or not a.pin_dir:
+            return "%s needs --image <%s> and --pin-dir <x2_pin_dir>" % (a.sub, "|".join(PIN_IMAGES))
+        return None
+    given = [n for n, v in (("--image", a.image), ("--pin-dir", a.pin_dir)) if v is not None]
+    return "%s takes no %s" % (a.sub, ", ".join(given)) if given else None
+
+
 def dump_args_why(a):
     """None when the dump arguments fit the subcommand, else why not: flash-jammer takes
     exactly one of --dump-record and --no-dump (gen-inhibit reviewer, 2026-11-13: a
     whole-flash dump only when the holder chooses to restore, shared/bench SPEC section 8);
-    no other subcommand takes --no-dump."""
+    no other subcommand takes --no-dump. flash-pin needs --no-dump and verify-pin takes
+    neither (2026-12-13: the found image is not put back)."""
+    if a.sub in PIN_SUBS:
+        if a.dump_record:
+            return "%s takes no --dump-record: the found image is not put back" % a.sub
+        if a.sub == "flash-pin" and not a.no_dump:
+            return "flash-pin needs --no-dump: it reads no dump, and the found image is not put back"
+        if a.sub == "verify-pin" and a.no_dump:
+            return "verify-pin takes no --no-dump"
+        return None
     if a.sub != "flash-jammer":
         return "%s takes no --no-dump" % a.sub if a.no_dump else None
     if bool(a.dump_record) == bool(a.no_dump):
@@ -886,7 +1043,7 @@ def build_args_why(a):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("sub", choices=("dump", "flash-jammer", "restore", "check-dump", "check-row", "read-otadata",
-                                    "verify-row"))
+                                    "verify-row", "flash-pin", "verify-pin"))
     ap.add_argument("--expect-elf", default=None,
                     help="dump, check-dump (required): the app ELF sha256 prefix, 8 to 64 hex "
                          "digits, that a slot of the dump must carry; no default since 2026-11-12")
@@ -900,13 +1057,17 @@ def main():
     ap.add_argument("--variant", help="flash-jammer --row (required): the variant meant; the row's must match")
     ap.add_argument("--dev-builder", help="flash-jammer --row: for a dev build (pinnable false), its builder "
                                           "as the row names it (x2_test_images SPEC T7)")
+    ap.add_argument("--image", help="flash-pin, verify-pin (required): the pinned X2 image, %s"
+                                    % " or ".join(PIN_IMAGES))
+    ap.add_argument("--pin-dir", help="flash-pin, verify-pin (required): the folder holding the X2 pin's "
+                                      "files (the settings' x2_pin_dir)")
     a = ap.parse_args()
     a.port = None
     rec = {"when": time.strftime("%Y%m%dT%H%M%S"), "sub": a.sub,
            "esptool_argv": None, "esptool_version": None, "port": None, "serial_device": None,
            "build_lookup": BUILD_LOOKUP}
     try:
-        why = dump_args_why(a) or build_args_why(a)
+        why = dump_args_why(a) or build_args_why(a) or pin_args_why(a)
         if why:
             rec.update(verdict="REFUSED", why=why)
             print("REFUSED: %s (nothing run)" % why)
@@ -933,7 +1094,8 @@ def main():
             rec["serial_device"] = dev
         {"dump": sub_dump, "flash-jammer": sub_flash_jammer,
          "restore": sub_restore, "check-dump": sub_check_dump, "check-row": sub_check_row,
-         "read-otadata": sub_read_otadata, "verify-row": sub_verify_row}[a.sub](a, rec)
+         "read-otadata": sub_read_otadata, "verify-row": sub_verify_row,
+         "flash-pin": sub_flash_pin, "verify-pin": sub_verify_pin}[a.sub](a, rec)
     finally:
         write_rec(a.sub, rec)
     return 0 if rec.get("verdict") in ("PASS", "FLASHED", "VERIFIED") else 1   # check-row's PASS too
