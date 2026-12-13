@@ -34,6 +34,7 @@
 #include "esp_system.h"
 #include "gen_inhibit_core.h"
 #include "gen_inhibit.h"        /* gen_inhibit_err_irq(), trip 6's events */
+#include "bootloader_common.h"  /* the page's boot_sha256, spec 11 */
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -141,6 +142,70 @@ esp_err_t esp_ota_get_state_partition(const esp_partition_t *partition,
 }
 
 void ft_set_image_state(esp_ota_img_states_t s) { g_image_state = s; }
+
+/*
+ * Spec 11's boot_sha256: what the bootloader at 0x0 answers
+ * (mock/bootloader_common.h). The staged image is g_boot_len bytes long by its
+ * header, and its hash is BOOT_SHA. The hash call returns BOOT_SHA only when
+ * asked for exactly that image -- address 0x0, g_boot_len bytes, as plain data
+ * -- and OTHER_SHA for any other range or type, so a page hashing the wrong
+ * length, the whole region, or the appended digest (PART_TYPE_APP) shows a
+ * different value. Cleared by ft_reset(); every call is counted and its
+ * arguments kept.
+ */
+static const uint8_t BOOT_SHA[32] = {
+    0x00, 0xb0, 0x07, 0x1d, 0xa2, 0xa1, 0x67, 0xd2, 0x88, 0x18, 0x3a, 0x2d,
+    0x9c, 0x81, 0xb1, 0xdc, 0xea, 0x3d, 0x3f, 0xf0, 0x97, 0x19, 0xfe, 0xd4,
+    0x22, 0x5d, 0xf1, 0x26, 0xe0, 0xfd, 0x45, 0x0c };
+static const uint8_t OTHER_SHA[32] = {
+    0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee,
+    0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee,
+    0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee, 0xee };
+static esp_err_t g_boot_meta_err, g_boot_sha_err;
+static uint32_t  g_boot_len;
+static ft_boot_calls_t g_boot;
+
+esp_err_t esp_image_get_metadata(const esp_partition_pos_t *part,
+                                 esp_image_metadata_t *metadata)
+{
+    g_boot.meta_calls++;
+    g_boot.meta_offset = part->offset;
+    g_boot.meta_size   = part->size;
+    if (g_boot_meta_err != ESP_OK)
+    {
+        return g_boot_meta_err;
+    }
+    metadata->start_addr = part->offset;
+    metadata->image_len  = g_boot_len;
+    return ESP_OK;
+}
+
+esp_err_t bootloader_common_get_sha256_of_partition(uint32_t address,
+                                                    uint32_t size, int type,
+                                                    uint8_t *out_sha_256)
+{
+    g_boot.sha_calls++;
+    g_boot.sha_address = address;
+    g_boot.sha_size    = size;
+    g_boot.sha_type    = type;
+    if (g_boot_sha_err != ESP_OK)
+    {
+        return g_boot_sha_err;
+    }
+    memcpy(out_sha_256, (address == 0 && size == g_boot_len
+                         && type == PART_TYPE_DATA) ? BOOT_SHA : OTHER_SHA, 32);
+    return ESP_OK;
+}
+
+void ft_set_boot_image(esp_err_t meta_err, uint32_t image_len,
+                       esp_err_t sha_err)
+{
+    g_boot_meta_err = meta_err;
+    g_boot_len      = image_len;
+    g_boot_sha_err  = sha_err;
+}
+
+ft_boot_calls_t ft_boot_calls(void) { return g_boot; }
 
 /* -------------------------------------------------------------- logging -- */
 
@@ -1224,6 +1289,8 @@ void ft_reset(void)
     g_nwv = 0;
     g_nallow = 0;
     g_allow_why[0] = 0;
+    ft_set_boot_image(ESP_OK, 19088, ESP_OK);   /* wican_v3's bootloader size */
+    memset(&g_boot, 0, sizeof(g_boot));
 
     /*
      * THE FAKE, back to power-on and wired to this harness: its clock is

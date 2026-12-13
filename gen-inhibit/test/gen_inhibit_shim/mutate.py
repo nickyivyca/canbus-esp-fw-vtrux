@@ -72,6 +72,9 @@ exact defect it was written to catch.
       gen_inhibit_err_irq() in its place
   E8  spec 11's decide histogram is recorded in every mode, not only INHIBIT
       and PASSIVE (user, 2026-12-12, Q68). Case 82 kills it
+  E9-E13 spec 11's boot_sha256 (user, 2026-12-12, Q74): read on every page,
+      the appended digest, the whole region, at init, retried after a
+      failure. Case 83 kills them
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -454,6 +457,23 @@ MUT = {
  "E8_decide_every_mode": ("firmware/main/gen_inhibit_core.c", [(
   "    if (id != GI_VCM_ID || !gi_mode_decides(mode))\n",
   "    if (id != GI_VCM_ID)\n")]),
+ # Spec 11's boot_sha256 (user, 2026-12-12, Q74), case 83. E9 reads the
+ # bootloader on every page; E10 asks for the appended digest (PART_TYPE_APP);
+ # E11 hashes the whole region, not the header's length; E12 makes it at init,
+ # on the boot path; E13 retries after a failure.
+ "E9_boot_sha_every_page": ("firmware/main/gen_inhibit.c", [(
+  "    if (s_boot_sha_read)\n    {\n        return;\n    }\n", "")]),
+ "E10_boot_sha_app_digest": ("firmware/main/gen_inhibit.c", [(
+  "                                                  PART_TYPE_DATA, sha)",
+  "                                                  PART_TYPE_APP, sha)")]),
+ "E11_boot_sha_whole_region": ("firmware/main/gen_inhibit.c", [(
+  "bootloader_common_get_sha256_of_partition(region.offset, md.image_len,",
+  "bootloader_common_get_sha256_of_partition(region.offset, region.size,")]),
+ "E12_boot_sha_at_init": ("firmware/main/gen_inhibit.c", [(
+  "    s_boot_sha_ok   = false;\n",
+  "    s_boot_sha_ok   = false;\n    boot_sha256_once();\n")]),
+ "E13_boot_sha_retried": ("firmware/main/gen_inhibit.c", [(
+  "    s_boot_sha_read = true;\n", "")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both

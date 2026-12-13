@@ -41,6 +41,7 @@
 #include "esp_system.h"      /* esp_reset_reason(), spec 11 */
 #include "esp_app_desc.h"    /* the image hash, spec 11 */
 #include "esp_ota_ops.h"     /* the running image's state, spec 7 condition 10 */
+#include "bootloader_common.h" /* the bootloader's length and hash, spec 11 */
 #include "diag_build_id.h"   /* shared/diag D2: 0x7F3's build id, spec 10 */
 #include "driver/twai.h"
 
@@ -2661,6 +2662,78 @@ static void elf_sha256_hex(char out[GI_ELF_SHA256_HEX_LEN + 1])
     out[GI_ELF_SHA256_HEX_LEN] = '\0';
 }
 
+/*
+ * SPEC 11, "THE PAGE NAMES THE BOOTLOADER" (user, 2026-12-12, Q74): the
+ * SHA-256 of the bootloader image stored at 0x0, over the length that the
+ * image's header gives, as 64 lowercase hex characters. The bench compares it
+ * with the board's bootloader.bin and with the bytes read at 0x0 over USB
+ * (12.4, "the page names the bootloader"). On the truck it shows which
+ * bootloader runs without a USB cable (9.1).
+ *
+ * THE LENGTH. esp_image_get_metadata() walks the header and its segments as
+ * the bootloader's loader does and gives image_len: the header, the segments,
+ * the padding and checksum byte, and the 32-byte SHA-256 that esptool appends.
+ * That is the file's length, so the hash is the file's hash. The walk stays
+ * inside the bootloader's region, 0x0 up to the partition table
+ * (ESP_BOOTLOADER_SIZE).
+ *
+ * ONCE, AT THE FIRST PAGE REQUEST, NOT ON THE BOOT PATH (spec 11). It reads
+ * the image from flash (19,088 bytes for wican_v3's) and hashes it, in the
+ * httpd task, before the page's clock reading and snapshot, so neither waits
+ * on it. The bytes at 0x0 do not change while the image runs: an OTA load
+ * never writes them (shared/boards B10). The outcome latches, a failure
+ * included: a header that does not parse, or a read that fails, gives null on
+ * every page of this boot, never a hash of some other length.
+ *
+ * Layer C (spec 12.3): ESP-IDF's image and flash code, in the httpd task.
+ * Nothing here is on the CAN path. These statics are safe for the reason the
+ * snapshot's are (one httpd instance, one request at a time; see below).
+ */
+#define GI_BOOT_SHA256_HEX_LEN 64
+
+static bool s_boot_sha_read;    /* the one attempt has been made */
+static bool s_boot_sha_ok;      /* and it gave s_boot_sha */
+static char s_boot_sha[GI_BOOT_SHA256_HEX_LEN + 1];
+
+static void boot_sha256_once(void)
+{
+    static const char hex[] = "0123456789abcdef";
+
+    if (s_boot_sha_read)
+    {
+        return;
+    }
+    s_boot_sha_read = true;
+
+    const esp_partition_pos_t region = {
+        .offset = ESP_BOOTLOADER_OFFSET,
+        .size   = ESP_BOOTLOADER_SIZE,
+    };
+    esp_image_metadata_t md;
+    uint8_t sha[GI_BOOT_SHA256_HEX_LEN / 2];
+
+    if (esp_image_get_metadata(&region, &md) != ESP_OK
+        || md.image_len == 0 || md.image_len > region.size)
+    {
+        return;
+    }
+    /* PART_TYPE_DATA: the plain SHA-256 of [offset, offset + len). With
+     * PART_TYPE_APP it would return the appended digest instead, which is a
+     * hash of the image less its last 32 bytes, not the file's hash. */
+    if (bootloader_common_get_sha256_of_partition(region.offset, md.image_len,
+                                                  PART_TYPE_DATA, sha) != ESP_OK)
+    {
+        return;
+    }
+    for (int i = 0; i < GI_BOOT_SHA256_HEX_LEN / 2; i++)
+    {
+        s_boot_sha[2 * i]     = hex[sha[i] >> 4];
+        s_boot_sha[2 * i + 1] = hex[sha[i] & 0x0F];
+    }
+    s_boot_sha[GI_BOOT_SHA256_HEX_LEN] = '\0';
+    s_boot_sha_ok = true;
+}
+
 static int hist_json(const gi_hist_t *h, const char *name, char *buf, int buflen)
 {
     int n = snprintf(buf, buflen,
@@ -2806,6 +2879,10 @@ static void reset_reason_name(esp_reset_reason_t r, char *out, int n)
 
 int gen_inhibit_get_stats_json(char *buf, int buflen)
 {
+    /* Spec 11: the bootloader's hash, at the first page request only, and
+     * before this page's clock reading, so the page's times do not include it. */
+    boot_sha256_once();
+
     const int64_t t_now = esp_timer_get_time();
 
     /*
@@ -3044,13 +3121,16 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      "\"skips_withdrawn\":%lu,\"skips_late\":%lu,"
                      "\"snapshot_us\":%lu,\"snapshot_us_max\":%lu,"
                      "\"uptime_ms\":%llu,\"reset_reason\":\"%s\","
-                     "\"elf_sha256\":\"%s\",",
+                     "\"elf_sha256\":\"%s\",\"boot_sha256\":%s%s%s,",
                      (unsigned long)st->skips_withdrawn,
                      (unsigned long)st->skips_late,
                      (unsigned long)s_snap_us,
                      (unsigned long)s_snap_us_max,
                      (unsigned long long)(t_now / 1000),
-                     reason, elf_sha), buflen);
+                     reason, elf_sha,
+                     s_boot_sha_ok ? "\"" : "",
+                     s_boot_sha_ok ? s_boot_sha : "null",
+                     s_boot_sha_ok ? "\"" : ""), buflen);
 
     /*
      * SPEC 11, "TRIP 6's ERROR HISTORY IS REPORTED" (user, 2026-10-12). From
@@ -3214,6 +3294,14 @@ void gen_inhibit_init(void)
     s_image_settled   = false;
     s_image_polled    = false;
     s_image_polled_at = 0;
+
+    /*
+     * Spec 11, boot_sha256: no attempt yet. Only the flags; the hash is made
+     * at the first page request (boot_sha256_once()), not here. Reset for the
+     * same reason as the four above.
+     */
+    s_boot_sha_read = false;
+    s_boot_sha_ok   = false;
 
     /*
      * The handle comes out of xTaskCreate() rather than out of the task
