@@ -315,9 +315,10 @@ that the stock code carries out, it carries out through these hooks:
   - the refusal bodies are this project's.
 - **Project URIs** (shared/wican W8): `/gen_inhibit` and `/gen_inhibit_set`
   at every server start; the abort probe in its instrument build; the
-  restart-test URIs in the restart-test build, at the first start only. The
-  extra handler slots are the restart-test URIs' count in that build, none
-  otherwise.
+  restart-test URIs in the restart-test build, at the first start only;
+  `/gen_inhibit_force` in the force-inhibit build (6.5). The extra handler
+  slots are the restart-test URIs' count in that build, one in the
+  force-inhibit build, none otherwise.
 - **Switches:** `WICAN_SLCAN_COMMANDS` and the four feature switches off
   (3.2).
 - **The CAN port:** the stock code's CAN
@@ -753,6 +754,9 @@ the DBC's: 0 Park, 1 Reverse, 2 Neutral, 3 Drive, 4 Manual generator mode.
 **The firmware must not reference `0x1F5`.** It lives on the OBD/chassis
 bus, never on the PT bus the WiCAN taps.
 
+In the force-inhibit test build, force-inhibit stops this release while it
+is on (6.5).
+
 ### 6.2 Battery SoC below 21 %
 
 **The inhibit is released the moment `bms_soc_hires` goes below 21.00 %,
@@ -873,6 +877,47 @@ harness takes
   real-traffic case: under this rule it must **not** latch `low_soc` at
   202.47 s, and its golden and the host README's description of it as a low
   pack change accordingly.
+
+### 6.5 Force-inhibit: M mode ignored, test builds only
+
+(*Added 2026-12-13, user, Q87 to Q91.*)
+
+Force-inhibit holds the inhibit while M mode is selected. Why: a test can
+then show that the inhibit prevents an engine start, without draining the
+pack to 20 % or waiting for the evap 5-day run.
+
+- **Test builds only.** The code is in a build only with the test-only
+  switch `GI_FORCE_INHIBIT`, in the build variant `forceinh`, which is
+  armed by hand. A prod build does not contain it. The build checks refuse
+  a prod image with the switch on (12.3, item 3). Adding the feature must
+  not change the prod image's code hash.
+- **Set only over Wi-Fi.** `POST /gen_inhibit_force?on=1` turns it on, and
+  `on=0` turns it off. The URI is registered only in the `forceinh` build
+  (3.3). The worker applies the change, as it applies a mode request
+  (section 3).
+- **Effect.** While force-inhibit is on, `shift_lever_pos == 4` does not
+  latch the 6.1 release. Nothing else changes: the 6.2 low-SoC release,
+  the 6.3 suppression, every arm gate condition, every trip and the 7.1
+  key gate still apply. In PASSIVE, the dry run ignores M mode in the same
+  way.
+- **An `m_mode` latch set before force-inhibit is turned on** stays
+  latched. It clears only as section 6 says.
+- **It is off at boot, and every key-on turns it off** (7.1). So each drive
+  starts with the normal M-mode release.
+- **Reporting.** The status page carries `force_inhibit` (0 or 1) in the
+  `forceinh` build only (11). Nothing changes on CAN, and
+  `diag_schema_ver` is not bumped. A CAN log shows force-inhibit by two
+  signs:
+  - the build id on `0x7F3`, which names the `forceinh` image;
+  - `shift_pos` 4 with `disable_reason` 0 on `0x7F1` while live.
+
+  The Android display shows Inhibit, as in any live INHIBIT.
+- **Use.** Turn force-inhibit on and arm INHIBIT after the key-on. Let the
+  inhibit go live in Drive, then select M. If M is selected first, the VCM
+  already asks for the engine, and gate condition 6 keeps the inhibit from
+  going live.
+- **In the truck** it is a test image, as the autopassive build is. It
+  sends `0x051`, so it is a phase 2 step, after the spec 13 gate.
 
 ## 7. Arming
 
@@ -1778,7 +1823,14 @@ running image's app descriptor, in hex. It is on the page only, not on CAN.
 `/gen_inhibit` carries `boot_sha256`: the SHA-256, in hex, of the bootloader
 image stored at `0x0`, over the length that the image's header gives. The
 device computes it once, at the first page request, not on the boot path.
-It is on the page only, not on CAN.
+It is on the page only, not on CAN. If the bootloader's header does not
+parse, or the read fails, `boot_sha256` is `null` until the next boot
+(*added 2026-12-13, user, Q85*).
+
+**The force-inhibit build reports its flag** (*added 2026-12-13, user,
+Q89*). In the `forceinh` build only, `/gen_inhibit` carries
+`force_inhibit`: 1 while force-inhibit is on, 0 otherwise (6.5). Other
+builds do not carry the field. It is on the page only, not on CAN.
 
 **Trip 6's error history is reported.**
 `/gen_inhibit` carries:
@@ -2220,6 +2272,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | build-output checks | host (build) | 12.3 |
 | **the page names the binary** (11; added 2026-10-14, user; changed at port step 0c, user, 2026-10-25): `elf_sha256` on the page equals the value in the flashed image file's descriptor, and its first four bytes equal `0x7F3`'s build id | bench | 11 |
 | **the page names the bootloader** (11; added 2026-12-12, user, Q74): on the bench, `boot_sha256` on the page equals the SHA-256 of the board's `bootloader.bin` and of the bytes read at `0x0` over USB, and it changes when another bootloader is written there | bench | 11 |
+| **force-inhibit** (6.5; added 2026-12-13, user, Q91): on the host, in the `forceinh` build: with force on, `shift_lever_pos` 4 does not latch `m_mode` and the inhibit stays live; with force on, a low SoC still latches `low_soc`; a key-on turns force off, after which M mode latches; with force off, M mode latches; an `m_mode` latch set before force is turned on stays latched; boot reads force off; the page carries `force_inhibit`. Build: the switch classified test-only with its refusal row, the URI absent from the prod build (also the row "test-only features are inert in the build that will fly"), and the prod code hash unchanged by the change. On the bench, one replay on the `forceinh` image with force on through a stretch of `shift_lever_pos` 4: the witness shows the device's `0x051` continuing and `0x7F1` reading `disable_reason` 0 | host + bench | 6.5 |
 | **`0x7F3` carries the build id** (10; port step 0c, user, 2026-10-25): on the bench, `diag_build_id` decoded from `0x7F3` with the schema 8 DBC, printed as eight hex digits, equals the first four bytes of the flashed image's hash and of the page's `elf_sha256`; on the host, the encoder packs a known hash into B0-B3 in the interposer's `0x7F7` byte order | bench; host (shim) | 10 |
 | **test-only features are inert in the build that will fly** (added 2026-10-13, user): for every test-only build switch, its trigger is sent to the flight image exactly as a test run sends it, and the effect it exists to produce is shown absent on the bus and on the device: no restart, no transmitted frame, no rollback, no extra page field. The same probe is shown to produce the effect on a build with the switch on, so a probe that reaches nothing can't pass. The triggers come from one table that the test rigs also use | bench | 12.3 |
 

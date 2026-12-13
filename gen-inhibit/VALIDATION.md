@@ -777,6 +777,25 @@ waiting, with no special rule.
 - **The bench's wake-reading case:** added 2026-09-24.
 - **Status:** validated.
 
+### 6.5 Force-inhibit
+- **Basis:** user, 2026-12-13 (the request, then Q87 to Q91). A truck
+  test that the inhibit prevents a start otherwise needs the pack drained
+  to 20 % or the evap 5-day run. M mode makes the VCM ask for the engine
+  on demand.
+- **Separate URI** (Q87): it exists only in the test build, so a prod
+  image answers 404 and has no code for it.
+- **Off at each key-on** (Q88): each drive starts with the normal M-mode
+  release, as every latch clears there (7.1).
+- **Page only** (Q89): the build id on `0x7F3` names the image, and
+  `shift_pos` 4 with `disable_reason` 0 while live occurs only under
+  force-inhibit, so a CAN log shows it without a schema change. The prod
+  image does not change.
+- **A test image in the truck** (Q90): as the autopassive and error-timing
+  builds are. The prod-build rule (12.3) covers the image that stays in
+  the truck.
+- **21 % kept:** user, 2026-12-13: "21% soc is never ignored".
+- **Status:** validated.
+
 ## 7. Arming
 
 ### Armed and live
@@ -1527,6 +1546,9 @@ was read as a logger on the truck dropping frames).
   (condition 10) is masked by 9 for the wake guard's 1.5 s, and the gate
   marks an image valid at about 1 s (gen-inhibit tester, 2026-12-12; run
   `29cc` A4).
+  `null` on a failed read or a header that does not parse, until the next
+  boot: user, 2026-12-13 (Q85). The implementor's code already did this;
+  a value that is never computed cannot be mistaken for a hash.
 - **Trip 6's error history:** added 2026-10-12 (user); `err_n`'s cap added
   2026-10-14 (user). The reason: on 2026-10-10 a re-arm latched trip 6 with
   `bus_error` reading 0, and nothing on the page showed the history it
