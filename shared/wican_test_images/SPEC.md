@@ -9,7 +9,9 @@ of 2026-12-04. It is modelled on `shared/x2_test_images`. W1 and W9 to W13
 amended for the WiCAN Pro (user, 2026-12-10, in the same session): the WiCAN
 OBD leaves the bench for the truck, and the Pro takes its place as the
 jammer; the bench knows both boards. W9 and W12 amended the same day for
-the Pro's USB (option A).
+the Pro's USB (option A). W12's GPIO10 line worded 2026-12-11 and its
+GPIO41 line 2026-12-12 (user, in the same session): each holds from the
+application's start, because the ROM and the bootloader do not drive it.
 
 ## 1. What the component holds
 
@@ -89,9 +91,11 @@ the Pro's USB (option A).
     GPIO2) recessive first, before anything that can take time. Only then
     does it take the transceiver out of standby (OBD GPIO6, Pro GPIO38,
     low). It boots silent.
-  - On the Pro, it holds the OBD co-processor in reset (GPIO41) from boot,
-    so that chip cannot reach the bench segment if it shares the CAN pins
-    of the OBD connector (user, 2026-12-10).
+  - On the Pro, it holds the OBD co-processor in reset (GPIO41 low) from
+    the application's start, so that chip cannot reach the bench segment if
+    it shares the CAN pins of the OBD connector. Through the ROM and the
+    bootloader GPIO41 is not driven (user, 2026-12-10; wording 2026-12-12,
+    user).
   - Pulses only. Each command has a duration capped at 30 s, with two
     independent stops at the deadline.
   - On the Pro, it holds the board's USB 5 V output switch off (GPIO10 low)
