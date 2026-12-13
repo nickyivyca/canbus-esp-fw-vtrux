@@ -1404,7 +1404,7 @@ and Q78*). The rollback gate works only with a bootloader built with
 image boots already valid, and a faulty image is not rolled back (B27,
 2026-12-12). The board's bootloader has it (`shared/boards` B8). Every USB
 load of a gen-inhibit image writes it at `0x0`, and every bench run checks
-it first (`shared/boards` B10, B11). The page names it (section 11), so the
+it before the first check that uses the WiCAN (`shared/boards` B10, B11). The page names it (section 11), so the
 truck check needs no USB.
 
 **The `ota_health` component defers the decision** until every
