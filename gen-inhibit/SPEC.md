@@ -900,6 +900,10 @@ pack to 20 % or waiting for the evap 5-day run.
   the 6.3 suppression, every arm gate condition, every trip and the 7.1
   key gate still apply. In PASSIVE, the dry run ignores M mode in the same
   way.
+- **A miss still stands down** (*user, 2026-12-13*). If the engine turns
+  anyway while force-inhibit holds the inhibit in M mode, trip 4 (engine
+  turning) ends the live inhibit and latches, as in any live INHIBIT.
+  Force-inhibit stops only the M-mode release, never a trip.
 - **An `m_mode` latch set before force-inhibit is turned on** stays
   latched. It clears only as section 6 says.
 - **It is off at boot, and every key-on turns it off** (7.1). So each drive
