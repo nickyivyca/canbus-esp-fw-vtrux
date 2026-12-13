@@ -1398,6 +1398,15 @@ A freshly written image boots in `ESP_OTA_IMG_PENDING_VERIFY` and must call
 `esp_ota_mark_app_valid_cancel_rollback()` to be kept
 (`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`).
 
+**The device runs its board's bootloader** (*added 2026-12-12, user, Q74
+and Q78*). The rollback gate works only with a bootloader built with
+`CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`. On another bootloader, a new
+image boots already valid, and a faulty image is not rolled back (B27,
+2026-12-12). The board's bootloader has it (`shared/boards` B8). Every USB
+load of a gen-inhibit image writes it at `0x0`, and every bench run checks
+it first (`shared/boards` B10, B11). The page names it (section 11), so the
+truck check needs no USB.
+
 **The `ota_health` component defers the decision** until every
 subsystem needed to *replace* the image has reported in, which is WiFi and the
 HTTP server and only those:
@@ -1764,6 +1773,12 @@ restart (`SW`).
 **The page names the binary it runs.**
 `/gen_inhibit` carries `elf_sha256`, the SHA-256 that ESP-IDF embeds in the
 running image's app descriptor, in hex. It is on the page only, not on CAN.
+
+**The page names the bootloader** (*added 2026-12-12, user, Q74*).
+`/gen_inhibit` carries `boot_sha256`: the SHA-256, in hex, of the bootloader
+image stored at `0x0`, over the length that the image's header gives. The
+device computes it once, at the first page request, not on the boot path.
+It is on the page only, not on CAN.
 
 **Trip 6's error history is reported.**
 `/gen_inhibit` carries:
@@ -2204,6 +2219,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | golden-independent invariants over every trace and a randomised sequence | host | 12.3, D9 |
 | build-output checks | host (build) | 12.3 |
 | **the page names the binary** (11; added 2026-10-14, user; changed at port step 0c, user, 2026-10-25): `elf_sha256` on the page equals the value in the flashed image file's descriptor, and its first four bytes equal `0x7F3`'s build id | bench | 11 |
+| **the page names the bootloader** (11; added 2026-12-12, user, Q74): on the bench, `boot_sha256` on the page equals the SHA-256 of the board's `bootloader.bin` and of the bytes read at `0x0` over USB, and it changes when another bootloader is written there | bench | 11 |
 | **`0x7F3` carries the build id** (10; port step 0c, user, 2026-10-25): on the bench, `diag_build_id` decoded from `0x7F3` with the schema 8 DBC, printed as eight hex digits, equals the first four bytes of the flashed image's hash and of the page's `elf_sha256`; on the host, the encoder packs a known hash into B0-B3 in the interposer's `0x7F7` byte order | bench; host (shim) | 10 |
 | **test-only features are inert in the build that will fly** (added 2026-10-13, user): for every test-only build switch, its trigger is sent to the flight image exactly as a test run sends it, and the effect it exists to produce is shown absent on the bus and on the device: no restart, no transmitted frame, no rollback, no extra page field. The same probe is shown to produce the effect on a build with the switch on, so a probe that reaches nothing can't pass. The triggers come from one table that the test rigs also use | bench | 12.3 |
 
