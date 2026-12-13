@@ -31,6 +31,12 @@ TWO THINGS THIS GETS RIGHT ON PURPOSE:
   earlier loader in this project dropped `is_extended_id` and re-sent twelve
   J1939 ids as 11-bit; the frames looked plausible and the bus state was wrong.
   Writing the wrong width here would reintroduce exactly that.
+
+--drop (2026-12-13, the gen-inhibit reviewer's answer on the force-inhibit replay, spec 12.4
+"force-inhibit"): leave out the 11-bit ids in these ranges, e.g. --drop 0x7F0-0x7FF. A capture
+taken with a gen-inhibit device on the bus holds that device's own diag frames; replayed, they
+would sit on the wire beside the device's, and a judge reading 0x7F1 could not tell them apart.
+The count dropped is printed. Extended ids are never dropped by it.
 """
 
 import argparse
@@ -44,6 +50,27 @@ gi_paths.use_canre()
 CMD = 0x051
 
 
+def parse_ranges(text):
+    """'0x7F0-0x7FF,0x123' -> [(0x7F0, 0x7FF), (0x123, 0x123)]; '' -> []."""
+    out = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if not part:
+            continue
+        lo, _, hi = part.partition("-")
+        lo = int(lo, 16)
+        hi = lo if not hi else int(hi, 16)
+        if hi < lo or hi > 0x7FF:
+            raise ValueError("bad 11-bit id range %r" % part)
+        out.append((lo, hi))
+    return out
+
+
+def dropped(ident, is_ext, ranges):
+    """Whether a frame is left out: an 11-bit id inside one of the ranges."""
+    return (not is_ext) and any(lo <= ident <= hi for lo, hi in ranges)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -55,7 +82,10 @@ def main():
     ap.add_argument("--base", type=float, default=1788744351.0,
                     help="epoch base for the written timestamps; only the "
                          "differences matter to the replay")
+    ap.add_argument("--drop", default="",
+                    help="11-bit id ranges to leave out, hex, e.g. 0x7F0-0x7FF")
     args = ap.parse_args()
+    ranges = parse_ranges(args.drop)
 
     from canre.parsers import parse_file
 
@@ -84,7 +114,7 @@ def main():
     print("powertrain bus is channel %r (%d x 0x051 in the slice); other "
           "channels dropped" % (pt, chans[pt]))
 
-    n, first2, kept_ids = 0, None, set()
+    n, n_drop, first2, kept_ids = 0, 0, None, set()
     os.makedirs(os.path.dirname(os.path.abspath(args.out)), exist_ok=True)
     with open(args.out, "w") as out:
         for f in parse_file(args.capture):
@@ -96,6 +126,9 @@ def main():
             if off >= hi:
                 break
             if f.bus != pt:
+                continue
+            if dropped(f.arbitration_id, f.is_extended, ranges):
+                n_drop += 1
                 continue
             # 8 hex digits for a 29-bit id, 3 for an 11-bit one: that width is
             # how can.LogReader decides, and getting it wrong re-sends J1939
@@ -113,6 +146,9 @@ def main():
     print("wrote %s" % args.out)
     print("  %d frames over %.1f s = %.1f frames/s" % (n, dur, n / dur))
     print("  %d distinct ids, %d of them extended" % (len(kept_ids), ext))
+    if ranges:
+        print("  dropped %d frames with ids in %s"
+              % (n_drop, ", ".join("0x%03X-0x%03X" % r for r in ranges)))
     print("  %.0f s" % (time.time() - t0))
     return 0
 

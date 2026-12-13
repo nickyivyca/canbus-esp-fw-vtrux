@@ -798,6 +798,139 @@ class ModePoster(threading.Thread):
             print("  POSTER EXCEPTION (recorded): %s" % self.exc.strip().splitlines()[-1])
 
 
+# --force-on-key (gen-inhibit tester, 2026-12-13): spec 12.4 "force-inhibit", the bench replay on
+# the forceinh image. The gen-inhibit reviewer's order (answer of 2026-12-13): arm INHIBIT before
+# the replay; turn force-inhibit on only after the page reads key_on, and before the slice's first
+# shift_lever_pos 4; record the force request's time and its reply in the run.
+FORCE_ON_DEADLINE_S = None      # replay clock (s); None: no force request
+FORCE_POLL_S = 0.1              # the page read's period while waiting for key_on
+FORCE_PATH = "/gen_inhibit_force?on=1"
+
+
+def page_flag(page, key):
+    """1 or 0 for a page field the firmware writes as true/false or 1/0; None when absent
+    or anything else."""
+    if not isinstance(page, dict) or key not in page:
+        return None
+    v = page[key]
+    if v is True or v == 1 and not isinstance(v, float):
+        return 1
+    if v is False or v == 0 and not isinstance(v, float):
+        return 0
+    return None
+
+
+def force_key_ready(page):
+    """Whether the page reads the key on: key_on 1 and key_fresh 1 (spec 7.1: the two are
+    reported apart; key_on alone could be a last value no longer heard)."""
+    return page_flag(page, "key_on") == 1 and page_flag(page, "key_fresh") == 1
+
+
+def force_pre_reason(page):
+    """Why a --force-on-key run must not start, from the page read before the arm; None
+    when it may. The image must be a forceinh one (the page carries force_inhibit) with
+    force off, so the run's own request is the one that turns it on."""
+    if not isinstance(page, dict):
+        return "no status page before the replay"
+    f = page_flag(page, "force_inhibit")
+    if "force_inhibit" not in page:
+        return "the page has no force_inhibit: not a forceinh image"
+    if f != 0:
+        return ("the page reads force_inhibit %r before the replay; reboot the device so the "
+                "run's own request turns it on" % (page.get("force_inhibit"),))
+    return None
+
+
+def force_args_reason(args):
+    """Why the options cannot run --force-on-key; None when they can (or it is not asked)."""
+    if args.force_on_key is None:
+        return None
+    if args.force_on_key <= 0:
+        return "--force-on-key needs a deadline above 0 s"
+    if args.mode != "inhibit":
+        return "--force-on-key needs --mode inhibit"
+    if args.arm == "both":
+        return "--force-on-key needs one arm (--arm idle or --arm loaded): force stays on after it"
+    if args.arm_after is not None:
+        return "--force-on-key arms before the replay: no --arm-after"
+    if args.post_schedule:
+        return "--force-on-key takes no --post-schedule"
+    return None
+
+
+class ForceOnPoster(threading.Thread):
+    """Reads the page every FORCE_POLL_S from the replay's base. At the first read that shows
+    the key on (force_key_ready), it POSTs FORCE_PATH, if the replay's clock is still before
+    the deadline, and then reads the page once more. Every time is on the replay's clock (s
+    from its base) and taken when the request is sent. Never raises: an exception is kept."""
+
+    def __init__(self, deadline_s, poll_s=FORCE_POLL_S):
+        threading.Thread.__init__(self, daemon=True)
+        self.deadline_s = deadline_s
+        self.poll_s = poll_s
+        self.base = None
+        self.reads = []           # [t_sent, http, key_on, key_fresh, mode, inhibit_live, force_inhibit]
+        self.key_read_s = None    # the read that showed the key on
+        self.post_s = None        # [sent, replied]
+        self.post_http = None
+        self.post_body = None
+        self.after = None         # [t_sent, http, force_inhibit, inhibit_live, mode]
+        self.outcome = None       # "posted", "no key_on before the deadline", "exception"
+        self.exc = None
+
+    def _now(self):
+        return round(time.perf_counter() - self.base, 4)
+
+    def run(self):
+        try:
+            while True:
+                t = self._now()
+                if t >= self.deadline_s:
+                    self.outcome = "no key_on before the deadline"
+                    return
+                st, txt = gi("/gen_inhibit", timeout=2.0)
+                try:
+                    page = json.loads(txt) if st == 200 else None
+                except ValueError:
+                    page = None
+                self.reads.append([t, st] + [page_flag(page, k) for k in ("key_on", "key_fresh")]
+                                  + [page.get(k) if isinstance(page, dict) else None
+                                     for k in ("mode", "inhibit_live", "force_inhibit")])
+                if force_key_ready(page):
+                    self.key_read_s = t
+                    t_send = self._now()
+                    if t_send >= self.deadline_s:
+                        self.outcome = "no key_on before the deadline"
+                        return
+                    st, body = gi(FORCE_PATH, method="POST", timeout=2.0)
+                    self.post_s = [t_send, self._now()]
+                    self.post_http = st
+                    self.post_body = (body or "")[:200]
+                    t_a = self._now()
+                    st_a, txt_a = gi("/gen_inhibit", timeout=2.0)
+                    try:
+                        pa = json.loads(txt_a) if st_a == 200 else None
+                    except ValueError:
+                        pa = None
+                    self.after = [t_a, st_a, page_flag(pa, "force_inhibit"),
+                                  pa.get("inhibit_live") if isinstance(pa, dict) else None,
+                                  pa.get("mode") if isinstance(pa, dict) else None]
+                    self.outcome = "posted"
+                    return
+                time.sleep(max(0.0, self.poll_s - (self._now() - t)))
+        except Exception:
+            import traceback
+            self.exc = traceback.format_exc()
+            self.outcome = "exception"
+            print("  FORCE POSTER EXCEPTION (recorded): %s" % self.exc.strip().splitlines()[-1])
+
+    def fields(self):
+        return {"deadline_s": self.deadline_s, "poll_s": self.poll_s, "path": FORCE_PATH,
+                "outcome": self.outcome, "key_read_s": self.key_read_s, "post_s": self.post_s,
+                "post_http": self.post_http, "post_body": self.post_body, "after": self.after,
+                "reads": self.reads, "exception": self.exc}
+
+
 def page_after_read(base, timeout=6.0):
     """The page read once, right after a raw POST's reply, timed on the replay's clock from the
     request's send: {t_sent, t_answered, http, mode, msgs_to_rx, rx_missed, error}. No other field of
@@ -997,6 +1130,7 @@ def run_arm(name, frames, hammer_on, out, mode=3, flood=False,
         sl_filler.start()
 
     post_index = None
+    force = ForceOnPoster(FORCE_ON_DEADLINE_S) if FORCE_ON_DEADLINE_S is not None else None
     sched = [{"at_s": t, "mode": m, "poster": ModePoster(m), "index": None}
              for t, m in POST_SCHEDULE]
     si = 0
@@ -1008,6 +1142,10 @@ def run_arm(name, frames, hammer_on, out, mode=3, flood=False,
     # device's first frame on the wire needs both (reviewer, 2026-10-14).
     base_epoch = time.time() - (perf() - base)
     for k in range(len(msgs)):
+        if force is not None and k == 0:
+            # --force-on-key: from the replay's base, on its own thread (as ModePoster)
+            force.base = base
+            force.start()
         due = base + offs[k]
         if schedule_due(sched, si, offs[k]):
             sched[si]["index"] = k
@@ -1060,6 +1198,10 @@ def run_arm(name, frames, hammer_on, out, mode=3, flood=False,
                     f = e["poster"].followup
                     print("    follow-up GET: ending %s, first byte %s, %d bytes, http.client %s"
                           % (f["ending"], f["t_first_byte"], f["raw_len"], f["http_client"]["result"]))
+    if force is not None:
+        force.join(timeout=10.0)
+        print("  force-on: %s; key_on read at %s s, POST %s s, HTTP %s, page after %s"
+              % (force.outcome, force.key_read_s, force.post_s, force.post_http, force.after))
     if poster is not None:
         poster.join(timeout=10.0)
         print("  arm: HTTP %s (mode %d), POSTed at replay frame %s, %.3f-%.3f s into the replay"
@@ -1291,6 +1433,7 @@ def run_arm(name, frames, hammer_on, out, mode=3, flood=False,
                            "exception": e["poster"].exc} for e in sched],
         "post_raw_timeout_s": POST_RAW_TIMEOUT,
         "post_chain": POST_CHAIN,
+        "force_on": force.fields() if force is not None else None,
         "base_epoch": base_epoch,
         # the replay's base on the host's perf clock: queue_series times less this are on the
         # replay's clock, as post_s is (F4, 2026-11-27)
@@ -1659,6 +1802,13 @@ def main():
     ap.add_argument("--poll-hz", type=float, default=0.0,
                     help="poll the status page at this rate during an idle arm, recording "
                          "drv.msgs_to_rx each time (0: no polling, the default)")
+    ap.add_argument("--force-on-key", type=float, default=None, metavar="S",
+                    help="spec 12.4 force-inhibit: on a forceinh image with force off, arm INHIBIT "
+                         "before the replay, read the page every %.1f s from the replay's start, "
+                         "and at the first read with key_on and key_fresh POST %s, only if the "
+                         "replay is still before S s (the slice's first shift_lever_pos 4). One "
+                         "arm (--arm idle or loaded), --mode inhibit, no --arm-after."
+                         % (FORCE_POLL_S, FORCE_PATH))
     ap.add_argument("--offset-us", type=int, default=500,
                     help="the offset given to the setter with the mode (recorded)")
     ap.add_argument("--out", default=gi_paths.runs("e4_device_calibration.json"))
@@ -1667,6 +1817,10 @@ def main():
     if args.flood and args.flood_slcan:
         print("--flood and --flood-slcan are mutually exclusive: two fillers "
               "would make the carried load unattributable to either.")
+        return 2
+    why = force_args_reason(args)
+    if why:
+        print("REFUSED: %s (nothing run)" % why)
         return 2
     if args.flood_slcan:
         # the X2's port by its USB IDs (DEVICES-SPEC S1, 2026-11-12); refused before anything opens
@@ -1701,6 +1855,15 @@ def main():
               "port step 4 item 2)")
         return 2
     print("device elf_sha256 %s (from /gen_inhibit)" % device_sha)
+    force_pre = None
+    if args.force_on_key is not None:
+        force_pre = status(timeout=6.0, tries=3)
+        why = force_pre_reason(force_pre)
+        if why:
+            print("REFUSED: %s (nothing run)" % why)
+            return 2
+        print("force-on-key: force_inhibit 0 before the replay; POST %s after key_on, before "
+              "%.3f s" % (FORCE_PATH, args.force_on_key))
 
     global WINDOW_START, CAPTURE
     if args.capture:
@@ -1759,8 +1922,15 @@ def main():
     POLL_HZ = args.poll_hz
     ARM_AFTER_S = args.arm_after
     POST_SCHEDULE = parse_schedule(args.post_schedule)
+    global FORCE_ON_DEADLINE_S
+    FORCE_ON_DEADLINE_S = args.force_on_key
     out = {"when": time.strftime("%Y-%m-%dT%H:%M:%S"),
            "mode": args.mode,
+           "force_on_key_s": args.force_on_key,
+           "force_pre_page": ({k: force_pre.get(k) for k in ("force_inhibit", "mode", "key_on",
+                                                             "key_fresh", "inhibit_live",
+                                                             "abort_latched", "uptime_ms")}
+                              if isinstance(force_pre, dict) else None),
            "offset_us": OFFSET_US,
            "poll_hz": POLL_HZ,
            "arm_after_s": ARM_AFTER_S,
