@@ -13632,6 +13632,38 @@ histogram, host half". Run files: the chain runs in `runs/chain/`, and `runs/pro
     txabort_held (19:20:16). The jammer row `ea762c62044cb5c6` under custody, verify-row
     PASS (19:48:45), for man_jammer. `slcan` (20:15:14) for man_slcan. The end read
     `x2_app`.
+- **Note (tester, 2026-12-12; the gen-inhibit reviewer's item (a) of the jammer bootloader
+  finding): `29cc` ran on the charge interposer's WiCAN jammer test image's bootloader.**
+  - What was at 0x0: 13,632 B, sha256 `383cbe0f...`, byte-identical to
+    `artifacts/wican_test_images/jammer/builds/286fd01b605032ea/bootloader.bin`. The jammer
+    test image's USB load wrote it on 2026-12-08 13:09:49. Every later load left 0x0 as it
+    was until 2026-12-12 21:47:57: OTA loads never write it, and the USB loads wrote only
+    0xd000 and 0x10000. Every load in `29cc` was an OTA load. B27 try 1 read this bootloader
+    at 0x0 after `29cc` ended, and the tester then wrote `7edc49af`'s own at 21:47:57 (the
+    9.1 entry "B27 on the flight code, `7edc49af`").
+  - What it changes: on this bootloader a new image boots in state NEW, not PENDING_VERIFY.
+    B27 try 1 showed it: the `_flt` image's own line read "gate armed" with state NEW, and
+    no rollback came. So after every OTA load in `29cc` the gate saw state NEW and never
+    PENDING_VERIFY. The run's own images log nothing, so `29cc`'s files show no state.
+  - The checks this touches:
+    - **A4** (F4 clause (a), bench half). Its OTA cycles are first boots after an OTA load.
+      Spec 5.1 condition 10 holds such a boot back from live until the gate marks the image
+      valid. In state NEW the image was never pending verify, so that hold was not
+      exercised. The PASS covers what A4 measured (live 1.646 s and 1.639 s after the boot),
+      not condition 10's pending-verify half.
+    - **The runner's eight OTA loads** (`_man`, `_rt`, `_txabort`, `_abortwin`, `_rxq`, the
+      prod image, `_autoarm`, `_man`). "(c) TOOK" is read from the page, which the state
+      does not change. The gate marked none of them valid, and none could roll back.
+    - **upload_cut C1r and C1.** "Booted the image it ran before" comes from the cut upload,
+      which never changes the boot slot, so it does not rest on the gate. The upload after
+      each cut booted in state NEW.
+    - **Every other check after an OTA load**, the `_autoarm` checks (A1, A1r, A2, A3, B)
+      among them, ran with the image in state NEW where it would have been VALID after its
+      first boot. Condition 10 asks only for "not pending verify", which both states meet.
+    - **B27** was the declared NOT-RUN.
+  - The auto-arm group and C1r and C1 were run again on the project bootloader: the entry "The
+    auto-arm group and upload_cut on `7edc49af`, on the project bootloader" below (user, Q73
+    (b)).
 
 **Passes** (`29cc`)
 - **B1 (3.2): PASS,** 20 of 20 refused and counted.
@@ -13758,6 +13790,96 @@ collect` over the run folder; `upload_cut/CEIL/decide_ceiling.json` and
   (the histogram restarts at each arm), `max_us` 1315 in bucket 5. Recorded, not judged.
 - The PASSIVE pages: 121 of the 131 are DECIDE's own; 10 come from other checks.
 - `measure records 1`: DECIDE's record, its verdict PASS.
+
+**The auto-arm group and upload_cut on `7edc49af`, on the project bootloader -- tester,
+2026-12-12, madhouse-debian, the powerless-USB bench. Result: PASS. Bench run `915f`: A1, A1r,
+A2, A3, B, A4, C1r and C1 PASS.**
+The gen-inhibit reviewer's rerun after the user's ruling (b) on Q73 (2026-12-12): `29cc` ran on
+the charge interposer's WiCAN jammer test image's bootloader (the note under the entry "The full
+run on `7edc49af`"). These checks must pass on the project bootloader before the phase 1 night.
+They are the auto-arm group (A1, A1r, A2, A3, B, A4) and upload_cut's C1r and C1, not CEIL. A4
+now also reads the boot state over USB after each OTA cycle (the reviewer's answer of
+2026-12-12: options (1) and (2)). Run files: `runs/chain/`.
+- **Code.** The images of the 12.3 entry "The prod build on `7edc49af`": `_autoarm`
+  `f29fd2d3...` (code hash `d5d04821`), `_man` `96bef738...` (the prod image), and `_rt`
+  `02594203...` for upload_cut's "other" upload. The run record reads `gi_images` and
+  `gi_prod_dir` at `7edc49af`, clean.
+- **The bootloader at 0x0.** The project bootloader, 19,088 B, sha256 `a2a167d2...`, from
+  `7edc49af`'s prod build (`gi_prod_dir`'s `bootloader/bootloader.bin`). The tester wrote it at
+  2026-12-12 21:47:57 (the 9.1 entry "B27 on the flight code, `7edc49af`"). It is also the
+  `wican_v3` board's `bootloader.bin` at shared/main tag `2026.12.12` (shared/boards B8). The
+  run's start hook read it over USB before it read the page: `wican_boot.py check`, "the
+  bootloader at 0x0 is the build's (19088 B, sha256 a2a167d2)", before `match`, exit 0
+  (`_bench/on_start/wican_boot_start_20261212T225009.json`).
+- **Harness.** `gi_tools` is the detached worktree `gen-inhibit-tester-tools-0c658aec`, at
+  `gen-inhibit/tester/bootloader-gate-2026.12.12` `0c658aec`, clean, with its pinned can-tools
+  `400eaaa7` and canre `ffbe0291` installed. `0c658aec` adds the start hook's bootloader check
+  and A4's otadata read. Settings `chain_settings_madhouse-debian.json` as for `29cc`, but
+  `gi_tools` and `gi_checks_clone` at the `0c658aec` worktree. The shared core is the checkout
+  of shared/bench tag `2026.12.04.2` (commit `8fdfe23f`).
+- **A first start that stopped (`0c17`).** `gen-inhibit-bench_20261212T224316_0c17`
+  (22:43:16-22:49:33) was started without `gi_core_pin.py` and without the interposer code on
+  `PYTHONPATH`, the tester's error. The X2's identify could not import its module
+  (`ModuleNotFoundError`), so the runner stopped the bench before any check: all 8 NOT-RUN. Its
+  start hook's bootloader check read `match` too. It loaded `_autoarm` (22:46:20) and, at its
+  end, `_man` again (22:49:22).
+- **Bench run:** `gen-inhibit-bench_20261212T225007_915f` (2026-12-12 22:50:07-23:54:57),
+  `--check 'autoarm/*' --check upload_cut/C1r --check upload_cut/C1`, paired with the emulated
+  run `de6b` (the run record's `requires_met`). The lock was taken by `bench_lock.py wait` and
+  handed to the runner by `--from-hold`. Its 3 placement events read bench.slice. The 8
+  `wallclock-others` events name no other wall-clock test and no process. The runner's exit code
+  is 0.
+- **Boards.** WiCAN: the start hook found `wican_man`, mode 0, not latched. `_autoarm` loaded by
+  OTA, "(c) TOOK" on attempt 1 (22:53:04). `_man` loaded for upload_cut, after a power cycle by
+  the supply (off 2.0 s), "(c) TOOK" on attempt 1 (23:47:50). The end hook found `wican_man`,
+  mode 0, not latched. X2: `x2_app` `756d6714` all through, not flashed. Power: 12 V on OBD pin
+  16 from the bench supply (12.00 V, 0.200 A limit), under the supply service.
+
+**Passes** (`915f`)
+- **A1 (power-on by the supply, 5 cycles): PASS,** OUT1 to boot 0.398-0.399 s, OUT1 to live
+  2.052-2.055 s, boot to live 1.654-1.657 s.
+- **A1r (`/system_reboot`, 5 cycles): PASS,** POST to boot 2.303-2.366 s, boot to live
+  1.626-1.708 s, reset reason SW.
+- **A2 (3 cycles): PASS,** live 0.993-0.994 s after condition 2 on the wire.
+- **A3 (the restart timed to a key-on, offsets -3 to 9 s, 2 tries each): PASS,** live at offsets
+  -3 to 3 s, key-on to live 1.602-5.654 s; never live at 6, 7 and 9 s, as specified (no
+  gate-open span over 1.0 s after the boot and the wake guard).
+- **B (condition 5, 2 cycles): PASS,** armed after the restart, never live, 0 device `0x051`.
+- **A4 (F4 clause (a), bench half): PASS.**
+  - OTA cycles (the first boot after an OTA load): live 1.651 s and 1.634 s after the boot.
+  - The boot state over USB after each OTA cycle (`wican_boot.py otadata`, judged): the running
+    entry reads VALID. Cycle 1: sector 1, seq 6, slot `ota_1` (the other entry seq 5, VALID;
+    `A4_otadata_cycle1_20261212T233813.json`). Cycle 3: sector 0, seq 7, slot `ota_0` (the
+    other entry seq 6, VALID; `A4_otadata_cycle3_20261212T234253.json`). The start hook's read
+    shows the project bootloader at 0x0, under which an OTA load boots PENDING_VERIFY (shared/boards
+    B8). With these reads, that shows the image booted PENDING_VERIFY and the gate marked it
+    valid, with no rollback.
+  - Recorded, not judged: `diag_arm_block` on every `0x7F8` on the witness from the boot to
+    live (`A4_summary.json`, `arm_block_on_wire`): one frame in each OTA cycle, 9
+    (`no_soc_valid`), 0.744 s and 0.734 s after the boot. This is the same as `29cc` (9 at 0.73
+    s, live at 1.64 s). arm_block 17 before the mark is the host row's (spec 12.4, "The boot's
+    flash writes come before going live", Q46): on the bench, condition 2 also fails then, and
+    9 is the code given. This entry does not judge the order of the mark and live.
+  - No page read came before live: the first read after the OTA boots was at uptime 5.6 s and
+    6.7 s, and read live. `arm_block_page` in `A4_summary.json` holds the cycle's first 20 reads that were
+    not live, and here they all come after the replay's end (the bus-lost trip, latched). It is
+    not the "reads before live" that the harness's README names. That is a harness fault in a
+    recorded field; it changes no verdict.
+  - Reboot cycles: POST to boot 2.292 s and 2.283 s, reset reason SW, still `f29fd2d3`.
+- **upload_cut: C1r and C1 PASS** (spec 12.4 row 27, "a power cut during an OTA upload").
+  - C1r: the child killed at 565,701 and 564,609 of 1,119,522 bytes ACKed, then
+    `/system_reboot`. The device booted the image it ran before (`96bef738...`, reset reason
+    SW) 8.8 s and 8.7 s later. The next `_rt` and `_man` uploads each booted the uploaded image.
+  - C1: the power cut at 280,584 (`--at 0.25`) and 841,096 (`--at 0.75`) of 1,119,522 bytes
+    ACKed, 3.0 s off. Each time the new boot came 6.4 s after the power-on, reset reason
+    POWERON, on the image it ran before. The next `_rt` and `_man` uploads each booted the
+    uploaded image.
+  - Recorded, not judged: every upload's reply, `HTTP/1.1 303 See Other`; the longest ACK
+    stall 0.403-1.428 s (limit 2.0 s).
+- Over the whole run (`resource-log window 2026-12-12T22:50:07 2026-12-12T23:54:57`, read
+  2026-12-12 23:56): bench.slice 0.3 cores on average, 1.0 at most; CPU pressure (some) 0.3 %, 1.0 % at
+  most; no memory or IO pressure in the slice; longest logger gap 5.0 s. No check failed on
+  timing, so no check needed triage.
 
 ## 13 Known not to be implemented
 
