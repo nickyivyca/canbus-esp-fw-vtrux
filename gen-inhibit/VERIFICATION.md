@@ -10373,6 +10373,67 @@ by hand under a hand take of the bench lock, in bench.slice.
   per-arm table, the drivers and the pre-step outputs; the record
   `x2_jam_busoff-rearm_20261117T000852.json` and its witness file).
 
+**The X2 images on the X2 board's bootloader -- tester, 2026-12-13
+04:50-04:53, madhouse-debian. Result: PASS, 3 of 3 images.** Requirements:
+shared/boards B8 ("Every image for that board runs on it, products and test
+images alike"), and x2_test_images T10 (identity, with the X2's bootloader
+in place of the row's at `0x0`) and T11 (a load writes the X2's bootloader
+at `0x0`; "Each image runs on it"; both as amended 2026-12-12). The gen-inhibit reviewer's bootloader
+item 4 (2026-12-12): a bench check that gen-inhibit's X2 images boot on the
+X2 board's bootloader. The check, the pin and the run are gen-inhibit harness
+(the reviewer, 2026-12-13).
+- **The bootloader.** The X2 board's `bootloader.bin` in shared/boards at
+  tag `2026.12.13` (`4f29394a`), 19,808 bytes, sha256
+  `4240e70ccd5e3aaa0a301298379488fe0796c306cd0b44149fb30439f5fe57bb`.
+  `x2_flash_custody.py` (`X2_BOOT`) reads it from git's objects at that
+  commit and checks the pin before any write.
+- **The images.**
+  - `x2_jammer`: the jammer's ESP-IDF archive row `ea762c62044cb5c6`, variant
+    `jammer`, written by `flash-jammer --no-dump --row` and checked by
+    `verify-row`.
+  - `x2_slcan` and `x2_app`: the X2 pin `36edf3e55552`
+    (`gen-inhibit/tools/x2_pin.json`), written by `flash-pin --no-dump` and
+    checked by `verify-pin`.
+  - Each write puts the X2's bootloader at 0x0 in place of the image's own
+    (for the pin, the PlatformIO build's `e9d6ccf4...`), with
+    `--flash_mode keep --flash_freq keep --flash_size keep`.
+- **The check.** `gen-inhibit/tools/bench/x2_boot_check.py` at `c8c7b68e`
+  (merged as gen-inhibit/main `cb6d5fb9`), from the clean worktree
+  `gen-inhibit-tester-tools-c8c7b68e`, in bench.slice, under a hand take of
+  the bench lock (04:50:36 to 04:53:44). For each image in turn it loads the
+  image, verifies it, then resets the board and reads its identity with the
+  interposer's `bench_identify`. The identity must be the expected one. Its
+  test: `test_x2_boot_check.py` 41 ok; mutants 20 of 20 killed by a check,
+  the control passing.
+- **Results** (run `x2_boot_check_20261213T045040`):
+
+  | Image | Load | Verify (0x0 = `4240e70c`) | Identity read after the reset | Result |
+  |---|---|---|---|---|
+  | `x2_jammer` | FLASHED 04:50:40 | `verify-row` PASS | `jammer:banner` | PASS |
+  | `x2_slcan` | FLASHED 04:51:55 | `verify-pin` PASS | `slcan:V0101:NF001` | PASS |
+  | `x2_app` | FLASHED 04:52:40 | `verify-pin` PASS | `756d6714` | PASS |
+
+  Each verify record names the X2's bootloader, sha256 `4240e70c...`, at
+  0x0.
+- **The first run, `x2_boot_check_20261213T043616` (04:36): ERROR, a harness
+  fault.** All three images loaded and verified as above. Identify did not
+  run: `bench_identify` did not import, because the check did not put
+  `settings.interposer_code` on its import path. `c8c7b68e` puts it there,
+  and the check refuses before any board command when `bench_identify` does
+  not import from that folder.
+- **Not covered.** The PlatformIO jammer (`a89ece8c`, `flash-jammer
+  --build`) was not run on this bootloader. Up to `cb6d5fb9`, `--build`
+  wrote the build's own bootloader at 0x0, against T11. From this entry's
+  commit it writes the X2's bootloader at 0x0 with the keep options, as
+  `--row` does (`test_x2_flash_custody.py` and its mutants). No bench run
+  shows that the PlatformIO jammer boots on it.
+- **Conditions.** The X2 was on `x2_app` on this bootloader at the start
+  (the first run's last load) and at the end. The WiCAN was not touched.
+- **Run files:** `runs/x2_boot_check_20261213T045040/`: the record
+  `x2_boot_check_20261213T045040.json` and one folder per image with its
+  load and verify records. The first run is in
+  `runs/x2_boot_check_20261213T043616/`.
+
 **Bench incident: the bench guard's can-fail ran real `canctl` with no lock held
 -- tester, 2026-11-19, found in the short bench check. Harness defect, fixed in
 `3f656785`.** No spec section's result rests on it. It is recorded here because it

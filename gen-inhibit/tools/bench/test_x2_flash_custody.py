@@ -659,10 +659,30 @@ def row_cases():
                             "files": names, "flash_offsets": {"bootloader": "0x0", "partitions": "0x8000",
                                                               "boot_app0": "0xe000", "app": "0x10000"}}], fh)
             rec = flash(None, variant=None, build=md5)
-            check("--build: the PlatformIO row by md5, FLASHED, its four files",
-                  rec.get("verdict") == "FLASHED" and len(calls) == 1
-                  and list(calls[0][1::2]) == ["0x0", "0x8000", "0xe000", "0x10000"]
+            want = [("write_flash", "--flash_mode", "keep", "--flash_freq", "keep", "--flash_size", "keep",
+                     "0x0", boot, "0x8000", os.path.join(bdir, "partitions.bin"),
+                     "0xe000", os.path.join(bdir, "boot_app0.bin"), "0x10000", os.path.join(bdir, "j.bin"))]
+            check("--build: the PlatformIO row by md5, FLASHED, the X2's bootloader at 0x0 and the row's other "
+                  "three files at their offsets, the header kept (as --row; x2_test_images T11, 2026-12-13)",
+                  rec.get("verdict") == "FLASHED" and calls == want
                   and (rec.get("jammer") or {}).get("app_md5") == md5, (rec, calls))
+            jb = (rec.get("jammer") or {}).get("bootloader") or {}
+            check("--build: the record names the board's bootloader and the row's, not written",
+                  jb.get("board") == "x2" and jb.get("sha256") == X2_BOOT_SHA
+                  and jb.get("row_file") == "bootloader.bin" and jb.get("row_file_used") is False
+                  and not any(os.path.join(bdir, "bootloader.bin") in c for c in calls), jb)
+            C.X2_BOOT["sha256"] = "0" * 64
+            rec = flash(None, variant=None, build=md5)
+            check("--build: the X2's bootloader not matching its pin: REFUSED, nothing written",
+                  rec.get("verdict") == "REFUSED" and "sha256" in rec.get("why", "") and not calls, (rec, calls))
+            C.X2_BOOT.update(saved[4])
+            with open(os.path.join(C.JAMMER, "builds", "manifest.json"), "w", encoding="ascii") as fh:
+                json.dump([{"progname": "j", "app_md5": md5, "elf_sha256": OTHER, "dir": "builds/" + md5,
+                            "files": names, "flash_offsets": {"bootloader": "0x1000", "partitions": "0x8000",
+                                                              "boot_app0": "0xe000", "app": "0x10000"}}], fh)
+            rec = flash(None, variant=None, build=md5)
+            check("--build: a row whose bootloader is not at 0x0: REFUSED, nothing written",
+                  rec.get("verdict") == "REFUSED" and "not 0x0" in rec.get("why", "") and not calls, (rec, calls))
     finally:
         C.esptool, C.X2IMG, C.JAMMER, C.RUNS = saved[:4]
         C.X2_BOOT.clear()
