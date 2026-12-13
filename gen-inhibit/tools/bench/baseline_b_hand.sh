@@ -8,7 +8,10 @@
 #   GI_PW_IMAGE="image e3d9437 _man (md5 95977df0, elf 25f50ac0)" GI_WICAN_POWER=<how the WiCAN is powered> \
 #   [GI_OUT=<dir>] \
 #   bash baseline_b_hand.sh <step> ...
-#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A1r A2 A3 B
+#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A1r A2 A3 B DECIDE
+#
+# DECIDE (2026-12-12) is decide_ceiling.py measure, part (a) of the run's decide ceiling (spec
+# 12.4 "the decide histogram"): INHIBIT then PASSIVE on the replay, GI_DECIDE_S (600) s each.
 #
 # A1, A2, A3 and B (2026-11-30, the auto-arm supply batch) are autoarm_supply_cases.py --case
 # <step>, on the auto-arm image, each cycle's records and <step>_summary.json in $D. It has no
@@ -166,6 +169,12 @@ for s in "$@"; do
           # ruled Q45): stored 250K, silent, APStation; hotspot up, 500 kbit/s normal, listen-only OBSERVE; restored
       $PY -B $A/bus_settings_bench.py --out "$D" > "$D/B29_bus_settings_bench.txt" 2>&1; B29_RC=$?; echo "B29 exit $B29_RC"
       red "$D/B29_bus_settings_bench.txt" ;;
+    DECIDE)   # spec 12.4 "the decide histogram", bench half (2026-12-12, user, Q68; the gen-inhibit reviewer's
+              # ruling (c)): INHIBIT then PASSIVE on the replay, 10 min each, the page read every 5 s; part (a)
+              # of the run's decide ceiling. decide_ceiling.py measure, judged on its exit
+      $PY -B $A/decide_ceiling.py measure --out "$D" --seconds "${GI_DECIDE_S:-600}" \
+        > "$D/DECIDE_decide_ceiling.txt" 2>&1; DECIDE_RC=$?; echo "DECIDE exit $DECIDE_RC"
+      red "$D/DECIDE_decide_ceiling.txt" ;;
     A1|A1r|A2|A3|B)   # autoarm_supply_cases.py (2026-11-30; A1r 2026-12-01): the auto-arm image's power cases; no judge, its exit is the script's
       $PY -B $A/autoarm_supply_cases.py --case "$s" --power "$PW_APP" --out-dir "$D" \
         > "$D/${s}_autoarm_supply_cases.txt" 2>&1; rc=$?; echo "$s exit $rc"
@@ -192,5 +201,6 @@ echo "== $(date +%H:%M:%S) done"
 [ "${F5_RC:-0}" -eq 0 ] || { echo "F5 exited $F5_RC"; exit "$F5_RC"; }
 [ "${B28_RC:-0}" -eq 0 ] || { echo "B28 exited $B28_RC"; exit "$B28_RC"; }
 [ "${B29_RC:-0}" -eq 0 ] || { echo "B29 exited $B29_RC"; exit "$B29_RC"; }
+[ "${DECIDE_RC:-0}" -eq 0 ] || { echo "DECIDE exited $DECIDE_RC"; exit "$DECIDE_RC"; }
 [ "$CUT_FAILED" -eq 0 ] || { echo "$CUT_FAILED upload cut run(s) exited non-zero"; exit 1; }
 [ "${CASE_RC:-0}" -eq 0 ] || { echo "an auto-arm supply case exited $CASE_RC"; exit "$CASE_RC"; }

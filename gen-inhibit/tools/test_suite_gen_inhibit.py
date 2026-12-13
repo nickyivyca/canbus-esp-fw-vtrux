@@ -500,8 +500,8 @@ def test_suites(settings, shas):
                                 and " autoarm " in c.env.get("GI_PW_IMAGE", "") for i, c in aac.items()),
           {i: (c.argv[2:], c.supply, c.env.get("GI_PW_IMAGE")) for i, c in aac.items()})
     c1 = [c for gg in uc for c in gg.checks if c.id == "C1"]
-    check("bench: C1 follows C1r in upload_cut: the C1 step, no prod folder, supply cycles, its 4 records",
-          uc and [c.id for c in uc[0].checks] == ["C1r", "C1"] and c1 and c1[0].argv[2:] == ["C1"]
+    check("bench: C1 follows C1r in upload_cut (then CEIL): the C1 step, no prod folder, supply cycles, its 4 records",
+          uc and [c.id for c in uc[0].checks] == ["C1r", "C1", "CEIL"] and c1 and c1[0].argv[2:] == ["C1"]
           and "GI_PROD_DIR" not in c1[0].env and c1[0].supply == "cycles"
           and sorted(o for o in c1[0].outputs if o.startswith("C1_")) == sorted(
               "C1_upload_cut_powercut_at%s_run%d.%s" % (at, n, x) for at, n in (("0.25", 1), ("0.75", 2))
@@ -522,6 +522,20 @@ def test_suites(settings, shas):
           len(b29) == 1 and b29[0].argv[2:] == ["B29"] and b29[0].judge.__name__ == "exit_code_judge"
           and "B29_bus_settings_bench.txt" in b29[0].outputs
           and any(c is b29[0] for g in bench.groups if g.name == "man_app" for c in g.checks), b29)
+    # DECIDE and CEIL (spec 12.4 "The decide histogram", bench half; 2026-12-12, the gen-inhibit reviewer's
+    # ruling (c)): (a) a check in man_app; the ceiling, the last check of the run, over the whole run folder
+    dec = [c for g in bench.groups for c in g.checks if c.id == "DECIDE"]
+    check("bench: DECIDE is in man_app: baseline_b_hand.sh DECIDE, judged on its exit, its output declared",
+          len(dec) == 1 and dec[0].argv[1].endswith("/baseline_b_hand.sh") and dec[0].argv[2:] == ["DECIDE"]
+          and dec[0].judge.__name__ == "exit_code_judge" and "DECIDE_decide_ceiling.txt" in dec[0].outputs
+          and any(c is dec[0] for g in bench.groups if g.name == "man_app" for c in g.checks), dec)
+    ceil = [c for g in bench.groups for c in g.checks if c.id == "CEIL"]
+    check("bench: CEIL is the run's last check: baseline_b_desk.sh DECIDEceil over {run_dir} itself, light, judged "
+          "on its exit, decide_ceiling.json declared",
+          len(ceil) == 1 and ceil[0] is bench.groups[-1].checks[-1] and ceil[0].argv[1].endswith("/baseline_b_desk.sh")
+          and ceil[0].argv[2:] == ["DECIDEceil", "{run_dir}"] and ceil[0].cls == "light"
+          and ceil[0].judge.__name__ == "exit_code_judge" and "decide_ceiling.json" in ceil[0].outputs,
+          ceil and (ceil[0].argv, ceil[0].cls))
     b21 = [c for g in bench.groups for c in g.checks if c.id == "B21"]
     check("bench: B21's image is the man variant's, {gi_images}/build/man/<its file>",
           b21 and b21[0].argv[2] == "{gi_images}/build/man/wican-fw_obd_t.bin", b21 and b21[0].argv)

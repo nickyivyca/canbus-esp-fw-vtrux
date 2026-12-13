@@ -67,6 +67,13 @@ MUTANTS = [   # (name, step, old, new)
     ("F4: exit 0 with a record counted out", "F4", '[ "$rc" -eq 0 ] || exit 1 ;;', 'true ;;'),
     ("F4: no input is analysed anyway", "F4",
      '_*_arm[0-9].json; need "$@"', '_*_arm[0-9].json'),
+    # DECIDEceil (2026-12-12)
+    ("DECIDEceil: writes its text with no DECIDE record", "DECIDEceil",
+     '    echo "$o"; [ "$rc" -ne 2 ] || exit 2           # no DECIDE record: nothing written\n', '    echo "$o"\n'),
+    ("DECIDEceil: exit 0 whatever the tool said", "DECIDEceil",
+     'printf \'%s\\n\' "$o" > "$D/decide_ceiling.txt"; exit $rc ;;', 'printf \'%s\\n\' "$o" > "$D/decide_ceiling.txt"; exit 0 ;;'),
+    ("DECIDEceil: the run's man_app only", "DECIDEceil",
+     'collect "$1" --out "$D"', 'collect "$1/man_app" --out "$D"'),
     ("B24: B3's arms left out", "B24",
      'set -- "$app"/B2_e4_presence_*_${C}_x2app.json "$b3"/B3_e4_golive_*_${C}_*.json; need "$@"',
      'set -- "$app"/B2_e4_presence_*_${C}_x2app.json; need "$@"'),
