@@ -90,8 +90,12 @@ AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one
 # --decide's; E9-E13, with boot_sha256 at gen-inhibit/main 8adf6e80, are the page's: --bootsha's from
 # 2026-12-13, and the bench row's other bootloader before that). A listed name missing from the
 # table is an error; every other E mutant is named in the output as not run here.
+# E25-E27 (2026-12-13, the implementor's trip 6 window fix 229986e8, f6c2b58d; spec 7 "any 10 ...
+# wherever they fall"): the verdict on the newest 10 only, a scan of the 16-entry ring, the burst
+# kept at a key-on. A table without them (before that fix) is an error, nothing run.
 TRIP6_IMPL = ("E1_window_chained", "E2_no_first_frame_gate", "E3_gate_kept_at_start", "E4_error_before_frame",
-              "E5_window_strict", "E6_raw_count_to_core", "E7_ctr_jump_after_stale")
+              "E5_window_strict", "E6_raw_count_to_core", "E7_ctr_jump_after_stale",
+              "E25_trip6_newest_ten_only", "E26_trip6_ring_scan", "E27_trip6_burst_kept_at_key_on")
 TRIP6_TESTER_MUT = {
     "X6_page_bus_error_events": ("firmware/main/gen_inhibit.c", [(
         "(unsigned long)(info->bus_errors - at->bus_errors),", "(unsigned long)errev_since_install(),")]),

@@ -44,7 +44,7 @@ WHAT IS JUDGED, per spec 7 trip 6 and spec 11, from the interrupt times the case
   events     an event starts at an interrupt; every interrupt within W (200 us,
              inclusive) of that start joins it (7, Q64, Q65); interrupts before the
              first frame received after the arm are not recorded (7, Q58); a key-on
-             clears the history (7, 7.1); the history holds 16 (11)
+             clears the history (7, 7.1)
   err_n      events in the 10 s before the read, at most 16 (11)
   err_age_ms null with no event since the key-on, else the newest event's age: the
              device records an event at the next worker pass, so the page may read up
@@ -335,11 +335,12 @@ class Model:
         self.keyons = sorted(keyons)
 
     def hist(self, t):
-        """Events recorded by t, after the last key-on at or before t, the newest RING."""
+        """Events recorded by t, after the last key-on at or before t. Spec 7's burst test
+        takes any 10 "wherever they fall in time", so it is not limited to the 16 that
+        err_n can count (spec 11); err_n caps its own count."""
         ons = [k for k in self.keyons if k <= t]
         since = ons[-1] if ons else None
-        h = [e for e in self.ev if e[0] <= t and (since is None or e[0] >= since)]
-        return h[-RING:]
+        return [e for e in self.ev if e[0] <= t and (since is None or e[0] >= since)]
 
     def ambiguous(self, t):
         """True when t lies within EDGE_US of an edge of the tests below."""
@@ -570,8 +571,12 @@ def env_for_build():
 # kept across a driver start), E4 (an interrupt carrying a frame and an error), E5 (W
 # strict) and E7 (ctr_bad) are not reached: no case puts interrupts 200 us apart, starts
 # the driver twice or raises such an interrupt, and none reads ctr_bad; trip6ev_test.c
-# catches them.
-NIGHT1_IMPL = ("E2_no_first_frame_gate", "E6_raw_count_to_core")
+# catches them. From the implementor's trip 6 window fix (229986e8, 2026-12-13), E25 (the
+# verdict on the newest 10 only: norm-wide's finding); E26 (a ring scan) and E27 (the burst
+# kept at a key-on) are not reached: no case has a burst leave the newest 16 while it is
+# recent, or a burst before a key-on; trip6ev_test.c and the implementor's shim cases
+# catch them.
+NIGHT1_IMPL = ("E2_no_first_frame_gate", "E6_raw_count_to_core", "E25_trip6_newest_ten_only")
 NIGHT1_FROM_TRIP6 = ("X7_w_100ms", "X8_w_1ms")
 # The tester's own (2026-12-13, against a4e4d3d4's gen_inhibit_core.c): what the cases add.
 NIGHT1_TESTER_MUT = {
@@ -693,6 +698,9 @@ def selftest():
     # (norm-wide's shape: 11 events in 3 ms, then 5.3, 7.85, 8.6 and 11.45 s after them)
     m = Model(spread([(3000, 11)], 270) + [5300000, 7850000, 8600000, 11450000], 0, 0, [])
     check("a later event keeps the burst", (m.burst(11400000), m.burst(12160000)), (True, True))
+    # ... and so do 7 more after it: the burst's oldest is no longer among the newest 16
+    m = Model([i * 10000 for i in range(10)] + [S + i * 100000 for i in range(7)], 0, 0, [])
+    check("a burst older than the newest 16 still counts", (len(m.hist(3 * S)), m.burst(3 * S)), (17, True))
     # the judge on made-up outputs
     case = dict(name="w3-post-wide", kind="w3", side="post", spread="wide", arm=390000,
                 irqs=spread([(404000, 10)], 270), drop=None, end=25 * S, base=None)
