@@ -68,6 +68,17 @@
  *                   at the go-live check, never live (spec 7: "Each time the arm gate
  *                   passes, trip 6 is checked first").
  *   ev_anyten_ctl   the control: the same without E11: trip 6 at the go-live check.
+ *   ev_ring_page, ev_ring_gate  (the gen-inhibit reviewer, 2026-12-13, at gen-inhibit/main
+ *                   dd6ff103: a burst that outlives the ring) as ev_anyten_page and
+ *                   ev_anyten_gate, with E11-E17 at t0 + 10.5 .. 11.1 s, 0.1 s apart: after
+ *                   E17 the history's 16 (spec 11) hold E2-E17, E1 has left, and every run
+ *                   of 10 from E2 on spans 10.4 s; E1-E10 still qualify (spec 7, "wherever
+ *                   they fall in time"). The contactors close at t0 + 11.3 s.
+ *   ev_burst_keyon  INHIBIT, gate held: 10 events 0.1 s apart (a qualifying burst), the
+ *                   key off for 0.3 s, then on, then the contactors close: err_burst 0 and
+ *                   err_n 0 after the key-on, live, no trip 6 (spec 7: "Only a key-on
+ *                   clears the error history"; 7.1). The implementor's E27 (the burst kept
+ *                   at a key-on) survived every other case.
  *
  * One line per verdict: RESULT <case> <req> PASS|NOT-AS-SPECIFIED|VOID <detail>.
  * Exit 0 only when every line is PASS.
@@ -169,6 +180,8 @@ static const uint8_t VCM[6]    = { 0x08, 0x00, 0x80, 0xFF, 0x7F, 0x00 };
 
 static const uint8_t CONT_OPEN[8] = { 0 };   /* bcm_mainc_stat 0: not 11 or 12 (spec 7 cond. 2) */
 static const uint8_t *g_cont = CONT;
+static const uint8_t KEY_OFF[8] = { 0x00 };   /* 0x592 B0 bit 4 clear: the key reads off (7.1) */
+static const uint8_t *g_key = KEY_ON;
 
 static uint8_t g_ctr;
 
@@ -189,7 +202,7 @@ static void vcm(int64_t us)
 
 static void round_of(int64_t us_each, bool with_051)
 {
-    feed(0x592, KEY_ON, 8, us_each);
+    feed(0x592, g_key, 8, us_each);
     feed(0x440, g_cont, 8, us_each);
     feed(0x411, SOC, 8, us_each);
     feed(0x617, FLT, 8, us_each);
@@ -594,13 +607,25 @@ static void traffic_to(int64_t t)
 
 static bool burst_flag(void) { return strstr(page(), "\"err_burst\":true") != NULL; }
 
-/* kind: 0 the page case (PASSIVE, gate held), 1 the gate case, 2 its control (no E11). */
+/* The events after E10, in ms from t0. E11 alone (the newest 10 widened), none (the
+ * control), or E11-E17 (the burst outlives the ring: after E17 the ring of 16 holds
+ * E2-E17). For each k, E(k+9) - E(k) is 10.4 s from E2 on, so no other run of 10
+ * qualifies. */
+static const int64_t TAIL_E11[]  = { 10500 };
+static const int64_t TAIL_RING[] = { 10500, 10600, 10700, 10800, 10900, 11000, 11100 };
+
+/* kind: 0 the page case (PASSIVE, gate held), 1 the gate case, 2 its control (no E11),
+ * 3 the ring page case, 4 the ring gate case. */
 static void ev_anyten(const char *cs, int kind)
 {
     char d[320];
+    const int64_t *tail = kind == 2 ? NULL : (kind >= 3 ? TAIL_RING : TAIL_E11);
+    const int n_tail = kind == 2 ? 0 : (kind >= 3 ? (int)(sizeof TAIL_RING / sizeof TAIL_RING[0]) : 1);
+    const int64_t last_ms = n_tail ? tail[n_tail - 1] : 10500;
+    const bool page_case = kind == 0 || kind == 3;
     setup();
     g_cont = CONT_OPEN;
-    gen_inhibit_set_mode(kind == 0 ? GEN_INHIBIT_PASSIVE : GEN_INHIBIT_INHIBIT, 500);
+    gen_inhibit_set_mode(page_case ? GEN_INHIBIT_PASSIVE : GEN_INHIBIT_INHIBIT, 500);
     ft_run(1000);
     traffic(2 * GO_LIVE_US);           /* past spec 6.2's wake guard, the gate held on 0x440 */
     if (is_live(page()) || err_n() != 0 || trip6())
@@ -629,22 +654,24 @@ static void ev_anyten(const char *cs, int kind)
         teardown();
         return;
     }
-    if (kind != 2)
+    for (int i = 0; i < n_tail; i++)
     {
-        traffic_to(t0 + 10500 * MS);
-        ft_err_irq_at(ft_now());       /* E11: the newest 10 (E2-E11) span 10.4 s */
+        traffic_to(t0 + tail[i] * MS);
+        ft_err_irq_at(ft_now());       /* E11 on: every later run of 10 spans 10.4 s */
     }
-    traffic_to(t0 + 10600 * MS);
+    traffic_to(t0 + (last_ms + 100) * MS);
     const bool b11 = burst_flag();
-    if (kind == 0)
+    const char *what = kind >= 3 ? "after E17 (E1 has left the ring of 16)" : "after E11";
+    if (page_case)
     {
         traffic_to(t0 + 19000 * MS);
         const bool b19 = burst_flag();
         traffic_to(t0 + 20000 * MS);
         const bool b20 = burst_flag();
-        snprintf(d, sizeof d, "err_burst after E10 %d, after E11 %d, at t0 + 19.0 s %d (want 1 each: E1-E10 within "
-                 "9.5 s, newest under 10 s old); at t0 + 20.0 s %d (want 0: E10 10.5 s old)", b10, b11, b19, b20);
-        judge(cs, "any_ten_on_page", b10 && b11 && b19 && !b20, d);
+        snprintf(d, sizeof d, "err_burst after E10 %d, %s %d, at t0 + 19.0 s %d (want 1 each: E1-E10 within "
+                 "9.5 s, newest under 10 s old); at t0 + 20.0 s %d (want 0: E10 10.5 s old)", b10, what, b11, b19,
+                 b20);
+        judge(cs, kind == 3 ? "outlives_ring_on_page" : "any_ten_on_page", b10 && b11 && b19 && !b20, d);
         g_cont = CONT;
         teardown();
         return;
@@ -656,7 +683,7 @@ static void ev_anyten(const char *cs, int kind)
         teardown();
         return;
     }
-    traffic_to(t0 + 10700 * MS);
+    traffic_to(t0 + (last_ms + 200) * MS);
     g_cont = CONT;                     /* the contactors close: the gate can pass */
     const int64_t rel = ft_now();
     int64_t live = -1, latched = -1;
@@ -668,12 +695,72 @@ static void ev_anyten(const char *cs, int kind)
     }
     traffic(100 * MS);
     const bool ever_live = live >= 0 || is_live(page());
-    snprintf(d, sizeof d, "%s; the contactors close at t0 + 10.7 s: %s, trip 6 %s (want never live, trip 6 at the "
-             "go-live check: E1-E10 qualify, E10 1.2 s old)", kind == 1 ? "E11 at t0 + 10.5 s (newest 10 span 10.4 s)"
-             : "no E11 (the control)", ever_live ? "live" : "never live",
-             latched >= 0 ? "latched" : "not latched");
-    judge(cs, kind == 1 ? "any_ten_at_gate" : "ten_at_gate", !ever_live && latched >= 0, d);
+    snprintf(d, sizeof d, "%s; the contactors close at t0 + %.1f s: %s, trip 6 %s (want never live, trip 6 at the "
+             "go-live check: E1-E10 qualify, E10 %.1f s old)",
+             kind == 1 ? "E11 at t0 + 10.5 s (newest 10 span 10.4 s)"
+             : kind == 4 ? "E11-E17 at t0 + 10.5 .. 11.1 s (E1 has left the ring of 16)" : "no E11 (the control)",
+             (double)(last_ms + 200) / 1000.0, ever_live ? "live" : "never live",
+             latched >= 0 ? "latched" : "not latched", (double)(last_ms + 200 - 9500) / 1000.0);
+    judge(cs, kind == 1 ? "any_ten_at_gate" : kind == 4 ? "outlives_ring_at_gate" : "ten_at_gate",
+          !ever_live && latched >= 0, d);
     if (latched >= 0) printf("NOTE %s trip 6 %lld us after the contactors closed\n", cs, (long long)(latched - rel));
+    teardown();
+}
+
+/* Spec 7, "Only a key-on (7.1) clears the error history", and 7.1: a qualifying burst
+ * recorded with the gate held, then a key-off -> key-on, then the contactors close: the
+ * burst went with the history, so the device goes live with no trip 6. ev_anyten_ctl is the
+ * same burst at the gate with no key cycle: trip 6. */
+static void ev_burst_keyon(const char *cs)
+{
+    char d[320];
+    setup();
+    g_cont = CONT_OPEN;
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    ft_run(1000);
+    traffic(2 * GO_LIVE_US);
+    if (is_live(page()) || err_n() != 0 || trip6())
+    {
+        result(cs, "setup", "VOID", "live, latched or errors recorded with the contactors open, before any error");
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    const int64_t t0 = ft_now();
+    for (int i = 0; i < 10; i++)
+    {
+        traffic_to(t0 + (int64_t)i * 100 * MS);
+        ft_err_irq_at(ft_now());
+    }
+    traffic_to(t0 + 1000 * MS);
+    if (!burst_flag() || err_n() != 10)
+    {
+        snprintf(d, sizeof d, "10 events 0.1 s apart with the gate held: err_n %ld, err_burst %d (want 10, 1)", err_n(),
+                 burst_flag());
+        result(cs, "setup", "VOID", d);
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    g_key = KEY_OFF;
+    traffic_to(t0 + 1300 * MS);
+    g_key = KEY_ON;                    /* the key-off -> key-on: 7.1 */
+    traffic_to(t0 + 1400 * MS);
+    const bool b_on = burst_flag();
+    const long n_on = err_n();
+    g_cont = CONT;                     /* the contactors close */
+    const int64_t rel = ft_now();
+    int64_t live = -1, latched = -1;
+    while (ft_now() - rel < GO_LIVE_US && live < 0 && latched < 0)
+    {
+        round_of(1500, true);
+        if (trip6()) latched = ft_now();
+        else if (is_live(page())) live = ft_now();
+    }
+    snprintf(d, sizeof d, "a qualifying burst (10 events in 0.9 s), then the key off 0.3 s and on: err_burst %d, "
+             "err_n %ld (want 0, 0); the contactors close: %s, trip 6 %s (want live, no trip 6)", b_on, n_on,
+             live >= 0 ? "live" : "never live", latched >= 0 ? "latched" : "not latched");
+    judge(cs, "keyon_clears_burst", !b_on && n_on == 0 && live >= 0 && latched < 0, d);
     teardown();
 }
 
@@ -681,7 +768,8 @@ static void ev_anyten(const char *cs, int kind)
 
 static const char *CASES[] = { "ev_burst", "ev_storm", "ev_storm_n", "ev_prerx", "ev_postrx", "ev_both",
                                "ev_restart", "ev_edge", "ctr_stale", "ctr_jump", "ev_anyten_page",
-                               "ev_anyten_gate", "ev_anyten_ctl" };
+                               "ev_anyten_gate", "ev_anyten_ctl", "ev_ring_page", "ev_ring_gate",
+                               "ev_burst_keyon" };
 
 int main(int argc, char **argv)
 {
@@ -704,6 +792,9 @@ int main(int argc, char **argv)
     else if (!strcmp(c, "ev_anyten_page")) ev_anyten(c, 0);
     else if (!strcmp(c, "ev_anyten_gate")) ev_anyten(c, 1);
     else if (!strcmp(c, "ev_anyten_ctl"))  ev_anyten(c, 2);
+    else if (!strcmp(c, "ev_ring_page"))   ev_anyten(c, 3);
+    else if (!strcmp(c, "ev_ring_gate"))   ev_anyten(c, 4);
+    else if (!strcmp(c, "ev_burst_keyon")) ev_burst_keyon(c);
     else { fprintf(stderr, "unknown case %s\n", c); return 2; }
     printf("SUMMARY %s %d PASS, %d NOT-AS-SPECIFIED, %d VOID\n", c, g_pass, g_bad, g_void);
     return (g_bad || g_void) ? 1 : 0;
