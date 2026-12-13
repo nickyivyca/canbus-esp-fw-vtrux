@@ -886,3 +886,18 @@ And the cases, with mutants E1-E7 (`mutate.py`):
   `drv.bus_error`.
 * **Case 81:** spec 11's `ctr_bad` (Q62). A counter jump while `0x051` is
   fresh counts; the first `0x051` after 0.7 s without one does not.
+
+## The `decide` histogram (spec 11, 12.4; user, 2026-12-12, Q68)
+
+`decide` times each `0x051` from receipt to the end of `gi_on_frame()`. The
+worker reads the clock right after `gi_on_frame()` and adds to the histogram
+after `dispatch_emits()`. The shim's clock moves 1 us per read, so a figure
+here is a count of clock reads, not a device time.
+
+* **Case 82:** in OFF, OBSERVE and RESPOND, 9 `0x051` give a `decide` count
+  of 0. In INHIBIT and PASSIVE they give 9, the 9 `0x592` beside them give
+  nothing, and the frames count while the gate holds too. `decide` has
+  `rx_gap`'s fields and 10 buckets, and its buckets sum to its count. Live
+  in INHIBIT, with 10 more `0x051` answered, `decide` counts one more than
+  `rx_gap`, and its max is under `response`'s min. Mutant E8 (`mutate.py`)
+  records `decide` in every mode; case 82 kills it.

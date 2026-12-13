@@ -7249,6 +7249,154 @@ static void case_ctr_jump_after_stale(void)
     case_end();
 }
 
+/*
+ * One histogram object from the page, read inside its own braces: every
+ * histogram has the same keys, so an unscoped read answers about the first one.
+ * Returns false if the object is missing or a field is absent.
+ */
+typedef struct
+{
+    unsigned long count, min_us, max_us, mean_us, bucket_sum;
+    int nbuckets;
+} page_hist_t;
+
+static bool page_hist(const char *page, const char *name, page_hist_t *h)
+{
+    char needle[32];
+    snprintf(needle, sizeof(needle), "\"%s\":{", name);
+    const char *o = strstr(page, needle);
+    if (o == NULL) { return false; }
+    const char *end = strchr(o, '}');
+    if (end == NULL) { return false; }
+    static const char *const keys[] = {
+        "\"count\":", "\"min_us\":", "\"max_us\":", "\"mean_us\":"
+    };
+    unsigned long *const dst[] = { &h->count, &h->min_us, &h->max_us, &h->mean_us };
+    for (int k = 0; k < 4; k++)
+    {
+        const char *p = strstr(o, keys[k]);
+        if (p == NULL || p > end) { return false; }
+        *dst[k] = strtoul(p + strlen(keys[k]), NULL, 10);
+    }
+    const char *b = strstr(o, "\"buckets\":[");
+    if (b == NULL || b > end) { return false; }
+    b += strlen("\"buckets\":[");
+    h->nbuckets = 0;
+    h->bucket_sum = 0;
+    while (b < end && *b != ']')
+    {
+        char *q;
+        h->bucket_sum += strtoul(b, &q, 10);
+        h->nbuckets++;
+        b = (*q == ',') ? q + 1 : q;
+    }
+    return true;
+}
+
+/* n rounds of one 0x051 and one 0x592, 10 ms apart. */
+static void feed_051_rounds(int n)
+{
+    static const uint8_t KEY[8] = { 0x10 };
+    uint8_t cmd[6];
+    for (int i = 0; i < n; i++)
+    {
+        memcpy(cmd, VCM, sizeof(cmd));
+        cmd[5] = (uint8_t)(i & 0x0F);
+        feed(0x051, cmd, 6, 5000);
+        feed(0x592, KEY, 8, 5000);
+    }
+}
+
+static void case_decide_histogram(void)
+{
+    case_begin("case 82: the decide histogram counts every 0x051 in INHIBIT and "
+               "PASSIVE and none in other modes, with rx_gap's fields and edges "
+               "(spec 11, 12.4, Q68)");
+    static char page[GI_STATUS_PAGE_CAP];
+    static const struct { gen_inhibit_mode_t mode; const char *name; bool decides; }
+        modes[] = {
+            { GEN_INHIBIT_OFF,     "OFF",     false },
+            { GEN_INHIBIT_OBSERVE, "OBSERVE", false },
+            { GEN_INHIBIT_RESPOND, "RESPOND", false },
+            { GEN_INHIBIT_INHIBIT, "INHIBIT", true },
+            { GEN_INHIBIT_PASSIVE, "PASSIVE", true },
+        };
+    const int n051 = 9;
+    for (size_t m = 0; m < sizeof(modes) / sizeof(modes[0]); m++)
+    {
+        setup();
+        if (modes[m].mode != GEN_INHIBIT_OFF)
+        {
+            CHECK(gen_inhibit_set_mode(modes[m].mode, 500) == ESP_OK,
+                  "%s: the arm was refused", modes[m].name);
+            ft_run(50000);
+        }
+        feed_051_rounds(n051);
+        gen_inhibit_get_stats_json(page, sizeof(page));
+        page_hist_t d = { 0 }, g = { 0 };
+        const bool have_d = page_hist(page, "decide", &d);
+        const bool have_g = page_hist(page, "rx_gap", &g);
+        CHECK(have_d && have_g,
+              "%s: the page has no complete decide or rx_gap object: %s",
+              modes[m].name, page);
+        if (!have_d || !have_g) { teardown(); continue; }
+        CHECK(d.nbuckets == GI_NBUCKETS && d.nbuckets == g.nbuckets,
+              "%s: decide has %d buckets, rx_gap %d; spec 11 gives both the "
+              "same %d edges: %s", modes[m].name, d.nbuckets, g.nbuckets,
+              GI_NBUCKETS, page);
+        CHECK(d.bucket_sum == d.count,
+              "%s: decide's buckets hold %lu against a count of %lu: %s",
+              modes[m].name, d.bucket_sum, d.count, page);
+        const unsigned long want = modes[m].decides ? (unsigned long)n051 : 0;
+        CHECK(d.count == want,
+              "%s: decide counted %lu of %d 0x051 (and %d other frames); spec "
+              "11 wants %lu: %s", modes[m].name, d.count, n051, n051, want, page);
+        if (modes[m].decides && d.count > 0)
+        {
+            CHECK(d.min_us <= d.mean_us && d.mean_us <= d.max_us,
+                  "%s: decide min %lu, mean %lu, max %lu are out of order",
+                  modes[m].name, d.min_us, d.mean_us, d.max_us);
+            /* The shim's clock moves 1 us per read: a decision is a few reads. */
+            CHECK(d.max_us < 1000,
+                  "%s: decide max %lu us on the shim, so it does not end at "
+                  "the decision: %s", modes[m].name, d.max_us, page);
+        }
+        teardown();
+    }
+
+    /*
+     * Live INHIBIT: the decision ends before the answer is queued, so every
+     * decide figure is under every response figure (RX to completion), and
+     * decide counts every 0x051 since the arm, as rx_gap does, plus the first.
+     */
+    setup();
+    go_live();
+    CHECK(json_has("\"inhibit_live\":true"), "the device did not go live: %s",
+          stats());
+    feed_051_rounds(10);        /* the other interlocks stay fresh for 0.5 s */
+    ft_run(20000);
+    gen_inhibit_get_stats_json(page, sizeof(page));
+    page_hist_t d = { 0 }, g = { 0 }, r = { 0 };
+    const bool ok = page_hist(page, "decide", &d) && page_hist(page, "rx_gap", &g)
+                    && page_hist(page, "response", &r);
+    CHECK(ok, "live INHIBIT: a histogram is missing: %s", page);
+    if (ok)
+    {
+        CHECK(r.count >= 5,
+              "live INHIBIT: only %lu responses, so the bound below proves "
+              "nothing: %s", r.count, page);
+        CHECK(d.count == g.count + 1,
+              "live INHIBIT: decide counted %lu 0x051, rx_gap %lu gaps: %s",
+              d.count, g.count, page);
+        CHECK(d.max_us < r.min_us,
+              "live INHIBIT: decide max %lu us is not under response min %lu "
+              "us, so it does not end before the answer is queued: %s",
+              d.max_us, r.min_us, page);
+    }
+    teardown();
+    case_end();
+}
+
 #if !SHIM_AUTOARM_BUILD
 int main(int argc, char **argv)
 {
@@ -7352,6 +7500,7 @@ int main(int argc, char **argv)
     case_errev_device_gate();
     case_errev_device_grouping();
     case_ctr_jump_after_stale();
+    case_decide_histogram();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;
