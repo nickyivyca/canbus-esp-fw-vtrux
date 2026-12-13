@@ -891,6 +891,35 @@ And the cases, with mutants E1-E7 (`mutate.py`):
 * **Case 81:** spec 11's `ctr_bad` (Q62). A counter jump while `0x051` is
   fresh counts; the first `0x051` after 0.7 s without one does not.
 
+### 2026-12-13: any 10 error frames, wherever they fall
+
+Spec 7 trip 6 trips on "any 10 error frames within 10 s of each other,
+wherever they fall in time", while the burst's newest frame is at most 10 s
+old. Until this date the verdict tested only the newest 10 frames. One more
+frame that widened their span past 10 s then hid a qualifying burst still
+under 10 s old (the tester's g57 norm-wide on `a4e4d3d4`).
+
+The core now runs the tightness test when it records each frame, on the run
+of 10 that ends at that frame. It keeps the newest qualifying frame in
+`err_burst_at`. The verdict is the recency test on that time. A scan of the
+16-entry ring would not be enough: a burst whose oldest frame has left the
+ring is no longer a run in it.
+
+Cases 93 and 94 are armed in INHIBIT and not live. The contactors then close, and
+the gate must latch trip 6 with no `0x051` on the wire. At the end, once the
+burst's newest frame is over 10 s old, `err_burst` reads false.
+
+* **Case 93:** e1 at t0, e2 to e9 at t0 + 0.51 s, e10 at t0 + 9.51 s, then e11
+  at t0 + 10.8 s. The newest 10 span 10.29 s; e1 to e10 still qualify.
+* **Case 94:** r1 to r8 at t0, r9 and r10 at t0 + 5.01 s, then 7 more at
+  t0 + 10.53 s. r1 has left the ring, and no run of 10 in it qualifies.
+* **Case 95:** 10 frames at t0, then 0.3 s of key off, then key on with the
+  contactors closed. The device goes live with no trip 6: the key-on cleared
+  the burst with the ring.
+* Mutants E25 to E27 (`mutate.py`): the newest 10 only, the defect; a scan of
+  every run in the ring; a key-on that keeps the burst. Cases 93 to 95 kill
+  them.
+
 ## The `decide` histogram (spec 11, 12.4; user, 2026-12-12, Q68)
 
 `decide` times each `0x051` from receipt to the end of `gi_on_frame()`. The

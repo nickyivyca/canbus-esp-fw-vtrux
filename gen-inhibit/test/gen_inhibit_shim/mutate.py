@@ -78,6 +78,9 @@ exact defect it was written to catch.
   E14-E24 spec 6.5's force-inhibit (user, 2026-12-13, Q87 to Q91, and "a
       miss still stands down"): see their entries. Cases 85-92 kill them, in
       shim_test_forceinh, which score() runs after shim_test
+  E25-E27 spec 7 trip 6, any 10 error frames wherever they fall (the
+      tester's g57 norm-wide, 2026-12-13): see their entries. Cases 93, 94
+      and 95 kill them
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -533,6 +536,35 @@ MUT = {
   _IF_FORCE("    if (st->vcm_fault == GI_FAULT_ACTIVE && !st->force_inhibit)\n",
             "    if (st->vcm_fault == GI_FAULT_ACTIVE)\n")
   + "    {\n        inhibit_abort(st, GI_ABORT_VCM_FAULT")]),
+ # Spec 7 trip 6, "any 10 error frames within 10 s of each other, wherever
+ # they fall in time" (the tester's g57 norm-wide, 2026-12-13), cases 93 to
+ # 95: E25 the verdict follows only the newest ten again (a frame whose run
+ # does not qualify forgets the burst), the defect on a4e4d3d4; E26 the
+ # verdict scans every run of ten still in the ring, which loses a burst whose
+ # oldest frame has left it; E27 a key-on keeps the burst (spec 7: only a
+ # key-on clears the history, so it must).
+ "E25_trip6_newest_ten_only": ("firmware/main/gen_inhibit_core.c", [(
+  "                st->have_err_burst = true;\n            }\n",
+  "                st->have_err_burst = true;\n            }\n"
+  "            else\n            {\n                st->have_err_burst = false;\n            }\n")]),
+ "E26_trip6_ring_scan": ("firmware/main/gen_inhibit_core.c", [(
+  "    return st->have_err_burst\n"
+  "           && (now - st->err_burst_at) <= st->cfg.err_window_us;\n",
+  "    for (uint32_t k = st->cfg.err_min_trip; k <= (uint32_t)st->err_n; k++)\n"
+  "    {\n"
+  "        const uint32_t ring = (uint32_t)GI_ERR_RING;\n"
+  "        const uint8_t nw = (uint8_t)(((uint32_t)st->err_head + ring\n"
+  "                                      - (k - st->cfg.err_min_trip) - 1u) % ring);\n"
+  "        const uint8_t od = (uint8_t)(((uint32_t)st->err_head + ring - k) % ring);\n"
+  "        if ((st->err_at[nw] - st->err_at[od]) <= st->cfg.err_window_us\n"
+  "            && (now - st->err_at[nw]) <= st->cfg.err_window_us)\n"
+  "        {\n"
+  "            return true;\n"
+  "        }\n"
+  "    }\n"
+  "    return false;\n")]),
+ "E27_trip6_burst_kept_at_key_on": ("firmware/main/gen_inhibit_core.c", [(
+  "    st->have_err_burst = false;\n", "")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both
