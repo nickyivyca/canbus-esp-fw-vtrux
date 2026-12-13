@@ -48,6 +48,9 @@
  *                  latches, would-be live stays.
  *   fi_passive_off as fi_passive with no force request: m_mode latches (the control that
  *                  shows the PASSIVE case reaches the release).
+ *   fi_not_taken   the worker applies the change (6.5, spec 3): with the worker held through
+ *                  the call, on=1 is refused 1-1.1 s after it, and never applied later
+ *                  (the page still reads 0 after the worker runs 300 ms).
  *   fi_trip4       "a miss still stands down" (12.4 row, user, 2026-12-13, ef07d179): force
  *                  on, live through shift 4, then GENE_RotSpd 1000 rpm: trip 4 latches
  *                  300-400 ms after the first such 0x054, live ends, no device 0x051 after,
@@ -395,6 +398,35 @@ static void fi_on_m(const char *cs)
     teardown();
 }
 
+/* 6.5: "The worker applies the change, as it applies a mode request (section 3)." Spec 3: "A
+ * request not taken within 1 s of the setter's call is withdrawn and refused with a reason, and
+ * never applied later." The worker is held off (ft_hold_worker) through the call: the request
+ * must not answer ESP_OK, the refusal must come 1-1.1 s after the call, and after the worker
+ * then runs for 300 ms the page must still read force_inhibit 0. */
+static void fi_not_taken(const char *cs)
+{
+    char d[300];
+    setup();
+    page_force(cs, "before", 0, "at boot");
+    if (!gen_inhibit_set_force)
+    {
+        judge(cs, "request", false, "the forceinh build has no force-inhibit request (gen_inhibit_set_force)");
+        teardown();
+        return;
+    }
+    ft_hold_worker(true);
+    const int64_t t0 = ft_now();
+    const esp_err_t e = gen_inhibit_set_force(true);
+    const int64_t took = ft_now() - t0;
+    ft_hold_worker(false);
+    snprintf(d, sizeof d, "worker held through the call: on=1 answered %d after %lld us (want not ESP_OK, %d, "
+             "after 1-1.1 s)", (int)e, (long long)took, (int)ESP_OK);
+    judge(cs, "refused", e != ESP_OK && took >= 1000 * MS && took < 1100 * MS, d);
+    for (int i = 0; i < 300; i++) ft_run(1000);
+    page_force(cs, "never_applied", 0, "the worker then ran 300 ms");
+    teardown();
+}
+
 static void fi_off_m(const char *cs)
 {
     setup();
@@ -675,6 +707,7 @@ static const case_t CASES[] = {
     { "fi_latched", fi_latched },
     { "fi_passive", fi_passive },
     { "fi_passive_off", fi_passive_off },
+    { "fi_not_taken", fi_not_taken },
     { "fi_trip4", fi_trip4 },
     { "fi_trip1", fi_trip1 },
     { "fi_passive_trip4", fi_passive_trip4 },
