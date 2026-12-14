@@ -3161,6 +3161,9 @@ WJAM_ORDER = ["jam-stop-a", "jam-stop-a-canfail", "jam-stop-b", "jam-stop-b-canf
               "jam-boot-silence-canfail"]
 WJAM_BUILDS = {"jammer": "35006dc065444929", "stop_a_only": "8fa5245b3de1a19d",
                "stop_b_only": "ae2c5176db0ac2d8"}
+# the Pro's rows (tag 2026.12.13.4)
+WJAM_PRO_BUILDS = {"pro_jammer": "2a85d691d1e417ab", "pro_stop_a_only": "c6a905c5dc96729a",
+                   "pro_stop_b_only": "278e81f873b79e9c"}
 
 
 def _wjam_settings(d, **kw):
@@ -3290,6 +3293,24 @@ def test_wjam_checks():
     g = _wjam_group(_wjam_settings(d, wican_jammer_settings=None))
     assert all(c.skip and "wican_jammer_settings" in c.skip for c in g.checks), \
         [c.skip for c in g.checks]
+    # the Pro (wican_board wican_pro; the charge-interposer reviewer's batch
+    # of 2026-12-13 (3)): the same checks on the Pro's variants, pro_ first
+    sp = _wjam_settings(d, wican_board="wican_pro",
+                        wican_jammer_builds=dict(WJAM_BUILDS, **WJAM_PRO_BUILDS))
+    g = _wjam_group(sp)
+    assert [c.id for c in g.checks] == WJAM_ORDER, [c.id for c in g.checks]
+    for c in g.checks:
+        cf = c.id.endswith("-canfail")
+        chk, variant = want_v[c.id[:-len("-canfail")] if cf else c.id]
+        want = [script, "--check", chk, "--build", WJAM_PRO_BUILDS["pro_" + variant],
+                "--settings", sp["wican_jammer_settings"], "--role", B.ROLE,
+                "--out", "{outdir}", "--dev"] + (["--can-fail"] if cf else [])
+        assert not c.skip and c.argv == want, (c.id, c.skip, c.argv, want)
+    # the Pro with the OBD's rows only: each skipped, naming the Pro's row
+    g = _wjam_group(_wjam_settings(d, wican_board="wican_pro"))
+    for c in g.checks:
+        _chk, variant = want_v[c.id.replace("-canfail", "")]
+        assert c.skip and ("wican_jammer_builds.pro_" + variant) in c.skip, (c.id, c.skip)
     try:
         _wjam_group(_wjam_settings(d, wican_jammer_trial_shared=d))
     except ValueError as e:
@@ -3321,6 +3342,17 @@ def test_wjam_checks():
         assert jam and not any("--dev" in c.argv for c in jam), [c.argv for c in jam]
         assert all("--dev" in c.argv for c in g.checks if c.id.startswith("jam-stop")), \
             [c.argv for c in g.checks]
+        # the Pro, pinned: pro_jammer without --dev, its stop rows with it
+        sp = _wjam_settings(d, wican_jammer_trial_shared=None, wican_board="wican_pro",
+                            wican_jammer_builds=dict(WJAM_PRO_BUILDS))
+        g = _wjam_group(sp)
+        jam = [c for c in g.checks if c.id.startswith(("jam-cap", "jam-boot"))]
+        assert jam and all(c.argv[c.argv.index("--build") + 1] ==
+                           WJAM_PRO_BUILDS["pro_jammer"] and "--dev" not in c.argv
+                           for c in jam), [c.argv for c in jam]
+        stop = [c for c in g.checks if c.id.startswith("jam-stop")]
+        assert stop and all(not c.skip and "--dev" in c.argv for c in stop), \
+            [c.argv for c in stop]
         tags["shared/x2_test_images"] = "9.8"
         g = _wjam_group(s)
         assert all(c.skip and "shared/bench's tag" in c.skip for c in g.checks), \
@@ -3563,10 +3595,20 @@ def test_busoff_checks():
                     "--wican-board", "wican_v3", "--role", B.ROLE,
                     "--out", "{outdir}/busoff_veh"] + (["--control"] if cf else [])
             assert c.argv == want, (c.id, c.argv, want)
-        # the settings' wican_board, for the driver's B11 check
-        gp = _busoff_group(dict(s, wican_board="wican_pro"))
+        # the settings' wican_board, for the driver's B11 check, and the
+        # Pro's pinned jammer row, pro_jammer (the charge-interposer
+        # reviewer's batch of 2026-12-13 (3))
+        gp = _busoff_group(dict(s, wican_board="wican_pro", wican_jammer_builds=dict(
+            WJAM_BUILDS, **WJAM_PRO_BUILDS)))
         for c in gp.checks:
-            assert c.argv[c.argv.index("--wican-board") + 1] == "wican_pro", c.argv
+            assert not c.skip and \
+                c.argv[c.argv.index("--wican-board") + 1] == "wican_pro" and \
+                c.argv[c.argv.index("--jammer-build") + 1] == \
+                WJAM_PRO_BUILDS["pro_jammer"], (c.skip, c.argv)
+        # the Pro with the OBD's rows only: skipped, naming the Pro's row
+        gp = _busoff_group(dict(s, wican_board="wican_pro"))
+        assert all(c.skip and "wican_jammer_builds.pro_jammer" in c.skip
+                   for c in gp.checks), [c.skip for c in gp.checks]
         validate(b, s, builtin_flashers=("esptool",))
         for bad, why in ((dict(wican_jammer_builds={"stop_a_only": "x"}),
                           "wican_jammer_builds.jammer"),
@@ -5097,7 +5139,8 @@ MUTANTS = {
 
 # the WiCAN jammer's bench checks (group w-jammer)
 for _n in ("WJAM_CHECKS", "WJAM_PINNABLE", "wjam_judge", "_wjam_verdict",
-           "wjam_shared", "wjam_image", "wjam_end", "_wjam_num"):
+           "wjam_shared", "wjam_image", "wjam_end", "_wjam_num",
+           "WJAM_VARIANT_PREFIX", "wjam_variant"):
     _ORIG[_n] = getattr(B, _n)
 
 
@@ -5135,6 +5178,14 @@ MUTANTS["test_wjam_checks"] = [
      "stop_b_only first"),
     ("WJAM_PINNABLE", ("jammer", "stop_a_only"), "stop_a_only loaded without --dev"),
     ("WJAM_PINNABLE", (), "the pinned jammer loaded with --dev"),
+    # the Pro, the charge-interposer reviewer's batch of 2026-12-13 (3)
+    ("WJAM_PINNABLE", ("jammer",), "the Pro's pinned jammer loaded with --dev"),
+    ("WJAM_PINNABLE", ("jammer", "pro_jammer", "pro_stop_a_only"),
+     "the Pro's stop_a_only loaded without --dev"),
+    ("WJAM_VARIANT_PREFIX", {"wican_v3": "", "wican_pro": ""},
+     "the Pro given the OBD's rows"),
+    ("wjam_variant", lambda settings, variant: "pro_" + variant,
+     "the OBD given the Pro's rows"),
     ("wjam_judge", lambda can_fail, trial: (
         lambda run: _ORIG["_wjam_verdict"](run, can_fail)),
      "a trial's PASS kept as PASS"),
@@ -5269,7 +5320,10 @@ MUTANTS["test_busoff_checks"] = [
     ("bench", _wrap_suite("bench", _busoff_no_image), "b-busoff with no X2 image"),
     ("bench", _wrap_suite("bench", _busoff_first), "b-busoff before w-jammer"),
     ("bench", _wrap_suite("bench", _busoff_dropped), "no b-busoff group"),
-    ("busoff_checks", _busoff_board_fixed, "--wican-board fixed, not the settings'")]
+    ("busoff_checks", _busoff_board_fixed, "--wican-board fixed, not the settings'"),
+    # the Pro, the charge-interposer reviewer's batch of 2026-12-13 (3)
+    ("wjam_variant", lambda settings, variant: variant,
+     "b-busoff loads the OBD's jammer row on the Pro")]
 _ORIG["self.MUTANTS"] = MUTANTS
 _ORIG["self._ORIG"] = _ORIG
 MUTANTS["test_mutants_restorable"] = [

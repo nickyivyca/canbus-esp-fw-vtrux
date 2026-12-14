@@ -103,7 +103,8 @@ idle-safe; with no such setting the group's check is skipped.
 Settings beyond the core's (see the NICKY-XPS settings JSON in reverse-it
 interposer-firmware/): interposer_code,
 images_dir, images_src, serial_port, madhouse_pio, "supply" (the bench
-supply service), wican_board (the WiCAN the bench carries: "wican_v3"),
+supply service), wican_board (the WiCAN the bench carries: "wican_v3" or
+"wican_pro"; w-jammer and b-busoff load that board's jammer variants),
 and wican_esptool_device's vid, pid and serial, for the
 check that the WiCAN is not on USB (wican_off.py; wican_mode and
 wican_state are refused). No CAN adapter is named in the settings:
@@ -1430,9 +1431,15 @@ WJAM_CHECKS = (("jam-stop-a", "jam-stop", "stop_a_only"),
 WJAM_PINS = ("shared/wican_test_images", "shared/test_image_tools",
              "shared/x2_test_images")
 WJAM_SCRIPT = ("wican_test_images", "jammer", "bench", "wican_jammer_bench.py")
-# The variant a tag may pin (the jammer's README, "Variants"); stop_a_only and
-# stop_b_only are never pinnable, so their rows are dev rows (--dev).
-WJAM_PINNABLE = ("jammer",)
+# Each WiCAN board's names of the WJAM_CHECKS variants (the jammer's README,
+# "Variants"): the OBD's as above, the Pro's with "pro_" before them. The
+# checks load the variants of the board the settings' wican_board names
+# (the charge-interposer reviewer's batch of 2026-12-13 (3)).
+WJAM_VARIANT_PREFIX = {"wican_v3": "", "wican_pro": "pro_"}
+# The variants a tag may pin (the jammer's README, "Variants"); the stop_a_only
+# and stop_b_only variants of each board are never pinnable, so their rows are
+# dev rows (--dev).
+WJAM_PINNABLE = ("jammer", "pro_jammer")
 # Settings: the archived rows' folders, {variant: "<app sha256, 16 hex>"};
 # the local settings the script and its flasher read (the WiCAN's USB IDs and
 # MAC, the X2's esptool device, esptool.argv); and, for a trial only, a
@@ -1448,6 +1455,15 @@ WJAM_RESULT = "result.json"
 BUSOFF_CHECKS = (("busoff-veh", False), ("busoff-veh-canfail", True))
 BUSOFF_OUT = "busoff_veh"
 BUSOFF_TIMEOUT_S = 900
+
+
+def wjam_variant(settings, variant):
+    """The name of a WJAM_CHECKS variant on the board the settings'
+    wican_board names (WJAM_VARIANT_PREFIX): "jammer" -> "pro_jammer" on
+    the Pro. Settings with no board, or an unknown one, raise
+    wican_off.WicanSettingsError."""
+    import wican_off
+    return WJAM_VARIANT_PREFIX[wican_off.board(settings)] + variant
 
 
 def wjam_shared(settings):
@@ -1552,8 +1568,9 @@ def wjam_judge(can_fail, trial):
 
 def wjam_checks(settings):
     """The w-jammer checks, in WJAM_CHECKS' order, each followed by its
-    can-fail; each skipped with the reason when its script, build or
-    settings is missing."""
+    can-fail, on the variants of the settings' WiCAN board (wjam_variant);
+    each skipped with the reason when its script, build or settings is
+    missing."""
     shared, trial, why = wjam_shared(settings)
     builds = settings.get(WJAM_BUILDS) or {}
     if not isinstance(builds, dict):
@@ -1561,7 +1578,8 @@ def wjam_checks(settings):
                          % (WJAM_BUILDS, builds))
     js = settings.get(WJAM_SETTINGS)
     out = []
-    for cid, check, variant in WJAM_CHECKS:
+    for cid, check, base in WJAM_CHECKS:
+        variant = wjam_variant(settings, base)
         build = builds.get(variant)
         for can_fail in (False, True):
             name = cid + ("-canfail" if can_fail else "")
@@ -1600,16 +1618,19 @@ def busoff_checks(settings):
     the check form the charge-interposer reviewer accepted on 2026-12-07
     (bench_drivers/bench_busoff_veh.py's docstring), and its can-fail (no
     train: J1 must FAIL). Each a wall-clock CaseOn check, WICAN_SUPPLY,
-    that loads the pinned jammer row (settings WJAM_BUILDS' jammer) from
-    the pinned checkout wjam_shared gives, never a dev row or a trial's
-    folder (the reviewer, 2026-12-07); each skipped with the reason when
-    the pins, the row or the settings path are missing. Each passes the
-    settings' wican_board, for the WiCAN's bootloader check (shared/boards
-    B11) the driver runs after the power-up."""
+    that loads the pinned jammer row of the settings' WiCAN board
+    (settings WJAM_BUILDS' jammer on the OBD, pro_jammer on the Pro;
+    wjam_variant) from the pinned checkout wjam_shared gives, never a dev
+    row or a trial's folder (the reviewer, 2026-12-07); each skipped with
+    the reason when the pins, the row or the settings path are missing.
+    Each passes the settings' wican_board, for the WiCAN's bootloader check
+    (shared/boards B11) the driver runs after the power-up, and for the
+    driver's own check that the row is that board's jammer."""
     import wican_off
     shared, trial, why = wjam_shared(settings)
     builds = settings.get(WJAM_BUILDS) or {}
-    build = builds.get("jammer") if isinstance(builds, dict) else None
+    jv = wjam_variant(settings, "jammer")
+    build = builds.get(jv) if isinstance(builds, dict) else None
     js = settings.get(WJAM_SETTINGS)
     out = []
     for cid, control in BUSOFF_CHECKS:
@@ -1621,8 +1642,8 @@ def busoff_checks(settings):
             skip = ("spec 9 \"Vehicle-side bus-off\": the WiCAN jammer is not "
                     "pinned: %s" % why)
         elif not (isinstance(build, str) and build):
-            skip = ("spec 9 \"Vehicle-side bus-off\": needs settings %s.jammer, "
-                    "the pinned row's folder" % WJAM_BUILDS)
+            skip = ("spec 9 \"Vehicle-side bus-off\": needs settings %s.%s, "
+                    "the pinned row's folder" % (WJAM_BUILDS, jv))
         elif not (isinstance(js, str) and js):
             skip = ("spec 9 \"Vehicle-side bus-off\": needs settings %s, the "
                     "local settings the WiCAN side reads" % WJAM_SETTINGS)
