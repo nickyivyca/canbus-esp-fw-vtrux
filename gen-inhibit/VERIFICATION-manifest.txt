@@ -720,7 +720,7 @@ fa2acf4649e1a5d310b3ba3a8b83482d31fbbcba3833dc39fc9361a28e85ae36  file     proje
 e9b2a16cb7555873c4687d2000096855c076ed90905610e4b74c593c3689a42c  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_prep_20261212.md  L3073
 9eb5b916cdf63a421d933087b55d106031165638b5ce4573584a6a8376178f51  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_prep_20261212/  L3073
 01d7f04ea6da5dc4c89da9064627496c7dd08806b4b1cde36e06b98407150284  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_prep_20261212/b27/  L3071
-8fc59cdf3f63c842bc1ef76217876c9e0efca06b8abdedd6c5e6c22e6972b4c6  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_prep_3a620269.md  L3154
+2887a2dca4111129c9622cabb35f7bc4f77f8c59cd175065c9a1a14a37641704  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_prep_3a620269.md  L3154
 29536584357748926016be91edead980c8f0d53308f3e0798356fdf0bc3312ca  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_prep_3a620269_20261213/  L3211
 1ad40faabf408c5717a9b68c779fc15b9d12aa0d08d92a23ae9eba8e64eae30b  tree     projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_prep_3a620269_20261213/b27/  L3209
 cecbdb2e5b60722d03de9a2ae0079fb0ea9869b9ce4045a223e62efaebfb3d4c  file     projects/vtrux/notes/artifacts/gen-inhibit/runs/usb_jtag_reset_cc34c80_20261010.json  L3877
