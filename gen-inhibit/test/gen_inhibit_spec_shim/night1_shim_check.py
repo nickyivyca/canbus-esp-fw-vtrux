@@ -581,7 +581,12 @@ def env_for_build():
 # kept at a key-on) are not reached: no case has a burst leave the newest 16 while it is
 # recent, or a burst before a key-on; trip6ev_test.c and the implementor's shim cases
 # catch them.
-NIGHT1_IMPL = ("E2_no_first_frame_gate", "E6_raw_count_to_core", "E25_trip6_newest_ten_only")
+# At 200 (user, 2026-12-13, Q95; gen-inhibit/main d78cb81e) night 1 has no trip 6 due in any
+# case, so E25 (a verdict on bursts) is no longer reached here; trip6ev_test.c's anyten and ring
+# cases catch it. E28 (the threshold back to 10) makes night 1's POST-WIDE trip; E29 (the ring
+# back to 16) and E30 (err_n one short) change the page's err_n.
+NIGHT1_IMPL = ("E2_no_first_frame_gate", "E6_raw_count_to_core", "E28_trip6_threshold_10", "E29_trip6_ring_16",
+               "E30_err_n_search_one_short")
 NIGHT1_FROM_TRIP6 = ("X7_w_100ms", "X8_w_1ms")
 # The tester's own (2026-12-13, against a4e4d3d4's gen_inhibit_core.c; X21 against dd6ff103's):
 # what the cases add.
@@ -593,9 +598,8 @@ NIGHT1_TESTER_MUT = {
     # spec 7: a 5 s window, not 10 s
     "X22_window_5s": ("firmware/main/gen_inhibit_core.c", [(
         "    c->err_window_us = 10000000LL;\n", "    c->err_window_us = 5000000LL;\n")]),
-    # spec 7: 11 events trip, not 10
-    "X23_trip_at_11": ("firmware/main/gen_inhibit_core.c", [(
-        "    c->err_min_trip  = 10;\n", "    c->err_min_trip  = 11;\n")]),
+    # X23 (11 events trip, not 10) is retired at 200 (Q95): night 1 has no trip 6 due, so a
+    # higher threshold changes nothing here; product_mutants.py's X24 (201) is trip6ev_test.c's.
 }
 
 
