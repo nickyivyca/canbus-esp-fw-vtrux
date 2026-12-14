@@ -45,20 +45,24 @@ WHAT IS JUDGED, per spec 7 trip 6 and spec 11, from the interrupt times the case
              inclusive) of that start joins it (7, Q64, Q65); interrupts before the
              first frame received after the arm are not recorded (7, Q58); a key-on
              clears the history (7, 7.1)
-  err_n      events in the 10 s before the read, at most 16 (11)
+  err_n      events in the 10 s before the read, at most 200 (11; 16 until 2026-12-13,
+             Q95)
   err_age_ms null with no event since the key-on, else the newest event's age: the
              device records an event at the next worker pass, so the page may read up
              to EDGE_MS less, and 1 ms more (rounding) (7, 11)
-  err_burst  10 events within 10 s whose newest is at most 10 s old, over the
-             history (7, 11)
+  err_burst  200 events within 10 s whose newest is at most 10 s old, over the
+             history (7, 11; 10 until 2026-12-13, Q95)
   bus_error  every interrupt since the arm: drv.bus_error is the raw count (11)
 A read within EDGE_MS of any 10 s edge in those tests, or within EDGE_MS after an
 interrupt, is not judged (spec 7: a recorded time trails the bus by up to one pass);
 the count of such reads is printed.
-  w3         PRE and POST-TIGHT: live (would-be live in PASSIVE), no trip 6; POST-WIDE:
-             never live, trip 6 latched at the go-live check: within GO_LIVE_TOL_US of
-             the time POST-TIGHT went live in the same mode, on the same frames (7:
-             "Each time the arm gate passes, trip 6 is checked first")
+  w3         with no trip 6 due in the model: live (would-be live in PASSIVE), no
+             trip 6. With one due: never live, trip 6 latched at the go-live check,
+             within GO_LIVE_TOL_US of the time POST-TIGHT went live in the same mode,
+             on the same frames (7: "Each time the arm gate passes, trip 6 is checked
+             first"). PRE and POST-TIGHT never have one due (an ERROR if the model
+             says so). POST-WIDE had one due at 10 (its 10 events); at 200 (Q95) it
+             has none, so it now wants live, no trip 6.
   eng, norm  never live after the M-mode latch (6.1: only a key-on clears it); no
              trip 6 while live unless the model has one due (7)
 Setup checks (VOID, never a pass): the driver running at the first error; the first
@@ -92,8 +96,8 @@ import night1_spec_check as NC  # noqa: E402  emit(): the same scenarios as the 
 S = 1000000
 W_US = 200                 # spec 7, W (Q65)
 WINDOW_US = 10 * S         # spec 7, 10 s, inclusive
-THRESHOLD = 10             # spec 7
-RING = 16                  # spec 11: err_n counts at most 16, the history's depth
+THRESHOLD = 200            # spec 7 (user, 2026-12-13, Q95; was 10)
+RING = 200                 # spec 11: err_n counts at most 200, the history's depth (Q95; was 16)
 EDGE_MS = 50               # test margin, not spec: a recorded time trails by one pass
 EDGE_US = EDGE_MS * 1000
 GO_LIVE_TOL_US = 2000      # test margin: the go-live check, within two 1 ms polls
@@ -336,8 +340,8 @@ class Model:
 
     def hist(self, t):
         """Events recorded by t, after the last key-on at or before t. Spec 7's burst test
-        takes any 10 "wherever they fall in time", so it is not limited to the 16 that
-        err_n can count (spec 11); err_n caps its own count."""
+        takes any THRESHOLD "wherever they fall in time", so it is not limited to the RING
+        that err_n can count (spec 11); err_n caps its own count."""
         ons = [k for k in self.keyons if k <= t]
         since = ons[-1] if ons else None
         return [e for e in self.ev if e[0] <= t and (since is None or e[0] >= since)]
@@ -472,7 +476,11 @@ def judge(case, mode, out, tight_live=None):
     trip6 = [t for t, kv in sts if TRIP6 in kv["abort"]]
     verdict = "PASS" if not bad else "FAIL"
     if case["kind"] == "w3":
-        if case["side"] == "pre" or case["spread"] == "tight":
+        due = model.due_in(case["arm"], case["end"])
+        if due and (case["side"] == "pre" or case["spread"] == "tight"):
+            return "ERROR", lines + ["the model has a trip 6 due for a PRE or POST-TIGHT case: the model or the "
+                                     "case is wrong"], live_at
+        if not due:
             ok = live_at is not None and not trip6
             lines.append("%s: %s, trip 6 %s (want live, no trip 6)"
                          % ("ok" if ok else "BAD", "live at %.6f s" % (live_at / S) if live_at else "never live",
@@ -489,9 +497,6 @@ def judge(case, mode, out, tight_live=None):
                 ok = abs(trip6[0] - tight_live) <= GO_LIVE_TOL_US
                 lines.append("%s: trip 6 at %.6f s, w3-post-tight live at %.6f s on the same frames (want within %d us)"
                              % ("ok" if ok else "BAD", trip6[0] / S, tight_live / S, GO_LIVE_TOL_US))
-            if not model.due_in(tight_live or case["arm"], case["end"]):
-                return "ERROR", lines + ["the model has no trip 6 due for a POST-WIDE case: the model or the case "
-                                         "is wrong"], live_at
         if not ok:
             verdict = "FAIL"
     else:
@@ -676,9 +681,14 @@ def selftest():
           (0, 0, None, False))
     check("before the first frame: bus_error raw", m.bus_error(3 * S), 10)
     m = Model(spread([(404000, 10)], 270), 390000, 391000, [])
-    check("after, wide: 10 events, burst", (m.err_n(3 * S), m.burst(3 * S)), (10, True))
+    check("after, wide: 10 events, no burst at 200", (m.err_n(3 * S), m.burst(3 * S)), (10, False))
+    check("after, wide: 10 events, none due at 200", m.due_in(390000, 25 * S), False)
+    m = Model(spread([(460000, 200)], 270), 390000, 391000, [])
+    check("after, wide: 200 events, burst", (m.err_n(3 * S), m.burst(3 * S)), (200, True))
     check("after, wide: expired at 11 s", (m.err_n(11 * S), m.burst(11 * S)), (0, False))
     check("after, wide: due at a gate at 1.5 s", m.due_in(int(1.5 * S), 20 * S), True)
+    m = Model(spread([(460000, 199)], 270), 390000, 391000, [])
+    check("after, wide: 199 events, no burst", (m.err_n(3 * S), m.burst(3 * S)), (199, False))
     m = Model(spread([(404000, 10)], 4), 390000, 391000, [])
     check("after, tight: 1 event, no burst", (m.err_n(3 * S), m.burst(3 * S)), (1, False))
     # key-on clears (7, 7.1): only a key-off -> key-on transition; window inclusive, cap
@@ -686,46 +696,62 @@ def selftest():
                                                          (3, "f 3 592 8 10"), (4, "f 4 592 8 10")]), [3])
     m = Model([1 * S, 2 * S], 0, 1, [int(1.5 * S)])
     check("key-on clears", (m.err_n(3 * S), m.err_age_ms(1.7 * S)), (1, None))
-    m = Model([i * 100000 for i in range(1, 21)], 0, 1, [])
-    check("err_n capped at 16", m.err_n(3 * S), 16)
+    m = Model([i * 10000 for i in range(1, 251)], 0, 1, [])
+    check("err_n capped at 200", m.err_n(3 * S), 200)
     m = Model([S], 0, 1, [])
     check("10.0 s inclusive", (m.err_n(11 * S), m.err_n(11 * S + 1)), (1, 0))
     check("edge read ambiguous", (m.ambiguous(11 * S + 20000), m.ambiguous(11 * S + 60000)), (True, False))
     check("read just after an interrupt ambiguous", (m.ambiguous(S + 10000), m.ambiguous(S + 60000)), (True, False))
     # recency (7): a burst 15 s ago ending 5 s ago trips, most of it out of the last 10 s (spec 11's example)
-    m = Model([i * S for i in range(0, 11)], 0, 0, [])
-    check("old burst, recent newest", (m.burst(15 * S + 100000), m.err_n(15 * S + 100000)), (True, 5))
+    # (at 200: 200 events 50 ms apart from 0 to 9.95 s; read at 15.1 s: the 98 from 5.1 s on)
+    m = Model([i * 50000 for i in range(0, 200)], 0, 0, [])
+    check("old burst, recent newest", (m.burst(15 * S + 100000), m.err_n(15 * S + 100000)), (True, 98))
     check("burst expired", m.burst(20 * S + 100000), False)
-    # any 10 (7, "wherever they fall in time"): a later event does not remove a recent burst
-    # (norm-wide's shape: 11 events in 3 ms, then 5.3, 7.85, 8.6 and 11.45 s after them)
-    m = Model(spread([(3000, 11)], 270) + [5300000, 7850000, 8600000, 11450000], 0, 0, [])
+    # any 200 (7, "wherever they fall in time"): a later event does not remove a recent burst
+    # (norm-wide's shape at 10, scaled: 200 events in 54 ms, then 5.3, 7.85, 8.6 and 11.45 s)
+    m = Model(spread([(54000, 200)], 270) + [5300000, 7850000, 8600000, 11450000], 0, 0, [])
     check("a later event keeps the burst", (m.burst(11400000), m.burst(12160000)), (True, True))
-    # ... and so do 7 more after it: the burst's oldest is no longer among the newest 16
-    m = Model([i * 10000 for i in range(10)] + [S + i * 100000 for i in range(7)], 0, 0, [])
-    check("a burst older than the newest 16 still counts", (len(m.hist(3 * S)), m.burst(3 * S)), (17, True))
+    # ... and so do 7 more after it: the burst's oldest is no longer among the newest 200
+    m = Model([i * 10000 for i in range(200)] + [3 * S + i * 100000 for i in range(7)], 0, 0, [])
+    check("a burst older than the newest 200 still counts", (len(m.hist(4 * S)), m.burst(4 * S)), (207, True))
     # the judge on made-up outputs
+    # (a post-wide case of 200 events, so a trip 6 is due; night 1's own has 10, below)
     case = dict(name="w3-post-wide", kind="w3", side="post", spread="wide", arm=390000,
-                irqs=spread([(404000, 10)], 270), drop=None, end=25 * S, base=None)
+                irqs=spread([(460000, 200)], 270), drop=None, end=25 * S, base=None)
 
     def fake_frames(_b):
         return [(391000, "f 391000 440 8 00"), (500000, "f 500000 592 8 10")]
     real = globals()["frames_of"]
     globals()["frames_of"] = fake_frames
     try:
-        good = ("ERR1 401570 last_rx=391000 enabled=1\nST 1000 live=0 latched=0 disabled=0 abort=\n"
+        good = ("ERR1 406270 last_rx=391000 enabled=1\nST 1000 live=0 latched=0 disabled=0 abort=\n"
                 "ST 1600000 live=0 latched=1 disabled=0 abort=%s\n"
-                "PAGE x3.0 3000000 live=0 latched=1 disabled=0 err_n=10 err_age_ms=2596 err_burst=1 bus_error=10 "
-                "abort=%s\nDONE 25000000 frames=2 errors=10 dropped=0\n" % (TRIP6, TRIP6))
+                "PAGE x3.0 3000000 live=0 latched=1 disabled=0 err_n=200 err_age_ms=2540 err_burst=1 bus_error=200 "
+                "abort=%s\nDONE 25000000 frames=2 errors=200 dropped=0\n" % (TRIP6, TRIP6))
         check("judge: post-wide correct", judge(case, "PASSIVE", good, 1600500)[0], "PASS")
         check("judge: post-wide latched late", judge(case, "PASSIVE", good, 1500000)[0], "FAIL")
-        check("judge: post-wide err_n 1", judge(case, "PASSIVE", good.replace("err_n=10", "err_n=1"), 1600500)[0],
-              "FAIL")
+        check("judge: post-wide err_n 16", judge(case, "PASSIVE", good.replace("err_n=200", "err_n=16"),
+                                                 1600500)[0], "FAIL")
         check("judge: post-wide no burst", judge(case, "PASSIVE", good.replace("err_burst=1", "err_burst=0"),
                                                  1600500)[0], "FAIL")
-        check("judge: bus_error not raw", judge(case, "PASSIVE", good.replace("bus_error=10", "bus_error=1"),
+        check("judge: bus_error not raw", judge(case, "PASSIVE", good.replace("bus_error=200", "bus_error=1"),
                                                 1600500)[0], "FAIL")
-        check("judge: age null", judge(case, "PASSIVE", good.replace("err_age_ms=2596", "err_age_ms=null"),
+        check("judge: age null", judge(case, "PASSIVE", good.replace("err_age_ms=2540", "err_age_ms=null"),
                                        1600500)[0], "FAIL")
+        # night 1's own post-wide: 10 events, no trip 6 due at 200 (Q95): live, no trip 6
+        c10 = dict(case, irqs=spread([(404000, 10)], 270))
+        g10 = ("ERR1 401570 last_rx=391000 enabled=1\nST 1000 live=0 latched=0 disabled=0 abort=\n"
+               "ST 1600000 live=1 latched=0 disabled=0 abort=\n"
+               "PAGE x3.0 3000000 live=1 latched=0 disabled=0 err_n=10 err_age_ms=2596 err_burst=0 bus_error=10 "
+               "abort=\nDONE 25000000 frames=2 errors=10 dropped=0\n")
+        check("judge: night-1 post-wide at 200 correct", judge(c10, "PASSIVE", g10, 1600500)[0], "PASS")
+        check("judge: night-1 post-wide at 200 tripped", judge(c10, "PASSIVE", g10.replace(
+            "ST 1600000 live=1 latched=0 disabled=0 abort=", "ST 1600000 live=0 latched=1 disabled=0 abort=" + TRIP6),
+            1600500)[0], "FAIL")
+        check("judge: night-1 post-wide at 200 burst", judge(c10, "PASSIVE", g10.replace("err_burst=0", "err_burst=1"),
+                                                             1600500)[0], "FAIL")
+        check("judge: tight case with a trip due", judge(dict(case, spread="tight"), "PASSIVE", good, 1600500)[0],
+              "ERROR")
         check("judge: went live", judge(case, "PASSIVE", good.replace("ST 1600000 live=0 latched=1",
                                                                       "ST 1600000 live=1 latched=0"),
                                         1600500)[0], "FAIL")
@@ -735,7 +761,7 @@ def selftest():
         check("judge: driver not running", judge(case, "PASSIVE", good.replace("enabled=1", "enabled=0"),
                                                  1600500)[0], "VOID")
         check("judge: no DONE", judge(case, "PASSIVE", good.split("DONE")[0], 1600500)[0], "ERROR")
-        pre = dict(case, name="w3-pre-wide", side="pre", drop=(390000, 405000))
+        pre = dict(case, name="w3-pre-wide", side="pre", drop=(390000, 405000), irqs=spread([(404000, 10)], 270))
         globals()["frames_of"] = lambda _b: [(405500, "f 405500 440 8 00")]
         pgood = ("ERR1 401570 last_rx=-1 enabled=1\nST 1000 live=0 latched=0 disabled=0 abort=\n"
                  "ST 1600000 live=1 latched=0 disabled=0 abort=\n"

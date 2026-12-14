@@ -20,27 +20,35 @@
  *   count. ctr_bad does not count the counter jump of the first 0x051 after 0x051 was
  *   stale (Q62); it counts real missed steps.
  *
- *   ev_burst    live INHIBIT; 9 bursts of 11 interrupts each (5 us apart), 200 ms
- *               apart: not latched, err_n 9, drv.bus_error +99; a 10th burst:
- *               trip 6 latches at the worker pass after it.               (a, e)
+ * Trip 6's threshold is 200 events within 10 s and err_n's cap 200 (user, 2026-12-13,
+ * Q95, gen-inhibit/main 90cb0f35; 10 and 16 until then). TRIP_N and ERR_N_CAP below.
+ *
+ *   ev_burst    live INHIBIT; 199 bursts of 11 interrupts each (5 us apart), 40 ms
+ *               apart (7.96 s): not latched, err_n 199, drv.bus_error +2189; a 200th
+ *               burst: trip 6 latches at the worker pass after it.        (a, e)
  *   ev_storm    live INHIBIT, the traffic on; an interrupt every 270 us: trip 6 latches before
- *               10 x (2 ms + 270 us) + 20 ms have passed.                 (b)
+ *               200 x 270 us + 20 ms have passed (at W 200 us each interrupt is an event).  (b)
  *   ev_storm_n  PASSIVE (records, never transmits); a 3 ms storm, one interrupt
  *               every 270 us (12 interrupts): err_n the number of events spec 7's
  *               grouping makes of those interrupt times at W; at W 200 us each
  *               interrupt is its own event (270 us > W), so 12; drv.bus_error +12.
- *               3 ms keeps it under err_n's cap of 16 (spec 11). (b; at W 1 ms,
- *               until 2026-12-11: a 5 ms storm, 3 to 6 events.)
+ *               (b; at W 1 ms, until 2026-12-11: a 5 ms storm, 3 to 6 events.)
+ *   ev_cap      PASSIVE; 250 events 20 ms apart (4.98 s): err_n 200 ("200 means 200 or
+ *               more", spec 11); drv.bus_error +250.                        (e)
+ *   ev_engine_stop  live INHIBIT; one event every 150 ms for 30 s (about 66 in any 10 s,
+ *               200 in all), the engine-stop rate of the truck's night 2 (2026-12-13,
+ *               episode D14; the gen-inhibit reviewer's job, user Q95): never latched,
+ *               still live, err_n 64..68 at the end.                        (a)
  *   ev_prerx    armed INHIBIT on a silent bus (the driver started, no frame yet);
- *               12 interrupts 2 ms apart; then the interlock traffic: goes live,
- *               no trip 6, err_n 0, drv.bus_error 12.                       (c)
- *   ev_postrx   the control: the same, but one frame received before the 12
+ *               200 interrupts 2 ms apart; then the interlock traffic: goes live,
+ *               no trip 6, err_n 0, drv.bus_error 200.                      (c)
+ *   ev_postrx   the control: the same, but one frame received before the 200
  *               interrupts: trip 6 latches at the go-live check, never live. (c)
  *   ev_both     the same silent bus; the first interrupt carries both the first
  *               frame and an error (an interrupt that carries the first frame is
- *               not before it), then 9 error interrupts: err_n 10, trip 6 at the
+ *               not before it), then 199 error interrupts: err_n 200, trip 6 at the
  *               go-live check, never live.                              (c, E4)
- *   ev_restart  a frame received, then a re-arm (the driver restarts) and 12 interrupts
+ *   ev_restart  a frame received, then a re-arm (the driver restarts) and 200 interrupts
  *               before any frame: err_n 0, then live with no trip 6.        (c)
  *   ev_edge     at W (200 us): interrupts exactly W apart are one event, W + 1 us
  *               apart two ("within" inclusive, as spec 7 reads it for the 10.0 s
@@ -53,28 +61,31 @@
  *               the one after jumps by 3: ctr_bad +1.                       (d)
  *   ctr_jump    the control: the jump by 5 with no gap: ctr_bad +1.         (d)
  *
- * (f) "Any 10 ... wherever they fall in time" (spec 7, "How the window moves"; added
- * 2026-12-13, the gen-inhibit reviewer's job after night 1's norm-wide case,
- * night1_shim_check.py). Armed with the arm gate held (0x440 reading open, spec 7
- * condition 2), so nothing trips before the gate: one event each at t0 (E1), t0 + 0.1 s
- * (E2), t0 + 0.2 .. 0.8 s (E3-E9) and t0 + 9.5 s (E10): E1-E10 are a qualifying burst
- * (9.5 s). Then E11 at t0 + 10.5 s: the newest 10 (E2-E11) span 10.4 s, but E1-E10 still
- * qualify, and their newest is under 10 s old until t0 + 19.5 s. Every span is 0.25 s or
- * more from 10 s (spec 7's margin for a test judged from the bus).
- *   ev_anyten_page  PASSIVE, gate held throughout: err_burst reads 1 after E10 (t0 +
- *                   9.6 s), after E11 (t0 + 10.6 s) and at t0 + 19.0 s; 0 at t0 + 20.0 s,
- *                   E10 10.5 s old (spec 11: err_burst is spec 7's test at the read).
- *   ev_anyten_gate  INHIBIT; after E11 the contactors close (t0 + 10.7 s): trip 6 latches
+ * (f) "Any 200 ... wherever they fall in time" (spec 7, "How the window moves"; added
+ * 2026-12-13 at 10, the gen-inhibit reviewer's job after night 1's norm-wide case,
+ * night1_shim_check.py; moved to 200 the same day, Q95). Armed with the arm gate held
+ * (0x440 reading open, spec 7 condition 2), so nothing trips before the gate: one event
+ * each at t0 (E1), t0 + 0.1 s (E2), then every 20 ms to t0 + 4.04 s (E3-E199) and at
+ * t0 + 9.5 s (E200): E1-E200 are a qualifying burst (9.5 s). Then E201 at t0 + 10.5 s:
+ * the newest 200 (E2-E201) span 10.4 s, but E1-E200 still qualify, and their newest is
+ * under 10 s old until t0 + 19.5 s. Every span is 0.25 s or more from 10 s (spec 7's
+ * margin for a test judged from the bus). At a history of 200 (spec 11), E201 already
+ * pushes E1 out of it.
+ *   ev_anyten_page  PASSIVE, gate held throughout: err_burst reads 1 after E200 (t0 +
+ *                   9.6 s), after E201 (t0 + 10.6 s) and at t0 + 19.0 s; 0 at t0 + 20.0 s,
+ *                   E200 10.5 s old (spec 11: err_burst is spec 7's test at the read).
+ *   ev_anyten_gate  INHIBIT; after E201 the contactors close (t0 + 10.7 s): trip 6 latches
  *                   at the go-live check, never live (spec 7: "Each time the arm gate
  *                   passes, trip 6 is checked first").
- *   ev_anyten_ctl   the control: the same without E11: trip 6 at the go-live check.
+ *   ev_anyten_ctl   the control: the same without E201: trip 6 at the go-live check.
  *   ev_ring_page, ev_ring_gate  (the gen-inhibit reviewer, 2026-12-13, at gen-inhibit/main
  *                   dd6ff103: a burst that outlives the ring) as ev_anyten_page and
- *                   ev_anyten_gate, with E11-E17 at t0 + 10.5 .. 11.1 s, 0.1 s apart: after
- *                   E17 the history's 16 (spec 11) hold E2-E17, E1 has left, and every run
- *                   of 10 from E2 on spans 10.4 s; E1-E10 still qualify (spec 7, "wherever
- *                   they fall in time"). The contactors close at t0 + 11.3 s.
- *   ev_burst_keyon  INHIBIT, gate held: 10 events 0.1 s apart (a qualifying burst), the
+ *                   ev_anyten_gate, with E201-E207 at t0 + 10.5 .. 11.1 s, 0.1 s apart:
+ *                   after E207 the history's 200 (spec 11) hold E8-E207, E1-E7 have left,
+ *                   and every run of 200 from E2 on spans 10.4 s or more; E1-E200 still
+ *                   qualify (spec 7, "wherever they fall in time"). The contactors close at
+ *                   t0 + 11.3 s.
+ *   ev_burst_keyon  INHIBIT, gate held: 200 events 20 ms apart (a qualifying burst), the
  *                   key off for 0.3 s, then on, then the contactors close: err_burst 0 and
  *                   err_n 0 after the key-on, live, no trip 6 (spec 7: "Only a key-on
  *                   clears the error history"; 7.1). The implementor's E27 (the burst kept
@@ -98,7 +109,8 @@
 #define MS          1000LL
 #define GO_LIVE_US  (2500 * MS)    /* spec 6.2's 1.5 s wake guard, and 1 s more */
 #define W_SPEC_US   200            /* spec 7: "W is 200 us" (user, 2026-12-11, Q65) */
-#define ERR_N_CAP   16             /* spec 11: "err_n counts at most 16" */
+#define TRIP_N      200            /* spec 7: "200 or more error frames within a 10 s window" (Q95) */
+#define ERR_N_CAP   200            /* spec 11: "err_n counts at most 200" (Q95; was 16) */
 #define IN_EVENT_US 5              /* an event's interrupts: 5 us apart, 11 within 50 us */
 #define APART_US    (2 * MS)       /* separate events: 2 ms apart, 10 x W */
 #define STORM_US    270            /* one retry interval of an unacknowledged frame (bench 2026-12-11) */
@@ -277,18 +289,20 @@ static void ev_burst(const char *cs)
     setup();
     if (!arm_live(cs, GEN_INHIBIT_INHIBIT)) { teardown(); return; }
     const long be0 = bus_error(), n0 = err_n();
-    for (int b = 0; b < 9; b++)
+    /* TRIP_N - 1 bursts 40 ms apart, so all TRIP_N fall within 8 s (spec 7's 10 s window). */
+    for (int b = 0; b < TRIP_N - 1; b++)
     {
         event_of(11);
-        traffic(200 * MS);
+        traffic(40 * MS);
     }
     const long be9 = bus_error(), n9 = err_n();
     const bool t9 = trip6();
-    snprintf(d, sizeof d, "after 9 bursts of 11 interrupts: err_n %ld (want 9), trip 6 %s (want no)", n9 - n0,
-             t9 ? "latched" : "not latched");
-    judge(cs, "multi_counts_one", n0 == 0 && n9 - n0 == 9 && !t9, d);
-    snprintf(d, sizeof d, "drv.bus_error +%ld (want +99, the raw interrupts) beside err_n %ld", be9 - be0, n9);
-    judge(cs, "bus_error_raw", be9 - be0 == 99, d);
+    snprintf(d, sizeof d, "after %d bursts of 11 interrupts: err_n %ld (want %d), trip 6 %s (want no)", TRIP_N - 1,
+             n9 - n0, TRIP_N - 1, t9 ? "latched" : "not latched");
+    judge(cs, "multi_counts_one", n0 == 0 && n9 - n0 == TRIP_N - 1 && !t9, d);
+    snprintf(d, sizeof d, "drv.bus_error +%ld (want +%d, the raw interrupts) beside err_n %ld", be9 - be0,
+             11 * (TRIP_N - 1), n9);
+    judge(cs, "bus_error_raw", be9 - be0 == 11 * (TRIP_N - 1), d);
     const int64_t t10 = ft_now();
     event_of(11);
     int64_t latched = -1;
@@ -297,9 +311,9 @@ static void ev_burst(const char *cs)
         round_of(250, true);
         if (trip6()) latched = ft_now();
     }
-    snprintf(d, sizeof d, "10th burst: trip 6 %s %lld us after it (want within 20 ms)",
+    snprintf(d, sizeof d, "burst %d: trip 6 %s %lld us after it (want within 20 ms)", TRIP_N,
              latched >= 0 ? "latched" : "NOT latched", latched >= 0 ? (long long)(latched - t10) : -1LL);
-    judge(cs, "trips_at_10th_event", latched >= 0 && latched - t10 <= 20 * MS, d);
+    judge(cs, "trips_at_200th_event", latched >= 0 && latched - t10 <= 20 * MS, d);
     teardown();
 }
 
@@ -308,7 +322,9 @@ static void ev_storm(const char *cs)
     char d[256];
     setup();
     if (!arm_live(cs, GEN_INHIBIT_INHIBIT)) { teardown(); return; }
-    const int64_t t0 = ft_now(), bound = 10 * (APART_US + STORM_US) + 20 * MS;
+    /* At W 200 us each interrupt 270 us apart is its own event (spec 7), so the 200th
+     * event comes 199 x 270 us after the first; 20 ms more for the passes. */
+    const int64_t t0 = ft_now(), bound = (int64_t)TRIP_N * STORM_US + 20 * MS;
     int64_t latched = -1;
     /* The traffic goes on through the storm, so the worker passes after each frame
      * (spec 8.1); with none, a pass comes only at the 200 ms receive timeout, and
@@ -361,8 +377,79 @@ static void ev_storm_n(const char *cs)
     teardown();
 }
 
-/* Armed on a silent bus, 12 interrupts, then the interlock set. rx_first: one frame
- * received (delivered whole) before the interrupts. */
+static void traffic_to(int64_t t);
+
+/* Spec 11: "err_n counts at most 200 ..., so 200 means 200 or more". PASSIVE with the arm
+ * gate held (0x440 reading open, spec 7 condition 2), so there is no go-live check; 250
+ * events 20 ms apart, all within 5 s. */
+static void ev_cap(const char *cs)
+{
+    char d[256];
+    setup();
+    g_cont = CONT_OPEN;
+    gen_inhibit_set_mode(GEN_INHIBIT_PASSIVE, 500);
+    ft_run(1000);
+    traffic(2 * GO_LIVE_US);
+    if (is_live(page()) || err_n() != 0)
+    {
+        result(cs, "setup", "VOID", "live or errors recorded with the contactors open, before any error");
+        g_cont = CONT;
+        teardown();
+        return;
+    }
+    const long be0 = bus_error();
+    const int64_t t0 = ft_now();
+    const int n_ev = ERR_N_CAP + 50;
+    for (int i = 0; i < n_ev; i++)
+    {
+        traffic_to(t0 + (int64_t)i * 20 * MS);
+        ft_err_irq_at(ft_now());
+    }
+    traffic_to(t0 + (int64_t)n_ev * 20 * MS);
+    const long n = err_n(), be = bus_error() - be0;
+    snprintf(d, sizeof d, "%d events 20 ms apart: err_n %ld (want %d, the cap: 200 or more)", n_ev, n, ERR_N_CAP);
+    judge(cs, "err_n_caps_at_200", n == ERR_N_CAP, d);
+    snprintf(d, sizeof d, "drv.bus_error +%ld (want +%d, raw)", be, n_ev);
+    judge(cs, "bus_error_raw", be == n_ev, d);
+    g_cont = CONT;
+    teardown();
+}
+
+/* Tonight's engine-stop shape (truck night 2, 2026-12-13, episode D14: about 66 interrupts
+ * in 10 s; the gen-inhibit reviewer's job, user Q95: "no routine truck burst may trip
+ * it"). Live INHIBIT; one interrupt every 150 ms, each its own event (the worst case for
+ * the count), for 30 s: 200 events in all, at most 67 within any 10 s (spec 7's window,
+ * inclusive). It must not trip; err_n at the end counts the last 10 s only (spec 11). */
+#define ES_STEP_MS 150
+static void ev_engine_stop(const char *cs)
+{
+    char d[256];
+    setup();
+    if (!arm_live(cs, GEN_INHIBIT_INHIBIT)) { teardown(); return; }
+    const int64_t t0 = ft_now();
+    int64_t latched = -1;
+    for (int i = 0; i < TRIP_N && latched < 0; i++)
+    {
+        traffic_to(t0 + (int64_t)i * ES_STEP_MS * MS);
+        ft_err_irq_at(ft_now());
+        if (trip6()) latched = ft_now();
+    }
+    traffic_to(t0 + ((int64_t)(TRIP_N - 1) * ES_STEP_MS + 50) * MS);
+    if (latched < 0 && trip6()) latched = ft_now();
+    const bool live = is_live(page());
+    const long n = err_n();
+    snprintf(d, sizeof d, "one event every %d ms for %.2f s (%d in all, about 66 in any 10 s): trip 6 %s at %.2f s, "
+             "%s (want never latched, live)", ES_STEP_MS, (double)(TRIP_N - 1) * ES_STEP_MS / 1000.0, TRIP_N,
+             latched >= 0 ? "LATCHED" : "not latched", latched >= 0 ? (double)(latched - t0) / 1e6 : -1.0,
+             live ? "live" : "NOT live");
+    judge(cs, "engine_stop_no_trip", latched < 0 && live, d);
+    snprintf(d, sizeof d, "err_n %ld at the end (want 64..68: the events of the last 10 s only)", n);
+    judge(cs, "err_n_last_10s", n >= 64 && n <= 68, d);
+    teardown();
+}
+
+/* Armed on a silent bus, TRIP_N (200) interrupts 2 ms apart, then the interlock set.
+ * rx_first: one frame received (delivered whole) before the interrupts. */
 static void ev_rx(const char *cs, bool rx_first)
 {
     char d[256];
@@ -377,15 +464,15 @@ static void ev_rx(const char *cs, bool rx_first)
     }
     if (rx_first) feed(0x7FF, KEY_ON, 8, 1000);
     const long be0 = bus_error();
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < TRIP_N; i++)
     {
         ft_err_irq_at(ft_now());
         ft_run(APART_US);
     }
     const long be = bus_error() - be0;
-    if (be != 12)
+    if (be != TRIP_N)
     {
-        snprintf(d, sizeof d, "the 12 interrupts did not reach the driver (bus_error +%ld)", be);
+        snprintf(d, sizeof d, "the %d interrupts did not reach the driver (bus_error +%ld)", TRIP_N, be);
         result(cs, "setup", "VOID", d);
         teardown();
         return;
@@ -413,17 +500,17 @@ static void ev_rx(const char *cs, bool rx_first)
     const bool t = trip6();
     if (!rx_first)
     {
-        snprintf(d, sizeof d, "12 interrupts before the first frame: err_n %ld (want 0), drv.bus_error +%ld (want 12)",
-                 n, be);
-        judge(cs, "not_counted_before_first_rx", n == 0 && be == 12, d);
+        snprintf(d, sizeof d, "%d interrupts before the first frame: err_n %ld (want 0), drv.bus_error +%ld (want %d)",
+                 TRIP_N, n, be, TRIP_N);
+        judge(cs, "not_counted_before_first_rx", n == 0 && be == TRIP_N, d);
         snprintf(d, sizeof d, "then the interlock set: %s, trip 6 %s (want live, no trip 6)",
                  live >= 0 ? "live" : "never live", t ? "latched" : "not latched");
         judge(cs, "goes_live", live >= 0 && !t, d);
     }
     else
     {
-        snprintf(d, sizeof d, "12 interrupts after a frame received: err_n %ld (want 12)", n);
-        judge(cs, "counted_after_first_rx", n == 12, d);
+        snprintf(d, sizeof d, "%d interrupts after a frame received: err_n %ld (want %d)", TRIP_N, n, TRIP_N);
+        judge(cs, "counted_after_first_rx", n == TRIP_N, d);
         snprintf(d, sizeof d, "then the interlock set: %s, trip 6 %s (want never live, trip 6 at the go-live check)",
                  live >= 0 ? "live" : "never live", t ? "latched" : "not latched");
         judge(cs, "trips_at_go_live", live < 0 && t, d);
@@ -447,7 +534,7 @@ static void both_irq_at(int64_t t_us)
 /* Spec 7: error interrupts "before the first frame received without error are not
  * recorded". An interrupt that carries the first frame is not before it, so its error is
  * recorded. Armed on a silent bus; the first interrupt carries the first frame and an
- * error; 9 error interrupts follow, 2 ms apart; then the interlock set. */
+ * error; TRIP_N - 1 (199) error interrupts follow, 2 ms apart; then the interlock set. */
 static void ev_both(const char *cs)
 {
     char d[256];
@@ -463,15 +550,15 @@ static void ev_both(const char *cs)
     const long be0 = bus_error();
     both_irq_at(ft_now());
     ft_run(APART_US);
-    for (int i = 0; i < 9; i++)
+    for (int i = 0; i < TRIP_N - 1; i++)
     {
         ft_err_irq_at(ft_now());
         ft_run(APART_US);
     }
     const long be = bus_error() - be0;
-    if (be != 10)
+    if (be != TRIP_N)
     {
-        snprintf(d, sizeof d, "the 10 interrupts' errors did not reach the driver (bus_error +%ld)", be);
+        snprintf(d, sizeof d, "the %d interrupts' errors did not reach the driver (bus_error +%ld)", TRIP_N, be);
         result(cs, "setup", "VOID", d);
         teardown();
         return;
@@ -480,9 +567,9 @@ static void ev_both(const char *cs)
     const long n = err_n();
     const int64_t live = traffic_until_live(GO_LIVE_US);
     const bool t = trip6();
-    snprintf(d, sizeof d, "first interrupt with the first frame and an error, then 9 errors: err_n %ld (want 10), "
-             "drv.bus_error +%ld (want 10)", n, be);
-    judge(cs, "frame_and_error_counted", n == 10, d);
+    snprintf(d, sizeof d, "first interrupt with the first frame and an error, then %d errors: err_n %ld (want %d), "
+             "drv.bus_error +%ld (want %d)", TRIP_N - 1, n, TRIP_N, be, TRIP_N);
+    judge(cs, "frame_and_error_counted", n == TRIP_N, d);
     snprintf(d, sizeof d, "then the interlock set: %s, trip 6 %s (want never live, trip 6 at the go-live check)",
              live >= 0 ? "live" : "never live", t ? "latched" : "not latched");
     judge(cs, "trips_at_go_live", live < 0 && t, d);
@@ -491,7 +578,7 @@ static void ev_both(const char *cs)
 
 /* Spec 7: "After each driver start" -- a frame received before a restart opens nothing
  * after it. Armed, a frame received, a re-arm (OFF, then INHIBIT: the driver restarts),
- * 12 interrupts on the silent bus, then the interlock set. */
+ * TRIP_N (200) interrupts on the silent bus, then the interlock set. */
 static void ev_restart(const char *cs)
 {
     char d[256];
@@ -509,7 +596,7 @@ static void ev_restart(const char *cs)
         teardown();
         return;
     }
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < TRIP_N; i++)
     {
         ft_err_irq_at(ft_now());
         ft_run(APART_US);
@@ -517,8 +604,8 @@ static void ev_restart(const char *cs)
     for (int i = 0; i < 40; i++) ft_run(10 * MS);
     const long n = err_n();
     const int64_t live = traffic_until_live(GO_LIVE_US);
-    snprintf(d, sizeof d, "a frame before the restart, 12 interrupts after it before any frame: err_n %ld (want 0); "
-             "then %s, trip 6 %s (want live, no trip 6)", n, live >= 0 ? "live" : "never live",
+    snprintf(d, sizeof d, "a frame before the restart, %d interrupts after it before any frame: err_n %ld (want 0); "
+             "then %s, trip 6 %s (want live, no trip 6)", TRIP_N, n, live >= 0 ? "live" : "never live",
              trip6() ? "latched" : "not latched");
     judge(cs, "gate_closed_at_restart", n == 0 && live >= 0 && !trip6(), d);
     teardown();
@@ -598,8 +685,9 @@ static void ctr_case(const char *cs, bool stale)
     teardown();
 }
 
-/* (f) Any 10 events, wherever they fall in time. The traffic runs to t (in rounds), then
- * one interrupt is raised at the clock's time. */
+/* (f) Any 200 events, wherever they fall in time. The traffic runs to t (in rounds of
+ * 9 ms), then one interrupt is raised at the clock's time; events are 20 ms or more apart,
+ * so each is its own event and gets its own worker pass. */
 static void traffic_to(int64_t t)
 {
     while (ft_now() < t) round_of(1500, true);
@@ -607,14 +695,22 @@ static void traffic_to(int64_t t)
 
 static bool burst_flag(void) { return strstr(page(), "\"err_burst\":true") != NULL; }
 
-/* The events after E10, in ms from t0. E11 alone (the newest 10 widened), none (the
- * control), or E11-E17 (the burst outlives the ring: after E17 the ring of 16 holds
- * E2-E17). For each k, E(k+9) - E(k) is 10.4 s from E2 on, so no other run of 10
- * qualifies. */
+/* E1-E200 in ms from t0: E1 at 0, E2 at 100, E3-E199 every 20 ms to 4040, E200 at 9500. */
+static int64_t at_ms(int i)
+{
+    if (i == 0) return 0;
+    if (i == TRIP_N - 1) return 9500;
+    return 100 + (int64_t)(i - 1) * 20;
+}
+
+/* The events after E200, in ms from t0. E201 alone (the newest 200 widened), none (the
+ * control), or E201-E207 (the burst outlives the ring: after E207 the ring of 200 holds
+ * E8-E207). For each k from E2 on, E(k+199) - E(k) is 10.4 s or more, so no other run of
+ * 200 qualifies. */
 static const int64_t TAIL_E11[]  = { 10500 };
 static const int64_t TAIL_RING[] = { 10500, 10600, 10700, 10800, 10900, 11000, 11100 };
 
-/* kind: 0 the page case (PASSIVE, gate held), 1 the gate case, 2 its control (no E11),
+/* kind: 0 the page case (PASSIVE, gate held), 1 the gate case, 2 its control (no E201),
  * 3 the ring page case, 4 the ring gate case. */
 static void ev_anyten(const char *cs, int kind)
 {
@@ -636,18 +732,17 @@ static void ev_anyten(const char *cs, int kind)
         return;
     }
     const int64_t t0 = ft_now();
-    static const int64_t AT_MS[] = { 0, 100, 200, 300, 400, 500, 600, 700, 800, 9500 };   /* E1-E10 */
-    for (unsigned i = 0; i < sizeof AT_MS / sizeof AT_MS[0]; i++)
+    for (int i = 0; i < TRIP_N; i++)    /* E1-E200 */
     {
-        traffic_to(t0 + AT_MS[i] * MS);
+        traffic_to(t0 + at_ms(i) * MS);
         ft_err_irq_at(ft_now());
     }
     traffic_to(t0 + 9600 * MS);
     const long n10 = err_n();
     const bool b10 = burst_flag();
-    if (n10 != 10 || is_live(page()) || trip6())
+    if (n10 != TRIP_N || is_live(page()) || trip6())
     {
-        snprintf(d, sizeof d, "after E1-E10 with the gate held: err_n %ld (want 10), %s, trip 6 %s", n10,
+        snprintf(d, sizeof d, "after E1-E200 with the gate held: err_n %ld (want %d), %s, trip 6 %s", n10, TRIP_N,
                  is_live(page()) ? "live" : "not live", trip6() ? "latched" : "not latched");
         result(cs, "setup", "VOID", d);
         g_cont = CONT;
@@ -657,21 +752,21 @@ static void ev_anyten(const char *cs, int kind)
     for (int i = 0; i < n_tail; i++)
     {
         traffic_to(t0 + tail[i] * MS);
-        ft_err_irq_at(ft_now());       /* E11 on: every later run of 10 spans 10.4 s */
+        ft_err_irq_at(ft_now());       /* E201 on: every later run of 200 spans 10.4 s or more */
     }
     traffic_to(t0 + (last_ms + 100) * MS);
     const bool b11 = burst_flag();
-    const char *what = kind >= 3 ? "after E17 (E1 has left the ring of 16)" : "after E11";
+    const char *what = kind >= 3 ? "after E207 (E1-E7 have left the ring of 200)" : "after E201";
     if (page_case)
     {
         traffic_to(t0 + 19000 * MS);
         const bool b19 = burst_flag();
         traffic_to(t0 + 20000 * MS);
         const bool b20 = burst_flag();
-        snprintf(d, sizeof d, "err_burst after E10 %d, %s %d, at t0 + 19.0 s %d (want 1 each: E1-E10 within "
-                 "9.5 s, newest under 10 s old); at t0 + 20.0 s %d (want 0: E10 10.5 s old)", b10, what, b11, b19,
+        snprintf(d, sizeof d, "err_burst after E200 %d, %s %d, at t0 + 19.0 s %d (want 1 each: E1-E200 within "
+                 "9.5 s, newest under 10 s old); at t0 + 20.0 s %d (want 0: E200 10.5 s old)", b10, what, b11, b19,
                  b20);
-        judge(cs, kind == 3 ? "outlives_ring_on_page" : "any_ten_on_page", b10 && b11 && b19 && !b20, d);
+        judge(cs, kind == 3 ? "outlives_ring_on_page" : "any_200_on_page", b10 && b11 && b19 && !b20, d);
         g_cont = CONT;
         teardown();
         return;
@@ -696,12 +791,13 @@ static void ev_anyten(const char *cs, int kind)
     traffic(100 * MS);
     const bool ever_live = live >= 0 || is_live(page());
     snprintf(d, sizeof d, "%s; the contactors close at t0 + %.1f s: %s, trip 6 %s (want never live, trip 6 at the "
-             "go-live check: E1-E10 qualify, E10 %.1f s old)",
-             kind == 1 ? "E11 at t0 + 10.5 s (newest 10 span 10.4 s)"
-             : kind == 4 ? "E11-E17 at t0 + 10.5 .. 11.1 s (E1 has left the ring of 16)" : "no E11 (the control)",
+             "go-live check: E1-E200 qualify, E200 %.1f s old)",
+             kind == 1 ? "E201 at t0 + 10.5 s (newest 200 span 10.4 s)"
+             : kind == 4 ? "E201-E207 at t0 + 10.5 .. 11.1 s (E1-E7 have left the ring of 200)"
+             : "no E201 (the control)",
              (double)(last_ms + 200) / 1000.0, ever_live ? "live" : "never live",
              latched >= 0 ? "latched" : "not latched", (double)(last_ms + 200 - 9500) / 1000.0);
-    judge(cs, kind == 1 ? "any_ten_at_gate" : kind == 4 ? "outlives_ring_at_gate" : "ten_at_gate",
+    judge(cs, kind == 1 ? "any_200_at_gate" : kind == 4 ? "outlives_ring_at_gate" : "burst_at_gate",
           !ever_live && latched >= 0, d);
     if (latched >= 0) printf("NOTE %s trip 6 %lld us after the contactors closed\n", cs, (long long)(latched - rel));
     teardown();
@@ -727,25 +823,25 @@ static void ev_burst_keyon(const char *cs)
         return;
     }
     const int64_t t0 = ft_now();
-    for (int i = 0; i < 10; i++)
+    for (int i = 0; i < TRIP_N; i++)
     {
-        traffic_to(t0 + (int64_t)i * 100 * MS);
+        traffic_to(t0 + (int64_t)i * 20 * MS);
         ft_err_irq_at(ft_now());
     }
-    traffic_to(t0 + 1000 * MS);
-    if (!burst_flag() || err_n() != 10)
+    traffic_to(t0 + 4000 * MS);
+    if (!burst_flag() || err_n() != TRIP_N)
     {
-        snprintf(d, sizeof d, "10 events 0.1 s apart with the gate held: err_n %ld, err_burst %d (want 10, 1)", err_n(),
-                 burst_flag());
+        snprintf(d, sizeof d, "%d events 20 ms apart with the gate held: err_n %ld, err_burst %d (want %d, 1)", TRIP_N,
+                 err_n(), burst_flag(), TRIP_N);
         result(cs, "setup", "VOID", d);
         g_cont = CONT;
         teardown();
         return;
     }
     g_key = KEY_OFF;
-    traffic_to(t0 + 1300 * MS);
+    traffic_to(t0 + 4300 * MS);
     g_key = KEY_ON;                    /* the key-off -> key-on: 7.1 */
-    traffic_to(t0 + 1400 * MS);
+    traffic_to(t0 + 4400 * MS);
     const bool b_on = burst_flag();
     const long n_on = err_n();
     g_cont = CONT;                     /* the contactors close */
@@ -757,7 +853,7 @@ static void ev_burst_keyon(const char *cs)
         if (trip6()) latched = ft_now();
         else if (is_live(page())) live = ft_now();
     }
-    snprintf(d, sizeof d, "a qualifying burst (10 events in 0.9 s), then the key off 0.3 s and on: err_burst %d, "
+    snprintf(d, sizeof d, "a qualifying burst (200 events in 3.98 s), then the key off 0.3 s and on: err_burst %d, "
              "err_n %ld (want 0, 0); the contactors close: %s, trip 6 %s (want live, no trip 6)", b_on, n_on,
              live >= 0 ? "live" : "never live", latched >= 0 ? "latched" : "not latched");
     judge(cs, "keyon_clears_burst", !b_on && n_on == 0 && live >= 0 && latched < 0, d);
@@ -769,7 +865,7 @@ static void ev_burst_keyon(const char *cs)
 static const char *CASES[] = { "ev_burst", "ev_storm", "ev_storm_n", "ev_prerx", "ev_postrx", "ev_both",
                                "ev_restart", "ev_edge", "ctr_stale", "ctr_jump", "ev_anyten_page",
                                "ev_anyten_gate", "ev_anyten_ctl", "ev_ring_page", "ev_ring_gate",
-                               "ev_burst_keyon" };
+                               "ev_burst_keyon", "ev_cap", "ev_engine_stop" };
 
 int main(int argc, char **argv)
 {
@@ -795,6 +891,8 @@ int main(int argc, char **argv)
     else if (!strcmp(c, "ev_ring_page"))   ev_anyten(c, 3);
     else if (!strcmp(c, "ev_ring_gate"))   ev_anyten(c, 4);
     else if (!strcmp(c, "ev_burst_keyon")) ev_burst_keyon(c);
+    else if (!strcmp(c, "ev_cap"))         ev_cap(c);
+    else if (!strcmp(c, "ev_engine_stop")) ev_engine_stop(c);
     else { fprintf(stderr, "unknown case %s\n", c); return 2; }
     printf("SUMMARY %s %d PASS, %d NOT-AS-SPECIFIED, %d VOID\n", c, g_pass, g_bad, g_void);
     return (g_bad || g_void) ? 1 : 0;
