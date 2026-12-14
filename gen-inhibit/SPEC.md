@@ -2311,7 +2311,7 @@ waits on that, not on this list. *Clarified 2026-10-04 (user):*
 - **Arming:** truck bring-up starts in manual mode, and the auto-arm
   build is fully tested before it is deployed.
 
-**The gate is NOT cleared.** The user's decision, 2026-09-20: *"will do some
+**The gate was not cleared until 2026-12-13 (below).** The user's decision, 2026-09-20: *"will do some
 more re review on this before we do bring up on the truck"*, and that review
 gets a **fresh session** rather than a continuation of the work that produced
 the results -- deliberately, so it is read by someone with no stake in them.
@@ -2325,6 +2325,14 @@ onto a live powertrain bus.
 the truck. The gate stays shut until the bench has the capabilities still
 missing, such as the switched 12 V supply, and the hardware suite has
 passed on the prod build that will fly.
+
+*Gate cleared 2026-12-13 (user, in the gen-inhibit reviewer's session,
+Q94):* the user cleared the gate for mode 3 on the truck. The first step is
+force-inhibit (6.5) on the `forceinh` image, held through an M-mode start.
+The 2026-11-26 fresh-session re-review is the review this gate asked for.
+The code is `3a620269`: its prod build passed 12.3, B27 passed, and its
+PASSIVE truck night ran on 2026-12-13. Phase 2 of the bring-up doc, with
+its stand-down rules, governs each INHIBIT step.
 
 **To confirm at truck bring-up.** None is expected to be a problem; each is
 cheap to observe on the first runs.
