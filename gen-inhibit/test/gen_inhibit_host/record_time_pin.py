@@ -8,9 +8,10 @@ so the core records each error at exactly its .scn time. The reviewer accepted t
 reading on this condition (2026-10-20): a test that fails if host_runner ever adds a
 lag, instead of the judge drifting silently inside its tick tolerance.
 
-The check: on the scenarios below, each live before its burst and tripping at its 10th
-error, the trace's first trip 6 (`EV ABORT a=6`) is at exactly the .scn time of the 10th
-error, with no tolerance. A lag of any size in recording moves it.
+The check: on the scenarios below, each live before its burst and tripping at its 200th
+error (spec 7, user, 2026-12-13, Q95; the 10th until then), the trace's first trip 6
+(`EV ABORT a=6`) is at exactly the .scn time of the 200th error, with no tolerance. A lag
+of any size in recording moves it.
 
     make && python3 make_scenarios.py && python3 record_time_pin.py
 
@@ -26,6 +27,7 @@ RUNNER = os.path.join(HERE, "host_runner")
 SCN = os.path.join(HERE, "scenarios")
 ROWS = ("err-rate-edge-10p0", "err-rate-edge-9p5", "err-rate-spread-10")
 TRIP6_CODE = 6
+THRESHOLD = 200            # spec 7 (Q95; was 10)
 ABORT_RE = re.compile(r"^(\d+) EV ABORT a=(\d+) ")
 
 
@@ -60,12 +62,13 @@ def row(name):
     if r.returncode != 0:
         return False, "host_runner rc %d" % r.returncode
     errs = scn_errors(text)
-    if len(errs) < 10:
+    n = THRESHOLD
+    if len(errs) < n:
         return False, "only %d errors in the .scn" % len(errs)
     t = first_trip6(r.stdout.decode("ascii", "replace"))
     if t is None:
-        return False, "no trip 6 in the trace (10th error at %d us)" % errs[9]
-    return t == errs[9], "trip 6 at %d us, the 10th error at %d us (%+d us)" % (t, errs[9], t - errs[9])
+        return False, "no trip 6 in the trace (error %d at %d us)" % (n, errs[n - 1])
+    return t == errs[n - 1], "trip 6 at %d us, error %d at %d us (%+d us)" % (t, n, errs[n - 1], t - errs[n - 1])
 
 
 def main():

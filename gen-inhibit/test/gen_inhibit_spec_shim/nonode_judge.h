@@ -17,7 +17,7 @@
 #define NN_FRESH_US    (500 * NN_MS)     /* spec 7: 0x051's freshness window */
 #define NN_TRIP2_MAX   (700 * NN_MS)     /* 12.4 row: trip 2 0.5-0.7 s after the last 0x051 */
 #define NN_EDGE_US     (20 * NN_MS)      /* no check point this close to the 0.5 s edge */
-#define NN_TRIP6_N     10                /* spec 7: 10 error frames ... */
+#define NN_TRIP6_N     200               /* spec 7: 200 error frames ... (Q95, 2026-12-13; was 10) */
 #define NN_TRIP6_WIN   (10000 * NN_MS)   /* ... within 10 s (inclusive) */
 #define NN_SLACK_US    50                /* a check point may share the last unlatched poll's instant */
 

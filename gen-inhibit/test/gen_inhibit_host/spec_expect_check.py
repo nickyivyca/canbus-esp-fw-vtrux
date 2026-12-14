@@ -8,7 +8,8 @@ scenarios are checked here instead, and have no goldens.
 
 THE RULE, IN ONE PLACE: spec 7, trip 6, "How the window moves" (user,
 2026-10-08), as modelled by due() below.
-  - 10 or more error frames within 10 s of each other, INCLUSIVE at 10.0 s,
+  - 200 or more error frames within 10 s of each other (10 until 2026-12-13,
+    user, Q95; the rows' errors are now steps of 20), INCLUSIVE at 10.0 s,
     the window sliding (checked on every new error frame);
   - error frames are recorded whenever the device is ARMED (mode not OFF),
     not only while live; only a KEY-ON (0x592 off -> on) clears the history;
@@ -71,7 +72,8 @@ RUNNER = os.path.join(HERE, "host_runner")
 SCN = os.path.join(HERE, "scenarios")
 TRIP6 = "error-frame rate exceeded"
 
-THRESHOLD = 10              # spec 7
+THRESHOLD = 200             # spec 7 (user, 2026-12-13, Q95; was 10)
+ERR_STEP = 20               # make_scenarios.ERR_STEP: errors per step in the rows written for 10
 WINDOW_US = 10 * 1000000    # spec 7: tightness AND recency, both inclusive
 TICK_SLACK_US = 100000      # test tolerance, not spec (see above)
 WAKE_GUARD_US = 1500000     # spec 6.2, the BMS wake guard (Q41, 2026-12-08)
@@ -79,15 +81,19 @@ S = 1000000
 
 LIVE_FIRST = "live-first"   # precondition: live before the first error
 HOLD_617 = "hold-617"       # precondition: gate blocked on 0x617 at every error
-KEY_CYCLE = "key-cycle"     # precondition: key read off then on, 9th..10th error
+KEY_CYCLE = "key-cycle"     # precondition: key read off then on, 9th..10th step
 
 ROWS = [
     # name, hand expectation per live interval, precondition, why
     # 2026-12-09: the device goes live at 2.5 s, not 1.0 s (spec 6.2's BMS wake guard), so
     # the rows with errors before then moved 1.5 s later (make_scenarios.WAKE_SHIFT), and
     # their hand expectations with them; -at-1p5 and -at-2p5 became -at-3p0 and -at-4p0
-    ("err-rate-trip", [4.5], LIVE_FIRST, "control: 12 errors in 1.2 s"),
-    ("err-rate-under", [None], LIVE_FIRST, "control: 9 errors in 0.9 s"),
+    # 2026-12-13, trip 6 at 200 (user, Q95): each error of these rows is a step of 20
+    # (make_scenarios.ERR_STEP), so "10" below is 10 steps, 200 errors, and every hand time
+    # stands; err-rate-under is 199; err-rate-engine-stop-66 is new, one error at a time
+    ("err-rate-trip", [4.5], LIVE_FIRST, "control: 12 steps (240) in 1.2 s"),
+    ("err-rate-under", [None], LIVE_FIRST, "control: 199 errors in 0.9 s"),
+    ("err-rate-engine-stop-66", [None], LIVE_FIRST, "the night-2 engine-stop rate: 1 per 150 ms for 60 s"),
     ("err-rate-spread-9", [None], LIVE_FIRST, "9 errors at 1.1 s"),
     ("err-rate-spread-10", [14.0], LIVE_FIRST, "10 at 1/s from 5 s"),
     ("err-rate-spread-10-at-3p0", [12.0], LIVE_FIRST, "10 at 1/s from 3.0 s"),
@@ -242,7 +248,7 @@ def history(st, t):
 
 
 def qualifies(st, t):
-    """A burst tight enough (10 within WINDOW_US) whose newest error is
+    """A burst tight enough (THRESHOLD within WINDOW_US) whose newest error is
     recent enough (no more than WINDOW_US before t)."""
     h = history(st, t)
     for i in range(len(h) - THRESHOLD + 1):
@@ -334,7 +340,7 @@ def precondition(kind, st, sts, ivs):
                     e, s and (s["mode"], s["live"], s["block"]))
         return True, ""
     if kind == KEY_CYCLE:
-        lo, hi = st.errs[8], st.errs[9]
+        lo, hi = st.errs[9 * ERR_STEP - 1], st.errs[9 * ERR_STEP]   # the 9th step's last, the 10th's first
         offs = [s["t"] for s in sts if lo < s["t"] < hi and not s["key"]]
         ons = [s["t"] for s in sts if offs and offs[0] < s["t"] <= hi and s["key"]]
         if not offs or not ons:
@@ -426,12 +432,12 @@ def judge(row, text, trace):
 
 # ---------------------------------------------------------------- selftest
 
-def _scn(errs=(), modes=((0, 3),), keys=((0, True),), end=60 * S, step=None):
+def _scn(errs=(), modes=((0, 3),), keys=((0, True),), end=60 * S, step=ERR_STEP):
     L = ["mode %d %d 500" % m for m in modes]
     L += ["f %d 592 8 %02X00000000000000" % (t, 0x10 if on else 0) for t, on in keys]
     c = 0
     for t in errs:
-        c += 1
+        c += step
         L.append("bus %d 1 1 1 %d" % (t, c))
     L.append("end %d" % end)
     return Stimulus("\n".join(L))
@@ -443,8 +449,14 @@ def selftest():
         ("10 in 9 s, live throughout", _scn(ten(5 * S, 9 * S)), (S, 60 * S), 14 * S),
         ("10 in exactly 10.0 s trips (inclusive)", _scn(ten(5 * S, 10 * S)), (S, 60 * S), 15 * S),
         ("10 in 10.0 s + 1 us does not", _scn(ten(5 * S, 10 * S + 9)), (S, 60 * S), None),
-        ("9 never trips", _scn(ten(5 * S, 9 * S)[:9]), (S, 60 * S), None),
-        ("+12 at once", _scn([5 * S] * 12), (S, 60 * S), 5 * S),
+        ("9 steps never trip", _scn(ten(5 * S, 9 * S)[:9]), (S, 60 * S), None),
+        ("199 one at a time never trips", _scn([5 * S + k * 10000 for k in range(199)], step=1),
+         (S, 60 * S), None),
+        ("200 one at a time, 10 ms apart: at the 200th", _scn([5 * S + k * 10000 for k in range(200)], step=1),
+         (S, 60 * S), 5 * S + 199 * 10000),
+        ("+12 steps at once", _scn([5 * S] * 12), (S, 60 * S), 5 * S),
+        ("the engine-stop rate never trips: 1 per 150 ms for 60 s (400 in all)",
+         _scn([3500000 + k * 150000 for k in range(400)], step=1, end=70 * S), (S, 70 * S), None),
         ("burst before live, newest 1.5 s old: at go-live",
          _scn(ten(2 * S, 4500000)), (8 * S, 60 * S), 8 * S),
         ("burst before live, newest exactly 10.0 s old: at go-live (inclusive)",

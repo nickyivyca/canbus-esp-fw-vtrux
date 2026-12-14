@@ -16,8 +16,9 @@ many errors, at the read's time minus err_age_ms, or, where err_age_ms reads nul
 (nothing recorded since the key-on), 1 ms before the key-on frame. host_runner's
 "bus" count is a count of error EVENTS (gen_inhibit_core.h), so each interrupt is put
 in as its own event: the wide reading of spec 7's grouping. No window holds 10 events
-within 10 s while live, so the trip 6 verdict is the same for any grouping (spec 7: W
-200 us, Q65), and for either side of the first frame.
+within 10 s while live (and so none holds 200, spec 7's threshold from 2026-12-13, Q95),
+so the trip 6 verdict is the same for any grouping (spec 7: W 200 us, Q65), and for
+either side of the first frame.
 
   n1-wake1          session 2, cold wake 1: from the device's boot (22:46:32.585, from
                     the page's uptime_ms) for 240 s, through the key-off at 22:50:15
@@ -325,8 +326,9 @@ def selftest():
     keyon = scn.replace("f 2000000 592 8 0000000000000000", "f 2000000 592 8 1000000000000000")
     expect("trip3 with the key on", good, "FAIL", s=keyon)
     expect("extra live after the trip", good + [st_line(2610000, 1, key=0)], "FAIL")
-    tenerr = "".join("bus %d 1 1 1 %d\n" % (1100000 + 1000 * i, i + 1) for i in range(10))
-    expect("10 errors while live: the model disagrees with the hand", good, "ERROR",
+    # 10 steps of 20 errors 1 ms apart: 200, trip 6 at 200 (spec 7, Q95; 10 of 1 until 2026-12-13)
+    tenerr = "".join("bus %d 1 1 1 %d\n" % (1100000 + 1000 * i, (i + 1) * SE.ERR_STEP) for i in range(10))
+    expect("200 errors while live: the model disagrees with the hand", good, "ERROR",
            s=scn.replace("f 2000000", tenerr + "f 2000000"))
     expect("hand time not a frame", good, "ERROR",
            c=dict(case, hand=[("live", 1.0005), ("trip3", 2.6)]))

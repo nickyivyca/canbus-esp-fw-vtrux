@@ -156,7 +156,12 @@ MUTANTS = [
     (L, "the measured silence drops its passive period", "    L.passive_us = passive_us;\n", "\n"),
     (T, "the bench cases run a fixed period", "    else if (c->passive_us > 0) sl_silence_measured(c->retry_us, c->passive_us);\n",
      "    else if (c->passive_us > 0) sl_silence(c->retry_us);\n"),
-    (L, "the 10th error misplaced", "L.retry_us = (L.tenth_ref + L.tenth_us - now) / 10;", "L.retry_us = (L.tenth_ref + L.tenth_us - now) / 5;"),
+    (L, "the 200th error misplaced", "L.retry_us = (L.tenth_ref + L.tenth_us - now) / SL_TRIP6_N;",
+     "L.retry_us = (L.tenth_ref + L.tenth_us - now) / (SL_TRIP6_N / 2);"),
+    # trip 6 at 200 (2026-12-13, Q95): the layer check counts every injected error, also
+    # those the page cannot show yet (answer_stuck's last, recorded after its watch)
+    (T, "the layer check counts errors not yet recordable", "        if (sl_err_time(k) <= end - 250 * MS) n++;\n",
+     "        n++;\n"),
     # the layer's stuck frame (2026-11-26), caught by layer_stuck, layer_stuck_back or a withdrawn case
     (L, "an abort during an attempt removes the stuck frame", "    if (attempt) return;\n", "\n"),
     (L, "the stuck frame never reads TS set", "        if (!clear) st |= TWAI_LL_STATUS_TS;\n",
@@ -338,7 +343,10 @@ def main(argv):
             extra = PROBE_BUILD_ARGS if f == PT else ""
             cmd = ('cd "%s" && %s="%s" bash build.sh %s %s >/dev/null 2>&1 && for c in $(%s); do timeout 300 %s $c; done; rm -f %s'
                    % (here, env, m, bin_, extra, bin_, bin_, bin_))
-            rc, out, err = sh(cmd, local)
+            # 1800 s, not sh()'s 900 (2026-12-13): a mutant that hangs two cases to their
+            # 300 s timeout (m79 hangs layer_stuck and layer_stuck_15) plus the build and
+            # the other cases passed 900 s in build.slice under load, and the run stopped
+            rc, out, err = sh(cmd, local, timeout=1800)
             res = [l for l in out.splitlines() if l.startswith("RESULT ")]
             hits = differs(verdicts(out), ctl)
             ran = bool(res)

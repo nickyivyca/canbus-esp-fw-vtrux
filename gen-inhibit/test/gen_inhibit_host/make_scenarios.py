@@ -714,37 +714,48 @@ def s_tx_fail():
 # going live (gen-inhibit tester, 2026-12-09).
 WAKE_SHIFT = 1500 * MS
 
+# SPEC 7 TRIP 6 AT 200 (user, 2026-12-13, Q95; gen-inhibit/main 90cb0f35: 200 error frames
+# within 10 s, was 10). Each error of the rows below, written for 10, is now a step of
+# ERR_STEP errors at the same instant (the 'bus' count rises by 20; host_runner records a
+# rise of k as k errors at the directive's time). So ten steps are 200 errors and every
+# time and hand expectation stays as it was; the names keep their old counts (spread-10
+# is ten steps, 200 errors). err-rate-under is nine steps and one of 19: 199 errors, one
+# short. err-rate-engine-stop-66 (new) is the truck's night-2 engine-stop rate, one error
+# at a time (gen-inhibit tester, 2026-12-13).
+ERR_STEP = 20
+
 
 @scenario("err-rate-trip", """
-The controller's bus_error_count climbs by 12 inside one 10 s window, from
-3.6 s (the device is live from 2.5 s).
+The controller's bus_error_count climbs by 240 inside one 10 s window, in 12
+steps of 20 from 3.6 s (the device is live from 2.5 s).
 
-EXPECT: abort "error-frame rate exceeded" once the delta reaches 10. Rate
-based, never first-strike: aborting on the first error frame ended three
-consecutive armed runs, and the running-generator regime legitimately bursts
-to 4 in any 10 s.
+EXPECT: abort "error-frame rate exceeded" once the delta reaches 200 (the
+tenth step, 4.5 s; spec 7 at 200, Q95: 12 steps of 1 and a trip at 10 until
+2026-12-13). Rate based, never first-strike: aborting on the first error frame
+ended three consecutive armed runs.
 """)
 def s_err_rate():
     L = ["mode 0 3 500"]
     L += cmd_train(1 * S, 8 * S, 20 * MS)
     for i in range(1, 13):
-        L.append("bus %d 1 1 1 %d" % (2 * S + WAKE_SHIFT + i * 100 * MS, i))
+        L.append("bus %d 1 1 1 %d" % (2 * S + WAKE_SHIFT + i * 100 * MS, i * ERR_STEP))
     L += ["end %d" % (9 * S)]
     return sorted_directives(L)
 
 
 @scenario("err-rate-under", """
-The same climb but stopping at 9 within the window (3.6 .. 4.4 s).
+The same climb but stopping at 199 within the window: nine steps of 20 and one
+of 19 (3.6 .. 4.5 s).
 
-EXPECT: no abort. Pins the threshold from the other side -- 10 in 10 s keeps
-2.5x headroom over the worst observed burst, and this is the scenario that
-fails if someone lowers it.
+EXPECT: no abort. Pins the threshold from the other side: one error short of
+200 (spec 7, Q95; 9 of 10 until 2026-12-13), the scenario that fails if
+someone lowers it.
 """)
 def s_err_under():
     L = ["mode 0 3 500"]
     L += cmd_train(1 * S, 8 * S, 20 * MS)
-    for i in range(1, 10):
-        L.append("bus %d 1 1 1 %d" % (2 * S + WAKE_SHIFT + i * 100 * MS, i))
+    for i in range(1, 11):
+        L.append("bus %d 1 1 1 %d" % (2 * S + WAKE_SHIFT + i * 100 * MS, min(i * ERR_STEP, 199)))
     L += ["end %d" % (9 * S)]
     return sorted_directives(L)
 
@@ -771,7 +782,7 @@ def s_err_rate_spread_10():
     L = ["mode 0 3 500"]
     L += cmd_train(1 * S, 20 * S, 20 * MS)
     for i in range(1, 11):
-        L.append("bus %d 1 1 1 %d" % (5 * S + (i - 1) * S, i))
+        L.append("bus %d 1 1 1 %d" % (5 * S + (i - 1) * S, i * ERR_STEP))
     L += ["end %d" % (20 * S)]
     return sorted_directives(L)
 
@@ -788,7 +799,7 @@ def s_err_rate_spread_9():
     L = ["mode 0 3 500"]
     L += cmd_train(1 * S, 20 * S, 20 * MS)
     for i in range(1, 10):
-        L.append("bus %d 1 1 1 %d" % (5 * S + (i - 1) * 1100 * MS, i))
+        L.append("bus %d 1 1 1 %d" % (5 * S + (i - 1) * 1100 * MS, i * ERR_STEP))
     L += ["end %d" % (20 * S)]
     return sorted_directives(L)
 
@@ -803,8 +814,9 @@ def s_err_rate_spread_9():
 # worked out by hand, and the two must agree before anything is judged.
 
 
-def err_bus(times_us, count0=0, step=1):
-    """bus directives raising the controller's error count by `step` at each time."""
+def err_bus(times_us, count0=0, step=ERR_STEP):
+    """bus directives raising the controller's error count by `step` at each time
+    (ERR_STEP, 20, from trip 6 at 200, 2026-12-13; 1 until then)."""
     out, c = [], count0
     for t in times_us:
         c += step
@@ -917,13 +929,27 @@ def s_err_sustained_4():
 
 
 @scenario("err-rate-jump-12", """
-The controller's error count jumps by 12 between two readings, at 5 s.
+The controller's error count jumps by 240 (12 steps of 20) between two
+readings, at 5 s.
 
-EXPECT: trip 6 latched at 5 s. Twelve error frames inside one 10 s window
-under any reading.
+EXPECT: trip 6 latched at 5 s. 240 error frames inside one 10 s window under
+any reading, more than the history's 200 (spec 11) in one reading.
 """)
 def s_err_jump_12():
-    return live_run(["bus %d 1 1 1 12" % (5 * S)], 12)
+    return live_run(["bus %d 1 1 1 %d" % (5 * S, 12 * ERR_STEP)], 12)
+
+
+@scenario("err-rate-engine-stop-66", """
+The truck's night-2 engine-stop rate (2026-12-13, episode D14: about 66 error
+interrupts in 10 s; the gen-inhibit reviewer's job, user Q95: "no routine truck
+burst may trip it, even when not live"), one error at a time: one error every
+150 ms for 60 s (3.5 .. 63.35 s), so 66 or 67 in any 10 s and 400 in all.
+
+EXPECT: no trip 6, ever (spec 7: 200 within 10 s). A count that does not
+slide, or does not forget, trips by 33.35 s (the 200th error).
+""")
+def s_err_engine_stop_66():
+    return live_run(err_bus([2 * S + WAKE_SHIFT + k * 150 * MS for k in range(400)], step=1), 68)
 
 
 @scenario("err-rate-rearm-carries", """

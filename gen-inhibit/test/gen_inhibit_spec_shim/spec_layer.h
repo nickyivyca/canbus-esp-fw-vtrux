@@ -97,8 +97,10 @@ void sl_reset(void (*next)(void));
 void sl_silence(int64_t retry_us);
 
 /* The same, but the retry period is chosen when the first frame starts waiting,
- * so the 10th error lands `tenth_us` after `t_ref` (a case's placement of the
- * threshold between two check points, whatever the diag cadence). */
+ * so the SL_TRIP6_N-th error lands `tenth_us` after `t_ref` (a case's placement of
+ * the threshold between two check points, whatever the diag cadence). The name
+ * "tenth" dates from trip 6 at 10; it is the 200th from 2026-12-13 (spec 7, Q95). */
+#define SL_TRIP6_N  200     /* spec 7: trip 6's threshold (user, 2026-12-13, Q95; was 10) */
 void sl_silence_tenth_at(int64_t t_ref, int64_t tenth_us);
 
 /* The bench's pattern: one error per `active_us` while TEC < 128, then one per

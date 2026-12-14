@@ -222,13 +222,26 @@ typedef struct
 {
     const char *name;
     int64_t retry_us;        /* > 0: a fixed retry period */
-    int64_t tenth_us;        /* > 0: the 10th error this long after the last 0x051 */
+    int64_t tenth_us;        /* > 0: the 200th error (SL_TRIP6_N; the 10th until 2026-12-13) this long after the last 0x051 */
     int     bus_off_after;   /* > 0: bus-off once this many errors were injected */
     int     region;          /* nn_obs_t.region */
     int64_t passive_us;      /* > 0: retry_us until TEC 128, then this (the bench's pattern) */
 } case_t;
 
 static int64_t g_checks[SL_MAX_RX], g_errs[SL_MAX_ERR];
+
+/* The errors injected that the page can show by `end`: spec 7 records an error at the
+ * worker's next pass, up to 200 ms later on a quiet bus, so an error less than that
+ * (and 50 ms margin) before the watch ends may not be on the page yet. Until trip 6 at
+ * 200 (2026-12-13, Q95) the layer check wanted only 10, which hid answer_stuck's 13th
+ * error at +1950 ms, recorded after its 2 s watch. */
+static int errs_recordable(int64_t end)
+{
+    int n = 0;
+    for (int k = 0; k < sl_err_count() && k < SL_MAX_ERR; k++)
+        if (sl_err_time(k) <= end - 250 * MS) n++;
+    return n;
+}
 
 /* Whether the errors injected so far follow the bench's pattern: after the first,
  * 15 gaps of active_us (TEC 8 to 120), then passive_us; at least 30 errors. */
@@ -321,7 +334,7 @@ static void run_case(const case_t *c)
     }
     if (sl_err_count() > 0)
     {
-        report(cs, "layer", nn_layer_reaches(err_n_max, sl_err_count()));
+        report(cs, "layer", nn_layer_reaches(err_n_max, errs_recordable(t_last + WATCH_US)));
         report(cs, "layer", nn_layer_waits(sl_err_time(0),
                                            ft_sent_count() > sent_after_answer ? ft_sent(sent_after_answer)->t_queued : -1));
     }
@@ -538,7 +551,8 @@ static void identities(const char *p, int *bal_bad, char *bal_first, int *eq_che
  * THE ABORT IS THE LAYER'S MODEL (spec_layer.h): the answer is held in the
  * controller as a frame between retries, awaiting arbitration (TS clear), where
  * the controller's abort removes it (ft_stall_id); every other frame retries as
- * in the other cases. Retries every 150 ms put the 10th error at about +1.5 s,
+ * in the other cases. Retries every 150 ms put the 10th error at about +1.5 s (and no
+ * 200th within the watch, from trip 6 at 200, 2026-12-13),
  * so the expected latch is trip 2 at the stale check (0.5-0.7 s).
  */
 static void answer_case(void)
@@ -638,7 +652,7 @@ static void answer_case(void)
         report(cs, "R2", nn_r2_at_check(&o));
         report(cs, "R3", nn_r3_trip(&o, &e));
     }
-    report(cs, "layer", nn_layer_reaches(err_n_max, sl_err_count()));
+    report(cs, "layer", nn_layer_reaches(err_n_max, errs_recordable(t_last + WATCH_US)));
     report(cs, "A2", nn_a2_standdown(sd1 - sd0, sk1 - sk0));
     report(cs, "A3", nn_a3_balance(reads, bal_bad, bal_first));
     report(cs, "A4", nn_a4_equality(eq_checked, eq_bad, eq_first));
@@ -752,7 +766,9 @@ static bool live_and_stuck(const char *cs, int64_t active_us, int64_t passive_us
  *
  * The stimulus is the answer-stuck case's, at the bench's pattern: the nodes go
  * after the last VCM command and before the device's answer completes, so the
- * answer is the inhibit frame in the controller. The 10th error comes about
+ * answer is the inhibit frame in the controller. (From trip 6 at 200, 2026-12-13, the
+ * 200th error comes about 52 ms after it is handed over; the text below is from 10.)
+ * The 10th error comes about
  * 2.5 ms after it is handed over, so trip 6 latches at the first check after it
  * (region 1) and withdraws the answer as a stand-down. How the retries look to
  * the device is the layer's model (spec_layer.h, sl_retry_stuck), from the
@@ -840,7 +856,7 @@ static void withdrawn_case(const char *cs, int64_t active_us, int64_t passive_us
         report(cs, "R2", nn_r2_at_check(&o));
         report(cs, "R3", nn_r3_trip(&o, &e));
     }
-    report(cs, "layer", nn_layer_reaches(err_n_max, sl_err_count()));
+    report(cs, "layer", nn_layer_reaches(err_n_max, errs_recordable(t_last + WATCH_US)));
     report(cs, "layer", bench_pattern(active_us, passive_us));
     {
         /* the phase: the first error one active period after the delayed start (the start is the step after
@@ -1060,7 +1076,7 @@ static const case_t CASES[] = {
     { "tie",                 0,  550 * MS,      0,   2 },
     { "slow",                0, 1500 * MS,      0,   3 },
     { "busoff_few",       1000,        0,       5,   3 },
-    { "busoff_many",       300,        0,      12,   1 },
+    { "busoff_many",       300,        0,     210,   1 },   /* 12 until trip 6 at 200 (Q95) */
     /* the bench's measured pattern (nonode_bench.py 2026-10-20 17:04): arm 1, and arms 2 and 3 */
     { "bench_262",         246,        0,       0,   1, 262 },
     { "bench_274",         258,        0,       0,   1, 274 },

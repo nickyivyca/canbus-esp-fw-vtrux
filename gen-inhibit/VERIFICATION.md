@@ -2124,6 +2124,10 @@ more error frames within a 10 s window.
     - Lag: min 16 us, median 1,158 us, p95 5,075 us, max 6,880 us.
     - Lag minus the gap to the next received frame: at most +258 us. No row is over the gap by 500 us.
 
+*2026-12-13, trip 6 at 200 (Q95): these cases are re-run at 200 on `d78cb81e` in the
+entry "Trip 6 at 200 events within 10 s, host" (after "Truck night 1 replayed with its bus
+errors, spec shim"). This entry is the spec at 10 and 16.*
+
 **Trip 6 counts error events, host half, on `d4712768` -- tester, 2026-12-11,
 madhouse-debian, gcc 14.2.0. Result: PASS.** The gen-inhibit reviewer's step 2 of
 2026-12-11. Spec 7, trip 6: "Trip 6 counts error events, not interrupts" (user,
@@ -2576,6 +2580,9 @@ path. Run files: `runs/verdict_hold_cca06f36/spec_shim/` (`probe.txt`,
 
 ### Truck night 1 replayed, host_runner (tester, 2026-12-13, `dd6ff103`)
 
+*2026-12-13, trip 6 at 200 (Q95): re-run at 200 on `d78cb81e` in the entry "Trip 6 at 200
+events within 10 s, host" below: 8 of 8 PASS.*
+
 **Truck night 1 (2026-12-10) on host_runner -- tester, 2026-12-13, madhouse-debian, gcc
 14.2.0. Result: PASS, 8 of 8.** Spec 12.3 "What only the truck shows" (user, Q69): the
 gen-inhibit reviewer's job g57 (2026-12-12) makes night 1's wake and key sequences
@@ -2618,6 +2625,9 @@ expectations worked out by hand from each scenario's frames, not by goldens.
   `host_mutants.txt`).
 
 ### Truck night 1 replayed with its bus errors, spec shim (tester, 2026-12-13, `dd6ff103`)
+
+*2026-12-13, trip 6 at 200 (Q95): these cases are re-run at 200 on `d78cb81e` in the entry
+"Trip 6 at 200 events within 10 s, host" below. This entry is the spec at 10.*
 
 **Truck night 1's error cases on the mock-HAL shim -- tester, 2026-12-13, madhouse-debian,
 gcc 14.2.0. Result: PASS, 16 of 16.** Spec 7 trip 6 and spec 11's error fields, on night
@@ -2668,7 +2678,9 @@ gcc 14.2.0. Result: PASS, 16 of 16.** Spec 7 trip 6 and spec 11's error fields, 
     23:11:29.8 to 23:11:35.8, where `a4e4d3d4` read 0 (below).
 - **What it found on `a4e4d3d4`** (run `runs/night1emu_7fff8c9d/`: 14 of 16, `norm-wide`
   NOT AS SPECIFIED in both modes). The implementor's fix `229986e8` corrected it, and the
-  entry "Trip 6, any 10 wherever they fall, host" below verifies the fix.
+  entry "Trip 6, any 10 wherever they fall, host" verified the fix on `dd6ff103`. That
+  entry was replaced on 2026-12-13 by "Trip 6 at 200 events within 10 s, host" below,
+  which re-runs its cases at 200.
   - Observed: `err_burst` reads 1 at 23:11:28.8. One more event comes at 23:11:29.106.
     From the read at 23:11:29.8 to the read at 23:11:35.8, `err_burst` reads 0.
   - The history at 23:11:29.8 holds 16 events, its depth:
@@ -2698,58 +2710,118 @@ gcc 14.2.0. Result: PASS, 16 of 16.** Spec 7 trip 6 and spec 11's error fields, 
   output and `summary.txt`, `night1_selftest.txt`, `night1_mutants.txt`). The run on
   `a4e4d3d4`: `runs/night1emu_7fff8c9d/`.
 
-### Trip 6, any 10 wherever they fall, host (tester, 2026-12-13, `dd6ff103`)
+### Trip 6 at 200 events within 10 s, host (tester, 2026-12-13, `d78cb81e`)
 
-**Trip 6's tightness and recency tests on any 10 events, the page's `err_burst` and the
-go-live check, spec shim -- tester, 2026-12-13, madhouse-debian, gcc 14.2.0. Result: PASS.**
-Spec 7 trip 6, "How the window moves": "The trip fires when any 10 error frames fall within
-10 s of each other, wherever they fall in time"; "Only a recent burst trips"; "Checked
-before going live"; "Only a key-on (7.1) clears the error history". Spec 11: `err_burst` is
-"section 7's trip 6 test, evaluated at the time of the reading". The defect came from
-night 1's `norm-wide` case (the entry above). The reviewer asked for the gate and page
-cases (2026-12-13), and for a burst that outlives the ring.
-- **Code.** `gen-inhibit/main` `dd6ff103`: the implementor's fix `229986e8` and
-  `f6c2b58d`, merged as `e6c90e48`. `firmware/main` tree `33810246`. Run on the tester's
-  branch at `4e0efb77`, nothing modified. Shared tag `2026.12.08.2` unmodified.
-- **Harness.** `trip6ev_test.c` on the mock-HAL shim, one case per process. The arm gate is
-  held with `0x440` reading 0 (spec 7 condition 2), so nothing trips before the gate.
-  - The events: E1 at t0, E2 at t0 + 0.1 s, E3-E9 at t0 + 0.2 .. 0.8 s, E10 at t0 + 9.5 s.
-    E1-E10 are a qualifying burst over 9.5 s.
-  - E11 at t0 + 10.5 s: the newest 10 span 10.4 s.
-  - Every span is 0.25 s or more from 10 s (spec 7's margin for a test judged from the
-    bus).
-- **`run_spec_shim.py --local --base dd6ff103`: VERDICT PASS.** `trip6ev.txt`: 24 RESULT
-  lines, all PASS. The new cases:
-  - `ev_anyten_page` (PASSIVE, gate held): `err_burst` 1 after E10, after E11 and at
-    t0 + 19.0 s; 0 at t0 + 20.0 s, when E10 is 10.5 s old.
-  - `ev_anyten_gate` (INHIBIT): the contactors close at t0 + 10.7 s. Trip 6 latches 9 ms
-    later, at the go-live check; never live.
-  - `ev_anyten_ctl`, the control: the same without E11. Trip 6 latches 9 ms after the
-    close.
-  - `ev_ring_page`, `ev_ring_gate`: a burst that outlives the ring. E11-E17 at t0 + 10.5 ..
-    11.1 s, 0.1 s apart. After E17 the history's 16 (spec 11) hold E2-E17, and every run
-    of 10 from E2 on spans 10.4 s. `err_burst` reads 1 after E17 and at t0 + 19.0 s, and 0
-    at t0 + 20.0 s. The contactors close at t0 + 11.3 s, and trip 6 latches 9 ms later;
-    never live.
-  - `ev_burst_keyon` (INHIBIT, gate held): 10 events 0.1 s apart, then the key off for
-    0.3 s and on. After the key-on, `err_burst` reads 0 and `err_n` 0. The contactors then
-    close: live, no trip 6.
-- **Before the fix,** on `7f552a9b` (the same product as `a4e4d3d4`; a run from the
-  scratch folder, not a record run):
-  - `ev_anyten_page`: NOT AS SPECIFIED, `err_burst` 0 after E11 and at t0 + 19.0 s.
-  - `ev_anyten_gate`: NOT AS SPECIFIED. The device went live with E1-E10 qualifying and
-    E10 1.2 s old.
-  - `ev_anyten_ctl`: PASS.
-- **Can-fail: `product_mutants.py --trip6ev`: 13 of 13 caught, 0 errors;** the control's
-  24 RESULT lines all PASS:
-  - the implementor's E1-E7;
-  - the implementor's E25 (the verdict on the newest 10 only): 4 of 24 lines not PASS,
-    the first `ev_anyten_page`;
-  - E26 (a scan of the 16-entry ring), caught by `ev_ring_page` and `ev_ring_gate`;
-  - E27 (the burst kept at a key-on), caught by `ev_burst_keyon`;
-  - the tester's X6-X8.
-- **Run files:** `runs/anyten_4e0efb77/` (`specshim/` with `trip6ev.txt` and
-  `summary.txt`, `run_spec_shim.txt`, `mut_trip6ev.txt`).
+**Trip 6 at 200 error events within 10 s and `err_n` capped at 200: the spec shim, the
+host suite, night 1 replayed, the emulated suite -- tester, 2026-12-13, madhouse-debian,
+gcc 14.2.0. Result: PASS.** Spec 7 trip 6: "trip at 200 or more error frames within a
+10 s window" (*changed 2026-12-13, user, Q95*: was 10). Spec 11: "`err_n` counts at most
+200, the depth of the device's error history", so 200 means 200 or more (was 16). Every
+other trip 6 rule is unchanged: the sliding window, inclusive at 10.0 s; "Only a recent
+burst trips"; "Checked before going live"; "Only a key-on (7.1) clears the error
+history". Layer B (spec 13), so no bench run. The gen-inhibit reviewer's job of
+2026-12-13 (user, Q95), with one more case from the truck's night 2: an engine-stop rate
+of about 66 interrupts in 10 s must not trip. This entry replaces the entry "Trip 6, any
+10 wherever they fall, host" (`dd6ff103`), whose cases it re-runs at 200.
+- **Code.** `gen-inhibit/main` `d78cb81e`: the implementor's `78b4abb6` (`err_min_trip`
+  and `GI_ERR_RING` 200; the page takes `err_n`, `err_age_ms` and `err_burst` in one
+  critical section) on the spec at `90cb0f35`. `firmware/main` tree `ccbb5013`. Run on the
+  tester's branch `gen-inhibit/tester/trip6-200-2026.12.13` at `7c1ed932`
+  (`run_spec_shim.py`: "main_is_base True; modified: nothing"; "harness modified:
+  nothing"). Shared tag `2026.12.08.2` (`ce17d4bb`), unmodified.
+- **Spec shim, `run_spec_shim.py --local --base d78cb81e`: VERDICT PASS,** 392 RESULT
+  lines, all PASS (`trip6ev.txt` 28, `cases.txt` 194, `decide.txt` 53, `probe.txt` 46,
+  `force.txt` 32 and `force_plain.txt` 1, `fixbatch.txt` 21 and `fixbatch_autoarm.txt`
+  2, `build_id.txt` 8, `boot_sha.txt` 7); the judges' own tests 115 of 115 and 108 of 108
+  ok. `trip6ev_test.c` at 200 (`TRIP_N`, `ERR_N_CAP`):
+  - `ev_burst`: 199 bursts of 11 interrupts, 40 ms apart, give `err_n` 199 and no trip;
+    `drv.bus_error` +2189. The 200th burst trips at the next pass, 1,568 us after it.
+  - `ev_storm`: one interrupt every 270 us with the traffic on. Trip 6 latches 54,600 us
+    after the storm's start, within the bound of 200 x 270 us + 20 ms (74,000 us).
+  - `ev_prerx`, `ev_postrx`, `ev_restart`: 200 interrupts. Before the first frame they
+    are not counted (live, no trip 6, `err_n` 0); after one frame they are (`err_n` 200,
+    trip 6 at the go-live check, never live); a frame before a re-arm opens nothing after
+    it. `ev_both`: the frame-and-error interrupt and 199 more give `err_n` 200 and trip 6
+    at the go-live check.
+  - `ev_anyten_page`, `ev_anyten_gate`, `ev_anyten_ctl`, `ev_ring_page`, `ev_ring_gate`:
+    E1 at t0, E2 at t0 + 0.1 s, E3-E199 every 20 ms to t0 + 4.04 s, E200 at t0 + 9.5 s
+    (a qualifying burst over 9.5 s); then E201 at t0 + 10.5 s, so the newest 200 span
+    10.4 s, or E201-E207 to t0 + 11.1 s, so the history's 200 hold E8-E207. `err_burst`
+    reads 1 after E200, after E201 or E207 and at t0 + 19.0 s, and 0 at t0 + 20.0 s. At
+    the gate, trip 6 latches at the go-live check, never live.
+  - `ev_burst_keyon`: 200 events 20 ms apart, then the key off for 0.3 s and on:
+    `err_burst` 0 and `err_n` 0, then live, no trip 6.
+  - New, **`ev_cap`** (PASSIVE, gate held): 250 events 20 ms apart: `err_n` 200,
+    `drv.bus_error` +250.
+  - New, **`ev_engine_stop`** (live INHIBIT): one event every 150 ms for 29.85 s, about
+    66 in any 10 s and 200 in all (the truck's night-2 engine-stop rate, episode D14):
+    never latched, still live; `err_n` 67 at the end, the last 10 s only.
+  - `ev_storm_n`, `ev_edge`, `ctr_stale`, `ctr_jump` as before: PASS.
+  - The other shim files moved to 200 where they meant trip 6: the no-other-node cases'
+    judge (`NN_TRIP6_N` 200; `busoff_many` bus-off after 210 errors, so trip 6 still comes
+    first: at +400 ms, the 200th error at +260 ms); `decide_test.c`'s `dec_latched` (200
+    events). `answer_stuck`'s layer check now gets only the errors the page can show by
+    the watch's end (its 13th error, at +1950 ms, is recorded at the next pass after its
+    2 s watch; spec 7: up to 200 ms on a quiet bus).
+- **On `90cb0f35`'s product** (10 and 16; a scratch run, not a record run): `ev_burst`,
+  `ev_postrx`, `ev_both`, `ev_cap` and `ev_engine_stop` NOT AS SPECIFIED (`err_n` 16; trip
+  6 at 1.50 s in `ev_engine_stop`), the five any-200 cases and `ev_burst_keyon` VOID
+  (`err_n` 16 after E1-E200).
+- **Can-fail, `product_mutants.py --trip6ev`: 18 of 18 caught, 0 errors** (on `6c0490b0`,
+  the same `trip6ev_test.c` and `product_mutants.py` as `7c1ed932`); the control's 28
+  RESULT lines all PASS:
+  - the implementor's E1-E7 and E25-E27, as before;
+  - the implementor's E28 (the threshold back to 10: `ev_burst` and 4 more lines), E29
+    (the ring back to 16: 12 lines) and E30 (the page's `err_n` search one short: 12
+    lines);
+  - the tester's X6-X8, X24 (the ring 201 deep: `ev_cap` reads 201) and X25 (a 5 s
+    window: 8 lines). A threshold of 201 alone is an equivalent mutant: the product
+    clamps the threshold to the ring, so it stays 200 (it survived every case in the
+    first run, 17 of 18).
+  - The harness's own mutants (`mutate.py --local`, on the judges, the layer and the
+    cases; the nonode control 194 of 194 PASS): 119 of 121 caught, 0 errors, in two runs.
+    m1-m78 were caught first; that run stopped at m79 on its 900 s limit per mutant (m79
+    hangs `layer_stuck` and `layer_stuck_15` to their 300 s timeout, and is caught).
+    `7c1ed932` gives layer and case mutants 1800 s, and m79-m121 then gave 41 of 43. New
+    or changed mutants: m3 (the threshold one above `NN_TRIP6_N`), m74 (the 200th error
+    misplaced) and m75 (the layer check counts errors not yet recordable), all caught.
+    m94 (W5 gets no reads) and m97 (W2 ignores the layer's wire record) survived. They
+    survive on the base `90cb0f35` too, harness and product at 10 (as m93 and m96 there:
+    0 of 2, the control all PASS). Each one changes a verdict only when the product fails
+    that check: the last recorded run, 120 of 120 on `e9bfa300`, had W5 NOT AS SPECIFIED
+    in its control. `judge_test.c`'s W5 and W2 rows show those two checks can fail.
+- **Host suite** (`test/gen_inhibit_host/`): each error of the `err-rate-*` scenarios
+  written for 10 is now a step of 20 errors at the same instant, so ten steps are 200
+  errors and every hand time stands; `err-rate-under` is 199. New
+  `err-rate-engine-stop-66`: one error every 150 ms for 60 s, 400 in all.
+  `spec_expect_check.py`: 23 of 23 rows pass, its selftest PASS (with 199 and 200 one at
+  a time, and the engine-stop rate). `record_time_pin.py`: trip 6 at the 200th error's
+  time, +0 us, on its 3 rows. The goldens `err-rate-trip` and `err-rate-under` were
+  re-blessed: the behaviour is identical, and only `err-rate-under`'s header line changed
+  (11 directives, was 10). `config_vs_spec.py`: `err_min_trip` 200 matches spec 7. These
+  ran on `6c0490b0`; the emulated suite's H re-runs them on `7c1ed932` (below).
+- **Night 1 replayed.** `night1_shim_check.py` (spec shim, on `7c1ed932`): 16 of 16 PASS.
+  At 200 no night-1 case has a trip 6 due: `w3-post-wide` (10 events after the first
+  frame) now goes live at 1.904 s with no trip 6, at the same time as `w3-post-tight`,
+  where at 10 it latched there. The other cases read as before: `w3-pre-*` live at
+  1.959 s with `err_n` 0; `eng-*` 142 reads judged, the M-mode latch at 60.54 s;
+  `norm-*` 61 reads judged. Its selftest 49 ok; its mutants 8 of 8 caught (E2, E6, E28,
+  E30, X7, X8, X21, X22; E25 and E29 are not reachable by night 1 at 200, and
+  `trip6ev_test.c` catches both). `night1_spec_check.py` (host_runner, on `6c0490b0`):
+  8 of 8 PASS, its selftest 18 of 18, its mutants 6 of 6 caught.
+- **Emulated suite:** `gen-inhibit-emulated_20261213T224622_5cdd` on `7c1ed932`
+  (22:46:22-22:53:31, build.slice; harness dirty False): PASS 3, NOT-RUN 2. H PASS, 27
+  steps exit 0: 81 goldens passed, 0 failed, 24 without goldens; `spec_expect_check.py`
+  23 of 23 rows, its selftest PASS; `config_vs_spec` matches. B15host PASS. C2scan PASS,
+  4 of 4. C1C7 and C3 NOT-RUN, the declared skips. The run used a copy of the chain
+  settings in the tester's `scratch/` that names the clean detached worktree
+  `gen-inhibit-tester-tools-7c1ed932` for `gi_fw`, `gi_tools` and `gi_checks_clone`, and
+  `gi_commit` `7c1ed932`; `gi_components` stays the `3a620269` prod worktree's, since
+  `dependencies.lock`, `idf_component.yml` and `shared_pins.json` are unchanged since
+  `3a620269`.
+- **Run files:** `runs/trip6_200_7c1ed932/` (`specshim/`, `run_spec_shim.txt`,
+  `night1_shim/`, `night1_shim.txt`, `night1_shim_mut.txt`; from `6c0490b0`:
+  `mut_trip6ev.txt`, `night1_spec.txt`, `night1_spec_mut.txt`; `mutate_local.txt`).
 
 ## 7.1 Key state
 

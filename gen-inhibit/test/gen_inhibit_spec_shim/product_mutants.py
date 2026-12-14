@@ -93,9 +93,12 @@ AUTOARM_ARGS = host_env.AUTOARM_ARGS   # fixbatch_test.c's second build, its one
 # E25-E27 (2026-12-13, the implementor's trip 6 window fix 229986e8, f6c2b58d; spec 7 "any 10 ...
 # wherever they fall"): the verdict on the newest 10 only, a scan of the 16-entry ring, the burst
 # kept at a key-on. A table without them (before that fix) is an error, nothing run.
+# E28-E30 (2026-12-13, trip 6 at 200, user Q95; gen-inhibit/main d78cb81e): the threshold back to
+# 10, the ring back to 16, the page's err_n search one short.
 TRIP6_IMPL = ("E1_window_chained", "E2_no_first_frame_gate", "E3_gate_kept_at_start", "E4_error_before_frame",
               "E5_window_strict", "E6_raw_count_to_core", "E7_ctr_jump_after_stale",
-              "E25_trip6_newest_ten_only", "E26_trip6_ring_scan", "E27_trip6_burst_kept_at_key_on")
+              "E25_trip6_newest_ten_only", "E26_trip6_ring_scan", "E27_trip6_burst_kept_at_key_on",
+              "E28_trip6_threshold_10", "E29_trip6_ring_16", "E30_err_n_search_one_short")
 TRIP6_TESTER_MUT = {
     "X6_page_bus_error_events": ("firmware/main/gen_inhibit.c", [(
         "(unsigned long)(info->bus_errors - at->bus_errors),", "(unsigned long)errev_since_install(),")]),
@@ -103,6 +106,14 @@ TRIP6_TESTER_MUT = {
         "#define GI_ERR_EVENT_W_US 200", "#define GI_ERR_EVENT_W_US 100000")]),
     "X8_w_1ms": ("firmware/main/gen_inhibit_core.h", [(
         "#define GI_ERR_EVENT_W_US 200", "#define GI_ERR_EVENT_W_US 1000")]),
+    # spec 11 at 200 (Q95): the history 201 deep, so err_n counts to 201 (ev_cap). A threshold
+    # of 201 alone is an equivalent mutant: the product clamps the threshold to the ring, so it
+    # stays 200 (it survived every case, 17 of 18, 2026-12-13), and a mutant edits one file.
+    # And the window 5 s, not 10 s (ev_engine_stop's err_n, ev_anyten).
+    "X24_ring_201": ("firmware/main/gen_inhibit_core.h", [(
+        "#define GI_ERR_RING 200\n", "#define GI_ERR_RING 201\n")]),
+    "X25_window_5s": ("firmware/main/gen_inhibit_core.c", [(
+        "    c->err_window_us = 10000000LL;\n", "    c->err_window_us = 5000000LL;\n")]),
 }
 
 
