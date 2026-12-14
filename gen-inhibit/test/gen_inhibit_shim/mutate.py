@@ -81,6 +81,8 @@ exact defect it was written to catch.
   E25-E27 spec 7 trip 6, any 10 error frames wherever they fall (the
       tester's g57 norm-wide, 2026-12-13): see their entries. Cases 93, 94
       and 95 kill them
+  E28-E30 spec 7 trip 6's 200 and spec 11's history depth of 200 (user,
+      2026-12-13, Q95): see their entries. Cases 42 and 79 kill them
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -565,6 +567,16 @@ MUT = {
   "    return false;\n")]),
  "E27_trip6_burst_kept_at_key_on": ("firmware/main/gen_inhibit_core.c", [(
   "    st->have_err_burst = false;\n", "")]),
+ # Spec 7 trip 6's 200 and spec 11's history depth of 200 (user, 2026-12-13,
+ # Q95), cases 42 and 79: E28 the threshold back to 10; E29 the ring back to
+ # 16, which also clamps the threshold to 16; E30 the page's err_n search one
+ # short.
+ "E28_trip6_threshold_10": ("firmware/main/gen_inhibit_core.c", [(
+  "    c->err_min_trip  = 200;\n", "    c->err_min_trip  = 10;\n")]),
+ "E29_trip6_ring_16": ("firmware/main/gen_inhibit_core.h", [(
+  "#define GI_ERR_RING 200\n", "#define GI_ERR_RING 16\n")]),
+ "E30_err_n_search_one_short": ("firmware/main/gen_inhibit_core.c", [(
+  "    out->n = lo;\n", "    out->n = (lo > 0u) ? lo - 1u : 0u;\n")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both

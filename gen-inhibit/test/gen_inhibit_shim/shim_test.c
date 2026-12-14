@@ -4029,7 +4029,7 @@ static void case_errors_before_live_still_trip(void)
         feed(0x592, KEY, 8, 5000);      /* key on, before the burst */
     }
 
-    ft_set_bus_errors(10);              /* err_min_trip, in one read */
+    ft_set_bus_errors(200);             /* err_min_trip, in one read */
     for (int i = 4; i < 8; i++)
     {
         memcpy(cmd, VCM, sizeof(cmd));
@@ -4068,7 +4068,7 @@ static void case_errors_before_live_still_trip(void)
     ft_run(100000);
 
     CHECK(json_has("\"abort_reason\":\"error-frame rate exceeded\""),
-          "ten error frames in the 10 s before going live did NOT trip. "
+          "200 error frames in the 10 s before going live did NOT trip. "
           "Re-seeding the baseline must not clear the history: %s", stats());
 
     /*
@@ -4436,7 +4436,7 @@ static void case_rearm_from_observe_goes_live_clean(void)
  * field alone is ambiguous:
  *
  *   nothing recorded      err_n 0, err_age_ms null,   err_burst false
- *   a qualifying burst    err_n 10, err_age_ms small, err_burst true
+ *   a qualifying burst    err_n 200, err_age_ms small, err_burst true
  *   the same burst, aged  err_n 0, err_age_ms large,  err_burst false
  *
  * The third is the one that matters: err_n returns to 0 because the entries
@@ -4473,7 +4473,7 @@ static void case_trip6_history_is_reported(void)
           "err_burst is true with nothing recorded: %s", stats());
 
     /* A qualifying burst, recorded on the tick that sees the count move. */
-    ft_set_bus_errors(10);
+    ft_set_bus_errors(200);
     for (int i = 3; i < 7; i++)
     {
         memcpy(cmd, VCM, sizeof(cmd));
@@ -4482,14 +4482,30 @@ static void case_trip6_history_is_reported(void)
         feed(0x639, SHF, 8, 5000);
     }
 
-    CHECK(json_u32("\"err_n\":") == 10,
-          "err_n reads %u after ten error frames in one read: %s",
+    CHECK(json_u32("\"err_n\":") == 200,
+          "err_n reads %u after 200 error frames in one read: %s",
           json_u32("\"err_n\":"), stats());
     CHECK(!json_has("\"err_age_ms\":null"),
-          "err_age_ms is still null after ten error frames: %s", stats());
+          "err_age_ms is still null after 200 error frames: %s", stats());
     CHECK(json_has("\"err_burst\":true"),
-          "ten error frames at one instant is a qualifying burst and "
+          "200 error frames at one instant is a qualifying burst and "
           "err_burst says otherwise: %s", stats());
+
+    /*
+     * err_n CAPS AT THE HISTORY'S DEPTH (spec 11, Q95: 200, "200 means 200 or
+     * more"): 50 more in one read leave it at 200.
+     */
+    ft_set_bus_errors(250);
+    for (int i = 0; i < 2; i++)
+    {
+        memcpy(cmd, VCM, sizeof(cmd));
+        cmd[5] = (uint8_t)(i & 0x0F);
+        feed(0x051, cmd, 6, 5000);
+        feed(0x639, SHF, 8, 5000);
+    }
+    CHECK(json_u32("\"err_n\":") == 200,
+          "err_n reads %u after 250 error frames; spec 11 caps it at 200: %s",
+          json_u32("\"err_n\":"), stats());
 
     /*
      * Now age it past the window with no new error frames. GI_ERR_RING
@@ -6649,7 +6665,7 @@ static void case_withdrawn_on_a_gi_tick_latch(void)
      * and trips (spec 7 trip 6); 0x592 is a frame gi_on_frame() latches nothing
      * on, so the latch is gi_tick()'s, on the pass after its receive.
      */
-    ft_set_bus_errors(10);
+    ft_set_bus_errors(200);
     wl_latch_pass("case 69", 0x592, KEY,
                   "\"abort_reason\":\"error-frame rate exceeded\"");
     wl_after("case 69", wire_051_before, &ctr);
@@ -7133,6 +7149,12 @@ static void case_errev_device_gate(void)
     setup();
     arm_without_frames();
 
+    /*
+     * Spec 7's threshold is 200 since 2026-12-13 (Q95), and spec 11's err_n
+     * caps at 200. So the open gate's errors are 190, no burst, which leaves
+     * room to see 12 wrongly recorded ones after the reinstall; then 10 more
+     * after its first frame make the burst.
+     */
     int64_t t = ft_now();
     for (int i = 0; i < 12; i++)
     {
@@ -7146,19 +7168,23 @@ static void case_errev_device_gate(void)
           "error interrupts before the first received frame were recorded for "
           "trip 6: %s", stats());
 
-    /* The gate is open now; the same 12 errors count. */
+    /*
+     * The gate is open now; 190 errors count. 1 ms apart, not 5: the
+     * interrupt times run ahead of the clock, and must end before the
+     * reinstall's below, or those would join this run's last event.
+     */
     t = ft_now() + 10000;
-    for (int i = 0; i < 12; i++)
+    for (int i = 0; i < 190; i++)
     {
-        ft_err_irq_at(t + (int64_t)i * 5000);
+        ft_err_irq_at(t + (int64_t)i * 1000);
     }
     pass_with_frame(1);
-    CHECK(json_need("\"err_n\":") == 12,
-          "12 error interrupts 5 ms apart after the first frame did not read as "
-          "12 events: %s", stats());
-    CHECK(json_has("\"err_burst\":true"),
-          "12 events in the window do not read as a burst: %s", stats());
-    CHECK(json_need("\"bus_error\":") == 24, "drv.bus_error is not raw: %s",
+    CHECK(json_need("\"err_n\":") == 190,
+          "190 error interrupts 1 ms apart after the first frame did not read "
+          "as 190 events: %s", stats());
+    CHECK(json_has("\"err_burst\":false"),
+          "190 events read as a burst; spec 7's threshold is 200: %s", stats());
+    CHECK(json_need("\"bus_error\":") == 202, "drv.bus_error is not raw: %s",
           stats());
 
     /* A re-arm from OFF reinstalls the driver, and the gate closes again. */
@@ -7176,12 +7202,25 @@ static void case_errev_device_gate(void)
           "drv.bus_error after the reinstall is not the 12 new interrupts: %s",
           stats());
     /*
-     * err_n still holds the 12 of the first arm: only a key-on clears the
+     * err_n still holds the 190 of the first arm: only a key-on clears the
      * history (spec 7). None of the 12 after the reinstall may join them.
      */
-    CHECK(json_need("\"err_n\":") == 12,
+    CHECK(json_need("\"err_n\":") == 190,
           "error interrupts after a reinstall and before its first frame were "
           "recorded: %s", stats());
+
+    /* The gate is open again: 10 more, 200 in the window, a burst. */
+    t = ft_now() + 10000;
+    for (int i = 0; i < 10; i++)
+    {
+        ft_err_irq_at(t + (int64_t)i * 5000);
+    }
+    pass_with_frame(3);
+    CHECK(json_need("\"err_n\":") == 200,
+          "10 more error interrupts after the reinstall's first frame did not "
+          "make 200 events: %s", stats());
+    CHECK(json_has("\"err_burst\":true"),
+          "200 events in the window do not read as a burst: %s", stats());
     teardown();
     case_end();
     ft_set_bus_errors(0);
@@ -7557,23 +7596,23 @@ static void t6_rounds(const gate_round_t *r, int n, uint8_t *ctr)
 }
 
 /*
- * CASE 93 -- A QUALIFYING BURST OUTLIVES A WIDER NEWEST TEN (spec 7 trip 6:
- * "any 10 error frames within 10 s of each other, wherever they fall in
+ * CASE 93 -- A QUALIFYING BURST OUTLIVES A WIDER NEWEST 200 (spec 7 trip 6:
+ * "any 200 error frames within 10 s of each other, wherever they fall in
  * time", and "Only a recent burst trips"; the tester's g57 norm-wide on
- * a4e4d3d4). Armed in INHIBIT, not live (the contactors open). Error frames:
- * e1 at t0, e2-e9 at t0 + 0.51 s, e10 at t0 + 9.51 s, so e1-e10 qualify and
- * the burst's newest frame is e10. Then e11 at t0 + 10.8 s: the newest ten,
- * e2-e11, span 10.29 s, but e1-e10 still qualify and e10 is 1.3 s old. The
- * page's err_burst must stay true, and when the contactors close the gate
- * must latch trip 6 with no inhibit frame sent. Until 2026-12-13 the verdict
- * tested only the newest ten, so the page read false and the device went
- * live. The control at the end: once e10 is over 10 s old, err_burst is
- * false.
+ * a4e4d3d4; 200 since 2026-12-13, Q95, was 10). Armed in INHIBIT, not live
+ * (the contactors open). Error frames: e1 at t0, e2-e199 at t0 + 0.51 s,
+ * e200 at t0 + 9.51 s, so e1-e200 qualify and the burst's newest frame is
+ * e200. Then e201 at t0 + 10.8 s: the newest 200, e2-e201, span 10.29 s, but
+ * e1-e200 still qualify and e200 is 1.3 s old. The page's err_burst must stay
+ * true, and when the contactors close the gate must latch trip 6 with no
+ * inhibit frame sent. Until 2026-12-13 the verdict tested only the newest
+ * err_min_trip, so the page read false and the device went live. The control
+ * at the end: once e200 is over 10 s old, err_burst is false.
  */
 static void case_trip6_burst_outlives_a_wider_newest_ten(void)
 {
     case_begin("case 93: a qualifying burst still holds after one more error "
-               "frame widens the newest ten past 10 s (spec 7 trip 6)");
+               "frame widens the newest 200 past 10 s (spec 7 trip 6)");
     ft_set_bus_errors(0);
     setup();
     uint8_t ctr = 0;
@@ -7583,27 +7622,27 @@ static void case_trip6_burst_outlives_a_wider_newest_ten(void)
     t6_rounds(&r, 4, &ctr);
     ft_set_bus_errors(1);               /* e1 at t0 */
     t6_rounds(&r, 17, &ctr);
-    ft_set_bus_errors(9);               /* e2-e9 at t0 + 0.51 s */
+    ft_set_bus_errors(199);             /* e2-e199 at t0 + 0.51 s */
     t6_rounds(&r, 300, &ctr);
-    ft_set_bus_errors(10);              /* e10 at t0 + 9.51 s */
+    ft_set_bus_errors(200);             /* e200 at t0 + 9.51 s */
     t6_rounds(&r, 43, &ctr);
     CHECK(json_has("\"err_burst\":true"),
-          "PRECONDITION: e1-e10 span 9.51 s and e10 is 1.3 s old, and "
+          "PRECONDITION: e1-e200 span 9.51 s and e200 is 1.3 s old, and "
           "err_burst reads false: %s", stats());
 
-    ft_set_bus_errors(11);              /* e11 at t0 + 10.8 s */
+    ft_set_bus_errors(201);             /* e201 at t0 + 10.8 s */
     t6_rounds(&r, 2, &ctr);
     CHECK(json_u32("\"err_n\":") == 2,
-          "PRECONDITION: only e10 and e11 should be within 10 s of now, so "
-          "the newest ten do not qualify; err_n reads %u: %s",
+          "PRECONDITION: only e200 and e201 should be within 10 s of now, so "
+          "the newest 200 do not qualify; err_n reads %u: %s",
           json_u32("\"err_n\":"), stats());
     CHECK(json_has("\"err_burst\":true"),
-          "one more error frame hid a qualifying burst: e1-e10 span 9.51 s "
-          "and e10 is 1.3 s old, so spec 7 trips, and err_burst reads false: "
+          "one more error frame hid a qualifying burst: e1-e200 span 9.51 s "
+          "and e200 is 1.3 s old, so spec 7 trips, and err_burst reads false: "
           "%s", stats());
 
     r.closed = true;
-    t6_rounds(&r, 100, &ctr);           /* the gate opens; e10 under 5 s old */
+    t6_rounds(&r, 100, &ctr);           /* the gate opens; e200 under 5 s old */
     CHECK(json_has("\"abort_reason\":\"error-frame rate exceeded\""),
           "the gate passed with a qualifying burst under 10 s old and did not "
           "latch trip 6: %s", stats());
@@ -7611,7 +7650,7 @@ static void case_trip6_burst_outlives_a_wider_newest_ten(void)
           "%d inhibit frame(s) went out; spec 7 latches trip 6 at the gate, "
           "so none may: %s", ft_wire_count_id(0x051), stats());
 
-    t6_rounds(&r, 200, &ctr);           /* to t0 + 19.9 s: e10 10.4 s old */
+    t6_rounds(&r, 200, &ctr);           /* to t0 + 19.9 s: e200 10.4 s old */
     CHECK(json_has("\"err_burst\":false"),
           "the burst still reads as recent with its newest frame over 10 s "
           "old: %s", stats());
@@ -7623,12 +7662,12 @@ static void case_trip6_burst_outlives_a_wider_newest_ten(void)
 
 /*
  * CASE 94 -- A QUALIFYING BURST OUTLIVES THE RING (spec 7 trip 6, as case
- * 93). Armed in INHIBIT, not live. r1-r8 at t0, r9 and r10 at t0 + 5.01 s,
- * so r1-r10 qualify and r10 is the burst's newest frame. Then e1-e7 at
- * t0 + 10.53 s. The ring holds 16 times, so r1 has left it, and no run of
- * ten in it qualifies: each starts at t0 and ends at t0 + 10.53 s. r10 is
- * 5.5 s old, so the burst still trips. A verdict that scans every run in the
- * ring misses it, as the newest-ten test did.
+ * 93). Armed in INHIBIT, not live. r1-r198 at t0, r199 and r200 at
+ * t0 + 5.01 s, so r1-r200 qualify and r200 is the burst's newest frame. Then
+ * e1 at t0 + 10.53 s. The ring holds 200 times, so r1 has left it, and its
+ * one run of 200, r2-e1, spans 10.53 s. r200 is 5.5 s old, so the burst
+ * still trips. A verdict that scans every run in the ring misses it, as the
+ * newest-200 test does.
  */
 static void case_trip6_burst_outlives_the_ring(void)
 {
@@ -7641,22 +7680,22 @@ static void case_trip6_burst_outlives_the_ring(void)
 
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
     t6_rounds(&r, 4, &ctr);
-    ft_set_bus_errors(8);               /* r1-r8 at t0 */
+    ft_set_bus_errors(198);             /* r1-r198 at t0 */
     t6_rounds(&r, 167, &ctr);
-    ft_set_bus_errors(10);              /* r9, r10 at t0 + 5.01 s */
+    ft_set_bus_errors(200);             /* r199, r200 at t0 + 5.01 s */
     t6_rounds(&r, 184, &ctr);
-    ft_set_bus_errors(17);              /* e1-e7 at t0 + 10.53 s */
+    ft_set_bus_errors(201);             /* e1 at t0 + 10.53 s */
     t6_rounds(&r, 2, &ctr);
-    CHECK(json_u32("\"err_n\":") == 9,
-          "PRECONDITION: r9, r10 and e1-e7 should be within 10 s of now; "
+    CHECK(json_u32("\"err_n\":") == 3,
+          "PRECONDITION: r199, r200 and e1 should be within 10 s of now; "
           "err_n reads %u: %s", json_u32("\"err_n\":"), stats());
     CHECK(json_has("\"err_burst\":true"),
           "a qualifying burst whose oldest frame left the ring was lost: "
-          "r1-r10 span 5.01 s and r10 is 5.5 s old, and err_burst reads "
+          "r1-r200 span 5.01 s and r200 is 5.5 s old, and err_burst reads "
           "false: %s", stats());
 
     r.closed = true;
-    t6_rounds(&r, 100, &ctr);           /* the gate opens; r10 under 9 s old */
+    t6_rounds(&r, 100, &ctr);           /* the gate opens; r200 under 9 s old */
     CHECK(json_has("\"abort_reason\":\"error-frame rate exceeded\""),
           "the gate passed with a qualifying burst under 10 s old and did not "
           "latch trip 6: %s", stats());
@@ -7664,7 +7703,7 @@ static void case_trip6_burst_outlives_the_ring(void)
           "%d inhibit frame(s) went out; spec 7 latches trip 6 at the gate, "
           "so none may: %s", ft_wire_count_id(0x051), stats());
 
-    t6_rounds(&r, 60, &ctr);            /* to t0 + 15.4 s: r10 10.4 s old */
+    t6_rounds(&r, 60, &ctr);            /* to t0 + 15.4 s: r200 10.4 s old */
     CHECK(json_has("\"err_burst\":false"),
           "the burst still reads as recent with its newest frame over 10 s "
           "old: %s", stats());
@@ -7676,7 +7715,7 @@ static void case_trip6_burst_outlives_the_ring(void)
 
 /*
  * CASE 95 -- A KEY-ON CLEARS THE BURST (spec 7 trip 6, "Only a key-on (7.1)
- * clears the error history"). Armed in INHIBIT, not live: ten error frames at
+ * clears the error history"). Armed in INHIBIT, not live: 200 error frames at
  * t0, a qualifying burst. Then 0.3 s of key off, and key on with the
  * contactors closed. The device must go live, with no trip 6, while the
  * burst is still under 10 s old: the key-on cleared it with the ring.
@@ -7692,10 +7731,10 @@ static void case_trip6_burst_cleared_at_key_on(void)
 
     gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
     t6_rounds(&r, 4, &ctr);
-    ft_set_bus_errors(10);              /* e1-e10 at t0 */
+    ft_set_bus_errors(200);             /* e1-e200 at t0 */
     t6_rounds(&r, 4, &ctr);
     CHECK(json_has("\"err_burst\":true"),
-          "PRECONDITION: ten error frames at one instant read as no burst: %s",
+          "PRECONDITION: 200 error frames at one instant read as no burst: %s",
           stats());
 
     r.key = false;
