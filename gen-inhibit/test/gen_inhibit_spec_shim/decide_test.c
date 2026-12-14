@@ -30,7 +30,7 @@
  *   dec_passive    PASSIVE, would-be live: 40 0x051s, decide.count +40.
  *   dec_blocked    INHIBIT, never live (0x051 only, no interlock traffic, so the arm
  *                  gate stays shut): 40 0x051s, decide.count +40.
- *   dec_latched    INHIBIT, live, then trip 6 (10 error events, trip6ev_test.c's
+ *   dec_latched    INHIBIT, live, then trip 6 (200 error events, trip6ev_test.c's
  *                  bursts): decide.count rises by every 0x051 delivered over the window,
  *                  the trip's frame and the latched ones included.
  *   dec_observe    INHIBIT live, then OBSERVE: 40 0x051s, decide.count +0.
@@ -443,17 +443,19 @@ static void dec_latched(const char *cs)
     hist_t d0 = decide_read(p0);
     if (!need_decide(cs, &d0)) { teardown(); return; }
     const int v0 = ft_delivered_count_id(0x051);
-    for (int b = 0; b < 10; b++)
+    /* 200 error events 40 ms apart (spec 7's 200 within 10 s, Q95; 10 events 200 ms apart
+     * until 2026-12-13), as trip6ev_test.c's ev_burst */
+    for (int b = 0; b < 200; b++)
     {
         event_of(11);
-        traffic(200 * MS);
+        traffic(40 * MS);
     }
     for (int i = 0; i < N_VCM; i++) round_of(1500, true);
     const char *p1 = page();
     const bool latched = trip6(p1);
     hist_t d1 = decide_read(p1);
     const long nv = ft_delivered_count_id(0x051) - v0;
-    snprintf(d, sizeof d, "10 error events, then %d rounds: trip 6 %s (want latched)", N_VCM,
+    snprintf(d, sizeof d, "200 error events, then %d rounds: trip 6 %s (want latched)", N_VCM,
              latched ? "latched" : "NOT latched");
     result(cs, "setup_latched", latched ? "PASS" : "VOID", d);
     snprintf(d, sizeof d, "INHIBIT through trip 6 and latched: %ld 0x051s delivered, decide.count +%ld (want +%ld)", nv,

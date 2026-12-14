@@ -65,7 +65,7 @@ nn_expect_t nn_expect(const nn_obs_t *o, nn_verdict_t *why)
         const int region = e.tenth < 0 ? 3 : e.tenth <= c_pre ? 1 : e.tenth <= e.c_stale ? 2 : 3;
         if (region != o->region)
         {
-            *why = verdict(VOID, "the 10th error at +%lld ms is in region %d, not the case's %d (checks +%lld, "
+            *why = verdict(VOID, "the 200th error at +%lld ms is in region %d, not the case's %d (checks +%lld, "
                            "+%lld ms)", e.tenth < 0 ? -1LL : ms(e.tenth - o->t_last), region, o->region,
                            ms(c_pre - o->t_last), ms(e.c_stale - o->t_last));
             return e;
@@ -106,7 +106,7 @@ nn_verdict_t nn_r3_trip(const nn_obs_t *o, const nn_expect_t *e)
     bool ok = when && (e->trip == 6 ? got6 : got2);
     if (e->trip == 2)
         ok = ok && e->c_exp - o->t_last >= NN_FRESH_US && e->c_exp - o->t_last <= NN_TRIP2_MAX;
-    return verdict(ok ? PASS : NAS, "expected trip %d at the check +%lld ms (10th error %s%lld ms, trip 6 threshold "
+    return verdict(ok ? PASS : NAS, "expected trip %d at the check +%lld ms (200th error %s%lld ms, trip 6 threshold "
                    "first met %s%lld ms, stale check +%lld ms, %d errors); got \"%s\", latched between +%lld and +%lld ms",
                    e->trip, ms(e->c_exp - o->t_last), e->tenth < 0 ? "none " : "+",
                    e->tenth < 0 ? 0LL : ms(e->tenth - o->t_last), e->c_six < 0 ? "never " : "+",
@@ -116,7 +116,7 @@ nn_verdict_t nn_r3_trip(const nn_obs_t *o, const nn_expect_t *e)
 
 nn_verdict_t nn_layer_reaches(long err_n_max, int n_errs)
 {
-    /* err_n counts at most 16 (spec 11); trip 6 needs 10 of them */
+    /* err_n counts at most 200 (spec 11); trip 6 needs 200 of them (Q95, 2026-12-13; 16 and 10 until then) */
     const long want = n_errs < NN_TRIP6_N ? n_errs : NN_TRIP6_N;
     return verdict(n_errs > 0 && err_n_max >= want ? PASS : VOID,
                    "the page's err_n reached %ld with %d error frames injected", err_n_max, n_errs);

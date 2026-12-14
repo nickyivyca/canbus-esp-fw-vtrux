@@ -583,9 +583,11 @@ def env_for_build():
 # catch them.
 # At 200 (user, 2026-12-13, Q95; gen-inhibit/main d78cb81e) night 1 has no trip 6 due in any
 # case, so E25 (a verdict on bursts) is no longer reached here; trip6ev_test.c's anyten and ring
-# cases catch it. E28 (the threshold back to 10) makes night 1's POST-WIDE trip; E29 (the ring
-# back to 16) and E30 (err_n one short) change the page's err_n.
-NIGHT1_IMPL = ("E2_no_first_frame_gate", "E6_raw_count_to_core", "E28_trip6_threshold_10", "E29_trip6_ring_16",
+# cases catch it. E28 (the threshold back to 10) makes night 1's POST-WIDE trip; E30 (err_n one
+# short) changes the page's err_n. E29 (the ring back to 16) is not reached: no night-1 read has
+# more than 16 events in its 10 s (it survived, 8 of 9, on 6c0490b0); trip6ev_test.c's ev_cap
+# and ev_burst catch it.
+NIGHT1_IMPL = ("E2_no_first_frame_gate", "E6_raw_count_to_core", "E28_trip6_threshold_10",
                "E30_err_n_search_one_short")
 NIGHT1_FROM_TRIP6 = ("X7_w_100ms", "X8_w_1ms")
 # The tester's own (2026-12-13, against a4e4d3d4's gen_inhibit_core.c; X21 against dd6ff103's):

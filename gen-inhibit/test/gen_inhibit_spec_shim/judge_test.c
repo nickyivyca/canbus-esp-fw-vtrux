@@ -30,7 +30,8 @@ static void expect_b(const char *name, int cond, const char *detail)
 
 /* Check points every 200 ms after the last 0x051 at 0: 200, 400, 600, 800, 1000. */
 static const int64_t CHK[] = { 200 * MS + 30, 400 * MS + 60, 600 * MS + 90, 800 * MS + 120, 1000 * MS + 150 };
-static int64_t E[64];
+static int64_t E[NN_TRIP6_N + 64];
+#define N6 NN_TRIP6_N   /* spec 7: trip 6's threshold, 200 from 2026-12-13 (Q95; 10 until then) */
 
 /* W5's reads (2026-11-27): `reads` reads from `start`, `gap` us apart, the last
  * one TS = 0 if `last_clear`; appended at n, returns the new count. */
@@ -60,10 +61,10 @@ static nn_obs_t obs(const int64_t *errs, int n, int region)
     return o;
 }
 
-/* n errors, 1 ms apart, the 10th at `tenth` */
+/* n errors, 1 ms apart, the N6-th (the "tenth" until trip 6 at 200) at `tenth` */
 static int errs_tenth(int64_t tenth, int n)
 {
-    for (int k = 0; k < n; k++) E[k] = tenth + (int64_t)(k - 9) * MS;
+    for (int k = 0; k < n; k++) E[k] = tenth + (int64_t)(k - (N6 - 1)) * MS;
     return n;
 }
 
@@ -79,57 +80,61 @@ int main(void)
     nn_expect_t e;
 
     /* nn_expect: which trip, at which check */
-    o = obs(E, errs_tenth(300 * MS, 12), 1);
+    o = obs(E, errs_tenth(300 * MS, N6 + 2), 1);
     e = expect_of(&o, &why);
-    expect_b("expect: 10th error before the +400 check -> trip 6 there",
+    expect_b("expect: 200th error before the +400 check -> trip 6 there",
              e.usable && e.trip == 6 && e.c_exp == CHK[1], why.detail);
-    o = obs(E, errs_tenth(550 * MS, 12), 2);
+    o = obs(E, errs_tenth(550 * MS, N6 + 2), 2);
     e = expect_of(&o, &why);
     expect_b("expect: threshold first met at the stale check (a tie) -> trip 2 there",
              e.usable && e.trip == 2 && e.c_exp == CHK[2], why.detail);
-    o = obs(E, errs_tenth(CHK[1], 10), 1);
+    o = obs(E, errs_tenth(CHK[1], N6), 1);
     e = expect_of(&o, &why);
-    expect_b("expect: the 10th error at the check's own instant counts at that check",
+    expect_b("expect: the 200th error at the check's own instant counts at that check",
              e.usable && e.trip == 6 && e.c_exp == CHK[1], why.detail);
-    o = obs(E, errs_tenth(300 * MS, 10), 1);
+    o = obs(E, errs_tenth(300 * MS, N6), 1);
     e = expect_of(&o, &why);
-    expect_b("expect: exactly 10 errors meet the threshold", e.usable && e.trip == 6, why.detail);
-    o = obs(E, errs_tenth(300 * MS, 9), 3);
+    expect_b("expect: exactly 200 errors meet the threshold", e.usable && e.trip == 6, why.detail);
+    o = obs(E, errs_tenth(300 * MS, N6 - 1), 3);
     e = expect_of(&o, &why);
-    expect_b("expect: 9 errors do not -> trip 2 at the stale check", e.usable && e.trip == 2 && e.c_exp == CHK[2],
+    expect_b("expect: 199 errors do not -> trip 2 at the stale check", e.usable && e.trip == 2 && e.c_exp == CHK[2],
              why.detail);
-    o = obs(E, errs_tenth(1500 * MS, 12), 3);
+    o = obs(E, errs_tenth(300 * MS, 12), 3);
+    e = expect_of(&o, &why);
+    expect_b("expect: 12 errors (the old threshold's case) do not -> trip 2 at the stale check",
+             e.usable && e.trip == 2 && e.c_exp == CHK[2], why.detail);
+    o = obs(E, errs_tenth(1500 * MS, N6 + 2), 3);
     e = expect_of(&o, &why);
     expect_b("expect: a slow burst -> trip 2 at the stale check", e.usable && e.trip == 2 && e.c_exp == CHK[2],
              why.detail);
-    for (int k = 0; k < 9; k++) E[k] = -11000 * MS + k * MS;     /* old history, more than 10 s back */
-    E[9] = 300 * MS;
-    o = obs(E, 10, 0);
+    for (int k = 0; k < N6 - 1; k++) E[k] = -11000 * MS + k * MS;     /* old history, more than 10 s back */
+    E[N6 - 1] = 300 * MS;
+    o = obs(E, N6, 0);
     e = expect_of(&o, &why);
     expect_b("expect: errors older than 10 s before the check do not count", e.usable && e.trip == 2, why.detail);
     {
         static const int64_t edge[] = { 200 * MS, 400 * MS, 505 * MS, 705 * MS };
-        o = obs(E, errs_tenth(300 * MS, 12), 0);
+        o = obs(E, errs_tenth(300 * MS, N6 + 2), 0);
         o.checks = edge;
         o.n_checks = 4;
         e = expect_of(&o, &why);
         expect_b("expect: a check within 20 ms of the 0.5 s edge is VOID", !e.usable && !strcmp(why.v, "VOID"),
                  why.detail);
     }
-    o = obs(E, errs_tenth(300 * MS, 12), 1);
+    o = obs(E, errs_tenth(300 * MS, N6 + 2), 1);
     o.frames_in_silence = 1;
     e = expect_of(&o, &why);
     expect_b("expect: a frame received in the silence is VOID", !e.usable, why.detail);
-    o = obs(E, errs_tenth(300 * MS, 12), 2);
+    o = obs(E, errs_tenth(300 * MS, N6 + 2), 2);
     e = expect_of(&o, &why);
     expect_b("expect: the 10th error outside the case's region is VOID", !e.usable, why.detail);
-    o = obs(E, errs_tenth(300 * MS, 12), 1);
+    o = obs(E, errs_tenth(300 * MS, N6 + 2), 1);
     o.n_checks = 2;
     e = expect_of(&o, &why);
     expect_b("expect: no stale check is VOID", !e.usable, why.detail);
     {
         static const int64_t early[] = { -100 * MS, 200 * MS, 400 * MS, 600 * MS + 90, 800 * MS };
-        o = obs(E, errs_tenth(300 * MS, 12), 1);
+        o = obs(E, errs_tenth(300 * MS, N6 + 2), 1);
         o.checks = early;
         o.n_checks = 5;
         e = expect_of(&o, &why);
@@ -138,7 +143,7 @@ int main(void)
     }
 
     /* R2 and R3 */
-    o = obs(E, errs_tenth(300 * MS, 12), 1);
+    o = obs(E, errs_tenth(300 * MS, N6 + 2), 1);
     e = expect_of(&o, &why);
     o.t_unlatched = CHK[1] - 70;
     o.t_latch = CHK[1] + 30;
@@ -162,7 +167,7 @@ int main(void)
     expect_v("R2: no latch", nn_r2_at_check(&o), "NOT-AS-SPECIFIED");
     expect_v("R3: no latch", nn_r3_trip(&o, &e), "NOT-AS-SPECIFIED");
 
-    o = obs(E, errs_tenth(1500 * MS, 12), 3);
+    o = obs(E, errs_tenth(1500 * MS, N6 + 2), 3);
     e = expect_of(&o, &why);
     o.t_unlatched = CHK[2] - 70;
     o.t_latch = CHK[2] + 30;
@@ -172,7 +177,7 @@ int main(void)
     expect_v("R3: trip 6 where trip 2 was due", nn_r3_trip(&o, &e), "NOT-AS-SPECIFIED");
     {
         static const int64_t late[] = { 250 * MS, 750 * MS, 950 * MS };
-        o = obs(E, errs_tenth(1500 * MS, 12), 3);
+        o = obs(E, errs_tenth(1500 * MS, N6 + 2), 3);
         o.checks = late;
         o.n_checks = 3;
         e = expect_of(&o, &why);
@@ -186,7 +191,8 @@ int main(void)
     /* the rest */
     expect_v("R1: none after the answer", nn_r1_no_051(0), "PASS");
     expect_v("R1: one after the answer", nn_r1_no_051(1), "NOT-AS-SPECIFIED");
-    expect_v("layer: err_n reached 10 of 12", nn_layer_reaches(10, 12), "PASS");
+    expect_v("layer: err_n reached 200 of 212", nn_layer_reaches(200, 212), "PASS");
+    expect_v("layer: err_n 16 of 212 (the old cap) never reached the threshold", nn_layer_reaches(16, 212), "VOID");
     expect_v("layer: err_n reached all 5 of 5", nn_layer_reaches(5, 5), "PASS");
     expect_v("layer: err_n 4 of 5 never reached the product", nn_layer_reaches(4, 5), "VOID");
     expect_v("layer: err_n 0 with errors injected", nn_layer_reaches(0, 12), "VOID");

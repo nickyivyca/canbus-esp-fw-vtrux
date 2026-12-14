@@ -185,7 +185,7 @@ void sl_step(void)
             L.retry_t0 = now;           /* a frame is waiting: it starts retrying */
             if (L.tenth_us >= 0)
             {
-                L.retry_us = (L.tenth_ref + L.tenth_us - now) / 10;
+                L.retry_us = (L.tenth_ref + L.tenth_us - now) / SL_TRIP6_N;
                 if (L.retry_us < 1) L.retry_us = 1;
             }
             L.retries_this_wait = 0;
