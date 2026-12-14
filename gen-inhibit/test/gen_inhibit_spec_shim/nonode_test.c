@@ -779,7 +779,62 @@ static bool live_and_stuck(const char *cs, int64_t active_us, int64_t passive_us
  * the nodes return, it completes. `delay_us` delays the first retry (the
  * phase variants, 2026-11-27, reviewer: fix A must remove the frame whatever
  * the phase of its reads within the period).
+ *
+ * W5ctl and the layer case's W2ctl (2026-12-13, the gen-inhibit reviewer's
+ * ruling on the harness mutants m94 "W5 gets no reads" and m97 "W2 ignores the
+ * layer's wire record", which survived every case): each is a control that W5
+ * or W2 must fail, reached through the same call the case's own W5 or W2 uses
+ * (w5_reads, stuck_on_wire). W5ctl is PASS when W5 reads NOT AS SPECIFIED on
+ * the case's own reads, thinned so that no two kept reads are within
+ * NN_W5_GAP_US of each other.
  */
+
+/* W5's reads, g_rd_t / g_rd_clear [0, n), judged from the withdrawal at t_latch. */
+static nn_verdict_t w5_reads(int64_t t_latch, int n)
+{
+    return nn_w5_dense(t_latch, g_rd_t, g_rd_clear, n);
+}
+
+/* W5's control: thins g_rd_t / g_rd_clear in place, so call it after W5 and W6.
+ * VOID if no pass that W5 judges keeps two reads. */
+static nn_verdict_t w5_control(int64_t t_latch, int n)
+{
+    nn_verdict_t v;
+    int kept = 0, judged = 0;
+    for (int i = 0; i < n; i++)
+    {
+        if (kept > 0 && g_rd_t[i] - g_rd_t[kept - 1] <= NN_W5_GAP_US) continue;
+        g_rd_t[kept] = g_rd_t[i];
+        g_rd_clear[kept] = g_rd_clear[i];
+        kept++;
+    }
+    for (int s = 0; s < kept;)
+    {
+        int e = s + 1;
+        while (e < kept && g_rd_t[e] - g_rd_t[e - 1] <= NN_W5_SPLIT_US) e++;
+        if (t_latch >= 0 && g_rd_t[s] >= t_latch + NN_W5_BOUND_US && e - s >= 2) judged++;
+        s = e;
+    }
+    const nn_verdict_t w5 = w5_reads(t_latch, kept);
+    snprintf(v.detail, sizeof(v.detail), "%d of the %d reads kept, none within %d us of the one kept before it; "
+             "%d judged pass(es) of 2 or more; W5 on them: %s (%.280s)", kept, n, NN_W5_GAP_US, judged, w5.v,
+             w5.detail);
+    if (judged == 0) v.v = "VOID";
+    else v.v = strcmp(w5.v, "NOT-AS-SPECIFIED") == 0 ? "PASS" : "NOT-AS-SPECIFIED";
+    return v;
+}
+
+/* W2's input: when the stuck inhibit frame, handed over at `handed`, completed on
+ * the wire; -1: never. A completion at the nodes' return is only in the layer's
+ * record (spec_layer.h); any other is in the fake's wire log. */
+static int64_t stuck_on_wire(int64_t handed)
+{
+    int64_t on_wire = sl_stuck_on_wire_at();
+    for (int i = 0; i < ft_wire_count() && on_wire < 0; i++)
+        if (ft_wire(i)->id == 0x051 && ft_wire(i)->t_queued == handed) on_wire = ft_wire(i)->t_done;
+    return on_wire;
+}
+
 static void withdrawn_case(const char *cs, int64_t active_us, int64_t passive_us, int64_t idle_us, int64_t delay_us)
 {
     char reason[160] = "", bal_first[160] = "", eq_first[160] = "";
@@ -917,18 +972,15 @@ static void withdrawn_case(const char *cs, int64_t active_us, int64_t passive_us
             g_rd_t[i] = sl_stuck_read_time(i);
             g_rd_clear[i] = sl_stuck_read_clear(i);
         }
-        report(cs, "W5", nn_w5_dense(t_latch, g_rd_t, g_rd_clear, n));
+        report(cs, "W5", w5_reads(t_latch, n));
         report(cs, "W6", nn_w6_on_latch_pass(t_unlatched, t_latch, held_at_latch, g_rd_t, n));
+        report(cs, "W5ctl", w5_control(t_latch, n));
     }
-    int64_t on_wire = sl_stuck_on_wire_at();
-    int wire051_after = on_wire >= t_return ? 1 : 0;
+    /* a completion at the return is in the layer's record only, so it counts here as well as the wire log's */
+    int wire051_after = sl_stuck_on_wire_at() >= t_return ? 1 : 0;
     for (int i = 0; i < ft_wire_count(); i++)
-    {
-        const ft_frame_t *w = ft_wire(i);
-        if (w->id == 0x051 && w->t_queued == answer_t && on_wire < 0) on_wire = w->t_done;
-        if (w->id == 0x051 && w->t_done >= t_return) wire051_after++;
-    }
-    report(cs, "W2", nn_w2_never_completes(on_wire));
+        if (ft_wire(i)->id == 0x051 && ft_wire(i)->t_done >= t_return) wire051_after++;
+    report(cs, "W2", nn_w2_never_completes(stuck_on_wire(answer_t)));
     report(cs, "W3", nn_w3_no_051_on_return(wire051_after));
     report(cs, "W4", nn_w4_telemetry_out(done_in_silence, tele_wait, tele_sent1 - tele_sent0, diag_on_wire() - diag0));
 
@@ -1065,6 +1117,15 @@ static void layer_stuck_case(const char *cs, bool back, int64_t set_idle)
         v.v = (held_after_abort && gap_start > t_back && gap_end - gap_start == idle && done == gap_end + 262 - idle &&
                !sl_stuck_in_buffer() && sl_stuck_removed_at() < 0) ? "PASS" : "NOT-AS-SPECIFIED";
         report(cs, "back", v);
+
+        /* W2's control (above withdrawn_case): this frame completed at the return, which only the layer records,
+         * so W2 on stuck_on_wire() must read NOT AS SPECIFIED */
+        const nn_verdict_t w2 = nn_w2_never_completes(stuck_on_wire(sl_stuck_handed_at()));
+        snprintf(v.detail, sizeof(v.detail), "W2 on this frame, completed at the return at %lld us: %s (%.300s)",
+                 (long long)done, w2.v, w2.detail);
+        if (done < 0) v.v = "VOID";
+        else v.v = strcmp(w2.v, "NOT-AS-SPECIFIED") == 0 ? "PASS" : "NOT-AS-SPECIFIED";
+        report(cs, "W2ctl", v);
     }
     teardown();
 }
