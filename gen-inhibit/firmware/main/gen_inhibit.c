@@ -31,6 +31,7 @@
 #endif
 
 #include <string.h>
+#include <stddef.h>          /* offsetof(): the page's copy, spec 11 */
 #include <stdio.h>
 
 #include "freertos/FreeRTOS.h"
@@ -2791,6 +2792,17 @@ static gi_worker_state_t s_snap_wstate;
 static uint32_t   s_snap_violations;
 
 static gi_state_t s_snap_core;
+/*
+ * The page's copy of gi_state_t stops at trip 6's ring, the struct's last
+ * member (gen_inhibit_core.h), and its trip 6 fields are this view, taken in
+ * the same critical section. The assert keeps the ring last: a member added
+ * after it would be left out of the copy without a word.
+ */
+#define GI_SNAP_CORE_BYTES offsetof(gi_state_t, err_at)
+_Static_assert(offsetof(gi_state_t, err_at) + sizeof(((gi_state_t *)0)->err_at)
+               == sizeof(gi_state_t),
+               "err_at must be gi_state_t's last member: the page's copy stops there");
+static gi_err_view_t s_snap_err;
 static gs_t       s_snap_sched;
 static uint32_t   s_snap_us;            /* the last copy's duration */
 static uint32_t   s_snap_us_max;        /* the worst since boot */
@@ -2928,7 +2940,15 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
 
     const int64_t t_snap0 = esp_timer_get_time();
     taskENTER_CRITICAL(&s_abort_lock);
-    s_snap_core  = s_core;
+    /*
+     * Everything but trip 6's ring (gi_state_t's err_at[], its last member):
+     * 200 slots since 2026-12-13 (spec 11, Q95), 1600 bytes the page never
+     * shows. The page's three trip 6 fields are taken here instead, in the
+     * same section, by gi_err_view()'s O(log n) search. s_snap_core.err_at
+     * is never read.
+     */
+    memcpy(&s_snap_core, &s_core, GI_SNAP_CORE_BYTES);
+    gi_err_view(&s_core, t_now, &s_snap_err);
     s_snap_sched = s_sched;
     s_snap_refused_slcan    = s_refused_slcan;
     s_snap_refused_can_send = s_refused_can_send;
@@ -3150,8 +3170,8 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      * opposite.
      */
     {
-        gi_err_view_t ev6;
-        gi_err_view(st, t_now, &ev6);
+        /* Taken in the snapshot's critical section, at t_now: see there. */
+        const gi_err_view_t ev6 = s_snap_err;
 
         n = gi_clamp(n + snprintf(buf + n, buflen - n,
                          "\"err_n\":%lu,\"err_burst\":%s,\"err_age_ms\":",

@@ -257,15 +257,18 @@ extern "C" {
 
 /*
  * Slots in the trip 6 error-frame history. It only ever has to hold
- * err_min_trip entries -- the spec's threshold is 10 -- and gi_init() clamps
- * err_min_trip to this, so a fixed ring is enough and there is no allocation.
- * Larger than 10 so a moderate threshold bump stays a config change rather
- * than a layout change.
+ * err_min_trip entries -- the spec's threshold is 200 (user, 2026-12-13, Q95;
+ * was 10) -- and gi_init() clamps err_min_trip to this, so a fixed ring is
+ * enough and there is no allocation. Spec 11 sets the history's depth, and so
+ * err_n's cap, at 200 (Q95; was 16), so the ring is exactly that.
  *
  * The clamp is a real behaviour change if anyone configures past it, so it is
  * deliberately loud rather than silent: see gi_init().
+ *
+ * err_head and err_n are uint8_t, so the ring must stay under 256.
  */
-#define GI_ERR_RING 16
+#define GI_ERR_RING 200
+_Static_assert(GI_ERR_RING <= 255, "err_head and err_n are uint8_t");
 
 /*
  * Spec 7 trip 6's W (user, 2026-12-10, Q58 and Q61): every error interrupt
@@ -841,8 +844,9 @@ typedef struct
      * cumulative since the driver was installed, so only its delta is an
      * event count. Seeding on the first armed read is what stops the whole
      * pre-arm history arriving as one burst.
+     *
+     * The ring itself, err_at[], is the struct's last member: see there.
      */
-    int64_t  err_at[GI_ERR_RING];   /* arrival times, newest at err_head-1 */
     uint8_t  err_head;              /* next slot to write */
     uint8_t  err_n;                 /* valid entries, saturating at the ring */
     uint32_t err_last;              /* last bus_error_count seen while armed */
@@ -964,6 +968,17 @@ typedef struct
     bool    diag_after_tx;
     bool    have_tx_done; int64_t last_tx_done;
     uint8_t diag_page;
+
+    /*
+     * SPEC 7 TRIP 6'S ERROR RING, LAST ON PURPOSE (user, 2026-12-13, Q95: 200
+     * slots, 1600 bytes). The status page copies the state in one critical
+     * section (spec 11's one-snapshot rule), and that section must stay short.
+     * So gen_inhibit.c copies everything up to this member and not the ring,
+     * and takes the page's err_n, err_age_ms and err_burst with gi_err_view()
+     * inside the same section (O(log n)). gen_inhibit.c checks that this is
+     * the last member, so a member added below it fails the build.
+     */
+    int64_t  err_at[GI_ERR_RING];   /* arrival times, newest at err_head-1 */
 } gi_state_t;
 
 /* ------------------------------------------------------------------- API -- */
