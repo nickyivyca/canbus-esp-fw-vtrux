@@ -194,8 +194,9 @@ MUTANTS = [
     (T, "the stuck cases keep the default idle time", "    if (idle_us >= 0) sl_stuck_passive_idle(idle_us);",
      "    if (0) sl_stuck_passive_idle(idle_us);"),
     (T, "the phase variants run at no delay", "    sl_stuck_first_delay(delay_us);\n", "\n"),
-    (T, "W5 gets no reads", "report(cs, \"W5\", nn_w5_dense(t_latch, g_rd_t, g_rd_clear, n));",
-     "report(cs, \"W5\", nn_w5_dense(t_latch, g_rd_t, g_rd_clear, 0));"),
+    # W5 and W2 get no reads / no layer record: caught by W5ctl and W2ctl from 2026-12-13 (survived until then)
+    (T, "W5 gets no reads", "return nn_w5_dense(t_latch, g_rd_t, g_rd_clear, n);",
+     "return nn_w5_dense(t_latch, g_rd_t, g_rd_clear, 0);"),
     (T, "the withdrawn cases step 100 us while the frame is held",
      "            while (ft_now() < t_step + STEP_US) ft_run(FINE_US);\n", "            ft_run(STEP_US);\n"),
     (L, "the layer records no TS = 0 read", "            S.rd_clr[S.n_reads] = clear;\n", "            S.rd_clr[S.n_reads] = false;\n"),
