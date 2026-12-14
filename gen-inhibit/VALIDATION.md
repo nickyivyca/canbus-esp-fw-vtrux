@@ -984,7 +984,21 @@ stop mid-drive for no observed reason.
 - **Status:** validated.
 
 ### The error-frame trip
-- **Basis:** the running-generator bus produces 0.07-0.21 error frames/s
+- **200 within 10 s** (user, 2026-12-13, Q95; was 10): "the inhibitor should
+  not trip out on any routine error bursts on the truck, even if it wouldn't
+  result in a stand down of an inhibit". The truck nights of 2026-12-10 and
+  2026-12-13 (gen-inhibit tester, `artifacts/gen-inhibit/trip6_bursts/`)
+  give the largest routine rise of `drv.bus_error` (interrupts, so at least
+  as many as events) in modes 3 and 4: 66 in 10 s after an engine stop, 42
+  with the engine running and the Ixxat in normal mode, 33 at a cold wake
+  with the Ixxat in normal mode, 19 in an INHIBIT hold. At 10, `err_n` sat
+  at its cap through every engine-stop stretch and trip 6 latched on cold
+  wakes and after an engine stop. 200 is 3x the worst routine interrupt
+  count. It still trips in about 2 s on a same-ID collision at 100 Hz, and
+  in well under 0.1 s on the device's own unACKed retries (37,316
+  interrupts in 10 s, night 1) or on an error storm (about one event per
+  W).
+- **Basis (2026-10-08, for the old 10):** the running-generator bus produces 0.07-0.21 error frames/s
   with the generator running, bursting to 4 in any 10 s, and a background
   measured with the engine off reads ~0/s and is useless. Aborting on the
   first error frame ended three consecutive armed runs. The threshold is

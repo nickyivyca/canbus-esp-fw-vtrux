@@ -1160,15 +1160,17 @@ key-on, and the GENE family for tens of seconds after it.
 
 **Error-frame handling must be rate-based**, calibrated to the
 running-generator regime.
-**The threshold:** trip at **10 or more error frames within a 10 s window**.
+**The threshold:** trip at **200 or more error frames within a 10 s window**
+(*changed 2026-12-13, user, Q95*: was 10. No routine burst on the truck may
+trip it, even when the device is not live).
 **How the window moves:**
-- **It slides.** The trip fires when any 10 error frames fall within 10 s of
+- **It slides.** The trip fires when any 200 error frames fall within 10 s of
   each other, wherever they fall in time (subject to the recency rule
   below), and the count is checked on every
   new error frame. A window of fixed 10 s blocks does not comply: it splits a
   burst that straddles a block edge.
 - **Exactly 10.0 s counts**, in the times the device records (next bullet).
-  The 1st and 10th error frames may be up to and including 10 s apart, as
+  The 1st and 200th error frames may be up to and including 10 s apart, as
   "within" reads. Trip 7's 1 s window is strict; this one is not.
 - **An error frame's time is when the device records it.** The device reads
   its bus-error count once per worker
@@ -1176,8 +1178,8 @@ running-generator regime.
   and gives each new error frame that pass's time. A recorded time therefore
   trails the error frame on the bus by up to the gap to the next pass. On a
   busy bus that is about one frame interval; on a quiet one it is up to
-  200 ms. A burst whose 1st and 10th error frames are within 0.25 s of 10 s
-  apart on the bus may or may not trip at its 10th error frame, and either
+  200 ms. A burst whose 1st and 200th error frames are within 0.25 s of 10 s
+  apart on the bus may or may not trip at its 200th error frame, and either
   result complies. A test that judges the 10 s edge takes the span from the
   device's recorded times. A test that judges from the bus keeps the span at
   least 0.25 s away from 10 s.
@@ -1209,7 +1211,7 @@ running-generator regime.
   time the arm gate passes, trip 6 is checked first, and if a recent
   qualifying burst exists it latches there. The device never goes live, and
   no inhibit frame is sent.
-- **Only a recent burst trips.** A qualifying burst (10
+- **Only a recent burst trips.** A qualifying burst (200
   error frames within 10 s of each other) trips only while its newest error
   frame is no more than 10 s before the live check. A burst that has expired
   in that sense causes no trip: neither one that expired before going live,
@@ -1218,7 +1220,7 @@ running-generator regime.
   The two tests are separate on purpose: whether the burst is tight enough
   compares error frames with each other, and whether it is recent enough
   compares the newest one with the check, so the inclusive 10.0 s edge above
-  stays exact. A burst that arrives while live trips when its 10th error
+  stays exact. A burst that arrives while live trips when its 200th error
   frame is recorded.
 - **Checked before going live.** The latch, its reason and its clearing are
   unchanged by this. Trip 6 is the only
@@ -1841,8 +1843,8 @@ builds do not carry the field. It is on the page only, not on CAN.
 - `err_n`: the number of error frames recorded in the 10 s before the reading,
   counted as section 7's error events (*Q61*); `drv.bus_error` stays the raw
   interrupt count.
-  `err_n` counts at most 16, the depth of the device's error history, so 16
-  means 16 or more;
+  `err_n` counts at most 200, the depth of the device's error history
+  (*changed 2026-12-13, user, Q95*: was 16), so 200 means 200 or more;
 - `err_age_ms`: the time since the newest recorded error frame, or `null` if
   none has been recorded since key-on;
 - `err_burst`: whether a recent qualifying burst exists at the reading. This
@@ -2170,7 +2172,7 @@ proof of the highest layer it touches.
 - **Layer B, decision.** It is expected to change. It holds:
   - the arm gate, the trip rules and their thresholds, the releases (6), the
     latches, the key logic (7.1) and the modes;
-  - trip 6's "10 within 10 s" and its first-frame rule, and trip 7's
+  - trip 6's "200 within 10 s" and its first-frame rule, and trip 7's
     "3 within 1 s";
   - the reported fields, the diag pages and the telemetry.
 
