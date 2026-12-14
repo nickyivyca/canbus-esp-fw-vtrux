@@ -2602,6 +2602,10 @@ night 1 replayed, host_runner" and "Truck night 1 replayed with its bus errors, 
     0 of 2, the control all PASS). Each one changes a verdict only when the product fails
     that check: the last recorded run, 120 of 120 on `e9bfa300`, had W5 NOT AS SPECIFIED
     in its control. `judge_test.c`'s W5 and W2 rows show those two checks can fail.
+    *2026-12-13, the gen-inhibit reviewer's ruling: on `d4a9f1b7` the controls W5ctl and
+    W2ctl catch both, `mutate.py --local --only 94,97` 2 of 2 (the nonode control 201
+    RESULT lines, all PASS), and `run_spec_shim.py --local --base 3d8ba02d` gives VERDICT
+    PASS, 399 RESULT lines, all PASS. Run files: `runs/w5w2_d4a9f1b7/`.*
 - **Host suite** (`test/gen_inhibit_host/`): each error of the `err-rate-*` scenarios
   written for 10 is now a step of 20 errors at the same instant, so ten steps are 200
   errors and every hand time stands; `err-rate-under` is 199. New
