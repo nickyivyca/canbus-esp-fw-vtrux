@@ -74,9 +74,14 @@ void gi_config_defaults(gi_config_t *c)
      * engine-off reads ~0/s and is useless for calibration. 10 in 10 s keeps
      * 2.5x headroom over the worst observed burst, while a genuine same-ID
      * collision at 100 Hz would blow past it inside a second.
+     *
+     * 200, not 10, since 2026-12-13 (user, Q95): no routine burst on the
+     * truck may trip it, even when the device is not live. The truck nights
+     * showed bursts that 10 in 10 s tripped (VALIDATION 7). The basis above
+     * is the one 10 was set on.
      */
     c->err_window_us = 10000000LL;
-    c->err_min_trip  = 10;
+    c->err_min_trip  = 200;
 
     /*
      * 240 ms, not 300 (user, 2026-09-29). Section 10's rule is 1.2 s per full
@@ -1214,20 +1219,33 @@ void gi_err_view(const gi_state_t *st, int64_t now, gi_err_view_t *out)
     out->newest_us   = st->err_at[newest];
 
     /*
-     * Walk back from the newest and stop at the first entry outside the
-     * window. The ring is in arrival order, so everything older than a
-     * too-old entry is also too old -- no need to scan the rest.
+     * A BINARY SEARCH for the newest entry outside the window, counting back
+     * from the newest (k = 0). The ring is in arrival order, so the entries
+     * inside the window are exactly the newest `n`, and `k` is in or out by
+     * one comparison. O(log n), not a walk: gen_inhibit.c calls this inside
+     * the page's critical section, and the ring is 200 deep since 2026-12-13
+     * (spec 11, Q95), where a walk was up to 200 steps with the worker held.
+     *
+     * Invariant: every entry k < lo is inside, and entry hi, when below
+     * err_n, is outside. The count inside is lo when the loop ends.
      */
-    for (uint32_t i = 0; i < (uint32_t)st->err_n; i++)
+    uint32_t lo = 0;
+    uint32_t hi = (uint32_t)st->err_n;
+    while (lo < hi)
     {
-        const uint8_t idx = (uint8_t)(((uint32_t)st->err_head + ring - 1u - i)
-                                      % ring);
+        const uint32_t k   = lo + (hi - lo) / 2u;
+        const uint8_t  idx = (uint8_t)(((uint32_t)st->err_head + ring - 1u - k)
+                                       % ring);
         if ((now - st->err_at[idx]) > st->cfg.err_window_us)
         {
-            break;
+            hi = k;
         }
-        out->n++;
+        else
+        {
+            lo = k + 1u;
+        }
     }
+    out->n = lo;
 }
 
 /*

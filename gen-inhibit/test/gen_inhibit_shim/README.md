@@ -920,6 +920,30 @@ burst's newest frame is over 10 s old, `err_burst` reads false.
   every run in the ring; a key-on that keeps the burst. Cases 93 to 95 kill
   them.
 
+### 2026-12-13: 200 within 10 s, and a history 200 deep
+
+Spec 7 trip 6's threshold is 200 error events within 10 s, and spec 11's
+`err_n` caps at 200, the history's depth (user, 2026-12-13, Q95; were 10 and
+16). `GI_ERR_RING` and `err_min_trip` are 200. Each event still costs O(1):
+the tightness test at record time and `err_burst_at` are unchanged.
+
+The ring is 1600 bytes now, so it is `gi_state_t`'s last member, and the
+page's critical section copies the state only up to it. The page's `err_n`,
+`err_age_ms` and `err_burst` are taken in the same section by
+`gi_err_view()`, which finds `err_n` by a binary search, not a walk.
+`gen_inhibit.c` asserts that the ring is the last member.
+
+* Cases 38, 69 and 95 use 200 events where they used 10. Cases 93 and 94
+  keep their shapes with 200: e1, e2 to e199, e200, e201; and r1 to r198,
+  r199 and r200, e1.
+* **Case 42** also checks the cap: 250 events read as `err_n` 200.
+* **Case 79:** 190 events with the gate open are not a burst. After the
+  reinstall, 12 before its first frame are not recorded (`err_n` stays 190),
+  and 10 after it make 200 and a burst. The 190 are 1 ms apart, so their
+  interrupt times end before the reinstall's.
+* Mutants E28 to E30 (`mutate.py`): the threshold back to 10; the ring back
+  to 16; the `err_n` search one short.
+
 ## The `decide` histogram (spec 11, 12.4; user, 2026-12-12, Q68)
 
 `decide` times each `0x051` from receipt to the end of `gi_on_frame()`. The
