@@ -85,6 +85,13 @@ SRC := shim_test.c shim_harness.c deliver_at_count.c abort_reads.c \
        $(SHAREDDIR)/can_port/can_port.c $(SHAREDDIR)/can_port/can_stock.c \
        $(SHAREDDIR)/twai_port/twai_port.c $(SHAREDDIR)/twai_port/twai_port_ll_esp32c3.c
 
+# THE FIRMWARE'S OWN HEADERS ARE PREREQUISITES TOO (2026-12-13). Without
+# them a change to a header alone did not rebuild the binaries. mutate.py
+# copies a built folder, so its header-only mutant E29 (GI_ERR_RING back to
+# 16) ran the unmutated binary and survived. The stock and shared headers
+# come from a pinned read-only checkout, which does not change under a build.
+HDRS := shim_harness.h $(wildcard $(COREDIR)/*.h)
+
 all: shim_test shim_test_autoarm shim_test_forceinh
 
 # THE LONG-ARM STIMULUS. Cases 33 and 53 replay a real 300 s capture, and the
@@ -98,21 +105,21 @@ all: shim_test shim_test_autoarm shim_test_forceinh
 longarm:
 	$(PYTHON) build_longarm.py
 
-shim_test: $(SRC) shim_harness.h | longarm
+shim_test: $(SRC) $(HDRS) | longarm
 	$(CC) $(CFLAGS) -o $@ $(SRC) $(LDFLAGS)
 
 # THE AUTO-ARM BUILD (spec 3.2, "arming comes after it"): the same sources with
 # the boot auto-arm compiled in, running the one case that needs it. The other
 # cases arm by hand and would meet an arm they did not make, so they are not in
 # this binary -- hence -Wno-unused-function.
-shim_test_autoarm: $(SRC) shim_harness.h
+shim_test_autoarm: $(SRC) $(HDRS)
 	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_AUTOARM_BUILD=1 -DGEN_INHIBIT_AUTOARM_MODE=GEN_INHIBIT_PASSIVE -o $@ $(SRC) $(LDFLAGS)
 
 # THE FORCE-INHIBIT BUILD (spec 6.5): the same sources with GI_FORCE_INHIBIT=1,
 # as the forceinh variant builds them, running the cases for that feature
 # only (85 to 92). The other cases run in shim_test, which is built without
 # the switch as every other build is.
-shim_test_forceinh: $(SRC) shim_harness.h
+shim_test_forceinh: $(SRC) $(HDRS)
 	$(CC) $(CFLAGS) -Wno-unused-function -DSHIM_FORCEINH_BUILD=1 -DGI_FORCE_INHIBIT=1 -o $@ $(SRC) $(LDFLAGS)
 
 # The sanitiser build is where a mock-HAL suite earns its keep: it drives the
