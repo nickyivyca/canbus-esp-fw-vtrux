@@ -29,7 +29,7 @@ the firmware's `diag_period_ms` of 240.)
 ### 0x7F1 — WICAN_Diag_Status
 | Byte | Field | Meaning |
 |---|---|---|
-| B0 | diag_schema_ver | on-wire schema version (currently **12**) |
+| B0 | diag_schema_ver | on-wire schema version (currently **13**) |
 | B1 | diag_reserved_b1 | reserved, sent 0 (schema 9). Through schema 8 this was `diag_fw_ver`, the hand-bumped behaviour/capability revision (its rule and table below are history) |
 | B2 | diag_mode | 0 OFF, 1 OBSERVE, 2 RESPOND, 3 INHIBIT, **4 PASSIVE** |
 | B3 | diag_flags | bit0 disabled, bit1 bus_on (**controller running**, not driver installed -- meaning changed at schema 6), bit2 bus_ours, bit3 autoarm_build, bit4 shutdown_suppressed, bit5 inhibit_live, bit6 key_on, bit7 abort_latched |
@@ -50,7 +50,7 @@ the firmware's `diag_period_ms` of 240.)
 | Byte | Field | Meaning |
 |---|---|---|
 | B0 | diag_abort_reason | which section 7 trip latched (0 none; see table below) |
-| B1 | diag_flags2 | bit0 soc_valid, bit1 soc_since_valid, bit2 tx_pending, bit3 emit_refused |
+| B1 | diag_flags2 | bit0 soc_valid, bit1 soc_since_valid, bit2 tx_pending, bit3 emit_refused, bit4 hold (schema 13) |
 | B2 | diag_arm_block | why the inhibit is not live (0 = it is; see table below) |
 | B3-B6 | diag_would_tx | PASSIVE would-transmit count since the last arm (u32; since boot through schema 6) |
 | B7 | diag_tx_queued_behind | inhibit frames queued behind an unfinished frame (u8, saturates) |
@@ -132,11 +132,11 @@ pages. This replaces the 2026-09-27 wording, which put all of them on one page.
 
 ## Versions
 
-`diag_schema_ver` = **12**. Bump on any layout change, and update the DBC and this
+`diag_schema_ver` = **13**. Bump on any layout change, and update the DBC and this
 doc together; the firmware's table is then regenerated from the DBC. The DBC carries the shared decoder's identity attributes
 (`shared/bench`, `vtrux_bench.decode`): `DiagSchemaVersion`, the schema byte its
-frames carry, and `DiagSchemaHash`, its own layout hash (`c276fe728f0e6ec5` at
-schema 12, `4f96b855daab3019` at schema 11, `2dcb8da0f6851e4c` at schema 10, `0c2c4b82529f74e1` at schema 9, `00401e953c405902` at schema 8, `7af6adef1d948197` at schema 7); a bump changes the version, and the
+frames carry, and `DiagSchemaHash`, its own layout hash (`d7c3e3127460e0ca` at
+schema 13, `c276fe728f0e6ec5` at schema 12, `4f96b855daab3019` at schema 11, `2dcb8da0f6851e4c` at schema 10, `0c2c4b82529f74e1` at schema 9, `00401e953c405902` at schema 8, `7af6adef1d948197` at schema 7); a bump changes the version, and the
 hash whenever a name, position or value table changes. The schema byte sits at `0x7F1` B0 and `0x7F3`
 B6. **A change of meaning counts too**, even when no field moves --
 see version 6.
@@ -205,6 +205,8 @@ schema 8, `diag_fw_ver` was a **behaviour/capability revision**, not a build ide
   rename it at the next schema bump after 7.
 
 The table:
+
+**Version 13** (2026-12-16, user, Q103 and Q104) adds `diag_flags2` bit4 **`hold`** (spec 6.7: the hold is on, so the 6.6 release is skipped) and `diag_arm_block` value **19**, "failed-start count 90 or more" (spec 7 gate condition 11). It moves no field. A schema-12 decoder reads every field correctly but has no name for bit4 or 19. `0x7F1` B0 reads 13, so the Android app must accept it (above).
 
 **Version 12** (2026-12-15, user, Q96) adds `diag_disable_reason` value **3**, `fail_count` (spec 6.6: `0x5A0` B5, the VCM's failed-start count, read 90 or more), `diag_abort_reason` value **16**, "`0x5A0` went stale while live" (spec 7 trip 5), and `diag_arm_block` value **18**, "no fresh `0x5A0`" (spec 7 gate condition 11). It moves no field. A schema-11 decoder reads every field correctly but has no name for the new values. `0x7F1` B0 reads 12, so the Android app must accept it (above).
 
@@ -325,6 +327,7 @@ to the end and bump the schema.
 | 16 | SoC below 21 % (spec 7 condition 2; added 2026-12-08, user) |
 | 17 | boot flash writes pending (spec 7 condition 10; added 2026-12-08, user) |
 | 18 | no fresh `0x5A0` (spec 7 condition 11; added 2026-12-15, user, Q96) |
+| 19 | failed-start count 90 or more (spec 7 condition 11; added 2026-12-16, user, Q104) |
 
 `gi_block_t` in `gen_inhibit_core.h`, same rule: append only.
 

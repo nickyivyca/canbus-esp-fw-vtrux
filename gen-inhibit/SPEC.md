@@ -316,7 +316,8 @@ that the stock code carries out, it carries out through these hooks:
 - **Project URIs** (shared/wican W8): `/gen_inhibit` and `/gen_inhibit_set`
   at every server start; the abort probe in its instrument build; the
   restart-test URIs in the restart-test build, at the first start only;
-  `/gen_inhibit_force` in the force-inhibit build (6.5). The extra handler
+  `/gen_inhibit_force` in the force-inhibit build (6.5); `/gen_inhibit_hold`
+  at every server start (6.7; added 2026-12-16, user, Q103). The extra handler
   slots are the restart-test URIs' count in that build, one in the
   force-inhibit build, none otherwise.
 - **Switches:** `WICAN_SLCAN_COMMANDS` and the four feature switches off
@@ -944,10 +945,39 @@ release latches** (section 6).
 - If `0x5A0` is lost while live, trip 5 ends the inhibit, because the
   device can no longer see the count. Before the inhibit goes live, gate
   condition 11 requires a fresh `0x5A0`.
-- Force-inhibit (6.5) does not stop this release.
+- Force-inhibit (6.5) does not stop this release. The hold (6.7) does.
 
 Source: `0x5A0` B5, the raw byte (no DBC entry), DLC 8, about 10 Hz, on the
 **PT bus** the WiCAN taps.
+
+### 6.7 Hold: the generator kept off on request
+
+(*Added 2026-12-16, user, Q99 to Q104.*)
+
+The hold makes the inhibit skip the 6.6 release for the rest of the key
+cycle, driving included. Use: the driver turns the generator off for a drive
+on purpose, as pulling the generator inverter fuse would, and accepts that
+the engine may then not start.
+
+- **Set only on request:** `POST /gen_inhibit_hold?on=1` turns it on, and
+  `on=0` turns it off. The URI is in every build, prod included. The worker
+  applies the change, as it applies a mode request (section 3).
+- **Never set automatically.** No build, mode, signal or timer turns it on.
+  Why: a driver who did not ask for it could let the count rise, drive
+  away, and have no engine when it is needed.
+- **Off at boot, and every key-on turns it off** (7.1).
+- **Every other release still applies:** 6.1 M mode and 6.2 low SoC. So do
+  6.3, the arm gate, every trip and 7.1.
+- **Accepted consequence:** while the hold is on, the VCM may give up at
+  101. After that the engine does not start until the truck sleeps, not
+  for M mode and not at low SoC.
+- **Turning the hold on does not clear a 6.6 latch** (Q101). Why: a 6.6
+  latch means the engine is already free to start.
+- **When the hold is turned off,** the next B5 reading of 90 or more
+  latches 6.6.
+- **RAM only:** turning it on or off writes no flash (5.1 item 3).
+- **Reporting.** The status page carries `hold` (0 or 1) (11). On CAN,
+  `diag_flags2` bit4 `hold` (diag schema 13), so a CAN log shows it.
 
 ## 7. Arming
 
@@ -1009,7 +1039,11 @@ get 1.0 s** (`0x5A0`: *added 2026-12-15, user, Q98*).
    image that fails the health gate never goes live, and rolls back (9.1).
    While this condition fails, `arm_block` reads `boot_writes` (17).
 11. **`0x5A0` fresh** (*added 2026-12-15, user, Q96*; its window is 1.0 s,
-   Q98), so the 6.6 release is evaluating a real reading. While it fails, `arm_block` reads
+   Q98), so the 6.6 release is evaluating a real reading, **and its latest
+   B5 below 90, unless the hold (6.7) is on** (*added 2026-12-16, user,
+   Q104*). While B5 is 90 or more, `arm_block` reads `fail_count_high` (19).
+   Why: after a key-on with B5 still 90 or more, the device must not go live
+   until the next `0x5A0` latches 6.6, as condition 2 does for SoC. While it fails, `arm_block` reads
    `no_fresh_failcount` (18).
 
 **The check order** (*added 2026-12-10, user, Q46*). When more than one
@@ -1725,8 +1759,8 @@ the actual failure (a bus that would not come up is not "bad offset").
 
 The setter is **POST so a browser prefetch cannot start the device
 transmitting**. `/gen_inhibit` reports `bus_on`, `bus_ours`,
-`rx_errors`, `tx_ok`, `tx_fail`, `ctr_bad`, `disabled`, `disable_reason` and
-`soc_x100`, so bus state is visible rather than inferred, and the counters
+`rx_errors`, `tx_ok`, `tx_fail`, `ctr_bad`, `disabled`, `disable_reason`,
+`soc_x100` and `hold` (6.7), so bus state is visible rather than inferred, and the counters
 confirm the device is actually seeing traffic.
 
 Two histograms are reported: `rx_gap` (`0x051` inter-arrival as the ESP32 sees
@@ -2261,6 +2295,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | test | where | from |
 |---|---|---|
 | SoC recovering to 22 % after a `low_soc` latch stays latched | host + bench | 6.4, D1 |
+| **hold** (6.7; added 2026-12-16, user, Q99 to Q104): boot reads hold off; `on=1` then B5 at 90 or more does not latch `fail_count` and the inhibit stays live; with the hold on, M mode still latches `m_mode` and low SoC `low_soc`, and every trip still applies; a key-on turns it off, after which the next reading of 90 or more latches; `on=0` the same; turning it on with `fail_count` latched leaves the latch; gate condition 11 with B5 at 90 or more refuses with `fail_count_high` when not held, and passes when held; the page carries `hold` and `0x7F8` `diag_flags2` bit4 follows it; no flash write on either request; the URI is in the prod build | host + bench | 6.7, 7 |
 | **failed-start count** (6.6; added 2026-12-15, user, Q96): `0x5A0` B5 89 keeps inhibiting, 90 releases at once and latches `fail_count`; the latch holds when B5 reads lower; a key-on clears it and the next reading of 90 or more latches it again; force-inhibit does not stop it; the gate refuses with `no_fresh_failcount` without a fresh `0x5A0`; `0x5A0` stopping while live trips 5 under the evidence rule | host + bench | 6.6, 7 |
 | 21.00 % boundary: 2100 keeps inhibiting, 2099 releases (after debounce) | host + bench | 6.4, D2 |
 | 0x10 suppression, two episodes in one power cycle | host + bench | 6.4, D3 |

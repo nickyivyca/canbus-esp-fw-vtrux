@@ -813,6 +813,30 @@ waiting, with no special rule.
   the give-up came at B5 101. The start did not lower B5; in the logs, 54
   caught starts did not either.
 - **One reading, no debounce:** a false release only lets the engine start.
+- **Gate condition 11's B5 below 90** (user, Q104, 2026-12-16): found by
+  the tester in the host scenario `failcount-keyon-relatches` (VERIFICATION
+  6.6). After a key-on with B5 at 95, the device went live and answered 5
+  `0x051` in 100 ms before the next `0x5A0` latched 6.6 again.
+- **Status:** validated.
+
+### 6.7 Hold
+- **Basis:** user, 2026-12-16, Q99 to Q104. The request: "a way to tell the
+  wican to keep inhibiting, basically keep the old behavior", sent by the
+  head unit. Its purpose (Q102): "reproduce the behavior of removing the
+  generator inverter fuse: the driver intentionally fully disables the
+  generator, accepting that it will not work".
+- **Wi-Fi** (Q99): the head unit's CAN adapters run listen-only (Android
+  app Change 37), and an adapter in normal mode can disturb the bus. On the
+  truck, 2026-12-13, the Ixxat in normal mode caused an error burst at each
+  cold wake (Q93). The WiCAN only exposes the endpoint; the app's part is
+  the app's (Q103).
+- **Never automatic** (user, 2026-12-16): "if someone keys on the truck,
+  unknowingly lets the count rack up, and then goes driving they would
+  unexpectedly not have the engine when they need it."
+- **Off at boot and at every key-on; every other release applies** (Q100).
+- **A 6.6 latch stays** (Q101): with the count at 90 the engine is already
+  free to start.
+- **For the whole key cycle, driving included** (Q102).
 - **Status:** validated.
 
 ## 7. Arming
