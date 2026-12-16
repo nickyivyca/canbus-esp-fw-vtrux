@@ -1154,6 +1154,75 @@ run: evidence for these 5 cases alone, not a whole-suite run.
   `interlock_<case>_<time>.json` and witness per case; `forceinh/FCforce/`; `man_app/B3/`,
   `man_app/B3arms/`, `autoarm/A4/`; `supply/journal.jsonl`).
 
+## 6.7 Hold
+
+### Hold, host half (tester, 2026-12-16, `d973cbc4`)
+
+**Hold, host half, on `0b364254` -- tester, 2026-12-16, madhouse-debian, gcc 14.2.0. Result:
+PASS.** Spec 6.7 (the hold, user, 2026-12-16, Q99 to Q104), gate condition 11's B5 clause in
+spec 7 (Q104), and the host half of the 12.4 row "hold"; diag schema 13 on the host. Not in this
+entry: the row's "no flash write on either request" and the bench cases (the bench half), and
+"the URI is in the prod build" (the prod build is held).
+- **Code.** `gen-inhibit/main` `0b364254` (the implementor's hold code merged as `aacbdbb9`).
+  Run on the tester's `d973cbc4`, whose `firmware/main` tree `ceac11d7` is `aacbdbb9`'s and
+  `0b364254`'s ("main_is_base True; modified: nothing"). Shared code: the checkout of tag
+  `2026.12.08.2` (`ce17d4bb`), unmodified.
+- **`run_spec_shim.py --local --base aacbdbb9`: VERDICT PASS,** 464 RESULT lines, all PASS.
+  `hold.txt` (`hold_test.c`, 43 lines):
+  - **Off at boot, set only on request.** At boot the page reads hold 0, and with no request one
+    round of B5 90 latches `fail_count` (`hd_boot`). on=1, on=1 again and on=0 read 1, 1, 0
+    (`hd_page`). A request the worker never takes is refused after 1.0 s and never applied
+    (`hd_not_taken`).
+  - **Held, 90 or more does not release.** Live, hold on, 2 s of B5 95: live on 191 of 191 reads,
+    `fail_count` on 0; the device's `0x051` 96 in the last second, 96 per second before it; the
+    last `0x7F8` `diag_flags2` 0x13 (bit4 set), the last `0x7F1` live (`hd_on_90`).
+  - **Every other release and trip still applies.** Held with B5 95: shift 4 latches `m_mode`,
+    `0x411` at 20.00 % latches `low_soc`, `0x617` B7 0xCA trips 1, `GENE_RotSpd` 1000 rpm trips 4
+    (312 ms after the first frame), `0x5A0` stopping trips 5 at 1,002,336 us; each with no device
+    `0x051` after (`hd_m`, `hd_soc`, `hd_trip1`, `hd_trip4`, `hd_trip5`).
+  - **A key-on and on=0 turn it off.** Held, a key cycle with B5 95: hold 0 right after the key-on
+    frame, and the next `0x5A0` latches `fail_count` (`hd_keyon`). Held, then on=0: hold 0, and
+    the next round of B5 95 latches (`hd_off`).
+  - **Turning it on leaves a `fail_count` latch.** Latched, then on=1: hold 1, `fail_count` on 192
+    of 192 reads through 1 s of B5 95 and 1 s of B5 0, no device `0x051` (`hd_latched`).
+  - **Gate condition 11's B5 clause.** Held, armed with B5 95 from the first round: live after
+    1512 ms and for 2 s more (`hd_gate_held`). Not held, latched at 95 (and at 90), a key cycle
+    with B5 still 95, then 0.9 s with no `0x5A0` (its last B5 still fresh): live on 0 of 100
+    reads, no device `0x051`, `arm_block` "failed-start count 90 or more" (19); the next `0x5A0`
+    latches `fail_count` (`hd_gate_19`, `hd_gate_90`). The control, B5 0 before the same key cycle
+    and gap: live on 100 of 100 (`hd_gate_ctl`). With no B5 (`0x5A0` at DLC 5), held or not:
+    never live, `arm_block` 18; live 10 ms after `0x5A0` at DLC 8 (`hd_no_b5`, `hd_no_b5_held`;
+    the reviewer's reading with `aacbdbb9`).
+  - **Reporting.** `0x7F8` `diag_flags2` 0x03, 0x13, 0x03 and the page 0, 1, 0 at boot, after
+    on=1 and after on=0 (`hd_diag`).
+  - **Schema 13** (`build_id.txt`): every `0x7F3` reads 13 in B6. Every other spec-shim file PASS.
+- **Can-fail: `product_mutants.py --hold`: 18 of 18 caught, 0 errors;** the control's 43 RESULT
+  lines all PASS. The implementor's E40-E53 (the release ignoring the hold, kept at a key-on, no
+  B5 check in the gate, the B5 check ignoring the hold, "more than 90", no diag bit, on clearing
+  the latch, the page's hold always 0, the hold stopping M, low SoC or trip 5, set by the poster,
+  the gate passing or the hold waiving it with no B5) and the tester's X31-X34 (on=0 ignored, the
+  diag bit at bit3, 19 named 18, the hold stopping trip 1). On the first run E44 ("more than 90")
+  survived; `hd_gate_90` was added for it.
+- **The host suite** (inside the emulated run below): 27 steps exit 0; 86 goldens pass, 77 of them
+  re-blessed at schema 13. `golden_schema_bump_check.py` (12 to 13): one golden differs beyond the
+  schema byte, `failcount-keyon-relatches`: after the key-on with the count still 95 the device no
+  longer goes live and answers before the next `0x5A0` relatches; `STATE` reads "failed-start count
+  90 or more" there (Q104).
+- **Decoders at schema 13:** `test_gi_diag.py` 92 ok (mutants 24 of 24), `arm_rulings.py` with 19
+  a wire condition (`test_arm_rulings.py` 206 ok, mutants 63 of 63), `autopassive_check.py` (25 ok).
+- **Build check (12.3):** the row "the hold URI is in the image" (`build_output.py`,
+  `test_hold_uri_row.py` 7 ok, its can-fail 2 of 2) passes on the `man`, `autoarm` and `forceinh`
+  dev builds of `0b364254` and fails on `1972d3e8`'s `man` image (before the hold). Its prod clause
+  waits for the prod build.
+- **Emulated run:** `gen-inhibit-emulated_20261216T062909_5134` on `d973cbc4`, PASS 3 (H: 27 steps,
+  86 goldens; B15host; C2scan 4 of 4), NOT-RUN 2 (C1C7 and C3, not yet in the suite). The green
+  emulation run spec 12.3 asks of a layer B change. An earlier run, `_42f8`, is VOID: its settings
+  named the `0b364254` tree as `gi_fw`, so it ran that tree's schema 12 goldens.
+- **Run files:** `runs/hold_d973cbc4/` (`README.md`; `specshim/` with `summary.txt`, `hold.txt`,
+  `build_id.txt` and the other files; `mut_hold.txt`; `golden_schema_bump_check.txt`;
+  `emulated_5134.console.txt`, `emulated_42f8_void.console.txt`), and
+  `runs/chain/gen-inhibit-emulated_20261216T062909_5134/`.
+
 ## 7 Arming
 
 ### Trip 6 on a live INHIBIT arm under a jam
