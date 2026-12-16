@@ -1717,7 +1717,14 @@ was read as a logger on the truck dropping frames).
   tier for layer B, emulation then one PASSIVE truck night: user, Q70. The
   `decide` ceiling: user, Q68. The rule that a layer B change adding work
   per `0x051` is layer A until the ceiling exists: the reviewer's, accepted
-  by the user with Q67 and Q70 (2026-12-12). The truck-only list comes from
+  by the user with Q67 and Q70 (2026-12-12). **The fixed 1600 us limit**
+  replaced the bench-run ceiling and that rule (user, Q97, 2026-12-15).
+  Test A on the truck, 2026-12-15, read `decide` max 1,373 us in a live
+  INHIBIT hold, above the bench run's 1,315 us, while the witness found every
+  answer on time (slowest 1.67 ms after the VCM's frame;
+  `notes/vcm-start-giveup.md`). So the bench max is not the truck's worst
+  case. The user asked which value is too high; the limit is derived from
+  the answer's deadline (spec 12.3). The truck-only list comes from
   night 1 (`gen-inhibit-truck-bringup.md`, section 1): every finding of that
   night was a decision input or power. Interception was not exercised on the
   truck that night: no RESPOND and no transmit.

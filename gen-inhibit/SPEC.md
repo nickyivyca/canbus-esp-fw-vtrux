@@ -1741,7 +1741,7 @@ user, Q68*).
   path (3).
 - It has the same bucket edges and the same fields as `rx_gap` and
   `response`.
-- Its ceiling is set by the full bench run (12.3, "Three layers"; 12.4).
+- Its limit is a fixed 1600 us (12.3, "The `decide` limit").
 
 Why: PASSIVE sends no `0x051`, so `response` stays empty there. Without
 `decide`, a PASSIVE truck night cannot show what the decision costs.
@@ -2208,7 +2208,7 @@ proof of the highest layer it touches.
   - the reported fields, the diag pages and the telemetry.
 
   Proof: a green emulation run, then one truck night in PASSIVE. On that
-  night, `decide` (11) must stay at or below its ceiling. After that night,
+  night, `decide` (11) must stay at or below its limit. After that night,
   the change may run INHIBIT on the truck under the bring-up doc's
   stand-down rules. It needs no full bench run.
 - **Layer C, platform:** power, boot, OTA, rollback and flash writes. Proof:
@@ -2227,12 +2227,17 @@ proof of the highest layer it touches.
 3. Otherwise it is layer B.
 4. If the layer is unclear, the reviewer classifies it.
 
-**The `decide` ceiling.** It is the largest `decide` max of the last full
-bench run that passed on the current layer A. Until `decide` is in the
-image and a full bench run has set its ceiling, a layer B change that adds
-work per `0x051` is layer A. Why: the decision runs between the receipt of a
-`0x051` and the queueing of the answer, so its cost is part of the answer's
-timing.
+**The `decide` limit** (*changed 2026-12-15, user, Q97*: was the largest
+`decide` max of the last full bench run). `decide`'s max must stay at or
+below **1600 us**, in INHIBIT and in PASSIVE. Why: the decision runs between
+the receipt of a `0x051` and the queueing of the answer, so its cost is part
+of the answer's timing. The answer must be on the wire before the VCM's next
+`0x051`, at least 4.69 ms later (5). After the decision it can still wait for
+the design-case preemption (2.39 ms, 5), one frame already on the wire
+(276 us, 5.2) and its own frame (276 us). That leaves about 1.75 ms, and
+1600 us is the bucket edge below it, so a sample over the limit shows in
+its bucket even when the max is not read. A full bench run records its
+`decide` max as a reference only.
 
 **What only the truck shows.** Emulation cases are built from the truck's
 records of these:
@@ -2277,7 +2282,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | error-frame rate trip. One way to test it, not the only one: error frames from a spare adapter at the wrong bit rate, in three regimes (error-active, error-passive, and at the trip threshold), with the device's `state`, TEC and REC, its `bus_error` count and the witness's error-frame count read throughout. The regimes may be split across methods (*user, 2026-10-12*). On the 2026-10-10 bench the wrong bit rate reached only error-passive; error-active and at-threshold were taken with the X2 GPIO jammer (2026-10-09, `VERIFICATION.md` 7) | bench | 7, D4, 14 q8 |
 | **no error frames at a restart** (3; added 2026-10-13, user): a `/system_reboot` and a forced crash, each while live in INHIBIT under replayed traffic, put 0 error frames on the bus per an independent witness, and the restart record shows the step ran. The crash trigger exists only in a test build of the same commit, never in a prod build | bench | 3 |
 | failed transmit, all three forms (not queued, reported failed, late past the next `0x051`) | host mock-HAL | 7, C1 |
-| **The `decide` histogram** (added 2026-12-12, user, Q68): updated for every `0x051` in INHIBIT and PASSIVE and in no other mode, with the `rx_gap` bucket edges. On the bench, every full bench run records its `decide` max, in INHIBIT and in PASSIVE, as the ceiling for layer B changes (12.3) | host + bench | 11, 12.3 |
+| **The `decide` histogram** (added 2026-12-12, user, Q68): updated for every `0x051` in INHIBIT and PASSIVE and in no other mode, with the `rx_gap` bucket edges. On the bench, every full bench run records its `decide` max, in INHIBIT and in PASSIVE, as a reference; the limit is 1600 us (12.3; changed 2026-12-15, user, Q97) | host + bench | 11, 12.3 |
 | receive-error self-disarm is reported | host mock-HAL | 7, C2a |
 | quiesce: INHIBIT and PASSIVE -> OBSERVE -> back, under traffic | bench + host mock-HAL | 8, D5 |
 | OTA refused (403) while armed in any non-OFF mode; accepted when OFF; `offset > 4000` rejected; arm refused when the bus will not come up | bench (OTA) + host mock-HAL (rest) | 3, 9.3, D6 |
