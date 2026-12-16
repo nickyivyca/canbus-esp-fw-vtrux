@@ -83,6 +83,9 @@ exact defect it was written to catch.
       and 95 kill them
   E28-E30 spec 7 trip 6's 200 and spec 11's history depth of 200 (user,
       2026-12-13, Q95): see their entries. Cases 42 and 79 kill them
+  E31-E39 spec 6.6's failed-start release, gate condition 11 and trip 5 for
+      0x5A0 (user, 2026-12-15, Q96), and 0x5A0's 1.0 s window (Q98): see
+      their entries. Cases 96-99, and 100 in shim_test_forceinh, kill them
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -577,6 +580,53 @@ MUT = {
   "#define GI_ERR_RING 200\n", "#define GI_ERR_RING 16\n")]),
  "E30_err_n_search_one_short": ("firmware/main/gen_inhibit_core.c", [(
   "    out->n = lo;\n", "    out->n = (lo > 0u) ? lo - 1u : 0u;\n")]),
+ # Spec 6.6's failed-start release, gate condition 11 and trip 5 for 0x5A0
+ # (user, 2026-12-15, Q96), and 0x5A0's 1.0 s window (Q98), cases 96 to 100:
+ # E31 the threshold 91 and E32 "more than 90" (case 96); E33 no condition 11
+ # and E34 condition 11 checked late, after condition 2 (case 97); E35 no
+ # trip 5 for 0x5A0 and E36 no evidence rule for it (case 98); E37 the 0.5 s
+ # window (cases 98, 99); E38 the evidence test on 0.5 s while the stale test
+ # is on 1.0 s, as W02 is for 0x617 (case 98); E39 force-inhibit stops the
+ # release (case 100, shim_test_forceinh).
+ "E31_fail_count_threshold_91": ("firmware/main/gen_inhibit_core.c", [(
+  "    c->fail_count_release = 90;\n", "    c->fail_count_release = 91;\n")]),
+ "E32_fail_count_more_than": ("firmware/main/gen_inhibit_core.c", [(
+  "        if (count >= st->cfg.fail_count_release)\n",
+  "        if (count > st->cfg.fail_count_release)\n")]),
+ "E33_gate_no_condition_11": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
+  "                    st->cfg.failcount_fresh_us))\n    {\n"
+  "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;",
+  "    if (0)\n    {\n        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
+ "E34_gate_condition_11_late": ("firmware/main/gen_inhibit_core.c", [
+  ("    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
+   "                    st->cfg.failcount_fresh_us))\n    {\n"
+   "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;\n        return false;\n    }\n",
+   ""),
+  ("    if (st->boot_writes_pending)\n",
+   "    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
+   "                    st->cfg.failcount_fresh_us))\n    {\n"
+   "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;\n        return false;\n    }\n"
+   "    if (st->boot_writes_pending)\n")]),
+ "E35_trip5_no_5a0": ("firmware/main/gen_inhibit_core.c", [(
+  "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
+  "                             st->cfg.failcount_fresh_us))",
+  "        && 0)")]),
+ "E36_trip5_5a0_no_evidence": ("firmware/main/gen_inhibit_core.c", [(
+  "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
+  "                             st->cfg.failcount_fresh_us))",
+  "        && 1)")]),
+ "E37_5a0_window_half": ("firmware/main/gen_inhibit_core.c", [(
+  "    c->failcount_fresh_us = 1000000;", "    c->failcount_fresh_us = 500000;")]),
+ "E38_5a0_evidence_window_mismatch": ("firmware/main/gen_inhibit_core.c", [(
+  "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
+  "                             st->cfg.failcount_fresh_us))",
+  "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
+  "                             st->cfg.fresh_us))")]),
+ "E39_force_stops_fail_count": ("firmware/main/gen_inhibit_core.c", [(
+  "        if (count >= st->cfg.fail_count_release)\n",
+  _IF_FORCE("        if (count >= st->cfg.fail_count_release && !st->force_inhibit)\n",
+            "        if (count >= st->cfg.fail_count_release)\n"))]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both
