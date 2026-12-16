@@ -544,6 +544,26 @@ MUTANTS = [
      '                rec["after"] = rec["before"]\n'),
     ("cycle: the supply called under another pid", "SR.SC.Supply(ROLE, os.getpid(),",
      "SR.SC.Supply(ROLE, os.getppid(),"),
+    # no prod tree in the settings (2026-12-16, user, through the gen-inhibit reviewer: no prod
+    # build for individual bench tests)
+    ("no prod: a prod tree is never seen", '    return bool(settings.get("gi_prod_dir"))\n',
+     "    return False\n"),
+    ("no prod: the code identity ignores the prod tree",
+     '        if has_prod(settings):\n            trees["gi_prod_dir"]',
+     '        if False:\n            trees["gi_prod_dir"]'),
+    ("no prod: the record does not say which rule ran", '"prod_tree": has_prod(settings),', '"prod_tree": True,'),
+    ("no prod: the boot check against the prod path anyway",
+     '        path = os.path.join(variant_dir(need(settings, "gi_images"), variant), "bootloader", "bootloader.bin")',
+     '        path = os.path.join(str(settings.get("gi_prod_dir")), "bootloader", "bootloader.bin")'),
+    ("no prod: the boot check against another variant's bootloader", '        variant = WICAN_BUILDS["wican_man"]\n',
+     '        variant = WICAN_BUILDS["wican_rt"]\n'),
+    ("no prod: the reference's sha256 not recorded", "            sha = hashlib.sha256(f.read()).hexdigest()",
+     "            sha = None"),
+    ("no prod: the reference not recorded at the start", "reference=reference, detail=", "reference=None, detail="),
+    ("no prod: the reference names no build", '        build = "dev build %s of %s',
+     '        build = "build %s of %s'),
+    ("no prod: the OTA group names the prod folder anyway", '"{gi_prod_dir}" if prod_dir else "none"',
+     '"{gi_prod_dir}" if prod_dir else "{gi_prod_dir}"'),
 ]
 
 

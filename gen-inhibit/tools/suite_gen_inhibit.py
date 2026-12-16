@@ -90,8 +90,15 @@ Settings this suite reads, besides the core's (shared/bench/README.md):
                      shared tooling's dev build of its variant (shared/tools R31,
                      `vtrux_tools.py build <variant>`, through bench/baseline_builds.py),
                      in build/<variant>; build-tester-<name>/ before
-    gi_prod_dir      the prod build's build/ folder
-    gi_fw            the gen-inhibit worktree (or a folder in it) whose commit the emulated
+    gi_prod_dir      the prod build's build/ folder. Optional since 2026-12-16 (user, through
+                     the gen-inhibit reviewer: no prod build for individual bench tests).
+                     Without it (absent, null or ""), the suite has no wican_prod image and
+                     no prod group, the code identity is gi_images' alone (clean at
+                     gi_commit, every image's descriptor naming it), and the start's boot
+                     check compares the WiCAN's 0x0 with the bootloader of the wican_man dev
+                     build in gi_images, of the same gi_commit, and records which build it
+                     came from. With it, every rule stays as before (run B)
+    gi_fw           the gen-inhibit worktree (or a folder in it) whose commit the emulated
                      suite builds and tests
     gi_checks_clone  the project folder whose test/build_checks/ c_checks_run.py runs (the
                      tester worktree's gen-inhibit/ from port step 0d, its root before)
@@ -143,6 +150,7 @@ is loaded, passed to the checks in their environment, and redacted from every
 declared output. It is never put in the settings, which the record keeps.
 """
 import glob
+import hashlib
 import json
 import os
 import re
@@ -350,6 +358,34 @@ def variant_dir(images_dir, variant, sep=os.sep):
     build folder (shared/tools R31; port stage (b), 2026-11-28). sep "/" for an argv
     placeholder, which names no local path."""
     return sep.join((images_dir, "build", variant))
+
+
+def has_prod(settings):
+    """True when the settings name a prod tree (gi_prod_dir). Without one (user, 2026-12-16,
+    through the gen-inhibit reviewer: no prod build for individual bench tests) the suite has
+    no wican_prod image and no prod group, so no run of it can select a prod image."""
+    return bool(settings.get("gi_prod_dir"))
+
+
+def boot_reference(settings):
+    """(bootloader.bin path, record): what the start's boot check compares the WiCAN's 0x0
+    with. With a prod tree, the prod build's, as before; without one, the wican_man dev
+    build's in gi_images, of the same gi_commit (user, 2026-12-16, through the gen-inhibit
+    reviewer). The record names the build, the path and the file's sha256 (None when it
+    cannot be read: wican_boot.py then refuses the check)."""
+    if has_prod(settings):
+        build = "prod build %s" % settings.get("gi_commit")
+        path = os.path.join(settings["gi_prod_dir"], "bootloader", "bootloader.bin")
+    else:
+        variant = WICAN_BUILDS["wican_man"]
+        build = "dev build %s of %s (gi_images; no prod tree in the settings)" % (variant, settings.get("gi_commit"))
+        path = os.path.join(variant_dir(need(settings, "gi_images"), variant), "bootloader", "bootloader.bin")
+    try:
+        with open(path, "rb") as f:
+            sha = hashlib.sha256(f.read()).hexdigest()
+    except OSError:
+        sha = None
+    return path, {"build": build, "path": path, "sha256": sha}
 
 
 def image_bin(folder):
@@ -856,7 +892,9 @@ def make_hooks(settings, ssid, images=None):
     def boot_check(logdir, stamp):
         """The start's bootloader check (gen-inhibit tester, 2026-12-12; the gen-inhibit reviewer's
         item (c) of the jammer bootloader finding): bench/wican_boot.py check of the bootloader at
-        0x0 against the prod build's (gi_prod_dir's bootloader/bootloader.bin), over the WiCAN's
+        0x0 against boot_reference's bootloader.bin: the prod build's (gi_prod_dir's
+        bootloader/bootloader.bin), or with no prod tree in the settings the wican_man dev build's
+        of the same gi_commit (2026-12-16), recorded as "reference"; over the WiCAN's
         USB, which the bench has whenever the supply is on. Its verify resets the WiCAN into its
         ROM loader, and the tool releases it after. A serial load that writes 0x0 (the charge
         interposer's WiCAN test images do) changes the bootloader, and OTA and the USB loads at
@@ -864,7 +902,7 @@ def make_hooks(settings, ssid, images=None):
         booted in state NEW and was never rolled back (B27 try 1 on 7edc49af). -> {ok, detail,
         exit, before, record}: ok only on exit 0 (the build's bootloader, and released)."""
         rec_path = os.path.join(logdir, "wican_boot_start_%s.json" % stamp)
-        built = os.path.join(need(settings, "gi_prod_dir"), "bootloader", "bootloader.bin")
+        built, reference = boot_reference(settings)
         rc = run(_py(settings) + [os.path.join(harness, "wican_boot.py"), "check", "--built", built,
                                   "--out", rec_path], rec_path[:-len(".json")] + ".txt", base_env, 600)
         try:
@@ -873,7 +911,7 @@ def make_hooks(settings, ssid, images=None):
         except (OSError, ValueError):
             return dict(ok=False, detail="START: wican_boot.py left no record (rc %s)" % rc, record=None)
         out = dict(exit=rec.get("exit"), before=rec.get("before"), record=os.path.basename(rec_path),
-                   detail="wican_boot.py: %s" % rec.get("detail"))
+                   reference=reference, detail="wican_boot.py: %s" % rec.get("detail"))
         if rc != 0 or rec.get("exit") != 0:
             return dict(out, ok=False, detail="START: the WiCAN's bootloader check did not pass (wican_boot.py "
                         "rc %s): %s" % (rc, rec.get("detail")))
@@ -1086,7 +1124,7 @@ def suite(settings):
     root = need(settings, "reverse_it")
     commit = need(settings, "gi_commit")
     images_dir = need(settings, "gi_images")
-    prod_dir = need(settings, "gi_prod_dir")
+    prod_dir = settings.get("gi_prod_dir") or None     # optional since 2026-12-16 (has_prod)
     ssid = wican_ssid(need(settings, "bench_holder"))
     need(settings, "gi_can1_termination")      # NONODE's --termination: read on the bench by a person
     need(settings, "gi_wican_power")           # B5_B8's power text: read on the bench by a person
@@ -1105,10 +1143,11 @@ def suite(settings):
         b = image_bin(variant_dir(images_dir, d))
         images[name] = Image(name, "ota", {"bin": b, "retry": OTA_RETRY}, elf_sha256_of_bin(b), board="wican")
         desc[name] = "image %s %s (elf %s)" % (commit, d, images[name].expect[:8])
-    b = image_bin(prod_dir)
-    images["wican_prod"] = Image("wican_prod", "ota", {"bin": b, "retry": OTA_RETRY}, elf_sha256_of_bin(b),
-                                 board="wican")
-    desc["wican_prod"] = "image %s prod (elf %s)" % (commit, images["wican_prod"].expect[:8])
+    if prod_dir:
+        b = image_bin(prod_dir)
+        images["wican_prod"] = Image("wican_prod", "ota", {"bin": b, "retry": OTA_RETRY}, elf_sha256_of_bin(b),
+                                     board="wican")
+        desc["wican_prod"] = "image %s prod (elf %s)" % (commit, images["wican_prod"].expect[:8])
     pin = x2_pinned(settings)
     for name in X2_IMAGES:
         p = pin["images"][name]
@@ -1224,7 +1263,8 @@ def suite(settings):
     ]
     ota_env = {"GI_NO_OTA": "1"}
     otag = lambda cid, step, judge, outputs, pw, t=3600: chk(
-        cid, "baseline_b_otagroup.sh", ["{gi_images}", "{gi_prod_dir}"] + step.split(), judge, outputs, t, pw, ota_env)
+        cid, "baseline_b_otagroup.sh", ["{gi_images}", "{gi_prod_dir}" if prod_dir else "none"] + step.split(), judge,
+        outputs, t, pw, ota_env)
     groups += [
         Group("rt", needs_lock=True, image=["wican_rt", "x2_app"], checks=[
             otag("B12", "rt", judged("B12"), ["B12_%d_%s.txt" % (k, n) for k, n in (
@@ -1259,10 +1299,12 @@ def suite(settings):
             desk("B19present", "B19present", ["rt/B12", "txabort/B23", "abortwin/abortwin", "rxq/B26",
                                               "forceinh/forceinh"],
                  judged("B19present"), [])]),
-        Group("prod", needs_lock=True, image=["wican_prod", "x2_app"], checks=[
+        # only with a prod tree in the settings (has_prod; user, 2026-12-16, through the gen-inhibit
+        # reviewer): without one there is no prod group, so no check of the run can select a prod image
+        *([Group("prod", needs_lock=True, image=["wican_prod", "x2_app"], checks=[
             otag("B19absent", "prod prod_rxq30", judged("B19absent", "B19page"),
                  ["B19_absent_prod.txt", "B19_absent_prod_txabort.txt", "B19_absent_prod_rxq_gap30.txt",
-                  "B19_spec11_page_prod.txt"], "wican_prod")]),
+                  "B19_spec11_page_prod.txt"], "wican_prod")])] if prod_dir else []),
         Group("man_jammer", needs_lock=True, image=["wican_man", "x2_jammer"], checks=[
             chk("B5_B8", "baseline_b_jam.sh", ["jam"], judged("B5", "B6", "B7", "B8"),
                 ["B5_livetrain_p5000.txt"] + ["B5_livetrain_p2000_run%d.txt" % r for r in (1, 2, 3)]
@@ -1381,13 +1423,19 @@ def code_info_for(settings, images, pin=None):
     code is the commit, and only from a clean tree; so dirty is False only when the
     image worktree and the prod tree are both clean at gi_commit and every WiCAN
     image's descriptor names that commit. Read off the trees, never from settings.
+    Since 2026-12-16 (user, through the gen-inhibit reviewer), settings with no prod tree
+    (has_prod) give a suite with no wican_prod image, and the code is gi_images' alone: clean
+    at gi_commit, every image's descriptor naming it; "prod_tree" records which rule ran.
     The X2's pinned images (pin: vtrux_pins.images.load's) record the pin, its sha256 and each
     file's sha256; they are the harness's tools, not the code under test."""
     commit = settings.get("gi_commit")
 
     def code_info(ctx):
-        trees = {"gi_images": tree_at(need(settings, "gi_images"), commit),
-                 "gi_prod_dir": tree_at(need(settings, "gi_prod_dir"), commit)}
+        trees = {"gi_images": tree_at(need(settings, "gi_images"), commit)}
+        # without a prod tree (has_prod; user, 2026-12-16): gi_images' alone, and the suite has
+        # no wican_prod image; with one, the prod tree must be clean at gi_commit too (run B)
+        if has_prod(settings):
+            trees["gi_prod_dir"] = tree_at(settings["gi_prod_dir"], commit)
         per = {}
         for n, im in images.items():
             b = im.params.get("bin")
@@ -1404,6 +1452,7 @@ def code_info_for(settings, images, pin=None):
         clean = all(t["clean"] and t["at"] for t in trees.values()) and all(
             app_version(im.params["bin"]) == commit for im in images.values() if im.params.get("bin"))
         return {"commit": commit, "dirty": not clean, "code_hash": None, "trees": trees, "images": per,
+                "prod_tree": has_prod(settings),
                 "gi_tools": git_state(need(settings, "gi_tools")), "core": core_pin(),
                 "interposer_code": dict(tree_at(need(settings, "interposer_code"),
                                                 settings.get("interposer_code_commit")),
