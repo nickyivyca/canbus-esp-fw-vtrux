@@ -70,6 +70,13 @@ MUTANTS = [
     ("the bound is 1 s",
      "TRIP6_RECORD_S = 0.2\n",
      "TRIP6_RECORD_S = 1.0\n"),
+    # spec 7 trip 6 at 200 (user, 2026-12-13, Q95; here 2026-12-16)
+    ("trip 6 at 199", "TRIP6_N = 200\n", "TRIP6_N = 199\n"),
+    ("trip 6 at the old 10", "TRIP6_N = 200\n", "TRIP6_N = 10\n"),
+    ("the Nth is the frame before it", "        if n >= TRIP6_N and tn is None:",
+     "        if n >= TRIP6_N - 1 and tn is None:"),
+    ("the latch judged against the first frame, not the 200th",
+     "        if lat[0] < tn - clock_slack_s:", "        if lat[0] < pe[0] - clock_slack_s:"),
     ("the bound reads the answer time, not the request",
      '        late = [t for t, s in before if (s.get("req_start") or t) >= due]',
      '        late = [t for t, s in before if t >= due]'),

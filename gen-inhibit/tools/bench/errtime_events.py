@@ -17,7 +17,8 @@ be set from the bench.
         the event's first interrupt; each event recorded at the worker pass that took its first
         interrupt. Per driver start: the events, interrupts per event, the largest spread, the
         most events in any 10 s (inclusive) on the recorded times, and the first recorded time at
-        which 10 events lie within 10 s (trip 6). A key-on, which clears the history, is not in
+        which 200 events lie within 10 s (trip 6; 10 until 2026-12-16: spec 7's 200 from
+        2026-12-13, user, Q95). A key-on, which clears the history, is not in
         the answer: the caller says where one fell.
 
 The answer's rows, as the build's GET /gi_errtime publishes them (oldest first in each array):
@@ -86,7 +87,7 @@ def bursts(rows, gap_us=GAP_US):
     return out
 
 
-TRIP_N = 10                    # spec 7 trip 6: 10 or more error events ...
+TRIP_N = 200                   # spec 7 trip 6: 200 or more error events (user, 2026-12-13, Q95; was 10) ...
 TRIP_WINDOW_US = 10000000      # ... within 10 s, inclusive, on the recorded times
 
 

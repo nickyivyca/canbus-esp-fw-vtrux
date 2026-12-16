@@ -3,7 +3,9 @@
 Gen-inhibit tester, 2026-12-07, the gen-inhibit reviewer's job Q29 (user approved 2026-12-07). A MEASUREMENT,
 not verification: nothing here judges the spec, and no VERIFICATION.md entry rests on it. The question
 (spec 13, trip 6's count): is each error frame on the wire counted once by the WiCAN's controller, or
-several times, as with the B6 jammer?
+several times, as with the B6 jammer? Trip 6 is read here (the latch, err_n, err_burst), never
+counted: the tool holds no threshold, so spec 7's move from 10 to 200 (user, 2026-12-13, Q95)
+changes nothing in it (checked 2026-12-16).
 
 Background (reverse-it projects/vtrux/notes/plans/innomaker-bus-disturbance-bench.md, steps 2-2D, and
 android-app/notes/artifacts/innomaker_bench_groups_20261129/README.md): an Innomaker (canmain, V3.4.3) in

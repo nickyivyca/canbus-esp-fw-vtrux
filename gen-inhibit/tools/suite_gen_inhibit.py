@@ -1266,8 +1266,9 @@ def suite(settings):
         Group("man_jammer", needs_lock=True, image=["wican_man", "x2_jammer"], checks=[
             chk("B5_B8", "baseline_b_jam.sh", ["jam"], judged("B5", "B6", "B7", "B8"),
                 ["B5_livetrain_p5000.txt"] + ["B5_livetrain_p2000_run%d.txt" % r for r in (1, 2, 3)]
-                + ["B6_threshold_n10_lead%s.txt" % l for l in ("1.5", "5", "8.5")]
-                + ["B6_threshold_n9_lead%s.txt" % l for l in ("1.5", "5")] + ["B7_busoff_rearm.txt", "B8_busoff.txt"],
+                # B6 at spec 7's 200 (n10/n9 until 2026-12-16)
+                + ["B6_threshold_n200_lead%s.txt" % l for l in ("1.5", "5", "8.5")]
+                + ["B6_threshold_n199_lead%s.txt" % l for l in ("1.5", "5")] + ["B7_busoff_rearm.txt", "B8_busoff.txt"],
                 5400, env={"GI_JAMMER": jammer_desc(images["x2_jammer"]), "GI_WICAN_POWER": "{gi_wican_power}"})]),
         Group("man_slcan", needs_lock=True, image=["wican_man", "x2_slcan"], checks=[
             chk("B22", "baseline_b22.sh", [], judged("B22"),

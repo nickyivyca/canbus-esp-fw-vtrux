@@ -6,8 +6,10 @@ Gen-inhibit tester, 2026-10-07. The reviewer's item 2, arm (i) as ruled
 runs/jammer_characterize_20261007T233010.json -- so a slow ramp cannot be
 made). Judged on:
 
-  (A) spec 7 trip 6: once 10 or more error frames fall within 10 s while the
-      inhibit is live, the device latches an abort for the error-frame rate.
+  (A) spec 7 trip 6: once 200 or more error events fall within 10 s while the
+      inhibit is live, the device latches an abort for the error-frame rate
+      (10 error frames until 2026-12-16; spec 7's 200 events, W 200 us, from
+      2026-12-13, user, Q95; TRIP6_N, error_events).
       If a different trip latches first, that is reported as a finding (trip 6
       then cannot latch); if nothing latches, FAIL.
   (B) after the latched abort the inhibit is not live: the next 0x7F1 on the
@@ -80,6 +82,14 @@ JAM_AIR_US = 444.0
 KEEP_IDS = {0x051, 0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9}
 TRIP6_TEXT = "error-frame rate"
 B_MARGIN_S = 0.05     # host-clock slack between a page sample and the wire
+# Spec 7 trip 6 (2026-12-16; 10 error frames and no grouping until then): 200 or more error events
+# within 10 s, inclusive (user, 2026-12-13, Q95), an event being every error within W of its first
+# (W 200 us, user, 2026-12-11, Q65). The witness's error frames are grouped the same way; on host
+# receipt times a clump groups into fewer events, so the count can only fall short (NOT EXERCISED),
+# never reach 200 where the bus did not.
+TRIP6_N = 200
+TRIP6_WINDOW_S = 10.0
+EVENT_W_S = 200e-6
 
 
 def snap(p):
@@ -210,6 +220,24 @@ def witness_jam_start(errs, sent):
     return next((t for t in sorted(errs) if t >= sent), None)
 
 
+def error_events(errs, w_s=EVENT_W_S):
+    """Spec 7's error events from witness error-frame times: each event's first time. An event
+    starts at an error frame; every later one within w_s of that start (inclusive) belongs to it;
+    the next one after w_s starts a new event. The difference is rounded to 1 ns, so a frame
+    exactly w_s after the start stays in the event whatever the float sum gives."""
+    out = []
+    for t in sorted(errs):
+        if not out or round(t - out[-1], 9) > w_s:
+            out.append(t)
+    return out
+
+
+def trip6_time(events, n=TRIP6_N, window_s=TRIP6_WINDOW_S):
+    """The first event time at which n events lie within window_s (inclusive), or None."""
+    return next((events[i] for i in range(n - 1, len(events)) if events[i] - events[i - n + 1] <= window_s),
+                None)
+
+
 def judge(rec):
     ph = rec["phases"]
     samples = sorted(rec["samples"], key=lambda x: x["pt"])
@@ -284,8 +312,10 @@ def judge(rec):
     out["jam_seconds"] = round(j1 - j0, 3)
     out["witness_error_frames_in_jam"] = len(jam_errs)
     out["delivered_error_rate_per_s"] = round(len(jam_errs) / max(j1 - j0, 1e-9), 1)
-    t10 = jam_errs[9] if len(jam_errs) >= 10 else None
-    out["t_10th_error_rel_jam_s"] = None if t10 is None else round(t10 - j0, 4)
+    jam_events = error_events(jam_errs)
+    out["witness_error_events_in_jam"] = len(jam_events)
+    t200 = trip6_time(jam_events)
+    out["t_200th_event_rel_jam_s"] = None if t200 is None else round(t200 - j0, 4)
 
     lat = next((s for s in samples if s["pt"] >= j0 and s["snap"]
                 and s["snap"].get("abort_latched")), None)
@@ -298,6 +328,9 @@ def judge(rec):
             (ls.get("drv_bus_error") or 0) - base)
         out["witness_errors_before_latch_sample"] = len(
             [t for t in errs if j0 <= t <= lat["pt"]])
+        # recorded, not judged: a witness blind for spells under a dense train sees its 200th
+        # event late (x2_jam_cases livetrain); the threshold case judges "never before the 200th"
+        out["witness_events_before_latch_sample"] = len([t for t in jam_events if t <= lat["pt"]])
     boff = next((s for s in samples if s["snap"]
                  and s["snap"].get("drv_state") == "bus_off"), None)
     out["busoff_rel_jam_s"] = None if boff is None else round(boff["pt"] - j0, 4)
@@ -306,10 +339,10 @@ def judge(rec):
                                           else None)
 
     # (A)
-    if t10 is None:
-        out["A"] = "NOT EXERCISED (fewer than 10 witness error frames)"
+    if t200 is None:
+        out["A"] = "NOT EXERCISED (fewer than %d witness error events within %g s)" % (TRIP6_N, TRIP6_WINDOW_S)
     elif lat is None:
-        out["A"] = "FAIL: >= 10 error frames while live and no abort latched"
+        out["A"] = "FAIL: >= %d error events within %g s while live and no abort latched" % (TRIP6_N, TRIP6_WINDOW_S)
     elif TRIP6_TEXT in (lat["snap"].get("abort_reason") or ""):
         out["A"] = "PASS: trip 6 latched"
     else:

@@ -4,7 +4,7 @@ pcan_bus_off_time, judge_b_busoff, live_totals, StoppableSender (on the real LF.
 
 Synthetic, no hardware. Every verdict of judge_threshold has a case that must
 come out the other way, including the one the reviewer cares most about: trip 6
-latching before the 10th delivered error frame.
+latching before the 200th delivered error frame (the 10th until 2026-12-16).
 
 Run: py -3.14 gen-inhibit/tools/bench/test_x2_jam_cases.py
 """
@@ -62,42 +62,52 @@ def samples(n, interval, latch_at=None, reason=T6, start=110.0, reset_at=None,
     return out
 
 
+# Spec 7 trip 6 at 200 (user, 2026-12-13, Q95; 2026-12-16 here, 10 at 1 s and 9 at 1.1 s before):
+# the main arm 200 pulses 48 ms apart (the 200th at 110.001 + 199 x 0.048 = 119.553), the control
+# 199 at 50 ms (never 200); one pulse multi-counted is pulse 5.
+N, IV = 200, 0.048
+NC, IVC = 199, 0.05
+T_N = 110.001 + (N - 1) * IV             # 119.553
+MULTI = [1] * 4 + [7] + [1] * (N - 5)
+
 CASES = [
-    ("10 at 1 s, trip 6 after the 10th", errs(10, 1.0), samples(10, 1.0, latch_at=119.15),
-     10, 1.0, "PASS"),
-    ("10 at 1 s, no trip", errs(10, 1.0), samples(10, 1.0), 10, 1.0, "FAIL"),
-    ("10 at 1 s, trip 6 before the 10th (device over-counts)", errs(10, 1.0),
-     samples(10, 1.0, latch_at=117.5), 10, 1.0, "FAIL"),
+    ("200 at 48 ms, trip 6 after the 200th", errs(N, IV), samples(N, IV, latch_at=119.65),
+     N, IV, "PASS"),
+    ("200 at 48 ms, no trip", errs(N, IV), samples(N, IV), N, IV, "FAIL"),
+    ("200 at 48 ms, trip 6 before the 200th (device over-counts)", errs(N, IV),
+     samples(N, IV, latch_at=117.5), N, IV, "FAIL"),
+    ("200 at 48 ms, trip 6 at the old 10th", errs(N, IV),
+     samples(N, IV, latch_at=110.5), N, IV, "FAIL"),
     # spec 7 trip 6 counts error EVENTS (2026-12-10, Q58/Q61/Q64): a pulse the device takes as
     # 7 interrupts (bench 2026-12-11, errtime_w_20261211) is one delivered error frame, one event.
-    ("one pulse multi-counted (7 interrupts), trip 6 after the 10th delivered", errs(10, 1.0),
-     samples(10, 1.0, latch_at=119.15, be_per=[1] * 4 + [7] + [1] * 5), 10, 1.0, "PASS"),
-    ("one pulse multi-counted, trip 6 at the 7th delivered (interrupts counted)", errs(10, 1.0),
-     samples(10, 1.0, latch_at=116.15, be_per=[1] * 4 + [7] + [1] * 5), 10, 1.0, "FAIL"),
-    ("9 at 1.1 s, no trip", errs(9, 1.1), samples(9, 1.1), 9, 1.1, "PASS"),
-    ("9 at 1.1 s, trip 6 anyway", errs(9, 1.1), samples(9, 1.1, latch_at=119.5), 9, 1.1,
+    ("one pulse multi-counted (7 interrupts), trip 6 after the 200th delivered", errs(N, IV),
+     samples(N, IV, latch_at=119.65, be_per=MULTI), N, IV, "PASS"),
+    ("one pulse multi-counted, trip 6 at the 194th delivered (interrupts counted)", errs(N, IV),
+     samples(N, IV, latch_at=119.3, be_per=MULTI), N, IV, "FAIL"),
+    ("199 at 50 ms, no trip", errs(NC, IVC), samples(NC, IVC), NC, IVC, "PASS"),
+    ("199 at 50 ms, trip 6 anyway", errs(NC, IVC), samples(NC, IVC, latch_at=119.95), NC, IVC,
      "FAIL"),
-    ("another trip latched", errs(10, 1.0),
-     samples(10, 1.0, latch_at=115.0, reason="3 inhibit frames skipped within 1 s"),
-     10, 1.0, "FINDING"),
-    ("one pulse gave two error frames", errs(10, 1.0, per=[1] * 4 + [2] + [1] * 5),
-     samples(10, 1.0, latch_at=119.15), 10, 1.0, "INCONCLUSIVE"),
-    ("one pulse not delivered", errs(9, 1.0), samples(9, 1.0), 10, 1.0, "INCONCLUSIVE"),
-    ("device reset while armed", errs(10, 1.0), samples(10, 1.0, reset_at=113.0), 10, 1.0,
+    ("another trip latched", errs(N, IV),
+     samples(N, IV, latch_at=115.0, reason="3 inhibit frames skipped within 1 s"),
+     N, IV, "FINDING"),
+    ("one pulse gave two error frames", errs(N, IV, per=[1] * 4 + [2] + [1] * (N - 5)),
+     samples(N, IV, latch_at=119.65), N, IV, "INCONCLUSIVE"),
+    ("one pulse not delivered", errs(N - 1, IV), samples(N - 1, IV), N, IV, "INCONCLUSIVE"),
+    ("device reset while armed", errs(N, IV), samples(N, IV, reset_at=113.0), N, IV,
      "INCONCLUSIVE"),
-    ("not live before the pulses", errs(10, 1.0), samples(10, 1.0, live_before=False),
-     10, 1.0, "INCONCLUSIVE"),
-    ("abort already latched before the pulses", errs(10, 1.0),
-     samples(10, 1.0, prelatched=True), 10, 1.0, "INCONCLUSIVE"),
-    ("stray error frame before the pulses", [105.0] + errs(10, 1.0),
-     samples(10, 1.0, latch_at=119.15), 10, 1.0, "INCONCLUSIVE"),
+    ("not live before the pulses", errs(N, IV), samples(N, IV, live_before=False),
+     N, IV, "INCONCLUSIVE"),
+    ("abort already latched before the pulses", errs(N, IV),
+     samples(N, IV, prelatched=True), N, IV, "INCONCLUSIVE"),
+    ("stray error frame before the pulses", [105.0] + errs(N, IV),
+     samples(N, IV, latch_at=119.65), N, IV, "INCONCLUSIVE"),
     # The latch bound (reviewer, 2026-10-20; spec 7: recorded within one worker pass,
     # at most 0.2 s): a page read whose request went out more than 0.2 s + 0.02 s after
-    # the 10th that still shows no latch is a FAIL; one sent before then is not.
-    ("10 at 1 s, trip 6 late: pages 0.3-0.4 s after the 10th unlatched", errs(10, 1.0),
-     samples(10, 1.0, latch_at=119.45), 10, 1.0, "FAIL"),
-    ("10 at 1 s, an unlatched page answered late but requested in time", errs(10, 1.0),
-     req_at(samples(10, 1.0, latch_at=119.35), 119.221, 119.35, 119.2), 10, 1.0, "PASS"),
+    # the 200th (due 119.773) that still shows no latch is a FAIL; one sent before then is not.
+    ("200 at 48 ms, trip 6 late: a page 0.25 s after the 200th unlatched", errs(N, IV),
+     samples(N, IV, latch_at=119.85), N, IV, "FAIL"),
+    ("200 at 48 ms, an unlatched page answered late but requested in time", errs(N, IV),
+     req_at(samples(N, IV, latch_at=119.85), 119.773, 119.85, 119.75), N, IV, "PASS"),
 ]
 
 # Tests of the max_in_window helper's own edge (reviewer, 2026-10-20), not bus judgements:
@@ -721,7 +731,19 @@ def main():
                                               got["verdict"], got.get("why", "")[:40]))
         if not ok:
             bad.append(label)
-    # the PASS case must also report bus_error +1 per pulse
+    # max_in_window's second value: the frame that first completes 200 (spec 7's 200, 2026-12-16)
+    for label, ts, want in (
+            ("200 at 48 ms: the 200th completes", [k * 0.048 for k in range(200)], 199 * 0.048),
+            ("199 only: none", [k * 0.048 for k in range(199)], None),
+            ("200 spanning exactly 10.0 s: the 200th", [k * (10.0 / 199) for k in range(200)], 10.0),
+            ("200 spanning 10.01 s: none", [k * (10.01 / 199) for k in range(200)], None)):
+        got = C.max_in_window(ts, 10.0)[1]
+        ok = (got is None) if want is None else (got is not None and abs(got - want) < 1e-9)
+        print("  %-4s helper   max_in_window: %-43s %s" % ("ok" if ok else "FAIL", label[:43], got))
+        if not ok:
+            bad.append(label)
+    # per_pulse must report bus_error +1 per pulse; pulses 1 s apart, so page reads fall between
+    # them (at 48 ms none clears per_pulse's 50 ms slack, and every delta is None)
     got = C.judge_threshold(errs(10, 1.0), samples(10, 1.0, latch_at=119.15), PH, 10, 1.0)
     ok = got["per_pulse"]["bus_error_delta_per_pulse"] == [1] * 10
     print("  %-4s judge    %-58s %s" % ("ok" if ok else "FAIL", "bus_error delta per pulse",

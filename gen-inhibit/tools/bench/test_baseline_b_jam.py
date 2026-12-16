@@ -46,10 +46,10 @@ EXPECTED = (
     [("B5_livetrain_p5000.txt", ["livetrain", "--arms", "3", "--p", "5000", "--ms", "5000"])]
     + [("B5_livetrain_p2000_run%d.txt" % r, ["livetrain", "--arms", "3", "--p", "2000", "--ms", "5000"])
        for r in (1, 2, 3)]
-    + [("B6_threshold_n10_lead%s.txt" % lead, ["threshold", "--arms", "2", "--n", "10", "--interval-ms", "1000",
+    + [("B6_threshold_n200_lead%s.txt" % lead, ["threshold", "--arms", "2", "--n", "200", "--interval-ms", "48",
                                                "--lead-s", lead, "--reset-wican", "--resend-short", "2"])
        for lead in ("1.5", "5", "8.5")]
-    + [("B6_threshold_n9_lead%s.txt" % lead, ["threshold", "--arms", "2", "--n", "9", "--interval-ms", "1100",
+    + [("B6_threshold_n199_lead%s.txt" % lead, ["threshold", "--arms", "2", "--n", "199", "--interval-ms", "50",
                                               "--lead-s", lead, "--reset-wican", "--resend-short", "2"])
        for lead in ("1.5", "5")]
     + [("B7_busoff_rearm.txt", ["busoff-rearm", "--arms", "3", "--expect", "reinstalls"]),
@@ -160,13 +160,17 @@ MUTANTS = [
     ("the power without the WiCAN's build",
      'PW="$GI_WICAN_POWER; no WiCAN console capture; WiCAN $C _man"', 'PW="$GI_WICAN_POWER"'),
     ("one B6 control lead dropped",
-     'for l in 1.5 5; do j B6_threshold_n9_lead$l', 'for l in 1.5; do j B6_threshold_n9_lead$l'),
+     'for l in 1.5 5; do j B6_threshold_n199_lead$l', 'for l in 1.5; do j B6_threshold_n199_lead$l'),
+    ("B6 at the old 10 pulses and 1.0 s",
+     'threshold --arms 2 --n 200 --interval-ms 48 ', 'threshold --arms 2 --n 10 --interval-ms 1000 '),
+    ("B6's control at the old 9 pulses and 1.1 s",
+     'threshold --arms 2 --n 199 --interval-ms 50 ', 'threshold --arms 2 --n 9 --interval-ms 1100 '),
     ("B6's threshold arms not re-sent when short",
      '--lead-s $l --reset-wican --resend-short 2; done\n    for l in 1.5 5; do',
      '--lead-s $l --reset-wican; done\n    for l in 1.5 5; do'),
     ("B6's control arms not re-sent when short",
-     '--interval-ms 1100 --lead-s $l --reset-wican --resend-short 2; done',
-     '--interval-ms 1100 --lead-s $l --reset-wican; done'),
+     '--interval-ms 50 --lead-s $l --reset-wican --resend-short 2; done',
+     '--interval-ms 50 --lead-s $l --reset-wican; done'),
 ]
 
 

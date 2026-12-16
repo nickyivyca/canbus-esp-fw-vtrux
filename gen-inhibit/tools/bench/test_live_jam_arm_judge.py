@@ -77,6 +77,30 @@ def no_latch(r):
         x["snap"]["abort_reason"] = ""
 
 
+def errs_no_latch(pts, jam_stop=None):
+    """Spec 7 trip 6 at 200 events (2026-12-16): the witness's error frames replaced by pts and
+    no abort latched, so (A) reads FAIL only if pts make 200 events within 10 s, NOT EXERCISED
+    otherwise."""
+    def fn(r):
+        no_latch(r)
+        r["witness_error_pts"] = list(pts)
+        if jam_stop is not None:
+            r["phases"]["jam_stop"] = jam_stop
+    return fn
+
+
+# 199 events 3 ms apart; the same and a 200th; 199 pairs exactly W (200 us) apart (one event each,
+# W inclusive); 200 such pairs; 199 events 3 ms apart and a 200th 10.1 s after the first
+E199 = [10.0 + i * 0.003 for i in range(199)]
+E200 = [10.0 + i * 0.003 for i in range(200)]
+PAIRS199 = [t + d for t in E199 for d in (0.0, 0.0002)]
+PAIRS200 = [t + d for t in E200 for d in (0.0, 0.0002)]
+# 400 frames 150 us apart: W from each event's first makes 200 events of two frames; W from the
+# previous frame would chain them into one
+CHAIN = [10.0 + i * 0.00015 for i in range(400)]
+WIDE = E199 + [10.0 + 10.1]
+
+
 def other_reason(r):
     for x in r["samples"]:
         if x["snap"]["abort_latched"]:
@@ -200,7 +224,16 @@ def dup_no_tx(r):
 CASES = [
     ("clean: trip 6, ended, stays ended", base(),
      {"A": "PASS", "B": "PASS", "C": "NOT REACHED"}),
-    ("A: no abort despite >= 10 errors", mut(no_latch), {"A": "FAIL"}),
+    ("A: no abort despite >= 200 events", mut(no_latch), {"A": "FAIL"}),
+    ("A: 199 events, no abort: not exercised", mut(errs_no_latch(E199)), {"A": "NOT EXERCISED"}),
+    ("A: 200 events, no abort: FAIL", mut(errs_no_latch(E200)), {"A": "FAIL"}),
+    ("A: 199 pairs W apart are 199 events", mut(errs_no_latch(PAIRS199)), {"A": "NOT EXERCISED"}),
+    ("A: 200 pairs W apart are 200 events", mut(errs_no_latch(PAIRS200)), {"A": "FAIL"}),
+    ("A: W from the event's first: 200 events", mut(errs_no_latch(CHAIN)), {"A": "FAIL"}),
+    ("A: 200 events over 10.1 s: not exercised", mut(errs_no_latch(WIDE, jam_stop=25.0)),
+     {"A": "NOT EXERCISED"}),
+    ("A: 200 events with a latch: trip 6", mut(lambda r: r.update(witness_error_pts=list(E200))),
+     {"A": "PASS"}),
     ("A: other trip first is a finding", mut(other_reason), {"A": "FINDING"}),
     ("B: device 0x051 after the latch", mut(late_answer), {"B": "FAIL"}),
     ("B: next 0x7F1 bit5 set / bit7 clear", mut(bad_flags), {"B": "FAIL"}),

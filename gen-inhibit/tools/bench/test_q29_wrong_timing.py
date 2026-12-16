@@ -84,7 +84,7 @@ def total_checks():
 def trip6_checks():
     samples = series([0, 1, 1, 8, 0])
     samples[4] = page(T0 + 0.4, samples[4][1]["drv_bus_error"], abort_latched=True,
-                      abort_reason="error-frame rate exceeded", err_n=10, err_burst=True)
+                      abort_reason="error-frame rate exceeded", err_n=200, err_burst=True)  # spec 7's 200
     samples[5] = page(T0 + 0.5, samples[5][1]["drv_bus_error"], abort_latched=True,
                       abort_reason="error-frame rate exceeded")
     errs = [T0 + 0.15, T0 + 0.25, T0 + 0.35]
@@ -98,7 +98,7 @@ def trip6_checks():
         ("trip6: latency max = latched response - first error", tr["latency_s_max"] == 0.25),
         ("trip6: latency min = the read before's request start - first error", tr["latency_s_min"] == 0.13),
         ("trip6: errors before the latch lo 2, hi 3", tr["errors_before_latch"] == {"lo": 2, "hi": 3}),
-        ("trip6: err_n and err_burst at the latch kept", tr["err_n_at_latch"] == 10 and tr["err_burst_at_latch"]),
+        ("trip6: err_n and err_burst at the latch kept", tr["err_n_at_latch"] == 200 and tr["err_burst_at_latch"]),
         ("trip6: first err_burst read found", tr["first_err_burst_read_t"] == T0 + 0.4),
         ("trip6: another latch is named, not trip 6", to["latched"] and not to["trip6"]
          and "stale" in to["reason"]),

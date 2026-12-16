@@ -51,17 +51,17 @@ def ns(**k):
     return argparse.Namespace(**d)
 
 
-def wit_errs(n, per=None, start=110.001):
+def wit_errs(n, per=None, start=110.001, iv=1.0):
     out = []
     for k in range(n):
-        out += [start + k + j * 0.0003 for j in range((per or {}).get(k + 1, 1))]
+        out += [start + k * iv + j * 0.0003 for j in range((per or {}).get(k + 1, 1))]
     return out
 
 
-def page_samples(n, latch_at, end):
+def page_samples(n, latch_at, end, iv=1.0):
     out, t, tx = [], 100.5, 100
     while t < end:
-        k = sum(1 for i in range(n) if 110.001 + i < t)
+        k = sum(1 for i in range(n) if 110.001 + i * iv < t)
         lat = latch_at is not None and t >= latch_at
         tx += 10
         out.append((round(t, 3), {"mode": 3, "inhibit_live": not lat, "abort_latched": lat,
@@ -80,9 +80,10 @@ class FakeWit:
 
 def run_case(C, a, errs, latch_at, ecc_page, get_raises=False):
     """case_threshold with the bench stubbed; returns (rec, arm, gets)."""
-    end = 110.0 + a.n + 12.0
+    iv = a.interval_ms / 1000.0
+    end = 110.0 + a.n * iv + 12.0
     ph = {"replay_start": 95.0, "arm_posted": 100.0, "pulses_start": 110.0,
-          "pulses_end": 110.0 + a.n, "mode0_posted": end}
+          "pulses_end": 110.0 + a.n * iv, "mode0_posted": end}
     gets = []
 
     def get(path):
@@ -93,7 +94,8 @@ def run_case(C, a, errs, latch_at, ecc_page, get_raises=False):
             return json.dumps(ecc_page[len(gets) - 1])
         return json.dumps(ecc_page)
     C.reset_wican_to_off = lambda: {"ok": True, "why": "stub"}
-    C.arm_live = lambda a_, con, wit, k, body: {"n": k, "phases": dict(ph), "samples": page_samples(a.n, latch_at, end)}
+    C.arm_live = lambda a_, con, wit, k, body: {"n": k, "phases": dict(ph),
+                                                "samples": page_samples(a.n, latch_at, end, iv)}
     C.replay_rate_device_off = lambda frames, ph_: 100.0
     C.LF.dev_get = get
     C.time.sleep = lambda s: None
@@ -175,7 +177,42 @@ def console_checks(C):
 
 
 def checks(C):
+    """Spec 7's trip 6 is 200 (user, 2026-12-13, Q95). The B6 investigation (--judge-first, --ecc,
+    2026-10-20) and the short-arm re-send (B6 ruling (b), 2026-12-11) were built and ruled at the
+    old 10, and their fixtures (the /gi_ecc pages, session 1's record) are at that scale; their
+    plumbing is checked here with the tool's TRIP6_N set to 10 (old_scale_checks). The threshold
+    itself at 200 is test_x2_jam_cases.py's; here the band and one plain B6 arm at 200 are checked
+    on the tool's own TRIP6_N (2026-12-16)."""
+    spec_n = C.TRIP6_N
+    check("the tool's trip 6 count is spec 7's 200", spec_n == 200, spec_n)
     console_checks(C)
+    C.TRIP6_N = 10
+    try:
+        old_scale_checks(C)
+    finally:
+        C.TRIP6_N = spec_n
+    band_checks(C)
+    plain_200_checks(C)
+
+
+def plain_200_checks(C):
+    """Plain B6 at spec 7's 200: 200 pulses at 48 ms PASS with a latch after the 200th (110.001 +
+    199 x 0.048 = 119.553), FAIL with one at the old 10th; 199 at 50 ms PASS with no latch."""
+    a = ns(n=200, judge_first=None, ecc=False, reset_wican=False, interval_ms=48)
+    rec, arm, gets = run_case(C, a, wit_errs(200, iv=0.048), 119.65, None)
+    check("200 at 48 ms, latch after the 200th: PASS, no /gi_ecc read",
+          arm["judge"]["verdict"] == "PASS" and gets == [] and rec["verdict"] == "PASS", arm["judge"])
+    rec, arm, _ = run_case(C, a, wit_errs(200, iv=0.048), 110.5, None)
+    check("200 at 48 ms, latch at about the 10th: FAIL, before the 200th",
+          arm["judge"]["verdict"] == "FAIL" and "before the 200th" in arm["judge"].get("why", ""), arm["judge"])
+    a = ns(n=199, judge_first=None, ecc=False, reset_wican=False, interval_ms=50)
+    rec, arm, _ = run_case(C, a, wit_errs(199, iv=0.05), None, None)
+    check("199 at 50 ms, no latch: PASS", arm["judge"]["verdict"] == "PASS", arm["judge"])
+    rec, arm, _ = run_case(C, a, wit_errs(199, iv=0.05), 119.95, None)
+    check("199 at 50 ms, a latch: FAIL", arm["judge"]["verdict"] == "FAIL", arm["judge"])
+
+
+def old_scale_checks(C):
     # ---- judged_errs
     e = [105.0] + wit_errs(29)
     j = C.judged_errs(e, 110.0, 1.0, 10)
@@ -252,32 +289,34 @@ def checks(C):
     check("a failed /gi_ecc read is recorded as a problem in the arm",
           (arm.get("ecc") or {}).get("problems") and arm.get("ecc_page") is None, arm.get("ecc"))
     gate_checks(C)
-    band_checks(C)
     resend_checks(C)
 
 
 def band_checks(C):
-    """band_refusal (reviewer, 2026-10-20; spec 7): judged pulses whose 10-pulse span is
-    within 0.25 s of 10 s cannot be judged from the bus, and are refused before the bench."""
-    for iv, refused in ((1000, False), (1083, False), (1084, True), (1111, True), (1138, True), (1139, False),
-                        (1100, True)):
-        r = C.band_refusal(10, iv)
-        check("10 pulses at %d ms (span %.3f s): %s" % (iv, 9 * iv / 1000.0, "refused" if refused else "judged"),
+    """band_refusal (reviewer, 2026-10-20; spec 7): judged pulses whose 200-pulse span (199
+    intervals; 10 and 9 until 2026-12-16) is within 0.25 s of 10 s cannot be judged from the bus,
+    and are refused before the bench. The band at 199 intervals: 49.0-51.5 ms (the edges 48.995
+    and 51.508 ms)."""
+    for iv, refused in ((48, False), (48.99, False), (49, True), (50, True), (51.5, True), (51.51, False),
+                        (52, False)):
+        r = C.band_refusal(200, iv)
+        check("200 pulses at %g ms (span %.3f s): %s" % (iv, 199 * iv / 1000.0, "refused" if refused else "judged"),
               (r is not None) == refused and (not refused or "spec 7" in r), r)
-    check("exactly 0.25 s from 10 s is judged (span 9.75 s)", C.band_refusal(10, 9750 / 9.0) is None,
-          C.band_refusal(10, 9750 / 9.0))
-    check("9 judged pulses are never refused (no window fills)", C.band_refusal(9, 1111) is None)
-    r = C.threshold_refusal(ns(n=10, judge_first=None, ecc=False, reset_wican=False, interval_ms=1100))
-    check("threshold refuses n 10 at 1100 ms before the bench", r is not None and "9.900 s" in r, r)
-    r = C.threshold_refusal(ns(n=20, judge_first=10, interval_ms=1100))
-    check("n 20 judged on the first 10 at 1100 ms is refused (the judged 10 span 9.9 s)",
-          r is not None and "9.900 s" in r, r)
-    r = C.threshold_refusal(ns(n=20, judge_first=9, interval_ms=1111))
-    check("--judge-first 9 at 1111 ms is judged (9 pulses)", r is None, r)
-    check("the B6 arms in use are judged: n 10 at 1000 ms, n 9 at 1100 ms, n 29 judged on 10 at 1000 ms",
-          C.threshold_refusal(ns(n=10, judge_first=None, ecc=False, reset_wican=False)) is None and
-          C.threshold_refusal(ns(n=9, judge_first=None, ecc=False, reset_wican=False, interval_ms=1100)) is None and
-          C.threshold_refusal(ns()) is None)
+    check("exactly 0.25 s from 10 s is judged (span 9.75 s)", C.band_refusal(200, 9750 / 199.0) is None,
+          C.band_refusal(200, 9750 / 199.0))
+    check("199 judged pulses are never refused (no window fills)", C.band_refusal(199, 50) is None)
+    check("10 pulses at 1100 ms (the old band) are not refused: no window of 200 fills",
+          C.band_refusal(10, 1100) is None)
+    r = C.threshold_refusal(ns(n=200, judge_first=None, ecc=False, reset_wican=False, interval_ms=50))
+    check("threshold refuses n 200 at 50 ms before the bench", r is not None and "9.950 s" in r, r)
+    r = C.threshold_refusal(ns(n=290, judge_first=200, ecc=False, reset_wican=False, interval_ms=50))
+    check("n 290 judged on the first 200 at 50 ms is refused (the judged 200 span 9.95 s)",
+          r is not None and "9.950 s" in r, r)
+    r = C.threshold_refusal(ns(n=290, judge_first=199, ecc=False, reset_wican=False, interval_ms=50))
+    check("--judge-first 199 at 50 ms is judged (199 pulses)", r is None, r)
+    check("the B6 arms in use are judged: n 200 at 48 ms, n 199 at 50 ms",
+          C.threshold_refusal(ns(n=200, judge_first=None, ecc=False, reset_wican=False, interval_ms=48)) is None and
+          C.threshold_refusal(ns(n=199, judge_first=None, ecc=False, reset_wican=False, interval_ms=50)) is None)
 
 
 S1 = gi_paths.verify(gi_paths.runs("b6_ecc_20261020T214017", "x2_jam_threshold_20261020T214653.json"))
@@ -637,7 +676,11 @@ MUTANTS = [
     ("the band takes n, not the judged pulses", "band_refusal(min(a.n, a.judge_first or a.n), a.interval_ms)",
      "band_refusal(a.n, a.interval_ms)"),
     ("the band includes its edge", "    if abs(span - window_s) < TRIP6_BAND_S:\n", "    if abs(span - window_s) <= TRIP6_BAND_S:\n"),
-    ("9 judged pulses refused", "    if n_judged < 10:\n        return None\n", ""),
+    ("199 judged pulses refused", "    if n_judged < TRIP6_N:\n        return None\n", ""),
+    # spec 7's 200 (2026-12-16)
+    ("trip 6 at the old 10", "TRIP6_N = 200\n", "TRIP6_N = 10\n"),
+    ("the band spans N intervals, not N - 1", "    span = round((TRIP6_N - 1) * interval_ms / 1000.0, 6)\n",
+     "    span = round(TRIP6_N * interval_ms / 1000.0, 6)\n"),
     ("the band is 0.1 s", "TRIP6_BAND_S = 0.25\n", "TRIP6_BAND_S = 0.1\n"),
     ("ecc_entry hides a failed read", '        return None, {"problems": ["/gi_ecc not read: %s" % txt], "caveats": []}',
      '        return None, {"problems": [], "caveats": []}'),

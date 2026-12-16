@@ -52,7 +52,9 @@ def answer():
                       [3010000, 10, 10]]}
 
 
-SEG2_T = [20001000 + k * 1111111 for k in range(9)] + [30001500]    # start 2's ten counted interrupts
+# start 2's 200 counted interrupts (spec 7's 200, user 2026-12-13, Q95; ten until 2026-12-16)
+SEG2_T = [20001000 + k * 50000 for k in range(199)] + [30001500]
+N2 = len(SEG2_T)
 
 
 def ev_answer():
@@ -64,16 +66,16 @@ def ev_answer():
       interrupt; seq 7 (4,001, 1,001 after B) is event C. Pass 2,000 takes seq 3, pass 2,600 seqs
       4-5, pass 3,100 seq 6, pass 4,100 seq 7: A is recorded at 2,000, not at its interrupt (1,500)
       nor at its last interrupt's pass (2,600).
-    Start 2 (seq 7, first frame at seq 8): seq 8 (20,000,400) before the first frame; seqs 9-18,
-      one event each, the interrupts 10,000,500 us apart first to tenth (over 10 s) and each
-      recorded 100,000 later except the tenth 99,500 later, so the recorded span is exactly 10 s:
-      trip 6 trips at the tenth's pass, 30,101,000, on the recorded times only; seq 19
-      (40,000,000) taken by no pass."""
+    Start 2 (seq 7, first frame at seq 8): seq 8 (20,000,400) before the first frame; seqs 9-208,
+      one event each (50,000 apart, then the 200th), the interrupts 10,000,500 us apart first to
+      200th (over 10 s) and each recorded 100,000 later except the 200th 99,500 later, so the
+      recorded span is exactly 10 s: trip 6 trips at the 200th's pass, 30,101,000, on the recorded
+      times only; seq 209 (40,000,000) taken by no pass."""
     isr_ = [isr(900, 1), isr(1000, 2), isr(1500, 3), isr(2100, 4), isr(2500, 5), isr(3000, 6), isr(4001, 7),
-            isr(20000400, 8)] + [isr(t, 9 + k) for k, t in enumerate(SEG2_T)] + [isr(40000000, 19)]
+            isr(20000400, 8)] + [isr(t, 9 + k) for k, t in enumerate(SEG2_T)] + [isr(40000000, 9 + N2)]
     reads = [[1100, 2, 2], [2000, 3, 3], [2600, 5, 5], [3100, 6, 6], [4100, 7, 7]] + \
-        [[t + 100000, k + 1, 9 + k] for k, t in enumerate(SEG2_T[:9])] + [[30101000, 10, 18]]
-    return {"probe": "gi_errtime", "now_us": 50000000, "isr_total": 19, "isr_overwritten": 0, "reads_overwritten": 0,
+        [[t + 100000, k + 1, 9 + k] for k, t in enumerate(SEG2_T[:-1])] + [[30101000, N2, 8 + N2]]
+    return {"probe": "gi_errtime", "now_us": 50000000, "isr_total": 9 + N2, "isr_overwritten": 0, "reads_overwritten": 0,
             "isr": isr_[::-1], "starts": [[100, 0, 1000, 2, 0], [20000000, 7, 20000500, 8, 0]], "reads": reads}
 
 
@@ -168,24 +170,28 @@ def main():
         ("events: recorded at the pass that took the first interrupt (A 2,000; B 3,100; C 4,100)",
          lambda: [e["t_rec_us"] for e in seg1()] == [2000, 3100, 4100]),
         ("events: W 50 makes each interrupt its own event", lambda: len(seg1(50)) == 5),
-        ("by start: 3 events under start 1, 11 under start 2 (seq 8 before its first frame not one)",
-         lambda: [b["events"] for b in EV()] == [3, 11] and [b["n_per_event"] for b in EV()] == [[[1, 2], [3, 1]], [[1, 11]]]),
+        ("by start: 3 events under start 1, 201 under start 2 (seq 8 before its first frame not one)",
+         lambda: [b["events"] for b in EV()] == [3, N2 + 1]
+         and [b["n_per_event"] for b in EV()] == [[[1, 2], [3, 1]], [[1, N2 + 1]]]),
         ("by start: the untaken event is not recorded",
-         lambda: [(b["recorded"], b["untaken"]) for b in EV()] == [(3, 0), (10, 1)]),
-        ("trip 6: ten events recorded exactly 10 s apart trip at the tenth's pass (interrupts 10.0005 s apart)",
+         lambda: [(b["recorded"], b["untaken"]) for b in EV()] == [(3, 0), (N2, 1)]),
+        ("trip 6: 200 events recorded exactly 10 s apart trip at the 200th's pass (interrupts 10.0005 s apart)",
          lambda: (EV()[1]["trip_at_us"], EV()[1]["trip_after_first_us"]) == (30101000, 10000000)),
-        ("trip 6: three events do not trip; most in 10 s 3 and 10",
-         lambda: EV()[0]["trip_at_us"] is None and [b["most_in_window"] for b in EV()] == [3, 10]),
-        ("trip6: 10.0 s inclusive trips, 10.000001 s does not",
-         lambda: E.trip6(evs_at([k * 1000000 for k in range(9)] + [10000000]))["trip_at_us"] == 10000000
-         and E.trip6(evs_at([k * 1000000 for k in range(9)] + [10000001]))["trip_at_us"] is None),
-        ("trip6: needs 10, not 9 (nine at 1 s, then one 20 s later)",
-         lambda: E.trip6(evs_at([k * 1000000 for k in range(9)] + [30000000]))["trip_at_us"] is None),
+        ("trip 6: three events do not trip; most in 10 s 3 and 200",
+         lambda: EV()[0]["trip_at_us"] is None and [b["most_in_window"] for b in EV()] == [3, N2]),
+        ("trip6: 10.0 s inclusive trips, 10.000001 s does not (199 at 50 ms, then the 200th)",
+         lambda: E.trip6(evs_at([k * 50000 for k in range(199)] + [10000000]))["trip_at_us"] == 10000000
+         and E.trip6(evs_at([k * 50000 for k in range(199)] + [10000001]))["trip_at_us"] is None),
+        ("trip6: needs 200, not 199 (199 at 50 ms, then one 20 s later)",
+         lambda: E.trip6(evs_at([k * 50000 for k in range(199)] + [30000000]))["trip_at_us"] is None),
+        ("trip6: 10 events no longer trip (spec 7 before 2026-12-13)",
+         lambda: E.trip6(evs_at([k * 1000000 for k in range(10)]))["trip_at_us"] is None),
         ("trip6: most in a window inclusive of 10 s (0 and 10 s: 2)",
          lambda: E.trip6(evs_at([0, 10000000]))["most_in_window"] == 2
          and E.trip6(evs_at([0, 10000001]))["most_in_window"] == 1),
-        ("trip6: events with the same pass time all count (ten in one pass)",
-         lambda: E.trip6(evs_at([5000] * 10))["trip_at_us"] == 5000),
+        ("trip6: events with the same pass time all count (200 in one pass; 199 do not trip)",
+         lambda: E.trip6(evs_at([5000] * 200))["trip_at_us"] == 5000
+         and E.trip6(evs_at([5000] * 199))["trip_at_us"] is None),
         ("events: another probe's answer is refused", lambda: ev_refused({"probe": "gi_txabort"})),
     ]
     d = tempfile.mkdtemp(prefix="ee_", dir=gi_paths.scratch("test_errtime_events"))
@@ -212,7 +218,8 @@ def main():
         checks += [
             ("events: exit 0, per W and per start",
              lambda: E.main(["events", p4, "--w-us", "50,1000", "--out", out]) == 0
-             and [[b["events"] for b in s["by_start"]] for s in json.load(open(out))["ev.json"]] == [[5, 11], [3, 11]]),
+             and [[b["events"] for b in s["by_start"]] for s in json.load(open(out))["ev.json"]]
+             == [[5, N2 + 1], [3, N2 + 1]]),
             ("events: a W that is not a number, exit 2", lambda: E.main(["events", p4, "--w-us", "1ms"]) == 2),
             ("events: a missing file, exit 2", lambda: E.main(["events", os.path.join(d, "no.json")]) == 2),
             ("events: another probe's answer, exit 2", lambda: E.main(["events", p3]) == 2),
@@ -249,7 +256,9 @@ MUTANTS = [
     ("event recorded at its last interrupt's pass", 'k = pass_of(e["first_seq"], reads)',
      'k = pass_of(e["first_seq"] + e["n"] - 1, reads)'),
     ("trip window exclusive", "if ts[i] - ts[i - n + 1] <= window_us)", "if ts[i] - ts[i - n + 1] < window_us)"),
-    ("trip at 9", "TRIP_N = 10 ", "TRIP_N = 9 "),
+    ("trip at 199", "TRIP_N = 200 ", "TRIP_N = 199 "),
+    ("trip at 201", "TRIP_N = 200 ", "TRIP_N = 201 "),
+    ("trip at the old 10", "TRIP_N = 200 ", "TRIP_N = 10 "),
     ("most in window exclusive", "while ts[i] - ts[j] > window_us:", "while ts[i] - ts[j] >= window_us:"),
     ("untaken events recorded at 0", 'ts = sorted(e["t_rec_us"] for e in evs if e["t_rec_us"] is not None)',
      'ts = sorted((e["t_rec_us"] or 0) for e in evs)'),
