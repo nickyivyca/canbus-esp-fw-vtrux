@@ -98,7 +98,7 @@ Settings this suite reads, besides the core's (shared/bench/README.md):
                      check compares the WiCAN's 0x0 with the bootloader of the wican_man dev
                      build in gi_images, of the same gi_commit, and records which build it
                      came from. With it, every rule stays as before (run B)
-    gi_fw           the gen-inhibit worktree (or a folder in it) whose commit the emulated
+    gi_fw            the gen-inhibit worktree (or a folder in it) whose commit the emulated
                      suite builds and tests
     gi_checks_clone  the project folder whose test/build_checks/ c_checks_run.py runs (the
                      tester worktree's gen-inhibit/ from port step 0d, its root before)
