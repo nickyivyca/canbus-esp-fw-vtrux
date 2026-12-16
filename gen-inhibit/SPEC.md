@@ -973,7 +973,8 @@ words with these meanings only:
 
 **Freshness** below means received within the signal's freshness window of
 now, never a last-known value, and never-seen is never fresh. The window is
-`fresh_us` (**0.5 s**) for every signal **except `0x617`, which gets 1.0 s**.
+`fresh_us` (**0.5 s**) for every signal **except `0x617` and `0x5A0`, which
+get 1.0 s** (`0x5A0`: *added 2026-12-15, user, Q98*).
 
 #### The arm gate -- every condition must hold for the inhibit to go live
 
@@ -1007,8 +1008,8 @@ now, never a last-known value, and never-seen is never fresh. The window is
    after the health gate marks the image valid, about 1 s after boot. An
    image that fails the health gate never goes live, and rolls back (9.1).
    While this condition fails, `arm_block` reads `boot_writes` (17).
-11. **`0x5A0` fresh** (*added 2026-12-15, user, Q96*), so the 6.6 release
-   is evaluating a real reading. While it fails, `arm_block` reads
+11. **`0x5A0` fresh** (*added 2026-12-15, user, Q96*; its window is 1.0 s,
+   Q98), so the 6.6 release is evaluating a real reading. While it fails, `arm_block` reads
    `no_fresh_failcount` (18).
 
 **The check order** (*added 2026-12-10, user, Q46*). When more than one
@@ -1137,7 +1138,7 @@ Consequences:
   after its window expires -- at most one `0x051` gap (~10-47 ms) later.
   **That `0x051` may itself be answered; the inhibit stops from the next
   one.** One more answered command after a signal has been
-  missing for its whole window (0.5 s, or 1.0 s for `0x617`) changes nothing
+  missing for its whole window (0.5 s, or 1.0 s for `0x617` and `0x5A0`) changes nothing
   the trip protects.
 - **End of drive is unchanged**: the BMS stops while `0x051` continues, so
   trip 5 still fires after the key reads 0.
@@ -2267,7 +2268,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | every section 7 trip, including the stale-signal trip for each signal, the short-DLC trip and the end-of-drive ordering (key reads 0 before the stale trip) | host (all) + bench (all a bench can produce) | 7, B3, C2b |
 | gate refuses with the SoC-valid marker set but `0x440` currently reading open (e.g. 13/14 during a key-off with the BMS awake) | host + bench | 6.2, 7 cond. 2 |
 | evidence rule: a whole-bus stop reports trip 2 "bus lost" -- never trip 3 or 5 -- including with `0x617`'s last frame 250 ms before `0x051`'s; a single signal stopping on a live bus trips 3/5 within one `0x051` gap of its expiry | host (+ replay trailing silences) | 7 |
-| whole-bus dropout: ~0.45 s rides through with no abort whatever `0x617`'s phase; ~0.6 s latches and reports trip 2, not a stale `0x617` | host | 7 (`0x617` window) |
+| whole-bus dropout: ~0.45 s rides through with no abort whatever `0x617`'s and `0x5A0`'s phases; ~0.6 s latches and reports trip 2, not a stale `0x617` or `0x5A0` (`0x5A0`: added 2026-12-15, user, Q98) | host | 7 (`0x617` and `0x5A0` windows) |
 | **a bus with no other node** (added 2026-10-20, user): with the inhibit live, every other node stops transmitting and acknowledging, and the witness stays in listen-only mode. Required: the witness sees the device's frame repeat unacknowledged (otherwise the run is void); the device sends no `0x051` after its answer to the last VCM command; it latches within 0.7 s of that command (`0x051`'s 0.5 s window plus up to one 200 ms receive timeout; corrected 2026-10-20, user); when the nodes return without a key-on it stays latched and its diag pages resume; a key-on then clears the latch (7.1). Recorded, not judged: which trip latched (2 or 6) and when; the device's TEC, REC and driver state throughout; whether it reached bus-off. Part of the before-port suite on `e3d9437`, then of every full bench run, including each build during the port (user, 2026-10-20) | bench | 5, 7 trips 2 and 6, 7.1 |
 | **a bus with no other node, emulated** (added 2026-10-20, user): with the inhibit live, the fake driver stops delivering frames, the device's own frames stay unacknowledged (never complete, error-passive, a bus-error alert per retry), and in a second case the controller goes bus-off. Required: no `0x051` after its answer to the last VCM command; the trips are evaluated once per received frame or per 200 ms receive timeout, and at those points the latch and its reason follow spec 7 for the injected timing: trip 6 if its threshold is met at an earlier check than the one that finds `0x051` stale, otherwise trip 2 (0.5-0.7 s after the last `0x051`; corrected 2026-10-20, user); a stuck diag frame does not block the worker, the status page or the latch; when traffic returns without a key-on the device stays latched and the stuck frame completes; a key-on then clears the latch (7.1); in the bus-off case the device starts no recovery and stays off until a re-arm or reboot (7). Once the bench row has measured the real alert pattern, the fake replays that pattern. **A withdrawn inhibit frame stuck in the controller** (added 2026-11-26, user): the trip lands while the device's inhibit frame is in the controller and unacknowledged; the fake retries it at the bench row's measured pattern (one retry every 262-274 us) and reports it transmitting during each retry. Between retries, TS follows the C3's measurement (added 2026-11-27, user): it stays 1 in error active, and in error passive it reads 0 for about 16 us before each retry. Required: the scheduler aborts it again on later passes until the buffer is free (5.2 item 5); it never completes; no `0x051` reaches the wire when traffic returns; the queued telemetry then goes out. Emulated only: no bench run (user, 2026-11-26) | host (shim fault injection) | 5, 5.2 item 5, 7 trips 2 and 6, 7.1, 12.3 item 1 |
 | GENE family quiet together (`0x054` and `0x471`) reports trip 3 regardless of which frame arrived last; `0x054` alone stale with `0x471` fresh reports trip 5 | host | 7 trips 3, 5 |

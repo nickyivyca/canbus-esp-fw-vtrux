@@ -851,6 +851,13 @@ reported as trip 2, because `0x051` now expires first. The cost is up to
 `0x617`; in that case the truck stops anyway, and `0x051`'s own window
 catches a silent VCM first.
 
+**`0x5A0` has the same 1.0 s window** (user, Q98, 2026-12-15; raised by the
+tester). It runs at 10 Hz: the 2026-12-15 witness capture
+(`witness_20261215T223610.asc`, PT) has 15,411 frames, mean gap 100.2 ms,
+worst 115.9 ms. On the 0.5 s window, a whole-bus dropout of ~0.45 s left it
+absent up to ~650 ms at the worst phase, so about half of such dropouts
+would have latched trip 5. At 1.0 s the worst case is ~0.57 s.
+
 - **Status:** validated.
 
 ### The arm gate
