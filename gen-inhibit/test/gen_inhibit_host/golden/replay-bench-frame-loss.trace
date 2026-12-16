@@ -1,4 +1,4 @@
-# host_runner: 42780 frames, 1 directives, t=[0,177000000]
+# host_runner: 43801 frames, 1 directives, t=[0,177000000]
 0 STATE mode=0 live=0 block=not armed abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=0 socsince=0
 0 EV MODE a=3 b=500 c=0
 0 STATE mode=3 live=0 block=gate not yet evaluated abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=0 socsince=0
@@ -59,7 +59,7 @@
 64577000 STATE mode=3 live=0 block=latched disable abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=1 dcode=m_mode susp=0 fb_ever=1 key=1 socv=1 socsince=1
 66420000 STATE mode=3 live=0 block=latched disable abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=1 dcode=m_mode susp=0 fb_ever=1 key=0 socv=1 socsince=1
 66724900 STATE mode=3 live=0 block=latched disable abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=1 dcode=m_mode susp=0 fb_ever=1 key=1 socv=1 socsince=1
-67901000 STATE mode=3 live=0 block=latched disable abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=1 dcode=m_mode susp=0 fb_ever=1 key=0 socv=1 socsince=1
+67899900 STATE mode=3 live=0 block=latched disable abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=1 dcode=m_mode susp=0 fb_ever=1 key=0 socv=1 socsince=1
 67908000 STATE mode=3 live=0 block=latched disable abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=1 dcode=m_mode susp=0 fb_ever=1 key=1 socv=1 socsince=1
 71917000 STATE mode=3 live=0 block=latched disable abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=1 dcode=m_mode susp=0 fb_ever=1 key=0 socv=1 socsince=1
 72020000 EV SOC_VALID a=0 b=1088 c=0
@@ -78,6 +78,8 @@
 85789900 EV KEY_CLEAR a=9 b=1 c=0
 85789900 STATE mode=3 live=0 block=gate not yet evaluated abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=1 socv=0 socsince=0
 85789900 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=1 socv=0 socsince=0
+86101000 STATE mode=3 live=0 block=no fresh 0x5A0 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=1 socv=0 socsince=0
+86441900 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=1 socv=0 socsince=0
 86592900 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=0 socsince=0
 87051900 EV SOC_VALID a=1 b=11 c=0
 87051900 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=0
@@ -142,4 +144,4 @@
 170378000 STATE mode=3 live=0 block=latched abort (key-on clears) abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
 176597000 EV SOC_VALID a=0 b=1041 c=0
 176597000 STATE mode=3 live=0 block=latched abort (key-on clears) abort=0x617 went stale while live -- VCM fault flag lost latched=1 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=0 socsince=0
-177197000 FINAL mode=3 live=0 tx_ok=548 tx_fail=0 other=32295 ctr_ok=6121 ctr_bad=4363 rx_gap_n=10484 resp_n=548 disabled=0 dcode= block=latched abort (key-on clears) abort=0x617 went stale while live -- VCM fault flag lost latched=1 soc=5486 shift=1 key=0 socv=0 mainc=11 would_tx=0 emit_refused=0
+177197000 FINAL mode=3 live=0 tx_ok=548 tx_fail=0 other=33316 ctr_ok=6121 ctr_bad=4363 rx_gap_n=10484 resp_n=548 disabled=0 dcode= block=latched abort (key-on clears) abort=0x617 went stale while live -- VCM fault flag lost latched=1 soc=5486 shift=1 key=0 socv=0 mainc=11 would_tx=0 emit_refused=0

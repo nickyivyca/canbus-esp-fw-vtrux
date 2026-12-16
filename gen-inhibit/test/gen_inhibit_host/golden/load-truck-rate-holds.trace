@@ -1,24 +1,25 @@
-# host_runner: 6581 frames, 2 directives, t=[0,5000000]
+# host_runner: 6611 frames, 2 directives, t=[0,5000000]
 0 STATE mode=0 live=0 block=not armed abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=0 socsince=0
 # E4 load model ON: rx_depth=64 bitrate=500 kbit (air time: DLC6 236 us, DLC8 276 us)
 0 EV MODE a=3 b=500 c=0
 0 STATE mode=3 live=0 block=gate not yet evaluated abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=0 socsince=0
-0 TX DIAG id=7F1 dlc=8 data=0B00030600FF0000 ok=1
+0 TX DIAG id=7F1 dlc=8 data=0C00030600FF0000 ok=1
 0 STATE mode=3 live=0 block=no fresh 0x051 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=0 socsince=0
 400276 TX DIAG id=7F2 dlc=8 data=0000000000000000 ok=1
-800552 TX DIAG id=7F3 dlc=8 data=0000000000000B00 ok=1
+800552 TX DIAG id=7F3 dlc=8 data=0000000000000C00 ok=1
 1000000 STATE mode=3 live=0 block=no fresh 0x617 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=0 socsince=0
 1003000 EV SOC_VALID a=1 b=11 c=0
 1003000 STATE mode=3 live=0 block=no fresh 0x617 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=1 socsince=0
-1017000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=1 socsince=0
-1023000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=1 socsince=0
+1017000 STATE mode=3 live=0 block=no fresh 0x5A0 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=0 key=0 socv=1 socsince=0
+1023000 STATE mode=3 live=0 block=no fresh 0x5A0 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=1 socsince=0
 1031000 EV KEY a=1 b=0 c=0
-1031000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=0
+1031000 STATE mode=3 live=0 block=no fresh 0x5A0 abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=0
+1037000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=0
 1040711 TX DIAG id=7F8 dlc=8 data=0001090000000000 ok=1
 1280711 TX DIAG id=7F9 dlc=8 data=0000000000000000 ok=1
-1520711 TX DIAG id=7F1 dlc=8 data=0B00034600028813 ok=1
+1520711 TX DIAG id=7F1 dlc=8 data=0C00034600028813 ok=1
 1760711 TX DIAG id=7F2 dlc=8 data=0000000000000000 ok=1
-2000711 TX DIAG id=7F3 dlc=8 data=0000000000000B00 ok=1
+2000711 TX DIAG id=7F3 dlc=8 data=0000000000000C00 ok=1
 2240711 TX DIAG id=7F8 dlc=8 data=0001090000000000 ok=1
 2480711 TX DIAG id=7F9 dlc=8 data=0000000000000000 ok=1
 2507000 STATE mode=3 live=0 block=SoC not yet valid (contactors) abort= latched=0 disabled=0 dcode= susp=0 fb_ever=1 key=1 socv=1 socsince=1
@@ -46,7 +47,7 @@
 2694980 TX INHIBIT id=051 dlc=6 data=080080FF7F0A ok=1
 2704380 TX INHIBIT id=051 dlc=6 data=080080FF7F0B ok=1
 2720780 TX INHIBIT id=051 dlc=6 data=080080FF7F0C ok=1
-2721459 TX DIAG id=7F1 dlc=8 data=0B00036600028813 ok=1
+2721459 TX DIAG id=7F1 dlc=8 data=0C00036600028813 ok=1
 2731280 TX INHIBIT id=051 dlc=6 data=080080FF7F0D ok=1
 2737580 TX INHIBIT id=051 dlc=6 data=080080FF7F0E ok=1
 2750680 TX INHIBIT id=051 dlc=6 data=080080FF7F0F ok=1
@@ -96,7 +97,7 @@
 3177920 TX INHIBIT id=051 dlc=6 data=080080FF7F0A ok=1
 3187320 TX INHIBIT id=051 dlc=6 data=080080FF7F0B ok=1
 3203720 TX INHIBIT id=051 dlc=6 data=080080FF7F0C ok=1
-3204459 TX DIAG id=7F3 dlc=8 data=0000000000000B00 ok=1
+3204459 TX DIAG id=7F3 dlc=8 data=0000000000000C00 ok=1
 3214220 TX INHIBIT id=051 dlc=6 data=080080FF7F0D ok=1
 3220520 TX INHIBIT id=051 dlc=6 data=080080FF7F0E ok=1
 3233620 TX INHIBIT id=051 dlc=6 data=080080FF7F0F ok=1
@@ -171,7 +172,7 @@
 3902330 TX INHIBIT id=051 dlc=6 data=080080FF7F02 ok=1
 3911730 TX INHIBIT id=051 dlc=6 data=080080FF7F03 ok=1
 3928130 TX INHIBIT id=051 dlc=6 data=080080FF7F04 ok=1
-3928602 TX DIAG id=7F1 dlc=8 data=0B00036600028813 ok=1
+3928602 TX DIAG id=7F1 dlc=8 data=0C00036600028813 ok=1
 3938630 TX INHIBIT id=051 dlc=6 data=080080FF7F05 ok=1
 3944930 TX INHIBIT id=051 dlc=6 data=080080FF7F06 ok=1
 3958030 TX INHIBIT id=051 dlc=6 data=080080FF7F07 ok=1
@@ -183,7 +184,7 @@
 4599711 EV SOC_VALID a=0 b=1041 c=0
 4599711 EV ABORT a=3 b=0 c=0
 4599711 STATE mode=3 live=0 block=latched abort (key-on clears) abort=bus lost -- no 0x051 (latched; CAN link down) latched=1 disabled=0 dcode= susp=0 fb_ever=1 key=0 socv=0 socsince=0
-4999987 TX DIAG id=7F3 dlc=8 data=0000000000000B00 ok=1
-5000263 FINAL mode=3 live=0 tx_ok=149 tx_fail=0 other=6282 ctr_ok=298 ctr_bad=0 rx_gap_n=298 resp_n=149 disabled=0 dcode= block=latched abort (key-on clears) abort=bus lost -- no 0x051 (latched; CAN link down) latched=1 soc=5000 shift=2 key=0 socv=0 mainc=11 would_tx=0 emit_refused=0
+4999987 TX DIAG id=7F3 dlc=8 data=0000000000000C00 ok=1
+5000263 FINAL mode=3 live=0 tx_ok=149 tx_fail=0 other=6312 ctr_ok=298 ctr_bad=0 rx_gap_n=298 resp_n=149 disabled=0 dcode= block=latched abort (key-on clears) abort=bus lost -- no 0x051 (latched; CAN link down) latched=1 soc=5000 shift=2 key=0 socv=0 mainc=11 would_tx=0 emit_refused=0
 5000263 E4 rx_dropped=0 rx_dropped_cmd=0 rxq_high_water=1 tx_behind=0 tx_late_past_next=0 stall_dropped=0 stall_dropped_cmd=0
 # E4 is a MODEL. Review A4: the full-replay bench run is what calibrates it. A green line above means the deadline held under the modelled load, not on the truck.

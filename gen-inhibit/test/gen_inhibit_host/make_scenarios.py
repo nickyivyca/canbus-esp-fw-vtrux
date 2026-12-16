@@ -1732,8 +1732,10 @@ again."
 
 EXPECT: latch fail_count at the first 0x5A0 of 95 (3.0 s); the key reads off
 from 4.0 s and on again from 5.0 s; at the key-on the latch clears, and the
-first 0x5A0 after it (still 95) latches fail_count again. The device does not
-go live in between (6.6 is checked on each received frame).
+first 0x5A0 after it (still 95, at 5.1 s) latches fail_count again. In between
+the device may go live and answer: the gate needs a fresh 0x5A0, not a low one,
+and 6.6 releases at the first reading after the key-on. On a02d5181 it goes
+live at 5.0 s and answers 5 frames before the 5.1 s reading.
 """, autokey=False)
 def s_failcount_keyon():
     L = ["mode 0 3 500"]
