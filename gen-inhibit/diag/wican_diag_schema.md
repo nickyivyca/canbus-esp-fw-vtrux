@@ -29,11 +29,11 @@ the firmware's `diag_period_ms` of 240.)
 ### 0x7F1 — WICAN_Diag_Status
 | Byte | Field | Meaning |
 |---|---|---|
-| B0 | diag_schema_ver | on-wire schema version (currently **11**) |
+| B0 | diag_schema_ver | on-wire schema version (currently **12**) |
 | B1 | diag_reserved_b1 | reserved, sent 0 (schema 9). Through schema 8 this was `diag_fw_ver`, the hand-bumped behaviour/capability revision (its rule and table below are history) |
 | B2 | diag_mode | 0 OFF, 1 OBSERVE, 2 RESPOND, 3 INHIBIT, **4 PASSIVE** |
 | B3 | diag_flags | bit0 disabled, bit1 bus_on (**controller running**, not driver installed -- meaning changed at schema 6), bit2 bus_ours, bit3 autoarm_build, bit4 shutdown_suppressed, bit5 inhibit_live, bit6 key_on, bit7 abort_latched |
-| B4 | diag_disable_reason | 0 none, 1 m_mode, 2 low_soc |
+| B4 | diag_disable_reason | 0 none, 1 m_mode, 2 low_soc, 3 fail_count (schema 12) |
 | B5 | diag_shift_pos | last 0x639 shift_lever_pos (4 = M, 255 = unseen) |
 | B6-B7 | diag_soc_x100 | last SoC, u16, scale 0.01 % (0 = not yet seen) |
 
@@ -132,11 +132,11 @@ pages. This replaces the 2026-09-27 wording, which put all of them on one page.
 
 ## Versions
 
-`diag_schema_ver` = **11**. Bump on any layout change, and update the DBC and this
+`diag_schema_ver` = **12**. Bump on any layout change, and update the DBC and this
 doc together; the firmware's table is then regenerated from the DBC. The DBC carries the shared decoder's identity attributes
 (`shared/bench`, `vtrux_bench.decode`): `DiagSchemaVersion`, the schema byte its
-frames carry, and `DiagSchemaHash`, its own layout hash (`4f96b855daab3019` at
-schema 11, `2dcb8da0f6851e4c` at schema 10, `0c2c4b82529f74e1` at schema 9, `00401e953c405902` at schema 8, `7af6adef1d948197` at schema 7); a bump changes the version, and the
+frames carry, and `DiagSchemaHash`, its own layout hash (`c276fe728f0e6ec5` at
+schema 12, `4f96b855daab3019` at schema 11, `2dcb8da0f6851e4c` at schema 10, `0c2c4b82529f74e1` at schema 9, `00401e953c405902` at schema 8, `7af6adef1d948197` at schema 7); a bump changes the version, and the
 hash whenever a name, position or value table changes. The schema byte sits at `0x7F1` B0 and `0x7F3`
 B6. **A change of meaning counts too**, even when no field moves --
 see version 6.
@@ -205,6 +205,8 @@ schema 8, `diag_fw_ver` was a **behaviour/capability revision**, not a build ide
   rename it at the next schema bump after 7.
 
 The table:
+
+**Version 12** (2026-12-15, user, Q96) adds `diag_disable_reason` value **3**, `fail_count` (spec 6.6: `0x5A0` B5, the VCM's failed-start count, read 90 or more), `diag_abort_reason` value **16**, "`0x5A0` went stale while live" (spec 7 trip 5), and `diag_arm_block` value **18**, "no fresh `0x5A0`" (spec 7 gate condition 11). It moves no field. A schema-11 decoder reads every field correctly but has no name for the new values. `0x7F1` B0 reads 12, so the Android app must accept it (above).
 
 **Version 11** (2026-12-08, user, Q43 of the gate review) adds `diag_arm_block` value **17**, "boot flash writes pending" (spec 7 gate condition 10: the running image is still pending verify, or a radio calibration store is still to come), and moves no field. Schema 10 was in no build. `0x7F1` B0 reads 11, so the Android app must accept it (above).
 
@@ -294,6 +296,7 @@ page, `0x7F8`. No field moved again, so a version-3 decoder reads
 | 13 | inhibit frame could not be queued |
 | 14 | **RETIRED 2026-09-27** -- inhibit frame still unsent when the VCM's next `0x051` arrived. Nothing sets it any more (spec 7 trip 7, amended: a late or withdrawn frame is a counted skip). Kept because captures from before that date carry it. |
 | 15 | 3 inhibit frames skipped within 1 s |
+| 16 | `0x5A0` went stale while live (spec 7 trip 5; added 2026-12-15, user, Q96) |
 
 **These are `gi_abort_t` in `gen_inhibit_core.h`, in order.** Appending is safe;
 reordering or inserting silently changes what every recorded log means, so add
@@ -321,6 +324,7 @@ to the end and bump the schema.
 | 15 | receive queue not drained (spec 7 condition 9; added 2026-10-10, user) |
 | 16 | SoC below 21 % (spec 7 condition 2; added 2026-12-08, user) |
 | 17 | boot flash writes pending (spec 7 condition 10; added 2026-12-08, user) |
+| 18 | no fresh `0x5A0` (spec 7 condition 11; added 2026-12-15, user, Q96) |
 
 `gi_block_t` in `gen_inhibit_core.h`, same rule: append only.
 

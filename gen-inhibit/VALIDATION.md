@@ -796,6 +796,25 @@ waiting, with no special rule.
 - **21 % kept:** user, 2026-12-13: "21% soc is never ignored".
 - **Status:** validated.
 
+### 6.6 The VCM's failed-start count
+- **Basis:** user, 2026-12-15, Q96: the inhibit stands down at `0x5A0` B5
+  90, latched, and stands down if `0x5A0` is lost. M mode must always start
+  the engine (user, 2026-12-15).
+- **The give-up** (`notes/vcm-start-giveup.md`, steps 1-2): on the truck,
+  2026-12-13, the VCM stopped asking for the engine after 101 blocked
+  starts, and M mode did not start it until a sleep. `0x5A0` B5 stepped by
+  1 about 2.3 s after each failed start and read 101 at the give-up.
+- **What the count is** (same notes, step 3): across 3,502 logs, B5 steps
+  at every failed start and at a stall the VCM restarts after. It resets to
+  0 only across a `0x5A0` silence. The highest value outside 2026-12-13 is
+  6; the longest run of natural failed starts is 5 (the overheat test).
+- **In total, not in a row** (same notes, "Test A on the truck",
+  2026-12-15): 8 blocked starts, then a start, then 93 more blocked starts;
+  the give-up came at B5 101. The start did not lower B5; in the logs, 54
+  caught starts did not either.
+- **One reading, no debounce:** a false release only lets the engine start.
+- **Status:** validated.
+
 ## 7. Arming
 
 ### Armed and live

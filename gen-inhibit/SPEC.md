@@ -726,19 +726,19 @@ holds is a section 12 test on a full-replay bus.
 
 ## 6. Conditions that disable the inhibit
 
-**Two** conditions release the inhibit, and both **latch until a key-on
-(7.1) or a reboot** once fired. A third condition (6.3) merely suppresses transmission
-while it is present and does not latch -- the distinction is that the first two
-mean *the engine is legitimately wanted*, while the third means *the truck is
+**Three** conditions release the inhibit (6.1, 6.2 and 6.6), and each
+**latches until a key-on (7.1) or a reboot** once fired. Another condition (6.3) merely suppresses transmission
+while it is present and does not latch -- the distinction is that the releases
+mean *the engine is legitimately wanted*, or must stay startable (6.6), while 6.3 means *the truck is
 parked and already shut down*.
 
-For the two latching conditions, the inhibit must never silently resume once it
+For the latching conditions, the inhibit must never silently resume once it
 has stood down -- not when the condition goes away, and not when the
 measurement that caused it recovers. A key-off -> key-on transition clears
 it (7.1 rule 2 and decision 5), and so does the reboot when the device loses
 power as the truck sleeps (section 2.1). Nothing else clears it.
 
-Every condition is evaluated on each received frame. For the latching pair the
+Every condition is evaluated on each received frame. For the latching releases the
 transmit path is gated on the latched state, not the live one; for 6.3 it is
 gated on the live state, which is the whole difference.
 
@@ -923,6 +923,32 @@ pack to 20 % or waiting for the evap 5-day run.
 - **In the truck** it is a test image, as the autopassive build is. It
   sends `0x051`, so it is a phase 2 step, after the spec 13 gate.
 
+### 6.6 The VCM's failed-start count reaches 90
+
+(*Added 2026-12-15, user, Q96.*)
+
+**The inhibit is released when `0x5A0` B5 reads 90 or more, and the
+release latches** (section 6).
+
+- B5 counts the VCM's failed generator starts in one wake, and a blocked
+  start counts. At 101 the VCM stops asking for the engine, and M mode
+  cannot start it until the truck sleeps (`VALIDATION.md` 6.6). Why: M mode
+  must always start the engine.
+- 90 leaves 11 starts for the truck after the release. The longest run of
+  natural failed starts in the logs is 5.
+- One reading releases, with no debounce. A false release only lets the
+  engine start.
+- A start does not lower B5, and only a sleep clears it. After a key-on
+  with no sleep, the first reading of 90 or more releases again.
+- `disable_reason` reads `fail_count` (3; diag schema 12).
+- If `0x5A0` is lost while live, trip 5 ends the inhibit, because the
+  device can no longer see the count. Before the inhibit goes live, gate
+  condition 11 requires a fresh `0x5A0`.
+- Force-inhibit (6.5) does not stop this release.
+
+Source: `0x5A0` B5, the raw byte (no DBC entry), DLC 8, about 10 Hz, on the
+**PT bus** the WiCAN taps.
+
 ## 7. Arming
 
 **Auto-arm is build-time.** `GEN_INHIBIT_AUTOARM_MODE` in
@@ -981,10 +1007,14 @@ now, never a last-known value, and never-seen is never fresh. The window is
    after the health gate marks the image valid, about 1 s after boot. An
    image that fails the health gate never goes live, and rolls back (9.1).
    While this condition fails, `arm_block` reads `boot_writes` (17).
+11. **`0x5A0` fresh** (*added 2026-12-15, user, Q96*), so the 6.6 release
+   is evaluating a real reading. While it fails, `arm_block` reads
+   `no_fresh_failcount` (18).
 
 **The check order** (*added 2026-12-10, user, Q46*). When more than one
 condition fails, `arm_block` names only the first in the core's fixed check
-order: condition 2 before condition 10, and condition 9 last.
+order: condition 2 before condition 10, condition 11 directly after
+condition 4, and condition 9 last.
 
 **The GENE family (`0x054`, `0x471`) is deliberately not required to be
 present.** Taking over a *loaded* generator (the load-dump hazard) is
@@ -1015,7 +1045,8 @@ hold.
    no behaviour change). Once live, the last reading that the engine is
    turning is the safe one to act on, and a loss of the whole bus is trip 2.
 5. **Stale interlock signal.** Any
-   of `0x411`, `0x440`, `0x617`, `0x639` not fresh, and `0x054` not fresh once
+   of `0x411`, `0x440`, `0x617`, `0x639`, `0x5A0` (*added 2026-12-15, user,
+   Q96*) not fresh, and `0x054` not fresh once
    heard since the later of the last arm and the last key-on (the same
    once-heard rule as trip 3). `0x411` and
    `0x440` stop shortly after a key-off, so this trip fires at the end of
@@ -2224,6 +2255,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | test | where | from |
 |---|---|---|
 | SoC recovering to 22 % after a `low_soc` latch stays latched | host + bench | 6.4, D1 |
+| **failed-start count** (6.6; added 2026-12-15, user, Q96): `0x5A0` B5 89 keeps inhibiting, 90 releases at once and latches `fail_count`; the latch holds when B5 reads lower; a key-on clears it and the next reading of 90 or more latches it again; force-inhibit does not stop it; the gate refuses with `no_fresh_failcount` without a fresh `0x5A0`; `0x5A0` stopping while live trips 5 under the evidence rule | host + bench | 6.6, 7 |
 | 21.00 % boundary: 2100 keeps inhibiting, 2099 releases (after debounce) | host + bench | 6.4, D2 |
 | 0x10 suppression, two episodes in one power cycle | host + bench | 6.4, D3 |
 | BMS wake reading does not release; `0x411` before contactor close ignored; never live before close; `replay-rekey-long` does not latch | host + bench | 6.2, A1 |
