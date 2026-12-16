@@ -8,6 +8,8 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --decide [--only X9] [--keep]     (2026-12-12, decide_test.c)
     python3.13 -B product_mutants.py --bootsha [--only X15] [--keep]   (2026-12-13, boot_sha_test.c)
     python3.13 -B product_mutants.py --force [--only E23] [--keep]     (2026-12-13, force_test.c)
+    python3.13 -B product_mutants.py --failcount [--only X26] [--keep] (2026-12-15, failcount_test.c and
+                                                                       force_test.c's forceinh build)
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
 F5, F3 and F4 rows) instead: the implementor's G6 and G7 (spec 7 condition 10's two
@@ -173,6 +175,27 @@ FORCE_TESTER_MUT = {
         "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us)\n",
         "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us + 50000)\n")]),
 }
+# --failcount (2026-12-15, spec 6.6, gate condition 11 and trip 5's 0x5A0, Q96, with Q98's 1.0 s
+# window): the can-fail of failcount_test.c (plain build) and force_test.c's fi_failcount (forceinh
+# build). The implementor's E31-E39 (gen-inhibit/implementor 26a49fe9) by name, and the tester's
+# X26-X30 against that commit's code: the page names another reason, B5 read from B4, the wire
+# reason low_soc, trip 5 on 0x5A0 named stale_shift, condition 11 named no_fresh_shift.
+FAILCOUNT_IMPL = ("E31_fail_count_threshold_91", "E32_fail_count_more_than", "E33_gate_no_condition_11",
+                  "E34_gate_condition_11_late", "E35_trip5_no_5a0", "E36_trip5_5a0_no_evidence",
+                  "E37_5a0_window_half", "E38_5a0_evidence_window_mismatch", "E39_force_stops_fail_count")
+FAILCOUNT_TESTER_MUT = {
+    "X26_page_reason_low_soc": ("firmware/main/gen_inhibit_core.c", [(
+        '    case GI_DISABLE_FAIL_COUNT: return "fail_count";', '    case GI_DISABLE_FAIL_COUNT: return "low_soc";')]),
+    "X27_b5_read_from_b4": ("firmware/main/gen_inhibit_core.c", [(
+        "        const uint8_t count = data[GI_FAILCOUNT_BYTE];", "        const uint8_t count = data[GI_FAILCOUNT_BYTE - 1];")]),
+    "X28_wire_reason_low_soc": ("firmware/main/gen_inhibit_core.c", [(
+        "latch_disable(st, GI_DISABLE_FAIL_COUNT, (int32_t)count, now, ev);",
+        "latch_disable(st, GI_DISABLE_LOW_SOC, (int32_t)count, now, ev);")]),
+    "X29_trip5_named_stale_shift": ("firmware/main/gen_inhibit_core.c", [(
+        "inhibit_abort(st, GI_ABORT_STALE_FAILCOUNT, now, ev);", "inhibit_abort(st, GI_ABORT_STALE_SHIFT, now, ev);")]),
+    "X30_cond11_named_no_fresh_shift": ("firmware/main/gen_inhibit_core.c", [(
+        "GI_BLOCK_NO_FRESH_FAILCOUNT;", "GI_BLOCK_NO_FRESH_SHIFT;")]),
+}
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
     "X15_boot_sha_read_err_ignored": ("firmware/main/gen_inhibit.c", [(
@@ -307,7 +330,17 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--force" in argv:
+    if "--failcount" in argv:
+        impl, skipped = t_mutants(prefix="E")
+        muts = {k: v for k, v in impl.items() if k in FAILCOUNT_IMPL}
+        gone = [k for k in FAILCOUNT_IMPL if k not in impl]
+        if gone:
+            print("ERROR    failed-start count mutants not in the implementor's table: %s; nothing run" % ", ".join(gone))
+            return 1
+        muts.update(FAILCOUNT_TESTER_MUT)
+        # two test files: a build entry (file, args) names its own
+        test, builds = "failcount_test.c", [("failcount_test.c", ""), ("force_test.c", host_env.FORCE_BUILD_ARGS)]
+    elif "--force" in argv:
         impl, skipped = t_mutants(prefix="E")
         muts = {k: v for k, v in impl.items() if k in FORCE_IMPL}
         gone = [k for k in FORCE_IMPL if k not in impl]
@@ -353,7 +386,8 @@ def main(argv):
         """Every build's RESULT lines (fixbatch: the plain build, then the auto-arm one)."""
         out, logs = [], []
         for bargs in builds:
-            res, log = run_cases(d, env, test, bargs)
+            t, b = bargs if isinstance(bargs, tuple) else (test, bargs)
+            res, log = run_cases(d, env, t, b)
             out += res
             if log or not res:
                 logs.append(log or "no RESULT line from the build with %r" % (bargs,))
