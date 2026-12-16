@@ -24,5 +24,8 @@ int main(void)
     printf("err_min_trip %u\n", (unsigned)c.err_min_trip);
     printf("diag_period_ms %u\n", (unsigned)c.diag_period_ms);
     printf("max_rx_errors %u\n", (unsigned)c.max_rx_errors);
+    /* spec 6.6 and 7 (Q96, Q98; 2026-12-15): the implementor's names, its batch message */
+    printf("fail_count_release %lld\n", (long long)c.fail_count_release);
+    printf("failcount_fresh_us %lld\n", (long long)c.failcount_fresh_us);
     return 0;
 }

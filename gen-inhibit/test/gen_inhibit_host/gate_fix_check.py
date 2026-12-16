@@ -73,10 +73,12 @@ EV_RE = re.compile(r"^(\d+) EV (\w+) a=(-?\d+)")
 
 def _bg(t0, t1, contactor_close, soc_fn, soc_period, soc_t0=None, extra=()):
     """The interlock set over [t0, t1): 0x051 50 Hz, key on 10 Hz, 0x617 4 Hz,
-    0x639 20 Hz, 0x440 open until contactor_close and closed (11) from it, and
-    0x411 every soc_period from soc_t0 with the raw value soc_fn(t)."""
+    0x639 20 Hz, 0x5A0 10 Hz (count 0; spec 7 condition 11, Q96), 0x440 open
+    until contactor_close and closed (11) from it, and 0x411 every soc_period
+    from soc_t0 with the raw value soc_fn(t)."""
     L = ["mode 0 3 500"]                                   # armed before any frame
     L += M.cmd_train(t0, t1, 20 * MS)
+    L += M.failcount_train(t0, t1)
     L += M.periodic(t0, t1, 250 * MS, lambda t: M.fault(t, 0xC8))
     L += M.periodic(t0, t1, 50 * MS, lambda t: M.shift(t, 2))
     L += M.periodic(t0, t1, 50 * MS, lambda t: M.contactor(t, 11 if t >= contactor_close else 0))

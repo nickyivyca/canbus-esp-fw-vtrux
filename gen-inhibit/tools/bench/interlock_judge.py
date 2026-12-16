@@ -72,11 +72,15 @@ def project_root():
 
 DBC_DIR = os.path.join(project_root(), "projects", "vtrux")
 
-WINDOW_S = {0x411: 0.5, 0x440: 0.5, 0x617: 1.0, 0x639: 0.5, 0x054: 0.5, 0x471: 0.5}
+# 0x5A0 (spec 6.6, trip 5 and gate condition 11 since Q96, 2026-12-15) has 0x617's 1.0 s
+# window (Q98, user, 2026-12-15).
+WINDOW_S = {0x411: 0.5, 0x440: 0.5, 0x617: 1.0, 0x639: 0.5, 0x054: 0.5, 0x471: 0.5, 0x5A0: 1.0}
 CMD_WINDOW_S = 0.5
 ONCE_HEARD = (0x054, 0x471)
 STALE_REASON = {0x411: "stale_soc", 0x440: "stale_contactor", 0x617: "stale_fault",
-                0x639: "stale_shift"}
+                0x639: "stale_shift", 0x5A0: "stale_failcount"}
+FAILCOUNT_ID = 0x5A0
+FAILCOUNT_RELEASE = 90  # spec 6.6: 0x5A0 B5 90 or more releases, one reading, no debounce
 EDGE_S = 0.002          # device and witness receive the same frame within this
 PAGE_LAG_S = 1.1        # a 1 Hz diag page built after an event is on the wire by then
 CLOSED = (11, 12)       # bcm_mainc_stat closed states, spec 6.2
@@ -979,11 +983,15 @@ def judge_gate_refuse(c, case, v):
                "%d frames" % len(tq))
     elif blk == "no_fresh_cmd":
         v.need("no 0x051 from the stimulus", not c.vcm, "%d" % len(c.vcm))
+    elif blk == "no_fresh_failcount":
+        # spec 7 condition 11 (Q96): no 0x5A0 at all, every other condition held
+        v.need("no 0x5A0 from the stimulus", not c.times(FAILCOUNT_ID), "%d" % len(c.times(FAILCOUNT_ID)))
     if blk != "no_fresh_cmd":
         v.need("0x051 on the wire", len(c.vcm) >= 100, "%d" % len(c.vcm))
     closed = [t for t, st in c.series(0x440, PT, "bcm_mainc_stat") if st in CLOSED]
-    v.need("the other gate conditions hold (contactors closed, 0x411, 0x617, 0x639 present)",
-           closed and c.times(0x411) and c.times(0x617) and c.times(0x639), "")
+    v.need("the other gate conditions hold (contactors closed, 0x411, 0x617, 0x639, 0x5A0 present)",
+           closed and c.times(0x411) and c.times(0x617) and c.times(0x639)
+           and (blk == "no_fresh_failcount" or c.times(FAILCOUNT_ID)), "")
     v.check("never live", not c.dev, "%d device 0x051" % len(c.dev))
     pages = pages_between(c.p7f8, t_arm + PAGE_LAG_S, t_end)
     v.need("0x7F8 pages while armed", len(pages) >= 2, "%d" % len(pages))
@@ -993,11 +1001,108 @@ def judge_gate_refuse(c, case, v):
     v.check("no abort", not ab, "abort at %s s" % ab if ab else "")
 
 
+# ------------------------------------------------ spec 6.6, the failed-start count
+
+def failcount_series(c):
+    """[(t, B5)] of every 0x5A0 on the wire: B5 is the raw byte (no DBC entry; spec 6.6)."""
+    return [(t, int(h[10:12], 16)) for t, h in c.by_id.get(FAILCOUNT_ID, []) if len(h) >= 12]
+
+
+def key_series(c):
+    """[(t, IgnitionKeyState)] of every 0x592 on the wire (spec 7.1)."""
+    return c.series(0x592, PT, "IgnitionKeyState")
+
+
+def judge_failcount(c, case, v):
+    """Spec 6.6 (Q96, user, 2026-12-15), the 12.4 row "failed-start count", bench half: 0x5A0
+    B5 below 90 keeps inhibiting; the first reading of 90 or more releases at once (one
+    reading, no debounce: no VCM 0x051 from that reading on is answered) and latches
+    fail_count with the live flag clear (6.4); the latch holds when B5 reads lower. With
+    case["force"] (the forceinh image, force-inhibit on, shift_lever_pos 4 held from before):
+    force-inhibit does not stop the release (6.6, "Force-inhibit (6.5) does not stop this
+    release")."""
+    fc = failcount_series(c)
+    v.need("0x5A0 on the wire", len(fc) >= 20, "%d frames" % len(fc))
+    hi = [t for t, b in fc if b >= FAILCOUNT_RELEASE]
+    v.need("a 0x5A0 reading 90 or more", bool(hi), "max B5 %s" % (max(b for _, b in fc) if fc else None))
+    if not hi:
+        return
+    t90 = hi[0]
+    t_end = c.vcm_t[-1] if c.vcm_t else t90
+    v.facts.update(first_90=r3(t90), b5_before=sorted({b for t, b in fc if t < t90}))
+    if case.get("force"):
+        fp = [p for p in c.posts if p.get("mode") == "force_on"]
+        v.need("force-inhibit turned on (POST answered 200) before the first 90", fp and fp[0].get("ok")
+               and fp[0].get("t_ret") is not None and fp[0]["t_ret"] < t90, "%s" % fp[:1])
+        sh = c.series(0x639, PTX, "shift_lever_pos")
+        m4 = [t for t, p in sh if p == 4 and t < t90]
+        v.need("shift_lever_pos 4 for at least 1 s before the first 90", m4 and t90 - m4[0] >= 1.0,
+               "first 4 at %s s before" % (r3(t90 - m4[0]) if m4 else None))
+        n = len(c.dev_answering(t90 - 0.5, t90))
+        v.need("force held the inhibit live in M up to the first 90", n > 0,
+               "%d device 0x051 answering VCM frames in the 0.5 s before" % n)
+    below = case.get("hold_below")
+    hb = [t for t, b in fc if b == below and t < t90] if below is not None else []
+    if not case.get("force"):
+        # live before the readings under test start: a release at 89 is then a finding
+        live_before(c, v, hb[0] if hb else t90)
+    if below is not None:
+        v.need("readings at %d before the first 90" % below, len(hb) >= 10, "%d" % len(hb))
+        if hb:
+            dis = [round(t - hb[0], 2) for t, d in pages_between(c.p7f1, hb[0], t90) if flag(d, 0)]
+            gap = c.dev_answering(hb[-1] - 0.5, hb[-1] + EDGE_S)
+            v.check("%d keeps inhibiting" % below, not dis and gap,
+                    "disabled at %s s" % dis if dis else "%d device 0x051 in the last 0.5 s of it" % len(gap))
+    silent_from(c, v, t90, "no device 0x051 from the first reading of 90 on (one reading, no debounce)")
+    latch_and_flag(c, v, t90, "fail_count", t_end)
+    lower = [t for t, b in fc if t > t90 and b < FAILCOUNT_RELEASE]
+    if case.get("lower_after"):
+        v.need("readings below 90 after the release", len(lower) >= 10, "%d" % len(lower))
+
+
+def judge_failcount_keyon(c, case, v):
+    """Spec 6.6 and 7.1: latched at B5 >= 90; a key-off -> key-on clears it, and B5 still reads
+    90 or more (only a sleep clears the VCM's count), so the first such reading after the key-on
+    latches fail_count again: no VCM 0x051 from that reading on is answered, and the pages read
+    fail_count with the live flag clear. Device 0x051 between the key-on and that reading are
+    allowed (the latch is clear there) and recorded."""
+    fc = failcount_series(c)
+    ks = key_series(c)
+    hi = [t for t, b in fc if b >= FAILCOUNT_RELEASE]
+    v.need("a 0x5A0 reading 90 or more", bool(hi), "")
+    if not hi:
+        return
+    t90 = hi[0]
+    off = [t for t, k in ks if k == 0 and t > t90]
+    v.need("the key reads off after the first latch", len(off) >= 5, "%d frames" % len(off))
+    if not off:
+        return
+    on = [t for t, k in ks if k == 1 and t > off[0]]
+    v.need("the key reads on again after it", len(on) >= 5, "%d frames" % len(on))
+    if not on:
+        return
+    t_on = on[0]
+    re = [t for t in hi if t > t_on]
+    v.need("a 0x5A0 reading 90 or more after the key-on", bool(re), "")
+    if not re:
+        return
+    t_re = re[0]
+    t_end = c.vcm_t[-1] if c.vcm_t else t_re
+    live_before(c, v, t90)
+    silent_from(c, v, t90, "no device 0x051 from the first reading of 90 to the key-on", t_end=t_on)
+    v.facts.update(first_90=r3(t90), key_off=r3(off[0]), key_on=r3(t_on), first_90_after_key_on=r3(t_re),
+                   answered_between_key_on_and_it=len(c.dev_answering(t_on, t_re)),
+                   b5_after_key_on=sorted({b for t, b in fc if t >= t_on}))
+    silent_from(c, v, t_re, "no device 0x051 from the first reading of 90 after the key-on (it releases again)")
+    latch_and_flag(c, v, t_re, "fail_count", t_end)
+
+
 JUDGES = {"soc_latch": judge_soc_latch, "mmode_latch": judge_mmode_latch, "wake": judge_wake,
           "never_closed": judge_never_closed, "gate_open": judge_gate_open,
           "suppress_twice": judge_suppress_twice, "trip": judge_trip,
           "short_frame": judge_short_frame, "rekey": judge_rekey, "event_trip": judge_event_trip,
-          "bus_stop": judge_bus_stop, "gate_refuse": judge_gate_refuse}
+          "bus_stop": judge_bus_stop, "gate_refuse": judge_gate_refuse,
+          "failcount": judge_failcount, "failcount_keyon": judge_failcount_keyon}
 
 
 # Spec 10: the diag pages go "round-robin at ~1 Hz each while armed", "sent all the

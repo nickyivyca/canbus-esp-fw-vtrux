@@ -1019,6 +1019,91 @@ M-mode start on the `forceinh` image with force on, "a miss still stands down" (
   `FORCE_judge.txt`, `FORCE_judge.json` and the witness log; `forceinh/forceinh/` with
   `B19_present_forceinh.txt`; `prod/B19absent/`).
 
+## 6.6 The failed-start count
+
+### Failed-start count, host half (tester, 2026-12-16, `a02d5181`)
+
+**Failed-start count, host half, on `a02d5181` -- tester, 2026-12-15/16, madhouse-debian, gcc
+14.2.0. Result: PASS.** Spec 6.6 (user, 2026-12-15, Q96), gate condition 11 and trip 5's `0x5A0`
+in spec 7, with `0x5A0`'s 1.0 s window (Q98), and the host half of the 12.4 row "failed-start
+count". Also the 12.4 row "whole-bus dropout" as reworded by Q98 ("whatever `0x617`'s and
+`0x5A0`'s phases"), and diag schema 12 on the host. The bench half (run A, `FC` and `FCforce`) is
+not yet run.
+- **Code.** `gen-inhibit/main` `a02d5181`, the implementor's `26a49fe9`. Run on the tester's
+  branch at `aeb12aed` (spec shim) and `8d35c920` (host suite, emulated run), both with
+  `a02d5181` merged in; `firmware/main` tree `9e064c7c`, the same as `a02d5181`'s ("main_is_base
+  True; modified: nothing"). Shared code: the checkout of tag `2026.12.08.2` (`ce17d4bb`),
+  unmodified.
+- **The stimulus.** Every synthetic host scenario, spec-shim round and bench sim carries `0x5A0`
+  as the truck sends it outside M, `00 00 00 03 00 <B5> 00 00`, at 10 Hz: the PT-bus witness
+  capture `gen-inhibit-truck/runs/witness_20261215T223610.asc` has 15,411 `0x5A0` frames, mean
+  gap 100.2 ms, worst 115.9 ms (the reviewer checked the same figures). The host replays and the
+  bench slice keep the captures' own `0x5A0` (the slice: 120 frames in its 12 s, B5 1).
+- **`run_spec_shim.py --local --base a02d5181`: VERDICT PASS,** 421 RESULT lines, all PASS.
+  `failcount.txt` (`failcount_test.c`, 19 lines):
+  - **89 keeps inhibiting.** 2 s of B5 89: live on 191 of 191 reads, never disabled; the
+    device's `0x051` 96 in the last second, 96 per second before it.
+  - **90 releases at once and latches `fail_count`.** At the end of the first round with B5 90
+    the page reads `fail_count`, disabled, not live; no device `0x051` completed after that
+    `0x5A0` over 1.5 s more; the last `0x7F1` reads flags `0x47` (bit0 set, bit5 clear),
+    `disable_reason` 3.
+  - **The latch holds when B5 reads lower.** Then 1 s of B5 0 and 1 s of 89: `fail_count` on
+    192 of 192 reads, live on 0, no device `0x051`; a re-arm and 2.5 s of B5 0: still
+    `fail_count`, live on 0 of 239 reads (section 6: nothing else clears it).
+  - **A key-on clears it, and the next reading of 90 or more latches it again.** Latched at 95,
+    a key cycle with B5 still 95: right after the key-on frame not disabled; right after the next
+    `0x5A0` `fail_count`, disabled, not live. The control: a key cycle with B5 0 goes live.
+  - **The gate refuses with `no_fresh_failcount` without a fresh `0x5A0`.** 5 s of the interlock
+    set with no `0x5A0`: live on 0 of 556 reads, the last `0x7F8` `arm_block` 18; live 10 ms after
+    `0x5A0` starts. The check order: with `0x639` missing too, `arm_block` 12 (condition 4 first);
+    with the VCM asking for the engine too, 18 (condition 11 before condition 6).
+  - **`0x5A0` stopping while live trips 5 under the evidence rule.** The first latched read
+    1,002,336 us after the last `0x5A0` (window 1,000,000 to 1,021,000 us: its 1.0 s window, then
+    the next `0x051`); `0x7F8` `abort_reason` 16; no device `0x051` after. `0x5A0` stopping with
+    `0x051` going on 0.8 s, then the whole bus stopping: `abort_reason` 3, trip 2, not 16 (no
+    `0x051` came after `0x5A0`'s window). The whole bus stopping 1.5 s: `abort_reason` 3.
+  - **Force-inhibit does not stop it** (`force.txt`, `fi_failcount`, the forceinh build): force on
+    and the inhibit held live through 1 s of shift 4, then one round with B5 90: `fail_count`,
+    disabled, not live at its end; live on 0 of 143 reads and no device `0x051` over 1.5 s more;
+    the last `0x7F1` `disable_reason` 3.
+  - **Schema 12** (`build_id.txt`): every `0x7F3` reads 12 in B6.
+  - Every other spec-shim file (the existing cases, now with `0x5A0` in every round) PASS.
+- **Can-fail: `product_mutants.py --failcount`: 14 of 14 caught, 0 errors;** the control's 54
+  RESULT lines all PASS. The implementor's E31-E39 (the threshold 91, "more than 90", no
+  condition 11, condition 11 late, no trip 5 for `0x5A0`, no evidence rule for it, its 0.5 s
+  window, the evidence test on 0.5 s, force stopping the release) and the tester's X26-X30 (the
+  page names `low_soc`, B5 read from B4, the wire reason `low_soc`, trip 5 named `stale_shift`,
+  condition 11 named `no_fresh_shift`). The first run on the merge preview caught 12 of 14: E36
+  and E38 survived, and `fc_evidence` was added for them. `product_mutants.py --force`: 15 of 15
+  caught with `0x5A0` in its rounds (the trip 4 bound is now 324 ms, two 12 ms rounds).
+- **The host suite** (`baseline_host_run.sh 8d35c920`, inside the emulated run below): 27 steps
+  exit 0; 86 goldens pass, 81 of them re-blessed on `a02d5181`'s core after reading each delta
+  (the host `README.md`, `make_scenarios.py` row): with the schema byte set aside, every FINAL line
+  the same but `other`, a `STATE` naming `no fresh 0x5A0` where it is the first failing
+  condition, and the dropout pair's end-of-scenario trip 2 5 ms later. Five new goldens:
+  `stale-failcount-aborts` (trip 5 at 4.92 s, the first `0x051` after the last `0x5A0` plus
+  1.0 s), `gate-needs-fresh-failcount`, `failcount-latch` (the latch at the first 90, 4.5 s),
+  `failcount-keyon-relatches` and `bus-dropout-450-failcount-worst-phase`. `config_vs_spec.py`:
+  `fail_count_release` 90 (6.6) and `failcount_fresh_us` 1.0 s (7) as the spec states.
+  `test_cfg_build_id`: every `0x7F3` states schema 12.
+- **The whole-bus dropout row** (Q98, host): `bus-dropout-450-fault-worst-phase` (`0x617` 240 ms
+  and `0x5A0` 95 ms each side) and `bus-dropout-450-failcount-worst-phase` (`0x5A0` alone, ~640 ms
+  absent) stay live through the 450 ms dropout, with only the end-of-scenario trip 2;
+  `bus-dropout-600-reports-link` latches trip 2, not a stale `0x617` or `0x5A0`.
+- **Recorded, not judged.** In `failcount-keyon-relatches` (host) the key-on clears the latch, the
+  device goes live at 5.0 s and answers 5 VCM `0x051` before the next `0x5A0` (still 95) latches
+  it again at 5.1 s. Spec 6.6 releases at the first reading after the key-on and the gate needs
+  a fresh `0x5A0`, not a low one, so this follows the spec.
+- **Emulated run:** `gen-inhibit-emulated_20261216T000436_aa62` on `8d35c920`, PASS 3 (H: 27
+  steps exit 0, 86 goldens passed; B15host; C2scan 4 of 4), NOT-RUN 2 (C1C7 and C3, not yet in
+  the suite). This is the green emulation run spec 12.3 asks of a layer B change. An earlier
+  emulated run (`_2522`) and a host run on the same commit ran at once in the same host folder;
+  that host run is void, and `_aa62` was run alone.
+- **Run files:** `runs/q96_a02d5181/` (`README.md`; `specshim/` with `summary.txt`,
+  `failcount.txt`, `force.txt` and the other files; `mut_failcount.txt`,
+  `mut_failcount_preview_41ce8862.txt`, `mut_force.txt`; `golden_delta_before_bless.txt`;
+  `emulated_aa62.console.txt`), and `runs/chain/gen-inhibit-emulated_20261216T000436_aa62/`.
+
 ## 7 Arming
 
 ### Trip 6 on a live INHIBIT arm under a jam
@@ -4030,7 +4115,10 @@ gcc 14.2.0. Result: PASS.** Spec 11, "A third histogram, `decide`, times the dec
 (user, 2026-12-12, Q68), and the host half of its spec 12.4 row: "updated for every
 `0x051` in INHIBIT and PASSIVE and in no other mode, with the `rx_gap` bucket edges". The
 bench half (every full bench run records the `decide` max per mode, the ceiling for layer B
-changes, 12.3) waits for the next full bench run.
+changes, 12.3) waits for the next full bench run. *(Note, 2026-12-15: since Q97 (user; spec
+12.3 "The `decide` limit", gen-inhibit/main `63052dc7`) there is no ceiling. `decide`'s max must
+stay at or below a fixed 1600 us in INHIBIT and in PASSIVE, and a full bench run records its max
+as a reference only.)*
 - **Code.** `gen-inhibit/main` `31202419`, the implementor's `d2979ea4`. Run on the
   tester's branch at `f9489e60` (that main merged in); `firmware/main` tree `ac82d16b`, the
   same as `31202419`'s ("main_is_base True; modified: nothing"). Shared code: the checkout
@@ -4071,7 +4159,11 @@ changes, 12.3) waits for the next full bench run.
 The bench half of the 12.4 row "The `decide` histogram": the full bench run `29cc` on
 `gen-inhibit/main` `7edc49af` records the `decide` max in INHIBIT and in PASSIVE and sets the
 first ceiling: INHIBIT 1315 us, PASSIVE 932 us. The figures, their checks and their files are
-in the 12.4 entry "The full run on `7edc49af`", under "The `decide` ceiling".
+in the 12.4 entry "The full run on `7edc49af`", under "The `decide` ceiling". *(Note, 2026-12-15:
+since Q97 (user; spec 12.3 "The `decide` limit", gen-inhibit/main `63052dc7`) these figures are
+a reference only, not a ceiling. The limit is a fixed 1600 us in INHIBIT and PASSIVE; the largest
+`max_us` this run read, 1315 us, is below it. From the tester's `834c1abe`, `decide_ceiling.py`
+judges every page against that limit.)*
 
 ### `boot_sha256` null and computed once, host (tester, 2026-12-13, `155d6986`)
 
@@ -5986,7 +6078,9 @@ shared/bench `2026.12.04.2`, every `vtrux/*` component at `2026.12.08.2`
 (`ce17d4bb`). Result: PASS.** The gen-inhibit reviewer's job of 2026-12-12
 after the `decide` merge: the `decide` clock read is a layer A change (spec
 12.3, "Three layers"), so a full bench run must pass on this main before the
-code goes on the truck, and that run sets the first `decide` ceiling. The
+code goes on the truck, and that run sets the first `decide` ceiling (*a reference only since
+Q97, 2026-12-15: the limit is a fixed 1600 us; see the note in "The `decide` histogram, bench
+half"*). The
 full run is the 12.4 entry "The full run on `7edc49af`". The host half of the
 `decide` row is the section 11 entry "The `decide` histogram, host half"
 (on `31202419`); its rerun on `7edc49af` is below. Sections: spec 12.3 item 3
@@ -14436,7 +14530,10 @@ histogram, host half". Run files: the chain runs in `runs/chain/`, and `runs/pro
 
 **The `decide` ceiling** (upload_cut/CEIL, the run's last check: `decide_ceiling.py
 collect` over the run folder; `upload_cut/CEIL/decide_ceiling.json` and
-`decide_ceiling.txt`): **PASS, "both modes have a ceiling".**
+`decide_ceiling.txt`): **PASS, "both modes have a ceiling".** *(Note, 2026-12-15: since Q97
+(user; spec 12.3 "The `decide` limit", gen-inhibit/main `63052dc7`) the figures below are a
+reference only. The judged rule is a fixed 1600 us in INHIBIT and PASSIVE; both modes' largest
+`max_us` here, 1315 and 932 us, are below it.)*
 
 | Mode | (a) man_app/DECIDE | (b) every saved page | Ceiling | From |
 |---|---|---|---|---|

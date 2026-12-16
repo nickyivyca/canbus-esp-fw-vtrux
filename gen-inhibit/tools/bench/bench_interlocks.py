@@ -2,7 +2,8 @@
 
 WHY THIS IS SHARED AND NOT COPIED INTO FIVE HARNESSES. The set of signals the
 device needs before it will transmit has now grown three times -- 0x592 for
-spec 7.1, then 0x440/0x411 for review A1, then 0x617/0x639 for review B3 -- and
+spec 7.1, then 0x440/0x411 for review A1, then 0x617/0x639 for review B3, then
+0x5A0 for spec 6.6 (Q96, 2026-12-15) -- and
 each time, a harness that missed one produced a device that arms, reports
 `inhibit_live`, transmits nothing, and reports no error anywhere. That failure
 looks exactly like a broken inhibitor and has cost a bench session before. One
@@ -17,6 +18,8 @@ THE RATES ARE THE MEASURED ONES, not round numbers
     0x440   ~20 Hz    16.85-20.0 Hz measured
     0x411   ~20 Hz    16.9-20.0 Hz measured
     0x592    10 Hz    9.97-9.99 Hz measured
+    0x5A0    10 Hz    mean gap 100.2 ms, worst 115.9 ms (witness, 2026-12-15;
+                      spec 6.6 and gate condition 11 since Q96, window 1.0 s)
     0x617     4 Hz    the tightest against the 0.5 s window, worst gap 308 ms
 
 A harness that drives one of these itself -- wican_disable_bench.py drives
@@ -86,12 +89,31 @@ def shift_frame(pos=DRIVE_SHIFT_POS):
     return bytes(d)
 
 
+FAILCOUNT_ID = 0x5A0
+HEALTHY_FAILCOUNT = 0       # 0x5A0 B5: no failed starts; 90 or more releases (spec 6.6)
+FAILCOUNT_RELEASE = 90
+
+
+def failcount_frame(count=HEALTHY_FAILCOUNT):
+    """0x5A0 B5, the VCM's failed-start count (spec 6.6; Q96, user, 2026-12-15).
+
+    No DBC entry: B5 is the raw byte. The other bytes are the truck's own outside
+    M mode, 00 00 00 03 00 <B5> 00 00, and its rate 10 Hz (mean gap 100.2 ms, worst
+    115.9 ms), both from the PT-bus witness capture
+    artifacts/gen-inhibit-truck/runs/witness_20261215T223610.asc (reverse-it).
+    Gate condition 11 needs it fresh (window 1.0 s, Q98), and trip 5 ends a live
+    inhibit when it stops.
+    """
+    return bytes([0, 0, 0, 0x03, 0, count & 0xFF, 0, 0])
+
+
 # (id, send on every Nth 0x051, builder) at a 100 Hz 0x051 replay rate.
 SCHEDULE = (
     (SHIFT_ID,      5,  shift_frame),
     (CONTACTOR_ID,  5,  contactor_frame),
     (SOC_ID,        5,  soc_frame),
     (KEY_ID,       10,  key_frame),
+    (FAILCOUNT_ID, 10,  failcount_frame),    # 10 Hz, the truck's rate (Q96)
     (FAULT_ID,     25,  fault_frame),
 )
 

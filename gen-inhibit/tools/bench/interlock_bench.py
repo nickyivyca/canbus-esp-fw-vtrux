@@ -150,7 +150,29 @@ CASES = [
      ("host", "gate-contactors-open-now"), {}),
     ("gate-open-control", "gate, control: 0x440 closed", "gate_open",
      ("derived", "gate-contactors-open-now", "close_all"), {"control": True}),
+    # Spec 6.6, the 12.4 row "failed-start count" (Q96, user, 2026-12-15), bench half. The
+    # slice's own 0x5A0 (10 Hz, B5 1) with B5 rewritten from the times given (scenario
+    # seconds); the slice is armed at 1.0 s and live by ~2.5 s.
+    ("failcount-latch", "failed-start count: 89 keeps, 90 releases at once and latches fail_count, "
+     "the latch holds when B5 reads lower", "failcount",
+     ("slice", "edit", {"fc": [(0.0, 88), (5.0, 89), (7.0, 90), (8.0, 0)]}),
+     {"hold_below": 89, "lower_after": True}),
+    ("failcount-keyon", "failed-start count: a key-on clears the latch and the next reading of 90 "
+     "or more latches it again", "failcount_keyon",
+     ("slice", "edit", {"fc": [(0.0, 10), (5.0, 95)], "key_off": [7.0, 8.0]}), {}),
+    ("trip5-0x5A0", "failed-start count: 0x5A0 stopping while live trips 5", "trip", ("slice", "cut", [0x5A0]),
+     {"cut": [0x5A0], "expect": "stale_failcount"}),
+    ("gate-no-0x5A0", "failed-start count: the gate refuses without a fresh 0x5A0 (condition 11)", "gate_refuse",
+     ("slice", "drop", [0x5A0]), {"block": "no_fresh_failcount"}),
+    # Needs the forceinh image (spec 6.5): force-inhibit on at 1.5 s, shift_lever_pos 4 from
+    # 4.0 s (held live by force), B5 90 from 6.5 s.
+    ("failcount-force", "failed-start count: force-inhibit does not stop the release", "failcount",
+     ("slice", "edit", {"fc": [(0.0, 0), (6.5, 90)], "shift4_from": 4.0, "force_at": 1.5}),
+     {"force": True}),
 ]
+# The cases that need the forceinh image (spec 6.5's force-inhibit request).
+FORCEINH_CASES = ("failcount-force",)
+FORCE_ON = "force_on"           # a poster action: POST /gen_inhibit_force?on=1 (spec 6.5)
 BY_NAME = {c[0]: c for c in CASES}
 
 
@@ -291,6 +313,37 @@ def encode_mainc(hexs, stat):
     return encode_sig(J.PT, 0x440, hexs, "bcm_mainc_stat", stat)
 
 
+def set_b5(hexs, b5):
+    """0x5A0 with B5 (the VCM's failed-start count, the raw byte: no DBC entry; spec 6.6) set,
+    every other byte kept."""
+    if len(hexs) < 12:
+        raise RuntimeError("0x5A0 shorter than 6 bytes: %s" % hexs)
+    return hexs[:10] + "%02x" % (b5 & 0xFF) + hexs[12:]
+
+
+def edit_slice(fr, ed):
+    """The slice with the edits of a failed-start case (scenario seconds):
+      fc: [(from_s, B5)] -- every 0x5A0 at or after from_s gets that B5 (the latest step);
+      key_off: [a_s, b_s] -- 0x592 reads IgnitionKeyState 0 in [a, b) (spec 7.1);
+      shift4_from: s -- 0x639 reads shift_lever_pos 4 from s on (spec 6.1);
+      force_at: s -- not a frame edit: build() records it for the poster."""
+    steps = sorted((int(a * 1e6), b) for a, b in ed.get("fc", []))
+    ko = [int(x * 1e6) for x in ed["key_off"]] if "key_off" in ed else None
+    m4 = int(ed["shift4_from"] * 1e6) if "shift4_from" in ed else None
+    out = []
+    for t, i, h in fr:
+        if i == 0x5A0:
+            b = [v for a, v in steps if t >= a]
+            if b:
+                h = set_b5(h, b[-1])
+        elif i == 0x592 and ko and ko[0] <= t < ko[1]:
+            h = encode_sig(J.PT, 0x592, h, "IgnitionKeyState", 0)
+        elif i == 0x639 and m4 is not None and t >= m4:
+            h = encode_sig(J.PTX, 0x639, h, "shift_lever_pos", 4)
+        out.append((t, i, h))
+    return out
+
+
 def build(case_name, gen_dir):
     """Write the case's stimulus; return its description."""
     name, row, kind, src, params = BY_NAME[case_name]
@@ -338,6 +391,12 @@ def build(case_name, gen_dir):
                   for t, i, h in fr]
         elif src[1] == "drop051":
             fr = [(t, i, h) for t, i, h in fr if i != 0x051]
+        elif src[1] == "drop":
+            fr = [(t, i, h) for t, i, h in fr if i not in src[2]]
+        elif src[1] == "edit":
+            fr = edit_slice(fr, src[2])
+            if "force_at" in src[2]:
+                info["force_at_us"] = int(src[2]["force_at"] * 1e6)
         elif src[1] == "stop":
             t_back = t_change + int(src[2] * 1e6)
             fr = [(t, i, h) for t, i, h in fr if not (t_change <= t < t_back)]
@@ -478,13 +537,17 @@ def pace_record(res):
             for k in keys}
 
 
-def poster(LF, modes, t0p, posts):
-    for t_us, mode, off in modes:
+def poster(LF, modes, t0p, posts, force_at_us=None):
+    """Each mode POST at its time; with force_at_us, also POST /gen_inhibit_force?on=1 then
+    (spec 6.5; the forceinh image only), recorded with mode FORCE_ON."""
+    acts = list(modes) + ([(force_at_us, FORCE_ON, 0)] if force_at_us is not None else [])
+    for t_us, mode, off in sorted(acts, key=lambda a: a[0]):
         while time.perf_counter() < t0p + t_us / 1e6:
             time.sleep(0.001)
         rec = {"t_sched_s": t_us / 1e6, "mode": mode, "offset": off, "t_sent": time.time()}
         try:
-            rec["ok"] = LF.dev_post("/gen_inhibit_set?mode=%d&offset=%d" % (mode, off))
+            rec["ok"] = LF.dev_post("/gen_inhibit_force?on=1" if mode == FORCE_ON
+                                    else "/gen_inhibit_set?mode=%d&offset=%d" % (mode, off))
         except Exception as e:
             rec["ok"] = False
             rec["error"] = "%s: %s" % (type(e).__name__, e)
@@ -652,7 +715,8 @@ def run_case(can, LF, info, parsed, power, stamp):
     try:
         t0p = time.perf_counter() + 0.5
         rec["t0_epoch"] = time.time() + 0.5
-        th = threading.Thread(target=poster, args=(LF, parsed["modes"], t0p, posts), daemon=True)
+        th = threading.Thread(target=poster, args=(LF, parsed["modes"], t0p, posts, info.get("force_at_us")),
+                              daemon=True)
         th.start()
         rec["pace"] = pace_record(play(can, pc, parsed, t0p, sent))
         while time.perf_counter() < t0p + parsed["end"] / 1e6:
@@ -810,6 +874,9 @@ def main(argv=None):
     ap.add_argument("--trial", metavar="LABEL",
                     help="run: NOT evidence (e.g. the build trial, esp-development.md \"Builds during "
                          "wall-clock tests\"); recorded with LABEL, written as interlock_trial_*.json")
+    ap.add_argument("--forceinh", action="store_true",
+                    help="list: the cases that need the forceinh image (FORCEINH_CASES) instead of the others; "
+                         "run: required for them (spec 6.5's force-inhibit request exists only in that build)")
     a = ap.parse_args(argv)
     if a.action == "rejudge":
         # cases are run FILES here: interlock_<case>_<stamp>.json
@@ -829,13 +896,21 @@ def main(argv=None):
                      at.get("pairs_by_time"), at.get("ambiguous_n")))
         return 0
     if a.action == "list":
+        # B20 runs every case this lists on the man image, so the forceinh cases are listed only
+        # with --forceinh (2026-12-15)
         for n, row, kind, src, _ in CASES:
-            print("%-20s %-14s %-12s %s" % (n, kind, src[0], row))
+            if (n in FORCEINH_CASES) == a.forceinh:
+                print("%-20s %-14s %-12s %s" % (n, kind, src[0], row))
         return 0
-    names = a.cases or [c[0] for c in CASES]
+    names = a.cases or [c[0] for c in CASES if (c[0] in FORCEINH_CASES) == a.forceinh]
     bad = [n for n in names if n not in BY_NAME]
     if bad:
         print("unknown case(s): %s" % bad)
+        return 2
+    mixed = [n for n in names if (n in FORCEINH_CASES) != a.forceinh]
+    if a.action == "run" and mixed:
+        print("REFUSED: %s %s --forceinh (the forceinh image's cases run only with it, the others only "
+              "without it)" % (mixed, "need" if not a.forceinh else "do not take"))
         return 2
     stamp = time.strftime("%Y%m%dT%H%M%S")
     gen = os.path.join(STIM_DIR, "host_%s" % stamp)

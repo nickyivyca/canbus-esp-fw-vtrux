@@ -55,6 +55,10 @@ EXPECTED = [
      "1.2 s per full rotation / 5 pages = 240 ms per page"),
     ("max_rx_errors", 20, "7",
      "a run of 20 consecutive hard receive errors"),
+    ("fail_count_release", 90, "6.6",
+     "released when 0x5A0 B5 reads 90 or more (user, 2026-12-15, Q96)"),
+    ("failcount_fresh_us", 1000000, "7 (Freshness)",
+     "0x617 and 0x5A0 get 1.0 s (0x5A0: user, 2026-12-15, Q98)"),
 ]
 
 

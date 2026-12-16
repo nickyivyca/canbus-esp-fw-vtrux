@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Spec 12.4 "The `decide` histogram", the bench half: every full bench run records its `decide`
-max in INHIBIT and in PASSIVE, as the ceiling for layer B changes (spec 11; spec 12.3 "Three
-layers", "The `decide` ceiling"; added 2026-12-12, user, Q68). Gen-inhibit tester, 2026-12-12.
+max in INHIBIT and in PASSIVE (spec 11; spec 12.3; added 2026-12-12, user, Q68). Gen-inhibit
+tester, 2026-12-12.
+
+SINCE Q97 (user, 2026-12-15; gen-inhibit/main 63052dc7) the max is a reference only, and the
+judged rule is spec 12.3 "The decide limit": decide's max at or below DECIDE_LIMIT_US, 1600 us,
+in INHIBIT and in PASSIVE. Every page read is judged: max_us over 1600, or a count in a bucket
+whose lower edge is over 1600, FAILs measure's phase and collect's run. Until Q97 the run's max
+set the ceiling for layer B changes; the names below (decide_ceiling.json, "ceiling") are kept.
 
 How the run gets the figure (the gen-inhibit reviewer's ruling, 2026-12-12, option (c)):
   (a) `measure`, a bench check: on the replay, INHIBIT for --seconds (600), then PASSIVE for
@@ -59,6 +65,23 @@ OFF_TIMEOUT_S = 5.0
 MAX_FILE_BYTES = 64 * 1024 * 1024
 RECORD_PREFIX = "decide_ceiling_"
 OUT_NAME = "decide_ceiling.json"
+# Spec 12.3 "The decide limit" (changed 2026-12-15, user, Q97; gen-inhibit/main 63052dc7): decide's
+# max must stay at or below 1600 us, in INHIBIT and in PASSIVE. 1600 is a bucket edge, so a sample
+# over the limit also shows in a bucket that starts above it. A full bench run's max is a
+# reference only; before Q97 it was the ceiling for layer B changes.
+DECIDE_LIMIT_US = 1600
+
+
+def over_limit(d, edges):
+    """Why one decide object breaks the limit, or None: its max_us over DECIDE_LIMIT_US, or a count
+    in a bucket whose lower edge is over it (by the page's own edges)."""
+    if d["max_us"] > DECIDE_LIMIT_US:
+        return "max_us %d over %d" % (d["max_us"], DECIDE_LIMIT_US)
+    for i, n in enumerate(d.get("buckets") or []):
+        lo = bucket_range(edges or [], i)[0]
+        if n and isinstance(lo, (int, float)) and lo > DECIDE_LIMIT_US:
+            return "%d in the bucket from %s us" % (n, lo)
+    return None
 
 
 # ------------------------------------------------------------------ analysis (no bench)
@@ -140,10 +163,16 @@ def scan_run(run_dir):
                 for pg in pages_in(doc):
                     m = MODES[pg["mode"]]
                     v = decide_of(pg)["max_us"]
-                    b = best.setdefault(m, {"max_us": -1, "check": None, "file": None, "pages": 0})
+                    b = best.setdefault(m, {"max_us": -1, "check": None, "file": None, "pages": 0,
+                                            "over_limit": 0, "first_over": None})
                     b["pages"] += 1
                     if v > b["max_us"]:
                         b.update(max_us=v, check=check_of(rel), file=rel.replace("\\", "/"))
+                    w = over_limit(decide_of(pg), pg.get("bucket_edges_us"))
+                    if w:
+                        b["over_limit"] += 1
+                        if b["first_over"] is None:
+                            b["first_over"] = {"why": w, "check": check_of(rel), "file": rel.replace("\\", "/")}
     return best, info
 
 
@@ -177,9 +206,14 @@ def phase_figure(mode, reads, prev_count=None):
     edges = pg[-1].get("bucket_edges_us") or []
     top = max((i for i, g in enumerate(gained or []) if g > 0), default=None)
     out["top_bucket"] = None if top is None else {"index": top, "range_us": bucket_range(edges, top)}
+    over = [w for w in (over_limit(d, p.get("bucket_edges_us")) for d, p in zip(ds, pg)) if w]
+    out["over_limit"] = over[:5]
     if out["count_gain"] <= 0:
         out.update(verdict="FAIL", why="decide.count did not rise in %s (%d -> %d over %d reads)" % (
             name, first["count"], last["count"], len(pg)))
+    elif over:
+        out.update(verdict="FAIL", why="decide over the %d us limit in %s on %d of %d reads: %s (spec 12.3, Q97)" % (
+            DECIDE_LIMIT_US, name, len(over), len(pg), over[0]))
     else:
         out.update(verdict="PASS", why="decide.count +%d in %s, max_us %d" % (out["count_gain"], name,
                                                                               out["max_us"]))
@@ -244,29 +278,40 @@ def collect(run_dir, out_dir):
             continue
     figs, all_pass = a_figures(recs)
     ceil = ceiling(figs, best)
+    # "ceiling" keeps its name in the file; since Q97 (2026-12-15) it is the run's decide max per mode,
+    # a reference only, and the verdict is the fixed limit, over every page the run saved
+    over = {m: best[m]["first_over"] for m in MODES.values() if best.get(m) and best[m]["over_limit"]}
     res = {"tool": "decide_ceiling.py collect", "run_dir": os.path.abspath(run_dir), "files_read": info["files"],
            "files_skipped": info["skipped"], "measure_records": [r for r, _ in recs], "measure_all_pass": all_pass,
-           "ceiling": ceil}
+           "ceiling": ceil, "reference_only": True, "limit_us": DECIDE_LIMIT_US,
+           "pages_over_limit": {m: best[m]["over_limit"] for m in MODES.values() if best.get(m)}}
     if not recs:
         # an analysis of nothing is not a result: nothing written
         print("NO-INPUT: no decide_ceiling measure record in %s (nothing written)" % run_dir)
         return 2
-    if not all_pass or any(ceil[m]["a"] is None for m in MODES.values()):
+    if over:
+        res["verdict"] = "FAIL"
+        res["why"] = "decide over the %d us limit (spec 12.3, Q97): %s" % (DECIDE_LIMIT_US, "; ".join(
+            "%s %d page(s), first %s in %s" % (m, best[m]["over_limit"], w["why"], w["check"]) for m, w in over.items()))
+        rc = 1
+    elif not all_pass or any(ceil[m]["a"] is None for m in MODES.values()):
         res["verdict"] = "FAIL"
         res["why"] = "the measure check did not give %s a figure" % " and ".join(
             m for m in MODES.values() if ceil[m]["a"] is None) if any(
             ceil[m]["a"] is None for m in MODES.values()) else "a measure record did not PASS"
         rc = 1
     else:
-        res["verdict"], res["why"] = "PASS", "both modes have a ceiling"
+        res["verdict"], res["why"] = "PASS", "both modes measured, every page at or below the %d us limit" % (
+            DECIDE_LIMIT_US)
         rc = 0
     os.makedirs(out_dir, exist_ok=True)
     with open(os.path.join(out_dir, OUT_NAME), "w", encoding="ascii") as fh:
         json.dump(res, fh, indent=1)
     for m in MODES.values():
         r = ceil[m]
-        print("%-8s ceiling %s us, from (%s) %s; (a) %s, (b) %s" % (
-            m, r["ceiling_us"], r["source"], r["check"], (r["a"] or {}).get("max_us"), (r["b"] or {}).get("max_us")))
+        print("%-8s decide max %s us (reference; limit %d us), from (%s) %s; (a) %s, (b) %s; pages over the limit %s" % (
+            m, r["ceiling_us"], DECIDE_LIMIT_US, r["source"], r["check"], (r["a"] or {}).get("max_us"),
+            (r["b"] or {}).get("max_us"), (best.get(m) or {}).get("over_limit", 0)))
     print("files read %d, skipped %d (.gz or over 64 MB); measure records %d" % (
         info["files"], info["skipped"], len(recs)))
     print("VERDICT %s: %s" % (res["verdict"], res["why"]))

@@ -12,7 +12,8 @@ powertrain captures and found six things outrank a standard `0x051`: `0x050`
 id `0x000`. `0x050` is the only one of the six that is common rather than
 incidental, so it is both the realistic crowder and the effective one. It is
 also absent from the firmware's consumed set -- `gen_inhibit_core.h` declares
-`0x051`, `0x411`, `0x471`, `0x054`, `0x440`, `0x592`, `0x639`, `0x617`, and
+`0x051`, `0x411`, `0x471`, `0x054`, `0x440`, `0x592`, `0x639`, `0x617` (and
+`0x5A0` since spec 6.6, 2026-12-15), and
 `grep` finds `0x050` nowhere in `main/` -- so flooding it changes ARBITRATION
 and RECEIVE LOAD and cannot change a single decision the device makes. That
 separation is the whole reason this is a clean instrument: anything that moves
@@ -158,15 +159,23 @@ FAULT_ID = 0x617
 MMODE_ID = 0x639
 KEY_ID = 0x592
 CONTACTOR_ID = 0x440
+# Spec 6.6 (Q96, user, 2026-12-15): 0x5A0 B5, the VCM's failed-start count. Gate
+# condition 11 needs it fresh and trip 5 ends a live inhibit when it stops, so a
+# stimulus without it never goes live. The slice carries it at 10 Hz (120 frames
+# in the 12 s, B5 1; checked 2026-12-15).
+FAILCOUNT_ID = 0x5A0
 WANT = (VCM_ID, RPM_ID, SOC_ID, INV_ID, FAULT_ID, MMODE_ID, KEY_ID,
-        CONTACTOR_ID)
+        CONTACTOR_ID, FAILCOUNT_ID)
 
 # The same armable slice the trip bench uses, so the arming behaviour is one
 # already characterised on this bench rather than a new unknown.
 CAPTURE = gi_paths.capture("vtrux_20260719_190019_T4.log")
 SLICE_FROM = 95.0
 SLICE_SECONDS = 12.0
-CACHE = os.path.join(RUNS, "lowid_flood_stimulus.json")
+# Keyed to the ID set since 0x5A0 joined it (2026-12-15), as wican_trip_bench.py's
+# is: a cache built without an ID replays a stimulus that never goes live.
+CACHE = os.path.join(RUNS, "lowid_flood_stimulus_%s.json"
+                     % "-".join("%03X" % i for i in sorted(WANT)))
 
 # A 0x051 closer than this to its predecessor is ours, not the VCM's. Matches
 # e4_device_calibration.py; see the docstring.

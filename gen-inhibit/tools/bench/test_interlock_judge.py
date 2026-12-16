@@ -123,6 +123,11 @@ class Sim:
     def other(self, i, t0, t1, period):
         self.train(i, t0, t1, period, lambda t: "00" * 8)
 
+    def fc(self, t0, t1, b5):
+        """0x5A0 at 10 Hz with B5 = b5(t) (or a number): the truck's bytes outside M (spec 6.6)."""
+        f = b5 if callable(b5) else (lambda t: b5)
+        self.train(0x5A0, t0, t1, 0.1, lambda t: "0000000300%02x0000" % f(t))
+
     def pages(self, t0, t1, state):
         t = t0
         while t < t1:
@@ -457,13 +462,18 @@ def test_suppress():
 
 # ------------------------------------------------------------------- trips
 
+# Spec 7's freshness windows, the test's own copy (not the judge's): 0.5 s, 1.0 s for 0x617 and,
+# since Q98 (user, 2026-12-15), for 0x5A0. A device tripping on another window is late or early.
+SPEC_WINDOW_S = {0x411: 0.5, 0x440: 0.5, 0x617: 1.0, 0x639: 0.5, 0x054: 0.5, 0x471: 0.5, 0x5A0: 1.0}
+
+
 def trip_sim(cut, expect_name, stop_at=None, reason=None, leak_cut=False, others_stop=False):
     """Live from 1 s; `cut` ids stop at 6.0 s; the device stops at stop_at."""
     s = Sim()
     s.arm(1.0)
     s.vcm(0.505, 12.0, period=0.01)    # off the other trains' grid: no expiry on a frame
     s.key(0.5, 12.0, True)
-    sigs = {0x411: 0.05, 0x440: 0.05, 0x617: 0.25, 0x639: 0.01, 0x054: 0.01, 0x471: 0.01}
+    sigs = {0x411: 0.05, 0x440: 0.05, 0x617: 0.25, 0x639: 0.01, 0x054: 0.01, 0x471: 0.01, 0x5A0: 0.1}
     for i, p in sigs.items():
         end = 6.0 if (i in cut and not leak_cut) else (6.5 if (others_stop and i not in cut) else 12.0)
         if i == 0x440:
@@ -472,10 +482,12 @@ def trip_sim(cut, expect_name, stop_at=None, reason=None, leak_cut=False, others
             s.soc(0.5, end, 7700)
         elif i == 0x639:
             s.shift(0.5, end, 2)
+        elif i == 0x5A0:
+            s.fc(0.5, end, 0)
         else:
             s.other(i, 0.5, end, p)
     last = max(t for t, i, _ in s.f if i in cut and t < 6.0)
-    w = max(J.WINDOW_S[i] for i in cut)
+    w = max(SPEC_WINDOW_S[i] for i in cut)
     exp = last + w
     t_stop = exp if stop_at is None else stop_at
     s.device(lambda t: 1.05 <= t < t_stop)
@@ -487,7 +499,8 @@ def trip_sim(cut, expect_name, stop_at=None, reason=None, leak_cut=False, others
 
 def test_trips():
     for cut, name in (([0x411], "stale_soc"), ([0x440], "stale_contactor"), ([0x617], "stale_fault"),
-                      ([0x639], "stale_shift"), ([0x054], "stale_rpm"), ([0x054, 0x471], "inverter_lost")):
+                      ([0x639], "stale_shift"), ([0x054], "stale_rpm"), ([0x054, 0x471], "inverter_lost"),
+                      ([0x5A0], "stale_failcount")):
         s, case, exp = trip_sim(cut, name)
         verdict_is("trip %s: right device" % name, run("trip", s, case), "AS SPECIFIED")
     s, case, exp = trip_sim([0x411], "stale_soc", stop_at=None)
@@ -570,10 +583,14 @@ def test_diag_cadence():
                "NOT AS SPECIFIED", "cadence")
 
 
-def base_live(t_end=12.0, rpm=None, rpm_from=6.0, fault_from=None, gap=None, torque=None, no051=False):
+def base_live(t_end=12.0, rpm=None, rpm_from=6.0, fault_from=None, gap=None, torque=None, no051=False,
+              fc=0, no5a0=False, shift=2):
     """The slice-like bus every trip case starts from: 100 Hz 0x051 off the other
-    trains' grid, armed at 1.0 s."""
+    trains' grid, armed at 1.0 s. 0x5A0 at 10 Hz with B5 fc (a number or a function of t)
+    unless no5a0 (spec 6.6, gate condition 11). shift: shift_lever_pos, or a function of t."""
     s = Sim()
+    if not no5a0:
+        s.fc(0.5, t_end, fc)
     s.arm(1.0)
     if not no051:
         s.vcm(0.505, t_end, period=0.01)
@@ -583,7 +600,10 @@ def base_live(t_end=12.0, rpm=None, rpm_from=6.0, fault_from=None, gap=None, tor
     s.key(0.5, t_end, True)
     s.mainc(0.5, t_end, 11)
     s.soc(0.5, t_end, 7700)
-    s.shift(0.5, t_end, 2)
+    if callable(shift):
+        s.train(0x639, 0.5, t_end, 0.05, lambda t: enc(J.PTX, 0x639, shift_lever_pos=shift(t)))
+    else:
+        s.shift(0.5, t_end, shift)
     s.train(0x617, 0.5, t_end, 0.25, lambda t: "00" * 7 + ("ca" if fault_from is not None and t >= fault_from else "c8"))
     s.train(0x054, 0.5, t_end, 0.01, lambda t: enc(J.PT, 0x054, GENE_RotSpd=32767 + (
         rpm if rpm is not None and t >= rpm_from else 0)))
@@ -661,6 +681,111 @@ def test_gate_refuse():
     s.pages(0.3, 12.0, lambda t: {"block": "gen_running"})
     verdict_is("gate: the stimulus does not fail the condition", run("gate_refuse", s, {"block": "gen_running"}),
                "INCONCLUSIVE")
+
+
+def fc_sim(t90=7.0, stop_delta=0.0, dis="fail_count", live_flag_until=None, early=None, force=False,
+           force_ok=True, lower=True):
+    """Spec 6.6 bench case: B5 88 to 5.0 s, 89 to t90, 90 to 8.0 s, then 0 (lower). The device
+    is live from 1.05 s and stops answering at the first 90 + stop_delta (or at `early`); the
+    pages read dis from then, the live flag clears at live_flag_until (default: with it). With
+    force: shift_lever_pos 4 from 4.0 s and a force_on POST at 1.5 s."""
+    b5 = lambda t: 88 if t < 5.0 else 89 if t < t90 else 90 if (t < 8.0 or not lower) else 0
+    s = base_live(fc=b5, shift=(lambda t: 4 if t >= 4.0 else 2) if force else 2)
+    if force:
+        s.posts.append({"mode": "force_on", "t_sent": 1.5, "t_ret": 1.55, "ok": force_ok})
+    first = min(t for t, i, h in s.f if i == 0x5A0 and int(h[10:12], 16) >= 90)
+    ts = early if early is not None else first + stop_delta
+    lf = ts if live_flag_until is None else live_flag_until
+    s.device(lambda t: 1.05 <= t < ts)
+    s.pages(0.3, 12.0, lambda t: {"live": t < lf, "disabled": t >= ts, "dis": dis if t >= ts else "none",
+                                  "block": "disabled" if t >= ts else "none"})
+    return s
+
+
+def test_failcount():
+    case = {"hold_below": 89, "lower_after": True}
+    verdict_is("failcount: right device", run("failcount", fc_sim(), case), "AS SPECIFIED")
+    verdict_is("failcount: answers the 0x051 after the first 90 (a debounce)",
+               run("failcount", fc_sim(stop_delta=0.025), case), "NOT AS SPECIFIED", "one reading")
+    verdict_is("failcount: releases at 89", run("failcount", fc_sim(early=5.5), case), "NOT AS SPECIFIED",
+               "89 keeps inhibiting")
+    verdict_is("failcount: disable_reason not fail_count", run("failcount", fc_sim(dis="m_mode"), case),
+               "NOT AS SPECIFIED", "disable_reason reads fail_count")
+    verdict_is("failcount: live flag left set", run("failcount", fc_sim(live_flag_until=10.0), case),
+               "NOT AS SPECIFIED", "live flag clear")
+    s = fc_sim()
+    s.device(lambda t: 9.0 <= t < 10.0)          # answers again once B5 reads 0
+    verdict_is("failcount: the latch follows B5 back down", run("failcount", s, case), "NOT AS SPECIFIED",
+               "from the first reading of 90")
+    verdict_is("failcount: no reading below 90 after it", run("failcount", fc_sim(lower=False), case),
+               "INCONCLUSIVE", "below 90 after")
+    s = base_live()
+    s.device(lambda t: t >= 1.05)
+    s.pages(0.3, 12.0, lambda t: {"live": True})
+    verdict_is("failcount: no reading of 90 on the wire", run("failcount", s, case), "INCONCLUSIVE", "90 or more")
+    fcase = {"force": True}
+    verdict_is("failcount force: right device", run("failcount", fc_sim(force=True), fcase), "AS SPECIFIED")
+    verdict_is("failcount force: force stops the release",
+               run("failcount", fc_sim(force=True, stop_delta=0.6), fcase), "NOT AS SPECIFIED", "one reading")
+    verdict_is("failcount force: the force POST failed", run("failcount", fc_sim(force=True, force_ok=False), fcase),
+               "INCONCLUSIVE", "force-inhibit turned on")
+    verdict_is("failcount force: M not held live (the release came with M)",
+               run("failcount", fc_sim(force=True, early=4.0), fcase), "INCONCLUSIVE", "force held")
+
+
+def fck_sim(relive=False, early_on=False, dis2="fail_count"):
+    """Key-on relatch: B5 10 to 5.0 s, then 95; key off 7.0-8.0 s. The device stops at the first
+    95, may answer between the key-on and the next 0x5A0, and stops at that one."""
+    s = Sim()
+    s.arm(1.0)
+    s.vcm(0.505, 12.0, period=0.01)
+    s.key(0.5, 7.0, True)
+    s.key(7.0, 8.0, False)
+    s.key(8.0, 12.0, True)
+    s.mainc(0.5, 12.0, 11)
+    s.soc(0.5, 12.0, 7700)
+    s.shift(0.5, 12.0, 2)
+    s.train(0x617, 0.5, 12.0, 0.25, lambda t: "00" * 7 + "c8")
+    s.fc(0.53, 12.0, lambda t: 10 if t < 5.0 else 95)
+    fc = sorted(t for t, i, h in s.f if i == 0x5A0 and int(h[10:12], 16) >= 90)
+    t_on = min(t for t, i, h in s.f if i == 0x592 and t >= 8.0)
+    t_re = min(t for t in fc if t > t_on)
+    s.device(lambda t: 1.05 <= t < fc[0] or (t_on <= t < t_re) or (relive and t >= t_re))
+    s.pages(0.3, 12.0, lambda t: {"live": t < fc[0] or (relive and t > t_re), "disabled": t >= fc[0] and not relive,
+                                  "dis": ("none" if t < fc[0] else "fail_count" if t < t_on else dis2),
+                                  "block": "none" if t < fc[0] else "disabled"})
+    return s
+
+
+def test_failcount_keyon():
+    verdict_is("failcount keyon: right device", run("failcount_keyon", fck_sim()), "AS SPECIFIED")
+    verdict_is("failcount keyon: does not latch again after the key-on", run("failcount_keyon", fck_sim(relive=True)),
+               "NOT AS SPECIFIED", "after the key-on")
+    verdict_is("failcount keyon: names another reason", run("failcount_keyon", fck_sim(dis2="m_mode")),
+               "NOT AS SPECIFIED", "disable_reason reads fail_count")
+    s = fck_sim()
+    s.f = [x for x in s.f if not (x[1] == 0x592 and 7.0 <= x[0] < 8.0)]
+    verdict_is("failcount keyon: the key never read off", run("failcount_keyon", s), "INCONCLUSIVE", "key reads off")
+
+
+def test_gate_failcount():
+    def sim(live=False, shown="no_fresh_failcount", with5a0=False):
+        s = base_live(no5a0=not with5a0)
+        if live:
+            s.device(lambda t: t > 2.0)
+        s.pages(0.3, 12.0, lambda t: {"live": live, "block": shown})
+        return s
+    case = {"block": "no_fresh_failcount"}
+    verdict_is("gate no 0x5A0: right device", run("gate_refuse", sim(), case), "AS SPECIFIED")
+    verdict_is("gate no 0x5A0: went live", run("gate_refuse", sim(live=True), case), "NOT AS SPECIFIED", "never live")
+    verdict_is("gate no 0x5A0: wrong block", run("gate_refuse", sim(shown="no_fresh_shift"), case),
+               "NOT AS SPECIFIED", "arm_block names")
+    verdict_is("gate no 0x5A0: 0x5A0 on the wire", run("gate_refuse", sim(with5a0=True), case),
+               "INCONCLUSIVE", "no 0x5A0")
+    s = base_live(no5a0=True, rpm=800, rpm_from=0.0)
+    s.pages(0.3, 12.0, lambda t: {"block": "gen_running"})
+    verdict_is("gate gen_running: needs 0x5A0 present for the other conditions",
+               run("gate_refuse", s, {"block": "gen_running"}), "INCONCLUSIVE", "other gate conditions")
 
 
 def short_case(dlc, sim):
@@ -1065,6 +1190,48 @@ def test_modes_at(scratch):
     check("modes_at: a mode line after the last frame is refused", refused)
 
 
+def test_failcount_stimuli(scratch):
+    """The spec 6.6 slice cases (Q96, 2026-12-15): the slice's own 0x5A0 with B5 set from each
+    step on, every other byte kept; the key and shift edits; the force POST time; the drop and
+    the cut. Built from the cached slice (lowid_flood_skip_bench.build_stimulus)."""
+    gen = os.path.join(scratch, "gen")
+    raw = B.slice_frames()
+    n5a0 = sum(1 for _, i, _ in raw if i == 0x5A0)
+    check("failcount stimuli: the slice carries 0x5A0 (>= 100 frames)", n5a0 >= 100, n5a0)
+
+    def b5s(parsed, lo, hi):
+        return sorted({int(h[10:12], 16) for t, i, h in parsed["frames"] if i == 0x5A0 and lo <= t / 1e6 < hi})
+    info, p = B.build("failcount-latch", gen)
+    check("failcount-latch: B5 88 before 5.0 s, 89 to 7.0 s, 90 to 8.0 s, 0 after",
+          (b5s(p, 0, 5.0), b5s(p, 5.0, 7.0), b5s(p, 7.0, 8.0), b5s(p, 8.0, 99)) == ([88], [89], [90], [0]),
+          (b5s(p, 0, 5.0), b5s(p, 5.0, 7.0), b5s(p, 7.0, 8.0), b5s(p, 8.0, 99)))
+    orig = {(t, i): h for t, i, h in raw}
+    kept = all(h[:10] + h[12:] == orig[(t, i)][:10] + orig[(t, i)][12:] for t, i, h in p["frames"] if i == 0x5A0)
+    others = all(h == orig[(t, i)] for t, i, h in p["frames"] if i != 0x5A0)
+    check("failcount-latch: only B5 of 0x5A0 changed", kept and others and len(p["frames"]) == len(raw))
+    check("failcount-latch: armed at 1.0 s, no force POST", p["modes"] == [(1000000, 3, 500)]
+          and "force_at_us" not in info, (p["modes"], info.get("force_at_us")))
+    info, p = B.build("failcount-keyon", gen)
+    keys = [(t / 1e6, J.decode(J.PT, 0x592, h)["IgnitionKeyState"]) for t, i, h in p["frames"] if i == 0x592]
+    check("failcount-keyon: the key reads 0 exactly in [7.0, 8.0) s, 1 elsewhere",
+          all((k == 0) == (7.0 <= t < 8.0) for t, k in keys) and any(k == 0 for _, k in keys), keys[:3])
+    check("failcount-keyon: B5 95 from 5.0 s", b5s(p, 5.0, 99) == [95] and b5s(p, 0, 5.0) == [10],
+          (b5s(p, 0, 5.0), b5s(p, 5.0, 99)))
+    info, p = B.build("failcount-force", gen)
+    sh = [(t / 1e6, J.decode(J.PTX, 0x639, h)["shift_lever_pos"]) for t, i, h in p["frames"] if i == 0x639]
+    check("failcount-force: shift_lever_pos 4 from 4.0 s, as captured before",
+          all((v_ == 4) == (t >= 4.0) or t < 4.0 for t, v_ in sh) and all(v_ == 4 for t, v_ in sh if t >= 4.0), sh[:2])
+    check("failcount-force: B5 90 from 6.5 s; the force POST at 1.5 s", b5s(p, 6.5, 99) == [90]
+          and info.get("force_at_us") == 1500000 and "failcount-force" in B.FORCEINH_CASES,
+          (b5s(p, 6.5, 99), info.get("force_at_us")))
+    _, p = B.build("gate-no-0x5A0", gen)
+    check("gate-no-0x5A0: no 0x5A0 at all, every other frame kept",
+          not any(i == 0x5A0 for _, i, _ in p["frames"]) and len(p["frames"]) == len(raw) - n5a0)
+    _, p = B.build("trip5-0x5A0", gen)
+    t5 = [t / 1e6 for t, i, _ in p["frames"] if i == 0x5A0]
+    check("trip5-0x5A0: 0x5A0 up to 6.0 s, none after", t5 and max(t5) < 6.0 and max(t5) > 5.8, t5[-1:])
+
+
 def seadrive_stimuli():
     """{path: (mtime_ns, size)} of the stimulus files in SeaDrive's runs/interlock_stimulus/."""
     d = os.path.join(gi_paths.runs(), "interlock_stimulus")
@@ -1184,6 +1351,9 @@ def main():
     test_event_trips()
     test_bus_stop()
     test_gate_refuse()
+    test_failcount()
+    test_failcount_keyon()
+    test_gate_failcount()
     test_rekey()
     test_common()
     test_decoding()
@@ -1191,6 +1361,7 @@ def main():
     test_model_vs_host(scratch)
     test_model_rekey(scratch)
     test_modes_at(scratch)
+    test_failcount_stimuli(scratch)
     after = seadrive_stimuli()
     check("no stimulus file in SeaDrive's runs/interlock_stimulus/ was written or added",
           after == seadrive_before, sorted(n for n in set(after) | set(seadrive_before)

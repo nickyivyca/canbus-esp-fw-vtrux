@@ -110,8 +110,11 @@ KEY_ID = 0x592
 # it, so this is purely a matter of not filtering it out -- but leaving it
 # out means every case below 'passes' because nothing ever went live.
 CONTACTOR_ID = 0x440
+# Spec 6.6 (Q96, user, 2026-12-15): 0x5A0, gate condition 11 and trip 5. The
+# slice carries it at 10 Hz (120 frames in 95-107 s, checked 2026-12-15).
+FAILCOUNT_ID = 0x5A0
 WANT = (VCM_ID, RPM_ID, SOC_ID, INV_ID, FAULT_ID, 0x639, KEY_ID,
-        CONTACTOR_ID)
+        CONTACTOR_ID, FAILCOUNT_ID)
 
 # The cache is keyed to the ID SET, not just the capture. Adding 0x440 to
 # WANT while reusing a cache built without it would replay the old stimulus

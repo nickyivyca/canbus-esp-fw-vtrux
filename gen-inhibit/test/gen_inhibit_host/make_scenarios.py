@@ -100,6 +100,25 @@ def fault(t, val):
     return _f(t, 0x617, d)
 
 
+FAILCOUNT_PERIOD = 100 * MS
+
+
+def failcount(t, count=0):
+    """0x5A0 B5, the VCM's failed-start count (spec 6.6; Q96, user, 2026-12-15).
+
+    No DBC entry: B5 is the raw byte. The other bytes are the truck's own outside
+    M mode, 00 00 00 03 00 <B5> 00 00, from the PT-bus witness capture
+    artifacts/gen-inhibit-truck/runs/witness_20261215T223610.asc (reverse-it),
+    which also gives the rate: 10 Hz, mean gap 100.2 ms, worst 115.9 ms. Gate
+    condition 11 needs it fresh, and trip 5 ends a live inhibit when it stops.
+    """
+    return _f(t, 0x5A0, [0, 0, 0, 0x03, 0, count & 0xFF, 0, 0])
+
+
+def failcount_train(t0, t1, count=0, period=FAILCOUNT_PERIOD, phase=0):
+    return periodic(t0, t1, period, lambda t: failcount(t, count), phase=phase)
+
+
 def key(t, on):
     """0x592 EPRI_HCU_Sensor_0592; IgnitionKeyState is B0 bit 4.
 
@@ -435,6 +454,8 @@ def s_bus_loss():
     L += periodic(4500 * MS, 8 * S, 250 * MS, lambda t: fault(t, 0xC8))
     L += periodic(1 * S, 3 * S, 50 * MS, lambda t: shift(t, 2))
     L += periodic(4500 * MS, 8 * S, 50 * MS, lambda t: shift(t, 2))
+    L += failcount_train(1 * S, 3 * S)          # 0x5A0 goes with the bus too
+    L += failcount_train(4500 * MS, 8 * S)
     # The key train goes with the bus and comes back with it. The default
     # injection would have run 0x592 straight through the silence, which is a
     # bus the truck cannot produce -- 0x592 is the VCM's, and the VCM is the
@@ -487,6 +508,8 @@ def s_bus_glitch():
     L += periodic(3300 * MS, 6 * S, 250 * MS, lambda t: fault(t, 0xC8))
     L += periodic(1 * S, 3 * S, 50 * MS, lambda t: shift(t, 2))
     L += periodic(3300 * MS, 6 * S, 50 * MS, lambda t: shift(t, 2))
+    L += failcount_train(1 * S, 3 * S)
+    L += failcount_train(3300 * MS, 6 * S)
     L += key_train(1 * S, 3 * S, on=True)
     L += key_train(3300 * MS, 6 * S, on=True)
     L += ["end %d" % (7 * S)]
@@ -1526,8 +1549,10 @@ def s_soc_marker_clears():
 
 
 def _healthy_bg(t0, t1, skip=()):
-    """Healthy 0x440/0x411/0x617/0x639 over [t0, t1), minus `skip`."""
+    """Healthy 0x440/0x411/0x617/0x639/0x5A0 over [t0, t1), minus `skip`."""
     out = []
+    if 0x5A0 not in skip:
+        out += failcount_train(t0, t1)
     if 0x440 not in skip:
         out += contactor_train(t0, t1)
     if 0x411 not in skip:
@@ -1649,6 +1674,78 @@ def s_gate_needs_shift():
     L += cmd_train(1 * S, 6 * S, 20 * MS)
     L += _healthy_bg(1 * S, 6 * S, skip=(0x639,))
     L += ["end %d" % (7 * S)]
+    return sorted_directives(L)
+
+
+@scenario("stale-failcount-aborts", """
+0x5A0 stops while live, 0x051 and the rest of the interlock set keep running.
+Spec 7 trip 5 (0x5A0 added 2026-12-15, user, Q96): without it the 6.6 release
+can no longer see the VCM's failed-start count. 0x5A0's window is 1.0 s (Q98).
+
+EXPECT: a latched abort naming 0x5A0 (diag_abort_reason 16), on the first 0x051
+after its 1.0 s window expires (the evidence rule).
+""", autobms=False)
+def s_stale_failcount():
+    return _stale_one(0x5A0, lambda t: failcount(t, 0), FAILCOUNT_PERIOD)
+
+
+@scenario("gate-needs-fresh-failcount", """
+0x5A0 never arrives. Spec 7 gate condition 11 (2026-12-15, user, Q96): the 6.6
+release must evaluate a real reading.
+
+EXPECT: never live, tx_ok=0, blocked on "no fresh 0x5A0" (diag_arm_block 18).
+""", autobms=False)
+def s_gate_needs_failcount():
+    L = ["mode 0 3 500"]
+    L += cmd_train(1 * S, 6 * S, 20 * MS)
+    L += _healthy_bg(1 * S, 6 * S, skip=(0x5A0,))
+    L += ["end %d" % (7 * S)]
+    return sorted_directives(L)
+
+
+@scenario("failcount-latch", """
+Spec 6.6 (2026-12-15, user, Q96). Live INHIBIT; 0x5A0 B5 steps up as the VCM's
+failed starts would (88 from 1.0 s, 89 from 3.5 s, 90 from 4.5 s), then drops to
+0 at 5.5 s. B5 cannot drop on the truck without a sleep; the drop is here to
+show the latch does not follow the reading.
+
+EXPECT: live through 89; the first 0x5A0 reading 90 (4.5 s) latches the release,
+disable_reason fail_count (3), live clears and transmission stops; it stays
+latched through B5 = 0 to the end. No debounce: one reading releases.
+""")
+def s_failcount_latch():
+    L = ["mode 0 3 500"]
+    L += cmd_train(1 * S, 7 * S, 20 * MS)
+    L += failcount_train(1 * S, 3500 * MS, count=88)
+    L += failcount_train(3500 * MS, 4500 * MS, count=89)
+    L += failcount_train(4500 * MS, 5500 * MS, count=90)
+    L += failcount_train(5500 * MS, 7 * S, count=0)
+    L += ["end %d" % (8 * S)]
+    return sorted_directives(L)
+
+
+@scenario("failcount-keyon-relatches", """
+Spec 6.6 and 7.1. The failed-start release latches at 95; a key-off -> key-on
+clears it (7.1), and B5 still reads 95, because only a sleep clears the VCM's
+count. "After a key-on with no sleep, the first reading of 90 or more releases
+again."
+
+EXPECT: latch fail_count at the first 0x5A0 of 95 (3.0 s); the key reads off
+from 4.0 s and on again from 5.0 s; at the key-on the latch clears, and the
+first 0x5A0 after it (still 95, at 5.1 s) latches fail_count again. In between
+the device may go live and answer: the gate needs a fresh 0x5A0, not a low one,
+and 6.6 releases at the first reading after the key-on. On a02d5181 it goes
+live at 5.0 s and answers 5 frames before the 5.1 s reading.
+""", autokey=False)
+def s_failcount_keyon():
+    L = ["mode 0 3 500"]
+    L += cmd_train(1 * S, 8 * S, 20 * MS)
+    L += failcount_train(1 * S, 3 * S, count=10)
+    L += failcount_train(3 * S, 8 * S, count=95)
+    L += key_train(1 * S, 4 * S, on=True)
+    L += key_train(4 * S, 5 * S, on=False)
+    L += key_train(5 * S, 8 * S, on=True)
+    L += ["end %d" % (9 * S)]
     return sorted_directives(L)
 
 
@@ -2287,7 +2384,9 @@ BACKGROUND = (
     (0x411, 50 * MS,  lambda t: soc(t, 5000)),       # ~20 Hz measured
     (0x617, 250 * MS, lambda t: fault(t, 0xC8)),     # 4 Hz measured
     (0x639, 50 * MS,  lambda t: shift(t, 2)),        # 100 Hz; 20 Hz keeps
-)                                                    # traces small
+                                                     # traces small
+    (0x5A0, FAILCOUNT_PERIOD, lambda t: failcount(t, 0)),   # 10 Hz measured
+)
 
 
 def add_autobms(lines):
@@ -2415,18 +2514,19 @@ def main():
                 fh.write("# KEY: this scenario builds its own 0x592 traffic.\n#\n")
             if autobms:
                 fh.write("# BACKGROUND: healthy 0x440 (closed), 0x411"
-                         " (50.00%), 0x617 (no fault) and\n"
-                         "# 0x639 (position 2) trains spanning the whole"
-                         " scenario were injected\n"
-                         "# automatically, EXCEPT any of those IDs that appear"
-                         " below -- a scenario\n"
-                         "# that drives a signal owns it. All four gate going"
-                         " live (spec 6.2, spec 7\n"
-                         "# conditions 2-4). Nothing below asserts on the"
-                         " injected ones.\n#\n")
+                         " (50.00%), 0x617 (no fault),\n"
+                         "# 0x639 (position 2) and 0x5A0 (failed-start count 0)"
+                         " trains spanning the\n"
+                         "# whole scenario were injected"
+                         " automatically, EXCEPT any of those IDs that\n"
+                         "# appear below -- a scenario"
+                         " that drives a signal owns it. All five gate\n"
+                         "# going live (spec 6.2, spec 7 conditions 2-4"
+                         " and 11). Nothing below\n"
+                         "# asserts on the injected ones.\n#\n")
             else:
                 fh.write("# BACKGROUND: this scenario builds its own"
-                         " 0x440/0x411/0x617/0x639 traffic.\n#\n")
+                         " 0x440/0x411/0x617/0x639/0x5A0 traffic.\n#\n")
             for ln in lines:
                 fh.write(ln + "\n")
         print("wrote %-40s %5d lines" % (path, len(lines)))
@@ -2436,7 +2536,8 @@ def main():
 # Spec 12.4: the whole-bus dropout row, and 0x617's own freshness window.
 # ---------------------------------------------------------------------------
 
-def _dropout(gap_us, fault_lead_us, fault_resume_us):
+def _dropout(gap_us, fault_lead_us, fault_resume_us, fc_lead_us=0,
+             fc_resume_us=0):
     """Every signal stops for `gap_us` at t = 3 s, then all resume.
 
     The two `fault_*` arguments place 0x617's PHASE either side of the gap,
@@ -2475,6 +2576,16 @@ def _dropout(gap_us, fault_lead_us, fault_resume_us):
     L += periodic(T2, END, 250 * MS, lambda t: fault(t, 0xC8),
                   phase=fault_resume_us)
 
+    # 0x5A0 (spec 6.6, trip 5 since Q96) is placed the same way, by its own two
+    # arguments: its last pre-gap frame fc_lead_us before the stop, its first
+    # fc_resume_us after the return. 0 and 0 is its kindest phase, which keeps
+    # the 0x617 scenarios measuring 0x617's phase alone.
+    t = T - fc_lead_us
+    while t >= 1 * S:
+        L.append(failcount(t))
+        t -= FAILCOUNT_PERIOD
+    L += failcount_train(T2, END, phase=fc_resume_us)
+
     L += ["end %d" % (END + 1 * S)]
     return sorted_directives(L)
 
@@ -2509,9 +2620,14 @@ window 0x617 is genuinely stale with a live bus to prove it.
 margin rather than slack: spec 7 puts the ride-through bound at 0x051's own
 0.5 s window, so this is meant to be tight. If a future change moves either
 number this scenario is the one that should fail.
+
+Since Q98 (user, 2026-12-15) the row says "whatever 0x617's and 0x5A0's phases",
+so 0x5A0 is at its worst phase here too (95 ms at each end, as in
+bus-dropout-450-failcount-worst-phase, which varies 0x5A0 alone).
 """, autokey=False, autobms=False)
 def s_bus_dropout_450_worst():
-    return _dropout(450 * MS, 240 * MS, 240 * MS)
+    return _dropout(450 * MS, 240 * MS, 240 * MS, fc_lead_us=95 * MS,
+                    fc_resume_us=95 * MS)
 
 
 @scenario("bus-dropout-600-reports-link", """
@@ -2524,9 +2640,33 @@ hide a real bus loss, it is there so the device blames the right thing. 0x617's
 total absence here is ~1080 ms, so it IS stale by its own window -- and trip 2
 must still win, because 0x051 expired first and a link that has gone down is
 the honest report.
+
+0x5A0 (trip 5 since Q96) is at its worst phase too, 95 ms at each end, ~790 ms
+absent: inside its 1.0 s window (Q98), and the row's "not a stale 0x5A0" holds
+either way, because trip 2 must win.
 """, autokey=False, autobms=False)
 def s_bus_dropout_600_link():
-    return _dropout(600 * MS, 240 * MS, 240 * MS)
+    return _dropout(600 * MS, 240 * MS, 240 * MS, fc_lead_us=95 * MS,
+                    fc_resume_us=95 * MS)
+
+
+@scenario("bus-dropout-450-failcount-worst-phase", """
+The 450 ms whole-bus dropout with 0x617 at its kindest phase and 0x5A0 (spec
+6.6, trip 5 since Q96, user, 2026-12-15) against us at BOTH ends: its last frame
+95 ms before the stop, its first 95 ms after the return. 0x5A0 runs at 10 Hz on
+the truck (worst gap 115.9 ms in the 2026-12-15 witness capture), so ~95 ms is a
+phase the truck presents. Total absence ~640 ms, and 0x051 comes back 450 ms
+after the stop, inside its own window.
+
+EXPECT: no abort. The 12.4 dropout row: "~0.45 s rides through with no abort
+whatever 0x617's and 0x5A0's phases" (user, 2026-12-15, Q98). On a 0.5 s window
+this phase latched trip 5 on 0x5A0 (the first 0x051 after the return comes after
+its window expired, so the evidence rule holds); Q98 gave 0x5A0 0x617's 1.0 s
+window for exactly that, and 640 ms is inside it. If 0x5A0's window ever goes
+back to 0.5 s, this is the scenario that fails.
+""", autokey=False, autobms=False)
+def s_bus_dropout_450_failcount_worst():
+    return _dropout(450 * MS, 0, 0, fc_lead_us=95 * MS, fc_resume_us=95 * MS)
 
 
 # ---------------------------------------------------------------------------
@@ -2657,7 +2797,8 @@ def _at_truck_rate(t0, t1, cmd_period=10 * MS):
     L += periodic(t0, t1, 100 * MS, fb, phase=23 * MS)
     L += periodic(t0, t1, 100 * MS, lambda t: gene(t, 0), phase=29 * MS)
     L += periodic(t0, t1, 100 * MS, lambda t: key(t, True), phase=31 * MS)
-    # Everything above is ~250 fps. Fill to ~2250.
+    L += failcount_train(t0, t1, phase=37 * MS)    # 0x5A0, 10 Hz (spec 6.6)
+    # Everything above is ~260 fps. Fill to ~2250.
     L += periodic(t0, t1, 500, filler, phase=211)
     return L
 

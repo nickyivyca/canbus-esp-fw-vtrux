@@ -2,7 +2,7 @@
 """Harness test for autopassive_check.py (gen-inhibit tester, 2026-12-10).
 
 Made-up autoarm_boot_to_live records, each with a witness log of diag pages encoded by the
-diag DBC's layout (schema 11), in this run's scratch folder; decoded through gi_diag from git
+diag DBC's layout (schema 12 since Q96, 2026-12-15; 11 before), in this run's scratch folder; decoded through gi_diag from git
 as on the bench. A good cycle passes; each planted fault fails its rule (or voids the cycle);
 the whole verdict and the exit codes follow the cycles; refusals.
 
@@ -32,7 +32,7 @@ def check(name, ok, detail=""):
         FAILS.append(name)
 
 
-def p7f1(mode=4, flags=0x0A, schema=11):
+def p7f1(mode=4, flags=0x0A, schema=12):
     return bytes([schema, 0, mode, flags, 0, 0]) + struct.pack("<H", 5000)
 
 
@@ -40,7 +40,7 @@ def p7f2():
     return struct.pack("<I", 0) + bytes([0, 0, 0, 0])
 
 
-def p7f3(sha=SHA, schema=11, swap=False):
+def p7f3(sha=SHA, schema=12, swap=False):
     """diag_build_id as the DBC packs it: hash byte 0 most significant, sent little-endian
     (swap: the hash's bytes sent in order, which decodes to them reversed)."""
     bid = bytes.fromhex(sha[:8]) if swap else struct.pack("<I", int(sha[:8], 16))

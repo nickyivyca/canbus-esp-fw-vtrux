@@ -439,12 +439,30 @@ def test_suites(settings, shas):
     check("bench: a forceinh group on wican_forceinh, before rxq, its first check the OTA group's forceinh step",
           SG.WICAN_BUILDS.get("wican_forceinh") == "forceinh" and len(fgrp) == 1
           and fgrp[0].image[0] == "wican_forceinh" and "rxq" in gnames
-          and gnames.index("forceinh") < gnames.index("rxq") and len(fchk) == 2
+          and gnames.index("forceinh") < gnames.index("rxq") and len(fchk) == 3
           and fchk[0].argv[-1] == "forceinh" and "B19_present_forceinh.txt" in fchk[0].outputs,
           (gnames, fgrp and (fgrp[0].image, [(c.id, c.argv, c.outputs) for c in fchk])))
     # FORCEreplay (spec 12.4 "force-inhibit", bench half; gen-inhibit/main 5943d7f6, 2026-12-13): the second
     # check, on the board the forceinh step left, judged on the judge file's verdict, not the exit alone
-    fr = fchk[1] if len(fchk) == 2 else None
+    fr = fchk[1] if len(fchk) == 3 else None
+    # FCforce (spec 12.4 "failed-start count", its force-inhibit clause; Q96, 2026-12-15): the third check,
+    # baseline_b_hand.sh's FCforce step on the forceinh image, judged as B20 is (interlock_judged)
+    fc = fchk[2] if len(fchk) == 3 else None
+    check("bench: FCforce is forceinh's third check, baseline_b_hand.sh FCforce on wican_forceinh, its run file "
+          "declared, judged by interlock_judged",
+          fc is not None and fc.id == "FCforce" and fc.argv[1].endswith("/baseline_b_hand.sh")
+          and fc.argv[-1] == "FCforce" and "forceinh" in fc.env.get("GI_PW_IMAGE", "")
+          and "FCforce_interlock_bench_run.txt" in fc.outputs and fc.cls == "wallclock"
+          and getattr(fc.judge, "__qualname__", "").startswith("interlock_judged"),
+          fc and (fc.id, fc.argv, fc.outputs, getattr(fc.judge, "__qualname__", None)))
+    man = [g for g in bench.groups if g.name == "man_app"]
+    fcm = [c for c in man[0].checks if c.id == "FC"] if man else []
+    b20 = [c for c in man[0].checks if c.id == "B20"] if man else []
+    check("bench: FC in man_app, baseline_b_hand.sh FC on B20's image, its run file declared, judged by interlock_judged",
+          len(fcm) == 1 and len(b20) == 1 and fcm[0].argv[-1] == "FC" and "FC_interlock_bench_run.txt" in fcm[0].outputs
+          and fcm[0].env.get("GI_PW_IMAGE") == b20[0].env.get("GI_PW_IMAGE")
+          and getattr(fcm[0].judge, "__qualname__", "").startswith("interlock_judged"),
+          fcm and (fcm[0].argv, fcm[0].outputs))
     check("bench: FORCEreplay is forceinh's second check, the OTA group's forcereplay step on wican_forceinh, "
           "judged by force_replay_judged, wall-clock, its two text files declared",
           fr is not None and fr.id == "FORCEreplay" and fr.argv[1].endswith("/baseline_b_otagroup.sh")

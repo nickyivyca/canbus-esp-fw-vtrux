@@ -13,7 +13,8 @@
  *     reads as the hash's first four bytes in order;
  *   - spec 10: the schema states itself in 0x7F3 B6 (diag_schema_ver_build): 8
  *     until 2026-11-23, 9 since stage (b) batch 2, 11 since the gate review fix
- *     batch, 2026-12-08 (DIAG_SCHEMA below; schema 10 was in no build);
+ *     batch, 2026-12-08 (schema 10 was in no build), 12 since Q96, 2026-12-15
+ *     (DIAG_SCHEMA below);
  *   - spec 10, schema 9: B4-B5, diag_fw_ver16 through schema 8, are reserved and
  *     sent 0 (the "reserved" result);
  *   - spec 11 / 12.4: the page's elf_sha256 is the image hash, and its first four
@@ -32,8 +33,9 @@
 #include "can.h"
 #include "spec_layer.h"
 
-/* The schema the DBC at gen-inhibit/main 2e113ec7 states (DiagSchemaVersion 11). */
-#define DIAG_SCHEMA 11
+/* The schema the DBC at gen-inhibit/main b70a3ee5 states (DiagSchemaVersion 12; Q96,
+ * 2026-12-15: three appended values, no field moved). */
+#define DIAG_SCHEMA 12
 
 #include <stdbool.h>
 #include <stdio.h>

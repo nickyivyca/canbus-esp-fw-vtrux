@@ -53,14 +53,18 @@
  *                  (the page still reads 0 after the worker runs 300 ms).
  *   fi_trip4       "a miss still stands down" (12.4 row, user, 2026-12-13, ef07d179): force
  *                  on, live through shift 4, then GENE_RotSpd 1000 rpm: trip 4 latches
- *                  0.3 s to 0.3 s + two rounds (321 ms) after the first such 0x054, live
+ *                  0.3 s to 0.3 s + two rounds (324 ms) after the first such 0x054, live
  *                  ends, no device 0x051 after,
  *                  0x7F8 diag_abort_reason 5.
  *   fi_trip1       the same with 0x617 B7 = 0xCA: trip 1 latches, live ends, no device 0x051
  *                  after, 0x7F8 diag_abort_reason 2.
  *   fi_passive_trip4 the PASSIVE case of a miss (b91e4a22, user, 2026-12-13): force on,
  *                  would-be live through shift 4 (would_tx rising), then GENE_RotSpd 1000 rpm:
- *                  trip 4 latches 300-321 ms after, and would_tx stops at the latch.
+ *                  trip 4 latches 300-324 ms after, and would_tx stops at the latch.
+ *   fi_failcount   spec 6.6, "Force-inhibit (6.5) does not stop this release" (12.4 row
+ *                  "failed-start count", Q96): force on, live through 1 s of shift 4 held by
+ *                  force (setup), then 0x5A0 B5 90: fail_count latches at once (by the end of
+ *                  that round), live ends, no device 0x051 after, 0x7F1 disable_reason 3.
  * The plain build:
  *   fi_absent      the page has no force_inhibit key, at boot and live in INHIBIT.
  *
@@ -158,6 +162,10 @@ static const uint8_t VCM[6]    = { 0x08, 0x00, 0x80, 0xFF, 0x7F, 0x00 };
 #define SOC_LOW     2000           /* 20.00 %, under spec 6.2's 21.00 % */
 
 static uint8_t g_ctr;
+/* 0x5A0 B5, the VCM's failed-start count, sent every round (spec 6.6, gate condition 11;
+ * Q96). No DBC entry: the truck's own bytes outside M, 00 00 00 03 00 <B5> 00 00 (witness
+ * capture, 2026-12-15). 0 unless a case sets it. */
+static uint8_t g_fcount;
 
 static void feed(uint32_t id, const uint8_t *d, uint8_t dlc, int64_t us)
 {
@@ -174,6 +182,7 @@ static void round_ex(bool key, int shift, int soc, uint8_t flt_b7, int rpm)
     uint8_t k[8] = { key ? 0x10 : 0x00 };
     uint8_t s[8] = { (uint8_t)((soc >> 6) & 0xFF), (uint8_t)((soc & 0x3F) << 2) };
     uint8_t sh[8] = { 0, 0, 0, 0, 0, 0, (uint8_t)(shift << 4) };
+    uint8_t fc[8] = { 0, 0, 0, 0x03, 0, g_fcount, 0, 0 };
     uint8_t f[8];
     uint8_t cmd[6];
     memcpy(f, FLT, sizeof f);
@@ -183,6 +192,7 @@ static void round_ex(bool key, int shift, int soc, uint8_t flt_b7, int rpm)
     feed(0x411, s, 8, us);
     feed(0x617, f, 8, us);
     feed(0x639, sh, 8, us);
+    feed(0x5A0, fc, 8, us);
     if (rpm >= 0)
     {
         const unsigned raw = (unsigned)(rpm + 32767);
@@ -554,9 +564,10 @@ static void fi_passive_case(const char *cs, bool with_force)
  * fault), the schema doc's table. Trip 4 is debounced: not before 0.3 s of >= 300 rpm, and
  * by 0.3 s plus two host rounds (the gen-inhibit reviewer, 2026-12-13: the core evaluates on
  * every frame, so the latch comes at the first frame after 0.3 s, read on the page at the end
- * of that round; a round with 0x054 is 7 frames of 1.5 ms, 10.5 ms, so 321 ms). */
+ * of that round; a round with 0x054 was 7 frames of 1.5 ms, 10.5 ms, so 321 ms; since 0x5A0
+ * joined the round (spec 6.6, Q96, 2026-12-15) it is 8 frames, 12 ms, so 324 ms). */
 #define TRIP4_RPM      1000
-#define ROUND_054_US   (7 * 1500)
+#define ROUND_054_US   (8 * 1500)
 #define TRIP4_HOLD_US  (300 * MS)
 #define TRIP4_LATE_US  (TRIP4_HOLD_US + 2 * ROUND_054_US)
 
@@ -675,6 +686,53 @@ static void fi_trip_case(const char *cs, int trip)
     teardown();
 }
 
+/* Spec 6.6 (Q96, user, 2026-12-15): "Force-inhibit (6.5) does not stop this release." Force on,
+ * live in INHIBIT through 1 s of shift 4 held by force (setup, as fi_trip_case), then 0x5A0 B5
+ * 90 from the next round on. "One reading releases, with no debounce": the page must read
+ * disable_reason fail_count, disabled, not live, at the end of the first round that carried
+ * 90 (6.4: the live flag clears where the release latches). The device's 0x051 stops after
+ * that read, and the last 0x7F1 reads disable_reason 3 (diag schema 12). */
+static void fi_failcount(const char *cs)
+{
+    char d[300];
+    setup();
+    if (force(cs, true) && arm_live(cs, GEN_INHIBIT_INHIBIT))
+    {
+        stretch_t s = stretch(1000 * MS, true, SHIFT_M, SOC_OK);
+        if (s.m_mode || s.live != s.reads || s.reads == 0)
+        {
+            snprintf(d, sizeof d, "force did not hold the inhibit live through shift 4 (m_mode on %d, live on %d of "
+                     "%d reads)", s.m_mode, s.live, s.reads);
+            result(cs, "setup", "VOID", d);
+            teardown();
+            return;
+        }
+        g_fcount = 90;
+        round_of(true, SHIFT_M, SOC_OK);
+        const int64_t t_first = ft_now();
+        const char *p = page();
+        snprintf(d, sizeof d, "force on, shift 4, then one round with 0x5A0 B5 90: disable_reason \"%s\", disabled "
+                 "%d, live %d at the end of that round (want fail_count, 1, 0)", reason(p), is_disabled(p), is_live(p));
+        judge(cs, "releases_at_once", !strcmp(reason(p), "fail_count") && is_disabled(p) && !is_live(p), d);
+        stretch_t a = stretch(1500 * MS, true, SHIFT_M, SOC_OK);
+        p = page();
+        const int after = wire_051_between(t_first, a.t1 + 1);
+        snprintf(d, sizeof d, "1.5 s more of shift 4 and B5 90: disable_reason \"%s\", live on %d of %d reads, device "
+                 "0x051 after the release %d (want fail_count, 0, 0)", reason(p), a.live, a.reads, after);
+        judge(cs, "stays_released", !strcmp(reason(p), "fail_count") && a.live == 0 && after == 0, d);
+        uint8_t b[8];
+        if (!last_7f1(t_first, a.t1 + 1, b))
+            result(cs, "diag", "VOID", "no 0x7F1 from the device after the release");
+        else
+        {
+            snprintf(d, sizeof d, "last 0x7F1 after the release: flags 0x%02x, disable_reason %d (want bit0 disabled "
+                     "set, bit5 live clear, 3)", b[3], b[4]);
+            judge(cs, "diag", (b[3] & 0x01) && !(b[3] & 0x20) && b[4] == 3, d);
+        }
+    }
+    teardown();
+}
+
 static void fi_trip4(const char *cs) { fi_trip_case(cs, 4); }
 static void fi_trip1(const char *cs) { fi_trip_case(cs, 1); }
 
@@ -716,6 +774,7 @@ static const case_t CASES[] = {
     { "fi_trip4", fi_trip4 },
     { "fi_trip1", fi_trip1 },
     { "fi_passive_trip4", fi_passive_trip4 },
+    { "fi_failcount", fi_failcount },
 #else
     { "fi_absent", fi_absent },
 #endif

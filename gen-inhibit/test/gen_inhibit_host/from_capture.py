@@ -57,7 +57,13 @@ KEY = 0x592
 # scenario file generated before this date needs regenerating rather than
 # reusing.
 CONTACTOR = 0x440
-RELEVANT = (CMD, RPM, FB, SOC, SHIFT, FAULT, KEY, CONTACTOR)
+# Spec 6.6 (Q96, user, 2026-12-15). 0x5A0 B5 is the VCM's failed-start count;
+# gate condition 11 needs it fresh and trip 5 ends a live inhibit when it stops,
+# so a replay built without it never goes live. The truck's powertrain bus
+# carries it at 10 Hz. Every replay generated before this date needs
+# regenerating.
+FAILCOUNT = 0x5A0
+RELEVANT = (CMD, RPM, FB, SOC, SHIFT, FAULT, KEY, CONTACTOR, FAILCOUNT)
 
 
 def load_parser(given):
