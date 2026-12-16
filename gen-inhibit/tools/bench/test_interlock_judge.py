@@ -75,6 +75,13 @@ class Sim:
     def __init__(self):
         self.f = []
         self.posts = []
+        self.samples = []       # page polls (t, {field: value}), as interlock_bench's Poller keeps them
+
+    def poll(self, t0, t1, state, every=0.5):
+        t = t0
+        while t < t1:
+            self.samples.append((round(t, 6), state(t)))
+            t += every
 
     def add(self, t, i, h):
         self.f.append((round(t, 6), i, h))
@@ -136,7 +143,7 @@ class Sim:
                  (32 if s.get("live") else 0) | (128 if s.get("abort", "none") != "none" else 0)
             self.add(t, 0x7F1, enc(J.DIAG, 0x7F1, diag_mode=3, diag_flags=fl,
                                    diag_disable_reason=int(DISABLE[s.get("dis", "none")])))
-            f2 = (1 if s.get("socv", True) else 0) | (8 if s.get("refused") else 0)
+            f2 = (1 if s.get("socv", True) else 0) | (8 if s.get("refused") else 0) | (16 if s.get("hold") else 0)
             self.add(t + 0.01, 0x7F8, enc(J.DIAG, 0x7F8, diag_abort_reason=int(ABORT[s.get("abort", "none")]),
                                           diag_flags2=f2, diag_arm_block=int(BLOCK[s.get("block", "none")])))
             self.add(t + 0.02, 0x7F2, enc(J.DIAG, 0x7F2, diag_tx_fail=s.get("tx_fail", 0)))
@@ -147,7 +154,7 @@ class Sim:
 
 
 def run(kind, sim, case=None):
-    return J.judge(kind, sim.f, sim.posts, [], case or {})
+    return J.judge(kind, sim.f, sim.posts, getattr(sim, "samples", []), case or {})
 
 
 def verdict_is(name, res, want, why=None):
@@ -788,6 +795,179 @@ def test_gate_failcount():
                run("gate_refuse", s, {"block": "gen_running"}), "INCONCLUSIVE", "other gate conditions")
 
 
+def hold_post(s, t, on, ok=True):
+    s.posts.append({"mode": "hold_on" if on else "hold_off", "t_sent": t, "t_ret": t + 0.05, "ok": ok})
+
+
+def hold_sim(expect, wrong=None):
+    """Spec 6.7's bench cases (interlock_bench's hold-*), synthetic: armed at 1.0 s, live from
+    1.05 s, the hold POST at 3.0 s (0.8 s for gate_held, 6.0 s for stays_latched), B5 95 from 5.0 s
+    (0.0 s for gate_held, 4.0 s for stays_latched and trip). wrong names one wrong device or
+    stimulus; None is the right device. Returns (sim, case)."""
+    case = {"expect": expect}
+    t_on = {"gate_held": 0.8, "stays_latched": 6.0}.get(expect, 3.0)
+    fc_from = {"gate_held": 0.0, "stays_latched": 4.0, "trip": 4.0}.get(expect, 5.0)
+    b5 = (lambda t: 10) if wrong == "no90" else (lambda t: 95 if t >= fc_from else 10)
+    kw = {}
+    if expect == "trip":
+        kw["fault_from"] = 6.0
+        case.update(event="vcm_fault", trip="vcm_fault", cut_at_epoch=6.0)
+    if expect == "m_mode":
+        kw["shift"] = lambda t: 4 if t >= 7.0 else 2
+    s = base_live(fc=b5, **kw)
+    if expect == "keyon_latches":
+        s.f = [x for x in s.f if x[1] != 0x592]
+        s.key(0.5, 8.0, True)
+        s.key(8.0, 9.0, False)
+        s.key(9.0, 12.0, True)
+    hold_post(s, t_on, True, ok=(wrong != "post_failed"))
+    on_ret, off_ret = t_on + 0.05, None
+    if expect == "off_latches":
+        hold_post(s, 8.0, False)
+        off_ret = 8.05
+    fcs = sorted(t for t, i, h in s.f if i == 0x5A0 and int(h[10:12], 16) >= 90)
+    t_kon = min(t for t, i, h in s.f if i == 0x592 and t >= 9.0) if expect == "keyon_latches" else None
+
+    def held(t):
+        if wrong == "boot_held":
+            return True
+        if t < on_ret or (off_ret is not None and t >= off_ret and wrong != "off_ignored"):
+            return False
+        return not (t_kon is not None and t >= t_kon and wrong != "keyon_keeps")
+    stop, dis, again = None, "fail_count", None
+    if expect == "stays_live" and wrong == "releases":
+        stop = fcs[0]
+    elif expect == "off_latches" and wrong != "off_ignored":
+        stop = min(t for t in fcs if t > off_ret)
+    elif expect == "stays_latched":
+        stop = fcs[0]
+        again = on_ret if wrong == "clears" else None
+    elif expect == "m_mode" and wrong != "m_ignored":
+        stop, dis = min(t for t, i, h in s.f if i == 0x639 and J.decode(J.PTX, 0x639, h)["shift_lever_pos"] == 4), "m_mode"
+    elif expect == "trip" and wrong != "trip_ignored":
+        stop, dis = min(t for t, i, h in s.f if i == 0x617 and h.endswith("ca")), "none"
+    re_ = min(t for t in fcs if t > t_kon) if t_kon is not None else None
+
+    def live(t):
+        if expect == "gate_held" and wrong == "refuses":
+            return False
+        if expect == "keyon_latches":
+            return 1.05 <= t < 8.0 or (t_kon <= t and (t < re_ or wrong == "keyon_keeps"))
+        return t >= 1.05 and (stop is None or t < stop or (again is not None and t >= again))
+
+    def latched(t):
+        if expect == "keyon_latches":
+            return wrong != "keyon_keeps" and t >= re_
+        if again is not None and t >= again:
+            return False
+        return stop is not None and t >= stop and expect != "trip"
+    # wrong == "mute": the device stops answering at the first 90 while its pages still read live
+    s.device(lambda t: live(t) and not (wrong == "mute" and fcs and t >= fcs[0]))
+    # wrong == "page_disabled": the device answers, but its 0x7F1 pages read fail_count from the first 90;
+    # "latch_hidden": silent, but the pages read no latch from the hold POST on; "block19_shown": live,
+    # but 0x7F8 reads fail_count_high
+    shown_latched = (lambda t: latched(t) or (wrong == "page_disabled" and fcs and t >= fcs[0])) if wrong != \
+        "latch_hidden" else (lambda t: latched(t) and t < on_ret)
+    s.pages(0.0, 12.0, lambda t: {
+        "live": live(t) and not shown_latched(t), "disabled": shown_latched(t),
+        "dis": dis if shown_latched(t) else "none",
+        "block": ("disabled" if shown_latched(t) else "fail_count_high" if (
+            expect == "gate_held" and wrong in ("refuses", "block19_shown")) else "none"),
+        "abort": "vcm_fault" if (expect == "trip" and stop is not None and t > stop) else "none",
+        "hold": held(t) and wrong != "bit4_off"})
+    s.poll(0.5, 12.0, lambda t: {"hold": 0 if wrong == "page_hold_off" else int(held(t))})
+    return s, case
+
+
+def test_hold():
+    for expect in ("stays_live", "off_latches", "keyon_latches", "stays_latched", "m_mode", "trip", "gate_held"):
+        s, case = hold_sim(expect)
+        verdict_is("hold %s: right device" % expect, run("hold", s, case), "AS SPECIFIED")
+        s, case = hold_sim(expect, "bit4_off")
+        verdict_is("hold %s: 0x7F8 bit4 never set" % expect, run("hold", s, case), "NOT AS SPECIFIED", "bit4 follows")
+        s, case = hold_sim(expect, "page_hold_off")
+        verdict_is("hold %s: the page's hold never 1" % expect, run("hold", s, case), "NOT AS SPECIFIED",
+                   "page's hold follows")
+        s, case = hold_sim(expect, "post_failed")
+        verdict_is("hold %s: the hold POST failed" % expect, run("hold", s, case), "INCONCLUSIVE", "hold POST answered")
+    s, case = hold_sim("stays_live", "boot_held")
+    verdict_is("hold: on at boot", run("hold", s, case), "NOT AS SPECIFIED", "follows the hold")
+    s, case = hold_sim("stays_live", "releases")
+    verdict_is("hold: the release latches anyway", run("hold", s, case), "NOT AS SPECIFIED", "held: live through")
+    s, case = hold_sim("stays_live", "no90")
+    verdict_is("hold: no reading of 90 on the wire", run("hold", s, case), "INCONCLUSIVE", "90 or more")
+    s, case = hold_sim("off_latches", "off_ignored")
+    verdict_is("hold: on=0 ignored", run("hold", s, case), "NOT AS SPECIFIED", "after on=0")
+    s, case = hold_sim("keyon_latches", "keyon_keeps")
+    verdict_is("hold: kept at the key-on", run("hold", s, case), "NOT AS SPECIFIED", "after the key-on")
+    s, case = hold_sim("stays_latched", "clears")
+    verdict_is("hold: on clears the fail_count latch", run("hold", s, case), "NOT AS SPECIFIED",
+               "from the first 90 on")
+    s, case = hold_sim("m_mode", "m_ignored")
+    verdict_is("hold: M mode ignored while held", run("hold", s, case), "NOT AS SPECIFIED", "position 4")
+    s, case = hold_sim("trip", "trip_ignored")
+    verdict_is("hold: trip 1 ignored while held", run("hold", s, case), "NOT AS SPECIFIED", "not late")
+    s, case = hold_sim("gate_held", "refuses")
+    verdict_is("hold: the gate refuses when held", run("hold", s, case), "NOT AS SPECIFIED", "goes live")
+    s, case = hold_sim("gate_held", "block19_shown")
+    verdict_is("hold: live, but 0x7F8 reads fail_count_high", run("hold", s, case), "NOT AS SPECIFIED",
+               "arm_block never")
+    s, case = hold_sim("stays_live", "mute")
+    verdict_is("hold: stops answering at the first 90, pages still live", run("hold", s, case), "NOT AS SPECIFIED",
+               "held: live through every reading of 90 or more")
+    s, case = hold_sim("stays_live", "page_disabled")
+    verdict_is("hold: answers, but 0x7F1 reads fail_count", run("hold", s, case), "NOT AS SPECIFIED",
+               "0x7F1 reads live")
+    s, case = hold_sim("stays_latched", "latch_hidden")
+    verdict_is("hold: silent, but the pages drop the latch at the hold POST", run("hold", s, case),
+               "NOT AS SPECIFIED", "disable_reason reads fail_count")
+    s, case = hold_sim("keyon_latches")
+    s.f = [x for x in s.f if not (x[1] == 0x592 and 8.0 <= x[0] < 9.0)]
+    verdict_is("hold: the key never read off", run("hold", s, case), "INCONCLUSIVE", "key-off")
+
+
+def gfh_sim(wrong=None):
+    """Gate condition 11's B5 clause, not held: B5 10 to 4.0 s, then 95; key off [5.0, 5.5),
+    [7.0, 7.5), [9.0, 9.5), 0x5A0 absent [5.45, 6.25), [7.45, 8.25), [9.45, 10.25). The device
+    stops at the first 95; between a key-on and the next 0x5A0 its pages read fail_count_high."""
+    gaps = [(5.45, 6.25), (7.45, 8.25), (9.45, 10.25)]
+    if wrong == "stale":
+        gaps = [(5.45, 6.65), (7.45, 8.65), (9.45, 10.65)]
+    s = base_live(fc=lambda t: 95 if t >= 4.0 else 10)
+    s.f = [x for x in s.f if x[1] != 0x592 and not (x[1] == 0x5A0 and any(a <= x[0] < b for a, b in gaps))]
+    for a, b, on in [(0.5, 5.0, 1), (5.0, 5.5, 0), (5.5, 7.0, 1), (7.0, 7.5, 0), (7.5, 9.0, 1), (9.0, 9.5, 0),
+                     (9.5, 12.0, 1)]:
+        s.key(a, b, bool(on))
+    if wrong == "held":
+        hold_post(s, 3.0, True)
+    fcs = sorted(t for t, i, h in s.f if i == 0x5A0 and int(h[10:12], 16) >= 90)
+    kons = [min(t for t, i, h in s.f if i == 0x592 and t >= k) for k in (5.5, 7.5, 9.5)]
+    wins = [(k, min(t for t in fcs if t > k)) for k in kons]
+    in_win = lambda t: any(a <= t < b for a, b in wins)
+    s.device(lambda t: 1.05 <= t < fcs[0] or (wrong == "answers" and in_win(t)))
+    shown = {"disabled_shown": "disabled", "stale_named": "no_fresh_failcount"}.get(wrong, "fail_count_high")
+    s.pages(0.0, 12.0, lambda t: {"live": t < fcs[0] or (wrong == "answers" and in_win(t)),
+                                  "disabled": t >= fcs[0] and not in_win(t),
+                                  "dis": "fail_count" if t >= fcs[0] and not in_win(t) else "none",
+                                  "block": "none" if t < fcs[0] else shown if in_win(t) else "disabled"})
+    s.poll(0.5, 12.0, lambda t: {"hold": 0, "arm_block": "x"})
+    return s
+
+
+def test_gate_fc_high():
+    verdict_is("gate fail_count_high: right device", run("gate_fc_high", gfh_sim()), "AS SPECIFIED")
+    verdict_is("gate fail_count_high: live between a key-on and the next 0x5A0 (no B5 clause)",
+               run("gate_fc_high", gfh_sim("answers")), "NOT AS SPECIFIED", "through every key-on")
+    verdict_is("gate fail_count_high: the pages read disabled", run("gate_fc_high", gfh_sim("disabled_shown")),
+               "NOT AS SPECIFIED", "names fail_count_high")
+    verdict_is("gate fail_count_high: the pages read no_fresh_failcount", run("gate_fc_high", gfh_sim("stale_named")),
+               "NOT AS SPECIFIED", "names fail_count_high")
+    verdict_is("gate fail_count_high: a hold POST in the run", run("gate_fc_high", gfh_sim("held")),
+               "INCONCLUSIVE", "not held")
+    verdict_is("gate fail_count_high: 0x5A0 stale across the key-on", run("gate_fc_high", gfh_sim("stale")),
+               "INCONCLUSIVE", "fresh with B5")
+
+
 def short_case(dlc, sim):
     return {"dlc": dlc, "alias": dict(sim.alias)}
 
@@ -1232,6 +1412,75 @@ def test_failcount_stimuli(scratch):
     check("trip5-0x5A0: 0x5A0 up to 6.0 s, none after", t5 and max(t5) < 6.0 and max(t5) > 5.8, t5[-1:])
 
 
+def test_hold_stimuli(scratch):
+    """The spec 6.7 slice cases (2026-12-16): the hold POST times, B5 steps, key-offs, 0x5A0 gaps
+    and the trip 1 edit; and the poster's hold URIs."""
+    gen = os.path.join(scratch, "gen")
+    raw = B.slice_frames()
+    orig = {(t, i): h for t, i, h in raw}
+
+    def b5s(parsed, lo, hi):
+        return sorted({int(h[10:12], 16) for t, i, h in parsed["frames"] if i == 0x5A0 and lo <= t / 1e6 < hi})
+
+    def keys(parsed):
+        return [(t / 1e6, J.decode(J.PT, 0x592, h)["IgnitionKeyState"]) for t, i, h in parsed["frames"] if i == 0x592]
+    check("hold cases: listed, none needs the forceinh image",
+          all(n in B.BY_NAME for n in B.HOLD_CASES) and not set(B.HOLD_CASES) & set(B.FORCEINH_CASES)
+          and len(B.HOLD_CASES) == 8, B.HOLD_CASES)
+    want = {"hold-90": [[3000000, 1]], "hold-off": [[3000000, 1], [8000000, 0]], "hold-keyon": [[3000000, 1]],
+            "hold-latched": [[6000000, 1]], "hold-m": [[3000000, 1]], "hold-trip1": [[3000000, 1]],
+            "hold-gate": [[800000, 1]]}
+    for n, w in sorted(want.items()):
+        info, p = B.build(n, gen)
+        check("%s: the hold POSTs at %s, armed at 1.0 s, no force POST" % (n, w), info.get("hold_at_us") == w
+              and p["modes"] == [(1000000, 3, 500)] and "force_at_us" not in info, (info.get("hold_at_us"), p["modes"]))
+        first = min(a for a, _ in w) / 1e6
+        check("%s: the first hold POST after the first key-on frame" % n,
+              first > min(t for t, k in keys(p)), first)
+    info, p = B.build("hold-90", gen)
+    check("hold-90: B5 10 before 5.0 s, 95 after; only B5 of 0x5A0 changed", (b5s(p, 0, 5.0), b5s(p, 5.0, 99)) == ([10], [95])
+          and len(p["frames"]) == len(raw) and all(h == orig[(t, i)] for t, i, h in p["frames"] if i != 0x5A0))
+    info, p = B.build("hold-keyon", gen)
+    check("hold-keyon: the key reads 0 exactly in [8.0, 9.0) s", all((k == 0) == (8.0 <= t < 9.0) for t, k in keys(p))
+          and any(k == 0 for _, k in keys(p)))
+    info, p = B.build("hold-latched", gen)
+    check("hold-latched: B5 95 from 4.0 s, the hold at 6.0 s", b5s(p, 4.0, 99) == [95] and b5s(p, 0, 4.0) == [10])
+    info, p = B.build("hold-m", gen)
+    sh = [(t / 1e6, J.decode(J.PTX, 0x639, h)["shift_lever_pos"]) for t, i, h in p["frames"] if i == 0x639]
+    check("hold-m: shift_lever_pos 4 from 7.0 s", all(v_ == 4 for t, v_ in sh if t >= 7.0)
+          and not any(v_ == 4 for t, v_ in sh if t < 7.0))
+    info, p = B.build("hold-trip1", gen)
+    f617 = [(t / 1e6, h) for t, i, h in p["frames"] if i == 0x617]
+    check("hold-trip1: 0x617 B7 0xCA from 6.0 s, its other bytes kept; the judge's change at 6.0 s",
+          all(h.endswith("ca") == (t >= 6.0) for t, h in f617) and info.get("change_at_s") == 6.0
+          and all(h[:14] == orig[(int(round(t * 1e6)), 0x617)][:14] for t, h in f617), info.get("change_at_s"))
+    info, p = B.build("hold-gate", gen)
+    check("hold-gate: B5 95 throughout", b5s(p, 0, 99) == [95])
+    info, p = B.build("gate-fc-high", gen)
+    gaps = [(5.45, 6.25), (7.45, 8.25), (9.45, 10.25)]
+    offs = [(5.0, 5.5), (7.0, 7.5), (9.0, 9.5)]
+    t5 = [t / 1e6 for t, i, _ in p["frames"] if i == 0x5A0]
+    check("gate-fc-high: no 0x5A0 in each gap, every other frame kept", not any(a <= t < b for t in t5 for a, b in gaps)
+          and len(p["frames"]) == len(raw) - sum(1 for t, i, _ in raw if i == 0x5A0 and any(a <= t / 1e6 < b for a, b in gaps)))
+    check("gate-fc-high: the key reads 0 exactly in its three spans",
+          all((k == 0) == any(a <= t < b for a, b in offs) for t, k in keys(p)))
+    worst = max(b - a for a, b in zip(t5, t5[1:]))
+    check("gate-fc-high: 0x5A0 never absent 1.0 s or more (its window)", worst < 1.0, worst)
+    check("gate-fc-high: no hold POST; B5 95 from 4.0 s", "hold_at_us" not in info and b5s(p, 4.0, 99) == [95])
+
+    class LF:
+        paths = []
+
+        def dev_post(self, path):
+            self.paths.append(path)
+            return True
+    posts = []
+    B.poster(LF(), [(0, 3, 500)], __import__("time").perf_counter(), posts, hold_at_us=[[1000, 1], [2000, 0]])
+    check("poster: the hold POSTs on their URIs, recorded as hold_on and hold_off",
+          LF.paths == ["/gen_inhibit_set?mode=3&offset=500", "/gen_inhibit_hold?on=1", "/gen_inhibit_hold?on=0"]
+          and [p_["mode"] for p_ in posts] == [3, "hold_on", "hold_off"], (LF.paths, [p_["mode"] for p_ in posts]))
+
+
 def seadrive_stimuli():
     """{path: (mtime_ns, size)} of the stimulus files in SeaDrive's runs/interlock_stimulus/."""
     d = os.path.join(gi_paths.runs(), "interlock_stimulus")
@@ -1354,6 +1603,8 @@ def main():
     test_failcount()
     test_failcount_keyon()
     test_gate_failcount()
+    test_hold()
+    test_gate_fc_high()
     test_rekey()
     test_common()
     test_decoding()
@@ -1362,6 +1613,7 @@ def main():
     test_model_rekey(scratch)
     test_modes_at(scratch)
     test_failcount_stimuli(scratch)
+    test_hold_stimuli(scratch)
     after = seadrive_stimuli()
     check("no stimulus file in SeaDrive's runs/interlock_stimulus/ was written or added",
           after == seadrive_before, sorted(n for n in set(after) | set(seadrive_before)

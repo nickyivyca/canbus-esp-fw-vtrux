@@ -1725,17 +1725,19 @@ def s_failcount_latch():
 
 
 @scenario("failcount-keyon-relatches", """
-Spec 6.6 and 7.1. The failed-start release latches at 95; a key-off -> key-on
-clears it (7.1), and B5 still reads 95, because only a sleep clears the VCM's
-count. "After a key-on with no sleep, the first reading of 90 or more releases
-again."
+Spec 6.6, 7.1 and 7 gate condition 11. The failed-start release latches at 95;
+a key-off -> key-on clears it (7.1), and B5 still reads 95, because only a sleep
+clears the VCM's count. "After a key-on with no sleep, the first reading of 90
+or more releases again."
 
 EXPECT: latch fail_count at the first 0x5A0 of 95 (3.0 s); the key reads off
 from 4.0 s and on again from 5.0 s; at the key-on the latch clears, and the
 first 0x5A0 after it (still 95, at 5.1 s) latches fail_count again. In between
-the device may go live and answer: the gate needs a fresh 0x5A0, not a low one,
-and 6.6 releases at the first reading after the key-on. On a02d5181 it goes
-live at 5.0 s and answers 5 frames before the 5.1 s reading.
+the device does not go live: since Q104 (user, 2026-12-16) condition 11 also
+needs the latest B5 below 90 unless the hold is on, so the gate refuses with
+fail_count_high (19) until the 5.1 s reading latches 6.6, and no frame is
+answered after the key-on. (On a02d5181, before Q104, it went live at 5.0 s and
+answered 5 frames before the 5.1 s reading.)
 """, autokey=False)
 def s_failcount_keyon():
     L = ["mode 0 3 500"]

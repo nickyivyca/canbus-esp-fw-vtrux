@@ -409,6 +409,11 @@ def pages_between(pages, t0, t1):
     return [(t, d) for t, d in pages if t0 <= t < t1]
 
 
+def is_mode_post(p):
+    """A POST /gen_inhibit_set (its mode an int), not a force or hold request (a string action)."""
+    return isinstance(p.get("mode"), int) and not isinstance(p.get("mode"), bool)
+
+
 def marker_series(c):
     """The spec 6.2 SoC-valid marker, rebuilt from the wire: set by a closed
     0x440, cleared when 0x411 or 0x440 stops being fresh. Returns [(t, raw)]
@@ -466,7 +471,9 @@ def latch_and_flag(c, v, t_latch, reason, t_end):
     A page inside the lag that has not caught up is not judged; every page from
     the first one that has is. Without this, the window [latch + PAGE_LAG_S,
     POST) was ~0.92 s wide in liveflag-mmode against a ~1.24 s page period."""
-    posts = [p["t_ret"] for p in c.posts if p.get("t_ret") is not None and p["t_ret"] > t_latch]
+    # a mode POST only: a force or hold request (a string action) changes no mode (2026-12-16)
+    posts = [p["t_ret"] for p in c.posts if p.get("t_ret") is not None and p["t_ret"] > t_latch
+             and is_mode_post(p)]
     t_stop = min([t_end] + posts)
 
     def caught_up(pages, reads):
@@ -1097,12 +1104,247 @@ def judge_failcount_keyon(c, case, v):
     latch_and_flag(c, v, t_re, "fail_count", t_end)
 
 
+# ------------------------------------------------------------ spec 6.7, the hold
+
+HOLD_BIT = 4            # 0x7F8 diag_flags2 bit4 hold (diag schema 13, spec 6.7)
+HOLD_SETTLE_S = 0.3     # a page poll started this long after a hold change reads the new value
+HOLD_ACTIONS = ("hold_on", "hold_off")   # interlock_bench's poster actions (POST /gen_inhibit_hold)
+
+
+def hold_posts(c):
+    """[(t_sent, t_ret, on, ok)] of the hold requests (spec 6.7), in time order."""
+    out = [(p.get("t_sent", p.get("t_ret")), p.get("t_ret"), p.get("mode") == "hold_on", bool(p.get("ok")))
+           for p in c.posts if p.get("mode") in HOLD_ACTIONS]
+    return sorted(out, key=lambda x: x[0] if x[0] is not None else float("inf"))
+
+
+def key_ons(c, t_from):
+    """[(first key-off frame, first key-on frame after it)] of each key-off -> key-on transition
+    whose key-off starts after t_from (spec 7.1)."""
+    out, off = [], None
+    for t, k in key_series(c):
+        if t < t_from:
+            continue
+        if k == 0 and off is None:
+            off = t
+        elif k != 0 and off is not None:
+            out.append((off, t))
+            off = None
+    return out
+
+
+def live_through(c, v, t0, t1, name):
+    """Check: the device answers VCM 0x051 from t0 to t1 with no gap over 0x051's 0.5 s window,
+    and every 0x7F1 page from t0 + PAGE_LAG_S reads live (bit5), not disabled (bit0)."""
+    ans = c.dev_answering(t0, t1)
+    pts = [t0] + [c.answered(t) for t in ans] + [t1]
+    gap = max(b - a for a, b in zip(pts, pts[1:])) if t1 > t0 else 0.0
+    v.check(name, ans and gap <= CMD_WINDOW_S,
+            "%d device 0x051 answering VCM frames over %.2f s, the longest gap %.3f s" % (len(ans), t1 - t0, gap))
+    pg = pages_between(c.p7f1, t0 + PAGE_LAG_S, t1)
+    bad = [(round(t - t0, 2), disable_name(d)) for t, d in pg if flag(d, 0) or not flag(d, 5)]
+    v.check(name + ": 0x7F1 reads live, not disabled", not bad,
+            "pages not live or disabled at %s" % bad[:5] if bad else "%d pages" % len(pg))
+
+
+def hold_follows(c, v, spans):
+    """The hold's two reports follow it (spec 6.7 "Reporting"; 11): for each span (t0, t1, want),
+    every 0x7F8 page in [t0 + PAGE_LAG_S, t1) has diag_flags2 bit4 == want, and every page poll
+    started in [t0 + HOLD_SETTLE_S, t1 - HOLD_SETTLE_S) reads hold == want. Spans of 3.0 s or
+    more must hold a 0x7F8 page (the pages come about every 1.2 s), and of 1.5 s or more a poll
+    (every 0.5 s)."""
+    bad8, badp, short8, shortp = [], [], [], []
+    for t0, t1, want in spans:
+        pg = pages_between(c.p7f8, t0 + PAGE_LAG_S, t1)
+        bad8 += [(round(t, 2), int(flag(d, HOLD_BIT, "diag_flags2"))) for t, d in pg
+                 if flag(d, HOLD_BIT, "diag_flags2") != bool(want)]
+        if t1 - t0 >= 3.0 and not pg:
+            short8.append((round(t0, 2), round(t1, 2)))
+        sm = [(ts, s) for ts, s in c.samples if s is not None and t0 + HOLD_SETTLE_S <= ts < t1 - HOLD_SETTLE_S]
+        badp += [(round(ts, 2), s.get("hold")) for ts, s in sm if s.get("hold") != int(want)]
+        if t1 - t0 >= 1.5 and not sm:
+            shortp.append((round(t0, 2), round(t1, 2)))
+    v.need("a 0x7F8 page in every hold span of 3.0 s or more", not short8, "none in %s" % short8)
+    v.need("a page poll in every hold span of 1.5 s or more", not shortp, "none in %s" % shortp)
+    v.check("0x7F8 diag_flags2 bit4 follows the hold", not bad8, "wrong at %s" % bad8[:5] if bad8 else "")
+    v.check("the page's hold follows the hold", not badp, "wrong at %s" % badp[:5] if badp else "")
+    v.facts["hold_spans"] = [[r3(a), r3(b), int(w)] for a, b, w in spans]
+
+
+def judge_hold(c, case, v):
+    """Spec 6.7 (Q99 to Q104, user, 2026-12-16), the 12.4 row "hold", bench half. The first hold
+    POST turns it on; case["expect"] says what follows:
+      stays_live     held before the first 0x5A0 B5 of 90 or more: no fail_count latch, the
+                     inhibit stays live through every such reading;
+      off_latches    then on=0: the first reading of 90 or more after it latches fail_count;
+      keyon_latches  then a key-off -> key-on: the hold goes off, and the first reading of 90 or
+                     more after the key-on latches fail_count;
+      stays_latched  fail_count latched before the hold POST: the latch stays;
+      m_mode         held, B5 90 or more, then shift_lever_pos 4: m_mode still latches;
+      trip           held, B5 90 or more, then case["event"]: the trip still latches (judge_event_trip,
+                     with case["trip"] as the name it expects);
+      gate_held      held before the arm, B5 90 or more from before it: the gate passes (condition 11
+                     with B5 90 or more passes when held) and the inhibit goes live.
+    In every case the page's hold and 0x7F8 bit4 read 0 before the hold POST (boot reads hold off)
+    and follow each change (hold_follows)."""
+    fc = failcount_series(c)
+    hp = hold_posts(c)
+    v.need("every hold POST answered", hp and all(p[3] for p in hp),
+           "%d hold POSTs, answered %s" % (len(hp), [p[3] for p in hp]))
+    if not hp:
+        return
+    t_on_s, t_on_r, first_on, _ = hp[0]
+    v.need("the first hold POST turns it on", first_on and t_on_r is not None, "")
+    hi = [t for t, b in fc if b >= FAILCOUNT_RELEASE]
+    v.need("a 0x5A0 reading 90 or more", bool(hi), "max B5 %s" % (max(b for _, b in fc) if fc else None))
+    if not hi or not first_on or t_on_r is None:
+        return
+    exp = case["expect"]
+    t_start = c.frames[0][0]
+    t_end = c.vcm_t[-1] if c.vcm_t else hi[-1]
+    t90 = hi[0]
+    v.facts.update(hold_on=r3(t_on_r), first_90=r3(t90))
+    spans = [(t_start, t_on_s, 0)]
+    if exp == "gate_held":
+        t_arm = (c.post_times(3) or [None])[0]
+        v.need("the hold on before the arm", t_arm is not None and t_on_r < t_arm, "")
+        if t_arm is None:
+            return
+        v.need("B5 90 or more on every 0x5A0 before the arm", [b for t, b in fc if t < t_arm]
+               and all(b >= FAILCOUNT_RELEASE for t, b in fc if t < t_arm), "")
+        ans = c.dev_answering(t_arm, t_end)
+        v.check("goes live with B5 90 or more (condition 11 passes when held)", bool(ans),
+                "%d device 0x051 after the arm" % len(ans))
+        if ans:
+            live_through(c, v, c.answered(ans[0]), t_end, "held: live through every reading of 90 or more")
+        pg = pages_between(c.p7f8, t_arm + PAGE_LAG_S, t_end)
+        bad = [(round(t - t_arm, 2), block_name(d)) for t, d in pg
+               if block_name(d) in ("fail_count_high", "disabled")]
+        v.check("arm_block never fail_count_high or disabled", not bad, "%s" % bad[:5] if bad else "%d pages" % len(pg))
+        spans.append((t_on_r, t_end, 1))
+    elif exp == "stays_latched":
+        v.need("fail_count latched before the hold POST", t90 < t_on_s, "first 90 %+.2f s from the POST"
+               % (t90 - t_on_s))
+        live_before(c, v, t90)
+        silent_from(c, v, t90, "no device 0x051 from the first 90 on, through the hold on")
+        latch_and_flag(c, v, t90, reason="fail_count", t_end=t_end)
+        after = pages_between(c.p7f1, t_on_r + PAGE_LAG_S, t_end)
+        v.need("0x7F1 pages after the hold POST", len(after) >= 2, "%d" % len(after))
+        spans.append((t_on_r, t_end, 1))
+    else:
+        v.need("the hold on before the first 90", t_on_r < t90, "first 90 %+.2f s from the POST" % (t90 - t_on_r))
+        live_before(c, v, t90)
+        if exp == "stays_live":
+            live_through(c, v, t90, t_end, "held: live through every reading of 90 or more")
+            spans.append((t_on_r, t_end, 1))
+        elif exp == "off_latches":
+            offs = [p for p in hp[1:] if not p[2]]
+            v.need("a hold POST turns it off after the first 90", offs and offs[0][1] is not None
+                   and offs[0][0] > t90, "")
+            if not offs or offs[0][1] is None:
+                return
+            t_off_s, t_off_r = offs[0][0], offs[0][1]
+            live_through(c, v, t90, t_off_s, "held: live through every reading of 90 or more")
+            re_ = [t for t in hi if t > t_off_r]
+            v.need("a reading of 90 or more after on=0", bool(re_), "")
+            if not re_:
+                return
+            v.facts.update(hold_off=r3(t_off_r), first_90_after_off=r3(re_[0]),
+                           answered_between_off_and_it=len(c.dev_answering(t_off_s, re_[0])))
+            silent_from(c, v, re_[0], "no device 0x051 from the first reading of 90 after on=0 (it latches)")
+            latch_and_flag(c, v, re_[0], "fail_count", t_end)
+            spans += [(t_on_r, t_off_s, 1), (t_off_r, t_end, 0)]
+        elif exp == "keyon_latches":
+            ko = key_ons(c, t_on_r)
+            v.need("a key-off -> key-on after the hold on and the first 90", ko and ko[0][0] > t90,
+                   "%s" % [(r3(a), r3(b)) for a, b in ko])
+            if not ko:
+                return
+            t_koff, t_kon = ko[0]
+            live_through(c, v, t90, t_koff, "held: live through every reading of 90 or more")
+            re_ = [t for t in hi if t > t_kon]
+            v.need("a reading of 90 or more after the key-on", bool(re_), "")
+            if not re_:
+                return
+            v.facts.update(key_off=r3(t_koff), key_on=r3(t_kon), first_90_after_key_on=r3(re_[0]),
+                           answered_between_key_on_and_it=len(c.dev_answering(t_kon, re_[0])))
+            silent_from(c, v, re_[0], "no device 0x051 from the first reading of 90 after the key-on (it latches)")
+            latch_and_flag(c, v, re_[0], "fail_count", t_end)
+            spans += [(t_on_r, t_kon, 1), (t_kon, t_end, 0)]
+        elif exp == "m_mode":
+            m4 = [t for t, p in c.series(0x639, PTX, "shift_lever_pos") if p == 4]
+            v.need("shift_lever_pos 4 after the first 90", m4 and m4[0] > t90, "%d frames" % len(m4))
+            if not m4:
+                return
+            live_through(c, v, t90, m4[0], "held: live through every reading of 90 or more")
+            silent_from(c, v, m4[0], "no device 0x051 after the first position 4 (M still releases)")
+            latch_and_flag(c, v, m4[0], "m_mode", t_end)
+            spans.append((t_on_r, t_end, 1))
+        elif exp == "trip":
+            cut = case["cut_at_epoch"]
+            v.need("the first 90 before the trip's event", t90 < cut, "")
+            live_through(c, v, t90, cut, "held: live through every reading of 90 or more")
+            judge_event_trip(c, dict(case, expect=case["trip"]), v)
+            spans.append((t_on_r, t_end, 1))
+        else:
+            v.error("a known expect", "%r" % exp)
+            return
+    hold_follows(c, v, spans)
+
+
+def judge_gate_fc_high(c, case, v):
+    """Gate condition 11's B5 clause (Q104, user, 2026-12-16), not held: latched at the first
+    0x5A0 B5 of 90 or more; each key-off -> key-on clears the latch (7.1) with the latest B5
+    still 90 or more and 0x5A0 still fresh, so the gate refuses: no device 0x051 from the first
+    90 to the end, and every 0x7F8 page between a key-on and the next 0x5A0 reads arm_block
+    fail_count_high (19). The next 0x5A0 latches 6.6 again (judged after the last key-on).
+    The page's arm_block in those windows is recorded, not judged."""
+    fc = failcount_series(c)
+    hi = [t for t, b in fc if b >= FAILCOUNT_RELEASE]
+    v.need("a 0x5A0 reading 90 or more", bool(hi), "")
+    v.need("no hold POST (not held)", not hold_posts(c), "%d" % len(hold_posts(c)))
+    if not hi:
+        return
+    t90 = hi[0]
+    t_end = c.vcm_t[-1] if c.vcm_t else t90
+    ko = key_ons(c, t90)
+    v.need("a key-off -> key-on after the first 90", bool(ko), "%d" % len(ko))
+    live_before(c, v, t90)
+    silent_from(c, v, t90, "no device 0x051 from the first 90 on, through every key-on")
+    wins, why = [], []
+    for t_koff, t_kon in ko:
+        prev = [(t, b) for t, b in fc if t < t_kon]
+        nxt = [(t, b) for t, b in fc if t > t_kon]
+        if not prev or not nxt:
+            why.append("no 0x5A0 %s the key-on at %.2f" % ("before" if not prev else "after", t_kon))
+            continue
+        if not (prev[-1][1] >= FAILCOUNT_RELEASE and nxt[0][1] >= FAILCOUNT_RELEASE
+                and nxt[0][0] - prev[-1][0] < WINDOW_S[FAILCOUNT_ID]):
+            why.append("key-on %.2f: B5 %d then %d, 0x5A0 gap %.3f s" % (t_kon, prev[-1][1], nxt[0][1],
+                                                                       nxt[0][0] - prev[-1][0]))
+            continue
+        wins.append((t_kon, nxt[0][0]))
+    v.need("0x5A0 fresh with B5 90 or more across each key-on, up to the next 0x5A0", ko and not why,
+           "; ".join(why) if why else "%d windows, %s s" % (len(wins), [r3(b - a) for a, b in wins]))
+    pages = [(t, d) for a, b in wins for t, d in pages_between(c.p7f8, a + 0.05, b)]
+    v.need("0x7F8 pages between a key-on and the next 0x5A0", len(pages) >= 1, "%d" % len(pages))
+    wrong = [(round(t, 2), block_name(d)) for t, d in pages if block_name(d) != "fail_count_high"]
+    v.check("arm_block names fail_count_high between a key-on and the next 0x5A0", not wrong,
+            "%s" % wrong[:5] if wrong else "%d pages" % len(pages))
+    v.facts["page_arm_block_in_windows"] = sorted({str(s.get("arm_block")) for ts, s in c.samples
+                                                   if s and any(a + 0.05 <= ts < b - 0.1 for a, b in wins)})
+    v.facts["windows"] = [[r3(a), r3(b)] for a, b in wins]
+    if wins:
+        latch_and_flag(c, v, wins[-1][1], "fail_count", t_end)
+
+
 JUDGES = {"soc_latch": judge_soc_latch, "mmode_latch": judge_mmode_latch, "wake": judge_wake,
           "never_closed": judge_never_closed, "gate_open": judge_gate_open,
           "suppress_twice": judge_suppress_twice, "trip": judge_trip,
           "short_frame": judge_short_frame, "rekey": judge_rekey, "event_trip": judge_event_trip,
           "bus_stop": judge_bus_stop, "gate_refuse": judge_gate_refuse,
-          "failcount": judge_failcount, "failcount_keyon": judge_failcount_keyon}
+          "failcount": judge_failcount, "failcount_keyon": judge_failcount_keyon,
+          "hold": judge_hold, "gate_fc_high": judge_gate_fc_high}
 
 
 # Spec 10: the diag pages go "round-robin at ~1 Hz each while armed", "sent all the
@@ -1120,7 +1362,7 @@ def armed_spans(c):
     next POST, or to the last frame. The device starts each run in mode 0."""
     end = max((t for fr in c.by_id.values() for t, _ in fr), default=None)
     posts = sorted((p["t_ret"], p.get("mode")) for p in c.posts
-                   if p.get("t_ret") is not None and p.get("ok", True) is not False)
+                   if p.get("t_ret") is not None and p.get("ok", True) is not False and is_mode_post(p))
     return [(t, posts[k + 1][0] if k + 1 < len(posts) else end)
             for k, (t, m) in enumerate(posts) if m != 0 and end is not None]
 

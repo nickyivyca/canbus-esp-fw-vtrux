@@ -1227,6 +1227,16 @@ def suite(settings):
             # FC (spec 12.4 "failed-start count", bench half; added 2026-12-15, user, Q96): spec 6.6's
             # four cases on the _man image; B20 runs them too, so FC is for a partial run without B20
             chk("FC", "baseline_b_hand.sh", ["FC"], interlock_judged("FC"), ["FC_interlock_bench_run.txt"], 1800),
+            # HOLD and HOLDflash (spec 12.4 "hold" and gate condition 11's B5 clause, bench half; added
+            # 2026-12-16, user, Q99 to Q104): spec 6.7's eight cases on the _man image (B20 runs them too,
+            # so HOLD is for a partial run without B20), judged as B20 is; and the row's "no flash write
+            # on either request", hold_flash.py over USB, judged on its exit
+            chk("HOLD", "baseline_b_hand.sh", ["HOLD"], interlock_judged("HOLD"), ["HOLD_interlock_bench_run.txt"],
+                2400),
+            chk("HOLDflash", "baseline_b_hand.sh", ["HOLDflash"], None, ["HOLDflash_hold_flash.txt"], 1200),
+            # HOLDflash's device-level can-fail (the gen-inhibit reviewer, 2026-12-16; Q45's conditions):
+            # a config store between two reads must show in them; the config restored; judged on its exit
+            chk("HOLDcanfail", "baseline_b_hand.sh", ["HOLDcanfail"], None, ["HOLDcanfail_hold_flash.txt"], 1200),
             desk("B25", "B25", ["man_app/B20"], judged("B25"), ["B25_keystate_rekey-long_%s.txt" % C]),
             chk("B21", "baseline_b21.sh", [man_bin], judged("B21"),
                 ["B21_bench_flash_guard.txt", "B21_bench_ota_guard.txt",

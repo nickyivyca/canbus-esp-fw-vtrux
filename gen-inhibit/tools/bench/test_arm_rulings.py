@@ -195,7 +195,7 @@ def block_checks():
     for text in ("no fresh 0x051", "VCM fault active", "generator running", "VCM requesting engine",
                  "VCM commanding torque", "SoC not yet valid (contactors)", "main contactors not closed",
                  "no fresh 0x617", "no fresh 0x639", "No Fresh 0x639", "SoC below 21 %",
-                 "no fresh 0x5A0"):
+                 "no fresh 0x5A0", "failed-start count 90 or more"):
         check("block_class: %r is a wire condition" % text, AR.block_class(blk(text)) == AR.BLOCK_WIRE)
     for text in ("VCM commanding 0x10", "latched disable (section 6)", "latched abort (section 7)",
                  "receive queue not drained", "boot flash writes pending"):
@@ -210,8 +210,8 @@ def block_checks():
           AR.block_class(blk("error-frame rate exceeded", abort_latched=True)) == AR.BLOCK_STATE)
     for n, c in ((0, AR.BLOCK_NONE), (3, AR.BLOCK_WIRE), (7, AR.BLOCK_WIRE), (9, AR.BLOCK_WIRE), (12, AR.BLOCK_WIRE),
                  (8, AR.BLOCK_STATE), (13, AR.BLOCK_STATE), (14, AR.BLOCK_STATE), (15, AR.BLOCK_STATE),
-                 (16, AR.BLOCK_WIRE), (17, AR.BLOCK_STATE), (18, AR.BLOCK_WIRE),
-                 (1, AR.BLOCK_OTHER), (2, AR.BLOCK_OTHER), (19, AR.BLOCK_OTHER)):
+                 (16, AR.BLOCK_WIRE), (17, AR.BLOCK_STATE), (18, AR.BLOCK_WIRE), (19, AR.BLOCK_WIRE),
+                 (1, AR.BLOCK_OTHER), (2, AR.BLOCK_OTHER), (20, AR.BLOCK_OTHER)):
         check("block_class: the number %d is %s (the schema's table)" % (n, c), AR.block_class(blk(n)) == c)
     sp = [(2.0, 5.0), (6.0, 6.5)]
     ss = lambda *tb: [(t, None if b == "x" else blk(b)) for t, b in tb]
@@ -583,7 +583,11 @@ def jam_checks():
 
 
 MUTANTS = [
-    ("arm_rulings.py", "a SW reset read as the bench's", 'RESET_DEVICE = ("PANIC", "INT_WDT", "TASK_WDT", "WDT", "SW")',
+    # Diag schema 13 (Q104, 2026-12-16): block 19, condition 11's B5 test, is a wire condition.
+    ("arm_rulings.py", "19 not a wire number", "16, 18, 19)", "16, 18)"),
+    ("arm_rulings.py", "19's text not a wire condition", '"no fresh 0x5a0",\n               "failed-start count 90 or more")',
+     '"no fresh 0x5a0")'),
+    ("arm_rulings.py", "a SW reset read as the bench's",'RESET_DEVICE = ("PANIC", "INT_WDT", "TASK_WDT", "WDT", "SW")',
      'RESET_DEVICE = ("PANIC", "INT_WDT", "TASK_WDT", "WDT")'),
     ("arm_rulings.py", "a watchdog read as unclear", '"TASK_WDT", "WDT", "SW")', '"WDT", "SW")'),
     ("arm_rulings.py", "a power-on read as unclear", 'RESET_BENCH = ("BROWNOUT", "POWERON")', 'RESET_BENCH = ("BROWNOUT",)'),
@@ -617,13 +621,13 @@ MUTANTS = [
     ("arm_rulings.py", "state 7-9 while held read as the device's", "BLOCK_DEVICE = (BLOCK_NONE, BLOCK_WIRE)\n",
      "BLOCK_DEVICE = (BLOCK_NONE, BLOCK_WIRE, BLOCK_STATE)\n"),
     ("arm_rulings.py", "the queue not drained (9) not read as state",
-     ', "latched abort", "receive queue not drained")', ', "latched abort")'),
+     ', "latched abort", "receive queue not drained",', ', "latched abort",'),
     ("arm_rulings.py", "a latched abort shown as its reason not read as state",
      '    if snap.get("abort_latched") or snap.get("disabled") or snap.get("shutdown_suppressed"):\n',
      '    if snap.get("disabled") or snap.get("shutdown_suppressed"):\n'),
     ("arm_rulings.py", "VCM commanding 0x10 (7) read as a wire condition", 'STATE_BLOCKS = ("vcm commanding 0x10", ',
      'STATE_BLOCKS = ('),
-    ("arm_rulings.py", "the numbers: 15 not state", "STATE_NUMBERS = (8, 13, 14, 15)", "STATE_NUMBERS = (8, 13, 14)"),
+    ("arm_rulings.py", "the numbers: 15 not state", "STATE_NUMBERS = (8, 13, 14, 15, 17)", "STATE_NUMBERS = (8, 13, 14, 17)"),
     ("arm_rulings.py", "an unknown text read as a wire condition", "        return BLOCK_WIRE\n    return BLOCK_OTHER\n",
      "        return BLOCK_WIRE\n    return BLOCK_WIRE\n"),
     ("arm_rulings.py", "page reads outside the held spans counted",

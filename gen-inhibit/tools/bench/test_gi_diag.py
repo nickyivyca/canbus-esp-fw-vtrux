@@ -169,19 +169,30 @@ def t1():
     # stale_failcount, arm_block 18 no_fresh_failcount, no field moved. Once 12 is the head, the
     # set names schema 11 by its last commit, 5b584ff6 (2026-12-10: the DBC's VERSION line made to
     # read 11, no layout change; same hash), as it names 7-10 by theirs.
-    e10, e11, e12 = real.get(10), real.get(11), real.get(12)
+    # Schema 13 since Q103 and Q104 (69ca7cd7, 2026-12-16): diag_flags2 bit4 hold and arm_block 19
+    # fail_count_high, no field moved.
+    e10, e11, e12, e13 = real.get(10), real.get(11), real.get(12), real.get(13)
     check("1 the real repo: schema 7 at 9c54669, hash 7af6adef1d948197; schema 8 at 50f4f63, hash "
           "00401e953c405902; schema 9 at d2902fb, hash 0c2c4b82529f74e1; schema 10 at 24a81a0, hash "
           "2dcb8da0f6851e4c; schema 11 at 5b584ff, hash 4f96b855daab3019; schema 12 at b70a3ee, hash "
-          "c276fe728f0e6ec5, at HEAD",
+          "c276fe728f0e6ec5; schema 13 at 69ca7cd, hash d7c3e3127460e0ca, at HEAD",
           lambda: (sorted(real.entries), e.commit[:7], e.hash, e8.commit[:7], e8.hash, e9.commit[:7], e9.hash,
                    e10.commit[:7], e10.hash, e11.commit[:7], e11.hash, e12.commit[:7], e12.hash,
-                   real.head_version) ==
-          ([7, 8, 9, 10, 11, 12], "9c54669", "7af6adef1d948197", "50f4f63", "00401e953c405902", "d2902fb",
+                   e13.commit[:7], e13.hash, real.head_version) ==
+          ([7, 8, 9, 10, 11, 12, 13], "9c54669", "7af6adef1d948197", "50f4f63", "00401e953c405902", "d2902fb",
            "0c2c4b82529f74e1", "24a81a0", "2dcb8da0f6851e4c", "5b584ff", "4f96b855daab3019", "b70a3ee",
-           "c276fe728f0e6ec5", 12),
+           "c276fe728f0e6ec5", "69ca7cd", "d7c3e3127460e0ca", 13),
           (sorted(real.entries), e.commit[:7], e.hash, e8.commit[:7], e8.hash, e9.commit[:7], e9.hash,
            real.head_version))
+    check("1 schema 13 names arm_block 19 fail_count_high and keeps diag_flags2 at 0x7F8 B1 (bits 8-15); schema 12 has "
+          "no 19",
+          lambda: (lambda ch, sg: (ch(e13, 0x7F8, "diag_arm_block").get(19), 19 in ch(e12, 0x7F8, "diag_arm_block"),
+                                   sg(e13), sg(e12)))(
+              lambda s, fid, sig: {int(k): str(v) for k, v in s.db.get_message_by_frame_id(fid)
+                                   .get_signal_by_name(sig).choices.items()},
+              lambda s: (lambda g: (g.start, g.length))(s.db.get_message_by_frame_id(0x7F8)
+                                                         .get_signal_by_name("diag_flags2")))
+          == ("fail_count_high", False, (8, 8), (8, 8)))
     check("1 schema 12 names disable_reason 3 fail_count, abort_reason 16 stale_failcount and arm_block 18 "
           "no_fresh_failcount; schema 11 has none of them",
           lambda: (lambda ch: (ch(e12, 0x7F1, "diag_disable_reason").get(3), ch(e12, 0x7F8, "diag_abort_reason").get(16),

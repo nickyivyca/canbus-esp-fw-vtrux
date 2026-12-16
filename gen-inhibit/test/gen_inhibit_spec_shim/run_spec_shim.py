@@ -317,9 +317,12 @@ def main():
     # Since 2026-12-15 also failcount_test.c, no switch (spec 6.6 the VCM's failed-start count,
     # gate condition 11 and trip 5's 0x5A0; its 12.4 row's host half; user, Q96 and Q98), into
     # failcount.txt; force_test.c's fi_failcount is the row's force-inhibit clause.
+    # Since 2026-12-16 also hold_test.c, no switch (spec 6.7 the hold, in every build, and gate
+    # condition 11's B5 clause; the host half of its 12.4 row "hold"; user, Q99 to Q104), into
+    # hold.txt.
     for label, test, args in (("force", "force_test.c", host_env.FORCE_BUILD_ARGS),
                               ("force_plain", "force_test.c", ""), ("boot_sha", "boot_sha_test.c", ""),
-                              ("failcount", "failcount_test.c", "")):
+                              ("failcount", "failcount_test.c", ""), ("hold", "hold_test.c", "")):
         work = host_env.scratch_dir("spec_shim_run")
         fo = host_env.build_path(os.path.join(work, label), a.local)
         rc, out = build('cd "%s" && NN_TEST=%s bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
@@ -343,7 +346,8 @@ def main():
                "with 'the page names the binary', spec 7 trip 7 / spec 11 (probe_test), and the fix batch's F5, F3 and "
                "F4 rows (fixbatch_test), and trip 6's error events and ctr_bad (trip6ev_test), and spec 11's decide "
                "histogram (decide_test), and spec 6.5 force-inhibit (force_test), and spec 11's boot_sha256 null rule (boot_sha_test), "
-               "and spec 6.6 the failed-start count (failcount_test), run %s" % ident["started"],
+               "and spec 6.6 the failed-start count (failcount_test), and spec 6.7 the hold (hold_test), run %s"
+               % ident["started"],
                "head %s; main/ tree %s; %s's %s; main_is_base %s; modified: %s" % (
                    ident["head"][:12], ident["main_tree"][:12], a.base, ident["base_main_tree"][:12],
                    ident["main_is_base"], ident["modified"] or "nothing"),

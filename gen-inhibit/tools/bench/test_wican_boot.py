@@ -71,6 +71,30 @@ def otadata_blob(sectors):
     return out
 
 
+SECRET = b"stand-in credential, never kept"
+BENCH_FILES = ["bootloader.bin", "esptool.log", "flash.bin", "rec.json", "state"]   # Bench.run's own, and the record
+
+
+def flash_tail(data=True):
+    """(the flash from 0x8000, [(label, type, offset, bytes)]): a partition table (each entry
+    magic AA 50, then the MD5 entry's EB EB), NVS holding SECRET, otadata, phy_init, and a small
+    app partition (type 0) that the data op must not read. data=False: the app partition alone."""
+    import struct
+    parts = [("nvs", 1, 0x9000, SECRET + b"\xff" * (0x4000 - len(SECRET))),
+             ("otadata", 1, 0xd000, otadata_blob([(1, 2), None])),
+             ("phy_init", 1, 0xf000, bytes(range(256)) * 16),
+             ("ota_0", 0, 0x10000, b"app" * 100)] if data else [("ota_0", 0, 0x10000, b"app" * 100)]
+    sub = {"nvs": 2, "otadata": 0, "phy_init": 1, "ota_0": 0x10}
+    pt = b"".join(struct.pack("<HBBII16sI", 0x50AA, t, sub[n], off, len(body), n.encode(), 0) for n, t, off, body in parts)
+    pt += b"\xeb\xeb" + b"\xff" * 30
+    pt += b"\xff" * (0xC00 - len(pt))
+    flash = bytearray(b"\xff" * (0x10000 + 300 - 0x8000))
+    flash[:len(pt)] = pt
+    for n, t, off, body in parts:
+        flash[off - 0x8000: off - 0x8000 + len(body)] = body
+    return bytes(flash), parts
+
+
 # Not a multiple of 0x1000, as the real bootloaders are not (19088 B on wican_v3), so a read of a
 # fixed round length is not the build's length.
 BUILT = image(b"this build's bootloader", 4112)
@@ -86,7 +110,7 @@ class Bench:
         self.unplugged_env, _ = FS.fake_bench(os.path.join(work, "serial_nowican"), wican=False)
 
     def run(self, op="check", on_chip=OTHER, built=BUILT, state="app", chip=None, wdt=None, extra=None,
-            plugged=True, out_exists=False, otadata=None, no_built_arg=False):
+            plugged=True, out_exists=False, otadata=None, no_built_arg=False, tail=None):
         """(rc, stdout, record or None, the fake's cli lines, the state after, the chip's 0x0.. after)."""
         self.n += 1
         d = os.path.join(self.work, "r%d" % self.n)
@@ -99,6 +123,8 @@ class Bench:
             f.write(on_chip + b"\xff" * (0x8000 - len(on_chip)))
             if otadata is not None:          # the partition table's room, then otadata at 0xd000
                 f.write(b"\xff" * (0xd000 - 0x8000) + otadata)
+            elif tail is not None:           # the flash from 0x8000 on (the data op)
+                f.write(tail)
         if built is not None:
             with open(bpath, "wb") as f:
                 f.write(built)
@@ -289,6 +315,40 @@ def cases(b):
     rc, out, rec, cli, st, fl = b.run(op="read", no_built_arg=True)
     check("read without --built: refused (2), nothing sent", rc == 2 and cli == [], (rc, out, cli))
 
+    # data (2026-12-16, spec 6.7 "RAM only": every data partition's sha256, its bytes never kept)
+    tail, parts = flash_tail()
+    rc, out, rec, cli, st, fl = b.run(op="data", tail=tail, no_built_arg=True)
+    c = cmds(cli)
+    got = [(p["label"], p["offset"], p["size"], p["sha256"]) for p in ((rec or {}).get("data") or {}).get("partitions", [])]
+    want = [(n, off, len(body), sha(body)) for n, typ, off, body in parts if typ == 1]
+    check("data: exit 0, every data partition's label, offset, size and sha256, in table order",
+          rc == 0 and got == want, (rc, got, (rec or {}).get("detail")))
+    check("data: the table's sha256 recorded", rec and rec["data"]["ptable_sha256"] == sha(tail[:0xC00]))
+    check("data: read_flash of the table (0x8000 0xc00), then each data partition whole, no app partition; "
+          "then the release; nothing written; ends in app",
+          [x[1][:2] for x in c if x[0] == "read_flash"] == [["0x8000", "0xc00"]]
+          + [["0x%x" % off, "0x%x" % len(body)] for n, typ, off, body in parts if typ == 1]
+          and [x[0] for x in c if x[0] != "read_flash"] == ["chip_id"] * 3 and "write_flash" not in " ".join(cli)
+          and st == "app", c)
+    d = os.path.join(b.work, "r%d" % b.n)
+    check("data: no partition's bytes left on disk (only the record and the fake's own files)",
+          sorted(os.listdir(d)) == BENCH_FILES and "dump" not in rec,
+          sorted(os.listdir(d)))
+    check("data: no partition's bytes in the record or the output",
+          SECRET.hex() not in json.dumps(rec) and SECRET.decode() not in json.dumps(rec) + out)
+    rc, out, rec, cli, st, fl = b.run(op="data", tail=tail, no_built_arg=True,
+                                      extra={"FAKE_ESPTOOL_FAIL": "read_flash"})
+    d = os.path.join(b.work, "r%d" % b.n)
+    check("data: a failed read exits 1, still released, nothing left on disk",
+          rc == 1 and "read failed" in rec["detail"] and rec["release"] is not None
+          and sorted(os.listdir(d)) == BENCH_FILES, (rc, rec and rec["detail"]))
+    rc, out, rec, cli, st, fl = b.run(op="data", tail=tail[:0xf000 - 0x8000 + 100], no_built_arg=True)
+    check("data: a short read (the chip's flash ends inside phy_init) exits 1",
+          rc == 1 and "read of phy_init failed" in rec["detail"], (rc, rec and rec["detail"]))
+    rc, out, rec, cli, st, fl = b.run(op="data", tail=flash_tail(data=False)[0], no_built_arg=True)
+    check("data: a table with no data partition exits 1", rc == 1 and "no data partition" in rec["detail"],
+          (rc, rec and rec["detail"]))
+
     print("\n%d failed" % len(FAILS))
     return 1 if FAILS else 0
 
@@ -334,6 +394,19 @@ MUTANTS = [
     ("read: a failed read exits 0", '        return release(1, "the read of 0x0 failed', '        return release(0, "the read of 0x0 failed'),
     ("read: no release", "        return run_read(rec, argv, port, facts, out_bin, environ, release)\n",
      "        return run_read(rec, argv, port, facts, out_bin, environ, done)\n"),
+    # data (2026-12-16, spec 6.7 "RAM only")
+    ("data: every partition read, the app too", '    data = [p for p in parts if p["type"] == DATA_TYPE]',
+     "    data = parts"),
+    ("data: the read file kept", "        if os.path.exists(path):\n            os.remove(path)\n", "        pass\n"),
+    ("data: the table's bytes hashed for every partition",
+     '        rec["data"]["partitions"].append(dict(p, sha256=hashlib.sha256(blob).hexdigest()))',
+     '        rec["data"]["partitions"].append(dict(p, sha256=hashlib.sha256(pt).hexdigest()))'),
+    ("data: a short read accepted", '        if len(blob) != p["size"]:', "        if not blob:"),
+    ("data: the table read at 0x9000", "PTABLE_OFFSET = 0x8000", "PTABLE_OFFSET = 0x9000"),
+    ("data: the table ends at the first data entry", "        if magic != PART_MAGIC:\n            break",
+     "        if magic != PART_MAGIC or typ == 1 and out:\n            break"),
+    ("data: no release", "        return run_data(rec, argv, port, out_bin, environ, release)\n",
+     "        return run_data(rec, argv, port, out_bin, environ, done)\n"),
 ]
 
 

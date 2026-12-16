@@ -24,7 +24,8 @@ off before the replay, on into it), with its witness log beside it (witness_raw,
             A witness that did not keep up (witness_count.kept_up false) makes the cycle VOID.
   pages     spec 10: 0x7F1, 0x7F2, 0x7F3, 0x7F8 and 0x7F9 each on the wire after the boot,
             decoded through gi_diag with none undecodable; diag_schema_ver (0x7F1) and
-            diag_schema_ver_build (0x7F3) read SCHEMA (12 since Q96; 11 before) on every page;
+            diag_schema_ver_build (0x7F3) read SCHEMA (13 since Q103 and Q104; 12 since Q96;
+            11 before) on every page;
             every 0x7F3's diag_build_id is
             the first four bytes of the image's hash (--image).
 
@@ -44,7 +45,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 DIAG_IDS = (0x7F1, 0x7F2, 0x7F3, 0x7F8, 0x7F9)
-SCHEMA = 12                 # diag schema 12 since Q96 (gen-inhibit/main b70a3ee5, 2026-12-15)
+SCHEMA = 13                 # diag schema 13 since Q103 and Q104 (gen-inhibit/main 69ca7cd7, 2026-12-16)
 MODE_PASSIVE = 4
 AUTOARM_BIT = 0x08          # diag_flags bit3 autoarm_build
 R_MODE, R_LIVE, R_BLOCK = 2, 3, 4   # autoarm_boot_to_live's read tuple

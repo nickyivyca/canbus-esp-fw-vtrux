@@ -180,12 +180,15 @@ BLOCK_DEVICE = (BLOCK_NONE, BLOCK_WIRE)
 # tester, 2026-12-09; put to the gen-inhibit reviewer with the fix-batch report).
 # Diag schema 12 (2026-12-15, user, Q96): 18 "no fresh 0x5A0" is spec 7 condition 11, the
 # VCM's failed-start count on the wire, so a wire condition, as 11 and 12 are.
+# Diag schema 13 (2026-12-16, user, Q104): 19 "failed-start count 90 or more" is condition 11's
+# B5 test, the latest 0x5A0 B5 on the wire, so a wire condition, as 16 is for 0x411's SoC.
 WIRE_BLOCKS = ("no fresh 0x051", "vcm fault active", "generator running", "vcm requesting engine",
                "vcm commanding torque", "soc not yet valid", "main contactors not closed",
-               "no fresh 0x617", "no fresh 0x639", "soc below 21", "no fresh 0x5a0")
+               "no fresh 0x617", "no fresh 0x639", "soc below 21", "no fresh 0x5a0",
+               "failed-start count 90 or more")
 STATE_BLOCKS = ("vcm commanding 0x10", "latched disable", "latched abort", "receive queue not drained",
                 "boot flash writes pending")
-WIRE_NUMBERS = (3, 4, 5, 6, 7, 9, 10, 11, 12, 16, 18)
+WIRE_NUMBERS = (3, 4, 5, 6, 7, 9, 10, 11, 12, 16, 18, 19)
 STATE_NUMBERS = (8, 13, 14, 15, 17)
 
 
