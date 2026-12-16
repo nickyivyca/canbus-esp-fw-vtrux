@@ -71,9 +71,81 @@ def bursts_per_ruling():
     recorded, and printed under the arm (read from the source: main needs the bench)."""
     import inspect
     src = inspect.getsource(T.main)
-    return ("burst_line = BM.run_void_line([arm[\"burst_measure\"]" in src and "BM.breach_line" not in src
-            and "W.burst(a.burst_ms, inno, read_source=True)" in src and "arm[\"burst_source\"] = src_state" in src
-            and "W.burst_detail_line({\"source\": arm[\"burst_source\"]}, arm.get(\"burst_measure\"))" in src)
+    return ("burst_line = BM.run_void_line([m for arm in rec[\"arms\"] for m in arm.get(\"burst_measures\", [])])"
+            in src and "BM.breach_line" not in src
+            and "for k in range(a.bursts):" in src
+            and "W.burst(a.burst_ms, inno, read_source=True)" in src
+            and "arm[\"burst_sources\"] = [s for *_x, s in bursts]" in src
+            and "W.burst_detail_line({\"source\": src_state}, m)" in src)
+
+
+class FakeWit:
+    """The PCAN witness after a run: its stamps 500 s behind perf_counter and the epoch 1000 s ahead,
+    every message on one line (a clean fit)."""
+    def __init__(self, errs):
+        self.error_detail = [(t, 1, "0012a000", t - 500.0) for t in errs]
+        self.dev051_ts = []
+        self.points = [(p * 0.5, p * 0.5 + 1000.0, p * 0.5 - 500.0) for p in range(80)] + \
+            [(t, t + 1000.0, t - 500.0) for t in errs]
+
+
+def flood_run(per_burst, spacing_s, err_n=200, bursts=12):
+    """judge_arms on a flood (A2) of `bursts` bursts 0.4 s apart from 15 s, each per_burst witness
+    error frames spacing_s apart, then a recent arm (A3) 2 s after the last error frame, its page
+    read 0.11 s before the arm with err_n as given. Returns (flood arm, recent arm)."""
+    errs = [15.0 + 0.4 * k + j * spacing_s for k in range(bursts) for j in range(per_burst)]
+    last = max(errs)
+    flood = {"arm": "A2 flood", "_ta": 10.0, "_t_end": 14.0, "reads": [], "pre_arm_read": None,
+             "_bursts": [(15.0 + 0.4 * k, 5.0, 15.0 + 0.4 * k + 0.005) for k in range(bursts)]}
+    ta = last + 2.0
+    pre = {"t": round(ta - 0.11, 3), "err_n": err_n, "err_age_ms": round((ta - 0.11 - last) * 1000),
+           "err_burst": True}
+    recent = {"arm": "A3 recent", "_ta": ta, "_t_end": ta + 12.0, "armed_at": ta, "reads": PHANTOM,
+              "pre_arm_read": pre}
+    wit = FakeWit(errs)
+    T.judge_arms([flood, recent], [(recent, "recent", wit.error_detail[-1])], wit, 0.0)
+    return flood, recent
+
+
+def spec_200_checks():
+    """Spec 7's 200 error events, W 200 us (2026-12-16)."""
+    ev = T.error_events
+    f40, r40 = flood_run(40, 0.00025)
+    f4, r4 = flood_run(4, 0.00025)
+    f150, r150 = flood_run(40, 0.00015)
+    f150s, r150s = flood_run(33, 0.00015)
+    f199, r199 = flood_run(40, 0.00025, err_n=199)
+    return [
+        ("the tool's trip 6 count is spec 7's 200 within 10 s, W 200 us",
+         (T.TRIP6_N, T.TRIP6_WINDOW_S, T.EVENT_W_S) == (200, 10.0, 200e-6)),
+        ("events: frames exactly W apart are one event (W inclusive); 201 us apart two",
+         len(ev([1.0, 1.0002])) == 1 and len(ev([1.0, 1.000201])) == 2),
+        ("events: W runs from the event's first frame (150 us apart: pairs)",
+         len(ev([1.0 + k * 0.00015 for k in range(4)])) == 2),
+        ("trip6_time: 200 events in exactly 10.0 s qualify at the 200th; 10.001 s do not",
+         T.trip6_time([k * (10.0 / 199) for k in range(200)]) is not None
+         and T.trip6_time([k * (10.001 / 199) for k in range(200)]) is None),
+        ("trip6_time: 199 events never qualify", T.trip6_time([k * 0.01 for k in range(199)]) is None),
+        ("NO_FLOOD: a recent arm after a flood that did not qualify is VOID, whatever it shows",
+         T.judge_recent(PHANTOM, 2.0, 0, False).startswith("VOID") and "200" in T.NO_FLOOD),
+        ("NO_FLOOD: an expired arm after a flood that did not qualify is VOID",
+         T.judge_expired(CLEAN, 0, 0, False).startswith("VOID")),
+        ("judge_arms: 12 bursts of 40 frames 250 us apart: 480 events, qualified; A3 trip 6 as specified",
+         f40.get("flood_error_events") == 480 and f40.get("flood_qualified") is True
+         and r40.get("verdict") == "as specified" and r40.get("history_verdict") == "as specified"),
+        ("judge_arms: every burst measured, one measure each", len(f40.get("burst_measures") or []) == 12),
+        ("judge_arms: 12 bursts of 4 frames: 48 events, not qualified; A3 and its history VOID",
+         f4.get("flood_qualified") is False and r4.get("verdict") == T.NO_FLOOD
+         and r4.get("history_verdict") == T.NO_FLOOD),
+        ("judge_arms: 40 frames 150 us apart group in pairs: 240 events, qualified",
+         f150.get("flood_error_events") == 240 and f150.get("flood_qualified") is True),
+        ("judge_arms: 33 frames 150 us apart: 17 events a burst, 204, qualified; 32 frames would not",
+         f150s.get("flood_error_events") == 204 and f150s.get("flood_qualified") is True
+         and flood_run(32, 0.00015)[0].get("flood_qualified") is False),
+        ("judge_arms: A3's page read err_n 199 with 480 events in its last 10 s -> history NOT",
+         r199.get("history_verdict", "").startswith("NOT")
+         and r199.get("pre_arm_witness_events_in_10s") == 480),
+    ]
 
 
 def main():
@@ -129,17 +201,27 @@ def main():
         ("witness: an id-0 counter report (00 00 7a 00) is not a wire error",
          T.wire_errors([(1.0, 0, "00007a00"), (1.2, 2, "00118000")]) == [(1.2, 2, "00118000")]),
     ]
-    rec = {"err_n": 14, "err_age_ms": 2050, "err_burst": True}
+    rec = {"err_n": 200, "err_age_ms": 2050, "err_burst": True}
     exp = {"err_n": 0, "err_age_ms": 15030, "err_burst": False}
     H = T.judge_history
+    checks += spec_200_checks()
     checks += [
-        ("history, recent: burst true, n >= 10, age = witness gap -> as specified",
-         H(rec, 2.0, True) == "as specified"),
+        ("history, recent: burst true, n 200 with 480 events in 10 s, age = witness gap -> as specified",
+         H(rec, 2.0, True, 480) == "as specified" and H(rec, 2.0, True) == "as specified"),
+        ("history, recent: err_n 199 with 200 events in the last 10 s -> NOT (200 means 200 or more)",
+         H(dict(rec, err_n=199), 2.0, True, 200).startswith("NOT")),
+        ("history, recent: err_n 150 with 150 events in the last 10 s (the rest older) -> as specified",
+         H(dict(rec, err_n=150), 2.0, True, 150) == "as specified"),
+        ("history, recent: err_n 0 -> NOT", H(dict(rec, err_n=0), 2.0, True, 0).startswith("NOT")),
+        ("history: err_n 201, above its cap -> NOT, recent or expired",
+         H(dict(rec, err_n=201), 2.0, True, 480).startswith("NOT")
+         and H(dict(exp, err_n=201), 15.0, False).startswith("NOT")),
         ("history, expired: burst false, n 0, age = gap -> as specified", H(exp, 15.0, False) == "as specified"),
         ("history: fields absent (a pre-2026-10-12 build) -> UNRESOLVED, never a pass",
          H({"mode": 0}, 2.0, True).startswith("UNRESOLVED") and H(None, 2.0, True).startswith("UNRESOLVED")),
         ("history, recent: err_burst false -> NOT", H(dict(rec, err_burst=False), 2.0, True).startswith("NOT")),
-        ("history, recent: err_n 9 -> NOT", H(dict(rec, err_n=9), 2.0, True).startswith("NOT")),
+        ("history, recent: err_n 10 (the old count) with 480 events -> NOT",
+         H(dict(rec, err_n=10), 2.0, True, 480).startswith("NOT")),
         ("history, expired: err_burst true -> NOT", H(dict(exp, err_burst=True), 15.0, False).startswith("NOT")),
         ("history, expired: err_n 3 -> NOT", H(dict(exp, err_n=3), 15.0, False).startswith("NOT")),
         ("history: age off by 0.6 s -> NOT; by 0.4 s -> as specified",

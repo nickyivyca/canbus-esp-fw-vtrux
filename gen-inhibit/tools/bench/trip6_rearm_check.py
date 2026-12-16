@@ -5,7 +5,8 @@ Gen-inhibit tester, 2026-10-10 (reviewer's request, the trip 6 fix check). Spec 
   - "Only a key-on (7.1) clears the error history. Arming, an explicit re-arm and
     going live do not."
   - "Error frames are recorded whenever the device is armed ... if 10 error frames
-    fell in the 10 s before going live, it fires at the first live check."
+    fell in the 10 s before going live, it fires at the first live check." (200 error
+    events from 2026-12-13, user, Q95; here from 2026-12-16: TRIP6_N, error_events.)
   - "Only a recent burst trips ... After a trip 6 latch, a re-arm can therefore go
     live once the bus has been free of a qualifying burst for 10 s."
 
@@ -28,12 +29,14 @@ least one error frame, the last no later than the close + 5 ms, the span at most
 + 5 ms and, from 5 ms up, at least the asked length - 2 ms. A breach VOIDs the run: a "burst
 timing VOID: ..." line the suite's B10 judge reads. Never a FAIL; no judge is loosened.
 
-SEQUENCE, one process:
-  A0 flood:   arm (mode 3), wait live, one burst -> trip 6 latches; mode 0.
+SEQUENCE, one process. A flood is --bursts bursts (12 by default; one until 2026-12-16), each
+measured as above, and must make 200 witness error events within 10 s, else the arms after it
+are VOID (NO_FLOOD):
+  A0 flood:   arm (mode 3), wait live, the bursts -> trip 6 latches; mode 0.
   A1 expired: re-arm --expired-gap s after the last witness error frame. Must go
               live with no trip. This is the arm that tripped on cc34c80: the arm
               before it saw error frames, which is the defect's precondition.
-  A2 flood:   mode 0, re-arm, wait live, one burst -> latches; mode 0 at once.
+  A2 flood:   mode 0, re-arm, wait live, the bursts -> latches; mode 0 at once.
   A3 recent:  re-arm --recent-gap s after the last error frame, so the burst is
               well inside 10 s at the first live check. Must trip at it.
   A4 expired: mode 0, re-arm --expired-gap s after A2's last error frame. Must go
@@ -72,6 +75,35 @@ import proc_witness as PW  # noqa: E402  the witness out of the Player's process
 RUNS = os.environ.get("GI_RUNS_DIR") or gi_paths.runs()
 TRIP6 = "error-frame rate exceeded"
 RECENT_MAX_S = 8.0     # an A3 arm later than this after the burst is too near the 10 s edge
+# Spec 7 trip 6 (user, 2026-12-13, Q95; here 2026-12-16, 10 error frames before): 200 or more error
+# events within 10 s, inclusive, an event being every error within W (200 us, Q65) of its first.
+# One 5 ms burst made 32-52 witness error frames (run 29cc, 2026-12-12), so a flood is now --bursts
+# such bursts --burst-gap-s apart, and an arm after a flood whose witness error frames make fewer
+# than 200 events within 10 s is VOID: no qualifying burst to expire or to trip on. Grouping the
+# witness's frames can only merge them, never add an event the bus did not have.
+TRIP6_N = 200
+TRIP6_WINDOW_S = 10.0
+EVENT_W_S = 200e-6
+
+
+def error_events(errs, w_s=EVENT_W_S):
+    """Spec 7's error events from error-frame times: each event's first time. Every later frame
+    within w_s of the event's first (inclusive; the difference rounded to 1 ns) belongs to it."""
+    out = []
+    for t in sorted(errs):
+        if not out or round(t - out[-1], 9) > w_s:
+            out.append(t)
+    return out
+
+
+def trip6_time(events, n=TRIP6_N, window_s=TRIP6_WINDOW_S):
+    """The first event time at which n events lie within window_s (inclusive), or None."""
+    return next((events[i] for i in range(n - 1, len(events)) if events[i] - events[i - n + 1] <= window_s),
+                None)
+
+
+NO_FLOOD = "VOID: the flood before it made no qualifying burst (fewer than %d witness error events within %g s)" % (
+    TRIP6_N, TRIP6_WINDOW_S)
 
 
 ID_0x617 = 0x617
@@ -93,12 +125,15 @@ def went_live(reads, device_0x051):
             or any(r.get("mode") == 3 and isinstance(r.get("tx_ok"), int) and r["tx_ok"] > 0 for r in reads))
 
 
-def judge_expired(reads, errors_since_arm, device_0x051=0):
+def judge_expired(reads, errors_since_arm, device_0x051=0, qualified=True):
     """An arm whose last burst has expired: live, and never the trip 6 abort.
+    qualified: the flood before it made a qualifying burst on the witness; if not -> VOID (NO_FLOOD).
     A new error frame since arming would make a trip legitimate -> VOID. Live, then aborted by
     something other than trip 6 has shown B10's property (live, no trip 6 latch), so it is as
     specified, its abort and reason in the arm line's aborts (the gen-inhibit reviewer, 2026-11-20);
     went_live tells it apart from never live."""
+    if not qualified:
+        return NO_FLOOD
     if errors_since_arm:
         return "VOID: %d witness error frames since arming" % errors_since_arm
     if any(r.get("abort") == TRIP6 for r in reads):
@@ -123,12 +158,15 @@ def host_0x617_gaps(sent, armed_at, end_at, over=STALE_0x617_S):
             "gaps_over_s": [[round(p, 4), round(q - p, 4)] for p, q in zip(span, span[1:]) if q - p > over]}
 
 
-def judge_recent(reads, arm_after_last_error_s, device_0x051):
+def judge_recent(reads, arm_after_last_error_s, device_0x051, qualified=True):
     """An arm made inside 10 s of a qualifying burst. Spec 7, "Checked before going live"
     (user, 2026-10-10): trip 6 is checked each time the gate passes, BEFORE going live,
     so it latches there, the device never goes live and no inhibit frame is sent.
     device_0x051: the witness's device 0x051 since the arm POST. (Until 2026-10-10 the
-    check came after the first answer, and one frame before the latch was accepted.)"""
+    check came after the first answer, and one frame before the latch was accepted.)
+    qualified: the flood before it made a qualifying burst on the witness; if not -> VOID."""
+    if not qualified:
+        return NO_FLOOD
     if arm_after_last_error_s is None or arm_after_last_error_s > RECENT_MAX_S:
         return "VOID: armed %s s after the burst (needs <= %g)" % (arm_after_last_error_s, RECENT_MAX_S)
     if not any(r.get("abort") == TRIP6 for r in reads):
@@ -148,11 +186,14 @@ AGE_TOL_S = 0.5        # test tolerance: witness host timestamps vs the device's
 ERR_FIELDS = ("err_n", "err_age_ms", "err_burst")
 
 
-def judge_history(pre, gap_s, expect_recent):
+def judge_history(pre, gap_s, expect_recent, events_in_10s=None):
     """The history fields on the page read just before a re-arm, gap_s after the last
-    witness error frame. A recent arm (A3) follows a burst that tripped, so all of it is
-    inside 10 s: err_burst true and err_n >= 10. An expired arm (A1, A4) is 15 s after:
-    err_burst false and err_n 0. err_age_ms within AGE_TOL_S of the witness's gap."""
+    witness error frame. A recent arm (A3) follows a qualifying burst: err_burst true and
+    err_n at least 1; err_n is 200 (it counts at most 200, so 200 means 200 or more; spec 11,
+    Q95) when events_in_10s, the witness's error events from 10 s - AGE_TOL_S before the read
+    up to it, is 200 or more. An expired arm (A1, A4) is 15 s after: err_burst false and err_n
+    0 (so an err_n above its cap of 200 fails either way). err_age_ms within AGE_TOL_S of the witness's gap. (Until
+    2026-12-16: err_n >= 10, spec 7's old count.)"""
     if pre is None or any(k not in pre for k in ERR_FIELDS):
         return "UNRESOLVED: the page carries no %s" % "/".join(ERR_FIELDS)
     if gap_s is None:
@@ -165,8 +206,10 @@ def judge_history(pre, gap_s, expect_recent):
     if expect_recent:
         if pre["err_burst"] is not True:
             bad.append("err_burst %r %.3f s after a qualifying burst" % (pre["err_burst"], gap_s))
-        if not isinstance(pre["err_n"], int) or pre["err_n"] < 10:
-            bad.append("err_n %r, a burst of >= 10 inside the last 10 s" % pre["err_n"])
+        if not isinstance(pre["err_n"], int) or pre["err_n"] < 1:
+            bad.append("err_n %r after a qualifying burst" % pre["err_n"])
+        elif events_in_10s is not None and events_in_10s >= TRIP6_N and pre["err_n"] != TRIP6_N:
+            bad.append("err_n %r with %d witness error events in the last 10 s" % (pre["err_n"], events_in_10s))
     else:
         if pre["err_burst"] is not False:
             bad.append("err_burst %r %.3f s after the last error" % (pre["err_burst"], gap_s))
@@ -237,7 +280,9 @@ def judge_arms(arms, judged, wit, t0):
     """After the run (A2 (a), 2026-11-11): every arm's witness figures from the PCAN's stamps,
     mapped onto perf_counter, and each judged arm's verdicts on them. judged: [(arm, kind,
     last)], kind "expired" or "recent", last the previous flood's last wire error (perf, id,
-    hex, stamp) or None. The live sequence paced on receipt time; a judged gap from the mapped
+    hex, stamp) or None. The previous flood is the last arm before it in arms with bursts; a
+    judged arm after a flood that did not qualify (spec 7's 200) is NO_FLOOD, its history too.
+    The live sequence paced on receipt time; a judged gap from the mapped
     stamps that disagrees with the receipt gap beyond the fit's bound is VOID. If the fit is
     VOID, so is every witness verdict (err_burst's prediction needs no witness time). Returns
     the fit."""
@@ -251,16 +296,30 @@ def judge_arms(arms, judged, wit, t0):
     det = [(WC.mapped(fit, d[3]), d) for d in wit.error_detail]
     wire = [t for t, d in det if d[1] != 0]
     d051 = [WC.mapped(fit, s) for s in wit.dev051_ts]
-    # condition 5: every flood's burst measured on the mapped stamps
-    floods = [arm for arm in arms if arm.get("_burst")]
-    st = [arm["_burst"][0] for arm in floods]
-    cl = [arm["_burst"][2] for arm in floods]
-    for k, arm in enumerate(floods):
-        s, ms, c = arm["_burst"]
+    # condition 5: every burst of every flood measured on the mapped stamps, in time order
+    allb = [(arm, b) for arm in arms if arm.get("_bursts") for b in arm["_bursts"]]
+    st = [b[0] for _arm, b in allb]
+    cl = [b[2] for _arm, b in allb]
+    for arm in arms:
+        if arm.get("_bursts"):
+            arm["burst_measures"] = []
+    for k, (arm, (s, ms, c)) in enumerate(allb):
         m = BM.burst_measure(ms, c, BM.in_window(wire, BM.burst_window(st, cl, k)))
         for key in ("first_s", "last_s"):
             m[key] = None if m[key] is None else round(m[key] - s, 6)
-        arm["burst_measure"] = m
+        arm["burst_measures"].append(m)
+    # spec 7's 200 (2026-12-16): each flood's witness error frames, first burst's start to the last
+    # burst's close + 1 s, as error events, and whether 200 of them fall within 10 s
+    events = error_events(wire)
+    for arm in arms:
+        if arm.get("_bursts"):
+            lo, hi = arm["_bursts"][0][0], arm["_bursts"][-1][2] + 1.0
+            fe = [t for t in events if lo <= t <= hi]
+            tq = trip6_time(fe)
+            arm["flood_witness_error_frames"] = sum(1 for t in wire if lo <= t <= hi)
+            arm["flood_error_events"] = len(fe)
+            arm["flood_qualifying_at_s"] = None if tq is None else round(tq - lo, 4)
+            arm["flood_qualified"] = tq is not None
     for arm in arms:
         ta, te = arm["_ta"], arm["_t_end"]
         arm["error_times_since_arm"] = [round(t - ta, 4) for t, _d in det if ta <= t <= te][:100]
@@ -286,11 +345,20 @@ def judge_arms(arms, judged, wit, t0):
                  "on (%.3f s) differ by more than %g s" % (gap, gap_r, WC.RESIDUAL_P99_MAX_S))
             arm["verdict"] = arm["history_verdict"] = v
             continue
+        fl = [x for x in arms[:arms.index(arm)] if x.get("_bursts")]
+        qualified = bool(fl) and fl[-1].get("flood_qualified", False)
         if kind == "recent":
-            arm["verdict"] = judge_recent(arm["reads"], gap, arm["device_0x051_since_arm"])
+            arm["verdict"] = judge_recent(arm["reads"], gap, arm["device_0x051_since_arm"], qualified)
         else:
-            arm["verdict"] = judge_expired(arm["reads"], arm["errors_since_arm"], arm["device_0x051_since_arm"])
-        arm["history_verdict"] = judge_history(pre, hgap, kind == "recent")
+            arm["verdict"] = judge_expired(arm["reads"], arm["errors_since_arm"], arm["device_0x051_since_arm"],
+                                           qualified)
+        n10 = None
+        if pre and "t" in pre:
+            tp = pre["t"] + t0
+            n10 = sum(1 for t in events if tp - TRIP6_WINDOW_S + AGE_TOL_S <= t <= tp)
+        arm["pre_arm_witness_events_in_10s"] = n10
+        arm["history_verdict"] = (NO_FLOOD if not qualified
+                                  else judge_history(pre, hgap, kind == "recent", n10))
     return fit
 
 
@@ -313,6 +381,10 @@ def main():
     ap.add_argument("--x2", required=True, choices=["held", "app"])
     ap.add_argument("--power", required=True)
     ap.add_argument("--burst-ms", type=float, default=5.0)
+    # spec 7's 200 (2026-12-16): 12 bursts of 5 ms, 0.4 s apart, about 5 s; at run 29cc's 32-52
+    # witness error frames a burst, 380-620 frames, and 200 events if half of them group
+    ap.add_argument("--bursts", type=int, default=12)
+    ap.add_argument("--burst-gap-s", type=float, default=0.4)
     ap.add_argument("--expired-gap", type=float, default=15.0)
     ap.add_argument("--recent-gap", type=float, default=2.0)
     ap.add_argument("--arm-s", type=float, default=12.0)
@@ -407,15 +479,22 @@ def main():
         wit.sync()
         n_err = len(wit.errors)
         # from the source's open since 2026-10-29 (recorded only); the source's own state read during the
-        # hold (bus-off, restarts: the gen-inhibit reviewer's ruling of 2026-11-20, item 4(ii))
-        tb, opened, tc, src_state = W.burst(a.burst_ms, inno, read_source=True)
+        # hold (bus-off, restarts: the gen-inhibit reviewer's ruling of 2026-11-20, item 4(ii)).
+        # --bursts of them, --burst-gap-s apart (spec 7's 200, 2026-12-16; one burst until then)
+        bursts = []
+        for k in range(a.bursts):
+            if k:
+                time.sleep(a.burst_gap_s)
+            tb, opened, tc, src_state = W.burst(a.burst_ms, inno, read_source=True)
+            bursts.append((tb, opened, tc, src_state))
         time.sleep(1.0)
         wit.sync()
-        arm["_burst"] = (tb, a.burst_ms, tc)
-        arm["burst_source"] = src_state
-        arm["burst_at"] = round(tb - t0, 3)
-        arm["burst_open_s"] = round(opened, 4)
-        arm["burst_close_s"] = round(tc - tb, 4)
+        arm["_bursts"] = [(tb, a.burst_ms, tc) for tb, _o, tc, _s in bursts]
+        arm["burst_sources"] = [s for *_x, s in bursts]
+        arm["burst_at"] = round(bursts[0][0] - t0, 3)
+        arm["burst_at_s"] = [round(tb - bursts[0][0], 4) for tb, *_x in bursts]
+        arm["burst_open_s"] = [round(o, 4) for _t, o, *_x in bursts]
+        arm["burst_close_s"] = [round(tc - tb, 4) for tb, _o, tc, _s in bursts]
         burst = wit.error_detail[n_err:]
         wire = wire_errors(burst)
         arm["burst_reports"] = len(burst)
@@ -500,13 +579,13 @@ def main():
         rec["witness_proc_void"] = proc_void
     # only a burst with no witness error frame VOIDs the run; spans and closes are recorded, not judged
     # (the gen-inhibit reviewer's ruling of 2026-11-20, item 4(ii); BM.run_void_line)
-    burst_line = BM.run_void_line([arm["burst_measure"] for arm in rec["arms"] if "burst_measure" in arm])
+    burst_line = BM.run_void_line([m for arm in rec["arms"] for m in arm.get("burst_measures", [])])
     if burst_line:
         rec["burst_timing_void"] = burst_line
     for arm in rec["arms"]:
         arm.pop("_ta", None)
         arm.pop("_t_end", None)
-        arm.pop("_burst", None)
+        arm.pop("_bursts", None)
         # the slice's 0x617 around the arm, on the Player's host send times (recorded, not judged)
         arm["host_0x617"] = host_0x617_gaps(rec["host_0x617_sent_s"], arm["armed_at"], arm["end_at"])
     path = os.path.join(RUNS, "trip6_rearm_check_%s.json" % stamp)
@@ -531,9 +610,15 @@ def main():
                  (round(lives[0] - arm["armed_at"], 3) if lives else None), aborts, arm.get("verdict", "")))
         if "history_verdict" in arm:
             print("            history %s | prediction %s" % (arm["history_verdict"], arm["prediction_verdict"]))
-        if "burst_source" in arm:
+        if "burst_sources" in arm:
             import wrong_bitrate_errors as W  # noqa: E402  burst_detail_line (2026-11-20)
-            print("        " + W.burst_detail_line({"source": arm["burst_source"]}, arm.get("burst_measure")))
+            ms = arm.get("burst_measures") or [None] * len(arm["burst_sources"])
+            for src_state, m in zip(arm["burst_sources"], ms):
+                print("        " + W.burst_detail_line({"source": src_state}, m))
+            print("        flood: %d bursts, %s witness error frames, %s error events, %d within %g s %s" % (
+                len(arm["burst_sources"]), arm.get("flood_witness_error_frames"), arm.get("flood_error_events"),
+                TRIP6_N, TRIP6_WINDOW_S, "at %s s" % arm["flood_qualifying_at_s"]
+                if arm.get("flood_qualified") else "never: no qualifying burst"))
         h = arm["host_0x617"]
         print("            0x617 host sends: quiet before the arm %s s, last before the arm %s s, first after %s s, "
               "gaps over %g s %s" % (arm.get("slice_quiet_before_arm_s"), h["last_before_arm_s"],

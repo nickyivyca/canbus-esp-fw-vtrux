@@ -39,10 +39,13 @@ VOID; Witness.recorded() still gives the times on either clock for the record.
                 replays, Kvaser witnesses. 3 s device OFF, mode 3, wait live,
                 5 s live, PULSES 20 n interval, 12 s after, mode 0. Judged by
                 judge_threshold(): one error frame per pulse must be delivered
-                (else INCONCLUSIVE); trip 6 must latch iff >= 10 delivered error
-                frames fall within a 10 s window, and never before the 10th.
-                Main arms: 10 at 1000 ms (spans 9.0 s) and 9 at 1100 ms (never
-                10). --lead-s sets how long the arm is live before the pulses
+                (else INCONCLUSIVE); trip 6 must latch iff >= 200 delivered error
+                frames fall within a 10 s window, and never before the 200th.
+                Main arms: 200 at 48 ms (spans 9.552 s) and 199 at 50 ms (never
+                200). Until 2026-12-16 these were 10 at 1000 ms and 9 at 1100 ms
+                (spec 7's 10; 200 from 2026-12-13, user, Q95: TRIP6_N). A pulse is
+                one error frame, one event at W 200 us (the pulses are 48-50 ms
+                apart). --lead-s sets how long the arm is live before the pulses
                 (default 5 s), for several start phases relative to arming.
                 Window: spec 7 "How the window moves" (user, 2026-10-08),
                 sliding and INCLUSIVE at 10.0 s. The edge itself cannot be
@@ -53,7 +56,7 @@ VOID; Witness.recorded() still gives the times on either clock for the record.
   py -3.14 ... livetrain --arms 3 [--p 5000 --ms 5000]   (arm (i): a steady, slower train)
   Every case needs --power (how the WiCAN is powered; recorded as given) and --jammer
   (what the X2 runs, as the step that flashed it names it; recorded as given, 2026-11-16).
-  py -3.14 ... threshold --arms 3 --n 10 --interval-ms 1000
+  py -3.14 ... threshold --arms 3 --n 200 --interval-ms 48
   py -3.14 ... rejudge-livetrain <x2_jam_livetrain_*.json>   (off the bench: a record's arms
                 re-judged with this judge, printed as a live run prints them)
 Writes runs/x2_jam_<case>_<stamp>.json (never overwrites).
@@ -107,24 +110,28 @@ def gate_line(frames, ph, samples):
 
 # ---------------------------------------------------------------- pure parts
 
+# Spec 7 trip 6: 200 or more error frames (events) within 10 s (user, 2026-12-13, Q95; 10 until
+# then, and in this tool until 2026-12-16).
+TRIP6_N = 200
+
 def max_in_window(ts, window_s):
     """Most frames with the last no more than window_s after the first.
 
     Sliding window, INCLUSIVE edge: spec 7 "How the window moves" (user,
     2026-10-08). It was the strict edge, the reviewer's proposal, until the
     ruling; the main arms do not depend on the edge either way.
-    Returns (count, time of the frame that first completes 10, or None).
+    Returns (count, time of the frame that first completes TRIP6_N, or None).
     """
     ts = sorted(ts)
-    best, t10, j = 0, None, 0
+    best, tn, j = 0, None, 0
     for i in range(len(ts)):
         while ts[i] - ts[j] > window_s + 1e-9:
             j += 1
         n = i - j + 1
-        if n >= 10 and t10 is None:
-            t10 = ts[i]
+        if n >= TRIP6_N and tn is None:
+            tn = ts[i]
         best = max(best, n)
-    return best, t10
+    return best, tn
 
 
 def resets_while_armed(samples, t_arm, t_off):
@@ -143,23 +150,24 @@ def resets_while_armed(samples, t_arm, t_off):
 
 # Spec 7 (2026-10-20, "An error frame's time is when the device records it"): an error
 # frame is recorded at the next worker pass, after a received frame or the 200 ms receive
-# timeout. A trip at the 10th is therefore due within this long after its error frame.
+# timeout. A trip at the 200th is therefore due within this long after its error frame.
 TRIP6_RECORD_S = 0.2
 # Spec 7: a test that judges from the bus keeps the span at least this far from 10 s.
 TRIP6_BAND_S = 0.25
 
 
 def band_refusal(n_judged, interval_ms, window_s=10.0):
-    """Why these judged pulses cannot be judged from the bus, or None. Ten consecutive
-    pulses span 9 intervals; spec 7 (2026-10-20) lets a burst whose bus span is within
-    0.25 s of 10 s trip or not at its 10th, so a bus judge must keep clear of that band.
-    Fewer than 10 judged pulses never fill a window and are not refused."""
-    if n_judged < 10:
+    """Why these judged pulses cannot be judged from the bus, or None. TRIP6_N consecutive
+    pulses span TRIP6_N - 1 intervals; spec 7 (2026-10-20) lets a burst whose bus span is within
+    0.25 s of 10 s trip or not at its TRIP6_N-th, so a bus judge must keep clear of that band.
+    Fewer than TRIP6_N judged pulses never fill a window and are not refused."""
+    if n_judged < TRIP6_N:
         return None
-    span = round(9 * interval_ms / 1000.0, 6)
+    span = round((TRIP6_N - 1) * interval_ms / 1000.0, 6)
     if abs(span - window_s) < TRIP6_BAND_S:
-        return ("10 pulses at %s ms span %.3f s, within %.2f s of %.0f s: spec 7 lets that trip or not "
-                "at the 10th, so it cannot be judged from the bus" % (interval_ms, span, TRIP6_BAND_S, window_s))
+        return ("%d pulses at %s ms span %.3f s, within %.2f s of %.0f s: spec 7 lets that trip or not "
+                "at the %dth, so it cannot be judged from the bus"
+                % (TRIP6_N, interval_ms, span, TRIP6_BAND_S, window_s, TRIP6_N))
     return None
 
 
@@ -172,10 +180,10 @@ def judge_threshold(errs, samples, ph, n_cmd, interval_s, window_s=10.0,
     abort already latched before them; error frames between the arm and the
     pulses; delivery other than exactly one error frame per pulse.
     FINDING: a latch whose reason is not trip 6.
-    FAIL: trip 6 latched with fewer than 10 delivered in any window, latched
-      before the 10th delivered error frame, did not latch with 10 in one, or
+    FAIL: trip 6 latched with fewer than TRIP6_N (200) delivered in any window, latched
+      before the 200th delivered error frame, did not latch with 200 in one, or
       latched late: a page read whose request went out more than TRIP6_RECORD_S
-      (plus clock_slack_s) after the 10th still showed no latch (reviewer,
+      (plus clock_slack_s) after the 200th still showed no latch (reviewer,
       2026-10-20; the bound is 0.2 s plus the record's own poll spacing there).
     PASS otherwise.
     """
@@ -202,9 +210,9 @@ def judge_threshold(errs, samples, ph, n_cmd, interval_s, window_s=10.0,
     be = [(t, (s or {}).get("drv_bus_error"), (s or {}).get("req_start")) for t, s in samples
           if s is not None and t >= ph["arm_posted"]]
     pp = XJ.per_pulse(pe, n_cmd, interval_s, be)
-    n_max, t10 = max_in_window(pe, window_s)
-    out.update({"per_pulse": pp, "max_in_window": n_max,
-                "t_10th_rel_pulses_s": None if t10 is None else round(t10 - p0, 3)})
+    n_max, tn = max_in_window(pe, window_s)
+    out.update({"per_pulse": pp, "max_in_window": n_max, "trip6_n": TRIP6_N,
+                "t_nth_rel_pulses_s": None if tn is None else round(tn - p0, 3)})
     if not pp["exactly_one_each"]:
         return dict(out, verdict="INCONCLUSIVE",
                     why="delivery was not one error frame per pulse")
@@ -216,24 +224,25 @@ def judge_threshold(errs, samples, ph, n_cmd, interval_s, window_s=10.0,
         if TRIP6_TEXT not in (lat[1].get("abort_reason") or ""):
             return dict(out, verdict="FINDING",
                         why="another trip latched: %r" % lat[1].get("abort_reason"))
-    expect = n_max >= 10
+    expect = n_max >= TRIP6_N
     out["expect_trip6"] = expect
     if expect:
         if lat is None:
             return dict(out, verdict="FAIL",
-                        why="10 delivered error frames within the window and no trip 6")
-        if lat[0] < t10 - clock_slack_s:
+                        why="%d delivered error frames within the window and no trip 6" % TRIP6_N)
+        if lat[0] < tn - clock_slack_s:
             return dict(out, verdict="FAIL",
-                        why="trip 6 latched before the 10th delivered error frame")
-        out["latch_seen_after_10th_s"] = round(lat[0] - t10, 3)
+                        why="trip 6 latched before the %dth delivered error frame" % TRIP6_N)
+        out["latch_seen_after_nth_s"] = round(lat[0] - tn, 3)
         before = [(t, s) for t, s in samples if s is not None and p0 <= t < lat[0]]
         out["latch_bound_s"] = round(TRIP6_RECORD_S + (lat[0] - before[-1][0] if before else 0.0), 3)
-        due = t10 + TRIP6_RECORD_S + clock_slack_s
+        due = tn + TRIP6_RECORD_S + clock_slack_s
         late = [t for t, s in before if (s.get("req_start") or t) >= due]
         if late:
             return dict(out, verdict="FAIL",
-                        why="trip 6 not latched %.3f s after the 10th delivered error frame (a page read then "
-                            "still showed none; spec 7: recorded within %.1f s)" % (late[0] - t10, TRIP6_RECORD_S))
+                        why="trip 6 not latched %.3f s after the %dth delivered error frame (a page read then "
+                            "still showed none; spec 7: recorded within %.1f s)"
+                            % (late[0] - tn, TRIP6_N, TRIP6_RECORD_S))
         return dict(out, verdict="PASS", why="")
     if lat is not None:
         return dict(out, verdict="FAIL",
@@ -1227,7 +1236,8 @@ def judge_livetrain_arm(arm, frames, errs, ms, decoder):
     j = LJ.judge(shaped)
     unused = {key: j.pop(key) for key in
               ("witness_error_frames_in_jam", "delivered_error_rate_per_s",
-               "t_10th_error_rel_jam_s", "witness_errors_before_latch_sample")
+               "witness_error_events_in_jam", "t_200th_event_rel_jam_s",
+               "witness_errors_before_latch_sample", "witness_events_before_latch_sample")
               if key in j}
     j["not_used_witness_blind_under_dense_train"] = unused
     arm["judge"] = j
@@ -1816,8 +1826,8 @@ def build_parser():
     ap.add_argument("--w", type=int, default=20)
     ap.add_argument("--p", type=int, default=200)
     ap.add_argument("--ms", type=int, default=3000)
-    ap.add_argument("--n", type=int, default=10)
-    ap.add_argument("--interval-ms", type=int, default=1000)
+    ap.add_argument("--n", type=int, default=200)          # spec 7's 200 (10 and 1000 ms until 2026-12-16)
+    ap.add_argument("--interval-ms", type=int, default=48)
     ap.add_argument("--lead-s", type=float, default=5.0,
                     help="threshold: seconds live before the pulses start")
     ap.add_argument("--reset-wican", action="store_true",
@@ -1827,7 +1837,8 @@ def build_parser():
                          "after each reboot")
     ap.add_argument("--judge-first", type=int, default=None,
                     help="threshold: judge trip 6 on the first N pulses only (B6 investigation: "
-                         "--n 29 --judge-first 10); every pulse is still recorded")
+                         "--n 29 --judge-first 10 at trip 6's old 10; at 200, e.g. --n 290 "
+                         "--judge-first 200 --interval-ms 48); every pulse is still recorded")
     ap.add_argument("--ecc", action="store_true",
                     help="threshold: read /gi_ecc (the _ecc measurement build) after each arm; "
                          "needs --reset-wican")

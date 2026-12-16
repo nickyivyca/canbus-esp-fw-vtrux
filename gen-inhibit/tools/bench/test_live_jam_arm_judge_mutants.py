@@ -38,6 +38,17 @@ MUTANTS = [
     ("a tx_ok fall never counts",
      "        if tx_fell or (mode not in (3, None)",
      "        if (mode not in (3, None)"),
+    # spec 7 trip 6 at 200 error events, W 200 us (2026-12-16)
+    ("trip 6 at 199 events", "TRIP6_N = 200\n", "TRIP6_N = 199\n"),
+    ("trip 6 at the old 10", "TRIP6_N = 200\n", "TRIP6_N = 10\n"),
+    ("no window: 200 events whenever", "TRIP6_WINDOW_S = 10.0\n", "TRIP6_WINDOW_S = 1e9\n"),
+    ("no grouping: every error frame an event", "EVENT_W_S = 200e-6\n", "EVENT_W_S = 0.0\n"),
+    ("W exclusive", "if not out or round(t - out[-1], 9) > w_s:", "if not out or round(t - out[-1], 9) >= w_s:"),
+    ("W from the previous frame",
+     "    out = []\n    for t in sorted(errs):\n        if not out or round(t - out[-1], 9) > w_s:\n            out.append(t)\n    return out",
+     "    out, last = [], None\n    for t in sorted(errs):\n        if not out or round(t - last, 9) > w_s:\n            out.append(t)\n        last = t\n    return out"),
+    ("the 200th counted from the jam's error frames, not its events",
+     "    t200 = trip6_time(jam_events)\n", "    t200 = trip6_time(jam_errs)\n"),
 ]
 
 
