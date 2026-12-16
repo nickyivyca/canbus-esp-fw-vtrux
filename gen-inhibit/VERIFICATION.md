@@ -4030,7 +4030,10 @@ gcc 14.2.0. Result: PASS.** Spec 11, "A third histogram, `decide`, times the dec
 (user, 2026-12-12, Q68), and the host half of its spec 12.4 row: "updated for every
 `0x051` in INHIBIT and PASSIVE and in no other mode, with the `rx_gap` bucket edges". The
 bench half (every full bench run records the `decide` max per mode, the ceiling for layer B
-changes, 12.3) waits for the next full bench run.
+changes, 12.3) waits for the next full bench run. *(Note, 2026-12-15: since Q97 (user; spec
+12.3 "The `decide` limit", gen-inhibit/main `63052dc7`) there is no ceiling. `decide`'s max must
+stay at or below a fixed 1600 us in INHIBIT and in PASSIVE, and a full bench run records its max
+as a reference only.)*
 - **Code.** `gen-inhibit/main` `31202419`, the implementor's `d2979ea4`. Run on the
   tester's branch at `f9489e60` (that main merged in); `firmware/main` tree `ac82d16b`, the
   same as `31202419`'s ("main_is_base True; modified: nothing"). Shared code: the checkout
@@ -4071,7 +4074,11 @@ changes, 12.3) waits for the next full bench run.
 The bench half of the 12.4 row "The `decide` histogram": the full bench run `29cc` on
 `gen-inhibit/main` `7edc49af` records the `decide` max in INHIBIT and in PASSIVE and sets the
 first ceiling: INHIBIT 1315 us, PASSIVE 932 us. The figures, their checks and their files are
-in the 12.4 entry "The full run on `7edc49af`", under "The `decide` ceiling".
+in the 12.4 entry "The full run on `7edc49af`", under "The `decide` ceiling". *(Note, 2026-12-15:
+since Q97 (user; spec 12.3 "The `decide` limit", gen-inhibit/main `63052dc7`) these figures are
+a reference only, not a ceiling. The limit is a fixed 1600 us in INHIBIT and PASSIVE; the largest
+`max_us` this run read, 1315 us, is below it. From the tester's `834c1abe`, `decide_ceiling.py`
+judges every page against that limit.)*
 
 ### `boot_sha256` null and computed once, host (tester, 2026-12-13, `155d6986`)
 
@@ -5986,7 +5993,9 @@ shared/bench `2026.12.04.2`, every `vtrux/*` component at `2026.12.08.2`
 (`ce17d4bb`). Result: PASS.** The gen-inhibit reviewer's job of 2026-12-12
 after the `decide` merge: the `decide` clock read is a layer A change (spec
 12.3, "Three layers"), so a full bench run must pass on this main before the
-code goes on the truck, and that run sets the first `decide` ceiling. The
+code goes on the truck, and that run sets the first `decide` ceiling (*a reference only since
+Q97, 2026-12-15: the limit is a fixed 1600 us; see the note in "The `decide` histogram, bench
+half"*). The
 full run is the 12.4 entry "The full run on `7edc49af`". The host half of the
 `decide` row is the section 11 entry "The `decide` histogram, host half"
 (on `31202419`); its rerun on `7edc49af` is below. Sections: spec 12.3 item 3
@@ -14436,7 +14445,10 @@ histogram, host half". Run files: the chain runs in `runs/chain/`, and `runs/pro
 
 **The `decide` ceiling** (upload_cut/CEIL, the run's last check: `decide_ceiling.py
 collect` over the run folder; `upload_cut/CEIL/decide_ceiling.json` and
-`decide_ceiling.txt`): **PASS, "both modes have a ceiling".**
+`decide_ceiling.txt`): **PASS, "both modes have a ceiling".** *(Note, 2026-12-15: since Q97
+(user; spec 12.3 "The `decide` limit", gen-inhibit/main `63052dc7`) the figures below are a
+reference only. The judged rule is a fixed 1600 us in INHIBIT and PASSIVE; both modes' largest
+`max_us` here, 1315 and 932 us, are below it.)*
 
 | Mode | (a) man_app/DECIDE | (b) every saved page | Ceiling | From |
 |---|---|---|---|---|
