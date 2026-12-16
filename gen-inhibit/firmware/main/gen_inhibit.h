@@ -147,6 +147,14 @@ esp_err_t gen_inhibit_await_mode(uint32_t ticket);
 esp_err_t gen_inhibit_set_force(bool on);
 #endif
 
+/*
+ * Spec 6.7, the hold, in every build: turn it on or off. Posted to the worker
+ * through the same one slot as a mode change and applied by it between frames
+ * (spec 3), with the same 1 s bound and results as gen_inhibit_set_force().
+ * RAM only. It changes no mode, touches no driver and clears no latch.
+ */
+esp_err_t gen_inhibit_set_hold(bool on);
+
 /* True while this component owns the TWAI receive path, so wican-fw's
  * can_rx_task can stand down rather than race us for frames: the worker is
  * ARMED or UPDATING (spec 8.1), or the core is in a non-OFF mode. */

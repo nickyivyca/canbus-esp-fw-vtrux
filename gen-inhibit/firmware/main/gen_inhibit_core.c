@@ -143,6 +143,7 @@ const char *gi_block_name(gi_block_t b)
     case GI_BLOCK_SOC_LOW:             return "SoC below 21 %";
     case GI_BLOCK_BOOT_WRITES:         return "boot flash writes pending";
     case GI_BLOCK_NO_FRESH_FAILCOUNT:  return "no fresh 0x5A0";
+    case GI_BLOCK_FAIL_COUNT_HIGH:     return "failed-start count 90 or more";
     }
     return "?";
 }
@@ -367,6 +368,12 @@ int gi_set_force_inhibit(gi_state_t *st, bool on)
     return 0;
 }
 #endif
+
+int gi_set_hold(gi_state_t *st, bool on)
+{
+    st->hold = on;              /* spec 6.7; see the header */
+    return 0;
+}
 
 bool gi_fresh_w(const gi_state_t *st, bool have, int64_t stamp, int64_t now,
                 int64_t window_us)
@@ -705,7 +712,8 @@ static void inhibit_abort(gi_state_t *st, gi_abort_t why, int64_t now,
  *   spec 1 (0x051 fresh)          first check
  *   spec 3 (0x617 fresh, no fault) second and third
  *   spec 4 (0x639 fresh)           fourth
- *   spec 11 (0x5A0 fresh)          directly after spec 4 (the spec's order)
+ *   spec 11 (0x5A0 fresh, then     directly after spec 4 (the spec's order)
+ *    B5 below 90 unless held)
  *   spec 5 (generator stopped)     fifth
  *   spec 6 (VCM not asking)        sixth and seventh
  *   spec 7 (not 0x10-suppressed)   eighth
@@ -782,6 +790,19 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
                     st->cfg.failcount_fresh_us))
     {
         st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;
+        return false;
+    }
+    /*
+     * Condition 11's second half (added 2026-12-16, user, Q104): the latest
+     * B5 below 90, unless the hold (6.7) is on. After a key-on with B5 still
+     * 90 or more, the device must not go live before the next 0x5A0 latches
+     * 6.6. "Latest" is the last 0x5A0 long enough to carry B5; the frame is
+     * fresh by the check above.
+     */
+    if (!st->hold && st->have_fail_count_val
+        && st->last_fail_count >= st->cfg.fail_count_release)
+    {
+        st->arm_block = GI_BLOCK_FAIL_COUNT_HIGH;
         return false;
     }
     /*
@@ -1577,10 +1598,12 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
         const uint8_t flags2 = (uint8_t)((st->soc_valid       ? 0x01 : 0)
                                        | (st->soc_since_valid ? 0x02 : 0)
                                        | (st->tx_pending      ? 0x04 : 0)
-                                       | (st->emit_refused    ? 0x08 : 0));
+                                       | (st->emit_refused    ? 0x08 : 0)
+                                       /* bit4: spec 6.7 hold, schema 13 */
+                                       | (st->hold            ? 0x10 : 0));
         GI_PUT(v, WICAN_Diag_Status2, diag_flags2, flags2);
         GI_PUT_ENUM(v, WICAN_Diag_Status2, diag_arm_block, st->arm_block,
-                    GI_BLOCK_NO_FRESH_FAILCOUNT);
+                    GI_BLOCK_FAIL_COUNT_HIGH);
         /*
          * The would-transmit count (spec 3.1), as its OWN field rather than
          * tx_ok reinterpreted by mode. Spec 10 allowed either; a separate
@@ -2089,9 +2112,12 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          *
          * B5 does not fall until the truck sleeps, so after a key-on with no
          * sleep the first reading here latches again, as the spec says.
+         *
+         * Spec 6.7: while the hold is on, no reading latches. When it is
+         * turned off, the next reading of 90 or more latches here.
          */
         const uint8_t count = data[GI_FAILCOUNT_BYTE];
-        if (count >= st->cfg.fail_count_release)
+        if (count >= st->cfg.fail_count_release && !st->hold)
         {
             latch_disable(st, GI_DISABLE_FAIL_COUNT, (int32_t)count, now, ev);
         }
@@ -2263,6 +2289,13 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
      */
     st->force_inhibit = false;
 #endif
+
+    /*
+     * Spec 6.7: every key-on turns the hold off, latched or not, so each key
+     * cycle starts with the 6.6 release. Above the return for the reason
+     * force-inhibit's clear is.
+     */
+    st->hold = false;
 
     if (!st->abort_latched && !st->disabled)
     {

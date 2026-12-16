@@ -22,7 +22,9 @@
  * components' test apps since port step 1c (twai_port T13, restart_guard G5).
  * /gi_errtime in the error-timing build (gi_errtime_probe.h).
  * /gen_inhibit_force in the force-inhibit build (spec 6.5), at every server
- * start like the two above. Every handler is counted in GI_URI_COUNT (below).
+ * start like the two above. /gen_inhibit_hold in every build, prod included,
+ * at every server start (spec 3.3, 6.7). Every handler is counted in
+ * GI_URI_COUNT (below).
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -57,7 +59,8 @@
  * plus this count, and this file asked for 0, or the restart test's 2, and
  * fitted in the slots stock's switched-off pages left free.
  */
-#define GI_OWN_URI_COUNT 2              /* /gen_inhibit, /gen_inhibit_set */
+#define GI_OWN_URI_COUNT 3              /* /gen_inhibit, /gen_inhibit_set,
+                                           /gen_inhibit_hold (spec 6.7) */
 #if TWAI_PORT_TXABORT_PROBE
 #define GI_TXABORT_URI_COUNT 1          /* "Register the URI" (twai_port_txabort_probe.h) */
 #else
@@ -186,6 +189,71 @@ static esp_err_t gen_inhibit_set_handler(httpd_req_t *req)
     return ESP_OK;
 }
 
+/*
+ * POST /gen_inhibit_hold?on=1|0 -> the hold on or off (spec 6.7), in every
+ * build. POST for the setter's reason. The worker applies it
+ * (gen_inhibit_set_hold()); the answer is the status page, which carries
+ * `hold`. Every error exit returns ESP_OK after its error status, for the
+ * reason gen_inhibit_set_handler() gives.
+ *
+ * THE ANSWERS (the reviewer's, 2026-12-16; the Android app is built to
+ * them). 2xx only when the worker has applied the request; otherwise non-2xx
+ * with a body that names the reason (spec 11):
+ *   200 + the status page          applied
+ *   400 "expected ?on=1|0"         no query, no `on`, or a value not 0 or 1
+ *   500 "...not taken ... within 1 s; withdrawn, not applied"
+ *   500 "another change held the slot for 1 s; ...not applied"
+ *   405 (the server's own)         any method but POST
+ * The request body is not read: the request is the query alone.
+ */
+static esp_err_t gen_inhibit_hold_handler(httpd_req_t *req)
+{
+    char query[64];
+    char val[8];
+
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK
+        || httpd_query_key_value(query, "on", val, sizeof(val)) != ESP_OK
+        || (val[0] != '0' && val[0] != '1') || val[1] != '\0')
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "expected ?on=1|0");
+        return ESP_OK;
+    }
+    const esp_err_t herr = gen_inhibit_set_hold(val[0] == '1');
+    if (herr == ESP_ERR_TIMEOUT)
+    {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "hold change not taken by the gen_inhibit "
+                            "worker within 1 s; withdrawn, not applied");
+        return ESP_OK;
+    }
+    if (herr == ESP_ERR_NOT_FINISHED)
+    {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "another change held the slot for 1 s; "
+                            "this one was not posted, not applied");
+        return ESP_OK;
+    }
+    if (herr != ESP_OK)     /* not reached from this task; named if it is */
+    {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
+                            "hold change refused by the gen_inhibit worker; "
+                            "not applied");
+        return ESP_OK;
+    }
+
+    /* 200: the worker has applied it. The body is the status page. */
+    static char out[GI_STATUS_PAGE_CAP];    /* D10, as above */
+    int n = gen_inhibit_get_stats_json(out, sizeof(out));
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_send(req, out, n);
+    return ESP_OK;
+}
+
+static const httpd_uri_t gen_inhibit_hold_uri = {
+    .uri = "/gen_inhibit_hold", .method = HTTP_POST,
+    .handler = gen_inhibit_hold_handler, .user_ctx = NULL
+};
+
 #if GI_FORCE_INHIBIT
 /*
  * POST /gen_inhibit_force?on=1|0 -> force-inhibit on or off (spec 6.5), in the
@@ -248,6 +316,7 @@ static void gi_register_uris(httpd_handle_t server, bool restart)
 {
     httpd_register_uri_handler(server, &gen_inhibit_uri);
     httpd_register_uri_handler(server, &gen_inhibit_set_uri);
+    httpd_register_uri_handler(server, &gen_inhibit_hold_uri);     /* spec 6.7 */
 #if TWAI_PORT_TXABORT_PROBE
     /* The refusal body is the one the probe gave before it moved. */
     twai_port_txabort_register(server, gen_inhibit_owns_bus,

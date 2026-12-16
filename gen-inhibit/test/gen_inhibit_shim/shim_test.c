@@ -231,11 +231,14 @@ static void feed(uint32_t id, const uint8_t *d, uint8_t dlc, int64_t budget)
  * user, 2026-12-15, Q96). Every helper and case that feeds 0x639 feeds one
  * 0x5A0 after it, with no virtual time of its own, so the cases written
  * before condition 11 still go live with their timing unchanged. B5 is
- * g_fail_count; g_fc_quiet withholds the frame (cases 96 to 99). setup()
- * resets both.
+ * g_fail_count; g_fc_quiet withholds the frame (cases 96 to 99). g_fc_dlc is
+ * its DLC, 8 but for case 106, which sends 5: a frame too short to carry B5
+ * keeps 0x5A0 fresh and leaves the latest B5 as it was. setup() resets all
+ * three.
  */
 static uint8_t g_fail_count;
 static bool    g_fc_quiet;
+static uint8_t g_fc_dlc = 8;
 
 static void feed_fc(void)
 {
@@ -245,7 +248,7 @@ static void feed_fc(void)
     }
     uint8_t d[8] = { 0 };
     d[5] = g_fail_count;
-    feed(0x5A0, d, 8, 0);
+    feed(0x5A0, d, g_fc_dlc, 0);
 }
 
 /*
@@ -447,6 +450,7 @@ static void setup(void)
     g_wv_reported = 0;
     g_fail_count = 0;
     g_fc_quiet = false;
+    g_fc_dlc = 8;
     ft_set_step_hook(invariant_hook);
     ml_clear();
     port_once();
@@ -468,6 +472,7 @@ static void setup_before_radio(void)
     g_wv_reported = 0;
     g_fail_count = 0;
     g_fc_quiet = false;
+    g_fc_dlc = 8;
     ft_set_step_hook(invariant_hook);
     ml_clear();
     port_once();
@@ -6042,7 +6047,7 @@ static void case_build_page_carries_the_build_id(void)
         feed(0x592, KEY, 8, 20000);
     }
 
-    static const uint8_t want[8] = { 0xff, 0xf0, 0x0f, 0x00, 0x00, 0x00, 0x0c, 0x00 };
+    static const uint8_t want[8] = { 0xff, 0xf0, 0x0f, 0x00, 0x00, 0x00, 0x0d, 0x00 };
     const ft_frame_t *page = NULL;
     for (int i = 0; i < ft_wire_count() && !page; i++)
     {
@@ -6054,8 +6059,8 @@ static void case_build_page_carries_the_build_id(void)
     {
         CHECK(page->dlc == 8 && memcmp(page->data, want, 8) == 0,
               "0x7F3 is dlc %u, %02x %02x %02x %02x %02x %02x %02x %02x; want "
-              "ff f0 0f 00 00 00 0c 00 (build id 0x000FF0FF little-endian, "
-              "reserved 0, schema 12)", page->dlc,
+              "ff f0 0f 00 00 00 0d 00 (build id 0x000FF0FF little-endian, "
+              "reserved 0, schema 13)", page->dlc,
               page->data[0], page->data[1], page->data[2], page->data[3],
               page->data[4], page->data[5], page->data[6], page->data[7]);
     }
@@ -8092,6 +8097,323 @@ static void case_dropout_rides_through_5a0(void)
     case_end();
 }
 
+/* ------------------------------------- the hold, 2026-12-16 (Q99 to Q104) -- */
+
+/* The index of the last frame with this ID on the wire from `from`, or -1. */
+static int wire_last(int from, uint32_t id)
+{
+    int p = -1;
+    for (int i = from; (i = wire_since(i, id)) >= 0; i++)
+    {
+        p = i;
+    }
+    return p;
+}
+
+/*
+ * gate_round()'s frames with 0x639 at lever position `pos` and no GENE pair
+ * (cases 102 to 104): 4 is M mode, 2 Neutral. 30 ms a round.
+ */
+static void hold_round(const gate_round_t *r, uint8_t pos, uint8_t *ctr)
+{
+    static const uint8_t FLT[8] = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
+    uint8_t cmd[6];
+    memcpy(cmd, VCM, sizeof(cmd));
+    cmd[5] = (uint8_t)((*ctr)++ & 0x0F);
+    const uint8_t key[8]  = { (uint8_t)(r->key ? 0x10 : 0x00) };
+    const uint8_t cont[8] = { (uint8_t)(r->closed ? (11 << 2) : 0) };
+    const uint8_t soc[8]  = { (uint8_t)(r->soc >> 6), (uint8_t)((r->soc & 0x3F) << 2) };
+    const uint8_t shf[8]  = { 0, 0, 0, 0, 0, 0, (uint8_t)(pos << 4) };
+
+    feed(0x051, cmd, 6, 5000);
+    feed(0x592, key, 8, 5000);
+    feed(0x440, cont, 8, 5000);
+    feed(0x411, soc, 8, 5000);
+    feed(0x617, FLT, 8, 5000);
+    feed(0x639, shf, 8, 5000); feed_fc();
+}
+
+/*
+ * The hold on, through the worker, then live in INHIBIT with B5 at 95 for
+ * 0.3 s (cases 102 to 104). False if a step failed; the case says which.
+ */
+static bool hold_live_at_95(gate_round_t *r, uint8_t *ctr)
+{
+    if (gen_inhibit_set_hold(true) != ESP_OK || !json_has("\"hold\":1,"))
+    {
+        return false;
+    }
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    if (!fc_live(r, ctr))
+    {
+        return false;
+    }
+    g_fail_count = 95;
+    t6_rounds(r, 10, ctr);
+    return is_live() && json_has("\"disabled\":false");
+}
+
+/*
+ * CASE 101 -- THE HOLD SKIPS THE 6.6 RELEASE (spec 6.7, user, 2026-12-16,
+ * Q99 to Q104; the 12.4 row "hold"). Boot reads hold 0. A request the worker
+ * cannot take within 1 s comes back ESP_ERR_TIMEOUT and is not applied (spec
+ * 3). With the worker free, on=1 reads hold 1. Live in INHIBIT, 1.5 s of B5
+ * at 95: no release, still live, the device answers, the page reads
+ * fail_count 95, and 0x7F8 B1 bit4 reads 1. on=0: hold 0, and the next
+ * reading of 95 latches fail_count; 0x7F8 B1 bit4 then reads 0.
+ */
+static void case_hold_skips_fail_count(void)
+{
+    case_begin("case 101: with the hold on, B5 at 90 or more does not release; "
+               "off, the next reading latches (spec 6.7)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(json_has("\"hold\":0,"), "the hold is not off at boot: %s", stats());
+    ft_hold_worker(true);
+    const esp_err_t e = gen_inhibit_set_hold(true);
+    ft_hold_worker(false);
+    CHECK(e == ESP_ERR_TIMEOUT, "a hold request the worker could not take came "
+          "back %d, not ESP_ERR_TIMEOUT", (int)e);
+    t6_rounds(&r, 5, &ctr);
+    CHECK(json_has("\"hold\":0,"), "the withdrawn request was applied: %s",
+          stats());
+    CHECK(gen_inhibit_set_hold(true) == ESP_OK && json_has("\"hold\":1,"),
+          "with the worker free, on=1 was not applied: %s", stats());
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(fc_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    g_fail_count = 95;
+    const uint32_t tx0 = json_need("\"tx_ok\":");
+    const int from = ft_wire_count();
+    bool dropped = false;
+    for (int i = 0; i < 50; i++)                /* 1.5 s: a full diag rotation */
+    {
+        (void)gate_round(&r, &ctr);
+        dropped = dropped || !is_live();
+    }
+    CHECK(!dropped && json_has("\"disabled\":false")
+          && json_has("\"fail_count\":95,"),
+          "with the hold on, B5 at 95 released or the inhibit dropped: %s",
+          stats());
+    CHECK(json_need("\"tx_ok\":") >= tx0 + 40,
+          "the device answered %u of 50 commands with the hold on: %s",
+          json_need("\"tx_ok\":") - tx0, stats());
+    int p = wire_last(from, 0x7F8);
+    CHECK(p >= 0 && (ft_wire(p)->data[1] & 0x10) != 0,
+          "0x7F8 B1 is 0x%02x with the hold on; want bit4 hold set (diag "
+          "schema 13)", p >= 0 ? ft_wire(p)->data[1] : 0);
+
+    CHECK(gen_inhibit_set_hold(false) == ESP_OK && json_has("\"hold\":0,"),
+          "on=0 was not applied: %s", stats());
+    (void)gate_round(&r, &ctr);
+    CHECK(json_has("\"disabled\":true")
+          && json_has("\"disable_reason\":\"fail_count\"") && !is_live(),
+          "with the hold off, the next reading of 95 did not latch fail_count: %s",
+          stats());
+    const int from2 = ft_wire_count();
+    t6_rounds(&r, 50, &ctr);
+    p = wire_last(from2, 0x7F8);
+    CHECK(p >= 0 && (ft_wire(p)->data[1] & 0x10) == 0,
+          "0x7F8 B1 is 0x%02x with the hold off; want bit4 clear",
+          p >= 0 ? ft_wire(p)->data[1] : 0xFF);
+
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 102 -- WITH THE HOLD ON, M MODE STILL RELEASES (spec 6.7, "Every other
+ * release still applies"). Held, live in INHIBIT at B5 95: one 0x639 at lever
+ * position 4 latches m_mode, and the device's 0x051 stops.
+ */
+static void case_hold_keeps_m_mode(void)
+{
+    case_begin("case 102: with the hold on, M mode still releases (spec 6.7, "
+               "6.1)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(hold_live_at_95(&r, &ctr),
+          "PRECONDITION: not held and live at B5 95: %s", stats());
+    hold_round(&r, 4, &ctr);
+    CHECK(json_has("\"disable_reason\":\"m_mode\"") && !is_live(),
+          "with the hold on, M mode did not latch m_mode: %s", stats());
+    hold_round(&r, 4, &ctr);
+    hold_round(&r, 4, &ctr);
+    const int w051 = ft_wire_count_id(0x051);
+    for (int i = 0; i < 10; i++)
+    {
+        hold_round(&r, 4, &ctr);
+    }
+    CHECK(ft_wire_count_id(0x051) == w051,
+          "%d inhibit frame(s) went out after the m_mode release",
+          ft_wire_count_id(0x051) - w051);
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 103 -- WITH THE HOLD ON, LOW SoC STILL RELEASES (spec 6.7, 6.2). Held,
+ * live in INHIBIT at B5 95: 0x411 at 20.99 % latches low_soc within its five
+ * counting readings and two rounds.
+ */
+static void case_hold_keeps_low_soc(void)
+{
+    case_begin("case 103: with the hold on, low SoC still releases (spec 6.7, "
+               "6.2)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(hold_live_at_95(&r, &ctr),
+          "PRECONDITION: not held and live at B5 95: %s", stats());
+    r.soc = 2099;
+    for (int i = 0; i < 7 && !json_has("\"disabled\":true"); i++)
+    {
+        (void)gate_round(&r, &ctr);
+    }
+    CHECK(json_has("\"disable_reason\":\"low_soc\"") && !is_live(),
+          "with the hold on, 7 readings of 20.99 %% did not latch low_soc: %s",
+          stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 104 -- WITH THE HOLD ON, THE TRIPS STILL APPLY (spec 6.7, "So do 6.3,
+ * the arm gate, every trip and 7.1"). Held, live in INHIBIT at B5 95: 0x5A0
+ * stops while the rest goes on, and trip 5 latches "0x5A0 went stale" by its
+ * 1.0 s window and two rounds. The latch leaves the hold on.
+ */
+static void case_hold_keeps_trip5(void)
+{
+    case_begin("case 104: with the hold on, trip 5 for 0x5A0 still ends the "
+               "inhibit (spec 6.7, 7)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(hold_live_at_95(&r, &ctr),
+          "PRECONDITION: not held and live at B5 95: %s", stats());
+    g_fc_quiet = true;
+    for (int i = 0; i < 36 && is_live(); i++)   /* 1.0 s + 2 rounds */
+    {
+        (void)gate_round(&r, &ctr);
+    }
+    CHECK(json_has("\"abort_latched\":true")
+          && strstr(stats(), "0x5A0 went stale") != NULL && !is_live(),
+          "with the hold on, 0x5A0 going stale did not trip 5: %s", stats());
+    CHECK(json_has("\"hold\":1,"), "the trip turned the hold off: %s", stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 105 -- EVERY KEY-ON TURNS THE HOLD OFF; ON DOES NOT CLEAR A LATCH
+ * (spec 6.7, 7.1; Q101). Held, live in INHIBIT at B5 95. A key cycle with B5
+ * still 95: the key-off keeps the hold (no latch through it), and the key-on
+ * turns it off, so the first reading after it latches fail_count. Then on=1
+ * with fail_count latched: hold 1, the latch stays, and the device stays
+ * silent for 0.6 s.
+ */
+static void case_hold_off_at_key_on(void)
+{
+    case_begin("case 105: a key-on turns the hold off; turning it on leaves a "
+               "fail_count latch (spec 6.7, Q101)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(hold_live_at_95(&r, &ctr),
+          "PRECONDITION: not held and live at B5 95: %s", stats());
+    r.key = false;
+    t6_rounds(&r, 10, &ctr);
+    CHECK(json_has("\"hold\":1,") && json_has("\"disabled\":false"),
+          "the key-off turned the hold off or latched: %s", stats());
+    r.key = true;
+    (void)gate_round(&r, &ctr);
+    CHECK(json_has("\"hold\":0,"), "the key-on did not turn the hold off: %s",
+          stats());
+    CHECK(json_has("\"disable_reason\":\"fail_count\"") && !is_live(),
+          "after the key-on, the first reading of 95 did not latch: %s",
+          stats());
+
+    CHECK(gen_inhibit_set_hold(true) == ESP_OK && json_has("\"hold\":1,"),
+          "on=1 was not applied: %s", stats());
+    const int w051 = ft_wire_count_id(0x051);
+    t6_rounds(&r, 20, &ctr);
+    CHECK(json_has("\"disable_reason\":\"fail_count\"") && !is_live()
+          && ft_wire_count_id(0x051) == w051,
+          "turning the hold on cleared the fail_count latch, or the device "
+          "answered (%d frames): %s", ft_wire_count_id(0x051) - w051, stats());
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 106 -- GATE CONDITION 11: THE LATEST B5 BELOW 90 UNLESS HELD (spec 7
+ * condition 11, user, 2026-12-16, Q104). Armed in INHIBIT, B5 90 latches
+ * fail_count. A key cycle, and from the key-off on 0x5A0 comes with DLC 5,
+ * which keeps it fresh and carries no B5, so the key-on clears the latch and
+ * the latest B5 stays 90. For 1.5 s: not live, arm_block "failed-start count
+ * 90 or more", 0x7F8 B2 19. With the contactors also open it still names
+ * condition 11, which comes before condition 2. on=1: the device goes live
+ * with the latest B5 at 90.
+ */
+static void case_gate_refuses_fail_count_high(void)
+{
+    case_begin("case 106: gate condition 11 refuses on a latest B5 of 90 or "
+               "more unless the hold is on (spec 7, 6.7, Q104)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    g_fail_count = 90;
+    t6_rounds(&r, 5, &ctr);
+    CHECK(json_has("\"disable_reason\":\"fail_count\""),
+          "PRECONDITION: B5 at 90 did not latch fail_count: %s", stats());
+
+    g_fc_dlc = 5;
+    r.key = false;
+    t6_rounds(&r, 10, &ctr);
+    r.key = true;
+    const int from = ft_wire_count();
+    bool live = false;
+    for (int i = 0; i < 50; i++)                /* 1.5 s: a full diag rotation */
+    {
+        (void)gate_round(&r, &ctr);
+        live = live || is_live();
+    }
+    CHECK(json_has("\"disabled\":false") && json_has("\"failcount_fresh\":true"),
+          "PRECONDITION: the key-on did not clear the latch, or 0x5A0 is not "
+          "fresh: %s", stats());
+    CHECK(!live && json_has("\"arm_block\":\"failed-start count 90 or more\""),
+          "with the latest B5 at 90 and no hold the gate did not refuse on "
+          "condition 11: %s", stats());
+    const int p = wire_last(from, 0x7F8);
+    CHECK(p >= 0 && ft_wire(p)->data[2] == 19,
+          "0x7F8 B2 is %d, want 19 fail_count_high (diag schema 13)",
+          p >= 0 ? ft_wire(p)->data[2] : -1);
+
+    r.closed = false;
+    t6_rounds(&r, 10, &ctr);
+    CHECK(json_has("\"arm_block\":\"failed-start count 90 or more\""),
+          "with the contactors open as well, arm_block left condition 11, "
+          "which the check order puts before condition 2: %s", stats());
+
+    r.closed = true;
+    CHECK(gen_inhibit_set_hold(true) == ESP_OK, "on=1 was refused");
+    CHECK(fc_live(&r, &ctr) && json_has("\"fail_count\":90,"),
+          "with the hold on and the latest B5 at 90, the device did not go "
+          "live: %s", stats());
+    teardown();
+    case_end();
+}
+
 #if GI_FORCE_INHIBIT
 /*
  * What force_round() sends that gate_round() fixes (cases 91 and 92): 0x617's
@@ -8641,6 +8963,12 @@ int main(int argc, char **argv)
     case_gate_needs_a_fresh_5a0();
     case_trip5_stale_5a0();
     case_dropout_rides_through_5a0();
+    case_hold_skips_fail_count();
+    case_hold_keeps_m_mode();
+    case_hold_keeps_low_soc();
+    case_hold_keeps_trip5();
+    case_hold_off_at_key_on();
+    case_gate_refuses_fail_count_high();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;
