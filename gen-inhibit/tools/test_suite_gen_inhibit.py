@@ -819,6 +819,22 @@ def test_adapter():
     check("force judge: a PASS file with the step's exit 2 adds ERROR sub=rc",
           vs(r) == [("PASS", "FORCEreplay"), ("ERROR", "rc")], vs(r))
     check("force judge: not in the baseline index (no .ids)", not getattr(fj, "ids", ()), getattr(fj, "ids", None))
+    # FC and FCforce's judge (spec 6.6's bench cases, Q96): the interlock_bench run file judged as B20 is,
+    # under the check's own id; a non-zero exit of the step adds ERROR sub=rc (2026-12-16: m260 survived)
+    ij = SG.interlock_judged("FCforce")
+    idir = os.path.join(BASE, "interlock")
+    os.makedirs(idir)
+    r = ij(cr(idir, 0))
+    check("interlock judge: no FCforce_interlock_bench_run.txt is ERROR", vs(r) == [("ERROR", "FCforce")], vs(r))
+    with open(os.path.join(idir, "FCforce_interlock_bench_run.txt"), "w", encoding="utf-8") as f:
+        f.write("failcount_force  40 frames  12.5 s  sha 0123abcd\n"
+                "failcount_force AS SPECIFIED  (interlock_failcount_force_20261216.json)\n")
+    r = ij(cr(idir, 0))
+    check("interlock judge: one requested case AS SPECIFIED, exit 0, is PASS under the check's id",
+          vs(r) == [("PASS", "FCforce")], [(x.verdict, x.sub, x.detail) for x in r])
+    r = ij(cr(idir, 2))
+    check("interlock judge: a PASS run file with the step's exit 2 adds ERROR sub=rc",
+          vs(r) == [("PASS", "FCforce"), ("ERROR", "rc")], vs(r))
 
 
 # ------------------------------------------------------------------ hooks with stand-in tools
@@ -2947,23 +2963,20 @@ def main():
             return 1
         check("both suites load on the fixture's settings", True)
         bench, emu = test_suites(settings, shas)
-        test_example(bench, emu, settings)
-        test_host_group(settings, emu)
-        test_code_info(settings)
-        test_lock_source(settings)
-        test_ssid(settings, bench, emu)
-        test_redact(settings)
-        test_bins()
-        test_adapter()
-        test_identify(settings, bench)
-        test_kvaser_link_down(settings)
-        test_flashers(settings, bench)
-        test_ota(settings, bench)
-        test_board_hooks(settings, bench, emu)
-        test_no_prod(settings, bench)
-        test_board_hooks_e2e(settings, bench)
-        test_end_after_live(settings, bench)
-        test_pins(settings)
+        # a test that raises is a failed check, and the tests after it still run (2026-12-16:
+        # a harness that crashes on a setting is caught, not read as a pass by the mutant run)
+        for fn, args in ((test_example, (bench, emu, settings)), (test_host_group, (settings, emu)),
+                         (test_code_info, (settings,)), (test_lock_source, (settings,)),
+                         (test_ssid, (settings, bench, emu)), (test_redact, (settings,)), (test_bins, ()),
+                         (test_adapter, ()), (test_identify, (settings, bench)),
+                         (test_kvaser_link_down, (settings,)), (test_flashers, (settings, bench)),
+                         (test_ota, (settings, bench)), (test_board_hooks, (settings, bench, emu)),
+                         (test_no_prod, (settings, bench)), (test_board_hooks_e2e, (settings, bench)),
+                         (test_end_after_live, (settings, bench)), (test_pins, (settings,))):
+            try:
+                fn(*args)
+            except Exception as e:      # noqa: BLE001
+                check("%s runs to its end" % fn.__name__, False, "%s: %s" % (type(e).__name__, e))
     finally:
         rmtree(BASE)
     print("\n%s, %d ok, %d FAIL" % ("PASS" if not fails else "FAIL", oks, len(fails)))

@@ -172,7 +172,12 @@ MUTANTS = [
      'redact([logpath] + [os.path.join(d, n) for n in sorted(set(os.listdir(d)) - before)])', 'redact([logpath])'),
     ("check.log is not a declared output", 'outputs=list(outputs) + ["check.log"], supply=supply)',
      'outputs=list(outputs), supply=supply)'),
-    ("adapter: a non-zero exit is not looked at", '        if run.rc != 0:', '        if False:'),
+    # re-anchored 2026-12-16 (interlock_judged has the same line): the adapter's, before judge.ids
+    ("adapter: a non-zero exit is not looked at",
+     '        if run.rc != 0:\n            out.append(Result("ERROR", sub="rc", detail="the runner script exited %s '
+     '(see check.log)" % run.rc))\n        return out\n    judge.ids = ids',
+     '        if False:\n            out.append(Result("ERROR", sub="rc", detail="the runner script exited %s '
+     '(see check.log)" % run.rc))\n        return out\n    judge.ids = ids'),
     ("adapter: results are not named by their judge", 'out.append(Result(r["verdict"], sub=cid,',
      'out.append(Result(r["verdict"], sub="",'),
     ("the ELF sha from the wrong offset", 'return head[0xB0:0xD0].hex()', 'return head[0x90:0xB0].hex()'),
@@ -191,12 +196,12 @@ MUTANTS = [
     ("no FORCEreplay check",
      'otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh"),\n'
      '            otag("FORCEreplay", "forcereplay", force_replay_judged, ["FORCE_replay.txt", "FORCE_judge.txt"],\n'
-     '                 "wican_forceinh", 1800)]),',
-     'otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh")]),'),
+     '                 "wican_forceinh", 1800),\n',      # re-anchored 2026-12-16: FCforce follows it
+     'otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh"),\n'),
     ("FORCEreplay judged on its exit (VOID read as FAIL)",
      'otag("FORCEreplay", "forcereplay", force_replay_judged,', 'otag("FORCEreplay", "forcereplay", None,'),
     ("FORCEreplay runs the forceinh step", 'otag("FORCEreplay", "forcereplay",', 'otag("FORCEreplay", "forceinh",'),
-    ("FORCEreplay's power line names prod", '"wican_forceinh", 1800)]),', '"wican_prod", 1800)]),'),
+    ("FORCEreplay's power line names prod", '"wican_forceinh", 1800),', '"wican_prod", 1800),'),
     ("FORCEreplay's judge text not declared", '["FORCE_replay.txt", "FORCE_judge.txt"]', '["FORCE_replay.txt"]'),
     ("force judge: VOID read as FAIL", 'out.append(Result(v, sub="FORCEreplay", detail=detail))',
      'out.append(Result("FAIL" if v == "VOID" else v, sub="FORCEreplay", detail=detail))'),
@@ -246,8 +251,8 @@ MUTANTS = [
     ("reads: a desk check reads nothing",
      'out["%s/%s" % (g.name, c.id)] = [a[len("{run_dir}/"):] for a in c.argv if a.startswith("{run_dir}/")]',
      'out["%s/%s" % (g.name, c.id)] = []'),
-    ("a setting the example does not name", 'prod_dir = need(settings, "gi_prod_dir")',
-     'prod_dir = need(settings, "gi_prod_dir") or need(settings, "gi_prod_extra")'),
+    ("a setting the example does not name", 'images_dir = need(settings, "gi_images")',
+     'images_dir = need(settings, "gi_images") or need(settings, "gi_prod_extra")'),
     ("board step: the tool's exit is not looked at",
      'ok=rc == 0 and rec.get("verdict") == "PASS"', 'ok=rec.get("verdict") == "PASS"'),
     ("board step: the tool's verdict is not looked at",
@@ -307,8 +312,8 @@ MUTANTS = [
      '            return dict(ok=False, detail="START: wican_boot.py left no record (rc %s)" % rc, record=None)',
      '            return dict(ok=True, detail="START: wican_boot.py left no record (rc %s)" % rc, record=None)'),
     ("boot: against the variants' tree, not the prod build",
-     'built = os.path.join(need(settings, "gi_prod_dir"), "bootloader", "bootloader.bin")',
-     'built = os.path.join(need(settings, "gi_images"), "bootloader", "bootloader.bin")'),
+     'path = os.path.join(settings["gi_prod_dir"], "bootloader", "bootloader.bin")',
+     'path = os.path.join(settings["gi_images"], "bootloader", "bootloader.bin")'),
     ("boot: ensure (a write) at the start, not check",
      '[os.path.join(harness, "wican_boot.py"), "check", "--built"', '[os.path.join(harness, "wican_boot.py"), "ensure", "--built"'),
     ("boot: what it found is not in found",
@@ -334,7 +339,8 @@ MUTANTS = [
      'on_start=hooks["on_start"], on_end=hooks["on_end"])', 'on_start=None, on_end=hooks["on_end"])'),
     ("board step: the suite's end step is the start step",
      'on_end=board_step("release"))', 'on_end=board_step("start"))'),
-    ("an argv carries a local path", '["{gi_images}", "{gi_prod_dir}"] + step.split()', '[images_dir, prod_dir] + step.split()'),
+    ("an argv carries a local path", '["{gi_images}", "{gi_prod_dir}" if prod_dir else "none"] + step.split()',
+     '[images_dir, prod_dir if prod_dir else "none"] + step.split()'),
     ("NONODE without a termination in the settings", '    need(settings, "gi_can1_termination")', '    settings.get("gi_can1_termination")'),
     ("NONODE's termination is a fixed text", 'env={"GI_TERMINATION": "{gi_can1_termination}",', 'env={"GI_TERMINATION": "unknown",'),
     # B5_B8's jammer and WiCAN power (2026-11-16)
@@ -564,6 +570,9 @@ MUTANTS = [
      '        build = "build %s of %s'),
     ("no prod: the OTA group names the prod folder anyway", '"{gi_prod_dir}" if prod_dir else "none"',
      '"{gi_prod_dir}" if prod_dir else "{gi_prod_dir}"'),
+    ("interlock judge: the step's exit not read",
+     '               for r in SJ.interlock_cases(t, cid)]\n        if run.rc != 0:',
+     '               for r in SJ.interlock_cases(t, cid)]\n        if False:'),
 ]
 
 

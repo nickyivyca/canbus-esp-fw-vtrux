@@ -1124,7 +1124,7 @@ def suite(settings):
     root = need(settings, "reverse_it")
     commit = need(settings, "gi_commit")
     images_dir = need(settings, "gi_images")
-    prod_dir = settings.get("gi_prod_dir") or None     # optional since 2026-12-16 (has_prod)
+    prod_dir = settings["gi_prod_dir"] if has_prod(settings) else None     # optional since 2026-12-16
     ssid = wican_ssid(need(settings, "bench_holder"))
     need(settings, "gi_can1_termination")      # NONODE's --termination: read on the bench by a person
     need(settings, "gi_wican_power")           # B5_B8's power text: read on the bench by a person
