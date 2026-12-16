@@ -62,8 +62,12 @@ def main():
     # Schema 11 since the gate review fix batch (2e113ec7, 2026-12-08; 10 was in no build) moves no
     # field either: B0-B3 stay diag_build_id, B4-B5 diag_reserved16.
     # Schema 12 since Q96 (b70a3ee5, 2026-12-15) moves no field either; 11 stays in the set.
-    check("the DBC set from git has schema 12 at its head", SCHEMAS.head().version == 12,
+    # Schema 13 since Q103 and Q104 (69ca7cd7, 2026-12-16) moves no field either; 12 stays in the set.
+    check("the DBC set from git has schema 13 at its head", SCHEMAS.head().version == 13,
           repr(SCHEMAS.head().version))
+    h13 = decode(payload(first4, 13, b45=0), 13)
+    check("schema 13 decodes B0-B3 as diag_build_id, the same value as schema 8",
+          isinstance(h13.get("diag_build_id"), int) and "%08x" % h13["diag_build_id"] == h[:8], repr(h13))
     h12 = decode(payload(first4, 12, b45=0), 12)
     check("schema 12 decodes B0-B3 as diag_build_id, the same value as schema 8",
           isinstance(h12.get("diag_build_id"), int) and "%08x" % h12["diag_build_id"] == h[:8], repr(h12))

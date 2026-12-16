@@ -10,6 +10,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --force [--only E23] [--keep]     (2026-12-13, force_test.c)
     python3.13 -B product_mutants.py --failcount [--only X26] [--keep] (2026-12-15, failcount_test.c and
                                                                        force_test.c's forceinh build)
+    python3.13 -B product_mutants.py --hold [--only X31] [--keep]      (2026-12-16, hold_test.c)
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
 F5, F3 and F4 rows) instead: the implementor's G6 and G7 (spec 7 condition 10's two
@@ -196,6 +197,26 @@ FAILCOUNT_TESTER_MUT = {
     "X30_cond11_named_no_fresh_shift": ("firmware/main/gen_inhibit_core.c", [(
         "GI_BLOCK_NO_FRESH_FAILCOUNT;", "GI_BLOCK_NO_FRESH_SHIFT;")]),
 }
+# --hold (2026-12-16, spec 6.7 the hold and gate condition 11's B5 clause, Q99 to Q104): the can-fail
+# of hold_test.c (plain build). The implementor's E40-E53 (gen-inhibit/implementor ae85a1e0 and
+# aacbdbb9) by name, and the tester's X31-X34 against that code: on=0 leaves the hold on, the hold in
+# diag_flags2 bit3, condition 11's B5 refusal named no_fresh_failcount (18), and the hold stops trip 1.
+HOLD_IMPL = ("E40_hold_ignored_by_release", "E41_hold_kept_at_key_on", "E42_gate_no_b5_check",
+             "E43_gate_b5_ignores_hold", "E44_gate_b5_more_than", "E45_diag_no_hold_bit", "E46_hold_on_clears_latch",
+             "E47_page_hold_always_0", "E48_hold_stops_m_mode", "E49_hold_stops_low_soc", "E50_hold_stops_trip5",
+             "E51_hold_set_by_the_poster", "E52_gate_passes_with_no_b5", "E53_hold_waives_no_b5")
+HOLD_TESTER_MUT = {
+    "X31_hold_off_ignored": ("firmware/main/gen_inhibit_core.c", [(
+        "    st->hold = on;              /* spec 6.7; see the header */\n",
+        "    st->hold = st->hold || on;  /* spec 6.7; see the header */\n")]),
+    "X32_diag_hold_bit3": ("firmware/main/gen_inhibit_core.c", [(
+        "| (st->hold            ? 0x10 : 0));", "| (st->hold            ? 0x08 : 0));")]),
+    "X33_block19_named_18": ("firmware/main/gen_inhibit_core.c", [(
+        "        st->arm_block = GI_BLOCK_FAIL_COUNT_HIGH;", "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
+    "X34_hold_stops_trip1": ("firmware/main/gen_inhibit_core.c", [(
+        "        inhibit_abort(st, GI_ABORT_VCM_FAULT, now, ev);\n",
+        "        if (!st->hold) inhibit_abort(st, GI_ABORT_VCM_FAULT, now, ev);\n")]),
+}
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
     "X15_boot_sha_read_err_ignored": ("firmware/main/gen_inhibit.c", [(
@@ -330,7 +351,16 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--failcount" in argv:
+    if "--hold" in argv:
+        impl, skipped = t_mutants(prefix="E")
+        muts = {k: v for k, v in impl.items() if k in HOLD_IMPL}
+        gone = [k for k in HOLD_IMPL if k not in impl]
+        if gone:
+            print("ERROR    hold mutants not in the implementor's table: %s; nothing run" % ", ".join(gone))
+            return 1
+        muts.update(HOLD_TESTER_MUT)
+        test, builds = "hold_test.c", [""]
+    elif "--failcount" in argv:
         impl, skipped = t_mutants(prefix="E")
         muts = {k: v for k, v in impl.items() if k in FAILCOUNT_IMPL}
         gone = [k for k in FAILCOUNT_IMPL if k not in impl]

@@ -1210,6 +1210,37 @@ def check_restart_guard_linked(path):
     row(n, ok, detail)
 
 
+HOLD_URI_ROW = "the hold URI is in the image"
+# Spec 6.7 (added 2026-12-16, user, Q99 to Q104): "The URI is in every build, prod included";
+# spec 3, project URIs: /gen_inhibit_hold at every server start (Q103); the 12.4 row "hold":
+# "the URI is in the prod build". Judged from the image: the URI's text as a C string, NUL
+# at its end, so a longer URI that starts the same does not count. That the server registers
+# it and it answers is the bench half's (POST /gen_inhibit_hold on the flashed image).
+HOLD_URI = b"/gen_inhibit_hold"
+
+
+def hold_uri_row(img):
+    """(row, ok, detail) for the hold URI row, from the image's bytes. Pure, so it is tested
+    without a build (test_hold_uri_row.py)."""
+    n = img.count(HOLD_URI + b"\x00")
+    if n:
+        return HOLD_URI_ROW, True, "%s found as a C string (%d time%s)" % (
+            HOLD_URI.decode(), n, "" if n == 1 else "s")
+    return HOLD_URI_ROW, False, "%s is not in the image as a C string: a build without the hold request" % (
+        HOLD_URI.decode())
+
+
+def check_hold_uri(path):
+    """Spec 6.7 / 12.4 "hold", the build clause: hold_uri_row on the image."""
+    try:
+        img = open(path, "rb").read()
+    except OSError as e:
+        row(HOLD_URI_ROW, None, "cannot read %s (%s)" % (os.path.basename(path), e), ref_missing=True)
+        return
+    n, ok, detail = hold_uri_row(img)
+    row(n, ok, detail)
+
+
 def check_switches_classified(build_dir=None):
     """Spec 12.3 item 3 (added 2026-10-13, user): every build-time switch is
     classified, and an unclassified one fails the build checks.
@@ -2069,6 +2100,7 @@ def main():
         check_not_rollback_rehearsal(b)
         check_no_restart_test(b)
         check_restart_guard_linked(b)
+        check_hold_uri(b)
         check_no_stock_features(b)
         check_prod_record(b, args.records)
     else:
@@ -2086,6 +2118,7 @@ def main():
         row(REALDASH_ROW, None, "no image to inspect", ref_missing=True)
         row(BUS_STATE_ROW, None, "no image to inspect", ref_missing=True)
         row(RESTART_GUARD_ROW, None, "no image to inspect", ref_missing=True)
+        row(HOLD_URI_ROW, None, "no image to inspect", ref_missing=True)
         row("prod-build record present", None,
             "no image to inspect", ref_missing=True)
     check_test_only_refused(b)
