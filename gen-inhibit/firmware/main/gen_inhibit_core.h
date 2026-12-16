@@ -574,8 +574,10 @@ typedef enum
     GI_BLOCK_BOOT_WRITES,
     /*
      * Spec 7 condition 11 (added 2026-12-15, user, Q96): 0x5A0 not fresh, so
-     * the 6.6 release would not be evaluating a real reading.
-     * `diag_arm_block` 18 "no_fresh_failcount", diag schema 12. Append only.
+     * the 6.6 release would not be evaluating a real reading. Also while no
+     * 0x5A0 long enough to carry B5 has been seen since boot, hold or not
+     * (reviewer, 2026-12-16). `diag_arm_block` 18 "no_fresh_failcount",
+     * diag schema 12. Append only.
      */
     GI_BLOCK_NO_FRESH_FAILCOUNT,
     /*

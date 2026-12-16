@@ -232,9 +232,9 @@ static void feed(uint32_t id, const uint8_t *d, uint8_t dlc, int64_t budget)
  * 0x5A0 after it, with no virtual time of its own, so the cases written
  * before condition 11 still go live with their timing unchanged. B5 is
  * g_fail_count; g_fc_quiet withholds the frame (cases 96 to 99). g_fc_dlc is
- * its DLC, 8 but for case 106, which sends 5: a frame too short to carry B5
- * keeps 0x5A0 fresh and leaves the latest B5 as it was. setup() resets all
- * three.
+ * its DLC, 8 but for cases 106 and 107, which send 5: a frame too short to
+ * carry B5 keeps 0x5A0 fresh and leaves the latest B5 as it was. setup()
+ * resets all three.
  */
 static uint8_t g_fail_count;
 static bool    g_fc_quiet;
@@ -8414,6 +8414,81 @@ static void case_gate_refuses_fail_count_high(void)
     case_end();
 }
 
+/*
+ * CASE 107 -- GATE CONDITION 11 WITH NO B5 SEEN SINCE BOOT (spec 7 condition
+ * 11; reviewer, 2026-12-16, on the Q103/Q104 batch: with no latest B5 the
+ * condition is not met). From boot every 0x5A0 has DLC 5: fresh, no B5. Armed
+ * in INHIBIT for 1.5 s: not live, arm_block "no fresh 0x5A0", 0x7F8 B2 18.
+ * on=1 does not waive it: 0.6 s more, still not live, still 18. One 0x5A0
+ * with DLC 8 and B5 0: the device goes live. Then OFF, 0x5A0 stops, and
+ * 1.2 s later INHIBIT again: with a B5 seen but 0x5A0 stale, not live, 18
+ * (the freshness half alone; case 97 covers 0x5A0 never seen).
+ */
+static void case_gate_refuses_no_b5_seen(void)
+{
+    case_begin("case 107: gate condition 11 refuses while no 0x5A0 has carried "
+               "B5 since boot, held or not (spec 7)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    g_fc_dlc = 5;
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    const int from = ft_wire_count();
+    bool live = false;
+    for (int i = 0; i < 50; i++)                /* 1.5 s: a full diag rotation */
+    {
+        (void)gate_round(&r, &ctr);
+        live = live || is_live();
+    }
+    CHECK(json_has("\"failcount_fresh\":true") && json_has("\"disabled\":false"),
+          "PRECONDITION: 0x5A0 is not fresh, or a release latched: %s", stats());
+    CHECK(!live && json_has("\"arm_block\":\"no fresh 0x5A0\""),
+          "with no B5 seen since boot the gate did not refuse on condition "
+          "11 with no_fresh_failcount: %s", stats());
+    const int p = wire_last(from, 0x7F8);
+    CHECK(p >= 0 && ft_wire(p)->data[2] == 18,
+          "0x7F8 B2 is %d, want 18 no_fresh_failcount",
+          p >= 0 ? ft_wire(p)->data[2] : -1);
+
+    CHECK(gen_inhibit_set_hold(true) == ESP_OK && json_has("\"hold\":1,"),
+          "on=1 was not applied: %s", stats());
+    live = false;
+    for (int i = 0; i < 20; i++)
+    {
+        (void)gate_round(&r, &ctr);
+        live = live || is_live();
+    }
+    CHECK(!live && json_has("\"arm_block\":\"no fresh 0x5A0\""),
+          "the hold waived the refusal with no B5 seen: %s", stats());
+
+    g_fc_dlc = 8;
+    CHECK(fc_live(&r, &ctr) && json_has("\"fail_count\":0,"),
+          "after a 0x5A0 carrying B5 0 the device did not go live: %s",
+          stats());
+
+    /*
+     * The freshness half on its own: a B5 has been seen, then 0x5A0 stops
+     * while the device is OFF. Armed again 1.2 s later: not live, 18.
+     */
+    gen_inhibit_set_mode(GEN_INHIBIT_OFF, 500);
+    g_fc_quiet = true;
+    t6_rounds(&r, 40, &ctr);
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    live = false;
+    for (int i = 0; i < 20; i++)
+    {
+        (void)gate_round(&r, &ctr);
+        live = live || is_live();
+    }
+    CHECK(!live && json_has("\"arm_block\":\"no fresh 0x5A0\"")
+          && json_has("\"failcount_fresh\":false,\"fail_count\":0,"),
+          "with a B5 seen and 0x5A0 then stale, the gate did not refuse on "
+          "condition 11's freshness: %s", stats());
+    teardown();
+    case_end();
+}
+
 #if GI_FORCE_INHIBIT
 /*
  * What force_round() sends that gate_round() fixes (cases 91 and 92): 0x617's
@@ -8969,6 +9044,7 @@ int main(int argc, char **argv)
     case_hold_keeps_trip5();
     case_hold_off_at_key_on();
     case_gate_refuses_fail_count_high();
+    case_gate_refuses_no_b5_seen();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

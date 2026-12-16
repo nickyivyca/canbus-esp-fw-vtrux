@@ -785,9 +785,16 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * 6.6 failed-start release is evaluating a real reading. Directly after
      * condition 4, as the spec's check order says: both are a release's
      * source signal.
+     *
+     * With no B5 seen since boot (every 0x5A0 so far too short to carry it,
+     * or none), there is no latest B5, so condition 11 fails here too, with
+     * the same block, whether or not the hold is on: the device must not
+     * inhibit while it cannot see the count (reviewer, 2026-12-16, on the
+     * Q103/Q104 batch).
      */
     if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,
-                    st->cfg.failcount_fresh_us))
+                    st->cfg.failcount_fresh_us)
+        || !st->have_fail_count_val)
     {
         st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;
         return false;
@@ -797,10 +804,9 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * B5 below 90, unless the hold (6.7) is on. After a key-on with B5 still
      * 90 or more, the device must not go live before the next 0x5A0 latches
      * 6.6. "Latest" is the last 0x5A0 long enough to carry B5; the frame is
-     * fresh by the check above.
+     * fresh by the check above, and a B5 has been seen.
      */
-    if (!st->hold && st->have_fail_count_val
-        && st->last_fail_count >= st->cfg.fail_count_release)
+    if (!st->hold && st->last_fail_count >= st->cfg.fail_count_release)
     {
         st->arm_block = GI_BLOCK_FAIL_COUNT_HIGH;
         return false;
