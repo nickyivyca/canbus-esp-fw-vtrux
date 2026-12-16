@@ -165,16 +165,31 @@ def t1():
     # revision retired, 0x7F1 B1 and 0x7F3 B4-B5 renamed diag_reserved_b1 and diag_reserved16.
     # Schemas 10 (24a81a0a, in no build) and 11 (2e113ec7, at HEAD) since the gate review fix batch
     # (2026-12-08): diag_arm_block 16 soc_low and 17 boot_writes, no field moved.
-    e10, e11 = real.get(10), real.get(11)
+    # Schema 12 since Q96 (b70a3ee5, 2026-12-15): disable_reason 3 fail_count, abort_reason 16
+    # stale_failcount, arm_block 18 no_fresh_failcount, no field moved. Once 12 is the head, the
+    # set names schema 11 by its last commit, 5b584ff6 (2026-12-10: the DBC's VERSION line made to
+    # read 11, no layout change; same hash), as it names 7-10 by theirs.
+    e10, e11, e12 = real.get(10), real.get(11), real.get(12)
     check("1 the real repo: schema 7 at 9c54669, hash 7af6adef1d948197; schema 8 at 50f4f63, hash "
           "00401e953c405902; schema 9 at d2902fb, hash 0c2c4b82529f74e1; schema 10 at 24a81a0, hash "
-          "2dcb8da0f6851e4c; schema 11 at 2e113ec, hash 4f96b855daab3019, at HEAD",
+          "2dcb8da0f6851e4c; schema 11 at 5b584ff, hash 4f96b855daab3019; schema 12 at b70a3ee, hash "
+          "c276fe728f0e6ec5, at HEAD",
           lambda: (sorted(real.entries), e.commit[:7], e.hash, e8.commit[:7], e8.hash, e9.commit[:7], e9.hash,
-                   e10.commit[:7], e10.hash, e11.commit[:7], e11.hash, real.head_version) ==
-          ([7, 8, 9, 10, 11], "9c54669", "7af6adef1d948197", "50f4f63", "00401e953c405902", "d2902fb",
-           "0c2c4b82529f74e1", "24a81a0", "2dcb8da0f6851e4c", "2e113ec", "4f96b855daab3019", 11),
+                   e10.commit[:7], e10.hash, e11.commit[:7], e11.hash, e12.commit[:7], e12.hash,
+                   real.head_version) ==
+          ([7, 8, 9, 10, 11, 12], "9c54669", "7af6adef1d948197", "50f4f63", "00401e953c405902", "d2902fb",
+           "0c2c4b82529f74e1", "24a81a0", "2dcb8da0f6851e4c", "5b584ff", "4f96b855daab3019", "b70a3ee",
+           "c276fe728f0e6ec5", 12),
           (sorted(real.entries), e.commit[:7], e.hash, e8.commit[:7], e8.hash, e9.commit[:7], e9.hash,
            real.head_version))
+    check("1 schema 12 names disable_reason 3 fail_count, abort_reason 16 stale_failcount and arm_block 18 "
+          "no_fresh_failcount; schema 11 has none of them",
+          lambda: (lambda ch: (ch(e12, 0x7F1, "diag_disable_reason").get(3), ch(e12, 0x7F8, "diag_abort_reason").get(16),
+                               ch(e12, 0x7F8, "diag_arm_block").get(18), 3 in ch(e11, 0x7F1, "diag_disable_reason"),
+                               16 in ch(e11, 0x7F8, "diag_abort_reason"), 18 in ch(e11, 0x7F8, "diag_arm_block")))(
+              lambda s, fid, sig: {int(k): str(v) for k, v in s.db.get_message_by_frame_id(fid)
+                                   .get_signal_by_name(sig).choices.items()})
+          == ("fail_count", "stale_failcount", "no_fresh_failcount", False, False, False))
     check("1 schema 11 names diag_arm_block 16 soc_low and 17 boot_writes; schema 9 has neither",
           lambda: (lambda c11, c9: (c11.get(16), c11.get(17), 16 in c9, 17 in c9))(
               {int(k): str(v) for k, v in e11.db.get_message_by_frame_id(0x7F8)

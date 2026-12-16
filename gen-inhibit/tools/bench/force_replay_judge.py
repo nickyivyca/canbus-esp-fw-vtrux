@@ -17,7 +17,8 @@ force request's time and reply.
 WHICH 0x051 IS WHOSE: provenance_classifier (queue order), as every e4 judge: vcm_times are the
 replayed commands on the witness, device_answers each device 0x051 with the command it answers.
 Signals by cantools: shift_lever_pos (0x639) from vtrux-powertrain-experimental.dbc, GENE_RotSpd
-(0x054) from epri-pt-bus.dbc, 0x7F1 from this repo's gen-inhibit/diag/vtrux-wican-diag.dbc.
+(0x054) from epri-pt-bus.dbc, 0x7F1 and 0x7F8 from this repo's diag DBC, read from git at HEAD
+by gi_diag.
 Source frames are placed on the witness clock by the classifier's replayed_wire_times.
 
 VERDICT
@@ -61,8 +62,11 @@ def dbcs():
     pt = cantools.database.load_file(gi_paths.vehicle_dbc("vtrux-powertrain-experimental.dbc"),
                                      strict=False)
     epri = cantools.database.load_file(gi_paths.vehicle_dbc("epri-pt-bus.dbc"), strict=False)
-    diag = cantools.database.load_file(os.path.join(gi_paths.project_root(), "diag",
-                                                    "vtrux-wican-diag.dbc"), strict=False)
+    # The diag DBC from git, never a working tree (gi_diag; the decode rework, 2026-10-25):
+    # HEAD's schema. Until 2026-12-15 this read the working tree's file, which
+    # test_gi_diag.py check 7 flagged.
+    import gi_diag
+    diag = gi_diag.schemas_for().head().db
     return pt, epri, diag
 
 
