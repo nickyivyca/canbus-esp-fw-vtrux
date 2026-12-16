@@ -944,6 +944,44 @@ page's critical section copies the state only up to it. The page's `err_n`,
 * Mutants E28 to E30 (`mutate.py`): the threshold back to 10; the ring back
   to 16; the `err_n` search one short.
 
+### 2026-12-15: the failed-start count, `0x5A0` B5
+
+Spec 6.6 releases the inhibit when `0x5A0` B5, the VCM's failed-start count,
+reads 90 or more, and the release latches as `fail_count` (user, 2026-12-15,
+Q96). Gate condition 11 needs a fresh `0x5A0`, directly after condition 4 in
+the check order. Trip 5 covers `0x5A0` going stale while live. `0x5A0`'s
+window is 1.0 s, as `0x617`'s is (Q98).
+
+Every helper and case that feeds `0x639` now feeds one `0x5A0` after it,
+with no virtual time of its own (`feed_fc()`). So the cases written before
+condition 11 still go live, and their timing does not change. B5 is
+`g_fail_count`, and `g_fc_quiet` withholds the frame. `setup()` resets both.
+
+* **Case 96:** live, B5 at 89 for 0.6 s keeps the inhibit live and
+  answering. One reading of 90 releases as `fail_count`, no `0x051` follows,
+  and `0x7F1` B4 reads 3. B5 back at 50 leaves the latch. A key cycle clears
+  it and the device goes live; then 95 latches it again. After a second key
+  cycle with B5 still 95, the first reading latches it.
+* **Case 97:** with no `0x5A0`, the gate holds on condition 11 for 3 s:
+  `arm_block` "no fresh 0x5A0", `0x7F8` B2 18, and the page's
+  `failcount_fresh` false and `fail_count` -1. With the contactors open too it
+  still names condition 11; with `0x639` missing too it names condition 4.
+  With `0x5A0` back it goes live.
+* **Case 98:** `0x5A0` stops on a live bus: still live at 0.78 s, trip 5 by
+  1.0 s and two rounds, and `0x7F8` B0 16. Then `0x5A0` stops and `0x051`
+  stops 0.69 s later: no `0x051` after the window ends, so the latch is
+  trip 2, bus lost.
+* **Case 99:** a 0.45 s whole-bus dropout with `0x5A0` 0.09 s old rides
+  through; 0.75 s latches trip 2, bus lost. (At 0.6 s no 200 ms receive
+  timeout fell in the silence after `0x051`'s window ended, so the first
+  frames back tripped 5 on `0x411`.)
+* **Case 100** (`shim_test_forceinh`): with force-inhibit on in M mode, B5 at
+  90 still releases as `fail_count`.
+* Mutants E31 to E39 (`mutate.py`): the threshold 91; "more than"; no
+  condition 11; condition 11 after condition 2; no trip 5 for `0x5A0`; no
+  evidence rule for it; the 0.5 s window; the evidence test on 0.5 s; and
+  force-inhibit stopping the release.
+
 ## The `decide` histogram (spec 11, 12.4; user, 2026-12-12, Q68)
 
 `decide` times each `0x051` from receipt to the end of `gi_on_frame()`. The
