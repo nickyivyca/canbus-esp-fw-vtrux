@@ -52,6 +52,14 @@ void gi_config_defaults(gi_config_t *c)
     c->soc_wake_guard_us = 1500000;
 
     /*
+     * Spec 6.6 (user, 2026-12-15, Q96): 0x5A0 B5 at 90 or more releases, at
+     * one reading. At 101 the VCM stops asking for the engine until a sleep;
+     * 90 leaves it 11 starts, and the longest natural run in the logs is 5
+     * (VALIDATION 6.6).
+     */
+    c->fail_count_release = 90;
+
+    /*
      * 300 rpm sustained for 0.3 s, from the laptop tool's --start-abort-rpm.
      * The debounce is not optional: a momentary crank blip is exactly what a
      * WORKING inhibit produces, and aborting on it would end the run the
@@ -66,6 +74,7 @@ void gi_config_defaults(gi_config_t *c)
      */
     c->fresh_us = 500000;
     c->fault_fresh_us = 1000000;    /* 0x617 only; spec 7 "Freshness" */
+    c->failcount_fresh_us = 1000000; /* 0x5A0 only; spec 7 "Freshness", Q98 */
 
     /*
      * Error frames are rate-based, never first-strike. Aborting on the first
@@ -133,6 +142,7 @@ const char *gi_block_name(gi_block_t b)
     case GI_BLOCK_RX_NOT_DRAINED:      return "receive queue not drained";
     case GI_BLOCK_SOC_LOW:             return "SoC below 21 %";
     case GI_BLOCK_BOOT_WRITES:         return "boot flash writes pending";
+    case GI_BLOCK_NO_FRESH_FAILCOUNT:  return "no fresh 0x5A0";
     }
     return "?";
 }
@@ -157,6 +167,7 @@ const char *gi_abort_name(gi_abort_t a)
     case GI_ABORT_SHORT_VCM_FRAME: return "0x051 arrived with DLC < 6 -- cannot build a reply";
     case GI_ABORT_TX_NOT_QUEUED:   return "inhibit frame could not be queued";
     case GI_ABORT_TX_LATE:         return "inhibit frame still unsent when the VCM's next 0x051 arrived";
+    case GI_ABORT_STALE_FAILCOUNT: return "0x5A0 went stale while live -- failed-start count lost";
     }
     return "?";
 }
@@ -179,6 +190,7 @@ const char *gi_disable_name(gi_disable_t d)
     case GI_DISABLE_NONE:     return "";
     case GI_DISABLE_M_MODE:   return "m_mode";
     case GI_DISABLE_LOW_SOC:  return "low_soc";
+    case GI_DISABLE_FAIL_COUNT: return "fail_count";
     }
     return "?";
 }
@@ -647,7 +659,7 @@ void gi_notify_off(gi_state_t *st)
  * `have_x` IS CURRENTLY REDUNDANT, and that is deliberate rather than
  * overlooked. Dropping it survives every mutation test (K01, 2026-09-25):
  * every call site is already behind !gi_fresh(), the arm gate requires 0x617,
- * 0x639, 0x440 and 0x411 to have been seen before the inhibit can go live, and
+ * 0x639, 0x5A0, 0x440 and 0x411 to have been seen before the inhibit can go live, and
  * 0x054/0x471 are behind fb_ever/rpm_ever. So no caller can reach here with a
  * never-seen signal today. It stays because that is a conjunction of four
  * other rules, any one of which could be relaxed for a good reason -- and the
@@ -693,6 +705,7 @@ static void inhibit_abort(gi_state_t *st, gi_abort_t why, int64_t now,
  *   spec 1 (0x051 fresh)          first check
  *   spec 3 (0x617 fresh, no fault) second and third
  *   spec 4 (0x639 fresh)           fourth
+ *   spec 11 (0x5A0 fresh)          directly after spec 4 (the spec's order)
  *   spec 5 (generator stopped)     fifth
  *   spec 6 (VCM not asking)        sixth and seventh
  *   spec 7 (not 0x10-suppressed)   eighth
@@ -757,6 +770,18 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
     if (!gi_fresh(st, st->have_shift, st->seen_shift, now))
     {
         st->arm_block = GI_BLOCK_NO_FRESH_SHIFT;
+        return false;
+    }
+    /*
+     * Spec 7 condition 11 (added 2026-12-15, user, Q96): 0x5A0 fresh, so the
+     * 6.6 failed-start release is evaluating a real reading. Directly after
+     * condition 4, as the spec's check order says: both are a release's
+     * source signal.
+     */
+    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,
+                    st->cfg.failcount_fresh_us))
+    {
+        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;
         return false;
     }
     /*
@@ -1068,7 +1093,7 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * vtrux_20260513_174225_T4: inverter lost at 168.071 s, 0x440 stale at
      * 168.18 s) -- whichever fires, the next key-on clears it.
      *
-     * 0x054 carries the once-heard qualification; the other four cannot be
+     * 0x054 carries the once-heard qualification; the other five cannot be
      * never-seen while live, because the arm gate requires all of them.
      */
     if (!gi_fresh(st, st->have_soc, st->seen_soc, now)
@@ -1103,6 +1128,21 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
         && bus_alive_since(st, st->have_shift, st->seen_shift))
     {
         inhibit_abort(st, GI_ABORT_STALE_SHIFT, now, ev);
+        return;
+    }
+    /*
+     * 0x5A0, the failed-start count (spec 7 trip 5, added 2026-12-15, user,
+     * Q96): the device can no longer see the count the 6.6 release reads.
+     * On its own 1.0 s window (Q98), in the stale test and the evidence test
+     * alike, for the reason given at 0x617's above. Never-seen cannot reach
+     * here while live, because gate condition 11 requires it.
+     */
+    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,
+                    st->cfg.failcount_fresh_us)
+        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,
+                             st->cfg.failcount_fresh_us))
+    {
+        inhibit_abort(st, GI_ABORT_STALE_FAILCOUNT, now, ev);
         return;
     }
     /*
@@ -1512,7 +1552,7 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
         GI_PUT_ENUM(v, WICAN_Diag_Status, diag_mode, st->mode, GI_PASSIVE);
         GI_PUT(v, WICAN_Diag_Status, diag_flags, flags);
         GI_PUT_ENUM(v, WICAN_Diag_Status, diag_disable_reason, st->disable_code,
-                    GI_DISABLE_LOW_SOC);
+                    GI_DISABLE_FAIL_COUNT);
         GI_PUT(v, WICAN_Diag_Status, diag_shift_pos, st->last_shift_pos);
         /* A 16-bit wire field held in a u32: the cap never acts. */
         GI_PUT_CAP(v, WICAN_Diag_Status, diag_soc_x100, st->soc_raw);
@@ -1528,7 +1568,7 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
          * that reports "something tripped" is not a dry run of anything.
          */
         GI_PUT_ENUM(v, WICAN_Diag_Status2, diag_abort_reason, st->abort_reason,
-                    GI_ABORT_SKIPS);
+                    GI_ABORT_STALE_FAILCOUNT);
         /*
          * Spec 6.2's SoC-valid marker, so a log shows when SoC started
          * counting, plus the arm block so a reader can see WHY it was not
@@ -1540,7 +1580,7 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
                                        | (st->emit_refused    ? 0x08 : 0));
         GI_PUT(v, WICAN_Diag_Status2, diag_flags2, flags2);
         GI_PUT_ENUM(v, WICAN_Diag_Status2, diag_arm_block, st->arm_block,
-                    GI_BLOCK_BOOT_WRITES);
+                    GI_BLOCK_NO_FRESH_FAILCOUNT);
         /*
          * The would-transmit count (spec 3.1), as its OWN field rather than
          * tx_ok reinterpreted by mode. Spec 10 allowed either; a separate
@@ -1966,6 +2006,9 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
  *              == 4, "Manual_generator_mode", confirmed in the powertrain
  *              DBC).
  *   Low SoC -- pack needs the generator to charge (0x411 BMS_SoC_HiRes).
+ *   Failed-start count -- 0x5A0 B5 at 90 or more (spec 6.6, user,
+ *              2026-12-15, Q96): the engine must stay startable, since at
+ *              101 the VCM stops asking for it until a sleep.
  */
 /*
  * Latch a section 6 release.
@@ -2034,6 +2077,23 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
 #endif
         {
             latch_disable(st, GI_DISABLE_M_MODE, 0, now, ev);
+        }
+    }
+    else if (id == GI_FAILCOUNT_ID && dlc > GI_FAILCOUNT_BYTE)
+    {
+        /*
+         * Spec 6.6 (user, 2026-12-15, Q96): 0x5A0 B5, the VCM's failed-start
+         * count, at 90 or more releases. One reading, no debounce: a false
+         * release only lets the engine start. Not under GI_FORCE_INHIBIT:
+         * force-inhibit stops only the 6.1 release (6.5, 6.6).
+         *
+         * B5 does not fall until the truck sleeps, so after a key-on with no
+         * sleep the first reading here latches again, as the spec says.
+         */
+        const uint8_t count = data[GI_FAILCOUNT_BYTE];
+        if (count >= st->cfg.fail_count_release)
+        {
+            latch_disable(st, GI_DISABLE_FAIL_COUNT, (int32_t)count, now, ev);
         }
     }
     else if (id == GI_SOC_ID && dlc >= 2)
@@ -2304,6 +2364,21 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
         st->have_shift = true;
         st->seen_shift = now;
         break;
+    case GI_FAILCOUNT_ID:
+        /*
+         * Spec 6.6, gate condition 11, trip 5 (Q96). Freshness on arrival, as
+         * for 0x617; the release itself is disable_monitor()'s business. The
+         * value is kept here too, for the status page, because
+         * disable_monitor() returns early once a release has latched.
+         */
+        st->have_failcount = true;
+        st->seen_failcount = now;
+        if (dlc > GI_FAILCOUNT_BYTE)
+        {
+            st->last_fail_count     = data[GI_FAILCOUNT_BYTE];
+            st->have_fail_count_val = true;
+        }
+        break;
     case GI_SOC_ID:
         /*
          * Freshness only; the value is disable_monitor()'s business. Kept here
@@ -2450,7 +2525,10 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
      */
     soc_wake_monitor(st, id, now, ev);
 
-    /* Watch for M mode / low SoC on every frame -- latches the disable. */
+    /*
+     * Watch for M mode / low SoC / the failed-start count on every frame --
+     * latches the disable.
+     */
     disable_monitor(st, id, dlc, data, now, ev);
 
     /*

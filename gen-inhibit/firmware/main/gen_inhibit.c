@@ -855,6 +855,13 @@ static void report_events(const gi_events_t *ev)
                          (long)(e->b / 100), (long)(e->b % 100),
                          (unsigned long)(s_core.cfg.soc_min_raw / 100));
             }
+            else if (e->a == (int32_t)GI_DISABLE_FAIL_COUNT)
+            {
+                ESP_LOGW(TAG, "INHIBIT DISABLED (latched): failed-start count "
+                              "%ld, at or above %lu (0x5A0 B5)",
+                         (long)e->b,
+                         (unsigned long)s_core.cfg.fail_count_release);
+            }
             else
             {
                 ESP_LOGW(TAG, "INHIBIT DISABLED (latched): M mode engaged");
@@ -3005,6 +3012,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      "\"mainc_stat\":%u,\"soc_fresh\":%s,"
                      "\"contactor_fresh\":%s,\"cmd_fresh\":%s,"
                      "\"fault_fresh\":%s,\"shift_fresh\":%s,"
+                     "\"failcount_fresh\":%s,\"fail_count\":%d,"
                      "\"fb_fresh\":%s,\"rpm_fresh\":%s,"
                      "\"fb_ever\":%s,\"rpm_ever\":%s,",
                      (int)st->mode, (unsigned long)st->offset_us, GI_PROBE_ID,
@@ -3087,6 +3095,15 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                          ? "true" : "false",
                      gi_fresh(st, st->have_shift, st->seen_shift, t_now)
                          ? "true" : "false",
+                     /*
+                      * Spec 6.6 and gate condition 11 (Q96): 0x5A0's
+                      * freshness, and its latest B5, the VCM's failed-start
+                      * count; -1 until a frame long enough to carry B5.
+                      */
+                     gi_fresh_w(st, st->have_failcount, st->seen_failcount,
+                                t_now, st->cfg.failcount_fresh_us)
+                         ? "true" : "false",
+                     st->have_fail_count_val ? (int)st->last_fail_count : -1,
                      gi_fresh(st, st->have_fb, st->seen_fb, t_now)
                          ? "true" : "false",
                      gi_fresh(st, st->have_rpm, st->seen_rpm, t_now)

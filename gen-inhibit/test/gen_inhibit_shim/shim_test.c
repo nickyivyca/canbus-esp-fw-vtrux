@@ -227,6 +227,28 @@ static void feed(uint32_t id, const uint8_t *d, uint8_t dlc, int64_t budget)
 }
 
 /*
+ * 0x5A0, THE VCM'S FAILED-START COUNT (spec 6.6, gate condition 11, trip 5;
+ * user, 2026-12-15, Q96). Every helper and case that feeds 0x639 feeds one
+ * 0x5A0 after it, with no virtual time of its own, so the cases written
+ * before condition 11 still go live with their timing unchanged. B5 is
+ * g_fail_count; g_fc_quiet withholds the frame (cases 96 to 99). setup()
+ * resets both.
+ */
+static uint8_t g_fail_count;
+static bool    g_fc_quiet;
+
+static void feed_fc(void)
+{
+    if (g_fc_quiet)
+    {
+        return;
+    }
+    uint8_t d[8] = { 0 };
+    d[5] = g_fail_count;
+    feed(0x5A0, d, 8, 0);
+}
+
+/*
  * Keep the whole interlock set alive for `us` of virtual time.
  *
  * WITHOUT THIS A CASE SILENTLY STOPS TESTING. The first version of case 1 fed
@@ -253,7 +275,7 @@ static void keep_alive(int64_t us, uint8_t *ctr)
         feed(0x440, CONT, 8, 10000);
         feed(0x411, SOC, 8, 10000);
         feed(0x617, FLT, 8, 10000);
-        feed(0x639, SHF, 8, 10000);
+        feed(0x639, SHF, 8, 10000); feed_fc();
     }
 }
 
@@ -282,7 +304,7 @@ static void past_wake_guard(bool with_shift)
         feed(0x617, FLT, 8, 10000);
         if (with_shift)
         {
-            feed(0x639, SHF, 8, 10000);
+            feed(0x639, SHF, 8, 10000); feed_fc();
         }
     }
 }
@@ -316,7 +338,7 @@ static void go_live(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 }
 
@@ -423,6 +445,8 @@ static void setup(void)
     ft_reset();
     ft_deliver_at_count_reset();
     g_wv_reported = 0;
+    g_fail_count = 0;
+    g_fc_quiet = false;
     ft_set_step_hook(invariant_hook);
     ml_clear();
     port_once();
@@ -442,6 +466,8 @@ static void setup_before_radio(void)
     ft_reset();
     ft_deliver_at_count_reset();
     g_wv_reported = 0;
+    g_fail_count = 0;
+    g_fc_quiet = false;
     ft_set_step_hook(invariant_hook);
     ml_clear();
     port_once();
@@ -1037,7 +1063,7 @@ static void case_passive_emits_nothing(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 
     int leaked = 0;
@@ -1221,7 +1247,7 @@ static void case_diag_defers_to_pending(void)
         feed(0x440, CONT, 8, 20000);
         feed(0x411, SOC, 8, 20000);
         feed(0x617, FLT, 8, 20000);
-        feed(0x639, SHF, 8, 20000);
+        feed(0x639, SHF, 8, 20000); feed_fc();
     }
 
     int diag_queued = 0;
@@ -1579,7 +1605,7 @@ static void case_diag_wire_matches_json(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 
     /* The last status page to reach the driver, which is the one the JSON
@@ -1808,7 +1834,7 @@ static void case_diag_defers_after_keyoff(void)
         feed(0x440, CONT, 8, 20000);
         feed(0x411, SOC, 8, 20000);
         feed(0x617, FLT, 8, 20000);
-        feed(0x639, SHF, 8, 20000);
+        feed(0x639, SHF, 8, 20000); feed_fc();
     }
 
     int diag_queued = 0;
@@ -2992,7 +3018,7 @@ static void case_long_arm(void)
             feed(0x440, CONT, 8, 200);
             feed(0x411, SOC, 8, 200);
             feed(0x617, FLT, 8, 200);
-            feed(0x639, SHF, 8, 200);
+            feed(0x639, SHF, 8, 200); feed_fc();
         }
     }
     CHECK(ft_wire_count() < 4096,
@@ -3043,7 +3069,7 @@ static void case_long_arm(void)
                 feed(0x440, CONT, 8, 200);
                 feed(0x411, SOC, 8, 200);
                 feed(0x617, FLT, 8, 200);
-                feed(0x639, SHF, 8, 200);
+                feed(0x639, SHF, 8, 200); feed_fc();
             }
         }
         uint32_t telem_now = telem_prev;
@@ -4063,7 +4089,7 @@ static void case_errors_before_live_still_trip(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
     ft_run(100000);
 
@@ -4173,7 +4199,7 @@ static void case_wake_has_a_target_before_the_worker_runs(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 
     CHECK(json_has("\"inhibit_live\":true"),
@@ -4231,6 +4257,7 @@ static void case_no_going_live_behind_a_backlog(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
+        feed_fc();              /* condition 11 holds; only 0x639 is missing */
     }
     CHECK(!json_has("\"inhibit_live\":true"),
           "live before the shift signal arrived: %s", stats());
@@ -4308,7 +4335,7 @@ static void case_no_going_live_behind_a_backlog(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
     CHECK(json_has("\"inhibit_live\":true"),
           "never went live after the queue drained: %s", stats());
@@ -4367,7 +4394,7 @@ static void case_rearm_from_observe_goes_live_clean(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
     CHECK(ft_installed_mode() == (int)TWAI_MODE_LISTEN_ONLY,
           "OBSERVE installed the driver in mode %d, not listen-only",
@@ -4412,7 +4439,7 @@ static void case_rearm_from_observe_goes_live_clean(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
     CHECK(json_has("\"inhibit_live\":true"),
           "never went live after the re-arm from OBSERVE: %s", stats());
@@ -4479,7 +4506,7 @@ static void case_trip6_history_is_reported(void)
         memcpy(cmd, VCM, sizeof(cmd));
         cmd[5] = (uint8_t)(i & 0x0F);
         feed(0x051, cmd, 6, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 
     CHECK(json_u32("\"err_n\":") == 200,
@@ -4501,7 +4528,7 @@ static void case_trip6_history_is_reported(void)
         memcpy(cmd, VCM, sizeof(cmd));
         cmd[5] = (uint8_t)(i & 0x0F);
         feed(0x051, cmd, 6, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
     CHECK(json_u32("\"err_n\":") == 200,
           "err_n reads %u after 250 error frames; spec 11 caps it at 200: %s",
@@ -4650,7 +4677,7 @@ static void case_respond_times_its_probe(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 
     {
@@ -4717,7 +4744,7 @@ static void case_would_tx_is_per_arm(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 
     const uint32_t first = json_need("\"would_tx\":");
@@ -4743,7 +4770,7 @@ static void case_would_tx_is_per_arm(void)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 
     const uint32_t second = json_need("\"would_tx\":");
@@ -4916,7 +4943,7 @@ static void feed_interlocks(int from, int to)
         feed(0x440, CONT, 8, 5000);
         feed(0x411, SOC, 8, 5000);
         feed(0x617, FLT, 8, 5000);
-        feed(0x639, SHF, 8, 5000);
+        feed(0x639, SHF, 8, 5000); feed_fc();
     }
 }
 
@@ -5197,6 +5224,10 @@ static void case_standdown_queued_answer(void)
         {
             feed(rest[i].id, rest[i].d, 8, 2000);
             on_wire = pages_in_flight() > 0;
+        }
+        if (!on_wire)
+        {
+            feed_fc();
         }
     }
     CHECK(on_wire, "PRECONDITION: no diag page went on the wire in 60 rounds");
@@ -5995,7 +6026,7 @@ static void case_leaving_armed_withdraws(void)
  * so B0..B3 are ff f0 0f 00. A big-endian send, a reversed pack, a dropped
  * leading zero or bytes from the wrong end of the hash each give other bytes.
  * B4-B5 are diag_reserved16 (0; diag_fw_ver16 until schema 9 retired it),
- * B6 the schema (11 since 2026-12-08), B7 reserved.
+ * B6 the schema (12 since 2026-12-15, Q96), B7 reserved.
  */
 static void case_build_page_carries_the_build_id(void)
 {
@@ -6011,7 +6042,7 @@ static void case_build_page_carries_the_build_id(void)
         feed(0x592, KEY, 8, 20000);
     }
 
-    static const uint8_t want[8] = { 0xff, 0xf0, 0x0f, 0x00, 0x00, 0x00, 0x0b, 0x00 };
+    static const uint8_t want[8] = { 0xff, 0xf0, 0x0f, 0x00, 0x00, 0x00, 0x0c, 0x00 };
     const ft_frame_t *page = NULL;
     for (int i = 0; i < ft_wire_count() && !page; i++)
     {
@@ -6023,8 +6054,8 @@ static void case_build_page_carries_the_build_id(void)
     {
         CHECK(page->dlc == 8 && memcmp(page->data, want, 8) == 0,
               "0x7F3 is dlc %u, %02x %02x %02x %02x %02x %02x %02x %02x; want "
-              "ff f0 0f 00 00 00 0b 00 (build id 0x000FF0FF little-endian, "
-              "reserved 0, schema 11)", page->dlc,
+              "ff f0 0f 00 00 00 0c 00 (build id 0x000FF0FF little-endian, "
+              "reserved 0, schema 12)", page->dlc,
               page->data[0], page->data[1], page->data[2], page->data[3],
               page->data[4], page->data[5], page->data[6], page->data[7]);
     }
@@ -6723,7 +6754,7 @@ static int64_t gate_round(const gate_round_t *r, uint8_t *ctr)
     const int64_t soc_at = ft_now();
     feed(0x411, soc, 8, 5000);
     feed(0x617, FLT, 8, 5000);
-    feed(0x639, SHF, 8, 5000);
+    feed(0x639, SHF, 8, 5000); feed_fc();
     if (r->gene)
     {
         feed(0x471, FB, 8, 2500);
@@ -7755,6 +7786,312 @@ static void case_trip6_burst_cleared_at_key_on(void)
     ft_set_bus_errors(0);
 }
 
+/* ------------------- the failed-start count, 0x5A0 B5, 2026-12-15 (Q96) -- */
+
+/*
+ * The index of the first frame with this ID on the wire at or after index
+ * `from`, or -1 (cases 96 to 98: a diag page sent after a latch).
+ */
+static int wire_since(int from, uint32_t id)
+{
+    for (int i = from; i < ft_wire_count(); i++)
+    {
+        if (ft_wire(i)->id == id)
+        {
+            return i;
+        }
+    }
+    return -1;
+}
+
+/* gate_round() until live; false if not live within 3 s (cases 96 to 99). */
+static bool fc_live(const gate_round_t *r, uint8_t *ctr)
+{
+    for (int i = 0; i < 100 && !is_live(); i++)
+    {
+        (void)gate_round(r, ctr);
+    }
+    return is_live();
+}
+
+/*
+ * CASE 96 -- THE FAILED-START COUNT RELEASES AT 90 AND LATCHES (spec 6.6,
+ * user, 2026-12-15, Q96; the 12.4 row "failed-start count"). Live in INHIBIT:
+ * 0x5A0 B5 at 89 for 0.6 s keeps the inhibit live and answering. 90 releases
+ * at that one reading: disabled, disable_reason fail_count, not live, no more
+ * 0x051 from the device, and 0x7F1 B4 reads 3. B5 back at 50 leaves it
+ * latched. A key cycle with B5 at 50 clears it and the device goes live
+ * again; then 95 latches it again at once. A second key cycle with B5 still
+ * at 95, as on the truck with no sleep, latches it at the first reading.
+ */
+static void case_fail_count_releases_at_90(void)
+{
+    case_begin("case 96: 0x5A0 B5 at 90 releases at one reading and latches "
+               "fail_count; a key-on clears it (spec 6.6, Q96)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(fc_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    CHECK(json_has("\"failcount_fresh\":true,\"fail_count\":0,"),
+          "the page does not report a fresh 0x5A0 reading 0: %s", stats());
+
+    g_fail_count = 89;
+    const uint32_t tx0 = json_need("\"tx_ok\":");
+    bool dropped = false;
+    for (int i = 0; i < 20; i++)
+    {
+        (void)gate_round(&r, &ctr);
+        dropped = dropped || !is_live();
+    }
+    CHECK(!dropped && json_has("\"disabled\":false"),
+          "B5 at 89 released; spec 6.6 releases at 90 or more: %s", stats());
+    CHECK(json_need("\"tx_ok\":") >= tx0 + 15,
+          "the device answered %u of 20 commands with B5 at 89: %s",
+          json_need("\"tx_ok\":") - tx0, stats());
+
+    g_fail_count = 90;
+    (void)gate_round(&r, &ctr);
+    CHECK(json_has("\"disabled\":true")
+          && json_has("\"disable_reason\":\"fail_count\"") && !is_live(),
+          "one reading of 90 did not release as fail_count: %s", stats());
+    const int w051 = ft_wire_count_id(0x051);
+    const int from = ft_wire_count();
+
+    g_fail_count = 50;
+    for (int i = 0; i < 50; i++)                /* 1.5 s: a full diag rotation */
+    {
+        (void)gate_round(&r, &ctr);
+    }
+    CHECK(json_has("\"disable_reason\":\"fail_count\"") && !is_live()
+          && json_has("\"fail_count\":50,"),
+          "the release did not hold with B5 back at 50: %s", stats());
+    CHECK(ft_wire_count_id(0x051) == w051,
+          "%d inhibit frame(s) went out after the release",
+          ft_wire_count_id(0x051) - w051);
+    const int p = wire_since(from, 0x7F1);
+    CHECK(p >= 0 && ft_wire(p)->data[4] == 3,
+          "0x7F1 B4 after the release is %d, want 3 fail_count (diag schema 12)",
+          p >= 0 ? ft_wire(p)->data[4] : -1);
+
+    /* A key cycle with B5 at 50: cleared, and live again. */
+    r.key = false;
+    t6_rounds(&r, 10, &ctr);
+    r.key = true;
+    CHECK(fc_live(&r, &ctr) && json_has("\"disabled\":false"),
+          "a key-on did not clear the fail_count latch: %s", stats());
+    g_fail_count = 95;
+    (void)gate_round(&r, &ctr);
+    CHECK(json_has("\"disable_reason\":\"fail_count\"") && !is_live(),
+          "after the key-on, a reading of 95 did not release again: %s", stats());
+
+    /* A key cycle with B5 still 95: the first reading after it releases. */
+    r.key = false;
+    t6_rounds(&r, 10, &ctr);
+    r.key = true;
+    const int w051b = ft_wire_count_id(0x051);
+    (void)gate_round(&r, &ctr);
+    CHECK(json_has("\"disable_reason\":\"fail_count\""),
+          "the first reading of 95 after a key-on did not latch: %s", stats());
+    t6_rounds(&r, 60, &ctr);
+    CHECK(!is_live() && ft_wire_count_id(0x051) == w051b,
+          "with B5 at 95 after a key-on the device went live or answered "
+          "(%d frames): %s", ft_wire_count_id(0x051) - w051b, stats());
+
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 97 -- GATE CONDITION 11: NO FRESH 0x5A0, NO GOING LIVE (spec 7
+ * condition 11 and the check order, user, 2026-12-15, Q96). Armed with every
+ * signal but 0x5A0 for 3 s: not live, arm_block "no fresh 0x5A0", 0x7F8 B2
+ * 18, and the page reads failcount_fresh false and fail_count -1. With the
+ * contactors also open it still reads condition 11, which comes before
+ * condition 2. With 0x639 also missing it reads condition 4, which comes
+ * first. With 0x5A0 back and the contactors closed, it goes live.
+ */
+static void case_gate_needs_a_fresh_5a0(void)
+{
+    case_begin("case 97: gate condition 11 holds the inhibit until 0x5A0 is "
+               "fresh, in the spec's check order (spec 7, Q96)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    g_fc_quiet = true;
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    const int from = ft_wire_count();
+    t6_rounds(&r, 100, &ctr);
+    CHECK(!is_live() && json_has("\"arm_block\":\"no fresh 0x5A0\""),
+          "with no 0x5A0 the gate did not hold on condition 11: %s", stats());
+    CHECK(json_has("\"failcount_fresh\":false,\"fail_count\":-1,"),
+          "the page does not show 0x5A0 as never seen: %s", stats());
+    int p = -1;
+    for (int i = from; (i = wire_since(i, 0x7F8)) >= 0; i++)
+    {
+        p = i;
+    }
+    CHECK(p >= 0 && ft_wire(p)->data[2] == 18,
+          "0x7F8 B2 is %d, want 18 no_fresh_failcount (diag schema 12)",
+          p >= 0 ? ft_wire(p)->data[2] : -1);
+
+    r.closed = false;
+    t6_rounds(&r, 10, &ctr);
+    CHECK(json_has("\"arm_block\":\"no fresh 0x5A0\""),
+          "with the contactors open as well, arm_block left condition 11, "
+          "which the check order puts before condition 2: %s", stats());
+
+    static const uint8_t KEY[8]  = { 0x10 };
+    static const uint8_t CONT[8] = { 11 << 2 };
+    static const uint8_t SOC[8]  = { 0x4E, 0x20 };      /* 50.00 % */
+    static const uint8_t FLT[8]  = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
+    uint8_t cmd[6];
+    for (int i = 0; i < 25; i++)                /* 0.75 s with no 0x639 */
+    {
+        memcpy(cmd, VCM, sizeof(cmd));
+        cmd[5] = (uint8_t)(ctr++ & 0x0F);
+        feed(0x051, cmd, 6, 6000);
+        feed(0x592, KEY, 8, 6000);
+        feed(0x440, CONT, 8, 6000);
+        feed(0x411, SOC, 8, 6000);
+        feed(0x617, FLT, 8, 6000);
+    }
+    CHECK(json_has("\"arm_block\":\"no fresh 0x639\""),
+          "with 0x639 missing too, arm_block did not name condition 4, which "
+          "the check order puts before condition 11: %s", stats());
+
+    g_fc_quiet = false;
+    r.closed = true;
+    CHECK(fc_live(&r, &ctr), "with 0x5A0 back the device did not go live: %s",
+          stats());
+
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 98 -- TRIP 5 FOR 0x5A0, ON ITS 1.0 s WINDOW, UNDER THE EVIDENCE RULE
+ * (spec 7 trip 5, Q96; 0x5A0's window, Q98). Live, then 0x5A0 stops while
+ * every other signal goes on: still live 0.8 s later (the window is 1.0 s,
+ * not 0.5), and latched "0x5A0 went stale" by 1.0 s and two rounds, with
+ * 0x7F8 B0 16. Then, after a re-arm, 0x5A0 stops, 0x051 stops 0.7 s later
+ * and the other signals go on: no 0x051 arrives after 0x5A0's window ends, so
+ * the evidence rule withholds trip 5, and the latch is trip 2, bus lost.
+ */
+static void case_trip5_stale_5a0(void)
+{
+    case_begin("case 98: 0x5A0 going stale while live trips 5 on its 1.0 s "
+               "window, under the evidence rule (spec 7, Q96, Q98)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(fc_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    g_fc_quiet = true;
+    const int64_t t0 = ft_now();
+    t6_rounds(&r, 26, &ctr);                    /* 0.78 s */
+    CHECK(is_live() && json_has("\"abort_latched\":false"),
+          "0.78 s after 0x5A0 stopped the inhibit ended; its window is "
+          "1.0 s (Q98): %s", stats());
+    for (int i = 0; i < 20 && is_live(); i++)
+    {
+        (void)gate_round(&r, &ctr);
+    }
+    const int64_t took = ft_now() - t0;
+    CHECK(json_has("\"abort_reason\":\"0x5A0 went stale while live"),
+          "0x5A0 stopping on a live bus did not trip 5 as stale_failcount: %s",
+          stats());
+    CHECK(took <= 1000000 + 2 * 30000,
+          "trip 5 took %lld us from 0x5A0's last frame", (long long)took);
+    const int from = ft_wire_count();
+    t6_rounds(&r, 50, &ctr);
+    const int p = wire_since(from, 0x7F8);
+    CHECK(p >= 0 && ft_wire(p)->data[0] == 16,
+          "0x7F8 B0 is %d, want 16 stale_failcount (diag schema 12)",
+          p >= 0 ? ft_wire(p)->data[0] : -1);
+
+    /* The evidence rule. A re-arm clears the trip latch. */
+    g_fc_quiet = false;
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(fc_live(&r, &ctr), "PRECONDITION: not live again within 3 s: %s",
+          stats());
+    g_fc_quiet = true;
+    t6_rounds(&r, 23, &ctr);                    /* 0x051 for 0.69 s more */
+    static const uint8_t KEY[8]  = { 0x10 };
+    static const uint8_t CONT[8] = { 11 << 2 };
+    static const uint8_t SOC[8]  = { 0x4E, 0x20 };      /* 50.00 % */
+    static const uint8_t FLT[8]  = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
+    static const uint8_t SHF[8]  = { 0, 0, 0, 0, 0, 0, 2 << 4 };
+    for (int i = 0; i < 40 && is_live(); i++)  /* the rest, with no 0x051 */
+    {
+        feed(0x592, KEY, 8, 6000);
+        feed(0x440, CONT, 8, 6000);
+        feed(0x411, SOC, 8, 6000);
+        feed(0x617, FLT, 8, 6000);
+        feed(0x639, SHF, 8, 6000);
+    }
+    CHECK(json_has("\"abort_reason\":\"bus lost"),
+          "with no 0x051 after 0x5A0's window ended, the latch is not trip 2; "
+          "the evidence rule withholds trip 5: %s", stats());
+
+    teardown();
+    case_end();
+}
+
+/*
+ * CASE 99 -- A 0.45 s WHOLE-BUS DROPOUT RIDES THROUGH AT 0x5A0'S WORST PHASE
+ * (spec 7 "Freshness", Q98; the 12.4 dropout row). Live, with 0x5A0's last
+ * frame 0.1 s before the dropout, as at 10 Hz: 0.45 s with no frame, then
+ * the traffic returns. The inhibit stays live, with no latch. With a 0.5 s
+ * window 0x5A0 would be 0.55 s old at the first 0x051 back, and trip 5 would
+ * end the drive. Then the same with 0.75 s of silence latches trip 2, bus
+ * lost, and not a stale 0x5A0.
+ */
+static void case_dropout_rides_through_5a0(void)
+{
+    case_begin("case 99: a 0.45 s whole-bus dropout with 0x5A0 0.1 s old rides "
+               "through; 0.75 s latches bus lost (spec 7, Q98)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(fc_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    g_fc_quiet = true;
+    t6_rounds(&r, 3, &ctr);                     /* 0x5A0's last frame 0.09 s ago */
+    g_fc_quiet = false;
+    for (int i = 0; i < 45; i++)                /* 0.45 s of silence */
+    {
+        ft_run(10000);
+    }
+    t6_rounds(&r, 30, &ctr);
+    CHECK(is_live() && json_has("\"abort_latched\":false"),
+          "a 0.45 s dropout ended the inhibit: %s", stats());
+
+    g_fc_quiet = true;
+    t6_rounds(&r, 3, &ctr);
+    g_fc_quiet = false;
+    /*
+     * 0.75 s, not 0.6: the worker notices the loss at a 200 ms receive
+     * timeout, so a pass must fall in the silence after 0x051's 0.5 s ends.
+     * At 0.6 s it did not, and the first frames back then found 0x411 stale
+     * as well (trip 5, on the evidence of the 0x051 that came back first).
+     */
+    for (int i = 0; i < 75; i++)                /* 0.75 s of silence */
+    {
+        ft_run(10000);
+    }
+    t6_rounds(&r, 2, &ctr);
+    CHECK(json_has("\"abort_reason\":\"bus lost"),
+          "a 0.75 s dropout did not latch trip 2, bus lost: %s", stats());
+
+    teardown();
+    case_end();
+}
+
 #if GI_FORCE_INHIBIT
 /*
  * What force_round() sends that gate_round() fixes (cases 91 and 92): 0x617's
@@ -7789,7 +8126,7 @@ static void force_round(const gate_round_t *r, uint8_t pos, uint8_t *ctr)
     feed(0x440, cont, 8, 5000);
     feed(0x411, soc, 8, 5000);
     feed(0x617, FLT, 8, 5000);
-    feed(0x639, shf, 8, 5000);
+    feed(0x639, shf, 8, 5000); feed_fc();
     if (r->gene)
     {
         feed(0x471, FB, 8, 2500);
@@ -8122,6 +8459,49 @@ static void case_force_trip1_stands_down(void)
     teardown();
     case_end();
 }
+
+/*
+ * CASE 100 -- FORCE-INHIBIT DOES NOT STOP THE FAILED-START RELEASE (spec 6.6,
+ * "Force-inhibit (6.5) does not stop this release"; user, 2026-12-15, Q96).
+ * Force-inhibit on, live in INHIBIT, 0.5 s of M mode: still live. Then 0x5A0
+ * B5 reads 90: the release latches at once as fail_count, and the device's
+ * 0x051 stops.
+ */
+static void case_force_keeps_fail_count(void)
+{
+    case_begin("case 100: with force-inhibit on in M mode, 0x5A0 B5 at 90 "
+               "still releases as fail_count (spec 6.6)");
+    setup();
+    uint8_t ctr = 0;
+    gate_round_t r = { .key = true, .closed = true, .soc = 5000, .gene = false };
+
+    CHECK(gen_inhibit_set_force(true) == ESP_OK, "turning it on was refused");
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    CHECK(force_live(&r, &ctr), "PRECONDITION: not live within 3 s: %s", stats());
+    for (int i = 0; i < 15; i++)
+    {
+        force_round(&r, 4, &ctr);
+    }
+    CHECK(is_live() && json_has("\"disabled\":false"),
+          "PRECONDITION: not live through 0.5 s of M mode: %s", stats());
+
+    g_fail_count = 90;
+    force_round(&r, 4, &ctr);
+    CHECK(json_has("\"disabled\":true")
+          && json_has("\"disable_reason\":\"fail_count\"") && !is_live(),
+          "with force-inhibit on, B5 at 90 did not release as fail_count: %s",
+          stats());
+    const int w051 = ft_wire_count_id(0x051);
+    for (int i = 0; i < 20; i++)
+    {
+        force_round(&r, 4, &ctr);
+    }
+    CHECK(ft_wire_count_id(0x051) == w051,
+          "%d inhibit frame(s) went out after the release",
+          ft_wire_count_id(0x051) - w051);
+    teardown();
+    case_end();
+}
 #endif  /* GI_FORCE_INHIBIT */
 
 #if SHIM_FORCEINH_BUILD
@@ -8143,6 +8523,7 @@ int main(void)
     case_force_through_the_worker();
     case_force_trip4_stands_down();
     case_force_trip1_stands_down();
+    case_force_keeps_fail_count();
     printf("\n%s\n", g_fail ? "FAILURES" : "all force-inhibit cases pass");
     return g_fail ? 1 : 0;
 }
@@ -8256,6 +8637,10 @@ int main(int argc, char **argv)
     case_trip6_burst_outlives_a_wider_newest_ten();
     case_trip6_burst_outlives_the_ring();
     case_trip6_burst_cleared_at_key_on();
+    case_fail_count_releases_at_90();
+    case_gate_needs_a_fresh_5a0();
+    case_trip5_stale_5a0();
+    case_dropout_rides_through_5a0();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

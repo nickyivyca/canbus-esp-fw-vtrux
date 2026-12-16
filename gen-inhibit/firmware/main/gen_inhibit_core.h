@@ -118,6 +118,14 @@ extern "C" {
  */
 #define GI_KEY_ID           0x592
 #define GI_KEY_ON_MASK      0x10
+/*
+ * Spec 6.6 (user, 2026-12-15, Q96): the VCM's failed generator start count,
+ * 0x5A0 B5, the raw byte (no DBC entry), DLC 8, about 10 Hz. At 101 the VCM
+ * stops asking for the engine until the truck sleeps, so the inhibit releases
+ * at cfg.fail_count_release (90). Gate condition 11 and trip 5 need it fresh.
+ */
+#define GI_FAILCOUNT_ID     0x5A0
+#define GI_FAILCOUNT_BYTE   5
 
 #define GI_DIAG_ID_STATUS   0x7F1
 #define GI_DIAG_ID_COUNTERS 0x7F2
@@ -248,12 +256,16 @@ extern "C" {
  * (condition 10), and 9 also covers the BMS wake guard (6.2). No byte moves.
  * Schema 10 was in no build.
  *
+ * 11 -> 12 for spec 6.6 (user, 2026-12-15, Q96): diag_disable_reason gains
+ * 3 fail_count, diag_abort_reason 16 stale_failcount (trip 5, 0x5A0) and
+ * diag_arm_block 18 no_fresh_failcount (condition 11). No byte moves.
+ *
  * wican_diag_schema.md's entry for each version and the DBC's VERSION line and
  * DiagSchemaVersion carry the same number; they move together or a log becomes
  * unreadable. gen_inhibit_core.c checks this number against the generated
  * table's DiagSchemaVersion at compile time.
  */
-#define GI_DIAG_SCHEMA_VER  11
+#define GI_DIAG_SCHEMA_VER  12
 
 /*
  * Slots in the trip 6 error-frame history. It only ever has to hold
@@ -340,6 +352,8 @@ typedef struct
     uint32_t soc_debounce;      /* consecutive valid sub-threshold samples */
     int64_t  soc_wake_guard_us; /* spec 6.2: 0x411 counts only this long
                                  * after the BMS wakes */
+    uint32_t fail_count_release;/* spec 6.6: 0x5A0 B5 at or above this
+                                 * releases, at one reading */
     int32_t  start_abort_rpm;   /* GENE rpm that counts as "engine turning" */
     int64_t  rpm_debounce_us;   /* how long it must hold before it trips */
     int64_t  fresh_us;          /* a signal older than this is not evidence */
@@ -366,9 +380,17 @@ typedef struct
      *
      * This does NOT replace the evidence rule. The rule still guards every
      * other signal whose window can expire before 0x051's -- 0x471, 0x054,
-     * 0x639, 0x411, 0x440 -- and spec 7 says so explicitly.
+     * 0x639, 0x5A0, 0x411, 0x440 -- and spec 7 says so explicitly.
      */
     int64_t  fault_fresh_us;   /* 0x617 only -- spec 7 "Freshness" */
+    /*
+     * 0x5A0's own window, 1.0 s as 0x617's is (spec 7 "Freshness", user,
+     * 2026-12-15, Q98), for gate condition 11 and trip 5 alike. At about
+     * 10 Hz a 0.5 s window would end a drive on a ~0.45 s whole-bus dropout
+     * at the wrong phase and blame 0x5A0 for it; the 12.4 dropout row needs
+     * that dropout to ride through.
+     */
+    int64_t  failcount_fresh_us;
     int64_t  err_window_us;     /* sliding window for the error-frame rate */
     uint32_t err_min_trip;      /* errors within that window that trip it */
     uint32_t diag_period_ms;    /* per-page diag cadence; section 10 fixes the
@@ -546,6 +568,12 @@ typedef enum
      * `diag_arm_block` 17 "boot_writes", diag schema 11. Append only.
      */
     GI_BLOCK_BOOT_WRITES,
+    /*
+     * Spec 7 condition 11 (added 2026-12-15, user, Q96): 0x5A0 not fresh, so
+     * the 6.6 release would not be evaluating a real reading.
+     * `diag_arm_block` 18 "no_fresh_failcount", diag schema 12. Append only.
+     */
+    GI_BLOCK_NO_FRESH_FAILCOUNT,
 } gi_block_t;
 
 typedef enum
@@ -598,6 +626,12 @@ typedef enum
     GI_ABORT_TX_NOT_QUEUED,
     GI_ABORT_TX_LATE,
     GI_ABORT_SKIPS,
+    /*
+     * Spec 7 trip 5 for 0x5A0 (added 2026-12-15, user, Q96): the failed-start
+     * count went stale while live, under the evidence rule.
+     * `diag_abort_reason` 16 "stale_failcount", diag schema 12. Append only.
+     */
+    GI_ABORT_STALE_FAILCOUNT,
 } gi_abort_t;
 
 /*
@@ -625,6 +659,7 @@ typedef enum
     GI_DISABLE_NONE = 0,
     GI_DISABLE_M_MODE = 1,      /* wire values: diag byte 4, schema v2 */
     GI_DISABLE_LOW_SOC = 2,
+    GI_DISABLE_FAIL_COUNT = 3,  /* spec 6.6, diag schema 12 (Q96) */
 } gi_disable_t;
 
 /* Pure lookups. No formatting, no state. */
@@ -819,6 +854,16 @@ typedef struct
      */
     bool    have_fault; int64_t seen_fault;
     bool    have_shift; int64_t seen_shift;
+    /*
+     * 0x5A0, the VCM's failed-start count (spec 6.6; gate condition 11,
+     * trip 5; user, 2026-12-15, Q96). Stamped on arrival, as 0x617 is: a
+     * frame too short to carry B5 still shows the VCM is talking.
+     * last_fail_count is the latest B5, for the status page; meaningful only
+     * once have_fail_count_val is set.
+     */
+    bool    have_failcount; int64_t seen_failcount;
+    bool    have_fail_count_val;
+    uint8_t last_fail_count;
 
     int32_t vcm_torque;             /* 0x051 B1-B2, centred */
     int32_t vcm_rpm_ref;            /* 0x051 B3-B4, centred; -1 = engine off */
@@ -1217,7 +1262,8 @@ bool gi_fresh(const gi_state_t *st, bool have, int64_t stamp, int64_t now);
 
 /*
  * Freshness against an EXPLICIT window, for the signals that do not use
- * fresh_us. Today that is 0x617 alone (cfg.fault_fresh_us).
+ * fresh_us. Today that is 0x617 (cfg.fault_fresh_us) and 0x5A0
+ * (cfg.failcount_fresh_us; Q98).
  *
  * The window is passed rather than looked up from the signal, so that every
  * call site states which window it means. A lookup table would put that choice
