@@ -33,7 +33,10 @@ as the pinned functions do, counted in their sources. Handlers are stubs.
 For each image, man (no switch), txabort (TWAI_PORT_TXABORT_PROBE) and rt
 (RESTART_GUARD_TEST), with stock's features off as gen-inhibit builds them,
 the run passes when, at the first start and at a restart, AFTER registers the
-same set of (URI, method) as BEFORE and no handler is refused. Its can-fail
+same set of (URI, method) as BEFORE, plus each one in SINCE, and no handler is
+refused. SINCE holds the URIs the spec added after the move:
+POST /gen_inhibit_hold, in every build at every server start (spec 3.3, 6.7;
+user, 2026-12-16). Its can-fail
 runs AFTER with BEFORE's gi_wican.c, which declared 0 handlers (2 with the
 restart test) and fitted in stock's spare slots; it must fail.
 
@@ -56,6 +59,9 @@ BEFORE_GI_REV = "70241c6b"
 GI_PATH = "gen-inhibit/firmware/main/gi_wican.c"
 IMAGES = (("man", {}), ("txabort", {"TWAI_PORT_TXABORT_PROBE": 1}),
           ("rt", {"RESTART_GUARD_TEST": 1}))
+# (URI, method) added by the spec after the move, in every image and at both
+# starts; 3 is the stub's HTTP_POST (web_ota/unit/mock/esp_http_server.h).
+SINCE = {("/gen_inhibit_hold", 3)}
 
 
 class Refused(Exception):
@@ -118,7 +124,9 @@ def array(src, name, what):
 
 
 def between(src, first, last, what):
-    """From the line holding `first` to the end of the line holding `last`."""
+    """From the line holding `first` to the end of the line holding `last`,
+    and on through the lines a trailing backslash continues: GI_URI_COUNT
+    takes two lines since the force-inhibit count (2026-12-13)."""
     a = src.find(first)
     if a < 0:
         raise Refused("%s has no %r" % (what, first))
@@ -126,7 +134,10 @@ def between(src, first, last, what):
     b = src.find(last, a)
     if b < 0:
         raise Refused("%s has no %r after %r" % (what, last, first))
-    return src[a:src.index("\n", b) + 1]
+    e = src.index("\n", b)
+    while src[:e].rstrip(" \t").endswith("\\"):
+        e = src.index("\n", e + 1)
+    return src[a:e + 1]
 
 
 def handlers(text):
@@ -309,11 +320,13 @@ def remove_tree(p):
 
 
 def compare(image, before, after):
-    """The rows for one image: a list of (verdict, text)."""
+    """The rows for one image: a list of (verdict, text). AFTER is held to
+    BEFORE's set plus SINCE."""
     rows = []
     for when in ("first", "restart"):
-        missing = sorted(before[when] - after[when])
-        added = sorted(after[when] - before[when])
+        want = before[when] | SINCE
+        missing = sorted(want - after[when])
+        added = sorted(after[when] - want)
         ok = not missing and not added
         rows.append((ok, "%s %s: %d URIs, same set%s" % (
             image, when, len(after[when]), "" if ok else

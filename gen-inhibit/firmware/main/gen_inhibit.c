@@ -294,14 +294,16 @@ typedef enum
 
 /*
  * WHAT THE SLOT HOLDS: a mode change, the OTA handler asking for the bus (8.1
- * rows 4 and 8), or force-inhibit on (`mode` 1) or off (0), forceinh build only
- * (6.5). Each wants a reply within the same 1 s; the server runs one at a time.
+ * rows 4 and 8), force-inhibit on (`mode` 1) or off (0), forceinh build only
+ * (6.5), or the hold on (`mode` 1) or off (0), every build (6.7). Each wants a
+ * reply within the same 1 s; the server runs one at a time.
  */
 typedef enum
 {
     REQ_KIND_MODE = 0,
     REQ_KIND_OTA_BEGIN,
     REQ_KIND_FORCE,
+    REQ_KIND_HOLD,
 } req_kind_t;
 
 static portMUX_TYPE s_req_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -1931,6 +1933,20 @@ static esp_err_t apply_ota_begin(TaskHandle_t poster)
 }
 
 /*
+ * SPEC 6.7, THE HOLD, in the worker at its update point (spec 3). RAM only: no
+ * flash write. Logged, because the hold changes what the device does for the
+ * rest of the key cycle and nothing on the wire but 0x7F8 shows it.
+ */
+static esp_err_t apply_hold(bool on)
+{
+    (void)gi_set_hold(&s_core, on);
+    ESP_LOGW(TAG, "hold %s (spec 6.7): 0x5A0 B5 at %lu or more %s",
+             on ? "ON" : "OFF", (unsigned long)s_core.cfg.fail_count_release,
+             on ? "does not release" : "releases again");
+    return ESP_OK;
+}
+
+/*
  * The worker's half of the slot: take a posted request and apply it. Called
  * from the update point only, where the worker is outside the driver and
  * between frames (spec 3, 8.1).
@@ -1961,6 +1977,7 @@ static void take_request(void)
     }
 
     const esp_err_t r = (GI_FORCE_INHIBIT && kind == REQ_KIND_FORCE) ? gi_set_force_inhibit(&s_core, mode)
+                      : (kind == REQ_KIND_HOLD) ? apply_hold(mode != GEN_INHIBIT_OFF)
                       : (kind == REQ_KIND_OTA_BEGIN) ? apply_ota_begin(poster)
                       : apply_mode_request(mode, offset_us);
 
@@ -3001,6 +3018,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      "\"ctr_ok\":%lu,\"ctr_bad\":%lu,"
                      "\"bus_on\":%s,\"bus_ours\":%s,\"rx_errors\":%lu,"
                      "\"disabled\":%s,\"disable_reason\":\"%s\",\"soc_x100\":%lu,"
+                     "\"hold\":%d,"
                      "\"shutdown_suppressed\":%s,"
                      "\"inhibit_live\":%s,\"arm_block\":\"%s\","
                      "\"abort_reason\":\"%s\",\"abort_latched\":%s,"
@@ -3026,6 +3044,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      st->disabled ? "true" : "false",
                      gi_disable_name(st->disable_code),
                      (unsigned long)st->soc_raw,
+                     st->hold ? 1 : 0,      /* spec 6.7 and 11, 0 or 1 */
                      st->shutdown_suppressed ? "true" : "false",
                      st->inhibit_live ? "true" : "false", block,
                      gi_abort_name(st->abort_reason),
@@ -3365,6 +3384,35 @@ void gen_inhibit_init(void)
         ESP_LOGW(TAG, "auto-arm on boot: mode %d", (int)GEN_INHIBIT_AUTOARM_MODE);
         gen_inhibit_set_mode(GEN_INHIBIT_AUTOARM_MODE, GEN_INHIBIT_AUTOARM_OFFSET_US);
     }
+}
+
+/* ---------------------------------------------------------------- hold -- */
+
+/*
+ * SPEC 6.7, THE HOLD (user, 2026-12-16, Q99 to Q104), every build.
+ *
+ * Posted to the worker through the mode change's one slot, kind
+ * REQ_KIND_HOLD, `mode` 1 for on and 0 for off, and awaited the same way, as
+ * force-inhibit is below: the worker applies it at its update point, between
+ * frames (spec 3), so it has the slot's 1 s and its results. Only POST
+ * /gen_inhibit_hold calls it: nothing sets the hold automatically.
+ */
+esp_err_t gen_inhibit_set_hold(bool on)
+{
+    /* The worker would wait for itself; nothing in it calls this. */
+    if (s_worker != NULL && xTaskGetCurrentTaskHandle() == s_worker)
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    uint32_t ticket = 0;
+    const esp_err_t perr = post_request(REQ_KIND_HOLD,
+                                        on ? (gen_inhibit_mode_t)1 : GEN_INHIBIT_OFF,
+                                        0, &ticket);
+    if (perr != ESP_OK)
+    {
+        return perr;
+    }
+    return gen_inhibit_await_mode(ticket);
 }
 
 #if GI_FORCE_INHIBIT

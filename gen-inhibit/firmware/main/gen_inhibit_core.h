@@ -260,12 +260,16 @@ extern "C" {
  * 3 fail_count, diag_abort_reason 16 stale_failcount (trip 5, 0x5A0) and
  * diag_arm_block 18 no_fresh_failcount (condition 11). No byte moves.
  *
+ * 12 -> 13 for spec 6.7, the hold (user, 2026-12-16, Q103, Q104):
+ * diag_flags2 gains bit4 hold, and diag_arm_block 19 fail_count_high
+ * (condition 11, B5 at 90 or more). No byte moves.
+ *
  * wican_diag_schema.md's entry for each version and the DBC's VERSION line and
  * DiagSchemaVersion carry the same number; they move together or a log becomes
  * unreadable. gen_inhibit_core.c checks this number against the generated
  * table's DiagSchemaVersion at compile time.
  */
-#define GI_DIAG_SCHEMA_VER  12
+#define GI_DIAG_SCHEMA_VER  13
 
 /*
  * Slots in the trip 6 error-frame history. It only ever has to hold
@@ -570,10 +574,20 @@ typedef enum
     GI_BLOCK_BOOT_WRITES,
     /*
      * Spec 7 condition 11 (added 2026-12-15, user, Q96): 0x5A0 not fresh, so
-     * the 6.6 release would not be evaluating a real reading.
-     * `diag_arm_block` 18 "no_fresh_failcount", diag schema 12. Append only.
+     * the 6.6 release would not be evaluating a real reading. Also while no
+     * 0x5A0 long enough to carry B5 has been seen since boot, hold or not
+     * (reviewer, 2026-12-16). `diag_arm_block` 18 "no_fresh_failcount",
+     * diag schema 12. Append only.
      */
     GI_BLOCK_NO_FRESH_FAILCOUNT,
+    /*
+     * Spec 7 condition 11's second half (added 2026-12-16, user, Q104): the
+     * latest 0x5A0 B5 reads 90 or more and the hold (6.7) is off. After a
+     * key-on with B5 still that high, the device waits for the next 0x5A0 to
+     * latch 6.6, as condition 2 does for SoC. `diag_arm_block` 19
+     * "fail_count_high", diag schema 13. Append only.
+     */
+    GI_BLOCK_FAIL_COUNT_HIGH,
 } gi_block_t;
 
 typedef enum
@@ -709,6 +723,16 @@ typedef struct
     uint32_t     soc_raw;           /* last valid SoC, percent * 100 */
     uint32_t     soc_low_count;
     uint8_t      last_shift_pos;    /* 0xFF = never seen */
+    /*
+     * Spec 6.7, the hold (user, 2026-12-16, Q99 to Q104), in every build:
+     * while set, 0x5A0 B5 at 90 or more does not latch the 6.6 release, and
+     * gate condition 11 does not refuse on it. Off at boot (gi_init() zeroes
+     * the struct), set and cleared only by gi_set_hold(), on a request, and
+     * cleared at every key-off -> key-on (key_monitor()). Nothing sets it
+     * automatically. An arm or a re-arm leaves it alone. It clears no latch:
+     * a 6.6 latch already set stays. No trip reads it.
+     */
+    bool         hold;
 #if GI_FORCE_INHIBIT
     /*
      * Spec 6.5, force-inhibit, in the forceinh test build only: while set,
@@ -1300,6 +1324,15 @@ bool gi_key_on(const gi_state_t *st, int64_t now);
  * call would fail to link, not ship it.
  */
 int gi_set_force_inhibit(gi_state_t *st, bool on);
+
+/*
+ * Spec 6.7: turn the hold on or off. The worker calls it, through the request
+ * slot, as it applies a mode change (spec 3), and hands its 0 back as the
+ * request's result (ESP_OK). It changes nothing else: a fail_count latch
+ * already set stays, and turning it off latches nothing -- the next 0x5A0
+ * with B5 at 90 or more does that, as it would on any frame. RAM only.
+ */
+int gi_set_hold(gi_state_t *st, bool on);
 
 /* Histogram helpers, pure. */
 void gi_hist_reset(gi_hist_t *h);

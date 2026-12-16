@@ -86,6 +86,9 @@ exact defect it was written to catch.
   E31-E39 spec 6.6's failed-start release, gate condition 11 and trip 5 for
       0x5A0 (user, 2026-12-15, Q96), and 0x5A0's 1.0 s window (Q98): see
       their entries. Cases 96-99, and 100 in shim_test_forceinh, kill them
+  E40-E53 spec 6.7's hold and gate condition 11's B5 test (user,
+      2026-12-16, Q99 to Q104; E52 and E53, no B5 seen since boot, reviewer,
+      2026-12-16): see their entries. Cases 101-107 kill them
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -582,7 +585,8 @@ MUT = {
   "    out->n = lo;\n", "    out->n = (lo > 0u) ? lo - 1u : 0u;\n")]),
  # Spec 6.6's failed-start release, gate condition 11 and trip 5 for 0x5A0
  # (user, 2026-12-15, Q96), and 0x5A0's 1.0 s window (Q98), cases 96 to 100:
- # E31 the threshold 91 and E32 "more than 90" (case 96); E33 no condition 11
+ # E31 the threshold 91 and E32 "more than 90" (case 96); E33 no freshness
+ # test in condition 11 (only the no-B5 test left, 2026-12-16; case 107)
  # and E34 condition 11 checked late, after condition 2 (case 97); E35 no
  # trip 5 for 0x5A0 and E36 no evidence rule for it (case 98); E37 the 0.5 s
  # window (cases 98, 99); E38 the evidence test on 0.5 s while the stale test
@@ -591,21 +595,25 @@ MUT = {
  "E31_fail_count_threshold_91": ("firmware/main/gen_inhibit_core.c", [(
   "    c->fail_count_release = 90;\n", "    c->fail_count_release = 91;\n")]),
  "E32_fail_count_more_than": ("firmware/main/gen_inhibit_core.c", [(
-  "        if (count >= st->cfg.fail_count_release)\n",
-  "        if (count > st->cfg.fail_count_release)\n")]),
+  "        if (count >= st->cfg.fail_count_release && !st->hold)\n",
+  "        if (count > st->cfg.fail_count_release && !st->hold)\n")]),
  "E33_gate_no_condition_11": ("firmware/main/gen_inhibit_core.c", [(
   "    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
-  "                    st->cfg.failcount_fresh_us))\n    {\n"
+  "                    st->cfg.failcount_fresh_us)\n"
+  "        || !st->have_fail_count_val)\n    {\n"
   "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;",
-  "    if (0)\n    {\n        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
+  "    if (!st->have_fail_count_val)\n    {\n"
+  "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
  "E34_gate_condition_11_late": ("firmware/main/gen_inhibit_core.c", [
   ("    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
-   "                    st->cfg.failcount_fresh_us))\n    {\n"
+   "                    st->cfg.failcount_fresh_us)\n"
+   "        || !st->have_fail_count_val)\n    {\n"
    "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;\n        return false;\n    }\n",
    ""),
   ("    if (st->boot_writes_pending)\n",
    "    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
-   "                    st->cfg.failcount_fresh_us))\n    {\n"
+   "                    st->cfg.failcount_fresh_us)\n"
+   "        || !st->have_fail_count_val)\n    {\n"
    "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;\n        return false;\n    }\n"
    "    if (st->boot_writes_pending)\n")]),
  "E35_trip5_no_5a0": ("firmware/main/gen_inhibit_core.c", [(
@@ -624,9 +632,62 @@ MUT = {
   "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
   "                             st->cfg.fresh_us))")]),
  "E39_force_stops_fail_count": ("firmware/main/gen_inhibit_core.c", [(
-  "        if (count >= st->cfg.fail_count_release)\n",
-  _IF_FORCE("        if (count >= st->cfg.fail_count_release && !st->force_inhibit)\n",
-            "        if (count >= st->cfg.fail_count_release)\n"))]),
+  "        if (count >= st->cfg.fail_count_release && !st->hold)\n",
+  _IF_FORCE("        if (count >= st->cfg.fail_count_release && !st->hold && !st->force_inhibit)\n",
+            "        if (count >= st->cfg.fail_count_release && !st->hold)\n"))]),
+ # Spec 6.7's hold and gate condition 11's B5 test (user, 2026-12-16, Q99 to
+ # Q104), cases 101 to 106: E40 the hold does not stop the 6.6 release, E45
+ # no 0x7F8 B1 bit4, E47 the page's hold always 0 and E51 the poster sets it
+ # itself, outside the worker and before the slot (case 101); E48 the hold
+ # stops the M-mode release (case 102), E49 the low-SoC release (case 103)
+ # and E50 trip 5 for 0x5A0 (case 104); E41 a key-on leaves the hold on and
+ # E46 turning it on clears a fail_count latch (case 105); E42 no B5 test in
+ # condition 11, E43 the test ignores the hold and E44 "more than 90"
+ # (case 106); E52 the gate passes with no B5 seen since boot, and E53 the
+ # hold waives that (reviewer, 2026-12-16; case 107).
+ "E40_hold_ignored_by_release": ("firmware/main/gen_inhibit_core.c", [(
+  "        if (count >= st->cfg.fail_count_release && !st->hold)\n",
+  "        if (count >= st->cfg.fail_count_release)\n")]),
+ "E41_hold_kept_at_key_on": ("firmware/main/gen_inhibit_core.c", [(
+  "    st->hold = false;\n", "")]),
+ "E42_gate_no_b5_check": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (!st->hold && st->last_fail_count >= st->cfg.fail_count_release)\n",
+  "    if (0 && st->last_fail_count >= st->cfg.fail_count_release)\n")]),
+ "E43_gate_b5_ignores_hold": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (!st->hold && st->last_fail_count >= st->cfg.fail_count_release)\n",
+  "    if (st->last_fail_count >= st->cfg.fail_count_release)\n")]),
+ "E44_gate_b5_more_than": ("firmware/main/gen_inhibit_core.c", [(
+  "    if (!st->hold && st->last_fail_count >= st->cfg.fail_count_release)\n",
+  "    if (!st->hold && st->last_fail_count > st->cfg.fail_count_release)\n")]),
+ "E52_gate_passes_with_no_b5": ("firmware/main/gen_inhibit_core.c", [(
+  "        || !st->have_fail_count_val)\n",
+  "        || 0)\n")]),
+ "E53_hold_waives_no_b5": ("firmware/main/gen_inhibit_core.c", [(
+  "        || !st->have_fail_count_val)\n",
+  "        || (!st->hold && !st->have_fail_count_val))\n")]),
+ "E45_diag_no_hold_bit": ("firmware/main/gen_inhibit_core.c", [(
+  "                                       | (st->hold            ? 0x10 : 0));\n",
+  "                                       | 0);\n")]),
+ "E46_hold_on_clears_latch": ("firmware/main/gen_inhibit_core.c", [(
+  "    st->hold = on;              /* spec 6.7; see the header */\n",
+  "    st->hold = on;              /* spec 6.7; see the header */\n"
+  "    if (on) { st->disabled = false; st->disable_code = GI_DISABLE_NONE; }\n")]),
+ "E47_page_hold_always_0": ("firmware/main/gen_inhibit.c", [(
+  "                     st->hold ? 1 : 0,      /* spec 6.7 and 11, 0 or 1 */\n",
+  "                     0,      /* spec 6.7 and 11, 0 or 1 */\n")]),
+ "E48_hold_stops_m_mode": ("firmware/main/gen_inhibit_core.c", [(
+  "        if (pos == GI_MMODE_VALUE)\n#endif\n",
+  "        if (pos == GI_MMODE_VALUE && !st->hold)\n#endif\n")]),
+ "E49_hold_stops_low_soc": ("firmware/main/gen_inhibit_core.c", [(
+  "            if (raw < st->cfg.soc_min_raw)\n",
+  "            if (raw < st->cfg.soc_min_raw && !st->hold)\n")]),
+ "E50_hold_stops_trip5": ("firmware/main/gen_inhibit_core.c", [(
+  "        inhibit_abort(st, GI_ABORT_STALE_FAILCOUNT, now, ev);\n",
+  "        if (!st->hold) inhibit_abort(st, GI_ABORT_STALE_FAILCOUNT, now, ev);\n")]),
+ "E51_hold_set_by_the_poster": ("firmware/main/gen_inhibit.c", [(
+  "    const esp_err_t perr = post_request(REQ_KIND_HOLD,\n",
+  "    (void)gi_set_hold(&s_core, on);\n"
+  "    const esp_err_t perr = post_request(REQ_KIND_HOLD,\n")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both

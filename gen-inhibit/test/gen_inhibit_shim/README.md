@@ -982,6 +982,50 @@ condition 11 still go live, and their timing does not change. B5 is
   evidence rule for it; the 0.5 s window; the evidence test on 0.5 s; and
   force-inhibit stopping the release.
 
+### 2026-12-16: the hold
+
+Spec 6.7's hold (user, 2026-12-16, Q99 to Q104): `POST
+/gen_inhibit_hold?on=1|0`, in every build, applied by the worker through the
+mode change's slot. While it is on, B5 at 90 or more does not latch 6.6;
+every other release and trip still applies. It is off at boot, and every
+key-on turns it off. Turning it on does not clear a `fail_count` latch. Gate
+condition 11 also needs the latest B5 below 90, unless the hold is on
+(`arm_block` 19). While no `0x5A0` has carried B5 since boot, condition 11
+fails with `arm_block` 18, held or not (reviewer, 2026-12-16). The page
+carries `hold`, and `0x7F8` B1 bit4 is `hold` (diag schema 13).
+
+`g_fc_dlc` is the DLC `feed_fc()` sends, 8 but for cases 106 and 107. A
+`0x5A0` of DLC 5 keeps the signal fresh and carries no B5, so the latest B5 stays as it was.
+`setup()` resets it. `hold_round()` is `gate_round()` with `0x639` at a lever
+position of the case's choice.
+
+* **Case 101:** boot reads `hold` 0. A request the worker cannot take within
+  1 s comes back `ESP_ERR_TIMEOUT` and is not applied. With the worker free,
+  `on=1` reads 1. Live, 1.5 s of B5 at 95: no release, still answering, and
+  `0x7F8` B1 bit4 set. `on=0`: the next reading latches `fail_count`, and
+  bit4 clears.
+* **Cases 102, 103 and 104:** held and live at B5 95, M mode latches
+  `m_mode`, 20.99 % latches `low_soc`, and `0x5A0` going stale trips 5. The
+  trip leaves the hold on.
+* **Case 105:** held and live at B5 95, a key-off keeps the hold, and the
+  key-on turns it off, so the first reading latches `fail_count`. `on=1` then
+  leaves the latch, and the device stays silent.
+* **Case 106:** B5 90 latches; a key cycle with `0x5A0` at DLC 5 clears it
+  and leaves the latest B5 at 90. For 1.5 s: not live, `arm_block` "failed-start
+  count 90 or more", `0x7F8` B2 19. With the contactors open too it still
+  names condition 11. `on=1` and the device goes live.
+* **Case 107:** from boot every `0x5A0` has DLC 5. For 1.5 s: not live,
+  `arm_block` "no fresh 0x5A0", `0x7F8` B2 18. `on=1` does not waive it. One
+  `0x5A0` with DLC 8 and B5 0, and the device goes live. Then OFF, `0x5A0`
+  stops, and INHIBIT again 1.2 s later: a B5 has been seen, but the signal is
+  stale, so not live, 18.
+* Mutants E40 to E53 (`mutate.py`): the hold ignored by the release; kept at
+  key-on; no B5 test in condition 11; the test ignoring the hold; "more than
+  90"; no bit4; turning it on clearing the latch; the page's `hold` always 0;
+  the hold stopping M mode, low SoC or trip 5; the poster setting it
+  outside the worker; the gate passing with no B5 seen since boot; and the
+  hold waiving that.
+
 ## The `decide` histogram (spec 11, 12.4; user, 2026-12-12, Q68)
 
 `decide` times each `0x051` from receipt to the end of `gi_on_frame()`. The
