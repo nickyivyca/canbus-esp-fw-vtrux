@@ -9,6 +9,14 @@
 #   [GI_OUT=<dir>] \
 #   bash baseline_b_hand.sh <step> ...
 #   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A1r A2 A3 B DECIDE FC FCforce
+#          HOLD HOLDflash HOLDcanfail
+#
+# HOLD and HOLDflash (2026-12-16) are spec 6.7's bench cases (the 12.4 row "hold" and gate
+# condition 11's B5 clause, Q99 to Q104) on the _man image: interlock_bench's hold-* cases and
+# gate-fc-high (HOLD; B20 runs them too, so HOLD is for a run without B20), and hold_flash.py,
+# the row's "no flash write on either request" over USB (HOLDflash, judged on its exit).
+# HOLDcanfail is HOLDflash's device-level can-fail (hold_flash.py --can-fail: B29's config round
+# trip between two reads, which must differ; the gen-inhibit reviewer, 2026-12-16), its exit.
 #
 # FC and FCforce (2026-12-15) are spec 6.6's bench cases (the 12.4 row "failed-start count", Q96):
 # interlock_bench's failcount-latch, failcount-keyon, trip5-0x5A0 and gate-no-0x5A0 on the _man
@@ -137,6 +145,19 @@ for s in "$@"; do
       $PY -B $A/interlock_bench.py run failcount-latch failcount-keyon trip5-0x5A0 gate-no-0x5A0 --power "$PW_APP" \
         > "$D/FC_interlock_bench_run.txt" 2>&1; echo "FC exit $?"
       red "$D/FC_interlock_bench_run.txt" ;;
+    HOLD)  # spec 6.7's cases and gate condition 11's B5 clause on the _man image (2026-12-16)
+      $PY -B $A/interlock_bench.py run hold-90 hold-off hold-keyon hold-latched hold-m hold-trip1 hold-gate \
+        gate-fc-high --power "$PW_APP" > "$D/HOLD_interlock_bench_run.txt" 2>&1; echo "HOLD exit $?"
+      red "$D/HOLD_interlock_bench_run.txt" ;;
+    HOLDflash)   # spec 6.7 "RAM only": no flash write on either hold request (2026-12-16); its exit
+      $PY -B $A/hold_flash.py --out "$D" > "$D/HOLDflash_hold_flash.txt" 2>&1; HOLDFLASH_RC=$?
+      echo "HOLDflash exit $HOLDFLASH_RC"
+      red "$D/HOLDflash_hold_flash.txt" ;;
+    HOLDcanfail)   # HOLDflash's device-level can-fail (the gen-inhibit reviewer, 2026-12-16; Q45's conditions):
+                   # a config store between two reads must show; restored; its exit
+      $PY -B $A/hold_flash.py --out "$D" --can-fail > "$D/HOLDcanfail_hold_flash.txt" 2>&1; HOLDCANFAIL_RC=$?
+      echo "HOLDcanfail exit $HOLDCANFAIL_RC"
+      red "$D/HOLDcanfail_hold_flash.txt" ;;
     FCforce)   # spec 6.6 with force-inhibit on, on the _forceinh image (2026-12-15)
       $PY -B $A/interlock_bench.py run failcount-force --forceinh --power "$PW_APP" \
         > "$D/FCforce_interlock_bench_run.txt" 2>&1; echo "FCforce exit $?"
@@ -217,5 +238,7 @@ echo "== $(date +%H:%M:%S) done"
 [ "${B28_RC:-0}" -eq 0 ] || { echo "B28 exited $B28_RC"; exit "$B28_RC"; }
 [ "${B29_RC:-0}" -eq 0 ] || { echo "B29 exited $B29_RC"; exit "$B29_RC"; }
 [ "${DECIDE_RC:-0}" -eq 0 ] || { echo "DECIDE exited $DECIDE_RC"; exit "$DECIDE_RC"; }
+[ "${HOLDFLASH_RC:-0}" -eq 0 ] || { echo "HOLDflash exited $HOLDFLASH_RC"; exit "$HOLDFLASH_RC"; }
+[ "${HOLDCANFAIL_RC:-0}" -eq 0 ] || { echo "HOLDcanfail exited $HOLDCANFAIL_RC"; exit "$HOLDCANFAIL_RC"; }
 [ "$CUT_FAILED" -eq 0 ] || { echo "$CUT_FAILED upload cut run(s) exited non-zero"; exit 1; }
 [ "${CASE_RC:-0}" -eq 0 ] || { echo "an auto-arm supply case exited $CASE_RC"; exit "$CASE_RC"; }

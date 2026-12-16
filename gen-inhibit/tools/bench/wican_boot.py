@@ -24,7 +24,12 @@ NEW, never PENDING_VERIFY, and is never rolled back (B27 try 1 on 7edc49af, 2026
            at 0x0 over USB") READ 0x0 over --built's length to <out>_boot.bin, and record the
            bytes' SHA-256 and whether they are --built's. Nothing written. Exit 0 when the read
            gave that many bytes, whether or not they are --built's: the caller judges it.
-  All four end with wican_rom.py's release (its watchdog reset): VERIFY and WRITE reset the WiCAN
+  data     (added 2026-12-16 for spec 6.7 "RAM only", hold_flash.py) READ the partition table
+           at 0x8000 (0xC00 bytes), then every data partition (type 1) it lists, whole, and
+           record each one's label, offset, size and sha256. No --built. Each read goes to
+           <out>_read.tmp and is REMOVED at once: NVS holds the WiFi credentials, so no data
+           partition's bytes are kept or printed. Exit 0 when every read gave its length.
+  All five end with wican_rom.py's release (its watchdog reset): VERIFY and WRITE reset the WiCAN
   into its ROM loader and leave it there (--after no_reset), and its application runs only
   after the release.
 
@@ -189,9 +194,66 @@ def run_read(rec, argv, port, facts, out_bin, environ, release):
                    % (n, sha[:8], "the same as" if sha == facts["sha256"] else "NOT", facts["sha256"][:8]))
 
 
+PTABLE_OFFSET = 0x8000
+PTABLE_LEN = 0xC00
+PART_MAGIC = 0x50AA          # an ESP-IDF partition entry's first two bytes, AA 50
+DATA_TYPE = 1
+
+
+def parse_ptable(blob):
+    """[{label, type, subtype, offset, size}] of an ESP-IDF partition table: 32-byte entries
+    (uint16 magic 0x50AA, uint8 type, uint8 subtype, uint32 offset, uint32 size, 16-byte label,
+    uint32 flags), ending at the first entry without the magic (the MD5 entry, or erased bytes)."""
+    out = []
+    for k in range(0, len(blob) - 31, 32):
+        magic, typ, sub, off, size, label, _flags = struct.unpack("<HBBII16sI", blob[k:k + 32])
+        if magic != PART_MAGIC:
+            break
+        out.append({"label": label.split(b"\x00")[0].decode("ascii", "replace"), "type": typ,
+                    "subtype": sub, "offset": off, "size": size})
+    return out
+
+
+def read_gone(rec, argv, port, off, n, path, environ, what):
+    """read_flash off n into path, its bytes returned and path REMOVED at once, read or not: a
+    data partition (NVS) holds the WiFi credentials, so its bytes are never kept or printed."""
+    try:
+        c = WR.call(argv, port, ["--before", "default_reset", "--after", "no_reset", "read_flash",
+                                 "0x%x" % off, "0x%x" % n, path], environ, CALL_TIMEOUT_S)
+        rec["calls"].append(dict(c, what=what))
+        blob = open(path, "rb").read() if c["rc"] == 0 and os.path.exists(path) else b""
+    finally:
+        if os.path.exists(path):
+            os.remove(path)
+    return c, blob
+
+
+def run_data(rec, argv, port, out_bin, environ, release):
+    """The data op (2026-12-16, spec 6.7 "RAM only"): the partition table at 0x8000, then every
+    data partition (type 1) it lists, each read whole into out_bin and removed at once. Only each
+    one's sha256, offset and size are recorded."""
+    c, pt = read_gone(rec, argv, port, PTABLE_OFFSET, PTABLE_LEN, out_bin, environ, "read the partition table")
+    rec["chip"] = chip_in(c)
+    if len(pt) != PTABLE_LEN:
+        return release(1, "the partition table read failed (esptool exit %s, %d bytes)" % (c["rc"], len(pt)))
+    parts = parse_ptable(pt)
+    data = [p for p in parts if p["type"] == DATA_TYPE]
+    rec["data"] = {"ptable_sha256": hashlib.sha256(pt).hexdigest(), "partitions": []}
+    if not data:
+        return release(1, "the partition table lists no data partition (%d entries)" % len(parts))
+    for p in data:
+        c, blob = read_gone(rec, argv, port, p["offset"], p["size"], out_bin, environ, "read " + p["label"])
+        if len(blob) != p["size"]:
+            return release(1, "the read of %s failed (esptool exit %s, %d of %d bytes)"
+                           % (p["label"], c["rc"], len(blob), p["size"]))
+        rec["data"]["partitions"].append(dict(p, sha256=hashlib.sha256(blob).hexdigest()))
+    return release(0, "read the partition table and %d data partitions: %s"
+                   % (len(data), ", ".join("%s %s" % (p["label"], p["sha256"][:8]) for p in rec["data"]["partitions"])))
+
+
 def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bin=None):
-    """(exit, record) of check, ensure, otadata or read (out_bin: where the otadata or read
-    op's bytes go)."""
+    """(exit, record) of check, ensure, otadata, read or data (out_bin: where the otadata or read
+    op's bytes go; for data, the scratch file each read goes to and is removed from)."""
     environ = os.environ if environ is None else environ
     rec = {"tool": "wican_boot.py", "op": op, "when": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "calls": [],
            "offset": OFFSET, "before": None, "written": None, "after": None, "release": None}
@@ -199,10 +261,10 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
     def done(code, detail):
         rec.update(exit=code, detail=detail)
         return code, rec
-    if op == "otadata":
+    if op in ("otadata", "data"):
         facts = None
         if not out_bin:
-            return done(2, "refused, nothing sent: no file for the otadata read")
+            return done(2, "refused, nothing sent: no file for the %s read" % op)
     else:
         facts, why = built_facts(built)
         rec["built"] = facts
@@ -233,6 +295,8 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
         return run_otadata(rec, argv, port, out_bin, environ, release)
     if op == "read":
         return run_read(rec, argv, port, facts, out_bin, environ, release)
+    if op == "data":
+        return run_data(rec, argv, port, out_bin, environ, release)
     first = WR.call(argv, port, VERIFY + [OFFSET, facts["path"]], environ, CALL_TIMEOUT_S)
     rec["calls"].append(dict(first, what="verify"))
     rec["chip"] = chip_in(first)
@@ -263,7 +327,7 @@ def run(op, built, environ=None, sleep=time.sleep, usb_wait_s=USB_WAIT_S, out_bi
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("op", choices=["check", "ensure", "otadata", "read"])
+    ap.add_argument("op", choices=["check", "ensure", "otadata", "read", "data"])
     ap.add_argument("--built", help="a bootloader.bin (check, ensure and read)")
     ap.add_argument("--out", required=True, help="the record (JSON); refused if it exists")
     ap.add_argument("--usb-wait", type=float, default=USB_WAIT_S,
@@ -272,11 +336,11 @@ def main(argv=None):
     if os.path.exists(a.out):
         print("refused: %s exists" % a.out)
         return 2
-    if a.op != "otadata" and not a.built:
+    if a.op not in ("otadata", "data") and not a.built:
         print("refused: %s needs --built" % a.op)
         return 2
     stem = a.out[:-len(".json")] if a.out.endswith(".json") else a.out
-    out_bin = {"otadata": stem + "_otadata.bin", "read": stem + "_boot.bin"}.get(a.op)
+    out_bin = {"otadata": stem + "_otadata.bin", "read": stem + "_boot.bin", "data": stem + "_read.tmp"}.get(a.op)
     code, rec = run(a.op, a.built, usb_wait_s=a.usb_wait, out_bin=out_bin)
     with open(a.out, "w", encoding="utf-8", newline="\n") as f:
         json.dump(rec, f, indent=1, sort_keys=True)

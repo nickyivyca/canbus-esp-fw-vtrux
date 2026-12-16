@@ -464,6 +464,46 @@ def test_suites(settings, shas):
           and fcm[0].env.get("GI_PW_IMAGE") == b20[0].env.get("GI_PW_IMAGE")
           and getattr(fcm[0].judge, "__qualname__", "").startswith("interlock_judged"),
           fcm and (fcm[0].argv, fcm[0].outputs))
+    # HOLD and HOLDflash (spec 12.4 "hold", bench half; Q99 to Q104, 2026-12-16): after FC in man_app
+    ids = [c.id for c in man[0].checks] if man else []
+    hd = [c for c in man[0].checks if c.id == "HOLD"] if man else []
+    hf = [c for c in man[0].checks if c.id == "HOLDflash"] if man else []
+    check("bench: HOLD in man_app after FC, baseline_b_hand.sh HOLD on B20's image, its run file declared, "
+          "judged by interlock_judged, wall-clock",
+          len(hd) == 1 and len(b20) == 1 and "FC" in ids and ids.index("HOLD") == ids.index("FC") + 1
+          and hd[0].argv[1].endswith("/baseline_b_hand.sh") and hd[0].argv[-1] == "HOLD"
+          and "HOLD_interlock_bench_run.txt" in hd[0].outputs and hd[0].cls == "wallclock"
+          and hd[0].env.get("GI_PW_IMAGE") == b20[0].env.get("GI_PW_IMAGE")
+          and getattr(hd[0].judge, "__qualname__", "").startswith("interlock_judged"),
+          hd and (hd[0].argv, hd[0].outputs, getattr(hd[0].judge, "__qualname__", None)))
+    check("bench: HOLDflash in man_app after HOLD, baseline_b_hand.sh HOLDflash, its output declared, judged on "
+          "its exit (no judge), wall-clock, on B20's image",
+          len(hf) == 1 and len(hd) == 1 and len(b20) == 1 and ids.index("HOLDflash") == ids.index("HOLD") + 1
+          and hf[0].argv[-1] == "HOLDflash" and "HOLDflash_hold_flash.txt" in hf[0].outputs
+          and getattr(hf[0].judge, "__name__", None) == "exit_code_judge"
+          and hf[0].cls == "wallclock" and hf[0].env.get("GI_PW_IMAGE") == b20[0].env.get("GI_PW_IMAGE"),
+          hf and (hf[0].argv, hf[0].outputs, hf[0].judge))
+    hcf = [c for c in man[0].checks if c.id == "HOLDcanfail"] if man else []
+    check("bench: HOLDcanfail in man_app after HOLDflash, baseline_b_hand.sh HOLDcanfail, its output declared, "
+          "judged on its exit, wall-clock",
+          len(hcf) == 1 and len(hf) == 1 and ids.index("HOLDcanfail") == ids.index("HOLDflash") + 1
+          and hcf[0].argv[-1] == "HOLDcanfail" and "HOLDcanfail_hold_flash.txt" in hcf[0].outputs
+          and getattr(hcf[0].judge, "__name__", None) == "exit_code_judge" and hcf[0].cls == "wallclock",
+          hcf and (hcf[0].argv, hcf[0].outputs))
+    # the step lines themselves (bench/ is this folder's): the eight hold cases, read from interlock_bench.py's
+    # HOLD_CASES as text (importing it would load the DBCs), and hold_flash.py with its exit
+    sh = open(os.path.join(HERE, "bench", "baseline_b_hand.sh"), encoding="utf-8").read()
+    ib = open(os.path.join(HERE, "bench", "interlock_bench.py"), encoding="utf-8").read()
+    hc = re.search(r"\nHOLD_CASES = \((.*?)\)\n", ib, re.S)
+    hold_cases = sorted(re.findall(r'"([a-z0-9-]+)"', hc.group(1))) if hc else None
+    hold_line = re.search(r"\n    HOLD\)[^\n]*\n(.*?);;", sh, re.S)
+    check("bench: baseline_b_hand.sh HOLD runs exactly interlock_bench's HOLD_CASES (8); HOLDflash runs "
+          "hold_flash.py and its exit fails the script",
+          hold_line is not None and hold_cases and len(hold_cases) == 8
+          and sorted(re.findall(r"\b(?:hold-[a-z0-9]+|gate-fc-high)\b", hold_line.group(1))) == hold_cases
+          and "hold_flash.py --out" in sh and '[ "${HOLDFLASH_RC:-0}" -eq 0 ]' in sh
+          and 'hold_flash.py --out "$D" --can-fail' in sh and '[ "${HOLDCANFAIL_RC:-0}" -eq 0 ]' in sh,
+          (hold_cases, hold_line and hold_line.group(1)[:200]))
     check("bench: FORCEreplay is forceinh's second check, the OTA group's forcereplay step on wican_forceinh, "
           "judged by force_replay_judged, wall-clock, its two text files declared",
           fr is not None and fr.id == "FORCEreplay" and fr.argv[1].endswith("/baseline_b_otagroup.sh")

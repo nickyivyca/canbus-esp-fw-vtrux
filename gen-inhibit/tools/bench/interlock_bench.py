@@ -169,10 +169,47 @@ CASES = [
     ("failcount-force", "failed-start count: force-inhibit does not stop the release", "failcount",
      ("slice", "edit", {"fc": [(0.0, 0), (6.5, 90)], "shift4_from": 4.0, "force_at": 1.5}),
      {"force": True}),
+    # Spec 6.7, the 12.4 row "hold" (Q99 to Q104, user, 2026-12-16), bench half, and gate
+    # condition 11's B5 clause (Q104). The hold URI is in every build, so these run on _man.
+    # "hold": [(s, 1 or 0)] are POST /gen_inhibit_hold?on=1|0 at those scenario seconds. The
+    # first is never before 0.8 s: the key reads on from the first frame at 0.5 s, and only a
+    # key-off -> key-on transition turns the hold off (7.1).
+    ("hold-90", "hold: on=1, then B5 90 or more does not latch fail_count and the inhibit stays live; "
+     "the page and 0x7F8 bit4 follow it", "hold",
+     ("slice", "edit", {"fc": [(0.0, 10), (5.0, 95)], "hold": [(3.0, 1)]}), {"expect": "stays_live"}),
+    ("hold-off", "hold: on=0, after which the next reading of 90 or more latches", "hold",
+     ("slice", "edit", {"fc": [(0.0, 10), (5.0, 95)], "hold": [(3.0, 1), (8.0, 0)]}), {"expect": "off_latches"}),
+    ("hold-keyon", "hold: a key-on turns it off, after which the next reading of 90 or more latches", "hold",
+     ("slice", "edit", {"fc": [(0.0, 10), (5.0, 95)], "hold": [(3.0, 1)], "key_off": [8.0, 9.0]}),
+     {"expect": "keyon_latches"}),
+    ("hold-latched", "hold: turning it on with fail_count latched leaves the latch", "hold",
+     ("slice", "edit", {"fc": [(0.0, 10), (4.0, 95)], "hold": [(6.0, 1)]}), {"expect": "stays_latched"}),
+    ("hold-m", "hold: with the hold on, M mode still latches m_mode", "hold",
+     ("slice", "edit", {"fc": [(0.0, 10), (5.0, 95)], "hold": [(3.0, 1)], "shift4_from": 7.0}),
+     {"expect": "m_mode"}),
+    ("hold-trip1", "hold: with the hold on, every trip still applies (trip 1, 0x617 B7 = 0xCA)", "hold",
+     ("slice", "edit", {"fc": [(0.0, 10), (4.0, 95)], "hold": [(3.0, 1)], "fault_from": 6.0}),
+     {"expect": "trip", "event": "vcm_fault", "trip": "vcm_fault"}),
+    ("hold-gate", "hold: gate condition 11 with B5 90 or more passes when held", "hold",
+     ("slice", "edit", {"fc": [(0.0, 95)], "hold": [(0.8, 1)]}), {"expect": "gate_held"}),
+    # Not held: latched at 4.0 s; three key cycles, each with 0x5A0 absent for 0.8 s across the
+    # key-on (its 1.0 s window: still fresh, its latest B5 95), so condition 11 refuses with
+    # fail_count_high until the next 0x5A0 latches 6.6 again.
+    ("gate-fc-high", "gate condition 11 with B5 90 or more refuses with fail_count_high when not held",
+     "gate_fc_high",
+     ("slice", "edit", {"fc": [(0.0, 10), (4.0, 95)], "key_offs": [[5.0, 5.5], [7.0, 7.5], [9.0, 9.5]],
+                        "fc_gaps": [[5.45, 6.25], [7.45, 8.25], [9.45, 10.25]]}), {}),
 ]
 # The cases that need the forceinh image (spec 6.5's force-inhibit request).
 FORCEINH_CASES = ("failcount-force",)
+# The spec 6.7 cases (the suite's HOLD check runs these on _man).
+HOLD_CASES = ("hold-90", "hold-off", "hold-keyon", "hold-latched", "hold-m", "hold-trip1", "hold-gate",
+              "gate-fc-high")
 FORCE_ON = "force_on"           # a poster action: POST /gen_inhibit_force?on=1 (spec 6.5)
+HOLD_ON = "hold_on"             # a poster action: POST /gen_inhibit_hold?on=1 (spec 6.7)
+HOLD_OFF = "hold_off"           # a poster action: POST /gen_inhibit_hold?on=0 (spec 6.7)
+ACTION_URI = {FORCE_ON: "/gen_inhibit_force?on=1", HOLD_ON: "/gen_inhibit_hold?on=1",
+              HOLD_OFF: "/gen_inhibit_hold?on=0"}
 BY_NAME = {c[0]: c for c in CASES}
 
 
@@ -322,24 +359,34 @@ def set_b5(hexs, b5):
 
 
 def edit_slice(fr, ed):
-    """The slice with the edits of a failed-start case (scenario seconds):
+    """The slice with the edits of a failed-start or hold case (scenario seconds):
       fc: [(from_s, B5)] -- every 0x5A0 at or after from_s gets that B5 (the latest step);
       key_off: [a_s, b_s] -- 0x592 reads IgnitionKeyState 0 in [a, b) (spec 7.1);
+      key_offs: [[a_s, b_s], ...] -- the same, for each span;
+      fc_gaps: [[a_s, b_s], ...] -- no 0x5A0 in [a, b) (the frames left out);
       shift4_from: s -- 0x639 reads shift_lever_pos 4 from s on (spec 6.1);
-      force_at: s -- not a frame edit: build() records it for the poster."""
+      fault_from: s -- 0x617 B7 reads 0xCA from s on (trip 1);
+      force_at, hold -- not frame edits: build() records them for the poster."""
     steps = sorted((int(a * 1e6), b) for a, b in ed.get("fc", []))
-    ko = [int(x * 1e6) for x in ed["key_off"]] if "key_off" in ed else None
+    kos = [[int(x * 1e6) for x in ed["key_off"]]] if "key_off" in ed else []
+    kos += [[int(a * 1e6), int(b * 1e6)] for a, b in ed.get("key_offs", [])]
+    gaps = [(int(a * 1e6), int(b * 1e6)) for a, b in ed.get("fc_gaps", [])]
     m4 = int(ed["shift4_from"] * 1e6) if "shift4_from" in ed else None
+    ff = int(ed["fault_from"] * 1e6) if "fault_from" in ed else None
     out = []
     for t, i, h in fr:
         if i == 0x5A0:
+            if any(a <= t < b for a, b in gaps):
+                continue
             b = [v for a, v in steps if t >= a]
             if b:
                 h = set_b5(h, b[-1])
-        elif i == 0x592 and ko and ko[0] <= t < ko[1]:
+        elif i == 0x592 and any(a <= t < b for a, b in kos):
             h = encode_sig(J.PT, 0x592, h, "IgnitionKeyState", 0)
         elif i == 0x639 and m4 is not None and t >= m4:
             h = encode_sig(J.PTX, 0x639, h, "shift_lever_pos", 4)
+        elif i == 0x617 and ff is not None and t >= ff:
+            h = h[:14] + "ca"
         out.append((t, i, h))
     return out
 
@@ -397,6 +444,10 @@ def build(case_name, gen_dir):
             fr = edit_slice(fr, src[2])
             if "force_at" in src[2]:
                 info["force_at_us"] = int(src[2]["force_at"] * 1e6)
+            if "hold" in src[2]:
+                info["hold_at_us"] = [[int(a * 1e6), int(on)] for a, on in src[2]["hold"]]
+            if "fault_from" in src[2]:
+                info["change_at_s"] = src[2]["fault_from"]     # the judge's cut_at_epoch (trip 1)
         elif src[1] == "stop":
             t_back = t_change + int(src[2] * 1e6)
             fr = [(t, i, h) for t, i, h in fr if not (t_change <= t < t_back)]
@@ -410,7 +461,7 @@ def build(case_name, gen_dir):
         path = write_scn(name, ["bench stimulus %s: interlock slice, %s %s at %.1f s, armed at %.1f s"
                                 % (name, src[1], src[2], SLICE_CHANGE_S, SLICE_ARM_S)],
                          fr, [(int(SLICE_ARM_S * 1e6), 3, 500)], end)
-        info["change_at_s"] = SLICE_CHANGE_S
+        info.setdefault("change_at_s", SLICE_CHANGE_S)
     parsed = parse_scn(open(path, encoding="ascii").read())
     # relative to the run folder that holds it (RUNS): relative to HERE, since the move
     # into the repo (2026-10-22) the recorded path climbed out of it
@@ -489,7 +540,8 @@ class Witness(PW.ThreadWitness):
 PAGE_FIELDS = ("mode", "inhibit_live", "abort_latched", "abort_reason", "arm_block", "disabled",
                "disable_reason", "shutdown_suppressed", "soc_valid", "soc_since_valid", "mainc_stat",
                "soc_x100", "key_on", "tx_ok", "tx_fail", "uptime_ms", "reset_reason",
-               "decide")   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)
+               "decide",   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)
+               "hold")     # 2026-12-16: spec 6.7 / 11, the page carries hold (0 or 1)
 
 
 class Poller(threading.Thread):
@@ -537,16 +589,19 @@ def pace_record(res):
             for k in keys}
 
 
-def poster(LF, modes, t0p, posts, force_at_us=None):
+def poster(LF, modes, t0p, posts, force_at_us=None, hold_at_us=None):
     """Each mode POST at its time; with force_at_us, also POST /gen_inhibit_force?on=1 then
-    (spec 6.5; the forceinh image only), recorded with mode FORCE_ON."""
+    (spec 6.5; the forceinh image only), recorded with mode FORCE_ON; with hold_at_us
+    [[t_us, 1 or 0]], POST /gen_inhibit_hold?on=1|0 at each (spec 6.7), recorded with mode
+    HOLD_ON or HOLD_OFF."""
     acts = list(modes) + ([(force_at_us, FORCE_ON, 0)] if force_at_us is not None else [])
+    acts += [(t, HOLD_ON if on else HOLD_OFF, 0) for t, on in (hold_at_us or [])]
     for t_us, mode, off in sorted(acts, key=lambda a: a[0]):
         while time.perf_counter() < t0p + t_us / 1e6:
             time.sleep(0.001)
         rec = {"t_sched_s": t_us / 1e6, "mode": mode, "offset": off, "t_sent": time.time()}
         try:
-            rec["ok"] = LF.dev_post("/gen_inhibit_force?on=1" if mode == FORCE_ON
+            rec["ok"] = LF.dev_post(ACTION_URI[mode] if mode in ACTION_URI
                                     else "/gen_inhibit_set?mode=%d&offset=%d" % (mode, off))
         except Exception as e:
             rec["ok"] = False
@@ -715,8 +770,8 @@ def run_case(can, LF, info, parsed, power, stamp):
     try:
         t0p = time.perf_counter() + 0.5
         rec["t0_epoch"] = time.time() + 0.5
-        th = threading.Thread(target=poster, args=(LF, parsed["modes"], t0p, posts, info.get("force_at_us")),
-                              daemon=True)
+        th = threading.Thread(target=poster, args=(LF, parsed["modes"], t0p, posts, info.get("force_at_us"),
+                                                   info.get("hold_at_us")), daemon=True)
         th.start()
         rec["pace"] = pace_record(play(can, pc, parsed, t0p, sent))
         while time.perf_counter() < t0p + parsed["end"] / 1e6:

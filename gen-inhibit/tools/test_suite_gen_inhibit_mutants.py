@@ -573,6 +573,23 @@ MUTANTS = [
     ("interlock judge: the step's exit not read",
      '               for r in SJ.interlock_cases(t, cid)]\n        if run.rc != 0:',
      '               for r in SJ.interlock_cases(t, cid)]\n        if False:'),
+    # HOLD and HOLDflash (spec 12.4 "hold", bench half; 2026-12-16, Q99 to Q104)
+    ("no HOLD check", '            chk("HOLD", "baseline_b_hand.sh", ["HOLD"], interlock_judged("HOLD"),',
+     '            chk("HOLDx", "baseline_b_hand.sh", ["HOLD"], interlock_judged("HOLD"),'),
+    ("HOLD runs FC's step", 'chk("HOLD", "baseline_b_hand.sh", ["HOLD"],', 'chk("HOLD", "baseline_b_hand.sh", ["FC"],'),
+    ("HOLD judged on its exit", 'interlock_judged("HOLD"), ["HOLD_interlock_bench_run.txt"]',
+     'None, ["HOLD_interlock_bench_run.txt"]'),
+    ("HOLD's run file not declared", 'interlock_judged("HOLD"), ["HOLD_interlock_bench_run.txt"]',
+     'interlock_judged("HOLD"), []'),
+    ("no HOLDflash check",
+     '            chk("HOLDflash", "baseline_b_hand.sh", ["HOLDflash"], None, ["HOLDflash_hold_flash.txt"], 1200),\n', ""),
+    ("no HOLDcanfail check",
+     '            chk("HOLDcanfail", "baseline_b_hand.sh", ["HOLDcanfail"], None, ["HOLDcanfail_hold_flash.txt"], 1200),\n',
+     ""),
+    ("HOLDcanfail runs HOLDflash's step", 'chk("HOLDcanfail", "baseline_b_hand.sh", ["HOLDcanfail"],',
+     'chk("HOLDcanfail", "baseline_b_hand.sh", ["HOLDflash"],'),
+    ("HOLDflash judged as B20 is", 'chk("HOLDflash", "baseline_b_hand.sh", ["HOLDflash"], None,',
+     'chk("HOLDflash", "baseline_b_hand.sh", ["HOLDflash"], interlock_judged("HOLDflash"),'),
 ]
 
 
