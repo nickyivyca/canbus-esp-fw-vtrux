@@ -49,6 +49,9 @@
  *                     the end of a round 1.0 s to 1.0 s + two rounds after the last 0x5A0 (the
  *                     first 0x051 after its 1.0 s window, the evidence rule); the last 0x7F8
  *                     reads abort_reason 16; no device 0x051 after the latch.
+ *   fc_evidence       live, 0x5A0 stops, the rest goes on 0.8 s, then the whole bus stops 1.5 s:
+ *                     no 0x051 after 0x5A0's 1.0 s window, so no trip 5 on it; the latch is
+ *                     trip 2, 0x7F8 abort_reason 3 (the evidence rule).
  *   fc_wholebus       live, then the whole bus stops for 1.5 s (0x5A0 with it), then comes back:
  *                     abort_latched with 0x7F8 abort_reason 3 (bus lost, trip 2), not 16.
  *
@@ -558,6 +561,40 @@ static void fc_stale(const char *cs)
     teardown();
 }
 
+/* Spec 7, "The evidence rule for trips 3 and 5": a single signal going stale counts as trip 5
+ * only if a 0x051 has been received after that signal's freshness window expired. 0x5A0 stops,
+ * the rest goes on for 0.8 s (so 0x051 arrives after 0.5 s but not after 0x5A0's 1.0 s window),
+ * then the whole bus stops for 1.5 s and comes back: no 0x051 came after 0x5A0's window expired,
+ * so trip 5 must not fire on it, and the latch is trip 2 (0x7F8 abort_reason 3, not 16). Added
+ * 2026-12-15: the implementor's E36 (no evidence rule for 0x5A0) and E38 (the evidence test on
+ * 0.5 s) survived every other case. */
+static void fc_evidence(const char *cs)
+{
+    char d[300];
+    setup();
+    if (arm_live(cs))
+    {
+        const int64_t t_last = g_t_fc;
+        g_fcount = -1;
+        while (ft_now() < t_last + 800 * MS) round_of();
+        const int64_t t_stop = ft_now();
+        const bool latched_before = is_latched(page());
+        for (int i = 0; i < 1500; i++) ft_run(1000);       /* 1.5 s of nothing on the bus */
+        g_fcount = 0;
+        stretch(1500 * MS);
+        const char *p = page();
+        uint8_t b[8];
+        const bool got = last_frame(0x7F8, t_stop + 500 * MS, ft_now() + 1, b);
+        snprintf(d, sizeof d, "0x5A0 stops, 0x051 goes on 0.8 s (past 0.5 s, not past 0x5A0's 1.0 s), then the whole "
+                 "bus stops 1.5 s: latched before the stop %d; then abort_latched %d, live %d, last 0x7F8 "
+                 "diag_abort_reason %d (want 0; 1, 0, 3 bus lost: no 0x051 after 0x5A0's window, so not 16)",
+                 latched_before, is_latched(p), is_live(p), got ? b[0] : -1);
+        if (!got) result(cs, "evidence", "VOID", d);
+        else judge(cs, "evidence", !latched_before && is_latched(p) && !is_live(p) && b[0] == 3, d);
+    }
+    teardown();
+}
+
 static void fc_wholebus(const char *cs)
 {
     char d[300];
@@ -594,6 +631,7 @@ static const case_t CASES[] = {
     { "fc_gate_order4", fc_gate_order4 },
     { "fc_gate_order6", fc_gate_order6 },
     { "fc_stale", fc_stale },
+    { "fc_evidence", fc_evidence },
     { "fc_wholebus", fc_wholebus },
 };
 #define N_CASES ((int)(sizeof CASES / sizeof CASES[0]))
