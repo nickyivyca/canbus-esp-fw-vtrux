@@ -110,6 +110,7 @@ static const uint8_t CONT[8]   = { 11 << 2 };
 static const uint8_t SOC[8]    = { 0x4E, 0x20 };
 static const uint8_t FLT[8]    = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
 static const uint8_t SHF[8]    = { 0, 0, 0, 0, 0, 0, 2 << 4 };
+static const uint8_t FCN[8]    = { 0, 0, 0, 0x03, 0, 0, 0, 0 };   /* 0x5A0 B5 0 (6.6; Q96) */
 static const uint8_t VCM[6]    = { 0x08, 0x00, 0x80, 0xFF, 0x7F, 0x00 };
 
 static uint8_t g_ctr;
@@ -138,6 +139,7 @@ static void traffic(int64_t us)
         feed(0x411, SOC, 8, 1500);
         feed(0x617, FLT, 8, 1500);
         feed(0x639, SHF, 8, 1500);
+        feed(0x5A0, FCN, 8, 1500);
         command(cmd);
         feed(0x051, cmd, 6, 1500);
     }

@@ -141,6 +141,7 @@ static const uint8_t CONT[8]   = { 11 << 2 };
 static const uint8_t SOC[8]    = { 0x4E, 0x20 };
 static const uint8_t FLT[8]    = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
 static const uint8_t SHF[8]    = { 0, 0, 0, 0, 0, 0, 2 << 4 };
+static const uint8_t FCN[8]    = { 0, 0, 0, 0x03, 0, 0, 0, 0 };   /* 0x5A0 B5 0 (6.6; Q96) */
 static const uint8_t VCM[6]    = { 0x08, 0x00, 0x80, 0xFF, 0x7F, 0x00 };
 
 static uint8_t g_ctr;
@@ -160,6 +161,7 @@ static void round_of(int64_t us_each)
     feed(0x411, SOC, 8, us_each);
     feed(0x617, FLT, 8, us_each);
     feed(0x639, SHF, 8, us_each);
+    feed(0x5A0, FCN, 8, us_each);
     memcpy(cmd, VCM, sizeof(cmd));
     cmd[5] = (uint8_t)(g_ctr++ & 0x0F);
     feed(0x051, cmd, 6, us_each);

@@ -41,7 +41,7 @@ MS = 1000
 # The IDs the inhibitor reads, plus traffic it must ignore. Junk IDs are in
 # here on purpose: "a frame we do not care about must change nothing" is itself
 # a property, and the accept-all filter means the device really does see them.
-READ_IDS = [0x051, 0x592, 0x440, 0x411, 0x617, 0x639, 0x054, 0x471]
+READ_IDS = [0x051, 0x592, 0x440, 0x411, 0x617, 0x639, 0x054, 0x471, 0x5A0]
 JUNK_IDS = [0x100, 0x2A0, 0x3FF, 0x420, 0x430, 0x5A5, 0x700, 0x7FF]
 
 
@@ -94,6 +94,11 @@ def rand_payload(rng, ident, sane=False):
             d[7] = 0xC8 if rng.random() < 0.95 else 0xCA
         elif ident == 0x639:
             d[6] = 2 << 4
+        elif ident == 0x5A0:
+            # Spec 6.6: B5 is the VCM's failed-start count; 90 or more releases.
+            # The truck's other bytes outside M (witness capture, 2026-12-15).
+            d = [0, 0, 0, 0x03, 0, 0, 0, 0]
+            d[5] = rng.randrange(90) if rng.random() < 0.95 else rng.choice([89, 90, 91, 255])
         return d
 
     if ident == 0x051:
@@ -118,6 +123,8 @@ def rand_payload(rng, ident, sane=False):
         d[7] = rng.choice([0xC8, 0xC8, 0xCA, rng.randrange(256)])
     elif ident == 0x639:
         d[6] = rng.choice([2 << 4, 4 << 4, rng.randrange(256)])
+    elif ident == 0x5A0:
+        d[5] = rng.choice([0, 5, 89, 90, 91, 101, rng.randrange(256)])
     elif ident == 0x054:
         rpm = rng.choice([0, 0, 299, 300, 301, 800, rng.randrange(4000)])
         d[0] = rpm & 0xFF
@@ -129,7 +136,7 @@ def rand_payload(rng, ident, sane=False):
 # The signals the spec 7 arm gate requires, with the cadence each must keep to
 # stay fresh. A sequence that starves any of these never goes live, and a
 # sequence that never goes live tests nothing past the gate.
-GATE_IDS = (0x051, 0x592, 0x440, 0x411, 0x617, 0x639)
+GATE_IDS = (0x051, 0x592, 0x440, 0x411, 0x617, 0x639, 0x5A0)   # 0x5A0: condition 11, Q96
 
 
 def gen(rng, seq, live=True):

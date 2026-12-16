@@ -188,6 +188,7 @@ static const uint8_t CONT[8]   = { 11 << 2 };
 static const uint8_t SOC[8]    = { 0x4E, 0x20 };
 static const uint8_t FLT[8]    = { 0, 0, 0, 0, 0, 0, 0, 0xC8 };
 static const uint8_t SHF[8]    = { 0, 0, 0, 0, 0, 0, 2 << 4 };
+static const uint8_t FCN[8]    = { 0, 0, 0, 0x03, 0, 0, 0, 0 };   /* 0x5A0 B5 0 (6.6; Q96) */
 static const uint8_t VCM[6]    = { 0x08, 0x00, 0x80, 0xFF, 0x7F, 0x00 };
 
 static const uint8_t CONT_OPEN[8] = { 0 };   /* bcm_mainc_stat 0: not 11 or 12 (spec 7 cond. 2) */
@@ -219,6 +220,7 @@ static void round_of(int64_t us_each, bool with_051)
     feed(0x411, SOC, 8, us_each);
     feed(0x617, FLT, 8, us_each);
     feed(0x639, SHF, 8, us_each);
+    feed(0x5A0, FCN, 8, us_each);
     if (with_051) vcm(us_each);
 }
 
@@ -329,13 +331,13 @@ static void ev_storm(const char *cs)
     /* The traffic goes on through the storm, so the worker passes after each frame
      * (spec 8.1); with none, a pass comes only at the 200 ms receive timeout, and
      * spec 7 records each event at its pass. */
-    static const uint32_t IDS[5] = { 0x592, 0x440, 0x411, 0x617, 0x639 };
-    static const uint8_t *DATA[5] = { KEY_ON, CONT, SOC, FLT, SHF };
+    static const uint32_t IDS[6] = { 0x592, 0x440, 0x411, 0x617, 0x639, 0x5A0 };
+    static const uint8_t *DATA[6] = { KEY_ON, CONT, SOC, FLT, SHF, FCN };
     int k = 0;
     while (ft_now() - t0 < 200 * MS && latched < 0)
     {
         ft_err_irq_at(ft_now());
-        feed(IDS[k % 5], DATA[k % 5], 8, STORM_US);
+        feed(IDS[k % 6], DATA[k % 6], 8, STORM_US);
         k++;
         if (trip6()) latched = ft_now();
     }

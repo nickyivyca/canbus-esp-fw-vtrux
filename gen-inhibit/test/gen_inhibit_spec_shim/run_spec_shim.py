@@ -137,6 +137,11 @@ def check_payloads(dbc_dir, lines):
         ("VCM: gen_rpm_ref < 0 (engine-off null)", dec(ex, 0x051, "VCM").get("gen_rpm_ref", 0) < 0),
         ("VCM: gen_torque_cmd 0", dec(ex, 0x051, "VCM").get("gen_torque_cmd") == 0),
         ("FLT: 0x617 B7 not 0xCA (raw byte; no DBC signal)", len(p["FLT"]) == 8 and p["FLT"][7] != 0xCA),
+        # Spec 6.6 (Q96, user, 2026-12-15): 0x5A0 B5 is the raw byte, no DBC entry. The other
+        # bytes are the truck's own outside M, 00 00 00 03 00 <B5> 00 00 (the PT-bus witness
+        # capture witness_20261215T223610.asc); B5 0 is far below the 90 that releases.
+        ("FCN: 0x5A0 00 00 00 03 00 B5 00 00 with B5 0 < 90 (raw byte; no DBC entry)",
+         p.get("FCN") == [0, 0, 0, 3, 0, 0, 0, 0]),
     ]
     for name, ok in checks:
         lines.append("%s %s" % ("ok  " if ok else "FAIL", name))
@@ -309,8 +314,12 @@ def main():
     # one case fi_absent: other builds do not carry force_inhibit, spec 11).
     # Since 2026-12-13 also boot_sha_test.c, no switch (spec 11's boot_sha256 null rule, user,
     # Q85; the reviewer's answer of 2026-12-13, Q2), into boot_sha.txt.
+    # Since 2026-12-15 also failcount_test.c, no switch (spec 6.6 the VCM's failed-start count,
+    # gate condition 11 and trip 5's 0x5A0; its 12.4 row's host half; user, Q96 and Q98), into
+    # failcount.txt; force_test.c's fi_failcount is the row's force-inhibit clause.
     for label, test, args in (("force", "force_test.c", host_env.FORCE_BUILD_ARGS),
-                              ("force_plain", "force_test.c", ""), ("boot_sha", "boot_sha_test.c", "")):
+                              ("force_plain", "force_test.c", ""), ("boot_sha", "boot_sha_test.c", ""),
+                              ("failcount", "failcount_test.c", "")):
         work = host_env.scratch_dir("spec_shim_run")
         fo = host_env.build_path(os.path.join(work, label), a.local)
         rc, out = build('cd "%s" && NN_TEST=%s bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
@@ -333,7 +342,8 @@ def main():
     summary = ["spec 12.4 'a bus with no other node, emulated', and '0x7F3 carries the build id' (host half) "
                "with 'the page names the binary', spec 7 trip 7 / spec 11 (probe_test), and the fix batch's F5, F3 and "
                "F4 rows (fixbatch_test), and trip 6's error events and ctr_bad (trip6ev_test), and spec 11's decide "
-               "histogram (decide_test), and spec 6.5 force-inhibit (force_test), and spec 11's boot_sha256 null rule (boot_sha_test), run %s" % ident["started"],
+               "histogram (decide_test), and spec 6.5 force-inhibit (force_test), and spec 11's boot_sha256 null rule (boot_sha_test), "
+               "and spec 6.6 the failed-start count (failcount_test), run %s" % ident["started"],
                "head %s; main/ tree %s; %s's %s; main_is_base %s; modified: %s" % (
                    ident["head"][:12], ident["main_tree"][:12], a.base, ident["base_main_tree"][:12],
                    ident["main_is_base"], ident["modified"] or "nothing"),
