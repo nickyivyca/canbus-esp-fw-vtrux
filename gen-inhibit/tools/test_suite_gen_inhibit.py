@@ -18,6 +18,7 @@ Prints "ok ..." or "FAIL ..." per check and PASS or FAIL at the end; exit 0 only
 PASS. Gen-inhibit tester, 2026-10-19.
 """
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -818,6 +819,22 @@ def test_adapter():
     check("force judge: a PASS file with the step's exit 2 adds ERROR sub=rc",
           vs(r) == [("PASS", "FORCEreplay"), ("ERROR", "rc")], vs(r))
     check("force judge: not in the baseline index (no .ids)", not getattr(fj, "ids", ()), getattr(fj, "ids", None))
+    # FC and FCforce's judge (spec 6.6's bench cases, Q96): the interlock_bench run file judged as B20 is,
+    # under the check's own id; a non-zero exit of the step adds ERROR sub=rc (2026-12-16: m260 survived)
+    ij = SG.interlock_judged("FCforce")
+    idir = os.path.join(BASE, "interlock")
+    os.makedirs(idir)
+    r = ij(cr(idir, 0))
+    check("interlock judge: no FCforce_interlock_bench_run.txt is ERROR", vs(r) == [("ERROR", "FCforce")], vs(r))
+    with open(os.path.join(idir, "FCforce_interlock_bench_run.txt"), "w", encoding="utf-8") as f:
+        f.write("failcount_force  40 frames  12.5 s  sha 0123abcd\n"
+                "failcount_force AS SPECIFIED  (interlock_failcount_force_20261216.json)\n")
+    r = ij(cr(idir, 0))
+    check("interlock judge: one requested case AS SPECIFIED, exit 0, is PASS under the check's id",
+          vs(r) == [("PASS", "FCforce")], [(x.verdict, x.sub, x.detail) for x in r])
+    r = ij(cr(idir, 2))
+    check("interlock judge: a PASS run file with the step's exit 2 adds ERROR sub=rc",
+          vs(r) == [("PASS", "FCforce"), ("ERROR", "rc")], vs(r))
 
 
 # ------------------------------------------------------------------ hooks with stand-in tools
@@ -1542,7 +1559,7 @@ def test_board_hooks(settings, bench, emu):
         order.append("page")
         return {"elf_sha256": "ab" * 32}
 
-    def call(which, board, image, tool=None, page=page_up, rom=None, boot=None):
+    def call(which, board, image, tool=None, page=page_up, rom=None, boot=None, suite=None):
         def t(tt):
             SG.wican_page = page
             if tool is not None:
@@ -1551,7 +1568,7 @@ def test_board_hooks(settings, bench, emu):
             tt.do["wican_boot.py"] = boot or boot_tool()
             d = logdir()
             try:
-                out = getattr(bench, which)(board, image, {}, d)
+                out = getattr(suite or bench, which)(board, image, {}, d)
             except Exception as e:          # a step that raises is a failed check here, not a crash
                 out = dict(ok="raised", detail=repr(e), found={})
             return out, tt.named("wican_reboot.py"), d
@@ -1721,6 +1738,65 @@ def test_board_hooks(settings, bench, emu):
     boots = []
     out, calls, _ = call("on_start", "x2", xa, reboot_tool(), boot=boot_tool(calls=boots))
     check("board hooks: the X2's start runs no wican_boot.py", boots == [] and out["ok"] is True, (boots, out))
+
+    # The boot check's reference (2026-12-16, user, through the gen-inhibit reviewer: no prod build for
+    # individual bench tests). With a prod tree, the prod build's bootloader, recorded as such; without
+    # one, the wican_man dev build's of the same gi_commit, recorded with its build, path and sha256.
+    boots = []
+    out, calls, _ = call("on_start", "wican", wm, reboot_tool(), boot=boot_tool(calls=boots))
+    ref = (out["found"].get("boot") or {}).get("reference") or {}
+    check("board hooks: with a prod tree the boot check's reference is recorded as the prod build of gi_commit",
+          ref.get("build") == "prod build e3d9437" and ref.get("path")
+          == os.path.join(settings["gi_prod_dir"], "bootloader", "bootloader.bin"), ref)
+    boot_bin = os.path.join(SG.variant_dir(settings["gi_images"], SG.WICAN_BUILDS["wican_man"]),
+                            "bootloader", "bootloader.bin")
+    os.makedirs(os.path.dirname(boot_bin), exist_ok=True)
+    with open(boot_bin, "wb") as f:
+        f.write(b"\xe9 the man dev build's bootloader (test)")
+    with open(boot_bin, "rb") as f:
+        want_sha = hashlib.sha256(f.read()).hexdigest()
+    for label, s in (("absent", {k: v for k, v in settings.items() if k != "gi_prod_dir"}),
+                     ("null", dict(settings, gi_prod_dir=None)), ("empty", dict(settings, gi_prod_dir=""))):
+        nb = SG.bench(s)
+        boots = []
+        out, calls, _ = call("on_start", "wican", nb.images["wican_man"], reboot_tool(), boot=boot_tool(calls=boots),
+                             suite=nb)
+        argv = boots[0] if boots else []
+        check("board hooks: no prod tree (%s): wican_boot.py checks against the wican_man dev build's bootloader"
+              % label, opts(argv, "--built") == [boot_bin], argv)
+        ref = (out["found"].get("boot") or {}).get("reference") or {}
+        check("board hooks: no prod tree (%s): the start records the reference: the dev build, its path, its sha256"
+              % label, out["ok"] is True and ref.get("build", "").startswith("dev build man of e3d9437")
+              and ref.get("path") == boot_bin and ref.get("sha256") == want_sha, (out.get("ok"), ref))
+    os.remove(boot_bin)
+
+
+def test_no_prod(settings, bench):
+    """Settings with no prod tree (2026-12-16, user, through the gen-inhibit reviewer: no prod build for
+    individual bench tests): no wican_prod image and no prod group, so no check of such a run can
+    select a prod image; every other group and check as with one; the OTA group's argv names no prod
+    folder. With a prod tree the suite is unchanged."""
+    groups = {g.name: [c.id for c in g.checks] for g in bench.groups}
+    check("no prod: with a prod tree the suite has wican_prod and the prod group",
+          "wican_prod" in bench.images and "prod" in groups, sorted(groups))
+    for label, s in (("absent", {k: v for k, v in settings.items() if k != "gi_prod_dir"}),
+                     ("null", dict(settings, gi_prod_dir=None)), ("empty", dict(settings, gi_prod_dir=""))):
+        nb = SG.bench(s)
+        ng = {g.name: [c.id for c in g.checks] for g in nb.groups}
+        check("no prod (%s): no wican_prod image, and no group puts one on a board" % label,
+              "wican_prod" not in nb.images and not any("wican_prod" in g.image for g in nb.groups),
+              (sorted(nb.images), [g.image for g in nb.groups]))
+        check("no prod (%s): every group but prod, with the same checks" % label,
+              ng == {k: v for k, v in groups.items() if k != "prod"}, (sorted(ng), sorted(groups)))
+        argvs = [c.argv for g in nb.groups for c in g.checks if any("baseline_b_otagroup.sh" in a for a in c.argv)]
+        check("no prod (%s): the OTA group's checks name no prod folder" % label,
+              argvs and all(a[2:4] == ["{gi_images}", "none"] for a in argvs), argvs)
+        check("no prod (%s): the images of the other WiCAN builds are the same" % label,
+              {n: im.expect for n, im in nb.images.items()}
+              == {n: im.expect for n, im in bench.images.items() if n != "wican_prod"})
+    argvs = [c.argv for g in bench.groups for c in g.checks if any("baseline_b_otagroup.sh" in a for a in c.argv)]
+    check("no prod: with a prod tree the OTA group's checks name {gi_prod_dir}",
+          argvs and all(a[2:4] == ["{gi_images}", "{gi_prod_dir}"] for a in argvs), argvs)
 
 
 def test_board_hooks_e2e(settings, bench):
@@ -2042,6 +2118,39 @@ def test_code_info(settings):
           ci["images"]["wican_man"]["commit_clean"] == "%s clean=True" % h, ci["images"]["wican_man"])
     check("code: the core reads the same code for both suites",
           _code_ident(ci) == _code_ident(ce) == "commit:%s" % h, (_code_ident(ci), _code_ident(ce)))
+    check("code: with a prod tree it is in the identity, and the record says so",
+          "gi_prod_dir" in ci["trees"] and ci.get("prod_tree") is True, (ci["trees"], ci.get("prod_tree")))
+    # No prod tree in the settings (2026-12-16, user, through the gen-inhibit reviewer): gi_images' alone
+    s3 = {k: v for k, v in s2.items() if k != "gi_prod_dir"}
+    ci3 = SG.bench(s3).code_info({})
+    check("code: no prod tree: gi_images alone, clean at gi_commit, not dirty, and the record says so",
+          ci3["dirty"] is False and sorted(ci3["trees"]) == ["gi_images"] and ci3.get("prod_tree") is False
+          and "wican_prod" not in ci3["images"], (ci3["trees"], ci3.get("prod_tree"), sorted(ci3["images"])))
+    check("code: no prod tree: the core reads the same code as the emulated suite's",
+          _code_ident(ci3) == _code_ident(ce) == "commit:%s" % h, (_code_ident(ci3), _code_ident(ce)))
+    check("code: no prod tree (null or empty) is the same rule",
+          all(SG.bench(dict(s2, gi_prod_dir=v)).code_info({})["dirty"] is False
+              and "gi_prod_dir" not in SG.bench(dict(s2, gi_prod_dir=v)).code_info({})["trees"] for v in (None, "")))
+    check("code: no prod tree: gi_commit that is not HEAD is dirty",
+          SG.bench(dict(s3, gi_commit="0000000")).code_info({})["dirty"] is True)
+    build(lambda n: "abcdef0" if n == "wican_man" else h)
+    check("code: no prod tree: one dev image built from another commit is dirty",
+          SG.bench(s3).code_info({})["dirty"] is True)
+    build(lambda n: "abcdef0" if n == "wican_prod" else h)
+    check("code: a prod image from another commit is dirty with a prod tree (run B's rule kept), "
+          "and not read without one",
+          SG.bench(s2).code_info({})["dirty"] is True and SG.bench(s3).code_info({})["dirty"] is False)
+    other = os.path.join(BASE, "prodother")
+    os.makedirs(other)
+    git(other, "init", "-q")
+    with open(os.path.join(other, "x.c"), "w") as f:
+        f.write("int z;\n")
+    git(other, "add", ".")
+    git(other, "commit", "-q", "-m", "o")
+    fake_bin(os.path.join(other, "wican-fw_obd_p.bin"), h, 0x70)
+    check("code: a prod tree at another commit is dirty (run B's rule kept)",
+          SG.bench(dict(s2, gi_prod_dir=other)).code_info({})["dirty"] is True)
+    build()
     # the core's pin in the record (port plan goal 20 item 8; port step 4 item 1, 2026-11-25)
     with open(os.path.join(gi_paths.worktree_of(HERE), "gen-inhibit", "firmware", "shared_pins.json"),
               encoding="utf-8") as f:
@@ -2854,22 +2963,20 @@ def main():
             return 1
         check("both suites load on the fixture's settings", True)
         bench, emu = test_suites(settings, shas)
-        test_example(bench, emu, settings)
-        test_host_group(settings, emu)
-        test_code_info(settings)
-        test_lock_source(settings)
-        test_ssid(settings, bench, emu)
-        test_redact(settings)
-        test_bins()
-        test_adapter()
-        test_identify(settings, bench)
-        test_kvaser_link_down(settings)
-        test_flashers(settings, bench)
-        test_ota(settings, bench)
-        test_board_hooks(settings, bench, emu)
-        test_board_hooks_e2e(settings, bench)
-        test_end_after_live(settings, bench)
-        test_pins(settings)
+        # a test that raises is a failed check, and the tests after it still run (2026-12-16:
+        # a harness that crashes on a setting is caught, not read as a pass by the mutant run)
+        for fn, args in ((test_example, (bench, emu, settings)), (test_host_group, (settings, emu)),
+                         (test_code_info, (settings,)), (test_lock_source, (settings,)),
+                         (test_ssid, (settings, bench, emu)), (test_redact, (settings,)), (test_bins, ()),
+                         (test_adapter, ()), (test_identify, (settings, bench)),
+                         (test_kvaser_link_down, (settings,)), (test_flashers, (settings, bench)),
+                         (test_ota, (settings, bench)), (test_board_hooks, (settings, bench, emu)),
+                         (test_no_prod, (settings, bench)), (test_board_hooks_e2e, (settings, bench)),
+                         (test_end_after_live, (settings, bench)), (test_pins, (settings,))):
+            try:
+                fn(*args)
+            except Exception as e:      # noqa: BLE001
+                check("%s runs to its end" % fn.__name__, False, "%s: %s" % (type(e).__name__, e))
     finally:
         rmtree(BASE)
     print("\n%s, %d ok, %d FAIL" % ("PASS" if not fails else "FAIL", oks, len(fails)))
