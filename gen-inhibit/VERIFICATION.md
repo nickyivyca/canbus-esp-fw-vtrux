@@ -1104,6 +1104,56 @@ not yet run.
   `mut_failcount_preview_41ce8862.txt`, `mut_force.txt`; `golden_delta_before_bless.txt`;
   `emulated_aa62.console.txt`), and `runs/chain/gen-inhibit-emulated_20261216T000436_aa62/`.
 
+### Failed-start count, bench half (tester, 2026-12-16, `1972d3e8`)
+
+**Failed-start count, bench half (run A), on `1972d3e8` -- tester, 2026-12-16 05:27-06:10,
+madhouse-debian, the bench. Result: PASS, 5 of 5.** The bench half of the 12.4 row "failed-start
+count": spec 6.6, gate condition 11 and trip 5's `0x5A0` in spec 7, with `0x5A0`'s 1.0 s window
+(Q98). The reviewer's GO of 2026-12-16 ("start the individual test runs of the new features now")
+asked for a partial run of the Q96 cases; the prod build and the full run B stay held. A subset
+run: evidence for these 5 cases alone, not a whole-suite run.
+- **Code.** `gen-inhibit/main` `1972d3e8`, clean; its `firmware/main` tree `9e064c7c`, the same as
+  `a02d5181`'s (the host half above). Dev builds of `1972d3e8`: `wican_man` `581a895d...`,
+  `wican_forceinh` `32f5983f...`, `wican_autoarm` `65847caa...`, each read off the wire as the
+  page's `elf_sha256` before its cases. Harness: the tester's `8d8de5df` (in `gen-inhibit/main`
+  `0b364254`), clean; shared/bench at tag `2026.12.04.2`. The run needs no prod tree (user,
+  2026-12-16, through the reviewer); the run record names the emulated run it requires,
+  `gen-inhibit-emulated_20261216T005100_1900` on `1972d3e8`.
+- **The board.** The start hook found `458925c1...`, mode 0, not latched, and the bootloader at
+  0x0 matching the dev build of `1972d3e8` (`a2a167d2...`, 19,088 B). The supply at 12.00 V,
+  0.200 A. The X2 on `x2_app` `756d6714`. At the end: `wican_man`, mode 0, not latched, after a
+  `/system_reboot` at 06:10:33; the supply off at 06:10:43, read back 0.0 V and 0.0 A.
+- **`man_app/FC`: PASS, 4 of 4 AS SPECIFIED.** Each case 12.5 s of stimulus from the sender
+  (5,445 to 5,565 frames, none failed), judged on the Kvaser witness; no error frames; every
+  `0x7F1`/`0x7F8` page decoded at schema 12; the device's `0x051` attributed to the sender's log
+  with no ambiguous pair.
+  - **`failcount-latch`.** 20 readings of B5 89, then one of 90 (120 `0x5A0` on the wire):
+    89 keeps inhibiting (50 device `0x051` in its last 0.5 s); no device `0x051` from the first
+    90 on, through 45 readings below 90 after it; `disable_reason` `fail_count` on 5 `0x7F1`
+    pages from +0.13 s, live clear, `arm_block` reports the disable on 4 `0x7F8` pages.
+  - **`failcount-keyon`.** Latched at 90 or more; the key off (10 frames) and on again (45
+    frames) with B5 still 90 or more: no device `0x051` from the first latch to the key-on, and
+    none from the first reading of 90 after the key-on (it releases again); `fail_count` on 4
+    pages, live clear.
+  - **`trip5-0x5A0`.** `0x5A0` cut while live (10 frames in the second before, 0 after), every
+    other interlock signal and `0x051` still on the wire: answering until the 1.0 s window ends
+    (10 device `0x051` in the last 0.1 s of it), nothing answered after the evidence `0x051`;
+    the first `0x7F8` abort reason `stale_failcount` +0.984 s after the window ends, none before
+    it.
+  - **`gate-no-0x5A0`.** Armed with every other gate condition holding and no `0x5A0` (1,200
+    `0x051` on the wire): never live (0 device `0x051`), `arm_block` `no_fresh_failcount` on 8
+    of 8 `0x7F8` pages while armed, no abort.
+- **`forceinh/FCforce`: PASS, `failcount-force` AS SPECIFIED.** On `wican_forceinh`: force on
+  (POST 200) at 1.5 s, shift lever 4 from 2.51 s before the first 90, force holding the inhibit
+  live in M (50 device `0x051` in the 0.5 s before); from the first 90 on no device `0x051`,
+  `disable_reason` `fail_count` on 5 pages, live clear, `arm_block` reports the disable.
+- **`man_app/B3arms` and `man_app/B3`: PASS** (20 arms, 0 stale), and **`autoarm/A4`: PASS**,
+  each with `0x5A0` in its stimulus.
+- **Run files:** `runs/chain/gen-inhibit-bench_20261216T052724_9c2f/` (`index.txt`,
+  `record.json`, `board_state.txt`; `man_app/FC/` with `FC_interlock_bench_run.txt`, one
+  `interlock_<case>_<time>.json` and witness per case; `forceinh/FCforce/`; `man_app/B3/`,
+  `man_app/B3arms/`, `autoarm/A4/`; `supply/journal.jsonl`).
+
 ## 7 Arming
 
 ### Trip 6 on a live INHIBIT arm under a jam
