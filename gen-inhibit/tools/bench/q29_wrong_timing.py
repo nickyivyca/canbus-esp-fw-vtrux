@@ -72,7 +72,8 @@ DEVICE_OFF_S = 3.0
 LIVE_TIMEOUT_S = 15.0
 GAP_S = 0.170                            # the 2026-11-27 truck fault: about 170 ms without 0x400
 MARGIN_S = 0.002                         # witness clock against host epoch (median lag ~1 ms)
-STIM_IDS = (0x051, 0x054, 0x411, 0x440, 0x471, 0x592, 0x617, 0x639)
+STIM_IDS = (0x051, 0x054, 0x411, 0x440, 0x471, 0x592, 0x617, 0x639,
+            0x5A0)                       # 0x5A0: the slice's, since spec 6.6 (Q96, 2026-12-15)
 PAGE_FIELDS = ("err_n", "err_age_ms", "err_burst", "uptime_ms", "reset_reason", "would_tx",
                "decide")   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)
 # Linux error-frame layout (CanbenchPcanBus's bus states)

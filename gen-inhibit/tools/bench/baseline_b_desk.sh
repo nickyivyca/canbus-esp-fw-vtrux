@@ -27,7 +27,8 @@
 #   F4      <F4 dir>               respond_entry_profile and mode_entry_analysis over the F4
 #                                  arms (2026-11-27); exit 1 when the profile counts one out
 #   DECIDEceil <run dir>           decide_ceiling.py collect over the whole run (2026-12-12): the
-#                                  decide ceiling per mode, into decide_ceiling.json
+#                                  run's decide max per mode, into decide_ceiling.json; since Q97
+#                                  (2026-12-15) a reference, and every page judged against 1600 us
 #
 # Run from the reverse-it root. A step whose inputs are missing says so and exits 2:
 # an analysis of nothing is not a result.
@@ -138,8 +139,10 @@ case $s in
   DECIDEceil)
     # spec 12.4 "the decide histogram", bench half (2026-12-12; the gen-inhibit reviewer's ruling (c)):
     # the run's decide ceiling per mode, the larger of (a) the DECIDE check's figure and (b) the largest
-    # decide.max_us over every page the run saved, naming the check that gave it. Exit as the tool's:
-    # 1 when DECIDE gave a mode no figure, 2 when the run holds no DECIDE record.
+    # decide.max_us over every page the run saved, naming the check that gave it. Since Q97 (user,
+    # 2026-12-15) that max is a reference only, and spec 12.3's fixed limit is judged: 1600 us on every
+    # page. Exit as the tool's: 1 when a page is over the limit or DECIDE gave a mode no figure, 2 when
+    # the run holds no DECIDE record.
     [ -d "${1:?run dir}" ] || { echo "no run folder $1"; exit 2; }
     o=$($PY -B $A/decide_ceiling.py collect "$1" --out "$D" 2>&1); rc=$?
     echo "$o"; [ "$rc" -ne 2 ] || exit 2           # no DECIDE record: nothing written

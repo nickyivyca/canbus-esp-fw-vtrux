@@ -1056,7 +1056,12 @@ def b19page(F):
 
 @judge("B20", "B")
 def b20(F):
-    t = text(F.one(r"B20_interlock_bench_run\.txt"))
+    return interlock_cases(text(F.one(r"B20_interlock_bench_run\.txt")), "B20")
+
+
+def interlock_cases(t, cid):
+    """An interlock_bench run's output t judged as B20 is, under the id cid: also the suite's FC
+    and FCforce checks (spec 6.6's bench cases, 2026-12-15), which are not in the baseline index."""
     # The requested scenarios are interlock_bench's stimulus table (one line per case asked for, before
     # any runs); each one's verdict is its "<case> <verdict>  (interlock_<case>_<stamp>.json)" line.
     # B20 never reads PASS while a requested scenario is unjudged: a VOID, INCONCLUSIVE or missing case
@@ -1074,13 +1079,13 @@ def b20(F):
     figs = {"cases": fig(len(requested)), "as_specified": fig(len(spec))}
     detail = "%d of %d AS SPECIFIED" % (len(spec), len(requested))
     if not requested or extra:
-        return [result("B20", "ERROR", figs, "no stimulus table" if not requested
+        return [result(cid, "ERROR", figs, "no stimulus table" if not requested
                        else "verdicts for cases not requested: %s" % ", ".join(extra))]
     if notspec:
-        return [result("B20", "FAIL", figs, "%s; NOT AS SPECIFIED: %s" % (detail, ", ".join(notspec)))]
+        return [result(cid, "FAIL", figs, "%s; NOT AS SPECIFIED: %s" % (detail, ", ".join(notspec)))]
     if unjudged:
-        return [result("B20", "VOID", figs, "%s; unjudged: %s" % (detail, "; ".join(unjudged)))]
-    return [result("B20", "PASS", figs, detail)]
+        return [result(cid, "VOID", figs, "%s; unjudged: %s" % (detail, "; ".join(unjudged)))]
+    return [result(cid, "PASS", figs, detail)]
 
 
 # The flash guard's PASS line from 2026-11-16 (spec 12.4's flash-write row, user 2026-11-16):

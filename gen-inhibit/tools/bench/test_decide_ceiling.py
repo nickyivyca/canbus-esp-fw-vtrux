@@ -71,6 +71,27 @@ def test_phase():
     check("the catch-all's range has no top", top.get("top_bucket") == {"index": 9, "range_us": [12800, None]}, top)
 
 
+def test_limit():
+    """Spec 12.3 "The decide limit" (user, 2026-12-15, Q97): max at or below 1600 us in INHIBIT and
+    PASSIVE; 1600 is a bucket edge (EDGES[5]), so bucket 6 runs from 1600 and bucket 7 from 3200."""
+    print("the 1600 us limit (Q97)")
+    check("the limit is 1600 us", D.DECIDE_LIMIT_US == 1600, D.DECIDE_LIMIT_US)
+    at = D.phase_figure(3, [rd(page(3, 1, 100)), rd(page(3, 9, 1600, [5, 0, 0, 0, 0, 0, 4, 0, 0, 0]))])
+    check("max 1600 us, in the bucket from 1600: PASS (at the limit)", at["verdict"] == "PASS", at)
+    over = D.phase_figure(4, [rd(page(4, 1, 100)), rd(page(4, 9, 1601, [5, 0, 0, 0, 0, 0, 4, 0, 0, 0]))])
+    check("max 1601 us in PASSIVE: FAIL, naming the limit", over["verdict"] == "FAIL" and "1600 us limit" in over["why"],
+          over)
+    over_i = D.phase_figure(3, [rd(page(3, 1, 100)), rd(page(3, 9, 1601))])
+    check("max 1601 us in INHIBIT: FAIL", over_i["verdict"] == "FAIL", over_i)
+    early = D.phase_figure(3, [rd(page(3, 1, 1700)), rd(page(3, 9, 1500))])
+    check("over the limit on an early read only: FAIL", early["verdict"] == "FAIL", early)
+    bucket = D.phase_figure(3, [rd(page(3, 1, 100)), rd(page(3, 9, 1500, [5, 0, 0, 0, 0, 0, 0, 4, 0, 0]))])
+    check("a count in the bucket from 3200 with max read 1500: FAIL (the bucket shows it)",
+          bucket["verdict"] == "FAIL" and "bucket" in bucket["why"], bucket)
+    check("over_limit: a decide under the limit gives None",
+          D.over_limit({"count": 3, "max_us": 1200, "buckets": [3] + [0] * 9}, EDGES) is None)
+
+
 def test_verdict():
     print("measure_verdict")
     ok = {"mode": "INHIBIT", "verdict": "PASS", "why": "i"}
@@ -179,6 +200,17 @@ def test_scan_and_collect(base):
         ("g/d/y.json", {"verdict": "PASS", "phases": [{"mode": "INHIBIT", "verdict": "PASS", "max_us": 40}]})])
     check("a_figures: the largest PASS phase per mode, a FAIL phase ignored", figs["INHIBIT"]["max_us"] == 40 and
           figs["INHIBIT"]["check"] == "g/d" and ok, figs)
+    # Q97 (2026-12-15): a page over the 1600 us limit anywhere in the run FAILs collect, naming the check
+    run = make_run(base)
+    write(os.path.join(run, "man_held", "B10", "late.json"), {"page": page(4, 6, 1700)})
+    rc = D.collect(run, out)
+    res = json.load(open(os.path.join(out, D.OUT_NAME)))
+    check("collect: a PASSIVE page at 1700 us in man_held/B10: FAIL, exit 1, naming it", rc == 1
+          and res["verdict"] == "FAIL" and "man_held/B10" in res["why"] and "1600 us limit" in res["why"]
+          and res["pages_over_limit"].get("PASSIVE") == 1 and res["pages_over_limit"].get("INHIBIT") == 0, res)
+    check("collect: the run's max kept as a reference, with the limit", res.get("reference_only") is True
+          and res.get("limit_us") == 1600 and res["ceiling"]["PASSIVE"]["ceiling_us"] == 1700, res)
+    gi_paths.remove_tree(run)
 
 
 def test_samplers():
@@ -220,6 +252,7 @@ def main():
     base = gi_paths.scratch("decide_ceiling_test", start=HERE)
     try:
         test_phase()
+        test_limit()
         test_verdict()
         test_scan_and_collect(base)
         test_samplers()
@@ -264,9 +297,20 @@ MUTANTS = [
     ("a_figures keeps the first record's figure", '            if m not in figs or ph["max_us"] > figs[m]["max_us"]:',
      "            if m not in figs:"),
     ("a measure record that FAILed passes", '        all_pass = all_pass and rec.get("verdict") == "PASS"', "        pass"),
-    ("(a) missing a mode passes", '    if not all_pass or any(ceil[m]["a"] is None for m in MODES.values()):',
-     "    if not all_pass:"),
-    ("no record is not exit 2", "        return 2\n    if not all_pass", "        pass\n    if not all_pass"),
+    ("(a) missing a mode passes", '    elif not all_pass or any(ceil[m]["a"] is None for m in MODES.values()):',
+     "    elif not all_pass:"),
+    ("no record is not exit 2", "        return 2\n    if over:", "        pass\n    if over:"),
+    # Q97 (2026-12-15): the 1600 us limit
+    ("the limit 1700 us", "DECIDE_LIMIT_US = 1600", "DECIDE_LIMIT_US = 1700"),
+    ("a max at the limit fails", '    if d["max_us"] > DECIDE_LIMIT_US:', '    if d["max_us"] >= DECIDE_LIMIT_US:'),
+    ("the buckets not read", "        if n and isinstance(lo, (int, float)) and lo > DECIDE_LIMIT_US:",
+     "        if False:"),
+    ("the bucket from the limit itself counts over", "        if n and isinstance(lo, (int, float)) and lo > DECIDE_LIMIT_US:",
+     "        if n and isinstance(lo, (int, float)) and lo >= DECIDE_LIMIT_US:"),
+    ("measure: only the last read judged", "    over = [w for w in (over_limit(d, p.get(\"bucket_edges_us\")) for d, p in zip(ds, pg)) if w]",
+     "    over = [w for w in [over_limit(ds[-1], pg[-1].get(\"bucket_edges_us\"))] if w]"),
+    ("measure: the limit not judged", "    elif over:\n        out.update(verdict=\"FAIL\"", "    elif False:\n        out.update(verdict=\"FAIL\""),
+    ("collect: the limit not judged", "    if over:\n        res[\"verdict\"] = \"FAIL\"", "    if False:\n        res[\"verdict\"] = \"FAIL\""),
 ]
 
 

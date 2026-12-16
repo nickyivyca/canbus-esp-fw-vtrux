@@ -386,6 +386,27 @@ def judged(*ids):
     return judge
 
 
+def interlock_judged(cid):
+    """Spec 6.6's bench cases (the 12.4 row "failed-start count", Q96; gen-inhibit tester,
+    2026-12-15): the interlock_bench run in <cid>_interlock_bench_run.txt judged as B20 is
+    (suite_judges.interlock_cases). Not in the baseline index, so no .ids; a non-zero exit of
+    the step adds ERROR sub=rc."""
+    def judge(run):
+        try:
+            with open(os.path.join(run.outdir, "%s_interlock_bench_run.txt" % cid), encoding="utf-8",
+                      errors="replace") as f:
+                t = f.read()
+        except OSError as e:
+            return [Result("ERROR", sub=cid, detail="no %s_interlock_bench_run.txt to read: %s" % (cid, e))]
+        out = [Result(r["verdict"], sub=cid, detail=r["detail"],
+                      figures={k: Figure(v["value"], v["unit"]) for k, v in r["figures"].items()})
+               for r in SJ.interlock_cases(t, cid)]
+        if run.rc != 0:
+            out.append(Result("ERROR", sub="rc", detail="the runner script exited %s (see check.log)" % run.rc))
+        return out
+    return judge
+
+
 FORCE_JUDGE_FILE = "FORCE_judge.json"
 
 
@@ -1164,6 +1185,9 @@ def suite(settings):
             chk("B17a", "baseline_b_hand.sh", ["B17a"], judged("B17a"), ["B17_spec11_page_%s_man.txt" % C], 600),
             chk("B18", "baseline_b_hand.sh", ["B18"], judged("B18"), ["B18_diag_build_page_check.txt"], 600),
             chk("B20", "baseline_b_hand.sh", ["B20"], judged("B20"), ["B20_interlock_bench_run.txt"], 5400),
+            # FC (spec 12.4 "failed-start count", bench half; added 2026-12-15, user, Q96): spec 6.6's
+            # four cases on the _man image; B20 runs them too, so FC is for a partial run without B20
+            chk("FC", "baseline_b_hand.sh", ["FC"], interlock_judged("FC"), ["FC_interlock_bench_run.txt"], 1800),
             desk("B25", "B25", ["man_app/B20"], judged("B25"), ["B25_keystate_rekey-long_%s.txt" % C]),
             chk("B21", "baseline_b21.sh", [man_bin], judged("B21"),
                 ["B21_bench_flash_guard.txt", "B21_bench_ota_guard.txt",
@@ -1180,7 +1204,8 @@ def suite(settings):
             chk("B29", "baseline_b_hand.sh", ["B29"], None, ["B29_bus_settings_bench.txt"], 1800),
             # DECIDE (spec 12.4 "The decide histogram", bench half; added 2026-12-12, user, Q68; the gen-inhibit
             # reviewer's ruling (c), 2026-12-12): INHIBIT then PASSIVE on the replay, 10 min each, part (a) of
-            # the run's decide ceiling (decide_ceiling/CEIL below); decide_ceiling.py measure, judged on its exit
+            # the run's decide max (decide_ceiling/CEIL below; a reference since Q97, 2026-12-15, each page
+            # judged against spec 12.3's 1600 us limit); decide_ceiling.py measure, judged on its exit
             chk("DECIDE", "baseline_b_hand.sh", ["DECIDE"], None, ["DECIDE_decide_ceiling.txt"], 3600),
             chk("F4arms", "baseline_b_hand.sh", ["F4"], None, timeout=3600),
             desk("F4", "F4", ["man_app/F4arms"], None, ["F4_respond_entry_profile.txt", "F4_mode_entry_analysis.txt"]),
@@ -1220,7 +1245,11 @@ def suite(settings):
         Group("forceinh", needs_lock=True, image=["wican_forceinh", "x2_app"], checks=[
             otag("forceinh", "forceinh", None, ["B19_present_forceinh.txt"], "wican_forceinh"),
             otag("FORCEreplay", "forcereplay", force_replay_judged, ["FORCE_replay.txt", "FORCE_judge.txt"],
-                 "wican_forceinh", 1800)]),
+                 "wican_forceinh", 1800),
+            # FCforce (spec 12.4 "failed-start count", its force-inhibit clause; added 2026-12-15, user,
+            # Q96): interlock_bench's failcount-force on the forceinh image
+            chk("FCforce", "baseline_b_hand.sh", ["FCforce"], interlock_judged("FCforce"),
+                ["FCforce_interlock_bench_run.txt"], 1800, "wican_forceinh")]),
         Group("rxq", needs_lock=True, image=["wican_rxq", "x2_app"], checks=[
             otag("B26", "rxq", judged("B26"), ["B26_rxq_idle_a.txt", "B26_rxq_idle_b.txt", "B26_rxq_loaded.txt",
                                                "B19_present_rxq.txt"], "wican_rxq"),
@@ -1276,10 +1305,12 @@ def suite(settings):
                 [f % (at, n) for at, n in (("0.25", 1), ("0.75", 2)) for f in (
                     "C1_upload_cut_powercut_at%s_run%d.txt", "C1_upload_cut_powercut_at%s_run%d.json")],
                 1800, supply="cycles"),
-            # CEIL, the run's decide ceiling (spec 12.4 "The decide histogram", bench half; 2026-12-12, the
+            # CEIL, the run's decide max (spec 12.4 "The decide histogram", bench half; 2026-12-12, the
             # gen-inhibit reviewer's ruling (c)): the last check of the last group, so it reads every page the
             # run saved before it. Per mode, the larger of (a) man_app/DECIDE's figure and (b) the largest
-            # decide.max_us over those pages, naming the check; a desk step, no hardware. Its argv names the
+            # decide.max_us over those pages, naming the check; a desk step, no hardware. Since Q97 (user,
+            # 2026-12-15) that max is a reference only, and the check FAILs on any page over spec 12.3's
+            # fixed 1600 us limit. Its argv names the
             # whole run folder, not a check's, so reads() gives it no inputs: a re-run of CEIL alone reads only
             # its own run.
             chk("CEIL", "baseline_b_desk.sh", ["DECIDEceil", "{run_dir}"], None,

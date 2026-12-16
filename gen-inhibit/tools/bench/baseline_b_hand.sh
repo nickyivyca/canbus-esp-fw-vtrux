@@ -8,10 +8,16 @@
 #   GI_PW_IMAGE="image e3d9437 _man (md5 95977df0, elf 25f50ac0)" GI_WICAN_POWER=<how the WiCAN is powered> \
 #   [GI_OUT=<dir>] \
 #   bash baseline_b_hand.sh <step> ...
-#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A1r A2 A3 B DECIDE
+#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A1r A2 A3 B DECIDE FC FCforce
 #
-# DECIDE (2026-12-12) is decide_ceiling.py measure, part (a) of the run's decide ceiling (spec
+# FC and FCforce (2026-12-15) are spec 6.6's bench cases (the 12.4 row "failed-start count", Q96):
+# interlock_bench's failcount-latch, failcount-keyon, trip5-0x5A0 and gate-no-0x5A0 on the _man
+# image (FC; B20 runs them too, so FC is for a run without B20), and failcount-force with
+# --forceinh on the _forceinh image (FCforce).
+#
+# DECIDE (2026-12-12) is decide_ceiling.py measure, part (a) of the run's decide max (spec
 # 12.4 "the decide histogram"): INHIBIT then PASSIVE on the replay, GI_DECIDE_S (600) s each.
+# Since Q97 (2026-12-15) that max is a reference, and each page is judged against 1600 us.
 #
 # A1, A2, A3 and B (2026-11-30, the auto-arm supply batch) are autoarm_supply_cases.py --case
 # <step>, on the auto-arm image, each cycle's records and <step>_summary.json in $D. It has no
@@ -127,6 +133,14 @@ for s in "$@"; do
       [ -n "$CASES" ] || { echo "interlock_bench list gave no cases"; exit 2; }
       $PY -B $A/interlock_bench.py run $CASES --power "$PW_APP" > "$D/B20_interlock_bench_run.txt" 2>&1; echo "B20 exit $?"
       red "$D/B20_interlock_bench_run.txt" ;;
+    FC)    # spec 6.6's cases on the _man image (2026-12-15)
+      $PY -B $A/interlock_bench.py run failcount-latch failcount-keyon trip5-0x5A0 gate-no-0x5A0 --power "$PW_APP" \
+        > "$D/FC_interlock_bench_run.txt" 2>&1; echo "FC exit $?"
+      red "$D/FC_interlock_bench_run.txt" ;;
+    FCforce)   # spec 6.6 with force-inhibit on, on the _forceinh image (2026-12-15)
+      $PY -B $A/interlock_bench.py run failcount-force --forceinh --power "$PW_APP" \
+        > "$D/FCforce_interlock_bench_run.txt" 2>&1; echo "FCforce exit $?"
+      red "$D/FCforce_interlock_bench_run.txt" ;;
     NONODE)
       : "${GI_TERMINATION:?set GI_TERMINATION (where the CAN1 terminators are, as read on the bench)}"
       : "${GI_MAN_SHA:?set GI_MAN_SHA (wican_man elf_sha256)}"
@@ -171,7 +185,8 @@ for s in "$@"; do
       red "$D/B29_bus_settings_bench.txt" ;;
     DECIDE)   # spec 12.4 "the decide histogram", bench half (2026-12-12, user, Q68; the gen-inhibit reviewer's
               # ruling (c)): INHIBIT then PASSIVE on the replay, 10 min each, the page read every 5 s; part (a)
-              # of the run's decide ceiling. decide_ceiling.py measure, judged on its exit
+              # of the run's decide max (a reference since Q97, 2026-12-15; each page judged against
+              # 1600 us). decide_ceiling.py measure, judged on its exit
       $PY -B $A/decide_ceiling.py measure --out "$D" --seconds "${GI_DECIDE_S:-600}" \
         > "$D/DECIDE_decide_ceiling.txt" 2>&1; DECIDE_RC=$?; echo "DECIDE exit $DECIDE_RC"
       red "$D/DECIDE_decide_ceiling.txt" ;;
