@@ -6,7 +6,11 @@ tester, 2026-12-12.
 SINCE Q97 (user, 2026-12-15; gen-inhibit/main 63052dc7) the max is a reference only, and the
 judged rule is spec 12.3 "The decide limit": decide's max at or below DECIDE_LIMIT_US, 1600 us,
 in INHIBIT and in PASSIVE. Every page read is judged: max_us over 1600, or a count in a bucket
-whose lower edge is over 1600, FAILs measure's phase and collect's run. Until Q97 the run's max
+whose lower edge is over 1600, FAILs measure's phase and collect's run. A page saved without
+bucket_edges_us (the samplers keep a subset of the page's fields) has no lower edges for its
+buckets, so its max_us alone judges it: a sample over 1600 makes max_us over 1600. collect counts
+such pages per mode (pages_without_edges). Until 2026-12-17 such a page stopped collect with
+IndexError (bench run 1fe2's CEIL). Until Q97 the run's max
 set the ceiling for layer B changes; the names below (decide_ceiling.json, "ceiling") are kept.
 
 How the run gets the figure (the gen-inhibit reviewer's ruling, 2026-12-12, option (c)):
@@ -74,11 +78,15 @@ DECIDE_LIMIT_US = 1600
 
 def over_limit(d, edges):
     """Why one decide object breaks the limit, or None: its max_us over DECIDE_LIMIT_US, or a count
-    in a bucket whose lower edge is over it (by the page's own edges)."""
+    in a bucket whose lower edge is over it (by the page's own edges). A bucket whose lower edge the
+    page does not give (no bucket_edges_us, or too few) is not read: max_us judges it."""
     if d["max_us"] > DECIDE_LIMIT_US:
         return "max_us %d over %d" % (d["max_us"], DECIDE_LIMIT_US)
+    edges = edges or []
     for i, n in enumerate(d.get("buckets") or []):
-        lo = bucket_range(edges or [], i)[0]
+        if i > len(edges):
+            break
+        lo = bucket_range(edges, i)[0]
         if n and isinstance(lo, (int, float)) and lo > DECIDE_LIMIT_US:
             return "%d in the bucket from %s us" % (n, lo)
     return None
@@ -164,8 +172,10 @@ def scan_run(run_dir):
                     m = MODES[pg["mode"]]
                     v = decide_of(pg)["max_us"]
                     b = best.setdefault(m, {"max_us": -1, "check": None, "file": None, "pages": 0,
-                                            "over_limit": 0, "first_over": None})
+                                            "over_limit": 0, "first_over": None, "no_edges": 0})
                     b["pages"] += 1
+                    if not pg.get("bucket_edges_us"):
+                        b["no_edges"] += 1
                     if v > b["max_us"]:
                         b.update(max_us=v, check=check_of(rel), file=rel.replace("\\", "/"))
                     w = over_limit(decide_of(pg), pg.get("bucket_edges_us"))
@@ -284,7 +294,9 @@ def collect(run_dir, out_dir):
     res = {"tool": "decide_ceiling.py collect", "run_dir": os.path.abspath(run_dir), "files_read": info["files"],
            "files_skipped": info["skipped"], "measure_records": [r for r, _ in recs], "measure_all_pass": all_pass,
            "ceiling": ceil, "reference_only": True, "limit_us": DECIDE_LIMIT_US,
-           "pages_over_limit": {m: best[m]["over_limit"] for m in MODES.values() if best.get(m)}}
+           "pages_over_limit": {m: best[m]["over_limit"] for m in MODES.values() if best.get(m)},
+           "pages": {m: best[m]["pages"] for m in MODES.values() if best.get(m)},
+           "pages_without_edges": {m: best[m]["no_edges"] for m in MODES.values() if best.get(m)}}
     if not recs:
         # an analysis of nothing is not a result: nothing written
         print("NO-INPUT: no decide_ceiling measure record in %s (nothing written)" % run_dir)
@@ -309,9 +321,11 @@ def collect(run_dir, out_dir):
         json.dump(res, fh, indent=1)
     for m in MODES.values():
         r = ceil[m]
-        print("%-8s decide max %s us (reference; limit %d us), from (%s) %s; (a) %s, (b) %s; pages over the limit %s" % (
-            m, r["ceiling_us"], DECIDE_LIMIT_US, r["source"], r["check"], (r["a"] or {}).get("max_us"),
-            (r["b"] or {}).get("max_us"), (best.get(m) or {}).get("over_limit", 0)))
+        print("%-8s decide max %s us (reference; limit %d us), from (%s) %s; (a) %s, (b) %s; pages over the limit %s; "
+              "pages %s, %s of them without bucket edges (judged on max_us)" % (
+                  m, r["ceiling_us"], DECIDE_LIMIT_US, r["source"], r["check"], (r["a"] or {}).get("max_us"),
+                  (r["b"] or {}).get("max_us"), (best.get(m) or {}).get("over_limit", 0),
+                  (best.get(m) or {}).get("pages", 0), (best.get(m) or {}).get("no_edges", 0)))
     print("files read %d, skipped %d (.gz or over 64 MB); measure records %d" % (
         info["files"], info["skipped"], len(recs)))
     print("VERDICT %s: %s" % (res["verdict"], res["why"]))
