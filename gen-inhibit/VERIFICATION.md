@@ -6596,7 +6596,8 @@ bench run B on `gen-inhibit/main` `77397279`, the first-flight auto-arm
 candidate, and the `autopassive` image from the same code for the PASSIVE
 truck night. `77397279` is the merge of the hold's README counts onto
 `dff9489d`, and its code is the same as `dff9489d`'s. The full run is the
-12.4 entry "The full run on `77397279`, the prod build". Sections: spec 12.3
+12.4 entry "The full run on `77397279`, the prod build". (2026-12-17: with its
+re-runs, the 12.4 entry "Run B on `77397279`: `1fe2` with its re-runs".) Sections: spec 12.3
 item 3 (build-output checks, E3; prod builds; every build-time switch
 classified; the refusal proof), and shared/tools R17, R20, R21, R29 and R30.
 - **The prod build.** The `2026.12.03` tooling's release build
@@ -15012,6 +15013,9 @@ VOID 3 (B20, B9, B10), NOT-RUN 1 (B27, the declared skip). The resource record i
 whole run, so no check was starved. B6 is observed vs spec. The other five gave no product result:
 CEIL and B10 stopped on harness faults, B20 on a harness fault and an ambiguous attribution, and B12
 and B9 on measurements the harness could not make.**
+2026-12-17: B6, B9, B10, B12 and B20 were re-run and CEIL re-collected, as the gen-inhibit
+reviewer ruled. The result of run B is the next entry, "Run B on `77397279`: `1fe2` with its
+re-runs".
 The gen-inhibit reviewer's go of 2026-12-16, after Q105 was ruled yes (user, 2026-12-16): the one
 full bench run B on the prod build of `gen-inhibit/main` `77397279`, the first-flight auto-arm
 candidate. It is the first full run since trip 6 moved to 200 error events (Q95, 2026-12-13) and
@@ -15175,6 +15179,137 @@ chain runs in `runs/chain/`, and `runs/prod_77397279/` (its `README.md`).
   `progress.jsonl`, `board_state.txt`, each group's folder, `supply/`), and `runs/prod_77397279/bench/`:
   the runner's console, `resource_run_1fe2.txt`, `CEIL_decide_ceiling.txt` (CEIL's output), and
   `triage_1fe2.txt` with the script that wrote it, `triage_1fe2.py` (a read-out, not a check).
+
+**Run B on `77397279`: `1fe2` with its re-runs -- tester, 2026-12-17, madhouse-debian, the
+powerless-USB bench. Result: PASS. The 54 PASSes of `1fe2` (the entry above) stand. Re-run on the
+same images: B6, B10, B12 and B20 PASS (`196a`), B9 PASS (`0838`). CEIL, re-collected over `1fe2`,
+`196a` and `0838`: PASS. B27 NOT-RUN, the declared skip.**
+The gen-inhibit reviewer's ruling of 2026-12-17, after the report of `1fe2`: no new full run, since
+the 54 PASSes carry by code hash (spec 13). Run B closes when:
+- the harness fixes are merged, each with tests and mutants, and `test_suite_gen_inhibit_mutants.py`
+  has run on the new harness commit;
+- B6, B9, B10, B12 and B20 are re-run on the same images (the same code hashes as `1fe2`);
+- CEIL is re-collected over `1fe2` and the re-runs.
+
+B6 is not a product FAIL on the evidence of `1fe2` (the reviewer, same ruling). Before B6 is
+judged, the jammer case must record the device's `err_n` on every page and put a second witness on
+the segment. "If both witnesses see fewer than 200 events and err_n reaches 200 at the latch, B6 is
+a product FAIL." The reviewer's answers to the tester's two design questions (2026-12-17, 1 (a) and
+2 (a)) are below, under the harness. Run files: the chain runs in `runs/chain/`, and
+`runs/prod_77397279/` (its `README.md`).
+- **Code.** The images of `1fe2`, unchanged: the run records name `gi_commit` `77397279` and read
+  every image tree at `77397279`, clean. `wican_man` is `8069cee5...` (code hash `02e81b8c...`,
+  the prod build's image); `_rt` is `54d412fb...` (code hash `d2223b21`).
+- **Harness.** `gi_tools` and `gi_checks_clone` are the clean detached worktree
+  `gen-inhibit-tester-tools-b983c681` (tester branch `b983c681`), with can-tools `400eaaa7` and
+  canre `ffbe0291` installed. The other settings are those of `1fe2`. The shared core is the
+  checkout of shared/bench tag `2026.12.04.2` (commit `8fdfe23f`).
+- **The harness changes** (tester branch, `c67f9e61..d27f41ad`), each with its test and mutants
+  (`runs/prod_77397279/harness/`):
+  - `2f48d558`, CEIL: `decide_ceiling.py` judges a saved page without `bucket_edges_us` on
+    `max_us` alone, and counts such pages per mode (`pages_without_edges`).
+    `test_decide_ceiling.py` 54 ok; 37 of 37 mutants killed.
+  - `b67f5ca2`, B20's merged line: `kvaser_bus.record` flushes the tool's stdout before it writes
+    its stderr line. A test child prints 400 lines and calls `record()` every 37th; each line must
+    stay whole. `--can-fail`: 139 of 139 killed, 0 errors.
+  - `b983c681`, B6 on two witnesses (the reviewer's answer 1 (a)):
+    - The jammer case's page sampler records `err_n`, `err_age_ms` and `err_burst` on every page.
+    - With `--second-witness` (B6's lines in `baseline_b_jam.sh`), the PCAN reads the segment
+      beside the Kvaser. Its bus error frames (id not 0) are grouped into events as the Kvaser's
+      are (W 200 us). Errors on its own TX frame count.
+    - The PCAN's clock is fitted over the whole arm. A fit outside its bound makes the arm
+      INCONCLUSIVE, with that reason, as do no PCAN record and a PCAN thread failure.
+    - The judge (`judge_two`): a pulse counts as delivered when either witness sees it. If trip 6
+      latched with both witnesses under 200 events within 10 s and `err_n` 200 at the latch, the
+      arm FAILs (can-fail A). If one witness misses a pulse the other sees, the pulse counts
+      (can-fail B). Another trip latched is a FINDING.
+    - `test_x2_jam_cases.py`: 23 two-witness cases, can-fails A and B among them; 77 of 77
+      mutants killed. `b6ecc`: 6 second-witness checks; 80 of 80 killed. `arm_rulings`: the PCAN
+      reasons; 66 of 66 killed.
+  - `b983c681`, B10's flood (the reviewer's answer 2 (a)):
+    - The flood is the X2 jammer's pulse train, on man_jammer under custody: B10 moved from
+      man_held to man_jammer, after B5_B8. Condition 5 and `burst_measures` dropped out of B10.
+    - The flood check stays: 200 witness error events within 10 s before each judged arm, or
+      NO_FLOOD VOID. The flood's 1st to 200th event span must be at least 0.25 s inside 10 s:
+      200 events within 9.75 s.
+    - **230 pulses 25 ms apart, not the reviewer's example of 215 pulses 44 ms apart.** The
+      "recent" arm (A3) is armed 2.0 s after the flood's last pulse, and its gate comes 2.0 s
+      later. 200 pulses 44 ms apart span 8.756 s, and 8.756 + 2.0 + 2.0 = 12.756 s is over
+      9.75 s. So at A3's gate its 10 s window would hold fewer than 200 of the flood's events,
+      and the trip it checks would not be due. `trip6_rearm_check.py` (`flood_refusal`) refuses,
+      before the bench is touched, a train whose 200 pulses' span plus those 4.0 s is over
+      9.75 s. 200 pulses 25 ms apart span 4.975 s (8.975 s with the 4.0 s).
+    - `test_trip6_rearm_check.py`: the pulse train and the refusals; 31 of 31 mutants killed.
+      `test_baseline_b_jam.py`: the B10 step; 20 of 20 killed. The suite: B10's place, step and
+      env (`test_suite_gen_inhibit.py` 614 ok).
+  - `d27f41ad`: two suite mutants' edit texts start at B5_B8's timeout (B10's env made them
+    match twice).
+  - **The harness's own test:** `test_suite_gen_inhibit_mutants.py` on `d27f41ad`
+    (build.slice, `harness/tsg_mut_d27f41ad.txt`): 273 of 273 killed by a check, 0 errors, the
+    control passing. On `b983c681` it stopped after 140 killed, with the 2 ERRORs `d27f41ad` fixes.
+- **The bench runs.** Each runner took and released the lock itself. Every group's placement
+  read back bench.slice. No `wallclock-others` event names another wall-clock test or a process.
+  - `gen-inhibit-bench_20261217T042012_196a` (04:20:12 to 05:32:24): `--check` man_app/B20,
+    man_held/B9, rt/B12, man_jammer/B5_B8, man_jammer/B10. PASS 7, INCONCLUSIVE 1 (B9).
+  - `gen-inhibit-bench_20261217T053459_0838` (05:34:59 to 05:38:45): `--check` man_held/B9. PASS
+    1.
+  - Boards: each start hook found `wican_man`, mode 0, not latched. `196a` loaded `_rt` for B12
+    (04:50) and `wican_man` again for man_jammer (05:01). The X2: held for man_held, the jammer
+    row `ea762c62044cb5c6` under custody for man_jammer, `x2_app` `756d6714` at each end. The
+    supply: 12.00 V, 0.200 A limit; off at each end, read back 0.0 V and 0.0 A.
+- **Resource record** (`bench/resource_run_196a.txt`, `bench/resource_run_0838.txt`): over
+  `196a`, bench.slice 0.8 cores on average, 2.0 at most; CPU pressure (some) 0.1 %, 0.2 % at most;
+  no memory or IO pressure in the slice; 0 major faults; longest logger gap 5.0 s. Over `0838`,
+  0.3 cores on average, 1.3 at most; CPU pressure 0.0 %, 0.1 % at most. So no check was starved.
+
+**The re-runs**
+- **B6 (7, trip 6 at the threshold; Q95): PASS, 10 of 10 arms over 5 runs** (`196a`, judged by
+  `judge_two`). `n200` arms 200 pulses, `n199` arms 199.
+  - The 6 `n200` arms (`lead1.5`, `lead5`, `lead8.5`, 2 each): the PCAN saw 200 events in each.
+    The Kvaser saw 198 to 200: it missed pulses 112 and 185 (`lead1.5` arm 0), 132 and 153
+    (`lead5` arms 0 and 1), and 23 and 59 (`lead8.5` arms 0 and 1), and the PCAN saw each of
+    them. Every pulse was seen by a witness. The device
+    latched trip 6 in each; `err_n` 200 on the first latched page, 197 to 199 on the page before.
+  - The 4 `n199` controls (`lead1.5`, `lead5`, 2 each): no latch. The Kvaser saw 199 events in
+    each. The PCAN saw 199, except 196 in `n199_lead1.5` arm 0 (it missed pulses 110, 130 and 190,
+    which the Kvaser saw).
+  - The 3 arm settings of `1fe2`'s INCONCLUSIVE arms (`n199_lead5` arms 0 and 1, `n200_lead8.5`
+    arm 0) were judged the same way: PASS.
+  - The PCAN's clock fit over each whole arm: slope -29.4 to +99.5 ppm, in bound.
+  - Can-fail A did not occur: no arm latched with both witnesses under 200 events.
+- **B10 (trip 6 across a re-arm): PASS, 3 of 3 judged arms as specified** (`196a`). Both flood
+  arms (A0, A2): the jammer reported 230 of 230 pulses ("end=complete"); the witness saw 237 and
+  230 error frames, 230 events each; 200 events within 9.75 s, the 1st to 200th 4.975 s apart.
+  The device latched "error-frame rate exceeded" in each flood. A1 and A4 (the flood's 10 s
+  expired): live, no abort, as specified. A3 (recent): latched "error-frame rate exceeded" at the
+  re-arm, as specified.
+- **B12 (`_rt`): PASS, 7 of 7 cycles** (`196a`), 0 error frames. SW boot 2.312-2.340 s after the
+  POST, PANIC 0.598-0.626 s. Each restart record: `did_twai`, `did_stdby` true, `timed_out` false.
+- **B20: PASS, 38 of 38 AS SPECIFIED** (`196a`). `rekey-long` and `trip5-0x617` among them, each
+  with its verdict line.
+- **B9 (7, trip 6, wrong bit rate; X2 held): PASS** (`0838`): live before the first burst, 0
+  witness error frames from the last clean live sample to it, and trip 6 ("error-frame rate
+  exceeded") latched 1.62 s after the first burst's start, on the series' clock. 9 bursts drew 13
+  to 157 witness error frames each, 458 in all. TEC 127 at most. Recorded, not judged: the first
+  burst, asked 1 ms, put error frames on the wire for 461 ms (1.360 s to 1.822 s), 62 of them; the
+  latch fell inside that span.
+  - In `196a`, B9 was INCONCLUSIVE, "the device was not live before the first burst": a
+    precondition, not a product result. B9 ran directly after B20's last case, `gate-fc-high`,
+    which left the device disabled, as specified (its last page: `arm_block` "latched disable",
+    `disable_reason` "fail_count"). No reboot came between: the series reads mode 3, not live,
+    no abort, all through. `0838`'s start step rebooted the WiCAN, as every run's does.
+- **CEIL (the `decide` limit; Q97): PASS** (`bench/ceil_b983c681/`, its `command.txt`):
+  `decide_ceiling.py collect` at `b983c681` over the three runs, copied without their `.gz` files
+  into one folder (1459 files read). INHIBIT: max 1364 us ((a) 1138, (b) 1364, `1fe2` man_app),
+  15901 pages, 15729 of them without bucket edges, judged on `max_us`. PASSIVE: max 1073 us ((a)
+  1073, (b) 1073, `1fe2` man_app), 131 pages. 0 pages over 1600 us. "VERDICT PASS: both modes
+  measured, every page at or below the 1600 us limit."
+- **Run files:** `runs/chain/gen-inhibit-bench_20261217T042012_196a/` and
+  `runs/chain/gen-inhibit-bench_20261217T053459_0838/` (`index.txt`, `record.json`,
+  `progress.jsonl`, `board_state.txt`, each group's folder, `supply/`); in `runs/prod_77397279/`:
+  `bench/` (the runners' consoles `bench_196a_b983c681.console.txt` and
+  `bench_0838_b983c681.console.txt`, the two resource records, `ceil_b983c681/`) and `harness/`
+  (the harness tests' outputs).
 
 ## 13 Known not to be implemented
 
