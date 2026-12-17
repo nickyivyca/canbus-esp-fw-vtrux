@@ -369,9 +369,16 @@ def backend(platform=None):
 
 
 def record(event):
-    """One open or close: a line on stderr, and a JSON line in GI_RUNS_DIR's kvaser_opens.jsonl."""
+    """One open or close: a line on stderr, and a JSON line in GI_RUNS_DIR's kvaser_opens.jsonl.
+    stdout is flushed first: a tool's output runs with 2>&1 into one file, and a block-buffered
+    stdout flushed later could put this line inside one of the tool's own (bench run 1fe2, B20:
+    "trip5-0x617 AS SPECIFIED (...json)kvaser_bus: {...}", so its summary found no verdict line)."""
     event = dict(event, t=time.strftime("%Y-%m-%dT%H:%M:%S%z"), pid=os.getpid(),
                  tool=os.path.basename(sys.argv[0]) if sys.argv and sys.argv[0] else None)
+    try:
+        sys.stdout.flush()
+    except (OSError, ValueError, AttributeError):    # a closed or missing stdout: nothing to keep whole
+        pass
     sys.stderr.write("kvaser_bus: %s\n" % json.dumps(event, sort_keys=True))
     sys.stderr.flush()
     d = os.environ.get("GI_RUNS_DIR")

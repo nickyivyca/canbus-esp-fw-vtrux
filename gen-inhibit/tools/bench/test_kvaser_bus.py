@@ -2092,6 +2092,57 @@ def by_file():
           out.get("core_pin"))
 
 
+CHILD_LINES = r'''
+import importlib.util, sys
+spec = importlib.util.spec_from_file_location("kvaser_bus", sys.argv[1] + "/kvaser_bus.py")
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+for i in range(400):
+    print("line %04d %s" % (i, "x" * 40))
+    if i % 37 == 36:
+        m.record({"event": "test", "n": i})
+'''
+
+
+def whole_lines():
+    """record()'s stderr line and the tool's own stdout lines stay whole in one 2>&1 file, each
+    event right after the stdout line printed before it (bench run 1fe2, 2026-12-17: B20's
+    "trip5-0x617 AS SPECIFIED (...json)kvaser_bus: {...}" lost its verdict line). 400 lines of
+    50 bytes overrun stdout's 8 KiB block buffer, so without the flush a buffer boundary falls
+    inside a line."""
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "GI_RUNS_DIR", "PYTHONUNBUFFERED")}
+    out = os.path.join(gi_paths.scratch("kvaser-bus-lines"), "out.txt")
+    try:
+        with open(out, "w") as fh:
+            r = subprocess.run([sys.executable, "-B", "-c", CHILD_LINES, SRC], env=env, stdout=fh,
+                               stderr=subprocess.STDOUT, timeout=120)
+        lines = open(out).read().splitlines()
+    finally:
+        gi_paths.remove_tree(os.path.dirname(out))
+    bad, order = [], []
+    last = None
+    for ln in lines:
+        mt = re.match(r"^line (\d{4}) x{40}$", ln)
+        if mt:
+            last = int(mt.group(1))
+            continue
+        if ln.startswith("kvaser_bus: "):
+            try:
+                n = json.loads(ln[len("kvaser_bus: "):]).get("n")
+            except ValueError:
+                bad.append(ln[:120])
+                continue
+            if n != last:
+                order.append((n, last))
+            continue
+        bad.append(ln[:120])
+    check("whole lines: the child ran", r.returncode == 0, r.returncode)
+    check("whole lines: 400 stdout lines and 10 event lines, none broken",
+          not bad and sum(1 for x in lines if x.startswith("line ")) == 400
+          and sum(1 for x in lines if x.startswith("kvaser_bus: ")) == 10, bad[:3])
+    check("whole lines: each event comes right after the stdout line printed before it", not order, order[:3])
+
+
 # ---------------------------------------------------------------- the scan
 
 def called(tree, name):
@@ -2599,6 +2650,9 @@ MUTANTS = [
     ("pcan_bus: a bus state's read is retried until it returns a frame",
      "            time.sleep(0.001)\n            return None\n    b.recv = recv",
      "            time.sleep(0.001)\n            return raw(timeout=timeout)\n    b.recv = recv"),
+    # 2026-12-17 (bench run 1fe2, B20): the event line kept out of the tool's stdout lines
+    ("record does not flush stdout first", "    try:\n        sys.stdout.flush()\n    except (OSError, ValueError, AttributeError):",
+     "    try:\n        pass\n    except (OSError, ValueError, AttributeError):"),
 ]
 
 
@@ -2666,6 +2720,7 @@ def main(argv):
     pin()
     guard_real()
     by_file()
+    whole_lines()
     if "--no-scan" not in argv:
         scan()
         scan_can_fail()
