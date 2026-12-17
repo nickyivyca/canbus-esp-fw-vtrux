@@ -710,8 +710,140 @@ def link_sampler_cases():
     return out
 
 
+def pcan_rec(err_times, slope_ppm=0.0, extra=(), status_reports=0, epoch_stamps=False):
+    """A PCAN witness record as PcanWitness keeps it: a message every 50 ms over the whole arm
+    (95-136 s) and one per error frame. Device stamps run 5000 s behind the true time (x (1 + slope)),
+    receipt 1 ms after it; error frames carry id 4 (a bus error), status reports id 0."""
+    dev = (lambda t: t) if epoch_stamps else (lambda t: (t - 5000.0) * (1.0 + slope_ppm * 1e-6))
+    pts, det = [], []
+    t = 95.0
+    while t < 136.0:
+        pts.append((t, t + 0.001, dev(t)))
+        t += 0.05
+    for t in list(err_times) + list(extra):
+        pts.append((t, t + 0.001, dev(t)))
+        det.append((t + 0.001, 4, "0000", dev(t)))
+    for k in range(status_reports):
+        det.append((121.0 + k * 0.1 + 0.001, 0, "00007a00", dev(121.0 + k * 0.1)))
+    return {"points": pts, "error_detail": det}
+
+
+def with_err_n(ss, counted):
+    """ss with err_n on every page: the device's count of the error times in counted up to the page,
+    capped at 200 (spec 11)."""
+    return [(t, dict(x, err_n=min(200, sum(1 for e in counted if e < t)))) for t, x in ss]
+
+
+def two_witness_cases():
+    """judge_two (B6 on two witnesses and err_n; the gen-inhibit reviewer, 2026-12-17, after bench run
+    1fe2), with the reviewer's two can-fails: both witnesses short of 200 with err_n 200 at the latch
+    is a FAIL; one witness missing a pulse the other saw is told apart and judged on the pulses."""
+    out = []
+
+    def case(label, ok, detail=""):
+        out.append((label, ok, detail))
+
+    class Guarded:
+        """The module under test with judge_two guarded: a crash reads as verdict CRASH, so a mutant
+        that crashes it is caught by a check here, not lost as a traceback (a crash is not a kill)."""
+        M = globals()["C"]
+
+        def __getattr__(self, name):
+            return getattr(self.M, name)
+
+        def judge_two(self, *a, **k):
+            try:
+                return self.M.judge_two(*a, **k)
+            except Exception as e:      # noqa: BLE001  a crash is this check's FAIL
+                return {"verdict": "CRASH", "why": "%s: %s" % (type(e).__name__, e)}
+    C = Guarded()
+    full = errs(N, IV)
+    miss57 = [t for k, t in enumerate(full, 1) if k != 57]
+    miss120 = [t for k, t in enumerate(full, 1) if k != 120]
+    late = with_err_n(samples(N, IV, latch_at=119.65), full)
+    j = C.judge_two(full, pcan_rec(full), late, PH, N, IV)
+    tw = j.get("two_witness") or {}
+    case("both witnesses see 200, trip 6 after the 200th: PASS", j["verdict"] == "PASS"
+         and tw.get("pulses") == 200 and tw.get("kvaser_missed") == [] and tw.get("pcan_missed") == [], j.get("why"))
+    case("the err_n at the latch is recorded (200)", j.get("err_n_at_latch") == 200, j.get("err_n_at_latch"))
+    # can-fail B: one witness misses a frame the other sees
+    j = C.judge_two(miss57, pcan_rec(full), late, PH, N, IV)
+    tw = j.get("two_witness") or {}
+    case("CAN-FAIL B: the Kvaser misses pulse 57, the PCAN sees it: PASS on 200 pulses, the miss named",
+         j["verdict"] == "PASS" and tw.get("pulses") == 200 and tw.get("kvaser_missed") == [57]
+         and tw.get("pcan_missed") == [] and tw.get("kvaser_events") == 199, (j["verdict"], j.get("why"), tw))
+    one = C.judge_threshold(miss57, late, PH, N, IV)
+    case("... where the Kvaser alone reads a short delivery", one["verdict"] == "INCONCLUSIVE"
+         and one.get("why") == C.SHORT_WHY, one.get("why"))
+    j = C.judge_two(full, pcan_rec(miss120), late, PH, N, IV)
+    case("the PCAN misses pulse 120, the Kvaser sees it: PASS, the miss named", j["verdict"] == "PASS"
+         and (j.get("two_witness") or {}).get("pcan_missed") == [120], (j["verdict"], j.get("two_witness")))
+    j = C.judge_two(miss57, pcan_rec(full), with_err_n(samples(N, IV, latch_at=117.0), full), PH, N, IV)
+    case("one witness short, trip 6 before the 200th pulse: FAIL", j["verdict"] == "FAIL"
+         and "before the 200th" in j.get("why", ""), j.get("why"))
+    # can-fail A: both witnesses short of 200 and err_n 200 at the latch
+    j = C.judge_two(miss57, pcan_rec(miss57), late, PH, N, IV)
+    case("CAN-FAIL A: both witnesses miss pulse 57 (199 events), err_n 200 at the latch: FAIL", j["verdict"] == "FAIL"
+         and "both witnesses under 200" in j.get("why", "") and "err_n 200" in j.get("why", ""), j.get("why"))
+    case("... naming each witness's count", "the Kvaser 199, the PCAN 199, either 199 of 200" in j.get("why", ""),
+         j.get("why"))
+    j = C.judge_two(miss57, pcan_rec(miss57), with_err_n(samples(N, IV), full), PH, N, IV)
+    case("both short, no latch: the short delivery, re-sent (INCONCLUSIVE, SHORT_WHY)",
+         j["verdict"] == "INCONCLUSIVE" and j.get("why") == C.SHORT_WHY and C.short_delivery(j), j.get("why"))
+    j = C.judge_two(miss57, pcan_rec(miss57), with_err_n(samples(N, IV, latch_at=119.65), miss57[:-1]), PH, N, IV)
+    case("both short, a latch with err_n 198: not judged (INCONCLUSIVE, not re-sent)",
+         j["verdict"] == "INCONCLUSIVE" and "not judged" in j.get("why", "") and not C.short_delivery(j), j.get("why"))
+    j = C.judge_two(miss57, pcan_rec(miss57), samples(N, IV, latch_at=119.65), PH, N, IV)
+    case("both short, a latch with no err_n on the page: not judged", j["verdict"] == "INCONCLUSIVE"
+         and "err_n None" in j.get("why", ""), j.get("why"))
+    j = C.judge_two(miss57, pcan_rec(miss57), with_err_n(samples(N, IV, latch_at=119.65, reason="vcm_fault"), full),
+                    PH, N, IV)
+    case("both short, another trip latched: FINDING", j["verdict"] == "FINDING", j.get("why"))
+    j = C.judge_two(full, pcan_rec(full, slope_ppm=3000.0), late, PH, N, IV)
+    case("the PCAN's clock fit over the whole arm outside its bound: not judged, VOID by arm_rulings",
+         j["verdict"] == "INCONCLUSIVE" and j.get("why", "").startswith(C.PCAN_CLOCK)
+         and C.AR.b6_arm(j["why"]) == C.AR.BENCH, j.get("why"))
+    j = C.judge_two(full, pcan_rec(full, epoch_stamps=True), late, PH, N, IV)
+    case("the PCAN's stamps on the host clock: not judged", j["verdict"] == "INCONCLUSIVE"
+         and j.get("why", "").startswith(C.PCAN_CLOCK), j.get("why"))
+    j = C.judge_two(full, None, late, PH, N, IV)
+    case("no PCAN record: not judged, named so, VOID by arm_rulings", j["verdict"] == "INCONCLUSIVE"
+         and j.get("why", "").startswith(C.PCAN_NONE) and C.AR.b6_arm(j["why"]) == C.AR.BENCH, j.get("why"))
+    j = C.judge_two(full, pcan_rec(full), late, PH, N, IV, thread_void="the witness thread died")
+    case("the PCAN's read loop died: not judged, VOID by arm_rulings", j["verdict"] == "INCONCLUSIVE"
+         and C.AR.b6_arm(j["why"]) == C.AR.BENCH, j.get("why"))
+    j = C.judge_two(full, pcan_rec(full, extra=[full[9] + 0.0001]), late, PH, N, IV)
+    case("two PCAN error frames 0.1 ms apart are one event (W 200 us): PASS", j["verdict"] == "PASS"
+         and (j.get("two_witness") or {}).get("pcan_events") == 200, j.get("two_witness"))
+    j = C.judge_two(full, pcan_rec(full, extra=[full[9] + 0.001]), late, PH, N, IV)
+    case("two PCAN events 1 ms apart in one pulse: INCONCLUSIVE on delivery, not re-sent",
+         j["verdict"] == "INCONCLUSIVE" and j.get("why", "").startswith(C.SHORT_WHY) and not C.short_delivery(j)
+         and C.AR.b6_arm(j["why"]) == "inconclusive", j.get("why"))
+    j = C.judge_two(full, pcan_rec(full, status_reports=5), late, PH, N, IV)
+    case("the PCAN's id-0 status reports are not error events: PASS", j["verdict"] == "PASS"
+         and (j.get("two_witness") or {}).get("pcan_events") == 200, j.get("two_witness"))
+    ctl = errs(NC, IVC)
+    j = C.judge_two(ctl, pcan_rec(ctl), with_err_n(samples(NC, IVC), ctl), PH, NC, IVC)
+    case("the control, 199 at 50 ms on both, no latch: PASS", j["verdict"] == "PASS", j.get("why"))
+    j = C.judge_two(ctl, pcan_rec(ctl), with_err_n(samples(NC, IVC, latch_at=119.95), ctl), PH, NC, IVC)
+    case("the control with a trip 6 latch: FAIL", j["verdict"] == "FAIL", j.get("why"))
+    more = errs(210, IV)
+    cut = 110.0 + (N - 0.5) * IV
+    j = C.judge_two([t for t in more if t < cut], pcan_rec(more), late, PH, N, IV, cut=cut)
+    case("--judge-first: the PCAN's frames after the cut are not judged: PASS on 200", j["verdict"] == "PASS"
+         and (j.get("two_witness") or {}).get("pulses") == 200, j.get("two_witness"))
+    s = C.snapx({"mode": 3, "inhibit_live": True, "err_n": 7, "err_age_ms": 120, "err_burst": 1})
+    case("the jammer sampler keeps err_n, err_age_ms and err_burst on every page",
+         (s.get("err_n"), s.get("err_age_ms"), s.get("err_burst")) == (7, 120, 1), s)
+    return out
+
+
 def main():
     bad = []
+    for label, ok, detail in two_witness_cases():
+        print("  %-4s two      %-58s %s" % ("ok" if ok else "FAIL", label[:58], str(detail)[:80]))
+        if not ok:
+            bad.append(label)
     for label, ok, detail in poller_stamp_cases():
         print("  %-4s poller   %-58s %s" % ("ok" if ok else "FAIL", label, detail))
         if not ok:

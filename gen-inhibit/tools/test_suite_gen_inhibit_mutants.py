@@ -590,6 +590,20 @@ MUTANTS = [
      'chk("HOLDcanfail", "baseline_b_hand.sh", ["HOLDflash"],'),
     ("HOLDflash judged as B20 is", 'chk("HOLDflash", "baseline_b_hand.sh", ["HOLDflash"], None,',
      'chk("HOLDflash", "baseline_b_hand.sh", ["HOLDflash"], interlock_judged("HOLDflash"),'),
+    # B10 on the jammer (gen-inhibit reviewer, 2026-12-17, after bench run 1fe2)
+    ("B10 on the hand script's step", 'chk("B10", "baseline_b_jam.sh", ["B10"],', 'chk("B10", "baseline_b_hand.sh", ["B10"],'),
+    ("B10 runs the jam step", 'chk("B10", "baseline_b_jam.sh", ["B10"],', 'chk("B10", "baseline_b_jam.sh", ["jam"],'),
+    ("B10 with no jammer named",
+     'chk("B10", "baseline_b_jam.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200,\n'
+     '                env={"GI_JAMMER": jammer_desc(images["x2_jammer"]), ',
+     'chk("B10", "baseline_b_jam.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200,\n'
+     '                env={'),
+    ("B10 judged on its exit", 'chk("B10", "baseline_b_jam.sh", ["B10"], judged("B10"),',
+     'chk("B10", "baseline_b_jam.sh", ["B10"], None,'),
+    ("B10 still in man_held too",
+     '            chk("B14", "baseline_b_hand.sh", ["B14"], judged("B14"),',
+     '            chk("B10", "baseline_b_hand.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200),\n'
+     '            chk("B14", "baseline_b_hand.sh", ["B14"], judged("B14"),'),
 ]
 
 

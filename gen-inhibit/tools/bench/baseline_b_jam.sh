@@ -6,7 +6,7 @@
 #   GI_COMMIT=e3d9437 REVERSE_IT_DIR=<reverse-it root> GI_WICAN_SSID=... INTERPOSER_CODE=... \
 #     [GI_JAMMER=<what the X2 runs> GI_WICAN_POWER=<how the WiCAN is powered> \
 #      GI_OTA_SETTINGS=<settings.ota as JSON: B6's --reset-wican rejoins through it>] \
-#     bash baseline_b_jam.sh custody|jam|restore
+#     bash baseline_b_jam.sh custody|jam|B10|restore
 #
 #   custody  dump the X2 (two reads must match; the dump holds NVS and is
 #            SENSITIVE: only its path, size and sha256 are recorded), flash the
@@ -25,6 +25,9 @@
 #            the PlatformIO jammer a89ece8c and "USB unplugged" whatever the bench had).
 #            Never a WiCAN console capture (--no-wican-console; reviewer 2026-10-20,
 #            until the WiCAN's factory reset): --reset-wican resets by POST /system_reboot
+#   B10      trip6_rearm_check.py --x2 jammer: trip 6 across a re-arm, each flood the jammer's
+#            pulse train (230 pulses 25 ms apart; gen-inhibit reviewer, 2026-12-17). Refuses
+#            (exit 2, nothing run) without GI_JAMMER and GI_WICAN_POWER, as jam does
 #   restore  restore from the dump (verify-flash digest), hold it in ROM, then
 #            release it with the PCAN ACKing and read 0x7F7 off the wire
 # Run from the reverse-it root. Each step's stdout is kept in
@@ -39,7 +42,7 @@ D=${GI_OUT:-$DATA/runs/baseline_$C/bench}   # GI_OUT: the chain runner's check f
 X=$D/x2
 JAMMER_MD5=a89ece8c467f90723a3ac26e72924aa8
 mkdir -p "$X"
-case ${1:?custody, jam or restore} in
+case ${1:?custody, jam, B10 or restore} in
   custody)
     $PY -B $A/x2_flash_custody.py dump --expect-elf 756d6714 > "$X/custody_dump.txt" 2>&1; echo "dump exit $?"
     rec=$(ls -t "${GI_RUNS_DIR:-$DATA/runs}"/x2_flash_custody_dump_*.json | head -1)
@@ -57,8 +60,9 @@ case ${1:?custody, jam or restore} in
     j() { local n=$1; shift; echo "$(date +%H:%M:%S) $n"; $PY -B $A/x2_jam_cases.py "$@" --power "$PW" --jammer "$GI_JAMMER" --no-wican-console > "$D/$n.txt" 2>&1; echo "  exit $?"; }
     j B5_livetrain_p5000 livetrain --arms 3 --p 5000 --ms 5000
     for r in 1 2 3; do j B5_livetrain_p2000_run$r livetrain --arms 3 --p 2000 --ms 5000; done
-    for l in 1.5 5 8.5; do j B6_threshold_n200_lead$l threshold --arms 2 --n 200 --interval-ms 48 --lead-s $l --reset-wican --resend-short 2; done
-    for l in 1.5 5; do j B6_threshold_n199_lead$l threshold --arms 2 --n 199 --interval-ms 50 --lead-s $l --reset-wican --resend-short 2; done
+    # B6 on two witnesses, the Kvaser and the PCAN, and the page's err_n (gen-inhibit reviewer, 2026-12-17)
+    for l in 1.5 5 8.5; do j B6_threshold_n200_lead$l threshold --arms 2 --n 200 --interval-ms 48 --lead-s $l --reset-wican --resend-short 2 --second-witness; done
+    for l in 1.5 5; do j B6_threshold_n199_lead$l threshold --arms 2 --n 199 --interval-ms 50 --lead-s $l --reset-wican --resend-short 2 --second-witness; done
     j B7_busoff_rearm busoff-rearm --arms 3 --expect reinstalls
     j B8_busoff busoff --arms 3 --control
     ;;
@@ -69,5 +73,13 @@ case ${1:?custody, jam or restore} in
     $PY -B $A/x2_hold.py hold > "$X/restore_hold.txt" 2>&1; echo "hold exit $?"
     mv "${GI_RUNS_DIR:-$DATA/runs}"/x2_hold_hold_*.json "$X/" 2>/dev/null
     bash $A/x2_release_identify.sh "$X" pcan
+    ;;
+  B10)
+    # B10, trip 6 across a re-arm, its floods the jammer's pulse train (gen-inhibit reviewer, 2026-12-17,
+    # after bench run 1fe2; on baseline_b_hand.sh with canmain's bursts and the X2 held until then)
+    [ -n "${GI_JAMMER:-}" ] && [ -n "${GI_WICAN_POWER:-}" ] || { echo "B10 needs GI_JAMMER and GI_WICAN_POWER: nothing run"; exit 2; }
+    $PY -B $A/trip6_rearm_check.py --x2 jammer --jammer "$GI_JAMMER" \
+      --power "$GI_WICAN_POWER; no WiCAN console capture; WiCAN $C _man" > "$D/B10_trip6_rearm_check.txt" 2>&1
+    echo "B10 exit $?"
     ;;
 esac

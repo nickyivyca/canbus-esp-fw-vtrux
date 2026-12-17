@@ -65,18 +65,17 @@ def arm_line_has_aborts():
     return 0 < i < j < k
 
 
-def bursts_per_ruling():
-    """B10's bursts (the gen-inhibit reviewer's ruling of 2026-11-20, item 4(ii)): the run VOIDs only on
-    run_void_line (a burst with no witness error frame), each burst is read with its source's own state,
-    recorded, and printed under the arm (read from the source: main needs the bench)."""
+def flood_from_jammer():
+    """B10's flood is the jammer's pulse train (the gen-inhibit reviewer, 2026-12-17, answer 2 (a)): one
+    PULSES command on the X2's console, its window recorded for judge_arms; canmain, condition 5 and
+    burst_measures gone from the tool (read from the source: main needs the bench)."""
     import inspect
     src = inspect.getsource(T.main)
-    return ("burst_line = BM.run_void_line([m for arm in rec[\"arms\"] for m in arm.get(\"burst_measures\", [])])"
-            in src and "BM.breach_line" not in src
-            and "for k in range(a.bursts):" in src
-            and "W.burst(a.burst_ms, inno, read_source=True)" in src
-            and "arm[\"burst_sources\"] = [s for *_x, s in bursts]" in src
-            and "W.burst_detail_line({\"source\": src_state}, m)" in src)
+    whole = inspect.getsource(T)
+    return ('con.send("PULSES %d %d %d" % (a.pulse_us, a.pulses, a.interval_ms))' in src
+            and 'arm["_flood"] = (ts, td)' in src
+            and "why = flood_refusal(a.pulses, a.interval_ms, a.recent_gap)" in src
+            and "W.burst" not in whole and "BM." not in whole and "innomaker_held(" not in src)
 
 
 class FakeWit:
@@ -89,14 +88,18 @@ class FakeWit:
             [(t, t + 1000.0, t - 500.0) for t in errs]
 
 
-def flood_run(per_burst, spacing_s, err_n=200, bursts=12):
-    """judge_arms on a flood (A2) of `bursts` bursts 0.4 s apart from 15 s, each per_burst witness
-    error frames spacing_s apart, then a recent arm (A3) 2 s after the last error frame, its page
-    read 0.11 s before the arm with err_n as given. Returns (flood arm, recent arm)."""
-    errs = [15.0 + 0.4 * k + j * spacing_s for k in range(bursts) for j in range(per_burst)]
+def flood_run(pulses=230, interval_s=0.025, per_pulse=1, spacing_s=0.0001, err_n=200, missing=()):
+    """judge_arms on a flood (A2): the jammer's `pulses` pulses `interval_s` apart from 15 s, each
+    per_pulse witness error frames spacing_s apart, the pulses in `missing` (1-based) unseen; then a
+    recent arm (A3) 2 s after the last error frame, its page read 0.11 s before the arm with err_n as
+    given. The flood's window: the PULSES send at 14.9 s to its DONE, read 1 ms before the last pulse's
+    witness frame (the host's receipt of the DONE against the frame's mapped stamp), so that frame is
+    in the flood only through the window's 1 s tail. Returns (flood arm, recent arm)."""
+    errs = [15.0 + interval_s * k + j * spacing_s for k in range(pulses) if k + 1 not in missing
+            for j in range(per_pulse)]
     last = max(errs)
     flood = {"arm": "A2 flood", "_ta": 10.0, "_t_end": 14.0, "reads": [], "pre_arm_read": None,
-             "_bursts": [(15.0 + 0.4 * k, 5.0, 15.0 + 0.4 * k + 0.005) for k in range(bursts)]}
+             "_flood": (14.9, 15.0 + interval_s * (pulses - 1) - 0.001)}
     ta = last + 2.0
     pre = {"t": round(ta - 0.11, 3), "err_n": err_n, "err_age_ms": round((ta - 0.11 - last) * 1000),
            "err_burst": True}
@@ -110,11 +113,15 @@ def flood_run(per_burst, spacing_s, err_n=200, bursts=12):
 def spec_200_checks():
     """Spec 7's 200 error events, W 200 us (2026-12-16)."""
     ev = T.error_events
-    f40, r40 = flood_run(40, 0.00025)
-    f4, r4 = flood_run(4, 0.00025)
-    f150, r150 = flood_run(40, 0.00015)
-    f150s, r150s = flood_run(33, 0.00015)
-    f199, r199 = flood_run(40, 0.00025, err_n=199)
+    f230, r230 = flood_run()
+    f199p, r199p = flood_run(pulses=199)
+    fband, rband = flood_run(pulses=200, interval_s=0.0495)
+    fshort, rshort = flood_run(missing=set(range(2, 32)))
+    fshort31, _r = flood_run(missing=set(range(2, 33)))
+    fpair, rpair = flood_run(per_pulse=2, spacing_s=0.0001)
+    fsplit, _r = flood_run(per_pulse=2, spacing_s=0.001)
+    f199, r199 = flood_run(err_n=199)
+    fr = T.flood_refusal
     return [
         ("the tool's trip 6 count is spec 7's 200 within 10 s, W 200 us",
          (T.TRIP6_N, T.TRIP6_WINDOW_S, T.EVENT_W_S) == (200, 10.0, 200e-6)),
@@ -130,21 +137,42 @@ def spec_200_checks():
          T.judge_recent(PHANTOM, 2.0, 0, False).startswith("VOID") and "200" in T.NO_FLOOD),
         ("NO_FLOOD: an expired arm after a flood that did not qualify is VOID",
          T.judge_expired(CLEAN, 0, 0, False).startswith("VOID")),
-        ("judge_arms: 12 bursts of 40 frames 250 us apart: 480 events, qualified; A3 trip 6 as specified",
-         f40.get("flood_error_events") == 480 and f40.get("flood_qualified") is True
-         and r40.get("verdict") == "as specified" and r40.get("history_verdict") == "as specified"),
-        ("judge_arms: every burst measured, one measure each", len(f40.get("burst_measures") or []) == 12),
-        ("judge_arms: 12 bursts of 4 frames: 48 events, not qualified; A3 and its history VOID",
-         f4.get("flood_qualified") is False and r4.get("verdict") == T.NO_FLOOD
-         and r4.get("history_verdict") == T.NO_FLOOD),
-        ("judge_arms: 40 frames 150 us apart group in pairs: 240 events, qualified",
-         f150.get("flood_error_events") == 240 and f150.get("flood_qualified") is True),
-        ("judge_arms: 33 frames 150 us apart: 17 events a burst, 204, qualified; 32 frames would not",
-         f150s.get("flood_error_events") == 204 and f150s.get("flood_qualified") is True
-         and flood_run(32, 0.00015)[0].get("flood_qualified") is False),
-        ("judge_arms: A3's page read err_n 199 with 480 events in its last 10 s -> history NOT",
+        # the jammer's flood (2026-12-17): 200 events within 10 s - 0.25 s (QUALIFY_S)
+        ("the flood qualifies within 10 s less spec 7's 0.25 s band: QUALIFY_S 9.75 s",
+         (T.FLOOD_BAND_S, T.QUALIFY_S) == (0.25, 9.75) and "9.75" in T.NO_FLOOD),
+        ("judge_arms: 230 pulses 25 ms apart: 230 events, qualified, the 1st to 200th 4.975 s; A3 as specified",
+         f230.get("flood_error_events") == 230 and f230.get("flood_qualified") is True
+         and f230.get("flood_qualifying_span_s") == 4.975
+         and r230.get("verdict") == "as specified" and r230.get("history_verdict") == "as specified"),
+        ("judge_arms: 199 pulses: not qualified; A3 and its history VOID",
+         f199p.get("flood_qualified") is False and r199p.get("verdict") == T.NO_FLOOD
+         and r199p.get("history_verdict") == T.NO_FLOOD),
+        ("judge_arms: 200 pulses 49.5 ms apart (9.85 s, inside 10 s but in the band): not qualified",
+         fband.get("flood_error_events") == 200 and fband.get("flood_qualified") is False
+         and rband.get("verdict") == T.NO_FLOOD),
+        ("judge_arms: pulses 2-31 unseen: 200 events, the 1st to 200th 5.725 s, qualified; 2-32 unseen: not",
+         fshort.get("flood_qualified") is True and fshort.get("flood_qualifying_span_s") == 5.725
+         and fshort31.get("flood_qualified") is False),
+        ("judge_arms: two frames 100 us apart a pulse are one event: 230 events, qualified",
+         fpair.get("flood_error_events") == 230 and fpair.get("flood_witness_error_frames") == 460
+         and fpair.get("flood_qualified") is True),
+        ("judge_arms: two frames 1 ms apart a pulse are two events: 460",
+         fsplit.get("flood_error_events") == 460),
+        ("judge_arms: A3's page read err_n 199 with 230 events in its last 10 s -> history NOT",
          r199.get("history_verdict", "").startswith("NOT")
-         and r199.get("pre_arm_witness_events_in_10s") == 480),
+         and r199.get("pre_arm_witness_events_in_10s") == 230),
+        ("flood_refusal: 230 at 25 ms runs", fr(230, 25) is None),
+        ("flood_refusal: 199 pulses refused", fr(199, 25) is not None and "199" in fr(199, 25)),
+        ("flood_refusal: 200 pulses at 50 ms (9.95 s) and 49 ms (9.751 s) refused: they never qualify",
+         "could qualify" in str(fr(215, 50)) and "could qualify" in str(fr(215, 49))),
+        ("flood_refusal: the example 215 at 44 ms refused: A3 would not see 200 before its gate",
+         "A3 would not see" in str(fr(215, 44))),
+        ("flood_refusal: 30 ms (A3 reaches 9.97 s) refused; 28 ms (9.572 s) runs",
+         "A3 would not see" in str(fr(230, 30)) and fr(230, 28) is None),
+        ("flood_refusal: a longer recent gap is taken into account (5 s gap: 25 ms refused)",
+         "A3 would not see" in str(fr(230, 25, recent_gap=5.0))),
+        ("flood_refusal: over the jammer's 30 s refused", fr(1200, 25) is not None and "30000" in fr(1200, 25)),
+        ("flood_refusal: interval 0 refused", fr(230, 0) is not None),
     ]
 
 
@@ -174,8 +202,7 @@ def main():
         ("expired arm: the A4 shape with no 0x051 and no tx_ok in mode 3 -> never live",
          T.judge_expired(A4_NO_TX, 0, 0) == "NOT as specified: never live"),
         ("the arm line prints the arm's aborts beside its verdict", arm_line_has_aborts()),
-        ("bursts: VOID only with no witness error frame; each read with its source state, recorded and printed",
-         bursts_per_ruling()),
+        ("the flood is the jammer's pulse train; canmain, condition 5 and burst_measures gone", flood_from_jammer()),
         ("expired arm: no read live, no 0x051, tx_ok only on a read in mode 0 (the last arm's) -> never live",
          T.judge_expired(A4_NO_TX + [{"live": False, "abort": "", "mode": 0, "tx_ok": 40}], 0, 0)
          == "NOT as specified: never live"),

@@ -1263,7 +1263,6 @@ def suite(settings):
             chk("B2held", "baseline_b_hand.sh", ["B2held"], None, timeout=1200),
             desk("B2", "B2", ["man_app/B2app", "man_held/B2held"], judged("B2"), ["B2_x2_presence_count.txt"]),
             chk("B9", "baseline_b_hand.sh", ["B9"], judged("B9"), ["B9_wrong_bitrate_calibrate.txt"], 900),
-            chk("B10", "baseline_b_hand.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200),
             chk("B14", "baseline_b_hand.sh", ["B14"], judged("B14"), ["B14_observe_ack_probe.txt"], 900),
             chk("NONODE", "baseline_b_hand.sh", ["NONODE"], judged("NONODE"), ["NONODE_nonode_bench.txt"], 1200,
                 env={"GI_TERMINATION": "{gi_can1_termination}", "GI_MAN_SHA": images["wican_man"].expect}),
@@ -1321,7 +1320,12 @@ def suite(settings):
                 # B6 at spec 7's 200 (n10/n9 until 2026-12-16)
                 + ["B6_threshold_n200_lead%s.txt" % l for l in ("1.5", "5", "8.5")]
                 + ["B6_threshold_n199_lead%s.txt" % l for l in ("1.5", "5")] + ["B7_busoff_rearm.txt", "B8_busoff.txt"],
-                5400, env={"GI_JAMMER": jammer_desc(images["x2_jammer"]), "GI_WICAN_POWER": "{gi_wican_power}"})]),
+                5400, env={"GI_JAMMER": jammer_desc(images["x2_jammer"]), "GI_WICAN_POWER": "{gi_wican_power}"}),
+            # B10 (trip 6 across a re-arm): its floods the jammer's pulse train since 2026-12-17 (the
+            # gen-inhibit reviewer, after bench run 1fe2: canmain's bursts could not make spec 7's 200
+            # events); in man_held, on baseline_b_hand.sh, until then
+            chk("B10", "baseline_b_jam.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200,
+                env={"GI_JAMMER": jammer_desc(images["x2_jammer"]), "GI_WICAN_POWER": "{gi_wican_power}"})]),
         Group("man_slcan", needs_lock=True, image=["wican_man", "x2_slcan"], checks=[
             chk("B22", "baseline_b22.sh", [], judged("B22"),
                 ["B22_case3_%s_man_a.txt" % C, "B22_case3_%s_man_b.txt" % C], 1800),

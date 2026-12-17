@@ -273,6 +273,14 @@ def mapping_checks():
             ("3 error frames between the arm and the pulses", AR.BENCH),
             ("not armed: the reset before it was not shown (no page)", AR.BENCH),
             ("delivery was not one error frame per pulse", "inconclusive"),
+            # 2026-12-17, B6's second witness (x2_jam_cases.judge_two's whys)
+            ("the PCAN witness's clock: slope 1214.637 ppm against the host clock, over 1000, not judged", AR.BENCH),
+            ("no PCAN witness record: the second witness was not read", AR.BENCH),
+            ("the PCAN witness's thread stopped: the witness thread died, not judged", AR.BENCH),
+            ("delivery was not one error frame per pulse (a pulse gave more than one error event at a witness)",
+             "inconclusive"),
+            ("trip 6 latched on a short delivery on both witnesses (the Kvaser 198, the PCAN 197, either 199 of "
+             "200 pulses), err_n None at the latch: not judged", AR.UNCLEAR),
             ("never went live; gate on the wire: never held", AR.BENCH),
             ("never went live; gate on the wire: held 3.0 s at most; arm_block while held: none", AR.DEVICE),
             ("never went live; gate on the wire: held 3.0 s at most; arm_block while held: other", AR.UNCLEAR),
@@ -645,6 +653,10 @@ MUTANTS = [
      '        return reset_kind(line) if "device reset seen" in line else BENCH\n', "        return BENCH\n"),
     ("arm_rulings.py", "B6 delivery over read as void", '    if B6_SHORT in why:\n        return "inconclusive"\n', ""),
     ("arm_rulings.py", "B6 latched before read as unclear", '"abort already latched before the pulses",\n            ', ""),
+    # 2026-12-17, B6's second witness
+    ("arm_rulings.py", "B6 PCAN clock VOID read as unclear", '"the PCAN witness\'s clock", ', ""),
+    ("arm_rulings.py", "B6 no PCAN record read as unclear", '"no PCAN witness record", ', ""),
+    ("arm_rulings.py", "B6 PCAN thread dead read as unclear", ', "the PCAN witness\'s thread")', ")"),
     ("arm_rulings.py", "B7 bus_off with no count read as the device's", "        if not m:\n            return UNCLEAR\n",
      "        if not m:\n            return DEVICE\n"),
     ("arm_rulings.py", "B7 silent page read as the device's", "        return BENCH if int(m.group(1)) == 0 else DEVICE\n",

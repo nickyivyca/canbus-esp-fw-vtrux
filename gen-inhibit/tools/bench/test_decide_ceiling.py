@@ -375,8 +375,9 @@ SAMPLER_MUTANTS = [
     ("interlock_bench keeps no decide", "interlock_bench.py",
      '               "decide",   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)\n', ""),
     ("q29_wrong_timing keeps no decide", "q29_wrong_timing.py", '"would_tx",\n               "decide")', '"would_tx")'),
-    ("x2_jam_cases keeps no decide", "x2_jam_cases.py", '"reset_reason",\n                "decide")',
-     '"reset_reason")'),
+    # re-anchored 2026-12-17: err_n, err_age_ms and err_burst follow "decide" in EXTRA_FIELDS now
+    ("x2_jam_cases keeps no decide", "x2_jam_cases.py",
+     '                "decide",   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)\n', ""),
 ]
 
 

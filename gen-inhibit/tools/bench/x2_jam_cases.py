@@ -250,6 +250,127 @@ def judge_threshold(errs, samples, ph, n_cmd, interval_s, window_s=10.0,
     return dict(out, verdict="PASS", why="")
 
 
+# ---------------------------------------------------------------- B6's second witness
+# The gen-inhibit reviewer, 2026-12-17 (after bench run 1fe2, answer 1 (a)): B6 is judged on two
+# witnesses, the Kvaser and the PCAN, and on the device's own err_n. In 1fe2 three arms latched
+# trip 6 when the Kvaser saw 198 or 199 of 200 pulses; drv_bus_error counts interrupts, not spec
+# 7's events, and one witness can miss a frame. So:
+#   - the PCAN (already on the segment as the replay sender) reads every frame; its error frames
+#     that report a bus error (arbitration id not 0; trip6_rearm_check.wire_errors) are its
+#     witness, an error on its own TX frame included, mapped onto the epoch clock by a fit over
+#     every message of the whole arm (witness_clock.device_fit); a fit outside the bounds makes the
+#     arm VOID, not judged;
+#   - each witness's error frames are grouped into spec 7's events, W 200 us (error_events), and
+#     the two witnesses' events into pulses (two_witness: a gap over half the interval starts the
+#     next pulse); a pulse is delivered when either witness saw it, and trip 6 is judged on those
+#     pulses as before (judge_threshold);
+#   - a pulse neither witness saw is a short delivery: re-sent as before when nothing latched; if
+#     trip 6 latched there and err_n read 200 at the latch, the arm FAILs (both witnesses under 200
+#     events within 10 s and the device's own count at 200).
+EVENT_W_S = 200e-6        # spec 7's event: every error within 200 us of its first (Q65)
+PCAN_CLOCK = "the PCAN witness's clock"
+PCAN_NONE = "no PCAN witness record"
+PCAN_THREAD = "the PCAN witness's thread"
+
+
+def error_events(ts, w_s=EVENT_W_S):
+    """Spec 7's error events from error-frame times: each event's first time. Every later frame
+    within w_s of the event's first (inclusive; the difference rounded to 1 ns) belongs to it."""
+    out = []
+    for t in sorted(ts):
+        if not out or round(t - out[-1], 9) > w_s:
+            out.append(t)
+    return out
+
+
+def pcan_errs(pcan):
+    """(the PCAN's bus-error frames mapped onto the epoch clock, sorted, and the fit) from its
+    record {"points": [(perf, epoch, stamp)], "error_detail": [(epoch, id, hex, stamp)]}; the fit
+    is over every message of the arm. ([], fit) when the fit is VOID."""
+    fit = WC.device_fit([(e, e, ts) for _p, e, ts in pcan.get("points") or []])
+    if fit["void"]:
+        return [], fit
+    return sorted(WC.mapped(fit, d[3]) for d in pcan.get("error_detail") or [] if d[1] != 0), fit
+
+
+def two_witness(ek, ep, interval_s):
+    """The pulses the two witnesses' events show: sorted together and split where the gap exceeds
+    interval_s / 2. Per pulse its time (its first event) and each witness's event count."""
+    tagged = sorted([(t, "k") for t in ek] + [(t, "p") for t in ep])
+    groups = []
+    for t, w in tagged:
+        if groups and t - groups[-1][-1][0] <= interval_s / 2.0:
+            groups[-1].append((t, w))
+        else:
+            groups.append([(t, w)])
+    nk = [sum(1 for _t, w in g if w == "k") for g in groups]
+    npc = [sum(1 for _t, w in g if w == "p") for g in groups]
+    return {"pulses": len(groups), "times": [g[0][0] for g in groups], "kvaser_events": len(ek),
+            "pcan_events": len(ep), "kvaser_per_pulse": nk, "pcan_per_pulse": npc,
+            "kvaser_missed": [i + 1 for i, n in enumerate(nk) if n == 0],
+            "pcan_missed": [i + 1 for i, n in enumerate(npc) if n == 0],
+            "at_most_one_each": all(a <= 1 and b <= 1 for a, b in zip(nk, npc))}
+
+
+def first_latch(samples, p0):
+    """(t, page) of the first page at or after p0 with abort_latched, or None."""
+    return next(((t, s) for t, s in sorted(samples, key=lambda x: x[0]) if t >= p0 and s is not None
+                 and s.get("abort_latched")), None)
+
+
+def judge_two(errs, pcan, samples, ph, n_cmd, interval_s, window_s=10.0, thread_void=None, cut=None):
+    """B6 on two witnesses (the gen-inhibit reviewer, 2026-12-17). errs: the Kvaser's error-frame
+    times; pcan: the PCAN witness's record (pcan_errs) or None; thread_void: why the PCAN's read
+    loop died, or None; cut: judged_errs's cut for --judge-first, applied to the PCAN too.
+    Before the pulses judge_threshold's own checks read the Kvaser as before; from 0.3 s before
+    them both witnesses' events, as two_witness's pulses."""
+    if pcan is None:
+        return {"verdict": "INCONCLUSIVE", "why": "%s: the second witness was not read" % PCAN_NONE}
+    if thread_void:
+        return {"verdict": "INCONCLUSIVE", "why": "%s stopped: %s, not judged" % (PCAN_THREAD, thread_void)}
+    ep_all, fit = pcan_errs(pcan)
+    out = {"pcan_fit": {k: fit.get(k) for k in ("n", "offset_s", "residual_p99_s", "slope_ppm", "span_s",
+                                                "short_fit", "slope_bound_ppm", "void")}}
+    if fit["void"]:
+        return dict(out, verdict="INCONCLUSIVE", why="%s: %s, not judged" % (PCAN_CLOCK, fit["void"]))
+    p0 = ph["pulses_start"]
+    lo, hi = p0 - 0.3, ph["mode0_posted"]
+    ek = error_events([t for t in errs if lo <= t <= hi])
+    ep = error_events([t for t in ep_all if lo <= t <= hi and (cut is None or t < cut)])
+    tw = two_witness(ek, ep, interval_s)
+    out["two_witness"] = {k: v for k, v in tw.items() if k != "times"}
+    out["max_in_window_kvaser"] = max_in_window(ek, window_s)[0]
+    out["max_in_window_pcan"] = max_in_window(ep, window_s)[0]
+    lat = first_latch(samples, p0)
+    if lat is not None:
+        before = [s for t, s in samples if s is not None and p0 <= t < lat[0]]
+        out["err_n_at_latch"] = lat[1].get("err_n")
+        out["err_n_before_latch"] = before[-1].get("err_n") if before else None
+    if not tw["at_most_one_each"]:
+        return dict(out, verdict="INCONCLUSIVE",
+                    why="%s (a pulse gave more than one error event at a witness)" % SHORT_WHY)
+    j = judge_threshold([t for t in errs if t < lo] + tw["times"], samples, ph, n_cmd, interval_s, window_s)
+    j = dict(j, **out)
+    if not (j.get("verdict") == "INCONCLUSIVE" and j.get("why") == SHORT_WHY) or lat is None:
+        return j
+    # a short delivery on both witnesses, and the page latched
+    reason = lat[1].get("abort_reason") or ""
+    j.update(latched_reason=reason, latched_seen_rel_pulses_s=round(lat[0] - p0, 3))
+    if TRIP6_TEXT not in reason:
+        return dict(j, verdict="FINDING", why="another trip latched: %r" % reason)
+    n_either = max_in_window(tw["times"], window_s)[0]
+    e = lat[1].get("err_n")
+    counts = "the Kvaser %d, the PCAN %d, either %d of %d pulses" % (
+        out["max_in_window_kvaser"], out["max_in_window_pcan"], tw["pulses"], n_cmd)
+    if n_either < TRIP6_N and isinstance(e, int) and e >= TRIP6_N:
+        return dict(j, verdict="FAIL", short_why=SHORT_WHY,
+                    why="trip 6 latched with both witnesses under %d error events within %g s (%s) and err_n %d "
+                        "at the latch" % (TRIP6_N, window_s, counts, e))
+    return dict(j, short_why=SHORT_WHY,
+                why="trip 6 latched on a short delivery on both witnesses (%s), err_n %s at the latch: "
+                    "not judged" % (counts, e))
+
+
 JAMMER_MAX_MS = 30000     # the jammer refuses PULSES unless n x interval + 100 ms <= 30 s
 
 
@@ -505,7 +626,10 @@ def control_ok(jb):
 
 EXTRA_FIELDS = ("disabled", "disable_reason", "self_off", "key_on", "key_fresh",
                 "shutdown_suppressed", "uptime_ms", "reset_reason",
-                "decide")   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)
+                "decide",   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)
+                # 2026-12-17: the device's own count of spec 7's events (spec 11), for B6's judge
+                # (judge_two; the gen-inhibit reviewer after bench run 1fe2)
+                "err_n", "err_age_ms", "err_burst")
 
 
 def snapx(p):
@@ -1018,6 +1142,28 @@ class StoppableSender:
         self.stopped.set()
 
 
+class PcanWitness(PW.ThreadWitness):
+    """B6's second witness (gen-inhibit reviewer, 2026-12-17): every message the PCAN receives
+    while it replays, read in a thread beside the replay, as trip6_rearm_check's PCAN witness is.
+    points: every message's (perf, epoch, stamp), for a clock fit over the whole arm;
+    error_detail: each error frame's (epoch at receipt, arbitration id, data hex, stamp). A loop
+    that dies is recorded (proc_witness.void_line) and the arm is not judged."""
+
+    def __init__(self, bus):
+        super().__init__(daemon=True)
+        self.bus, self.points, self.error_detail = bus, [], []
+        self.stop = self.event()
+
+    def take(self, m):
+        t, e = time.perf_counter(), time.time()
+        self.points.append((t, e, m.timestamp))
+        if m.is_error_frame:
+            self.error_detail.append((e, m.arbitration_id, bytes(m.data).hex(), m.timestamp))
+
+    def run(self):
+        self.read_guarded(self.take, self.stop, read_s=0.1, drain=False)
+
+
 def replay_start(seconds=90.0, auto_reset=False):
     # auto_reset: the PCAN rejoins after its own bus-off (python-can's default is
     # off). busoff-rearm needs the replay back after the jam, so the gate could
@@ -1099,6 +1245,10 @@ def arm_live(a, con, wit, k, body):
     ph = {}
     pc, th, stats, st, tx = replay_start()
     ph["replay_start"] = time.time()
+    # B6's second witness (2026-12-17): the PCAN's reads over the whole arm, replay start to stop
+    pw = PcanWitness(pc) if getattr(a, "second_witness", False) else None
+    if pw is not None:
+        pw.start()
     pol = Poller()
     pol.start()
     try:
@@ -1119,6 +1269,12 @@ def arm_live(a, con, wit, k, body):
         time.sleep(1.0)
         pol.stop_flag.set()
         pol.join(timeout=2.0)
+        if pw is not None:
+            pw.stop.set()
+            pw.join(3)
+            arm["pcan_witness_raw"] = {"points": list(pw.points), "error_detail": list(pw.error_detail)}
+            arm["pcan_witness_proc"] = pw.proc_info
+            arm["pcan_witness_void"] = PW.void_line(pw)[0]
         replay_stop(pc, th, st, tx)
         arm["replay_thread_alive_after_stop"] = th.is_alive()
     arm["phases"] = ph
@@ -1286,6 +1442,9 @@ def case_threshold(a, rec, con, wit):
                                "10.0 s; the edge itself is judged on the host (the "
                                "bench cannot place two pulses exactly 10.0 s apart)")
     rec["lead_s"] = a.lead_s
+    rec["second_witness"] = ("the PCAN: error events W 200 us, its clock fitted over each whole arm; judged "
+                             "with the Kvaser's and the page's err_n (judge_two)"
+                             if getattr(a, "second_witness", False) else None)
     rec["wican_reset_before_each_arm"] = bool(a.reset_wican)
     rec["arms"] = []
     # A short arm is re-sent in its own slot up to --resend-short times (gen-inhibit reviewer, B6
@@ -1335,6 +1494,12 @@ def case_threshold(a, rec, con, wit):
         jf = a.judge_first or a.n
         if "pulses_start" not in ph:
             arm["judge"] = {"verdict": "INCONCLUSIVE", "why": "never went live; " + gate_line(frames, ph, arm["samples"])}
+        elif getattr(a, "second_witness", False):
+            # B6 on two witnesses and err_n (gen-inhibit reviewer, 2026-12-17)
+            cut = ph["pulses_start"] + (a.judge_first - 0.5) * iv if a.judge_first else None
+            arm["judge"] = judge_two(judged_errs(errs, ph["pulses_start"], iv, a.judge_first),
+                                     arm.get("pcan_witness_raw"), arm["samples"], ph, jf, iv,
+                                     thread_void=arm.get("pcan_witness_void"), cut=cut)
         else:
             arm["judge"] = judge_threshold(judged_errs(errs, ph["pulses_start"], iv, a.judge_first),
                                            arm["samples"], ph, jf, iv)
@@ -1371,6 +1536,13 @@ def case_threshold(a, rec, con, wit):
             (j.get("per_pulse") or {}).get("bus_error_delta_per_pulse"),
             j.get("max_in_window"), j.get("latched_reason"), j.get("latched_seen_rel_pulses_s"),
             " | re-sent after %d short" % tries if tries else ""))
+        if j.get("two_witness"):
+            tw = j["two_witness"]
+            print("  witnesses: Kvaser %d events, PCAN %d events, pulses seen by either %d of %d; missed by the "
+                  "Kvaser %s, by the PCAN %s | err_n at the latch %s, before it %s | PCAN clock slope %s ppm, n %s" % (
+                      tw["kvaser_events"], tw["pcan_events"], tw["pulses"], jf, tw["kvaser_missed"][:12],
+                      tw["pcan_missed"][:12], j.get("err_n_at_latch"), j.get("err_n_before_latch"),
+                      (j.get("pcan_fit") or {}).get("slope_ppm"), (j.get("pcan_fit") or {}).get("n")))
         if a.judge_first and arm.get("all_pulses"):
             print("  all %d pulses: per pulse %s | bus_error deltas %s" % (
                 a.n, arm["all_pulses"]["per_pulse"], arm["all_pulses"]["bus_error_delta_per_pulse"]))
@@ -1854,6 +2026,10 @@ def build_parser():
                          "printed as a 'short arm' line, never judged (gen-inhibit reviewer, B6 ruling (b), "
                          "2026-12-11); a short arm with a latch is not re-sent but judged FAIL (an early "
                          "latch; gen-inhibit reviewer, 2026-12-11)")
+    ap.add_argument("--second-witness", action="store_true",
+                    help="threshold: the PCAN is B6's second witness, and each arm is judged on both "
+                         "witnesses' error events and the page's err_n (judge_two; the gen-inhibit "
+                         "reviewer, 2026-12-17, after bench run 1fe2)")
     ap.add_argument("--want-sha", default=None,
                     help="refuse unless the WiCAN's /gen_inhibit elf_sha256 is this")
     ap.add_argument("--no-wican-console", action="store_true",

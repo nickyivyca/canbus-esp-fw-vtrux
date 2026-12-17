@@ -47,10 +47,12 @@ EXPECTED = (
     + [("B5_livetrain_p2000_run%d.txt" % r, ["livetrain", "--arms", "3", "--p", "2000", "--ms", "5000"])
        for r in (1, 2, 3)]
     + [("B6_threshold_n200_lead%s.txt" % lead, ["threshold", "--arms", "2", "--n", "200", "--interval-ms", "48",
-                                               "--lead-s", lead, "--reset-wican", "--resend-short", "2"])
+                                               "--lead-s", lead, "--reset-wican", "--resend-short", "2",
+                                               "--second-witness"])
        for lead in ("1.5", "5", "8.5")]
     + [("B6_threshold_n199_lead%s.txt" % lead, ["threshold", "--arms", "2", "--n", "199", "--interval-ms", "50",
-                                              "--lead-s", lead, "--reset-wican", "--resend-short", "2"])
+                                              "--lead-s", lead, "--reset-wican", "--resend-short", "2",
+                                              "--second-witness"])
        for lead in ("1.5", "5")]
     + [("B7_busoff_rearm.txt", ["busoff-rearm", "--arms", "3", "--expect", "reinstalls"]),
        ("B8_busoff.txt", ["busoff", "--arms", "3", "--control"])])
@@ -71,8 +73,8 @@ def check(label, ok, detail=""):
         FAILS.append(label)
 
 
-def run(src, **env_over):
-    """Run `bash <copy of src> jam` in a temporary tree. Returns (rc, output, calls, files)."""
+def run(src, step="jam", **env_over):
+    """Run `bash <copy of src> <step>` in a temporary tree. Returns (rc, output, calls, files)."""
     tmp = tempfile.mkdtemp(prefix="gi-b-jam-", dir=gi_paths.scratch("tmp", run=False))
     try:
         a = os.path.join(tmp, "bench")
@@ -98,7 +100,7 @@ def run(src, **env_over):
                 e.pop(k, None)
             else:
                 e[k] = v
-        r = subprocess.run([BASH, os.path.join(a, SCRIPT), "jam"], cwd=tmp, capture_output=True, text=True,
+        r = subprocess.run([BASH, os.path.join(a, SCRIPT), step], cwd=tmp, capture_output=True, text=True,
                            env=e, timeout=60)
         calls = []
         if os.path.exists(log):
@@ -139,6 +141,29 @@ def checks(src):
         check("%s: no WiCAN console capture (--no-wican-console)" % name, "--no-wican-console" in c, c[-4:])
     check("each call's output is the file the suite declares", files == sorted(n for n, _c in EXPECTED) + ["x2"],
           files)
+    b10_checks(src)
+
+
+def b10_checks(src):
+    """The B10 step (gen-inhibit reviewer, 2026-12-17): trip6_rearm_check.py with the X2 jammer as the
+    flood source, on the man_jammer group; GI_JAMMER and GI_WICAN_POWER required as for jam."""
+    for var in ("GI_JAMMER", "GI_WICAN_POWER"):
+        for how, val in (("unset", None), ("empty", "")):
+            rc, out, calls, _f = run(src, "B10", **{var: val})
+            check("B10 refuses with %s %s: exit 2, nothing run" % (var, how), rc == 2 and not calls,
+                  (rc, len(calls), out[-120:]))
+    rc, out, calls, files = run(src, "B10")
+    c = calls[0] if calls else []
+    check("B10: one trip6_rearm_check.py call, exit 0", rc == 0 and len(calls) == 1 and len(c) > 1
+          and c[0] == "-B" and c[1].endswith("/trip6_rearm_check.py"), (rc, [x[:3] for x in calls]))
+    check("B10: --x2 jammer, --jammer GI_JAMMER exactly", opt(c, "--x2") == "jammer" and opt(c, "--jammer") == JAMMER,
+          c[2:6])
+    pw = opt(c, "--power") or ""
+    check("B10: --power carries GI_WICAN_POWER and the WiCAN's build", POWER in pw and ("WiCAN %s _man" % COMMIT) in pw,
+          pw)
+    check("B10: the flood's own defaults (no --bursts, --burst-ms or --pulses passed)",
+          not {"--bursts", "--burst-ms", "--burst-gap-s", "--pulses", "--interval-ms"} & set(c), c)
+    check("B10: its output is the file the suite declares", files == ["B10_trip6_rearm_check.txt", "x2"], files)
 
 
 MUTANTS = [
@@ -147,13 +172,13 @@ MUTANTS = [
     ("GI_WICAN_POWER not required",
      '    [ -n "${GI_WICAN_POWER:-}" ] || {', '    true || {'),
     ("GI_JAMMER may be empty",
-     '[ -n "${GI_JAMMER:-}" ]', '[ -n "${GI_JAMMER+set}" ]'),
+     '[ -n "${GI_JAMMER:-}" ] || { echo "jam needs', '[ -n "${GI_JAMMER+set}" ] || { echo "jam needs'),
     ("the console is captured again",
      ' --jammer "$GI_JAMMER" --no-wican-console >', ' --jammer "$GI_JAMMER" >'),
     ("the old fixed jammer",
-     '--jammer "$GI_JAMMER"', '--jammer "x2_jammer bb20e4a37b64 / md5 a89ece8c..."'),
+     '--jammer "$GI_JAMMER" --no-wican-console', '--jammer "x2_jammer bb20e4a37b64 / md5 a89ece8c..." --no-wican-console'),
     ("no --jammer passed",
-     ' --jammer "$GI_JAMMER"', ''),
+     ' --jammer "$GI_JAMMER" --no-wican-console', ' --no-wican-console'),
     ("the old fixed power text",
      '    PW="$GI_WICAN_POWER; no WiCAN console capture; WiCAN $C _man"\n',
      '    PW="12 V on OBD pin 16, USB unplugged (no WiCAN console); WiCAN $C _man; X2 jammer a89ece8c (custody)"\n'),
@@ -166,11 +191,26 @@ MUTANTS = [
     ("B6's control at the old 9 pulses and 1.1 s",
      'threshold --arms 2 --n 199 --interval-ms 50 ', 'threshold --arms 2 --n 9 --interval-ms 1100 '),
     ("B6's threshold arms not re-sent when short",
-     '--lead-s $l --reset-wican --resend-short 2; done\n    for l in 1.5 5; do',
-     '--lead-s $l --reset-wican; done\n    for l in 1.5 5; do'),
+     '--lead-s $l --reset-wican --resend-short 2 --second-witness; done\n    for l in 1.5 5; do',
+     '--lead-s $l --reset-wican --second-witness; done\n    for l in 1.5 5; do'),
     ("B6's control arms not re-sent when short",
-     '--interval-ms 50 --lead-s $l --reset-wican --resend-short 2; done',
-     '--interval-ms 50 --lead-s $l --reset-wican; done'),
+     '--interval-ms 50 --lead-s $l --reset-wican --resend-short 2 --second-witness; done',
+     '--interval-ms 50 --lead-s $l --reset-wican --second-witness; done'),
+    # 2026-12-17 (gen-inhibit reviewer, after bench run 1fe2): B10 on the jammer
+    ("B10 with the X2 held", "trip6_rearm_check.py --x2 jammer --jammer", "trip6_rearm_check.py --x2 held --jammer"),
+    ("B10 runs without GI_JAMMER", '    [ -n "${GI_JAMMER:-}" ] && [ -n "${GI_WICAN_POWER:-}" ] ||',
+     '    [ -n "${GI_WICAN_POWER:-}" ] ||'),
+    ("B10 runs without GI_WICAN_POWER", ' && [ -n "${GI_WICAN_POWER:-}" ] || { echo "B10 needs',
+     ' || { echo "B10 needs'),
+    ("B10 without its --jammer", ' --jammer "$GI_JAMMER" \\\n', " \\\n"),
+    ("B10 into another file", '> "$D/B10_trip6_rearm_check.txt"', '> "$D/B10.txt"'),
+    # 2026-12-17 (gen-inhibit reviewer, after bench run 1fe2): B6 on two witnesses
+    ("B6's threshold arms on one witness",
+     '--interval-ms 48 --lead-s $l --reset-wican --resend-short 2 --second-witness; done',
+     '--interval-ms 48 --lead-s $l --reset-wican --resend-short 2; done'),
+    ("B6's control arms on one witness",
+     '--interval-ms 50 --lead-s $l --reset-wican --resend-short 2 --second-witness; done',
+     '--interval-ms 50 --lead-s $l --reset-wican --resend-short 2; done'),
 ]
 
 

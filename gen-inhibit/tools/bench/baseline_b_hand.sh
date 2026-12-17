@@ -8,8 +8,10 @@
 #   GI_PW_IMAGE="image e3d9437 _man (md5 95977df0, elf 25f50ac0)" GI_WICAN_POWER=<how the WiCAN is powered> \
 #   [GI_OUT=<dir>] \
 #   bash baseline_b_hand.sh <step> ...
-#   steps: B1 B2app B2held B9 B10 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A1r A2 A3 B DECIDE FC FCforce
+#   steps: B1 B2app B2held B9 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A1r A2 A3 B DECIDE FC FCforce
 #          HOLD HOLDflash HOLDcanfail
+#   (B10 moved to baseline_b_jam.sh on 2026-12-17: its floods are the X2 jammer's pulse train now,
+#   the gen-inhibit reviewer's answer after bench run 1fe2.)
 #
 # HOLD and HOLDflash (2026-12-16) are spec 6.7's bench cases (the 12.4 row "hold" and gate
 # condition 11's B5 clause, Q99 to Q104) on the _man image: interlock_bench's hold-* cases and
@@ -48,7 +50,7 @@
 # F5 (2026-11-27) is unacked_bench.py, the probe's no-acknowledge modes (shared/twai_port
 # T13), on the _txabort image with the X2 held; GI_F5_PLAN picks its plan (default full).
 # Its exit (0, 1 control failed or a call failed, 2 refused) is the script's.
-# The X2's state is not changed here: B2held, B9, B10, B14, NONODE and F5 need it held in ROM
+# The X2's state is not changed here: B2held, B9, B14, NONODE and F5 need it held in ROM
 # (x2_hold.py), the rest need it on its own image, and the runner sees to that. The
 # power line says which. GI_WICAN_SSID is read from firmware/bench-holder.md when
 # unset (that file is its only home) and redacted from this script's .txt outputs.
@@ -107,9 +109,6 @@ for s in "$@"; do
     B9)
       $PY -B $A/wrong_bitrate_errors.py calibrate --x2 held --power "$PW_HELD" > "$D/B9_wrong_bitrate_calibrate.txt" 2>&1; echo "B9 exit $?"
       red "$D/B9_wrong_bitrate_calibrate.txt" ;;
-    B10)
-      $PY -B $A/trip6_rearm_check.py --x2 held --power "$PW_HELD" > "$D/B10_trip6_rearm_check.txt" 2>&1; echo "B10 exit $?"
-      red "$D/B10_trip6_rearm_check.txt" ;;
     B14)
       $PY -B $A/observe_ack_probe.py --power "$PW_HELD" --x2 held > "$D/B14_observe_ack_probe.txt" 2>&1; echo "B14 exit $?"
       red "$D/B14_observe_ack_probe.txt" ;;
