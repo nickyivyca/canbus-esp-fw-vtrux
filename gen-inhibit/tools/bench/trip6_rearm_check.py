@@ -16,27 +16,35 @@ which found the first re-arm after a latch tripping on an expired burst.
 Adapters (bench-holder.md): the PCAN loops the interlock slice (key on throughout,
 so no key-off -> key-on edge can clear the history) and witnesses: it counts error
 frames and the device's 0x051 (the PCAN does not receive its own frames, and the
-slice holds no 0x051). canmain (CAN1's Innomaker, gs_usb over libusb, by its canctl role) at
-250 kbit is the error source (wrong_bitrate_errors.burst); until 2026-11-18 the Kvaser was. The
-X2 is held off the bus by the operator (--x2).
+slice holds no 0x051). The error source is the X2 jammer's pulse train (x2_jammer/, test
+equipment, NOT FOR VEHICLE; the X2 under x2_flash_custody's custody, the suite's man_jammer
+group): PULSES --pulse-us --pulses --interval-ms on its console, one error frame a pulse.
 
-CONDITION 5 (the gen-inhibit reviewer, 2026-11-18). The Kvaser is brought down and read back at
-the start (an up kvaser link ACKs with no socket open). canmain is handed to libusb once for the
-run (kvaser_bus.innomaker_held) and each flood's burst opens and closes it in-process. Each burst
-is measured on the PCAN's mapped stamps by burst_measures (as wrong_bitrate_errors.py and the
-committed check canmain_burst_check.py): its window from its start to its close + TAIL_S, at
-least one error frame, the last no later than the close + 5 ms, the span at most the asked length
-+ 5 ms and, from 5 ms up, at least the asked length - 2 ms. A breach VOIDs the run: a "burst
-timing VOID: ..." line the suite's B10 judge reads. Never a FAIL; no judge is loosened.
+THE FLOOD SOURCE (the gen-inhibit reviewer, 2026-12-17, after bench run 1fe2; answer 2 (a)). Until
+then the source was canmain (CAN1's Innomaker) at 250 kbit, wrong_bitrate_errors.burst, held for
+the run by kvaser_bus.innomaker_held, each burst measured by burst_measures (condition 5,
+2026-11-18). Spec 7's 200 events (Q95) are out of its reach: a burst's libusb open took about
+1.3 s, and its back-to-back error frames grouped into a few events (1fe2: 43 and 101 events a
+flood of 12 bursts), so every judged arm was VOID. Spec 12.4 calls the wrong bit rate "one way
+to test it, not the only one", and B10 tests the error history across a re-arm, not the source.
+So the jammer's pulses replace the bursts, and condition 5 and burst_measures drop out of B10. The
+Kvaser is still brought down and read back at the start (an up kvaser link ACKs with no socket
+open), as the segment's known state.
 
-SEQUENCE, one process. A flood is --bursts bursts (12 by default; one until 2026-12-16), each
-measured as above, and must make 200 witness error events within 10 s, else the arms after it
-are VOID (NO_FLOOD):
-  A0 flood:   arm (mode 3), wait live, the bursts -> trip 6 latches; mode 0.
+SEQUENCE, one process. A flood is one PULSES command: --pulses pulses (230) --interval-ms apart
+(25 ms, 5.75 s), so that 200 events clear the count with a margin for short deliveries (a pulse
+the witness does not see; 30 here). It must make 200 witness error events whose span, the 1st to
+the 200th, is at least 0.25 s inside 10 s (spec 7: a check judged from the bus keeps that far from
+the edge; QUALIFY_S), else the arms after it are VOID (NO_FLOOD). The reviewer's example was 215
+pulses 44 ms apart; their 200 span 8.756 s, so A3, armed 2 s after the last and gated about 1.7 s
+later, would see only about 145 in its 10 s, and its expected trip would not be due. flood_refusal
+refuses, before the bench is touched, arguments whose 200 pulses could not qualify, could not reach
+A3's gate (GATE_S), or that the jammer refuses:
+  A0 flood:   arm (mode 3), wait live, the pulses -> trip 6 latches; mode 0.
   A1 expired: re-arm --expired-gap s after the last witness error frame. Must go
               live with no trip. This is the arm that tripped on cc34c80: the arm
               before it saw error frames, which is the defect's precondition.
-  A2 flood:   mode 0, re-arm, wait live, the bursts -> latches; mode 0 at once.
+  A2 flood:   mode 0, re-arm, wait live, the pulses -> latches; mode 0 at once.
   A3 recent:  re-arm --recent-gap s after the last error frame, so the burst is
               well inside 10 s at the first live check. Must trip at it.
   A4 expired: mode 0, re-arm --expired-gap s after A2's last error frame. Must go
@@ -56,7 +64,7 @@ aborts: B10's property is that an expired arm goes live and trip 6 does not latc
 reviewer's rulings on the run (C) fixes, 2026-11-20; it read UNCLEAR for a day). Live then trip 6
 stays NOT as specified, and never live is told apart from it.
 
-    py -3.14 trip6_rearm_check.py --x2 held --power "..."
+    python3.13 -B trip6_rearm_check.py --x2 jammer --jammer "..." --power "..."
 Writes runs/trip6_rearm_check_<stamp>.json.
 """
 import argparse
@@ -69,7 +77,6 @@ import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import witness_clock as WC  # noqa: E402  the PCAN's own stamps, mapped (A2 (a), 2026-11-11)
-import burst_measures as BM  # noqa: E402  burst length and close on those stamps (condition 5, 2026-11-18)
 import proc_witness as PW  # noqa: E402  the witness out of the Player's process (2026-11-19)
 # GI_RUNS_DIR: the chain runner points a check's records at its own folder (2026-10-18).
 RUNS = os.environ.get("GI_RUNS_DIR") or gi_paths.runs()
@@ -77,13 +84,51 @@ TRIP6 = "error-frame rate exceeded"
 RECENT_MAX_S = 8.0     # an A3 arm later than this after the burst is too near the 10 s edge
 # Spec 7 trip 6 (user, 2026-12-13, Q95; here 2026-12-16, 10 error frames before): 200 or more error
 # events within 10 s, inclusive, an event being every error within W (200 us, Q65) of its first.
-# One 5 ms burst made 32-52 witness error frames (run 29cc, 2026-12-12), so a flood is now --bursts
-# such bursts --burst-gap-s apart, and an arm after a flood whose witness error frames make fewer
-# than 200 events within 10 s is VOID: no qualifying burst to expire or to trip on. Grouping the
-# witness's frames can only merge them, never add an event the bus did not have.
+# A flood is the jammer's pulse train (2026-12-17; 12 canmain bursts from 2026-12-16, one before),
+# and an arm after a flood whose witness error frames do not make 200 events within QUALIFY_S is
+# VOID: no qualifying burst to expire or to trip on. Grouping the witness's frames can only merge
+# them, never add an event the bus did not have.
 TRIP6_N = 200
 TRIP6_WINDOW_S = 10.0
 EVENT_W_S = 200e-6
+# Spec 7: a check judged from the bus keeps the span of its 1st to 200th event at least this far
+# from 10 s (the gen-inhibit reviewer, 2026-12-17, for B10's flood). A flood qualifies when 200 of its
+# witness's events lie within QUALIFY_S.
+FLOOD_BAND_S = 0.25
+QUALIFY_S = TRIP6_WINDOW_S - FLOOD_BAND_S
+# The jammer refuses PULSES unless n x interval + 100 ms <= 30 s (x2_jam_cases.JAMMER_MAX_MS).
+JAMMER_MAX_MS = 30000
+
+
+# A3 (recent) must find 200 events in the 10 s before its gate passes, which is --recent-gap after the
+# flood's last error frame plus the arm's way to the gate: live 1.57-1.71 s after the arm POST on
+# this bench (bench run 1fe2: B3's OFF first answer 1.57 s, A1r boot to live 1.62-1.71 s), taken as
+# GATE_S. So the last 200 pulses must span at most QUALIFY_S - recent gap - GATE_S.
+GATE_S = 2.0
+
+
+def flood_refusal(pulses, interval_ms, recent_gap=2.0):
+    """Why a flood of `pulses` pulses `interval_ms` apart cannot run, or None: fewer than 200 pulses
+    never make 200 events; 200 pulses spanning more than QUALIFY_S could never qualify; 200 pulses
+    spanning more than A3 can reach (recent_gap + GATE_S before its gate) would leave A3 under 200
+    events, so its expected trip would not be due; and the jammer's own limit. Refused before the
+    bench is touched."""
+    if pulses < TRIP6_N:
+        return "--pulses %d: fewer than spec 7's %d never make a qualifying flood" % (pulses, TRIP6_N)
+    if interval_ms <= 0:
+        return "--interval-ms %s is not above 0" % interval_ms
+    span = (TRIP6_N - 1) * interval_ms / 1000.0
+    if span > QUALIFY_S:
+        return ("%d pulses %d ms apart span %.3f s, over %.2f s (%g s less spec 7's %.2f s band): no flood "
+                "of them could qualify" % (TRIP6_N, interval_ms, span, QUALIFY_S, TRIP6_WINDOW_S, FLOOD_BAND_S))
+    reach = recent_gap + GATE_S + span
+    if reach > QUALIFY_S:
+        return ("%d pulses %d ms apart span %.3f s; with A3 armed %g s after the last and its gate %g s later "
+                "that is %.3f s, over %.2f s: A3 would not see %d events before its gate"
+                % (TRIP6_N, interval_ms, span, recent_gap, GATE_S, reach, QUALIFY_S, TRIP6_N))
+    if pulses * interval_ms + 100 > JAMMER_MAX_MS:
+        return "PULSES %d x %d ms + 100 ms is over the jammer's %d ms limit" % (pulses, interval_ms, JAMMER_MAX_MS)
+    return None
 
 
 def error_events(errs, w_s=EVENT_W_S):
@@ -103,7 +148,7 @@ def trip6_time(events, n=TRIP6_N, window_s=TRIP6_WINDOW_S):
 
 
 NO_FLOOD = "VOID: the flood before it made no qualifying burst (fewer than %d witness error events within %g s)" % (
-    TRIP6_N, TRIP6_WINDOW_S)
+    TRIP6_N, QUALIFY_S)
 
 
 ID_0x617 = 0x617
@@ -296,29 +341,19 @@ def judge_arms(arms, judged, wit, t0):
     det = [(WC.mapped(fit, d[3]), d) for d in wit.error_detail]
     wire = [t for t, d in det if d[1] != 0]
     d051 = [WC.mapped(fit, s) for s in wit.dev051_ts]
-    # condition 5: every burst of every flood measured on the mapped stamps, in time order
-    allb = [(arm, b) for arm in arms if arm.get("_bursts") for b in arm["_bursts"]]
-    st = [b[0] for _arm, b in allb]
-    cl = [b[2] for _arm, b in allb]
-    for arm in arms:
-        if arm.get("_bursts"):
-            arm["burst_measures"] = []
-    for k, (arm, (s, ms, c)) in enumerate(allb):
-        m = BM.burst_measure(ms, c, BM.in_window(wire, BM.burst_window(st, cl, k)))
-        for key in ("first_s", "last_s"):
-            m[key] = None if m[key] is None else round(m[key] - s, 6)
-        arm["burst_measures"].append(m)
-    # spec 7's 200 (2026-12-16): each flood's witness error frames, first burst's start to the last
-    # burst's close + 1 s, as error events, and whether 200 of them fall within 10 s
+    # spec 7's 200: each flood's witness error frames, from the PULSES command to its DONE + 1 s, as
+    # error events, and whether 200 of them lie within QUALIFY_S (0.25 s inside 10 s; 2026-12-17)
     events = error_events(wire)
     for arm in arms:
-        if arm.get("_bursts"):
-            lo, hi = arm["_bursts"][0][0], arm["_bursts"][-1][2] + 1.0
+        if arm.get("_flood"):
+            lo, hi = arm["_flood"][0], arm["_flood"][1] + 1.0
             fe = [t for t in events if lo <= t <= hi]
-            tq = trip6_time(fe)
+            tq = trip6_time(fe, window_s=QUALIFY_S)
+            first = next((i for i in range(TRIP6_N - 1, len(fe)) if fe[i] == tq), None)
             arm["flood_witness_error_frames"] = sum(1 for t in wire if lo <= t <= hi)
             arm["flood_error_events"] = len(fe)
             arm["flood_qualifying_at_s"] = None if tq is None else round(tq - lo, 4)
+            arm["flood_qualifying_span_s"] = None if first is None else round(fe[first] - fe[first - TRIP6_N + 1], 4)
             arm["flood_qualified"] = tq is not None
     for arm in arms:
         ta, te = arm["_ta"], arm["_t_end"]
@@ -345,7 +380,7 @@ def judge_arms(arms, judged, wit, t0):
                  "on (%.3f s) differ by more than %g s" % (gap, gap_r, WC.RESIDUAL_P99_MAX_S))
             arm["verdict"] = arm["history_verdict"] = v
             continue
-        fl = [x for x in arms[:arms.index(arm)] if x.get("_bursts")]
+        fl = [x for x in arms[:arms.index(arm)] if x.get("_flood")]
         qualified = bool(fl) and fl[-1].get("flood_qualified", False)
         if kind == "recent":
             arm["verdict"] = judge_recent(arm["reads"], gap, arm["device_0x051_since_arm"], qualified)
@@ -378,25 +413,39 @@ def read(LF, t0):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--x2", required=True, choices=["held", "app"])
+    ap.add_argument("--x2", required=True, choices=["jammer"],
+                    help="what the X2 runs: the jammer, under custody (2026-12-17; held until then)")
+    ap.add_argument("--jammer", required=True,
+                    help="what the X2 runs, as the step that flashed it names it, recorded as given")
     ap.add_argument("--power", required=True)
-    ap.add_argument("--burst-ms", type=float, default=5.0)
-    # spec 7's 200 (2026-12-16): 12 bursts of 5 ms, 0.4 s apart, about 5 s; at run 29cc's 32-52
-    # witness error frames a burst, 380-620 frames, and 200 events if half of them group
-    ap.add_argument("--bursts", type=int, default=12)
-    ap.add_argument("--burst-gap-s", type=float, default=0.4)
+    # the flood (gen-inhibit reviewer, 2026-12-17: enough pulses to clear 200 with a margin, e.g. 215 at
+    # 44 ms): 230 pulses 25 ms apart, 5.75 s; 200 of them span 4.975 s, so 30 may go unseen, and A3 armed
+    # --recent-gap after the last still has 200 in its 10 s at its gate (215 at 44 ms would not: flood_refusal)
+    ap.add_argument("--pulses", type=int, default=230)
+    ap.add_argument("--interval-ms", type=int, default=25)
+    ap.add_argument("--pulse-us", type=int, default=20)
     ap.add_argument("--expired-gap", type=float, default=15.0)
     ap.add_argument("--recent-gap", type=float, default=2.0)
     ap.add_argument("--arm-s", type=float, default=12.0)
     ap.add_argument("--poll-hz", type=float, default=5.0)
     a = ap.parse_args()
+    why = flood_refusal(a.pulses, a.interval_ms, a.recent_gap)
+    if why:
+        print("REFUSED: %s (nothing run, no record)" % why)
+        return 2
     import can
     import lowid_flood_skip_bench as LF
     import skip_method_bench as S
-    import wrong_bitrate_errors as W
+    import x2_jammer as XJ
+    import gi_serial as GS
+    try:
+        x2 = GS.resolve("x2")
+    except GS.Refused as e:
+        print("REFUSED: %s (nothing run, no record)" % e)
+        return 2
     stamp = time.strftime("%Y%m%dT%H%M%S")
-    rec = {"when": stamp, "x2": a.x2, "power": a.power, "build": LF.build_id(),
-           "args": vars(a), "arms": [], "host_0x617_sent_s": []}
+    rec = {"when": stamp, "x2": a.x2, "jammer": a.jammer, "power": a.power, "build": LF.build_id(),
+           "args": vars(a), "arms": [], "host_0x617_sent_s": [], "serial_devices": {"x2": x2}}
     pc = wit = None
     pl = {"p": None, "stopped": None}
     stim = LF.build_stimulus()
@@ -478,23 +527,21 @@ def main():
         arm = poll_arm(name, 4.0)
         wit.sync()
         n_err = len(wit.errors)
-        # from the source's open since 2026-10-29 (recorded only); the source's own state read during the
-        # hold (bus-off, restarts: the gen-inhibit reviewer's ruling of 2026-11-20, item 4(ii)).
-        # --bursts of them, --burst-gap-s apart (spec 7's 200, 2026-12-16; one burst until then)
-        bursts = []
-        for k in range(a.bursts):
-            if k:
-                time.sleep(a.burst_gap_s)
-            tb, opened, tc, src_state = W.burst(a.burst_ms, inno, read_source=True)
-            bursts.append((tb, opened, tc, src_state))
+        # the jammer's pulse train (2026-12-17): one PULSES command; its ACK and DONE as the host read
+        # them are recorded, the window judged is from the send to the DONE + 1 s on the PCAN's stamps
+        ts, te = time.perf_counter(), time.time()
+        con.send("PULSES %d %d %d" % (a.pulse_us, a.pulses, a.interval_ms))
+        ack = con.wait(lambda x: x["kind"] in ("ACK", "ERR"), 3.0, te)
+        done = con.wait(lambda x: x["kind"] == "DONE", a.pulses * a.interval_ms / 1000.0 + 5.0, te) \
+            if ack and ack[1]["kind"] == "ACK" else None
+        td = time.perf_counter()
         time.sleep(1.0)
         wit.sync()
-        arm["_bursts"] = [(tb, a.burst_ms, tc) for tb, _o, tc, _s in bursts]
-        arm["burst_sources"] = [s for *_x, s in bursts]
-        arm["burst_at"] = round(bursts[0][0] - t0, 3)
-        arm["burst_at_s"] = [round(tb - bursts[0][0], 4) for tb, *_x in bursts]
-        arm["burst_open_s"] = [round(o, 4) for _t, o, *_x in bursts]
-        arm["burst_close_s"] = [round(tc - tb, 4) for tb, _o, tc, _s in bursts]
+        arm["_flood"] = (ts, td)
+        arm["jammer_ack"] = ack[1]["raw"] if ack else None
+        arm["jammer_done"] = done[1]["raw"] if done else None
+        arm["flood_at"] = round(ts - t0, 3)
+        arm["flood_s"] = round(td - ts, 3)
         burst = wit.error_detail[n_err:]
         wire = wire_errors(burst)
         arm["burst_reports"] = len(burst)
@@ -518,11 +565,13 @@ def main():
     # judged number comes from the PCAN's stamps after the run (judge_arms, A2 (a)).
     judged = []
     import kvaser_bus as KB  # noqa: E402  the adapters by their canctl roles
-    # the Kvaser down, read back: an up kvaser link ACKs with no socket open (condition 5)
+    # the Kvaser down, read back: an up kvaser link ACKs with no socket open (the segment's known state)
     rec["kvaser_link_start"] = KB.link_down()
-    rec["source"] = "%s (gs_usb over libusb, by its canctl role) at %d bit/s" % (W.SOURCE_ROLE, W.SOURCE_BITRATE)
-    held = KB.innomaker_held(W.SOURCE_ROLE)
-    inno = held.__enter__()
+    rec["source"] = ("the X2 jammer's pulse train: PULSES %d us x %d, %d ms apart (%s)"
+                     % (a.pulse_us, a.pulses, a.interval_ms, a.jammer))
+    con = XJ.Console(x2["port"])
+    con.start()
+    time.sleep(0.5)
     try:
         pc = KB.pcan_bus(bitrate=500000)      # the PCAN by its canctl role (2026-11-18)
         wit = Witness(pc)
@@ -562,7 +611,14 @@ def main():
             except Exception:
                 pass
             pc.shutdown()
-        held.__exit__(*sys.exc_info())      # canmain back to socketcan, down, read back
+        try:
+            con.send("STOP")
+            time.sleep(0.3)
+        except Exception:
+            pass
+        rec["console"] = XJ._console_dump(con)
+        con.stop_flag.set()
+        con.join(timeout=2.0)
     time.sleep(1.0)
     rec["after"] = read(LF, t0)
     rec["witness_error_frames"] = len(wit.errors) if wit else None
@@ -577,15 +633,10 @@ def main():
     proc_void, void_line = PW.void_line(wit) if wit is not None else (None, None)
     if proc_void:
         rec["witness_proc_void"] = proc_void
-    # only a burst with no witness error frame VOIDs the run; spans and closes are recorded, not judged
-    # (the gen-inhibit reviewer's ruling of 2026-11-20, item 4(ii); BM.run_void_line)
-    burst_line = BM.run_void_line([m for arm in rec["arms"] for m in arm.get("burst_measures", [])])
-    if burst_line:
-        rec["burst_timing_void"] = burst_line
     for arm in rec["arms"]:
         arm.pop("_ta", None)
         arm.pop("_t_end", None)
-        arm.pop("_bursts", None)
+        arm.pop("_flood", None)
         # the slice's 0x617 around the arm, on the Player's host send times (recorded, not judged)
         arm["host_0x617"] = host_0x617_gaps(rec["host_0x617_sent_s"], arm["armed_at"], arm["end_at"])
     path = os.path.join(RUNS, "trip6_rearm_check_%s.json" % stamp)
@@ -598,9 +649,6 @@ def main():
     if fit["void"]:
         # the suite's B10 judge reads this line first: VOID, never judged (A2 (a))
         print("witness clock VOID: %s" % fit["void"])
-    if burst_line:
-        # the suite's B10 judge reads this line too: VOID, never judged (condition 5)
-        print(burst_line)
     for arm in rec["arms"]:
         aborts = sorted({r.get("abort") for r in arm["reads"] if r.get("abort")})
         lives = [r["t"] for r in arm["reads"] if r.get("live")]
@@ -610,15 +658,13 @@ def main():
                  (round(lives[0] - arm["armed_at"], 3) if lives else None), aborts, arm.get("verdict", "")))
         if "history_verdict" in arm:
             print("            history %s | prediction %s" % (arm["history_verdict"], arm["prediction_verdict"]))
-        if "burst_sources" in arm:
-            import wrong_bitrate_errors as W  # noqa: E402  burst_detail_line (2026-11-20)
-            ms = arm.get("burst_measures") or [None] * len(arm["burst_sources"])
-            for src_state, m in zip(arm["burst_sources"], ms):
-                print("        " + W.burst_detail_line({"source": src_state}, m))
-            print("        flood: %d bursts, %s witness error frames, %s error events, %d within %g s %s" % (
-                len(arm["burst_sources"]), arm.get("flood_witness_error_frames"), arm.get("flood_error_events"),
-                TRIP6_N, TRIP6_WINDOW_S, "at %s s" % arm["flood_qualifying_at_s"]
-                if arm.get("flood_qualified") else "never: no qualifying burst"))
+        if "jammer_ack" in arm:
+            print("        flood: %d pulses %d ms apart (jammer %s | %s), %s witness error frames, %s error events, "
+                  "%d within %g s %s" % (
+                      a.pulses, a.interval_ms, arm.get("jammer_ack"), arm.get("jammer_done"),
+                      arm.get("flood_witness_error_frames"), arm.get("flood_error_events"), TRIP6_N, QUALIFY_S,
+                      "at %s s, span %s s" % (arm["flood_qualifying_at_s"], arm.get("flood_qualifying_span_s"))
+                      if arm.get("flood_qualified") else "never: no qualifying burst"))
         h = arm["host_0x617"]
         print("            0x617 host sends: quiet before the arm %s s, last before the arm %s s, first after %s s, "
               "gaps over %g s %s" % (arm.get("slice_quiet_before_arm_s"), h["last_before_arm_s"],

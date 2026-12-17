@@ -290,6 +290,40 @@ def old_scale_checks(C):
           (arm.get("ecc") or {}).get("problems") and arm.get("ecc_page") is None, arm.get("ecc"))
     gate_checks(C)
     resend_checks(C)
+    second_witness_checks(C)
+
+
+def second_witness_checks(C):
+    """--second-witness (gen-inhibit reviewer, 2026-12-17): case_threshold judges each arm with
+    judge_two on the Kvaser's and the PCAN's error frames, and prints the witnesses' line. Run at the
+    old scale, as resend_checks: 10 pulses, trip 6 at the 10th, the latch at 119.15 s."""
+    full, short = wit_errs(10), short_errs(10, {5})
+    a = ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2, second_witness=True)
+    rec, out, tries = tried(lambda: run_seq(C, a, [short, full], [119.15, 119.15],
+                                            pcan_seq=[full, full])) or ({}, "", [])
+    arms = rec.get("arms") or []
+    tw = (arms[0]["judge"].get("two_witness") or {}) if arms else {}
+    check("--second-witness: the Kvaser misses pulse 5, the PCAN sees it: one try, PASS, not re-sent",
+          tries == [0] and [x["judge"].get("verdict") for x in arms] == ["PASS"] and rec.get("short_arms") == []
+          and tw.get("kvaser_missed") == [5] and tw.get("pcan_missed") == [], (tries, tw))
+    check("--second-witness: the arm prints the witnesses' line, naming the Kvaser's miss",
+          any(ln.startswith("  witnesses: Kvaser 9 events, PCAN 10 events, pulses seen by either 10 of 10; "
+                            "missed by the Kvaser [5], by the PCAN []") for ln in out.splitlines()), out[-600:])
+    check("--second-witness: the record names the second witness", "the PCAN" in str(rec.get("second_witness")),
+          rec.get("second_witness"))
+    rec, out, tries = tried(lambda: run_seq(C, a, [short, full], [None, 119.15],
+                                            pcan_seq=[short, full])) or ({}, "", [])
+    check("--second-witness: both miss pulse 5: re-sent once, then PASS",
+          tries == [0, 0] and [x["judge"].get("verdict") for x in rec.get("arms") or []] == ["PASS"]
+          and len(rec.get("short_arms") or []) == 1, (tries, [x["judge"].get("verdict") for x in rec.get("arms") or []]))
+    rec, out, tries = tried(lambda: run_seq(C, a, [full])) or ({}, "", [])
+    check("--second-witness with no PCAN record: not judged (INCONCLUSIVE, VOID by arm_rulings)",
+          [C.AR.b6_arm(x["judge"].get("why", "")) for x in rec.get("arms") or []] == [C.AR.BENCH],
+          [x["judge"].get("why") for x in rec.get("arms") or []])
+    rec, out, tries = tried(lambda: run_seq(C, ns(n=10, judge_first=None, ecc=False, arms=1, resend_short=2),
+                                            [short, full], pcan_seq=[full, full])) or ({}, "", [])
+    check("without --second-witness the PCAN record is not read: the Kvaser's short arm is re-sent",
+          tries == [0, 0] and len(rec.get("short_arms") or []) == 1 and rec.get("second_witness") is None, tries)
 
 
 def band_checks(C):
@@ -385,9 +419,22 @@ class SeqWit:
         return [], list(e), {"stub": True}
 
 
-def run_seq(C, a, seq, latches=None):
+def pcan_raw(err_times, end):
+    """A PcanWitness record: a message every 50 ms from 95 s to end, one per error frame (id 4);
+    device stamps 5000 s behind, receipt 1 ms after (x2_jam_cases.judge_two, 2026-12-17)."""
+    pts, det, t = [], [], 95.0
+    while t < end:
+        pts.append((t, t + 0.001, t - 5000.0))
+        t += 0.05
+    for t in err_times:
+        pts.append((t, t + 0.001, t - 5000.0))
+        det.append((t + 0.001, 4, "0000", t - 5000.0))
+    return {"points": pts, "error_detail": det}
+
+
+def run_seq(C, a, seq, latches=None, pcan_seq=None):
     """case_threshold with the bench stubbed, one (errs, latch_at) per arm try; returns
-    (rec, printed text, the witness)."""
+    (rec, printed text, the witness). pcan_seq: the PCAN's error frames per try (--second-witness)."""
     end = 110.0 + a.n + 12.0
     ph = {"replay_start": 95.0, "arm_posted": 100.0, "pulses_start": 110.0,
           "pulses_end": 110.0 + a.n, "mode0_posted": end}
@@ -398,7 +445,10 @@ def run_seq(C, a, seq, latches=None):
         i = len(tries)
         tries.append(k)
         lat = latches[min(i, len(latches) - 1)]
-        return {"n": k, "phases": dict(ph), "samples": page_samples(a.n, lat, end)}
+        arm = {"n": k, "phases": dict(ph), "samples": page_samples(a.n, lat, end)}
+        if pcan_seq is not None:
+            arm["pcan_witness_raw"] = pcan_raw(pcan_seq[min(i, len(pcan_seq) - 1)], end + 1.0)
+        return arm
     C.reset_wican_to_off = lambda: {"ok": True, "why": "stub"}
     C.arm_live = arm_live
     C.replay_rate_device_off = lambda frames, ph_: 100.0
@@ -733,6 +783,15 @@ MUTANTS = [
     ("the early latch's why counts the pulses, not the delivery",
      '                    len(pp.get("per_pulse") or []), pp.get("commanded")))',
      '                    pp.get("commanded") or 0, pp.get("commanded")))'),
+    # 2026-12-17: --second-witness (gen-inhibit reviewer, after bench run 1fe2)
+    ("--second-witness not read: the Kvaser alone", '        elif getattr(a, "second_witness", False):\n',
+     "        elif False:\n"),
+    ("--second-witness: the PCAN record not passed", '                                     arm.get("pcan_witness_raw"), arm["samples"]',
+     '                                     None, arm["samples"]'),
+    ("--second-witness: the witnesses' line not printed", '        if j.get("two_witness"):\n            tw = j["two_witness"]\n',
+     '        if False:\n            tw = j["two_witness"]\n'),
+    ("--second-witness: the record does not name it", '                             if getattr(a, "second_witness", False) else None)',
+     "                             if False else None)"),
 ]
 
 

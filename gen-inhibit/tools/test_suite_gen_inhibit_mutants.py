@@ -345,11 +345,14 @@ MUTANTS = [
     ("NONODE's termination is a fixed text", 'env={"GI_TERMINATION": "{gi_can1_termination}",', 'env={"GI_TERMINATION": "unknown",'),
     # B5_B8's jammer and WiCAN power (2026-11-16)
     ("B5_B8 without a WiCAN power in the settings", '    need(settings, "gi_wican_power")', '    settings.get("gi_wican_power")'),
-    ("B5_B8's power is a fixed text", 'jammer_desc(images["x2_jammer"]), "GI_WICAN_POWER": "{gi_wican_power}"',
-     'jammer_desc(images["x2_jammer"]), "GI_WICAN_POWER": "12 V on OBD pin 16, USB unplugged"'),
+    # B5_B8's two anchors start at its timeout: B10 (in man_jammer since 2026-12-17) has the same env
+    ("B5_B8's power is a fixed text",
+     '5400, env={"GI_JAMMER": jammer_desc(images["x2_jammer"]), "GI_WICAN_POWER": "{gi_wican_power}"',
+     '5400, env={"GI_JAMMER": jammer_desc(images["x2_jammer"]), "GI_WICAN_POWER": "12 V on OBD pin 16, USB unplugged"'),
     ("the other checks get no GI_WICAN_POWER (2026-11-16)", '            "GI_WICAN_POWER": "{gi_wican_power}"}\n',
      '            }\n'),
-    ("B5_B8's jammer is a fixed text", '"GI_JAMMER": jammer_desc(images["x2_jammer"])', '"GI_JAMMER": "x2_jammer a89ece8c"'),
+    ("B5_B8's jammer is a fixed text", '5400, env={"GI_JAMMER": jammer_desc(images["x2_jammer"])',
+     '5400, env={"GI_JAMMER": "x2_jammer a89ece8c"'),
     ("jammer_desc names the fixed row", '% (image.params["row"], image.params["variant"]))',
      '% (JAMMER_ROW, JAMMER_VARIANT))'),
     ("NONODE's sha is the prod image's", '"GI_MAN_SHA": images["wican_man"].expect}', '"GI_MAN_SHA": images["wican_prod"].expect}'),
@@ -590,6 +593,20 @@ MUTANTS = [
      'chk("HOLDcanfail", "baseline_b_hand.sh", ["HOLDflash"],'),
     ("HOLDflash judged as B20 is", 'chk("HOLDflash", "baseline_b_hand.sh", ["HOLDflash"], None,',
      'chk("HOLDflash", "baseline_b_hand.sh", ["HOLDflash"], interlock_judged("HOLDflash"),'),
+    # B10 on the jammer (gen-inhibit reviewer, 2026-12-17, after bench run 1fe2)
+    ("B10 on the hand script's step", 'chk("B10", "baseline_b_jam.sh", ["B10"],', 'chk("B10", "baseline_b_hand.sh", ["B10"],'),
+    ("B10 runs the jam step", 'chk("B10", "baseline_b_jam.sh", ["B10"],', 'chk("B10", "baseline_b_jam.sh", ["jam"],'),
+    ("B10 with no jammer named",
+     'chk("B10", "baseline_b_jam.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200,\n'
+     '                env={"GI_JAMMER": jammer_desc(images["x2_jammer"]), ',
+     'chk("B10", "baseline_b_jam.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200,\n'
+     '                env={'),
+    ("B10 judged on its exit", 'chk("B10", "baseline_b_jam.sh", ["B10"], judged("B10"),',
+     'chk("B10", "baseline_b_jam.sh", ["B10"], None,'),
+    ("B10 still in man_held too",
+     '            chk("B14", "baseline_b_hand.sh", ["B14"], judged("B14"),',
+     '            chk("B10", "baseline_b_hand.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200),\n'
+     '            chk("B14", "baseline_b_hand.sh", ["B14"], judged("B14"),'),
 ]
 
 

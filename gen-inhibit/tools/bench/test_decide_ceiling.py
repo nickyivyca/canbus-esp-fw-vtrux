@@ -213,6 +213,55 @@ def test_scan_and_collect(base):
     gi_paths.remove_tree(run)
 
 
+def test_no_edges(base):
+    """A page saved without bucket_edges_us (the samplers keep a subset of the page's fields; bench
+    run 1fe2, 2026-12-17: B20, B28, FC, HOLD, FCforce and B5_B8 pages) is judged on its max_us alone.
+    Each call is guarded: a crash is a FAIL here, so a mutant that brings the crash back is killed."""
+    print("pages without bucket edges (run 1fe2's CEIL)")
+    over_b = [5, 0, 0, 0, 0, 0, 0, 4, 0, 0]     # 4 in bucket 7 (from 3200 by EDGES)
+
+    def call(name, fn, want):
+        try:
+            got = fn()
+        except Exception as e:      # noqa: BLE001  a crash is this check's FAIL
+            check(name, False, "%s: %s" % (type(e).__name__, e))
+            return
+        check(name, want(got), got)
+    call("over_limit, no edges, max 1500 with a count in bucket 7: None (max_us judges)",
+         lambda: D.over_limit({"count": 9, "max_us": 1500, "buckets": over_b}, None), lambda g: g is None)
+    call("over_limit, edges [], max 1500: None",
+         lambda: D.over_limit({"count": 9, "max_us": 1500, "buckets": over_b}, []), lambda g: g is None)
+    call("over_limit, no edges, max 1700: over, by max_us",
+         lambda: D.over_limit({"count": 9, "max_us": 1700, "buckets": over_b}, None),
+         lambda g: g == "max_us 1700 over 1600")
+    call("over_limit, edges for buckets 0-3 only, a count in bucket 7: None",
+         lambda: D.over_limit({"count": 9, "max_us": 1500, "buckets": over_b}, EDGES[:3]), lambda g: g is None)
+    call("over_limit, edges up to bucket 7's lower edge (3200): the bucket shows it",
+         lambda: D.over_limit({"count": 9, "max_us": 1500, "buckets": over_b}, EDGES[:7]),
+         lambda g: g is not None and "bucket from 3200" in g)
+
+    def bare(p):
+        return {k: v for k, v in p.items() if k != "bucket_edges_us"}
+    run = make_run(base)
+    try:
+        write(os.path.join(run, "man_app", "B28", "disarm.json"), {"samples": [[1.0, bare(page(3, 8, 1364))]]})
+        out = os.path.join(base, "out_noedges")
+
+        def collect():
+            rc = D.collect(run, out)
+            return rc, json.load(open(os.path.join(out, D.OUT_NAME)))
+        call("collect over a run with a page without edges, max 1364: PASS, exit 0, the page counted",
+             collect, lambda g: g[0] == 0 and g[1]["verdict"] == "PASS"
+             and g[1]["pages_without_edges"].get("INHIBIT") == 1
+             and g[1]["ceiling"]["INHIBIT"]["ceiling_us"] == 1364)
+        write(os.path.join(run, "man_app", "HOLD", "hold.json"), {"samples": [[1.0, bare(page(3, 8, 1650))]]})
+        call("collect: a page without edges at 1650 us in man_app/HOLD: FAIL, exit 1, naming it", collect,
+             lambda g: g[0] == 1 and g[1]["verdict"] == "FAIL" and "man_app/HOLD" in g[1]["why"]
+             and g[1]["pages_without_edges"].get("INHIBIT") == 2)
+    finally:
+        gi_paths.remove_tree(run)
+
+
 def test_samplers():
     """(b) is run-wide only if the page samples the run's checks save keep decide beside mode (the
     gen-inhibit reviewer, 2026-12-12): each sampler's sample of a page, made as that sampler makes it,
@@ -255,6 +304,7 @@ def main():
         test_limit()
         test_verdict()
         test_scan_and_collect(base)
+        test_no_edges(base)
         test_samplers()
     finally:
         gi_paths.remove_tree(base)
@@ -311,17 +361,23 @@ MUTANTS = [
      "    over = [w for w in [over_limit(ds[-1], pg[-1].get(\"bucket_edges_us\"))] if w]"),
     ("measure: the limit not judged", "    elif over:\n        out.update(verdict=\"FAIL\"", "    elif False:\n        out.update(verdict=\"FAIL\""),
     ("collect: the limit not judged", "    if over:\n        res[\"verdict\"] = \"FAIL\"", "    if False:\n        res[\"verdict\"] = \"FAIL\""),
+    # 2026-12-17 (bench run 1fe2's CEIL): pages saved without bucket_edges_us
+    ("no edges: the guard removed (run 1fe2's crash)", "        if i > len(edges):\n            break\n", ""),
+    ("no edges: the guard stops one bucket early", "        if i > len(edges):", "        if i >= len(edges):"),
+    ("no edges: such pages not counted", '                        b["no_edges"] += 1', "                        pass"),
 ]
 
 
 # The samplers (2026-12-12): decide left out of each field list. (name, file, old, new)
 SAMPLER_MUTANTS = [
     ("brownout_sag keeps no decide", "brownout_sag.py", '"elf_sha256", "bus_on", "decide")', '"elf_sha256", "bus_on")'),
-    ("interlock_bench keeps no decide", "interlock_bench.py", '"reset_reason",\n               "decide")',
-     '"reset_reason")'),
+    # re-anchored 2026-12-17: 623ad2e4 (2026-12-16) added "hold" after "decide", so the old edit matched 0 times
+    ("interlock_bench keeps no decide", "interlock_bench.py",
+     '               "decide",   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)\n', ""),
     ("q29_wrong_timing keeps no decide", "q29_wrong_timing.py", '"would_tx",\n               "decide")', '"would_tx")'),
-    ("x2_jam_cases keeps no decide", "x2_jam_cases.py", '"reset_reason",\n                "decide")',
-     '"reset_reason")'),
+    # re-anchored 2026-12-17: err_n, err_age_ms and err_burst follow "decide" in EXTRA_FIELDS now
+    ("x2_jam_cases keeps no decide", "x2_jam_cases.py",
+     '                "decide",   # 2026-12-12: for decide_ceiling.py collect (ruling (c): run-wide)\n', ""),
 ]
 
 

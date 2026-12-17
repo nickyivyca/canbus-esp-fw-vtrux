@@ -267,7 +267,10 @@ def b5_arm(line):
 
 
 B6_BENCH = ("not live at the start of the pulses", "abort already latched before the pulses",
-            "error frames between the arm and the pulses", "not armed: the reset before it was not shown")
+            "error frames between the arm and the pulses", "not armed: the reset before it was not shown",
+            # 2026-12-17, B6's second witness (gen-inhibit reviewer): an arm the PCAN could not witness
+            # (its clock fit outside the bounds, its record missing, its read loop dead) is VOID, not judged
+            "the PCAN witness's clock", "no PCAN witness record", "the PCAN witness's thread")
 B6_SHORT = "delivery was not one error frame per pulse"
 
 

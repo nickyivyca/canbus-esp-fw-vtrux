@@ -663,6 +663,19 @@ def test_suites(settings, shas):
     check("bench: B5_B8's jammer is the row the x2-jammer flasher writes",
           "row ea762c62044cb5c6" in jdesc and "variant jammer" in jdesc and "flash-jammer" in jdesc
           and "a89ece8c" not in jdesc, jdesc)
+    # B10's floods are the jammer's pulse train (gen-inhibit reviewer, 2026-12-17, after bench run 1fe2):
+    # B10 in man_jammer after B5_B8, baseline_b_jam.sh's B10 step, the jammer and the power named as B5_B8's
+    b10 = [(gg.name, c) for gg in bench.groups for c in gg.checks if c.id == "B10"]
+    jids = [c.id for gg in bench.groups if gg.name == "man_jammer" for c in gg.checks]
+    check("bench: B10 once, in man_jammer after B5_B8, baseline_b_jam.sh B10, its output declared",
+          len(b10) == 1 and b10[0][0] == "man_jammer" and "B10" in jids and "B5_B8" in jids
+          and jids.index("B10") > jids.index("B5_B8") and b10[0][1].argv[-1] == "B10"
+          and any(a.endswith("/baseline_b_jam.sh") for a in b10[0][1].argv)
+          and "B10_trip6_rearm_check.txt" in b10[0][1].outputs and b10[0][1].judge is not None,
+          [(g_, c.argv) for g_, c in b10])
+    check("bench: B10 names the jammer and the WiCAN's power as B5_B8 does",
+          b10 and jm and b10[0][1].env.get("GI_JAMMER") == jdesc and jdesc
+          and b10[0][1].env.get("GI_WICAN_POWER") == "{gi_wican_power}", b10 and b10[0][1].env)
     img = SG.Image("x2_jammer", "x2-jammer", {"row": "0123456789abcdef", "variant": "stop_a_only"},
                    "jammer:banner", board="x2")
     check("jammer_desc names the image's row and variant, not fixed ones",
