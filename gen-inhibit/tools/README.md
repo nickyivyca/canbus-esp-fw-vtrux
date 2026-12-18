@@ -21,8 +21,9 @@ offline replay against a real capture, and a live three-node virtual bus.
 
 ## Why 0x051 is a soft target
 
-Measured on `projects/vtrux/logs/generator-on-then-off.log` (6423 frames of
-0x051, one generator start and one stop) by
+Measured on `generator-on-then-off.log` (6423 frames of 0x051, one
+generator start and one stop; reverse-it's `projects/vtrux/logs/` until the
+CAN log move, then `../../CANLogs/VtruxLogs/`, same base name) by
 `../../notes/artifacts/gen-inhibit/gen_inhibit_timing.py`:
 
 | | finding |
