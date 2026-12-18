@@ -281,37 +281,35 @@ def test_charger_retries():
 
 # ---- the extractor ------------------------------------------------------------
 def test_pins_refuse():
-    """check_pins names a raw capture that does not match its pin, one with
-    no pin and one missing; extract() refuses on a mismatch before it
+    """check_pins names a raw capture with no pin and one missing, before
+    any is read; extract() refuses a raw capture that does not match its
+    pin, in the one read capture_filter makes of it (2026-12-18), before it
     parses anything. Can-fail: the extractor's pin_check."""
     with scratch_dir.run("sim-fidelity-test") as d:
         rel = REF.CAPTURES["megearevse2"][0][0]
         with open(os.path.join(d, rel), "wb") as f:
             f.write(b"one byte changed\n")
-        good = {rel: "0" * 64}
         pl = (None, d)                  # the old folder only
-        probs = REF.check_pins(["megearevse2"], pl, good)
-        assert len(probs) == 1 and "pinned" in probs[0], probs
         probs = REF.check_pins(["megearevse2"], pl, {})
         assert len(probs) == 1 and "no pin" in probs[0], probs
         probs = REF.check_pins(["rainychargedebug4"], pl,
                                {REF.CAPTURES["rainychargedebug4"][0][0]: "0" * 64})
         assert len(probs) == 1 and "missing" in probs[0], probs
-        h = REF.sha256_file(os.path.join(d, rel))
-        assert REF.check_pins(["megearevse2"], pl, {rel: h}) == []
+        assert REF.check_pins(["megearevse2"], pl, {rel: "0" * 64}) == [], \
+            "check_pins reads no capture; the filter's read checks the hash"
         # extract() refuses on the real pins (the file here is not the
         # capture) before it parses anything
         parsed = []
-        real = REF.frames_of
-        REF.frames_of = lambda *a: parsed.append(a) or ((), "")
+        real = REF.replay.detect_pt_bus_why
+        REF.replay.detect_pt_bus_why = lambda *a: parsed.append(a) or (2, "")
         try:
             try:
                 REF.extract(["megearevse2"], pl, 1)
                 refused = False
-            except REF.Refused as e:
-                refused = "pinned" in str(e)
+            except Exception as e:      # past the filter, the parse fails
+                refused = isinstance(e, REF.Refused) and "pinned" in str(e)
         finally:
-            REF.frames_of = real
+            REF.replay.detect_pt_bus_why = real
         assert refused and not parsed, (refused, parsed)
 
 
@@ -338,17 +336,17 @@ def test_pins_canlogs():
         assert REF.check_pins(["charge_M0_T59"], pl, {rel: h_new}) == [], \
             "in both places: the CANLogs copy is the one checked"
         seen = []
-        real, real_art = REF.subprocess.run, REF.paths.artifacts
-        REF.subprocess.run = lambda cmd, **k: seen.append(cmd)
-        REF.paths.artifacts = lambda: d     # needs no REVERSE_IT_DIR
+        real = REF.capture_filter.filter_captures
+        REF.capture_filter.filter_captures = \
+            lambda out, files, *a, **k: seen.append(list(files))
         try:
             try:
                 REF.frames_of("charge_M0_T59", pl, d)
             except Exception:
                 pass                    # nothing was filtered; only the call
         finally:
-            REF.subprocess.run, REF.paths.artifacts = real, real_art
-        assert seen and seen[0][3:] == [os.path.join(new, os.path.basename(rel))], seen
+            REF.capture_filter.filter_captures = real
+        assert seen and seen[0] == [os.path.join(new, os.path.basename(rel))], seen
         os.remove(os.path.join(new, os.path.basename(rel)))
         h_old = REF.sha256_file(os.path.join(old, rel))
         assert REF.check_pins(["charge_M0_T59"], pl, {rel: h_old}) == []
