@@ -4,15 +4,24 @@
 #
 # WHY. The shim suite checks which diag IDs are sent, never the 0x7F3 payload,
 # so "the shim's 0x7F3 output is unchanged" (reviewer, 2026-10-13, for e998385
-# "the name enters the build once") is not shown by the suite passing. This
-# copies each synced tree's shim to a scratch directory beside it, adds ONE
-# print to the copy where every frame the TWAI driver accepted is recorded,
+# "the name enters the build once") is not shown by the suite passing. For each
+# project folder named, this makes a copy of it, copies the copy's shim to a folder
+# beside it, adds ONE print where every frame the TWAI driver accepted is recorded,
 # builds and runs it, and prints the distinct 0x7F3 payloads with their counts.
-# The synced trees themselves are not touched; nothing is committed.
+# The project folders themselves are not touched; nothing is committed.
 #
-# Usage, from the repo root, after gi_host_run.sh --sync-only for each tree:
-#   RROOT=<remote reverse-it root> bash gen-inhibit/tools/bench/shim_7f3_probe.sh \
-#       gi_host_tester_d74777d gi_host_tester_e998385
+# Usage, from the repo root, one project folder per tree (a worktree's gen-inhibit/):
+#   RROOT=<reverse-it root> bash gen-inhibit/tools/bench/shim_7f3_probe.sh \
+#       ../gen-inhibit-tester-d74777d/gen-inhibit ../gen-inhibit-tester-e998385/gen-inhibit
+#
+# EACH COPY IS THE PROBE'S OWN (2026-12-17, gen-inhibit reviewer, on the user's order that
+# no harness or tool writes the home folder). Until then the probe took trees synced
+# under ~ by gi_host_run.sh --sync-only, and nothing removed them. Now, for each folder,
+# it makes an empty copy at <worktree>/scratch/gen-inhibit-host/7f3probe_<n>_<pid>
+# (host_copy), has gi_host_run.sh --sync-only fill it with GI_HOST_COPY naming it and FW
+# the folder, probes it, and removes it before the next one; the EXIT trap removes the
+# last one, pass or fail. GI_HOST_SYNC names the sync script (default gi_host_run.sh
+# beside this one), so a test can stand in for it.
 #
 # A tree whose copy prints no 0x7F3 at all is reported as such: the comparison
 # then shows nothing, and must not read as "unchanged".
@@ -28,10 +37,10 @@
 #
 # THE COPY BUILDS AS gi_host_run.sh --shim BUILDS THE SHIM (2026-11-17). Since 1a the
 # shim compiles against vtrux/wican, can_port and twai_port, which the sync puts in
-# ~/<tree>/shared/, so make gets WICANDIR there when the tree has it. The make target
-# builds the long-arm stimulus first (build_longarm.py), which needs REVERSE_IT_DIR on
-# the host and the pinned canre: RROOT is the reverse-it root on the host, as
-# gi_host_run.sh takes it, with no default (a leading ~/ is the host's $HOME), and
+# <copy>/shared/, so make gets WICANDIR there when the tree has it. The make target
+# builds the long-arm stimulus first (build_longarm.py), which needs REVERSE_IT_DIR in
+# the host command and the pinned canre: RROOT is the reverse-it root, as
+# gi_host_run.sh takes it, with no default (a leading ~/ is the home folder), and
 # canre_pin.py install runs first when the tree has it. The copy is cleaned before the
 # build, so a binary copied from the synced tree is never run in place of the probe's.
 #
@@ -40,34 +49,41 @@
 # export gi_host_run.sh copies with it, on the schema its own byte states. A schema no
 # DBC in the export states is refused (DECODE REFUSED), never decoded with a fallback.
 #
-# WHERE IT RUNS (host_target.sh, 2026-11-12, gen-inhibit reviewer): over ssh to REMOTE,
-# or, when REMOTE names this host (madhouse-debian, which cannot ssh to itself), here
-# without ssh. The first output line says which.
+# WHERE IT RUNS (host_target.sh, 2026-11-12, gen-inhibit reviewer): here, REMOTE naming
+# this host (the remote mode is retired, 2026-12-17). The first output line says so.
 #
 # Tests: test_host_target.py part 6 (the commands, with fakes) and test_shim_7f3_probe.py
-# (a real synced tree, built and run here).
+# (a real copy, built and run here).
 set -euo pipefail
 REMOTE="${REMOTE:-madhouse-debian}"
 PY="${PY:-python3.13}"
-RROOT="${RROOT:?set RROOT to the reverse-it root on the host (the shim build needs it)}"
-. "$(dirname "$0")/host_target.sh"
+RROOT="${RROOT:?set RROOT to the reverse-it root (the shim build needs it)}"
+HERE="$(cd "$(dirname "$0")" && pwd)"
+TOP="$(git -C "$HERE" rev-parse --show-toplevel)" || { echo "$HERE is in no git worktree" >&2; exit 2; }
+. "$HERE/host_target.sh"
 host_target || exit 2
 echo "$HOST_MODE"
-on_host "bash -s" < "$(dirname "$0")/host_identity.sh"   # host and compiler; stops here if missing
-for dest in "$@"; do
-  echo "=== $dest"
-  on_host "bash -s $(printf '%q %q %q' "$dest" "$PY" "$RROOT")" <<'EOS'
+trap 'rc=$?; host_copy_end; exit $rc' EXIT
+unset GI_HOST_COPY
+n=0
+for tree in "$@"; do
+  n=$((n + 1))
+  echo "=== $tree"
+  host_copy "$TOP" "7f3probe_${n}_$$" || exit 2
+  GI_HOST_COPY="$HOST_COPY" FW="$tree" REMOTE="$REMOTE" PY="$PY" bash "${GI_HOST_SYNC:-$HERE/gi_host_run.sh}" --sync-only >&2
+  [ "$n" -gt 1 ] || on_host "bash -s" < "$HERE/host_identity.sh"   # host and compiler; stops here if missing
+  on_host "bash -s $(printf '%q %q %q' "$HOST_COPY" "$PY" "$RROOT")" <<'EOS'
 set -euo pipefail
 dest="$1"
 py="$2"
 rroot="$3"
 case "$rroot" in "~/"*) rroot="$HOME/${rroot#"~/"}" ;; esac
 export REVERSE_IT_DIR="$rroot"
-src="$HOME/$dest/test/gen_inhibit_shim"
-probe="$HOME/$dest/test/gen_inhibit_shim_7f3probe"
+src="$dest/test/gen_inhibit_shim"
+probe="$dest/test/gen_inhibit_shim_7f3probe"
 # the tree's gi_diag: tools/bench/ in a copy of the project layout (port step 0d, 2026-10-26),
 # tools/gen_inhibit/bench/ in a copy synced before it
-gd="$HOME/$dest/tools/bench/gi_diag.py"; [ -e "$gd" ] || gd="$HOME/$dest/tools/gen_inhibit/bench/gi_diag.py"
+gd="$dest/tools/bench/gi_diag.py"; [ -e "$gd" ] || gd="$dest/tools/gen_inhibit/bench/gi_diag.py"
 rm -rf "$probe"
 cp -r "$src" "$probe"
 if [ -e "$probe/fake_twai.c" ]; then
@@ -87,16 +103,16 @@ grep -n "PROBE7F3" "$site" | head -2
 # a tree synced with the staged vtrux_pins (2026-12-04, batch 2026-12-03 group (b) item 3)
 # has canre shipped at canre/<the pin's commit>/ beside it, named by CANRE_DIR, and checks it;
 # an older tree installs canre there itself
-bench="$HOME/$dest/tools/bench"
+bench="$dest/tools/bench"
 if [ -e "$bench/vtrux_pins.json" ]; then
   commit=$("$py" -B -c 'import json, sys; print(json.load(open(sys.argv[1]))["canre"]["commit"])' "$bench/pins.json")
-  export CANRE_DIR="$HOME/$dest/canre/$commit"
+  export CANRE_DIR="$dest/canre/$commit"
   "$py" -B "$bench/canre_pin.py" check
 elif [ -e "$bench/canre_pin.py" ]; then
   "$py" -B "$bench/canre_pin.py" install
 fi
 mk=(make)
-[ ! -d "$HOME/$dest/shared/wican" ] || mk+=("WICANDIR=$HOME/$dest/shared/wican")
+[ ! -d "$dest/shared/wican" ] || mk+=("WICANDIR=$dest/shared/wican")
 cd "$probe"
 "${mk[@]}" -s clean >/dev/null
 "${mk[@]}" -s shim_test >/dev/null 2>&1 || "${mk[@]}" shim_test
@@ -106,4 +122,5 @@ grep -o "PROBE7F3 [0-9a-f]*" "$probe/stderr.txt" | sort | uniq -c | sort -rn || 
 echo "0x7F3 payloads decoded (gi_diag, by name):"
 grep -o "PROBE7F3 [0-9a-f]*" "$probe/stderr.txt" | sort -u | sed 's/^PROBE7F3 /7F3 /'   | "$py" -B "$gd" decode || echo "  DECODE REFUSED or failed (above)"
 EOS
+  host_copy_end
 done

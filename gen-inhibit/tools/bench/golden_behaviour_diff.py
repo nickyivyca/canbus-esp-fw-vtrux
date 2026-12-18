@@ -49,10 +49,13 @@ here and must be read as traces in their own right.
 
 Usage (on madhouse-debian, where the harness runs):
 
-    python3 golden_behaviour_diff.py ~/gi_host/test/gen_inhibit_host golden_pre_a1
+    python3 golden_behaviour_diff.py <worktree>/gen-inhibit/test/gen_inhibit_host golden_pre_a1
 
 expects that directory beside `golden/`, holding the pre-change goldens. Make
-it with `cp -r golden golden_pre_a1` BEFORE blessing anything.
+it with `cp -r golden golden_pre_a1` BEFORE blessing anything. (Until 2026-12-17 the
+example was ~/gi_host/test/gen_inhibit_host, the kept copy in the home folder; no
+harness writes the home folder now, and a gi_host_run.sh copy is gone when its run ends.
+A blessing run brings its goldens back to the worktree, so the diff runs there.)
 """
 
 import os

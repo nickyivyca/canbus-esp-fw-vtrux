@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Test gi_host_run.sh's sync list: what it copies to ~/gi_host must be enough to run.
+"""Test gi_host_run.sh's sync list: what it copies to the run's copy must be enough to run.
 
-~/gi_host has no git, so a file outside the list is simply not there, and a tool that
+The copy (~/gi_host until 2026-12-17; since then the run's own, under the worktree's
+scratch/gen-inhibit-host/) has no git, so a file outside the list is simply not there, and a tool that
 imports it fails on the remote, or runs on a stale copy left by hand. project_dir.py was
 outside it until 2026-10-26, so from_capture.py and replay_stimulus_delta.py could not
 run there and its replay files went stale.

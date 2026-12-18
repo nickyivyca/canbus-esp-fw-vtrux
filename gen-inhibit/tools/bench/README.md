@@ -35,8 +35,16 @@ below that names `runs/...` names a file there.
   layout is not the same in every DBC (reviewer, 2026-10-25, reading Q8). A
   live run records `gi_diag.run_identity()` (the harness commit and the DBC's commit,
   schema and hash) and is refused if the working tree's DBC is not HEAD's; a re-judge
-  holds the record's pages to it. A copy with no git (`~/gi_host`, B15host's
-  `~/gi_bench_<commit>`) gets `gi_diag`'s `diag_schemas/` export beside it.
+  holds the record's pages to it. A copy with no git (a `gi_host_run.sh` run copy,
+  B15host's copy's `b15host/`) gets `gi_diag`'s `diag_schemas/` export beside it.
+- **No home-folder writes** (gen-inhibit reviewer, 2026-12-17, on the user's order). No
+  tool here writes the home folder. A host run's copy (`baseline_host_run.sh`, its
+  `--b15host`, `gi_host_run.sh`, the two shim probes) is the run's own, made empty at
+  `<worktree>/scratch/gen-inhibit-host/<kind>_<...>_<pid>` by `host_target.sh`'s
+  `host_copy` and removed by its `host_copy_end` when the run ends, pass, fail or refusal.
+  Until then they were `~/gi_host`, `~/gi_baseline_<commit>` and `~/gi_bench_<commit>`, kept
+  and never removed: the reviewer found 211 such items, about 6 GB, and removed them. The
+  remote mode (ssh to another host) is retired with it: every settings file named this host.
 - **Run records never land in the repo.** A tool's default output folder is SeaDrive's
   `runs/`; `GI_RUNS_DIR` (and the runners' `GI_OUT`) still point a run elsewhere.
 - The shell runners (`baseline_*.sh`, `b6_*.sh`, `x2_release_identify.sh`) change to
@@ -47,7 +55,7 @@ below that names `runs/...` names a file there.
 - **The project layout** (port step 0d, 2026-10-26). Since then gen-inhibit's tree is
   under `gen-inhibit/`: the WiCAN tree, the IDF build root, in `firmware/`, the tooling
   flat in `tools/` (this folder is `tools/bench/`), the tests in `test/`.
-  `gi_paths.project_root()` is `gen-inhibit/` (a copy with no git, such as `~/gi_host`,
+  `gi_paths.project_root()` is `gen-inhibit/` (a copy with no git, such as a `gi_host_run.sh` run copy,
   has the same layout), `gi_paths.firmware_root()` its `firmware/` (`main/`, the build
   folders, `vtrux_checks.json`), and `gi_paths.repo_root()` the repo root above it: the
   worktree's `scratch/`, and what git's repo-relative paths, such as `gen-inhibit/diag/`,
@@ -101,7 +109,7 @@ below that names `runs/...` names a file there.
   gen-inhibit's layout and names on it. The owner file is the shared helper's (pid, start
   time, host, platform). In a git worktree `gi_paths` takes the helper only through
   `gi_core_pin.py` (the R23 check of `../shared-<tag>/`), never a staged copy. In a copy
-  with no git (`~/gi_host` from `gi_host_run.sh`, `~/gi_baseline_<commit>` from
+  with no git (a run copy from `gi_host_run.sh` or
   `baseline_host_run.sh`) it loads only the staged `gi_scratch_core.py` beside it, and only
   once its sha256 is the one its record `gi_scratch_core.json` gives; `gi_paths.py
   --stage-scratch DEST [--at COMMIT]` stages both, and those two scripts run it (the

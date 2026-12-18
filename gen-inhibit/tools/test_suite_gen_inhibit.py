@@ -2451,40 +2451,44 @@ def test_lock_source(settings):
           and ev_.get("reason") == "no placement setting", (res, ev_))
 
 
-FAKE_SSH = r"""#!/usr/bin/env bash
-# The host-group test's ssh: logs the host and the command; runs a copy (tar xf) here
-# with HOME set to the fake host's home, and answers anything else as a passing check.
-o=""
-while [ "${1#-}" != "$1" ]; do o="$o $1"; [ "$1" = "-o" ] && { o="$o $2"; shift; }; shift; done
-printf 'OPTS%s\n' "$o" >> "$SSH_LOG.opts"
-printf 'HOST %s CMD %s\n' "$1" "$2" >> "$SSH_LOG"
-case "$2" in
-  *"tar xf"*) h=$FAKE_HOME; command -v cygpath > /dev/null && h=$(cygpath -u "$h")   # a POSIX home, as the host has
-              HOME="$h" bash -c "$2" ;;
-  *) echo "pages seen: fake"; echo "all emitted diag frames decode against the DBC"; echo "exit 0" ;;
-esac
-"""
-
-# The local mode's shell (host_target.sh's HOST_BASH; $1 is -c, $2 the command): logs the
-# command and its folder as FAKE_SSH logs the host, runs a copy for real, and answers
-# anything else as a passing check. The log's path is written in, since the local mode
-# runs the shell with only HOME, USER, LOGNAME, PATH and LANG.
+# The host half's shell (host_target.sh's HOST_BASH; $1 is -c, $2 the command): logs the
+# command and its folder, and keeps the host script ("bash -s") and the sha256 of every
+# file in the copy's b15host/. The copy's tar runs for real, unless the mode file says
+# "tarfail"; the host script is answered as a check that exits with the mode file's number.
+# The paths are written in (@LOG@, @MODE@), since the shell gets only HOME, USER, LOGNAME,
+# PATH, LANG and PYTHONUSERBASE.
 FAKE_SHELL = r"""#!/usr/bin/env bash
-printf 'LOCAL %%s CMD %%s\n' "$PWD" "$2" >> %s
+log=@LOG@
+mode=$(cat @MODE@)
+printf 'LOCAL %s CMD %s\n' "$PWD" "$2" >> "$log"
 case "$2" in
-  *"tar xf"*) bash -c "$2" ;;
-  *) echo "pages seen: fake"; echo "all emitted diag frames decode against the DBC"; echo "exit 0" ;;
+  *"tar xf"*) [ "$mode" != tarfail ] || { cat > /dev/null; exit 3; }; bash -c "$2" ;;
+  "bash -s") cat > "$log.script"; (cd b15host && sha256sum *.py *.json && ls -d diag_schemas) > "$log.b15" 2>&1
+             echo "pages seen: fake"; echo "all emitted diag frames decode against the DBC"; echo "exit $mode" ;;
+  *) echo "unexpected command"; exit 9 ;;
 esac
 """
 
 
 def test_host_group(settings, emu):
     """H and B15host run this clone's harness (host-run commit, 2026-10-22): H the repo's
-    baseline_host_run.sh with RROOT from gi_host_root; B15host copies its files to the
-    host and runs them there, under a fake ssh; a copy that fails stops the check.
-    Since 2026-11-12 B15host goes through host_target.sh: over ssh with BatchMode, and
-    when gi_host_ssh names this host, here without ssh (a fake shell), the same commands
-    from $HOME; its output file's first line says which, and its judge keeps it."""
+    baseline_host_run.sh with RROOT from gi_host_root, and since 2026-12-17 B15host the
+    same script with --b15host, each with GI_OUT, FW, REMOTE and RROOT from the settings.
+    B15host is run as the core fills it, with HOME a fresh empty folder and a fake shell
+    as host_target.sh's HOST_BASH (the local mode; the remote mode is retired):
+      - a pass: two commands, the copy's tar and the host script, both from the run's
+        copy, which is <worktree>/scratch/gen-inhibit-host/b15host_<commit>_<pid>; the
+        copy's b15host/ holds this clone's check, decoder and pins, byte for byte, and
+        the export, which stays in the run folder; the host script builds the commit's
+        host_runner and scenarios in the copy and runs the check from gi_host_root over
+        them; the file's first line says local mode, and the judge passes and keeps it;
+      - a check that fails (exit 1 in the file): the judge fails;
+      - a copy that fails (its tar exits 3): the check exits non-zero and the host
+        script never runs;
+      - gi_host_ssh another host, or not a host name: refused (exit 2), nothing run.
+    After each, the commit's copy and stage are gone, and HOME is still empty (no
+    home-folder writes; user, 2026-12-17)."""
+    import site
     import subprocess
     host = {c.id: c for g in emu.groups if g.name == "host" for c in g.checks}
     h, b = host.get("H"), host.get("B15host")
@@ -2496,146 +2500,115 @@ def test_host_group(settings, emu):
     check("H passes gi_host_root as RROOT", h.env.get("RROOT") == "{gi_host_root}", h.env)
     raw = json.dumps([c.argv for c in host.values()])
     check("no host check names the SeaDrive harness", "notes/artifacts/gen-inhibit" not in raw, raw[:300])
+    C = settings["gi_commit"]
+    check("B15host runs the repo's baseline_host_run.sh --b15host <commit> from the reverse-it root",
+          b.argv == ["{bash}", SG.HARNESS + "/baseline_host_run.sh", "--b15host", C] and b.cwd == "{reverse_it}",
+          (b.argv, b.cwd))
+    check("B15host gets GI_OUT, FW, REMOTE and RROOT from the settings, as H does",
+          b.env == {"GI_OUT": "{outdir}", "FW": "{gi_fw}", "REMOTE": "{gi_host_ssh}", "RROOT": "{gi_host_root}"},
+          b.env)
 
     d = os.path.join(BASE, "hostgroup")
-    fbin, fhome, out = (os.path.join(d, x) for x in ("bin", "home", "out"))
-    for p in (fbin, fhome, out):
-        os.makedirs(p)
-    with open(os.path.join(fbin, "ssh"), "w", newline="\n") as f:
-        f.write(FAKE_SSH)
-    os.chmod(os.path.join(fbin, "ssh"), 0o755)      # Linux needs it; Git Bash goes by the #! line
-
-    def run_b15(gi_tools, tag, host=None, home=None, outdir=None):
-        """B15host's argv and env, filled as the core fills them; host replaces gi_host_ssh,
-        and home, when given, is $HOME (the local mode's) with the fake shell as HOST_BASH."""
-        log = os.path.join(d, "ssh_%s.log" % tag)
-        ctx = {k: v for k, v in settings.items() if isinstance(v, str)}
-        ctx.update(gi_tools=gi_tools.replace("\\", "/"), outdir=(outdir or out).replace("\\", "/"), run_dir="R",
-                   run_id="I", suite="S", check_id="B15host", group="host", jobs="1")
-        if host:
-            ctx["gi_host_ssh"] = host
-        argv = [fmt(a, ctx) for a in b.argv]
-        e = {k: v for k, v in os.environ.items() if k not in ("REMOTE", "HOST_BASH", "HOST_SSH_BATCH")}
-        e.update({k: fmt(v, ctx) for k, v in b.env.items()})
-        e.update(PATH=fbin + os.pathsep + os.environ.get("PATH", ""), SSH_LOG=log, FAKE_HOME=fhome)
-        if home:
-            shell = os.path.join(d, "fakeshell_%s" % tag)
-            with open(shell, "w", newline="\n") as f:
-                f.write(FAKE_SHELL % shlex.quote(log))
-            os.chmod(shell, 0o755)
-            # the run folder's gi_diag export runs here too: keep this user's site-packages
-            import site
-            e.update(HOME=home, HOST_BASH=shell, PYTHONUSERBASE=site.getuserbase())
-        r = subprocess.run(argv, capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL, timeout=120)
-        lines = open(log, encoding="utf-8").read().splitlines() if os.path.exists(log) else []
-        return r.returncode, lines, r.stdout + r.stderr
-
-    rc, lines, txt = run_b15(HERE, "good")
-    res = os.path.join(out, "B15_diag_decode_check_host_e3d9437.txt")
-    txt += open(res, encoding="utf-8", errors="replace").read() if os.path.exists(res) else ""   # the check's own output
-    dest = os.path.join(fhome, "gi_bench_e3d9437")
-    same = all(os.path.isfile(os.path.join(dest, f)) and
-               open(os.path.join(dest, f), "rb").read() == open(os.path.join(HERE, "bench", f), "rb").read()
-               for f in SG.B15_FILES)
-    check("B15host copies %s from bench/ to the host's ~/gi_bench_<commit>" % ", ".join(SG.B15_FILES),
-          rc == 0 and same, (rc, txt[-300:], os.listdir(dest) if os.path.isdir(dest) else None))
-    # the copy is enough on its own, with no git: gi_diag finds the export beside it, and
-    # reads the schema set, its identity and the interposer DBC from it (toolkit item 10)
-    p = subprocess.run([sys.executable, "-B", "-c",
-                        "import gi_diag; s = gi_diag.schemas_for(); i = gi_diag.interposer_dbc(); "
-                        "print('schemas', sorted(s.entries), s.source.split()[0], bool(s.identity), len(i.messages))"],
-                       cwd=dest if os.path.isdir(dest) else d, capture_output=True, text=True, timeout=120,
-                       env=dict(os.environ, PYTHONPATH=""))
-    check("the copy holds gi_diag, its pins and the export: schemas, identity and interposer DBC from the export",
-          p.returncode == 0 and p.stdout.startswith("schemas ") and " export True " in p.stdout,
-          (p.stdout + p.stderr)[-300:])
-    check("the export stays in the run folder (B15host_export/diag_schemas/manifest.json)",
-          os.path.isfile(os.path.join(out, "B15host_export", "diag_schemas", "manifest.json")))
-    run = [l for l in lines if "tar xf" not in l]
-    want = ('HOST hosttest CMD cd ~/rt && REVERSE_IT_DIR="$PWD" python3 -B ~/gi_bench_e3d9437/diag_decode_check.py '
-            '~/gi_baseline_e3d9437/test/gen_inhibit_host 2>&1; echo "exit $?"')
-    check("B15host runs the copied check on gi_host_ssh, from gi_host_root, with REVERSE_IT_DIR set there",
-          run == [want], run)
-    check("both of B15host's ssh calls go to gi_host_ssh",
-          len(lines) == 2 and all(l.startswith("HOST hosttest CMD ") for l in lines), lines)
-    check("B15host's output file holds the host's answer",
-          os.path.exists(res) and "exit 0" in open(res, encoding="utf-8").read(), txt[-300:])
+    os.makedirs(d)
+    top = subprocess.run(["git", "-C", settings["gi_fw"], "rev-parse", "--show-toplevel"], capture_output=True,
+                         text=True, check=True).stdout.strip()
+    hosts_dir = os.path.join(top, "scratch", "gen-inhibit-host")
+    stage_dir = os.path.join(top, "scratch", "baseline-host-stage")
     me = subprocess.run(["hostname"], capture_output=True, text=True).stdout.strip()
-    first = open(res, encoding="utf-8").read().splitlines()[:1] if os.path.exists(res) else []
-    check("B15host remote: its output file's first line says remote, ssh, gi_host_ssh and this host",
-          first == ["# remote: ssh hosttest, from %s" % me], first)
-    opts = open(os.path.join(d, "ssh_good.log.opts"), encoding="utf-8").read().splitlines() \
-        if os.path.exists(os.path.join(d, "ssh_good.log.opts")) else []
-    check("B15host remote: both ssh calls carry -o BatchMode=yes, as before",
-          opts == ["OPTS -o BatchMode=yes"] * 2, opts)
-    jr = SG.SJ.judge_one("B15host", out)
-    check("B15host remote: its judge passes and keeps host_mode remote, the line at the end of its detail",
-          [r["verdict"] for r in jr] == ["PASS"] and jr[0]["figures"].get("host_mode", {}).get("value") == "remote"
-          and jr[0]["detail"].endswith("; remote: ssh hosttest, from %s" % me), jr)
 
-    # The local mode: gi_host_ssh names this host. The same two commands, to the fake
-    # shell from $HOME (a fake home), never to ssh; the copy lands in that home.
-    lhome, lout = os.path.join(d, "lhome"), os.path.join(d, "lout")
-    for p in (lhome, lout):
-        os.makedirs(p)
-    rc_l, lines_l, txt_l = run_b15(HERE, "local", host=me, home=lhome, outdir=lout)
-    res_l = os.path.join(lout, "B15_diag_decode_check_host_e3d9437.txt")
-    txt_l += open(res_l, encoding="utf-8", errors="replace").read() if os.path.exists(res_l) else ""
-    ssh_l = os.path.exists(os.path.join(d, "ssh_local.log.opts"))
-    check("B15host local: exit 0, ssh never called, both commands to the local shell",
-          rc_l == 0 and not ssh_l and len(lines_l) == 2 and all(l.startswith("LOCAL ") for l in lines_l),
-          (rc_l, ssh_l, lines_l, txt_l[-300:]))
-    check("B15host local: the same commands as over ssh, in the same order",
-          [l.split(" CMD ", 1)[1] for l in lines_l] == [l.split(" CMD ", 1)[1] for l in lines], (lines_l, lines))
-    check("B15host local: each runs from $HOME",
-          [l.split(" CMD ", 1)[0] for l in lines_l] == ["LOCAL " + lhome] * 2, lines_l)
-    ldest = os.path.join(lhome, "gi_bench_e3d9437")
-    check("B15host local: the copy lands in $HOME/gi_bench_<commit>, the same files",
-          all(os.path.isfile(os.path.join(ldest, f)) and
-              open(os.path.join(ldest, f), "rb").read() == open(os.path.join(HERE, "bench", f), "rb").read()
-              for f in SG.B15_FILES), os.listdir(ldest) if os.path.isdir(ldest) else None)
-    first_l = open(res_l, encoding="utf-8").read().splitlines()[:1] if os.path.exists(res_l) else []
+    def ours():
+        """This commit's B15host copies and stages in the worktree's scratch/ now."""
+        return sorted(os.path.join(p, n) for p in (hosts_dir, stage_dir) if os.path.isdir(p)
+                      for n in os.listdir(p) if n.startswith(("b15host_%s_" % C, "%s_" % C)))
+
+    def run_b15(tag, host, mode="0"):
+        """B15host as the core fills it, gi_host_ssh host, HOME a fresh empty folder, the fake
+        shell (mode: "tarfail", or the check's exit): (rc, [(folder, command)], output, home,
+        run folder, log)."""
+        t = os.path.join(d, tag)
+        home, out = os.path.join(t, "home"), os.path.join(t, "out")
+        for p in (home, out):
+            os.makedirs(p)
+        log, modef, shell = (os.path.join(t, x) for x in ("shell.log", "mode", "fakeshell"))
+        with open(modef, "w") as f:
+            f.write(mode)
+        with open(shell, "w", newline="\n") as f:
+            f.write(FAKE_SHELL.replace("@LOG@", shlex.quote(log)).replace("@MODE@", shlex.quote(modef)))
+        os.chmod(shell, 0o755)
+        ctx = {k: v for k, v in settings.items() if isinstance(v, str)}
+        ctx.update(outdir=out, run_dir="R", run_id="I", suite="S", check_id="B15host", group="host", jobs="1",
+                   gi_host_ssh=host)
+        argv = [fmt(a, ctx) for a in b.argv]
+        e = {k: v for k, v in os.environ.items() if k not in ("REMOTE", "HOST_BASH", "GI_HOST_COPY")}
+        e.update({k: fmt(v, ctx) for k, v in b.env.items()})
+        # the run folder's gi_diag export runs here too: keep this user's packages (cantools)
+        e.update(HOME=home, HOST_BASH=shell, PYTHONUSERBASE=site.getuserbase())
+        r = subprocess.run(argv, capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL, timeout=300,
+                           cwd=fmt(b.cwd, ctx) if os.path.isdir(fmt(b.cwd, ctx)) else None)
+        lines = open(log, encoding="utf-8").read().splitlines() if os.path.exists(log) else []
+        calls = [tuple(l[len("LOCAL "):].split(" CMD ", 1)) for l in lines if l.startswith("LOCAL ")]
+        return r.returncode, calls, r.stdout + r.stderr, home, out, log
+
+    def after(label, home):
+        # this commit's only: other runs (a parallel test) may use the folders at the same time
+        check("%s: afterwards this commit's copy and stage are gone" % label, ours() == [], ours())
+        check("%s: HOME, a fresh empty folder, is still empty" % label,
+              os.path.isdir(home) and os.listdir(home) == [], os.listdir(home) if os.path.isdir(home) else None)
+
+    before = ours()
+    check("no B15host copy of this commit is in scratch/ before the runs", before == [], before)
+    rc, calls, txt, home, out, log = run_b15("pass", me)
+    res = os.path.join(out, "B15_diag_decode_check_host_%s.txt" % C)
+    folders = sorted(set(f for f, _ in calls))
+    copy = folders[0] if len(folders) == 1 else None
+    check("B15host pass: exit 0, two commands, the copy's tar and the host script",
+          rc == 0 and len(calls) == 2 and calls[0][1].startswith("tar xf - -C ") and calls[1][1] == "bash -s",
+          (rc, calls, txt[-300:]))
+    check("B15host pass: both run from the run's copy, <worktree>/scratch/gen-inhibit-host/b15host_<commit>_<pid>",
+          copy is not None and os.path.dirname(copy) == hosts_dir
+          and re.fullmatch(r"b15host_%s_\d+" % C, os.path.basename(copy)) is not None
+          and calls[0][1] == "tar xf - -C " + shlex.quote(copy), (folders, calls[:1]))
+    b15 = open(log + ".b15").read().splitlines() if os.path.exists(log + ".b15") else []
+    shas = {l.split()[1]: l.split()[0] for l in b15 if len(l.split()) == 2}
+    want = {f: hashlib.sha256(open(os.path.join(HERE, "bench", f), "rb").read()).hexdigest()
+            for f in ("diag_decode_check.py", "gi_diag.py", "pins.json")}
+    check("B15host pass: the copy's b15host/ holds this clone's check, decoder and pins, byte for byte, and the export",
+          shas == want and b15[-1:] == ["diag_schemas"], b15)
+    check("B15host pass: the export stays in the run folder (B15host_export/diag_schemas/manifest.json)",
+          os.path.isfile(os.path.join(out, "B15host_export", "diag_schemas", "manifest.json")))
+    script = open(log + ".script", encoding="utf-8").read() if os.path.exists(log + ".script") else ""
+    cq = shlex.quote(copy or "?")
+    check("B15host pass: the host script builds the commit's host_runner and scenarios in the copy",
+          "cd %s/test/gen_inhibit_host" % cq in script and "make -s host_runner" in script
+          and "make_scenarios.py" in script, script[:400])
+    check("B15host pass: it runs the copy's check from gi_host_root, REVERSE_IT_DIR there, over the copy's host folder",
+          'cd "$HOME"/rt && REVERSE_IT_DIR="$PWD" python3.13 -B %s/b15host/diag_decode_check.py %s/test/gen_inhibit_host'
+          ' 2>&1; echo "exit $?"' % (cq, cq) in script, script[-400:])
     want_l = "# local mode: REMOTE=%s names this host, %s; the commands run here without ssh" % (me, me)
-    check("B15host local: its output file's first line says local mode and names this host",
-          first_l == [want_l], first_l)
-    jl = SG.SJ.judge_one("B15host", lout)
-    check("B15host local: its judge passes and keeps host_mode local, the line at the end of its detail",
+    first = open(res, encoding="utf-8").read().splitlines()[:1] if os.path.exists(res) else []
+    check("B15host pass: its output file's first line says local mode and names this host", first == [want_l], first)
+    jl = SG.SJ.judge_one("B15host", out)
+    check("B15host pass: its judge passes and keeps host_mode local, the line at the end of its detail",
           [r["verdict"] for r in jl] == ["PASS"] and jl[0]["figures"].get("host_mode", {}).get("value") == "local"
           and jl[0]["detail"].endswith("; " + want_l[2:]), jl)
-    rc_x, lines_x, txt_x = run_b15(HERE, "badremote", host="a;b")
-    check("B15host: a gi_host_ssh that is not a host name is refused (exit 2) before anything runs",
-          rc_x == 2 and lines_x == [], (rc_x, lines_x, txt_x[-200:]))
+    after("B15host pass", home)
 
-    # A tree missing a file tar copies but neither file gi_diag's export reads (gi_diag.py,
-    # pins.json), so the export passes and only tar fails, after sending what it could:
-    # the host's tar xf takes that, so with no pipefail ssh's exit would hide the failure.
-    # A shared clone at HEAD, since the export reads the DBC's git history from the repo
-    # root above bench/; this folder's bench/ over its own, at the same place in the clone
-    # as here (gen-inhibit/tools/ since port step 0d).
-    top = subprocess.run(["git", "-C", HERE, "rev-parse", "--show-toplevel"], capture_output=True, text=True,
-                         check=True).stdout.strip()
-    head = subprocess.run(["git", "-C", top, "rev-parse", "HEAD"], capture_output=True, text=True,
-                          check=True).stdout.strip()
-    repo = os.path.join(d, "partial_repo")
-    subprocess.run(["git", "clone", "-q", "--shared", "--no-checkout", top, repo], check=True)
-    subprocess.run(["git", "-C", repo, "-c", "advice.detachedHead=false", "checkout", "-q", head], check=True)
-    # the export takes decode.py from the shared/bench pin's checkout ../shared-<tag>/ beside the
-    # clone (batch 2026-12-03 group (b) item 6), so the clone gets links to this worktree's
-    with open(os.path.join(repo, "gen-inhibit", "firmware", "shared_pins.json"), encoding="utf-8") as f:
-        for pin in json.load(f).values():
-            link = os.path.join(d, "shared-" + pin["tag"])
-            if not os.path.lexists(link):
-                os.symlink(os.path.join(os.path.dirname(top), "shared-" + pin["tag"]), link)
-    partial = os.path.join(repo, os.path.relpath(HERE, top))
-    shutil.rmtree(os.path.join(partial, "bench"))
-    shutil.copytree(os.path.join(HERE, "bench"), os.path.join(partial, "bench"),
-                    ignore=shutil.ignore_patterns("__pycache__"))
-    os.remove(os.path.join(partial, "bench", SG.B15_FILES[0]))
-    rc, lines, txt = run_b15(partial, "partial")
-    check("a file B15host cannot copy fails the check, and the check does not run",
-          rc != 0 and not [l for l in lines if "tar xf" not in l], (rc, lines, txt[-300:]))
-    check("in that case the export passed and the copy reached the host: it is tar that failed",
-          [l for l in lines if "tar xf" in l] != [], (rc, lines, txt[-300:]))
+    rc, calls, txt, home, out, log = run_b15("checkfail", me, "1")
+    jf = SG.SJ.judge_one("B15host", out)
+    check("B15host, the check failing: exit 0, the file written, and its judge fails",
+          rc == 0 and [r["verdict"] for r in jf] == ["FAIL"], (rc, jf, txt[-300:]))
+    after("B15host, the check failing", home)
+
+    rc, calls, txt, home, out, log = run_b15("tarfail", me, "tarfail")
+    check("B15host, the copy failing: exit non-zero, and the host script never runs",
+          rc != 0 and len(calls) == 1 and calls[0][1].startswith("tar xf - -C "), (rc, calls, txt[-300:]))
+    after("B15host, the copy failing", home)
+
+    for label, hostname in (("another host", "hosttest"), ("not a host name", "a;b")):
+        rc, calls, txt, home, out, log = run_b15("refused_%s" % hostname.replace(";", "_"), hostname)
+        check("B15host, gi_host_ssh %s: refused (exit 2) before anything runs" % label,
+              rc == 2 and calls == [], (rc, calls, txt[-200:]))
+        after("B15host, gi_host_ssh %s" % label, home)
 
 
 def test_example(bench, emu, settings):

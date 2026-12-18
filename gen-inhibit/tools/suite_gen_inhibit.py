@@ -106,10 +106,12 @@ Settings this suite reads, besides the core's (shared/bench/README.md):
                      tree its prod build verified (12.3 item 3). C2scan also needs IDF_PATH
                      and IDF_TOOLS_PATH in hosts.local.env: c_checks_run.py exports
                      ESP-IDF from them
-    gi_host_ssh      the ssh host part H and B15host run on (madhouse-debian, user, 2026-10-22);
-                     when it names the host the suite runs on, both run there without ssh
-                     (host_target.sh's local mode, 2026-11-12)
-    gi_host_root     the reverse-it root on that host (H's RROOT; a leading ~/ is that host's home)
+    gi_host_ssh      the host H and B15host run on (madhouse-debian, user, 2026-10-22): it
+                     must name the host the suite runs on, and both run there without ssh
+                     (host_target.sh's local mode, 2026-11-12); another host is refused,
+                     since the remote mode is retired (2026-12-17)
+    gi_host_root     the reverse-it root (H's and B15host's RROOT; a leading ~/ is the home
+                     folder, which they read and never write)
     gi_wican_power   how the WiCAN is powered, as read on the bench by a person (12 V on OBD
                      pin 16, USB plugged or not): every check gets it as GI_WICAN_POWER, and
                      the records carry it as given (2026-11-16: they said "USB unplugged"
@@ -262,12 +264,6 @@ HARNESS = "{gi_tools}/bench"
 
 def harness_dir(settings):
     return os.path.join(need(settings, "gi_tools"), "bench")
-# What B15host copies to gi_host_ssh, from this clone's bench/, to run there: the check,
-# gi_diag (the diag decoder it imports) and the pins gi_diag checks against. With them goes
-# gi_diag's export of the diag DBCs from git, made into the run folder first
-# (B15host_export/diag_schemas), since the host's copy has no git (toolkit item 10,
-# 2026-10-24; gi_paths and SeaDrive's DBC before).
-B15_FILES = ("diag_decode_check.py", "gi_diag.py", "pins.json")
 # The X2 jammer B5_B8 runs on (the x2_pin move, gen-inhibit reviewer's order, 2026-11-16, after
 # B5-B8 passed on it but for B7, VERIFICATION.md 12.4): the ESP-IDF port's archive row in
 # gi_paths.x2_test_images("jammer"), pinnable, written by x2_flash_custody.py's row route
@@ -1494,30 +1490,26 @@ def emulated(settings):
     commit = need(settings, "gi_commit")
     C = commit
     # H and B15host run this clone's harness (host-run commit, 2026-10-22), never the
-    # host's SeaDrive copy: H sends its remote half over ssh, and B15host copies its
-    # files to ~/gi_bench_<commit> first. The data they read is the host's reverse-it
-    # root (gi_host_root); gi_paths checks the DBCs there against this clone's pins.
-    # (a subshell, not braces, round both: the core reads braces as placeholders)
-    # Both reach the host through host_target.sh (2026-11-12, gen-inhibit reviewer): over
-    # ssh, or here without it when gi_host_ssh names this host (madhouse-debian cannot ssh
-    # to itself). H's record is host_run.log's first line; B15host's is its output file's
-    # first line, the same "# local mode: ..." or "# remote: ...", and their judges keep it.
-    py = " ".join('"%s"' % x.replace("\\", "/") for x in _py(settings))      # bash: no backslashes
-    host_half = (". \"%s/host_target.sh\" && host_target || exit 2; HOST_SSH_BATCH=1; "
-                 "set -o pipefail; (echo \"# $HOST_MODE\"; %s \"%s/gi_diag.py\" export \"{outdir}/B15host_export/diag_schemas\" && "
-                 "tar cf - -C \"%s\" %s -C \"{outdir}/B15host_export\" diag_schemas | on_host "
-                 "'rm -rf ~/gi_bench_%s && mkdir -p ~/gi_bench_%s && tar xf - -C ~/gi_bench_%s' && "
-                 "on_host 'cd {gi_host_root} && REVERSE_IT_DIR=\"$PWD\" python3 -B "
-                 "~/gi_bench_%s/diag_decode_check.py ~/gi_baseline_%s/test/gen_inhibit_host 2>&1; echo \"exit $?\"') "
-                 "> \"{outdir}/B15_diag_decode_check_host_%s.txt\" 2>&1"
-                 % (HARNESS, py, HARNESS, HARNESS, " ".join(B15_FILES), C, C, C, C, C, C))
+    # host's SeaDrive copy, from a git archive of the commit. The data they read is the
+    # reverse-it root gi_host_root names; gi_paths checks the DBCs there against this
+    # clone's pins. Both run here through host_target.sh, gi_host_ssh naming this host
+    # (the local mode, 2026-11-12; the remote mode retired 2026-12-17). H's record is
+    # host_run.log's first line, B15host's its output file's first line, "# local mode:
+    # ...", and their judges keep it.
+    # NO HOME-FOLDER COPIES (2026-12-17, gen-inhibit reviewer, on the user's order). Each
+    # makes its own copy of the commit in gi_fw's worktree's scratch/gen-inhibit-host/ and
+    # removes it when it ends, pass or fail. Until then H's copy was ~/gi_baseline_<commit>,
+    # B15host copied its files to ~/gi_bench_<commit> and read H's copy, and nothing removed
+    # either. So B15host is baseline_host_run.sh --b15host: H's staging, its own copy.
     groups = [
         Group("host", checks=[
             Check(id="H", argv=["{bash}", "%s/baseline_host_run.sh" % HARNESS, C], cwd="{reverse_it}",
                   env={"GI_OUT": "{outdir}", "FW": "{gi_fw}", "REMOTE": "{gi_host_ssh}", "RROOT": "{gi_host_root}"},
                   timeout_s=7200, outputs=["host_run.log"], judge=judged("H")),
-            Check(id="B15host", argv=["{bash}", "-c", host_half], cwd="{reverse_it}", timeout_s=900,
-                  env={"REMOTE": "{gi_host_ssh}"}, outputs=["B15_diag_decode_check_host_%s.txt" % C], judge=judged("B15host")),
+            Check(id="B15host", argv=["{bash}", "%s/baseline_host_run.sh" % HARNESS, "--b15host", C],
+                  cwd="{reverse_it}", timeout_s=900,
+                  env={"GI_OUT": "{outdir}", "FW": "{gi_fw}", "REMOTE": "{gi_host_ssh}", "RROOT": "{gi_host_root}"},
+                  outputs=["B15_diag_decode_check_host_%s.txt" % C], judge=judged("B15host")),
         ]),
         Group("build_checks", checks=[
             # c_checks_run.py exports ESP-IDF itself from IDF_PATH and IDF_TOOLS_PATH (the

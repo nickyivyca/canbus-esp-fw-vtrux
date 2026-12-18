@@ -80,7 +80,7 @@ def part1():
     saved = DH.PROJECT
     DH.PROJECT = fake
     try:
-        check("1 a project folder with shared/diag (the ~/gi_host copy) is taken first",
+        check("1 a project folder with shared/diag (a gi_host_run.sh run copy) is taken first",
               DH.diag_dir() == os.path.join(fake, "shared", "diag"), DH.diag_dir())
     finally:
         DH.PROJECT = saved

@@ -12,10 +12,14 @@ field at the wrong offset, a width that truncates, or a VAL_ table that has
 drifted from the enum shows up as a wrong value rather than as nothing.
 
 It is the first piece of review E3 ("decode emitted diag frames with
-cantools"). Run on madhouse-debian, where the host suite builds:
+cantools"). Run on madhouse-debian, where the host suite builds, over a host
+suite folder whose host_runner and scenarios are built:
 
-  python3.13 gen-inhibit/tools/bench/diag_decode_check.py \\
-      ~/gi_host/test/gen_inhibit_host
+  python3.13 gen-inhibit/tools/bench/diag_decode_check.py <copy>/test/gen_inhibit_host
+
+The folder has no default (2026-12-17): it was ~/gi_host/test/gen_inhibit_host,
+the kept copy in the home folder, which no harness writes now. The emulated suite's
+B15host runs it over its own copy (baseline_host_run.sh --b15host).
 """
 
 import os
@@ -83,8 +87,10 @@ def diag_frames(trace):
 
 
 def main():
-    host_dir = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
-        "~/gi_host/test/gen_inhibit_host")
+    if len(sys.argv) != 2:
+        print("usage: diag_decode_check.py <host suite folder, with host_runner and scenarios/ built>")
+        return 2
+    host_dir = sys.argv[1]
     schemas = gi_diag.schemas_for()
     ident = schemas.identity or gi_diag.run_identity(schemas=schemas)
     db = schemas.get(ident["dbc_version"]).db

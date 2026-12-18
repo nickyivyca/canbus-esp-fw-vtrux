@@ -77,10 +77,13 @@ the DBCs and for the captures. `from_capture.py`'s parser, `canre`, is not the
 project folder's since the canre-pin step (2026-10-26): it is the public repo's, at
 the commit `gen-inhibit/tools/bench/pins.json` pins, installed once per worktree
 with `python3.13 -B gen-inhibit/tools/bench/canre_pin.py install`, and `canre_pin.py`
-refuses any other canre. In `~/gi_host`, which has no git, canre is the folder
-`gi_host_run.sh` installs on this side and ships to `~/gi_host/canre/<commit>/` (since
-2026-12-04): export `CANRE_DIR` as that folder before running these by hand there
-(`gi_host_run.sh --canre` checks it). Point them at the project folder with
+refuses any other canre. In a `gi_host_run.sh` run copy, which has no git, canre is the
+folder `gi_host_run.sh` installs in the worktree and ships to `<copy>/canre/<commit>/`
+(since 2026-12-04), and the script exports `CANRE_DIR` as that folder for the commands it
+runs there (`gi_host_run.sh --canre` checks it). The copy is the run's own, under the
+worktree's `scratch/gen-inhibit-host/`, and is removed when the run ends (2026-12-17; it
+was `~/gi_host`, kept between runs, until the user ruled that no harness writes the home
+folder), so nothing is run there by hand. Point them at the project folder with
 `--project-dir <reverse-it root>` or `$REVERSE_IT_DIR` (`project_dir.py`). There
 is **no default** (methodology, 2026-10-20; it replaced `--repo`,
 `$GEN_INHIBIT_REPO` and a home-folder default): with neither

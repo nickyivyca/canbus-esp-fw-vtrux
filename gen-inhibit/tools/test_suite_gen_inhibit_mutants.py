@@ -360,21 +360,23 @@ MUTANTS = [
     # the host-run commit (2026-10-22): H and B15host run this clone's harness
     ("H runs the SeaDrive copy", 'argv=["{bash}", "%s/baseline_host_run.sh" % HARNESS, C]',
      'argv=["{bash}", "projects/vtrux/notes/artifacts/gen-inhibit/baseline_host_run.sh", C]'),
-    ("H gets no RROOT", ', "RROOT": "{gi_host_root}"}', '}'),
-    ("B15host copies no pins", 'B15_FILES = ("diag_decode_check.py", "gi_diag.py", "pins.json")',
-     'B15_FILES = ("diag_decode_check.py", "gi_diag.py")'),
-    ("B15host runs the check from another folder", '"~/gi_bench_%s/diag_decode_check.py', '"~/gi_bench_%.0s/diag_decode_check.py'),
-    ("B15host does not set REVERSE_IT_DIR", 'REVERSE_IT_DIR=\\"$PWD\\" python3 -B', 'python3 -B'),
-    ("B15host's copy failing is not seen", '"set -o pipefail; (echo', '"(echo'),
-    ("B15host runs the check after a failed copy", "tar xf - -C ~/gi_bench_%s' && \"", "tar xf - -C ~/gi_bench_%s'; \""),
-    # B15host through host_target.sh (2026-11-12): local mode, the record line, BatchMode
-    ("B15host: the copy still over ssh", 'diag_schemas | on_host "', 'diag_schemas | ssh -o BatchMode=yes {gi_host_ssh} "'),
-    ("B15host: the check still over ssh", '"on_host \'cd {gi_host_root}', '"ssh -o BatchMode=yes {gi_host_ssh} \'cd {gi_host_root}'),
-    ("B15host: no record line in its file", '(echo \\"# $HOST_MODE\\"; %s', '(%s'),
-    ("B15host: no BatchMode", 'host_target || exit 2; HOST_SSH_BATCH=1; ', 'host_target || exit 2; '),
-    ("B15host: REMOTE not given", 'env={"REMOTE": "{gi_host_ssh}"}, outputs=', 'outputs='),
-    ("B15host: a REMOTE that is no host name runs anyway", '. \\"%s/host_target.sh\\" && host_target || exit 2;',
-     '. \\"%s/host_target.sh\\" && host_target;'),
+    # its anchor ends at H's timeout since 2026-12-17: B15host has the same env
+    ("H gets no RROOT", ', "RROOT": "{gi_host_root}"},\n                  timeout_s=7200', '},\n                  timeout_s=7200'),
+    # B15host is baseline_host_run.sh --b15host since 2026-12-17 (no home-folder copies): its
+    # copy, the record line and the refusals are that script's, tested by test_baseline_host_run.py
+    ("B15host runs without --b15host (H's part)", '"%s/baseline_host_run.sh" % HARNESS, "--b15host", C]',
+     '"%s/baseline_host_run.sh" % HARNESS, C]'),
+    ("B15host runs another commit", '"%s/baseline_host_run.sh" % HARNESS, "--b15host", C]',
+     '"%s/baseline_host_run.sh" % HARNESS, "--b15host", "HEAD"]'),
+    ("B15host runs from another folder", '"--b15host", C],\n                  cwd="{reverse_it}"',
+     '"--b15host", C],\n                  cwd="{outdir}"'),
+    ("B15host: GI_OUT not given", 'env={"GI_OUT": "{outdir}", "FW": "{gi_fw}", "REMOTE": "{gi_host_ssh}", "RROOT": "{gi_host_root}"},\n                  outputs=',
+     'env={"FW": "{gi_fw}", "REMOTE": "{gi_host_ssh}", "RROOT": "{gi_host_root}"},\n                  outputs='),
+    ("B15host: FW not given", '"FW": "{gi_fw}", "REMOTE": "{gi_host_ssh}", "RROOT": "{gi_host_root}"},\n                  outputs=',
+     '"REMOTE": "{gi_host_ssh}", "RROOT": "{gi_host_root}"},\n                  outputs='),
+    ("B15host: REMOTE not given", '"REMOTE": "{gi_host_ssh}", "RROOT": "{gi_host_root}"},\n                  outputs=',
+     '"RROOT": "{gi_host_root}"},\n                  outputs='),
+    ("B15host: RROOT not given", '"RROOT": "{gi_host_root}"},\n                  outputs=', '},\n                  outputs='),
     # the X2's pinned images (user ruling 2026-11-10): the pin, x2_app first, the SLCAN verify
     ("the retired x2_images setting is accepted", 'if "x2_images" in settings:', 'if False:'),
     ("a setting names the pin file", 'pin = X2I.load(X2_PIN_FILE, need(settings, "x2_pin_dir"))',

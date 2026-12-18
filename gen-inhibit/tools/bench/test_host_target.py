@@ -1,53 +1,71 @@
 #!/usr/bin/env python3
-"""Test host_target.sh, the local mode of baseline_host_run.sh and gi_host_run.sh.
+"""Test host_target.sh, and the host runs of baseline_host_run.sh, gi_host_run.sh and the
+two shim probes through it.
 
-The gen-inhibit reviewer approved it on 2026-11-12: madhouse-debian, the bench host and
-both scripts' default REMOTE, cannot ssh to itself, so when REMOTE names this host the
-same commands run here without ssh, and the record says local mode and names the host,
-so a run here never reads as a remote one.
+The local mode (gen-inhibit reviewer, 2026-11-12): madhouse-debian cannot ssh to itself,
+so when REMOTE names this host the commands run here without ssh, and the record says
+local mode and names the host. The remote mode is retired, and every run's copy is its
+own, in the worktree's scratch/, removed when the run ends (2026-12-17, gen-inhibit
+reviewer, on the user's order that no harness or tool writes the home folder).
 
   1. host_target, sourced in a real bash: REMOTE as this host's name (as hostname gives
      it, upper-cased, short and full), localhost, 127.0.0.1, ::1 and this user@this host
-     are local; another user at this host, another host, and a name with this host's
-     name as its prefix are remote; an empty REMOTE and one with shell characters are
-     refused (exit 2). The record line says local mode, REMOTE and this host's name, or
-     ssh and REMOTE.
-  2. on_host, local: runs from $HOME, with an environment of only HOME, USER, LOGNAME,
-     PATH and LANG (a marker and REVERSE_IT_DIR exported here don't reach it), passes
-     stdin through and returns the command's exit status; a fake ssh first on PATH is
-     never called. Remote: the fake ssh is called with REMOTE and the command, and its
-     status comes back.
-  3. baseline_host_run.sh, run twice on an old commit (no gi_diag, quick): REMOTE
-     another host with the fake ssh, then REMOTE this host with HOST_BASH a fake shell.
-     Each records every command it is given, its stdin, its folder and its environment.
-     Both runs exit 0 and give the same commands in the same order, and the same remote
-     script on "bash -s"; the local run never calls ssh, runs each command from $HOME
-     without REVERSE_IT_DIR; host_run.log's first line and the script's first output
-     line say local mode and name this host, or remote and ssh.
-  4. gi_host_run.sh --sched, the same two ways (LOCAL_PY a fake for the gi_diag export
-     and wican_ref.py, the shared checkout a fake): the same commands, the sync's archive
-     the same, no ssh in local mode, and the first output line says which.
-  5. shim_wire_probe.sh, the same two ways (gen-inhibit reviewer, 2026-11-12, after
-     1-4), with a DEST holding a space and two scenarios: the same five commands (the
-     host identity, the probe source as cat's stdin, the build, each scenario), DEST
-     quoted, scp never called; each output file in GI_OUT, its first line the mode
-     line and its second the host identity; the first output line says which.
-  6. shim_7f3_probe.sh, the same two ways, two trees, one with a space: the host
-     identity, then each tree's probe with the tree, PY and RROOT (since 2026-11-17, one
-     with a space and a leading ~/) quoted; the first output line says which. Without
-     RROOT it is refused, naming it, before any command, both ways. What the probe does
-     on a real tree is test_shim_7f3_probe.py's.
-  Part 2 also checks HOST_SSH_BATCH (the suite's B15host): -o BatchMode=yes on ssh only
-  when it is set.
+     are local, and the record line says local mode, REMOTE and this host's name; another
+     user at this host, another host, and names with this host's name in them or a
+     prefix of it are refused (exit 2, naming the retired remote mode), and so are an
+     empty REMOTE and one with shell characters; a refusal sets nothing.
+  2. host_copy, host_copy_end and on_host:
+     - host_copy <worktree> <name> makes <worktree>/scratch/gen-inhibit-host/<name>
+       empty (a stale one replaced), owned (HOST_OWN 1), and HOST_CQ is it quoted as one
+       word (a worktree path with a space); host_copy_end removes it, a read-only file in
+       it too, and the parent folder once empty, and leaves a parent another copy uses;
+     - GI_HOST_COPY, an empty folder under a scratch/ folder, is used and not owned:
+       host_copy_end leaves it; one not empty, one missing and one under no scratch/
+       folder are refused (exit 2);
+     - in a script under set -e, host_copy_end from the EXIT trap leaves the exit
+       status as it was, even with the parent folder in use;
+     - on_host runs from the copy, with an environment of only HOME, USER, LOGNAME, PATH
+       and LANG, and PYTHONUSERBASE only when it is set (a marker and REVERSE_IT_DIR
+       exported here don't reach it), passes stdin through and returns the command's exit
+       status; before host_target passes, or with no copy, it is refused (exit 2).
+  3. baseline_host_run.sh on an old commit (no gi_diag, quick), HOST_BASH a fake shell
+     that records each command, its folder, stdin and environment, and HOME a fresh
+     empty folder: exit 0; the copy's tar, the host script on "bash -s" and the traces'
+     tar, each from the copy, <worktree>/scratch/gen-inhibit-host/baseline_<commit>_<pid>,
+     the tar into it by that path; no REVERSE_IT_DIR; the first output line and
+     host_run.log's first line say local mode and name this host. --b15host: the copy's
+     tar and the host script, from b15host_<commit>_<pid>, its output file's first line
+     the mode line. With the copy's tar failing: exit non-zero, nothing after it. With
+     REMOTE another host: exit 2, nothing run. After each run the copy is gone and HOME
+     is still empty.
+  4. gi_host_run.sh --sched, the same way (LOCAL_PY a fake for the gi_diag export and
+     wican_ref.py, the shared checkout a fake): the sync's tar into the copy,
+     gi_host_<pid>, the host identity, the scheduler's command in the copy; then the same
+     with the last command failing: exit non-zero. DEST is refused. After each, the copy
+     and the run's export folder are gone and HOME is empty.
+  5. shim_wire_probe.sh, two scenarios, GI_HOST_SYNC a fake sync that records what it was
+     given: the sync gets GI_HOST_COPY its copy, wireprobe_<pid>, FW, and --sync-only;
+     then the host identity, the scenarios made in the copy, the probe source as cat's
+     stdin, the build with the copy as its argument, and each scenario, all from the
+     copy; scp never called; each output file in GI_OUT, its first line the mode line and
+     its second the host identity. DEST is refused. The copy gone, HOME empty.
+  6. shim_7f3_probe.sh, two trees, one with a space: the fake sync gets each tree as FW
+     and a copy of its own, 7f3probe_1_<pid> and 7f3probe_2_<pid>, as GI_HOST_COPY; the
+     host identity once, then each tree's probe with its copy, PY and RROOT (with a space
+     and a leading ~/) quoted; the first copy is gone before the second tree's probe
+     runs, and both are gone at the end; HOME empty. Without RROOT it is refused, naming
+     it, before any command. What the probe does on a real tree is test_shim_7f3_probe.py's.
 
     python3.13 -B gen-inhibit/tools/bench/test_host_target.py
     python3.13 -B gen-inhibit/tools/bench/test_host_target.py --mutants
 
 --mutants runs the test on copies of the scripts with one edit each (GI_HOST_TARGET_DIR
 names the folder of copies). The unmutated copy runs first, as the control. Gen-inhibit
-tester, 2026-11-12.
+tester, 2026-11-12; rewritten 2026-12-17 for the retired remote mode and the run copies.
 """
 import os
+import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -57,6 +75,8 @@ import gi_paths  # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 DIR = os.environ.get("GI_HOST_TARGET_DIR") or HERE
 FW = gi_paths.project_root()
+TOP = gi_paths.worktree_of(HERE)
+HOSTS = os.path.join(TOP, "scratch", "gen-inhibit-host")
 BASH = shutil.which("bash")
 OLD_COMMIT = os.environ.get("GI_TEST_COMMIT", "2a1a0f1")    # root layout, no gi_diag: quick to stage
 FILES = ("host_target.sh", "baseline_host_run.sh", "gi_host_run.sh", "host_identity.sh", "shim_wire_probe.sh",
@@ -77,25 +97,20 @@ def script(path, body):
 
 
 def recorder(path, calls, kind):
-    """A fake ssh (kind "ssh": options first, then $1 the host, $2 the command), shell (kind
-    "shell": $1 is -c, $2 the command) or scp (kind "scp"). Paths are written in, since the
-    local mode's env -i drops the test's variables. Each call n leaves n.cmd, n.host, n.opts
-    (ssh's options), n.cwd, n.env and n.in; "bash -s" answers as the remote script's first
-    step would."""
+    """A fake shell (kind "shell": $1 is -c, $2 the command), sync (kind "sync": records
+    GI_HOST_COPY, FW and its arguments) or scp. Paths are written in, since the local
+    mode's env -i drops the test's variables. Each call n leaves n.cmd, n.cwd, n.env, n.in
+    and n.ls (the copies in scratch/gen-inhibit-host/ then); "bash -s" answers as the host
+    script's first step would. A command holding the text in <calls>/fail_on exits 7."""
     os.makedirs(calls, exist_ok=True)
-    opts = ('o=""; while [ "${1#-}" != "$1" ]; do o="$o $1"; [ "$1" = -o ] && { o="$o $2"; shift; }; shift; done\n'
-            if kind == "ssh" else 'o=""\n')
-    script(path, opts + 'd=%s; n=$(ls "$d" | grep -c "\\.cmd$")\n'
-                 'printf %%s "$o" > "$d/$n.opts"\n'
-                 'printf %%s "$2" > "$d/$n.cmd"; printf %%s "%s:$1" > "$d/$n.host"\n'
+    cmd = '"$2"' if kind == "shell" else '"GI_HOST_COPY=${GI_HOST_COPY-UNSET} FW=${FW-UNSET} ARGS=$*"'
+    script(path, 'd=%s; n=$(ls "$d" | grep -c "\\.cmd$")\n'
+                 'printf %%s %s > "$d/$n.cmd"\n'
                  'pwd > "$d/$n.cwd"; env | sort > "$d/$n.env"; cat > "$d/$n.in"\n'
+                 'ls %s > "$d/$n.ls" 2>/dev/null || true\n'
+                 'if [ -s "$d/fail_on" ] && grep -qF -- "$(cat "$d/fail_on")" "$d/$n.cmd"; then exit 7; fi\n'
                  'case "$2" in "bash -s") echo "=== exit 0 (fake)" ;; esac\n'
-                 'exit "${FAKE_RC:-0}"\n' % (shlex_q(calls), kind))
-
-
-def shlex_q(s):
-    import shlex
-    return shlex.quote(s)
+                 'exit 0\n' % (shlex.quote(calls), cmd, shlex.quote(HOSTS)))
 
 
 def calls_of(calls):
@@ -105,8 +120,8 @@ def calls_of(calls):
     out = []
     for i in range(n):
         rd = lambda ext, mode="r": open(os.path.join(calls, "%d.%s" % (i, ext)), mode).read()  # noqa: E731
-        out.append({"cmd": rd("cmd"), "host": rd("host"), "opts": rd("opts"), "cwd": rd("cwd").strip(),
-                    "env": rd("env"), "in": rd("in", "rb")})
+        out.append({"cmd": rd("cmd"), "cwd": rd("cwd").strip(), "env": rd("env"), "in": rd("in", "rb"),
+                    "ls": rd("ls").split()})
     return out
 
 
@@ -125,11 +140,11 @@ def names_here():
 
 
 def target(remote, base_env):
-    q = shlex_q(os.path.join(DIR, "host_target.sh"))
+    q = shlex.quote(os.path.join(DIR, "host_target.sh"))
     rc, out, err = sh('. %s; REMOTE=%s; host_target; rc=$?; printf "%%s|%%s|%%s" "$rc" "${HOST_LOCAL-UNSET}" '
-                      '"${HOST_MODE-UNSET}"' % (q, shlex_q(remote)), base_env)
+                      '"${HOST_MODE-UNSET}"' % (q, shlex.quote(remote)), base_env)
     parts = out.split("|", 2)
-    return (parts + ["", "", ""])[:3] if len(parts) == 3 else ["?", "?", out + err]
+    return ((parts + ["", "", ""])[:3] if len(parts) == 3 else ["?", "?", out]) + [err]
 
 
 def part_target(base_env, me, short, full):
@@ -138,147 +153,201 @@ def part_target(base_env, me, short, full):
     for label, remote in (("this host as hostname gives it", me), ("upper-cased", me.upper()),
                           ("short", short or me), ("full", full or me), ("localhost", "localhost"),
                           ("127.0.0.1", "127.0.0.1"), ("::1", "::1"), ("this user at this host", "%s@%s" % (user, me))):
-        rc, local, mode = target(remote, base_env)
+        rc, local, mode, _ = target(remote, base_env)
         check("REMOTE=%s (%s) is local" % (remote.replace(user + "@", "<user>@"), label),
               rc == "0" and local == "1", (rc, local, mode.replace(user, "<user>")))
-    rc, local, mode = target(me, base_env)
-    check("the local record says local mode, REMOTE and this host, and without ssh",
+    rc, local, mode, _ = target(me, base_env)
+    check("the record says local mode, REMOTE and this host, and without ssh",
           mode == "local mode: REMOTE=%s names this host, %s; the commands run here without ssh" % (me, me), mode)
     for label, remote in (("another user at this host", "not-%s@%s" % (user, me)),
                           ("another host", "nowhere.invalid"), ("this host's name as a prefix", me + "x"),
                           ("a prefix of this host's name", me[:-1]),
                           ("a host with this host's name in it", "x" + me)):
-        rc, local, mode = target(remote, base_env)
-        check("REMOTE=%s (%s) is remote" % (remote.replace(user + "@", "<user>@"), label),
-              rc == "0" and local == "0", (rc, local, mode.replace(user, "<user>")))
-    rc, local, mode = target("nowhere.invalid", base_env)
-    check("the remote record says ssh and REMOTE, and this host", mode == "remote: ssh nowhere.invalid, from %s" % me,
-          mode)
+        rc, local, mode, err = target(remote, base_env)
+        check("REMOTE=%s (%s) is refused (2), the remote mode retired, nothing set"
+              % (remote.replace(user + "@", "<user>@"), label),
+              rc == "2" and local == "UNSET" and mode == "UNSET" and "remote mode is retired" in err,
+              (rc, local, mode.replace(user, "<user>"), err[-120:]))
     for label, remote in (("empty", ""), ("a space", "a b"), ("a semicolon", "a;b"), ("a $()", "$(id)"),
                           ("a quote", 'a"b')):
-        rc, local, mode = target(remote, base_env)
+        rc, local, mode, _ = target(remote, base_env)
         check("REMOTE with %s is refused (2), nothing set" % label, rc == "2" and local == "UNSET", (rc, local, mode))
 
 
-def part_on_host(base, base_env, me):
-    print("2. on_host")
-    bindir = os.path.join(base, "bin2")
-    os.makedirs(bindir)
-    calls = os.path.join(base, "calls2")
-    recorder(os.path.join(bindir, "ssh"), calls, "ssh")
+def part_copy(base, base_env, me):
+    print("2. host_copy, host_copy_end and on_host")
+    q = shlex.quote(os.path.join(DIR, "host_target.sh"))
+    wt = os.path.join(base, "a worktree")              # a worktree path with a space
+    os.makedirs(os.path.join(wt, "scratch", "gen-inhibit-host", "c1", "stale"))
+    e = dict(base_env)
+    e.pop("GI_HOST_COPY", None)
+    rc, out, err = sh('. %s; host_copy %s c1 || exit 9; printf "%%s|%%s|%%s|" "$HOST_COPY" "$HOST_OWN" "$HOST_CQ"; '
+                      'ls -A "$HOST_COPY" | wc -l; eval "ls -d $HOST_CQ"' % (q, shlex.quote(wt)), e)
+    want = os.path.join(wt, "scratch", "gen-inhibit-host", "c1")
+    parts = out.split("|")
+    check("host_copy makes <worktree>/scratch/gen-inhibit-host/<name>, owned, empty (a stale one replaced)",
+          rc == 0 and parts[:2] == [want, "1"] and parts[3:4] and parts[3].split("\n")[0].strip() == "0",
+          (rc, out, err[-200:]))
+    check("HOST_CQ is the copy quoted as one word (a path with a space)",
+          rc == 0 and out.strip().endswith(want) and shlex.split(parts[2]) == [want] if len(parts) > 2 else False,
+          parts)
+    # host_copy_end: a read-only file in it, the parent folder once empty, a parent in use kept
+    rc, out, err = sh('. %s; host_copy %s c1 || exit 9; touch "$HOST_COPY/ro"; chmod a-w "$HOST_COPY/ro" "$HOST_COPY"; '
+                      'host_copy_end; echo "rc=$?"' % (q, shlex.quote(wt)), e)
+    check("host_copy_end removes the copy, a read-only file in it, and the parent once empty",
+          rc == 0 and "rc=0" in out and not os.path.exists(want)
+          and not os.path.exists(os.path.dirname(want)), (rc, out, err[-200:], os.path.exists(want)))
+    os.makedirs(os.path.join(wt, "scratch", "gen-inhibit-host", "other"))
+    rc, out, err = sh('. %s; host_copy %s c2 || exit 9; host_copy_end; echo "rc=$?"' % (q, shlex.quote(wt)), e)
+    check("... and leaves a parent another copy uses",
+          rc == 0 and "rc=0" in out and os.listdir(os.path.join(wt, "scratch", "gen-inhibit-host")) == ["other"],
+          (rc, out, os.listdir(os.path.join(wt, "scratch", "gen-inhibit-host"))))
+    # set -e: the EXIT trap keeps the exit status, with the parent in use
+    for code in (0, 5):
+        rc, out, err = sh('set -e; . %s; trap host_copy_end EXIT; host_copy %s c3; exit %d'
+                          % (q, shlex.quote(wt), code), e)
+        check("under set -e, host_copy_end from the EXIT trap keeps exit %d, the parent in use" % code,
+              rc == code and not os.path.exists(os.path.join(wt, "scratch", "gen-inhibit-host", "c3")),
+              (rc, err[-200:]))
+    # GI_HOST_COPY
+    given = os.path.join(base, "caller", "scratch", "given copy")
+    os.makedirs(given)
+    rc, out, err = sh('. %s; host_copy %s c4 || exit 9; printf "%%s|%%s" "$HOST_COPY" "$HOST_OWN"; host_copy_end'
+                      % (q, shlex.quote(wt)), dict(e, GI_HOST_COPY=given))
+    check("GI_HOST_COPY, an empty folder under scratch/, is the copy, not owned, and host_copy_end leaves it",
+          rc == 0 and out == "%s|0" % given and os.path.isdir(given)
+          and not os.path.exists(os.path.join(wt, "scratch", "gen-inhibit-host", "c4")), (rc, out, err[-200:]))
+    open(os.path.join(given, "f"), "w").close()
+    for label, g, why in (("not empty", given, "not an empty folder"),
+                          ("missing", given + "-missing", "not an empty folder"),
+                          ("under no scratch/ folder", "/elsewhere/given", "not a folder under a scratch/")):
+        rc, out, err = sh('. %s; host_copy %s c5; echo "rc=$?"' % (q, shlex.quote(wt)), dict(e, GI_HOST_COPY=g))
+        check("GI_HOST_COPY %s is refused (2), saying so" % label, "rc=2" in out and why in err, (out, err[-200:]))
+    # on_host
     home = os.path.join(base, "home2")
     os.makedirs(home)
-    e = dict(base_env, PATH=bindir + os.pathsep + base_env["PATH"], HOME=home, MARKER_FROM_HERE="1",
-             REVERSE_IT_DIR="/from/here")
-    q = shlex_q(os.path.join(DIR, "host_target.sh"))
-    pre = '. %s; REMOTE=%s; host_target || exit 9; ' % (q, shlex_q(me))
-    rc, out, err = sh(pre + 'on_host "pwd; env | sort"', e)
+    e2 = dict(e, HOME=home, MARKER_FROM_HERE="1", REVERSE_IT_DIR="/from/here")
+    e2.pop("PYTHONUSERBASE", None)
+    pre = '. %s; REMOTE=%s; host_target || exit 9; host_copy %s c6 || exit 9; ' % (q, shlex.quote(me), shlex.quote(wt))
+    copy6 = os.path.join(wt, "scratch", "gen-inhibit-host", "c6")
+    rc, out, err = sh(pre + 'on_host "pwd; env | sort"', e2)
     lines = out.splitlines()
-    check("local: the command runs from $HOME", rc == 0 and lines[:1] == [home], (rc, lines[:1], err[-200:]))
+    check("on_host runs the command from the copy", rc == 0 and lines[:1] == [copy6], (rc, lines[:1], err[-200:]))
     names = sorted(l.split("=", 1)[0] for l in lines[1:] if "=" in l)
     extra = [n for n in names if n not in ("HOME", "USER", "LOGNAME", "PATH", "LANG", "PWD", "SHLVL", "_")]
-    check("local: its environment holds only HOME, USER, LOGNAME, PATH, LANG (and bash's own)", not extra,
-          extra)
-    check("local: REVERSE_IT_DIR and a marker exported here don't reach it",
+    check("its environment holds only HOME, USER, LOGNAME, PATH, LANG (and bash's own)", not extra, extra)
+    check("REVERSE_IT_DIR and a marker exported here don't reach it",
           "REVERSE_IT_DIR" not in names and "MARKER_FROM_HERE" not in names, names)
-    rc, out, err = sh(pre + 'on_host "tr a-z A-Z"', e, stdin="through stdin\n")
-    check("local: stdin is passed through", out == "THROUGH STDIN\n", (rc, out, err[-200:]))
-    rc, out, err = sh(pre + 'on_host "exit 7"', e)
-    check("local: the command's exit status comes back", rc == 7, rc)
-    check("local: ssh is never called", calls_of(calls) == [], len(calls_of(calls)))
-    pre_r = '. %s; REMOTE=nowhere.invalid; host_target || exit 9; ' % q
-    rc, out, err = sh(pre_r + 'on_host "echo remote command"', dict(e, FAKE_RC="5"))
-    got = calls_of(calls)
-    check("remote: ssh is called with REMOTE and the command, and its status comes back",
-          rc == 5 and len(got) == 1 and got[0]["host"] == "ssh:nowhere.invalid"
-          and got[0]["cmd"] == "echo remote command", (rc, got[:1]))
-    check("remote: without HOST_SSH_BATCH, ssh gets no option", len(got) == 1 and got[0]["opts"] == "", got[:1])
-    rc, out, err = sh(pre_r + 'HOST_SSH_BATCH=1; on_host "echo batch"', e)
-    got = calls_of(calls)
-    check("remote: with HOST_SSH_BATCH=1, ssh gets -o BatchMode=yes before REMOTE",
-          rc == 0 and len(got) == 2 and got[1]["opts"] == " -o BatchMode=yes" and got[1]["host"] == "ssh:nowhere.invalid"
-          and got[1]["cmd"] == "echo batch", (rc, got[1:]))
+    rc, out, err = sh(pre + 'on_host "printf %s \\"${PYTHONUSERBASE-UNSET}\\""', dict(e2, PYTHONUSERBASE="/py base"))
+    check("PYTHONUSERBASE reaches it when it is set", rc == 0 and out == "/py base", (rc, out, err[-200:]))
+    rc, out, err = sh(pre + 'on_host "tr a-z A-Z"', e2, stdin="through stdin\n")
+    check("stdin is passed through", out == "THROUGH STDIN\n", (rc, out, err[-200:]))
+    rc, out, err = sh(pre + 'on_host "exit 7"', e2)
+    check("the command's exit status comes back", rc == 7, rc)
+    rc, out, err = sh('. %s; host_copy %s c7 || exit 9; on_host "echo ran"' % (q, shlex.quote(wt)), e2)
+    check("before host_target passes, on_host is refused (2)", rc == 2 and "ran" not in out, (rc, out))
+    rc, out, err = sh('. %s; REMOTE=%s; host_target || exit 9; on_host "echo ran"' % (q, shlex.quote(me)), e2)
+    check("with no copy, on_host is refused (2)", rc == 2 and "ran" not in out, (rc, out))
+    check("HOME is still empty", os.listdir(home) == [], os.listdir(home))
 
 
-def run_twice(base, tag, argv, env_extra, me):
-    """Run argv remote (fake ssh) and local (fake shell): {mode: (rc, out, ssh calls, shell calls, home)}."""
-    res = {}
-    for mode in ("remote", "local"):
-        d = os.path.join(base, "%s_%s" % (tag, mode))
-        bindir = os.path.join(d, "bin")
-        os.makedirs(bindir)
-        ssh_calls, sh_calls = os.path.join(d, "ssh_calls"), os.path.join(d, "shell_calls")
-        recorder(os.path.join(bindir, "ssh"), ssh_calls, "ssh")
-        recorder(os.path.join(bindir, "fakeshell"), sh_calls, "shell")
-        recorder(os.path.join(bindir, "scp"), os.path.join(d, "scp_calls"), "scp")
-        home = os.path.join(d, "home")
-        os.makedirs(home)
-        e = {k: v for k, v in os.environ.items() if k not in ("REMOTE", "FW", "DEST", "PY", "RROOT", "HOST_BASH")}
-        e.update(env_extra(d))
-        e.update(PATH=bindir + os.pathsep + e.get("PATH", ""), HOME=home, HOST_BASH="fakeshell",
-                 REMOTE=me if mode == "local" else "nowhere.invalid", REVERSE_IT_DIR=e.get("REVERSE_IT_DIR", "/x"))
-        r = subprocess.run([BASH] + argv, capture_output=True, text=True, env=e, timeout=300, stdin=subprocess.DEVNULL)
-        res[mode] = (r.returncode, r.stdout + r.stderr, calls_of(ssh_calls), calls_of(sh_calls), home, d)
-    return res
+def ours(prefix):
+    return sorted(n for n in os.listdir(HOSTS) if n.startswith(prefix)) if os.path.isdir(HOSTS) else []
 
 
-def compare(label, res, me):
-    (rc_r, out_r, ssh_r, sh_r, _, _), (rc_l, out_l, ssh_l, sh_l, home, _) = res["remote"], res["local"]
-    check("%s remote: exit 0, every command over ssh, none to the shell" % label,
-          rc_r == 0 and ssh_r and not sh_r, (rc_r, out_r[-300:], len(ssh_r), len(sh_r)))
-    check("%s local: exit 0, ssh never called" % label, rc_l == 0 and not ssh_l and sh_l,
-          (rc_l, out_l[-300:], len(ssh_l), len(sh_l)))
-    check("%s: the same commands, in the same order, both ways" % label,
-          [c["cmd"] for c in ssh_r] == [c["cmd"] for c in sh_l] and len(sh_l) >= 3,
-          ([c["cmd"][:60] for c in ssh_r], [c["cmd"][:60] for c in sh_l]))
-    check("%s: the same stdin to each command both ways (the archive, the remote script)" % label,
-          [stdin_key(c["in"]) for c in ssh_r] == [stdin_key(c["in"]) for c in sh_l],
-          [(len(a["in"]), len(b["in"])) for a, b in zip(ssh_r, sh_l)])
-    check("%s local: every command runs from $HOME" % label, all(c["cwd"] == home for c in sh_l),
-          sorted(set(c["cwd"] for c in sh_l)))
-    check("%s local: no command sees REVERSE_IT_DIR from here" % label,
-          not any("\nREVERSE_IT_DIR=" in "\n" + c["env"] for c in sh_l), "")
-    first_r = out_r.splitlines()[:1]
-    first_l = out_l.splitlines()[:1]
-    check("%s: the first output line says remote, ssh and REMOTE" % label,
-          bool(first_r) and "remote: ssh nowhere.invalid, from %s" % me in first_r[0], first_r)
+def run_one(base, tag, argv, env_extra, me, remote=None, fail_on=None, sync=False):
+    """Run argv with HOST_BASH the fake shell and HOME a fresh empty folder:
+    (rc, output, shell calls, sync calls, home, run folder)."""
+    d = os.path.join(base, tag)
+    bindir = os.path.join(d, "bin")
+    os.makedirs(bindir)
+    sh_calls, sy_calls = os.path.join(d, "shell_calls"), os.path.join(d, "sync_calls")
+    recorder(os.path.join(bindir, "fakeshell"), sh_calls, "shell")
+    recorder(os.path.join(bindir, "fakesync"), sy_calls, "sync")
+    recorder(os.path.join(bindir, "scp"), os.path.join(d, "scp_calls"), "shell")
+    recorder(os.path.join(bindir, "ssh"), os.path.join(d, "ssh_calls"), "shell")
+    if fail_on:
+        with open(os.path.join(sh_calls, "fail_on"), "w") as fh:
+            fh.write(fail_on)
+    home = os.path.join(d, "home")
+    os.makedirs(home)
+    e = {k: v for k, v in os.environ.items()
+         if k not in ("REMOTE", "FW", "DEST", "PY", "RROOT", "HOST_BASH", "GI_HOST_COPY", "GI_HOST_SYNC")}
+    e.update(env_extra(d))
+    import site      # gi_diag's export (--b15host) runs here: keep this user's packages, HOME being empty
+    e.update(PATH=bindir + os.pathsep + e.get("PATH", ""), HOME=home, HOST_BASH="fakeshell",
+             REMOTE=remote or me, REVERSE_IT_DIR=e.get("REVERSE_IT_DIR", "/x"), PYTHONUSERBASE=site.getuserbase())
+    if sync:
+        e["GI_HOST_SYNC"] = os.path.join(bindir, "fakesync")
+    r = subprocess.run([BASH] + argv, capture_output=True, text=True, env=e, timeout=300, stdin=subprocess.DEVNULL)
+    return r.returncode, r.stdout + r.stderr, calls_of(sh_calls), calls_of(sy_calls), home, d
+
+
+def common(label, res, me, kind):
+    """The checks every run gets: (the copy all its commands ran from, or None)."""
+    rc, out, sh_c, _, home, d = res
+    folders = sorted(set(c["cwd"] for c in sh_c))
+    copy = folders[0] if len(folders) == 1 else None
+    check("%s: every command runs from one copy, <worktree>/scratch/gen-inhibit-host/%s_<pid>" % (label, kind),
+          copy is not None and os.path.dirname(copy) == HOSTS
+          and re.fullmatch(r"%s_\d+" % re.escape(kind), os.path.basename(copy)) is not None, folders)
+    check("%s: afterwards the copy is gone" % label, copy is None or not os.path.exists(copy), copy)
+    check("%s: HOME, a fresh empty folder, is still empty" % label, os.listdir(home) == [], os.listdir(home))
+    check("%s: ssh and scp never called" % label,
+          calls_of(os.path.join(d, "ssh_calls")) == [] and calls_of(os.path.join(d, "scp_calls")) == [], "")
+    check("%s: no command sees REVERSE_IT_DIR from here" % label,
+          not any("\nREVERSE_IT_DIR=" in "\n" + c["env"] for c in sh_c), "")
+    first = out.splitlines()[:1]
     check("%s: the first output line says local mode and names this host" % label,
-          bool(first_l) and "local mode: REMOTE=%s names this host, %s;" % (me, me) in first_l[0], first_l)
-
-
-def stdin_key(data):
-    """What a command's stdin carries, for comparing two runs: an archive (tar, or tar.gz) as
-    its members' names, types and contents, since tar stamps times (a folder the stage made a
-    second later differs) and gzip stamps its own; anything else as its bytes. Until
-    2026-11-12 the archives were compared as bytes, and a run whose stage crossed a second
-    failed the check, which once killed a mutant by chance."""
-    import io
-    import tarfile
-    if not data:
-        return ("bytes", data)
-    try:
-        with tarfile.open(fileobj=io.BytesIO(data), mode="r:*") as t:
-            return ("tar", tuple(sorted((m.name, m.type, t.extractfile(m).read() if m.isfile() else b"")
-                                        for m in t.getmembers())))
-    except (tarfile.TarError, OSError, EOFError):
-        return ("bytes", data)
+          bool(first) and "local mode: REMOTE=%s names this host, %s;" % (me, me) in first[0], first)
+    return copy
 
 
 def part_baseline(base, me):
-    print("3. baseline_host_run.sh, remote and local")
-    res = run_twice(base, "baseline", [os.path.join(DIR, "baseline_host_run.sh"), OLD_COMMIT],
-                    lambda d: {"FW": FW, "RROOT": "~/rit", "GI_OUT": os.path.join(d, "out"), "PY": "PYTHON"}, me)
-    compare("baseline", res, me)
-    for mode, want in (("remote", "# remote: ssh nowhere.invalid, from %s" % me),
-                       ("local", "# local mode: REMOTE=%s names this host, %s;" % (me, me))):
-        log = os.path.join(res[mode][5], "out", "host_run.log")
-        first = open(log).read().splitlines()[:2] if os.path.exists(log) else []
-        check("baseline %s: host_run.log's first line says so (%s)" % (mode, want[2:20]),
-              bool(first) and first[0].startswith(want) and first[1:] == ["=== exit 0 (fake)"], first)
+    print("3. baseline_host_run.sh")
+    # B15_HARNESS: --b15host's check, decoder and pins from this folder, wherever the script copy is
+    env = lambda d: {"FW": FW, "RROOT": "~/rit", "GI_OUT": os.path.join(d, "out"), "PY": "PYTHON",  # noqa: E731
+                     "B15_HARNESS": HERE}
+    sb = os.path.join(DIR, "baseline_host_run.sh")
+    res = run_one(base, "baseline", [sb, OLD_COMMIT], env, me)
+    rc, out, sh_c, _, home, d = res
+    copy = common("baseline", res, me, "baseline_" + OLD_COMMIT)
+    cq = shlex.quote(copy or "?")
+    check("baseline: exit 0; the copy's tar into the copy, the host script, the traces' tar",
+          rc == 0 and [c["cmd"] for c in sh_c] == ["tar xf - -C " + cq, "bash -s",
+                                                   "cd %s/test/gen_inhibit_host && tar czf - traces scenarios golden" % cq],
+          (rc, [c["cmd"][:80] for c in sh_c], out[-300:]))
+    check("baseline: the host script starts in the copy",
+          len(sh_c) > 1 and sh_c[1]["in"].decode().startswith("cd %s\n" % cq), sh_c[1]["in"][:80] if len(sh_c) > 1 else "")
+    log = os.path.join(d, "out", "host_run.log")
+    first = open(log).read().splitlines()[:2] if os.path.exists(log) else []
+    check("baseline: host_run.log's first line says local mode",
+          bool(first) and first[0].startswith("# local mode: REMOTE=%s names this host, %s;" % (me, me))
+          and first[1:] == ["=== exit 0 (fake)"], first)
+    res = run_one(base, "b15host", [sb, "--b15host", OLD_COMMIT], env, me)
+    rc, out, sh_c, _, home, d = res
+    copy = common("baseline --b15host", res, me, "b15host_" + OLD_COMMIT)
+    cq = shlex.quote(copy or "?")
+    check("baseline --b15host: exit 0; the copy's tar into the copy, then the host script",
+          rc == 0 and [c["cmd"] for c in sh_c] == ["tar xf - -C " + cq, "bash -s"], (rc, [c["cmd"][:80] for c in sh_c],
+                                                                                    out[-300:]))
+    f = os.path.join(d, "out", "B15_diag_decode_check_host_%s.txt" % OLD_COMMIT)
+    first = open(f).read().splitlines()[:1] if os.path.exists(f) else []
+    check("baseline --b15host: its output file's first line is the mode line",
+          bool(first) and first[0].startswith("# local mode: REMOTE=%s names this host" % me), first)
+    res = run_one(base, "baseline_tarfail", [sb, OLD_COMMIT], env, me, fail_on="tar xf - -C ")
+    rc, out, sh_c, _, home, d = res
+    common("baseline, the copy's tar failing", res, me, "baseline_" + OLD_COMMIT)
+    check("baseline, the copy's tar failing: exit non-zero, nothing after it",
+          rc != 0 and len(sh_c) == 1, (rc, [c["cmd"][:60] for c in sh_c]))
+    rc, out, sh_c, _, home, d = run_one(base, "baseline_remote", [sb, OLD_COMMIT], env, me, remote="nowhere.invalid")
+    check("baseline, REMOTE another host: exit 2, nothing run, no copy, HOME empty",
+          rc == 2 and sh_c == [] and ours("baseline_%s_" % OLD_COMMIT) == [] and os.listdir(home) == [],
+          (rc, len(sh_c), out[-200:]))
 
 
 def part_gi_host(base, me):
-    print("4. gi_host_run.sh --sched, remote and local")
+    print("4. gi_host_run.sh --sched")
     shared = os.path.join(base, "sharedco")
     for comp in ("wican", "can_port", "twai_port", "diag"):
         os.makedirs(os.path.join(shared, "shared", comp))
@@ -296,12 +365,29 @@ def part_gi_host(base, me):
                                           'case "${@: -1}" in wican_ref.py) printf "%%s\\n" %s ;; '
                                           'dir) printf "%%s\\n" %s ;; '
                                           '*) mkdir -p "${@: -1}" ;; esac\n'
-               % (shlex_q(sys.executable),
-                  shlex_q(os.path.join(shared, "shared", "wican")),
-                  shlex_q(os.path.join(shared, "shared", "diag"))))
+               % (shlex.quote(sys.executable),
+                  shlex.quote(os.path.join(shared, "shared", "wican")),
+                  shlex.quote(os.path.join(shared, "shared", "diag"))))
         return {"FW": FW, "LOCAL_PY": os.path.join(b, "fakepy"), "PY": "PYTHON"}
-    res = run_twice(base, "gihost", [os.path.join(DIR, "gi_host_run.sh"), "--sched"], extra, me)
-    compare("gi_host_run --sched", res, me)
+    sg = os.path.join(DIR, "gi_host_run.sh")
+    exports = os.path.join(TOP, "scratch", "gi-host-export")
+    for tag, fail in (("gihost", None), ("gihost_fail", "gen_inhibit_sched")):
+        res = run_one(base, tag, [sg, "--sched"], extra, me, fail_on=fail)
+        rc, out, sh_c, _, home, d = res
+        label = "gi_host_run --sched" + (", its command failing" if fail else "")
+        copy = common(label, res, me, "gi_host")
+        cq = shlex.quote(copy or "?")
+        check("%s: exit %s; the sync's tar into the copy, the host identity, the scheduler in the copy" % (
+              label, "non-zero" if fail else "0"),
+              (rc != 0 if fail else rc == 0) and [c["cmd"] for c in sh_c] == [
+                  "tar xzf - -C " + cq, "bash -s",
+                  "cd %s/test/gen_inhibit_sched && make -s clean && make -s && ./sched_test" % cq],
+              (rc, [c["cmd"][:80] for c in sh_c], out[-300:]))
+        pid = os.path.basename(copy or "_?").split("_")[-1]
+        check("%s: the run's export folder is gone" % label, not os.path.exists(os.path.join(exports, pid)), pid)
+    rc, out, sh_c, _, home, d = run_one(base, "gihost_dest", [sg, "--sched"], lambda d: dict(extra(d), DEST="gi_host"), me)
+    check("gi_host_run with DEST: refused (2), nothing run, HOME empty",
+          rc == 2 and sh_c == [] and "DEST is retired" in out and os.listdir(home) == [], (rc, out[-200:]))
 
 
 def read_bytes(name):
@@ -310,58 +396,81 @@ def read_bytes(name):
 
 
 def part_wire(base, me):
-    print("5. shim_wire_probe.sh, remote and local")
-    dest = "gi host_t"
-    res = run_twice(base, "wire", [os.path.join(DIR, "shim_wire_probe.sh"), "probe-a", "probe-b"],
-                    lambda d: {"DEST": dest, "GI_OUT": os.path.join(d, "out"), "REVERSE_IT_DIR": os.path.join(d, "rit")},
-                    me)
-    compare("wire", res, me)
-    want = ["bash -s", "cat > gi\\ host_t/test/shim_wire_probe.c", "bash -s gi\\ host_t",
-            "cd gi\\ host_t/test/gen_inhibit_shim_wireprobe && timeout 120 ./shim_wire_probe probe-a",
-            "cd gi\\ host_t/test/gen_inhibit_shim_wireprobe && timeout 120 ./shim_wire_probe probe-b"]
-    for mode, want_first in (("remote", "# remote: ssh nowhere.invalid, from %s" % me),
-                             ("local", "# local mode: REMOTE=%s names this host, %s;" % (me, me))):
-        rc, out, ssh_c, sh_c, home, d = res[mode]
-        got = ssh_c if mode == "remote" else sh_c
-        check("wire %s: the identity, the copy, the build and each scenario, DEST quoted" % mode,
-              [c["cmd"] for c in got] == want, [c["cmd"] for c in got])
-        check("wire %s: the copy's stdin is shim_wire_probe.c, the identity's host_identity.sh" % mode,
-              len(got) == 5 and got[1]["in"] == read_bytes("shim_wire_probe.c")
-              and got[0]["in"] == read_bytes("host_identity.sh"), [len(c["in"]) for c in got])
-        check("wire %s: scp is never called" % mode, calls_of(os.path.join(d, "scp_calls")) == [],
-              len(calls_of(os.path.join(d, "scp_calls"))))
-        files = sorted(os.listdir(os.path.join(d, "out"))) if os.path.isdir(os.path.join(d, "out")) else []
-        heads = [open(os.path.join(d, "out", f)).read().splitlines()[:2] for f in files]
-        check("wire %s: one file per scenario in GI_OUT, nothing in reverse-it's runs/" % mode,
-              len(files) == 2 and files[0].startswith("shim_wire_probe_probe-a_")
-              and files[1].startswith("shim_wire_probe_probe-b_") and not os.path.exists(os.path.join(d, "rit")),
-              (files, os.path.exists(os.path.join(d, "rit"))))
-        check("wire %s: each file's first line is the mode line, its second the host identity" % mode,
-              len(heads) == 2 and all(h[:1] and h[0].startswith(want_first) and h[1:] == ["=== exit 0 (fake)"]
-                                      for h in heads), heads)
+    print("5. shim_wire_probe.sh")
+    sw = os.path.join(DIR, "shim_wire_probe.sh")
+    env = lambda d: {"GI_OUT": os.path.join(d, "out"), "REVERSE_IT_DIR": os.path.join(d, "rit"),  # noqa: E731
+                     "PY": "PYTHON", "FW": FW}
+    res = run_one(base, "wire", [sw, "probe-a", "probe-b"], env, me, sync=True)
+    rc, out, sh_c, sy_c, home, d = res
+    copy = common("wire", res, me, "wireprobe")
+    cq = shlex.quote(copy or "?")
+    check("wire: exit 0; the sync gets its copy as GI_HOST_COPY, FW, and --sync-only",
+          rc == 0 and [c["cmd"] for c in sy_c] == ["GI_HOST_COPY=%s FW=%s ARGS=--sync-only" % (copy, FW)],
+          (rc, [c["cmd"] for c in sy_c], out[-300:]))
+    want = ["bash -s", "cd %s/test/gen_inhibit_host && PYTHON -B make_scenarios.py >/dev/null" % cq,
+            "cat > %s/test/shim_wire_probe.c" % cq, "bash -s " + cq,
+            "cd %s/test/gen_inhibit_shim_wireprobe && timeout 120 ./shim_wire_probe probe-a" % cq,
+            "cd %s/test/gen_inhibit_shim_wireprobe && timeout 120 ./shim_wire_probe probe-b" % cq]
+    check("wire: the identity, the scenarios, the probe source, the build and each scenario, in the copy",
+          [c["cmd"] for c in sh_c] == want, [c["cmd"] for c in sh_c])
+    check("wire: the source's stdin is shim_wire_probe.c, the identity's host_identity.sh",
+          len(sh_c) == 6 and sh_c[2]["in"] == read_bytes("shim_wire_probe.c")
+          and sh_c[0]["in"] == read_bytes("host_identity.sh"), [len(c["in"]) for c in sh_c])
+    files = sorted(os.listdir(os.path.join(d, "out"))) if os.path.isdir(os.path.join(d, "out")) else []
+    heads = [open(os.path.join(d, "out", f)).read().splitlines()[:2] for f in files]
+    check("wire: one file per scenario in GI_OUT, nothing in reverse-it's runs/",
+          len(files) == 2 and files[0].startswith("shim_wire_probe_probe-a_")
+          and files[1].startswith("shim_wire_probe_probe-b_") and not os.path.exists(os.path.join(d, "rit")),
+          (files, os.path.exists(os.path.join(d, "rit"))))
+    check("wire: each file's first line is the mode line, its second the host identity",
+          len(heads) == 2 and all(h[:1] and h[0].startswith("# local mode: REMOTE=%s" % me)
+                                  and h[1:] == ["=== exit 0 (fake)"] for h in heads), heads)
+    rc, out, sh_c, sy_c, home, d = run_one(base, "wire_dest", [sw, "probe-a"], lambda d: dict(env(d), DEST="x"),
+                                           me, sync=True)
+    check("wire with DEST: refused (2), nothing run", rc == 2 and sh_c == [] and sy_c == [], (rc, out[-200:]))
 
 
 def part_7f3(base, me):
-    print("6. shim_7f3_probe.sh, remote and local")
-    res = run_twice(base, "p7f3", [os.path.join(DIR, "shim_7f3_probe.sh"), "gi host_a", "gi_host_b"],
-                    lambda d: {"PY": "py3x", "RROOT": "~/r it"}, me)
-    compare("7f3", res, me)
-    want = ["bash -s", "bash -s gi\\ host_a py3x \\~/r\\ it", "bash -s gi_host_b py3x \\~/r\\ it"]
-    for mode in ("remote", "local"):
-        rc, out, ssh_c, sh_c, home, d = res[mode]
-        got = ssh_c if mode == "remote" else sh_c
-        check("7f3 %s: the identity, then each tree's probe, the tree, PY and RROOT quoted" % mode,
-              [c["cmd"] for c in got] == want, [c["cmd"] for c in got])
-        check("7f3 %s: each probe gets the probe script on stdin, the same for both trees" % mode,
-              len(got) == 3 and got[1]["in"] == got[2]["in"] and got[1]["in"].startswith(b"set -euo pipefail\ndest="),
-              [c["in"][:30] for c in got])
-    # 2026-11-17: the copy's shim build needs REVERSE_IT_DIR on the host, so RROOT has no default
-    res = run_twice(base, "p7f3_norroot", [os.path.join(DIR, "shim_7f3_probe.sh"), "gi_host_a"],
-                    lambda d: {"PY": "py3x"}, me)
-    for mode in ("remote", "local"):
-        rc, out, ssh_c, sh_c, home, d = res[mode]
-        check("7f3 %s: without RROOT refused before any command, naming RROOT" % mode,
-              rc != 0 and not ssh_c and not sh_c and "RROOT" in out, (rc, out[-200:], len(ssh_c), len(sh_c)))
+    print("6. shim_7f3_probe.sh")
+    sp = os.path.join(DIR, "shim_7f3_probe.sh")
+    trees = [os.path.join(base, "tree a"), os.path.join(base, "tree_b")]
+    res = run_one(base, "p7f3", [sp] + trees, lambda d: {"PY": "py3x", "RROOT": "~/r it"}, me, sync=True)
+    rc, out, sh_c, sy_c, home, d = res
+    copies = [re.search(r"GI_HOST_COPY=(\S+) FW=", c["cmd"]) for c in sy_c]
+    copies = [m.group(1) if m else "?" for m in copies]
+    check("7f3: exit 0; the sync gets each tree as FW and a copy of its own, 7f3probe_<n>_<pid>, and --sync-only",
+          rc == 0 and len(sy_c) == 2 and all(os.path.dirname(c) == HOSTS for c in copies)
+          and [re.sub(r"_\d+$", "", os.path.basename(c)) for c in copies] == ["7f3probe_1", "7f3probe_2"]
+          and [c["cmd"] for c in sy_c] == ["GI_HOST_COPY=%s FW=%s ARGS=--sync-only" % (c, t)
+                                           for c, t in zip(copies, trees)], (rc, [c["cmd"] for c in sy_c], out[-300:]))
+    want = ["bash -s"] + ["bash -s %s py3x \\~/r\\ it" % shlex.quote(c) for c in copies]
+    check("7f3: the identity once, then each tree's probe with its copy, PY and RROOT quoted",
+          [c["cmd"] for c in sh_c] == want, [c["cmd"] for c in sh_c])
+    check("7f3: each probe runs from its own copy",
+          [c["cwd"] for c in sh_c[1:]] == copies, [c["cwd"] for c in sh_c])
+    check("7f3: each probe gets the probe script on stdin, the same for both trees",
+          len(sh_c) == 3 and sh_c[1]["in"] == sh_c[2]["in"] and sh_c[1]["in"].startswith(b"set -euo pipefail\ndest="),
+          [c["in"][:30] for c in sh_c])
+    check("7f3: the first copy is gone before the second tree's probe runs",
+          len(sh_c) == 3 and os.path.basename(copies[0]) not in sh_c[2]["ls"]
+          and os.path.basename(copies[1]) in sh_c[2]["ls"], [c["ls"] for c in sh_c])
+    check("7f3: afterwards both copies are gone", not any(os.path.exists(c) for c in copies), copies)
+    check("7f3: HOME, a fresh empty folder, is still empty", os.listdir(home) == [], os.listdir(home))
+    check("7f3: the first output line says local mode and names this host",
+          out.splitlines()[:1] and "local mode: REMOTE=%s names this host" % me in out.splitlines()[0],
+          out.splitlines()[:1])
+    # 2026-11-17: the copy's shim build needs REVERSE_IT_DIR, so RROOT has no default
+    rc, out, sh_c, sy_c, home, d = run_one(base, "p7f3_norroot", [sp, trees[0]], lambda d: {"PY": "py3x"}, me, sync=True)
+    check("7f3: without RROOT refused before any command, naming RROOT",
+          rc != 0 and not sh_c and not sy_c and "RROOT" in out, (rc, out[-200:], len(sh_c)))
+    # a probe that fails: the copy goes through the EXIT trap
+    res = run_one(base, "p7f3_fail", [sp, trees[0]], lambda d: {"PY": "py3x", "RROOT": "/r"}, me, sync=True,
+                  fail_on="bash -s " + HOSTS)
+    rc, out, sh_c, sy_c, home, d = res
+    copies = [c["cwd"] for c in sh_c[1:]]
+    check("7f3, the probe failing: exit non-zero, its copy gone, HOME empty",
+          rc != 0 and len(copies) == 1 and not os.path.exists(copies[0]) and os.listdir(home) == [],
+          (rc, copies, os.listdir(home)))
 
 
 def checks():
@@ -370,7 +479,7 @@ def checks():
         me, short, full = names_here()
         base_env = {k: v for k, v in os.environ.items() if k not in ("REMOTE", "HOST_LOCAL", "HOST_MODE", "HOST_BASH")}
         part_target(base_env, me, short, full)
-        part_on_host(base, base_env, me)
+        part_copy(base, base_env, me)
         part_baseline(base, me)
         part_gi_host(base, me)
         part_wire(base, me)
@@ -386,58 +495,76 @@ MUTANTS = [
     ("host_target.sh", "the case matters", '[ "${host,,}" = "${n,,}" ]', '[ "$host" = "$n" ]'),
     ("host_target.sh", "a prefix of a name is local", '[ "${host,,}" = "${n,,}" ]', '[[ "${n,,}" == "${host,,}"* ]]'),
     ("host_target.sh", "localhost is not local", " localhost 127.0.0.1 ::1; do", " 127.0.0.1 ::1; do"),
-    ("host_target.sh", "never local", "HOST_LOCAL=1; break;", "HOST_LOCAL=0; break;"),
-    ("host_target.sh", "always local", "  HOST_LOCAL=0\n", "  HOST_LOCAL=1\n"),
+    ("host_target.sh", "never local", "here=1; break;", "here=0; break;"),
+    ("host_target.sh", "another host not refused (the remote mode back)", '  if [ "$here" != 1 ]; then\n',
+     "  if false; then\n"),
     ("host_target.sh", "REMOTE not checked", '    "" | *[!A-Za-z0-9@._:-]*)\n', '    "")\n'),
-    ("host_target.sh", "the local record reads as remote",
+    ("host_target.sh", "the record reads as remote",
      'HOST_MODE="local mode: REMOTE=$REMOTE names this host, $me;', 'HOST_MODE="remote: REMOTE=$REMOTE names this host, $me;'),
-    ("host_target.sh", "the local record names no host", "names this host, $me; the commands", "names this host; the commands"),
-    ("host_target.sh", "local runs in this shell's folder", '(cd "$HOME" && env -i', "(env -i"),
-    ("host_target.sh", "local keeps this shell's environment",
-     'env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" PATH="$PATH" \\\n      LANG="${LANG:-C.UTF-8}" ', ""),
-    ("host_target.sh", "local goes over ssh anyway", '  if [ "${HOST_LOCAL:-0}" = 1 ]; then', "  if false; then"),
-    ("host_target.sh", "local drops stdin", '"${HOST_BASH:-bash}" -c "$1")', '"${HOST_BASH:-bash}" -c "$1" < /dev/null)'),
+    ("host_target.sh", "the record names no host", "names this host, $me; the commands", "names this host; the commands"),
+    ("host_target.sh", "on_host runs in this shell's folder", '(cd "$HOST_COPY" && env -i', "(env -i"),
+    ("host_target.sh", "on_host keeps this shell's environment",
+     'env -i HOME="$HOME" USER="${USER:-}" LOGNAME="${LOGNAME:-}" PATH="$PATH" \\\n    LANG="${LANG:-C.UTF-8}" ', ""),
+    ("host_target.sh", "on_host drops PYTHONUSERBASE", ' ${PYTHONUSERBASE:+PYTHONUSERBASE="$PYTHONUSERBASE"}', ""),
+    ("host_target.sh", "on_host drops stdin", '"${HOST_BASH:-bash}" -c "$1")', '"${HOST_BASH:-bash}" -c "$1" < /dev/null)'),
+    ("host_target.sh", "on_host without host_target", '  [ "${HOST_LOCAL:-0}" = 1 ] || { echo "on_host: host_target', '  true || { echo "on_host: host_target'),
+    ("host_target.sh", "on_host without a copy", '  [ -n "${HOST_COPY:-}" ] && [ -d "$HOST_COPY" ] || { echo "on_host: no run copy',
+     '  true || { echo "on_host: no run copy'),
+    ("host_target.sh", "the copy in the home folder", 'HOST_COPY="$1/scratch/gen-inhibit-host/$2"', 'HOST_COPY="$HOME/gi_host_copy_$2"'),
+    ("host_target.sh", "a stale copy kept", '    rm -rf "$HOST_COPY" && mkdir -p "$HOST_COPY" || { HOST_OWN=0; return 2; }',
+     '    mkdir -p "$HOST_COPY" || { HOST_OWN=0; return 2; }'),
+    ("host_target.sh", "the copy not removed", '  rm -rf "$HOST_COPY" || echo "the run\'s copy', '  true || echo "the run\'s copy'),
+    ("host_target.sh", "a read-only copy not made writable first", '  chmod -R u+w "$HOST_COPY" 2>/dev/null || true\n', ""),
+    ("host_target.sh", "the parent kept", '  rmdir "$(dirname "$HOST_COPY")" 2>/dev/null || true\n', ""),
+    ("host_target.sh", "a parent in use changes the exit status", '  rmdir "$(dirname "$HOST_COPY")" 2>/dev/null || true\n',
+     '  rmdir "$(dirname "$HOST_COPY")" 2>/dev/null\n'),
+    ("host_target.sh", "a caller's copy removed too", '    HOST_COPY="$GI_HOST_COPY"\n    HOST_OWN=0\n',
+     '    HOST_COPY="$GI_HOST_COPY"\n    HOST_OWN=1\n'),
+    ("host_target.sh", "a caller's copy not empty is taken", '    if [ ! -d "$GI_HOST_COPY" ] || [ -n "$(ls -A "$GI_HOST_COPY")" ]; then',
+     '    if [ ! -d "$GI_HOST_COPY" ]; then'),
+    ("host_target.sh", "a caller's copy anywhere", "      /*/scratch/?*) ;;", "      *) ;;"),
+    ("host_target.sh", "HOST_CQ not quoted", 'printf -v HOST_CQ %q "$HOST_COPY"', 'HOST_CQ="$HOST_COPY"'),
     ("baseline_host_run.sh", "baseline: the log's record line dropped", 'echo "# $HOST_MODE" > "$OUT/host_run.log"\n', ""),
     ("baseline_host_run.sh", "baseline: the log written over the record",
      'on_host "bash -s" >> "$OUT/host_run.log"', 'on_host "bash -s" > "$OUT/host_run.log"'),
     ("baseline_host_run.sh", "baseline: no record on its output", 'host_target || exit 2\necho "$HOST_MODE"\n',
      "host_target || exit 2\n"),
-    ("baseline_host_run.sh", "baseline: the copy still over ssh", '. | on_host "rm -rf', '. | ssh "$REMOTE" "rm -rf'),
-    ("baseline_host_run.sh", "baseline: the traces still over ssh", 'on_host "cd ~/$DEST/test/gen_inhibit_host && tar',
-     'ssh "$REMOTE" "cd ~/$DEST/test/gen_inhibit_host && tar'),
+    ("baseline_host_run.sh", "baseline: the copy not removed at the end",
+     ' 2>/dev/null; host_copy_end; exit $rc\' EXIT', ' 2>/dev/null; exit $rc\' EXIT'),
+    ("baseline_host_run.sh", "baseline: a failed copy goes on", 'on_host "tar xf - -C $HOST_CQ" || exit 2', 'on_host "tar xf - -C $HOST_CQ"'),
+    ("baseline_host_run.sh", "baseline: the host script starts elsewhere", "EOF\ncd $HOST_CQ\n", "EOF\ncd ~\n"),
+    ("baseline_host_run.sh", "baseline: --b15host is H", '[ "${1:-}" = --b15host ] && { PART=b15host; shift; }',
+     '[ "${1:-}" = --b15host ] && { shift; }'),
+    ("baseline_host_run.sh", "baseline: B15host's file without the record line",
+     '  { echo "# $HOST_MODE"\n    on_host "bash -s" <<EOF', '  { on_host "bash -s" <<EOF'),
     ("gi_host_run.sh", "gi_host_run: no record", 'echo "--- $HOST_MODE"\n', ""),
-    ("gi_host_run.sh", "gi_host_run: the sync still over ssh", '  | on_host "mkdir -p ~/$DEST', '  | ssh "$REMOTE" "mkdir -p ~/$DEST'),
-    ("gi_host_run.sh", "gi_host_run: the host identity still over ssh", 'on_host "bash -s" < "$(dirname',
-     'ssh "$REMOTE" "bash -s" < "$(dirname'),
-    ("gi_host_run.sh", "gi_host_run: --sched still over ssh", '    on_host "cd ~/$DEST/test/gen_inhibit_sched',
-     '    ssh "$REMOTE" "cd ~/$DEST/test/gen_inhibit_sched'),
-    # 2026-11-12, after the first two: the suite's BatchMode and the two shim probes
-    ("host_target.sh", "BatchMode never", 'ssh ${HOST_SSH_BATCH:+-o BatchMode=yes} "$REMOTE"', 'ssh "$REMOTE"'),
-    ("host_target.sh", "BatchMode always", 'ssh ${HOST_SSH_BATCH:+-o BatchMode=yes} "$REMOTE"',
-     'ssh -o BatchMode=yes "$REMOTE"'),
+    ("gi_host_run.sh", "gi_host_run: the sync elsewhere", '  | on_host "tar xzf - -C $HOST_CQ"', '  | on_host "tar xzf - -C ~"'),
+    ("gi_host_run.sh", "gi_host_run: --sched elsewhere", '    on_host "cd $HOST_CQ/test/gen_inhibit_sched', '    on_host "cd ~/test/gen_inhibit_sched'),
+    ("gi_host_run.sh", "gi_host_run: DEST taken", '[ -z "${DEST:-}" ] || {', 'true || {'),
+    ("gi_host_run.sh", "gi_host_run: the copy and export not removed", "trap 'rc=$?; host_copy_end; rm -rf \"$EXPORT_PARENT\" || true;",
+     "trap 'rc=$?;"),
     ("shim_wire_probe.sh", "wire: no record on its output", 'host_target || exit 2\necho "$HOST_MODE"\n',
      "host_target || exit 2\n"),
     ("shim_wire_probe.sh", "wire: no record in its files", '{ echo "# $HOST_MODE"; echo "$ID"; } > "$out"',
      'echo "$ID" > "$out"'),
-    ("shim_wire_probe.sh", "wire: the identity still over ssh", 'ID="$(on_host "bash -s"', 'ID="$(ssh "$REMOTE" "bash -s"'),
-    ("shim_wire_probe.sh", "wire: the copy still over scp",
-     'on_host "cat > $QD/test/shim_wire_probe.c" < "$HERE/shim_wire_probe.c"',
-     'scp -q "$HERE/shim_wire_probe.c" "$REMOTE:$DEST/test/shim_wire_probe.c"'),
-    ("shim_wire_probe.sh", "wire: the build still over ssh", 'on_host "bash -s $QD" <<', 'ssh "$REMOTE" "bash -s $QD" <<'),
-    ("shim_wire_probe.sh", "wire: each scenario still over ssh", '  on_host "cd $QD/test', '  ssh "$REMOTE" "cd $QD/test'),
-    ("shim_wire_probe.sh", "wire: DEST not quoted", 'printf -v QD %q "$DEST"', 'QD="$DEST"'),
+    ("shim_wire_probe.sh", "wire: the copy not removed", "trap 'rc=$?; host_copy_end; exit $rc' EXIT\n", ""),
+    ("shim_wire_probe.sh", "wire: the sync not given the copy", 'GI_HOST_COPY="$HOST_COPY" FW="$FW"', 'FW="$FW"'),
+    ("shim_wire_probe.sh", "wire: no scenarios made", 'on_host "cd $QD/test/gen_inhibit_host && $PY -B make_scenarios.py >/dev/null"\n', ""),
+    ("shim_wire_probe.sh", "wire: the build not given the copy", 'on_host "bash -s $QD" <<', 'on_host "bash -s" <<'),
+    ("shim_wire_probe.sh", "wire: DEST taken", '[ -z "${DEST:-}" ] || {', 'true || {'),
     ("shim_wire_probe.sh", "wire: GI_OUT not read", 'OUT="${GI_OUT:-', 'OUT="${GI_OUT_NOT:-'),
     ("shim_7f3_probe.sh", "7f3: no record", 'host_target || exit 2\necho "$HOST_MODE"\n', "host_target || exit 2\n"),
-    ("shim_7f3_probe.sh", "7f3: the identity still over ssh", 'on_host "bash -s" < "$(dirname "$0")/host_identity.sh"',
-     'ssh "$REMOTE" "bash -s" < "$(dirname "$0")/host_identity.sh"'),
-    ("shim_7f3_probe.sh", "7f3: each probe still over ssh", '  on_host "bash -s $(printf', '  ssh "$REMOTE" "bash -s $(printf'),
-    ("shim_7f3_probe.sh", "7f3: the tree not quoted", """$(printf '%q %q %q' "$dest" "$PY" "$RROOT")""",
-     """$dest $(printf '%q %q' "$PY" "$RROOT")"""),
-    # 2026-11-17: RROOT, for the copy's long-arm stimulus build
+    ("shim_7f3_probe.sh", "7f3: the identity for each tree", '  [ "$n" -gt 1 ] || on_host "bash -s"', '  on_host "bash -s"'),
+    ("shim_7f3_probe.sh", "7f3: one copy for both trees", 'host_copy "$TOP" "7f3probe_${n}_$$"', 'host_copy "$TOP" "7f3probe_1_$$"'),
+    ("shim_7f3_probe.sh", "7f3: a tree's copy kept until the end", "EOS\n  host_copy_end\ndone", "EOS\ndone"),
+    ("shim_7f3_probe.sh", "7f3: the last copy not removed on a failure", "trap 'rc=$?; host_copy_end; exit $rc' EXIT\n", ""),
+    ("shim_7f3_probe.sh", "7f3: the sync given the probe's own folder", 'FW="$tree" REMOTE=', 'FW="$HERE/../.." REMOTE='),
+    ("shim_7f3_probe.sh", "7f3: the copy not quoted", """$(printf '%q %q %q' "$HOST_COPY" "$PY" "$RROOT")""",
+     """$HOST_COPY $(printf '%q %q' "$PY" "$RROOT")"""),
     ("shim_7f3_probe.sh", "7f3: RROOT not required", 'RROOT="${RROOT:?', 'RROOT="${RROOT-'),
     ("shim_7f3_probe.sh", "7f3: RROOT not passed", """ "$PY" "$RROOT")" <<""", """ "$PY" "")" <<"""),
-    ("shim_7f3_probe.sh", "7f3: RROOT not quoted", """$(printf '%q %q %q' "$dest" "$PY" "$RROOT")""",
-     """$(printf '%q %q' "$dest" "$PY") $RROOT"""),
+    ("shim_7f3_probe.sh", "7f3: RROOT not quoted", """$(printf '%q %q %q' "$HOST_COPY" "$PY" "$RROOT")""",
+     """$(printf '%q %q' "$HOST_COPY" "$PY") $RROOT"""),
 ]
 
 
@@ -477,6 +604,10 @@ def main():
             killed += dead
             print("%s m%d %s%s" % ("KILLED  " if dead else ("CRASHED " if crashed else "SURVIVED"), n, name,
                                    "".join("\n           " + x[:130] for x in fails[:1])))
+            # a mutant that leaves a copy behind (the point of some): gone before the next one
+            for x in ours(""):
+                if re.search(r"_\d+$", x) and not os.path.exists("/proc/" + x.rsplit("_", 1)[1]):
+                    gi_paths.remove_tree(os.path.join(HOSTS, x))
     finally:
         gi_paths.remove_tree(base)
     if not control_ok:
