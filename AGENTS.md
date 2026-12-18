@@ -865,6 +865,15 @@ change what a requirement means.
   this repo's own files. Not the system temp folder. `build/` stays where
   the build puts it. A scratchpad worth keeping is committed where its role's
   files live.
+- **Nothing made for a run or a step goes in the home folder.** This covers
+  run copies, build copies with no git, git bundles, logs and scratch, made
+  by a tool or by a session's own hand. They go under the worktree's
+  `scratch/`, and a run removes its copies when it ends. A path written for
+  another host over ssh follows this rule when the host is this machine.
+  Installs and clones that `local-paths.md` or `tools-reference.md` name are
+  not covered. Why: from 2026-11-12 to 2026-12-17, gen-inhibit's host runs
+  and session leftovers put about 6 GB in the home folder of
+  `madhouse-debian` (user, 2026-12-17).
 - **Removing scratch.** A test that writes under `scratch/` removes its own
   folder when it ends, pass or fail, in a `finally` or an exit handler, with
   an error handler that clears the read-only flag and retries (Git for
