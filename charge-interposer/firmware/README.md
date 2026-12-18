@@ -1289,9 +1289,8 @@ captures. `evap80` came from a 1.8 GB capture via the same pre-filter `regress.p
 uses; the 245 MB intermediate is **not** kept. To rebuild it:
 
 ```bash
-bash projects/vtrux/notes/artifacts/charge_cmd_filter.sh \
-     <tmp>/filt_evap80.log \
-     projects/vtrux/logs/vtruxchargeafterexportchargetest-80pctcv.log
+python3.13 -B charge-interposer/capture_filter.py <tmp>/filt_evap80.log \
+     "$REVERSE_IT_DIR/../../CANLogs/VtruxLogs/vtruxchargeafterexportchargetest-80pctcv.log"
 # the filter gained 0x18FFD8C0 on 2026-09-30; without it the rebuilt
 # trace has no pilot frames and the core cannot arm at all
 py -3.12 .../make_golden.py <tmp>/filt_evap80.log --name evap80 \
