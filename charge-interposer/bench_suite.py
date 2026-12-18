@@ -102,7 +102,7 @@ idle-safe; with no such setting the group's check is skipped.
 
 Settings beyond the core's (see the NICKY-XPS settings JSON in reverse-it
 interposer-firmware/): interposer_code,
-images_dir, images_src, serial_port, madhouse_pio, "supply" (the bench
+images_dir, images_src, serial_port, "supply" (the bench
 supply service), wican_board (the WiCAN the bench carries: "wican_v3"),
 and wican_esptool_device's vid, pid and serial, for the
 check that the WiCAN is not on USB (wican_off.py; wican_mode and
@@ -284,7 +284,6 @@ HARNESS_PY_CANFAILS = [
     # charge-interposer reviewer's batch 2026-12-17 (1))
     "regress_offline_test.py",
 ]
-MADHOUSE_PIO_PATH = "{madhouse_pio_dir}:/usr/local/bin:/usr/bin:/bin"
 # settings m_lanes_host: where the m-* groups run (module docstring)
 M_LANES_HOSTS = ("madhouse", "local")
 
@@ -1240,11 +1239,6 @@ class _Build:
         kw.setdefault("cwd", self.m_cwd)
         kw.setdefault("env", dict(self.mad_env))
         return Check(cid, argv, **kw)
-
-    def mpio(self, cid, argv, **kw):
-        """A madhouse check that runs PlatformIO."""
-        kw["env"] = dict(self.mad_env, PATH=MADHOUSE_PIO_PATH)
-        return self.mpy(cid, argv, **kw)
 
     def lpy(self, cid, argv, **kw):
         kw.setdefault("judge", script_judge)
