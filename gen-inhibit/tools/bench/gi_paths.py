@@ -94,7 +94,7 @@ def project_root():
     """gen-inhibit's project folder, gen-inhibit/ in the repo since port step 0d
     (2026-10-26): firmware/ (the WiCAN tree, the IDF build root), test/, tools/ (flat;
     tools/bench/ is two below the project folder) and vtrux_tools.py. A copy with no git
-    (the host suite's ~/gi_host) has the same layout."""
+    (a gi_host_run.sh run's copy) has the same layout."""
     return os.path.normpath(os.path.join(HERE, "..", ".."))
 
 
@@ -182,8 +182,8 @@ def worktree_of(path):
 #     gi_core_pin.py beside this file: the R23 check of the pinned checkout
 #     ../shared-<tag>/, then its vtrux_bench.scratch. A refusal is a PathsError. A staged
 #     copy beside this file is never used there;
-#   - in a copy with no git (the host suite's ~/gi_host from gi_host_run.sh, H's
-#     ~/gi_baseline_<commit> from baseline_host_run.sh), only the staged file
+#   - in a copy with no git (a run copy from gi_host_run.sh or baseline_host_run.sh, in
+#     the worktree's scratch/gen-inhibit-host/ since 2026-12-17), only the staged file
 #     gi_scratch_core.py beside this file, and only once its sha256 is the one its record
 #     gi_scratch_core.json gives. A missing or bad record, or another sha256, is a
 #     PathsError. The copiers stage both with stage_core() (--stage-scratch).
@@ -566,7 +566,7 @@ def _rel(path):
 # code that was here, moved. gen-inhibit keeps its pins file (pins.json beside this
 # file), its root (REVERSE_IT_DIR) and its error (PathsError). The module is loaded when
 # first needed, never at import, and only in a git worktree, through gi_core_pin.py (the
-# R23 check of the pinned checkout). A copy with no git (the host suite's ~/gi_host) uses
+# R23 check of the pinned checkout). A copy with no git (a gi_host_run.sh run's copy) uses
 # no pin check: verify() with REVERSE_IT_DIR unset passes a path without loading it; any
 # pin check there is a PathsError.
 PINS_CORE_FILE = "vtrux_bench/pins.py"          # in shared/bench

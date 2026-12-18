@@ -5,37 +5,51 @@
 # commit -- never from a hand-synced tree (gi_host_run.sh's comments record what
 # a stale copy did, several times). Tester, 2026-10-15.
 #
-#   bash gen-inhibit/tools/bench/baseline_host_run.sh c65c45e   (from the repo root)
+#   bash gen-inhibit/tools/bench/baseline_host_run.sh c65c45e             (from the repo root)
+#   bash gen-inhibit/tools/bench/baseline_host_run.sh --b15host c65c45e   (the suite's B15host)
 #
-# Remote: ~/gi_baseline_<commit> (made fresh; nothing else touches it). REMOTE names the
-#         host (default madhouse-debian); when it names this host, the same commands run
-#         here without ssh, and host_run.log's first line says local mode (host_target.sh).
+# The copy: <worktree>/scratch/gen-inhibit-host/baseline_<commit>_<pid> (b15host_<commit>_<pid>
+#         for --b15host), made fresh in the worktree FW is in and removed when the run ends,
+#         pass, fail or refusal (host_target.sh's host_copy; 2026-12-17: until then it was
+#         ~/gi_baseline_<commit>, which nothing removed, and the user ruled that no harness
+#         writes the home folder). REMOTE must name this host (default madhouse-debian):
+#         the remote mode is retired, and host_run.log's first line says local mode.
 # Local:  runs/baseline_<commit>/host/host_run.log, and traces_scenarios_golden.tgz
 #         holding every scenario, every FULL trace (TX lines kept, including the
 #         scenarios with no golden) and the goldens, so a later run can be diffed
 #         line by line against this one.
 # Each step prints "=== <name>" and "=== exit <code>"; a failing step does not stop
 # the run, so the log shows every result. Nothing is blessed and nothing is pinned.
+#
+# --b15host (2026-12-17): the emulated suite's B15host, which read H's copy until then and
+# now stages its own, the same copy of the same commit, since no copy may outlive its run.
+# It builds that copy's host_runner and scenarios, and runs THIS harness's
+# diag_decode_check.py over them, with this harness's gi_diag.py and pins.json beside it and
+# gi_diag's export of the diag DBCs (made in GI_OUT/B15host_export/diag_schemas, as the suite
+# made it before). Its output goes to GI_OUT/B15_diag_decode_check_host_<commit>.txt: the
+# mode line first and "exit <the check's status>" last, as before.
 set -uo pipefail
 
-C="${1:?usage: baseline_host_run.sh <commit>}"
-FW="${FW:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"   # default: this project folder; any folder of a worktree will do
+PART=H
+[ "${1:-}" = --b15host ] && { PART=b15host; shift; }
+C="${1:?usage: baseline_host_run.sh [--b15host] <commit>}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+FW="${FW:-$(cd "$HERE/../.." && pwd)}"   # default: this project folder; any folder of a worktree will do
 TOP="$(git -C "$FW" rev-parse --show-toplevel)" || { echo "$FW is in no git worktree" >&2; exit 2; }
 REMOTE="${REMOTE:-madhouse-debian}"
-# Where the remote half runs: over ssh, or here in local mode when REMOTE names this host
-# (host_target.sh; gen-inhibit reviewer, 2026-11-12). The log's first line says which.
-. "$(dirname "${BASH_SOURCE[0]}")/host_target.sh" || exit 2
+# The host half runs here, in the run's copy (host_target.sh; the local mode, gen-inhibit
+# reviewer, 2026-11-12; the remote mode retired 2026-12-17). The log's first line says so.
+. "$HERE/host_target.sh" || exit 2
 host_target || exit 2
 echo "$HOST_MODE"
-DEST="gi_baseline_$C"
 PY="${PY:-python3.13}"
 # The Python that runs here, before anything is sent (the gi_diag export, wican_ref.py's tag).
 # python3.13 since the bench host is madhouse-debian and the bench tooling is Linux only (user,
 # 2026-11-12); it was Windows' `py -3.14`, which Linux has not (the reviewer's Linux leftovers).
 LOCAL_PY="${LOCAL_PY:-python3.13}"
-RROOT="${RROOT:?set RROOT to the reverse-it root on the remote}"
-# RROOT as one quoted word of the remote script (the heredoc below is unquoted, so it is
-# pasted in as text): a leading ~/ stays the remote's $HOME, and the rest is quoted, so a
+RROOT="${RROOT:?set RROOT to the reverse-it root on the host}"
+# RROOT as one quoted word of the host script (the heredoc below is unquoted, so it is
+# pasted in as text): a leading ~/ stays the host shell's $HOME, and the rest is quoted, so a
 # root with spaces or other shell characters is one path (host-run commit, 2026-10-22).
 case "$RROOT" in
   "~/"*) RQ='"$HOME"/'$(printf %q "${RROOT#"~/"}") ;;
@@ -45,11 +59,16 @@ OUT="${GI_OUT:-${REVERSE_IT_DIR:?set REVERSE_IT_DIR}/projects/vtrux/notes/artifa
 
 git -C "$TOP" cat-file -e "$C^{commit}" || { echo "no commit $C in $TOP" >&2; exit 2; }
 mkdir -p "$OUT"
-[ -e "$OUT/host_run.log" ] && { echo "$OUT/host_run.log exists; not overwriting" >&2; exit 2; }
+if [ "$PART" = b15host ]; then
+  B15F="$OUT/B15_diag_decode_check_host_$C.txt"
+  [ -e "$B15F" ] && { echo "$B15F exists; not overwriting" >&2; exit 2; }
+else
+  [ -e "$OUT/host_run.log" ] && { echo "$OUT/host_run.log exists; not overwriting" >&2; exit 2; }
+fi
 
 # THE DIAG DBCS (2026-10-25). Since port plan toolkit item 10 (2026-10-24) run_tests.py and the
 # host checkers decode the diag lines through the bench's gi_diag.py, which a main+test
-# archive lacks, and ~/$DEST has no git. So a commit that has gi_diag.py also ships it and pins.json
+# archive lacks, and the run's copy has no git. So a commit that has gi_diag.py also ships it and pins.json
 # from its own archive, and gi_diag's diag_schemas/ export at the copy's root, made here by this
 # tree's gi_diag (the DBCs from its git history), as gi_host_run.sh does. A commit before item 10
 # ships neither, as before. The copy is staged in the worktree's scratch/ first.
@@ -62,12 +81,16 @@ mkdir -p "$OUT"
 # Every git call runs from the worktree's top level, with each tree named in full as <commit>:<path>
 # (no pathspec, which git would read against -C's folder: the first 0d move's defect, 2026-10-26).
 # A commit with only part of the move (one topic of it) has neither layout, and is refused.
-STAGE="$TOP/scratch/baseline-host-stage/$C"
-rm -rf "$STAGE" && mkdir -p "$STAGE"
+STAGE="$TOP/scratch/baseline-host-stage/${C}_$$"
 # The stage goes when the script ends, sent or refused (AGENTS.md "Removing scratch"; until
 # 2026-11-12 it stayed, found when the Linux leftovers' test run reached it), and the parent
-# with it once empty.
-trap 'rm -rf "$STAGE"; rmdir "$TOP/scratch/baseline-host-stage" 2>/dev/null' EXIT
+# with it once empty; and so does the run's copy (2026-12-17). Each is this run's own (the
+# pid in its name), so H and B15host, or two runs of one commit, never share one.
+trap 'rc=$?; rm -rf "$STAGE"; rmdir "$TOP/scratch/baseline-host-stage" 2>/dev/null; host_copy_end; exit $rc' EXIT
+rm -rf "$STAGE" && mkdir -p "$STAGE"
+CNAME=baseline; [ "$PART" = b15host ] && CNAME=b15host
+unset GI_HOST_COPY          # this run's copy is always its own
+host_copy "$TOP" "${CNAME}_${C}_$$" || exit 2
 tree() { git -C "$TOP" cat-file -e "$C:$1" 2>/dev/null; }
 put() { mkdir -p "$STAGE/$2" && git -C "$TOP" archive "$C:$1" | tar -x -C "$STAGE/$2"; }   # tree $1 of C at $2 in the copy
 if tree gen-inhibit/firmware/main && tree gen-inhibit/test; then
@@ -202,11 +225,40 @@ if [ -e "$STAGE/test/diag_host/diag_host.py" ]; then
   DIAG=1
   echo "shared/diag at $DTAG"
 fi
-tar -C "$STAGE" -cf - . | on_host "rm -rf ~/$DEST && mkdir -p ~/$DEST && tar xf - -C ~/$DEST"
+if [ "$PART" = b15host ]; then
+  # B15host's harness half: this harness's check, its decoder and pins, and the decoder's
+  # export of the diag DBCs, in the copy's b15host/ (the copy of the commit has no git)
+  # (B15_HARNESS: the folder they come from, default this script's; a test that runs a copy of
+  # this script elsewhere points it at the real one, since gi_diag finds its project from where it is)
+  BH="${B15_HARNESS:-$HERE}"
+  mkdir -p "$STAGE/b15host" || exit 2
+  for f in diag_decode_check.py gi_diag.py pins.json; do cp "$BH/$f" "$STAGE/b15host/" || exit 2; done
+  $LOCAL_PY -B "$BH/gi_diag.py" export "$OUT/B15host_export/diag_schemas" >/dev/null || exit 2
+  cp -r "$OUT/B15host_export/diag_schemas" "$STAGE/b15host/" || exit 2
+fi
+tar -C "$STAGE" -cf - . | on_host "tar xf - -C $HOST_CQ" || exit 2
+
+if [ "$PART" = b15host ]; then
+  # The commit's host_runner and scenarios, built in the copy (the build's own output is
+  # kept out of the file only on success), then the check from the reverse-it root, as
+  # B15host ran it before. The file's first line is the mode line, its last "exit <rc>".
+  { echo "# $HOST_MODE"
+    on_host "bash -s" <<EOF
+cd $HOST_CQ/test/gen_inhibit_host || exit 2
+if ! b=\$(make -s host_runner 2>&1 && $PY -B make_scenarios.py 2>&1); then
+  printf '%s\n' "\$b"; echo "B15host: the copy's host_runner or scenarios were not built"; echo "exit 2"; exit 0
+fi
+cd $RQ && REVERSE_IT_DIR="\$PWD" $PY -B $HOST_CQ/b15host/diag_decode_check.py $HOST_CQ/test/gen_inhibit_host 2>&1; echo "exit \$?"
+EOF
+  } > "$B15F" 2>&1
+  echo "B15host finished, output $B15F"
+  tail -1 "$B15F"
+  exit 0
+fi
 
 echo "# $HOST_MODE" > "$OUT/host_run.log"
 on_host "bash -s" >> "$OUT/host_run.log" 2>&1 <<EOF
-cd ~/$DEST
+cd $HOST_CQ
 echo "# baseline host/emulation run: commit $C (git archive), \$(date -Is), \$(hostname)"
 echo "# \$(gcc --version | head -1); $PY \$($PY --version 2>&1)"
 M=main; [ -d firmware/main ] && M=firmware/main     # the commit's own layout (port step 0d)
@@ -225,13 +277,13 @@ if [ -e test/gen_inhibit_host/project_dir.py ]; then PDFLAG=--project-dir; unset
 echo "# project folder: \$RR (from_capture \$PDFLAG)"
 # vtrux/wican's headers for the shims, shipped at the tag the commit pins (port step 1a), and
 # from 1b can_port and twai_port beside them (the source hashes above)
-if [ $WICAN = 1 ]; then export WICANDIR="\$HOME/$DEST/shared/wican"; echo "# shared components: $WTAG, comm_server.h sha256 \$(sha256sum < shared/wican/comm_server.h | cut -c1-16)"; fi
+if [ $WICAN = 1 ]; then export WICANDIR=$HOST_CQ/shared/wican; echo "# shared components: $WTAG, comm_server.h sha256 \$(sha256sum < shared/wican/comm_server.h | cut -c1-16)"; fi
 # shared/diag's packer, shipped at the tag the commit pins vtrux/diag at (batch 2)
 if [ $DIAG = 1 ]; then echo "# shared/diag: $DTAG, diag_pack.c sha256 \$(sha256sum < shared/diag/diag_pack.c | cut -c1-16)"; fi
 # canre at the pinned commit, before replays_regen and the long-arm fixture import it
 if [ $CANRE = 1 ]; then step canre_install $PY -B $BENCH_AT/canre_pin.py install; fi
 # from item 3 (2026-12-04): the canre shipped from this side, named by CANRE_DIR
-if [ $CANRE = 2 ]; then export CANRE_DIR="\$HOME/$DEST/canre/$CANRE_COMMIT"; step canre_check $PY -B $BENCH_AT/canre_pin.py check; fi
+if [ $CANRE = 2 ]; then export CANRE_DIR=$HOST_CQ/canre/$CANRE_COMMIT; step canre_check $PY -B $BENCH_AT/canre_pin.py check; fi
 cd test/gen_inhibit_host
 step make make -s
 step make_scenarios $PY make_scenarios.py
@@ -283,7 +335,7 @@ step sched_asan bash -c 'make -s clean && make -s asan && ./sched_test'
 cd ../build_checks
 step config_vs_spec bash -c 'make -s -C . config_probe && $PY config_vs_spec.py'
 EOF
-echo "remote run finished, log $OUT/host_run.log"
-on_host "cd ~/$DEST/test/gen_inhibit_host && tar czf - traces scenarios golden" \
+echo "host run finished, log $OUT/host_run.log"
+on_host "cd $HOST_CQ/test/gen_inhibit_host && tar czf - traces scenarios golden" \
   > "$OUT/traces_scenarios_golden.tgz"
 grep -E "^=== exit|^=== traces" "$OUT/host_run.log"

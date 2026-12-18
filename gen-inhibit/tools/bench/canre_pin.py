@@ -27,9 +27,10 @@ anywhere else is refused. install never replaces a folder that is already there.
 ONE CHANGE FROM THE SELF-CONTAINED canre_pin.py. Outside a git worktree only
 CANRE_DIR names the folder, and install is refused there (R35; user,
 2026-11-26). Until 2026-12-04 a copy with no git used the project folder two
-levels up. So the copiers install canre on this side, ship its folder, and set
-CANRE_DIR on the remote: gi_host_run.sh ships it to ~/gi_host/canre/<commit>/,
-and baseline_host_run.sh to ~/gi_baseline_<commit>/canre/<commit>/.
+levels up. So the copiers install canre in the worktree, ship its folder, and set
+CANRE_DIR in the copy: gi_host_run.sh and baseline_host_run.sh ship it to
+<copy>/canre/<commit>/, the copy being the run's own in the worktree's
+scratch/gen-inhibit-host/ (2026-12-17; ~/gi_host and ~/gi_baseline_<commit> until then).
 
 HOW VTRUX_PINS IS REACHED (tools()).
   - In a git worktree: the "shared/tools" entry of
@@ -40,7 +41,7 @@ HOW VTRUX_PINS IS REACHED (tools()).
     file's git worktree, loaded by file under a name of its own (CORE_NAME), as
     can_tools_pin.py does: a mutant copy of this file in scratch/ has no
     gi_core_pin beside it.
-  - In a copy with no git (~/gi_host, ~/gi_baseline_<commit>): only the staged
+  - In a copy with no git (a gi_host_run.sh or baseline_host_run.sh run copy): only the staged
     copy vtrux_pins/ beside this file, and only if its record vtrux_pins.json
     beside it lists every file in it with that file's sha256: none missing,
     changed or added (__pycache__ aside). The copiers stage both with `stage`:

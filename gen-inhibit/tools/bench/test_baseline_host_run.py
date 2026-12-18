@@ -12,8 +12,9 @@ RROOT reaches the remote script as one quoted word (host-run commit, 2026-10-22)
 a root with spaces is one path in the exports, in from_capture's two arguments and
 in the fixture-source hash, and a leading ~/ is the remote's $HOME.
 
-A fake `ssh` goes first on PATH: it swallows the archive, saves the heredoc (the
-remote script) and writes nothing else. Then the script's project-folder lines,
+A fake host shell (HOST_BASH; a fake `ssh` first on PATH until the remote mode was retired,
+2026-12-17) swallows the archive, saves the heredoc (the remote script, now the host
+script) and writes nothing else. Then the script's project-folder lines,
 its long-arm step and its fixture-source hash are run in fake archive trees, one
 with project_dir.py and one without, with `step` printing each argument in
 brackets; then again for a root with spaces and a root under ~/. Nothing reaches
@@ -73,12 +74,23 @@ gi_paths.py in two parts with a pause, the copy still holds both files. Under pi
 "git show | grep -q" was false about 1 time in 4, and the stage was skipped.
 
     python3.13 -B gen-inhibit/tools/bench/test_baseline_host_run.py
-    python3.13 -B gen-inhibit/tools/bench/test_baseline_host_run.py --mutants
+    python3.13 -B gen-inhibit/tools/bench/test_baseline_host_run.py --mutants [--only=N,M]
 
 --mutants runs the unmutated copy first, as the control (2026-10-29): if it fails, no
 mutant is judged and the run exits 1. On Windows (py -3.14) run it from Git Bash: the
 checks need Git's bash first on PATH, and under a PATH whose bash is WSL's every check
 fails.
+
+No home-folder writes (2026-12-17, gen-inhibit reviewer, on the user's order): each run has
+HOME a fresh empty folder, REMOTE this host. After the plain run its copy,
+<worktree>/scratch/gen-inhibit-host/baseline_<commit>_<pid>, is gone, the host script starts
+in it, and HOME is still empty; CANRE_DIR and WICANDIR name that copy. Then --b15host runs for
+real on GI_TEST_DECODE_COMMIT (the copy built, the check run over it): exit 0, the mode line
+first, every diag frame decoding and "exit 0" last; and with PY a command that fails, the file
+ends with the build's failure and "exit 2". After each, no copy, no stage, HOME empty. And
+--b15host with the fake host shell on GI_TEST_B15_OLD_COMMIT (default 55f82fc2, whose
+diag_decode_check.py is not this harness's): the copy's b15host/ holds this harness's
+diag_decode_check.py, gi_diag.py and pins.json byte for byte, not the commit's.
 
 On Linux (2026-11-12, the reviewer's Linux leftovers): the fake ssh is made executable,
 else bash passes it over for the real one, and the script's local Python (LOCAL_PY) is
@@ -88,6 +100,8 @@ failed on madhouse-debian. Gen-inhibit tester.
 import hashlib
 import json
 import os
+import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -100,6 +114,7 @@ BASH = shutil.which("bash") or r"C:/Program Files/Git/usr/bin/bash.exe"
 FW = os.environ.get("FW") or gi_paths.project_root()
 COMMIT = os.environ.get("GI_TEST_COMMIT", "2a1a0f1")
 DECODE_COMMIT = os.environ.get("GI_TEST_DECODE_COMMIT", "HEAD")    # the project layout, with gi_diag.py
+B15_OLD_COMMIT = os.environ.get("GI_TEST_B15_OLD_COMMIT", "55f82fc2")  # its diag_decode_check.py not this one's
 ROOT_COMMIT = os.environ.get("GI_TEST_ROOT_COMMIT", "e7263bb")      # the root layout, with gi_diag.py
 PART_COMMIT = "c6c7fe4"                                             # only the tester's half of the move
 PRE1A_COMMIT = os.environ.get("GI_TEST_PRE1A_COMMIT", "0b03841")    # the project layout, canre pinned, before 1a
@@ -137,8 +152,14 @@ def check(name, ok, detail=""):
 # stdin of its own, so with the test's stdin an open pipe, as some of the tester's full runs'
 # were, the script hung there to the 300 s timeout (the gen-inhibit reviewer's answer to
 # b2386988: 5 of 7 full runs from 2026-11-18 to 2026-11-20; alone it passed).
+#
+# Since 2026-12-17 (the remote mode retired; no home-folder writes) the fake is the host shell,
+# host_target.sh's HOST_BASH, called as `fake -c <command>` from the run's copy with only HOME,
+# USER, LOGNAME, PATH, LANG and PYTHONUSERBASE in its environment, so where it saves is
+# written in a file beside it (@BIN@), not passed as CAPTURE and ARCHIVE.
 FAKE_SSH = r"""#!/usr/bin/env bash
-# the second argument is the remote command; "bash -s" carries the script on stdin
+# the second argument is the host command; "bash -s" carries the script on stdin
+CAPTURE=$(cat @BIN@/capture_to); ARCHIVE=$(cat @BIN@/archive_to)
 case "$2" in
   "bash -s") cat > "$CAPTURE"; echo "=== exit 0 (fake)" ;;
   *"tar xf"*) if [ -n "$ARCHIVE" ]; then cat > "$ARCHIVE"; else cat > /dev/null; fi ;;
@@ -151,30 +172,141 @@ FAKE_SSH_READS_ALL = FAKE_SSH.replace("  *) ;;\n", "  *) cat > /dev/null ;;\n")
 
 
 def remote_script(script_dir, tmp, rroot=RROOT, tag="plain", commit=None, fake=FAKE_SSH, stdin=subprocess.DEVNULL,
-                  timeout=300):
-    """Run the script with the fake ssh first on PATH. Its stdin is /dev/null unless `stdin` is
-    given; a run past `timeout` is killed and returns rc None."""
+                  timeout=300, b15host=False):
+    """Run the script with the fake host shell as HOST_BASH, REMOTE this host and HOME a fresh
+    empty folder (HOMES[tag]). Its stdin is /dev/null unless `stdin` is given; a run past
+    `timeout` is killed and returns rc None. With b15host, it is a --b15host run, with
+    B15_HARNESS this test's folder."""
+    import site
+    import socket
     bin_ = os.path.join(tmp, "bin")
     if not os.path.isdir(bin_):
         os.makedirs(bin_)
         with open(os.path.join(bin_, "ssh"), "w", newline="\n") as fh:
-            fh.write(fake)
-        # executable, or bash on Linux passes it over for the real ssh on PATH (Git Bash runs a
-        # #! script without the bit): the reviewer's Linux leftovers, 2026-11-12
+            fh.write(fake.replace("@BIN@", shlex.quote(bin_)))
         os.chmod(os.path.join(bin_, "ssh"), 0o755)
     cap = os.path.join(tmp, "remote_%s.sh" % tag)
     arc = os.path.join(tmp, "archive_%s.tar" % tag)
-    e = dict(os.environ)
-    e.update({"PATH": fw(bin_) + os.pathsep + e.get("PATH", ""), "CAPTURE": fw(cap), "ARCHIVE": fw(arc), "FW": fw(FW),
-              "RROOT": rroot, "PY": "PYTHON", "GI_OUT": fw(os.path.join(tmp, "out_" + tag)), "REMOTE": "nowhere",
-              "MSYS_NO_PATHCONV": "1"})
+    for name, path in (("capture_to", cap), ("archive_to", arc)):
+        with open(os.path.join(bin_, name), "w") as fh:
+            fh.write(path)
+    home = HOMES[tag] = os.path.join(tmp, "home_" + tag)
+    os.makedirs(home, exist_ok=True)
+    e = {k: v for k, v in os.environ.items() if k not in ("GI_HOST_COPY", "B15_HARNESS")}
+    e.update({"FW": fw(FW), "RROOT": rroot, "PY": "PYTHON", "GI_OUT": fw(os.path.join(tmp, "out_" + tag)),
+              "REMOTE": socket.gethostname(), "HOST_BASH": os.path.join(bin_, "ssh"), "HOME": home,
+              "PYTHONUSERBASE": site.getuserbase(), "MSYS_NO_PATHCONV": "1"})
+    if b15host:
+        e["B15_HARNESS"] = HERE
     try:
-        r = subprocess.run([BASH, fw(os.path.join(script_dir, SCRIPT)), commit or COMMIT], capture_output=True,
+        r = subprocess.run([BASH, fw(os.path.join(script_dir, SCRIPT))] + (["--b15host"] if b15host else [])
+                           + [commit or COMMIT], capture_output=True,
                            text=True, env=e, timeout=timeout, stdin=stdin)
     except subprocess.TimeoutExpired as x:
         return None, "", "timed out after %s s; %s" % (timeout, (x.stdout or b"")[-300:])
     s = open(cap, encoding="utf-8").read() if os.path.exists(cap) else ""
     return r.returncode, s, r.stdout + r.stderr
+
+
+HOMES = {}
+HOSTS = os.path.join(gi_paths.worktree_of(HERE), "scratch", "gen-inhibit-host")
+
+
+STAGES = os.path.join(gi_paths.worktree_of(HERE), "scratch", "baseline-host-stage")
+
+
+def dead(name):
+    """A <...>_<pid> folder whose run has ended. Other runs (a parallel test) may use the same
+    folders, so the checks count only what an ended run left."""
+    pid = name.rsplit("_", 1)[-1]
+    return pid.isdigit() and not os.path.exists("/proc/" + pid)
+
+
+def stages(commit):
+    """This commit's stages (<commit>_<pid>) that an ended run left in the worktree's scratch/."""
+    return sorted(n for n in os.listdir(STAGES) if n.startswith(commit + "_") and dead(n)) \
+        if os.path.isdir(STAGES) else []
+
+
+def clear_dead():
+    """Remove the stages and copies a killed run left (its EXIT trap never ran): those whose
+    pid, the last part of the name, is gone. A live run's are left alone."""
+    for parent in (STAGES, HOSTS):
+        for n in (os.listdir(parent) if os.path.isdir(parent) else []):
+            if dead(n):
+                gi_paths.remove_tree(os.path.join(parent, n))
+
+
+def copies(commit, kind="baseline"):
+    """This commit's copies of `kind` that an ended run left in scratch/gen-inhibit-host/."""
+    return sorted(n for n in os.listdir(HOSTS) if n.startswith("%s_%s_" % (kind, commit)) and dead(n)) \
+        if os.path.isdir(HOSTS) else []
+
+
+def b15_real(script_dir, tmp):
+    """--b15host for real on DECODE_COMMIT (2026-12-17), HOME a fresh empty folder: a pass, then
+    a fail (PY a python whose make_scenarios.py run fails). Each leaves no copy, no stage and
+    an empty HOME."""
+    import site
+    import socket
+    for tag, py in (("b15pass", "python3.13"), ("b15fail", "false")):
+        home, out = os.path.join(tmp, "home_" + tag), os.path.join(tmp, "out_" + tag)
+        os.makedirs(home)
+        e = {k: v for k, v in os.environ.items() if k not in ("GI_HOST_COPY", "B15_HARNESS", "HOST_BASH")}
+        e.update(FW=FW, RROOT=gi_paths.reverse_it_dir(), GI_OUT=out, REMOTE=socket.gethostname(), HOME=home, PY=py,
+                 PYTHONUSERBASE=site.getuserbase(), B15_HARNESS=HERE)
+        r = subprocess.run([BASH, os.path.join(script_dir, SCRIPT), "--b15host", DECODE_COMMIT], capture_output=True,
+                           text=True, env=e, timeout=600, stdin=subprocess.DEVNULL)
+        f = os.path.join(out, "B15_diag_decode_check_host_%s.txt" % DECODE_COMMIT)
+        lines = open(f, encoding="utf-8").read().splitlines() if os.path.exists(f) else []
+        if tag == "b15pass":
+            check("--b15host for real on %s: exit 0, the mode line first, every diag frame decodes, exit 0 last"
+                  % DECODE_COMMIT, r.returncode == 0 and lines[:1] and lines[0].startswith("# local mode: ")
+                  and "all emitted diag frames decode against the DBC" in lines and lines[-1:] == ["exit 0"],
+                  (r.returncode, lines[:1], lines[-3:], (r.stdout + r.stderr)[-300:]))
+        else:
+            check("--b15host for real, the copy's build failing: the file says so and ends exit 2",
+                  lines[-2:] == ["B15host: the copy's host_runner or scenarios were not built", "exit 2"],
+                  (r.returncode, lines[-3:], (r.stdout + r.stderr)[-300:]))
+        check("--b15host for real (%s): afterwards no copy and no stage of this commit, and HOME is still empty"
+              % tag[3:], copies(DECODE_COMMIT, "b15host") == [] and stages(DECODE_COMMIT) == [] and os.listdir(home) == [],
+              (copies(DECODE_COMMIT, "b15host"), stages(DECODE_COMMIT), os.listdir(home)))
+
+
+B15_FILES = ("diag_decode_check.py", "gi_diag.py", "pins.json")
+
+
+def b15_files(script_dir, tmp):
+    """--b15host ships THIS harness's check, decoder and pins, not the commit's (2026-12-17):
+    with the fake host shell on B15_OLD_COMMIT, whose diag_decode_check.py is not this
+    harness's, the copy's b15host/ holds this harness's three files byte for byte; afterwards
+    no copy and no stage of that commit. On HEAD the two are the same files, so only an older
+    commit tells them apart."""
+    import tarfile
+    old = subprocess.run(["git", "-C", HERE, "show", "%s:gen-inhibit/tools/bench/diag_decode_check.py" % B15_OLD_COMMIT],
+                         capture_output=True).stdout
+    want = {}
+    for f in B15_FILES:
+        with open(os.path.join(HERE, f), "rb") as fh:
+            want[f] = fh.read()
+    rc, _, out = remote_script(script_dir, tmp, tag="b15files", commit=B15_OLD_COMMIT, b15host=True)
+    got = {}
+    try:
+        with tarfile.open(os.path.join(tmp, "archive_b15files.tar")) as t:
+            for m in t.getmembers():
+                n = m.name[2:] if m.name.startswith("./") else m.name
+                if m.isfile() and n.startswith("b15host/") and n[len("b15host/"):] in B15_FILES:
+                    got[n[len("b15host/"):]] = t.extractfile(m).read()
+    except (OSError, tarfile.TarError) as e:
+        got = {"error": repr(e)}
+    check("--b15host with the fake host shell on %s, whose diag_decode_check.py is not this harness's: the copy's "
+          "b15host/ holds this harness's %s, byte for byte" % (B15_OLD_COMMIT, ", ".join(B15_FILES)),
+          bool(old) and old != want["diag_decode_check.py"] and got == want,
+          (rc, bool(old) and old != want["diag_decode_check.py"],
+           got.get("error") or sorted(f for f in B15_FILES if got.get(f) != want[f]), out[-300:]))
+    check("... and afterwards no copy and no stage of %s, and HOME is still empty" % B15_OLD_COMMIT,
+          copies(B15_OLD_COMMIT, "b15host") == [] and stages(B15_OLD_COMMIT) == [] and os.listdir(HOMES["b15files"]) == [],
+          (copies(B15_OLD_COMMIT, "b15host"), stages(B15_OLD_COMMIT), os.listdir(HOMES["b15files"])))
 
 
 def held_open(script_dir, tmp, fake, timeout):
@@ -439,9 +571,10 @@ def canre_ship_checks(tmp, s4, names, empty):
     out_k, nk = guarded(s4, "canre_check", empty, home, ['echo "CANRE_DIR IS [${CANRE_DIR-}]"'])
     out_i, _ = guarded(s4, "canre_install", empty)
     check("... the canre_check step runs, from the copy's tools/bench/, with CANRE_DIR at "
-          "$HOME/<copy>/canre/<commit>; canre_install does not",
+          "<worktree>/scratch/gen-inhibit-host/baseline_<commit>_<pid>/canre/<commit>; canre_install does not",
           nk == 1 and out_k.splitlines()[:1] == ["STEP canre_check"]
-          and "CANRE_DIR IS [%s/gi_baseline_%s/canre/%s]" % (fw(home), DECODE_COMMIT, canre_commit) in out_k
+          and re.search(r"CANRE_DIR IS \[%s/baseline_%s_\d+/canre/%s\]" % (re.escape(HOSTS), DECODE_COMMIT,
+                                                                           canre_commit), out_k) is not None
           and out_i.strip() == "" and "$PY -B tools/bench/canre_pin.py check" in s4.replace("PYTHON", "$PY"),
           (nk, out_k, out_i))
     copy = os.path.join(tmp, "copy_decode")
@@ -495,9 +628,15 @@ def checks(script_dir):
     want_sha = hashlib.sha256(CAPTURE_BODY).hexdigest()
     with tempfile.TemporaryDirectory(prefix="gi-host-run-", dir=gi_paths.scratch("tmp", run=False)) as tmp:
         rc, s, out = remote_script(script_dir, tmp)
-        check("the script runs to the end with the fake ssh", rc == 0 and s, (rc, out[-300:]))
+        check("the script runs to the end with the fake host shell", rc == 0 and s, (rc, out[-300:]))
         stage = os.path.join(os.path.dirname(os.path.abspath(FW)), "scratch", "baseline-host-stage")
-        check("... and its stage in scratch/ is gone after it (2026-11-12)", not os.path.exists(stage), stage)
+        check("... and its stage in scratch/ is gone after it (2026-11-12)", stages(COMMIT) == [], stages(COMMIT))
+        check("... and so is its copy in scratch/gen-inhibit-host/, and HOME is still empty (2026-12-17)",
+              copies(COMMIT) == [] and os.listdir(HOMES["plain"]) == [], (copies(COMMIT), os.listdir(HOMES["plain"])))
+        check("... the host script starts in that copy, <worktree>/scratch/gen-inhibit-host/baseline_<commit>_<pid>",
+              re.match(r"cd %s/baseline_%s_\d+\n" % (re.escape(HOSTS), COMMIT), s) is not None, s[:120])
+        b15_real(script_dir, tmp)
+        b15_files(script_dir, tmp)
         names = archive_names(tmp, "plain")
         check("an old commit (%s): the copy holds main/ and test/, and no tools/ or diag_schemas/" % COMMIT,
               any(n.startswith("main/") for n in names) and any(n.startswith("test/") for n in names)
@@ -511,7 +650,7 @@ def checks(script_dir):
               (rc_h, out_h[-300:]))
         with tempfile.TemporaryDirectory(prefix="held-old-", dir=tmp) as t3:
             rc_o, out_o = held_open(script_dir, t3, FAKE_SSH_READS_ALL, 15)
-        gi_paths.remove_tree(stage)    # the killed run's EXIT trap never ran, so its stage stayed
+        clear_dead()    # the killed run's EXIT trap never ran, so its stage and copy stayed
         check("stdin held open, can-fail: the fake before 2026-11-20 (its last branch read stdin to the end) "
               "hangs to the timeout", rc_o is None, (rc_o, out_o[-200:]))
         rc5, s5, out5 = remote_script(script_dir, tmp, tag="rootdecode", commit=ROOT_COMMIT)
@@ -582,9 +721,10 @@ def checks(script_dir):
         home = os.path.join(tmp, "wican home")
         out_w, nw = guarded(s4, "WICANDIR", empty, home, ['echo "WICANDIR IS $WICANDIR"'])
         seen_w = [ln[len("WICANDIR IS "):] for ln in out_w.splitlines() if ln.startswith("WICANDIR IS ")]
-        check("a commit from 1a on: WICANDIR is exported as $HOME/<copy>/shared/wican (can_port beside it)",
-              nw == 1 and seen_w and seen_w[0].endswith("/gi_baseline_%s/shared/wican" % DECODE_COMMIT)
-              and os.path.basename(home) in seen_w[0], (nw, out_w))
+        check("a commit from 1a on: WICANDIR is exported as <copy>/shared/wican (can_port beside it), the copy "
+              "<worktree>/scratch/gen-inhibit-host/baseline_<commit>_<pid>",
+              nw == 1 and seen_w and re.fullmatch(r"%s/baseline_%s_\d+/shared/wican" % (re.escape(HOSTS), DECODE_COMMIT),
+                                                  seen_w[0]) is not None, (nw, out_w))
         check("... before the first step", 0 <= s4.find("export WICANDIR") < s4.find("\nstep make "),
               (s4.find("export WICANDIR"), s4.find("\nstep make ")))
         check("a 1b commit: the source hashes name the shared CAN port and the fake, not $M/can.c",
@@ -633,7 +773,7 @@ def checks(script_dir):
         rc6, s6, out6 = remote_script(script_dir, tmp, tag="part", commit=PART_COMMIT)
         check("a commit with only part of the move (%s) is refused, before anything is sent" % PART_COMMIT,
               rc6 == 2 and not s6 and not archive_names(tmp, "part") and "neither layout" in out6, (rc6, out6[-300:]))
-        check("... and its stage is gone after the refusal too", not os.path.exists(stage), stage)
+        check("... and its stage is gone after the refusal too", stages(PART_COMMIT) == [], stages(PART_COMMIT))
         # the remote script takes the WiCAN sources from the copy's own layout
         for label, sub, want in (("a project-layout copy", "firmware/main", "firmware/main"), ("a root-layout copy", "main", "main")):
             tree = os.path.join(tmp, "M_" + sub.replace("/", "_"))
@@ -748,8 +888,14 @@ MUTANTS = [
     # the archive and the build-id step (2026-10-25)
     ("gi_diag.py and pins.json not shipped",
      '  for f in gi_diag.py pins.json; do git -C "$TOP" show "$C:$BENCH/$f" > "$STAGE/$BENCH_AT/$f" || exit 2; done\n', ""),
-    ("the stage left in scratch/ (2026-11-12)",
-     "trap 'rm -rf \"$STAGE\"; rmdir \"$TOP/scratch/baseline-host-stage\" 2>/dev/null' EXIT\n", ""),
+    ("the stage left in scratch/ (2026-11-12)", "trap 'rc=$?; rm -rf \"$STAGE\"; rmdir", "trap 'rc=$?; rmdir"),
+    # the run's own copy (2026-12-17)
+    ("the copy left in scratch/ (2026-12-17)", " 2>/dev/null; host_copy_end; exit $rc' EXIT", " 2>/dev/null; exit $rc' EXIT"),
+    ("the copy shared by every run of a commit", 'host_copy "$TOP" "${CNAME}_${C}_$$"', 'host_copy "$TOP" "${CNAME}_${C}"'),
+    ("--b15host's file written without its build failing", '  printf \'%s\\n\' "\\$b"; echo "B15host: the copy\'s host_runner or scenarios were not built"; echo "exit 2"; exit 0\n',
+     '  printf \'%s\\n\' "\\$b"\n'),
+    ("--b15host's check from the commit's tree, not this harness", 'cp "$BH/$f" "$STAGE/b15host/"',
+     'git -C "$TOP" show "$C:$BENCH/$f" > "$STAGE/b15host/$f"'),
     ("the export not made", '  $LOCAL_PY -B "$TOP/gen-inhibit/tools/bench/gi_diag.py" export "$STAGE/diag_schemas" >/dev/null || exit 2\n', ""),
     ("the decode files shipped for every commit", 'if tree "$BENCH/gi_diag.py"; then', 'if true; then'),
     # each commit at its own layout (port step 0d, 2026-10-26)
@@ -788,13 +934,12 @@ MUTANTS = [
     ("canre not shipped", '    mkdir -p "$STAGE/canre" && cp -r "$CANRE_LOCAL" "$STAGE/canre/$CANRE_COMMIT" || exit 2\n', ""),
     ("canre shipped with its __pycache__", '    find "$STAGE/canre" -name __pycache__ -prune -exec rm -rf {} + || exit 2\n', ""),
     ("vtrux_pins not staged", '    $LOCAL_PY -B "$CP" stage "$STAGE/$BENCH_AT" --at "$C" >/dev/null || exit 2\n', ""),
-    ("the canre_check step without CANRE_DIR", 'export CANRE_DIR="\\$HOME/$DEST/canre/$CANRE_COMMIT"; ', ""),
+    ("the canre_check step without CANRE_DIR", 'export CANRE_DIR=$HOST_CQ/canre/$CANRE_COMMIT; ', ""),
     ("the canre_check step dropped", "step canre_check $PY -B $BENCH_AT/canre_pin.py check;", "true;"),
     ("the headers shipped for every commit", 'if [ -e "$STAGE/test/gen_inhibit_shim/wican_ref.py" ]; then', "if true; then"),
     ("the headers from another folder", '  SHIP="shared/wican"\n', '  SHIP="shared/debug_logs"\n'),
-    ("WICANDIR not exported", 'export WICANDIR="\\$HOME/$DEST/shared/wican"; ', ""),
-    ("WICANDIR names the copy's root", 'export WICANDIR="\\$HOME/$DEST/shared/wican";',
-     'export WICANDIR="\\$HOME/$DEST";'),
+    ("WICANDIR not exported", 'export WICANDIR=$HOST_CQ/shared/wican; ', ""),
+    ("WICANDIR names the copy's root", 'export WICANDIR=$HOST_CQ/shared/wican;', 'export WICANDIR=$HOST_CQ;'),
     # the CAN port (port step 1b, 2026-10-31)
     ("a 1b commit ships shared/wican only", '    SHIP="shared/wican shared/can_port shared/twai_port"\n', ""),
     ("1b told apart by the wrong file", "  if tree gen-inhibit/firmware/main/can.c; then",
@@ -828,9 +973,12 @@ def main():
     # the unmutated copy runs first as the control: where the checks cannot pass (on 2026-10-29
     # a PATH whose bash was WSL's failed all 40), every mutant would read killed
     killed, control_ok = 0, False
-    stage = os.path.join(os.path.dirname(os.path.abspath(FW)), "scratch", "baseline-host-stage")
+    # --only=N,M: the control and those mutants only (a re-run after a fix)
+    only = {int(x) for a in sys.argv[1:] if a.startswith("--only=") for x in a[7:].split(",") if x}
     for i, (name, old, new) in enumerate([("the control: the unmutated copy", None, None)] + MUTANTS):
-        gi_paths.remove_tree(stage)     # a mutant that leaves it (m15) must not fail the next one's check
+        if only and i and i not in only:
+            continue
+        clear_dead()     # a mutant that leaves a stage or a copy must not fail the next one's check
         with tempfile.TemporaryDirectory(prefix="gi-host-run-m%d-" % i, dir=gi_paths.scratch("tmp", run=False)) as tmp:
             src = open(os.path.join(HERE, SCRIPT), encoding="utf-8", newline="").read()
             if old is not None and src.count(old) != 1:
@@ -864,8 +1012,9 @@ def main():
     if not control_ok:
         print("the control FAILS: no mutant is judged, so none is killed")
         return 1
-    print("%d of %d killed by a check; the control passes" % (killed, len(MUTANTS)))
-    return 0 if killed == len(MUTANTS) else 1
+    total = len(only) if only else len(MUTANTS)
+    print("%d of %d killed by a check; the control passes" % (killed, total))
+    return 0 if killed == total else 1
 
 
 if __name__ == "__main__":

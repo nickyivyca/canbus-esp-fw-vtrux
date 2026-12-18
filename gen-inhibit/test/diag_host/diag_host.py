@@ -4,8 +4,8 @@ batch 2 (gen-inhibit/main db1bfeae): the frame table generated from the DBC,
 firmware/main/gi_diag_table.c, and shared/diag's packer, diag_pack.c with its include
 folder, from the checkout of firmware/shared_pins.json's "shared/diag" pin,
 ../shared-<tag>/ beside the worktree root, once gi_core_pin has checked it (shared/tools
-R23, and firmware/main/idf_component.yml's vtrux/diag at the same tag; in ~/gi_host, the
-copy gi_host_run.sh ships, see diag_dir()). With
+R23, and firmware/main/idf_component.yml's vtrux/diag at the same tag; in a run copy
+gi_host_run.sh or baseline_host_run.sh ships, see diag_dir()). With
 --wrap, also misfit_wrap.c and the link flag that routes every diag_pack_message()
 call through it, so the packer's misfit report reaches the test (spec 10, 12.3 item 2).
 
@@ -65,7 +65,8 @@ def diag_dir():
     2026-12-03, group (b) item 6). Raises DiagHostError with gi_core_pin's reason if it
     refuses.
 
-    In ~/gi_host, the copy tools/bench/gi_host_run.sh builds in, there is no git and no
+    In a run copy that tools/bench/gi_host_run.sh builds in (the worktree's
+    scratch/gen-inhibit-host/gi_host_<pid> since 2026-12-17), there is no git and no
     checkout beside the project folder: the script ships the pinned shared/diag, which
     this function gave it in the worktree, to <project>/shared/diag at every sync, so that
     folder is taken when it is there. The repo's project folder has no shared/ of its own."""
