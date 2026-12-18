@@ -12,7 +12,9 @@ Three settings, all environment variables:
   REVERSE_IT_DIR      REQUIRED for anything that reads data. The absolute
                       path of SeaDrive's reverse-it root on this machine (the
                       folder holding canre/ and projects/). From it come the
-                      captures (`projects/vtrux/logs/`), the harness
+                      captures (`CANLogs/VtruxLogs/` two levels above it,
+                      flat, from the move of 2026-12-17; until then also
+                      `projects/vtrux/logs/`: find_log()), the harness
                       fixtures -- traces, goldens, golden_regen_log.txt,
                       l3_stimulus.txt, the mutation scripts and the run
                       folders (`projects/vtrux/notes/artifacts/
@@ -148,8 +150,59 @@ def runs_dir():
 
 
 def logs():
-    """The captures."""
+    """The captures' old folder in reverse-it, projects/vtrux/logs/, with
+    its subfolders (big-logs/, unidentified-bus/, ...). Read only through
+    find_log(), until the move empties it."""
     return os.path.join(data_dir(), "logs")
+
+
+def canlogs():
+    """The captures' folder after the move (user, 2026-12-17, the charge-
+    interposer reviewer's batch 2026-12-17 (1)): CANLogs/VtruxLogs, two
+    levels above the reverse-it root (both in SeaDrive). Flat: a capture is
+    there by its base name, whatever its subfolder under logs() was."""
+    return os.path.normpath(os.path.join(reverse_it_dir(), "..", "..",
+                                         "CANLogs", "VtruxLogs"))
+
+
+LOG_NEW, LOG_OLD = "CANLogs", "reverse-it"
+
+
+def locate_log(rel, places=None):
+    """A capture named by its path under the old logs/ folder (the key the
+    pins in capture_pins.py use) -> (path, place).
+
+    First its base name in the flat CANLogs folder, then `rel` under the old
+    folder; place is LOG_NEW or LOG_OLD. A capture in both is taken from
+    CANLogs, the folder it moves to: the pins, which every reader checks,
+    say whether its bytes are the pinned ones. In neither: a PathsError
+    naming both paths. `places` is (CANLogs folder, old folder), either
+    None to leave it out; default (canlogs(), logs())."""
+    new_dir, old_dir = places if places is not None else (canlogs(), logs())
+    tried = []
+    if new_dir is not None:
+        p = os.path.join(new_dir, os.path.basename(rel))
+        if os.path.isfile(p):
+            return p, LOG_NEW
+        tried.append(p)
+    if old_dir is not None:
+        p = os.path.join(old_dir, *rel.split("/"))
+        if os.path.isfile(p):
+            return p, LOG_OLD
+        tried.append(p)
+    raise PathsError("capture %s is in neither place: %s"
+                     % (rel, ", ".join(tried) or "no place given"))
+
+
+def find_log(rel, places=None):
+    """locate_log()'s path only."""
+    return locate_log(rel, places)[0]
+
+
+def log_places_text(places_found):
+    """'N from CANLogs, M from reverse-it' for a list of places."""
+    return ", ".join("%d from %s" % (places_found.count(k), k)
+                     for k in (LOG_NEW, LOG_OLD))
 
 
 def public_repo():
@@ -225,7 +278,8 @@ def import_canbench():
 
 
 if __name__ == "__main__":
-    for name in ("reverse_it_dir", "data_dir", "fixtures", "runs_dir", "logs", "dbc_dir",
+    for name in ("reverse_it_dir", "data_dir", "fixtures", "runs_dir", "logs",
+                 "canlogs", "dbc_dir",
                  "canre_root", "can_tools_dir"):
         try:
             print("%-14s %s" % (name, globals()[name]()))

@@ -280,6 +280,9 @@ HARNESS_PY_CANFAILS = [
     "sim_fidelity_test.py",
     # 2026-12-08, spec 3's b1- scenarios
     "b1_scenarios_test.py",
+    # 2026-12-17, the captures' move to CANLogs: regress.case_files (the
+    # charge-interposer reviewer's batch 2026-12-17 (1))
+    "regress_offline_test.py",
 ]
 MADHOUSE_PIO_PATH = "{madhouse_pio_dir}:/usr/local/bin:/usr/bin:/bin"
 # settings m_lanes_host: where the m-* groups run (module docstring)

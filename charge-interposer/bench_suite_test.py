@@ -982,7 +982,9 @@ def test_suites():
     #      2026-12-08; the charge-interposer reviewer's five cases)
     # 399: b1-transient-accepted and b1-transient-overridden also on the
     #      board (the reviewer's answer 2, 2026-12-08)
-    assert len(seen) == 399, "checks across the suites: %d" % len(seen)
+    # 400: the harness suite's regress_offline_test.py can-fail (the
+    #      captures' move to CANLogs; the reviewer's batch 2026-12-17 (1))
+    assert len(seen) == 400, "checks across the suites: %d" % len(seen)
     b1_board = [c.id for g in su["bench"].groups for c in g.checks
                 if c.id.startswith("board.b1-")]
     assert b1_board == ["board.b1-transient-accepted",

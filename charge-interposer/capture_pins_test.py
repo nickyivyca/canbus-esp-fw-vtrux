@@ -175,7 +175,32 @@ def digest_cases():
           "two frames swapped moves the digest")
 
 
+def base_name_cases():
+    """The raw capture pins name each base name once (the flat CANLogs
+    folder, batch 2026-12-17 (1)); a clash of path or of hash is caught."""
+    real = CP.raw_capture_pins()
+    n = sum(len(m) for _w, m in real)
+    check(CP.base_name_clashes(real) == [],
+          "the %d raw capture pins: each base name names one path and one "
+          "sha256" % n)
+    h = "a" * 64
+    path_clash = [("one", {"big-logs/x.log": h}), ("two", {"x.log": h})]
+    got = CP.base_name_clashes(path_clash)
+    check(len(got) == 1 and "x.log" in got[0],
+          "a base name under two paths is caught -> %s" % got)
+    hash_clash = [("one", {"x.log": h}), ("two", {"x.log": "b" * 64})]
+    check(len(CP.base_name_clashes(hash_clash)) == 1,
+          "a base name with two sha256s is caught")
+    same = [("one", {"big-logs/x.log": h}), ("two", {"big-logs/x.log": h})]
+    check(CP.base_name_clashes(same) == [],
+          "the same capture pinned twice (regress and fidelity) is no clash")
+    check(any("regress partstruck" == w for w, _m in real)
+          and any(w == "fidelity" for w, _m in real),
+          "raw_capture_pins covers the regress cases and the fidelity raws")
+
+
 def main():
+    base_name_cases()
     root = scratch_dir.make("capture-pins-test")
     try:
         files_cases(root)
