@@ -6,6 +6,12 @@ sim_fidelity_ref.json beside this file: figures and dwell lists only, no
 frames and no identifiers. The charge-interposer reviewer's acceptance of
 the 9.1 design, 2026-12-08, step (1).
 
+Each raw capture is named by its path under the old projects/vtrux/logs/
+(the pins' keys) and read where paths.locate_log finds it: by its base name
+in the flat CANLogs/VtruxLogs first, else at that old path (the charge-
+interposer reviewer's batch 2026-12-17 (1)); the output says how many came
+from each place.
+
 Before it parses a capture, it checks each raw file's sha256 against
 capture_pins.FIDELITY_PINS and refuses on a mismatch or a missing pin: the
 pins are held in the repo, apart from the data (capture_pins.py's rule).
@@ -43,7 +49,7 @@ import sim_fidelity as SF                                   # noqa: E402
 
 REF_JSON = os.path.join(HERE, "sim_fidelity_ref.json")
 # switched off by a mutant in sim_fidelity_test.py, which must then fail
-RULES = {"pin_check": True}
+RULES = {"pin_check": True, "find_log": True}
 STARTUP_MAX_S = 10.0     # a Low Power this soon after a start is a start-up one
 
 # name -> (raw files under logs/, behaviours it is a reference for). Sources:
@@ -88,18 +94,50 @@ def sha256_file(path):
     return capture_pins.sha256_file(path)
 
 
-def check_pins(names, logs, pins):
-    """Each raw file of each named capture against its pin -> problems."""
+def default_places():
+    """(CANLogs folder, old logs/ folder), as paths.locate_log takes them."""
+    return (paths.canlogs(), paths.logs())
+
+
+def raw_path(rel, places):
+    """(path, place) of a raw capture named by its path under the old logs/:
+    paths.locate_log, CANLogs by base name first (the charge-interposer
+    reviewer's batch 2026-12-17 (1)). PathsError if in neither place."""
+    if RULES["find_log"]:
+        return paths.locate_log(rel, places)
+    p = os.path.join(places[1] or "", rel)      # the old way: old folder only
+    if not os.path.isfile(p):
+        raise paths.PathsError("capture %s is in neither place: %s" % (rel, p))
+    return p, paths.LOG_OLD
+
+
+def places_of(names, places):
+    """The place of each raw file of the named captures, for the output."""
+    out = []
+    for name in names:
+        for rel in CAPTURES[name][0]:
+            try:
+                out.append(raw_path(rel, places)[1])
+            except paths.PathsError:
+                pass
+    return out
+
+
+def check_pins(names, places, pins):
+    """Each raw file of each named capture against its pin -> problems.
+    `places`: (CANLogs folder, old logs/ folder), either None."""
     probs = []
     for name in names:
         for rel in CAPTURES[name][0]:
             want = pins.get(rel)
-            p = os.path.join(logs, rel)
             if want is None:
                 probs.append("%s: %s has no pin in capture_pins.FIDELITY_PINS "
                              "(spec 9.1)" % (name, rel))
-            elif not os.path.isfile(p):
-                probs.append("%s: %s is missing from %s" % (name, rel, logs))
+                continue
+            try:
+                p = raw_path(rel, places)[0]
+            except paths.PathsError as e:
+                probs.append("%s: %s is missing (%s)" % (name, rel, e))
             else:
                 got = sha256_file(p)
                 if got != want:
@@ -122,9 +160,9 @@ def _header_key(p):
     return (9999,)
 
 
-def frames_of(name, logs, work):
+def frames_of(name, places, work):
     """The capture's powertrain frames (t, arb, data) and the bus line."""
-    files = sorted((os.path.join(logs, r) for r in CAPTURES[name][0]),
+    files = sorted((raw_path(r, places)[0] for r in CAPTURES[name][0]),
                    key=_header_key)
     filt = os.path.join(work, "filt_%s.log" % name)
     sh = os.path.join(paths.artifacts(), "charge_cmd_filter.sh")
@@ -228,15 +266,15 @@ def dbc_hashes():
     return {f: sha256_file(os.path.join(paths.dbc_dir(), f)) for f in SF.DBC_FILES}
 
 
-def extract(names, logs, jobs):
+def extract(names, places, jobs):
     """The json for the named captures; Refused, before any is parsed, if a
     raw file does not match its pin (RULES pin_check)."""
     if RULES["pin_check"]:
-        probs = check_pins(names, logs, capture_pins.FIDELITY_PINS["raw"])
+        probs = check_pins(names, places, capture_pins.FIDELITY_PINS["raw"])
         if probs:
             raise Refused("; ".join(probs))
     with scratch_dir.run("sim-fidelity-ref") as work:
-        args = [(n, logs, work) for n in names]
+        args = [(n, places, work) for n in names]
         if jobs > 1:
             with mp.get_context("fork").Pool(jobs) as pool:
                 caps = dict(pool.imap_unordered(extract_one, args))
@@ -286,20 +324,26 @@ def main():
     ap.add_argument("--print-pins", action="store_true")
     ap.add_argument("--only", action="append", choices=sorted(CAPTURES),
                     help="one capture (repeatable); writes nothing, prints")
-    ap.add_argument("--logs", default=None, help="default: paths.logs()")
+    ap.add_argument("--logs", default=None,
+                    help="the old logs/ folder (default: paths.logs())")
+    ap.add_argument("--canlogs", default=None,
+                    help="the flat CANLogs folder (default: paths.canlogs())")
     ap.add_argument("--out", default=REF_JSON)
     ap.add_argument("--jobs", type=int, default=4,
                     help="captures measured at once (each holds its series)")
     a = ap.parse_args()
-    logs = a.logs or paths.logs()
+    places = (a.canlogs or paths.canlogs(), a.logs or paths.logs())
     names = a.only or sorted(CAPTURES)
     if a.print_pins:
         for n in names:
             for rel in CAPTURES[n][0]:
-                p = os.path.join(logs, rel)
-                print('    "%s":\n        "%s",' % (rel, sha256_file(p) if os.path.isfile(p)
-                                                    else "MISSING"))
+                try:
+                    h = sha256_file(raw_path(rel, places)[0])
+                except paths.PathsError:
+                    h = "MISSING"
+                print('    "%s":\n        "%s",' % (rel, h))
         return 0
+    print("captures: %s" % paths.log_places_text(places_of(names, places)))
     try:
         if a.check:
             probs = check_json(a.out)
@@ -308,7 +352,7 @@ def main():
                 return 1
             with open(a.out, encoding="utf-8") as f:
                 old = json.load(f)
-            new = json.loads(dumps(extract(names, logs, a.jobs)))
+            new = json.loads(dumps(extract(names, places, a.jobs)))
             d = diff(old, new)
             if d:
                 print("FAIL -- %d figure(s) differ from %s:" % (len(d), a.out))
@@ -318,7 +362,7 @@ def main():
             print("fid-reference: %d capture(s) re-extracted; every figure "
                   "matches %s (pinned)" % (len(names), os.path.basename(a.out)))
             return 0
-        ref = extract(names, logs, a.jobs)
+        ref = extract(names, places, a.jobs)
     except Refused as e:
         print("REFUSED -- %s" % e)
         return 2

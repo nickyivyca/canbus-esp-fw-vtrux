@@ -289,15 +289,16 @@ def test_pins_refuse():
         with open(os.path.join(d, rel), "wb") as f:
             f.write(b"one byte changed\n")
         good = {rel: "0" * 64}
-        probs = REF.check_pins(["megearevse2"], d, good)
+        pl = (None, d)                  # the old folder only
+        probs = REF.check_pins(["megearevse2"], pl, good)
         assert len(probs) == 1 and "pinned" in probs[0], probs
-        probs = REF.check_pins(["megearevse2"], d, {})
+        probs = REF.check_pins(["megearevse2"], pl, {})
         assert len(probs) == 1 and "no pin" in probs[0], probs
-        probs = REF.check_pins(["rainychargedebug4"], d,
+        probs = REF.check_pins(["rainychargedebug4"], pl,
                                {REF.CAPTURES["rainychargedebug4"][0][0]: "0" * 64})
         assert len(probs) == 1 and "missing" in probs[0], probs
         h = REF.sha256_file(os.path.join(d, rel))
-        assert REF.check_pins(["megearevse2"], d, {rel: h}) == []
+        assert REF.check_pins(["megearevse2"], pl, {rel: h}) == []
         # extract() refuses on the real pins (the file here is not the
         # capture) before it parses anything
         parsed = []
@@ -305,13 +306,53 @@ def test_pins_refuse():
         REF.frames_of = lambda *a: parsed.append(a) or ((), "")
         try:
             try:
-                REF.extract(["megearevse2"], d, 1)
+                REF.extract(["megearevse2"], pl, 1)
                 refused = False
             except REF.Refused as e:
                 refused = "pinned" in str(e)
         finally:
             REF.frames_of = real
         assert refused and not parsed, (refused, parsed)
+
+
+def test_pins_canlogs():
+    """The extractor reads a raw capture where paths.locate_log finds it
+    (the charge-interposer reviewer's batch 2026-12-17 (1)): by its base
+    name in the flat CANLogs folder, its old subfolder dropped; from CANLogs
+    when it is in both places; at its old path when only there; and the
+    pin check and the parse read the same file. Can-fail: find_log."""
+    with scratch_dir.run("sim-fidelity-test") as d:
+        new, old = os.path.join(d, "canlogs"), os.path.join(d, "old")
+        rel = REF.CAPTURES["charge_M0_T59"][0][0]       # in a subfolder
+        assert "/" in rel, rel
+        os.makedirs(new)
+        os.makedirs(os.path.join(old, os.path.dirname(rel)))
+        with open(os.path.join(new, os.path.basename(rel)), "w") as f:
+            f.write("canlogs copy\n")
+        h_new = REF.sha256_file(os.path.join(new, os.path.basename(rel)))
+        pl = (new, old)
+        assert REF.check_pins(["charge_M0_T59"], pl, {rel: h_new}) == []
+        assert REF.places_of(["charge_M0_T59"], pl) == ["CANLogs"]
+        with open(os.path.join(old, rel), "w") as f:
+            f.write("old copy\n")
+        assert REF.check_pins(["charge_M0_T59"], pl, {rel: h_new}) == [], \
+            "in both places: the CANLogs copy is the one checked"
+        seen = []
+        real, real_art = REF.subprocess.run, REF.paths.artifacts
+        REF.subprocess.run = lambda cmd, **k: seen.append(cmd)
+        REF.paths.artifacts = lambda: d     # needs no REVERSE_IT_DIR
+        try:
+            try:
+                REF.frames_of("charge_M0_T59", pl, d)
+            except Exception:
+                pass                    # nothing was filtered; only the call
+        finally:
+            REF.subprocess.run, REF.paths.artifacts = real, real_art
+        assert seen and seen[0][3:] == [os.path.join(new, os.path.basename(rel))], seen
+        os.remove(os.path.join(new, os.path.basename(rel)))
+        h_old = REF.sha256_file(os.path.join(old, rel))
+        assert REF.check_pins(["charge_M0_T59"], pl, {rel: h_old}) == []
+        assert REF.places_of(["charge_M0_T59"], pl) == ["reverse-it"]
 
 
 def test_diff():
@@ -832,7 +873,8 @@ def test_model_cli():
 
 
 TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
-         test_hold_dither, test_charger_retries, test_pins_refuse, test_diff,
+         test_hold_dither, test_charger_retries, test_pins_refuse,
+         test_pins_canlogs, test_diff,
          test_summary, test_established, test_judge_b1, test_judge_b2a,
          test_judge_b2b, test_judge_b3, test_no_b4_check, test_report_exit,
          test_loop, test_model_b1, test_model_b2a, test_model_b2a_extended,
@@ -892,6 +934,7 @@ MUTANTS = [
     (_sf("retry_src3"), test_charger_retries),
     (_sf("drop_window"), test_charger_retries),
     (_ref("pin_check"), test_pins_refuse),
+    (_ref("find_log"), test_pins_canlogs),
     (_sf("est_fresh"), test_established),
     (_sf("est_mainc"), test_established),
     (_sf("est_pilot"), test_established),

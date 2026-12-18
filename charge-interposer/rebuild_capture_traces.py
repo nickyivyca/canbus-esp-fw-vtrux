@@ -8,7 +8,8 @@ projects/vtrux/logs and CANLogs/VtruxLogs on madhouse-debian, with a control
 pattern that must match): each is the WHOLE capture, on the powertrain bus
 the anchor discriminator names, rebased to the first frame by replay.iter_pt.
 
-    trace       capture (under projects/vtrux/logs/)                 bus  window
+    trace       capture (under the old projects/vtrux/logs/; found
+                by paths.locate_log, CANLogs/VtruxLogs first)        bus  window
     above83     unidentified-bus/vtrux_partstruck_chargeagain3.log   2    whole
     charging45  chargingafterturningaroundandnotusingextension.log   3    whole
 
@@ -44,10 +45,11 @@ import capture_pins as CP           # noqa: E402
 
 MAKE_GOLDEN = os.path.join(CODE, "fw_harness", "host_diff",
                            "make_golden.py")
-LOGS = paths.logs()                 # was relative to the reverse-it root
 OUT = None             # this run's scratch_dir folder, made by main()
 
-# name -> (capture under logs/, bus, end_s or None for the whole capture,
+# name -> (capture under the old logs/, found by paths.locate_log: CANLogs
+#          by its base name, else the old folder; batch 2026-12-17 (1)), bus,
+#          end_s or None for the whole capture,
 #          the last frame's time in the pinned trace, ms)
 RECIPES = {
     "above83": (os.path.join("unidentified-bus",
@@ -67,9 +69,10 @@ def sha256(path):
     return h.hexdigest()
 
 
-def rebuild(name, capture, bus, end_s, tag):
+def rebuild(name, src, bus, end_s, tag):
+    """`src`: the capture's path, as paths.locate_log found it."""
     base = "%s_%s" % (name, tag)
-    cmd = [sys.executable, "-B", MAKE_GOLDEN, os.path.join(LOGS, capture),
+    cmd = [sys.executable, "-B", MAKE_GOLDEN, src,
            "--name", base, "--bus", str(bus), "--outdir", OUT]
     if end_s is not None:
         cmd += ["--end", "%.3f" % end_s]
@@ -101,8 +104,15 @@ def _main():
         print("%s: %s, bus %d, %s; pin %s" % (
             name, capture, bus, "whole capture" if end_s is None
             else "to %.3f s" % end_s, pin[:16]))
+        try:
+            src, place = paths.locate_log(capture)
+        except paths.PathsError as e:
+            print("  FAIL  REFUSED: %s" % e)
+            bad += 1
+            continue
+        print("  capture from %s" % place)
         if not can_fail:
-            got, n = rebuild(name, capture, bus, end_s, "rebuild")
+            got, n = rebuild(name, src, bus, end_s, "rebuild")
             ok = got == pin
             print("  %s  rebuilt %s (%d lines) %s the pin" % (
                 "ok  " if ok else "FAIL", (got or "nothing")[:16], n,
@@ -111,7 +121,7 @@ def _main():
             continue
         for tag, b, e in (("short1s", bus, last_ms / 1000.0 - 1.0),
                           ("wrongbus", WRONG_BUS[name], end_s)):
-            got, n = rebuild(name, capture, b, e, tag)
+            got, n = rebuild(name, src, b, e, tag)
             missed = got != pin
             print("  %s  %s: rebuilt %s (%d lines) %s the pin" % (
                 "ok  " if missed else "FAIL", tag, (got or "nothing")[:16], n,

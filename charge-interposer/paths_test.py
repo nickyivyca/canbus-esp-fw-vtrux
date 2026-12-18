@@ -5,6 +5,12 @@
     old VTRUX_DATA, included), only the retired VTRUX_DATA set, no public
     repo -- is a clear PathsError, not a wrong path (REVERSE_IT_DIR replaced
     VTRUX_DATA on 2026-10-20: user, via the methodology session);
+  - a capture is found by find_log() / locate_log() by its base name in the
+    flat CANLogs/VtruxLogs folder two levels above REVERSE_IT_DIR, else by
+    its path under the old projects/vtrux/logs/ (subfolders kept there);
+    one in both is taken from CANLogs, one in neither is a PathsError
+    naming both paths, and either place can be left out (the charge-
+    interposer reviewer's batch 2026-12-17 (1), user 2026-12-17);
   - code_dir() is charge-interposer/ itself, and an INTERPOSER_CODE naming
     another tree is refused (the moved scripts test the tree they are in);
   - canre is the pinned install (canre_pin.py), with or without
@@ -333,6 +339,78 @@ def canbench_checks(root, tmp):
         _drop_canbench()
 
 
+def _touch(p, text="x"):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write(text)
+
+
+def log_checks(tmp):
+    """find_log / locate_log: a capture by its base name in the flat
+    CANLogs folder, else by its path under the old logs/ folder (the
+    charge-interposer reviewer's batch 2026-12-17 (1), user 2026-12-17)."""
+    sea = os.path.join(tmp, "sea")
+    root = os.path.join(sea, "NotGit", "reverse-it")
+    os.makedirs(os.path.join(root, "projects", "vtrux", "notes", "artifacts"))
+    saved = os.environ.get("REVERSE_IT_DIR")
+    os.environ["REVERSE_IT_DIR"] = root
+    try:
+        new = os.path.join(sea, "CANLogs", "VtruxLogs")
+        old = os.path.join(root, "projects", "vtrux", "logs")
+        check(PA.canlogs() == new,
+              "canlogs() is CANLogs/VtruxLogs two levels above REVERSE_IT_DIR")
+        _touch(os.path.join(old, "big-logs", "only_old_sub.log"))
+        _touch(os.path.join(old, "only_old_top.log"))
+        _touch(os.path.join(new, "only_new.log"))
+        _touch(os.path.join(new, "big-logs", "new_in_sub.log"))
+        _touch(os.path.join(old, "big-logs", "both.log"), "old")
+        _touch(os.path.join(new, "both.log"), "new")
+        got = PA.locate_log("big-logs/only_old_sub.log")
+        check(got == (os.path.join(old, "big-logs", "only_old_sub.log"),
+                      PA.LOG_OLD),
+              "a capture only in the old folder is found at its old path, "
+              "subfolder kept (default places from REVERSE_IT_DIR)")
+        check(PA.locate_log("only_old_top.log")
+              == (os.path.join(old, "only_old_top.log"), PA.LOG_OLD),
+              "... and one at the old folder's top")
+        check(PA.locate_log("unidentified-bus/only_new.log")
+              == (os.path.join(new, "only_new.log"), PA.LOG_NEW),
+              "a capture only in CANLogs is found there by its base name, "
+              "its old subfolder dropped (flat)")
+        check(PA.find_log("only_new.log") == os.path.join(new, "only_new.log"),
+              "find_log() gives locate_log()'s path")
+        check(raises(lambda: PA.locate_log("big-logs/new_in_sub.log"),
+                     "is in neither place"),
+              "CANLogs is flat: a file in a CANLogs subfolder is not taken")
+        p, place = PA.locate_log("big-logs/both.log")
+        with open(p) as f:
+            body = f.read()
+        check((p, place, body) == (os.path.join(new, "both.log"),
+                                   PA.LOG_NEW, "new"),
+              "a capture in both places is taken from CANLogs")
+        ok = raises(lambda: PA.locate_log("big-logs/nowhere.log"),
+                    os.path.join(new, "nowhere.log"))
+        ok = ok and raises(lambda: PA.locate_log("big-logs/nowhere.log"),
+                           os.path.join(old, "big-logs", "nowhere.log"))
+        check(ok, "a capture in neither place is a PathsError naming both "
+                  "paths")
+        check(raises(lambda: PA.locate_log("only_old_top.log", (new, None)),
+                     "is in neither place"),
+              "places (CANLogs, None): the old folder is not read (the "
+              "after-the-move form)")
+        check(raises(lambda: PA.locate_log("only_new.log", (None, old)),
+                     "is in neither place"),
+              "places (None, old): CANLogs is not read")
+        check(PA.log_places_text([PA.LOG_NEW, PA.LOG_OLD, PA.LOG_NEW])
+              == "2 from CANLogs, 1 from reverse-it",
+              "log_places_text counts each place")
+    finally:
+        if saved is None:
+            os.environ.pop("REVERSE_IT_DIR", None)
+        else:
+            os.environ["REVERSE_IT_DIR"] = saved
+
+
 _USE = "        return can_tools_pin.use()\n"
 
 
@@ -368,6 +446,31 @@ MUTANTS = [
      "        raise PathsError(str(e))\n",
      _USE + "    except KeyError as e:\n"
      "        raise PathsError(str(e))\n"),
+    # find_log (batch 2026-12-17 (1))
+    ("canlogs() one level above the reverse-it root",
+     'reverse_it_dir(), "..", "..",\n', 'reverse_it_dir(), "..",\n'),
+    ("CANLogs not read",
+     "    if new_dir is not None:\n", "    if False:\n"),
+    ("the old folder not read",
+     "    if old_dir is not None:\n", "    if False:\n"),
+    ("CANLogs keeps the old subfolder (not flat)",
+     "os.path.join(new_dir, os.path.basename(rel))",
+     "os.path.join(new_dir, *rel.split('/'))"),
+    ("the old folder read flat",
+     "os.path.join(old_dir, *rel.split(\"/\"))",
+     "os.path.join(old_dir, os.path.basename(rel))"),
+    ("the old folder before CANLogs",
+     "    new_dir, old_dir = places if places is not None else (canlogs(), logs())\n",
+     "    old_dir, new_dir = places if places is not None else (canlogs(), logs())\n"),
+    ("a capture in neither place gives its old path",
+     '    raise PathsError("capture %s is in neither place: %s"\n'
+     '                     % (rel, ", ".join(tried) or "no place given"))\n',
+     '    return os.path.join(old_dir or "", rel), LOG_OLD\n'),
+    ("a capture in both places refused",
+     "            return p, LOG_NEW\n",
+     "            if old_dir and os.path.isfile(os.path.join(old_dir, rel)):\n"
+     "                raise PathsError('in both places')\n"
+     "            return p, LOG_NEW\n"),
 ]
 
 
@@ -506,6 +609,9 @@ def main():
               "runs_dir() is projects/vtrux/notes/artifacts/interposer-runs/")
         check(PA.logs() == os.path.join(vtrux, "logs"),
               "logs() is projects/vtrux/logs/")
+        log_checks(tmp)
+        check(os.path.normpath(PA.reverse_it_dir()) == os.path.normpath(root),
+              "log_checks puts REVERSE_IT_DIR back")
         os.makedirs(os.path.join(root, "canre"))
         check(os.path.normpath(PA.canre_root()) == pinned,
               "a canre/ under REVERSE_IT_DIR is not taken: canre_root() is "

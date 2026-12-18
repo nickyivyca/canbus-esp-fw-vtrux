@@ -46,14 +46,18 @@ import replay
 
 ARTIFACTS = VTRUX / "notes" / "artifacts"
 FILTER_SH = ARTIFACTS / "charge_cmd_filter.sh"
-LOGS = VTRUX / "logs"
+LOGS = VTRUX / "logs"    # the old folder: read for a pinned case only
+                         # through paths.locate_log (case_files)
 
 
 class Case(object):
     def __init__(self, name, why, sources, expect, order_by_header=False):
         self.name = name
         self.why = why
-        self.sources = sources          # list of glob-ish paths under logs/
+        # glob-ish paths under the old logs/; a pinned case reads its pins'
+        # names instead (case_files), which regress_offline_test checks
+        # against these patterns
+        self.sources = sources
         self.expect = expect
         self.order_by_header = order_by_header
 
@@ -175,14 +179,46 @@ def _order_by_header(paths):
     return sorted(paths, key=key)
 
 
+def case_files(case, places=None):
+    """The case's raw captures -> ([(name under logs/, Path, place)],
+    missing). A pinned case reads exactly its pinned files, each found by
+    paths.locate_log (CANLogs by base name, else the old logs/ folder; the
+    charge-interposer reviewer's batch 2026-12-17 (1)); a glob in the flat
+    CANLogs folder could take files no pin names. A case with no pin globs
+    its patterns in the old folder, as before, so its measured line can be
+    pinned."""
+    pin = capture_pins.REGRESS_PINS.get(case.name)
+    if pin is None:
+        found = []
+        for pat in case.sources:
+            found.extend((p.relative_to(LOGS).as_posix(), p, paths.LOG_OLD)
+                         for p in sorted(LOGS.glob(pat)))
+        missing = [p for p in case.sources if not list(LOGS.glob(p))]
+        return found, missing
+    found, missing = [], []
+    for rel in sorted(pin["sources"]):
+        try:
+            p, place = paths.locate_log(rel, places)
+        except paths.PathsError:
+            missing.append(rel)
+            continue
+        found.append((rel, Path(p), place))
+    return found, missing
+
+
 def prepare(case, keep, verbose=True):
     """Filter the case's raw captures down to the charge-control IDs."""
-    paths = []
-    for pat in case.sources:
-        paths.extend(sorted(LOGS.glob(pat)))
-    missing = [p for p in case.sources if not list(LOGS.glob(p))]
+    found, missing = case_files(case)
     if missing:
         return None, "missing capture(s): %s" % ", ".join(missing)
+    if verbose:
+        print("   captures: %s" % paths.log_places_text([f[2] for f in found]))
+    # a list of Paths, as before (the name `paths` is the module above it)
+    paths_ = [f[1] for f in found]
+    return _filter(case, paths_, keep, verbose)
+
+
+def _filter(case, paths, keep, verbose):
     if case.order_by_header:
         paths = _order_by_header(paths)
     out = ARTIFACTS / ("filt_%s.log" % case.name)
@@ -252,13 +288,10 @@ def check_state_path(states, want):
 
 
 def source_hashes(case):
-    """{path under logs/ (posix): sha256} for the case's raw captures."""
-    out = {}
-    for pat in case.sources:
-        for p in sorted(LOGS.glob(pat)):
-            out[p.relative_to(LOGS).as_posix()] = capture_pins.sha256_file(
-                str(p))
-    return out
+    """{path under logs/ (posix): sha256} for the case's raw captures, each
+    read where case_files() found it."""
+    found, _missing = case_files(case)
+    return {rel: capture_pins.sha256_file(str(p)) for rel, p, _pl in found}
 
 
 def run_case(case, args):

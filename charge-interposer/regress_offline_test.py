@@ -10,10 +10,25 @@ the multi-GB capture.
 regress.py resolves REVERSE_IT_DIR at import, so a throwaway reverse-it
 root is built for it and removed.
 
+regress.case_files (the charge-interposer reviewer's batch 2026-12-17 (1),
+the captures' move to CANLogs/VtruxLogs): a pinned case reads exactly its
+pinned files, each by paths.locate_log (CANLogs by base name, else the old
+logs/ folder), never a glob in the flat folder; a missing one is named;
+source_hashes reads each where it was found; a case with no pin globs the
+old folder as before; and every real case's pinned names match its
+patterns, each pattern at least one.
+
 Run:  python charge-interposer/regress_offline_test.py
+      python charge-interposer/regress_offline_test.py --can-fail
+        runs this test with each mutant of regress.py in MUTANTS (its text
+        run in the real module's namespace through REGRESS_UNDER_TEST); each
+        must make it fail, and the unmutated text must pass.
 """
 
+import fnmatch
+import hashlib
 import os
+import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -156,7 +171,149 @@ def bus_cases():
     check(refused({}) is not None, "an empty capture -> refused")
 
 
+def _put(p, text):
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    with open(p, "w") as f:
+        f.write(text)
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def files_cases(RG, tmp):
+    """regress.case_files and source_hashes on a stand-in pinned case."""
+    from pathlib import Path
+    import capture_pins
+    import paths
+    new = os.path.join(tmp, "CANLogs", "VtruxLogs")
+    old = os.path.join(tmp, "projects", "vtrux", "logs")
+    h1 = _put(os.path.join(new, "vtrux_charge_M1_T1.log"), "t1")
+    _put(os.path.join(new, "vtrux_charge_M1_T99.log"), "unpinned")
+    h2 = _put(os.path.join(old, "big-logs", "x.log"), "x")
+    _put(os.path.join(old, "vtrux_charge_M1_T7.log"), "old, unpinned")
+    case = RG.Case("standin", "", ["vtrux_charge_M1_T*.log", "big-logs/x.log"],
+                   {})
+    saved_logs = RG.LOGS
+    capture_pins.REGRESS_PINS["standin"] = dict(
+        sources={"vtrux_charge_M1_T1.log": h1, "big-logs/x.log": h2},
+        stimulus="-", frames_in=0)
+    try:
+        RG.LOGS = Path(old)
+        found, missing = RG.case_files(case, (new, old))
+        want = [("big-logs/x.log", Path(old, "big-logs", "x.log"), paths.LOG_OLD),
+                ("vtrux_charge_M1_T1.log", Path(new, "vtrux_charge_M1_T1.log"),
+                 paths.LOG_NEW)]
+        check((found, missing) == (want, []),
+              "a pinned case reads exactly its pinned files, each where "
+              "locate_log finds it, no file its globs would add -> %s"
+              % [(r, pl) for r, _p, pl in found])
+        os.remove(os.path.join(new, "vtrux_charge_M1_T1.log"))
+        found, missing = RG.case_files(case, (new, old))
+        check(missing == ["vtrux_charge_M1_T1.log"]
+              and [f[0] for f in found] == ["big-logs/x.log"],
+              "a pinned file in neither place is named missing -> %s" % missing)
+        h1 = _put(os.path.join(new, "vtrux_charge_M1_T1.log"), "t1")
+        real = RG.paths.locate_log
+        RG.paths.locate_log = lambda rel, places=None: real(rel, (new, old))
+        try:
+            got = RG.source_hashes(case)
+        finally:
+            RG.paths.locate_log = real
+        check(got == {"vtrux_charge_M1_T1.log": h1, "big-logs/x.log": h2},
+              "source_hashes hashes each pinned file where it was found")
+        del capture_pins.REGRESS_PINS["standin"]
+        found, missing = RG.case_files(case, (new, old))
+        check(sorted(f[0] for f in found) == ["big-logs/x.log",
+                                              "vtrux_charge_M1_T7.log"]
+              and all(f[2] == paths.LOG_OLD for f in found) and not missing,
+              "a case with no pin globs its patterns in the old folder, as "
+              "before -> %s" % [f[0] for f in found])
+    finally:
+        capture_pins.REGRESS_PINS.pop("standin", None)
+        RG.LOGS = saved_logs
+    for c in RG.CASES:
+        pin = capture_pins.REGRESS_PINS.get(c.name)
+        names = sorted(pin["sources"]) if pin else []
+        unmatched = [n for n in names
+                     if not any(fnmatch.fnmatchcase(n, p) for p in c.sources)]
+        empty = [p for p in c.sources
+                 if not any(fnmatch.fnmatchcase(n, p) for n in names)]
+        check(pin is not None and not unmatched and not empty,
+              "case %s: pinned, each pinned name matches its patterns and "
+              "each pattern a pinned name (%d file(s))" % (c.name, len(names)))
+
+
+# (what, text in regress.py, its replacement): each must make this test fail.
+MUTANTS = [
+    ("a pinned case globbed in the old folder",
+     "    if pin is None:\n        found = []\n",
+     "    if True:\n        found = []\n"),
+    ("the place not kept",
+     "        found.append((rel, Path(p), place))\n",
+     "        found.append((rel, Path(p), paths.LOG_OLD))\n"),
+    ("a missing pinned file not named",
+     "            missing.append(rel)\n", "            pass\n"),
+    ("source_hashes globs the old folder",
+     "    found, _missing = case_files(case)\n"
+     "    return {rel: capture_pins.sha256_file(str(p)) for rel, p, _pl in found}\n",
+     "    out = {}\n"
+     "    for pat in case.sources:\n"
+     "        for p in sorted(LOGS.glob(pat)):\n"
+     "            out[p.relative_to(LOGS).as_posix()] = "
+     "capture_pins.sha256_file(str(p))\n"
+     "    return out\n"),
+    ("a pinned case also takes its glob's matches in CANLogs",
+     "        found.append((rel, Path(p), place))\n",
+     "        found.append((rel, Path(p), place))\n"
+     "    if places and places[0]:\n"
+     "        for pat in case.sources:\n"
+     "            for q in sorted(Path(places[0]).glob(pat)):\n"
+     "                if q.name not in [f[1].name for f in found]:\n"
+     "                    found.append((q.name, q, paths.LOG_NEW))\n"),
+]
+
+
+def can_fail():
+    here = os.path.join(HERE, "regress.py")
+    with open(here, encoding="utf-8") as f:
+        text = f.read()
+    work = scratch_dir.make("regress-offline-canfail")
+    bad = caught = 0
+    try:
+        runs = [("unmutated", text)]
+        for what, o, n in MUTANTS:
+            if text.count(o) != 1:
+                print("FAIL  mutant %r: its text is in regress.py %d times"
+                      % (what, text.count(o)))
+                bad += 1
+                continue
+            runs.append((what, text.replace(o, n)))
+        for i, (what, t) in enumerate(runs):
+            p = os.path.join(work, "regress_%d.py" % i)
+            with open(p, "w", encoding="utf-8") as f:
+                f.write(t)
+            env = dict(os.environ, REGRESS_UNDER_TEST=p)
+            rc = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)],
+                                env=env, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.DEVNULL).returncode
+            if i == 0:
+                ok = rc == 0
+                print(("  ok  " if ok else "FAIL  ") + "unmutated passes (rc %d)" % rc)
+            else:
+                ok = rc != 0
+                print(("  ok  " if ok else "FAIL  ") + "mutant caught: %s (rc %d)"
+                      % (what, rc))
+            bad += not ok
+            caught += ok and i > 0
+    finally:
+        scratch_dir.remove(work)
+    print("\nregress_offline_test --can-fail: %d of %d mutants caught%s"
+          % (caught, len(MUTANTS),
+             "" if not bad else "; %d problem(s)" % bad))
+    return 1 if bad else 0
+
+
 def main():
+    if sys.argv[1:] == ["--can-fail"]:
+        return can_fail()
     tmp = scratch_dir.make("regress-offline-test")
     saved = os.environ.get("REVERSE_IT_DIR")
     try:
@@ -164,6 +321,10 @@ def main():
                                  "artifacts"))
         os.environ["REVERSE_IT_DIR"] = tmp
         import regress as RG
+        if os.environ.get("REGRESS_UNDER_TEST"):
+            with open(os.environ["REGRESS_UNDER_TEST"], encoding="utf-8") as f:
+                exec(compile(f.read(), RG.__file__, "exec"), RG.__dict__)
+        files_cases(RG, tmp)
         want = RG.BY_NAME["above_ceiling_start"].expect["state_events"]
         check(len(want) == 2, "the 83 %% case declares two transitions (%s)"
               % (want,))

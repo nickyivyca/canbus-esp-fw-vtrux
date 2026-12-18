@@ -248,6 +248,33 @@ FIDELITY_PINS = {
 }
 
 
+def raw_capture_pins():
+    """Every raw capture pin, as [(map name, {path under the old logs/:
+    sha256})]: each regress case's sources and FIDELITY_PINS["raw"]."""
+    return ([("regress " + c, p["sources"]) for c, p in sorted(REGRESS_PINS.items())]
+            + [("fidelity", FIDELITY_PINS["raw"])])
+
+
+def base_name_clashes(maps):
+    """Problems where two pinned raw captures share a base name with another
+    path or another sha256. The captures move to the flat
+    CANLogs/VtruxLogs, where paths.locate_log finds each by its base name
+    alone (the charge-interposer reviewer's batch 2026-12-17 (1)), so a base
+    name must name one capture. `maps`: as raw_capture_pins() gives."""
+    seen, probs = {}, []
+    for what, m in maps:
+        for rel, h in sorted(m.items()):
+            b = rel.rsplit("/", 1)[-1]
+            if b in seen and seen[b][1:] != (rel, h):
+                probs.append("base name %s: %s %s (%s) and %s %s (%s) -- one "
+                             "base name must name one capture in the flat "
+                             "CANLogs folder" % (b, seen[b][0], seen[b][1],
+                                                 seen[b][2][:16], what, rel,
+                                                 h[:16]))
+            seen.setdefault(b, (what, rel, h))
+    return probs
+
+
 def sha256_file(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
