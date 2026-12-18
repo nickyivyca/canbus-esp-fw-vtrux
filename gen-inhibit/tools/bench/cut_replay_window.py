@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Cut a replayable slice out of a big capture, on the machine that holds it.
 
-    python3 cut_replay_window.py --capture projects/vtrux/logs/vtruxscottsvalleydrive.log \\
+    python3 cut_replay_window.py --capture ../../CANLogs/VtruxLogs/vtruxscottsvalleydrive.log \\
                                 --start 1868.34 --seconds 300 \\
                                 --out .../runs/scottsvalley_armable_300s.log
 

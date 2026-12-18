@@ -58,8 +58,10 @@ from inhibit import Inhibitor, FRAME_TIME
 import models as M
 
 TARGET = 0x051
-DEFAULT_LOG = os.path.join(REVERSE_IT_ROOT, "projects", "vtrux", "logs",
-                           "generator-on-then-off.log")
+# The Vtrux CAN logs are in ../../CANLogs/VtruxLogs/ from the reverse-it root (its log
+# move, group B2; the gen-inhibit reviewer, 2026-12-18); projects/vtrux/logs/ until then.
+DEFAULT_LOG = os.path.normpath(os.path.join(REVERSE_IT_ROOT, "..", "..", "CANLogs", "VtruxLogs",
+                                            "generator-on-then-off.log"))
 POLL_DT = 0.00005          # 50 us super-loop / timer tick
 
 
