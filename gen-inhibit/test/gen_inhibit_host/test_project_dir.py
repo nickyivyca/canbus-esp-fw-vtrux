@@ -55,10 +55,13 @@ def check(name, ok, detail=""):
 
 def fake_project(root):
     """A reverse-it root with just enough for the tools: a canre/ (which exits saying
-    FAKE when imported: the tools must not take it), projects/vtrux/logs/ and x.log,
-    two 0x051 frames in candump form."""
+    FAKE when imported: the tools must not take it), the CAN logs' folder
+    ../../CANLogs/VtruxLogs/ (2026-12-18; so root must be two folders below a folder of
+    this test), the old projects/vtrux/logs/ (which must not count), and x.log, two 0x051
+    frames in candump form."""
     os.makedirs(os.path.join(root, "canre", "parsers"))
     os.makedirs(os.path.join(root, "projects", "vtrux", "logs"))
+    os.makedirs(os.path.normpath(os.path.join(root, "..", "..", "CANLogs", "VtruxLogs")))
     with open(os.path.join(root, "canre", "__init__.py"), "w") as fh:
         fh.write("raise SystemExit(%r)\n" % (FAKE + ": the project folder's canre was imported"))
     open(os.path.join(root, "canre", "parsers", "__init__.py"), "w").close()
@@ -89,7 +92,7 @@ def checks(tree, tmp):
         import project_dir as pd
     finally:
         sys.path.pop(0)
-    good = fake_project(os.path.join(tmp, "rit"))
+    good = fake_project(os.path.join(tmp, "good", "sync", "rit"))
     nocanre = os.path.join(tmp, "nocanre")
     os.makedirs(nocanre)
     gone = os.path.join(tmp, "gone")
@@ -107,7 +110,7 @@ def checks(tree, tmp):
     saved = {k: os.environ.get(k) for k in ("HOME", "USERPROFILE")}
     os.environ["HOME"] = os.environ["USERPROFILE"] = tmp
     try:
-        got = (_resolves(pd, "~/rit", {}), _resolves(pd, None, {"REVERSE_IT_DIR": "~/rit"}))
+        got = (_resolves(pd, "~/good/sync/rit", {}), _resolves(pd, None, {"REVERSE_IT_DIR": "~/good/sync/rit"}))
         check("resolve: ~ is expanded", all(os.path.normpath(g) == os.path.normpath(good) for g in got), got)
     finally:
         for k, v in saved.items():
@@ -190,11 +193,14 @@ def checks(tree, tmp):
     rc, out = run(tree, "replay_stimulus_delta.py", ["--regen"], nocanre)
     check("replay_stimulus_delta: --regen with a wrong folder is NO REFERENCE",
           rc == 2 and "NO REFERENCE" in out and "canre" in out, (rc, out[-300:]))
-    nologs = fake_project(os.path.join(tmp, "nologs"))
-    os.rmdir(os.path.join(nologs, "projects", "vtrux", "logs"))
+    # the CAN logs' folder is ../../CANLogs/VtruxLogs from the root (2026-12-18): a root with
+    # only the old projects/vtrux/logs/ has none
+    nologs = fake_project(os.path.join(tmp, "nologs", "sync", "rit"))
+    os.rmdir(os.path.join(tmp, "nologs", "CANLogs", "VtruxLogs"))
     rc, out = run(tree, "replay_stimulus_delta.py", ["--regen"], nologs)
-    check("replay_stimulus_delta: --regen with no projects/vtrux/logs is NO REFERENCE",
-          rc == 2 and "NO REFERENCE" in out and "projects/vtrux/logs" in out, (rc, out[-300:]))
+    check("replay_stimulus_delta: --regen with no ../../CANLogs/VtruxLogs (only the old projects/vtrux/logs) "
+          "is NO REFERENCE, naming the folder",
+          rc == 2 and "NO REFERENCE" in out and "../../CANLogs/VtruxLogs" in out, (rc, out[-300:]))
     rc, out = run(tree, "replay_stimulus_delta.py", ["--regen", "--project-dir", good], None)
     check("replay_stimulus_delta: --regen passes the folder to from_capture (it reads the folder's logs)",
           "NO REFERENCE" not in out and all(("regen %-30s" % n) in out for n in REPLAY_NAMES(tree)) and
@@ -262,6 +268,9 @@ MUTANTS = [
      "pdir = project_dir.resolve(None)"),
     ("replay_stimulus_delta.py", "regen does not check for the logs folder", "    return cand if os.path.isdir(cand) else None\n",
      "    return cand\n"),
+    # the CAN logs' folder (2026-12-18)
+    ("replay_stimulus_delta.py", "regen reads projects/vtrux/logs again", 'LOGS_REL = ("..", "..", "CANLogs", "VtruxLogs")',
+     'LOGS_REL = ("projects", "vtrux", "logs")'),
 ]
 
 

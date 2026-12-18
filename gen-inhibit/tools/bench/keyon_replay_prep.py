@@ -16,9 +16,10 @@ cut_replay_window.py (one bus, canutils, extended ids kept), then CHECKS the cut
 Times are offsets from the source's first frame in FILE order, as cut_replay_window
 computes them, so the edge is found on the same scale the cut uses.
 
-Run on madhouse-debian (the source is in the library there), from the project root:
-  python3.13 gen-inhibit/tools/bench/keyon_replay_prep.py \\
-      --capture projects/vtrux/logs/vtruxdrivetrainoverheattest.log --channel 3 --expect-req 7.741 \\
+Run on madhouse-debian (the source is in the library there), from the reverse-it root
+(the CAN logs are in ../../CANLogs/VtruxLogs/ from it since 2026-12-18):
+  python3.13 <this folder>/keyon_replay_prep.py \\
+      --capture ../../CANLogs/VtruxLogs/vtruxdrivetrainoverheattest.log --channel 3 --expect-req 7.741 \\
       --out projects/vtrux/notes/artifacts/gen-inhibit/runs/keyon_drivetrainoverheat_70s.log
 """
 import argparse

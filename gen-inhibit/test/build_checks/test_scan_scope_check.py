@@ -12,6 +12,12 @@ it was run with), and the configure replaced by one that records its calls. A la
 that refuses (exit 1), crashes or is missing stops the run before any configure, and the
 verdict is REFUSED; one that passes runs before the first configure, given check-env
 and the caller's environment.
+
+The throwaway worktree (2026-12-18): scan_scope_check.py runs for real on HEAD, with
+IDF_PATH a folder of this test, twice: once with a components folder that does not exist
+(the copy fails), once through a wrapper whose copytree waits after it copies, with a
+SIGTERM sent while it waits. The worktree must be in <repo>/scratch/gen-inhibit-scanscope/, and after each run
+the record says it was removed and git lists no worktree of it.
 """
 
 import contextlib
@@ -54,6 +60,108 @@ sys.exit(1 if MODE == "refuse" else 0)
 
 class Stop(Exception):
     pass
+
+
+# Runs scan_scope_check.py (argv[2], its arguments after) with shutil.copytree replaced by
+# one that copies, writes the mark file (argv[1]) and then waits, so a SIGTERM lands inside
+# the components copy.
+SLOW_COPY = r'''
+import runpy, shutil, sys, time
+mark, script = sys.argv[1], sys.argv[2]
+orig = shutil.copytree
+def slow(*a, **k):
+    r = orig(*a, **k)
+    open(mark, "w").close()
+    time.sleep(600)
+    return r
+shutil.copytree = slow
+sys.argv = [script] + sys.argv[3:]
+runpy.run_path(script, run_name="__main__")
+'''
+
+
+def scanscope_trees():
+    """The wican-scanscope-* worktrees git lists for REPO now."""
+    r = S.git(["worktree", "list", "--porcelain"], REPO)
+    return {l[len("worktree "):] for l in r.stdout.splitlines()
+            if l.startswith("worktree ") and os.path.basename(l).startswith("wican-scanscope-")}
+
+
+def drop_tree(path):
+    """Remove a worktree a mutant left behind, so the next run starts clean."""
+    S.git(["worktree", "remove", "--force", path], REPO)
+    S.git(["worktree", "prune"], REPO)
+
+
+def removal_checks():
+    """[(label, ok)]: the throwaway worktree is in <repo>/scratch/gen-inhibit-scanscope/ and is
+    removed however the run ends (2026-12-18): when the components copy fails (a folder that
+    does not exist), and on SIGTERM while the copy runs (SLOW_COPY's copytree waits after
+    it copies). Both run scan_scope_check.py for real on HEAD, with
+    IDF_PATH a folder of this test; neither gets to a configure."""
+    import signal
+    import subprocess
+    import time
+    d = gi_paths.scratch("test-scan-scope-removal")
+    base = os.path.join(REPO, "scratch", "gen-inhibit-scanscope")
+    env = dict(os.environ, IDF_PATH=os.path.join(d, "idf"))
+    script = os.path.join(HERE, "scan_scope_check.py")
+    out = []
+    try:
+        # 1. the components copy fails
+        before = scanscope_trees()
+        rec = os.path.join(d, "copyfail.json")
+        r = subprocess.run([sys.executable, "-B", script, "--commit", "HEAD", "--components",
+                            os.path.join(d, "no-such-folder"), "--out", rec],
+                           capture_output=True, text=True, env=env, timeout=300)
+        try:
+            j = json.load(open(rec, encoding="utf-8"))
+        except (OSError, ValueError):
+            j = {}
+        left = scanscope_trees() - before
+        out.append(("the components copy failing: the run ends non-zero, its record says the worktree was "
+                    "removed, and git lists no worktree of it", r.returncode != 0 and j.get("removed") is True
+                    and left == set() and not os.path.exists(os.path.join(base, j.get("tree", "?")))))
+        for p in left:
+            drop_tree(p)
+
+        # 2. SIGTERM during the copy: the wrapper's copytree copies, writes the mark, then waits
+        comp = os.path.join(d, "components")
+        os.makedirs(os.path.join(comp, "c"))
+        with open(os.path.join(comp, "c", "f.txt"), "w") as f:
+            f.write("x\n")
+        mark, wrap = os.path.join(d, "copied"), os.path.join(d, "slow_copy.py")
+        with open(wrap, "w", encoding="utf-8", newline="\n") as f:
+            f.write(SLOW_COPY)
+        before = scanscope_trees()
+        rec = os.path.join(d, "sigterm.json")
+        p = subprocess.Popen([sys.executable, "-B", wrap, mark, script, "--commit", "HEAD", "--components", comp,
+                              "--out", rec], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env)
+        t0 = time.time()
+        while time.time() - t0 < 120 and p.poll() is None and not os.path.exists(mark):
+            time.sleep(0.2)
+        new = scanscope_trees() - before
+        p.send_signal(signal.SIGTERM)
+        try:
+            p.communicate(timeout=120)
+        except subprocess.TimeoutExpired:
+            p.kill()
+            p.communicate()
+        try:
+            j = json.load(open(rec, encoding="utf-8"))
+        except (OSError, ValueError):
+            j = {}
+        left = scanscope_trees() - before
+        out.append(("the worktree is made in <repo>/scratch/gen-inhibit-scanscope/",
+                    len(new) == 1 and all(os.path.dirname(t) == base for t in new)))
+        out.append(("SIGTERM during the components copy: exit 143, the record says the worktree was removed, and "
+                    "git lists no worktree of it", p.returncode == 143 and j.get("removed") is True and left == set()
+                    and all(not os.path.exists(t) for t in new)))
+        for t in left:
+            drop_tree(t)
+    finally:
+        gi_paths.remove_tree(d)
+    return out
 
 
 def check_env_checks():
@@ -171,7 +279,7 @@ def main():
          S.wican_tree("W", "e7263bb", REPO) == "W"),
         ("a commit from the move on configures in gen-inhibit/firmware/",
          S.wican_tree("W", "43f0ae2", REPO) == os.path.join("W", "gen-inhibit", "firmware")),
-    ] + check_env_checks()
+    ] + check_env_checks() + removal_checks()
     fails = 0
     for label, ok in checks:
         print("  %-4s %s" % ("ok" if ok else "FAIL", label))

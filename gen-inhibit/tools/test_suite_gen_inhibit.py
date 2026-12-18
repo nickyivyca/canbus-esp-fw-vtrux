@@ -2487,7 +2487,10 @@ def test_host_group(settings, emu):
         script never runs;
       - gi_host_ssh another host, or not a host name: refused (exit 2), nothing run.
     After each, the commit's copy and stage are gone, and HOME is still empty (no
-    home-folder writes; user, 2026-12-17)."""
+    home-folder writes; user, 2026-12-17). Since 2026-12-18 each run's REVERSE_IT_DIR is an
+    empty folder of its own, still empty after it, and the record folder GI_BASELINE_DIR is
+    unchanged after all of them: a mutant with no GI_OUT wrote B15host's file and export
+    into the real record (baseline_host_run.sh now refuses --b15host without GI_OUT)."""
     import site
     import subprocess
     host = {c.id: c for g in emu.groups if g.name == "host" for c in g.checks}
@@ -2543,6 +2546,12 @@ def test_host_group(settings, emu):
         e.update({k: fmt(v, ctx) for k, v in b.env.items()})
         # the run folder's gi_diag export runs here too: keep this user's packages (cantools)
         e.update(HOME=home, HOST_BASH=shell, PYTHONUSERBASE=site.getuserbase())
+        # REVERSE_IT_DIR an empty folder of this run (2026-12-18): a B15host that fell back
+        # from GI_OUT to H's record folder wrote into the real record (mutant "B15host: GI_OUT
+        # not given", 2026-12-18 02:04); now such a write lands here, and after() sees it.
+        rit = os.path.join(t, "rit")
+        os.makedirs(rit)
+        e["REVERSE_IT_DIR"] = rit
         r = subprocess.run(argv, capture_output=True, text=True, env=e, stdin=subprocess.DEVNULL, timeout=300,
                            cwd=fmt(b.cwd, ctx) if os.path.isdir(fmt(b.cwd, ctx)) else None)
         lines = open(log, encoding="utf-8").read().splitlines() if os.path.exists(log) else []
@@ -2554,7 +2563,19 @@ def test_host_group(settings, emu):
         check("%s: afterwards this commit's copy and stage are gone" % label, ours() == [], ours())
         check("%s: HOME, a fresh empty folder, is still empty" % label,
               os.path.isdir(home) and os.listdir(home) == [], os.listdir(home) if os.path.isdir(home) else None)
+        rit = os.path.join(os.path.dirname(home), "rit")
+        check("%s: REVERSE_IT_DIR, an empty folder, is still empty (no write to a record folder)" % label,
+              os.path.isdir(rit) and os.listdir(rit) == [], os.listdir(rit) if os.path.isdir(rit) else None)
 
+    def record_tree():
+        """GI_BASELINE_DIR's tree: (path, size, mtime) of each entry, or None if not set."""
+        rec = os.environ.get("GI_BASELINE_DIR")
+        if not rec or not os.path.isdir(rec):
+            return None
+        return sorted((os.path.relpath(os.path.join(p, n), rec), os.lstat(os.path.join(p, n)).st_size,
+                       os.lstat(os.path.join(p, n)).st_mtime_ns) for p, ds, fs in os.walk(rec) for n in ds + fs)
+
+    record_before = record_tree()
     before = ours()
     check("no B15host copy of this commit is in scratch/ before the runs", before == [], before)
     rc, calls, txt, home, out, log = run_b15("pass", me)
@@ -2609,6 +2630,11 @@ def test_host_group(settings, emu):
         check("B15host, gi_host_ssh %s: refused (exit 2) before anything runs" % label,
               rc == 2 and calls == [], (rc, calls, txt[-200:]))
         after("B15host, gi_host_ssh %s" % label, home)
+
+    record_after = record_tree()
+    check("the record folder GI_BASELINE_DIR is unchanged by the B15host runs (2026-12-18)",
+          record_before is not None and record_after == record_before,
+          None if record_before is None else sorted(set(record_after or []) ^ set(record_before))[:5])
 
 
 def test_example(bench, emu, settings):

@@ -56,7 +56,8 @@ NOTE_SHUTDOWN_AT_KEYON = (
     "inverter lost 21.0 s latched, cleared at 49.1 s. Do NOT narrow this window: "
     "replay-inverter-lost-keyon starts at 20.5 s and misses the event entirely.")
 
-# A log named with a "/" is a path from the reverse-it root, not a file in projects/vtrux/logs.
+# A log named with a "/" is a path from the reverse-it root, not a file in the CAN logs'
+# folder (logs_dir below; projects/vtrux/logs until 2026-12-18).
 # vtrux_20260403_194203_T2.log, a desktop bench replay, left projects/vtrux/logs on 2026-11-28
 # (owner: "lets quarantine it with the others"); its only copy, byte-identical (SHA-1
 # 7277db55...), is in the quarantine folder below (its README). The scenario's header names
@@ -82,9 +83,15 @@ REPLAYS = [
 FRAME_RE = re.compile(r"^\s*(\d+)\s+(?:RX|rx)?\s*0?x?([0-9A-Fa-f]{3,8})\b")
 
 
+# The Vtrux CAN logs are in ../../CANLogs/VtruxLogs/ from the reverse-it root, by base name
+# (reverse-it's log move, group B2; the gen-inhibit reviewer, 2026-12-18), and only there:
+# projects/vtrux/logs/ goes when they move, so it is not looked in.
+LOGS_REL = ("..", "..", "CANLogs", "VtruxLogs")
+
+
 def logs_dir(pdir):
-    """The project folder's Vtrux logs, or None. Never guessed silently."""
-    cand = os.path.join(pdir, "projects", "vtrux", "logs")
+    """The Vtrux CAN logs' folder for reverse-it root pdir, or None. Never guessed silently."""
+    cand = os.path.normpath(os.path.join(pdir, *LOGS_REL))
     return cand if os.path.isdir(cand) else None
 
 
@@ -153,8 +160,8 @@ def main(argv):
             return 2
         ldir = logs_dir(pdir)
         if ldir is None:
-            print("NO REFERENCE: %s has no projects/vtrux/logs, so the replays "
-                  "cannot be rebuilt. Refusing to guess a path." % pdir)
+            print("NO REFERENCE: %s has no %s, so the replays "
+                  "cannot be rebuilt. Refusing to guess a path." % (pdir, "/".join(LOGS_REL)))
             return 2
         os.makedirs(OLD, exist_ok=True)
         for name, _l, _c, _a, _d, _n in REPLAYS:

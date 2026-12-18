@@ -79,7 +79,6 @@ RUNS = os.environ.get("GI_RUNS_DIR") or gi_paths.runs()
 STIM_DIR = os.path.join(RUNS, "interlock_stimulus")
 TESTER_REPO = os.environ.get("GI_TESTER_REPO") or gi_paths.project_root()   # a project folder (port step 0d)
 HOSTDIR = os.path.join(TESTER_REPO, "test", "gen_inhibit_host")
-LOGS = gi_paths.project("projects", "vtrux", "logs")
 BITRATE = 500000
 X2_IDS = (0x7F4, 0x7F5, 0x7F6, 0x7F7, 0x18EFC0E1, 0x18FFD7E1)   # vtrux-interposer-diag.dbc
 
@@ -293,6 +292,14 @@ def tester_head():
         return None
 
 
+def replay_log(log):
+    """A replay's log, as replay_stimulus_delta.REPLAYS names it: a name with a "/" is a path
+    from the reverse-it root; any other is a CAN log by base name in
+    $REVERSE_IT_DIR/../../CANLogs/VtruxLogs/, checked against its pin (gi_paths.capture;
+    the log move, 2026-12-18). Until then every log was read from projects/vtrux/logs/."""
+    return gi_paths.project(*log.split("/")) if "/" in log else gi_paths.capture(log)
+
+
 def host_scn(name, gen_dir):
     """A host scenario, generated fresh into gen_dir."""
     if name.startswith("replay-"):
@@ -301,7 +308,7 @@ def host_scn(name, gen_dir):
         row = [r for r in RSD.REPLAYS if r[0] == name][0]
         _, log, chan, at, dur, note = row
         out = os.path.join(gen_dir, name + ".scn")
-        cmd = [sys.executable, os.path.join(HOSTDIR, "from_capture.py"), os.path.join(LOGS, log),
+        cmd = [sys.executable, os.path.join(HOSTDIR, "from_capture.py"), replay_log(log),
                "--project-dir", ROOT, "--channel", str(chan), "--at", str(at), "--for", str(dur), "--out", out]
         if note:
             cmd += ["--note", note]

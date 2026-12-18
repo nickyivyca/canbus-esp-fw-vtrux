@@ -12,7 +12,8 @@ One setting, an environment variable:
   REVERSE_IT_DIR   REQUIRED for anything that reads or writes data: the absolute path
                    of SeaDrive's reverse-it root on this machine (the folder holding
                    canre/ and projects/). From it come the captures
-                   (projects/vtrux/logs/), the vehicle DBCs, the bench lock
+                   (../../CANLogs/VtruxLogs/ from it, since 2026-12-18: see
+                   "THE CAN LOGS" below), the vehicle DBCs, the bench lock
                    (firmware/bench-log.jsonl) and bench-holder.md, the run folders and fixtures
                    (projects/vtrux/notes/artifacts/gen-inhibit/runs/), the X2 jammer's
                    build binaries, and the shared X2 test images' archive
@@ -496,9 +497,32 @@ def bench_log():
     return project("firmware", "bench-log.jsonl")
 
 
+# THE CAN LOGS (reverse-it's log move, group B2; the gen-inhibit reviewer, 2026-12-18). The
+# Vtrux CAN logs are in $REVERSE_IT_DIR/../../CANLogs/VtruxLogs/, by base name, and only
+# there: projects/vtrux/logs/ goes when they move, so nothing looks in it. Their pins keep
+# their old keys, projects/vtrux/logs/<name>, in pins.json: verify() checks a file in that
+# folder against its old key's pin (outside the reverse-it root, it would pass unchecked).
+CAN_LOGS = ("..", "..", "CANLogs", "VtruxLogs")
+OLD_LOGS_KEY = "projects/vtrux/logs/"
+
+
+def can_logs_dir():
+    """The Vtrux CAN logs' folder, $REVERSE_IT_DIR/../../CANLogs/VtruxLogs."""
+    return os.path.normpath(os.path.join(reverse_it_dir(), *CAN_LOGS))
+
+
 def capture(name):
-    """A capture in projects/vtrux/logs/, checked against its pin if it has one."""
-    return verify(project("projects", "vtrux", "logs", name))
+    """A capture by base name in can_logs_dir(), checked against the pin of its old key
+    projects/vtrux/logs/<name> if it has one. A name with a folder in it is refused."""
+    if not name or name in (".", "..") or os.path.basename(name) != name or "/" in name:
+        raise PathsError("a capture is named by its base name in %s, not %r" % ("/".join(CAN_LOGS), name))
+    return verify(os.path.join(can_logs_dir(), name))
+
+
+def _old_log_key(path):
+    """projects/vtrux/logs/<name> for a file directly in can_logs_dir(), else None."""
+    d = os.path.dirname(os.path.abspath(path))
+    return OLD_LOGS_KEY + os.path.basename(path) if os.path.normcase(d) == os.path.normcase(can_logs_dir()) else None
 
 
 def vehicle_dbc(name):
@@ -604,16 +628,35 @@ def sha256_file(path):
 
 def verify(path):
     """Refuse a pinned file whose contents differ from its pin; return the path. A file
-    with no pin, or outside the reverse-it root, passes unchanged. With REVERSE_IT_DIR
-    unset the shared module is not loaded at all."""
-    rel = _rel(path) if os.environ.get("REVERSE_IT_DIR", "").strip() else None
-    if rel is None:
+    with no pin, or outside the reverse-it root, passes unchanged, except a CAN log in
+    can_logs_dir(), which is checked against its old key's pin (2026-12-18). With
+    REVERSE_IT_DIR unset the shared module is not loaded at all."""
+    if not os.environ.get("REVERSE_IT_DIR", "").strip():
         return path
+    rel = _rel(path)
+    if rel is None:
+        old = _old_log_key(path)
+        return path if old is None else _verify_as(path, old)
     P = pins_core()
     try:
         P.verify(rel, load_pins(), reverse_it_dir())
     except P.PinError as e:
         raise PathsError("%s (%s)" % (e, os.path.basename(PINS_FILE)))
+    return path
+
+
+def _verify_as(path, key):
+    """Refuse path if its contents differ from the pin under key (a path from the reverse-it
+    root), through the shared check; return path. A key with no pin passes."""
+    P = pins_core()
+    want = load_pins().get(os.path.normcase(key))
+    if want is None:
+        return path
+    name = os.path.basename(path)
+    try:
+        P.verify(name, {os.path.normcase(name): want}, os.path.dirname(os.path.abspath(path)))
+    except P.PinError as e:
+        raise PathsError("%s, pinned as %s (%s)" % (e, key, os.path.basename(PINS_FILE)))
     return path
 
 
@@ -657,7 +700,8 @@ if __name__ == "__main__":
         sys.exit(2)
     out = {}
     for r in sys.argv[2:]:
-        p = project(r)
+        # a CAN log keeps its old key; its file is in can_logs_dir() (2026-12-18)
+        p = os.path.join(can_logs_dir(), r[len(OLD_LOGS_KEY):]) if r.startswith(OLD_LOGS_KEY) else project(r)
         if r.endswith("/"):
             out[r] = {"sha256": tree_digest(p)}
         else:

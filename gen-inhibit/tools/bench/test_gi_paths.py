@@ -93,22 +93,30 @@ def load(env):
         os.environ.update(saved)
 
 
+LOGS_REL = "../../CANLogs/VtruxLogs"          # the CAN logs, from the root (2026-12-18)
+
+
 def fake_root(base):
-    root = os.path.join(base, "reverse it")          # a space, as SeaDrive's has
+    """The fake reverse-it root, base/sync/lib/"reverse it" (a space, as SeaDrive's
+    has), two folders down so that its ../../CANLogs/VtruxLogs, where the CAN logs are since
+    2026-12-18, is inside base. projects/vtrux/logs/ holds an old copy of cap.log with other
+    bytes, which capture() must not read."""
+    root = os.path.join(base, "sync", "lib", "reverse it")
     for d in ("canre", "projects/vtrux/logs", "projects/vtrux/notes/artifacts/gen-inhibit/runs/fix",
-              "projects/vtrux/notes/artifacts/gen-inhibit/x2_jammer/builds/abc", "firmware"):
-        os.makedirs(os.path.join(root, d))
-    files = {"projects/vtrux/logs/cap.log": b"capture\n",
+              "projects/vtrux/notes/artifacts/gen-inhibit/x2_jammer/builds/abc", "firmware", LOGS_REL):
+        os.makedirs(os.path.normpath(os.path.join(root, d)))
+    files = {LOGS_REL + "/cap.log": b"capture\n",
+             "projects/vtrux/logs/cap.log": b"an old copy\n",
              "projects/vtrux/epri-pt-bus.dbc": b"VERSION \"\"\n",
              "projects/vtrux/vtrux-powertrain-experimental.dbc": b"VERSION \"diag\"\n",
              "projects/vtrux/notes/artifacts/gen-inhibit/runs/fix/a.json": b"{}\n",
              "projects/vtrux/notes/artifacts/gen-inhibit/runs/fix/b.txt": b"b\n",
              "projects/vtrux/notes/artifacts/gen-inhibit/runs/fix/secret.pcapng": b"NOT-TO-BE-READ\n",
              "projects/vtrux/notes/artifacts/gen-inhibit/x2_jammer/builds/abc/app.bin": b"\x00jam",
-             "projects/vtrux/logs/unpinned.log": b"x\n",
+             LOGS_REL + "/unpinned.log": b"x\n",
              "firmware/bench-holder.md": b"lock\n"}
     for rel, b in files.items():
-        with open(os.path.join(root, rel), "wb") as fh:
+        with open(os.path.normpath(os.path.join(root, rel)), "wb") as fh:
             fh.write(b)
     return root
 
@@ -117,7 +125,7 @@ def write_pins(gp, root):
     sha = lambda rel: hashlib.sha256(open(os.path.join(root, rel), "rb").read()).hexdigest()   # noqa: E731
     G = "projects/vtrux/notes/artifacts/gen-inhibit"
     tree = G + "/runs/fix/"
-    pins = {"projects/vtrux/logs/cap.log": sha("projects/vtrux/logs/cap.log"),
+    pins = {"projects/vtrux/logs/cap.log": sha(LOGS_REL + "/cap.log"),     # the old key (2026-12-18)
             "projects/vtrux/epri-pt-bus.dbc": sha("projects/vtrux/epri-pt-bus.dbc"),
             "projects/vtrux/vtrux-powertrain-experimental.dbc": sha("projects/vtrux/vtrux-powertrain-experimental.dbc"),
             G + "/x2_jammer/builds/abc/app.bin": sha(G + "/x2_jammer/builds/abc/app.bin"),
@@ -388,22 +396,50 @@ def main():
     pins = write_pins(gp, root)
     gp.PINS_FILE = pins
     P._checked.clear()
-    cap = os.path.join(root, "projects", "vtrux", "logs", "cap.log")
+    logs = os.path.normpath(os.path.join(root, LOGS_REL))
+    cap = os.path.join(logs, "cap.log")
     check("sha256_file is the sha256 of the file's bytes",
           lambda: gp.sha256_file(cap) == hashlib.sha256(open(cap, "rb").read()).hexdigest())
     check("load_pins reads PINS_FILE", lambda: "projects/vtrux/logs/cap.log" in gp.load_pins(), sorted(gp.load_pins())[:3])
-    check("a pinned capture that matches passes",
-          lambda: _error(lambda: gp.capture("cap.log")) is None and gp.capture("cap.log") == cap,
+    # the CAN logs (reverse-it's log move, group B2; the gen-inhibit reviewer, 2026-12-18)
+    check("can_logs_dir is $REVERSE_IT_DIR/../../CANLogs/VtruxLogs", lambda: gp.can_logs_dir() == logs,
+          _error(lambda: gp.can_logs_dir()) or gp.can_logs_dir())
+    check("a pinned capture that matches passes, from ../../CANLogs/VtruxLogs/ only (not the old copy in "
+          "projects/vtrux/logs/)", lambda: _error(lambda: gp.capture("cap.log")) is None and gp.capture("cap.log") == cap,
           _error(lambda: gp.capture("cap.log")))
+    check("a capture named with a folder is refused, as a PathsError naming the base name",
+          lambda: all(raises(lambda n=n: gp.capture(n), "base name") for n in ("sub/cap.log", "../cap.log", "..", ""))
+          and isinstance(_error(lambda: gp.capture("sub/cap.log")), gp.PathsError))
+    pin_out = subprocess.run([sys.executable, "-B", os.path.join(SRC_DIR, "gi_paths.py"), "--pin",
+                              "projects/vtrux/logs/cap.log"], capture_output=True, text=True,
+                             env=dict(os.environ, REVERSE_IT_DIR=root))
+    want_sha = hashlib.sha256(open(cap, "rb").read()).hexdigest()
+    check("--pin projects/vtrux/logs/cap.log hashes the file in ../../CANLogs/VtruxLogs/, under the old key",
+          lambda: pin_out.returncode == 0 and json.loads(pin_out.stdout) == {"projects/vtrux/logs/cap.log": want_sha},
+          (pin_out.returncode, (pin_out.stdout + pin_out.stderr)[-300:]))
     check("a pinned DBC that matches passes", lambda: gp.vehicle_dbc("epri-pt-bus.dbc") and gp.vehicle_dbc("vtrux-powertrain-experimental.dbc"))
     check("a pinned jammer build that matches passes", lambda: gp.jammer_builds("abc", "app.bin"))
-    check("an unpinned file passes unchanged", lambda: gp.verify(os.path.join(root, "projects", "vtrux", "logs",
-                                                                             "unpinned.log")))
+    check("an unpinned file passes unchanged", lambda: gp.verify(os.path.join(logs, "unpinned.log")))
     check("a path outside the root passes unchanged", lambda: gp.verify(__file__) == __file__)
     with open(cap, "ab") as fh:
         fh.write(b"one more line\n")
     check("a changed pinned capture is refused, naming it", lambda: raises(lambda: gp.capture("cap.log"),
                                                                            "projects/vtrux/logs/cap.log"))
+    check("... and so is the same file given to verify() by its path (the CAN logs are outside the root)",
+          lambda: raises(lambda: gp.verify(cap), "pinned as projects/vtrux/logs/cap.log")
+          and isinstance(_error(lambda: gp.verify(cap)), gp.PathsError))
+    # under the root (a capture was the root's own case until the log move, 2026-12-18)
+    dbc = os.path.join(root, "projects", "vtrux", "epri-pt-bus.dbc")
+    dbc_bytes = open(dbc, "rb").read()
+    with open(dbc, "ab") as fh:
+        fh.write(b"one more line\n")
+    check("a changed pinned file under the root (a vehicle DBC) is refused, as a PathsError naming it and the pins file",
+          lambda: raises(lambda: gp.vehicle_dbc("epri-pt-bus.dbc"), "projects/vtrux/epri-pt-bus.dbc")
+          and isinstance(_error(lambda: gp.vehicle_dbc("epri-pt-bus.dbc")), gp.PathsError)
+          and "(pins.json)" in str(_error(lambda: gp.vehicle_dbc("epri-pt-bus.dbc"))),
+          _error(lambda: gp.vehicle_dbc("epri-pt-bus.dbc")))
+    with open(dbc, "wb") as fh:
+        fh.write(dbc_bytes)
     check("... as a PathsError naming the pins file", lambda: isinstance(_error(lambda: gp.capture("cap.log")), gp.PathsError)
           and "(pins.json)" in str(_error(lambda: gp.capture("cap.log"))), _error(lambda: gp.capture("cap.log")))
     other_case = os.path.join(root, "projects", "VTRUX", "logs", "Cap.log")
