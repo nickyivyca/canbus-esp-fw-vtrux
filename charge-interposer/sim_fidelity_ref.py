@@ -12,17 +12,20 @@ in the flat CANLogs/VtruxLogs first, else at that old path (the charge-
 interposer reviewer's batch 2026-12-17 (1)); the output says how many came
 from each place.
 
-Before it parses a capture, it checks each raw file's sha256 against
-capture_pins.FIDELITY_PINS and refuses on a mismatch or a missing pin: the
-pins are held in the repo, apart from the data (capture_pins.py's rule).
-The json's own sha256 is pinned there too, and --check re-extracts and
-compares figure by figure (check fid-reference).
+Before it reads any capture, it refuses a raw file with no pin in
+capture_pins.FIDELITY_PINS, or in neither place: the pins are held in the
+repo, apart from the data (capture_pins.py's rule). The json's own sha256
+is pinned there too, and --check re-extracts and compares figure by figure
+(check fid-reference).
 
-Each capture is filtered to the charge-control ids with reverse-it's
-charge_cmd_filter.sh (as regress.py does) into a scratch run folder, its
-chunks in START DATE header order, and its powertrain bus is chosen by
-content (replay.detect_pt_bus_why: one channel with at least 5 anchors, or
-refused).
+Each capture is filtered to the charge-control ids with capture_filter.py
+(as regress.py does; the harness's copy of reverse-it's
+charge_cmd_filter.sh, byte-identical output) into a scratch run folder, its
+chunks in START DATE header order. That filter reads each raw file once,
+and the same read is hashed: a raw file that is not its pin, a read error
+or a short read refuses the extraction (2026-12-18). Its powertrain bus is
+chosen by content (replay.detect_pt_bus_why: one channel with at least 5
+anchors, or refused).
 
     python3.13 -B sim_fidelity_ref.py              # extract, write the json
     python3.13 -B sim_fidelity_ref.py --check      # re-extract, compare
@@ -35,14 +38,13 @@ import argparse
 import json
 import multiprocessing as mp
 import os
-import re
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import capture_filter                                       # noqa: E402
 import capture_pins                                         # noqa: E402
-import paths                                                # noqa: E402
+import paths                                             # noqa: E402
 import replay                                               # noqa: E402
 import scratch_dir                                          # noqa: E402
 import sim_fidelity as SF                                   # noqa: E402
@@ -124,50 +126,40 @@ def places_of(names, places):
 
 
 def check_pins(names, places, pins):
-    """Each raw file of each named capture against its pin -> problems.
-    `places`: (CANLogs folder, old logs/ folder), either None."""
+    """Each raw file of each named capture has a pin and is in a place ->
+    problems. Its sha256 is checked by capture_filter in the one read that
+    filters it (frames_of), not here: a second read could see other bytes
+    (a SeaDrive read error, 2026-12-18). `places`: (CANLogs folder, old
+    logs/ folder), either None."""
     probs = []
     for name in names:
         for rel in CAPTURES[name][0]:
-            want = pins.get(rel)
-            if want is None:
+            if pins.get(rel) is None:
                 probs.append("%s: %s has no pin in capture_pins.FIDELITY_PINS "
                              "(spec 9.1)" % (name, rel))
                 continue
             try:
-                p = raw_path(rel, places)[0]
+                raw_path(rel, places)
             except paths.PathsError as e:
                 probs.append("%s: %s is missing (%s)" % (name, rel, e))
-            else:
-                got = sha256_file(p)
-                if got != want:
-                    probs.append("%s: %s sha256 %s, pinned %s -- a capture "
-                                 "changed (spec 9.1)" % (name, rel, got[:16],
-                                                         want[:16]))
     return probs
 
 
-def _header_key(p):
-    with open(p, errors="replace") as f:
-        for line in f:
-            if line.startswith("***START DATE"):
-                m = re.search(r"TIME (\d+):(\d+):(\d+) (\d+):(\d+):(\d+)", line)
-                if m:
-                    d, mo, y, H, Mi, S = map(int, m.groups())
-                    return (y, mo, d, H, Mi, S)
-            if not line.startswith("***"):
-                break
-    return (9999,)
-
-
 def frames_of(name, places, work):
-    """The capture's powertrain frames (t, arb, data) and the bus line."""
-    files = sorted((raw_path(r, places)[0] for r in CAPTURES[name][0]),
-                   key=_header_key)
+    """The capture's powertrain frames (t, arb, data) and the bus line.
+    Refused when capture_filter refuses a raw file: not its pin (RULES
+    pin_check), a read error or a short read."""
+    rels = CAPTURES[name][0]
+    files = [raw_path(r, places)[0] for r in rels]
+    pins = None
+    if RULES["pin_check"]:
+        raw = capture_pins.FIDELITY_PINS["raw"]
+        pins = [raw.get(r) for r in rels]
     filt = os.path.join(work, "filt_%s.log" % name)
-    sh = os.path.join(paths.artifacts(), "charge_cmd_filter.sh")
-    subprocess.run(["bash", sh, filt] + files, check=True,
-                   stdout=subprocess.DEVNULL)
+    try:
+        capture_filter.filter_captures(filt, files, pins, order_by_header=True)
+    except capture_filter.CaptureRefused as e:
+        raise Refused("%s: %s" % (name, e))
     try:
         bus, why = replay.detect_pt_bus_why(filt)
     except replay.BusUnresolved as e:
@@ -267,8 +259,10 @@ def dbc_hashes():
 
 
 def extract(names, places, jobs):
-    """The json for the named captures; Refused, before any is parsed, if a
-    raw file does not match its pin (RULES pin_check)."""
+    """The json for the named captures; Refused, before any is read, if a
+    raw file has no pin or is missing, and, when its one read filters it,
+    if it is not its pin (RULES pin_check), or on a read error or a short
+    read."""
     if RULES["pin_check"]:
         probs = check_pins(names, places, capture_pins.FIDELITY_PINS["raw"])
         if probs:

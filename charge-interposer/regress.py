@@ -21,15 +21,18 @@ all is a failure, because the truck was already doing the right thing.
     python3.13 projects/vtrux/tools/interposer/regress.py --list
     python3.13 projects/vtrux/tools/interposer/regress.py --all
 
-Large captures are filtered first with notes/artifacts/charge_cmd_filter.sh
-(seconds, versus minutes to parse the raw multi-GB file). The filtered copy is
-deleted afterwards unless --keep-filtered; it is fully regenerable.
+Large captures are filtered first with capture_filter.py, the harness's copy
+of reverse-it's notes/artifacts/charge_cmd_filter.sh (byte-identical output;
+seconds, versus minutes to parse the raw multi-GB file). It reads each raw
+capture once, and that read is also the one hashed for the pin check: a
+pinned capture that is not its pin, a read error or a short read refuses the
+case (2026-12-18). The filtered copy is deleted afterwards unless
+--keep-filtered; it is fully regenerable, and made again on every run.
 """
 
 import argparse
 import os
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
@@ -40,12 +43,12 @@ import paths                                                # noqa: E402
 
 VTRUX = Path(paths.data_dir())          # SeaDrive projects/vtrux (paths.py)
 
+import capture_filter
 import capture_pins
 import machine as M
 import replay
 
 ARTIFACTS = VTRUX / "notes" / "artifacts"
-FILTER_SH = ARTIFACTS / "charge_cmd_filter.sh"
 LOGS = VTRUX / "logs"    # the old folder: read for a pinned case only
                          # through paths.locate_log (case_files)
 
@@ -159,26 +162,6 @@ CASES = [
 BY_NAME = {c.name: c for c in CASES}
 
 
-def _order_by_header(paths):
-    """Sort BUSMASTER chunks by their START DATE header, not by filename.
-
-    vtrux_charge_M1's chunk numbering wraps: T21 is the first chunk and T20 the
-    last, so sorting by the T-number puts the end of the charge at the start.
-    """
-    def key(p):
-        with open(p, errors="replace") as f:
-            for line in f:
-                if line.startswith("***START DATE"):
-                    m = re.search(r"TIME (\d+):(\d+):(\d+) (\d+):(\d+):(\d+)", line)
-                    if m:
-                        d, mo, y, H, Mi, S = map(int, m.groups())
-                        return (y, mo, d, H, Mi, S)
-                if not line.startswith("***"):
-                    break
-        return (9999,)
-    return sorted(paths, key=key)
-
-
 def case_files(case, places=None):
     """The case's raw captures -> ([(name under logs/, Path, place)],
     missing). A pinned case reads exactly its pinned files, each found by
@@ -207,41 +190,42 @@ def case_files(case, places=None):
 
 
 def prepare(case, keep, verbose=True):
-    """Filter the case's raw captures down to the charge-control IDs."""
+    """Filter the case's raw captures down to the charge-control IDs ->
+    (the filtered file, {path under logs/: sha256} from the read that
+    filtered them, None) or (None, None, why refused). A pinned case's
+    captures are checked against their pins in that read (capture_filter;
+    2026-12-18)."""
     found, missing = case_files(case)
     if missing:
-        return None, "missing capture(s): %s" % ", ".join(missing)
+        return None, None, "missing capture(s): %s" % ", ".join(missing)
     if verbose:
         print("   captures: %s" % paths.log_places_text([f[2] for f in found]))
-    # a list of Paths, as before (the name `paths` is the module above it)
-    paths_ = [f[1] for f in found]
-    return _filter(case, paths_, keep, verbose)
+    return _filter(case, found, keep, verbose)
 
 
-def _filter(case, paths, keep, verbose):
-    if case.order_by_header:
-        paths = _order_by_header(paths)
+def _filter(case, found, keep, verbose):
+    """`found`: case_files()'s [(name under logs/, Path, place)]. `keep` no
+    longer reuses an earlier filtered copy: its captures would not be read,
+    so not hashed."""
+    pin = capture_pins.REGRESS_PINS.get(case.name)
+    pins = [pin["sources"].get(rel) for rel, _p, _pl in found] if pin else None
+    files = [str(p) for _rel, p, _pl in found]
+    rel_of = dict(zip(files, [rel for rel, _p, _pl in found]))
     out = ARTIFACTS / ("filt_%s.log" % case.name)
-    if out.exists() and keep:
-        return out, None
     if verbose:
-        total = sum(p.stat().st_size for p in paths)
-        print("   filtering %d file(s), %.1f MB ..." % (len(paths), total / 1e6))
+        total = sum(p.stat().st_size for _rel, p, _pl in found)
+        print("   filtering %d file(s), %.1f MB ..." % (len(found), total / 1e6))
     t0 = time.time()
-    # On Windows a bare "bash" from subprocess resolves through the
-    # CreateProcess search order to System32's bash.exe (WSL), which cannot
-    # read C:/ paths (exit 127, "/bin/bash: ... No such file or directory")
-    # even though shutil.which() reports Git's. Name Git's bash explicitly
-    # and pass forward-slash paths, which it reads.
-    git_bash = Path(r"C:\Program Files\Git\bin\bash.exe")
-    bash = str(git_bash) if os.name == "nt" and git_bash.exists() else "bash"
-    subprocess.run([bash, FILTER_SH.as_posix(), out.as_posix()]
-                   + [p.as_posix() for p in paths],
-                   check=True, stdout=subprocess.DEVNULL)
+    try:
+        _order, hashes = capture_filter.filter_captures(
+            str(out), files, pins, order_by_header=case.order_by_header)
+    except capture_filter.CaptureRefused as e:
+        return None, None, "capture refused (spec 9.1): %s" % e
+    raw = {rel_of[f]: h for f, h in hashes.items()}
     if verbose:
         print("   filtered to %.1f MB in %.0f s"
               % (out.stat().st_size / 1e6, time.time() - t0))
-    return out, None
+    return out, raw, None
 
 
 def check_state_events(events, want):
@@ -287,15 +271,8 @@ def check_state_path(states, want):
     return (True, "path " + got)
 
 
-def source_hashes(case):
-    """{path under logs/ (posix): sha256} for the case's raw captures, each
-    read where case_files() found it."""
-    found, _missing = case_files(case)
-    return {rel: capture_pins.sha256_file(str(p)) for rel, p, _pl in found}
-
-
 def run_case(case, args):
-    path, err = prepare(case, args.keep_filtered)
+    path, raw, err = prepare(case, args.keep_filtered)
     if err:
         return [(False, err)], None
     core = M.InterposerCore(M.Config(), now_ms=0)
@@ -320,8 +297,8 @@ def run_case(case, args):
                        for ev in res["events"])
     checks = []
     # spec 9.1: the raw captures and the stream the core was fed must match
-    # the pins held in capture_pins.py
-    raw = source_hashes(case)
+    # the pins held in capture_pins.py; `raw` is the hash of the one read
+    # that filtered each capture (prepare)
     probs = capture_pins.check_regress(case.name, raw,
                                        res["stimulus_sha256"],
                                        res["frames_in"])

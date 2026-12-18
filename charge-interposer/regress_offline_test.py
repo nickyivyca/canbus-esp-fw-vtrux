@@ -14,7 +14,9 @@ regress.case_files (the charge-interposer reviewer's batch 2026-12-17 (1),
 the captures' move to CANLogs/VtruxLogs): a pinned case reads exactly its
 pinned files, each by paths.locate_log (CANLogs by base name, else the old
 logs/ folder), never a glob in the flat folder; a missing one is named;
-source_hashes reads each where it was found; a case with no pin globs the
+prepare filters each where it was found and gives the sha256 of that same
+read, by name under logs/, and refuses one that is not its pin (capture_
+filter, 2026-12-18); a case with no pin globs the
 old folder as before; and every real case's pinned names match its
 patterns, each pattern at least one.
 
@@ -213,12 +215,27 @@ def files_cases(RG, tmp):
         h1 = _put(os.path.join(new, "vtrux_charge_M1_T1.log"), "t1")
         real = RG.paths.locate_log
         RG.paths.locate_log = lambda rel, places=None: real(rel, (new, old))
+        os.makedirs(str(RG.ARTIFACTS), exist_ok=True)
         try:
-            got = RG.source_hashes(case)
+            out, got, err = RG.prepare(case, False, verbose=False)
+            check(err is None and got == {"vtrux_charge_M1_T1.log": h1,
+                                          "big-logs/x.log": h2}
+                  and out is not None and out.is_file(),
+                  "prepare filters each pinned file where it was found and "
+                  "gives the hashes of that read, by name under logs/ -> %s %s"
+                  % (got, err))
+            if out is not None and out.is_file():
+                os.remove(str(out))
+            capture_pins.REGRESS_PINS["standin"]["sources"]["big-logs/x.log"] = \
+                "0" * 64
+            out, got, err = RG.prepare(case, False, verbose=False)
+            check(out is None and err and "refused" in err and "pinned" in err
+                  and not os.path.exists(str(RG.ARTIFACTS / "filt_standin.log")),
+                  "prepare refuses a pinned file that is not its pin, in the "
+                  "read that filters it, and keeps no output -> %s" % err)
+            capture_pins.REGRESS_PINS["standin"]["sources"]["big-logs/x.log"] = h2
         finally:
             RG.paths.locate_log = real
-        check(got == {"vtrux_charge_M1_T1.log": h1, "big-logs/x.log": h2},
-              "source_hashes hashes each pinned file where it was found")
         del capture_pins.REGRESS_PINS["standin"]
         found, missing = RG.case_files(case, (new, old))
         check(sorted(f[0] for f in found) == ["big-logs/x.log",
@@ -251,15 +268,12 @@ MUTANTS = [
      "        found.append((rel, Path(p), paths.LOG_OLD))\n"),
     ("a missing pinned file not named",
      "            missing.append(rel)\n", "            pass\n"),
-    ("source_hashes globs the old folder",
-     "    found, _missing = case_files(case)\n"
-     "    return {rel: capture_pins.sha256_file(str(p)) for rel, p, _pl in found}\n",
-     "    out = {}\n"
-     "    for pat in case.sources:\n"
-     "        for p in sorted(LOGS.glob(pat)):\n"
-     "            out[p.relative_to(LOGS).as_posix()] = "
-     "capture_pins.sha256_file(str(p))\n"
-     "    return out\n"),
+    ("prepare's hashes not by name under logs/",
+     "    raw = {rel_of[f]: h for f, h in hashes.items()}\n",
+     "    raw = {os.path.basename(f): h for f, h in hashes.items()}\n"),
+    ("prepare passes no pins to the filter",
+     "    pins = [pin[\"sources\"].get(rel) for rel, _p, _pl in found] if pin else None\n",
+     "    pins = None\n"),
     ("a pinned case also takes its glob's matches in CANLogs",
      "        found.append((rel, Path(p), place))\n",
      "        found.append((rel, Path(p), place))\n"

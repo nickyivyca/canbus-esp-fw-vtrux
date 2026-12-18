@@ -13,9 +13,14 @@ the anchor discriminator names, rebased to the first frame by replay.iter_pt.
     above83     unidentified-bus/vtrux_partstruck_chargeagain3.log   2    whole
     charging45  chargingafterturningaroundandnotusingextension.log   3    whole
 
-`evap80` is not rebuilt here: its recipe (a 1.8 GB capture through
-charge_cmd_filter.sh, window 7000-7600 s, bus 3) is in the repo's
-firmware/README.md.
+`evap80` is not rebuilt here: its recipe (a 1.8 GB capture through the
+charge-control filter, window 7000-7600 s, bus 3) is in the repo's
+firmware/README.md. The filter is capture_filter.py (`capture_filter.py
+OUT IN`), the harness's copy of reverse-it's charge_cmd_filter.sh with
+byte-identical output, which also refuses a read error or a short read
+(2026-12-18). The two traces here read their whole capture through
+make_golden.py, not through the filter; a read that goes wrong there
+shows as a trace that misses its pin.
 
 Each trace is rebuilt with make_golden.py, the bus passed explicitly, into
 a scratch_dir run folder removed in a finally (regenerable output stays
