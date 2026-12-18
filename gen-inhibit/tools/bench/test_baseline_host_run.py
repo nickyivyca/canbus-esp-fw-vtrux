@@ -172,11 +172,12 @@ FAKE_SSH_READS_ALL = FAKE_SSH.replace("  *) ;;\n", "  *) cat > /dev/null ;;\n")
 
 
 def remote_script(script_dir, tmp, rroot=RROOT, tag="plain", commit=None, fake=FAKE_SSH, stdin=subprocess.DEVNULL,
-                  timeout=300, b15host=False):
+                  timeout=300, b15host=False, gi_out=True, reverse_it=None):
     """Run the script with the fake host shell as HOST_BASH, REMOTE this host and HOME a fresh
     empty folder (HOMES[tag]). Its stdin is /dev/null unless `stdin` is given; a run past
     `timeout` is killed and returns rc None. With b15host, it is a --b15host run, with
-    B15_HARNESS this test's folder."""
+    B15_HARNESS this test's folder. With gi_out False, GI_OUT is not set; reverse_it, if
+    given, is its REVERSE_IT_DIR."""
     import site
     import socket
     bin_ = os.path.join(tmp, "bin")
@@ -198,6 +199,10 @@ def remote_script(script_dir, tmp, rroot=RROOT, tag="plain", commit=None, fake=F
               "PYTHONUSERBASE": site.getuserbase(), "MSYS_NO_PATHCONV": "1"})
     if b15host:
         e["B15_HARNESS"] = HERE
+    if not gi_out:
+        del e["GI_OUT"]
+    if reverse_it is not None:
+        e["REVERSE_IT_DIR"] = reverse_it
     try:
         r = subprocess.run([BASH, fw(os.path.join(script_dir, SCRIPT))] + (["--b15host"] if b15host else [])
                            + [commit or COMMIT], capture_output=True,
@@ -307,6 +312,22 @@ def b15_files(script_dir, tmp):
     check("... and afterwards no copy and no stage of %s, and HOME is still empty" % B15_OLD_COMMIT,
           copies(B15_OLD_COMMIT, "b15host") == [] and stages(B15_OLD_COMMIT) == [] and os.listdir(HOMES["b15files"]) == [],
           (copies(B15_OLD_COMMIT, "b15host"), stages(B15_OLD_COMMIT), os.listdir(HOMES["b15files"])))
+
+
+def b15_no_out(script_dir, tmp):
+    """--b15host without GI_OUT is refused before it writes anything (2026-12-18): a suite-test
+    mutant with no GI_OUT wrote B15host's file and export into the record folder
+    runs/baseline_<commit>/host, H's fallback. REVERSE_IT_DIR is an empty folder here, so a
+    script that falls back writes there, not into the record."""
+    rit = os.path.join(tmp, "rit_b15noout")
+    os.makedirs(rit)
+    rc, _, out = remote_script(script_dir, tmp, tag="b15noout", b15host=True, gi_out=False, reverse_it=rit)
+    left = sorted(os.path.relpath(os.path.join(p, n), rit) for p, ds, fs in os.walk(rit) for n in ds + fs)
+    check("--b15host with no GI_OUT: refused (exit 2) naming GI_OUT, and nothing written under REVERSE_IT_DIR",
+          rc == 2 and "--b15host needs GI_OUT" in out and left == [], (rc, out[-300:], left[:5]))
+    check("... and afterwards no copy and no stage of %s, and HOME is still empty" % COMMIT,
+          copies(COMMIT, "b15host") == [] and stages(COMMIT) == [] and os.listdir(HOMES["b15noout"]) == [],
+          (copies(COMMIT, "b15host"), stages(COMMIT), os.listdir(HOMES["b15noout"])))
 
 
 def held_open(script_dir, tmp, fake, timeout):
@@ -637,6 +658,7 @@ def checks(script_dir):
               re.match(r"cd %s/baseline_%s_\d+\n" % (re.escape(HOSTS), COMMIT), s) is not None, s[:120])
         b15_real(script_dir, tmp)
         b15_files(script_dir, tmp)
+        b15_no_out(script_dir, tmp)
         names = archive_names(tmp, "plain")
         check("an old commit (%s): the copy holds main/ and test/, and no tools/ or diag_schemas/" % COMMIT,
               any(n.startswith("main/") for n in names) and any(n.startswith("test/") for n in names)
@@ -962,6 +984,9 @@ MUTANTS = [
     # stdin held open (2026-11-20)
     ("the script waits on its caller's stdin", 'echo "commit $C: $LAYOUT layout"\n',
      'cat > /dev/null; echo "commit $C: $LAYOUT layout"\n'),
+    # --b15host needs GI_OUT (2026-12-18)
+    ("--b15host without GI_OUT not refused", '[ "$PART" = H ] || [ -n "${GI_OUT:-}" ] || {',
+     '[ "$PART" = H ] || true || {'),
 ]
 
 

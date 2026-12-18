@@ -28,11 +28,17 @@
 # gi_diag's export of the diag DBCs (made in GI_OUT/B15host_export/diag_schemas, as the suite
 # made it before). Its output goes to GI_OUT/B15_diag_decode_check_host_<commit>.txt: the
 # mode line first and "exit <the check's status>" last, as before.
+# --b15host needs GI_OUT (2026-12-18): without it, it refuses (exit 2) before it writes
+# anything. Only H may fall back to the record folder runs/baseline_<commit>/host. Until then
+# a suite-test mutant with no GI_OUT wrote B15host's file and export into that record folder,
+# and the manifest check failed on the changed record.
 set -uo pipefail
 
 PART=H
 [ "${1:-}" = --b15host ] && { PART=b15host; shift; }
 C="${1:?usage: baseline_host_run.sh [--b15host] <commit>}"
+[ "$PART" = H ] || [ -n "${GI_OUT:-}" ] || {
+  echo "--b15host needs GI_OUT, the run's check folder; it never writes a record folder" >&2; exit 2; }
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FW="${FW:-$(cd "$HERE/../.." && pwd)}"   # default: this project folder; any folder of a worktree will do
 TOP="$(git -C "$FW" rev-parse --show-toplevel)" || { echo "$FW is in no git worktree" >&2; exit 2; }
