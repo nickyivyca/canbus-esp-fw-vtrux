@@ -54,10 +54,12 @@ folder of this run, a fake make, and a shim_test or $PY that write down what the
      (stood in for), takes vtrux_pins from the staged copy and canre from the shipped
      folder when CANRE_DIR names it, and is refused, naming CANRE_DIR, when it is unset.
      A CANRE_DIR set on this side does not change what the host command checks.
- 12. The run's own copy (2026-12-17): with no GI_HOST_COPY and HOME a fresh empty folder,
-     --canre runs every command from <worktree>/scratch/gen-inhibit-host/gi_host_<pid>,
-     and afterwards that copy and the run's export folder are gone and HOME is empty; the
-     same with the fake shell failing the check: exit non-zero, all gone.
+ 12. The run's own copy (2026-12-17): with no GI_HOST_COPY, HOME a fresh empty folder and
+     another run's export folder in scratch/gi-host-export/, --canre exits 0, runs every
+     command from <worktree>/scratch/gen-inhibit-host/gi_host_<pid>, and exports gi_diag's
+     schemas to scratch/gi-host-export/<pid>; afterwards that copy and that export folder
+     are gone, the other run's is kept, and HOME is empty; the same with the fake shell
+     failing the check: exit non-zero, the rest the same.
  13. --bless (2026-12-17): after run_tests.py, the blessed goldens come back from the
      copy (a tar of its test/gen_inhibit_host/golden, unpacked into FW); without --bless
      they do not.
@@ -65,7 +67,7 @@ folder of this run, a fake make, and a shim_test or $PY that write down what the
      nothing sent.
 
     python3.13 -B gen-inhibit/tools/bench/test_gi_host_run_env.py
-    python3.13 -B gen-inhibit/tools/bench/test_gi_host_run_env.py --mutants
+    python3.13 -B gen-inhibit/tools/bench/test_gi_host_run_env.py --mutants [--only=N,M]
 
 --mutants runs the test on copies of gi_host_run.sh with one edit (GI_HOST_RUN_SH names
 the copy, with host_identity.sh and host_target.sh beside it). Gen-inhibit tester,
@@ -110,7 +112,9 @@ def setup(base):
     # LOCAL_PY: wican_ref.py answers the fake shared checkout; gi_paths' --stage-scratch is the real
     # one, run by this test's Python (item 10); anything else is the gi_diag export
     # canre_pin.py's install, where and stage are the real ones too (item 11; this worktree's install)
-    script(os.path.join(b, "fakepy"), 'case "$*" in *--stage-scratch*|*canre_pin.py*) exec "$REAL_PY" "$@" ;; esac\n'
+    # FAKE_PYLOG, when set, gets each command line (item 12: the run's own export folder)
+    script(os.path.join(b, "fakepy"), '[ -z "${FAKE_PYLOG:-}" ] || printf "%s\\n" "$*" >> "$FAKE_PYLOG"\n'
+                                      'case "$*" in *--stage-scratch*|*canre_pin.py*) exec "$REAL_PY" "$@" ;; esac\n'
                                       'case "${@: -1}" in wican_ref.py) printf "%s\\n" "$FAKE_WICAN" ;; '
                                       'dir) printf "%s\\n" "$FAKE_DIAG" ;; *) mkdir -p "${@: -1}" ;; esac\n')
     script(os.path.join(b, "make"), 'echo "make $*" >> "$FAKE_LOG"\n[ "$*" != "${FAKE_MAKE_FAIL-}" ]\n')
@@ -167,7 +171,7 @@ def run_mode(base, bindir, mode, rroot, more=None, copy=True, fail_on=None):
     fake_shell(os.path.join(base, "shell_" + tag), calls)
     home = os.path.join(base, "home_" + tag)
     os.makedirs(home)
-    extra = dict(more or {}, HOST_BASH=os.path.join(base, "shell_" + tag), HOME=home)
+    extra = dict(more or {}, HOST_BASH=os.path.join(base, "shell_" + tag), HOME=home, FAKE_PYLOG=calls + ".pylog")
     cp = None
     if copy:
         cp = os.path.join(base, "copy_" + tag)
@@ -206,7 +210,8 @@ def host(base, bindir, cmd, home, py_fails=False, make_fails=None, log=None):
     if make_fails:
         extra["FAKE_MAKE_FAIL"] = make_fails
     e = env_for(base, bindir, extra)
-    subprocess.run([BASH, "-c", cmd], capture_output=True, text=True, stdin=subprocess.DEVNULL, env=e, timeout=60)
+    # bytes, not text: a command whose output is an archive must not crash the test
+    subprocess.run([BASH, "-c", cmd], capture_output=True, stdin=subprocess.DEVNULL, env=e, timeout=60)
     got = open(seen, encoding="utf-8").read() if os.path.exists(seen) else None
     if log is not None:
         log[:] = open(logf, encoding="utf-8").read().splitlines() if os.path.exists(logf) else []
@@ -398,22 +403,37 @@ def checks():
             staged_checks(base, os.path.join(cp, "tools", "bench"))
             canre_checks(cp)
 
-        # 12. the run's own copy
-        for fail in (None, "canre_pin.py check"):
-            before = set(os.listdir(EXPORTS)) if os.path.isdir(EXPORTS) else set()
-            rc, out, cmds, cwds, cp, home = run_mode(base, bindir, "--canre", None, copy=False, fail_on=fail)
-            label = "12 --canre with no GI_HOST_COPY" + (", the check failing" if fail else "")
-            mine = sorted(set(cwds))
-            copy = mine[0] if len(mine) == 1 else None
-            check("%s: exit %s, every command from <worktree>/scratch/gen-inhibit-host/gi_host_<pid>" % (
-                  label, "non-zero" if fail else "0"),
-                  (rc != 0 if fail else rc == 0) and copy is not None and os.path.dirname(copy) == HOSTS
-                  and re.fullmatch(r"gi_host_\d+", os.path.basename(copy)) is not None, (rc, mine, out[-200:]))
-            pid = os.path.basename(copy or "_x").split("_")[-1]
-            check("%s: afterwards the copy and the run's export folder are gone" % label,
-                  copy is not None and not os.path.exists(copy) and not os.path.exists(os.path.join(EXPORTS, pid))
-                  and (set(os.listdir(EXPORTS)) if os.path.isdir(EXPORTS) else set()) <= before, (copy, pid))
-            check("%s: HOME, a fresh empty folder, is still empty" % label, os.listdir(home) == [], os.listdir(home))
+        # 12. the run's own copy; another run's export folder there meanwhile (the parent in use)
+        in_use = os.path.join(EXPORTS, "in_use_%d" % os.getpid())
+        os.makedirs(in_use, exist_ok=True)
+        try:
+            for fail in (None, "canre_pin.py check"):
+                before = set(os.listdir(EXPORTS)) if os.path.isdir(EXPORTS) else set()
+                rc, out, cmds, cwds, cp, home = run_mode(base, bindir, "--canre", None, copy=False, fail_on=fail)
+                label = "12 --canre with no GI_HOST_COPY" + (", the check failing" if fail else "")
+                mine = sorted(set(cwds))
+                copy = mine[0] if len(mine) == 1 else None
+                check("%s, another run's export folder there: exit %s, every command from "
+                      "<worktree>/scratch/gen-inhibit-host/gi_host_<pid>" % (label, "non-zero" if fail else "0"),
+                      (rc != 0 if fail else rc == 0) and copy is not None and os.path.dirname(copy) == HOSTS
+                      and re.fullmatch(r"gi_host_\d+", os.path.basename(copy)) is not None, (rc, mine, out[-200:]))
+                pid = os.path.basename(copy or "_x").split("_")[-1]
+                pylog = os.path.join(base, "calls_%d_canre.pylog" % len(RUNS))
+                py = open(pylog, encoding="utf-8").read().splitlines() if os.path.exists(pylog) else []
+                exp = os.path.join(EXPORTS, pid, "diag_schemas")
+                check("%s: the gi_diag export goes to the run's own folder, scratch/gi-host-export/<pid>" % label,
+                      any(l.endswith(" export " + exp) for l in py), (exp, [l for l in py if " export " in l]))
+                check("%s: afterwards the copy and the run's export folder are gone, the other run's kept" % label,
+                      copy is not None and not os.path.exists(copy) and not os.path.exists(os.path.join(EXPORTS, pid))
+                      and (set(os.listdir(EXPORTS)) if os.path.isdir(EXPORTS) else set()) == before, (copy, pid))
+                check("%s: HOME, a fresh empty folder, is still empty" % label, os.listdir(home) == [], os.listdir(home))
+        finally:
+            if os.path.isdir(in_use):      # a run that removes the whole parent takes it (the check fails then)
+                os.rmdir(in_use)
+            try:
+                os.rmdir(EXPORTS)
+            except OSError:
+                pass                       # another run's export folder in it
 
         # 14. retired
         for mode, more in (("--pull-goldens", None), ("--scenarios", None), ("--sched", {"DEST": "gi_host"})):
@@ -476,7 +496,10 @@ MUTANTS = [
      "trap 'rc=$?;"),
     ("the export not removed at the end", "trap 'rc=$?; host_copy_end; rm -rf \"$EXPORT_PARENT\" || true;",
      "trap 'rc=$?; host_copy_end;"),
-    ("a failure's exit status lost at the end", "2>/dev/null || true; exit $rc' EXIT", "2>/dev/null || true' EXIT"),
+    # Without "exit $rc" bash keeps the status of an EXIT trap whose last command passes (checked
+    # 2026-12-17), so dropping it alone changes nothing; under set -e a failing unguarded command
+    # in the trap then sets it, as rmdir does with another run's export folder there (item 12).
+    ("the exit status not kept at the end", "2>/dev/null || true; exit $rc' EXIT", "2>/dev/null' EXIT"),
     ("the export shared by every run", 'EXPORT_PARENT="$TOP/scratch/gi-host-export/$$"', 'EXPORT_PARENT="$TOP/scratch/gi-host-export"'),
     ("no scenarios made", " && $PY make_scenarios.py && $PY replay_stimulus_delta.py --regen && \"",
      " && $PY replay_stimulus_delta.py --regen && \""),
@@ -495,11 +518,14 @@ def main():
         got = checks()
         print("\n%s" % ("all ok" if not got else "%d FAIL: %s" % (len(got), "; ".join(got))))
         return 1 if got else 0
+    only = {int(x) for a in sys.argv[1:] if a.startswith("--only=") for x in a[7:].split(",")}
     base = gi_paths.scratch("test_gi_host_run_env_mutants")
     src = open(SCRIPT, encoding="utf-8", newline="").read()
     killed = errors = 0
     try:
         for n, (name, old, new) in enumerate(MUTANTS, 1):
+            if only and n not in only:
+                continue
             if src.count(old) != 1:
                 print("ERROR    m%d %s: edit matched %d times" % (n, name, src.count(old)))
                 errors += 1
@@ -513,9 +539,10 @@ def main():
             r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], capture_output=True, text=True,
                                env=dict(os.environ, GI_HOST_RUN_SH=p))
             fails = [l.strip() for l in r.stdout.splitlines() if l.strip().startswith("FAIL")]
-            dead = bool(fails) and "Traceback" not in r.stderr
+            crashed = "Traceback" in r.stderr
+            dead = bool(fails) and not crashed
             killed += dead
-            print("%s m%d %s%s" % ("KILLED  " if dead else "SURVIVED", n, name,
+            print("%s m%d %s%s" % ("KILLED  " if dead else ("CRASHED " if crashed else "SURVIVED"), n, name,
                                    "".join("\n           " + f[:130] for f in fails[:2])))
             # a mutant that leaves its copy or export behind (the point of some): gone before the next one
             for parent in (HOSTS, EXPORTS):
@@ -528,8 +555,9 @@ def main():
                     gi_paths.remove_tree(os.path.join(EXPORTS, x))
     finally:
         gi_paths.remove_tree(base)
-    print("\n%d of %d killed by a check, %d errors" % (killed, len(MUTANTS), errors))
-    return 0 if killed == len(MUTANTS) and not errors else 1
+    total = len(only) if only else len(MUTANTS)
+    print("\n%d of %d killed by a check, %d errors" % (killed, total, errors))
+    return 0 if killed == total and not errors else 1
 
 
 if __name__ == "__main__":

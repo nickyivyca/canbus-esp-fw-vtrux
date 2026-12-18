@@ -49,7 +49,8 @@ reviewer, on the user's order that no harness or tool writes the home folder).
      stdin, the build with the copy as its argument, and each scenario, all from the
      copy; scp never called; each output file in GI_OUT, its first line the mode line and
      its second the host identity. DEST is refused. The copy gone, HOME empty.
-  6. shim_7f3_probe.sh, two trees, one with a space: the fake sync gets each tree as FW
+  6. shim_7f3_probe.sh, run from a git worktree of this test's with a space in its path (so
+     the copies' paths have one), two trees, one with a space: the fake sync gets each tree as FW
      and a copy of its own, 7f3probe_1_<pid> and 7f3probe_2_<pid>, as GI_HOST_COPY; the
      host identity once, then each tree's probe with its copy, PY and RROOT (with a space
      and a leading ~/) quoted; the first copy is gone before the second tree's probe
@@ -57,7 +58,7 @@ reviewer, on the user's order that no harness or tool writes the home folder).
      it, before any command. What the probe does on a real tree is test_shim_7f3_probe.py's.
 
     python3.13 -B gen-inhibit/tools/bench/test_host_target.py
-    python3.13 -B gen-inhibit/tools/bench/test_host_target.py --mutants
+    python3.13 -B gen-inhibit/tools/bench/test_host_target.py --mutants [--only=N,M]
 
 --mutants runs the test on copies of the scripts with one edit each (GI_HOST_TARGET_DIR
 names the folder of copies). The unmutated copy runs first, as the control. Gen-inhibit
@@ -90,13 +91,18 @@ def check(name, ok, detail=""):
         FAILS.append(name)
 
 
+def inside(home):
+    """What a fresh HOME holds now, or None when it is gone (a run that removed it fails the check)."""
+    return sorted(os.listdir(home)) if os.path.isdir(home) else None
+
+
 def script(path, body):
     with open(path, "w", newline="\n") as fh:
         fh.write("#!/usr/bin/env bash\n" + body)
     os.chmod(path, 0o755)
 
 
-def recorder(path, calls, kind):
+def recorder(path, calls, kind, hosts=HOSTS):
     """A fake shell (kind "shell": $1 is -c, $2 the command), sync (kind "sync": records
     GI_HOST_COPY, FW and its arguments) or scp. Paths are written in, since the local
     mode's env -i drops the test's variables. Each call n leaves n.cmd, n.cwd, n.env, n.in
@@ -110,7 +116,7 @@ def recorder(path, calls, kind):
                  'ls %s > "$d/$n.ls" 2>/dev/null || true\n'
                  'if [ -s "$d/fail_on" ] && grep -qF -- "$(cat "$d/fail_on")" "$d/$n.cmd"; then exit 7; fi\n'
                  'case "$2" in "bash -s") echo "=== exit 0 (fake)" ;; esac\n'
-                 'exit 0\n' % (shlex.quote(calls), cmd, shlex.quote(HOSTS)))
+                 'exit 0\n' % (shlex.quote(calls), cmd, shlex.quote(hosts)))
 
 
 def calls_of(calls):
@@ -170,8 +176,9 @@ def part_target(base_env, me, short, full):
               (rc, local, mode.replace(user, "<user>"), err[-120:]))
     for label, remote in (("empty", ""), ("a space", "a b"), ("a semicolon", "a;b"), ("a $()", "$(id)"),
                           ("a quote", 'a"b')):
-        rc, local, mode, _ = target(remote, base_env)
-        check("REMOTE with %s is refused (2), nothing set" % label, rc == "2" and local == "UNSET", (rc, local, mode))
+        rc, local, mode, err = target(remote, base_env)
+        check("REMOTE with %s is refused (2) as not a host name, nothing set" % label,
+              rc == "2" and local == "UNSET" and "is not a host name" in err, (rc, local, mode, err[-120:]))
 
 
 def part_copy(base, base_env, me):
@@ -179,7 +186,9 @@ def part_copy(base, base_env, me):
     q = shlex.quote(os.path.join(DIR, "host_target.sh"))
     wt = os.path.join(base, "a worktree")              # a worktree path with a space
     os.makedirs(os.path.join(wt, "scratch", "gen-inhibit-host", "c1", "stale"))
-    e = dict(base_env)
+    home1 = os.path.join(base, "home1", "h")      # HOME a fresh empty folder, so a copy made there is seen
+    os.makedirs(home1)
+    e = dict(base_env, HOME=home1)
     e.pop("GI_HOST_COPY", None)
     rc, out, err = sh('. %s; host_copy %s c1 || exit 9; printf "%%s|%%s|%%s|" "$HOST_COPY" "$HOST_OWN" "$HOST_CQ"; '
                       'ls -A "$HOST_COPY" | wc -l; eval "ls -d $HOST_CQ"' % (q, shlex.quote(wt)), e)
@@ -217,6 +226,7 @@ def part_copy(base, base_env, me):
     check("GI_HOST_COPY, an empty folder under scratch/, is the copy, not owned, and host_copy_end leaves it",
           rc == 0 and out == "%s|0" % given and os.path.isdir(given)
           and not os.path.exists(os.path.join(wt, "scratch", "gen-inhibit-host", "c4")), (rc, out, err[-200:]))
+    os.makedirs(given, exist_ok=True)               # gone if a run removed it (the check above fails then)
     open(os.path.join(given, "f"), "w").close()
     for label, g, why in (("not empty", given, "not an empty folder"),
                           ("missing", given + "-missing", "not an empty folder"),
@@ -238,7 +248,8 @@ def part_copy(base, base_env, me):
     check("its environment holds only HOME, USER, LOGNAME, PATH, LANG (and bash's own)", not extra, extra)
     check("REVERSE_IT_DIR and a marker exported here don't reach it",
           "REVERSE_IT_DIR" not in names and "MARKER_FROM_HERE" not in names, names)
-    rc, out, err = sh(pre + 'on_host "printf %s \\"${PYTHONUSERBASE-UNSET}\\""', dict(e2, PYTHONUSERBASE="/py base"))
+    # the \$: expanded by on_host's shell, not by the shell that calls on_host
+    rc, out, err = sh(pre + 'on_host "printf %s \\"\\${PYTHONUSERBASE-UNSET}\\""', dict(e2, PYTHONUSERBASE="/py base"))
     check("PYTHONUSERBASE reaches it when it is set", rc == 0 and out == "/py base", (rc, out, err[-200:]))
     rc, out, err = sh(pre + 'on_host "tr a-z A-Z"', e2, stdin="through stdin\n")
     check("stdin is passed through", out == "THROUGH STDIN\n", (rc, out, err[-200:]))
@@ -248,21 +259,21 @@ def part_copy(base, base_env, me):
     check("before host_target passes, on_host is refused (2)", rc == 2 and "ran" not in out, (rc, out))
     rc, out, err = sh('. %s; REMOTE=%s; host_target || exit 9; on_host "echo ran"' % (q, shlex.quote(me)), e2)
     check("with no copy, on_host is refused (2)", rc == 2 and "ran" not in out, (rc, out))
-    check("HOME is still empty", os.listdir(home) == [], os.listdir(home))
+    check("HOME is still empty", inside(home) == [] and inside(home1) == [], (inside(home), inside(home1)))
 
 
 def ours(prefix):
     return sorted(n for n in os.listdir(HOSTS) if n.startswith(prefix)) if os.path.isdir(HOSTS) else []
 
 
-def run_one(base, tag, argv, env_extra, me, remote=None, fail_on=None, sync=False):
+def run_one(base, tag, argv, env_extra, me, remote=None, fail_on=None, sync=False, hosts=HOSTS):
     """Run argv with HOST_BASH the fake shell and HOME a fresh empty folder:
-    (rc, output, shell calls, sync calls, home, run folder)."""
+    (rc, output, shell calls, sync calls, home, run folder). hosts: the copies' folder."""
     d = os.path.join(base, tag)
     bindir = os.path.join(d, "bin")
     os.makedirs(bindir)
     sh_calls, sy_calls = os.path.join(d, "shell_calls"), os.path.join(d, "sync_calls")
-    recorder(os.path.join(bindir, "fakeshell"), sh_calls, "shell")
+    recorder(os.path.join(bindir, "fakeshell"), sh_calls, "shell", hosts)
     recorder(os.path.join(bindir, "fakesync"), sy_calls, "sync")
     recorder(os.path.join(bindir, "scp"), os.path.join(d, "scp_calls"), "shell")
     recorder(os.path.join(bindir, "ssh"), os.path.join(d, "ssh_calls"), "shell")
@@ -292,7 +303,7 @@ def common(label, res, me, kind):
           copy is not None and os.path.dirname(copy) == HOSTS
           and re.fullmatch(r"%s_\d+" % re.escape(kind), os.path.basename(copy)) is not None, folders)
     check("%s: afterwards the copy is gone" % label, copy is None or not os.path.exists(copy), copy)
-    check("%s: HOME, a fresh empty folder, is still empty" % label, os.listdir(home) == [], os.listdir(home))
+    check("%s: HOME, a fresh empty folder, is still empty" % label, inside(home) == [], inside(home))
     check("%s: ssh and scp never called" % label,
           calls_of(os.path.join(d, "ssh_calls")) == [] and calls_of(os.path.join(d, "scp_calls")) == [], "")
     check("%s: no command sees REVERSE_IT_DIR from here" % label,
@@ -342,7 +353,7 @@ def part_baseline(base, me):
           rc != 0 and len(sh_c) == 1, (rc, [c["cmd"][:60] for c in sh_c]))
     rc, out, sh_c, _, home, d = run_one(base, "baseline_remote", [sb, OLD_COMMIT], env, me, remote="nowhere.invalid")
     check("baseline, REMOTE another host: exit 2, nothing run, no copy, HOME empty",
-          rc == 2 and sh_c == [] and ours("baseline_%s_" % OLD_COMMIT) == [] and os.listdir(home) == [],
+          rc == 2 and sh_c == [] and ours("baseline_%s_" % OLD_COMMIT) == [] and inside(home) == [],
           (rc, len(sh_c), out[-200:]))
 
 
@@ -387,7 +398,7 @@ def part_gi_host(base, me):
         check("%s: the run's export folder is gone" % label, not os.path.exists(os.path.join(exports, pid)), pid)
     rc, out, sh_c, _, home, d = run_one(base, "gihost_dest", [sg, "--sched"], lambda d: dict(extra(d), DEST="gi_host"), me)
     check("gi_host_run with DEST: refused (2), nothing run, HOME empty",
-          rc == 2 and sh_c == [] and "DEST is retired" in out and os.listdir(home) == [], (rc, out[-200:]))
+          rc == 2 and sh_c == [] and "DEST is retired" in out and inside(home) == [], (rc, out[-200:]))
 
 
 def read_bytes(name):
@@ -430,20 +441,32 @@ def part_wire(base, me):
     check("wire with DEST: refused (2), nothing run", rc == 2 and sh_c == [] and sy_c == [], (rc, out[-200:]))
 
 
+def bash_q(s):
+    """s quoted as bash's printf %q quotes it."""
+    return subprocess.run([BASH, "-c", 'printf %q "$1"', "_", s], capture_output=True, text=True).stdout
+
+
 def part_7f3(base, me):
     print("6. shim_7f3_probe.sh")
-    sp = os.path.join(DIR, "shim_7f3_probe.sh")
+    # the probe from a git worktree with a space in its path, so the copy's path has one too
+    wt = os.path.join(base, "a top")
+    os.makedirs(os.path.join(wt, "bench"))
+    subprocess.run(["git", "init", "-q", wt], check=True)
+    for x in ("shim_7f3_probe.sh", "host_target.sh", "host_identity.sh"):
+        shutil.copy(os.path.join(DIR, x), os.path.join(wt, "bench"))
+    hosts = os.path.join(wt, "scratch", "gen-inhibit-host")
+    sp = os.path.join(wt, "bench", "shim_7f3_probe.sh")
     trees = [os.path.join(base, "tree a"), os.path.join(base, "tree_b")]
-    res = run_one(base, "p7f3", [sp] + trees, lambda d: {"PY": "py3x", "RROOT": "~/r it"}, me, sync=True)
+    res = run_one(base, "p7f3", [sp] + trees, lambda d: {"PY": "py3x", "RROOT": "~/r it"}, me, sync=True, hosts=hosts)
     rc, out, sh_c, sy_c, home, d = res
-    copies = [re.search(r"GI_HOST_COPY=(\S+) FW=", c["cmd"]) for c in sy_c]
+    copies = [re.search(r"GI_HOST_COPY=(.+) FW=", c["cmd"]) for c in sy_c]
     copies = [m.group(1) if m else "?" for m in copies]
     check("7f3: exit 0; the sync gets each tree as FW and a copy of its own, 7f3probe_<n>_<pid>, and --sync-only",
-          rc == 0 and len(sy_c) == 2 and all(os.path.dirname(c) == HOSTS for c in copies)
+          rc == 0 and len(sy_c) == 2 and all(os.path.dirname(c) == hosts for c in copies)
           and [re.sub(r"_\d+$", "", os.path.basename(c)) for c in copies] == ["7f3probe_1", "7f3probe_2"]
           and [c["cmd"] for c in sy_c] == ["GI_HOST_COPY=%s FW=%s ARGS=--sync-only" % (c, t)
                                            for c, t in zip(copies, trees)], (rc, [c["cmd"] for c in sy_c], out[-300:]))
-    want = ["bash -s"] + ["bash -s %s py3x \\~/r\\ it" % shlex.quote(c) for c in copies]
+    want = ["bash -s"] + ["bash -s %s py3x \\~/r\\ it" % bash_q(c) for c in copies]
     check("7f3: the identity once, then each tree's probe with its copy, PY and RROOT quoted",
           [c["cmd"] for c in sh_c] == want, [c["cmd"] for c in sh_c])
     check("7f3: each probe runs from its own copy",
@@ -455,22 +478,23 @@ def part_7f3(base, me):
           len(sh_c) == 3 and os.path.basename(copies[0]) not in sh_c[2]["ls"]
           and os.path.basename(copies[1]) in sh_c[2]["ls"], [c["ls"] for c in sh_c])
     check("7f3: afterwards both copies are gone", not any(os.path.exists(c) for c in copies), copies)
-    check("7f3: HOME, a fresh empty folder, is still empty", os.listdir(home) == [], os.listdir(home))
+    check("7f3: HOME, a fresh empty folder, is still empty", inside(home) == [], inside(home))
     check("7f3: the first output line says local mode and names this host",
           out.splitlines()[:1] and "local mode: REMOTE=%s names this host" % me in out.splitlines()[0],
           out.splitlines()[:1])
     # 2026-11-17: the copy's shim build needs REVERSE_IT_DIR, so RROOT has no default
-    rc, out, sh_c, sy_c, home, d = run_one(base, "p7f3_norroot", [sp, trees[0]], lambda d: {"PY": "py3x"}, me, sync=True)
+    rc, out, sh_c, sy_c, home, d = run_one(base, "p7f3_norroot", [sp, trees[0]], lambda d: {"PY": "py3x"}, me,
+                                           sync=True, hosts=hosts)
     check("7f3: without RROOT refused before any command, naming RROOT",
           rc != 0 and not sh_c and not sy_c and "RROOT" in out, (rc, out[-200:], len(sh_c)))
     # a probe that fails: the copy goes through the EXIT trap
     res = run_one(base, "p7f3_fail", [sp, trees[0]], lambda d: {"PY": "py3x", "RROOT": "/r"}, me, sync=True,
-                  fail_on="bash -s " + HOSTS)
+                  fail_on="/7f3probe_1_", hosts=hosts)
     rc, out, sh_c, sy_c, home, d = res
     copies = [c["cwd"] for c in sh_c[1:]]
     check("7f3, the probe failing: exit non-zero, its copy gone, HOME empty",
-          rc != 0 and len(copies) == 1 and not os.path.exists(copies[0]) and os.listdir(home) == [],
-          (rc, copies, os.listdir(home)))
+          rc != 0 and len(copies) == 1 and not os.path.exists(copies[0]) and inside(home) == [],
+          (rc, copies, inside(home)))
 
 
 def checks():
@@ -573,11 +597,14 @@ def main():
         got = checks()
         print("\n%s" % ("all ok" if not got else "%d FAIL: %s" % (len(got), "; ".join(got))))
         return 1 if got else 0
+    only = {int(x) for a in sys.argv[1:] if a.startswith("--only=") for x in a[7:].split(",")}
     base = gi_paths.scratch("test_host_target_mutants")
     killed = errors = 0
     control_ok = False
     try:
         for n, (f, name, old, new) in enumerate([(None, "the control: unmutated copies", None, None)] + MUTANTS):
+            if only and n and n not in only:
+                continue
             d = os.path.join(base, "m%d" % n)
             os.makedirs(d)
             for x in FILES:
@@ -613,8 +640,9 @@ def main():
     if not control_ok:
         print("\nthe control FAILS: no mutant is judged")
         return 1
-    print("\n%d of %d killed by a check, %d errors; the control passes" % (killed, len(MUTANTS), errors))
-    return 0 if killed == len(MUTANTS) and not errors else 1
+    total = len(only) if only else len(MUTANTS)
+    print("\n%d of %d killed by a check, %d errors; the control passes" % (killed, total, errors))
+    return 0 if killed == total and not errors else 1
 
 
 if __name__ == "__main__":

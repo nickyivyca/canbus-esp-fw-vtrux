@@ -20,7 +20,11 @@ probe's run:
   6. the project folder's own shim folder unchanged (its files' hashes before and after);
   7. the copy was <worktree>/scratch/gen-inhibit-host/7f3probe_1_<pid> (the sync's line
      names it), and after the run it is gone;
-  8. HOME is still empty.
+  8. HOME is still empty;
+  9. make got WICANDIR=<the copy>/shared/wican (the probe's "make: <command>" line). With the
+     copy in the worktree, the shim's wican_ref.py would find the worktree's own pinned
+     checkout without it, the same files, so only the printed command tells the two apart
+     (the mutant "no WICANDIR" survived until this, 2026-12-18).
 Then a run that fails (RROOT a folder with no captures, so the shim's long-arm stimulus is
 not built): exit non-zero, and 7 and 8 hold for it too.
 
@@ -29,7 +33,7 @@ branch of the probe is the record site it had before, unchanged but for the inse
 (awk in place of sed).
 
     python3.13 -B gen-inhibit/tools/bench/test_shim_7f3_probe.py
-    python3.13 -B gen-inhibit/tools/bench/test_shim_7f3_probe.py --mutants
+    python3.13 -B gen-inhibit/tools/bench/test_shim_7f3_probe.py --mutants [--only=N,M]
 
 --mutants runs the probe beside this test first, as the control, then copies with one
 edit each; no mutant is judged when the control fails. Each probe run copies the folder,
@@ -120,6 +124,10 @@ def judge(rc, out, before, after, me, home):
           and "probe site found" not in out, [ln for ln in lines if "PROBE7F3" in ln or "probe site" in ln][:3])
     check("3. shim_test ran to the end", "shim_test exit" not in out,
           [ln for ln in lines if "shim_test exit" in ln])
+    named = re.findall(r"^--- sync .* -> (.+)$", out, re.M)
+    check("9. make got WICANDIR=<the copy>/shared/wican",
+          len(named) == 1 and ("make: make WICANDIR=%s/shared/wican" % named[0]) in lines,
+          (named, [ln for ln in lines if ln.startswith("make:")]))
     pay = []
     if "0x7F3 payloads (count payload):" in lines:
         for ln in lines[lines.index("0x7F3 payloads (count payload):") + 1:]:
@@ -209,7 +217,11 @@ def main():
             print("\nthe control FAILS: no mutant is judged")
             return 1
         killed = errors = 0
+        # --only=N,M: those mutants only (a re-run after a fix); the control still runs first
+        only = {int(x) for a in args if a.startswith("--only=") for x in a[7:].split(",") if x}
         for n, (name, old, new) in enumerate(MUTANTS, 1):
+            if only and n not in only:
+                continue
             d = os.path.join(base, "m%d" % n)
             err = copy_probe(d, (old, new))
             if err:
@@ -227,8 +239,9 @@ def main():
             killed += bool(mfails)
             print("%s m%d %s%s" % ("KILLED   " if mfails else "SURVIVED ", n, name,
                                    "".join("\n          " + x for x, _ in mfails)))
-        print("\n%d of %d killed by a check, %d errors; the control passes" % (killed, len(MUTANTS), errors))
-        bad = bad or killed != len(MUTANTS) or errors
+        total = len(only) if only else len(MUTANTS)
+        print("\n%d of %d killed by a check, %d errors; the control passes" % (killed, total, errors))
+        bad = bad or killed != total or errors
     print("\n%s" % ("all ok" if not bad else "FAILED"))
     return 1 if bad else 0
 

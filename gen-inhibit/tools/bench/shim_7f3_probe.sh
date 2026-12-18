@@ -37,7 +37,10 @@
 #
 # THE COPY BUILDS AS gi_host_run.sh --shim BUILDS THE SHIM (2026-11-17). Since 1a the
 # shim compiles against vtrux/wican, can_port and twai_port, which the sync puts in
-# <copy>/shared/, so make gets WICANDIR there when the tree has it. The make target
+# <copy>/shared/, so make gets WICANDIR there when the tree has it, and the probe prints
+# the make command ("make: <command>"). Since 2026-12-17 the copy is in the worktree, so
+# the shim's wican_ref.py, with no WICANDIR, would find the worktree's own pinned checkout,
+# the same files: the printed command is what shows the copy built on its own. The make target
 # builds the long-arm stimulus first (build_longarm.py), which needs REVERSE_IT_DIR in
 # the host command and the pinned canre: RROOT is the reverse-it root, as
 # gi_host_run.sh takes it, with no default (a leading ~/ is the home folder), and
@@ -113,6 +116,7 @@ elif [ -e "$bench/canre_pin.py" ]; then
 fi
 mk=(make)
 [ ! -d "$dest/shared/wican" ] || mk+=("WICANDIR=$dest/shared/wican")
+echo "make: ${mk[*]}"
 cd "$probe"
 "${mk[@]}" -s clean >/dev/null
 "${mk[@]}" -s shim_test >/dev/null 2>&1 || "${mk[@]}" shim_test
