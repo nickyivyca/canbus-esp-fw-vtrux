@@ -95,6 +95,8 @@ records it here (the repo's `AGENTS.md`, "Who owns what"). Paths starting
 | `build_lookup_offline_test.py` | Offline test for `build_lookup.py` | Tester |
 | `capture_pins.py` | Spec 9.1: hashes held in this repo that pin every capture-derived harness input (tester, 2026-10-08), and spec 12 9.1's fidelity captures and reference json (`FIDELITY_PINS`, 2026-12-08) | Tester |
 | `capture_pins_test.py` | Tests for `capture_pins.py` | Tester |
+| `capture_filter.py` | The charge-control filter the harness runs on raw captures: its copy of reverse-it's `charge_cmd_filter.sh` (byte-identical output), each capture read once and that read hashed; refuses a read error, a short read, a missed pin or a grep error. `--vs-script` compares it with the script on every pinned capture | Tester |
+| `capture_filter_test.py` | Tests for `capture_filter.py` | Tester |
 | `rebuild_capture_traces.py` | Rebuilds the capture-derived traces against their pins (spec 9.1). Moved from reverse-it (port step 0, reviewer 2026-10-26) | Tester |
 | `bus_gs_usb_test.py` | Test for `bus.open_gs_usb`, the charger segment's adapter, and `bus.open_bus` on canbench's `Adapter` detect results; no hardware; with a `--can-fail` mode | Tester |
 | `bus_alloc_test.py` | Test of run_scenario's use of the chain runner's per-check bus allocation (`VTRUX_BUS_ALLOC`, shared/bench wall-clock slots): each sim on its allocated groups and ports, refused with a board or dongle, end to end with vehicle_sim and charger_sim heard only on the allocated groups; with a `--can-fail` mode (user, 2026-11-16) | Tester |
