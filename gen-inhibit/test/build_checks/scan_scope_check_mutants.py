@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""Mutants of scan_scope_check.py's check-env step (port step 1d, 2026-11-03);
+"""Mutants of scan_scope_check.py's check-env step (port step 1d, 2026-11-03) and of its
+throwaway worktree's place and removal (2026-12-18);
 test_scan_scope_check.py must fail on each BY A CHECK. A crash is not a kill, and an edit
 that does not apply is an error. The unmutated copy runs first, as the control: if it
 fails, no mutant is judged and the run exits 1.
@@ -56,6 +57,13 @@ MUTANTS = [
      '    if not (record.get("check_env") or {}).get("ok") and len(record["steps"]) != 3:'),
     ("no check-env key reads as passed", '    if not (record.get("check_env") or {}).get("ok"):',
      '    if not (record.get("check_env") or {"ok": True}).get("ok"):'),
+    # the throwaway worktree is removed however the run ends, and is in scratch/ (2026-12-18)
+    ("SIGTERM not caught", "    signal.signal(signal.SIGTERM, _term)\n", ""),
+    ("the components copy before the try", "    try:\n        # The WiCAN tree",
+     '    shutil.copytree(a.components, os.path.join(wican_tree(wt, c0, repo), "managed_components"))\n'
+     "    try:\n        # The WiCAN tree"),
+    ("the worktree not in scratch/gen-inhibit-scanscope/", 'base = os.path.join(repo, "scratch", "gen-inhibit-scanscope")',
+     'base = os.path.join(repo, "scratch")'),
 ]
 
 

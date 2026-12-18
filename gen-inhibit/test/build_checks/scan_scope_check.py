@@ -32,15 +32,24 @@ option) and the set-first step must not (the file's own set wins: it is not).
 The planted file must be in the record in both steps, or the step proves
 nothing.
 
-It runs in a throwaway detached worktree of the commit beside the repo, with
-managed_components/ copied into its WiCAN tree (gen-inhibit/firmware/ from port step
-0d, the worktree's root before), and removes it afterwards. Nothing is committed.
+It runs in a throwaway detached worktree of the commit, with managed_components/ copied
+into its WiCAN tree (gen-inhibit/firmware/ from port step 0d, the worktree's root before),
+and removes it afterwards. Nothing is committed.
+
+THE WORKTREE IS REMOVED HOWEVER THE RUN ENDS (2026-12-18). It is
+<repo>/scratch/gen-inhibit-scanscope/wican-scanscope-<commit>-<time>; until then it was
+beside the repo, in the home folder (AGENTS.md "Files and folders", user, 2026-12-17). The
+WiCAN tree lookup and the components copy run inside the try whose finally removes it, and
+SIGTERM raises SystemExit, so a killed run also goes through that finally. Until then
+both ran before the try, and a SIGTERM skipped the finally: a run left
+wican-scanscope-d471276-20261211T094029 behind.
 """
 
 import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -159,6 +168,11 @@ def wican_tree(wt, commit, repo):
     return os.path.join(wt, "gen-inhibit", "firmware") if moved else wt
 
 
+def _term(signum, frame):
+    """SIGTERM ends the run through main()'s finally, so its worktree is removed."""
+    raise SystemExit(128 + signum)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--commit", required=True)
@@ -172,20 +186,23 @@ def main():
 
     repo = git(["rev-parse", "--show-toplevel"], HERE).stdout.strip()
     c0 = git(["rev-parse", a.commit], repo).stdout.strip()
-    tree = os.path.join(os.path.dirname(repo), "wican-scanscope-%s-%s" % (c0[:7], time.strftime("%Y%m%dT%H%M%S")))
+    base = os.path.join(repo, "scratch", "gen-inhibit-scanscope")
+    os.makedirs(base, exist_ok=True)
+    wt = os.path.join(base, "wican-scanscope-%s-%s" % (c0[:7], time.strftime("%Y%m%dT%H%M%S")))
     log = os.path.splitext(a.out)[0] + ".log"
-    r = git(["worktree", "add", "--detach", tree, c0], repo)
+    signal.signal(signal.SIGTERM, _term)
+    r = git(["worktree", "add", "--detach", wt, c0], repo)
     if r.returncode != 0:
         print("FAIL: worktree add: %s" % r.stderr.strip())
         return 2
-    # The WiCAN tree, the IDF build root: gen-inhibit/firmware/ in a commit from port step 0d
-    # (2026-10-26) on, the worktree itself before. Everything below configures and scans there.
-    wt, tree = tree, wican_tree(tree, c0, repo)
-    shutil.copytree(a.components, os.path.join(tree, "managed_components"))
-    record = {"commit": c0, "tree": os.path.basename(wt), "project": os.path.relpath(tree, wt).replace("\\", "/"),
-              "steps": [],
+    record = {"commit": c0, "tree": os.path.basename(wt), "project": None, "steps": [],
               "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
     try:
+        # The WiCAN tree, the IDF build root: gen-inhibit/firmware/ in a commit from port step 0d
+        # (2026-10-26) on, the worktree itself before. Everything below configures and scans there.
+        tree = wican_tree(wt, c0, repo)
+        record["project"] = os.path.relpath(tree, wt).replace("\\", "/")
+        shutil.copytree(a.components, os.path.join(tree, "managed_components"))
         steps(tree, wt, log, record)
     finally:
         record["verdict"] = verdict(record)
