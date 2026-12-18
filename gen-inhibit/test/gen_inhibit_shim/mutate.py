@@ -148,9 +148,14 @@ READ rc, NOT THE TEXT. The reviewer's original scraped lines containing "FAIL",
 which also matches the harness's own "twai_receive failed: ESP_FAIL" log lines,
 so a surviving mutation was reported as CAUGHT. rc is the only signal.
 
-Usage, with BASE a copy of the project folder, gen-inhibit/, which holds
-firmware/main/ and test/:
-    BASE=~/gi_review python3 mutate.py
+Usage, with BASE the project folder, gen-inhibit/, of a git worktree, which
+holds firmware/main/ and test/:
+    BASE=<worktree>/gen-inhibit python3.13 -B mutate.py
+BASE has no default, and the run refuses without it. To mutate a commit other
+than the one checked out, make a detached worktree of it under this worktree's
+scratch/, such as scratch/gen-inhibit-mutants/base, and remove it when the
+run is done. Until 2026-12-18 BASE defaulted to ~/gi_review, in the home
+folder (AGENTS.md "Files and folders", user, 2026-12-17).
 WICANDIR is found from BASE with wican_ref.py unless given, and the pinned
 shared/diag beside it goes into each copy, with gi_diag.py's diag_schemas/
 export, written from BASE's git (so BASE must be a worktree). BASE's
@@ -160,7 +165,14 @@ red.
 """
 
 import subprocess, shutil, sys, os, re, stat
-BASE = os.path.expanduser(os.environ.get("BASE", "~/gi_review"))
+BASE = os.environ.get("BASE", "")
+if not BASE:
+    sys.exit("refused: BASE is not set; give the gen-inhibit/ folder of a git "
+             "worktree (usage at the top of mutate.py)")
+BASE = os.path.abspath(os.path.expanduser(BASE))
+if not os.path.isdir(os.path.join(BASE, "test", "gen_inhibit_shim")):
+    sys.exit("refused: BASE=%s holds no test/gen_inhibit_shim/; give the "
+             "gen-inhibit/ folder of a git worktree" % BASE)
 # THE MUTANTS' COPIES are in this run's own folder in the worktree's scratch/,
 # removed when the run ends, pass or fail (AGENTS.md "Removing scratch",
 # 2026-10-31; gi_paths.scratch()), and each mutant's copy is removed before the
@@ -696,7 +708,8 @@ MUT = {
 # shim suite missed was reported CAUGHT -- N3, K21, V08 and V09, the expected
 # survivors, among them (the full run on 30cc9236). So WICANDIR is found once
 # from BASE and handed to every make, and the pinned shared/diag goes into each
-# copy's shared/diag, the folder diag_host.py takes first (as in ~/gi_host).
+# copy's shared/diag, the folder diag_host.py takes first (as gi_host_run.sh
+# does in its copy).
 # THE COPY HAS NO GIT EITHER, so the goldens' diag decoder (tools/bench/
 # gi_diag.py) refused every scenario, and the first run with the fix above
 # stopped on a red baseline (81 of 81 goldens failed, b50950fd). Each copy

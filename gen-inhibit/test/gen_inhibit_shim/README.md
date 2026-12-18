@@ -199,8 +199,10 @@ to notice a truncated rebuild).
   `../../tools/bench/pins.json` pins, installed by
   `../../tools/bench/canre_pin.py install` (once per worktree, into
   `scratch/canre/<commit>/`), and refuses any other. Since 2026-12-04 `gi_host_run.sh`
-  installs it on this side and ships the folder to `~/gi_host/canre/<commit>/`, and
-  `--shim` checks it there, with `CANRE_DIR` naming it, before the build.
+  installs it on this side and ships the folder to its copy's `canre/<commit>/`, and
+  `--shim` checks it there, with `CANRE_DIR` naming it, before the build. The copy
+  was `~/gi_host` until 2026-12-17; it is now the run's own folder under the
+  worktree's `scratch/gen-inhibit-host/`, removed at the run's end.
 - **When it rebuilds:** when the file is missing, or older than the capture,
   `../gen_inhibit_host/from_capture.py` or `build_longarm.py`, so a changed
   converter cannot leave a stale file passing; and when the `canre` entry of
@@ -342,13 +344,19 @@ being platform stubs rather than a reimplementation.
 ## The negative control
 
 `mutate.py` is the standing one, adopted from the reviewing session. It applies
-its mutations one at a time to a scratch copy and reports `rc`. `BASE` is a
-copy of the project folder, `gen-inhibit/`, which holds `firmware/main/` and
-`test/`:
+its mutations one at a time to a scratch copy and reports `rc`. `BASE` is the
+project folder, `gen-inhibit/`, of a git worktree, which holds
+`firmware/main/` and `test/`:
 
 ```sh
-BASE=~/gi_review python3 mutate.py
+BASE=<worktree>/gen-inhibit python3.13 -B mutate.py
 ```
+
+`BASE` has no default, and the run refuses without it. To mutate a commit
+other than the one checked out, make a detached worktree of it under this
+worktree's `scratch/`, such as `scratch/gen-inhibit-mutants/base`. Remove it
+when the run is done. Until 2026-12-18 `BASE` defaulted to `~/gi_review`, in
+the home folder (AGENTS.md "Files and folders", user, 2026-12-17).
 
 Every mutation must come back `rc=1` except the expected survivors, N3, K21,
 V08, V09 and L2, each with its reason at its entry in `mutate.py` (N3's measured
