@@ -8,7 +8,8 @@
     ]
    ],
    "for": [
-    "AC"
+    "AC",
+    "PG"
    ]
   },
   "chargingafterturning": {
@@ -19,7 +20,8 @@
     ]
    ],
    "for": [
-    "B1"
+    "B1",
+    "PG"
    ]
   },
   "debuglog_M3": {
@@ -30,7 +32,8 @@
     ]
    ],
    "for": [
-    "B1"
+    "B1",
+    "PG"
    ]
   },
   "evap80": {
@@ -41,7 +44,8 @@
     ]
    ],
    "for": [
-    "B3"
+    "B3",
+    "PG"
    ]
   },
   "evaplogattempt2": {
@@ -52,7 +56,19 @@
     ]
    ],
    "for": [
-    "B1"
+    "B1",
+    "PG"
+   ]
+  },
+  "extensioncable": {
+   "files": [
+    [
+     "unidentified-bus/vtruxextensioncabletest.log",
+     "f8dbae211d2f1280e48516cdca750976712d61a21fe50451609ce7069f2a11ab"
+    ]
+   ],
+   "for": [
+    "PG"
    ]
   },
   "full-charge-then-fail": {
@@ -63,7 +79,8 @@
     ]
    ],
    "for": [
-    "B1"
+    "B1",
+    "PG"
    ]
   },
   "megearevse2": {
@@ -74,7 +91,8 @@
     ]
    ],
    "for": [
-    "B1"
+    "B1",
+    "PG"
    ]
   },
   "partstruck": {
@@ -85,7 +103,8 @@
     ]
    ],
    "for": [
-    "B1"
+    "B1",
+    "PG"
    ]
   },
   "rainychargedebug3": {
@@ -96,7 +115,8 @@
     ]
    ],
    "for": [
-    "B1"
+    "B1",
+    "PG"
    ]
   },
   "scottsvalley2-16a": {
@@ -107,7 +127,8 @@
     ]
    ],
    "for": [
-    "B1"
+    "B1",
+    "PG"
    ]
   },
   "truk1log": {
@@ -194,9 +215,21 @@
     ]
    ],
    "for": [
-    "B3"
+    "B3",
+    "PG"
+   ]
+  },
+  "unplugging": {
+   "files": [
+    [
+     "unidentified-bus/vtruxunpluggingchargehandleendofcharge.log",
+     "750c1d4a1040aa5498fe1cc416433cac1b42f595e2fa17c5a72790463d217aff"
+    ]
+   ],
+   "for": [
+    "PG"
    ]
   }
  },
- "reference_sha256": "6ec23cf434fc43c0e434dad91650933a4b75c1bc9767ef065ec5beddd008f65f"
+ "reference_sha256": "9f64baf9228d3c44817fdf5a7914813e086503f95215dee55dbd126f00258df9"
 }

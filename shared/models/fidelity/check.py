@@ -1,7 +1,7 @@
 """The fidelity checks (charge-interposer spec 12 "9.1").
 
 Moved from the charge-interposer's sim_fidelity_check.py (charge-interposer/
-main 2571fc55, 2026-12-28). B1 to AC each run one scenario of the models in
+main 2571fc55, 2026-12-28). B1 to AC and PG run scenarios of the models in
 closed loop (loop.py), measure the frames with the same measures.py function
 the extractor ran on the real captures, and judge the figures against bands
 from the pinned references (each model's reference.json, checked against its
@@ -18,6 +18,7 @@ against the same files.
     python3.13 -B check.py FH      # fid-full-charge-holds
     python3.13 -B check.py CP      # fid-charge-permission
     python3.13 -B check.py HV      # fid-hvil-timing
+    python3.13 -B check.py PG      # fid-vcu-pages
 
     python3.13 -B check.py B1 --models none   # no model
 
@@ -35,7 +36,7 @@ reviewer's call, 2026-12-08).
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).
 
-THE B2a, B2b, B3, AC, CP AND HV BANDS ARE PROVISIONAL (the charge-interposer
+THE B2a, B2b, B3, AC, CP, HV AND PG BANDS ARE PROVISIONAL (the charge-interposer
 reviewer, 2026-12-08: step (2) may use provisional bands). B1's are spec
 3's (S:339-349, written after the user's Q4 ruling, 2026-12-08), and FH's
 are spec 9's (P3a; user, 2026-10-10). Each
@@ -87,6 +88,17 @@ band line says where it comes from:
       the endings' min..max, +/- TOL_S. The charger's status pages are made
       by hand, because the charger model never stops with source 4, and with
       14 only after the STAND_BY.
+  PG  the VCU's pages (the charge-interposer reviewer's ruling, 2026-12-28),
+      in three sessions: a handle pull and a charger's stop in CHARGER mode, and
+      a handle pull out of the hold. Every burst of page 00 at a new command,
+      in frames: the captures' min..max over the bursts in which the charger
+      came back to state 12 once. After each: one page 03.00, and the rotation
+      from page 01, in the captures' time. Every page from the flow drop to the
+      VCU's last frame, as in the captures of the same kind of stop, each
+      page's frames in their min..max; Low Power sent again before a pull out of
+      the hold; the STAND_BY's time from the drop, +/- FRAME_S. A flow drop
+      out of the hold with the plug in is not judged: in the one capture of it
+      the STAND_BY waited for the plug to come out.
 B4, the charger's retry after an internal fault, has no check: every retry
 in the captures is from the old charger, replaced 2026-05-03 (the user's Q3
 ruling, 2026-12-08). The reference keeps its figures as recorded data.
@@ -121,6 +133,9 @@ CP_RAMP_SOC = 92.0        # CP: the ramp is fitted from here to the step
 CP_STEP_A = 20.0          # CP: a smaller drop between two rows is no step
 HV_STOP_S = 8.0           # HV: the charger leaves state 12
 HV_RUN_S = 16.0           # HV: past the longest reaction (2.9 s) and HVIL
+PG_STOPS = ("pull in CHARGER", "stop in CHARGER", "pull in LOW_POWER")
+PG_STOP_S = 20.0          # PG: the fault, in a session without B1's transient
+PG_AFTER_S = 5.0          # PG: how long a session goes on after its event
 CP_LEADERS_V = (3.364, 3.584)  # CP: the highest cell, low and high (charge_M0's
                           # at 3.0 A; the parts truck's at its Low Power)
 
@@ -136,6 +151,8 @@ RULES = {k: True for k in (
     "cp_slope", "cp_step_soc", "cp_step_a", "cp_soc_3a", "cp_soc_0a",
     "cp_full", "cp_leader", "cp_bus",
     "hv_after_drop",
+    "pg_burst", "pg_then", "pg_restart", "pg_pages", "pg_counts", "pg_resend",
+    "pg_standby",
 )}
 RULED = ("b1_", "fh_")    # bands the spec states; the others are provisional
 
@@ -453,6 +470,60 @@ def judge_hv(rows, ref):
     return v
 
 
+def judge_pg(rows, ref):
+    v = Verdicts()
+    s = ref["summary"]["PG"]
+    row = rows[0] if rows else None
+    if not v.premise(row is not None and row["commands"]
+                     and set(row["stops"]) == set(PG_STOPS),
+                     "a session had no command, or not the stop it is for"):
+        return v
+    lo, hi = _rng(s["burst_frames"])
+    got = ["%s x%d" % (c["command"], c["frames"]) for c in row["commands"]]
+    v.need("pg_burst", all(lo <= c["frames"] <= hi for c in row["commands"]),
+           "bursts %s, band %d..%d frames (the captures' %d bursts; provisional)"
+           % (", ".join(got), lo, hi, len(s["burst_frames"])))
+    whole = [c for c in row["commands"] if c["first_cyclic"] is not None]
+    got = sorted({(c["then"], c["then_frames"]) for c in whole})
+    v.need("pg_then", whole and all(list(x) in [list(y) for y in s["then"]]
+                                    for x in got),
+           "after a burst: %s (the captures: %s)"
+           % (", ".join("%s x%s" % x for x in got),
+              ", ".join("%s x%s" % tuple(x) for x in s["then"])))
+    lo, hi = _rng(s["gap_s"])
+    v.need("pg_restart", whole and all(c["first_cyclic"] in s["first_cyclic"]
+                                       and lo <= c["gap_s"] <= hi for c in whole),
+           "then the rotation from page %s, %s s after the last page 00 (the "
+           "captures: %s, %s..%s s)"
+           % (", ".join(sorted({c["first_cyclic"] for c in whole})),
+              ", ".join(sorted({str(c["gap_s"]) for c in whole})),
+              ", ".join(s["first_cyclic"]), lo, hi))
+    for kind in PG_STOPS:
+        r, k = row["stops"][kind], s["stops"][kind]
+        pages = [p for p, _n in r["runs"]]
+        seq = next((q for q in k["sequences"] if q["pages"] == pages), None)
+        text = ", ".join("%s x%d" % tuple(x) for x in r["runs"])
+        v.need("pg_pages", seq is not None, "%s: %s (the %d capture(s): %s)"
+               % (kind, text[:400], k["stops"], "the same pages" if seq else
+                  " or ".join(", ".join(q["pages"]) for q in k["sequences"])))
+        out = [] if seq is None else [
+            "%s x%d, not %d..%d" % (p, n, a, b)
+            for (p, n), (a, b) in zip(r["runs"], seq["frames"]) if not a <= n <= b]
+        v.need("pg_counts", not out, "%s: %s" % (kind, "; ".join(out) or (
+            "no sequence to count" if seq is None
+            else "every page's frames in the captures' min..max")))
+        lo, hi = _rng(k["resend"])
+        v.band("pg_resend", "%s: frames of the standing command right before "
+               "the flow drop" % kind, r["resend"], lo, hi, "the captures' min..max")
+        lo, hi = _rng(k["standby_s"])
+        v.band("pg_standby", "%s: STAND_BY after the flow drop (s)" % kind,
+               r["standby_s"], lo - FRAME_S, hi + FRAME_S,
+               "the captures' %s..%s +/- %s" % (lo, hi, FRAME_S))
+        v.rec.append("%s: no frame after the last one, for %s s (the captures: "
+                     "%s..%s s)" % ((kind, r["silent_s"]) + _rng(k["silent_s"])))
+    return v
+
+
 # --------------------------------------------------------------------------
 # scenarios
 # --------------------------------------------------------------------------
@@ -595,6 +666,29 @@ def scenario_hv(ends):
         "with each of %d shutdownSources" % (HV_STOP_S, len(ends)))
 
 
+def scenario_pg(models):
+    """The three sessions of PG_STOPS -> (rows, what)."""
+    from vtrux_models.fidelity import loop as L
+    from vtrux_models.fidelity.reference import stop_kind
+    no_b1 = tuple(m for m in models if m != "B1")
+    todo = ((dict(soc=50.0, models=models), EVENT_S,
+             lambda x: x.charger.unplug(x.t)),
+            (dict(soc=50.0, models=no_b1), PG_STOP_S,
+             lambda x: x.charger.inject_fault("inverter", x.t)),
+            (dict(soc=AC_SOC, evap=True, models=models), 1.0 + AC_PULL_S,
+             lambda x: x.charger.unplug(x.t)))
+    row = {"commands": [], "stops": {}}
+    for kw, at, event in todo:
+        lp = L.Loop(**kw)
+        lp.at(at, event)
+        m = SF.measure_all(lp.run(at + PG_AFTER_S))["page_runs"]
+        row["commands"] += m["commands"]
+        row["stops"].update({stop_kind(r): r for r in m["stops"]})
+    return [row], ("a handle pull at %.0f s and a charger fault at %.0f s, both "
+                   "in CHARGER mode at 50 %% SoC, and a handle pull out of the "
+                   "hold of a start at %.0f %%" % (EVENT_S, PG_STOP_S, AC_SOC))
+
+
 def full_charge_holds(charger=None, loads=None):
     """FH for a harness, before it judges a product against these models
     (charge-interposer spec 9, P3a) -> (ok, why). `charger` and `loads`
@@ -625,6 +719,8 @@ def scenario(beh, models=None):
     from vtrux_models.fidelity import loop as L
     models = L.MODELS if models is None else models
     on = "models %s" % ("+".join(models) if models else "none")
+    if beh == "PG":
+        return scenario_pg(models)
     if beh in ("B1", "B2a"):
         lp = L.Loop(soc=50.0, models=models)
         fr = lp.run(200.0 if beh == "B1" else 30.0)
@@ -666,12 +762,13 @@ def scenario(beh, models=None):
 
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
           "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp,
-          "HV": judge_hv}
+          "HV": judge_hv, "PG": judge_pg}
 NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "B2b": "fid-bms-reset", "B3": "fid-hold-dither",
          "AC": "fid-above-ceiling-start", "FH": "fid-full-charge-holds",
-         "CP": "fid-charge-permission", "HV": "fid-hvil-timing"}
-SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6"}    # the rest: spec 12 9.1
+         "CP": "fid-charge-permission", "HV": "fid-hvil-timing",
+         "PG": "fid-vcu-pages"}
+SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6", "PG": "spec 7"}    # the rest: spec 12 9.1
 KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}
 
 

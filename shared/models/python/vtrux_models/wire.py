@@ -16,15 +16,22 @@ Two halves:
        01     01 [Vlim LE16] [Ilim LE16] 00 00 00     0.05 V / 0.05 A per count
        03.02  03 02 00 <00|75> 00 00 00 00
        03.04  03 04 03 61 00 00 00 00                 constant
-       03.06  03 06 00 64 00 32 80 53                 constant
-       03.07  03 07 <02|01> 64 04 32 00 00            2 = charging, 1 = complete
+       03.06  03 06 00 64 00 32 80 53                 constant, but B2 = 2 in
+                                                      the one after a flow drop
+                                                      in CHARGER mode with the
+                                                      plug in
+       03.07  03 07 <02|01> 64 04 32 00 00            2 = charging, 1 = complete,
+                                                      0 in the one after a flow
+                                                      drop
        09     09 <SoC%> 00 00 00 00 00 00
 
-     event pages (burst of ~20 frames at 20 Hz on change)
+     event pages, each frame in the slot of a cyclic one (vcu/vcu.md has the
+     sequences)
        00     00 <cmd_Enable> <cmd_Mode> 00 00 00 00 00
-       03.00  03 00 <0|1> 00 00 00 00 00
-       03.01  03 01 01 00 00 00 00 00                 end of session
-       03.05  03 05 <0|1> 00 00 00 00 00
+       03.00  03 00 <0|1> 00 00 00 00 00              after a burst of page 00,
+                                                      and after a flow drop
+       03.01  03 01 <1|3> 00 00 00 00 00              end of session
+       03.05  03 05 <0|1> 00 00 00 00 00              before the STAND_BY
 
    Observed constants: Vlim = 8584 counts = 429.20 V in every session
    (116 cells x 3.700 V) and never approached. Ilim is a live regulator output
@@ -139,8 +146,17 @@ def enc_03_02(complete):
     return bytes((0x03, 0x02, 0x00, 0x75 if complete else 0x00, 0, 0, 0, 0))
 
 
+def enc_03_06(b2):
+    return bytes((0x03, 0x06, b2, 0x64, 0x00, 0x32, 0x80, 0x53))
+
+
 def enc_03_07(complete):
     return bytes((0x03, 0x07, 0x01 if complete else 0x02, 0x64, 0x04, 0x32, 0, 0))
+
+
+def enc_03_07_stop():
+    """The one page 03.07 between a flow drop and the STAND_BY."""
+    return bytes((0x03, 0x07, 0x00, 0x64, 0x04, 0x32, 0, 0))
 
 
 # --------------------------------------------------------------------------

@@ -27,8 +27,6 @@ F = "shared/models/fidelity/"
 CHECKS = {
     "interface": ["shared/models/python/test_interface.py"],
     "interface-can-fail": ["shared/models/python/test_interface.py", "--can-fail"],
-    "move": [F + "move_check.py"],
-    "move-can-fail": [F + "move_check.py", "--can-fail"],
     "gene": [F + "gene_check.py", "--can-fail"],
     "gene-tests-can-fail": [F + "test_gene.py", "--can-fail"],
     "capture-filter-can-fail": [F + "test_capture_filter.py", "--can-fail"],
@@ -41,6 +39,7 @@ CHECKS = {
     "fid-full-charge-holds": [F + "check.py", "FH"],
     "fid-charge-permission": [F + "check.py", "CP"],
     "fid-hvil-timing": [F + "check.py", "HV"],
+    "fid-vcu-pages": [F + "check.py", "PG"],
     "fid-records": [F + "records.py", "--check"],
     "fid-mutations": [F + "mutations.py"],
     "fid-reference": [F + "reference.py", "--check"],

@@ -30,6 +30,10 @@ definitions, the same cuts.
                          setpoint from the start to the hold's end (spec 7, the
                          83 % start; the charge-interposer reviewer's ruling,
                          2026-12-28)
+  PG page_runs           the VCU's pages in order: each burst of page 00 at a
+                         new command and what follows it, and every page from a
+                         flow drop to the VCU's last frame (the
+                         charge-interposer reviewer's ruling, 2026-12-28)
 
 Decoding: cantools, from the vehicle DBCs in the public repo
 (wire.dbc_dir), for every signal a DBC defines. The page-01
@@ -86,6 +90,9 @@ RULES = {k: True for k in (
     "ac_soc",             # AC: only a start at CEILING_SOC_PCT or more
     "ac_from_start",      # AC: the setpoints from the start on, not only
                           # those in the hold
+    "pg_resend",          # PG: page 00 with the flow bit on, sent right before
+                          # its flow drop, is no new command
+    "pg_flow_drop",       # PG: a stop begins only where the flow bit was on
 )}
 
 CMD = wire.CMD_ID                    # 0x18EFC000, VCU -> charger
@@ -122,6 +129,9 @@ SRC_INTERNAL = 3
 MODE_CHARGER = wire.MODE_CHARGER
 MODE_STANDBY = wire.MODE_STANDBY
 MODE_LOW_POWER = wire.MODE_LOW_POWER
+CYCLIC = frozenset(wire.page_name(k) for k in wire.CYCLIC_ROTATION)
+PG_SILENCE_S = 1.0         # PG: a stop's pages end at a silence this long
+PG_MAX_RUNS = 60           # PG: ... or after this many runs of one page
 MODE_NAMES = {0: "EXPORT", 1: "CHARGER", 2: "STAND_BY", 3: "LOW_POWER",
               4: "INVALID"}
 
@@ -131,7 +141,7 @@ _DECODE = {
     CMD: ("vtrux-powertrain-experimental.dbc", ("chgcmd_enable", "chgcmd_mode")),
     BEL_STATUS: ("BelInverter-v2.dbc",
                  ("BELINV_statusMultiplexer", "BELINV_state",
-                  "BELINV_shutdownSource")),
+                  "BELINV_shutdownSource", "BELINV_vehicleConnected")),
     CHG_PILOT: ("BelInverter-v2.dbc", ("BELINV_chargePilotOnlineTime",)),
     0x410: ("epri-pt-bus.dbc", ("bcm_soc", "bcm_ready", "bcm_epo",
                                 "bcm_chg_done")),
@@ -170,8 +180,15 @@ class Decoder:
                                           allow_truncated=True)
                 out = {"mode": int(d["chgcmd_mode"]),
                        "enable": int(d["chgcmd_enable"])}
-            elif data[:1] == b"\x01" and len(data) >= 5:
-                out = {"ilim": round(wire.dec_setpoint(data)[1], 2)}
+                out["page"] = "%s/%d" % (MODE_NAMES.get(out["mode"], out["mode"]),
+                                         out["enable"])
+            elif len(data) >= 3:
+                # a page 03.xx with its B2: 03.00 to 03.07 say what they say there
+                key = wire.page_key(data)
+                out = {"page": wire.page_name(key)
+                       + ("=%d" % data[2] if data[0] == 0x03 else "")}
+                if data[0] == 0x01 and len(data) >= 5:
+                    out["ilim"] = round(wire.dec_setpoint(data)[1], 2)
         elif arb in self.msgs:
             try:
                 d = self.msgs[arb].decode(data, decode_choices=False,
@@ -183,7 +200,8 @@ class Decoder:
                 if arb == BEL_STATUS:
                     if d.get("BELINV_statusMultiplexer") == 0:
                         out = {"bel": (int(d["BELINV_state"]),
-                                       int(d["BELINV_shutdownSource"]))}
+                                       int(d["BELINV_shutdownSource"])),
+                               "plug": int(d["BELINV_vehicleConnected"])}
                 elif arb == CHG_PILOT:
                     out = {"pilot": int(d["BELINV_chargePilotOnlineTime"])}
                 else:
@@ -265,12 +283,15 @@ def streams(frames, decoder=None):
         d = dec.decode(arb, data)
         if not d:
             continue
-        if arb == CMD and "mode" in d:
-            s.add(t, "page00", (d["mode"], d["enable"]))
-        elif arb == CMD:
-            s.add(t, "ilim", d["ilim"])
+        if arb == CMD:
+            s.add(t, "page", d["page"])
+            if "mode" in d:
+                s.add(t, "page00", (d["mode"], d["enable"]))
+            elif "ilim" in d:
+                s.add(t, "ilim", d["ilim"])
         elif arb == BEL_STATUS:
             s.add(t, "bel", d["bel"])
+            s.add(t, "plug", d["plug"])
         elif arb == CHG_PILOT:
             s.add(t, "pilot", d["pilot"])
         else:
@@ -717,10 +738,100 @@ def ceiling_starts(s):
     return rows
 
 
+# --------------------------------------------------------------------------
+# PG: the VCU's pages, in order
+# --------------------------------------------------------------------------
+
+def _returns(s, a, b):
+    """The times in (a, b] at which the charger's status is back in 12."""
+    out, prev = [], None
+    for t, (st, _src) in s.changes("bel"):
+        if a < t <= b and st == STATE_CHARGING and prev not in (None, st):
+            out.append(t)
+        prev = st
+    return out
+
+
+def page_runs(s):
+    """{"commands", "stops"} from the runs of one page (its name: page 00 as
+    mode/flow, 03.xx with its B2).
+
+    A command is a run of page 00 with the flow bit on (RULES pg_resend: not
+    the one that goes right over into its own flow drop). For each: its
+    frames; the page after it (`then`) and that one's frames; the first cyclic
+    page after it (None if another command comes first) and its time from the
+    last page 00; how often the charger came back to state 12 in it, and the
+    time from the last of these to the next page.
+
+    A stop begins at page 00 with the flow bit off in CHARGER or Low Power,
+    after one with it on (RULES pg_flow_drop: a session's start sends CHARGER
+    with the flow bit off too). For each: the mode; whether the plug was in, as
+    the charger's status last said; `resend`, the frames of the same mode with
+    the flow bit on right before it; every run from there to a silence of
+    PG_SILENCE_S, a new command or an export, [page, frames]; the STAND_BY's
+    time from the drop; and how long the VCU was silent after its last frame,
+    to its next one or the stream's end."""
+    runs = []
+    for t, name in s.samples.get("page", ()):
+        if runs and runs[-1][0] == name and t - runs[-1][3] < PG_SILENCE_S:
+            runs[-1][1] += 1
+            runs[-1][3] = t
+        else:
+            runs.append([name, 1, t, t])
+    commands, stops = [], []
+    was_on = False                      # the last page 00's flow bit
+    for i, (name, n, t0, t1) in enumerate(runs):
+        if "/" not in name:
+            continue
+        mode, on = name.split("/")
+        nxt = runs[i + 1] if i + 1 < len(runs) else None
+        if on == "1":
+            was_on = True
+            if (RULES["pg_resend"] and nxt is not None
+                    and nxt[0] == mode + "/0"):
+                continue
+            first = next((r for r in runs[i + 1:]
+                          if "/" in r[0] or r[0].split("=")[0] in CYCLIC), None)
+            if first is not None and "/" in first[0]:
+                first = None
+            back = _returns(s, t0, nxt[2] if nxt is not None else t1)
+            commands.append({
+                "t": _r(t0), "command": name, "frames": n,
+                "then": nxt[0] if nxt is not None else None,
+                "then_frames": nxt[1] if nxt is not None else None,
+                "first_cyclic": first[0] if first is not None else None,
+                "gap_s": _r(first[2] - t1) if first is not None else None,
+                "charger_returns": len(back),
+                "after_12_s": _r(nxt[2] - back[-1])
+                if back and nxt is not None else None})
+            continue
+        drop = mode in ("CHARGER", "LOW_POWER") and (
+            was_on or not RULES["pg_flow_drop"])
+        was_on = False
+        if not drop:
+            continue
+        its = [runs[i]]
+        for r in runs[i + 1:]:
+            if (r[2] - its[-1][3] >= PG_SILENCE_S or len(its) >= PG_MAX_RUNS
+                    or r[0].endswith("/1") or r[0].startswith("EXPORT")):
+                break
+            its.append(r)
+        before = runs[i - 1] if i else None
+        sb = next((r[2] for r in its if r[0].startswith("STAND_BY")), None)
+        later = runs[i + len(its)][2] if i + len(its) < len(runs) else s.t1
+        stops.append({
+            "t": _r(t0), "mode": mode, "plug_in": s.value_at("plug", t0) != 0,
+            "resend": before[1] if before and before[0] == mode + "/1" else 0,
+            "runs": [[r[0], r[1]] for r in its],
+            "standby_s": None if sb is None else _r(sb - t0),
+            "silent_s": _r(later - its[-1][3])})
+    return {"commands": commands, "stops": stops}
+
+
 MEASURES = (("startup_transients", startup_transients), ("wakes", wakes),
             ("bms_resets", bms_resets), ("hold_dither", hold_dither),
             ("charger_retries", charger_retries),
-            ("ceiling_starts", ceiling_starts))
+            ("ceiling_starts", ceiling_starts), ("page_runs", page_runs))
 
 
 def measure_all(frames, decoder=None):

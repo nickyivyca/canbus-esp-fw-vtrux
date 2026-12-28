@@ -5,8 +5,9 @@ Moved from the charge-interposer's vehicle_sim.py (charge-interposer/main
 2571fc55, 2026-12-28). "Spec" in this
 file is the charge-interposer spec, and the artifacts it names are in reverse-it.
 
-It sends 0x18EFC000 (vtrux_models.wire has the page map): a 6-page rotation at
-20 Hz, and a burst of page 00 on each change of command.
+It sends 0x18EFC000 (vtrux_models.wire has the page map), one frame in each
+50 ms slot: a 6-page rotation, which stops for a burst of page 00 on each new
+command, and the pages of a session's end, after which it sends nothing.
 
 The cutoff reproduces both observed behaviours:
 
@@ -41,8 +42,28 @@ from vtrux_models.interface import Cadence, Model, Signal
 log = logging.getLogger("vtrux_models.vcu")
 
 ROTATION_PERIOD = 0.050          # 20 Hz aggregate -> each of 6 pages at 3.3 Hz
-BURST_FRAMES = 20
-BURST_PERIOD = 0.050
+# A new command with the flow bit on: page 00 in every slot, then page 03.00
+# once, and the rotation starts again at page 01. In the pinned captures
+# (reference.json, PG) the burst was 61 or 62 frames at each session's start
+# and 55 to 64 at the later commands. Two others were 33 and 103. The truck's
+# burst ended 1.2 to 2.0 s after the charger was back in state 12; the model's
+# is a count.
+BURST_FRAMES = 62
+# A session's end, from the flow drop on. In CHARGER mode: flow 0, 03.00 x9,
+# 03.05, 03.06, 03.07, STAND_BY x1. Out of the hold: flow 0, 03.00, 03.05,
+# 03.06, 03.07, STAND_BY x5. Then 03.01 x20, and no frame until the next
+# session. The STAND_BY's slot is 0.65 s and 0.25 s after the drop's
+# (STANDBY_GAP_*), as the captures' 0.65-0.70 s and 0.25 s.
+STOP_0300_FRAMES = {P.MODE_CHARGER: 9, P.MODE_LOW_POWER: 1}
+STANDBY_FRAMES = {P.MODE_CHARGER: 1, P.MODE_LOW_POWER: 5}
+# 03.01 B2 and its frames: at a handle pull, and at a stop with the plug in,
+# where it read 1 x3-5, 3 x10, 1 x5-7
+END_PULL = ((1, 20),)
+END_PLUG_IN = ((1, 4), (3, 10), (1, 6))
+# At a handle pull out of the hold the VCU sends the standing Low Power again
+# until it drops the flow: 14 or 18 frames, the longer from the slot after the
+# charger's page. 0.9 s is 18 slots.
+HOLD_RESEND_S = 0.9
 
 I_CC_CMD = 19.0                  # the VCU's own CC current command (observed 18-19.5 A)
 I_FLOOR = 2.4                    # it never commands below this (observed hold 2.2-2.9 A)
@@ -210,6 +231,7 @@ class VCU(Model):
         # once, which is what every single-session capture shows.
         self.restart_on_replug = False
         self.chg_veh_conn = None     # last vehicleConnected the charger showed
+        self.resent = False          # the hold's Low Power, before a pull's drop
         self.restart_due = None      # sim time the next session starts
         self.restarts = 0            # the BMS clears its close-out on each
         self.flow_off_t = None       # sim time the flow bit was dropped
@@ -226,7 +248,10 @@ class VCU(Model):
         self._soc = start_soc        # the last SoC seen
         self._soc_80_since = None
         self._chgmax_low_since = None
-        self.pending = []            # event frames still to burst out
+        self.pending = []            # event frames still to go out
+        self._after_burst = False    # the rotation restarts once they are out
+        self._end_plug = 1           # the plug at the flow drop
+        self.ended = False           # the session's last frame is out
         self.last_view = ""          # pack summary for the close-out log line
         # Spec 6's "VCU commanded CHARGE during the override" row, as a test
         # stimulus (recommand_charger(); tester, 2026-10-16). No
@@ -256,8 +281,9 @@ class VCU(Model):
 
     def _on_emit(self, t):
         for _slot in self._slots.due(t):
-            self.send("pt", P.CMD_ID, self.next_frame(self.inputs.soc_pct),
-                      ext=True)
+            data = self.next_frame(self.inputs.soc_pct)
+            if data is not None:
+                self.send("pt", P.CMD_ID, data, ext=True)
 
     def next_due(self):
         return self._slots.next_t
@@ -313,7 +339,12 @@ class VCU(Model):
     def in_transient(self):
         return self.transient == "held"
 
+    def _plug(self):
+        """The plug, as the VCU last saw it (1 until the charger says)."""
+        return 0 if self.chg_veh_conn == 0 else 1
+
     def _burst(self, payload):
+        """A new command with the flow bit on."""
         # A new master-page announcement REPLACES whatever burst is still
         # going out: the VCU announces its current state, and an obsolete one
         # must not delay it. Queuing them (the earlier behaviour) put the
@@ -321,7 +352,9 @@ class VCU(Model):
         # EPO reached the bus before STAND_BY -- the opposite of the measured
         # order (flow 0, STAND_BY +250 ms, EPO +30 ms), and enough to make the
         # interposer trip on EPO during a handle pull it should simply obey.
-        self.pending = [payload] * BURST_FRAMES
+        self.pending = [payload] * BURST_FRAMES + [P.enc_03(0, self._plug())]
+        self._after_burst = True
+        self.ended = False
 
     def on_charger(self, t, state, shutdown_src=None, veh_conn=None):
         """What the VCU sees of the charger: its status frames, forwarded by
@@ -443,6 +476,13 @@ class VCU(Model):
         if self.restart_due is not None and t >= self.restart_due:
             self._restart(t)
 
+        # the standing Low Power again, before a handle pull's flow drop
+        if (self.closeout_due is not None and self.flow_off_t is None
+                and self.mode == P.MODE_LOW_POWER and self.closeout_src == 11
+                and not self._plug() and not self.resent
+                and t >= self.closeout_due - HOLD_RESEND_S):
+            self.resent = True
+            self._burst(P.enc_master(1, P.MODE_LOW_POWER))
         # The reaction (spec 7, termination note 4b): flow 0 after the measured
         # delay, STAND_BY after the measured gap. Nothing else ends a session.
         if (self.closeout_due is not None and self.flow_off_t is None
@@ -451,7 +491,8 @@ class VCU(Model):
         if self.flow_off_t is not None and self.standby_t is None:
             gap = (STANDBY_GAP_HOLD if self.flow_off_mode == P.MODE_LOW_POWER
                    else STANDBY_GAP_DIRECT)
-            if t - self.flow_off_t >= gap:
+            # 1 us: the drop's time and this one are sums of steps
+            if t - self.flow_off_t >= gap - 1e-6:
                 self._standby(t)
 
         # A bench bound, not a model of the truck: end a hold after hold_max_s
@@ -530,7 +571,12 @@ class VCU(Model):
         self.flow_off_mode = mode
         self.flow_off_src = self.closeout_src
         self.mode = mode
-        self._burst(P.enc_master(0, mode))
+        plug = self._end_plug = self._plug()
+        self.pending = ([P.enc_master(0, mode)]
+                        + [P.enc_03(0, plug)] * STOP_0300_FRAMES[mode]
+                        + [P.enc_03(5, plug), P.enc_03_06(2 if plug else 0),
+                           P.enc_03_07_stop()])
+        self._after_burst = False
         log.info("VCU: dropping energy flow, mode left at %s (%s) %s",
                  P.MODE_NAMES.get(mode, mode), why, self.last_view)
 
@@ -543,6 +589,7 @@ class VCU(Model):
         reached, which is the realistic case: a charge that failed at one
         handle and is finished at another."""
         self.restart_due = None
+        self.resent = False
         self.flow_off_t = None
         self.flow_off_mode = None
         self.standby_t = None
@@ -582,7 +629,12 @@ class VCU(Model):
         self.standby_t = t
         self.flow = 0
         self.mode = P.MODE_STANDBY
-        self._burst(P.enc_master(0, P.MODE_STANDBY))
+        # after what is left of the flow drop's pages: it cuts none of them
+        self.pending += [P.enc_master(0, P.MODE_STANDBY)] * STANDBY_FRAMES[
+            self.flow_off_mode]
+        for b2, n in END_PLUG_IN if self._end_plug else END_PULL:
+            self.pending += [P.enc_03(1, b2)] * n
+        self.ended = True
         log.info("VCU: commanding STAND_BY (session over)")
 
     def _draw_pages(self, val):
@@ -625,9 +677,15 @@ class VCU(Model):
         return h["val"]
 
     def next_frame(self, soc_pct):
-        """One frame of the 20 Hz stream: pending event frames first."""
+        """One frame of the 20 Hz stream, or None once the session's last is
+        out. The event frames come first."""
         if self.pending:
             return self.pending.pop(0)
+        if self.ended:
+            return None
+        if self._after_burst:
+            self._after_burst = False
+            self._rot = P.CYCLIC_ROTATION.index(P.PAGE_SETPOINT)
         key = P.CYCLIC_ROTATION[self._rot % len(P.CYCLIC_ROTATION)]
         self._rot += 1
         if key == P.PAGE_SETPOINT:
