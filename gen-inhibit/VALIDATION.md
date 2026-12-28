@@ -299,6 +299,15 @@ conclusion.
 `0x0B`** -- both read OPERATIONAL. The difference between them is inside that
 state, and it is visible in power rather than in any status field.
 
+- *Corrected 2026-12-28 (user, Q121):* the state bits (OperationState, B0
+  bits 0-3) do not separate them, but the mode bits (OperationMode, B0 bits
+  4-6) do. In 222 of 222 start requests on the truck (2026-09-06,
+  2026-12-13 and 2026-12-15), they read 0 where `0x08` was in force and 3
+  where `0x0B` was. They follow our frame's B0 where we answer, and the
+  VCM's where we do not. Record: `shared/models` `gene/gene.md`, check C5,
+  tag `2026.12.28.2`. `0x053` is the generator inverter's own frame: it is
+  absent with the inverter's fuse out.
+
 **Why holding `0x08` is specified.** Three measurements together:
 
 1. **The VCM never sustains `0x0B` with zero torque.** Across the logs
@@ -339,9 +348,17 @@ has no VCM and no inverter:
 2. whether the stolen counter still causes the VCM's own frame to be rejected
    when B0 is held rather than mirrored. What the VCM *does* about it is a
    truck question.
+   - *Answered on the truck, 2026-12-28 (user, Q121):* yes. In 208 starts
+     blocked with B0 held at `0x08` (2026-12-13 and 2026-12-15), the VCM
+     commanded 1736 to 1842 counts of crank torque. The inverter's torque
+     (`0x471`) stayed at a mean of -0.5 to 2.4 counts and a peak of 0 to 28.
+     A receiver that took the VCM's frame would have shown up to 1703
+     counts. Record: `shared/models` `gene/gene.md`, check C1, tag
+     `2026.12.28.2`. Check C5 supports it: `0x053`'s mode bits read 0, the
+     `0x08` value, throughout.
 
-- **Status:** validated for holding `0x08` over mirroring; the two risks
-  above are open and are truck questions.
+- **Status:** validated for holding `0x08` over mirroring. Risk 2 is
+  answered on the truck (above). Risk 1 is open and is a truck question.
 
 ## 5. Transmit strategy and timing
 
@@ -1723,6 +1740,20 @@ was read as a logger on the truck dropping frames).
   previously named `0x644`, which the firmware never reads -- the laptop
   tool only displayed it -- and implied `0x471`/`0x054` were required to
   arm, which section 7 deliberately does not require.
+- **The frame-acceptance model:** changed 2026-12-28 (user, Q120). The
+  bench scores against the counter-validating models only. Truck data rules
+  out accept-newest and per-frame: in 208 starts blocked with B0 `0x08`, the
+  inverter's torque stayed at a peak of 28 counts or less, where those two
+  models predict up to 1703 (`shared/models` `gene/gene.md`, check C1, tag
+  `2026.12.28.2`). Not told apart by the data: the strict counter rule from
+  the tolerant one. A receiver that acts only when several commands in a
+  row agree is a hypothesis the data does not exclude.
+- **The scripted start's cadence:** corrected 2026-12-28 (user, Q118). The
+  old figures (each attempt 1.09 s, a retry every 9.59 s with zero
+  variance) were from 2026-09-06 only. Check C3 (`shared/models`
+  `vcm/vcm.md`, tag `2026.12.28.2`) measured 214 blocked starts on
+  2026-09-06, 2026-12-13 and 2026-12-15: torque for 2.29 to 2.55 s, and
+  the next attempt 9.59 to 10.12 s later.
 - **Status:** validated.
 
 ### 12.3 Emulation: what must be provable without hardware

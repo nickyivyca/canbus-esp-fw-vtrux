@@ -373,7 +373,8 @@ mirrored. **`0x10` must never be transmitted:** its meaning is a shutdown
 command and nothing here needs it.
 
 Holding `0x08` is a change to the one configuration proven on the vehicle,
-and two risks remain that no bench can close (`VALIDATION.md` 4.1).
+and two risks remained that no bench can close (`VALIDATION.md` 4.1). Risk 2
+is answered on the truck (*2026-12-28, user, Q121*); risk 1 is open.
 
 ## 5. Transmit strategy and timing
 
@@ -2040,17 +2041,32 @@ placement is prototyped (section 14.3), and are otherwise deferred:
   maximum fidelity; and *parametric*, sampling from the measured distribution
   so it is sweepable. Verbatim confirms survival of one recorded day;
   parametric finds where it breaks.
-- **A frame-acceptance model for the inverter** -- accept-newest,
-  counter-validating, or per-frame. Without one the bench cannot score whether
-  an inhibit actually worked.
+- **A frame-acceptance model for the inverter.** Without one the bench cannot
+  score whether an inhibit actually worked. The bench scores against the
+  counter-validating models, strict and tolerant. The truck rules out
+  accept-newest and per-frame: in 208 starts blocked with B0 `0x08`, the
+  inverter's torque stayed near zero while the VCM commanded full crank
+  torque (`shared/models` `gene/gene.md`, check C1, tag `2026.12.28.2`).
+  The two ruled-out models are still run, and their results are reported
+  with no pass condition (*changed 2026-12-28, user, Q120*: before, all
+  three models were scored).
 - **The supporting signals** the section 7 arm gate and trips read:
   `0x051`, `0x440`, `0x411`, `0x617`, `0x639`, `0x592`, and `0x054`/`0x471`
   where the scenario has an inverter awake. The section 7 list is the
   authority; this bullet only restates it.
 - **A scripted start** at a configurable offset, using the measured cadence:
-  bus-up to the VCM's crank command ~6.3 s, each attempt 1.09 s then
-  abandoned, retry every 9.59 s with zero variance and no escalation or
-  backoff, and 0.24 s to start once allowed.
+  - bus-up to the VCM's crank command ~6.3 s;
+  - each blocked attempt commands torque for 2.29 to 2.55 s: a first stage
+    of 328 counts, then a crank stage of 1733 to 1842 counts from 0.69 to
+    0.88 s;
+  - the next attempt 9.59 to 10.12 s later, with no escalation or backoff;
+  - 0.24 s to start once allowed.
+
+  *Corrected 2026-12-28 (user, Q118):* it said "each attempt 1.09 s then
+  abandoned, retry every 9.59 s with zero variance", measured on 2026-09-06
+  only. The figures are from 214 blocked starts on 2026-09-06, 2026-12-13
+  and 2026-12-15 (`shared/models` `vcm/vcm.md`, check C3, tag
+  `2026.12.28.2`).
 - **Background error frames at a configurable rate.** This is the one fact
   that invalidated the laptop tool's original abort logic (section 7).
 
@@ -2512,8 +2528,11 @@ Nothing here binds an implementation.
    need a third node or a different approach. Worth checking early, because it
    shapes what a higher-fidelity rig can be.
 9. **What `0x08` versus `0x0B` actually switches inside the inverter.**
-   Both read OPERATIONAL on `0x053`, so the status field does not distinguish
-   them, yet they differ by roughly 10x in standing power draw (section 4.1).
+   Both read OPERATIONAL in `0x053`'s state bits. Its mode bits (B0 bits
+   4-6) read 0 with `0x08` in force and 3 with `0x0B` (*corrected
+   2026-12-28, user, Q121*: it said the status field does not distinguish
+   them; `VALIDATION.md` 4.1). They differ by roughly 10x in standing power
+   draw (section 4.1).
    Knowing the mechanism would say whether holding `0x08` fully de-energises
    the inverter or merely reduces the draw.
 10. **Whether to change either watchdog setting** so that a hung app resets
