@@ -7,7 +7,6 @@ file is the charge-interposer spec, and the artifacts it names are in reverse-it
 """
 
 from vtrux_models.interface import Cadence, Model
-from vtrux_models.vcm.gen_command import GEN_CMD_ID
 
 EVAP_ID = 0x649
 EVAP_PERIOD_S = 0.050            # ~20 Hz
@@ -21,7 +20,8 @@ class VCM(Model):
     unresolved in charge mode); the counter stays 0. It sends from the
     moment it is made.
 
-    gen_command: a GenCommand, which sends 0x051, or None (the default)."""
+    gen_command: a GenCommand, which sends 0x051, 0x644 and
+    0x617, or None (the default)."""
 
     NAME = "vcm"
     PORTS = ("pt",)
@@ -39,9 +39,8 @@ class VCM(Model):
 
     def _on_emit(self, t):
         if self.gen_command is not None:
-            data = self.gen_command.due(t)
-            if data is not None:
-                self.send("pt", GEN_CMD_ID, data)
+            for arb_id, data in self.gen_command.due(t):
+                self.send("pt", arb_id, data)
         for _slot in self._slots.due(t):
             self.send("pt", EVAP_ID, self.evap_frame())
 

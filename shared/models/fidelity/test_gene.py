@@ -72,6 +72,24 @@ def t_next_due():
     return len(t) > 100 and max(b - a for a, b in zip(t, t[1:])) < 0.0101
 
 
+def t_status():
+    """0x644 reads cranking while torque is commanded, and only then; 0x617
+    never reads a fault. The inverter sends neither, even latched."""
+    c = Clock()
+    f = sent(VCM(c, gen_command=GenCommand(start_at=1.0)), c, [0.01] * 1200)
+    pairs = [(a.data, b.data[6]) for a, b in zip(f, f[1:]) if a.arb_id == 0x051]
+    ok = len(pairs) > 1000 and all(
+        (s == 0x90) == ((d[1] | d[2] << 8) > 0x8000) for d, s in pairs)
+    b7 = [x.data[7] for x in f if x.arb_id == 0x617]
+    c = Clock()
+    g = Gene(c, "last", latch_on_dup=True)
+    for _ in range(2):
+        g.ports["pt"].deliver(Frame(0.0, 0x051, cmd(0, 1)))
+    ids = {x.arb_id for x in sent(g, c, [0.01] * 50)}
+    return (ok and any(s == 0x90 for _d, s in pairs) and len(b7) > 100
+            and set(b7) == {0xC8} and g.latched and ids == {0x054, 0x053})
+
+
 def t_receiver_name():
     """An unknown receiver is refused."""
     try:
@@ -130,10 +148,10 @@ def _always_on(self, clock, evap=False, gen_command=None, _init=VCM.__init__):
 
 def _burst(self, t):
     if t < self.next_t:
-        return None
+        return []
     self.next_t += GC.PERIOD_S
     self.counter = (self.counter + 1) & 15
-    return cmd(0, self.counter)
+    return [(0x051, cmd(0, self.counter))]
 
 
 def _lag_at_tick(self, t, _lag=Gene._lag):
@@ -151,6 +169,8 @@ MUTANTS = [
     ("no shortest gap", _attr(GC, "MIN_GAP_S", 1e-9), "t_no_burst"),
     ("a burst after a late pass", _attr(GenCommand, "due", _burst), "t_no_burst"),
     ("next_due without the command", _attr(VCM, "next_due", lambda self: self._slots.next_t), "t_next_due"),
+    ("0x644 without the crank state", _attr(GC, "CRANKING", 0xF0), "t_status"),
+    ("a VCM fault", _attr(GC, "NO_FAULT", 0xCA), "t_status"),
     ("per_frame acts at the tick only", _attr(G.Gene, "_lag", _lag_at_tick), "t_receivers"),
     ("every frame taken", _attr(Gene, "on_frame", _any), "t_other_frames"),
 ]

@@ -6,7 +6,7 @@ its own sections below.
 | Behaviour | Frames | Switch | Default | Used by |
 |---|---|---|---|---|
 | The evap flag | `0x649` | `evap` sets the flag; the frame is always sent | flag 0 | charge-interposer |
-| The generator command | `0x051` | `gen_command` | None: off, nothing sent | gen-inhibit |
+| The generator command | `0x051`, `0x644`, `0x617` | `gen_command` | None: off, nothing sent | gen-inhibit |
 
 - **Port** `pt`: sends the frames above. It reads nothing.
 - **Signals:** none.
@@ -73,6 +73,9 @@ generator. "Spec" in these sections is the gen-inhibit spec.
 - Then the generator under load: -1200 counts with a speed reference of 800
   rpm, to the end of `gen_seconds`.
 - Before and after: 0 counts, a speed reference of -1 and B0 `0x08`.
+- `0x644` with each `0x051`: B6 is `0x90` while the crank torque is commanded,
+  otherwise `0xF0`.
+- `0x617` with each tenth `0x051`: B7 is always `0xC8`, no fault.
 
 ## Parameters
 
@@ -89,11 +92,20 @@ generator. "Spec" in these sections is the gen-inhibit spec.
 | The crank stage is missing. The truck commands 1733 to 1842 counts after the first stage. | A test sees a start with a fifth of the real torque command. |
 | It reacts to nothing: not to the shaft's speed, the inverter's torque or a failed start. | It loads a generator that never turned. |
 | It asks once. The truck asks again about every 9.6 to 10.1 s, and stops after 101 failed starts in one wake. | A test sees one attempt, not a run of them. |
+| In a start that is blocked, the truck keeps `0x644` B6 at `0x90` until its B0 leaves `0x0B`, within 5 ms, about 2.3 to 2.6 s after the torque ends. The schedule has no blocked start. | `0x644` returns to `0xF0` too soon for a blocked start. |
+| `0x617` is sent at 10 Hz. The truck sends it at 4 Hz, and its B7 also reads `0xC9` at times, a state whose meaning is not known. | A product's timeout on `0x617` is tested less hard than on the truck. |
 | The frames are on an exact 10 ms grid while the harness is on time. The truck's gaps run from 3.97 to 18.7 ms. | A product that must answer before the next frame gets more time than the shortest truck gap gives. |
 
 ## Data it rests on
 
-It is not fitted. The figures are the ones `bench_vehicle.py` had.
+The schedule is not fitted. Its figures are the ones `bench_vehicle.py` had.
+
+The rules for `0x644` and `0x617` rest on truck captures: the 222 start
+requests of 2026-09-06, 2026-12-13 and 2026-12-15, and the two runs of
+2026-09-06 with the inverter's fuse out. In a start that is not blocked,
+`0x644` B6 returned to `0xF0` within 11 ms of the end of the torque. With the
+fuse out, `0x617` B7 stayed at `0xC8` in all 176 frames. (Script and output in
+reverse-it: `artifacts/gene-vcm-model-checks/status_frames.py`, `.txt`.)
 
 ## The move into shared/models/
 

@@ -8,9 +8,9 @@ models and what it leaves out. Torque is in counts, with 0x8000 as 0.
 from vtrux_models.interface import Cadence, Model, Signal
 
 CMD_ID, FB_ID, RPM_ID = 0x051, 0x471, 0x054
-MODE_ID, SYS_ID, FAULT_ID = 0x644, 0x053, 0x617
+SYS_ID = 0x053
 PERIOD_S = 0.010                 # one control tick, and 0x471 and 0x054
-SLOW_EVERY = 10                  # 0x053 and 0x617: every 10th tick
+SLOW_EVERY = 10                  # 0x053: every 10th tick
 MAX_CATCHUP = 8                  # bound on frames sent per pass
 TORQUE_LAG_S = 0.02
 
@@ -52,8 +52,6 @@ class Gene(Model):
         self.torque = 0
         self.rpm = -1
         self.latched = False
-        self.fault = 0xC8
-        self.mode = 0xF0
         self.cranking_since = None
         self._slots = Cadence(PERIOD_S, MAX_CATCHUP, start=clock.now())
         self._last_tick = clock.now()
@@ -71,7 +69,6 @@ class Gene(Model):
             step = (c - self.last_counter) % 16
             if step == 0 and self.latch_on_dup:
                 self.latched = True
-                self.fault = 0xCA
                 self.torque = 0
                 return
             if self.receiver == "counter" and step != 1:
@@ -99,23 +96,19 @@ class Gene(Model):
         if self.latched:
             self.torque = 0
             self.rpm = -1
-            self.mode = 0xF0
             return
         self._lag(t)
         if self.torque > CRANK_TORQUE:
             if self.cranking_since is None:
                 self.cranking_since = t
-            self.mode = 0x90
         else:
             self.cranking_since = None
-            self.mode = 0xF0 if self.rpm < 0 else 0x90
         self._engine(t, dt)
 
     def _engine(self, t, dt):
         """The placeholder: sustained motoring torque turns the engine over."""
         if self.cranking_since is not None and t - self.cranking_since > CRANK_S:
             self.rpm = 800 if self.rpm < 0 else min(1400, self.rpm + 400 * dt)
-            self.mode = 0xF0
         elif self.rpm >= 0 and self.torque > -50 and self.mailbox == 0:
             self.rpm = max(-1, self.rpm - 900 * dt) if self.rpm < 100 else self.rpm
 
@@ -125,9 +118,7 @@ class Gene(Model):
             if not self.latched:
                 self.send("pt", FB_ID, le16(int(round(self.torque))) + bytes(5))
             self.send("pt", RPM_ID, le16(int(round(self.rpm))) + bytes(6))
-            self.send("pt", MODE_ID, bytes(6) + bytes((self.mode, 0)))
             if self._k % SLOW_EVERY == 0:
-                self.send("pt", FAULT_ID, bytes(6) + bytes((0x50, self.fault)))
                 self.send("pt", SYS_ID, bytes((0x34 if self.rpm >= 0 else 0x04, 0)))
             self._k += 1
 

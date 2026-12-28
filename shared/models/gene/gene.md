@@ -18,8 +18,8 @@ the rules by which it may take that command.
   control tick is 10 ms.
 - **A what-if fault** (`latch_on_dup`, off by default): a repeated counter
   latches a fault. The torque goes to 0 and `0x471` stops for good.
-- **The frames:** `0x471` torque, `0x054` speed and `0x644` each tick, and
-  `0x053` and `0x617` each tenth tick.
+- **The frames:** `0x471` torque and `0x054` speed each tick, and `0x053` each
+  tenth tick.
 - **The engine, as a placeholder.** Torque above 150 counts for 0.30 s puts the
   speed at 800 rpm. It goes when `engine/` exists.
 
@@ -77,3 +77,8 @@ The run files are in reverse-it, in
 
 - **D1:** `per_frame` ran the same code as `last`, so it acted only on the
   newest frame at the tick. It now acts on every frame.
+- **D3:** the class also sent `0x644` and `0x617`, which are the VCM's. The
+  VCM's generator command now sends them (`../vcm/vcm.md`). The what-if latch
+  no longer sets a VCM fault flag, `0x617` B7 `0xCA`: with the inverter's fuse
+  out, the truck's VCM kept it at `0xC8`. `0x053` stays here: it is absent when
+  the fuse is out, with `0x471` and `0x054`.
