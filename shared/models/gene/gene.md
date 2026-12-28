@@ -71,7 +71,7 @@ the VCM first, deliver its frames, then step and emit `Gene`.
 The model is not fitted. Its figures are the ones `bench_vehicle.py` had. The
 checks below compare it with the truck.
 
-**Pins:** `pins.json`, seven powertrain captures by sha256.
+**Pins:** `pins.json`, eight captures by sha256.
 `reference.json` holds the figures measured in them.
 
 | Capture | What it holds |
@@ -81,6 +81,7 @@ checks below compare it with the truck.
 | `witness_20261213T202219` | 107 starts blocked with B0 `0x08`, 4 free ones |
 | `witness_20261215T223610` | 101 starts blocked with B0 `0x08`, 1 free one |
 | `truck_nofuse_live1`, `truck_nofuse_live2` (2026-09-06) | the inverter's fuse out |
+| `vtruxgeneratoroverheattest` (2026-03-18) | the powertrain and the OBD bus, up to 4700 rpm (C6 only) |
 
 ## Checks against real data
 
@@ -118,6 +119,52 @@ What C1 says about the receive rules:
   the VCM's `0x051`, `0x617` and `0x644` go on.
 
 C2's times are good to about 10 ms, the period of `0x471`.
+
+### C6: the scale and the zero of the speed on `0x054`
+
+Two sources give B0-B1 a different zero: `0x7FFF` (`epri-pt-bus.dbc`, offset
+-32767) and `0x8000` (the fit of 2026-03-19, offset -32768). C6 measures it
+against two references that use neither. The model sends `0x7FFF` with the
+engine off, as the truck does.
+
+- **The shaft's position.** B2-B3 of the same frame, LE16, turn with the
+  shaft, 65536 counts a turn. Turns counted over 4 s give the mean speed.
+- **The ECM's speed**, `0x0C9` on the OBD bus, 0.25 rpm a count, in windows of
+  2 s where both speeds are flat.
+
+Below, x is the raw value less `0x7FFF`.
+
+| Measured | Pinned captures (C6) | All archived captures |
+|---|---|---|
+| x while the position does not move by one count for 4 s | 0.000 in 419 of 419 windows | mean 0.000, -0.035 to 0.000, 2668 windows |
+| scale against the position | 0.99984 rpm a count, 303 to 4508 rpm | the difference is the same within 0.1 rpm from 500 to 3500 rpm |
+| scale against the ECM | 0.99999, 538 to 1585 rpm | 0.999885 (95 %: 0.999862 to 0.999906), 532 to 3110 rpm |
+| true speed less x while it turns, by the position | +0.92 rpm (mean) | +0.7 to +0.8 rpm (medians by speed) |
+| the same, by the ECM | +0.63 rpm | +0.63 rpm (0.615 to 0.635) |
+
+What this says:
+- **Finding, and it holds: the zero is `0x7FFF`.** If it were `0x8000`, a
+  reading of `0x7FFF` would be -1 rpm, and the shaft would turn 4369 counts
+  in 4 s. It turned none.
+- **`0x7FFF` is a speed, not a null.** As the engine stops, the value runs
+  through `0x7FFF` to about -120 rpm and back, and settles there. `0x7FFE` and
+  `0x8000` also occur at rest.
+- **The scale is 1 rpm a count, to about 0.01 %.** Against the ECM, exactly 1
+  is excluded: 0.0115 % is missing, 0.3 rpm at 3000 rpm. The cause is not
+  known. Two controllers' clocks may differ by that much (hypothesis).
+- **While it turns, the shaft is about 0.6 rpm faster than x.** A value rounded
+  down reads 0.5 low on average (hypothesis). The rest is not explained.
+- **The ECM alone does not settle the zero.** Its flat windows repeat to 0.16
+  rpm, so it excludes `0x8000`. But it puts the zero 0.6 rpm from `0x7FFF`.
+  The shaft at rest settles it.
+- **The 0.9996 of 2026-03-19** comes mostly from the engine's starts and stops.
+  The same fit on the same log gives 0.99953. Without the 0.9 % of its pairs
+  that lie more than 40 rpm apart, it gives 0.99992. An offset cannot change
+  the slope.
+
+The third column is not a committed check. Its scripts and outputs are in
+reverse-it, in `projects/vtrux/notes/artifacts/gene-vcm-model-checks/`:
+`speed_054.py`, `speed_054_slope.py` and `speed_054_stop.py`.
 
 The tests of the model, `../fidelity/test_gene.py`: 9 pass, and the can-fail
 caught 10 of 10 (`gene-tests-can-fail.txt`, the same run).

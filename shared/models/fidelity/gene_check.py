@@ -14,13 +14,17 @@
                inhibitor's answer where that came 0.4 ms after it. So C5 does
                not tell a counter rule from the newest frame: C1 does
 
+  C6 speed     the scale and the zero of 0x054, against the shaft's position
+               and the ECM's speed (gene_speed.py)
+
     python3.13 -B shared/models/fidelity/gene_check.py [--can-fail] [--write]
 
 How close a model must be is a project's spec, and no spec has marks for these
 models yet. So C1 to C4 judge nothing: they print the model's figure beside
 the captures' range, IN RANGE or OUTSIDE, or its difference from the truck's.
-The findings are about the truck, not about a model: C5's two, and C3's, that
-the VCM asks no more after 101 failed starts. They HOLD or do NOT HOLD.
+The findings are about the truck, not about a model: C5's two, C3's, that the
+VCM asks no more after 101 failed starts, and C6's, that 0x054 reads 0x7FFF
+when the shaft is still. They HOLD or do NOT HOLD.
 
 --can-fail: a mutant is caught when one of its figures is further from the
 unchanged model's than the captures' own range is wide. In C3, when one of its
@@ -58,6 +62,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
 from vtrux_models import Clock, Frame                       # noqa: E402
 from vtrux_models.fidelity import captures                  # noqa: E402
+from vtrux_models.fidelity import gene_speed as SP          # noqa: E402
 from vtrux_models.fidelity import reference as REF          # noqa: E402
 from vtrux_models.fidelity.parallel import pmap             # noqa: E402
 from vtrux_models.gene import Gene, receivers as RX         # noqa: E402
@@ -84,14 +89,16 @@ def _busmaster(f, day):
     return t + day * 86400, f[2], int(f[3], 16), bytes(int(x, 16) for x in f[6:6 + int(f[5])])
 
 
-def read_capture(path):
+def read_capture(path, ecm=False):
     """(sha256, {id: [(t, data)]}) of the powertrain bus, from one read of the
-    file."""
+    file. With `ecm`, 0x0C9 of the OBD bus is there too, where it has one."""
     kind = "asc" if path.endswith(".asc") else "candump"
     with open(path, "rb") as f:
         if f.read(12) == b"***BUSMASTER":
             kind = "busmaster"
     want = set(IDS) | (captures.PT_ANCHORS if kind == "busmaster" else set())
+    if ecm and kind == "busmaster":
+        want |= SP.OBD_ANCHORS | SP.VEHICLE_ONLY | {SP.ECM_ID}
     ids = "|".join("%X" % i for i in sorted(want))
     pat = {"asc": r" 0?(%s) +(Rx|Tx) ", "candump": r" 0?(%s)#",
            "busmaster": r"x [0-9]+ 0x0*(%s) [sx] "}[kind] % ids
@@ -141,6 +148,8 @@ def read_capture(path):
         except captures.BusUnresolved as e:
             raise REF.Refused("%s: %s" % (path, e))
     out = {i: sorted(buses.get(bus, {}).get(i, []), key=_t) for i in IDS}
+    obd = SP.obd_bus(buses) if ecm else None
+    out[SP.ECM_ID] = sorted(buses[obd].get(SP.ECM_ID, []), key=_t) if obd else []
     return h.hexdigest(), out
 
 
@@ -460,9 +469,10 @@ def give_up(r, tag):
 def analyse(name, cap, places):
     """Every figure of one capture, and of the models on its frames."""
     (rel, want), = cap["files"]
-    sha, r = read_capture(captures.locate_log(rel, places)[0])
+    sha, r = read_capture(captures.locate_log(rel, places)[0], "C6" in cap["for"])
     if sha != want:
         raise REF.Refused("%s: sha256 %s, pinned %s" % (rel, sha[:16], want[:16]))
+    ecm = r.pop(SP.ECM_ID)
     out = {"name": name, "count": {"%03X" % i: len(v) for i, v in r.items()},
            "fuse_out": not r[0x471]}
     if out["fuse_out"]:
@@ -470,6 +480,9 @@ def analyse(name, cap, places):
     tag = tag_answers(r[0x051])
     if "C3" in cap["for"]:
         out["c3"], out["give_up"] = c3_requests(r, tag), give_up(r, tag)
+    if "C6" in cap["for"]:
+        out["c6"] = SP.measure(r[0x054], ecm)
+        out["c6_mutants"] = {m: SP.measure(r[0x054], ecm, f) for m, f in SP.MUTANTS.items()}
     if "C1" not in cap["for"]:
         return out
     out["c1"], out["c2"] = [], []
@@ -640,6 +653,7 @@ def measured(res):
         "C4": {r["name"]: {"repeats": r["c4"]["repeats"],
                            "longest_wait_for_0x471_ms": rng([r["c4"]["wait_ms"]])}
                for r in res if "c4" in r},
+        "C6": SP.figures([r["c6"] for r in res if "c6" in r]),
         "C5": {"x053_frames": {k: sum(c["n53"] for c in v) for k, v in by.items()},
                "x053_share_in_mode_3": {k: rng([c["mode3"] for c in v]) for k, v in by.items()},
                "frames_with_the_fuse_out": {r["name"]: r["count"] for r in res if r["fuse_out"]}},
@@ -864,6 +878,9 @@ def main(argv=None):
     gives_up = report_c3(res, ref["vcm"], rep)
     report_c4(res, rep)
     holds = report_c5(res, rep) and gives_up
+    c6 = [r for r in res if "c6" in r]
+    holds = SP.report([r["c6"] for r in c6], {m: [r["c6_mutants"][m] for r in c6]
+                                              for m in SP.MUTANTS}, rep) and holds
     ok = holds and not differs and not rep.missed
     print("\nRESULT: gene and VCM command checks: figures %s, findings %s%s" % (
         "differ" if differs else "as pinned", "hold" if holds else "DO NOT HOLD",

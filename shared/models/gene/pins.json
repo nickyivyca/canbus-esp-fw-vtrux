@@ -33,7 +33,8 @@
     "C1",
     "C2",
     "C4",
-    "C5"
+    "C5",
+    "C6"
    ]
   },
   "truck_passive2": {
@@ -47,7 +48,8 @@
     "C1",
     "C2",
     "C4",
-    "C5"
+    "C5",
+    "C6"
    ]
   },
   "truck_real3": {
@@ -61,7 +63,8 @@
     "C1",
     "C2",
     "C4",
-    "C5"
+    "C5",
+    "C6"
    ]
   },
   "witness_20261213T202219": {
@@ -75,7 +78,8 @@
     "C1",
     "C2",
     "C4",
-    "C5"
+    "C5",
+    "C6"
    ]
   },
   "witness_20261215T223610": {
@@ -89,9 +93,21 @@
     "C1",
     "C2",
     "C4",
-    "C5"
+    "C5",
+    "C6"
+   ]
+  },
+  "vtruxgeneratoroverheattest": {
+   "files": [
+    [
+     "vtruxgeneratoroverheattest.log",
+     "6a5edc81702643ac00fd359c121100f642a91f9f6069058316ce53ea90e01718"
+    ]
+   ],
+   "for": [
+    "C6"
    ]
   }
  },
- "reference_sha256": "5700aa7c0b564d7e4301f2b5e44a2dcc73c060e09735bedc04f8f7acf623a920"
+ "reference_sha256": "3ab14f4b4afffb93f3fe2bf7e9a96d992b4c862b83ee727b1d3c932c67cadbd9"
 }
