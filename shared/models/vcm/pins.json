@@ -33,6 +33,83 @@
     "C3"
    ]
   },
+  "vtrux_20260414_155941_T0": {
+   "files": [
+    [
+     "vtrux_20260414_155941_T0.log",
+     "d79aea8ddfd904b00e004a707de05206553b8529cfc75b54c7b7d290cf156a43"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "vtrux_20260724_162517_T1": {
+   "files": [
+    [
+     "vtrux_20260724_162517_T1.log",
+     "6ae78550c2ddf0cfc4dfa42b64e51d46fcc46b267c992914a6ff21d028f73ff6"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "vtrux_20260724_172621_T27": {
+   "files": [
+    [
+     "vtrux_20260724_172621_T27.log",
+     "dcca267a584240bab365ff5e7d4b90db5ddb05284da071ca2a7c69e534f7fcf3"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "vtrux_20260726_124205_T12": {
+   "files": [
+    [
+     "vtrux_20260726_124205_T12.log",
+     "9181215137e317a03c5f25b7dd29d6357bca609556e7ccc0e0dc47b2f4c27a6c"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "vtrux_20261028_191955_T0": {
+   "files": [
+    [
+     "vtrux_20261028_191955_T0.log",
+     "200d1887f2a2a2a92ea0f62c8b7bc9f12ca33f1166d7de6e2883cc22a7b3476c"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "vtrux_20261028_234840_T109": {
+   "files": [
+    [
+     "vtrux_20261028_234840_T109.log",
+     "2c13fd2275caf22ff43b0906c7b9c428a64921b24284a6f0144cc95da149d8f3"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "vtruxgeneratoroverheattest": {
+   "files": [
+    [
+     "vtruxgeneratoroverheattest.log",
+     "6a5edc81702643ac00fd359c121100f642a91f9f6069058316ce53ea90e01718"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
   "witness_20261213T202219": {
    "files": [
     [
@@ -56,5 +133,5 @@
    ]
   }
  },
- "reference_sha256": "0ede0227d0b0e8e0b7c5c1985fe3a5dfcb2c55e7bcf6618e709e712aa1b30631"
+ "reference_sha256": "3732f3147ae85d4cc92b9f876f90289e414caa330807cb135b50f1e60121ba1f"
 }

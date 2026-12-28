@@ -106,6 +106,7 @@
     "053": 0,
     "054": 0,
     "471": 0,
+    "5A0": 220,
     "617": 88,
     "644": 2205
    },
@@ -114,6 +115,7 @@
     "053": 0,
     "054": 0,
     "471": 0,
+    "5A0": 220,
     "617": 88,
     "644": 2204
    }
@@ -137,5 +139,32 @@
     1.0
    ]
   }
+ },
+ "C6": {
+  "ecm": {
+   "from_to_rpm": [
+    538,
+    1585
+   ],
+   "rpm_a_count": 0.999987,
+   "rpm_at_0x7FFF": 0.644,
+   "rpm_at_0x7FFF_with_1_a_count": 0.634
+  },
+  "flat_windows": 153,
+  "position": {
+   "from_to_rpm": [
+    303,
+    4508
+   ],
+   "rpm_a_count": 0.999837,
+   "rpm_at_0x7FFF": 1.127,
+   "rpm_at_0x7FFF_with_1_a_count": 0.924
+  },
+  "read_while_still_rpm": [
+   0.0,
+   0.0
+  ],
+  "still_windows": 419,
+  "turning_windows": 722
  }
 }

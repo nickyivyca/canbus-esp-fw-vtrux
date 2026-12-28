@@ -6,7 +6,8 @@ The evap flag moved from the charge-interposer's vehicle_sim.py (charge-interpos
 file is the charge-interposer spec, and the artifacts it names are in reverse-it.
 """
 
-from vtrux_models.interface import Cadence, Model
+from vtrux_models.interface import Cadence, Model, Signal
+from vtrux_models.vcm.gen_command import SPEED_ID
 
 EVAP_ID = 0x649
 EVAP_PERIOD_S = 0.050            # ~20 Hz
@@ -20,11 +21,13 @@ class VCM(Model):
     unresolved in charge mode); the counter stays 0. It sends from the
     moment it is made.
 
-    gen_command: a GenCommand, which sends 0x051, 0x644 and
-    0x617, or None (the default)."""
+    gen_command: a GenCommand, which sends 0x051, 0x644 and 0x617 and reads
+    the generator's speed, 0x054, or None (the default)."""
 
     NAME = "vcm"
     PORTS = ("pt",)
+    OUTPUTS = {"failed_starts": Signal("", "the engine starts that failed in "
+                                           "this wake; 0 without gen_command")}
 
     def __init__(self, clock, evap=False, gen_command=None):
         super().__init__(clock)
@@ -36,6 +39,14 @@ class VCM(Model):
 
     def evap_frame(self):
         return bytes((0, 0, 0, 0, 0x80 if self.evap else 0, 0, 0, 0))
+
+    @property
+    def failed_starts(self):
+        return self.gen_command.failed_starts if self.gen_command else 0
+
+    def on_frame(self, port, frame):
+        if self.gen_command is not None and frame.arb_id == SPEED_ID:
+            self.gen_command.hear(frame.data)
 
     def _on_emit(self, t):
         if self.gen_command is not None:
