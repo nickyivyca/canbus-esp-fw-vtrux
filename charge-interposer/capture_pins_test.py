@@ -193,10 +193,11 @@ def base_name_cases():
           "a base name with two sha256s is caught")
     same = [("one", {"big-logs/x.log": h}), ("two", {"big-logs/x.log": h})]
     check(CP.base_name_clashes(same) == [],
-          "the same capture pinned twice (regress and fidelity) is no clash")
-    check(any("regress partstruck" == w for w, _m in real)
-          and any(w == "fidelity" for w, _m in real),
-          "raw_capture_pins covers the regress cases and the fidelity raws")
+          "the same capture pinned twice (two regress cases) is no clash")
+    check(sorted(w for w, _m in real)
+          == sorted("regress " + c for c in CP.REGRESS_PINS),
+          "raw_capture_pins covers every regress case, and only them (the "
+          "fidelity raws are shared/models' pins from 2026-12-28)")
 
 
 def main():

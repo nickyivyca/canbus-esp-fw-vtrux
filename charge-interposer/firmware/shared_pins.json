@@ -43,5 +43,10 @@
     "tag": "2026.12.05",
     "commit": "7b5a75d3a80b64cc32c04128f45e37668fb1f8d8",
     "digest": "d5e53cc14310e1e5f7cad9c77715acc549971e168b068931ba80a228010c5b3b"
+  },
+  "shared/models": {
+    "tag": "2026.12.28.3",
+    "commit": "32402d7b76e48d4524fafbb0e9e849fe7546068d",
+    "digest": "c15030359dca4c2dbaec565ab27dca7be98bb5554d88d2532bbe63eb8aeaedf3"
   }
 }

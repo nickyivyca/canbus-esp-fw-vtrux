@@ -47,6 +47,11 @@ executable and, off Windows, a symbolic link to a file.
      and refused from elsewhere, from a checkout at another commit, or from
      another folder of a pinned checkout; a failing pin is refused before
      sys.path changes.
+ 10. use_models() (2026-12-28), each in a fresh interpreter: vtrux_models
+     loads from the checked shared/models' python/ folder, first on
+     sys.path, once; one imported earlier from that folder is kept, and one
+     from elsewhere is refused; a failing pin is refused before sys.path
+     changes.
   5. entry(): gives the values folder() then accepts; a checkout whose HEAD
      is not the tag is refused.
   6. main(): check/where exit 0 on the pin, 1 refused, 2 on a bad call.
@@ -180,7 +185,10 @@ def fixture(base):
                 # the WiCAN jammer's bench checks (2026-12-07)
                 "shared/wican_test_images/jammer/bench/j.py": "J = 1\n",
                 "shared/test_image_tools/flash_row.py": "F = 1\n",
-                "shared/x2_test_images/witness/w.py": "W = 1\n"})
+                "shared/x2_test_images/witness/w.py": "W = 1\n",
+                # the models (2026-12-28)
+                "shared/models/python/vtrux_models/__init__.py": "MARK = 'T1'\n",
+                "shared/models/pack/pack.py": "P = 1\n"})
     if UNIX:
         os.symlink("tests/test_x.py", os.path.join(src, "shared", "bench", "link.py"))
     git(src, "add", "-A")
@@ -555,6 +563,37 @@ def checks():
               r.stdout.split() == ["REFUSED", "True"], r.stdout + r.stderr[-400:])
         set_pins(fx, good)
 
+        # 10. use_models(), in fresh interpreters (2026-12-28)
+        models_py = os.path.join(co1, "shared", "models", "python")
+        r = child(fx, "d = P.use_models(); d2 = P.use_models()\n"
+                      "import vtrux_models\n"
+                      "print(vtrux_models.MARK, sys.path[0] == d, sys.path.count(d), "
+                      "P._same(d, %r))\n" % models_py)
+        check("10 vtrux_models loads from the checked folder's python/, first, once",
+              r.returncode == 0 and r.stdout.split() == ["T1", "True", "1", "True"],
+              r.stdout + r.stderr[-400:])
+        write(other, {"vtrux_models/__init__.py": "MARK = 'other'\n"})
+        r = child(fx, "sys.path.insert(0, %r); import vtrux_models\n"
+                      "try:\n    P.use_models()\n    print('NOT REFUSED')\n"
+                      "except P.SharedPinError as e:\n    print('REFUSED', e)\n" % other)
+        check("10 a vtrux_models imported from elsewhere is refused",
+              r.stdout.startswith("REFUSED") and "already imported" in r.stdout,
+              r.stdout + r.stderr[-400:])
+        r = child(fx, "sys.path.insert(0, %r); import vtrux_models\n"
+                      "d = P.use_models()\nprint(vtrux_models.MARK, sys.path.count(d))\n"
+                      % models_py)
+        check("10 a vtrux_models imported earlier from the pinned folder is kept",
+              r.returncode == 0 and r.stdout.split() == ["T1", "1"],
+              r.stdout + r.stderr[-400:])
+        models_pin = good.get("shared/models") or {"tag": "T1", "commit": fx["a"]}
+        set_pins(fx, dict(good, **{"shared/models": dict(models_pin, digest="1" * 64)}))
+        r = child(fx, "before = list(sys.path)\n"
+                      "try:\n    P.use_models()\n    print('NOT REFUSED')\n"
+                      "except P.SharedPinError:\n    print('REFUSED', sys.path == before)\n")
+        check("10 a failing models pin is refused before sys.path changes",
+              r.stdout.split() == ["REFUSED", "True"], r.stdout + r.stderr[-400:])
+        set_pins(fx, good)
+
         # 5. entry()
         try:
             got = {n: P.entry("T1", n, fx["start"]) for n in P.OURS}
@@ -742,8 +781,20 @@ WJAM_PINS = ("shared/wican_test_images", "shared/test_image_tools",
 MUTANTS = [
     ("the jammer's pins not the harness's",
      '        "shared/wican_test_images", "shared/test_image_tools",\n'
-     '        "shared/x2_test_images")',
-     ")"),
+     '        "shared/x2_test_images",\n',
+     ""),
+    # the models (2026-12-28)
+    ("shared/models not a component this harness pins",
+     '        "shared/models")', ")"),
+    ("an earlier vtrux_models from another folder kept",
+     "        if where is None or not _same(where, d):", "        if where is None:"),
+    ("the models' python/ folder appended, not first",
+     "    if not any(_same(p, d) for p in sys.path if p):\n        sys.path.insert(0, d)\n"
+     "    return d\n\n\ndef entry(",
+     "    if not any(_same(p, d) for p in sys.path if p):\n        sys.path.append(d)\n"
+     "    return d\n\n\ndef entry("),
+    ("the component's folder on sys.path, not its python/",
+     'MODELS_PY = "python"', 'MODELS_PY = ""'),
     ("no worktree check of the tag's commit",
      "    if tagged != pin[\"commit\"]:\n        raise SharedPinError(\"the tag %s marks",
      "    if False:\n        raise SharedPinError(\"the tag %s marks"),
@@ -824,10 +875,17 @@ MUTANTS = [
      "            d = where\n"),
     ("an earlier pinned vtrux_bench made to need the sibling",
      "    if mod is None:\n        d = folder(", "    if True:\n        d = folder("),
-    ("the folder appended, not first", "        sys.path.insert(0, d)", "        sys.path.append(d)"),
+    ("the folder appended, not first",
+     "        sys.path.insert(0, d)\n    return d\n\n\ndef use_models(",
+     "        sys.path.append(d)\n    return d\n\n\ndef use_models("),
     ("the folder added every call",
-     "    if not any(_same(p, d) for p in sys.path if p):\n        sys.path.insert(0, d)",
-     "    sys.path.insert(0, d)"),
+     "    if not any(_same(p, d) for p in sys.path if p):\n        sys.path.insert(0, d)\n"
+     "    return d\n\n\ndef use_models(",
+     "    sys.path.insert(0, d)\n    return d\n\n\ndef use_models("),
+    ("the models' folder added every call",
+     "    if not any(_same(p, d) for p in sys.path if p):\n        sys.path.insert(0, d)\n"
+     "    return d\n\n\ndef entry(",
+     "    sys.path.insert(0, d)\n    return d\n\n\ndef entry("),
     ("the checkout beside the worktree's parent",
      "os.path.join(top, os.pardir, \"shared-\" + tag)",
      "os.path.join(top, os.pardir, os.pardir, \"shared-\" + tag)"),

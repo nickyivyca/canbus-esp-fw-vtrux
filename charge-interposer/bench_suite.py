@@ -172,8 +172,9 @@ def product_files(root):
     for the runner's product digest (user 2026-10-20). The split is the
     component table's (reviewer, 2026-10-20): machine.py, plus the IDF
     project's inputs (PRODUCT_MAIN, PRODUCT_ROOT_FILES; .md files are
-    notes, not inputs). Everything else -- the sims, run_scenario, pack.py,
-    protocol.py, bus.py, replay.py, regress.py, tests -- is harness."""
+    notes, not inputs). Everything else -- the sims, run_scenario,
+    protocol.py, bus.py, replay.py, regress.py, tests -- is harness, and the
+    models are shared/models' (from 2026-12-28)."""
     fw = os.path.join(root, "charge-interposer", "firmware")
     out = []
     for dirpath, dirs, files in os.walk(os.path.join(fw, PRODUCT_MAIN)):
@@ -229,15 +230,13 @@ B1_SCENARIOS = ["b1-no-transient", "b1-normal-transient", "b1-long-transient",
 B1_ON_BOARD = ["b1-transient-accepted", "b1-transient-overridden"]
 SIM_SCENARIOS = BOARD_SCENARIOS + NOT_ON_BOARD + B1_SCENARIOS
 BOARD_SCENARIOS = BOARD_SCENARIOS + B1_ON_BOARD
-# Spec 12 "9.1", simulator fidelity (the reviewer's design acceptance,
-# 2026-12-08, step (2)): group m-fidelity, one check per behaviour, the
-# models stepped in one process on a virtual clock (sim_fidelity_check.py,
-# no bus, no wall clock), and fid-reference, which re-extracts the pinned
-# captures and compares with sim_fidelity_ref.json.
-FID_CHECKS = [("fid-startup-transient", "B1"), ("fid-stale-soc", "B2a"),
-              ("fid-bms-reset", "B2b"), ("fid-hold-dither", "B3")]
-# fid-charger-retry (B4) went on 2026-12-08: every retry in the captures is
-# from the old charger, replaced 2026-05-03 (the user's Q3 ruling).
+# Spec 12 "9.1", simulator fidelity: group m-fidelity (from 2026-12-08) and
+# the harness suite's sim_fidelity_test.py and sim_fidelity_mutations.py went
+# on 2026-12-28. The models and their fidelity checks moved to
+# shared/models, the modeler's (the charge-interposer reviewer's batch,
+# "Models move to shared/models/"); each model's doc holds its checks'
+# results by the model's commit, and the sims run the pinned tag
+# (firmware/shared_pins.json). The P3a gate, FH, stays in run_scenario.py.
 
 # Python tests in charge-interposer/ that run on madhouse (no pyserial).
 # Tests of the product's logic (emulated suite):
@@ -257,11 +256,6 @@ HARNESS_PY_TESTS = [
     "kvaser_link_test.py", "bus_alloc_test.py",
     # 2026-11-21, after run 69d8: undefined and rebound names
     "harness_names_test.py",
-    # 2026-12-08, spec 12 "9.1": the simulator fidelity measures and the
-    # extractor's pins (the reviewer's design acceptance, step (1))
-    "sim_fidelity_test.py",
-    # step (4): each simulator mutant must FAIL its m-fidelity check
-    "sim_fidelity_mutations.py",
     # spec 3, the b1- scenarios' judges (the user's Q4 ruling, 2026-12-08)
     "b1_scenarios_test.py",
 ]
@@ -276,8 +270,6 @@ HARNESS_PY_CANFAILS = [
     "harness_names_test.py",
     # 2026-11-23, after run e599: a new boot starts the state changes afresh
     "diag_cadence_test.py",
-    # 2026-12-08, spec 12 "9.1" (step (1))
-    "sim_fidelity_test.py",
     # 2026-12-08, spec 3's b1- scenarios
     "b1_scenarios_test.py",
     # 2026-12-17, the captures' move to CANLogs: regress.case_files (the
@@ -548,8 +540,8 @@ RETIRED_2A = (
     "build_check / digest_recheck_check family went with Part B "
     "(reviewer 2026-11-03, Q3); the IDF builds are 2a acceptance (h)")
 
-# Spec 12 9.1 step (3): the models are in and the four fid- checks pass on
-# them, so none is a KNOWN-FAIL.
+# No emulated KNOWN-FAIL. (Spec 12 9.1 step (3)'s four fid- checks passed
+# from 2026-12-08 until group m-fidelity went to shared/models, 2026-12-28.)
 EMULATED_KNOWN_FAILS = []
 # l2.bridge-ok-veh-failed's KNOWN-FAIL went on 2026-12-05 (tester, item C of
 # the charge-interposer reviewer's batch of 2026-12-04): spec 8.2 since the
@@ -1340,17 +1332,11 @@ def emulated(settings):
               cls="wallclock", timeout_s=4 * 3600, judge=scenario_judge,
               bus=list(SIM_BUS))
         for s in SIM_SCENARIOS])
-    # spec 12 9.1: emulated time, so build class; before the wall-clock sims
-    m_fidelity = b.mgroup("m-fidelity", [
-        b.mpy(cid, ["sim_fidelity_check.py", beh], cls="build", timeout_s=1800)
-        for cid, beh in FID_CHECKS] + [
-        b.mpy("fid-reference", ["sim_fidelity_ref.py", "--check"],
-              cls="build", timeout_s=7200)])
     l_emulated = Group("l-emulated", checks=[
         b.lpy(cid, argv, timeout_s=3600) for cid, argv in EMULATED_LOCAL])
     return Suite(
         name="charge-interposer-emulated", role=ROLE,
-        groups=[m_build, m_host, m_fidelity, m_sims, l_emulated],
+        groups=[m_build, m_host, m_sims, l_emulated],
         known_fails=EMULATED_KNOWN_FAILS, code_info=b.code_info(),
         product_files=product_files)
 
