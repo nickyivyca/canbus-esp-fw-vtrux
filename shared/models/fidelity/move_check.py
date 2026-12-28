@@ -26,7 +26,10 @@ The models were changed on purpose after the move, so no session here enters
 what changed:
   - a start at 80 % or more with evap pending (AC, the charge-interposer
     reviewer's ruling, 2026-12-28). "ceiling" and "recommand" started at 83 %
-    and 80.2 % until then, and now reach the ceiling from just below it.
+    and 80.2 % until then, and now reach the ceiling from just below it;
+  - HVIL after a charger's stop (the BMS's delay by shutdownSource, the
+    charge-interposer reviewer's ruling, 2026-12-28). The two "charger-fault"
+    sessions ran to 40 s until then, and now end before the VCU's flow drop.
 
 The order of 0x649 against 0x18EFC000 inside one late pass is not compared:
 the old loop sent them in pairs, and the VCM is a model of its own now.
@@ -335,8 +338,8 @@ SCENARIOS = [
              acts=[(20.0, "charger", unplug)]),
     Scenario("no-standby", 60.0, no_standby=True,
              acts=[(20.0, "charger", unplug), (40.0, "charger", replug)]),
-    Scenario("charger-fault", 40.0, acts=[(20.0, "charger", fault("inverter"))]),
-    Scenario("charger-fault-late-flag", 40.0,
+    Scenario("charger-fault", 20.7, acts=[(20.0, "charger", fault("inverter"))]),
+    Scenario("charger-fault-late-flag", 20.4,
              charger_attrs=dict(fault_flag_lead_s=-0.3, pilot_start_min=3),
              acts=[(20.0, "charger", fault("over_temp"))]),
     Scenario("stop11", 120.0, acts=[(15.0, "charger", stop11)]),
