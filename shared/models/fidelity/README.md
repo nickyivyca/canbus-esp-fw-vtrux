@@ -46,12 +46,13 @@ filter's tests need the real folder, so run `fid-reference` apart (`--only`).
 
 ## Results
 
-**Commit `0f644c20`, 2026-12-28, on madhouse-debian:** the VCM's `0x5A0` (C8), the zero
-of its speed reference (C7) and `Gene`'s zero on `0x054`. Every check of
-`run_checks.py` but `fid-reference` ran, 17 of 17, and each exits 0.
+**Commit `4a01799e`, 2026-12-28, on madhouse-debian:** the VCM's `0x5A0` (C8), the zero
+of its speed reference (C7) and `Gene`'s zero on `0x054`, merged with shared/main
+`1abf0c1f`. Every check of `run_checks.py` but `fid-reference` ran, 18 of 18, and
+each exits 0.
 `fid-reference` did not run: this branch changes no file it uses. The run files
 are in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_0f644c20/`.
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_4a01799e/`.
 The results of `gene_check.py` are in `../gene/gene.md` and `../vcm/vcm.md`.
 Later commits of the branch changed only `.md` files.
 

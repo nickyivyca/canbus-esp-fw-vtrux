@@ -185,12 +185,12 @@ B7 stayed at `0xC8` in all 176 frames.
 
 ## Checks against real data
 
-**C3** of `../fidelity/gene_check.py`, at commit `0f644c20`, 2026-12-28. It gives
+**C3** of `../fidelity/gene_check.py`, at commit `4a01799e`, 2026-12-28. It gives
 the model the truck's own `0x054`, one start request at a time, and compares
 what the model commands with what the truck's VCM commanded. Every figure is
 the pinned one, the finding holds, and the can-fail caught 15 of 15. C7 and C8
 below are from the same run. The run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_0f644c20/`.
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_4a01799e/`.
 
 No request in these captures is left out. No spec says yet how close the model
 must be, so C3 has no verdict.

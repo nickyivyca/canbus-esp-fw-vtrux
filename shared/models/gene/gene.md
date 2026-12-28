@@ -90,10 +90,10 @@ checks below compare it with the truck.
 
 ## Checks against real data
 
-`../fidelity/gene_check.py`, at commit `0f644c20`, 2026-12-28: every figure
+`../fidelity/gene_check.py`, at commit `4a01799e`, 2026-12-28: every figure
 is the pinned one, every finding holds, and its can-fail caught 59 of 59. The
 run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_0f644c20/`.
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_4a01799e/`.
 
 No spec says yet how close the model must be, so C1, C2 and C4 have no
 verdict. C3, C7 and C8 are the VCM's (`../vcm/vcm.md`).
