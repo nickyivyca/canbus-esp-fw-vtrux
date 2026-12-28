@@ -1220,8 +1220,10 @@ no committed trace: `regress.py evap_80pct` (the case name is positional;
 there is no `--case` flag) replays the whole 9,221 s session from plug-in,
 where the pilot timer reads 0, so the core joins the session and overrides
 the ceiling at t=7427.0 s (18,753 frames modified, verified 2026-09-30 --
-it is 18,735 since the plug-out rule landed, see the `evap_80pct` row in
-`../SIMULATOR.md`). Read the two together -- the differential proves the
+it is 18,735 since the spec 6 plug-out rule landed; reverse-it's
+`projects/vtrux/notes/artifacts/evap80_rewrite_delta.py` counts the 18
+rewrites that rule removed, and the tester's `VERIFICATION.md` entries hold
+the results). Read the two together -- the differential proves the
 C++ port matches `machine.py`, and `regress.py` proves the decision is right
 on the truck's own bytes. Decided with the review session 2026-09-30.
 
