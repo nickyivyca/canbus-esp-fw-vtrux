@@ -16,8 +16,8 @@ the rules by which it may take that command.
   - `counter` and `last` act at the control tick.
 - **Its torque:** a first-order lag of 20 ms towards the command it took. Its
   control tick is 10 ms.
-- **A what-if fault** (`latch_on_dup`, off by default): a repeated counter
-  latches a fault. The torque goes to 0 and `0x471` stops for good.
+- **A what-if fault** (`latch_on_dup`, off by default): a frame with the same
+  counter as the frame before it on the bus latches a fault. The torque goes to 0 and `0x471` stops for good.
 - **The frames:** `0x471` torque and `0x054` speed each tick, and `0x053` each
   tenth tick.
 - **The engine, as a placeholder.** Torque above 150 counts for 0.30 s puts the
@@ -82,3 +82,7 @@ The run files are in reverse-it, in
   no longer sets a VCM fault flag, `0x617` B7 `0xCA`: with the inverter's fuse
   out, the truck's VCM kept it at `0xC8`. `0x053` stays here: it is absent when
   the fuse is out, with `0x471` and `0x054`.
+- **D4:** with the `counter` receiver, the latch also fired after one skipped
+  counter and no repeat. The receiver compared each frame with the last one it
+  took, and 15 frames later the count came round to that value. The latch now
+  compares each frame with the one before it on the bus.

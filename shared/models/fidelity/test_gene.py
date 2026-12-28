@@ -90,6 +90,22 @@ def t_status():
             and set(b7) == {0xC8} and g.latched and ids == {0x054, 0x053})
 
 
+def latches(counters, receiver="counter"):
+    c = Clock()
+    g = Gene(c, receiver, latch_on_dup=True)
+    for k in counters:
+        g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(0, k)))
+    return g.latched
+
+
+def t_latch():
+    """A repeated counter latches; a skipped one does not, with any
+    receiver."""
+    skip = [k for k in range(200) if k != 50]
+    return all(latches([1, 2, 3, 3], r) and not latches(skip, r)
+               for r in ("counter", "last", "per_frame"))
+
+
 def t_receiver_name():
     """An unknown receiver is refused."""
     try:
@@ -154,6 +170,11 @@ def _burst(self, t):
     return [(0x051, cmd(0, self.counter))]
 
 
+def _old_latch(self, port, frame, _on=Gene.on_frame):
+    self.seen_counter = self.last_counter
+    _on(self, port, frame)
+
+
 def _lag_at_tick(self, t, _lag=Gene._lag):
     if t == self.clock.now():
         _lag(self, t)
@@ -171,6 +192,7 @@ MUTANTS = [
     ("next_due without the command", _attr(VCM, "next_due", lambda self: self._slots.next_t), "t_next_due"),
     ("0x644 without the crank state", _attr(GC, "CRANKING", 0xF0), "t_status"),
     ("a VCM fault", _attr(GC, "NO_FAULT", 0xCA), "t_status"),
+    ("the latch against the last frame taken", _attr(Gene, "on_frame", _old_latch), "t_latch"),
     ("per_frame acts at the tick only", _attr(G.Gene, "_lag", _lag_at_tick), "t_receivers"),
     ("every frame taken", _attr(Gene, "on_frame", _any), "t_other_frames"),
 ]

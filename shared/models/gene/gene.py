@@ -46,7 +46,8 @@ class Gene(Model):
             raise ValueError("receiver %r" % (receiver,))
         self.receiver = receiver
         self.latch_on_dup = latch_on_dup
-        self.last_counter = None
+        self.last_counter = None         # of the last frame taken
+        self.seen_counter = None         # of the last frame on the bus
         self.accepted = 0
         self.mailbox = 0
         self.torque = 0
@@ -65,14 +66,14 @@ class Gene(Model):
             return
         c = d[5] & 0x0F
         tq = ((d[2] << 8) | d[1]) - 32768
-        if self.last_counter is not None:
-            step = (c - self.last_counter) % 16
-            if step == 0 and self.latch_on_dup:
-                self.latched = True
-                self.torque = 0
-                return
-            if self.receiver == "counter" and step != 1:
-                return
+        repeat, self.seen_counter = c == self.seen_counter, c
+        if repeat and self.latch_on_dup:
+            self.latched = True
+            self.torque = 0
+            return
+        if (self.receiver == "counter" and self.last_counter is not None
+                and (c - self.last_counter) % 16 != 1):
+            return
         self.last_counter = c
         self.accepted += 1
         if self.receiver == "per_frame":
