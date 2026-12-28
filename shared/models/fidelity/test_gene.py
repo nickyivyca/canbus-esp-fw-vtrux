@@ -150,6 +150,32 @@ def t_receivers():
             and min(f) > 900)
 
 
+def mode_of(receiver, vcm_b0, answer_b0=None):
+    """The modes on 0x053 while the VCM commands torque with vcm_b0, answered
+    1 ms later or not. The engine is off all the time."""
+    c = Clock()
+    g = Gene(c, receiver)
+    out = set()
+    for k in range(200):
+        g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(100, k, vcm_b0)))
+        if answer_b0 is not None:
+            g.ports["pt"].deliver(Frame(c.now() + 0.001, 0x051, cmd(0, k + 1, answer_b0)))
+        c.advance(0.010)
+        g.step()
+        g.emit()
+        out |= {f.data[0] >> 4 & 7 for f in g.ports["pt"].drain() if f.arb_id == 0x053 and k > 20}
+    return out, g.rpm
+
+
+def t_mode():
+    """0x053 follows the B0 of the frame that was taken, not the engine: the
+    VCM's with no answers, the answer's with them, for each receiver."""
+    return all(mode_of(r, 0x0B) == ({3}, -1) and mode_of(r, 0x08) == ({0}, -1)
+               and mode_of(r, 0x0B, 0x08) == ({0}, -1)
+               and mode_of(r, 0x0B, 0x0B) == ({3}, -1)
+               for r in ("counter", "last", "per_frame"))
+
+
 def _attr(obj, name, value):
     def do():
         was = getattr(obj, name)
@@ -184,7 +210,13 @@ def _any(self, port, frame):
     self.accepted += 1
 
 
+def _mode_of_engine(self):
+    return G.MODE_ON if self.rpm >= 0 else G.MODE_OFF
+
+
 MUTANTS = [
+    ("0x053 follows the engine", _attr(Gene, "mode", _mode_of_engine), "t_mode"),
+    ("0x053 of an unknown state", _attr(G, "STATE_ON", 0x08), "t_mode"),
     ("the generator command on by default", _attr(VCM, "__init__", _always_on), "t_default_off"),
     ("the period", _attr(GC, "PERIOD_S", 0.0101), "t_grid"),
     ("no shortest gap", _attr(GC, "MIN_GAP_S", 1e-9), "t_no_burst"),
