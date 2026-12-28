@@ -6,7 +6,7 @@ its own sections below.
 | Behaviour | Frames | Switch | Default | Used by |
 |---|---|---|---|---|
 | The evap flag | `0x649` | `evap` sets the flag; the frame is always sent | flag 0 | charge-interposer |
-| The generator command | `0x051`, `0x644`, `0x617` | `gen_command` | None: off, nothing sent | gen-inhibit |
+| The generator command | `0x051`, `0x644`, `0x617`, `0x5A0` | `gen_command` | None: off, nothing sent | gen-inhibit |
 
 - **Port** `pt`: sends the frames above. With `gen_command` it reads `0x054`,
   the generator's speed. Without it, it reads nothing.
@@ -78,21 +78,23 @@ fails, because the VCM never sees the shaft turn.
   has caught, or until B0 goes back to `0x08` after a failed start. Otherwise
   it is `0xF0`.
 - `0x617` with each tenth `0x051`: B7 is always `0xC8`, no fault.
+- `0x5A0` with each tenth `0x051`: B5 is the count of failed starts (section
+  "The count of failed starts").
 
 ## The request
 
-| Stage | Torque, counts | Speed reference | B0 | It ends |
+| Stage | Torque, counts | Speed reference, rpm | B0 | It ends |
 |---|---|---|---|---|
-| `s1` | 280 to 328 | 799 | `0x0B` | after 0.65 to 0.87 s |
-| `p1` | the peak, 1600 to 1842 | 799 | `0x0B` | at 200 rpm, or after 0.50 s |
-| `d1` | 64 to 177 | 799 | `0x0B` | after 0.10 to 0.17 s |
-| `p2` | the peak | 799 | `0x0B` | at 500 rpm, or after 0.50 s |
-| `d2` | 144 to 395 | 1199 | `0x0B` | at 900 rpm: caught. At time T: failed |
-| `held`, after a failed start | 0 | 99 | `0x0B` | after T more |
-| `back` | -200 | -1 | `0x08` | after 0.03 s |
-| `idle` | 0 | -1 | `0x08` | 5.01 s after B0 went to `0x08`: the next request |
-| `run`, after a catch | 0, then down to -275 | 999 | `0x0B` | at `stop_at` |
-| `stop` | -240 | 99 | `0x0B` | after 0.50 s |
+| `s1` | 280 to 328 | 800 | `0x0B` | after 0.65 to 0.87 s |
+| `p1` | the peak, 1600 to 1842 | 800 | `0x0B` | at 200 rpm, or after 0.50 s |
+| `d1` | 64 to 177 | 800 | `0x0B` | after 0.10 to 0.17 s |
+| `p2` | the peak | 800 | `0x0B` | at 500 rpm, or after 0.50 s |
+| `d2` | 144 to 395 | 1200 | `0x0B` | at 900 rpm: caught. At time T: failed |
+| `held`, after a failed start | 0 | 100 | `0x0B` | after T more |
+| `back` | -200 | 0 | `0x08` | after 0.03 s |
+| `idle` | 0 | 0 | `0x08` | 5.01 s after B0 went to `0x08`: the next request |
+| `run`, after a catch | 0, then down to -275 | 1000 | `0x0B` | at `stop_at` |
+| `stop` | -240 | 100 | `0x0B` | after 0.50 s |
 
 - **T** is the request's length when nothing turns: `s1` + `d1` + 1.5 s, 2.25
   to 2.54 s. It counts from the request's start.
@@ -105,7 +107,31 @@ fails, because the VCM never sees the shaft turn.
 - **After a catch** the torque stays 0 for 0.10 s, falls by 970 counts a second
   to -275 and stays there. From 5 s after the catch it is `load`.
 - A speed reference comes one frame after its stage, as on the truck.
-- The references are the raw value less `0x8000`, as the DBC has them.
+- The references are in rpm: the raw value less `0x7FFF` (C7). The torque in the
+  same frame has its zero at `0x8000`.
+
+## The count of failed starts
+
+`0x5A0`, DLC 8, every 100 ms, from the moment the model is made. The gen-inhibit
+spec uses B5 in these places:
+- **6.6:** the inhibit is released at a B5 of 90 or more.
+- **7, gate condition 11:** the inhibit does not go live without a fresh
+  `0x5A0`, or with B5 at 90 or more.
+- **7, trip 5:** a live inhibit ends when `0x5A0` is lost for 1.0 s.
+
+| Stage | B0 | B1 | B2 | B5 |
+|---|---|---|---|---|
+| `idle`, `back` | `0x02` | 0 | 0 | the count; it goes up by 1 as `back` begins |
+| `s1`, `p1`, `d1`, `p2` | `0x02` | 0 | 1 | the count |
+| `d2` | `0x06` | 0 | 2 | the count |
+| `held` | `0x02` | 1 | 4 | the count, not yet up |
+| `run` | `0x06` | 0 | 3; 5 from 5 s after the catch | the count |
+| `stop` | `0x00` | 0 | 4 | the count |
+| `idle` after `stop_at` | `0x00` | 0 | 0 | the count |
+
+B3 is `0x00` and B4 `0x03`. B6 and B7 are 0, as in all 2.0 million frames of the
+archive. What B0 to B4 mean is not settled, and the DBC has no entry for this
+frame. To test near a count, use `failed_starts`.
 
 ## Parameters
 
@@ -115,7 +141,7 @@ fails, because the VCM never sees the shaft turn.
 | `start_at` | 12.0 s | when the first request starts |
 | `stop_at` | None | from then on the VCM asks no more, and stops an engine that runs. None: never |
 | `peak` | 1736 | the peak, 1600 to 1842 counts; it sets the other levels. Another value is refused |
-| `load` | (-1200, 1499) | torque and speed reference from 5 s after a catch |
+| `load` | (-1200, 1500) | torque and speed reference from 5 s after a catch |
 | `failed_starts` | 0 | the count at the start, to test near the give-up |
 
 `gen_seconds` is gone. `stop_at` replaces it.
@@ -130,7 +156,9 @@ fails, because the VCM never sees the shaft turn.
 | An engine that stalls after a catch is not noticed. The truck starts it again, and counts it as a failed start. | A test sees a generator loaded at standstill. |
 | In 6 requests of the archive `s1` was longer than its level says, by up to 0.3 s. What makes it longer is not known. | The model's retry spacing is a little too regular. |
 | `stop_at` during a request lets that request end first. What the truck does then was not measured. The `stop` stage rests on three stops, and on one of them the truck skipped it. | The stop's shape is approximate. |
-| `0x5A0` is not sent. On the truck its B5 carries the count of failed starts. | A harness must send it, for example from `failed_starts`. |
+| `0x5A0` B0 bit 1 is always 1 before `stop_at`. On the truck it is 0 in some sessions, in the requests of 2026-09-06 too. B3 and B4 do not change; on the truck a `0x03` moves between them at times. | A product that reads these bytes sees one case only. |
+| `0x5A0` B2 is 3 and then 5 while the engine runs. On the truck it goes from 3 to 10 and back as the load changes, and leaves 3 from 2.0 s after the catch. | B2 says nothing about the load here. |
+| `0x5A0` comes at the time of a `0x051`. On the truck it comes 0.4 to 3.7 ms after one, and its gaps run from 96 to 116 ms. | A product's 1.0 s window on `0x5A0` is tested with less spread. |
 | `0x617` is sent at 10 Hz. The truck sends it at 4 Hz, and its B7 also reads `0xC9` at times, a state whose meaning is not known. | A product's timeout on `0x617` is tested less hard than on the truck. |
 | The frames are on an exact 10 ms grid while the harness is on time. The truck's gaps run from 3.97 to 18.7 ms. | A product that must answer before the next frame gets more time than the shortest truck gap gives. |
 
@@ -157,12 +185,12 @@ B7 stayed at `0xC8` in all 176 frames.
 
 ## Checks against real data
 
-**C3** of `../fidelity/gene_check.py`, at commit `3c90d669`, 2026-12-28. It gives
+**C3** of `../fidelity/gene_check.py`, at commit `0f644c20`, 2026-12-28. It gives
 the model the truck's own `0x054`, one start request at a time, and compares
 what the model commands with what the truck's VCM commanded. Every figure is
-the pinned one, the finding holds, and the can-fail caught 15 of 15. The run
-file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_3c90d669/`.
+the pinned one, the finding holds, and the can-fail caught 15 of 15. C7 and C8
+below are from the same run. The run file is `gene.txt` in reverse-it, in
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_0f644c20/`.
 
 No request in these captures is left out. No spec says yet how close the model
 must be, so C3 has no verdict.
@@ -186,9 +214,54 @@ Outside the pinned captures, the model ended 139 of 139 other free requests of
 the archive as the truck did. That is not a committed check, and the speed
 limits were measured on the same archive. (`request_corpus.py`, `.txt`.)
 
+### C7: the zero of the speed reference, `0x051` B3-B4
+
+The DBC gives it an offset of -32768, a zero of `0x8000`. C7 tests each zero from
+`0x7FF0` to `0x800F` on the values that the VCM holds for 0.3 s or more. The
+VCM sets a few values again and again, and set values are round numbers.
+
+| Share of the held values, with B0 `0x0B`, that are multiples of 100 rpm | Pinned captures (C7) | Every third archived capture |
+|---|---|---|
+| times a value was held | 1004 | 1589 (0.5 s or more) |
+| with a zero of `0x7FFF` | 84.3 % | 75.4 % |
+| with a zero of `0x8000` or any other | at most 0.4 % | at most 0.5 % |
+
+- **Finding, and it holds: the zero is `0x7FFF`,** as on `0x054`. The can-fail
+  caught 4 of 4.
+- **The set values** are 100, 600, 800, 1000, 1200, 1500 and 2900 rpm, and 3500
+  in the archive. C7's list also has 2100 and 2400.
+- **With B0 `0x08` the raw value is `0x7FFF`,** which is 0 rpm. With the old zero
+  it read -1.
+- **The speed after a catch does not settle it.** With a reference of 1000 rpm
+  the shaft runs about 280 rpm below it (median of 1569 windows of 5 s). At
+  1500 rpm it runs 9 rpm above it on average, and half of the 111 windows are
+  more than 14 rpm below or 23 above. One count cannot be seen in that.
+- **Not shown:** the zero that the inverter uses to read the reference.
+
+The third column and the speeds are not a committed check. (`ref_051.py`,
+`.txt`, beside the run folders.)
+
+### C8: the count of failed starts, `0x5A0`
+
+C8 compares `0x5A0` in C3's requests: the values that B0 bit 2, B1, B2 and B5
+take, and how long after the change of `0x051` each of them changes.
+
+| Figure | Blocked, 214 | Failed, 5 | Caught, 27 |
+|---|---|---|---|
+| the same values in the same order | 214 | 5 | 27 |
+| B5 goes up by | 1 | 1 | 0 |
+| B5 changes after B0 of `0x051` goes to `0x08` (truck) | 0.001 to 0.095 s | 0.003 to 0.093 s | - |
+| the same (model) | 0.010 to 0.090 s | 0.010 s | - |
+| B2 changes after its stage begins (truck) | 0.001 to 0.098 s | 0.003 to 0.091 s | 0.001 to 0.103 s |
+
+- **Finding, and it holds:** B5 goes up by one in each start that failed, as B0
+  of `0x051` goes back to `0x08`, and in no start that caught.
+- `0x5A0` comes every 100.0 to 100.1 ms (the captures' medians) and has 8 bytes.
+- The can-fail caught 12 of 12.
+
 The tests, `../fidelity/test_gene.py`, run the VCM and `Gene` in closed loop:
 the engine starts at the crank stage, a blocked start is tried again after 9.59
-s, and the give-up. 17 pass, and the can-fail caught 21 of 21.
+s, the give-up and the count. 20 pass, and the can-fail caught 27 of 27.
 
 ## The move into shared/models/
 
