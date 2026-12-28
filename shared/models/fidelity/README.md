@@ -59,9 +59,9 @@ each exits 0. `fid-reference` did not run: this branch changes no file it uses.
 The run files are in reverse-it, in
 `projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_c52e4071/`.
 
-**Commit `62bb8886`, 2026-12-28, on madhouse-debian.** All 19 checks exit 0.
+**Commit `d97e7b79`, 2026-12-28, on madhouse-debian.** All 18 checks exit 0.
 The run files are in reverse-it, in
-`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_62bb8886/`.
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_d97e7b79/`.
 Every commit named in a model's doc has its own folder there,
 `shared_models_<commit>/`. Later commits changed only `.md` files.
 
@@ -69,12 +69,12 @@ The results against real data are in each model's doc. These are the others:
 
 | Check | Result | Run file |
 |---|---|---|
-| The checks B1, B2a, B2b, B3, AC, FH, CP and `gene_check.py`, against the last run | Their outputs are the same, byte for byte, as at `c8006fc4` | `fid-*.txt`, `gene.txt` |
-| The can-fail of the eight checks: `mutations.py` | **PASS.** 37 of 37 changes to the models fail their check, and the 8 unchanged runs pass | `fid-mutations.txt` |
-| `test_fidelity.py`, with its can-fail | **PASS.** 33 tests; 82 of 82 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `gene_check.py` and the checks B1, B2a, B2b, FH, CP and HV, against the last run | Their outputs are the same, byte for byte, as at `1abf0c1f` | `gene.txt`, `fid-*.txt` |
+| The can-fail of the nine checks: `mutations.py` | **PASS.** 49 of 49 changes to the models fail their check, and the 9 unchanged runs pass | `fid-mutations.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 37 tests; 96 of 96 mutants are caught | `fidelity-tests-can-fail.txt` |
 | `test_capture_filter.py`, with its can-fail | **PASS.** 8 tests; 5 of 5 mutants are caught | `capture-filter-can-fail.txt` |
 | `../python/test_interface.py`, with its can-fail | **PASS.** 6 tests; 7 of 7 mutants are caught | `interface.txt`, `interface-can-fail.txt` |
-| `fid-reference` | **PASS.** All 21 pinned captures measured again: 0 figures differ. It read local copies | `fid-reference.txt` |
+| `fid-reference` | **PASS.** All 23 pinned captures measured again: 0 figures differ. It read local copies | `fid-reference.txt` |
 
 ## The move
 
