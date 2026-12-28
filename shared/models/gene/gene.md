@@ -1,0 +1,65 @@
+# The GENE MCU, the generator inverter
+
+`gene.py`, class `Gene`: the inverter as the powertrain bus sees it. It takes
+the VCM's torque command, `0x051`, and answers with torque. `receivers.py`:
+the rules by which it may take that command.
+
+"Spec" is the gen-inhibit spec. Torque is in counts, with `0x8000` as 0.
+
+## What it models
+
+- **How it takes `0x051`** (`receiver`):
+  - `counter`: only a frame whose rolling counter is one up from the last
+    frame taken;
+  - `last` and `per_frame`: every frame.
+- **Its torque:** a first-order lag of 20 ms towards the command it took. Its
+  control tick is 10 ms.
+- **A what-if fault** (`latch_on_dup`, off by default): a repeated counter
+  latches a fault. The torque goes to 0 and `0x471` stops for good.
+- **The frames:** `0x471` torque, `0x054` speed and `0x644` each tick, and
+  `0x053` and `0x617` each tenth tick.
+- **The engine, as a placeholder.** Torque above 150 counts for 0.30 s puts the
+  speed at 800 rpm. It goes when `engine/` exists.
+
+## The receive rules
+
+`receivers.py` holds candidate rules for a harness that scores a strategy
+against each of them on a recorded stream:
+
+| Rule | What it takes |
+|---|---|
+| `PerFrame` | every frame, at once |
+| `LastWins` | the newest frame, on its own control tick |
+| `CounterValidating` | a frame whose counter is one up; with `tolerant`, any but a repeat |
+| `CounterValidatingLastWins` | the same, read on a control tick |
+
+They are not models with ports. A harness feeds them a stream with
+`deliver(t, payload, mine)` and `finish(t_end)`, and reads `timeline`. The
+scorer of the old `models.py` judges the inhibitor, so it stays in
+gen-inhibit.
+
+## Ports, signals and parameters
+
+- **Port** `pt`: reads `0x051`; sends the frames above.
+- **Outputs** `torque` (counts) and `rpm`. It has no inputs.
+- **Parameters** `receiver` (default `counter`) and `latch_on_dup` (default
+  False).
+- **Read by a harness:** `accepted`, the frames taken, and `latched`.
+
+To give the inverter the VCM's frame in the pass that made it, step and emit
+the VCM first, deliver its frames, then step and emit `Gene`.
+
+## Known gaps
+
+| Gap | Direction of the error |
+|---|---|
+| The torque answers with no delay and never goes above the command. | The start of the answer is early, and the peak is low. |
+| A strict receiver that misses one counter takes nothing until the count comes round, up to 15 frames. No data shows what the inverter does. | A missed frame costs about 150 ms of commands here. |
+| B0 of `0x051` is not used. | A product's choice of B0 has no effect. |
+| `0x053` and `0x054` have 2 and 8 bytes, and the truck's have 6 and 5. The other bytes of every frame are 0, the counters included. | A product that checks lengths or counters would see the difference. |
+| No current, voltage, temperature or limits (`0x482`, `0x395`, `0x479`). | They are absent. |
+
+## The move into shared/models/
+
+`../fidelity/gene_move_check.py` runs the old `bench_vehicle.py` and
+`models.py` of gen-inhibit/main 17ad4a56 beside the models.

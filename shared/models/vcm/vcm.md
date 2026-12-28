@@ -1,9 +1,20 @@
 # The VCM
 
-`vcm.py`, class `VCM`: one frame of the VCM, `0x649` VCM_EvapControl, which
-says whether an evap purge is pending.
+`vcm.py`, class `VCM`: two behaviours of the VCM. Each has its own switch and
+its own sections below.
 
-"Spec" is the charge-interposer spec.
+| Behaviour | Frames | Switch | Default | Used by |
+|---|---|---|---|---|
+| The evap flag | `0x649` | `evap` sets the flag; the frame is always sent | flag 0 | charge-interposer |
+| The generator command | `0x051` | `gen_command` | None: off, nothing sent | gen-inhibit |
+
+- **Port** `pt`: sends the frames above. It reads nothing.
+- **Signals:** none.
+
+# The evap flag
+
+`0x649` VCM_EvapControl says whether an evap purge is pending. "Spec" in these
+sections is the charge-interposer spec.
 
 ## What it models
 
@@ -11,11 +22,9 @@ says whether an evap purge is pending.
 - Byte 4 bit 7, `vcm_evap_active`: 1 for the whole session if a purge is
   pending, otherwise 0 (spec 3, 7).
 
-## Ports, signals and parameters
+## Parameters
 
-- **Port** `pt`: sends `0x649`. It reads nothing.
-- **Signals:** none.
-- **Parameter** `evap` (default False): a purge is pending.
+- `evap` (default False): a purge is pending.
 
 ## Known gaps
 
@@ -47,3 +56,50 @@ charge-interposer/main 2571fc55 sent from its VCU class. See
 One order can differ. When a pass comes so late that several frames are due,
 the order of `0x649` against `0x18EFC000` within that pass can change. The
 frames of each id are the same.
+
+# The generator command
+
+`gen_command.py`, class `GenCommand`: `0x051` VCM_GenControl_0051, with which
+the VCM starts the engine through the generator inverter and then loads the
+generator. "Spec" in these sections is the gen-inhibit spec.
+
+    VCM(clock, gen_command=GenCommand(start_at=12.0))
+
+## What it models
+
+- `0x051` every 10 ms on a fixed grid, with its rolling counter in B5.
+- One start request, `start_at` seconds after the VCM is made: 328 counts for
+  1.0 s, with B0 `0x0B`.
+- Then the generator under load: -1200 counts with a speed reference of 800
+  rpm, to the end of `gen_seconds`.
+- Before and after: 0 counts, a speed reference of -1 and B0 `0x08`.
+
+## Parameters
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `start` | True | False: the VCM never asks for the engine |
+| `start_at` | 12.0 s | when the request starts |
+| `gen_seconds` | 8.0 s | from the request to the end of the load |
+
+## Known gaps
+
+| Gap | Direction of the error |
+|---|---|
+| The crank stage is missing. The truck commands 1733 to 1842 counts after the first stage. | A test sees a start with a fifth of the real torque command. |
+| It reacts to nothing: not to the shaft's speed, the inverter's torque or a failed start. | It loads a generator that never turned. |
+| It asks once. The truck asks again about every 9.6 to 10.1 s, and stops after 101 failed starts in one wake. | A test sees one attempt, not a run of them. |
+| The frames are on an exact 10 ms grid while the harness is on time. The truck's gaps run from 3.97 to 18.7 ms. | A product that must answer before the next frame gets more time than the shortest truck gap gives. |
+
+## Data it rests on
+
+It is not fitted. The figures are the ones `bench_vehicle.py` had.
+
+## The move into shared/models/
+
+`../fidelity/gene_move_check.py` runs the old `bench_vehicle.py` of
+gen-inhibit/main 17ad4a56 beside the models.
+
+One case differs. After a pass more than 6 ms late, the old rig sent every
+slot it had missed in a burst. The model drops them (`../MODELS.md`, "A
+pass").

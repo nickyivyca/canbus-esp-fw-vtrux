@@ -1,7 +1,7 @@
 # shared/models/: the models
 
 Models of what the products work with but do not contain: the truck's pack,
-its controllers and the charger. This file is the index of the models and the
+its controllers, its generator inverter and the charger. This file is the index of the models and the
 description of their common interface.
 
 The modelers own this folder (AGENTS.md, "Who owns what"). A change to the
@@ -16,7 +16,8 @@ connects to it changes with it.
 | `loads/` | the truck's HV-side loads, and steps in its 12 V load | `loads/loads.md` | none yet |
 | `bms/` | the A123 BMS: `0x410`, `0x420`, `0x430`, `0x440` | `bms/bms.md` | none yet |
 | `vcu/` | the Via VCU's charge control: `0x18EFC000` | `vcu/vcu.md` | none yet |
-| `vcm/` | the VCM's evap flag: `0x649` | `vcm/vcm.md` | none yet |
+| `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` (used by gen-inhibit) | `vcm/vcm.md` | none yet |
+| `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, and its torque answer | `gene/gene.md` | none yet |
 | `charger/` | the Bel Fuse charger/inverter, charging: `0x18FFD4C0` to `0x18FFD9C0` | `charger/charger.md` | none yet |
 
 Not models:
@@ -66,7 +67,8 @@ no project code and reads no host clock.
   last call, in order.
 - A `Frame` is `(t, arb_id, data, ext, sender)`:
   - `t` is seconds on the model's clock. Frames are delivered in the order of
-    their times. A harness that reads its bus once a pass may give every
+    their times. Frames with the same `t` are delivered in the order they
+    were on the bus. A harness that reads its bus once a pass may give every
     frame that pass's time.
   - `sender` says who sent the frame, for a harness or model that counts
     genuine and injected frames apart. A real receiver cannot see it, so no
@@ -108,6 +110,9 @@ step 3. `Truck` steps its models in the order their results depend on.
 
 - A frame that is due several times in a late pass is sent once for each
   slot, up to a limit in the model. Past the limit the slots are dropped.
+- The VCM's `0x051` has a limit of one frame a pass. A burst would make gaps
+  shorter than the truck's shortest, 3.97 ms. Its next frame takes the next
+  slot of the 10 ms grid that is 3.97 ms away or more.
 - `next_due()` says when a model next has a frame to send, for a harness that
   sleeps between passes. The pack and the charger's current also move between
   frames, so they need steps of their own. The checks step every 10 ms.

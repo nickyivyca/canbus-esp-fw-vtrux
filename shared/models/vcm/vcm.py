@@ -1,11 +1,13 @@
-"""The VCM's evap flag, 0x649 VCM_EvapControl.
+"""The VCM: its evap flag, 0x649 VCM_EvapControl, and its generator command,
+0x051 (gen_command.py).
 
-Moved from the charge-interposer's vehicle_sim.py (charge-interposer/main
+The evap flag moved from the charge-interposer's vehicle_sim.py (charge-interposer/main
 2571fc55, 2026-12-28), where the VCU's class sent it. "Spec" in this
 file is the charge-interposer spec, and the artifacts it names are in reverse-it.
 """
 
 from vtrux_models.interface import Cadence, Model
+from vtrux_models.vcm.gen_command import GEN_CMD_ID
 
 EVAP_ID = 0x649
 EVAP_PERIOD_S = 0.050            # ~20 Hz
@@ -17,22 +19,33 @@ class VCM(Model):
     vcm_evap_active, up for the whole session when a purge is pending (spec
     3, 7). The other bytes are not modelled (the DBC says their roles are
     unresolved in charge mode); the counter stays 0. It sends from the
-    moment it is made."""
+    moment it is made.
+
+    gen_command: a GenCommand, which sends 0x051, or None (the default)."""
 
     NAME = "vcm"
     PORTS = ("pt",)
 
-    def __init__(self, clock, evap=False):
+    def __init__(self, clock, evap=False, gen_command=None):
         super().__init__(clock)
         self.evap = evap
         self._slots = Cadence(EVAP_PERIOD_S, MAX_CATCHUP, start=clock.now())
+        self.gen_command = gen_command
+        if gen_command is not None:
+            gen_command.begin(clock.now())
 
     def evap_frame(self):
         return bytes((0, 0, 0, 0, 0x80 if self.evap else 0, 0, 0, 0))
 
     def _on_emit(self, t):
+        if self.gen_command is not None:
+            data = self.gen_command.due(t)
+            if data is not None:
+                self.send("pt", GEN_CMD_ID, data)
         for _slot in self._slots.due(t):
             self.send("pt", EVAP_ID, self.evap_frame())
 
     def next_due(self):
-        return self._slots.next_t
+        if self.gen_command is None:
+            return self._slots.next_t
+        return min(self._slots.next_t, self.gen_command.next_t)
