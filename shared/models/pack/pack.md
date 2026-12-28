@@ -1,0 +1,89 @@
+# The pack
+
+`pack.py`, class `Pack`: the truck's A123 LFP pack. It turns the current on
+the HV cable into cell voltages, state of charge and balancing.
+
+"Spec" is the charge-interposer spec. Artifacts are in reverse-it, under
+`projects/vtrux/notes/artifacts/`.
+
+## What it models
+
+- 116 cells in series, each with its own charge.
+- An open-circuit voltage curve and one series resistance per cell.
+- Passive balancing: a bleed current on the cells above the others.
+- The contactors: with them open, no current flows.
+
+The pack is **fitted, not derived**. It reproduces what the captured sessions
+showed. It is not a cell datasheet.
+
+## Ports and signals
+
+It has no CAN port. The BMS model reports its state.
+
+| Input | Unit | Meaning | Default |
+|---|---|---|---|
+| `charger_current_a` | A | the current the charger delivers, + into the HV bus | 0 |
+| `load_current_a` | A | the current the truck's loads draw from the HV bus | 0 |
+| `contactors_closed` | bool | the main contactors are closed | True |
+
+| Output | Unit | Meaning |
+|---|---|---|
+| `pack_v` | V | the sum of the cell voltages |
+| `current_a` | A | the pack current, + into the pack |
+| `soc_pct` | % | the mean cell charge, clamped at 100 |
+| `vmax`, `vmin` | V | the highest and the lowest cell voltage |
+| `spread_mv` | mV | `vmax` less `vmin` |
+| `balancing_cnt` | cells | the cells reported as balancing |
+| `temp_c` | degC | the cell temperature |
+
+`soc_true_pct` is the state of charge without the clamp. It is for a harness
+and is not a signal.
+
+## Parameters
+
+| Parameter | Default | Meaning |
+|---|---|---|
+| `soc_pct` | 50 | the charge at the start |
+| `imbalance_pct` | 0.4 | the +/-2 sigma spread of the cells' charge, in % of Q100 |
+| `outlier_cell`, `outlier_pct` | none | one cell this much lower (a negative value: higher) |
+| `seed` | 1 | the seed of the spread |
+| `q100_ah` | 60.0 | the charge at a reported 100 % |
+| `r_cell` | 0.0006 | ohm per cell |
+| `balance_threshold_v` | 3.395 | the cell voltage where balancing starts |
+| `balance_delta_v` | 0.003 | a cell this far above `vmin` bleeds |
+| `bleed_a` | 0.30 | the bleed current per cell |
+| `balance_model` | `hybrid` | `absolute` bleeds every cell above the threshold |
+
+## Known gaps
+
+| Gap | Direction of the error |
+|---|---|
+| The balancing rule is a stand-in. The BMS's own rule is not known. The model bleeds the cells above `vmin` and reports every cell above the threshold. | In `charge_9pm` the truck did not balance at 99 % SoC with a 25 mV spread. The model does. |
+| There is no relaxation: after a change of current, the voltage goes to its new value at once. | In a long hold the truck's pack voltage falls slowly. The model's does not. |
+| The knee was re-fitted from 3.48 V up. Below that, the hold data still held the charger's taper and was not used. | Not known below 3.48 V. |
+| The curve was fitted while charging. No discharge was compared. | Not known. |
+| The temperature is a constant 22 degC, and nothing depends on it. | Not known. |
+| All cells have the same capacity and the same resistance. | A real spread in either is not shown. |
+
+## Data it was fitted on
+
+| Part | Captures | Fit |
+|---|---|---|
+| OCV curve, resistance, balancing threshold | `vtrux_charge_M1`, `vtruxchargeafterexportchargetest-80pctcv`, `vtrux_partstruck_charge` | by hand; no script is recorded |
+| The knee, 3.48 to 3.58 V | `vtrux_partstruck_charge`; the hold of `vtrux_20260503_192242` agrees within 30 % | `interposer-firmware/knee_charge_to_voltage.py` and `.txt`, 2026-09-16 |
+
+**Pins:** the model has no `pins.json`. `vtrux_partstruck_charge` and the
+80 % capture are pinned in `../vcu/pins.json` and `../bms/pins.json`. The
+other two are not pinned in `shared/models/`.
+
+## Checks against real data
+
+**None is committed.** The fits above are the only comparison with the truck.
+
+The pack also runs inside every fidelity check of the VCU and the BMS
+(`../vcu/vcu.md`, `../bms/bms.md`). Those checks do not judge its voltages.
+
+## The move into shared/models/
+
+`../fidelity/move_check.py` compares the pack with the one in
+charge-interposer/main 2571fc55. See `../fidelity/README.md`, "Results".
