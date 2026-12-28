@@ -101,6 +101,17 @@ HOLD_RAMP_A = (17.85, 14.9, 12.0, 9.05, 5.85, 2.9, 0.0)
 HOLD_RAMP_PAGES = 12
 SETPOINT_PAGE_S = ROTATION_PERIOD * len(P.CYCLIC_ROTATION)    # 0.3 s
 DITHER_A = (0.0, 2.9)
+# A start above the 80 % ceiling with evap pending (spec 7, the 83 % start;
+# spec 9, evap-override-above-ceiling). In the one capture of it,
+# vtrux_partstruck_chargeagain3, every setpoint page read 0.0 A, from the
+# first to the last, and Low Power came 3.152 s after the CHARGER with the
+# flow bit on. The burst goes out on the next 50 ms frame slot, so 3.13 s
+# lands on the 3.15 s slot. The capture's hold ended at a handle pull 45.5 s
+# after the Low Power. What the truck commands later in such a hold is not
+# known (spec 10 q4): the model stays at 0 A, an assumption.
+CEILING_SOC_PCT = 80
+ABOVE_CEILING_LP_DELAY_S = 3.13
+ABOVE_CEILING_SETPOINT_A = 0.0
 REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
                          "reference.json")
 # B3 is on by default (the charge-interposer reviewer, 2026-12-08: it rests
@@ -185,14 +196,9 @@ class VCU(Model):
         self.closeout_src = None     # the shutdownSource the reaction is for
         self.flow_off_src = None     # ... and the one the flow drop was for
         self.cutoff_ilim_delay = cutoff_ilim_delay
-        # A charge that starts above the ceiling with evap pending: the truck
-        # commanded CHARGER with a 0.0 A setpoint from the first frame and
-        # never raised it before the handle pull at 58 s (spec 7, the 83 %
-        # start). Nothing past that point has been observed (spec 10 q4);
-        # here the setpoint stays 0 until the hold walk brings it to the
-        # I_FLOOR hold value after cutoff_ilim_delay, like the 80 % hold.
-        # That continuation is an ASSUMPTION of the bench, not a measurement.
-        self.above_ceiling_start = bool(evap and start_soc >= 80.0)
+        # This session started above the ceiling with evap pending (see
+        # ABOVE_CEILING_LP_DELAY_S). A restart decides it again.
+        self.above_ceiling_start = self._above_ceiling(start_soc)
         self.rng = random.Random(seed)
         self.mode = P.MODE_EXPORT
         self.flow = 0
@@ -214,8 +220,10 @@ class VCU(Model):
         self.closeout_due = None     # sim time the flow drop is due
         self.closeout_why = None
         self.aux_complete = False
-        self.ilim = 0.0 if self.above_ceiling_start else I_CC_CMD
+        self.ilim = (ABOVE_CEILING_SETPOINT_A if self.above_ceiling_start
+                     else I_CC_CMD)
         self._rot = 0
+        self._soc = start_soc        # the last SoC seen
         self._soc_80_since = None
         self._chgmax_low_since = None
         self.pending = []            # event frames still to burst out
@@ -255,6 +263,9 @@ class VCU(Model):
         return self._slots.next_t
 
     # ---- the VCU -----------------------------------------------------------
+    def _above_ceiling(self, soc_pct):
+        return bool(self.evap and int(soc_pct) >= CEILING_SOC_PCT)
+
     def start(self, t=None):
         """Begin a session at t (the clock's time): CHARGER with flow 1. The
         first call also starts the frame stream."""
@@ -265,7 +276,10 @@ class VCU(Model):
         self.flow = 1
         self.mode = P.MODE_CHARGER
         self.start_t = t
-        self.transient = "due" if self.startup_transient else None
+        # no B1 transient at a start above the ceiling: its Low Power is the
+        # hold, and the capture shows no return to CHARGER from it
+        self.transient = ("due" if self.startup_transient
+                          and not self.above_ceiling_start else None)
         self.transient_lp_t = None
         self._hold = None
         self._burst(P.enc_master(1, P.MODE_CHARGER))
@@ -399,10 +413,15 @@ class VCU(Model):
                           % (soc_pct,
                              "n/a" if spread_mv is None else "%.1f" % spread_mv,
                              "n/a" if vmin is None else "%.3f" % vmin))
+        self._soc = soc_pct
         if (self.mode == P.MODE_CHARGER and self.flow_off_t is None
                 and not self.recommanded):
-            if self.evap:
-                if int(soc_pct) >= 80:
+            if self.above_ceiling_start:
+                if (self.start_t is not None
+                        and t - self.start_t >= ABOVE_CEILING_LP_DELAY_S):
+                    self._complete(t)
+            elif self.evap:
+                if int(soc_pct) >= CEILING_SOC_PCT:
                     if self._soc_80_since is None:
                         self._soc_80_since = t
                     elif t - self._soc_80_since >= 1.2:
@@ -457,6 +476,8 @@ class VCU(Model):
         # that it tracks it down, with a floor it never goes under.
         if self.mode == P.MODE_STANDBY:
             target = 0.0
+        elif self.above_ceiling_start:
+            target = ABOVE_CEILING_SETPOINT_A
         elif self.mode == P.MODE_LOW_POWER and self.complete_t is None:
             # B1's transient (or a flow drop in it): the CC command is kept
             # (the captures' setpoint in it is recorded only, by
@@ -471,8 +492,6 @@ class VCU(Model):
                 # 12 9.1, B3; _hold_setpoint drives the setpoint page then)
                 walk = (t - self.complete_t - self.cutoff_ilim_delay) / 20.0
                 target = max(I_FLOOR, min(self.ilim, I_CC_CMD * (1.0 - walk)))
-        elif self.above_ceiling_start:
-            target = 0.0                                # never learned a CC command
         else:
             target = max(I_FLOOR, min(I_CC_CMD, chg_max))
         self.ilim += (target - self.ilim) * min(1.0, dt * 2.0)
@@ -537,7 +556,9 @@ class VCU(Model):
         self.aux_complete = False
         self._soc_80_since = None
         self._chgmax_low_since = None
-        self.ilim = I_CC_CMD
+        self.above_ceiling_start = self._above_ceiling(self._soc)
+        self.ilim = (ABOVE_CEILING_SETPOINT_A if self.above_ceiling_start
+                     else I_CC_CMD)
         self.restarts += 1
         log.warning("VCU: NEW SESSION at t=%.0fs (handle back in)", t)
         self.start(t)
@@ -610,6 +631,10 @@ class VCU(Model):
         key = P.CYCLIC_ROTATION[self._rot % len(P.CYCLIC_ROTATION)]
         self._rot += 1
         if key == P.PAGE_SETPOINT:
+            if self.above_ceiling_start:
+                # every page the same value: the capture shows no noise on it
+                return P.enc_setpoint(P.VLIM_DEFAULT_COUNTS, int(round(
+                    ABOVE_CEILING_SETPOINT_A / P.UNIT)))
             if (self.hold_dither and self.mode == P.MODE_LOW_POWER
                     and self.complete_t is not None):
                 counts = int(round(self._hold_setpoint() / P.UNIT))

@@ -19,7 +19,8 @@ and at any load.
     loop.at(60.0, lambda lp: lp.charger.unplug(lp.t))
     frames = loop.run(90.0)          # [(t, arb_id, data)]
 
-Frames are kept only for the ids the measures read (measures.IDS).
+Frames are kept only for the ids the measures read (measures.IDS and
+ALSO_IDS).
 """
 
 import logging
@@ -101,7 +102,7 @@ class Loop(object):
         return self
 
     def _keep(self, f):
-        if f.arb_id in SF.IDS:
+        if f.arb_id in SF.IDS or f.arb_id in SF.ALSO_IDS:
             self.frames.append((round(f.t, 4), f.arb_id, f.data))
 
     def step(self):

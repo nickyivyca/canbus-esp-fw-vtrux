@@ -22,6 +22,12 @@ After every pass it compares, between the two sides:
 find a difference each time. Exit 0 the same, 1 a difference (or a change not
 caught), 2 refused.
 
+The models were changed on purpose after the move, so no session here enters
+what changed:
+  - a start at 80 % or more with evap pending (AC, the charge-interposer
+    reviewer's ruling, 2026-12-28). "ceiling" and "recommand" started at 83 %
+    and 80.2 % until then, and now reach the ceiling from just below it.
+
 The order of 0x649 against 0x18EFC000 inside one late pass is not compared:
 the old loop sent them in pairs, and the VCM is a model of its own now.
 """
@@ -316,9 +322,9 @@ SCENARIOS = [
     Scenario("evap-walk", 260.0, pack=dict(soc_pct=79.95, seed=3), evap=True,
              vcu=dict(hold_dither=False, cutoff_ilim_delay=60.0, hold_max_s=180.0),
              bms=dict(stale_wake=False, reset_on_pull=False)),
-    Scenario("above-ceiling", 60.0, pack=dict(soc_pct=83.0), evap=True,
+    Scenario("ceiling", 60.0, pack=dict(soc_pct=79.98), evap=True,
              acts=[(50.0, "charger", unplug)]),
-    Scenario("recommand", 60.0, pack=dict(soc_pct=80.2), evap=True,
+    Scenario("recommand", 60.0, pack=dict(soc_pct=79.98), evap=True,
              acts=[(20.0, "truck", recommand)]),
     Scenario("top-of-charge", 4200.0, step_ms=(40.0, 160.0),
              pack=dict(soc_pct=98.0, imbalance_pct=0.8, outlier_cell=7,
@@ -429,7 +435,7 @@ MUTANTS = [
      _method("pack.pack", "Pack", "integrate",
              lambda f: lambda self, dt, i: f(self, dt, i * 1.0001))),
     ("the loads' gain", "replug", _set("loads.loads", "P12_GAIN", 1.513)),
-    ("the BMS's EPO delay after the hold", "above-ceiling",
+    ("the BMS's EPO delay after the hold", "ceiling",
      _set("bms.bms", "EPO_AFTER_STANDBY_HOLD", 0.13)),
     ("the BMS's reset time", "replug", _set("bms.bms", "RESET_AFTER_DROP_S", 1.7)),
     ("the BMS's stale wake SoC", "replug", _set("bms.bms", "WAKE_SOC_S", 1.2)),

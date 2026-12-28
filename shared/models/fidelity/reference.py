@@ -9,7 +9,7 @@ main 2571fc55, 2026-12-28). Each model now holds its own pins and figures:
   <model>/reference.json   the figures measured in them: no frames, no
                            identifiers
 
-  vcu: B1 and B3.  bms: B2a and B2b.  charger: B4, recorded only.
+  vcu: B1, B3 and AC.  bms: B2a and B2b.  charger: B4, recorded only.
 
 A raw file is named by its path under reverse-it's old projects/vtrux/logs/
 and read where captures.locate_log finds it. Before it reads any capture,
@@ -26,6 +26,11 @@ The powertrain bus is chosen by content (captures.detect_pt_bus_why).
     python3.13 -B reference.py --check       # re-extract, compare (fid-reference)
     python3.13 -B reference.py --write       # re-extract, write every json
     python3.13 -B reference.py --only NAME   # measure one capture, print it
+    python3.13 -B reference.py --write --only NAME
+                             # measure one capture and write it into the jsons;
+                             # the others keep the figures of the pinned jsons
+
+A json written with --only holds until --check has read every capture.
 
 Run it in build.slice on madhouse-debian: it reads about 10 GB of captures.
 Exit 0 the same (or written), 1 a figure differs, 2 refused.
@@ -50,9 +55,10 @@ MODELS_DIR = os.path.dirname(HERE)
 RULES = {"pin_check": True, "find_log": True}
 STARTUP_MAX_S = 10.0     # a Low Power this soon after a start is a start-up one
 
-BEHAVIOURS = {"vcu": ("B1", "B3"), "bms": ("B2a", "B2b"), "charger": ("B4",)}
+BEHAVIOURS = {"vcu": ("B1", "B3", "AC"), "bms": ("B2a", "B2b"), "charger": ("B4",)}
 MEASURE = {"B1": "startup_transients", "B2a": "wakes", "B2b": "bms_resets",
-           "B3": "hold_dither", "B4": "charger_retries"}
+           "B3": "hold_dither", "B4": "charger_retries",
+           "AC": "ceiling_starts"}
 
 
 class Refused(Exception):
@@ -146,7 +152,7 @@ def frames_of(name, cap, places, work):
         bus, why = captures.detect_pt_bus_why(filt)
     except captures.BusUnresolved as e:
         raise Refused("%s: %s" % (name, e))
-    return captures.iter_pt(filt, bus, SF.IDS), why
+    return captures.iter_pt(filt, bus, SF.IDS, SF.ALSO_IDS), why
 
 
 def extract_one(args):
@@ -220,6 +226,18 @@ def summarise(caps):
                "ramp_steps": [r["ramp_steps"] for r in h],
                "values": sorted({v for r in h for v in r["values"]}),
                "dwell_summary": {v: SF.dwell_summary(xs) for v, xs in sorted(dw.items())}}
+    ac = [r for _n, r in rows("AC", "ceiling_starts")]
+    s["AC"] = {"starts": len(ac),
+               "soc": sorted(r["soc"] for r in ac),
+               "delays_s": sorted(r["delay_s"] for r in ac
+                                  if r["delay_s"] is not None),
+               "holds_s": sorted(r["hold_s"] for r in ac
+                                 if r["hold_s"] is not None),
+               "then": sorted({r["then"] for r in ac if r["then"]}),
+               "setpoint_frames": sum(r["setpoint_frames"] for r in ac),
+               "setpoints": sorted({v for r in ac for v in
+                                    (r["setpoint_min"], r["setpoint_max"])
+                                    if v is not None})}
     r4 = rows("B4", "charger_retries")
     s["B4"] = {"source3_edges": len(r4),
                "retries": sum(1 for _n, r in r4 if r["retry"]),
@@ -334,16 +352,20 @@ def load_reference():
 def main():
     ap = argparse.ArgumentParser(
         description=__doc__.split("\n")[0])
-    act = ap.add_mutually_exclusive_group(required=True)
+    act = ap.add_mutually_exclusive_group()
     act.add_argument("--check", action="store_true",
                      help="re-extract and compare with every reference.json")
     act.add_argument("--write", action="store_true",
                      help="re-extract and write every reference.json")
-    act.add_argument("--only", metavar="CAPTURE",
-                     help="measure one capture and print it; write nothing")
+    ap.add_argument("--only", metavar="CAPTURE",
+                    help="measure one capture and print it, or with --write "
+                         "put it into the jsons")
     ap.add_argument("--jobs", type=int, default=4,
                     help="captures measured at once (each holds its series)")
     a = ap.parse_args()
+    if a.check == bool(a.write or a.only):
+        ap.error("give --check, --write, --only NAME, or --write --only NAME")
+    kept = {}
     try:
         places = captures.default_places()
         caps = all_captures()
@@ -351,6 +373,11 @@ def main():
             if a.only not in caps:
                 raise Refused("no pinned capture %s (there are: %s)"
                               % (a.only, ", ".join(sorted(caps))))
+            if a.write:
+                ref, probs = load_reference()
+                if probs:
+                    raise Refused("; ".join(probs))
+                kept = {n: c for n, c in ref["captures"].items() if n != a.only}
             caps = {a.only: caps[a.only]}
         if a.check:
             probs = [p for m in BEHAVIOURS for p in check_json(m)]
@@ -365,9 +392,10 @@ def main():
     except (Refused, captures.CaptureError) as e:
         print("REFUSED -- %s" % e)
         return 2
-    if a.only:
+    if a.only and not a.write:
         print(dumps(got))
         return 0
+    got = dict(kept, **got)
     bad = 0
     for m in BEHAVIOURS:
         new = json.loads(dumps(for_model(m, got)))

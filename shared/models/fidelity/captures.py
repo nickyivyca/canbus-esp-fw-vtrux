@@ -180,13 +180,17 @@ def detect_pt_bus_why(path, sample=400000):
     return choose_pt_bus(pt_bus_evidence(path, sample))
 
 
-def iter_pt(path, bus, ids):
+def iter_pt(path, bus, ids, also=()):
     """Yield (t_s, arb_id, data) of the given ids on the given bus, timed
-    from the first of them."""
+    from the first of them. The ids in `also` are yielded too, from that
+    first frame on: they do not set the time's zero."""
     t0 = None
     for fr in _frames(path):
-        if fr.bus != bus or fr.arbitration_id not in ids:
+        if fr.bus != bus:
             continue
-        if t0 is None:
-            t0 = fr.timestamp
+        if fr.arbitration_id in ids:
+            if t0 is None:
+                t0 = fr.timestamp
+        elif t0 is None or fr.arbitration_id not in also:
+            continue
         yield fr.timestamp - t0, fr.arbitration_id, bytes(fr.data)

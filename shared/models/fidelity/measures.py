@@ -3,8 +3,8 @@
 Moved from the charge-interposer's measures.py (charge-interposer/main
 2571fc55, 2026-12-28). "Spec" in this file is the charge-interposer spec.
 
-The models must reproduce four truck behaviours the interposer reacts to
-(spec 12 "9.1"; the charge-interposer reviewer's acceptance of the design,
+The models must reproduce these truck behaviours, which the interposer
+reacts to (spec 12 "9.1"; the charge-interposer reviewer's acceptance of the design,
 2026-12-08). Each measure here takes a stream of raw frames, (t, arb_id,
 data), and returns its figures. The same function reads a real capture (the
 extractor, reference.py) and a simulator's output (the m-fidelity
@@ -25,6 +25,11 @@ definitions, the same cuts.
   B4 charger_retries     each charger edge out of 12 with shutdownSource 3:
                          the flow drop, the retry to 12, the next edge out of
                          12 and its source
+  AC ceiling_starts      a session start at 80 % SoC or more with the evap flag
+                         up: the Low Power after the CHARGER, and every
+                         setpoint from the start to the hold's end (spec 7, the
+                         83 % start; the charge-interposer reviewer's ruling,
+                         2026-12-28)
 
 Decoding: cantools, from the vehicle DBCs in the public repo
 (wire.dbc_dir), for every signal a DBC defines. The page-01
@@ -77,6 +82,10 @@ RULES = {k: True for k in (
     "est_pilot",          # B1 established: a pilot frame was read first
     "est_boundary",       # B1 established: searched from the session's
                           # boundary, not from the VCU's CHARGER
+    "ac_evap",            # AC: only a start with the evap flag up
+    "ac_soc",             # AC: only a start at CEILING_SOC_PCT or more
+    "ac_from_start",      # AC: the setpoints from the start on, not only
+                          # those in the hold
 )}
 
 CMD = wire.CMD_ID                    # 0x18EFC000, VCU -> charger
@@ -84,6 +93,9 @@ BEL_STATUS = 0x18FFD4C0                  # BINV_status, source C0
 CHG_PILOT = 0x18FFD8C0                   # BELINV_j1772Info, source C0
 BMS_IDS = (0x410, 0x411, 0x420, 0x430, 0x440)
 IDS = frozenset((CMD, BEL_STATUS, CHG_PILOT) + BMS_IDS)
+EVAP = 0x649                             # VCM_EvapControl
+# Read too, but they do not count in a stream's span, start or frames.
+ALSO_IDS = frozenset((EVAP,))
 
 GAP_S = 2.0                # soc_wake_transient_scan.py GAP_S
 PRE_S = 0.5                # soc_wake_transient_scan.py PRE_S: trusted first wake
@@ -95,6 +107,7 @@ RAMP_STEP_MIN_A = 1.0      # the CC setpoint dithers +/-0.5 A (wire.py)
 FILL_CHG_MAX = 1023.5      # bcm_chg_max fill value (0x420)
 FILL_VMAX = 8.19           # bcm_cell_vmax sentinel 0x1FFE (0x430)
 DITHER_VALUES = (0.0, 2.9)
+CEILING_SOC_PCT = 80.0     # AC: the evap ceiling (spec 7)
 # B1's "charge established" (spec 3: the charger's latest status is state 12
 # and the contactors are closed now; A3: not before the first pilot value,
 # and never if that value is 2 min or more), tested on each 0x410 and 0x440
@@ -126,6 +139,7 @@ _DECODE = {
     0x420: ("epri-pt-bus.dbc", ("bcm_chg_max",)),
     0x430: ("epri-pt-bus.dbc", ("bcm_cell_vmax",)),
     0x440: ("epri-pt-bus.dbc", ("bcm_mainc_stat",)),
+    EVAP: ("vtrux-powertrain-experimental.dbc", ("vcm_evap_active",)),
 }
 DBC_FILES = ("BelInverter-v2.dbc", "epri-pt-bus.dbc",
              "vtrux-powertrain-experimental.dbc")
@@ -235,15 +249,16 @@ def streams(frames, decoder=None):
     for t, arb, data in frames:
         if not RULES["exact_id"] and (arb & 0x1FFFFF00) == (BEL_STATUS & 0x1FFFFF00):
             arb = BEL_STATUS
-        if arb not in IDS:
+        if arb not in IDS and arb not in ALSO_IDS:
             continue
         data = bytes(data)
-        s.n += 1
-        s.t0 = t if s.t0 is None else min(s.t0, t)
-        s.t1 = t if s.t1 is None else max(s.t1, t)
+        if arb in IDS:
+            s.n += 1
+            s.t0 = t if s.t0 is None else min(s.t0, t)
+            s.t1 = t if s.t1 is None else max(s.t1, t)
         if arb in BMS_IDS:
             s.add(t, "bms_%x" % arb, 1)
-        else:
+        elif arb in IDS:
             s.add(t, "other", 1)
             if arb == CMD:
                 s.add(t, "cmd", 1)
@@ -311,20 +326,13 @@ def established(s, ts, t_hi):
     return None
 
 
-def startup_transients(s):
-    """One row per session start: a page-00 change to CHARGER with flow 1,
+def session_starts(s):
+    """-> (the page-00 changes, the session starts, the ends of the VCU's
+    silences). A session start is a page-00 change to CHARGER with flow 1,
     the first of the stream, the first after STAND_BY (RULES
     start_after_standby), or the first after SESSION_GAP_S with no VCU
     frame (page 00 is sent only on a change; the cyclic pages show the VCU
-    is up). For each: the first Low Power after it (before the
-    next start), its delay from the start, the hold (to the next page-00 mode
-    change, RULES lp_hold_end; None if the stream ends first), the mode it
-    went to, the page-00 mode sequence from the start to the hold's end, and
-    the setpoint's range during the hold (recorded only: no ruling judges
-    it). Also the moment the charge is established (established()),
-    from the start, and the return to CHARGER timed from it, with its margin
-    to the arm delay (ARM_DELAY_S less that time): the reviewer's figure,
-    2026-12-08."""
+    is up)."""
     cmd = s.times("cmd")
     # the ends of the VCU's silences of SESSION_GAP_S or more
     gap_ends = [b for a, b in zip(cmd, cmd[1:]) if b - a >= SESSION_GAP_S]
@@ -354,6 +362,20 @@ def startup_transients(s):
             seen_standby = False
         if mode == MODE_STANDBY or not RULES["start_after_standby"]:
             seen_standby = True
+    return p0, starts, gap_ends
+
+
+def startup_transients(s):
+    """One row per session start (session_starts). For each: the first Low
+    Power after it (before the next start), its delay from the start, the
+    hold (to the next page-00 mode change, RULES lp_hold_end; None if the
+    stream ends first), the mode it went to, the page-00 mode sequence from
+    the start to the hold's end, and the setpoint's range during the hold
+    (recorded only: no ruling judges it). Also the moment the charge is
+    established (established()), from the start, and the return to CHARGER
+    timed from it, with its margin to the arm delay (ARM_DELAY_S less that
+    time): the reviewer's figure, 2026-12-08."""
+    p0, starts, gap_ends = session_starts(s)
     rows = []
     for i, ts in enumerate(starts):
         t_next = starts[i + 1] if i + 1 < len(starts) else None
@@ -654,9 +676,51 @@ def charger_retries(s):
     return rows
 
 
+# --------------------------------------------------------------------------
+# AC: a start above the ceiling with evap pending
+# --------------------------------------------------------------------------
+
+def ceiling_starts(s):
+    """One row per session start (session_starts) with the evap flag up at
+    the start (RULES ac_evap) and bcm_soc at CEILING_SOC_PCT or more (RULES
+    ac_soc). The SoC is read at the Low Power, or at the session's end when
+    none came: at the start it can still be the BMS's stale wake value
+    (B2a). For each: the Low Power after the start and its delay, the hold
+    (to the next page-00 mode change, None if the stream ends first), the
+    mode it went to, and the setpoints from the start to the hold's end
+    (RULES ac_from_start): how many frames, the lowest and the highest."""
+    p0, starts, _gaps = session_starts(s)
+    rows = []
+    for i, ts in enumerate(starts):
+        t_next = starts[i + 1] if i + 1 < len(starts) else s.t1
+        evap = s.value_at("vcm_evap_active", ts)
+        t_lp = next((t for t, k in p0 if ts < t <= t_next
+                     and k[0] == MODE_LOW_POWER), None)
+        soc = s.value_at("bcm_soc", t_next if t_lp is None else t_lp)
+        if RULES["ac_evap"] and evap != 1:
+            continue
+        if RULES["ac_soc"] and (soc is None or soc < CEILING_SOC_PCT):
+            continue
+        end = None if t_lp is None else next(
+            ((t, k) for t, k in p0 if t > t_lp and k[0] != MODE_LOW_POWER), None)
+        hi = end[0] if end is not None else t_next
+        lo = ts if RULES["ac_from_start"] or t_lp is None else t_lp
+        il = [v for _t, v in s.window("ilim", lo, hi)]
+        rows.append({
+            "start_t": _r(ts), "soc": soc, "lp_t": _r(t_lp),
+            "delay_s": None if t_lp is None else _r(t_lp - ts),
+            "hold_s": None if end is None else _r(end[0] - t_lp),
+            "then": None if end is None else MODE_NAMES.get(end[1][0]),
+            "setpoint_frames": len(il),
+            "setpoint_min": min(il) if il else None,
+            "setpoint_max": max(il) if il else None})
+    return rows
+
+
 MEASURES = (("startup_transients", startup_transients), ("wakes", wakes),
             ("bms_resets", bms_resets), ("hold_dither", hold_dither),
-            ("charger_retries", charger_retries))
+            ("charger_retries", charger_retries),
+            ("ceiling_starts", ceiling_starts))
 
 
 def measure_all(frames, decoder=None):

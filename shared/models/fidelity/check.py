@@ -11,6 +11,7 @@ first).
     python3.13 -B check.py B2a     # fid-stale-soc
     python3.13 -B check.py B2b     # fid-bms-reset
     python3.13 -B check.py B3      # fid-hold-dither
+    python3.13 -B check.py AC      # fid-above-ceiling-start
 
     python3.13 -B check.py B1 --models none   # no model
 
@@ -50,6 +51,15 @@ band line says where it comes from:
       min..max; the values after the ramp exactly 0.0 and 2.9 A; each
       value's median dwell inside the captures' interquartile range, every
       dwell inside their min..max.
+  AC  a start at 83 % with the evap flag up, as vtrux_partstruck_chargeagain3
+      (spec 9, evap-override-above-ceiling; the charge-interposer reviewer's
+      ruling, 2026-12-28): the Low Power's delay from the CHARGER, the
+      capture's +/- FRAME_S, one slot of the VCU's 50 ms frames; every
+      setpoint from the start to the hold's end the capture's value, 0.0 A;
+      the hold goes to STAND_BY, never back to CHARGER, over the capture's
+      time to its handle pull. There is one capture, so the delay's band is
+      not a spread. It is the VCU's behaviour at every such start, not a
+      switch.
 B4, the charger's retry after an internal fault, has no check: every retry
 in the captures is from the old charger, replaced 2026-05-03 (the user's Q3
 ruling, 2026-12-08). The reference keeps its figures as recorded data.
@@ -74,6 +84,9 @@ EVENT_S = 90.0            # B2b: the pull, after B1's transient
 LP_WAIT_S = 3600.0        # B3: the evap cutoff must come by then
 SPEC_B1_DELAY = (3.09, 3.15)  # spec 3 (S:339-349; the user's Q4 ruling)
 SPEC_B1_HOLD = (63.0, 72.0)   # spec 3
+FRAME_S = 0.05            # AC: the VCU's frame slot
+AC_SOC = 83.0             # AC: the capture's SoC
+AC_PULL_S = 48.7          # AC: the capture's handle pull, from the CHARGER
 
 RULES = {k: True for k in (
     "premise",            # no event to measure -> VOID, not PASS
@@ -82,6 +95,7 @@ RULES = {k: True for k in (
     "b2b_reset", "b2b_drop", "b2b_back",
     "b3_ramp_start", "b3_ramp_s", "b3_steps", "b3_values",
     "b3_dwell_median", "b3_dwell_range",
+    "ac_delay", "ac_setpoint", "ac_hold",
 )}
 
 
@@ -273,6 +287,31 @@ def judge_b3(rows, ref):
     return v
 
 
+def judge_ac(rows, ref):
+    v = Verdicts()
+    s = ref["summary"]["AC"]
+    row = rows[0] if rows else None
+    if not v.premise(row is not None, "no start at %.0f %% SoC or more with "
+                     "the evap flag up in the run" % SF.CEILING_SOC_PCT):
+        return v
+    lo, hi = _rng(s["delays_s"])
+    v.band("ac_delay", "CHARGER -> Low Power delay (s)", row["delay_s"],
+           lo - FRAME_S, hi + FRAME_S, "the %d capture's %s +/- %s"
+           % (len(s["delays_s"]), lo, FRAME_S))
+    got = sorted({row["setpoint_min"], row["setpoint_max"]} - {None})
+    v.need("ac_setpoint", row["setpoint_frames"] and got == s["setpoints"],
+           "setpoints from the CHARGER to the hold's end %s A, %d frames (the "
+           "capture: %s A, %d frames)" % (got, row["setpoint_frames"],
+                                          s["setpoints"], s["setpoint_frames"]))
+    v.need("ac_hold", row["then"] is not None and [row["then"]] == s["then"],
+           "after the hold: %s (the capture: %s)"
+           % (row["then"], ", ".join(s["then"])))
+    v.rec.append("SoC %s %% (the capture %s); hold %s s (the capture %s s; the "
+                 "handle pull is the scenario's)"
+                 % (row["soc"], s["soc"], row["hold_s"], s["holds_s"]))
+    return v
+
+
 # --------------------------------------------------------------------------
 # scenarios
 # --------------------------------------------------------------------------
@@ -304,11 +343,18 @@ def scenario(beh, models=None):
                 "%s, run to %.0f s, %s"
                 % ("%.1f s" % lp.vcu.complete_t if lp.vcu.complete_t
                    else "never", end, on))
+    elif beh == "AC":
+        lp = L.Loop(soc=AC_SOC, evap=True, models=models)
+        pull = lp.vcu_start_s + AC_PULL_S
+        lp.at(pull, lambda x: x.charger.unplug(x.t))
+        fr = lp.run(pull + 5.0)
+        what = ("an evap session from %.0f %% SoC, the handle pulled %.1f s "
+                "after the CHARGER, %s" % (AC_SOC, AC_PULL_S, on))
     else:
         raise ValueError(beh)
     m = SF.measure_all(fr)
     key = {"B1": "startup_transients", "B2a": "wakes", "B2b": "bms_resets",
-           "B3": "hold_dither"}[beh]
+           "B3": "hold_dither", "AC": "ceiling_starts"}[beh]
     rows = m[key]
     if beh == "B3" and lp.vcu.complete_t is not None:
         # the cutoff's hold, not B1's start-up transient (also a Low Power)
@@ -317,9 +363,10 @@ def scenario(beh, models=None):
 
 
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
-          "B3": judge_b3}
+          "B3": judge_b3, "AC": judge_ac}
 NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
-         "B2b": "fid-bms-reset", "B3": "fid-hold-dither"}
+         "B2b": "fid-bms-reset", "B3": "fid-hold-dither",
+         "AC": "fid-above-ceiling-start"}
 
 
 def load_ref():
