@@ -2,9 +2,9 @@
 
 This repo holds the firmware for two Vtrux CAN bus devices, built on a fork of
 MeatPi's WiCAN firmware, and the tooling that builds and tests them. Both
-projects are specification-driven, and three role sessions work on each:
-`/reviewer`, `/implementor` and `/tester` (see "Specification-driven
-components").
+projects are specification-driven, and four role sessions work on each:
+`/reviewer`, `/implementor`, `/tester` and `/modeler` (see
+"Specification-driven components").
 
 **This repo is public.** Everything committed here is published when it is
 pushed, so every push passes the pre-push check first (see "Pushing").
@@ -80,9 +80,11 @@ esp-fw-vtrux/                plain folder: not a repo, no AGENTS.md
   gen-inhibit-reviewer/      worktree on gen-inhibit/main
   gen-inhibit-implementor/   worktree on gen-inhibit/implementor/<topic>
   gen-inhibit-tester/        worktree on gen-inhibit/tester/<topic>
+  gen-inhibit-modeler/       worktree on gen-inhibit/modeler/<topic>
   interposer-reviewer/       worktree on charge-interposer/main
   interposer-implementor/    worktree on charge-interposer/implementor/<topic>
   interposer-tester/         worktree on charge-interposer/tester/<topic>
+  interposer-modeler/        worktree on charge-interposer/modeler/<topic>
   shared-<tag>/              detached, one per pinned shared/main commit
 ```
 
@@ -134,6 +136,10 @@ and tell the user.
 - The implementor and tester work on `<project>/implementor/<topic>` and
   `<project>/tester/<topic>`, each in its own worktree. Start a new topic
   from `<project>/main`.
+- Each project's modeler runs in its worktree on `<project>/modeler/<topic>`,
+  which carries this file and its skill. The models are shared code, so it
+  commits them on `shared/models/<topic>`, started from `shared/main`, in a
+  writable worktree named `<project>-modeler-models`.
 - Every branch is visible from every worktree, so the reviewer reads the
   others' work from its own: `git log -p <project>/main..<project>/tester/<topic>`.
 - Shared code has its own branches, `shared/main` and
@@ -231,8 +237,8 @@ message it only reads costs as much as one it acts on.
   log or a file: name where it is only if it must act on it.
 - **A question is not a notice.** "Do you have, or need, X?" asks the
   receiver for an answer, so it is sent.
-- **Every report from a tester or implementor to its reviewer gets one
-  answer,** whether or not it asks for a merge:
+- **Every report from a tester, implementor or modeler to its reviewer gets
+  one answer,** whether or not it asks for a merge:
   - merged, with the commit (and tag);
   - accepted, when there is nothing to merge;
   - sent back, with why.
@@ -318,8 +324,8 @@ Do not chain `ScheduleWakeup` calls instead.
 
 Each project has a written specification that is the source of truth for its
 behaviour. The user reviews and edits the spec, not the code. A session
-touching a component runs one of three role skills -- `/reviewer`,
-`/implementor` or `/tester` -- with the component name, and finds its files
+touching a component runs one of four role skills -- `/reviewer`,
+`/implementor`, `/tester` or `/modeler` -- with the component name, and finds its files
 in the project's file map: `gen-inhibit/README.md` or
 `charge-interposer/README.md`, owned by that project's reviewer. A project
 branch may hold only its own project's folder. Behaviour changes go into the
@@ -357,7 +363,8 @@ Shared components live under `shared/<component>/` on `shared/main` (plan:
 `$REVERSE_IT_DIR/projects/vtrux/notes/plans/esp-shared-code-port.md`, goal
 20). A shared file has no single owning project. Whichever project needs a
 change makes it, in the role that owns that kind of file (implementor for
-product code, tester for harness), on a `shared/<component>/<topic>` branch,
+product code, tester for harness, modeler for models), on a
+`shared/<component>/<topic>` branch,
 and that project's reviewer merges it. The other project stays on its pinned
 version until it chooses to take the change. Writing a file first does not
 make a project its owner. A shared component's spec is drafted by the
@@ -393,6 +400,33 @@ scenarios, trip and invariant checks, the reference-vs-port differential,
 decoder cross-checks, bench harnesses and the harness's own tests. If a
 file's owner is unclear, the project's reviewer decides and edits its file
 map directly.
+
+**The modeler owns the models** of what the products work with but do not
+contain, such as the pack, the VCU, the charger and the engine. They are
+shared code in `shared/models/`, so either project can use a model.
+- **One model per thing modeled,** each in its own folder,
+  `shared/models/<model>/`, with its own doc, `<model>.md`.
+  `shared/models/MODELS.md` is the index: each model, what it is, and
+  which projects pin it.
+- **A model knows nothing of either project.** It imports no project code
+  and opens no bus or adapter.
+- **Every model has the same kind of boundary,** a common interface the
+  modeler provides in `shared/models/` and describes in `MODELS.md`:
+  - CAN ports, each carrying timed frames in and out;
+  - named signals for links that are not CAN, such as the pack's current
+    and voltage on the HV cable;
+  - a clock passed in, so a model runs in real time or on a virtual clock.
+- **The tester connects the ports.** Its harness joins each port to a
+  virtual bus (`shared/bench`'s `vbus_open`) or to a real bench adapter by
+  its `canctl` role, so the same model runs on either. It chooses which
+  models a scenario runs.
+- **The modeler checks each model against real data** and records the
+  results in the model's doc. The tester checks the product against the
+  models, and does not change them.
+- **Product code that uses a model's figures,** such as an anomaly check on
+  the truck, is the implementor's. The figures reach it through the spec.
+
+A project takes a model as a pinned tag, like any shared component.
 
 **The methodology owner**, a methodology session, owns this `AGENTS.md`,
 the role skills and the ownership split itself, and changes to them go
@@ -447,9 +481,15 @@ implementor could change what correct means.
 - **A check that a `VERIFICATION.md` entry rests on is committed harness,**
   run from a commit the entry names, and so is the can-fail that shows it
   can fail. A hand-made script in `scratch/` is not verification.
+- **A model's doc, `shared/models/<model>/<model>.md`: how well the model
+  matches real data.** It holds what the model leaves out, the data it was
+  fitted on, and each check against real data by the model's commit. The
+  same committed-check and can-fail rule applies. How close a model must be
+  for a project is that project's spec.
 
 **Never write "evidence" or "the evidence doc" without saying which:** name
-`VALIDATION.md` or `VERIFICATION.md`, in docs, skills, trackers and messages.
+`VALIDATION.md`, `VERIFICATION.md` or the model's doc, in docs, skills,
+trackers and messages.
 
 Rules for `VALIDATION.md`:
 - **A verification finding that led to a correction** (a NOT AS SPECIFIED, a
@@ -467,8 +507,9 @@ Rules for `VALIDATION.md`:
 
 ## Pushing
 
-**The reviewer merges and pushes.** The implementor and the tester commit on
-their topic branches in their own worktrees and never push. When work is
+**The reviewer merges and pushes.** The implementor, the tester and the
+modeler commit on their topic branches in their own worktrees and never
+push. When work is
 ready, they tell the reviewer the branch and the commit range. In its own
 worktree, the reviewer merges the topic branch into `<project>/main`, runs the
 pre-push check, and pushes. It pushes the topic branches too, after the same
