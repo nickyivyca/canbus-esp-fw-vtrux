@@ -132,6 +132,52 @@ def t_status():
     return ok and len(b7) > 100 and set(b7) == {0xC8} and g.latched and ids == {0x054, 0x053}
 
 
+def t_fault():
+    """fault_at and fault_until: 0x617 B7 reads 0xCA between them, and no other
+    byte changes, in a start request, in a loaded run and in a wait. Without
+    fault_until the fault stays."""
+    def run(answer, **kw):
+        c = Clock()
+        v = VCM(c, gen_command=GenCommand(start_at=1.0, **kw))
+        g, out = Gene(c), []
+        while c.now() < 12.0:
+            c.advance(0.01)
+            v.step()
+            v.emit()
+            for f in v.ports["pt"].drain():
+                out.append((f.t, f.arb_id, bytes(f.data)))
+                g.ports["pt"].deliver(f)
+                if answer and f.arb_id == 0x051:
+                    g.ports["pt"].deliver(Frame(f.t + 0.0004, 0x051, cmd(0, f.data[5] + 1, 0x08)))
+            g.step()
+            g.emit()
+            for f in g.ports["pt"].drain():
+                v.ports["pt"].deliver(f)
+        return out
+
+    ok = True
+    for answer in (False, True):
+        plain = run(answer)
+        for at, until in ((1.5, 5.0), (8.0, 10.0), (2.0, None)):
+            f = run(answer, fault_at=at, fault_until=until)
+            up = [t for t, i, d in f if i == 0x617 and d[7] == 0xCA]
+            want = [t for t, i, d in plain if i == 0x617 and at - 0.006 <= t < (until or 99) - 0.006]
+            back = [(t, i, d[:7] + b"\xC8" if i == 0x617 else d) for t, i, d in f]
+            ok = ok and len(up) > 15 and up == want and back == plain
+    return ok
+
+
+def t_fault_range():
+    """fault_until without a fault_at before it is refused."""
+    for kw in (dict(fault_until=3.0), dict(fault_at=3.0, fault_until=3.0)):
+        try:
+            GenCommand(**kw)
+            return False
+        except ValueError:
+            pass
+    return True
+
+
 def t_catch():
     """The inverter follows the VCM: the engine starts at the crank stage, not
     before it, in one request, and the generator is then loaded."""
@@ -382,6 +428,20 @@ def _count_all(self, t, _advance=GenCommand._advance):
     self.failed_starts += self.stage == "run" != was
 
 
+def _fault_holds(self, t, _fault=GenCommand.fault):
+    return GC.FAULT if self.fault_at is not None and t >= self.fault_at else _fault(self, t)
+
+
+def _fault_stops(self, t, _advance=GenCommand._advance):
+    _advance(self, t)
+    if self.fault(t) == 0xCA:
+        self.stage = "idle"
+
+
+def _no_refusal(self, fault_at=None, fault_until=None, _init=GenCommand.__init__, **kw):
+    _init(self, **kw)
+
+
 def _mode_of_engine(self):
     return G.MODE_ON if self.rpm > 0 else G.MODE_OFF
 
@@ -411,6 +471,10 @@ MUTANTS = [
     ("0x644 without the crank state", _attr(GC, "STAGES", {k: v[:2] + (0xF0,) for k, v in GC.STAGES.items()}), "t_status"),
     ("0x644 without the wait after a failure", _attr(GC, "STAGES", dict(GC.STAGES, held=(0x0B, 100, 0xF0))), "t_status"),
     ("a VCM fault", _attr(GC, "NO_FAULT", 0xCA), "t_status"),
+    ("a fault that never shows", _attr(GC, "FAULT", 0xC8), "t_fault"),
+    ("a fault that never ends", _attr(GenCommand, "fault", _fault_holds), "t_fault"),
+    ("a fault that stops the request", _attr(GenCommand, "_advance", _fault_stops), "t_fault"),
+    ("fault_until not checked", _attr(GenCommand, "__init__", _no_refusal), "t_fault_range"),
     ("the latch against the last frame taken", _attr(Gene, "on_frame", _old_latch), "t_latch"),
     ("per_frame acts at the tick only", _attr(G.Gene, "_lag", _lag_at_tick), "t_receivers"),
     ("every frame taken", _attr(Gene, "on_frame", _any), "t_other_frames"),

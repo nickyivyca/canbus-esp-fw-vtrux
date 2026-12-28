@@ -77,7 +77,8 @@ fails, because the VCM never sees the shaft turn.
 - `0x644` with each `0x051`: B6 is `0x90` from the request until the engine
   has caught, or until B0 goes back to `0x08` after a failed start. Otherwise
   it is `0xF0`.
-- `0x617` with each tenth `0x051`: B7 is always `0xC8`, no fault.
+- `0x617` with each tenth `0x051`: B7 is `0xC8`, no fault. `fault_at` makes it
+  `0xCA` (section "The fault flag").
 - `0x5A0` with each tenth `0x051`: B5 is the count of failed starts (section
   "The count of failed starts").
 
@@ -133,6 +134,36 @@ B3 is `0x00` and B4 `0x03`. B6 and B7 are 0, as in all 2.0 million frames of the
 archive. What B0 to B4 mean is not settled, and the DBC has no entry for this
 frame. To test near a count, use `failed_starts`.
 
+## The fault flag
+
+`0x617` B7 at `0xCA` says that a VCM fault is active. The gen-inhibit spec uses
+it in section 7, gate condition 3 and trip 1. In the model the flag is a test
+input. No condition of the model raises it.
+
+- From `fault_at`, B7 reads `0xCA`. From `fault_until`, it reads `0xC8` again.
+- The change shows in the next `0x617`, up to 0.1 s later.
+- **The flag changes that one byte.** The model sends every other byte as it
+  does without a fault. So the VCM of the model goes on to crank, to load the
+  generator and to try again.
+
+**No capture in `pins.json` has `0xCA`,** so no committed check covers the
+flag. The archive shows what the model leaves out. It has the flag 32 times in
+23 sessions, without the two sessions that had a laptop bridge on the bus:
+
+| On the truck | The model |
+|---|---|
+| The flag comes from `0xC8` (15 times) or `0xC9` (11). In the other 6 its start is not in the capture, or the bus was quiet before it. | from `0xC8` only |
+| It is seen for 1.0 to 383 s, median 28 s. Most captures lose the bus or end before the flag does. | as long as you ask |
+| It ends while `0x617` goes on in 2 cases: after 29.5 s to `0xC9`, and after 44.8 s to `0xC8`. | to `0xC8` at `fault_until` |
+| No other byte of `0x617` changes. | the same |
+| **With the engine running, 7 of 7:** the VCM stops the generator. B0 goes to `0x08` with a torque of 0, from 0.17 s before to 0.11 s after the first `0xCA`. `0x617` comes each 0.25 s, so its first `0xCA` can be that late. | B0 stays `0x0B`, with the load |
+| In those 7, `0x644` B6 reads `0x90` for 2.35 to 2.38 s. Then `0x5A0` B5 goes up by 1, as after a failed start, 2.44 to 2.52 s after B0. | neither |
+| **No start request while the flag is up:** no crank torque in 145,634 frames of `0x051`, and B0 is `0x08` or `0x10`. | requests go on |
+| The flag never came up during a start request. | it can, with `fault_at` |
+
+This is not a committed check. (`fault_617.py`, `.txt` in reverse-it, in
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/`.)
+
 ## Parameters
 
 | Parameter | Default | Meaning |
@@ -143,6 +174,8 @@ frame. To test near a count, use `failed_starts`.
 | `peak` | 1736 | the peak, 1600 to 1842 counts; it sets the other levels. Another value is refused |
 | `load` | (-1200, 1500) | torque and speed reference from 5 s after a catch |
 | `failed_starts` | 0 | the count at the start, to test near the give-up |
+| `fault_at` | None | from then on `0x617` B7 reads `0xCA`. None: never |
+| `fault_until` | None | from then on B7 reads `0xC8` again. None: the fault stays. Refused without a `fault_at` before it |
 
 `gen_seconds` is gone. `stop_at` replaces it.
 
@@ -159,6 +192,7 @@ frame. To test near a count, use `failed_starts`.
 | `0x5A0` B0 bit 1 is always 1 before `stop_at`. On the truck it is 0 in some sessions, in the requests of 2026-09-06 too. B3 and B4 do not change; on the truck a `0x03` moves between them at times. | A product that reads these bytes sees one case only. |
 | `0x5A0` B2 is 3 and then 5 while the engine runs. On the truck it goes from 3 to 10 and back as the load changes, and leaves 3 from 2.0 s after the catch. | B2 says nothing about the load here. |
 | `0x5A0` comes at the time of a `0x051`. On the truck it comes 0.4 to 3.7 ms after one, and its gaps run from 96 to 116 ms. | A product's 1.0 s window on `0x5A0` is tested with less spread. |
+| The fault flag does not stop the VCM. The truck's stops a running generator and asks for no start while the flag is up. | A product that must act on the flag gets no help from the VCM's own stop. A test cannot show what the product does with that stop. |
 | `0x617` is sent at 10 Hz. The truck sends it at 4 Hz, and its B7 also reads `0xC9` at times, a state whose meaning is not known. | A product's timeout on `0x617` is tested less hard than on the truck. |
 | The frames are on an exact 10 ms grid while the harness is on time. The truck's gaps run from 3.97 to 18.7 ms. | A product that must answer before the next frame gets more time than the shortest truck gap gives. |
 

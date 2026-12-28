@@ -49,7 +49,7 @@ STOP_CMD, STOP_S = -240, 0.50    # a running engine is stopped
 
 STATE_OFF, STATE_ON = 0x08, 0x0B
 CRANKING, NOT_CRANKING = 0x90, 0xF0     # 0x644 B6
-NO_FAULT = 0xC8                         # 0x617 B7
+NO_FAULT, FAULT = 0xC8, 0xCA             # 0x617 B7
 FAULT_EVERY = 10                        # 0x617: with every 10th 0x051
 COUNT_EVERY = 10                        # and 0x5A0
 
@@ -114,19 +114,29 @@ class GenCommand(object):
                    other levels and the lengths too (LEVELS)
     load           (counts, speed reference in rpm) from LOAD_AFTER_S after a catch
     failed_starts  the count at the start of the wake
+    fault_at       s after the VCM is made: from here 0x617 B7 reads 0xCA, VCM
+                   fault active. None: never. It changes that byte only
+    fault_until    s after the VCM is made: from here it reads 0xC8 again.
+                   None: the fault stays
 
     One frame each 10 ms, on a fixed grid. A pass sends one frame at most. A
     pass that came late takes the next slot that is MIN_GAP_S away or more, so
     no two frames come closer than the truck's do."""
 
     def __init__(self, start_at=12.0, stop_at=None, start=True, peak=1736,
-                 load=(-1200, 1500), failed_starts=0):
+                 load=(-1200, 1500), failed_starts=0, fault_at=None,
+                 fault_until=None):
+        if fault_until is not None and (fault_at is None or fault_until <= fault_at):
+            raise ValueError("fault_until %r needs a fault_at before it, not %r"
+                             % (fault_until, fault_at))
         self.start = start
         self.start_at = start_at
         self.stop_at = stop_at
         self.peak = peak
         self.load = load
         self.failed_starts = failed_starts
+        self.fault_at = fault_at
+        self.fault_until = fault_until
         (self.s1_cmd, self.d1_cmd, self.d2_cmd,
          self.s1_s, self.d1_s) = levels(peak)
         # the time from the request to its end when nothing turns; after it
@@ -220,6 +230,13 @@ class GenCommand(object):
             b0 = 0x00
         return bytes((b0, b1, b2, 0x00, 0x03, min(self.failed_starts, 255), 0, 0))
 
+    def fault(self, t):
+        """0x617 B7 at this slot."""
+        el = t - self.t0 + PERIOD_S / 2
+        up = (self.fault_at is not None and el >= self.fault_at
+              and (self.fault_until is None or el < self.fault_until))
+        return FAULT if up else NO_FAULT
+
     def due(self, t):
         """[(id, data)] to send: nothing while no slot is due."""
         if t < self.next_t:
@@ -238,7 +255,7 @@ class GenCommand(object):
         self.counter = (self.counter + 1) & 0x0F
         out = [(GEN_CMD_ID, data), (STATUS_ID, bytes(6) + bytes((status, 0)))]
         if self._k % FAULT_EVERY == 0:
-            out.append((FAULT_ID, bytes(6) + bytes((0x50, NO_FAULT))))
+            out.append((FAULT_ID, bytes(6) + bytes((0x50, self.fault(t)))))
         if self._k % COUNT_EVERY == 0:
             out.append((COUNT_ID, self.count_frame(t)))
         self._k += 1
