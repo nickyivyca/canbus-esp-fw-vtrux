@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Mutants of scan_scope_check.py's check-env step (port step 1d, 2026-11-03) and of its
-throwaway worktree's place and removal (2026-12-18);
+throwaway worktree's place and removal (2026-12-18), and of the empty folder's removal (2026-12-28);
 test_scan_scope_check.py must fail on each BY A CHECK. A crash is not a kill, and an edit
 that does not apply is an error. The unmutated copy runs first, as the control: if it
 fails, no mutant is judged and the run exits 1.
@@ -64,6 +64,14 @@ MUTANTS = [
      "    try:\n        # The WiCAN tree"),
     ("the worktree not in scratch/gen-inhibit-scanscope/", 'base = os.path.join(repo, "scratch", "gen-inhibit-scanscope")',
      'base = os.path.join(repo, "scratch")'),
+    # the empty scratch/gen-inhibit-scanscope/ goes too (2026-12-28)
+    ("the empty folder left behind", '            record["base_removed"] = remove_base_if_empty(base)\n',
+     '            record["base_removed"] = True\n'),
+    ("the folder removed with another run's worktree in it", "        os.rmdir(base)\n",
+     "        shutil.rmtree(base)\n"),
+    ("a kept folder not printed", '        print("kept %s: %s" % (base, e.strerror))\n', ""),
+    ("a kept folder reads removed", "        print(\"kept %s: %s\" % (base, e.strerror))\n        return False\n",
+     "        print(\"kept %s: %s\" % (base, e.strerror))\n        return True\n"),
 ]
 
 

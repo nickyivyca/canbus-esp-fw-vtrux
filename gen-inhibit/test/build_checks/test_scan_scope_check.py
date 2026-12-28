@@ -107,8 +107,17 @@ def removal_checks():
     env = dict(os.environ, IDF_PATH=os.path.join(d, "idf"))
     script = os.path.join(HERE, "scan_scope_check.py")
     out = []
+
+    def base_state():
+        return sorted(os.listdir(base)) if os.path.isdir(base) else None
+
+    def base_as_before(pre):
+        """The folder removed if it was absent or empty before the run, else as it was."""
+        return base_state() is None if not pre else base_state() == pre
+
     try:
         # 1. the components copy fails
+        pre = base_state()
         before = scanscope_trees()
         rec = os.path.join(d, "copyfail.json")
         r = subprocess.run([sys.executable, "-B", script, "--commit", "HEAD", "--components",
@@ -122,6 +131,9 @@ def removal_checks():
         out.append(("the components copy failing: the run ends non-zero, its record says the worktree was "
                     "removed, and git lists no worktree of it", r.returncode != 0 and j.get("removed") is True
                     and left == set() and not os.path.exists(os.path.join(base, j.get("tree", "?")))))
+        out.append(("the components copy failing: scratch/gen-inhibit-scanscope/ is removed if it was absent "
+                    "or empty before (pre-run %s), else left as it was" % ("absent" if pre is None else len(pre)),
+                    base_as_before(pre) and j.get("base_removed") is (not pre)))
         for p in left:
             drop_tree(p)
 
@@ -133,6 +145,7 @@ def removal_checks():
         mark, wrap = os.path.join(d, "copied"), os.path.join(d, "slow_copy.py")
         with open(wrap, "w", encoding="utf-8", newline="\n") as f:
             f.write(SLOW_COPY)
+        pre = base_state()
         before = scanscope_trees()
         rec = os.path.join(d, "sigterm.json")
         p = subprocess.Popen([sys.executable, "-B", wrap, mark, script, "--commit", "HEAD", "--components", comp,
@@ -157,8 +170,26 @@ def removal_checks():
         out.append(("SIGTERM during the components copy: exit 143, the record says the worktree was removed, and "
                     "git lists no worktree of it", p.returncode == 143 and j.get("removed") is True and left == set()
                     and all(not os.path.exists(t) for t in new)))
+        out.append(("SIGTERM during the components copy: scratch/gen-inhibit-scanscope/ is removed if it was "
+                    "absent or empty before (pre-run %s), else left as it was"
+                    % ("absent" if pre is None else len(pre)),
+                    base_as_before(pre) and j.get("base_removed") is (not pre)))
         for t in left:
             drop_tree(t)
+
+        # 3. remove_base_if_empty itself: absent, empty, and holding another run's worktree
+        fb = os.path.join(d, "base")
+        absent = S.remove_base_if_empty(fb)
+        os.makedirs(fb)
+        empty = S.remove_base_if_empty(fb) and not os.path.exists(fb)
+        os.makedirs(os.path.join(fb, "wican-scanscope-other", "x"))
+        with contextlib.redirect_stdout(io.StringIO()) as said:
+            kept = S.remove_base_if_empty(fb)
+        out.append(("remove_base_if_empty: an absent folder reads removed", absent is True))
+        out.append(("remove_base_if_empty: an empty folder is removed", empty is True))
+        out.append(("remove_base_if_empty: a folder holding another run's worktree is kept, whole, and printed",
+                    kept is False and os.path.isdir(os.path.join(fb, "wican-scanscope-other", "x"))
+                    and fb in said.getvalue()))
     finally:
         gi_paths.remove_tree(d)
     return out
