@@ -1,0 +1,60 @@
+{
+ "captures": {
+  "truck_passive1": {
+   "files": [
+    [
+     "gen-inhibit/runs/truck_passive1.log",
+     "0c5fb103c52c2d69e596f66f3b14152b964b6d854e29c2f4e0d2642c5d0dce0b"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "truck_passive2": {
+   "files": [
+    [
+     "gen-inhibit/runs/truck_passive2.log",
+     "9ef791e1d6e9db8ced696e1fa5584887d991288f887c5571cbd5b9276f13e3d1"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "truck_real3": {
+   "files": [
+    [
+     "gen-inhibit/runs/truck_real3.log",
+     "b7739ddab87040c91c35b10283dd19a30be15dbab75b91e60843ed85440bb841"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "witness_20261213T202219": {
+   "files": [
+    [
+     "gen-inhibit-truck/runs/witness_20261213T202219.asc",
+     "6fe743ed90a38d81e237473c7d343647ad6ac76ace8c15112713529e2aedcc77"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  },
+  "witness_20261215T223610": {
+   "files": [
+    [
+     "gen-inhibit-truck/runs/witness_20261215T223610.asc",
+     "60c66383eca3a31a9a0ccb28dfb4a5c6abccdb80b123049078348ebcdbc3dea6"
+    ]
+   ],
+   "for": [
+    "C3"
+   ]
+  }
+ },
+ "reference_sha256": "0ede0227d0b0e8e0b7c5c1985fe3a5dfcb2c55e7bcf6618e709e712aa1b30631"
+}

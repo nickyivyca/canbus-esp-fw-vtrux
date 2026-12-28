@@ -19,6 +19,8 @@ model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
 | `test_fidelity.py` | tests of all of the above, of the models' B1 to B3 and AC behaviours and of the loads' steps, with `--can-fail` |
 | `test_capture_filter.py` | tests of the filter against reverse-it's `charge_cmd_filter.sh`, with `--can-fail` |
+| `gene_check.py` | the checks C1 to C5 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
+| `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
 | `move_check.py` | the old simulators, from charge-interposer/main 2571fc55, beside the models: every frame, float and log line the same, with `--can-fail`. Its sessions leave out what was changed on purpose since; its docstring lists that |
 
 Each model holds its own data: `<model>/pins.json` pins its captures by
@@ -42,6 +44,13 @@ each file against its pin, so a wrong copy is refused. `fid-records` and the
 filter's tests need the real folder, so run `fid-reference` apart (`--only`).
 
 ## Results
+
+**Commit `c52e4071`, 2026-12-28, on madhouse-debian:** `gene/` and the VCM's
+generator command. Every check of `run_checks.py` but `fid-reference` ran, and
+each exits 0. `fid-reference` did not run: this branch changes no file it uses.
+The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_c52e4071/`.
+The results of `gene_check.py` are in `../gene/gene.md` and `../vcm/vcm.md`.
 
 **Commit `bb1dcf23`, 2026-12-28, on madhouse-debian.** The run files are in
 reverse-it, in
