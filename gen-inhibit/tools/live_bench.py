@@ -29,12 +29,19 @@ interval in the core is stretched by --time-scale, which keeps the ratio of
 scheduling jitter to slot period in the range a microcontroller would see at
 100 Hz. The real timing budget is settled by measurement on the truck, not
 here.
+
+THE RECEIVE RULES ARE THE SHARED MODELS' (the gen-inhibit reviewer's batch of
+2026-12-28, item 2c): vtrux_models.gene's receivers, at the "shared/models" pin,
+through bench/gi_core_pin.py's use_models(); the scorer is inhibit_score.py
+(this folder). Until then both were the old models.py here. A rule that acted on
+no command reads "no frames", not a full inhibit (D2).
 """
 import sys
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
+sys.path.append(str(_HERE / "bench"))
 
 import argparse
 import threading
@@ -44,7 +51,13 @@ import can
 import gi_vbus as busmod
 from sync import SlotSync
 from inhibit import Inhibitor
-import models as M
+import gi_core_pin
+try:
+    gi_core_pin.use_models()
+except gi_core_pin.Refused as e:
+    raise SystemExit("live_bench: %s" % e)
+from vtrux_models.gene import receivers as M
+import inhibit_score as SC
 
 # -- clock ------------------------------------------------------------------
 # time.monotonic() is GetTickCount64() on Windows: 15.625 ms resolution, which
@@ -249,11 +262,15 @@ def report(bench):
         for t, p, mine in delivered:
             m.deliver(t, p, mine)
         m.finish(t_end)
-        sc = M.score(m, t_start, t_end)
+        sc = SC.score(m, t_start, t_end)
         extra = ""
         if isinstance(m, M.CounterValidating):
             extra = "   genuine %d rej / %d acc" % (m.rejected_genuine,
                                                     m.accepted_genuine)
+        if sc["no_frames"]:
+            # D2: the rule acted on no command, so there is nothing to score
+            print("  %-22s no frames: not scored%s" % (sc["model"], extra))
+            continue
         print("  %-22s %7.2f%% %12.4f %10.1f%s"
               % (sc["model"], 100 * sc["zero_fraction"],
                  sc["longest_nonzero_s"] / ts, sc["mean_abs"], extra))

@@ -28,96 +28,73 @@ Run this in one terminal and vehicle_runner.py in another:
     python3.13 .../bench_vehicle.py --receiver counter
     python3.13 .../vehicle_runner.py --interface udp_multicast \\
         --channel 239.0.2.4 --port 43217 --live
+
+THE MODELS ARE THE SHARED ONES (the gen-inhibit reviewer's batch of 2026-12-28,
+item 2c; file map "Modeler", user 2026-12-28). The GENE MCU is
+vtrux_models.gene's Gene, and the VCM's 0x051, 0x644 and 0x617 are
+vtrux_models.vcm's VCM with a GenCommand, at the "shared/models" pin, loaded by
+bench/gi_core_pin.py's use_models(), which refuses a wrong or changed checkout.
+This file is now only the bus part, the tester's: it opens the segment, runs the
+passes of the models' interface (shared/models/MODELS.md, "A pass") on the
+host's clock, sends what the models make, and gives the Gene what others put on
+the segment. Each pass steps and emits the VCM first and gives its frames to the
+Gene, then steps and emits the Gene (gene.md: the inverter gets the VCM's frame
+in the pass that made it).
+
+What changed from the old Gene class and VCM schedule here, by the modeler's
+fixes (gene.md "Defects of the old code, fixed since the move"):
+  D1  --receiver per_frame acts on every frame; it used to act only on the
+      newest one, at the tick, as `last` does.
+  D3  0x644 and 0x617 are the VCM's. 0x644 B6 says whether the VCM commands
+      cranking torque, not the inverter's state. With --latch-on-dup, 0x617
+      B7 stays 0xC8 (no fault); it used to go to 0xCA. Only 0x471 stops, so
+      vehicle_runner.py's LATCHED verdict now rests on the silent 0x471.
+  D4  the latch fires only on a counter equal to the one of the frame before
+      it on the bus; it used to fire also when a strict receiver's count came
+      round to the last frame it took.
+The 0x18EFC000 frame every 100 ms, which only makes the runner's "extended
+frames present" check pass, stays here.
 """
 import sys
 from pathlib import Path
 
 _HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE))
+sys.path.append(str(_HERE / "bench"))
 
 import argparse
 import time
 
 import can
 import gi_vbus as busmod
+import gi_core_pin
+try:
+    gi_core_pin.use_models()
+except gi_core_pin.Refused as e:
+    raise SystemExit("bench_vehicle: %s" % e)
+from vtrux_models import Frame, HostClock
+from vtrux_models.gene import Gene
+from vtrux_models.vcm import GenCommand, VCM
 
 # -- clock ------------------------------------------------------------------
-# time.monotonic() is GetTickCount64() on Windows: 15.625 ms resolution, which
-# is coarser than the 10 ms slot this tool has to hit. Every interval measured
-# here then quantises to a tick, which shows up as a phase error of half a tick
-# (~8 ms) and a reply latency that reads as exactly 0.000 ms. perf_counter() is
-# QueryPerformanceCounter() on Windows and clock_gettime(MONOTONIC) on Linux --
-# monotonic on both, sub-microsecond on both -- so it is the correct clock for
-# every interval in this file. Measured on the Windows laptop, 2026-09-06.
-_now = time.perf_counter
-
+# The models' HostClock reads time.perf_counter(): QueryPerformanceCounter() on
+# Windows and clock_gettime(MONOTONIC) on Linux, monotonic and sub-microsecond on
+# both. time.monotonic() is GetTickCount64() on Windows, 15.625 ms resolution,
+# coarser than the 10 ms slot this tool has to hit (measured on the Windows
+# laptop, 2026-09-06).
 
 SEGMENT = "239.0.2.4"
 PORT = 43217
-CMD, FB, RPM, MODE, SYS, FAULT = 0x051, 0x471, 0x054, 0x644, 0x053, 0x617
+CMD = 0x051
 PT_EXT = 0x18EFC000          # so the "extended frames present" check passes
+PT_EXT_PERIOD_S = 0.100
+MAX_SLEEP_S = 0.002          # the longest sleep between passes
+MINE_KEEP_S = 0.5            # how long a sent 0x051 is kept to know its loopback
 
 
-def c16(v):
-    return (v + 32768) & 0xFFFF
-
-
-class Gene:
-    """The generator inverter, as far as the bus can see."""
-
-    def __init__(self, receiver, latch_on_dup):
-        self.receiver = receiver
-        self.latch_on_dup = latch_on_dup
-        self.last_counter = None
-        self.accepted = 0
-        self.mailbox = 0
-        self.torque = 0
-        self.rpm = -1
-        self.latched = False
-        self.fault = 0xC8
-        self.mode = 0xF0
-        self.cranking_since = None
-
-    def deliver(self, t, d):
-        if self.latched:
-            return
-        c = d[5] & 0x0F
-        tq = ((d[2] << 8) | d[1]) - 32768
-        if self.last_counter is not None:
-            step = (c - self.last_counter) % 16
-            if step == 0 and self.latch_on_dup:
-                self.latched = True
-                self.fault = 0xCA
-                self.torque = 0
-                return
-            if self.receiver == "counter" and step != 1:
-                return
-        self.last_counter = c
-        self.accepted += 1
-        self.mailbox = tq
-
-    def tick(self, t, dt):
-        if self.latched:
-            self.torque = 0
-            self.rpm = -1
-            self.mode = 0xF0
-            return
-        # first-order lag toward the command it accepted
-        self.torque += (self.mailbox - self.torque) * min(1.0, dt / 0.02)
-        cranking = self.torque > 150
-        if cranking:
-            if self.cranking_since is None:
-                self.cranking_since = t
-            self.mode = 0x90
-        else:
-            self.cranking_since = None
-            self.mode = 0xF0 if self.rpm < 0 else 0x90
-        # sustained motoring torque turns the engine over
-        if self.cranking_since is not None and t - self.cranking_since > 0.30:
-            self.rpm = 800 if self.rpm < 0 else min(1400, self.rpm + 400 * dt)
-            self.mode = 0xF0
-        elif self.rpm >= 0 and self.torque > -50 and self.mailbox == 0:
-            self.rpm = max(-1, self.rpm - 900 * dt) if self.rpm < 100 else self.rpm
+def to_msg(f):
+    return can.Message(arbitration_id=f.arb_id, is_extended_id=f.ext,
+                       data=f.data, dlc=len(f.data))
 
 
 def main():
@@ -139,7 +116,11 @@ def main():
                                            channel=a.channel, port=a.port,
                                            bitrate=500000),
                         receive_own_messages=False)
-    gene = Gene(a.receiver, a.latch_on_dup)
+    clock = HostClock()
+    cmd = GenCommand(start_at=a.start_at, gen_seconds=a.gen_seconds,
+                     start=not a.no_start)
+    vcm = VCM(clock, gen_command=cmd)
+    gene = Gene(clock, receiver=a.receiver, latch_on_dup=a.latch_on_dup)
     print("bench vehicle on %s:%d  receiver=%s latch_on_dup=%s start_at=%s"
           % (a.channel, a.port, a.receiver,
              a.latch_on_dup, "never" if a.no_start else a.start_at))
@@ -149,18 +130,15 @@ def main():
     # like a duplicate rolling counter and made --latch-on-dup fire before the
     # runner had even connected.
     mine = {}
-    t0 = _now()
-    counter = 0
-    k = 0
-    last = t0
+    next_ext = 0.0
+    next_print = 2.0
     try:
         while True:
-            now = _now()
-            el = now - t0
-            if el > a.duration:
+            clock.tick()                                   # 1. the clock
+            t = clock.now()
+            if t > a.duration:
                 break
-            # drain anything injected onto the segment
-            while True:
+            while True:                                    # 2. what others sent
                 m = b.recv(timeout=0.0)
                 if m is None:
                     break
@@ -168,62 +146,38 @@ def main():
                     key = bytes(m.data)
                     if mine.pop(key, None) is not None:
                         continue
-                    gene.deliver(now, m.data)
-
-            due = t0 + k * 0.010
-            if now < due:
-                time.sleep(max(0.0, min(0.002, due - now)))
-                continue
-
-            # what the VCM wants
-            if a.no_start or el < a.start_at:
-                cmd, rpm_ref, b0 = 0, -1, 0x08
-            elif el < a.start_at + 1.0:
-                cmd, rpm_ref, b0 = 328, -1, 0x0B
-            elif el < a.start_at + a.gen_seconds:
-                cmd, rpm_ref, b0 = -1200, 800, 0x0B
-            else:
-                cmd, rpm_ref, b0 = 0, -1, 0x08
-
-            payload = bytes((b0, c16(cmd) & 0xFF, c16(cmd) >> 8,
-                             c16(rpm_ref) & 0xFF, c16(rpm_ref) >> 8, counter))
-            b.send(can.Message(arbitration_id=CMD, is_extended_id=False,
-                               data=payload, dlc=6))
-            mine[payload] = now
+                    gene.ports["pt"].deliver(Frame(t, m.arbitration_id, key,
+                                                   m.is_extended_id, "bus"))
+            vcm.step()                                     # 3-5. the VCM first
+            vcm.emit()
+            for f in vcm.ports["pt"].drain():
+                b.send(to_msg(f))
+                if f.arb_id == CMD:
+                    mine[f.data] = t
+                    gene.ports["pt"].deliver(f)            # the real VCM frame reaches it too
             if len(mine) > 64:
-                mine = {k: v for k, v in mine.items() if now - v < 0.5}
-            gene.deliver(now, payload)          # the real VCM frame reaches it too
-            gene.tick(now, now - last)
-            last = now
-
-            t = int(round(gene.torque))
-            if not gene.latched:
-                b.send(can.Message(arbitration_id=FB, is_extended_id=False,
-                                   data=bytes((c16(t) & 0xFF, c16(t) >> 8,
-                                               0, 0, 0, 0, 0)), dlc=7))
-            r = int(round(gene.rpm))
-            b.send(can.Message(arbitration_id=RPM, is_extended_id=False,
-                               data=bytes((c16(r) & 0xFF, c16(r) >> 8,
-                                           0, 0, 0, 0, 0, 0)), dlc=8))
-            b.send(can.Message(arbitration_id=MODE, is_extended_id=False,
-                               data=bytes((0, 0, 0, 0, 0, 0, gene.mode, 0)), dlc=8))
-            if k % 10 == 0:
-                b.send(can.Message(arbitration_id=FAULT, is_extended_id=False,
-                                   data=bytes((0, 0, 0, 0, 0, 0, 0x50,
-                                               gene.fault)), dlc=8))
-                b.send(can.Message(arbitration_id=SYS, is_extended_id=False,
-                                   data=bytes((0x34 if gene.rpm >= 0 else 0x04,
-                                               0x00)), dlc=2))
+                mine = {k: v for k, v in mine.items() if t - v < MINE_KEEP_S}
+            gene.step()                                    # then the inverter
+            gene.emit()
+            for f in gene.ports["pt"].drain():
+                b.send(to_msg(f))
+            if t >= next_ext:
                 b.send(can.Message(arbitration_id=PT_EXT, is_extended_id=True,
                                    data=bytes(8), dlc=8))
-
-            counter = (counter + 1) & 0x0F
-            k += 1
-            if k % 200 == 0:
+                next_ext += PT_EXT_PERIOD_S
+                while next_ext <= t:
+                    next_ext += PT_EXT_PERIOD_S
+            if t >= next_print:
+                next_print += 2.0
                 print("\r  t=%6.1f  vcm_cmd=%6d  gene_tq=%6d  rpm=%5d  "
-                      "accepted=%d %s" % (el, cmd, t, r, gene.accepted,
-                                          "LATCHED" if gene.latched else ""),
+                      "accepted=%d %s" % (t, cmd.command(t - cmd.t0)[0],
+                                          int(round(gene.torque)), int(round(gene.rpm)),
+                                          gene.accepted, "LATCHED" if gene.latched else ""),
                       end="", flush=True)
+            due = min(x for x in (vcm.next_due(), gene.next_due(), next_ext) if x is not None)
+            wait = due - t
+            if wait > 0:
+                time.sleep(min(MAX_SLEEP_S, wait))
     except KeyboardInterrupt:
         pass
     finally:

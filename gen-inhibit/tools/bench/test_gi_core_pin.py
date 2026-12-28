@@ -36,6 +36,13 @@ What it checks:
     without it, or no manifest is refused for that component only, the inline form passes,
     a changed shared/diag file is refused while shared/wican passes, and the board's entry
     with another component's digest is refused;
+  - shared/models (2026-12-28, item 2a): the real entry passes and pairs with no manifest
+    dependency; on the made-up project, at a second clone at its tag, the control passes, a
+    wrong digest, no entry, a changed gene.py (by use_models too, while shared/bench passes)
+    and a stray file in the package are refused; use_models() puts the checked
+    shared/models/python first on sys.path, vtrux_models.gene imports from the checkout, a
+    second call passes, a vtrux_models imported from elsewhere is refused, and a pinned
+    shared/models without the package is refused;
   - the command line: `module` runs a core module with no PYTHONPATH, and refuses
     anything but vtrux_bench;
   - the suite and the tools take the core from the pin: with no PYTHONPATH,
@@ -179,6 +186,17 @@ def main():
     else:
         check("web_ota: no shared/web_ota entry yet: refused, naming it (not 'not a component')",
               r is not None and "has no 'shared/web_ota' entry" in r, r)
+    # shared/models (2026-12-28, item 2a): the tester's entry passes, and entry gives it
+    MO = CP.MODELS
+    r = refused(CP.check, None, MO)
+    fresh()
+    try:
+        e = CP.entry(real_all[MO]["tag"], None, component=MO)
+    except (CP.Refused, KeyError) as x:
+        e = {"error": str(x)}
+    check("models: the real shared/models pin passes, and entry %s gives its commit and digest"
+          % real_all.get(MO, {}).get("tag"), r is None and e == real_all.get(MO), (r, e))
+    check("models: shared/models pairs with no manifest dependency", MO not in CP.PAIRED, CP.PAIRED)
 
     # 2. A made-up project beside a shared clone at the tag
     base = gi_paths.scratch("test_gi_core_pin")
@@ -551,6 +569,97 @@ def main():
     r = refused(CP.check, start, "shared/boards/wican_v3")
     check("item 6: the board's entry carrying shared/wican's digest is refused",
           r is not None and "has the digest" in r, r)
+    # 3e. shared/models for the harness (batch of 2026-12-28, item 2a), on a second clone at
+    #     the tag the real entry names, beside the first, through the pinned shared/tools
+    motag = real_all[MO]["tag"]
+    mco = os.path.join(base, "shared-" + motag)
+    if not os.path.isdir(mco):
+        git("clone", "-q", "--shared", "--no-checkout", wt, mco)
+        git("-C", mco, "-c", "advice.detachedHead=false", "checkout", "-q", "--detach", motag)
+    fresh()
+    mo = CP.entry(motag, start, component=MO)
+    write_pins(dict({CP.COMPONENT: real, TW: tw, MO: mo}, **sh))
+    models_dir = os.path.join(mco, "shared", "models")
+    r = refused(CP.check, start, MO)
+    try:
+        got = CP.check(start, MO)["folder"]
+    except CP.Refused as x:
+        got = str(x)
+    check("models: the control passes, the folder is the checkout's shared/models",
+          r is None and os.path.realpath(got) == os.path.realpath(models_dir) and mo == real_all[MO], (r, got, mo))
+    write_pins(dict({CP.COMPONENT: real, TW: tw, MO: dict(mo, digest=real["digest"])}, **sh))
+    r = refused(CP.check, start, MO)
+    check("models: an entry carrying shared/bench's digest is refused", r is not None and "digest" in r, r)
+    write_pins(dict({CP.COMPONENT: real, TW: tw}, **sh))
+    r = refused(CP.check, start, MO)
+    check("models: no entry is refused, naming it", r is not None and "has no 'shared/models' entry" in r, r)
+    r = refused(CP.use_models, start)
+    check("models: use_models refuses with no entry", r is not None and "has no 'shared/models' entry" in r, r)
+    write_pins(dict({CP.COMPONENT: real, TW: tw, MO: mo}, **sh))
+    gene_py = os.path.join(models_dir, "gene", "gene.py")
+    with open(gene_py, "ab") as f:
+        f.write(b"\n# planted\n")
+    r, r_bench = refused(CP.check, start, MO), refused(CP.check, start)
+    r_use = refused(CP.use_models, start)
+    check("models: a changed gene.py is refused (by use_models too); shared/bench passes",
+          r is not None and "gene.py" in r and r_use is not None and "gene.py" in r_use and r_bench is None,
+          (r, r_use, r_bench))
+    git("-C", mco, "checkout", "--", "shared/models/gene/gene.py")
+    stray = os.path.join(models_dir, "python", "vtrux_models", "stray.py")
+    open(stray, "w").close()
+    r = refused(CP.use_models, start)
+    check("models: a stray file in the package is refused", r is not None and "stray.py" in r, r)
+    os.remove(stray)
+    fresh()
+    saved_path = list(sys.path)
+    saved_mods = {k: v for k, v in sys.modules.items() if k.split(".")[0] == CP.MODELS_PACKAGE}
+    for k in saved_mods:
+        del sys.modules[k]
+    try:
+        try:
+            mf = CP.use_models(start)
+        except CP.Refused as x:
+            mf = "Refused: %s" % x
+        first = sys.path[0]
+        try:
+            from vtrux_models.gene import receivers as RV  # noqa: E402
+            from vtrux_models.vcm import GenCommand  # noqa: E402,F401
+            rv = RV.__file__
+        except ImportError as x:
+            rv = "ImportError: %s" % x
+        pkg_dir = os.path.join(models_dir, "python")
+        check("use_models: the checked shared/models/python first on sys.path, vtrux_models.gene imported "
+              "from the checkout", os.path.realpath(mf) == os.path.realpath(pkg_dir)
+              and os.path.realpath(first) == os.path.realpath(mf)
+              and os.path.realpath(rv) == os.path.realpath(os.path.join(models_dir, "gene", "receivers.py")),
+              (mf, sys.path[:2], rv))
+        r = refused(CP.use_models, start)
+        check("use_models: called again with vtrux_models imported from it, it passes", r is None, r)
+        for k in [k for k in sys.modules if k.split(".")[0] == CP.MODELS_PACKAGE]:
+            del sys.modules[k]
+        import types
+        fake = types.ModuleType("vtrux_models")
+        fake.__file__ = os.path.join(base, "foreign", "vtrux_models", "__init__.py")
+        sys.modules["vtrux_models"] = fake
+        r = refused(CP.use_models, start)
+        check("use_models: a vtrux_models imported from elsewhere is refused",
+              r is not None and "already imported from" in r, r)
+    finally:
+        sys.path[:] = saved_path
+        for k in [k for k in sys.modules if k.split(".")[0] == CP.MODELS_PACKAGE]:
+            del sys.modules[k]
+        sys.modules.update(saved_mods)
+    # a pinned shared/models without the package: asked for a package name the tag lacks
+    saved_pkg = CP.MODELS_PACKAGE
+    CP.MODELS_PACKAGE = "no_such_models_pkg"
+    try:
+        r = refused(CP.use_models, start)
+    finally:
+        CP.MODELS_PACKAGE = saved_pkg
+    check("use_models: a pinned shared/models without the package is refused, naming it",
+          r is not None and "no python/no_such_models_pkg/ package" in r, r)
+    write_pins(dict({CP.COMPONENT: real, TW: tw}, **sh))
+
     write_pin(real)
     CP.START = HERE
     fresh()

@@ -34,6 +34,14 @@ folder now being REVERSE_IT_DIR; the old name is refused if set, so an old
 environment fails loudly. The log parser, canre, came from that root too until
 the canre-pin step (2026-10-26); it is now the public repo's at the commit
 bench/pins.json pins, through bench/canre_pin.py, which refuses any other.
+
+THE RECEIVE RULES ARE THE SHARED MODELS' (the gen-inhibit reviewer's batch of
+2026-12-28, item 2c). The GENE MCU's receive rules are vtrux_models.gene's
+receivers, at the "shared/models" pin, loaded by bench/gi_core_pin.py's
+use_models(), which refuses a wrong or changed checkout. The scorer is
+inhibit_score.py (this folder, the tester's). Until then both were the old
+models.py here. The rules moved without a change; the scorer's one change is D2:
+a rule that acted on no command is "no frames", not a full inhibit.
 """
 import os
 import sys
@@ -55,7 +63,13 @@ except canre_pin.CanrePinError as e:
 from canre.parsers import parse_file
 from sync import SlotSync
 from inhibit import Inhibitor, FRAME_TIME
-import models as M
+import gi_core_pin
+try:
+    gi_core_pin.use_models()
+except gi_core_pin.Refused as e:
+    raise SystemExit("replay_inhibit: %s" % e)
+from vtrux_models.gene import receivers as M
+import inhibit_score as SC
 
 TARGET = 0x051
 # The Vtrux CAN logs are in ../../CANLogs/VtruxLogs/ from the reverse-it root (its log
@@ -166,7 +180,7 @@ def run(seq, *, strategy="bracket", payload_mode="mirror", timing="jitter",
         for ts, payload, mine in delivered:
             m.deliver(ts, payload, mine)
         m.finish(t_last)
-        sc = M.score(m, t_start, t_last)
+        sc = SC.score(m, t_start, t_last)
         if isinstance(m, M.CounterValidating):
             sc["genuine_rejected"] = m.rejected_genuine
             sc["genuine_accepted"] = m.accepted_genuine
@@ -191,8 +205,12 @@ def fmt_scores(scores, baseline=None):
         if "genuine_rejected" in s:
             extra = "   genuine %d rej / %d acc" % (
                 s["genuine_rejected"], s["genuine_accepted"])
+        if s["no_frames"]:
+            # D2: the rule acted on no command, so there is nothing to score
+            lines.append("  %-22s %s%s" % (s["model"], "no frames: not scored", extra))
+            continue
         rel = ""
-        if baseline is not None and baseline[i]["mean_abs"] > 0:
+        if baseline is not None and not baseline[i]["no_frames"] and baseline[i]["mean_abs"] > 0:
             rel = "%7.2f%%" % (100 * s["mean_abs"] / baseline[i]["mean_abs"])
         lines.append("  %-22s %7.2f%% %12.4f %8d %10.1f %8s%s" %
                      (s["model"], 100 * s["zero_fraction"],
@@ -201,15 +219,14 @@ def fmt_scores(scores, baseline=None):
     return "\n".join(lines)
 
 
-def worst(scores):
-    """The model that lets the most torque through -- the one that decides.
+# The model that lets the most torque through decides; a "no frames" score comes
+# first (inhibit_score.worst, D2).
+worst = SC.worst
 
-    Ranked on time-averaged commanded torque, not on the longest single gap:
-    a stray 10 ms control tick obeying the real command does not turn an
-    engine over, and ranking on the max would let one unlucky tick outweigh a
-    strategy that suppresses 95 per cent of the command.
-    """
-    return max(scores, key=lambda s: s["mean_abs"])
+
+def leak_pct(w, bmean):
+    """w's mean_abs as a percentage of the no-inhibitor case, or None for no frames."""
+    return None if w["no_frames"] else 100 * w["mean_abs"] / bmean
 
 
 def main():
@@ -262,7 +279,11 @@ def main():
         print("near zero is the guard band shutting us off, which is the intended")
         print("behaviour, not a failure of nerve.\n")
         jitters = [0.0, 0.05, 0.1, 0.2, 0.5, 0.75, 1.0, 2.0, 3.0]
-        bmean = worst(run(seq, enabled=False, timing="jitter", jitter_ms=0.0)[0])["mean_abs"]
+        bw = worst(run(seq, enabled=False, timing="jitter", jitter_ms=0.0)[0])
+        if bw["no_frames"]:
+            raise SystemExit("replay_inhibit: the no-inhibitor case gives %s no frames, so no "
+                             "leak can be scored against it (D2)" % bw["model"])
+        bmean = bw["mean_abs"]
         print("  %-9s" % "strategy" +
               "".join("%14s" % ("+/-%.2fms" % j) for j in jitters))
         for strat in ("lead", "trail", "bracket"):
@@ -270,9 +291,9 @@ def main():
             for j in jitters:
                 sc, st = run(seq, strategy=strat, timing="jitter", jitter_ms=j,
                              lead=a.lead / 1000.0, trail_delay=a.trail / 1000.0)
-                w = worst(sc)
-                cells.append("%5.1f%%/%d/%d" % (100 * w["mean_abs"] / bmean,
-                                                st["collisions"], st["my_frames"]))
+                p = leak_pct(worst(sc), bmean)
+                cells.append(("%5.1f%%/%d/%d" % (p, st["collisions"], st["my_frames"])) if p is not None
+                             else "noframes/%d" % st["collisions"])
             print("  %-9s" % strat + "".join("%14s" % c for c in cells))
         print("  %-9s" % "none" + "%14s" % "100.0%/-/0")
 
@@ -288,9 +309,9 @@ def main():
             for tr in trails:
                 sc, st = run(seq, strategy="bracket", timing="jitter", jitter_ms=j,
                              lead=a.lead / 1000.0, trail_delay=tr / 1000.0)
-                w = worst(sc)
-                cells.append("%5.1f%%/%d" % (100 * w["mean_abs"] / bmean,
-                                             st["collisions"]))
+                p = leak_pct(worst(sc), bmean)
+                cells.append(("%5.1f%%/%d" % (p, st["collisions"])) if p is not None
+                             else "noframes/%d" % st["collisions"])
             print("  +/-%-6.2f" % j + "".join("%12s" % c for c in cells))
 
         print("\n=== sweep 4: the one case that beats it ===")
@@ -302,19 +323,26 @@ def main():
         for tick_ms in (2.0, 5.0, 10.0):
             bad = []
             vals = []
+            dead = 0
             for i in range(50):
                 ph = i / 50.0
                 sc, st = run(seq, strategy="bracket", timing="jitter",
                              jitter_ms=0.1, lead=a.lead / 1000.0,
                              trail_delay=a.trail / 1000.0,
                              probe_tick=tick_ms / 1000.0, probe_phase=ph)
-                v = 100 * sc[0]["mean_abs"] / bmean
+                v = leak_pct(sc[0], bmean)
+                if v is None:            # D2: no frames is not a result, so it counts as a leak
+                    dead += 1
+                    bad.append(ph)
+                    continue
                 vals.append(v)
                 if v > 25.0:
                     bad.append(ph)
             print("  GENE control tick %4.1f ms: %d of 50 tick phases leak >25%%"
-                  "  (worst %.1f%%, median %.1f%%)"
-                  % (tick_ms, len(bad), max(vals), sorted(vals)[25]))
+                  "  (worst %s, median %s)%s"
+                  % (tick_ms, len(bad), ("%.1f%%" % max(vals)) if vals else "-",
+                     ("%.1f%%" % sorted(vals)[len(vals) // 2]) if vals else "-",
+                     ("  %d phase(s) with no frames" % dead) if dead else ""))
             if bad:
                 print("      vulnerable phases: %s of a slot"
                       % ", ".join("%.2f" % x for x in bad))
