@@ -1,5 +1,27 @@
 {
  "captures": {
+  "chargeagain3": {
+   "bus": "channel 2 by content: 7 of 8 anchors; channel 2: 7 of 8 anchors, 29286 frames",
+   "ceiling_starts": [
+    {
+     "delay_s": 3.152,
+     "hold_s": 46.715,
+     "lp_t": 12.362,
+     "setpoint_frames": 142,
+     "setpoint_max": 0.0,
+     "setpoint_min": 0.0,
+     "soc": 83.0,
+     "start_t": 9.209,
+     "then": "STAND_BY"
+    }
+   ],
+   "files": [
+    "unidentified-bus/vtrux_partstruck_chargeagain3.log"
+   ],
+   "for": [
+    "AC"
+   ]
+  },
   "chargingafterturning": {
    "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 86833 frames",
    "files": [
@@ -3080,6 +3102,25 @@
   "vtrux-powertrain-experimental.dbc": "e254bbe137f5b700dccf1c72b0a5b97d9d012dee05c4b3f843cf51fb20813b7b"
  },
  "summary": {
+  "AC": {
+   "delays_s": [
+    3.152
+   ],
+   "holds_s": [
+    46.715
+   ],
+   "setpoint_frames": 142,
+   "setpoints": [
+    0.0
+   ],
+   "soc": [
+    83.0
+   ],
+   "starts": 1,
+   "then": [
+    "STAND_BY"
+   ]
+  },
   "B1": {
    "delays_s": [
     3.086,

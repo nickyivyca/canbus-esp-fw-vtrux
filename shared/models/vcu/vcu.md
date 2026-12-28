@@ -16,6 +16,11 @@ charger, calls the cutoff, and reacts when the charger stops.
 - **The hold.** Low Power is a hold, not an end. The VCU never ends a session
   by itself (spec 7). In the hold it keeps the setpoint at 19.4 A for 158.6 s,
   ramps it to 0 A in 7 steps, and then switches between 0 and 2.9 A (B3).
+- **A start above the ceiling** (AC): a session that starts at 80 % or more
+  with `evap` set. Every setpoint is 0.0 A. Low Power comes 3.15 s after the
+  CHARGER command and holds until the charger stops. B1 and B3 do not act in
+  such a session. A session started by a replug is judged by the SoC it
+  starts at (charge-interposer reviewer, 2026-12-28).
 - **The reaction.** When the charger leaves state 12, the VCU drops the flow
   bit, and then commands STAND_BY. The delay depends on the charger's
   `shutdownSource`:
@@ -56,7 +61,7 @@ The BMS model reads them.
 | Name | Default | Meaning |
 |---|---|---|
 | `evap` | off | an evap purge is pending: the cutoff is at 80 % |
-| `start_soc` | 50 | the SoC at the start. At 80 or more with `evap`, the setpoint starts at 0 A |
+| `start_soc` | 50 | the SoC at the start. At 80 or more with `evap`, the session is a start above the ceiling |
 | `startup_transient` | off | B1 (user, 2026-12-08) |
 | `transient_hold_s` | 63.4 | B1's Low Power time |
 | `hold_dither` | on | B3 (charge-interposer reviewer, 2026-12-08). Off: the setpoint walks to 2.4 A |
@@ -73,8 +78,8 @@ The BMS model reads them.
 | Gap | Direction of the error |
 |---|---|
 | **The end of a full charge.** The model's setpoint follows `bcm_chg_max` down to the cutoff. The truck stops following it at about 12.5 A, follows the highest cell from about 3.43 V, and commands Low Power with that cell at 3.590 to 3.595 V. | The model enters the hold too early: the highest cell is at about 3.457 V. A 3.610 V limit then has about 150 mV of margin, where the truck has 10 to 15 mV. |
-| **A start above 80 % with `evap`, B3 on.** The hold commands 19.4 A, then ramps. In the one capture (83 %) the truck commanded 0 A until the handle pull. | The charger reports 6.0 A and the pack takes +4.3 A, where the truck's charger reported 1.4 A and its pack lost about 2.9 A. With B3 off the setpoint is 0 A, as on the truck. |
-| What the truck does after that capture's end is not known. With B3 off, the model's walk to 2.4 A after 155 s is an assumption. | Not known. |
+| **A start above the ceiling, later than 45.5 s into the hold.** The one capture ends there, at a handle pull. That the model stays at 0 A in Low Power is an assumption. | Not known (spec 10, question 4). |
+| Before the CHARGER command with the flow bit on, the truck sent CHARGER with the flow bit off for 8.9 s at that start. The model starts with the flow bit on. | A product that acts on CHARGER with the flow bit off sees nothing. |
 | The setpoint is a fixed 19 A while charging. The truck's is about 18.1 to 18.75 A at a 52 % pilot, 14.85 to 15.0 A at 49 % and 9.7 A at 26 %. | Too high, most of all on a small EVSE. The charger's own limit is lower, so the current does not change. |
 | Outside B3's hold, the setpoint has a random +/-0.25 A on it. | Its shape is not fitted. |
 | B1 is off by default. The truck made the transient at 14 of 46 starts. Its hold was 63.2 to 71.7 s, and once 116.4 s. | A scenario must ask for B1, and for the longer hold. |
@@ -86,9 +91,9 @@ Sources: the end of a full charge and the setpoints are the tester's findings
 of 2026-10-20 (`interposer-firmware/vcu_taper_findings_20261020.md`, 17 real
 charges; `charger_model_proposal_20261020.md`). The user ruled on 2026-10-21
 that the simulator takes the new charger model after the port, and that the
-taper is settled then. The 83 % start, the bursts and the start-up transients
-are spec 7's. The model's figures at the 83 % start are from a run of this
-commit's models in `../fidelity/loop.py`, not from a committed check.
+taper is settled then. The bursts and the start-up transients are spec 7's.
+The 83 % start is spec 7's and
+`interposer-firmware/above_ceiling_start_timeline.txt`.
 
 ## Data it was fitted on
 
@@ -96,9 +101,10 @@ commit's models in `../fidelity/loop.py`, not from a committed check.
 |---|---|---|
 | B1 | `partstruck`, `debuglog_M3`, `evaplogattempt2`, `full-charge-then-fail`, `megearevse2`, `rainychargedebug3`, `scottsvalley2-16a`, `chargingafterturning` | `pins.json`, `reference.json` |
 | B3 | `evap80`, `truk1log` | `pins.json`, `reference.json` |
+| AC | `chargeagain3` (`vtrux_partstruck_chargeagain3`), the one capture of such a start | `pins.json`, `reference.json` |
 | The reaction's delays | the corpus | spec 6, 7; `interposer-firmware/termination_ordering_raw.txt` |
 
-**Pins:** `pins.json` pins the ten captures and `reference.json` by sha256.
+**Pins:** `pins.json` pins the eleven captures and `reference.json` by sha256.
 The model reads its dwells from `reference.json`.
 
 ## Checks against real data

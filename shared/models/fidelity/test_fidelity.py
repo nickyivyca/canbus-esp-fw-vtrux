@@ -292,6 +292,51 @@ def test_charger_retries():
     assert r == want, r
 
 
+# ---- AC -----------------------------------------------------------------------
+def evap_flag(t, up):
+    return (t, SF.EVAP, P.encode(EXP, SF.EVAP, {"vcm_evap_active": up}))
+
+
+def ceiling_frames():
+    """Four sessions, STAND_BY between them, a setpoint every 0.3 s:
+      1.0 s    83 %, flag up, the first 0x410 stale at 60 %; Low Power at
+               4.0 s, STAND_BY at 40.0 s; 0.0 A but for one 2.0 A at 2.5 s
+      50.0 s   83 %, flag down, Low Power at 53.0 s
+      100.0 s  79.5 %, flag up, Low Power at 103.0 s
+      150.0 s  80 %, flag up, Low Power at 153.5 s, CHARGER at 170.0 s"""
+    f = []
+    for t0, t_lp, t_end, last in ((1.0, 4.0, 40.0, P.MODE_STANDBY),
+                                  (50.0, 53.0, 90.0, P.MODE_STANDBY),
+                                  (100.0, 103.0, 140.0, P.MODE_STANDBY),
+                                  (150.0, 153.5, 170.0, P.MODE_CHARGER)):
+        f += page00(t0, 1, P.MODE_CHARGER) + page00(t_lp, 1, P.MODE_LOW_POWER)
+        f += page00(t_end, int(last == P.MODE_CHARGER), last)
+    for t in grid(0.1, 180.0, 0.3):
+        f.append(ilim(t, 2.0 if t == 2.5 else 0.0))
+    for t in grid(0.0, 180.0, 0.1):
+        f.append(m410(t, 60.0 if t < 1.5 else 83.0 if t < 95.0
+                      else 79.5 if t < 145.0 else 80.0))
+        f.append(evap_flag(t, 0 if 45.0 <= t < 95.0 else 1))
+    return f
+
+
+def test_ceiling_starts():
+    """Only the first and the last session count: 80 % or more, read at the
+    Low Power, with the flag up. The 2.0 A before the first Low Power is
+    seen. The flag's frames count in neither the stream's frames nor its
+    span. Can-fail: ac_evap, ac_soc, ac_from_start."""
+    rows = measure(ceiling_frames(), SF.ceiling_starts)
+    got = [(r["start_t"], r["soc"], r["delay_s"], r["hold_s"], r["then"],
+            r["setpoint_min"], r["setpoint_max"]) for r in rows]
+    assert got == [(1.0, 83.0, 3.0, 36.0, "STAND_BY", 0.0, 2.0),
+                   (150.0, 80.0, 3.5, 16.5, "CHARGER", 0.0, 0.0)], got
+    assert rows[0]["setpoint_frames"] == 131, rows[0]     # both ends
+    fr = sorted(ceiling_frames(), key=lambda x: x[0])
+    s = SF.streams([evap_flag(-5.0, 1)] + fr + [evap_flag(500.0, 1)], DEC)
+    ts = [x[0] for x in fr if x[1] != SF.EVAP]
+    assert (s.n, s.t0, s.t1) == (len(ts), ts[0], ts[-1]), (s.n, s.t0, s.t1)
+
+
 # ---- the extractor ------------------------------------------------------------
 def test_pins_refuse():
     """check_present names a raw capture with no pin and one missing, before
@@ -476,7 +521,10 @@ def syn_ref():
             "B2b": {"resets": 2, "flow_drops": 3, "ready_drop_s": [1.5, 1.6],
                     "ready_back_s": [2.1, 2.2]},
             "B3": {"ramp_start_s": [155.4, 161.8], "ramp_s": [21.0, 21.9],
-                   "ramp_steps": [[1.4, 2.9, 3.2]], "values": [0.0, 2.9]}},
+                   "ramp_steps": [[1.4, 2.9, 3.2]], "values": [0.0, 2.9]},
+            "AC": {"delays_s": [3.152], "holds_s": [46.7], "soc": [83.0],
+                   "then": ["STAND_BY"], "setpoints": [0.0],
+                   "setpoint_frames": 142}},
         "captures": {
             "w": {"for": ["B2a"], "wakes": [{"soc0_s": 1.03, "soc_offset": 4.0},
                                             {"soc0_s": 1.04, "soc_offset": 20.0}]},
@@ -499,6 +547,8 @@ GOOD = {
     "B3": {"ramp_start_s": 158.0, "ramp_s": 21.5, "ramp_steps": [1.5, 2.9, 3.0],
            "values": [0.0, 2.9],
            "dwells": {"0.00": [2.0, 2.0, 2.5], "2.90": [9.0, 9.5, 9.0]}},
+    "AC": {"soc": 83.0, "delay_s": 3.15, "hold_s": 46.8, "then": "STAND_BY",
+           "setpoint_frames": 140, "setpoint_min": 0.0, "setpoint_max": 0.0},
 }
 
 # behaviour -> [(rule whose band the change breaks, field changes)]
@@ -522,6 +572,13 @@ BAD = {
            ("b3_dwell_median", {"dwells": {"0.00": [3.5, 3.5], "2.90": [9.0]}}),
            ("b3_dwell_range", {"dwells": {"0.00": [2.0, 2.0, 2.0, 10.0],
                                           "2.90": [9.0]}})],
+    "AC": [("ac_delay", {"delay_s": 1.21}), ("ac_delay", {"delay_s": None}),
+           ("ac_delay", {"delay_s": 3.21}),
+           ("ac_setpoint", {"setpoint_max": 0.05}),
+           ("ac_setpoint", {"setpoint_min": 19.4, "setpoint_max": 19.4}),
+           ("ac_setpoint", {"setpoint_frames": 0, "setpoint_min": None,
+                            "setpoint_max": None}),
+           ("ac_hold", {"then": "CHARGER"}), ("ac_hold", {"then": None})],
 }
 
 
@@ -565,6 +622,11 @@ def test_judge_b3():
     """fid-hold-dither's bands: the median dwell inside the reference's
     interquartile range, every dwell inside its min..max. Can-fail: b3_*."""
     _judge("B3")
+
+
+def test_judge_ac():
+    """fid-above-ceiling-start's bands. Can-fail: ac_*."""
+    _judge("AC")
 
 
 def test_no_b4_check():
@@ -694,6 +756,48 @@ def test_model_b3():
     assert r["values"] != [0.0, 2.9], r["values"]
     assert LP.Loop().vcu.hold_dither is True, LP.Loop().models
     assert LP.Loop(models=()).vcu.hold_dither is False
+
+
+def test_model_ac():
+    """AC: a start at 80 % or more with evap: every setpoint 0.0 A and Low
+    Power on the 3.15 s frame slot, with no return to CHARGER, whatever B1
+    and B3 are set to, for 400 s. A start without evap, or one below 80 %
+    that then reaches it, keeps the CC setpoint and the 1.2 s cutoff. A
+    restart decides it again from the SoC it starts at. Can-fail:
+    ABOVE_CEILING_SETPOINT_A 19.4; ABOVE_CEILING_LP_DELAY_S 1.18;
+    CEILING_SOC_PCT 84."""
+    def run(until_s, soc, **kw):
+        vcu = VC.VCU(Clock(), **kw)
+        s = SF.streams(vcu_run(vcu, until_s, soc=soc), DEC)
+        return s, [v for _t, v in s.samples["ilim"]]
+    for kw in ({}, {"startup_transient": True}, {"hold_dither": False}):
+        for soc in (80.0, 83.0):
+            s, il = run(400.0, soc, evap=True, start_soc=soc, **kw)
+            p0 = s.changes("page00")
+            assert [k for _t, k in p0] == [(P.MODE_CHARGER, 1),
+                                           (P.MODE_LOW_POWER, 1)], (kw, p0)
+            assert abs(p0[1][0] - p0[0][0] - 3.15) < 0.001, (kw, p0)
+            assert set(il) == {0.0} and len(il) > 1000, (kw, sorted(set(il))[:5])
+    s, il = run(20.0, 83.0, start_soc=83.0)
+    assert len(s.changes("page00")) == 1 and min(il) > 18.0, min(il)
+    s, il = run(20.0, 80.0, evap=True, start_soc=79.9)
+    assert s.changes("page00")[1][0] < 1.5 and min(il) > 18.0, min(il)
+    # a session from 79 %, then one that starts at 82 %
+    vcu = VC.VCU(Clock(), evap=True, start_soc=79.0)
+    first = SF.streams(vcu_run(vcu, 20.0, soc=79.0), DEC)
+    assert min(v for _t, v in first.samples["ilim"]) > 18.0
+    vcu.update(20.0, STEP, 82.0, 300.0)
+    vcu.restart_due = 20.01
+    out = []
+    for k in range(2001, 6001):
+        t = round(k * STEP, 4)
+        vcu.update(t, STEP, 82.0, 300.0)
+        if k % 5 == 0:
+            out.append((t, SF.CMD, vcu.next_frame(82.0)))
+    s = SF.streams(out, DEC)
+    lp = [t for t, k in s.changes("page00") if k[0] == P.MODE_LOW_POWER]
+    assert vcu.restarts == 1 and lp and abs(lp[0] - 23.15) < 0.06, lp
+    assert {v for _t, v in s.samples["ilim"]} == {0.0}
 
 
 def bms_alone(**kw):
@@ -828,12 +932,13 @@ def test_mutations_runner():
 
 
 TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
-         test_hold_dither, test_charger_retries, test_pins_refuse,
+         test_hold_dither, test_charger_retries, test_ceiling_starts,
+         test_pins_refuse,
          test_pins_canlogs, test_diff,
          test_summary, test_established, test_judge_b1, test_judge_b2a,
-         test_judge_b2b, test_judge_b3, test_no_b4_check, test_report_exit,
+         test_judge_b2b, test_judge_b3, test_judge_ac, test_no_b4_check, test_report_exit,
          test_loop, test_model_b1, test_model_b2a, test_model_b2a_extended,
-         test_model_b2b, test_model_b3, test_mutations_runner]
+         test_model_b2b, test_model_b3, test_model_ac, test_mutations_runner]
 
 
 def _sf(name):
@@ -891,9 +996,12 @@ MUTANTS = [
     (_sf("est_mainc"), test_established),
     (_sf("est_pilot"), test_established),
     (_sf("est_boundary"), test_established),
+    (_sf("ac_evap"), test_ceiling_starts),
+    (_sf("ac_soc"), test_ceiling_starts),
+    (_sf("ac_from_start"), test_ceiling_starts),
 ] + [
     (_ck(r), {"b1": test_judge_b1, "b2a": test_judge_b2a, "b2b": test_judge_b2b,
-              "b3": test_judge_b3,
+              "b3": test_judge_b3, "ac": test_judge_ac,
               "premise": test_judge_b1}[r.split("_")[0]])
     for r in sorted(_CK_RULES)
 ] + [
@@ -910,6 +1018,9 @@ MUTANTS = [
     (_const("vcu.vcu", "HOLD_RAMP_PAGES", 20), test_model_b3),
     (_const("vcu.vcu", "HOLD_DITHER_DEFAULT", False), test_model_b3),
     (_const("fidelity.loop", "SIM_DEFAULTS", ("B2a", "B2b")), test_model_b3),
+    (_const("vcu.vcu", "ABOVE_CEILING_SETPOINT_A", 19.4), test_model_ac),
+    (_const("vcu.vcu", "ABOVE_CEILING_LP_DELAY_S", 1.18), test_model_ac),
+    (_const("vcu.vcu", "CEILING_SOC_PCT", 84), test_model_ac),
     (_bms_drops_wake_soc_s(), test_model_b2a_extended),
     (_const("fidelity.loop", "MODELS", LP.MODELS + ("B4",)), test_no_b4_check),
     (_mu("new_band_only"), test_mutations_runner),

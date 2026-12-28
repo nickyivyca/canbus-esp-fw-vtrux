@@ -8,9 +8,9 @@ model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | File | What |
 |---|---|
 | `run_checks.py` | runs every check from one clean commit and keeps the outputs in a folder |
-| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b) and `fid-hold-dither` (B3): one closed-loop session each, judged against bands from the captures |
-| `mutations.py` | their can-fail: 13 changes to the models, each of which must fail its check |
-| `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files |
+| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, judged against bands from the captures |
+| `mutations.py` | their can-fail: 18 changes to the models, each of which must fail its check |
+| `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
 | `measures.py` | one measure per behaviour, used on captures and models alike |
 | `loop.py` | the truck and the charger in closed loop on a virtual clock |
 | `captures.py` | finds a capture, its powertrain bus by content, and its frames; canre at one pinned commit |
@@ -18,7 +18,7 @@ model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
 | `test_fidelity.py` | tests of all of the above and of the models' B1 to B3 behaviours, with `--can-fail` |
 | `test_capture_filter.py` | tests of the filter against reverse-it's `charge_cmd_filter.sh`, with `--can-fail` |
-| `move_check.py` | the old simulators, from charge-interposer/main 2571fc55, beside the models: every frame, float and log line the same, with `--can-fail` |
+| `move_check.py` | the old simulators, from charge-interposer/main 2571fc55, beside the models: every frame, float and log line the same, with `--can-fail`. Its sessions leave out what was changed on purpose since; its docstring lists that |
 
 Each model holds its own data: `<model>/pins.json` pins its captures by
 sha256, and `<model>/reference.json` by its own, and `<model>/reference.json`

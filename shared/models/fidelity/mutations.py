@@ -64,6 +64,15 @@ def _values_0_5(orig):
     return f
 
 
+def _charger_after_30_s(orig):
+    def f(self, t):
+        orig(self, t)
+        if (self.above_ceiling_start and self.mode == VCU.P.MODE_LOW_POWER
+                and self.flow == 1 and t - self.complete_t >= 30.0):
+            self.recommand_charger(t)
+    return f
+
+
 # (behaviour, name, apply -> undo). The design's list (point 5): B1 no
 # transient / hold 60 s / no return to CHARGER / delay 5 s; B2 no stale SoC
 # / stale SoC held 60 s / no reset / reset at +3 s; B3 flat 2.4 A / dither
@@ -88,8 +97,18 @@ MUTANTS = [
      lambda: wrap(VCU.VCU, "_draw_pages", lambda o: lambda self, val: 33)),
     ("B3", "values 0 and 5 A", lambda: wrap(VCU.VCU, "_hold_setpoint", _values_0_5)),
     ("B3", "no ramp", lambda: setattrs(VCU, HOLD_RAMP_A=(0.0, 0.0))),
+    # AC: the VCU as it was until 2026-12-28 (Low Power 1.2 s in, then B3's
+    # hold at 19.4 A), and each figure alone
+    ("AC", "the 80 % cutoff and hold",
+     lambda: wrap(VCU.VCU, "_above_ceiling", lambda o: lambda self, soc: False)),
+    ("AC", "Low Power 1.2 s in", lambda: setattrs(VCU, ABOVE_CEILING_LP_DELAY_S=1.18)),
+    ("AC", "setpoint 19.4 A", lambda: setattrs(VCU, ABOVE_CEILING_SETPOINT_A=19.4)),
+    ("AC", "setpoint 0.05 A, one count",
+     lambda: setattrs(VCU, ABOVE_CEILING_SETPOINT_A=0.05)),
+    ("AC", "back to CHARGER after 30 s",
+     lambda: wrap(VCU.VCU, "_transient_step", _charger_after_30_s)),
 ]
-BEHAVIOURS = ("B1", "B2a", "B2b", "B3")
+BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC")
 
 
 def judge(beh, ref):
