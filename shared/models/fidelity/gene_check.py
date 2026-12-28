@@ -343,7 +343,8 @@ def step_times(frames, series, a):
 
 
 STAGES = ("s1", "p1", "d1", "p2", "d2")
-SAME = 8                                # counts: a level drifts by a few
+SAME = 8                                # counts: a level moves by this at a time
+PEAKS = 40                              # and the two peaks differ by less
 
 
 def ref_of(d):
@@ -358,21 +359,23 @@ def request_shape(vcm, status, a):
     # a missed VCM frame leaves our answer to it in the list, alone
     w = [x for i, x in enumerate(w) if not 0 < i < len(w) - 1
          or x[1][0] == 0x0B or w[i - 1][1][0] != 0x0B or w[i + 1][1][0] != 0x0B]
-    lv = []
+    lv, last = [], None                 # (start, first value, highest value)
     for t, d in w:
         v = max(cmd(d), 0)
-        if not lv or abs(v - lv[-1][1]) > SAME:
-            lv.append((t, v))
+        if last is None or abs(v - last) > SAME:
+            lv.append([t, v, v])
+        last = v
+        lv[-1][2] = max(lv[-1][2], v)
         if len(lv) == 6:
             break
-    v = [x for _, x in lv]
-    if (len(v) < 6 or v[5] or abs(v[1] - v[3]) > SAME or v[1] < 1.5 * v[0]
+    v = [x[1] for x in lv]
+    if (len(v) < 6 or v[5] or abs(v[1] - v[3]) > PEAKS or v[1] < 1.5 * v[0]
             or not 0 < v[2] < v[1]):
         return None
     end, f = lv[5][0], {}
     for i, n in enumerate(STAGES):
         f[n + "_counts"], f[n + "_s"] = v[i], lv[i + 1][0] - lv[i][0]
-    f["torque_ends_s"] = end
+    f["torque_ends_s"], f["highest_counts"] = end, max(lv[1][2], lv[3][2])
     refs = [r for t, d in w if end < t < end + 0.1 for r in (ref_of(d),)]
     f["caught"] = 999 in refs
     seq = []
@@ -428,16 +431,19 @@ def model_request(speed, a, peak, seconds):
 
 
 def c3_requests(r, tag):
-    """[(kind, truck's figures, model's, {mutant: figures})]. The mutants run
-    on each 12th blocked request and on every other one."""
-    vcm, out, n = [x[:2] for x in tag if not x[2]], [], 0
+    """[(kind, truck's figures, model's, {mutant: figures})], and the number
+    of requests left out because they have not all five stages in the capture.
+    The highest peak picks the model's levels. The mutants run on each 12th
+    blocked request and on every other one."""
+    vcm, out, n, left_out = [x[:2] for x in tag if not x[2]], [], 0, 0
     for a, _b, kind in requests(tag):
         truck = request_shape(vcm, r[0x644], a)
         if truck is None or not win(r[0x054], a, a + 1):
+            left_out += 1
             continue
         what = "caught" if truck["caught"] else "failed" if kind == FREE else "blocked"
         secs = truck["torque_ends_s"] + 1.2 if truck["caught"] else 10.6
-        run = r[0x054], a, max(GC.LEVELS[0][0], min(GC.LEVELS[-1][0], truck["p1_counts"])), secs
+        run = r[0x054], a, max(GC.LEVELS[0][0], min(GC.LEVELS[-1][0], truck["highest_counts"])), secs
         muts = {}
         if what != "blocked" or n % 12 == 0:
             for m, change in VCM_MUTANTS.items():
@@ -448,7 +454,7 @@ def c3_requests(r, tag):
                     undo()
         n += what == "blocked"
         out.append((what, truck, model_request(*run), muts))
-    return out
+    return out, left_out
 
 
 def give_up(r, tag):
@@ -479,7 +485,8 @@ def analyse(name, cap, places):
         return out
     tag = tag_answers(r[0x051])
     if "C3" in cap["for"]:
-        out["c3"], out["give_up"] = c3_requests(r, tag), give_up(r, tag)
+        out["c3"], out["c3_left_out"] = c3_requests(r, tag)
+        out["give_up"] = give_up(r, tag)
     if "C6" in cap["for"]:
         out["c6"] = SP.measure(r[0x054], ecm)
         out["c6_mutants"] = {m: SP.measure(r[0x054], ecm, f) for m, f in SP.MUTANTS.items()}
@@ -660,7 +667,8 @@ def measured(res):
     }
     vcm = {"C3": {k: dict({f: rng([t[f] for w, t, _m, _x in c3 if w == k]) for f in FIGURES},
                           requests=sum(w == k for w, *_ in c3)) for k in OUTCOMES},
-           "C3 give-up": gave}
+           "C3 give-up": gave,
+           "C3 left out": sum(r.get("c3_left_out", 0) for r in res)}
     return {"gene": gene, "vcm": vcm}
 
 
@@ -729,6 +737,7 @@ def finding_give_up(gave):
 def report_c3(res, ref, rep):
     c3 = [c for r in res for c in r.get("c3", ())]
     print("\nC3 the VCM's request, the model on the truck's 0x054, one request at a time")
+    print("  left out, not whole in the capture: %d" % ref["C3 left out"])
     worst = {}
     for kind in OUTCOMES:
         reqs = [(t, m) for w, t, m, _x in c3 if w == kind]
