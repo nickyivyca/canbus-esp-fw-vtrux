@@ -57,7 +57,12 @@ reverse-it, in
 `projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_bb1dcf23/`.
 Every commit named in a model's doc has its own folder there,
 `shared_models_<commit>/`.
-Later commits changed only `.md` files.
+
+**Commit `c8006fc4`, 2026-12-28:** the merge of those two. All 18 checks ran
+again and each exits 0. The outputs of the checks against real data and of the
+move check are the same, byte for byte, as at `bb1dcf23` and `c52e4071`. The
+run files are in `shared_models_c8006fc4/`, beside the folder above. Later
+commits changed only `.md` files.
 
 The results against real data are in each model's doc. These are the others:
 
