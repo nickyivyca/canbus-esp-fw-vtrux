@@ -16,8 +16,8 @@ connects to it changes with it.
 | `loads/` | the truck's HV-side loads, and steps in its 12 V load | `loads/loads.md` | none yet |
 | `bms/` | the A123 BMS: `0x410`, `0x420`, `0x430`, `0x440` | `bms/bms.md` | none yet |
 | `vcu/` | the Via VCU's charge control: `0x18EFC000` | `vcu/vcu.md` | none yet |
-| `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644` and `0x617` (used by gen-inhibit) | `vcm/vcm.md` | none yet |
-| `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, and its torque answer | `gene/gene.md` | none yet |
+| `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644` and `0x617`: the start request, its retry and its give-up (used by gen-inhibit) | `vcm/vcm.md` | none yet |
+| `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, its torque answer and its status frames | `gene/gene.md` | none yet |
 | `charger/` | the Bel Fuse charger/inverter, charging: `0x18FFD4C0` to `0x18FFD9C0` | `charger/charger.md` | none yet |
 
 Not models:
