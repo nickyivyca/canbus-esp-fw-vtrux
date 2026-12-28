@@ -14,7 +14,9 @@ The ownership split rule is in `AGENTS.md`, "Who owns what".
 
 **You own** the product code on every side (reference and port) and the unit
 tests of the core's internals.
-**You never edit** the spec, the review tracker, the harness or `VERIFICATION.md`.
+**You never edit** the spec, the review tracker, the harness,
+`VERIFICATION.md`, or the models in `shared/models/`. Product code that
+uses a model's figures is yours; the figures come to you through the spec.
 
 **Self-checking:** run the emulated harness as often as you like. Those runs are
 for you. They are not verification and do not go in `VERIFICATION.md`.
