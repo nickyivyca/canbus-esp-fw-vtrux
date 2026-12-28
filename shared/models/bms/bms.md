@@ -16,9 +16,19 @@ closes a session out.
 - **The first frames after a wake** (B2a). The first SoC is too low for about
   1 s. `bcm_chg_max` and `bcm_cell_vmax` read their fill values, and Ready is
   off.
-- **The close-out.** HVIL reads open 0.03 s after the VCU's flow drop. EPO
-  comes 0.03 s after the VCU's STAND_BY out of the hold, or 0.48 s after it in
-  CHARGER mode. The contactors open 0.04 s after EPO.
+- **The close-out.** HVIL reads open after the VCU's flow drop. The delay
+  depends on the charger's `shutdownSource` that the VCU reacted to (spec 6's
+  table; charge-interposer reviewer, 2026-12-28):
+
+  | Source | HVIL opens after |
+  |---|---|
+  | 11, a handle pull | 0.03 s |
+  | 3, the charger stops first | 0.88 s |
+  | 14, a charger fault | 0.5 s |
+  | 4, battery-led | 0.96 s |
+
+  EPO comes 0.03 s after the VCU's STAND_BY out of the hold, or 0.48 s after
+  it in CHARGER mode. The contactors open 0.04 s after EPO.
 - **The reset after a handle pull** (B2b). 1.55 s after the flow drop, Ready,
   charge-done and EPO drop, and `bcm_chg_max` reads its fill value. Ready
   comes back at 2.12 s, and `bcm_chg_max` then ramps up from 150.75 A.
@@ -60,7 +70,9 @@ difference.
 | Gap | Direction of the error |
 |---|---|
 | The close-out is timed from the VCU model's state, not from its CAN frames. | A VCU frame lost on the way to the BMS changes nothing here. |
-| HVIL opens 0.03 s after every flow drop. On the truck that holds for a handle pull. After a charger fault it opened 0.8 to 1.0 s after the drop (spec 7). | After a charger fault, HVIL opens 0.8 to 1.0 s too early. |
+| **EPO is timed from the VCU's STAND_BY.** On the truck it came 0.24 to 0.30 s after HVIL opened, in 38 of 40 endings of a charge. The other two were battery-led, where EPO comes first. The model's EPO agrees out of the hold and after a stop with source 3. | At a handle pull in CHARGER mode, EPO comes 1.13 s after the flow drop. The truck's came after 0.25 to 0.30 s, before the STAND_BY. |
+| A stop with source 11 and the plug still in opens HVIL as a handle pull does. The one clean capture of such a stop (`chargingafterturning`) ended 84 s later with source 3, and HVIL opened 0.87 s after the flow drop. | HVIL may open too early there. |
+| `0x410` and `0x440` go out every 100 ms. On the truck they come every 50 ms. | A change on them shows up to 50 ms later than on the truck. |
 | `0x440` `bcm_mainc_stat` reads 11 with the contactors closed. While charging, the truck reads 12. | A product that accepts only 12 would refuse the model. |
 | There is no precharge. The contactors are closed from the wake. | The model is ready sooner than the truck. |
 | It resets after every handle pull. The truck did in 10 of 11 pulls where the BMS kept sending (spec 7). | A pull with no reset needs `reset_on_pull=False`. |
@@ -78,17 +90,18 @@ difference.
 | B2a | `partstruck`, `evap80`, `chargeagain3`, `chargingafterturning`: 4 wakes | `pins.json`, `reference.json` |
 | B2b | `partstruck`, `charge_M0_T59`: 2 resets. `evap80`: a flow drop where the BMS stopped sending after 0.5 s | `pins.json`, `reference.json` |
 | The permission | `charge_M0`, `full-charge-then-fail`, `vtrux_20260503_192242`, `vtrux_partstruck_charge`: the four charges that reach 100 % SoC | `partstruck_top_of_charge_p2.txt`; residuals by `interposer-firmware/bms_soc_chgmax_fit.py` |
-| The close-out's delays | the long captures and the corpus | `interposer-firmware/termination_ordering_raw.txt`; spec 7 |
+| HVIL by source | the 40 endings of a charge in the corpus: 13 with source 11, 24 with 3, 2 with 4 and 1 with 14 | `interposer-review-2026-09-22/handle_pull_sequence.txt`; spec 6 |
+| The close-out's other delays | the long captures and the corpus | `interposer-firmware/termination_ordering_raw.txt`; spec 7 |
 
 **Pins:** `pins.json` pins the B2a and B2b captures and `reference.json` by
-sha256. The permission was fitted on InfluxDB rows. `pins.json` also pins the
-extract in reverse-it that holds them, and `records.json`, the rows as the
-check below reads them. Of the raw captures, only `vtrux_partstruck_charge` is
-pinned here.
+sha256. The permission and HVIL's delays were fitted on InfluxDB rows.
+`pins.json` also pins the two extracts in reverse-it that hold them, and
+`records.json`, the figures as the checks below read them. Of the raw captures
+behind the permission, only `vtrux_partstruck_charge` is pinned here.
 
 ## Checks against real data
 
-Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
+Commit `62bb8886`, 2026-12-28. The run files are in reverse-it (see
 `../fidelity/README.md`, "Results").
 
 | Check | Result | Run file |
@@ -96,8 +109,9 @@ Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
 | `fid-stale-soc` (B2a) | **PASS.** The first SoC lasts 1.09 s, band 0.930 to 1.135. It reads 10.0 % low, band 4.0 to 20.5. The fill values are 1023.5 A and 8.19 V. | `fid-stale-soc.txt` |
 | `fid-bms-reset` (B2b) | **PASS.** Ready drops at 1.55 s, band 1.397 to 1.692. It is back at 2.15 s, band 1.974 to 2.271. | `fid-bms-reset.txt` |
 | `fid-charge-permission` (CP) | **PASS.** Against the four charges that reached 100 % SoC: the ramp falls 30.0 A per %, band 26.786 to 30.122. The step is at 98.2 % SoC, band 97.90 to 98.21, and lands on 10.8 A, band 10.0 to 11.25. 3.0 A comes at 99.5 %, band 99.46 to 99.64, and 0 A at 100 %, band 99.95 to 100. The highest cell changes nothing. `0x420` carries the value. | `fid-charge-permission.txt` |
-| Their can-fail | **PASS.** 3 of 3 changes to B2a, 2 of 2 to B2b and 6 of 6 to CP fail their check. The unchanged models pass. | `fid-mutations.txt` |
-| `fid-records` | **PASS.** The rows of the four charges read again from the extract: 0 figures differ from `records.json` | `fid-records.txt` |
+| `fid-hvil-timing` (HV) | **PASS.** The modelled truck, with a charger that stops with each source. HVIL opens after the flow drop, both on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.9 s, band 0.73 to 1.13; source 14 at 0.55 s, band 0.41 to 0.61; source 4 at 1.0 s, band 0.82 to 1.11. | `fid-hvil-timing.txt` |
+| Their can-fail | **PASS.** 3 of 3 changes to B2a, 2 of 2 to B2b, 6 of 6 to CP and 6 of 6 to HV fail their check. One of HV's is the model as it was until 2026-12-28. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-records` | **PASS.** The rows of the four charges and of the 40 endings read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
 | `fid-reference` | **PASS.** The 5 pinned captures measured again: 0 figures differ from `reference.json` | `fid-reference.txt` |
 
 - The bands are the captures' own range, with 0.1 s (one frame) added on each
@@ -108,5 +122,9 @@ Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
   lie between two of them. Its band is what all four captures allow.
 - CP is not an independent check: the curve was fitted on the same four
   charges.
-- **Not checked against real data by a committed check:** the close-out's
-  delays.
+- HV is not an independent check either: the delays were chosen inside the
+  same endings' range. Its bands are that range with 0.1 s on each side. The
+  check prints them as provisional. Source 14 rests on one ending, and source
+  4 on two.
+- **Not checked against real data by a committed check:** EPO's and the
+  contactors' delays.

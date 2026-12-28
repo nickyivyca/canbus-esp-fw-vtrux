@@ -59,8 +59,9 @@
   }
  },
  "records": {
-  "sha256": "fc64ca301776dccaad54ca0d8faa1daf67e1149429cf6797d3ebdabf1fcf5207",
+  "sha256": "3749a2c5fd617f40e02c04fa97411c27bbba22e079788254ed78c06eb4db3042",
   "sources": {
+   "projects/vtrux/notes/artifacts/interposer-review-2026-09-22/handle_pull_sequence.txt": "71364177242c692df189693694b9b7404eb55a53102834a29d3067beddc55957",
    "projects/vtrux/notes/artifacts/partstruck_top_of_charge_p2.txt": "c81fd9526f378d21a89a24ee84d54e2c42ba6e0a2142bf612228e456ad3d71e7"
   }
  },

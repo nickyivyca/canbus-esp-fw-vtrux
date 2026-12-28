@@ -97,6 +97,12 @@ def _bus_half(orig):
     return f
 
 
+def _hvil(change):
+    """Some sources' delay changed, the others kept."""
+    return setattrs(BMS, HVIL_AFTER_DROP_BY_SOURCE={
+        **BMS.HVIL_AFTER_DROP_BY_SOURCE, **change})
+
+
 _DELIVERED, _REPORT, _RULE = CH.delivered_a, CH.mode3_report_a, BMS.bms_chg_max_soc
 
 # (behaviour, name, apply -> undo). The design's list (point 5): B1 no
@@ -162,8 +168,16 @@ MUTANTS = [
     ("CP", "the step at 98.5 %", lambda: setattrs(BMS, CHGMAX_STEP_SOC=98.5)),
     ("CP", "half of it on the bus",
      lambda: wrap(BMS.BMS, "wire_values", _bus_half)),
+    # HV: the BMS as it was until 2026-12-28, and each source's figure alone
+    ("HV", "every ending as a handle pull",
+     lambda: setattrs(BMS, HVIL_AFTER_DROP_BY_SOURCE={})),
+    ("HV", "a handle pull as a charger's stop", lambda: _hvil({11: 0.88})),
+    ("HV", "source 3 as source 14", lambda: _hvil({3: 0.5})),
+    ("HV", "source 14 as source 3", lambda: _hvil({14: 0.88})),
+    ("HV", "source 4 as a handle pull", lambda: _hvil({4: 0.03})),
+    ("HV", "HVIL never opens", lambda: _hvil({3: 1e9})),
 ]
-BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP")
+BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV")
 
 
 def judge(beh, ref):

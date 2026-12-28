@@ -23,8 +23,18 @@ MAX_CATCHUP = 8                  # bound on frame sets sent per pass
 EPO_AFTER_STANDBY_HOLD = 0.03    # STAND_BY -> bcm_epo (0.01-0.04 s)
 EPO_AFTER_STANDBY_DIRECT = 0.48  # (0.43-0.48 s)
 MAINC_AFTER_EPO = 0.04           # bcm_epo -> 0x440 contactor state 14 (-0.01..0.04 s)
-HVIL_AFTER_FLOW_DROP = 0.03      # VCU flow 0 -> bcm_hvil_mon 0 (27 ms, chargeagain3;
-                                 # ~200 ms before the STAND_BY in both long captures)
+# VCU flow 0 -> bcm_hvil_mon 0, by the charger's shutdownSource that the VCU
+# reacted to (spec 6's table; the 42 session endings of
+# handle_pull_sequence.txt; the charge-interposer reviewer's ruling,
+# 2026-12-28). Each delay is a point inside the measured range. Until then
+# every ending had the handle pull's.
+HVIL_AFTER_FLOW_DROP = 0.03      # no source (the VCU's hold cap): as a handle pull
+HVIL_AFTER_DROP_BY_SOURCE = {
+    11: HVIL_AFTER_FLOW_DROP,    # handle pull (-0.02..0.04 s, 13 endings)
+    3: 0.88,                     # the charger stops first (0.83..1.03 s, 24)
+    14: 0.5,                     # charger fault (0.51 s, 1)
+    4: 0.96,                     # battery-led (0.92 and 1.01 s, 2)
+}
 # Spec 9: the variant. In 5 of the 13 source-11 handle pulls in the corpus
 # HVIL opened up to 20 ms BEFORE the VCU's flow drop, not after it
 # (handle_pull_sequence.txt). Under the old teardown window that tripped
@@ -193,8 +203,8 @@ class BMS(Model):
         self.fault_at = fault_at
         self.fault_kind = fault_kind
         self.fault_done = False
-        # spec 9: open HVIL 20 ms BEFORE the VCU's flow drop instead of 30 ms
-        # after it (HVIL_BEFORE_FLOW_DROP)
+        # spec 9: open HVIL 20 ms BEFORE the VCU's flow drop instead of after
+        # it (HVIL_BEFORE_FLOW_DROP)
         self.hvil_early = hvil_early
         # the close-out after the VCU's STAND_BY (termination note 4b)
         self.epo_due = None
@@ -283,10 +293,13 @@ class BMS(Model):
         if vcu.vcu_mode == P.MODE_LOW_POWER or (vcu.vcu_flow == 0 and vcu.vcu_complete_t):
             self.chg_done = 1
 
-        # Teardown (spec 6, 7): HVIL reads open ~30 ms after the VCU's flow
-        # drop, before its STAND_BY; then EPO and the contactors after the STAND_BY.
+        # Teardown (spec 6, 7): HVIL reads open after the VCU's flow drop, by
+        # the source it reacted to: ~30 ms at a handle pull, before its
+        # STAND_BY, and later at a charger's stop. EPO and the contactors
+        # come after the STAND_BY.
         if (vcu.vcu_flow_off_t is not None and self.hvil
-                and t >= vcu.vcu_flow_off_t + HVIL_AFTER_FLOW_DROP):
+                and t >= vcu.vcu_flow_off_t + HVIL_AFTER_DROP_BY_SOURCE.get(
+                    vcu.vcu_flow_off_src, HVIL_AFTER_FLOW_DROP)):
             self.hvil = 0
             log.info("BMS: HVIL monitor open (teardown)")
         # The variant: HVIL leads the flow drop. The VCU has already

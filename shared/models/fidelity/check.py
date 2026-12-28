@@ -7,6 +7,8 @@ the extractor ran on the real captures, and judge the figures against bands
 from the pinned references (each model's reference.json, checked against its
 pin first). FH and CP run the charger, the loads and the BMS alone, and judge
 them against the truck's figures in the pinned records.json files (records.py).
+HV feeds the modelled truck a charger's status pages by hand, and judges it
+against the same files.
 
     python3.13 -B check.py B1      # fid-startup-transient
     python3.13 -B check.py B2a     # fid-stale-soc
@@ -15,6 +17,7 @@ them against the truck's figures in the pinned records.json files (records.py).
     python3.13 -B check.py AC      # fid-above-ceiling-start
     python3.13 -B check.py FH      # fid-full-charge-holds
     python3.13 -B check.py CP      # fid-charge-permission
+    python3.13 -B check.py HV      # fid-hvil-timing
 
     python3.13 -B check.py B1 --models none   # no model
 
@@ -32,7 +35,7 @@ reviewer's call, 2026-12-08).
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).
 
-THE B2a, B2b, B3, AC AND CP BANDS ARE PROVISIONAL (the charge-interposer
+THE B2a, B2b, B3, AC, CP AND HV BANDS ARE PROVISIONAL (the charge-interposer
 reviewer, 2026-12-08: step (2) may use provisional bands). B1's are spec
 3's (S:339-349, written after the user's Q4 ruling, 2026-12-08), and FH's
 are spec 9's (P3a; user, 2026-10-10). Each
@@ -79,6 +82,11 @@ band line says where it comes from:
       min..max. The step is only known to lie between two rows a minute
       apart, so its band is what all four captures allow. The highest cell
       makes no difference to it.
+  HV  bcm_hvil_mon 1 -> 0 after the VCU's flow drop, both on the bus, for
+      each shutdownSource a charge ended with in the corpus (spec 6's table):
+      the endings' min..max, +/- TOL_S. The charger's status pages are made
+      by hand, because the charger model never stops with source 4, and with
+      14 only after the STAND_BY.
 B4, the charger's retry after an internal fault, has no check: every retry
 in the captures is from the old charger, replaced 2026-05-03 (the user's Q3
 ruling, 2026-12-08). The reference keeps its figures as recorded data.
@@ -111,6 +119,8 @@ FH_PARTS = "vtrux_partstruck_charge"    # FH: the parts truck's hold
 FH_RUN_S = 60.0           # FH: the charger's 1.5 s ramp has long ended by then
 CP_RAMP_SOC = 92.0        # CP: the ramp is fitted from here to the step
 CP_STEP_A = 20.0          # CP: a smaller drop between two rows is no step
+HV_STOP_S = 8.0           # HV: the charger leaves state 12
+HV_RUN_S = 16.0           # HV: past the longest reaction (2.9 s) and HVIL
 CP_LEADERS_V = (3.364, 3.584)  # CP: the highest cell, low and high (charge_M0's
                           # at 3.0 A; the parts truck's at its Low Power)
 
@@ -125,6 +135,7 @@ RULES = {k: True for k in (
     "fh_pack", "fh_report", "fh_zero", "fh_drain",
     "cp_slope", "cp_step_soc", "cp_step_a", "cp_soc_3a", "cp_soc_0a",
     "cp_full", "cp_leader", "cp_bus",
+    "hv_after_drop",
 )}
 RULED = ("b1_", "fh_")    # bands the spec states; the others are provisional
 
@@ -424,6 +435,24 @@ def judge_cp(rows, ref):
     return v
 
 
+def judge_hv(rows, ref):
+    v = Verdicts()
+    ends = ref["summary"]["HV"]["hvil_s"]
+    row = rows[0] if rows else None
+    if not v.premise(row is not None and ends and set(row) == set(ends)
+                     and all(r["drop_t"] is not None for r in row.values()),
+                     "a source's session had no flow drop"):
+        return v
+    for src, xs in sorted(ends.items(), key=lambda x: int(x[0])):
+        lo, hi = _rng(xs)
+        v.band("hv_after_drop", "shutdownSource %s: HVIL opens after the flow "
+               "drop (s)" % src, row[src]["hvil_s"], lo - TOL_S, hi + TOL_S,
+               "the %d %s %s..%s +/- %s"
+               % (len(xs), "endings'" if len(xs) > 1 else "ending's",
+                  lo, hi, TOL_S))
+    return v
+
+
 # --------------------------------------------------------------------------
 # scenarios
 # --------------------------------------------------------------------------
@@ -516,6 +545,56 @@ def scenario_cp(tops):
     return [row], "the BMS alone, 90 to 100 % SoC"
 
 
+def _ending(src):
+    """The modelled truck in a charge at 50 % SoC, and a charger that leaves
+    state 12 with shutdownSource src at HV_STOP_S -> when the flow bit dropped
+    and HVIL opened, as the frames on the bus show them."""
+    from vtrux_models import Clock, Frame
+    from vtrux_models import wire as P
+    from vtrux_models.truck import Truck
+    clock = Clock()
+    truck = Truck(clock)
+    truck.pack.set_input("charger_current_a", 0.0)
+    status_t, started, flow, hvil = 0.0, False, None, None
+    drop_t = hvil_t = None
+    while clock.now() < HV_RUN_S:
+        t = clock.advance(0.01)
+        if not started and t >= 1.0:
+            started = True
+            truck.vcu.start()
+        if t >= status_t:               # the Bel's mux-0 page, every 0.4 s
+            status_t += 0.4
+            stopped = t >= HV_STOP_S
+            # the handle pull takes the plug out in the same frame
+            plug = 0 if stopped and src == 11 else 1
+            truck.deliver(Frame(t, 0x18FFD4C0, P.encode(P.BEL, 0x18FFD4C0, {
+                "BELINV_state": P.CHG_STATE_FAULT if stopped
+                else P.CHG_STATE_CHARGING,
+                "BELINV_shutdownSource": src if stopped else 0,
+                "BELINV_vehicleConnected": plug, "BELINV_evseConnected": plug,
+            }, "BELINV_statusMultiplexer", 0), True))
+        truck.step()
+        truck.emit()
+        for f in truck.drain():
+            if f.arb_id == P.CMD_ID and P.page_key(f.data) == P.PAGE_MASTER:
+                was, flow = flow, P.dec_master(f.data)[0]
+                if was == 1 and flow == 0 and drop_t is None:
+                    drop_t = f.t
+            elif f.arb_id == 0x410:
+                was, hvil = hvil, P.decode(P.EPRI, 0x410, f.data)["bcm_hvil_mon"]
+                if was == 1 and hvil == 0 and hvil_t is None:
+                    hvil_t = f.t
+    return {"drop_t": drop_t, "hvil_s": None if None in (drop_t, hvil_t)
+            else round(hvil_t - drop_t, 3)}
+
+
+def scenario_hv(ends):
+    """One session for each shutdownSource -> (rows, what)."""
+    return [{src: _ending(int(src)) for src in ends}], (
+        "the modelled truck, and a charger that leaves state 12 at %.0f s "
+        "with each of %d shutdownSources" % (HV_STOP_S, len(ends)))
+
+
 def full_charge_holds(charger=None, loads=None):
     """FH for a harness, before it judges a product against these models
     (charge-interposer spec 9, P3a) -> (ok, why). `charger` and `loads`
@@ -535,13 +614,14 @@ def scenario(beh, models=None):
     """Run behaviour beh's scenario with the given spec 12 "9.1" models on
     (default: all of them, the whole modelled truck) -> (measured rows,
     what the run did)."""
-    if beh in ("FH", "CP"):
+    if beh in ("FH", "CP", "HV"):
         from vtrux_models.fidelity import records
         ref, probs = records.load()
         if probs:
             raise RuntimeError("; ".join(probs))
-        return (scenario_fh(ref["FH"]["holds"]) if beh == "FH"
-                else scenario_cp(ref["CP"]["tops"]))
+        return {"FH": lambda: scenario_fh(ref["FH"]["holds"]),
+                "CP": lambda: scenario_cp(ref["CP"]["tops"]),
+                "HV": lambda: scenario_hv(ref["HV"]["hvil_s"])}[beh]()
     from vtrux_models.fidelity import loop as L
     models = L.MODELS if models is None else models
     on = "models %s" % ("+".join(models) if models else "none")
@@ -585,12 +665,13 @@ def scenario(beh, models=None):
 
 
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
-          "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp}
+          "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp,
+          "HV": judge_hv}
 NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "B2b": "fid-bms-reset", "B3": "fid-hold-dither",
          "AC": "fid-above-ceiling-start", "FH": "fid-full-charge-holds",
-         "CP": "fid-charge-permission"}
-SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10"}    # the rest: spec 12 9.1
+         "CP": "fid-charge-permission", "HV": "fid-hvil-timing"}
+SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6"}    # the rest: spec 12 9.1
 KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}
 
 
@@ -646,7 +727,7 @@ def main(argv):
     if probs:
         print("REFUSED -- %s" % "; ".join(probs))
         return 2
-    if models is not None and beh in ("FH", "CP"):
+    if models is not None and beh in ("FH", "CP", "HV"):
         print("usage: %s has no --models" % beh)
         return 2
     rows, what = scenario(beh, models)
