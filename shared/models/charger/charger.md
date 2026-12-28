@@ -95,18 +95,27 @@ Sources: the current limit is the tester's fit of 2026-10-20
 
 **Pins:** `pins.json` pins 12 captures of internal faults. `reference.json`
 holds the retry's figures (B4), as recorded data: the model does not use them.
-The captures of the fits above are not pinned here.
+The captures of the fits above are not pinned here. The holds of
+`fid-full-charge-holds` are in `../loads/records.json`, pinned in
+`../loads/pins.json`.
 
 ## Checks against real data
 
-Commit `b906cc73`, 2026-12-28. The run files are in reverse-it (see
+Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
 `../fidelity/README.md`, "Results").
 
 | Check | Result | Run file |
 |---|---|---|
+| `fid-full-charge-holds` (FH, spec 9 P3a) | **PASS.** In Low Power, at the settled setpoint of each of eight full-charge holds (2.1 to 2.9 A), it reports the setpoint, also on the bus. What it delivers, less the loads' draw, gives a pack current inside the hold's own spread in 8 of 8. At a 0 A setpoint it reports 1.40 A and delivers nothing. | `fid-full-charge-holds.txt` |
+| Its can-fail | **PASS.** 7 of 7 changes to the charger and the loads fail it. Among them: it delivers what it reports; it reports what it delivers; it delivers 0.3 A at a 0 A setpoint; the bus shows 0.1 A more. | `fid-mutations.txt` |
 | `fid-reference` | **PASS.** The 12 pinned captures measured again: 0 figures differ from `reference.json` | `fid-reference.txt` |
 
-**No committed check compares this model with the truck.** `fid-reference`
-checks only that the recorded figures are those of the captures. The
-charger also runs inside every fidelity check of the VCU and the BMS. Those
-checks do not judge its current or its frames.
+- FH judges the charger with the loads, and only in Low Power. The loads were
+  fitted on the same holds with this charger's delivery line, so FH is not an
+  independent check of that line. See `../loads/loads.md`.
+- `fid-reference` checks only that the recorded figures are those of the
+  captures.
+- **Not checked against real data by a committed check:** the current in
+  CHARGER mode, the dips, the endings, the pilot timer and the other frames.
+  The charger also runs inside every fidelity check of the VCU and the BMS.
+  Those checks do not judge its current or its frames.

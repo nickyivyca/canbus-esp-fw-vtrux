@@ -8,15 +8,16 @@ model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | File | What |
 |---|---|
 | `run_checks.py` | runs every check from one clean commit and keeps the outputs in a folder |
-| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, judged against bands from the captures |
-| `mutations.py` | their can-fail: 18 changes to the models, each of which must fail its check |
+| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `full_charge_holds()` gives a harness FH's answer |
+| `mutations.py` | their can-fail: 31 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
+| `records.py` | makes FH's and CP's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
 | `measures.py` | one measure per behaviour, used on captures and models alike |
 | `loop.py` | the truck and the charger in closed loop on a virtual clock |
 | `captures.py` | finds a capture, its powertrain bus by content, and its frames; canre at one pinned commit |
 | `capture_filter.py` | cuts a raw capture down to the charge-control ids, in the one read that is hashed for its pin |
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
-| `test_fidelity.py` | tests of all of the above and of the models' B1 to B3 behaviours, with `--can-fail` |
+| `test_fidelity.py` | tests of all of the above, of the models' B1 to B3 and AC behaviours and of the loads' steps, with `--can-fail` |
 | `test_capture_filter.py` | tests of the filter against reverse-it's `charge_cmd_filter.sh`, with `--can-fail` |
 | `gene_check.py` | the checks C1 to C5 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
@@ -24,10 +25,12 @@ model's commit. "Spec" is the charge-interposer spec; its section 9.1
 
 Each model holds its own data: `<model>/pins.json` pins its captures by
 sha256, and `<model>/reference.json` by its own, and `<model>/reference.json`
-holds the figures measured in them.
+holds the figures measured in them. `<model>/records.json` holds figures from
+logged data that is not a raw capture. `pins.json` pins it and its sources too.
 
-The captures are not in this repo. `fid-reference` and the filter's tests need
-`REVERSE_IT_DIR`; everything needs `VTRUX_PUBLIC_REPO` for the vehicle DBCs.
+The captures are not in this repo. `fid-reference`, `fid-records` and the
+filter's tests need `REVERSE_IT_DIR`. Everything needs `VTRUX_PUBLIC_REPO` for
+the vehicle DBCs.
 
     <python> -B shared/models/fidelity/run_checks.py --out <new folder>
 
@@ -37,7 +40,8 @@ The captures are not in this repo. `fid-reference` and the filter's tests need
 not in its local cache can give a read error, and the check then refuses. Copy
 the pinned captures to a local folder laid out as `CANLogs/VtruxLogs/` and
 `NotGit/reverse-it/`, and set `REVERSE_IT_DIR` to the second. The check hashes
-each file against its pin, so a wrong copy is refused.
+each file against its pin, so a wrong copy is refused. `fid-records` and the
+filter's tests need the real folder, so run `fid-reference` apart (`--only`).
 
 ## Results
 
@@ -48,12 +52,17 @@ The run files are in reverse-it, in
 `projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_c52e4071/`.
 The results of `gene_check.py` are in `../gene/gene.md` and `../vcm/vcm.md`.
 
-**Commit `2ccaee96`, 2026-12-28, on madhouse-debian.** The run files are in
+**Commit `bb1dcf23`, 2026-12-28, on madhouse-debian.** The run files are in
 reverse-it, in
-`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_2ccaee96/`.
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_bb1dcf23/`.
 Every commit named in a model's doc has its own folder there,
 `shared_models_<commit>/`.
-Later commits changed only `.md` files.
+
+**Commit `c8006fc4`, 2026-12-28:** the merge of those two. All 18 checks ran
+again and each exits 0. The outputs of the checks against real data and of the
+move check are the same, byte for byte, as at `bb1dcf23` and `c52e4071`. The
+run files are in `shared_models_c8006fc4/`, beside the folder above. Later
+commits changed only `.md` files.
 
 The results against real data are in each model's doc. These are the others:
 
@@ -61,9 +70,9 @@ The results against real data are in each model's doc. These are the others:
 |---|---|---|
 | The move: `move_check.py`, against charge-interposer/main 2571fc55 | **PASS.** 20 of 20 sessions are the same: every frame, every compared figure and every log line | `move.txt` |
 | Its can-fail | **PASS.** 16 of 16 changes to the models are caught | `move-can-fail.txt` |
-| The four checks B1, B2a, B2b and B3, against the last run | Their outputs are the same, byte for byte, as at `b906cc73`. There they gave the figures of the old checks at `80a80a29` (`runs/shared_models_b906cc73/`) | `fid-*.txt` |
-| The can-fail of the five checks: `mutations.py` | **PASS.** 18 of 18 changes to the models fail their check, and the 5 unchanged runs pass | `fid-mutations.txt` |
-| `test_fidelity.py`, with its can-fail | **PASS.** 27 tests; 60 of 60 mutants are caught | `fidelity-tests-can-fail.txt` |
+| The checks B1, B2a, B2b, B3 and AC, against the last run | Their outputs are the same, byte for byte, as at `2ccaee96` | `fid-*.txt` |
+| The can-fail of the seven checks: `mutations.py` | **PASS.** 31 of 31 changes to the models fail their check, and the 7 unchanged runs pass | `fid-mutations.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 32 tests; 79 of 79 mutants are caught | `fidelity-tests-can-fail.txt` |
 | `test_capture_filter.py`, with its can-fail | **PASS.** 8 tests; 5 of 5 mutants are caught | `capture-filter-can-fail.txt` |
 | `../python/test_interface.py`, with its can-fail | **PASS.** 6 tests; 7 of 7 mutants are caught | `interface.txt`, `interface-can-fail.txt` |
 | `fid-reference` | **PASS.** All 21 pinned captures measured again: 0 figures differ. It read local copies | `fid-reference.txt` |

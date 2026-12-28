@@ -56,15 +56,37 @@ It has no CAN port.
 - In that output the model's pack current is inside each hold's own spread
   (its 10th to 90th percentile, widened by 0.08 A as spec 9 states) in 8 of 8.
 
-**Pins:** the model has no `pins.json`. The fit read InfluxDB, not the raw
-captures.
+**Pins:** the fit read InfluxDB, not the raw captures. `pins.json` pins the two
+extracts in reverse-it that the check below reads, and `records.json`, the
+figures of the eight holds made from them. The raw captures are not pinned
+here.
 
 ## Checks against real data
 
-**None is committed in `shared/models/`.** The charge-interposer's harness
-makes the comparison above before its hold scenario (`_p3a_check` in
-`run_scenario.py`; spec 9, P3a). It uses that project's own copy of the model
-until the harness takes this one.
+Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results").
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-full-charge-holds` (FH) | **PASS.** The charger and the loads run at each hold's settled setpoint, 12 V load and pack voltage. The pack current is inside the hold's own spread in 8 of 8. The nearest to an edge is `vtrux_20260726_191901`: -0.057 A, band -0.067 to 0.195. At a 0 A setpoint the parts truck's pack loses 1.52 A. | `fid-full-charge-holds.txt` |
+| Its can-fail | **PASS.** 7 of 7 changes to the charger and the loads fail it. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-records` | **PASS.** The figures of the holds made again from the two extracts: 0 differ from `records.json` | `fid-records.txt` |
+| `test_model_load_steps`, with 3 mutants | **PASS.** The steps in the 12 V load come at their delay after the first 0 A, once each and in order, with the log lines below. All 3 mutants are caught. This is a test of the model's own rule, not against the truck. | `fidelity-tests-can-fail.txt` |
+
+- **The band** is spec 9's (P3a; user, 2026-10-10): the 10th to 90th percentile
+  of the hold's pack current, widened by 0.08 A on each side.
+- **It is not an independent check.** The two figures of the draw were fitted on
+  these eight holds. It shows that the models as they are still match them.
+- FH judges the charger with the loads. See also `../charger/charger.md`.
+- A harness can ask for FH before it judges a product:
+  `vtrux_models.fidelity.check.full_charge_holds()` gives `(ok, why)` in less
+  than 1 s. It takes other model classes, so that a harness can show that a
+  wrong model stops it.
+
+A harness may read these log lines of `vtrux_models.loads`:
+
+    BMS: chg_max reached 0 A at t=1000.0s
+    12 V load step: 266.0 -> 136.0 W at t=1060.000s (+60.0s after chg_max reached 0 A)
 
 ## The move into shared/models/
 
