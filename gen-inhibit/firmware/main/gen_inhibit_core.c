@@ -1880,7 +1880,7 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
      * staleness directly, which leaves the bound redundant: removing it changed
      * none of the 74 host goldens and none of 200 randomised sequences. The
      * worst case it now guards against is a diag hold from going live to the
-     * first completion -- one 0x051 gap, 3.97-16.4 ms -- not silence.
+     * first completion -- one 0x051 gap, 3.97 ms or more -- not silence.
      */
     if (!sending)
     {
