@@ -1,21 +1,22 @@
 """The VCM's generator command, 0x051 VCM_GenControl_0051: it cranks the
 engine through the generator inverter, sees on 0x054 whether the engine
-caught, and loads the generator or tries again. And the two status frames that
-go with it, 0x644 and 0x617.
+caught, and loads the generator or tries again. And the status frames that go
+with it: 0x644, 0x617, and 0x5A0 with the count of the starts that failed.
 
 One request, as the truck sends it (vcm.md, "The request"):
 
     s1 -> p1 -> d1 -> p2 -> d2 -> run        the shaft came to 900 rpm
                               `-> held -> back -> idle, and again
 
-Torque is in counts, with 0x8000 as 0. The speed references are the frame's
-raw value less 0x8000, as the DBC has them.
+Torque is in counts, with 0x8000 as 0. The speed references are in rpm, with
+0x7FFF as 0, like the speed on 0x054 (vcm.md, C7).
 """
 
 from bisect import bisect_right
 
 GEN_CMD_ID, STATUS_ID, FAULT_ID, SPEED_ID = 0x051, 0x644, 0x617, 0x054
-SPEED_ZERO = 0x7FFF              # 0x054 GENE_RotSpd, epri-pt-bus.dbc
+COUNT_ID = 0x5A0
+SPEED_ZERO = 0x7FFF              # of 0x054 and of 0x051 B3-B4
 PERIOD_S = 0.010
 MIN_GAP_S = 0.00397              # the truck's shortest gap (gen-inhibit spec 5)
 
@@ -50,25 +51,46 @@ STATE_OFF, STATE_ON = 0x08, 0x0B
 CRANKING, NOT_CRANKING = 0x90, 0xF0     # 0x644 B6
 NO_FAULT = 0xC8                         # 0x617 B7
 FAULT_EVERY = 10                        # 0x617: with every 10th 0x051
+COUNT_EVERY = 10                        # and 0x5A0
 
 # stage: (B0, speed reference, 0x644 B6)
 STAGES = {
-    "idle": (STATE_OFF, -1, NOT_CRANKING),
-    "s1": (STATE_ON, 799, CRANKING),
-    "p1": (STATE_ON, 799, CRANKING),
-    "d1": (STATE_ON, 799, CRANKING),
-    "p2": (STATE_ON, 799, CRANKING),
-    "d2": (STATE_ON, 1199, CRANKING),
-    "held": (STATE_ON, 99, CRANKING),
-    "back": (STATE_OFF, -1, NOT_CRANKING),
-    "run": (STATE_ON, 999, NOT_CRANKING),
-    "stop": (STATE_ON, 99, NOT_CRANKING),
+    "idle": (STATE_OFF, 0, NOT_CRANKING),
+    "s1": (STATE_ON, 800, CRANKING),
+    "p1": (STATE_ON, 800, CRANKING),
+    "d1": (STATE_ON, 800, CRANKING),
+    "p2": (STATE_ON, 800, CRANKING),
+    "d2": (STATE_ON, 1200, CRANKING),
+    "held": (STATE_ON, 100, CRANKING),
+    "back": (STATE_OFF, 0, NOT_CRANKING),
+    "run": (STATE_ON, 1000, NOT_CRANKING),
+    "stop": (STATE_ON, 100, NOT_CRANKING),
 }
+
+# stage: 0x5A0 B0, B1, B2, as the truck sends them. What they mean is not
+# settled. B5 is the count of failed starts
+COUNT_BYTES = {
+    "idle": (0x02, 0, 0),
+    "s1": (0x02, 0, 1),
+    "p1": (0x02, 0, 1),
+    "d1": (0x02, 0, 1),
+    "p2": (0x02, 0, 1),
+    "d2": (0x06, 0, 2),
+    "held": (0x02, 1, 4),
+    "back": (0x02, 0, 0),
+    "run": (0x06, 0, 3),
+    "stop": (0x00, 0, 4),
+}
+LOADED = 5                              # B2 in `run`, from LOAD_AFTER_S
 
 
 def le16(v):
     v = (v + 32768) & 0xFFFF
     return bytes((v & 0xFF, v >> 8))
+
+
+def speed(rpm):
+    return (SPEED_ZERO + rpm).to_bytes(2, "little")
 
 
 def levels(peak):
@@ -90,7 +112,7 @@ class GenCommand(object):
                    engine that runs. None: never
     peak           counts, 1600 to 1842: the crank stages' torque. It sets the
                    other levels and the lengths too (LEVELS)
-    load           (counts, speed reference) from LOAD_AFTER_S after a catch
+    load           (counts, speed reference in rpm) from LOAD_AFTER_S after a catch
     failed_starts  the count at the start of the wake
 
     One frame each 10 ms, on a fixed grid. A pass sends one frame at most. A
@@ -98,7 +120,7 @@ class GenCommand(object):
     no two frames come closer than the truck's do."""
 
     def __init__(self, start_at=12.0, stop_at=None, start=True, peak=1736,
-                 load=(-1200, 1499), failed_starts=0):
+                 load=(-1200, 1500), failed_starts=0):
         self.start = start
         self.start_at = start_at
         self.stop_at = stop_at
@@ -120,7 +142,7 @@ class GenCommand(object):
         self.stage_t = None          # when the stage began
         self.request_t = None
         self.retry_t = None
-        self._ref = -1
+        self._ref = 0
 
     def begin(self, t):
         self.t0 = self.next_t = self.stage_t = t
@@ -189,6 +211,15 @@ class GenCommand(object):
                 "p2": self.peak, "d2": self.d2_cmd, "back": BACK_CMD,
                 "stop": STOP_CMD}.get(s, 0)
 
+    def count_frame(self, t):
+        """0x5A0 at this slot."""
+        b0, b1, b2 = COUNT_BYTES[self.stage]
+        if self.stage == "run" and t - self.stage_t >= LOAD_AFTER_S:
+            b2 = LOADED
+        if self.stage == "idle" and self.stop_at is not None and t - self.t0 >= self.stop_at:
+            b0 = 0x00
+        return bytes((b0, b1, b2, 0x00, 0x03, min(self.failed_starts, 255), 0, 0))
+
     def due(self, t):
         """[(id, data)] to send: nothing while no slot is due."""
         if t < self.next_t:
@@ -202,11 +233,13 @@ class GenCommand(object):
             ref = self.load[1]
         # a new speed reference comes one frame after its stage, as on the truck
         sent_ref, self._ref = self._ref, ref
-        data = (bytes((b0,)) + le16(self.torque(t)) + le16(sent_ref)
+        data = (bytes((b0,)) + le16(self.torque(t)) + speed(sent_ref)
                 + bytes((self.counter,)))
         self.counter = (self.counter + 1) & 0x0F
         out = [(GEN_CMD_ID, data), (STATUS_ID, bytes(6) + bytes((status, 0)))]
         if self._k % FAULT_EVERY == 0:
             out.append((FAULT_ID, bytes(6) + bytes((0x50, NO_FAULT))))
+        if self._k % COUNT_EVERY == 0:
+            out.append((COUNT_ID, self.count_frame(t)))
         self._k += 1
         return out

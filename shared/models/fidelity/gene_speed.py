@@ -1,6 +1,7 @@
-"""C6 of gene_check.py: the scale and the zero of 0x054's speed, B0-B1.
+"""C6 and C7 of gene_check.py: the scale and the zero of 0x054's speed, B0-B1,
+and the zero of the VCM's speed reference, 0x051 B3-B4.
 
-It is measured against two references that need no DBC for 0x054:
+C6 is measured against two references that need no DBC for 0x054:
   position  B2-B3 of the same frame, LE16. It turns with the shaft, 65536
             counts a turn. Its turns in a window give the mean speed.
   ECM       0x0C9 Engine_Speed, 0.25 rpm a count, on the OBD bus. Only
@@ -9,6 +10,10 @@ It is measured against two references that need no DBC for 0x054:
 x is the raw value less 0x7FFF. In y = a x + b, a zero of 0x7FFF and a scale of
 1 give a = 1 and b = 0. A value rounded down adds 0.5 to b while the shaft
 turns.
+
+C7 rests on the values that the VCM holds. It sets the reference to a few
+values again and again, and they are 100 rpm steps from the true zero. Each
+zero from 0x7FF0 to 0x800F is tried on them.
 """
 
 import collections
@@ -94,6 +99,71 @@ def measure(r054, ecm, change=lambda v: v):
     return {"still": [x for x, _y, still in w if still],
             "turning": [(x, y) for x, y, _s in w if y > 300],
             "flat": flat(r, ecm) if ecm else []}
+
+
+HOLD_S = 0.3
+ZEROS = range(0x7FF0, 0x8010)
+STEP_RPM = 100
+
+
+def held_references(vcm):
+    """{(B0 is 0x0B, raw value): times} of the values of 0x051 B3-B4 that the
+    VCM holds for 0.3 s or more"""
+    out, run = collections.Counter(), None
+    for t, d in vcm:
+        v = d[0] == 0x0B, d[3] | d[4] << 8
+        if run and run[2] == v and t - run[1] < 0.1:
+            run[1] = t
+            continue
+        if run and run[1] - run[0] >= HOLD_S:
+            out[run[2]] += 1
+        run = [t, t, v]
+    if run and run[1] - run[0] >= HOLD_S:
+        out[run[2]] += 1
+    return out
+
+
+def reference_figures(held):
+    """The shares of the holds, with B0 0x0B, at a multiple of 100 rpm"""
+    on = {v: n for (b, v), n in held.items() if b}
+    total = sum(on.values())
+    share = {z: sum(n for v, n in on.items() if (v - z) % STEP_RPM == 0) / max(total, 1)
+             for z in ZEROS}
+    best = max(share, key=share.get)
+    return {"holds": total, "different_values": len(on), "best_zero": "0x%04X" % best,
+            "share_at_best": round(share[best], 4),
+            "share_at_next_best": round(max(s for z, s in share.items() if z != best), 4),
+            "set_values_rpm": sorted(v - best for v in on if (v - best) % STEP_RPM == 0),
+            "raw_with_b0_off": ["0x%04X" % v for v in sorted({v for b, v in held if not b})]}
+
+
+def reference_finding(f):
+    """The held values are multiples of 100 rpm from 0x7FFF, and from no other
+    zero, with four values or more."""
+    return (f["best_zero"] == "0x%04X" % ZERO and f["share_at_best"] > 0.5
+            and f["share_at_next_best"] < 0.05 and len(f["set_values_rpm"]) >= 4)
+
+
+def report_reference(f, held, rep):
+    print("\nC7 the zero of the VCM's speed reference, 0x051 B3-B4")
+    print("    %d times a value held 0.3 s or more, %d different ones. Multiples of 100 rpm: "
+          "%.1f %% with a zero of %s, at most %.1f %% with another" % (
+              f["holds"], f["different_values"], 100 * f["share_at_best"], f["best_zero"],
+              100 * f["share_at_next_best"]))
+    print("    the set values: %s rpm; raw with B0 not 0x0B: %s" % (
+        f["set_values_rpm"], ", ".join(f["raw_with_b0_off"])))
+    ok = reference_finding(f)
+    print("    the zero is 0x7FFF: %s" % ("HOLDS" if ok else "DOES NOT HOLD"))
+    first = min(v for b, v in held if b)
+    for what, change in (("a zero of 0x8000", lambda b, v: (b, v + 1)),
+                         ("a zero of 0x7FFE", lambda b, v: (b, v - 1)),
+                         ("values that are not set in steps", lambda b, v: (b, v + v // 100 % 7)),
+                         ("one value only", lambda b, v: (b, first))):
+        h = collections.Counter()
+        for k, n in held.items():
+            h[change(*k)] += n
+        rep.mutant("C7 " + what, not reference_finding(reference_figures(h)))
+    return ok
 
 
 MUTANTS = {"a zero of 0x8000": lambda v: v - 1,

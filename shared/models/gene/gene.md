@@ -47,7 +47,7 @@ gen-inhibit.
 ## Ports, signals and parameters
 
 - **Port** `pt`: reads `0x051`; sends the frames above.
-- **Outputs** `torque` (counts) and `rpm`. It has no inputs.
+- **Outputs** `torque` (counts) and `rpm`, 0 with the engine off. It has no inputs.
 - **Parameters** `receiver` (default `counter`) and `latch_on_dup` (default
   False).
 - **Read by a harness:** `accepted`, the frames taken, and `latched`.
@@ -90,13 +90,13 @@ checks below compare it with the truck.
 
 ## Checks against real data
 
-`../fidelity/gene_check.py`, at commit `3c90d669`, 2026-12-28: every figure
-is the pinned one, every finding holds, and its can-fail caught 43 of 43. The
+`../fidelity/gene_check.py`, at commit `4a01799e`, 2026-12-28: every figure
+is the pinned one, every finding holds, and its can-fail caught 59 of 59. The
 run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_3c90d669/`.
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_4a01799e/`.
 
 No spec says yet how close the model must be, so C1, C2 and C4 have no
-verdict. C3 is the VCM's (`../vcm/vcm.md`).
+verdict. C3, C7 and C8 are the VCM's (`../vcm/vcm.md`).
 
 | Check | Truck | Model |
 |---|---|---|
@@ -130,8 +130,8 @@ C2's times are good to about 10 ms, the period of `0x471`.
 
 Two sources give B0-B1 a different zero: `0x7FFF` (`epri-pt-bus.dbc`, offset
 -32767) and `0x8000` (the fit of 2026-03-19, offset -32768). C6 measures it
-against two references that use neither. The model sends `0x7FFF` with the
-engine off, as the truck does.
+against two references that use neither. The user ruled for `0x7FFF` on
+2026-12-28 (Q127), and the model uses it.
 
 - **The shaft's position.** B2-B3 of the same frame, LE16, turn with the
   shaft, 65536 counts a turn. Turns counted over 4 s give the mean speed.
@@ -172,8 +172,8 @@ The third column is not a committed check. Its scripts and outputs are in
 reverse-it, in `projects/vtrux/notes/artifacts/gene-vcm-model-checks/`:
 `speed_054.py`, `speed_054_slope.py` and `speed_054_stop.py`.
 
-The tests of the model, `../fidelity/test_gene.py`: 17 pass, and the can-fail
-caught 21 of 21 (`gene-tests-can-fail.txt`, the same run).
+The tests of the model, `../fidelity/test_gene.py`: 20 pass, and the can-fail
+caught 27 of 27 (`gene-tests-can-fail.txt`, the same run).
 
 ## The move into shared/models/
 
@@ -199,5 +199,8 @@ The run files are in reverse-it, in
   compares each frame with the one before it on the bus.
 - **D5:** the mode on `0x053` followed the engine. On the truck it follows the B0
   of the command in force (C5), and now it does here.
+- **D6:** `0x054` had its zero at `0x8000` and sent `0x7FFF` only with the engine
+  off, so a turning shaft read one count too much. The zero is now `0x7FFF`
+  (C6). The output `rpm` is 0 with the engine off. It was -1.
 - **The placeholder engine** started at 150 counts. The truck's first crank
   stage, 328 counts at most, never turned the shaft. The limit is now 328.

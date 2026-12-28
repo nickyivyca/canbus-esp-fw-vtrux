@@ -21,7 +21,7 @@ TRUCK_GAP_S = 0.00397           # held here, apart from the model's figure
 
 
 def cmd(torque, counter, b0=0x0B):
-    return bytes((b0,)) + GC.le16(torque) + GC.le16(-1) + bytes((counter & 15,))
+    return bytes((b0,)) + GC.le16(torque) + GC.speed(0) + bytes((counter & 15,))
 
 
 def sent(model, clock, steps):
@@ -157,6 +157,53 @@ def t_give_up():
     return len(begins(f)) == 2 and v.failed_starts == 101
 
 
+def counts(answer, seconds, **kw):
+    """[(t, 0x5A0 data)] of the VCM, and its [(t, 0x051 data)]"""
+    c = Clock()
+    v = VCM(c, gen_command=GenCommand(**dict(dict(start_at=1.0), **kw)))
+    g, out, own = Gene(c), [], []
+    while c.now() < seconds:
+        c.advance(0.01)
+        v.step()
+        v.emit()
+        for f in v.ports["pt"].drain():
+            if f.arb_id == 0x5A0:
+                out.append((f.t, f.data))
+            if f.arb_id == 0x051:
+                own.append((f.t, f.data))
+                g.ports["pt"].deliver(f)
+                if answer:
+                    g.ports["pt"].deliver(Frame(f.t + 0.0004, 0x051, cmd(0, f.data[5] + 1, 0x08)))
+        g.step()
+        g.emit()
+        for f in g.ports["pt"].drain():
+            v.ports["pt"].deliver(f)
+    return out, own
+
+
+def t_count_failed():
+    """0x5A0 is DLC 8 at 10 Hz, and its B5 goes up by one within 0.1 s after B0
+    of 0x051 goes back to 0x08."""
+    x, own = counts(True, 26.0, failed_starts=88)
+    gaps = [b[0] - a[0] for a, b in zip(x, x[1:])]
+    ups = [(b[0], b[1][5]) for a, b in zip(x, x[1:]) if b[1][5] != a[1][5]]
+    back = begins(own, 0x08)
+    return (all(len(d) == 8 for _t, d in x) and max(gaps) < 0.1001 and min(gaps) > 0.0999
+            and x[0][1][5] == 88 and [n for _t, n in ups] == [89, 90, 91]
+            and all(0 <= t - b < 0.101 for (t, _n), b in zip(ups, back)))
+
+
+def t_count_caught():
+    """A start that catches leaves B5 as it was, and so does the stop."""
+    x, _own = counts(False, 12.0, failed_starts=7, stop_at=9.0)
+    seq = []
+    for _t, d in x:
+        if tuple(d[:3]) not in seq[-1:]:
+            seq.append(tuple(d[:3]))
+    return {d[5] for _t, d in x} == {7} and seq == [
+        (2, 0, 0), (2, 0, 1), (6, 0, 2), (6, 0, 3), (6, 0, 5), (0, 0, 4), (0, 0, 0)]
+
+
 def t_no_speed():
     """With no 0x054 on the bus, a start fails."""
     f, _s, v = drive(8.0, gene=False)
@@ -202,6 +249,21 @@ def t_latch():
     skip = [k for k in range(200) if k != 50]
     return all(latches([1, 2, 3, 3], r) and not latches(skip, r)
                for r in ("counter", "last", "per_frame"))
+
+
+def t_speed():
+    """0x054 reads 0x7FFF with the engine off, and 0x7FFF + 1400 at the
+    placeholder's 1400 rpm."""
+    c = Clock()
+    g = Gene(c)
+    raw = []
+    for k in range(400):
+        g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(1700 if k > 50 else 0, k)))
+        c.advance(0.010)
+        g.step()
+        g.emit()
+        raw += [f.data[0] | f.data[1] << 8 for f in g.ports["pt"].drain() if f.arb_id == 0x054]
+    return set(raw[:50]) == {0x7FFF} and raw[-1] == 0x7FFF + 1400 and g.output("rpm") == 1400
 
 
 def t_receiver_name():
@@ -268,9 +330,9 @@ def mode_of(receiver, vcm_b0, answer_b0=None):
 def t_mode():
     """0x053 follows the B0 of the frame that was taken, not the engine: the
     VCM's with no answers, the answer's with them, for each receiver."""
-    return all(mode_of(r, 0x0B) == ({3}, -1) and mode_of(r, 0x08) == ({0}, -1)
-               and mode_of(r, 0x0B, 0x08) == ({0}, -1)
-               and mode_of(r, 0x0B, 0x0B) == ({3}, -1)
+    return all(mode_of(r, 0x0B) == ({3}, 0) and mode_of(r, 0x08) == ({0}, 0)
+               and mode_of(r, 0x0B, 0x08) == ({0}, 0)
+               and mode_of(r, 0x0B, 0x0B) == ({3}, 0)
                for r in ("counter", "last", "per_frame"))
 
 
@@ -308,17 +370,35 @@ def _any(self, port, frame):
     self.accepted += 1
 
 
+def _count_low(self, t, _frame=GenCommand.count_frame):
+    d = bytearray(_frame(self, t))
+    d[5] = min(d[5], 89)
+    return bytes(d)
+
+
+def _count_all(self, t, _advance=GenCommand._advance):
+    was = self.stage
+    _advance(self, t)
+    self.failed_starts += self.stage == "run" != was
+
+
 def _mode_of_engine(self):
-    return G.MODE_ON if self.rpm >= 0 else G.MODE_OFF
+    return G.MODE_ON if self.rpm > 0 else G.MODE_OFF
 
 
 MUTANTS = [
     ("0x053 follows the engine", _attr(Gene, "mode", _mode_of_engine), "t_mode"),
+    ("0x054 with a zero of 0x8000", _attr(G, "SPEED_ZERO", 0x8000), "t_speed"),
     ("0x053 of an unknown state", _attr(G, "STATE_ON", 0x08), "t_mode"),
     ("the generator command on by default", _attr(VCM, "__init__", _always_on), "t_default_off"),
     ("328 counts starts the engine", _attr(G, "CRANK_TORQUE", 150), "t_catch"),
     ("no catch", _attr(GenCommand, "hear", lambda self, data: None), "t_catch"),
     ("a retry at once", _attr(GC, "WAIT_S", 0.1), "t_retry"),
+    ("the count not sent", _attr(GenCommand, "count_frame", lambda self, t: bytes(8)), "t_count_failed"),
+    ("0x5A0 at 5 Hz", _attr(GC, "COUNT_EVERY", 20), "t_count_failed"),
+    ("a count that stops at 89", _attr(GenCommand, "count_frame", _count_low), "t_count_failed"),
+    ("B2 not moved by the load", _attr(GC, "LOADED", 3), "t_count_caught"),
+    ("a caught start counted", _attr(GenCommand, "_advance", _count_all), "t_count_caught"),
     ("no give-up", _attr(GC, "GIVE_UP", 10 ** 6), "t_give_up"),
     ("a start is taken as caught", _attr(GC, "CAUGHT_RPM", -1), "t_no_speed"),
     ("stop_at not looked at", _attr(GenCommand, "_wanted", lambda self, t: t > 1.0), "t_stop"),
@@ -329,7 +409,7 @@ MUTANTS = [
     ("a burst after a late pass", _attr(GenCommand, "due", _burst), "t_no_burst"),
     ("next_due without the command", _attr(VCM, "next_due", lambda self: self._slots.next_t), "t_next_due"),
     ("0x644 without the crank state", _attr(GC, "STAGES", {k: v[:2] + (0xF0,) for k, v in GC.STAGES.items()}), "t_status"),
-    ("0x644 without the wait after a failure", _attr(GC, "STAGES", dict(GC.STAGES, held=(0x0B, 99, 0xF0))), "t_status"),
+    ("0x644 without the wait after a failure", _attr(GC, "STAGES", dict(GC.STAGES, held=(0x0B, 100, 0xF0))), "t_status"),
     ("a VCM fault", _attr(GC, "NO_FAULT", 0xCA), "t_status"),
     ("the latch against the last frame taken", _attr(Gene, "on_frame", _old_latch), "t_latch"),
     ("per_frame acts at the tick only", _attr(G.Gene, "_lag", _lag_at_tick), "t_receivers"),

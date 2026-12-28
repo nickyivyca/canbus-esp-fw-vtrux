@@ -8,6 +8,7 @@ models and what it leaves out. Torque is in counts, with 0x8000 as 0.
 from vtrux_models.interface import Cadence, Model, Signal
 
 CMD_ID, FB_ID, RPM_ID = 0x051, 0x471, 0x054
+SPEED_ZERO = 0x7FFF              # 0x054 B0-B1 with the shaft still (C6)
 SYS_ID = 0x053
 PERIOD_S = 0.010                 # one control tick, and 0x471 and 0x054
 SLOW_EVERY = 10                  # 0x053: every 10th tick
@@ -43,7 +44,7 @@ class Gene(Model):
     NAME = "gene"
     PORTS = ("pt",)
     OUTPUTS = {"torque": Signal("counts", "the torque the inverter makes"),
-               "rpm": Signal("rpm", "the shaft's speed; -1 with the engine off")}
+               "rpm": Signal("rpm", "the shaft's speed; 0 with the engine off")}
 
     def __init__(self, clock, receiver="counter", latch_on_dup=False):
         super().__init__(clock)
@@ -57,7 +58,7 @@ class Gene(Model):
         self.mailbox = 0
         self.b0 = None                   # of the last frame taken
         self.torque = 0
-        self.rpm = -1
+        self.rpm = 0
         self.latched = False
         self.cranking_since = None
         self._slots = Cadence(PERIOD_S, MAX_CATCHUP, start=clock.now())
@@ -104,7 +105,7 @@ class Gene(Model):
     def _tick(self, t, dt):
         if self.latched:
             self.torque = 0
-            self.rpm = -1
+            self.rpm = 0
             return
         self._lag(t)
         if self.torque > CRANK_TORQUE:
@@ -117,7 +118,7 @@ class Gene(Model):
     def _engine(self, t, dt):
         """The placeholder: enough torque for long enough starts the engine,
         and it runs from then on."""
-        if self.rpm >= 0:
+        if self.rpm > 0:
             self.rpm = min(1400, self.rpm + 400 * dt)
         elif self.cranking_since is not None and t - self.cranking_since > CRANK_S:
             self.rpm = 800
@@ -131,7 +132,7 @@ class Gene(Model):
             self._due -= 1
             if not self.latched:
                 self.send("pt", FB_ID, le16(int(round(self.torque))) + bytes(5))
-            self.send("pt", RPM_ID, le16(int(round(self.rpm))) + bytes(6))
+            self.send("pt", RPM_ID, (SPEED_ZERO + int(round(self.rpm))).to_bytes(2, "little") + bytes(6))
             if self._k % SLOW_EVERY == 0:
                 self.send("pt", SYS_ID, bytes((self.mode(), 0)))
             self._k += 1
