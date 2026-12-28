@@ -18,7 +18,6 @@ model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
 | `test_fidelity.py` | tests of all of the above and of the models' B1 to B3 behaviours, with `--can-fail` |
 | `test_capture_filter.py` | tests of the filter against reverse-it's `charge_cmd_filter.sh`, with `--can-fail` |
-| `gene_move_check.py` | gen-inhibit's old `bench_vehicle.py` and `models.py`, from gen-inhibit/main 17ad4a56, beside `gene/` and the VCM's generator command: every frame and count the same, with `--can-fail` |
 | `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
 | `move_check.py` | the old simulators, from charge-interposer/main 2571fc55, beside the models: every frame, float and log line the same, with `--can-fail` |
 

@@ -28,7 +28,9 @@ class Gene(Model):
     """Reads 0x051 and answers with torque.
 
     receiver      "counter" takes only a rolling counter one up from the last
-                  frame taken; "last" and "per_frame" take every frame
+                  frame taken; "last" takes every frame. Both act on the
+                  newest frame they took, at the control tick. "per_frame"
+                  acts on every frame from the moment it comes
     latch_on_dup  a what-if: a repeated counter latches a fault, and 0x471
                   stops for good
     """
@@ -55,6 +57,7 @@ class Gene(Model):
         self.cranking_since = None
         self._slots = Cadence(PERIOD_S, MAX_CATCHUP, start=clock.now())
         self._last_tick = clock.now()
+        self._lag_t = clock.now()    # the torque is worked out up to here
         self._due = 0            # ticks whose frames are not sent yet
         self._k = 0
 
@@ -75,7 +78,15 @@ class Gene(Model):
                 return
         self.last_counter = c
         self.accepted += 1
+        if self.receiver == "per_frame":
+            self._lag(frame.t)       # the last command, up to this frame
         self.mailbox = tq
+
+    def _lag(self, t):
+        """First-order lag toward the command it acts on, up to t."""
+        dt = max(0.0, t - self._lag_t)
+        self.torque += (self.mailbox - self.torque) * min(1.0, dt / TORQUE_LAG_S)
+        self._lag_t = max(t, self._lag_t)
 
     def _on_step(self, t, dt):
         n = len(list(self._slots.due(t)))
@@ -90,8 +101,7 @@ class Gene(Model):
             self.rpm = -1
             self.mode = 0xF0
             return
-        # first-order lag toward the command it accepted
-        self.torque += (self.mailbox - self.torque) * min(1.0, dt / TORQUE_LAG_S)
+        self._lag(t)
         if self.torque > CRANK_TORQUE:
             if self.cranking_since is None:
                 self.cranking_since = t

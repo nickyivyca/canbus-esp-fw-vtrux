@@ -11,7 +11,9 @@ the rules by which it may take that command.
 - **How it takes `0x051`** (`receiver`):
   - `counter`: only a frame whose rolling counter is one up from the last
     frame taken;
-  - `last` and `per_frame`: every frame.
+  - `last`: the newest frame, whatever its counter;
+  - `per_frame`: every frame, from the moment it comes to the next one.
+  - `counter` and `last` act at the control tick.
 - **Its torque:** a first-order lag of 20 ms towards the command it took. Its
   control tick is 10 ms.
 - **A what-if fault** (`latch_on_dup`, off by default): a repeated counter
@@ -46,6 +48,9 @@ gen-inhibit.
   False).
 - **Read by a harness:** `accepted`, the frames taken, and `latched`.
 
+`per_frame` needs each frame's own time. Frames that a harness gives one pass's
+time last no time at all, except the newest.
+
 To give the inverter the VCM's frame in the pass that made it, step and emit
 the VCM first, deliver its frames, then step and emit `Gene`.
 
@@ -61,5 +66,14 @@ the VCM first, deliver its frames, then step and emit `Gene`.
 
 ## The move into shared/models/
 
-`../fidelity/gene_move_check.py` runs the old `bench_vehicle.py` and
-`models.py` of gen-inhibit/main 17ad4a56 beside the models.
+`gene_move_check.py` ran the old `bench_vehicle.py` and `models.py` of
+gen-inhibit/main 17ad4a56 beside the models, at commit `beca9fdf`. **PASS:** 19
+of 19 runs were the same, and its can-fail caught 14 of 14 changes. The check
+is in that commit only, because the fixes below change what it compares.
+The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_beca9fdf/`.
+
+## Defects of the old code, fixed since the move
+
+- **D1:** `per_frame` ran the same code as `last`, so it acted only on the
+  newest frame at the tick. It now acts on every frame.

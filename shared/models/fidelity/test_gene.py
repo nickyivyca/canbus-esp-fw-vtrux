@@ -90,6 +90,32 @@ def t_other_frames():
     return g.accepted == 0
 
 
+def torque_of(receiver, answered, seconds=2.0):
+    """The inverter's mean torque when each command of 1000 counts is
+    answered with zero 1 ms later. Its tick falls just after the answer."""
+    c = Clock()
+    g = Gene(c, receiver)
+    k, total = 0, 0.0
+    for _ in range(int(seconds * 100)):
+        g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(1000, k)))
+        if answered:
+            g.ports["pt"].deliver(Frame(c.now() + 0.001, 0x051, cmd(0, k + 1, 0x08)))
+        c.advance(0.010)
+        g.step()
+        total += g.torque
+        k += 1
+    return total / (seconds * 100)
+
+
+def t_receivers():
+    """Answered commands: `per_frame` still makes a little torque, `last` and
+    `counter` none. Unanswered: all of them follow."""
+    a = {r: torque_of(r, True) for r in ("counter", "last", "per_frame")}
+    f = [torque_of(r, False) for r in a]
+    return (a["last"] == 0 and a["counter"] < 10 and 20 < a["per_frame"] < 200
+            and min(f) > 900)
+
+
 def _attr(obj, name, value):
     def do():
         was = getattr(obj, name)
@@ -110,6 +136,11 @@ def _burst(self, t):
     return cmd(0, self.counter)
 
 
+def _lag_at_tick(self, t, _lag=Gene._lag):
+    if t == self.clock.now():
+        _lag(self, t)
+
+
 def _any(self, port, frame):
     self.accepted += 1
 
@@ -120,6 +151,7 @@ MUTANTS = [
     ("no shortest gap", _attr(GC, "MIN_GAP_S", 1e-9), "t_no_burst"),
     ("a burst after a late pass", _attr(GenCommand, "due", _burst), "t_no_burst"),
     ("next_due without the command", _attr(VCM, "next_due", lambda self: self._slots.next_t), "t_next_due"),
+    ("per_frame acts at the tick only", _attr(G.Gene, "_lag", _lag_at_tick), "t_receivers"),
     ("every frame taken", _attr(Gene, "on_frame", _any), "t_other_frames"),
 ]
 

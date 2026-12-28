@@ -97,8 +97,9 @@ It is not fitted. The figures are the ones `bench_vehicle.py` had.
 
 ## The move into shared/models/
 
-`../fidelity/gene_move_check.py` runs the old `bench_vehicle.py` of
-gen-inhibit/main 17ad4a56 beside the models.
+See `../gene/gene.md`, "The move into shared/models/": the old
+`bench_vehicle.py` of gen-inhibit/main 17ad4a56 and the models sent the same
+frames at `beca9fdf`.
 
 One case differs. After a pass more than 6 ms late, the old rig sent every
 slot it had missed in a burst. The model drops them (`../MODELS.md`, "A
