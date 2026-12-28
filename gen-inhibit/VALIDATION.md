@@ -1832,13 +1832,24 @@ was read as a logger on the truck dropping frames).
   option (a), keep 1600 us and reword its basis. The old basis took the
   shortest gap as 4.69 ms. The truck's shortest is 3.97 ms (section 5), which
   leaves about 1.03 ms for the decision. The limit is now set for
-  availability, not safety: an answer that misses is withdrawn and counted
-  as a skip, never sent late (spec 5.2), and three skips in less than 1 s
-  latch trip 7. The option not taken: a limit of 1030 us. It would need a
+  availability, not safety: an answer that misses is counted as a skip,
+  whether it was withdrawn or reached the wire late (spec 5.2), and three
+  skips in less than 1 s latch trip 7. The option not taken: a limit of 1030 us. It would need a
   faster decision and would block the cut-over, because truck test A read
   1,373 us in INHIBIT and the bench reads 1,173-1,315 us. The spec 12.4 row
   "The shortest truck gaps" tests what the 1600 us limit allows at the
   shortest measured gaps (user, Q111d and Q114, 2026-12-28).
+- **A missed answer may reach the wire late:** corrected 2026-12-28 (user,
+  Q123). The 12.3 text and the 12.4 row written on 2026-12-28 said a missed
+  answer is always withdrawn. That contradicted spec 5.2 item 5 and trip 7.
+  The device can withdraw an answer only if it sees the VCM's next `0x051`
+  before it hands the answer to the controller. A worker preempted after
+  the handover cannot. The tester's host run on `a2f31980` exposed it
+  (`VERIFICATION.md`, 12.4, "The shortest truck gaps, host halves"): with
+  the 2.39 ms preemption, late answers reached the wire and were counted as
+  skips, with no trip 7 in the realistic cases. A late answer carries a
+  counter the inverter has already used, and the truck's inverter checks
+  the counter (`shared/models` `gene/gene.md`, check C1).
 - **Emulation cases from truck nights:** user, Q69, 2026-12-12: "yes". The
   truck's records of each night become emulation cases.
 - **The error spread on the truck:** user, Q69, 2026-12-12. Way 1 is the
