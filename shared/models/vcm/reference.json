@@ -1,0 +1,95 @@
+{
+ "C3": {
+  "blocked": {
+   "b0_0B_s": [
+    4.577,
+    5.103
+   ],
+   "crank_ends_s": [
+    1.778,
+    2.034
+   ],
+   "crank_starts_s": [
+    0.687,
+    0.876
+   ],
+   "dip_counts": [
+    144,
+    177
+   ],
+   "last_counts": [
+    202,
+    395
+   ],
+   "negative_after_s": [
+    4.579,
+    5.102
+   ],
+   "peak_counts": [
+    1736,
+    1842
+   ],
+   "requests": 214,
+   "spacing_s": [
+    9.588,
+    10.115
+   ],
+   "stage1_counts": [
+    328,
+    328
+   ],
+   "torque_on_s": [
+    2.288,
+    2.553
+   ],
+   "x644_0x90_after_torque_s": [
+    2.298,
+    2.562
+   ]
+  },
+  "free": {
+   "b0_0B_s": null,
+   "crank_ends_s": [
+    0.934,
+    1.243
+   ],
+   "crank_starts_s": [
+    0.689,
+    0.873
+   ],
+   "dip_counts": [
+    144,
+    177
+   ],
+   "last_counts": [
+    200,
+    395
+   ],
+   "negative_after_s": [
+    1.281,
+    1.782
+   ],
+   "peak_counts": [
+    1733,
+    1842
+   ],
+   "requests": 8,
+   "spacing_s": [
+    9.589,
+    10.115
+   ],
+   "stage1_counts": [
+    328,
+    328
+   ],
+   "torque_on_s": [
+    1.183,
+    1.519
+   ],
+   "x644_0x90_after_torque_s": [
+    0.006,
+    0.011
+   ]
+  }
+ }
+}

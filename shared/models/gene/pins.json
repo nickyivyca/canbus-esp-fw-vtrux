@@ -1,0 +1,97 @@
+{
+ "captures": {
+  "truck_nofuse_live1": {
+   "files": [
+    [
+     "gen-inhibit/runs/truck_nofuse_live1.log",
+     "de3ca533476a1b28e11078b4939871843f9de0732de5c3e84c0ad23983ac4974"
+    ]
+   ],
+   "for": [
+    "C5"
+   ]
+  },
+  "truck_nofuse_live2": {
+   "files": [
+    [
+     "gen-inhibit/runs/truck_nofuse_live2.log",
+     "cc75e92a400e078c7d94deff4fca6469e5ab12a628b30b6a37b8f1b6b8c6754b"
+    ]
+   ],
+   "for": [
+    "C5"
+   ]
+  },
+  "truck_passive1": {
+   "files": [
+    [
+     "gen-inhibit/runs/truck_passive1.log",
+     "0c5fb103c52c2d69e596f66f3b14152b964b6d854e29c2f4e0d2642c5d0dce0b"
+    ]
+   ],
+   "for": [
+    "C1",
+    "C2",
+    "C4",
+    "C5"
+   ]
+  },
+  "truck_passive2": {
+   "files": [
+    [
+     "gen-inhibit/runs/truck_passive2.log",
+     "9ef791e1d6e9db8ced696e1fa5584887d991288f887c5571cbd5b9276f13e3d1"
+    ]
+   ],
+   "for": [
+    "C1",
+    "C2",
+    "C4",
+    "C5"
+   ]
+  },
+  "truck_real3": {
+   "files": [
+    [
+     "gen-inhibit/runs/truck_real3.log",
+     "b7739ddab87040c91c35b10283dd19a30be15dbab75b91e60843ed85440bb841"
+    ]
+   ],
+   "for": [
+    "C1",
+    "C2",
+    "C4",
+    "C5"
+   ]
+  },
+  "witness_20261213T202219": {
+   "files": [
+    [
+     "gen-inhibit-truck/runs/witness_20261213T202219.asc",
+     "6fe743ed90a38d81e237473c7d343647ad6ac76ace8c15112713529e2aedcc77"
+    ]
+   ],
+   "for": [
+    "C1",
+    "C2",
+    "C4",
+    "C5"
+   ]
+  },
+  "witness_20261215T223610": {
+   "files": [
+    [
+     "gen-inhibit-truck/runs/witness_20261215T223610.asc",
+     "60c66383eca3a31a9a0ccb28dfb4a5c6abccdb80b123049078348ebcdbc3dea6"
+    ]
+   ],
+   "for": [
+    "C1",
+    "C2",
+    "C4",
+    "C5"
+   ]
+  }
+ },
+ "reference_sha256": "23789466c7b6a16e4ba741d27d3c0896ea472b44a249c9e560aef4feba0a7f12"
+}
