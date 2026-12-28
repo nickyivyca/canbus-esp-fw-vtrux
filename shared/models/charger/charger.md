@@ -108,7 +108,7 @@ Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
 |---|---|---|
 | `fid-full-charge-holds` (FH, spec 9 P3a) | **PASS.** In Low Power, at the settled setpoint of each of eight full-charge holds (2.1 to 2.9 A), it reports the setpoint, also on the bus. What it delivers, less the loads' draw, gives a pack current inside the hold's own spread in 8 of 8. At a 0 A setpoint it reports 1.40 A and delivers nothing. | `fid-full-charge-holds.txt` |
 | Its can-fail | **PASS.** 7 of 7 changes to the charger and the loads fail it. Among them: it delivers what it reports; it reports what it delivers; it delivers 0.3 A at a 0 A setpoint; the bus shows 0.1 A more. | `fid-mutations.txt` |
-| `fid-reference` | **PASS.** The 12 pinned captures measured again: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-reference` | **PASS**, at `2f3e44d5`. The 12 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
 
 - FH judges the charger with the loads, and only in Low Power. The loads were
   fitted on the same holds with this charger's delivery line, so FH is not an

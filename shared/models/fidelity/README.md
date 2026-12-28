@@ -57,7 +57,8 @@ What a machine needs:
 
 | | For |
 |---|---|
-| a Python with `numpy`, `cantools` and `pyarrow` | the archive, `cantools` for the DBCs |
+| a Python with `numpy` and `cantools` | everything here, also a check that a harness calls |
+| `pyarrow` | the archive |
 | `CANARCHIVE_LOCAL` or `CANARCHIVE_SSH` | the way to the archive. can-tools' `canbench/archive/remote.py` describes both. Their values stay out of this repo |
 | `CAN_TOOLS_DIR` | the can-tools clone. `captures.py --install` writes the pinned commit's `canbench` into `scratch/`, and `run_checks.py` does that itself |
 | `REVERSE_IT_DIR` | the raw files, and the sources of `fid-records` |
@@ -113,9 +114,9 @@ each exits 0. `fid-reference` did not run: this branch changes no file it uses.
 The run files are in reverse-it, in
 `projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_c52e4071/`.
 
-**Commit `d97e7b79`, 2026-12-28, on madhouse-debian.** All 18 checks exit 0.
-The run files are in reverse-it, in
-`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_d97e7b79/`.
+**Commit `2f3e44d5`, 2026-12-28, on madhouse-debian:** the archive reader. All 18
+checks exit 0, under `python3.13`. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_2f3e44d5/`.
 Every commit named in a model's doc has its own folder there,
 `shared_models_<commit>/`. Later commits changed only `.md` files.
 
@@ -123,12 +124,20 @@ The results against real data are in each model's doc. These are the others:
 
 | Check | Result | Run file |
 |---|---|---|
-| `gene_check.py` and the checks B1, B2a, B2b, FH, CP and HV, against the last run | Their outputs are the same, byte for byte, as at `1abf0c1f` | `gene.txt`, `fid-*.txt` |
+| `archive_check.py`, the one-time check, with its can-fail | **PASS.** 46 logs, 17.8 GB: every frame the same, in time, channel, id, flags, DLC and data. Fourteen of them also with all their ids. The 26 frames pins of `vcu/`, `bms/` and `charger/` come out the same from the files. 6 of 6 changes are found | `archive_check.txt` |
+| `test_captures.py`, with its can-fail | **PASS.** 15 tests; 12 of 12 mutants are caught | `captures-can-fail.txt` |
+| `fid-reference` | **PASS.** All 23 pinned captures measured again from the archive: 0 figures differ | `fid-reference.txt` |
 | The can-fail of the nine checks: `mutations.py` | **PASS.** 49 of 49 changes to the models fail their check, and the 9 unchanged runs pass | `fid-mutations.txt` |
-| `test_fidelity.py`, with its can-fail | **PASS.** 37 tests; 96 of 96 mutants are caught | `fidelity-tests-can-fail.txt` |
-| `test_capture_filter.py`, with its can-fail | **PASS.** 8 tests; 5 of 5 mutants are caught | `capture-filter-can-fail.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 35 tests; 94 of 94 mutants are caught | `fidelity-tests-can-fail.txt` |
 | `../python/test_interface.py`, with its can-fail | **PASS.** 6 tests; 7 of 7 mutants are caught | `interface.txt`, `interface-can-fail.txt` |
-| `fid-reference` | **PASS.** All 23 pinned captures measured again: 0 figures differ. It read local copies | `fid-reference.txt` |
+
+**What the reader changed in the references:** 26 times in the three
+`reference.json` moved by 1 ms. The old reader added times as decimal
+fractions, which tipped an exact half-millisecond either way. The names of the
+captures changed, and the bus lines, because the pins now cover `0x051` too. No
+other figure changed. The outputs of the other checks are those of the last run,
+`1138ae51`, but for one line of B3: the shortest time at 2.9 A in the captures is
+now 0.301 s, not 0.3 s.
 
 ## The move
 
