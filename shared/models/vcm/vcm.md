@@ -107,6 +107,31 @@ requests of 2026-09-06, 2026-12-13 and 2026-12-15, and the two runs of
 fuse out, `0x617` B7 stayed at `0xC8` in all 176 frames. (Script and output in
 reverse-it: `artifacts/gene-vcm-model-checks/status_frames.py`, `.txt`.)
 
+**Pins:** `pins.json`, five of the captures of `../gene/gene.md`.
+`reference.json` holds the figures measured in them.
+
+## Checks against real data
+
+**C3** of `../fidelity/gene_check.py`, at commit `5e1c84ad`, 2026-12-28. Every
+figure is the pinned one, and the can-fail caught 6 of 6 changes to the
+request. The run file is `gene.txt` in reverse-it, in
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_5e1c84ad/`.
+
+No spec says yet how close the model must be, so C3 has no verdict.
+
+| Figure | Model | Truck, 8 free starts | Truck, 214 blocked starts |
+|---|---|---|---|
+| first stage | 328 counts | 328 | 328 |
+| peak command | 328 counts | 1733 to 1842 | 1736 to 1842 |
+| crank stage starts after | none | 0.69 to 0.87 s | 0.69 to 0.88 s |
+| dip inside the crank stage | none | 144 to 177 counts | 144 to 177 counts |
+| last command of the request | 328 counts | 200 to 395 | 202 to 395 |
+| torque commanded for | 1.00 s | 1.18 to 1.52 s | 2.29 to 2.55 s |
+| B0 is `0x0B` for | 8.0 s | over 29 s | 4.58 to 5.10 s |
+| first negative command after | 1.00 s | 1.28 to 1.78 s | 4.58 to 5.10 s |
+| `0x644` B6 leaves `0x90` after the torque ends by | 0.01 s | 0.01 s | 2.30 to 2.56 s |
+| from one request to the next, after a blocked one | asks once | 9.59 to 10.12 s | 9.59 to 10.12 s |
+
 ## The move into shared/models/
 
 See `../gene/gene.md`, "The move into shared/models/": the old

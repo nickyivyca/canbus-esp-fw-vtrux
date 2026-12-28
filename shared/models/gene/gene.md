@@ -17,7 +17,8 @@ the rules by which it may take that command.
 - **Its torque:** a first-order lag of 20 ms towards the command it took. Its
   control tick is 10 ms.
 - **A what-if fault** (`latch_on_dup`, off by default): a frame with the same
-  counter as the frame before it on the bus latches a fault. The torque goes to 0 and `0x471` stops for good.
+  counter as the frame before it on the bus latches a fault. The torque goes to
+  0 and `0x471` stops for good.
 - **The frames:** `0x471` torque and `0x054` speed each tick, and `0x053` each
   tenth tick.
 - **The engine, as a placeholder.** Torque above 150 counts for 0.30 s puts the
@@ -60,9 +61,66 @@ the VCM first, deliver its frames, then step and emit `Gene`.
 |---|---|
 | The torque answers with no delay and never goes above the command. | The start of the answer is early, and the peak is low. |
 | A strict receiver that misses one counter takes nothing until the count comes round, up to 15 frames. No data shows what the inverter does. | A missed frame costs about 150 ms of commands here. |
-| B0 of `0x051` is not used. | A product's choice of B0 has no effect. |
+| B0 of `0x051` is not used. On the truck, `0x053` B0 bits 4 to 6 read 3 with B0 `0x0B` in force and 0 with `0x08` (C5). Here they read 3 when the engine runs. | A product's choice of B0 has no effect. In a start blocked with B0 `0x0B`, `0x053` reads 0 here and 3 on the truck. |
+| `0x054` and `0x053` are sent on the model's own tick. On the truck they come 1 to 2 ms after the VCM's `0x051`, and an answered `0x051` adds `0x054` frames: 199 a second with answers 2 ms after the VCM's frame, 142 with answers 0.4 ms after it, 100 with none. | The bus load during an inhibit is up to 100 frames a second too low, and the frames' place in the cycle is not the truck's. |
 | `0x053` and `0x054` have 2 and 8 bytes, and the truck's have 6 and 5. The other bytes of every frame are 0, the counters included. | A product that checks lengths or counters would see the difference. |
 | No current, voltage, temperature or limits (`0x482`, `0x395`, `0x479`). | They are absent. |
+
+## Data it rests on
+
+The model is not fitted. Its figures are the ones `bench_vehicle.py` had. The
+checks below compare it with the truck.
+
+**Pins:** `pins.json`, seven powertrain captures by sha256.
+`reference.json` holds the figures measured in them.
+
+| Capture | What it holds |
+|---|---|
+| `truck_passive1`, `truck_passive2` (2026-09-06) | one free start each |
+| `truck_real3` (2026-09-06) | 6 starts blocked with B0 `0x0B`, then a free one |
+| `witness_20261213T202219` | 107 starts blocked with B0 `0x08`, 4 free ones |
+| `witness_20261215T223610` | 101 starts blocked with B0 `0x08`, 1 free one |
+| `truck_nofuse_live1`, `truck_nofuse_live2` (2026-09-06) | the inverter's fuse out |
+
+## Checks against real data
+
+`../fidelity/gene_check.py`, at commit `5e1c84ad`, 2026-12-28: every figure
+is the pinned one, both findings hold, and its can-fail caught 28 of 28. The
+run file is `gene.txt` in reverse-it, in
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_5e1c84ad/`.
+
+No spec says yet how close the model must be, so C1, C2 and C4 have no
+verdict. C3 is the VCM's (`../vcm/vcm.md`).
+
+| Check | Truck | Model |
+|---|---|---|
+| **C1** `0x471` in 208 starts blocked with B0 `0x08` | mean -0.5 to 2.4, peak 0 to 28 counts | `counter`: 0. The other receivers: mean up to 250, peak up to 1703 |
+| **C1** the same, 6 starts with B0 `0x0B` | mean -0.2 to 0.7, peak 13 to 18 | `counter`: 0. The others: mean up to 653, peak up to 1734 |
+| **C1** 8 free starts | mean 465 to 582, peak 1799 to 2178 | `counter`: mean 445 to 579, peak 1725 to 1842 |
+| **C2** first stage, time to 90 % | 14 to 21 ms | 30 to 47 ms |
+| **C2** crank stage, time to 90 % | 34 to 39 ms | 34 to 48 ms |
+| **C2** peak against the command | 1.01 to 1.23 | 0.99 to 1.00 |
+| **C4** the next `0x471` after 269,607 repeated counters | within 20 ms each time | goes on; stops for good with `latch_on_dup` |
+
+What C1 says about the receive rules:
+- **Every rule that checks the counter fits.** `per_frame` and `last` do not.
+- **Not told apart:** the strict rule from the tolerant one, and a control tick
+  behind the check from none.
+- **Hypothesis, not excluded:** a receiver that acts only when several
+  commands in a row agree would also give no torque here.
+
+**C5**, two findings about the truck. Both hold:
+- `0x053` B0 bits 4 to 6 follow our frame's B0 where we answer, and the VCM's
+  where we do not, in 222 of 222 requests: 0 with `0x08`, 3 with `0x0B`. In the
+  starts blocked with `0x08`, each `0x053` came after our answer, so C5 does
+  not show which receive rule is at work. C1 does.
+- With the inverter's fuse out, `0x053`, `0x054` and `0x471` are absent, and
+  the VCM's `0x051`, `0x617` and `0x644` go on.
+
+C2's times are good to about 10 ms, the period of `0x471`.
+
+The tests of the model, `../fidelity/test_gene.py`: 9 pass, and the can-fail
+caught 10 of 10 (`gene-tests-can-fail.txt`, the same run).
 
 ## The move into shared/models/
 
