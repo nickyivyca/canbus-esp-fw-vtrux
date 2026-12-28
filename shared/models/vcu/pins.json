@@ -1,5 +1,16 @@
 {
  "captures": {
+  "chargeagain3": {
+   "files": [
+    [
+     "unidentified-bus/vtrux_partstruck_chargeagain3.log",
+     "0f9ea6e8f1265051db9a3c00275bb81351ba23deb94338ea0e0f5bbdac011199"
+    ]
+   ],
+   "for": [
+    "AC"
+   ]
+  },
   "chargingafterturning": {
    "files": [
     [
@@ -187,5 +198,5 @@
    ]
   }
  },
- "reference_sha256": "862d9990bdfb260198e1f5dc7c7609a9972c5b55506711e5d964e29ef37279a8"
+ "reference_sha256": "6ec23cf434fc43c0e434dad91650933a4b75c1bc9767ef065ec5beddd008f65f"
 }

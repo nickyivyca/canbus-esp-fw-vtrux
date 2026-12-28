@@ -35,6 +35,7 @@ CHECKS = {
     "fid-stale-soc": [F + "check.py", "B2a"],
     "fid-bms-reset": [F + "check.py", "B2b"],
     "fid-hold-dither": [F + "check.py", "B3"],
+    "fid-above-ceiling-start": [F + "check.py", "AC"],
     "fid-mutations": [F + "mutations.py"],
     "fid-reference": [F + "reference.py", "--check"],
 }

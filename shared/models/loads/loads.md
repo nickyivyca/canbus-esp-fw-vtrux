@@ -43,6 +43,7 @@ It has no CAN port.
 | The part not on the 12 V side is one constant. On the truck it differed between sessions: 42 to 341 W at 10 A or more (`charger_dc_error_fit.txt`, phase 2). The model's is about 220 W at 390 V. | Too high in some sessions and too low in others. |
 | The 12 V load is constant between steps. | The truck's short-term changes are not shown. |
 | The fit covers settled holds only, at 2.1 to 2.9 A setpoints. | Not known at full charging current. |
+| At the parts truck's 83 % start with a 0 A setpoint (`vtrux_partstruck_chargeagain3`), the pack lost 2.93 A (spec 7). The models give 1.59 A with that truck's 266 W, and 0.77 A with the main truck's 54 W. The cause is not known. The models' figures are from a run of `../fidelity/loop.py` at `2ccaee96`, not from a committed check. | The simulated pack drains too slowly there, by about 1.3 A. |
 
 ## Data it was fitted on
 
