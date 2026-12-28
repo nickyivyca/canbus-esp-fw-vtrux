@@ -93,9 +93,10 @@ def m440(t, mainc):
     return (t, 0x440, P.encode(P.EPRI, 0x440, {"bcm_mainc_stat": mainc}))
 
 
-def bel(t, state, src=0, arb=SF.BEL_STATUS):
+def bel(t, state, src=0, arb=SF.BEL_STATUS, plug=0):
     return (t, arb, P.encode(P.BEL, SF.BEL_STATUS,
-                             {"BELINV_state": state, "BELINV_shutdownSource": src},
+                             {"BELINV_state": state, "BELINV_shutdownSource": src,
+                              "BELINV_vehicleConnected": plug},
                              mux_signal="BELINV_statusMultiplexer", mux_value=0))
 
 
@@ -338,6 +339,77 @@ def test_ceiling_starts():
     s = SF.streams([evap_flag(-5.0, 1)] + fr + [evap_flag(500.0, 1)], DEC)
     ts = [x[0] for x in fr if x[1] != SF.EVAP]
     assert (s.n, s.t0, s.t1) == (len(ts), ts[0], ts[-1]), (s.n, s.t0, s.t1)
+
+
+# ---- PG -----------------------------------------------------------------------
+def page_frames():
+    """One frame per 50 ms slot from 1.0 s: a start (CHARGER with the flow bit
+    off x5, 03.05, page 01 x2), CHARGER x10, 03.00, the rotation from page 01
+    for 20 frames, then a handle pull out of Low Power: Low Power x3, the flow
+    drop and the pages after it. The charger is back in 12 at 1.7 s, its plug
+    comes out at 3.0 s, and it goes on for 5 s."""
+    def m(on, mode, n):
+        return [P.enc_master(on, mode)] * n
+    zero = P.enc_setpoint(P.VLIM_DEFAULT_COUNTS, 0)
+    cyc = [zero, P.enc_soc(50), P.enc_03_02(0), P.CONST_03_04, P.enc_03_07(0),
+           P.CONST_03_06]
+    pages = (m(0, P.MODE_CHARGER, 5) + [P.enc_03(5, 1)] + [zero] * 2
+             + m(1, P.MODE_CHARGER, 10) + [P.enc_03(0, 1)] + (cyc * 4)[:20]
+             + m(1, P.MODE_LOW_POWER, 3) + m(0, P.MODE_LOW_POWER, 1)
+             + [P.enc_03(0, 0), P.enc_03(5, 0), P.enc_03_06(0), P.enc_03_07_stop()]
+             + m(0, P.MODE_STANDBY, 5) + [P.enc_03(1, 1)] * 20)
+    f = [(round(1.0 + 0.05 * i, 4), SF.CMD, d) for i, d in enumerate(pages)]
+    f += [bel(t, 12 if t < 1.45 or 1.7 <= t < 3.0 else 15, plug=int(t < 3.0))
+          for t in grid(0.0, 9.0, 0.1)]
+    return f
+
+
+def test_page_runs():
+    """One new command: 10 frames, then 03.00 once, then page 01 0.10 s after
+    the last page 00; the charger came back to 12 once, 0.2 s before the 03.00.
+    One stop, at a pull out of Low Power: the 3 frames of Low Power before it
+    are its own, no command; every page to the last, the STAND_BY 0.25 s
+    after the drop, then silence. The start's CHARGER with the flow bit off is no
+    stop. Can-fail: pg_resend, pg_flow_drop."""
+    m = measure(page_frames(), SF.page_runs)
+    assert len(m["commands"]) == 1 and len(m["stops"]) == 1, m
+    c, x = m["commands"][0], m["stops"][0]
+    assert c == {"t": 1.4, "command": "CHARGER/1", "frames": 10, "then": "03.00=1",
+                 "then_frames": 1, "first_cyclic": "01", "gap_s": 0.1,
+                 "charger_returns": 1, "after_12_s": 0.2}, c
+    assert x["mode"] == "LOW_POWER" and x["plug_in"] is False, x
+    assert x["runs"] == [["LOW_POWER/0", 1], ["03.00=0", 1], ["03.05=0", 1],
+                         ["03.06=0", 1], ["03.07=0", 1], ["STAND_BY/0", 5],
+                         ["03.01=1", 20]], x
+    assert (x["resend"], x["standby_s"]) == (3, 0.25), x
+    assert x["silent_s"] == round(9.0 - (x["t"] + 29 * 0.05), 3), x
+
+
+def test_page_summary():
+    """The bursts judged are the ones in which the charger came back once; the
+    others are listed apart. The stops go by kind and by their pages, with each
+    run's lowest and highest number of frames. Can-fail: the extractor's
+    one_return."""
+    def cmd(n, back):
+        return {"command": "CHARGER/1", "frames": n, "then": "03.00=1",
+                "then_frames": 1, "first_cyclic": "01", "gap_s": 0.1,
+                "charger_returns": back, "after_12_s": 1.6 if back else None}
+
+    def stop(plug, n):
+        return {"mode": "CHARGER", "plug_in": plug, "resend": 0, "standby_s": 0.65,
+                "silent_s": 3.0, "runs": [["CHARGER/0", 1], ["03.00=1", n]]}
+    s = REF.summarise_pages({
+        "a": {"commands": [cmd(62, 1), cmd(33, 0)], "stops": [stop(True, 9)]},
+        "b": {"commands": [cmd(103, 2), cmd(55, 1)],
+              "stops": [stop(True, 10), stop(False, 9)]}})
+    assert s["burst_frames"] == [55, 62] and s["commands"] == 4, s
+    assert s["other_bursts"] == [["a", "CHARGER/1", 33, 0],
+                                 ["b", "CHARGER/1", 103, 2]], s
+    k = s["stops"]["stop in CHARGER"]
+    assert k["stops"] == 2 and k["sequences"] == [
+        {"pages": ["CHARGER/0", "03.00=1"], "captures": ["a", "b"],
+         "frames": [[1, 1], [9, 10]]}], k
+    assert s["stops"]["pull in CHARGER"]["stops"] == 1, s
 
 
 # ---- the extractor ------------------------------------------------------------
@@ -602,6 +674,22 @@ def test_established():
 
 
 # ---- the m-fidelity judges (check.py) ----------------------------
+def _pg_ref(kind):
+    """PG's reference for one kind of stop."""
+    hold = kind.endswith("LOW_POWER")
+    return {"stops": 2, "resend": [14, 18] if hold else [0, 0],
+            "standby_s": [0.25, 0.26] if hold else [0.65, 0.7],
+            "silent_s": [1.0, 3.0],
+            "sequences": [{"pages": [kind[8:] + "/0", "03.00=0", "STAND_BY/0"],
+                           "frames": [[1, 1], [9, 10], [1, 5]]}]}
+
+
+def _pg(kind, **change):
+    """GOOD's stops with one of them changed."""
+    stops = GOOD["PG"]["stops"]
+    return {"stops": dict(stops, **{kind: dict(stops[kind], **change)})}
+
+
 def syn_ref():
     """A reference with round figures, in the json's shape."""
     hold = {"dwells": {"0.00": [1.0, 2.0, 2.0, 3.0, 9.0],
@@ -632,7 +720,10 @@ def syn_ref():
                                [95.5, 119.0], [97.0, 78.5], [97.5, 65.0],
                                [98.2, 11.0], [99.6, 3.0]],
                       "soc_at_3a": 99.6, "soc_at_0a": 99.9}}},
-            "HV": {"hvil_s": {"11": [-0.02, 0.04], "3": [0.83, 1.03]}}},
+            "HV": {"hvil_s": {"11": [-0.02, 0.04], "3": [0.83, 1.03]}},
+            "PG": {"burst_frames": [55, 62, 64], "then": [["03.00=1", 1]],
+                   "first_cyclic": ["01"], "gap_s": [0.09, 0.11],
+                   "stops": {k: _pg_ref(k) for k in CK.PG_STOPS}}},
         "captures": {
             "w": {"for": ["B2a"], "wakes": [{"soc0_s": 1.03, "soc_offset": 4.0},
                                             {"soc0_s": 1.04, "soc_offset": 20.0}]},
@@ -668,7 +759,22 @@ GOOD = {
            "bus_diff_a": 0.12, "residuals": {"a": (1.0, 66.0, 97.8)}},
     "HV": {"11": {"drop_t": 9.0, "hvil_s": 0.09},
            "3": {"drop_t": 9.0, "hvil_s": 0.9}},
+    "PG": {"commands": [
+        {"command": "CHARGER/1", "frames": 62, "then": "LOW_POWER/1",
+         "then_frames": 62, "first_cyclic": None, "gap_s": None},
+        {"command": "LOW_POWER/1", "frames": 62, "then": "03.00=1",
+         "then_frames": 1, "first_cyclic": "01", "gap_s": 0.1}],
+        "stops": {k: {"runs": [[k[8:] + "/0", 1], ["03.00=0", 9], ["STAND_BY/0", 1]],
+                      "resend": 18 if k.endswith("LOW_POWER") else 0,
+                      "standby_s": 0.25 if k.endswith("LOW_POWER") else 0.65,
+                      "silent_s": 3.0} for k in CK.PG_STOPS}},
 }
+
+
+def _pg_last(**change):
+    """GOOD's commands with the last one changed."""
+    first, last = GOOD["PG"]["commands"]
+    return {"commands": [first, dict(last, **change)]}
 
 
 def _fh(name, **change):
@@ -720,6 +826,17 @@ BAD = {
            for x in (0.09, 0.72, 1.14, None)]
     + [("hv_after_drop", {"11": {"drop_t": 9.0, "hvil_s": x}})
        for x in (-0.13, 0.15)],
+    "PG": [("pg_burst", _pg_last(frames=20)), ("pg_burst", _pg_last(frames=65)),
+           ("pg_then", _pg_last(then="01")), ("pg_then", _pg_last(then_frames=2)),
+           ("pg_restart", _pg_last(first_cyclic="09")),
+           ("pg_restart", _pg_last(gap_s=0.2)),
+           ("pg_pages", _pg("pull in CHARGER", runs=[["CHARGER/0", 20]])),
+           ("pg_counts", _pg("stop in CHARGER", runs=[
+               ["CHARGER/0", 1], ["03.00=0", 11], ["STAND_BY/0", 1]])),
+           ("pg_resend", _pg("pull in LOW_POWER", resend=0)),
+           ("pg_resend", _pg("pull in CHARGER", resend=1)),
+           ("pg_standby", _pg("pull in LOW_POWER", standby_s=0.65)),
+           ("pg_standby", _pg("stop in CHARGER", standby_s=None))],
 }
 
 
@@ -796,6 +913,15 @@ def test_judge_hv():
     for row in ({"3": GOOD["HV"]["3"]},
                 dict(GOOD["HV"], **{"3": {"drop_t": None, "hvil_s": None}})):
         assert CK.judge_hv([row], syn_ref()).void, row
+
+
+def test_judge_pg():
+    """fid-vcu-pages's bands; a session without its stop is VOID. Can-fail:
+    pg_*."""
+    _judge("PG")
+    stops = dict(GOOD["PG"]["stops"])
+    del stops["pull in LOW_POWER"]
+    assert CK.judge_pg([dict(GOOD["PG"], stops=stops)], syn_ref()).void
 
 
 def test_holds_for_a_harness():
@@ -893,18 +1019,63 @@ def test_loop():
 STEP = 0.01
 
 
-def vcu_run(vcu, until_s, soc=50.0, chg_max=300.0):
+def vcu_run(vcu, until_s, soc=50.0, chg_max=300.0, charger=()):
     """Step a VCU alone on the 10 ms grid from start(0), with its frames
-    every 50 ms as the sims send them -> [(t, CMD, data)]."""
+    every 50 ms as the sims send them -> [(t, CMD, data)]. `charger`: the
+    charger's status pages, [(t, state, source, plug)]."""
     out = []
+    charger = list(charger)
     vcu.start(0.0)
     out.append((0.0, SF.CMD, vcu.next_frame(soc)))
     for k in range(1, int(round(until_s / STEP)) + 1):
         t = round(k * STEP, 4)
+        while charger and t >= charger[0][0]:
+            vcu.on_charger(t, *charger.pop(0)[1:])
         vcu.update(t, STEP, soc, chg_max)
-        if k % 5 == 0:
-            out.append((t, SF.CMD, vcu.next_frame(soc)))
+        data = vcu.next_frame(soc) if k % 5 == 0 else None
+        if data is not None:
+            out.append((t, SF.CMD, data))
     return out
+
+
+def test_model_pages():
+    """The VCU alone. A burst is 62 frames of page 00, page 03.00 once, and the
+    rotation from page 01, wherever it had stopped. A charger's stop (source 3)
+    in CHARGER mode with the plug in, and a handle pull (source 11) out of the
+    hold, send the truck's pages and then nothing. With no_standby the
+    rotation goes on. A replug's session starts with a burst again. Can-fail:
+    BURST_FRAMES 20; HOLD_RESEND_S 0; END_PLUG_IN; STANDBY_FRAMES."""
+    def runs(vcu, until_s, charger, **kw):
+        return measure(vcu_run(vcu, until_s, charger=charger, **kw), SF.page_runs)
+    on = (1.0, 12, 0, 1)
+    vcu = VC.VCU(Clock())
+    m = runs(vcu, 20.0, [on, (10.0, 15, 3, 1)])
+    c = m["commands"][0]
+    assert [c[k] for k in ("frames", "then", "then_frames", "first_cyclic",
+                           "gap_s")] == [62, "03.00=1", 1, "01", 0.1], c
+    assert m["stops"][0]["runs"] == [
+        ["CHARGER/0", 1], ["03.00=1", 9], ["03.05=1", 1], ["03.06=2", 1],
+        ["03.07=0", 1], ["STAND_BY/0", 1], ["03.01=1", 4], ["03.01=3", 10],
+        ["03.01=1", 6]], m["stops"]
+    assert vcu.next_frame(50.0) is None
+    m = runs(VC.VCU(Clock(), evap=True, start_soc=83.0), 20.0,
+             [on, (10.0, 15, 11, 0)], soc=83.0)
+    assert [(c["command"], c["frames"]) for c in m["commands"]] == [
+        ("CHARGER/1", 62), ("LOW_POWER/1", 62)], m["commands"]
+    x = m["stops"][0]
+    assert x["runs"] == [
+        ["LOW_POWER/0", 1], ["03.00=0", 1], ["03.05=0", 1], ["03.06=0", 1],
+        ["03.07=0", 1], ["STAND_BY/0", 5], ["03.01=1", 20]], x
+    assert x["resend"] == 18 and x["standby_s"] == 0.25, x
+    vcu = VC.VCU(Clock())
+    vcu.no_standby = True
+    last = vcu_run(vcu, 20.0, charger=[on, (10.0, 15, 3, 1)])[-1]
+    assert last[0] == 20.0 and P.page_key(last[2]) in P.CYCLIC_ROTATION, last
+    vcu = VC.VCU(Clock())
+    vcu.restart_on_replug = True
+    m = runs(vcu, 20.0, [on, (5.0, 15, 11, 0), (9.0, 11, 0, 1)])
+    assert [c["t"] for c in m["commands"]] == [0.0, 11.0], m["commands"]
+    assert [c["first_cyclic"] for c in m["commands"]] == ["01", "01"], m
 
 
 def test_model_b1():
@@ -1198,12 +1369,13 @@ def test_mutations_runner():
 
 TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_hold_dither, test_charger_retries, test_ceiling_starts,
+         test_page_runs, test_page_summary,
          test_pins_refuse,
          test_pins_canlogs, test_diff,
          test_summary, test_records, test_established, test_judge_b1, test_judge_b2a,
          test_judge_b2b, test_judge_b3, test_judge_ac, test_judge_fh, test_judge_cp,
-         test_judge_hv, test_holds_for_a_harness, test_no_b4_check, test_report_exit,
-         test_loop, test_model_b1, test_model_b2a, test_model_b2a_extended,
+         test_judge_hv, test_judge_pg, test_holds_for_a_harness, test_no_b4_check, test_report_exit,
+         test_loop, test_model_pages, test_model_b1, test_model_b2a, test_model_b2a_extended,
          test_model_b2b, test_model_b3, test_model_ac, test_model_load_steps,
          test_mutations_runner]
 
@@ -1276,10 +1448,14 @@ MUTANTS = [
     (_sf("ac_evap"), test_ceiling_starts),
     (_sf("ac_soc"), test_ceiling_starts),
     (_sf("ac_from_start"), test_ceiling_starts),
+    (_sf("pg_resend"), test_page_runs),
+    (_sf("pg_flow_drop"), test_page_runs),
+    (_ref("one_return"), test_page_summary),
 ] + [
     (_ck(r), {"b1": test_judge_b1, "b2a": test_judge_b2a, "b2b": test_judge_b2b,
               "b3": test_judge_b3, "ac": test_judge_ac,
               "fh": test_judge_fh, "cp": test_judge_cp, "hv": test_judge_hv,
+              "pg": test_judge_pg,
               "premise": test_judge_b1}[r.split("_")[0]])
     for r in sorted(_CK_RULES)
 ] + [
@@ -1287,6 +1463,10 @@ MUTANTS = [
     (_lp("charger_to_vcu"), test_loop),
     (_lp("delivered"), test_loop),
     (_const("vcu.vcu", "TRANSIENT_DELAY_S", 5.0), test_model_b1),
+    (_const("vcu.vcu", "BURST_FRAMES", 20), test_model_pages),
+    (_const("vcu.vcu", "HOLD_RESEND_S", 0.0), test_model_pages),
+    (_const("vcu.vcu", "END_PLUG_IN", ((1, 20),)), test_model_pages),
+    (_const("vcu.vcu", "STANDBY_FRAMES", {1: 1, 3: 1}), test_model_pages),
     (_const("bms.bms", "WAKE_SOC_S", 0.0), test_model_b2a),
     (_const("bms.bms", "STALE_WAKE_DEFAULT", False), test_model_b2a),
     (_const("fidelity.loop", "SIM_DEFAULTS", ()), test_model_b2a),

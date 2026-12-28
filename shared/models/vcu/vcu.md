@@ -8,9 +8,29 @@ charger, calls the cutoff, and reacts when the charger stops.
 
 ## What it models
 
-- **`0x18EFC000`** at 20 Hz: six pages in rotation, and a burst of 20 frames
-  of page 00 at each change of command. `../python/vtrux_models/wire.py` has
-  the page map. Every page but 00 is a hypothesis there.
+- **`0x18EFC000`**, one frame in every 50 ms slot. `../python/vtrux_models/wire.py`
+  has the page map. Every page but 00 is a hypothesis there. In a charge, six
+  pages go out in rotation. Each of the frames below takes the slot of one of
+  them.
+- **A new command with the flow bit on.** The rotation stops. Page 00 goes out
+  62 times and page 03.00 once. The rotation starts again at page 01. A newer
+  command cuts the burst short.
+- **A session's end.** These pages follow the flow drop, and then the VCU sends
+  nothing until the next session:
+
+  | | Handle pull in CHARGER mode | Charger's stop in CHARGER mode | Handle pull out of the hold |
+  |---|---|---|---|
+  | Low Power again, before the drop | none | none | 18 |
+  | 00, flow bit off | 1 | 1 | 1 |
+  | 03.00 | 9, B2 = 0 | 9, B2 = 1 | 1, B2 = 0 |
+  | 03.05 | 1, B2 = 0 | 1, B2 = 1 | 1, B2 = 0 |
+  | 03.06 | 1, B2 = 0 | 1, B2 = 2 | 1, B2 = 0 |
+  | 03.07, B2 = 0 | 1 | 1 | 1 |
+  | 00, STAND_BY | 1 | 1 | 5 |
+  | 03.01 | 20, B2 = 1 | 4 with B2 = 1, 10 with 3, 6 with 1 | 20, B2 = 1 |
+
+  In the model, B2 of 03.00 and 03.05 is the plug, as the charger's status last
+  said.
 - **The cutoff.** With `evap` set, it commands Low Power 1.2 s after the SoC
   reaches 80 %. Without it, it does so 2 s after `bcm_chg_max` falls to 3 A.
 - **The hold.** Low Power is a hold, not an end. The VCU never ends a session
@@ -69,7 +89,7 @@ The BMS model reads them.
 | `dwells` | from `reference.json` | B3's times at 0 and at 2.9 A |
 | `seed` | 7 | the seed of the noise and of the dwells |
 | `hold_max_s` | 0 (off) | ends a hold after this time. It limits a run and is not the truck |
-| `no_standby` | off | no STAND_BY is sent |
+| `no_standby` | off | no STAND_BY is sent, and the rotation goes on after the flow drop's pages |
 | `restart_on_replug` | off | a new session starts 2 s after the plug goes back in. The 2 s are not measured |
 | `recommand_charger()` | | a test stimulus: CHARGER during a hold. No truck has shown it |
 
@@ -79,22 +99,23 @@ The BMS model reads them.
 |---|---|
 | **The end of a full charge.** The model's setpoint follows `bcm_chg_max` down to the cutoff. The truck stops following it at about 12.5 A, follows the highest cell from about 3.43 V, and commands Low Power with that cell at 3.590 to 3.595 V. | The model enters the hold too early: the highest cell is at about 3.457 V. A 3.610 V limit then has about 150 mV of margin, where the truck has 10 to 15 mV. |
 | **A start above the ceiling, later than 45.5 s into the hold.** The one capture ends there, at a handle pull. That the model stays at 0 A in Low Power is an assumption. | Not known (spec 10, question 4). |
-| Before the CHARGER command with the flow bit on, the truck sent CHARGER with the flow bit off for 8.9 s at that start. The model starts with the flow bit on. | A product that acts on CHARGER with the flow bit off sees nothing. |
+| **A session's start.** Before the CHARGER command with the flow bit on, the truck sent CHARGER with the flow bit off for 166 to 178 frames (8.3 to 8.9 s), 03.05 and two pages 01. The charger reached state 12 in that time. The model starts at the CHARGER with the flow bit on. | A product that acts on CHARGER with the flow bit off sees nothing. |
 | The setpoint is a fixed 19 A while charging. The truck's is about 18.1 to 18.75 A at a 52 % pilot, 14.85 to 15.0 A at 49 % and 9.7 A at 26 %. | Too high, most of all on a small EVSE. The charger's own limit is lower, so the current does not change. |
 | Outside B3's hold, the setpoint has a random +/-0.25 A on it. | Its shape is not fitted. |
 | B1 is off by default. The truck made the transient at 14 of 46 starts. Its hold was 63.2 to 71.7 s, and once 116.4 s. | A scenario must ask for B1, and for the longer hold. |
-| **The length of a burst.** The six pages in rotation stop during a burst of page 00, in the model and on the truck. The model's burst is 20 frames. At a new command with the flow bit on, the truck's was 55 to 64 frames in all but two cases, which were 33 and 103. | The setpoint page is away for about 1 s. On the truck it was away for 2.9 to 3.5 s at a burst of 55 to 64 frames, and for 6.0 to 6.4 s where a start-up transient followed the CHARGER. |
-| After a burst, the truck's rotation starts again at page 01. The model's goes on from the page where it stopped. | The first setpoint after a burst can come up to 0.25 s late. |
-| At a stop, the truck sends the flow drop in 1 frame, and STAND_BY in 1, 5 or 15. At three handle pulls out of the hold it sent Low Power again just before the flow drop, for 14 or 18 frames. The model's bursts are 20 frames, and STAND_BY cuts the flow drop's short. | More frames of page 00 than the truck. |
-| Pages 03.00, 03.01 and 03.05 are not sent. | A product that reads them sees nothing. |
+| **The length of a burst is a count.** On the truck it follows the charger: it ended 1.2 to 2.0 s after the charger was back in state 12. It was 55 to 64 frames where the charger came back once, 33 where it never left 12, and 103 where it left twice. | A charger that is out of state 12 for longer than about 1.5 s gets the setpoint page sooner than on the truck. |
+| **A flow drop out of the hold with the plug in.** In the one capture of it (`full-charge-then-fail`) the charger's status showed state 15, source 7, 0.18 s after the drop. The VCU sent 03.00 for 116.6 s, until the plug came out, and only then STAND_BY, 15 times. The model commands STAND_BY after 0.25 s. That it sends B2 as at a stop in CHARGER mode is an assumption. | STAND_BY, and with it the BMS's EPO, comes too early. |
+| **The silence after a session's last page.** The captures show it for 0.07 to 3.2 s, and then they end. That the VCU stays silent until the next session is an assumption. | Not known. |
+| At one handle pull (`debuglog_M6`) the charger's plug flag went on and off after the flow drop, and the truck sent STAND_BY for 15.2 s before 03.01. The model sends it once. | The VCU goes silent too early at such a pull. |
 
 Sources: the end of a full charge and the setpoints are the tester's findings
 of 2026-10-20 (`interposer-firmware/vcu_taper_findings_20261020.md`, 17 real
 charges; `charger_model_proposal_20261020.md`). The user ruled on 2026-10-21
 that the simulator takes the new charger model after the port, and that the
 taper is settled then. The start-up transients are spec 7's. The bursts were
-measured on 2026-12-28 in the eleven pinned captures
-(`interposer-firmware/page00_burst_cadence.txt`).
+measured on 2026-12-28 in the pinned captures
+(`interposer-firmware/page00_burst_cadence.txt`), and the pages beside the
+charger's status in them and in five more (`vcu_page_runs.txt`, same folder).
 The 83 % start is spec 7's and
 `interposer-firmware/above_ceiling_start_timeline.txt`.
 
@@ -105,9 +126,10 @@ The 83 % start is spec 7's and
 | B1 | `partstruck`, `debuglog_M3`, `evaplogattempt2`, `full-charge-then-fail`, `megearevse2`, `rainychargedebug3`, `scottsvalley2-16a`, `chargingafterturning` | `pins.json`, `reference.json` |
 | B3 | `evap80`, `truk1log` | `pins.json`, `reference.json` |
 | AC | `chargeagain3` (`vtrux_partstruck_chargeagain3`), the one capture of such a start | `pins.json`, `reference.json` |
+| The pages (PG) | the eleven above, `extensioncable` (`vtruxextensioncabletest`) for the handle pull in CHARGER mode (`vtrux_newcharger` and `vtrux_newcharger_part2`, not pinned, show the same pages and counts), and `unplugging` (`vtruxunpluggingchargehandleendofcharge`) | `pins.json`, `reference.json` |
 | The reaction's delays | the corpus | spec 6, 7; `interposer-firmware/termination_ordering_raw.txt` |
 
-**Pins:** `pins.json` pins the eleven captures and `reference.json` by sha256.
+**Pins:** `pins.json` pins the thirteen captures and `reference.json` by sha256.
 The model reads its dwells from `reference.json`.
 
 ## Checks against real data

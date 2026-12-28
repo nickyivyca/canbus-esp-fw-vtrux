@@ -51,9 +51,9 @@ and none judges `0x649`.
 
 ## The move into shared/models/
 
-`../fidelity/move_check.py` compares it with the flag that
+Nothing changed: at `1abf0c1f` it was compared with the flag that
 charge-interposer/main 2571fc55 sent from its VCU class. See
-`../fidelity/README.md`, "Results".
+`../fidelity/README.md`, "The move".
 
 One order can differ. When a pass comes so late that several frames are due,
 the order of `0x649` against `0x18EFC000` within that pass can change. The
