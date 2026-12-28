@@ -44,13 +44,13 @@ MUTANTS = [
      "        if False:\n            return m.group(2)"),
     ("the new components are not checked by this file",
      "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS, \"shared/can_port\", \"shared/boards/wican_v3\",\n"
-     "              \"shared/wican\", \"shared/diag\", \"shared/web_ota\")",
-     "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS)"),
+     "              \"shared/wican\", \"shared/diag\", \"shared/web_ota\", MODELS)",
+     "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS, MODELS)"),
     # 2026-12-04: shared/web_ota (the web_ota move). The second is killed only where the
     # pinned tag has shared/web_ota (test_gi_core_pin's made-up project case).
     ("shared/web_ota is not checked by this file",
-     "              \"shared/wican\", \"shared/diag\", \"shared/web_ota\")",
-     "              \"shared/wican\", \"shared/diag\")"),
+     "              \"shared/wican\", \"shared/diag\", \"shared/web_ota\", MODELS)",
+     "              \"shared/wican\", \"shared/diag\", MODELS)"),
     ("shared/web_ota is not paired with the manifest",
      ", \"shared/web_ota\": \"vtrux/web_ota\"}", "}"),
     # 2026-12-04: shared/can_port (its pin entry on gen-inhibit/main 06fb3c7c)
@@ -72,15 +72,38 @@ MUTANTS = [
      "    try:"),
     ("entry's digest of shared/bench", "        digest = P.git_digest(checkout, head, component)",
      "        digest = P.git_digest(checkout, head, COMPONENT)"),
-    ("a foreign analysis module is kept", "        if got is None or not _same(got, folder):\n            raise Refused(\"%s is already",
-     "        if False:\n            raise Refused(\"%s is already"),
+    ("a foreign analysis module is kept",
+     "        if got is None or not _same(got, folder):\n            raise Refused(\"%s is already imported from %s,"
+     " not from the pinned %s\"\n                          % (name,",
+     "        if False:\n            raise Refused(\"%s is already imported from %s,"
+     " not from the pinned %s\"\n                          % (name,"),
     ("probe_analysis goes last on sys.path",
      "        sys.path.insert(0, folder)\n    return folder\n\n\ndef use_tools(",
      "        sys.path.append(folder)\n    return folder\n\n\ndef use_tools("),
     # 2026-12-03 (group (b) item 4): shared/tools for the harness
     ("shared/tools goes last on sys.path",
+     "        sys.path.insert(0, folder)\n    return folder\n\n\ndef use_models(",
+     "        sys.path.append(folder)\n    return folder\n\n\ndef use_models("),
+    # 2026-12-28 (item 2a): shared/models for the harness
+    ("shared/models/python goes last on sys.path",
      "        sys.path.insert(0, folder)\n    return folder\n\n\ndef entry(",
      "        sys.path.append(folder)\n    return folder\n\n\ndef entry("),
+    ("a foreign vtrux_models is kept",
+     "        if got is None or not _same(got, folder):\n            raise Refused(\"%s is already imported from %s,"
+     " not from the pinned %s\"\n                          % (MODELS_PACKAGE,",
+     "        if False:\n            raise Refused(\"%s is already imported from %s,"
+     " not from the pinned %s\"\n                          % (MODELS_PACKAGE,"),
+    ("use_models checks shared/bench", '    folder = os.path.join(check(start, MODELS)["folder"], MODELS_DIR)',
+     '    folder = os.path.join(check(start)["folder"], MODELS_DIR)'),
+    ("use_models puts shared/models itself on sys.path, not its python/",
+     '    folder = os.path.join(check(start, MODELS)["folder"], MODELS_DIR)',
+     '    folder = check(start, MODELS)["folder"]'),
+    ("a pinned shared/models without the package passes",
+     "    if not os.path.isfile(os.path.join(folder, MODELS_PACKAGE, \"__init__.py\")):\n",
+     "    if False:\n"),
+    ("shared/models is not a component this file checks",
+     '              "shared/wican", "shared/diag", "shared/web_ota", MODELS)',
+     '              "shared/wican", "shared/diag", "shared/web_ota")'),
     ("a foreign shared/tools package is kept",
      "        if got is None or not _same(got, folder):\n            raise Refused(\"shared/tools' package",
      "        if False:\n            raise Refused(\"shared/tools' package"),

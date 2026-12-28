@@ -10,9 +10,10 @@
  *
  * One process runs everything: the checks' can-fails on made-up results, the
  * can-fails on the scheduler, then every case at every decide time and
- * preemption. RESULT lines for the realistic cases and the can-fails, REPORT
- * lines for the unrealistic cases (gaps_judge.h). Exit 0 only when every
- * RESULT line is PASS.
+ * preemption. RESULT lines for the realistic cases' pass conditions and the
+ * can-fails; REPORT lines for the unrealistic cases, and for WIRE and WITHDRAWN
+ * of a realistic case with the added preemption (gaps_judge.h; Q123). Exit 0
+ * only when every RESULT line is PASS.
  *
  * THE WORKER, AS THIS FILE DRIVES THE SCHEDULER. The calls for each dequeued
  * command are the ones gi_sched.h gives the worker, in its order:
@@ -252,7 +253,7 @@ static void one(const tg_case_t *c, int64_t decide, int64_t preempt)
     {
         for (int i = 0; i < CK_N; i++)
         {
-            if (i == CK_NOSKIP && r.preempt != 0) continue;
+            if (!gj_pass_condition(i, &r)) continue;
             count((f & (1u << i)) ? "NOT-AS-SPECIFIED" : "PASS");
         }
     }
@@ -297,7 +298,7 @@ int main(void)
     }
 
     const int bad_made_up = gj_made_up_can_fails();
-    g_pass += 8 - bad_made_up;
+    g_pass += GJ_MADE_UP - bad_made_up;
     g_bad += bad_made_up;
 
     /* A decision longer than the 3.97 ms gap: its answer misses. */

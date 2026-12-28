@@ -9,7 +9,8 @@
  *
  * THE RUNS. <case>_d<decide>_p<preemption>, for each truck_gaps.h case, decide
  * time (1001, 1315, 1373, 1600 us) and preemption (0, 2390 us): RESULT lines
- * for a realistic case, REPORT lines for an unrealistic one (gaps_judge.h).
+ * for a realistic case's pass conditions, REPORT lines for an unrealistic case
+ * and for WIRE and WITHDRAWN with the preemption (gaps_judge.h; Q123).
  * And three can-fails on the worker, each a run where a check must fail:
  *   cf_noskip  short397 at decide 4000 us, no preemption: the answer to the
  *              command before the 3.97 ms gap cannot be on time (NOSKIP);
@@ -466,7 +467,7 @@ int main(int argc, char **argv)
                     {
                         for (int i = 0; i < CK_N; i++)
                         {
-                            if (i == CK_NOSKIP && r.preempt != 0) continue;
+                            if (!gj_pass_condition(i, &r)) continue;
                             count((f & (1u << i)) ? "NOT-AS-SPECIFIED" : "PASS");
                         }
                     }

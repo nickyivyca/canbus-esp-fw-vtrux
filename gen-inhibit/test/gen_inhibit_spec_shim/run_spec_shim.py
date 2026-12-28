@@ -19,8 +19,9 @@ spec 6.5 force-inhibit, its spec 12.4 row's host half (its header). Since 2026-1
 also boot_sha_test (boot_sha.txt): spec 11's boot_sha256 null rule (user, Q85; its header).
 Since 2026-12-28 also gaps_sched_test (gaps_sched.txt, gi_sched.c on the implementor's
 fake_buf.c, now in the identity's md5 list) and gaps_test (gaps.txt, host_env.GAPS_BUILD_ARGS):
-spec 12.4's row "The shortest truck gaps" (user, Q111d and Q114; their headers). Their REPORT
-lines, the row's unrealistic cases, are recorded in those files and not judged.
+spec 12.4's row "The shortest truck gaps" (user, Q111d, Q114 and Q123; their headers). Their
+REPORT lines are recorded in those files and not judged: the row's unrealistic cases, and in
+the realistic cases with the 2.39 ms preemption, whether an answer reached the wire late (Q123).
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437]                       (on madhouse-debian: the run that counts)

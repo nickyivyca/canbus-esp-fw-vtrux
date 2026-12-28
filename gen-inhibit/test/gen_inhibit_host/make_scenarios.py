@@ -2920,15 +2920,21 @@ E4 / spec 5, the transmit-ordering hazard. Truck load with the model on, run
 long enough for the 300 ms diag round-robin to put a page in the TX buffer just
 as an inhibit is queued behind it.
 
-EXPECT: tx_behind > 0 on the E4 line -- our own diag frame delaying our own
-inhibit, which is exactly what spec 5 describes and what `tx_queued_behind`
-counts on the device.
+EXPECT: tx_behind = 0 on the E4 line. Spec 5.1 item 4 queues a diag page
+only right after an inhibit frame completes, while inhibit frames are being
+transmitted, so no page is in the buffer when the next inhibit is queued; spec
+5.1 item 5 requires `tx_behind` = 0 while live. `tx_queued_behind` counts the
+hazard on the device.
 
-WHY IT MATTERS THAT THIS IS COUNTED AND NOT ABORTED: being behind is a timing
-hazard, not a failure. Whether it cost anything shows up as tx_ok not rising or
-as a trip-7 abort. A zero here would read as "hazard absent", which is the worst
-way for a measurement to fail -- and before E4 this harness hard-coded `behind`
-to false, so it read zero always.
+Corrected 2026-12-28 (tester): this header said "tx_behind > 0". That was the
+hazard before the spec 5.1 fix: the first golden (c9911ecd, 2026-09-26) read
+tx_behind=2, and since the fix (eafea97d, the same day) it reads tx_behind=0.
+The golden is the side that is right.
+
+WHY THE COUNT IS STILL WORTH SAMPLING: being behind is a timing hazard, not a
+failure. Whether it cost anything shows up as tx_ok not rising or as a trip-7
+abort. Before E4 this harness hard-coded `behind` to false, so it read zero
+always; with E4 it counted 2 before the fix.
 """, autokey=False, autobms=False)
 def s_load_diag_behind():
     # 20 ms diag, not the shipped 300 ms. At 300 ms a page lands inside one

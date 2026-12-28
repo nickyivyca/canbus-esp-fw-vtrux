@@ -43,6 +43,11 @@ WiCAN tree lookup and the components copy run inside the try whose finally remov
 SIGTERM raises SystemExit, so a killed run also goes through that finally. Until then
 both ran before the try, and a SIGTERM skipped the finally: a run left
 wican-scanscope-d471276-20261211T094029 behind.
+
+THE FOLDER GOES TOO WHEN IT IS EMPTY (2026-12-28). After the worktree is removed, the run
+removes scratch/gen-inhibit-scanscope/ itself if nothing is left in it; a folder that still
+holds another run's worktree is kept and printed. The record's "base_removed" says which.
+Until then a clean run left the empty folder behind (the gen-inhibit reviewer, 2026-12-28).
 """
 
 import argparse
@@ -168,6 +173,20 @@ def wican_tree(wt, commit, repo):
     return os.path.join(wt, "gen-inhibit", "firmware") if moved else wt
 
 
+def remove_base_if_empty(base):
+    """Remove scratch/gen-inhibit-scanscope/ if no run's worktree is left in it; True if it
+    is gone afterwards. A folder that is not empty holds another run's worktree, so it is
+    kept, and printed with the reason (AGENTS.md "Removing scratch")."""
+    try:
+        os.rmdir(base)
+    except FileNotFoundError:
+        return True
+    except OSError as e:
+        print("kept %s: %s" % (base, e.strerror))
+        return False
+    return True
+
+
 def _term(signum, frame):
     """SIGTERM ends the run through main()'s finally, so its worktree is removed."""
     raise SystemExit(128 + signum)
@@ -194,6 +213,7 @@ def main():
     r = git(["worktree", "add", "--detach", wt, c0], repo)
     if r.returncode != 0:
         print("FAIL: worktree add: %s" % r.stderr.strip())
+        remove_base_if_empty(base)
         return 2
     record = {"commit": c0, "tree": os.path.basename(wt), "project": None, "steps": [],
               "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
@@ -210,6 +230,7 @@ def main():
         if not a.keep:
             git(["worktree", "remove", "--force", wt], repo)
             record["removed"] = not os.path.exists(wt)
+            record["base_removed"] = remove_base_if_empty(base)
         with open(a.out, "w", encoding="utf-8") as fh:
             json.dump(record, fh, indent=1)
     print("%s  (%s)" % (record["verdict"], a.out))

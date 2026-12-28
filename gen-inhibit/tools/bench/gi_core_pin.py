@@ -105,6 +105,18 @@ firmware/shared_pins.json has its entry, its check is refused for that:
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/diag
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/can_port
     python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/web_ota
+
+SHARED/MODELS FOR THE HARNESS (the gen-inhibit reviewer's batch of 2026-12-28, item 2a;
+file map "Modeler", user 2026-12-28). The models of what gen-inhibit works with (the GENE
+MCU, the VCM) are shared code in shared/models/, taken at the pin file's "shared/models"
+entry, the tester's. It is checked as every other pin is, through the pinned shared/tools'
+check_component(); the firmware does not take it, so it pairs with no manifest dependency.
+use_models() then puts the checked shared/models/python/ first on sys.path, so the harness
+imports the package vtrux_models (and through it vtrux_models.gene, vtrux_models.vcm) from
+the pinned checkout and no copy. A vtrux_models imported earlier from anywhere else is
+refused.
+
+    python3.13 -B gen-inhibit/tools/bench/gi_core_pin.py check shared/models
 """
 import json
 import os
@@ -126,8 +138,11 @@ TOOLS = "shared/tools"
 PAIRED = {"shared/twai_port": "vtrux/twai_port", "shared/can_port": "vtrux/can_port",
           "shared/boards/wican_v3": "vtrux/wican_v3", "shared/wican": "vtrux/wican",
           "shared/diag": "vtrux/diag", "shared/web_ota": "vtrux/web_ota"}
+MODELS = "shared/models"
 COMPONENTS = (COMPONENT, "shared/twai_port", TOOLS, "shared/can_port", "shared/boards/wican_v3",
-              "shared/wican", "shared/diag", "shared/web_ota")
+              "shared/wican", "shared/diag", "shared/web_ota", MODELS)
+MODELS_DIR = "python"                            # under shared/models: the package's folder
+MODELS_PACKAGE = "vtrux_models"
 MANIFEST_REL = os.path.join("gen-inhibit", "firmware", "main", "idf_component.yml")
 PROBE_DIR = "probe_analysis"                     # under shared/twai_port
 PROBE_MODULES = ("txabort_analysis", "unacked_judge", "unacked_analysis")
@@ -444,6 +459,27 @@ def use_tools(start=None):
         if got is None or not _same(got, folder):
             raise Refused("shared/tools' package %s is already imported from %s, not from the "
                           "pinned %s" % (name, got or "(no file)", folder))
+    if not sys.path or not _same(sys.path[0], folder):
+        sys.path[:] = [p for p in sys.path if not (p and _same(p, folder))]
+        sys.path.insert(0, folder)
+    return folder
+
+
+def use_models(start=None):
+    """The checked shared/models/python/ folder, first on sys.path, for the harness's use of
+    the pinned models (vtrux_models; the gen-inhibit reviewer's batch of 2026-12-28, item
+    2a). Refused if the "shared/models" checks fail, if the folder is missing at the pinned
+    tag, or if vtrux_models was imported earlier from anywhere else."""
+    folder = os.path.join(check(start, MODELS)["folder"], MODELS_DIR)
+    if not os.path.isfile(os.path.join(folder, MODELS_PACKAGE, "__init__.py")):
+        raise Refused("the pinned shared/models has no %s/%s/ package" % (MODELS_DIR, MODELS_PACKAGE))
+    m = sys.modules.get(MODELS_PACKAGE)
+    if m is not None:
+        f = getattr(m, "__file__", None)
+        got = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None
+        if got is None or not _same(got, folder):
+            raise Refused("%s is already imported from %s, not from the pinned %s"
+                          % (MODELS_PACKAGE, got or "(no file)", folder))
     if not sys.path or not _same(sys.path[0], folder):
         sys.path[:] = [p for p in sys.path if not (p and _same(p, folder))]
         sys.path.insert(0, folder)

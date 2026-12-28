@@ -15390,6 +15390,55 @@ corrected shortest gap of 3.97 ms (Q111a). The gen-inhibit reviewer's batch of 2
   `run_tests_a546c611.txt`). The spec shim's other tests all PASS in the same run; its verdict
   "FAIL: 18 RESULT line(s) not PASS" is the 8 sched and 10 shim lines above.
 
+**The shortest truck gaps by the corrected row, host halves, on `2a893409` -- tester, 2026-12-28,
+madhouse-debian, gcc 14.2.0. Result: PASS. 16 of 16 realistic runs in the sched half and 16 of 16
+in the shim half. Every can-fail PASS.**
+Spec 12.4 row "The shortest truck gaps" as corrected (user, Q123, 2026-12-28), on
+`gen-inhibit/main` `2a893409`. In each realistic case the row now requires that every missed answer
+is counted as a skip, whether it was withdrawn or reached the wire late; that trip 7 does not latch;
+and, with no added preemption, no skip and no inhibit frame on the wire after the VCM's next
+`0x051`. The entry above judged the row's earlier text.
+- **Code.** `gen-inhibit/main` `2a893409`, run on tester commit `e8241656`; both have `firmware/main`
+  tree `5bde8d95`. It differs from the code of the entry above (`ceac11d7`, code hash
+  `02e81b8c...`) in comments only: the four changed files are identical with the comments
+  taken out by gcc's preprocessor, the line layout included. Its code hash was not measured here.
+  The shared tag is `2026.12.08.2`, checked unmodified by the run.
+- **Harness.** `run_spec_shim.py --local --base 2a893409`: the two tests, the cases and the settings
+  of the entry above. Only the judge changed (`gaps_judge.h`, `9866d3c6`):
+  - Pass conditions in every realistic run: COUNTED and NOTRIP. With no added preemption also WIRE,
+    WITHDRAWN and NOSKIP. With the 2.39 ms preemption, WIRE and WITHDRAWN are information (`REPORT`
+    lines).
+  - COUNTED also fails on an inhibit frame the harness cannot place. Before, only WIRE did.
+  - WIRE's reading is unchanged: an answer that completes at or after the moment the VCM's next
+    `0x051` completes is late, both frames 276 us long (confirmed by the gen-inhibit reviewer,
+    2026-12-28).
+  - Can-fails, all PASS: 10 made-up results, each failing exactly the checks it must, with exactly
+    the named ones among them pass conditions. A late answer that was counted fails no pass condition
+    with the preemption, and fails WIRE, WITHDRAWN and NOSKIP without it. A late answer that nothing
+    counted fails COUNTED with the preemption. And the 3 live ones per half of the entry above.
+- **Results.** RESULT lines: sched half 69 PASS (56 on the realistic runs, 13 can-fails), shim half 59
+  PASS (56 and 3); no other verdict. Each run's `NOTE` lines (commands, answers judged, misses,
+  skips, `late_on_wire`, `skip_window`, trip) are the same as in the entry above.
+  - With no added preemption: no miss, no skip and no late answer, at each `decide` time.
+  - With 2.39 ms: every miss is counted, and no trip latches; `skip_window` reaches 2 at most
+    (`dec13` at 1600 us).
+- **Information: answers that reached the wire late with the 2.39 ms preemption.** None at `decide`
+  1001 us, and none in `dec13` at 1315 us. A time is the first late answer's completion after its
+  command.
+
+| Case | `decide` (us) | sched half | shim half | The next command at |
+|---|---|---|---|---|
+| `short397` | 1315 | 1 late, +3982 us | 1 late, +3999 us | +3970 us |
+| `short397` | 1373 | 1 late, +4040 us | 1 late, +4059 us | +3970 us |
+| `short397` | 1600 | none late; 1 miss withdrawn | 1 late, +4278 us | +3970 us |
+| `dec13` | 1373 | 2 late, +4040 us | 2 late, +4059 us | +4006 us |
+| `dec13` | 1600 | 3 late, +4267 us | 3 late, +4279 us | +4006 us (sched), +4008 us (shim) |
+
+- **Unrealistic cases:** every `REPORT` line's "holds" or "fails" is the same as in the entry above.
+- **Run files.** `runs/gaps_host_2a893409/`: `specshim/` (`summary.txt`, `gaps_sched.txt`, `gaps.txt`
+  and the other spec shim tests' outputs) and `run_spec_shim.console.txt`. The run's verdict is
+  PASS: 592 RESULT lines, all PASS.
+
 ## 13 Known not to be implemented
 
 
