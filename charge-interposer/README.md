@@ -12,6 +12,15 @@ charge-interposer reviewer, who decides ownership when it is unclear and
 records it here (the repo's `AGENTS.md`, "Who owns what"). Paths starting
 `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
 
+**The modeler** (AGENTS.md, "Who owns what", from 2026-12-28) owns the
+models of what the interposer works with: the pack, the VCU, the BMS and the
+charger, and their checks against real data. Models are shared code in
+`shared/models/`. The rows below marked Modeler move there, one model per
+folder, at the modeler's first batch. Until then the modeler does not edit
+them on this branch. When the harness takes the pinned models, the tester
+removes the moved code from here, and `vehicle_sim.py` and `charger_sim.py`
+keep only their bus I/O (reviewer, 2026-12-28).
+
 ## Spec and paperwork, in reverse-it
 
 | File | What | Owner |
@@ -47,10 +56,10 @@ records it here (the repo's `AGENTS.md`, "Who owns what"). Paths starting
 | `coredump_config_check.py` | After a dev build of every variant: spec 9's core-dump settings in the committed `sdkconfig` and in each variant's generated configuration, and `boot_partitions.c`'s init function in each link map, with `--can-fail`. The implementor's check of its own build; not evidence (reviewer, 2026-11-18) | Implementor |
 | `host_unit/` | Unit tests of the core's internals, with its `README.md` (moved from `firmware/test/` at port step 2a) | Implementor |
 | `.gitattributes`, `.gitignore` | Line endings and ignores for the folder | Implementor |
-| `SIMULATOR.md` | The simulation bench write-up | Implementor |
+| `SIMULATOR.md` | The simulation bench write-up: the simulators' models and their fidelity gaps. Its scenario and quick-start parts become pointers to the tester's docs (reviewer, 2026-12-28) | Modeler |
 | `requirements.txt` | Python dependencies of the sims and the harness | Tester |
 | `protocol.py` | The `0x18EFC000` page map and DBC-backed encode/decode for the BMS and charger frames | Tester |
-| `pack.py` | 116-cell LFP pack model, fitted to three real captures | Tester |
+| `pack.py` | 116-cell LFP pack model, fitted to three real captures | Modeler |
 | `bus.py` | Transport factory (virtual `udp_multicast`, or a real dongle opened by the bench role `--channel` names, through `adapter_roles.py`, from 2026-11-18), `EchoSuppressor` and the segment-isolation guard; on canchg (gs_usb, libusb) `drop_echoes` retires every queued echo in one read, and `drain=True` hands a send-only caller's bus to the layer's drain (from 2026-11-19: gs_usb stops taking sends after 257 unread echoes) | Tester |
 | `paths.py` | Resolves the data outside this repo from `REVERSE_IT_DIR`, refusing when it is unset; gives `code_dir()` (refuses an `INTERPOSER_CODE` naming another tree), the pinned canre, and `import_canbench()` (the pinned canbench, through `CAN_TOOLS_DIR` and `can_tools_pin.py`; nothing on `sys.path`) | Tester |
 | `paths_test.py` | Offline test for `paths.py`, with a `--can-fail` mode | Tester |
@@ -66,14 +75,14 @@ records it here (the repo's `AGENTS.md`, "Who owns what"). Paths starting
 | `serial_open.py`, `serial_open_test.py` | Opening the X2's USB serial port with DTR and RTS low without resetting it, in each system's order (`open_quiet`), and its test, with `--can-fail` (port step 3's adapter characterisation, 2026-11-11) | Tester |
 | `scratch_dir.py`, `scratch_dir_test.py` | The harness's throwaway run folders, `scratch/cih/<tool>/<pid>-<random>/`, each with an owner file, pruned when finished and removed, read-only files and long paths included (AGENTS.md, "Removing scratch"); on Windows only, a length guard refusing, before anything is made, a run folder whose path plus its fixtures' git depth passes 240 (git for Windows' limit; none on Linux, reviewer 2026-11-12); the run folder put first in `GIT_CEILING_DIRECTORIES` for what runs under it, so git in a fixture whose own repo is missing gets "not a git repository" rather than an enclosing one; its `sweep` reports old folders (the old `charge-interposer-harness/` name included) before any `--apply`, which never takes a live run's folder and runs alongside other work, on Linux only in `build.slice` (reviewer, 2026-11-12); and its test (reviewer, 2026-11-05) | Tester |
 | `scratch_dir_check.py` | Runs each harness entry point that makes run folders with a read-only git tree planted in them, and with the read-only handler taken out, and checks nothing is left or the leftover is reported, judged after the process exits; `--self-check` proves it on removal in a `finally`, at exit, and none | Tester |
-| `vehicle_sim.py` | VCU, A123 BMS and the VCM's evap flag (0x649), as a model or a capture replay; `--mode replay` on canchg opens with the layer's drain (2026-11-19); the spec 12 "9.1" models, each behind a switch: B1 the start-up transient (`--startup-transient`, `--transient-hold-s`; off by default, on only in the scenarios that ask for it), B2a the stale wake SoC (`--stale-wake-soc`, `--stale-wake-soc-s`), B2b the BMS reset after a handle pull (`--bms-reset-on-pull`), B3 the hold ramp and dither (`--hold-dither`); B2a, B2b and B3 on by default (user and reviewer, 2026-12-08) | Tester |
-| `charger_sim.py` | Bel Fuse charger/inverter, with fault injection | Tester |
-| `sim_fidelity.py` | Spec 12 "9.1": one measure per simulator-fidelity behaviour (B1 start-up transient, B2a stale wake SoC, B2b BMS reset after a handle pull, B3 hold ramp and dither; B4 charger retry kept as recorded data only), on decoded frames, for captures and simulators alike | Tester |
-| `sim_fidelity_ref.py`, `sim_fidelity_ref.json` | The extractor of 9.1's reference figures from the pinned captures (`capture_pins.FIDELITY_PINS`), refusing an unpinned or changed raw, and its output, figures only, pinned; `--check` re-extracts and compares (check fid-reference) | Tester |
-| `sim_fidelity_loop.py` | Spec 12 "9.1": the simulators' VCU, BMS and charger stepped in closed loop on a virtual clock, the core bypassed, with the models switched by name (MODELS; SIM_DEFAULTS B2a, B2b, B3 as in the sims) | Tester |
-| `sim_fidelity_check.py` | Spec 12 "9.1": the m-fidelity checks fid-startup-transient, fid-stale-soc, fid-bms-reset and fid-hold-dither: one closed-loop scenario each, measured with `sim_fidelity.py`, judged against bands from the pinned reference (B1's from spec 3) | Tester |
-| `sim_fidelity_mutations.py` | Spec 12 "9.1": the simulator mutants, each of which must FAIL its m-fidelity check, with a control per check | Tester |
-| `sim_fidelity_test.py` | Tests for the measures, the extractor, the loop, the models and the judges, with `--can-fail` | Tester |
+| `vehicle_sim.py` | VCU, A123 BMS and the VCM's evap flag (0x649), as a model or a capture replay; `--mode replay` on canchg opens with the layer's drain (2026-11-19); the spec 12 "9.1" models, each behind a switch: B1 the start-up transient (`--startup-transient`, `--transient-hold-s`; off by default, on only in the scenarios that ask for it), B2a the stale wake SoC (`--stale-wake-soc`, `--stale-wake-soc-s`), B2b the BMS reset after a handle pull (`--bms-reset-on-pull`), B3 the hold ramp and dither (`--hold-dither`); B2a, B2b and B3 on by default (user and reviewer, 2026-12-08) | The VCU, BMS and evap-flag models: Modeler. The process, its bus I/O and its command line: Tester |
+| `charger_sim.py` | Bel Fuse charger/inverter, with fault injection | The charger model: Modeler. The process, its bus I/O and its command line: Tester |
+| `sim_fidelity.py` | Spec 12 "9.1": one measure per simulator-fidelity behaviour (B1 start-up transient, B2a stale wake SoC, B2b BMS reset after a handle pull, B3 hold ramp and dither; B4 charger retry kept as recorded data only), on decoded frames, for captures and simulators alike | Modeler |
+| `sim_fidelity_ref.py`, `sim_fidelity_ref.json` | The extractor of 9.1's reference figures from the pinned captures (`capture_pins.FIDELITY_PINS`), refusing an unpinned or changed raw, and its output, figures only, pinned; `--check` re-extracts and compares (check fid-reference) | Modeler |
+| `sim_fidelity_loop.py` | Spec 12 "9.1": the simulators' VCU, BMS and charger stepped in closed loop on a virtual clock, the core bypassed, with the models switched by name (MODELS; SIM_DEFAULTS B2a, B2b, B3 as in the sims) | Modeler |
+| `sim_fidelity_check.py` | Spec 12 "9.1": the m-fidelity checks fid-startup-transient, fid-stale-soc, fid-bms-reset and fid-hold-dither: one closed-loop scenario each, measured with `sim_fidelity.py`, judged against bands from the pinned reference (B1's from spec 3) | Modeler |
+| `sim_fidelity_mutations.py` | Spec 12 "9.1": the simulator mutants, each of which must FAIL its m-fidelity check, with a control per check | Modeler |
+| `sim_fidelity_test.py` | Tests for the measures, the extractor, the loop, the models and the judges, with `--can-fail` | Modeler |
 | `interposer_sim.py` | The board as a process: I/O only; the logic is `machine.py`. On a gs_usb charger bus it reads the charger port after at most 128 frames sent to it (`drain_ports`, 2026-11-19) | Tester |
 | `replay.py` | Replays real captures, offline into the core or onto a live segment | Tester |
 | `sims_test.py` | Offline test for the simulators' pure parts (including `drain_ports`' read spacing and `drain_for`), with can-fail tests | Tester |
