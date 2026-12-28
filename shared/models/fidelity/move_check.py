@@ -463,7 +463,7 @@ MUTANTS = [
     ("silence", "silent", _method(
         "charger.charger", "Charger", "_on_emit",
         lambda f: lambda self, t: (setattr(self, "silent", False), f(self, t)))),
-    ("a log line", "charger-fault", _method(
+    ("a log line", "replug", _method(
         "vcu.vcu", "VCU", "_drop_flow",
         lambda f: lambda self, t, mode, why: f(self, t, mode, why + "."))),
 ]
