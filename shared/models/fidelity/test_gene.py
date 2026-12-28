@@ -157,6 +157,53 @@ def t_give_up():
     return len(begins(f)) == 2 and v.failed_starts == 101
 
 
+def counts(answer, seconds, **kw):
+    """[(t, 0x5A0 data)] of the VCM, and its [(t, 0x051 data)]"""
+    c = Clock()
+    v = VCM(c, gen_command=GenCommand(**dict(dict(start_at=1.0), **kw)))
+    g, out, own = Gene(c), [], []
+    while c.now() < seconds:
+        c.advance(0.01)
+        v.step()
+        v.emit()
+        for f in v.ports["pt"].drain():
+            if f.arb_id == 0x5A0:
+                out.append((f.t, f.data))
+            if f.arb_id == 0x051:
+                own.append((f.t, f.data))
+                g.ports["pt"].deliver(f)
+                if answer:
+                    g.ports["pt"].deliver(Frame(f.t + 0.0004, 0x051, cmd(0, f.data[5] + 1, 0x08)))
+        g.step()
+        g.emit()
+        for f in g.ports["pt"].drain():
+            v.ports["pt"].deliver(f)
+    return out, own
+
+
+def t_count_failed():
+    """0x5A0 is DLC 8 at 10 Hz, and its B5 goes up by one within 0.1 s after B0
+    of 0x051 goes back to 0x08."""
+    x, own = counts(True, 26.0, failed_starts=88)
+    gaps = [b[0] - a[0] for a, b in zip(x, x[1:])]
+    ups = [(b[0], b[1][5]) for a, b in zip(x, x[1:]) if b[1][5] != a[1][5]]
+    back = begins(own, 0x08)
+    return (all(len(d) == 8 for _t, d in x) and max(gaps) < 0.1001 and min(gaps) > 0.0999
+            and x[0][1][5] == 88 and [n for _t, n in ups] == [89, 90, 91]
+            and all(0 <= t - b < 0.101 for (t, _n), b in zip(ups, back)))
+
+
+def t_count_caught():
+    """A start that catches leaves B5 as it was, and so does the stop."""
+    x, _own = counts(False, 12.0, failed_starts=7, stop_at=9.0)
+    seq = []
+    for _t, d in x:
+        if tuple(d[:3]) not in seq[-1:]:
+            seq.append(tuple(d[:3]))
+    return {d[5] for _t, d in x} == {7} and seq == [
+        (2, 0, 0), (2, 0, 1), (6, 0, 2), (6, 0, 3), (6, 0, 5), (0, 0, 4), (0, 0, 0)]
+
+
 def t_no_speed():
     """With no 0x054 on the bus, a start fails."""
     f, _s, v = drive(8.0, gene=False)
@@ -308,6 +355,18 @@ def _any(self, port, frame):
     self.accepted += 1
 
 
+def _count_low(self, t, _frame=GenCommand.count_frame):
+    d = bytearray(_frame(self, t))
+    d[5] = min(d[5], 89)
+    return bytes(d)
+
+
+def _count_all(self, t, _advance=GenCommand._advance):
+    was = self.stage
+    _advance(self, t)
+    self.failed_starts += self.stage == "run" != was
+
+
 def _mode_of_engine(self):
     return G.MODE_ON if self.rpm >= 0 else G.MODE_OFF
 
@@ -319,6 +378,11 @@ MUTANTS = [
     ("328 counts starts the engine", _attr(G, "CRANK_TORQUE", 150), "t_catch"),
     ("no catch", _attr(GenCommand, "hear", lambda self, data: None), "t_catch"),
     ("a retry at once", _attr(GC, "WAIT_S", 0.1), "t_retry"),
+    ("the count not sent", _attr(GenCommand, "count_frame", lambda self, t: bytes(8)), "t_count_failed"),
+    ("0x5A0 at 5 Hz", _attr(GC, "COUNT_EVERY", 20), "t_count_failed"),
+    ("a count that stops at 89", _attr(GenCommand, "count_frame", _count_low), "t_count_failed"),
+    ("B2 not moved by the load", _attr(GC, "LOADED", 3), "t_count_caught"),
+    ("a caught start counted", _attr(GenCommand, "_advance", _count_all), "t_count_caught"),
     ("no give-up", _attr(GC, "GIVE_UP", 10 ** 6), "t_give_up"),
     ("a start is taken as caught", _attr(GC, "CAUGHT_RPM", -1), "t_no_speed"),
     ("stop_at not looked at", _attr(GenCommand, "_wanted", lambda self, t: t > 1.0), "t_stop"),

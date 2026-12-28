@@ -1,7 +1,7 @@
 """The VCM's generator command, 0x051 VCM_GenControl_0051: it cranks the
 engine through the generator inverter, sees on 0x054 whether the engine
-caught, and loads the generator or tries again. And the two status frames that
-go with it, 0x644 and 0x617.
+caught, and loads the generator or tries again. And the status frames that go
+with it: 0x644, 0x617, and 0x5A0 with the count of the starts that failed.
 
 One request, as the truck sends it (vcm.md, "The request"):
 
@@ -15,6 +15,7 @@ raw value less 0x8000, as the DBC has them.
 from bisect import bisect_right
 
 GEN_CMD_ID, STATUS_ID, FAULT_ID, SPEED_ID = 0x051, 0x644, 0x617, 0x054
+COUNT_ID = 0x5A0
 SPEED_ZERO = 0x7FFF              # 0x054 GENE_RotSpd, epri-pt-bus.dbc
 PERIOD_S = 0.010
 MIN_GAP_S = 0.00397              # the truck's shortest gap (gen-inhibit spec 5)
@@ -50,6 +51,7 @@ STATE_OFF, STATE_ON = 0x08, 0x0B
 CRANKING, NOT_CRANKING = 0x90, 0xF0     # 0x644 B6
 NO_FAULT = 0xC8                         # 0x617 B7
 FAULT_EVERY = 10                        # 0x617: with every 10th 0x051
+COUNT_EVERY = 10                        # and 0x5A0
 
 # stage: (B0, speed reference, 0x644 B6)
 STAGES = {
@@ -64,6 +66,22 @@ STAGES = {
     "run": (STATE_ON, 999, NOT_CRANKING),
     "stop": (STATE_ON, 99, NOT_CRANKING),
 }
+
+# stage: 0x5A0 B0, B1, B2, as the truck sends them. What they mean is not
+# settled. B5 is the count of failed starts
+COUNT_BYTES = {
+    "idle": (0x02, 0, 0),
+    "s1": (0x02, 0, 1),
+    "p1": (0x02, 0, 1),
+    "d1": (0x02, 0, 1),
+    "p2": (0x02, 0, 1),
+    "d2": (0x06, 0, 2),
+    "held": (0x02, 1, 4),
+    "back": (0x02, 0, 0),
+    "run": (0x06, 0, 3),
+    "stop": (0x00, 0, 4),
+}
+LOADED = 5                              # B2 in `run`, from LOAD_AFTER_S
 
 
 def le16(v):
@@ -189,6 +207,15 @@ class GenCommand(object):
                 "p2": self.peak, "d2": self.d2_cmd, "back": BACK_CMD,
                 "stop": STOP_CMD}.get(s, 0)
 
+    def count_frame(self, t):
+        """0x5A0 at this slot."""
+        b0, b1, b2 = COUNT_BYTES[self.stage]
+        if self.stage == "run" and t - self.stage_t >= LOAD_AFTER_S:
+            b2 = LOADED
+        if self.stage == "idle" and self.stop_at is not None and t - self.t0 >= self.stop_at:
+            b0 = 0x00
+        return bytes((b0, b1, b2, 0x00, 0x03, min(self.failed_starts, 255), 0, 0))
+
     def due(self, t):
         """[(id, data)] to send: nothing while no slot is due."""
         if t < self.next_t:
@@ -208,5 +235,7 @@ class GenCommand(object):
         out = [(GEN_CMD_ID, data), (STATUS_ID, bytes(6) + bytes((status, 0)))]
         if self._k % FAULT_EVERY == 0:
             out.append((FAULT_ID, bytes(6) + bytes((0x50, NO_FAULT))))
+        if self._k % COUNT_EVERY == 0:
+            out.append((COUNT_ID, self.count_frame(t)))
         self._k += 1
         return out

@@ -21,8 +21,8 @@ class VCM(Model):
     unresolved in charge mode); the counter stays 0. It sends from the
     moment it is made.
 
-    gen_command: a GenCommand, which sends 0x051, 0x644 and 0x617 and reads
-    the generator's speed, 0x054, or None (the default)."""
+    gen_command: a GenCommand, which sends 0x051, 0x644, 0x617 and 0x5A0 and
+    reads the generator's speed, 0x054, or None (the default)."""
 
     NAME = "vcm"
     PORTS = ("pt",)

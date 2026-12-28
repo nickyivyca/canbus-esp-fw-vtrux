@@ -7,6 +7,8 @@
   C3 request   the VCM model on the truck's own 0x054, one start request at a
                time, beside what the truck's VCM commanded: the outcome, every
                stage's torque and length, and the time to the next request
+  C8 count     0x5A0 in the same requests: how its B0 bit 2, B1, B2 and B5
+               change, and how long after the change of 0x051 that goes with it
   C4 latch     what follows a repeated counter
   C5 state     0x053 shows the B0 of 0x051 that is in force in the inverter;
                and which frames are gone with the inverter's fuse out. Every
@@ -20,16 +22,18 @@
     python3.13 -B shared/models/fidelity/gene_check.py [--can-fail] [--write]
 
 How close a model must be is a project's spec, and no spec has marks for these
-models yet. So C1 to C4 judge nothing: they print the model's figure beside
+models yet. So C1 to C4 and C8 judge nothing: they print the model's figure beside
 the captures' range, IN RANGE or OUTSIDE, or its difference from the truck's.
 The findings are about the truck, not about a model: C5's two, C3's, that the
-VCM asks no more after 101 failed starts, and C6's, that 0x054 reads 0x7FFF
-when the shaft is still. They HOLD or do NOT HOLD.
+VCM asks no more after 101 failed starts, C6's, that 0x054 reads 0x7FFF when
+the shaft is still, and C8's, that 0x5A0 B5 counts the failed starts. They HOLD
+or do NOT HOLD.
 
 --can-fail: a mutant is caught when one of its figures is further from the
 unchanged model's than the captures' own range is wide. In C3, when one of its
 figures is further from the truck's than the unchanged model's ever is, by more
-than two cycles or 8 counts. This shows that the measure sees the change. When
+than two cycles or 8 counts. In C8, when 0x5A0 changes otherwise than on the
+truck, or by more than two cycles sooner or later than the truck's ever does. This shows that the measure sees the change. When
 a spec has marks, judge the mutants by them. The findings get changed captures,
 and must then not hold.
 
@@ -410,12 +414,52 @@ FIGURES = tuple(n + u for u in ("_counts", "_s") for n in STAGES) + (
     "x644_off_after_s", "load_after_s", "load_counts")
 
 
-def model_request(speed, a, peak, seconds):
-    """The model's request at `a`, on the truck's 0x054."""
+def count_shape(x5a0, a, f):
+    """0x5A0 in the request that begins at `a` with the figures `f`: the values
+    each byte takes, from just before the request until 1 s after a catch, or
+    until B0 of 0x051 has gone back; and the time of a change after the change
+    of 0x051 that goes with it. None: not whole in the capture."""
+    end = a + f["torque_ends_s"]
+    if not f["caught"] and f["b0_off_after_s"] is None:
+        return None
+    off = None if f["caught"] else end + f["b0_off_after_s"]
+    w = [x for x in win(x5a0, a - 0.15, end + 1.0 if f["caught"] else off + 0.15)
+         if len(x[1]) == 8]
+    if not w or w[0][0] >= a:
+        return None
+    first = max(i for i, (t, _d) in enumerate(w) if t < a)
+    out, when = {}, {}
+    for name, get in COUNT_PARTS.items():
+        seq = []
+        for t, d in w[first:]:
+            if get(d) not in seq[-1:]:
+                seq.append(get(d))
+                when[name, len(seq)] = t
+        out[name] = seq
+    d2 = end - f["d2_s"]
+    marks = {"request": (("B2", 2), a), "d2": (("B2", 3), d2), "torque ends": (("B2", 4), end)}
+    if off is not None:
+        marks["count"] = ("B5", 2), off
+    out["late_s"] = {k: when[x] - t if x in when else None for k, (x, t) in marks.items()}
+    return out
+
+
+COUNT_PARTS = {"B0 bit 2": lambda d: d[0] >> 2 & 1, "B1": lambda d: d[1],
+               "B2": lambda d: d[2], "B5": lambda d: d[5]}
+
+
+def same_count(truck, model):
+    """0x5A0 takes the same values in the model as on the truck."""
+    return model is not None and all(truck[k] == model[k] for k in COUNT_PARTS)
+
+
+def model_request(speed, a, peak, seconds, failed=0):
+    """The model's request at `a`, on the truck's 0x054, after `failed` starts
+    that failed."""
     clock = Clock(-0.5)
-    v = VCM(clock, gen_command=GenCommand(start_at=0.5, peak=peak))
+    v = VCM(clock, gen_command=GenCommand(start_at=0.5, peak=peak, failed_starts=failed))
     speed = [(t - a, d) for t, d in win(speed, a - 0.6, a + seconds)]
-    got, k = {0x051: [], 0x644: []}, 0
+    got, k = {0x051: [], 0x644: [], 0x5A0: []}, 0
     while clock.now() < seconds:
         clock.advance(STEP)
         while k < len(speed) and speed[k][0] <= clock.now():
@@ -427,7 +471,10 @@ def model_request(speed, a, peak, seconds):
             if f.arb_id in got:
                 got[f.arb_id].append((f.t, f.data))
     first = next((t for t, d in got[0x051] if d[0] == 0x0B), None)
-    return request_shape(got[0x051], got[0x644], first) if first is not None else None
+    f = request_shape(got[0x051], got[0x644], first) if first is not None else None
+    if f is not None:
+        f["x5a0"] = count_shape(got[0x5A0], first, f)
+    return f
 
 
 def c3_requests(r, tag):
@@ -441,12 +488,14 @@ def c3_requests(r, tag):
         if truck is None or not win(r[0x054], a, a + 1):
             left_out += 1
             continue
+        truck["x5a0"] = count_shape(r[0x5A0], a, truck)
         what = "caught" if truck["caught"] else "failed" if kind == FREE else "blocked"
         secs = truck["torque_ends_s"] + 1.2 if truck["caught"] else 10.6
-        run = r[0x054], a, max(GC.LEVELS[0][0], min(GC.LEVELS[-1][0], truck["highest_counts"])), secs
+        run = r[0x054], a, max(GC.LEVELS[0][0], min(GC.LEVELS[-1][0], truck["highest_counts"])), secs, (
+            truck["x5a0"]["B5"][0] if truck["x5a0"] else 0)
         muts = {}
         if what != "blocked" or n % 12 == 0:
-            for m, change in VCM_MUTANTS.items():
+            for m, change in list(VCM_MUTANTS.items()) + list(COUNT_MUTANTS.items()):
                 undo = change()
                 try:
                     muts[m] = model_request(*run)
@@ -487,6 +536,9 @@ def analyse(name, cap, places):
     if "C3" in cap["for"]:
         out["c3"], out["c3_left_out"] = c3_requests(r, tag)
         out["give_up"] = give_up(r, tag)
+        x = [t for t, _ in r[0x5A0]]
+        out["x5a0_gap_ms"] = st.median(b - a for a, b in zip(x, x[1:])) * 1e3
+        out["x5a0_dlc"] = sorted({len(d) for _, d in r[0x5A0]})
     if "C6" in cap["for"]:
         out["c6"] = SP.measure(r[0x054], ecm)
         out["c6_mutants"] = {m: SP.measure(r[0x054], ecm, f) for m, f in SP.MUTANTS.items()}
@@ -593,6 +645,35 @@ VCM_MUTANTS = {
 }
 
 
+def _bytes(name, *new):
+    def do():
+        was = GC.COUNT_BYTES[name]
+        GC.COUNT_BYTES[name] = new
+        return lambda: GC.COUNT_BYTES.__setitem__(name, was)
+    return do
+
+
+def _count_at(stage):
+    """the count goes up as `stage` begins, and not as B0 goes back"""
+    def advance(self, t, _was=GC.GenCommand._advance):
+        n, before = self.failed_starts, self.stage
+        _was(self, t)
+        self.failed_starts = n + (self.stage == stage != before)
+    return _set(GC.GenCommand, "_advance", advance)
+
+
+COUNT_MUTANTS = {
+    "B5 stands still": _count_at(None),
+    "B5 up as the torque ends": _count_at("held"),
+    "B5 up at a catch too": _count_at("run"),
+    "B5 up as a request begins": _count_at("s1"),
+    "0x5A0 at 5 Hz": _set(GC, "COUNT_EVERY", 20),
+    "B0 bit 2 from the request": _bytes("s1", 0x06, 0, 1),
+    "B1 always 0": _bytes("held", 0x02, 0, 4),
+    "B2 stays 2 after a failure": _bytes("held", 0x02, 1, 2),
+}
+
+
 # --------------------------------------------------------------------------
 # the report
 # --------------------------------------------------------------------------
@@ -668,6 +749,10 @@ def measured(res):
     vcm = {"C3": {k: dict({f: rng([t[f] for w, t, _m, _x in c3 if w == k]) for f in FIGURES},
                           requests=sum(w == k for w, *_ in c3)) for k in OUTCOMES},
            "C3 give-up": gave,
+           "C8": dict({k: count_figures([t["x5a0"] for w, t, _m, _x in c3 if w == k])
+                       for k in OUTCOMES},
+                      x5a0_gap_ms=rng([r.get("x5a0_gap_ms") for r in res]),
+                      x5a0_dlc=sorted({n for r in res for n in r.get("x5a0_dlc", ())})),
            "C3 left out": sum(r.get("c3_left_out", 0) for r in res)}
     return {"gene": gene, "vcm": vcm}
 
@@ -770,6 +855,68 @@ def report_c3(res, ref, rep):
                      ("a give-up at 100", dict(highest_count_at_a_request=99)),
                      ("the capture ends at once", dict(quiet_s=5))):
         rep.mutant("C3 " + what, not finding_give_up([dict(gave[0], **kw)] + gave[1:]))
+    return holds
+
+
+LATE = ("request", "d2", "torque ends", "count")
+
+
+def count_figures(shapes):
+    """0x5A0 in requests of one outcome."""
+    got = [x for x in shapes if x]
+    return {"requests": len(got), "not_whole": len(shapes) - len(got),
+            "values": {k: sorted({"-".join(map(str, x[k])) for x in got}) for k in COUNT_PARTS
+                       if k != "B5"},
+            "count_up_by": sorted({x["B5"][-1] - x["B5"][0] for x in got}),
+            "late_s": {k: rng([x["late_s"].get(k) for x in got]) for k in LATE}}
+
+
+def finding_count(c3):
+    """B5 goes up by one in each request that failed, blocked or not, within
+    0.2 s after B0 of 0x051 goes back to 0x08, and in no request that caught."""
+    got = [(w, t["x5a0"]) for w, t in c3 if t["x5a0"]]
+    return {w for w, _x in got} == set(OUTCOMES) and all(
+        len(x["B5"]) == 1 if w == "caught" else
+        x["B5"][1:] == [x["B5"][0] + 1] and 0 <= x["late_s"]["count"] < 0.2 for w, x in got)
+
+
+def report_c8(res, ref, rep):
+    c3 = [c for r in res for c in r.get("c3", ())]
+    truck, worst = ref["C8"], {}
+    print("\nC8 the count of failed starts: 0x5A0 in the same requests")
+    print("  a frame each %s ms (the model: %d)" % (
+        show(truck["x5a0_gap_ms"]), round(GC.COUNT_EVERY * GC.PERIOD_S * 1e3)))
+    for kind in OUTCOMES:
+        reqs = [(t["x5a0"], m and m["x5a0"]) for w, t, m, _x in c3 if w == kind and t["x5a0"]]
+        print("  %s: %d requests, %d not whole in the capture; 0x5A0 takes the same values in %d" % (
+            kind, len(reqs), truck[kind]["not_whole"], sum(same_count(t, m) for t, m in reqs)))
+        for k in LATE:
+            v = truck[kind]["late_s"][k]
+            if v:
+                worst[kind, k] = v[1]
+                print("    after %-12s truck %.3f to %.3f s, model %.3f to %.3f s" % (
+                    k, *v, *rng([m["late_s"][k] for _t, m in reqs if m])))
+    for m in COUNT_MUTANTS:
+        rep.mutant("C8 " + m, any(
+            not same_count(t["x5a0"], muts[m] and muts[m]["x5a0"])
+            or any(v is not None and not -0.02 <= v <= worst[kind, k] + 0.02
+                   for k, v in muts[m]["x5a0"]["late_s"].items())
+            for kind, t, was, muts in c3
+            if m in muts and t["x5a0"] and same_count(t["x5a0"], was and was["x5a0"])))
+    pairs = [(w, t) for w, t, _m, _x in c3]
+    holds = finding_count(pairs)
+    print("    B5 counts each failed start as B0 goes back, and no caught one: %s" % (
+        "HOLDS" if holds else "DOES NOT HOLD"))
+
+    def changed(kind, **kw):
+        i = next(i for i, (w, t) in enumerate(pairs) if w == kind and t["x5a0"])
+        t = pairs[i][1]
+        return pairs[:i] + [(kind, dict(t, x5a0=dict(t["x5a0"], **kw)))] + pairs[i + 1:]
+    for what, kind, kw in (("one blocked start not counted", "blocked", dict(B5=[3])),
+                           ("one caught start counted", "caught", dict(B5=[3, 4])),
+                           ("one start counted twice", "failed", dict(B5=[3, 5])),
+                           ("one count 1 s late", "failed", dict(late_s={"count": 1.0}))):
+        rep.mutant("C8 " + what, not finding_count(changed(kind, **kw)))
     return holds
 
 
@@ -885,6 +1032,7 @@ def main(argv=None):
     report_c1_c5(res, ref["gene"], rep)
     report_c2(res, ref["gene"], rep)
     gives_up = report_c3(res, ref["vcm"], rep)
+    gives_up = report_c8(res, ref["vcm"], rep) and gives_up
     report_c4(res, rep)
     holds = report_c5(res, rep) and gives_up
     c6 = [r for r in res if "c6" in r]
