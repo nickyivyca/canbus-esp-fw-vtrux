@@ -239,10 +239,6 @@ gen-inhibit takes them as a pinned tag, the `shared/models` entry of
 `gen-inhibit/tools/bench/gi_core_pin.py`'s `use_models()` checks it and loads
 the models.
 
-`gen-inhibit/tools/models.py` is the old copy of the receiver models and their
-scoring. Only `test_core.py` (implementor) still imports it. The implementor
-removes it when `test_core.py` moves to the shared models.
-
 The modeler's worktree is `gen-inhibit-modeler/`, on
 `gen-inhibit/modeler/<topic>`. It commits models on `shared/models/<topic>`
 in `gen-inhibit-modeler-models/`. The gen-inhibit reviewer merges those
