@@ -251,6 +251,21 @@ def t_latch():
                for r in ("counter", "last", "per_frame"))
 
 
+def t_speed():
+    """0x054 reads 0x7FFF with the engine off, and 0x7FFF + 1400 at the
+    placeholder's 1400 rpm."""
+    c = Clock()
+    g = Gene(c)
+    raw = []
+    for k in range(400):
+        g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(1700 if k > 50 else 0, k)))
+        c.advance(0.010)
+        g.step()
+        g.emit()
+        raw += [f.data[0] | f.data[1] << 8 for f in g.ports["pt"].drain() if f.arb_id == 0x054]
+    return set(raw[:50]) == {0x7FFF} and raw[-1] == 0x7FFF + 1400 and g.output("rpm") == 1400
+
+
 def t_receiver_name():
     """An unknown receiver is refused."""
     try:
@@ -315,9 +330,9 @@ def mode_of(receiver, vcm_b0, answer_b0=None):
 def t_mode():
     """0x053 follows the B0 of the frame that was taken, not the engine: the
     VCM's with no answers, the answer's with them, for each receiver."""
-    return all(mode_of(r, 0x0B) == ({3}, -1) and mode_of(r, 0x08) == ({0}, -1)
-               and mode_of(r, 0x0B, 0x08) == ({0}, -1)
-               and mode_of(r, 0x0B, 0x0B) == ({3}, -1)
+    return all(mode_of(r, 0x0B) == ({3}, 0) and mode_of(r, 0x08) == ({0}, 0)
+               and mode_of(r, 0x0B, 0x08) == ({0}, 0)
+               and mode_of(r, 0x0B, 0x0B) == ({3}, 0)
                for r in ("counter", "last", "per_frame"))
 
 
@@ -368,11 +383,12 @@ def _count_all(self, t, _advance=GenCommand._advance):
 
 
 def _mode_of_engine(self):
-    return G.MODE_ON if self.rpm >= 0 else G.MODE_OFF
+    return G.MODE_ON if self.rpm > 0 else G.MODE_OFF
 
 
 MUTANTS = [
     ("0x053 follows the engine", _attr(Gene, "mode", _mode_of_engine), "t_mode"),
+    ("0x054 with a zero of 0x8000", _attr(G, "SPEED_ZERO", 0x8000), "t_speed"),
     ("0x053 of an unknown state", _attr(G, "STATE_ON", 0x08), "t_mode"),
     ("the generator command on by default", _attr(VCM, "__init__", _always_on), "t_default_off"),
     ("328 counts starts the engine", _attr(G, "CRANK_TORQUE", 150), "t_catch"),

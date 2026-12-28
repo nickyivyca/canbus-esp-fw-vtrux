@@ -299,7 +299,7 @@ def predict(frames, times, times53, end):
             on.append(share([mode(d) == 3 for _, d in win(sent[0x053], times53[0], end)]
                             if times53 else []))
         out[name] = tq, on
-    was, Gene.mode = Gene.mode, lambda g: GM.MODE_ON if g.rpm >= 0 else GM.MODE_OFF
+    was, Gene.mode = Gene.mode, lambda g: GM.MODE_ON if g.rpm > 0 else GM.MODE_OFF
     try:
         sent = [run_gene("counter", [x[:2] for x in frames], end, p) for p in PHASES]
     finally:
