@@ -956,6 +956,13 @@ would have latched trip 5. At 1.0 s the worst case is ~0.57 s.
     all, the known U0120 "generator inverter not communicating" days. The
     requirement stands: the inverter can still come 0.13-0.43 s after the
     first close, and on those days not at all.
+- **Condition 6's raw value:** reworded 2026-12-28 (user, Q129). It read
+  "reads its engine-off null (< 0)", which holds only with a zero of raw
+  `0x8000`. The zero is raw `0x7FFF`: of 1004 values that the VCM held for
+  0.3 s or more, 84.3 % are multiples of 100 rpm from `0x7FFF`, and at most
+  0.4 % from any other zero (`shared/models` `vcm/vcm.md`, check C7, tag
+  `2026.12.28.5`). The behaviour does not change: the raw value that the
+  gate accepts is the same.
 - **Condition 2's SoC test:** added 2026-12-08 (user, F7); see 6.2, "The
   gate tests the latest reading".
 - **Condition 10, the boot's flash writes:** added 2026-12-08 (user, Q43);

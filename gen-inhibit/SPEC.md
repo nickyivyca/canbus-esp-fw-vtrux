@@ -1020,9 +1020,10 @@ get 1.0 s** (`0x5A0`: *added 2026-12-15, user, Q98*).
 3. `0x617` fresh, and B7 not `0xCA` (VCM fault active).
 4. `0x639` fresh (so the M-mode release is evaluating a real reading).
 5. Generator not running: if `0x054` is fresh, `GENE_RotSpd` below 300 rpm.
-6. The VCM is not asking for the engine: `gen_rpm_ref` reads its engine-off
-   null (< 0) and `gen_torque_cmd` is zero (7.1 records an unresolved
-   refinement on the torque sign).
+6. The VCM is not asking for the engine: `gen_rpm_ref` (B3-B4) is below raw
+   `0x8000`, and `gen_torque_cmd` is zero (7.1 records an unresolved
+   refinement on the torque sign). The VCM sends raw `0x7FFF`, which is
+   0 rpm, while it does not ask (*reworded 2026-12-28, user, Q129*).
 7. Not in the 6.3 shutdown suppression.
 8. No section 6 release and no section 7 abort latched.
 9. **The receive queue is drained**: the frame the worker has just taken was
@@ -1323,9 +1324,9 @@ cycle with nothing latched, latched "inverter lost" when it went live if
 
 **The device stays armed through the key-off.** Every arm-gate condition is
 satisfied during a key-off -- `0x051` is fresh (it
-outlives the key), the generator is stopped, `gen_rpm_ref` reads its
-engine-off null (raw `0x7FFF`, which decodes to -1 and so passes the `>= 0`
-test), and torque is zero. So the device arms and sits **armed but silent**.
+outlives the key), the generator is stopped, `gen_rpm_ref` reads raw
+`0x7FFF` (0 rpm, below raw `0x8000`, so gate condition 6 holds), and torque
+is zero. So the device arms and sits **armed but silent**.
 The key gates transmission, not arming. On an ordinary re-key there is
 therefore no gate re-entry at all; re-entry happens only where a latch was
 actually set.
@@ -1356,7 +1357,8 @@ loss. The variant with the inverter dropping while HV stays up is covered
 synthetically (`inverter-lost`), and no doctored capture is built for it.
 
 **One consequence for the arm gate, not yet resolved.** `arm_gate_ok()`
-refuses while `vcm_torque != 0` and while `vcm_rpm_ref >= 0`. But `B0` `0x0B`
+refuses while `vcm_torque != 0` and while `gen_rpm_ref` is raw `0x8000` or
+more. But `B0` `0x0B`
 spans two different states -- in one capture its torque ranges -1492 to +1708
 -- and the **sign** separates them: positive is motoring, i.e. cranking a
 stopped engine, which is exactly the case the inhibitor exists for; negative is
