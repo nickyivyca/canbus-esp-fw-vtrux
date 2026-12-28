@@ -360,9 +360,9 @@ esp_err_t gen_inhibit_post_mode(gen_inhibit_mode_t mode, uint32_t offset_us,
         return ESP_ERR_INVALID_ARG;
     }
     /*
-     * A probe scheduled beyond the VCM's shortest observed inter-frame gap
-     * (4.69 ms, per notes/gen-inhibit-truck-tests.md) would land after the
-     * next genuine frame and make the measurement meaningless.
+     * A probe later than the VCM's next 0x051 makes the measurement
+     * meaningless. The 4000 us cap is above the shortest gap, 3.97 ms (spec 5),
+     * but only 1 of 1,319,697 gaps is under 4.0 ms (spec 3, user Q111c).
      */
     if (offset_us > 4000)
     {
@@ -2992,7 +2992,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
     /*
      * MEASURED, NOT ASSERTED. Section 11 requires the section to be short enough
      * not to move any 5.2 timing bound; reporting how long it actually took makes
-     * that a number the bench can check against the 4.69 ms minimum inter-frame
+     * that a number the bench can check against the 3.97 ms minimum inter-frame
      * gap rather than a claim in a comment.
      */
     s_snap_us = (uint32_t)(t_snap1 - t_snap0);

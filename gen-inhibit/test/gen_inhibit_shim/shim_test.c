@@ -770,7 +770,7 @@ static void case_slow_completion_is_not_late(void)
     {
         memcpy(cmd, VCM, sizeof(cmd));
         cmd[5] = (uint8_t)(0x0C + i);
-        feed(0x051, cmd, 6, 4690);  /* the VCM's tightest observed gap */
+        feed(0x051, cmd, 6, 3970);  /* the VCM's tightest observed gap */
     }
     ft_run(50000);
 
@@ -857,7 +857,7 @@ static void case_inhibit_behind_diag(void)
      * happened to be queued, then feed the 0x051 so the inhibit went in behind
      * it. Spec 5.1 item 4 makes that ordering IMPOSSIBLE while live: a diag page
      * is now queued only in the millisecond after an inhibit completes, which is
-     * when the VCM's next 0x051 is at least 4.69 ms away. The old construction
+     * when the VCM's next 0x051 is at least 3.97 ms away. The old construction
      * ran for 900 ms, never saw a diag, and aborted on bus-loss -- correctly,
      * and while proving nothing.
      *
@@ -1357,10 +1357,10 @@ static void case_observe_is_listen_only(void)
 /*
  * CASE 12 -- the probe offset limit (spec 3, spec 12.4).
  *
- * A probe scheduled beyond the VCM's shortest observed inter-frame gap
- * (4.69 ms) would land after the next genuine frame and make the measurement
- * meaningless, so anything above 4000 us is refused. Listed in 12.4 as a host
- * mock-HAL check; it had none.
+ * A probe later than the VCM's next 0x051 makes the measurement meaningless,
+ * so anything above 4000 us is refused. The cap is above the shortest gap,
+ * 3.97 ms (spec 5), but only 1 of 1,319,697 gaps is under 4.0 ms (spec 3,
+ * user Q111c). Listed in 12.4 as a host mock-HAL check; it had none.
  */
 static void case_offset_limit(void)
 {
@@ -1370,8 +1370,8 @@ static void case_offset_limit(void)
     CHECK(gen_inhibit_set_mode(GEN_INHIBIT_RESPOND, 4000) == ESP_OK,
           "4000 us was refused, but it is the limit and must be accepted");
     CHECK(gen_inhibit_set_mode(GEN_INHIBIT_RESPOND, 4001) != ESP_OK,
-          "4001 us was accepted: a probe beyond the VCM's 4.69 ms gap would "
-          "land after the next genuine frame");
+          "4001 us was accepted: spec 3 caps the probe offset at 4000 us, "
+          "just above the VCM's 3.97 ms shortest gap");
     CHECK(gen_inhibit_set_mode(GEN_INHIBIT_RESPOND, 40000) != ESP_OK,
           "40000 us was accepted");
     teardown();
