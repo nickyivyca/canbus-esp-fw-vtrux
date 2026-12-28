@@ -1826,8 +1826,8 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
      *
      * So the window is BOUNDED IN TIME. 1 ms is comfortably more than one pass
      * round the worker loop (the measured RX-to-TX turnaround is 5 us mean,
-     * 38 us max) and comfortably less than the VCM's 4.69 ms minimum gap, which
-     * is the whole point: a page queued inside it has ~3.7 ms of room to find an
+     * 38 us max) and comfortably less than the VCM's 3.97 ms minimum gap, which
+     * is the whole point: a page queued inside it has ~3 ms of room to find an
      * idle slot at ~56 % occupancy. A page that misses the window waits for the
      * next completion, which is at most one VCM gap away.
      */
@@ -1880,7 +1880,7 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
      * staleness directly, which leaves the bound redundant: removing it changed
      * none of the 74 host goldens and none of 200 randomised sequences. The
      * worst case it now guards against is a diag hold from going live to the
-     * first completion -- one 0x051 gap, 4.69-16.4 ms -- not silence.
+     * first completion -- one 0x051 gap, 3.97-16.4 ms -- not silence.
      */
     if (!sending)
     {

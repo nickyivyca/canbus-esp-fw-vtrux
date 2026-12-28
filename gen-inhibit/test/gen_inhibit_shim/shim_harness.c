@@ -338,12 +338,12 @@ static void check_wire(const twai_message_t *m)
      * Single-shot off. The user's decision of 2026-09-25, recorded in spec 4:
      * retransmission stays, because in a regime producing 0.07-0.21 error
      * frames per second a single bus error would otherwise abandon the frame,
-     * and a retry lands well inside the VCM's 4.69 ms gap.
+     * and a retry lands well inside the VCM's 3.97 ms gap.
      */
     if (m->ss)
     {
         wv("0x%03X queued single-shot: one bus error would abandon the frame "
-           "instead of retrying inside the 4.69 ms gap", (unsigned)id);
+           "instead of retrying inside the 3.97 ms gap", (unsigned)id);
     }
 
     /* Spec 4: the inhibit frame matches the VCM's DLC of 6; everything else
