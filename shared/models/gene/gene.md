@@ -90,10 +90,10 @@ checks below compare it with the truck.
 
 ## Checks against real data
 
-`../fidelity/gene_check.py`, at commit `4a01799e`, 2026-12-28: every figure
+`../fidelity/gene_check.py`, at commit `61b2f94e`, 2026-12-28: every figure
 is the pinned one, every finding holds, and its can-fail caught 59 of 59. The
 run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_4a01799e/`.
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_61b2f94e/`.
 
 No spec says yet how close the model must be, so C1, C2 and C4 have no
 verdict. C3, C7 and C8 are the VCM's (`../vcm/vcm.md`).
@@ -172,8 +172,8 @@ The third column is not a committed check. Its scripts and outputs are in
 reverse-it, in `projects/vtrux/notes/artifacts/gene-vcm-model-checks/`:
 `speed_054.py`, `speed_054_slope.py` and `speed_054_stop.py`.
 
-The tests of the model, `../fidelity/test_gene.py`: 20 pass, and the can-fail
-caught 27 of 27 (`gene-tests-can-fail.txt`, the same run).
+The tests of the model, `../fidelity/test_gene.py`: 22 pass, and the can-fail
+caught 31 of 31 (`gene-tests-can-fail.txt`, the same run).
 
 ## The move into shared/models/
 
@@ -191,7 +191,8 @@ The run files are in reverse-it, in
 - **D3:** the class also sent `0x644` and `0x617`, which are the VCM's. The
   VCM's generator command now sends them (`../vcm/vcm.md`). The what-if latch
   no longer sets a VCM fault flag, `0x617` B7 `0xCA`: with the inverter's fuse
-  out, the truck's VCM kept it at `0xC8`. `0x053` stays here: it is absent when
+  out, the truck's VCM kept it at `0xC8`. To raise that flag, use `fault_at` of
+  the VCM's generator command. `0x053` stays here: it is absent when
   the fuse is out, with `0x471` and `0x054`.
 - **D4:** with the `counter` receiver, the latch also fired after one skipped
   counter and no repeat. The receiver compared each frame with the last one it
