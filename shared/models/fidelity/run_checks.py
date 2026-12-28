@@ -40,6 +40,7 @@ CHECKS = {
     "fid-above-ceiling-start": [F + "check.py", "AC"],
     "fid-full-charge-holds": [F + "check.py", "FH"],
     "fid-charge-permission": [F + "check.py", "CP"],
+    "fid-hvil-timing": [F + "check.py", "HV"],
     "fid-records": [F + "records.py", "--check"],
     "fid-mutations": [F + "mutations.py"],
     "fid-reference": [F + "reference.py", "--check"],

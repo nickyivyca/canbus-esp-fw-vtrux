@@ -1,4 +1,5 @@
-"""The truck's figures at the top of a charge, which the checks FH and CP read.
+"""The truck's figures that the checks FH, CP and HV read: the top of a charge,
+and the end of a session.
 
 They come from extracts of the truck's logged data (InfluxDB) that are in
 reverse-it, not from raw captures, so they are apart from reference.py's:
@@ -8,6 +9,8 @@ reverse-it, not from raw captures, so they are apart from reference.py's:
                        current's 10th and 90th percentile
   bms/records.json     CP: bcm_chg_max against the SoC in each of the four
                        charges that reached 100 % SoC
+                       HV: when HVIL opened after the VCU's flow drop, in each
+                       session ending, by the charger's shutdownSource
 
 <model>/pins.json holds, under "records", the sha256 of the model's
 records.json and of each extract it is made from. An extract that is missing
@@ -41,12 +44,13 @@ ARTIFACTS = "projects/vtrux/notes/artifacts/"
 WINDOWS = ARTIFACTS + "hold_load_fit_windows.json"
 SETPOINTS = ARTIFACTS + "interposer-review-2026-09-22/vcu_hold_character.txt"
 TOPS = ARTIFACTS + "partstruck_top_of_charge_p2.txt"
-SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS,)}
-BEHAVIOUR = {"loads": "FH", "bms": "CP"}
+ENDINGS = ARTIFACTS + "interposer-review-2026-09-22/handle_pull_sequence.txt"
+SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS)}
 
 SETTLE_S = 20 * 60
 # switched off by a mutant in test_fidelity.py, which must then fail
-RULES = {"source_pin": True, "settled": True, "precharge": True}
+RULES = {"source_pin": True, "settled": True, "precharge": True,
+         "once": True, "charges_only": True}
 
 
 def path_of(model):
@@ -150,18 +154,46 @@ def tops_of_charge(text):
 
 
 # --------------------------------------------------------------------------
+# HV: the session endings
+# --------------------------------------------------------------------------
+
+def session_endings(text):
+    """handle_pull_sequence.txt -> {shutdownSource: [HVIL 1->0, s after the
+    flow drop, sorted]}, the source as a string. A row that is there twice is
+    one ending, read from a capture and from its own chunk. The ends of an
+    export are left out."""
+    out, seen = {}, set()
+    for line in text.splitlines():
+        m = re.match(r"\S+\s+([A-Z_]+)\s+[\d.]+ \|[^|]+\|([^|]+)\|\s*(\d+)\s*$",
+                     line)
+        if not m or (line in seen and RULES["once"]):
+            continue
+        seen.add(line)
+        if m.group(1).startswith("EXPOR") and RULES["charges_only"]:
+            continue
+        hvil = m.group(2).split()[0]
+        if hvil != "-":
+            # + 0.0: the text's -0.00 is 0.0
+            out.setdefault(m.group(3), []).append(float(hvil) + 0.0)
+    return {src: sorted(xs) for src, xs in out.items()}
+
+
+# --------------------------------------------------------------------------
 
 def make(model, texts):
     """The model's records.json, from its sources' text."""
     if model == "loads":
         holds, without = settled_holds(json.loads(texts[WINDOWS]),
                                        texts[SETPOINTS])
-        body = {"settle_s": SETTLE_S, "holds": holds, "not_settled": without}
+        body = {"FH": {"settle_s": SETTLE_S, "holds": holds,
+                       "not_settled": without}}
     else:
-        body = {"tops": tops_of_charge(texts[TOPS])}
-    return {"what": "the truck's figures for the %s check "
-                    "(vtrux_models.fidelity.records)" % BEHAVIOUR[model],
-            "summary": {BEHAVIOUR[model]: body}}
+        body = {"CP": {"tops": tops_of_charge(texts[TOPS])},
+                "HV": {"hvil_s": session_endings(texts[ENDINGS])}}
+    return {"what": "the truck's figures for the %s check%s "
+                    "(vtrux_models.fidelity.records)"
+                    % (" and ".join(sorted(body)), "s" if len(body) > 1 else ""),
+            "summary": body}
 
 
 def check_json(model, path=None):

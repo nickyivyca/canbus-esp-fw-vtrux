@@ -472,13 +472,26 @@ a  (900 s stored)
 """
 
 
+ENDINGS_TEXT = """\
+session   mode    STBY |  chg!12     src vehConn  evseCn |    HVIL     EPO   mainc | src value
+a_M0      LOW_P   0.25 |   -1.12   -1.12   -1.12   -1.12 |   -0.02   +0.30   +0.34 | 11
+b         CHARG   0.65 |   -0.58   -0.58       -       - |   +0.90   +1.12   +1.16 | 3
+b         CHARG   0.65 |   -0.58   -0.58       -       - |   +0.90   +1.12   +1.16 | 3
+b         CHARG   0.65 |   -0.55   -0.55       -       - |   +0.85   +1.10   +1.14 | 3
+c         CHARG   0.65 |   -0.55   -0.55       -       - |       -   +1.10   +1.14 | 3
+d         EXPOR   0.20 |       -   +0.38       -       - |   +0.03       -   +0.02 | 14
+  src      at or before HVIL: 42 of 44   (of the HVIL-before-drop pulls: 5 of 5)
+"""
+
+
 def test_records():
     """records.py: a hold's figures come only from its settled part, from
     20 minutes after its Low Power; a hold with none is named; a top's rows
-    leave out the one from before the contactors closed; a source that is
-    missing or not its pin is refused; each committed records.json passes its
+    leave out the one from before the contactors closed; an ending that is
+    listed twice counts once, and the end of an export does not count; a
+    source that is missing or not its pin is refused; each committed records.json passes its
     pin and an edited copy does not. Can-fail: settled, precharge,
-    source_pin."""
+    once, charges_only, source_pin."""
     def win(t, ibat, **kw):
         return dict({"t": t, "ibat": ibat, "chgmax": 0, "idc": 2.3, "soc": 100.0,
                      "p12": 60.0, "vdc": 420.0}, **kw)
@@ -493,6 +506,8 @@ def test_records():
     assert RC.tops_of_charge(TOPS_TEXT) == {"a": {
         "rows": [[94.01, 171.25], [99.51, 3.0]], "soc_at_3a": 99.51,
         "soc_at_0a": 100.0}}, RC.tops_of_charge(TOPS_TEXT)
+    ends = RC.session_endings(ENDINGS_TEXT)
+    assert ends == {"11": [-0.02], "3": [0.85, 0.9]}, ends
     with captures.scratch_run("models-fidelity-test") as d:
         p = os.path.join(d, *RC.TOPS.split("/"))
         for made in (False, True):
@@ -500,7 +515,13 @@ def test_records():
                 os.makedirs(os.path.dirname(p))
                 with open(p, "w", encoding="utf-8") as f:
                     f.write(TOPS_TEXT)
-                assert RC.read_sources("bms", d, {RC.TOPS: REF.sha256_file(p)})
+                q = os.path.join(d, *RC.ENDINGS.split("/"))
+                os.makedirs(os.path.dirname(q))
+                with open(q, "w", encoding="utf-8") as f:
+                    f.write(ENDINGS_TEXT)
+                got = RC.read_sources("bms", d, {RC.TOPS: REF.sha256_file(p),
+                                                 RC.ENDINGS: REF.sha256_file(q)})
+                assert got == {RC.TOPS: TOPS_TEXT, RC.ENDINGS: ENDINGS_TEXT}
             try:
                 RC.read_sources("bms", d, {RC.TOPS: "0" * 64})
             except REF.Refused as e:
@@ -610,7 +631,8 @@ def syn_ref():
                 "b": {"rows": [[91.0, 100.0], [92.5, 200.0], [94.0, 159.5],
                                [95.5, 119.0], [97.0, 78.5], [97.5, 65.0],
                                [98.2, 11.0], [99.6, 3.0]],
-                      "soc_at_3a": 99.6, "soc_at_0a": 99.9}}}},
+                      "soc_at_3a": 99.6, "soc_at_0a": 99.9}}},
+            "HV": {"hvil_s": {"11": [-0.02, 0.04], "3": [0.83, 1.03]}}},
         "captures": {
             "w": {"for": ["B2a"], "wakes": [{"soc0_s": 1.03, "soc_offset": 4.0},
                                             {"soc0_s": 1.04, "soc_offset": 20.0}]},
@@ -644,6 +666,8 @@ GOOD = {
     "CP": {"slope": 28.0, "step_soc": 98.0, "step_a": 10.5, "soc_at_3a": 99.55,
            "soc_at_0a": 100.0, "a_at_100": 0.0, "leader_diff_a": 0.0,
            "bus_diff_a": 0.12, "residuals": {"a": (1.0, 66.0, 97.8)}},
+    "HV": {"11": {"drop_t": 9.0, "hvil_s": 0.09},
+           "3": {"drop_t": 9.0, "hvil_s": 0.9}},
 }
 
 
@@ -692,6 +716,10 @@ BAD = {
            ("cp_soc_3a", {"soc_at_3a": 99.4}), ("cp_soc_0a", {"soc_at_0a": None}),
            ("cp_full", {"a_at_100": 0.25}), ("cp_leader", {"leader_diff_a": 0.1}),
            ("cp_bus", {"bus_diff_a": 0.25})],
+    "HV": [("hv_after_drop", {"3": {"drop_t": 9.0, "hvil_s": x}})
+           for x in (0.09, 0.72, 1.14, None)]
+    + [("hv_after_drop", {"11": {"drop_t": 9.0, "hvil_s": x}})
+       for x in (-0.13, 0.15)],
 }
 
 
@@ -759,6 +787,15 @@ def test_judge_cp():
         == {"slope": 6.0, "before_soc": None, "step_soc": None, "step_a": None}
     assert CK.landmarks([[92.0, 48.0], [95.0, 3.0]]) == {
         "slope": None, "before_soc": 92.0, "step_soc": 95.0, "step_a": 3.0}
+
+
+def test_judge_hv():
+    """fid-hvil-timing's band, one for each source; a source that was not
+    run, or whose session had no flow drop, is VOID. Can-fail: hv_*."""
+    _judge("HV")
+    for row in ({"3": GOOD["HV"]["3"]},
+                dict(GOOD["HV"], **{"3": {"drop_t": None, "hvil_s": None}})):
+        assert CK.judge_hv([row], syn_ref()).void, row
 
 
 def test_holds_for_a_harness():
@@ -1165,7 +1202,7 @@ TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_pins_canlogs, test_diff,
          test_summary, test_records, test_established, test_judge_b1, test_judge_b2a,
          test_judge_b2b, test_judge_b3, test_judge_ac, test_judge_fh, test_judge_cp,
-         test_holds_for_a_harness, test_no_b4_check, test_report_exit,
+         test_judge_hv, test_holds_for_a_harness, test_no_b4_check, test_report_exit,
          test_loop, test_model_b1, test_model_b2a, test_model_b2a_extended,
          test_model_b2b, test_model_b3, test_model_ac, test_model_load_steps,
          test_mutations_runner]
@@ -1230,6 +1267,8 @@ MUTANTS = [
     (_rc("source_pin"), test_records),
     (_rc("settled"), test_records),
     (_rc("precharge"), test_records),
+    (_rc("once"), test_records),
+    (_rc("charges_only"), test_records),
     (_sf("est_fresh"), test_established),
     (_sf("est_mainc"), test_established),
     (_sf("est_pilot"), test_established),
@@ -1240,7 +1279,7 @@ MUTANTS = [
 ] + [
     (_ck(r), {"b1": test_judge_b1, "b2a": test_judge_b2a, "b2b": test_judge_b2b,
               "b3": test_judge_b3, "ac": test_judge_ac,
-              "fh": test_judge_fh, "cp": test_judge_cp,
+              "fh": test_judge_fh, "cp": test_judge_cp, "hv": test_judge_hv,
               "premise": test_judge_b1}[r.split("_")[0]])
     for r in sorted(_CK_RULES)
 ] + [
