@@ -2750,10 +2750,20 @@ def filler(t, n=8):
 
 
 def cmd_train_jittered(t0, t1, ctr0=0):
-    """0x051 at the truck's MEASURED spread, not a fixed period.
+    """0x051 at a spread inside the truck's measured one, not a fixed period.
 
-    Spec 5: the inter-arrival range is 4.69-16.4 ms, median 9.4-10.5 ms. A fixed
-    period is the wrong model for this harness in a specific and costly way --
+    The gaps below span 4.69-16.4 ms, with a mean of 10.06 ms: the range spec 5
+    gave when this was written. Spec 5 as corrected on 2026-12-27 (user, Q111a)
+    has the shortest truck gap at 3.97 ms, the median near 10 ms, and gaps of
+    up to 18.7 ms before a short one. The pattern is kept: its job is the drift
+    described below, not the shortest gap, which spec 12.4's row "The shortest
+    truck gaps" tests (../gen_inhibit_sched/sched_gaps.c and the shim's gaps
+    build). Checked 2026-12-28 on gen-inhibit/main a2f31980, in a scratch copy
+    with 3970 in place of 4690: the four scenarios built on this train
+    (load-truck-rate-holds, load-preempt-rides-through,
+    load-diag-delays-inhibit, golive-backlog-held) keep the same E4 verdicts
+    (rx_dropped=0, tx_late_past_next=0) and drained_check.py's PASS; only the
+    counts move. A fixed period is the wrong model for this harness in a specific and costly way --
     it PHASE-LOCKS the command train against everything else. With diag and
     0x051 both on 10 ms, the gap between them is constant for the whole run, so
     a collision between them either never happens or always does. Raising the

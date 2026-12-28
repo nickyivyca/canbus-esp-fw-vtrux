@@ -226,6 +226,10 @@ def copy_tree(d):
     run_spec_shim.py finds ../../firmware/main as it does here; returns the copy of this folder."""
     shutil.copytree(os.path.join(REPO, "firmware", "main"), os.path.join(d, "firmware", "main"))
     shutil.copytree(os.path.join(REPO, "test", "gen_inhibit_shim"), os.path.join(d, "test", "gen_inhibit_shim"))
+    # run_spec_shim.py records and gaps_sched_test.c builds ../gen_inhibit_sched/fake_buf.c
+    # since 2026-12-28 (spec 12.4 "The shortest truck gaps")
+    shutil.copytree(os.path.join(REPO, "test", "gen_inhibit_sched"), os.path.join(d, "test", "gen_inhibit_sched"),
+                    ignore=shutil.ignore_patterns("sched_test"))
     # run_spec_shim.py records and build.sh compiles ../diag_host's files since stage (b)
     # batch 2 (2026-11-23); until 2026-11-26 the copy lacked them and the control failed
     shutil.copytree(os.path.join(REPO, "test", "diag_host"), os.path.join(d, "test", "diag_host"),

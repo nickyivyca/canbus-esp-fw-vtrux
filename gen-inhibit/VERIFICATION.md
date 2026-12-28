@@ -15311,6 +15311,85 @@ a product FAIL." The reviewer's answers to the tester's two design questions (20
   `bench_0838_b983c681.console.txt`, the two resource records, `ceil_b983c681/`) and `harness/`
   (the harness tests' outputs).
 
+**The shortest truck gaps, host halves, on `a2f31980` -- tester, 2026-12-28, madhouse-debian, gcc
+14.2.0. Result: FAIL. With the 2.39 ms preemption, some answers reach the wire after the VCM's next
+`0x051` and are booked as late skips, not withdrawn: in the sched half in 4 of the 16 realistic
+runs, in the shim half in 5. Every other realistic check passes. Every can-fail PASS.**
+Spec 12.4 row "The shortest truck gaps" (added 2026-12-28, user, Q111d, Q114), with spec 5's
+corrected shortest gap of 3.97 ms (Q111a). The gen-inhibit reviewer's batch of 2026-12-28 on
+`gen-inhibit/main` `a2f31980`.
+- **Code.** `gen-inhibit/main` `a2f31980`, run on tester commit `a546c611`. Both have
+  `firmware/main` tree `ceac11d7` and `firmware` tree `fd99fdda`, the same trees as `77397279`. So
+  the code is that of the prod build in the 12.3 entry "The prod build on `77397279`", code hash
+  `02e81b8c...`. The shared tag is `2026.12.08.2`, checked unmodified by the run.
+- **Harness.** `run_spec_shim.py --local --base a2f31980` (spec shim, `a546c611`), built in the local
+  shell. Its two new tests use the implementor's fakes through wraps and edit none of them:
+  - `gaps_sched_test.c`, the sched half: `gi_sched` on `fake_buf`. Every frame lasts 276 us on the
+    wire (`fb_stick_transmitting`). A wrapper over the fake's HAL times each frame in 1 us steps.
+    Its times for the first 64 frames are checked against `fake_buf`'s own wire log; a mismatch
+    makes the whole half VOID.
+  - `gaps_test.c`, the shim half: the whole worker, one run per process, air time 276 us. A wrap
+    of `gi_on_frame` holds each decision until the set `decide` time, then a wrap of
+    `esp_timer_get_time` adds the preemption after the `decide` reading. The run is VOID if the
+    device is not live, the page's `decide` max is outside [set, set + 10 us], a hold is missing,
+    or a frame is delivered more than 50 us late. In this run the `decide` max was 1001, 1321, 1381
+    and 1601 us for 1001, 1315, 1373 and 1600 us, and frames came at most 5 us late.
+  - The cases (`truck_gaps.h`): `short397`, a 3.97 ms gap after 16.7 ms; and `dec13`, the gaps of
+    2026-12-13 at +969.842572 s (4.006 ms), +970.842844 s (4.033 ms) and +970.943189 s (4.100 ms) in
+    `witness_20261213T202219.asc`, each with its measured gaps before and after
+    (`vcm_0x051_gaps/phase3_short_gaps.csv`). Each case has 20 gaps of 10 ms before and 5 after.
+    Each runs at `decide` 1001, 1315, 1373 and 1600 us, with no added preemption and with 2.39 ms:
+    16 realistic runs per half.
+  - The checks (`gaps_judge.h`): WIRE, no answer completes at or after the moment the VCM's next
+    `0x051` completes; COUNTED, every missed answer counted as a skip; WITHDRAWN, no missed answer
+    on the wire; NOTRIP, no trip latched; NOSKIP, with no added preemption, no skip. The VCM's
+    frames are not on the fakes' bus, so WIRE takes both frames as 276 us long: an answer that
+    completes before the next command completes won arbitration ahead of it. This reading is put
+    to the gen-inhibit reviewer.
+  - Can-fails, all PASS in both halves: 8 made-up results (`madeup_control` and one per way to
+    fail), each failing exactly the checks it must; and 3 live ones per half on the real code:
+    `cf_wire` (`decide` 3800 us), `cf_noskip` (4000 us) and `cf_notrip` (three 3.97 ms gaps
+    0.4 s apart, 4000 us), each failing its check.
+  - The harness's own test: `test_host_env.py --mutants`, 13 of 13 killed, the control passing.
+
+| Case | `decide` (us) | Preemption | sched half | shim half |
+|---|---|---|---|---|
+| `short397` | 1001 | none, 2.39 ms | PASS | PASS |
+| `short397` | 1315 | 2.39 ms | WIRE, WITHDRAWN fail: 1 answer done +3982 us, the next command at +3970 us | WIRE, WITHDRAWN fail: done +3999 us |
+| `short397` | 1373 | 2.39 ms | WIRE, WITHDRAWN fail: done +4040 us | WIRE, WITHDRAWN fail: done +4059 us |
+| `short397` | 1600 | 2.39 ms | PASS: the miss withdrawn and counted | WIRE, WITHDRAWN fail: done +4278 us |
+| `dec13` | 1001, 1315 | none, 2.39 ms | PASS | PASS |
+| `dec13` | 1373 | 2.39 ms | WIRE, WITHDRAWN fail: 2 late, the first done +4040 us, the next command at +4006 us | WIRE, WITHDRAWN fail: 2 late, the first done +4059 us |
+| `dec13` | 1600 | 2.39 ms | WIRE, WITHDRAWN fail: 3 late, the first done +4267 us | WIRE, WITHDRAWN fail: 3 late, the first done +4279 us |
+| both | 1315, 1373, 1600 | none | PASS (NOSKIP: 0 skips) | PASS |
+
+- In each failing run, COUNTED and NOTRIP pass: each late answer was counted as a late skip
+  (`skipped_late`), and `dec13`'s `skip_window` reached 2 at most, with no trip.
+- **Unrealistic cases, reported with no pass condition** (`REPORT` lines): `u_pair` (two 3.97 ms
+  gaps back to back), `u_triple` (three back to back), `u_1s` (three 0.4 s apart) and `u_dec13`
+  (the 2026-12-13 gaps with the first two 0.85 s apart). With no added preemption, or at `decide`
+  1001 us, every check holds. With 2.39 ms:
+  - `u_pair`: WIRE and WITHDRAWN fail at 1315, 1373 and 1600 us in the shim half, and at 1315 and
+    1373 us in the sched half. No trip.
+  - `u_triple` and `u_1s`: trip 7 latches, 3 skips within 1 s, at 1315, 1373 and 1600 us in both
+    halves. WIRE and WITHDRAWN also fail, except at 1600 us in the sched half.
+  - `u_dec13`: WIRE and WITHDRAWN fail at 1373 and 1600 us in both halves; trip 7 latches at
+    1600 us.
+- **Item 2, spec 5's corrected gap in the host scenarios.** `make_scenarios.py`
+  `cmd_train_jittered` keeps its gap list with 4690 us: it is a drift model, and its docstring now
+  gives the corrected spec 5. The four scenarios that use it were run with 3970 us in its place, on
+  a scratch copy of `a2f31980`. `load-truck-rate-holds`, `load-preempt-rides-through` and
+  `load-diag-delays-inhibit`: E4 `rx_dropped` 0, `tx_behind` 0 and `tx_late_past_next` 0, as in
+  their goldens; only the counts and `rxq_high_water` move (`tx_ok` +1 or +2). `golive-backlog-held`:
+  `drained_check.py` PASS. The host suite on `a546c611`: 86 passed, 0 failed, 24 without goldens.
+  The other 4.69 ms figures are in comments and messages of the implementor's tests and firmware,
+  sent to the gen-inhibit reviewer.
+- **Run files.** `runs/gaps_host_a2f31980/`: `specshim/` (`summary.txt`, `gaps_sched.txt`,
+  `gaps.txt` and the other spec shim tests' outputs), `run_spec_shim.console.txt`,
+  `host_jitter_3970/summary.txt`, and `harness/` (`test_host_env_mutants_a546c611.txt`,
+  `run_tests_a546c611.txt`). The spec shim's other tests all PASS in the same run; its verdict
+  "FAIL: 18 RESULT line(s) not PASS" is the 8 sched and 10 shim lines above.
+
 ## 13 Known not to be implemented
 
 
