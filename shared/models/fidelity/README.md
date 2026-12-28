@@ -13,34 +13,79 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `records.py` | makes FH's, CP's and HV's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
 | `measures.py` | one measure per behaviour, used on captures and models alike |
 | `loop.py` | the truck and the charger in closed loop on a virtual clock |
-| `captures.py` | finds a capture, its powertrain bus by content, and its frames; canre at one pinned commit |
-| `capture_filter.py` | cuts a raw capture down to the charge-control ids, in the one read that is hashed for its pin |
+| `captures.py` | the one reader of the captures, for the checks here and for a harness. See "The captures" |
+| `pins.json` | the can-tools commit whose `canbench` reads the captures |
+| `archive_check.py` | the one-time check that the archive gives the same frames as the files the models were pinned to, with `--can-fail` |
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
 | `test_fidelity.py` | tests of all of the above, of the models' B1 to B3, AC and PG behaviours and of the loads' steps, with `--can-fail` |
-| `test_capture_filter.py` | tests of the filter against reverse-it's `charge_cmd_filter.sh`, with `--can-fail` |
+| `test_captures.py` | tests of `captures.py` on a small archive the test makes itself, with `--can-fail` |
 | `gene_check.py` | the checks C1 to C8 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
 
-Each model holds its own data: `<model>/pins.json` pins its captures by
-sha256, and `<model>/reference.json` by its own, and `<model>/reference.json`
-holds the figures measured in them. `<model>/records.json` holds figures from
+Each model holds its own data: `<model>/pins.json` pins its captures, and
+`<model>/reference.json` by its sha256. `<model>/reference.json` holds the
+figures measured in the captures. `<model>/records.json` holds figures from
 logged data that is not a raw capture. `pins.json` pins it and its sources too.
-
-The captures are not in this repo. `fid-reference`, `fid-records` and the
-filter's tests need `REVERSE_IT_DIR`. Everything needs `VTRUX_PUBLIC_REPO` for
-the vehicle DBCs.
 
     <python> -B shared/models/fidelity/run_checks.py --out <new folder>
 
 `run_checks.py` runs from a clean commit only.
 
-`fid-reference` reads about 16 GB of captures. On SeaDrive a capture that is
-not in its local cache can give a read error, and the check then refuses. Copy
-the pinned captures to a local folder laid out as `CANLogs/VtruxLogs/` and
-`NotGit/reverse-it/`, and set `REVERSE_IT_DIR` to the second. The check hashes
-each file against its pin, so a wrong copy is refused. `fid-records` and the
-filter's tests need the real folder, so run `fid-reference` apart (`--only`).
+## The captures
+
+The captures are not in this repo. `captures.py` reads them, and refuses one
+that is not its pin.
+
+- **A log that the CAN log archive holds** is read from the archive, as
+  `canarchive://<vehicle>/<original log name>`. The server sends only the ids
+  that the pin covers. No check of `vcu/`, `bms/` or `charger/` reads a file of
+  `CANLogs`.
+- **A log that the archive does not hold** is read as a raw file from the
+  reverse-it folder.
+
+| A pin | Its sha256 is over | It covers |
+|---|---|---|
+| `frames` | the frame records as read: 24 bytes for each frame. The docstring of `captures.py` defines them | what `bus` and `ids` say: `all`, or one channel and the ids read |
+| `file` | the file's bytes | the whole file |
+
+A frames pin refuses a parse that has changed, not only a log that has.
+Times are whole microseconds, as the archive holds them, and nothing is
+rounded.
+
+What a machine needs:
+
+| | For |
+|---|---|
+| a Python with `numpy`, `cantools` and `pyarrow` | the archive, `cantools` for the DBCs |
+| `CANARCHIVE_LOCAL` or `CANARCHIVE_SSH` | the way to the archive. can-tools' `canbench/archive/remote.py` describes both. Their values stay out of this repo |
+| `CAN_TOOLS_DIR` | the can-tools clone. `captures.py --install` writes the pinned commit's `canbench` into `scratch/`, and `run_checks.py` does that itself |
+| `REVERSE_IT_DIR` | the raw files, and the sources of `fid-records` |
+| `VTRUX_PUBLIC_REPO` | the vehicle DBCs |
+
+**From a harness:**
+
+```python
+from vtrux_models.fidelity import captures
+captures.use_canbench("<the harness's pins file>")   # its own can-tools pin
+c = captures.read(name, pins["captures"][name])      # CaptureError if not its pin
+bus, why = c.pt_bus()                                # the powertrain bus, by content
+for t, channel, arb_id, data in c.frames(bus, {0x410}):
+    ...
+```
+
+- `use_canbench()` takes the pins file of shared/tools R35. Without that call the
+  first read takes the `pins.json` here. A `canbench` from any other place is
+  refused, so one process has one `canbench`.
+- `read(name, pin, ids)` keeps only those ids, after the check.
+- `c.t0_us` is the time of the first record: UTC in microseconds from the
+  archive.
+- `captures.py --pin <logs> --ids "<hex ids>"` and `--pin-file <path>` print a new
+  pin.
+
+**`gene_check.py` still has its own reader.** It reads its captures as files,
+seven of them from `CANLogs`, until it moves to `captures.read()`. `default_places()`
+and `locate_log()` are there for it only.
 
 ## Results
 

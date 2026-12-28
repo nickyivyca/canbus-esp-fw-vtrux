@@ -129,7 +129,8 @@ The 83 % start is spec 7's and
 | The pages (PG) | the eleven above, `extensioncable` (`vtruxextensioncabletest`) for the handle pull in CHARGER mode (`vtrux_newcharger` and `vtrux_newcharger_part2`, not pinned, show the same pages and counts), and `unplugging` (`vtruxunpluggingchargehandleendofcharge`) | `pins.json`, `reference.json` |
 | The reaction's delays | the corpus | spec 6, 7; `interposer-firmware/termination_ordering_raw.txt` |
 
-**Pins:** `pins.json` pins the thirteen captures and `reference.json` by sha256.
+**Pins:** `pins.json` pins the thirteen captures (`../fidelity/README.md`, "The
+captures") and `reference.json` by sha256.
 The model reads its dwells from `reference.json`.
 
 ## Checks against real data

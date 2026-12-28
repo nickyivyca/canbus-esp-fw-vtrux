@@ -413,79 +413,6 @@ def test_page_summary():
 
 
 # ---- the extractor ------------------------------------------------------------
-def test_pins_refuse():
-    """check_present names a raw capture with no pin and one missing, before
-    any is read; extract() refuses a raw capture that does not match its
-    pin, in the one read capture_filter makes of it (2026-12-18), before it
-    parses anything. Can-fail: the extractor's pin_check."""
-    with captures.scratch_run("models-fidelity-test") as d:
-        rel = "a.log"
-        with open(os.path.join(d, rel), "wb") as f:
-            f.write(b"one byte changed\n")
-        pl = (None, d)                  # the old folder only
-
-        def cap(name, sha):
-            return {"c": {"files": [[name, sha]], "for": ["B1"]}}
-        probs = REF.check_present(cap(rel, None), pl)
-        assert len(probs) == 1 and "no pin" in probs[0], probs
-        probs = REF.check_present(cap("b.log", "0" * 64), pl)
-        assert len(probs) == 1 and "missing" in probs[0], probs
-        assert REF.check_present(cap(rel, "0" * 64), pl) == [], \
-            "check_present reads no capture; the filter's read checks the hash"
-        parsed = []
-        real = captures.detect_pt_bus_why, captures.use_canre
-        captures.detect_pt_bus_why = lambda *a: parsed.append(a) or (2, "")
-        captures.use_canre = lambda work: None
-        try:
-            try:
-                REF.extract(cap(rel, "0" * 64), pl, 1)
-                refused = False
-            except Exception as e:      # past the filter, the parse fails
-                refused = isinstance(e, REF.Refused) and "pinned" in str(e)
-        finally:
-            captures.detect_pt_bus_why, captures.use_canre = real
-        assert refused and not parsed, (refused, parsed)
-
-
-def test_pins_canlogs():
-    """The extractor reads a raw capture where captures.locate_log finds it
-    (the charge-interposer reviewer's batch 2026-12-17 (1)): by its base
-    name in the flat CANLogs folder, its old subfolder dropped; from CANLogs
-    when it is in both places; at its old path when only there; and the
-    pin check and the parse read the same file. Can-fail: find_log."""
-    with captures.scratch_run("models-fidelity-test") as d:
-        new, old = os.path.join(d, "canlogs"), os.path.join(d, "old")
-        rel = "sub/a.log"
-        flat = os.path.join(new, "a.log")
-        os.makedirs(new)
-        os.makedirs(os.path.join(old, "sub"))
-        with open(flat, "w") as f:
-            f.write("canlogs copy\n")
-        pl = (new, old)
-        caps = {"c": {"files": [[rel, "0" * 64]], "for": ["B1"]}}
-        assert REF.check_present(caps, pl) == []
-        assert REF.places_of(caps, pl) == ["CANLogs"]
-        with open(os.path.join(old, rel), "w") as f:
-            f.write("old copy\n")
-        assert REF.places_of(caps, pl) == ["CANLogs"], \
-            "in both places: the CANLogs copy is the one read"
-        seen = []
-        real = REF.capture_filter.filter_captures
-        REF.capture_filter.filter_captures = \
-            lambda out, files, *a, **k: seen.append(list(files))
-        try:
-            try:
-                REF.frames_of("c", caps["c"], pl, d)
-            except Exception:
-                pass                    # nothing was filtered; only the call
-        finally:
-            REF.capture_filter.filter_captures = real
-        assert seen and seen[0] == [flat], seen
-        os.remove(flat)
-        assert REF.check_present(caps, pl) == []
-        assert REF.places_of(caps, pl) == ["reverse-it"]
-
-
 def test_diff():
     """--check's comparison names a changed figure, deep in a list; each
     committed reference.json passes its pin, and a copy with one figure
@@ -1370,8 +1297,7 @@ def test_mutations_runner():
 TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_hold_dither, test_charger_retries, test_ceiling_starts,
          test_page_runs, test_page_summary,
-         test_pins_refuse,
-         test_pins_canlogs, test_diff,
+         test_diff,
          test_summary, test_records, test_established, test_judge_b1, test_judge_b2a,
          test_judge_b2b, test_judge_b3, test_judge_ac, test_judge_fh, test_judge_cp,
          test_judge_hv, test_judge_pg, test_holds_for_a_harness, test_no_b4_check, test_report_exit,
@@ -1434,8 +1360,6 @@ MUTANTS = [
     (_sf("cut_last_dwell"), test_hold_dither),
     (_sf("retry_src3"), test_charger_retries),
     (_sf("drop_window"), test_charger_retries),
-    (_ref("pin_check"), test_pins_refuse),
-    (_ref("find_log"), test_pins_canlogs),
     (_rc("source_pin"), test_records),
     (_rc("settled"), test_records),
     (_rc("precharge"), test_records),

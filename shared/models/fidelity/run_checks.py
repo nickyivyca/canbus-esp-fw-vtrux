@@ -8,9 +8,10 @@ prints. FOLDER must not exist. It gets one <name>.txt per check, with the
 command, its output and its exit code, and summary.txt. A model's doc cites
 the commit and this folder.
 
-fid-reference reads about 10 GB of captures; on madhouse-debian run this in
-build.slice (AGENTS.md, "Parallel work on the shared machine"). Exit 0 when
-every check exits 0, 1 when one does not, 2 refused.
+It needs a Python with numpy, cantools and pyarrow, and what captures.py names
+to reach the CAN log archive. On madhouse-debian run it in build.slice
+(AGENTS.md, "Parallel work on the shared machine"). Exit 0 when every check
+exits 0, 1 when one does not, 2 refused.
 """
 
 import argparse
@@ -29,7 +30,7 @@ CHECKS = {
     "interface-can-fail": ["shared/models/python/test_interface.py", "--can-fail"],
     "gene": [F + "gene_check.py", "--can-fail"],
     "gene-tests-can-fail": [F + "test_gene.py", "--can-fail"],
-    "capture-filter-can-fail": [F + "test_capture_filter.py", "--can-fail"],
+    "captures-can-fail": [F + "test_captures.py", "--can-fail"],
     "fidelity-tests-can-fail": [F + "test_fidelity.py", "--can-fail"],
     "fid-startup-transient": [F + "check.py", "B1"],
     "fid-stale-soc": [F + "check.py", "B2a"],
@@ -79,6 +80,10 @@ def main():
         return 2
     if os.path.exists(a.out):
         print("REFUSED: %s exists" % a.out)
+        return 2
+    r = subprocess.run([sys.executable, "-B", F + "captures.py", "--install"],
+                       cwd=ROOT, stdin=subprocess.DEVNULL)
+    if r.returncode:
         return 2
     os.makedirs(a.out)
     names = a.only or list(CHECKS)
