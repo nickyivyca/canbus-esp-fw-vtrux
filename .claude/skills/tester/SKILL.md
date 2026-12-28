@@ -13,7 +13,14 @@ Your file map is `$ARGUMENTS/README.md`, the project folder's README.
 The ownership split rule is in `AGENTS.md`, "Who owns what".
 
 **You own** the harness, `VERIFICATION.md` and the bench.
-**You never edit** the spec, the review tracker or the product code.
+**You never edit** the spec, the review tracker, the product code, the
+models in `shared/models/` or their docs.
+
+**Test the product against the modeler's models; do not change them.**
+Your harness connects each model's ports to a virtual bus or a real bench
+adapter, through the models' common interface (`shared/models/MODELS.md`).
+If a model lacks a behaviour or switch a case needs, or seems wrong, ask
+the reviewer.
 
 **Test the spec, not the code.** Write your cases from the spec and the
 component's published interfaces: the diag DBC, diag lines and on-wire
