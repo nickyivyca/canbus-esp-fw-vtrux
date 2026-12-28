@@ -1,4 +1,10 @@
-"""Unit tests for the inhibitor core. No CAN, no captures, ~1 s."""
+"""Unit tests for the inhibitor core. No CAN, no captures, ~1 s.
+
+The GENE MCU's receive rules are the shared models' (vtrux_models.gene), at the
+"shared/models" pin, loaded by bench/gi_core_pin.py's use_models(), so this needs
+the pinned checkout ../shared-<tag>/ beside the worktree and refuses without it.
+score() is inhibit_score.py's. Until 2026-12-28 both were models.py here.
+"""
 import os
 import sys
 
@@ -8,11 +14,19 @@ import sys
 # script's own directory on sys.path anyway and an insert of a non-existent
 # directory is silently ignored. A dead line that cannot fail is worse than no
 # line: it reads as the thing making the imports work.
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "bench"))
+sys.path.insert(0, HERE)
 
 from sync import SlotSync
 from inhibit import Inhibitor, TORQUE_ZERO
-import models as M
+import gi_core_pin
+try:
+    gi_core_pin.use_models()
+except gi_core_pin.Refused as e:
+    raise SystemExit("test_core: %s" % e)
+from vtrux_models.gene import receivers as M
+from inhibit_score import score
 
 PASS = []
 FAIL = []
@@ -251,7 +265,7 @@ print("\n== scoring sanity ==")
 m = M.PerFrame()
 m.deliver(0.0, (0x0B, 0x48, 0x81, 0, 0, 0), False)     # +328
 m.deliver(1.0, (0x08, 0x00, 0x80, 0, 0, 1), False)     # 0
-sc = M.score(m, 0.0, 2.0)
+sc = score(m, 0.0, 2.0)
 check("zero_fraction counts the zero half", abs(sc["zero_fraction"] - 0.5) < 1e-6,
       "%.4f" % sc["zero_fraction"])
 check("mean_abs is the time average", abs(sc["mean_abs"] - 164.0) < 1e-6,

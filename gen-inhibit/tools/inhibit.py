@@ -14,7 +14,8 @@ You cannot erase a frame from a CAN bus by transmitting one. The genuine VCM
 frame is always received by the GENE MCU. Inhibition therefore has to work at
 the layer above: either by being the frame the GENE MCU *acts on*, or by
 making the genuine frame the one it *discards*. Which of those applies depends
-on how the GENE MCU consumes 0x051, which is not known -- see models.py.
+on how the GENE MCU consumes 0x051, which is not known in full: the truck rules
+out accept-newest and per-frame (spec 12.2; shared/models gene/gene.md).
 Three polarities are provided because they win under different receiver
 models:
 

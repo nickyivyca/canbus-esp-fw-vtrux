@@ -1,8 +1,10 @@
 # `tools/`
 
 The generator inhibitor's host-side tools: the pure core (`sync.py`,
-`inhibit.py`, `models.py`), the on-vehicle runner, the benches, and the
-virtual-bus host-confinement guard. Nothing here is built into an image or runs
+`inhibit.py`), the on-vehicle runner, the benches, and the virtual-bus
+host-confinement guard. The models of the GENE MCU and the VCM are shared code
+in `shared/models/`, taken at the `shared/models` pin through
+`bench/gi_core_pin.py`'s `use_models()`. Nothing here is built into an image or runs
 on the device. Moved here from the `reverse-it` repo on 2026-10-08 so the
 reference and its firmware port live together, as `tools/gen_inhibit/`; flat in
 `gen-inhibit/tools/` since port step 0d (2026-10-26). The build tooling's
@@ -68,12 +70,12 @@ error observed at run time rather than from a constant.
 |---|---|
 | `sync.py` | **The synchroniser.** Phase-locked loop on the VCM's slot. Pure, no imports. Uses the rolling counter as the slot count, so a dropped frame cannot slip a cycle. |
 | `inhibit.py` | **The core.** Pure, no imports. Decides whether it is safe to transmit, when, and with what payload. |
-| `models.py` | Hypotheses about how the GENE MCU consumes 0x051, and the scorer. |
-| `replay_inhibit.py` | Offline bench: real command content from a capture, modelled bus timing, swept. Its default `--log` is `../../CANLogs/VtruxLogs/generator-on-then-off.log` from the reverse-it root since 2026-12-18 (reverse-it's log move; `projects/vtrux/logs/` before), tested by `bench/test_can_logs_paths.py`. |
-| `live_bench.py` | Three nodes on a virtual CAN segment, real sockets and real clocks. |
+| `replay_inhibit.py` | Offline bench: real command content from a capture, modelled bus timing, swept. Its default `--log` is `../../CANLogs/VtruxLogs/generator-on-then-off.log` from the reverse-it root since 2026-12-18 (reverse-it's log move; `projects/vtrux/logs/` before), tested by `bench/test_can_logs_paths.py`. The receive rules are the pinned shared/models' (`bench/gi_core_pin.py` `use_models()`), the scorer `inhibit_score.py`. |
+| `live_bench.py` | Three nodes on a virtual CAN segment, real sockets and real clocks. The receive rules and the scorer as in `replay_inhibit.py`. |
+| `inhibit_score.py` / `test_inhibit_score.py` / `test_inhibit_score_mutants.py` | The scorer of a run against the GENE MCU's receive rules: `score()` and `worst()`. A rule that acted on no command is `no_frames`, not a full inhibit, and ranks worst. 21 ok, 15 of 15 mutants killed. |
 | `vehicle_runner.py` | **The on-vehicle tool.** One dongle, plugged in alongside the VCM. Observe-only by default. Arm/disarm, engage interlock, health monitor, verdict. **On a bench host it would open a bench adapter only by `--role <role>`** (shared/bench SPEC section 8, user 2026-11-18; the reviewer ruled on 2026-11-18 that it covers this tool), **but `--role` is refused there for now**, with the one-line reason that it needs the shared bench guard: every `--role` open must check that the bench lock is held by this process or an ancestor, as the gen-inhibit tester or implementor (reviewer, 2026-11-19), and that guard (shared/bench `bench_lock.guard`, agreed by both reviewers on 2026-11-19) is not in the shared tag gen-inhibit pins yet. Once it is, `--role` opens through canbench's `bench_layer.open_bench` with that guard set and `restore=True`. A bench host is one with canctl at canbench's path (`CANBENCH_CANCTL`, default `/usr/local/sbin/canctl`). There, before canbench loads or anything opens, `--interface auto`, every other `--interface` but `udp_multicast` (the virtual segment, still allowed), and `--role` with an `--interface` or a `--channel` are refused, and the refusal prints the `--role` form; then `--role` itself is refused. Off a bench host (the truck) nothing changes, and `--role` is refused. `--channel` defaults to `can0` once that check has passed. |
-| `bench_vehicle.py` | A truck-shaped rig to rehearse the runner against, including a mode that simulates the inverter latching a bad CAN state. |
-| `test_core.py` | 43 unit tests for the core. ~1 s, no CAN, no captures. |
+| `bench_vehicle.py` | A truck-shaped rig to rehearse the runner against, including a mode that simulates the inverter latching a bad CAN state. It drives the shared models `vtrux_models.vcm` and `vtrux_models.gene` at the `shared/models` pin; this file is the bus part. With `--latch-on-dup` only `0x471` stops; `0x617` B7 stays `0xC8`. |
+| `test_core.py` | 43 unit tests for the core. ~1 s, no CAN, no captures. The receive rules are the pinned shared/models' (`bench/gi_core_pin.py` `use_models()`), so it needs that checkout, `../shared-<tag>/` beside the worktree; `score()` is `inhibit_score.py`'s. |
 | `test_vehicle_runner_root.py` | The implementor's self-test of where `vehicle_runner.py` takes `canbench` from: `--interface auto` (the default) loads it through `can_tools_pin.use()`, at the can-tools commit `can_tools_pin.json` pins, by file from `scratch/can-tools/<commit>/` (AGENTS.md, "can-tools", user 2026-10-30). Refused, each as a one-line exit: `CAN_TOOLS_DIR` unset, the pin not installed (naming the install command), a `canbench` already imported from elsewhere. sys.path is the same after the call as before it; a `canbench` earlier on the path, the clone's HEAD and reverse-it's mirror do not stand in for the pin. An explicit `--interface kvaser` or `gs_usb` on Linux applies the pinned canbench's `linux_fixes` before the open, loaded the same way (reviewer, 2026-11-12; not the bench harness's `kvaser_bus`, whose bench guard refuses without the bench lock): a fake `can.Bus` shows the fixes were applied when it was called; without the setting or the install it refuses before the open; other interfaces, and `kvaser` off Linux, load nothing and need no setting. Each child runs off a bench host (`CANBENCH_CANCTL` names no file), as on the truck. Against `test_can_tools_pin.py`'s stand-in clone, in the run's own `gi_paths.scratch("vehicle-runner-test")` folder, removed when the run ends (AGENTS.md "Removing scratch"); needs python-can. Until 2026-10-30 it loaded `$CAN_TOOLS_DIR/canbench` straight from the clone, and before that reverse-it's mirror from `$REVERSE_IT_DIR`. Not evidence. |
 | `gi_diag_table.py` | **The diag frame table for Python** (shared/diag D4): generated from `../diag/vtrux-wican-diag.dbc` by shared/diag's `tools/diag_table_gen.py`, with `../firmware/main/gi_diag_table.c` and `.h` from the same run, and committed. `SCHEMA_VERSION`, `SCHEMA_HASH` and `MESSAGES`, read by shared/diag's `python/diag_pack.py`. Never edited by hand: regenerated whenever the DBC changes. The implementor's (product code); the tester's DBC check regenerates it and compares. |
 | `test_vehicle_runner_roles.py` | The implementor's self-test of `vehicle_runner.py`'s open on a bench host (shared/bench SPEC section 8; reviewer, 2026-11-18). `CANBENCH_CANCTL` points at a fake canctl in the run's own `gi_paths.scratch("vehicle-runner-roles-test")` folder, removed when the run ends, present or absent. Stand-ins replace `can.Bus` and `import_canbench`, so nothing opens and no canctl runs. **Absent:** auto, explicit interfaces and the `can0` default behave as before, and `--role` is refused before anything opens. **Present:** auto, each explicit interface with and without `--channel`, and `--role` with `--interface` or `--channel` are refused before canbench loads or anything opens, with the `--role` form and, for auto and explicit interfaces, that `--role` needs the shared bench guard; `udp_multicast` is allowed; `--role` for each of the five roles is refused with a one-line reason naming the shared bench guard, by the check itself, before canbench loads or anything opens (reviewer, 2026-11-19). Hand mutants of the change: 15 of 15 killed by an assertion (scratch runner, not committed). `test_vehicle_runner_root.py` runs its children with no canctl. Not evidence. |
@@ -404,11 +406,13 @@ through it quantises to a tick, which surfaces as a phase error of about half a
 tick and a reply latency that reads as exactly `0.000 ms`. The first laptop
 preflight failed this way: `phase error p99 8.4958 ms`, `locked: False`, NO-GO.
 
-`vehicle_runner.py`, `bench_vehicle.py` and `live_bench.py` therefore take every
-timestamp from `_now = time.perf_counter` -- `QueryPerformanceCounter()` on
-Windows, `clock_gettime(MONOTONIC)` on Linux, monotonic and sub-microsecond on
-both. `inhibit.py`, `sync.py` and `models.py` receive timestamps as arguments
-and never read a clock, so they were unaffected.
+`vehicle_runner.py` and `live_bench.py` therefore take every timestamp from
+`_now = time.perf_counter` -- `QueryPerformanceCounter()` on Windows,
+`clock_gettime(MONOTONIC)` on Linux, monotonic and sub-microsecond on both.
+`bench_vehicle.py` takes its time from the shared models' `HostClock`, which
+reads `time.perf_counter` too. `inhibit.py`, `sync.py` and the shared models'
+receive rules receive timestamps as arguments and never read a clock, so they
+were unaffected.
 
 **Any timing measured on a Windows host before 2026-09-06 is void.** A run that
 reports a reply latency of exactly `0.000 ms` is reporting a broken clock, not a

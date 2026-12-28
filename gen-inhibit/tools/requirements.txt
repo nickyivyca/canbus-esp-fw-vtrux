@@ -2,8 +2,9 @@
 #   python3.13 -m pip install -r gen-inhibit/tools/requirements.txt
 
 # CAN transport, for live_bench.py / bench_vehicle.py (virtual udp_multicast)
-# and vehicle_runner.py (real dongle). The offline bench and the unit tests
-# need nothing at all -- sync.py, inhibit.py and models.py import nothing.
+# and vehicle_runner.py (real dongle). The unit tests need no package:
+# sync.py and inhibit.py import nothing, and the receive rules come from the
+# pinned shared/models checkout (bench/gi_core_pin.py's use_models()).
 python-can>=4.0
 
 # Real-dongle auto-detection (--interface auto) goes through
