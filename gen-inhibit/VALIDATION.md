@@ -122,6 +122,11 @@ missing.
 - **`offset_us` above 4000 is rejected** because a probe scheduled beyond
   the shortest observed VCM inter-frame gap (4.69 ms) would land after the
   next genuine frame and make the measurement meaningless.
+  - *After the gap correction of 2026-12-27 (section 5):* the cap stays at
+    4000 us (user, Q111c, 2026-12-27: "no change"). The shortest gap is
+    now 3.97 ms, so an offset from 3.97 to 4.0 ms lands late only at a gap
+    under 4.0 ms: 1 of 1,319,697 measured gaps. The witness's late-probe
+    rule flags such a probe.
 - **Arming brings the bus up itself:** this removed the original soft-lock
   where arming an idle device left the worker busy-waiting on
   `ESP_ERR_INVALID_STATE` at priority 18 and starved httpd.
@@ -345,6 +350,30 @@ has no VCM and no inverter:
   4.69 ms is the minimum VCM `0x051` inter-arrival measured on the truck
   (range 4.69-16.4 ms, median 9.4-10.5 ms, counter `+1` 100 % of the time,
   unchanged across an engine start).
+  - *Corrected 2026-12-27 (user, Q111a):* 4.69 ms was the shortest gap in
+    a window of about 7 s around one engine start in `truck_passive1`. That
+    whole capture's shortest gap is 4.090 ms. The truck PASSIVE night of
+    2026-12-27 found gaps down to 4.133 ms, which raised Q111.
+  - *The new basis:* a sweep of every `0x051` gap in the truck captures
+    timestamped in hardware (Kvaser `truck_passive*` and the Ixxat truck
+    witnesses, 2026-09-06 to 2026-12-27): 1,319,697 gaps.
+    - The shortest is **3.97 ms** (3.972 ms), in
+      `witness_20261210T213651.asc` at +360.409 s, after a gap of
+      17.594 ms.
+    - 438 gaps are under 4.69 ms, 166 under 4.5 ms and 1 under 4.0 ms.
+    - 437 of the 438 follow a gap of 12 ms or more (11.9-18.7 ms): one
+      late VCM frame, then the next on schedule.
+    - Once, on 2026-12-13, three short gaps came within about 1.1 s
+      (`witness_20261213T202219.asc`: 4.006 ms at +969.843 s, 4.033 ms at
+      +970.843 s and 4.100 ms at +970.943 s).
+    - Gaps of up to 18.7 ms come before short ones, so 16.4 ms is not the
+      longest gap.
+    - The archive's host-timestamped logs cannot resolve gaps at this
+      scale, and the captures with the laptop tool sending `0x051`
+      (`truck_real*`, `truck_nofuse_*`) are not clean truck data.
+  - The record:
+    `$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/vcm_0x051_gaps/phase4_report.txt`,
+    with its scratchpad and data in the same folder.
 - **Status:** validated.
 
 ### The IRAM interrupt option
@@ -436,7 +465,9 @@ has no VCM and no inverter:
     trip or a key cycle. Clearing the record addresses that directly, and says
     what it means.
   - Without it, the worst case is a diag hold from going live to the first
-    completion: one `0x051` gap, 4.69-16.4 ms, or up to about half a second if
+    completion: one `0x051` gap, 3.97 ms or more (median near 10 ms; was
+    4.69-16.4 ms before the correction of 2026-12-27, section 5), or up to
+    about half a second if
     the device goes live and the bus then stops, bounded by the trip that
     follows. Not silence.
 
@@ -967,7 +998,8 @@ would have latched trip 5. At 1.0 s the worst case is ~0.57 s.
     If the VCM's next `0x051` is one of them, the frame was late or possibly
     late.
   - The cost: a frame that completed in time but was seen late is a skip.
-    This needs a worker delay of almost one VCM interval (minimum 4.69 ms).
+    This needs a worker delay of almost one VCM interval (minimum 3.97 ms;
+    was 4.69 ms before the correction of 2026-12-27, section 5).
     The design case's worst preemption is 2.39 ms (section 5).
   - The alternative not taken: keep the old text and judge B4 as "device
     late + on time, unverified >= witness late". The device would then stay
@@ -1759,6 +1791,17 @@ was read as a logger on the truck dropping frames).
   night 1 (`gen-inhibit-truck-bringup.md`, section 1): every finding of that
   night was a decision input or power. Interception was not exercised on the
   truck that night: no RESPOND and no transmit.
+- **The 1600 us limit after the gap correction:** user, Q111b, 2026-12-27:
+  option (a), keep 1600 us and reword its basis. The old basis took the
+  shortest gap as 4.69 ms. The truck's shortest is 3.97 ms (section 5), which
+  leaves about 1.03 ms for the decision. The limit is now set for
+  availability, not safety: an answer that misses is withdrawn and counted
+  as a skip, never sent late (spec 5.2), and three skips in less than 1 s
+  latch trip 7. The option not taken: a limit of 1030 us. It would need a
+  faster decision and would block the cut-over, because truck test A read
+  1,373 us in INHIBIT and the bench reads 1,173-1,315 us. The spec 12.4 row
+  "The shortest truck gaps" tests what the 1600 us limit allows at the
+  shortest measured gaps (user, Q111d and Q114, 2026-12-28).
 - **Emulation cases from truck nights:** user, Q69, 2026-12-12: "yes". The
   truck's records of each night become emulation cases.
 - **The error spread on the truck:** user, Q69, 2026-12-12. Way 1 is the

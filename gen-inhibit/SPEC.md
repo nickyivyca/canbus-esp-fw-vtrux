@@ -384,12 +384,13 @@ interlock structural: a reactive trail transmits only in response to a received
 RX.
 
 The deadline is the VCM's *next* frame, and the number that matters is the
-**4.69 ms** minimum inter-arrival measured on the truck.
+**3.97 ms** shortest inter-arrival measured on the truck, in captures
+timestamped in hardware (*corrected 2026-12-27, user, Q111a*: was 4.69 ms).
 
 Decisions:
 
 - **A plain high-priority task is sufficient**, because the worker's overhead
-  is far inside the 4.69 ms guard band (section 12 measures it).
+  is far inside the 3.97 ms guard band (section 12 measures it).
 - **The IRAM interrupt option stays at the stock setting.**
   `CONFIG_TWAI_ISR_IN_IRAM` is not set.
 - **Trail timing avoids the same-ID collision** a lead or simultaneous
@@ -441,7 +442,7 @@ holds is a section 12 test on a full-replay bus.
    frames are being transmitted -- **mode INHIBIT**, live, key on, and not
    suppressed by 6.3 -- a diag page that falls due is queued only
    **immediately after an inhibit frame has been observed complete** -- the
-   moment the VCM's next `0x051` is furthest away (>= 4.69 ms), giving the
+   moment the VCM's next `0x051` is furthest away (>= 3.97 ms), giving the
    lowest-priority frame on the bus several ms to find an idle slot. At any
    other moment it waits for the next completion. When no inhibit frames are
    being transmitted -- not live, key off, PASSIVE, RESPOND -- diag keeps its
@@ -2019,7 +2020,7 @@ Two more requirements on how runs are conducted:
 
 **Every capture in the corpus has batched timestamps**, so a replay "at
 recorded timing" sends each batch back to back. That saturates the bench bus
-in patches and squeezes VCM `0x051` gaps below the truck's 4.69 ms floor.
+in patches and squeezes VCM `0x051` gaps below the truck's 3.97 ms floor.
 Replay results are harsher than the truck: conservative for receive backlog,
 pessimistic for low-priority transmit timing such as diag. The truck's real
 burst structure and VCM gap distribution under load cannot be measured from
@@ -2027,7 +2028,8 @@ the corpus; that needs a new capture with a logger that timestamps at the
 wire in hardware.
 
 **A replay on a clean fixed-period grid is not the truck.** The truck's
-`0x051` arrives every 4.69 to 16.4 ms and is jittery. Reactive trail is
+`0x051` arrives at gaps of 3.97 ms or more, with a median near 10 ms, and
+is jittery. Reactive trail is
 cadence-independent, so the present margin holds regardless, but a perfect-grid
 replay flatters any strategy that is *not* purely reactive.
 
@@ -2267,12 +2269,20 @@ proof of the highest layer it touches.
 below **1600 us**, in INHIBIT and in PASSIVE. Why: the decision runs between
 the receipt of a `0x051` and the queueing of the answer, so its cost is part
 of the answer's timing. The answer must be on the wire before the VCM's next
-`0x051`, at least 4.69 ms later (5). After the decision it can still wait for
-the design-case preemption (2.39 ms, 5), one frame already on the wire
-(276 us, 5.2) and its own frame (276 us). That leaves about 1.75 ms, and
-1600 us is the bucket edge below it, so a sample over the limit shows in
-its bucket even when the max is not read. A full bench run records its
-`decide` max as a reference only.
+`0x051` (5). After the decision it can still wait for the design-case
+preemption (2.39 ms, 5), one frame already on the wire (276 us, 5.2) and its
+own frame (276 us). At the usual gap of about 10 ms, more than 6 ms is left
+for the decision. At the shortest truck gap, 3.97 ms (5), about 1.03 ms is
+left. At 1600 us, an answer misses its deadline only if two things occur
+together: a gap under 4.54 ms, and the full design-case preemption. Such
+gaps are rare: under 4.5 ms were 166 of 1,319,697 measured gaps, about 1 in
+8,000. An answer
+that misses is never sent late: it is withdrawn and counted as a skip, and
+three skips in less than 1 s latch trip 7. So the limit is set for
+availability, not for safety (*reworded 2026-12-27, user, Q111b*: the
+limit was derived from a 4.69 ms gap). 1600 us is a bucket edge, so a
+sample over the limit shows in its bucket even when the max is not read. A
+full bench run records its `decide` max as a reference only.
 
 **What only the truck shows.** Emulation cases are built from the truck's
 records of these:
@@ -2319,6 +2329,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | **no error frames at a restart** (3; added 2026-10-13, user): a `/system_reboot` and a forced crash, each while live in INHIBIT under replayed traffic, put 0 error frames on the bus per an independent witness, and the restart record shows the step ran. The crash trigger exists only in a test build of the same commit, never in a prod build | bench | 3 |
 | failed transmit, all three forms (not queued, reported failed, late past the next `0x051`) | host mock-HAL | 7, C1 |
 | **The `decide` histogram** (added 2026-12-12, user, Q68): updated for every `0x051` in INHIBIT and PASSIVE and in no other mode, with the `rx_gap` bucket edges. On the bench, every full bench run records its `decide` max, in INHIBIT and in PASSIVE, as a reference; the limit is 1600 us (12.3; changed 2026-12-15, user, Q97) | host + bench | 11, 12.3 |
+| **The shortest truck gaps** (added 2026-12-28, user, Q111d, Q114). In INHIBIT, the VCM's `0x051` arrives at the shortest gaps measured on the truck (5), with the `decide` time held at 1001, 1315, 1373 and 1600 us, each with no added preemption and with the design-case preemption of 2.39 ms (5). The realistic cases: a 3.97 ms gap after a 16.7 ms gap; and the three short gaps of 2026-12-13 (4.006, 4.033 and 4.100 ms, the first two 1.000272 s apart, each after its measured longer gap). Required in each realistic case: no inhibit frame reaches the wire after the VCM's next `0x051`; every answer that misses its deadline is withdrawn and counted as a skip (5.2); trip 7 does not latch; and with no added preemption, no skip. Unrealistic cases, such as short gaps back to back and three short gaps within 1 s, are run and their results reported, with no pass condition | host (sched + shim) | 5, 5.2, 7, 12.3 |
 | receive-error self-disarm is reported | host mock-HAL | 7, C2a |
 | quiesce: INHIBIT and PASSIVE -> OBSERVE -> back, under traffic | bench + host mock-HAL | 8, D5 |
 | OTA refused (403) while armed in any non-OFF mode; accepted when OFF; `offset > 4000` rejected; arm refused when the bus will not come up | bench (OTA) + host mock-HAL (rest) | 3, 9.3, D6 |
@@ -2462,7 +2473,7 @@ Nothing here binds an implementation.
    transmitting at all rather than holding the last good value, and transmit
    permission should be the same computed fact as lock freshness rather than a
    separate interpretation of a phase estimate. `tWAKE` (standby to normal, max
-   40 us) is ~0.85 % of the 4.69 ms guard band, which argues for holding STBY
+   40 us) is ~1.0 % of the 3.97 ms guard band, which argues for holding STBY
    low across a run of good slots rather than cycling per frame.
 2. **WiFi during active inhibit.** Raised 2026-09-10. It pairs naturally
    with refusing OTA while armed -- both narrow what can perturb a live
@@ -2480,7 +2491,7 @@ Nothing here binds an implementation.
    higher risk than BLE. It would remove the last uncoordinated `can_disable()`
    callers. (2026-09-24: section 3.2 now bars those callers functionally while
    the bus is owned, so this is back to being a flash-space question.)
-5. **Whether the trail deadline should be sized from 4.69 ms rather than the
+5. **Whether the trail deadline should be sized from 3.97 ms rather than the
    nominal 10 ms period.** Unresolved from the laptop work; no evidence
    yet links our transmissions to error frames, and the passive error rate was
    *higher* than the armed one. The device's measured trail
@@ -2512,7 +2523,7 @@ Nothing here binds an implementation.
 11. **Is a measured-stimulus host rig good enough to defer emulator
    firmware?** The proposal at the end of section 12.2. It turns on whether a
    transmitting USB adapter batches outbound frames, and on whether an intended
-   schedule plus a few milliseconds of host noise reproduces the 4.69 ms floor
+   schedule plus a few milliseconds of host noise reproduces the 3.97 ms floor
    that actually matters.
 
 ## 15. Toolchain
