@@ -345,13 +345,13 @@ def test_hold_past_the_delay_is_overridden_at_the_delay():
     ok(b.state() == "OVERRIDE", "overridden once the delay has elapsed")
     ok(74900 <= b.t <= 75300, "at the delay (%d ms), not later" % b.t)
     # spec 4.1: decided from a tick, so the VCU's standing Low Power is
-    # repeated to the charger as CHARGER, 20 frames at 50 ms, each mirrored
+    # repeated to the charger as CHARGER, 60 frames at 50 ms, each mirrored
     sent = [o for o in b.out if o[0] == M.TO_CHARGER]
     mirrored = [o for o in b.out if o[1] == M.mirror_id(M.CMD_ID)]
     ok(len(sent) >= 1 and sent[0][3] == P.enc_master(1, P.MODE_CHARGER),
        "the repeat starts on the deciding tick, flow 1 mode CHARGER")
     ok(len(mirrored) == len(sent), "each repeated frame is mirrored")
-    frames = b.hold_fresh(12, step_ms=100, resend_low_power=False, soc=83.0)
+    frames = b.hold_fresh(35, step_ms=100, resend_low_power=False, soc=83.0)
     ok(len(sent) + len(frames) == b.core.cfg.burst_frames,
        "%d frames in the burst" % b.core.cfg.burst_frames)
     ok(all(f == P.enc_master(1, P.MODE_CHARGER) for f in frames),
@@ -361,7 +361,7 @@ def test_hold_past_the_delay_is_overridden_at_the_delay():
     ok(emitted_mode(out) == P.MODE_CHARGER, "a later hold frame is rewritten")
     # "the VCU's own page 00 ends any repeat" used to be asserted here, as
     # `_burst_left == 0`. It could not fail: hold_fresh() above has already
-    # drained all 20 frames, so the burst was over before the frame that is
+    # drained all 60 frames, so the burst was over before the frame that is
     # supposed to end it arrived. The real test is below.
 
 
@@ -618,7 +618,7 @@ def test_release_hands_page_00_back_and_takes_the_setpoint():
     b.arm(vmax=3.340, chg_max=300.0)
     b.low_power()
     ok(b.state() == "OVERRIDE", "override engaged")
-    originated = b.hold_fresh(30, vmax=3.593, chg_max=2.75, ibat=0.3,
+    originated = b.hold_fresh(45, vmax=3.593, chg_max=2.75, ibat=0.3,
                               resend_low_power=False)
     ok(b.state() == "HOLD",
        "chg_max 2.75 A with vmax pinned at 3593 mV releases into HOLD")
@@ -780,9 +780,9 @@ def _released(ibat=0.3, chg_max=2.75, max_avail_a=16.0):
     b = Bench()
     b.arm(max_avail_a=max_avail_a, vmax=3.340, chg_max=300.0)
     b.low_power()
-    b.hold_fresh(34, vmax=3.593, chg_max=chg_max, ibat=ibat,
+    b.hold_fresh(45, vmax=3.593, chg_max=chg_max, ibat=ibat,
                  resend_low_power=False)
-    # Long enough for the release's own repeat burst (4.1) to finish: 20
+    # Long enough for the release's own repeat burst (4.1) to finish: 60
     # frames at 50 ms, started ~1.1 s in. A test that read `synth` with the
     # burst still in flight was reading the release and calling it the trip.
     assert b.core._burst_left == 0, "the release burst is still in flight"
@@ -1349,7 +1349,7 @@ def test_charge_during_the_hold_ends_it_into_passthrough():
     straight to PASSTHROUGH, re-armable as after a TERMINATED.
 
     STRAIGHT to PASSTHROUGH, not via TERMINATED: the VCU sends a page-00
-    change as a ~20-frame burst, so a route through TERMINATED would hit the
+    change as a burst of frames, so a route through TERMINATED would hit the
     "CHARGE again" branch on frame 2 and land in PASSTHROUGH ~50 ms later
     anyway -- latched in appearance only. This checks the FIRST frame.
     """
@@ -1439,7 +1439,7 @@ def test_trip_during_override_goes_transparent_and_latches_safe():
     first = [o for o in b.out if o[0] == M.TO_CHARGER]
     ok(len(first) == 1 and first[0][3] == P.enc_master(1, P.MODE_LOW_POWER),
        "the trip repeats the VCU's standing Low Power at once")
-    originated = b.hold_fresh(20, vmax=3.340, chg_max=300.0,
+    originated = b.hold_fresh(35, vmax=3.340, chg_max=300.0,
                               resend_low_power=False)
     ok(len(first) + len(originated) == b.core.cfg.burst_frames
        and all(f == P.enc_master(1, P.MODE_LOW_POWER) for f in originated),
@@ -1877,7 +1877,7 @@ def test_a_boundary_that_changes_no_state_is_still_logged():
 def test_a_session_end_burst_logs_once_but_resets_every_frame():
     """Spec 6.1: one boundary, one line -- and the reset still level-triggered.
 
-    The VCU sends every page-00 change as a 20-frame burst, so once the
+    The VCU sends its STAND_BY as a 20-frame burst, so once the
     boundary started logging in PASSTHROUGH a single session end read as
     twenty identical lines. The event ring is bounded, so that is not merely
     untidy: it evicts real history.
@@ -2421,8 +2421,10 @@ def test_trip_codes_match_the_board_enum():
 
 # --- spec 4.1 / 6: the repeat burst and the staleness timers (B-1, B-6, B-7a)
 
-def test_a_tick_raised_trip_sends_all_twenty_repeat_frames():
-    """Spec 4.1: every repeat is 20 frames, whichever path raised it (B-1).
+def test_a_tick_raised_trip_sends_all_sixty_repeat_frames():
+    """Spec 4.1: every repeat is 60 frames, whichever path raised it (B-1).
+    The count here is the spec's, not the core's setting. It was 20 until
+    2026-12-28 (user), so the history below counts to 20.
 
     The trips reachable only from tick() -- BMS or charger stale, the charger
     out of state 12 past the debounce, the 6 h cap -- went through a _trip()
@@ -2444,7 +2446,7 @@ def test_a_tick_raised_trip_sends_all_twenty_repeat_frames():
     # Let the BMS go quiet with the charger still fresh: the trip comes from
     # tick(), and SAFE does not stop the burst -- _emit_repeat runs at the top
     # of tick(), above the armed-only return.
-    for _ in range(40):
+    for _ in range(50):
         b.t += 100
         b.charger_status(12)
         for side, fid, _ext, data in b.tick():
@@ -2452,11 +2454,37 @@ def test_a_tick_raised_trip_sends_all_twenty_repeat_frames():
                 sent.append(data)
     ok("BMS frames stale" in (b.core.trip_reason or ""),
        "the BMS went stale and tripped from tick()")
-    ok(len(sent) == 20,
-       "20 repeat frames reach the charger, not 19 (got %d)" % len(sent))
+    ok(len(sent) == 60,
+       "60 repeat frames reach the charger, not 59 (got %d)" % len(sent))
     ok(b.core.stats["synth"] == len(sent),
        "`synth` counts what was actually sent (synth=%d sent=%d)"
        % (b.core.stats["synth"], len(sent)))
+    # spec 8.3: the end line carries the count and the reason
+    end = _ev(b.core, "REPEAT ended")
+    ok(end is not None and (end.a, end.b, end.c) == (60, 60, M.REPEAT_COMPLETE),
+       "the repeat's end line says 60 of 60, COMPLETE (%r)" % (end,))
+
+
+def test_a_repeat_lasts_60_frames_at_50_ms():
+    """Spec 4.1: 60 frames at 50 ms, so the last one leaves 2,950 ms after
+    the first and the repeat still runs just before it."""
+    b = Bench()
+    b.arm(vmax=3.340, chg_max=300.0)
+    b.low_power()
+    b.t = 5000
+    b.charger_status(12)
+    b.bms(vmax=3.340, chg_max=300.0)
+    b.charger_fault(BELINV_inverterFault=1)
+    ok(b.state() == "SAFE", "tripped during the override, the repeat started")
+    times = [b.t] * len([o for o in b.out if o[0] == M.TO_CHARGER])
+    t0 = b.t
+    while b.t < t0 + 4000:
+        b.t += 10
+        times += [b.t for o in b.tick()
+                  if o[0] == M.TO_CHARGER and o[1] == M.CMD_ID]
+    ok(times == [t0 + 50 * k for k in range(60)],
+       "one frame every 50 ms from the trip, 60 in all (%d, last at +%d ms)"
+       % (len(times), times[-1] - t0))
 
 
 def test_each_bms_message_is_timed_on_its_own():
