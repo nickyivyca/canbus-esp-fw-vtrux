@@ -1750,10 +1750,16 @@ was read as a logger on the truck dropping frames).
   row agree is a hypothesis the data does not exclude.
 - **The scripted start's cadence:** corrected 2026-12-28 (user, Q118). The
   old figures (each attempt 1.09 s, a retry every 9.59 s with zero
-  variance) were from 2026-09-06 only. Check C3 (`shared/models`
-  `vcm/vcm.md`, tag `2026.12.28.2`) measured 214 blocked starts on
-  2026-09-06, 2026-12-13 and 2026-12-15: torque for 2.29 to 2.55 s, and
-  the next attempt 9.59 to 10.12 s later.
+  variance) were from 2026-09-06 only. The VCM's start request is now
+  modeled from 246 requests on 2026-09-06, 2026-12-13 and 2026-12-15, 214
+  of them blocked (`shared/models` `vcm/vcm.md`, "The request" and check
+  C3, tag `2026.12.28.4`). A blocked attempt fails at T = 2.25 to 2.54 s,
+  and the next one begins 2 T + 5.01 s after it, 9.51 to 10.09 s. The
+  spacing follows T, so it is not one constant. Fed the truck's own
+  `0x054`, the model ends 246 of 246 requests as the truck did. The first
+  figures written on 2026-12-28 (torque for 2.29 to 2.55 s, the next
+  attempt 9.59 to 10.12 s later) were from C3 at tag `2026.12.28.2`, which
+  dropped one failed start.
 - **Status:** validated.
 
 ### 12.3 Emulation: what must be provable without hardware

@@ -2056,17 +2056,20 @@ placement is prototyped (section 14.3), and are otherwise deferred:
   authority; this bullet only restates it.
 - **A scripted start** at a configurable offset, using the measured cadence:
   - bus-up to the VCM's crank command ~6.3 s;
-  - each blocked attempt commands torque for 2.29 to 2.55 s: a first stage
-    of 328 counts, then a crank stage of 1733 to 1842 counts from 0.69 to
-    0.88 s;
-  - the next attempt 9.59 to 10.12 s later, with no escalation or backoff;
+  - each blocked attempt: a first stage of 280 to 328 counts for 0.65 to
+    0.87 s, then two peaks of 1600 to 1842 counts with a dip between them,
+    each peak 0.5 s when the shaft does not turn; the attempt fails 2.25 to
+    2.54 s (T) after it began;
+  - the next attempt 2 T + 5.01 s after the last one began, 9.51 to
+    10.09 s, with no escalation or backoff;
+  - no more attempts after 101 failed ones in one wake;
   - 0.24 s to start once allowed.
 
   *Corrected 2026-12-28 (user, Q118):* it said "each attempt 1.09 s then
   abandoned, retry every 9.59 s with zero variance", measured on 2026-09-06
-  only. The figures are from 214 blocked starts on 2026-09-06, 2026-12-13
-  and 2026-12-15 (`shared/models` `vcm/vcm.md`, check C3, tag
-  `2026.12.28.2`).
+  only. The figures are from 246 start requests on 2026-09-06, 2026-12-13
+  and 2026-12-15, 214 of them blocked (`shared/models` `vcm/vcm.md`, "The
+  request" and check C3, tag `2026.12.28.4`).
 - **Background error frames at a configurable rate.** This is the one fact
   that invalidated the laptop tool's original abort logic (section 7).
 
