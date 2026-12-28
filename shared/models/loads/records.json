@@ -1,0 +1,78 @@
+{
+ "summary": {
+  "FH": {
+   "holds": {
+    "another_M0": {
+     "ibat_p10_a": 0.013,
+     "ibat_p90_a": 0.158,
+     "p12_w": 61,
+     "pack_v": 422.8,
+     "setpoint_a": 2.3,
+     "windows": 355
+    },
+    "charge_M0": {
+     "ibat_p10_a": 0.015,
+     "ibat_p90_a": 0.139,
+     "p12_w": 72,
+     "pack_v": 422.6,
+     "setpoint_a": 2.3,
+     "windows": 123
+    },
+    "vtrux_20260503_192242": {
+     "ibat_p10_a": 0.054,
+     "ibat_p90_a": 0.425,
+     "p12_w": 52,
+     "pack_v": 416.5,
+     "setpoint_a": 2.4,
+     "windows": 59
+    },
+    "vtrux_20260726_191901": {
+     "ibat_p10_a": 0.013,
+     "ibat_p90_a": 0.115,
+     "p12_w": 44,
+     "pack_v": 416.3,
+     "setpoint_a": 2.1,
+     "windows": 85
+    },
+    "vtrux_20260816_111915": {
+     "ibat_p10_a": 0.019,
+     "ibat_p90_a": 0.175,
+     "p12_w": 54,
+     "pack_v": 416.3,
+     "setpoint_a": 2.2,
+     "windows": 16
+    },
+    "vtrux_20260912_192748": {
+     "ibat_p10_a": 0.014,
+     "ibat_p90_a": 0.113,
+     "p12_w": 52,
+     "pack_v": 416.4,
+     "setpoint_a": 2.2,
+     "windows": 140
+    },
+    "vtrux_charge_M1": {
+     "ibat_p10_a": 0.02,
+     "ibat_p90_a": 0.095,
+     "p12_w": 69,
+     "pack_v": 422.3,
+     "setpoint_a": 2.3,
+     "windows": 72
+    },
+    "vtrux_partstruck_charge": {
+     "ibat_p10_a": 0.021,
+     "ibat_p90_a": 0.391,
+     "p12_w": 266,
+     "pack_v": 416.8,
+     "setpoint_a": 2.9,
+     "windows": 436
+    }
+   },
+   "not_settled": [
+    "full-charge-then-fail",
+    "vtruxchargeafterexportchargetest-80pctcv"
+   ],
+   "settle_s": 1200
+  }
+ },
+ "what": "the truck's figures for the FH check (vtrux_models.fidelity.records)"
+}

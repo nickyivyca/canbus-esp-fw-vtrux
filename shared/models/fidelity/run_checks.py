@@ -36,6 +36,9 @@ CHECKS = {
     "fid-bms-reset": [F + "check.py", "B2b"],
     "fid-hold-dither": [F + "check.py", "B3"],
     "fid-above-ceiling-start": [F + "check.py", "AC"],
+    "fid-full-charge-holds": [F + "check.py", "FH"],
+    "fid-charge-permission": [F + "check.py", "CP"],
+    "fid-records": [F + "records.py", "--check"],
     "fid-mutations": [F + "mutations.py"],
     "fid-reference": [F + "reference.py", "--check"],
 }

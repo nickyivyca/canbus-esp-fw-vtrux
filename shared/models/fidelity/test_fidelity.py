@@ -12,7 +12,8 @@ are known by construction. Needs the public repo's DBCs (P.dbc_dir), not
 REVERSE_IT_DIR. Also: the m-fidelity judges (step (2)), the closed loop,
 and the spec 12 "9.1" behaviours of the VCU and the BMS (step
 (3)), each model alone, switched on and off, measured with the same
-measures.
+measures. Also records.py, the harness's call full_charge_holds(), and the
+loads' 12 V steps.
 
     python3.13 -B test_fidelity.py [--can-fail]
 
@@ -38,9 +39,11 @@ from vtrux_models.fidelity import check as CK               # noqa: E402
 from vtrux_models.fidelity import loop as LP                # noqa: E402
 from vtrux_models.fidelity import measures as SF            # noqa: E402
 from vtrux_models.fidelity import mutations as MU           # noqa: E402
+from vtrux_models.fidelity import records as RC             # noqa: E402
 from vtrux_models.fidelity import reference as REF          # noqa: E402
 from vtrux_models.fidelity.parallel import pmap             # noqa: E402
-from vtrux_models.loads import hv_draw_a                    # noqa: E402
+from vtrux_models.loads import Loads, hv_draw_a             # noqa: E402
+from vtrux_models.loads import loads as LD                  # noqa: E402
 from vtrux_models.pack import Pack                          # noqa: E402
 from vtrux_models.truck import PACK_TO_BMS                  # noqa: E402
 from vtrux_models.vcu import vcu as VC                      # noqa: E402
@@ -446,6 +449,75 @@ def test_summary():
             b1["ended_in_hold"], b1["holds_s"]) == (3, 2, 1, 1, [27.5, 66.5]), b1
 
 
+HOLD_TEXT = """== a [OK] bus 1
+  LOW POWER stretch from 1970-01-01 00:16:40 UTC, 9000 s (2.50 h)
+     15 |  9.00/ 2.00/ 3.20 |    0% |
+     20 |  2.40/ 2.00/ 3.20 |    0% |
+     25 |  2.20/ 2.00/ 3.20 |    0% |
+     30 |  2.10/ 2.00/ 3.20 |    0% |
+
+== b [OK] bus 1
+  LOW POWER stretch from 1970-01-01 00:16:40 UTC, 600 s (0.17 h)
+      5 |  2.90/ 2.00/ 3.20 |    0% |
+"""
+TOPS_TEXT = """phase 2: genuine tops of charge. <=3.0 = first second
+
+a  (900 s stored)
+  <=3.0  t=   300  chgmax= 3.00 soc= 99.51 vmax=3.364
+  =0     t=   400  chgmax= 0.00 soc=100.00 vmax=3.375
+  LowPwr t=   500  chgmax= 0.00 soc=100.00 vmax=3.590
+    t=    60 chgmax=  0.00 soc= 91.00 vmax=8.190
+    t=   120 chgmax=171.25 soc= 94.01 vmax=3.334
+    t=   300 chgmax=  3.00 soc= 99.51 vmax=3.364
+"""
+
+
+def test_records():
+    """records.py: a hold's figures come only from its settled part, from
+    20 minutes after its Low Power; a hold with none is named; a top's rows
+    leave out the one from before the contactors closed; a source that is
+    missing or not its pin is refused; each committed records.json passes its
+    pin and an edited copy does not. Can-fail: settled, precharge,
+    source_pin."""
+    def win(t, ibat, **kw):
+        return dict({"t": t, "ibat": ibat, "chgmax": 0, "idc": 2.3, "soc": 100.0,
+                     "p12": 60.0, "vdc": 420.0}, **kw)
+    w = [win(1000 + 1200 + 60 * k, 0.1 * k) for k in range(11)]
+    w += [win(1100, 9.0), win(2500, 9.0, chgmax=2), win(2500, 9.0, idc=6.0),
+          win(2500, 9.0, soc=99.0)]
+    holds, without = RC.settled_holds({"a": w, "b": [win(1100, 9.0)]}, HOLD_TEXT)
+    assert holds == {"a": {"windows": 11, "setpoint_a": 2.2, "p12_w": 60,
+                           "pack_v": 420.0, "ibat_p10_a": 0.1,
+                           "ibat_p90_a": 0.9}}, holds
+    assert without == ["b"], without
+    assert RC.tops_of_charge(TOPS_TEXT) == {"a": {
+        "rows": [[94.01, 171.25], [99.51, 3.0]], "soc_at_3a": 99.51,
+        "soc_at_0a": 100.0}}, RC.tops_of_charge(TOPS_TEXT)
+    with captures.scratch_run("models-fidelity-test") as d:
+        p = os.path.join(d, *RC.TOPS.split("/"))
+        for made in (False, True):
+            if made:
+                os.makedirs(os.path.dirname(p))
+                with open(p, "w", encoding="utf-8") as f:
+                    f.write(TOPS_TEXT)
+                assert RC.read_sources("bms", d, {RC.TOPS: REF.sha256_file(p)})
+            try:
+                RC.read_sources("bms", d, {RC.TOPS: "0" * 64})
+            except REF.Refused as e:
+                assert ("not its pin" if made else "missing") in str(e), e
+            else:
+                raise AssertionError("a wrong source was read")
+        for model in RC.SOURCES:
+            assert RC.check_json(model) == [], RC.check_json(model)
+            with open(RC.path_of(model), "rb") as f:
+                body = f.read()
+            q = os.path.join(d, "records.json")
+            with open(q, "wb") as f:
+                f.write(body.replace(b"9", b"8", 1))
+            probs = RC.check_json(model, q)
+            assert len(probs) == 1 and "pinned" in probs[0], probs
+
+
 # ---- B1: "charge established" (the reviewer's figure, 2026-12-08) -------------
 def pilot(t, minutes=0):
     return (t, SF.CHG_PILOT, P.encode(P.BEL, SF.CHG_PILOT,
@@ -524,7 +596,21 @@ def syn_ref():
                    "ramp_steps": [[1.4, 2.9, 3.2]], "values": [0.0, 2.9]},
             "AC": {"delays_s": [3.152], "holds_s": [46.7], "soc": [83.0],
                    "then": ["STAND_BY"], "setpoints": [0.0],
-                   "setpoint_frames": 142}},
+                   "setpoint_frames": 142},
+            "FH": {"holds": {
+                "m": {"setpoint_a": 2.3, "p12_w": 60, "pack_v": 420.0,
+                      "ibat_p10_a": 0.0, "ibat_p90_a": 0.1},
+                "p": {"setpoint_a": 2.9, "p12_w": 266, "pack_v": 417.0,
+                      "ibat_p10_a": 0.0, "ibat_p90_a": 0.4}}},
+            "CP": {"tops": {
+                "a": {"rows": [[92.0, 240.0], [93.5, 195.0], [95.0, 150.0],
+                               [96.5, 105.0], [97.8, 66.0], [98.3, 10.0],
+                               [99.5, 3.0]],
+                      "soc_at_3a": 99.5, "soc_at_0a": 100.0},
+                "b": {"rows": [[91.0, 100.0], [92.5, 200.0], [94.0, 159.5],
+                               [95.5, 119.0], [97.0, 78.5], [97.5, 65.0],
+                               [98.2, 11.0], [99.6, 3.0]],
+                      "soc_at_3a": 99.6, "soc_at_0a": 99.9}}}},
         "captures": {
             "w": {"for": ["B2a"], "wakes": [{"soc0_s": 1.03, "soc_offset": 4.0},
                                             {"soc0_s": 1.04, "soc_offset": 20.0}]},
@@ -549,7 +635,22 @@ GOOD = {
            "dwells": {"0.00": [2.0, 2.0, 2.5], "2.90": [9.0, 9.5, 9.0]}},
     "AC": {"soc": 83.0, "delay_s": 3.15, "hold_s": 46.8, "then": "STAND_BY",
            "setpoint_frames": 140, "setpoint_min": 0.0, "setpoint_max": 0.0},
+    "FH": {"holds": {"m": {"reported_a": 2.3, "bus_a": 2.3, "delivered_a": 0.9,
+                           "pack_a": 0.15},
+                     "p": {"reported_a": 2.9, "bus_a": 2.9, "delivered_a": 1.6,
+                           "pack_a": 0.05}},
+           "zero": {"reported_a": 1.4, "bus_a": 1.4, "delivered_a": 0.0,
+                    "pack_a": -1.5}},
+    "CP": {"slope": 28.0, "step_soc": 98.0, "step_a": 10.5, "soc_at_3a": 99.55,
+           "soc_at_0a": 100.0, "a_at_100": 0.0, "leader_diff_a": 0.0,
+           "bus_diff_a": 0.12, "residuals": {"a": (1.0, 66.0, 97.8)}},
 }
+
+
+def _fh(name, **change):
+    """GOOD's holds with one hold's figures changed."""
+    holds = GOOD["FH"]["holds"]
+    return {"holds": dict(holds, **{name: dict(holds[name], **change)})}
 
 # behaviour -> [(rule whose band the change breaks, field changes)]
 BAD = {
@@ -579,6 +680,18 @@ BAD = {
            ("ac_setpoint", {"setpoint_frames": 0, "setpoint_min": None,
                             "setpoint_max": None}),
            ("ac_hold", {"then": "CHARGER"}), ("ac_hold", {"then": None})],
+    "FH": [("fh_pack", _fh("m", pack_a=0.19)), ("fh_pack", _fh("p", pack_a=-0.09)),
+           ("fh_report", _fh("m", reported_a=2.31)),
+           ("fh_report", _fh("p", bus_a=2.85)), ("fh_report", _fh("p", bus_a=None)),
+           ("fh_zero", {"zero": dict(GOOD["FH"]["zero"], delivered_a=0.01)}),
+           ("fh_drain", {"zero": dict(GOOD["FH"]["zero"], pack_a=0.0)})],
+    # a's ramp falls 30.0 A per %, b's 27.0; the step is in 97.8..98.2
+    "CP": [("cp_slope", {"slope": 26.9}), ("cp_slope", {"slope": 30.1}),
+           ("cp_step_soc", {"step_soc": 97.7}), ("cp_step_soc", {"step_soc": 98.25}),
+           ("cp_step_soc", {"step_soc": None}), ("cp_step_a", {"step_a": 11.1}),
+           ("cp_soc_3a", {"soc_at_3a": 99.4}), ("cp_soc_0a", {"soc_at_0a": None}),
+           ("cp_full", {"a_at_100": 0.25}), ("cp_leader", {"leader_diff_a": 0.1}),
+           ("cp_bus", {"bus_diff_a": 0.25})],
 }
 
 
@@ -627,6 +740,52 @@ def test_judge_b3():
 def test_judge_ac():
     """fid-above-ceiling-start's bands. Can-fail: ac_*."""
     _judge("AC")
+
+
+def test_judge_fh():
+    """fid-full-charge-holds's bands; a hold that was not run is VOID.
+    Can-fail: fh_*."""
+    _judge("FH")
+    short = dict(GOOD["FH"], holds={"m": GOOD["FH"]["holds"]["m"]})
+    assert CK.judge_fh([short], syn_ref()).void
+
+
+def test_judge_cp():
+    """fid-charge-permission's bands. Can-fail: cp_*."""
+    _judge("CP")
+    # no drop of 20 A between two rows is no step; no row before a step is no
+    # slope
+    assert CK.landmarks([[92.0, 48.0], [95.0, 30.0], [97.5, 15.0], [100.0, 0.0]]) \
+        == {"slope": 6.0, "before_soc": None, "step_soc": None, "step_a": None}
+    assert CK.landmarks([[92.0, 48.0], [95.0, 3.0]]) == {
+        "slope": None, "before_soc": 92.0, "step_soc": 95.0, "step_a": 3.0}
+
+
+def test_holds_for_a_harness():
+    """full_charge_holds(): ok with the models as they are, with every hold
+    in its words; not ok with a wrong charger or wrong loads, nor when a
+    records.json is not its pin. Can-fail: HV_FIXED_A 0.759."""
+    ok, why = CK.full_charge_holds()
+    assert ok and why.count("pack current") == 8, why
+
+    class Reports(CH.Charger):
+        delivered_current_a = property(lambda self: self.current)
+
+    class Heavy(Loads):
+        def _on_step(self, t, dt):
+            super()._on_step(t, dt)
+            self.load_current_a += 0.3
+    for kw, word in (({"charger": Reports}, "it delivers nothing"),
+                     ({"loads": Heavy}, "pack current")):
+        ok, why = CK.full_charge_holds(**kw)
+        assert not ok and word in why, (kw, why)
+    real = RC.check_json
+    RC.check_json = lambda model, path=None: ["%s: not its pin" % model]
+    try:
+        ok, why = CK.full_charge_holds()
+    finally:
+        RC.check_json = real
+    assert not ok and why.startswith("REFUSED"), why
 
 
 def test_no_b4_check():
@@ -902,6 +1061,75 @@ def test_model_b2b():
     assert LP.Loop(models=()).bms.reset_on_pull is False
 
 
+def test_model_load_steps():
+    """The loads' 12 V steps: the load is p12_w until chg_max first reaches
+    0 A; each step comes at its delay after that moment, once, in the order of
+    the delays, whatever order they were given in; chg_max leaving 0 A or
+    reaching it again moves nothing; each is logged with its time. The HV draw
+    is 0.559 + 1.512 x P12 / V (spec 9, P3a). Moved from the
+    charge-interposer's sims_test.py (aux_problems, 2026-10-09). Can-fail: the
+    steps timed from the start; timed again from a later 0 A; P12_GAIN 1."""
+    import logging
+    lines = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            lines.append(record.getMessage())
+    keep, level = Keep(), LD.log.level
+    LD.log.addHandler(keep)
+    LD.log.setLevel(logging.INFO)
+    try:
+        clock = Clock()
+        ld = Loads(clock, p12_w=266.0, steps=[(120.0, 60.0), (60.0, 136.0)])
+        ld.set_input("pack_v", 416.8)
+        for t, chg_max, want, said in (
+                (0.0, 300.0, 266.0, None),
+                (500.0, 50.0, 266.0, None),
+                (1000.0, 0.0, 266.0, "BMS: chg_max reached 0 A at t=1000.0s"),
+                (1059.9, 0.0, 266.0, None),
+                (1060.0, 0.25, 136.0, "12 V load step: 266.0 -> 136.0 W at "
+                 "t=1060.000s (+60.0s after chg_max reached 0 A)"),
+                (1100.0, 0.0, 136.0, None),
+                (1120.0, 0.0, 60.0, "12 V load step: 136.0 -> 60.0 W at "
+                 "t=1120.000s (+120.0s after chg_max reached 0 A)"),
+                (5000.0, 0.0, 60.0, None)):
+            del lines[:]
+            clock.advance(t - clock.now())
+            ld.set_input("chg_max", chg_max)
+            ld.step()
+            assert ld.output("p12_w") == want, (t, ld.output("p12_w"))
+            assert lines == ([said] if said else []), (t, lines)
+            amps = 0.559 + 1.512 * want / 416.8
+            assert abs(ld.output("load_current_a") - amps) < 1e-9, (t, amps)
+    finally:
+        LD.log.removeHandler(keep)
+        LD.log.setLevel(level)
+
+
+def _steps_from_the_start():
+    orig = LD.AuxSchedule.update
+
+    def update(self, t, chg_max):
+        if self.t_chg0 is None:
+            self.t_chg0 = 0.0
+        return orig(self, t, chg_max)
+    return (lambda: setattr(LD.AuxSchedule, "update", update),
+            lambda: setattr(LD.AuxSchedule, "update", orig),
+            "load steps timed from the start")
+
+
+def _steps_anchored_again():
+    orig = LD.AuxSchedule.update
+
+    def update(self, t, chg_max):
+        if chg_max <= 0.0 and self.t_chg0 is not None and t - self.t_chg0 > 50:
+            self.t_chg0 = t
+        return orig(self, t, chg_max)
+    return (lambda: setattr(LD.AuxSchedule, "update", update),
+            lambda: setattr(LD.AuxSchedule, "update", orig),
+            "load steps anchored again at a later 0 A")
+
+
 def test_mutations_runner():
     """mutations.py: a mutant is caught only on a band the
     control passes (not on the control's own FAIL), a VOID run survives;
@@ -935,10 +1163,12 @@ TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_hold_dither, test_charger_retries, test_ceiling_starts,
          test_pins_refuse,
          test_pins_canlogs, test_diff,
-         test_summary, test_established, test_judge_b1, test_judge_b2a,
-         test_judge_b2b, test_judge_b3, test_judge_ac, test_no_b4_check, test_report_exit,
+         test_summary, test_records, test_established, test_judge_b1, test_judge_b2a,
+         test_judge_b2b, test_judge_b3, test_judge_ac, test_judge_fh, test_judge_cp,
+         test_holds_for_a_harness, test_no_b4_check, test_report_exit,
          test_loop, test_model_b1, test_model_b2a, test_model_b2a_extended,
-         test_model_b2b, test_model_b3, test_model_ac, test_mutations_runner]
+         test_model_b2b, test_model_b3, test_model_ac, test_model_load_steps,
+         test_mutations_runner]
 
 
 def _sf(name):
@@ -949,6 +1179,11 @@ def _sf(name):
 def _ref(name):
     return (lambda: REF.RULES.__setitem__(name, False),
             lambda: REF.RULES.__setitem__(name, True), "extractor " + name)
+
+
+def _rc(name):
+    return (lambda: RC.RULES.__setitem__(name, False),
+            lambda: RC.RULES.__setitem__(name, True), "records " + name)
 
 
 _CK_RULES = tuple(CK.RULES)
@@ -992,6 +1227,9 @@ MUTANTS = [
     (_sf("drop_window"), test_charger_retries),
     (_ref("pin_check"), test_pins_refuse),
     (_ref("find_log"), test_pins_canlogs),
+    (_rc("source_pin"), test_records),
+    (_rc("settled"), test_records),
+    (_rc("precharge"), test_records),
     (_sf("est_fresh"), test_established),
     (_sf("est_mainc"), test_established),
     (_sf("est_pilot"), test_established),
@@ -1002,6 +1240,7 @@ MUTANTS = [
 ] + [
     (_ck(r), {"b1": test_judge_b1, "b2a": test_judge_b2a, "b2b": test_judge_b2b,
               "b3": test_judge_b3, "ac": test_judge_ac,
+              "fh": test_judge_fh, "cp": test_judge_cp,
               "premise": test_judge_b1}[r.split("_")[0]])
     for r in sorted(_CK_RULES)
 ] + [
@@ -1021,6 +1260,10 @@ MUTANTS = [
     (_const("vcu.vcu", "ABOVE_CEILING_SETPOINT_A", 19.4), test_model_ac),
     (_const("vcu.vcu", "ABOVE_CEILING_LP_DELAY_S", 1.18), test_model_ac),
     (_const("vcu.vcu", "CEILING_SOC_PCT", 84), test_model_ac),
+    (_const("loads.loads", "HV_FIXED_A", 0.759), test_holds_for_a_harness),
+    (_const("loads.loads", "P12_GAIN", 1.0), test_model_load_steps),
+    (_steps_from_the_start(), test_model_load_steps),
+    (_steps_anchored_again(), test_model_load_steps),
     (_bms_drops_wake_soc_s(), test_model_b2a_extended),
     (_const("fidelity.loop", "MODELS", LP.MODELS + ("B4",)), test_no_b4_check),
     (_mu("new_band_only"), test_mutations_runner),

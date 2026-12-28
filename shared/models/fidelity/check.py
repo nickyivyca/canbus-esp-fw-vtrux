@@ -1,23 +1,29 @@
 """The fidelity checks (charge-interposer spec 12 "9.1").
 
 Moved from the charge-interposer's sim_fidelity_check.py (charge-interposer/
-main 2571fc55, 2026-12-28). Each runs one scenario of the models in closed
-loop (loop.py), measures the frames with the same measures.py function the
-extractor ran on the real captures, and judges the figures against bands from
-the pinned references (each model's reference.json, checked against its pin
-first).
+main 2571fc55, 2026-12-28). B1 to AC each run one scenario of the models in
+closed loop (loop.py), measure the frames with the same measures.py function
+the extractor ran on the real captures, and judge the figures against bands
+from the pinned references (each model's reference.json, checked against its
+pin first). FH and CP run the charger, the loads and the BMS alone, and judge
+them against the truck's figures in the pinned records.json files (records.py).
 
     python3.13 -B check.py B1      # fid-startup-transient
     python3.13 -B check.py B2a     # fid-stale-soc
     python3.13 -B check.py B2b     # fid-bms-reset
     python3.13 -B check.py B3      # fid-hold-dither
     python3.13 -B check.py AC      # fid-above-ceiling-start
+    python3.13 -B check.py FH      # fid-full-charge-holds
+    python3.13 -B check.py CP      # fid-charge-permission
 
     python3.13 -B check.py B1 --models none   # no model
 
-Each scenario runs the whole modelled truck: every spec 12 "9.1" model on
-(loop.MODELS), so the models are judged together, as they
-meet in a session. `--models` names the ones to switch on (step (2)'s
+A harness that judges a product against these models can ask for FH before it
+starts: full_charge_holds() -> (ok, why).
+
+Each scenario of B1 to AC runs the whole modelled truck: every spec 12 "9.1"
+model on (loop.MODELS), so the models are judged together, as they meet in a
+session. `--models` names the ones to switch on (step (2)'s
 record of the simulators before the models: `--models none`, which also turns
 off B2a and B2b, on by default since the user's Q1 and Q2
 rulings, 2026-12-08, and B3, on by default since the charge-interposer
@@ -26,9 +32,10 @@ reviewer's call, 2026-12-08).
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).
 
-THE B2a, B2b AND B3 BANDS ARE PROVISIONAL (the charge-interposer
+THE B2a, B2b, B3, AC AND CP BANDS ARE PROVISIONAL (the charge-interposer
 reviewer, 2026-12-08: step (2) may use provisional bands). B1's are spec
-3's (S:339-349, written after the user's Q4 ruling, 2026-12-08). Each
+3's (S:339-349, written after the user's Q4 ruling, 2026-12-08), and FH's
+are spec 9's (P3a; user, 2026-10-10). Each
 band line says where it comes from:
   B1  delay from the first CHARGER to Low Power: spec 3's 3.09-3.15 s; the
       hold: spec 3's 63-72 s, widened to the captures' min..max; then
@@ -60,6 +67,18 @@ band line says where it comes from:
       time to its handle pull. There is one capture, so the delay's band is
       not a spread. It is the VCU's behaviour at every such start, not a
       switch.
+  FH  the eight settled full-charge holds (spec 9, P3a). The charger is held
+      in Low Power at each hold's settled setpoint, and the loads at its
+      12 V load and pack voltage. The pack current is inside the hold's own
+      10th-90th percentile, +/- FH_WIDEN_A; the charger reports its setpoint;
+      at a 0 A setpoint it delivers nothing, so the parts truck's pack
+      drains. The VCU's own hold is not in it: B3 is.
+  CP  bcm_chg_max against the SoC, for the four charges that reached 100 %:
+      the ramp's slope, the step's SoC and the current it lands on, and the
+      SoC where 3.0 A and 0 A are first reached, each in the captures'
+      min..max. The step is only known to lie between two rows a minute
+      apart, so its band is what all four captures allow. The highest cell
+      makes no difference to it.
 B4, the charger's retry after an internal fault, has no check: every retry
 in the captures is from the old charger, replaced 2026-05-03 (the user's Q3
 ruling, 2026-12-08). The reference keeps its figures as recorded data.
@@ -87,6 +106,13 @@ SPEC_B1_HOLD = (63.0, 72.0)   # spec 3
 FRAME_S = 0.05            # AC: the VCU's frame slot
 AC_SOC = 83.0             # AC: the capture's SoC
 AC_PULL_S = 48.7          # AC: the capture's handle pull, from the CHARGER
+FH_WIDEN_A = 0.08         # FH: spec 9's widening of each hold's spread (the user)
+FH_PARTS = "vtrux_partstruck_charge"    # FH: the parts truck's hold
+FH_RUN_S = 60.0           # FH: the charger's 1.5 s ramp has long ended by then
+CP_RAMP_SOC = 92.0        # CP: the ramp is fitted from here to the step
+CP_STEP_A = 20.0          # CP: a smaller drop between two rows is no step
+CP_LEADERS_V = (3.364, 3.584)  # CP: the highest cell, low and high (charge_M0's
+                          # at 3.0 A; the parts truck's at its Low Power)
 
 RULES = {k: True for k in (
     "premise",            # no event to measure -> VOID, not PASS
@@ -96,7 +122,11 @@ RULES = {k: True for k in (
     "b3_ramp_start", "b3_ramp_s", "b3_steps", "b3_values",
     "b3_dwell_median", "b3_dwell_range",
     "ac_delay", "ac_setpoint", "ac_hold",
+    "fh_pack", "fh_report", "fh_zero", "fh_drain",
+    "cp_slope", "cp_step_soc", "cp_step_a", "cp_soc_3a", "cp_soc_0a",
+    "cp_full", "cp_leader", "cp_bus",
 )}
+RULED = ("b1_", "fh_")    # bands the spec states; the others are provisional
 
 
 class Verdicts(object):
@@ -106,10 +136,9 @@ class Verdicts(object):
 
     def band(self, rule, what, x, lo, hi, src):
         """x inside [lo, hi] -> ok, else FAIL (RULES[rule] off: never FAIL)."""
-        # B1's bands are spec 3's (the user's Q4 ruling); the rest provisional
         line = "%s = %s, band %s..%s (%s%s)" % (
             what, x, _f(lo), _f(hi), src,
-            "" if rule.startswith("b1_") else "; provisional")
+            "" if rule.startswith(RULED) else "; provisional")
         if x is not None and lo - 1e-9 <= x <= hi + 1e-9:
             self.ok.append(line)
         elif RULES[rule]:
@@ -312,14 +341,207 @@ def judge_ac(rows, ref):
     return v
 
 
+def judge_fh(rows, ref):
+    v = Verdicts()
+    holds = ref["summary"]["FH"]["holds"]
+    row = rows[0] if rows else None
+    if not v.premise(row is not None and set(row["holds"]) == set(holds)
+                     and holds, "a hold was not run"):
+        return v
+    for name, h in sorted(holds.items()):
+        r, sp = row["holds"][name], h["setpoint_a"]
+        lo, hi = h["ibat_p10_a"], h["ibat_p90_a"]
+        v.band("fh_pack", "%s, %.2f A and %d W: pack current (A)"
+               % (name, sp, h["p12_w"]), round(r["pack_a"], 4),
+               lo - FH_WIDEN_A, hi + FH_WIDEN_A,
+               "spec 9: the hold's p10..p90 %+.3f..%+.3f +/- %s"
+               % (lo, hi, FH_WIDEN_A))
+        v.need("fh_report", abs(r["reported_a"] - sp) <= 1e-6
+               and r["bus_a"] is not None and abs(r["bus_a"] - sp) <= 0.026,
+               "%s: at a %.2f A setpoint the charger reports %.3f A, on the "
+               "bus %s A" % (name, sp, r["reported_a"], r["bus_a"]))
+    z = row["zero"]
+    v.need("fh_zero", z["delivered_a"] <= 1e-9,
+           "at a 0 A setpoint in Low Power the charger delivers %.3f A and "
+           "reports %.2f A (spec 9: it delivers nothing)"
+           % (z["delivered_a"], z["reported_a"]))
+    v.need("fh_drain", z["pack_a"] < 0.0,
+           "at a 0 A setpoint the parts truck's pack takes %+.3f A (spec 9: "
+           "it drains)" % z["pack_a"])
+    return v
+
+
+def landmarks(rows):
+    """bcm_chg_max's shape from [[SoC, A]] in rising SoC: the largest drop
+    between two rows, if it is a step (CP_STEP_A); the ramp's slope before it,
+    in A per %, by least squares from CP_RAMP_SOC on."""
+    drop, i = max((rows[k][1] - rows[k + 1][1], k) for k in range(len(rows) - 1))
+    step = drop >= CP_STEP_A
+    ramp = [r for r in (rows[:i + 1] if step else rows) if r[0] >= CP_RAMP_SOC]
+    slope = None
+    if len(ramp) > 1:
+        slope = round(-statistics.linear_regression(*zip(*ramp)).slope, 3)
+    return {"slope": slope,
+            "before_soc": rows[i][0] if step else None,
+            "step_soc": rows[i + 1][0] if step else None,
+            "step_a": round(rows[i + 1][1], 3) if step else None}
+
+
+def judge_cp(rows, ref):
+    v = Verdicts()
+    tops = ref["summary"]["CP"]["tops"]
+    row = rows[0] if rows else None
+    if not v.premise(row is not None and tops, "no curve"):
+        return v
+    marks = [landmarks(c["rows"]) for c in tops.values()]
+    src = "the %d captures' %s..%s"
+    for rule, key, what in (
+            ("cp_slope", "slope", "ramp before the step (A per %)"),
+            ("cp_step_a", "step_a", "the step lands on (A)")):
+        lo, hi = _rng([m[key] for m in marks])
+        v.band(rule, what, row[key], lo, hi, src % (len(marks), lo, hi))
+    lo = max(m["before_soc"] for m in marks)
+    hi = min(m["step_soc"] for m in marks)
+    v.band("cp_step_soc", "the step's SoC (%)", row["step_soc"], lo, hi,
+           "the last row before it and the first after it, over the %d "
+           "captures" % len(marks))
+    for rule, key, amps in (("cp_soc_3a", "soc_at_3a", "3.0"),
+                            ("cp_soc_0a", "soc_at_0a", "0")):
+        lo, hi = _rng([c[key] for c in tops.values()])
+        v.band(rule, "%s A first reached at SoC (%%)" % amps, row[key], lo, hi,
+               src % (len(marks), lo, hi))
+    v.need("cp_full", row["a_at_100"] == 0.0,
+           "at 100 %% SoC: %s A" % row["a_at_100"])
+    v.need("cp_leader", row["leader_diff_a"] <= 1e-9,
+           "with the highest cell at %s and at %s V it differs by at most %.3f A"
+           % (CP_LEADERS_V + (row["leader_diff_a"],)))
+    v.need("cp_bus", row["bus_diff_a"] <= 0.1251,
+           "0x420 carries it to within %.3f A (one count is 0.25 A)"
+           % row["bus_diff_a"])
+    v.rec.append("largest difference from a capture's row: %s (recorded only)"
+                 % "; ".join("%s %+.1f A of %.1f A at %.2f %%" % (n, d, a, s)
+                             for n, (d, a, s) in sorted(row["residuals"].items())))
+    return v
+
+
 # --------------------------------------------------------------------------
 # scenarios
 # --------------------------------------------------------------------------
+
+def _hold(h, setpoint_a, charger, loads):
+    """The charger in Low Power at a constant setpoint, with the loads of hold
+    h, on virtual time -> the currents after FH_RUN_S."""
+    from vtrux_models import Clock, Frame, connect
+    from vtrux_models import wire as P
+    from vtrux_models.pack import Pack
+    clock = Clock()
+    ch, ld = charger(clock), loads(clock, p12_w=h["p12_w"])
+    pack = Pack(clock, soc_pct=100.0)
+    # the recorded voltage, not the model pack's
+    ch.set_input("pack_v", h["pack_v"])
+    ld.set_input("pack_v", h["pack_v"])
+    connect(ch, "delivered_current_a", pack, "charger_current_a")
+    connect(ld, "load_current_a", pack)
+
+    def setpoint(amps):
+        return P.enc_setpoint(P.VLIM_DEFAULT_COUNTS, round(amps / P.UNIT))
+    todo = [(0.0, P.enc_master(1, P.MODE_CHARGER)), (0.0, setpoint(19.0)),
+            (5.0, P.enc_master(1, P.MODE_LOW_POWER)), (7.0, setpoint(setpoint_a))]
+    port, bus = ch.ports["pt"], None
+    while clock.now() < FH_RUN_S:
+        t = clock.advance(0.1)
+        while todo and t >= todo[0][0]:
+            port.deliver(Frame(t, P.CMD_ID, todo.pop(0)[1], True))
+        for m in (ch, ld, pack):
+            m.step()
+        ch.emit()
+        for f in port.drain():
+            if f.arb_id == 0x18FFD7C0:
+                # negative while charging: the DBC's comment on the message
+                bus = -P.decode(P.BEL, f.arb_id, f.data)["BELINV_hvBatteryCurrent"]
+    return {"reported_a": ch.output("current"),
+            "bus_a": None if bus is None else round(bus, 3),
+            "delivered_a": ch.output("delivered_current_a"),
+            "pack_a": pack.output("current_a")}
+
+
+def scenario_fh(holds, charger=None, loads=None):
+    """Every hold, and the parts truck's at a 0 A setpoint -> (rows, what)."""
+    from vtrux_models.charger import Charger
+    from vtrux_models.loads import Loads
+    charger, loads = charger or Charger, loads or Loads
+    row = {"holds": {n: _hold(h, h["setpoint_a"], charger, loads)
+                     for n, h in holds.items()},
+           "zero": _hold(holds[FH_PARTS], 0.0, charger, loads)}
+    return [row], ("the charger and the loads alone, held at %d recorded "
+                   "holds' setpoints for %.0f s" % (len(holds), FH_RUN_S))
+
+
+def scenario_cp(tops):
+    """The BMS alone, its SoC driven by hand -> (rows, what)."""
+    from vtrux_models import Clock
+    from vtrux_models import wire as P
+    from vtrux_models.bms import BMS
+    clock = Clock()
+    bms = BMS(clock)
+    for name, x in (("soc_pct", 50.0), ("vmax", 3.4), ("vmin", 3.35),
+                    ("pack_v", 395.0), ("current_a", 10.0),
+                    ("balancing_cnt", 0), ("temp_c", 22.0)):
+        bms.set_input(name, x)
+
+    def amps(soc, vmax=CP_LEADERS_V[0]):
+        bms.set_input("soc_pct", soc)
+        bms.set_input("vmax", vmax)
+        return bms.output("chg_max")
+    curve = [[k / 100.0, amps(k / 100.0)] for k in range(9000, 10001)]
+    row = landmarks(curve)
+    row["a_at_100"] = curve[-1][1]
+    for key, a in (("soc_at_3a", 3.0), ("soc_at_0a", 0.0)):
+        row[key] = next((s for s, x in curve if x <= a), None)
+    row["leader_diff_a"] = max(abs(x - amps(s, CP_LEADERS_V[1])) for s, x in curve)
+    row["residuals"] = {
+        n: max(((amps(s) - a, a, s) for s, a in c["rows"]), key=lambda r: abs(r[0]))
+        for n, c in tops.items()}
+    diffs = []
+    for k in range(61):                 # 2 s past its wake, then 90..100 %
+        clock.advance(0.1)
+        want = amps(90.0 if k < 20 else 90.0 + (k - 20) * 0.25)
+        bms.step()
+        bms.emit()
+        got = [P.decode(P.EPRI, 0x420, f.data)["bcm_chg_max"]
+               for f in bms.ports["pt"].drain() if f.arb_id == 0x420]
+        if k >= 20:
+            diffs += [abs(x - want) for x in got]
+    row["bus_diff_a"] = max(diffs) if len(diffs) >= 40 else float("inf")
+    return [row], "the BMS alone, 90 to 100 % SoC"
+
+
+def full_charge_holds(charger=None, loads=None):
+    """FH for a harness, before it judges a product against these models
+    (charge-interposer spec 9, P3a) -> (ok, why). `charger` and `loads`
+    replace the model classes, so that a harness can show that a wrong model
+    stops it. A records.json that is not its pin is not ok."""
+    from vtrux_models.fidelity import records
+    ref, probs = records.load()
+    if probs:
+        return False, "REFUSED -- %s" % "; ".join(probs)
+    rows, _what = scenario_fh(ref["FH"]["holds"], charger, loads)
+    v = judge_fh(rows, {"summary": ref})
+    bad = v.void + v.fail
+    return not bad, "; ".join(bad or v.ok)
+
 
 def scenario(beh, models=None):
     """Run behaviour beh's scenario with the given spec 12 "9.1" models on
     (default: all of them, the whole modelled truck) -> (measured rows,
     what the run did)."""
+    if beh in ("FH", "CP"):
+        from vtrux_models.fidelity import records
+        ref, probs = records.load()
+        if probs:
+            raise RuntimeError("; ".join(probs))
+        return (scenario_fh(ref["FH"]["holds"]) if beh == "FH"
+                else scenario_cp(ref["CP"]["tops"]))
     from vtrux_models.fidelity import loop as L
     models = L.MODELS if models is None else models
     on = "models %s" % ("+".join(models) if models else "none")
@@ -363,23 +585,31 @@ def scenario(beh, models=None):
 
 
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
-          "B3": judge_b3, "AC": judge_ac}
+          "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp}
 NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "B2b": "fid-bms-reset", "B3": "fid-hold-dither",
-         "AC": "fid-above-ceiling-start"}
+         "AC": "fid-above-ceiling-start", "FH": "fid-full-charge-holds",
+         "CP": "fid-charge-permission"}
+SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10"}    # the rest: spec 12 9.1
+KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}
 
 
 def load_ref():
-    """Every model's reference, each checked against its pin ->
+    """Every model's reference and records, each checked against its pin ->
     (reference, problems)."""
-    from vtrux_models.fidelity import reference
-    return reference.load_reference()
+    from vtrux_models.fidelity import records, reference
+    ref, probs = reference.load_reference()
+    recs, more = records.load()
+    if probs or more:
+        return None, probs + more
+    ref["summary"].update(recs)
+    return ref, []
 
 
 def report(beh, v, what):
     """Print the verdict lines -> exit code."""
     name = NAMES[beh]
-    print("%s (spec 12 9.1, %s): %s" % (name, beh, what))
+    print("%s (%s, %s): %s" % (name, SPEC.get(beh, "spec 12 9.1"), beh, what))
     for x in v.ok:
         print("  ok    " + x)
     for x in v.rec:
@@ -390,7 +620,7 @@ def report(beh, v, what):
         print("VOID  " + x)
     if v.void:
         return 3
-    kind = "spec 3 bands" if beh == "B1" else "provisional bands"
+    kind = KIND.get(beh, "provisional bands")
     if v.fail:
         print("RESULT: %s FAIL, %d of %d band(s) missed (%s)"
               % (name, len(v.fail), len(v.fail) + len(v.ok), kind))
@@ -415,6 +645,9 @@ def main(argv):
     ref, probs = load_ref()
     if probs:
         print("REFUSED -- %s" % "; ".join(probs))
+        return 2
+    if models is not None and beh in ("FH", "CP"):
+        print("usage: %s has no --models" % beh)
         return 2
     rows, what = scenario(beh, models)
     return report(beh, JUDGES[beh](rows, ref), what)
