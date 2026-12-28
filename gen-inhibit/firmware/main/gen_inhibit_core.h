@@ -229,7 +229,7 @@ extern "C" {
 /*
  * Spec 5.1 item 4: how long after an inhibit completion a diag page may still
  * be queued. Longer than one pass round the worker loop (5 us mean, 38 us max
- * measured RX-to-TX turnaround) and far shorter than the VCM's 4.69 ms minimum
+ * measured RX-to-TX turnaround) and far shorter than the VCM's 3.97 ms minimum
  * inter-frame gap, so a page queued inside it cannot still be in the
  * controller when the next 0x051 arrives.
  */
@@ -1017,7 +1017,7 @@ typedef struct
      *
      * `diag_after_tx` opens when an inhibit frame is observed COMPLETE, and
      * closes as soon as a page uses it -- so at most one page per completion,
-     * queued at the moment the VCM's next 0x051 is furthest away (>= 4.69 ms).
+     * queued at the moment the VCM's next 0x051 is furthest away (>= 3.97 ms).
      * That gives the lowest-priority frame on the bus several milliseconds to
      * find an idle slot at ~56 % occupancy, instead of landing wherever the
      * wall clock happened to put it.

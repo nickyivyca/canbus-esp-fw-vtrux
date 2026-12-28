@@ -411,7 +411,7 @@ static void note_left_controller(gs_t *s, int64_t now, uint32_t rx_backlog)
          *
          * Exact only up to the ISR latency between a frame reaching the
          * controller's hardware FIFO and the ISR moving it to the software
-         * queue. Microseconds against a 4.69 ms minimum truck gap, but stated
+         * queue. Microseconds against a 3.97 ms minimum truck gap, but stated
          * rather than glossed.
          *
          * THE CLASS IS THE ARM'S, NOT ALWAYS INHIBIT (spec 11, user

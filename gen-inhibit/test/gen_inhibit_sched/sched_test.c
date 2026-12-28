@@ -894,7 +894,7 @@ static void case_probe_is_preempted_by_inhibit(void)
  * R11, THE BOUNDARY, AND THE ANSWER IS STATED RATHER THAN LEFT TO THE OPERATOR.
  * "3 skips within 1 s" is read as STRICTLY LESS THAN one second apart, so three
  * skips exactly 1.000 s apart end to end do NOT trip. Chosen that way because the
- * trip is a safety response and the spec's own numbers elsewhere (the 4.69 ms
+ * trip is a safety response and the spec's own numbers elsewhere (the 3.97 ms
  * guard band, the 0.3 s crank debounce) are all read as thresholds to be exceeded,
  * not met.
  */

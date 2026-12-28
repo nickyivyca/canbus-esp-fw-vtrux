@@ -373,7 +373,8 @@ mirrored. **`0x10` must never be transmitted:** its meaning is a shutdown
 command and nothing here needs it.
 
 Holding `0x08` is a change to the one configuration proven on the vehicle,
-and two risks remain that no bench can close (`VALIDATION.md` 4.1).
+and two risks remained that no bench can close (`VALIDATION.md` 4.1). Risk 2
+is answered on the truck (*2026-12-28, user, Q121*); risk 1 is open.
 
 ## 5. Transmit strategy and timing
 
@@ -2040,17 +2041,35 @@ placement is prototyped (section 14.3), and are otherwise deferred:
   maximum fidelity; and *parametric*, sampling from the measured distribution
   so it is sweepable. Verbatim confirms survival of one recorded day;
   parametric finds where it breaks.
-- **A frame-acceptance model for the inverter** -- accept-newest,
-  counter-validating, or per-frame. Without one the bench cannot score whether
-  an inhibit actually worked.
+- **A frame-acceptance model for the inverter.** Without one the bench cannot
+  score whether an inhibit actually worked. The bench scores against the
+  counter-validating models, strict and tolerant. The truck rules out
+  accept-newest and per-frame: in 208 starts blocked with B0 `0x08`, the
+  inverter's torque stayed near zero while the VCM commanded full crank
+  torque (`shared/models` `gene/gene.md`, check C1, tag `2026.12.28.2`).
+  The two ruled-out models are still run, and their results are reported
+  with no pass condition (*changed 2026-12-28, user, Q120*: before, all
+  three models were scored).
 - **The supporting signals** the section 7 arm gate and trips read:
   `0x051`, `0x440`, `0x411`, `0x617`, `0x639`, `0x592`, and `0x054`/`0x471`
   where the scenario has an inverter awake. The section 7 list is the
   authority; this bullet only restates it.
 - **A scripted start** at a configurable offset, using the measured cadence:
-  bus-up to the VCM's crank command ~6.3 s, each attempt 1.09 s then
-  abandoned, retry every 9.59 s with zero variance and no escalation or
-  backoff, and 0.24 s to start once allowed.
+  - bus-up to the VCM's crank command ~6.3 s;
+  - each blocked attempt: a first stage of 280 to 328 counts for 0.65 to
+    0.87 s, then two peaks of 1600 to 1842 counts with a dip between them,
+    each peak 0.5 s when the shaft does not turn; the attempt fails 2.25 to
+    2.54 s (T) after it began;
+  - the next attempt 2 T + 5.01 s after the last one began, 9.51 to
+    10.09 s, with no escalation or backoff;
+  - no more attempts after 101 failed ones in one wake;
+  - 0.24 s to start once allowed.
+
+  *Corrected 2026-12-28 (user, Q118):* it said "each attempt 1.09 s then
+  abandoned, retry every 9.59 s with zero variance", measured on 2026-09-06
+  only. The figures are from 246 start requests on 2026-09-06, 2026-12-13
+  and 2026-12-15, 214 of them blocked (`shared/models` `vcm/vcm.md`, "The
+  request" and check C3, tag `2026.12.28.4`).
 - **Background error frames at a configurable rate.** This is the one fact
   that invalidated the laptop tool's original abort logic (section 7).
 
@@ -2276,9 +2295,12 @@ for the decision. At the shortest truck gap, 3.97 ms (5), about 1.03 ms is
 left. At 1600 us, an answer misses its deadline only if two things occur
 together: a gap under 4.54 ms, and the full design-case preemption. Such
 gaps are rare: under 4.5 ms were 166 of 1,319,697 measured gaps, about 1 in
-8,000. An answer
-that misses is never sent late: it is withdrawn and counted as a skip, and
-three skips in less than 1 s latch trip 7. So the limit is set for
+8,000. An answer that misses its deadline is withdrawn if the device sees
+the VCM's next `0x051` first. If not, it can reach the wire late. Either
+way it is counted as a skip (5.2), and three skips in less than 1 s latch
+trip 7 (*corrected 2026-12-28, user, Q123*: it said a missed answer is never
+sent late). A late answer carries a counter the generator inverter has
+already used, so the inverter ignores it (5.2). So the limit is set for
 availability, not for safety (*reworded 2026-12-27, user, Q111b*: the
 limit was derived from a 4.69 ms gap). 1600 us is a bucket edge, so a
 sample over the limit shows in its bucket even when the max is not read. A
@@ -2329,7 +2351,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | **no error frames at a restart** (3; added 2026-10-13, user): a `/system_reboot` and a forced crash, each while live in INHIBIT under replayed traffic, put 0 error frames on the bus per an independent witness, and the restart record shows the step ran. The crash trigger exists only in a test build of the same commit, never in a prod build | bench | 3 |
 | failed transmit, all three forms (not queued, reported failed, late past the next `0x051`) | host mock-HAL | 7, C1 |
 | **The `decide` histogram** (added 2026-12-12, user, Q68): updated for every `0x051` in INHIBIT and PASSIVE and in no other mode, with the `rx_gap` bucket edges. On the bench, every full bench run records its `decide` max, in INHIBIT and in PASSIVE, as a reference; the limit is 1600 us (12.3; changed 2026-12-15, user, Q97) | host + bench | 11, 12.3 |
-| **The shortest truck gaps** (added 2026-12-28, user, Q111d, Q114). In INHIBIT, the VCM's `0x051` arrives at the shortest gaps measured on the truck (5), with the `decide` time held at 1001, 1315, 1373 and 1600 us, each with no added preemption and with the design-case preemption of 2.39 ms (5). The realistic cases: a 3.97 ms gap after a 16.7 ms gap; and the three short gaps of 2026-12-13 (4.006, 4.033 and 4.100 ms, the first two 1.000272 s apart, each after its measured longer gap). Required in each realistic case: no inhibit frame reaches the wire after the VCM's next `0x051`; every answer that misses its deadline is withdrawn and counted as a skip (5.2); trip 7 does not latch; and with no added preemption, no skip. Unrealistic cases, such as short gaps back to back and three short gaps within 1 s, are run and their results reported, with no pass condition | host (sched + shim) | 5, 5.2, 7, 12.3 |
+| **The shortest truck gaps** (added 2026-12-28, user, Q111d, Q114). In INHIBIT, the VCM's `0x051` arrives at the shortest gaps measured on the truck (5), with the `decide` time held at 1001, 1315, 1373 and 1600 us, each with no added preemption and with the design-case preemption of 2.39 ms (5). The realistic cases: a 3.97 ms gap after a 16.7 ms gap; and the three short gaps of 2026-12-13 (4.006, 4.033 and 4.100 ms, the first two 1.000272 s apart, each after its measured longer gap). Required in each realistic case: every answer that misses its deadline is counted as a skip, whether it was withdrawn or reached the wire late (5.2); trip 7 does not latch; and with no added preemption, no skip and no inhibit frame on the wire after the VCM's next `0x051` (*corrected 2026-12-28, user, Q123*: every missed answer had to be withdrawn, and no answer could reach the wire late in any case). Unrealistic cases, such as short gaps back to back and three short gaps within 1 s, are run and their results reported, with no pass condition | host (sched + shim) | 5, 5.2, 7, 12.3 |
 | receive-error self-disarm is reported | host mock-HAL | 7, C2a |
 | quiesce: INHIBIT and PASSIVE -> OBSERVE -> back, under traffic | bench + host mock-HAL | 8, D5 |
 | OTA refused (403) while armed in any non-OFF mode; accepted when OFF; `offset > 4000` rejected; arm refused when the bus will not come up | bench (OTA) + host mock-HAL (rest) | 3, 9.3, D6 |
@@ -2512,8 +2534,11 @@ Nothing here binds an implementation.
    need a third node or a different approach. Worth checking early, because it
    shapes what a higher-fidelity rig can be.
 9. **What `0x08` versus `0x0B` actually switches inside the inverter.**
-   Both read OPERATIONAL on `0x053`, so the status field does not distinguish
-   them, yet they differ by roughly 10x in standing power draw (section 4.1).
+   Both read OPERATIONAL in `0x053`'s state bits. Its mode bits (B0 bits
+   4-6) read 0 with `0x08` in force and 3 with `0x0B` (*corrected
+   2026-12-28, user, Q121*: it said the status field does not distinguish
+   them; `VALIDATION.md` 4.1). They differ by roughly 10x in standing power
+   draw (section 4.1).
    Knowing the mechanism would say whether holding `0x08` fully de-energises
    the inverter or merely reduces the draw.
 10. **Whether to change either watchdog setting** so that a hung app resets
