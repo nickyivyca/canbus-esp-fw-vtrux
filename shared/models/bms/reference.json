@@ -1,0 +1,250 @@
+{
+ "captures": {
+  "charge_M0_T59": {
+   "bms_resets": [
+    {
+     "bms_until_s": 3.532,
+     "chg_done": {
+      "from": 1,
+      "s": 1.497,
+      "to": 0
+     },
+     "epo": {
+      "from": 0,
+      "s": 0.287,
+      "to": 1
+     },
+     "fill_end_s": 1.991,
+     "fill_s": 1.501,
+     "mainc0_s": 1.514,
+     "ramp_from": 153.25,
+     "ready_back_s": 2.074,
+     "ready_drop": {
+      "from": 1,
+      "s": 1.497,
+      "to": 0
+     },
+     "reset": true,
+     "seen_s": 3.535,
+     "t": 190.984
+    }
+   ],
+   "bus": "channel 1 by content: 7 of 8 anchors; channel 1: 7 of 8 anchors, 94360 frames",
+   "files": [
+    "after-battery-swap-charges/charge_M0_T59.log"
+   ],
+   "for": [
+    "B2b"
+   ]
+  },
+  "chargeagain3": {
+   "bus": "channel 2 by content: 7 of 8 anchors; channel 2: 7 of 8 anchors, 29286 frames",
+   "files": [
+    "unidentified-bus/vtrux_partstruck_chargeagain3.log"
+   ],
+   "for": [
+    "B2a"
+   ],
+   "wakes": [
+    {
+     "chg_max0": 1023.5,
+     "chg_max_fill_s": 0.39,
+     "gap_s": null,
+     "hires0": 68.38,
+     "hires0_s": 1.034,
+     "hires1": 82.8,
+     "hires_offset": 14.42,
+     "pre_s": 0.252,
+     "ready_up_s": 0.431,
+     "soc0": 68.5,
+     "soc0_s": 1.033,
+     "soc1": 83.0,
+     "soc_offset": 14.5,
+     "t": 0.252,
+     "trusted": false,
+     "vmax0": 8.19,
+     "vmax_fill_s": 0.064
+    }
+   ]
+  },
+  "chargingafterturning": {
+   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 86833 frames",
+   "files": [
+    "chargingafterturningaroundandnotusingextension.log"
+   ],
+   "for": [
+    "B2a"
+   ],
+   "wakes": [
+    {
+     "chg_max0": 1023.5,
+     "chg_max_fill_s": 0.486,
+     "gap_s": null,
+     "hires0": 77.33,
+     "hires0_s": 1.033,
+     "hires1": 97.99,
+     "hires_offset": 20.66,
+     "pre_s": 0.141,
+     "ready_up_s": 0.433,
+     "soc0": 77.5,
+     "soc0_s": 1.03,
+     "soc1": 98.0,
+     "soc_offset": 20.5,
+     "t": 0.141,
+     "trusted": false,
+     "vmax0": 8.19,
+     "vmax_fill_s": 0.064
+    }
+   ]
+  },
+  "evap80": {
+   "bms_resets": [
+    {
+     "bms_until_s": 0.51,
+     "chg_done": null,
+     "epo": {
+      "from": 0,
+      "s": 0.262,
+      "to": 1
+     },
+     "fill_end_s": null,
+     "fill_s": null,
+     "mainc0_s": null,
+     "ramp_from": null,
+     "ready_back_s": null,
+     "ready_drop": null,
+     "reset": false,
+     "seen_s": 1.521,
+     "t": 9221.406
+    }
+   ],
+   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 400000 frames",
+   "files": [
+    "vtruxchargeafterexportchargetest-80pctcv.log"
+   ],
+   "for": [
+    "B2a",
+    "B2b"
+   ],
+   "wakes": [
+    {
+     "chg_max0": 1023.5,
+     "chg_max_fill_s": 0.487,
+     "gap_s": null,
+     "hires0": 13.67,
+     "hires0_s": 1.036,
+     "hires1": 17.33,
+     "hires_offset": 3.66,
+     "pre_s": 1.743,
+     "ready_up_s": 0.43,
+     "soc0": 13.5,
+     "soc0_s": 1.03,
+     "soc1": 17.5,
+     "soc_offset": 4.0,
+     "t": 1.743,
+     "trusted": true,
+     "vmax0": 8.19,
+     "vmax_fill_s": 0.065
+    }
+   ]
+  },
+  "partstruck": {
+   "bms_resets": [
+    {
+     "bms_until_s": 3.624,
+     "chg_done": {
+      "from": 1,
+      "s": 1.592,
+      "to": 0
+     },
+     "epo": {
+      "from": 0,
+      "s": 0.296,
+      "to": 1
+     },
+     "fill_end_s": 2.082,
+     "fill_s": 1.598,
+     "mainc0_s": 1.609,
+     "ramp_from": 150.75,
+     "ready_back_s": 2.171,
+     "ready_drop": {
+      "from": 1,
+      "s": 1.592,
+      "to": 0
+     },
+     "reset": true,
+     "seen_s": 3.626,
+     "t": 34198.318
+    }
+   ],
+   "bus": "channel 2 by content: 7 of 8 anchors; channel 2: 7 of 8 anchors, 400000 frames",
+   "files": [
+    "big-logs/vtrux_partstruck_charge.log"
+   ],
+   "for": [
+    "B2a",
+    "B2b"
+   ],
+   "wakes": [
+    {
+     "chg_max0": 1023.5,
+     "chg_max_fill_s": 0.39,
+     "gap_s": null,
+     "hires0": 47.46,
+     "hires0_s": 1.035,
+     "hires1": 57.47,
+     "hires_offset": 10.01,
+     "pre_s": 0.135,
+     "ready_up_s": 0.431,
+     "soc0": 47.5,
+     "soc0_s": 1.035,
+     "soc1": 57.5,
+     "soc_offset": 10.0,
+     "t": 0.135,
+     "trusted": false,
+     "vmax0": 8.19,
+     "vmax_fill_s": 0.064
+    }
+   ]
+  }
+ },
+ "dbc_sha256": {
+  "BelInverter-v2.dbc": "e549e1a30a37d8ce1e6480fb94d77ab57716b13145c0e3a65724a3a8676c5750",
+  "epri-pt-bus.dbc": "74551639ec05bd37a9a8645a8e4c9e88aff06f8eaddc99678c6a31a40d69fe80",
+  "vtrux-powertrain-experimental.dbc": "e254bbe137f5b700dccf1c72b0a5b97d9d012dee05c4b3f843cf51fb20813b7b"
+ },
+ "summary": {
+  "B2a": {
+   "chg_max_fill_at_wake": 1,
+   "hires0_s": [
+    1.036
+   ],
+   "hires_offsets": [
+    3.66
+   ],
+   "soc0_s": [
+    1.03
+   ],
+   "soc_offsets": [
+    4.0
+   ],
+   "trusted": 1,
+   "trusted_changed_in_window": 1,
+   "vmax_fill_at_wake": 1,
+   "wakes": 4
+  },
+  "B2b": {
+   "flow_drops": 3,
+   "ready_back_s": [
+    2.074,
+    2.171
+   ],
+   "ready_drop_s": [
+    1.497,
+    1.592
+   ],
+   "resets": 2
+  }
+ },
+ "what": "the bms model's reference figures (vtrux_models.fidelity.reference)"
+}

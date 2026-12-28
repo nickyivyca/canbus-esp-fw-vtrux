@@ -1,0 +1,137 @@
+{
+ "captures": {
+  "afterucscexport": {
+   "files": [
+    [
+     "vtruxchargeafterafterucscexport.log",
+     "6647c7afae45a690fb5d82d26730994d308f0537fda335792b9e30646433b57b"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "afterucscexport2": {
+   "files": [
+    [
+     "vtruxchargeafterafterucscexport2.log",
+     "466488b49df84656972e14c50530aa0a103f3b45ae6be24a5934748d37898089"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "chargingafterturning": {
+   "files": [
+    [
+     "chargingafterturningaroundandnotusingextension.log",
+     "438bf76121b2c2f2db522141600723fe07a250235c1925ae30a6d0ad66336b37"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "overheattest-16a": {
+   "files": [
+    [
+     "vtruxchargeafteroverheattest-16asetpoint.log",
+     "bf4754a31eb35c52cf87f1ea5de34f6aa6229f7059f7d0fd9475ca09a5d520db"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "overheattest-32a": {
+   "files": [
+    [
+     "vtruxchargeafteroverheattest-32asetpoint.log",
+     "31de3765a3039f1abc15a77557f6520fd09a4ff8e051e200cee3e6c5fd44b78b"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "rainychargedebug": {
+   "files": [
+    [
+     "rainychargedebug.log",
+     "3ec5061d01c7690e2fa8d2b8fe69572e49b8090e1a29b7690cdfa6ce44d74ac4"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "rainychargedebug3": {
+   "files": [
+    [
+     "rainychargedebug3.log",
+     "bf0eb25931a617e9a7817936c068c997efe6d926996662d77320096fc7c86b7d"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "rainychargedebug4": {
+   "files": [
+    [
+     "rainychargedebug4.log",
+     "856975d09edcfc35c9f482cdf66599f14ab67196f9aa296855ba9df8dd3b0077"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "scottsvalley": {
+   "files": [
+    [
+     "vtruxchargeafterscottsvalley.log",
+     "7f3a13212f07f9ec8cb5fd3d7f950597c8942d4e051b5920369f05d3b5774ef1"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "scottsvalley2-16a": {
+   "files": [
+    [
+     "vtruxchargeafterscottsvalley2-16asetpoint.log",
+     "e0ade7a6b2fec499decaae508d190bc0f77c08c5f23822f6291da5e9e15ae2a0"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "ucsc": {
+   "files": [
+    [
+     "vtruxchargeafterucsc.log",
+     "401e6e109bf9627da55e9054d02d14741b786d42ffe6073decffb4b934979b2a"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  },
+  "ucsc2": {
+   "files": [
+    [
+     "vtruxchargeafterucsc2.log",
+     "29c9f1026eab991c679f26d10c29bcb7671538aa0adbb7fcbe729ca60e77d7a7"
+    ]
+   ],
+   "for": [
+    "B4"
+   ]
+  }
+ },
+ "reference_sha256": "6b0792a06d09f87e80dea9a97fc4bfdebf030adc3bfe3c19bd372e34a005e8e8"
+}

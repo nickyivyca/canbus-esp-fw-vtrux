@@ -1,0 +1,62 @@
+{
+ "captures": {
+  "charge_M0_T59": {
+   "files": [
+    [
+     "after-battery-swap-charges/charge_M0_T59.log",
+     "e04578e6dd7b5dde753be621c319fe681a7a4e399cbd2b6cff78653f76fa5a8c"
+    ]
+   ],
+   "for": [
+    "B2b"
+   ]
+  },
+  "chargeagain3": {
+   "files": [
+    [
+     "unidentified-bus/vtrux_partstruck_chargeagain3.log",
+     "0f9ea6e8f1265051db9a3c00275bb81351ba23deb94338ea0e0f5bbdac011199"
+    ]
+   ],
+   "for": [
+    "B2a"
+   ]
+  },
+  "chargingafterturning": {
+   "files": [
+    [
+     "chargingafterturningaroundandnotusingextension.log",
+     "438bf76121b2c2f2db522141600723fe07a250235c1925ae30a6d0ad66336b37"
+    ]
+   ],
+   "for": [
+    "B2a"
+   ]
+  },
+  "evap80": {
+   "files": [
+    [
+     "vtruxchargeafterexportchargetest-80pctcv.log",
+     "22190d6c0b98d37912f8d4da9f69942844bfc385bd2ec0ccbeee7ca04adc131d"
+    ]
+   ],
+   "for": [
+    "B2a",
+    "B2b"
+   ]
+  },
+  "partstruck": {
+   "files": [
+    [
+     "big-logs/vtrux_partstruck_charge.log",
+     "30ac4800224278cda0c591c6d2d46ea6db4dc77dbedc65ca0cc59d17d9d97af9"
+    ]
+   ],
+   "for": [
+    "B2a",
+    "B2b"
+   ]
+  }
+ },
+ "reference_sha256": "99c37f4458a01295897cc08244fa40122c2904327a6290d3d843cd15c9a5a565"
+}
