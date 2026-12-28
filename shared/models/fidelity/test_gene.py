@@ -72,22 +72,120 @@ def t_next_due():
     return len(t) > 100 and max(b - a for a, b in zip(t, t[1:])) < 0.0101
 
 
-def t_status():
-    """0x644 reads cranking while torque is commanded, and only then; 0x617
-    never reads a fault. The inverter sends neither, even latched."""
+def drive(seconds, answer=False, speed=None, gene=True, **kw):
+    """The VCM and the inverter in closed loop, or the VCM on a fixed `speed`
+    (rpm, DBC): ([(t, 0x051 data)] of the VCM, [(t, 0x644 B6)], the VCM)."""
     c = Clock()
-    f = sent(VCM(c, gen_command=GenCommand(start_at=1.0)), c, [0.01] * 1200)
-    pairs = [(a.data, b.data[6]) for a, b in zip(f, f[1:]) if a.arb_id == 0x051]
-    ok = len(pairs) > 1000 and all(
-        (s == 0x90) == ((d[1] | d[2] << 8) > 0x8000) for d, s in pairs)
-    b7 = [x.data[7] for x in f if x.arb_id == 0x617]
+    v = VCM(c, gen_command=GenCommand(**dict(dict(start_at=1.0), **kw)))
+    g, out, status = Gene(c), [], []
+    while c.now() < seconds:
+        c.advance(0.01)
+        v.step()
+        v.emit()
+        for f in v.ports["pt"].drain():
+            if f.arb_id == 0x644:
+                status.append((f.t, f.data[6]))
+            if f.arb_id != 0x051:
+                continue
+            out.append((f.t, f.data))
+            g.ports["pt"].deliver(f)
+            if answer:
+                g.ports["pt"].deliver(Frame(f.t + 0.0004, 0x051, cmd(0, f.data[5] + 1, 0x08)))
+        g.step()
+        g.emit()
+        for f in g.ports["pt"].drain():
+            if gene and speed is None:
+                v.ports["pt"].deliver(f)
+        if speed is not None:
+            v.ports["pt"].deliver(Frame(c.now(), 0x054, (0x7FFF + speed).to_bytes(2, "little")))
+    return out, status, v
+
+
+def torque(d):
+    return (d[1] | d[2] << 8) - 32768
+
+
+def begins(frames, b0=0x0B):
+    """when B0 comes to `b0`"""
+    return [b[0] for a, b in zip(frames, frames[1:]) if b[1][0] == b0 != a[1][0]]
+
+
+def t_status():
+    """0x644 reads cranking from the request to the catch, or to B0 0x08 after
+    a failed start; 0x617 never reads a fault. The inverter sends neither, even
+    latched."""
+    ok = True
+    for answer in (False, True):
+        f, st, v = drive(9.0, answer)
+        on = [t for t, s in st if s == 0x90]
+        end = (next(t for t, d in f if t > 1.1 and torque(d) == 0) if not answer
+               else begins(f, 0x08)[0])
+        ok = ok and len(on) > 50 and abs(on[0] - 1.0) < 0.02 and abs(on[-1] - end) < 0.02
+    c = Clock()
+    b7 = [x.data[7] for x in sent(VCM(c, gen_command=GenCommand(start_at=1.0)), c, [0.01] * 1200)
+          if x.arb_id == 0x617]
     c = Clock()
     g = Gene(c, "last", latch_on_dup=True)
     for _ in range(2):
         g.ports["pt"].deliver(Frame(0.0, 0x051, cmd(0, 1)))
     ids = {x.arb_id for x in sent(g, c, [0.01] * 50)}
-    return (ok and any(s == 0x90 for _d, s in pairs) and len(b7) > 100
-            and set(b7) == {0xC8} and g.latched and ids == {0x054, 0x053})
+    return ok and len(b7) > 100 and set(b7) == {0xC8} and g.latched and ids == {0x054, 0x053}
+
+
+def t_catch():
+    """The inverter follows the VCM: the engine starts at the crank stage, not
+    before it, in one request, and the generator is then loaded."""
+    f, _s, v = drive(12.0)
+    peak = [t for t, d in f if torque(d) == 1736]
+    return (begins(f) == begins(f)[:1] and v.failed_starts == 0
+            and abs(peak[0] - 1.69) < 0.02 and 0.05 < len(peak) * 0.01 < 0.30
+            and torque(f[-1][1]) == -1200)
+
+
+def t_retry():
+    """Every command answered with zero: a request each 9.59 s, each one
+    counted as failed."""
+    f, _s, v = drive(31.0, answer=True)
+    t = begins(f)
+    return (len(t) == 4 and all(abs(b - a - 9.59) < 0.03 for a, b in zip(t, t[1:]))
+            and v.output("failed_starts") == 3)
+
+
+def t_give_up():
+    """At 101 failed starts the VCM asks no more."""
+    f, _s, v = drive(60.0, answer=True, failed_starts=99)
+    return len(begins(f)) == 2 and v.failed_starts == 101
+
+
+def t_no_speed():
+    """With no 0x054 on the bus, a start fails."""
+    f, _s, v = drive(8.0, gene=False)
+    return v.failed_starts == 1
+
+
+def t_stop():
+    """stop_at stops an engine that runs, and no request follows."""
+    f, _s, _v = drive(20.0, stop_at=6.0)
+    tail = [(t, d) for t, d in f if t > 6.6]
+    return (begins(f, 0x08) and abs(begins(f, 0x08)[0] - 6.5) < 0.03
+            and all(d[0] == 0x08 and torque(d) == 0 for _t, d in tail))
+
+
+def t_start_off():
+    """start=False: 0x051 is sent, and no request."""
+    f, _s, _v = drive(20.0, start=False)
+    return len(f) > 1900 and {(d[0], torque(d)) for _t, d in f} == {(0x08, 0)}
+
+
+def t_peak_range():
+    """A peak the truck never commanded is refused."""
+    for p in (1599, 1843):
+        try:
+            GenCommand(peak=p)
+            return False
+        except ValueError:
+            pass
+    return GenCommand(peak=1600).s1_cmd == 280 and GenCommand(peak=1842).d2_cmd == 395
 
 
 def latches(counters, receiver="counter"):
@@ -218,11 +316,20 @@ MUTANTS = [
     ("0x053 follows the engine", _attr(Gene, "mode", _mode_of_engine), "t_mode"),
     ("0x053 of an unknown state", _attr(G, "STATE_ON", 0x08), "t_mode"),
     ("the generator command on by default", _attr(VCM, "__init__", _always_on), "t_default_off"),
+    ("328 counts starts the engine", _attr(G, "CRANK_TORQUE", 150), "t_catch"),
+    ("no catch", _attr(GenCommand, "hear", lambda self, data: None), "t_catch"),
+    ("a retry at once", _attr(GC, "WAIT_S", 0.1), "t_retry"),
+    ("no give-up", _attr(GC, "GIVE_UP", 10 ** 6), "t_give_up"),
+    ("a start is taken as caught", _attr(GC, "CAUGHT_RPM", -1), "t_no_speed"),
+    ("stop_at not looked at", _attr(GenCommand, "_wanted", lambda self, t: t > 1.0), "t_stop"),
+    ("start not looked at", _attr(GenCommand, "_wanted", lambda self, t: t > 1.0), "t_start_off"),
+    ("no range", _attr(GC, "LEVELS", ((0,) + GC.LEVELS[0][1:], (9999,) + GC.LEVELS[-1][1:])), "t_peak_range"),
     ("the period", _attr(GC, "PERIOD_S", 0.0101), "t_grid"),
     ("no shortest gap", _attr(GC, "MIN_GAP_S", 1e-9), "t_no_burst"),
     ("a burst after a late pass", _attr(GenCommand, "due", _burst), "t_no_burst"),
     ("next_due without the command", _attr(VCM, "next_due", lambda self: self._slots.next_t), "t_next_due"),
-    ("0x644 without the crank state", _attr(GC, "CRANKING", 0xF0), "t_status"),
+    ("0x644 without the crank state", _attr(GC, "STAGES", {k: v[:2] + (0xF0,) for k, v in GC.STAGES.items()}), "t_status"),
+    ("0x644 without the wait after a failure", _attr(GC, "STAGES", dict(GC.STAGES, held=(0x0B, 99, 0xF0))), "t_status"),
     ("a VCM fault", _attr(GC, "NO_FAULT", 0xCA), "t_status"),
     ("the latch against the last frame taken", _attr(Gene, "on_frame", _old_latch), "t_latch"),
     ("per_frame acts at the tick only", _attr(G.Gene, "_lag", _lag_at_tick), "t_receivers"),

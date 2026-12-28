@@ -16,9 +16,12 @@ STATE_ON = 0x0B                  # 0x051 B0: the VCM wants torque
 MODE_ON, MODE_OFF = 0x34, 0x04   # 0x053 B0 with it, and with any other B0
 TORQUE_LAG_S = 0.02
 
-# The engine, a placeholder until it has a model of its own (engine/)
-CRANK_TORQUE = 150               # counts: above this the engine is cranked
-CRANK_S = 0.30                   # and after this long it runs
+# The engine, a placeholder until it has a model of its own (engine/). The
+# truck's first crank stage, 328 counts at most, never turned the shaft; its
+# next one, 1600 or more, brought it to 200 rpm in 0.08 s (median). What lies
+# between is not known, so any torque above 328 turns it here.
+CRANK_TORQUE = 328               # counts: above this the engine is cranked
+CRANK_S = 0.08                   # and after this long it runs
 
 
 def le16(v):
@@ -112,11 +115,12 @@ class Gene(Model):
         self._engine(t, dt)
 
     def _engine(self, t, dt):
-        """The placeholder: sustained motoring torque turns the engine over."""
-        if self.cranking_since is not None and t - self.cranking_since > CRANK_S:
-            self.rpm = 800 if self.rpm < 0 else min(1400, self.rpm + 400 * dt)
-        elif self.rpm >= 0 and self.torque > -50 and self.mailbox == 0:
-            self.rpm = max(-1, self.rpm - 900 * dt) if self.rpm < 100 else self.rpm
+        """The placeholder: enough torque for long enough starts the engine,
+        and it runs from then on."""
+        if self.rpm >= 0:
+            self.rpm = min(1400, self.rpm + 400 * dt)
+        elif self.cranking_since is not None and t - self.cranking_since > CRANK_S:
+            self.rpm = 800
 
     def mode(self):
         """0x053 B0: its bits 4 to 6 follow the B0 of the command in force."""

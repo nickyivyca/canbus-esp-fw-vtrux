@@ -4,7 +4,9 @@
                one: in blocked starts (each VCM command answered with zero by
                the inhibitor) and in free starts (no answers)
   C2 torque    the torque's answer to the command, in free starts
-  C3 request   the stages, lengths and spacing of the VCM's start request
+  C3 request   the VCM model on the truck's own 0x054, one start request at a
+               time, beside what the truck's VCM commanded: the outcome, every
+               stage's torque and length, and the time to the next request
   C4 latch     what follows a repeated counter
   C5 state     0x053 shows the B0 of 0x051 that is in force in the inverter;
                and which frames are gone with the inverter's fuse out. Every
@@ -16,25 +18,29 @@
 
 How close a model must be is a project's spec, and no spec has marks for these
 models yet. So C1 to C4 judge nothing: they print the model's figure beside
-the captures' range, IN RANGE or OUTSIDE. C5's two findings are about the
-truck, not about a model. They HOLD or do NOT HOLD.
+the captures' range, IN RANGE or OUTSIDE, or its difference from the truck's.
+The findings are about the truck, not about a model: C5's two, and C3's, that
+the VCM asks no more after 101 failed starts. They HOLD or do NOT HOLD.
 
 --can-fail: a mutant is caught when one of its figures is further from the
-unchanged model's than the captures' own range is wide. This shows that the
-measure sees the change. When a spec has marks, judge the mutants by them. The
-findings of C5 get changed captures, and must then not hold.
+unchanged model's than the captures' own range is wide. In C3, when one of its
+figures is further from the truck's than the unchanged model's ever is, by more
+than two cycles or 8 counts. This shows that the measure sees the change. When
+a spec has marks, judge the mutants by them. The findings get changed captures,
+and must then not hold.
 
 The captures are pinned by sha256 in gene/pins.json and vcm/pins.json, and the
 figures measured in them in each folder's reference.json, which every run
 measures again. The files are in reverse-it: in CANLogs/VtruxLogs by base
-name, or under projects/vtrux/notes/artifacts/. Each holds the powertrain bus
-only. --write writes the reference files.
+name, or under projects/vtrux/notes/artifacts/. The latter hold the powertrain
+bus only. In the others the bus is found by content. --write writes the
+reference files.
 
 Exit 0: the figures are the reference's, the findings hold and every mutant is
 caught. 1: not so. 2: refused, not the pinned files. 3: VOID, no such event.
 
 Torque is in counts, with 0x8000 as 0 (DBC: vtrux-powertrain-experimental for
-0x051; 0x471 is 0.125 Nm a count in epri-pt-bus). About 20 s.
+0x051; 0x471 is 0.125 Nm a count in epri-pt-bus). About 30 s.
 """
 
 import argparse
@@ -61,7 +67,7 @@ from vtrux_models.vcm import gen_command as GC              # noqa: E402
 
 STEP = 0.010                            # the harness's pass
 PHASES = (0.0, 0.0025, 0.005, 0.0075)   # of the inverter's tick, not known
-IDS = (0x051, 0x053, 0x054, 0x471, 0x617, 0x644)
+IDS = (0x051, 0x053, 0x054, 0x471, 0x5A0, 0x617, 0x644)
 FREE, HELD, MIRRORED = "free", "blocked, B0 0x08", "blocked, B0 0x0B"
 KINDS = (HELD, MIRRORED, FREE)
 RULES = {"answer_b0": True}             # switched off by a can-fail
@@ -71,11 +77,24 @@ RULES = {"answer_b0": True}             # switched off by a can-fail
 # the captures
 # --------------------------------------------------------------------------
 
+def _busmaster(f, day):
+    """(t, channel, id, data) of a BUSMASTER line; its clock has 0.1 ms ticks"""
+    h, m, sec, tick = f[0].split(b":")
+    t = int(h) * 3600 + int(m) * 60 + int(sec) + int(tick) / 1e4
+    return t + day * 86400, f[2], int(f[3], 16), bytes(int(x, 16) for x in f[6:6 + int(f[5])])
+
+
 def read_capture(path):
-    """(sha256, {id: [(t, data)]}) from one read of the file."""
-    asc = path.endswith(".asc")
-    ids = "|".join("%X" % i for i in IDS)
-    pat = (r" 0?(%s) +(Rx|Tx) " if asc else r" 0?(%s)#") % ids
+    """(sha256, {id: [(t, data)]}) of the powertrain bus, from one read of the
+    file."""
+    kind = "asc" if path.endswith(".asc") else "candump"
+    with open(path, "rb") as f:
+        if f.read(12) == b"***BUSMASTER":
+            kind = "busmaster"
+    want = set(IDS) | (captures.PT_ANCHORS if kind == "busmaster" else set())
+    ids = "|".join("%X" % i for i in sorted(want))
+    pat = {"asc": r" 0?(%s) +(Rx|Tx) ", "candump": r" 0?(%s)#",
+           "busmaster": r"x [0-9]+ 0x0*(%s) [sx] "}[kind] % ids
     g = subprocess.Popen(["grep", "-aE", pat], stdin=subprocess.PIPE,
                          stdout=subprocess.PIPE)
     h, broke = hashlib.sha256(), []
@@ -92,22 +111,36 @@ def read_capture(path):
             g.stdin.close()
     th = threading.Thread(target=feed)
     th.start()
-    out = {i: [] for i in IDS}
+    buses, day, last = {}, 0, None
     for line in g.stdout:
-        f = line.split()
-        if asc:
+        f, bus = line.split(), None
+        if kind == "asc":
             t, i = float(f[0]), int(f[2], 16)
             d = bytes(int(x, 16) for x in f[6:6 + int(f[5])])
-        else:
+        elif kind == "candump":
             a, b = f[2].split(b"#")
             t, i = float(f[0].strip(b"()")), int(a, 16)
             d = bytes.fromhex(b.decode())
-        out[i].append((t, d))
+        else:
+            t, bus, i, d = _busmaster(f, day)
+            if last is not None and t < last - 43200:       # midnight
+                day, t = day + 1, t + 86400
+            last = t
+        buses.setdefault(bus, {}).setdefault(i, []).append((t, d))
     th.join()
     if broke or g.wait() not in (0, 1):
         raise REF.Refused("%s: read error %s" % (path, broke))
-    for v in out.values():
-        v.sort(key=_t)
+    bus = None
+    if kind == "busmaster":
+        ev = {}
+        for b, by in buses.items():
+            seen = set(by) & captures.PT_ANCHORS
+            ev[b] = (sum(len(by[i]) for i in seen), seen, sum(map(len, by.values())))
+        try:
+            bus = captures.choose_pt_bus(ev)[0]
+        except captures.BusUnresolved as e:
+            raise REF.Refused("%s: %s" % (path, e))
+    out = {i: sorted(buses.get(bus, {}).get(i, []), key=_t) for i in IDS}
     return h.hexdigest(), out
 
 
@@ -226,6 +259,7 @@ def rule_makers():
 
 
 GENES = {"Gene counter": "counter", "Gene per_frame": "per_frame", "Gene last": "last"}
+OLD_MODE = "0x053 from the engine"      # a mutant: Gene as it was before D5
 # what the can-fail needs caught: in blocked starts, and in free ones
 NOT_BLOCKED = ("per frame", "last wins", "Gene per_frame", "Gene last")
 
@@ -252,6 +286,14 @@ def predict(frames, times, times53, end):
             on.append(share([mode(d) == 3 for _, d in win(sent[0x053], times53[0], end)]
                             if times53 else []))
         out[name] = tq, on
+    was, Gene.mode = Gene.mode, lambda g: GM.MODE_ON if g.rpm >= 0 else GM.MODE_OFF
+    try:
+        sent = [run_gene("counter", [x[:2] for x in frames], end, p) for p in PHASES]
+    finally:
+        Gene.mode = was
+    out[OLD_MODE] = out["Gene counter"][0], [
+        share([mode(d) == 3 for _, d in win(x[0x053], times53[0], end)] if times53 else [])
+        for x in sent]
     out["deaf (mutant)"] = [[0.0] * len(times)], [0.0]
     return out
 
@@ -291,42 +333,128 @@ def step_times(frames, series, a):
     return out
 
 
-def request_shape(vcm, status, a, b):
-    """One start request, from the VCM's own 0x051 and its 0x644."""
-    v = [(t, cmd(d)) for t, d, *_ in win(vcm, a, b)]
-    peak = max(x for _, x in v)
-    crank = [t for t, x in v if x > 0.9 * peak] if peak > 1.5 * v[0][1] else []
-    dip = [x for t, x in v if crank and crank[0] < t < crank[-1] and x < 0.5 * peak]
-    # B0 0x0B ends at three frames in a row without it: where the witness
-    # missed a VCM frame, the lone answer is taken for the VCM's
-    last, off = a, 0
-    for t, d, *_ in win(vcm, a, a + 30):
-        off = 0 if d[0] == 0x0B else off + 1
-        if off == 3:
+STAGES = ("s1", "p1", "d1", "p2", "d2")
+SAME = 8                                # counts: a level drifts by a few
+
+
+def ref_of(d):
+    return (d[3] | d[4] << 8) - 32768
+
+
+def request_shape(vcm, status, a):
+    """The start request that begins at `a`, from the VCM's own 0x051 and its
+    0x644, on the truck or in the model; None when it has not all five stages.
+    The request ends well ("caught") when the speed reference goes to 999."""
+    w = [(t - a, d) for t, d in win(vcm, a, a + 11)]
+    # a missed VCM frame leaves our answer to it in the list, alone
+    w = [x for i, x in enumerate(w) if not 0 < i < len(w) - 1
+         or x[1][0] == 0x0B or w[i - 1][1][0] != 0x0B or w[i + 1][1][0] != 0x0B]
+    lv = []
+    for t, d in w:
+        v = max(cmd(d), 0)
+        if not lv or abs(v - lv[-1][1]) > SAME:
+            lv.append((t, v))
+        if len(lv) == 6:
             break
-        if not off:
-            last = t
-    neg = [t for t, d, *_ in win(vcm, b, b + 5) if cmd(d) < -20]
-    left = [t for t, d in win(status, a + 0.05, a + 8) if d[6] != 0x90]
-    return {"stage1_counts": v[0][1], "peak_counts": peak, "torque_on_s": b - a + STEP,
-            "crank_starts_s": crank[0] - a if crank else None,
-            "crank_ends_s": crank[-1] - a if crank else None,
-            "dip_counts": min(dip) if dip else None, "last_counts": v[-1][1],
-            "b0_0B_s": last - a + STEP if last - a < 29 else None,
-            "negative_after_s": neg[0] - a if neg else None,
-            "x644_0x90_after_torque_s": left[0] - b if left else None}
+    v = [x for _, x in lv]
+    if (len(v) < 6 or v[5] or abs(v[1] - v[3]) > SAME or v[1] < 1.5 * v[0]
+            or not 0 < v[2] < v[1]):
+        return None
+    end, f = lv[5][0], {}
+    for i, n in enumerate(STAGES):
+        f[n + "_counts"], f[n + "_s"] = v[i], lv[i + 1][0] - lv[i][0]
+    f["torque_ends_s"] = end
+    refs = [r for t, d in w if end < t < end + 0.1 for r in (ref_of(d),)]
+    f["caught"] = 999 in refs
+    seq = []
+    for t, d in w:
+        if t < end + 0.1 and ref_of(d) not in seq[-1:]:
+            seq.append(ref_of(d))
+    f["refs"] = seq
+    x = [t - a - end for t, d in win(status, a + 0.05, a + 8) if d[6] != 0x90]
+    f["x644_off_after_s"] = x[0] if x else None
+    f["b0_off_after_s"] = f["back_counts"] = f["next_after_b0_s"] = None
+    f["load_after_s"] = f["load_counts"] = None
+    if f["caught"]:
+        neg = [t for t, d in w if t >= end and cmd(d) < -100]
+        f["load_after_s"] = neg[0] - end if neg else None
+        near = [cmd(d) for t, d in w if end + 0.95 < t < end + 1.05]
+        f["load_counts"] = st.median(near) if near else None
+        return f
+    # three frames in a row: the witness can miss two VCM frames together
+    k = next((i for i, (t, d) in enumerate(w) if t > end
+              and len(w) - i > 2 and all(x[1][0] != 0x0B for x in w[i:i + 3])), None)
+    if k is not None:
+        off = w[k][0]
+        f["b0_off_after_s"] = off - end
+        f["back_counts"] = min(cmd(d) for t, d in w[k:k + 6])
+        nxt = [t for t, d in w[k:] if d[0] == 0x0B]
+        f["next_after_b0_s"] = nxt[0] - off if nxt else None
+    return f
 
 
-def requests_shape(tag, status):
-    out, prev = [], None
-    vcm = [x for x in tag if not x[2]]
-    for a, b, kind in requests(tag):
-        f = request_shape(vcm, status, a, b)
-        near = prev and prev[1] != FREE and a - prev[0] < 15
-        f.update(kind=kind, spacing_s=a - prev[0] if near else None)
-        out.append(f)
-        prev = (a, kind)
+FIGURES = tuple(n + u for u in ("_counts", "_s") for n in STAGES) + (
+    "torque_ends_s", "b0_off_after_s", "back_counts", "next_after_b0_s",
+    "x644_off_after_s", "load_after_s", "load_counts")
+
+
+def model_request(speed, a, peak, seconds):
+    """The model's request at `a`, on the truck's 0x054."""
+    clock = Clock(-0.5)
+    v = VCM(clock, gen_command=GenCommand(start_at=0.5, peak=peak))
+    speed = [(t - a, d) for t, d in win(speed, a - 0.6, a + seconds)]
+    got, k = {0x051: [], 0x644: []}, 0
+    while clock.now() < seconds:
+        clock.advance(STEP)
+        while k < len(speed) and speed[k][0] <= clock.now():
+            v.ports["pt"].deliver(Frame(speed[k][0], 0x054, speed[k][1]))
+            k += 1
+        v.step()
+        v.emit()
+        for f in v.ports["pt"].drain():
+            if f.arb_id in got:
+                got[f.arb_id].append((f.t, f.data))
+    first = next((t for t, d in got[0x051] if d[0] == 0x0B), None)
+    return request_shape(got[0x051], got[0x644], first) if first is not None else None
+
+
+def c3_requests(r, tag):
+    """[(kind, truck's figures, model's, {mutant: figures})]. The mutants run
+    on each 12th blocked request and on every other one."""
+    vcm, out, n = [x[:2] for x in tag if not x[2]], [], 0
+    for a, _b, kind in requests(tag):
+        truck = request_shape(vcm, r[0x644], a)
+        if truck is None or not win(r[0x054], a, a + 1):
+            continue
+        what = "caught" if truck["caught"] else "failed" if kind == FREE else "blocked"
+        secs = truck["torque_ends_s"] + 1.2 if truck["caught"] else 10.6
+        run = r[0x054], a, max(GC.LEVELS[0][0], min(GC.LEVELS[-1][0], truck["p1_counts"])), secs
+        muts = {}
+        if what != "blocked" or n % 12 == 0:
+            for m, change in VCM_MUTANTS.items():
+                undo = change()
+                try:
+                    muts[m] = model_request(*run)
+                finally:
+                    undo()
+        n += what == "blocked"
+        out.append((what, truck, model_request(*run), muts))
     return out
+
+
+def give_up(r, tag):
+    """The highest 0x5A0 B5 at a request's start, and for how long after the
+    count came to 101 the VCM still sent 0x051, and asked no more."""
+    b5 = [(t, d[5]) for t, d in r[0x5A0] if len(d) > 5]
+    starts = [a for a, _b, _k in requests(tag)]
+    at = [x[-1][1] for a in starts for x in (win(b5, a - 0.5, a),) if x]
+    full = [t for t, n in b5 if n >= GC.GIVE_UP]
+    if not full:
+        return None
+    end = max(t for t, n in b5 if n >= GC.GIVE_UP)
+    return {"highest_count_at_a_request": max(at),
+            "requests_after": sum(full[0] < a < end for a in starts),
+            "quiet_s": end - full[0]}
 
 
 def analyse(name, cap, places):
@@ -335,11 +463,15 @@ def analyse(name, cap, places):
     sha, r = read_capture(captures.locate_log(rel, places)[0])
     if sha != want:
         raise REF.Refused("%s: sha256 %s, pinned %s" % (rel, sha[:16], want[:16]))
-    out = {"name": name, "count": {"%03X" % i: len(v) for i, v in r.items()}}
-    if not r[0x471]:                        # the fuse is out
+    out = {"name": name, "count": {"%03X" % i: len(v) for i, v in r.items()},
+           "fuse_out": not r[0x471]}
+    if out["fuse_out"]:
         return out
     tag = tag_answers(r[0x051])
-    out["c3"] = requests_shape(tag, r[0x644])
+    if "C3" in cap["for"]:
+        out["c3"], out["give_up"] = c3_requests(r, tag), give_up(r, tag)
+    if "C1" not in cap["for"]:
+        return out
     out["c1"], out["c2"] = [], []
     for a, b, kind in requests(tag):
         if kind == "mixed":
@@ -406,49 +538,38 @@ def latch_figures(r, tag):
 
 
 # --------------------------------------------------------------------------
-# the VCM model's own request, for C3
+# the changes to the VCM model, for C3
 # --------------------------------------------------------------------------
 
-def vcm_request(command=None, cranking=None):
-    """The figures of the model's request; `command` and `cranking` are a
-    mutant's."""
-    was = GC.GenCommand.command, GC.CRANKING
-    try:
-        if command:
-            GC.GenCommand.command = lambda self, el: command(
-                el - self.start_at, *was[0](self, el))
-        if cranking:
-            GC.CRANKING = cranking
-        clock = Clock()
-        v, got = VCM(clock, gen_command=GenCommand()), {0x051: [], 0x644: []}
-        for _ in range(4000):
-            clock.advance(STEP)
-            v.step()
-            v.emit()
-            for f in v.ports["pt"].drain():
-                if f.arb_id in got:
-                    got[f.arb_id].append((f.t, f.data))
-    finally:
-        GC.GenCommand.command, GC.CRANKING = was
-    out = requests_shape([x + (False,) for x in got[0x051]], got[0x644])
-    # nothing answers here, so a second request is told by its spacing alone
-    t = [a for a, _b, _k in requests([x + (False,) for x in got[0x051]])]
-    for i, f in enumerate(out):
-        f["spacing_s"] = t[i] - t[i - 1] if i else None
-    return out
+def _set(obj, name, value):
+    def do():
+        was = getattr(obj, name)
+        setattr(obj, name, value)
+        return lambda: setattr(obj, name, was)
+    return do
 
 
-def _between(lo, hi, new):
-    return lambda el, *old: new if lo <= el < hi else old
+def _stage(name, *new):
+    def do():
+        was = GC.STAGES[name]
+        GC.STAGES[name] = tuple(w if n is None else n for w, n in zip(was, new))
+        return lambda: GC.STAGES.__setitem__(name, was)
+    return do
 
 
 VCM_MUTANTS = {
-    "the first stage at 500 counts": dict(command=_between(0, 1, (500, -1, 0x0B))),
-    "a request of 3 s": dict(command=_between(0, 3, (328, -1, 0x0B))),
-    "a crank stage": dict(command=_between(0.7, 1, (1800, -1, 0x0B))),
-    "a second request after 9.6 s": dict(command=_between(9.6, 10.6, (328, -1, 0x0B))),
-    "no request": dict(command=lambda el, *old: (0, -1, 0x08)),
-    "0x644 without the crank state": dict(cranking=0xF0),
+    "the speed not heard": _set(GC.GenCommand, "hear", lambda self, data: None),
+    "p1 to 300 rpm": _set(GC, "P1_RPM", 300),
+    "p2 to 650 rpm": _set(GC, "P2_RPM", 650),
+    "caught at 1000 rpm": _set(GC, "CAUGHT_RPM", 1000),
+    "peaks of 0.45 s": _set(GC, "PEAK_S", 0.45),
+    "one row of levels": _set(GC, "LEVELS", tuple((p,) + GC.LEVELS[5][1:] for p in (1600, 1842))),
+    "the next request after 4.9 s": _set(GC, "WAIT_S", 4.9),
+    "no torque back": _set(GC, "BACK_CMD", 0),
+    "B0 0x08 as the torque ends": _stage("held", 0x08, None, None),
+    "0x644 follows the torque": _stage("held", None, None, 0xF0),
+    "the load at once": _set(GC, "RAMP", -1e6),
+    "a load of 400 counts": _set(GC, "CAUGHT_CMD", -400),
 }
 
 
@@ -499,11 +620,16 @@ class Report(object):
 C2_KEYS = ("stage1_t50_ms", "stage1_t90_ms", "crank_t50_ms", "crank_t90_ms", "peak_ratio")
 
 
+OUTCOMES = ("blocked", "failed", "caught")
+
+
 def measured(res):
     """What reference.json holds, for gene/ and for vcm/."""
     c1 = [c for r in res for c in r.get("c1", ())]
     c2 = [c for r in res for c in r.get("c2", ())]
     c3 = [c for r in res for c in r.get("c3", ())]
+    gave = {r["name"]: {k: rng([v]) for k, v in r["give_up"].items()}
+            for r in res if r.get("give_up")}
     by = {k: [c for c in c1 if c["kind"] == k] for k in KINDS}
     gene = {
         "C1": {k: {"requests": len(v), "x471_mean_counts": rng([c["mean"] for c in v]),
@@ -516,13 +642,11 @@ def measured(res):
                for r in res if "c4" in r},
         "C5": {"x053_frames": {k: sum(c["n53"] for c in v) for k, v in by.items()},
                "x053_share_in_mode_3": {k: rng([c["mode3"] for c in v]) for k, v in by.items()},
-               "frames_with_the_fuse_out": {r["name"]: r["count"] for r in res if "c1" not in r}},
+               "frames_with_the_fuse_out": {r["name"]: r["count"] for r in res if r["fuse_out"]}},
     }
-    keys = [k for k in c3[0] if k != "kind"] if c3 else []
-    vcm = {"C3": {kind: dict({k: rng([c[k] for c in c3 if (c["kind"] == FREE) == (kind == FREE)
-                                      and c["kind"] != "mixed"]) for k in keys},
-                             requests=sum((c["kind"] == FREE) == (kind == FREE) for c in c3))
-                  for kind in (FREE, "blocked")}}
+    vcm = {"C3": {k: dict({f: rng([t[f] for w, t, _m, _x in c3 if w == k]) for f in FIGURES},
+                          requests=sum(w == k for w, *_ in c3)) for k in OUTCOMES},
+           "C3 give-up": gave}
     return {"gene": gene, "vcm": vcm}
 
 
@@ -541,13 +665,17 @@ def report_c1_c5(res, ref, rep):
             p = [x for c in recs for x in c["models"][m][0]]
             figs[m] = (rng([x[0] for x in p]), rng([x[1] for x in p]),
                        rng([x for c in recs for x in c["models"][m][1]]))
-            print("    %-19s mean %-13s peak %-13s rms median %-5.0f mode 3 %s" % (
+            print("    %-21s mean %-13s peak %-13s rms median %-5.0f mode 3 %s" % (
                 m, show(figs[m][0]), show(figs[m][1]), st.median(x[2] for x in p),
                 show(figs[m][2])))
         base = figs["counter"]
         for m in (("deaf (mutant)",) if kind == FREE else NOT_BLOCKED):
             rep.mutant("C1 " + m, caught(base[0], figs[m][0], tm)
                        or caught(base[1], figs[m][1], tp))
+        g = figs["Gene counter"][2]
+        print("    0x053 of Gene against the truck's: %s" % where(g, ts))
+        if kind != HELD:                # there the engine is off, and the mode 0
+            rep.mutant("C5 " + OLD_MODE, where(figs[OLD_MODE][2], ts) == "OUTSIDE")
         if kind != MIRRORED:            # there both senders have B0 0x0B
             for m in (("deaf (mutant)",) if kind == FREE else ("last wins",)):
                 rep.mutant("C5 " + m, caught(base[2], figs[m][2], ts))
@@ -569,21 +697,57 @@ def report_c2(res, ref, rep):
                                   for k in C2_KEYS))
 
 
-def report_c3(ref, rep):
-    def figures(**kw):
-        s = vcm_request(**kw)
-        return {k: rng([x[k] for x in s]) for k in keys}
-    keys = [k for k in ref["C3"][FREE] if k != "requests"]
-    mod = figures()
-    print("\nC3 the VCM's request: %d blocked, %d free" % (
-        ref["C3"]["blocked"]["requests"], ref["C3"][FREE]["requests"]))
-    for k in keys:
-        b, f = ref["C3"]["blocked"][k], ref["C3"][FREE][k]
-        print("    %-25s model %-11s truck: free %-12s %-9s blocked %-12s %s" % (
-            k, show(mod[k]), show(f), where(mod[k], f), show(b), where(mod[k], b)))
-    for what, kw in VCM_MUTANTS.items():
-        s = figures(**kw)
-        rep.mutant("C3 " + what, any(caught(mod[k], s[k], ref["C3"][FREE][k]) for k in keys))
+def off_by(truck, model):
+    """{figure: model less truck} of one request, or None: another outcome"""
+    if model is None or truck["caught"] != model["caught"]:
+        return None
+    return {k: model[k] - truck[k] if None not in (model[k], truck[k]) else None
+            for k in FIGURES}
+
+
+def finding_give_up(gave):
+    """The VCM asks at a count of 100, and at 101 it asks no more."""
+    return bool(gave) and all(
+        g["highest_count_at_a_request"] == GC.GIVE_UP - 1 and not g["requests_after"]
+        and g["quiet_s"] > 60 for g in gave)
+
+
+def report_c3(res, ref, rep):
+    c3 = [c for r in res for c in r.get("c3", ())]
+    print("\nC3 the VCM's request, the model on the truck's 0x054, one request at a time")
+    worst = {}
+    for kind in OUTCOMES:
+        reqs = [(t, m) for w, t, m, _x in c3 if w == kind]
+        diffs = [off_by(t, m) for t, m in reqs]
+        same = [d for d in diffs if d]
+        print("  %s: %d requests, %d end the same in the model, %d with the same speed references" % (
+            kind, len(reqs), len(same), sum(m is not None and t["refs"] == m["refs"] for t, m in reqs)))
+        for k in FIGURES:
+            d = [x[k] for x in same if x[k] is not None]
+            if not d:
+                continue
+            worst[kind, k] = max(map(abs, d))
+            print("    %-18s truck %-13s model %-13s model less truck: median %+.3f, %+.3f to %+.3f" % (
+                k, show(ref["C3"][kind][k]), show(rng([m[k] for _t, m in reqs if m])),
+                st.median(d), min(d), max(d)))
+    for m in VCM_MUTANTS:
+        hit = []
+        for kind, t, _m, muts in c3:
+            if m in muts:
+                d = off_by(t, muts[m])
+                hit += ["outcome"] if d is None else [
+                    k for k, x in d.items() if x is not None
+                    and abs(x) > worst.get((kind, k), 0) + (0.02 if k.endswith("_s") else SAME)]
+        rep.mutant("C3 " + m, bool(hit))
+    gave = [r["give_up"] for r in res if r.get("give_up")]
+    holds = finding_give_up(gave)
+    print("    the VCM asks no more after 101 failed starts, %d captures (then %s s with no request): %s" % (
+        len(gave), show(rng([g["quiet_s"] for g in gave])), "HOLDS" if holds else "DOES NOT HOLD"))
+    for what, kw in (("one request more", dict(requests_after=1)),
+                     ("a give-up at 100", dict(highest_count_at_a_request=99)),
+                     ("the capture ends at once", dict(quiet_s=5))):
+        rep.mutant("C3 " + what, not finding_give_up([dict(gave[0], **kw)] + gave[1:]))
+    return holds
 
 
 def report_c4(res, rep):
@@ -615,7 +779,7 @@ def finding_fuse(counts):
 
 def report_c5(res, rep):
     c1 = [c for r in res for c in r.get("c1", ())]
-    out = [r["count"] for r in res if "c1" not in r]
+    out = [r["count"] for r in res if r["fuse_out"]]
     into = [r["count"] for r in res if "c1" in r]
     state, fuse = finding_state(c1), finding_fuse(out)
     print("\nC5 findings")
@@ -649,8 +813,10 @@ def main(argv=None):
         caps = {}
         for m in ("gene", "vcm"):
             for name, c in REF.load_pins(m)["captures"].items():
-                if caps.setdefault(name, c)["files"] != c["files"]:
+                was = caps.setdefault(name, dict(c, **{"for": []}))
+                if was["files"] != c["files"]:
                     raise REF.Refused("%s is pinned differently by two models" % name)
+                was["for"] += c["for"]
         canlogs, logs = captures.default_places()
         places = canlogs, os.path.join(os.path.dirname(logs), "notes", "artifacts")
         names = list(caps)
@@ -660,7 +826,7 @@ def main(argv=None):
                 return analyse(names[i], caps[names[i]], places)
             except (REF.Refused, captures.CaptureError) as e:
                 return str(e)
-        res = pmap(one, len(names), jobs=8)
+        res = pmap(one, len(names), jobs=10)
         bad = [r for r in res if isinstance(r, str)]
         if bad:
             raise REF.Refused("; ".join(bad))
@@ -669,7 +835,7 @@ def main(argv=None):
         return 2
     print("%d captures, each its pinned file" % len(res))
     for r in res:
-        print("    %-10s %s" % (r["name"], r["count"]))
+        print("    %-26s %s" % (r["name"], r["count"]))
     kinds = {c["kind"] for r in res for c in r.get("c1", ())}
     if kinds != set(KINDS):
         print("VOID: no request of kind %s" % ", ".join(sorted(set(KINDS) - kinds)))
@@ -695,9 +861,9 @@ def main(argv=None):
     rep = Report(a.can_fail)
     report_c1_c5(res, ref["gene"], rep)
     report_c2(res, ref["gene"], rep)
-    report_c3(ref["vcm"], rep)
+    gives_up = report_c3(res, ref["vcm"], rep)
     report_c4(res, rep)
-    holds = report_c5(res, rep)
+    holds = report_c5(res, rep) and gives_up
     ok = holds and not differs and not rep.missed
     print("\nRESULT: gene and VCM command checks: figures %s, findings %s%s" % (
         "differ" if differs else "as pinned", "hold" if holds else "DO NOT HOLD",

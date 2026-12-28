@@ -1,20 +1,69 @@
-"""The VCM's generator command, 0x051 VCM_GenControl_0051: one request to
-start the engine, then the generator under load. And the two status frames
-that go with it, 0x644 and 0x617.
+"""The VCM's generator command, 0x051 VCM_GenControl_0051: it cranks the
+engine through the generator inverter, sees on 0x054 whether the engine
+caught, and loads the generator or tries again. And the two status frames that
+go with it, 0x644 and 0x617.
 
-Moved from gen-inhibit's tools/bench_vehicle.py, main() (gen-inhibit/main
-17ad4a56, 2026-12-28). vcm.md says what it models and what it leaves out.
+One request, as the truck sends it (vcm.md, "The request"):
+
+    s1 -> p1 -> d1 -> p2 -> d2 -> run        the shaft came to 900 rpm
+                              `-> held -> back -> idle, and again
+
+Torque is in counts, with 0x8000 as 0. The speed references are the frame's
+raw value less 0x8000, as the DBC has them.
 """
 
-GEN_CMD_ID, STATUS_ID, FAULT_ID = 0x051, 0x644, 0x617
+from bisect import bisect_right
+
+GEN_CMD_ID, STATUS_ID, FAULT_ID, SPEED_ID = 0x051, 0x644, 0x617, 0x054
+SPEED_ZERO = 0x7FFF              # 0x054 GENE_RotSpd, epri-pt-bus.dbc
 PERIOD_S = 0.010
 MIN_GAP_S = 0.00397              # the truck's shortest gap (gen-inhibit spec 5)
-CRANK_CMD, CRANK_S = 328, 1.0    # counts, 0x8000 as 0
-LOAD_CMD, LOAD_RPM = -1200, 800
+
+# The torque levels and two of the stages' lengths move together, slowly, with
+# something the captures do not name. The peak tells which row is in force;
+# between two rows the model interpolates. Measured by C3 in the captures of
+# pins.json: peak: s1, d1, d2 counts, and s1, d1 seconds
+LEVELS = (
+    (1600, 280, 64, 144, 0.65, 0.10),
+    (1635, 292, 76, 156, 0.65, 0.10),
+    (1666, 300, 104, 172, 0.67, 0.10),
+    (1715, 318, 137, 193, 0.68, 0.10),
+    (1733, 328, 144, 200, 0.69, 0.10),
+    (1759, 328, 151, 223, 0.70, 0.12),
+    (1780, 328, 156, 246, 0.71, 0.13),
+    (1811, 328, 159, 330, 0.73, 0.15),
+    (1826, 328, 163, 367, 0.74, 0.15),
+    (1842, 328, 177, 395, 0.87, 0.17),
+)
+PEAK_S = 0.50                    # p1 and p2 at most, and d2 in a failed start
+P1_RPM, P2_RPM, CAUGHT_RPM = 200, 500, 900      # these end p1, p2 and d2
+BACK_CMD, BACK_S = -200, 0.03    # after a failed start, with B0 0x08
+WAIT_S = 5.01                    # from B0 0x08 to the next request
+GIVE_UP = 101                    # failed starts in one wake; then no more
+
+RAMP_AFTER_S, RAMP = 0.10, -970  # after the catch: counts a second
+CAUGHT_CMD = -275                # and held at this
+LOAD_AFTER_S = 5.0               # then `load`
+STOP_CMD, STOP_S = -240, 0.50    # a running engine is stopped
+
 STATE_OFF, STATE_ON = 0x08, 0x0B
 CRANKING, NOT_CRANKING = 0x90, 0xF0     # 0x644 B6
 NO_FAULT = 0xC8                         # 0x617 B7
 FAULT_EVERY = 10                        # 0x617: with every 10th 0x051
+
+# stage: (B0, speed reference, 0x644 B6)
+STAGES = {
+    "idle": (STATE_OFF, -1, NOT_CRANKING),
+    "s1": (STATE_ON, 799, CRANKING),
+    "p1": (STATE_ON, 799, CRANKING),
+    "d1": (STATE_ON, 799, CRANKING),
+    "p2": (STATE_ON, 799, CRANKING),
+    "d2": (STATE_ON, 1199, CRANKING),
+    "held": (STATE_ON, 99, CRANKING),
+    "back": (STATE_OFF, -1, NOT_CRANKING),
+    "run": (STATE_ON, 999, NOT_CRANKING),
+    "stop": (STATE_ON, 99, NOT_CRANKING),
+}
 
 
 def le16(v):
@@ -22,36 +71,123 @@ def le16(v):
     return bytes((v & 0xFF, v >> 8))
 
 
+def levels(peak):
+    """(s1, d1, d2 counts, s1, d1 seconds) at this peak."""
+    if not LEVELS[0][0] <= peak <= LEVELS[-1][0]:
+        raise ValueError("peak %r is outside the truck's %d to %d counts"
+                         % (peak, LEVELS[0][0], LEVELS[-1][0]))
+    i = min(bisect_right([r[0] for r in LEVELS], peak), len(LEVELS) - 1)
+    a, b = LEVELS[i - 1], LEVELS[i]
+    f = (peak - a[0]) / (b[0] - a[0])
+    v = [x + f * (y - x) for x, y in zip(a[1:], b[1:])]
+    return [int(round(x)) for x in v[:3]] + v[3:]
+
+
 class GenCommand(object):
-    """start        False: the VCM never asks for the engine
-    start_at     s after the VCM is made: the request
-    gen_seconds  s from the request to the end of the generator's load
+    """start          False: the VCM never asks for the engine
+    start_at       s after the VCM is made: the first request
+    stop_at        s after the VCM is made: it asks no more, and stops an
+                   engine that runs. None: never
+    peak           counts, 1600 to 1842: the crank stages' torque. It sets the
+                   other levels and the lengths too (LEVELS)
+    load           (counts, speed reference) from LOAD_AFTER_S after a catch
+    failed_starts  the count at the start of the wake
 
     One frame each 10 ms, on a fixed grid. A pass sends one frame at most. A
     pass that came late takes the next slot that is MIN_GAP_S away or more, so
     no two frames come closer than the truck's do."""
 
-    def __init__(self, start_at=12.0, gen_seconds=8.0, start=True):
+    def __init__(self, start_at=12.0, stop_at=None, start=True, peak=1736,
+                 load=(-1200, 1499), failed_starts=0):
         self.start = start
         self.start_at = start_at
-        self.gen_seconds = gen_seconds
+        self.stop_at = stop_at
+        self.peak = peak
+        self.load = load
+        self.failed_starts = failed_starts
+        (self.s1_cmd, self.d1_cmd, self.d2_cmd,
+         self.s1_s, self.d1_s) = levels(peak)
+        # the time from the request to its end when nothing turns; after it
+        # the VCM waits as long again before it takes B0 back
+        self.crank_s = self.s1_s + self.d1_s + 3 * PEAK_S
+        self.rpm = 0                 # the last speed heard
+        self.stage = "idle"
+        self.requests = 0
         self.counter = 0
         self._k = 0
-        self.t0 = None
+        self.t0 = None               # when the VCM was made
         self.next_t = None
+        self.stage_t = None          # when the stage began
+        self.request_t = None
+        self.retry_t = None
+        self._ref = -1
 
     def begin(self, t):
-        self.t0 = self.next_t = t
+        self.t0 = self.next_t = self.stage_t = t
 
-    def command(self, el):
-        """(torque, rpm reference, B0) at `el` s."""
-        if not self.start or el < self.start_at:
-            return 0, -1, STATE_OFF
-        if el < self.start_at + CRANK_S:
-            return CRANK_CMD, -1, STATE_ON
-        if el < self.start_at + self.gen_seconds:
-            return LOAD_CMD, LOAD_RPM, STATE_ON
-        return 0, -1, STATE_OFF
+    def hear(self, data):
+        """0x054, the shaft's speed."""
+        if len(data) >= 2:
+            self.rpm = (data[0] | data[1] << 8) - SPEED_ZERO
+
+    # -- the request ------------------------------------------------------
+
+    def _wanted(self, t):
+        el = t - self.t0
+        return (self.start and el >= self.start_at - PERIOD_S / 2
+                and (self.stop_at is None or el < self.stop_at))
+
+    def _next_stage(self, t):
+        """The stage that begins at this slot, or None. A length is kept to
+        the nearest slot."""
+        def over(s, since=None):
+            return t - (self.stage_t if since is None else since) >= s - PERIOD_S / 2
+        s = self.stage
+        if s == "idle":
+            ready = (self._wanted(t) and self.failed_starts < GIVE_UP
+                     and (self.retry_t is None or t >= self.retry_t - PERIOD_S / 2))
+            return "s1" if ready else None
+        if s == "s1":
+            return "p1" if over(self.s1_s) else None
+        if s == "p1":
+            return "d1" if self.rpm >= P1_RPM or over(PEAK_S) else None
+        if s == "d1":
+            return "p2" if over(self.d1_s) else None
+        if s == "p2":
+            return "d2" if self.rpm >= P2_RPM or over(PEAK_S) else None
+        if s == "d2":
+            if self.rpm >= CAUGHT_RPM:
+                return "run"
+            return "held" if over(self.crank_s, self.request_t) else None
+        if s == "held":
+            return "back" if over(self.crank_s) else None
+        if s == "back":
+            return "idle" if over(BACK_S) else None
+        if s == "run":
+            return None if self._wanted(t) else "stop"
+        return "idle" if over(STOP_S) else None
+
+    def _advance(self, t):
+        new = self._next_stage(t)
+        if new is None:
+            return
+        if new == "s1":
+            self.request_t = t
+            self.requests += 1
+        elif new == "back":
+            self.failed_starts += 1
+            self.retry_t = t + WAIT_S
+        self.stage, self.stage_t = new, t
+
+    def torque(self, t):
+        s, el = self.stage, t - self.stage_t
+        if s == "run":
+            if el >= LOAD_AFTER_S:
+                return self.load[0]
+            return max(CAUGHT_CMD, min(0, int(RAMP * (el - RAMP_AFTER_S))))
+        return {"s1": self.s1_cmd, "p1": self.peak, "d1": self.d1_cmd,
+                "p2": self.peak, "d2": self.d2_cmd, "back": BACK_CMD,
+                "stop": STOP_CMD}.get(s, 0)
 
     def due(self, t):
         """[(id, data)] to send: nothing while no slot is due."""
@@ -60,10 +196,15 @@ class GenCommand(object):
         self.next_t += PERIOD_S
         while self.next_t - t < MIN_GAP_S:
             self.next_t += PERIOD_S
-        torque, rpm, b0 = self.command(t - self.t0)
-        data = bytes((b0,)) + le16(torque) + le16(rpm) + bytes((self.counter,))
+        self._advance(t)
+        b0, ref, status = STAGES[self.stage]
+        if self.stage == "run" and t - self.stage_t >= LOAD_AFTER_S:
+            ref = self.load[1]
+        # a new speed reference comes one frame after its stage, as on the truck
+        sent_ref, self._ref = self._ref, ref
+        data = (bytes((b0,)) + le16(self.torque(t)) + le16(sent_ref)
+                + bytes((self.counter,)))
         self.counter = (self.counter + 1) & 0x0F
-        status = CRANKING if torque > 0 else NOT_CRANKING
         out = [(GEN_CMD_ID, data), (STATUS_ID, bytes(6) + bytes((status, 0)))]
         if self._k % FAULT_EVERY == 0:
             out.append((FAULT_ID, bytes(6) + bytes((0x50, NO_FAULT))))
