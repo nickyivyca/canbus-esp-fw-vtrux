@@ -9,7 +9,7 @@ main 2571fc55, 2026-12-28). Each model now holds its own pins and figures:
   <model>/reference.json   the figures measured in them: no frames, no
                            identifiers
 
-  vcu: B1, B3 and AC.  bms: B2a and B2b.  charger: B4, recorded only.
+  vcu: B1, B3, AC and PG.  bms: B2a and B2b.  charger: B4, recorded only.
 
 A raw file is named by its path under reverse-it's old projects/vtrux/logs/
 and read where captures.locate_log finds it. Before it reads any capture,
@@ -52,13 +52,13 @@ from vtrux_models.fidelity import measures as SF            # noqa: E402
 
 MODELS_DIR = os.path.dirname(HERE)
 # switched off by a mutant in test_fidelity.py, which must then fail
-RULES = {"pin_check": True, "find_log": True}
+RULES = {"pin_check": True, "find_log": True, "one_return": True}
 STARTUP_MAX_S = 10.0     # a Low Power this soon after a start is a start-up one
 
-BEHAVIOURS = {"vcu": ("B1", "B3", "AC"), "bms": ("B2a", "B2b"), "charger": ("B4",)}
+BEHAVIOURS = {"vcu": ("B1", "B3", "AC", "PG"), "bms": ("B2a", "B2b"), "charger": ("B4",)}
 MEASURE = {"B1": "startup_transients", "B2a": "wakes", "B2b": "bms_resets",
            "B3": "hold_dither", "B4": "charger_retries",
-           "AC": "ceiling_starts"}
+           "AC": "ceiling_starts", "PG": "page_runs"}
 
 
 class Refused(Exception):
@@ -166,6 +166,51 @@ def extract_one(args):
     return name, out
 
 
+def stop_kind(row):
+    """"pull" (the plug was out at the flow drop) or "stop", and the mode."""
+    return "%s in %s" % ("stop" if row["plug_in"] else "pull", row["mode"])
+
+
+def summarise_pages(runs):
+    """PG's figures from {capture: its page_runs}. The bursts are those in
+    which the charger came back to state 12 once, as at every ordinary command
+    (RULES one_return); the others are listed apart. The stops are grouped by
+    stop_kind and by the pages they sent: the lowest and the highest number of
+    frames of each run."""
+    cmds = [(n, r) for n, m in sorted(runs.items()) for r in m["commands"]]
+    once = [r for _n, r in cmds
+            if r["charger_returns"] == 1 or not RULES["one_return"]]
+    whole = [r for _n, r in cmds if r["first_cyclic"] is not None]
+    stops = {}
+    for n, m in sorted(runs.items()):
+        for r in m["stops"]:
+            k = stops.setdefault(stop_kind(r), {
+                "stops": 0, "resend": [], "standby_s": [], "silent_s": [],
+                "sequences": []})
+            k["stops"] += 1
+            for x in ("resend", "standby_s", "silent_s"):
+                k[x] = sorted(k[x] + [r[x]])
+            pages = [p for p, _n in r["runs"]]
+            seq = next((q for q in k["sequences"] if q["pages"] == pages), None)
+            if seq is None:
+                k["sequences"].append({"pages": pages, "captures": [n],
+                                       "frames": [[c, c] for _p, c in r["runs"]]})
+                continue
+            seq["captures"].append(n)
+            seq["frames"] = [[min(lo, c), max(hi, c)] for (lo, hi), (_p, c)
+                             in zip(seq["frames"], r["runs"])]
+    return {"commands": len(cmds),
+            "burst_frames": sorted(r["frames"] for r in once),
+            "other_bursts": [[n, r["command"], r["frames"], r["charger_returns"]]
+                             for n, r in cmds if r["charger_returns"] != 1],
+            "after_12_s": sorted(r["after_12_s"] for r in whole
+                                 if r["after_12_s"] is not None),
+            "then": sorted({(r["then"], r["then_frames"]) for r in whole}),
+            "first_cyclic": sorted({r["first_cyclic"] for r in whole}),
+            "gap_s": sorted(r["gap_s"] for r in whole),
+            "stops": stops}
+
+
 def summarise(caps):
     """The figures per behaviour, from the captures named for it, and the
     counts the reviewer asked for (start-up transients, wakes)."""
@@ -238,6 +283,8 @@ def summarise(caps):
                "setpoints": sorted({v for r in ac for v in
                                     (r["setpoint_min"], r["setpoint_max"])
                                     if v is not None})}
+    s["PG"] = summarise_pages({n: c["page_runs"] for n, c in caps.items()
+                               if "PG" in c["for"]})
     r4 = rows("B4", "charger_retries")
     s["B4"] = {"source3_edges": len(r4),
                "retries": sum(1 for _n, r in r4 if r["retry"]),

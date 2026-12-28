@@ -85,5 +85,5 @@ The pack also runs inside every fidelity check of the VCU and the BMS
 
 ## The move into shared/models/
 
-`../fidelity/move_check.py` compares the pack with the one in
-charge-interposer/main 2571fc55. See `../fidelity/README.md`, "Results".
+Nothing changed: the pack was compared with charge-interposer/main
+2571fc55 at `1abf0c1f`. See `../fidelity/README.md`, "The move".

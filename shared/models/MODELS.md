@@ -25,7 +25,7 @@ Not models:
 | Folder | What |
 |---|---|
 | `python/` | the package `vtrux_models`: the interface, the frame codecs and the truck assembly. See `python/README.md` |
-| `fidelity/` | the checks of the models against real captures, and the move check. See `fidelity/README.md` |
+| `fidelity/` | the checks of the models against real captures. See `fidelity/README.md` |
 
 ## Using a model
 

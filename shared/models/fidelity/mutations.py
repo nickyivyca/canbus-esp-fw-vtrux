@@ -97,6 +97,36 @@ def _bus_half(orig):
     return f
 
 
+def _no_0300(orig):
+    def f(self, payload):
+        orig(self, payload)
+        self.pending.pop()
+    return f
+
+
+def _no_restart(orig):
+    def f(self, payload):
+        orig(self, payload)
+        self._after_burst = False
+    return f
+
+
+def _old_stop(orig):
+    def f(self, *a):
+        orig(self, *a)
+        self.pending = [VCU.P.enc_master(0, self.mode)] * 20
+        self.ended = False
+    return f
+
+
+def _never_ends(orig):
+    def f(self, soc_pct):
+        if not self.pending:
+            self.ended = False
+        return orig(self, soc_pct)
+    return f
+
+
 def _hvil(change):
     """Some sources' delay changed, the others kept."""
     return setattrs(BMS, HVIL_AFTER_DROP_BY_SOURCE={
@@ -176,8 +206,30 @@ MUTANTS = [
     ("HV", "source 14 as source 3", lambda: _hvil({14: 0.88})),
     ("HV", "source 4 as a handle pull", lambda: _hvil({4: 0.03})),
     ("HV", "HVIL never opens", lambda: _hvil({3: 1e9})),
+    # PG: the VCU as it was until 2026-12-28, and each part alone
+    ("PG", "bursts of 20 frames", lambda: setattrs(VCU, BURST_FRAMES=20)),
+    ("PG", "bursts of 65 frames", lambda: setattrs(VCU, BURST_FRAMES=65)),
+    ("PG", "no page 03.00 after a burst",
+     lambda: wrap(VCU.VCU, "_burst", _no_0300)),
+    ("PG", "the rotation goes on where it stopped",
+     lambda: wrap(VCU.VCU, "_burst", _no_restart)),
+    ("PG", "the old stop: page 00 x20, then the rotation",
+     lambda: both(wrap(VCU.VCU, "_drop_flow", _old_stop),
+                  wrap(VCU.VCU, "_standby", _old_stop))),
+    ("PG", "the rotation goes on after the last page",
+     lambda: wrap(VCU.VCU, "next_frame", _never_ends)),
+    ("PG", "03.01 without its 3", lambda: setattrs(VCU, END_PLUG_IN=((1, 20),))),
+    ("PG", "03.01 x10", lambda: setattrs(VCU, END_PULL=((1, 10),))),
+    ("PG", "one STAND_BY out of the hold",
+     lambda: setattrs(VCU, STANDBY_FRAMES={1: 1, 3: 1})),
+    ("PG", "the plug always in",
+     lambda: wrap(VCU.VCU, "_plug", lambda o: lambda self: 1)),
+    ("PG", "no Low Power again before a pull",
+     lambda: setattrs(VCU, HOLD_RESEND_S=-1.0)),
+    ("PG", "STAND_BY 0.65 s after a drop in the hold",
+     lambda: setattrs(VCU, STANDBY_GAP_HOLD=0.65)),
 ]
-BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV")
+BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "PG")
 
 
 def judge(beh, ref):
