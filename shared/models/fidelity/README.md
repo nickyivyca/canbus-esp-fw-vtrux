@@ -41,11 +41,11 @@ each file against its pin, so a wrong copy is refused.
 
 ## Results
 
-**Commit `5e1c84ad`, 2026-12-28, on madhouse-debian:** `gene/` and the VCM's
+**Commit `c52e4071`, 2026-12-28, on madhouse-debian:** `gene/` and the VCM's
 generator command. Every check of `run_checks.py` but `fid-reference` ran, and
 each exits 0. `fid-reference` did not run: this branch changes no file it uses.
 The run files are in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_5e1c84ad/`.
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_c52e4071/`.
 The results of `gene_check.py` are in `../gene/gene.md` and `../vcm/vcm.md`.
 
 **Commit `2ccaee96`, 2026-12-28, on madhouse-debian.** The run files are in

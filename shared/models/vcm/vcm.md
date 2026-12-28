@@ -112,10 +112,10 @@ reverse-it: `artifacts/gene-vcm-model-checks/status_frames.py`, `.txt`.)
 
 ## Checks against real data
 
-**C3** of `../fidelity/gene_check.py`, at commit `5e1c84ad`, 2026-12-28. Every
+**C3** of `../fidelity/gene_check.py`, at commit `c52e4071`, 2026-12-28. Every
 figure is the pinned one, and the can-fail caught 6 of 6 changes to the
 request. The run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_5e1c84ad/`.
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_c52e4071/`.
 
 No spec says yet how close the model must be, so C3 has no verdict.
 
