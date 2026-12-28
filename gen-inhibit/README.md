@@ -65,7 +65,7 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   The implementor's self-test, not evidence (gen-inhibit reviewer,
   2026-12-05).
 - The Python reference in `gen-inhibit/tools/`: `sync.py`, `inhibit.py`,
-  `models.py`, `test_core.py`, `vehicle_runner.py`,
+  `test_core.py`, `vehicle_runner.py`,
   `test_vehicle_runner_root.py` (the implementor's self-test of where
   `vehicle_runner.py` takes canbench from; not evidence), gen-inhibit's
   can-tools pin `can_tools_pin.json` and its tool `can_tools_pin.py`, a
@@ -155,7 +155,8 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   now only points here. Some of its entries are also measurements that a requirement's validation
   cites as its basis (for example section 13's cross-host build comparison,
   cited by `shared/tools/VALIDATION.md` R2).
-- In `gen-inhibit/tools/`: `bench_vehicle.py`, `live_bench.py`, `gi_vbus.py`,
+- In `gen-inhibit/tools/`: `bench_vehicle.py` except its model parts (see
+  "Modeler"), `live_bench.py`, `gi_vbus.py`,
   `test_gi_vbus.py`, `test_publish_scan.py`, `replay_inhibit.py`,
   `bench_flash_guard.py`, `bench_ota_guard.py` (reviewer, 2026-10-08);
   `test_bench_guards_page.py` with its `_mutants` file, and
@@ -224,6 +225,29 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   flash dumps in `board-backups/`, which never enter git, one-off checks and
   corpus investigations), and that folder's index `README.md` (reviewer,
   2026-10-10).
+
+## Modeler: models
+
+The modeler owns the models of what gen-inhibit works with but does not
+contain, such as the GENE MCU, the VCM and the engine (AGENTS.md, "Who owns
+what"). Models are shared code in `shared/models/` on `shared/main`, and
+gen-inhibit takes them as a pinned tag. Until a model moves there, its file
+stays here and the modeler owns it:
+- `gen-inhibit/tools/models.py`: the receiver models of how the GENE MCU
+  uses `0x051`, and their scoring (user, 2026-12-28). `test_core.py`
+  (implementor), and `live_bench.py` and `replay_inhibit.py` (tester),
+  import it.
+- In `gen-inhibit/tools/bench_vehicle.py`, the model parts (user,
+  2026-12-28): the `Gene` class (the generator inverter's receiver, torque,
+  speed, mode and fault behaviour) and the VCM's command schedule in
+  `main()`. The bus part, which opens the segment, runs the 10 ms loop and
+  sends the frames, stays the tester's. When the model parts move to
+  `shared/models/`, the whole file is the tester's.
+
+The modeler's worktree is `gen-inhibit-modeler/`, on
+`gen-inhibit/modeler/<topic>`. It commits models on `shared/models/<topic>`
+in `gen-inhibit-modeler-models/`. The gen-inhibit reviewer merges those
+branches into `shared/main`.
 
 ## Upstream
 
