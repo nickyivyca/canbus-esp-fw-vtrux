@@ -189,7 +189,7 @@ struct Config {
   int32_t learned_ilim_min_ca;
 
   // Spec 4.1: the repeat of the VCU's standing page-00 command, in the
-  // VCU's own burst shape (~20 frames at 50 ms).
+  // VCU's own burst shape: BURST_FRAMES frames at 50 ms.
   uint16_t burst_frames;
   uint32_t burst_period_ms;
 
@@ -289,10 +289,17 @@ struct Emit {
   bool ext;
 };
 
+// Spec 4.1: the frames of one repeat, Config::burst_frames's default. The
+// VCU's own bursts at a new command with the flow bit on are 55 to 64 frames
+// (20 until 2026-12-28, user).
+static const uint16_t BURST_FRAMES = 60;
+
 // tick() can emit a whole repeat burst in one call when it has fallen behind:
-// cfg.burst_frames frames plus a mirror copy each (spec 4.1, 8.1) -- 2 x 20
-// with the defaults. 64 leaves headroom.
-static const uint8_t EMIT_MAX = 64;
+// BURST_FRAMES frames plus a mirror copy each (spec 4.1, 8.1). The same call
+// can then trip, which starts a second repeat with one frame and its mirror.
+static const uint8_t EMIT_MAX = 128;
+static_assert(EMIT_MAX >= 2 * BURST_FRAMES + 2,
+              "EMIT_MAX does not hold a late tick's whole repeat");
 
 struct EmitList {
   Emit items[EMIT_MAX];

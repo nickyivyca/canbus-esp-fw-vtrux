@@ -708,7 +708,9 @@ static void applyVehicleMode(uint32_t t_ms) {
   // the loop's usual 16, because the alternative to reading them here is
   // risking them. What arrives on the WIRE during a fallback's reinstall
   // cannot be saved by anything at this level (spec 2.3).
-  EmitList drain;
+  // Static, like the pass's own list in the loop: an EmitList is 2 KB, and
+  // the bridge task's stack is 8 KB. Only that task runs this code.
+  static EmitList drain;
   RxFrame f;
   for (uint16_t i = 0; i < 64 && vehicle.receive(f); i++) {
     drain.clear();
@@ -1395,7 +1397,7 @@ void loop() {
 
   accrueChargerTxFailures();   // spec 2.2, before this pass can fail anything
 
-  EmitList out;
+  static EmitList out;   // static: 2 KB, see applyVehicleMode()'s list
   RxFrame f;
 
   // Vehicle -> core. Bounded per iteration so a burst on one side cannot

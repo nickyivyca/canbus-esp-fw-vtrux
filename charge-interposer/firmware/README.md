@@ -647,18 +647,18 @@ g++ -std=c++11 -O2 -I main -o /tmp/hr ../fw_harness/host_diff/host_runner.cpp ma
 
 **3. Synthetic scenarios** -- `make_synthetic.py`, same trace/golden format.
 
-`syn_repeat_superseded` (added 2026-10-05) is the only trace that drives spec 4.1's superseding clause -- the VCU's own page 00 landing inside a repeat and ending it. Before it, all 24 traces that produce a repeat let it run to its full 20 frames, so the branch the clause is written around had no trace at all, while the real bench hits it every time in `fault-during-override`. The frame is placed at a fixed 500 ms into the burst, so the achieved count is a deterministic 9 and a golden can hold it; on the bench the burst and the VCU's reaction are both 1,000 ms and the count is jitter.
+`syn_repeat_superseded` (added 2026-10-05) is the only trace that drives spec 4.1's superseding clause -- the VCU's own page 00 landing inside a repeat and ending it. Before it, all 24 traces that produce a repeat let it run to its full length (60 frames; 20 until 2026-12-28, user), so the branch the clause is written around had no trace at all, while the real bench hits it every time in `fault-during-override`. The frame is placed at a fixed 500 ms into the burst, so the achieved count is a deterministic 9 and a golden can hold it.
 
-`syn_repeat_replaced` (added 2026-10-05) drives the paragraph added to spec 4.1 that same day: a repeat starting while another is still being sent replaces it, the earlier one stops there, and the frames it already sent stand. The base is `syn_above_ceiling_start`, because that override is decided **from a tick** -- the 75 s arm delay elapsing with no page-00 frame on the boundary -- and a frame-decided override opens no burst for anything to interrupt. A charger inverter fault 500 ms into the resulting CHARGER repeat then starts the Low Power one (spec 6), giving `REPEAT ended: 9 of 20, replaced by a new repeat` followed immediately by the new `REPEAT`, and a final `synth` of 29 = 9 + 20. **The arm delay runs from charge establishment, not from the VCU's command**, so the fault is timed off 75.1 s and not off the VCU's Low Power at 3 s; timing it off the command put the fault 2.4 s after the burst had already completed and produced two COMPLETE repeats and no replacement at all. As with the superseded trace, 500 ms rather than the 1,000 ms boundary is deliberate: at the boundary the burst's own end and the replacement are a dead heat and the count becomes jitter.
+`syn_repeat_replaced` (added 2026-10-05) drives the paragraph added to spec 4.1 that same day: a repeat starting while another is still being sent replaces it, the earlier one stops there, and the frames it already sent stand. The base is `syn_above_ceiling_start`, because that override is decided **from a tick** -- the 75 s arm delay elapsing with no page-00 frame on the boundary -- and a frame-decided override opens no burst for anything to interrupt. A charger inverter fault 500 ms into the resulting CHARGER repeat then starts the Low Power one (spec 6), giving a `REPEAT ended` line with 9 of 60, REPLACED, followed immediately by the new `REPEAT`, and a final `synth` of 69 = 9 + 60. **The arm delay runs from charge establishment, not from the VCU's command**, so the fault is timed off 75.1 s and not off the VCU's Low Power at 3 s; timing it off the command put the fault 2.4 s after the burst had already completed and produced two COMPLETE repeats and no replacement at all. As with the superseded trace, a time well inside the burst is deliberate: at the burst's own end (3,000 ms) that end and the replacement are a dead heat and the count becomes jitter.
 
-`host_runner.cpp --events` dumps the core's event log as `X <t_ms> <a> <b> <c> <name>` instead of its emissions. It is NOT part of the L1 gate: the two cores word their logs differently by design, so only the numbers are comparable. It exists so `EV_REPEAT_END` can be checked against `machine.py`'s -- both report 9 of 20, superseded, at t=100500 on the trace above.
+`host_runner.cpp --events` dumps the core's event log as `X <t_ms> <a> <b> <c> <name>` instead of its emissions. It is NOT part of the L1 gate: the two cores word their logs differently by design, so only the numbers are comparable. It exists so `EV_REPEAT_END` can be checked against `machine.py`'s -- both report 9 of 60, superseded, at t=100500 on the trace above.
 No real capture reaches a release, because in reality the charger shut down
 at the ceiling and the capture ended. So the release (spec 5.1, and 5.2's
 Low Power with our hold), every trip path, the arm-delay wait and the
 above-ceiling start were
 untested by the captures. These drive them deliberately; `synth` counts the
 repeats of the VCU's standing page-00 command (spec 4.1), the only frames
-the core originates -- 20 per release, trip-during-override or
+the core originates -- 60 per release, trip-during-override or
 override-from-a-tick, and 0 everywhere else.
 
 ```bash
@@ -1247,32 +1247,32 @@ regenerated on 2026-09-17.
 | `charging45` | arm, charger-fault trip, session-over reset |
 | `evap80` | **the boot fallback on real frames** (since 2026-09-30): the window opens 115 min into the session, so the core stays PASSTHROUGH and rewrites nothing. It used to be the override case; see the note above the table |
 | `above83` | the 83 % start on the truck's own frames: arm without a net charging current, the hold recognised, the arm-delay wait, nothing modified before the real STAND_BY |
-| `syn_override_release` | override -> BMS permission collapses at 3593 mV / 2.8 A -> **release = transparency + 20 repeats of the VCU's `00 01 03`** (synth=20) -> the VCU's setpoint passes untouched -> its STAND_BY -> PASSTHROUGH |
-| `syn_trip_during_override` | cell_overvolt mid-override -> SAFE, transparent, the VCU's Low Power repeated (synth=20) |
-| `syn_charger_fault` | inverter fault mid-override -> SAFE, transparent, the VCU's Low Power repeated (synth=20) |
+| `syn_override_release` | override -> BMS permission collapses at 3593 mV / 2.8 A -> **release = transparency + 60 repeats of the VCU's `00 01 03`** (synth=60) -> the VCU's setpoint passes untouched -> its STAND_BY -> PASSTHROUGH |
+| `syn_trip_during_override` | cell_overvolt mid-override -> SAFE, transparent, the VCU's Low Power repeated (synth=60) |
+| `syn_charger_fault` | inverter fault mid-override -> SAFE, transparent, the VCU's Low Power repeated (synth=60) |
 | `syn_stale_bms` | BMS goes quiet -> staleness trip raised from `tick()` |
 | `syn_flow_drop_ends_override` | spec 6 (A5): the flow drop ends the override; vmax 3700 mV and HVIL open *after* it cannot trip, and nothing is rewritten from there |
 | `syn_arm_delay_no_latch` | spec 3 (A7): a Low Power 10 s into the charge latches nothing; the accept happens at t=75100 when the delay expires, not at t=10000 |
 | `syn_boot_mid_session` | spec 3 (A3): pilot timer reads 5 min at power-up -> PASSTHROUGH throughout, no arm, no override |
 | `syn_pilot_restart_clears_safe` | spec 6.1: hard-ceiling trip -> SAFE, then the pilot timer steps 1 -> 0 -> SAFE cleared, re-armed, and the second session overrides normally. The "failed at one handle, moved to another" case |
 | `syn_charger_handle_pull` | spec 6 (2026-10-03): the charger drops `vehicleConnected` 1 s before the VCU's flow drop; HVIL then opens 20 ms BEFORE the drop. TERMINATED at the charger's report, no trip, synth 0 |
-| `syn_source_11_plug_in` | spec 9 (2026-10-03): `shutdownSource` latched at 11 with the plug still in -- the original Bel unit's behaviour. The core keeps watching, and the charger fault that follows still trips (synth 20). This is the case `charging45` lost when source 11 was a trigger |
+| `syn_source_11_plug_in` | spec 9 (2026-10-03): `shutdownSource` latched at 11 with the plug still in -- the original Bel unit's behaviour. The core keeps watching, and the charger fault that follows still trips (synth 60). This is the case `charging45` lost when source 11 was a trigger |
 | `syn_boot_lock_arm_first` | spec 3 (A3): the charge is observable for 3 s before the first pilot frame, which then reads 5. The core must never arm. This is the ORDER the truck actually uses -- 0x18FFD4C0 at 10 Hz against 0x18FFD8C0 at 1 Hz -- and the defect it guards was invisible to a test that sent the pilot frame first |
 | `syn_evap_clear_accept` | Low Power at 90 % with the evap flag clear -> TERMINATED, not OVERRIDE |
 | `syn_soc_below_gate` | Low Power with the flag set at 70 % -> TERMINATED (below the 78 % gate) |
 | `syn_startup_transient` | the transient with the flag up at 83 %: Low Power 3 s in, CHARGER at 66 s -> waited out, nothing touched, still armed |
-| `syn_above_ceiling_start` | the same hold kept past 75 s -> overridden from a tick at the delay, the VCU's Low Power repeated as CHARGER (synth=20), setpoint rewritten to the pilot cap, STAND_BY -> PASSTHROUGH |
+| `syn_above_ceiling_start` | the same hold kept past 75 s -> overridden from a tick at the delay, the VCU's Low Power repeated as CHARGER (synth=60), setpoint rewritten to the pilot cap, STAND_BY -> PASSTHROUGH |
 | `syn_balance_hold` | genuine stop (flag clear), 60 s hold, flow 0 + STAND_BY, nothing touched |
 | `syn_direct_stop` | flow 0 in CHARGER mode, STAND_BY 1 s later, nothing touched |
 | `syn_hard_ceiling_trip` | the BMS never tapers (`chg_max` pinned at 300 A) and vmax climbs to 3610 mV -> the hard ceiling trips, immediately and with no debounce. The backstop of spec 5, and the one path nothing else here reaches: the next highest vmax in the set is 3593 mV. Until it existed the C++ ceiling branch had never been compared against machine.py at all |
 | `syn_hold_cap_clamp` | spec 5.2 at e5d62c90: override on the 6.10 A floor at SoC 98.5 %, release on the leader into HOLD at 6.10 A, then the EVSE cap drops below the hold setpoint TWICE -- to 6.00 A (what a real charger reports in Low Power) and later to 2.00 A -- and back to 6.00 A. The cap is a clamp, not a 0.1 A walk. No other trace ever puts the cap under the setpoint, so a port that walked down to it, or ignored it, agreed with machine.py by default |
-| `syn_repeat_replaced` | spec 4.1: a repeat starting over one still in flight REPLACES it. Based on the above-ceiling start, because only a TICK-decided override opens a burst a later event can interrupt; the fault lands at a fixed 500 ms into the burst, not on its 1,000 ms boundary, so the frame count is deterministic rather than scheduling jitter |
-| `syn_repeat_superseded` | spec 4.1: the VCU's own page 00 lands inside the repeat and ends it. Every other trace lets the burst run its full 20 frames, so the superseding clause had no trace at all -- the bench hits it every time and this corpus never did |
+| `syn_repeat_replaced` | spec 4.1: a repeat starting over one still in flight REPLACES it. Based on the above-ceiling start, because only a TICK-decided override opens a burst a later event can interrupt; the fault lands at a fixed 500 ms into the burst, not on its 3,000 ms boundary, so the frame count is deterministic rather than scheduling jitter |
+| `syn_repeat_superseded` | spec 4.1: the VCU's own page 00 lands inside the repeat and ends it. Every other trace lets the burst run its full 60 frames, so the superseding clause had no trace at all -- the bench hits it every time and this corpus never did |
 | `syn_charger_silence_keeps_safe` | spec 6.1: 20 s of charger silence resets the session but NOT SAFE. The 500 ms staleness row has already tripped on the same silence, and silence continuing must not undo the latch it set |
 | `syn_charger_stop_source_3` | spec 6: only source 11 is a handle pull. Source 3 is the charger stopping itself -- 24 endings in the corpus, connected flags staying up -- and must reach the 5 s state debounce and trip there, not read as an unplug |
 | `syn_plug_out_then_pilot_reset` | spec 6.1: the boundary that arrives when the session is ALREADY over. The charger reports the plug out, the VCU follows with STAND_BY, and the pilot timer returns to 0 only afterwards, so the boundary must be logged in PASSTHROUGH. `syn_pilot_restart_clears_safe` reaches the same boundary from SAFE, which takes the state-changing path, so until this trace existed the differential never ran a clear_safe boundary that changes no state |
 
-The Python side's own suites also pass: `test_machine.py` 89 tests,
+The Python side's own suites also pass: `test_machine.py` 107 tests,
 `test_signals.py` over 2000 randomised frames per message. (The count is
 refreshed when this file is touched, not on every batch -- `test_machine.py`'s
 own run prints the current one.)
