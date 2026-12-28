@@ -856,6 +856,11 @@ waiting, with no special rule.
   at every failed start and at a stall the VCM restarts after. It resets to
   0 only across a `0x5A0` silence. The highest value outside 2026-12-13 is
   6; the longest run of natural failed starts is 5 (the overheat test).
+- **An isolation trip counts too** (added 2026-12-28, user, Q134): on the
+  parts truck, 7 of 7 times that an isolation fault (P0AA6 and P1A21) shut
+  the truck down as the generator took load, B5 went up by 1 (2026-04-21,
+  04-22 and 05-03; `shared/models` `vcm/vcm.md`, "The fault flag", tag
+  `2026.12.28.6`). The limit of 90 does not change.
 - **In total, not in a row** (same notes, "Test A on the truck",
   2026-12-15): 8 blocked starts, then a start, then 93 more blocked starts;
   the give-up came at B5 101. The start did not lower B5; in the logs, 54
