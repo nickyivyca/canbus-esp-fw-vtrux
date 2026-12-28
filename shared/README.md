@@ -28,6 +28,7 @@ charge interposer.
 | `diag/` | The diag frames' shared parts: the build-id read, a frame packer from each project's DBC, and the schema convention, to `diag/SPEC.md`. See `diag/README.md`. |
 | `debug_logs/` | Stock WiCAN's UDP debug log, as its own ESP-IDF component, used by `wican/`. See `debug_logs/README.md`. |
 | `mcp2515_port/` | The driver for an MCP2515 CAN controller on SPI, behind `can_port`, to `mcp2515_port/SPEC.md` (spec approved 2026-12-02). See `mcp2515_port/README.md`. |
+| `models/` | Models of what the products work with (the pack, the BMS, the VCU, the charger), with one common interface and their checks against real data. The modelers'. See `models/MODELS.md`. |
 | `restart_guard/` | Takes the CAN ports off the bus at every software restart, through each port's driver and the board's standby, to `restart_guard/SPEC.md`. See `restart_guard/README.md`. |
 | `test_image_tools/` | The tools that check, archive and flash the shared test images of every board (the X2's and the WiCAN's), board data per board, to `test_image_tools/SPEC.md` (they were `x2_test_images/tools/` until 2026-12-05). See `test_image_tools/README.md`. |
 | `tools/` | The shared build tooling (`vtrux_build`): the image library, the release build and its record, to `tools/SPEC.md`. See `tools/README.md`. |

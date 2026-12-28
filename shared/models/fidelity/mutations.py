@@ -1,0 +1,174 @@
+"""The can-fail of the fidelity checks: the model mutants (the
+charge-interposer reviewer's design acceptance, 2026-12-08, design point 5).
+
+Moved from the charge-interposer's sim_fidelity_mutations.py (charge-interposer/
+main 2571fc55, 2026-12-28).
+
+Each mutant changes one behaviour of one model, in this process:
+a figure of the VCU or the BMS, or one of their methods. It
+then runs its behaviour's check scenario (check.scenario,
+every model on) and judge, against the pinned reference.
+
+A mutant is CAUGHT when its judge FAILs a band that the unmutated control
+run passes (RULES new_band_only). A mutant that leaves every band as the
+control's SURVIVES, and so does one whose run is VOID (no event measured:
+RULES void_survives) or raises. Each behaviour's control must PASS.
+
+    python3.13 -B mutations.py              # every behaviour
+    python3.13 -B mutations.py B1 B2a       # only these
+
+Exit 0: every control PASS and every mutant caught; 1: a control did not
+pass or a mutant survived; 2: refused (usage, or the reference does not
+match its pin).
+
+The runs go side by side (parallel.py). The B3 scenario is the long one, about
+900 s of virtual time.
+"""
+
+import os
+import sys
+import traceback
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
+from vtrux_models.bms import bms as BMS                    # noqa: E402
+from vtrux_models.fidelity import check as CK              # noqa: E402
+from vtrux_models.fidelity.parallel import JOBS, pmap      # noqa: E402
+from vtrux_models.vcu import vcu as VCU                    # noqa: E402
+
+# switched off by a mutant in test_fidelity.py, which must then fail
+RULES = {"new_band_only": True,   # caught only on a band the control passes
+         "void_survives": True}   # a VOID run is not a catch
+
+
+def setattrs(obj, **values):
+    """Set attributes -> the function that puts them back."""
+    old = {k: getattr(obj, k) for k in values}
+    for k, v in values.items():
+        setattr(obj, k, v)
+    return lambda: [setattr(obj, k, v) for k, v in old.items()]
+
+
+def wrap(cls, name, make):
+    """Replace cls.name with make(original) -> the function that puts it
+    back."""
+    orig = getattr(cls, name)
+    setattr(cls, name, make(orig))
+    return lambda: setattr(cls, name, orig)
+
+
+def _values_0_5(orig):
+    def f(self):
+        v = orig(self)
+        return 5.0 if v == 2.9 and self._hold["phase"] == "dither" else v
+    return f
+
+
+# (behaviour, name, apply -> undo). The design's list (point 5): B1 no
+# transient / hold 60 s / no return to CHARGER / delay 5 s; B2 no stale SoC
+# / stale SoC held 60 s / no reset / reset at +3 s; B3 flat 2.4 A / dither
+# period 20 s / values 0 and 5 A / no ramp. One more: B2a no fill values.
+# B4's mutants went with its check (the user's Q3 ruling, 2026-12-08).
+MUTANTS = [
+    ("B1", "no transient",
+     lambda: wrap(VCU.VCU, "_transient_step", lambda o: lambda self, t: None)),
+    ("B1", "hold 60 s", lambda: setattrs(VCU, TRANSIENT_HOLD_S=60.0)),
+    ("B1", "no return to CHARGER", lambda: setattrs(VCU, TRANSIENT_HOLD_S=1e9)),
+    ("B1", "delay 5 s", lambda: setattrs(VCU, TRANSIENT_DELAY_S=5.0)),
+    ("B2a", "no stale SoC", lambda: setattrs(BMS, WAKE_SOC_S=0.0)),
+    ("B2a", "stale SoC held 60 s", lambda: setattrs(BMS, WAKE_SOC_S=60.0)),
+    ("B2a", "no fill values",
+     lambda: setattrs(BMS, WAKE_FILL_CHG_MAX_S=0.0, WAKE_FILL_VMAX_S=0.0)),
+    ("B2b", "no reset", lambda: setattrs(BMS, RESET_AFTER_DROP_S=1e9)),
+    ("B2b", "reset at +3 s",
+     lambda: setattrs(BMS, RESET_AFTER_DROP_S=3.0, RESET_READY_BACK_S=3.57)),
+    ("B3", "flat 2.4 A",
+     lambda: wrap(VCU.VCU, "_hold_setpoint", lambda o: lambda self: 2.4)),
+    ("B3", "dither period 20 s",
+     lambda: wrap(VCU.VCU, "_draw_pages", lambda o: lambda self, val: 33)),
+    ("B3", "values 0 and 5 A", lambda: wrap(VCU.VCU, "_hold_setpoint", _values_0_5)),
+    ("B3", "no ramp", lambda: setattrs(VCU, HOLD_RAMP_A=(0.0, 0.0))),
+]
+BEHAVIOURS = ("B1", "B2a", "B2b", "B3")
+
+
+def judge(beh, ref):
+    """Run beh's check scenario (every model on) and judge it -> Verdicts."""
+    rows, _what = CK.scenario(beh)
+    return CK.JUDGES[beh](rows, ref)
+
+
+def caught(control, v):
+    """-> (caught, why) for a mutant's Verdicts v against the control's."""
+    if v.void:
+        if RULES["void_survives"]:
+            return False, "VOID: %s" % v.void[0]
+        return True, "VOID: %s" % v.void[0]
+    new = [r for r in v.fail_rules
+           if not RULES["new_band_only"] or r not in control.fail_rules]
+    if new:
+        return True, "FAIL %s" % ", ".join(sorted(set(new)))
+    if v.fail:
+        return False, "only the control's FAIL(s): %s" % ", ".join(v.fail_rules)
+    return False, "every band ok"
+
+
+def run(behs, ref, mutants=None, out=print, jobs=1):
+    """-> (controls not passing, mutants surviving), as lists of names. Each
+    control and each mutant is a run of its own, `jobs` at once."""
+    todo = [(beh, None, None) for beh in behs]
+    todo += [m for beh in behs for m in (mutants or MUTANTS) if m[0] == beh]
+
+    def one(i):
+        beh, _name, apply = todo[i]
+        undo = apply() if apply else lambda: None
+        try:
+            return judge(beh, ref), None
+        except Exception as e:
+            return None, "raised %s: %s" % (type(e).__name__, e)
+        finally:
+            undo()
+    got = pmap(one, len(todo), jobs)
+    bad_ctrl, survived, controls = [], [], {}
+    for (beh, name, _apply), (v, err) in zip(todo, got):
+        if name is None:
+            if v is None:
+                raise RuntimeError("%s control %s" % (beh, err))
+            controls[beh] = v
+            ok = not v.fail and not v.void
+            out("%-8s %-4s control: %s" % ("ok" if ok else "FAIL", beh,
+                                          "PASS" if ok else (v.fail + v.void)[0]))
+            if not ok:
+                bad_ctrl.append(beh)
+            continue
+        hit, why = (False, err) if v is None else caught(controls[beh], v)
+        out("%-8s %-4s %-30s %s" % ("caught" if hit else "SURVIVED", beh,
+                                     name, why[:160]))
+        if not hit:
+            survived.append("%s %s" % (beh, name))
+    return bad_ctrl, survived
+
+
+def main(argv):
+    behs = tuple(argv) or BEHAVIOURS
+    if set(behs) - set(BEHAVIOURS):
+        print("usage: mutations.py [%s ...]" % " ".join(BEHAVIOURS))
+        return 2
+    ref, probs = CK.load_ref()
+    if probs:
+        print("REFUSED -- %s" % "; ".join(probs))
+        return 2
+    try:
+        bad_ctrl, survived = run(behs, ref, jobs=JOBS)
+    except Exception:
+        traceback.print_exc()
+        return 1
+    n = sum(1 for b, _n, _a in MUTANTS if b in behs)
+    print("\nRESULT: %d of %d mutant(s) caught; control(s) %s"
+          % (n - len(survived), n,
+             "all PASS" if not bad_ctrl else "NOT PASSING: " + ", ".join(bad_ctrl)))
+    return 0 if not bad_ctrl and not survived else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

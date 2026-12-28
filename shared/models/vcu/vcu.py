@@ -1,0 +1,628 @@
+"""The Via VCU's charge control: what it commands the charger, when it calls
+the cutoff, and how it reacts when the charger stops.
+
+Moved from the charge-interposer's vehicle_sim.py (charge-interposer/main
+2571fc55, 2026-12-28). "Spec" in this
+file is the charge-interposer spec, and the artifacts it names are in reverse-it.
+
+It sends 0x18EFC000 (vtrux_models.wire has the page map): a 6-page rotation at
+20 Hz, and a burst of page 00 on each change of command.
+
+The cutoff reproduces both observed behaviours:
+
+  evap=True     stop at SoC == 80 (vtruxchargeafterexportchargetest-80pctcv:
+                the stop landed 1.2 s after the SoC byte reached 0x50, with
+                bcm_chg_max still at 300 A)
+  evap=False    stop when bcm_chg_max collapses (vtrux_charge_M1 at 2.75 A,
+                vtrux_partstruck_charge at 0 A)
+
+...and what happens AFTER that cutoff. Commanding mode 3 does not end the
+session: the charger stays in state 12 at ~2.4 A while the pack balances. The
+VCU never ends the session on its own (spec 7, charge-termination-behaviour.md
+4b): every captured hold ended at a handle pull and every direct stop was a
+charger fault. What the VCU does is REACT to the charger leaving state 12 --
+flow bit 0 after a delay set by the reason, STAND_BY after a gap (REACT_*,
+STANDBY_GAP_*).
+
+The start-up transient (B1) is off by default, and the hold's ramp and dither
+(B3) is on (the user's Q4 ruling and the charge-interposer reviewer,
+2026-12-08). Their figures are the pinned captures' (reference.json here, made
+by vtrux_models.fidelity.reference).
+"""
+
+import json
+import logging
+import os
+import random
+
+from vtrux_models import wire as P
+from vtrux_models.interface import Cadence, Model, Signal
+
+log = logging.getLogger("vtrux_models.vcu")
+
+ROTATION_PERIOD = 0.050          # 20 Hz aggregate -> each of 6 pages at 3.3 Hz
+BURST_FRAMES = 20
+BURST_PERIOD = 0.050
+
+I_CC_CMD = 19.0                  # the VCU's own CC current command (observed 18-19.5 A)
+I_FLOOR = 2.4                    # it never commands below this (observed hold 2.2-2.9 A)
+MAX_CATCHUP = 8                  # bound on frames sent per pass
+# Termination, per notes/charge-termination-behaviour.md section 4b (raw
+# captures, 0.1 ms): the VCU never initiates one. Mode 3 CHARGER_LOW_POWER is a
+# HOLD with no exit of its own -- every captured hold ended when the handle was
+# pulled. What the VCU does is REACT to the charger leaving state 12, with these
+# measured delays (artifacts/interposer-firmware/termination_ordering_raw.txt):
+REACT_HOLD_S = 1.0        # charger out of 12 -> flow 0, from a mode-3 hold (1.02-1.13 s)
+REACT_DIRECT_S = 0.5      # same, in CHARGER mode (charger faults: 0.23-0.58 s)
+# Spec 9 (user, 2026-10-07): the reaction depends on the charger's
+# shutdownSource, from section 6's handle-pull table -- not on the VCU's
+# mode, which is what REACT_HOLD_S / REACT_DIRECT_S keyed on until
+# 2026-10-08 (they are kept only for the comments that cite them). Each
+# delay is a point inside the measured range:
+REACT_BY_SOURCE = {
+    11: 0.95,   # handle pull, once vehicleConnected has dropped (0.8-1.1 s)
+    3: 0.45,    # charger stops first (0.2-0.7 s)
+    14: 2.9,    # charger fault (2.9 s)
+    4: 0.15,    # battery-led: the BMS's EPO leads the flow drop by ~0.15 s
+}
+# Spec 9 (user, 2026-10-08): source 11 with the plug still IN
+# (vehicleConnected 1) -- the original Bel unit -- the VCU keeps flow on, as
+# it did for 84 s in `chargingafterturningaroundandnotusingextension`, then
+# ends the session itself with flow 0 and STAND_BY.
+SOURCE11_PLUG_IN_S = 84.0
+# Spec 9 (A5): how long after the handle goes back in the VCU starts the
+# NEXT session. This is a BENCH NUMBER, not a measurement -- no capture in
+# the corpus contains two sessions on one recording, which is precisely
+# why the restart had to be built rather than replayed. It only has to be
+# long enough that the charger is announcing itself before the VCU asks
+# for current; the behaviour under test is the core's, not this delay's.
+RESTART_AFTER_REPLUG = 2.0
+STANDBY_GAP_HOLD = 0.25   # flow 0 -> STAND_BY out of the hold (0.248-0.261 s)
+STANDBY_GAP_DIRECT = 0.65 # flow 0 -> STAND_BY in CHARGER mode (0.65-0.70 s)
+# B1, the VCU's start-up transient (spec 3): Low Power 3.09-3.15 s after the
+# first CHARGER in the 8 captures, held 63.20-63.65 s (6) or 71.59-71.71 s
+# (2), then CHARGER again. The page-00 burst goes out on the next 50 ms
+# frame slot, so 3.08 s lands on the 3.10 s slot.
+TRANSIENT_DELAY_S = 3.08
+TRANSIENT_HOLD_S = 63.4
+# B3, the hold after the cutoff (spec 4): the setpoint held, then a ramp to
+# 0 A in fixed values, then 0 / 2.9 A. Both captures (evap80, truk1log) ramp
+# through the same values. The ramp starts 155.44 s and 161.83 s after the
+# Low Power; HOLD_RAMP_START_S is the middle of the two. The level before it
+# was 19.55 A and 19.20 A; HOLD_LEVEL_A is the middle. The ramp took 21.0 s
+# and 21.9 s for its 6 steps after the first: one step every 12 setpoint
+# pages (3.6 s, 21.6 s in all). The setpoint page goes out every 6th frame
+# of the 50 ms rotation (0.3 s), so the model changes the value only on that
+# page, and each dither dwell is a whole number of pages: round(d / 0.3) for
+# a dwell d drawn (seeded) from the captures' dwell list of that value.
+HOLD_RAMP_START_S = 158.6
+HOLD_LEVEL_A = 19.4
+HOLD_RAMP_A = (17.85, 14.9, 12.0, 9.05, 5.85, 2.9, 0.0)
+HOLD_RAMP_PAGES = 12
+SETPOINT_PAGE_S = ROTATION_PERIOD * len(P.CYCLIC_ROTATION)    # 0.3 s
+DITHER_A = (0.0, 2.9)
+REFERENCE = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "reference.json")
+# B3 is on by default (the charge-interposer reviewer, 2026-12-08: it rests
+# on no spec reading, and the captures show the dither in every measured
+# hold); VCU(hold_dither=False) turns it off, and the hold then walks
+# to I_FLOOR after cutoff_ilim_delay. B1 is off by
+# default (the user's Q4 ruling, 2026-12-08).
+HOLD_DITHER_DEFAULT = True
+
+
+def load_dwells(path=REFERENCE):
+    """{value_a: [dwell_s]}: every B3 capture's dither dwells, from the
+    pinned reference json (B3's hold model draws from them)."""
+    with open(path, encoding="utf-8") as f:
+        ref = json.load(f)
+    out = {}
+    for c in ref["captures"].values():
+        if "B3" not in c["for"]:
+            continue
+        for r in c["hold_dither"]:
+            for val, xs in r["dwells"].items():
+                out.setdefault(float(val), []).extend(xs)
+    return out
+
+
+class VCU(Model):
+    """The Via VCU's charge-control half.
+
+    Two things it does on its own: command the charge, and call the cutoff
+    (the evap 80 % ceiling, or the BMS's permission collapsing). Ending the
+    session is NOT one of them -- it has never been observed to (spec 7). It
+    REACTS to the charger leaving state 12, for a handle pull or a charger
+    fault, by dropping the flow bit and then commanding STAND_BY with the
+    measured delays.
+
+    It sends nothing until start() begins its first session.
+    """
+
+    NAME = "vcu"
+    PORTS = ("pt",)
+    INPUTS = {
+        "soc_pct": Signal("%", "the BMS's state of charge"),
+        "chg_max": Signal("A", "the BMS's charge-current permission"),
+        "spread_mv": Signal("mV", "the cell spread, for the log only", None),
+        "vmin": Signal("V", "the lowest cell, for the log only", None),
+    }
+    OUTPUTS = {
+        "mode": Signal("enum", "cmd_Mode it commands (wire.MODE_*)"),
+        "flow": Signal("bool", "the energy-flow bit it commands"),
+        "complete_t": Signal("s", "when it called the cutoff, or None"),
+        "closeout_due": Signal("s", "when it will drop the flow bit, or None"),
+        "flow_off_t": Signal("s", "when it dropped the flow bit, or None"),
+        "flow_off_mode": Signal("enum", "the mode it dropped the flow in"),
+        "flow_off_src": Signal("enum", "the shutdownSource it reacted to"),
+        "standby_t": Signal("s", "when it commanded STAND_BY, or None"),
+        "restarts": Signal("count", "the sessions started by a replug"),
+    }
+
+    def __init__(self, clock, evap=False, cutoff_ilim_delay=155.0, seed=7,
+                 hold_max_s=0.0, start_soc=50.0, startup_transient=False,
+                 transient_hold_s=None, hold_dither=None,
+                 dwells=None):
+        super().__init__(clock)
+        self.evap = evap
+        # Spec 12 "9.1" models (see TRANSIENT_DELAY_S and
+        # HOLD_RAMP_START_S). B1 (off by default): a Low Power transient at
+        # every session start. B3 (None: HOLD_DITHER_DEFAULT, on): the ramp
+        # and the 0 / 2.9 A dither in the hold after the cutoff, in place of
+        # the walk to I_FLOOR.
+        self.startup_transient = startup_transient
+        # None: TRANSIENT_HOLD_S, read when the hold runs (a mutant changes it)
+        self.transient_hold_s = transient_hold_s
+        self.start_t = None          # sim time of this session's CHARGER
+        self.transient = None        # None, "due", "held" or "done"
+        self.transient_lp_t = None
+        self.hold_dither = (HOLD_DITHER_DEFAULT if hold_dither is None
+                            else hold_dither)
+        self._dwells = dwells
+        self._drng = random.Random(seed + 1)
+        self._t = 0.0                # the time of the last update()
+        self._hold = None            # the hold's page-driven state (B3)
+        self.closeout_src = None     # the shutdownSource the reaction is for
+        self.flow_off_src = None     # ... and the one the flow drop was for
+        self.cutoff_ilim_delay = cutoff_ilim_delay
+        # A charge that starts above the ceiling with evap pending: the truck
+        # commanded CHARGER with a 0.0 A setpoint from the first frame and
+        # never raised it before the handle pull at 58 s (spec 7, the 83 %
+        # start). Nothing past that point has been observed (spec 10 q4);
+        # here the setpoint stays 0 until the hold walk brings it to the
+        # I_FLOOR hold value after cutoff_ilim_delay, like the 80 % hold.
+        # That continuation is an ASSUMPTION of the bench, not a measurement.
+        self.above_ceiling_start = bool(evap and start_soc >= 80.0)
+        self.rng = random.Random(seed)
+        self.mode = P.MODE_EXPORT
+        self.flow = 0
+        self.complete_t = None       # sim time the low-power burst was sent
+        self.hold_max_s = hold_max_s
+        self.no_standby = False      # spec 9 bench variant, see _standby
+        # Spec 9 (A5) bench variant: start a NEW session when the handle goes
+        # back in. Off by default -- the modelled VCU otherwise ends exactly
+        # once, which is what every single-session capture shows.
+        self.restart_on_replug = False
+        self.chg_veh_conn = None     # last vehicleConnected the charger showed
+        self.restart_due = None      # sim time the next session starts
+        self.restarts = 0            # the BMS clears its close-out on each
+        self.flow_off_t = None       # sim time the flow bit was dropped
+        self.flow_off_mode = None    # mode the flow was dropped in
+        self.standby_t = None        # sim time STAND_BY was commanded
+        self.chg_seen_12 = False     # charger has been seen delivering
+        self.chg_out_since = None    # sim time the charger last left state 12
+        self.closeout_due = None     # sim time the flow drop is due
+        self.closeout_why = None
+        self.aux_complete = False
+        self.ilim = 0.0 if self.above_ceiling_start else I_CC_CMD
+        self._rot = 0
+        self._soc_80_since = None
+        self._chgmax_low_since = None
+        self.pending = []            # event frames still to burst out
+        self.last_view = ""          # pack summary for the close-out log line
+        # Spec 6's "VCU commanded CHARGE during the override" row, as a test
+        # stimulus (recommand_charger(); tester, 2026-10-16). No
+        # truck has shown it. Once it fires the VCU does not cut off again:
+        # the scenario ends the session from the charger side.
+        self.recommanded = False
+        self._slots = Cadence(ROTATION_PERIOD, MAX_CATCHUP, start=None)
+
+    # ---- the interface -----------------------------------------------------
+    def on_frame(self, port, frame):
+        """The charger's status page (0x18FFD4C0 mux 0): what the VCU reacts
+        to (spec 5.3, 7)."""
+        if (frame.arb_id == 0x18FFD4C0 and len(frame.data) >= 8
+                and frame.data[0] == 0):
+            d = P.decode(P.BEL, 0x18FFD4C0, bytes(frame.data))
+            state = d.get("BELINV_state")
+            src = d.get("BELINV_shutdownSource")
+            conn = d.get("BELINV_vehicleConnected")
+            if state is not None:
+                self.on_charger(frame.t, int(state),
+                                None if src is None else int(src),
+                                None if conn is None else int(conn))
+
+    def _on_step(self, t, dt):
+        i = self.inputs
+        self.update(t, dt, i.soc_pct, i.chg_max, i.spread_mv, i.vmin)
+
+    def _on_emit(self, t):
+        for _slot in self._slots.due(t):
+            self.send("pt", P.CMD_ID, self.next_frame(self.inputs.soc_pct),
+                      ext=True)
+
+    def next_due(self):
+        return self._slots.next_t
+
+    # ---- the VCU -----------------------------------------------------------
+    def start(self, t=None):
+        """Begin a session at t (the clock's time): CHARGER with flow 1. The
+        first call also starts the frame stream."""
+        if t is None:
+            t = self.clock.now()
+        if self._slots.next_t is None:
+            self._slots.next_t = t
+        self.flow = 1
+        self.mode = P.MODE_CHARGER
+        self.start_t = t
+        self.transient = "due" if self.startup_transient else None
+        self.transient_lp_t = None
+        self._hold = None
+        self._burst(P.enc_master(1, P.MODE_CHARGER))
+
+    def _transient_step(self, t):
+        """B1 (spec 12 "9.1"): Low Power TRANSIENT_DELAY_S after the
+        session's CHARGER, held transient_hold_s, then CHARGER again. It is
+        not the cutoff: complete_t stays unset, and the cutoff logic waits
+        until it is over. A reaction to the charger ends it."""
+        if self.transient is None or self.flow_off_t is not None:
+            return
+        if self.transient == "due" and (self.complete_t is not None
+                                        or self.mode != P.MODE_CHARGER):
+            self.transient = "done"      # the cutoff (or a stimulus) came first
+            return
+        hold_s = (TRANSIENT_HOLD_S if self.transient_hold_s is None
+                  else self.transient_hold_s)
+        if self.transient == "due" and t - self.start_t >= TRANSIENT_DELAY_S:
+            self.transient = "held"
+            self.transient_lp_t = t
+            self.mode = P.MODE_LOW_POWER
+            self._burst(P.enc_master(self.flow, P.MODE_LOW_POWER))
+            log.info("VCU: start-up transient, CHARGER_LOW_POWER at t=%.2fs "
+                     "for %.1f s", t, hold_s)
+        elif self.transient == "held" and t - self.transient_lp_t >= hold_s:
+            self.transient = "done"
+            self.mode = P.MODE_CHARGER
+            self._burst(P.enc_master(self.flow, P.MODE_CHARGER))
+            log.info("VCU: start-up transient over, CHARGER at t=%.2fs", t)
+
+    def in_transient(self):
+        return self.transient == "held"
+
+    def _burst(self, payload):
+        # A new master-page announcement REPLACES whatever burst is still
+        # going out: the VCU announces its current state, and an obsolete one
+        # must not delay it. Queuing them (the earlier behaviour) put the
+        # STAND_BY burst a full second behind the flow-0 burst, so the BMS's
+        # EPO reached the bus before STAND_BY -- the opposite of the measured
+        # order (flow 0, STAND_BY +250 ms, EPO +30 ms), and enough to make the
+        # interposer trip on EPO during a handle pull it should simply obey.
+        self.pending = [payload] * BURST_FRAMES
+
+    def on_charger(self, t, state, shutdown_src=None, veh_conn=None):
+        """What the VCU sees of the charger: its status frames, forwarded by
+        whatever sits in between. A departure from state 12 during a charge
+        starts the reaction clock; a return to 12 before it elapses (the
+        charger's own single-frame blips, or a fault retry) cancels it.
+        """
+        # The replug, watched before anything else: a session that has
+        # already closed out is not interested in the charger's state, but it
+        # is very interested in the handle going back in.
+        prev_conn = self.chg_veh_conn
+        if veh_conn is not None:
+            self.chg_veh_conn = veh_conn
+            if (self.restart_on_replug and prev_conn == 0 and veh_conn == 1
+                    and self.standby_t is not None
+                    and self.restart_due is None):
+                self.restart_due = t + RESTART_AFTER_REPLUG
+                log.info("VCU: handle back in at t=%.1fs, starting a new "
+                         "session in %.1f s", t, RESTART_AFTER_REPLUG)
+
+        if state == P.CHG_STATE_CHARGING:
+            self.chg_seen_12 = True
+            if self.chg_out_since is not None and self.flow_off_t is None:
+                log.info("VCU: charger back in state 12 after %.2f s; "
+                         "reaction cancelled", t - self.chg_out_since)
+                self.closeout_due = None
+            self.chg_out_since = None
+            return
+        if not self.chg_seen_12 or self.flow != 1 or self.flow_off_t is not None:
+            return
+        # The real VCU does NOT end a session on the charger's own benign
+        # dips, and it cannot be modelled by the reaction delay alone.
+        #
+        # Every session in the corpus has a start-up dip ~0.4 s after the
+        # charger first reaches 12, lasting ~1.2 s with shutdownSource 0, and
+        # the charge goes on (71 sessions, charger_startup_dips.txt). A Low
+        # Power / CHARGER change resets the charger for 0.8-1.2 s with
+        # source 1, and the charge goes on through that too. Both are longer
+        # than REACT_DIRECT_S (0.5 s, measured on charger FAULTS), so a model
+        # that keys only off "left state 12" ends the session on its own
+        # start-up dip -- which is exactly what happened when the dips were
+        # added to the charger's model on 2026-10-03.
+        #
+        # What separates them is the reason: source 0 and 1 are the charger
+        # restarting itself, 3/4/11/14 are a real ending. Raised with the
+        # review session; the spec 9 text says "reacts to the charger leaving
+        # state 12 exactly as measured", and these two measurements can only
+        # both hold if the VCU discriminates.
+        if shutdown_src in (0, 1):
+            return
+        if shutdown_src not in REACT_BY_SOURCE:
+            # Spec 9: "a departure with no source is a simulator error, not a
+            # case". Said loudly, once per departure, and not reacted to.
+            if self.chg_out_since is None:
+                self.chg_out_since = t
+                log.error("VCU: SIMULATOR ERROR -- charger left state 12 "
+                          "(now %d) with shutdownSource %r, which no spec 9 "
+                          "reaction covers; not reacting", state, shutdown_src)
+            return
+        if shutdown_src == 11 and self.chg_veh_conn == 1:
+            due = t + SOURCE11_PLUG_IN_S
+            why = ("charger stopped with source 11 and the plug still in; "
+                   "VCU ending the session itself")
+        else:
+            due = t + REACT_BY_SOURCE[shutdown_src]
+            why = ("charger left state 12, now %d, shutdownSource %d"
+                   % (state, shutdown_src))
+        if self.chg_out_since is None:
+            self.chg_out_since = t
+            self.closeout_due = due
+            self.closeout_why = why
+            self.closeout_src = shutdown_src
+            log.info("VCU: charger left state 12 (now %d, shutdownSource %d) "
+                     "at t=%.1fs; dropping energy flow in %.2f s",
+                     state, shutdown_src, t, due - t)
+        elif self.closeout_due is not None and due < self.closeout_due:
+            # e.g. source 11 with the plug in, and then the plug comes out:
+            # the handle-pull reaction runs from that edge
+            self.closeout_due = due
+            self.closeout_why = why
+            self.closeout_src = shutdown_src
+            log.info("VCU: %s at t=%.1fs; dropping energy flow in %.2f s",
+                     why, t, due - t)
+
+    def update(self, t, dt, soc_pct, chg_max, spread_mv=None, vmin=None):
+        """Run the cutoff logic, the reaction to the charger, and the Ilim
+        regulator."""
+        self.last_view = ("soc=%.1f spread=%s mV vmin=%s V"
+                          % (soc_pct,
+                             "n/a" if spread_mv is None else "%.1f" % spread_mv,
+                             "n/a" if vmin is None else "%.3f" % vmin))
+        if (self.mode == P.MODE_CHARGER and self.flow_off_t is None
+                and not self.recommanded):
+            if self.evap:
+                if int(soc_pct) >= 80:
+                    if self._soc_80_since is None:
+                        self._soc_80_since = t
+                    elif t - self._soc_80_since >= 1.2:
+                        self._complete(t)
+                else:
+                    self._soc_80_since = None
+            else:
+                if chg_max <= 3.0:
+                    if self._chgmax_low_since is None:
+                        self._chgmax_low_since = t
+                    elif t - self._chgmax_low_since >= 2.0:
+                        self._complete(t)
+                else:
+                    self._chgmax_low_since = None
+
+        self._t = t
+        self._transient_step(t)
+
+        if self.restart_due is not None and t >= self.restart_due:
+            self._restart(t)
+
+        # The reaction (spec 7, termination note 4b): flow 0 after the measured
+        # delay, STAND_BY after the measured gap. Nothing else ends a session.
+        if (self.closeout_due is not None and self.flow_off_t is None
+                and t >= self.closeout_due):
+            self._drop_flow(t, self.mode, self.closeout_why)
+        if self.flow_off_t is not None and self.standby_t is None:
+            gap = (STANDBY_GAP_HOLD if self.flow_off_mode == P.MODE_LOW_POWER
+                   else STANDBY_GAP_DIRECT)
+            if t - self.flow_off_t >= gap:
+                self._standby(t)
+
+        # A bench bound, not a model of the truck: end a hold after hold_max_s
+        # so a run cannot sit in it forever. Uses the same reaction path.
+        if (self.hold_max_s and self.mode == P.MODE_LOW_POWER
+                and self.flow_off_t is None and self.closeout_due is None
+                and self.complete_t is not None
+                and t - self.complete_t >= self.hold_max_s):
+            log.info("VCU: hold cap (--hold-max-s %.0f) reached -- bench "
+                     "bound, not the truck", self.hold_max_s)
+            self.closeout_due = t
+            self.closeout_why = "hold cap"
+            self.closeout_src = None
+
+        # aux pages flip a few seconds after the master burst
+        if (self.complete_t is not None and not self.aux_complete
+                and t - self.complete_t >= 3.0):
+            self.aux_complete = True
+
+        # Ilim regulator. During CC it sits at ~19 A (above what the charger can
+        # actually deliver, so it is not binding); once bcm_chg_max falls below
+        # that it tracks it down, with a floor it never goes under.
+        if self.mode == P.MODE_STANDBY:
+            target = 0.0
+        elif self.mode == P.MODE_LOW_POWER and self.complete_t is None:
+            # B1's transient (or a flow drop in it): the CC command is kept
+            # (the captures' setpoint in it is recorded only, by
+            # vtrux_models.fidelity.check; no ruling judges it)
+            target = max(I_FLOOR, min(I_CC_CMD, chg_max))
+        elif self.mode == P.MODE_LOW_POWER:
+            if t - self.complete_t < self.cutoff_ilim_delay:
+                target = self.ilim                      # held, then walked down
+            else:
+                # a smooth walk to the I_FLOOR hold, NOT the truck's ramp
+                # and 0 / 2.9 A dither: hold_dither models those (spec
+                # 12 9.1, B3; _hold_setpoint drives the setpoint page then)
+                walk = (t - self.complete_t - self.cutoff_ilim_delay) / 20.0
+                target = max(I_FLOOR, min(self.ilim, I_CC_CMD * (1.0 - walk)))
+        elif self.above_ceiling_start:
+            target = 0.0                                # never learned a CC command
+        else:
+            target = max(I_FLOOR, min(I_CC_CMD, chg_max))
+        self.ilim += (target - self.ilim) * min(1.0, dt * 2.0)
+        self.ilim = max(0.0, self.ilim)
+
+    def recommand_charger(self, t):
+        """CHARGER with the flow bit on, as a new page-00 burst, while the
+        interposer is overriding. A test stimulus for spec 6's row (and, sent
+        inside the override's first second, spec 4.1's "a page-00 frame from
+        the VCU during a repeat ends the repeat"); never observed on a
+        truck."""
+        self.recommanded = True
+        self.mode = P.MODE_CHARGER
+        self.flow = 1
+        self._burst(P.enc_master(1, P.MODE_CHARGER))
+        log.info("VCU: commanding CHARGER during the override "
+                 "(--vcu-charger-after-override-s: a test stimulus, never "
+                 "seen on the truck)")
+
+    def _complete(self, t):
+        """The cutoff: mode 3, the hold. The charger keeps delivering ~2.4 A
+        and the session does not end here (spec 7)."""
+        why = "evap 80%% ceiling" if self.evap else "BMS chg_max collapsed"
+        self.mode = P.MODE_LOW_POWER
+        self.complete_t = t
+        self._burst(P.enc_master(self.flow, P.MODE_LOW_POWER))
+        log.info("VCU: commanding CHARGER_LOW_POWER (%s)", why)
+
+    def _drop_flow(self, t, mode, why):
+        """chgcmd_enable -> 0 with the mode left as it was. Always the VCU's
+        first stop action, always a reaction (termination note 4b). The pack
+        view is logged here because this is the instant that fixes the
+        termination point for the scenario checks."""
+        self.flow = 0
+        self.flow_off_t = t
+        self.flow_off_mode = mode
+        self.flow_off_src = self.closeout_src
+        self.mode = mode
+        self._burst(P.enc_master(0, mode))
+        log.info("VCU: dropping energy flow, mode left at %s (%s) %s",
+                 P.MODE_NAMES.get(mode, mode), why, self.last_view)
+
+    def _restart(self, t):
+        """A new session on the same bench run (spec 9, A5).
+
+        Every field the first session latched goes back to where `start`
+        found it. The pack does NOT reset -- the truck keeps the charge it
+        took -- so the second session begins at whatever SoC the first one
+        reached, which is the realistic case: a charge that failed at one
+        handle and is finished at another."""
+        self.restart_due = None
+        self.flow_off_t = None
+        self.flow_off_mode = None
+        self.standby_t = None
+        self.chg_seen_12 = False
+        self.chg_out_since = None
+        self.closeout_due = None
+        self.closeout_why = None
+        self.closeout_src = None
+        self.flow_off_src = None
+        self.complete_t = None
+        self.aux_complete = False
+        self._soc_80_since = None
+        self._chgmax_low_since = None
+        self.ilim = I_CC_CMD
+        self.restarts += 1
+        log.warning("VCU: NEW SESSION at t=%.0fs (handle back in)", t)
+        self.start(t)
+
+    def _standby(self, t):
+        """STAND_BY, the measured gap after the flow drop: ~250 ms out of the
+        hold, ~650 ms in CHARGER mode. (An earlier reading from InfluxDB's 1 s
+        timestamps had the hold ending in a single step; the raw captures show
+        two.)"""
+        if self.standby_t is not None:
+            return
+        if self.no_standby:
+            # Spec 9 (A5): a bench variant, not a model of the truck. 11 of
+            # the 49 terminations in the survey do not end on a STAND_BY
+            # (possibly captures cut short), and the core must still start a
+            # new session cleanly on the pilot timer alone. Suppressing it
+            # here is the only way to exercise that boundary in isolation.
+            self.standby_t = t
+            log.info("VCU: STAND_BY suppressed (--no-standby-on-unplug)")
+            return
+        self.standby_t = t
+        self.flow = 0
+        self.mode = P.MODE_STANDBY
+        self._burst(P.enc_master(0, P.MODE_STANDBY))
+        log.info("VCU: commanding STAND_BY (session over)")
+
+    def _draw_pages(self, val):
+        """A dither dwell for val, in setpoint pages: round(d / 0.3) for a
+        dwell d drawn from the captures' list of val, at least 1."""
+        if self._dwells is None:
+            self._dwells = load_dwells()
+        d = self._drng.choice(self._dwells[val])
+        return max(1, int(round(d / SETPOINT_PAGE_S)))
+
+    def _hold_setpoint(self):
+        """B3 (spec 12 "9.1"): the setpoint on this page of the hold after
+        the cutoff. HOLD_LEVEL_A until HOLD_RAMP_START_S after the Low
+        Power, then HOLD_RAMP_A, one value per HOLD_RAMP_PAGES pages, then
+        0 / 2.9 A for drawn dwells (_draw_pages), with no frame noise."""
+        h = self._hold
+        if h is None:
+            h = self._hold = {"phase": "level", "val": HOLD_LEVEL_A,
+                              "i": 0, "left": 0}
+        if h["phase"] == "level":
+            if self._t - self.complete_t >= HOLD_RAMP_START_S:
+                # this page is the first of the value's HOLD_RAMP_PAGES
+                h.update(phase="ramp", i=0, val=HOLD_RAMP_A[0],
+                         left=HOLD_RAMP_PAGES - 1)
+                log.info("VCU: hold ramp starts at t=%.2fs", self._t)
+            return h["val"]
+        if h["left"] <= 0:
+            if h["phase"] == "ramp":
+                h["i"] += 1
+                h["val"] = HOLD_RAMP_A[h["i"]]
+                if h["i"] == len(HOLD_RAMP_A) - 1:
+                    h["phase"] = "dither"
+                    h["left"] = self._draw_pages(h["val"])
+                else:
+                    h["left"] = HOLD_RAMP_PAGES
+            else:
+                h["val"] = DITHER_A[1] if h["val"] == DITHER_A[0] else DITHER_A[0]
+                h["left"] = self._draw_pages(h["val"])
+        h["left"] -= 1
+        return h["val"]
+
+    def next_frame(self, soc_pct):
+        """One frame of the 20 Hz stream: pending event frames first."""
+        if self.pending:
+            return self.pending.pop(0)
+        key = P.CYCLIC_ROTATION[self._rot % len(P.CYCLIC_ROTATION)]
+        self._rot += 1
+        if key == P.PAGE_SETPOINT:
+            if (self.hold_dither and self.mode == P.MODE_LOW_POWER
+                    and self.complete_t is not None):
+                counts = int(round(self._hold_setpoint() / P.UNIT))
+                return P.enc_setpoint(P.VLIM_DEFAULT_COUNTS, counts)
+            dither = self.rng.uniform(-0.25, 0.25)
+            counts = int(round(max(0.0, self.ilim + dither) / P.UNIT))
+            return P.enc_setpoint(P.VLIM_DEFAULT_COUNTS, counts)
+        if key == P.PAGE_SOC:
+            return P.enc_soc(int(soc_pct))
+        if key == P.PAGE_03_02:
+            return P.enc_03_02(self.aux_complete)
+        if key == P.PAGE_03_07:
+            return P.enc_03_07(self.aux_complete)
+        if key == P.PAGE_03_04:
+            return P.CONST_03_04
+        return P.CONST_03_06
