@@ -134,7 +134,8 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   load the X2's pin through `vtrux_pins` (R23 check in `gi_core_pin.py`),
   so a move of it is also a re-test of the harness; the `shared/bench` entry is the tester's, checked
   by `gen-inhibit/tools/bench/gi_core_pin.py` (port step 4 item 1,
-  2026-11-25). The `shared/twai_port` entry (2026-12-02) is the
+  2026-11-25), and so is
+  the `shared/models` entry (2026-12-28). The `shared/twai_port` entry (2026-12-02) is the
   implementor's, because it must name the firmware's own `vtrux/twai_port`
   version; the harness reads it to check the checkout it loads
   `probe_analysis/` from (R23). The `shared/boards/wican_v3`, `shared/wican`
@@ -155,8 +156,10 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   now only points here. Some of its entries are also measurements that a requirement's validation
   cites as its basis (for example section 13's cross-host build comparison,
   cited by `shared/tools/VALIDATION.md` R2).
-- In `gen-inhibit/tools/`: `bench_vehicle.py` except its model parts (see
-  "Modeler"), `live_bench.py`, `gi_vbus.py`,
+- In `gen-inhibit/tools/`: `bench_vehicle.py` (the bus part around the shared
+  models, since 2026-12-28), `inhibit_score.py`, which judges how well a run
+  inhibited the generator, with `test_inhibit_score.py` and
+  `test_inhibit_score_mutants.py`, `live_bench.py`, `gi_vbus.py`,
   `test_gi_vbus.py`, `test_publish_scan.py`, `replay_inhibit.py`,
   `bench_flash_guard.py`, `bench_ota_guard.py` (reviewer, 2026-10-08);
   `test_bench_guards_page.py` with its `_mutants` file, and
@@ -231,18 +234,14 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
 The modeler owns the models of what gen-inhibit works with but does not
 contain, such as the GENE MCU, the VCM and the engine (AGENTS.md, "Who owns
 what"). Models are shared code in `shared/models/` on `shared/main`, and
-gen-inhibit takes them as a pinned tag. Until a model moves there, its file
-stays here and the modeler owns it:
-- `gen-inhibit/tools/models.py`: the receiver models of how the GENE MCU
-  uses `0x051`, and their scoring (user, 2026-12-28). `test_core.py`
-  (implementor), and `live_bench.py` and `replay_inhibit.py` (tester),
-  import it.
-- In `gen-inhibit/tools/bench_vehicle.py`, the model parts (user,
-  2026-12-28): the `Gene` class (the generator inverter's receiver, torque,
-  speed, mode and fault behaviour) and the VCM's command schedule in
-  `main()`. The bus part, which opens the segment, runs the 10 ms loop and
-  sends the frames, stays the tester's. When the model parts move to
-  `shared/models/`, the whole file is the tester's.
+gen-inhibit takes them as a pinned tag, the `shared/models` entry of
+`gen-inhibit/firmware/shared_pins.json`. The entry is the tester's, and
+`gen-inhibit/tools/bench/gi_core_pin.py`'s `use_models()` checks it and loads
+the models.
+
+`gen-inhibit/tools/models.py` is the old copy of the receiver models and their
+scoring. Only `test_core.py` (implementor) still imports it. The implementor
+removes it when `test_core.py` moves to the shared models.
 
 The modeler's worktree is `gen-inhibit-modeler/`, on
 `gen-inhibit/modeler/<topic>`. It commits models on `shared/models/<topic>`
