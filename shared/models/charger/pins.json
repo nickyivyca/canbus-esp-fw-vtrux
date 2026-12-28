@@ -1,137 +1,173 @@
 {
  "captures": {
   "afterucscexport": {
-   "files": [
-    [
-     "vtruxchargeafterafterucscexport.log",
-     "6647c7afae45a690fb5d82d26730994d308f0537fda335792b9e30646433b57b"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 197821,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterafterucscexport.log"
+    ],
+    "sha256": "58d4b80db1fb5cf21e5e399140cd4df6bd2b36f90c682e777d09a86add97b7bd"
+   }
   },
   "afterucscexport2": {
-   "files": [
-    [
-     "vtruxchargeafterafterucscexport2.log",
-     "466488b49df84656972e14c50530aa0a103f3b45ae6be24a5934748d37898089"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 191393,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterafterucscexport2.log"
+    ],
+    "sha256": "0420457aeb2a079cbecb036172302043231d6097e0046f7211f1021640c0b0aa"
+   }
   },
   "chargingafterturning": {
-   "files": [
-    [
-     "chargingafterturningaroundandnotusingextension.log",
-     "438bf76121b2c2f2db522141600723fe07a250235c1925ae30a6d0ad66336b37"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 59621,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/chargingafterturningaroundandnotusingextension.log"
+    ],
+    "sha256": "d922fc41f5f9379239ecc0cf06922b4f319502cd2a7be6c2a1924d4615ace9d0"
+   }
   },
   "overheattest-16a": {
-   "files": [
-    [
-     "vtruxchargeafteroverheattest-16asetpoint.log",
-     "bf4754a31eb35c52cf87f1ea5de34f6aa6229f7059f7d0fd9475ca09a5d520db"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 558330,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafteroverheattest-16asetpoint.log"
+    ],
+    "sha256": "d2cc58bc058ed4ad2e19f7e47319048a257e97959fb62fef0b29426393eb0886"
+   }
   },
   "overheattest-32a": {
-   "files": [
-    [
-     "vtruxchargeafteroverheattest-32asetpoint.log",
-     "31de3765a3039f1abc15a77557f6520fd09a4ff8e051e200cee3e6c5fd44b78b"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 125850,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafteroverheattest-32asetpoint.log"
+    ],
+    "sha256": "757acea3d1e9b54347ddcb8ce996df5f793089107f02e00769c1130fd0296497"
+   }
   },
   "rainychargedebug": {
-   "files": [
-    [
-     "rainychargedebug.log",
-     "3ec5061d01c7690e2fa8d2b8fe69572e49b8090e1a29b7690cdfa6ce44d74ac4"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 1225590,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/rainychargedebug.log"
+    ],
+    "sha256": "9fe44bcb105a80d26602f79ac246fa2697c82485dce59790045e0ed8b674ec93"
+   }
   },
   "rainychargedebug3": {
-   "files": [
-    [
-     "rainychargedebug3.log",
-     "bf0eb25931a617e9a7817936c068c997efe6d926996662d77320096fc7c86b7d"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 598529,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/rainychargedebug3.log"
+    ],
+    "sha256": "c3a3b9ffa3a430cff709565ee6a671afc62b0ef45d9681980854031d0ace06ac"
+   }
   },
   "rainychargedebug4": {
-   "files": [
-    [
-     "rainychargedebug4.log",
-     "856975d09edcfc35c9f482cdf66599f14ab67196f9aa296855ba9df8dd3b0077"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 27421,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/rainychargedebug4.log"
+    ],
+    "sha256": "20c5dd057515ee5c07c0f7b04d9a685fbe892de5c23b9d943553fbe3df9a49df"
+   }
   },
   "scottsvalley": {
-   "files": [
-    [
-     "vtruxchargeafterscottsvalley.log",
-     "7f3a13212f07f9ec8cb5fd3d7f950597c8942d4e051b5920369f05d3b5774ef1"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 1839850,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterscottsvalley.log"
+    ],
+    "sha256": "a80d25edd9474630c8ef692c84d62ce8748ca4dd9389732338e377c546629567"
+   }
   },
   "scottsvalley2-16a": {
-   "files": [
-    [
-     "vtruxchargeafterscottsvalley2-16asetpoint.log",
-     "e0ade7a6b2fec499decaae508d190bc0f77c08c5f23822f6291da5e9e15ae2a0"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 86242,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterscottsvalley2-16asetpoint.log"
+    ],
+    "sha256": "b120fbae23d536a50898329f1213ea2edb4929ffc9cbaf0608bd70ce5a0b802b"
+   }
   },
   "ucsc": {
-   "files": [
-    [
-     "vtruxchargeafterucsc.log",
-     "401e6e109bf9627da55e9054d02d14741b786d42ffe6073decffb4b934979b2a"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 871281,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterucsc.log"
+    ],
+    "sha256": "3b3082d9b13058232ed527bb090c7ab39b375a6efdcb91b2d8652a72fd0a0a15"
+   }
   },
   "ucsc2": {
-   "files": [
-    [
-     "vtruxchargeafterucsc2.log",
-     "29c9f1026eab991c679f26d10c29bcb7671538aa0adbb7fcbe729ca60e77d7a7"
-    ]
-   ],
    "for": [
     "B4"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 483240,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterucsc2.log"
+    ],
+    "sha256": "2651e9b3e31689a26ec0c705979f89235cec81b010b6cbdd8c32be93bcb875b1"
+   }
   }
  },
- "reference_sha256": "6b0792a06d09f87e80dea9a97fc4bfdebf030adc3bfe3c19bd372e34a005e8e8"
+ "reference_sha256": "84522f6dce9586418ee0d1bdfa91063fcf70da86aefad15ff801248c7217649d"
 }

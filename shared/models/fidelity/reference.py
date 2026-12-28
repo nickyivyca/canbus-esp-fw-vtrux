@@ -3,25 +3,18 @@
 Moved from the charge-interposer's sim_fidelity_ref.py (charge-interposer/
 main 2571fc55, 2026-12-28). Each model now holds its own pins and figures:
 
-  <model>/pins.json        its captures: each raw file's sha256, and the
-                           behaviours the capture is a reference for; and
-                           the sha256 of its reference.json
+  <model>/pins.json        its captures, each with its pin and the behaviours
+                           it is a reference for; and the sha256 of its
+                           reference.json
   <model>/reference.json   the figures measured in them: no frames, no
                            identifiers
 
   vcu: B1, B3, AC and PG.  bms: B2a and B2b.  charger: B4, recorded only.
 
-A raw file is named by its path under reverse-it's old projects/vtrux/logs/
-and read where captures.locate_log finds it. Before it reads any capture,
-the extractor refuses one that is in neither place. The pins are held in the
-repo, apart from the data, and each reference.json is pinned apart from
-itself.
-
-Each capture is filtered to the charge-control ids with capture_filter.py
-into a scratch run folder, its chunks in START DATE header order. That filter
-reads each raw file once, and the same read is hashed: a raw file that is not
-its pin, a read error or a short read refuses the extraction (2026-12-18).
-The powertrain bus is chosen by content (captures.detect_pt_bus_why).
+captures.py reads each capture, from the CAN log archive or from a raw file
+that the archive does not hold, and refuses one that is not its pin. The pins
+are held in the repo, apart from the data, and each reference.json is pinned
+apart from itself. The powertrain bus is chosen by content.
 
     python3.13 -B reference.py --check       # re-extract, compare (fid-reference)
     python3.13 -B reference.py --write       # re-extract, write every json
@@ -32,7 +25,8 @@ The powertrain bus is chosen by content (captures.detect_pt_bus_why).
 
 A json written with --only holds until --check has read every capture.
 
-Run it in build.slice on madhouse-debian: it reads about 10 GB of captures.
+It needs a Python with numpy, cantools and pyarrow. Run it in build.slice on
+madhouse-debian.
 Exit 0 the same (or written), 1 a figure differs, 2 refused.
 """
 
@@ -46,13 +40,12 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
 from vtrux_models import wire                               # noqa: E402
-from vtrux_models.fidelity import capture_filter            # noqa: E402
 from vtrux_models.fidelity import captures                  # noqa: E402
 from vtrux_models.fidelity import measures as SF            # noqa: E402
 
 MODELS_DIR = os.path.dirname(HERE)
 # switched off by a mutant in test_fidelity.py, which must then fail
-RULES = {"pin_check": True, "find_log": True, "one_return": True}
+RULES = {"one_return": True}
 STARTUP_MAX_S = 10.0     # a Low Power this soon after a start is a start-up one
 
 BEHAVIOURS = {"vcu": ("B1", "B3", "AC", "PG"), "bms": ("B2a", "B2b"), "charger": ("B4",)}
@@ -76,9 +69,8 @@ def load_pins(model):
 
 
 def all_captures(models=tuple(BEHAVIOURS)):
-    """{capture: {"files": [[rel, sha256]], "for": [behaviour]}} over the
-    given models' pins. Two models that name one capture must pin the same
-    files."""
+    """{capture: its pin and "for": [behaviour]} over the given models' pins.
+    Two models that name one capture must pin it the same."""
     out = {}
     for m in models:
         for name, c in load_pins(m)["captures"].items():
@@ -86,8 +78,8 @@ def all_captures(models=tuple(BEHAVIOURS)):
             if stray:
                 raise Refused("%s/pins.json: %s is for %s, not the %s's"
                               % (m, name, sorted(stray), m))
-            have = out.setdefault(name, {"files": c["files"], "for": []})
-            if have["files"] != c["files"]:
+            have = out.setdefault(name, dict(c, **{"for": []}))
+            if dict(have, **{"for": c["for"]}) != c:
                 raise Refused("%s is pinned differently by two models" % name)
             have["for"] = sorted(have["for"] + c["for"])
     return out
@@ -101,67 +93,24 @@ def sha256_file(path):
     return h.hexdigest()
 
 
-def raw_path(rel, places):
-    """(path, place) of a raw capture, CANLogs by base name first.
-    CaptureError if in neither place."""
-    if RULES["find_log"]:
-        return captures.locate_log(rel, places)
-    p = os.path.join(places[1] or "", rel)      # the old way: old folder only
-    if not os.path.isfile(p):
-        raise captures.CaptureError("capture %s is in neither place: %s"
-                                    % (rel, p))
-    return p, captures.LOG_OLD
-
-
-def places_of(caps, places):
-    """The place of each raw file of the captures, for the output."""
-    return [raw_path(rel, places)[1]
-            for c in caps.values() for rel, _sha in c["files"]]
-
-
-def check_present(caps, places):
-    """Each raw file of each capture has a pin and is in a place -> problems.
-    Its sha256 is checked by capture_filter in the one read that filters it
-    (frames_of), not here: a second read could see other bytes (a SeaDrive
-    read error, 2026-12-18)."""
-    probs = []
-    for name, c in caps.items():
-        for rel, sha in c["files"]:
-            if not sha:
-                probs.append("%s: %s has no pin" % (name, rel))
-                continue
-            try:
-                raw_path(rel, places)
-            except captures.CaptureError as e:
-                probs.append("%s: %s is missing (%s)" % (name, rel, e))
-    return probs
-
-
-def frames_of(name, cap, places, work):
+def frames_of(name, cap):
     """The capture's powertrain frames (t, arb, data) and the bus line.
-    Refused when capture_filter refuses a raw file: not its pin (RULES
-    pin_check), a read error or a short read."""
-    files = [raw_path(rel, places)[0] for rel, _sha in cap["files"]]
-    pins = [sha for _rel, sha in cap["files"]] if RULES["pin_check"] else None
-    filt = os.path.join(work, "filt_%s.log" % name)
+    Refused when the capture is not its pin or its bus is not found."""
     try:
-        capture_filter.filter_captures(filt, files, pins, order_by_header=True)
-    except capture_filter.CaptureRefused as e:
-        raise Refused("%s: %s" % (name, e))
-    try:
-        bus, why = captures.detect_pt_bus_why(filt)
-    except captures.BusUnresolved as e:
-        raise Refused("%s: %s" % (name, e))
-    return captures.iter_pt(filt, bus, SF.IDS, SF.ALSO_IDS), why
+        c = captures.read(name, cap)
+        bus, why = c.pt_bus()
+    except (captures.CaptureError, captures.BusUnresolved) as e:
+        raise Refused(str(e) if name in str(e) else "%s: %s" % (name, e))
+    return c.on_bus(bus, SF.IDS, SF.ALSO_IDS), why
 
 
 def extract_one(args):
-    name, cap, places, work = args
-    frames, why = frames_of(name, cap, places, work)
+    name, cap = args
+    frames, why = frames_of(name, cap)
     m = SF.measure_all(frames)
     out = {MEASURE[b]: m[MEASURE[b]] for b in cap["for"]}
     out["bus"] = why
-    out["files"] = [rel for rel, _sha in cap["files"]]
+    out["files"] = captures.sources_of(cap)
     out["for"] = list(cap["for"])
     return name, out
 
@@ -326,22 +275,22 @@ def dbc_hashes():
             for f in SF.DBC_FILES}
 
 
-def extract(caps, places, jobs):
-    """{capture: its measures}. Refused, before any is read, if a raw file
-    has no pin or is missing, and, when its one read filters it, if it is
-    not its pin (RULES pin_check), or on a read error or a short read."""
-    if RULES["pin_check"]:
-        probs = check_present(caps, places)
-        if probs:
-            raise Refused("; ".join(probs))
-    with captures.scratch_run("models-reference") as work:
-        if "canre" not in sys.modules:
-            captures.use_canre(work)
-        args = [(n, c, places, work) for n, c in sorted(caps.items())]
-        if jobs > 1:
-            with mp.get_context("fork").Pool(jobs) as pool:
-                return dict(pool.imap_unordered(extract_one, args))
-        return dict(map(extract_one, args))
+def extract(caps, jobs):
+    """{capture: its measures}. Refused, before any is read, if one has no
+    whole pin, and when it is read, if it is not its pin."""
+    try:
+        for n, c in sorted(caps.items()):
+            captures.check_pin(n, c)
+        captures.use_canbench()
+    except captures.CaptureError as e:
+        raise Refused(str(e))
+    # the longest first, so that none is left to run alone at the end
+    args = sorted(caps.items(), reverse=True,
+                  key=lambda x: x[1].get("frames", {}).get("count", 0))
+    if jobs > 1:
+        with mp.get_context("fork").Pool(jobs) as pool:
+            return dict(pool.imap_unordered(extract_one, args, chunksize=1))
+    return dict(map(extract_one, args))
 
 
 def dumps(ref):
@@ -407,14 +356,13 @@ def main():
     ap.add_argument("--only", metavar="CAPTURE",
                     help="measure one capture and print it, or with --write "
                          "put it into the jsons")
-    ap.add_argument("--jobs", type=int, default=4,
+    ap.add_argument("--jobs", type=int, default=8,
                     help="captures measured at once (each holds its series)")
     a = ap.parse_args()
     if a.check == bool(a.write or a.only):
         ap.error("give --check, --write, --only NAME, or --write --only NAME")
     kept = {}
     try:
-        places = captures.default_places()
         caps = all_captures()
         if a.only:
             if a.only not in caps:
@@ -431,11 +379,11 @@ def main():
             if probs:
                 print("FAIL -- " + "; ".join(probs))
                 return 1
-        got = extract(caps, places, a.jobs)
-        found = places_of(caps, places)
-        print("captures: %s" % ", ".join("%d from %s" % (found.count(k), k)
-                                         for k in (captures.LOG_NEW,
-                                                   captures.LOG_OLD)))
+        got = extract(caps, a.jobs)
+        logs = [x for c in caps.values() for x in captures.sources_of(c)]
+        away = sum(x.startswith("canarchive:") for x in logs)
+        print("captures: %d logs from the archive, %d raw files"
+              % (away, len(logs) - away))
     except (Refused, captures.CaptureError) as e:
         print("REFUSED -- %s" % e)
         return 2

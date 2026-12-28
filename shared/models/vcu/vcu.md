@@ -151,7 +151,8 @@ not known. Sources, in reverse-it `projects/vtrux/notes/specific-trucks/`:
 | The pages (PG) | the eleven above, `extensioncable` (`vtruxextensioncabletest`) for the handle pull in CHARGER mode (`vtrux_newcharger` and `vtrux_newcharger_part2`, not pinned, show the same pages and counts), and `unplugging` (`vtruxunpluggingchargehandleendofcharge`) | `pins.json`, `reference.json` |
 | The reaction's delays | the corpus | spec 6, 7; `interposer-firmware/termination_ordering_raw.txt` |
 
-**Pins:** `pins.json` pins the thirteen captures and `reference.json` by sha256.
+**Pins:** `pins.json` pins the thirteen captures (`../fidelity/README.md`, "The
+captures") and `reference.json` by sha256.
 The model reads its dwells from `reference.json`.
 
 ## Checks against real data
@@ -166,7 +167,7 @@ Commit `d97e7b79`, 2026-12-28. The run files are in reverse-it (see
 | `fid-above-ceiling-start` (AC) | **PASS.** An 83 % start with `evap`, the handle pulled at the capture's time. Low Power comes 3.16 s after CHARGER, band 3.102 to 3.202. All 143 setpoints from the CHARGER to the hold's end are 0.0 A, as the capture's 142 are. The hold goes to STAND_BY, not back to CHARGER. | `fid-above-ceiling-start.txt` |
 | `fid-vcu-pages` (PG) | **PASS.** Three sessions: a handle pull and a charger's stop in CHARGER mode, and a handle pull out of the hold. All 6 bursts are 62 frames, band 55 to 64. After a burst comes one page 03.00, and page 01 0.10 s after the last page 00, band 0.079 to 0.112. Each stop sends the captures' pages in the captures' order, with each page's frames in their range. STAND_BY comes 0.65, 0.65 and 0.25 s after the flow drop. Low Power goes out again 18 times before the pull out of the hold, band 14 to 18. | `fid-vcu-pages.txt` |
 | Their can-fail | **PASS.** 4 of 4 changes to B1, 4 of 4 to B3, 5 of 5 to AC and 12 of 12 to PG fail their check. The unchanged models pass. | `fid-mutations.txt` |
-| `fid-reference` | **PASS.** The 13 pinned captures measured again: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-reference` | **PASS**, at `2f3e44d5`. The 13 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
 
 - B1's bands are spec 3's. B3's are the captures' own range. The check prints
   them as provisional. The charge-interposer reviewer accepted them as they

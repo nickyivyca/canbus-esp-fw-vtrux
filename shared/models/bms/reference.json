@@ -29,18 +29,18 @@
      "t": 190.984
     }
    ],
-   "bus": "channel 1 by content: 7 of 8 anchors; channel 1: 7 of 8 anchors, 94360 frames",
+   "bus": "channel 1 by content: 8 of 8 anchors; channel 1: 8 of 8 anchors, 65447 frames",
    "files": [
-    "after-battery-swap-charges/charge_M0_T59.log"
+    "canarchive://vtrux/charge_M0_T59.log"
    ],
    "for": [
     "B2b"
    ]
   },
   "chargeagain3": {
-   "bus": "channel 2 by content: 7 of 8 anchors; channel 2: 7 of 8 anchors, 29286 frames",
+   "bus": "channel 2 by content: 8 of 8 anchors; channel 1: 0 of 8 anchors, 46743 frames, channel 2: 8 of 8 anchors, 138522 frames, channel 3: 0 of 8 anchors, 33841 frames",
    "files": [
-    "unidentified-bus/vtrux_partstruck_chargeagain3.log"
+    "projects/vtrux/logs/unidentified-bus/vtrux_partstruck_chargeagain3.log"
    ],
    "for": [
     "B2a"
@@ -68,9 +68,9 @@
    ]
   },
   "chargingafterturning": {
-   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 86833 frames",
+   "bus": "channel 3 by content: 8 of 8 anchors; channel 3: 8 of 8 anchors, 59621 frames",
    "files": [
-    "chargingafterturningaroundandnotusingextension.log"
+    "canarchive://vtrux/chargingafterturningaroundandnotusingextension.log"
    ],
    "for": [
     "B2a"
@@ -118,9 +118,9 @@
      "t": 9221.406
     }
    ],
-   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 3 by content: 8 of 8 anchors; channel 3: 8 of 8 anchors, 3060573 frames",
    "files": [
-    "vtruxchargeafterexportchargetest-80pctcv.log"
+    "canarchive://vtrux/vtruxchargeafterexportchargetest-80pctcv.log"
    ],
    "for": [
     "B2a",
@@ -163,7 +163,7 @@
       "to": 1
      },
      "fill_end_s": 2.082,
-     "fill_s": 1.598,
+     "fill_s": 1.597,
      "mainc0_s": 1.609,
      "ramp_from": 150.75,
      "ready_back_s": 2.171,
@@ -174,12 +174,12 @@
      },
      "reset": true,
      "seen_s": 3.626,
-     "t": 34198.318
+     "t": 34198.319
     }
    ],
-   "bus": "channel 2 by content: 7 of 8 anchors; channel 2: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 2 by content: 8 of 8 anchors; channel 2: 8 of 8 anchors, 11324054 frames",
    "files": [
-    "big-logs/vtrux_partstruck_charge.log"
+    "canarchive://vtrux/vtrux_partstruck_charge.log"
    ],
    "for": [
     "B2a",

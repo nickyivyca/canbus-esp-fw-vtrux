@@ -1,7 +1,7 @@
 {
  "captures": {
   "chargeagain3": {
-   "bus": "channel 2 by content: 7 of 8 anchors; channel 2: 7 of 8 anchors, 29286 frames",
+   "bus": "channel 2 by content: 8 of 8 anchors; channel 1: 0 of 8 anchors, 46743 frames, channel 2: 8 of 8 anchors, 138522 frames, channel 3: 0 of 8 anchors, 33841 frames",
    "ceiling_starts": [
     {
      "delay_s": 3.152,
@@ -16,7 +16,7 @@
     }
    ],
    "files": [
-    "unidentified-bus/vtrux_partstruck_chargeagain3.log"
+    "projects/vtrux/logs/unidentified-bus/vtrux_partstruck_chargeagain3.log"
    ],
    "for": [
     "AC",
@@ -90,9 +90,9 @@
    }
   },
   "chargingafterturning": {
-   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 86833 frames",
+   "bus": "channel 3 by content: 8 of 8 anchors; channel 3: 8 of 8 anchors, 59621 frames",
    "files": [
-    "chargingafterturningaroundandnotusingextension.log"
+    "canarchive://vtrux/chargingafterturningaroundandnotusingextension.log"
    ],
    "for": [
     "B1",
@@ -205,9 +205,9 @@
    ]
   },
   "debuglog_M3": {
-   "bus": "channel 1 by content: 7 of 8 anchors; channel 1: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 1 by content: 8 of 8 anchors; channel 1: 8 of 8 anchors, 925271 frames",
    "files": [
-    "debuglog_M3.log"
+    "canarchive://vtrux/debuglog_M3.log"
    ],
    "for": [
     "B1",
@@ -342,9 +342,9 @@
    ]
   },
   "evap80": {
-   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 3 by content: 8 of 8 anchors; channel 3: 8 of 8 anchors, 3060573 frames",
    "files": [
-    "vtruxchargeafterexportchargetest-80pctcv.log"
+    "canarchive://vtrux/vtruxchargeafterexportchargetest-80pctcv.log"
    ],
    "for": [
     "B3",
@@ -411,7 +411,7 @@
        1.2,
        1.501,
        1.8,
-       2.1,
+       2.099,
        1.809,
        2.101,
        1.801,
@@ -433,17 +433,17 @@
        1.8,
        2.101,
        1.801,
-       1.801,
+       1.8,
        1.8,
        0.6,
        1.8,
        2.7,
-       2.7,
+       2.701,
        1.8,
        0.299,
        1.801,
        2.1,
-       1.801,
+       1.802,
        1.801,
        1.8,
        1.801,
@@ -465,7 +465,7 @@
        1.801,
        2.101,
        1.806,
-       2.103,
+       2.104,
        1.802,
        1.5,
        1.46,
@@ -491,7 +491,7 @@
        1.809,
        1.8,
        1.801,
-       1.8,
+       1.801,
        2.1,
        1.8,
        1.801,
@@ -520,7 +520,7 @@
        7.502,
        8.102,
        9.902,
-       9.002,
+       9.003,
        10.202,
        9.016,
        10.503,
@@ -535,9 +535,9 @@
        2.701,
        3.901,
        8.375,
-       9.602,
+       9.601,
        8.421,
-       8.401,
+       8.4,
        8.71,
        8.403,
        8.702,
@@ -548,9 +548,9 @@
        9.608,
        9.002,
        10.214,
-       10.501,
+       10.502,
        8.663,
-       10.503,
+       10.502,
        10.502,
        9.602,
        9.315,
@@ -573,7 +573,7 @@
        10.501,
        9.302,
        9.902,
-       12.317,
+       12.316,
        9.272,
        9.303,
        1.2,
@@ -591,15 +591,15 @@
        9.902,
        8.402,
        8.703,
-       10.163,
-       1.8,
+       10.162,
+       1.801,
        10.202,
        9.912,
        8.703,
-       0.3,
+       0.301,
        7.802,
        8.401,
-       9.603,
+       9.602,
        8.401,
        9.312,
        9.305,
@@ -609,7 +609,7 @@
        9.914,
        12.263,
        9.901,
-       10.502,
+       10.503,
        8.711,
        9.915,
        8.713,
@@ -766,9 +766,9 @@
    }
   },
   "evaplogattempt2": {
-   "bus": "channel 1 by content: 7 of 8 anchors; channel 1: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 1 by content: 8 of 8 anchors; channel 1: 8 of 8 anchors, 875520 frames",
    "files": [
-    "vtruxchargeafterevaplogattempt2.log"
+    "canarchive://vtrux/vtruxchargeafterevaplogattempt2.log"
    ],
    "for": [
     "B1",
@@ -834,9 +834,9 @@
    ]
   },
   "extensioncable": {
-   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 51160 frames",
+   "bus": "channel 3 by content: 8 of 8 anchors; channel 1: 0 of 8 anchors, 86469 frames, channel 2: 0 of 8 anchors, 99356 frames, channel 3: 8 of 8 anchors, 219392 frames",
    "files": [
-    "unidentified-bus/vtruxextensioncabletest.log"
+    "projects/vtrux/logs/unidentified-bus/vtruxextensioncabletest.log"
    ],
    "for": [
     "PG"
@@ -898,9 +898,9 @@
    }
   },
   "full-charge-then-fail": {
-   "bus": "channel 1 by content: 7 of 8 anchors; channel 1: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 1 by content: 8 of 8 anchors; channel 1: 8 of 8 anchors, 2434707 frames",
    "files": [
-    "full-charge-then-fail.log"
+    "canarchive://vtrux/full-charge-then-fail.log"
    ],
    "for": [
     "B1",
@@ -1016,9 +1016,9 @@
    ]
   },
   "megearevse2": {
-   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 168347 frames",
+   "bus": "channel 3 by content: 8 of 8 anchors; channel 3: 8 of 8 anchors, 115268 frames",
    "files": [
-    "vtruxchargemegearevse2.log"
+    "canarchive://vtrux/vtruxchargemegearevse2.log"
    ],
    "for": [
     "B1",
@@ -1131,9 +1131,9 @@
    ]
   },
   "partstruck": {
-   "bus": "channel 2 by content: 7 of 8 anchors; channel 2: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 2 by content: 8 of 8 anchors; channel 2: 8 of 8 anchors, 11324054 frames",
    "files": [
-    "big-logs/vtrux_partstruck_charge.log"
+    "canarchive://vtrux/vtrux_partstruck_charge.log"
    ],
    "for": [
     "B1",
@@ -1175,7 +1175,7 @@
       "then_frames": 1
      },
      {
-      "after_12_s": 1.621,
+      "after_12_s": 1.622,
       "charger_returns": 1,
       "command": "LOW_POWER/1",
       "first_cyclic": "01",
@@ -1223,7 +1223,7 @@
       ],
       "silent_s": 2.167,
       "standby_s": 0.261,
-      "t": 34198.318
+      "t": 34198.319
      }
     ]
    },
@@ -1249,9 +1249,9 @@
    ]
   },
   "rainychargedebug3": {
-   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 3 by content: 8 of 8 anchors; channel 3: 8 of 8 anchors, 598529 frames",
    "files": [
-    "rainychargedebug3.log"
+    "canarchive://vtrux/rainychargedebug3.log"
    ],
    "for": [
     "B1",
@@ -1364,9 +1364,9 @@
    ]
   },
   "scottsvalley2-16a": {
-   "bus": "channel 3 by content: 7 of 8 anchors; channel 3: 7 of 8 anchors, 126936 frames",
+   "bus": "channel 3 by content: 8 of 8 anchors; channel 3: 8 of 8 anchors, 86242 frames",
    "files": [
-    "vtruxchargeafterscottsvalley2-16asetpoint.log"
+    "canarchive://vtrux/vtruxchargeafterscottsvalley2-16asetpoint.log"
    ],
    "for": [
     "B1",
@@ -1479,28 +1479,28 @@
    ]
   },
   "truk1log": {
-   "bus": "channel 1 by content: 7 of 8 anchors; channel 1: 7 of 8 anchors, 400000 frames",
+   "bus": "channel 1 by content: 8 of 8 anchors; channel 1: 8 of 8 anchors, 5623978 frames",
    "files": [
-    "truk1log_M0_T0.log",
-    "truk1log_M1_T0.log",
-    "truk1log_M1_T1.log",
-    "truk1log_M1_T2.log",
-    "truk1log_M1_T3.log",
-    "truk1log_M1_T4.log",
-    "truk1log_M1_T5.log",
-    "truk1log_M1_T6.log",
-    "truk1log_M1_T7.log",
-    "truk1log_M1_T8.log",
-    "truk1log_M1_T9.log",
-    "truk1log_M1_T10.log",
-    "truk1log_M1_T11.log",
-    "truk1log_M1_T12.log",
-    "truk1log_M1_T13.log",
-    "truk1log_M1_T14.log",
-    "truk1log_M1_T15.log",
-    "truk1log_M1_T16.log",
-    "truk1log_M1_T17.log",
-    "truk1log_M1_T18.log"
+    "canarchive://vtrux/truk1log_M0_T0.log",
+    "canarchive://vtrux/truk1log_M1_T0.log",
+    "canarchive://vtrux/truk1log_M1_T1.log",
+    "canarchive://vtrux/truk1log_M1_T2.log",
+    "canarchive://vtrux/truk1log_M1_T3.log",
+    "canarchive://vtrux/truk1log_M1_T4.log",
+    "canarchive://vtrux/truk1log_M1_T5.log",
+    "canarchive://vtrux/truk1log_M1_T6.log",
+    "canarchive://vtrux/truk1log_M1_T7.log",
+    "canarchive://vtrux/truk1log_M1_T8.log",
+    "canarchive://vtrux/truk1log_M1_T9.log",
+    "canarchive://vtrux/truk1log_M1_T10.log",
+    "canarchive://vtrux/truk1log_M1_T11.log",
+    "canarchive://vtrux/truk1log_M1_T12.log",
+    "canarchive://vtrux/truk1log_M1_T13.log",
+    "canarchive://vtrux/truk1log_M1_T14.log",
+    "canarchive://vtrux/truk1log_M1_T15.log",
+    "canarchive://vtrux/truk1log_M1_T16.log",
+    "canarchive://vtrux/truk1log_M1_T17.log",
+    "canarchive://vtrux/truk1log_M1_T18.log"
    ],
    "for": [
     "B3",
@@ -3991,9 +3991,9 @@
    }
   },
   "unplugging": {
-   "bus": "channel 1 by content: 7 of 8 anchors; channel 1: 7 of 8 anchors, 8422 frames",
+   "bus": "channel 1 by content: 8 of 8 anchors; channel 1: 8 of 8 anchors, 38311 frames, channel 2: 0 of 8 anchors, 15788 frames, channel 3: 0 of 8 anchors, 13940 frames",
    "files": [
-    "unidentified-bus/vtruxunpluggingchargehandleendofcharge.log"
+    "projects/vtrux/logs/unidentified-bus/vtruxunpluggingchargehandleendofcharge.log"
    ],
    "for": [
     "PG"
@@ -4151,7 +4151,7 @@
     ],
     "2.90": [
      9.3,
-     0.3,
+     0.301,
      23.704,
      1362
     ]
@@ -4221,7 +4221,7 @@
     1.616,
     1.618,
     1.62,
-    1.621,
+    1.622,
     1.623,
     1.626,
     1.627,
