@@ -29,6 +29,7 @@ CHECKS = {
     "interface-can-fail": ["shared/models/python/test_interface.py", "--can-fail"],
     "move": [F + "move_check.py"],
     "move-can-fail": [F + "move_check.py", "--can-fail"],
+    "gene": [F + "gene_check.py", "--can-fail"],
     "gene-tests-can-fail": [F + "test_gene.py", "--can-fail"],
     "capture-filter-can-fail": [F + "test_capture_filter.py", "--can-fail"],
     "fidelity-tests-can-fail": [F + "test_fidelity.py", "--can-fail"],

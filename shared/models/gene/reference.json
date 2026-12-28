@@ -1,0 +1,141 @@
+{
+ "C1": {
+  "blocked, B0 0x08": {
+   "requests": 208,
+   "x471_mean_counts": [
+    -0.52,
+    2.433
+   ],
+   "x471_peak_counts": [
+    0,
+    28
+   ]
+  },
+  "blocked, B0 0x0B": {
+   "requests": 6,
+   "x471_mean_counts": [
+    -0.154,
+    0.655
+   ],
+   "x471_peak_counts": [
+    13,
+    18
+   ]
+  },
+  "free": {
+   "requests": 8,
+   "x471_mean_counts": [
+    465.492,
+    581.527
+   ],
+   "x471_peak_counts": [
+    1799,
+    2178
+   ]
+  }
+ },
+ "C2": {
+  "crank_t50_ms": [
+   18.94,
+   28.185
+  ],
+  "crank_t90_ms": [
+   33.573,
+   38.83
+  ],
+  "fit_delay_ms": [
+   4,
+   9
+  ],
+  "fit_lag_ms": [
+   12,
+   16
+  ],
+  "fit_rms": [
+   91.434,
+   123.019
+  ],
+  "peak_ratio": [
+   1.007,
+   1.232
+  ],
+  "stage1_t50_ms": [
+   10.41,
+   19.8
+  ],
+  "stage1_t90_ms": [
+   13.619,
+   20.65
+  ]
+ },
+ "C4": {
+  "truck_passive1": {
+   "longest_wait_for_0x471_ms": null,
+   "repeats": 0
+  },
+  "truck_passive2": {
+   "longest_wait_for_0x471_ms": null,
+   "repeats": 0
+  },
+  "truck_real3": {
+   "longest_wait_for_0x471_ms": [
+    18.35,
+    18.35
+   ],
+   "repeats": 6009
+  },
+  "witness_20261213T202219": {
+   "longest_wait_for_0x471_ms": [
+    19.024,
+    19.024
+   ],
+   "repeats": 146730
+  },
+  "witness_20261215T223610": {
+   "longest_wait_for_0x471_ms": [
+    19.722,
+    19.722
+   ],
+   "repeats": 116868
+  }
+ },
+ "C5": {
+  "frames_with_the_fuse_out": {
+   "truck_nofuse_live1": {
+    "051": 2204,
+    "053": 0,
+    "054": 0,
+    "471": 0,
+    "617": 88,
+    "644": 2205
+   },
+   "truck_nofuse_live2": {
+    "051": 3203,
+    "053": 0,
+    "054": 0,
+    "471": 0,
+    "617": 88,
+    "644": 2204
+   }
+  },
+  "x053_frames": {
+   "blocked, B0 0x08": 3980,
+   "blocked, B0 0x0B": 113,
+   "free": 80
+  },
+  "x053_share_in_mode_3": {
+   "blocked, B0 0x08": [
+    0.0,
+    0.0
+   ],
+   "blocked, B0 0x0B": [
+    1.0,
+    1.0
+   ],
+   "free": [
+    1.0,
+    1.0
+   ]
+  }
+ }
+}
