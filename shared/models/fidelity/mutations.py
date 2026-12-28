@@ -4,10 +4,10 @@ charge-interposer reviewer's design acceptance, 2026-12-08, design point 5).
 Moved from the charge-interposer's sim_fidelity_mutations.py (charge-interposer/
 main 2571fc55, 2026-12-28).
 
-Each mutant changes one behaviour of one model, in this process:
-a figure of the VCU or the BMS, or one of their methods. It
-then runs its behaviour's check scenario (check.scenario,
-every model on) and judge, against the pinned reference.
+Each mutant changes one behaviour, in this process: a figure of the VCU, the
+BMS, the charger or the loads, or one of their functions. It then runs its
+behaviour's check scenario (check.scenario, every model on) and judge, against
+the pinned reference.
 
 A mutant is CAUGHT when its judge FAILs a band that the unmutated control
 run passes (RULES new_band_only). A mutant that leaves every band as the
@@ -32,8 +32,10 @@ import traceback
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
 from vtrux_models.bms import bms as BMS                    # noqa: E402
+from vtrux_models.charger import charger as CH             # noqa: E402
 from vtrux_models.fidelity import check as CK              # noqa: E402
 from vtrux_models.fidelity.parallel import JOBS, pmap      # noqa: E402
+from vtrux_models.loads import loads as LD                 # noqa: E402
 from vtrux_models.vcu import vcu as VCU                    # noqa: E402
 
 # switched off by a mutant in test_fidelity.py, which must then fail
@@ -47,6 +49,11 @@ def setattrs(obj, **values):
     for k, v in values.items():
         setattr(obj, k, v)
     return lambda: [setattr(obj, k, v) for k, v in old.items()]
+
+
+def both(*undos):
+    """One undo for changes made together."""
+    return lambda: [undo() for undo in undos]
 
 
 def wrap(cls, name, make):
@@ -72,6 +79,25 @@ def _charger_after_30_s(orig):
             self.recommand_charger(t)
     return f
 
+
+def _bus_report_0_1_high(orig):
+    def f(self, ac_i):
+        real, self.current = self.current, self.current + 0.1
+        try:
+            return orig(self, ac_i)
+        finally:
+            self.current = real
+    return f
+
+
+def _bus_half(orig):
+    def f(self, t):
+        soc, chg_max, vmax, ready = orig(self, t)
+        return soc, chg_max / 2.0, vmax, ready
+    return f
+
+
+_DELIVERED, _REPORT, _RULE = CH.delivered_a, CH.mode3_report_a, BMS.bms_chg_max_soc
 
 # (behaviour, name, apply -> undo). The design's list (point 5): B1 no
 # transient / hold 60 s / no return to CHARGER / delay 5 s; B2 no stale SoC
@@ -107,8 +133,37 @@ MUTANTS = [
      lambda: setattrs(VCU, ABOVE_CEILING_SETPOINT_A=0.05)),
     ("AC", "back to CHARGER after 30 s",
      lambda: wrap(VCU.VCU, "_transient_step", _charger_after_30_s)),
+    # FH: the wrong simulations of the charge-interposer's P3a tests
+    # (test_scorer_wiring.py, 2026-10-10), and two more
+    ("FH", "before P3a: delivers its report, 2.4 A draw",
+     lambda: both(setattrs(CH, delivered_a=lambda r: r),
+                  setattrs(LD, hv_draw_a=lambda p12, v: 2.4))),
+    ("FH", "the charger reports what it delivers",
+     lambda: setattrs(CH, mode3_report_a=lambda *a: _DELIVERED(_REPORT(*a)))),
+    ("FH", "HV draw 0.2 A too high", lambda: setattrs(LD, HV_FIXED_A=0.759)),
+    ("FH", "delivers 0.3 A at a 0 A setpoint",
+     lambda: setattrs(CH, delivered_a=lambda r: max(_DELIVERED(r), 0.3))),
+    ("FH", "no HV draw", lambda: setattrs(LD, hv_draw_a=lambda p12, v: 0.0)),
+    ("FH", "the 12 V load draws nothing", lambda: setattrs(LD, P12_GAIN=0.0)),
+    ("FH", "0.1 A more on the bus",
+     lambda: wrap(CH.Charger, "_fast_rest", _bus_report_0_1_high)),
+    # CP: the wrong rules of the charge-interposer's sims_test.py
+    # (2026-10-10), and two more
+    ("CP", "by the highest cell",
+     lambda: wrap(BMS.BMS, "chg_max", lambda o: property(
+         lambda self: BMS.bms_chg_max(self.inputs.vmax)))),
+    ("CP", "6 x (100 - SoC) throughout",
+     lambda: setattrs(BMS, CHGMAX_RAMP_A_PER_PCT=6.0)),
+    ("CP", "0 A from 99.5 %",
+     lambda: setattrs(BMS, bms_chg_max_soc=lambda s: 0.0 if s >= 99.5
+                      else _RULE(s))),
+    ("CP", "a tail of 8 x (100 - SoC)",
+     lambda: setattrs(BMS, CHGMAX_TAIL_A_PER_PCT=8.0)),
+    ("CP", "the step at 98.5 %", lambda: setattrs(BMS, CHGMAX_STEP_SOC=98.5)),
+    ("CP", "half of it on the bus",
+     lambda: wrap(BMS.BMS, "wire_values", _bus_half)),
 ]
-BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC")
+BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP")
 
 
 def judge(beh, ref):
@@ -161,7 +216,7 @@ def run(behs, ref, mutants=None, out=print, jobs=1):
                 bad_ctrl.append(beh)
             continue
         hit, why = (False, err) if v is None else caught(controls[beh], v)
-        out("%-8s %-4s %-30s %s" % ("caught" if hit else "SURVIVED", beh,
+        out("%-8s %-4s %-44s %s" % ("caught" if hit else "SURVIVED", beh,
                                      name, why[:160]))
         if not hit:
             survived.append("%s %s" % (beh, name))

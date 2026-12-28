@@ -65,6 +65,7 @@ difference.
 | There is no precharge. The contactors are closed from the wake. | The model is ready sooner than the truck. |
 | It resets after every handle pull. The truck did in 10 of 11 pulls where the BMS kept sending (spec 7). | A pull with no reset needs `reset_on_pull=False`. |
 | It never stops sending. On the truck the BMS stopped after some pulls. | A silent BMS is not shown. |
+| The permission falls 30 A per % on its ramp. On the parts truck it fell 26.8 A per %, and in the three other charges 30.0 to 30.1. | For the parts truck, up to 14.7 A too high, at 93.7 % SoC where it read 173.75 A. The charger's limit is far below that, so the current does not change. |
 | The first SoC is always 10 % low. The captures show 4.0 to 20.5 %. | Inside the measured range. |
 | `bcm_cell_overvolt` is set above 3.75 V and `bcm_cell_undervolt` below 2.0 V. The truck has never set the first (spec 7). | The real thresholds are not known. |
 | `0x411` is not sent. | A product that reads it sees nothing. |
@@ -80,23 +81,32 @@ difference.
 | The close-out's delays | the long captures and the corpus | `interposer-firmware/termination_ordering_raw.txt`; spec 7 |
 
 **Pins:** `pins.json` pins the B2a and B2b captures and `reference.json` by
-sha256. The permission was fitted on InfluxDB rows. Of its captures, only
-`vtrux_partstruck_charge` is pinned here.
+sha256. The permission was fitted on InfluxDB rows. `pins.json` also pins the
+extract in reverse-it that holds them, and `records.json`, the rows as the
+check below reads them. Of the raw captures, only `vtrux_partstruck_charge` is
+pinned here.
 
 ## Checks against real data
 
-Commit `b906cc73`, 2026-12-28. The run files are in reverse-it (see
+Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
 `../fidelity/README.md`, "Results").
 
 | Check | Result | Run file |
 |---|---|---|
 | `fid-stale-soc` (B2a) | **PASS.** The first SoC lasts 1.09 s, band 0.930 to 1.135. It reads 10.0 % low, band 4.0 to 20.5. The fill values are 1023.5 A and 8.19 V. | `fid-stale-soc.txt` |
 | `fid-bms-reset` (B2b) | **PASS.** Ready drops at 1.55 s, band 1.397 to 1.692. It is back at 2.15 s, band 1.974 to 2.271. | `fid-bms-reset.txt` |
-| Their can-fail | **PASS.** 3 of 3 changes to B2a and 2 of 2 to B2b fail their check. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-charge-permission` (CP) | **PASS.** Against the four charges that reached 100 % SoC: the ramp falls 30.0 A per %, band 26.786 to 30.122. The step is at 98.2 % SoC, band 97.90 to 98.21, and lands on 10.8 A, band 10.0 to 11.25. 3.0 A comes at 99.5 %, band 99.46 to 99.64, and 0 A at 100 %, band 99.95 to 100. The highest cell changes nothing. `0x420` carries the value. | `fid-charge-permission.txt` |
+| Their can-fail | **PASS.** 3 of 3 changes to B2a, 2 of 2 to B2b and 6 of 6 to CP fail their check. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-records` | **PASS.** The rows of the four charges read again from the extract: 0 figures differ from `records.json` | `fid-records.txt` |
 | `fid-reference` | **PASS.** The 5 pinned captures measured again: 0 figures differ from `reference.json` | `fid-reference.txt` |
 
 - The bands are the captures' own range, with 0.1 s (one frame) added on each
   side for the times. The check prints them as provisional. The
   charge-interposer reviewer accepted them as they are on 2026-12-08.
-- **Not checked against real data by a committed check:** the permission's
-  curve and the close-out's delays.
+- CP's bands are the four captures' own range. The check prints them as
+  provisional. The rows are 60 s apart, so the step's place is only known to
+  lie between two of them. Its band is what all four captures allow.
+- CP is not an independent check: the curve was fitted on the same four
+  charges.
+- **Not checked against real data by a committed check:** the close-out's
+  delays.

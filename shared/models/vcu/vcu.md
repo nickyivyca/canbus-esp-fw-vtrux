@@ -83,15 +83,18 @@ The BMS model reads them.
 | The setpoint is a fixed 19 A while charging. The truck's is about 18.1 to 18.75 A at a 52 % pilot, 14.85 to 15.0 A at 49 % and 9.7 A at 26 %. | Too high, most of all on a small EVSE. The charger's own limit is lower, so the current does not change. |
 | Outside B3's hold, the setpoint has a random +/-0.25 A on it. | Its shape is not fitted. |
 | B1 is off by default. The truck made the transient at 14 of 46 starts. Its hold was 63.2 to 71.7 s, and once 116.4 s. | A scenario must ask for B1, and for the longer hold. |
-| During a burst of page 00, the six pages in rotation wait for 1 s. On the truck they keep their rate. | A setpoint change can come up to 1 s late. |
-| Every burst is 20 frames. In the 80 % capture they were 242, 59 and 20 frames. | Fewer frames of page 00 than the truck. |
+| **The length of a burst.** The six pages in rotation stop during a burst of page 00, in the model and on the truck. The model's burst is 20 frames. At a new command with the flow bit on, the truck's was 55 to 64 frames in all but two cases, which were 33 and 103. | The setpoint page is away for about 1 s. On the truck it was away for 2.9 to 3.5 s at a burst of 55 to 64 frames, and for 6.0 to 6.4 s where a start-up transient followed the CHARGER. |
+| After a burst, the truck's rotation starts again at page 01. The model's goes on from the page where it stopped. | The first setpoint after a burst can come up to 0.25 s late. |
+| At a stop, the truck sends the flow drop in 1 frame, and STAND_BY in 1, 5 or 15. At three handle pulls out of the hold it sent Low Power again just before the flow drop, for 14 or 18 frames. The model's bursts are 20 frames, and STAND_BY cuts the flow drop's short. | More frames of page 00 than the truck. |
 | Pages 03.00, 03.01 and 03.05 are not sent. | A product that reads them sees nothing. |
 
 Sources: the end of a full charge and the setpoints are the tester's findings
 of 2026-10-20 (`interposer-firmware/vcu_taper_findings_20261020.md`, 17 real
 charges; `charger_model_proposal_20261020.md`). The user ruled on 2026-10-21
 that the simulator takes the new charger model after the port, and that the
-taper is settled then. The bursts and the start-up transients are spec 7's.
+taper is settled then. The start-up transients are spec 7's. The bursts were
+measured on 2026-12-28 in the eleven pinned captures
+(`interposer-firmware/page00_burst_cadence.txt`).
 The 83 % start is spec 7's and
 `interposer-firmware/above_ceiling_start_timeline.txt`.
 

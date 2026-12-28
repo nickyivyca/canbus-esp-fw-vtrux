@@ -1,0 +1,9 @@
+{
+ "records": {
+  "sha256": "10d575ea393edda33c21b9b0d7dd4905a1fbfa605fa1cd6d30579c3c36506d07",
+  "sources": {
+   "projects/vtrux/notes/artifacts/hold_load_fit_windows.json": "d0d429470933bcfd64d36af8fc0b32789fc2af91f938e64f0a275833051669d1",
+   "projects/vtrux/notes/artifacts/interposer-review-2026-09-22/vcu_hold_character.txt": "dcd499450b3a9ee358df851e575329954f4c16118b17eda1599a59a6e3036478"
+  }
+ }
+}

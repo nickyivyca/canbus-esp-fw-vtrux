@@ -1,0 +1,236 @@
+"""The truck's figures at the top of a charge, which the checks FH and CP read.
+
+They come from extracts of the truck's logged data (InfluxDB) that are in
+reverse-it, not from raw captures, so they are apart from reference.py's:
+
+  loads/records.json   FH: the settled part of each full-charge hold: the
+                       setpoint, the 12 V load, the pack voltage and the pack
+                       current's 10th and 90th percentile
+  bms/records.json     CP: bcm_chg_max against the SoC in each of the four
+                       charges that reached 100 % SoC
+
+<model>/pins.json holds, under "records", the sha256 of the model's
+records.json and of each extract it is made from. An extract that is missing
+or is not its pin is refused.
+
+The holds' figures are made as reverse-it's p3a_calibration.py made them for
+the fit (phases holds and fit3, 2026-10-10): the 60 s windows from SETTLE_S
+after the Low Power on, with chg_max at 0 A, less than 5 A and a SoC of 99.5 %
+or more; and the median of the 5-minute rows' median setpoint from SETTLE_S on.
+
+    python3.13 -B records.py --check     # make them again, compare (fid-records)
+    python3.13 -B records.py --write     # make them, write both files
+
+Exit 0 the same (or written), 1 a figure differs, 2 refused.
+"""
+
+import argparse
+import calendar
+import json
+import os
+import re
+import statistics
+import sys
+import time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
+from vtrux_models.fidelity import reference as REF          # noqa: E402
+
+ARTIFACTS = "projects/vtrux/notes/artifacts/"
+WINDOWS = ARTIFACTS + "hold_load_fit_windows.json"
+SETPOINTS = ARTIFACTS + "interposer-review-2026-09-22/vcu_hold_character.txt"
+TOPS = ARTIFACTS + "partstruck_top_of_charge_p2.txt"
+SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS,)}
+BEHAVIOUR = {"loads": "FH", "bms": "CP"}
+
+SETTLE_S = 20 * 60
+# switched off by a mutant in test_fidelity.py, which must then fail
+RULES = {"source_pin": True, "settled": True, "precharge": True}
+
+
+def path_of(model):
+    return os.path.join(REF.MODELS_DIR, model, "records.json")
+
+
+def read_sources(model, root, pins):
+    """{source: its text}, each file's bytes checked against its pin."""
+    out = {}
+    for rel in SOURCES[model]:
+        p = os.path.join(root, *rel.split("/"))
+        if not os.path.isfile(p):
+            raise REF.Refused("%s is missing" % rel)
+        if RULES["source_pin"] and REF.sha256_file(p) != pins.get(rel):
+            raise REF.Refused("%s is not its pin (%s/pins.json)" % (rel, model))
+        with open(p, encoding="utf-8") as f:
+            out[rel] = f.read()
+    return out
+
+
+# --------------------------------------------------------------------------
+# FH: the settled holds
+# --------------------------------------------------------------------------
+
+def quantile(xs, f):
+    """The value at rank f, by the nearest rank, as p3a_calibration.py."""
+    xs = sorted(xs)
+    return xs[min(len(xs) - 1, max(0, int(round(f * (len(xs) - 1)))))]
+
+
+def hold_rows(text):
+    """vcu_hold_character.txt -> {capture: (Low Power's epoch s, [(minute,
+    median setpoint)])}."""
+    out, name = {}, None
+    for line in text.splitlines():
+        m = re.match(r"== (\S+)", line)
+        if m:
+            name = m.group(1)
+            out[name] = [None, []]
+            continue
+        m = re.match(r"\s+LOW POWER stretch from (\S+ \S+) UTC", line)
+        if m and name:
+            out[name][0] = calendar.timegm(
+                time.strptime(m.group(1), "%Y-%m-%d %H:%M:%S"))
+        m = re.match(r"\s+(\d+) \|\s+([\d.]+)/", line)
+        if m and name:
+            out[name][1].append((int(m.group(1)), float(m.group(2))))
+    return out
+
+
+def settled_holds(windows, setpoints):
+    """-> {capture: the settled hold's figures}, and the captures with no
+    settled part."""
+    settle = SETTLE_S if RULES["settled"] else 0
+    holds, without = {}, []
+    for name, (t0, rows) in sorted(hold_rows(setpoints).items()):
+        w = [x for x in windows.get(name, [])
+             if t0 is not None and x["t"] >= t0 + settle
+             and x.get("chgmax") == 0 and x["idc"] < 5 and x["soc"] >= 99.5]
+        sps = [a for minute, a in rows if minute * 60 >= settle]
+        if not w or not sps:
+            without.append(name)
+            continue
+        ib = [x["ibat"] for x in w]
+        holds[name] = {
+            "windows": len(w),
+            "setpoint_a": round(statistics.median(sps), 2),
+            "p12_w": round(statistics.median(x["p12"] for x in w)),
+            "pack_v": round(statistics.median(x["vdc"] for x in w), 1),
+            "ibat_p10_a": round(quantile(ib, 0.1), 3),
+            "ibat_p90_a": round(quantile(ib, 0.9), 3)}
+    return holds, without
+
+
+# --------------------------------------------------------------------------
+# CP: the four tops of charge
+# --------------------------------------------------------------------------
+
+def tops_of_charge(text):
+    """partstruck_top_of_charge_p2.txt -> {capture: {"rows": [[SoC %,
+    chg_max A]] a minute apart to the first 3.0 A, "soc_at_3a", "soc_at_0a"}}.
+    The rows from before the contactors closed read 0 A and are left out."""
+    out, one = {}, None
+    for line in text.splitlines():
+        m = re.match(r"(\S+)\s+\(\d+ s stored\)", line)
+        if m:
+            one = out[m.group(1)] = {"rows": []}
+            continue
+        m = re.search(r"chgmax=\s*([\d.]+) soc=\s*([\d.]+)", line)
+        if not m or one is None:
+            continue
+        amps, soc = float(m.group(1)), float(m.group(2))
+        tag = line.split()[0]
+        if tag == "<=3.0":
+            one["soc_at_3a"] = soc
+        elif tag == "=0":
+            one["soc_at_0a"] = soc
+        elif tag == "t=" and (amps > 0 or not RULES["precharge"]):
+            one["rows"].append([soc, amps])
+    return out
+
+
+# --------------------------------------------------------------------------
+
+def make(model, texts):
+    """The model's records.json, from its sources' text."""
+    if model == "loads":
+        holds, without = settled_holds(json.loads(texts[WINDOWS]),
+                                       texts[SETPOINTS])
+        body = {"settle_s": SETTLE_S, "holds": holds, "not_settled": without}
+    else:
+        body = {"tops": tops_of_charge(texts[TOPS])}
+    return {"what": "the truck's figures for the %s check "
+                    "(vtrux_models.fidelity.records)" % BEHAVIOUR[model],
+            "summary": {BEHAVIOUR[model]: body}}
+
+
+def check_json(model, path=None):
+    """The committed records.json against its pin -> problems."""
+    path = path or path_of(model)
+    want = REF.load_pins(model).get("records", {}).get("sha256")
+    if not os.path.isfile(path):
+        return ["%s is missing" % path]
+    got = REF.sha256_file(path)
+    if got != want:
+        return ["%s's records.json sha256 %s, pinned %s (%s/pins.json)"
+                % (model, got[:16], (want or "-")[:16], model)]
+    return []
+
+
+def load():
+    """Both files' figures by behaviour, each checked against its pin first
+    -> ({behaviour: figures}, problems)."""
+    out, probs = {}, []
+    for model in SOURCES:
+        p = check_json(model)
+        probs += p
+        if not p:
+            with open(path_of(model), encoding="utf-8") as f:
+                out.update(json.load(f)["summary"])
+    return out, probs
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    act = ap.add_mutually_exclusive_group(required=True)
+    act.add_argument("--check", action="store_true",
+                     help="make them again and compare with every records.json")
+    act.add_argument("--write", action="store_true",
+                     help="make them and write every records.json")
+    a = ap.parse_args()
+    root = os.environ.get("REVERSE_IT_DIR", "").strip()
+    bad = 0
+    try:
+        if not root:
+            raise REF.Refused("REVERSE_IT_DIR is not set")
+        for model in SOURCES:
+            pins = REF.load_pins(model).get("records", {}).get("sources", {})
+            new = json.loads(REF.dumps(make(model, read_sources(model, root,
+                                                                pins))))
+            if a.write:
+                with open(path_of(model), "w", encoding="utf-8",
+                          newline="\n") as f:
+                    f.write(REF.dumps(new))
+                print("wrote %s (sha256 %s); pin it in %s/pins.json"
+                      % (path_of(model), REF.sha256_file(path_of(model)), model))
+                continue
+            d = check_json(model)
+            if not d:
+                with open(path_of(model), encoding="utf-8") as f:
+                    d = REF.diff(json.load(f), new)
+            print("%s  %s: %d source(s), %d figure(s) differ"
+                  % ("FAIL" if d else "ok  ", model, len(SOURCES[model]), len(d)))
+            for x in d[:40]:
+                print("        " + x)
+            bad += len(d)
+    except REF.Refused as e:
+        print("REFUSED -- %s" % e)
+        return 2
+    if a.check:
+        print("RESULT: fid-records %s: %d figure(s) differ from the pinned "
+              "records" % ("FAIL" if bad else "PASS", bad))
+    return 1 if bad else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
