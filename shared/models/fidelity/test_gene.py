@@ -21,7 +21,7 @@ TRUCK_GAP_S = 0.00397           # held here, apart from the model's figure
 
 
 def cmd(torque, counter, b0=0x0B):
-    return bytes((b0,)) + GC.le16(torque) + GC.le16(-1) + bytes((counter & 15,))
+    return bytes((b0,)) + GC.le16(torque) + GC.speed(0) + bytes((counter & 15,))
 
 
 def sent(model, clock, steps):
@@ -409,7 +409,7 @@ MUTANTS = [
     ("a burst after a late pass", _attr(GenCommand, "due", _burst), "t_no_burst"),
     ("next_due without the command", _attr(VCM, "next_due", lambda self: self._slots.next_t), "t_next_due"),
     ("0x644 without the crank state", _attr(GC, "STAGES", {k: v[:2] + (0xF0,) for k, v in GC.STAGES.items()}), "t_status"),
-    ("0x644 without the wait after a failure", _attr(GC, "STAGES", dict(GC.STAGES, held=(0x0B, 99, 0xF0))), "t_status"),
+    ("0x644 without the wait after a failure", _attr(GC, "STAGES", dict(GC.STAGES, held=(0x0B, 100, 0xF0))), "t_status"),
     ("a VCM fault", _attr(GC, "NO_FAULT", 0xCA), "t_status"),
     ("the latch against the last frame taken", _attr(Gene, "on_frame", _old_latch), "t_latch"),
     ("per_frame acts at the tick only", _attr(G.Gene, "_lag", _lag_at_tick), "t_receivers"),

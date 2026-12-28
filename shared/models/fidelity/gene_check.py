@@ -18,6 +18,8 @@
 
   C6 speed     the scale and the zero of 0x054, against the shaft's position
                and the ECM's speed (gene_speed.py)
+  C7 zero      the zero of the VCM's speed reference, 0x051 B3-B4, from the
+               values that the VCM sets (gene_speed.py)
 
     python3.13 -B shared/models/fidelity/gene_check.py [--can-fail] [--write]
 
@@ -26,7 +28,7 @@ models yet. So C1 to C4 and C8 judge nothing: they print the model's figure besi
 the captures' range, IN RANGE or OUTSIDE, or its difference from the truck's.
 The findings are about the truck, not about a model: C5's two, C3's, that the
 VCM asks no more after 101 failed starts, C6's, that 0x054 reads 0x7FFF when
-the shaft is still, and C8's, that 0x5A0 B5 counts the failed starts. They HOLD
+the shaft is still, C7's, that the reference has the same zero, and C8's, that 0x5A0 B5 counts the failed starts. They HOLD
 or do NOT HOLD.
 
 --can-fail: a mutant is caught when one of its figures is further from the
@@ -52,6 +54,7 @@ Torque is in counts, with 0x8000 as 0 (DBC: vtrux-powertrain-experimental for
 """
 
 import argparse
+import collections
 import hashlib
 import json
 import math
@@ -352,13 +355,13 @@ PEAKS = 40                              # and the two peaks differ by less
 
 
 def ref_of(d):
-    return (d[3] | d[4] << 8) - 32768
+    return (d[3] | d[4] << 8) - SP.ZERO
 
 
 def request_shape(vcm, status, a):
     """The start request that begins at `a`, from the VCM's own 0x051 and its
     0x644, on the truck or in the model; None when it has not all five stages.
-    The request ends well ("caught") when the speed reference goes to 999."""
+    The request ends well ("caught") when the speed reference goes to 1000."""
     w = [(t - a, d) for t, d in win(vcm, a, a + 11)]
     # a missed VCM frame leaves our answer to it in the list, alone
     w = [x for i, x in enumerate(w) if not 0 < i < len(w) - 1
@@ -381,7 +384,7 @@ def request_shape(vcm, status, a):
         f[n + "_counts"], f[n + "_s"] = v[i], lv[i + 1][0] - lv[i][0]
     f["torque_ends_s"], f["highest_counts"] = end, max(lv[1][2], lv[3][2])
     refs = [r for t, d in w if end < t < end + 0.1 for r in (ref_of(d),)]
-    f["caught"] = 999 in refs
+    f["caught"] = 1000 in refs
     seq = []
     for t, d in w:
         if t < end + 0.1 and ref_of(d) not in seq[-1:]:
@@ -535,6 +538,7 @@ def analyse(name, cap, places):
     tag = tag_answers(r[0x051])
     if "C3" in cap["for"]:
         out["c3"], out["c3_left_out"] = c3_requests(r, tag)
+        out["c7"] = SP.held_references([x[:2] for x in tag if not x[2]])
         out["give_up"] = give_up(r, tag)
         x = [t for t, _ in r[0x5A0]]
         out["x5a0_gap_ms"] = st.median(b - a for a, b in zip(x, x[1:])) * 1e3
@@ -724,6 +728,10 @@ C2_KEYS = ("stage1_t50_ms", "stage1_t90_ms", "crank_t50_ms", "crank_t90_ms", "pe
 OUTCOMES = ("blocked", "failed", "caught")
 
 
+def all_held(res):
+    return sum((r["c7"] for r in res if "c7" in r), collections.Counter())
+
+
 def measured(res):
     """What reference.json holds, for gene/ and for vcm/."""
     c1 = [c for r in res for c in r.get("c1", ())]
@@ -749,6 +757,7 @@ def measured(res):
     vcm = {"C3": {k: dict({f: rng([t[f] for w, t, _m, _x in c3 if w == k]) for f in FIGURES},
                           requests=sum(w == k for w, *_ in c3)) for k in OUTCOMES},
            "C3 give-up": gave,
+           "C7": SP.reference_figures(all_held(res)),
            "C8": dict({k: count_figures([t["x5a0"] for w, t, _m, _x in c3 if w == k])
                        for k in OUTCOMES},
                       x5a0_gap_ms=rng([r.get("x5a0_gap_ms") for r in res]),
@@ -1038,6 +1047,7 @@ def main(argv=None):
     c6 = [r for r in res if "c6" in r]
     holds = SP.report([r["c6"] for r in c6], {m: [r["c6_mutants"][m] for r in c6]
                                               for m in SP.MUTANTS}, rep) and holds
+    holds = SP.report_reference(ref["vcm"]["C7"], all_held(res), rep) and holds
     ok = holds and not differs and not rep.missed
     print("\nRESULT: gene and VCM command checks: figures %s, findings %s%s" % (
         "differ" if differs else "as pinned", "hold" if holds else "DO NOT HOLD",

@@ -224,6 +224,28 @@
   }
  },
  "C3 left out": 0,
+ "C7": {
+  "best_zero": "0x7FFF",
+  "different_values": 129,
+  "holds": 1004,
+  "raw_with_b0_off": [
+   "0x7FFF",
+   "0x8063"
+  ],
+  "set_values_rpm": [
+   100,
+   600,
+   800,
+   1000,
+   1200,
+   1500,
+   2100,
+   2400,
+   2900
+  ],
+  "share_at_best": 0.8426,
+  "share_at_next_best": 0.004
+ },
  "C8": {
   "blocked": {
    "count_up_by": [
