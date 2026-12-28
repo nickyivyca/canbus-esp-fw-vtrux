@@ -17,6 +17,10 @@ spec 12.4 row's host half (its header). Since 2026-12-13 also force_test as the 
 build (force.txt, host_env.FORCE_BUILD_ARGS) and without the switch (force_plain.txt):
 spec 6.5 force-inhibit, its spec 12.4 row's host half (its header). Since 2026-12-13
 also boot_sha_test (boot_sha.txt): spec 11's boot_sha256 null rule (user, Q85; its header).
+Since 2026-12-28 also gaps_sched_test (gaps_sched.txt, gi_sched.c on the implementor's
+fake_buf.c, now in the identity's md5 list) and gaps_test (gaps.txt, host_env.GAPS_BUILD_ARGS):
+spec 12.4's row "The shortest truck gaps" (user, Q111d and Q114; their headers). Their REPORT
+lines, the row's unrealistic cases, are recorded in those files and not judged.
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437]                       (on madhouse-debian: the run that counts)
@@ -54,7 +58,8 @@ BUILT = [MAIN + "/gen_inhibit.c", MAIN + "/gen_inhibit_core.c", MAIN + "/gi_sche
          MAIN + "/gi_diag_table.c", "test/diag_host/misfit_wrap.c",   # stage (b) batch 2
          "test/gen_inhibit_shim/shim_harness.c", "test/gen_inhibit_shim/fake_can.c",
          "test/gen_inhibit_shim/fake_port.c",
-         "test/gen_inhibit_shim/deliver_at_count.c"]              # probe_test, 2026-11-23
+         "test/gen_inhibit_shim/deliver_at_count.c",              # probe_test, 2026-11-23
+         "test/gen_inhibit_sched/fake_buf.c"]                     # gaps_sched_test, 2026-12-28
 # Since port step 1b (2026-10-31) main/can.c is gone: build.sh compiles the shared CAN
 # port and twai_port's host fake from the pinned shared checkout (WICANDIR/.., found by
 # the implementor's wican_ref.py), relative to its shared/ folder.
@@ -164,7 +169,8 @@ def main():
 
     ident = {"head": git("rev-parse", "HEAD"), "main_tree": main_tree("HEAD"),
              "base": a.base, "base_main_tree": main_tree(a.base),
-             "modified": git("status", "--porcelain", "--", MAIN, "test/gen_inhibit_shim"),
+             "modified": git("status", "--porcelain", "--", MAIN, "test/gen_inhibit_shim",
+                             "test/gen_inhibit_sched"),
              "spec_shim_modified": git("status", "--porcelain", "--", "test/gen_inhibit_spec_shim"),
              "md5": {f: hashlib.md5(open(os.path.join(REPO, f), "rb").read()).hexdigest() for f in BUILT},
              "started": time.strftime("%Y-%m-%dT%H:%M:%S")}
@@ -337,6 +343,41 @@ def main():
         if not fores:
             fails.append("no RESULT line from %s's %s build: the build or the run failed" % (test[:-2], label))
         res += fores
+
+    # Since 2026-12-28 (spec 12.4 "The shortest truck gaps"; user, Q111d and Q114): the
+    # scheduler's half, gaps_sched_test.c on the implementor's fake_buf.c (not edited), one
+    # process, into gaps_sched.txt; and the worker's half, gaps_test.c built with
+    # GAPS_BUILD_ARGS, one run per process, into gaps.txt. Their REPORT lines (the
+    # unrealistic cases, which have no pass condition) stay in those files, not judged.
+    work = host_env.scratch_dir("spec_shim_run")
+    gs = host_env.build_path(os.path.join(work, "gaps_sched"), a.local)
+    rc, out = build('cd "%s" && gcc -std=c11 -O1 -g -Wall -Wextra -I. -I../gen_inhibit_sched '
+                    '-I../../firmware/main -o "%s" gaps_sched_test.c ../gen_inhibit_sched/fake_buf.c '
+                    '../../firmware/main/gi_sched.c 2>&1 | grep -ci error; timeout 600 "%s"; '
+                    'echo "=== rc $?"; rm -f "%s"' % (here, gs, gs, gs))
+    try:
+        os.rmdir(work)
+    except OSError:
+        pass
+    open(os.path.join(a.out, "gaps_sched.txt"), "w", encoding="utf-8", newline="\n").write(out)
+    gres = [l.split(" ", 4) for l in out.splitlines() if l.startswith("RESULT ")]
+    if not gres:
+        fails.append("no RESULT line from gaps_sched_test: the build or the run failed")
+    res += gres
+    work = host_env.scratch_dir("spec_shim_run")
+    ga = host_env.build_path(os.path.join(work, "gaps_test"), a.local)
+    rc, out = build('cd "%s" && NN_TEST=gaps_test.c bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
+                    'do echo "=== $c"; timeout 600 "%s" $c; echo "=== rc $?"; done; rm -f "%s"'
+                    % (here, ga, host_env.GAPS_BUILD_ARGS, ga, ga, ga))
+    try:
+        os.rmdir(work)
+    except OSError:
+        pass
+    open(os.path.join(a.out, "gaps.txt"), "w", encoding="utf-8", newline="\n").write(out)
+    gres = [l.split(" ", 4) for l in out.splitlines() if l.startswith("RESULT ")]
+    if not gres:
+        fails.append("no RESULT line from gaps_test: the build or the run failed")
+    res += gres
     bad =[r for r in res if len(r) < 4 or r[3] != "PASS"]
     if bad:
         fails.append("%d RESULT line(s) not PASS" % len(bad))
@@ -346,7 +387,8 @@ def main():
                "with 'the page names the binary', spec 7 trip 7 / spec 11 (probe_test), and the fix batch's F5, F3 and "
                "F4 rows (fixbatch_test), and trip 6's error events and ctr_bad (trip6ev_test), and spec 11's decide "
                "histogram (decide_test), and spec 6.5 force-inhibit (force_test), and spec 11's boot_sha256 null rule (boot_sha_test), "
-               "and spec 6.6 the failed-start count (failcount_test), and spec 6.7 the hold (hold_test), run %s"
+               "and spec 6.6 the failed-start count (failcount_test), and spec 6.7 the hold (hold_test), "
+               "and the shortest truck gaps (gaps_sched_test, gaps_test), run %s"
                % ident["started"],
                "head %s; main/ tree %s; %s's %s; main_is_base %s; modified: %s" % (
                    ident["head"][:12], ident["main_tree"][:12], a.base, ident["base_main_tree"][:12],

@@ -35,6 +35,11 @@ DECIDE_BUILD_ARGS = "-Wl,--wrap=esp_timer_get_time"
 # implementor's answer, 2026-12-13). The same file built without it has one case,
 # fi_absent. One string, so run_spec_shim.py and product_mutants.py build it the same way.
 FORCE_BUILD_ARGS = "-DGI_FORCE_INHIBIT=1"
+# gaps_test.c's extra build.sh argument (2026-12-28, spec 12.4 "The shortest truck gaps"):
+# the wraps of gi_on_frame() and esp_timer_get_time() through which a run holds the decide
+# time and adds the preemption after it (its header, "THE DECIDE TIME, HELD"). One string,
+# so run_spec_shim.py builds it the same way everywhere.
+GAPS_BUILD_ARGS = "-Wl,--wrap=gi_on_frame,--wrap=esp_timer_get_time"
 
 
 def _gi_paths():
