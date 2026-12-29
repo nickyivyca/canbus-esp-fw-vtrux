@@ -1,7 +1,7 @@
 {
  "_comment": "sha256 pins of the bench harness's SeaDrive inputs (toolkit item 9), keyed by path relative to REVERSE_IT_DIR; a key ending / is a folder digest (gi_paths.tree_digest) over every file but its exclude list. Written by the gen-inhibit tester's tooling_move/move_pins.py, 2026-10-22.",
  "files": {
-  "projects/vtrux/epri-pt-bus.dbc": "74551639ec05bd37a9a8645a8e4c9e88aff06f8eaddc99678c6a31a40d69fe80",
+  "projects/vtrux/epri-pt-bus.dbc": "938c2b5f82322e605d4a9663af4ae3c584904188b49e81c78c5abc0acffe4efb",
   "projects/vtrux/logs/generator-on-then-off.log": "133e64f753186ac3621e0382517234b7d3e1eb2738d4cff28bab7665cef4878a",
   "projects/vtrux/logs/vtrux_20260719_190019_T4.log": "6da3f3a3d35bfdbb479818f866e09433c066a30f520d8d640c21224eea04bd1a",
   "projects/vtrux/logs/vtruxdrivetrainoverheattest.log": "cab32dec6c90b865efe770766264926f4bcb2f984ca804e6094d652e084548ae",

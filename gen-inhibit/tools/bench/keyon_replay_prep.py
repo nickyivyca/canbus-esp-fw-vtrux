@@ -10,8 +10,8 @@ cut_replay_window.py (one bus, canutils, extended ids kept), then CHECKS the cut
      discriminators agreeing, or the cut is refused;
   2. the cut's first frame is the edge: a 0x592 whose IgnitionKeyState reads 1
      (cantools, epri-pt-bus.dbc), and the source's previous 0x592 on that channel read 0;
-  3. the engine request (gen_torque_cmd != 0 or gen_rpm_ref >= 0, cantools) falls at the
-     sweep's figure from the edge, to within 5 ms.
+  3. the engine request (gen_torque_cmd != 0, or gen_rpm_ref raw 0x8000 or more, cantools;
+     vcm_ask.py) falls at the sweep's figure from the edge, to within 5 ms.
 
 Times are offsets from the source's first frame in FILE order, as cut_replay_window
 computes them, so the edge is found on the same scale the cut uses.
@@ -28,8 +28,17 @@ import subprocess
 import sys
 
 import gi_paths  # SeaDrive paths (goal-20 move, 2026-10-22)
-gi_paths.use_canre()
+import vcm_ask
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def first_request(frames, pt):
+    """The time of the first 0x051 in [(t, id, data)] that asks for the engine, or None."""
+    for t, i, data in frames:
+        if i == 0x051 and (vcm_ask.asks_by_speed(vcm_ask.rpm_ref_raw(pt, data))
+                           or pt.decode_message(0x051, bytes(data), decode_choices=False)["gen_torque_cmd"] != 0):
+            return t
+    return None
 
 
 def main():
@@ -40,6 +49,7 @@ def main():
     ap.add_argument("--seconds", type=float, default=70.0)
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    gi_paths.use_canre()
     import cantools
     from canre.parsers import parse_file
     epri = cantools.database.load_file(gi_paths.vehicle_dbc("epri-pt-bus.dbc"), strict=False)
@@ -77,13 +87,7 @@ def main():
     m0 = msgs[0]
     key0 = (int(epri.decode_message(0x592, bytes(m0.data), decode_choices=False)["IgnitionKeyState"])
             if m0.arbitration_id == 0x592 else None)
-    req = None
-    for m in msgs:
-        if m.arbitration_id == 0x051:
-            d = pt.decode_message(0x051, bytes(m.data), decode_choices=False)
-            if d["gen_rpm_ref"] >= 0 or d["gen_torque_cmd"] != 0:
-                req = m.timestamp - m0.timestamp
-                break
+    req = first_request(((m.timestamp - m0.timestamp, m.arbitration_id, m.data) for m in msgs), pt)
     mono = all(y.timestamp >= x.timestamp for x, y in zip(msgs, msgs[1:]))
     checks = [("cut channel = the sweep's PT channel %d" % a.channel, ok_ch),
               ("first frame is the edge: 0x592 with the key on", m0.arbitration_id == 0x592 and key0 == 1),
