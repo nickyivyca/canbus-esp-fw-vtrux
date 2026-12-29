@@ -206,9 +206,9 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 
 ## Checks against real data
 
-`../fidelity/engine_check.py`, at commit `COMMIT`, 2026-12-29: every check passes,
+`../fidelity/engine_check.py`, at commit `050587fb`, 2026-12-29: every check passes,
 and its can-fail caught 20 of 20. The run file is `engine.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_COMMIT/`.
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_050587fb/`.
 
 The limits are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136; E8's a
 first limit, Q149). They are in reverse-it's
@@ -217,8 +217,8 @@ first limit, Q149). They are in reverse-it's
 
 | Check | Limit | Check half | Fit half |
 |---|---|---|---|
-| **E2** torque, fuel on, steady reading of 7 counts or more | 90 % within 25 Nm | 97.4 % of 46649 | 93.8 % |
-| E2, on half of the cylinders | the same | 97.9 % of 1704 | |
+| **E2** torque, fuel on, steady reading of 7 counts or more | 90 % within 25 Nm | 97.3 % of 46649 | 93.6 % |
+| E2, on half of the cylinders | the same | 97.8 % of 1704 | |
 | **E3** torque, reading 0 to 6 counts, fuel on | 90 % within 10 Nm | 95.0 % of 64046 | 94.2 % |
 | **E4** torque, backdriven, fuel off | 90 % within 6 Nm | 100 % of 421 | 100 % |
 | E4, on half of the cylinders | the same | 100 % of 94 | |
@@ -276,8 +276,8 @@ first limit, Q149). They are in reverse-it's
 
 ### The generator set: the engine with the VCM and the inverter
 
-`../fidelity/genset_check.py`, at commit `COMMIT`, 2026-12-29 (run file `genset.txt` in
-reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_COMMIT/`). Its
+`../fidelity/genset_check.py`, at commit `050587fb`, 2026-12-29 (run file `genset.txt` in
+reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_050587fb/`). Its
 can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 (`../vcm/vcm.md`).
 

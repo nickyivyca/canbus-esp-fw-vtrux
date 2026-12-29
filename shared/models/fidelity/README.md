@@ -108,6 +108,13 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `050587fb`, 2026-12-29, on madhouse-debian:** in `engine/` the torque falls slowly as
+the throttle shuts, and the governor rests in the run-down after it. `engine_check.py` has a new
+check, E9, for both. Every check of `run_checks.py` ran, 32 of 32, and each exits 0. The results of
+`engine_check.py` and of G3, G5 and G6 are in `../engine/engine.md`. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_050587fb/`.
+Later commits of the branch changed only `.md` files.
+
 **Commit `844eb75e`, 2026-12-29, on madhouse-debian:** the generator set's provisional
 limits, and `genset_check.py`'s `find_pushes`, which finds the old script's pushes without
 running them. Every check of `run_checks.py` ran, 32 of 32, and each exits 0. Every figure of
