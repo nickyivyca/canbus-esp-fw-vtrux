@@ -1,9 +1,9 @@
-"""The truck's figures that the checks FH, CP, HV, WK, CD, ER, EC, DP, CE and PK
-read: the top of a charge, the end of a session, when the BMS calls a charge done,
-and what the VCM, the charger and the cells did at the events of a charge.
+"""The truck's figures that the checks FH, CP, HV, WK, CD, BP, ER, EC, DP, CE and PK
+read: the top of a charge, the end of a session, when the BMS calls a charge done, how
+often it sends, and what the VCM, the charger and the cells did at the events of a charge.
 
 They come from extracts of the truck's logged data that are in reverse-it (made
-from InfluxDB; those of WK, CD, ER, EC, DP, CE and PK from the log archive), so
+from InfluxDB; those of WK, CD, BP, ER, EC, DP, CE and PK from the log archive), so
 they are apart from reference.py's:
 
   loads/records.json   FH: the settled part of each full-charge hold: the
@@ -18,6 +18,7 @@ they are apart from reference.py's:
                        endings, and when the BMS was silent
                        CD: the pack current around the BMS's charge-done flag,
                        in every stretch of a charge with little current
+                       BP: events.bms_figures() of every pinned charge
   vcm/charge_records.json  VCM: events.vcm_figures() of every pinned charge (ER
                        and EC)
   charger/records.json CHG: events.charger_figures() of them (DP and CE)
@@ -59,9 +60,10 @@ TOPS = ARTIFACTS + "partstruck_top_of_charge_p2.txt"
 ENDINGS = ARTIFACTS + "interposer-review-2026-09-22/handle_pull_sequence.txt"
 WAKES = ARTIFACTS + "interposer-firmware/bms_wake_records.json"
 DONE = ARTIFACTS + "interposer-firmware/chg_done_records.json"
+TIMING = ARTIFACTS + "interposer-firmware/bms_frame_records.json"
 EVENTS = ARTIFACTS + "interposer-firmware/charge_events_records.json"
 CELLS = ARTIFACTS + "interposer-firmware/hold_cells_records.json"
-SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES, DONE),
+SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES, DONE, TIMING),
            "vcm/charge": (EVENTS,), "charger": (EVENTS,), "pack": (CELLS,)}
 
 SETTLE_S = 20 * 60
@@ -342,7 +344,9 @@ def make(model, texts):
         body = {"CP": {"tops": tops_of_charge(texts[TOPS])},
                 "HV": {"endings_s": session_endings(texts[ENDINGS])},
                 "WK": wake_endings(json.loads(texts[WAKES])),
-                "CD": charge_done(json.loads(texts[DONE]))}
+                "CD": charge_done(json.loads(texts[DONE])),
+                "BP": dict(EV.bms_figures(json.loads(texts[TIMING])),
+                           captures=len(json.loads(texts[TIMING])))}
     return {"what": "the truck's figures for the %s check%s "
                     "(vtrux_models.fidelity.records)"
                     % (" and ".join(sorted(body)), "s" if len(body) > 1 else ""),

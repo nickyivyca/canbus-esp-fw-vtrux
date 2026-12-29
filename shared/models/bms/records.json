@@ -1,5 +1,54 @@
 {
  "summary": {
+  "BP": {
+   "age_ms": [
+    0.0,
+    12.0,
+    25.0,
+    37.1,
+    51.9
+   ],
+   "captures": 49,
+   "drift_ms_per_s": [
+    0.683,
+    0.85,
+    1.05
+   ],
+   "page_ms": [
+    300.0,
+    300.07,
+    300.095
+   ],
+   "period_ms": {
+    "410": [
+     50.05,
+     50.055,
+     50.065
+    ],
+    "411": [
+     50.05,
+     50.055,
+     50.065
+    ],
+    "420": [
+     100.1,
+     100.115,
+     100.145
+    ],
+    "430": [
+     50.05,
+     50.055,
+     50.065
+    ],
+    "440": [
+     50.05,
+     50.055,
+     50.065
+    ]
+   },
+   "with_age": 41,
+   "with_period": 48
+  },
   "CD": {
    "captures": 49,
    "falls_s": [
@@ -818,5 +867,5 @@
    }
   }
  },
- "what": "the truck's figures for the CD and CP and HV and WK checks (vtrux_models.fidelity.records)"
+ "what": "the truck's figures for the BP and CD and CP and HV and WK checks (vtrux_models.fidelity.records)"
 }

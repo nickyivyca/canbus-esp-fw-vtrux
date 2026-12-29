@@ -224,9 +224,13 @@ CHG_REF = {"starts": [3, 3], "start_dip": [[0.4, 1.2], [0.4, 1.2], [0.4, 2.4]],
            "last": {"11": {"15": 1, "33": 1}, "3": {"15": 2}},
            "zero_s": {"in": [0.2, 1.1], "out": [0.3, 1.3], "late": [15.7]},
            "minute_s": [60.0, 60.0]}
+BMS_REF = {"period_ms": {"410": [50.0, 50.05, 50.1], "420": [100.0, 100.1, 100.2]},
+           "age_ms": [0.0, 12.0, 25.0, 38.0, 52.0], "page_ms": [299.9, 300.0, 300.1],
+           "drift_ms_per_s": [0.7, 0.8, 1.0],
+           "with_period": 3, "with_age": 2}
 HOLDS = {"h": {"vmax0": 3.6, "a": "0.600 0.600 0.600 0.600 0.600",
                "vmin": "3.4800 3.5000 3.5200 3.5600 3.5800"}}
-REF = {"summary": {"VCM": VCM_REF, "CHG": CHG_REF, "PK": {"holds": HOLDS}}}
+REF = {"summary": {"VCM": VCM_REF, "CHG": CHG_REF, "BP": BMS_REF, "PK": {"holds": HOLDS}}}
 GOOD = {
     "ER": {"drop_s": {"11": [0.95, 1.0], "3": [0.5]}, "stayed": {"0": [1.2], "1": [0.8]}},
     "EC": {"cutoffs_s": [1.25], "coarse_s": [34.0], "no_cutoff": 1,
@@ -241,6 +245,8 @@ GOOD = {
            "last": {"11": {"33": 2}, "3": {"15": 1}},
            "zero_s": {"in": [0.45], "out": [0.35, 0.75], "late": []},
            "first_min": 0, "minute_s": [60.0, 60.0, 60.1]},
+    "BP": {"period_ms": {"410": [1200, 50.055], "420": [600, 100.1]},
+           "age_ms": [1.0, 13.0, 26.0, 37.0, 49.0], "page_ms": 300.0},
     "PK": {"steps": [3.48, 3.52, 3.56, 3.58],
            "model": {"h": [(0.02, 2.0), (0.01, 1.0), (0.01, 1.0)]}}}
 BAD = {
@@ -271,6 +277,13 @@ BAD = {
            ("ce_timer_0", {"zero_s": {"in": [], "out": [0.35, 0.75]}}),
            ("ce_timer_0", {"zero_s": {"in": [0.45], "out": [0.35, 2.0]}}),
            ("ce_minute", {"first_min": 1}), ("ce_minute", {"minute_s": [54.0, 54.0, 54.0]})],
+    "BP": [("bp_period", {"period_ms": {"410": [1200, 50.055], "420": [1200, 50.05]}}),
+           ("bp_period", {"period_ms": {"410": [1200, 50.055]}}),
+           ("bp_period", {"period_ms": {"420": [600, 100.1]}}),
+           ("bp_drift", {"period_ms": {"410": [1200, 50.0], "420": [600, 100.0]}}),
+           ("bp_drift", {"period_ms": {"410": [1200, 50.1], "420": [600, 100.2]}}),
+           ("bp_age", {"age_ms": [50.0] * 5}),
+           ("bp_age", {"age_ms": [1.0, 3.0, 26.0, 37.0, 49.0]})],
     "PK": [("pk_knee", {"model": {"h": [(0.02, 2.0), (0.02, 2.0), (0.01, 1.0)]}}),
            ("pk_knee", {"model": {"h": [None, (0.01, 1.0), (0.01, 1.0)]}})]}
 
@@ -283,6 +296,37 @@ def _judge(beh):
         v = judge([dict(copy.deepcopy(GOOD[beh]), **change)], REF)
         assert not v.void and set(v.fail_rules) == {rule}, (rule, change, v.fail, v.void)
     assert judge([], REF).void, "no row is not VOID"
+
+
+def test_bms_timing():
+    """0x410 every 50.06 ms with a logger's jitter, a piece of 0.5 s lost every 15 s
+    and a pause of an hour; 0x420 every 100 ms; a page 01 every 300 ms, which jumps by
+    10 ms at every 50th. A logger that loses a piece every second gives no period.
+    Can-fail: runs, whole."""
+    rnd = random.Random(5)
+    x = [0.05006 * i + (3600.0 if i >= 5000 else 0.0) for i in range(6000)
+         if i % 300 >= 10]
+    late = [t + rnd.uniform(0.0, 0.002) for t in x]
+    rnd.shuffle(late)
+    pages = [0.3 * i + 0.01 * (i // 50) + 10.0 for i in range(700)]
+    got = EV.bms_timing({0x410: late, 0x420: [0.1 * i for i in range(50)]}, pages)
+    n, p = got["period_ms"]["410"]
+    assert n == 5800 and abs(p - 50.06) < 0.02 and got["page_ms"] == 300.0, got
+    assert got["period_ms"]["420"] == [50, 100.0] and set(got["period_ms"]) == {
+        "410", "420"}, got
+    a = got["age_ms"]
+    assert a == sorted(a) and a[0] < 2.0 and 20.0 < a[2] < 30.0 and a[4] > 48.0, got
+    few = EV.bms_timing({0x410: x}, pages[:50])
+    assert few["age_ms"] is None and few["page_ms"] is None, few
+    lossy = EV.bms_timing({0x410: [0.05 * i for i in range(2000) if i % 25 >= 10]}, pages)
+    assert lossy["period_ms"]["410"] == [1200, None], lossy
+    f = EV.bms_figures([got, few, lossy, dict(few, period_ms={"410": [9, 51.0]})])
+    lo, mid, hi = f["period_ms"]["410"]
+    assert abs(lo - 50.06) < 0.02 and abs(mid - 50.06) < 0.02 and hi == 51.0, f
+    assert f["with_period"] == 3 and f["with_age"] == 1 and f["age_ms"] == a, f
+    assert f["drift_ms_per_s"] == [EV.bms_drift(got)] * 3, f
+    assert EV.bms_drift({"page_ms": 300.0, "period_ms": {"410": [9, 50.06]}}) == 1.2
+    assert EV.bms_drift({"page_ms": 300.0, "period_ms": {"410": [9, 50.0]}}) == 0.0
 
 
 def test_judge_er():
@@ -305,6 +349,11 @@ def test_judge_ce():
     _judge("CE")
 
 
+def test_judge_bp():
+    """fid-bms-periods. Can-fail: bp_*."""
+    _judge("BP")
+
+
 def test_judge_pk():
     """fid-weakest-cell. Can-fail: pk_*."""
     _judge("PK")
@@ -314,9 +363,10 @@ TESTS = [t for n, t in sorted(globals().items()) if n.startswith("test_")]
 GUARDS = {"sort": test_session, "page_0": test_session, "gap": test_pause,
           "new_charge": test_starts, "first_12_seen": test_starts, "flow_on": test_flow,
           "own_drop": test_flow, "after_standby": test_timer,
-          "below_first": test_ceiling, "once": test_twice}
+          "below_first": test_ceiling, "once": test_twice,
+          "runs": test_bms_timing, "whole": test_bms_timing}
 JUDGE_OF = {"er": test_judge_er, "ec": test_judge_ec, "dp": test_judge_dp,
-            "ce": test_judge_ce, "pk": test_judge_pk}
+            "ce": test_judge_ce, "bp": test_judge_bp, "pk": test_judge_pk}
 MUTANTS = [(EV.RULES, r, GUARDS[r]) for r in sorted(EV.RULES)] + [
     (RC.RULES, "tapered", test_weakest_cell)] + [
     (CK.RULES, r, JUDGE_OF[r.split("_")[0]]) for r in sorted(CK.RULES)

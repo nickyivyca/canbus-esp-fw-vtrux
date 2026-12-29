@@ -500,6 +500,18 @@ MUTANTS = [
     ("CE", "the timer goes to 0 after 2 s",
      lambda: setattrs(CH, PILOT_ZERO_AFTER_STANDBY_S=2.0)),
     ("CE", "a minute of 54 s", lambda: wrap(CH.Charger, "update", _short_minutes)),
+    # BP: the BMS as it was until 2026-12-29, and a wrong period of each kind
+    ("BP", "every 100 ms", lambda: setattrs(BMS, FRAME_PERIOD_S=0.100, EVERY={})),
+    ("BP", "every 50.000 ms", lambda: setattrs(BMS, FRAME_PERIOD_S=0.050)),
+    ("BP", "every 50.100 ms", lambda: setattrs(BMS, FRAME_PERIOD_S=0.0501)),
+    ("BP", "every 48 ms", lambda: setattrs(BMS, FRAME_PERIOD_S=0.048)),
+    ("BP", "0x420 every 50 ms", lambda: setattrs(BMS, EVERY={})),
+    ("BP", "0x411 every 100 ms",
+     lambda: setattrs(BMS, EVERY={0x411: 2, 0x420: 2})),
+    ("BP", "the VCM's frames in step with it",
+     lambda: setattrs(CC, ROTATION_PERIOD=0.050055)),
+    ("BP", "no 0x440", lambda: wrap(BMS.BMS, "frames", lambda o: lambda self: {
+        k: x for k, x in o(self).items() if k != 0x440})),
     # PK: the pack
     ("PK", "the knee needs 1.3 times the charge", lambda: _knee_stretched(1.3)),
     ("PK", "the knee needs 0.7 times the charge", lambda: _knee_stretched(0.7)),
@@ -511,7 +523,7 @@ MUTANTS = [
          self, *a, **dict(k, balance_model="absolute")))),
 ]
 BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "WK", "PG",
-              "CD", "ER", "EC", "DP", "CE", "PK")
+              "CD", "ER", "EC", "DP", "CE", "BP", "PK")
 
 
 def judge(beh, ref):

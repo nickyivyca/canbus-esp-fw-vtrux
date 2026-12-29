@@ -23,6 +23,10 @@ measures take what it returns:
   ceilings    each time the fine SoC reaches 80 % in CHARGER mode: the evap flag,
               and the Low Power after it
 
+bms_timing() is for the check BP, and has an extract of its own,
+interposer-firmware/bms_frame_records.json: the period of each of the BMS's frames,
+and how old the newest 0x410 is at each page 01 of the VCM's command.
+
 vcm_figures() and charger_figures() turn the measures of some captures, or of a
 model's sessions, into the figures the checks compare.
 
@@ -53,12 +57,16 @@ DROP_S = 200.0          # how long after a departure a flow drop still counts
 STANDBY_S = 2.0         # a session's end: STAND_BY this soon after the flow drop
 CEILING, LP_WAIT_S = 80.0, 10.0
 BLIP_S = 0.06           # the flag at 0 for one frame
+BMS_IDS = (0x410, 0x411, 0x420, 0x430, 0x440)
+RUN = 20                # frames in a row: a period is the median run's
+PAGE_SETS = 6           # BMS periods in the time between two page 01s
+PAUSE_S = 0.4           # BP: the logger lost frames; page 01 comes every 0.3 s
 PAGE_LAG_S = 0.4        # a page 09 comes every 0.3 s, and 0x411 every 0.1 s at most
 
 RULES = {k: True for k in (
     "sort", "gap", "new_charge", "flow_on", "page_0", "first_12_seen",
     "after_standby", "below_first", "own_drop",
-    "once")}
+    "once", "runs", "whole")}
 
 _PAGE = {"state": "BELINV_state", "source": "BELINV_shutdownSource",
          "plug": "BELINV_vehicleConnected", "evse": "BELINV_evseConnected",
@@ -391,6 +399,46 @@ def measure(frames):
             "evaps": evaps(s), "soc_pages": soc_pages(s), "ceilings": ceilings(s)}
 
 
+def _period(x):
+    """The median, over every RUN frames in a row without a pause, of their mean time
+    apart, in ms. None where at most half of the runs are without one: a logger that
+    loses pieces also bunches what it keeps."""
+    n = len(x) - RUN
+    pauses = [0]                # how many before each frame
+    for a, b in zip(x, x[1:]):
+        pauses.append(pauses[-1] + (b - a >= PAUSE_S and RULES["whole"]))
+    runs = [x[i + RUN] - x[i] for i in range(n) if pauses[i + RUN] == pauses[i]]
+    if not RULES["runs"]:
+        return round((x[-1] - x[0]) / (len(x) - 1) * 1000, 3)
+    return round(statistics.median(runs) / RUN * 1000, 3) if 2 * len(runs) > n else None
+
+
+def bms_timing(times, pages):
+    """times {id: the times of its frames, s}, pages the times of the page 01s ->
+      period_ms  {id: [frames, _period()]}
+      page_ms    _period() of the page 01s
+      age_ms     the age of the newest 0x410 at a page 01: its 1st, 25th, 50th,
+                 75th and 99th percentile
+    The last two are None with fewer than 100 page 01s."""
+    times = {k: sorted(x) for k, x in times.items()}
+    pages = sorted(pages)
+    out = {"period_ms": {"%03X" % k: [len(times[k]), _period(times[k])]
+                         for k in BMS_IDS if len(times.get(k, [])) > RUN},
+           "page_ms": None, "age_ms": None}
+    x, i, ages = times.get(BMS, []), 0, []
+    for t in pages:
+        while i < len(x) and x[i] <= t:
+            i += 1
+        if i and t - x[i - 1] < PAUSE_S:
+            ages.append(t - x[i - 1])
+    if len(ages) >= 100:
+        ages.sort()
+        out["page_ms"] = _period(pages)
+        out["age_ms"] = [round(ages[int(f * (len(ages) - 1))] * 1000, 1)
+                         for f in (.01, .25, .5, .75, .99)]
+    return out
+
+
 # --------------------------------------------------------------------------
 # the figures the checks compare, the truck's and a model's alike
 # --------------------------------------------------------------------------
@@ -460,6 +508,31 @@ def vcm_figures(rows):
     for k in ("drop_s", "stayed"):
         out[k] = {s: sorted(xs) for s, xs in sorted(out[k].items())}
     return out
+
+
+def bms_drift(row):
+    """How fast the age of the newest 0x410 at a page 01 goes down, in ms a second, from
+    the two periods of bms_timing(): 0 where the two keep step."""
+    page = row["page_ms"]
+    return round((PAGE_SETS * row["period_ms"]["410"][1] - page) / page * 1000, 3)
+
+
+def bms_figures(rows):
+    """The BMS's figures from bms_timing()'s results, in ms: {id: [the shortest, the
+    median, the longest period of a capture]}, the same of page_ms and of bms_drift(),
+    and the median capture's age_ms; with how many captures have a period and an age."""
+    def spread(x):
+        return [min(x), statistics.median(x), max(x)] if x else None
+    whole = [r for r in rows if r["period_ms"].get("410", [0, None])[1] is not None]
+    aged = [r for r in whole if r["age_ms"] and r["page_ms"]]
+    per = {k: spread([r["period_ms"][k][1] for r in whole if k in r["period_ms"]
+                      and r["period_ms"][k][1] is not None])
+           for k in ("%03X" % i for i in BMS_IDS)}
+    return {"period_ms": {k: x for k, x in per.items() if x}, "with_period": len(whole),
+            "page_ms": spread([r["page_ms"] for r in aged]), "with_age": len(aged),
+            "drift_ms_per_s": spread([bms_drift(r) for r in aged]),
+            "age_ms": [round(statistics.median(r["age_ms"][i] for r in aged), 1)
+                       for i in range(5)] if aged else None}
 
 
 def charger_figures(rows):

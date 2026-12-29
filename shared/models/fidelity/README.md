@@ -8,12 +8,12 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 |---|---|
 | `run_checks.py` | runs every check from one clean commit and keeps the outputs in a folder |
 | `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, and two for B2b (a slow and a quick handle pull), judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): HVIL, EPO and the contactors at the end of a session, for each `shutdownSource`. `fid-wake-line` (WK): the charger's wake output, its control pilot and the BMS's silence at four kinds of ending, in closed loop. `fid-vcm-pages` (PG): the VCM's pages at each new command and at a session's end, in three closed-loop sessions. `fid-charge-done` (CD): when the BMS sets `bcm_chg_done`, with the truck's own current given to the BMS alone. `full_charge_holds()` gives a harness FH's answer |
-| `check_events.py` | five more, which `check.py` runs: `fid-vcm-reaction` (ER), `fid-evap-ceiling` (EC), `fid-charger-dips` (DP) and `fid-charger-endings` (CE), each in closed loop, against the truck's figures at the same events of every pinned charge; and `fid-weakest-cell` (PK), the pack alone with the truck's current in two long holds |
-| `events.py` | what they measure at those events, on captures and models alike |
+| `check_events.py` | six more, which `check.py` runs: `fid-bms-periods` (BP), the period of each of the BMS's frames in closed loop, and that they do not keep step with the VCM's, against every pinned charge; `fid-vcm-reaction` (ER), `fid-evap-ceiling` (EC), `fid-charger-dips` (DP) and `fid-charger-endings` (CE), each in closed loop, against the truck's figures at the same events of every pinned charge; and `fid-weakest-cell` (PK), the pack alone with the truck's current in two long holds |
+| `events.py` | what they measure, on captures and models alike |
 | `test_events.py` | tests of these two, with `--can-fail` |
-| `mutations.py` | their can-fail: 119 changes to the models, each of which must fail its check |
+| `mutations.py` | their can-fail: 127 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
-| `records.py` | makes FH's, CP's, HV's, WK's, CD's, ER's, EC's, DP's, CE's and PK's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
+| `records.py` | makes FH's, CP's, HV's, WK's, CD's, BP's, ER's, EC's, DP's, CE's and PK's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
 | `fits.py` | the captures that the models were fitted on. `--check` (`fid-fit-captures`) refuses one that is not its pin, and an extract that is not. It also makes the 60 s means that the fits read again from the pinned captures, and compares them |
 | `fit_captures.json` | the pin of each of those captures. `<model>/fits.json` says which ones a model was fitted on |
 | `test_fits.py` | tests of `fits.py`, with `--can-fail` |
@@ -107,6 +107,43 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   pin.
 
 ## Results
+
+**Commit `b690bdd1`, 2026-12-29, on madhouse-debian:** the BMS sends at the truck's
+period, 50.055 ms, and no longer keeps step with the VCM (`../bms/bms.md`). Every check of
+`run_checks.py` ran, 32 of 32, and each exits 0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_b690bdd1/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-bms-periods` (BP), now also the age of the newest `0x410` at a page 01 | **PASS**, 7 bands | `fid-bms-periods.txt` |
+| `mutations.py` | **PASS.** 127 of 127 changes fail their check, 8 of them to BP. The unchanged models pass | `fid-mutations.txt` |
+| `test_events.py`, with its can-fail | **PASS.** 15 tests; 38 of 38 mutants are caught | `events-tests-can-fail.txt` |
+
+- The times that B2a, B2b, HV and WK read from the BMS's frames moved by up to 0.05 s,
+  each inside its band (`../bms/bms.md`, "Checks against real data"). EC's Low Power comes
+  after 1.24 s, not 1.25 s. Two figures that B1 only records moved by 0.01 s.
+- Every figure of the other checks is that of `b4e23758`.
+
+**Commit `b4e23758`, 2026-12-29, on madhouse-debian:** the BMS sends `0x410`, `0x411`,
+`0x430` and `0x440` every 50 ms, as on the truck (`../bms/bms.md`). Every check of
+`run_checks.py` ran, 32 of 32, and each exits 0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_b4e23758/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-bms-periods` (BP), new | **PASS**, 5 bands | `fid-bms-periods.txt` |
+| `mutations.py` | **PASS.** 124 of 124 changes fail their check, 5 of them to BP. The unchanged models pass | `fid-mutations.txt` |
+| `test_events.py`, with its can-fail | **PASS.** 15 tests; 36 of 36 mutants are caught | `events-tests-can-fail.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 43 tests; 132 of 132 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `fid-records` | **PASS.** The BMS has 5 extracts now: 0 figures differ | `fid-records.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 18 extracts: each its pin | `fid-fit-captures.txt` |
+
+- The times that B2a, B2b, HV and WK read from the BMS's frames moved by up to 0.05 s,
+  each inside its band (`../bms/bms.md`, "Checks against real data").
+- Every figure of the other checks is that of `495b59a9`, but for the number of pages that
+  EC compared: 563, not 564.
 
 **Commit `495b59a9`, 2026-12-28, on madhouse-debian:** the VCM's log figures and the
 load steps go by the bus. The VCM has no inputs `spread_mv` and `vmin` any more, and

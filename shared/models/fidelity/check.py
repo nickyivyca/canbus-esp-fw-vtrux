@@ -139,6 +139,11 @@ band line says where it comes from:
       captures' time after the STAND_BY. Then the pilot timer: its first 0 after
       the STAND_BY, with the plug out and in; from 0, in steps of a minute. One
       timer's 0 of 15.7 s is left out: the plug's flags went on and off there.
+  BP  the period of each of the BMS's five frames in a charge, in the captures'
+      min..max +/- BP_TOL_MS; and that 0x410 and the VCM's page 01 do not keep step:
+      how fast the age of the newest 0x410 at a page 01 goes down, in the captures'
+      min..max +/- BP_DRIFT_TOL, and how that age is spread over the run, as in the
+      median capture +/- BP_AGE_TOL_MS.
   PK  the charge that takes the weakest cell from 3.48 to 3.58 V, in three steps,
       with the truck's own current of two long holds, from the end of the taper:
       in the holds' min..max, +/- half a count of bcm_ibat over the step. The
@@ -146,8 +151,8 @@ band line says where it comes from:
 B4, the charger's retry after an internal fault, has no check: every retry
 in the captures is from the old charger, replaced 2026-05-03 (the user's Q3
 ruling, 2026-12-08). The reference keeps its figures as recorded data.
-TOL_S is one period of the 100 ms frames those figures are read from (the
-BMS pages).
+TOL_S is one period of 0x420, and two of the BMS's other frames, which those
+figures are read from.
 
 RULES: each is switched off by a mutant in test_fidelity.py, which must
 then fail.
@@ -218,6 +223,7 @@ RULES = {k: True for k in (
     "dp_start", "dp_start_s", "dp_change", "dp_change_s", "dp_source",
     "ce_flags", "ce_off", "ce_off_state", "ce_flow", "ce_14", "ce_last",
     "ce_timer_0", "ce_minute",
+    "bp_period", "bp_drift", "bp_age",
     "pk_knee",
 )}
 RULED = ("b1_", "fh_")    # bands the spec states; the others are provisional
@@ -1069,7 +1075,7 @@ def scenario(beh, models=None):
     (default: all of them, the whole modelled truck) -> (measured rows,
     what the run did)."""
     from vtrux_models.fidelity import check_events as CE
-    if beh in ("ER", "EC", "DP", "CE"):
+    if beh in ("ER", "EC", "DP", "CE", "BP"):
         return getattr(CE, "scenario_" + beh.lower())()
     if beh in ("FH", "CP", "HV", "CD", "PK"):
         from vtrux_models.fidelity import records
@@ -1142,7 +1148,7 @@ def _event_judge(name):
     return f
 
 
-EVENT_CHECKS = ("ER", "EC", "DP", "CE", "PK")
+EVENT_CHECKS = ("ER", "EC", "DP", "CE", "BP", "PK")
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
           "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp,
           "HV": judge_hv, "WK": judge_wk, "PG": judge_pg, "CD": judge_cd,
@@ -1154,10 +1160,11 @@ NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "WK": "fid-wake-line", "PG": "fid-vcm-pages",
          "CD": "fid-charge-done", "ER": "fid-vcm-reaction",
          "EC": "fid-evap-ceiling", "DP": "fid-charger-dips",
-         "CE": "fid-charger-endings", "PK": "fid-weakest-cell"}
+         "CE": "fid-charger-endings", "BP": "fid-bms-periods",
+         "PK": "fid-weakest-cell"}
 SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6", "WK": "spec 6, 7",
         "PG": "spec 7", "CD": "spec 7", "ER": "spec 9", "EC": "spec 9", "DP": "spec 9",
-        "CE": "spec 9", "PK": "spec 9"}    # the rest: spec 12 9.1
+        "CE": "spec 9", "BP": "spec 6", "PK": "spec 9"}    # the rest: spec 12 9.1
 KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}
 
 
