@@ -28,7 +28,7 @@ The engage interlock refuses to arm while the generator is running, so the
 tested transition is always "engine off, VCM tries to start it, we stop it",
 never "take over a loaded generator". It also refuses while 0x617 B7 reads
 0xCA (VCM fault active), and while 0x617 is missing or older than 1.0 s. While
-armed, it disarms on either.
+armed, it disarms on either, and on link loss: the last 0x051 older than 0.5 s.
 
 SIGNALS WATCHED (all confirmed, see notes/powertrain-messages.md)
 ----------------------------------------------------------------
@@ -221,6 +221,9 @@ RPM_ZERO = 0x7FFF
 # How old the last 0x617 may be, at an arm and while armed (spec 7, arm gate
 # condition 3 and trip 5). The truck sends it at 4 Hz.
 FAULT_MAX_AGE = 1.0  # s
+
+# How old the last 0x051 may be while armed (spec 7, trip 2, link loss).
+CMD_MAX_AGE = 0.5    # s
 
 # How soon after our own bus.send() a matching payload must return for it
 # to be our echo rather than the VCM. Our echo comes back within the send
@@ -430,6 +433,8 @@ class Runner:
         self.attempt_peak = 0
         self.fb_peak_while_armed = 0
         self.disarm_at = None
+        self.link_lost = False           # we disarmed on an old 0x051
+        self.fault_went_old = False      # we disarmed on an old 0x617
         self._epoch0 = time.time() - _now()
         self._log = None
         self._log_n = 0
@@ -692,6 +697,7 @@ class Runner:
             while not self.stop.is_set():
                 m = self.bus.recv(timeout=0.001)
                 now = _now()
+                self.check_link(now)        # first: a silent bus is link loss
                 self.check_fault_age(now)
                 if m is not None:
                     if getattr(m, "is_error_frame", False):
@@ -813,6 +819,23 @@ class Runner:
             self.event("CAN thread died: %r" % (e,))
             self.stop.set()
 
+    def check_link(self, now):
+        """While armed, disarm once the last 0x051 is older than CMD_MAX_AGE
+        (spec 7, trip 2, link loss).
+
+        can_loop() calls this on every pass, before check_fault_age(). When the
+        whole bus stops, 0x617 gets old too, and the reason must be the link.
+        """
+        t = self.mon.last.get(CMD)
+        if t is None or now - t <= CMD_MAX_AGE:
+            return
+        with self.lock:
+            if self.inh.armed:
+                self.link_lost = True
+                self.event("link loss: the last 0x051 is older than %.1f s. "
+                           "Disarming." % CMD_MAX_AGE)
+                self.inh.abort()
+
     def check_fault_age(self, now):
         """While armed, disarm once the last 0x617 is older than FAULT_MAX_AGE
         (spec 7, trip 5): without a fresh one, track() cannot see a fault.
@@ -826,6 +849,7 @@ class Runner:
             return
         with self.lock:
             if self.inh.armed:
+                self.fault_went_old = True
                 self.event("0x617 is older than %.1f s -- the VCM's fault flag "
                            "is not current. Disarming." % FAULT_MAX_AGE)
                 self.inh.abort()
@@ -1006,6 +1030,13 @@ class Runner:
         if m.fault_ca_seen:
             lines.append("NOTE         - 0x617 B7 hit 0xCA at some point in this "
                          "run. Pull codes.")
+        if self.fault_went_old:
+            lines.append("NOTE         - we disarmed in this run because the last "
+                         "0x617 was older than %.1f s: the VCM's fault flag was "
+                         "not current." % FAULT_MAX_AGE)
+        if self.link_lost:
+            lines.append("NOTE         - we disarmed in this run on link loss: the "
+                         "last 0x051 was older than %.1f s." % CMD_MAX_AGE)
         if self.error_frames:
             lines.append("NOTE         - %d CAN error frames were seen. Check the "
                          "controller state below." % self.error_frames)

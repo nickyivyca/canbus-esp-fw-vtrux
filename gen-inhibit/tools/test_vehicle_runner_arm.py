@@ -9,9 +9,11 @@ the reason, on both arm paths: --auto-arm-after (try_arm(), which retries until
 its window ends) and the Enter key (interactive()). It arms on 0xC8 and 0xC9,
 and once 0xCA clears or 0x617 comes. While armed it still disarms on 0xCA.
 
-Trip 5: while armed, it disarms once the last 0x617 is older than 1.0 s, with or
-without other traffic. That one runs can_loop() itself, on a stand-in bus and a
-clock that each recv() moves on.
+Trip 5: while armed, it disarms once the last 0x617 is older than 1.0 s. Trip 2,
+link loss: while armed, it disarms once the last 0x051 is older than 0.5 s, with
+or without other traffic, and a silent bus is named as that. The end verdict has
+a NOTE for each. These run can_loop() itself, on a stand-in bus and a clock that
+each recv() moves on.
 
 The zeros: raw 0x7FFF for the RPM reference and the RPM, raw 0x8000 for the
 torques. The engine runs from raw 0x8000 (condition 6).
@@ -34,6 +36,9 @@ import vehicle_runner as vr  # noqa: E402
 REASON = "0x617 B7 = 0xCA -- the VCM reports an active fault"
 NEVER = "no 0x617 seen yet -- the VCM's fault flag is unknown"
 OLD = "0x617 is older than 1.0 s -- the VCM's fault flag is not current"
+LINK = "link loss: the last 0x051 is older than 0.5 s. Disarming."
+NOTE_OLD = "the last 0x617 was older than 1.0 s"
+NOTE_LINK = "on link loss: the last 0x051 was older than 0.5 s"
 IDLE = (0x08, 0x00, 0x80, 0xFF, 0x7F)      # 0x051: no torque asked, engine off
 
 
@@ -167,14 +172,17 @@ class ArmOnFault(RunnerCase):
 
 class StaleWhileArmed(RunnerCase):
 
-    def loop(self, stop_617, others=True, errors=False, armed=True):
+    def loop(self, stop_617, no_051=(9.0, 9.0), others=True, errors=False,
+             armed=True):
         """can_loop() for 3 s of a made-up clock, armed at 0, 0x617 sent until
-        stop_617. Gives the events, when it was off, and when it sent."""
+        stop_617, no 0x051 from no_051[0] until no_051[1]. others: 0x471 is sent
+        in that gap too. Gives the events, when it was off, and when it sent;
+        self.r is the Runner."""
         clock = [1000.0]
         patch = mock.patch.object(vr, "_now", lambda: clock[0])
         patch.start()
         self.addCleanup(patch.stop)
-        r = self.runner(0xC8)
+        r = self.r = self.runner(0xC8)
         if armed:
             self.assertTrue(r.try_arm(window=0.0)[0])
         t0, off, sent = clock[0], [], []
@@ -183,8 +191,10 @@ class StaleWhileArmed(RunnerCase):
             t = k * 0.01
             if k % 25 == 0 and t <= stop_617 + 1e-9:    # 4 Hz
                 frames.append((t, vr.FAULT, bytes(7) + b"\xC8"))
-            if others:
+            gap = no_051[0] < t < no_051[1]
+            if others or not gap:
                 frames.append((t, vr.FB, b"\x00\x80"))
+            if not gap:
                 frames.append((t, vr.CMD, bytes(IDLE + (k % 16,))))
             if errors:                          # so many that no recv() times out
                 frames += [(t + j * 0.0005, None, b"") for j in range(20)]
@@ -210,7 +220,7 @@ class StaleWhileArmed(RunnerCase):
         return [e[1] for e in r.events], (off[0] if off else None), sent
 
     def test_disarms_once_617_is_old(self):
-        for kw in ({}, {"others": False}, {"others": False, "errors": True}):
+        for kw in ({}, {"errors": True}):
             with self.subTest(kw):
                 events, off, sent = self.loop(0.5, **kw)
                 self.assertEqual(events, [OLD + ". Disarming."])
@@ -220,14 +230,63 @@ class StaleWhileArmed(RunnerCase):
                 self.assertFalse([t for t in sent if t > off])
                 if not kw:
                     self.assertGreater(len(sent), 100)
+                self.assertEqual(self.notes(), [NOTE_OLD])
+
+    def test_link_loss_once_051_is_old(self):
+        # The whole bus stops at 1.0 s, with 0x617 last sent at 0.75 s or at
+        # 1.0 s; the same with error frames only; then only 0x051 stops.
+        for last_617, kw in ((0.75, {"others": False}), (1.0, {"others": False}),
+                             (0.75, {"others": False, "errors": True}),
+                             (3.0, {})):
+            with self.subTest(last_617=last_617, **kw):
+                events, off, sent = self.loop(last_617, no_051=(1.0, 9.0),
+                                              **kw)
+                self.assertEqual(events, [LINK])
+                self.assertIsNotNone(off)
+                self.assertGreater(off, 1.5)
+                self.assertLess(off, 1.52)
+                self.assertFalse([t for t in sent if t > off])
+                if "errors" not in kw:
+                    self.assertGreater(len(sent), 50)
+                self.assertEqual(self.notes(), [NOTE_LINK])
+
+    def test_both_old_on_one_pass_is_link_loss(self):
+        clock = [1000.0]
+        with mock.patch.object(vr, "_now", lambda: clock[0]):
+            r = self.r = self.runner(0xC8)
+            self.assertTrue(r.try_arm(window=0.0)[0])
+
+            def recv(timeout):
+                clock[0] += 1.5             # one recv() that long: a stalled host
+                r.stop.set()
+
+            r.bus = types.SimpleNamespace(recv=recv)
+            r.can_loop()
+            self.assertFalse(r.inh.armed)
+            self.assertEqual([e[1] for e in r.events], [LINK])
+            self.assertEqual(self.notes(), [NOTE_LINK])
+
+    def test_a_short_gap_in_051_does_not_disarm(self):
+        events, off, _sent = self.loop(3.0, no_051=(1.0, 1.45))
+        self.assertEqual((events, off), ([], None))
 
     def test_stays_armed_while_617_comes(self):
         events, off, _sent = self.loop(3.0)
         self.assertEqual((events, off), ([], None))
+        self.assertEqual(self.notes(), [])
 
     def test_not_armed_says_nothing(self):
-        events, _off, sent = self.loop(0.5, armed=False)
-        self.assertEqual((events, sent), ([], []))
+        for kw in ({}, {"no_051": (1.0, 9.0)}):
+            with self.subTest(kw):
+                events, _off, sent = self.loop(0.5, armed=False, **kw)
+                self.assertEqual((events, sent), ([], []))
+                self.assertEqual(self.notes(), [])
+
+    def notes(self):
+        """Which of the two disarm notes the end verdict has."""
+        self.r.disarm_at = vr._now()
+        text = "\n".join(self.r.verdict())
+        return [n for n in (NOTE_OLD, NOTE_LINK) if n in text]
 
 
 if __name__ == "__main__":
