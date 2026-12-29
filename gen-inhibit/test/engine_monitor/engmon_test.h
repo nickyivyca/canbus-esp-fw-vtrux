@@ -11,6 +11,7 @@ void ck_eq(long got, long want, const char *what);
 
 /* engmon_module_test.c */
 void case_answer(void);
+void case_road(void);
 void case_modes(void);
 void case_key(void);
 void case_two_hours(void);

@@ -53,7 +53,7 @@ static bool round10(truck_t *k)
     em_tick(&k->m, k->t);
     if (!(k->mute & MUTE_KEY))  { feed(k, 0x592, 8, k->key, 0, 0, 0, 0, 0, 0, 0); }
     if (!(k->mute & MUTE_FAULT)) { feed(k, 0x617, 8, 0, 0, 0, 0, 0, 0, 0, k->fault); }
-    if (!(k->mute & MUTE_ROAD)) { feed(k, 0x5A2, 8, 0, 0, LO(k->road + 32768), HI(k->road + 32768), 0, 0, 0, 0); }
+    if (!(k->mute & MUTE_ROAD)) { feed(k, 0x5A2, 8, 0, 0, LO(k->road + 32767), HI(k->road + 32767), 0, 0, 0, 0); }
     if (!(k->mute & MUTE_MON))
     {
         feed(k, 0x63A, 8, 0, 0, 0, 0, 0, 0, k->b6_63a, 0);
@@ -149,6 +149,29 @@ void case_answer(void)
     /* A frame with no counter is not answered. */
     running(&k, EM_UNTIL_PASSED);
     ck(!feed(&k, 0x051, 5, 0x0B, 0, 0x7F, 0xE7, 0x83, 0, 0, 0), "5 bytes cannot be answered");
+}
+
+/* M3.4, M4.1: the road speed's zero is 0x7FFF, as the other speeds' */
+void case_road(void)
+{
+    truck_t k;
+
+    truck(&k);
+    feed(&k, 0x5A2, 8, 0, 0, 0xFF, 0x7F, 0, 0, 0, 0);
+    ck_eq(k.m.sig.road_rpm, 0, "0x7FFF is standstill");
+    feed(&k, 0x5A2, 8, 0, 0, 0x2B, 0x90, 0, 0, 0, 0);
+    ck_eq(k.m.sig.road_rpm, 4140, "0x902B is 40 mph");
+    feed(&k, 0x5A2, 8, 0, 0, 0xD3, 0x6F, 0, 0, 0, 0);
+    ck_eq(k.m.sig.road_rpm, -4140, "0x6FD3 is as fast backwards");
+
+    truck(&k);
+    k.road = 4139;
+    em_arm(&k.m, EM_UNTIL_PASSED, k.t);
+    rounds(&k, 200);
+    ck(!k.m.run.on, "one count under 40 mph starts nothing");
+    k.road = 4140;
+    rounds(&k, 110);
+    ck(k.m.run.on, "40 mph itself does");
 }
 
 /* M2 */
