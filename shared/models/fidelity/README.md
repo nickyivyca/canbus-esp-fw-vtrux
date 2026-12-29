@@ -28,7 +28,7 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/`, of the VCM's generator command and speed loop, and of the generator set, with `--can-fail` |
-| `engine_check.py` | the checks E1 to E8 of `engine/` against the truck's captures, with `--can-fail`. It judges them by gen-inhibit's limits |
+| `engine_check.py` | the checks E1 to E9 of `engine/` against the truck's captures, with `--can-fail`. It judges them by gen-inhibit's limits |
 | `genset_check.py` | the checks G1 to G6 of the VCM's speed loop, the inverter and the engine together, with `--can-fail`. G5 runs the old smog script itself. `--only PART` runs one part. `../vcm/vcm.md` has G1, G2 and G4, and `../engine/engine.md` the others |
 | `test_engine.py` | tests of `engine/`, with no capture, with `--can-fail` |
 
@@ -107,6 +107,13 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   pin.
 
 ## Results
+
+**Commit `050587fb`, 2026-12-29, on madhouse-debian:** in `engine/` the torque falls slowly as
+the throttle shuts, and the governor rests in the run-down after it. `engine_check.py` has a new
+check, E9, for both. Every check of `run_checks.py` ran, 32 of 32, and each exits 0. The results of
+`engine_check.py` and of G3, G5 and G6 are in `../engine/engine.md`. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_050587fb/`.
+Later commits of the branch changed only `.md` files.
 
 **Commit `844eb75e`, 2026-12-29, on madhouse-debian:** the generator set's provisional
 limits, and `genset_check.py`'s `find_pushes`, which finds the old script's pushes without
