@@ -117,8 +117,7 @@ MUTANTS = [
      "    for b in board_ref.BOARDS:\n        shared.pop(board_ref.component(b), None)\n", "", SR),
     ("m27_file_gone_passes", "build_output.py", "    if gone:\n", "    if False:\n", SR),
     ("m28_abort_in_the_c3_file", "build_output.py",
-     "    ll = TWAI_PORT_LL % build_target(build_dir or os.path.join(REPO, \"build\"))",
-     "    ll = TWAI_PORT_LL % \"esp32c3\"", SR),
+     "    ll = TWAI_PORT_LL % chip\n", "    ll = TWAI_PORT_LL % \"esp32c3\"\n", SR),
     ("m29_unknown_chip_is_the_obd", "build_output.py",
      "    board = board_of_build(build_dir)\n    if board is None:\n        return None,",
      "    board = board_of_build(build_dir) or \"wican_v3\"\n    if board is None:\n        return None,", SR),
@@ -132,6 +131,16 @@ MUTANTS = [
      "    \"can_port_stock_enable\": (\"apply_mode\", \"can_enable\"),\n", "", SW),
     ("m34_port_enable_at_boot_not_seen", "build_output.py",
      "BUS_ENABLES = (\"can_enable\", \"can_port_stock_enable\", \"can_port_up\")", "BUS_ENABLES = (\"can_enable\",)", SW),
+    # the S3's two more abort sites (spec 12.4, user, 2026-12-29, Q179)
+    ("m35_kept_switch_not_looked_for", "build_output.py", "    if extra and keeps:\n", "    if False:\n", SR),
+    ("m36_kept_switch_in_a_comment_counts", "build_output.py",
+     "% KEPT_SWITCH, _code_of(files[rel])))", "% KEPT_SWITCH, open(files[rel]).read()))", SR),
+    ("m37_any_function_of_the_s3_file", "build_output.py", "and set(extra) <= set(t17)):", "and t17):", SR),
+    ("m38_a_t17_site_twice", "build_output.py", "            and len(set(extra)) == len(extra) and", "            and", SR),
+    ("m39_t8_site_may_be_missing", "build_output.py", "in_ll.count(t8) == 1\n", "in_ll.count(t8) <= 1\n", SR),
+    ("m40_t17_on_the_obd", "build_output.py", "T17_ABORTS = {\"esp32c3\": (),",
+     "T17_ABORTS = {\"esp32c3\": (\"twai_port_ll_abort\", \"twai_port_ll_reabort\"),", SR),
+    ("m41_twai_ports_own_name_counts", "build_output.py", "if not rel.startswith(TWAI_PORT_DIR)\n", "if True\n", SR),
 ]
 RT = "test_refusal_tables.py"
 MUTANTS += [

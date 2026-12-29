@@ -49,6 +49,12 @@ tag beside shared/wican, the five files the shim compiles from them byte for byt
 source hashes name those five instead of $M/can.c. A 1a commit (GI_TEST_1A_COMMIT, default
 17ec04c) ships shared/wican only, can.h in it, and hashes $M/can.c.
 
+The WiCAN Pro (2026-12-29): a commit whose shim has page_copy.c (GI_TEST_DECODE_COMMIT, HEAD)
+also ships shared/state_copy, byte for byte, and its source hashes name state_copy.c and
+twai_port's S3 register file too. One before it (GI_TEST_PRE_PRO_COMMIT, default baf9a84c)
+ships and hashes neither. Where the shim's Makefile has the target shim_test_pro, the host
+script runs that build, plain and with the sanitisers, and not where it has none.
+
 gi_paths beside canre_pin (2026-10-31, found on the step 1b acceptance's emulated run,
 where canre_install, every replay regen, the long-arm fixture and the shims' longarm
 build failed on the import): a commit with both ships gi_paths.py beside canre_pin.py,
@@ -128,7 +134,11 @@ SHARED_1B = ["shared/wican/comm_server.h", "shared/can_port/include/can.h", "sha
 HASH_1B = ("sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c shared/can_port/can_port.c "
            "shared/can_port/can_stock.c shared/twai_port/twai_port.c shared/twai_port/twai_port_ll_esp32c3.c "
            "shared/twai_port/test/twai_fake.c")
-HASH_OLD = "sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c $M/can.c"
+# The WiCAN Pro (2026-12-29): what a commit with the shim's page_copy.c adds to both
+SHARED_PRO = ["shared/state_copy/state_copy.c", "shared/twai_port/twai_port_ll_esp32s3.c"]
+HASH_PRO = HASH_1B + " " + " ".join(SHARED_PRO)
+PRE_PRO_COMMIT = os.environ.get("GI_TEST_PRE_PRO_COMMIT", "baf9a84c")   # 1b's layout, no page_copy.c
+HASH_OLD ="sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c $M/can.c"
 RROOT = "fake-rit-root"
 SPACED = "fake rit/My Libraries"            # spaces, as NICKY-XPS's own root has (relative, made in the tree)
 TILDE = "~/fake-rit"                        # as the settings' gi_host_root is written
@@ -215,8 +225,37 @@ def remote_script(script_dir, tmp, rroot=RROOT, tag="plain", commit=None, fake=F
     return r.returncode, s, r.stdout + r.stderr
 
 
+def pro_checks(script_dir, tmp, script):
+    """The WiCAN Pro's shim build (2026-12-29): its two steps where the Makefile has the target, none
+    where it has not; and a commit from before page_copy.c ships and hashes nothing of it."""
+    m = re.search(r"^if grep -q '\^shim_test_pro:' Makefile; then\n.*?^fi\n", script, re.S | re.M)
+    check("the host script has the Pro's shim steps, after the C3's and before the scheduler's",
+          m is not None and script.find("step shim_autoarm_asan") < m.start() < script.find("step sched bash"),
+          script[-1500:-900])
+    for label, make, want in (("with", "shim_test: a\n\nshim_test_pro: a\n", ["shim_pro", "shim_pro_asan"]),
+                              ("without", "shim_test: a\nx := shim_test_pro\n", [])):
+        d = os.path.join(tmp, "pro_make_" + label)
+        os.makedirs(d)
+        with open(os.path.join(d, "Makefile"), "w", encoding="utf-8") as fh:
+            fh.write(make)
+        r = subprocess.run([BASH, "-c", 'step() { echo "STEP|$1|$4"; }\n' + (m.group(0) if m else "false\n")], cwd=d,
+                           capture_output=True, text=True, timeout=30)
+        steps = [ln.split("|") for ln in r.stdout.splitlines() if ln.startswith("STEP|")]
+        check("a Makefile %s the target: %s" % (label, " and ".join(want) if want else "no Pro step"),
+              [s[1] for s in steps] == want and all("shim_test_pro && ./shim_test_pro" in s[2] for s in steps)
+              and ["-fsanitize=address,undefined" in s[2] for s in steps] == [False, True][:len(want)],
+              (r.stdout, r.stderr[-200:]))
+    rc, s, out = remote_script(script_dir, tmp, tag="prepro", commit=PRE_PRO_COMMIT)
+    names = archive_names(tmp, "prepro")
+    check("a commit from before page_copy.c (%s): runs to the end, ships no shared/state_copy" % PRE_PRO_COMMIT,
+          rc == 0 and s and any(n.startswith("shared/twai_port/") for n in names)
+          and not any(n.startswith("shared/state_copy") for n in names), (rc, out[-300:]))
+    check("... and its source hashes name neither file",
+          HASH_1B in s and not any(f in s for f in SHARED_PRO), [ln for ln in s.splitlines() if ln.startswith("sha256sum")])
+
+
 HOMES = {}
-HOSTS = os.path.join(gi_paths.worktree_of(HERE), "scratch", "gen-inhibit-host")
+HOSTS =os.path.join(gi_paths.worktree_of(HERE), "scratch", "gen-inhibit-host")
 
 
 STAGES = os.path.join(gi_paths.worktree_of(HERE), "scratch", "baseline-host-stage")
@@ -767,7 +806,7 @@ def checks(script_dir):
         check("a 1b commit (%s): no firmware/main/can.c in it or in the copy" % DECODE_COMMIT,
               git_show("%s:gen-inhibit/firmware/main/can.c" % DECODE_COMMIT) is None
               and "firmware/main/can.c" not in names, "")
-        for f in SHARED_1B:
+        for f in SHARED_1B + SHARED_PRO + ["shared/state_copy/include/state_copy.h"]:
             want_f = git_show("%s:%s" % (wtag, f)) if wtag else None
             got_f = tar_member(tmp, "decode", f)
             check("a 1b commit: the copy holds %s at the pinned tag (%s), byte for byte" % (f, wtag),
@@ -783,6 +822,9 @@ def checks(script_dir):
               (s4.find("export WICANDIR"), s4.find("\nstep make ")))
         check("a 1b commit: the source hashes name the shared CAN port and the fake, not $M/can.c",
               HASH_1B in s4 and "$M/can.c" not in s4, [ln for ln in s4.splitlines() if ln.startswith("sha256sum")])
+        check("a commit with page_copy.c: the source hashes name state_copy.c and the S3 register file too",
+              HASH_PRO in s4, [ln for ln in s4.splitlines() if ln.startswith("sha256sum")])
+        pro_checks(script_dir, tmp, s4)
         diag_checks(tmp, s4, names)
         rc8, s8, out8 = remote_script(script_dir, tmp, tag="onea", commit=ONEA_COMMIT)
         names8 = archive_names(tmp, "onea")
@@ -1018,7 +1060,15 @@ MUTANTS = [
     ("a 1b commit's source hashes name can.c", '    CANSRC="shared/can_port/can_port.c', '    CANSRCX="shared/can_port/can_port.c'),
     ("every commit hashes the shared CAN port", "CANSRC='$M/can.c'\n",
      "CANSRC='shared/can_port/can_port.c shared/can_port/can_stock.c'\n"),
-    ("a leading ~/ is quoted as a literal ~", '''  "~/"*) RQ='"$HOME"/'$(printf %q "${RROOT#"~/"}") ;;\n''', ""),
+    # the WiCAN Pro (2026-12-29)
+    ("shared/state_copy not shipped", '      SHIP="$SHIP shared/state_copy"\n', ""),
+    ("the Pro's two files not hashed", '      CANSRC="$CANSRC $PROSRC"\n', ""),
+    ("shared/state_copy shipped for every 1b commit", 'if [ -e "$STAGE/test/gen_inhibit_shim/page_copy.c" ]; then', "if true; then"),
+    ("the Pro's shim steps for every commit", "if grep -q '^shim_test_pro:' Makefile; then", "if true; then"),
+    ("the Pro's shim steps dropped", "if grep -q '^shim_test_pro:' Makefile; then", "if false; then"),
+    ("the Pro's step runs the C3's build", "make -s shim_test_pro && ./shim_test_pro'\n  step shim_pro_asan",
+     "make -s shim_test && ./shim_test'\n  step shim_pro_asan"),
+    ("a leading ~/ is quoted as a literal ~",'''  "~/"*) RQ='"$HOME"/'$(printf %q "${RROOT#"~/"}") ;;\n''', ""),
     # shared/diag (stage (b) batch 2, 2026-11-23)
     ("shared/diag not shipped",
      '  mkdir -p "$STAGE/shared/diag" && git -C "$TOP" archive "$DTAG:shared/diag" | tar -x -C "$STAGE/shared/diag" || exit 2\n',

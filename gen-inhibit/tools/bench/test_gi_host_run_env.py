@@ -30,7 +30,8 @@ folder of this run, a fake make, and a shim_test or $PY that write down what the
   6. --canre, RROOT unset: exit 0, and its host command runs that check and nothing else.
   7. --shim gives the shim's make WICANDIR=<copy>/shared/wican (the pinned vtrux/wican,
      with can_port and twai_port beside it). LOCAL_PY's fake answers wican_ref.py with a
-     fake checkout of this run holding the three folders.
+     fake checkout of this run holding the shared folders. Then it runs shim_test and, when
+     that passes, shim_test_pro, the WiCAN Pro's configuration (2026-12-29).
   8. The sync (2026-12-17: into an empty copy, so nothing stale can be there): its host
      command only unpacks into the copy; run for real with the real archive on stdin into
      an empty folder, the shipped files are there, and every file and folder is writable
@@ -118,7 +119,7 @@ def setup(base):
                                       'case "${@: -1}" in wican_ref.py) printf "%s\\n" "$FAKE_WICAN" ;; '
                                       'dir) printf "%s\\n" "$FAKE_DIAG" ;; *) mkdir -p "${@: -1}" ;; esac\n')
     script(os.path.join(b, "make"), 'echo "make $*" >> "$FAKE_LOG"\n[ "$*" != "${FAKE_MAKE_FAIL-}" ]\n')
-    for comp in ("wican", "can_port", "twai_port", "diag"):
+    for comp in ("wican", "can_port", "twai_port", "state_copy", "diag"):
         os.makedirs(os.path.join(base, "sharedco", "shared", comp))
         open(os.path.join(base, "sharedco", "shared", comp, "README.md"), "w").close()
     # shared/diag read-only, as a pinned checkout is (AGENTS.md): item 8 (stage (b) batch 2)
@@ -192,11 +193,13 @@ def seed(cp):
     os.makedirs(os.path.join(cp, "test", "gen_inhibit_host"), exist_ok=True)
     os.makedirs(os.path.join(cp, "test", "gen_inhibit_shim"), exist_ok=True)
     os.makedirs(os.path.join(cp, "test", "gen_inhibit_sched"), exist_ok=True)
-    script(os.path.join(cp, "test", "gen_inhibit_shim", "shim_test"),
-           'printf "%s|shim" "${REVERSE_IT_DIR-UNSET}" > "$FAKE_SEEN"\necho shim_test >> "$FAKE_LOG"\n')
+    for exe in ("shim_test", "shim_test_pro"):
+        script(os.path.join(cp, "test", "gen_inhibit_shim", exe),
+               'printf "%%s|shim" "${REVERSE_IT_DIR-UNSET}" > "$FAKE_SEEN"\necho %s >> "$FAKE_LOG"\n'
+               '[ "${FAKE_SHIM_FAIL-}" != %s ]\n' % (exe, exe))
 
 
-def host(base, bindir, cmd, home, py_fails=False, make_fails=None, log=None):
+def host(base, bindir, cmd, home, py_fails=False, make_fails=None, log=None, shim_fails=None):
     """What the host command's shim_test or $PY saw as REVERSE_IT_DIR (the last one), and
     that shell's $HOME; with log a list, the lines $PY, make and shim_test logged, in order,
     are put in it."""
@@ -209,9 +212,11 @@ def host(base, bindir, cmd, home, py_fails=False, make_fails=None, log=None):
         extra["FAKE_PY_FAIL"] = "1"
     if make_fails:
         extra["FAKE_MAKE_FAIL"] = make_fails
+    if shim_fails:
+        extra["FAKE_SHIM_FAIL"] = shim_fails
     e = env_for(base, bindir, extra)
     # bytes, not text: a command whose output is an archive must not crash the test
-    subprocess.run([BASH, "-c", cmd], capture_output=True, stdin=subprocess.DEVNULL, env=e, timeout=60)
+    host.rc = subprocess.run([BASH, "-c", cmd], capture_output=True, stdin=subprocess.DEVNULL, env=e, timeout=60).returncode
     got = open(seen, encoding="utf-8").read() if os.path.exists(seen) else None
     if log is not None:
         log[:] = open(logf, encoding="utf-8").read().splitlines() if os.path.exists(logf) else []
@@ -222,7 +227,7 @@ CANRE_COMMIT = json.load(open(os.path.join(HERE, "pins.json"), encoding="utf-8")
 SHIPPED = ["test/gen_inhibit_shim/Makefile", "test/gen_inhibit_shim/mock/freertos/FreeRTOS.h",
            "firmware/main/gen_inhibit.c", "firmware/main/gi_sched.h", "tools/bench/gi_paths.py",
            "test/gen_inhibit_host/run_tests.py", "test/gen_inhibit_sched/Makefile", "test/build_checks/config_vs_spec.py",
-           "shared/twai_port/README.md",
+           "shared/twai_port/README.md", "shared/state_copy/README.md",
            # stage (b) batch 2: the pinned shared/diag, the generated table, the host helper
            "shared/diag/README.md", "firmware/main/gi_diag_table.c", "test/diag_host/diag_host.py",
            # port step 4 item 3: the staged shared scratch helper and its record
@@ -349,7 +354,13 @@ def checks():
         canre_check = "py -B %s/tools/bench/canre_pin.py check [CANRE_DIR=%s/canre/%s]" % (cp, cp, CANRE_COMMIT)
         check("5 --shim: the shipped canre is checked, with CANRE_DIR at it, before make, then the shim runs",
               rc == 0 and log[:1] == [canre_check]
-              and [l.split()[0] for l in log[1:]] == ["make", "make", "shim_test"], (rc, log))
+              and [l.split()[0] for l in log[1:]] == ["make", "make", "shim_test", "shim_test_pro"] and host.rc == 0,
+              (rc, log, host.rc))
+        for exe, ran in (("shim_test", ["shim_test"]), ("shim_test_pro", ["shim_test", "shim_test_pro"])):
+            flog = []
+            host(base, bindir, cmds[-1] if cmds else "", home, log=flog, shim_fails=exe)
+            check("7 --shim: %s fails -> exit non-zero, nothing after it" % exe,
+                  host.rc != 0 and [l for l in flog if l.startswith("shim")] == ran, (host.rc, flog))
         check("7 --shim: make is given WICANDIR, the synced pinned vtrux/wican",
               log[1:3] == ["make -s clean", "make -s WICANDIR=%s/shared/wican" % cp], log)
         host(base, bindir, cmds[-1] if cmds else "", home, py_fails=True, log=log)
@@ -469,6 +480,10 @@ MUTANTS = [
      "canre_pin.py check; cd $HOST_CQ/test/gen_inhibit_shim"),
     ("--canre not a mode", "  --canre)         mode=canre;     shift ;;\n", ""),
     ("--shim make without WICANDIR", "make -s WICANDIR=$HOST_CQ/shared/wican && ./shim_test", "make -s && ./shim_test"),
+    # the WiCAN Pro's configuration (2026-12-29)
+    ("--shim runs the C3's build only", " && echo '--- the WiCAN Pro configuration (spec 12.4 Per board)' && ./shim_test_pro\"", '"'),
+    ("--shim passes when the C3's build fails", "/shared/wican && ./shim_test && echo", "/shared/wican && ./shim_test ; echo"),
+    ("shared/state_copy not shipped", " shared/twai_port shared/state_copy \\\n", " shared/twai_port \\\n"),
     ("--canre installs in the copy again", '    on_host "${CX}$PY -B $HOST_CQ/tools/bench/canre_pin.py check"\n',
      '    on_host "${CX}$PY -B $HOST_CQ/tools/bench/canre_pin.py install"\n'),
     ("--canre sets no CANRE_DIR", '    on_host "${CX}$PY -B $HOST_CQ/tools/bench/canre_pin.py check"\n',

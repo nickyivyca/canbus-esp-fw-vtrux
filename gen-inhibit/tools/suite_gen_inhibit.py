@@ -357,6 +357,14 @@ def wican_board(settings):
         raise ValueError(str(e))
 
 
+# B12's seven restarts, by board, as baseline_b_otagroup.sh's rt step names their files. On the WiCAN
+# Pro each crash runs on each core (2026-12-29; restart_guard G5, user, Q178).
+B12_CYCLES = {
+    "wican_v3": ("live_reboot", "live_crash", "live_crash", "live_reboot", "live_reboot", "live_crash", "off_reboot"),
+    "wican_pro": ("live_reboot", "live_crash_illegal_core0", "live_crash_illegal_core1", "live_reboot",
+                  "live_crash_abort_core0", "live_crash_abort_core1", "off_reboot")}
+
+
 def wican_builds(settings):
     """{image name: its variant (firmware/vtrux_build.json), built in build/<variant> in gi_images}, for
     the board the settings name (gi_board's builds; 2026-12-29, one table per board; one table, the
@@ -1293,9 +1301,8 @@ def suite(settings):
         outputs, t, pw, ota_env)
     groups += [
         Group("rt", needs_lock=True, image=["wican_rt", "x2_app"], checks=[
-            otag("B12", "rt", judged("B12"), ["B12_%d_%s.txt" % (k, n) for k, n in (
-                (1, "live_reboot"), (2, "live_crash"), (3, "live_crash"), (4, "live_reboot"), (5, "live_reboot"),
-                (6, "live_crash"), (7, "off_reboot"))] + ["B19_present_rt.txt"], "wican_rt")]),
+            otag("B12", "rt", judged("B12"), ["B12_%d_%s.txt" % (k, n) for k, n in enumerate(B12_CYCLES[board], 1)]
+                 + ["B12_core_refused.txt", "B19_present_rt.txt"], "wican_rt")]),
         Group("txabort", needs_lock=True, image=["wican_txabort", "x2_app"], checks=[
             otag("B23", "txabort", judged("B23"), ["B23_txabort_bench.txt", "B19_present_txabort.txt"], "wican_txabort")]),
         # F5 (gen-inhibit tracker F5, shared/twai_port T13's 2026-11-27 addition): the probe's no-acknowledge modes on

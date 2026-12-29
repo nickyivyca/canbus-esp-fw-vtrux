@@ -117,6 +117,7 @@ import urllib.request
 
 import can
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
+import page_answer as PA  # noqa: E402  a page without the worker's values (spec 11, 2026-12-29)
 
 HOST = "192.168.80.1"
 BITRATE = 500000
@@ -321,6 +322,8 @@ def main(argv=None):
         return 2
 
     gi0 = gi_status()
+    if not PA.worker_answered(gi0):
+        raise SystemExit("REFUSED: the mode was not read: %s. Nothing sent." % PA.WHY)
     print("device elf_sha256 %s, gen_inhibit mode %d" % (gi0.get("elf_sha256"), gi0["mode"]))
     if gi0["mode"] != 0:
         raise SystemExit("gen_inhibit must be OFF (mode 0) -- it is %d. "
@@ -450,7 +453,8 @@ def main(argv=None):
 
         gi1 = gi_status()
         out["device_after"] = device_id(gi1)
-        out["gen_inhibit_after"] = {"mode": gi1["mode"], "drv": gi1.get("drv")}
+        out["gen_inhibit_after"] = {"mode": gi1.get("mode"), "drv": gi1.get("drv"),
+                                    "worker_answered": PA.worker_answered(gi1)}
         # Uptime bracket across every phase, so a reboot mid-run is legible
         # rather than showing up as a page of aborted frames.
         ups = [(k, out["phases"][k]["uptime_us"]) for k in order]

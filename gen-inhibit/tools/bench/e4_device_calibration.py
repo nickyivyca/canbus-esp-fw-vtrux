@@ -73,6 +73,7 @@ from e4_rig_calibration import (          # noqa: E402
     BITRATE, CAPTURE, FOREIGN_IDS, Witness, bus_errors, pct, settle_clock,
 )
 import witness_clock as WC                # noqa: E402
+import page_answer as PA                  # noqa: E402  a page without the worker's values (spec 11)
 import proc_witness as PW                 # noqa: E402  the witness out of the replay's process (F1)
 ArmWitness = PW.ProcWitness               # the arm's witness (run_arm); Witness stays the thread it replaced
 import subprocess                         # noqa: E402
@@ -410,12 +411,17 @@ def status(timeout=6.0, tries=1):
     The end-of-arm read is not timing-critical -- it happens after the wire has
     been measured quiet -- so waiting longer for it costs nothing and saves the
     arm. Kept at one 6 s try by default so no existing caller's timing changes.
+
+    A PAGE WITHOUT THE WORKER'S VALUES IS A FAILED READ (page_answer.py; spec 11, 2026-12-29):
+    its missing counters are not zeros. It is said, and tried again as any other.
     """
     for i in range(max(1, tries)):
         st, txt = gi("/gen_inhibit", timeout=timeout)
         if st == 200:
             try:
-                return json.loads(txt)
+                return PA.refuse(json.loads(txt))
+            except PA.NoAnswer as e:
+                st = "200, but %s" % e
             except ValueError:
                 #
                 # 200 WITH A BODY THAT WILL NOT PARSE IS ITS OWN FAILURE, and

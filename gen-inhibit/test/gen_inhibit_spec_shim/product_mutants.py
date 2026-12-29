@@ -12,6 +12,8 @@ mutants of the shipped code, each run through the tester's probe cases.
                                                                        force_test.c's forceinh build)
     python3.13 -B product_mutants.py --hold [--only X31] [--keep]      (2026-12-16, hold_test.c)
     python3.13 -B product_mutants.py --firsttrip [--only X35] [--keep] (2026-12-28, first_trip_test.c)
+    python3.13 -B product_mutants.py --page [--only X40] [--keep]      (2026-12-29, page_test.c)
+SPEC_BOARD in the environment names the board's configuration (build.sh; wican_v3 without it).
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
 F5, F3 and F4 rows) instead: the implementor's G6 and G7 (spec 7 condition 10's two
@@ -245,6 +247,60 @@ FIRSTTRIP_TESTER_MUT = {
         "WICAN_Diag_Status2, diag_abort_reason, (gi_abort_t)(st->inh.abort_latched && st->ic.tx_fail ? "
         "GI_ABORT_TX_FAILED : st->inh.abort_reason),")]),
 }
+# --page (2026-12-29, spec 11 "A status reading is one snapshot", Q165): the can-fail of page_test.c,
+# the tester's, against the implementor's 7efe7e02. The faults of shared/state_copy itself (a copy
+# read half written, one taken for a later request's) are its own tests' to catch: that file is not
+# in the copy that is changed here.
+_GI = "firmware/main/gen_inhibit.c"
+PAGE_TESTER_MUT = {
+    # built from the live state, not from the copy: the core, the scheduler, the driver, the error
+    # history, a count of another task, the clock (pg_not_live)
+    "X40_page_core_live": (_GI, [(
+        "    const gi_state_t *st = &s_page.core;\n", "    const gi_state_t *st = &s_core;\n")]),
+    "X41_page_sched_live": (_GI, [("gs_json(&s_page.sched, ", "gs_json(&s_sched, ")]),
+    "X42_page_driver_live": (_GI, [(
+        "    n = gi_clamp(n + drv_json(&s_page.drv, ",
+        "    (void)twai_port_status(&s_page.drv);\n    n = gi_clamp(n + drv_json(&s_page.drv, ")]),
+    "X43_page_errors_live": (_GI, [(
+        "        const gi_err_view_t ev6 = s_page.err;\n",
+        "        gi_err_view_t ev6;\n        gi_err_view(&s_core, esp_timer_get_time(), &ev6);\n")]),
+    "X44_page_refused_live": (_GI, [(
+        "(unsigned long)s_page.refused_can_send), buflen);", "(unsigned long)s_refused_can_send), buflen);")]),
+    "X45_page_uptime_now": (_GI, [(
+        "page_own_json(true, t_now, ", "page_own_json(true, esp_timer_get_time(), ")]),
+    # the reader's own task makes the copy (pg_modes, pg_live)
+    "X46_reader_copies": (_GI, [(
+        "    (void)ctx;\n    worker_wake();\n", "    (void)ctx;\n    (void)state_copy_serve(s_page_copy);\n")]),
+    # the worker makes none while OFF (pg_modes off)
+    "X47_no_copy_in_off": (_GI, [(
+        "        if (s_page_copy != NULL)\n        {\n            (void)state_copy_serve(",
+        "        if (s_page_copy != NULL && s_core.mode != GI_OFF)\n        {\n            (void)state_copy_serve(")]),
+    # the worker waits for the page to take its copy (pg_no_wait)
+    "X48_worker_waits": (_GI, [(
+        "            (void)state_copy_serve(s_page_copy);\n",
+        "            if (state_copy_serve(s_page_copy)) vTaskDelay(pdMS_TO_TICKS(2));\n")]),
+    # the page gives up too early, and too late (pg_held)
+    "X49_page_waits_half": (_GI, [("#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 500\n")]),
+    "X50_page_waits_double": (_GI, [("#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 2000\n")]),
+    # a page without an answer: it shows the copy before it as if it were new; it carries a value of
+    # the copy; it does not say so (pg_held)
+    "X51_old_copy_as_answer": (_GI, [("    if (!answered)\n    {\n        int m = ", "    if (0)\n    {\n        int m = ")]),
+    "X52_uptime_without_copy": (_GI, [("page_own_json(false, esp_timer_get_time(), ",
+                                       "page_own_json(true, esp_timer_get_time(), ")]),
+    "X53_does_not_say_so": (_GI, [('"{\\"worker_answered\\":false,"', '"{"')]),
+    # the page after it shows the old copy (pg_withdrawn, pg_writing)
+    "X54_next_page_old": (_GI, [(
+        "    const bool answered = s_page_copy != NULL\n",
+        "    static bool gave_up;\n    const bool old = gave_up;\n    gave_up = false;\n"
+        "    const bool answered = old || (s_page_copy != NULL\n"), (
+        "                                 == STATE_COPY_OK;\n    if (!answered)\n    {\n",
+        "                                 == STATE_COPY_OK);\n    if (!answered)\n    {\n        gave_up = true;\n")]),
+    # the two times of the copies: exchanged, and the last one for both (pg_times)
+    "X55_times_exchanged": (_GI, [("state_copy_times(s_page_copy, &last_us, &longest_us);",
+                                   "state_copy_times(s_page_copy, &longest_us, &last_us);")]),
+    "X56_longest_is_last": (_GI, [("state_copy_times(s_page_copy, &last_us, &longest_us);",
+                                   "state_copy_times(s_page_copy, &last_us, NULL);\n        longest_us = last_us;")]),
+}
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
     "X15_boot_sha_read_err_ignored": ("firmware/main/gen_inhibit.c", [(
@@ -379,7 +435,10 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--firsttrip" in argv:
+    if "--page" in argv:
+        muts, skipped = dict(PAGE_TESTER_MUT), []
+        test, builds = "page_test.c", [host_env.PAGE_BUILD_ARGS]
+    elif "--firsttrip" in argv:
         muts, skipped = dict(FIRSTTRIP_TESTER_MUT), []
         test, builds = "first_trip_test.c", [""]
     elif "--hold" in argv:

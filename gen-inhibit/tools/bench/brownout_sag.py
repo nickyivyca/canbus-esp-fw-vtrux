@@ -71,6 +71,7 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gi_board as GB  # noqa: E402  which WiCAN board (2026-12-29)
+import page_answer as PA  # noqa: E402  a page without the worker's values (spec 11, 2026-12-29)
 
 V_NOM = 12.0
 AMPS = 0.2
@@ -455,8 +456,10 @@ class Poller(threading.Thread):
             except Exception:
                 p = None
             t1 = time.time()
-            s = {"ok": isinstance(p, dict), "req_start": t0}
-            if isinstance(p, dict):
+            s = {"ok": isinstance(p, dict) and PA.worker_answered(p), "req_start": t0}
+            if not PA.worker_answered(p):       # it answered, but this is no reading of the state
+                s["worker_answered"] = False
+            elif isinstance(p, dict):
                 for k in PAGE_FIELDS:
                     s[k] = p.get(k)
             self.samples.append((t1, s))

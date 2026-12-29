@@ -137,6 +137,7 @@ import time
 import urllib.request
 
 import gi_paths  # SeaDrive paths (goal-20 move, 2026-10-22)
+import page_answer as PA  # a page without the worker's values (spec 11, 2026-12-29)
 gi_paths.use_canre()
 
 import can                                                     # noqa: E402
@@ -204,12 +205,27 @@ def dev_post(path, timeout=8.0):
         return r.status == 200
 
 
-def page():
+NO_ANSWER = []      # the host's time of each page that said worker_answered false
+
+
+def any_page():
+    """The page as the device gave it, one without the worker's values too; None when unread."""
     try:
         d, _ = json.JSONDecoder().raw_decode(dev_get("/gen_inhibit").lstrip())
         return d
     except Exception:
         return None
+
+
+def page():
+    """The page, or None when it was not read. A page without the worker's values (page_answer.py)
+    is not a reading of the state, so it is None too; it is printed, and kept in NO_ANSWER."""
+    d = any_page()
+    if not PA.worker_answered(d):
+        NO_ANSWER.append(time.time())
+        print("  page at %.3f: %s" % (NO_ANSWER[-1], PA.WHY))
+        return None
+    return d
 
 
 def build_id():
@@ -222,7 +238,7 @@ def build_id():
     and the suite's B1, B4, B9, B10, B12 and B20 called it (gen-inhibit reviewer,
     2026-10-25).
     """
-    p = page()
+    p = any_page()
     sha = p.get("elf_sha256") if isinstance(p, dict) else None
     if isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha):
         return {"elf_sha256": sha}

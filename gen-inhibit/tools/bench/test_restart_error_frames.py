@@ -5,10 +5,14 @@
 --mutants applies each edit in MUTANTS to a copy of restart_error_frames.py in the worktree's scratch/
 and requires a FAIL line from this test on each.
 """
+import http.server
 import importlib.util
+import json
 import os
 import subprocess
 import sys
+import threading
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -21,6 +25,98 @@ _spec.loader.exec_module(R)
 
 def f(t, i, d):
     return (t, i, bytes.fromhex(d))
+
+
+class Quiesce(http.server.BaseHTTPRequestHandler):
+    """POST /gi_quiesce as restart_guard SPEC G5 gives it, on an image with `cores` cores. `lie`: the
+    core that the answer names, whatever was asked; `plain`: an image from before the core field."""
+    cores, lie, plain, asked = 2, None, False, []
+
+    def do_POST(self):
+        Quiesce.asked.append(self.path)
+        q = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+        core = q.get("core", ["0"])[0]
+        ok = core in [str(k) for k in range(self.cores)]
+        d = {"crash": q["crash"][0], "in_ms": 300}
+        if not self.plain:
+            d["core"] = int(core) if self.lie is None and ok else self.lie
+        body = (json.dumps(d) + "\n" if ok else "core must be 0: this image has one core").encode()
+        self.send_response(200 if ok else 400)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+class Pages(object):
+    """LF for refused_core: the pages it reads, in order."""
+
+    def __init__(self, host, *ups):
+        self.HOST = host
+        ups = [u if isinstance(u, tuple) else (u, "ab") for u in ups]
+        self.pages = [None if u is None else {"uptime_ms": u, "elf_sha256": elf} for u, elf in ups]
+
+    def page(self):
+        return self.pages.pop(0)
+
+
+def core_checks():
+    """The crash's core (2026-12-29; restart_guard SPEC G5)."""
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Quiesce)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    host = "127.0.0.1:%d" % srv.server_port
+    path = "/gi_quiesce?crash=%s"
+    out = []
+
+    def one(kind, core, cores=2, lie=None, plain=False):
+        Quiesce.cores, Quiesce.lie, Quiesce.plain = cores, lie, plain
+        p = path % kind + ("" if core is None else "&core=%d" % core)
+        return R.crash_judged(p, core, R.post_answer(host, p))
+    for kind in ("illegal", "abort"):
+        for core in (0, 1):
+            ok, line = one(kind, core)
+            out.append(("core: %s on core %d, answered so -> as asked" % (kind, core),
+                        ok and line == "CRASH ANSWER: asked %s core %d, HTTP 200, answered %s core %d: as asked" % (
+                            kind, core, kind, core)))
+    for label, args, kw in (("the answer names the other core", ("illegal", 1), {"lie": 0}),
+                            ("the answer names no core", ("illegal", 1), {"plain": True}),
+                            ("core 1 on an image with one core", ("illegal", 1), {"cores": 1})):
+        ok, line = one(*args, **kw)
+        out.append(("core: %s -> NOT as asked" % label, not ok and line.endswith(": NOT as asked")))
+    out.append(("core: none asked for -> any core named, or none by an older image, is as asked",
+                one("illegal", None)[0] and one("illegal", None, plain=True)[0]))
+    ans = R.post_answer(host, path % "abort")
+    out.append(("core: an answer for the other crash -> NOT as asked", not R.crash_judged(path % "illegal", None, ans)[0]))
+    out.append(("core: a true for a core is no core", not R.crash_judged(
+        path % "abort", 1, {"status": 200, "answer": {"crash": "abort", "core": True}})[0]))
+    out.append(("core: the right words with another status -> NOT as asked", not R.crash_judged(
+        path % "abort", 1, {"status": 500, "answer": {"crash": "abort", "core": 1}})[0]))
+    dead = R.post_answer("127.0.0.1:9", path % "abort", timeout=1.0)
+    out.append(("core: no answer -> status None with the reason, NOT as asked",
+                dead["status"] is None and dead["error"] and not R.crash_judged(path % "abort", None, dead)[0]))
+    # a core that the image does not have
+    waits = []
+
+    def refused(core, cores, *ups):
+        Quiesce.cores, Quiesce.lie, Quiesce.plain, Quiesce.asked = cores, None, False, []
+        return R.refused_core(Pages(host, *ups), path % "illegal", core, sleep=waits.append)
+    rc, line = refused(1, 1, 5000, 8100)
+    out.append(("refused: 400 and the uptime goes on -> 0, as specified", rc == 0 and line == (
+        "REFUSED CORE: asked illegal core 1, HTTP 400, uptime 5000 -> 8100 ms: as specified")
+        and Quiesce.asked == ["/gi_quiesce?crash=illegal&core=1"] and waits == [R.REFUSED_WAIT_S]))
+    out.append(("refused: core 2 on two cores, the same", refused(2, 2, 5000, 8100)[0] == 0))
+    out.append(("refused: 200 -> 1", refused(1, 2, 5000, 8100)[0] == 1))
+    out.append(("refused: 400, but the device restarted -> 1", refused(1, 1, 5000, 900)[0] == 1
+                and refused(1, 1, 100, 1500)[0] == 1))
+    out.append(("refused: 400, and another image after it -> 1", refused(1, 1, 5000, (8100, "cd"))[0] == 1))
+    rc, line = refused(1, 1, None)
+    out.append(("refused: no page before -> 2, nothing sent", rc == 2 and Quiesce.asked == []))
+    out.append(("refused: one page lost after it is read again; two -> 2",
+                refused(1, 1, 5000, None, 11200)[0] == 0 and refused(1, 1, 5000, None, None)[0] == 2))
+    srv.shutdown()
+    return out
 
 
 def main():
@@ -119,6 +215,7 @@ def main():
     R.poll_once(LFp(None), reads, {"reboot_epoch": 100.0}, spy, None)
     checks.append(("poll: no page after the restart POST: the rejoin asked, from the POST's time",
                    reads == [] and spy.calls == [100.0]))
+    checks += core_checks()
     fails = []
     for label, ok in checks:
         print("  %-4s %s" % ("ok" if ok else "FAIL", label))
@@ -131,6 +228,15 @@ def main():
 MUTANTS = [
     ("no rejoin after the restart, as in run cb08", '        rejoin.unreadable(ev["reboot_epoch"])\n', "        pass\n"),
     ("a rejoin before the restart too", '    elif ev.get("reboot_epoch"):\n', "    else:\n"),
+    # the crash's core (2026-12-29)
+    ("any core named is as asked", "((is_core and got == core) if core is not None", "(is_core if core is not None"),
+    ("the crash's kind not judged", 'a.get("crash") == kind', "True"),
+    ("the answer's status not judged", 'ok = (ans.get("status") == 200 and', "ok = ("),
+    ("a true is core 1", "isinstance(got, int) and not isinstance(got, bool)", "isinstance(got, int)"),
+    ("the refusal without its status", 'ok = ans["status"] == 400 and on', "ok = on"),
+    ("the refusal without the restart", 'ok = ans["status"] == 400 and on', 'ok = ans["status"] == 400'),
+    ("a shorter uptime will do", "ua - ub >= 0.9 * REFUSED_WAIT_S * 1000", "ua >= ub"),
+    ("a refusal's body is no answer", "    except urllib.error.HTTPError as e:\n        st, body = e.code, e.read().decode(\"utf-8\", \"replace\")\n", ""),
 ]
 
 

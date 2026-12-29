@@ -22,6 +22,8 @@ fake_buf.c, now in the identity's md5 list) and gaps_test (gaps.txt, host_env.GA
 spec 12.4's row "The shortest truck gaps" (user, Q111d, Q114 and Q123; their headers). Their
 REPORT lines are recorded in those files and not judged: the row's unrealistic cases, and in
 the realistic cases with the 2.39 ms preemption, whether an answer reached the wire late (Q123).
+Since 2026-12-29 also page_test (page.txt, host_env.PAGE_BUILD_ARGS): spec 11 "A status reading
+is one snapshot", its spec 12.4 row's host half (user, Q165; its header).
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
         [--base e3d9437] [--board wican_pro]   (on madhouse-debian: the run that counts)
@@ -340,10 +342,13 @@ def main():
     # hold.txt.
     # Since 2026-12-28 also first_trip_test.c, no switch (spec 7 "the first trip's reason stays
     # until its latch is cleared", its 12.4 row's page and wire; user, Q148), into first_trip.txt.
+    # Since 2026-12-29 also page_test.c with PAGE_BUILD_ARGS (spec 11 "A status reading is one
+    # snapshot", its 12.4 row's host half; user, Q165), into page.txt.
     for label, test, args in (("force", "force_test.c", host_env.FORCE_BUILD_ARGS),
                               ("force_plain", "force_test.c", ""), ("boot_sha", "boot_sha_test.c", ""),
                               ("failcount", "failcount_test.c", ""), ("hold", "hold_test.c", ""),
-                              ("first_trip", "first_trip_test.c", "")):
+                              ("first_trip", "first_trip_test.c", ""),
+                              ("page", "page_test.c", host_env.PAGE_BUILD_ARGS)):
         work = host_env.scratch_dir("spec_shim_run")
         fo = host_env.build_path(os.path.join(work, label), a.local)
         rc, out = build('cd "%s" && NN_TEST=%s bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
@@ -404,6 +409,7 @@ def main():
                "histogram (decide_test), and spec 6.5 force-inhibit (force_test), and spec 11's boot_sha256 null rule (boot_sha_test), "
                "and spec 6.6 the failed-start count (failcount_test), and spec 6.7 the hold (hold_test), "
                "and spec 7 the first trip's reason (first_trip_test), "
+               "and spec 11 a status reading is one snapshot (page_test), "
                "and the shortest truck gaps (gaps_sched_test, gaps_test), run %s"
                % ident["started"],
                "board: %s's configuration" % a.board,

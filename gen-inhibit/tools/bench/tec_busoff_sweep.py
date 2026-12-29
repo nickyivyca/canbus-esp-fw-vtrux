@@ -107,6 +107,7 @@ import urllib.request
 
 import can                                                     # noqa: E402
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
+import page_answer as PA  # noqa: E402  a page without the worker's values (spec 11, 2026-12-29)
 import gi_diag  # noqa: E402  the diag DBC from git, by schema byte (toolkit item 10)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -142,7 +143,17 @@ TEC_BUS_OFF = 256
 
 
 def page():
-    """The whole /gen_inhibit JSON, or None."""
+    """The whole /gen_inhibit JSON, or None: also for a page without the worker's values, which
+    is no reading of the state (page_answer.py)."""
+    d = any_page()
+    if not PA.worker_answered(d):
+        print("  %s" % PA.WHY)
+        return None
+    return d
+
+
+def any_page():
+    """The page as the device gave it, one without the worker's values too, or None."""
     try:
         with urllib.request.urlopen("http://%s/gen_inhibit" % HOST,
                                     timeout=5.0) as r:
@@ -163,7 +174,7 @@ def build_id():
     null git_version came from reading it there).
     """
     try:
-        d = page()
+        d = any_page()
         sha = d.get("elf_sha256") if isinstance(d, dict) else None
         if isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha):
             return {"elf_sha256": sha}

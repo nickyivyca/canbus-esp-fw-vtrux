@@ -205,6 +205,13 @@ MUTANTS = [
     ("B9/B10: the burst timing line matched anywhere", 'BURST_VOID_RE = re.compile(r"^burst timing VOID: (.*)$", re.M)',
      'BURST_VOID_RE = re.compile(r"burst timing VOID(.*)$", re.M)'),
     ("B12: any reset kind will do", 'want = "SW" if restart == "reboot" else "PANIC"', 'want = m.group(1)'),
+    # the crash's core (2026-12-29, restart_guard G5)
+    ("B12: the crash's core not judged", "    rec_bad += core_bad\n", ""),
+    ("B12: any answer line will do", 'r"^CRASH ANSWER: asked %s core %s, HTTP 200, answered %s core %s: as asked$" % (\n'
+     "                kind, core, kind, core)", 'r"^CRASH ANSWER: .*: as asked$"'),
+    ("B12: a crash missing on a core passes", "    if seen and seen != B12_CORES:\n", "    if False:\n"),
+    ("B12: the refused core not asked for", "    if seen and not refused:\n", "    if False:\n"),
+    ("B12: a core not refused passes", 'if m and m.group(0).endswith(": as specified"):', "if m:"),
     # the restart record (follow-up (iii), reviewer, 2026-11-03)
     ("B12: the restart record not judged", "        why = b12_record(f)\n", "        why = None\n"),
     ("B12: a record's failure does not fail B12", 'result("B12", "FAIL" if bad or rec_bad else', 'result("B12", "FAIL" if bad else'),

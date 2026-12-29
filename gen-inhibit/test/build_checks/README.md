@@ -54,6 +54,10 @@ Q155, Q165, Q166). `board_ref.py`'s `BOARDS` holds the facts.
   the toolchain that reads the ELF.
 - **On the WiCAN Pro only:** the core options of `shared/boards` B12, and PSRAM
   off. So a one-core image (`pro_uni`) fails that row.
+- **The private abort's sites** (spec 12.4; user, 2026-12-29, Q179). The row names
+  each site by its function. Each board has one, twai_port T8's. The ESP32-S3's
+  file has two more, of the kept-driver switch (T17). They pass only while no
+  shipping source but twai_port's own names `kept_driver_switch`.
 - **On both:** a 1000 Hz tick.
 - **Judge a build while its board's component is in `managed_components/`.** Both
   boards' builds share that folder, and a build for one board takes the other's

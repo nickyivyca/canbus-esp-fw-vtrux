@@ -363,7 +363,12 @@ def main():
     # The two boards (2026-12-29, the port to the WiCAN Pro). vtrux_build.json lists the OBD's
     # board only: a Pro build's scan has the Pro's in its place, and its private abort is in
     # the ESP32-S3's register file.
-    s3 = {"twai_port_ll_esp32c3.c": None, "twai_port_ll_esp32s3.c": PORT["twai_port_ll_esp32c3.c"]}
+    S3_T8 = ("/* twai_ll_set_cmd_abort_tx() in here only */\nstatic IRAM_ATTR twai_port_buf_t abort_if_awaiting_raw(twai_dev_t *hw)\n{\n"
+             "    if (seen)\n    {\n        twai_ll_set_cmd_abort_tx(hw);\n    }\n    return seen;\n}\n"
+             "twai_port_buf_t twai_port_abort_if_awaiting(void)\n{\n    return abort_if_awaiting_raw(0);\n}\n")
+    S3_T17 = ("twai_port_buf_t twai_port_ll_%s(void)\n{\n    twai_ll_set_cmd_abort_tx(hw);\n    return seen;\n}\n")
+    S3_FILE = S3_T8 + S3_T17 % "abort" + S3_T17 % "reabort"
+    s3 = {"twai_port_ll_esp32c3.c": None, "twai_port_ll_esp32s3.c": S3_FILE}
     pro_board = os.path.join(TMP, "managed_components", "vtrux__wican_pro", "board.h")
 
     def pro(port=s3, board_text="#define BOARD 2\n", **kw):
@@ -396,6 +401,38 @@ def main():
     r = both(deps(rec + [os.path.join(TPORT, "twai_port_ll_esp32c3.c")]))
     case("a Pro build with the abort in the C3's register file only: the abort row fails",
          r[ABORT][0] is False and "twai_port_ll_esp32c3.c x1" in r[ABORT][1], r[ABORT][1])
+    # The S3's two more sites, the kept-driver switch's (spec 12.4, user, 2026-12-29, Q179)
+    def s3_file(text):
+        return dict(s3, **{"twai_port_ll_esp32s3.c": text})
+    r = both(deps(pro()))
+    case("a Pro build: the row names T17's two sites and says that no source names the setting",
+         r[ABORT][0] is True and "twai_port_ll_abort and twai_port_ll_reabort" in r[ABORT][1]
+         and "no other source names kept_driver_switch" in r[ABORT][1], r[ABORT][1])
+    r = both(deps(pro(port=s3_file(S3_T8))))
+    case("a Pro build with T8's site only passes", r[ABORT][0] is True and "T17" not in r[ABORT][1], r[ABORT][1])
+    setting = "void port(void) {\n    c.kept_driver_switch = true;\n}\n"
+    r = both(deps(pro(main={"gen_inhibit.c": GI_C + setting})))
+    case("a Pro build, gen_inhibit.c setting kept_driver_switch: fails, naming the file and the sites",
+         r[ABORT][0] is False and "main/gen_inhibit.c names kept_driver_switch" in r[ABORT][1]
+         and "twai_port_ll_reabort" in r[ABORT][1], r[ABORT][1])
+    r = both(deps(pro(main={"gi_port.h": "#define PORT_INIT { .kept_driver_switch = true }\n"})))
+    case("... or a header of main/", r[ABORT][0] is False and "main/gi_port.h" in r[ABORT][1], r[ABORT][1])
+    r = both(deps(pro(main={"gen_inhibit.c": GI_C + "// c.kept_driver_switch = true;\n/* kept_driver_switch\n   is false */\n"})))
+    case("... a comment about it does not count", r[ABORT][0] is True, r[ABORT][1])
+    r = both(deps(pro(port=dict(s3, **{"twai_port.h": "int twai_port_send(void);\nbool kept_driver_switch;\n"}))))
+    case("... nor twai_port's own definition of it", r[ABORT][0] is True, r[ABORT][1])
+    for label, text, words in (
+            ("a fourth site, in another function of the S3's file", S3_FILE + S3_T17 % "other", "twai_port_ll_other"),
+            ("T17's abort twice in one function", S3_T8 + S3_T17 % "abort" + S3_T17 % "abort", "x3"),
+            ("T8's function twice", S3_T8 + S3_T8, "x2"),
+            ("T17's sites and not T8's", S3_T17 % "abort" + S3_T17 % "reabort", "abort_if_awaiting_raw"),
+            ("a site in a macro", S3_FILE + "#define ABORT(hw) twai_ll_set_cmd_abort_tx(hw)\n", "no function")):
+        r = both(deps(pro(port=s3_file(text))))
+        case("a Pro build, %s: fails" % label, r[ABORT][0] is False and words in r[ABORT][1], r[ABORT][1])
+    project(port={"twai_port_ll_esp32c3.c": PORT["twai_port_ll_esp32c3.c"] + S3_T17 % "abort"})
+    r = both(deps(product_record()))
+    case("an OBD build with a T17 site: fails, the OBD keeps one", r[ABORT][0] is False and "twai_port_ll_abort" in r[ABORT][1],
+         r[ABORT][1])
     for target in ("esp32", None):
         project(target=target)
         r = both(deps(product_record()))

@@ -40,6 +40,16 @@ readback before the restart POST plus every distinct reading after it (the switc
 not survive a restart). --restart crash POSTs --crash-path instead of /system_reboot.
 Each cycle also records the build and the reset reasons read after the restart. Files
 are then named restart_error_frames_<condition>[_hookon|_hookoff][_crash]_<stamp>.
+
+2026-12-29, the crash's core (restart_guard SPEC G5; user, Q178): --core 0|1 adds &core= to the
+crash path. On a board with two cores a crash on each is a case of its own, since the restart stop
+first stalls the other core. The device answers before it crashes, and the answer names the crash
+and the core. Each crash cycle records the answer (crash_answer) and prints one line,
+"CRASH ANSWER: asked <kind> core <n>, HTTP <s>, answered <kind> core <n>: as asked"; with --core, an
+answer that is not as asked ends the run with exit 1. The name then has _core<n> after _crash.
+--want-refused N sends one crash for core N and wants HTTP 400 and no restart, for a core that the
+image does not have. It opens no adapter and prints "REFUSED CORE: ...". Exit 0 as specified, 1
+not, 2 when the page was not read or no answer came.
 """
 import argparse
 import gzip
@@ -49,6 +59,9 @@ import statistics
 import sys
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 from collections import Counter
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
@@ -197,7 +210,68 @@ def record_get(lf, path):
         return "unread: %s" % repr(e)[:80]
 
 
-def window_loss(sent_epoch, seen, offset, lo_wire, hi_wire, exclude=(CMD_ID,)):
+def post_answer(host, path, timeout=5.0):
+    """One POST with an empty body: {"status", "answer"}, the answer a JSON object, or the body's first
+    200 characters. A 4xx is a status. No answer: status None, and "error"."""
+    req = urllib.request.Request("http://%s%s" % (host, path), data=b"", method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            st, body = r.status, r.read().decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        st, body = e.code, e.read().decode("utf-8", "replace")
+    except Exception as e:      # noqa: BLE001  the device may restart before it answers
+        return {"status": None, "answer": None, "error": repr(e)[:80]}
+    try:
+        got = json.loads(body)
+    except ValueError:
+        got = None
+    return {"status": st, "answer": got if isinstance(got, dict) else body[:200]}
+
+
+def crash_kind(path):
+    """The crash the path asks for (illegal or abort), or None."""
+    return (urllib.parse.parse_qs(urllib.parse.urlsplit(path).query).get("crash") or [None])[0]
+
+
+def crash_judged(path, core, ans):
+    """(as asked, the CRASH ANSWER line) for the answer to one crash POST. core None: none was asked
+    for, so an answer that names any core, or none (an image from before 2026-12-29), is as asked."""
+    a = ans.get("answer") if isinstance(ans.get("answer"), dict) else {}
+    kind, got = crash_kind(path), a.get("core")
+    is_core = isinstance(got, int) and not isinstance(got, bool)
+    ok = (ans.get("status") == 200 and kind is not None and a.get("crash") == kind
+          and ((is_core and got == core) if core is not None else (is_core or "core" not in a)))
+    return ok, "CRASH ANSWER: asked %s core %s, HTTP %s, answered %s core %s: %s" % (
+        kind, "any" if core is None else core, ans.get("status"), a.get("crash", "nothing"), a.get("core", "not named"),
+        "as asked" if ok else "NOT as asked")
+
+
+REFUSED_WAIT_S = 3.0        # after the refused POST; a crash comes 0.3 s after its answer (G5)
+
+
+def refused_core(LF, path, core, post=post_answer, sleep=time.sleep):
+    """(exit code, line): a crash asked for on a core the image does not have is refused with 400 (G5),
+    and the device does not restart: the same image, and an uptime that went on over the wait."""
+    before = LF.page()
+    if before is None:
+        return 2, "REFUSED CORE: the page was not read before the POST: nothing sent"
+    ans = post(LF.HOST, "%s&core=%d" % (path, core))
+    sleep(REFUSED_WAIT_S)
+    after = LF.page()
+    if after is None and ans.get("status") is not None:
+        sleep(REFUSED_WAIT_S)
+        after = LF.page()
+    ub, ua = before.get("uptime_ms"), (after or {}).get("uptime_ms")
+    line = "REFUSED CORE: asked %s core %d, HTTP %s, uptime %s -> %s ms: " % (
+        crash_kind(path), core, ans.get("status"), ub, ua)
+    if ans.get("status") is None or not isinstance(ub, int) or not isinstance(ua, int):
+        return 2, line + "not judged (%s)" % (ans.get("error") or "the page was not read")
+    on = ua - ub >= 0.9 * REFUSED_WAIT_S * 1000 and before.get("elf_sha256") == after.get("elf_sha256")
+    ok = ans["status"] == 400 and on
+    return 0 if ok else 1, line + ("as specified" if ok else "NOT as specified (want 400 and no restart)")
+
+
+def window_loss(sent_epoch,seen, offset, lo_wire, hi_wire, exclude=(CMD_ID,)):
     """Multiset loss restricted to sent frames whose send time (on the wire clock) falls in
     [lo_wire, hi_wire], against the witness frames in that window widened by 0.1 s."""
     s = [(t + offset, i, d) for t, i, d in sent_epoch if lo_wire <= t + offset <= hi_wire]
@@ -237,6 +311,10 @@ def main():
     ap.add_argument("--hook-field", default=None, help="the /gen_inhibit page field reporting the switch")
     ap.add_argument("--restart", choices=("reboot", "crash"), default="reboot")
     ap.add_argument("--crash-path", default=None, help="POST path of the test-only crash trigger")
+    ap.add_argument("--core", type=int, choices=(0, 1), default=None,
+                    help="the core the crash runs on (&core= on the crash path); the answer must name it")
+    ap.add_argument("--want-refused", type=int, default=None, metavar="CORE",
+                    help="only send one crash for this core, which the image does not have, and want 400 and no restart")
     ap.add_argument("--trigger", default=None,
                     help="take the crash path from the firmware repo's trigger table (vtrux_checks.json inert_triggers), "
                          "e.g. RESTART_GUARD_TEST; the folder holding it is $GI_FW_REPO or this repo's gen-inhibit/firmware/")
@@ -251,9 +329,18 @@ def main():
         a.crash_path = trigger_post(a.trigger)
     if a.restart == "crash" and not a.crash_path:
         ap.error("--restart crash needs --crash-path")
+    if (a.core is not None or a.want_refused is not None) and a.restart != "crash":
+        ap.error("--core and --want-refused need --restart crash")
+    if a.want_refused is not None:
+        import lowid_flood_skip_bench as LF
+        rc, line = refused_core(LF, a.crash_path, a.want_refused)
+        print(line)
+        return rc
     want = None if a.hook is None else (a.hook == "on")
     extra_keys = tuple(k for k in a.page_keys.split(",") if k)
     restart_path = "/system_reboot" if a.restart == "reboot" else a.crash_path
+    if a.core is not None:
+        restart_path += "&core=%d" % a.core
     import can
     import lowid_flood_skip_bench as LF
     import e4_device_calibration as E
@@ -292,8 +379,9 @@ def main():
                 print("FAIL: the hook reads %r on the page, %r was requested" % (got_hook, want))
                 return 1
         stamp = time.strftime("%Y%m%dT%H%M%S")
-        tag = a.condition + ("" if want is None else "_hook" + a.hook) + ("" if a.restart == "reboot" else "_crash")
-        rec = {"when": stamp, "condition": a.condition, "hook_requested": a.hook,
+        tag = a.condition + ("" if want is None else "_hook" + a.hook) + ("" if a.restart == "reboot" else "_crash") + (
+            "" if a.core is None else "_core%d" % a.core)
+        rec = {"when": stamp, "condition": a.condition, "hook_requested": a.hook, "core_asked": a.core,
                "hook_field": a.hook_field, "restart": a.restart, "restart_path": restart_path, "trigger": a.trigger, "cycle": cyc, "power": a.power,
                "capture": os.path.basename(E.CAPTURE), "seconds": a.seconds, "arm_at": a.arm_at,
                "post_at": a.post_at, "build_before": LF.build_id(),
@@ -319,6 +407,10 @@ def main():
             try:
                 if what == "arm":
                     LF.dev_post("/gen_inhibit_set?mode=3")
+                elif a.restart == "crash":      # it answers, and crashes 0.3 s later
+                    ev["crash_answer"] = post_answer(LF.HOST, restart_path)
+                    if ev["crash_answer"]["status"] != 200:
+                        raise OSError("HTTP %s" % (ev["crash_answer"]["status"] or ev["crash_answer"].get("error")))
                 else:
                     LF.dev_post(restart_path, timeout=5.0)
                 ev[what + "_http"] = "ok"
@@ -439,6 +531,11 @@ def main():
                   len(fails), rec["loss_excluding_0x051"]["lost"],
                   (rec["loss_in_restart_window_excluding_0x051"] or {}).get("lost"),
                   os.path.basename(path)))
+        if a.restart == "crash":
+            as_asked, line = crash_judged(restart_path, a.core, ev.get("crash_answer") or {})
+            print(line)
+            if a.core is not None and not as_asked:
+                rc = 1
         if rec.get("witness_void_line"):
             print(rec["witness_void_line"])
         for k in extra_keys:

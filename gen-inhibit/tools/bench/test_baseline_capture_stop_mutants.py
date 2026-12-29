@@ -61,6 +61,16 @@ MUTANTS = [
      '      inert rt present --switch RESTART_GUARD_TEST\n',
      '      $PY -B $A/page_state.py --label "B12 rt early" --out "$D/B12_rt_end_page.json"\n'
      '      inert rt present --switch RESTART_GUARD_TEST\n'),
+    # the crash's core (2026-12-29, restart_guard G5)
+    ("otagroup: the Pro's crashes with no core", "baseline_b_otagroup.sh",
+     ' --core ${r#*_core}" ;;', '" ;;'),
+    ("otagroup: abort never asked for", "baseline_b_otagroup.sh",
+     'crash=${kind%_core?} --core', 'crash=illegal --core'),
+    ("otagroup: the Pro restarts as the OBD", "baseline_b_otagroup.sh",
+     'wican_pro) CYCLES="reboot crash_illegal_core0 crash_illegal_core1 reboot crash_abort_core0 crash_abort_core1"; NO_CORE=2',
+     'wican_pro) CYCLES="reboot crash crash reboot reboot crash"; NO_CORE=2'),
+    ("otagroup: core 1 wanted refused on the Pro", "baseline_b_otagroup.sh", 'crash_abort_core1"; NO_CORE=2', 'crash_abort_core1"; NO_CORE=1'),
+    ("otagroup: no board is the OBD", "baseline_b_otagroup.sh", "        wican_v3)  CYCLES=", "        wican_v3|'')  CYCLES="),
     # the WiCAN's power as given (gen-inhibit reviewer, 2026-11-16)
     ("hand: no GI_WICAN_POWER refusal", "baseline_b_hand.sh",
      '[ -n "${GI_WICAN_POWER:-}" ] || { echo "baseline_b_hand.sh needs', ': || { echo "baseline_b_hand.sh needs'),

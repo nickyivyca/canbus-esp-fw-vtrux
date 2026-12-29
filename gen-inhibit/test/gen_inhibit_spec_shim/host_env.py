@@ -40,6 +40,11 @@ FORCE_BUILD_ARGS = "-DGI_FORCE_INHIBIT=1"
 # time and adds the preemption after it (its header, "THE DECIDE TIME, HELD"). One string,
 # so run_spec_shim.py builds it the same way everywhere.
 GAPS_BUILD_ARGS = "-Wl,--wrap=gi_on_frame,--wrap=esp_timer_get_time"
+# page_test.c's extra build.sh argument (2026-12-29, spec 11 "A status reading is one
+# snapshot"): the wrap of state_copy_create() through which a case sees each copy being made
+# (its header, "HOW A CASE SEES THE COPY"). One string, so run_spec_shim.py and
+# product_mutants.py build it the same way.
+PAGE_BUILD_ARGS = "-Wl,--wrap=state_copy_create"
 
 
 def _gi_paths():

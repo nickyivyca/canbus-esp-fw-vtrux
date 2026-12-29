@@ -83,6 +83,7 @@ sys.path.insert(0, HERE)
 import gi_board as GB            # noqa: E402
 import gi_supply as GS           # noqa: E402
 import image_elf_sha as IMG      # noqa: E402
+import page_answer as PA         # noqa: E402
 import page_state as PS          # noqa: E402
 
 PAGE, ERASE = "/gi_bench", "/gi_bench_erase"
@@ -156,13 +157,14 @@ def bench_page(timeout=10.0):
 
 
 def device_page():
-    """page_state's fields of /gen_inhibit, or raises Refused."""
+    """page_state's fields of /gen_inhibit, or raises Refused; a page without the worker's values
+    (page_answer.py) is read again, as one that did not come."""
     last = None
     for i in range(4):
         if i:
             time.sleep(1.0)
         try:
-            return PS.state(PS.read_page(8.0))
+            return PS.state(PA.refuse(PS.read_page(8.0)))
         except Exception as e:      # noqa: BLE001  the last one is the reason
             last = "%s: %s" % (type(e).__name__, e)
     raise Refused("no /gen_inhibit page: %s" % last)

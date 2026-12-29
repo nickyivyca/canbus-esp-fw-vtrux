@@ -1581,6 +1581,29 @@ def _count_calls(p, needle):
     return n
 
 
+def _code_of(p):
+    """The file's text with its comments taken out."""
+    text = open(p, encoding="utf-8", errors="replace").read()
+    return re.sub(r"/\*.*?\*/|//[^\n]*", " ", text, flags=re.S)
+
+
+def _sites_by_function(p, needle):
+    """[the function each call of `needle(` in the file at p is in], in the file's order, comments
+    excluded; "no function" for one outside every body (a macro)."""
+    code = _code_of(p)
+    out = []
+    bodies = []
+    for m in re.finditer(r"^[A-Za-z_][\w \t*]*?\b(\w+)\s*\([^;{}]*\)\s*\{", code, re.M):
+        depth, k = 1, m.end()
+        while k < len(code) and depth:
+            depth += {"{": 1, "}": -1}.get(code[k], 0)
+            k += 1
+        bodies.append((m.end(), k, m.group(1)))
+    for c in re.finditer(r"\b%s\s*\(" % re.escape(needle), code):
+        out.append(next((name for a, b, name in bodies if a <= c.start() < b), "no function"))
+    return out
+
+
 # The instrument-only abort probe: never in a flight build, refused by the
 # integrity check (spec 3.2's exemption). main/gi_txabort_probe.c until port
 # step 1c moved it to shared/twai_port's test_app/ (T13).
@@ -1590,6 +1613,12 @@ PROBE = "managed_components/vtrux__twai_port/test_app/twai_port_txabort_probe.c"
 # shipping source labels them, from the copy the build downloaded.
 TWAI_PORT_C = "managed_components/vtrux__twai_port/twai_port.c"
 TWAI_PORT_LL = "managed_components/vtrux__twai_port/twai_port_ll_%s.c"     # % the chip (T8)
+TWAI_PORT_DIR = "managed_components/vtrux__twai_port/"
+# The function of each file that holds T8's abort, and those of T17's two, of the kept-driver switch,
+# which the ESP32-S3's file alone has (spec 12.4, user, 2026-12-29, Q179).
+T8_ABORT = {"esp32c3": "twai_port_abort_if_awaiting", "esp32s3": "abort_if_awaiting_raw"}
+T17_ABORTS = {"esp32c3": (), "esp32s3": ("twai_port_ll_abort", "twai_port_ll_reabort")}
+KEPT_SWITCH = "kept_driver_switch"
 
 
 def check_one_transmit_owner(build_dir=None, run=subprocess.run):
@@ -1648,7 +1677,8 @@ def check_one_transmit_owner(build_dir=None, run=subprocess.run):
 
 
 def check_private_abort_confined(build_dir=None, run=subprocess.run):
-    """The private HAL abort appears exactly ONCE, in twai_port's C3 register file.
+    """The private HAL abort appears exactly ONCE, in twai_port's register file; on the WiCAN Pro
+    also at the two sites of the kept-driver switch, while nothing chooses that switch.
 
     twai_ll_set_cmd_abort_tx() is below the public driver API. Spec 5.2 items 4 and
     9 sanction its use -- item 4's abort-and-recheck loop is built on it -- so it
@@ -1663,20 +1693,32 @@ def check_private_abort_confined(build_dir=None, run=subprocess.run):
     until step 1b the one site was in gen_inhibit.c. The scheduler reaches it
     through the port's twai_port_abort_if_awaiting(), so once the scheduler is
     wired in, gen_inhibit.c must call that, or the abort has been lost.
+
+    THE ESP32-S3's FILE HAS TWO MORE (spec 12.4, user, 2026-12-29, Q179): twai_port T17's, of the
+    kept-driver switch. "They are allowed only while no gen-inhibit source sets
+    kept_driver_switch; the check names each site by its function and looks for that setting."
+    So each site is judged by its function, at most once each. The setting is looked for in every
+    shipping source but twai_port's own, which defines it: any mention outside a comment counts.
     """
     name = "the private TWAI abort is confined"
     files, why = shipping_sources(build_dir or os.path.join(REPO, "build"), run)
     if files is None:
         row(name, None, "the shipping source cannot be listed: %s" % why, ref_missing=True)
         return
-    ll = TWAI_PORT_LL % build_target(build_dir or os.path.join(REPO, "build"))
+    chip = build_target(build_dir or os.path.join(REPO, "build"))
+    ll = TWAI_PORT_LL % chip
     hits = []
     for rel in sorted(files):
         if rel == PROBE:
             continue
-        n = _count_calls(files[rel], "twai_ll_set_cmd_abort_tx")
-        if n:
-            hits.append((rel, n))
+        sites = _sites_by_function(files[rel], "twai_ll_set_cmd_abort_tx")
+        if sites:
+            hits.append((rel, sites))
+    t8, t17 = T8_ABORT.get(chip), T17_ABORTS.get(chip, ())
+    in_ll = dict(hits).get(ll, [])
+    extra = [f for f in in_ll if f != t8]
+    keeps = sorted(rel for rel in files if not rel.startswith(TWAI_PORT_DIR)
+                   and re.search(r"\b%s\b" % KEPT_SWITCH, _code_of(files[rel])))
 
     # IS THE SCHEDULER WIRED IN? Keyed on gen_inhibit.c including gi_sched.h,
     # because that is what makes the port's abort mandatory for gen-inhibit rather
@@ -1694,12 +1736,17 @@ def check_private_abort_confined(build_dir=None, run=subprocess.run):
         port_calls = _count_calls(gi, "twai_port_abort_if_awaiting")
 
     problems = []
-    if not (len(hits) == 1 and hits[0][0] == ll and hits[0][1] == 1):
+    if not (len(hits) == 1 and hits[0][0] == ll and in_ll.count(t8) == 1
+            and len(set(extra)) == len(extra) and set(extra) <= set(t17)):
         problems.append(
             "no shipping source calls twai_ll_set_cmd_abort_tx: twai_port's register file "
             "has lost it (T8)" if not hits else
-            "called from %s -- it may appear ONCE, in %s, and nowhere else"
-            % (", ".join("%s x%d" % h for h in hits), ll))
+            "called from %s -- it may appear ONCE, in %s's %s%s, and nowhere else"
+            % (", ".join("%s x%d (%s)" % (rel, len(s), ", ".join(s)) for rel, s in hits), ll, t8,
+               ", and once each in T17's %s" % " and ".join(t17) if t17 else ""))
+    if extra and keeps:
+        problems.append("%s names %s: T17's %s may then run (spec 12.4, Q179)" % (
+            ", ".join(keeps), KEPT_SWITCH, " and ".join(extra)))
     if wired and not port_calls:
         problems.append(
             "the scheduler IS wired in but gen_inhibit.c never calls "
@@ -1707,8 +1754,9 @@ def check_private_abort_confined(build_dir=None, run=subprocess.run):
             "can never preempt telemetry")
     row(name, not problems,
         "; ".join(problems) if problems else
-        "exactly one site, in %s (T8)%s"
-        % (os.path.basename(ll), ", reached from gen_inhibit.c's device HAL through "
+        "exactly one site, %s in %s (T8)%s%s"
+        % (t8, os.path.basename(ll), "; also T17's %s, and no other source names %s" % (
+            " and ".join(extra), KEPT_SWITCH) if extra else "", ", reached from gen_inhibit.c's device HAL through "
            "twai_port_abort_if_awaiting (x%d)" % port_calls if wired else
            "; the scheduler is not wired in"))
 

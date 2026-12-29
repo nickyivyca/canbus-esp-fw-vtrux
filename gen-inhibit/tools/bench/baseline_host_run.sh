@@ -201,6 +201,15 @@ if [ -e "$STAGE/test/gen_inhibit_shim/wican_ref.py" ]; then
           shared/twai_port/twai_port.c shared/twai_port/twai_port_ll_esp32c3.c shared/twai_port/test/twai_fake.c"
     SHIP="shared/wican shared/can_port shared/twai_port"
     CANSRC="shared/can_port/can_port.c shared/can_port/can_stock.c shared/twai_port/twai_port.c shared/twai_port/twai_port_ll_esp32c3.c shared/twai_port/test/twai_fake.c"
+    # THE STATUS PAGE'S COPY AND THE WICAN PRO (2026-12-29). From the port to the Pro the shim
+    # compiles shared/state_copy (its page_copy.c includes it), and its Pro configuration
+    # (shim_test_pro) twai_port's S3 register file. A commit with page_copy.c ships and hashes both.
+    if [ -e "$STAGE/test/gen_inhibit_shim/page_copy.c" ]; then
+      PROSRC="shared/state_copy/state_copy.c shared/twai_port/twai_port_ll_esp32s3.c"
+      NEED="$NEED $PROSRC"
+      SHIP="$SHIP shared/state_copy"
+      CANSRC="$CANSRC $PROSRC"
+    fi
   fi
   for f in $NEED; do
     git -C "$TOP" cat-file -e "$WTAG:$f" 2>/dev/null || { echo "no $f at $WTAG" >&2; exit 2; }
@@ -340,6 +349,13 @@ step shim_asan bash -c 'make -s clean && make -s asan && ./shim_test'
 # goes in through CC, which compiles and links, leaving the Makefile's CFLAGS as they are.
 step shim_autoarm bash -c 'make -s clean && make -s shim_test_autoarm && ./shim_test_autoarm'
 step shim_autoarm_asan bash -c 'make -s clean && make -s CC="gcc -fsanitize=address,undefined -fno-omit-frame-pointer" shim_test_autoarm && ./shim_test_autoarm'
+# The same cases in the WiCAN Pro's configuration (spec 12.4 "Per board": a host row passes for both
+# boards only if it ran for each), where the archive has that build. The scheduler, core and
+# config suites below and above compile nothing that differs between the boards.
+if grep -q '^shim_test_pro:' Makefile; then
+  step shim_pro bash -c 'make -s clean && make -s shim_test_pro && ./shim_test_pro'
+  step shim_pro_asan bash -c 'make -s clean && make -s CC="gcc -fsanitize=address,undefined -fno-omit-frame-pointer" shim_test_pro && ./shim_test_pro'
+fi
 cd ../gen_inhibit_sched
 step sched bash -c 'make -s clean && make -s && ./sched_test'
 step sched_asan bash -c 'make -s clean && make -s asan && ./sched_test'

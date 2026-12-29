@@ -73,6 +73,7 @@ import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
+import page_answer as PA     # noqa: E402  a page without the worker's values (spec 11, 2026-12-29)
 import page_state as PS      # noqa: E402  the page read (2026-11-30: with the hotspot's rejoin)
 import wican_reboot as WR    # noqa: E402  hotspot_select, Rejoin
 import vcm_ask               # noqa: E402  condition 6's speed reference, by its raw value
@@ -443,6 +444,21 @@ def read_row(t, p):
             drv.get("rec"), p.get("err_burst"), drv.get("tec"), drv.get("state"))
 
 
+def keep_read(rec, reads, rejoin, t_start, t, p):
+    """One poll's page p (None: not read) at t: a row in reads; or the hotspot's rejoin; or, for a
+    page without the worker's values (page_answer.py), its time in the record only: the hotspot
+    is there, and the state was not read."""
+    if p is None:
+        rejoin.unreadable(t_start)
+    elif not PA.worker_answered(p):
+        rec.setdefault("pages_without_the_worker", []).append(t)
+    else:
+        # appended last so earlier indices keep their meaning: the skip counters
+        # and rx_missed, so a stale or late frame at a boot can be checked against
+        # what the device counted (reviewer, 2026-10-10)
+        reads.append(read_row(t, p))
+
+
 def first_read_errors(reads_after):
     """The error counters at the earliest page read after the boot, by name (None: no read).
     A row from a record written before 2026-12-10 has none of them, and they read None."""
@@ -734,14 +750,7 @@ def main():
     def poll():
         while not stop.is_set():
             p = read_page()
-            t = time.time()
-            if p is None:
-                rejoin.unreadable(t_start)
-            if p is not None:
-                # appended last so earlier indices keep their meaning: the skip counters
-                # and rx_missed, so a stale or late frame at a boot can be checked against
-                # what the device counted (reviewer, 2026-10-10)
-                reads.append(read_row(t, p))
+            keep_read(rec, reads, rejoin, t_start, time.time(), p)
             stop.wait(0.2)
     send_epoch = []
     sent_k = []                     # indices of the frames that were sent

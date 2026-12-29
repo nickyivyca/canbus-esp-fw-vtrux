@@ -95,6 +95,7 @@ sys.path.insert(0, HERE)
 
 from e4_rig_calibration import BITRATE, CAPTURE, FOREIGN_IDS, Witness  # noqa: E402
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
+import page_answer as PA  # noqa: E402  a page without the worker's values (spec 11, 2026-12-29)
 
 HOST = "192.168.80.1"
 CMD_ID = 0x051
@@ -157,7 +158,7 @@ def build_id():
     # SINCE 2026-10-25: the image from /gen_inhibit's elf_sha256 (spec 11, "The page names the
     # binary it runs"), never /check_status, which answers with the device's config,
     # credentials included (reviewer, 2026-10-20). git_version above is history.
-    page = status()
+    page = any_page()
     sha = page.get("elf_sha256") if isinstance(page, dict) else None
     if isinstance(sha, str) and len(sha) == 64 and all(c in "0123456789abcdef" for c in sha):
         return sha
@@ -165,6 +166,16 @@ def build_id():
 
 
 def status():
+    """The status page, or None: also for one without the worker's values, which is no reading
+    of the state (page_answer.py)."""
+    page = any_page()
+    if not PA.worker_answered(page):
+        print("  %s" % PA.WHY)
+        return None
+    return page
+
+
+def any_page():
     """The status page, tolerating a trailing fragment (see bench_ota_guard)."""
     st, txt = gi("/gen_inhibit")
     if st != 200:

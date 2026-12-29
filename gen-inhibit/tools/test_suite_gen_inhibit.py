@@ -542,11 +542,13 @@ def test_suites(settings, shas):
     check("baseline_b_otagroup.sh: rxq_page checks rxq against man; the prod page's other is rxq; no man2 step",
           '--image "$(img rxq)" --other "$(img man)"' in otag_sh and '--other "$(img rxq)"' in otag_sh
           and "img man2" not in otag_sh and "\n    man2)" not in otag_sh, "")
-    check("baseline_b_hand.sh: B17a's other image is rxq", 'M2=$(img_in "$W/build/rxq" "")' in hand_sh
+    check("baseline_b_hand.sh: B17a's other image is rxq", 'M2=$(img_in "$(img_dir rxq)" "")' in hand_sh
           and "build/man2" not in hand_sh, "")
-    # port stage (b), 2026-11-28: every image in build/<variant> (shared/tools R31), none in build-tester-*
-    check("baseline_b_hand.sh and baseline_b_otagroup.sh: the images in build/<variant>, none in build-tester-*",
-          hand_sh.count('img_in "$W/build/man" ""') == 3 and 'img() { img_in "$W/build/$1"; }' in otag_sh
+    # port stage (b), 2026-11-28: every image in build/<variant> (shared/tools R31), none in build-tester-*;
+    # the variant is the board's from 2026-12-29 (bench_images.sh's img_dir)
+    check("baseline_b_hand.sh and baseline_b_otagroup.sh: the images in the board's build/<variant>, none named by hand",
+          hand_sh.count('img_in "$(img_dir man)" ""') == 3 and 'img() { img_in "$(img_dir "$1")"; }' in otag_sh
+          and "$W/build/" not in hand_sh and "$W/build/" not in otag_sh
           and "build-tester" not in hand_sh.replace("build-tester-*", "") and "build-tester" not in otag_sh, "")
     # C1r (the auto-arm supply batch, 2026-11-30): upload_cut_probe.py's rehearsal, in its own group on
     # _man with the X2 on its app, _rt uploaded (ruling (a), 2026-12-01), the output kept on
@@ -567,8 +569,8 @@ def test_suites(settings, shas):
     # the prod stand-in was _man's ELF, and upload_cut_probe refused at the upload, the bench taken)
     step = hand_sh[hand_sh.index("    C1r|C1)"):]
     step = step[:step.index(";;")]
-    check("baseline_b_hand.sh: C1r and C1 upload _rt from build/rt/ while _man runs; no GI_PROD_DIR",
-          'M=$(img_in "$W/build/man" "") && P=$(img_in "$W/build/rt" "_rt")' in step
+    check("baseline_b_hand.sh: C1r and C1 upload the board's _rt while its _man runs; no GI_PROD_DIR",
+          'M=$(img_in "$(img_dir man)" "") && P=$(img_in "$(img_dir rt)" "_rt")' in step
           and '--image "$M" --other "$P"' in step and "GI_PROD_DIR" not in step, step[:300])
     rt_bin = bench.images["wican_rt"].params["bin"]
     with open(rt_bin, "rb") as f:
@@ -1862,6 +1864,14 @@ def test_pro_board(settings, bench):
         check("Pro: every check's tools get GI_WICAN_BOARD wican_pro",
               cs and all(c.env.get("GI_WICAN_BOARD") == "wican_pro" for c in cs),
               [c.id for c in cs if c.env.get("GI_WICAN_BOARD") != "wican_pro"])
+        b12 = {n: [c.outputs for g in b.groups for c in g.checks if c.id == "B12"] for n, b in (("pro", pb), ("obd", ob))}
+        cores = ["B12_%d_live_crash_%s_core%d.txt" % x for x in ((2, "illegal", 0), (3, "illegal", 1),
+                                                                 (5, "abort", 0), (6, "abort", 1))]
+        check("Pro: B12 wants a file of each crash on each core, the OBD's wants its three crashes; both the refused core",
+              len(b12["pro"]) == len(b12["obd"]) == 1
+              and [f for f in b12["pro"][0] if "crash" in f] == cores
+              and [f for f in b12["obd"][0] if "crash" in f] == ["B12_%d_live_crash.txt" % k for k in (2, 3, 6)]
+              and all("B12_core_refused.txt" in b12[n][0] and "B12_7_off_reboot.txt" in b12[n][0] for n in b12), b12)
         b21 = [c for c in cs if c.id == "B21"]
         check("Pro: B21's image is {gi_images}/build/pro_man/<its file>",
               b21 and b21[0].argv[2] == "{gi_images}/build/pro_man/wican-fw_pro_t.bin", b21 and b21[0].argv)

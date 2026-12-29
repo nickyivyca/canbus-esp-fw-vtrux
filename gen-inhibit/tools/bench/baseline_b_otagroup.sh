@@ -58,14 +58,29 @@ for s in $STEPS; do
   case $s in
     rt)
       ota rt "$(img rt)"
+      # The crash's core (2026-12-29; restart_guard G5, user, Q178). On the WiCAN Pro, each crash on each
+      # core: the restart stop first stalls the other core, so each is a case of its own. The OBD has
+      # one core and keeps its order of before. A core that the image does not have is refused.
+      case "${GI_WICAN_BOARD:-}" in
+        wican_v3)  CYCLES="reboot crash crash reboot reboot crash"; NO_CORE=1 ;;
+        wican_pro) CYCLES="reboot crash_illegal_core0 crash_illegal_core1 reboot crash_abort_core0 crash_abort_core1"; NO_CORE=2 ;;
+        *) echo "B12: GI_WICAN_BOARD is '${GI_WICAN_BOARD:-}', not wican_v3 or wican_pro: nothing run"; exit 2 ;;
+      esac
       k=0
-      for r in reboot crash crash reboot reboot crash; do
+      for r in $CYCLES; do
         k=$((k + 1))
-        extra=""; [ $r = crash ] && extra="--crash-path /gi_quiesce?crash=illegal"
-        $PY -B $A/restart_error_frames.py --condition live --cycles 1 --restart $r $extra \
+        case $r in
+          reboot) extra="--restart reboot" ;;
+          crash)  extra="--restart crash --crash-path /gi_quiesce?crash=illegal" ;;
+          *) kind=${r#crash_}; extra="--restart crash --crash-path /gi_quiesce?crash=${kind%_core?} --core ${r#*_core}" ;;
+        esac
+        $PY -B $A/restart_error_frames.py --condition live --cycles 1 $extra \
           --record-get /gi_quiesce --power "$PWR; image $C _man_rt" > "$D/B12_${k}_live_$r.txt" 2>&1
         echo "B12 $k live $r exit $?"
       done
+      $PY -B $A/restart_error_frames.py --condition off --restart crash --crash-path "/gi_quiesce?crash=illegal" \
+        --want-refused $NO_CORE --power "$PWR; image $C _man_rt" > "$D/B12_core_refused.txt" 2>&1
+      echo "B12 core $NO_CORE refused exit $?"
       $PY -B $A/restart_error_frames.py --condition off --cycles 1 --restart reboot \
         --record-get /gi_quiesce --power "$PWR; image $C _man_rt" > "$D/B12_7_off_reboot.txt" 2>&1
       echo "B12 7 off reboot exit $?"
