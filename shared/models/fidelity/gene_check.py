@@ -79,6 +79,7 @@ from vtrux_models.gene import Gene, receivers as RX         # noqa: E402
 from vtrux_models.gene import gene as GM                    # noqa: E402
 from vtrux_models.vcm import GenCommand, VCM                # noqa: E402
 from vtrux_models.vcm import gen_command as GC              # noqa: E402
+from vtrux_models.vcm import speed_loop as SL               # noqa: E402
 
 STEP = 0.010                            # the harness's pass
 PHASES = (0.0, 0.0025, 0.005, 0.0075)   # of the inverter's tick, not known
@@ -201,15 +202,21 @@ def held_at(timeline, times):
     return out
 
 
-def run_gene(receiver, frames, end, phase):
-    """The inverter on a capture's 0x051, through its port: {id: [(t, d)]}."""
+def run_gene(receiver, frames, end, phase, speed):
+    """The inverter on a capture's 0x051, through its port, and on the shaft at the
+    capture's speed (0x054): {id: [(t, d)]}."""
     clock = Clock(frames[0][0] + phase - STEP)
     g, k, out = Gene(clock, receiver), 0, {}
+    n = bisect_left(speed, clock.now(), key=_t)
+    g.set_input("shaft_rpm", 0.0)
     while clock.now() < end:
         clock.advance(STEP)
         while k < len(frames) and frames[k][0] <= clock.now():
             g.ports["pt"].deliver(Frame(frames[k][0], 0x051, frames[k][1]))
             k += 1
+        while n < len(speed) and speed[n][0] <= clock.now():
+            g.set_input("shaft_rpm", float((speed[n][1][0] | speed[n][1][1] << 8) - GM.SPEED_ZERO))
+            n += 1
         g.step()
         g.emit()
         for f in g.ports["pt"].drain():
@@ -233,7 +240,7 @@ OLD_MODE = "0x053 from the engine"      # a mutant: Gene as it was before D5
 NOT_BLOCKED = ("per frame", "last wins", "Gene per_frame", "Gene last")
 
 
-def predict(frames, times, times53, end):
+def predict(frames, times, times53, end, speed):
     """{model: ([0x471 at times, per phase], [share of 0x053 in mode 3])}"""
     out = {}
     for name, make in rule_makers().items():
@@ -250,14 +257,14 @@ def predict(frames, times, times53, end):
     for name, rec in GENES.items():
         tq, on = [], []
         for p in PHASES:
-            sent = run_gene(rec, [x[:2] for x in frames], end, p)
+            sent = run_gene(rec, [x[:2] for x in frames], end, p, speed)
             tq.append(held_at([(t, fb(d)) for t, d in sent[0x471]], times))
             on.append(share([mode(d) == 3 for _, d in win(sent[0x053], times53[0], end)]
                             if times53 else []))
         out[name] = tq, on
     was, Gene.mode = Gene.mode, lambda g: GM.MODE_ON if g.rpm > 0 else GM.MODE_OFF
     try:
-        sent = [run_gene("counter", [x[:2] for x in frames], end, p) for p in PHASES]
+        sent = [run_gene("counter", [x[:2] for x in frames], end, p, speed) for p in PHASES]
     finally:
         Gene.mode = was
     out[OLD_MODE] = out["Gene counter"][0], [
@@ -511,7 +518,7 @@ def analyse(name, cap):
         rec = {"kind": kind, "mean": st.fmean(obs), "peak": max(obs),
                "mode3": share([mode(d) == 3 for _, d in x53]), "n53": len(x53),
                "models": {}}
-        for m, (tq, on) in predict(frames, times, [t for t, _ in x53], b).items():
+        for m, (tq, on) in predict(frames, times, [t for t, _ in x53], b, r[0x054]).items():
             rec["models"][m] = [(st.fmean(p), max(p), rms(p, obs)) for p in tq], on
         out["c1"].append(rec)
         if kind == FREE:
@@ -561,11 +568,9 @@ def stop_shape(vcm, status, x5a0, off):
 
 def model_stop(speed, a, off, peak):
     """The model's stop on the truck's 0x054, with the request at `a` and the
-    fault at `off`; None when it does not catch or does not stop. `load` is a
-    chosen figure of the model, so here it is what the truck had: the level
-    and the reference of the first seconds."""
+    fault at `off`; None when it does not catch or does not stop."""
     clock = Clock(-0.5)
-    v = VCM(clock, gen_command=GenCommand(start_at=0.5, peak=peak, load=(GC.CAUGHT_CMD, 1000),
+    v = VCM(clock, gen_command=GenCommand(start_at=0.5, peak=peak,
                                           fault_at=off - a + 0.5))
     speed = [(t - a, d) for t, d in win(speed, a - 0.6, off + 4.5)]
     got, k = {0x051: [], 0x644: [], 0x5A0: []}, 0
@@ -632,7 +637,7 @@ def torque_answer(r, frames, a, b):
             out["gene"][what] = []
             for p in PHASES:
                 fr = [(t + late, d) for t, d, _ in frames]
-                sent = run_gene("counter", fr, b, p)[0x471]
+                sent = run_gene("counter", fr, b, p, r[0x054])[0x471]
                 s = [sign * x for x in held_at([(t, fb(d)) for t, d in sent], times)]
                 f = step_times(on, list(zip(times, s)), a)
                 f["rms"] = rms(s, obs)
@@ -694,7 +699,7 @@ VCM_MUTANTS = {
     "B0 0x08 as the torque ends": _stage("held", 0x08, None, None),
     "0x644 follows the torque": _stage("held", None, None, 0xF0),
     "the load at once": _set(GC, "RAMP", -1e6),
-    "a load of 400 counts": _set(GC, "CAUGHT_CMD", -400),
+    "a load of 400 counts": _set(SL, "IDLE_NM", tuple(-50.0 for _v in SL.IDLE_NM)),
 }
 
 

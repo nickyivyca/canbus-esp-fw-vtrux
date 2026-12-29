@@ -1,5 +1,6 @@
 """The VCM: its charge control, 0x18EFC000 (charge_control.py), its evap flag,
-0x649 VCM_EvapControl, and its generator command, 0x051 (gen_command.py).
+0x649 VCM_EvapControl, and its generator command, 0x051 (gen_command.py, and
+speed_loop.py while the engine runs).
 
 The evap flag moved from the charge-interposer's vehicle_sim.py (charge-interposer/main
 2571fc55, 2026-12-28), where the VCU's class sent it. "Spec" in this
@@ -9,6 +10,7 @@ file is the charge-interposer spec, and the artifacts it names are in reverse-it
 from vtrux_models import wire as P
 from vtrux_models.interface import Cadence, Model, Signal
 from vtrux_models.vcm.gen_command import SPEED_ID
+from vtrux_models.vcm.speed_loop import IDLE_REF
 
 EVAP_ID = 0x649
 EVAP_PERIOD_S = 0.050            # ~20 Hz
@@ -39,14 +41,17 @@ class VCM(Model):
                                      "the default is no charger", 0),
         "spread_mv": Signal("mV", "the cell spread, for the log only", None),
         "vmin": Signal("V", "the lowest cell, for the log only", None),
+        "load_throttle_pct": Signal("%", "the throttle that the truck's driving asks for; a harness gives it", 0.0),
+        "load_ref_rpm": Signal("rpm", "and the speed reference that goes with it", float(IDLE_REF)),
     }
-    OUTPUTS = {"hvil_line": Signal("level", "the HVIL line it drives to the pack: "
-                                   "1 high (closed), 0 low (open); 1 without "
-                                   "charge_control"),
-               "bms_wake": Signal("level", "the charge wake it drives to the BMS: "
-                                  "1 high, 0 low; 0 without charge_control"),
-               "failed_starts": Signal("", "the engine starts that failed in "
-                                           "this wake; 0 without gen_command")}
+    OUTPUTS = {
+        "hvil_line": Signal("level", "the HVIL line it drives to the pack: 1 high "
+                                     "(closed), 0 low (open); 1 without charge_control"),
+        "bms_wake": Signal("level", "the charge wake it drives to the BMS: 1 high, "
+                                    "0 low; 0 without charge_control"),
+        "failed_starts": Signal("", "the engine starts that failed in this wake; 0 without gen_command"),
+        "throttle_pct": Signal("%", "the throttle wire to the ECM; 0 without gen_command"),
+    }
 
     def __init__(self, clock, evap=False, gen_command=None,
                  charge_control=None):
@@ -77,6 +82,10 @@ class VCM(Model):
     def bms_wake(self):
         return self.charge_control.bms_wake if self.charge_control else 0
 
+    @property
+    def throttle_pct(self):
+        return self.gen_command.throttle_pct if self.gen_command else 0.0
+
     def on_frame(self, port, frame):
         if self.charge_control is not None:
             self.charge_control.hear(frame)
@@ -93,6 +102,7 @@ class VCM(Model):
             for data in self.charge_control.due(t):
                 self.send("pt", P.CMD_ID, data, ext=True)
         if self.gen_command is not None:
+            self.gen_command.ask(self.inputs.load_throttle_pct, self.inputs.load_ref_rpm)
             for arb_id, data in self.gen_command.due(t):
                 self.send("pt", arb_id, data)
         for _slot in self._slots.due(t):
