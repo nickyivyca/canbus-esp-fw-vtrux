@@ -307,6 +307,11 @@ def main():
     r = both(deps(product_record()))
     case("... and so does the one abort moved out of the port into gen_inhibit.c (one site, the wrong file)",
          r[ABORT][0] is False and "main/gen_inhibit.c x1" in r[ABORT][1], r[ABORT][1])
+    project(main={"gen_inhibit.c": GI_C + PORT["twai_port_ll_esp32c3.c"]},
+            port={"twai_port_ll_esp32c3.c": "int nothing(void) { return 0; }\n"})
+    r = both(deps(product_record()))
+    case("... also when the function keeps its name there", r[ABORT][0] is False and "main/gen_inhibit.c x1" in r[ABORT][1],
+         r[ABORT][1])
     project(port={"twai_port_ll_esp32c3.c": "int twai_port_abort_if_awaiting(void) { return 0; }\n"})
     r = both(deps(product_record()))
     case("no abort in twai_port's C3 file fails the abort row (lost from the port)",

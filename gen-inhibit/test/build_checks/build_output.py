@@ -1736,7 +1736,7 @@ def check_private_abort_confined(build_dir=None, run=subprocess.run):
         port_calls = _count_calls(gi, "twai_port_abort_if_awaiting")
 
     problems = []
-    if not (len(hits) == 1 and hits[0][0] == ll and in_ll.count(t8) == 1
+    if not (len(hits) == 1 and in_ll.count(t8) == 1
             and len(set(extra)) == len(extra) and set(extra) <= set(t17)):
         problems.append(
             "no shipping source calls twai_ll_set_cmd_abort_tx: twai_port's register file "
