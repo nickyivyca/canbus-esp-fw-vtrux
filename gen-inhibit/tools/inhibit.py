@@ -134,7 +134,7 @@ class Inhibitor:
         """Is the engine turning, according to the VCM's own last 0x051?
 
         B3-B4 of the same frame we are already synchronised to is the engine
-        RPM reference, and it reads -1 (raw 0x7FFF) with the engine off. So
+        RPM reference, and it reads 0 rpm (raw 0x7FFF) with the engine off. So
         this needs no second message and no second sensor -- it is the command
         stream itself saying whether there is anything running.
 
