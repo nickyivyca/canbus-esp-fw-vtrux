@@ -2,14 +2,14 @@
 
 The board component for the MeatPi WiCAN Pro: an ESP32-S3-WROOM-1-N16R8
 module (16 MB of flash, 8 MB of PSRAM) with one CAN port. Its spec is
-`../SPEC.md`, the common rules (B1 to B11) and section 4.
+`../SPEC.md`, the common rules (B1 to B12) and section 4.
 
 ## Who owns which file (SPEC B7)
 
 | File | What | Owner |
 |---|---|---|
 | `board.c` | the B5 calls for this board, and the start-up call that drives GPIO10 low | the implementor of the project that needs the change |
-| `include/board.h` | the B5 interface: the CAN port and its kind, TWAI pins, standby, the offered co-processor reset and USB switch, the hardware name | the same |
+| `include/board.h` | the B5 interface: the CAN port and its kind, TWAI pins, standby, the offered co-processor reset, USB switch and supply voltage input, the hardware name, the core constants, the per-model values | the same |
 | `include/board_pins.h` | the pins (B6) | the same |
 | `sdkconfig.board` | the ESP-IDF options the hardware fixes (B3.1) | the same |
 | `partitions.csv` | the partition table, byte-identical to the one the bench's Pro carries as delivered | the same |
@@ -108,10 +108,28 @@ Project code includes `board.h` and asks for a port, never a pin:
   `ESP_USB_EN`. `BOARD_USB_CH342F` drives it low (UART0 through the CH342F,
   also the board's default by its pull-down); `BOARD_USB_S3` drives it high
   (the S3's USB-Serial/JTAG). The pin is set up as an output on first use.
+- `BOARD_SUPPLY_ADC_UNIT` and `BOARD_SUPPLY_ADC_CHANNEL`: the supply voltage
+  input, ADC1 channel 3, which is GPIO4. `BOARD_SUPPLY_RATIO_NUM` /
+  `BOARD_SUPPLY_RATIO_DEN`, 11 / 1: the supply is the pin's voltage times
+  this. It is from the schematic (620 k and 62 k), not measured. The channel
+  is set up by its user.
+- `BOARD_HAS_WICAN_LEDS`: 0. The board has none of the WiCAN OBD's three
+  LEDs, so there is no `board_led()`.
+- `BOARD_CORE_NET` and `BOARD_CORE_CAN` (B12): 0 and 1, or both 0 in an
+  image built for one core (`CONFIG_FREERTOS_UNICORE`).
 - `board_hw_name()`: `"WiCAN Pro"`.
 
-No per-model values yet (B5): section 4 sets them when a project builds
-stock WiCAN code for the Pro.
+The per-model values that stock WiCAN code uses at compile time are macros in
+`board.h` (B5, SPEC section 4 "Per-model values"), under the same names as
+`wican_v3`'s:
+
+- `FS_MOUNT_POINT`: `"/fatfs"`, the `storage` partition.
+- `BOARD_FS_FAT`: 1, that partition is FAT. ESP-IDF's FAT has no long file
+  names by default, and `config.json` is one, so a project that takes
+  `vtrux/wican` must turn them on: `CONFIG_FATFS_LFN_HEAP` or
+  `CONFIG_FATFS_LFN_STACK`.
+- `BOARD_AP_IP_ADDR` and `BOARD_AP_NETMASK`: `"192.168.80.1"`, also the
+  gateway, and `"255.255.255.0"`, the WiCAN OBD's.
 
 `board_pins.h` holds the pins, under upstream WiCAN's names where it has
 them (`TX_GPIO_NUM`, `RX_GPIO_NUM`, `CAN_STDBY_GPIO_NUM`, `OBD_RESET_PIN`)
