@@ -13,13 +13,12 @@ records it here (the repo's `AGENTS.md`, "Who owns what"). Paths starting
 `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
 
 **The modeler** (AGENTS.md, "Who owns what", from 2026-12-28) owns the
-models of what the interposer works with: the pack, the VCU, the BMS and the
-charger, and their checks against real data. Models are shared code in
-`shared/models/`. The rows below marked Modeler move there, one model per
-folder, at the modeler's first batch. Until then the modeler does not edit
-them on this branch. When the harness takes the pinned models, the tester
-removes the moved code from here, and `vehicle_sim.py` and `charger_sim.py`
-keep only their bus I/O (reviewer, 2026-12-28).
+models of what the interposer works with: the pack, the loads, the BMS, the
+VCM and the charger, and their checks against real data. They are shared code
+in `shared/models/` on `shared/main`, one model per folder, with
+`shared/models/MODELS.md` as their index. This branch holds no model code
+since 2026-12-28: the harness runs the tag that `firmware/shared_pins.json`
+pins.
 
 ## Spec and paperwork, in reverse-it
 
@@ -59,7 +58,6 @@ keep only their bus I/O (reviewer, 2026-12-28).
 | `SIMULATOR.md` | The simulation bench write-up: the simulators' models and their fidelity gaps. Its scenario and quick-start parts become pointers to the tester's docs (reviewer, 2026-12-28) | Modeler |
 | `requirements.txt` | Python dependencies of the sims and the harness | Tester |
 | `protocol.py` | The `0x18EFC000` page map and DBC-backed encode/decode for the BMS and charger frames | Tester |
-| `pack.py` | 116-cell LFP pack model, fitted to three real captures | Modeler |
 | `bus.py` | Transport factory (virtual `udp_multicast`, or a real dongle opened by the bench role `--channel` names, through `adapter_roles.py`, from 2026-11-18), `EchoSuppressor` and the segment-isolation guard; on canchg (gs_usb, libusb) `drop_echoes` retires every queued echo in one read, and `drain=True` hands a send-only caller's bus to the layer's drain (from 2026-11-19: gs_usb stops taking sends after 257 unread echoes) | Tester |
 | `paths.py` | Resolves the data outside this repo from `REVERSE_IT_DIR`, refusing when it is unset; gives `code_dir()` (refuses an `INTERPOSER_CODE` naming another tree), the pinned canre, and `import_canbench()` (the pinned canbench, through `CAN_TOOLS_DIR` and `can_tools_pin.py`; nothing on `sys.path`) | Tester |
 | `paths_test.py` | Offline test for `paths.py`, with a `--can-fail` mode | Tester |
@@ -75,17 +73,11 @@ keep only their bus I/O (reviewer, 2026-12-28).
 | `serial_open.py`, `serial_open_test.py` | Opening the X2's USB serial port with DTR and RTS low without resetting it, in each system's order (`open_quiet`), and its test, with `--can-fail` (port step 3's adapter characterisation, 2026-11-11) | Tester |
 | `scratch_dir.py`, `scratch_dir_test.py` | The harness's throwaway run folders, `scratch/cih/<tool>/<pid>-<random>/`, each with an owner file, pruned when finished and removed, read-only files and long paths included (AGENTS.md, "Removing scratch"); on Windows only, a length guard refusing, before anything is made, a run folder whose path plus its fixtures' git depth passes 240 (git for Windows' limit; none on Linux, reviewer 2026-11-12); the run folder put first in `GIT_CEILING_DIRECTORIES` for what runs under it, so git in a fixture whose own repo is missing gets "not a git repository" rather than an enclosing one; its `sweep` reports old folders (the old `charge-interposer-harness/` name included) before any `--apply`, which never takes a live run's folder and runs alongside other work, on Linux only in `build.slice` (reviewer, 2026-11-12); and its test (reviewer, 2026-11-05) | Tester |
 | `scratch_dir_check.py` | Runs each harness entry point that makes run folders with a read-only git tree planted in them, and with the read-only handler taken out, and checks nothing is left or the leftover is reported, judged after the process exits; `--self-check` proves it on removal in a `finally`, at exit, and none | Tester |
-| `vehicle_sim.py` | VCU, A123 BMS and the VCM's evap flag (0x649), as a model or a capture replay; `--mode replay` on canchg opens with the layer's drain (2026-11-19); the spec 12 "9.1" models, each behind a switch: B1 the start-up transient (`--startup-transient`, `--transient-hold-s`; off by default, on only in the scenarios that ask for it), B2a the stale wake SoC (`--stale-wake-soc`, `--stale-wake-soc-s`), B2b the BMS reset after a handle pull (`--bms-reset-on-pull`), B3 the hold ramp and dither (`--hold-dither`); B2a, B2b and B3 on by default (user and reviewer, 2026-12-08) | The VCU, BMS and evap-flag models: Modeler. The process, its bus I/O and its command line: Tester |
-| `charger_sim.py` | Bel Fuse charger/inverter, with fault injection | The charger model: Modeler. The process, its bus I/O and its command line: Tester |
-| `sim_fidelity.py` | Spec 12 "9.1": one measure per simulator-fidelity behaviour (B1 start-up transient, B2a stale wake SoC, B2b BMS reset after a handle pull, B3 hold ramp and dither; B4 charger retry kept as recorded data only), on decoded frames, for captures and simulators alike | Modeler |
-| `sim_fidelity_ref.py`, `sim_fidelity_ref.json` | The extractor of 9.1's reference figures from the pinned captures (`capture_pins.FIDELITY_PINS`), refusing an unpinned or changed raw, and its output, figures only, pinned; `--check` re-extracts and compares (check fid-reference) | Modeler |
-| `sim_fidelity_loop.py` | Spec 12 "9.1": the simulators' VCU, BMS and charger stepped in closed loop on a virtual clock, the core bypassed, with the models switched by name (MODELS; SIM_DEFAULTS B2a, B2b, B3 as in the sims) | Modeler |
-| `sim_fidelity_check.py` | Spec 12 "9.1": the m-fidelity checks fid-startup-transient, fid-stale-soc, fid-bms-reset and fid-hold-dither: one closed-loop scenario each, measured with `sim_fidelity.py`, judged against bands from the pinned reference (B1's from spec 3) | Modeler |
-| `sim_fidelity_mutations.py` | Spec 12 "9.1": the simulator mutants, each of which must FAIL its m-fidelity check, with a control per check | Modeler |
-| `sim_fidelity_test.py` | Tests for the measures, the extractor, the loop, the models and the judges, with `--can-fail` | Modeler |
+| `vehicle_sim.py` | The truck's side on the vehicle segment: the process, its bus I/O, its command line and its stimuli around the pinned `shared/models` (the pack, the loads, the BMS, the VCM), or a capture replay. `--mode replay` on canchg opens with the layer's drain (2026-11-19). Its switches for spec 12 "9.1" set the models: `--startup-transient` (off by default), `--stale-wake-soc`, `--bms-reset-on-pull` and `--hold-dither` (on by default; user and reviewer, 2026-12-08) | Tester |
+| `charger_sim.py` | The Bel Fuse charger/inverter on the charger segment: the process, its bus I/O, its command line and its stimuli, fault injection included, around the pinned `shared/models` charger | Tester |
 | `interposer_sim.py` | The board as a process: I/O only; the logic is `machine.py`. On a gs_usb charger bus it reads the charger port after at most 128 frames sent to it (`drain_ports`, 2026-11-19) | Tester |
 | `replay.py` | Replays real captures, offline into the core or onto a live segment | Tester |
-| `sims_test.py` | Offline test for the simulators' pure parts (including `drain_ports`' read spacing and `drain_for`), with can-fail tests | Tester |
+| `sims_test.py` | Offline test for spec 9's bench behaviours on the pinned models, through their interface, and for the simulators' pure parts (including `drain_ports`' read spacing and `drain_for`), with can-fail tests | Tester |
 | `stop_all.sh` | Stops a bench run's simulator processes; Linux only | Tester |
 | `run_scenario.py` | Runs the live three-way bench through named scenarios and checks the outcome; a board scenario starts with esptool's hard reset (Linux) and needs a boot in its own window with mod=0 synth=0 after it, else NOT EXERCISED (2026-11-20); the five b1- scenarios judge spec 3's arm delay against the start-up transient (`arm_delay`, premise `b1_transient`; 2026-12-08) | Tester |
 | `b1_scenarios_test.py` | Harness test: spec 3's arm delay against the start-up transient, the judges of `run_scenario.py`'s five b1- scenarios and their premise, with `--can-fail` | Tester |
@@ -102,9 +94,9 @@ keep only their bus I/O (reviewer, 2026-12-28).
 | `test_hold_wire.py` | Harness test: a board run's spec 9 hold judged on the wire, and the vehicle stimulus premise (reviewer, 2026-10-15) | Tester |
 | `build_lookup.py` | Which image the board is running: resolves `0x7F7`'s build id against the candidate images' own app descriptors, by ELF hash (no manifest from port step 2a). gen-inhibit imports two names from it (below) | Tester |
 | `build_lookup_offline_test.py` | Offline test for `build_lookup.py` | Tester |
-| `capture_pins.py` | Spec 9.1: hashes held in this repo that pin every capture-derived harness input (tester, 2026-10-08), and spec 12 9.1's fidelity captures and reference json (`FIDELITY_PINS`, 2026-12-08) | Tester |
+| `capture_pins.py` | Spec 9.1: hashes held in this repo that pin every capture-derived harness input (tester, 2026-10-08). The models' captures are pinned in `shared/models/<model>/pins.json` | Tester |
 | `capture_pins_test.py` | Tests for `capture_pins.py` | Tester |
-| `capture_filter.py` | The charge-control filter the harness runs on raw captures: its copy of reverse-it's `charge_cmd_filter.sh` (byte-identical output), each capture read once and that read hashed; refuses a read error, a short read, a missed pin or a grep error. `--vs-script` compares it with the script on every pinned capture | Tester |
+| `capture_filter.py` | The charge-control filter the harness runs on raw captures: its copy of reverse-it's `charge_cmd_filter.sh` (byte-identical output), each capture read once and that read hashed; refuses a read error, a short read, a missed pin or a grep error. `--vs-script` compares it with the script on every regress case with pins | Tester |
 | `capture_filter_test.py` | Tests for `capture_filter.py` | Tester |
 | `rebuild_capture_traces.py` | Rebuilds the capture-derived traces against their pins (spec 9.1). Moved from reverse-it (port step 0, reviewer 2026-10-26) | Tester |
 | `bus_gs_usb_test.py` | Test for `bus.open_gs_usb`, the charger segment's adapter, and `bus.open_bus` on canbench's `Adapter` detect results; no hardware; with a `--can-fail` mode | Tester |
@@ -119,7 +111,7 @@ keep only their bus I/O (reviewer, 2026-12-28).
 | `acceptance/README.md`, `acceptance/<step>.toml` | The acceptance lists, one per port step (shared/bench ACCEPT-SPEC A2): what the runner runs for a step, read from git at a named commit. `2a.toml`: port step 2a, items (a)-(j) of the tracker's 2a row (reviewer, 2026-11-04) | Reviewer |
 | `scratch_run.sh`, `scratch_run_test.py` | The harness's bash scripts' run folders, as `scratch_dir.py` gives the Python ones, and its test (reviewer, 2026-11-02) | Tester |
 | `twai_fake_option_test.py` | Test of how `host_bridge` builds on the shared vehicle port and TWAI fake (`run.sh`, `l2_build.sh`; until port step 2b its `TWAI_FAKE` option), and of the shared fake's can-fail (reviewer, 2026-11-02) | Tester |
-| `shared_pin.py`, `shared_pin_test.py` | The harness's shared code from the `../shared-<tag>/` checkout, checked against `firmware/shared_pins.json` through git by shared/tools R23's rule (from the re-pin to 2026.11.17.3), and its test (port step 2a); `idf-match`: the twai_port and can_port pins are one tag, the versions idf_component.yml takes; the wican_test_images, test_image_tools and x2_test_images pins are at shared/bench's tag, for the bench suite's group `w-jammer` (reviewer, 2026-12-07) | Tester |
+| `shared_pin.py`, `shared_pin_test.py` | The harness's shared code from the `../shared-<tag>/` checkout, checked against `firmware/shared_pins.json` through git by shared/tools R23's rule (from the re-pin to 2026.11.17.3), and its test (port step 2a); `idf-match`: the twai_port and can_port pins are one tag, the versions idf_component.yml takes; the wican_test_images, test_image_tools and x2_test_images pins are at shared/bench's tag, for the bench suite's group `w-jammer` (reviewer, 2026-12-07); `use_models()` puts the pinned `shared/models` on `sys.path` (2026-12-28) | Tester |
 | `firmware/vtrux_checks.json` | The release profile and the build-switch table (shared/tools R12, R18, R20, R29) | Tester |
 | `bench_wican.py`, `bench_wican_test.py` | The WiCAN as a board of the bench suite: identified and rebooted through gen-inhibit's tools, and loaded only with the pinned gen-inhibit image (`wican_pin.json`) over USB by the core's esptool flasher on the WiCAN's own device, never the X2's; and its test (reviewer, 2026-10-24; the USB load 2026-11-12). Not used by the bench suite since 2026-12-06 (spec 9: the WiCAN off between checks); kept as a module for a check that loads the WiCAN over USB | Tester |
 | `wican_off.py`, `wican_off_test.py` | The WiCAN off between checks in an interposer bench run (spec 9 "The WiCAN during interposer bench runs", user 2026-12-04, changed 2026-12-06): in the X2's start and end hooks, the supply read through shared/bench's client (it must be off), the WiCAN's USB IDs absent from sysfs (listing only), and its identifiers silent on the vehicle segment; the retired settings `wican_mode` and `wican_state` refused; the setting `wican_board` names the WiCAN the bench carries (spec 9, user 2026-12-10): `wican_v3`, the OBD, or `wican_pro`, the Pro, each with these steps (the Pro takes the OBD's form, spec 9, user 2026-12-11). And its test (reviewer, 2026-11-29) | Tester |
