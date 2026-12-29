@@ -24,7 +24,7 @@ REPORT lines are recorded in those files and not judged: the row's unrealistic c
 the realistic cases with the 2.39 ms preemption, whether an answer reached the wire late (Q123).
 
     python3 -B run_spec_shim.py --local --out <run folder> --dbc-dir <reverse-it>/projects/vtrux
-        [--base e3d9437]                       (on madhouse-debian: the run that counts)
+        [--base e3d9437] [--board wican_pro]   (on madhouse-debian: the run that counts)
     py -3.14 -B run_spec_shim.py --out ... --dbc-dir ...   (from Windows, builds in WSL)
 
 Only a run built on madhouse-debian with its gcc 14.2 counts for VERIFICATION.md;
@@ -62,13 +62,16 @@ BUILT = [MAIN + "/gen_inhibit.c"] + [MAIN + "/" + f for f in diag_host.CORE_C] +
          MAIN + "/gi_diag_table.c", "test/diag_host/misfit_wrap.c",   # stage (b) batch 2
          "test/gen_inhibit_shim/shim_harness.c", "test/gen_inhibit_shim/fake_can.c",
          "test/gen_inhibit_shim/fake_port.c",
-         "test/gen_inhibit_shim/deliver_at_count.c",              # probe_test, 2026-11-23
+         "test/gen_inhibit_shim/page_copy.c",                     # the page's copy, 2026-12-29
+         "test/gen_inhibit_shim/deliver_at_count.c",             # probe_test, 2026-11-23
          "test/gen_inhibit_sched/fake_buf.c"]                     # gaps_sched_test, 2026-12-28
 # Since port step 1b (2026-10-31) main/can.c is gone: build.sh compiles the shared CAN
 # port and twai_port's host fake from the pinned shared checkout (WICANDIR/.., found by
 # the implementor's wican_ref.py), relative to its shared/ folder.
 SHARED_BUILT = ["can_port/can_port.c", "can_port/can_stock.c", "twai_port/twai_port.c",
-                "twai_port/twai_port_ll_esp32c3.c", "twai_port/test/twai_fake.c"]
+                "twai_port/test/twai_fake.c", "state_copy/state_copy.c"]
+# build.sh's SPEC_BOARD, and the register file it compiles for it (2026-12-29)
+BOARDS = {"wican_v3": "twai_port/twai_port_ll_esp32c3.c", "wican_pro": "twai_port/twai_port_ll_esp32s3.c"}
 WICAN_REF = os.path.join(REPO, "test", "gen_inhibit_shim", "wican_ref.py")
 
 
@@ -76,7 +79,7 @@ def git(*a, cwd=REPO):
     return subprocess.run(["git", "-C", cwd] + list(a), capture_output=True, text=True).stdout.strip()
 
 
-def shared_identity():
+def shared_identity(board):
     """The shared checkout build.sh compiles from, as build.sh finds it: WICANDIR, else
     wican_ref.py. Its folder, the tag the project pins (wican_ref.pinned_tag), its git
     HEAD and changes where it is a git checkout, and each built file's md5 (None when
@@ -96,7 +99,7 @@ def shared_identity():
         w = r.stdout.strip() if r.returncode == 0 else ""
     shared = os.path.normpath(os.path.join(w, "..")) if w else ""
     md5 = {}
-    for f in SHARED_BUILT:
+    for f in SHARED_BUILT + [BOARDS[board]]:
         p = os.path.join(shared, f)
         md5["shared/" + f] = hashlib.md5(open(p, "rb").read()).hexdigest() if shared and os.path.isfile(p) else None
     is_git = bool(shared) and bool(git("rev-parse", "--git-dir", cwd=shared))
@@ -165,15 +168,18 @@ def main():
     ap.add_argument("--dbc-dir", required=True)
     ap.add_argument("--base", default="e3d9437")
     ap.add_argument("--local", action="store_true", help="build in the local bash (a Linux host with gcc), not WSL")
+    ap.add_argument("--board", choices=sorted(BOARDS), default="wican_v3",
+                    help="the board's configuration that build.sh compiles (its SPEC_BOARD); a host row "
+                    "passes for both boards only if it ran for each (spec 12.4 \"Per board\")")
     a = ap.parse_args()
     os.makedirs(a.out)
     fails = []
 
     def build(cmd):
-        rc, out, err = host_env.sh(cmd, a.local, timeout=1800)
+        rc, out, err = host_env.sh("export SPEC_BOARD=%s; %s" % (a.board, cmd), a.local, timeout=1800)
         return rc, out + err
 
-    ident = {"head": git("rev-parse", "HEAD"), "main_tree": main_tree("HEAD"),
+    ident = {"board": a.board, "head": git("rev-parse", "HEAD"), "main_tree": main_tree("HEAD"),
              "base": a.base, "base_main_tree": main_tree(a.base),
              "modified": git("status", "--porcelain", "--", MAIN, "test/gen_inhibit_shim",
                              "test/gen_inhibit_sched"),
@@ -183,7 +189,7 @@ def main():
     ident.update(host_env.host_identity(a.local))
     if host_env.missing(ident):
         fails.append("not recorded: %s" % ", ".join(host_env.missing(ident)))
-    ident.update(shared_identity())
+    ident.update(shared_identity(a.board))
     if not ident["shared_dir"] or None in ident["shared_md5"].values():
         fails.append("the shared checkout or a file it builds is missing")
     if ident["shared_modified"]:
@@ -400,6 +406,7 @@ def main():
                "and spec 7 the first trip's reason (first_trip_test), "
                "and the shortest truck gaps (gaps_sched_test, gaps_test), run %s"
                % ident["started"],
+               "board: %s's configuration" % a.board,
                "head %s; main/ tree %s; %s's %s; main_is_base %s; modified: %s" % (
                    ident["head"][:12], ident["main_tree"][:12], a.base, ident["base_main_tree"][:12],
                    ident["main_is_base"], ident["modified"] or "nothing"),

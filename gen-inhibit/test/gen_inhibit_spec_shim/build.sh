@@ -3,11 +3,20 @@
 # implementor's harness in ../gen_inhibit_shim (not edited) and main/ as shipped,
 # with the tester's layer linked over the driver calls. Run from this folder:
 #   bash build.sh <out binary> [extra CFLAGS...]
+# SPEC_BOARD names the board's configuration (spec 12.4 "Per board": a host row passes
+# for both boards only if it ran on the configuration of each): wican_v3, the default,
+# one core and twai_port's C3 register file; wican_pro, two cores and its S3 file, as
+# the shim's shim_test_pro. The harness runs one thread at a time in both.
 # Gen-inhibit tester, 2026-10-20; onto twai_port's host fake at port step 1b,
-# 2026-10-31.
+# 2026-10-31; the two boards 2026-12-29.
 set -e
 OUT=${1:?usage: build.sh <out binary> [extra CFLAGS...]}
 shift
+case "${SPEC_BOARD:-wican_v3}" in
+    wican_v3) LL=twai_port_ll_esp32c3.c; CORES= ;;
+    wican_pro) LL=twai_port_ll_esp32s3.c; CORES=-DSHIM_TWO_CORES=1 ;;
+    *) echo "build.sh: SPEC_BOARD is '$SPEC_BOARD', not wican_v3 or wican_pro" >&2; exit 2 ;;
+esac
 # a mutant replaces one of these three (mutate.py)
 LAYER=${SPEC_LAYER:-spec_layer.c}
 TEST=${NN_TEST:-nonode_test.c}
@@ -42,16 +51,21 @@ CORE_SRC=$(${PYTHON:-python3} -B ../diag_host/diag_host.py core ../../firmware/m
 # calls (spec_layer.c); shim_harness.c wraps twai_driver_install. Since
 # 2026-11-26 the layer also wraps two register calls, for the withdrawn frame
 # stuck in the controller (spec_layer.h); with no frame armed they pass through.
-$CC -std=c11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable "$@" \
+# Since 2026-12-29 the status page's copy goes through shared/state_copy (spec 11): the
+# shim's page_copy.c is compiled in state_copy.c's place and includes it as shipped.
+# By default it makes the copy at once, so a page read lets no virtual time pass.
+$CC -std=c11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable $CORES "$@" \
     -I. -I../gen_inhibit_shim -I../gen_inhibit_shim/mock -I../../firmware/main -I"$WICANDIR" \
     -I"$SHARED/can_port/include" -I"$SHARED/twai_port/include" \
+    -I"$SHARED/state_copy" -I"$SHARED/state_copy/include" \
     -I"$FAKE" -I"$FAKE/include" -I"$FAKE/host" \
     -o "$OUT" "$TEST" "$JUDGE" "$LAYER" \
     ../gen_inhibit_shim/shim_harness.c ../gen_inhibit_shim/fake_can.c ../gen_inhibit_shim/fake_port.c \
+    ../gen_inhibit_shim/page_copy.c \
     "$FAKE/twai_fake.c" \
     ../../firmware/main/gen_inhibit.c $CORE_SRC ../../firmware/main/gi_sched.c \
     "$SHARED/can_port/can_port.c" "$SHARED/can_port/can_stock.c" \
-    "$SHARED/twai_port/twai_port.c" "$SHARED/twai_port/twai_port_ll_esp32c3.c" \
+    "$SHARED/twai_port/twai_port.c" "$SHARED/twai_port/$LL" \
     "$DIAGDIR/diag_build_id.c" $DIAG_ARGS \
     -pthread \
     -Wl,--wrap=twai_driver_install \

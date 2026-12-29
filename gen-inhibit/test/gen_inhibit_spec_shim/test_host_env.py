@@ -13,8 +13,11 @@ with each (identity.json, the summary line, a FAIL naming the missing compiler);
 mutate.py --local with no gcc (an error, exit 1, before any mutant). --dbc-dir
 (or $REVERSE_IT_DIR) is for run_spec_shim.py's payload check. Gen-inhibit tester,
 2026-10-24. Since 2026-11-26 the pure checks also cover mutate.py's catch rule
-against its control run (verdicts(), differs()).
+against its control run (verdicts(), differs()). Since 2026-12-29 also the board's
+configuration, in build.sh and from run_spec_shim.py's --board (boards(); Linux only).
 """
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -98,16 +101,20 @@ def shared(folder, tmp):
     old = os.environ.get("WICANDIR")
     try:
         import run_spec_shim as rs
-        i = rs.shared_identity()
+        i = rs.shared_identity("wican_v3")
         check("shared: the checkout is found", bool(i["shared_dir"]) and os.path.isdir(i["shared_dir"]),
               i["shared_dir"][-40:])
-        check("shared: every file build.sh compiles from it has an md5",
-              len(i["shared_md5"]) == 5 and None not in i["shared_md5"].values(), i["shared_md5"])
+        for board, chip, other in (("wican_v3", "esp32c3", "esp32s3"), ("wican_pro", "esp32s3", "esp32c3")):
+            i = rs.shared_identity(board)
+            check("shared: every file build.sh compiles from it has an md5, %s" % board,
+                  len(i["shared_md5"]) == 6 and None not in i["shared_md5"].values(), i["shared_md5"])
+            check("shared: %s's register file is recorded, and not the other's" % board,
+                  any(chip in f for f in i["shared_md5"]) and not any(other in f for f in i["shared_md5"]), i["shared_md5"])
         check("shared: the twai_port host fake is among them", bool(i["shared_md5"].get("shared/twai_port/test/twai_fake.c")))
         check("shared: the tag the project pins is recorded", bool(i["shared_tag"]), i["shared_tag"])
         os.environ["WICANDIR"] = os.path.join(tmp, "no_checkout", "wican")
-        i = rs.shared_identity()
-        check("shared: no checkout there, no md5", list(i["shared_md5"].values()) == [None] * 5, i["shared_md5"])
+        i = rs.shared_identity("wican_v3")
+        check("shared: no checkout there, no md5", list(i["shared_md5"].values()) == [None] * 6, i["shared_md5"])
     finally:
         if old is None:
             os.environ.pop("WICANDIR", None)
@@ -116,6 +123,69 @@ def shared(folder, tmp):
         sys.path.remove(folder)
         sys.modules.pop("run_spec_shim", None)
         sys.modules.pop("wican_ref", None)
+
+
+def boards(folder, dbc, tmp):
+    """The board's configuration (spec 12.4 "Per board", 2026-12-29). build.sh, with a compiler
+    that only writes down its arguments: each board's register file and core setting, and any
+    other name refused. run_spec_shim.py, with the build shell faked: --board reaches every
+    build.sh it starts, and the record and the summary name the board."""
+    log = os.path.join(tmp, "cc.log")
+    cc = os.path.join(tmp, "logcc")
+    with open(cc, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write('#!/bin/sh\necho "$@" > "%s"\n' % log)
+    os.chmod(cc, 0o755)
+    for board, chip, other, two in ((None, "esp32c3", "esp32s3", False), ("wican_v3", "esp32c3", "esp32s3", False),
+                                    ("wican_pro", "esp32s3", "esp32c3", True), ("x2", None, None, None)):
+        if os.path.exists(log):
+            os.remove(log)
+        env = dict(os.environ, CC=cc, PYTHON=sys.executable)
+        env.pop("SPEC_BOARD", None)
+        if board:
+            env["SPEC_BOARD"] = board
+        r = subprocess.run(["bash", "build.sh", os.path.join(tmp, "none")], cwd=folder, env=env,
+                           capture_output=True, text=True, timeout=300)
+        said = open(log, encoding="utf-8").read() if os.path.exists(log) else ""
+        if chip is None:
+            check("build.sh: a board it does not know is refused, and nothing is compiled",
+                  r.returncode == 2 and "SPEC_BOARD is 'x2'" in r.stderr and not said, (r.returncode, r.stderr[-200:]))
+            continue
+        check("build.sh, SPEC_BOARD %s: the %s register file only, %s" % (board or "not set", chip, "two cores" if two else "one core"),
+              r.returncode == 0 and "twai_port_ll_%s.c" % chip in said and other not in said
+              and ("-DSHIM_TWO_CORES=1" in said) == two, (r.returncode, r.stderr[-200:], said[-300:]))
+        check("build.sh, SPEC_BOARD %s: page_copy.c in state_copy.c's place" % (board or "not set"),
+              "gen_inhibit_shim/page_copy.c" in said and "state_copy.c" not in said, said[-300:])
+
+    sys.path.insert(0, folder)
+    sys.modules.pop("run_spec_shim", None)
+    old = sys.argv
+    try:
+        import run_spec_shim as rs
+        for args, want in (([], "wican_v3"), (["--board", "wican_pro"], "wican_pro")):
+            cmds = []
+            real_sh = rs.host_env.sh
+            rs.host_env.sh = lambda cmd, local, timeout=None: cmds.append(cmd) or (0, "", "")
+            out = os.path.join(tmp, "board_" + want)
+            sys.argv = ["run_spec_shim.py", "--local", "--out", out, "--dbc-dir", dbc] + args
+            try:
+                with contextlib.redirect_stdout(io.StringIO()):
+                    rs.main()
+            finally:
+                rs.host_env.sh = real_sh
+            built = [c for c in cmds if "build.sh" in c]
+            check("run_spec_shim, board %s: every build.sh gets it" % want,
+                  len(built) > 10 and all(c.startswith("export SPEC_BOARD=%s; " % want) for c in built),
+                  [c[:60] for c in built if not c.startswith("export SPEC_BOARD=%s; " % want)] or len(built))
+            with open(os.path.join(out, "identity.json"), encoding="utf-8") as fh:
+                board = json.load(fh).get("board")
+            with open(os.path.join(out, "summary.txt"), encoding="utf-8") as fh:
+                summ = fh.read().splitlines()
+            check("run_spec_shim, board %s: in the record and the summary" % want,
+                  board == want and "board: %s's configuration" % want in summ, (board, summ[:3]))
+    finally:
+        sys.argv = old
+        sys.path.remove(folder)
+        sys.modules.pop("run_spec_shim", None)
 
 
 def real(he, folder, dbc, tmp):
@@ -213,6 +283,7 @@ def checks(folder, dbc, tmp):
         if os.name == "nt":
             print("  ---- the real-shell checks run on Linux only (on Windows a bare bash is WSL's)")
         else:
+            boards(folder, dbc, tmp)
             real(he, folder, dbc, tmp)
     finally:
         sys.path.remove(folder)
@@ -259,7 +330,15 @@ MUTANTS = [
     ("run_spec_shim.py", "the summary has no host line", "               host_env.describe(ident),\n", ""),
     ("mutate.py", "mutate runs on with no compiler", "        gi_paths.remove_tree(base)\n        return 1\n",
      "        pass\n"),
-    ("run_spec_shim.py", "the shared files are not recorded", "    for f in SHARED_BUILT:\n", "    for f in SHARED_BUILT[:0]:\n"),
+    ("run_spec_shim.py", "the shared files are not recorded", "    for f in SHARED_BUILT + [BOARDS[board]]:\n", "    for f in SHARED_BUILT[:0]:\n"),
+    # the two boards (2026-12-29)
+    ("run_spec_shim.py", "the board's register file is not recorded", "SHARED_BUILT + [BOARDS[board]]", "SHARED_BUILT"),
+    ("run_spec_shim.py", "--board does not reach build.sh", '"export SPEC_BOARD=%s; %s" % (a.board, cmd)', "cmd"),
+    ("run_spec_shim.py", "the record names no board", 'ident = {"board": a.board, ', "ident = {"),
+    ("run_spec_shim.py", "the summary names no board", '               "board: %s\'s configuration" % a.board,\n', ""),
+    ("build.sh", "the Pro is built with one core", "CORES=-DSHIM_TWO_CORES=1 ;;", "CORES= ;;"),
+    ("build.sh", "the Pro is built with the C3's register file", "LL=twai_port_ll_esp32s3.c", "LL=twai_port_ll_esp32c3.c"),
+    ("build.sh", "a board it does not know is the OBD", "    wican_v3) LL=", "    wican_v3|x2) LL="),
     ("run_spec_shim.py", "run_spec_shim takes a missing shared checkout",
      '        fails.append("the shared checkout or a file it builds is missing")\n', "        pass\n"),
     # mutate.py's catch rule against its control (2026-11-26)
