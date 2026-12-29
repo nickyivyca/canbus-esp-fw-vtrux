@@ -1,34 +1,28 @@
 {
  "captures": {
   "truck_nofuse_live1": {
-   "files": [
-    [
-     "gen-inhibit/runs/truck_nofuse_live1.log",
-     "de3ca533476a1b28e11078b4939871843f9de0732de5c3e84c0ad23983ac4974"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_nofuse_live1.log",
+    "sha256": "de3ca533476a1b28e11078b4939871843f9de0732de5c3e84c0ad23983ac4974"
+   },
    "for": [
     "C5"
    ]
   },
   "truck_nofuse_live2": {
-   "files": [
-    [
-     "gen-inhibit/runs/truck_nofuse_live2.log",
-     "cc75e92a400e078c7d94deff4fca6469e5ab12a628b30b6a37b8f1b6b8c6754b"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_nofuse_live2.log",
+    "sha256": "cc75e92a400e078c7d94deff4fca6469e5ab12a628b30b6a37b8f1b6b8c6754b"
+   },
    "for": [
     "C5"
    ]
   },
   "truck_passive1": {
-   "files": [
-    [
-     "gen-inhibit/runs/truck_passive1.log",
-     "0c5fb103c52c2d69e596f66f3b14152b964b6d854e29c2f4e0d2642c5d0dce0b"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_passive1.log",
+    "sha256": "0c5fb103c52c2d69e596f66f3b14152b964b6d854e29c2f4e0d2642c5d0dce0b"
+   },
    "for": [
     "C1",
     "C2",
@@ -38,12 +32,10 @@
    ]
   },
   "truck_passive2": {
-   "files": [
-    [
-     "gen-inhibit/runs/truck_passive2.log",
-     "9ef791e1d6e9db8ced696e1fa5584887d991288f887c5571cbd5b9276f13e3d1"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_passive2.log",
+    "sha256": "9ef791e1d6e9db8ced696e1fa5584887d991288f887c5571cbd5b9276f13e3d1"
+   },
    "for": [
     "C1",
     "C2",
@@ -53,12 +45,10 @@
    ]
   },
   "truck_real3": {
-   "files": [
-    [
-     "gen-inhibit/runs/truck_real3.log",
-     "b7739ddab87040c91c35b10283dd19a30be15dbab75b91e60843ed85440bb841"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_real3.log",
+    "sha256": "b7739ddab87040c91c35b10283dd19a30be15dbab75b91e60843ed85440bb841"
+   },
    "for": [
     "C1",
     "C2",
@@ -68,12 +58,10 @@
    ]
   },
   "witness_20261213T202219": {
-   "files": [
-    [
-     "gen-inhibit-truck/runs/witness_20261213T202219.asc",
-     "6fe743ed90a38d81e237473c7d343647ad6ac76ace8c15112713529e2aedcc77"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit-truck/runs/witness_20261213T202219.asc",
+    "sha256": "6fe743ed90a38d81e237473c7d343647ad6ac76ace8c15112713529e2aedcc77"
+   },
    "for": [
     "C1",
     "C2",
@@ -83,12 +71,10 @@
    ]
   },
   "witness_20261215T223610": {
-   "files": [
-    [
-     "gen-inhibit-truck/runs/witness_20261215T223610.asc",
-     "60c66383eca3a31a9a0ccb28dfb4a5c6abccdb80b123049078348ebcdbc3dea6"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit-truck/runs/witness_20261215T223610.asc",
+    "sha256": "60c66383eca3a31a9a0ccb28dfb4a5c6abccdb80b123049078348ebcdbc3dea6"
+   },
    "for": [
     "C1",
     "C2",
@@ -98,16 +84,19 @@
    ]
   },
   "vtruxgeneratoroverheattest": {
-   "files": [
-    [
-     "vtruxgeneratoroverheattest.log",
-     "6a5edc81702643ac00fd359c121100f642a91f9f6069058316ce53ea90e01718"
-    ]
-   ],
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtruxgeneratoroverheattest.log"
+    ],
+    "bus": "all",
+    "ids": "040 041 042 043 044 051 053 054 0C9 1E5 410 420 430 440 471 500 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 3077090,
+    "sha256": "8ef32b790dca511381a09c873fc32deab50b37021a1c3a32fb29d940935c07f6"
+   },
    "for": [
     "C6"
    ]
   }
  },
- "reference_sha256": "3ab14f4b4afffb93f3fe2bf7e9a96d992b4c862b83ee727b1d3c932c67cadbd9"
+ "reference_sha256": "0a722eff9eb99599745afd1a79376d8dfb112e98c03ae5bd3b084034f6b574c9"
 }

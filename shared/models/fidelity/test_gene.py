@@ -132,39 +132,71 @@ def t_status():
     return ok and len(b7) > 100 and set(b7) == {0xC8} and g.latched and ids == {0x054, 0x053}
 
 
-def t_fault():
-    """fault_at and fault_until: 0x617 B7 reads 0xCA between them, and no other
-    byte changes, in a start request, in a loaded run and in a wait. Without
-    fault_until the fault stays."""
-    def run(answer, **kw):
-        c = Clock()
-        v = VCM(c, gen_command=GenCommand(start_at=1.0, **kw))
-        g, out = Gene(c), []
-        while c.now() < 12.0:
-            c.advance(0.01)
-            v.step()
-            v.emit()
-            for f in v.ports["pt"].drain():
-                out.append((f.t, f.arb_id, bytes(f.data)))
-                g.ports["pt"].deliver(f)
-                if answer and f.arb_id == 0x051:
-                    g.ports["pt"].deliver(Frame(f.t + 0.0004, 0x051, cmd(0, f.data[5] + 1, 0x08)))
-            g.step()
-            g.emit()
-            for f in g.ports["pt"].drain():
-                v.ports["pt"].deliver(f)
-        return out
+def fault_run(answer, seconds=30.0, **kw):
+    """[(t, id, data)] of the VCM in closed loop with the inverter, and the VCM"""
+    c = Clock()
+    v = VCM(c, gen_command=GenCommand(start_at=1.0, **kw))
+    g, out = Gene(c), []
+    while c.now() < seconds:
+        c.advance(0.01)
+        v.step()
+        v.emit()
+        for f in v.ports["pt"].drain():
+            out.append((f.t, f.arb_id, bytes(f.data)))
+            g.ports["pt"].deliver(f)
+            if answer and f.arb_id == 0x051:
+                g.ports["pt"].deliver(Frame(f.t + 0.0004, 0x051, cmd(0, f.data[5] + 1, 0x08)))
+        g.step()
+        g.emit()
+        for f in g.ports["pt"].drain():
+            v.ports["pt"].deliver(f)
+    return out, v
 
+
+def flag(frames):
+    return [t for t, i, d in frames if i == 0x617 and d[7] == 0xCA]
+
+
+def t_fault_flag():
+    """0x617 B7 reads 0xCA from fault_at to fault_until, or for good. Until
+    fault_at, and through a request that it falls in, no other byte changes."""
     ok = True
-    for answer in (False, True):
-        plain = run(answer)
-        for at, until in ((1.5, 5.0), (8.0, 10.0), (2.0, None)):
-            f = run(answer, fault_at=at, fault_until=until)
-            up = [t for t, i, d in f if i == 0x617 and d[7] == 0xCA]
-            want = [t for t, i, d in plain if i == 0x617 and at - 0.006 <= t < (until or 99) - 0.006]
-            back = [(t, i, d[:7] + b"\xC8" if i == 0x617 else d) for t, i, d in f]
-            ok = ok and len(up) > 15 and up == want and back == plain
+    plain, _v = fault_run(True, 12.0)
+    for at, until, same in ((1.5, 5.0, 12.0), (2.0, None, 9.0), (7.0, 9.0, 12.0)):
+        f, _v = fault_run(True, 12.0, fault_at=at, fault_until=until)
+        want = [t for t, i, d in plain if i == 0x617 and at - 0.006 <= t < (until or 99) - 0.006]
+        back = [(t, i, d[:7] + b"\xC8" if i == 0x617 else d) for t, i, d in f if t < same]
+        ok = ok and len(want) > 15 and flag(f) == want and back == [x for x in plain if x[0] < same]
     return ok
+
+
+def t_fault_wait():
+    """No request while the flag is up; one as it goes down."""
+    f, v = fault_run(True, 30.0, fault_at=5.0, fault_until=20.0)
+    t = begins([(t, d) for t, i, d in f if i == 0x051])
+    return len(t) == 3 and t[0] < 1.02 and abs(t[1] - 20.0) < 0.02 and v.failed_starts == 2
+
+
+def t_fault_stop():
+    """A fault with the engine running: B0 0x08 and no torque at once and for
+    good, 0x644 at 0x90 for T (2.29 s at this peak, less a frame), the reference
+    at 100 rpm meanwhile, then one more failed start on 0x5A0."""
+    ok = True
+    for at in (4.0, 12.0):              # before and under the load
+        f, v = fault_run(False, 30.0, fault_at=at)
+        c = [(t, d) for t, i, d in f if i == 0x051 and t > at - 0.5]
+        off = next((t for t, d in c if d[0] == 0x08), 99.0)
+        after = [(t, d) for t, d in c if t >= off]
+        s90 = [t for t, i, d in f if i == 0x644 and d[6] == 0x90 and t > at - 0.5]
+        ref = [t for t, d in after if d[3] | d[4] << 8 == 0x7FFF + 100]
+        n = [(t, d[5]) for t, i, d in f if i == 0x5A0 and t > at - 0.5]
+        up = next((t for t, k in n if k == 1), 99.0)
+        ok = (ok and s90 and ref and abs(off - at) < 0.02 and torque(c[0][1]) != 0
+              and all(d[0] == 0x08 and torque(d) == 0 for _t, d in after)
+              and abs(s90[0] - off - 0.05) < 0.02 and abs(s90[-1] - s90[0] - 2.28) < 0.02
+              and abs(ref[0] - s90[0] - 0.01) < 0.011 and abs(ref[-1] - s90[-1] - 0.01) < 0.011
+              and 0 < up - s90[-1] < 0.12 and v.failed_starts == 1 and n[-1][1] == 1)
+    return bool(ok)
 
 
 def t_fault_range():
@@ -428,14 +460,20 @@ def _count_all(self, t, _advance=GenCommand._advance):
     self.failed_starts += self.stage == "run" != was
 
 
-def _fault_holds(self, t, _fault=GenCommand.fault):
-    return GC.FAULT if self.fault_at is not None and t >= self.fault_at else _fault(self, t)
+def _fault_holds(self, t):
+    return self.fault_at is not None and t >= self.fault_at
 
 
-def _fault_stops(self, t, _advance=GenCommand._advance):
-    _advance(self, t)
-    if self.fault(t) == 0xCA:
-        self.stage = "idle"
+def _fault_breaks(self, t, _next=GenCommand._next_stage):
+    return "idle" if self.faulty(t) and self.stage in ("s1", "p1", "d1") else _next(self, t)
+
+
+def _fault_unseen(self, t, _next=GenCommand._next_stage, _faulty=GenCommand.faulty):
+    GenCommand.faulty = lambda self, t: False
+    try:
+        return _next(self, t)
+    finally:
+        GenCommand.faulty = _faulty
 
 
 def _no_refusal(self, fault_at=None, fault_until=None, _init=GenCommand.__init__, **kw):
@@ -471,9 +509,15 @@ MUTANTS = [
     ("0x644 without the crank state", _attr(GC, "STAGES", {k: v[:2] + (0xF0,) for k, v in GC.STAGES.items()}), "t_status"),
     ("0x644 without the wait after a failure", _attr(GC, "STAGES", dict(GC.STAGES, held=(0x0B, 100, 0xF0))), "t_status"),
     ("a VCM fault", _attr(GC, "NO_FAULT", 0xCA), "t_status"),
-    ("a fault that never shows", _attr(GC, "FAULT", 0xC8), "t_fault"),
-    ("a fault that never ends", _attr(GenCommand, "fault", _fault_holds), "t_fault"),
-    ("a fault that stops the request", _attr(GenCommand, "_advance", _fault_stops), "t_fault"),
+    ("a fault that never shows", _attr(GC, "FAULT", 0xC8), "t_fault_flag"),
+    ("a fault that never ends", _attr(GenCommand, "faulty", _fault_holds), "t_fault_flag"),
+    ("a fault that breaks off a request", _attr(GenCommand, "_next_stage", _fault_breaks), "t_fault_flag"),
+    ("a request while the flag is up", _attr(GenCommand, "_next_stage", _fault_unseen), "t_fault_wait"),
+    ("a fault that stops nothing", _attr(GenCommand, "_next_stage", _fault_unseen), "t_fault_stop"),
+    ("a fault's stop that ends late", _attr(GC, "CUT_S", 1.0), "t_fault_stop"),
+    ("0x644 without the fault's stop", _attr(GC, "STAGES", dict(GC.STAGES, dropped=(0x08, 100, 0xF0))), "t_fault_stop"),
+    ("the reference not at 100", _attr(GC, "STAGES", dict(GC.STAGES, dropped=(0x08, 0, 0x90))), "t_fault_stop"),
+    ("B0 left on by a fault", _attr(GC, "STAGES", dict(GC.STAGES, cut=(0x0B, None, 0xF0))), "t_fault_stop"),
     ("fault_until not checked", _attr(GenCommand, "__init__", _no_refusal), "t_fault_range"),
     ("the latch against the last frame taken", _attr(Gene, "on_frame", _old_latch), "t_latch"),
     ("per_frame acts at the tick only", _attr(G.Gene, "_lag", _lag_at_tick), "t_receivers"),

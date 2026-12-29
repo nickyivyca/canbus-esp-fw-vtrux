@@ -129,7 +129,7 @@
   },
   "failed": {
    "b0_off_after_s": [
-    2.247,
+    2.248,
     2.253
    ],
    "back_counts": [
@@ -226,8 +226,8 @@
  "C3 left out": 0,
  "C7": {
   "best_zero": "0x7FFF",
-  "different_values": 129,
-  "holds": 1004,
+  "different_values": 130,
+  "holds": 1007,
   "raw_with_b0_off": [
    "0x7FFF",
    "0x8063"
@@ -243,7 +243,7 @@
    2400,
    2900
   ],
-  "share_at_best": 0.8426,
+  "share_at_best": 0.8411,
   "share_at_next_best": 0.004
  },
  "C8": {
@@ -358,6 +358,54 @@
   "x5a0_gap_ms": [
    100.0,
    100.057
+  ]
+ },
+ "C9": {
+  "b0_after": [
+   8
+  ],
+  "b0_after_flag_s": [
+   -0.174,
+   0.114
+  ],
+  "count_s": [
+   2.44,
+   2.52
+  ],
+  "count_up_by": [
+   1
+  ],
+  "crank_frames": 0,
+  "frames": 65241,
+  "not_whole": 0,
+  "ref_0_s": [
+   2.369,
+   2.483
+  ],
+  "ref_100_s": [
+   0.008,
+   0.094
+  ],
+  "refs": [
+   "1000-100-0"
+  ],
+  "runs": 9,
+  "stops": 7,
+  "torque_after": [
+   0,
+   0
+  ],
+  "torque_before": [
+   -295,
+   -285
+  ],
+  "x644_off_s": [
+   2.348,
+   2.46
+  ],
+  "x644_on_s": [
+   -0.003,
+   0.079
   ]
  }
 }

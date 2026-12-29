@@ -7,6 +7,7 @@ One request, as the truck sends it (vcm.md, "The request"):
 
     s1 -> p1 -> d1 -> p2 -> d2 -> run        the shaft came to 900 rpm
                               `-> held -> back -> idle, and again
+    run -> cut -> dropped -> idle            a VCM fault came up ("The fault flag")
 
 Torque is in counts, with 0x8000 as 0. The speed references are in rpm, with
 0x7FFF as 0, like the speed on 0x054 (vcm.md, C7).
@@ -46,6 +47,7 @@ RAMP_AFTER_S, RAMP = 0.10, -970  # after the catch: counts a second
 CAUGHT_CMD = -275                # and held at this
 LOAD_AFTER_S = 5.0               # then `load`
 STOP_CMD, STOP_S = -240, 0.50    # a running engine is stopped
+CUT_S = 0.05                     # a fault: from B0 0x08 to 0x90 on 0x644
 
 STATE_OFF, STATE_ON = 0x08, 0x0B
 CRANKING, NOT_CRANKING = 0x90, 0xF0     # 0x644 B6
@@ -65,6 +67,8 @@ STAGES = {
     "back": (STATE_OFF, 0, NOT_CRANKING),
     "run": (STATE_ON, 1000, NOT_CRANKING),
     "stop": (STATE_ON, 100, NOT_CRANKING),
+    "cut": (STATE_OFF, None, NOT_CRANKING),     # None: the reference stays
+    "dropped": (STATE_OFF, 100, CRANKING),
 }
 
 # stage: 0x5A0 B0, B1, B2, as the truck sends them. What they mean is not
@@ -80,6 +84,8 @@ COUNT_BYTES = {
     "back": (0x02, 0, 0),
     "run": (0x06, 0, 3),
     "stop": (0x00, 0, 4),
+    "cut": (0x02, 2, 4),
+    "dropped": (0x02, 2, 4),
 }
 LOADED = 5                              # B2 in `run`, from LOAD_AFTER_S
 
@@ -115,7 +121,9 @@ class GenCommand(object):
     load           (counts, speed reference in rpm) from LOAD_AFTER_S after a catch
     failed_starts  the count at the start of the wake
     fault_at       s after the VCM is made: from here 0x617 B7 reads 0xCA, VCM
-                   fault active. None: never. It changes that byte only
+                   fault active. None: never. While it is up the VCM stops a
+                   running engine and asks for none; a request under way ends
+                   as it would
     fault_until    s after the VCM is made: from here it reads 0xC8 again.
                    None: the fault stays
 
@@ -177,6 +185,7 @@ class GenCommand(object):
         s = self.stage
         if s == "idle":
             ready = (self._wanted(t) and self.failed_starts < GIVE_UP
+                     and not self.faulty(t)
                      and (self.retry_t is None or t >= self.retry_t - PERIOD_S / 2))
             return "s1" if ready else None
         if s == "s1":
@@ -196,7 +205,13 @@ class GenCommand(object):
         if s == "back":
             return "idle" if over(BACK_S) else None
         if s == "run":
+            if self.faulty(t):
+                return "cut"
             return None if self._wanted(t) else "stop"
+        if s == "cut":
+            return "dropped" if over(CUT_S) else None
+        if s == "dropped":
+            return "idle" if over(self.crank_s) else None
         return "idle" if over(STOP_S) else None
 
     def _advance(self, t):
@@ -206,8 +221,8 @@ class GenCommand(object):
         if new == "s1":
             self.request_t = t
             self.requests += 1
-        elif new == "back":
-            self.failed_starts += 1
+        elif new == "back" or self.stage == "dropped":
+            self.failed_starts += 1     # a fault's stop counts as one too
             self.retry_t = t + WAIT_S
         self.stage, self.stage_t = new, t
 
@@ -230,12 +245,11 @@ class GenCommand(object):
             b0 = 0x00
         return bytes((b0, b1, b2, 0x00, 0x03, min(self.failed_starts, 255), 0, 0))
 
-    def fault(self, t):
-        """0x617 B7 at this slot."""
+    def faulty(self, t):
+        """Whether the fault flag is up at this slot."""
         el = t - self.t0 + PERIOD_S / 2
-        up = (self.fault_at is not None and el >= self.fault_at
-              and (self.fault_until is None or el < self.fault_until))
-        return FAULT if up else NO_FAULT
+        return (self.fault_at is not None and el >= self.fault_at
+                and (self.fault_until is None or el < self.fault_until))
 
     def due(self, t):
         """[(id, data)] to send: nothing while no slot is due."""
@@ -248,6 +262,8 @@ class GenCommand(object):
         b0, ref, status = STAGES[self.stage]
         if self.stage == "run" and t - self.stage_t >= LOAD_AFTER_S:
             ref = self.load[1]
+        if ref is None:
+            ref = self._ref
         # a new speed reference comes one frame after its stage, as on the truck
         sent_ref, self._ref = self._ref, ref
         data = (bytes((b0,)) + le16(self.torque(t)) + speed(sent_ref)
@@ -255,7 +271,7 @@ class GenCommand(object):
         self.counter = (self.counter + 1) & 0x0F
         out = [(GEN_CMD_ID, data), (STATUS_ID, bytes(6) + bytes((status, 0)))]
         if self._k % FAULT_EVERY == 0:
-            out.append((FAULT_ID, bytes(6) + bytes((0x50, self.fault(t)))))
+            out.append((FAULT_ID, bytes(6) + bytes((0x50, FAULT if self.faulty(t) else NO_FAULT))))
         if self._k % COUNT_EVERY == 0:
             out.append((COUNT_ID, self.count_frame(t)))
         self._k += 1
