@@ -44,15 +44,24 @@ MUTANTS = [
      "        if False:\n            return m.group(2)"),
     ("the new components are not checked by this file",
      "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS, \"shared/can_port\", \"shared/boards/wican_v3\",\n"
-     "              \"shared/wican\", \"shared/diag\", \"shared/web_ota\", MODELS)",
+     "              \"shared/boards/wican_pro\", \"shared/wican\", \"shared/diag\", \"shared/web_ota\",\n"
+     "              \"shared/state_copy\", MODELS)",
      "COMPONENTS = (COMPONENT, \"shared/twai_port\", TOOLS, MODELS)"),
+    # 2026-12-29 (the port to the WiCAN Pro): that board and shared/state_copy
+    ("shared/boards/wican_pro is not checked by this file",
+     "              \"shared/boards/wican_pro\", \"shared/wican\",", "              \"shared/wican\","),
+    ("shared/boards/wican_pro is not paired with the manifest",
+     " \"shared/boards/wican_pro\": \"vtrux/wican_pro\",\n", "\n"),
+    ("shared/state_copy is not checked by this file",
+     "              \"shared/state_copy\", MODELS)", "              MODELS)"),
+    ("shared/state_copy is paired with another dependency",
+     "\"shared/state_copy\": \"vtrux/state_copy\"}", "\"shared/state_copy\": \"vtrux/diag\"}"),
     # 2026-12-04: shared/web_ota (the web_ota move). The second is killed only where the
     # pinned tag has shared/web_ota (test_gi_core_pin's made-up project case).
     ("shared/web_ota is not checked by this file",
-     "              \"shared/wican\", \"shared/diag\", \"shared/web_ota\", MODELS)",
-     "              \"shared/wican\", \"shared/diag\", MODELS)"),
+     "\"shared/diag\", \"shared/web_ota\",\n", "\"shared/diag\",\n"),
     ("shared/web_ota is not paired with the manifest",
-     ", \"shared/web_ota\": \"vtrux/web_ota\"}", "}"),
+     "\"shared/web_ota\": \"vtrux/web_ota\", ", ""),
     # 2026-12-04: shared/can_port (its pin entry on gen-inhibit/main 06fb3c7c)
     ("shared/can_port is not checked by this file",
      "TOOLS, \"shared/can_port\", \"shared/boards/wican_v3\",", "TOOLS, \"shared/boards/wican_v3\","),
@@ -102,8 +111,7 @@ MUTANTS = [
      "    if not os.path.isfile(os.path.join(folder, MODELS_PACKAGE, \"__init__.py\")):\n",
      "    if False:\n"),
     ("shared/models is not a component this file checks",
-     '              "shared/wican", "shared/diag", "shared/web_ota", MODELS)',
-     '              "shared/wican", "shared/diag", "shared/web_ota")'),
+     '              "shared/state_copy", MODELS)', '              "shared/state_copy")'),
     ("a foreign shared/tools package is kept",
      "        if got is None or not _same(got, folder):\n            raise Refused(\"shared/tools' package",
      "        if False:\n            raise Refused(\"shared/tools' package"),
