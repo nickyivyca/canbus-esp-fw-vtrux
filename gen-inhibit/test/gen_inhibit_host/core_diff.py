@@ -1,0 +1,545 @@
+#!/usr/bin/env python3
+"""The old core against the core under test, side by side, compared after each call.
+
+Gen-inhibit tester, 2026-12-28: the gen-inhibit reviewer's job of 2026-12-28 for the
+intercept-layer split (user, 2026-12-28: no change of behaviour). The goldens pin what
+host_runner prints; this pins everything the core gives, and its whole state.
+
+    make && python3.13 -B core_diff.py [--ref COMMIT] [--core DIR] [--scn-dir DIR]
+                                       [--seeds N] [--only scenarios|captures|fuzz]
+    python3.13 -B core_diff.py --mutants [--only-mutant A,B] [--jobs N]
+    python3.13 -B core_diff.py --selftest
+
+HOW. The old core is gen_inhibit_core.c at REF (53a40d85, the last commit before the
+split), taken from git and built into a shared object that shows one symbol. The core under
+test (firmware/main, or DIR) is linked into host_runner and into core_diff_fuzz, and each
+call of its public functions goes through core_diff_twin.c, which makes the same call on
+the old core and compares: the frames, the events, the return value, and every field of
+the state (live, arm_block, latches and reasons, counters, histograms, stamps). The first
+difference ends the run.
+
+THE INPUTS
+  scenarios  every scenario of the golden suite (scenarios/; make_scenarios.py and
+             replay_stimulus_delta.py --regen make them)
+  captures   the windows of truck night 1 that night1_spec_check.py replays (arms, trip 3,
+             key cycles, an M-mode start; 920 s, each in both modes), with that night's bus
+             errors, in INHIBIT and in PASSIVE. --scn-dir keeps the emitted windows
+  fuzz       core_diff_fuzz.c: random calls in random order and at random times, SEEDS
+             seeds, for the plain build and for the force-inhibit build (GI_FORCE_INHIBIT=1)
+
+WHAT A PASS NEEDS. No difference; and the fuzz must have reached every mode, arm_block,
+abort reason, disable code, kind of frame and event that WANT names, for each build. A run
+that reached nothing shows nothing. The lists of functions and of state fields in
+core_diff.h are compared with both headers: a function or a field missing there is an
+error, so a new one cannot go uncompared.
+
+WHAT IT DOES NOT SHOW. That either core is right: a rule wrong in both is equal in both.
+gen_inhibit.c, gi_sched.c and the hardware are not here; the shims and the bench have them.
+
+--mutants is its can-fail: each one-edit mutant of the core that the implementor's
+../gen_inhibit_shim/mutate.py and the tester's tables hold, applied to a copy of the core
+under test. Each must be seen as a difference (or refused: a type of another size), but for
+EQUAL below, which gives for each why the core's public functions cannot show it; one of
+those that is seen is an error too.
+
+Exit 0: all of it held. 1: a difference, or a mutant not seen. 2: nothing judged (a build, a
+missing input, a list that does not match its header).
+"""
+import argparse
+import concurrent.futures
+import importlib.util
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+PROJECT = os.path.dirname(os.path.dirname(HERE))
+WORKTREE = os.path.dirname(PROJECT)
+REF = "53a40d85"
+SCN = os.path.join(HERE, "scenarios")
+GOLD = os.path.join(HERE, "golden")
+REL_MAIN = "gen-inhibit/firmware/main"
+# The core's files, before and after the split's last step (whichever of them are there).
+CORE_FILES = ("gen_inhibit_core.c", "gen_inhibit_core.h", "gi_types.h", "gi_signals.c", "gi_signals.h", "gi_intercept.c",
+              "gi_intercept.h", "gi_inhibit.c", "gi_inhibit.h", "gi_diag_table.c", "gi_diag_table.h")
+EXIT_DIFF, EXIT_SETUP = 4, 5
+FUZZ_SEEDS, FUZZ_SEQ, FUZZ_STEPS = 8, 60, 20000
+FORCE = "-DGI_FORCE_INHIBIT=1"
+
+# What the fuzz must reach, as bits (gen_inhibit_core.h's enums). Abort 14, GI_ABORT_TX_LATE,
+# has a name but nothing in either core raises it: a late frame is a skip there.
+WANT = {"modes": range(0, 5), "blocks": range(0, 20), "aborts": [a for a in range(0, 17) if a != 14],
+        "disables": range(0, 4),
+        "kinds": range(0, 3), "evkinds": range(1, 12), "selfoffs": range(0, 3)}
+
+# Mutants of the core's files that no public function of the core can show, with why.
+EQUAL = {
+    "K21_soc_recovery_unlatches": "it clears the latch where a SoC reading recovers, but once a release has latched, "
+                                  "the function returns before it reads one",
+}
+
+
+class Refused(Exception):
+    pass
+
+
+def load(name, *rel):
+    p = os.path.join(PROJECT, *rel)
+    sys.path.insert(0, os.path.dirname(p))
+    spec = importlib.util.spec_from_file_location(name, p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+DH = load("gi_diag_host", "test", "diag_host", "diag_host.py")
+
+
+# ------------------------------------------------------------------ the two cores
+
+def git(*a):
+    r = subprocess.run(["git", "-C", WORKTREE] + list(a), capture_output=True, text=True)
+    if r.returncode:
+        raise Refused("git %s: %s" % (" ".join(a[:2]), r.stderr.strip()[:200]))
+    return r.stdout
+
+
+def old_core(ref, dst):
+    """REF's core files in dst."""
+    names = [os.path.basename(p) for p in git("ls-tree", "--name-only", ref, REL_MAIN + "/").split()]
+    os.makedirs(dst)
+    for n in CORE_FILES:
+        if n in names:
+            with open(os.path.join(dst, n), "w", encoding="utf-8", newline="") as f:
+                f.write(git("show", "%s:%s/%s" % (ref, REL_MAIN, n)))
+    return dst
+
+
+def copy_core(src, dst):
+    os.makedirs(dst)
+    for n in CORE_FILES:
+        if os.path.isfile(os.path.join(src, n)):
+            shutil.copy2(os.path.join(src, n), dst)
+    return dst
+
+
+def cc(args, out):
+    r = subprocess.run([os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-g", "-Wall", "-Wextra", "-o", out] + args,
+                       capture_output=True, text=True, cwd=HERE)
+    if r.returncode:
+        raise Refused("build of %s failed:\n%s" % (os.path.basename(out), r.stderr[-3000:]))
+    return out
+
+
+def twin_wraps():
+    """The functions core_diff_twin.c stands in for."""
+    with open(os.path.join(HERE, "core_diff_twin.c"), encoding="utf-8") as f:
+        s = f.read()
+    return sorted(set(re.findall(r"\b__wrap_(gi_\w+)\(", s)) | set(re.findall(r"^W_[A-Z]+\((gi_\w+)", s, re.M)))
+
+
+def build_old(coredir, out, extra=()):
+    return cc(["-shared", "-fPIC", "-fvisibility=hidden", "-Wl,-Bsymbolic", os.path.join(HERE, "core_diff_side.c")]
+              + list(extra) + DH.core_args(coredir) + DH.args(table_c=os.path.join(coredir, "gi_diag_table.c")), out)
+
+
+def new_args(coredir, prog, extra):
+    """(every source but the core's, the core's, the other arguments) of a program on coredir."""
+    every = ([os.path.join(HERE, prog), os.path.join(HERE, "core_diff_twin.c"), os.path.join(HERE, "core_diff_side.c")]
+             + DH.args(wrap=prog == "host_runner.c", table_c=os.path.join(coredir, "gi_diag_table.c")))
+    core = DH.core_args(coredir)
+    return ([x for x in every if x.endswith(".c")], [x for x in core if x.endswith(".c")],
+            list(extra) + [x for x in core + every if not x.endswith(".c")])
+
+
+def build_new(coredir, out, prog, extra=(), objs=None):
+    """The program on coredir's core. objs: build_objs() of a core with the same headers, so
+    that only the core is compiled."""
+    others, core, flags = new_args(coredir, prog, extra)
+    return cc((objs or others) + core + flags + ["-Wl,--wrap=" + f for f in twin_wraps()] + ["-ldl"], out)
+
+
+def build_objs(coredir, dst, prog, extra=()):
+    """Every source of build_new() but the core's, compiled once."""
+    others, _core, flags = new_args(coredir, prog, extra)
+    os.makedirs(dst)
+    return [cc(["-c", src] + [x for x in flags if not x.startswith("-Wl,")],
+               os.path.join(dst, os.path.basename(src)[:-2] + ".o")) for src in others]
+
+
+# --------------------------------------------------------------- are the lists whole
+
+def strip_c(s):
+    s = re.sub(r"/\*.*?\*/", " ", s, flags=re.S)
+    return re.sub(r"//[^\n]*", " ", s)
+
+
+def prototypes(header):
+    """The functions a header declares (a static inline one has a body, and is not one)."""
+    s = re.sub(r"^\s*#.*$", "", strip_c(header), flags=re.M)
+    return set(re.findall(r"\b(gi_\w+)\s*\([^;{}]*\)\s*;", s))
+
+
+def struct_fields(header, name):
+    s = re.sub(r"^\s*#.*$", "", strip_c(header), flags=re.M)
+    m = re.search(r"typedef struct\s*(?:\w+\s*)?\{([^{}]*)\}\s*%s\s*;" % name, s)
+    if not m:
+        return None
+    out = set()
+    for decl in m.group(1).split(";"):
+        decl = re.sub(r"\[[^\]]*\]", "", decl).strip()
+        if decl:
+            first, *rest = decl.split(",")
+            out.add(first.split()[-1])
+            out.update(r.strip() for r in rest)
+    return out
+
+
+def constants(header):
+    """The names a header gives a value (not a macro with arguments, nor an include guard)."""
+    return set(re.findall(r"^#define[ \t]+(GI_\w+)[ \t]+\S", strip_c(header), re.M))
+
+
+def listed():
+    """(functions, state fields, constants) core_diff.h names."""
+    with open(os.path.join(HERE, "core_diff.h"), encoding="utf-8") as f:
+        s = strip_c(f.read()).replace("\\\n", " ")
+    fn = re.search(r"#define CD_FUNCS\(X\)(.*)", s).group(1)
+    fl = re.search(r"#define CD_FIELDS\([^)]*\)(.*)", s).group(1)
+    force = re.search(r"#define CD_FORCE\(H\) (H\(.*)", s).group(1)
+    fn = fn.replace("CD_FORCE_FUNC(X)", re.search(r"#define CD_FORCE_FUNC\(X\) (X\(.*)", s).group(1))
+    return (set(re.findall(r"X\((\w+)\)", fn)),
+            set(re.findall(r"\b(?:CFG|TOP|S|C|H|HI|RING)\((\w+)\)", fl.replace("CD_FORCE(H)", force))),
+            set(re.findall(r"X\((\w+)\)", re.search(r"#define CD_CONSTS\(X\)(.*)", s).group(1))))
+
+
+LAYERS = ("gi_signals_t", "gi_inhibit_t", "gi_intercept_t")
+
+
+def lists_whole(which, header):
+    """The complaints about core_diff.h's lists against one header."""
+    funcs, fields, consts = listed()
+    bad = []
+    if constants(header) != consts:
+        bad.append("%s: constants only in the header %s, only in core_diff.h %s"
+                   % (which, sorted(constants(header) - consts), sorted(consts - constants(header))))
+    protos = prototypes(header)
+    if protos != funcs:
+        bad.append("%s: functions only in the header %s, only in core_diff.h %s"
+                   % (which, sorted(protos - funcs), sorted(funcs - protos)))
+    have = struct_fields(header, "gi_config_t") | struct_fields(header, "gi_state_t")
+    for t in LAYERS:
+        have |= struct_fields(header, t) or set()
+    have -= {"cfg", "sig", "inh", "ic"}
+    if have != fields:
+        bad.append("%s: state fields only in the header %s, only in core_diff.h %s"
+                   % (which, sorted(have - fields), sorted(fields - have)))
+    return bad
+
+
+def check_lists(old, new):
+    bad = []
+    for which, d in (("old core", old), ("core under test", new)):
+        text = ""
+        for n in CORE_FILES:
+            if n.endswith(".h") and n != "gi_diag_table.h" and os.path.isfile(os.path.join(d, n)):
+                with open(os.path.join(d, n), encoding="utf-8") as f:
+                    text += f.read() + "\n"
+        bad += lists_whole(which, text)
+    return bad
+
+
+# ------------------------------------------------------------------------- the runs
+
+SUM_RE = re.compile(r"^CORE DIFF SUMMARY (.*)$", re.M)
+
+
+def run(exe, old_so, stdin=None, args=()):
+    """(verdict, detail, summary): SAME, DIFF, SETUP or ERROR."""
+    r = subprocess.run([exe] + [str(a) for a in args], input=stdin, capture_output=True, text=True, timeout=1800,
+                       env=dict(os.environ, CORE_DIFF_OLD=old_so))
+    marks = [ln for ln in r.stdout.splitlines() if ln.startswith("!! CORE DIFF")]
+    m = SUM_RE.search(r.stderr)
+    got = dict(kv.split("=") for kv in m.group(1).split()) if m else {}
+    if r.returncode == EXIT_DIFF and marks:
+        return "DIFF", "; ".join(marks[:3]), got
+    if r.returncode == EXIT_SETUP:
+        return "SETUP", "; ".join(marks[:3]), got
+    if r.returncode or marks or int(got.get("calls", 0)) == 0:
+        return "ERROR", "exit %d, %s, %s" % (r.returncode, got.get("calls", "no") + " calls compared",
+                                             (r.stderr or r.stdout)[-300:]), got
+    return "SAME", "", got
+
+
+def add(total, got):
+    for k, v in got.items():
+        if k in WANT:
+            total[k] = total.get(k, 0) | int(v, 16)
+        else:
+            total[k] = total.get(k, 0) + int(v)
+    return total
+
+
+def show(total):
+    return " ".join("%s=%s" % (k, ("%x" % v) if k in WANT else v) for k, v in total.items())
+
+
+def missing(total):
+    out = []
+    for k, want in WANT.items():
+        gone = [b for b in want if not total.get(k, 0) >> b & 1]
+        if gone:
+            out.append("%s %s" % (k, gone))
+    return out
+
+
+def scenarios():
+    names = sorted(n for n in os.listdir(SCN) if n.endswith(".scn")) if os.path.isdir(SCN) else []
+    gold = sorted(n[:-6] for n in os.listdir(GOLD) if n.endswith(".trace"))
+    gone = [g for g in gold if g + ".scn" not in names]
+    if gone:
+        raise Refused("%d of %d goldens have no scenario (make_scenarios.py, replay_stimulus_delta.py --regen): %s"
+                      % (len(gone), len(gold), ", ".join(gone[:5])))
+    out = []
+    for n in names:
+        with open(os.path.join(SCN, n), encoding="utf-8") as f:
+            out.append((n[:-4], f.read()))
+    return out
+
+
+def captures(scn_dir):
+    N1 = load("night1_spec_check", "test", "gen_inhibit_host", "night1_spec_check.py")
+    os.makedirs(scn_dir, exist_ok=True)
+    out = []
+    for c in N1.CASES:
+        try:
+            path = N1.emit(c, scn_dir, None)
+        except SystemExit as e:             # from_capture's way to say what is missing
+            raise Refused("no window %s of the night-1 captures: %s" % (c["name"], e))
+        with open(path, encoding="utf-8") as f:
+            base = f.read()
+        for mode, name in N1.MODES:
+            out.append(("%s/%s" % (c["name"], name), N1.with_errors(base, c["errs"], mode)))
+    return out
+
+
+def pool(jobs, fn, items):
+    with concurrent.futures.ThreadPoolExecutor(jobs) as ex:
+        return list(ex.map(fn, items))
+
+
+def differential(a, tmp):
+    old, new = old_core(a.ref, os.path.join(tmp, "old")), a.core
+    bad = check_lists(old, new)
+    if bad:
+        raise Refused("core_diff.h's lists are not whole:\n  " + "\n  ".join(bad))
+    so = build_old(old, os.path.join(tmp, "old.so"))
+    so_force = build_old(old, os.path.join(tmp, "old_force.so"), [FORCE])
+    host = build_new(new, os.path.join(tmp, "host"), "host_runner.c")
+    fuzz = build_new(new, os.path.join(tmp, "fuzz"), "core_diff_fuzz.c")
+    fuzz_force = build_new(new, os.path.join(tmp, "fuzz_force"), "core_diff_fuzz.c", [FORCE])
+    print("old core: %s; core under test: %s" % (git("rev-parse", "--short", a.ref).strip(),
+                                                 os.path.relpath(new, WORKTREE)))
+    worst = 0
+    todo = []
+    if a.only in (None, "scenarios"):
+        todo.append(("scenarios", scenarios()))
+    if a.only in (None, "captures"):
+        todo.append(("captures", captures(a.scn_dir or os.path.join(tmp, "captures"))))
+    for what, items in todo:
+        total, n = {}, 0
+        for (name, _s), (v, detail, got) in zip(items, pool(a.jobs, lambda it: run(host, so, it[1]), items)):
+            add(total, got)
+            n += v == "SAME"
+            if v != "SAME":
+                worst = 1
+                print("[%s] %s: %s" % (v, name, detail))
+        print("%s %s: %d of %d the same; %s" % ("ok  " if n == len(items) and n else "FAIL", what, n, len(items),
+                                                show(total)))
+        worst |= not items
+    if a.only in (None, "fuzz"):
+        for what, exe, lib in (("fuzz", fuzz, so), ("fuzz, force-inhibit build", fuzz_force, so_force)):
+            total, n = {}, 0
+            seeds = range(1, a.seeds + 1)
+            for s, (v, detail, got) in zip(seeds, pool(a.jobs, lambda s: run(exe, lib, args=(s, FUZZ_SEQ, FUZZ_STEPS)),
+                                                       seeds)):
+                add(total, got)
+                n += v == "SAME"
+                if v != "SAME":
+                    worst = 1
+                    print("[%s] seed %d: %s" % (v, s, detail))
+            gone = missing(total)
+            if gone:
+                worst = 1
+                print("[NOT REACHED] %s: %s" % (what, "; ".join(gone)))
+            print("%s %s: %d of %d seeds the same; %s" % ("ok  " if n == a.seeds and not gone else "FAIL", what, n,
+                                                          a.seeds, show(total)))
+    print("SAME" if not worst else "NOT THE SAME")
+    return worst
+
+
+# ---------------------------------------------------------------------- the mutants
+
+def core_mutants():
+    """{name: (file, edits)}: every table's mutants of the core's files."""
+    PM = load("product_mutants", "test", "gen_inhibit_spec_shim", "product_mutants.py")
+    NS = load("night1_shim_check", "test", "gen_inhibit_spec_shim", "night1_shim_check.py")
+    N1 = load("night1_spec_check", "test", "gen_inhibit_host", "night1_spec_check.py")
+    impl, skipped = PM.t_mutants(prefix="")
+    # an entry the reader cannot read is passed over only if its text names another file
+    with open(PM.IMPL_MUTATE, encoding="utf-8") as f:
+        text = f.read()
+    where = {k: re.search(r'"%s"\s*:\s*\(\s*"([^"]+)"' % re.escape(k), text) for k in skipped}
+    unread = [k for k, m in where.items() if not m or os.path.basename(m.group(1)) in CORE_FILES]
+    if unread:
+        raise Refused("mutants of the core in mutate.py this reader cannot read: %s" % ", ".join(unread))
+    every = dict(impl)
+    for table in (PM.TESTER_MUT, PM.TRIP6_TESTER_MUT, PM.DECIDE_TESTER_MUT, PM.FORCE_TESTER_MUT,
+                  PM.FAILCOUNT_TESTER_MUT, PM.HOLD_TESTER_MUT, PM.BOOTSHA_TESTER_MUT, NS.NIGHT1_TESTER_MUT):
+        every.update(table)
+    every.update({k: ("firmware/main/gen_inhibit_core.c", e) for k, e in N1.CORE_MUTANTS.items()})
+    return {k: (os.path.basename(f), e) for k, (f, e) in sorted(every.items()) if os.path.basename(f) in CORE_FILES}
+
+
+def mutants(a, tmp):
+    muts = core_mutants()
+    if a.only_mutant:
+        names = a.only_mutant.split(",")
+        gone = [n for n in names if n not in muts]
+        if gone:
+            raise Refused("no such mutant of the core: %s" % ", ".join(gone))
+        muts = {k: muts[k] for k in names}
+    old = old_core(a.ref, os.path.join(tmp, "old"))
+    libs = {(): build_old(old, os.path.join(tmp, "old.so")),
+            (FORCE,): build_old(old, os.path.join(tmp, "old_force.so"), [FORCE])}
+    scns = scenarios()
+    objs = {(p, x): build_objs(a.core, os.path.join(tmp, "o_%s%d" % (p[:-2], len(x))), p, x)
+            for p, x in (("core_diff_fuzz.c", ()), ("core_diff_fuzz.c", (FORCE,)), ("host_runner.c", ()))}
+
+    def one(item):
+        """(name, verdict, how) of one mutant: the fuzz of both builds, then the scenarios."""
+        name, (f, edits) = item
+        d = copy_core(a.core, os.path.join(tmp, "m_" + name))
+        try:
+            p = os.path.join(d, f)
+            with open(p, encoding="utf-8", newline="") as fh:
+                src = fh.read()
+            for o, n in edits:
+                if src.count(o) != 1:
+                    return name, "ERROR", "an edit matches %d times" % src.count(o)
+                src = src.replace(o, n)
+            with open(p, "w", encoding="utf-8", newline="") as fh:
+                fh.write(src)
+            # a mutant of a header changes every object
+            use = (lambda prog, extra: None if f.endswith(".h") else objs[(prog, extra)])
+            for extra in ((), (FORCE,)):
+                exe = build_new(d, os.path.join(d, "fuzz" + str(len(extra))), "core_diff_fuzz.c", extra,
+                                use("core_diff_fuzz.c", extra))
+                for s in range(1, a.seeds + 1):
+                    v, detail, _g = run(exe, libs[extra], args=(s, FUZZ_SEQ, FUZZ_STEPS))
+                    if v != "SAME":
+                        return name, {"DIFF": "SEEN", "SETUP": "REFUSED"}.get(v, v), "fuzz%s seed %d: %s" % (
+                            " (force)" if extra else "", s, detail)
+            exe = build_new(d, os.path.join(d, "host"), "host_runner.c", (), use("host_runner.c", ()))
+            for sname, text in scns:
+                v, detail, _g = run(exe, libs[()], text)
+                if v != "SAME":
+                    return name, {"DIFF": "SEEN", "SETUP": "REFUSED"}.get(v, v), "%s: %s" % (sname, detail)
+            return name, "SAME", ""
+        except Refused as e:
+            return name, "ERROR", str(e)
+        finally:
+            _rm(d)
+
+    d0 = copy_core(a.core, os.path.join(tmp, "control"))
+    v, detail, _g = run(build_new(d0, os.path.join(d0, "fuzz"), "core_diff_fuzz.c", (),
+                                  objs[("core_diff_fuzz.c", ())]), libs[()],
+                        args=(1, FUZZ_SEQ, FUZZ_STEPS))
+    print("%s control: the core under test, unchanged: %s %s" % ("ok      " if v == "SAME" else "ERROR   ", v, detail))
+    if v != "SAME":
+        return 1
+    good = 0
+    for name, verdict, how in pool(a.jobs, one, list(muts.items())):
+        want_same = name in EQUAL
+        ok = verdict == "SAME" if want_same else verdict in ("SEEN", "REFUSED")
+        good += ok
+        word = "EQUAL" if ok and want_same else verdict if ok else \
+            "WRONG" if want_same and verdict != "ERROR" else "SURVIVED" if verdict == "SAME" else verdict
+        print("%-8s %s  (%s)" % (word, name, (EQUAL[name] if ok and want_same else how)[:230]))
+    print("\n%d of %d mutants as they must be (%d of them equal in the core, each with why)"
+          % (good, len(muts), sum(k in EQUAL for k in muts)))
+    return 0 if good == len(muts) else 1
+
+
+# --------------------------------------------------------------------- the selftest
+
+def selftest():
+    """The lists' check and the coverage check on made-up input."""
+    fails = 0
+
+    def chk(name, ok, detail=""):
+        nonlocal fails
+        fails += not ok
+        print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else ": %s" % (detail,)))
+
+    with open(os.path.join(DH.MAIN, "gen_inhibit_core.h"), encoding="utf-8") as f:
+        h = f.read()
+    chk("the lists match the header", lists_whole("t", h) == [], lists_whole("t", h))
+    one = h.replace("void gi_notify_off(gi_state_t *st);", "void gi_notify_off(gi_state_t *st);\nint gi_new(int a);")
+    chk("a new function is named", one != h and "gi_new" in str(lists_whole("t", one)))
+    chk("a new constant is named", "GI_NEW_ONE" in str(lists_whole("t", h + "\n#define GI_NEW_ONE 3\n")))
+    chk("a function in a comment is not one", lists_whole("t", h + "\n/* int gi_new(int a); */\n") == [])
+    for t in ("gi_state_t", "gi_signals_t", "gi_config_t"):
+        two = re.sub(r"\}\s*%s;" % t, "    bool new_one, *new_two;\n} %s;" % t, h)
+        chk("a new field of %s is named" % t, "new_one" in str(lists_whole("t", two)), lists_whole("t", two))
+    three = h.replace("    uint32_t would_tx;", "")
+    chk("a field that has gone is named", three != h and "would_tx" in str(lists_whole("t", three)))
+    full = {k: sum(1 << b for b in v) for k, v in WANT.items()}
+    chk("everything reached", missing(full) == [], missing(full))
+    chk("one abort reason not reached is named", missing(dict(full, aborts=full["aborts"] & ~(1 << 6))) == ["aborts [6]"])
+    chk("nothing reached is named", len(missing({})) == len(WANT))
+    chk("add() joins bits and adds counts",
+        add({"calls": 2, "aborts": 1}, {"calls": "3", "aborts": "10"}) == {"calls": 5, "aborts": 17})
+    print("%d failed" % fails)
+    return 1 if fails else 0
+
+
+def _rm(path):
+    def onerr(func, p, _exc):
+        os.chmod(p, 0o700)
+        func(p)
+    try:
+        shutil.rmtree(path, onerror=onerr)
+    except OSError as e:
+        print("could not remove %s: %s" % (path, e))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ref", default=REF)
+    ap.add_argument("--core", default=DH.MAIN, type=os.path.abspath)
+    ap.add_argument("--scn-dir", type=os.path.abspath)
+    ap.add_argument("--seeds", type=int, default=FUZZ_SEEDS)
+    ap.add_argument("--only", choices=("scenarios", "captures", "fuzz"))
+    ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
+    ap.add_argument("--mutants", action="store_true")
+    ap.add_argument("--only-mutant")
+    ap.add_argument("--selftest", action="store_true")
+    a = ap.parse_args()
+    if a.selftest:
+        return selftest()
+    tmp = os.path.join(WORKTREE, "scratch", "core-diff", str(os.getpid()))
+    os.makedirs(tmp)
+    try:
+        return (mutants if a.mutants else differential)(a, tmp)
+    except (Refused, DH.DiagHostError) as e:
+        print("ERROR    nothing judged: %s" % e)
+        return 2
+    finally:
+        _rm(tmp)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

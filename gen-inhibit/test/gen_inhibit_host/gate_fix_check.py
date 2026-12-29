@@ -404,8 +404,8 @@ def build_control(coredir):
     if not os.path.isfile(table):
         raise SystemExit("no gi_diag_table.c in %s: the control needs a core that packs through shared/diag" % coredir)
     out = os.path.join(HERE, "host_runner_gatefix_ctl")
-    cmd = [os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-I" + coredir, "-o", out,
-           os.path.join(HERE, "host_runner.c"), os.path.join(coredir, "gen_inhibit_core.c")]
+    cmd = [os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-o", out, os.path.join(HERE, "host_runner.c")]
+    cmd += dh.core_args(coredir)
     cmd += dh.args(wrap=True, table_c=table)
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:

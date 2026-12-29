@@ -752,7 +752,7 @@ static void rx_backlog_sample(void)
      * the per-command can_msgs_to_rx() and the per-tick snapshot. Going live
      * costs a few frames' worth; staying live costs nothing.
      */
-    const bool needed = gi_mode_decides(s_core.mode) && !s_core.inhibit_live;
+    const bool needed = gi_mode_decides(s_core.mode) && !s_core.inh.inhibit_live;
 
 #if GI_INSTRUMENT_RXQ
     /*
@@ -1151,7 +1151,7 @@ static const gs_hal_t DEV_HAL = {
  */
 static bool live_fell(void)
 {
-    const bool live_now = s_core.inhibit_live;
+    const bool live_now = s_core.inh.inhibit_live;
     const bool fell = s_was_live && !live_now;
     s_was_live = live_now;
     return fell;
@@ -2822,8 +2822,8 @@ static gi_state_t s_snap_core;
  * the same critical section. The assert keeps the ring last: a member added
  * after it would be left out of the copy without a word.
  */
-#define GI_SNAP_CORE_BYTES offsetof(gi_state_t, err_at)
-_Static_assert(offsetof(gi_state_t, err_at) + sizeof(((gi_state_t *)0)->err_at)
+#define GI_SNAP_CORE_BYTES offsetof(gi_state_t, ic.err_at)
+_Static_assert(offsetof(gi_state_t, ic.err_at) + sizeof(((gi_state_t *)0)->ic.err_at)
                == sizeof(gi_state_t),
                "err_at must be gi_state_t's last member: the page's copy stops there");
 static gi_err_view_t s_snap_err;
@@ -2968,7 +2968,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      * Everything but trip 6's ring (gi_state_t's err_at[], its last member):
      * 200 slots since 2026-12-13 (spec 11, Q95), 1600 bytes the page never
      * shows. The page's three trip 6 fields are taken here instead, in the
-     * same section, by gi_err_view()'s O(log n) search. s_snap_core.err_at
+     * same section, by gi_err_view()'s O(log n) search. s_snap_core.ic.err_at
      * is never read.
      */
     memcpy(&s_snap_core, &s_core, GI_SNAP_CORE_BYTES);
@@ -3008,9 +3008,9 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      * pre-split behaviour where inhibit_abort() wrote the same string into
      * both fields. Cleared together on the next arm.
      */
-    const char *block = (st->abort_reason != GI_ABORT_NONE)
-                        ? gi_abort_name(st->abort_reason)
-                        : gi_block_name(st->arm_block);
+    const char *block = (st->inh.abort_reason != GI_ABORT_NONE)
+                        ? gi_abort_name(st->inh.abort_reason)
+                        : gi_block_name(st->inh.arm_block);
 
     int n = snprintf(buf, buflen,
                      "{\"mode\":%d,\"offset_us\":%lu,\"probe_id\":\"0x%03X\","
@@ -3034,21 +3034,21 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      "\"fb_fresh\":%s,\"rpm_fresh\":%s,"
                      "\"fb_ever\":%s,\"rpm_ever\":%s,",
                      (int)st->mode, (unsigned long)st->offset_us, GI_PROBE_ID,
-                     (unsigned long)st->tx_ok, (unsigned long)st->tx_fail,
+                     (unsigned long)st->ic.tx_ok, (unsigned long)st->ic.tx_fail,
                      (unsigned long)st->other_frames,
-                     (unsigned long)st->ctr_steps_ok,
-                     (unsigned long)st->ctr_steps_bad,
+                     (unsigned long)st->ic.ctr_steps_ok,
+                     (unsigned long)st->ic.ctr_steps_bad,
                      bus_on ? "true" : "false",
                      s_we_enabled_bus ? "true" : "false",
                      (unsigned long)st->rx_errors,
-                     st->disabled ? "true" : "false",
-                     gi_disable_name(st->disable_code),
-                     (unsigned long)st->soc_raw,
-                     st->hold ? 1 : 0,      /* spec 6.7 and 11, 0 or 1 */
-                     st->shutdown_suppressed ? "true" : "false",
-                     st->inhibit_live ? "true" : "false", block,
-                     gi_abort_name(st->abort_reason),
-                     st->abort_latched ? "true" : "false",
+                     st->inh.disabled ? "true" : "false",
+                     gi_disable_name(st->inh.disable_code),
+                     (unsigned long)st->inh.soc_raw,
+                     st->inh.hold ? 1 : 0,      /* spec 6.7 and 11, 0 or 1 */
+                     st->inh.shutdown_suppressed ? "true" : "false",
+                     st->inh.inhibit_live ? "true" : "false", block,
+                     gi_abort_name(st->inh.abort_reason),
+                     st->inh.abort_latched ? "true" : "false",
                      /*
                       * Reported apart rather than as one gi_key_on(): "the
                       * key is off" and "we have not heard 0x592" gate
@@ -3056,25 +3056,25 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                       * things, and a reader who cannot tell them apart will
                       * chase the wrong one.
                       */
-                     st->key_on ? "true" : "false",
-                     gi_fresh(st, st->have_key, st->seen_key, t_now)
+                     st->sig.key_on ? "true" : "false",
+                     gi_fresh(st, st->sig.have_key, st->sig.seen_key, t_now)
                          ? "true" : "false",
-                     (long)st->gene_rpm,
-                     (long)st->vcm_torque, (unsigned)st->vcm_fault,
+                     (long)st->sig.gene_rpm,
+                     (long)st->sig.vcm_torque, (unsigned)st->sig.vcm_fault,
                      /*
                       * Spec 5 (review A4): inhibit frames queued behind
                       * something of ours that had not finished. The number the
                       * full-replay bench run exists to put a value on.
                       */
-                     (unsigned long)st->tx_queued_behind,
+                     (unsigned long)st->ic.tx_queued_behind,
                      /*
                       * Spec 3.1: what PASSIVE counted where INHIBIT would have
                       * transmitted. Its own field, never folded into tx_ok --
                       * a dry run and a drive must not be able to look alike.
                       */
-                     (unsigned long)st->would_tx,
+                     (unsigned long)st->ic.would_tx,
                      /* Tripwire; any non-zero value is a bug in the core. */
-                     (unsigned long)st->emit_refused,
+                     (unsigned long)st->ic.emit_refused,
                      /*
                       * Spec 11: an OFF the device imposed on itself names
                       * itself. Empty means OFF because someone asked, or not
@@ -3088,12 +3088,12 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                       * have not closed" and "the BMS went quiet" both read as
                       * an invalid marker and are different problems.
                       */
-                     st->soc_valid ? "true" : "false",
-                     st->soc_since_valid ? "true" : "false",
-                     (unsigned)st->mainc_stat,
-                     gi_fresh(st, st->have_soc, st->seen_soc, t_now)
+                     st->inh.soc_valid ? "true" : "false",
+                     st->inh.soc_since_valid ? "true" : "false",
+                     (unsigned)st->sig.mainc_stat,
+                     gi_fresh(st, st->sig.have_soc, st->sig.seen_soc, t_now)
                          ? "true" : "false",
-                     gi_fresh(st, st->have_cont, st->seen_cont, t_now)
+                     gi_fresh(st, st->sig.have_cont, st->sig.seen_cont, t_now)
                          ? "true" : "false",
                      /*
                       * Spec 11 (review B3): the freshness of each interlock
@@ -3107,28 +3107,28 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                       * flags are what separate them, and they are the reason
                       * neither trip fires in the first case.
                       */
-                     gi_fresh(st, st->have_cmd, st->seen_cmd, t_now)
+                     gi_fresh(st, st->sig.have_cmd, st->sig.seen_cmd, t_now)
                          ? "true" : "false",
-                     gi_fresh_w(st, st->have_fault, st->seen_fault, t_now,
+                     gi_fresh_w(st, st->sig.have_fault, st->sig.seen_fault, t_now,
                                 (int64_t)st->cfg.fault_fresh_us)
                          ? "true" : "false",
-                     gi_fresh(st, st->have_shift, st->seen_shift, t_now)
+                     gi_fresh(st, st->sig.have_shift, st->sig.seen_shift, t_now)
                          ? "true" : "false",
                      /*
                       * Spec 6.6 and gate condition 11 (Q96): 0x5A0's
                       * freshness, and its latest B5, the VCM's failed-start
                       * count; -1 until a frame long enough to carry B5.
                       */
-                     gi_fresh_w(st, st->have_failcount, st->seen_failcount,
+                     gi_fresh_w(st, st->sig.have_failcount, st->sig.seen_failcount,
                                 t_now, st->cfg.failcount_fresh_us)
                          ? "true" : "false",
-                     st->have_fail_count_val ? (int)st->last_fail_count : -1,
-                     gi_fresh(st, st->have_fb, st->seen_fb, t_now)
+                     st->sig.have_fail_count_val ? (int)st->sig.last_fail_count : -1,
+                     gi_fresh(st, st->sig.have_fb, st->sig.seen_fb, t_now)
                          ? "true" : "false",
-                     gi_fresh(st, st->have_rpm, st->seen_rpm, t_now)
+                     gi_fresh(st, st->sig.have_rpm, st->sig.seen_rpm, t_now)
                          ? "true" : "false",
-                     st->fb_ever ? "true" : "false",
-                     st->rpm_ever ? "true" : "false");
+                     st->inh.fb_ever ? "true" : "false",
+                     st->inh.rpm_ever ? "true" : "false");
 
     /*
      * CLAMP BEFORE ANYTHING ELSE IS APPENDED. snprintf returns what it WOULD have
@@ -3178,8 +3178,8 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      "\"snapshot_us\":%lu,\"snapshot_us_max\":%lu,"
                      "\"uptime_ms\":%llu,\"reset_reason\":\"%s\","
                      "\"elf_sha256\":\"%s\",\"boot_sha256\":%s%s%s,",
-                     (unsigned long)st->skips_withdrawn,
-                     (unsigned long)st->skips_late,
+                     (unsigned long)st->ic.skips_withdrawn,
+                     (unsigned long)st->ic.skips_late,
                      (unsigned long)s_snap_us,
                      (unsigned long)s_snap_us_max,
                      (unsigned long long)(t_now / 1000),
@@ -3190,7 +3190,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
 #if GI_FORCE_INHIBIT
     /* Spec 11 and 6.5: the forceinh build reports its flag, from the snapshot. */
     n = gi_clamp(n + snprintf(buf + n, buflen - n, "\"force_inhibit\":%d,",
-                              st->force_inhibit ? 1 : 0), buflen);
+                              st->inh.force_inhibit ? 1 : 0), buflen);
 #endif
 
     /*
@@ -3245,14 +3245,14 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      worker_state_name(s_snap_wstate),
                      (unsigned long)s_snap_violations), buflen);
 
-    n = gi_clamp(n + hist_json(&st->rx_gap, "rx_gap", buf + n, buflen - n),
+    n = gi_clamp(n + hist_json(&st->ic.rx_gap, "rx_gap", buf + n, buflen - n),
                  buflen);
     n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
-    n = gi_clamp(n + hist_json(&st->response, "response", buf + n, buflen - n),
+    n = gi_clamp(n + hist_json(&st->ic.response, "response", buf + n, buflen - n),
                  buflen);
     /* Spec 11's `decide` (user, 2026-12-12, Q68): the same fields and edges. */
     n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
-    n = gi_clamp(n + hist_json(&st->decide, "decide", buf + n, buflen - n),
+    n = gi_clamp(n + hist_json(&st->ic.decide, "decide", buf + n, buflen - n),
                  buflen);
     n = gi_clamp(n + snprintf(buf + n, buflen - n, ",\"bucket_edges_us\":["),
                  buflen);

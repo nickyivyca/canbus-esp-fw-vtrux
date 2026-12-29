@@ -243,6 +243,7 @@ tar --mode=u+w -C "$FW" -czf - \
     test/gen_inhibit_host/Makefile \
     test/gen_inhibit_host/README.md \
     test/gen_inhibit_host/host_runner.c \
+    test/gen_inhibit_host/core_state.h \
     test/gen_inhibit_host/extract_probe.c \
     test/gen_inhibit_host/make_scenarios.py \
     test/gen_inhibit_host/from_capture.py \

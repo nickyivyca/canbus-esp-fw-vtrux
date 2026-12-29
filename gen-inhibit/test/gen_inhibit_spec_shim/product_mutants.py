@@ -133,7 +133,7 @@ DECIDE_TESTER_MUT = {
     # not while latched (dec_latched)
     "X10_decide_not_latched": ("firmware/main/gen_inhibit_core.c", [(
         "    if (id != GI_VCM_ID || !gi_mode_decides(mode))\n",
-        "    if (id != GI_VCM_ID || !gi_mode_decides(mode) || st->abort_latched)\n")]),
+        "    if (id != GI_VCM_ID || !gi_mode_decides(mode) || st->inh.abort_latched)\n")]),
     # every frame in a deciding mode, not only 0x051 (the count cases)
     "X11_decide_every_id": ("firmware/main/gen_inhibit_core.c", [(
         "    if (id != GI_VCM_ID || !gi_mode_decides(mode))\n", "    if (!gi_mode_decides(mode))\n")]),
@@ -143,11 +143,11 @@ DECIDE_TESTER_MUT = {
     # placed one bucket up after each add, as by other edges (the bucket cases' placement)
     "X13_decide_bucket_up": ("firmware/main/gen_inhibit_core.c", [(
         _DEC_END, _DEC_END[:-2] + "    for (int i = GI_NBUCKETS - 1; i > 0; i--)\n    {\n"
-        "        st->decide.buckets[i] += st->decide.buckets[i - 1];\n        st->decide.buckets[i - 1] = 0;\n"
+        "        st->ic.decide.buckets[i] += st->ic.decide.buckets[i - 1];\n        st->ic.decide.buckets[i - 1] = 0;\n"
         "    }\n}\n")]),
     # the page's decide is rx_gap's histogram (dec_observe, dec_respond)
     "X14_page_decide_is_rx_gap": ("firmware/main/gen_inhibit.c", [(
-        'hist_json(&st->decide, "decide"', 'hist_json(&st->rx_gap, "decide"')]),
+        'hist_json(&st->ic.decide, "decide"', 'hist_json(&st->ic.rx_gap, "decide"')]),
 }
 # --bootsha (2026-12-13, spec 11's boot_sha256 null rule, user, Q85; the reviewer's answer of
 # 2026-12-13, Q2): the can-fail of boot_sha_test.c. The implementor's E9-E13 (boot_sha256 at
@@ -165,16 +165,16 @@ FORCE_IMPL = ("E14_force_m_mode_releases", "E15_force_kept_at_key_on", "E16_forc
               "E23_force_stops_trip4", "E24_force_stops_trip1")
 FORCE_TESTER_MUT = {
     "X17_page_force_always_0": ("firmware/main/gen_inhibit.c", [(
-        "st->force_inhibit ? 1 : 0), buflen);", "0), buflen);")]),
+        "st->inh.force_inhibit ? 1 : 0), buflen);", "0), buflen);")]),
     "X18_trip4_no_debounce": ("firmware/main/gen_inhibit_core.c", [(
-        "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us)\n", "        else if (1)\n")]),
+        "        else if (now - st->inh.rpm_over_since > st->cfg.rpm_debounce_us)\n", "        else if (1)\n")]),
     "X19_trip4_debounce_doubled": ("firmware/main/gen_inhibit_core.c", [(
-        "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us)\n",
-        "        else if (now - st->rpm_over_since > 2 * st->cfg.rpm_debounce_us)\n")]),
+        "        else if (now - st->inh.rpm_over_since > st->cfg.rpm_debounce_us)\n",
+        "        else if (now - st->inh.rpm_over_since > 2 * st->cfg.rpm_debounce_us)\n")]),
     # trip 4's debounce 0.35 s (the gen-inhibit reviewer, 2026-12-13: a 400 ms bound let it pass)
     "X20_trip4_debounce_350ms": ("firmware/main/gen_inhibit_core.c", [(
-        "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us)\n",
-        "        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us + 50000)\n")]),
+        "        else if (now - st->inh.rpm_over_since > st->cfg.rpm_debounce_us)\n",
+        "        else if (now - st->inh.rpm_over_since > st->cfg.rpm_debounce_us + 50000)\n")]),
 }
 # --failcount (2026-12-15, spec 6.6, gate condition 11 and trip 5's 0x5A0, Q96, with Q98's 1.0 s
 # window): the can-fail of failcount_test.c (plain build) and force_test.c's fi_failcount (forceinh
@@ -207,15 +207,15 @@ HOLD_IMPL = ("E40_hold_ignored_by_release", "E41_hold_kept_at_key_on", "E42_gate
              "E51_hold_set_by_the_poster", "E52_gate_passes_with_no_b5", "E53_hold_waives_no_b5")
 HOLD_TESTER_MUT = {
     "X31_hold_off_ignored": ("firmware/main/gen_inhibit_core.c", [(
-        "    st->hold = on;              /* spec 6.7; see the header */\n",
-        "    st->hold = st->hold || on;  /* spec 6.7; see the header */\n")]),
+        "    st->inh.hold = on;              /* spec 6.7; see the header */\n",
+        "    st->inh.hold = st->inh.hold || on;  /* spec 6.7; see the header */\n")]),
     "X32_diag_hold_bit3": ("firmware/main/gen_inhibit_core.c", [(
-        "| (st->hold            ? 0x10 : 0));", "| (st->hold            ? 0x08 : 0));")]),
+        "| (st->inh.hold            ? 0x10 : 0));", "| (st->inh.hold            ? 0x08 : 0));")]),
     "X33_block19_named_18": ("firmware/main/gen_inhibit_core.c", [(
-        "        st->arm_block = GI_BLOCK_FAIL_COUNT_HIGH;", "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
+        "        st->inh.arm_block = GI_BLOCK_FAIL_COUNT_HIGH;", "        st->inh.arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
     "X34_hold_stops_trip1": ("firmware/main/gen_inhibit_core.c", [(
         "        inhibit_abort(st, GI_ABORT_VCM_FAULT, now, ev);\n",
-        "        if (!st->hold) inhibit_abort(st, GI_ABORT_VCM_FAULT, now, ev);\n")]),
+        "        if (!st->inh.hold) inhibit_abort(st, GI_ABORT_VCM_FAULT, now, ev);\n")]),
 }
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)

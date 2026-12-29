@@ -596,7 +596,7 @@ NIGHT1_TESTER_MUT = {
     # spec 7, 7.1: a key-on does not clear the error history (eng: the 5 before the key-on);
     # matched against dd6ff103's code (the trip 6 window fix realigned these lines)
     "X21_keyon_keeps_history": ("firmware/main/gen_inhibit_core.c", [(
-        "    st->err_head       = 0;\n    st->err_n          = 0;\n", "")]),
+        "    st->ic.err_head       = 0;\n    st->ic.err_n          = 0;\n", "")]),
     # spec 7: a 5 s window, not 10 s
     "X22_window_5s": ("firmware/main/gen_inhibit_core.c", [(
         "    c->err_window_us = 10000000LL;\n", "    c->err_window_us = 5000000LL;\n")]),
