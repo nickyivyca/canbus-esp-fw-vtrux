@@ -91,6 +91,7 @@ FRESH_S = 1.0                           # 0x617's freshness window (spec 7)
 NEAR_S = 0.05                           # how far from FRESH_S a frame count may stop short
 ARM_WINDOW_S = 8                        # the runner's default, 60 s, outlasts the bench
 OLD_S = 5.0                             # 0x617 this old at the end is not fresh
+RUNS_RPM = 500                          # the engine model idles at 750 rpm and stalls below 240
 SCENARIOS = {
     "counter": ["--receiver", "counter"],
     "nostart": ["--receiver", "counter", "--no-start"],
@@ -344,10 +345,9 @@ def judge(name, got):
         check(b.get("requests") == "0", "the VCM did not ask", b)
     elif name == "lastwins":
         check(says("INHIBIT FAILED"), "INHIBIT FAILED: the VCM's frame is the newest at each tick", short)
-        check(int(b.get("rpm", 0)) >= 800, "the engine started", b)
+        check(int(b.get("rpm", 0)) >= RUNS_RPM, "the engine started", b)
     elif name == "perframe":
-        # the torque that leaks lies near the model's crank limit, 328 counts, so the engine
-        # may or may not start
+        # how much torque leaks varies from run to run, so the engine may or may not start
         check(says("INHIBIT FAILED") or says("INHIBIT LEAKED"), "the inhibit is not said to hold", short)
     elif name == "latched":
         check(on_471 == 1, "it disarms on the silent 0x471, once", ev)
@@ -387,7 +387,7 @@ def judge(name, got):
         check(says("NOTE         - 0x617 B7 hit 0xCA"), "the verdict notes the 0xCA", short)
         if name == "faultclear":
             check(says("RECOVERY     - GOOD"), "RECOVERY GOOD: the inverter follows the VCM", short)
-            check(b.get("failed_starts") == "0" and int(b.get("rpm", 0)) >= 800,
+            check(b.get("failed_starts") == "0" and int(b.get("rpm", 0)) >= RUNS_RPM,
                   "the VCM's start caught, at the first request", b)
         else:
             check(says("RECOVERY     - LATCHED FAULT"), "RECOVERY LATCHED FAULT", short)
