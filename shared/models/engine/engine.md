@@ -48,7 +48,8 @@ It has no CAN port. The ECM's frames are on the OBD bus, and no product reads th
 | `torque_nm` | Nm | the engine's torque on the shaft |
 | `running` | bool | it runs on its own fuel |
 
-- The first two inputs are real links: the shaft and the wire. The last four are
+- The first two inputs are real links: the shaft and the wire. `../gene/` drives the first
+  and `../vcm/` the second (`../MODELS.md`, "The generator set"). The last four are
   a harness's switches. No other model drives them.
 - **For the whole range from fueled to cut off,** move `ecm_shift_nm` between +24
   and -3 Nm as well as `fueling` between 1 and 0, in both modes of the cylinders
@@ -228,9 +229,45 @@ for E8, whose limit is a proposal. They are in reverse-it's
   torque cap. So a cap must not be taken from the model at a shift of 0. With
   `ecm_shift_nm` at +24 Nm the model goes 578 to 3436 rpm over the truck in all eight
   (`worst_case_pushes.txt`, beside the fits; not a committed check).
-- **Not checked:** starts, stalls, and how the torque follows a change of the
-  throttle. Their figures come from average traces of the same logs. A start of the
-  model has the truck's median speed within about 120 rpm from 0.6 s on.
+- **Not checked:** how the torque follows a change of the throttle. Its figures come from
+  average traces of the same logs. Starts are G3's, below. How the engine itself stalls is not
+  checked: G4 checks what the VCM does then.
+
+### The generator set: the engine with the VCM and the inverter
+
+`../fidelity/genset_check.py`, at commit `COMMIT`. G1, G2 and G4 are the VCM's own
+(`../vcm/vcm.md`).
+
+| Check | Limit | Result |
+|---|---|---|
+| **G3** a start, all three models by themselves | proposed: inside the truck's 5 to 95 % range, up to the highest speed | inside it (G3N starts) |
+| **G5** the old smog script itself: the speed at which each push ends | 50 rpm at all five edges (user, Q141) | at most 35 rpm, 48 pushes |
+| **G5** its cycle time | 20 % (user, Q141) | 32 cycles at the usual edge: 3.31 s against 3.39 |
+| **G6** the overheat test: the VCM's command on the truck's speed | proposed: 80 % within 15 Nm | 85.8 % |
+| **G6** the speed 1 s after the set is let go | proposed: 90 % within 450 rpm | 90 % within 368 rpm |
+
+- **G5 runs the script's own source,** `CANsmog/generator_runner.py` in reverse-it, pinned by its
+  sha256. Only its edge and its cap are set for each run, as on the truck. A stand-in takes the
+  place of python-can. The frames that it makes are the inverter's `0x051`. The harness that joins the
+  models on two real buses is the tester's.
+- **G5's fuel is the truck's.** The torque leads the cut-off bit by 0.31 s, so the check cuts the fuel
+  that much early. Each cycle starts at the truck's speed, so one cycle's error does not add to the
+  next's.
+- **How G5 can fool:** the end speed comes almost alone from the VCM's idle line and the edge. The cycle
+  time tests the engine and the inverter. One by one, the cycles run from 0.77 to 1.39 of the
+  truck's. The limit is judged on their mean.
+- **The runaway of T25 in G5,** with the script and the VCM closing the loop, ends at 4936 rpm against
+  4946, after 7.22 s against 7.08.
+- **G5's cycle time is not independent:** the inverter's answer near zero and the engine's drag are
+  fitted on the same drive.
+- **G6:** the inverter gets the truck's own torque as its limit while it fell short. With no limit the
+  speed is off by -1440 rpm (median) after 1 s. After 2 s, with the limit, 90 % are within 579 rpm.
+- **A whole overheat run by itself does not follow the truck.** The three highest speeds are 1034, 4523 and
+  5731 rpm against 3348, 4007 and 4684. The logged throttle does not answer the model's speed, as the
+  truck's VCM did, and at 250 Nm a small error of the engine's torque grows fast. So those runs are
+  printed and not judged.
+- **G3:** the median start of the truck reaches 1244 rpm, and the model 1233. The model
+  reaches 200 rpm after 0.06 s, and the truck after 0.07.
 
 The tests of the model, `../fidelity/test_engine.py`: 15 pass, and the can-fail
 caught 23 of 23 (`engine-tests-can-fail.txt`, the same run).

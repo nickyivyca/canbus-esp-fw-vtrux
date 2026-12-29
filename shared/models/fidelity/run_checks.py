@@ -32,6 +32,7 @@ CHECKS = {
     "gene-tests-can-fail": [F + "test_gene.py", "--can-fail"],
     "engine": [F + "engine_check.py", "--can-fail"],
     "engine-tests-can-fail": [F + "test_engine.py", "--can-fail"],
+    "genset": [F + "genset_check.py", "--can-fail"],
     "captures-can-fail": [F + "test_captures.py", "--can-fail"],
     "fits-tests-can-fail": [F + "test_fits.py", "--can-fail"],
     "fidelity-tests-can-fail": [F + "test_fidelity.py", "--can-fail"],

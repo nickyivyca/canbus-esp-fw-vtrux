@@ -1,19 +1,23 @@
 """The VCM's generator command, 0x051 VCM_GenControl_0051: it cranks the
 engine through the generator inverter, sees on 0x054 whether the engine
-caught, and loads the generator or tries again. And the status frames that go
-with it: 0x644, 0x617, and 0x5A0 with the count of the starts that failed.
+caught, and loads the generator (speed_loop.py) or tries again. And the status
+frames that go with it: 0x644, 0x617, and 0x5A0 with the count of the starts that
+failed.
 
 One request, as the truck sends it (vcm.md, "The request"):
 
     s1 -> p1 -> d1 -> p2 -> d2 -> run        the shaft came to 900 rpm
                               `-> held -> back -> idle, and again
     run -> cut -> dropped -> idle            a VCM fault came up ("The fault flag")
+    run -> stalled -> back -> idle, and again    the engine stalled ("A stall")
 
 Torque is in counts, with 0x8000 as 0. The speed references are in rpm, with
 0x7FFF as 0, like the speed on 0x054 (vcm.md, C7).
 """
 
 from bisect import bisect_right
+
+from vtrux_models.vcm import speed_loop
 
 GEN_CMD_ID, STATUS_ID, FAULT_ID, SPEED_ID = 0x051, 0x644, 0x617, 0x054
 COUNT_ID = 0x5A0
@@ -43,9 +47,10 @@ BACK_CMD, BACK_S = -200, 0.03    # after a failed start, with B0 0x08
 WAIT_S = 5.01                    # from B0 0x08 to the next request
 GIVE_UP = 101                    # failed starts in one wake; then no more
 
-RAMP_AFTER_S, RAMP = 0.10, -970  # after the catch: counts a second
-CAUGHT_CMD = -275                # and held at this
-LOAD_AFTER_S = 5.0               # then `load`
+RAMP_AFTER_S, RAMP = 0.10, -970  # after the catch: counts a second, down to the loop's
+LOAD_AFTER_S = 5.0               # no load before this
+STALL_RPM = 200                  # a running engine under this has stalled
+NM = 8                           # counts in 1 Nm
 STOP_CMD, STOP_S = -240, 0.50    # a running engine is stopped
 CUT_S = 0.05                     # a fault: from B0 0x08 to 0x90 on 0x644
 
@@ -69,6 +74,7 @@ STAGES = {
     "stop": (STATE_ON, 100, NOT_CRANKING),
     "cut": (STATE_OFF, None, NOT_CRANKING),     # None: the reference stays
     "dropped": (STATE_OFF, 100, CRANKING),
+    "stalled": (STATE_ON, 100, CRANKING),
 }
 
 # stage: 0x5A0 B0, B1, B2, as the truck sends them. What they mean is not
@@ -86,6 +92,7 @@ COUNT_BYTES = {
     "stop": (0x00, 0, 4),
     "cut": (0x02, 2, 4),
     "dropped": (0x02, 2, 4),
+    "stalled": (0x02, 2, 4),
 }
 LOADED = 5                              # B2 in `run`, from LOAD_AFTER_S
 
@@ -118,7 +125,6 @@ class GenCommand(object):
                    engine that runs. None: never
     peak           counts, 1600 to 1842: the crank stages' torque. It sets the
                    other levels and the lengths too (LEVELS)
-    load           (counts, speed reference in rpm) from LOAD_AFTER_S after a catch
     failed_starts  the count at the start of the wake
     fault_at       s after the VCM is made: from here 0x617 B7 reads 0xCA, VCM
                    fault active. None: never. While it is up the VCM stops a
@@ -129,11 +135,14 @@ class GenCommand(object):
 
     One frame each 10 ms, on a fixed grid. A pass sends one frame at most. A
     pass that came late takes the next slot that is MIN_GAP_S away or more, so
-    no two frames come closer than the truck's do."""
+    no two frames come closer than the truck's do.
+
+    ask(throttle %, speed reference in rpm) is the load that the truck's driving
+    asks for. It counts from LOAD_AFTER_S after a catch. Without it the engine
+    idles."""
 
     def __init__(self, start_at=12.0, stop_at=None, start=True, peak=1736,
-                 load=(-1200, 1500), failed_starts=0, fault_at=None,
-                 fault_until=None):
+                 failed_starts=0, fault_at=None, fault_until=None):
         if fault_until is not None and (fault_at is None or fault_until <= fault_at):
             raise ValueError("fault_until %r needs a fault_at before it, not %r"
                              % (fault_until, fault_at))
@@ -141,7 +150,6 @@ class GenCommand(object):
         self.start_at = start_at
         self.stop_at = stop_at
         self.peak = peak
-        self.load = load
         self.failed_starts = failed_starts
         self.fault_at = fault_at
         self.fault_until = fault_until
@@ -151,6 +159,9 @@ class GenCommand(object):
         # the VCM waits as long again before it takes B0 back
         self.crank_s = self.s1_s + self.d1_s + 3 * PEAK_S
         self.rpm = 0                 # the last speed heard
+        self.loop = speed_loop.SpeedLoop()
+        self._asked = (0.0, speed_loop.IDLE_REF)
+        self._loop_nm = 0.0
         self.stage = "idle"
         self.requests = 0
         self.counter = 0
@@ -161,6 +172,7 @@ class GenCommand(object):
         self.request_t = None
         self.retry_t = None
         self._ref = 0
+        self._throttle = 0.0
 
     def begin(self, t):
         self.t0 = self.next_t = self.stage_t = t
@@ -169,6 +181,21 @@ class GenCommand(object):
         """0x054, the shaft's speed."""
         if len(data) >= 2:
             self.rpm = (data[0] | data[1] << 8) - SPEED_ZERO
+
+    def ask(self, throttle_pct, ref_rpm):
+        """The load asked for from now on."""
+        self._asked = (float(throttle_pct), int(round(ref_rpm)))
+
+    def _load(self, t):
+        """(throttle in %, speed reference) in force"""
+        if self.stage == "run" and t - self.stage_t >= LOAD_AFTER_S - PERIOD_S / 2:
+            return self._asked
+        return 0.0, speed_loop.IDLE_REF
+
+    @property
+    def throttle_pct(self):
+        """The throttle wire to the ECM."""
+        return self._throttle
 
     # -- the request ------------------------------------------------------
 
@@ -200,13 +227,15 @@ class GenCommand(object):
             if self.rpm >= CAUGHT_RPM:
                 return "run"
             return "held" if over(self.crank_s, self.request_t) else None
-        if s == "held":
+        if s in ("held", "stalled"):
             return "back" if over(self.crank_s) else None
         if s == "back":
             return "idle" if over(BACK_S) else None
         if s == "run":
             if self.faulty(t):
                 return "cut"
+            if self.rpm < STALL_RPM:
+                return "stalled"
             return None if self._wanted(t) else "stop"
         if s == "cut":
             return "dropped" if over(CUT_S) else None
@@ -224,14 +253,14 @@ class GenCommand(object):
         elif new == "back" or self.stage == "dropped":
             self.failed_starts += 1     # a fault's stop counts as one too
             self.retry_t = t + WAIT_S
+        if new == "run":
+            self.loop.reset()
         self.stage, self.stage_t = new, t
 
     def torque(self, t):
         s, el = self.stage, t - self.stage_t
         if s == "run":
-            if el >= LOAD_AFTER_S:
-                return self.load[0]
-            return max(CAUGHT_CMD, min(0, int(RAMP * (el - RAMP_AFTER_S))))
+            return max(int(round(NM * self._loop_nm)), min(0, int(RAMP * (el - RAMP_AFTER_S))))
         return {"s1": self.s1_cmd, "p1": self.peak, "d1": self.d1_cmd,
                 "p2": self.peak, "d2": self.d2_cmd, "back": BACK_CMD,
                 "stop": STOP_CMD}.get(s, 0)
@@ -260,8 +289,10 @@ class GenCommand(object):
             self.next_t += PERIOD_S
         self._advance(t)
         b0, ref, status = STAGES[self.stage]
-        if self.stage == "run" and t - self.stage_t >= LOAD_AFTER_S:
-            ref = self.load[1]
+        self._throttle, asked = self._load(t)
+        if self.stage == "run":
+            ref = asked
+            self._loop_nm = self.loop.step(self.rpm, ref, self._throttle)
         if ref is None:
             ref = self._ref
         # a new speed reference comes one frame after its stage, as on the truck

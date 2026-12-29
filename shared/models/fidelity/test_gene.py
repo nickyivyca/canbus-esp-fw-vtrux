@@ -12,12 +12,36 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
 from vtrux_models import Clock, Frame                       # noqa: E402
-from vtrux_models.gene import Gene                          # noqa: E402
+from vtrux_models import InterfaceError, connect            # noqa: E402
+from vtrux_models.engine import Engine                      # noqa: E402
+from vtrux_models.engine import engine as EN                # noqa: E402
+from vtrux_models.gene import Gene as PlainGene             # noqa: E402
 from vtrux_models.gene import gene as G                     # noqa: E402
+from vtrux_models.genset import GenSet                      # noqa: E402
 from vtrux_models.vcm import GenCommand, VCM                # noqa: E402
 from vtrux_models.vcm import gen_command as GC              # noqa: E402
+from vtrux_models.vcm import speed_loop as SL               # noqa: E402
 
 TRUCK_GAP_S = 0.00397           # held here, apart from the model's figure
+
+
+class Gene(PlainGene):
+    """The inverter with the engine on its shaft, or with the shaft at `rpm`"""
+
+    def __init__(self, clock, receiver="counter", latch_on_dup=False, rpm=None):
+        super().__init__(clock, receiver, latch_on_dup)
+        self.engine = None
+        if rpm is None:
+            self.engine = Engine(clock)
+            connect(self.engine, "rpm", self, "shaft_rpm")
+            connect(self, "torque_nm", self.engine, "gen_torque_nm")
+        else:
+            self.set_input("shaft_rpm", float(rpm))
+
+    def step(self):
+        super().step()
+        if self.engine:
+            self.engine.step()
 
 
 def cmd(torque, counter, b0=0x0B):
@@ -217,7 +241,7 @@ def t_catch():
     peak = [t for t, d in f if torque(d) == 1736]
     return (begins(f) == begins(f)[:1] and v.failed_starts == 0
             and abs(peak[0] - 1.69) < 0.02 and 0.05 < len(peak) * 0.01 < 0.30
-            and torque(f[-1][1]) == -1200)
+            and abs(torque(f[-1][1]) + 272) < 6)
 
 
 def t_retry():
@@ -283,9 +307,9 @@ def t_count_caught():
 
 
 def t_no_speed():
-    """With no 0x054 on the bus, a start fails."""
+    """With no 0x054 on the bus, a start fails: the reference never goes to 1000."""
     f, _s, v = drive(8.0, gene=False)
-    return v.failed_starts == 1
+    return v.failed_starts == 1 and all(d[3] | d[4] << 8 != 0x7FFF + 1000 for _t, d in f)
 
 
 def t_stop():
@@ -315,7 +339,7 @@ def t_peak_range():
 
 def latches(counters, receiver="counter"):
     c = Clock()
-    g = Gene(c, receiver, latch_on_dup=True)
+    g = Gene(c, receiver, latch_on_dup=True, rpm=0)
     for k in counters:
         g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(0, k)))
     return g.latched
@@ -330,18 +354,18 @@ def t_latch():
 
 
 def t_speed():
-    """0x054 reads 0x7FFF with the engine off, and 0x7FFF + 1400 at the
-    placeholder's 1400 rpm."""
+    """0x054 reads 0x7FFF with the shaft at rest, and 0x7FFF + 1400 at 1400 rpm."""
     c = Clock()
-    g = Gene(c)
+    g = Gene(c, rpm=0)
     raw = []
     for k in range(400):
-        g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(1700 if k > 50 else 0, k)))
+        if k == 50:
+            g.set_input("shaft_rpm", 1400.0)
         c.advance(0.010)
         g.step()
         g.emit()
         raw += [f.data[0] | f.data[1] << 8 for f in g.ports["pt"].drain() if f.arb_id == 0x054]
-    return set(raw[:50]) == {0x7FFF} and raw[-1] == 0x7FFF + 1400 and g.output("rpm") == 1400
+    return set(raw[:49]) == {0x7FFF} and raw[-1] == 0x7FFF + 1400 and g.output("rpm") == 1400
 
 
 def t_receiver_name():
@@ -366,7 +390,7 @@ def torque_of(receiver, answered, seconds=2.0):
     """The inverter's mean torque when each command of 1000 counts is
     answered with zero 1 ms later. Its tick falls just after the answer."""
     c = Clock()
-    g = Gene(c, receiver)
+    g = Gene(c, receiver, rpm=0)
     k, total = 0, 0.0
     for _ in range(int(seconds * 100)):
         g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(1000, k)))
@@ -392,7 +416,7 @@ def mode_of(receiver, vcm_b0, answer_b0=None):
     """The modes on 0x053 while the VCM commands torque with vcm_b0, answered
     1 ms later or not. The engine is off all the time."""
     c = Clock()
-    g = Gene(c, receiver)
+    g = Gene(c, receiver, rpm=0)
     out = set()
     for k in range(200):
         g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(100, k, vcm_b0)))
@@ -412,6 +436,117 @@ def t_mode():
                and mode_of(r, 0x0B, 0x08) == ({0}, 0)
                and mode_of(r, 0x0B, 0x0B) == ({3}, 0)
                for r in ("counter", "last", "per_frame"))
+
+
+def answer(commands, rpm, limit=None):
+    """The inverter's torque in Nm after each 10 ms of these commands in Nm"""
+    c = Clock()
+    g = Gene(c, rpm=rpm)
+    if limit is not None:
+        g.set_input("brake_limit_nm", limit)
+    out = []
+    for k, nm in enumerate(commands):
+        g.ports["pt"].deliver(Frame(c.now(), 0x051, cmd(int(8 * nm), k)))
+        c.advance(0.010)
+        g.step()
+        out.append(g.output("torque_nm"))
+    return out
+
+
+def t_shaft():
+    """Without a speed on its shaft the inverter refuses to run."""
+    c = Clock()
+    g = PlainGene(c)
+    c.advance(0.01)
+    try:
+        g.step()
+    except InterfaceError:
+        return g.undriven() == ["shaft_rpm"]
+    return False
+
+
+def t_brake_limit():
+    """The limit holds the torque against the engine, and not the torque that
+    drives it."""
+    return (abs(answer([-250] * 100, 2000, 140.0)[-1] + 140) < 0.1 and abs(answer([-250] * 100, 2000)[-1] + 249.5) < 0.1
+            and answer([42] * 100, 2000, 10.0)[-1] > 42)
+
+
+def t_answer():
+    """With the engine running: 2.25 Nm over a driving command, and torque that
+    rises waits at -10 Nm until the command is over +4. At rest: the command."""
+    ramp = [-44 + 0.62 * k for k in range(139)] + [42] * 60
+    n, still = answer(ramp, 1500), answer(ramp, 0)
+    at = dict(zip([round(x) for x in ramp], n))
+    down = answer([42] * 50 + [-43] * 10, 2500)
+    return (abs(n[-1] - 44.25) < 0.2 and abs(still[-1] - 42) < 0.1 and abs(at[0] + 10) < 0.5 and abs(at[-30] + 30) < 3
+            and 2 < 20 - at[20] < 12 and down[-1] < -42)
+
+
+def set_run(seconds, load=None, engine=None, between=None, **kw):
+    """[(t, stage, speed, torque, reference, throttle, failed starts)] of the set, a
+    pass each 10 ms. load: (from, %, rpm); engine: f(t, engine)"""
+    c = Clock()
+    g, out = GenSet(c, gen_command=dict(dict(start_at=0.5), **kw), between=between), []
+    while c.now() < seconds:
+        c.advance(0.01)
+        if load and c.now() >= load[0]:
+            g.vcm.set_input("load_throttle_pct", load[1])
+            g.vcm.set_input("load_ref_rpm", load[2])
+        if engine:
+            engine(c.now(), g.engine)
+        d = [f.data for f in g.run_pass() if f.arb_id == 0x051][-1]
+        out.append((c.now(), g.vcm.gen_command.stage, g.engine.rpm, torque(d) / 8, (d[3] | d[4] << 8) - 0x7FFF,
+                    g.engine.inputs.throttle_pct, g.vcm.failed_starts))
+    return out
+
+
+def t_idle_line():
+    """At idle the command follows the line by speed: -34.0 Nm at 750 rpm, -35.3 at
+    1000, 5.24 Nm lower for each 1000 rpm above that, and 25 under 500."""
+    loop = SL.SpeedLoop()
+    return all(abs(loop.step(n, 1000, 0.0) - nm) < 0.05 for n, nm in ((750, -34.0), (1000, -35.3), (2000, -40.54), (4942, -55.96), (300, -25.0)))
+
+
+def t_load():
+    """A load reaches the reference, 5 s after a catch and not before. The throttle
+    wire carries it to the engine. As it goes, the set idles again."""
+    f = set_run(40.0, load=(3.0, 20.0, 1500))
+    early = [x for x in f if 3.1 < x[0] < 6.0]
+    end = f[-1]
+    return (all(x[4] == 1000 and x[5] == 0 for x in early) and end[4] == 1500 and end[5] == 20.0
+            and end[1] == "run" and abs(end[2] - 1500) < 60 and end[3] < -80)
+
+
+def t_loop_limits():
+    """No more torque than the throttle's limit, nor than a slow engine's; and the
+    integral does not run on while a limit holds."""
+    loop = SL.SpeedLoop()
+    fast = [loop.step(3000, 1500, 80 / 2.55) for _ in range(3000)][-1]
+    back = [loop.step(1450, 1500, 80 / 2.55) for _ in range(400)][-1]
+    slow = [SL.SpeedLoop().step(600, 1500, 80 / 2.55) for _ in range(100)][-1]
+    return abs(fast + 252) < 1 and back > -245 and slow >= -38.01
+
+
+def t_stall():
+    """An engine that stalls: reference 100 and no torque with B0 0x0B, one more failed
+    start, and a new request that catches. 0x644 reads cranking meanwhile."""
+    f = set_run(25.0, engine=lambda t, e: e.set_input("run", not 6.0 < t < 7.0))
+    at = next((k for k, x in enumerate(f) if x[1] == "stalled"), None)
+    if at is None:
+        return False
+    s = [x[1] for x in f[at:]]
+    seq = [k for i, k in enumerate(s) if not i or k != s[i - 1]]
+    held = [x for x in f if x[1] == "stalled"]
+    return (f[at - 1][2] < 260 and seq == ["stalled", "back", "idle", "s1", "p1", "d1", "p2", "d2", "run"]
+            and all(x[3] == 0 for x in held) and held[-1][4] == 100 and abs(len(held) * 0.01 - 2.35) < 0.1
+            and f[at][6] == 0 and f[-1][6] == 1 and f[-1][2] > 600)
+
+
+def t_between():
+    """`between` stands in the bus: what it drops does not arrive."""
+    f = set_run(8.0, between=lambda x, to: [] if to == "gene" else [x])
+    return max(x[2] for x in f) == 0 and f[-1][6] == 1
 
 
 def _attr(obj, name, value):
@@ -489,7 +624,20 @@ MUTANTS = [
     ("0x054 with a zero of 0x8000", _attr(G, "SPEED_ZERO", 0x8000), "t_speed"),
     ("0x053 of an unknown state", _attr(G, "STATE_ON", 0x08), "t_mode"),
     ("the generator command on by default", _attr(VCM, "__init__", _always_on), "t_default_off"),
-    ("328 counts starts the engine", _attr(G, "CRANK_TORQUE", 150), "t_catch"),
+    ("an engine that the crank torque cannot turn", _attr(EN, "TURN_NM", -250.0), "t_catch"),
+    ("a shaft at rest when nothing drives it", _attr(PlainGene, "INPUTS", dict(PlainGene.INPUTS, shaft_rpm=G.Signal("rpm", "", 0.0))), "t_shaft"),
+    ("no limit", _attr(G, "limited", lambda aim, limit: aim), "t_brake_limit"),
+    ("a limit on driving torque too", _attr(G, "limited", lambda aim, limit: max(-8 * limit, min(8 * limit, aim))), "t_brake_limit"),
+    ("no more than the command", _attr(G, "OVER_DRIVE", 0), "t_answer"),
+    ("no wait near zero", _attr(G, "WAIT_FOR", -9999), "t_answer"),
+    ("the rule for a running engine at rest too", _attr(G, "RUNNING_RPM", -1), "t_answer"),
+    ("an idle line that is flat", _attr(SL, "IDLE_NM", (-34.0,) * len(SL.IDLE_RPM)), "t_idle_line"),
+    ("a load at once", _attr(GC, "LOAD_AFTER_S", 0.0), "t_load"),
+    ("a throttle wire that is cut", _attr(GenCommand, "throttle_pct", property(lambda self: 0.0)), "t_load"),
+    ("no limit by throttle", _attr(SL, "MOST_NM", (-350,) * len(SL.MOST_AT)), "t_loop_limits"),
+    ("no limit by speed", _attr(SL, "SLOW_NM", (-350,) * len(SL.SLOW_RPM)), "t_loop_limits"),
+    ("a stall not seen", _attr(GC, "STALL_RPM", -999), "t_stall"),
+    ("a stall that keeps its torque", _attr(GenCommand, "torque", lambda self, t, _was=GenCommand.torque: -200 if self.stage == "stalled" else _was(self, t)), "t_stall"),
     ("no catch", _attr(GenCommand, "hear", lambda self, data: None), "t_catch"),
     ("a retry at once", _attr(GC, "WAIT_S", 0.1), "t_retry"),
     ("the count not sent", _attr(GenCommand, "count_frame", lambda self, t: bytes(8)), "t_count_failed"),

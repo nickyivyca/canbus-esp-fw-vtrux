@@ -23,9 +23,25 @@ the rules by which it may take that command.
   tenth tick.
 - **The mode on `0x053`:** B0 bits 4 to 6 read 3 when the command it took has B0
   `0x0B`, otherwise 0.
-- **The engine, as a placeholder.** Torque above 328 counts for 0.08 s puts the
-  speed at 800 rpm. It then rises to 1400 rpm and never stops. It goes when
-  `engine/` exists.
+- **Its answer with the engine running** (next section).
+- **A limit** on the torque it makes against the engine, `brake_limit_nm`. The inverter
+  that was too hot in the overheat test made less than the VCM asked for.
+
+The shaft's speed comes from `../engine/`, or from a harness.
+
+## The answer with the engine running
+
+Above 450 rpm the truck's inverter does not follow the command exactly:
+
+- **It makes 2.3 Nm more than a command that drives the engine** (medians 2.3 to 3.1 at 1300 to
+  5000 rpm), and 0.5 Nm less braking than a command that brakes it.
+- **Torque that rises waits near -10 Nm** until the command is over about +4 Nm. It then
+  follows with a lag of 0.10 s up to 40 Nm. Falling torque does not wait. The cause is not known.
+
+This matters for a push. At 43 Nm with the fuel off, only 2 to 3 Nm of the torque are left to
+speed the engine up. Without the offset the old script's cycles came out 17 % too long.
+
+Below 450 rpm the torque goes to the command with the lag of 20 ms.
 
 ## The receive rules
 
@@ -47,7 +63,12 @@ gen-inhibit.
 ## Ports, signals and parameters
 
 - **Port** `pt`: reads `0x051`; sends the frames above.
-- **Outputs** `torque` (counts) and `rpm`, 0 with the engine off. It has no inputs.
+- **Input** `shaft_rpm`: the shaft's speed, from `engine/`. It must be driven. A harness
+  with no engine sets it, to 0 for a shaft at rest.
+- **Input** `brake_limit_nm`: the most torque it makes against the engine. No limit by
+  default.
+- **Outputs** `torque` (counts), `torque_nm` (the same in Nm, for `engine/`) and `rpm`, the
+  shaft's speed at the last control tick.
 - **Parameters** `receiver` (default `counter`) and `latch_on_dup` (default
   False).
 - **Read by a harness:** `accepted`, the frames taken, and `latched`.
@@ -66,15 +87,19 @@ the VCM first, deliver its frames, then step and emit `Gene`.
 | A strict receiver that misses one counter takes nothing until the count comes round, up to 15 frames. No data shows what the inverter does. | A missed frame costs about 150 ms of commands here. |
 | B0 of `0x051` sets only the mode on `0x053`. Whether it changes the torque on the truck is not known. | A product's choice of B0 has no effect on the torque here. |
 | `0x053` comes every 100 ms, and on the truck every 110 ms. Its state, B0 bits 0 to 3, is always 4. | A state other than 4 is not shown. |
-| The engine jumps from standstill to 800 rpm. On the truck it reaches 200 rpm in 0.07 to 0.10 s, and rocks back in the dip. It cannot fail to catch. | With `../vcm/`, the second peak lasts one frame here and 0.07 to 0.30 s on the truck. |
+| What makes the limit fall is not modeled. In the overheat test it went from 217 to 147 Nm in 101 s and from 145 to 132 in 28 s. Only braking torque was seen to fall short, so driving torque has no limit here. | A harness has to give the limit. |
+| The answer near zero torque comes from the smog pass's ramps, all at +0.6 Nm each 10 ms. The rms error is 3.7 Nm there, and 4.4 on the other rises of the archive. | Other ramps are less sure. |
 | `0x054` and `0x053` are sent on the model's own tick. On the truck they come 1 to 2 ms after the VCM's `0x051`, and an answered `0x051` adds `0x054` frames: 199 a second with answers 2 ms after the VCM's frame, 142 with answers 0.4 ms after it, 100 with none. | The bus load during an inhibit is up to 100 frames a second too low, and the frames' place in the cycle is not the truck's. |
 | `0x053` and `0x054` have 2 and 8 bytes, and the truck's have 6 and 5. The other bytes of every frame are 0, the counters included. | A product that checks lengths or counters would see the difference. |
 | No current, voltage, temperature or limits (`0x482`, `0x395`, `0x479`). | They are absent. |
 
 ## Data it rests on
 
-The model is not fitted. Its figures are the ones `bench_vehicle.py` had. The
-checks below compare it with the truck.
+The lag, the tick and the frames are the ones `bench_vehicle.py` had. The checks below
+compare them with the truck. The answer with the engine running is fitted: the offset on every
+session but the overheat test, the wait near zero on 65 ramps of the smog pass. (In reverse-it,
+in `projects/vtrux/notes/artifacts/engine-model/`: `answer_offset.py`, `answer_zero.py` and
+`set_answer_and_stalls.py`, each with its `.txt`.)
 
 **Pins:** `pins.json`, eight captures. `reference.json` holds the figures
 measured in them. `../fidelity/captures.py` reads them:
@@ -213,5 +238,5 @@ The run files are in reverse-it, in
 - **D6:** `0x054` had its zero at `0x8000` and sent `0x7FFF` only with the engine
   off, so a turning shaft read one count too much. The zero is now `0x7FFF`
   (C6). The output `rpm` is 0 with the engine off. It was -1.
-- **The placeholder engine** started at 150 counts. The truck's first crank
-  stage, 328 counts at most, never turned the shaft. The limit is now 328.
+- **The placeholder engine** started at 150 counts, then at 328. It is gone since
+  2026-12-28: `../engine/` takes its place.
