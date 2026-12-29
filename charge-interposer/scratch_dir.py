@@ -83,7 +83,7 @@ It looks only in each worktree's scratch/ (default: the interposer-reviewer,
 -implementor and -tester worktrees beside this one). Candidates are run
 folders only: a finished folder under cih/ (or the old
 charge-interposer-harness/), and a
-can-tools/ or canre/ folder for a commit that worktree's pins.json no longer
+can-tools/ folder for a commit that worktree's pins.json no longer
 pins (or a .partial-<pid> whose pid is not running); and an empty tool
 folder under either, removed with rmdir only, so one a
 run has started in since the report stays (the charge-interposer reviewer,
@@ -135,7 +135,7 @@ DEPTH = 12
 GUARDED = os.name == "nt"
 OWNER = ".scratch-owner.json"
 NEVER = ("session-compact",)
-PIN_DIRS = {"can-tools": "can-tools", "canre": "canre"}   # scratch dir -> pins.json key
+PIN_DIRS = {"can-tools": "can-tools"}   # scratch dir -> pins.json key
 WORKTREES = ("interposer-reviewer", "interposer-implementor", "interposer-tester")
 # --apply runs in this slice on Linux (the charge-interposer reviewer,
 # 2026-11-12); read from CGROUP. None: no placement check (off Linux)

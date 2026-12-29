@@ -29,7 +29,7 @@ Two halves:
 
 2. DBC-backed encode/decode for the A123 BMS frames (epri-pt-bus.dbc) and the
    Bel charger frames (BelInverter-v2.dbc), so the simulators put exactly the
-   bytes on the wire that `canre`/cantools reads back out.
+   bytes on the wire that cantools reads back out.
 """
 
 import os

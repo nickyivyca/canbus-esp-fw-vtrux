@@ -2,20 +2,21 @@
 
 The models are the modeler's, from the pinned shared/models (firmware/
 shared_pins.json, checked by shared_pin.use_models(); the charge-interposer
-reviewer, 2026-12-28): the pack, the loads, the A123 BMS, the VCU's charge
-control and the VCM's evap flag, wired as vtrux_models.truck.Truck. Each
+reviewer, 2026-12-28): the pack, the loads, the A123 BMS and the VCM with its
+charge control and evap flag, wired as vtrux_models.truck.Truck. Each
 model's doc is shared/models/<model>/<model>.md, and the interface they share
 is shared/models/MODELS.md. This file is the process around them, and the
 tester's: the buses, the pass, the command line, the stimuli and the lines
-run_scenario.py reads.
+run_scenario.py reads. VCU, in this file's older text, is the VCM.
 
 On the vehicle segment the models send:
 
-  0x18EFC000   VCU -> charger command (6-page rotation at 20 Hz plus bursts)
+  0x18EFC000   VCM -> charger command (6-page rotation at 20 Hz plus bursts)
   0x649        the VCM's evap flag
-  0x410-0x440  the BMS's broadcasts
+  0x410-0x440  the BMS's broadcasts, with its fine SoC on 0x411, which the
+               VCM goes by (from shared/models 2026.12.28.14)
 
-and the VCU reads the charger's status page 0x18FFD4C0 from it.
+and the VCM reads the charger's status page 0x18FFD4C0 from it.
 
 Two modes:
 
@@ -61,7 +62,7 @@ from vtrux_models import Clock, Frame                       # noqa: E402
 from vtrux_models.bms import bms as BMSM                    # noqa: E402
 from vtrux_models.loads import loads as LOADSM              # noqa: E402
 from vtrux_models.truck import Truck                        # noqa: E402
-from vtrux_models.vcu import vcu as VCUM                    # noqa: E402
+from vtrux_models.vcm import charge_control as CCM          # noqa: E402
 
 log = logging.getLogger("veh")
 
@@ -202,19 +203,20 @@ def make_truck(args, clock):
                  fault_at=args.bms_fault_at, fault_kind=args.bms_fault_kind,
                  stale_wake=args.stale_wake_soc,         # None: the default (on)
                  wake_soc_s=args.stale_wake_soc_s),      # None: the default
-        vcu=dict(cutoff_ilim_delay=args.cutoff_ilim_delay,
-                 hold_max_s=args.hold_max_s,
-                 hvil_early=args.hvil_before_flow_drop,
-                 startup_transient=args.startup_transient,
-                 transient_hold_s=args.transient_hold_s,  # None: the default
-                 hold_dither=args.hold_dither))            # None: the default (on)
-    truck.vcu.no_standby = args.no_standby_on_unplug
-    truck.vcu.restart_on_replug = args.restart_on_replug
+        charge_control=dict(
+            cutoff_ilim_delay=args.cutoff_ilim_delay,
+            hold_max_s=args.hold_max_s,
+            hvil_early=args.hvil_before_flow_drop,
+            startup_transient=args.startup_transient,
+            transient_hold_s=args.transient_hold_s,  # None: the default
+            hold_dither=args.hold_dither))            # None: the default (on)
+    truck.vcm.charge_control.no_standby = args.no_standby_on_unplug
+    truck.vcm.charge_control.restart_on_replug = args.restart_on_replug
     # What charger_sim carries on the physics link, until its first frame. The
     # run begins at a plug-in, so the charger is awake: its own model starts
     # with the wake output high.
     truck.pack.set_input("charger_current_a", 0.0)
-    truck.vcu.set_input("evse_wake", 1)
+    truck.vcm.set_input("evse_wake", 1)
     return truck
 
 
@@ -226,13 +228,13 @@ def phys_in(truck, fid, data):
     if fid == busmod.PHYS_CURRENT_ID:
         truck.pack.set_input("charger_current_a", v)
     elif fid == busmod.PHYS_WAKE_ID:
-        truck.vcu.set_input("evse_wake", int(v))
+        truck.vcm.set_input("evse_wake", int(v))
 
 
 def run_model(args, b, phys):
     clock = Clock()
     truck = make_truck(args, clock)
-    pk, bms, vcu = truck.pack, truck.bms, truck.vcu
+    pk, bms, cc = truck.pack, truck.bms, truck.vcm.charge_control
     # --vcu-charger-after-override-s: wall time the first 0x7F4 reporting
     # OVERRIDE (state 2) arrived, and whether the re-command has fired.
     override_seen_wall = None
@@ -244,11 +246,11 @@ def run_model(args, b, phys):
     wall0 = time.time()
     next_phys = 0.0
     next_report = 0.0
-    vcu.start()
+    cc.start()
     log.info("model start: soc=%.1f%% imbalance=%.2f%% evap=%s time-scale=%g%s",
              pk.soc_pct, args.imbalance, args.evap, args.time_scale,
              "  [above-ceiling start: 0 A setpoint]"
-             if vcu.above_ceiling_start else "")
+             if cc.above_ceiling_start else "")
 
     last_wall = time.time()
     gc_prev = _gc_collections()
@@ -286,7 +288,7 @@ def run_model(args, b, phys):
             elif msg.arbitration_id in DIAG_IDS:
                 VPORT.status(t, msg.arbitration_id)
             if msg.arbitration_id in DIAG_IDS and len(msg.data) >= 8:
-                # The interposer's own telemetry (spec 8.2). The VCU ignores
+                # The interposer's own telemetry (spec 8.2). The VCM ignores
                 # it; we record it so the scenario can judge the diagnostics
                 # from the wire rather than from the bench's serial text.
                 fid = msg.arbitration_id
@@ -295,7 +297,7 @@ def run_model(args, b, phys):
                 if (fid == 0x7F4 and body[2] == 2
                         and override_seen_wall is None):
                     override_seen_wall = time.monotonic()
-                    log.info("VCU: first 0x7F4 reporting OVERRIDE seen "
+                    log.info("VCM: first 0x7F4 reporting OVERRIDE seen "
                              "(t=%.1f)", t)
                 if changed or t - diag_last_t.get(fid, -1e9) >= DIAG_LOG_PERIOD_S:
                     diag_last_t[fid] = t
@@ -303,7 +305,7 @@ def run_model(args, b, phys):
                         diag_last_state = body[2]
                     log.info("diagframe t=%.1f id=0x%03X data=%s",
                              t, fid, body.hex())
-            # Every frame reaches the models; the VCU reacts to the charger's
+            # Every frame reaches the models; the VCM reacts to the charger's
             # status page (forwarded by whatever sits between, spec 5.3, 7).
             truck.deliver(Frame(t, msg.arbitration_id, bytes(msg.data),
                                 bool(msg.is_extended_id), "bus"))
@@ -335,7 +337,7 @@ def run_model(args, b, phys):
                 and time.monotonic() - override_seen_wall
                 >= args.vcu_charger_after_override_s):
             recommand_fired = True
-            vcu.recommand_charger(t)
+            cc.recommand_charger(t)
         ph["model"] = time.perf_counter() - _pt
         _pt = time.perf_counter()
 
@@ -368,8 +370,8 @@ def run_model(args, b, phys):
             log.info("t=%7.0fs soc=%5.1f vmax=%5.3f vmin=%5.3f spread=%5.1fmV "
                      "bal=%3d chg_max=%6.1fA ilim=%5.2fA I=%6.2fA V=%6.1f mode=%d",
                      t, pk.soc_pct, pk.vmax, pk.vmin, pk.spread_mv,
-                     pk.balancing_cnt, bms.chg_max, vcu.ilim, charger_i,
-                     pk.pack_v, vcu.mode)
+                     pk.balancing_cnt, bms.chg_max, cc.ilim, charger_i,
+                     pk.pack_v, cc.mode)
             next_report = t + args.report_every
 
         if args.max_sim_s and t >= args.max_sim_s:
@@ -380,9 +382,9 @@ def run_model(args, b, phys):
                      "stopping (--stop-after-charger-silence-s)",
                      silence.after_s, silence.last)
             return
-        if (args.stop_on_done and vcu.standby_t is not None
-                and t - vcu.standby_t >= args.post_standby_s):
-            log.info("VCU commanded STAND_BY, session over, stopping "
+        if (args.stop_on_done and cc.standby_t is not None
+                and t - cc.standby_t >= args.post_standby_s):
+            log.info("VCM commanded STAND_BY, session over, stopping "
                      "(sim %.0f s, wall %.1f s)", t, time.time() - wall0)
             return
         ph["tail"] = time.perf_counter() - _pt
@@ -483,14 +485,14 @@ def build_parser():
     # that ask for it (the user's Q4 ruling, 2026-12-08). The models and
     # their fidelity checks are shared/models'.
     ap.add_argument("--startup-transient", action="store_true",
-                    help="spec 12 9.1 (B1): at every session start the VCU "
+                    help="spec 12 9.1 (B1): at every session start the VCM "
                          "commands Low Power %.2f s after CHARGER, holds it "
                          "--transient-hold-s, then commands CHARGER again"
-                         % VCUM.TRANSIENT_DELAY_S)
+                         % CCM.TRANSIENT_DELAY_S)
     ap.add_argument("--transient-hold-s", type=float, default=None,
                     help="B1's hold (default %.1f s; the captures "
                          "63.20-63.65 s and 71.59-71.71 s)"
-                         % VCUM.TRANSIENT_HOLD_S)
+                         % CCM.TRANSIENT_HOLD_S)
     ap.add_argument("--hold-dither", action=argparse.BooleanOptionalAction,
                     default=None,
                     help="spec 12 9.1 (B3): in the hold after the cutoff, "
@@ -500,9 +502,9 @@ def build_parser():
                          "of the walk to the floor; --cutoff-ilim-delay is "
                          "then not used. ON by default (the charge-interposer "
                          "reviewer, 2026-12-08); --no-hold-dither turns it off"
-                         % (VCUM.HOLD_LEVEL_A,
-                            "/".join("%g" % x for x in VCUM.HOLD_RAMP_A),
-                            VCUM.HOLD_RAMP_START_S))
+                         % (CCM.HOLD_LEVEL_A,
+                            "/".join("%g" % x for x in CCM.HOLD_RAMP_A),
+                            CCM.HOLD_RAMP_START_S))
     ap.add_argument("--stale-wake-soc", action=argparse.BooleanOptionalAction,
                     default=None,
                     help="spec 12 9.1 (B2a): the BMS's first bcm_soc reads "
@@ -529,9 +531,9 @@ def build_parser():
     ap.add_argument("--aux-step", action="append", default=None,
                     metavar="DELAY:WATTS",
                     help="spec 9 hold scenario: set the 12 V side's load to "
-                         "WATTS, DELAY simulated seconds after the BMS's "
-                         "chg_max first reaches 0 A. Repeatable; the loads "
-                         "model logs each step ('12 V load step: ...') so the "
+                         "WATTS, DELAY simulated seconds after bcm_chg_max "
+                         "first reads 0 A on the bus. Repeatable; the models "
+                         "log each step ('12 V load step: ...') so the "
                          "scorer can find it. A step DOWN is the 'load drop' "
                          "of spec 9's 2 s exception.")
     ap.add_argument("--post-standby-s", type=float, default=30.0,

@@ -3,8 +3,8 @@
 pins.json pins, or it is refused.
 
 Charge-interposer tester, 2026-10-30 (the canbench cutover; user ruling of
-that day via the reviewer: pin can-tools, not just record it). The same
-shape as canre_pin_test.py. A stand-in can-tools clone is a real git repo
+that day via the reviewer: pin can-tools, not just record it).
+A stand-in can-tools clone is a real git repo
 made in a scratch_dir run folder (2026-10-31), with three commits:
 one with no canbench/, the pinned one, and a later one checked out as HEAD
 with an edit left in its working tree, so a canbench taken from the clone's
@@ -325,7 +325,7 @@ def checks():
                             ("no repo", {"commit": COMMIT})):
             f = os.path.join(base, "pins_%s.json" % name.replace(" ", "_"))
             with open(f, "w") as fh:
-                json.dump({"canre": {}} if entry is None
+                json.dump({"another": {}} if entry is None
                           else {"can-tools": entry}, fh)
             check("1 a pins file with %s is refused" % name,
                   refused(can_tools_pin.pin, f) is not None)

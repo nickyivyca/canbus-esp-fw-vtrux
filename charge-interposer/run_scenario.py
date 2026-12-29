@@ -412,10 +412,14 @@ REARM_MAX_S = 5.0
 # What the run must cover after the last event a b1- judge times, so the
 # core is seen to hold its state, not just to have held it at the end.
 B1_AFTER_S = 5.0
-B1_LP = re.compile(r"VCU: start-up transient, CHARGER_LOW_POWER at "
+# The VCM model's log lines start "VCM: " from shared/models 2026.12.28.12,
+# and "VCU: " before it. The saved logs hold the older form, so each pattern
+# here and below (VCU_PAGE00, VCU_BOUNDARY) reads both.
+B1_LP = re.compile(r"VC[UM]: start-up transient, CHARGER_LOW_POWER at "
                    r"t=([\d.]+)s for ([\d.]+) s")
-B1_BACK = re.compile(r"VCU: start-up transient over, CHARGER at t=([\d.]+)s")
-VCU_FLOW_DROP = re.compile(r"VCU: dropping energy flow")
+B1_BACK = re.compile(r"VC[UM]: start-up transient over, CHARGER at "
+                     r"t=([\d.]+)s")
+VCU_FLOW_DROP = re.compile(r"VC[UM]: dropping energy flow")
 # B1's hold in the vehicle log: its two lines are the sim's step times, so
 # the hold read from them is the setting to one step and one frame slot.
 B1_HOLD_TOL_S = 0.1
@@ -677,6 +681,9 @@ def hold_series_from_trace(trace_path):
       spcap   [(t_ms, A or None)] the EVSE cap of spec 4 at each `sp`
               frame, by test_invariants' Oracle (the cap rule 6 uses):
               what clause 2's clamp is judged against (spec 96dd3703)
+      age410  [(t_ms, ms)] at each `sp` frame, how long before it the
+              newest 0x410 came: recorded beside the verdict at each load
+              step (_ages_at_steps), and judged by nothing here
       t_last  the trace's last time"""
     import machine as M                 # local: run_scenario stays light
     import protocol as P
@@ -693,8 +700,8 @@ def hold_series_from_trace(trace_path):
             setattr(cfg, k, int(v))
     core = M.InterposerCore(cfg, 0)
     out = dict(hold=[], sp=[], ibat=[], chgmax=[], spcap=[], soc100=None,
-               t_last=None)
-    h0 = None
+               age410=[], t_last=None)
+    h0 = t410 = None
     t = 0
     for line in lines:
         p = line.split()
@@ -708,6 +715,7 @@ def hold_series_from_trace(trace_path):
             arb, ext, d = int(p[2], 16), p[3] == "1", bytes.fromhex(p[4])
             bus.observe(p[0], t, arb, d, monitor=(core.state == M.S_MONITOR))
             if arb == 0x410:
+                t410 = t
                 dec = P.decode(P.EPRI, 0x410, d)
                 v = dec.get("bcm_ibat")
                 if v is not None:
@@ -733,9 +741,28 @@ def hold_series_from_trace(trace_path):
                     out["sp"].append((t, P.dec_setpoint(od)[1]))
                     caps = bus.caps()
                     out["spcap"].append((t, caps[0] if caps else None))
+                    if t410 is not None:
+                        out["age410"].append((t, t - t410))
     if h0 is not None:
         out["hold"].append((h0, t))
     out["t_last"] = t
+    return out
+
+
+def _ages_at_steps(series, steps):
+    """-> [note]: at each injected load step, the first page 01 at or after
+    it, and the newest 0x410's age at that page. What clause 1 finds after a
+    step depends on both, and they differ from run to run (the
+    charge-interposer reviewer, 2026-12-29), so they are recorded beside the
+    verdict. hold_phases.py judges the return over all of them."""
+    out = []
+    for t, a, b, _seen in steps:
+        at = next(((tp, age) for tp, age in series.get("age410") or []
+                   if tp >= t), None)
+        if at is not None:
+            out.append("the %.0f -> %.0f W step came %d ms before a page 01, "
+                       "at which the newest 0x410 was %d ms old"
+                       % (a, b, at[0] - t, at[1]))
     return out
 
 
@@ -960,9 +987,10 @@ def _hold_follows_loads(series, veh_text, band=(2.6, 3.3), settle_s=120.0,
                                     c0 / 1000.0, "the first load step"
                                     if first_step is not None else
                                     "the hold's end"))
+    ages = _ages_at_steps(series, steps)
     if probs:
-        return (False, "; ".join(probs))
-    return (True, "; ".join(notes))
+        return (False, "; ".join(probs + ages))
+    return (True, "; ".join(notes + ages))
 
 
 def no_rewrite_after_release():
@@ -1420,14 +1448,15 @@ SCENARIOS = [
         "Spec 4.1 / 6.1: 'a session boundary (6.1), which resets any "
         "repeat'. The charger's pilot timer steps back to 0 with the plug "
         "still in, as the override's repeat reaches it (the core sees it on "
-        "the next 0.9 s pilot frame, inside the repeat's 3 s): the repeat "
+        "the next 1.0 s pilot frame, inside the repeat's 3 s): the repeat "
         "ends on the session reset, short of 60. The handle pull 10 s after "
         "the repeat began closes the session. A test stimulus.",
         vehicle=["--evap", "--soc", "79.8", "--imbalance", "0.4",
                  "--stop-on-done", "--max-sim-s", "6000"],
         # 0.0, not 0.2 (the first run's value): the timer rides 0x18FFD8C0,
-        # sent every 0.9 s, so a step at 0.2 s could reach the core after a
-        # 1 s repeat had ended (20 frames then; 3 s from 2026-12-28).
+        # sent every 1.0 s (0.9 s before shared/models 2026.12.28.14), so a
+        # step at 0.2 s could reach the core after a 1 s repeat had ended
+        # (20 frames then; 3 s from 2026-12-28).
         charger=["--pilot-reset-after-repeat-s", "0.0",
                  "--unplug-after-repeat-s", "10"],
         timeout=420,
@@ -2914,9 +2943,9 @@ SPEC_RESERVED = {0x7F4: ((1, "intp_reserved_b1"),),
 # over the run (machine.py diag_misfits), on an emulated run
 DIAG_MISFITS = re.compile(r"diag misfits=(\d+) \(spec 8\.2")
 
-# A timestamped REPEAT, and the vehicle-side markers of the VCU changing
-# page 00: a mode command, or the energy-flow bit going to 0. "VCU: charger
-# left state ..." is NOT one of these -- it is the VCU noticing something,
+# A timestamped REPEAT, and the vehicle-side markers of the VCM changing
+# page 00: a mode command, or the energy-flow bit going to 0. "VCM: charger
+# left state ..." is NOT one of these -- it is the VCM noticing something,
 # and it says itself that the command follows in REACT_HOLD_S.
 # REPEAT start: a=flow b=mode c=frames (spec 8.3 fields). Timestamped, so
 # sim logs only -- the board's line carries device time, not the host clock.
@@ -2933,22 +2962,23 @@ REPEAT_END_REASONS = {0: "complete",
                       3: "replaced by a new repeat"}
 
 VCU_PAGE00 = re.compile(
-    r"^(\d\d:\d\d:\d\d) .*?VCU: (?:commanding|dropping energy flow)", re.M)
+    r"^(\d\d:\d\d:\d\d) .*?VC[UM]: (?:commanding|dropping energy flow)", re.M)
 
 # Spec 6.1 session boundaries, as the sims record them -- the witnesses for a
 # burst that ends "abandoned on session reset" (spec 4.1: a repeat ends early
 # on "a session boundary (6.1), which resets any repeat"):
-#  - the VCU commands STAND_BY or EXPORT (vehicle log);
+#  - the VCM commands STAND_BY or EXPORT (vehicle log);
 #  - the pilot timer steps back: charger_sim logs PILOT TIMER BACK TO 0
-#    after the VCU's STAND_BY that follows a handle pull (spec 9,
-#    2026-10-08; until then it zeroed the timer at the pull itself, so a
-#    HANDLE PULLED line no longer witnesses a step-back), and a replug
-#    restarts it from 0 (charger log);
+#    after the VCM's STAND_BY, at a handle pull (spec 9, 2026-10-08; until
+#    then it zeroed the timer at the pull itself, so a HANDLE PULLED line no
+#    longer witnesses a step-back) and, from shared/models 2026.12.28.14,
+#    at a stop with the plug in too; and a replug restarts it from 0
+#    (charger log);
 #  - no charger status for 20 s: the boundary falls 20 s after the charger
 #    log's GOING SILENT line. Like _burst_window, this assumes 1x, where a
 #    log stamp is sim time.
 VCU_BOUNDARY = re.compile(
-    r"^(\d\d:\d\d:\d\d) .*?VCU: commanding (?:STAND_BY|EXPORT)", re.M)
+    r"^(\d\d:\d\d:\d\d) .*?VC[UM]: commanding (?:STAND_BY|EXPORT)", re.M)
 CHG_PILOT_BACK = re.compile(
     r"^(\d\d:\d\d:\d\d) .*?charger: (?:PILOT TIMER BACK TO 0|HANDLE REPLUGGED)",
     re.M)
@@ -3894,9 +3924,10 @@ STALE_S = 0.500                 # spec 6, both
 # The simulated BMS falls silent at a session's end while vehicle_sim runs on
 # (shared/models from 2026.12.28.10), so its last frame is the sim's stop only
 # if nothing else of the sim's goes on after it. 0x649, the VCM's evap flag,
-# goes out every 50 ms for as long as the sim runs.
+# goes out for as long as the sim runs: every 10 ms from 2026.12.28.14, every
+# 50 ms before it.
 VEH_ALWAYS_ID = 0x649
-VEH_STOP_SLACK_S = 0.200        # two periods of the BMS's frames
+VEH_STOP_SLACK_S = 0.200        # four periods of 0x410, two of 0x420
 
 
 def vehicle_sim_stop(witness_rows):

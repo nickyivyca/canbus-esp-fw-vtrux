@@ -224,11 +224,13 @@ def main():
                     "c->v=1 modified=0 synth=%d" % synth)
         return "\n".join(rows) + "\n"
 
-    # A vehicle log with a VCU page 00 inside BURST 1's window only.
-    veh_b1 = ("14:18:27 veh VCU: commanding CHARGER (page 00)\n"
-              "16:00:00 veh VCU: commanding STAND_BY (session over)\n")
+    # A vehicle log with a VCM page 00 inside BURST 1's window only. The
+    # model's lines start "VCM: " (shared/models from 2026.12.28.12); the
+    # saved run's above start "VCU: ", so both forms are read here.
+    veh_b1 = ("14:18:27 veh VCM: commanding CHARGER (page 00)\n"
+              "16:00:00 veh VCM: commanding STAND_BY (session over)\n")
     # ... and one inside BURST 2's window only.
-    veh_b2 = ("15:12:47 veh VCU: dropping energy flow, mode left at "
+    veh_b2 = ("15:12:47 veh VCM: dropping energy flow, mode left at "
               "CHARGER_LOW_POWER\n")
 
     ok, why = R._repeat_bursts(log2(), veh_b1, )
@@ -277,9 +279,9 @@ def main():
     # every ABANDONED end failed, pending that text (tracker F item 1).
     ab = log2(e2="3 of 60, abandoned on session reset", synth=63)
     board_ab = log2(e2="a=3 b=60 c=2", synth=63)
-    veh_sb2 = veh_b1 + "15:12:48 veh VCU: commanding STAND_BY (session over)\n"
+    veh_sb2 = veh_b1 + "15:12:48 veh VCM: commanding STAND_BY (session over)\n"
     chg_pull = ("15:12:48 chg charger: PILOT TIMER BACK TO 0 at t=900.6s, "
-                "0.6 s after the VCU's STAND_BY\n")
+                "0.2 s after the VCM's STAND_BY\n")
     chg_pulled_only = ("15:12:48 chg charger: HANDLE PULLED at t=900s "
                        "(shutdownSource 11)\n")
     chg_silent = "15:12:27 chg charger: GOING SILENT at t=880s -- no further\n"
@@ -318,7 +320,7 @@ def main():
             "charger silent from 15:12:00 -- its boundary at 15:12:20 is "
             "before the burst, so it cannot have cut it",
             chg="15:12:00 chg charger: GOING SILENT at t=850s\n")
-    refuses(ab, veh_b1 + "15:12:48 veh VCU: commanding CHARGER_LOW_POWER "
+    refuses(ab, veh_b1 + "15:12:48 veh VCM: commanding CHARGER_LOW_POWER "
             "(ceiling)\n", "neither log shows",
             "a VCU page 00 that is not STAND_BY or EXPORT is no session "
             "boundary, so it does not witness ABANDONED")
@@ -452,12 +454,12 @@ def main():
           "saved logs' 20 frames: 2 s")
     ok, _w = R._repeat_bursts(
         log2(e2="59 of 60, superseded by the VCU's page 00", synth=119),
-        "15:12:50 veh VCU: dropping energy flow, mode left at "
+        "15:12:50 veh VCM: dropping energy flow, mode left at "
         "CHARGER_LOW_POWER\n")
     check(ok, "a VCU page 00 in the burst's third second ends it: inside "
               "the window")
     refuses(log2(e2="59 of 60, superseded by the VCU's page 00", synth=119),
-            "15:12:52 veh VCU: dropping energy flow, mode left at "
+            "15:12:52 veh VCM: dropping energy flow, mode left at "
             "CHARGER_LOW_POWER\n", "does not get to excuse it",
             "a VCU page 00 5 s after the burst began cannot have ended it")
     hits = R._page00_in_burst(veh, "02:13:37", REAL_FRAMES)

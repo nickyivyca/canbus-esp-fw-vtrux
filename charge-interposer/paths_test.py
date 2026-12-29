@@ -7,15 +7,12 @@
     VTRUX_DATA on 2026-10-20: user, via the methodology session);
   - code_dir() is charge-interposer/ itself, and an INTERPOSER_CODE naming
     another tree is refused (the moved scripts test the tree they are in);
-  - canre is the pinned install (canre_pin.py), with or without
-    REVERSE_IT_DIR, and never a canre/ under REVERSE_IT_DIR (port step 0,
-    reviewer 2026-10-26; canre_pin_test.py tests the pin itself);
   - import_canbench() loads the pinned can-tools commit's canbench
     (can_tools_pin.py; AGENTS.md, "can-tools", user 2026-10-30; pin: user
     ruling 2026-10-30), not the clone's HEAD or working tree, and never
     reverse-it's canbench/ mirror, with REVERSE_IT_DIR set or not; it puts
-    neither the install, the clone nor the reverse-it root on sys.path nor
-    makes the root's canre/ importable, shown able to fail (the clone and
+    neither the install, the clone nor the reverse-it root on sys.path,
+    shown able to fail (the clone and
     the root each put on sys.path); and it refuses CAN_TOOLS_DIR unset, a
     CAN_TOOLS_DIR with no canbench/, the pin not installed, and a canbench
     already imported from elsewhere (the mirror included). The machine's
@@ -36,7 +33,7 @@
     charge-interposer/'s top only, while each still names it and the
     generator reads the file diag_dbc() names), and no .py puts the working folder
     ("." or os.getcwd()) on sys.path, which is how the reverse-it root's
-    canre/ used to come in with the scripts run from it --
+    packages used to come in with the scripts run from it --
     all five scans proven able to fail on a planted line. The scans read
     what is or can be committed: what git ignores (a build's
     firmware/managed_components/, build/) is left out (git_ignored,
@@ -71,7 +68,6 @@ HERE = (os.environ.get("PATHS_TEST_HERE")
         or os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HERE)
 import paths as PA                     # noqa: E402
-import canre_pin                       # noqa: E402
 import scratch_dir                     # noqa: E402
 
 # --can-fail: the child runs paths.py's mutated text in the real module's
@@ -200,28 +196,6 @@ def _drop_canbench():
         del sys.modules[k]
 
 
-def _root_exposed(root):
-    """Whether the reverse-it root is on sys.path or its canre/ is the one
-    an `import canre` would find."""
-    import importlib.util
-    r = os.path.normcase(os.path.normpath(root))
-    on_path = any(os.path.normcase(os.path.normpath(p or ".")) == r
-                  for p in sys.path)
-    saved = sys.modules.pop("canre", None)
-    try:
-        spec = importlib.util.find_spec("canre")
-    finally:
-        if saved is not None:
-            sys.modules["canre"] = saved
-    locs = list(getattr(spec, "submodule_search_locations", None) or []) \
-        if spec else []
-    if spec and spec.origin:
-        locs.append(spec.origin)
-    fake = any(os.path.normcase(os.path.normpath(l)).startswith(r + os.sep)
-               for l in locs)
-    return on_path or fake
-
-
 def _on_path(d):
     """Whether folder d is on sys.path."""
     r = os.path.normcase(os.path.normpath(d))
@@ -233,9 +207,8 @@ def canbench_checks(root, tmp):
     """import_canbench(): the pinned can-tools commit's canbench, written
     out of a stand-in clone at CAN_TOOLS_DIR (can_tools_pin_test.fixture:
     HEAD past the pin, an edit in its working tree), never reverse-it's
-    canbench/ mirror; nothing on sys.path (the root would bring SeaDrive's
-    canre/ with it, as bus.py's add_canre(required=False) did before port
-    step 0). root is the fake reverse-it root, REVERSE_IT_DIR on entry; it
+    canbench/ mirror; nothing on sys.path (the root would bring every
+    package there with it). root is the fake reverse-it root, REVERSE_IT_DIR on entry; it
     gets a mirror canbench/ that must never be the one loaded."""
     import can_tools_pin_test as CT
     fix = CT.fixture(os.path.join(tmp, "ct"))
@@ -243,8 +216,7 @@ def canbench_checks(root, tmp):
     for rel, text in (
             ("canbench/__init__.py", "MARK = 'mirror'\n"),
             ("canbench/live/__init__.py", ""),
-            ("canbench/live/receiver.py", "X = 3\n"),
-            ("canre/__init__.py", "FAKE = True\n")):
+            ("canbench/live/receiver.py", "X = 3\n")):
         p = os.path.join(root, *rel.split("/"))
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "w") as f:
@@ -280,9 +252,9 @@ def canbench_checks(root, tmp):
                   "the clone's HEAD or working tree or the mirror, and "
                   "canbench.live.receiver imports from it")
             check(not _on_path(clone) and not _on_path(inst)
-                  and not _root_exposed(root),
+                  and not _on_path(root),
                   "... with neither the install, the clone nor the reverse-it "
-                  "root on sys.path, and the root's canre/ not importable")
+                  "root on sys.path")
             check(PA.import_canbench() is cb, "a second call returns the "
                   "same module")
             _drop_canbench()
@@ -307,7 +279,7 @@ def canbench_checks(root, tmp):
             _drop_canbench()
             sys.path.insert(0, root)
             import canbench                          # noqa: F401,F811
-            check(_root_exposed(root),
+            check(_on_path(root),
                   "can-fail: the root put on sys.path (the old way) is caught")
             sys.path[:] = path0
             check(raises(PA.import_canbench, "already imported from"),
@@ -463,7 +435,7 @@ def can_fail():
 def main():
     if sys.argv[1:] == ["--can-fail"]:
         return can_fail()
-    names = ("REVERSE_IT_DIR", "VTRUX_DATA", "VTRUX_PUBLIC_REPO", "CANRE_DIR",
+    names = ("REVERSE_IT_DIR", "VTRUX_DATA", "VTRUX_PUBLIC_REPO",
              "INTERPOSER_CODE", "CAN_TOOLS_DIR")
     saved = {k: os.environ.get(k) for k in names}
     tmp = scratch_dir.make("paths-test")
@@ -474,10 +446,6 @@ def main():
               "REVERSE_IT_DIR unset: a PathsError naming the setting")
         check(raises(PA.fixtures, "REVERSE_IT_DIR is not set"),
               "... and fixtures() says the same, not a wrong path")
-        pinned = os.path.normpath(canre_pin.folder())
-        check(os.path.normpath(PA.canre_root()) == pinned,
-              "canre_root() is the pinned install (%s), REVERSE_IT_DIR unset"
-              % os.path.relpath(pinned, os.path.dirname(HERE)))
 
         os.environ["REVERSE_IT_DIR"] = tmp
         check(raises(PA.data_dir, "has no projects/vtrux/notes/artifacts"),
@@ -510,17 +478,6 @@ def main():
         check(PA.runs_dir() == os.path.join(vtrux, "notes", "artifacts",
                                             "interposer-runs"),
               "runs_dir() is projects/vtrux/notes/artifacts/interposer-runs/")
-        os.makedirs(os.path.join(root, "canre"))
-        check(os.path.normpath(PA.canre_root()) == pinned,
-              "a canre/ under REVERSE_IT_DIR is not taken: canre_root() is "
-              "still the pinned install")
-        os.environ["CANRE_DIR"] = os.path.join(tmp, "no-canre-here")
-        check(raises(PA.canre_root, "not installed"),
-              "a missing pinned install is a PathsError, not a fallback")
-        if saved["CANRE_DIR"] is None:
-            os.environ.pop("CANRE_DIR")
-        else:
-            os.environ["CANRE_DIR"] = saved["CANRE_DIR"]
         canbench_checks(root, tmp)
         os.environ["VTRUX_DATA"] = os.path.join(tmp, "elsewhere")
         check(PA.data_dir() == vtrux,

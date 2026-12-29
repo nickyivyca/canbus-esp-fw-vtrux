@@ -613,6 +613,35 @@ def p3_wire_anchor_cases():
           in why, "...nor with no bcm_soc 100 on the trace -> %s" % why)
     ok, why = run(_hs(soc100=None), "")
     check(ok, "a run with no injected step needs no anchor -> %s" % why)
+    # the 0x410's age at each load step (the reviewer, 2026-12-29): beside
+    # a PASS and beside a FAIL, and never a reason for either. The ages here
+    # are at 50.1 s + k * 300 ms: the first after the drop is 100 ms after it
+    aged = dict(_hs(ibat=drop_ib(t_drop), walk_at=t_drop),
+                age410=[(t, 7 if t < t_drop else 31)
+                        for t in range(50100, 500001, 300)])
+    note = ("the 266 -> 136 W step came 100 ms before a page 01, at which "
+            "the newest 0x410 was 31 ms old")
+    ok, why = run(aged, line)
+    check(ok and why.endswith(note), "the 0x410's age at the load step is in "
+          "a PASS's reason -> %s" % why[-120:])
+    aged["ibat"] = aged["ibat"] + [(C0 + 100000, 0.5)]
+    ok, why = run(aged, line)
+    check(not ok and why.startswith("1:") and why.endswith(note),
+          "...and in a FAIL's -> %s" % why[-120:])
+    s = R.hold_series_from_trace(TRACES / "syn_override_release.trace")
+    last, raw = None, {}
+    for ln in (TRACES / "syn_override_release.trace").read_text().splitlines():
+        p = ln.split()
+        if p and p[0] == "V" and int(p[2], 16) == 0x410:
+            last = int(p[1])
+        elif (p and p[0] == "V" and int(p[2], 16) == 0x18EFC000
+              and p[4].startswith("01") and last is not None):
+            raw[int(p[1])] = int(p[1]) - last
+    got = s["age410"] if s else []
+    check(len(got) > 10 and len(got) == len(s["sp"])
+          and all(raw.get(t) == a for t, a in got),
+          "hold_series_from_trace gives the 0x410's age at every page 01 in "
+          "HOLD, as the trace's own lines give it (%d)" % len(got))
     # the trace reader's anchor: the FIRST 0x410 reading 100, not the first
     # 0x410 (unit_random_calm_seed2 sends 37 below 100 first)
     s = R.hold_series_from_trace(TRACES / "unit_random_calm_seed2.trace")

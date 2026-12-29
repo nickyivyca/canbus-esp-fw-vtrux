@@ -38,9 +38,7 @@ A plain two-node run (no interposer) puts both nodes on the vehicle segment.
 
 import can
 
-# Nothing here imports canre (replay.py takes the pinned one through
-# paths.add_canre), so bus.py puts no canre on sys.path. canbench is the
-# pinned can-tools commit's (can_tools_pin.py, from the clone at
+# canbench is the pinned can-tools commit's (can_tools_pin.py, from the clone at
 # CAN_TOOLS_DIR), through adapter_roles, only when a real dongle is opened.
 
 VEHICLE_SEGMENT = "239.0.2.1"

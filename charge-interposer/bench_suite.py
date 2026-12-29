@@ -74,13 +74,13 @@ one job while any wall-clock test runs on the host.
 Where the m-* groups run, settings m_lanes_host (M_LANES_HOSTS):
   "madhouse" (the default; the Windows bench host NICKY-XPS) over ssh to
             hosts.madhouse, from the shipped git-less copy in its workroot
-            ({work}/code, with CANRE_DIR and TWAI_FAKE_DIR naming the
-            shipped canre and shared fake);
+            ({work}/code, with TWAI_FAKE_DIR naming the shipped shared
+            fake);
   "local"   on the bench host itself (madhouse-debian from port plan step
             3; user, 2026-11-11: "change to just run locally"), from the
-            git worktree ({interposer_code}), nothing shipped, canre and
-            the shared fake found as the l-* checks find them (the pinned
-            install and checkout beside the worktree). Every group is then
+            git worktree ({interposer_code}), nothing shipped, the shared
+            fake found as the l-* checks find it (the pinned checkout
+            beside the worktree). Every group is then
             on host local, so the core runs them in one lane, one after
             another.
 
@@ -125,7 +125,7 @@ checks of the checks in harness_checks/, rebuild_capture_traces.py here.
 Until then they ran from reverse-it's interposer-firmware/ folder (the
 settings interposer_artifacts and reverse_it, now unread), and the run
 record carried their digest as artifacts_sha256; the commit carries them
-now. canre is the pinned install (canre_pin.py), shipped to madhouse.
+now.
 canbench is the pinned can-tools commit's (can_tools_pin.py), and the bench
 run records the pin, its folder and the clone it came from.
 """
@@ -154,7 +154,6 @@ from vtrux_bench.run.model import CaseOn, SupplyPlan  # noqa: E402
 # none of them, so the emulated suite's harness list leaves them out
 # (accept_adapter.BENCH_SIDE, ACCEPT-SPEC A17; the charge-interposer
 # reviewer, 2026-11-16).
-import canre_pin  # noqa: E402
 import can_tools_pin  # noqa: E402
 import scratch_dir  # noqa: E402
 # The ESP-IDF project's own inputs (port step 2a, Part B): every file of its
@@ -250,7 +249,7 @@ HARNESS_PY_TESTS = [
     "test_scorer_wiring.py", "test_hold_wire.py",
     "sims_test.py", "regress_offline_test.py", "capture_pins_test.py",
     "build_lookup_offline_test.py", "paths_test.py", "diag_cadence_test.py",
-    "bus_gs_usb_test.py", "canre_pin_test.py", "can_tools_pin_test.py",
+    "bus_gs_usb_test.py", "can_tools_pin_test.py",
     "twai_fake_option_test.py", "scratch_dir_test.py", "scratch_run_test.py",
     "hw_mechanics_test.py", "serial_open_test.py", "adapter_roles_test.py",
     "wican_pin_test.py", "canchg_mode_test.py", "canx2_slcan_test.py",
@@ -259,11 +258,13 @@ HARNESS_PY_TESTS = [
     "harness_names_test.py",
     # spec 3, the b1- scenarios' judges (the user's Q4 ruling, 2026-12-08)
     "b1_scenarios_test.py",
+    # spec 9's hold over the phases of the load's return (2026-12-29)
+    "hold_phases_test.py",
 ]
 # The ones of those also run with --can-fail, as <name>-canfail. One list
 # for the harness suite and accept_adapter's catalogue, so they can't drift.
 HARNESS_PY_CANFAILS = [
-    "canre_pin_test.py", "can_tools_pin_test.py", "bus_gs_usb_test.py",
+    "can_tools_pin_test.py", "bus_gs_usb_test.py",
     "paths_test.py", "twai_fake_option_test.py", "scratch_dir_test.py",
     "scratch_run_test.py", "hw_mechanics_test.py", "serial_open_test.py",
     "adapter_roles_test.py", "wican_pin_test.py", "canchg_mode_test.py",
@@ -273,6 +274,7 @@ HARNESS_PY_CANFAILS = [
     "diag_cadence_test.py",
     # 2026-12-08, spec 3's b1- scenarios
     "b1_scenarios_test.py",
+    "hold_phases_test.py",
     # regress.py and replay.py on the shared capture reader (2026-12-28;
     # from 2026-12-17 regress.case_files, which went with it)
     "regress_offline_test.py",
@@ -1119,8 +1121,8 @@ def _stage_git_bundle(code):
 
 
 def can_tools_info():
-    """The can-tools pin the bench's canbench comes from (pins.json, beside
-    canre's; user ruling 2026-10-30, via the reviewer): its repo and
+    """The can-tools pin the bench's canbench comes from (pins.json;
+    user ruling 2026-10-30, via the reviewer): its repo and
     commit, the folder can_tools_pin.py wrote that commit's canbench/ to,
     and the clone at CAN_TOOLS_DIR it came from, once the folder passes
     the pin's checks. The clone's own HEAD plays no part. A pin that fails
@@ -1184,14 +1186,9 @@ class _Build:
     def __init__(self, settings):
         self.settings = settings
         self.code = settings["interposer_code"]
-        # madhouse gets the pinned canre this host checked, beside the code
-        # (canre_pin.py: CANRE_DIR names it in a copy with no git, and the
-        # same checks run there before any import).
-        canre = canre_pin.folder()
-        canre_pin.verify(canre)
-        # and the shared/ of the pinned twai_port's checkout (port step 2b):
-        # host_bridge builds on its twai_port/test fake, with its twai_port
-        # and can_port, so both pins are checked here (shared_pin.folder,
+        # madhouse gets, beside the code, the shared/ of the pinned
+        # twai_port's checkout (port step 2b): host_bridge builds on its
+        # twai_port/test fake, with its twai_port and can_port, so both pins are checked here (shared_pin.folder,
         # the R7 digest) and are the firmware's versions (idf-match); madhouse
         # has no checkout, so TWAI_FAKE_DIR names the shipped copy's fake
         shared_pin.idf_match()
@@ -1202,7 +1199,7 @@ class _Build:
             raise shared_pin.SharedPinError(
                 "the pinned shared/twai_port (%s) and shared/can_port (%s) are not one "
                 "checkout's" % (twai_port, can_port))
-        self.ship = {"code": self.code, "canre": canre, "shared": shared}
+        self.ship = {"code": self.code, "shared": shared}
         # where the m-* groups run (the docstring's "Where the m-* groups run")
         self.m_host = settings.get("m_lanes_host", "madhouse")
         if self.m_host not in M_LANES_HOSTS:
@@ -1217,7 +1214,6 @@ class _Build:
             self.m_ship = self.ship
             self.m_cwd = "{work}/code"
             self.mad_env = {"INTERPOSER_CODE": "{work}/code",
-                            "CANRE_DIR": "{work}/canre",
                             "TWAI_FAKE_DIR": "{work}/shared/twai_port/test",
                             "L3_STIMULUS": "{madhouse_artifacts}/l3_stimulus.txt"}
 

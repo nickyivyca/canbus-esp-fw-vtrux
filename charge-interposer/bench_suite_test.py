@@ -716,14 +716,14 @@ def test_m_lanes_host():
             w, l = wg[n], lg[n]
             # the Windows settings (no m_lanes_host): ssh and the shipped copy
             assert w.host == "madhouse", (n, w.host)
-            assert w.ship and set(w.ship) == {"code", "canre", "shared"}, (n, w.ship)
+            assert w.ship and set(w.ship) == {"code", "shared"}, (n, w.ship)
             live = [c for c in w.checks if not c.skip]
             assert live, n
             for c in live:
                 assert c.cwd == "{work}/code", (n, c.id, c.cwd)
-                assert (c.env.get("INTERPOSER_CODE"), c.env.get("CANRE_DIR"),
+                assert (c.env.get("INTERPOSER_CODE"),
                         c.env.get("TWAI_FAKE_DIR")) == (
-                    "{work}/code", "{work}/canre", "{work}/shared/twai_port/test"), (n, c.id)
+                    "{work}/code", "{work}/shared/twai_port/test"), (n, c.id)
             # local: the worktree, nothing shipped, no {work} anywhere
             assert l.host == "local" and not l.ship, (n, l.host, l.ship)
             for c in l.checks:
@@ -732,7 +732,7 @@ def test_m_lanes_host():
                 assert "{work}" not in _check_text(c), (n, c.id, _check_text(c))
                 assert c.cwd == "{interposer_code}", (n, c.id, c.cwd)
                 assert c.env.get("INTERPOSER_CODE") == "{interposer_code}", (n, c.id)
-                assert "CANRE_DIR" not in c.env and "TWAI_FAKE_DIR" not in c.env, (n, c.id)
+                assert "TWAI_FAKE_DIR" not in c.env, (n, c.id)
                 assert c.env.get("L3_STIMULUS") == "{madhouse_artifacts}/l3_stimulus.txt"
             # the same checks either way
             assert [(c.id, c.argv, c.cls, c.judge, c.skip, c.python, c.timeout_s)
@@ -989,6 +989,10 @@ def test_suites():
     #      checks moved to shared/models (the reviewer's batch, 2026-12-28;
     #      test_no_fidelity_checks)
     # 393: the harness suite's check-port-self-test (2026-12-28)
+    # 391: canre-pin-test and its -canfail gone, with the canre pin: nothing
+    #      imports canre since the captures come through the shared reader
+    #      (the charge-interposer reviewer, 2026-12-29)
+    # 393: hold-phases-test and its -canfail (2026-12-29)
     assert len(seen) == 393, "checks across the suites: %d" % len(seen)
     b1_board = [c.id for g in su["bench"].groups for c in g.checks
                 if c.id.startswith("board.b1-")]
@@ -1000,15 +1004,13 @@ def test_suites():
                       ("charger-fault-stop-flow-first",
                        "fault-during-override-flow-first") for ms in (130, 270)] \
         and phased == sorted(phased), phased
-    # madhouse gets the pinned canre beside the code, named by CANRE_DIR
     mad = 0
     for name in ("emulated", "harness"):
         for g in su[name].groups:
             if g.host == "madhouse":
                 mad += 1
-                assert g.ship.get("canre") and os.path.isdir(g.ship["canre"]),                     "%s/%s ships no canre: %s" % (name, g.name, g.ship)
-                # and the pinned twai_port's checkout's shared/, its fake
-                # named by TWAI_FAKE_DIR (port step 2b: host_bridge builds on
+                # madhouse gets the pinned twai_port's checkout's shared/
+                # beside the code, its fake named by TWAI_FAKE_DIR (port step 2b: host_bridge builds on
                 # the shared fake, twai_port and can_port)
                 sh = g.ship.get("shared")
                 assert sh and os.path.normcase(sh) == os.path.normcase(
@@ -1018,7 +1020,6 @@ def test_suites():
                 for c in g.checks:
                     if c.skip:
                         continue        # never runs (the 2a retirements)
-                    assert c.env.get("CANRE_DIR") == "{work}/canre",                         "%s/%s has CANRE_DIR %r" % (g.name, c.id, c.env.get("CANRE_DIR"))
                     assert c.env.get("TWAI_FAKE_DIR") == "{work}/shared/twai_port/test", \
                         "%s/%s has TWAI_FAKE_DIR %r" % (g.name, c.id, c.env.get("TWAI_FAKE_DIR"))
     # m-build is no longer a madhouse group: its checks retired at 2a;

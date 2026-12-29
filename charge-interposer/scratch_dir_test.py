@@ -481,17 +481,15 @@ def case_ceiling(base):
 
 def _sweep_tree(base):
     wt = fake_worktree(base, "w")     # short: the deepest git, see test()
-    cur_ct, cur_cr = "c" * 40, "d" * 40
+    cur_ct = "c" * 40
     with open(os.path.join(wt, "charge-interposer", "pins.json"), "w") as f:
-        json.dump({"can-tools": {"repo": "x", "commit": cur_ct},
-                   "canre": {"repo": "y", "commit": cur_cr}}, f)
+        json.dump({"can-tools": {"repo": "x", "commit": cur_ct}}, f)
     s = os.path.join(wt, "scratch")
     t = {
         "cur_ct": os.path.join(s, "can-tools", cur_ct),
         "old_ct": os.path.join(s, "can-tools", "e" * 40),
         "partial": os.path.join(s, "can-tools", "%s.partial-%d" % (cur_ct, dead_pid())),
-        "livepart": os.path.join(s, "canre", "%s.partial-%d" % (cur_cr, os.getpid())),
-        "cur_cr": os.path.join(s, "canre", cur_cr),
+        "livepart": os.path.join(s, "can-tools", "%s.partial-%d" % (cur_ct, os.getpid())),
         "compact": os.path.join(s, "session-compact"),
         "notes": os.path.join(s, "my-notes"),
         "fin": os.path.join(s, M.HARNESS, "t", "t-fin"),
@@ -502,7 +500,7 @@ def _sweep_tree(base):
         "empty_tool": os.path.join(s, M.HARNESS, "gone"),
         "raced": os.path.join(s, M.HARNESS, "raced"),
     }
-    for k in ("cur_ct", "partial", "livepart", "cur_cr", "compact", "notes"):
+    for k in ("cur_ct", "partial", "livepart", "compact", "notes"):
         os.makedirs(t[k])
         open(os.path.join(t[k], "f.txt"), "w").close()
     os.makedirs(t["empty_tool"])
@@ -528,7 +526,7 @@ def case_sweep(base):
             verdict[os.path.normpath(os.path.join(wt, parts[1]))] = parts[0]
     want = {"old_ct": "candidate", "partial": "candidate", "fin": "candidate",
             "oldfin": "candidate", "empty_tool": "candidate", "raced": "candidate",
-            "cur_ct": "kept", "cur_cr": "kept", "compact": "kept",
+            "cur_ct": "kept", "compact": "kept",
             "live": "kept", "livepart": "kept", "notes": "other"}
     got = {k: verdict.get(os.path.normpath(t[k])) for k in want}
     check(got == want, "7. report: candidates and the rest -> %s"

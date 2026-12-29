@@ -144,7 +144,7 @@ them and removes only what it makes there (A14).
                      host_unit folders), what those import and what their
                      shell scripts name outside comments, followed through;
                      the pins it runs through (shared_pins.json, the chain
-                     runner's version among them, and pins.json, canre and
+                     runner's version among them, and pins.json,
                      can-tools); and the chain runner (shared/bench's
                      vtrux_bench but its accept/) and shared/twai_port from
                      the tree's checkouts. The bench side's modules
@@ -161,11 +161,11 @@ them and removes only what it makes there (A14).
                      line and the host python's sys.version; the
                      charge-interposer reviewer, 2026-11-16); refused when
                      either cannot be read
-  tree_setup,        what each fresh tree needs before its checks: the
-  tree_installed     pinned canre installed and checked (canre_pin.py), and
-                     locally the pinned can-tools canbench/ (can_tools_pin.py),
-                     into the tree's own scratch/; what was installed, as the
-                     pin tools' checks verified it
+  tree_setup,        what each fresh local tree needs before its checks:
+  tree_installed     the pinned can-tools canbench/ (can_tools_pin.py),
+                     installed into the tree's own scratch/ and checked;
+                     what was installed, as the pin tool's check verified
+                     it. A remote tree needs nothing
 
 Tests: accept_adapter_test.py (with --can-fail), run against the core named
 by ACCEPT_CORE.
@@ -284,7 +284,7 @@ CI = "charge-interposer/"
 # definition: the scripts its checks name, the folders its shell checks build
 # and run whole, the sims run_scenario starts by path, and the pins it runs
 # through (the shared components, the chain runner's version among them, and
-# canre and can-tools); then every Python file's imports (at any depth: a
+# can-tools); then every Python file's imports (at any depth: a
 # function's own import counts, but for BENCH_SIDE's) and the .py and .sh a
 # shell script names outside its comments, followed from there (_refs). A
 # Python script started
@@ -503,28 +503,25 @@ def suite_settings(run, records):
 
 
 # ---- tree setup (the core's tree_setup) -------------------------------------
-INSTALLED = (("canre", re.compile(r"^canre ([0-9a-f]{40}) checked at (.+)$", re.M)),
-             ("can-tools", re.compile(r"^can-tools ([0-9a-f]{40}) canbench/ checked at (.+)$",
-                                      re.M)))
+INSTALLED = (("can-tools", re.compile(r"^can-tools ([0-9a-f]{40}) canbench/ checked at (.+)$",
+                                      re.M)),)
 
 
 def tree_setup(tree):
-    """What a fresh tree needs before its checks run: the pinned canre,
-    installed into the tree's own scratch/ from the public repo at the pin
-    and then checked; on a local tree also the pinned can-tools canbench/,
-    written from the CAN_TOOLS_DIR clone and checked (madhouse has no
-    can-tools clone and opens no dongle). Committed files of the tree."""
-    cmds = [["charge-interposer/canre_pin.py", "install"],
-            ["charge-interposer/canre_pin.py", "check"]]
-    if not tree.get("remote"):
-        cmds += [["charge-interposer/can_tools_pin.py", "install"],
-                 ["charge-interposer/can_tools_pin.py", "check"]]
-    return cmds
+    """What a fresh tree needs before its checks run: on a local tree the
+    pinned can-tools canbench/, written from the CAN_TOOLS_DIR clone into
+    the tree's own scratch/ and then checked; a remote tree needs nothing
+    (madhouse has no can-tools clone and opens no dongle). Committed files
+    of the tree."""
+    if tree.get("remote"):
+        return []
+    return [["charge-interposer/can_tools_pin.py", "install"],
+            ["charge-interposer/can_tools_pin.py", "check"]]
 
 
 def tree_installed(tree, results):
-    """What the setup installed, as the pin tools' checks verified it:
-    {"canre": {"commit", "folder"}, "can-tools": {...}}."""
+    """What the setup installed, as the pin tool's check verified it:
+    {"can-tools": {"commit", "folder"}}."""
     out = {}
     for r in results:
         for name, rx in INSTALLED:
@@ -774,8 +771,7 @@ def catalogue(repo, commit):
 
 def _mad(cid, path, args, shell="python", judge="script", cls="build", timeout_s=3600):
     """A madhouse entry, with the environment bench_suite gives every
-    madhouse check (INTERPOSER_CODE comes from tree_env; canre from the
-    tree's own install)."""
+    madhouse check (INTERPOSER_CODE comes from tree_env)."""
     env = {"L3_STIMULUS": "{madhouse_artifacts}/l3_stimulus.txt"}
     e = _entry(cid, path, args, ["madhouse"], timeout_s)
     e.update(env=env, shell=shell, judge=judge, cls=cls)

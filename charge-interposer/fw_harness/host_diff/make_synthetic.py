@@ -772,9 +772,10 @@ def scen_plug_out_then_pilot_reset():
              pilot_min=1, chg_state=15, shutdown_src=11, vehicle_connected=0)
     # the VCU closes out: the core is in PASSTHROUGH from here
     s.veh(86000, M.CMD_ID, f_cmd_master(0x00, M.MODE_LOW_POWER))
-    # the VCU's real 20-frame page-00 burst, not one frame: the session end
-    # is ONE boundary and must read as one line, while the reset behind it
-    # still runs on every frame (it is what stops the core arming here).
+    # STAND_BY 20 times, not once: the session end is ONE boundary and must
+    # read as one line, while the reset behind it still runs on every frame
+    # (it is what stops the core arming here). 20 is this trace's own
+    # choice; the truck sends 1 to 15 (page00_burst_cadence.txt).
     for i in range(20):
         s.veh(86250 + i * 10, M.CMD_ID, f_cmd_master(0x00, M.MODE_STANDBY))
     s.steady(86500, 90000, vmax=3340, chg_max=30000, soc_half=166, evap=1,

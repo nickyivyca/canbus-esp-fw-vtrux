@@ -11,9 +11,10 @@ Three settings, all environment variables:
 
   REVERSE_IT_DIR      REQUIRED for anything that reads data. The absolute
                       path of SeaDrive's reverse-it root on this machine (the
-                      folder holding canre/ and projects/). From it come the
-                      one capture that is read as a raw file
-                      (capture_pins.CAPTURES), the harness fixtures -- traces, goldens, golden_regen_log.txt,
+                      folder holding projects/). From it come the one
+                      capture that is read as a raw file
+                      (capture_pins.CAPTURES) and the harness fixtures:
+                      traces, goldens, golden_regen_log.txt,
                       l3_stimulus.txt, the mutation scripts and the run
                       folders (`projects/vtrux/notes/artifacts/
                       interposer-firmware/`, `.../interposer-runs/`). There
@@ -32,12 +33,8 @@ methodology session). VTRUX_DATA is retired and never read; set alone it is
 refused with a message saying so, so an old environment fails loudly instead
 of resolving somewhere else.
 
-canre comes from the public repo at the commit pins.json pins, installed
-and checked by canre_pin.py (port step 0 for the interposer, reviewer,
-2026-10-26). It carries both parser fixes (signed BUSMASTER timestamp
-components and midnight rollover) that kept canre on SeaDrive's copy from
-2026-10-08 until then. SeaDrive's canre is never read. canbench, the
-adapter detection bus.open_bus uses for real dongles, comes from can-tools
+canbench, the adapter detection bus.open_bus uses for real dongles and the
+reader of the CAN log archive (from 2026-12-28), comes from can-tools
 at the commit pins.json pins (user ruling, 2026-10-30, via the reviewer):
 can_tools_pin.py writes that commit's canbench/ out of the clone at
 CAN_TOOLS_DIR into the worktree's scratch/, checks it, and
@@ -79,8 +76,8 @@ def reverse_it_dir():
                        "the folder two levels above it)")
         raise PathsError(
             "REVERSE_IT_DIR is not set%s. Set it to the absolute path of "
-            "SeaDrive's reverse-it root on this machine (canre/ and "
-            "projects/vtrux/ inside it). Under WSL pass it with "
+            "SeaDrive's reverse-it root on this machine (projects/vtrux/ "
+            "inside it). Under WSL pass it with "
             "WSLENV=REVERSE_IT_DIR/p. See charge-interposer/paths.py."
             % retired)
     v = os.path.normpath(v)
@@ -175,42 +172,12 @@ def diag_dbc():
     return p
 
 
-def _canre_pin():
-    """canre_pin.py beside this file."""
-    if _HERE not in sys.path:
-        sys.path.insert(0, _HERE)
-    import canre_pin
-    return canre_pin
-
-
-def canre_root():
-    """The directory holding canre/: the pinned install (canre_pin.py), not
-    SeaDrive's. Checked, not imported."""
-    canre_pin = _canre_pin()
-    try:
-        d = canre_pin.folder()
-        canre_pin.verify(d)
-    except canre_pin.CanrePinError as e:
-        raise PathsError(str(e))
-    return d
-
-
-def add_canre():
-    """Put the pinned canre first on sys.path and import it
-    (canre_pin.use: all four checks). Refuses any other canre."""
-    canre_pin = _canre_pin()
-    try:
-        return canre_pin.use()
-    except canre_pin.CanrePinError as e:
-        raise PathsError(str(e))
-
-
 def import_canbench():
     """The canbench package (bus.open_bus's adapter detection): the pinned
     can-tools commit's, checked and imported by file (can_tools_pin.use:
     all four checks). Nothing is put on sys.path (AGENTS.md, "can-tools"):
     the reverse-it root is how canbench came in before port step 0, and it
-    would bring SeaDrive's canre/ with it. A canbench already imported from
+    would bring every package there with it. A canbench already imported from
     anywhere else, the clone through a .pth included, is refused."""
     can_tools_pin = _can_tools_pin()
     try:
@@ -221,7 +188,7 @@ def import_canbench():
 
 if __name__ == "__main__":
     for name in ("reverse_it_dir", "data_dir", "fixtures", "runs_dir", "dbc_dir",
-                 "canre_root", "can_tools_dir"):
+                 "can_tools_dir"):
         try:
             print("%-14s %s" % (name, globals()[name]()))
         except PathsError as e:
