@@ -16,8 +16,8 @@ connects to it changes with it.
 | `loads/` | the truck's HV-side loads, and steps in its 12 V load | `loads/loads.md` | charge-interposer |
 | `bms/` | the A123 BMS: `0x410`, `0x420`, `0x430`, `0x440` | `bms/bms.md` | charge-interposer |
 | `vcu/` | the Via VCU's charge control: `0x18EFC000` | `vcu/vcu.md` | charge-interposer |
-| `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644`, `0x617` and `0x5A0`: the start request, its retry, its give-up and the count of failed starts (used by gen-inhibit) | `vcm/vcm.md` | charge-interposer, gen-inhibit |
-| `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, its torque answer and its status frames | `gene/gene.md` | gen-inhibit |
+| `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644`, `0x617` and `0x5A0`: the start request, its retry, its give-up and the count of failed starts, the speed loop and a stall (used by gen-inhibit) | `vcm/vcm.md` | charge-interposer, gen-inhibit |
+| `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, its torque answer, its limit and its status frames | `gene/gene.md` | gen-inhibit |
 | `engine/` | the engine and its ECM: inertia, drag, torque, the idle governor, starting and stalling. Fueling, and running on half of the cylinders, are inputs | `engine/engine.md` | none yet |
 | `charger/` | the Bel Fuse charger/inverter, charging: `0x18FFD4C0` to `0x18FFD9C0` | `charger/charger.md` | charge-interposer |
 
@@ -27,7 +27,7 @@ Not models:
 
 | Folder | What |
 |---|---|
-| `python/` | the package `vtrux_models`: the interface, the frame codecs and the truck assembly. See `python/README.md` |
+| `python/` | the package `vtrux_models`: the interface, the frame codecs, and the truck and the generator set wired together. See `python/README.md` |
 | `fidelity/` | the checks of the models against real captures. See `fidelity/README.md` |
 
 ## Using a model
@@ -94,6 +94,8 @@ no project code and reads no host clock.
     generator's torque goes to `engine/`, and the speed comes back;
   - **the throttle wire**, from the VCM to the ECM: the throttle position in %, as
     the ECM reads it (`0x0C9` B4).
+- An input can also be a harness's own switch or figure, such as `engine/`'s `fueling`, `gene/`'s
+  `brake_limit_nm` or the load that `vcm/` is asked for. The model's doc names them.
 - `INPUTS` and `OUTPUTS` give each signal's name, unit and meaning.
 - `connect(source, "output", model, "input")` joins two models. The input
   reads the output's value at the moment the model asks for it.
@@ -103,6 +105,32 @@ no project code and reads no host clock.
 - `model.output(name)` reads an output.
 - An input with no default must be driven. Reading it undriven is an
   `InterfaceError`. `model.undriven()` lists them.
+
+### The generator set
+
+`vtrux_models.genset.GenSet` is the VCM with its generator command, the inverter and the
+engine, wired by the shaft and the throttle wire:
+
+```python
+from vtrux_models import Clock
+from vtrux_models.genset import GenSet
+
+clock = Clock()
+gs = GenSet(clock, gen_command=dict(start_at=1.0))
+while clock.now() < 20:
+    clock.advance(0.01)
+    frames = gs.run_pass()          # what the VCM and the inverter sent
+```
+
+- **Something between the two:** `between(frame, to)` gets each frame of one side and gives
+  the frames that reach the other side. `to` is "gene" or "vcm". So a bridge can sit on the bus.
+  G5 of `fidelity/genset_check.py` puts the old smog script there.
+- **On two real buses,** or in two processes, a harness makes the models itself. The VCM is on one
+  side of the bridge, and the inverter with the engine on the other. The throttle wire does not go
+  through the bridge: `connect()` it, or carry it with `set_input()`.
+- **In a pass** the VCM goes first, then the inverter, then the engine. The inverter reads the
+  shaft's speed from the pass before.
+- It runs on the virtual clock and on `HostClock`.
 
 ### The clock
 

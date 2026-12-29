@@ -24,8 +24,9 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `test_captures.py` | tests of `captures.py` on a small archive the test makes itself, with `--can-fail` |
 | `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
-| `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
+| `test_gene.py` | tests of `gene/`, of the VCM's generator command and speed loop, and of the generator set, with `--can-fail` |
 | `engine_check.py` | the checks E1 to E8 of `engine/` against the truck's captures, with `--can-fail`. It judges them by gen-inhibit's limits |
+| `genset_check.py` | the checks G1 to G6 of the VCM's speed loop, the inverter and the engine together, with `--can-fail`. G5 runs the old smog script itself. `--only PART` runs one part. `../vcm/vcm.md` has G1, G2 and G4, and `../engine/engine.md` the others |
 | `test_engine.py` | tests of `engine/`, with no capture, with `--can-fail` |
 
 Each model holds its own data: `<model>/pins.json` pins its captures, and
@@ -102,6 +103,15 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   pin.
 
 ## Results
+
+**Commit `e7d8e053`, 2026-12-28, on madhouse-debian:** the VCM's speed loop and its answer to a
+stall, `engine/` on the inverter's shaft, the inverter's limit and its answer with the engine
+running, and `genset_check.py`. Every check of `run_checks.py` ran, 23 of 23, and each exits 0. The
+run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`. The results are in
+`../vcm/vcm.md`, `../gene/gene.md` and `../engine/engine.md`. Every check ran again at the merge with
+shared/main, `a857ef73`: 24 of 24, and `genset_check.py` gave the same figures
+(`runs/shared_models_a857ef73/`). Later commits of the branch changed only `.md` files.
 
 **Commit `555c0da5`, 2026-12-28, on madhouse-debian:** the end of a session on the
 truck's wires: the HVIL line, EPO after it, the charger's wake output, the control

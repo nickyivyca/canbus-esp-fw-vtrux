@@ -6,12 +6,16 @@ its own sections below.
 | Behaviour | Frames | Switch | Default | Used by |
 |---|---|---|---|---|
 | The evap flag | `0x649` | `evap` sets the flag; the frame is always sent | flag 0 | charge-interposer |
-| The generator command | `0x051`, `0x644`, `0x617`, `0x5A0` | `gen_command` | None: off, nothing sent | gen-inhibit |
+| The generator command, with the speed loop | `0x051`, `0x644`, `0x617`, `0x5A0` | `gen_command` | None: off, nothing sent | gen-inhibit |
 
 - **Port** `pt`: sends the frames above. With `gen_command` it reads `0x054`,
   the generator's speed. Without it, it reads nothing.
 - **Output** `failed_starts`: the engine starts that failed in this wake. It
   is 0 without `gen_command`.
+- **Output** `throttle_pct`: the throttle wire to the ECM, in %. Connect it to
+  `../engine/`.
+- **Inputs** `load_throttle_pct` (default 0) and `load_ref_rpm` (default 1000): the
+  load. A harness gives it ("The speed loop").
 
 # The evap flag
 
@@ -63,17 +67,21 @@ frames of each id are the same.
 
 `gen_command.py`, class `GenCommand`: `0x051` VCM_GenControl_0051, with which
 the VCM starts the engine through the generator inverter and then loads the
-generator. "Spec" in these sections is the gen-inhibit spec.
+generator. `speed_loop.py`, class `SpeedLoop`, gives the torque while the engine runs.
+"Spec" in these sections is the gen-inhibit spec.
 
     VCM(clock, gen_command=GenCommand(start_at=12.0))
 
 Deliver the inverter's `0x054` to the VCM's port. Without it every start
-fails, because the VCM never sees the shaft turn.
+fails, because the VCM never sees the shaft turn. `vtrux_models.genset.GenSet` has the
+VCM, the inverter and the engine wired together (`../MODELS.md`, "The generator set").
 
 ## What it models
 
 - `0x051` every 10 ms on a fixed grid, with its rolling counter in B5.
 - The start request, its retry and its give-up (next section).
+- The torque while the engine runs, at idle and under load ("The speed loop").
+- An engine that stalls ("A stall").
 - `0x644` with each `0x051`: B6 is `0x90` from the request until the engine
   has caught, or until B0 goes back to `0x08` after a failed start. Otherwise
   it is `0xF0`.
@@ -94,7 +102,8 @@ fails, because the VCM never sees the shaft turn.
 | `held`, after a failed start | 0 | 100 | `0x0B` | after T more |
 | `back` | -200 | 0 | `0x08` | after 0.03 s |
 | `idle` | 0 | 0 | `0x08` | 5.01 s after B0 went to `0x08`: the next request |
-| `run`, after a catch | 0, then down to -275 | 1000 | `0x0B` | at `stop_at` |
+| `run`, after a catch | 0, then down to the speed loop's | 1000, or the load's | `0x0B` | at `stop_at`, or under 200 rpm: stalled |
+| `stalled` | 0 | 100 | `0x0B` | after T; then `back` |
 | `stop` | -240 | 100 | `0x0B` | after 0.50 s |
 
 - **T** is the request's length when nothing turns: `s1` + `d1` + 1.5 s, 2.25
@@ -105,12 +114,52 @@ fails, because the VCM never sees the shaft turn.
   do not name. `peak` picks the row (`LEVELS`), and the model interpolates.
 - **The give-up:** a start that fails is counted as B0 goes to `0x08`. At 101
   the VCM asks no more. A start that catches does not lower the count. A
-  running engine that a fault stops is counted too ("The fault flag").
-- **After a catch** the torque stays 0 for 0.10 s, falls by 970 counts a second
-  to -275 and stays there. From 5 s after the catch it is `load`.
+  running engine that a fault stops is counted too ("The fault flag"), and so is one
+  that stalls ("A stall").
+- **After a catch** the torque stays 0 for 0.10 s, and falls by 970 counts a second
+  until it meets the speed loop's. From 5 s after the catch a load counts.
 - A speed reference comes one frame after its stage, as on the truck.
 - The references are in rpm: the raw value less `0x7FFF` (C7). The torque in the
   same frame has its zero at `0x8000`.
+
+## The speed loop
+
+`speed_loop.py`. While the engine runs, the VCM's torque command follows from the
+shaft's speed, the speed reference and the throttle reading. All three are inputs of the
+loop. What sets the reference and the throttle on the truck is the power that is asked
+for, and that is not modeled: a harness gives both, as `load_ref_rpm` and
+`load_throttle_pct`.
+
+**At idle** (reference 1000 and a reading of 0 to 6 counts, 2.4 %) the command is a fixed line
+by speed. It has no lag, and it does not hold the engine at 1000 rpm.
+
+| Speed, rpm | 500 and under | 600 | 680 | 750 | 1000 | above 1000 |
+|---|---|---|---|---|---|---|
+| Command, Nm | -25.0 | -28.3 | -33.4 | -34.0 | -35.3 | 5.24 lower for each 1000 rpm |
+
+**Under load** the command has four parts:
+1. minus the torque that the loop expects of the engine at this throttle reading
+   (`FF_NM`), 0.15 s late and with a lag of 0.21 s;
+2. minus 0.0111 Nm for each rpm that the speed is over the reference;
+3. minus the integral of that error, 0.022 Nm for each rpm and second;
+4. two limits: one by the throttle reading (`MOST_NM`), from -43 Nm at 6 counts to -350
+   at 152 and more, and one by speed (`SLOW_NM`), from -25 Nm at 500 rpm to -350 at 1400.
+   The command also does not get weaker than `LEAST_NM` while the engine is slow. The
+   integral rests while one of them holds.
+
+The limits by throttle were seen as flat levels in the overheat test. The rest was tuned on
+half of the sessions. The parts describe the command; that the VCM's code has the same
+parts is a hypothesis.
+
+## A stall
+
+Below 200 rpm the VCM takes a running engine for stalled. It then does what it does after a
+start that failed: reference 100, B0 still `0x0B`, `0x644` at `0x90`, and after T B0 `0x08`,
+one more on the count, and a new request 5.01 s later.
+
+- **The limit:** in 29 stalls of the pinned logs the VCM acted at the first speed under 200 rpm.
+  In 8 dips to 215 to 259 rpm it did not, and the engine came back by itself.
+- `0x5A0` B1 and B2 read 2 and 4, as after a fault.
 
 ## The count of failed starts
 
@@ -128,6 +177,7 @@ spec uses B5 in these places:
 | `d2` | `0x06` | 0 | 2 | the count |
 | `held` | `0x02` | 1 | 4 | the count, not yet up |
 | `run` | `0x06` | 0 | 3; 5 from 5 s after the catch | the count |
+| `stalled` | `0x02` | 2 | 4 | the count; it goes up by 1 as `back` begins |
 | `stop` | `0x00` | 0 | 4 | the count |
 | `cut`, `dropped` | `0x02` | 2 | 4 | the count; it goes up by 1 as `dropped` ends |
 | `idle` after `stop_at` | `0x00` | 0 | 0 | the count |
@@ -183,21 +233,23 @@ C9 checks the stop. The other rows are not a committed check. (`fault_617.py`,
 | `start_at` | 12.0 s | when the first request starts |
 | `stop_at` | None | from then on the VCM asks no more, and stops an engine that runs. None: never |
 | `peak` | 1736 | the peak, 1600 to 1842 counts; it sets the other levels. Another value is refused |
-| `load` | (-1200, 1500) | torque and speed reference from 5 s after a catch |
 | `failed_starts` | 0 | the count at the start, to test near the give-up |
 | `fault_at` | None | from then on `0x617` B7 reads `0xCA`, and the VCM drops a running engine and starts none. None: never |
 | `fault_until` | None | from then on B7 reads `0xC8` again. None: the fault stays. Refused without a `fault_at` before it |
 
-`gen_seconds` is gone. `stop_at` replaces it.
+`gen_seconds` is gone. `stop_at` replaces it. `load` is gone too: the inputs
+`load_throttle_pct` and `load_ref_rpm` replace it, and without them the engine idles.
 
 ## Known gaps
 
 | Gap | Direction of the error |
 |---|---|
-| `load` is a chosen figure. On the truck the load follows the power that is asked for. | The generator's load says nothing about the truck's from 5 s after a catch. |
+| The load is an input. On the truck the VCM moves the throttle and the reference with the power that is asked for and with what the engine does. | A run under load drifts off when the engine is not where the truck's was: the throttle does not answer it. Idle and pushes at idle are not touched by this. |
+| Under load 76 % of the commands lie within 15 Nm of the truck's, and 93 % within 30 (G2). Far under the reference, as a load comes on, it is worse: 42 % within 15 Nm at 250 rpm and more under it. | Either way. Give a load as the truck does: the throttle comes up over 1 to 2 s, with the speed. |
+| A load counts from 5 s after a catch. On the truck the reference left 1000 from 2.2 s after it. | The first load can be up to 3 s late. |
+| In a stall the torque goes to 0 at once. On the truck it takes 0.03 to 0.4 s, and stays near -240 counts for part of that in some stalls. | A stalling engine is braked a little less than the truck's. |
 | The levels do not drift during a run. The truck's peak rose from 1739 to 1759 in 101 blocked starts. | A long run of starts keeps one spacing. |
 | In one failed start the truck's peak dropped to 1581 counts and climbed back to 1608. The model's peak is constant. | The peak is up to 27 counts too high there. |
-| An engine that stalls after a catch is not noticed. The truck starts it again, and counts it as a failed start. | A test sees a generator loaded at standstill. |
 | In 6 requests of the archive `s1` was longer than its level says, by up to 0.3 s. What makes it longer is not known. | The model's retry spacing is a little too regular. |
 | `stop_at` during a request lets that request end first. What the truck does then was not measured. The `stop` stage rests on three stops, and on one of them the truck skipped it. | The stop's shape is approximate. |
 | `0x5A0` B0 bit 1 is always 1 before `stop_at`. On the truck it is 0 in some sessions, in the requests of 2026-09-06 too. B3 and B4 do not change; on the truck a `0x03` moves between them at times. | A product that reads these bytes sees one case only. |
@@ -237,7 +289,35 @@ and the lowest that did, over the free requests of the archive: 198 and 201,
 The rules for `0x617` rest on the 2026-09-06 runs with the inverter's fuse out:
 B7 stayed at `0xC8` in all 176 frames.
 
+**The speed loop and the stall** rest on `loop_pins.json`: 269 logs, and the old smog
+script by its sha256.
+- **The halves:** the sessions take turns in order of time. The loop was tuned on 30 s stretches
+  of the fit half, and G2 is judged on the check half. These are not the halves of
+  `../engine/pins.json`.
+- **The idle line** is the median of every session but the smog pass, the check half too. So
+  G1 is not independent.
+- **The limits by throttle and by speed** were read from every session but the smog pass.
+- The scripts and outputs are in reverse-it, in
+  `projects/vtrux/notes/artifacts/engine-model/`: `vcm_loop_*.py`, `speed_loop_draft.py`,
+  `under_reference.py` and `stall_frames.py`.
+
 ## Checks against real data
+
+### G1, G2 and G4: the speed loop and the stall
+
+`../fidelity/genset_check.py`, at commit `e7d8e053`, 2026-12-28 (run file
+`genset.txt` in reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`).
+Its can-fail caught 16 of 16. G3, G5 and G6 run the VCM with the
+inverter and the engine: `../engine/engine.md`, "The generator set".
+
+| Check | Limit | Result |
+|---|---|---|
+| **G1** the idle command, medians in bins of 50 rpm from 700 to 2750 | 1 Nm (user, Q136) | at most 0.10 Nm, 34 of 41 bins with data |
+| **G2** the command under load, open loop over 30 s, check half | proposed: 70 % within 15 Nm, 90 % within 30 | 76.4 %, 93.0 % of 2.0 h |
+| **G2** the same while the throttle moves by 15 counts or more in 1 s | proposed: 75 % within 30 Nm | 82.7 % of 586 s |
+| **G4** 29 stalls: reference 100, `0x644`, B0, the next request, the count | proposed: 0.05 s, the same count | within 0.03 s, the same count |
+
+### C3: the request
 
 **C3** of `../fidelity/gene_check.py`, at commit `582ac49e`, 2026-12-28. It gives
 the model the truck's own `0x054`, one start request at a time, and compares
@@ -336,10 +416,11 @@ B0 left `0x0B`. `load` is the truck's level there. Times are from B0.
 - No spec says yet how close the model must be, so C9 has no verdict on the times.
 - The can-fail caught 13 of 13.
 
-The tests, `../fidelity/test_gene.py`, run the VCM and `Gene` in closed loop:
+The tests, `../fidelity/test_gene.py`, run the VCM, `Gene` and `Engine` in closed loop:
 the engine starts at the crank stage, a blocked start is tried again after 9.59
-s, the give-up, the count and the fault flag. 24 pass, and the can-fail caught
-37 of 37.
+s, the give-up, the count, the fault flag, a stall and a load. At `e7d8e053`, 32 pass,
+and the can-fail caught 50 of 50. C3, C7, C8 and C9 ran there too, and every figure is the
+pinned one.
 
 ## The move into shared/models/
 
