@@ -108,6 +108,25 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `b4e23758`, 2026-12-29, on madhouse-debian:** the BMS sends `0x410`, `0x411`,
+`0x430` and `0x440` every 50 ms, as on the truck (`../bms/bms.md`). Every check of
+`run_checks.py` ran, 32 of 32, and each exits 0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_b4e23758/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-bms-periods` (BP), new | **PASS**, 5 bands | `fid-bms-periods.txt` |
+| `mutations.py` | **PASS.** 124 of 124 changes fail their check, 5 of them to BP. The unchanged models pass | `fid-mutations.txt` |
+| `test_events.py`, with its can-fail | **PASS.** 15 tests; 36 of 36 mutants are caught | `events-tests-can-fail.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 43 tests; 132 of 132 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `fid-records` | **PASS.** The BMS has 5 extracts now: 0 figures differ | `fid-records.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 18 extracts: each its pin | `fid-fit-captures.txt` |
+
+- The times that B2a, B2b, HV and WK read from the BMS's frames moved by up to 0.05 s,
+  each inside its band (`../bms/bms.md`, "Checks against real data").
+- Every figure of the other checks is that of `495b59a9`, but for the number of pages that
+  EC compared: 563, not 564.
 **Commit `495b59a9`, 2026-12-28, on madhouse-debian:** the VCM's log figures and the
 load steps go by the bus. The VCM has no inputs `spread_mv` and `vmin` any more, and
 the loads have no `chg_max` (`../vcm/vcm.md`, `../loads/loads.md`). Every check of
