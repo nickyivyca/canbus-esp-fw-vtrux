@@ -150,9 +150,13 @@ whose non-blocking drain plus `vTaskDelay(1 ms)` would inject up to 1 ms of
 latency: most of the guard band the inhibitor has to fit inside. `can_rx_task`
 stands down while `gen_inhibit_owns_bus()` says so (the shared stock code's
 `owns_bus()`, section 3.3) rather than racing for frames.
-It shares priority 18 with lwIP's TCP/IP task (`LWIP_TCPIP_TASK_PRIO`) on the
-single core, so the two take turns when both are ready. That is left as is;
-the cost is that HTTP can stall while the worker is busy.
+On the WiCAN OBD it shares priority 18 with lwIP's TCP/IP task
+(`LWIP_TCPIP_TASK_PRIO`) on the single core, so the two take turns when both
+are ready. That is left as is; the cost is that HTTP can stall while the
+worker is busy. On the WiCAN Pro the worker runs on the CAN core, and the
+network runs on the other core (`shared/boards` B12). So network work takes
+none of the worker's CPU time there. A flash write still stops both cores
+(5.1 item 3) (*the Pro added 2026-12-29, user, Q165*).
 
 | Mode | Value | Behaviour |
 |---|---|---|
@@ -1276,6 +1280,9 @@ trip it, even when the device is not live).
   trip 6. If one interrupt carries both the first frame and an error, that
   error is not before the first frame, so it is recorded (*added
   2026-12-11, user, Q66*).
+- **The interrupt that counts error events and the worker that reads the
+  count exclude each other,** on one core and on two (*added 2026-12-29,
+  user, Q165*).
 - **Only a key-on (7.1) clears the error history.** Arming, an explicit
   re-arm and going live do not. The error rate is a property of the bus, and
   a history cleared on re-arm would let repeated re-arms hide a real rate. A
@@ -1939,11 +1946,17 @@ refused under section 3.2 since boot. On the status page only.
 **A status reading is one snapshot.** The status
 page is built by the web server task while the CAN worker updates the
 counters at a higher priority. Every counter on the page must come from a
-single consistent copy. The copy is taken in one short critical section
-against the worker, and the page is built from that copy, never from the
-live counters. The critical section must stay short enough not to move
-any 5.2 timing bound. "One snapshot" covers every value the page shows,
-not only the scheduler's.
+single consistent copy. The CAN worker makes the copy itself, between two
+frames, when the page asks for it (`shared/state_copy`). The page is built
+from that copy, never from the live counters. The worker never waits for the
+page. A copy must take at most 50 us when nothing interrupts it. The page
+shows the time of the last one and the longest one. "One snapshot" covers
+every value the page shows, not only the scheduler's.
+
+If the worker does not answer within 1 s, or a late copy is still being
+written, the page still answers. It says `worker_answered` false, and it
+leaves out every value that would come from the copy. (*The worker's copy:
+2026-12-29, user, Q165; it was a critical section against the worker.*)
 
 ## 12. Bench requirements
 
@@ -2382,7 +2395,8 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | **a stand-down with an answer pending** (added 2026-10-16, user): an answer queued or still in the controller when a section 6 release or a section 7 trip lands is counted as `standdown`, never as a skip; skips unchanged; diag pages on cadence afterwards (section 10); the balance identity holds. The latch is phase-locked on a `0x051` so the answer is pending. Fails on `c65c45e` | host (sched + shim) + bench (`liveflag-mmode-hold`) | 5.2 items 5 and 6, 10, 11 |
 | **the worker makes every mode change** (added 2026-10-16, user): a second thread issues mode changes against a live replay, and every arm's balance holds; on the bench, repeated 3->3 and 3->4->3 changes on a live bus, each reply correct, the balance and the diag cadence held; a request not taken within 1 s of the setter's call is refused and never applied, and one already taken is finished and reported; a re-arm while an old-arm withdrawal is still running counts it as `standdown` in the new arm; no task but the worker writes the mode (added 2026-10-16, user) | host (second thread + sched) + bench | 3, 5.2 item 6, 8 |
 | **the worker state machine** (added 2026-10-16, user): every row of the 8.1 table, each from its own starting state, including the refusals (rows 2, 8, 12); an OTA while armed is refused by the worker with nothing touched; an OTA that fails returns the worker to IDLE and a later arm works; a teardown by another caller while armed (the backstop) leaves the worker OFF, reported and counted, and one while IDLE or by the OTA handler counts nothing; an auto-arm build installs at 500 kbit/s in normal mode, whatever the stored `can_datarate` and `can_mode` say (changed 2026-12-08, user, Q39); no disabled caller (3.2) can change bus state in any mode | host (shim, a second thread) + bench (OTA while armed and while OFF; a failed upload) + build check (3.2 callers) | 3, 3.2, 8.1, 9.3 |
-| **a status reading is one snapshot**: the page is built from a copy taken in one critical section against the worker, never from the live counters | E1 (the page is built during worker activity and every reading balances) | section 11 |
+| **a status reading is one snapshot** (changed 2026-12-29, user, Q165): the page is built from a copy that the worker makes between two frames, never from the live counters. With a worker that does not answer, the page answers within 1.5 s with `worker_answered` false, and a late copy does not show on the next page | E1 (the page is built during worker activity and every reading balances) + host (the reader and the worker on two threads) | section 11 |
+| **the network does not delay the worker** (added 2026-12-29, user, Q165): full replay in INHIBIT, with web traffic to the page all the time. The witness sees every `0x051` answered, and no late answer. The run records the longest `decide` time and the receive backlog, in a two-core image and in a one-core image of the same commit | bench, WiCAN Pro | 3; `shared/boards` B12 |
 | **every case whose stimulus comes from a capture is pinned to it** (user, 2026-10-02; widened 2026-10-03 from "every golden"): each golden records a checksum of the scenario it was made from, and a case with no golden (a replay-driven shim case) records it against the case. The suite FAILS when a regenerated stimulus does not match, and when a golden has no scenario. Comment lines are checked separately and only give a notice. Replay scenarios are rebuilt from captures through the project parser and are not in git. On 2026-09-27 a parser fix changed six of them silently, and the goldens stopped reproducing from the repo while a stale local copy kept passing | host (`run_tests.py`, E1) | 12.3 item 2 |
 | **every emulation case declares its transmit-timing configuration** (user, 2026-10-03): the contention flag, air-time overrides and stall settings are reported with the case. A claim about contention can then be read beside the setting that produced it, and a load-dependent case cannot pass unnoticed because a setting was left at its default | host (E1 + sched) | 5.2 item 10 |
 | a TX_LATE abort updates the counter check and `rx_gap` for the frame that triggered it: `ctr_bad` stays 0 and `rx_gap` records no doubled gap when no `0x051` was missed | host (golden) | 11, 7 trip 7 |
@@ -2414,6 +2428,11 @@ match error frames on the bus:
   measurement build. That delays trip 6 by one error frame.
 - Why the controller sometimes raises several interrupts for one error
   frame is not shown (tracker B6 hypothesis).
+
+**The worker's own copy for the status page** (11) and **the exclusion of the
+error interrupt on two cores** (7, trip 6). The code takes the page's copy in
+a critical section, which works on one core only, and it refuses to build for
+two (*added 2026-12-29*).
 
 **Mode 3 is bench-only until the hardware test suite has been run against the
 build that will fly.** Transmitting a real `0x051` onto a live powertrain bus

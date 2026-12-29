@@ -117,6 +117,9 @@ missing.
 ### The worker's priority
 - **Basis:** left as is (user, 2026-10-10): on the bench INHIBIT dropped no
   frames under a WiFi flood, on entry into live traffic, or over 300 s.
+- **The WiCAN Pro's two cores:** user, 2026-12-29, Q156, Q161 and Q165. The
+  reasons are in `shared/boards/VALIDATION.md` B12. How much the worker's delay
+  falls is not measured yet (12.4, "the network does not delay the worker").
 - **Status:** validated.
 
 ### The mode table and RESPOND
@@ -1700,6 +1703,15 @@ was read as a logger on the truck dropping frames).
 - **One snapshot:** added 2026-09-29 (user). Until then nothing stopped a
   reading from mixing values from before and after one update, which can
   unbalance 5.2 item 6's check on its own.
+- **The worker makes the copy** (user, 2026-12-29, Q165): the critical section
+  before it stopped the worker only on one core, and the WiCAN Pro runs the
+  network on its other core (`shared/boards` B12, `shared/state_copy`).
+  - *50 us:* the most common copy times (`snapshot_us`) in the bench's page
+    records of the WiCAN OBD are 13 to 22 us. The longest ones (20 to 401 us)
+    include an interrupt or a task between the copy and the clock reading, so
+    the limit is for a copy that nothing interrupts. The shortest gap between
+    two `0x051` is 3.97 ms.
+  - *1 s:* the worker's longest receive wait is 200 ms.
 - **Status:** validated.
 
 ## 12. Bench requirements
