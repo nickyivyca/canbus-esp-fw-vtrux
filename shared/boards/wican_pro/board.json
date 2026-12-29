@@ -12,7 +12,14 @@
     {"setting": "the bootloader watchdog in user code", "option": "CONFIG_BOOTLOADER_WDT_DISABLE_IN_USER_CODE"},
     {"setting": "the task watchdog's panic", "option": "CONFIG_ESP_TASK_WDT_PANIC"},
     {"setting": "Bluetooth on or off", "option": "CONFIG_BT_ENABLED"},
-    {"setting": "PSRAM on or off", "option": "CONFIG_SPIRAM"}
+    {"setting": "PSRAM on or off", "option": "CONFIG_SPIRAM"},
+    {"setting": "one core or two", "option": "CONFIG_FREERTOS_UNICORE", "when": {"network": true}},
+    {"setting": "the Wi-Fi task on the network core", "option": "CONFIG_ESP_WIFI_TASK_PINNED_TO_CORE_0",
+     "value": true, "when": {"network": true, "CONFIG_FREERTOS_UNICORE": "unset"}},
+    {"setting": "the TCP/IP task on the network core", "option": "CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0",
+     "value": true, "when": {"network": true, "CONFIG_FREERTOS_UNICORE": "unset"}},
+    {"setting": "the FreeRTOS timer task on the network core", "option": "CONFIG_FREERTOS_TIMER_TASK_AFFINITY_CPU0",
+     "value": true, "when": {"network": true, "CONFIG_FREERTOS_UNICORE": "unset"}}
   ],
   "hardware_name": "WiCAN Pro"
 }
