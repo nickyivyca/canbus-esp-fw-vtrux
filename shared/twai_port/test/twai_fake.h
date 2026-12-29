@@ -332,6 +332,22 @@ void     twai_fake_set_interrupts_off(bool off);
 int      twai_fake_isr_core(void);
 uint32_t twai_fake_isr_held(void);
 
+/*
+ * The calling task's core, for a port that installs only on the core the
+ * project names (twai_port T22). xTaskGetCoreID() (host/freertos/task.h) is
+ * the fake's, weak, so a build that defines its own keeps it: the core the
+ * task is pinned to, or tskNO_AFFINITY. twai_fake_set_core() pins the task to
+ * the core it names. twai_fake_set_unpinned(true) takes the pin away: the
+ * task still runs on that core, but could move, until twai_fake_set_core() or
+ * twai_fake_set_unpinned(false). On the C3 the call always gives 0, as
+ * ESP-IDF's does in an image with one core. Both are wiring: twai_fake_reset()
+ * keeps them. twai_fake_unpinned_installs() counts the driver's installs made
+ * by a task with no affinity on a chip with two cores: there the interrupt's
+ * core is luck, so a healthy run keeps it at zero.
+ */
+void     twai_fake_set_unpinned(bool unpinned);
+int      twai_fake_unpinned_installs(void);
+
 /* ----------------------------------------------------------- busy waits -- */
 
 /*

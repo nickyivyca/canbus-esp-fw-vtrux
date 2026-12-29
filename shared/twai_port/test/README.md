@@ -49,9 +49,9 @@ builds run under ASan and UBSan.
 | `host/` | minimal stand-ins for `esp_err.h`, `esp_rom_sys.h`, `esp_cpu.h`, `freertos/FreeRTOS.h`, `freertos/task.h`, `driver/gpio.h`, `esp_attr.h`, `esp_log.h` and `board.h`, for a build with none of its own. A project's own come first on its include path |
 | `cpp/twai_fake.h`, `cpp/twai_fake.cpp` | the interposer's C++ interface to the fake: `namespace twaifake`, `TwaiFake`, `fake()`, as its host_bridge tests call them, each member a call into the model. Its clock adapter is the interposer's `hostclock::micros()` |
 | `cpp/test_cpp_wrapper.cpp` | the interface's own tests, for the members that do more than pass their arguments on (`setBusOffAfterSent`); `cpp/README.md` |
-| `test_twai_fake.c` | the fake's own tests: 40 cases, each a driver or register behaviour from the source, or one of the assumptions the table names; `case_arb_loss` is `twai_fake_set_arb_loss()`, and `case_s3_tec` the two S3 knobs, `twai_fake_set_tec_model()` and `twai_fake_set_abort_hides_bus_error()` (2026-11-30). The last 8 are the register-level switch, the two cores and the held interrupt ("The register-level switch" and "Two cores" below); `case_esp_timer` is `esp_timer_get_time` ("Busy waits") |
+| `test_twai_fake.c` | the fake's own tests: 41 cases, each a driver or register behaviour from the source, or one of the assumptions the table names; `case_arb_loss` is `twai_fake_set_arb_loss()`, and `case_s3_tec` the two S3 knobs, `twai_fake_set_tec_model()` and `twai_fake_set_abort_hides_bus_error()` (2026-11-30). The last 8 are the register-level switch, the two cores and the held interrupt ("The register-level switch" and "Two cores" below); `case_esp_timer` is `esp_timer_get_time` ("Busy waits"); `case_task_core` is the calling task's core ("Two cores", 2026-12-29) |
 | `test_esp_timer_strong.c` | a build that links the fake and defines its own `esp_timer_get_time` keeps its own, as gen-inhibit's `gen_inhibit_shim` does: the fake's is weak (2026-11-27). Built by `all`, run by `run`, and built on every mutant by `mutate.py` |
-| `mutate.py` | 142 mutants of `twai_fake.c`, one behaviour each; the run passes only if the unmutated build passes and every mutant fails, in `test_twai_fake.c` or in `test_esp_timer_strong.c` (which must link and keep its own) |
+| `mutate.py` | 152 mutants of `twai_fake.c`, one behaviour each; the run passes only if the unmutated build passes and every mutant fails, in `test_twai_fake.c` or in `test_esp_timer_strong.c` (which must link and keep its own) |
 | `test_mutate.py` | `mutate.py`'s removal of its scratch folder, with the builds stood in for (no compiler): removed after a pass, a fail and an exception, read-only files and paths past 260 characters included; a folder it cannot remove printed with the reason; an existing `--out` refused and left as it was; with no `--out`, a new `<time>_<pid>` folder, which a killed run's folder does not stop. `--mutants` breaks these twelve ways, each of which it must fail by a check (three only fail on Windows) |
 | `test_port_on_fake.c`, `host_platform.c` | the real `twai_port.c`, compiled as shipped, on the fake, four builds: the C3's register file on the fake's C3; the S3's file as shipped and the unsupported file (`-DPORT_UNSUPPORTED_FILE`), each on the fake's S3; and the S3's file as the T19 measurement build compiles it (`TWAI_PORT_S3_PROBE`), on the fake's S3. The S3's file is supported in every build once T19 passes on the S3 (the implementor's `shared/twai_port/s3-supported`, 2026-12-01). 15 cases from T2 to T9 and T14 in each, one process per case: T14's is the switch taken by the S3's file in both its builds, and refused on the C3 and by the unsupported file. On the C3 and both S3 builds, the T12 cases below; on the C3 one more, the stop stalls and resets no core; on both S3 builds two more, on two cores: the driver installed from the other core, a task there sending, interrupts off on the stop's core, and the stop stalls the other core with no reset first (user, 2026-12-01), before any of T12's steps, never starts it again, and cuts no frame; and a core already stalled (a panic) is left as it is, not stalled again and not reset. With the unsupported file, T12 is not supported. The T12 cases, the restart stop, 11 of them: an idle bus (reset mode at once, the report filled, nothing logged, and nothing takes it out of reset mode until the next install), a frame on the wire and one being received let finish, polled every 2 us, a reception and a transmission outlasting 1 ms (the wait runs out at 1 ms, reset mode anyway, the frame cut), a frame awaiting arbitration aborted, the clock off and the reset held (touches nothing, the report 0 but those bits), the driver running with the port never set up, bus-off (already in reset mode), and a NULL report; and, where T12 is not supported, 1 in their place (not supported, touching nothing). `host_platform.c` is the board, tick and log calls the port makes |
 | `t12_standin.c` | the T12 cases' can-fail: the tester's own restart stop, written from T12 and the fake's register calls. Built with `-DT12_STANDIN`, the T12 cases call it in place of the port's, on the C3's file and on the S3's measurement build (with `-DT12_STANDIN_TWO_CORES`). As written it passes them all; `T12_BROKEN` breaks one rule (9 ways on both: no wait, no bound, no reset on timeout, no abort, the clock or the reset ignored, 10 us steps, the status or the error counters not reported; on the C3, a core stalled, a core reset; on the S3, no stall, the stall after the steps, a core stalled again, the core started again, the other core reset before or after the stall (T12 resets no core, user 2026-12-01), its own core reset, a core stalled already reset), and `t12-standins` passes only if each is caught by a check (exit 1 with a FAIL line), never by a sanitizer |
@@ -98,6 +98,8 @@ builds run under ASan and UBSan.
 - **The cores:** `esp_cpu_stall()`, `esp_cpu_unstall()`,
   `esp_cpu_get_core_id()` and `esp_rom_software_reset_cpu()` are the fake's
   too, so a project's host build must not define its own ("Two cores").
+  `xTaskGetCoreID()` is the fake's as well, but weak, so a build may keep
+  its own.
 - **The peripheral (T12):** install turns the TWAI's clock on and leaves
   the controller in reset mode until start, as ESP-IDF does; uninstall
   turns the clock off. `twai_fake_set_periph()` sets the clock and reset
@@ -250,6 +252,18 @@ flag stays set, no alert is raised, and `twai_fake_isr_held()` counts the
 events held. So a stop that leaves the other core running, with the
 interrupt there, sees the next frame loaded after each one ends, and the
 reset cuts one; a stop that stalls it first sees nothing more loaded.
+
+**The calling task's core** (T22, 2026-12-29). `xTaskGetCoreID()` is the
+fake's: the core that the calling task is pinned to, or `tskNO_AFFINITY`
+(`host/freertos/task.h`). It is weak, so a build with its own keeps it.
+`twai_fake_set_core()` pins the task to the core it names.
+`twai_fake_set_unpinned(true)` takes the pin away: the task still runs on
+that core, but has no affinity. On the C3 the call always gives 0, as
+ESP-IDF v5.4.2's does in an image with one core.
+`twai_fake_unpinned_installs()` counts the installs made by a task with no
+affinity on the S3. A healthy run keeps it at zero.
+`host/freertos/FreeRTOS.h` gives an image one core (`portNUM_PROCESSORS` 1),
+unless the build gives `-DportNUM_PROCESSORS=2`.
 
 ## What it rests on
 
