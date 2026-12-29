@@ -7,7 +7,8 @@ the extractor ran on the real captures, and judge the figures against bands
 from the pinned references (each model's reference.json, checked against its
 pin first). FH, CP and CD run the charger, the loads and the BMS alone, and judge
 them against the truck's figures in the pinned records.json files (records.py).
-HV feeds the modelled truck a charger's status pages by hand, and judges it
+ER, EC, DP and CE run the closed loop again, and PK the pack alone; both are in
+check_events.py and judged against the same files. HV feeds the modelled truck a charger's status pages by hand, and judges it
 against the same files.
 
     python3.13 -B check.py B1      # fid-startup-transient
@@ -21,6 +22,11 @@ against the same files.
     python3.13 -B check.py WK      # fid-wake-line
     python3.13 -B check.py PG      # fid-vcm-pages
     python3.13 -B check.py CD      # fid-charge-done
+    python3.13 -B check.py ER      # fid-vcm-reaction
+    python3.13 -B check.py EC      # fid-evap-ceiling
+    python3.13 -B check.py DP      # fid-charger-dips
+    python3.13 -B check.py CE      # fid-charger-endings
+    python3.13 -B check.py PK      # fid-weakest-cell
 
     python3.13 -B check.py B1 --models none   # no model
 
@@ -38,7 +44,7 @@ reviewer's call, 2026-12-08).
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).
 
-THE B2a, B2b, B3, AC, CP, HV, WK AND PG BANDS ARE PROVISIONAL (the charge-interposer
+THE B2a, B2b, B3, AC, CP, HV, WK, PG, CD, ER, EC, DP, CE AND PK BANDS ARE PROVISIONAL (the charge-interposer
 reviewer, 2026-12-08: step (2) may use provisional bands). B1's are spec
 3's (S:339-349, written after the user's Q4 ruling, 2026-12-08), and FH's
 are spec 9's (P3a; user, 2026-10-10). Each
@@ -113,6 +119,30 @@ band line says where it comes from:
       the hold; the STAND_BY's time from the drop, +/- FRAME_S. A flow drop
       out of the hold with the plug in is not judged: in the one capture of it
       the STAND_BY waited for the plug to come out.
+  ER  the VCM's reaction when the charger leaves state 12, by shutdownSource: the
+      flow drop after a handle pull (11, the plug out) and after an internal
+      fault (3), in the captures' min..max +/- FRAME_S; and none after the dips
+      with source 0 and 1. HV judges source 4. No capture shows a flow drop as a
+      reaction to source 14, or to 11 with the plug in, so neither is judged.
+  EC  the evap ceiling: with the evap flag at 1, Low Power after the BMS's fine
+      SoC (0x411) reaches 80 %, in the captures' min..max +/- FRAME_S; with it at
+      0, none. The VCM's page 09 is the whole part of that fine SoC. 0x649: its
+      period, and a flag that stays as it is.
+  DP  the charger's two dips out of state 12 that do not end a charge: at the start
+      (source 0), and at each change between CHARGER and Low Power (source 1):
+      when each comes and how long it lasts, by the charger's page, in the
+      captures' min..max +/- PAGE_JITTER_S, and after a command +/- FRAME_S. One
+      start's dip of 2.4 s is left out.
+  CE  the charger's endings, by its page: at a pull both connected flags go with
+      source 11, and it leaves state 15 in the captures' time; an internal fault
+      keeps source 3 and the flow bit until source 14, which comes in the
+      captures' time after the STAND_BY. Then the pilot timer: its first 0 after
+      the STAND_BY, with the plug out and in; from 0, in steps of a minute. One
+      timer's 0 of 15.7 s is left out: the plug's flags went on and off there.
+  PK  the charge that takes the weakest cell from 3.48 to 3.58 V, in three steps,
+      with the truck's own current of two long holds, from the end of the taper:
+      in the holds' min..max, +/- half a count of bcm_ibat over the step. The
+      leader's voltage and the balancing are not judged: see pack.md.
 B4, the charger's retry after an internal fault, has no check: every retry
 in the captures is from the old charger, replaced 2026-05-03 (the user's Q3
 ruling, 2026-12-08). The reference keeps its figures as recorded data.
@@ -183,6 +213,12 @@ RULES = {k: True for k in (
     "pg_standby",
     "cd_rises", "cd_lead", "cd_none", "cd_stays", "cd_boot", "cd_open",
     "cd_low_power", "cd_bus",
+    "er_pull", "er_fault", "er_stays",
+    "ec_cutoff", "ec_flag_0", "ec_fine", "ec_period", "ec_flag",
+    "dp_start", "dp_start_s", "dp_change", "dp_change_s", "dp_source",
+    "ce_flags", "ce_off", "ce_off_state", "ce_flow", "ce_14", "ce_last",
+    "ce_timer_0", "ce_minute",
+    "pk_knee",
 )}
 RULED = ("b1_", "fh_")    # bands the spec states; the others are provisional
 
@@ -1032,7 +1068,10 @@ def scenario(beh, models=None):
     """Run behaviour beh's scenario with the given spec 12 "9.1" models on
     (default: all of them, the whole modelled truck) -> (measured rows,
     what the run did)."""
-    if beh in ("FH", "CP", "HV", "CD"):
+    from vtrux_models.fidelity import check_events as CE
+    if beh in ("ER", "EC", "DP", "CE"):
+        return getattr(CE, "scenario_" + beh.lower())()
+    if beh in ("FH", "CP", "HV", "CD", "PK"):
         from vtrux_models.fidelity import records
         ref, probs = records.load()
         if probs:
@@ -1040,7 +1079,8 @@ def scenario(beh, models=None):
         return {"FH": lambda: scenario_fh(ref["FH"]["holds"]),
                 "CP": lambda: scenario_cp(ref["CP"]["tops"]),
                 "HV": lambda: scenario_hv(ref["HV"]["endings_s"]),
-                "CD": lambda: scenario_cd(ref["CD"]["runs"])}[beh]()
+                "CD": lambda: scenario_cd(ref["CD"]["runs"]),
+                "PK": lambda: CE.scenario_pk(ref["PK"]["holds"])}[beh]()
     if beh == "WK":
         return scenario_wk()
     from vtrux_models.fidelity import loop as L
@@ -1093,17 +1133,31 @@ def scenario(beh, models=None):
     return rows, what
 
 
+def _event_judge(name):
+    """check_events.py's judge. It reads this module, so it is not imported before
+    it is asked for."""
+    def f(rows, ref):
+        from vtrux_models.fidelity import check_events
+        return getattr(check_events, name)(rows, ref)
+    return f
+
+
+EVENT_CHECKS = ("ER", "EC", "DP", "CE", "PK")
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
           "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp,
-          "HV": judge_hv, "WK": judge_wk, "PG": judge_pg, "CD": judge_cd}
+          "HV": judge_hv, "WK": judge_wk, "PG": judge_pg, "CD": judge_cd,
+          **{b: _event_judge("judge_" + b.lower()) for b in EVENT_CHECKS}}
 NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "B2b": "fid-bms-reset", "B3": "fid-hold-dither",
          "AC": "fid-above-ceiling-start", "FH": "fid-full-charge-holds",
          "CP": "fid-charge-permission", "HV": "fid-hvil-timing",
          "WK": "fid-wake-line", "PG": "fid-vcm-pages",
-         "CD": "fid-charge-done"}
+         "CD": "fid-charge-done", "ER": "fid-vcm-reaction",
+         "EC": "fid-evap-ceiling", "DP": "fid-charger-dips",
+         "CE": "fid-charger-endings", "PK": "fid-weakest-cell"}
 SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6", "WK": "spec 6, 7",
-        "PG": "spec 7", "CD": "spec 7"}    # the rest: spec 12 9.1
+        "PG": "spec 7", "CD": "spec 7", "ER": "spec 9", "EC": "spec 9", "DP": "spec 9",
+        "CE": "spec 9", "PK": "spec 9"}    # the rest: spec 12 9.1
 KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}
 
 
@@ -1159,7 +1213,7 @@ def main(argv):
     if probs:
         print("REFUSED -- %s" % "; ".join(probs))
         return 2
-    if models is not None and beh in ("FH", "CP", "HV", "WK", "CD"):
+    if models is not None and beh in ("FH", "CP", "HV", "WK", "CD") + EVENT_CHECKS:
         print("usage: %s has no --models" % beh)
         return 2
     rows, what = scenario(beh, models)

@@ -8,8 +8,11 @@ closes a session out.
 
 ## What it models
 
-- `0x410`, `0x420`, `0x430` and `0x440` every 100 ms, from the moment the
+- `0x410`, `0x411`, `0x420`, `0x430` and `0x440` every 100 ms, from the moment the
   model is made, while its charge wake gives it power. That moment is its wake.
+- **The SoC, twice.** `bcm_soc` in `0x410` has steps of 0.5 %, rounded to the
+  nearest. `0x411` has the same SoC in steps of 0.01 %, and the VCM goes by it
+  (`../vcm/vcm.md`, "The cutoff").
 - **The charge-current permission** (`bcm_chg_max`). It follows the reported
   SoC: 30 A per % below 98.2 %, then 6 A per %, then 0 A at 100 %. The
   highest value is 300 A.
@@ -163,14 +166,13 @@ difference.
 | The hold-up is always 0.4 s. After a stop with the plug in, the truck's last frame came 0.10 to 0.20 s after the line fell, and after a pull's last fall 0.15 to 0.91 s. | The last frame is up to 0.3 s late, or 0.5 s early. |
 | `chg_max` is an output that no wire carries. The loads' load steps start from it. | None on the bus. It goes with the harness's log readers (reviewer, 2026-12-28). |
 | A stop with source 11 and the plug still in opens HVIL as a handle pull does. The one clean capture of such a stop (`chargingafterturning`) ended 84 s later with source 3, and HVIL opened 0.87 s after the flow drop. | HVIL may open too early there. |
-| `0x410` and `0x440` go out every 100 ms. On the truck they come every 50 ms. | A change on them shows up to 50 ms later than on the truck. |
+| `0x410`, `0x411`, `0x430` and `0x440` go out every 100 ms. On the truck they come every 50 ms. | A change on them shows up to 50 ms later than on the truck. |
 | `0x440` `bcm_mainc_stat` reads 11 with the contactors closed. While charging, the truck reads 12. | A product that accepts only 12 would refuse the model. |
 | There is no precharge. The contactors are closed from the wake. | The model is ready sooner than the truck. |
 | By default every handle pull is a slow one, and the BMS starts again after it. On the truck 8 of 13 were (`../charger/charger.md`, "The default is a slow pull"). | A harness that wants a BMS that stays silent makes a quick pull: `unplug(t, PILOT_LOST_QUICK_S)` (`../charger/charger.md`). |
 | The permission falls 30 A per % on its ramp. On the parts truck it fell 26.8 A per %, and in the three other charges 30.0 to 30.1. | For the parts truck, up to 14.7 A too high, at 93.7 % SoC where it read 173.75 A. The charger's limit is far below that, so the current does not change. |
 | The first SoC is always 10 % low. The captures show 4.0 to 20.5 %. | Inside the measured range. |
 | `bcm_cell_overvolt` is set above 3.75 V and `bcm_cell_undervolt` below 2.0 V. The truck has never set the first (spec 7). | The real thresholds are not known. |
-| `0x411` is not sent. | A product that reads it sees nothing. |
 | `bcm_dis_max`, `bcm_gfd` and `bcm_lvbat` are constants. `bcm_cell_tmin` is always 2 degC under `bcm_cell_tmax`. | The truck's changes are not shown. |
 
 ## Data it was fitted on
@@ -180,7 +182,7 @@ difference.
 | B2a | `partstruck`, `evap80`, `chargeagain3`, `chargingafterturning`: 4 wakes | `pins.json`, `reference.json` |
 | B2b, Ready and the ramp | `partstruck`, `charge_M0_T59`: 2 resets. `evap80`: a flow drop where the BMS stopped sending after 0.5 s | `pins.json`, `reference.json` |
 | The permission | `charge_M0`, `full-charge-then-fail`, `vtrux_20260503_192242`, `vtrux_partstruck_charge`: the four charges that reach 100 % SoC | `partstruck_top_of_charge_p2.txt`; residuals by `interposer-firmware/bms_soc_chgmax_fit.py` |
-| Charge-done | the 36 sessions of the corpus with a charge: 8 rises of the flag | `interposer-firmware/chg_done_current.txt` |
+| Charge-done | 36 of the archived sessions, with 8 of the rises known so far | `interposer-firmware/chg_done_current.txt` |
 | B2b, the silence and the boot | the 13 handle pulls of the corpus | `interposer-firmware/bms_wake_records.json`; `bms_boot_frames.txt` |
 | The charge wake after the charger stops | the 26 endings with the plug left in | `interposer-firmware/bms_wake_chain.txt` |
 | HVIL by source, EPO, the contactors | the 40 endings of a charge in the corpus: 13 with source 11, 24 with 3, 2 with 4 and 1 with 14 | `interposer-review-2026-09-22/handle_pull_sequence.txt`; spec 6 |

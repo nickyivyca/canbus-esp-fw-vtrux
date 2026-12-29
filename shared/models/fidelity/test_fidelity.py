@@ -1065,7 +1065,7 @@ def test_report_exit():
 # ---- the closed loop (loop.py) ----------------------------------
 def test_loop():
     """The models in closed loop: the VCM's CHARGER/1 reaches the charger,
-    which goes to 12; its pilot frames come every 0.9 s and the BMS's 0x410
+    which goes to 12; its pilot frames come every 1.0 s and the BMS's 0x410
     every 0.1 s, but for its silence after the pull; a handle pull at 20 s reaches the VCM, which drops the flow
     bit 0.8-1.1 s later (spec 9's measured reaction to source 11 with the
     plug out). Can-fail: the loop's vcm_to_charger, charger_to_vcm."""
@@ -1079,7 +1079,7 @@ def test_loop():
     pt = s.times("pilot")
     # one 10 ms step either way: the loop sends on its 10 ms steps
     gaps = [b - a for a, b in zip(pt, pt[1:])]
-    assert pt and all(abs(g - 0.9) < 0.015 for g in gaps), sorted(set(gaps))
+    assert pt and all(abs(g - 1.0) < 0.015 for g in gaps), sorted(set(gaps))
     bt = s.times("bms_410")
     gaps = [b - a for a, b in zip(bt, bt[1:])]
     assert len([g for g in gaps if abs(g - 0.1) >= 0.015]) == 1, sorted(set(gaps))
@@ -1733,6 +1733,7 @@ def _rc(name):
 
 
 _CK_RULES = tuple(CK.RULES)
+EVENT_RULES = ("er", "ec", "dp", "ce", "pk")    # test_events.py has these
 
 
 def _ck(name):
@@ -1793,7 +1794,7 @@ MUTANTS = [
               "fh": test_judge_fh, "cp": test_judge_cp, "hv": test_judge_hv,
               "wk": test_judge_wk, "pg": test_judge_pg, "cd": test_judge_cd,
               "premise": test_judge_b1}[r.split("_")[0]])
-    for r in sorted(_CK_RULES)
+    for r in sorted(_CK_RULES) if r.split("_")[0] not in EVENT_RULES
 ] + [
     (_lp("vcm_to_charger"), test_loop),
     (_lp("charger_to_vcm"), test_loop),

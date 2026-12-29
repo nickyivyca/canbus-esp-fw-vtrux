@@ -41,6 +41,10 @@ from vtrux_models.interface import Cadence
 
 log = logging.getLogger("vtrux_models.vcm")
 
+# The VCM goes by the BMS's fine SoC, 0x411, not by bcm_soc, which is rounded to
+# 0.5 %: page 09 is its whole part in all but one of the captures' 1033735 pages,
+# and the cutoff follows it (charge_events_records.json).
+FINE_SOC = P.Dbc("vtrux-powertrain-experimental.dbc")
 ROTATION_PERIOD = 0.050          # 20 Hz aggregate -> each of 6 pages at 3.3 Hz
 # A new command with the flow bit on: page 00 in every slot, then page 03.00
 # once, and the rotation starts again at page 01. In the pinned captures
@@ -205,7 +209,7 @@ class ChargeControl(object):
                  dwells=None, hvil_early=False):
         self.clock = None                # begin() gives it the VCM's
         self.evap = False                # ... and the VCM's evap flag
-        # what the BMS's frames say; start_soc until the first 0x410
+        # what the BMS's frames say; start_soc until the first 0x411
         self.bms_soc = start_soc
         self.bms_chg_max = float("inf")
         self.hvil_early = hvil_early     # see HVIL_BEFORE_FLOW_DROP
@@ -282,10 +286,12 @@ class ChargeControl(object):
 
     def hear(self, frame):
         """The charger's status page (0x18FFD4C0 mux 0), which the VCM reacts
-        to (spec 5.3, 7), and the BMS's SoC, permission and EPO."""
-        if frame.arb_id == 0x410 and len(frame.data) >= 8:
+        to (spec 5.3, 7), and the BMS's fine SoC, permission and EPO."""
+        if frame.arb_id == 0x411 and len(frame.data) >= 8:
+            self.bms_soc = P.decode(FINE_SOC, 0x411, bytes(frame.data)).get(
+                "bms_soc_hires", self.bms_soc)
+        elif frame.arb_id == 0x410 and len(frame.data) >= 8:
             d = P.decode(P.EPRI, 0x410, bytes(frame.data))
-            self.bms_soc = d.get("bcm_soc", self.bms_soc)
             if d.get("bcm_epo"):
                 self.on_epo(frame.t)
         elif frame.arb_id == 0x420 and len(frame.data) >= 8:

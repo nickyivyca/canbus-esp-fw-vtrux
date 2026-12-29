@@ -59,6 +59,9 @@ and is not a signal.
 | Gap | Direction of the error |
 |---|---|
 | The balancing rule is a stand-in. The BMS's own rule is not known. The model bleeds the cells above `vmin` and reports every cell above the threshold. | In `charge_9pm` the truck did not balance at 99 % SoC with a 25 mV spread. The model does. |
+| **The leader climbs in a long hold.** Given the truck's own current from the end of the taper, the model's highest cell goes on to 3.62 V in `vtrux_partstruck_charge` and to 3.64 V in `vtrux_20260503_192242` before the weakest is full. The truck held it at 3.598 to 3.600 V for hours. | Too high, by 20 to 40 mV by then. |
+| **The balancing count** is every cell above 3.395 V. On the truck it fell as the spread closed, and read 0 once the cells were within 2 mV, at 3.597 to 3.600 V. | 116 in a settled hold, where the truck reads 0. |
+| **From 3.58 to 3.595 V** the weakest cell takes 0.035 Ah. On the truck it took 0.029 Ah in both holds. | The last minutes of balancing take 20 % longer. |
 | There is no relaxation: after a change of current, the voltage goes to its new value at once. | In a long hold the truck's pack voltage falls slowly. The model's does not. |
 | The knee was re-fitted from 3.48 V up. Below that, the hold data still held the charger's taper and was not used. | Not known below 3.48 V. |
 | The curve was fitted while charging. No discharge was compared. | Not known. |
@@ -75,6 +78,9 @@ and is not a signal.
 **Pins:** `fits.json` names these captures and the knee's extract, by sha256.
 Each capture's pin is in `../fidelity/fit_captures.json`. The check
 `fid-fit-captures` refuses a capture or an extract that is not its pin.
+`pins.json` pins the extract of the long holds,
+`interposer-firmware/hold_cells_records.json`, and `records.json`, its figures as the
+check below reads them.
 
 ## Checks against real data
 

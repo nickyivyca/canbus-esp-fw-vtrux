@@ -5,7 +5,7 @@ Moved from the charge-interposer's vehicle_sim.py and, for its charge-current
 permission, pack.py (charge-interposer/main 2571fc55, 2026-12-28). "Spec" in this
 file is the charge-interposer spec, and the artifacts it names are in reverse-it.
 
-It sends 0x410, 0x420, 0x430 and 0x440 every 100 ms from the moment it is
+It sends 0x410, 0x411, 0x420, 0x430 and 0x440 every 100 ms from the moment it is
 made, which is its wake, for as long as its charge wake gives it power.
 
 It reads two wires from the VCM: the HVIL line and its charge wake. bms.md says
@@ -23,6 +23,10 @@ log = logging.getLogger("vtrux_models.bms")
 
 FRAME_PERIOD_S = 0.100
 MAX_CATCHUP = 8                  # bound on frame sets sent per pass
+# 0x411, the same SoC as bcm_soc's in steps of 0.01 %, which the VCM goes by
+# (vcm.md). Its other bytes are the same in every capture.
+FINE_SOC = P.Dbc("vtrux-powertrain-experimental.dbc")
+FINE_SOC_TAIL = bytes((0, 0, 0, 8, 20, 8))
 
 # The end of a session (bms_wires_endings.txt; handle_pull_sequence.txt; the
 # user's ruling, 2026-12-28): the HVIL line opens, EPO follows, then the
@@ -69,8 +73,9 @@ RESET_RAMP_A_PER_S = 60.0
 # whatever the VCM commands (user, 2026-12-28, by the charge-interposer
 # reviewer): the mean of the pack current over CHG_DONE_MEAN_S below CHG_DONE_A
 # for CHG_DONE_S, with the contactors closed for charging. It stays set when the
-# current comes back, and a loss of power clears it. Fitted on the 8 rises of
-# the corpus (reverse-it, interposer-firmware/chg_done_current.txt): each came
+# current comes back, and a loss of power clears it. Fitted on 36 of the archived
+# sessions, with 8 of the rises known so far (reverse-it,
+# interposer-firmware/chg_done_current.txt): each came
 # after 61.8 s or more below 1.25 A, and the longest time below it without a
 # rise is 52.5 s. The BMS's own limit and time are not known.
 CHG_DONE_A = 1.25
@@ -378,6 +383,8 @@ class BMS(Model):
             "bcm_soc": soc, "bcm_ibat": pk.current_a,
             "bcm_vbat": min(1023.0, pk.pack_v), "bcm_chg_done": self.chg_done,
             "bcm_gfd": 1000.0})
+        out[0x411] = P.encode(FINE_SOC, 0x411, {
+            "bms_soc_hires": soc})[:2] + FINE_SOC_TAIL
         out[0x420] = P.encode(P.EPRI, 0x420, {
             "bcm_chg_max": chg_max, "bcm_dis_max": 612.0,
             "bcm_cell_overvolt": 1 if (pk.vmax > 3.75 or self.overvolt) else 0,

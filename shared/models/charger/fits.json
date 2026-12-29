@@ -78,6 +78,7 @@
     "vtruxunpluggingchargehandleendofcharge"
    ],
    "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/charge_events_records.json": "6f9a83bd7cf42bec15071942169121d61097fa1afece118532038010ff8f6f89",
     "projects/vtrux/notes/artifacts/interposer-review-2026-09-22/charger_startup_dips.txt": "bd40a5a3213aa7c2c505b4d929ab5a717445533b7d7db859f364fc1aefa119a3"
    }
   },
@@ -119,6 +120,7 @@
     "vtruxunpluggingchargehandleendofcharge"
    ],
    "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/charge_events_records.json": "6f9a83bd7cf42bec15071942169121d61097fa1afece118532038010ff8f6f89",
     "projects/vtrux/notes/artifacts/interposer-review-2026-09-22/handle_pull_sequence.txt": "71364177242c692df189693694b9b7404eb55a53102834a29d3067beddc55957"
    }
   },
@@ -160,6 +162,7 @@
     "vtruxunpluggingchargehandleendofcharge"
    ],
    "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/charge_events_records.json": "6f9a83bd7cf42bec15071942169121d61097fa1afece118532038010ff8f6f89",
     "projects/vtrux/notes/artifacts/interposer-review-2026-09-22/pilot_timer_reset_order.txt": "4de50acacdc821190f904eed5d59929106f738161a539ecce04a59b9787785a7"
    }
   },

@@ -13,15 +13,15 @@ from vtrux_models.vcm.gen_command import SPEED_ID
 from vtrux_models.vcm.speed_loop import IDLE_REF
 
 EVAP_ID = 0x649
-EVAP_PERIOD_S = 0.050            # ~20 Hz
-MAX_CATCHUP = 8                  # bound on frames sent per pass
+EVAP_PERIOD_S = 0.010            # 100 Hz in every capture
+MAX_CATCHUP = 40                 # bound on frames sent per pass, 0.4 s
 # with charge_control, the inputs that a harness must drive
 CHARGE_INPUTS = {
     "evse_wake": Signal("level", "the charger's wake output: 1 high, 0 low")}
 
 
 class VCM(Model):
-    """0x649 as the truck broadcasts it (~20 Hz): B4 bit 7 is
+    """0x649 as the truck broadcasts it (100 Hz): B4 bit 7 is
     vcm_evap_active, up for the whole session when a purge is pending (spec
     3, 7). The other bytes are not modelled (the DBC says their roles are
     unresolved in charge mode); the counter stays 0. It sends from the

@@ -169,5 +169,11 @@
    }
   }
  },
+ "records": {
+  "sha256": "d32c60d47995aaaa8790839bd11417cf701afe5b541cdd6739ca4cdcaba41b8f",
+  "sources": {
+   "projects/vtrux/notes/artifacts/interposer-firmware/charge_events_records.json": "6f9a83bd7cf42bec15071942169121d61097fa1afece118532038010ff8f6f89"
+  }
+ },
  "reference_sha256": "84522f6dce9586418ee0d1bdfa91063fcf70da86aefad15ff801248c7217649d"
 }
