@@ -347,7 +347,27 @@ bool gi_key_bit(const uint8_t *d)
     return (d[0] & GI_KEY_ON_MASK) != 0;
 }
 
-bool gi_key_on(const gi_state_t *st, int64_t now)
+/* ------------------------------------------- layer 3: the truck's signals -- */
+
+static void gi_sig_init(gi_signals_t *sig)
+{
+    sig->vcm_fault  = 0xC8;             /* no fault */
+    sig->mainc_stat = GI_MAINC_NEVER_SEEN;
+}
+
+/* Heard, and within `window_us` of now. */
+static bool gi_sig_fresh(bool have, int64_t stamp, int64_t now, int64_t window_us)
+{
+    /*
+     * Plain signed comparison, deliberately. See the time note in the header:
+     * this is int64 microseconds and does not wrap, so the unsigned-
+     * subtraction idiom the interposer core needs would be wrong here.
+     */
+    return have && (now - stamp) < window_us;
+}
+
+/* The key reads ON right now: value and freshness. */
+static bool gi_sig_key_on(const gi_signals_t *sig, int64_t now, int64_t window_us)
 {
     /*
      * Spec 7.1 rule 1, and note the order of the two terms is immaterial --
@@ -358,7 +378,148 @@ bool gi_key_on(const gi_state_t *st, int64_t now)
      * the state a partial bench bus produces, which is why every synthetic
      * scenario now carries a key train.
      */
-    return st->sig.key_on && gi_fresh(st, st->sig.have_key, st->sig.seen_key, now);
+    return sig->key_on
+        && gi_sig_fresh(sig->have_key, sig->seen_key, now, window_us);
+}
+
+/*
+ * Record every signal's value AND the time it was last seen. Runs on every
+ * frame whatever the mode, so the gate has history the instant a mode change
+ * asks for it, rather than having to wait for a fresh round after the request.
+ *
+ * It runs before every rule, so it hands back the two facts about this frame
+ * that its own stamps overwrite (gi_sig_news_t).
+ */
+typedef struct
+{
+    bool    key_came_on;        /* a key-off -> key-on (spec 7.1 rule 2) */
+    bool    had_soc;            /* 0x411's stamp as it was before this frame, */
+    int64_t soc_before;         /* for spec 6.2's BMS wake */
+} gi_sig_news_t;
+
+static gi_sig_news_t gi_sig_take(gi_signals_t *sig, uint32_t id, uint8_t dlc,
+                                 const uint8_t *data, int64_t now,
+                                 gi_events_t *ev)
+{
+    gi_sig_news_t news = { false, sig->have_soc, sig->seen_soc };
+
+    switch (id)
+    {
+    case GI_KEY_ID:
+        if (dlc >= 1)
+        {
+            const bool on = gi_key_bit(data);
+
+            sig->have_key = true;
+            sig->seen_key = now;
+            if (on != sig->key_on)
+            {
+                sig->key_on = on;
+                ev_add(ev, now, GI_EV_KEY, on ? 1 : 0, 0, 0);
+            }
+            /* The edge runs on readings, not on freshness: see key_seen_off. */
+            news.key_came_on  = on && sig->key_seen_off;
+            sig->key_seen_off = !on;
+        }
+        break;
+    case GI_VCM_ID:
+        sig->have_cmd = true;
+        sig->seen_cmd = now;
+        if (dlc >= 5)
+        {
+            sig->vcm_torque  = gi_le16c(&data[1], GI_CMD_ZERO);
+            sig->vcm_rpm_ref = gi_le16c(&data[3], GI_CMD_ZERO);
+        }
+        break;
+    case GI_FB_ID:
+        /* Liveness only. The value is not used; that it arrives is the test. */
+        sig->have_fb = true;
+        sig->seen_fb = now;
+        break;
+    case GI_RPM_ID:
+        sig->have_rpm = true;
+        sig->seen_rpm = now;
+        if (dlc >= 2)
+        {
+            sig->gene_rpm = gi_le16c(&data[0], GI_RPM_ZERO);
+        }
+        break;
+    case GI_FAULT_ID:
+        /*
+         * Stamp freshness on ARRIVAL, not on a long-enough frame. A 0x617 that
+         * arrives too short to carry B7 still proves the VCM is talking, which
+         * is what the freshness test is asking; treating it as absence would
+         * abort a live inhibit over a truncated frame.
+         */
+        sig->have_fault = true;
+        sig->seen_fault = now;
+        if (dlc >= 8)
+        {
+            sig->vcm_fault = data[7];
+        }
+        break;
+    case GI_MMODE_ID:
+        /* Freshness only; the value is disable_monitor()'s business. */
+        sig->have_shift = true;
+        sig->seen_shift = now;
+        break;
+    case GI_FAILCOUNT_ID:
+        /*
+         * Spec 6.6, gate condition 11, trip 5 (Q96). Freshness on arrival, as
+         * for 0x617; the release itself is disable_monitor()'s business. The
+         * value is kept here too, for the status page, because
+         * disable_monitor() returns early once a release has latched.
+         */
+        sig->have_failcount = true;
+        sig->seen_failcount = now;
+        if (dlc > GI_FAILCOUNT_BYTE)
+        {
+            sig->last_fail_count     = data[GI_FAILCOUNT_BYTE];
+            sig->have_fail_count_val = true;
+        }
+        break;
+    case GI_SOC_ID:
+        /*
+         * Freshness only; the value is disable_monitor()'s business. Kept here
+         * so that "we have heard the BMS recently" is answerable without
+         * reference to whether a release has latched -- disable_monitor()
+         * returns early once one has, and the spec 6.2 marker and spec 7
+         * trip 5 both need the freshness regardless.
+         */
+        sig->have_soc = true;
+        sig->seen_soc = now;
+        break;
+    case GI_CONTACTOR_ID:
+        sig->have_cont = true;
+        sig->seen_cont = now;
+        if (dlc >= 1)
+        {
+            sig->mainc_stat = gi_mainc_stat(data);
+        }
+        break;
+    default:
+        break;
+    }
+    return news;
+}
+
+/* ----------------------------------------- the public tests and switches -- */
+
+bool gi_key_on(const gi_state_t *st, int64_t now)
+{
+    return gi_sig_key_on(&st->sig, now, (int64_t)st->cfg.fresh_us);
+}
+
+bool gi_fresh_w(const gi_state_t *st, bool have, int64_t stamp, int64_t now,
+                int64_t window_us)
+{
+    (void)st;
+    return gi_sig_fresh(have, stamp, now, window_us);
+}
+
+bool gi_fresh(const gi_state_t *st, bool have, int64_t stamp, int64_t now)
+{
+    return gi_sig_fresh(have, stamp, now, (int64_t)st->cfg.fresh_us);
 }
 
 #if GI_FORCE_INHIBIT
@@ -373,23 +534,6 @@ int gi_set_hold(gi_state_t *st, bool on)
 {
     st->inh.hold = on;              /* spec 6.7; see the header */
     return 0;
-}
-
-bool gi_fresh_w(const gi_state_t *st, bool have, int64_t stamp, int64_t now,
-                int64_t window_us)
-{
-    (void)st;
-    /*
-     * Plain signed comparison, deliberately. See the time note in the header:
-     * this is int64 microseconds and does not wrap, so the unsigned-
-     * subtraction idiom the interposer core needs would be wrong here.
-     */
-    return have && (now - stamp) < window_us;
-}
-
-bool gi_fresh(const gi_state_t *st, bool have, int64_t stamp, int64_t now)
-{
-    return gi_fresh_w(st, have, stamp, now, (int64_t)st->cfg.fresh_us);
 }
 
 /* ------------------------------------------------------------ lifecycle -- */
@@ -519,8 +663,7 @@ void gi_init(gi_state_t *st, const gi_config_t *cfg)
     st->mode = GI_OFF;
     st->offset_us = 500;
     st->inh.last_shift_pos = 0xFF;      /* never seen */
-    st->sig.vcm_fault = 0xC8;           /* no fault */
-    st->sig.mainc_stat = GI_MAINC_NEVER_SEEN;
+    gi_sig_init(&st->sig);
     st->inh.disable_code = GI_DISABLE_NONE;
     gi_reset_stats(st);
     st->inh.arm_block = GI_BLOCK_NOT_ARMED;
@@ -1075,7 +1218,7 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * clean stand-down instead of an oscillation.
      *
      * Latched, with two exits: an explicit re-arm, or a key-off -> key-on
-     * transition (spec 7.1 rule 2, key_monitor() below). The section 6
+     * transition (spec 7.1 rule 2, inhibit_key_on() below). The section 6
      * releases differ: they clear only on a key-on or a reboot, never on a
      * re-arm (7.1 decision 1, corrected 2026-12-08, user, Q39). Before 7.1 the only exit was a reboot, and a
      * re-key quick enough that the relay never opened left the inhibit
@@ -1182,7 +1325,7 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * stops 0.15-0.36 s after a key-off. Never-seen is not the same as
      * stopped. "Heard" means since the later of the last arm and the last
      * key-on (spec 7 trip 3, user 2026-12-08, Q39): gi_reset_stats() and
-     * key_monitor() reset fb_ever.
+     * inhibit_key_on() reset fb_ever.
      *
      * 0x051 is known fresh by this point, AND bus_alive_since() requires an
      * 0x051 to have arrived after 0x471's window closed -- so this is
@@ -1719,10 +1862,9 @@ static bool soc_reading_counts(const gi_state_t *st, int64_t now)
 
 /*
  * Spec 6.2: the BMS wakes at the first 0x411 received after boot or after
- * 0x411 was not fresh. Runs on every frame, BEFORE disable_monitor() and
- * interlock_monitor(): the first needs the wake time for this very frame, and
- * the second stamps seen_soc, after which "was not fresh" can no longer be
- * asked.
+ * 0x411 was not fresh. Runs on every frame, BEFORE disable_monitor(), which
+ * needs the wake time for this very frame. gi_sig_take() has stamped seen_soc
+ * by now, so "was not fresh" is asked of the stamp it handed back.
  *
  * At a wake the marker is also cleared if it is still set. Spec 6.2 clears it
  * whenever 0x411 stops being fresh, which soc_marker_tick() does at the next
@@ -1731,14 +1873,14 @@ static bool soc_reading_counts(const gi_state_t *st, int64_t now)
  * Clearing it here makes "arm_block reads 9 during the guard" hold in that
  * order too.
  */
-static void soc_wake_monitor(gi_state_t *st, uint32_t id, int64_t now,
-                             gi_events_t *ev)
+static void soc_wake_monitor(gi_state_t *st, uint32_t id, bool had_soc,
+                             int64_t soc_before, int64_t now, gi_events_t *ev)
 {
     if (id != GI_SOC_ID)
     {
         return;
     }
-    if (st->sig.have_soc && gi_fresh(st, st->sig.have_soc, st->sig.seen_soc, now))
+    if (gi_fresh(st, had_soc, soc_before, now))
     {
         return;                 /* the BMS was already awake */
     }
@@ -1748,7 +1890,7 @@ static void soc_wake_monitor(gi_state_t *st, uint32_t id, int64_t now,
      * after boot wakes the guard but clears nothing (soc_marker_tick()'s
      * never-seen rule).
      */
-    if (st->sig.have_soc && st->inh.soc_valid)
+    if (had_soc && st->inh.soc_valid)
     {
         st->inh.soc_valid = false;
         st->inh.soc_since_valid = false;
@@ -2213,36 +2355,8 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
  * Statistics are deliberately NOT reset: tx_ok and the histograms span the
  * device's whole powered life, and a re-key is not a new measurement.
  */
-static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
-                        const uint8_t *data, int64_t now, gi_events_t *ev)
+static void inhibit_key_on(gi_state_t *st, int64_t now, gi_events_t *ev)
 {
-    if (id != GI_KEY_ID || dlc < 1)
-    {
-        return;
-    }
-
-    bool on = gi_key_bit(data);
-
-    st->sig.have_key = true;
-    st->sig.seen_key = now;
-
-    if (on != st->sig.key_on)
-    {
-        st->sig.key_on = on;
-        ev_add(ev, now, GI_EV_KEY, on ? 1 : 0, 0, 0);
-    }
-
-    if (!on)
-    {
-        st->sig.key_seen_off = true;
-        return;
-    }
-    if (!st->sig.key_seen_off)
-    {
-        return;                 /* no transition -- nothing to clear */
-    }
-    st->sig.key_seen_off = false;
-
     /*
      * THE ONLY PLACE the trip 6 error history is cleared (spec 7, user
      * 2026-10-08), and it is UNCONDITIONAL on the key-off -> key-on
@@ -2349,10 +2463,10 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
 }
 
 /*
- * Record every interlock signal's value AND the time it was last seen. Runs
- * on every frame whatever the mode, so the gate has history the instant a
- * mode change asks for it, rather than having to wait for a fresh round after
- * the request.
+ * What the inhibit's own rules remember of the interlock signals: the
+ * once-heard flags of trips 3 and 5, and spec 6.2's SoC-valid marker with the
+ * reading the gate tests. Runs on every frame whatever the mode, after
+ * gi_sig_take() has the frame's value and stamp.
  */
 static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
                               const uint8_t *data, int64_t now,
@@ -2360,74 +2474,13 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
 {
     switch (id)
     {
-    case GI_VCM_ID:
-        st->sig.have_cmd = true;
-        st->sig.seen_cmd = now;
-        if (dlc >= 5)
-        {
-            st->sig.vcm_torque  = gi_le16c(&data[1], GI_CMD_ZERO);
-            st->sig.vcm_rpm_ref = gi_le16c(&data[3], GI_CMD_ZERO);
-        }
-        break;
     case GI_FB_ID:
-        /* Liveness only. The value is not used; that it arrives is the test. */
-        st->sig.have_fb = true;
-        st->sig.seen_fb = now;
         st->inh.fb_ever = true;
         break;
     case GI_RPM_ID:
-        st->sig.have_rpm = true;
-        st->sig.seen_rpm = now;
         st->inh.rpm_ever = true;
-        if (dlc >= 2)
-        {
-            st->sig.gene_rpm = gi_le16c(&data[0], GI_RPM_ZERO);
-        }
-        break;
-    case GI_FAULT_ID:
-        /*
-         * Stamp freshness on ARRIVAL, not on a long-enough frame. A 0x617 that
-         * arrives too short to carry B7 still proves the VCM is talking, which
-         * is what the freshness test is asking; treating it as absence would
-         * abort a live inhibit over a truncated frame.
-         */
-        st->sig.have_fault = true;
-        st->sig.seen_fault = now;
-        if (dlc >= 8)
-        {
-            st->sig.vcm_fault = data[7];
-        }
-        break;
-    case GI_MMODE_ID:
-        /* Freshness only; the value is disable_monitor()'s business. */
-        st->sig.have_shift = true;
-        st->sig.seen_shift = now;
-        break;
-    case GI_FAILCOUNT_ID:
-        /*
-         * Spec 6.6, gate condition 11, trip 5 (Q96). Freshness on arrival, as
-         * for 0x617; the release itself is disable_monitor()'s business. The
-         * value is kept here too, for the status page, because
-         * disable_monitor() returns early once a release has latched.
-         */
-        st->sig.have_failcount = true;
-        st->sig.seen_failcount = now;
-        if (dlc > GI_FAILCOUNT_BYTE)
-        {
-            st->sig.last_fail_count     = data[GI_FAILCOUNT_BYTE];
-            st->sig.have_fail_count_val = true;
-        }
         break;
     case GI_SOC_ID:
-        /*
-         * Freshness only; the value is disable_monitor()'s business. Kept here
-         * so that "we have heard the BMS recently" is answerable without
-         * reference to whether a release has latched -- disable_monitor()
-         * returns early once one has, and the spec 6.2 marker and spec 7
-         * trip 5 both need the freshness regardless.
-         */
-        st->sig.have_soc = true;
-        st->sig.seen_soc = now;
         /*
          * The gate's half of spec 6.2: soc_since_valid and the reading the
          * gate tests (condition 2) move only on a reading that COUNTS -- the
@@ -2447,31 +2500,26 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
         }
         break;
     case GI_CONTACTOR_ID:
-        st->sig.have_cont = true;
-        st->sig.seen_cont = now;
-        if (dlc >= 1)
+        /*
+         * Spec 6.2: the marker is SET by a closed reading. Only SET here
+         * -- clearing is staleness, which is a property of time and so
+         * belongs in the tick, and the key-on clear, which is 7.1's.
+         *
+         * soc_since_valid is armed false on the SET so the arm gate cannot
+         * pass on a close with no reading behind it. The first 0x411 after
+         * the close is what sets it, in the GI_SOC_ID case above -- not in
+         * disable_monitor(), which returns early once a release has
+         * latched.
+         */
+        if (dlc >= 1
+            && (st->sig.mainc_stat == GI_MAINC_CLOSED_DRIVE
+                || st->sig.mainc_stat == GI_MAINC_CLOSED_CHARGE)
+            && !st->inh.soc_valid)
         {
-            st->sig.mainc_stat = gi_mainc_stat(data);
-            /*
-             * Spec 6.2: the marker is SET by a closed reading. Only SET here
-             * -- clearing is staleness, which is a property of time and so
-             * belongs in the tick, and the key-on clear, which is 7.1's.
-             *
-             * soc_since_valid is armed false on the SET so the arm gate cannot
-             * pass on a close with no reading behind it. The first 0x411 after
-             * the close is what sets it, in the GI_SOC_ID case above -- not in
-             * disable_monitor(), which returns early once a release has
-             * latched.
-             */
-            if ((st->sig.mainc_stat == GI_MAINC_CLOSED_DRIVE
-                 || st->sig.mainc_stat == GI_MAINC_CLOSED_CHARGE)
-                && !st->inh.soc_valid)
-            {
-                st->inh.soc_valid = true;
-                st->inh.soc_since_valid = false;
-                st->inh.soc_low_count = 0;
-                ev_add(ev, now, GI_EV_SOC_VALID, 1, (int32_t)st->sig.mainc_stat, 0);
-            }
+            st->inh.soc_valid = true;
+            st->inh.soc_since_valid = false;
+            st->inh.soc_low_count = 0;
+            ev_add(ev, now, GI_EV_SOC_VALID, 1, (int32_t)st->sig.mainc_stat, 0);
         }
         break;
     default:
@@ -2551,18 +2599,26 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
                  int64_t now, gi_emit_t *out, gi_events_t *ev)
 {
     /*
-     * Spec 7.1 rule 2 first, so a key-on clears the section 6 latch before
-     * disable_monitor() gets its early return on it. Safe in the other
-     * direction too: the frame that clears is 0x592, which is not a frame
-     * disable_monitor() can re-latch from.
+     * Spec 7: freshness and values, first, so every rule below reads this
+     * frame's. Before the 0x051 filter too -- 0x471, 0x054 and 0x617 are all
+     * "other frames" as far as the inhibit is concerned, and they are exactly
+     * the ones the safety trips depend on.
      */
-    key_monitor(st, id, dlc, data, now, ev);
+    const gi_sig_news_t news = gi_sig_take(&st->sig, id, dlc, data, now, ev);
 
     /*
-     * Spec 6.2's BMS wake (Q41), before both readers of it below and before
-     * interlock_monitor() stamps this frame's freshness.
+     * Spec 7.1 rule 2 before the monitors, so a key-on clears the section 6
+     * latch before disable_monitor() gets its early return on it. Safe in the
+     * other direction too: the frame that clears is 0x592, which is not a
+     * frame disable_monitor() can re-latch from.
      */
-    soc_wake_monitor(st, id, now, ev);
+    if (news.key_came_on)
+    {
+        inhibit_key_on(st, now, ev);
+    }
+
+    /* Spec 6.2's BMS wake (Q41), before both readers of it below. */
+    soc_wake_monitor(st, id, news.had_soc, news.soc_before, now, ev);
 
     /*
      * Watch for M mode / low SoC / the failed-start count on every frame --
@@ -2570,12 +2626,6 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
      */
     disable_monitor(st, id, dlc, data, now, ev);
 
-    /*
-     * Spec 7: freshness and values for the interlock signals. Must run before
-     * the 0x051 filter below -- 0x471, 0x054 and 0x617 are all "other frames"
-     * as far as the inhibit is concerned, and they are exactly the ones the
-     * safety trips depend on.
-     */
     interlock_monitor(st, id, dlc, data, now, ev);
 
     if (id != GI_VCM_ID)
