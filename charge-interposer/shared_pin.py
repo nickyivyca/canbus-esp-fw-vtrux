@@ -34,7 +34,8 @@ from one checkout, so they are pinned at shared/bench's tag), and
 "shared/models" (from 2026-12-28: the modeler's models of the pack, the
 BMS, the VCU, the VCM and the charger, which vehicle_sim.py and
 charger_sim.py run, and the P3a gate's full_charge_holds();
-use_models() puts its python/ folder on sys.path). A pin moves only on
+use_models() puts its python/ folder on sys.path; use_captures() gives its
+reader of the real captures, with this harness's can-tools pin). A pin moves only on
 a batch from the reviewer, since moving it is also the decision to re-test
 (goal 12). "shared/diag" (diag schema 5, spec 8.2, user 2026-11-23) is the
 implementor's entry, the status frames' packer the firmware takes as
@@ -132,6 +133,8 @@ OURS = ("shared/bench", "shared/twai_port", "shared/can_port", "shared/diag",
         # 2026.12.28.3; the charge-interposer reviewer, 2026-12-28)
         "shared/models")
 MODELS_PY = "python"    # the folder of shared/models that goes on sys.path
+CAPTURES_NEED = "shared/tools"  # what shared/models' capture reader imports
+                                # from its own checkout (vtrux_pins)
 # the pins idf-match compares, and each one's dependency in IDF_YML: one tag
 # for all three (each port is taken with can_port at the same shared/main
 # tag); shared/mcp2515_port since the charger port's adoption (port stage
@@ -576,6 +579,42 @@ def use_models(path=None, start=None):
     if not any(_same(p, d) for p in sys.path if p):
         sys.path.insert(0, d)
     return d
+
+
+def use_captures(path=None, start=None, pins=None):
+    """The one reader of the real captures, shared/models' fidelity/
+    captures.py, reading canbench at this harness's own can-tools pin
+    (`pins`: the pins file, pins.json). Returns the module. (The
+    charge-interposer reviewer's combined item, 2026-12-28.)
+
+    It imports two more packages. vtrux_bench is this harness's pinned one:
+    use_bench() comes first, so it is loaded before the reader asks for it.
+    vtrux_pins comes from shared/tools in the models' own checkout: that
+    folder is held to the pinned commit on disk (R23's check), and a
+    vtrux_pins imported earlier from anywhere else is refused."""
+    use_bench(path, start)
+    models = os.path.dirname(use_models(path, start))
+    import vtrux_bench.scratch                  # noqa: F401  (the pinned one)
+    checkout = os.path.dirname(os.path.dirname(models))
+    commit = read("shared/models", path)["commit"]
+    bad = (tracked_differences(checkout, commit, CAPTURES_NEED)
+           + untracked_files(checkout, commit, CAPTURES_NEED))
+    if bad:
+        raise SharedPinError("%s in %s, which the capture reader imports, is not "
+                             "the pinned commit's:\n%s"
+                             % (CAPTURES_NEED, checkout, _listed(bad)))
+    tools = os.path.join(checkout, *CAPTURES_NEED.split("/"))
+    from vtrux_models.fidelity import captures
+    f = getattr(sys.modules.get("vtrux_pins"), "__file__", None)
+    where = os.path.dirname(os.path.dirname(os.path.abspath(f))) if f else None
+    if where is None or not _same(where, tools):
+        raise SharedPinError("vtrux_pins is imported from %s, not from %s"
+                             % (where or "no file", tools))
+    if pins is None:
+        import can_tools_pin
+        pins = can_tools_pin.PINS_FILE
+    captures.use_canbench(pins)
+    return captures
 
 
 def entry(tag, name, start=None):

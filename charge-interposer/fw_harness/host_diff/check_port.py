@@ -7,9 +7,11 @@ threshold or bit-layout constant transcribed wrong. A wrong `vmax_full_mv` does
 not fail to compile and does not look wrong; it just charges to the wrong
 voltage.
 
-Compares three things:
+Compares four things:
 
-  1. every field of Config, Python defaults vs configDefaults() in machine.cpp
+  1. every field of Config, Python defaults vs configDefaults() in machine.cpp;
+     a default may name a `static const` of machine.h (BURST_FRAMES, since
+     2026-12-28)
   2. the frame identifiers and enum values in machine.h
   3. the two hard-coded page-03 payloads
   4. the codes logged in event fields: RepeatEnd (REPEAT ended's c) against
@@ -18,8 +20,8 @@ Compares three things:
      neither was compared, and RepeatEnd numbers implicitly, so the regex in
      check_identifiers could not have seen it)
 
-`--self-test` runs item 4 against renumbered copies of machine.h, which must
-each fail.
+`--self-test` runs item 1 against changed copies of machine.cpp and machine.h,
+and item 4 against renumbered copies of machine.h. Each copy must fail.
 
 Usage (from the repo root):
     py -3.14 charge-interposer/fw_harness/host_diff/check_port.py
@@ -43,19 +45,29 @@ def _read(name):
         return f.read()
 
 
-def _num(expr):
-    """Evaluate a simple C integer expression: literals, u suffixes, * + -."""
+def _num(expr, consts=None):
+    """Evaluate a simple C integer expression: literals, u suffixes, * + -,
+    and the names in consts (hdr_consts). Any other name is refused."""
     e = expr.strip().rstrip(";").strip()
     if e in ("true", "false"):
         return e == "true"
+    e = re.sub(r"\b[A-Za-z_]\w*\b",
+               lambda m: str((consts or {}).get(m.group(0), m.group(0))), e)
     e = re.sub(r"\b(0x[0-9a-fA-F]+|\d+)[uU]?[lL]*\b", r"\1", e)
     if not re.fullmatch(r"[\dxa-fA-F\s*+\-()]+", e):
         raise ValueError("cannot evaluate %r" % expr)
     return eval(e, {"__builtins__": {}}, {})       # noqa: S307 - constrained above
 
 
-def check_config(problems):
-    cpp = _read("machine.cpp")
+def hdr_consts(hdr):
+    """{name: value} of machine.h's `static const` integers."""
+    return {m.group(1): _num(m.group(2)) for m in re.finditer(
+        r"static const \w+ (\w+)\s*=\s*([^;]+);", hdr)}
+
+
+def check_config(problems, cpp=None, hdr=None):
+    cpp = _read("machine.cpp") if cpp is None else cpp
+    consts = hdr_consts(_read("machine.h") if hdr is None else hdr)
     body = re.search(r"void configDefaults\(Config& c\) \{(.*?)\n\}", cpp,
                      re.S)
     if not body:
@@ -63,7 +75,11 @@ def check_config(problems):
         return
     got = {}
     for m in re.finditer(r"c\.(\w+)\s*=\s*([^;]+);", body.group(1)):
-        got[m.group(1)] = _num(m.group(2))
+        try:
+            got[m.group(1)] = _num(m.group(2), consts)
+        except ValueError as e:
+            problems.append("Config.%s: %s" % (m.group(1), e))
+            got[m.group(1)] = None
 
     py = M.Config()
     for slot in py.__slots__:
@@ -71,7 +87,7 @@ def check_config(problems):
         if slot not in got:
             problems.append("Config.%s missing from machine.cpp" % slot)
             continue
-        if got[slot] != want:
+        if got[slot] is not None and got[slot] != want:
             problems.append("Config.%s: python=%r cpp=%r"
                             % (slot, want, got[slot]))
     for name in got:
@@ -83,10 +99,7 @@ def check_config(problems):
 
 def check_identifiers(problems):
     hdr = _read("machine.h")
-    consts = {}
-    for m in re.finditer(
-            r"static const \w+ (\w+)\s*=\s*([^;]+);", hdr):
-        consts[m.group(1)] = _num(m.group(2))
+    consts = hdr_consts(hdr)
     for m in re.finditer(r"^\s*(MODE_\w+|S_\w+|TO_\w+)\s*=\s*(\d+)",
                          hdr, re.M):
         consts[m.group(1)] = int(m.group(2))
@@ -267,6 +280,34 @@ def self_test():
         if t == hdr:
             fails.append("a mutation did not apply -- the test is stale")
             print("  FAIL  a mutation did not apply")
+
+    cpp = _read("machine.cpp")
+
+    def config(what, want, c=cpp, h=hdr):
+        """want: None, or the text one problem must hold."""
+        probs = []
+        check_config(probs, c, h)
+        if want is None:
+            ok = not probs
+        else:
+            ok = (c, h) != (cpp, hdr) and any(want in p for p in probs)
+        print("  %s  %s%s" % ("ok  " if ok else "FAIL", what,
+                              (" -> " + probs[0]) if probs else ""))
+        if not ok:
+            fails.append(what)
+
+    config("Config as it is passes", None)
+    config("the constant a default names, changed in machine.h, fails",
+           "Config.burst_frames: python=60 cpp=20",
+           h=hdr.replace("BURST_FRAMES = 60;", "BURST_FRAMES = 20;", 1))
+    config("a default that names a constant machine.h does not have fails",
+           "Config.burst_frames: cannot evaluate 'NO_SUCH_CONST'",
+           c=cpp.replace("c.burst_frames = BURST_FRAMES;",
+                         "c.burst_frames = NO_SUCH_CONST;", 1))
+    config("a literal default that differs fails",
+           "Config.vmax_full_mv: python=3585 cpp=3584",
+           c=cpp.replace("c.vmax_full_mv = 3585;", "c.vmax_full_mv = 3584;",
+                         1))
     print("\ncheck_port self-test: %s"
           % ("all checks OK" if not fails else "%d FAILED" % len(fails)))
     return 1 if fails else 0

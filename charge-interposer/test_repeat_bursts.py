@@ -1,5 +1,10 @@
 """Offline test for the spec 4.1 repeat check: real logs, then mutations.
 
+THE REPEAT IS 60 FRAMES since 2026-12-28 (user, option B); it was 20. The
+saved logs below are from 2026-10-04, when the spec said 20, so they are
+scored with frames=20 (REAL_FRAMES), and one case shows that today's 60
+refuses them. Every synthetic case is at 60.
+
 WHY THIS EXISTS. Rev 1 demanded that `synth` equal exactly 20 per REPEAT.
 On `fault-during-override` that is unreachable on a CORRECT core, because
 spec 4.1 says "A page-00 frame from the VCU during a repeat ends the
@@ -45,6 +50,8 @@ REAL = ["evap-override", "evap-override-above-ceiling",
         "evap-override-16a", "fault-during-override",
         "hard-ceiling-failsafe"]
 
+REAL_FRAMES = 20             # spec 4.1 when the saved logs were recorded
+
 failures = 0
 
 
@@ -55,8 +62,8 @@ def check(cond, what):
         failures += 1
 
 
-def refuses(intp, veh, fragment, what, chg=""):
-    ok, why = R._repeat_bursts(intp, veh, chg_text=chg)
+def refuses(intp, veh, fragment, what, chg="", frames=None):
+    ok, why = R._repeat_bursts(intp, veh, frames=frames, chg_text=chg)
     if ok:
         check(False, "%s -- but the check PASSED it: %s" % (what, why))
     else:
@@ -117,12 +124,14 @@ def main():
     print("real logs -- every scenario that declares the check:")
     for name in REAL:
         intp, veh = logs(name)
-        ok, why = R._repeat_bursts(intp, veh)
+        ok, why = R._repeat_bursts(intp, veh, frames=REAL_FRAMES)
         check(ok, "%-30s %s" % (name, why))
+    refuses(intp, veh, "not 60", "a real log of 20-frame repeats judged at "
+            "today's spec")
 
     # The regression, stated as its own assertion.
     intp, veh = logs("fault-during-override")
-    ok, why = R._repeat_bursts(intp, veh)
+    ok, why = R._repeat_bursts(intp, veh, frames=REAL_FRAMES)
     check(ok and "synth 13 of 20" in why,
           "fault-during-override passes AND the achieved count 13 is in the "
           "why-string, so a drift to 3 would still be visible")
@@ -134,7 +143,7 @@ def main():
     intp2, veh2 = logs("restart-after-standby") if (
         run / "restart-after-standby.interposer.log").exists() else (None, None)
     if intp2 is not None:
-        ok2, why2 = R._repeat_bursts(intp2, veh2)
+        ok2, why2 = R._repeat_bursts(intp2, veh2, frames=REAL_FRAMES)
         check(ok2 and "every one complete" in why2,
               "restart-after-standby runs the same 1 s race, won it, and is "
               "reported as complete -- not as excused")
@@ -147,7 +156,7 @@ def main():
         if "VCU: commanding" not in l and "VCU: dropping energy flow" not in l)
     refuses(intp, veh_nocause, "superseded the repeat",
             "13 of 20 with the VCU's close-out removed, so nothing "
-            "superseded it")
+            "superseded it", frames=REAL_FRAMES)
 
     # A normal release burst, truncated, in a scenario the VCU was silent in.
     intp_ov, veh_ov = logs("evap-override")
@@ -156,34 +165,35 @@ def main():
     assert "synth=6" in intp_cut, "fixture did not mutate"
     refuses(intp_cut, veh_ov, "superseded the repeat",
             "a release burst cut to 6 of 20 with no VCU page 00 anywhere "
-            "near it")
+            "near it", frames=REAL_FRAMES)
 
     # More sent than announced.
     refuses(_re.sub(r"synth=20\b", "synth=33", intp_ov), veh_ov,
-            "exceeds the", "synth 33 against one announced burst of 20")
+            "exceeds the", "synth 33 against one announced burst of 20",
+            frames=REAL_FRAMES)
 
     # A REPEAT that announces the wrong shape.
     five = _re.sub(r"(REPEAT: [^\n]*? c=)20\b", r"\g<1>5", intp_ov)
     assert five != intp_ov, "fixture did not mutate"
     refuses(five, veh_ov, "not 20", "a REPEAT announcing 5 frames instead "
-            "of 20 (c=5)")
+            "of 20 (c=5)", frames=REAL_FRAMES)
     # The frame count is c, not a or b: flow 1 / mode 1 must not be read as
     # the burst length (the field-order can-fail for REPEAT_EV_T).
     flowc = _re.sub(r"(REPEAT: [^\n]*?) a=(\d+) b=(\d+) c=20\b",
                     r"\1 a=20 b=\3 c=\2", intp_ov)
     assert flowc != intp_ov, "fixture did not mutate"
     refuses(flowc, veh_ov, "not 20", "a REPEAT whose 20 sits in a= (flow) "
-            "and 1 in c=: c is the frame count")
+            "and 1 in c=: c is the frame count", frames=REAL_FRAMES)
     # The OLD prose form is not read any more: the saved log unconverted.
     raw_ov, _v = logs("evap-override", convert=False)
     refuses(raw_ov, veh_ov, "nothing here to be right about",
             "the saved log in the old prose form (', 20 frames') is no "
-            "longer read as a REPEAT")
+            "longer read as a REPEAT", frames=REAL_FRAMES)
 
     # No tally at all is not a pass.
     refuses(_re.sub(r"final state=\w+.*", "final state=PASSTHROUGH", intp_ov),
             veh_ov, "no final synth counter",
-            "the core printed no synth tally")
+            "the core printed no synth tally", frames=REAL_FRAMES)
 
     # No REPEAT at all is not a pass either.
     refuses("12:00:00 intp nothing here\n", veh_ov, "nothing here to be "
@@ -194,19 +204,19 @@ def main():
     # The saved acceptance logs predate machine.py's REPEAT-ended line, so
     # everything above exercises the AGGREGATE path. The aggregate cannot
     # attribute a shortfall: the review session passed a real two-burst log
-    # with synth 21 of 40 and one superseding frame inside burst 1's window,
+    # with synth 21 of 40 (20-frame repeats) and one superseding frame inside burst 1's window,
     # which fits equally well with burst 2 sending 1 frame for no reason.
     # These cases are synthetic because no saved log has the end lines yet.
     print("\nper-burst scoring (logs that carry the end lines):")
 
-    def log2(e1="20 of 20, complete", e2="20 of 20, complete", synth=40,
+    def log2(e1="60 of 60, complete", e2="60 of 60, complete", synth=120,
              drop_second_end=False):
         rows = [
             "14:18:27 intp [OVERRIDE] REPEAT: the VCU's standing page-00 "
-            "command to the charger a=1 b=1 c=20",
+            "command to the charger a=1 b=1 c=60",
             "14:18:28 intp [OVERRIDE] REPEAT ended " + end(e1),
             "15:12:47 intp [TERMINATED] REPEAT: the VCU's standing page-00 "
-            "command to the charger a=1 b=3 c=20",
+            "command to the charger a=1 b=3 c=60",
         ]
         if not drop_second_end:
             rows.append("15:12:48 intp [TERMINATED] REPEAT ended " + end(e2))
@@ -223,11 +233,11 @@ def main():
 
     ok, why = R._repeat_bursts(log2(), veh_b1, )
     check(ok and why.startswith("per-burst:"),
-          "two complete bursts summing to synth 40 pass, and are scored "
+          "two complete bursts summing to synth 120 pass, and are scored "
           "per-burst rather than in aggregate -> %s" % why)
 
     ok, why = R._repeat_bursts(
-        log2(e2="9 of 20, superseded by the VCU's page 00", synth=29), veh_b2)
+        log2(e2="9 of 60, superseded by the VCU's page 00", synth=69), veh_b2)
     check(ok and "burst 2" in why and "superseded" in why,
           "burst 2 short WITH a VCU page 00 in ITS OWN window passes -> %s"
           % why)
@@ -235,38 +245,38 @@ def main():
     # THE EXACT HOLE. Burst 2 claims it was superseded, but the only VCU
     # frame is in burst 1's window. The aggregate passed this; per-burst
     # must not.
-    refuses(log2(e2="1 of 20, superseded by the VCU's page 00", synth=21),
+    refuses(log2(e2="1 of 60, superseded by the VCU's page 00", synth=61),
             veh_b1, "burst 2 at 15:12:47 reports SUPERSEDED",
             "burst 2 claims superseded but the VCU frame is in BURST 1's "
             "window (the aggregate hole)")
 
-    refuses(log2(e2="1 of 20, superseded by the VCU's page 00", synth=21),
+    refuses(log2(e2="1 of 60, superseded by the VCU's page 00", synth=61),
             "14:00:00 veh nothing relevant\n",
             "does not get to excuse it",
             "a SUPERSEDED end with no VCU page 00 anywhere")
 
-    refuses(log2(synth=37), veh_b1, "sum to 40 but the core's final synth",
-            "per-burst counts summing to 40 against a final synth of 37")
+    refuses(log2(synth=117), veh_b1, "sum to 120 but the core's final synth",
+            "per-burst counts summing to 120 against a final synth of 117")
 
-    refuses(log2(drop_second_end=True, synth=40), veh_b1,
+    refuses(log2(drop_second_end=True, synth=120), veh_b1,
             "never reported how it ended",
             "two REPEATs but only one end line")
 
-    refuses(log2(e1="13 of 20, complete", synth=33), veh_b1,
+    refuses(log2(e1="13 of 60, complete", synth=73), veh_b1,
             "reports COMPLETE but sent 13",
             "an end claiming COMPLETE while short")
 
-    refuses(log2(e1="21 of 20, complete", synth=41), veh_b1,
+    refuses(log2(e1="61 of 60, complete", synth=121), veh_b1,
             "more than it announced",
-            "a burst sending 21 of an announced 20")
+            "a burst sending 61 of an announced 60")
 
     # ABANDONED (spec 4.1, 2026-10-07): legal only when a spec 6.1 session
     # boundary is witnessed inside the burst's window -- the VCU's STAND_BY
     # or EXPORT, the pilot timer going back to 0 (charger_sim's HANDLE
     # PULLED / REPLUGGED), or the charger silent for 20 s. Until 2026-10-08
     # every ABANDONED end failed, pending that text (tracker F item 1).
-    ab = log2(e2="3 of 20, abandoned on session reset", synth=23)
-    board_ab = log2(e2="a=3 b=20 c=2", synth=23)
+    ab = log2(e2="3 of 60, abandoned on session reset", synth=63)
+    board_ab = log2(e2="a=3 b=60 c=2", synth=63)
     veh_sb2 = veh_b1 + "15:12:48 veh VCU: commanding STAND_BY (session over)\n"
     chg_pull = ("15:12:48 chg charger: PILOT TIMER BACK TO 0 at t=900.6s, "
                 "0.6 s after the VCU's STAND_BY\n")
@@ -282,7 +292,7 @@ def main():
     for intp, form in ((ab, "prose"), (board_ab, "board code 2")):
         ok, why = R._repeat_bursts(intp, veh_sb2)
         check(ok and "abandoned, boundary VCU STAND_BY" in why,
-              "%s: ABANDONED at 3 of 20 passes with the VCU's STAND_BY at "
+              "%s: ABANDONED at 3 of 60 passes with the VCU's STAND_BY at "
               "15:12:48 inside the window -> %s" % (form, why))
     ok, why = R._repeat_bursts(ab, veh_b1, chg_text=chg_pull)
     check(ok and "pilot timer back to 0" in why,
@@ -312,10 +322,10 @@ def main():
             "(ceiling)\n", "neither log shows",
             "a VCU page 00 that is not STAND_BY or EXPORT is no session "
             "boundary, so it does not witness ABANDONED")
-    refuses(log2(e2="20 of 20, abandoned on session reset", synth=40),
+    refuses(log2(e2="60 of 60, abandoned on session reset", synth=120),
             veh_sb2, "nothing left to send",
-            "ABANDONED claiming all 20 sent, witness or not")
-    refuses(log2(e2="a=3 b=20 c=7", synth=23),
+            "ABANDONED claiming all 60 sent, witness or not")
+    refuses(log2(e2="a=3 b=60 c=7", synth=63),
             veh_sb2, "does not account for",
             "an end code the harness does not know (c=7), even with a "
             "boundary in the window")
@@ -335,14 +345,14 @@ def main():
     # The board's own line form ("[t] STATE REPEAT ended a= b= c=", no host
     # clock) is read by the same key, so a hardware log is not demoted to
     # the aggregate.
-    ends = R._burst_ends("[  12.345] OVERRIDE REPEAT ended a=9 b=20 c=1\n")
-    check(ends == [(9, 20, "superseded by the VCU's page 00")],
+    ends = R._burst_ends("[  12.345] OVERRIDE REPEAT ended a=9 b=60 c=1\n")
+    check(ends == [(9, 60, "superseded by the VCU's page 00")],
           "the board's line form of the end is read: a=sent b=announced "
           "c=code -> %r" % (ends,))
-    # Field order: a is what went, b what was announced. Swapped, 20 sent of
+    # Field order: a is what went, b what was announced. Swapped, 60 sent of
     # 9 announced must not pass as a complete burst.
-    refuses(log2(e1="a=20 b=9 c=0", synth=29), veh_b1, "",
-            "an end line with a and b swapped (20 sent of 9 announced)")
+    refuses(log2(e1="a=60 b=9 c=0", synth=69), veh_b1, "",
+            "an end line with a and b swapped (60 sent of 9 announced)")
     # The old prose end line is not read any more.
     check(R._burst_ends("14:18:28 intp REPEAT ended: 9 of 20, superseded by "
                         "the VCU's page 00\n") is None,
@@ -351,7 +361,7 @@ def main():
 
     # And the saved logs must still take the aggregate path, labelled.
     intp_fd, veh_fd = logs("fault-during-override")
-    ok, why = R._repeat_bursts(intp_fd, veh_fd)
+    ok, why = R._repeat_bursts(intp_fd, veh_fd, frames=REAL_FRAMES)
     check(ok and why.startswith("aggregate (no end lines)"),
           "a log recorded before the end lines existed is scored in "
           "aggregate AND says so, so nobody reads it as per-burst")
@@ -368,20 +378,20 @@ def main():
     # followed by another repeat later in the run, which is most of them.
     print("\nspec 4.1 replaced (a repeat starting over one in flight):")
 
-    def log_repl(gap_s=0, sent=9, e2="20 of 20, complete", synth=None,
+    def log_repl(gap_s=0, sent=9, e2="60 of 60, complete", synth=None,
                  drop_next_repeat=False):
         """Burst 1 replaced `gap_s` seconds after it opened at 14:18:27."""
         if synth is None:
-            synth = sent + 20
+            synth = sent + 60
         t2 = "14:18:%02d" % (27 + gap_s)
         rows = [
             "14:18:27 intp [OVERRIDE] REPEAT: the VCU's standing page-00 "
-            "command to the charger a=1 b=1 c=20",
-            "%s intp [OVERRIDE] REPEAT ended a=%d b=20 c=3" % (t2, sent),
+            "command to the charger a=1 b=1 c=60",
+            "%s intp [OVERRIDE] REPEAT ended a=%d b=60 c=3" % (t2, sent),
         ]
         if not drop_next_repeat:
             rows.append("%s intp [SAFE] REPEAT: the VCU's standing page-00 "
-                        "command to the charger a=1 b=3 c=20" % t2)
+                        "command to the charger a=1 b=3 c=60" % t2)
             rows.append("%s intp [SAFE] REPEAT ended %s" % (t2, end(e2)))
         rows.append("15:30:00 intp final state=SAFE  fwd v->c=1 "
                     "c->v=1 modified=0 synth=%d" % synth)
@@ -396,17 +406,17 @@ def main():
           "burst 1 replaced in the same second, next REPEAT inside its "
           "window, passes with no VCU frame involved -> %s" % why)
 
-    # THE +100..+950 ms CASES. Both logs are stamped to the second, so
-    # every sub-second offset inside one burst collapses onto gap 0, and
-    # the 1,000 ms boundary lands on gap 1. These are the runs that were
-    # CORRECT and that both the old and the new scoring failed before the
-    # end line existed -- two REPEATs with one end between them.
-    for sent in (2, 9, 19):
-        ok, why = R._repeat_bursts(log_repl(gap_s=0, sent=sent), veh_none)
+    # Replacements at any point of the burst. Both logs are stamped to the
+    # second, so an offset inside one second collapses onto it, and the
+    # 3,000 ms boundary lands on gap 3. Such runs were CORRECT, and both the
+    # old and the new scoring failed them before the end line existed -- two
+    # REPEATs with one end between them.
+    for sent, gap in ((2, 0), (9, 0), (19, 0), (21, 1), (59, 2)):
+        ok, why = R._repeat_bursts(log_repl(gap_s=gap, sent=sent), veh_none)
         check(ok, "a replacement %d frames in is a PASS now that the end "
                   "line exists (was: 2 REPEATs, 1 end) -> %s" % (sent, why))
-    ok, why = R._repeat_bursts(log_repl(gap_s=1), veh_none)
-    check(ok, "and at the 1,000 ms boundary, one second later, still "
+    ok, why = R._repeat_bursts(log_repl(gap_s=3), veh_none)
+    check(ok, "and at the 3,000 ms boundary, three seconds later, still "
               "inside the window -> %s" % why)
 
     # MUST FAIL 1: nothing replaced it.
@@ -416,27 +426,41 @@ def main():
 
     # MUST FAIL 2: the next REPEAT is outside the replaced burst's window,
     # so burst 1 had already finished or been abandoned and REPLACED is
-    # the wrong reason. gap 3 s against a 1,000 ms burst plus the one
+    # the wrong reason. gap 5 s against a 3,000 ms burst plus the one
     # second of log resolution.
-    refuses(log_repl(gap_s=3), veh_none,
+    refuses(log_repl(gap_s=5), veh_none,
             "outside its window",
             "a REPLACED end whose next REPEAT starts after the window")
 
     # MUST FAIL 3: a burst with nothing left to send cannot be replaced --
     # the hook only fires with frames still owed, so this contradicts the
     # code that writes the line.
-    refuses(log_repl(gap_s=0, sent=20), veh_none,
+    refuses(log_repl(gap_s=0, sent=60), veh_none,
             "cannot be replaced",
-            "a REPLACED end claiming it sent all 20 of 20")
+            "a REPLACED end claiming it sent all 60 of 60")
 
     # MUST FAIL 4: the replaced frames count toward synth, so a final
     # synth that omits them is a run whose own numbers disagree.
-    refuses(log_repl(gap_s=0, sent=9, synth=20), veh_none,
+    refuses(log_repl(gap_s=0, sent=9, synth=60), veh_none,
             "final synth",
-            "a final synth of 20 that omits the 9 replaced frames")
+            "a final synth of 60 that omits the 9 replaced frames")
 
     print("\nthe window:")
-    hits = R._page00_in_burst(veh, "02:13:37")
+    check(R._burst_window("00:00:10") == (10, 14)
+          and R._burst_window("00:00:10", REAL_FRAMES) == (10, 12),
+          "60 frames x 50 ms and one second of log resolution: 4 s; the "
+          "saved logs' 20 frames: 2 s")
+    ok, _w = R._repeat_bursts(
+        log2(e2="59 of 60, superseded by the VCU's page 00", synth=119),
+        "15:12:50 veh VCU: dropping energy flow, mode left at "
+        "CHARGER_LOW_POWER\n")
+    check(ok, "a VCU page 00 in the burst's third second ends it: inside "
+              "the window")
+    refuses(log2(e2="59 of 60, superseded by the VCU's page 00", synth=119),
+            "15:12:52 veh VCU: dropping energy flow, mode left at "
+            "CHARGER_LOW_POWER\n", "does not get to excuse it",
+            "a VCU page 00 5 s after the burst began cannot have ended it")
+    hits = R._page00_in_burst(veh, "02:13:37", REAL_FRAMES)
     # Two page-00 changes share that second -- the flow drop and the
     # STAND_BY command -- so the window returns both. Asserting a
     # single-element list here failed on the real log, which was the
@@ -444,12 +468,12 @@ def main():
     check(set(hits) == {"02:13:38"} and len(hits) == 2,
           "both of the VCU's page-00 changes at 02:13:38 fall inside the "
           "burst opened at 02:13:37 (got %s)" % hits)
-    check(R._page00_in_burst(veh, "02:10:00") == [],
+    check(R._page00_in_burst(veh, "02:10:00", REAL_FRAMES) == [],
           "and a burst three minutes earlier finds nothing, so the window "
           "is a window and not a whole-log search")
 
     # repeat_ended(): the coverage-gap scenarios' required end (tester,
-    # 2026-10-16). It must find its own reason, short of 20, and nothing
+    # 2026-10-16). It must find its own reason, short of 60, and nothing
     # else, so a run whose race went the other way FAILS rather than
     # passing on the other checks.
     print("\nrepeat_ended (the named end a scenario requires):")
@@ -457,21 +481,68 @@ def main():
     def matches(exp, line):
         kind, pat = exp
         return kind == "intp_event" and re.search(pat, line) is not None
-    line = "[2505312] OVERRIDE     REPEAT ended a=%d b=20 c=%d"
-    check(matches(R.repeat_ended(1), line % (12, 1)),
-          "repeat_ended(1) finds a SUPERSEDED end at 12 of 20")
-    check(matches(R.repeat_ended(0, short=False), line % (20, 0)),
-          "repeat_ended(0, short=False) finds a COMPLETE end at 20 of 20")
+    line = "[2505312] OVERRIDE     REPEAT ended a=%d b=60 c=%d"
+    for sent in (0, 6, 12, 59):
+        check(matches(R.repeat_ended(1), line % (sent, 1)),
+              "repeat_ended(1) finds a SUPERSEDED end at %d of 60" % sent)
+    check(matches(R.repeat_ended(0, short=False), line % (60, 0)),
+          "repeat_ended(0, short=False) finds a COMPLETE end at 60 of 60")
+    check(not matches(R.repeat_ended(0, short=False),
+                      "[1] OVERRIDE     REPEAT ended a=20 b=20 c=0"),
+          "can fail: a COMPLETE end of the 20-frame repeat (until "
+          "2026-12-28) is not one")
     for exp, sent, code, what in (
-            (R.repeat_ended(1), 20, 0, "a COMPLETE end (the race lost)"),
-            (R.repeat_ended(1), 20, 1, "a SUPERSEDED end claiming 20 of 20"),
+            (R.repeat_ended(1), 60, 0, "a COMPLETE end (the race lost)"),
+            (R.repeat_ended(1), 60, 1, "a SUPERSEDED end claiming 60 of 60"),
             (R.repeat_ended(1), 12, 3, "a REPLACED end"),
             (R.repeat_ended(1), 12, 10, "reason 10 (not 1)"),
             (R.repeat_ended(3), 12, 2, "a RESET end, for REPLACED"),
             (R.repeat_ended(2), 12, 1, "a SUPERSEDED end, for RESET"),
-            (R.repeat_ended(0, short=False), 19, 0, "19 sent, for COMPLETE")):
+            (R.repeat_ended(0, short=False), 59, 0, "59 sent, for COMPLETE")):
         check(not matches(exp, line % (sent, code)),
               "can fail: it does not accept %s" % what)
+
+    # release_repeat_complete(): spec 9, the termination scenarios. The
+    # override's own repeat comes first and must not stand in for the
+    # release's.
+    print("\nrelease_repeat_complete (spec 9, the release's repeat):")
+
+    def rel_log(ov="a=60 b=60 c=0", rel="a=60 b=60 c=0", release=True,
+                repeat=True, ended=True):
+        rows = ["10:00:00 intp [OVERRIDE] REPEAT: the VCU's standing page-00 "
+                "command to the charger a=1 b=1 c=60",
+                "10:00:03 intp [OVERRIDE] REPEAT ended " + ov]
+        if release:
+            rows.append("10:30:00 intp [HOLD] RELEASE: the VCU's Low Power "
+                        "now reaches the charger; the setpoint is ours a=610 "
+                        "b=0 c=0")
+        if repeat:
+            rows.append("10:30:00 intp [HOLD] REPEAT: the VCU's standing "
+                        "page-00 command to the charger a=1 b=3 c=60")
+        if ended:
+            rows.append("10:30:03 intp [HOLD] REPEAT ended " + rel)
+        return "\n".join(rows) + "\n"
+
+    ok, why = R._release_repeat_complete(rel_log())
+    check(ok, "the release's repeat COMPLETE at 60 of 60 passes -> %s" % why)
+    ok, why = R._release_repeat_complete(rel_log(ov="a=9 b=60 c=3"))
+    check(ok, "...whatever the override's own repeat did (4.1's judge has "
+              "that one) -> %s" % why)
+    for kw, frag, what in (
+            (dict(rel="a=20 b=60 c=1"), "superseded",
+             "a release repeat the VCU cut at 20 of 60, witness or not"),
+            (dict(rel="a=20 b=20 c=0"), "20 of 20",
+             "a COMPLETE repeat of 20 frames"),
+            (dict(rel="a=59 b=60 c=0"), "59 of 60",
+             "COMPLETE claimed at 59 of 60"),
+            (dict(ended=False), "no end line",
+             "no end line after the release: the override's end does not "
+             "count"),
+            (dict(repeat=False, ended=False), "no REPEAT after",
+             "no repeat after the release"),
+            (dict(release=False), "never logged a RELEASE", "no release")):
+        ok, why = R._release_repeat_complete(rel_log(**kw))
+        check(not ok and frag in why, "can fail: %s -> %s" % (what, why))
 
     if failures:
         print("\n%d failure(s)" % failures)

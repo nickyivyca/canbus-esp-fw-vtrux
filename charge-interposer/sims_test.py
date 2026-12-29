@@ -73,7 +73,8 @@ def check(cond, what):
 
 def vcu_reaction(src, veh_conn, unplug_after=None, horizon=120.0):
     """A VCU in its mode-3 hold sees the charger leave 12 at t=10 s with
-    `src`; -> (flow-drop delay or None, STAND_BY gap or None)."""
+    `src`, or the BMS's EPO when `src` is "EPO"; -> (flow-drop delay or
+    None, STAND_BY gap or None)."""
     v = VCU(Clock())
     v.start(0.0)
     v.on_charger(0.5, P.CHG_STATE_CHARGING, 0, 1)
@@ -84,7 +85,10 @@ def vcu_reaction(src, veh_conn, unplug_after=None, horizon=120.0):
     while t < t0 + horizon:
         if unplug_after is not None and t >= t0 + unplug_after:
             conn = 0
-        v.on_charger(t, P.CHG_STATE_FAULT, src, conn)
+        if src != "EPO":
+            v.on_charger(t, P.CHG_STATE_FAULT, src, conn)
+        elif t == t0:
+            v.on_epo(t)
         v.update(t, STEP, 80.0, 100.0)
         if v.standby_t is not None:
             break
@@ -105,14 +109,16 @@ def vcu_problems(table=None, plug_in_s=None):
     probs = []
     try:
         tol = STEP * 1.5
+        # source 4: the VCM follows the BMS's EPO, before the charger stops
+        # (spec 9, user 2026-12-28)
         for src, lo, hi in ((11, 0.8, 1.1), (3, 0.2, 0.7), (14, 2.9, 2.9),
-                            (4, 0.1, 0.2)):
+                            ("EPO", 0.1, 0.2)):
             drop, gap = vcu_reaction(src, 0)
             if drop is None or not lo - tol <= drop <= hi + tol:
-                probs.append("source %d: flow 0 after %s s, spec %.2f-%.2f s"
+                probs.append("source %s: flow 0 after %s s, spec %.2f-%.2f s"
                              % (src, drop, lo, hi))
             if gap is None or abs(gap - 0.25) > 0.02:
-                probs.append("source %d: STAND_BY %s s after the flow drop "
+                probs.append("source %s: STAND_BY %s s after the flow drop "
                              "out of the hold, spec ~0.25 s" % (src, gap))
         drop, gap = vcu_reaction(11, 1, horizon=120.0)
         if drop is None or abs(drop - 84.0) > tol:
@@ -362,9 +368,9 @@ def measured():
     shows observed against the spec and not only ok."""
     out = []
     for src, lo, hi in ((11, 0.8, 1.1), (3, 0.2, 0.7), (14, 2.9, 2.9),
-                        (4, 0.1, 0.2)):
+                        ("EPO", 0.1, 0.2)):
         drop, gap = vcu_reaction(src, 0)
-        out.append("vehicle_sim source %d, plug out: flow 0 after %s s (spec "
+        out.append("vehicle_sim source %s, plug out: flow 0 after %s s (spec "
                    "%.2f-%.2f s), STAND_BY %s s after it"
                    % (src, _f(drop), lo, hi, _f(gap)))
     drop, gap = vcu_reaction(11, 1, horizon=120.0)
@@ -561,10 +567,12 @@ def cli_problems(help_text=None):
             ("vehicle_sim.py", ("--startup-transient", "--transient-hold-s",
                                 "--stale-wake-soc", "--no-stale-wake-soc",
                                 "--stale-wake-soc-s",
-                                "--bms-reset-on-pull", "--no-bms-reset-on-pull",
                                 "--hold-dither", "--no-hold-dither",
-                                "--restart-on-replug", "--aux-step"), ()),
+                                "--restart-on-replug", "--aux-step",
+                                "--capture"),
+             ("--bms-reset-on-pull", "--log ")),
             ("charger_sim.py", ("--pilot-duty", "--evse-a", "--silent-at",
+                                "--pull {quick,slow}",
                                 "--fault-after-repeat-s"), ("--fault-retry",))):
         text = (help_text or {}).get(script)
         if text is None:
@@ -619,7 +627,7 @@ def refusal_problems(parse=None):
 def wiring_problems(make_truck=None, make_charger=None):
     """The command line reaches the pinned models: vehicle_sim.make_truck
     and charger_sim.make_charger. The defaults are the rulings' (B1 off;
-    B2a, B2b, B3 on); each switch sets its model; with no --evse-a the
+    B2a, B2b (a slow pull), B3 on); each switch sets its model; with no --evse-a the
     charger takes its limit from --pilot-duty (Charger(evse_a=None), from
     the move). The functions are replaced for the can-fail."""
     make_truck = make_truck or VS.make_truck
@@ -629,33 +637,32 @@ def wiring_problems(make_truck=None, make_charger=None):
     def truck(*argv):
         return make_truck(VS.parse_args(list(argv)), Clock())
     t = truck()
-    got = (t.vcu.startup_transient, t.bms.stale_wake, t.bms.reset_on_pull,
+    got = (t.vcu.startup_transient, t.bms.stale_wake,
            t.vcu.hold_dither, t.vcu.evap, t.vcu.no_standby,
-           t.vcu.restart_on_replug)
-    if got != (False, True, True, True, False, False, False):
-        probs.append("defaults (B1, B2a, B2b, B3, evap, no_standby, "
-                     "restart_on_replug) are %r" % (got,))
+           t.vcu.restart_on_replug, t.vcu.hvil_early)
+    if got != (False, True, True, False, False, False, False):
+        probs.append("defaults (B1, B2a, B3, evap, no_standby, "
+                     "restart_on_replug, hvil_early) are %r" % (got,))
     t = truck("--startup-transient", "--transient-hold-s", "71.6",
-              "--no-stale-wake-soc", "--no-bms-reset-on-pull",
-              "--no-hold-dither", "--evap", "--soc", "83",
+              "--no-stale-wake-soc", "--no-hold-dither", "--evap", "--soc", "83",
               "--no-standby-on-unplug", "--restart-on-replug",
               "--hvil-before-flow-drop", "--bms-stuck-chg-max", "12.5",
               "--p12-w", "266", "--aux-step", "60:136", "--aux-step", "120:60",
               "--outlier-cell", "7", "--outlier-pct", "-2.5")
     want = dict(startup_transient=True, transient_hold_s=71.6, stale_wake=False,
-                reset_on_pull=False, hold_dither=False, evap=True,
+                hold_dither=False, evap=True,
                 above_ceiling_start=True, no_standby=True,
                 restart_on_replug=True, hvil_early=True, stuck_chg_max=12.5,
                 p12_w=266.0, steps=[(60.0, 136.0), (120.0, 60.0)],
                 vcm_evap=True, soc=83.0)
     got = dict(startup_transient=t.vcu.startup_transient,
                transient_hold_s=t.vcu.transient_hold_s,
-               stale_wake=t.bms.stale_wake, reset_on_pull=t.bms.reset_on_pull,
+               stale_wake=t.bms.stale_wake,
                hold_dither=t.vcu.hold_dither, evap=t.vcu.evap,
                above_ceiling_start=t.vcu.above_ceiling_start,
                no_standby=t.vcu.no_standby,
                restart_on_replug=t.vcu.restart_on_replug,
-               hvil_early=t.bms.hvil_early, stuck_chg_max=t.bms.stuck_chg_max,
+               hvil_early=t.vcu.hvil_early, stuck_chg_max=t.bms.stuck_chg_max,
                p12_w=t.loads.p12_w, steps=list(t.loads.schedule.steps),
                vcm_evap=t.vcm.evap, soc=round(t.pack.soc_pct, 1))
     for k in want:
@@ -673,6 +680,12 @@ def wiring_problems(make_truck=None, make_charger=None):
         c = make_charger(ap.parse_args(argv), Clock())
         if abs(c.evse_a - evse) > 1e-9:
             probs.append("make_charger %s: evse_a %r, want %r" % (argv, c.evse_a, evse))
+    for argv, want_s in (([], 2.4), (["--pull", "slow"], 2.4),
+                         (["--pull", "quick"], 0.4)):
+        c = make_charger(ap.parse_args(argv), Clock())
+        if c.pilot_lost_s != want_s:
+            probs.append("make_charger %s: the pilot is lost %r s after the "
+                         "pull, want %r" % (argv, c.pilot_lost_s, want_s))
     c = make_charger(ap.parse_args(["--hold-a", "5", "--pilot-start-min", "3",
                                     "--pilot-reset-after-standby-s", "1.1",
                                     "--fault-flag-lead-s", "-0.2"]), Clock())
@@ -828,10 +841,63 @@ def repeat_seen_problems(charger_cls=None):
     return probs
 
 
+def bms_silences(pull, phys_in=None):
+    """A closed loop of the two sims' models, joined by the CAN frames and by
+    the physics link's own frames (charger_sim.phys_out, vehicle_sim.phys_in),
+    with one handle pull at 20 s -> [(from, to)] in seconds from the flow drop:
+    each time over 0.45 s with no 0x410, the last one to the end of the run."""
+    phys_in = phys_in or VS.phys_in
+    clock = Clock()
+    truck = VS.make_truck(VS.parse_args(["--soc", "60"]), clock)
+    c = CS.make_charger(CS.build_parser().parse_args(["--pull", pull]), clock)
+    port = c.ports["pt"]
+    truck.vcu.start()
+    seen, end = [], 32.0
+    while clock.now() < end:
+        t = clock.advance(STEP)
+        for fid, data in CS.phys_out(c):
+            phys_in(truck, fid, data)
+        c.set_input("pack_v", truck.pack.pack_v)
+        truck.step()
+        c.step()
+        if t >= 20.0 and c.unplugged_t is None:
+            c.unplug(t)
+        truck.emit()
+        c.emit()
+        for f in truck.drain():
+            port.deliver(f)
+            if f.arb_id == 0x410:
+                seen.append(t)
+        for f in port.drain():
+            truck.deliver(f)
+    t0 = truck.vcu.flow_off_t
+    if t0 is None:
+        return None
+    return [(a - t0, b - t0) for a, b in zip(seen, seen[1:] + [end])
+            if b - a > 0.45]
+
+
+def wake_problems(phys_in=None):
+    """The charger's wake output reaches the VCM over the physics link, and
+    --pull decides what the BMS does after a handle pull (shared/models
+    bms.md, "The wires"; spec 7): after a slow one it is silent, sends again,
+    and falls silent for good; after a quick one it is silent for good."""
+    probs = []
+    for pull, n in (("slow", 2), ("quick", 1)):
+        got = bms_silences(pull, phys_in)
+        txt = ("no flow drop" if got is None else
+               ", ".join("%.2f to %.2f s" % g for g in got) or "none")
+        if got is None or len(got) != n or got[0][0] < 0:
+            probs.append("a %s pull: the BMS's silences after the flow drop "
+                         "are %s; want %d" % (pull, txt, n))
+    return probs
+
+
 def recommand_problems(vcu_cls=None):
-    """vehicle_sim's spec 6 stimulus: recommand_charger() sends one 20-frame
-    CHARGER burst with flow 1, and the VCU then does not cut off again, so
-    the scenario ends from the charger side."""
+    """vehicle_sim's spec 6 stimulus: recommand_charger() sends one CHARGER
+    burst with flow 1, of the truck's length (spec 4.1: 55 to 64 frames; the
+    model's from tag 2026.12.28.7), and no other page 00. The VCU then does
+    not cut off again, so the scenario ends from the charger side."""
     cls = vcu_cls or VCU
     probs = []
     v = cls(Clock(), evap=True, start_soc=79.8)
@@ -846,9 +912,14 @@ def recommand_problems(vcu_cls=None):
     v.pending = []
     v.recommand_charger(t)
     want = P.enc_master(1, P.MODE_CHARGER)
-    if v.pending != [want] * VCUM.BURST_FRAMES:
-        probs.append("the re-command is not one %d-frame CHARGER flow-1 "
-                     "burst (%d frames)" % (VCUM.BURST_FRAMES, len(v.pending)))
+    n = 0
+    while n < len(v.pending) and v.pending[n] == want:
+        n += 1
+    if not 55 <= n <= 64 or any(P.page_key(f) == P.PAGE_MASTER
+                                for f in v.pending[n:]):
+        probs.append("the re-command is not one CHARGER flow-1 burst of 55 "
+                     "to 64 frames: %d of them, then %s"
+                     % (n, [bytes(f).hex() for f in v.pending[n:n + 3]]))
     for _ in range(int(30.0 / STEP)):
         t += STEP
         v.update(t, STEP, 80.2, 300.0)
@@ -1121,6 +1192,18 @@ def main():
     def charger_fixed(args, clock):
         args.evse_a = 16.0 if args.evse_a is None else args.evse_a
         return CS.make_charger(args, clock)
+    for p in wake_problems():
+        check(False, "the wake line: " + p)
+    check(not wake_problems(), "the charger's wake output reaches the VCM over "
+          "the physics link: after a slow pull the BMS falls silent, sends "
+          "again and falls silent for good; after a quick one it is silent for "
+          "good")
+
+    def no_wake(truck, fid, data):
+        if fid != VS.busmod.PHYS_WAKE_ID:
+            VS.phys_in(truck, fid, data)
+    check(bool(wake_problems(phys_in=no_wake)),
+          "can fail: a wake output not carried on the link is caught")
     check(bool(wiring_problems(make_truck=truck_no_b2a)),
           "can fail: --no-stale-wake-soc not passed to the BMS is caught")
     check(bool(wiring_problems(make_truck=truck_no_steps)),

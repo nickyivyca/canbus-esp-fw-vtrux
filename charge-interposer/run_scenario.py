@@ -253,13 +253,14 @@ def released_into_hold():
     return ("chg_released_into_hold", None)
 
 
-def repeat_bursts_of_20():
-    """Spec 4.1: every repeat is the VCU's burst shape -- 20 frames announced,
-    and 20 sent unless the VCU's own page 00 superseded the burst.
+def repeat_bursts():
+    """Spec 4.1: every repeat is 60 frames (BURST_FRAMES; 20 until
+    2026-12-28, user) -- 60 announced, and 60 sent unless one of the spec's
+    three reasons ended it early.
 
     Two halves, because either alone passes while the other is broken: each
-    REPEAT event must say 20, and the final `synth` must account for 20 x the
-    number of REPEAT events. A core that logged 20 and sent 5 passes the
+    REPEAT event must say 60, and the final `synth` must account for 60 x the
+    number of REPEAT events. A core that logged 60 and sent 5 passes the
     first; a core that logged 5 and sent 5 passes the second.
 
     The one exception, and it is the spec's: "A page-00 frame from the VCU
@@ -270,12 +271,25 @@ def repeat_bursts_of_20():
     test_repeat_bursts.py for the mutations that pin what must still fail.
 
     What this CANNOT see is a frame built, counted and then dropped before
-    it reached the bus -- B-1, where `synth` read 20 and 19 frames went out.
-    `synth` is incremented by the core, and the scenario reads the core's
-    own tally. test_machine.py counts the emitted frames instead, which is
-    the half that caught B-1.
+    it reached the bus -- B-1, where `synth` read 20 and 19 frames went out
+    (the repeat was 20 frames then). `synth` is incremented by the core, and
+    the scenario reads the core's own tally. test_machine.py counts the
+    emitted frames instead, which is the half that caught B-1.
     """
-    return ("intp_repeat_20", None)
+    return ("intp_repeats", None)
+
+
+def release_repeat_complete():
+    """Spec 9, the termination scenarios: "the repeat logged as COMPLETE
+    with 60 frames sent (8.3)".
+
+    The repeat is the one the release starts (4.1: the VCU's own Low Power).
+    repeat_bursts() accepts any end that has its witness, so a release
+    repeat that a later page 00 cut short passes it. Spec 9 asks more of
+    these scenarios. Every one that asks for released_into_hold() gets this
+    check (below the scenario list; tester, 2026-12-28).
+    """
+    return ("intp_release_repeat_complete", None)
 
 
 # Spec 4.1's early ends, as the core logs them (8.3): REPEAT ended a=<sent>
@@ -284,16 +298,16 @@ def repeat_bursts_of_20():
 # (REPEAT_END_REASONS). The coverage-gap scenarios (tester, 2026-10-16)
 # each REQUIRE their named end, because a race that went the other way
 # (the burst finishing first) would otherwise pass every other check and
-# show nothing. The per-burst scorer (repeat_bursts_of_20) still judges
+# show nothing. The per-burst scorer (repeat_bursts) still judges
 # each end on its own witness.
-SHORT_SENT = r"a=(?:1[0-9]|[0-9])"         # 0-19 of 20
+SHORT_SENT = r"a=(?:[1-5][0-9]|[0-9])"     # 0-59 of 60
 
 
 def repeat_ended(code, short=True):
     """A REPEAT ended line with reason `code` must be in the interposer log,
-    with fewer than 20 sent when `short` (all 20 for code 0)."""
-    sent = SHORT_SENT if short else r"a=20"
-    return ev(r"REPEAT ended %s b=20 c=%d\b" % (sent, code))
+    with fewer than 60 sent when `short` (all 60 for code 0)."""
+    sent = SHORT_SENT if short else r"a=60"
+    return ev(r"REPEAT ended %s b=60 c=%d\b" % (sent, code))
 
 
 def fault_or_flow_first(override=False):
@@ -1013,7 +1027,7 @@ SCENARIOS = [
                 no_ev(r"TRIP"),
                 no_rewrite_after_release(),
                 released_into_hold(),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"HANDLE PULLED"),
                 veh_ev(r"charger left state 12"),
                 veh_ev(r"commanding STAND_BY"),
@@ -1041,7 +1055,7 @@ SCENARIOS = [
                 no_ev(r"TRIP"),
                 no_rewrite_after_release(),
                 released_into_hold(),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"HANDLE PULLED"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1074,7 +1088,7 @@ SCENARIOS = [
                 release_on_leader(before_soc_100=True),
                 no_rewrite_after_release(),
                 released_into_hold(),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"HANDLE PULLED"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1100,7 +1114,7 @@ SCENARIOS = [
                 release_on_leader(before_soc_100=True),
                 no_rewrite_after_release(),
                 released_into_hold(),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"HANDLE PULLED"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1124,7 +1138,7 @@ SCENARIOS = [
                 ev(r"RELEASE"),
                 no_ev(r"TRIP"),
                 released_into_hold(),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"HANDLE PULLED"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1165,7 +1179,7 @@ SCENARIOS = [
                 ev(r"RELEASE"),
                 no_ev(r"TRIP"),
                 released_into_hold(),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"HANDLE PULLED"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1189,7 +1203,7 @@ SCENARIOS = [
                 ev(r"RELEASE"),
                 no_ev(r"TRIP"),
                 released_into_hold(),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"HANDLE PULLED"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1337,13 +1351,13 @@ SCENARIOS = [
     Scenario(
         "override-ended-by-vcu",
         "Spec 6's 'VCU commanded CHARGE during the override' row: the VCU "
-        "commands CHARGER with the flow bit on 3 s after the override began, "
-        "after its 20-frame repeat. The override ends at once, back to "
+        "commands CHARGER with the flow bit on 5 s after the override began, "
+        "after its 60-frame repeat (3 s). The override ends at once, back to "
         "MONITOR, armed; the handle pull then closes the session. A test "
         "stimulus: no truck has shown it.",
         vehicle=["--evap", "--soc", "79.8", "--imbalance", "0.4",
                  "--stop-on-done", "--max-sim-s", "6000",
-                 "--vcu-charger-after-override-s", "3"],
+                 "--vcu-charger-after-override-s", "5"],
         charger=["--unplug-after-repeat-s", "10"],
         timeout=420,
         expect=[ev(r"LOW_POWER overridden"),
@@ -1352,7 +1366,7 @@ SCENARIOS = [
                 ev_after(r"override ended, armed", r"plug out"),
                 no_ev(r"TRIP"),
                 no_ev(r"RELEASE"),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 veh_ev(r"commanding CHARGER during the override"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1362,7 +1376,7 @@ SCENARIOS = [
         "repeat-superseded-by-vcu",
         "Spec 4.1: 'a page-00 frame from the VCU during a repeat ends the "
         "repeat'. The VCU commands CHARGER 0.3 s after the override began, "
-        "inside its repeat: the repeat ends SUPERSEDED, short of 20, and "
+        "inside its repeat: the repeat ends SUPERSEDED, short of 60, and "
         "the override ends, armed (spec 6). A test stimulus.",
         vehicle=["--evap", "--soc", "79.8", "--imbalance", "0.4",
                  "--stop-on-done", "--max-sim-s", "6000",
@@ -1374,7 +1388,7 @@ SCENARIOS = [
                 ev(r"override ended, armed"),
                 no_ev(r"TRIP"),
                 no_ev(r"RELEASE"),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 veh_ev(r"commanding CHARGER during the override"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1383,10 +1397,10 @@ SCENARIOS = [
     Scenario(
         "repeat-replaced-by-trip",
         "Spec 4.1's own example: an override decided from a tick starts a "
-        "CHARGER repeat, and a trip within its 1,000 ms starts the Low Power "
+        "CHARGER repeat, and a trip within its 3,000 ms starts the Low Power "
         "one, which replaces it. A charger inverterFault 0.2 s after the "
         "repeat reaches the charger: the CHARGER repeat ends REPLACED, short "
-        "of 20, and the trip's repeat follows.",
+        "of 60, and the trip's repeat follows.",
         vehicle=["--evap", "--soc", "79.8", "--imbalance", "0.4",
                  "--stop-on-done", "--max-sim-s", "6000"],
         charger=["--fault-after-repeat-s", "0.2"],
@@ -1395,7 +1409,7 @@ SCENARIOS = [
                 repeat_ended(3),
                 ev(r"TRIP a=8"),
                 no_ev(r"RELEASE"),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"INJECTED FAULT"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1406,14 +1420,14 @@ SCENARIOS = [
         "Spec 4.1 / 6.1: 'a session boundary (6.1), which resets any "
         "repeat'. The charger's pilot timer steps back to 0 with the plug "
         "still in, as the override's repeat reaches it (the core sees it on "
-        "the next 0.9 s pilot frame, inside the repeat's 1 s): the repeat "
-        "ends on the session reset, short of 20. The handle pull 10 s after "
+        "the next 0.9 s pilot frame, inside the repeat's 3 s): the repeat "
+        "ends on the session reset, short of 60. The handle pull 10 s after "
         "the repeat began closes the session. A test stimulus.",
         vehicle=["--evap", "--soc", "79.8", "--imbalance", "0.4",
                  "--stop-on-done", "--max-sim-s", "6000"],
         # 0.0, not 0.2 (the first run's value): the timer rides 0x18FFD8C0,
         # sent every 0.9 s, so a step at 0.2 s could reach the core after a
-        # 1 s repeat had ended.
+        # 1 s repeat had ended (20 frames then; 3 s from 2026-12-28).
         charger=["--pilot-reset-after-repeat-s", "0.0",
                  "--unplug-after-repeat-s", "10"],
         timeout=420,
@@ -1422,7 +1436,7 @@ SCENARIOS = [
                 ev(r"pilot timer stepped back"),
                 no_ev(r"TRIP"),
                 no_ev(r"RELEASE"),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 chg_ev(r"PILOT TIMER BACK TO 0 \(stepped back from [1-9]"),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
@@ -1489,7 +1503,7 @@ SCENARIOS = [
         expect=[ev(r"LOW_POWER overridden"),
                 ev(trip("vmax over hard ceiling")),
                 no_ev(r"RELEASE"),
-                repeat_bursts_of_20(),
+                repeat_bursts(),
                 veh_ev(r"commanding STAND_BY"),
                 final_state("PASSTHROUGH"),
                 vmax_at_most(3.660)]),
@@ -2087,7 +2101,8 @@ else:
 # 19 scenarios. Applied here to every one, so a scenario added later cannot
 # leave it out (tester, 2026-10-07). Likewise every termination scenario --
 # every one that asks for released_into_hold() -- checks that nothing was
-# rewritten after the release (spec 5.2); 3 of the 5 did not.
+# rewritten after the release (spec 5.2); 3 of the 5 did not. And that the
+# release's repeat is logged COMPLETE with 60 frames (spec 9; 2026-12-28).
 for _sc in SCENARIOS:
     _kinds = [k for k, _v in _sc.expect]
     if "diag_frames_ok" not in _kinds:
@@ -2095,6 +2110,9 @@ for _sc in SCENARIOS:
     if ("chg_released_into_hold" in _kinds
             and "diag_no_rewrite_after_release" not in _kinds):
         _sc.expect.append(no_rewrite_after_release())
+    if ("chg_released_into_hold" in _kinds
+            and "intp_release_repeat_complete" not in _kinds):
+        _sc.expect.append(release_repeat_complete())
 del _sc, _kinds
 
 
@@ -2873,12 +2891,13 @@ def _released_into_hold(chg_text, intp_text):
                   "release and held to the handle pull%s" % (sp, earlier))
 
 
-# Spec 4.1 bursts: "20 frames at 50 ms". The spec's literals, NOT the
-# core's Config (tester, 2026-10-07): taking them from the product meant a
-# core whose Config drifted to 10 frames would have been scored against 10
-# and passed.
-BURST_FRAMES = 20
-BURST_MS = BURST_FRAMES * 50
+# Spec 4.1 bursts: "60 frames at 50 ms" (20 until 2026-12-28, user). The
+# spec's literals, NOT the core's Config (tester, 2026-10-07): taking them
+# from the product meant a core whose Config drifted to 10 frames would have
+# been scored against 10 and passed.
+BURST_FRAMES = 60
+BURST_PERIOD_MS = 50
+BURST_MS = BURST_FRAMES * BURST_PERIOD_MS
 
 # Spec 8.2 and the schema doc at schema 5 (user, 2026-11-23): schema 5, the
 # hand-kept firmware version retired, so 0x7F4 B1 and 0x7F7 B4-B5
@@ -2942,24 +2961,25 @@ def _secs(hhmmss):
     return int(h) * 3600 + int(m) * 60 + int(s)
 
 
-def _page00_in_burst(veh_text, start_hhmmss):
+def _page00_in_burst(veh_text, start_hhmmss, frames=None):
     """Did the VCU change page 00 inside this burst? -> [stamps].
 
-    Both logs are stamped to the second and a burst is BURST_MS long, so
-    the window is widened by one second at the top: at this resolution a
+    Both logs are stamped to the second and a burst is `frames` x 50 ms
+    long, so the window is widened by one second at the top: at this
+    resolution a
     frame in the second after the burst's nominal end cannot be told from
     one just inside it. That is deliberately the permissive direction --
     it can only ever EXCUSE a short burst, never condemn a complete one,
     and the mutation tests pin the direction that must still fail.
     """
-    t0, t1 = _burst_window(start_hhmmss)
+    t0, t1 = _burst_window(start_hhmmss, frames)
     return [t for t in VCU_PAGE00.findall(veh_text)
             if t0 <= _secs(t) <= t1]
 
 
-def _boundary_in_burst(veh_text, chg_text, start_hhmmss):
+def _boundary_in_burst(veh_text, chg_text, start_hhmmss, frames=None):
     """-> [(stamp, what)] spec 6.1 boundaries inside this burst's window."""
-    t0, t1 = _burst_window(start_hhmmss)
+    t0, t1 = _burst_window(start_hhmmss, frames)
     hits = []
     for t in VCU_BOUNDARY.findall(veh_text):
         if t0 <= _secs(t) <= t1:
@@ -2973,8 +2993,9 @@ def _boundary_in_burst(veh_text, chg_text, start_hhmmss):
     return hits
 
 
-def _burst_window(start_hhmmss):
-    """-> (t0, t1) seconds, the window a burst started at `start` occupies.
+def _burst_window(start_hhmmss, frames=None):
+    """-> (t0, t1) seconds, the window a burst of `frames` (the spec's
+    BURST_FRAMES by default) started at `start` occupies.
 
     One definition for both the superseding check and the spec 4.1
     replaced check, so the two cannot drift apart. The +1 second is the
@@ -2985,7 +3006,38 @@ def _burst_window(start_hhmmss):
     pin the direction that must still fail.
     """
     t0 = _secs(start_hhmmss)
-    return (t0, t0 + (BURST_MS + 999) // 1000 + 1)
+    ms = (BURST_FRAMES if frames is None else frames) * BURST_PERIOD_MS
+    return (t0, t0 + (ms + 999) // 1000 + 1)
+
+
+def _release_repeat_complete(intp_text):
+    """-> (ok, why). See release_repeat_complete(): the first REPEAT at or
+    after the core's RELEASE line ended COMPLETE, 60 of 60."""
+    rel = None
+    start = None
+    for line in intp_text.splitlines():
+        if rel is None:
+            if RELEASE_LINE.search(line) or RELEASE_LINE_BOARD.search(line):
+                rel = line
+            continue
+        if start is None:
+            if REPEAT_EV.search(line):
+                start = line
+            continue
+        m = REPEAT_END.search(line)
+        if m:
+            sent, ann, code = (int(x) for x in m.groups())
+            why = "the release's repeat ended %s, %d of %d" % (
+                REPEAT_END_REASONS.get(code, "reason %d" % code), sent, ann)
+            if (sent, ann, code) == (BURST_FRAMES, BURST_FRAMES, 0):
+                return (True, why)
+            return (False, why + "; spec 9 asks for COMPLETE with %d frames "
+                    "sent" % BURST_FRAMES)
+    if rel is None:
+        return (False, "the core never logged a RELEASE")
+    if start is None:
+        return (False, "no REPEAT after the core's RELEASE (spec 4.1)")
+    return (False, "the release's repeat has no end line (spec 8.3)")
 
 
 def _burst_ends(intp_text):
@@ -3011,7 +3063,8 @@ def _score_per_burst(starts, ends, synth, veh_text, frames, chg_text=""):
     `synth 21 of 40` plus one superseding frame inside the FIRST burst's
     window passes -- while the same logs fit "burst 1 complete, burst 2 sent
     1 with nothing superseding it", which is a defect. Found by the review
-    session on 2026-10-05 by mutating a real two-burst log: the aggregate
+    session on 2026-10-05 by mutating a real two-burst log (20-frame
+    repeats): the aggregate
     bound, want - frames x superseded, is simply too loose to see it.
 
     The vehicle log stays the witness. The core's own reason says WHICH
@@ -3041,7 +3094,7 @@ def _score_per_burst(starts, ends, synth, veh_text, frames, chg_text=""):
                          % (i + 1, t, sent, ann_e))
             continue
         if why.startswith("superseded"):
-            hits = _page00_in_burst(veh_text, t)
+            hits = _page00_in_burst(veh_text, t, frames)
             if not hits:
                 return (False, "burst %d at %s reports SUPERSEDED at %d of "
                                "%d, but the vehicle log shows no VCU page 00 "
@@ -3071,7 +3124,7 @@ def _score_per_burst(starts, ends, synth, veh_text, frames, chg_text=""):
                                "replaced it, so its frames are unaccounted "
                                "for" % (i + 1, t, sent, ann_e))
             t_next = starts[i + 1][0]
-            w0, w1 = _burst_window(t)
+            w0, w1 = _burst_window(t, frames)
             if not (w0 <= _secs(t_next) <= w1):
                 return (False, "burst %d at %s reports REPLACED at %d of %d, "
                                "but the next REPEAT starts at %s, outside "
@@ -3093,11 +3146,11 @@ def _score_per_burst(starts, ends, synth, veh_text, frames, chg_text=""):
         if why.startswith("abandoned"):
             # SPEC 4.1, 2026-10-07: a repeat ends early on "a session
             # boundary (6.1), which resets any repeat", and "a repeat that
-            # sends fewer than 20 must be explained" by it. The witness is
+            # sends fewer than 60 must be explained" by it. The witness is
             # the boundary in the sims' own logs, inside this burst's
             # window -- never the core's label (tester, 2026-10-08; until
             # the spec text landed, every ABANDONED end failed).
-            hits = _boundary_in_burst(veh_text, chg_text, t)
+            hits = _boundary_in_burst(veh_text, chg_text, t, frames)
             if not hits:
                 return (False, "burst %d at %s reports ABANDONED at %d of "
                                "%d, but neither log shows a spec 6.1 "
@@ -3131,7 +3184,9 @@ def _repeat_bursts(intp_text, veh_text, frames=None, chg_text=""):
 
     Two halves, because either alone passes while the other is broken: every
     REPEAT event must announce `frames`, and the `synth` counter must account
-    for them. A core that logged 20 and sent 5 fails the second.
+    for them. A core that logged 60 and sent 5 fails the second.
+    `frames` is the spec's BURST_FRAMES; a log recorded under the spec's
+    earlier 20 (until 2026-12-28) is scored with frames=20.
 
     A SHORT BURST IS LEGITIMATE WHEN THE VCU SUPERSEDED IT. Spec 4.1: "A
     page-00 frame from the VCU during a repeat ends the repeat; the VCU's
@@ -3139,15 +3194,14 @@ def _repeat_bursts(intp_text, veh_text, frames=None, chg_text=""):
     log shows the VCU changing page 00 inside the burst window -- and a short
     burst with NO such frame still fails, which is what this check is for.
 
-    WHY THE TOLERANCE IS UNCONDITIONAL AND NOT "20 MINUS A FEW". A burst is
-    20 frames x 50 ms = 1,000 ms (spec 4.1), and the VCU drops energy flow
-    REACT_HOLD_S = 1.0 s after the charger leaves state 12. They are a dead
-    heat by construction, so the achieved count is scheduling jitter, not a
-    property of the core. Measured on the same code: `fault-during-override`
-    sent 13 at 1x, 19 at 5x and 7 on the board, while `restart-after-standby`
-    won the identical race and sent all 20. Any threshold inside that range
-    would be a coin toss dressed up as a limit -- and rev 1, which demanded
-    exactly 20, was a check that could only FAIL on this scenario.
+    WHY THE TOLERANCE IS UNCONDITIONAL AND NOT "60 MINUS A FEW". The VCU
+    drops energy flow REACT_HOLD_S = 1.0 s after the charger leaves state 12.
+    A burst is 60 frames x 50 ms = 3,000 ms (spec 4.1), so that flow drop
+    ends a trip's repeat at about a third of it, wherever the VCU's timing
+    puts it: the achieved count is the VCU's, not a property of the core.
+    With the 20-frame repeat (until 2026-12-28) the two were a dead heat:
+    `fault-during-override` sent 13 at 1x, 19 at 5x and 7 on the board, and
+    rev 1, which demanded exactly 20, could only FAIL on this scenario.
 
     THE WITNESS IS THE VEHICLE LOG, not the core's own REPEAT line. Using the
     core's account of why it stopped to excuse the core's own short burst is
@@ -3213,7 +3267,7 @@ def _repeat_bursts(intp_text, veh_text, frames=None, chg_text=""):
 
     superseded = []
     for t, _n in starts:
-        hits = _page00_in_burst(veh_text, t)
+        hits = _page00_in_burst(veh_text, t, frames)
         if hits:
             superseded.append((t, hits[0]))
     if not superseded:
@@ -3837,19 +3891,42 @@ CHG_STALE_CODE = 11             # TRIP a= / 0x7F4 B3: charger frames stale
 STALE_S = 0.500                 # spec 6, both
 
 
+# The simulated BMS falls silent at a session's end while vehicle_sim runs on
+# (shared/models from 2026.12.28.10), so its last frame is the sim's stop only
+# if nothing else of the sim's goes on after it. 0x649, the VCM's evap flag,
+# goes out every 50 ms for as long as the sim runs.
+VEH_ALWAYS_ID = 0x649
+VEH_STOP_SLACK_S = 0.200        # two periods of the BMS's frames
+
+
+def vehicle_sim_stop(witness_rows):
+    """-> (host s, True if the BMS's frames went on to it) of vehicle_sim's
+    stop on the witness, or None if it shows no BMS frame."""
+    bms = [r[0] for r in witness_rows if r[2] in VEH_BMS_IDS]
+    if not bms:
+        return None
+    last = max([r[0] for r in witness_rows if r[2] == VEH_ALWAYS_ID],
+               default=None)
+    if last is None or last - max(bms) <= VEH_STOP_SLACK_S:
+        return (max(bms), True)
+    return (last, False)
+
+
 def earliest_sim_stop(witness_rows):
     """-> (host s, sim, its stale code) of the first sim's last frame on
-    the witness, or None: vehicle_sim's last 0x410-0x440, charger_sim's
-    last forwarded frame (SA 0xC0)."""
-    bms = [r[0] for r in witness_rows if r[2] in VEH_BMS_IDS]
+    the witness, or None: vehicle_sim_stop(), charger_sim's last forwarded
+    frame (SA 0xC0). The code is None where the BMS was silent before
+    vehicle_sim stopped: its stop makes no frame stale."""
+    veh = vehicle_sim_stop(witness_rows)
     chg = [r[0] for r in witness_rows
            if r[2] > 0x7FF and (r[2] & 0xFF) == 0xC0]
     ends = []
-    if bms:
-        ends.append((max(bms), "vehicle_sim", TRIP_STALE_CODE))
+    if veh is not None:
+        ends.append((veh[0], "vehicle_sim",
+                     TRIP_STALE_CODE if veh[1] else None))
     if chg:
         ends.append((max(chg), "charger_sim", CHG_STALE_CODE))
-    return min(ends) if ends else None
+    return min(ends, key=lambda e: e[0]) if ends else None
 
 
 # --- the diag check's last 0x7F4 on a board run (user, 2026-10-28)
@@ -3859,7 +3936,7 @@ def earliest_sim_stop(witness_rows):
 # fall either side of that trip: restart-after-standby's final state was
 # SAFE in run 6019 and OVERRIDE in c40b, with the same last 0x7F4. So on a
 # board run the last 0x7F4 is judged against the board's state when
-# vehicle_sim stopped: its last 0x410-0x440 on the witness, the stop
+# vehicle_sim stopped: vehicle_sim_stop() on the witness, the stop
 # earliest_sim_stop() takes, and the state on the latest serial line that
 # carries one at or before it (an event line, the 1 Hz diag line or the
 # 5 s status line).
@@ -3870,10 +3947,10 @@ BOARD_STATE_LINE = re.compile(r"^(?:\[\s*\d+(?:\.\d+)?\]\s+([A-Z_]+)\s"
 def board_state_at_vehicle_stop(stamped_rows, witness_rows):
     """-> (state, when) for _diag_frames_ok(), or None if the witness has no
     vehicle_sim frame or no serial line before it carries a state."""
-    bms = [r[0] for r in witness_rows if r[2] in VEH_BMS_IDS]
-    if not bms:
+    stop = vehicle_sim_stop(witness_rows)
+    if stop is None:
         return None
-    t_stop = max(bms)
+    t_stop = stop[0]
     best = None
     for h, ln in stamped_rows:
         m = BOARD_STATE_LINE.match(ln)
@@ -3881,9 +3958,9 @@ def board_state_at_vehicle_stop(stamped_rows, witness_rows):
             best = (h, next(g for g in m.groups() if g))
     if best is None:
         return None
-    return (best[1], "when the vehicle sim stopped (its last 0x410-0x440 "
+    return (best[1], "when the vehicle sim stopped (its last %s "
             "on the witness, host %.3f; the board's line at host %.3f)"
-            % (t_stop, best[0]))
+            % ("0x410-0x440" if stop[1] else "0x649", t_stop, best[0]))
 
 
 def no_trip_to_first_stop(pattern, stamped_rows, witness_rows):
@@ -3917,7 +3994,9 @@ def no_trip_to_first_stop(pattern, stamped_rows, witness_rows):
                          "can time" % (ln[:60], dt * 1000))
         elif int(m.group(1)) != code:
             probs.append("TRIP a=%s %.0f ms after %s stopped: not its stale "
-                         "code a=%d" % (m.group(1), dt * 1000, who, code))
+                         "code%s" % (m.group(1), dt * 1000, who,
+                                     " a=%d" % code if code is not None else
+                                     ": the BMS was silent before it"))
         elif not lo <= dt <= hi:
             probs.append("TRIP a=%d %.0f ms after %s's last frame -- spec 6 "
                          "allows %.0f-%.0f ms" % (code, dt * 1000, who,
@@ -4366,7 +4445,7 @@ def check_invariants(trace_path):
     outside an override; page 01 during an override equal to the BMS's
     permission capped by the EVSE (spec 4) -- which is what the 16 A
     scenario's delivered-current check could never see; every repeat the
-    VCU's standing page 00 in the 4.1 direction, 20 frames unless cut; and
+    VCU's standing page 00 in the 4.1 direction, 60 frames unless cut; and
     the 8.1 mirrors. Must run BEFORE check_flight_core(), which deletes a
     trace that diffs clean.
     """
@@ -4609,9 +4688,12 @@ def evaluate(sc, veh_log, chg_log, int_log, timed_out, l1=None, inv=None,
             ok, why = _released_into_hold(chg, intp_wall)
             results.append((ok, "the release landed in the VCU's hold: %s"
                             % why))
-        elif kind == "intp_repeat_20":
+        elif kind == "intp_repeats":
             ok, why = _repeat_bursts(intp_wall, veh, chg_text=chg)
             results.append((ok, "spec 4.1 repeats: %s" % why))
+        elif kind == "intp_release_repeat_complete":
+            ok, why = _release_repeat_complete(intp_wall)
+            results.append((ok, "spec 9, the release's repeat: %s" % why))
         elif kind == "p3a":
             ok, why = _p3a_check()
             results.append((ok, "P3a, the simulation against the truck's "

@@ -25,6 +25,14 @@ cantools>=39
 # (installed there with pip --user, pyserial 3.5, user 2026-11-11).
 pyserial
 
+# The real captures (regress.py, rebuild_capture_traces.py, replay.py),
+# through shared/models' reader: numpy holds the frames, and pyarrow reads
+# the CAN log archive. A capture read also needs CANARCHIVE_LOCAL or
+# CANARCHIVE_SSH in the environment (can-tools' canbench/archive/remote.py
+# describes them).
+numpy
+pyarrow
+
 # Only needed for the real-dongle transports (ixxat / kvaser / pcan /
 # socketcan / gs_usb). All but gs_usb auto-detect via
 # canbench.live.receiver; canbench is not installed from here but loaded

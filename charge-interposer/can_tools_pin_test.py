@@ -12,7 +12,7 @@ working tree or HEAD instead of the pin is caught. The pinned commit has a
 `* text eol=crlf` .gitattributes, so a checkout-style export (which
 converts) is told apart from the raw blobs. No network is needed.
 
-  1. pin(): the committed entry is the reviewer's (repo, 400eaaa7...; it
+  1. pin(): the committed entry is the reviewer's (repo, b4f1146a...; it
      was 14f8ee60... until the pin move of 2026-11-01, then 1cd39420...
      until 2026-11-11's, which took canbench.live.linux_fixes, then
      fa6c0aea... until 2026-11-18's, which took canbench.bench_roles, then
@@ -25,7 +25,8 @@ converts) is told apart from the raw blobs. No network is needed.
      2026-11-23's, which took reader_guard, echo_watch with
      read_after_send=False and replay.pace, then f19d04b5... until
      2026-12-05's, which took ForkedReader's reading child, on_state="row",
-     catch=, pace's hooks and bench_layer.gs_mode); a
+     catch=, pace's hooks and bench_layer.gs_mode, then 400eaaa7... until
+     2026-12-28's, which took archive.remote for the captures); a
      pins file with no can-tools entry, a commit that is short or not
      lower-case hex, or no repo, is refused.
   2. clone(): CAN_TOOLS_DIR unset is refused, naming it; a folder with no
@@ -86,7 +87,7 @@ import can_tools_pin  # noqa: E402
 import scratch_dir  # noqa: E402
 
 REPO = "https://github.com/nickyivyca/can-tools"
-COMMIT = "400eaaa797eac7a1eeab98e547e91ef9665c5150"
+COMMIT = "b4f1146a8e5f143bdc9cb51eba83d59abe622824"
 OTHER = "0123456789abcdef0123456789abcdef01234567"
 FAILS = []
 
@@ -316,7 +317,7 @@ def checks():
     try:
         # 1. the pin
         p = can_tools_pin.pin()
-        check("1 pins.json's can-tools entry is the reviewer's (repo, 400eaaa7...)",
+        check("1 pins.json's can-tools entry is the reviewer's (repo, b4f1146a...)",
               p == {"repo": REPO, "commit": COMMIT}, p)
         for name, entry in (("no can-tools entry", None),
                             ("a short commit", dict(p, commit=COMMIT[:7])),

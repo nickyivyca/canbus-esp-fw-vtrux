@@ -52,6 +52,12 @@ executable and, off Windows, a symbolic link to a file.
      sys.path, once; one imported earlier from that folder is kept, and one
      from elsewhere is refused; a failing pin is refused before sys.path
      changes.
+ 11. use_captures() (2026-12-28), each in a fresh interpreter: the models'
+     capture reader loads with vtrux_bench from the pinned shared/bench,
+     whatever tag that is at, and vtrux_pins from the models' own checkout,
+     and is given the pins file; a file changed in or added to that
+     checkout's shared/tools, or a vtrux_pins imported earlier from
+     elsewhere, is refused.
   5. entry(): gives the values folder() then accepts; a checkout whose HEAD
      is not the tag is refused.
   6. main(): check/where exit 0 on the pin, 1 refused, 2 on a bad call.
@@ -173,6 +179,8 @@ def fixture(base):
     git(src, "init", "-q", "-b", "m")
     write(src, {".gitignore": GITIGNORE,
                 "shared/tools/vtrux_build/digest.py": "# stand-in\n",
+                "shared/tools/vtrux_pins/__init__.py": "MARK = 'T1'\n",
+                "shared/bench/vtrux_bench/scratch.py": "S = 1\n",
                 "shared/bench/vtrux_bench/__init__.py": "MARK = 'T1'\n",
                 "shared/bench/tests/test_x.py": "X = 1\n",
                 "shared/bench/README.md": "readme\n",
@@ -187,7 +195,18 @@ def fixture(base):
                 "shared/test_image_tools/flash_row.py": "F = 1\n",
                 "shared/x2_test_images/witness/w.py": "W = 1\n",
                 # the models (2026-12-28)
-                "shared/models/python/vtrux_models/__init__.py": "MARK = 'T1'\n",
+                "shared/models/python/vtrux_models/__init__.py":
+                    "import os\nMARK = 'T1'\n__path__.append(os.path.dirname("
+                    "os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))\n",
+                # their capture reader, which puts its own checkout's
+                # packages first, as the real one does
+                "shared/models/fidelity/captures.py":
+                    "import os, sys\n_S = os.path.dirname(os.path.dirname("
+                    "os.path.dirname(os.path.abspath(__file__))))\n"
+                    "for _p in ('bench', 'tools'):\n"
+                    "    sys.path.insert(0, os.path.join(_S, _p))\n"
+                    "from vtrux_bench import scratch\nimport vtrux_pins\n"
+                    "PINS = []\n\n\ndef use_canbench(p):\n    PINS.append(p)\n",
                 "shared/models/pack/pack.py": "P = 1\n"})
     if UNIX:
         os.symlink("tests/test_x.py", os.path.join(src, "shared", "bench", "link.py"))
@@ -594,6 +613,44 @@ def checks():
               r.stdout.split() == ["REFUSED", "True"], r.stdout + r.stderr[-400:])
         set_pins(fx, good)
 
+        # 11. use_captures(), in fresh interpreters (2026-12-28)
+        git(fx["src"], "worktree", "add", "-q", "--detach",
+            os.path.join(base, "shared-T2"), "T2")
+        set_pins(fx, dict(good, **{"shared/bench": {
+            "tag": "T2", "commit": fx["b"],
+            "digest": P.git_digest(os.path.join(base, "shared-T2"), fx["b"],
+                                   "shared/bench")}}))
+        show = ("try:\n    c = P.use_captures(pins='the pins file')\n"
+                "    import vtrux_bench, vtrux_models, vtrux_pins\n"
+                "    print(vtrux_bench.MARK, vtrux_models.MARK, vtrux_pins.MARK,"
+                " c.PINS == ['the pins file'])\n"
+                "except P.SharedPinError as e:\n    print('REFUSED', e)\n")
+        r = child(fx, show)
+        check("11 the reader loads with the pinned vtrux_bench (at another tag), "
+              "its own checkout's vtrux_pins and the pins file",
+              r.returncode == 0 and r.stdout.split() == ["T2", "T1", "T1", "True"],
+              r.stdout + r.stderr[-400:])
+        tools = os.path.join(co1, "shared", "tools", "vtrux_pins")
+        write(tools, {"__init__.py": "MARK = 'edited'\n"})
+        r = child(fx, show)
+        check("11 a file changed in that checkout's shared/tools is refused",
+              r.stdout.startswith("REFUSED") and "shared/tools" in r.stdout,
+              r.stdout + r.stderr[-400:])
+        write(tools, {"__init__.py": "MARK = 'T1'\n", "extra.py": "E = 1\n"})
+        r = child(fx, show)
+        check("11 a file added to it is refused",
+              r.stdout.startswith("REFUSED") and "extra.py" in r.stdout,
+              r.stdout + r.stderr[-400:])
+        os.remove(os.path.join(tools, "extra.py"))
+        write(other, {"vtrux_pins/__init__.py": "MARK = 'other'\n"})
+        r = child(fx, "sys.path.insert(0, %r); import vtrux_pins\n" % other + show)
+        check("11 a vtrux_pins imported from elsewhere is refused",
+              r.stdout.startswith("REFUSED") and "vtrux_pins is imported" in r.stdout,
+              r.stdout + r.stderr[-400:])
+        git(fx["src"], "worktree", "remove", "--force",
+            os.path.join(base, "shared-T2"))
+        set_pins(fx, good)
+
         # 5. entry()
         try:
             got = {n: P.entry("T1", n, fx["start"]) for n in P.OURS}
@@ -790,9 +847,9 @@ MUTANTS = [
      "        if where is None or not _same(where, d):", "        if where is None:"),
     ("the models' python/ folder appended, not first",
      "    if not any(_same(p, d) for p in sys.path if p):\n        sys.path.insert(0, d)\n"
-     "    return d\n\n\ndef entry(",
+     "    return d\n\n\ndef use_captures(",
      "    if not any(_same(p, d) for p in sys.path if p):\n        sys.path.append(d)\n"
-     "    return d\n\n\ndef entry("),
+     "    return d\n\n\ndef use_captures("),
     ("the component's folder on sys.path, not its python/",
      'MODELS_PY = "python"', 'MODELS_PY = ""'),
     ("no worktree check of the tag's commit",
@@ -884,8 +941,19 @@ MUTANTS = [
      "    sys.path.insert(0, d)\n    return d\n\n\ndef use_models("),
     ("the models' folder added every call",
      "    if not any(_same(p, d) for p in sys.path if p):\n        sys.path.insert(0, d)\n"
-     "    return d\n\n\ndef entry(",
-     "    sys.path.insert(0, d)\n    return d\n\n\ndef entry("),
+     "    return d\n\n\ndef use_captures(",
+     "    sys.path.insert(0, d)\n    return d\n\n\ndef use_captures("),
+    ("the capture reader's shared/tools not checked",
+     "    if bad:\n        raise SharedPinError(\"%s in %s, which",
+     "    if False:\n        raise SharedPinError(\"%s in %s, which"),
+    ("a file added to the reader's shared/tools accepted",
+     "           + untracked_files(checkout, commit, CAPTURES_NEED))", "           )"),
+    ("a vtrux_pins from elsewhere accepted",
+     "    if where is None or not _same(where, tools):", "    if False:"),
+    ("the reader's own vtrux_bench taken, not the pinned one",
+     "    use_bench(path, start)\n    models = ", "    models = "),
+    ("the reader left with its own can-tools pin",
+     "    captures.use_canbench(pins)\n", ""),
     ("the checkout beside the worktree's parent",
      "os.path.join(top, os.pardir, \"shared-\" + tag)",
      "os.path.join(top, os.pardir, os.pardir, \"shared-\" + tag)"),

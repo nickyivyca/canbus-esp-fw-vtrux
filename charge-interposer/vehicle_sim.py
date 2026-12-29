@@ -26,7 +26,8 @@ Two modes:
                   process sends the pack voltage back on it. Reading the
                   current out of the charger's CAN telemetry instead would let
                   the interposer charge the battery by rewriting a status
-                  message.
+                  message. The charger's wake output, a wire to the VCM, comes
+                  on the same link (from shared/models 2026.12.28.10).
   --mode replay   replays the VCU and BMS frames out of a real capture. Nothing
                   is modelled; the bytes are the truck's own. See replay.py for
                   the offline (no-CAN) equivalent.
@@ -50,6 +51,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import can
 
 import bus as busmod
+import capture_pins
 import protocol as P
 import shared_pin
 
@@ -198,19 +200,33 @@ def make_truck(args, clock):
                    steps=[parse_aux_step(s) for s in (args.aux_step or [])]),
         bms=dict(stuck_chg_max=args.bms_stuck_chg_max,
                  fault_at=args.bms_fault_at, fault_kind=args.bms_fault_kind,
-                 hvil_early=args.hvil_before_flow_drop,
                  stale_wake=args.stale_wake_soc,         # None: the default (on)
-                 wake_soc_s=args.stale_wake_soc_s,       # None: the default
-                 reset_on_pull=args.bms_reset_on_pull),  # None: the default (on)
+                 wake_soc_s=args.stale_wake_soc_s),      # None: the default
         vcu=dict(cutoff_ilim_delay=args.cutoff_ilim_delay,
                  hold_max_s=args.hold_max_s,
+                 hvil_early=args.hvil_before_flow_drop,
                  startup_transient=args.startup_transient,
                  transient_hold_s=args.transient_hold_s,  # None: the default
                  hold_dither=args.hold_dither))            # None: the default (on)
     truck.vcu.no_standby = args.no_standby_on_unplug
     truck.vcu.restart_on_replug = args.restart_on_replug
+    # What charger_sim carries on the physics link, until its first frame. The
+    # run begins at a plug-in, so the charger is awake: its own model starts
+    # with the wake output high.
     truck.pack.set_input("charger_current_a", 0.0)
+    truck.vcu.set_input("evse_wake", 1)
     return truck
+
+
+def phys_in(truck, fid, data):
+    """One frame of the physics link from the charger (charger_sim.phys_out)
+    into the models: the current it delivers into the pack, and its wake
+    output, which the VCM reads."""
+    v = busmod.decode_phys(data)
+    if fid == busmod.PHYS_CURRENT_ID:
+        truck.pack.set_input("charger_current_a", v)
+    elif fid == busmod.PHYS_WAKE_ID:
+        truck.vcu.set_input("evse_wake", int(v))
 
 
 def run_model(args, b, phys):
@@ -224,7 +240,6 @@ def run_model(args, b, phys):
 
     soc100_t = None
     silence = SilenceStop(args.stop_after_charger_silence_s)
-    charger_i = 0.0             # the current the charger delivers (A, + = charging)
     t = 0.0                     # simulated seconds: clock.now() after each pass
     wall0 = time.time()
     next_phys = 0.0
@@ -298,8 +313,7 @@ def run_model(args, b, phys):
             if msg is None:
                 break
             n_p += 1
-            if msg.arbitration_id == busmod.PHYS_CURRENT_ID:
-                charger_i = busmod.decode_phys(bytes(msg.data))
+            phys_in(truck, msg.arbitration_id, bytes(msg.data))
         ph["recv"] = time.perf_counter() - _pt
         ph["n_bus"] = n_b
         ph["n_phys"] = n_p
@@ -308,7 +322,7 @@ def run_model(args, b, phys):
         # The pack takes the charger's DELIVERED current (charger_sim sends
         # it on the physics link); the loads' draw and the contactors are
         # the models' (Truck).
-        pk.set_input("charger_current_a", charger_i)
+        charger_i = pk.inputs.charger_current_a
         truck.step()
         peak["n"] += 1
         for key, v in (("i", charger_i), ("vmax", pk.vmax),
@@ -385,7 +399,9 @@ def build_parser():
     busmod.add_bus_args(ap, default_channel=busmod.PHYSICS_SEGMENT,
                         prefix="phys-", help_role="the HV cable (physics link)")
     ap.add_argument("--mode", choices=("model", "replay"), default="model")
-    ap.add_argument("--log", help="replay mode: capture file (BUSMASTER or candump)")
+    ap.add_argument("--capture", choices=sorted(capture_pins.CAPTURES),
+                    help="replay mode: the capture, by its name in "
+                         "capture_pins.CAPTURES")
     ap.add_argument("--evap", action="store_true",
                     help="model the evap-purge 80 %% SoC ceiling")
     ap.add_argument("--soc", type=float, default=50.0, help="starting SoC %%")
@@ -445,8 +461,8 @@ def build_parser():
                          "boundary that 11 of 49 corpus terminations would "
                          "need.")
     ap.add_argument("--hvil-before-flow-drop", action="store_true",
-                    help="spec 9 variant: the BMS opens HVIL 20 ms BEFORE the "
-                         "VCU drops the flow bit, instead of 30 ms after it. "
+                    help="spec 9 variant: the VCM opens the HVIL line 20 ms "
+                         "BEFORE it drops the flow bit, instead of after it. "
                          "The ordering seen in 5 of the 13 source-11 handle "
                          "pulls in the corpus. Pair it with charger_sim "
                          "--unplug-at: the charger's plug-out report makes the "
@@ -503,17 +519,6 @@ def build_parser():
                          "figure). A longer run, up to the spec's ~60 s, "
                          "tests the spec, not the simulator's fidelity"
                          % BMSM.WAKE_SOC_S)
-    ap.add_argument("--bms-reset-on-pull",
-                    action=argparse.BooleanOptionalAction, default=None,
-                    help="spec 12 9.1 (B2b): %.2f s after the VCU's flow "
-                         "drop for a handle pull (shutdownSource 11) the BMS "
-                         "resets: Ready, chg_done and EPO drop, bcm_chg_max "
-                         "reads the fill, the contactor state goes to 0, "
-                         "Ready comes back at %.2f s and bcm_chg_max ramps "
-                         "from %.2f A. ON by default (the user's Q2 ruling, "
-                         "2026-12-08); --no-bms-reset-on-pull turns it off"
-                         % (BMSM.RESET_AFTER_DROP_S, BMSM.RESET_READY_BACK_S,
-                            BMSM.RESET_RAMP_FROM_A))
     ap.add_argument("--p12-w", type=float, default=LOADSM.P12_MAIN_W,
                     help="the 12 V side's load in W (default %%(default)s, the "
                          "main truck's median at its full-charge holds; the "
@@ -558,7 +563,7 @@ def build_parser():
                          "this many WALL seconds after the first 0x7F4 "
                          "reporting OVERRIDE reaches the vehicle segment, the "
                          "VCU commands CHARGER with the flow bit on. Wall "
-                         "time, because the interposer's repeat is 20 frames "
+                         "time, because the interposer's repeat is 60 frames "
                          "at 50 ms of its own clock at any --time-scale. "
                          "Never seen on a truck.")
     ap.add_argument("--debug", action="store_true")
@@ -610,9 +615,10 @@ def main():
             run_model(args, b, phys)
         else:
             import replay
-            if not args.log:
-                build_parser().error("--mode replay needs --log")
-            replay.replay_to_bus(args.log, b, replay.VEHICLE_IDS,
+            if not args.capture:
+                build_parser().error("--mode replay needs --capture")
+            replay.replay_to_bus(replay.open_capture(args.capture), b,
+                                 replay.VEHICLE_IDS,
                                  speed=args.speed, bus_filter=args.bus_filter,
                                  logger=log)
     except KeyboardInterrupt:

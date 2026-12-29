@@ -273,8 +273,8 @@ HARNESS_PY_CANFAILS = [
     "diag_cadence_test.py",
     # 2026-12-08, spec 3's b1- scenarios
     "b1_scenarios_test.py",
-    # 2026-12-17, the captures' move to CANLogs: regress.case_files (the
-    # charge-interposer reviewer's batch 2026-12-17 (1))
+    # regress.py and replay.py on the shared capture reader (2026-12-28;
+    # from 2026-12-17 regress.case_files, which went with it)
     "regress_offline_test.py",
 ]
 # settings m_lanes_host: where the m-* groups run (module docstring)
@@ -502,6 +502,10 @@ HARNESS_LOCAL = [
     # spec 8's "no LED" (2a acceptance (j)), on a stand-in build: its three
     # rules, its own can-fail and its control
     ("no-led-self-test", ["{interposer_code}/fw_harness/no_led.py", "--self-test"]),
+    # check_port.py against changed copies of machine.cpp and machine.h: a
+    # Config default that names a constant, and the event codes (2026-12-28)
+    ("check-port-self-test",
+     ["{interposer_code}/fw_harness/host_diff/check_port.py", "--self-test"]),
     ("board-reset-test", ["{interposer_code}/board_reset_test.py"]),
     # the forced-order cases' premise and phase option (0041572d); until
     # 2026-11-08 scenario_scope_test.py, whose scope check against c15f8c05

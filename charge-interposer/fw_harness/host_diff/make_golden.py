@@ -16,7 +16,10 @@ the port. Making the input fully explicit means any diff is a real difference in
 the state machine.
 
 Usage:
-    py -3.12 make_golden.py <capture.log> [--name NAME] [--start S] [--end S]
+    python3.13 make_golden.py CAPTURE [--name NAME] [--start S] [--end S]
+
+CAPTURE names a capture of capture_pins.CAPTURES; replay.open_capture reads it
+through shared/models' reader, by its pin (2026-12-28).
 
 Run from the repo root (the Bash tool's working directory).
 """
@@ -36,12 +39,15 @@ import replay as R           # noqa: E402
 TICK_INTERVAL_MS = 10        # must match replay.replay_offline
 
 
-def build(path, out_base, start_s=0.0, end_s=None, bus_filter=None):
+def build(cap, out_base, start_s=0.0, end_s=None, bus_filter=None, ids=None):
+    """`cap`: the shared reader's Capture (replay.open_capture). `ids`: those
+    in the trace, every known one by default."""
     if bus_filter is None:
-        bus_filter = R.detect_pt_bus(path)
-        print("detected powertrain bus: %s" % bus_filter)
+        bus_filter, why = cap.pt_bus()
+        print("powertrain bus: %s" % why)
 
-    known = R.VEHICLE_IDS | R.CHARGER_IDS
+    if ids is None:
+        ids = R.VEHICLE_IDS | R.CHARGER_IDS
     core = M.InterposerCore()
 
     trace_lines = []
@@ -56,12 +62,13 @@ def build(path, out_base, start_s=0.0, end_s=None, bus_filter=None):
                                 % (t_ms, side, oid, 1 if oext else 0,
                                    odata.hex()))
 
-    for t, arb, ext, data in R.iter_pt(path, bus_filter, known):
+    for t_us, arb, ext, data in R.iter_pt(cap, bus_filter, ids):
+        t = t_us / 1e6
         if t < start_s:
             continue
         if end_s is not None and t > end_s:
             break
-        t_ms = int(t * 1000)
+        t_ms = t_us // 1000
         n_in += 1
 
         is_charger = arb in R.CHARGER_IDS
@@ -107,15 +114,17 @@ def build(path, out_base, start_s=0.0, end_s=None, bus_filter=None):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
-    ap.add_argument("capture")
+    ap.add_argument("capture", help="a capture of capture_pins.CAPTURES")
     ap.add_argument("--name", default=None,
-                    help="output base name (default: capture stem)")
+                    help="output base name (default: the capture's name)")
     ap.add_argument("--start", type=float, default=0.0)
     ap.add_argument("--end", type=float, default=None)
     ap.add_argument("--bus", type=int, default=None,
                     help="powertrain bus number; auto-detected if omitted. "
-                         "Must be an int -- the parser compares it to "
-                         "CANFrame.bus, so a string silently matches nothing.")
+                         "Must be an int -- it is compared with the "
+                         "record's channel, so a string matches nothing.")
+    ap.add_argument("--charge-control", action="store_true",
+                    help="only replay.CHARGE_CONTROL_IDS, as evap80 has")
     # WRITES WHERE THE GATE READS. This defaulted to golden/ beside this
     # script, which diff_all.sh has not read since 2026-09-20 -- it globs
     # notes/artifacts/interposer-firmware/. A regeneration therefore
@@ -138,10 +147,11 @@ def main():
 
     name = a.name
     if name is None:
-        name = os.path.splitext(os.path.basename(a.capture))[0]
+        name = a.capture
 
-    build(a.capture, os.path.join(outdir, name),
-          start_s=a.start, end_s=a.end, bus_filter=a.bus)
+    build(R.open_capture(a.capture), os.path.join(outdir, name),
+          start_s=a.start, end_s=a.end, bus_filter=a.bus,
+          ids=R.CHARGE_CONTROL_IDS if a.charge_control else None)
 
 
 if __name__ == "__main__":
