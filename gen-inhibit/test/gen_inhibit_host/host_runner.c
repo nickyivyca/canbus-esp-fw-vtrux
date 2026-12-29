@@ -87,6 +87,16 @@
  *                                 disagree with it.
  *   txdone <t_from> <t_to>         transmits in [from,to) are queued and the
  *                                  controller answers FAILED
+ *   verdict <t_from> <t_to> <t_report> <refused>
+ *                                  the first inhibit frame in [from,to) gets
+ *                                  its verdict at t_report, whatever the core
+ *                                  did in between: refused by the driver (1),
+ *                                  or queued at once and then reported FAILED
+ *                                  (0). Spec 12.4 "the first trip's reason"
+ *                                  needs this order, a trip before the
+ *                                  verdict. The trace prints HELD and VERDICT
+ *                                  lines, with tx_fail before and after. Not
+ *                                  with `load`.
  *   f <t> <id_hex> <dlc> <hexbytes>
  *   end <t>                        stop; defaults to last frame + 1 s
  *
@@ -114,7 +124,7 @@
 typedef struct { int64_t t; uint32_t id; uint8_t dlc; uint8_t data[8]; } rxf_t;
 
 typedef enum { D_MODE, D_BUS, D_TXFAIL, D_TXSTALL, D_TXDONE, D_SKIP,
-               D_LOAD, D_PREEMPT, D_CACHESTALL } dkind_t;
+               D_LOAD, D_PREEMPT, D_CACHESTALL, D_VERDICT, D_REPORT } dkind_t;
 typedef struct { int64_t t; dkind_t k; int64_t a, b, c, d; } dir_t;
 
 static rxf_t *g_f;
@@ -323,6 +333,10 @@ static void bus_occupy(int64_t t, uint8_t dlc)
 static int64_t g_txfail_from = -1, g_txfail_to = -1;
 static int64_t g_txstall_from = -1, g_txstall_to = -1;
 static int64_t g_txdone_from = -1, g_txdone_to = -1;
+static int64_t g_verdict_from = -1, g_verdict_to = -1;   /* `verdict`'s window */
+static int     g_verdict_refused;
+static int     g_verdict_held;      /* an inhibit frame waits for its verdict */
+static gi_frame_t g_verdict_frame;
 static gi_bus_t g_bus;
 
 /* ------------------------------------------------------------ trace out -- */
@@ -439,6 +453,23 @@ static void dispatch(gi_state_t *st, const gi_emit_t *em, int64_t now)
         printf("%lld TX %s id=%03X dlc=%u data=%s ok=%d\n",
                (long long)t_tx, KIND[f->kind], f->id, (unsigned)f->dlc,
                hex, ok);
+
+        if (f->kind == GI_TX_INHIBIT && !g_verdict_held && g_verdict_from >= 0
+            && t_tx >= g_verdict_from && t_tx < g_verdict_to)
+        {
+            /* One frame per directive: its verdict comes at D_REPORT. */
+            g_verdict_held = 1;
+            g_verdict_from = -1;
+            g_verdict_frame = *f;
+            printf("%lld HELD\n", (long long)t_tx);
+            if (!g_verdict_refused)
+            {
+                gi_events_t hev = { 0 };
+                gi_on_tx_result(st, f, true, false, t_tx, &hev);
+                dump_events(&hev);
+            }
+            continue;
+        }
 
         /*
          * `behind` was hard-coded false here until E4, because a core-only
@@ -743,6 +774,13 @@ int main(void)
             g_d[g_nd++] = (dir_t){ t, D_TXDONE, t, x, 0, 0 };
             continue;
         }
+        if (sscanf(line, "verdict %lld %lld %lld %lld", &t, &x, &y, &z) == 4)
+        {
+            if (g_nd + 1 >= MAX_DIRS) { fprintf(stderr, "too many dirs\n"); return 2; }
+            g_d[g_nd++] = (dir_t){ t, D_VERDICT, t, x, z, 0 };
+            g_d[g_nd++] = (dir_t){ y, D_REPORT, 0, 0, 0, 0 };
+            continue;
+        }
         /*
          * skip <t> <trip>  -- the transmit scheduler skipped an inhibit frame at
          * `t`, and `trip` is its "3 within 1 s" verdict.
@@ -856,6 +894,31 @@ int main(void)
                 g_txdone_from = d->a;
                 g_txdone_to = d->b;
                 break;
+            case D_VERDICT:
+                g_verdict_from = d->a;
+                g_verdict_to = d->b;
+                g_verdict_refused = d->c != 0;
+                break;
+            case D_REPORT:
+            {
+                if (!g_verdict_held)
+                {
+                    printf("%lld VERDICT none held\n", (long long)now);
+                    break;
+                }
+                g_verdict_held = 0;
+                gi_events_t rep_ev = { 0 };
+                const unsigned before = (unsigned)IC(&st).tx_fail;
+                if (g_verdict_refused)
+                    gi_on_tx_result(&st, &g_verdict_frame, false, false, now, &rep_ev);
+                else
+                    gi_on_tx_done(&st, false, now, &rep_ev);
+                printf("%lld VERDICT %s tx_fail=%u->%u\n", (long long)now,
+                       g_verdict_refused ? "refused" : "failed", before,
+                       (unsigned)IC(&st).tx_fail);
+                dump_events(&rep_ev);
+                break;
+            }
             case D_SKIP:
             {
                 /* Its own events, not the directive loop's `ev` (gcc 14

@@ -15,6 +15,14 @@
  * with exit 4. At a normal end one "CORE DIFF SUMMARY" line on stderr says how many
  * calls were compared and which states the input reached; a run that reached nothing
  * proves nothing, and core_diff.py judges that. See core_diff.py.
+ *
+ * CORE_DIFF_RULE=first-reason is for an old core from before spec 7's "the first trip's
+ * reason stays until its latch is cleared" (Q148, d4f205fd). It does not let the reason
+ * differ: it says what each side must give. The ABORT events, which must be the same on
+ * both sides, say which trip was the first since the latch was clear and which the last.
+ * While the latch is set, the new core must hold the first one's code and the old core the
+ * last one's, in the state, in 0x7F8 B0 and in the KEY_CLEAR event. All else is compared as
+ * always. The summary's `ruled` counts the calls after which the two codes differed.
  * Gen-inhibit tester, 2026-12-28.
  */
 #include "core_diff.h"
@@ -38,6 +46,15 @@ static unsigned long g_calls, g_live, g_frames, g_events, g_clears, g_inits;
 static uint32_t g_modes, g_blocks, g_aborts, g_disables, g_kinds, g_ev_kinds, g_self_offs;
 static int g_was_live, g_was_latched;
 
+/* The rule first-reason: the codes of the first and the last trip since the latch was
+ * clear, before each of this call's events and after the last (0, 0: no trip). */
+typedef struct { int64_t first, last; } trips_t;
+static int      g_rule;
+static trips_t  g_trips[GI_EVENT_MAX + 1];
+static int      g_ntrips = 1;           /* g_trips[g_ntrips - 1]: now */
+static int      g_ev0;                  /* events the caller's list held before the call */
+static unsigned long g_ruled;
+
 static const char *field_name(int idx)
 {
     static char buf[64];
@@ -54,8 +71,8 @@ static const char *field_name(int idx)
 static void summary(void)
 {
     fprintf(stderr, "CORE DIFF SUMMARY calls=%lu inits=%lu live=%lu clears=%lu frames=%lu events=%lu "
-            "modes=%x blocks=%x aborts=%x disables=%x kinds=%x evkinds=%x selfoffs=%x\n",
-            g_calls, g_inits, g_live, g_clears, g_frames, g_events, (unsigned)g_modes, (unsigned)g_blocks,
+            "ruled=%lu modes=%x blocks=%x aborts=%x disables=%x kinds=%x evkinds=%x selfoffs=%x\n",
+            g_calls, g_inits, g_live, g_clears, g_frames, g_events, g_ruled, (unsigned)g_modes, (unsigned)g_blocks,
             (unsigned)g_aborts, (unsigned)g_disables, (unsigned)g_kinds, (unsigned)g_ev_kinds,
             (unsigned)g_self_offs);
 }
@@ -95,6 +112,13 @@ const cd_api_t *cd_old(void)
     }
     g_old_st = calloc(1, g_old->state_size);
     if (!g_old_st) exit(EXIT_SETUP);
+    const char *rule = getenv("CORE_DIFF_RULE");
+    g_rule = rule && !strcmp(rule, "first-reason");
+    if (rule && *rule && !g_rule)
+    {
+        printf("!! CORE DIFF SETUP: no rule %s\n", rule);
+        exit(EXIT_SETUP);
+    }
     atexit(summary);
     return g_old;
 }
@@ -118,9 +142,41 @@ void cd_end(void)
     _exit(EXIT_DIFF);
 }
 
+/* The rule: walk the old core's events of this call, from `ev0` on. Before emits(). */
+static void trips(const gi_events_t *old, int ev0)
+{
+    g_trips[0] = g_trips[g_ntrips - 1];
+    g_ntrips = 1;
+    g_ev0 = ev0;
+    for (int i = ev0; old && i < old->n; i++)
+    {
+        trips_t t = g_trips[g_ntrips - 1];
+        if (old->e[i].kind == GI_EV_ABORT)
+        {
+            t.last = old->e[i].a;
+            if (!t.first) t.first = t.last;
+        }
+        else if (old->e[i].kind == GI_EV_KEY_CLEAR)
+        {
+            t.first = t.last = 0;
+        }
+        g_trips[g_ntrips++] = t;
+    }
+}
+
+/* The rule: 0x7F8 B0 must be a pair of codes that held at some moment of this call. */
+static int ruled_reason(int64_t vnew, int64_t vold)
+{
+    for (int i = 0; i < g_ntrips; i++)
+    {
+        if (g_trips[i].first == vnew && g_trips[i].last == vold) return 1;
+    }
+    return 0;
+}
+
 static void emits(const char *call, int64_t now, const gi_emit_t *a, const gi_emit_t *b)
 {
-    char w[48];
+    char w[64];
     cd_same(call, now, "emit.n", a->n, b->n);
     cd_same(call, now, "emit.dropped", a->dropped, b->dropped);
     for (int i = 0; i < a->n && i < b->n; i++)
@@ -131,6 +187,15 @@ static void emits(const char *call, int64_t now, const gi_emit_t *a, const gi_em
         for (int k = 0; k < 8; k++)
         {
             snprintf(w, sizeof w, "emit[%d].data[%d]", i, k);
+            if (g_rule && k == 0 && x->id == GI_DIAG_ID_STATUS2 && y->id == GI_DIAG_ID_STATUS2)
+            {
+                if (ruled_reason(x->data[0], y->data[0])) continue;
+                printf("!! CORE DIFF call %lu %s now=%lld: 0x7F8 B0 new=%d old=%d is not the rule's (first %lld, "
+                       "last %lld)\n", g_calls, call, (long long)now, x->data[0], y->data[0],
+                       (long long)g_trips[g_ntrips - 1].first, (long long)g_trips[g_ntrips - 1].last);
+                g_ndiff++;
+                continue;
+            }
             cd_same(call, now, w, x->data[k], y->data[k]);
         }
         g_kinds |= 1u << x->kind;
@@ -147,7 +212,17 @@ static void events(const char *call, int64_t now, const gi_events_t *a, const gi
     {
         const gi_event_t *x = &a->e[i], *y = &b->e[i];
 #define EV(f) snprintf(w, sizeof w, "event[%d]." #f, i); cd_same(call, now, w, (int64_t)x->f, (int64_t)y->f);
-        EV(t_us) EV(kind) EV(a) EV(b) EV(c)
+        EV(t_us) EV(kind) EV(b) EV(c)
+        if (g_rule && i >= g_ev0 && x->kind == GI_EV_KEY_CLEAR && y->kind == GI_EV_KEY_CLEAR)
+        {
+            const trips_t *t = &g_trips[i - g_ev0];
+            cd_same(call, now, "KEY_CLEAR a, new, against the rule's first", x->a, t->first);
+            cd_same(call, now, "KEY_CLEAR a, old, against the rule's last", y->a, t->last);
+        }
+        else
+        {
+            EV(a)
+        }
         g_ev_kinds |= 1u << x->kind;
         g_events++;
     }
@@ -159,9 +234,23 @@ static void state(const char *call, int64_t now, const gi_state_t *st)
     static int64_t a[CD_SNAP_MAX], b[CD_SNAP_MAX];
     const int na = g_new->snap(st, a), nb = g_old->snap(g_old_st, b);
     cd_same(call, now, "number of state fields", na, nb);
+    static int reason_at = -1;
+    if (g_rule && reason_at < 0)
+    {
+        for (reason_at = 0; reason_at < na && strcmp(field_name(reason_at), "abort_reason"); reason_at++) { }
+    }
     for (int i = 0; i < na && i < nb; i++)
     {
+        if (g_rule && i == reason_at) continue;
         if (a[i] != b[i]) cd_same(call, now, field_name(i), a[i], b[i]);
+    }
+    if (g_rule)
+    {
+        trips_t *t = &g_trips[g_ntrips - 1];
+        if (!INH(st).abort_latched) t->first = t->last = 0;     /* a re-arm gives no event */
+        cd_same(call, now, "abort_reason, new, against the rule's first", a[reason_at], t->first);
+        cd_same(call, now, "abort_reason, old, against the rule's last", b[reason_at], t->last);
+        g_ruled += t->first != t->last;
     }
     cd_end();
     g_calls++;
@@ -211,6 +300,8 @@ void __wrap_gi_init(gi_state_t *st, const gi_config_t *cfg)
     cd_old();
     g_new_st = st;
     g_was_live = g_was_latched = 0;
+    g_ntrips = 1;
+    g_trips[0].first = g_trips[0].last = 0;
     /* neither side may lean on what the memory held */
     memset(st, 0xA5, sizeof *st);
     memset((void *)g_old_st, 0x5A, g_old->state_size);
@@ -262,10 +353,12 @@ W_SWITCH(gi_set_force_inhibit)
         gi_state_t *mine = st;                                           \
         if (!ours(st)) { __real_##f ARGS; return; }                      \
         COPY(gi_events_t, e2, ev);                                       \
+        const int ev0 = e2.n;                                            \
         g_depth++; __real_##f ARGS; g_depth--;                           \
         gi_events_t *const got = ev;                                     \
         st = g_old_st; ev = PAIR(e2, ev);                                \
         g_old->f ARGS;                                                   \
+        trips(&e2, ev0);                                                 \
         if (got) events(#f, NOW, got, &e2);                              \
         state(#f, NOW, mine);                                            \
     }
@@ -283,8 +376,10 @@ bool __wrap_gi_on_rx_error(gi_state_t *st, int64_t now, gi_events_t *ev)
 {
     if (!ours(st)) return __real_gi_on_rx_error(st, now, ev);
     COPY(gi_events_t, e2, ev);
+    const int ev0 = e2.n;
     g_depth++; const bool r = __real_gi_on_rx_error(st, now, ev); g_depth--;
     cd_same("gi_on_rx_error", now, "return", r, g_old->gi_on_rx_error(g_old_st, now, PAIR(e2, ev)));
+    trips(&e2, ev0);
     if (ev) events("gi_on_rx_error", now, ev, &e2);
     state("gi_on_rx_error", now, st);
     return r;
@@ -310,10 +405,12 @@ void __wrap_gi_on_decided(gi_state_t *st, uint32_t id, gi_mode_t mode, int64_t t
         if (!ours(st)) { __real_##f ARGS; return; }                      \
         COPY(gi_emit_t, o2, out);                                        \
         COPY(gi_events_t, e2, ev);                                       \
+        const int ev0 = e2.n;                                            \
         g_depth++; __real_##f ARGS; g_depth--;                           \
         gi_emit_t *const gout = out; gi_events_t *const gev = ev;        \
         st = g_old_st; out = PAIR(o2, out); ev = PAIR(e2, ev);           \
         g_old->f ARGS;                                                   \
+        trips(&e2, ev0);                                                 \
         if (gout) emits(#f, now, gout, &o2);                             \
         if (gev) events(#f, now, gev, &e2);                              \
         state(#f, now, mine);                                            \

@@ -332,9 +332,12 @@ def main():
     # Since 2026-12-16 also hold_test.c, no switch (spec 6.7 the hold, in every build, and gate
     # condition 11's B5 clause; the host half of its 12.4 row "hold"; user, Q99 to Q104), into
     # hold.txt.
+    # Since 2026-12-28 also first_trip_test.c, no switch (spec 7 "the first trip's reason stays
+    # until its latch is cleared", its 12.4 row's page and wire; user, Q148), into first_trip.txt.
     for label, test, args in (("force", "force_test.c", host_env.FORCE_BUILD_ARGS),
                               ("force_plain", "force_test.c", ""), ("boot_sha", "boot_sha_test.c", ""),
-                              ("failcount", "failcount_test.c", ""), ("hold", "hold_test.c", "")):
+                              ("failcount", "failcount_test.c", ""), ("hold", "hold_test.c", ""),
+                              ("first_trip", "first_trip_test.c", "")):
         work = host_env.scratch_dir("spec_shim_run")
         fo = host_env.build_path(os.path.join(work, label), a.local)
         rc, out = build('cd "%s" && NN_TEST=%s bash build.sh "%s" %s 2>&1 | grep -ci error; for c in $("%s"); '
@@ -394,6 +397,7 @@ def main():
                "F4 rows (fixbatch_test), and trip 6's error events and ctr_bad (trip6ev_test), and spec 11's decide "
                "histogram (decide_test), and spec 6.5 force-inhibit (force_test), and spec 11's boot_sha256 null rule (boot_sha_test), "
                "and spec 6.6 the failed-start count (failcount_test), and spec 6.7 the hold (hold_test), "
+               "and spec 7 the first trip's reason (first_trip_test), "
                "and the shortest truck gaps (gaps_sched_test, gaps_test), run %s"
                % ident["started"],
                "head %s; main/ tree %s; %s's %s; main_is_base %s; modified: %s" % (

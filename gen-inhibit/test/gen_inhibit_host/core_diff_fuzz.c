@@ -177,6 +177,12 @@ static gi_bus_t   g_bus;
 /* A transmit whose completion comes later. */
 static struct { int on; int64_t at; } g_tx;
 
+/* An answer not yet given to the driver. If a trip latches first, the driver refuses it, so
+ * a failed transmit is reported after another trip (spec 7, "the first trip's reason"). */
+static struct { int on; int64_t until; gi_frame_t f; } g_wait;
+
+static int latched(void) { return INH(&g_st).abort_latched; }
+
 static void outcome(const gi_emit_t *em, int64_t now, uint32_t odds)
 {
     for (int i = 0; i < em->n; i++)
@@ -185,6 +191,13 @@ static void outcome(const gi_emit_t *em, int64_t now, uint32_t odds)
         gi_events_t ev = { 0 };
         const int queued = !one_in(odds * 40);
         if (f->kind == GI_TX_DIAG && !one_in(20)) continue;
+        if (f->kind == GI_TX_INHIBIT && !g_wait.on && one_in(10))
+        {
+            g_wait.on = 1;
+            g_wait.until = now + 1000 + below(4000);
+            g_wait.f = *f;
+            continue;
+        }
         gi_on_tx_result(&g_st, f, queued, one_in(odds * 10), now + below(300), &ev);
         if (f->kind == GI_TX_INHIBIT && queued)
         {
@@ -196,10 +209,19 @@ static void outcome(const gi_emit_t *em, int64_t now, uint32_t odds)
 
 static void complete(int64_t now, uint32_t odds)
 {
+    if (g_wait.on && (latched() || g_wait.until <= now))
+    {
+        gi_events_t wev = { 0 };
+        const int queued = !latched();
+        g_wait.on = 0;
+        gi_on_tx_result(&g_st, &g_wait.f, queued, false, now, &wev);
+        if (queued) { g_tx.on = 1; g_tx.at = now + 200 + below(1500); }
+    }
     if (!g_tx.on || g_tx.at > now) return;
     gi_events_t ev = { 0 };
     g_tx.on = 0;
-    gi_on_tx_done(&g_st, !one_in(odds * 40), g_tx.at, &ev);
+    /* after a trip the answer still waited for fails every other time */
+    gi_on_tx_done(&g_st, !one_in(latched() ? 2 : odds * 40), g_tx.at, &ev);
 }
 
 static void tick(int64_t now, uint32_t odds)
@@ -307,6 +329,7 @@ static void sequence(int kind, long steps)
     gi_init(&g_st, &cfg);
     memset(&g_bus, 0, sizeof g_bus);
     memset(&g_tx, 0, sizeof g_tx);
+    memset(&g_wait, 0, sizeof g_wait);
     g_bus.can_enabled = g_bus.bus_ours = g_bus.err_valid = true;
     truck_init(&k);
     for (int i = 0; i < T_N; i++) k.next[i] += now;
