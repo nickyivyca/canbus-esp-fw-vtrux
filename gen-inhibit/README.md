@@ -23,7 +23,6 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
 - The engine monitor module's spec, `gen-inhibit/engine-monitor/SPEC.md`, and
   why each of its requirements is written as it is,
   `gen-inhibit/engine-monitor/VALIDATION.md` (user, 2026-12-29, Q184, Q186).
-  The module's code and tests are owned as the inhibit's are.
 - Published interfaces, which are spec: the diag schema
   `gen-inhibit/diag/wican_diag_schema.md` and its DBC
   `gen-inhibit/diag/vtrux-wican-diag.dbc` (moved from reverse-it 2026-10-24,
@@ -61,6 +60,9 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
     trips 2, 6, 7 and 8.
   - `gi_inhibit.c`/`.h`: the inhibit module: the arm gate, trips 1, 3, 4 and
     5, section 6, the hold, force and the key rules.
+- The engine monitor module, `gen-inhibit/firmware/main/gi_engmon.c`/`.h`
+  (`gen-inhibit/engine-monitor/SPEC.md`), for WiCAN Pro images with the module
+  only. Its unit tests are `gen-inhibit/test/engine_monitor/`.
 - The diag frame table, generated from `gen-inhibit/diag/vtrux-wican-diag.dbc`
   by shared/diag's generator and committed (shared/diag D3, D4; spec 10):
   `gen-inhibit/firmware/main/gi_diag_table.c`/`.h` for the firmware and

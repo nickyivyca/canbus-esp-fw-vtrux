@@ -2,8 +2,8 @@
 
 **Owner:** gen-inhibit reviewer. **Status:** approved by the user on 2026-12-29 (Q186), in
 the gen-inhibit reviewer's session. Added the same day (user, Q187): M2.7, M2.8, M3.6, M3.7,
-the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. No code yet. The simulation
-(M9.1) comes first.
+the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. M2 to M7 are in code, and no
+image has it yet. The simulation (M9.1) comes first.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside this file.
 - **The project's spec,** `gen-inhibit/SPEC.md`, covers the shared `0x051` intercept, the
@@ -68,7 +68,8 @@ the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. No code yet. The sim
 
 The VCM's own command decides. **The VCM idles the engine** when its `0x051` has B0 `0x0B`, a
 speed reference of 1000 rpm, and a torque within 10 Nm of its idle line: -35.3 Nm at
-1000 rpm, and 5.24 Nm lower for each 1000 rpm above that.
+1000 rpm, and 5.24 Nm lower for each 1000 rpm above that. The line goes on in the same way
+below 1000 rpm.
 
 1. **A run starts** when all of these have held for 1 s:
    - the VCM idles the engine;
