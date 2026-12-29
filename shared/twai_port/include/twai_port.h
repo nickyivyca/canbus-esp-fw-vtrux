@@ -118,7 +118,28 @@ typedef struct {
      * twai_port_status(). Used only with kept_driver_switch.
      */
     twai_port_discard_fn switch_discard;
+    /*
+     * T22: the core on which the driver may be installed, as the project's
+     * board names it (BOARD_CORE_CAN, shared/boards B12), or
+     * TWAI_PORT_CORE_ANY (the default) for no check. The controller's
+     * interrupt runs on the core that installs the driver. With a core
+     * named, twai_port_install(), and twai_port_set_mode() and
+     * twai_port_configure() while the driver is up, refuse a caller that is
+     * not pinned to that core, with TWAI_PORT_ERR_WRONG_CORE. An image with
+     * one core has no check.
+     */
+    int install_core;
 } twai_port_config_t;
+
+/* T22: no core named. */
+#define TWAI_PORT_CORE_ANY          (-1)
+
+/* T22: the calling task is not pinned to install_core. Nothing was touched:
+ * the driver, the controller, the recorded mode and settings,
+ * twai_port_last_step() and twai_port_last_switch() are as they were, and no
+ * hook ran. Returned even with abort chosen. No ESP-IDF call returns this
+ * value. */
+#define TWAI_PORT_ERR_WRONG_CORE    ((esp_err_t)0x54570001)
 
 /* T17: the most frames a kept-driver switch can hold (tx_queue_len + 1, the
  * one in the transmit buffer included). */
@@ -141,13 +162,14 @@ typedef enum {
 
 /* Fill `cfg` with the defaults: board port 0, 500 kbit/s, normal mode,
  * accept-all, queues of 64 and 32, never recover, keep remote frames, abort
- * on an install failure, no hooks. */
+ * on an install failure, no hooks, no core named. */
 void twai_port_config_defaults(twai_port_config_t *cfg);
 
 /*
  * Take the project's choices, once, before anything else calls the port.
  * ESP_ERR_INVALID_STATE if the port is up; ESP_ERR_INVALID_ARG for a zero
- * queue depth or an unknown mode.
+ * queue depth or an unknown mode. Any task may call it: neither the caller's
+ * core nor install_core is checked here (T22).
  */
 esp_err_t twai_port_setup(const twai_port_config_t *cfg);
 
@@ -156,6 +178,8 @@ esp_err_t twai_port_setup(const twai_port_config_t *cfg);
  * take the transceiver out of standby. ESP_OK if already up. On a failure,
  * with abort chosen it does not return; with report it returns the error,
  * leaves the driver uninstalled and records the step (twai_port_last_step()).
+ * TWAI_PORT_ERR_WRONG_CORE before any of it, from a task that is not pinned
+ * to install_core (T22).
  */
 esp_err_t twai_port_install(void);
 
@@ -165,6 +189,7 @@ esp_err_t twai_port_install(void);
  * still installed. Otherwise the transceiver to standby, the queues counted
  * (T4), stop if running, uninstall. ESP_OK if it was already down, after the
  * hook. The port reports itself down only once the uninstall has succeeded.
+ * Any core may call it (T22).
  */
 esp_err_t twai_port_teardown(void);
 
@@ -177,7 +202,10 @@ twai_port_step_t twai_port_last_step(void);
  * A mode change (T4): nothing if it is the mode in effect; recorded for the
  * next install if down; otherwise a teardown, then the mode recorded, then an
  * install. A refused teardown returns its error with the record and the
- * controller left in the old mode.
+ * controller left in the old mode. While the driver is up, a change from a
+ * task that is not pinned to install_core is refused before all of it, with
+ * TWAI_PORT_ERR_WRONG_CORE, the kept-driver switch included, because its
+ * fallback installs (T22).
  *
  * With kept_driver_switch, a change between normal and listen-only while
  * installed is the kept-driver switch instead (T14): the driver stays
@@ -277,7 +305,8 @@ extern const char twai_port_force_fallback_build[];
 
 /*
  * New timing, mode and filter, applied as a mode change is: nothing if they
- * are the settings in effect, a teardown and an install if up and different.
+ * are the settings in effect, a teardown and an install if up and different
+ * (then refused with TWAI_PORT_ERR_WRONG_CORE as a mode change is, T22).
  */
 esp_err_t twai_port_configure(const twai_timing_config_t *timing,
                               can_port_mode_t mode,

@@ -4,7 +4,7 @@
 The implementor's (SPEC.md T11), beside the unit tests it scores. Each mutant
 below undoes one behaviour in a copy of twai_port.c or a register file
 (twai_port_ll_esp32c3.c, twai_port_ll_esp32s3.c), and builds and runs the
-seven unit binaries against the copy; a mutant is caught when any of them
+eight unit binaries against the copy; a mutant is caught when any of them
 fails. The run passes only if the unmutated build passes and every mutant
 builds and fails. A mutant that does not build is not a catch, and one whose text does
 not occur exactly once ran nothing; either fails the run. Self-checks, not
@@ -34,7 +34,7 @@ LL = "shared/twai_port/twai_port_ll_esp32c3.c"
 S3 = "shared/twai_port/twai_port_ll_esp32s3.c"
 BINS = ("test_twai_port", "test_twai_port_c3_probe", "test_twai_port_c3_force",
         "test_twai_port_s3", "test_twai_port_s3_probe", "test_twai_port_s3_host",
-        "test_twai_port_s3_force")
+        "test_twai_port_s3_force", "test_twai_port_s3_2core")
 
 # The wait's buffer read, with the abort again while the driver holds a
 # frame (the user's T17 ruling, 2026-11-29), as twai_port.c has it.
@@ -377,6 +377,44 @@ MUTANTS = [
      "            return switch_not_made"),
     ("T21: start refusal not flagged", TP,
      "        rep.refused_bus_off = true;     /* T21, before the wait */\n", ""),
+    # T22, the driver is installed on the CAN core.
+    ("T22: install not checked", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    s_last_step = TWAI_PORT_STEP_NONE;",
+     "    s_last_step = TWAI_PORT_STEP_NONE;"),
+    ("T22: install checked after its record", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    s_last_step = TWAI_PORT_STEP_NONE;",
+     "    s_last_step = TWAI_PORT_STEP_NONE;\n    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }"),
+    ("T22: a refused install aborts", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    s_last_step = TWAI_PORT_STEP_NONE;",
+     "    if (wrong_core())\n    {\n        return install_failed(TWAI_PORT_STEP_INSTALL, TWAI_PORT_ERR_WRONG_CORE);\n    }\n    s_last_step = TWAI_PORT_STEP_NONE;"),
+    ("T22: mode change checked at its install only", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    if (kept_change(s_mode, mode))",
+     "    if (kept_change(s_mode, mode))"),
+    ("T22: kept-driver switch not checked", TP,
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    if (kept_change(s_mode, mode))\n    {\n        return kept_switch(mode, true);\n    }",
+     "    if (kept_change(s_mode, mode))\n    {\n        return kept_switch(mode, true);\n    }\n    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }"),
+    ("T22: new settings checked at their install only", TP,
+     "        if (wrong_core())\n        {\n            return TWAI_PORT_ERR_WRONG_CORE;\n        }\n        const esp_err_t err = twai_port_teardown();",
+     "        const esp_err_t err = twai_port_teardown();"),
+    ("T22: a mode recorded while down is checked", TP,
+     "    if (!s_installed)\n    {\n        s_mode = mode;\n        return ESP_OK;\n    }\n    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }",
+     "    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n    if (!s_installed)\n    {\n        s_mode = mode;\n        return ESP_OK;\n    }"),
+    ("T22: a teardown on its own is checked", TP,
+     "esp_err_t twai_port_teardown(void)\n{\n",
+     "esp_err_t twai_port_teardown(void)\n{\n    if (wrong_core())\n    {\n        return TWAI_PORT_ERR_WRONG_CORE;\n    }\n"),
+    ("T22: a task with no affinity passes", TP,
+     "        && xTaskGetCoreID(NULL) != s_cfg.install_core)",
+     "        && xTaskGetCoreID(NULL) != tskNO_AFFINITY\n        && xTaskGetCoreID(NULL) != s_cfg.install_core)"),
+    ("T22: core 0 taken for none", TP,
+     "    if (s_cfg.install_core != TWAI_PORT_CORE_ANY\n",
+     "    if (s_cfg.install_core > 0\n"),
+    ("T22: checked with no core named", TP,
+     "    if (s_cfg.install_core != TWAI_PORT_CORE_ANY\n        && xTaskGetCoreID",
+     "    if (xTaskGetCoreID"),
+    ("T22: checked in an image with one core", TP,
+     "#if portNUM_PROCESSORS > 1\n", "#if 1\n"),
+    ("T22: a core named by default", TP,
+     "    cfg->install_core = TWAI_PORT_CORE_ANY;\n", "    cfg->install_core = 0;\n"),
 ]
 
 

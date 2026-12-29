@@ -268,6 +268,7 @@ void twai_port_config_defaults(twai_port_config_t *cfg)
     cfg->recovery = TWAI_PORT_RECOVERY_NEVER;
     cfg->drop_rtr = false;
     cfg->on_install_fail = TWAI_PORT_INSTALL_FAIL_ABORT;
+    cfg->install_core = TWAI_PORT_CORE_ANY;
 }
 
 esp_err_t twai_port_setup(const twai_port_config_t *cfg)
@@ -309,6 +310,35 @@ esp_err_t twai_port_setup(const twai_port_config_t *cfg)
     return ESP_OK;
 }
 
+/* ------------------------------------------------ the CAN core, T22 --- */
+
+#ifndef portNUM_PROCESSORS
+#error "portNUM_PROCESSORS is not defined, so T22's core check would be left out"
+#endif
+
+/*
+ * T22: true if the calling task must not install the driver, because it is
+ * not pinned to the core the project named. Pinned, not "running on": a task
+ * with no affinity could move between this check and the interrupt's
+ * allocation in twai_driver_install(). Called before anything is touched, so
+ * a refused call leaves the hooks, the driver, the controller and every
+ * record of the port as they were; its caller may be running beside the
+ * port's owner. An image with one core has no check.
+ */
+static bool wrong_core(void)
+{
+#if portNUM_PROCESSORS > 1
+    if (s_cfg.install_core != TWAI_PORT_CORE_ANY
+        && xTaskGetCoreID(NULL) != s_cfg.install_core)
+    {
+        ESP_LOGE(TAG, "refused: the calling task is not pinned to core %d",
+                 s_cfg.install_core);
+        return true;
+    }
+#endif
+    return false;
+}
+
 /* ----------------------------------------------------- install, T4 ---- */
 
 static esp_err_t kept_switch(can_port_mode_t to, bool may_reinstall);
@@ -347,6 +377,10 @@ esp_err_t twai_port_install(void)
     if (s_installed)
     {
         return ESP_OK;
+    }
+    if (wrong_core())
+    {
+        return TWAI_PORT_ERR_WRONG_CORE;
     }
     s_last_step = TWAI_PORT_STEP_NONE;
 
@@ -1061,6 +1095,10 @@ esp_err_t twai_port_set_mode(can_port_mode_t mode)
         s_mode = mode;
         return ESP_OK;
     }
+    if (wrong_core())
+    {
+        return TWAI_PORT_ERR_WRONG_CORE;
+    }
     if (kept_change(s_mode, mode))
     {
         return kept_switch(mode, true);
@@ -1113,6 +1151,10 @@ esp_err_t twai_port_configure(const twai_timing_config_t *timing,
     const bool was_up = s_installed;
     if (was_up)
     {
+        if (wrong_core())
+        {
+            return TWAI_PORT_ERR_WRONG_CORE;
+        }
         const esp_err_t err = twai_port_teardown();
         if (err != ESP_OK)
         {
