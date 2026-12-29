@@ -142,6 +142,48 @@
         }
       ]
     },
+    "GI_INSTRUMENT_BENCH": {
+      "class": "test-only",
+      "reason": "the WiCAN Pro bench plan's measurement build (variants pro_meas and pro_uni_meas; gen-inhibit reviewer, 2026-12-29; never for the truck): GET /gi_bench gives the supply voltage input, each task's core and the TWAI interrupt's core, and POST /gi_bench_erase erases one flash sector and measures it, while armed too, which every other build refuses. Markers read from the built images and ELFs of 5fdea5f3, not from the source: in pro_meas, and in none of man, pro_man and pro_uni",
+      "refusal": [
+        {
+          "bin_strings_absent": [
+            "/gi_bench",
+            "\"twai_isr_core\":"
+          ]
+        },
+        {
+          "elf_symbols_absent": [
+            "gen_inhibit_bench_state",
+            "__wrap_adc_cali_raw_to_voltage"
+          ]
+        },
+        {
+          "elf_symbol_prefixes_absent": [
+            "gi_bench_"
+          ]
+        }
+      ]
+    },
+    "GI_ONE_CORE": {
+      "class": "not a switch",
+      "reason": "the WiCAN Pro's image on one core (variants pro_uni...), to compare with the two-core image (spec 12.4 'the network does not delay the worker'; gen-inhibit implementor, 2026-12-29); never a release. It layers FreeRTOS's one-core setting and has no code of its own, so there is no feature to refuse and no trigger to send. firmware/CMakeLists.txt stops a WiCAN OBD build that sets it",
+      "kind": "a configuration choice for a dev build"
+    },
+    "GI_BOARD": {
+      "class": "shipping variant",
+      "reason": "CMake option for the board, wican_v3 (the WiCAN OBD, the default) or wican_pro (spec 2, user Q155 and Q166, 2026-12-29); the image's name carries the board (12.3 item 3). No release build is made for the WiCAN Pro yet"
+    },
+    "SDKCONFIG": {
+      "class": "not a switch",
+      "reason": "ESP-IDF's variable for the configuration file. firmware/CMakeLists.txt sets it to the board's committed file, unless the command line gives one (firmware/README.md, a dev build at info level); it turns no code on by itself, and a release build refuses a configuration that is not committed (shared/tools R8)",
+      "kind": "the path of the configuration file"
+    },
+    "BOARD_HAS_OBD_RESET": {
+      "class": "not a switch",
+      "reason": "whether the board has the WiCAN Pro's second OBD chip, from its board.h (shared/boards B5): main.c then holds that chip in reset from the application's start (spec 2)",
+      "kind": "a board's value"
+    },
     "GI_FORCE_INHIBIT": {
       "class": "test-only",
       "reason": "force-inhibit build (variant forceinh, armed by hand; spec 6.5, user Q87-Q91, 2026-12-13): POST /gen_inhibit_force turns off the 6.1 M-mode release, and the page carries force_inhibit. Spec 6.5: a prod build does not contain it, and the build checks refuse a prod image with the switch on (12.3 item 3). The markers are the two names the spec gives the feature, the URI (3.3, 6.5) and the page field (11: other builds do not carry it), not read from the source",
@@ -208,6 +250,19 @@
   },
   "stock_files_using_pins": [],
   "inert_triggers": {
+    "GI_INSTRUMENT_BENCH": {
+      "probes": [
+        [
+          "GET",
+          "/gi_bench"
+        ]
+      ],
+      "state": "any mode",
+      "effect": "a JSON answer with the supply voltage input, the tasks and the TWAI interrupt's core. POST /gi_bench_erase is not sent here: on an image that has the feature it erases a flash sector. bench/gi_bench_probe.py's absent step sends it, once the GET gave 404",
+      "observe": [
+        "http_status"
+      ]
+    },
     "RESTART_GUARD_TEST": {
       "probes": [
         [
