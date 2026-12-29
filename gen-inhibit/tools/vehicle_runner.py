@@ -26,7 +26,8 @@ half that has a real chance from userspace Python.
 
 The engage interlock refuses to arm while the generator is running, so the
 tested transition is always "engine off, VCM tries to start it, we stop it",
-never "take over a loaded generator".
+never "take over a loaded generator". It also refuses while 0x617 B7 reads
+0xCA (VCM fault active).
 
 SIGNALS WATCHED (all confirmed, see notes/powertrain-messages.md)
 ----------------------------------------------------------------
@@ -1276,6 +1277,10 @@ class Runner:
         fingerprint can pass on traffic from a fuse being reinserted, or on a
         first key-on that is then cycled again. Freshness is the missing check,
         so it is made explicitly here against the receive timestamps.
+
+        It also refuses while 0x617 B7 last read 0xCA (spec 7, arm gate
+        condition 3). track() disarms on that value, so an arm would end at
+        the next 0x051 with nothing sent. No option overrides it.
         """
         t = self.sync.last_seen
         if t is None:
@@ -1283,6 +1288,8 @@ class Runner:
         if now - t > max_age:
             return False, ("0x051 last seen %.1f s ago -- the bus is not live"
                            % (now - t))
+        if self.mon.fault == 0xCA:
+            return False, "0x617 B7 = 0xCA -- the VCM reports an active fault"
         if not self.args.no_inverter and not self.mon.gene_alive(now, max_age):
             return False, "0x471 is not arriving -- the GENE inverter is not up"
         return True, "bus is live"
