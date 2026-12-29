@@ -507,7 +507,11 @@ def main():
                                                           "__pycache__"))
             m = os.path.join(tmp, "firmware", "main")
             os.makedirs(m)
-            for f in ("gi_sched.c", "gi_sched.h", "gen_inhibit_core.h"):
+            # gi_sched.h includes gen_inhibit_core.h, which includes the
+            # layers' headers.
+            for f in ("gi_sched.c", "gi_sched.h", "gen_inhibit_core.h",
+                      "gi_types.h", "gi_signals.h", "gi_intercept.h",
+                      "gi_inhibit.h"):
                 src = os.path.join(MAIN, f)
                 if os.path.exists(src):
                     shutil.copy(src, m)
