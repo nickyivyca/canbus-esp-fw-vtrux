@@ -88,6 +88,9 @@ bool state_copy_serve(state_copy_t *sc);
 /*
  * The time of the last copy and of the longest one, in microseconds (S10): the
  * time in `fill`. 0 before the first copy. Either pointer may be NULL.
+ *
+ * The times are elapsed time, not processor time: an interrupt or a task that
+ * runs during `fill` counts in them.
  */
 void state_copy_times(const state_copy_t *sc, uint32_t *last_us, uint32_t *longest_us);
 
