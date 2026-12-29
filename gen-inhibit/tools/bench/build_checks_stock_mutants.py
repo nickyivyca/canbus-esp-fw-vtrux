@@ -145,7 +145,7 @@ def main():
         pairs = sys.argv[sys.argv.index("--pairs") + 1:]
     elif "--tree" in sys.argv[:-1]:
         import refusal_pairs_runs as RP
-        pairs = RP.argv(sys.argv[sys.argv.index("--tree") + 1])
+        pairs = RP.pair_args(sys.argv[sys.argv.index("--tree") + 1])     # the OBD's: the tree's last build is one of its
     else:
         pairs = []
     if not pairs:

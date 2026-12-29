@@ -30,6 +30,7 @@ the control, must pass. A crash is not a kill.
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 
@@ -188,6 +189,17 @@ def cases(d):
         images(t)
         write(os.path.join(t, "build", "rt", "wican-fw_obd_rt_2.bin"), summary("rt"))
     one_bad(d, "two new images", "MISSING", "rt", setup=two)
+
+    def pro(t, both=False):     # rt's two images are the WiCAN Pro's (2026-12-29)
+        images(t)
+        for folder in ("build-tester-rt", os.path.join("build", "rt")):
+            f = os.path.join(t, folder)
+            (shutil.copy if both else os.rename)(os.path.join(f, "wican-fw_obd_rt.bin"), os.path.join(f, "wican-fw_pro_rt.bin"))
+    r = run(os.path.join(d, "pro"), setup=pro)
+    check("a WiCAN Pro image is read as an OBD one is: PASS, its file in the row", r["rc"] == 0
+          and set(verdicts(r).values()) == {"EQUAL"} and os.path.join("build", "rt", "wican-fw_pro_rt.bin")
+          in [row["new"]["image"] for row in r["rec"]["rows"]], (r["rc"], verdicts(r), r["out"]))
+    one_bad(d, "both boards' images in one folder", "MISSING", "rt", setup=lambda t: pro(t, both=True))
     one_bad(d, "a variant not built at all", "MISSING", "autoarm", setup=lambda t: images(t, skip=("autoarm",)))
     one_bad(d, "an unreadable image", "ERROR", "man", setup=lambda t: images(t, old={"man": "unreadable"}))
     one_bad(d, "no code hash", "ERROR", "rt", setup=lambda t: images(t, new={"rt": json.dumps({"version": "abc1234"})}))
@@ -250,7 +262,8 @@ MUTANTS = [
     ("a dirty version accepted", "    if not vo or vo != vn or vo.endswith(\"-dirty\"):\n", "    if not vo or vo != vn:\n"),
     ("a reader error is not an error", '        if not isinstance(s, dict) or s.get("error") or not s.get("code_hash"):\n',
      '        if not isinstance(s, dict):\n'),
-    ("two images accepted, the first taken", "    if len(got) != 1:\n", "    if not got:\n"),
+    ("the OBD's images only", "gi_board.image_files(folder)", 'gi_board.image_files(folder, "wican_v3")'),
+    ("two images accepted, the first taken","    if len(got) != 1:\n", "    if not got:\n"),
     ("a missing image skipped", '            row["verdict"], row["reason"] = "MISSING", "; ".join(row["missing"])\n',
      '            row["verdict"], row["reason"] = "EQUAL", "skipped"\n'),
     ("a reader without JSON passes", '            reader_error = str(e)\n', "            read = {}\n"),
@@ -292,6 +305,7 @@ def mutants():
         os.makedirs(d)
         with open(os.path.join(d, "variant_codehash_check.py"), "w", encoding="utf-8", newline="\n") as f:
             f.write(src if old is None else src.replace(old, new))
+        shutil.copy(os.path.join(HERE, "gi_board.py"), d)       # the script reads the one beside it
         r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], capture_output=True, text=True,
                            env=dict(os.environ, GI_VCC_DIR=d), timeout=600)
         fails = [ln.strip() for ln in r.stdout.splitlines() if ln.strip().startswith("FAIL")]

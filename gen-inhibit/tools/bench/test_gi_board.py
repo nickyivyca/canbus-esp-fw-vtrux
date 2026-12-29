@@ -5,8 +5,9 @@ The table against shared/boards: each board's chip and esptool --chip against it
 target, and its slots (offset and size) against the partition table board.json names, both read by
 git from the commit gen-inhibit pins for the board (firmware/shared_pins.json), or from REF for a
 board it does not pin. Its supply ratio against board.h's, read at RATIO_REF, the first tag that has
-it. Then the refusals: unset, empty, another name, the X2's, and settings that name an
-unknown board. --mutants runs the mutants on a copy of gi_board.py; each must make a check fail
+it. The bench suite's images against firmware/vtrux_build.json: each is that board's build with
+its own switch and no other. Then the refusals: unset, empty, another name, the X2's, settings
+that name an unknown board, and an image that is not the suite's. --mutants runs the mutants on a copy of gi_board.py; each must make a check fail
 (a crash is not a kill), and the unmutated copy runs first as the control.
 
     python3.13 -B gen-inhibit/tools/bench/test_gi_board.py [--mutants]
@@ -31,6 +32,7 @@ import gi_board as GB  # noqa: E402
 REF = "64223a7d"        # shared/main with both boards' data, for a board gen-inhibit does not pin
 RATIO_REF = "9b2ddb4e"  # shared/main at tag 2026.12.29.2: board.h's supply ratio (shared/boards B5)
 PINS = os.path.join(HERE, "..", "..", "firmware", "shared_pins.json")
+VARIANTS = os.path.join(HERE, "..", "..", "firmware", "vtrux_build.json")
 FAILS = []
 
 
@@ -102,6 +104,46 @@ def main():
     v3["slots"]["ota_1"] = 0
     check("a caller's change does not reach the table", GB.named("wican_v3")["slots"]["ota_1"] != 0)
 
+    # the images (2026-12-29): each variant against the tree's own build variants and their board
+    with open(VARIANTS, encoding="utf-8") as f:
+        variants = json.load(f)["variants"]
+    # the switch that makes each of the suite's images what it is; man has none
+    switch = {"man": {}, "rt": {"RESTART_GUARD_TEST": "1"}, "txabort": {"TWAI_PORT_TXABORT_PROBE": "1"},
+              "abortwin": {"GI_INSTRUMENT_ABORTWIN": "1"}, "rxq": {"GI_INSTRUMENT_RXQ": "1"},
+              "forceinh": {"GI_FORCE_INHIBIT": "1"}, "autoarm": {"GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"}}
+    for name, own in (("wican_v3", {}), ("wican_pro", {"GI_BOARD": "wican_pro"})):
+        b = GB.named(name)
+        check("%s: builds has the suite's seven images, in its order" % name, list(b["builds"]) == list(switch),
+              b["builds"])
+        for img in switch:
+            want = dict(switch[img], **own)
+            if (name, img) == ("wican_pro", "txabort"):
+                want["GI_ONE_CORE"] = "1"       # twai_port T22: the probe's calls need the worker's core
+            got = variants.get(b["builds"].get(img))
+            check("%s: %s's variant is that board's build with that switch only" % (name, img), got == want,
+                  (b["builds"].get(img), got, want))
+    check("the image names start with the board's token",
+          (v3["image_prefix"], pro["image_prefix"]) == ("wican-fw_obd_", "wican-fw_pro_"), (v3, pro))
+    v3["builds"]["man"] = "other"
+    check("a caller's change of builds does not reach the table", GB.named("wican_v3")["builds"]["man"] == "man")
+    folder = gi_paths.scratch("test-gi_board-images", start=__file__)
+    for n in ("wican-fw_obd_man.bin", "wican-fw_pro_man.bin", "wican-fw_pro_man.elf", "wican-fw_prod.bin",
+              "ota_data_initial.bin"):
+        open(os.path.join(folder, n), "wb").close()
+
+    def names(*a):
+        return [os.path.basename(p) for p in GB.image_files(folder, *a)]
+    check("image_files: the OBD's only", names("wican_v3") == ["wican-fw_obd_man.bin"], names("wican_v3"))
+    check("image_files: the Pro's only, no .elf", names("wican_pro") == ["wican-fw_pro_man.bin"], names("wican_pro"))
+    check("image_files: no board named: both boards', nothing else",
+          names() == ["wican-fw_obd_man.bin", "wican-fw_pro_man.bin"], names())
+    check("image_files: an unknown board is refused", refused(lambda: GB.image_files(folder, "x2"), "wican_pro"))
+    check("from_settings: the board the settings name",
+          GB.from_settings({"wican": {"board": "wican_pro"}})["board"] == "wican_pro")
+    for label, s in (("no board", {"wican": {}}), ("no wican block", {}), ("another name", {"wican": {"board": "x2"}})):
+        check("from_settings: %s: refused, naming the setting" % label,
+              refused(lambda: GB.from_settings(s), "settings.wican.board"))
+
     check("unset: refused, naming the variable and the setting",
           refused(lambda: GB.wican({}), "GI_WICAN_BOARD", "settings.wican.board"))
     check("empty: refused", refused(lambda: GB.wican({"GI_WICAN_BOARD": ""}), "GI_WICAN_BOARD"))
@@ -125,6 +167,17 @@ def main():
     p = subprocess.run(tool, capture_output=True, text=True, env=dict(env, GI_WICAN_BOARD="wican_pro"))
     check("command line: the board's facts as JSON", p.returncode == 0
           and json.loads(p.stdout)["board"] == "wican_pro", (p.returncode, p.stdout, p.stderr))
+    for board, args, want in (("wican_v3", ["image_prefix"], "wican-fw_obd_"), ("wican_pro", ["image_prefix"], "wican-fw_pro_"),
+                              ("wican_v3", ["build", "txabort"], "txabort"),
+                              ("wican_pro", ["build", "txabort"], "pro_uni_txabort")):
+        p = subprocess.run(tool + args, capture_output=True, text=True, env=dict(env, GI_WICAN_BOARD=board))
+        check("command line, %s: %s" % (board, " ".join(args)), p.returncode == 0 and p.stdout == want + "\n",
+              (p.returncode, p.stdout, p.stderr))
+    for label, args, e in (("no board", ["build", "man"], env), ("an unknown image", ["build", "flt"], None),
+                           ("an unknown word", ["variant", "man"], None), ("no image named", ["build"], None)):
+        p = subprocess.run(tool + args, capture_output=True, text=True, env=e or dict(env, GI_WICAN_BOARD="wican_pro"))
+        check("command line, %s: exit 2, REFUSED, nothing on stdout" % label, p.returncode == 2
+              and p.stderr.startswith("REFUSED") and not p.stdout, (p.returncode, p.stdout, p.stderr))
     print("\n%d failed" % len(FAILS))
     return 1 if FAILS else 0
 
@@ -147,6 +200,18 @@ MUTANTS = [
     ("the caller gets the table's own slots", 'slots=dict(BOARDS[name]["slots"])', 'slots=BOARDS[name]["slots"]'),
     ("settings: an empty name is no board", "    if name is None:\n", "    if not name:\n"),
     ("settings: the board is not checked", 'named(name, "settings.%s" % ".".join(SETTING))["board"]', "name"),
+    ("the Pro's plain image is the OBD's", '"man": "pro_man"', '"man": "man"'),
+    ("the Pro's abort probe is a two-core name", '"txabort": "pro_uni_txabort"', '"txabort": "pro_txabort"'),
+    ("the Pro's rxq is its one-core build", '"rxq": "pro_rxq"', '"rxq": "pro_uni_rxq"'),
+    ("the Pro has no force-inhibit image", ' "forceinh": "pro_forceinh",', ""),
+    ("the Pro's images are looked up by the OBD's name", '"image_prefix": "wican-fw_pro_"', '"image_prefix": "wican-fw_obd_"'),
+    ("the Pro's prefix takes a prod name too", '"image_prefix": "wican-fw_pro_"', '"image_prefix": "wican-fw_pro"'),
+    ("the caller gets the table's own builds", 'builds=dict(BOARDS[name]["builds"])', 'builds=BOARDS[name]["builds"]'),
+    ("image_files: the board is not looked at", "boards = [named(board)] if board else", "boards = [] if False else"),
+    ("command line: an unknown image is its own variant", '            if argv[1] not in got["builds"]:\n',
+     "            if False:\n"),
+    ("command line: unknown words print the facts", "        elif argv:\n", "        elif False:\n"),
+    ("from_settings: no board is the OBD", "get(SETTING[1]), ", 'get(SETTING[1]) or "wican_v3", '),
 ]
 
 

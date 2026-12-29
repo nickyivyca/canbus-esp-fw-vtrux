@@ -52,6 +52,7 @@ if [ "${1:-}" = "-c" ]; then exec "$REAL_PY" "$@"; fi
 script=${1:-}; [ $# -gt 0 ] && shift
 arg() { local k=$1; shift; while [ $# -gt 0 ]; do [ "$1" = "$k" ] && { echo "$2"; return; }; shift; done; }
 case "$(basename "$script")" in
+  gi_board.py) exec "$REAL_PY" -B "$script" "$@" ;;   # the real one: whose images (2026-12-29)
   -|"") cat > /dev/null; echo "1000 SW" ;;
   ota_guard_raw_probe.py) sleep 1
     rec="$GI_RUNS_DIR/ota_guard_raw_probe_$(arg --body "$@")_$(date +%Y%m%dT%H%M%S).json"
@@ -145,7 +146,7 @@ def env_for(tmp, runs, out, **extra):
               "GI_CAPTURE_TAIL_S": str(TAIL), "GI_CAPTURE_MAX_S": "60", "GI_COMMIT": "e3d9437",
               "GI_WICAN_SSID": "WiCAN_testssid", "INTERPOSER_CODE": "x", "GI_CAPTURE_IFACE": "test-iface",
               "GI_RUNS_DIR": fw(runs), "GI_OUT": fw(out), "MSYS_NO_PATHCONV": "1",
-              "GI_WICAN_POWER": POWER})
+              "GI_WICAN_POWER": POWER, "GI_WICAN_BOARD": "wican_v3"})
     e.update(extra)
     return {k: v for k, v in e.items() if v is not None}     # extra NAME=None unsets NAME
 

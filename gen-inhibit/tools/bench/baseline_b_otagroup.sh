@@ -6,6 +6,7 @@
 # 2026-10-16 (run by hand before; this records them).
 #
 #   GI_COMMIT=e3d9437 REVERSE_IT_DIR=<reverse-it root> GI_WICAN_SSID=... GI_WICAN_POWER=<how the WiCAN is powered> \
+#     GI_WICAN_BOARD=<wican_v3 or wican_pro: whose images (gi_board.py, 2026-12-29)> \
 #     bash baseline_b_otagroup.sh <worktree> <prod build dir> [step ...]
 #   steps: rt txabort abortwin forceinh forcereplay rxq rxq_page prod man   (default: all, in that order)
 #   forceinh (2026-12-13): B19 present on the forceinh image (GI_FORCE_INHIBIT, spec 6.5)
@@ -46,8 +47,9 @@ ota() {   # ota <label> <image>
   grep -q "VERDICT: (c) TOOK" "$stem.txt" || { echo "OTA $1 did not TOOK: the group stops here ($stem.txt)"; exit 1; }
 }
 . "$A/bench_images.sh"   # img_in: the image of $C, named with or without the commit (port step 0c)
-# each variant's image in build/<variant> of the WiCAN tree (shared/tools R31; port stage (b), 2026-11-28)
-img() { img_in "$W/build/$1"; }
+# each image in build/<variant> of the WiCAN tree (shared/tools R31; port stage (b), 2026-11-28), the
+# variant and the file's name the board's (GI_WICAN_BOARD, 2026-12-29)
+img() { img_in "$(img_dir "$1")"; }
 inert() { local tag=$1 expect=$2; shift 2
   $PY -B $A/test_only_inert.py --expect $expect "$@" --power "$PWR; image $tag" > "$D/B19_${expect}_$tag.txt" 2>&1
   echo "B19 $expect $tag exit $?"; tail -2 "$D/B19_${expect}_$tag.txt"; }

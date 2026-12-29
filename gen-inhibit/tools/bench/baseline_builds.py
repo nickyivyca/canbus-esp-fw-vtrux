@@ -19,11 +19,12 @@ machine"):
     systemd-run --user --scope --quiet --slice=build.slice -- \\
         python3.13 -B gen-inhibit/tools/bench/baseline_builds.py \\
         --tree <WiCAN tree: a worktree's gen-inhibit/firmware> --out <log dir> \\
-        (--builds man,rt,rxq | --bench)
+        (--builds man,rt,rxq | --bench wican_v3 | --bench wican_pro)
 
---bench is the bench suite's set: the variants of suite_gen_inhibit.WICAN_BUILDS (man, rt,
-txabort, abortwin, rxq). The suite's sixth WiCAN image, wican_prod, is the shared tooling's
-release build (gen-inhibit/vtrux_tools.py release), not this.
+--bench is the bench suite's set for one WiCAN board, by its shared/boards name (2026-12-29; it
+took no value before, when there was the OBD only): the variants of gi_board.py's builds, which
+the suite takes its images from. The suite's wican_prod image is the shared tooling's release
+build (gen-inhibit/vtrux_tools.py release), not this.
 
 Each build, logged to <out>/build_<name>.txt:
   - a build directory <tree>/build/<name> that already exists is refused rather than
@@ -53,12 +54,9 @@ import os
 import subprocess
 import sys
 import time
+import gi_board  # noqa: E402  beside this file: each board's bench images (one table with the suite)
 
 VARIANTS_FILE = "vtrux_build.json"
-# the bench suite's WiCAN images (suite_gen_inhibit.WICAN_BUILDS' variants); its test checks
-# the two agree (autoarm since 2026-12-04: the suite gained wican_autoarm on 2026-11-30, 4d23ff41;
-# forceinh since 2026-12-13, spec 6.5's B19 present step)
-BENCH = ("man", "rt", "txabort", "abortwin", "rxq", "forceinh", "autoarm")
 
 REFUSED_ENV = 3
 REFUSED = 2
@@ -146,7 +144,9 @@ def main(argv=None, say=print):
     ap.add_argument("--out", required=True, help="the log folder (build_<name>.txt)")
     g = ap.add_mutually_exclusive_group(required=True)
     g.add_argument("--builds", help="variant names, comma-separated (the tree's %s)" % VARIANTS_FILE)
-    g.add_argument("--bench", action="store_true", help="the bench suite's set: " + ",".join(BENCH))
+    g.add_argument("--bench", choices=sorted(gi_board.BOARDS), metavar="BOARD", help="the bench suite's set for "
+                   "this WiCAN board: " + "; ".join("%s: %s" % (b, ",".join(gi_board.BOARDS[b]["builds"].values()))
+                                                    for b in sorted(gi_board.BOARDS)))
     a = ap.parse_args(argv)
     if not os.environ.get("IDF_PATH"):
         say("refused: IDF_PATH is not set; run from a shell exported for ESP-IDF v5.4.2 "
@@ -162,7 +162,7 @@ def main(argv=None, say=print):
     except ValueError as e:
         say("refused: %s; nothing built" % e)
         return REFUSED
-    names = list(BENCH) if a.bench else [n for n in a.builds.split(",") if n]
+    names = list(gi_board.named(a.bench)["builds"].values()) if a.bench else [n for n in a.builds.split(",") if n]
     bad = [n for n in names if n not in known]
     if not names or bad:
         say("refused: %s; nothing built (variants: %s)" % (

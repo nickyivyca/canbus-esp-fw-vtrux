@@ -85,8 +85,10 @@ Settings this suite reads, besides the core's (shared/bench/README.md):
                      serial numbers are bench identifiers, local settings only
     wican.board      which WiCAN is on the bench (2026-12-29), by its shared/boards name:
                      "wican_v3" (the OBD) or "wican_pro". The tools get it as GI_WICAN_BOARD
-                     (bench/gi_board.py); without it, those that need it refuse, the start's
-                     bootloader check among them. Another name is refused
+                     (bench/gi_board.py), and the WiCAN images are that board's: its variants
+                     (gi_board.py's builds: man is build/man on the OBD, build/pro_man on the
+                     Pro) and its image files' names. The bench suite refuses settings without
+                     it, or with another name
     gi_commit       the short commit the images were built from
     gi_images        the WiCAN tree holding build/<variant>/ (part C's builds): a
                      worktree's gen-inhibit/firmware/ from port step 0d (2026-10-26), its
@@ -287,13 +289,6 @@ def jammer_desc(image):
 
 
 SSID_RX = re.compile(r"SoftAP `(WiCAN_[0-9a-fA-F]*)`")
-WICAN_BUILDS = {   # image name -> its variant (firmware/vtrux_build.json), built in build/<variant> in gi_images
-    # no wican_man2 since 2026-10-25: reproducible builds (step 0b) make it byte-identical to wican_man
-    "wican_man": "man", "wican_rt": "rt", "wican_txabort": "txabort",
-    "wican_abortwin": "abortwin", "wican_rxq": "rxq",
-    "wican_forceinh": "forceinh",   # spec 6.5's force-inhibit test build (2026-12-13)
-    "wican_autoarm": "autoarm",     # boots armed in INHIBIT: in IDLE_UNSAFE (2026-11-30)
-}
 SHA_RX = re.compile(r"^[0-9a-f]{64}$")
 TEXT_EXT = (".txt", ".json", ".log", ".csv", ".md")
 PORT_RX = re.compile(r"could not open port|PermissionError|FileNotFoundError", re.I)
@@ -354,6 +349,23 @@ def wican_ssid(bench_holder):
     return m.group(1)
 
 
+def wican_board(settings):
+    """The facts of the WiCAN the settings name (gi_board), or ValueError: the images are its."""
+    try:
+        return GB.from_settings(settings)
+    except GB.Refused as e:
+        raise ValueError(str(e))
+
+
+def wican_builds(settings):
+    """{image name: its variant (firmware/vtrux_build.json), built in build/<variant> in gi_images}, for
+    the board the settings name (gi_board's builds; 2026-12-29, one table per board; one table, the
+    OBD's, before). No wican_man2 since 2026-10-25: reproducible builds (step 0b) make it
+    byte-identical to wican_man. wican_forceinh is spec 6.5's force-inhibit test build (2026-12-13);
+    wican_autoarm boots armed in INHIBIT: in IDLE_UNSAFE (2026-11-30)."""
+    return {"wican_" + image: variant for image, variant in wican_board(settings)["builds"].items()}
+
+
 def variant_dir(images_dir, variant, sep=os.sep):
     """Where a variant's image is in gi_images: build/<variant>, the shared tooling's dev
     build folder (shared/tools R31; port stage (b), 2026-11-28). sep "/" for an argv
@@ -378,7 +390,7 @@ def boot_reference(settings):
         build = "prod build %s" % settings.get("gi_commit")
         path = os.path.join(settings["gi_prod_dir"], "bootloader", "bootloader.bin")
     else:
-        variant = WICAN_BUILDS["wican_man"]
+        variant = wican_builds(settings)["wican_man"]
         build = "dev build %s of %s (gi_images; no prod tree in the settings)" % (variant, settings.get("gi_commit"))
         path = os.path.join(variant_dir(need(settings, "gi_images"), variant), "bootloader", "bootloader.bin")
     try:
@@ -389,10 +401,11 @@ def boot_reference(settings):
     return path, {"build": build, "path": path, "sha256": sha}
 
 
-def image_bin(folder):
-    got = sorted(glob.glob(os.path.join(folder, "wican-fw_obd_*.bin")))
+def image_bin(folder, board):
+    """The one app image in folder that is the named board's (its file name says so, spec 12.3 item 3)."""
+    got = GB.image_files(folder, board)
     if len(got) != 1:
-        raise ValueError("%d images in %s, want 1" % (len(got), folder))
+        raise ValueError("%d images of the %s in %s, want 1" % (len(got), board, folder))
     return got[0]
 
 
@@ -1131,6 +1144,7 @@ def suite(settings):
     ssid = wican_ssid(need(settings, "bench_holder"))
     need(settings, "gi_can1_termination")      # NONODE's --termination: read on the bench by a person
     need(settings, "gi_wican_power")           # B5_B8's power text: read on the bench by a person
+    board, builds = wican_board(settings)["board"], wican_builds(settings)     # before the hooks take it
     images = {}
     hooks = make_hooks(settings, ssid, images)
     try:
@@ -1142,12 +1156,12 @@ def suite(settings):
     H = HARNESS
 
     desc = {}
-    for name, d in WICAN_BUILDS.items():
-        b = image_bin(variant_dir(images_dir, d))
+    for name, d in builds.items():
+        b = image_bin(variant_dir(images_dir, d), board)
         images[name] = Image(name, "ota", {"bin": b, "retry": OTA_RETRY}, elf_sha256_of_bin(b), board="wican")
         desc[name] = "image %s %s (elf %s)" % (commit, d, images[name].expect[:8])
     if prod_dir:
-        b = image_bin(prod_dir)
+        b = image_bin(prod_dir, board)
         images["wican_prod"] = Image("wican_prod", "ota", {"bin": b, "retry": OTA_RETRY}, elf_sha256_of_bin(b),
                                      board="wican")
         desc["wican_prod"] = "image %s prod (elf %s)" % (commit, images["wican_prod"].expect[:8])
@@ -1206,7 +1220,7 @@ def suite(settings):
 
     C = commit
     # argv names the images through the settings, so a plan line carries no local path
-    man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_man"], sep="/") + "/" \
+    man_bin = variant_dir("{gi_images}", builds["wican_man"], sep="/") + "/" \
         + os.path.basename(images["wican_man"].params["bin"])
     groups = [
         Group("man_app", needs_lock=True, image=["wican_man", "x2_app"], checks=[

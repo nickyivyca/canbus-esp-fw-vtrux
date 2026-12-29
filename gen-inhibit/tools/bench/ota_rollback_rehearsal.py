@@ -333,7 +333,8 @@ def image_facts(path):
     if not os.path.exists(path):
         return {"path": path, "exists": False}
     data = open(path, "rb").read()
-    i = data.find(b"wican-fw_obd_")
+    # the bench board's own name only (2026-12-29): the other board's image has none, so the name rows refuse it
+    i = data.find(BOARD["image_prefix"].encode("ascii"))
     name = None
     if i >= 0:
         name = data[i:i + 32].split(b"\x00")[0].decode("ascii", "replace")
@@ -1834,7 +1835,7 @@ def _newest(d, suffix):
     if not os.path.isdir(d):
         return os.path.join(d, "MISSING" + suffix)
     cands = [os.path.join(d, f) for f in os.listdir(d)
-             if f.endswith(suffix) and f.startswith("wican-fw_obd_")]
+             if f.endswith(suffix) and f.startswith(BOARD["image_prefix"])]
     if not cands:
         return os.path.join(d, "MISSING" + suffix)
     return max(cands, key=os.path.getmtime)

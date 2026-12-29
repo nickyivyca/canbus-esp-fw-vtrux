@@ -195,7 +195,8 @@ MUTANTS = [
     # B19 for spec 6.5's force-inhibit (2026-12-13, reviewer Q1)
     ("the forceinh group on the abortwin image", 'Group("forceinh", needs_lock=True, image=["wican_forceinh",',
      'Group("forceinh", needs_lock=True, image=["wican_abortwin",'),
-    ("no forceinh image", '    "wican_forceinh": "forceinh",', '    "wican_forceinh_": "forceinh",'),
+    ("no forceinh image", '    return {"wican_" + image: variant for',
+     '    return {"wican_" + image.replace("forceinh", "forceinh_"): variant for'),
     ("B19present does not copy forceinh's file", '"rxq/B26",\n                                              "forceinh/forceinh"],',
      '"rxq/B26"],'),
     # FORCEreplay (spec 12.4 "force-inhibit", bench half, 2026-12-13)
@@ -225,8 +226,9 @@ MUTANTS = [
     ("B17b on a step other than rxq_page", 'otag("B17b", "rxq_page",', 'otag("B17b", "rxq",'),
     ("B17b's file still _man2", '["B17_spec11_page_%s_rxq.txt" % C], "wican_rxq")',
      '["B17_spec11_page_%s_man2.txt" % C], "wican_rxq")'),
-    ("wican_man2 back among the images", '    "wican_man": "man", "wican_rt": "rt",',
-     '    "wican_man": "man", "wican_man2": "man2", "wican_rt": "rt",'),
+    ("wican_man2 back among the images", '    return {"wican_" + image: variant for image, variant in wican_board(settings)["builds"].items()}',
+     '    return dict({"wican_" + image: variant for image, variant in wican_board(settings)["builds"].items()},\n'
+     '                wican_man2=wican_board(settings)["builds"]["man"])'),
     ("a desk step reads a check that runs after it", 'desk("B2", "B2", ["man_app/B2app", "man_held/B2held"]',
      'desk("B2", "B2", ["man_app/B2app", "man_held/B9"]'),
     # H's env line only: B15host's line has the same text from 2026-12-17, after "timeout_s=900,".
@@ -482,11 +484,12 @@ MUTANTS = [
     # port stage (b) (2026-11-28): the images in build/<variant> (shared/tools R31)
     ("images: the old build-tester folders", '    return sep.join((images_dir, "build", variant))',
      '    return sep.join((images_dir, "build-tester-" + variant))'),
-    ("images: B21's image from build-tester-man", 'man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_man"], sep="/") + "/"',
+    ("images: B21's image from build-tester-man", 'man_bin = variant_dir("{gi_images}", builds["wican_man"], sep="/") + "/"',
      'man_bin = "{gi_images}/build-tester-man/"'),
-    ("images: B21's image from another variant", 'man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_man"], sep="/") + "/"',
-     'man_bin = variant_dir("{gi_images}", WICAN_BUILDS["wican_rxq"], sep="/") + "/"'),
-    ("images: wican_rt's variant is man", '"wican_man": "man", "wican_rt": "rt",', '"wican_man": "man", "wican_rt": "man",'),
+    ("images: B21's image from another variant", 'man_bin = variant_dir("{gi_images}", builds["wican_man"], sep="/") + "/"',
+     'man_bin = variant_dir("{gi_images}", builds["wican_rxq"], sep="/") + "/"'),
+    ("images: wican_rt's variant is man", '    return {"wican_" + image: variant for image, variant in ',
+     '    return {"wican_" + image: variant if image != "rt" else "man" for image, variant in '),
     # the bench supply (DEVICES-SPEC K8, core 2026.11.30; gen-inhibit reviewer, 2026-11-30)
     ("supply: the bench suite has no plan", "        supply=SUPPLY,\n", ""),
     ("supply: 13 V", "SUPPLY = SupplyPlan(volts=12.0, amps=0.2)", "SUPPLY = SupplyPlan(volts=13.0, amps=0.2)"),
@@ -525,7 +528,8 @@ MUTANTS = [
     ("autoarm: A1 keeps the output on", '(("A1", 1800, "cycles")', '(("A1", 1800, "keep")'),
     ("autoarm: the summary not declared", '["%s_autoarm_supply_cases.txt" % cid, "%s_summary.json" % cid]',
      '["%s_autoarm_supply_cases.txt" % cid]'),
-    ("autoarm: no variant for the image", '    "wican_autoarm": "autoarm",     # boots', '    "wican_autoarm": "man",     # boots'),
+    ("autoarm: no variant for the image", '    return {"wican_" + image: variant for',
+     '    return {"wican_" + image: variant if image != "autoarm" else "man" for'),
     ("C1: keeps the output on", '1800, supply="cycles"),\n            # CEIL', '1800),\n            # CEIL'),
     # DECIDE and CEIL (spec 12.4 "The decide histogram", bench half; the gen-inhibit reviewer's ruling (c), 2026-12-12)
     ("DECIDE: not in the suite",
@@ -575,8 +579,8 @@ MUTANTS = [
     ("no prod: the boot check against the prod path anyway",
      '        path = os.path.join(variant_dir(need(settings, "gi_images"), variant), "bootloader", "bootloader.bin")',
      '        path = os.path.join(str(settings.get("gi_prod_dir")), "bootloader", "bootloader.bin")'),
-    ("no prod: the boot check against another variant's bootloader", '        variant = WICAN_BUILDS["wican_man"]\n',
-     '        variant = WICAN_BUILDS["wican_rt"]\n'),
+    ("no prod: the boot check against another variant's bootloader", '        variant = wican_builds(settings)["wican_man"]\n',
+     '        variant = wican_builds(settings)["wican_rt"]\n'),
     ("no prod: the reference's sha256 not recorded", "            sha = hashlib.sha256(f.read()).hexdigest()",
      "            sha = None"),
     ("no prod: the reference not recorded at the start", "reference=reference, detail=", "reference=None, detail="),
@@ -618,6 +622,25 @@ MUTANTS = [
      '            chk("B14", "baseline_b_hand.sh", ["B14"], judged("B14"),',
      '            chk("B10", "baseline_b_hand.sh", ["B10"], judged("B10"), ["B10_trip6_rearm_check.txt"], 1200),\n'
      '            chk("B14", "baseline_b_hand.sh", ["B14"], judged("B14"),'),
+    # the WiCAN board of the settings (the WiCAN Pro, 2026-12-29; the last seven)
+    ("board: the images are always the OBD's variants",
+     'variant for image, variant in wican_board(settings)["builds"].items()}',
+     'variant for image, variant in GB.named("wican_v3")["builds"].items()}'),
+    ("board: a build folder's image of either board is taken", "    got = GB.image_files(folder, board)\n",
+     "    got = GB.image_files(folder)\n"),
+    ("board: the images' files are looked up as the OBD's", "        b = image_bin(variant_dir(images_dir, d), board)\n",
+     '        b = image_bin(variant_dir(images_dir, d), "wican_v3")\n'),
+    ("board: the prod image of either board is taken", "        b = image_bin(prod_dir, board)\n",
+     "        b = GB.image_files(prod_dir)[0]\n"),
+    ("board: settings with no board are the OBD's", "        return GB.from_settings(settings)\n",
+     '        return GB.from_settings(dict(settings, wican=dict({"board": "wican_v3"}, **(settings.get("wican") or {}))))\n'),
+    ("board: an unknown board is not a settings error", "    except GB.Refused as e:\n        raise ValueError(str(e))\n",
+     "    except GB.Refused:\n        raise\n"),
+    ("board: the hooks take the settings before the board is checked",
+     '    board, builds = wican_board(settings)["board"], wican_builds(settings)     # before the hooks take it\n'
+     '    images = {}\n    hooks = make_hooks(settings, ssid, images)\n',
+     '    images = {}\n    hooks = make_hooks(settings, ssid, images)\n'
+     '    board, builds = wican_board(settings)["board"], wican_builds(settings)\n'),
 ]
 
 

@@ -6,7 +6,7 @@
 #
 #   GI_COMMIT=e3d9437 REVERSE_IT_DIR=<reverse-it root> GI_IMAGES=<WiCAN tree with build/<variant>/, port stage (b)> \
 #   GI_PW_IMAGE="image e3d9437 _man (md5 95977df0, elf 25f50ac0)" GI_WICAN_POWER=<how the WiCAN is powered> \
-#   [GI_OUT=<dir>] \
+#   [GI_OUT=<dir>] [GI_WICAN_BOARD=<wican_v3 or wican_pro: whose images, for the steps that take one; gi_board.py>] \
 #   bash baseline_b_hand.sh <step> ...
 #   steps: B1 B2app B2held B9 B14 B15 B16 B17a B18 B20 NONODE F4 F5 C1r C1 A1 A1r A2 A3 B DECIDE FC FCforce
 #          HOLD HOLDflash HOLDcanfail
@@ -122,14 +122,14 @@ for s in "$@"; do
       [ -n "$W" ] || { echo "B17a needs GI_IMAGES"; exit 2; }
       # --other: the rxq image, a different binary (reviewer, 2026-10-25): with reproducible builds
       # (step 0b) a second clean build, man2, is byte-identical to man and can be no control.
-      M=$(img_in "$W/build/man" "") && M2=$(img_in "$W/build/rxq" "") || exit 2
+      M=$(img_in "$(img_dir man)" "") && M2=$(img_in "$(img_dir rxq)" "") || exit 2
       $PY -B $A/spec11_page_check.py --image "$M" \
         --other "$M2" --out "$D/B17_spec11_page_${C}_man.json" \
         > "$D/B17_spec11_page_${C}_man.txt" 2>&1; echo "B17a exit $?"
       red "$D/B17_spec11_page_${C}_man.txt" ;;
     B18)   # schema 8 (port step 0c): the build id against the flashed _man image; --expect-sha for schema 7
       [ -n "$W" ] || { echo "B18 needs GI_IMAGES"; exit 2; }
-      M=$(img_in "$W/build/man" "") || exit 2
+      M=$(img_in "$(img_dir man)" "") || exit 2
       $PY -B $A/diag_build_page_check.py --image "$M" --expect-sha $C \
         --out "$D/B18_diag_build_page_check.json" \
         > "$D/B18_diag_build_page_check.txt" 2>&1; echo "B18 exit $?"
@@ -188,8 +188,7 @@ for s in "$@"; do
     A4)   # spec 12.4 "the boot's flash writes come before going live", bench clause (a) (2026-12-09): the
           # auto-arm image uploaded by OTA into the replay, then a reboot on it; autoarm_supply_cases.py, its exit
       [ -n "$W" ] || { echo "A4 needs GI_IMAGES"; exit 2; }
-      M=$(ls "$W"/build/autoarm/wican-fw_obd_*auto*.bin 2>/dev/null)
-      [ "$(echo $M | wc -w)" = 1 ] || { echo "A4: not one auto-arm image in $W/build/autoarm: $M"; exit 2; }
+      M=$(img_auto "$(img_dir autoarm)") || { echo "A4: not one auto-arm image: $M"; exit 2; }
       $PY -B $A/autoarm_supply_cases.py --case A4 --bin "$M" --power "$PW_APP" --out-dir "$D" \
         > "$D/A4_autoarm_supply_cases.txt" 2>&1; rc=$?; echo "A4 exit $rc"
       red "$D/A4_autoarm_supply_cases.txt"
@@ -217,7 +216,7 @@ for s in "$@"; do
       [ "$rc" -le "${CASE_RC:-0}" ] || CASE_RC=$rc ;;
     C1r|C1)   # upload_cut_probe.py (2026-11-30): the _man image runs; _rt is uploaded (ruling (a), 2026-12-01)
       [ -n "$W" ] || { echo "$s needs GI_IMAGES"; exit 2; }
-      M=$(img_in "$W/build/man" "") && P=$(img_in "$W/build/rt" "_rt") || exit 2
+      M=$(img_in "$(img_dir man)" "") && P=$(img_in "$(img_dir rt)" "_rt") || exit 2
       if [ "$s" = C1r ]; then RUNS="kill:0.5:1 kill:0.5:2"; else RUNS="powercut:0.25:1 powercut:0.75:2"; fi
       for r in $RUNS; do
         k=${r%%:*}; rest=${r#*:}; at=${rest%%:*}; n=${rest#*:}
