@@ -993,7 +993,9 @@ def test_suites():
     #      imports canre since the captures come through the shared reader
     #      (the charge-interposer reviewer, 2026-12-29)
     # 393: hold-phases-test and its -canfail (2026-12-29)
-    assert len(seen) == 393, "checks across the suites: %d" % len(seen)
+    # 394: l-emulated/hold-phases (the charge-interposer reviewer,
+    #      2026-12-29; test_hold_phases_check)
+    assert len(seen) == 394, "checks across the suites: %d" % len(seen)
     b1_board = [c.id for g in su["bench"].groups for c in g.checks
                 if c.id.startswith("board.b1-")]
     assert b1_board == ["board.b1-transient-accepted",
@@ -3525,6 +3527,38 @@ def test_no_fidelity_checks():
     assert not kf, kf
 
 
+def test_hold_phases_check():
+    """Spec 9's hold over the phases of the load's return (the
+    charge-interposer reviewer, 2026-12-29): one check of the emulated suite,
+    with no link delay, in a group of build checks alone, so the runner puts
+    it in build.slice, judged by script_judge."""
+    s = _settings()
+    got = [(g, c) for g in B.emulated(s).groups for c in g.checks
+           if any("hold_phases" in a for a in c.argv)]
+    assert len(got) == 1, got
+    g, c = got[0]
+    assert (g.name, c.id) == ("l-emulated", "hold-phases"), (g.name, c.id)
+    assert c.argv == ["{interposer_code}/hold_phases.py", "--link-ms", "0"], c.argv
+    assert g.host == "local" and not g.needs_lock, (g.host, g.needs_lock)
+    assert all(x.cls == "build" for x in g.checks), [x.cls for x in g.checks]
+    assert c.judge is B.script_judge and not c.skip, c
+
+
+def _phases_edit(**kw):
+    def f(s):
+        for g in s.groups:
+            for c in g.checks:
+                if c.id == "hold-phases":
+                    for k, v in kw.items():
+                        setattr(c, k, v)
+    return f
+
+
+def _phases_gone(s):
+    for g in s.groups:
+        g.checks[:] = [c for c in g.checks if c.id != "hold-phases"]
+
+
 def _fid_back(s):
     g = next(x for x in s.groups if x.name == "m-host")
     s.groups.insert(s.groups.index(g) + 1, B.Group(
@@ -3650,7 +3684,7 @@ TESTS = [test_script_judge, test_recorded_judge, test_scenario_judge,
          test_supply_plan, test_x2_test_images_identify, test_slcan_spi_identity,
          test_x2_test_image_flash_first, test_can_fail_timeouts,
          test_mcp_reset_build, test_wjam_checks, test_busoff_checks,
-         test_l3_order_checks, test_no_fidelity_checks,
+         test_l3_order_checks, test_no_fidelity_checks, test_hold_phases_check,
          test_mutants_restorable]
 
 
@@ -5259,6 +5293,17 @@ MUTANTS["test_no_fidelity_checks"] = [
     ("EMULATED_KNOWN_FAILS",
      [B.KnownFail("m-fidelity/fid-stale-soc", "spec 12 9.1 step (3)")],
      "an m-fidelity known fail back")]
+
+
+# spec 9's hold over the phases of the load's return (2026-12-29)
+MUTANTS["test_hold_phases_check"] = [
+    ("emulated", _wrap_suite("emulated", _phases_gone),
+     "hold-phases not in the emulated suite"),
+    ("emulated", _wrap_suite("emulated", _phases_edit(cls="wallclock")),
+     "hold-phases a wall-clock check, in bench.slice"),
+    ("emulated", _wrap_suite("emulated", _phases_edit(
+        argv=["{interposer_code}/hold_phases.py", "--link-ms", "20"])),
+     "hold-phases on the simulators' link")]
 
 
 # spec 9 "Vehicle-side bus-off" (group b-busoff)

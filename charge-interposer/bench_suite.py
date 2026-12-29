@@ -22,9 +22,10 @@ Three suites on the one core (user's ruling, port plan "Two suites per
 project", 2026-10-18):
   emulated  charge-interposer-emulated: no hardware, no lock. The builds,
             the host suites (host bridge, host unit, host diff, the
-            Python logic tests), the 27 closed-loop sims at 1x and the
-            capture-trace rebuild. The implementor's self-check; evidence
-            when the tester runs it.
+            Python logic tests), the closed-loop sims at 1x, the
+            capture-trace rebuild and spec 9's hold over the phases of the
+            load's return (hold_phases.py). The implementor's self-check;
+            evidence when the tester runs it.
   bench     charge-interposer-bench: hardware only, holding the bench lock
             from start to finish: before the cutover the Holder line,
             taken and released by hand; under the bench log
@@ -439,6 +440,10 @@ BANNER_LINE = "Vtrux charge interposer"
 # Local scripts (they want pyserial or the Windows side).
 EMULATED_LOCAL = [
     ("rebuild-capture-traces", ["{interposer_code}/rebuild_capture_traces.py"]),
+    # spec 9's hold on the parts truck over the phases of the load's return,
+    # with the truck's cable, not the simulators' 20 ms link (the
+    # charge-interposer reviewer, 2026-12-29)
+    ("hold-phases", ["{interposer_code}/hold_phases.py", "--link-ms", "0"]),
 ]
 # shared/bench's own tests (the decode identity, the chain runner), each run
 # plain and with --can-fail (reviewer, 2026-10-22: no suite ran them).

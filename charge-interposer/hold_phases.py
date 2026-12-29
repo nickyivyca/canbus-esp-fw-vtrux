@@ -13,6 +13,9 @@ evap-override-imbalanced-hold meets one pair of them per run, so its PASS
 does not show that no pair goes over. This check runs the core (machine.py)
 with the pinned models on a virtual clock, and moves both phases.
 
+It is the emulated suite's check l-emulated/hold-phases, with --link-ms 0, in
+build.slice (the charge-interposer reviewer, 2026-12-29). By itself:
+
     systemd-run --user --scope --slice=build.slice \\
         python3.13 -B charge-interposer/hold_phases.py [--jobs N] [--out FILE]
 
@@ -108,7 +111,7 @@ class Loop(object):
         self.ages = []                  # [(t, s)] the newest 0x410's age at each
         self.ibat = []                  # [(t, A, chg_max then)]
         self.true = []                  # [(t, A)] the pack's own current
-        self.truck.vcm.charge_control.start()
+        self.session = VS.SessionStart(self.truck)
 
     @property
     def t(self):
@@ -143,7 +146,8 @@ class Loop(object):
             f.arb_id, f.ext, f.data, int(self.t * 1000.0)))
 
     def step(self):
-        due = [self.truck.next_due(), self.charger.next_due(), self.next_tick]
+        due = [self.truck.next_due(), self.charger.next_due(), self.next_tick,
+               self.session.due]
         if self.link_s:
             due.append(self.next_link)
         if self.load is not None:
@@ -159,12 +163,14 @@ class Loop(object):
         elif t >= self.next_link:
             self._link()
             self.next_link += self.link_s
+        self.session.run(t)
         self.truck.step()
         self.charger.step()
         while self.late and t >= self.late[0][0]:
             self._to_core(self.late.pop(0)[1])
         self.truck.emit()
         for f in self.truck.drain():
+            self.session.seen(f)
             if f.arb_id == 0x420:
                 self.chg_max = P.decode(P.EPRI, 0x420, f.data)["bcm_chg_max"]
             elif f.arb_id == 0x410 and self.chg_max is not None:
@@ -345,8 +351,10 @@ def main(argv=None):
     if not n_control:
         say("hold_phases: NOT JUDGED: the control did not go over")
         return 2
-    say("hold_phases: %s: %d of %d cases more than %.3f A above bcm_chg_max, "
-        "the most %+.3f A" % ("FAIL" if n_over else "PASS", n_over, len(rows),
+    # bench_suite's script_judge takes a FAIL line, or the RESULT line of a PASS
+    say("%s: %d of %d cases more than %.3f A above bcm_chg_max, "
+        "the most %+.3f A" % ("FAIL hold_phases" if n_over else
+                              "RESULT: hold_phases PASS", n_over, len(rows),
                               RS.IBAT_COUNT_A,
                               max(r["excess_a"] for r in rows)))
     return 1 if n_over else 0

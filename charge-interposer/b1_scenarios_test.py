@@ -37,6 +37,7 @@ sys.path.insert(0, HERE)
 
 import bench_suite as B                                   # noqa: E402
 import run_scenario as R                                  # noqa: E402
+import vehicle_sim as VS                                  # noqa: E402
 
 B1 = ("b1-no-transient", "b1-normal-transient", "b1-long-transient",
       "b1-transient-accepted", "b1-transient-overridden")
@@ -134,6 +135,9 @@ def test_scenarios():
         last = (R.ARM_DELAY_S + R.ARM_LATE_S if hold is None or
                 outcome == "override" else max(R.ARM_DELAY_S, hold + 3.1)
                 + (R.REARM_MAX_S if outcome == "terminated" else 0.0))
+        # vehicle_sim's clock runs SESSION_START_S before the VCM's CHARGER
+        # (2026-12-29); the charge is established about 0.2 s after that
+        last += VS.SESSION_START_S + 0.2
         assert end >= last + R.B1_AFTER_S, (n, end, last)
     assert ("intp_event", r"LOW_POWER overridden") in \
         exp["b1-transient-overridden"].expect
@@ -274,6 +278,7 @@ _ORIG = {k: getattr(R, k) for k in (
     "SCENARIOS", "BY_NAME")}
 _ORIG_B = {k: list(getattr(B, k)) for k in (
     "BOARD_SCENARIOS", "SIM_SCENARIOS")}
+_ORIG_START_S = VS.SESSION_START_S
 
 
 def _mods_unread():
@@ -337,6 +342,8 @@ MUTANTS = {
          "b1-transient-overridden started without the evap flag"),
         (lambda: setattr(R, "B1_AFTER_S", 40.0),
          "a run length the scenarios do not give (B1_AFTER_S 40)"),
+        (lambda: setattr(VS, "SESSION_START_S", 30.0),
+         "a session start the run lengths do not leave room for (30 s)"),
         (lambda: _set_scenarios(_long_hold_72()),
          "b1-long-transient held 72 s (a margin of about 0.02 s)"),
         (lambda: setattr(B, "BOARD_SCENARIOS", _ORIG_B["BOARD_SCENARIOS"]
@@ -405,6 +412,7 @@ def main():
                     setattr(R, k, v)
                 for k, v in _ORIG_B.items():
                     setattr(B, k, list(v))
+                VS.SESSION_START_S = _ORIG_START_S
     print("\n%d of %d %s" % (n - bad, n, "mutants caught" if can_fail
                                          else "passed"))
     return 1 if bad else 0
