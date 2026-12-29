@@ -2,8 +2,8 @@
 
 The tester's tests of the product on the host, for the spec 12.4 rows that
 judge product code (reviewer, 2026-10-20: *a test that judges product code is
-not written by the implementor*). They build `main/gen_inhibit.c`,
-`gen_inhibit_core.c` and `gi_sched.c` as shipped, and since port step 1b
+not written by the implementor*). They build `main/gen_inhibit.c`, the core
+(`../diag_host/diag_host.py`'s `CORE_C`) and `gi_sched.c` as shipped, and since port step 1b
 (2026-10-31) the shared `vtrux/can_port` and `vtrux/twai_port` that replaced
 `main/can.c`, from the pinned shared checkout, against the implementor's
 harness in `../gen_inhibit_shim/` (`shim_harness.c`, `fake_can.c`,

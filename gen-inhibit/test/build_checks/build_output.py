@@ -1579,14 +1579,14 @@ def check_abort_reason_parity(dbc_path):
     at 14 -- a capture would have decoded it as a bare integer beside a column of
     names, which reads like a data problem rather than a missing definition.
     """
-    hdr = os.path.join(REPO, "main", "gen_inhibit_core.h")
-    if not os.path.exists(hdr):
-        row("abort reasons are all in the DBC", None,
-            "main/gen_inhibit_core.h is missing", ref_missing=True)
+    dh = _diag_host()
+    try:
+        src = dh.core_text(os.path.join(REPO, "main"))     # one header per layer since 2026-12-28
+    except dh.DiagHostError as e:
+        row("abort reasons are all in the DBC", None, str(e), ref_missing=True)
         return
-    src = open(hdr, encoding="utf-8", errors="replace").read()
-    i = src.find("GI_ABORT_NONE")
-    j = src.find("} gi_abort_t;", i)
+    j = src.find("} gi_abort_t;")
+    i = src.rfind("typedef enum", 0, max(j, 0))
     if i < 0 or j < 0:
         row("abort reasons are all in the DBC", None,
             "could not find the gi_abort_t enum", ref_missing=True)
@@ -1630,6 +1630,19 @@ def check_abort_reason_parity(dbc_path):
         "all %d gi_abort_t values have a VAL_ entry" % len(names))
 
 
+def _strip_c(text):
+    """C text without its comments."""
+    return re.sub(r"//[^\n]*", " ", re.sub(r"/\*.*?\*/", " ", text, flags=re.S))
+
+
+def core_raises_tx_late(text):
+    """True if the core's text (its .c files) has a call of its abort with GI_ABORT_TX_LATE.
+    The abort is gi_inh_abort() since the intercept-layer split (67573160, 2026-12-28) and was
+    inhibit_abort(); until 2026-12-28 this looked for the old name only, in one file, so it
+    could not have seen the core raise it."""
+    return bool(re.search(r"\b(?:gi_inh_abort|inhibit_abort)\s*\([^;{}]*\bGI_ABORT_TX_LATE\b", _strip_c(text)))
+
+
 def check_lateness_has_a_detector():
     """Something must actually call gi_on_inhibit_skip().
 
@@ -1646,33 +1659,18 @@ def check_lateness_has_a_detector():
     the bench is exactly where an image gets flashed without thinking.
     """
     gi = os.path.join(REPO, "main", "gen_inhibit.c")
-    core = os.path.join(REPO, "main", "gen_inhibit_core.c")
-    if not (os.path.exists(gi) and os.path.exists(core)):
-        row("lateness has a detector", None, "main sources missing",
+    dh = _diag_host()
+    try:
+        core = dh.core_text(os.path.join(REPO, "main"), dh.CORE_C)
+        with open(gi, encoding="utf-8", errors="replace") as fh:
+            shim_reports = "gi_on_inhibit_skip(" in _strip_c(fh.read())
+    except (dh.DiagHostError, OSError) as e:
+        row("lateness has a detector", None, "main sources missing: %s" % e,
             ref_missing=True)
         return
 
-    def calls(path, needle):
-        for line in open(path, encoding="utf-8", errors="replace"):
-            t = line.strip()
-            if t.startswith("*") or t.startswith("//") or t.startswith("/*"):
-                continue
-            if needle + "(" in t:
-                return True
-        return False
-
-    core_trips = "GI_ABORT_TX_LATE," in open(
-        core, encoding="utf-8", errors="replace").read().replace(" ", "")
-    shim_reports = calls(gi, "gi_on_inhibit_skip")
-
     # The core's own TX_LATE abort: present only if something still raises it.
-    raises_tx_late = False
-    for line in open(core, encoding="utf-8", errors="replace"):
-        t = line.strip()
-        if t.startswith("*") or t.startswith("//"):
-            continue
-        if "inhibit_abort(" in t and "GI_ABORT_TX_LATE" in t:
-            raises_tx_late = True
+    raises_tx_late = core_raises_tx_late(core)
 
     ok = shim_reports or raises_tx_late
     row("lateness has a detector", ok,
@@ -1682,7 +1680,6 @@ def check_lateness_has_a_detector():
          "gone (spec 7 trip 7, amended) and gen_inhibit.c does not call "
          "gi_on_inhibit_skip(), so this image has no lateness check of any kind -- "
          "no trip, no skip, no count. Do not flash it anywhere, bench included."))
-    del core_trips
 
 
 RECORDS = ("firmware", "builds", "gen-inhibit")

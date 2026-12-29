@@ -33,6 +33,8 @@ run there and its replay files went stale.
   7. Stage (b) batch 2 (2026-11-23): the sync ships the pinned shared/diag
      (`-C "$DIAG_ROOT" shared/diag`), firmware/main/gi_diag_table.c and test/diag_host/,
      which every host build of the core now compiles.
+  8. The core is one file per layer (2026-12-28): the sync ships every source that
+     test/diag_host/diag_host.py's CORE_C names. Check 5's glob ships the headers.
 
     py -3.14 -B gen-inhibit/tools/bench/test_gi_host_run_list.py
     py -3.14 -B gen-inhibit/tools/bench/test_gi_host_run_list.py --mutants
@@ -219,6 +221,12 @@ def checks():
     check("7 the sync ships firmware/main/gi_diag_table.c and test/diag_host",
           {"firmware/main/gi_diag_table.c", "test/diag_host"} <= listed_set,
           sorted({"firmware/main/gi_diag_table.c", "test/diag_host"} - listed_set))
+    # 8. The core's sources, one file per layer since 2026-12-28: diag_host.py's list.
+    sys.path.insert(0, os.path.join(ROOT, "test", "diag_host"))
+    import diag_host
+    core = {"firmware/main/" + f for f in diag_host.CORE_C}
+    check("8 the sync ships every source of the core (%d)" % len(core), len(core) > 1 and core <= listed_set,
+          sorted(core - listed_set))
     base = gi_paths.scratch("test_gi_host_run_list")
     try:
         os.makedirs(os.path.join(base, "t"))
@@ -267,6 +275,7 @@ MUTANTS = [
     ("shared/diag not shipped", '    -C "$DIAG_ROOT" shared/diag \\\n', ""),
     ("the generated table not shipped", "    firmware/main/gi_diag_table.c \\\n", ""),
     ("test/diag_host not shipped", "    test/diag_host \\\n", ""),
+    ("a layer of the core not shipped", "    firmware/main/gi_intercept.c \\\n", ""),
 ]
 
 

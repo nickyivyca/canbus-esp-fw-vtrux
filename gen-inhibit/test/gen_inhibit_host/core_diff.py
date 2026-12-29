@@ -30,8 +30,10 @@ THE INPUTS
 WHAT A PASS NEEDS. No difference; and the fuzz must have reached every mode, arm_block,
 abort reason, disable code, kind of frame and event that WANT names, for each build. A run
 that reached nothing shows nothing. The lists of functions and of state fields in
-core_diff.h are compared with both headers: a function or a field missing there is an
-error, so a new one cannot go uncompared.
+core_diff.h are compared with both cores' headers: a function or a field missing there is an
+error, so a new one cannot go uncompared. One exception, since the core is one file per
+layer (cc27655b): a function that a layer's header declares for the other layers may be
+missing, as long as no file of firmware/main outside the core calls it.
 
 WHAT IT DOES NOT SHOW. That either core is right: a rule wrong in both is equal in both.
 gen_inhibit.c, gi_sched.c and the hardware are not here; the shims and the bench have them.
@@ -61,9 +63,6 @@ REF = "53a40d85"
 SCN = os.path.join(HERE, "scenarios")
 GOLD = os.path.join(HERE, "golden")
 REL_MAIN = "gen-inhibit/firmware/main"
-# The core's files, before and after the split's last step (whichever of them are there).
-CORE_FILES = ("gen_inhibit_core.c", "gen_inhibit_core.h", "gi_types.h", "gi_signals.c", "gi_signals.h", "gi_intercept.c",
-              "gi_intercept.h", "gi_inhibit.c", "gi_inhibit.h", "gi_diag_table.c", "gi_diag_table.h")
 EXIT_DIFF, EXIT_SETUP = 4, 5
 FUZZ_SEEDS, FUZZ_SEQ, FUZZ_STEPS = 8, 60, 20000
 FORCE = "-DGI_FORCE_INHIBIT=1"
@@ -95,6 +94,8 @@ def load(name, *rel):
 
 
 DH = load("gi_diag_host", "test", "diag_host", "diag_host.py")
+# The core's files, before and after the split's last step (whichever of them are there).
+CORE_FILES = DH.CORE_C + DH.CORE_H + ("gi_diag_table.c", "gi_diag_table.h")
 
 
 # ------------------------------------------------------------------ the two cores
@@ -218,14 +219,18 @@ def listed():
 LAYERS = ("gi_signals_t", "gi_inhibit_t", "gi_intercept_t")
 
 
-def lists_whole(which, header):
-    """The complaints about core_diff.h's lists against one header."""
+def lists_whole(which, header, layers="", device=""):
+    """The complaints about core_diff.h's lists against one core's headers. layers: the text of
+    the headers but gen_inhibit_core.h; a function they declare may be unlisted if device,
+    the code outside the core, does not call it."""
     funcs, fields, consts = listed()
+    outside = strip_c(device)
+    between = {f for f in prototypes(layers) - funcs if not re.search(r"\b%s\b" % f, outside)}
     bad = []
     if constants(header) != consts:
         bad.append("%s: constants only in the header %s, only in core_diff.h %s"
                    % (which, sorted(constants(header) - consts), sorted(consts - constants(header))))
-    protos = prototypes(header)
+    protos = prototypes(header) - between
     if protos != funcs:
         bad.append("%s: functions only in the header %s, only in core_diff.h %s"
                    % (which, sorted(protos - funcs), sorted(funcs - protos)))
@@ -239,15 +244,20 @@ def lists_whole(which, header):
     return bad
 
 
+def device_text(d):
+    """The text of d's .c and .h files outside the core ("" for a folder with the core only)."""
+    out = []
+    for n in sorted(os.listdir(d)):
+        if n.endswith((".c", ".h")) and n not in CORE_FILES:
+            with open(os.path.join(d, n), encoding="utf-8") as f:
+                out.append(f.read())
+    return "\n".join(out)
+
+
 def check_lists(old, new):
     bad = []
     for which, d in (("old core", old), ("core under test", new)):
-        text = ""
-        for n in CORE_FILES:
-            if n.endswith(".h") and n != "gi_diag_table.h" and os.path.isfile(os.path.join(d, n)):
-                with open(os.path.join(d, n), encoding="utf-8") as f:
-                    text += f.read() + "\n"
-        bad += lists_whole(which, text)
+        bad += lists_whole(which, DH.core_text(d), DH.core_text(d, DH.CORE_H[1:]), device_text(d))
     return bad
 
 
@@ -399,7 +409,7 @@ def core_mutants():
     for table in (PM.TESTER_MUT, PM.TRIP6_TESTER_MUT, PM.DECIDE_TESTER_MUT, PM.FORCE_TESTER_MUT,
                   PM.FAILCOUNT_TESTER_MUT, PM.HOLD_TESTER_MUT, PM.BOOTSHA_TESTER_MUT, NS.NIGHT1_TESTER_MUT):
         every.update(table)
-    every.update({k: ("firmware/main/gen_inhibit_core.c", e) for k, e in N1.CORE_MUTANTS.items()})
+    every.update(N1.CORE_MUTANTS)
     return {k: (os.path.basename(f), e) for k, (f, e) in sorted(every.items()) if os.path.basename(f) in CORE_FILES}
 
 
@@ -484,18 +494,28 @@ def selftest():
         fails += not ok
         print("%s %s%s" % ("ok  " if ok else "FAIL", name, "" if ok else ": %s" % (detail,)))
 
-    with open(os.path.join(DH.MAIN, "gen_inhibit_core.h"), encoding="utf-8") as f:
-        h = f.read()
-    chk("the lists match the header", lists_whole("t", h) == [], lists_whole("t", h))
+    h, lay, dev = DH.core_text(DH.MAIN), DH.core_text(DH.MAIN, DH.CORE_H[1:]), device_text(DH.MAIN)
+
+    def whole(text, layers=lay, device=dev):
+        return lists_whole("t", text, layers, device)
+
+    chk("the lists match the headers", whole(h) == [], whole(h))
+    chk("the code outside the core is read", "gi_tick" in dev and "gi_inh_gate_ok" not in strip_c(dev))
     one = h.replace("void gi_notify_off(gi_state_t *st);", "void gi_notify_off(gi_state_t *st);\nint gi_new(int a);")
-    chk("a new function is named", one != h and "gi_new" in str(lists_whole("t", one)))
-    chk("a new constant is named", "GI_NEW_ONE" in str(lists_whole("t", h + "\n#define GI_NEW_ONE 3\n")))
-    chk("a function in a comment is not one", lists_whole("t", h + "\n/* int gi_new(int a); */\n") == [])
+    chk("a new function of gen_inhibit_core.h is named", one != h and "gi_new" in str(whole(one)))
+    new = "\nint gi_new(int a);\n"
+    chk("a layer's new function that only the core calls is not named", whole(h + new, lay + new) == [])
+    chk("a layer's new function that the device calls is named",
+        "gi_new" in str(whole(h + new, lay + new, dev + "\nint x = gi_new(3);\n")))
+    chk("a layer's function that the device names in a comment is not named",
+        whole(h + new, lay + new, dev + "\n/* gi_new(3) */\n") == [])
+    chk("a new constant is named", "GI_NEW_ONE" in str(whole(h + "\n#define GI_NEW_ONE 3\n")))
+    chk("a function in a comment is not one", whole(h + "\n/* int gi_new(int a); */\n") == [])
     for t in ("gi_state_t", "gi_signals_t", "gi_config_t"):
         two = re.sub(r"\}\s*%s;" % t, "    bool new_one, *new_two;\n} %s;" % t, h)
-        chk("a new field of %s is named" % t, "new_one" in str(lists_whole("t", two)), lists_whole("t", two))
+        chk("a new field of %s is named" % t, "new_one" in str(whole(two)), whole(two))
     three = h.replace("    uint32_t would_tx;", "")
-    chk("a field that has gone is named", three != h and "would_tx" in str(lists_whole("t", three)))
+    chk("a field that has gone is named", three != h and "would_tx" in str(whole(three)))
     full = {k: sum(1 << b for b in v) for k, v in WANT.items()}
     chk("everything reached", missing(full) == [], missing(full))
     chk("one abort reason not reached is named", missing(dict(full, aborts=full["aborts"] & ~(1 << 6))) == ["aborts [6]"])

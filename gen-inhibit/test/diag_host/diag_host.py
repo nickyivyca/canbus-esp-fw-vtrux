@@ -13,9 +13,15 @@ call through it, so the packer's misfit report reaches the test (spec 10, 12.3 i
                                  every argument a cc line adds, on one line (DIR: another
                                  shared/diag folder than the pinned one)
   diag_host.py dir               the pinned shared/diag folder
+  diag_host.py core [DIR]        the core's sources in DIR (default firmware/main), on one
+                                 line, each as DIR/<file>
 
-Exit 0, or 2 with what is missing on stderr (no pin, no checkout). Gen-inhibit
-tester, 2026-11-23.
+CORE_C and CORE_H are the one list of the core's files, since the intercept-layer split
+gave each layer its own (cc27655b, 2026-12-28). Every host build and every check that
+reads the core's text takes them from here.
+
+Exit 0, or 2 with what is missing on stderr (no pin, no checkout, no whole core).
+Gen-inhibit tester, 2026-11-23.
 """
 
 import importlib.util
@@ -32,6 +38,9 @@ NAME = "vtrux/diag"
 TABLE_C = os.path.join(MAIN, "gi_diag_table.c")
 WRAP_C = os.path.join(HERE, "misfit_wrap.c")
 WRAP_LD = "-Wl,--wrap=diag_pack_message"
+# The core's files. A core from before the split has the first of each only.
+CORE_C = ("gen_inhibit_core.c", "gi_signals.c", "gi_intercept.c", "gi_inhibit.c")
+CORE_H = ("gen_inhibit_core.h", "gi_types.h", "gi_signals.h", "gi_intercept.h", "gi_inhibit.h")
 
 
 class DiagHostError(Exception):
@@ -89,18 +98,41 @@ def args(wrap=False, diag=None, table_c=TABLE_C):
     return out
 
 
+def _core_files(coredir):
+    """The core's files in coredir: every one of CORE_C and CORE_H, or gen_inhibit_core.c
+    and .h alone (before cc27655b, 2026-12-28). Anything between is refused: a build with a
+    layer missing, or a check that reads less than the whole core, must not look like one
+    that is whole."""
+    here = [n for n in CORE_C + CORE_H if os.path.isfile(os.path.join(coredir, n))]
+    gone = [n for n in CORE_C + CORE_H if n not in here]
+    if CORE_C[0] in gone or CORE_H[0] in gone or (gone and len(here) > 2):
+        raise DiagHostError("no whole core in %s: no %s" % (coredir, ", ".join(gone)))
+    return here
+
+
+def core_sources(coredir=MAIN):
+    """The core's .c files in coredir, each as coredir/<file>."""
+    return [os.path.join(coredir, n) for n in _core_files(coredir) if n in CORE_C]
+
+
+def core_text(coredir=MAIN, names=CORE_H):
+    """The text of the core's headers in coredir (names=CORE_C: of its sources), joined."""
+    out = []
+    for n in _core_files(coredir):
+        if n in names:
+            with open(os.path.join(coredir, n), encoding="utf-8") as f:
+                out.append(f.read())
+    return "\n".join(out)
+
+
 def core_args(coredir=MAIN):
     """The core in coredir (a firmware/main) for a build with ../gen_inhibit_host's
-    core_state.h: its include folder, its source, and -DGI_FLAT_STATE for a core from before
+    core_state.h: its include folder, its sources, and -DGI_FLAT_STATE for a core from before
     the intercept-layer split (0a357cfd, 2026-12-28), whose gi_state_t has no layer
     structs. A core from before port step 0c (2026-10-25) calls gi_config_t's build_id
     git_hash: -Dbuild_id=git_hash builds host_runner.c on it."""
-    try:
-        with open(os.path.join(coredir, "gen_inhibit_core.h"), encoding="utf-8") as f:
-            header = f.read()
-    except OSError as e:
-        raise DiagHostError("no core in %s (%s)" % (coredir, e))
-    out = ["-I" + coredir, os.path.join(coredir, "gen_inhibit_core.c")]
+    header = core_text(coredir)
+    out = ["-I" + coredir] + core_sources(coredir)
     if "} gi_signals_t;" not in header:
         out.append("-DGI_FLAT_STATE")
     if " git_hash;" in header and " build_id;" not in header:
@@ -109,12 +141,14 @@ def core_args(coredir=MAIN):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("args", "dir"):
+    if not argv or argv[0] not in ("args", "dir", "core"):
         print(__doc__, file=sys.stderr)
         return 2
     try:
         if argv[0] == "dir":
             print(diag_dir())
+        elif argv[0] == "core":
+            print(" ".join(core_sources(*argv[1:2])))
         else:
             rest = argv[1:]
             diag = rest[rest.index("--diag") + 1] if "--diag" in rest[:-1] else None

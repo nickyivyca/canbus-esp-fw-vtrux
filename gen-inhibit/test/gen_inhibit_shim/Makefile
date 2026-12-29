@@ -1,7 +1,7 @@
 # E1: build gen_inhibit.c (the SHIM) on the host against mock platform headers.
 #
-# The sibling suite in ../gen_inhibit_host compiles only gen_inhibit_core.c and
-# therefore cannot see any of this file. Four defects in the four days to
+# The sibling suite in ../gen_inhibit_host compiles only the core
+# (gen_inhibit_core.c and its layers' files) and therefore cannot see any of this file. Four defects in the four days to
 # 2026-09-25 lived exactly here.
 #
 # -Wconversion is deliberately NOT on: this compiles upstream wican-fw headers
@@ -80,6 +80,7 @@ SRC := shim_test.c shim_harness.c deliver_at_count.c abort_reads.c \
        fake_can.c fake_port.c \
        $(FAKEDIR)/twai_fake.c \
        $(COREDIR)/gen_inhibit.c $(COREDIR)/gen_inhibit_core.c \
+       $(COREDIR)/gi_signals.c $(COREDIR)/gi_intercept.c $(COREDIR)/gi_inhibit.c \
        $(COREDIR)/gi_sched.c $(COREDIR)/gi_diag_table.c \
        $(DIAGDIR)/diag_pack.c $(DIAGDIR)/diag_build_id.c \
        $(SHAREDDIR)/can_port/can_port.c $(SHAREDDIR)/can_port/can_stock.c \

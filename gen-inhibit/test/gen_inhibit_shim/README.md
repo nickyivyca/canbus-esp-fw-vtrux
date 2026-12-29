@@ -21,8 +21,8 @@ make && ./shim_test && ./shim_test_autoarm && ./shim_test_forceinh    # or: make
 make asan && ./shim_test
 ```
 
-Builds `../../firmware/main/gen_inhibit.c` and `gen_inhibit_core.c` against mock
-platform headers in `mock/`. Needs pthreads and Python 3; no ESP-IDF.
+Builds `../../firmware/main/gen_inhibit.c` and the core (`gen_inhibit_core.c`,
+`gi_signals.c`, `gi_intercept.c` and `gi_inhibit.c`) against mock platform headers in `mock/`. Needs pthreads and Python 3; no ESP-IDF.
 `mock/board.h` stands in for the board component's `board.h` (shared/boards
 SPEC B5), and `fake_can.c` answers as `wican_v3` does: port 0's TWAI pins,
 and its standby line, which `fake_board_standby()` reads back.
@@ -511,7 +511,7 @@ written down**, not gaps:
 |---|---|
 | `K21` | `disable_monitor()` returns early once a release has latched, so the branch K21 edits cannot run. Spec 6.2's "unconditional on SoC recovering" is enforced one level above it. |
 | `M7` | Completion is decided by `msgs_to_tx == 0`, which no leftover alert affects; and `poll_tx_completion()` runs immediately before `dispatch_emits()` in both worker paths, leaving no window for a stale `TX_FAILED`. At `ss = 0` the bit is never set on the device anyway. (Pre-1b reasoning, no longer true. On 1b the model has a window: a failed diag page's held transmit failure is taken at the next inhibit's completion, and case 61, added 2026-11-01, catches M7 there.) |
-| `V08`, `V09` | Each edits an outer guard standing in front of an inner one — `gi_on_tx_result()` returns early for `GI_TX_DIAG` on its own (in `gen_inhibit_core.c`), and the worker never calls `gi_tick()` in OFF on its own (its `s_core.mode == GI_OFF` branch in `gen_inhibit.c`). |
+| `V08`, `V09` | Each edits an outer guard standing in front of an inner one — `gi_on_tx_result()` returns early for `GI_TX_DIAG` on its own (in `gi_intercept.c`, `gi_ic_tx_result()`), and the worker never calls `gi_tick()` in OFF on its own (its `s_core.mode == GI_OFF` branch in `gen_inhibit.c`). |
 
 The four `W` mutations were added with the 2026-09-25 rulings and all four are
 caught: `0x617`'s window back on `fresh_us`, the evidence test left on the old
@@ -1099,7 +1099,7 @@ mode change's slot, and the worker applies it with the core's
 `m_mode`. It is off at boot and at every key-on. The page carries
 `force_inhibit`.
 
-Every other build has `GI_FORCE_INHIBIT` 0 (`gen_inhibit_core.h`). The
+Every other build has `GI_FORCE_INHIBIT` 0 (`gi_types.h`). The
 worker's one call is `GI_FORCE_INHIBIT && kind == REQ_KIND_FORCE`, which the
 compiler drops there. So no line of `gen_inhibit.c` above its two
 `ESP_ERROR_CHECK` calls moves, and the prod image's code hash does not change

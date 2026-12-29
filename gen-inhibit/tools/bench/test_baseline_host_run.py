@@ -97,6 +97,7 @@ else bash passes it over for the real one, and the script's local Python (LOCAL_
 python3.13 by default, not Windows' py -3.14. Before these, 52 checks and the control
 failed on madhouse-debian. Gen-inhibit tester.
 """
+import contextlib
 import hashlib
 import json
 import os
@@ -123,10 +124,11 @@ ONEA_COMMIT = os.environ.get("GI_TEST_1A_COMMIT", "17ec04c")        # 1a: vtrux/
 SHARED_1B = ["shared/wican/comm_server.h", "shared/can_port/include/can.h", "shared/can_port/can_port.c",
              "shared/can_port/can_stock.c", "shared/twai_port/twai_port.c", "shared/twai_port/twai_port_ll_esp32c3.c",
              "shared/twai_port/test/twai_fake.c"]
-HASH_1B = ("sha256sum $M/gen_inhibit_core.c $M/gen_inhibit.c $M/gi_sched.c shared/can_port/can_port.c "
+# $LAYERS: the core's other sources, where the commit has them (one file per layer, 2026-12-28)
+HASH_1B = ("sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c shared/can_port/can_port.c "
            "shared/can_port/can_stock.c shared/twai_port/twai_port.c shared/twai_port/twai_port_ll_esp32c3.c "
            "shared/twai_port/test/twai_fake.c")
-HASH_OLD = "sha256sum $M/gen_inhibit_core.c $M/gen_inhibit.c $M/gi_sched.c $M/can.c"
+HASH_OLD = "sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c $M/can.c"
 RROOT = "fake-rit-root"
 SPACED = "fake rit/My Libraries"            # spaces, as NICKY-XPS's own root has (relative, made in the tree)
 TILDE = "~/fake-rit"                        # as the settings' gi_host_root is written
@@ -549,7 +551,36 @@ tail -n "+$((k + 1))" "$f"
 '''
 
 
-def canre_ship_checks(tmp, s4, names, empty):
+@contextlib.contextmanager
+def planted_pycache(tmp):
+    """A bytecode file in this worktree's install of DECODE_COMMIT's canre, while the script
+    runs; True when it is there. Without one the script has nothing to leave out: in a
+    worktree where Python always ran with -B, the mutant that ships __pycache__ survived
+    (2026-12-29). canre_pin sets __pycache__ aside, so the install still checks."""
+    pins = os.path.join(tmp, "decode_pins.json")
+    with open(pins, "wb") as fh:
+        fh.write(git_show("%s:gen-inhibit/tools/bench/pins.json" % DECODE_COMMIT) or b"{}")
+    e = {k: v for k, v in os.environ.items() if k != "CANRE_DIR"}
+    at = [subprocess.run([sys.executable, "-B", os.path.join(HERE, "canre_pin.py"), cmd, "--pins", pins], env=e,
+                         capture_output=True, text=True, timeout=300) for cmd in ("install", "where")][1]
+    pkg = os.path.join(at.stdout.strip(), "canre")
+    if at.returncode or not os.path.isdir(pkg):
+        yield False
+        return
+    d = os.path.join(pkg, "__pycache__")
+    f = os.path.join(d, "planted_%d.pyc" % os.getpid())
+    os.makedirs(d, exist_ok=True)
+    try:
+        with open(f, "wb") as fh:
+            fh.write(b"planted by test_baseline_host_run.py\n")
+        yield True
+    finally:
+        os.remove(f)
+        if not os.listdir(d):
+            os.rmdir(d)
+
+
+def canre_ship_checks(tmp, s4, names, empty, planted):
     """canre installed here and shipped (the gen-inhibit reviewer's batch of 2026-12-03, group
     (b) item 3, 2026-12-04): a commit whose canre_pin.py is the front end over vtrux_pins.canre
     (it names vtrux_pins.json; DECODE_COMMIT) gets canre/<its canre commit>/ in the copy, this
@@ -572,8 +603,8 @@ def canre_ship_checks(tmp, s4, names, empty):
           "canre/%s/canre/__init__.py" % canre_commit in names
           and any(n.startswith("canre/%s/canre-" % canre_commit) and n.endswith(".dist-info/RECORD") for n in names)
           and all(n == "canre" or n.startswith("canre/%s" % canre_commit) for n in shipped), shipped[:5])
-    check("... with no __pycache__", not any("__pycache__" in n for n in shipped),
-          [n for n in shipped if "__pycache__" in n][:3])
+    check("... with no __pycache__, though the install had one", planted and not any("__pycache__" in n for n in shipped),
+          (planted, [n for n in shipped if "__pycache__" in n][:3]))
     listing = subprocess.run(["git", "-C", FW, "ls-tree", "-r", "--full-tree", "--name-only", tools["commit"],
                               "shared/tools/vtrux_pins/"], capture_output=True, text=True).stdout.split()
     want = {n.rsplit("/", 1)[1]: git_show("%s:%s" % (tools["commit"], n)) for n in listing}
@@ -686,7 +717,8 @@ def checks(script_dir):
               "diag_schemas/manifest.json" in names and any(n.startswith("main/") for n in names)
               and any(n.startswith("test/") for n in names) and not any(n.startswith("firmware/") for n in names),
               sorted(set(n.split("/")[0] for n in names)))
-        rc4, s4, out4 = remote_script(script_dir, tmp, tag="decode", commit=DECODE_COMMIT)
+        with planted_pycache(tmp) as planted:
+            rc4, s4, out4 = remote_script(script_dir, tmp, tag="decode", commit=DECODE_COMMIT)
         names = archive_names(tmp, "decode")
         check("a project-layout commit (%s): the script runs to the end" % DECODE_COMMIT, rc4 == 0 and s4, (rc4, out4[-300:]))
         check("a project-layout commit: the copy holds gi_diag.py and pins.json in tools/bench/",
@@ -727,7 +759,7 @@ def checks(script_dir):
         empty = os.path.join(tmp, "guard_tree")
         os.makedirs(os.path.join(empty, "shared", "wican"))
         open(os.path.join(empty, "shared", "wican", "comm_server.h"), "w").close()
-        canre_ship_checks(tmp, s4, names, empty)
+        canre_ship_checks(tmp, s4, names, empty, planted)
         sys.path.insert(0, os.path.join(FW, "test", "gen_inhibit_shim"))
         import wican_ref
         man = git_show("%s:gen-inhibit/firmware/main/idf_component.yml" % DECODE_COMMIT)
@@ -806,7 +838,22 @@ def checks(script_dir):
             check("%s: the WiCAN sources are read from %s/" % (label, want),
                   len(keep) == 1 and r.stdout.strip() == "M IS %s" % want, (keep, r.stdout, r.stderr[-200:]))
         check("the source hashes read the WiCAN sources through $M",
-              "sha256sum $M/gen_inhibit_core.c $M/gen_inhibit.c $M/gi_sched.c " in s4, "")
+              "sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c " in s4, "")
+        # the core's other sources (2026-12-28): test/diag_host/diag_host.py's CORE_C, where the copy has them
+        sys.path.insert(0, os.path.join(gi_paths.project_root(), "test", "diag_host"))
+        import diag_host
+        layers = list(diag_host.CORE_C[1:])
+        for label, have in (("one file per layer", layers), ("the core in one file", [])):
+            tree = os.path.join(tmp, "L_%d" % len(have))
+            os.makedirs(os.path.join(tree, "firmware", "main"))
+            for f in have + ["gen_inhibit_core.c", "gi_wican.c"]:
+                open(os.path.join(tree, "firmware", "main", f), "w").close()
+            keep = [ln for ln in s4.splitlines() if ln.startswith(("M=", "LAYERS="))]
+            r = subprocess.run([BASH, "-c", "\n".join(keep + ['echo "LAYERS ARE" $LAYERS'])], cwd=tree,
+                               capture_output=True, text=True, timeout=60)
+            check("a copy with %s: the source hashes take %d more file(s)" % (label, len(have)),
+                  len(keep) == 2 and r.stdout.split()[2:] == ["firmware/main/" + f for f in have],
+                  (keep, r.stdout, r.stderr[-200:]))
         has = os.path.join(tmp, "cfg_has")
         hasnt = os.path.join(tmp, "cfg_hasnt")
         os.makedirs(has)
@@ -928,6 +975,8 @@ MUTANTS = [
      "elif tree main && tree test; then"),
     ("the remote script always reads main/", "M=main; [ -d firmware/main ] && M=firmware/main", "M=main"),
     ("the source hashes read main/ whatever the layout", "sha256sum \\$M/gen_inhibit_core.c", "sha256sum main/gen_inhibit_core.c"),
+    ("a layer of the core not hashed", "in gi_signals.c gi_intercept.c gi_inhibit.c; do", "in gi_signals.c gi_inhibit.c; do"),
+    ("the core's layers not hashed", "gen_inhibit_core.c \\$LAYERS \\$M", "gen_inhibit_core.c \\$M"),
     ("the build-id step not guarded", "if [ -e test_cfg_build_id.py ]; then step test_cfg_build_id $PY test_cfg_build_id.py; fi",
      "step test_cfg_build_id $PY test_cfg_build_id.py"),
     ("the build-id step dropped", "if [ -e test_cfg_build_id.py ]; then step test_cfg_build_id $PY test_cfg_build_id.py; fi\n", ""),

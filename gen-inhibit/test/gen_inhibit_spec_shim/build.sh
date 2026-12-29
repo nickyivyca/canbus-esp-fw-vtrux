@@ -32,6 +32,9 @@ FAKE=$SHARED/twai_port/test
 DIAGDIR=${DIAGDIR:-$(${PYTHON:-python3} -B ../diag_host/diag_host.py dir)}
 DIAG_ARGS=$([ -n "$DIAGDIR" ] && ${PYTHON:-python3} -B ../diag_host/diag_host.py args --wrap --diag "$DIAGDIR")
 [ -n "$DIAGDIR" ] && [ -n "$DIAG_ARGS" ] || { echo "build.sh: no pinned shared/diag (diag_host.py above)" >&2; exit 2; }
+# The core's sources, one file per layer since 2026-12-28 (diag_host.py's CORE_C)
+CORE_SRC=$(${PYTHON:-python3} -B ../diag_host/diag_host.py core ../../firmware/main) && [ -n "$CORE_SRC" ] ||
+    { echo "build.sh: no whole core in ../../firmware/main (diag_host.py above)" >&2; exit 2; }
 # The sources, include order and the install wrap are the shim's Makefile's
 # (../gen_inhibit_shim/Makefile): its stand-ins first, then the fake's ESP-IDF
 # TWAI headers, then the fake's minimal host stand-ins. shim_test.c is
@@ -46,7 +49,7 @@ $CC -std=c11 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-variable "$@
     -o "$OUT" "$TEST" "$JUDGE" "$LAYER" \
     ../gen_inhibit_shim/shim_harness.c ../gen_inhibit_shim/fake_can.c ../gen_inhibit_shim/fake_port.c \
     "$FAKE/twai_fake.c" \
-    ../../firmware/main/gen_inhibit.c ../../firmware/main/gen_inhibit_core.c ../../firmware/main/gi_sched.c \
+    ../../firmware/main/gen_inhibit.c $CORE_SRC ../../firmware/main/gi_sched.c \
     "$SHARED/can_port/can_port.c" "$SHARED/can_port/can_stock.c" \
     "$SHARED/twai_port/twai_port.c" "$SHARED/twai_port/twai_port_ll_esp32c3.c" \
     "$DIAGDIR/diag_build_id.c" $DIAG_ARGS \
