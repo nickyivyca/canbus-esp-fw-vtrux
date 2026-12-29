@@ -25,6 +25,8 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
+| `engine_check.py` | the checks E1 to E8 of `engine/` against the truck's captures, with `--can-fail`. It judges them by gen-inhibit's limits |
+| `test_engine.py` | tests of `engine/`, with no capture, with `--can-fail` |
 
 Each model holds its own data: `<model>/pins.json` pins its captures, and
 `<model>/reference.json` by its sha256. `<model>/reference.json` holds the
@@ -100,6 +102,20 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   pin.
 
 ## Results
+
+**Commit `4836ebaf`, 2026-12-28, on madhouse-debian:** `engine/` with half of the
+cylinders as an input, a floor that follows the truck's up to 4800 rpm, and E8, the
+runaway. `engine`, `engine-tests-can-fail`, `interface`, `interface-can-fail`,
+`gene-tests-can-fail` and `captures-can-fail` ran, 6 of 6, and each exits 0. The
+other 16 checks did not run: no file that they use changed after `8767e408`. The run
+files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_4836ebaf/`. The
+results of `engine_check.py` are in `../engine/engine.md`.
+Later commits of the branch changed only `.md` files.
+
+**Commit `8767e408`, 2026-12-28, on madhouse-debian:** `engine/`, the engine and its
+ECM, in its first form. Every check of `run_checks.py` ran, 22 of 22, and each exits
+0. The run files are in `runs/shared_models_8767e408/`, beside the first.
 
 **Commit `4e554064`, 2026-12-28, on madhouse-debian:** every capture that the
 pack, the loads, the charger and the charge permission were fitted on has a pin
