@@ -8754,6 +8754,12 @@ static bool page_has(const char *needle)
     return strstr(g_page109, needle) != NULL;
 }
 
+static long long page_uptime_ms(void)
+{
+    const char *up = strstr(g_page109, "\"uptime_ms\":");
+    return up ? strtoll(up + 12, NULL, 10) : -1;
+}
+
 static void case_page_is_copied_by_the_worker(void)
 {
     case_begin("case 109: the page asks the worker for its copy, wakes it, and "
@@ -8784,8 +8790,7 @@ static void case_page_is_copied_by_the_worker(void)
     CHECK(took <= 210000, "a live worker's page took %lld us; its receive is "
           "200 ms at most", (long long)took);
     /* The copy's own clock: at or before the time the page returned. */
-    const char *up = strstr(g_page109, "\"uptime_ms\":");
-    const long long ms = up ? strtoll(up + 12, NULL, 10) : -1;
+    const long long ms = page_uptime_ms();
     CHECK(ms >= 0 && ms <= ft_now() / 1000 && ms >= (ft_now() - took) / 1000,
           "uptime_ms %lld is not between the request (%lld) and now (%lld)", ms,
           (long long)((ft_now() - took) / 1000), (long long)(ft_now() / 1000));
@@ -8796,24 +8801,35 @@ static void case_page_is_copied_by_the_worker(void)
 static void case_page_without_an_answer(void)
 {
     case_begin("case 110: a worker that does not answer: the page says so within "
-               "1.5 s and leaves the copy's values out; the next page is fresh "
-               "(spec 11, Q165)");
+               "1.5 s, leaves the copy's values out and shows its own uptime; the "
+               "next page is fresh (spec 11, Q165, Q177)");
     uint8_t ctr = 0x20;
     setup();
     go_live();
     keep_alive(100000, &ctr);
     CHECK(is_live(), "PRECONDITION: not live: %s", stats());
 
+    /* Twice: uptime_ms is the time each page is built, after its wait, so it
+     * rises while the worker does not answer (Q177). */
     ft_hold_worker(true);
-    const int64_t took = page_by_worker();
+    for (int i = 0; i < 2; i++)
+    {
+        const int64_t took = page_by_worker();
+        CHECK(page_has("{\"worker_answered\":false,"), "page %d: %s", i, g_page109);
+        CHECK(took >= 1000000 && took < 1500000,
+              "page %d came after %lld us, not 1 to 1.5 s", i, (long long)took);
+        const long long ms = page_uptime_ms();
+        const long long waited = (ft_now() - took + 1000000) / 1000;
+        CHECK(ms >= waited && ms <= ft_now() / 1000,
+              "page %d: uptime_ms %lld is not between the end of the wait (%lld) "
+              "and now (%lld)", i, ms, waited, (long long)(ft_now() / 1000));
+    }
     ft_hold_worker(false);
-    CHECK(page_has("{\"worker_answered\":false,"), "the page: %s", g_page109);
-    CHECK(took >= 1000000 && took < 1500000,
-          "the page came after %lld us, not 1 to 1.5 s", (long long)took);
     /* Every other key the answered page has must be gone, and it is asked for
      * its keys, so a field added later is covered. */
     static const char *const OWN[] = { "worker_answered", "snapshot_us",
-        "snapshot_us_max", "reset_reason", "elf_sha256", "boot_sha256" };
+        "snapshot_us_max", "uptime_ms", "reset_reason", "elf_sha256",
+        "boot_sha256" };
     char full[GI_STATUS_PAGE_CAP];
     snprintf(full, sizeof(full), "%s", stats());
     int keys = 0, own = 0;
@@ -8835,7 +8851,7 @@ static void case_page_without_an_answer(void)
         CHECK(page_has(pat) == is_own, "the page without a copy %s %s: %s",
               is_own ? "has no" : "still has", key, g_page109);
     }
-    CHECK(own == 6 && keys > 60, "PRECONDITION: %d keys, %d of them the page's own",
+    CHECK(own == 7 && keys > 60, "PRECONDITION: %d keys, %d of them the page's own",
           keys, own);
 
     /* The request was withdrawn: what the next page shows is of its own time. */

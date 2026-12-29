@@ -3012,14 +3012,15 @@ static void reset_reason_name(esp_reset_reason_t r, char *out, int n)
  * uptime_ms IS THE COPY'S (spec 11, "Uptime and reset reason are reported",
  * user, 2026-10-09): `t_now` is the same clock reading that every freshness
  * field on the page is computed against, so a reader who compares uptime_ms
- * with key_fresh compares two statements about one instant. A page without
- * the copy therefore leaves it out.
+ * with key_fresh compares two statements about one instant. On a page without
+ * the copy it is the time at which the page is built (user, 2026-12-29, Q177),
+ * so it keeps rising while the worker does not answer, and a restart shows.
  *
  * 64-BIT, NOT 32. A u32 millisecond counter wraps after 49.7 days, and a wrap
  * presents as uptime going DOWN, which is exactly and only what this field
  * exists to mean.
  */
-static int page_own_json(bool answered, int64_t t_now, char *buf, int buflen)
+static int page_own_json(int64_t t_now, char *buf, int buflen)
 {
     uint32_t last_us = 0, longest_us = 0;
     char reason[GI_RESET_REASON_LEN];
@@ -3033,14 +3034,11 @@ static int page_own_json(bool answered, int64_t t_now, char *buf, int buflen)
     elf_sha256_hex(elf_sha);
 
     int n = gi_clamp(snprintf(buf, buflen,
-                              "\"snapshot_us\":%lu,\"snapshot_us_max\":%lu,",
+                              "\"snapshot_us\":%lu,\"snapshot_us_max\":%lu,"
+                              "\"uptime_ms\":%llu,",
                               (unsigned long)last_us,
-                              (unsigned long)longest_us), buflen);
-    if (answered)
-    {
-        n = gi_clamp(n + snprintf(buf + n, buflen - n, "\"uptime_ms\":%llu,",
-                                  (unsigned long long)(t_now / 1000)), buflen);
-    }
+                              (unsigned long)longest_us,
+                              (unsigned long long)(t_now / 1000)), buflen);
     return gi_clamp(n + snprintf(buf + n, buflen - n,
                                  "\"reset_reason\":\"%s\","
                                  "\"elf_sha256\":\"%s\",\"boot_sha256\":%s%s%s",
@@ -3070,8 +3068,8 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
     {
         int m = gi_clamp(snprintf(buf, buflen, "{\"worker_answered\":false,"),
                          buflen);
-        m = gi_clamp(m + page_own_json(false, esp_timer_get_time(), buf + m,
-                                       buflen - m), buflen);
+        m = gi_clamp(m + page_own_json(esp_timer_get_time(), buf + m, buflen - m),
+                     buflen);
         m = gi_clamp(m + snprintf(buf + m, buflen - m, "}\n"), buflen);
         return (buflen > 0 && m >= buflen) ? buflen - 1 : m;
     }
@@ -3244,7 +3242,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      "\"skips_withdrawn\":%lu,\"skips_late\":%lu,",
                      (unsigned long)st->ic.skips_withdrawn,
                      (unsigned long)st->ic.skips_late), buflen);
-    n = gi_clamp(n + page_own_json(true, t_now, buf + n, buflen - n), buflen);
+    n = gi_clamp(n + page_own_json(t_now, buf + n, buflen - n), buflen);
     n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
 #if GI_FORCE_INHIBIT
     /* Spec 11 and 6.5: the forceinh build reports its flag, from the snapshot. */
