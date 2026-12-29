@@ -238,7 +238,7 @@ static void emit(gi_state_t *st, gi_emit_t *out, const gi_frame_t *f)
      */
     if (f->kind == GI_TX_INHIBIT && st->mode != GI_INHIBIT)
     {
-        st->emit_refused++;
+        st->ic.emit_refused++;
         return;
     }
     if (out->n >= GI_EMIT_MAX)
@@ -358,20 +358,20 @@ bool gi_key_on(const gi_state_t *st, int64_t now)
      * the state a partial bench bus produces, which is why every synthetic
      * scenario now carries a key train.
      */
-    return st->key_on && gi_fresh(st, st->have_key, st->seen_key, now);
+    return st->sig.key_on && gi_fresh(st, st->sig.have_key, st->sig.seen_key, now);
 }
 
 #if GI_FORCE_INHIBIT
 int gi_set_force_inhibit(gi_state_t *st, bool on)
 {
-    st->force_inhibit = on;     /* spec 6.5; see the header */
+    st->inh.force_inhibit = on;     /* spec 6.5; see the header */
     return 0;
 }
 #endif
 
 int gi_set_hold(gi_state_t *st, bool on)
 {
-    st->hold = on;              /* spec 6.7; see the header */
+    st->inh.hold = on;              /* spec 6.7; see the header */
     return 0;
 }
 
@@ -396,10 +396,10 @@ bool gi_fresh(const gi_state_t *st, bool have, int64_t stamp, int64_t now)
 
 void gi_reset_stats(gi_state_t *st)
 {
-    gi_hist_reset(&st->rx_gap);
-    gi_hist_reset(&st->response);
-    gi_hist_reset(&st->decide);
-    st->tx_ok = st->tx_fail = st->other_frames = 0;
+    gi_hist_reset(&st->ic.rx_gap);
+    gi_hist_reset(&st->ic.response);
+    gi_hist_reset(&st->ic.decide);
+    st->ic.tx_ok = st->ic.tx_fail = st->other_frames = 0;
     /*
      * SPEC 3.1 ITEM 2 (user, 2026-10-12): the would-transmit count resets on
      * every arm, as tx_ok does. It had counted since boot across every arm,
@@ -413,9 +413,9 @@ void gi_reset_stats(gi_state_t *st)
      * 7: a reader holding the schema 6 meaning would difference a per-arm
      * count. The schema doc's version 7 entry records it.
      */
-    st->would_tx = 0;
-    st->ctr_steps_ok = st->ctr_steps_bad = 0;
-    st->have_last_ctr = false;
+    st->ic.would_tx = 0;
+    st->ic.ctr_steps_ok = st->ic.ctr_steps_bad = 0;
+    st->ic.have_last_ctr = false;
     st->rx_errors = 0;
 
     /*
@@ -425,7 +425,7 @@ void gi_reset_stats(gi_state_t *st)
      * from the first frame either way; this just makes the starting point
      * honest.
      */
-    st->shutdown_suppressed = false;
+    st->inh.shutdown_suppressed = false;
 
     /*
      * Spec 7: a new arm starts from a clean gate. Signal freshness is
@@ -436,9 +436,9 @@ void gi_reset_stats(gi_state_t *st)
      * it last woke, which an arm cycle does not change. Contrast fb_ever
      * below, which spec 7 resets at every arm and at every key-on.
      */
-    st->inhibit_live = false;
-    st->arm_block    = GI_BLOCK_GATE_NOT_EVALUATED;
-    st->abort_reason = GI_ABORT_NONE;
+    st->inh.inhibit_live = false;
+    st->inh.arm_block    = GI_BLOCK_GATE_NOT_EVALUATED;
+    st->inh.abort_reason = GI_ABORT_NONE;
     /* A new arm answers the question; the reason described the previous OFF. */
     st->self_off     = GI_SELF_OFF_NONE;
     /*
@@ -447,9 +447,9 @@ void gi_reset_stats(gi_state_t *st)
      * arming out of OFF is what cleared it. The flag is what carries that now.
      * The section 6 `disabled` latch is still NOT cleared here.
      */
-    st->abort_latched = false;
-    st->rpm_over = false;
-    st->rpm_over_since = 0;
+    st->inh.abort_latched = false;
+    st->inh.rpm_over = false;
+    st->inh.rpm_over_since = 0;
     /*
      * The trip 6 error history is NOT cleared here, and that is the point of
      * the 2026-10-08 ruling. The error rate is a property of the bus, not of
@@ -458,8 +458,8 @@ void gi_reset_stats(gi_state_t *st)
      * The trip's LATCH is still cleared, by abort_latched above, as for every
      * trip -- it is only the history that carries over.
      */
-    st->fb_ever = false;
-    st->rpm_ever = false;
+    st->inh.fb_ever = false;
+    st->inh.rpm_ever = false;
 
     /*
      * Not in the pre-refactor reset, but it was reset in the worker's OFF
@@ -469,8 +469,8 @@ void gi_reset_stats(gi_state_t *st)
      * here as well is harmless -- the value is only read when have_prev_051
      * is set -- and makes the histogram reset complete in one place.
      */
-    st->have_prev_051 = false;
-    st->prev_051 = 0;
+    st->ic.have_prev_051 = false;
+    st->ic.prev_051 = 0;
 
     /*
      * Spec 7 trip 7 (review C1): no frame of ours is outstanding across an arm
@@ -478,16 +478,16 @@ void gi_reset_stats(gi_state_t *st)
      * ended with it; carrying the flag would make the first 0x051 of the next
      * run abort on a transmit that was not this run's.
      */
-    st->tx_pending = false;
-    st->tx_pending_have_rx = false;
+    st->ic.tx_pending = false;
+    st->ic.tx_pending_have_rx = false;
 
     /*
      * Spec section 10: the 0x7F9 page reports the count SINCE ARMING, so it is
      * cleared here and nowhere else. A reader differencing two pages across an
      * arm boundary would otherwise see a negative step.
      */
-    st->skips_withdrawn = 0;
-    st->skips_late = 0;
+    st->ic.skips_withdrawn = 0;
+    st->ic.skips_late = 0;
 }
 
 void gi_init(gi_state_t *st, const gi_config_t *cfg)
@@ -518,12 +518,12 @@ void gi_init(gi_state_t *st, const gi_config_t *cfg)
 
     st->mode = GI_OFF;
     st->offset_us = 500;
-    st->last_shift_pos = 0xFF;      /* never seen */
-    st->vcm_fault = 0xC8;           /* no fault */
-    st->mainc_stat = GI_MAINC_NEVER_SEEN;
-    st->disable_code = GI_DISABLE_NONE;
+    st->inh.last_shift_pos = 0xFF;      /* never seen */
+    st->sig.vcm_fault = 0xC8;           /* no fault */
+    st->sig.mainc_stat = GI_MAINC_NEVER_SEEN;
+    st->inh.disable_code = GI_DISABLE_NONE;
     gi_reset_stats(st);
-    st->arm_block = GI_BLOCK_NOT_ARMED;
+    st->inh.arm_block = GI_BLOCK_NOT_ARMED;
 }
 
 void gi_set_mode(gi_state_t *st, gi_mode_t mode, uint32_t offset_us,
@@ -571,7 +571,7 @@ void gi_set_mode(gi_state_t *st, gi_mode_t mode, uint32_t offset_us,
          * gi_notify_off() clears have_prev_051 for the identical reason one
          * field over, and that is the shape to copy.
          */
-        st->have_err_last = false;
+        st->ic.have_err_last = false;
     }
     st->mode = mode;
     ev_add(ev, now, GI_EV_MODE, (int32_t)mode, (int32_t)offset_us, 0);
@@ -587,18 +587,18 @@ void gi_notify_off(gi_state_t *st)
      * bit5 and the JSON claim a live inhibit on a disarmed device -- exactly
      * the kind of reassuring-but-wrong reading these flags exist to prevent.
      */
-    if (st->inhibit_live)
+    if (st->inh.inhibit_live)
     {
-        st->inhibit_live = false;
-        st->arm_block = GI_BLOCK_NOT_ARMED;
+        st->inh.inhibit_live = false;
+        st->inh.arm_block = GI_BLOCK_NOT_ARMED;
     }
     /*
      * Unconditionally, not just on release: a stale previous-0x051 would make
      * the first gap after the next arm the whole idle interval, silently
      * poisoning every run after the first.
      */
-    st->have_prev_051 = false;
-    st->prev_051 = 0;
+    st->ic.have_prev_051 = false;
+    st->ic.prev_051 = 0;
 
     /*
      * Spec 7 trip 7 (review C1): no frame of ours is outstanding across an arm
@@ -606,8 +606,8 @@ void gi_notify_off(gi_state_t *st)
      * ended with it; carrying the flag would make the first 0x051 of the next
      * run abort on a transmit that was not this run's.
      */
-    st->tx_pending = false;
-    st->tx_pending_have_rx = false;
+    st->ic.tx_pending = false;
+    st->ic.tx_pending_have_rx = false;
 }
 
 /* ------------------------------------------------------------- interlocks -- */
@@ -677,8 +677,8 @@ void gi_notify_off(gi_state_t *st)
 static bool bus_alive_since_w(const gi_state_t *st, bool have_x,
                              int64_t seen_x, int64_t window_us)
 {
-    return st->have_cmd && have_x
-        && st->seen_cmd > seen_x + window_us;
+    return st->sig.have_cmd && have_x
+        && st->sig.seen_cmd > seen_x + window_us;
 }
 
 static bool bus_alive_since(const gi_state_t *st, bool have_x, int64_t seen_x)
@@ -689,10 +689,10 @@ static bool bus_alive_since(const gi_state_t *st, bool have_x, int64_t seen_x)
 static void inhibit_abort(gi_state_t *st, gi_abort_t why, int64_t now,
                           gi_events_t *ev)
 {
-    st->abort_reason  = why;
-    st->inhibit_live  = false;
-    st->abort_latched = true;
-    st->arm_block     = GI_BLOCK_ABORTED;
+    st->inh.abort_reason  = why;
+    st->inh.inhibit_live  = false;
+    st->inh.abort_latched = true;
+    st->inh.arm_block     = GI_BLOCK_ABORTED;
     ev_add(ev, now, GI_EV_ABORT, (int32_t)why, 0, 0);
 }
 
@@ -724,9 +724,9 @@ static void inhibit_abort(gi_state_t *st, gi_abort_t why, int64_t now,
  */
 static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
 {
-    if (!gi_fresh(st, st->have_cmd, st->seen_cmd, now))
+    if (!gi_fresh(st, st->sig.have_cmd, st->sig.seen_cmd, now))
     {
-        st->arm_block = GI_BLOCK_NO_FRESH_CMD;
+        st->inh.arm_block = GI_BLOCK_NO_FRESH_CMD;
         return false;
     }
     /*
@@ -760,24 +760,24 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * direction.
      */
     /* 0x617 on its own 1.0 s window -- spec 7 "Freshness". */
-    if (!gi_fresh_w(st, st->have_fault, st->seen_fault, now,
+    if (!gi_fresh_w(st, st->sig.have_fault, st->sig.seen_fault, now,
                     (int64_t)st->cfg.fault_fresh_us))
     {
-        st->arm_block = GI_BLOCK_NO_FRESH_FAULT;
+        st->inh.arm_block = GI_BLOCK_NO_FRESH_FAULT;
         return false;
     }
-    if (st->vcm_fault == GI_FAULT_ACTIVE)
+    if (st->sig.vcm_fault == GI_FAULT_ACTIVE)
     {
-        st->arm_block = GI_BLOCK_VCM_FAULT;
+        st->inh.arm_block = GI_BLOCK_VCM_FAULT;
         return false;
     }
     /*
      * Spec 7 condition 4: 0x639 fresh, so the section 6.1 M-mode release is
      * evaluating a real reading rather than last_shift_pos's 0xFF sentinel.
      */
-    if (!gi_fresh(st, st->have_shift, st->seen_shift, now))
+    if (!gi_fresh(st, st->sig.have_shift, st->sig.seen_shift, now))
     {
-        st->arm_block = GI_BLOCK_NO_FRESH_SHIFT;
+        st->inh.arm_block = GI_BLOCK_NO_FRESH_SHIFT;
         return false;
     }
     /*
@@ -792,11 +792,11 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * inhibit while it cannot see the count (reviewer, 2026-12-16, on the
      * Q103/Q104 batch).
      */
-    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,
+    if (!gi_fresh_w(st, st->sig.have_failcount, st->sig.seen_failcount, now,
                     st->cfg.failcount_fresh_us)
-        || !st->have_fail_count_val)
+        || !st->sig.have_fail_count_val)
     {
-        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;
+        st->inh.arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;
         return false;
     }
     /*
@@ -806,9 +806,9 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * 6.6. "Latest" is the last 0x5A0 long enough to carry B5; the frame is
      * fresh by the check above, and a B5 has been seen.
      */
-    if (!st->hold && st->last_fail_count >= st->cfg.fail_count_release)
+    if (!st->inh.hold && st->sig.last_fail_count >= st->cfg.fail_count_release)
     {
-        st->arm_block = GI_BLOCK_FAIL_COUNT_HIGH;
+        st->inh.arm_block = GI_BLOCK_FAIL_COUNT_HIGH;
         return false;
     }
     /*
@@ -824,25 +824,25 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * this leans on the GENE family's silence being evidence of an unpowered
      * inverter rather than trusting a last-known value.
      */
-    if (gi_fresh(st, st->have_rpm, st->seen_rpm, now)
-        && st->gene_rpm >= st->cfg.start_abort_rpm)
+    if (gi_fresh(st, st->sig.have_rpm, st->sig.seen_rpm, now)
+        && st->sig.gene_rpm >= st->cfg.start_abort_rpm)
     {
-        st->arm_block = GI_BLOCK_GEN_RUNNING;
+        st->inh.arm_block = GI_BLOCK_GEN_RUNNING;
         return false;
     }
-    if (st->vcm_rpm_ref >= 0)
+    if (st->sig.vcm_rpm_ref >= 0)
     {
-        st->arm_block = GI_BLOCK_VCM_REQ_ENGINE;
+        st->inh.arm_block = GI_BLOCK_VCM_REQ_ENGINE;
         return false;
     }
-    if (st->vcm_torque != 0)
+    if (st->sig.vcm_torque != 0)
     {
-        st->arm_block = GI_BLOCK_VCM_TORQUE;
+        st->inh.arm_block = GI_BLOCK_VCM_TORQUE;
         return false;
     }
-    if (st->shutdown_suppressed)
+    if (st->inh.shutdown_suppressed)
     {
-        st->arm_block = GI_BLOCK_SHUTDOWN_CMD;
+        st->inh.arm_block = GI_BLOCK_SHUTDOWN_CMD;
         return false;
     }
     /*
@@ -865,9 +865,9 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * the reason this is only a gate check is that the marker must also stop
      * SoC from voting, which it does in disable_monitor().
      */
-    if (!st->soc_valid || !st->soc_since_valid)
+    if (!st->inh.soc_valid || !st->inh.soc_since_valid)
     {
-        st->arm_block = GI_BLOCK_NO_SOC_VALID;
+        st->inh.arm_block = GI_BLOCK_NO_SOC_VALID;
         return false;
     }
     /*
@@ -885,9 +885,9 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * Directly after the "no reading yet" test, since it is the same
      * condition's SoC half; the contactors' current reading follows.
      */
-    if (st->soc_gate_raw < st->cfg.soc_min_raw)
+    if (st->inh.soc_gate_raw < st->cfg.soc_min_raw)
     {
-        st->arm_block = GI_BLOCK_SOC_LOW;
+        st->inh.arm_block = GI_BLOCK_SOC_LOW;
         return false;
     }
     /*
@@ -907,10 +907,10 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      * soc_valid set means 0x440 was fresh this tick. The reading is what still
      * has to be tested.
      */
-    if (st->mainc_stat != GI_MAINC_CLOSED_DRIVE
-        && st->mainc_stat != GI_MAINC_CLOSED_CHARGE)
+    if (st->sig.mainc_stat != GI_MAINC_CLOSED_DRIVE
+        && st->sig.mainc_stat != GI_MAINC_CLOSED_CHARGE)
     {
-        st->arm_block = GI_BLOCK_CONTACTORS_OPEN;
+        st->inh.arm_block = GI_BLOCK_CONTACTORS_OPEN;
         return false;
     }
     /*
@@ -927,7 +927,7 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      */
     if (st->boot_writes_pending)
     {
-        st->arm_block = GI_BLOCK_BOOT_WRITES;
+        st->inh.arm_block = GI_BLOCK_BOOT_WRITES;
         return false;
     }
     /*
@@ -959,10 +959,10 @@ static bool arm_gate_ok(gi_state_t *st, int64_t now, const gi_bus_t *bus)
      */
     if (bus != NULL && bus->rx_waiting != 0)
     {
-        st->arm_block = GI_BLOCK_RX_NOT_DRAINED;
+        st->inh.arm_block = GI_BLOCK_RX_NOT_DRAINED;
         return false;
     }
-    st->arm_block = GI_BLOCK_NONE;
+    st->inh.arm_block = GI_BLOCK_NONE;
     return true;
 }
 
@@ -1028,8 +1028,8 @@ static bool err_burst_qualifies(const gi_state_t *st, int64_t now)
      * payload-derived, so it stays distinct from the failed-transmit trip,
      * which is unambiguously about a frame of ours.
      */
-    return st->have_err_burst
-           && (now - st->err_burst_at) <= st->cfg.err_window_us;
+    return st->ic.have_err_burst
+           && (now - st->ic.err_burst_at) <= st->cfg.err_window_us;
 }
 
 /*
@@ -1046,7 +1046,7 @@ static bool err_burst_qualifies(const gi_state_t *st, int64_t now)
  */
 static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
 {
-    if (st->vcm_fault == GI_FAULT_ACTIVE)
+    if (st->sig.vcm_fault == GI_FAULT_ACTIVE)
     {
         inhibit_abort(st, GI_ABORT_VCM_FAULT, now, ev);
         return;
@@ -1097,7 +1097,7 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * Evidence", T2) shows 0x411 stopping while the VCM keeps broadcasting.
      * That case is trip 5, not this one.
      */
-    if (!gi_fresh(st, st->have_cmd, st->seen_cmd, now))
+    if (!gi_fresh(st, st->sig.have_cmd, st->sig.seen_cmd, now))
     {
         inhibit_abort(st, GI_ABORT_BUS_LOST, now, ev);
         return;
@@ -1123,14 +1123,14 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * 0x054 carries the once-heard qualification; the other five cannot be
      * never-seen while live, because the arm gate requires all of them.
      */
-    if (!gi_fresh(st, st->have_soc, st->seen_soc, now)
-        && bus_alive_since(st, st->have_soc, st->seen_soc))
+    if (!gi_fresh(st, st->sig.have_soc, st->sig.seen_soc, now)
+        && bus_alive_since(st, st->sig.have_soc, st->sig.seen_soc))
     {
         inhibit_abort(st, GI_ABORT_STALE_SOC, now, ev);
         return;
     }
-    if (!gi_fresh(st, st->have_cont, st->seen_cont, now)
-        && bus_alive_since(st, st->have_cont, st->seen_cont))
+    if (!gi_fresh(st, st->sig.have_cont, st->sig.seen_cont, now)
+        && bus_alive_since(st, st->sig.have_cont, st->sig.seen_cont))
     {
         inhibit_abort(st, GI_ABORT_STALE_CONTACTOR, now, ev);
         return;
@@ -1143,16 +1143,16 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * after 0.5 s while calling the signal stale at 1.0 s, which is a
      * different and much weaker rule than the spec states.
      */
-    if (!gi_fresh_w(st, st->have_fault, st->seen_fault, now,
+    if (!gi_fresh_w(st, st->sig.have_fault, st->sig.seen_fault, now,
                     (int64_t)st->cfg.fault_fresh_us)
-        && bus_alive_since_w(st, st->have_fault, st->seen_fault,
+        && bus_alive_since_w(st, st->sig.have_fault, st->sig.seen_fault,
                              (int64_t)st->cfg.fault_fresh_us))
     {
         inhibit_abort(st, GI_ABORT_STALE_FAULT, now, ev);
         return;
     }
-    if (!gi_fresh(st, st->have_shift, st->seen_shift, now)
-        && bus_alive_since(st, st->have_shift, st->seen_shift))
+    if (!gi_fresh(st, st->sig.have_shift, st->sig.seen_shift, now)
+        && bus_alive_since(st, st->sig.have_shift, st->sig.seen_shift))
     {
         inhibit_abort(st, GI_ABORT_STALE_SHIFT, now, ev);
         return;
@@ -1164,9 +1164,9 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * alike, for the reason given at 0x617's above. Never-seen cannot reach
      * here while live, because gate condition 11 requires it.
      */
-    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,
+    if (!gi_fresh_w(st, st->sig.have_failcount, st->sig.seen_failcount, now,
                     st->cfg.failcount_fresh_us)
-        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,
+        && bus_alive_since_w(st, st->sig.have_failcount, st->sig.seen_failcount,
                              st->cfg.failcount_fresh_us))
     {
         inhibit_abort(st, GI_ABORT_STALE_FAILCOUNT, now, ev);
@@ -1194,8 +1194,8 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * straddles a tick boundary before 0x051's, a whole-bus loss reports the
      * inverter. Rarer than the 0x617 case that prompted the rule, same shape.
      */
-    if (st->fb_ever && !gi_fresh(st, st->have_fb, st->seen_fb, now)
-        && bus_alive_since(st, st->have_fb, st->seen_fb))
+    if (st->inh.fb_ever && !gi_fresh(st, st->sig.have_fb, st->sig.seen_fb, now)
+        && bus_alive_since(st, st->sig.have_fb, st->sig.seen_fb))
     {
         inhibit_abort(st, GI_ABORT_INVERTER_LOST, now, ev);
         return;
@@ -1220,8 +1220,8 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * going away, whereas 0x054 stopping is a symptom of it. A reader who sees
      * "generator speed lost" has to work out that the inverter went with it.
      */
-    if (st->rpm_ever && !gi_fresh(st, st->have_rpm, st->seen_rpm, now)
-        && bus_alive_since(st, st->have_rpm, st->seen_rpm))
+    if (st->inh.rpm_ever && !gi_fresh(st, st->sig.have_rpm, st->sig.seen_rpm, now)
+        && bus_alive_since(st, st->sig.have_rpm, st->sig.seen_rpm))
     {
         inhibit_abort(st, GI_ABORT_STALE_RPM, now, ev);
         return;
@@ -1237,14 +1237,14 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
      * has already been handled above. Flagged in the verification table as
      * something to confirm on the bench rather than assume.
      */
-    if (st->gene_rpm >= st->cfg.start_abort_rpm)
+    if (st->sig.gene_rpm >= st->cfg.start_abort_rpm)
     {
-        if (!st->rpm_over)
+        if (!st->inh.rpm_over)
         {
-            st->rpm_over = true;
-            st->rpm_over_since = now;
+            st->inh.rpm_over = true;
+            st->inh.rpm_over_since = now;
         }
-        else if (now - st->rpm_over_since > st->cfg.rpm_debounce_us)
+        else if (now - st->inh.rpm_over_since > st->cfg.rpm_debounce_us)
         {
             inhibit_abort(st, GI_ABORT_ENGINE_TURNING, now, ev);
             return;
@@ -1252,8 +1252,8 @@ static void interlock_runtime(gi_state_t *st, int64_t now, gi_events_t *ev)
     }
     else
     {
-        st->rpm_over = false;
-        st->rpm_over_since = 0;
+        st->inh.rpm_over = false;
+        st->inh.rpm_over_since = 0;
     }
 
     /*
@@ -1274,16 +1274,16 @@ void gi_err_view(const gi_state_t *st, int64_t now, gi_err_view_t *out)
     out->newest_us   = 0;
     out->burst       = err_burst_qualifies(st, now);
 
-    if (st->err_n == 0)
+    if (st->ic.err_n == 0)
     {
         return;
     }
 
     const uint32_t ring = (uint32_t)GI_ERR_RING;
-    const uint8_t newest = (uint8_t)(((uint32_t)st->err_head + ring - 1u) % ring);
+    const uint8_t newest = (uint8_t)(((uint32_t)st->ic.err_head + ring - 1u) % ring);
 
     out->have_newest = true;
-    out->newest_us   = st->err_at[newest];
+    out->newest_us   = st->ic.err_at[newest];
 
     /*
      * A BINARY SEARCH for the newest entry outside the window, counting back
@@ -1297,13 +1297,13 @@ void gi_err_view(const gi_state_t *st, int64_t now, gi_err_view_t *out)
      * err_n, is outside. The count inside is lo when the loop ends.
      */
     uint32_t lo = 0;
-    uint32_t hi = (uint32_t)st->err_n;
+    uint32_t hi = (uint32_t)st->ic.err_n;
     while (lo < hi)
     {
         const uint32_t k   = lo + (hi - lo) / 2u;
-        const uint8_t  idx = (uint8_t)(((uint32_t)st->err_head + ring - 1u - k)
+        const uint8_t  idx = (uint8_t)(((uint32_t)st->ic.err_head + ring - 1u - k)
                                        % ring);
-        if ((now - st->err_at[idx]) > st->cfg.err_window_us)
+        if ((now - st->ic.err_at[idx]) > st->cfg.err_window_us)
         {
             hi = k;
         }
@@ -1343,20 +1343,20 @@ static void err_history_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus)
         return;
     }
 
-    if (!st->have_err_last)
+    if (!st->ic.have_err_last)
     {
         /*
          * First armed read. Seed only -- the counter is cumulative since the
          * driver was installed, so treating its whole value as a delta would
          * arrive as one enormous burst and trip instantly.
          */
-        st->have_err_last = true;
-        st->err_last = bus->bus_error_count;
+        st->ic.have_err_last = true;
+        st->ic.err_last = bus->bus_error_count;
         return;
     }
 
-    uint32_t d = bus->bus_error_count - st->err_last;
-    st->err_last = bus->bus_error_count;
+    uint32_t d = bus->bus_error_count - st->ic.err_last;
+    st->ic.err_last = bus->bus_error_count;
     if (d > GI_ERR_RING)
     {
         d = GI_ERR_RING;
@@ -1364,11 +1364,11 @@ static void err_history_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus)
 
     for (uint32_t i = 0; i < d; i++)
     {
-        st->err_at[st->err_head] = now;
-        st->err_head = (uint8_t)((st->err_head + 1) % GI_ERR_RING);
-        if (st->err_n < GI_ERR_RING)
+        st->ic.err_at[st->ic.err_head] = now;
+        st->ic.err_head = (uint8_t)((st->ic.err_head + 1) % GI_ERR_RING);
+        if (st->ic.err_n < GI_ERR_RING)
         {
-            st->err_n++;
+            st->ic.err_n++;
         }
 
         /*
@@ -1383,16 +1383,16 @@ static void err_history_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus)
          * arithmetic in uint32_t avoids the signed/unsigned mixing that
          * -Wconversion exists to catch here.
          */
-        if (st->err_n >= st->cfg.err_min_trip)
+        if (st->ic.err_n >= st->cfg.err_min_trip)
         {
             const uint32_t ring  = (uint32_t)GI_ERR_RING;
-            const uint8_t oldest = (uint8_t)(((uint32_t)st->err_head
+            const uint8_t oldest = (uint8_t)(((uint32_t)st->ic.err_head
                                               + ring - st->cfg.err_min_trip)
                                              % ring);
-            if ((now - st->err_at[oldest]) <= st->cfg.err_window_us)
+            if ((now - st->ic.err_at[oldest]) <= st->cfg.err_window_us)
             {
-                st->err_burst_at   = now;
-                st->have_err_burst = true;
+                st->ic.err_burst_at   = now;
+                st->ic.have_err_burst = true;
             }
         }
     }
@@ -1536,7 +1536,7 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
     if (which == 0)     /* STATUS -> 0x7F1 */
     {
         uint8_t flags = (uint8_t)
-              ((st->disabled                 ? 0x01 : 0)
+              ((st->inh.disabled                 ? 0x01 : 0)
              | ((bus && bus->can_enabled)    ? 0x02 : 0)
              | ((bus && bus->bus_ours)       ? 0x04 : 0)
              | (st->cfg.autoarm_configured   ? 0x08 : 0)
@@ -1547,14 +1547,14 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
               * parked and woke could not be told apart from a past one when
               * reading a log.
               */
-             | (st->shutdown_suppressed      ? 0x10 : 0)
+             | (st->inh.shutdown_suppressed      ? 0x10 : 0)
              /*
               * bit5: spec 7 interlocks satisfied and transmitting. Distinct
               * from mode 3, which is only what was asked for -- the two
               * differ for the whole time the gate is waiting on the bus, and
               * that gap is the interesting thing to see in a log.
               */
-             | (st->inhibit_live             ? 0x20 : 0)
+             | (st->inh.inhibit_live             ? 0x20 : 0)
              /*
               * bit6: spec 7.1 rule 1 -- the key reads on AND 0x592 is fresh,
               * i.e. transmission is permitted. Reads 0 both for a key-off and
@@ -1570,7 +1570,7 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
               * this state was reported by diag going silent, because the
               * abort set mode OFF; the device now stays armed and says so.
               */
-             | (st->abort_latched            ? 0x80 : 0));
+             | (st->inh.abort_latched            ? 0x80 : 0));
 
         int64_t v[gi_dbc_WICAN_Diag_Status__N] = { 0 };
         GI_PUT_CONST(v, WICAN_Diag_Status, diag_schema_ver, GI_DIAG_SCHEMA_VER);
@@ -1578,11 +1578,11 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
         GI_PUT_CONST(v, WICAN_Diag_Status, diag_reserved_b1, 0);
         GI_PUT_ENUM(v, WICAN_Diag_Status, diag_mode, st->mode, GI_PASSIVE);
         GI_PUT(v, WICAN_Diag_Status, diag_flags, flags);
-        GI_PUT_ENUM(v, WICAN_Diag_Status, diag_disable_reason, st->disable_code,
+        GI_PUT_ENUM(v, WICAN_Diag_Status, diag_disable_reason, st->inh.disable_code,
                     GI_DISABLE_FAIL_COUNT);
-        GI_PUT(v, WICAN_Diag_Status, diag_shift_pos, st->last_shift_pos);
+        GI_PUT(v, WICAN_Diag_Status, diag_shift_pos, st->inh.last_shift_pos);
         /* A 16-bit wire field held in a u32: the cap never acts. */
-        GI_PUT_CAP(v, WICAN_Diag_Status, diag_soc_x100, st->soc_raw);
+        GI_PUT_CAP(v, WICAN_Diag_Status, diag_soc_x100, st->inh.soc_raw);
         pack_frame(gi_dbc_WICAN_Diag_Status, v, f);
     }
     else if (which == 3)    /* STATUS2 -> 0x7F8 (schema 4) */
@@ -1594,21 +1594,21 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
          * has to say WHICH, and the PASSIVE dry run depends on it -- a dry run
          * that reports "something tripped" is not a dry run of anything.
          */
-        GI_PUT_ENUM(v, WICAN_Diag_Status2, diag_abort_reason, st->abort_reason,
+        GI_PUT_ENUM(v, WICAN_Diag_Status2, diag_abort_reason, st->inh.abort_reason,
                     GI_ABORT_STALE_FAILCOUNT);
         /*
          * Spec 6.2's SoC-valid marker, so a log shows when SoC started
          * counting, plus the arm block so a reader can see WHY it was not
          * live rather than only that it was not.
          */
-        const uint8_t flags2 = (uint8_t)((st->soc_valid       ? 0x01 : 0)
-                                       | (st->soc_since_valid ? 0x02 : 0)
-                                       | (st->tx_pending      ? 0x04 : 0)
-                                       | (st->emit_refused    ? 0x08 : 0)
+        const uint8_t flags2 = (uint8_t)((st->inh.soc_valid       ? 0x01 : 0)
+                                       | (st->inh.soc_since_valid ? 0x02 : 0)
+                                       | (st->ic.tx_pending      ? 0x04 : 0)
+                                       | (st->ic.emit_refused    ? 0x08 : 0)
                                        /* bit4: spec 6.7 hold, schema 13 */
-                                       | (st->hold            ? 0x10 : 0));
+                                       | (st->inh.hold            ? 0x10 : 0));
         GI_PUT(v, WICAN_Diag_Status2, diag_flags2, flags2);
-        GI_PUT_ENUM(v, WICAN_Diag_Status2, diag_arm_block, st->arm_block,
+        GI_PUT_ENUM(v, WICAN_Diag_Status2, diag_arm_block, st->inh.arm_block,
                     GI_BLOCK_FAIL_COUNT_HIGH);
         /*
          * The would-transmit count (spec 3.1), as its OWN field rather than
@@ -1619,9 +1619,9 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
          * that is a property worth being able to CHECK rather than one a
          * reader has to apply.
          */
-        GI_PUT(v, WICAN_Diag_Status2, diag_would_tx, st->would_tx);
+        GI_PUT(v, WICAN_Diag_Status2, diag_would_tx, st->ic.would_tx);
         /* Spec 5's hazard, saturating: any non-zero value is the point. */
-        GI_PUT_CAP(v, WICAN_Diag_Status2, diag_tx_queued_behind, st->tx_queued_behind);
+        GI_PUT_CAP(v, WICAN_Diag_Status2, diag_tx_queued_behind, st->ic.tx_queued_behind);
         pack_frame(gi_dbc_WICAN_Diag_Status2, v, f);
     }
     else if (which == 4)    /* SKIPS -> 0x7F9 (schema 5) */
@@ -1637,16 +1637,16 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
          * our frame, which a total would destroy.
          */
         int64_t v[gi_dbc_WICAN_Diag_Skips__N] = { 0 };
-        GI_PUT(v, WICAN_Diag_Skips, diag_skips_withdrawn, st->skips_withdrawn);
-        GI_PUT(v, WICAN_Diag_Skips, diag_skips_late, st->skips_late);
+        GI_PUT(v, WICAN_Diag_Skips, diag_skips_withdrawn, st->ic.skips_withdrawn);
+        GI_PUT(v, WICAN_Diag_Skips, diag_skips_late, st->ic.skips_late);
         pack_frame(gi_dbc_WICAN_Diag_Skips, v, f);
     }
     else if (which == 1)    /* COUNTERS -> 0x7F2 */
     {
         int64_t v[gi_dbc_WICAN_Diag_Counters__N] = { 0 };
-        GI_PUT(v, WICAN_Diag_Counters, diag_tx_ok, st->tx_ok);
-        GI_PUT_CAP(v, WICAN_Diag_Counters, diag_tx_fail, st->tx_fail);
-        GI_PUT_CAP(v, WICAN_Diag_Counters, diag_ctr_bad, st->ctr_steps_bad);
+        GI_PUT(v, WICAN_Diag_Counters, diag_tx_ok, st->ic.tx_ok);
+        GI_PUT_CAP(v, WICAN_Diag_Counters, diag_tx_fail, st->ic.tx_fail);
+        GI_PUT_CAP(v, WICAN_Diag_Counters, diag_ctr_bad, st->ic.ctr_steps_bad);
         GI_PUT_CAP(v, WICAN_Diag_Counters, diag_rx_errors, st->rx_errors);
         pack_frame(gi_dbc_WICAN_Diag_Counters, v, f);
     }
@@ -1680,14 +1680,14 @@ static void build_diag(const gi_state_t *st, const gi_bus_t *bus, int64_t now,
  */
 static void soc_marker_tick(gi_state_t *st, int64_t now, gi_events_t *ev)
 {
-    if (!st->soc_valid)
+    if (!st->inh.soc_valid)
     {
         return;
     }
-    const bool soc_gone  = st->have_soc
-                        && !gi_fresh(st, st->have_soc, st->seen_soc, now);
-    const bool cont_gone = st->have_cont
-                        && !gi_fresh(st, st->have_cont, st->seen_cont, now);
+    const bool soc_gone  = st->sig.have_soc
+                        && !gi_fresh(st, st->sig.have_soc, st->sig.seen_soc, now);
+    const bool cont_gone = st->sig.have_cont
+                        && !gi_fresh(st, st->sig.have_cont, st->sig.seen_cont, now);
     if (!soc_gone && !cont_gone)
     {
         return;
@@ -1698,9 +1698,9 @@ static void soc_marker_tick(gi_state_t *st, int64_t now, gi_events_t *ev)
      * vtrux_20260513_174225_T4, 0x440 stops 0.45 s after the key reads 0 and
      * 0x411 0.46 s after, and the marker clears 1.0 s later.
      */
-    st->soc_valid = false;
-    st->soc_since_valid = false;
-    st->soc_low_count = 0;
+    st->inh.soc_valid = false;
+    st->inh.soc_since_valid = false;
+    st->inh.soc_low_count = 0;
     ev_add(ev, now, GI_EV_SOC_VALID, 0, (int32_t)(soc_gone ? GI_SOC_ID
                                                           : GI_CONTACTOR_ID), 0);
 }
@@ -1713,8 +1713,8 @@ static void soc_marker_tick(gi_state_t *st, int64_t now, gi_events_t *ev)
  */
 static bool soc_reading_counts(const gi_state_t *st, int64_t now)
 {
-    return st->soc_valid
-        && (now - st->soc_wake_at) >= st->cfg.soc_wake_guard_us;
+    return st->inh.soc_valid
+        && (now - st->inh.soc_wake_at) >= st->cfg.soc_wake_guard_us;
 }
 
 /*
@@ -1738,21 +1738,21 @@ static void soc_wake_monitor(gi_state_t *st, uint32_t id, int64_t now,
     {
         return;
     }
-    if (st->have_soc && gi_fresh(st, st->have_soc, st->seen_soc, now))
+    if (st->sig.have_soc && gi_fresh(st, st->sig.have_soc, st->sig.seen_soc, now))
     {
         return;                 /* the BMS was already awake */
     }
-    st->soc_wake_at = now;
+    st->inh.soc_wake_at = now;
     /*
      * Only a 0x411 that was seen can have stopped being fresh: the first one
      * after boot wakes the guard but clears nothing (soc_marker_tick()'s
      * never-seen rule).
      */
-    if (st->have_soc && st->soc_valid)
+    if (st->sig.have_soc && st->inh.soc_valid)
     {
-        st->soc_valid = false;
-        st->soc_since_valid = false;
-        st->soc_low_count = 0;
+        st->inh.soc_valid = false;
+        st->inh.soc_since_valid = false;
+        st->inh.soc_low_count = 0;
         ev_add(ev, now, GI_EV_SOC_VALID, 0, (int32_t)GI_SOC_ID, 0);
     }
 }
@@ -1847,9 +1847,9 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
      * list of cases that keep the normal cadence, so this was a conformance
      * defect and not a judgement call. Found by review, 2026-09-26.
      */
-    const bool suppressed = st->shutdown_suppressed;
+    const bool suppressed = st->inh.shutdown_suppressed;
     const bool sending = st->mode == GI_INHIBIT
-        && st->inhibit_live && gi_key_on(st, now) && !suppressed;
+        && st->inh.inhibit_live && gi_key_on(st, now) && !suppressed;
 
     /*
      * THE COMPLETION RECORD BELONGS TO ONE TRANSMITTING EPISODE, and until
@@ -1884,20 +1884,20 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
      */
     if (!sending)
     {
-        st->have_tx_done  = false;
+        st->ic.have_tx_done  = false;
         st->diag_after_tx = false;
     }
 
-    const bool in_window = st->have_tx_done
-        && (now - st->last_tx_done) <= GI_DIAG_AFTER_TX_US;
+    const bool in_window = st->ic.have_tx_done
+        && (now - st->ic.last_tx_done) <= GI_DIAG_AFTER_TX_US;
 
     bool diag_ok = true;
-    if (diag_due && sending && st->have_tx_done)
+    if (diag_due && sending && st->ic.have_tx_done)
     {
         diag_ok = st->diag_after_tx && in_window;
     }
 
-    if (st->tx_pending)
+    if (st->ic.tx_pending)
     {
         /* fall through to the interlocks; the page goes out next tick */
     }
@@ -1933,7 +1933,7 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
     }
     else
     {
-        st->have_err_last = false;
+        st->ic.have_err_last = false;
     }
 
     /*
@@ -1949,7 +1949,7 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
      * handled by arm_gate_ok(); absence AFTER going live is "the link we were
      * using has dropped". Do not merge these paths.
      */
-    if (gi_mode_decides(st->mode) && (st->disabled || st->abort_latched))
+    if (gi_mode_decides(st->mode) && (st->inh.disabled || st->inh.abort_latched))
     {
         /*
          * Latched off. latch_disable() and inhibit_abort() both already
@@ -1964,12 +1964,12 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
          * when both are set: it is the one that a key-on used to be unable to
          * clear, and it is the one a human has to act on.
          */
-        st->inhibit_live = false;
-        st->arm_block = st->disabled ? GI_BLOCK_DISABLED : GI_BLOCK_ABORTED;
+        st->inh.inhibit_live = false;
+        st->inh.arm_block = st->inh.disabled ? GI_BLOCK_DISABLED : GI_BLOCK_ABORTED;
     }
     else if (gi_mode_decides(st->mode))
     {
-        if (st->inhibit_live)
+        if (st->inh.inhibit_live)
         {
             interlock_runtime(st, now, ev);
         }
@@ -2003,9 +2003,9 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
                 inhibit_abort(st, GI_ABORT_ERROR_RATE, now, ev);
                 return;
             }
-            st->inhibit_live = true;
-            st->rpm_over = false;
-            st->rpm_over_since = 0;
+            st->inh.inhibit_live = true;
+            st->inh.rpm_over = false;
+            st->inh.rpm_over_since = 0;
             /*
              * The trip 6 history is NOT cleared on going live either (user,
              * 2026-10-08). Clearing it here is precisely what made the old
@@ -2014,7 +2014,7 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
              * must trip at the first live check, which cannot happen if going
              * live throws them away.
              */
-            st->abort_reason = GI_ABORT_NONE;
+            st->inh.abort_reason = GI_ABORT_NONE;
             ev_add(ev, now, GI_EV_INHIBIT_LIVE, 0, 0, 0);
         }
     }
@@ -2063,17 +2063,17 @@ void gi_tick(gi_state_t *st, int64_t now, const gi_bus_t *bus,
 static void latch_disable(gi_state_t *st, gi_disable_t why, int32_t detail,
                           int64_t now, gi_events_t *ev)
 {
-    st->disabled = true;
-    st->disable_code = why;
-    st->inhibit_live = false;
-    st->arm_block = GI_BLOCK_DISABLED;
+    st->inh.disabled = true;
+    st->inh.disable_code = why;
+    st->inh.inhibit_live = false;
+    st->inh.arm_block = GI_BLOCK_DISABLED;
     ev_add(ev, now, GI_EV_DISABLED, (int32_t)why, detail, 0);
 }
 
 static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
                             const uint8_t *data, int64_t now, gi_events_t *ev)
 {
-    if (st->disabled)
+    if (st->inh.disabled)
     {
         /*
          * Latched; nothing more to evaluate until it is cleared.
@@ -2092,7 +2092,7 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
     if (id == GI_MMODE_ID && dlc >= 7)
     {
         uint8_t pos = gi_shift_pos(data);
-        st->last_shift_pos = pos;
+        st->inh.last_shift_pos = pos;
 #if GI_FORCE_INHIBIT
         /*
          * Spec 6.5: force-inhibit on, so M mode does not release. Only this
@@ -2100,7 +2100,7 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          * 4), and the low-SoC branch below is untouched. In PASSIVE the dry
          * run comes through here too, so it ignores M mode the same way.
          */
-        if (pos == GI_MMODE_VALUE && !st->force_inhibit)
+        if (pos == GI_MMODE_VALUE && !st->inh.force_inhibit)
 #else
         if (pos == GI_MMODE_VALUE)
 #endif
@@ -2123,7 +2123,7 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          * turned off, the next reading of 90 or more latches here.
          */
         const uint8_t count = data[GI_FAILCOUNT_BYTE];
-        if (count >= st->cfg.fail_count_release && !st->hold)
+        if (count >= st->cfg.fail_count_release && !st->inh.hold)
         {
             latch_disable(st, GI_DISABLE_FAIL_COUNT, (int32_t)count, now, ev);
         }
@@ -2141,7 +2141,7 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          * The reading is still recorded as soc_raw for telemetry: hiding what
          * the BMS said would make a log unreadable. It just does not vote.
          */
-        st->soc_raw = raw ? raw : st->soc_raw;
+        st->inh.soc_raw = raw ? raw : st->inh.soc_raw;
         /*
          * ...and only from cfg.soc_wake_guard_us after the BMS woke (spec 6.2,
          * added 2026-12-08, user, Q41). A reading inside the guard is ignored
@@ -2160,13 +2160,13 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
              * of exactly 0 is not evidence of an empty pack whatever produced
              * it, and the marker now covers the case this was guessing at.
              */
-            st->soc_low_count = 0;
+            st->inh.soc_low_count = 0;
         }
         else
         {
             if (raw < st->cfg.soc_min_raw)
             {
-                if (++st->soc_low_count >= st->cfg.soc_debounce)
+                if (++st->inh.soc_low_count >= st->cfg.soc_debounce)
                 {
                     latch_disable(st, GI_DISABLE_LOW_SOC, (int32_t)raw,
                                   now, ev);
@@ -2174,7 +2174,7 @@ static void disable_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
             }
             else
             {
-                st->soc_low_count = 0;
+                st->inh.soc_low_count = 0;
             }
         }
     }
@@ -2223,25 +2223,25 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
 
     bool on = gi_key_bit(data);
 
-    st->have_key = true;
-    st->seen_key = now;
+    st->sig.have_key = true;
+    st->sig.seen_key = now;
 
-    if (on != st->key_on)
+    if (on != st->sig.key_on)
     {
-        st->key_on = on;
+        st->sig.key_on = on;
         ev_add(ev, now, GI_EV_KEY, on ? 1 : 0, 0, 0);
     }
 
     if (!on)
     {
-        st->key_seen_off = true;
+        st->sig.key_seen_off = true;
         return;
     }
-    if (!st->key_seen_off)
+    if (!st->sig.key_seen_off)
     {
         return;                 /* no transition -- nothing to clear */
     }
-    st->key_seen_off = false;
+    st->sig.key_seen_off = false;
 
     /*
      * THE ONLY PLACE the trip 6 error history is cleared (spec 7, user
@@ -2267,12 +2267,12 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
      * have_err_last goes with it, so the first armed read after the key cycle
      * re-seeds rather than arriving as one delta spanning the whole key-off.
      */
-    st->err_head       = 0;
-    st->err_n          = 0;
-    st->err_last       = 0;
-    st->have_err_last  = false;
-    st->err_burst_at   = 0;
-    st->have_err_burst = false;
+    st->ic.err_head       = 0;
+    st->ic.err_n          = 0;
+    st->ic.err_last       = 0;
+    st->ic.have_err_last  = false;
+    st->ic.err_burst_at   = 0;
+    st->ic.have_err_burst = false;
 
     /*
      * The once-heard flags of trips 3 and 5, also BEFORE the "nothing was
@@ -2284,8 +2284,8 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
      * they are not about a latch: they record what the bus did, and spec 7
      * ties them to the later of the last arm and the last key-on.
      */
-    st->fb_ever       = false;
-    st->rpm_ever      = false;
+    st->inh.fb_ever       = false;
+    st->inh.rpm_ever      = false;
 
 #if GI_FORCE_INHIBIT
     /*
@@ -2293,7 +2293,7 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
      * each drive starts with the normal M-mode release. Above the return for
      * the same reason as the two clears before it: it is not about a latch.
      */
-    st->force_inhibit = false;
+    st->inh.force_inhibit = false;
 #endif
 
     /*
@@ -2301,21 +2301,21 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
      * cycle starts with the 6.6 release. Above the return for the reason
      * force-inhibit's clear is.
      */
-    st->hold = false;
+    st->inh.hold = false;
 
-    if (!st->abort_latched && !st->disabled)
+    if (!st->inh.abort_latched && !st->inh.disabled)
     {
         return;                 /* nothing was latched */
     }
 
-    ev_add(ev, now, GI_EV_KEY_CLEAR, (int32_t)st->abort_reason,
-           (int32_t)st->disable_code, 0);
+    ev_add(ev, now, GI_EV_KEY_CLEAR, (int32_t)st->inh.abort_reason,
+           (int32_t)st->inh.disable_code, 0);
 
-    st->abort_latched = false;
-    st->abort_reason  = GI_ABORT_NONE;
-    st->disabled      = false;
-    st->disable_code  = GI_DISABLE_NONE;
-    st->soc_low_count = 0;
+    st->inh.abort_latched = false;
+    st->inh.abort_reason  = GI_ABORT_NONE;
+    st->inh.disabled      = false;
+    st->inh.disable_code  = GI_DISABLE_NONE;
+    st->inh.soc_low_count = 0;
 
     /*
      * Spec 6.2: the SoC-valid marker is cleared on every key-on latch clear.
@@ -2333,13 +2333,13 @@ static void key_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
      * marker re-sets on the next 0x440 (~20 Hz) and soc_since_valid on the
      * next 0x411 (~20 Hz).
      */
-    st->soc_valid       = false;
-    st->soc_since_valid = false;
+    st->inh.soc_valid       = false;
+    st->inh.soc_since_valid = false;
 
-    st->inhibit_live  = false;
-    st->arm_block     = GI_BLOCK_GATE_NOT_EVALUATED;
-    st->rpm_over      = false;
-    st->rpm_over_since = 0;
+    st->inh.inhibit_live  = false;
+    st->inh.arm_block     = GI_BLOCK_GATE_NOT_EVALUATED;
+    st->inh.rpm_over      = false;
+    st->inh.rpm_over_since = 0;
     /*
      * The trip 6 error history and the once-heard flags fb_ever and rpm_ever
      * were cleared earlier in this function, above the "nothing was latched"
@@ -2361,27 +2361,27 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
     switch (id)
     {
     case GI_VCM_ID:
-        st->have_cmd = true;
-        st->seen_cmd = now;
+        st->sig.have_cmd = true;
+        st->sig.seen_cmd = now;
         if (dlc >= 5)
         {
-            st->vcm_torque  = gi_le16c(&data[1], GI_CMD_ZERO);
-            st->vcm_rpm_ref = gi_le16c(&data[3], GI_CMD_ZERO);
+            st->sig.vcm_torque  = gi_le16c(&data[1], GI_CMD_ZERO);
+            st->sig.vcm_rpm_ref = gi_le16c(&data[3], GI_CMD_ZERO);
         }
         break;
     case GI_FB_ID:
         /* Liveness only. The value is not used; that it arrives is the test. */
-        st->have_fb = true;
-        st->seen_fb = now;
-        st->fb_ever = true;
+        st->sig.have_fb = true;
+        st->sig.seen_fb = now;
+        st->inh.fb_ever = true;
         break;
     case GI_RPM_ID:
-        st->have_rpm = true;
-        st->seen_rpm = now;
-        st->rpm_ever = true;
+        st->sig.have_rpm = true;
+        st->sig.seen_rpm = now;
+        st->inh.rpm_ever = true;
         if (dlc >= 2)
         {
-            st->gene_rpm = gi_le16c(&data[0], GI_RPM_ZERO);
+            st->sig.gene_rpm = gi_le16c(&data[0], GI_RPM_ZERO);
         }
         break;
     case GI_FAULT_ID:
@@ -2391,17 +2391,17 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          * is what the freshness test is asking; treating it as absence would
          * abort a live inhibit over a truncated frame.
          */
-        st->have_fault = true;
-        st->seen_fault = now;
+        st->sig.have_fault = true;
+        st->sig.seen_fault = now;
         if (dlc >= 8)
         {
-            st->vcm_fault = data[7];
+            st->sig.vcm_fault = data[7];
         }
         break;
     case GI_MMODE_ID:
         /* Freshness only; the value is disable_monitor()'s business. */
-        st->have_shift = true;
-        st->seen_shift = now;
+        st->sig.have_shift = true;
+        st->sig.seen_shift = now;
         break;
     case GI_FAILCOUNT_ID:
         /*
@@ -2410,12 +2410,12 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          * value is kept here too, for the status page, because
          * disable_monitor() returns early once a release has latched.
          */
-        st->have_failcount = true;
-        st->seen_failcount = now;
+        st->sig.have_failcount = true;
+        st->sig.seen_failcount = now;
         if (dlc > GI_FAILCOUNT_BYTE)
         {
-            st->last_fail_count     = data[GI_FAILCOUNT_BYTE];
-            st->have_fail_count_val = true;
+            st->sig.last_fail_count     = data[GI_FAILCOUNT_BYTE];
+            st->sig.have_fail_count_val = true;
         }
         break;
     case GI_SOC_ID:
@@ -2426,8 +2426,8 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
          * returns early once one has, and the spec 6.2 marker and spec 7
          * trip 5 both need the freshness regardless.
          */
-        st->have_soc = true;
-        st->seen_soc = now;
+        st->sig.have_soc = true;
+        st->sig.seen_soc = now;
         /*
          * The gate's half of spec 6.2: soc_since_valid and the reading the
          * gate tests (condition 2) move only on a reading that COUNTS -- the
@@ -2441,17 +2441,17 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
             const uint32_t raw = gi_soc_raw(data);
             if (raw != 0)
             {
-                st->soc_since_valid = true;
-                st->soc_gate_raw    = raw;
+                st->inh.soc_since_valid = true;
+                st->inh.soc_gate_raw    = raw;
             }
         }
         break;
     case GI_CONTACTOR_ID:
-        st->have_cont = true;
-        st->seen_cont = now;
+        st->sig.have_cont = true;
+        st->sig.seen_cont = now;
         if (dlc >= 1)
         {
-            st->mainc_stat = gi_mainc_stat(data);
+            st->sig.mainc_stat = gi_mainc_stat(data);
             /*
              * Spec 6.2: the marker is SET by a closed reading. Only SET here
              * -- clearing is staleness, which is a property of time and so
@@ -2463,14 +2463,14 @@ static void interlock_monitor(gi_state_t *st, uint32_t id, uint8_t dlc,
              * disable_monitor(), which returns early once a release has
              * latched.
              */
-            if ((st->mainc_stat == GI_MAINC_CLOSED_DRIVE
-                 || st->mainc_stat == GI_MAINC_CLOSED_CHARGE)
-                && !st->soc_valid)
+            if ((st->sig.mainc_stat == GI_MAINC_CLOSED_DRIVE
+                 || st->sig.mainc_stat == GI_MAINC_CLOSED_CHARGE)
+                && !st->inh.soc_valid)
             {
-                st->soc_valid = true;
-                st->soc_since_valid = false;
-                st->soc_low_count = 0;
-                ev_add(ev, now, GI_EV_SOC_VALID, 1, (int32_t)st->mainc_stat, 0);
+                st->inh.soc_valid = true;
+                st->inh.soc_since_valid = false;
+                st->inh.soc_low_count = 0;
+                ev_add(ev, now, GI_EV_SOC_VALID, 1, (int32_t)st->sig.mainc_stat, 0);
             }
         }
         break;
@@ -2493,7 +2493,7 @@ static void build_probe(const gi_state_t *st, int64_t t_rx, gi_frame_t *f)
     GI_PUT(v, WICAN_Probe, probe_rx_time_us, lo);
     /* The mode request refuses an offset over 4000 us: the cap never acts. */
     GI_PUT_CAP(v, WICAN_Probe, probe_offset_us, st->offset_us);
-    GI_PUT(v, WICAN_Probe, probe_vcm_ctr, st->last_ctr);
+    GI_PUT(v, WICAN_Probe, probe_vcm_ctr, st->ic.last_ctr);
     GI_PUT_CONST(v, WICAN_Probe, probe_marker, 0x5A);
     pack_frame(gi_dbc_WICAN_Probe, v, f);
 
@@ -2617,24 +2617,24 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
      * as section 7 judges 0x051, fresh_us, and judged on the previous 0x051
      * before this one replaces it. No previous one reads stale.
      */
-    const bool stale_051 = !gi_fresh(st, st->have_prev_051, st->prev_051, now);
-    if (st->have_prev_051)
+    const bool stale_051 = !gi_fresh(st, st->ic.have_prev_051, st->ic.prev_051, now);
+    if (st->ic.have_prev_051)
     {
-        gi_hist_add(&st->rx_gap, (uint32_t)(now - st->prev_051));
+        gi_hist_add(&st->ic.rx_gap, (uint32_t)(now - st->ic.prev_051));
     }
-    st->have_prev_051 = true;
-    st->prev_051 = now;
+    st->ic.have_prev_051 = true;
+    st->ic.prev_051 = now;
 
     if (dlc >= 6)
     {
         uint8_t ctr_now = gi_ctr(data);
-        if (st->have_last_ctr)
+        if (st->ic.have_last_ctr)
         {
-            if (((st->last_ctr + 1) & 0x0F) == ctr_now) st->ctr_steps_ok++;
-            else if (!stale_051)                       st->ctr_steps_bad++;
+            if (((st->ic.last_ctr + 1) & 0x0F) == ctr_now) st->ic.ctr_steps_ok++;
+            else if (!stale_051)                       st->ic.ctr_steps_bad++;
         }
-        st->last_ctr = ctr_now;
-        st->have_last_ctr = true;
+        st->ic.last_ctr = ctr_now;
+        st->ic.have_last_ctr = true;
     }
 
     /*
@@ -2663,9 +2663,9 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
     if (dlc >= 1)
     {
         bool now_shutdown = (data[0] == GI_B0_SHUTDOWN);
-        if (now_shutdown != st->shutdown_suppressed)
+        if (now_shutdown != st->inh.shutdown_suppressed)
         {
-            st->shutdown_suppressed = now_shutdown;
+            st->inh.shutdown_suppressed = now_shutdown;
             ev_add(ev, now, GI_EV_SHUTDOWN_SUPPRESS,
                    now_shutdown ? 1 : 0, (int32_t)data[0], 0);
         }
@@ -2690,8 +2690,8 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
      * heartbeat at key-off would take away the telemetry precisely when the
      * end-of-drive behaviour this rule exists for is happening.
      */
-    else if (gi_mode_decides(st->mode) && !st->disabled && !st->abort_latched
-             && !st->shutdown_suppressed && st->inhibit_live
+    else if (gi_mode_decides(st->mode) && !st->inh.disabled && !st->inh.abort_latched
+             && !st->inh.shutdown_suppressed && st->inh.inhibit_live
              && gi_key_on(st, now))
     {
         gi_frame_t f;
@@ -2742,7 +2742,7 @@ void gi_on_frame(gi_state_t *st, uint32_t id, uint8_t dlc, const uint8_t *data,
          */
         if (st->mode == GI_PASSIVE)
         {
-            st->would_tx++;
+            st->ic.would_tx++;
             return;
         }
         build_inhibit(data, now, &f);
@@ -2765,7 +2765,7 @@ void gi_on_decided(gi_state_t *st, uint32_t id, gi_mode_t mode, int64_t t_rx,
         return;
     }
     const int64_t d = t_end - t_rx;
-    gi_hist_add(&st->decide,
+    gi_hist_add(&st->ic.decide,
                 (d <= 0) ? 0u : (d >= (int64_t)0xFFFFFFFF) ? 0xFFFFFFFFu
                                                             : (uint32_t)d);
 }
@@ -2781,7 +2781,7 @@ void gi_on_tx_result(gi_state_t *st, const gi_frame_t *f, bool queued,
          * a failure, and whether it actually cost anything shows up as tx_ok
          * not rising or as a TX_LATE abort.
          */
-        st->tx_queued_behind++;
+        st->ic.tx_queued_behind++;
     }
     if (f->kind == GI_TX_DIAG)
     {
@@ -2799,10 +2799,10 @@ void gi_on_tx_result(gi_state_t *st, const gi_frame_t *f, bool queued,
          */
         if (f->kind == GI_TX_INHIBIT)
         {
-            st->tx_pending = true;
-            st->tx_pending_since = t_tx;
-            st->tx_pending_t_rx = f->t_rx;
-            st->tx_pending_have_rx = f->have_t_rx;
+            st->ic.tx_pending = true;
+            st->ic.tx_pending_since = t_tx;
+            st->ic.tx_pending_t_rx = f->t_rx;
+            st->ic.tx_pending_have_rx = f->have_t_rx;
         }
         else
         {
@@ -2812,16 +2812,16 @@ void gi_on_tx_result(gi_state_t *st, const gi_frame_t *f, bool queued,
              * as it always was, so the RESPOND timing sweeps stay comparable
              * with every figure recorded before this change.
              */
-            st->tx_ok++;
+            st->ic.tx_ok++;
             if (f->have_t_rx)
             {
-                gi_hist_add(&st->response, (uint32_t)(t_tx - f->t_rx));
+                gi_hist_add(&st->ic.response, (uint32_t)(t_tx - f->t_rx));
             }
         }
         return;
     }
 
-    st->tx_fail++;
+    st->ic.tx_fail++;
     ev_add(ev, t_tx, GI_EV_TX_FAIL, (int32_t)f->kind, 0, 0);
 
     /*
@@ -2863,8 +2863,8 @@ const char *gi_skip_name(gi_skip_kind_t k)
 void gi_on_inhibit_skip(gi_state_t *st, gi_skip_kind_t kind, bool trip,
                         int64_t now, gi_events_t *ev)
 {
-    st->tx_pending = false;
-    st->tx_pending_have_rx = false;
+    st->ic.tx_pending = false;
+    st->ic.tx_pending_have_rx = false;
     /*
      * ITS OWN EVENT, not GI_EV_TX_FAIL. A skip is counted and tolerated; TX_FAILED
      * trips at once. Emitting one under the other's name gave two severities a
@@ -2889,14 +2889,14 @@ void gi_on_inhibit_skip(gi_state_t *st, gi_skip_kind_t kind, bool trip,
      */
     if (kind == GI_SKIP_WITHDRAWN)
     {
-        st->skips_withdrawn++;
+        st->ic.skips_withdrawn++;
     }
     else
     {
-        st->skips_late++;
+        st->ic.skips_late++;
     }
     ev_add(ev, now, GI_EV_SKIP, (int32_t)kind, 0, 0);
-    if (trip && st->inhibit_live)
+    if (trip && st->inh.inhibit_live)
     {
         inhibit_abort(st, GI_ABORT_SKIPS, now, ev);
     }
@@ -2916,13 +2916,13 @@ void gi_on_inhibit_skip(gi_state_t *st, gi_skip_kind_t kind, bool trip,
  */
 void gi_on_inhibit_standdown(gi_state_t *st)
 {
-    st->tx_pending = false;
-    st->tx_pending_have_rx = false;
+    st->ic.tx_pending = false;
+    st->ic.tx_pending_have_rx = false;
 }
 
 void gi_on_tx_done(gi_state_t *st, bool ok, int64_t t_done, gi_events_t *ev)
 {
-    if (!st->tx_pending)
+    if (!st->ic.tx_pending)
     {
         /*
          * A verdict for a frame we are not waiting on. The alert watcher can
@@ -2932,7 +2932,7 @@ void gi_on_tx_done(gi_state_t *st, bool ok, int64_t t_done, gi_events_t *ev)
          */
         return;
     }
-    st->tx_pending = false;
+    st->ic.tx_pending = false;
 
     /*
      * SPEC 5.1 ITEM 4: the window for a diag page opens here and nowhere else.
@@ -2945,13 +2945,13 @@ void gi_on_tx_done(gi_state_t *st, bool ok, int64_t t_done, gi_events_t *ev)
      * needs it to.
      */
     st->diag_after_tx = true;
-    st->have_tx_done = true;
-    st->last_tx_done = t_done;
+    st->ic.have_tx_done = true;
+    st->ic.last_tx_done = t_done;
 
     if (ok)
     {
-        st->tx_ok++;
-        if (st->tx_pending_have_rx)
+        st->ic.tx_ok++;
+        if (st->ic.tx_pending_have_rx)
         {
             /*
              * RX to COMPLETION, where this used to be RX to queueing. The
@@ -2963,12 +2963,12 @@ void gi_on_tx_done(gi_state_t *st, bool ok, int64_t t_done, gi_events_t *ev)
              * a pre-C1 one without allowing for that will look like a
              * regression and is not one.
              */
-            gi_hist_add(&st->response, (uint32_t)(t_done - st->tx_pending_t_rx));
+            gi_hist_add(&st->ic.response, (uint32_t)(t_done - st->ic.tx_pending_t_rx));
         }
         return;
     }
 
-    st->tx_fail++;
+    st->ic.tx_fail++;
     ev_add(ev, t_done, GI_EV_TX_FAIL, (int32_t)GI_TX_INHIBIT, 0, 0);
     inhibit_abort(st, GI_ABORT_TX_FAILED, t_done, ev);
 }

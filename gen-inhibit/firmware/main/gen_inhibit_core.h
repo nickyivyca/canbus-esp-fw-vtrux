@@ -700,17 +700,66 @@ extern const uint32_t gi_bucket_us[GI_NBUCKETS];
 /* ----------------------------------------------------------------- state -- */
 
 /*
- * Everything the decision logic remembers. One struct, no statics, so a host
- * harness can run several independent instances -- and so that "reset" is a
- * visible operation on a visible object rather than a scatter of assignments.
+ * LAYER 3, THE TRUCK'S SIGNALS: the decoded values and when each frame last
+ * came. Any module reads them. No rule about what a value means is here.
  */
 typedef struct
 {
-    gi_config_t cfg;
+    /* --- key state (section 7.1) --- */
+    bool    have_key;   int64_t seen_key;
+    bool    key_on;                 /* last reading of 0x592 B0 bit 4 */
+    /*
+     * The edge detector, and it deliberately runs on READINGS, not on
+     * freshness. Staleness is not a key-off: if the bus drops while the key
+     * is on and returns with it still on, no transition happened and the
+     * section 7 latch must survive -- which is the whole point of the
+     * bus-loss trip latching in the first place. Only an actual 0 followed
+     * by an actual 1 clears anything.
+     */
+    bool    key_seen_off;
 
-    gi_mode_t mode;
-    uint32_t  offset_us;
+    /*
+     * Freshness. Each stamp carries its own have_* flag; see the sentinel
+     * note at the top of this file for why the timestamp alone will not do.
+     */
+    bool    have_cmd;   int64_t seen_cmd;
+    bool    have_fb;    int64_t seen_fb;
+    bool    have_rpm;   int64_t seen_rpm;
+    bool    have_soc;   int64_t seen_soc;
+    bool    have_cont;  int64_t seen_cont;
+    /*
+     * 0x617 and 0x639 were read as last-known values until 2026-09-24, which
+     * is what review B2/B3 objected to: a silent bus otherwise answers every
+     * question you ask it, and a never-seen 0x617 read as "no fault".
+     * 0x617 is the tightest of all of them against the 0.5 s window -- 4 Hz,
+     * worst measured gap 308 ms.
+     */
+    bool    have_fault; int64_t seen_fault;
+    bool    have_shift; int64_t seen_shift;
+    /*
+     * 0x5A0, the VCM's failed-start count (spec 6.6; gate condition 11,
+     * trip 5; user, 2026-12-15, Q96). Stamped on arrival, as 0x617 is: a
+     * frame too short to carry B5 still shows the VCM is talking.
+     * last_fail_count is the latest B5, for the status page; meaningful only
+     * once have_fail_count_val is set.
+     */
+    bool    have_failcount; int64_t seen_failcount;
+    bool    have_fail_count_val;
+    uint8_t last_fail_count;
 
+    int32_t vcm_torque;             /* 0x051 B1-B2, centred */
+    int32_t vcm_rpm_ref;            /* 0x051 B3-B4, centred; -1 = engine off */
+    int32_t gene_rpm;               /* 0x054 B0-B1, centred per the DBC */
+    uint8_t vcm_fault;              /* 0x617 B7; 0xC8 = no fault */
+    uint8_t mainc_stat;             /* 0x440 bcm_mainc_stat; 0xFF = never seen */
+} gi_signals_t;
+
+/*
+ * LAYER 4, THE INHIBIT MODULE: the arm gate's answer, the latches (section 6
+ * and section 7), the hold, and what the rules behind them remember.
+ */
+typedef struct
+{
     /*
      * --- latched disable (section 6) ---
      * Survives arm cycles and does not survive a reboot. Since spec 7.1 it is
@@ -805,17 +854,6 @@ typedef struct
     /* --- non-latching shutdown suppression (section 6.3) --- */
     bool shutdown_suppressed;
 
-    /*
-     * --- the boot's flash writes (spec 7 condition 10, 5.1 item 3; user
-     * 2026-12-08, Q43) ---
-     * Set by the platform code while the running image is pending verify or
-     * the radio calibration store may still come; the gate does not let the
-     * device go live while it is set. False after gi_init(), so a host build
-     * of the core alone has nothing pending; gen_inhibit.c sets it at boot,
-     * before anything can arm, and clears it once both writes are done.
-     */
-    bool       boot_writes_pending;
-
     /* --- interlocks (section 7) --- */
     bool       inhibit_live;
     gi_block_t arm_block;
@@ -832,32 +870,12 @@ typedef struct
      */
     bool       abort_latched;
 
-    /* --- key state (section 7.1) --- */
-    bool    have_key;   int64_t seen_key;
-    bool    key_on;                 /* last reading of 0x592 B0 bit 4 */
-    /*
-     * The edge detector, and it deliberately runs on READINGS, not on
-     * freshness. Staleness is not a key-off: if the bus drops while the key
-     * is on and returns with it still on, no transition happened and the
-     * section 7 latch must survive -- which is the whole point of the
-     * bus-loss trip latching in the first place. Only an actual 0 followed
-     * by an actual 1 clears anything.
-     */
-    bool    key_seen_off;
-
-    /*
-     * Freshness. Each stamp carries its own have_* flag; see the sentinel
-     * note at the top of this file for why the timestamp alone will not do.
-     */
-    bool    have_cmd;   int64_t seen_cmd;
-    bool    have_fb;    int64_t seen_fb;
     /*
      * 0x471 heard since the later of the last arm and the last key-on (spec 7
      * trip 3; user 2026-12-08, Q39). Reset by gi_reset_stats() and at every
      * key-off -> key-on in key_monitor(), latched or not.
      */
     bool    fb_ever;
-    bool    have_rpm;   int64_t seen_rpm;
     /*
      * Spec 7 trip 5. 0x054 gets the same once-heard qualification as 0x471:
      * the GENE family is legitimately absent until the inverter wakes
@@ -867,36 +885,15 @@ typedef struct
      * and every key-on.
      */
     bool    rpm_ever;
-    bool    have_soc;   int64_t seen_soc;
-    bool    have_cont;  int64_t seen_cont;
-    /*
-     * 0x617 and 0x639 were read as last-known values until 2026-09-24, which
-     * is what review B2/B3 objected to: a silent bus otherwise answers every
-     * question you ask it, and a never-seen 0x617 read as "no fault".
-     * 0x617 is the tightest of all of them against the 0.5 s window -- 4 Hz,
-     * worst measured gap 308 ms.
-     */
-    bool    have_fault; int64_t seen_fault;
-    bool    have_shift; int64_t seen_shift;
-    /*
-     * 0x5A0, the VCM's failed-start count (spec 6.6; gate condition 11,
-     * trip 5; user, 2026-12-15, Q96). Stamped on arrival, as 0x617 is: a
-     * frame too short to carry B5 still shows the VCM is talking.
-     * last_fail_count is the latest B5, for the status page; meaningful only
-     * once have_fail_count_val is set.
-     */
-    bool    have_failcount; int64_t seen_failcount;
-    bool    have_fail_count_val;
-    uint8_t last_fail_count;
-
-    int32_t vcm_torque;             /* 0x051 B1-B2, centred */
-    int32_t vcm_rpm_ref;            /* 0x051 B3-B4, centred; -1 = engine off */
-    int32_t gene_rpm;               /* 0x054 B0-B1, centred per the DBC */
-    uint8_t vcm_fault;              /* 0x617 B7; 0xC8 = no fault */
-    uint8_t mainc_stat;             /* 0x440 bcm_mainc_stat; 0xFF = never seen */
-
     bool    rpm_over;   int64_t rpm_over_since;
+} gi_inhibit_t;
 
+/*
+ * LAYER 2, THE 0x051 INTERCEPT: each VCM 0x051, our answer to it, what became
+ * of that answer, and trip 6's error history.
+ */
+typedef struct
+{
     /*
      * Spec 7 trip 6, the error-frame rate, as the user ruled it 2026-10-08
      * ("How the window moves"). The window SLIDES: the trip fires when any
@@ -951,6 +948,8 @@ typedef struct
      */
     bool     tx_pending;
     int64_t  tx_pending_since;      /* when it was queued */
+    int64_t  tx_pending_t_rx;       /* the 0x051 it answers */
+    bool     tx_pending_have_rx;
     /*
      * Spec 5 (review A4): how many inhibit frames were queued while something
      * of ours was still in the controller's single TX buffer. The diag pages
@@ -994,20 +993,61 @@ typedef struct
     uint32_t skips_withdrawn;
     uint32_t skips_late;
 
-    /* Spec 11: why the device is in OFF, when it was not asked to be. */
-    gi_self_off_t self_off;
-    int64_t  tx_pending_t_rx;       /* the 0x051 it answers */
-    bool     tx_pending_have_rx;
-
     /* --- statistics --- */
-    uint32_t tx_ok, tx_fail, other_frames;
+    uint32_t tx_ok, tx_fail;
     uint32_t ctr_steps_ok, ctr_steps_bad;
     bool     have_last_ctr; uint8_t last_ctr;
-    uint32_t rx_errors;
     gi_hist_t rx_gap;               /* 0x051 inter-arrival */
     gi_hist_t response;             /* RX of 0x051 -> our frame queued */
     gi_hist_t decide;               /* RX of 0x051 -> gi_on_frame() done (spec 11) */
     bool     have_prev_051; int64_t prev_051;
+
+    /* The last completion of ours: see gi_state_t's diag scheduling. */
+    bool    have_tx_done; int64_t last_tx_done;
+
+    /*
+     * SPEC 7 TRIP 6'S ERROR RING, LAST ON PURPOSE (user, 2026-12-13, Q95: 200
+     * slots, 1600 bytes). The status page copies the state in one critical
+     * section (spec 11's one-snapshot rule), and that section must stay short.
+     * So gen_inhibit.c copies everything up to this member and not the ring,
+     * and takes the page's err_n, err_age_ms and err_burst with gi_err_view()
+     * inside the same section (O(log n)). gen_inhibit.c checks that this is
+     * the last member, so a member added below it fails the build.
+     */
+    int64_t  err_at[GI_ERR_RING];   /* arrival times, newest at err_head-1 */
+} gi_intercept_t;
+
+/*
+ * Everything the decision logic remembers. One struct, no statics, so a host
+ * harness can run several independent instances -- and so that "reset" is a
+ * visible operation on a visible object rather than a scatter of assignments.
+ */
+typedef struct
+{
+    gi_config_t cfg;
+
+    gi_mode_t mode;
+    uint32_t  offset_us;
+
+    gi_signals_t sig;           /* layer 3 */
+    gi_inhibit_t inh;           /* layer 4 */
+
+    /*
+     * --- the boot's flash writes (spec 7 condition 10, 5.1 item 3; user
+     * 2026-12-08, Q43) ---
+     * Set by the platform code while the running image is pending verify or
+     * the radio calibration store may still come; the gate does not let the
+     * device go live while it is set. False after gi_init(), so a host build
+     * of the core alone has nothing pending; gen_inhibit.c sets it at boot,
+     * before anything can arm, and clears it once both writes are done.
+     */
+    bool       boot_writes_pending;
+
+    /* Spec 11: why the device is in OFF, when it was not asked to be. */
+    gi_self_off_t self_off;
+
+    uint32_t other_frames;
+    uint32_t rx_errors;
 
     /* --- diag scheduling --- */
     bool    have_last_diag; int64_t last_diag;
@@ -1035,19 +1075,10 @@ typedef struct
      * note at the clearing site in gen_inhibit_core.c, and spec 5.1 item 4.
      */
     bool    diag_after_tx;
-    bool    have_tx_done; int64_t last_tx_done;
     uint8_t diag_page;
 
-    /*
-     * SPEC 7 TRIP 6'S ERROR RING, LAST ON PURPOSE (user, 2026-12-13, Q95: 200
-     * slots, 1600 bytes). The status page copies the state in one critical
-     * section (spec 11's one-snapshot rule), and that section must stay short.
-     * So gen_inhibit.c copies everything up to this member and not the ring,
-     * and takes the page's err_n, err_age_ms and err_burst with gi_err_view()
-     * inside the same section (O(log n)). gen_inhibit.c checks that this is
-     * the last member, so a member added below it fails the build.
-     */
-    int64_t  err_at[GI_ERR_RING];   /* arrival times, newest at err_head-1 */
+    /* Layer 2. LAST ON PURPOSE: its last member is the error ring err_at[]. */
+    gi_intercept_t ic;
 } gi_state_t;
 
 /* ------------------------------------------------------------------- API -- */
