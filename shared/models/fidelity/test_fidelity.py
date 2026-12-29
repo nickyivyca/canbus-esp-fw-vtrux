@@ -10,7 +10,7 @@ Each measure runs on a hand-made frame stream, encoded with protocol.py's
 encoders and the vehicle DBCs (the bytes the simulators send), whose figures
 are known by construction. Needs the public repo's DBCs (P.dbc_dir), not
 REVERSE_IT_DIR. Also: the m-fidelity judges (step (2)), the closed loop,
-and the spec 12 "9.1" behaviours of the VCU and the BMS (step
+and the spec 12 "9.1" behaviours of the VCM and the BMS (step
 (3)), each model alone, switched on and off, measured with the same
 measures. Also records.py, the harness's call full_charge_holds(), and the
 loads' 12 V steps.
@@ -47,7 +47,8 @@ from vtrux_models.loads import Loads, hv_draw_a             # noqa: E402
 from vtrux_models.loads import loads as LD                  # noqa: E402
 from vtrux_models.pack import Pack                          # noqa: E402
 from vtrux_models.truck import PACK_TO_BMS                  # noqa: E402
-from vtrux_models.vcu import vcu as VC                      # noqa: E402
+from vtrux_models.vcm import VCM                             # noqa: E402
+from vtrux_models.vcm import charge_control as CC           # noqa: E402
 
 EXP = P.Dbc("vtrux-powertrain-experimental.dbc")
 DEC = SF.Decoder()
@@ -59,7 +60,7 @@ def grid(t0, t1, dt):
 
 
 def cmd_cyclic(t0, t1, dt=0.3):
-    """The VCU's cyclic page 09 (presence only)."""
+    """The VCM's cyclic page 09 (presence only)."""
     return [(t, SF.CMD, P.enc_soc(50)) for t in grid(t0, t1, dt)]
 
 
@@ -115,7 +116,7 @@ def startup_frames():
     f += page00(70.0, 1, P.MODE_CHARGER) + page00(150.0, 0, P.MODE_STANDBY)
     f += page00(160.0, 1, P.MODE_CHARGER) + page00(162.5, 1, P.MODE_LOW_POWER)
     f += page00(190.0, 1, P.MODE_CHARGER)
-    # 40 s with no VCU frame, then CHARGER with no STAND_BY before it
+    # 40 s with no VCM frame, then CHARGER with no STAND_BY before it
     f += page00(241.0, 1, P.MODE_CHARGER) + page00(244.0, 1, P.MODE_LOW_POWER)
     f += [ilim(t, 19.0) for t in grid(3.6, 69.9, 0.3)]
     return f
@@ -123,7 +124,7 @@ def startup_frames():
 
 def test_startup_transients():
     """Three session starts: the first frame of CHARGER/1, one after
-    STAND_BY, one after 40 s with no VCU frame. Each with its Low Power
+    STAND_BY, one after 40 s with no VCM frame. Each with its Low Power
     2.5 s / 2.5 s / 3.0 s later; the first held 66.5 s and back to CHARGER,
     the second held 27.5 s, the third still in it at the end. The return to
     CHARGER at 70 s is not a start. Can-fail: start_after_standby,
@@ -163,10 +164,10 @@ def wake_frames():
 
 
 def test_wakes():
-    """Two wakes: the first 1.0 s after the VCU's first frame (trusted), SoC
+    """Two wakes: the first 1.0 s after the VCM's first frame (trusted), SoC
     13.5 % for 1.0 s then 80 % (offset 66.5), hires 13.67 -> 80.12, the
     fill values 1023.5 A for 0.5 s and 8.19 V for 0.1 s, Ready up at
-    +0.4 s; the second after a 10 s BMS silence the VCU ran through
+    +0.4 s; the second after a 10 s BMS silence the VCM ran through
     (trusted), 50 % for 0.5 s then 52 %, no fill. Can-fail: wake_gap."""
     rows = measure(wake_frames(), SF.wakes)
     assert len(rows) == 2, rows
@@ -584,7 +585,7 @@ def est_frames(quiet=False, pilot_t=0.5, pilot_min=0, early=False,
     2.45 s to 5.0 s); the contactors (0x440) closed from 3.0 s; the BMS
     every 0.1 s; the first pilot frame at pilot_t with value pilot_min,
     then every 0.9 s. With early, the charger is in 12 and the contactors
-    closed from 0.5 s, before the VCU's CHARGER. With standby too, a
+    closed from 0.5 s, before the VCM's CHARGER. With standby too, a
     STAND_BY at 0.8 s ends a session, and the charger is out of 12 from
     0.7 s to 2.0 s."""
     f = cmd_cyclic(0, 100)
@@ -622,7 +623,7 @@ def test_established():
     assert r["est_from_start_s"] == 3.0, r
     r = measure(est_frames(pilot_min=5), SF.startup_transients)[0]
     assert (r["est_from_start_s"], r["return_from_est_s"]) == (None, None), r
-    # the boundary, not the VCU's CHARGER, opens the search: a charge in 12
+    # the boundary, not the VCM's CHARGER, opens the search: a charge in 12
     # with the contactors closed from 0.5 s is established at 0.5 s, 0.5 s
     # before the command (as the core arms in all 8 B1 captures, ~0.1 s
     # before it); a STAND_BY at 0.8 s is a boundary, so the 12 before it
@@ -954,7 +955,7 @@ def test_judge_wk():
 
 
 def test_judge_pg():
-    """fid-vcu-pages's bands; a session without its stop is VOID. Can-fail:
+    """fid-vcm-pages's bands; a session without its stop is VOID. Can-fail:
     pg_*."""
     _judge("PG")
     stops = dict(GOOD["PG"]["stops"])
@@ -1024,11 +1025,11 @@ def test_report_exit():
 
 # ---- the closed loop (loop.py) ----------------------------------
 def test_loop():
-    """The models in closed loop: the VCU's CHARGER/1 reaches the charger,
+    """The models in closed loop: the VCM's CHARGER/1 reaches the charger,
     which goes to 12; its pilot frames come every 0.9 s and the BMS's 0x410
     every 0.1 s, but for its silence after the pull; a handle pull at 20 s reaches the VCM, which drops the flow
     bit 0.8-1.1 s later (spec 9's measured reaction to source 11 with the
-    plug out). Can-fail: the loop's vcu_to_charger, charger_to_vcu."""
+    plug out). Can-fail: the loop's vcm_to_charger, charger_to_vcm."""
     lp = LP.Loop(soc=50.0)
     lp.at(20.0, lambda x: x.charger.unplug(x.t))
     s = SF.streams(lp.run(30.0), DEC)
@@ -1057,37 +1058,43 @@ def test_loop():
 STEP = 0.01
 
 
-def vcu_run(vcu, until_s, soc=50.0, chg_max=300.0, charger=()):
-    """Step a VCU alone on the 10 ms grid from start(0), with its frames
-    every 50 ms as the sims send them -> [(t, CMD, data)]. `charger`: the
+def charge_control(evap=False, **kw):
+    """The charge control of a VCM of its own."""
+    return VCM(Clock(), evap=evap,
+               charge_control=CC.ChargeControl(**kw)).charge_control
+
+
+def charge_run(cc, until_s, soc=50.0, chg_max=300.0, charger=()):
+    """Step a charge control alone on the 10 ms grid from start(0), with its
+    frames every 50 ms as the sims send them -> [(t, CMD, data)]. `charger`: the
     charger's status pages, [(t, state, source, plug)]."""
     out = []
     charger = list(charger)
-    vcu.start(0.0)
-    out.append((0.0, SF.CMD, vcu.next_frame(soc)))
+    cc.start(0.0)
+    out.append((0.0, SF.CMD, cc.next_frame(soc)))
     for k in range(1, int(round(until_s / STEP)) + 1):
         t = round(k * STEP, 4)
         while charger and t >= charger[0][0]:
-            vcu.on_charger(t, *charger.pop(0)[1:])
-        vcu.update(t, STEP, soc, chg_max)
-        data = vcu.next_frame(soc) if k % 5 == 0 else None
+            cc.on_charger(t, *charger.pop(0)[1:])
+        cc.update(t, STEP, soc, chg_max)
+        data = cc.next_frame(soc) if k % 5 == 0 else None
         if data is not None:
             out.append((t, SF.CMD, data))
     return out
 
 
 def test_model_pages():
-    """The VCU alone. A burst is 62 frames of page 00, page 03.00 once, and the
+    """The VCM alone. A burst is 62 frames of page 00, page 03.00 once, and the
     rotation from page 01, wherever it had stopped. A charger's stop (source 3)
     in CHARGER mode with the plug in, and a handle pull (source 11) out of the
     hold, send the truck's pages and then nothing. With no_standby the
     rotation goes on. A replug's session starts with a burst again. Can-fail:
     BURST_FRAMES 20; HOLD_RESEND_S 0; END_PLUG_IN; STANDBY_FRAMES."""
-    def runs(vcu, until_s, charger, **kw):
-        return measure(vcu_run(vcu, until_s, charger=charger, **kw), SF.page_runs)
+    def runs(cc, until_s, charger, **kw):
+        return measure(charge_run(cc, until_s, charger=charger, **kw), SF.page_runs)
     on = (1.0, 12, 0, 1)
-    vcu = VC.VCU(Clock())
-    m = runs(vcu, 20.0, [on, (10.0, 15, 3, 1)])
+    cc = charge_control()
+    m = runs(cc, 20.0, [on, (10.0, 15, 3, 1)])
     c = m["commands"][0]
     assert [c[k] for k in ("frames", "then", "then_frames", "first_cyclic",
                            "gap_s")] == [62, "03.00=1", 1, "01", 0.1], c
@@ -1095,8 +1102,8 @@ def test_model_pages():
         ["CHARGER/0", 1], ["03.00=1", 9], ["03.05=1", 1], ["03.06=2", 1],
         ["03.07=0", 1], ["STAND_BY/0", 1], ["03.01=1", 4], ["03.01=3", 10],
         ["03.01=1", 6]], m["stops"]
-    assert vcu.next_frame(50.0) is None
-    m = runs(VC.VCU(Clock(), evap=True, start_soc=83.0), 20.0,
+    assert cc.next_frame(50.0) is None
+    m = runs(charge_control(evap=True, start_soc=83.0), 20.0,
              [on, (10.0, 15, 11, 0)], soc=83.0)
     assert [(c["command"], c["frames"]) for c in m["commands"]] == [
         ("CHARGER/1", 62), ("LOW_POWER/1", 62)], m["commands"]
@@ -1105,13 +1112,13 @@ def test_model_pages():
         ["LOW_POWER/0", 1], ["03.00=0", 1], ["03.05=0", 1], ["03.06=0", 1],
         ["03.07=0", 1], ["STAND_BY/0", 5], ["03.01=1", 20]], x
     assert x["resend"] == 18 and x["standby_s"] == 0.25, x
-    vcu = VC.VCU(Clock())
-    vcu.no_standby = True
-    last = vcu_run(vcu, 20.0, charger=[on, (10.0, 15, 3, 1)])[-1]
+    cc = charge_control()
+    cc.no_standby = True
+    last = charge_run(cc, 20.0, charger=[on, (10.0, 15, 3, 1)])[-1]
     assert last[0] == 20.0 and P.page_key(last[2]) in P.CYCLIC_ROTATION, last
-    vcu = VC.VCU(Clock())
-    vcu.restart_on_replug = True
-    m = runs(vcu, 20.0, [on, (5.0, 15, 11, 0), (9.0, 11, 0, 1)])
+    cc = charge_control()
+    cc.restart_on_replug = True
+    m = runs(cc, 20.0, [on, (5.0, 15, 11, 0), (9.0, 11, 0, 1)])
     assert [c["t"] for c in m["commands"]] == [0.0, 11.0], m["commands"]
     assert [c["first_cyclic"] for c in m["commands"]] == ["01", "01"], m
 
@@ -1120,12 +1127,12 @@ def test_model_b1():
     """B1: Low Power on the 3.10 s frame slot after the session's CHARGER,
     held TRANSIENT_HOLD_S, then CHARGER; none with the model off.
     Can-fail: TRANSIENT_DELAY_S 5 s."""
-    rows = measure(vcu_run(VC.VCU(Clock(), startup_transient=True), 80.0),
+    rows = measure(charge_run(charge_control(startup_transient=True), 80.0),
                    SF.startup_transients)
     r = rows[0]
     assert r["delay_s"] is not None and abs(r["delay_s"] - 3.1) < 0.03, r
     assert abs(r["hold_s"] - 63.4) < 0.06 and r["then"] == "CHARGER", r
-    rows = measure(vcu_run(VC.VCU(Clock()), 80.0), SF.startup_transients)
+    rows = measure(charge_run(charge_control(), 80.0), SF.startup_transients)
     assert rows and rows[0]["lp_t"] is None, rows
 
 
@@ -1135,16 +1142,16 @@ def test_model_b3():
     21.6 s), then alternates 0 / 2.9 A for whole pages of the drawn dwells
     (here 0.9 s and 3.0 s), with no frame noise; the dwells come from the
     reference json; with the model off, no 0 / 2.9 A. The model is ON by
-    default (the charge-interposer reviewer, 2026-12-08), in VCU() and in
-    the loop without `models`. Can-fail: HOLD_RAMP_PAGES 20;
+    default (the charge-interposer reviewer, 2026-12-08), in ChargeControl()
+    and in the loop without `models`. Can-fail: HOLD_RAMP_PAGES 20;
     HOLD_DITHER_DEFAULT False; SIM_DEFAULTS without B3."""
-    d = VC.load_dwells()
+    d = CC.load_dwells()
     assert sorted(d) == [0.0, 2.9] and len(d[0.0]) > 1000 and len(d[2.9]) > 1000, \
         {k: len(v) for k, v in d.items()}
     for on in ({"hold_dither": True}, {}):          # {}: the default
-        vcu = VC.VCU(Clock(), evap=True, dwells={0.0: [0.9], 2.9: [3.0]}, **on)
-        fr = vcu_run(vcu, 230.0, soc=80.0)
-        lp = vcu.complete_t
+        cc = charge_control(evap=True, dwells={0.0: [0.9], 2.9: [3.0]}, **on)
+        fr = charge_run(cc, 230.0, soc=80.0)
+        lp = cc.complete_t
         assert lp is not None and lp < 2.0, lp
         r = measure(fr, SF.hold_dither)[0]
         # the captures' figures (evap80, truk1log), not the model's constants
@@ -1156,11 +1163,11 @@ def test_model_b3():
         assert r["values"] == [0.0, 2.9], (on, r["values"])
         assert (set(r["dwells"]["0.00"]) == {0.9}
                 and set(r["dwells"]["2.90"]) == {3.0}), (on, r["dwells"])
-    r = measure(vcu_run(VC.VCU(Clock(), evap=True, hold_dither=False), 230.0, soc=80.0),
+    r = measure(charge_run(charge_control(evap=True, hold_dither=False), 230.0, soc=80.0),
                 SF.hold_dither)[0]
     assert r["values"] != [0.0, 2.9], r["values"]
-    assert LP.Loop().vcu.hold_dither is True, LP.Loop().models
-    assert LP.Loop(models=()).vcu.hold_dither is False
+    assert LP.Loop().charge_control.hold_dither is True, LP.Loop().models
+    assert LP.Loop(models=()).charge_control.hold_dither is False
 
 
 def test_model_ac():
@@ -1172,8 +1179,8 @@ def test_model_ac():
     ABOVE_CEILING_SETPOINT_A 19.4; ABOVE_CEILING_LP_DELAY_S 1.18;
     CEILING_SOC_PCT 84."""
     def run(until_s, soc, **kw):
-        vcu = VC.VCU(Clock(), **kw)
-        s = SF.streams(vcu_run(vcu, until_s, soc=soc), DEC)
+        cc = charge_control(**kw)
+        s = SF.streams(charge_run(cc, until_s, soc=soc), DEC)
         return s, [v for _t, v in s.samples["ilim"]]
     for kw in ({}, {"startup_transient": True}, {"hold_dither": False}):
         for soc in (80.0, 83.0):
@@ -1188,20 +1195,20 @@ def test_model_ac():
     s, il = run(20.0, 80.0, evap=True, start_soc=79.9)
     assert s.changes("page00")[1][0] < 1.5 and min(il) > 18.0, min(il)
     # a session from 79 %, then one that starts at 82 %
-    vcu = VC.VCU(Clock(), evap=True, start_soc=79.0)
-    first = SF.streams(vcu_run(vcu, 20.0, soc=79.0), DEC)
+    cc = charge_control(evap=True, start_soc=79.0)
+    first = SF.streams(charge_run(cc, 20.0, soc=79.0), DEC)
     assert min(v for _t, v in first.samples["ilim"]) > 18.0
-    vcu.update(20.0, STEP, 82.0, 300.0)
-    vcu.restart_due = 20.01
+    cc.update(20.0, STEP, 82.0, 300.0)
+    cc.restart_due = 20.01
     out = []
     for k in range(2001, 6001):
         t = round(k * STEP, 4)
-        vcu.update(t, STEP, 82.0, 300.0)
+        cc.update(t, STEP, 82.0, 300.0)
         if k % 5 == 0:
-            out.append((t, SF.CMD, vcu.next_frame(82.0)))
+            out.append((t, SF.CMD, cc.next_frame(82.0)))
     s = SF.streams(out, DEC)
     lp = [t for t, k in s.changes("page00") if k[0] == P.MODE_LOW_POWER]
-    assert vcu.restarts == 1 and lp and abs(lp[0] - 23.15) < 0.06, lp
+    assert cc.restarts == 1 and lp and abs(lp[0] - 23.15) < 0.06, lp
     assert {v for _t, v in s.samples["ilim"]} == {0.0}
 
 
@@ -1338,7 +1345,7 @@ def bms_state(f, name, i=0x410):
 
 def test_model_hvil():
     """The BMS alone: the HVIL line low at 1 s gives EPO 0.25 s later and the
-    contactors 0.04 s after that, with no VCU. The line back leaves both as they
+    contactors 0.04 s after that, with no VCM. The line back leaves both as they
     are; a boot clears them. Its own EPO (a battery-led ending) opens the
     contactors 0.19 s later, and an injected open HVIL gives EPO as the wire
     does. Can-fail: EPO_AFTER_HVIL_S 0.5; MAINC_AFTER_EPO_S 0.3;
@@ -1391,40 +1398,41 @@ def test_model_battery_led():
 
     def run(status=(), at_epo=None, until_s=20.0, **kw):
         clock = Clock()
-        vcu = VC.VCU(clock, **kw)
-        vcu.set_input("evse_wake", 1)
-        vcu.restart_on_replug = True
-        vcu.start()
+        vcm = VCM(clock, charge_control=CC.ChargeControl(**kw))
+        cc = vcm.charge_control
+        vcm.set_input("evse_wake", 1)
+        cc.restart_on_replug = True
+        cc.start()
         seen, status = {}, list(status)
         while clock.now() < until_s:
             t = clock.advance(STEP)
             while status and t >= status[0][0] - 1e-9:
-                vcu.on_charger(t, *status.pop(0)[1:])
+                cc.on_charger(t, *status.pop(0)[1:])
             if at_epo is not None and t >= at_epo - 1e-9:
-                vcu.ports["pt"].deliver(Frame(t, 0x410, epo))
-            vcu.step()
-            if vcu.flow == 0:
+                vcm.ports["pt"].deliver(Frame(t, 0x410, epo))
+            vcm.step()
+            if cc.flow == 0:
                 seen.setdefault("drop", round(t, 2))
-            if not vcu.output("hvil_line"):
+            if not vcm.output("hvil_line"):
                 seen.setdefault("low", round(t, 2))
             elif "low" in seen:
                 seen.setdefault("high", round(t, 2))
-        return vcu, seen
+        return cc, seen
     def near(got, want):
         assert set(got) == set(want) and all(
             abs(got[k] - want[k]) < 1.1 * STEP for k in want), (got, want)
     on = (1.0, 12, 0, 1)
-    vcu, seen = run([on, (10.4, 15, 4, 1)], at_epo=10.0)
-    assert vcu.flow_off_src == 4, vcu.flow_off_src
+    cc, seen = run([on, (10.4, 15, 4, 1)], at_epo=10.0)
+    assert cc.flow_off_src == 4, cc.flow_off_src
     near(seen, {"drop": 10.14, "low": 11.1})
-    vcu, seen = run([on, (10.0, 15, 3, 1)], at_epo=11.6)
-    assert vcu.flow_off_src == 3, vcu.flow_off_src
+    cc, seen = run([on, (10.0, 15, 3, 1)], at_epo=11.6)
+    assert cc.flow_off_src == 3, cc.flow_off_src
     near(seen, {"drop": 10.45, "low": 11.33})
-    vcu, seen = run([on, (10.0, 15, 4, 1)])
-    assert vcu.flow == 1 and seen == {}, seen
+    cc, seen = run([on, (10.0, 15, 4, 1)])
+    assert cc.flow == 1 and seen == {}, seen
     pull = [on, (10.0, 15, 11, 0), (15.0, 11, 0, 1)]
     near(run(pull)[1], {"drop": 10.95, "low": 10.98, "high": 15.0})
-    vcu, seen = run(pull, hvil_early=True, until_s=12.0)
+    cc, seen = run(pull, hvil_early=True, until_s=12.0)
     near(seen, {"drop": 10.95, "low": 10.93})
     assert seen["low"] < seen["drop"], seen
 
@@ -1500,23 +1508,24 @@ def test_model_bms_wake():
 
     def run(status, line=(), until_s=20.0):
         clock = Clock()
-        vcu = VC.VCU(clock)
-        vcu.restart_on_replug = True
-        vcu.set_input("evse_wake", 1)
-        vcu.start()
+        vcm = VCM(clock, charge_control=CC.ChargeControl())
+        cc = vcm.charge_control
+        cc.restart_on_replug = True
+        vcm.set_input("evse_wake", 1)
+        cc.start()
         out, last, status, line = [(0.0, 1)], None, list(status), list(line)
         while clock.now() < until_s:
             t = clock.advance(STEP)
             while status and t >= status[0][0] - 1e-9:
-                vcu.on_charger(t, *status.pop(0)[1:])
+                cc.on_charger(t, *status.pop(0)[1:])
             while line and t >= line[0][0] - 1e-9:
-                vcu.set_input("evse_wake", line.pop(0)[1])
-            vcu.step()
-            vcu.emit()
-            if vcu.ports["pt"].drain():
+                vcm.set_input("evse_wake", line.pop(0)[1])
+            vcm.step()
+            vcm.emit()
+            if any(f.arb_id == P.CMD_ID for f in vcm.ports["pt"].drain()):
                 last = t
-            if vcu.output("bms_wake") != out[-1][1]:
-                out.append((round(t, 2), vcu.output("bms_wake")))
+            if vcm.output("bms_wake") != out[-1][1]:
+                out.append((round(t, 2), vcm.output("bms_wake")))
         return out, last
     on, stop = (1.0, 12, 0, 1), (10.0, 15, 3, 1)
     got, _last = run([on], [(5.0, 0), (6.0, 1)])
@@ -1529,9 +1538,9 @@ def test_model_bms_wake():
     assert same(got, [(0.0, 1), (13.0, 0)]), got
     got, _last = run([on, (10.0, 15, 11, 0), (18.0, 11, 0, 1)])
     assert len(got) == 3 and got[-1][1] == 1 and 17.9 < got[-1][0] < 18.1, got
-    vcu = VC.VCU(Clock())
+    vcm = VCM(Clock(), charge_control=CC.ChargeControl())
     try:
-        vcu.step()
+        vcm.step()
     except InterfaceError as e:
         assert "evse_wake" in str(e), e
     else:
@@ -1727,14 +1736,14 @@ MUTANTS = [
               "premise": test_judge_b1}[r.split("_")[0]])
     for r in sorted(_CK_RULES)
 ] + [
-    (_lp("vcu_to_charger"), test_loop),
-    (_lp("charger_to_vcu"), test_loop),
+    (_lp("vcm_to_charger"), test_loop),
+    (_lp("charger_to_vcm"), test_loop),
     (_lp("delivered"), test_loop),
-    (_const("vcu.vcu", "TRANSIENT_DELAY_S", 5.0), test_model_b1),
-    (_const("vcu.vcu", "BURST_FRAMES", 20), test_model_pages),
-    (_const("vcu.vcu", "HOLD_RESEND_S", 0.0), test_model_pages),
-    (_const("vcu.vcu", "END_PLUG_IN", ((1, 20),)), test_model_pages),
-    (_const("vcu.vcu", "STANDBY_FRAMES", {1: 1, 3: 1}), test_model_pages),
+    (_const("vcm.charge_control", "TRANSIENT_DELAY_S", 5.0), test_model_b1),
+    (_const("vcm.charge_control", "BURST_FRAMES", 20), test_model_pages),
+    (_const("vcm.charge_control", "HOLD_RESEND_S", 0.0), test_model_pages),
+    (_const("vcm.charge_control", "END_PLUG_IN", ((1, 20),)), test_model_pages),
+    (_const("vcm.charge_control", "STANDBY_FRAMES", {1: 1, 3: 1}), test_model_pages),
     (_const("bms.bms", "WAKE_SOC_S", 0.0), test_model_b2a),
     (_const("bms.bms", "STALE_WAKE_DEFAULT", False), test_model_b2a),
     (_const("fidelity.loop", "SIM_DEFAULTS", ()), test_model_b2a),
@@ -1744,21 +1753,21 @@ MUTANTS = [
     (_const("bms.bms", "EPO_AFTER_HVIL_S", 0.5), test_model_hvil),
     (_const("bms.bms", "MAINC_AFTER_EPO_S", 0.3), test_model_hvil),
     (_const("bms.bms", "MAINC_AFTER_OWN_EPO_S", 0.6), test_model_hvil),
-    (_const("vcu.vcu", "REACT_EPO_S", 0.5), test_model_battery_led),
-    (_const("vcu.vcu", "HVIL_AFTER_DROP_BY_SOURCE", {}), test_model_battery_led),
-    (_const("vcu.vcu", "HVIL_BEFORE_FLOW_DROP", 0.0), test_model_battery_led),
+    (_const("vcm.charge_control", "REACT_EPO_S", 0.5), test_model_battery_led),
+    (_const("vcm.charge_control", "HVIL_AFTER_DROP_BY_SOURCE", {}), test_model_battery_led),
+    (_const("vcm.charge_control", "HVIL_BEFORE_FLOW_DROP", 0.0), test_model_battery_led),
     (_const("charger.charger", "WAKE_FALL_PULL_S", 0.5), test_model_evse_wake),
     (_const("charger.charger", "WAKE_BACK_S", 1.15), test_model_evse_wake),
     (_const("charger.charger", "WAKE_UNPLUG_S", 9.0), test_model_evse_wake),
     (_const("charger.charger", "PILOT_LOST_S", 0.4), test_model_evse_wake),
-    (_const("vcu.vcu", "SLEEP_S", 3.3), test_model_bms_wake),
-    (_const("vcu.vcu", "BMS_WAKE_OFF_S", 0.0), test_model_bms_wake),
-    (_const("vcu.vcu", "HOLD_RAMP_PAGES", 20), test_model_b3),
-    (_const("vcu.vcu", "HOLD_DITHER_DEFAULT", False), test_model_b3),
+    (_const("vcm.charge_control", "SLEEP_S", 3.3), test_model_bms_wake),
+    (_const("vcm.charge_control", "BMS_WAKE_OFF_S", 0.0), test_model_bms_wake),
+    (_const("vcm.charge_control", "HOLD_RAMP_PAGES", 20), test_model_b3),
+    (_const("vcm.charge_control", "HOLD_DITHER_DEFAULT", False), test_model_b3),
     (_const("fidelity.loop", "SIM_DEFAULTS", ("B2a", "B2b")), test_model_b3),
-    (_const("vcu.vcu", "ABOVE_CEILING_SETPOINT_A", 19.4), test_model_ac),
-    (_const("vcu.vcu", "ABOVE_CEILING_LP_DELAY_S", 1.18), test_model_ac),
-    (_const("vcu.vcu", "CEILING_SOC_PCT", 84), test_model_ac),
+    (_const("vcm.charge_control", "ABOVE_CEILING_SETPOINT_A", 19.4), test_model_ac),
+    (_const("vcm.charge_control", "ABOVE_CEILING_LP_DELAY_S", 1.18), test_model_ac),
+    (_const("vcm.charge_control", "CEILING_SOC_PCT", 84), test_model_ac),
     (_const("loads.loads", "HV_FIXED_A", 0.759), test_holds_for_a_harness),
     (_const("loads.loads", "P12_GAIN", 1.0), test_model_load_steps),
     (_steps_from_the_start(), test_model_load_steps),

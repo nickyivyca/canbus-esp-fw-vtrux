@@ -5,8 +5,8 @@ Moved from the charge-interposer's protocol.py (charge-interposer/main
 
 Two halves:
 
-1. `0x18EFC000` -- the VCU -> Bel charger command frame. J1939 PDU1 proprietary-A
-   (PF=0xEF, DA=0xC0 = charger, SA=0x00 = VCU). It is defined in no project DBC;
+1. `0x18EFC000` -- the VCM -> Bel charger command frame. J1939 PDU1 proprietary-A
+   (PF=0xEF, DA=0xC0 = charger, SA=0x00 = VCM). It is defined in no project DBC;
    the page map below was derived by correlating its bytes against the BMS and
    charger signals across three full charge captures. Treat every field name as
    a HYPOTHESIS until bench/vehicle testing confirms it -- nothing here has been
@@ -25,7 +25,7 @@ Two halves:
                                                       drop
        09     09 <SoC%> 00 00 00 00 00 00
 
-     event pages, each frame in the slot of a cyclic one (vcu/vcu.md has the
+     event pages, each frame in the slot of a cyclic one (vcm/vcm.md has the
      sequences)
        00     00 <cmd_Enable> <cmd_Mode> 00 00 00 00 00
        03.00  03 00 <0|1> 00 00 00 00 00              after a burst of page 00,
@@ -46,10 +46,8 @@ Two halves:
 
 import os
 
-import cantools
-
 # --------------------------------------------------------------------------
-# 0x18EFC000 -- VCU -> charger command
+# 0x18EFC000 -- VCM -> charger command
 # --------------------------------------------------------------------------
 
 CMD_ID = 0x18EFC000
@@ -66,7 +64,7 @@ PAGE_03_05 = (0x03, 0x05)
 PAGE_03_06 = (0x03, 0x06)
 PAGE_03_07 = (0x03, 0x07)
 
-# the six pages the VCU transmits cyclically, in the observed rotation order
+# the six pages the VCM transmits cyclically, in the observed rotation order
 CYCLIC_ROTATION = (PAGE_03_04, PAGE_03_07, PAGE_03_06, PAGE_SETPOINT,
                    PAGE_SOC, PAGE_03_02)
 
@@ -198,6 +196,7 @@ class Dbc(object):
     @property
     def db(self):
         if self._db is None:
+            import cantools     # here: a model that reads no DBC needs none
             self._db = cantools.database.load_file(
                 os.path.join(dbc_dir(), self.name))
         return self._db

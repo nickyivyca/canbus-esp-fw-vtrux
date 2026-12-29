@@ -9,7 +9,10 @@ main 2571fc55, 2026-12-28). Each model now holds its own pins and figures:
   <model>/reference.json   the figures measured in them: no frames, no
                            identifiers
 
-  vcu: B1, B3, AC and PG.  bms: B2a and B2b.  charger: B4, recorded only.
+  vcm/charge: B1, B3, AC and PG.  bms: B2a and B2b.  charger: B4, recorded only.
+
+"vcm/charge" is the VCM's charge control: vcm/charge_pins.json and
+vcm/charge_reference.json. gene_check.py reads "vcm", the pins.json there.
 
 captures.py reads each capture, from the CAN log archive or from a raw file
 that the archive does not hold, and refuses one that is not its pin. The pins
@@ -48,7 +51,8 @@ MODELS_DIR = os.path.dirname(HERE)
 RULES = {"one_return": True}
 STARTUP_MAX_S = 10.0     # a Low Power this soon after a start is a start-up one
 
-BEHAVIOURS = {"vcu": ("B1", "B3", "AC", "PG"), "bms": ("B2a", "B2b"), "charger": ("B4",)}
+BEHAVIOURS = {"vcm/charge": ("B1", "B3", "AC", "PG"), "bms": ("B2a", "B2b"),
+              "charger": ("B4",)}
 MEASURE = {"B1": "startup_transients", "B2a": "wakes", "B2b": "bms_resets",
            "B3": "hold_dither", "B4": "charger_retries",
            "AC": "ceiling_starts", "PG": "page_runs"}
@@ -58,12 +62,19 @@ class Refused(Exception):
     pass
 
 
+def data_file(model, name):
+    """The pins.json or reference.json of a model, or of a part of one
+    ("vcm/charge" has vcm/charge_pins.json), from shared/models/ on."""
+    folder, _, part = model.partition("/")
+    return "%s/%s%s" % (folder, part + "_" if part else "", name)
+
+
 def ref_path(model):
-    return os.path.join(MODELS_DIR, model, "reference.json")
+    return os.path.join(MODELS_DIR, *data_file(model, "reference.json").split("/"))
 
 
 def load_pins(model):
-    with open(os.path.join(MODELS_DIR, model, "pins.json"),
+    with open(os.path.join(MODELS_DIR, *data_file(model, "pins.json").split("/")),
               encoding="utf-8") as f:
         return json.load(f)
 
@@ -76,8 +87,8 @@ def all_captures(models=tuple(BEHAVIOURS)):
         for name, c in load_pins(m)["captures"].items():
             stray = set(c["for"]) - set(BEHAVIOURS[m])
             if stray:
-                raise Refused("%s/pins.json: %s is for %s, not the %s's"
-                              % (m, name, sorted(stray), m))
+                raise Refused("%s: %s is for %s, not the %s's"
+                              % (data_file(m, "pins.json"), name, sorted(stray), m))
             have = out.setdefault(name, dict(c, **{"for": []}))
             if dict(have, **{"for": c["for"]}) != c:
                 raise Refused("%s is pinned differently by two models" % name)
@@ -320,8 +331,9 @@ def check_json(model, path=None):
         return ["%s is missing" % path]
     got = sha256_file(path)
     if want != got:
-        return ["%s's reference.json sha256 %s, pinned %s (%s/pins.json)"
-                % (model, got[:16], (want or "-")[:16], model)]
+        return ["%s sha256 %s, pinned %s (%s)"
+                % (data_file(model, "reference.json"), got[:16],
+                   (want or "-")[:16], data_file(model, "pins.json"))]
     return []
 
 
@@ -397,8 +409,9 @@ def main():
         if a.write:
             with open(ref_path(m), "w", encoding="utf-8", newline="\n") as f:
                 f.write(dumps(new))
-            print("wrote %s (sha256 %s); pin it in %s/pins.json"
-                  % (ref_path(m), sha256_file(ref_path(m)), m))
+            print("wrote %s (sha256 %s); pin it in %s"
+                  % (ref_path(m), sha256_file(ref_path(m)),
+                     data_file(m, "pins.json")))
             continue
         with open(ref_path(m), encoding="utf-8") as f:
             d = diff(json.load(f), new)

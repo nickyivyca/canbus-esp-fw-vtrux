@@ -7,12 +7,15 @@ fail. Exit 0 pass, 1 fail.
 """
 
 import os
+import subprocess
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vtrux_models import interface as I                     # noqa: E402
 from vtrux_models.charger import Charger                    # noqa: E402
 from vtrux_models.truck import Truck                        # noqa: E402
+from vtrux_models.vcm import vcm as V                       # noqa: E402
+from vtrux_models.vcm import ChargeControl, GenCommand      # noqa: E402
 
 
 class Source(I.Model):
@@ -132,13 +135,14 @@ def t_truck():
     c = I.Clock()
     truck, chg = Truck(c), Charger(c)
     ok = all(m.undriven() == [] for m in truck.models + (chg,)
-             if m is not truck.vcu) and truck.vcu.undriven() == ["evse_wake"]
+             if m is not truck.vcm) and truck.vcm.undriven() == ["evse_wake"]
     ok = ok and refused(truck.step)
-    ok = ok and list(truck.vcu.OUTPUTS) == ["hvil_line", "bms_wake"]
-    I.connect(chg, "evse_wake", truck.vcu)
+    ok = ok and {"hvil_line", "bms_wake"} <= set(truck.vcm.OUTPUTS)
+    I.connect(chg, "evse_wake", truck.vcm)
+    cc = truck.vcm.charge_control
     I.connect(truck.pack, "pack_v", chg)
     I.connect(chg, "delivered_current_a", truck.pack, "charger_current_a")
-    truck.vcu.start()
+    cc.start()
     for _ in range(1500):
         c.advance(0.01)
         truck.step()
@@ -149,11 +153,11 @@ def t_truck():
         chg.emit()
         for f in chg.ports["pt"].drain():
             truck.deliver(f)
-    ok = ok and truck.pack.current_a > 10.0 and truck.vcu.chg_seen_12
-    ok = ok and (truck.vcu.bms_soc, truck.vcu.bms_chg_max) == (50.0, 300.0)
+    ok = ok and truck.pack.current_a > 10.0 and cc.chg_seen_12
+    ok = ok and (cc.bms_soc, cc.bms_chg_max) == (50.0, 300.0)
     ok = ok and truck.bms.chg_done == 0
-    truck.vcu.mode = 3
-    truck.vcu._burst(bytes((0, 1, 3, 0, 0, 0, 0, 0)))
+    cc.mode = 3
+    cc._burst(bytes((0, 1, 3, 0, 0, 0, 0, 0)))
     for _ in range(6):
         c.advance(0.01)
         truck.step()
@@ -161,7 +165,45 @@ def t_truck():
     return ok and truck.bms.chg_done == 1 and len(truck.drain()) > 0
 
 
-TESTS = [t_steps, t_signals, t_ports, t_cadence, t_host_clock, t_truck]
+def vcm_ids(**kw):
+    """The ids that a VCM sends in 1 s, with nothing driven but the wake."""
+    c = I.Clock()
+    vcm = V.VCM(c, **kw)
+    if vcm.charge_control is not None:
+        vcm.set_input("evse_wake", 1)
+        vcm.charge_control.start()
+    ids = set()
+    for _ in range(100):
+        c.advance(0.01)
+        vcm.step()
+        vcm.emit()
+        ids |= {f.arb_id for f in vcm.ports["pt"].drain()}
+    return ids
+
+
+def t_vcm():
+    """Each behaviour of the VCM has its own switch. Without the charge control
+    the VCM needs nothing driven, sees no charger, and needs no cantools. With
+    it, the charger's wake output must be driven."""
+    evap, gen, charge = {0x649}, {0x051, 0x644, 0x617, 0x5A0}, {0x18EFC000}
+    ok = vcm_ids() == evap and vcm_ids(gen_command=GenCommand()) == evap | gen
+    ok = ok and vcm_ids(charge_control=ChargeControl()) == evap | charge
+    ok = ok and vcm_ids(charge_control=ChargeControl(),
+                        gen_command=GenCommand()) == evap | gen | charge
+    bare = V.VCM(I.Clock(), gen_command=GenCommand())
+    ok = ok and bare.undriven() == [] and bare.inputs.evse_wake == 0
+    ok = ok and (bare.output("hvil_line"), bare.output("bms_wake")) == (1, 0)
+    vcm = V.VCM(I.Clock(), charge_control=ChargeControl())
+    ok = ok and vcm.undriven() == ["evse_wake"] and refused(vcm.step)
+    return ok and subprocess.run([sys.executable, "-B", "-c", (
+        "import sys; sys.path.insert(0, %r); sys.modules['cantools'] = None\n"
+        "from vtrux_models import Clock\n"
+        "from vtrux_models.vcm import GenCommand, VCM\n"
+        "VCM(Clock(), gen_command=GenCommand()).step()")
+        % os.path.dirname(os.path.abspath(__file__))]).returncode == 0
+
+
+TESTS = [t_steps, t_signals, t_ports, t_cadence, t_host_clock, t_truck, t_vcm]
 
 
 def _swap(obj, name, value):
@@ -194,6 +236,10 @@ MUTANTS = [
          (self._source() - self._last) * self.scale))),
     ("frames do not reach a model", "t_truck",
      lambda: _swap(I.CanPort, "deliver", lambda self, f: None)),
+    ("the charge control runs with no wake output driven", "t_vcm",
+     lambda: _swap(V, "CHARGE_INPUTS", {})),
+    ("the wake output has no default", "t_vcm",
+     lambda: _swap(V.VCM, "INPUTS", dict(V.VCM.INPUTS, **V.CHARGE_INPUTS))),
 ]
 
 

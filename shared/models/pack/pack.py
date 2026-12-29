@@ -5,7 +5,7 @@ Moved from the charge-interposer's pack.py (charge-interposer/main 2571fc55,
 
 116 cells in series (4 x 26s3p + 1 x 12s3p), ~60 Ah per series element
 (3 x AMP20). The model exists to close the loop that the real captures cannot:
-what the pack does between the VCU's premature 80 % cutoff and a genuine
+what the pack does between the VCM's premature 80 % cutoff and a genuine
 top-of-charge. Everything above 80 % SoC in evap mode is territory no log
 covers, because the truck has never been allowed to go there.
 

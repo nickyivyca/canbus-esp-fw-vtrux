@@ -4,7 +4,7 @@ charge-interposer reviewer's design acceptance, 2026-12-08, design point 5).
 Moved from the charge-interposer's sim_fidelity_mutations.py (charge-interposer/
 main 2571fc55, 2026-12-28).
 
-Each mutant changes one behaviour, in this process: a figure of the VCU, the
+Each mutant changes one behaviour, in this process: a figure of the VCM, the
 BMS, the charger or the loads, or one of their functions. It then runs its
 behaviour's check scenario (check.scenario, every model on) and judge, against
 the pinned reference.
@@ -36,7 +36,7 @@ from vtrux_models.charger import charger as CH             # noqa: E402
 from vtrux_models.fidelity import check as CK              # noqa: E402
 from vtrux_models.fidelity.parallel import JOBS, pmap      # noqa: E402
 from vtrux_models.loads import loads as LD                 # noqa: E402
-from vtrux_models.vcu import vcu as VCU                    # noqa: E402
+from vtrux_models.vcm import charge_control as CC          # noqa: E402
 
 # switched off by a mutant in test_fidelity.py, which must then fail
 RULES = {"new_band_only": True,   # caught only on a band the control passes
@@ -74,7 +74,7 @@ def _values_0_5(orig):
 def _charger_after_30_s(orig):
     def f(self, t):
         orig(self, t)
-        if (self.above_ceiling_start and self.mode == VCU.P.MODE_LOW_POWER
+        if (self.above_ceiling_start and self.mode == CC.P.MODE_LOW_POWER
                 and self.flow == 1 and t - self.complete_t >= 30.0):
             self.recommand_charger(t)
     return f
@@ -120,7 +120,7 @@ def _no_restart(orig):
 def _old_stop(orig):
     def f(self, *a):
         orig(self, *a)
-        self.pending = [VCU.P.enc_master(0, self.mode)] * 20
+        self.pending = [CC.P.enc_master(0, self.mode)] * 20
         self.ended = False
     return f
 
@@ -135,8 +135,8 @@ def _never_ends(orig):
 
 def _hvil(change):
     """Some sources' delay changed, the others kept."""
-    return setattrs(VCU, HVIL_AFTER_DROP_BY_SOURCE={
-        **VCU.HVIL_AFTER_DROP_BY_SOURCE, **change})
+    return setattrs(CC, HVIL_AFTER_DROP_BY_SOURCE={
+        **CC.HVIL_AFTER_DROP_BY_SOURCE, **change})
 
 
 def _epo_after_standby(orig):
@@ -160,10 +160,10 @@ _DELIVERED, _REPORT, _RULE = CH.delivered_a, CH.mode3_report_a, BMS.bms_chg_max_
 # B4's mutants went with its check (the user's Q3 ruling, 2026-12-08).
 MUTANTS = [
     ("B1", "no transient",
-     lambda: wrap(VCU.VCU, "_transient_step", lambda o: lambda self, t: None)),
-    ("B1", "hold 60 s", lambda: setattrs(VCU, TRANSIENT_HOLD_S=60.0)),
-    ("B1", "no return to CHARGER", lambda: setattrs(VCU, TRANSIENT_HOLD_S=1e9)),
-    ("B1", "delay 5 s", lambda: setattrs(VCU, TRANSIENT_DELAY_S=5.0)),
+     lambda: wrap(CC.ChargeControl, "_transient_step", lambda o: lambda self, t: None)),
+    ("B1", "hold 60 s", lambda: setattrs(CC, TRANSIENT_HOLD_S=60.0)),
+    ("B1", "no return to CHARGER", lambda: setattrs(CC, TRANSIENT_HOLD_S=1e9)),
+    ("B1", "delay 5 s", lambda: setattrs(CC, TRANSIENT_DELAY_S=5.0)),
     ("B2a", "no stale SoC", lambda: setattrs(BMS, WAKE_SOC_S=0.0)),
     ("B2a", "stale SoC held 60 s", lambda: setattrs(BMS, WAKE_SOC_S=60.0)),
     ("B2a", "no fill values",
@@ -174,21 +174,21 @@ MUTANTS = [
     ("B2b", "a reset at every pull", lambda: wrap(CH.Charger, "unplug",
                                                   _always_slow)),
     ("B3", "flat 2.4 A",
-     lambda: wrap(VCU.VCU, "_hold_setpoint", lambda o: lambda self: 2.4)),
+     lambda: wrap(CC.ChargeControl, "_hold_setpoint", lambda o: lambda self: 2.4)),
     ("B3", "dither period 20 s",
-     lambda: wrap(VCU.VCU, "_draw_pages", lambda o: lambda self, val: 33)),
-    ("B3", "values 0 and 5 A", lambda: wrap(VCU.VCU, "_hold_setpoint", _values_0_5)),
-    ("B3", "no ramp", lambda: setattrs(VCU, HOLD_RAMP_A=(0.0, 0.0))),
-    # AC: the VCU as it was until 2026-12-28 (Low Power 1.2 s in, then B3's
+     lambda: wrap(CC.ChargeControl, "_draw_pages", lambda o: lambda self, val: 33)),
+    ("B3", "values 0 and 5 A", lambda: wrap(CC.ChargeControl, "_hold_setpoint", _values_0_5)),
+    ("B3", "no ramp", lambda: setattrs(CC, HOLD_RAMP_A=(0.0, 0.0))),
+    # AC: the VCM as it was until 2026-12-28 (Low Power 1.2 s in, then B3's
     # hold at 19.4 A), and each figure alone
     ("AC", "the 80 % cutoff and hold",
-     lambda: wrap(VCU.VCU, "_above_ceiling", lambda o: lambda self, soc: False)),
-    ("AC", "Low Power 1.2 s in", lambda: setattrs(VCU, ABOVE_CEILING_LP_DELAY_S=1.18)),
-    ("AC", "setpoint 19.4 A", lambda: setattrs(VCU, ABOVE_CEILING_SETPOINT_A=19.4)),
+     lambda: wrap(CC.ChargeControl, "_above_ceiling", lambda o: lambda self, soc: False)),
+    ("AC", "Low Power 1.2 s in", lambda: setattrs(CC, ABOVE_CEILING_LP_DELAY_S=1.18)),
+    ("AC", "setpoint 19.4 A", lambda: setattrs(CC, ABOVE_CEILING_SETPOINT_A=19.4)),
     ("AC", "setpoint 0.05 A, one count",
-     lambda: setattrs(VCU, ABOVE_CEILING_SETPOINT_A=0.05)),
+     lambda: setattrs(CC, ABOVE_CEILING_SETPOINT_A=0.05)),
     ("AC", "back to CHARGER after 30 s",
-     lambda: wrap(VCU.VCU, "_transient_step", _charger_after_30_s)),
+     lambda: wrap(CC.ChargeControl, "_transient_step", _charger_after_30_s)),
     # FH: the wrong simulations of the charge-interposer's P3a tests
     # (test_scorer_wiring.py, 2026-10-10), and two more
     ("FH", "before P3a: delivers its report, 2.4 A draw",
@@ -220,7 +220,7 @@ MUTANTS = [
      lambda: wrap(BMS.BMS, "wire_values", _bus_half)),
     # HV: the models as they were until 2026-12-28, and each figure alone
     ("HV", "every ending as a handle pull",
-     lambda: setattrs(VCU, HVIL_AFTER_DROP_BY_SOURCE={})),
+     lambda: setattrs(CC, HVIL_AFTER_DROP_BY_SOURCE={})),
     ("HV", "a handle pull as a charger's stop", lambda: _hvil({11: 0.88})),
     ("HV", "source 3 as source 14", lambda: _hvil({3: 0.5})),
     ("HV", "source 14 as source 3", lambda: _hvil({14: 0.88})),
@@ -235,8 +235,8 @@ MUTANTS = [
     ("HV", "the contactors before EPO",
      lambda: setattrs(BMS, MAINC_AFTER_EPO_S=-0.2)),
     ("HV", "the VCM does not follow the battery's EPO",
-     lambda: wrap(VCU.VCU, "on_epo", lambda o: lambda self, t: None)),
-    ("HV", "the VCM follows it 0.5 s later", lambda: setattrs(VCU, REACT_EPO_S=0.5)),
+     lambda: wrap(CC.ChargeControl, "on_epo", lambda o: lambda self, t: None)),
+    ("HV", "the VCM follows it 0.5 s later", lambda: setattrs(CC, REACT_EPO_S=0.5)),
     ("HV", "the contactors 0.6 s after the battery's EPO",
      lambda: setattrs(BMS, MAINC_AFTER_OWN_EPO_S=0.6)),
     # WK: the BMS as it was until 2026-12-28, which sent through, and each
@@ -248,7 +248,7 @@ MUTANTS = [
     # either the charger or the VCM's sleep lowers it: each alone is an ending
     # that the truck shows too, so these take both away
     ("WK", "a pull: it does not fall again", lambda: both(
-        setattrs(CH, WAKE_LAST_S=1e9), setattrs(VCU, SLEEP_S=1e9))),
+        setattrs(CH, WAKE_LAST_S=1e9), setattrs(CC, SLEEP_S=1e9))),
     ("WK", "a pull: back 0.4 s later", lambda: setattrs(CH, WAKE_BACK_S=1.15)),
     ("WK", "every pull is a slow one", lambda: wrap(CH.Charger, "unplug",
                                                     _always_slow)),
@@ -260,39 +260,39 @@ MUTANTS = [
     ("WK", "plug in: the charger's falls as at a pull",
      lambda: setattrs(CH, WAKE_SLEEP_S=0.14)),
     ("WK", "plug in: both fall 1 s later", lambda: both(
-        setattrs(CH, WAKE_SLEEP_S=5.05), setattrs(VCU, SLEEP_S=3.3))),
+        setattrs(CH, WAKE_SLEEP_S=5.05), setattrs(CC, SLEEP_S=3.3))),
     ("WK", "the VCM holds the BMS's wake 1 s longer",
-     lambda: setattrs(VCU, BMS_WAKE_OFF_S=1.49)),
+     lambda: setattrs(CC, BMS_WAKE_OFF_S=1.49)),
     ("WK", "the VCM does not pass the charger's on", lambda: wrap(
-        VCU.VCU, "drive_bms_wake", lambda o: lambda self, t, line: o(self, t, 1))),
+        CC.ChargeControl, "drive_bms_wake", lambda o: lambda self, t, line: o(self, t, 1))),
     ("WK", "the plug out later: it does not matter",
      lambda: setattrs(CH, WAKE_UNPLUG_S=1e9)),
     ("WK", "the BMS sends on without the line",
      lambda: setattrs(BMS, HOLD_UP_S=1e9)),
     ("WK", "the BMS stops with the line", lambda: setattrs(BMS, HOLD_UP_S=0.0)),
     ("WK", "the BMS boots at once", lambda: setattrs(BMS, BOOT_S=0.0)),
-    # PG: the VCU as it was until 2026-12-28, and each part alone
-    ("PG", "bursts of 20 frames", lambda: setattrs(VCU, BURST_FRAMES=20)),
-    ("PG", "bursts of 65 frames", lambda: setattrs(VCU, BURST_FRAMES=65)),
+    # PG: the VCM as it was until 2026-12-28, and each part alone
+    ("PG", "bursts of 20 frames", lambda: setattrs(CC, BURST_FRAMES=20)),
+    ("PG", "bursts of 65 frames", lambda: setattrs(CC, BURST_FRAMES=65)),
     ("PG", "no page 03.00 after a burst",
-     lambda: wrap(VCU.VCU, "_burst", _no_0300)),
+     lambda: wrap(CC.ChargeControl, "_burst", _no_0300)),
     ("PG", "the rotation goes on where it stopped",
-     lambda: wrap(VCU.VCU, "_burst", _no_restart)),
+     lambda: wrap(CC.ChargeControl, "_burst", _no_restart)),
     ("PG", "the old stop: page 00 x20, then the rotation",
-     lambda: both(wrap(VCU.VCU, "_drop_flow", _old_stop),
-                  wrap(VCU.VCU, "_standby", _old_stop))),
+     lambda: both(wrap(CC.ChargeControl, "_drop_flow", _old_stop),
+                  wrap(CC.ChargeControl, "_standby", _old_stop))),
     ("PG", "the rotation goes on after the last page",
-     lambda: wrap(VCU.VCU, "next_frame", _never_ends)),
-    ("PG", "03.01 without its 3", lambda: setattrs(VCU, END_PLUG_IN=((1, 20),))),
-    ("PG", "03.01 x10", lambda: setattrs(VCU, END_PULL=((1, 10),))),
+     lambda: wrap(CC.ChargeControl, "next_frame", _never_ends)),
+    ("PG", "03.01 without its 3", lambda: setattrs(CC, END_PLUG_IN=((1, 20),))),
+    ("PG", "03.01 x10", lambda: setattrs(CC, END_PULL=((1, 10),))),
     ("PG", "one STAND_BY out of the hold",
-     lambda: setattrs(VCU, STANDBY_FRAMES={1: 1, 3: 1})),
+     lambda: setattrs(CC, STANDBY_FRAMES={1: 1, 3: 1})),
     ("PG", "the plug always in",
-     lambda: wrap(VCU.VCU, "_plug", lambda o: lambda self: 1)),
+     lambda: wrap(CC.ChargeControl, "_plug", lambda o: lambda self: 1)),
     ("PG", "no Low Power again before a pull",
-     lambda: setattrs(VCU, HOLD_RESEND_S=-1.0)),
+     lambda: setattrs(CC, HOLD_RESEND_S=-1.0)),
     ("PG", "STAND_BY 0.65 s after a drop in the hold",
-     lambda: setattrs(VCU, STANDBY_GAP_HOLD=0.65)),
+     lambda: setattrs(CC, STANDBY_GAP_HOLD=0.65)),
 ]
 BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "WK", "PG")
 

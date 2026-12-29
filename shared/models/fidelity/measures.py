@@ -11,8 +11,8 @@ extractor, reference.py) and a simulator's output (the m-fidelity
 checks), so the two are compared like with like: the same decode, the same
 definitions, the same cuts.
 
-  B1 startup_transients  the VCU's Low Power 2-3 s after the first CHARGER,
-                         held 63-72 s, then CHARGER again (spec 3, "VCU
+  B1 startup_transients  the VCM's Low Power 2-3 s after the first CHARGER,
+                         held 63-72 s, then CHARGER again (spec 3, "VCM
                          start-up transient")
   B2a wakes              the BMS's first SoC after a wake, how long it lasts
                          and how far it is off; the fill values (bcm_chg_max
@@ -30,9 +30,9 @@ definitions, the same cuts.
                          setpoint from the start to the hold's end (spec 7, the
                          83 % start; the charge-interposer reviewer's ruling,
                          2026-12-28)
-  PG page_runs           the VCU's pages in order: each burst of page 00 at a
+  PG page_runs           the VCM's pages in order: each burst of page 00 at a
                          new command and what follows it, and every page from a
-                         flow drop to the VCU's last frame (the
+                         flow drop to the VCM's last frame (the
                          charge-interposer reviewer's ruling, 2026-12-28)
 
 Decoding: cantools, from the vehicle DBCs in the public repo
@@ -73,7 +73,7 @@ RULES = {k: True for k in (
     "exact_id",           # match the charger by its exact id (source C0)
     "wake_gap",           # a 0x410 silence of GAP_S starts a new wake
     "start_after_standby",  # a CHARGER after STAND_BY is a new session start
-    "session_gap",        # so is one after SESSION_GAP_S with no VCU frame
+    "session_gap",        # so is one after SESSION_GAP_S with no VCM frame
     "lp_hold_end",        # the hold ends at the next page-00 mode change
     "reset_window",       # B2b looks only in the window after the drop
     "ramp_step_min",      # a ramp step is a drop of at least RAMP_STEP_MIN_A
@@ -85,7 +85,7 @@ RULES = {k: True for k in (
     "est_mainc",          # B1 established: the contactors are closed now
     "est_pilot",          # B1 established: a pilot frame was read first
     "est_boundary",       # B1 established: searched from the session's
-                          # boundary, not from the VCU's CHARGER
+                          # boundary, not from the VCM's CHARGER
     "ac_evap",            # AC: only a start with the evap flag up
     "ac_soc",             # AC: only a start at CEILING_SOC_PCT or more
     "ac_from_start",      # AC: the setpoints from the start on, not only
@@ -95,7 +95,7 @@ RULES = {k: True for k in (
     "pg_flow_drop",       # PG: a stop begins only where the flow bit was on
 )}
 
-CMD = wire.CMD_ID                    # 0x18EFC000, VCU -> charger
+CMD = wire.CMD_ID                    # 0x18EFC000, VCM -> charger
 BEL_STATUS = 0x18FFD4C0                  # BINV_status, source C0
 CHG_PILOT = 0x18FFD8C0                   # BELINV_j1772Info, source C0
 BMS_IDS = (0x410, 0x411, 0x420, 0x430, 0x440)
@@ -108,7 +108,7 @@ GAP_S = 2.0                # soc_wake_transient_scan.py GAP_S
 PRE_S = 0.5                # soc_wake_transient_scan.py PRE_S: trusted first wake
 WAKE_LOOK_S = 10.0         # how long after a wake the values are followed
 RESET_WINDOW_S = 10.0      # B2b: how long after a flow drop
-SESSION_GAP_S = 30.0       # B1: no VCU frame this long, then a new session
+SESSION_GAP_S = 30.0       # B1: no VCM frame this long, then a new session
 DROP_WINDOW = (-5.0, 10.0)  # charger_fault_flag_timing.py, Phase 2
 RAMP_STEP_MIN_A = 1.0      # the CC setpoint dithers +/-0.5 A (wire.py)
 FILL_CHG_MAX = 1023.5      # bcm_chg_max fill value (0x420)
@@ -305,7 +305,7 @@ def _r(x, n=3):
 
 
 # --------------------------------------------------------------------------
-# B1: VCU start-up transient
+# B1: VCM start-up transient
 # --------------------------------------------------------------------------
 
 def established(s, ts, t_hi):
@@ -315,7 +315,7 @@ def established(s, ts, t_hi):
     BELINV_state is 12 and no older than CHG_STALE_S (RULES est_fresh), a
     12 has come since ts (the session's boundary, which the caller gives:
     the core's chg_seen_charging is cleared at a boundary, not at the
-    VCU's CHARGER, so the charge can be established before the command
+    VCM's CHARGER, so the charge can be established before the command
     is seen), the latest bcm_mainc_stat is 11 or 12
     (RULES est_mainc), and a pilot frame has been read (RULES est_pilot)
     whose first value is under PILOT_BOOT_LOCK_MIN (else the core is
@@ -348,14 +348,14 @@ def established(s, ts, t_hi):
 
 
 def session_starts(s):
-    """-> (the page-00 changes, the session starts, the ends of the VCU's
+    """-> (the page-00 changes, the session starts, the ends of the VCM's
     silences). A session start is a page-00 change to CHARGER with flow 1,
     the first of the stream, the first after STAND_BY (RULES
-    start_after_standby), or the first after SESSION_GAP_S with no VCU
-    frame (page 00 is sent only on a change; the cyclic pages show the VCU
+    start_after_standby), or the first after SESSION_GAP_S with no VCM
+    frame (page 00 is sent only on a change; the cyclic pages show the VCM
     is up)."""
     cmd = s.times("cmd")
-    # the ends of the VCU's silences of SESSION_GAP_S or more
+    # the ends of the VCM's silences of SESSION_GAP_S or more
     gap_ends = [b for a, b in zip(cmd, cmd[1:]) if b - a >= SESSION_GAP_S]
     # page-00 changes; after a silence the same value counts again
     p0 = []
@@ -408,7 +408,7 @@ def startup_transients(s):
                "est_from_start_s": None, "return_from_est_s": None,
                "arm_margin_s": None}
         # the session's boundary before this start: the latest of the
-        # stream's start, the last STAND_BY and the last VCU silence's end
+        # stream's start, the last STAND_BY and the last VCM silence's end
         lo = max([s.t0] + [t for t, k in p0 if t <= ts and k[0] == MODE_STANDBY]
                  + [g for g in gap_ends if g <= ts]) if RULES["est_boundary"] else ts
         t_est = established(s, lo, t_next if t_next is not None else s.t1)
@@ -467,7 +467,7 @@ def _first_run(s, name, t0, t1):
 
 
 def _alive_through(s, a, b):
-    """Other frames (VCU, charger) kept coming through (a, b): no gap of
+    """Other frames (VCM, charger) kept coming through (a, b): no gap of
     1 s or more among them."""
     ts = [t for t, _v in s.window("other", a, b)]
     if not ts:
@@ -739,7 +739,7 @@ def ceiling_starts(s):
 
 
 # --------------------------------------------------------------------------
-# PG: the VCU's pages, in order
+# PG: the VCM's pages, in order
 # --------------------------------------------------------------------------
 
 def _returns(s, a, b):
@@ -769,7 +769,7 @@ def page_runs(s):
     the charger's status last said; `resend`, the frames of the same mode with
     the flow bit on right before it; every run from there to a silence of
     PG_SILENCE_S, a new command or an export, [page, frames]; the STAND_BY's
-    time from the drop; and how long the VCU was silent after its last frame,
+    time from the drop; and how long the VCM was silent after its last frame,
     to its next one or the stream's end."""
     runs = []
     for t, name in s.samples.get("page", ()):

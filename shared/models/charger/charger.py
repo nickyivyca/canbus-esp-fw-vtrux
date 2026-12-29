@@ -4,7 +4,7 @@ Moved from the charge-interposer's charger_sim.py (charge-interposer/main
 2571fc55, 2026-12-28). "Spec" in this
 file is the charge-interposer spec, and the artifacts it names are in reverse-it.
 
-Consumes the VCU command frame `0x18EFC000` and broadcasts the charger's own
+Consumes the VCM command frame `0x18EFC000` and broadcasts the charger's own
 `0x18FFD?C0` family. Reproduces the behaviour the captures show:
 
   * page 00 is what actually starts and stops the current -- NOT page 01's
@@ -20,7 +20,7 @@ Consumes the VCU command frame `0x18EFC000` and broadcasts the charger's own
   * mode 3 is TWO steps (spec 4, 7; raw 80 % capture, 2026-09-19): the mode
     command alone caps the charger at ~6 A DC at once (15 -> 6 A with the
     setpoint untouched at 19.5 A, via a reset 12 -> 15 -> 12); below that cap
-    it follows the setpoint, which the VCU ramps to 0 and then dithers 0/2.9 A
+    it follows the setpoint, which the VCM ramps to 0 and then dithers 0/2.9 A
     for the ~2.4 A hold. With the setpoint held at 0 A (the 83 % start) it
     reports ~1.4 A: LOW_POWER_FLOOR_A.
   * what it REPORTS is not what it DELIVERS (spec 9, P3a; user 2026-10-10).
@@ -34,17 +34,17 @@ Consumes the VCU command frame `0x18EFC000` and broadcasts the charger's own
     straight back to -15 A.
   * the REPORTED current is min(page-01 Ilim, maxAvailableChargingCurrent,
     CV loop), and the delivered current follows from it (delivered_a).
-    During CC the VCU commanded ~19 A, maxAvail read 16 A and the pack
+    During CC the VCM commanded ~19 A, maxAvail read 16 A and the pack
     took 14.8-15.5 A -- so maxAvail, not Ilim, was binding. (The "delivered"
     figures quoted here from captures are the charger's own reports.)
   * maxAvailableChargingCurrent is the charger's own pilot-derived DC ceiling,
     and it is what actually binds during CC. Measured on the same truck at two
     EVSE settings:
 
-        pilot 26 % (16 A EVSE): maxAvail  8 A, VCU asks  9.70 A, delivered 5.85 A
-        pilot 52 % (32 A EVSE): maxAvail 16 A, VCU asks 18.80 A, delivered 14.7 A
+        pilot 26 % (16 A EVSE): maxAvail  8 A, VCM asks  9.70 A, delivered 5.85 A
+        pilot 52 % (32 A EVSE): maxAvail 16 A, VCM asks 18.80 A, delivered 14.7 A
 
-    so maxAvail_DC ~= pilotDuty% x 0.31, and the VCU's page-01 request sits
+    so maxAvail_DC ~= pilotDuty% x 0.31, and the VCM's page-01 request sits
     ~1.2x above it (both ends are pilot-aware; the charger is the binding one).
     It drops to ~6 A in the complete/hold state.
 
@@ -74,8 +74,8 @@ R_PACK = 116 * 0.0006            # series resistance seen by the CV loop
 # Until 2026-09-19 mode 3 was modelled as a float loop (2 mV/cell of headroom
 # above the pack voltage at entry) so the hold current decayed the way the
 # parts truck's balancing tail did. The raw 80 % capture shows the real
-# charger does no such thing: it follows the VCU's setpoint under a ~6 A cap,
-# and the ~2.4 A hold is the VCU commanding it (spec 4). What keeps the pack
+# charger does no such thing: it follows the VCM's setpoint under a ~6 A cap,
+# and the ~2.4 A hold is the VCM commanding it (spec 4). What keeps the pack
 # from running away in the hold is that the hold current mostly feeds the
 # truck's HV-side load (vtrux_models.loads) and the BMS bleeds the leaders.
 N_CELLS = 116
@@ -200,7 +200,7 @@ class Charger(Model):
         # charger-silence boundary can be exercised.
         self.silent = False
         # Spec 9 (user, 2026-10-08): the pilot timer's first 0 after a handle
-        # pull arrives AFTER the VCU's STAND_BY -- 0.2-1.3 s after it in 29
+        # pull arrives AFTER the VCM's STAND_BY -- 0.2-1.3 s after it in 29
         # of the 30 pulls where the corpus shows the reset, 15.7 s in the
         # other (pilot_timer_reset_order.txt). Until then it holds its value
         # (it counts only while vehicleConnected is 1).
@@ -208,7 +208,7 @@ class Charger(Model):
         self.pilot_reset_at = None
         # Spec 4.1's early ends, as test stimuli (tester, 2026-10-16): when
         # the first page 00 commanding CHARGER with the flow bit on arrived
-        # after one commanding LOW_POWER. The VCU itself never goes back from
+        # after one commanding LOW_POWER. The VCM itself never goes back from
         # Low Power to CHARGER in the scenarios that use it, so that frame is
         # the interposer's override repeat (4.1). It is the model's clock
         # (wall time until the move, 2026-12-28): a harness that needs wall
@@ -216,7 +216,7 @@ class Charger(Model):
         self.repeat_seen_t = None
         # Spec 9 (user, 2026-10-08): the original Bel unit's stop with
         # shutdownSource 11 and the plug still IN (vehicleConnected 1); the
-        # VCU kept flow on for 84 s in the one clean capture
+        # VCM kept flow on for 84 s in the one clean capture
         # (chargingafterturningaroundandnotusingextension). Set by
         # the harness; None = never.
         self.stop11_t = None
@@ -306,7 +306,7 @@ class Charger(Model):
         self.evse_connected = 0
         self.vehicle_connected = 0
         # The pilot timer is NOT reset here (spec 9, user 2026-10-08): it
-        # holds its value, and its first 0 arrives after the VCU's STAND_BY
+        # holds its value, and its first 0 arrives after the VCM's STAND_BY
         # (see pilot_reset_after_standby_s), so the core's transparency on
         # the STAND_BY itself is what gets exercised, not a step-back that
         # had already come first. Until 2026-10-08 it was zeroed right here.
@@ -318,7 +318,7 @@ class Charger(Model):
         Spec 9 (A5): the realistic case is a charge that fails at one handle
         and is moved to another. The pilot timer restarts from 0, which is
         the backwards step the core treats as a session boundary (6.1) even
-        when no VCU STAND_BY was seen."""
+        when no VCM STAND_BY was seen."""
         if self.unplugged_t is None:
             return
         self.unplugged_t = None
@@ -412,13 +412,13 @@ class Charger(Model):
             self.pilot_online_s = 0.0
             self.pilot_start_min = 0
             log.warning("charger: PILOT TIMER BACK TO 0 at t=%.1fs, %.1f s "
-                        "after the VCU's STAND_BY", t,
+                        "after the VCM's STAND_BY", t,
                         self.pilot_reset_after_standby_s)
             self.pilot_reset_at = None
 
         # A mode change between Low Power and CHARGER resets the charger for
         # ~1 s with shutdownSource 1 (spec 7). Detected here rather than in
-        # on_command so it fires for the core's rewrite as well as the VCU's
+        # on_command so it fires for the core's rewrite as well as the VCM's
         # own command -- from the charger's side they are the same frame.
         if (self.prev_mode is not None and self.mode != self.prev_mode
                 and {self.mode, self.prev_mode} ==
@@ -495,16 +495,16 @@ class Charger(Model):
             # Internal fault: 15 with shutdownSource 3, then 14 once the
             # vehicle has closed the session out (the truck's own sequence).
             # Held EVERY pass, and any dip cancelled: a mode-change dip begun
-            # in the flag's lead (the board repeating the VCU's Low Power on
+            # in the flag's lead (the board repeating the VCM's Low Power on
             # the flag) used to write its source 1 over the fault's 3 on every
-            # pass after the first, and the VCU never reacted (step 4 item 6,
+            # pass after the first, and the VCM never reacted (step 4 item 6,
             # fault-during-override, 2026-10-14).
             # A MODELLING CHOICE, NOT A MEASURED BEHAVIOUR: no capture shows a
             # faulted Bel receiving a CHARGER <-> LOW_POWER change
             # (fault_mode_change_sweep.txt, 557 captures with the charger on
             # the powertrain bus: the only mode changes while faulted are
             # STAND_BY / CHARGER -> EXPORT after the close-out, source 14 ->
-            # 0). The board's repeat of the VCU's Low Power on a trip is new
+            # 0). The board's repeat of the VCM's Low Power on a trip is new
             # with this design, so the truck has not shown it. Simulator
             # fidelity, P4.
             if self.fault_t is None:

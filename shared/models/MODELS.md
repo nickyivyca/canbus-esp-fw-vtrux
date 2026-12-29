@@ -15,8 +15,7 @@ connects to it changes with it.
 | `pack/` | the truck's 116-cell A123 LFP pack | `pack/pack.md` | charge-interposer |
 | `loads/` | the truck's HV-side loads, and steps in its 12 V load | `loads/loads.md` | charge-interposer |
 | `bms/` | the A123 BMS: `0x410`, `0x420`, `0x430`, `0x440` | `bms/bms.md` | charge-interposer |
-| `vcu/` | the Via VCU's charge control: `0x18EFC000` | `vcu/vcu.md` | charge-interposer |
-| `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644`, `0x617` and `0x5A0`: the start request, its retry, its give-up and the count of failed starts, the speed loop and a stall (used by gen-inhibit) | `vcm/vcm.md` | charge-interposer, gen-inhibit |
+| `vcm/` | the VCM, the truck's vehicle controller: its charge control, `0x18EFC000`, and its evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644`, `0x617` and `0x5A0`: the start request, its retry, its give-up and the count of failed starts, the speed loop and a stall (used by gen-inhibit) | `vcm/vcm.md` | charge-interposer, gen-inhibit |
 | `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, its torque answer, its limit and its status frames | `gene/gene.md` | gen-inhibit |
 | `engine/` | the engine and its ECM: inertia, drag, torque, the idle governor, starting and stalling. Fueling, and running on half of the cylinders, are inputs | `engine/engine.md` | none yet |
 | `charger/` | the Bel Fuse charger/inverter, charging: `0x18FFD4C0` to `0x18FFD9C0` | `charger/charger.md` | charge-interposer |
@@ -45,17 +44,17 @@ truck = Truck(clock, evap=True, pack=dict(soc_pct=79.0))
 charger = Charger(clock)
 connect(truck.pack, "pack_v", charger)
 connect(charger, "delivered_current_a", truck.pack, "charger_current_a")
-connect(charger, "evse_wake", truck.vcu)
-truck.vcu.start()
+connect(charger, "evse_wake", truck.vcm)
+truck.vcm.charge_control.start()
 ```
 
-`Truck` is the pack, the loads, the BMS, the VCU and the VCM, already wired. It
-gives each of them the frames of the others, as the bus does. A harness that
-makes the models itself must deliver them.
+`Truck` is the pack, the loads, the BMS and the VCM with its charge control,
+already wired. It gives each of them the frames of the others, as the bus does. A
+harness that makes the models itself must deliver them.
 A harness may make and wire them itself.
 
-The models need Python 3.10 and `cantools`. The BMS, the VCU and the charger
-read the vehicle DBCs of the public canbus-reveng-vtrux-coda repo:
+The models need Python 3.10. The BMS, the VCM's charge control and the charger
+need `cantools` too, and read the vehicle DBCs of the public canbus-reveng-vtrux-coda repo:
 `VTRUX_PUBLIC_REPO` names the clone, or `wire.set_dbc_dir()` the folder.
 
 ## The interface
