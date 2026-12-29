@@ -1,8 +1,8 @@
 {
   "shared/tools": {
-    "tag": "2026.12.03",
-    "commit": "ace58ca5879a8ec8b9027fb0cb98017554bc4ad2",
-    "digest": "7403f7032e5cc07e139ac5d6820e186ec93de52bce88b96a11957027f594d3eb"
+    "tag": "2026.12.29.3",
+    "commit": "be5da8e9fc295cbb774f6ccecb4a2e2312eb24bf",
+    "digest": "43fe0483423baeca5a8d145737a9465b9f01098398a16cf6b3d2d73aea50fc90"
   },
   "shared/bench": {
     "tag": "2026.12.04.2",
@@ -40,8 +40,8 @@
     "digest": "b80355dfa9c4db0a62e5fc5354808b8de83c1983f6981cfbf0fc47dd8ec153bf"
   },
   "shared/models": {
-    "tag": "2026.12.29.2",
-    "commit": "9b2ddb4e90ad06e1d7f6396309654147d8a69252",
+    "tag": "2026.12.29.3",
+    "commit": "be5da8e9fc295cbb774f6ccecb4a2e2312eb24bf",
     "digest": "777bcd2b16848444c90851fc4064c0bc65397541d120db3b0b68d720c0c8e1f2"
   }
 }
