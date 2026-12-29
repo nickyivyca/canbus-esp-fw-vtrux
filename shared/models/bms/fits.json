@@ -1,5 +1,74 @@
 {
  "parts": {
+  "HVIL, EPO and the contactors": {
+   "captures": [
+    "another_M0",
+    "charge_M0",
+    "chargingafterturningaroundandnotusingextension",
+    "debuglog_M3",
+    "debuglog_M6",
+    "rainychargedebug",
+    "rainychargedebug3",
+    "rainychargedebug4",
+    "truklog_M0",
+    "vtrux_20260503_192242",
+    "vtrux_20260925_155857",
+    "vtrux_980charge",
+    "vtrux_charge_M1",
+    "vtrux_newcharger",
+    "vtrux_newcharger_part2",
+    "vtrux_partstruck_charge",
+    "vtrux_partstruck_chargeagain3",
+    "vtruxchargeafterafterucscexport",
+    "vtruxchargeafterafterucscexport2",
+    "vtruxchargeafterexportchargetest-80pctcv",
+    "vtruxchargeafteroverheattest-16asetpoint",
+    "vtruxchargeafteroverheattest-32asetpoint",
+    "vtruxchargeafterscottsvalley",
+    "vtruxchargeafterscottsvalley2-16asetpoint",
+    "vtruxchargeafterucsc",
+    "vtruxchargeafterucsc2",
+    "vtruxchargeafterucsc3",
+    "vtruxchargeafterucsc4",
+    "vtruxchargeblueevse",
+    "vtruxchargemegearevse",
+    "vtruxchargemegearevse2",
+    "vtruxexporttest",
+    "vtruxextensioncabletest",
+    "vtruxunpluggingchargehandleendofcharge"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-review-2026-09-22/handle_pull_sequence.txt": "71364177242c692df189693694b9b7404eb55a53102834a29d3067beddc55957"
+   }
+  },
+  "the charge wake after the charger stops": {
+   "captures": [
+    "chargingafterturningaroundandnotusingextension",
+    "debuglog_M3",
+    "rainychargedebug",
+    "rainychargedebug3",
+    "rainychargedebug4",
+    "truklog_M0",
+    "vtrux_20260925_155857",
+    "vtrux_980charge",
+    "vtruxchargeafterafterucscexport",
+    "vtruxchargeafterafterucscexport2",
+    "vtruxchargeafteroverheattest-16asetpoint",
+    "vtruxchargeafteroverheattest-32asetpoint",
+    "vtruxchargeafterscottsvalley",
+    "vtruxchargeafterscottsvalley2-16asetpoint",
+    "vtruxchargeafterucsc",
+    "vtruxchargeafterucsc2",
+    "vtruxchargeafterucsc3",
+    "vtruxchargeafterucsc4",
+    "vtruxchargeblueevse",
+    "vtruxchargemegearevse",
+    "vtruxchargemegearevse2"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/bms_wake_chain.txt": "96735561eed9b808e7c081e376095bea0f6721a48823cec0f3734d53404819f0"
+   }
+  },
   "the charge-current permission": {
    "captures": [
     "charge_M0",
@@ -9,6 +78,27 @@
    ],
    "extracts": {
     "projects/vtrux/notes/artifacts/partstruck_top_of_charge_p2.txt": "c81fd9526f378d21a89a24ee84d54e2c42ba6e0a2142bf612228e456ad3d71e7"
+   }
+  },
+  "the silence and the boot after a handle pull": {
+   "captures": [
+    "another_M0",
+    "charge_M0",
+    "debuglog_M6",
+    "vtrux_20260503_192242",
+    "vtrux_20260925_155857",
+    "vtrux_charge_M1",
+    "vtrux_newcharger",
+    "vtrux_newcharger_part2",
+    "vtrux_partstruck_charge",
+    "vtrux_partstruck_chargeagain3",
+    "vtruxchargeafterexportchargetest-80pctcv",
+    "vtruxextensioncabletest",
+    "vtruxunpluggingchargehandleendofcharge"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/bms_boot_frames.txt": "8f0ac0899604cc79940dc2cfb3433dafe25cb3526f763c123cd747dd85a2afa7",
+    "projects/vtrux/notes/artifacts/interposer-firmware/bms_wake_records.json": "98c89104c35bf0657beb4bf10080df98f16ec5fce512f60edb79c0708c2248d4"
    }
   }
  },

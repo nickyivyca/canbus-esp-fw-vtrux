@@ -7,10 +7,10 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | File | What |
 |---|---|
 | `run_checks.py` | runs every check from one clean commit and keeps the outputs in a folder |
-| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): the modelled truck with a charger that stops for each `shutdownSource`. `fid-vcu-pages` (PG): the VCU's pages at each new command and at a session's end, in three closed-loop sessions. `full_charge_holds()` gives a harness FH's answer |
-| `mutations.py` | their can-fail: 49 changes to the models, each of which must fail its check |
+| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, and two for B2b (a slow and a quick handle pull), judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): HVIL, EPO and the contactors at the end of a session, for each `shutdownSource`. `fid-wake-line` (WK): the charger's wake output, its control pilot and the BMS's silence at four kinds of ending, in closed loop. `fid-vcu-pages` (PG): the VCM's pages at each new command and at a session's end, in three closed-loop sessions. `full_charge_holds()` gives a harness FH's answer |
+| `mutations.py` | their can-fail: 74 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
-| `records.py` | makes FH's, CP's and HV's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
+| `records.py` | makes FH's, CP's, HV's and WK's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
 | `fits.py` | the captures that the models were fitted on. `--check` (`fid-fit-captures`) refuses one that is not its pin, and an extract that is not. It also makes the 60 s means that the fits read again from the pinned captures, and compares them |
 | `fit_captures.json` | the pin of each of those captures. `<model>/fits.json` says which ones a model was fitted on |
 | `test_fits.py` | tests of `fits.py`, with `--can-fail` |
@@ -111,6 +111,25 @@ run files are in reverse-it, in
 `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`. The results are in
 `../vcm/vcm.md`, `../gene/gene.md` and `../engine/engine.md`.
 Later commits of the branch changed only `.md` files.
+
+**Commit `555c0da5`, 2026-12-28, on madhouse-debian:** the end of a session on the
+truck's wires: the HVIL line, EPO after it, the charger's wake output, the control
+pilot and the BMS's charge wake (`../bms/bms.md`, "The wires"), merged with
+shared/main `b31d4de4`. Every check of `run_checks.py` ran, 23 of 23, and each exits
+0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_555c0da5/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-wake-line` (WK), new | **PASS**, 12 bands | `fid-wake-line.txt` |
+| `fid-hvil-timing` (HV), now with EPO and the contactors | **PASS**, 12 bands | `fid-hvil-timing.txt` |
+| `fid-bms-reset` (B2b), now with a quick pull | **PASS**, 4 bands | `fid-bms-reset.txt` |
+| `mutations.py` | **PASS.** 74 of 74 changes fail their check. The unchanged models pass | `fid-mutations.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 40 tests; 118 of 118 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `test_interface.py`, with its can-fail | **PASS.** 6 tests; 7 of 7 mutants are caught | `interface-can-fail.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 16 extracts: each its pin | `fid-fit-captures.txt` |
+| `fid-reference` | **PASS.** All 23 pinned captures measured again: 0 figures differ | `fid-reference.txt` |
 
 **Commit `4836ebaf`, 2026-12-28, on madhouse-debian:** `engine/` with half of the
 cylinders as an input, a floor that follows the truck's up to 4800 rpm, and E8, the

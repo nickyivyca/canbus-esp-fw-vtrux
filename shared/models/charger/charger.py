@@ -89,6 +89,23 @@ ERR_GAIN = 0.891
 ERR_OFF = 1.51
 
 
+# Its wake output, in s (charger.md, "The wake output"). It falls at the flow
+# drop only if evseConnected is already lost, as at a handle pull. It comes back
+# if the control pilot is still there, and falls for good. With the plug in it
+# falls about 1.3 s after the charger's last frame.
+WAKE_FALL_PULL_S = 0.14      # flow drop -> low (0.127-0.174 s, 13 pulls)
+WAKE_BACK_S = 0.75           # flow drop -> high again (0.43-0.92 s, 8 pulls)
+WAKE_LAST_S = 2.70           # flow drop -> low for good (2.63-2.87 s, 6 of 7)
+WAKE_SLEEP_S = 4.05          # flow drop -> low, plug in (3.68-4.10 s, the 3
+                             # endings where the VCM stayed on to report it)
+WAKE_UNPLUG_S = 1.08         # pilot lost after the flow drop -> low (2 endings)
+# A handle pull: the button clears evseConnected, and the pilot is lost when the
+# plug leaves the socket. Slow: 2.4-2.8 s, the wake output came back (5 pulls);
+# quick: 0.4 s (4) and 1.2 s (1), it did not. Both by the 0.4 s status page.
+PILOT_LOST_S = 2.4
+PILOT_LOST_QUICK_S = 0.4
+
+
 def delivered_a(reported_a):
     """The DC current the charger delivers when it reports reported_a
     (spec 9, P3a): (reported - 1.51) / 0.891, floored at 0, per sample."""
@@ -118,6 +135,8 @@ class Charger(Model):
                                       "into the HV bus"),
         "current": Signal("A", "the DC current it reports, + into the HV bus"),
         "state": Signal("enum", "BELINV_state (wire.CHG_STATE_*)"),
+        "evse_wake": Signal("level", "its wake output, to the VCM: 1 high, "
+                            "0 low"),
     }
 
     def __init__(self, clock, evse_a=None, hold_a=6.0, ac_v=240.0, ramp_s=1.5,
@@ -201,6 +220,11 @@ class Charger(Model):
         # (chargingafterturningaroundandnotusingextension). Set by
         # the harness; None = never.
         self.stop11_t = None
+        # A handle pull: the time from the button to the pilot's loss, for an
+        # unplug() that does not give its own.
+        self.pilot_lost_s = PILOT_LOST_S
+        self.pilot_lost_t = None
+        self.flow_off_t = None         # when the flow bit last went 1 -> 0
         # The Bel's 0x18FFD4C0 status pages, measured 2026-10-08 on 12 raw
         # captures (artifacts/interposer-firmware/charger_fault_flag_timing.txt):
         # ONE frame every 100 ms rotating statusMultiplexer 0 -> 1 -> 2 -> 3,
@@ -245,13 +269,38 @@ class Charger(Model):
     def delivered_current_a(self):
         return delivered_a(self.current)
 
+    @property
+    def evse_wake(self):
+        """The wake output's level now."""
+        if self.flow_off_t is None:
+            return 1
+        t = self.clock.now()
+        after = t - self.flow_off_t + 1e-6      # the times are sums of steps
+        lost = float("inf") if self.pilot_lost_t is None else self.pilot_lost_t
+        if self.unplugged_t is None or self.unplugged_t > self.flow_off_t:
+            return int(after < WAKE_SLEEP_S and t - lost + 1e-6 < WAKE_UNPLUG_S)
+        back = lost > self.flow_off_t + WAKE_BACK_S
+        return int(after < WAKE_FALL_PULL_S
+                   or (back and WAKE_BACK_S <= after < WAKE_LAST_S))
+
+    @property
+    def pilot(self):
+        """pilotControlSignal: 1 while the control pilot is there."""
+        return int(self.pilot_lost_t is None
+                   or self.clock.now() + 1e-6 < self.pilot_lost_t)
+
     # ---- the charger -------------------------------------------------------
-    def unplug(self, t):
-        """The handle is pulled: proximity gone, state 15 with source 11, both
-        connected flags cleared in the same frame, delivery stops at once."""
+    def unplug(self, t, pilot_s=None):
+        """The handle is pulled: state 15 with source 11, both connected flags
+        cleared in the same frame, delivery stops at once. The control pilot is
+        lost pilot_s later (None: pilot_lost_s). PILOT_LOST_S is a slow pull, at
+        which the wake output comes back and the BMS starts again, and
+        PILOT_LOST_QUICK_S a quick one, at which neither happens."""
         if self.unplugged_t is not None:
             return
         self.unplugged_t = t
+        self.pilot_lost_t = t + (self.pilot_lost_s if pilot_s is None
+                                 else pilot_s)
         self.state_before = self.state
         self.shutdown_source = 11
         self.evse_connected = 0
@@ -273,6 +322,7 @@ class Charger(Model):
         if self.unplugged_t is None:
             return
         self.unplugged_t = None
+        self.pilot_lost_t = None
         self.fault_t = None
         self.faults = dict(inverter=0, buckboost=0, hv_over=0, over_temp=0)
         self.fault_flags = dict(inverter=0, buckboost=0, hv_over=0,
@@ -281,6 +331,7 @@ class Charger(Model):
         self.shutdown_source = 0
         self.evse_connected = 1
         self.vehicle_connected = 1
+        self.flow_off_t = None
         self.pilot_online_s = 0.0
         self.pilot_start_min = 0
         self.pilot_reset_at = None
@@ -329,6 +380,10 @@ class Charger(Model):
                     and self.pilot_reset_at is None
                     and (self.pilot_online_s > 0 or self.pilot_start_min)):
                 self.pilot_reset_at = t + self.pilot_reset_after_standby_s
+            if flow:
+                self.flow_off_t = None
+            elif self.flow:
+                self.flow_off_t = t
             self.flow, self.mode = flow, mode
         elif key == P.PAGE_SETPOINT:
             self.vlim, self.ilim = P.dec_setpoint(data)
@@ -520,8 +575,9 @@ class Charger(Model):
     def status_page(self):
         """0x18FFD4C0 mux 0: state, shutdown source, connected flags."""
         return P.encode(P.BEL, 0x18FFD4C0, {
-            "BELINV_keySwitch": 1, "BELINV_pilotControlSignal": 1,
-            "BELINV_proxEnabled": self.vehicle_connected,
+            "BELINV_keySwitch": 1, "BELINV_pilotControlSignal": self.pilot,
+            # 1 on every page of the corpus's endings, the pulls included
+            "BELINV_proxEnabled": 1,
             "BELINV_evseConnected": self.evse_connected,
             "BELINV_vehicleConnected": self.vehicle_connected,
             "BELINV_auxPowerSupply": 1,
@@ -531,6 +587,7 @@ class Charger(Model):
             "BELINV_inverterAlive": 1, "BELINV_inverterReady": 1,
             "BELINV_buckBoostAlive": 1, "BELINV_buckBoostReady": 1,
             "BELINV_gridTied": 1, "BELINV_unitReady": 1,
+            "BELINV_wakeOutput": self.evse_wake,
             "BELINV_state": self.state,
             "BELINV_shutdownSource": self.shutdown_source,
             "BELINV_stateBeforeLastShutdown": self.state_before,

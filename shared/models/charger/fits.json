@@ -182,6 +182,47 @@
    "extracts": {
     "projects/vtrux/notes/artifacts/interposer-firmware/charger_fault_flag_timing.txt": "e2ab7327940de454ef66892b40e13f19b8e5a01f4d78d9e80f797e0c0139626c"
    }
+  },
+  "the wake output": {
+   "captures": [
+    "another_M0",
+    "charge_M0",
+    "chargingafterturningaroundandnotusingextension",
+    "debuglog_M3",
+    "debuglog_M6",
+    "rainychargedebug",
+    "rainychargedebug3",
+    "rainychargedebug4",
+    "truklog_M0",
+    "vtrux_20260503_192242",
+    "vtrux_20260925_155857",
+    "vtrux_980charge",
+    "vtrux_charge_M1",
+    "vtrux_newcharger",
+    "vtrux_newcharger_part2",
+    "vtrux_partstruck_charge",
+    "vtrux_partstruck_chargeagain3",
+    "vtruxchargeafterafterucscexport",
+    "vtruxchargeafterafterucscexport2",
+    "vtruxchargeafterexportchargetest-80pctcv",
+    "vtruxchargeafteroverheattest-16asetpoint",
+    "vtruxchargeafteroverheattest-32asetpoint",
+    "vtruxchargeafterscottsvalley",
+    "vtruxchargeafterscottsvalley2-16asetpoint",
+    "vtruxchargeafterucsc",
+    "vtruxchargeafterucsc2",
+    "vtruxchargeafterucsc3",
+    "vtruxchargeafterucsc4",
+    "vtruxchargeblueevse",
+    "vtruxchargemegearevse",
+    "vtruxchargemegearevse2",
+    "vtruxextensioncabletest",
+    "vtruxunpluggingchargehandleendofcharge"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/bms_wake_line.txt": "a7c9e859a1ad68df7be4fdd4ed11b997e676a968ba59ae15a76955d935c1479d",
+    "projects/vtrux/notes/artifacts/interposer-firmware/charger_pilot_wake.txt": "9af69d0d2db5b7415319d7aec88d73a22b7ca3b5e61629641636b4ea5fccb25b"
+   }
   }
  },
  "what": "the captures and extracts that the charger model was fitted on (vtrux_models.fidelity.fits)"

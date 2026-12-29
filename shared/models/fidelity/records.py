@@ -1,16 +1,20 @@
-"""The truck's figures that the checks FH, CP and HV read: the top of a charge,
-and the end of a session.
+"""The truck's figures that the checks FH, CP, HV and WK read: the top of a
+charge, and the end of a session.
 
-They come from extracts of the truck's logged data (InfluxDB) that are in
-reverse-it, not from raw captures, so they are apart from reference.py's:
+They come from extracts of the truck's logged data (InfluxDB; WK's from the
+log archive) that are in reverse-it, not from pinned captures, so they are apart
+from reference.py's:
 
   loads/records.json   FH: the settled part of each full-charge hold: the
                        setpoint, the 12 V load, the pack voltage and the pack
                        current's 10th and 90th percentile
   bms/records.json     CP: bcm_chg_max against the SoC in each of the four
                        charges that reached 100 % SoC
-                       HV: when HVIL opened after the VCU's flow drop, in each
+                       HV: when HVIL opened, EPO came and the contactors left
+                       their closed state after the VCM's flow drop, in each
                        session ending, by the charger's shutdownSource
+                       WK: when the wake line fell and came back in those
+                       endings, and when the BMS was silent
 
 <model>/pins.json holds, under "records", the sha256 of the model's
 records.json and of each extract it is made from. An extract that is missing
@@ -45,7 +49,8 @@ WINDOWS = ARTIFACTS + "hold_load_fit_windows.json"
 SETPOINTS = ARTIFACTS + "interposer-review-2026-09-22/vcu_hold_character.txt"
 TOPS = ARTIFACTS + "partstruck_top_of_charge_p2.txt"
 ENDINGS = ARTIFACTS + "interposer-review-2026-09-22/handle_pull_sequence.txt"
-SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS)}
+WAKES = ARTIFACTS + "interposer-firmware/bms_wake_records.json"
+SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES)}
 
 SETTLE_S = 20 * 60
 # switched off by a mutant in test_fidelity.py, which must then fail
@@ -158,8 +163,9 @@ def tops_of_charge(text):
 # --------------------------------------------------------------------------
 
 def session_endings(text):
-    """handle_pull_sequence.txt -> {shutdownSource: [HVIL 1->0, s after the
-    flow drop, sorted]}, the source as a string. A row that is there twice is
+    """handle_pull_sequence.txt -> {shutdownSource: [[HVIL 1->0, EPO 0->1, the
+    contactors out of 11 and 12], ...]}, in s after the flow drop, sorted, the
+    source as a string. A row that is there twice is
     one ending, read from a capture and from its own chunk. The ends of an
     export are left out."""
     out, seen = {}, set()
@@ -171,11 +177,71 @@ def session_endings(text):
         seen.add(line)
         if m.group(1).startswith("EXPOR") and RULES["charges_only"]:
             continue
-        hvil = m.group(2).split()[0]
-        if hvil != "-":
+        three = m.group(2).split()
+        if "-" not in three:
             # + 0.0: the text's -0.00 is 0.0
-            out.setdefault(m.group(3), []).append(float(hvil) + 0.0)
+            out.setdefault(m.group(3), []).append([float(x) + 0.0 for x in three])
     return {src: sorted(xs) for src, xs in out.items()}
+
+
+# --------------------------------------------------------------------------
+# WK: the wake line at the session endings
+# --------------------------------------------------------------------------
+
+def wake_endings(endings):
+    """bms_wake_records.json -> the figures of the three kinds of ending, in s:
+
+      pull       the plug out, then the flow drop: `fall` the line low, `back`
+                 it reported high again, `silence_s` how long the BMS sent
+                 nothing, `first` its first frame after that, `stopped` its last
+                 frame where the line did not come back. `pilot_there` and
+                 `pilot_gone`, by the control pilot when the charger's wake
+                 output fell: for each pull whether that output came back.
+                 `slow_s` and `quick_s`: evseConnected's loss to the pilot's, in
+                 the pulls where it did and where it did not
+      plug_in    the plug left in: `fall`, and `last` the BMS's last frame
+      late_pull  the plug out after the flow drop: `fall_after_out`
+
+    A pull's figures count from the flow drop. The one bounce of the line that
+    was shorter than the BMS's hold-up (debuglog_M6) is apart, as `bounce`."""
+    kinds = {"pull": {k: [] for k in ("fall", "back", "silence_s", "first",
+                                      "stopped", "pilot_there", "pilot_gone",
+                                      "slow_s", "quick_s")},
+             "plug_in": {"fall": [], "last": []},
+             "late_pull": {"fall_after_out": []}, "bounce": []}
+    seen = []
+    for e in endings:
+        if e in seen and RULES["once"]:
+            continue
+        seen.append(e)
+        falls = [t for t, v in e["on_plug"] if v == 0]
+        backs = [t for t, v in e["on_plug"] if v == 1]
+        if not falls:
+            continue
+        if e["source"] == 11:
+            pull = kinds["pull"]
+            pull["fall"].append(falls[0])
+            p = e["pilot"]
+            pull["pilot_there" if p["at_fall"] else "pilot_gone"].append(p["back"])
+            if p["lost_s"] is not None:
+                pull["slow_s" if p["back"] else "quick_s"].append(p["lost_s"])
+            if e["silences"]:
+                t, n = e["silences"][0]
+                pull["back"].append(backs[0])
+                pull["silence_s"].append(n)
+                pull["first"].append(round(t + n, 3))
+            elif backs:
+                kinds["bounce"].append(round(backs[0] - falls[0], 3))
+            else:
+                pull["stopped"].append(e["last"])
+        elif e["plug_out"] is not None:
+            kinds["late_pull"]["fall_after_out"].append(
+                round(falls[0] - e["plug_out"], 3))
+        else:
+            kinds["plug_in"]["fall"].append(falls[0])
+            kinds["plug_in"]["last"].append(e["last"])
+    return {k: sorted(v) if isinstance(v, list) else
+            {n: sorted(xs) for n, xs in v.items()} for k, v in kinds.items()}
 
 
 # --------------------------------------------------------------------------
@@ -189,7 +255,8 @@ def make(model, texts):
                        "not_settled": without}}
     else:
         body = {"CP": {"tops": tops_of_charge(texts[TOPS])},
-                "HV": {"hvil_s": session_endings(texts[ENDINGS])}}
+                "HV": {"endings_s": session_endings(texts[ENDINGS])},
+                "WK": wake_endings(json.loads(texts[WAKES]))}
     return {"what": "the truck's figures for the %s check%s "
                     "(vtrux_models.fidelity.records)"
                     % (" and ".join(sorted(body)), "s" if len(body) > 1 else ""),

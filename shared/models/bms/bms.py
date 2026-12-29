@@ -6,7 +6,10 @@ permission, pack.py (charge-interposer/main 2571fc55, 2026-12-28). "Spec" in thi
 file is the charge-interposer spec, and the artifacts it names are in reverse-it.
 
 It sends 0x410, 0x420, 0x430 and 0x440 every 100 ms from the moment it is
-made, which is its wake.
+made, which is its wake, for as long as its charge wake gives it power.
+
+It reads the VCM's page 00 on pt, and two wires from the VCM: the HVIL line and
+its charge wake. bms.md says what is known of each and what is assumed.
 """
 
 import logging
@@ -20,28 +23,14 @@ log = logging.getLogger("vtrux_models.bms")
 FRAME_PERIOD_S = 0.100
 MAX_CATCHUP = 8                  # bound on frame sets sent per pass
 
-EPO_AFTER_STANDBY_HOLD = 0.03    # STAND_BY -> bcm_epo (0.01-0.04 s)
-EPO_AFTER_STANDBY_DIRECT = 0.48  # (0.43-0.48 s)
-MAINC_AFTER_EPO = 0.04           # bcm_epo -> 0x440 contactor state 14 (-0.01..0.04 s)
-# VCU flow 0 -> bcm_hvil_mon 0, by the charger's shutdownSource that the VCU
-# reacted to (spec 6's table; the 42 session endings of
-# handle_pull_sequence.txt; the charge-interposer reviewer's ruling,
-# 2026-12-28). Each delay is a point inside the measured range. Until then
-# every ending had the handle pull's.
-HVIL_AFTER_FLOW_DROP = 0.03      # no source (the VCU's hold cap): as a handle pull
-HVIL_AFTER_DROP_BY_SOURCE = {
-    11: HVIL_AFTER_FLOW_DROP,    # handle pull (-0.02..0.04 s, 13 endings)
-    3: 0.88,                     # the charger stops first (0.83..1.03 s, 24)
-    14: 0.5,                     # charger fault (0.51 s, 1)
-    4: 0.96,                     # battery-led (0.92 and 1.01 s, 2)
-}
-# Spec 9: the variant. In 5 of the 13 source-11 handle pulls in the corpus
-# HVIL opened up to 20 ms BEFORE the VCU's flow drop, not after it
-# (handle_pull_sequence.txt). Under the old teardown window that tripped
-# "HVIL open" mid-override; under spec 6 the charger's plug-out report has
-# already made the core transparent about a second earlier, so it must not
-# trip. This is the case that proves the plug-out rule earns its keep.
-HVIL_BEFORE_FLOW_DROP = 0.02
+# The end of a session (bms_wires_endings.txt; handle_pull_sequence.txt; the
+# user's ruling, 2026-12-28): the HVIL line opens, EPO follows, then the
+# contactors. The figures are the same for each shutdownSource but 4.
+EPO_AFTER_HVIL_S = 0.25          # HVIL -> bcm_epo (0.246-0.302 s, 39 endings)
+MAINC_AFTER_EPO_S = 0.04         # bcm_epo -> 0x440 state 14 (-0.015..0.041 s)
+# A battery-led ending (source 4): the BMS's own EPO comes first, and the
+# contactors 0.087 and 0.287 s after it (2 endings, both on the original pack).
+MAINC_AFTER_OWN_EPO_S = 0.19
 MAINC_CLOSED = (11, 12)   # 0x440 states with the main contactors closed
 # B2a, the BMS's first frames after it wakes (A7; the 4 reference wakes):
 # the first bcm_soc lasts 1.030-1.035 s and reads 4.0-20.5 % under the next
@@ -61,19 +50,18 @@ FILL_VMAX = 8.19
 # frames carry the captures' stale SoC and fill values unless
 # BMS(stale_wake=False) turns it off.
 STALE_WAKE_DEFAULT = True
-# B2b is on by default too (the user's Q2 ruling, 2026-12-08, relayed by the
-# charge-interposer reviewer: the BMS resets at every handle pull where it
-# keeps sending); BMS(reset_on_pull=False) turns it off.
-RESET_ON_PULL_DEFAULT = True
-# B2b, the BMS's reset after a handle pull (spec 7; the 2 captures where the
-# BMS kept sending, termination_ordering_raw.txt): from the VCU's flow drop,
-# Ready, chg_done and EPO drop and bcm_chg_max reads the fill at
-# +1.497/+1.592 s, the contactor state goes to 0 about 15 ms later, Ready
-# comes back at +2.074/+2.171 s, and bcm_chg_max then ramps from
-# 150.75/153.25 A (partstruck: to 229.5 A in 1.3 s, about 60 A/s).
-RESET_AFTER_DROP_S = 1.55
-RESET_MAINC0_S = 0.015
-RESET_READY_BACK_S = 2.12
+# B2b, the BMS's reset after a handle pull: a loss of power, which is an
+# inference from the frames (bms.md). The BMS sends for HOLD_UP_S after the wake
+# line falls, then nothing. BOOT_S after the line is back it sends again, from a
+# boot like the one at a wake: the stale SoC and the fill values, Ready up
+# BOOT_READY_S after the first frame, and bcm_chg_max then ramps up from
+# RESET_RAMP_FROM_A (150.75/153.25 A in the 2 pinned captures; partstruck: to
+# 229.5 A in 1.3 s, about 60 A/s).
+HOLD_UP_S = 0.40                 # line low -> no power (the last frame came
+                                 # after 0.33-0.45 s, 12 pulls, and the next
+                                 # would have come 0.05 s later)
+BOOT_S = 0.80                    # line high -> the first frame (0.36-0.85 s, 7)
+BOOT_READY_S = 0.57              # the first frame -> Ready (0.43-0.64 s, 7)
 RESET_RAMP_FROM_A = 150.75
 RESET_RAMP_A_PER_S = 60.0
 
@@ -133,12 +121,8 @@ def bms_chg_max_soc(soc_pct):
 
 
 class BMS(Model):
-    """The A123 BMS: its broadcasts, derived from the pack and from where the
-    VCU is in the session.
-
-    The vcu_* inputs are the VCU model's own state, not what the VCU puts on
-    CAN: the BMS's delays were measured from the VCU's commands, and the
-    model times them from the moment the VCU decided."""
+    """The A123 BMS: its broadcasts, derived from the pack, and how it ends a
+    session when the HVIL line opens."""
 
     NAME = "bms"
     PORTS = ("pt",)
@@ -150,17 +134,10 @@ class BMS(Model):
         "current_a": Signal("A", "the pack current, + into the pack"),
         "balancing_cnt": Signal("cells", "the cells balancing"),
         "temp_c": Signal("degC", "the cell temperature"),
-        "vcu_mode": Signal("enum", "cmd_Mode (wire.MODE_*)", None),
-        "vcu_flow": Signal("bool", "the energy-flow bit", None),
-        "vcu_complete_t": Signal("s", "when the VCU called the cutoff", None),
-        "vcu_closeout_due": Signal("s", "when it will drop the flow", None),
-        "vcu_flow_off_t": Signal("s", "when it dropped the flow", None),
-        "vcu_flow_off_mode": Signal("enum", "the mode it dropped it in", None),
-        "vcu_flow_off_src": Signal("enum", "the shutdownSource it reacted to",
-                                   None),
-        "vcu_standby_t": Signal("s", "when it commanded STAND_BY", None),
-        "vcu_restarts": Signal("count", "the sessions started by a replug; a "
-                               "change clears the close-out", 0),
+        "hvil_line": Signal("level", "the HVIL line, from the VCM: 1 high "
+                            "(closed), 0 low (open)"),
+        "bms_wake": Signal("level", "its charge wake, from the VCM: 1 high, "
+                           "0 low"),
     }
     OUTPUTS = {
         "contactors_closed": Signal("bool", "the main contactors are closed"),
@@ -168,14 +145,11 @@ class BMS(Model):
     }
 
     def __init__(self, clock, stuck_chg_max=None,
-                 fault_at=0.0, fault_kind=None, hvil_early=False,
-                 stale_wake=None, reset_on_pull=None,
+                 fault_at=0.0, fault_kind=None, stale_wake=None,
                  wake_soc_low_pct=WAKE_SOC_LOW_PCT, wake_soc_s=None):
         super().__init__(clock)
-        # Spec 12 "9.1" models (see WAKE_SOC_S and RESET_AFTER_DROP_S).
-        # B2a: the stale first SoC and the fill values at the wake; None:
-        # STALE_WAKE_DEFAULT (on). B2b: the reset after a handle pull; None:
-        # RESET_ON_PULL_DEFAULT (on).
+        # Spec 12 "9.1", B2a (see WAKE_SOC_S): the stale first SoC and the
+        # fill values at a wake; None: STALE_WAKE_DEFAULT (on).
         self.stale_wake = (STALE_WAKE_DEFAULT if stale_wake is None
                            else stale_wake)
         self.wake_soc_low_pct = wake_soc_low_pct
@@ -184,13 +158,11 @@ class BMS(Model):
         # ~60 s"), not the simulator's fidelity (the user's Q1 ruling,
         # 2026-12-08).
         self.wake_soc_s = wake_soc_s
-        self.reset_on_pull = (RESET_ON_PULL_DEFAULT if reset_on_pull is None
-                              else reset_on_pull)
-        self.ready = 1
         self.t = 0.0                 # the time of the last update()
         self.wake_t = None           # the time of the first frames()
-        self.reset_t = None          # B2b: when the reset comes
-        self.ready_back_t = None
+        self.on = True               # it has power
+        self.booted = False          # B2b: this wake came after a power loss
+        self.line_t = None           # when the wake line left the level of `on`
         self.ramp_t0 = None          # B2b: the first frame of the ramp
         self.stuck_chg_max = stuck_chg_max
         self.chg_done = 0
@@ -203,126 +175,85 @@ class BMS(Model):
         self.fault_at = fault_at
         self.fault_kind = fault_kind
         self.fault_done = False
-        # spec 9: open HVIL 20 ms BEFORE the VCU's flow drop instead of after
-        # it (HVIL_BEFORE_FLOW_DROP)
-        self.hvil_early = hvil_early
-        # the close-out after the VCU's STAND_BY (termination note 4b)
+        self.hvil_fault = False      # the injected fault: it reads open
+        # the end of a session, from the HVIL opening
         self.epo_due = None
         self.mainc_due = None
-        self._restarts = 0
         self._slots = Cadence(FRAME_PERIOD_S, MAX_CATCHUP, start=clock.now())
 
     # ---- the interface -----------------------------------------------------
+    def on_frame(self, port, frame):
+        """The VCM's page 00. bcm_chg_done follows its Low Power, as here, or
+        comes minutes after it, as on the truck (bms.md, "Known gaps")."""
+        if (self.on and frame.arb_id == P.CMD_ID and len(frame.data) >= 3
+                and P.page_key(frame.data) == P.PAGE_MASTER
+                and P.dec_master(frame.data)[1] == P.MODE_LOW_POWER):
+            self.chg_done = 1
+
     def _on_step(self, t, dt):
-        self._follow_restart()
         self.update(t)
 
     def _on_emit(self, t):
-        self._follow_restart()       # a session the VCU began in this pass
         for _slot in self._slots.due(t):
-            for arb_id, data in self.frames().items():
-                self.send("pt", arb_id, data)
+            if self.on:
+                for arb_id, data in self.frames().items():
+                    self.send("pt", arb_id, data)
 
     def next_due(self):
         return self._slots.next_t
 
-    def _follow_restart(self):
-        n = self.inputs.vcu_restarts
-        if n != self._restarts:
-            self._restarts = n
-            self.restart()
-
     # ---- the BMS -----------------------------------------------------------
-    def restart(self):
-        """Spec 9 (A5): the close-out undone for a new session.
-
-        The teardown latches -- EPO, the open contactors, the HVIL read --
-        all belong to the session that ended. Leaving any of them set would
-        carry a fault of the ended session into the next one."""
-        self.chg_done = 0
-        self.mainc_stat = 11
-        self.epo = 0
-        self.hvil = 1
-        self.epo_due = None
-        self.mainc_due = None
-        self.ready = 1
-        self.reset_t = None
-        self.ready_back_t = None
-        self.ramp_t0 = None
-        log.info("BMS: contactors re-closed, EPO and HVIL cleared "
-                 "(new session)")
-
     @property
     def contactors_closed(self):
         return self.mainc_stat in MAINC_CLOSED
 
-    def _reset_step(self, t):
-        """B2b (spec 12 "9.1"): RESET_AFTER_DROP_S after the VCU's flow
-        drop for a handle pull (shutdownSource 11), Ready, chg_done and EPO
-        drop and bcm_chg_max reads the fill; the contactor state goes to 0;
-        Ready comes back at RESET_READY_BACK_S. -> True once it has come
-        (the close-out latches below then stay off)."""
-        vcu = self.inputs
-        if (self.reset_on_pull and self.reset_t is None
-                and vcu.vcu_flow_off_t is not None and vcu.vcu_flow_off_src == 11):
-            self.reset_t = vcu.vcu_flow_off_t + RESET_AFTER_DROP_S
-            self.ready_back_t = vcu.vcu_flow_off_t + RESET_READY_BACK_S
-        if self.reset_t is None or t < self.reset_t:
-            return False
-        if self.ready_back_t is not None and t >= self.ready_back_t:
-            if not self.ready:
-                log.info("BMS: Ready back after the reset at t=%.2fs", t)
-            self.ready = 1
-        elif self.ready:
-            self.ready = 0
-            log.info("BMS: reset after the handle pull at t=%.2fs (Ready, "
-                     "chg_done and EPO drop, chg_max fill)", t)
-        self.chg_done = 0
-        self.epo = 0
-        if t >= self.reset_t + RESET_MAINC0_S:
+    def _power(self, t):
+        """The wake line gives it power: HOLD_UP_S after the line falls it is
+        off, and BOOT_S after the line is back it boots."""
+        if bool(self.inputs.bms_wake) == self.on:
+            self.line_t = None
+            return
+        if self.line_t is None:
+            self.line_t = t
+        # 1 us: the times are sums of steps
+        if t - self.line_t < (HOLD_UP_S if self.on else BOOT_S) - 1e-6:
+            return
+        self.on, self.line_t = not self.on, None
+        if not self.on:
             self.mainc_stat = 0
-        return True
+            log.info("BMS: no power, the wake line is low (t=%.2fs)", t)
+            return
+        self.booted, self.wake_t, self.ramp_t0 = True, None, None
+        self.chg_done = self.epo = self.alarm = self.overvolt = 0
+        self.hvil = 0
+        self.epo_due = self.mainc_due = None
+        self._slots.next_t = t
+        log.info("BMS: boots at t=%.2fs (Ready, chg_done and EPO off, chg_max "
+                 "fill)", t)
 
     def update(self, t):
         self.t = t
-        vcu = self.inputs
-        if self._reset_step(t):
+        self._power(t)
+        if not self.on:
             return
-        # chg_done follows the VCU's command, not the pack: it latched at
-        # 80.5 % SoC with 300 A still granted in the evap capture (spec 7).
-        if vcu.vcu_mode == P.MODE_LOW_POWER or (vcu.vcu_flow == 0 and vcu.vcu_complete_t):
-            self.chg_done = 1
-
-        # Teardown (spec 6, 7): HVIL reads open after the VCU's flow drop, by
-        # the source it reacted to: ~30 ms at a handle pull, before its
-        # STAND_BY, and later at a charger's stop. EPO and the contactors
-        # come after the STAND_BY.
-        if (vcu.vcu_flow_off_t is not None and self.hvil
-                and t >= vcu.vcu_flow_off_t + HVIL_AFTER_DROP_BY_SOURCE.get(
-                    vcu.vcu_flow_off_src, HVIL_AFTER_FLOW_DROP)):
+        closed = bool(self.inputs.hvil_line) and not self.hvil_fault
+        if self.hvil and not closed:
             self.hvil = 0
-            log.info("BMS: HVIL monitor open (teardown)")
-        # The variant: HVIL leads the flow drop. The VCU has already
-        # scheduled the drop in `closeout_due`, so the BMS can be made to
-        # open just before it -- which is the ordering the corpus shows in
-        # 5 of 13 handle pulls.
-        elif (self.hvil_early and self.hvil and vcu.vcu_closeout_due is not None
-              and vcu.vcu_flow_off_t is None
-              and t >= vcu.vcu_closeout_due - HVIL_BEFORE_FLOW_DROP):
-            self.hvil = 0
-            log.info("BMS: HVIL monitor open %.0f ms BEFORE the flow drop "
-                     "(spec 9 variant)", HVIL_BEFORE_FLOW_DROP * 1000)
-        # Close-out: EPO then the contactors, the measured delays after the
-        # VCU's STAND_BY (hold path ~30 ms, direct path ~480 ms; then ~40 ms).
-        if vcu.vcu_standby_t is not None and self.epo_due is None:
-            hold = vcu.vcu_flow_off_mode == P.MODE_LOW_POWER
-            self.epo_due = vcu.vcu_standby_t + (EPO_AFTER_STANDBY_HOLD if hold
-                                            else EPO_AFTER_STANDBY_DIRECT)
-            self.mainc_due = self.epo_due + MAINC_AFTER_EPO
-        if self.epo_due is not None and t >= self.epo_due and not self.epo:
+            if not self.epo:
+                self.epo_due = t + EPO_AFTER_HVIL_S
+                self.mainc_due = self.epo_due + MAINC_AFTER_EPO_S
+            log.info("BMS: HVIL monitor open")
+        elif closed and not self.hvil:
+            self.hvil = 1
+            self.epo_due = self.mainc_due = None
+            if not self.epo:
+                self.mainc_stat = 11
+            log.info("BMS: HVIL monitor closed, contactors %s",
+                     "closed" if self.contactors_closed else "open (EPO is set)")
+        if self.epo_due is not None and t >= self.epo_due - 1e-6 and not self.epo:
             self.epo = 1
             log.info("BMS: EPO asserted (session close-out)")
-        if (self.mainc_due is not None and t >= self.mainc_due
+        if (self.mainc_due is not None and t >= self.mainc_due - 1e-6
                 and self.contactors_closed):
             self.mainc_stat = 14
             log.info("BMS: contactors opening (0x440 state 14)")
@@ -336,10 +267,11 @@ class BMS(Model):
                 self.alarm = 3
             elif self.fault_kind == "epo":
                 self.epo = 1
+                self.mainc_due = t + MAINC_AFTER_OWN_EPO_S
             elif self.fault_kind == "contactor":
                 self.mainc_stat = 14
             elif self.fault_kind == "hvil":
-                self.hvil = 0
+                self.hvil_fault = True
             log.warning("BMS: INJECTED FAULT %s at t=%.0fs", self.fault_kind, t)
 
     @property
@@ -361,13 +293,13 @@ class BMS(Model):
 
     def wire_values(self, t):
         """(bcm_soc, bcm_chg_max, bcm_cell_vmax, bcm_ready) as the frames
-        sent at t carry them: the model's values, except in B2a's first
-        frames after the wake and after B2b's reset (spec 12 "9.1")."""
+        sent at t carry them: the model's values, except in the first frames
+        after a wake (B2a) and after a boot (B2b)."""
         pk = self.inputs
         soc = min(100.0, pk.soc_pct)
         chg_max = min(1023.0, self.chg_max)
         vmax = min(3.799, pk.vmax)
-        ready = self.ready
+        ready = 1
         if self.wake_t is None:
             self.wake_t = t
         age = t - self.wake_t
@@ -381,13 +313,13 @@ class BMS(Model):
                 vmax = FILL_VMAX
             if age < WAKE_READY_S:
                 ready = 0
-        if self.reset_t is not None and t >= self.reset_t:
-            if self.ready_back_t is None or t < self.ready_back_t:
-                chg_max = FILL_CHG_MAX
+        if self.booted:
+            if age < BOOT_READY_S - 1e-6:
+                chg_max, ready = FILL_CHG_MAX, 0
             else:
-                # timed from the first frame after Ready is back, which
-                # carries RESET_RAMP_FROM_A (partstruck: 150.75 A, 12 ms
-                # after Ready)
+                ready = 1
+                # timed from the first frame with Ready back, which carries
+                # RESET_RAMP_FROM_A (partstruck: 150.75 A, 12 ms after Ready)
                 if self.ramp_t0 is None:
                     self.ramp_t0 = t
                 chg_max = min(chg_max, RESET_RAMP_FROM_A + RESET_RAMP_A_PER_S
@@ -399,7 +331,8 @@ class BMS(Model):
         soc, chg_max, vmax, ready = self.wire_values(self.t)
         out = {}
         out[0x410] = P.encode(P.EPRI, 0x410, {
-            "bcm_ready": ready, "bcm_epo": self.epo, "bcm_on_plug": 1,
+            "bcm_ready": ready, "bcm_epo": self.epo,
+            "bcm_on_plug": int(bool(self.inputs.bms_wake)),
             "bcm_hvil_mon": self.hvil, "bcm_alarm": self.alarm,
             "bcm_mainc_stat": min(3, self.mainc_stat),
             "bcm_chgc_stat": 1, "bcm_cpwr_cmd": 1,
@@ -412,7 +345,7 @@ class BMS(Model):
             "bcm_cell_undervolt": 1 if pk.vmin < 2.0 else 0})
         out[0x430] = P.encode(P.EPRI, 0x430, {
             "bcm_chga_ena": 1, "bcm_mod_ena": 1, "bcm_veh_mon": 1,
-            "bcm_chga_mon": 1,
+            "bcm_chga_mon": int(bool(self.inputs.bms_wake)),
             "bcm_cell_vmax": vmax,
             "bcm_cell_vmin": min(3.799, pk.vmin),
             "bcm_cell_tmax": pk.temp_c, "bcm_cell_tmin": pk.temp_c - 2,
