@@ -9,7 +9,11 @@
 # Those, vtrux/debug_logs and the board all come from main's
 # idf_component.yml; a managed dependency of main is one of its requirements
 # without being listed below.
-set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_diag_table.c" "gi_sched.c" "gi_wican.c" "gi_err_isr.c")
+#
+# The decision logic is gen_inhibit_core.c and its layers: gi_signals.c,
+# gi_intercept.c and gi_inhibit.c (gen_inhibit_core.h, "THE FILES").
+set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_signals.c" "gi_intercept.c" "gi_inhibit.c"
+         "gi_diag_table.c" "gi_sched.c" "gi_wican.c" "gi_err_isr.c")
 
 # ERROR-TIMING MEASUREMENT BUILD (spec 7 trip 6's W; user, 2026-12-10, Q58).
 #
@@ -129,9 +133,9 @@ endif()
 #
 # POST /gen_inhibit_force?on=1|0 (gi_wican.c), applied by the worker through
 # the mode change's slot; while on, shift_lever_pos 4 does not latch the 6.1
-# release (gen_inhibit_core.c); the page carries force_inhibit. Off at boot
+# release (gi_inhibit.c); the page carries force_inhibit. Off at boot
 # and at every key-on. Armed by hand: the variant sets no auto-arm. Every
-# other build defines GI_FORCE_INHIBIT 0 (gen_inhibit_core.h), and its code
+# other build defines GI_FORCE_INHIBIT 0 (gi_types.h), and its code
 # is compiled out there, so the prod image's code hash does not change.
 if(GI_FORCE_INHIBIT)
     target_compile_definitions(${COMPONENT_LIB} PRIVATE GI_FORCE_INHIBIT=1)
