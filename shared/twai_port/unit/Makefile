@@ -2,8 +2,9 @@
 # built three times (with none of the switches, with the T19 measurement
 # switch, which adds only R20's mark there, and with the forced fallback's
 # switch, for its mark), and with the S3 register file
-# built four times (with the T19 measurement switch, with the testers'
-# host-only switch, with the forced fallback's switch, and with none),
+# built five times (with the T19 measurement switch, with the testers'
+# host-only switch, with the forced fallback's switch, with none, and as an
+# image with two cores, for T22's core check; the others have one core),
 # compiled on the host against the scripted stub. See README.md.
 #
 #   make -C shared/twai_port/unit run
@@ -19,7 +20,8 @@ COMMON := stub.c stub.h ../twai_port.c ../twai_port_ll.h ../include/twai_port.h 
           ../../can_port/include/can_port.h $(wildcard mock/*.h mock/*/*.h)
 BINS := $(OUT)/test_twai_port $(OUT)/test_twai_port_c3_probe $(OUT)/test_twai_port_c3_force \
         $(OUT)/test_twai_port_s3 $(OUT)/test_twai_port_s3_probe \
-        $(OUT)/test_twai_port_s3_host $(OUT)/test_twai_port_s3_force
+        $(OUT)/test_twai_port_s3_host $(OUT)/test_twai_port_s3_force \
+        $(OUT)/test_twai_port_s3_2core
 
 all: $(BINS)
 
@@ -56,6 +58,11 @@ $(OUT)/test_twai_port_s3_force: test_twai_port_s3.c ../twai_port_ll_esp32s3.c $(
 	mkdir -p $(OUT)
 	$(CC) $(CFLAGS) -DTWAI_PORT_S3_PROBE=0 -DTWAI_PORT_FORCE_FALLBACK=1 -o $@ test_twai_port_s3.c stub.c
 
+# An image with two cores (T22).
+$(OUT)/test_twai_port_s3_2core: test_twai_port_s3.c ../twai_port_ll_esp32s3.c $(COMMON)
+	mkdir -p $(OUT)
+	$(CC) $(CFLAGS) -DTWAI_PORT_S3_PROBE=0 -DportNUM_PROCESSORS=2 -o $@ test_twai_port_s3.c stub.c
+
 asan: CFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer
 asan: clean all
 
@@ -67,6 +74,7 @@ run: all
 	$(OUT)/test_twai_port_s3_probe
 	$(OUT)/test_twai_port_s3_host
 	$(OUT)/test_twai_port_s3_force
+	$(OUT)/test_twai_port_s3_2core
 
 clean:
 	rm -f $(BINS)

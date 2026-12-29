@@ -142,6 +142,13 @@ TickType_t xTaskGetTickCount(void)
     return stub.tick;
 }
 
+BaseType_t xTaskGetCoreID(void *task)
+{
+    (void)task;
+    stub.task_core_reads++;
+    return stub.task_core;
+}
+
 esp_err_t board_twai_pins(int port, board_twai_pins_t *out)
 {
     call("pins");

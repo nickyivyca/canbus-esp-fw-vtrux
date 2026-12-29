@@ -4,14 +4,17 @@
  * The S3 file is supported in every build since T19's measurement passed:
  * the kept-driver switch (T14, T15, T17, T18, with T16's place and no
  * wait), T8's buffer state and abort, and T12's restart stop with the other
- * core stalled first and its abort inline. Built four times (Makefile):
+ * core stalled first and its abort inline. T22's core check is here too,
+ * since only this chip has two cores. Built five times (Makefile):
  *   - with neither switch, a release build;
  *   - with TWAI_PORT_S3_PROBE=1, the T19 measurement build, which adds the
  *     stall record and its R20 mark;
  *   - with TWAI_PORT_HOST_SWITCH=1 only, the testers' host build on the
  *     fake, which adds its R20 mark;
  *   - with TWAI_PORT_FORCE_FALLBACK=1, the forced fallback's measurement
- *     build, which adds the armed switches and its R20 mark.
+ *     build, which adds the armed switches and its R20 mark;
+ *   - with portNUM_PROCESSORS=2, an image with two cores, which has T22's
+ *     check. The other four are images with one core, which have none.
  * Self-checks for the implementor, not verification.
  */
 #include "../twai_port.c"
@@ -1408,6 +1411,238 @@ static void case_force_mark(void)
 }
 #endif
 
+/* ------------------------------------------------ T22, the CAN core -- */
+
+static int s_t22_hooks;
+
+HELPER void t22_install_hook(void *ctx, twai_port_filter_t *f)
+{
+    (void)ctx;
+    (void)f;
+    s_t22_hooks++;
+}
+
+HELPER void t22_pre_teardown(void *ctx)
+{
+    (void)ctx;
+    s_t22_hooks++;
+}
+
+/* Set up with `core` named, abort chosen for a failed install, and both
+ * hooks. The stub's task is pinned to core 0 until the case says otherwise. */
+HELPER void t22_setup(int core, bool kept)
+{
+    twai_port_config_t c;
+    twai_port_config_defaults(&c);
+    CHECK(c.install_core == TWAI_PORT_CORE_ANY);
+    c.install_core = core;
+    c.kept_driver_switch = kept;
+    c.install_hook = t22_install_hook;
+    c.pre_teardown = t22_pre_teardown;
+    CHECK(twai_port_setup(&c) == ESP_OK);   /* the setup: not checked */
+    CHECK(stub.task_core_reads == 0);
+}
+
+/* The same, then installed from the core named; the logs cleared. */
+HELPER void t22_up(int core, bool kept)
+{
+    t22_setup(core, kept);
+    stub.task_core = core;
+    CHECK(twai_port_install() == ESP_OK);
+    clear_log();
+    s_t22_hooks = 0;
+}
+
+#if portNUM_PROCESSORS > 1
+
+/* Every record a refusal must leave as it was. */
+typedef struct {
+    can_port_mode_t mode;
+    twai_timing_config_t timing;
+    twai_port_filter_t filter;
+    twai_port_step_t step;
+    twai_port_switch_report_t sw;
+    can_port_status_t count;
+    bool installed, tx_block;
+    uint32_t gen;
+} t22_records_t;
+
+static t22_records_t t22_records(void)
+{
+    t22_records_t r;
+    memset(&r, 0, sizeof(r));
+    r.mode = s_mode;
+    r.timing = s_timing;
+    r.filter = s_filter;
+    r.step = s_last_step;
+    memcpy(&r.sw, &s_switch, sizeof(r.sw));
+    memcpy(&r.count, &s_count, sizeof(r.count));
+    r.installed = s_installed;
+    r.tx_block = s_tx_block;
+    r.gen = s_gen;
+    return r;
+}
+
+/* `call` is refused: its own error, no hook, no driver or board call, no
+ * abort, no register touched, and every record as it was. */
+#define CHECK_REFUSED(call) do { \
+    clear_log(); \
+    s_t22_hooks = 0; \
+    const t22_records_t before = t22_records(); \
+    const twai_dev_t dev = stub_twai_dev; \
+    CHECK((call) == TWAI_PORT_ERR_WRONG_CORE); \
+    const t22_records_t after = t22_records(); \
+    CHECK_CALLS(""); \
+    CHECK(s_t22_hooks == 0); \
+    CHECK(memcmp(&before, &after, sizeof(before)) == 0); \
+    CHECK(memcmp(&dev, &stub_twai_dev, sizeof(dev)) == 0); \
+} while (0)
+
+/* The callers that are refused on a port that names core 1: pinned to the
+ * other core, and not pinned at all. */
+static const int s_t22_wrong[] = { 0, tskNO_AFFINITY };
+#define T22_WRONG   (sizeof(s_t22_wrong) / sizeof(s_t22_wrong[0]))
+
+static void case_t22_install(void)
+{
+    t22_setup(1, false);
+    s_last_step = TWAI_PORT_STEP_START;     /* an earlier failure's record */
+    for (unsigned i = 0; i < T22_WRONG; i++)
+    {
+        stub.task_core = s_t22_wrong[i];
+        CHECK_REFUSED(twai_port_install());
+        CHECK_REFUSED(twai_port_ops.up(NULL));
+    }
+    stub.task_core = 1;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK_CALLS("pins install start alerts standby_off");
+    CHECK(s_t22_hooks == 1);
+
+    /* Already up: it installs nothing, so it is not checked. */
+    clear_log();
+    stub.task_core = 0;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK_CALLS("");
+}
+
+/* T4's mode change and new settings, while the driver is up. */
+static void case_t22_reinstalls(void)
+{
+    t22_up(1, false);
+    twai_timing_config_t t = s_timing;
+    t.brp += 2;
+    twai_port_filter_t f = s_filter;
+    f.acceptance_code = 0x51;
+    for (unsigned i = 0; i < T22_WRONG; i++)
+    {
+        stub.task_core = s_t22_wrong[i];
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY));
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_NO_ACK_SELF_TEST));
+        CHECK_REFUSED(twai_port_configure(&t, s_mode, &s_filter));
+        CHECK_REFUSED(twai_port_configure(&s_timing, CAN_PORT_MODE_LISTEN_ONLY, &s_filter));
+        CHECK_REFUSED(twai_port_configure(&s_timing, s_mode, &f));
+
+        /* Calls that change nothing (T4), and bad arguments. */
+        CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+        CHECK(twai_port_configure(&s_timing, s_mode, &s_filter) == ESP_OK);
+        CHECK(twai_port_set_mode((can_port_mode_t)7) == ESP_ERR_INVALID_ARG);
+        CHECK_CALLS("");
+    }
+    stub.task_core = 1;
+    clear_log();
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(stub_count("uninstall") == 1 && stub_count("install") == 1);
+    CHECK(twai_port_configure(&t, s_mode, &f) == ESP_OK);
+    CHECK(stub_count("uninstall") == 2 && stub_count("install") == 2);
+    CHECK(s_timing.brp == t.brp && s_filter.acceptance_code == 0x51);
+}
+
+/* The kept-driver switch, both ways: refused before its first status read,
+ * so also in place of the refusal in bus-off, and with no report. */
+static void case_t22_kept_switch(void)
+{
+    t22_up(1, true);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(last().seq == 1);
+    for (unsigned i = 0; i < T22_WRONG; i++)
+    {
+        stub.task_core = s_t22_wrong[i];
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_NORMAL));
+    }
+    stub.task_core = 1;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NORMAL) == ESP_OK);
+    CHECK(last().seq == 2);
+    const twai_status_info_t off[] = { st(TWAI_STATE_BUS_OFF, 0) };
+    stub_status(1, off);
+    for (unsigned i = 0; i < T22_WRONG; i++)
+    {
+        stub.task_core = s_t22_wrong[i];
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY));
+        CHECK_REFUSED(twai_port_set_mode(CAN_PORT_MODE_NO_ACK_SELF_TEST));
+    }
+    CHECK(last().seq == 2 && !last().refused_bus_off);
+}
+
+/* A teardown on its own, and a change while the driver is down, from any
+ * task; the next install is checked, and takes the settings recorded. */
+static void case_t22_not_checked(void)
+{
+    t22_up(1, false);
+    stub.task_core = 0;
+    stub.task_core_reads = 0;
+    CHECK(twai_port_teardown() == ESP_OK);
+    CHECK(!twai_port_is_installed() && s_t22_hooks == 1);
+    clear_log();
+    stub.task_core = tskNO_AFFINITY;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    twai_port_filter_t f = s_filter;
+    f.acceptance_code = 0x51;
+    CHECK(twai_port_configure(&s_timing, CAN_PORT_MODE_LISTEN_ONLY, &f) == ESP_OK);
+    CHECK_CALLS("");
+    CHECK(stub.task_core_reads == 0);
+    CHECK_REFUSED(twai_port_install());
+    stub.task_core = 1;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK(stub.g.mode == TWAI_MODE_LISTEN_ONLY && stub.f.acceptance_code == 0x51);
+}
+
+/* No core named: no check, so a task with no affinity installs. */
+static void case_t22_no_core_named(void)
+{
+    t22_setup(TWAI_PORT_CORE_ANY, true);
+    stub.task_core = tskNO_AFFINITY;
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NO_ACK_SELF_TEST) == ESP_OK);
+    CHECK(stub.task_core_reads == 0);
+}
+
+/* Core 0 named: it is a core like the other, not "none". */
+static void case_t22_core_0(void)
+{
+    t22_setup(0, false);
+    stub.task_core = 1;
+    CHECK_REFUSED(twai_port_install());
+    stub.task_core = 0;
+    CHECK(twai_port_install() == ESP_OK);
+}
+
+#else
+
+/* An image with one core: no check, whatever core is named. */
+static void case_t22_one_core(void)
+{
+    t22_up(1, true);
+    stub.task_core = 0;
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_LISTEN_ONLY) == ESP_OK);
+    CHECK(twai_port_set_mode(CAN_PORT_MODE_NO_ACK_SELF_TEST) == ESP_OK);
+    CHECK(twai_port_teardown() == ESP_OK);
+    CHECK(twai_port_install() == ESP_OK);
+    CHECK(stub.task_core_reads == 0);
+}
+
+#endif
+
 int main(void)
 {
     static const struct { const char *name; void (*fn)(void); } cases[] = {
@@ -1453,6 +1688,16 @@ int main(void)
         { "force_armings", case_force_armings },
         { "force_mark", case_force_mark },
 #endif
+#if portNUM_PROCESSORS > 1
+        { "t22_install", case_t22_install },
+        { "t22_reinstalls", case_t22_reinstalls },
+        { "t22_kept_switch", case_t22_kept_switch },
+        { "t22_not_checked", case_t22_not_checked },
+        { "t22_no_core_named", case_t22_no_core_named },
+        { "t22_core_0", case_t22_core_0 },
+#else
+        { "t22_one_core", case_t22_one_core },
+#endif
     };
     for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++)
     {
@@ -1464,6 +1709,7 @@ int main(void)
            s_checks, s_fail, (unsigned)(sizeof(cases) / sizeof(cases[0])),
            TWAI_PORT_S3_PROBE ? ", measurement build"
            : TWAI_PORT_HOST_SWITCH ? ", host switch"
-           : TWAI_PORT_FORCE_FALLBACK ? ", forced fallback" : "");
+           : TWAI_PORT_FORCE_FALLBACK ? ", forced fallback"
+           : portNUM_PROCESSORS > 1 ? ", two cores" : "");
     return s_fail ? 1 : 0;
 }

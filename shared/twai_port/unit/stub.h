@@ -78,6 +78,11 @@ typedef struct {
     int64_t timer_extra_us;
     int timer_reads;
 
+    /* T22: the core the calling task is pinned to (or tskNO_AFFINITY), and
+     * how many times the port asked. */
+    int task_core;
+    int task_core_reads;
+
     /*
      * A case's own hooks, each NULL unless the case sets it, as
      * stub_twai_dev's on_enter_reset and on_abort are. The stub keeps no
