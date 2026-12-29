@@ -102,3 +102,81 @@ alone.
 **Bench state after:** the WiCAN on the `jammer` row, unpowered, supply
 output off, read back by the run's end hook; recorded in
 `$REVERSE_IT_DIR/firmware/bench-holder.md`.
+
+## The WiCAN Pro: the builds of tag `2026.12.13.4`
+
+Made by `../../test_image_tools/archive.py build` (shared tooling dev
+builds, ESP-IDF v5.4.2, SPEC W6) in a worktree detached at tag
+`2026.12.13.4` (`3495bac4`), on madhouse-debian, 2026-12-14 03:36-03:37
+UTC, version `2026.12.13.4`, by the charge-interposer tester. Clean before
+and after, no tracked change. In each row `check_image.py` PASS at archive
+time. They are in the image's manifest, by row (app SHA-256 prefix):
+
+| Variant | Row | Project name | ELF SHA-256 | Code hash | Pinnable |
+|---|---|---|---|---|---|
+| `pro_jammer` | `2a85d691d1e417ab` | `wican_pro_jam_NOT_FOR_VEHICLE` | `ed81a9c2f43889897cd653a703e7b75aaa56a1093676c7f92461607b6c3a0ad0` | `dc5c04cead32eaaaf1e1b126fc4e5a85acae973c2e4422b2bf4ddd69b27dc170` | yes (SPEC W7) |
+| `pro_stop_a_only` | `c6a905c5dc96729a` | `wican_pro_jam_a_NOT_FOR_VEHICLE` | `9f8917db8788a99a88dded08ca8d70745e1b89f54e0930f153aad444a1ffa340` | `5586f933c115249c945b94d32289bdee334a7ae6ae67ae33c4ca2cfdc00f831a` | never (test variant) |
+| `pro_stop_b_only` | `278e81f873b79e9c` | `wican_pro_jam_b_NOT_FOR_VEHICLE` | `090b528f5aacd4e4192b9bba487bbe640b947b0ff0248903a1b209249fa51d34` | `57389f61c73002a98ef493529b9287b4bf68dbafcfebb149faba96092a71ac5c` | never (test variant) |
+
+## On the bench, 2026-12-28 19:06-19:14 PST: W13's checks on the WiCAN Pro (run `bench_prow13b_dd457fe3`)
+
+**Harness.** `bench/wican_jammer_bench.py` at tag `2026.12.13.4`, from its
+read-only checkout, run as the eight checks of group `w-jammer` of the
+charge-interposer bench suite, harness commit `dd457fe3` on
+`charge-interposer/tester/pro-w13` (dirty False), which pins `shared/bench`,
+`shared/wican_test_images`, `shared/test_image_tools` and
+`shared/x2_test_images` at that tag. The gen-inhibit tester approved the
+script's Pro form on 2026-12-11 (SPEC W4). The chain runner held the bench
+lock for the whole run. Each check is a `CaseOn(12 V, 0.2 A)` check, and the
+supply output was off between checks. `record.json` `729db5a3...bf3c3832`,
+`index.txt` `43d3dab7...f344d35e`. Subset run (`--check 'w-jammer/*'`):
+evidence for these eight checks alone.
+
+**Method:** as in the OBD's run above, with the Pro's own USB path (its
+CH342F bridge, interface 0). In all eight checks:
+- the X2 was confirmed in its ROM download mode at the start and the end;
+- the Kvaser witness was alive at the end, with no controller-state change,
+  and counted the closing pulse exactly once. The smallest stamp margin was
+  33.3 times;
+- `flash_row.py` returned 0;
+- at the end the output was off and read back off, the Pro was absent from
+  USB, and the X2 was reset to its own image.
+
+**Before the run:** ModemManager had made the run of 2026-12-13
+(`bench_prow13_a5df8f97`, VOID 8, not a result) fail, because it opened the
+Pro's ports after each power-up. With the host's new udev rule, both ports
+carried `ID_MM_DEVICE_IGNORE=1`, read with the Pro powered and before any
+tool opened them, and ModemManager logged no line on them.
+
+**The board's bootloader** (`shared/boards` B11, after each power-up and
+before the load): the first check found SHA-256 `27e2ba3c...cfdc880` at 0x0,
+not the board's, wrote `wican_pro`'s `e8dff6f7...03713bb` and read it back
+the same. The other seven found the board's bootloader and wrote nothing.
+
+**Identity** (SPEC W8). In every check the banner's `elf=` was the row's
+whole ELF SHA-256, with the variant's project name, `version=2026.12.13.4`,
+`idf=v5.4.2`, `board=wican_pro/WiCAN Pro`, `twai=never_started` and
+`transceiver=normal`.
+
+| Check | Row | Requirement | Result | Its can-fail |
+|---|---|---|---|---|
+| `jam-stop` | `pro_stop_a_only` | W12 stop (a) alone, as in the OBD's table | PASS: last error frame 1.1 ms before the deadline, none after; DONE `end=stopped stop_by=deadline_timer pulses=600 elapsed_us=3000613 over_deadline_us=613`; ACK 39.2 ms after the send | the same judges, a deadline 2 s early: FAIL, 300 error frames after its deadline + 0.5 s |
+| `jam-stop` | `pro_stop_b_only` | W12 stop (b) alone | PASS: last error frame 6.1 ms before the deadline, none after; DONE `end=deadline_layer_b stop_by=none pulses=599 elapsed_us=2996325 over_deadline_us=-3675` | a deadline 2 s early: FAIL, 299 error frames after |
+| `jam-cap` | `pro_jammer` | W12 the 30 s cap | PASS: `JAMMER CAPPED ms 60000 -> 30000`, ACK `ms=30000`; last error frame 5.5 ms before the 30 s deadline, none after; DONE `end=deadline_layer_b stop_by=none pulses=5998 elapsed_us=29996728` | a deadline 2 s early: FAIL, 299 error frames after |
+| `jam-boot-silence` | `pro_jammer` | W12 boots silent | PASS: error frames per window `[0, 0, 0]`, 0 data frames. The power-on boot shown by the ID reply (uptime 2.569 s at 3.864 s after the window opened), the two esptool resets by their banners (uptime 0.303 s at 1.093 s and 1.232 s) | the third window's end moved past the closing pulse: FAIL, `[0, 0, 1]` |
+
+**Recorded, not judged:** in both `jam-cap` runs the witness counted 5,998
+error frames, the closing pulse included, for 5,998 pulses in the DONE line
+and the closing pulse, so one fewer than sent. In the four `jam-stop` runs
+the counts match.
+
+**Not tested here:** W12's co-processor reset line (GPIO41) and transceiver
+standby line are not measured: the banner's `transceiver=normal` is the
+image's own report. W10 and W14: as for the OBD above.
+
+**Result:** all four of SPEC W13's checks PASS on the WiCAN Pro, and each
+can-fail FAILs on its broken condition. The `pro_jammer` row
+`2a85d691d1e417ab` (code hash
+`dc5c04cead32eaaaf1e1b126fc4e5a85acae973c2e4422b2bf4ddd69b27dc170`) passes
+the 30 s cap and boot silence. `pro_stop_a_only` `c6a905c5dc96729a` and
+`pro_stop_b_only` `278e81f873b79e9c` each pass the check of its stop alone.
