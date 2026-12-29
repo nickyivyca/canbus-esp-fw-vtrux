@@ -223,9 +223,11 @@ for E8, whose limit is a proposal. They are in reverse-it's
   5 Nm more fails it. **It is not independent:** this push made the floor above
   3100 rpm.
 - **The other seven pushes over 2600 rpm,** with the shift at 0, are no part of the
-  verdict. The model's largest error was between -470 and +918 rpm. Four of them ended
-  127 to 425 rpm under the truck, which is the unsafe side for a torque cap. So a cap
-  must not be taken from the model at a shift of 0.
+  verdict. The model's largest error was between -470 and +918 rpm. Its highest speed
+  was 50 to 425 rpm under the truck's in five of them, which is the unsafe side for a
+  torque cap. So a cap must not be taken from the model at a shift of 0. With
+  `ecm_shift_nm` at +24 Nm the model goes 578 to 3436 rpm over the truck in all eight
+  (`worst_case_pushes.txt`, beside the fits; not a committed check).
 - **Not checked:** starts, stalls, and how the torque follows a change of the
   throttle. Their figures come from average traces of the same logs. A start of the
   model has the truck's median speed within about 120 rpm from 0.6 s on.
