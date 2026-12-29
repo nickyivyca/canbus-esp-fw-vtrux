@@ -1008,6 +1008,12 @@ would have latched trip 5. At 1.0 s the worst case is ~0.57 s.
   Without it the reason depended on which of the two frames happened to
   arrive last: the two identical end-of-drive events in
   `replay-rekey-long` reported one each.
+- **The first trip's reason stays:** added 2026-12-28 (user, Q148). The first
+  reason is the cause. The code at 53a40d85 lets the last one stand: a failed
+  transmit is taken without a test that the inhibit is live, so one that is
+  reported after another trip replaces its reason. The other trips are tested
+  only while live. Found by reading the code (implementor and reviewer); not
+  seen in a log. **Status:** validated.
 - **Trip 7:** review C1. The previous implementation counted "accepted into
   the driver's queue" as success. Amended 2026-09-27 (user), with the
   section 5.2 transmit scheduler. A frame that went out late is a skip:

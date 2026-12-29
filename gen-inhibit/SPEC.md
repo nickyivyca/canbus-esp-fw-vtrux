@@ -1164,6 +1164,10 @@ Every trip names itself in the JSON and on the wire (section 10), and the
 state must preserve the distinction between "the truck went away" and "we
 broke it" (below).
 
+**The first trip's reason stays until its latch is cleared** (*added
+2026-12-28, user, Q148*). A later trip must not replace it. The later one is
+still counted and still raises its event.
+
 **The evidence rule for trips 3 and 5.** A single
 signal going stale counts as trip 3 or 5 **only if a `0x051` has been
 received after that signal's freshness window expired** -- i.e. the bus was
@@ -2339,6 +2343,7 @@ Each row keeps its ruling's date in the row, as the test list's own record.
 | BMS wake reading does not release; `0x411` before contactor close ignored; never live before close; `replay-rekey-long` does not latch | host + bench | 6.2, A1 |
 | every section 7 trip, including the stale-signal trip for each signal, the short-DLC trip and the end-of-drive ordering (key reads 0 before the stale trip) | host (all) + bench (all a bench can produce) | 7, B3, C2b |
 | gate refuses with the SoC-valid marker set but `0x440` currently reading open (e.g. 13/14 during a key-off with the BMS awake) | host + bench | 6.2, 7 cond. 2 |
+| **the first trip's reason** (7; added 2026-12-28, user, Q148): with an inhibit frame in the transmit buffer, a VCM fault trips; the controller then reports that frame as failed, or the driver refuses it. The page and the diag frames keep the VCM fault as the reason, `tx_fail` goes up by 1 and the event is raised. After a key-on or a re-arm, the next trip shows its own reason | host | 7 |
 | evidence rule: a whole-bus stop reports trip 2 "bus lost" -- never trip 3 or 5 -- including with `0x617`'s last frame 250 ms before `0x051`'s; a single signal stopping on a live bus trips 3/5 within one `0x051` gap of its expiry | host (+ replay trailing silences) | 7 |
 | whole-bus dropout: ~0.45 s rides through with no abort whatever `0x617`'s and `0x5A0`'s phases; ~0.6 s latches and reports trip 2, not a stale `0x617` or `0x5A0` (`0x5A0`: added 2026-12-15, user, Q98) | host | 7 (`0x617` and `0x5A0` windows) |
 | **a bus with no other node** (added 2026-10-20, user): with the inhibit live, every other node stops transmitting and acknowledging, and the witness stays in listen-only mode. Required: the witness sees the device's frame repeat unacknowledged (otherwise the run is void); the device sends no `0x051` after its answer to the last VCM command; it latches within 0.7 s of that command (`0x051`'s 0.5 s window plus up to one 200 ms receive timeout; corrected 2026-10-20, user); when the nodes return without a key-on it stays latched and its diag pages resume; a key-on then clears the latch (7.1). Recorded, not judged: which trip latched (2 or 6) and when; the device's TEC, REC and driver state throughout; whether it reached bus-off. Part of the before-port suite on `e3d9437`, then of every full bench run, including each build during the port (user, 2026-10-20) | bench | 5, 7 trips 2 and 6, 7.1 |
@@ -2399,6 +2404,10 @@ This is the one place the spec talks about implementation status, and it does
 so in one direction only: these requirements are **known to be missing**. When
 one is implemented, delete its entry -- do not replace it with a note saying it
 is done.
+
+**The first trip's reason** (7; *added 2026-12-28, user, Q148*). Today a
+failed transmit that is reported after a trip replaces that trip's reason.
+The change comes after the split of the firmware into layers.
 
 **Known to differ from spec 7, trip 6's count** (*added 2026-10-21, user;
 tracker B6; cut 2026-12-11, user, Q71*). Trip 6 counts the controller's
