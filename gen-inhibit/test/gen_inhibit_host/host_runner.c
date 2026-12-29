@@ -94,6 +94,7 @@
  * Deterministic: no host clock, no addresses, no float.
  */
 #include "gen_inhibit_core.h"
+#include "core_state.h"     /* SIG(), IC(), INH(): a core before or after the layer split */
 /*
  * Spec 12.3 item 2 (stage (b) batch 2): no diag misfit reported by the packer,
  * on any trace. The core discards diag_pack_message()'s report (spec 10), so
@@ -360,28 +361,28 @@ static void state_line(const gi_state_t *st, int64_t now)
 
     if (g_last_valid
         && g_last.mode == st->mode
-        && g_last.inhibit_live == st->inhibit_live
-        && g_last.arm_block == st->arm_block
-        && g_last.abort_reason == st->abort_reason
-        && g_last.abort_latched == st->abort_latched
-        && g_last.disabled == st->disabled
-        && g_last.disable_code == st->disable_code
-        && g_last.shutdown_suppressed == st->shutdown_suppressed
-        && g_last.fb_ever == st->fb_ever
-        && g_last.soc_valid == st->soc_valid
-        && g_last.soc_since_valid == st->soc_since_valid
+        && INH(&g_last).inhibit_live == INH(st).inhibit_live
+        && INH(&g_last).arm_block == INH(st).arm_block
+        && INH(&g_last).abort_reason == INH(st).abort_reason
+        && INH(&g_last).abort_latched == INH(st).abort_latched
+        && INH(&g_last).disabled == INH(st).disabled
+        && INH(&g_last).disable_code == INH(st).disable_code
+        && INH(&g_last).shutdown_suppressed == INH(st).shutdown_suppressed
+        && INH(&g_last).fb_ever == INH(st).fb_ever
+        && INH(&g_last).soc_valid == INH(st).soc_valid
+        && INH(&g_last).soc_since_valid == INH(st).soc_since_valid
         && g_last_key == key)
     {
         return;
     }
     printf("%lld STATE mode=%d live=%d block=%s abort=%s latched=%d disabled=%d"
            " dcode=%s susp=%d fb_ever=%d key=%d socv=%d socsince=%d\n",
-           (long long)now, (int)st->mode, st->inhibit_live ? 1 : 0,
-           gi_block_name(st->arm_block), gi_abort_name(st->abort_reason),
-           st->abort_latched ? 1 : 0,
-           st->disabled ? 1 : 0, gi_disable_name(st->disable_code),
-           st->shutdown_suppressed ? 1 : 0, st->fb_ever ? 1 : 0, key,
-           st->soc_valid ? 1 : 0, st->soc_since_valid ? 1 : 0);
+           (long long)now, (int)st->mode, INH(st).inhibit_live ? 1 : 0,
+           gi_block_name(INH(st).arm_block), gi_abort_name(INH(st).abort_reason),
+           INH(st).abort_latched ? 1 : 0,
+           INH(st).disabled ? 1 : 0, gi_disable_name(INH(st).disable_code),
+           INH(st).shutdown_suppressed ? 1 : 0, INH(st).fb_ever ? 1 : 0, key,
+           INH(st).soc_valid ? 1 : 0, INH(st).soc_since_valid ? 1 : 0);
     g_last = *st;
     g_last_key = key;
     g_last_valid = 1;
@@ -1024,16 +1025,16 @@ int main(void)
            " ctr_ok=%u ctr_bad=%u rx_gap_n=%u resp_n=%u disabled=%d"
            " dcode=%s block=%s abort=%s latched=%d soc=%u shift=%u key=%d"
            " socv=%d mainc=%u would_tx=%u emit_refused=%u\n",
-           (long long)now, (int)st.mode, st.inhibit_live ? 1 : 0,
-           st.tx_ok, st.tx_fail, st.other_frames,
-           st.ctr_steps_ok, st.ctr_steps_bad,
-           st.rx_gap.count, st.response.count, st.disabled ? 1 : 0,
-           gi_disable_name(st.disable_code), gi_block_name(st.arm_block),
-           gi_abort_name(st.abort_reason), st.abort_latched ? 1 : 0,
-           st.soc_raw, (unsigned)st.last_shift_pos,
+           (long long)now, (int)st.mode, INH(&st).inhibit_live ? 1 : 0,
+           IC(&st).tx_ok, IC(&st).tx_fail, st.other_frames,
+           IC(&st).ctr_steps_ok, IC(&st).ctr_steps_bad,
+           IC(&st).rx_gap.count, IC(&st).response.count, INH(&st).disabled ? 1 : 0,
+           gi_disable_name(INH(&st).disable_code), gi_block_name(INH(&st).arm_block),
+           gi_abort_name(INH(&st).abort_reason), INH(&st).abort_latched ? 1 : 0,
+           INH(&st).soc_raw, (unsigned)INH(&st).last_shift_pos,
            gi_key_on(&st, now) ? 1 : 0,
-           st.soc_valid ? 1 : 0, (unsigned)st.mainc_stat,
-           st.would_tx, st.emit_refused);
+           INH(&st).soc_valid ? 1 : 0, (unsigned)SIG(&st).mainc_stat,
+           IC(&st).would_tx, IC(&st).emit_refused);
 
     if (g_load)
     {

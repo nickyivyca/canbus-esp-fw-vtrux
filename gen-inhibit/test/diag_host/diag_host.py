@@ -89,6 +89,22 @@ def args(wrap=False, diag=None, table_c=TABLE_C):
     return out
 
 
+def core_args(coredir=MAIN):
+    """The core in coredir (a firmware/main) for a build with ../gen_inhibit_host's
+    core_state.h: its include folder, its source, and -DGI_FLAT_STATE for a core from before
+    the intercept-layer split (0a357cfd, 2026-12-28), whose gi_state_t has no layer
+    structs."""
+    try:
+        with open(os.path.join(coredir, "gen_inhibit_core.h"), encoding="utf-8") as f:
+            header = f.read()
+    except OSError as e:
+        raise DiagHostError("no core in %s (%s)" % (coredir, e))
+    out = ["-I" + coredir, os.path.join(coredir, "gen_inhibit_core.c")]
+    if "} gi_signals_t;" not in header:
+        out.append("-DGI_FLAT_STATE")
+    return out
+
+
 def main(argv):
     if not argv or argv[0] not in ("args", "dir"):
         print(__doc__, file=sys.stderr)

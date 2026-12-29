@@ -373,9 +373,9 @@ CFG_MUTANTS = {
 }
 CORE_MUTANTS = {
     "K1_wake_guard_1s": [("c->soc_wake_guard_us = 1500000;", "c->soc_wake_guard_us = 1000000;")],
-    "K2_keyon_keeps_abort": [("    st->abort_latched = false;\n    st->abort_reason  = GI_ABORT_NONE;\n"
-                              "    st->disabled      = false;",
-                              "    st->abort_reason  = GI_ABORT_NONE;\n    st->disabled      = false;")],
+    "K2_keyon_keeps_abort": [("    st->inh.abort_latched = false;\n    st->inh.abort_reason  = GI_ABORT_NONE;\n"
+                              "    st->inh.disabled      = false;",
+                              "    st->inh.abort_reason  = GI_ABORT_NONE;\n    st->inh.disabled      = false;")],
     "K3_no_m_mode": [("        if (pos == GI_MMODE_VALUE)\n#endif", "        if (pos == GI_MMODE_VALUE + 9)\n#endif")],
 }
 
@@ -396,8 +396,8 @@ def build_runner(coredir, out):
     spec = importlib.util.spec_from_file_location("gi_diag_host", p)
     dh = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(dh)
-    cmd = [os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-I" + coredir, "-o", out,
-           os.path.join(HERE, "host_runner.c"), os.path.join(coredir, "gen_inhibit_core.c")]
+    cmd = [os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-o", out, os.path.join(HERE, "host_runner.c")]
+    cmd += dh.core_args(coredir)
     cmd += dh.args(wrap=True, table_c=os.path.join(coredir, "gi_diag_table.c"))
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:

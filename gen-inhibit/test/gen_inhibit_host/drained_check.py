@@ -217,8 +217,7 @@ def build_control(coredir):
         extra = ["-DGI_CORE_BEFORE_SHARED_DIAG", dh.WRAP_C, os.path.join(d, "diag_pack.c"),
                  "-I" + os.path.join(d, "include"), "-I" + dh.HERE, dh.WRAP_LD]
     cmd = [os.environ.get("CC", "gcc"), "-std=c11", "-O2", "-DGI_NO_RX_WAITING",
-           "-I" + coredir, "-o", out, os.path.join(HERE, "host_runner.c"),
-           os.path.join(coredir, "gen_inhibit_core.c")] + extra
+           "-o", out, os.path.join(HERE, "host_runner.c")] + dh.core_args(coredir) + extra
     r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode != 0:
         sys.stdout.write(r.stderr)

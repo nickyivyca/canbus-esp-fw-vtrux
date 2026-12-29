@@ -134,7 +134,7 @@ def core_copy(name, plant=False):
 
 
 def runner(coredir, out, wrap=True):
-    args = ["-I" + coredir, os.path.join(HOST, "host_runner.c"), os.path.join(coredir, "gen_inhibit_core.c")]
+    args = [os.path.join(HOST, "host_runner.c")] + DH.core_args(coredir)
     if wrap:
         args += DH.args(wrap=True, table_c=os.path.join(coredir, "gi_diag_table.c"))
     else:
