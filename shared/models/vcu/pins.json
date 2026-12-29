@@ -1,235 +1,202 @@
 {
  "captures": {
   "chargeagain3": {
-   "files": [
-    [
-     "unidentified-bus/vtrux_partstruck_chargeagain3.log",
-     "0f9ea6e8f1265051db9a3c00275bb81351ba23deb94338ea0e0f5bbdac011199"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/logs/unidentified-bus/vtrux_partstruck_chargeagain3.log",
+    "sha256": "0f9ea6e8f1265051db9a3c00275bb81351ba23deb94338ea0e0f5bbdac011199"
+   },
    "for": [
     "AC",
     "PG"
    ]
   },
   "chargingafterturning": {
-   "files": [
-    [
-     "chargingafterturningaroundandnotusingextension.log",
-     "438bf76121b2c2f2db522141600723fe07a250235c1925ae30a6d0ad66336b37"
-    ]
-   ],
    "for": [
     "B1",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 59621,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/chargingafterturningaroundandnotusingextension.log"
+    ],
+    "sha256": "d922fc41f5f9379239ecc0cf06922b4f319502cd2a7be6c2a1924d4615ace9d0"
+   }
   },
   "debuglog_M3": {
-   "files": [
-    [
-     "debuglog_M3.log",
-     "3caec2fd55343836e63324b659c2ac61a9be7c63075ede877a03b0dcadeabd81"
-    ]
-   ],
    "for": [
     "B1",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 925271,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/debuglog_M3.log"
+    ],
+    "sha256": "d5f19f57aa670d16c612799c402be4bf7b7597dd4796f6eada9a2bb0dfcf2229"
+   }
   },
   "evap80": {
-   "files": [
-    [
-     "vtruxchargeafterexportchargetest-80pctcv.log",
-     "22190d6c0b98d37912f8d4da9f69942844bfc385bd2ec0ccbeee7ca04adc131d"
-    ]
-   ],
    "for": [
     "B3",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 3060573,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterexportchargetest-80pctcv.log"
+    ],
+    "sha256": "84d278d5b322a69f568d6af5e3e15c45e9f7cf371b3f900c4f0b2b94ac1e2b79"
+   }
   },
   "evaplogattempt2": {
-   "files": [
-    [
-     "vtruxchargeafterevaplogattempt2.log",
-     "53d11fe3939b99c4cb4d180b1828d17da5bb94ba13eba2ff7c74f680662855f2"
-    ]
-   ],
    "for": [
     "B1",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 875520,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterevaplogattempt2.log"
+    ],
+    "sha256": "7ca61411200e094976c2037f1931b8791e827d98a1017bf2bed4b0faf7cf15e6"
+   }
   },
   "extensioncable": {
-   "files": [
-    [
-     "unidentified-bus/vtruxextensioncabletest.log",
-     "f8dbae211d2f1280e48516cdca750976712d61a21fe50451609ce7069f2a11ab"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/logs/unidentified-bus/vtruxextensioncabletest.log",
+    "sha256": "f8dbae211d2f1280e48516cdca750976712d61a21fe50451609ce7069f2a11ab"
+   },
    "for": [
     "PG"
    ]
   },
   "full-charge-then-fail": {
-   "files": [
-    [
-     "full-charge-then-fail.log",
-     "3068b424dd82877c15b83a666eb1e54d53e177dd98ea4f52df6d2902e63cb34d"
-    ]
-   ],
    "for": [
     "B1",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 2434707,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/full-charge-then-fail.log"
+    ],
+    "sha256": "5dd51e74913277750702a607408342c8fa6e09f08cb57c168f250e19a4484f99"
+   }
   },
   "megearevse2": {
-   "files": [
-    [
-     "vtruxchargemegearevse2.log",
-     "890f14fd3ffea8d959171b56327db03adcd2d3e98e82b90cadf277192734f6e1"
-    ]
-   ],
    "for": [
     "B1",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 115268,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargemegearevse2.log"
+    ],
+    "sha256": "510d357f18f4f9a9f7173c6340c4674b3cdba115fd42e7aa3f5a168b4883d194"
+   }
   },
   "partstruck": {
-   "files": [
-    [
-     "big-logs/vtrux_partstruck_charge.log",
-     "30ac4800224278cda0c591c6d2d46ea6db4dc77dbedc65ca0cc59d17d9d97af9"
-    ]
-   ],
    "for": [
     "B1",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 11324054,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_charge.log"
+    ],
+    "sha256": "a2a10bdea42d1c77b10ae7c7f0f88087c556ae623f9bcca55001b43da10f550c"
+   }
   },
   "rainychargedebug3": {
-   "files": [
-    [
-     "rainychargedebug3.log",
-     "bf0eb25931a617e9a7817936c068c997efe6d926996662d77320096fc7c86b7d"
-    ]
-   ],
    "for": [
     "B1",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 598529,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/rainychargedebug3.log"
+    ],
+    "sha256": "c3a3b9ffa3a430cff709565ee6a671afc62b0ef45d9681980854031d0ace06ac"
+   }
   },
   "scottsvalley2-16a": {
-   "files": [
-    [
-     "vtruxchargeafterscottsvalley2-16asetpoint.log",
-     "e0ade7a6b2fec499decaae508d190bc0f77c08c5f23822f6291da5e9e15ae2a0"
-    ]
-   ],
    "for": [
     "B1",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 86242,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterscottsvalley2-16asetpoint.log"
+    ],
+    "sha256": "b120fbae23d536a50898329f1213ea2edb4929ffc9cbaf0608bd70ce5a0b802b"
+   }
   },
   "truk1log": {
-   "files": [
-    [
-     "truk1log_M0_T0.log",
-     "da5c761cfa268b75ae4f07a0b0ebb35348b2d31a641d9194024539465c6bc3c6"
-    ],
-    [
-     "truk1log_M1_T0.log",
-     "37768f56a8aaa3db470525d863e73b0afb827fc998e202b8e60a68a4edefd3c7"
-    ],
-    [
-     "truk1log_M1_T1.log",
-     "af2dc9c84e562e818d3b081acdcb9cd29b50aae39a75a930730042de201db8e5"
-    ],
-    [
-     "truk1log_M1_T2.log",
-     "863557d4cebb6c84e390f526a0680154866851f12a4200f963bebd140c35e5f6"
-    ],
-    [
-     "truk1log_M1_T3.log",
-     "720f46e57feb2a8e6c05241a4e7d74118dd04109ce6f5a7686752a41f10e3de9"
-    ],
-    [
-     "truk1log_M1_T4.log",
-     "1016fe5b203dbf3dc67ffa5725d05c5f26785d3b1f25840b620090a65fad1b6f"
-    ],
-    [
-     "truk1log_M1_T5.log",
-     "3de41590216e843498882de0179ec87334a7f6390bfc007881f9f08c3abe87c7"
-    ],
-    [
-     "truk1log_M1_T6.log",
-     "a2d4208cdc27c2ea55b94bd4e97fbd73011f7b60f8c226456a60ec802bfea139"
-    ],
-    [
-     "truk1log_M1_T7.log",
-     "6ef8bf847f6678330ec2230054a25a26dae98e079a6a976c5a71cbe386618608"
-    ],
-    [
-     "truk1log_M1_T8.log",
-     "aaa66028ba50fc43a2b30c8e285a1e194b330bb9b38710d978acd45bc7013450"
-    ],
-    [
-     "truk1log_M1_T9.log",
-     "a8abecdfa154d354e915546feba57a999561251597318196ccb0212fdc48ca5e"
-    ],
-    [
-     "truk1log_M1_T10.log",
-     "693d67ea64342d96e220490fa4baa1a7ecea1f31daaaa06674a0634484fcda4d"
-    ],
-    [
-     "truk1log_M1_T11.log",
-     "b2a5149b570cec19091a6e67d933e9c05dc19124a9366f6f151da273b97f4b46"
-    ],
-    [
-     "truk1log_M1_T12.log",
-     "1b38b3e6b66597342f15cdbb5e9e8a740cbba91b54744535d49d0d9061e7fe1f"
-    ],
-    [
-     "truk1log_M1_T13.log",
-     "8ad734793ce4a955dcb30b02a54c112fc1f9cf0924db3b62f2c32abb226298fa"
-    ],
-    [
-     "truk1log_M1_T14.log",
-     "209c04b5e8b60a8c2b7508f8058cd3aef187c0dd1001b04b1e2ff587b398799c"
-    ],
-    [
-     "truk1log_M1_T15.log",
-     "2d4adbc62b528db819bab03edc462bda17fcb1d09655aa49b83037b05e6f27de"
-    ],
-    [
-     "truk1log_M1_T16.log",
-     "43d78152d3a034d361b17a6302e0b0683e541725a8f8dfe680e3f177d5d1690f"
-    ],
-    [
-     "truk1log_M1_T17.log",
-     "eeaf5bafa2ac89f831a1559b7a4e0a317944ce402923247a7a1fa5b0b18031f9"
-    ],
-    [
-     "truk1log_M1_T18.log",
-     "981e140d3e4e7fc422f91bf6d5966f4f4cf97fde577b5cfa95f7dc0097d4e1cc"
-    ]
-   ],
    "for": [
     "B3",
     "PG"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 5623978,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/truk1log_M0_T0.log",
+     "canarchive://vtrux/truk1log_M1_T0.log",
+     "canarchive://vtrux/truk1log_M1_T1.log",
+     "canarchive://vtrux/truk1log_M1_T2.log",
+     "canarchive://vtrux/truk1log_M1_T3.log",
+     "canarchive://vtrux/truk1log_M1_T4.log",
+     "canarchive://vtrux/truk1log_M1_T5.log",
+     "canarchive://vtrux/truk1log_M1_T6.log",
+     "canarchive://vtrux/truk1log_M1_T7.log",
+     "canarchive://vtrux/truk1log_M1_T8.log",
+     "canarchive://vtrux/truk1log_M1_T9.log",
+     "canarchive://vtrux/truk1log_M1_T10.log",
+     "canarchive://vtrux/truk1log_M1_T11.log",
+     "canarchive://vtrux/truk1log_M1_T12.log",
+     "canarchive://vtrux/truk1log_M1_T13.log",
+     "canarchive://vtrux/truk1log_M1_T14.log",
+     "canarchive://vtrux/truk1log_M1_T15.log",
+     "canarchive://vtrux/truk1log_M1_T16.log",
+     "canarchive://vtrux/truk1log_M1_T17.log",
+     "canarchive://vtrux/truk1log_M1_T18.log"
+    ],
+    "sha256": "85198c23e656cc831b15f1c11ec1ebac2fa90a048474dfbd60b3632ea36f1c81"
+   }
   },
   "unplugging": {
-   "files": [
-    [
-     "unidentified-bus/vtruxunpluggingchargehandleendofcharge.log",
-     "750c1d4a1040aa5498fe1cc416433cac1b42f595e2fa17c5a72790463d217aff"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/logs/unidentified-bus/vtruxunpluggingchargehandleendofcharge.log",
+    "sha256": "750c1d4a1040aa5498fe1cc416433cac1b42f595e2fa17c5a72790463d217aff"
+   },
    "for": [
     "PG"
    ]
   }
  },
- "reference_sha256": "9f64baf9228d3c44817fdf5a7914813e086503f95215dee55dbd126f00258df9"
+ "reference_sha256": "c7da9dbbb5a5488f12f2ce2b2e40fa3d3e158df98a8fc773a80f3b87547b2cd3"
 }

@@ -16,14 +16,20 @@ It obeys the VCU's command frame, delivers current and reports its state.
 - **Low Power mode.** The charger stays in state 12. It follows the setpoint
   under a cap of 6 A and never reports less than 1.4 A.
 - **What it delivers is less than what it reports** (spec 9, P3a):
-  delivered = (reported - 1.51) / 0.891, and never below 0 A.
+  delivered = (reported - 1.51) / 0.891, and never below 0 A. In the
+  full-charge holds the DC power it reports is more than the real power measured
+  at the EVSE (2026-10-10), so its report is too high there. The line is
+  therefore fitted against the measured pack current plus the truck's loads.
 - **Two dips out of state 12** that do not end a charge: one of 1.2 s, 0.4 s
   after it first charges (`shutdownSource` 0), and one of 1.0 s at each change
   between CHARGER and Low Power (`shutdownSource` 1).
 - **The endings:** a handle pull (`shutdownSource` 11), an internal fault
   (3, then 14), and a stop with source 11 while the plug is still in.
 - **The pilot timer**, in minutes. After a handle pull it goes to 0 only
-  0.6 s after the VCU's STAND_BY.
+  0.6 s after the VCU's STAND_BY. On the truck its first 0 came 0.2 to 1.3 s
+  after STAND_BY in 29 of the 30 pulls where the corpus shows the reset, and
+  15.7 s after it in the other (user, 2026-10-08). It never came before
+  STAND_BY. In 12 more pulls no reset is seen within 120 s.
 
 ## Ports and signals
 
@@ -91,7 +97,8 @@ Sources: the current limit is the tester's fit of 2026-10-20
 | Delivered against reported current | the main truck's charging windows and one short parts-truck start; RMSE 0.23 A | `charger_dc_error_fit.py` and `.txt` |
 | The status pages' order and the fault flag's lead | 12 raw captures | `interposer-firmware/charger_fault_flag_timing.txt` |
 | The 6 A cap and the 1.4 A floor | the 80 % capture; `vtrux_partstruck_chargeagain3` | spec 4, 7 |
-| The dips, the endings and the pilot timer | the corpus | spec 6, 7, 9 |
+| The dips and the endings | the corpus | spec 6, 7, 9 |
+| The pilot timer's reset | the 42 handle pulls of the corpus | `interposer-review-2026-09-22/pilot_timer_reset_order.txt`, which lists two of them twice |
 
 **Pins:** `pins.json` pins 12 captures of internal faults. `reference.json`
 holds the retry's figures (B4), as recorded data: the model does not use them.
@@ -108,7 +115,7 @@ Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
 |---|---|---|
 | `fid-full-charge-holds` (FH, spec 9 P3a) | **PASS.** In Low Power, at the settled setpoint of each of eight full-charge holds (2.1 to 2.9 A), it reports the setpoint, also on the bus. What it delivers, less the loads' draw, gives a pack current inside the hold's own spread in 8 of 8. At a 0 A setpoint it reports 1.40 A and delivers nothing. | `fid-full-charge-holds.txt` |
 | Its can-fail | **PASS.** 7 of 7 changes to the charger and the loads fail it. Among them: it delivers what it reports; it reports what it delivers; it delivers 0.3 A at a 0 A setpoint; the bus shows 0.1 A more. | `fid-mutations.txt` |
-| `fid-reference` | **PASS.** The 12 pinned captures measured again: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-reference` | **PASS**, at `2f3e44d5`. The 12 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
 
 - FH judges the charger with the loads, and only in Low Power. The loads were
   fitted on the same holds with this charger's delivery line, so FH is not an

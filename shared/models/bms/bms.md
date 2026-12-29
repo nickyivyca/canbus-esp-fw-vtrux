@@ -112,7 +112,7 @@ Commit `62bb8886`, 2026-12-28. The run files are in reverse-it (see
 | `fid-hvil-timing` (HV) | **PASS.** The modelled truck, with a charger that stops with each source. HVIL opens after the flow drop, both on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.9 s, band 0.73 to 1.13; source 14 at 0.55 s, band 0.41 to 0.61; source 4 at 1.0 s, band 0.82 to 1.11. | `fid-hvil-timing.txt` |
 | Their can-fail | **PASS.** 3 of 3 changes to B2a, 2 of 2 to B2b, 6 of 6 to CP and 6 of 6 to HV fail their check. One of HV's is the model as it was until 2026-12-28. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-records` | **PASS.** The rows of the four charges and of the 40 endings read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
-| `fid-reference` | **PASS.** The 5 pinned captures measured again: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-reference` | **PASS**, at `2f3e44d5`. The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
 
 - The bands are the captures' own range, with 0.1 s (one frame) added on each
   side for the times. The check prints them as provisional. The

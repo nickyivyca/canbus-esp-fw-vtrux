@@ -1,61 +1,71 @@
 {
  "captures": {
   "charge_M0_T59": {
-   "files": [
-    [
-     "after-battery-swap-charges/charge_M0_T59.log",
-     "e04578e6dd7b5dde753be621c319fe681a7a4e399cbd2b6cff78653f76fa5a8c"
-    ]
-   ],
    "for": [
     "B2b"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 65447,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/charge_M0_T59.log"
+    ],
+    "sha256": "58622d5882dd6dc477b1c340a38c31ef87ec12445c0d35efaa8a3cbf166af65a"
+   }
   },
   "chargeagain3": {
-   "files": [
-    [
-     "unidentified-bus/vtrux_partstruck_chargeagain3.log",
-     "0f9ea6e8f1265051db9a3c00275bb81351ba23deb94338ea0e0f5bbdac011199"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/logs/unidentified-bus/vtrux_partstruck_chargeagain3.log",
+    "sha256": "0f9ea6e8f1265051db9a3c00275bb81351ba23deb94338ea0e0f5bbdac011199"
+   },
    "for": [
     "B2a"
    ]
   },
   "chargingafterturning": {
-   "files": [
-    [
-     "chargingafterturningaroundandnotusingextension.log",
-     "438bf76121b2c2f2db522141600723fe07a250235c1925ae30a6d0ad66336b37"
-    ]
-   ],
    "for": [
     "B2a"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 59621,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/chargingafterturningaroundandnotusingextension.log"
+    ],
+    "sha256": "d922fc41f5f9379239ecc0cf06922b4f319502cd2a7be6c2a1924d4615ace9d0"
+   }
   },
   "evap80": {
-   "files": [
-    [
-     "vtruxchargeafterexportchargetest-80pctcv.log",
-     "22190d6c0b98d37912f8d4da9f69942844bfc385bd2ec0ccbeee7ca04adc131d"
-    ]
-   ],
    "for": [
     "B2a",
     "B2b"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 3060573,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterexportchargetest-80pctcv.log"
+    ],
+    "sha256": "84d278d5b322a69f568d6af5e3e15c45e9f7cf371b3f900c4f0b2b94ac1e2b79"
+   }
   },
   "partstruck": {
-   "files": [
-    [
-     "big-logs/vtrux_partstruck_charge.log",
-     "30ac4800224278cda0c591c6d2d46ea6db4dc77dbedc65ca0cc59d17d9d97af9"
-    ]
-   ],
    "for": [
     "B2a",
     "B2b"
-   ]
+   ],
+   "frames": {
+    "bus": "all",
+    "count": 11324054,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_charge.log"
+    ],
+    "sha256": "a2a10bdea42d1c77b10ae7c7f0f88087c556ae623f9bcca55001b43da10f550c"
+   }
   }
  },
  "records": {
@@ -65,5 +75,5 @@
    "projects/vtrux/notes/artifacts/partstruck_top_of_charge_p2.txt": "c81fd9526f378d21a89a24ee84d54e2c42ba6e0a2142bf612228e456ad3d71e7"
   }
  },
- "reference_sha256": "99c37f4458a01295897cc08244fa40122c2904327a6290d3d843cd15c9a5a565"
+ "reference_sha256": "3617448f972cebfe75fe5f971154bca9de2ee3052d4481c336e50ef71c5a129c"
 }
