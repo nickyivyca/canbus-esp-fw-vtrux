@@ -6,9 +6,10 @@ that wants another set of them makes the models itself and connects them as
 connect_truck() does.
 """
 
+from vtrux_models import wire as P
 from vtrux_models.bms import BMS
 from vtrux_models.interface import connect
-from vtrux_models.loads import Loads
+from vtrux_models.loads import P12_MAIN_W, AuxSchedule, Loads
 from vtrux_models.pack import Pack
 from vtrux_models.vcm import VCM, ChargeControl
 
@@ -19,17 +20,15 @@ PACK_TO_BMS = ("soc_pct", "vmax", "vmin", "pack_v", "current_a",
 def connect_truck(pack, loads, bms, vcm):
     """Wire the four by signal. Two inputs stay open, for the harness to drive
     or to connect to a charger: the pack's charger_current_a and the VCM's
-    evse_wake. The VCM also reads the BMS's frames (Truck)."""
+    evse_wake. The VCM also reads the BMS's frames (Truck). The loads' p12_w may
+    be driven too: Truck does it, for the load steps."""
     connect(pack, "pack_v", loads)
-    connect(bms, "chg_max", loads)
     connect(loads, "load_current_a", pack)
     connect(bms, "contactors_closed", pack)
     for name in PACK_TO_BMS:
         connect(pack, name, bms)
     connect(vcm, "hvil_line", bms)
     connect(vcm, "bms_wake", bms)
-    for name in ("spread_mv", "vmin"):
-        connect(pack, name, vcm)
 
 
 class Truck(object):
@@ -37,6 +36,9 @@ class Truck(object):
     arguments of those models, and charge_control those of the VCM's
     ChargeControl, whose start_soc is the pack's soc_pct. evap is the VCM's. It
     commands no charge until vcm.charge_control.start().
+
+    loads may also hold steps, the 12 V load steps that a scenario injects:
+    schedule (AuxSchedule) times them from the BMS's 0x420 on the bus.
 
     A pass: clock.advance(), deliver() each frame, step(), emit(), drain().
     emit() also gives each model the frames of the others, as the bus does. A
@@ -50,12 +52,16 @@ class Truck(object):
         pack = dict(pack or {})
         pack.setdefault("soc_pct", 50.0)
         self.pack = Pack(clock, **pack)
-        self.loads = Loads(clock, **(loads or {}))
+        loads = dict(loads or {})
+        self.schedule = AuxSchedule(loads.get("p12_w", P12_MAIN_W),
+                                    loads.pop("steps", ()))
+        self.loads = Loads(clock, **loads)
         self.bms = BMS(clock, **(bms or {}))
         self.vcm = VCM(clock, evap=evap, charge_control=ChargeControl(
             start_soc=pack["soc_pct"], **(charge_control or {})))
         connect_truck(self.pack, self.loads, self.bms, self.vcm)
         self._sent = []
+        self._chg_max = None            # bcm_chg_max, as last sent
         # The order matters: the loads and the pack take the contactors as
         # the BMS left them, and the BMS sees the HVIL line as the VCM's last
         # step left it.
@@ -68,6 +74,8 @@ class Truck(object):
             m.ports["pt"].deliver(frame)
 
     def step(self):
+        self.loads.set_input("p12_w", self.schedule.run(self.clock.now(),
+                                                        self._chg_max))
         for m in self.models:
             m.step()
 
@@ -77,6 +85,9 @@ class Truck(object):
         for m in self._senders:
             for f in m.ports["pt"].drain():
                 self._sent.append(f)
+                if f.arb_id == 0x420:
+                    self._chg_max = P.decode(P.EPRI, 0x420, f.data).get(
+                        "bcm_chg_max", self._chg_max)
                 for other in self._senders:
                     if other is not m:
                         other.ports["pt"].deliver(f)

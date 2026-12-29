@@ -108,6 +108,20 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `495b59a9`, 2026-12-28, on madhouse-debian:** the VCM's log figures and the
+load steps go by the bus. The VCM has no inputs `spread_mv` and `vmin` any more, and
+the loads have no `chg_max` (`../vcm/vcm.md`, `../loads/loads.md`). Every check of
+`run_checks.py` ran, 31 of 31, and each exits 0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_495b59a9/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `test_fidelity.py`, with its can-fail | **PASS.** 43 tests; 132 of 132 mutants are caught. `test_truck_load_steps` is new | `fidelity-tests-can-fail.txt` |
+| `test_interface.py`, with its can-fail | **PASS.** 7 tests; 10 of 10 mutants are caught. It names the inputs that the VCM and the loads may have | `interface.txt`, `interface-can-fail.txt` |
+
+- Every figure of the other checks is that of `8e99668c`.
+
 **Commit `8e99668c`, 2026-12-28, on madhouse-debian:** five new checks, for parts
 of spec 9's table that had none, and what they changed in the VCM, the charger and the
 BMS. Three parts still have none: the current in CHARGER mode, source 14, and source 11

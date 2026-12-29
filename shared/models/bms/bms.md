@@ -64,7 +64,7 @@ Each input must be driven.
 | Output | Unit | Meaning |
 |---|---|---|
 | `contactors_closed` | bool | the main contactors are closed. The BMS drives them, inside the pack |
-| `chg_max` | A | the charge-current permission, without the fill values. Only the loads' load steps read it: see "Known gaps" |
+| `chg_max` | A | the charge-current permission, without the fill values. No model reads it. It is there for the checks |
 
 ## The wires
 
@@ -164,7 +164,6 @@ difference.
 | At EPO the truck also sets the alarm TYPE3, and `bcm_chgc_stat` and `bcm_cpwr_cmd` go to 0. The model leaves them. | A product that reads only those sees no end of the session. |
 | `0x400`, the VCM's command to the BMS, is neither sent nor read. On the truck the BMS shuts down 0.17 s after it stops (`battery-fault-codes.md`). | A lost VCM is not shown. |
 | The hold-up is always 0.4 s. After a stop with the plug in, the truck's last frame came 0.10 to 0.20 s after the line fell, and after a pull's last fall 0.15 to 0.91 s. | The last frame is up to 0.3 s late, or 0.5 s early. |
-| `chg_max` is an output that no wire carries. The loads' load steps start from it. | None on the bus. It goes with the harness's log readers (reviewer, 2026-12-28). |
 | A stop with source 11 and the plug still in opens HVIL as a handle pull does. The one clean capture of such a stop (`chargingafterturning`) ended 84 s later with source 3, and HVIL opened 0.87 s after the flow drop. | HVIL may open too early there. |
 | `0x410`, `0x411`, `0x430` and `0x440` go out every 100 ms. On the truck they come every 50 ms. | A change on them shows up to 50 ms later than on the truck. |
 | `0x440` `bcm_mainc_stat` reads 11 with the contactors closed. While charging, the truck reads 12. | A product that accepts only 12 would refuse the model. |

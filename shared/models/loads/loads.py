@@ -33,10 +33,11 @@ def hv_draw_a(p12_w, pack_v):
 
 class AuxSchedule(object):
     """The 12 V side's load (W) over the run, with load steps (spec 9, the
-    hold after the release: "a load drop the scenario injects"). The HV-side
-    draw it causes is hv_draw_a(), at the pack voltage of the moment.
+    hold after the release: "a load drop the scenario injects"). It is a test
+    stimulus, not a part of Loads: the truck's loads know nothing of the BMS.
+    Truck runs it, on the bcm_chg_max of the bus, and drives Loads with it.
 
-    Steps are timed from the moment the BMS's chg_max FIRST reaches 0 A --
+    Steps are timed from the moment bcm_chg_max FIRST reaches 0 A --
     the anchor spec 9's hold assertions use ("once bcm_chg_max is 0 A ...
     until the first injected load step") -- so a scenario can place a step
     in the settled hold without knowing in advance when the release comes.
@@ -63,31 +64,36 @@ class AuxSchedule(object):
             self.p12_w = watts
         return self.p12_w, lines
 
+    def run(self, t, chg_max):
+        """update(), with its lines logged -> the 12 V load now."""
+        p12_w, lines = self.update(t, chg_max)
+        for line in lines:
+            log.info(line)
+        return p12_w
+
 
 class Loads(Model):
     """The HV loads as one draw: a fixed part and the 12 V side's load
-    through its converter. p12_w is the 12 V load at the start; steps are
-    AuxSchedule's."""
+    through its converter. p12_w is the 12 V load until the input of that name
+    is driven."""
 
     NAME = "loads"
     INPUTS = {
         "pack_v": Signal("V", "the HV bus voltage"),
-        "chg_max": Signal("A", "the BMS's charge-current permission; its "
-                          "first 0 A anchors the load steps", None),
+        "p12_w": Signal("W", "the 12 V side's load now; the default is the "
+                        "load it was made with", None),
     }
     OUTPUTS = {
         "load_current_a": Signal("A", "the current drawn from the HV bus"),
         "p12_w": Signal("W", "the 12 V side's load"),
     }
 
-    def __init__(self, clock, p12_w=P12_MAIN_W, steps=()):
+    def __init__(self, clock, p12_w=P12_MAIN_W):
         super().__init__(clock)
-        self.schedule = AuxSchedule(p12_w, steps)
         self.p12_w = p12_w
         self.load_current_a = 0.0
 
     def _on_step(self, t, dt):
-        self.p12_w, lines = self.schedule.update(t, self.inputs.chg_max)
+        if self.inputs.p12_w is not None:
+            self.p12_w = self.inputs.p12_w
         self.load_current_a = hv_draw_a(self.p12_w, self.inputs.pack_v)
-        for line in lines:
-            log.info(line)

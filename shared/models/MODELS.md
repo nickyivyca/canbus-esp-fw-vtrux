@@ -94,7 +94,7 @@ no project code and reads no host clock.
   - **the throttle wire**, from the VCM to the ECM: the throttle position in %, as
     the ECM reads it (`0x0C9` B4).
 - An input can also be a harness's own switch or figure, such as `engine/`'s `fueling`, `gene/`'s
-  `brake_limit_nm` or the load that `vcm/` is asked for. The model's doc names them.
+  `brake_limit_nm`, `loads/`'s `p12_w` or the load that `vcm/` is asked for. The model's doc names them.
 - `INPUTS` and `OUTPUTS` give each signal's name, unit and meaning.
 - `connect(source, "output", model, "input")` joins two models. The input
   reads the output's value at the moment the model asks for it.

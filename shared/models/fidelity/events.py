@@ -1,7 +1,7 @@
 """What the VCM and the charger do at the events of a charge, from raw frames.
 
 measures.py holds the measures of the 23 captures that reference.py reads. This
-module holds the ones for the checks ER, DP, CE, PT, EV and EC, which rest on every
+module holds the ones for the checks ER, EC, DP and CE, which rest on every
 pinned capture of a charge. The extract they come from,
 interposer-firmware/charge_events_records.json in reverse-it, was made by the
 functions below, and the checks give them a model's frames. So the truck and the

@@ -117,12 +117,12 @@ On the VCM's port `pt` it sends `0x18EFC000`. It reads:
   `vehicleConnected`;
 - `0x411`: the BMS's fine SoC;
 - `0x410`: `bcm_epo`;
-- `0x420`: `bcm_chg_max`.
+- `0x420`: `bcm_chg_max`;
+- `0x430`: the highest and the lowest cell voltage, for the log only.
 
 | Input | Unit | Meaning | Default |
 |---|---|---|---|
 | `evse_wake` | level | the charger's wake output: 1 high, 0 low | with `charge_control` it must be driven; without it, 0: no charger |
-| `spread_mv`, `vmin` | mV, V | for the log only: no wire of the truck. They go with the harness's log readers (reviewer, 2026-12-28) | none |
 
 | Output | Unit | Meaning |
 |---|---|---|
@@ -167,7 +167,7 @@ logs: `mode`, `flow`, `complete_t`, `flow_off_t`, `flow_off_mode`, `flow_off_src
 | **The length of a burst is a count.** On the truck it follows the charger: it ended 1.2 to 2.0 s after the charger was back in state 12. It was 55 to 64 frames where the charger came back once, 33 where it never left 12, and 103 where it left twice. | A charger that is out of state 12 for longer than about 1.5 s gets the setpoint page sooner than on the truck. |
 | **The reaction to source 14** rests on a misread row. In `vtrux_980charge` the charger left state 12 five times in 10 s, each time with source 0. The VCM dropped the flow bit 0.53 s after the fifth time. Source 14 came only after that drop, as at every ending. No capture shows a reaction to source 14. | The charger model never shows source 14 before the drop, so the 2.9 s does not act in a session. |
 | **A start that fails** is not modelled. In `vtrux_980charge` the VCM ended the session after five departures with source 0. In `vtrux_20260925_155857` it dropped the flow bit first, about 2 s into state 12. | The model's VCM never gives up a start. |
-| **Source 11 with the plug in** (84 s): in both captured cases (`chargingafterturning`, `debuglog_M3`) the charger was back in state 12 after 1.2 s, and the charge went on. The 84 s of `chargingafterturning` ended with an internal fault, source 3. | The model's charger stays out of state 12, and its VCM ends the session. No capture shows that. |
+| **Source 11 with the plug in** (84 s): in both captured cases the charger was back in state 12 after 1.2 s, and the charge went on. Only `chargingafterturning` is a clean one, with both connected flags at 1 throughout. In `debuglog_M3` both read 0 on the pages from 0.4 to 2.0 s after the departure and 1 again at 2.4 s, with the pilot bit at 1. The 84 s of `chargingafterturning` ended with an internal fault, source 3. | The model's charger stays out of state 12, and its VCM ends the session. No capture shows that. |
 | **Why sources 0 and 1 do not end a charge.** The model goes by the source. Whether the real VCM does, or goes by the moment (just after start-up, just after its own mode change), is not established. The logs fit both (decided 2026-10-03). | A departure with source 0 or 1 at another moment may end a charge on the truck. The model charges on. |
 | **A charge fault led by the BMS** is not modelled (user, 2026-12-28), and with it a flow drop out of the hold with the plug in. The one capture of such a drop is `full-charge-then-fail`; see "A charge fault led by the BMS" below. The model commands STAND_BY 0.25 s after any flow drop out of the hold. That it sends B2 as at a stop in CHARGER mode is an assumption. | After such a fault, STAND_BY comes about 116.5 s too early. |
 | **The silence after a session's last page.** The captures show it for 0.07 to 3.2 s, and then they end. That the VCM stays silent until the next session is an assumption. | Not known. |

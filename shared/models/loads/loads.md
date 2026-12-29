@@ -1,7 +1,8 @@
 # The loads
 
 `loads.py`, class `Loads`: the current the truck draws from the HV bus while
-it charges, and steps in its 12 V load.
+it charges. `AuxSchedule`, in the same file, makes the steps in the 12 V load that a
+scenario injects.
 
 "Spec" is the charge-interposer spec. Artifacts are in reverse-it, under
 `projects/vtrux/notes/artifacts/`.
@@ -15,8 +16,11 @@ it charges, and steps in its 12 V load.
 - **The parts truck** is electrically the main truck with a larger 12 V load:
   its pump runs at full speed (user, 2026-10-08). So the two trucks differ in
   `p12_w` only.
-- `steps` changes the 12 V load at chosen times. The times count from the
-  moment the BMS's `chg_max` first reaches 0 A.
+- **The load steps** are a test stimulus, not a part of the loads: the truck's loads
+  know nothing of the BMS. `AuxSchedule` changes the 12 V load at chosen times, and
+  `Truck` drives `p12_w` with it. The times count from the first `0x420` whose
+  `bcm_chg_max` is 0 A. That frame has steps of 0.25 A, so it reads 0 A some seconds
+  before the BMS's own value is 0.
 
 ## Ports and signals
 
@@ -25,7 +29,7 @@ It has no CAN port.
 | Input | Unit | Meaning | Default |
 |---|---|---|---|
 | `pack_v` | V | the HV bus voltage | must be driven |
-| `chg_max` | A | the BMS's charge-current permission | none: no step is made |
+| `p12_w` | W | the 12 V load now | the parameter `p12_w` |
 
 | Output | Unit | Meaning |
 |---|---|---|
@@ -37,7 +41,10 @@ It has no CAN port.
 | Parameter | Default | Meaning |
 |---|---|---|
 | `p12_w` | 54 (`P12_MAIN_W`) | the 12 V load at the start. The parts truck's is 266 (`P12_PARTS_W`) |
-| `steps` | none | `[(delay_s, watts)]` |
+
+`Truck(clock, loads=dict(p12_w=..., steps=[(delay_s, watts), ...]))` gives the steps.
+A harness without `Truck` calls `AuxSchedule(p12_w, steps).run(t, chg_max)` in each
+pass, and drives `p12_w` with what it returns.
 
 ## Known gaps
 
@@ -80,16 +87,17 @@ It has no CAN port.
 
 ## Checks against real data
 
-Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
-`../fidelity/README.md`, "Results").
+Commit `495b59a9`, 2026-12-28. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results"). The checks gave the figures that they gave at
+`bb1dcf23`. `test_truck_load_steps` is new.
 
 | Check | Result | Run file |
 |---|---|---|
 | `fid-full-charge-holds` (FH) | **PASS.** The charger and the loads run at each hold's settled setpoint, 12 V load and pack voltage. The pack current is inside the hold's own spread in 8 of 8. The nearest to an edge is `vtrux_20260726_191901`: -0.057 A, band -0.067 to 0.195. At a 0 A setpoint the parts truck's pack loses 1.52 A. | `fid-full-charge-holds.txt` |
 | Its can-fail | **PASS.** 7 of 7 changes to the charger and the loads fail it. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-records` | **PASS.** The figures of the holds made again from the two extracts: 0 differ from `records.json` | `fid-records.txt` |
-| `fid-fit-captures` | **PASS**, at `4e554064`. The eight captures of the fit and its extracts are their pins. The 60 s means that the fit read (pack current, SoC, the charger's current and voltage, 12 V current) come out the same from the pinned frames, in all 2580 windows of ten sessions, the eight holds' among them. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
-| `test_model_load_steps`, with 3 mutants | **PASS.** The steps in the 12 V load come at their delay after the first 0 A, once each and in order, with the log lines below. All 3 mutants are caught. This is a test of the model's own rule, not against the truck. | `fidelity-tests-can-fail.txt` |
+| `fid-fit-captures` | **PASS.** The eight captures of the fit and its extracts are their pins. The 60 s means that the fit read (pack current, SoC, the charger's current and voltage, 12 V current) come out the same from the pinned frames, in all 2580 windows of ten sessions, the eight holds' among them. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
+| `test_model_load_steps`, `test_truck_load_steps`, with 6 mutants | **PASS.** The steps in the 12 V load come at their delay after the first 0 A, once each and in order, with the log lines below. In `Truck` they count from the first `0x420` with 0 A, and not from the fill value of a wake. All 6 mutants are caught. These are tests of the rule, not against the truck. | `fidelity-tests-can-fail.txt` |
 
 - **The band** is spec 9's (P3a; user, 2026-10-10): the 10th to 90th percentile
   of the hold's pack current, widened by 0.08 A on each side.
