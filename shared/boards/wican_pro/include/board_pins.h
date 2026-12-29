@@ -30,4 +30,7 @@
  * board layer drives it low at start-up (section 4). */
 #define USB_5V_OUT_EN_GPIO_NUM      10
 
+/* Not here: GPIO4, the supply voltage input, which board.h names as an ADC
+ * channel; and GPIO9, POWER_DOWN, which no image drives (section 4). */
+
 #endif

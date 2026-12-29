@@ -15,6 +15,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include "sdkconfig.h"
 #include "esp_err.h"
 #include "hal/gpio_types.h"
 #include "hal/spi_types.h"
@@ -90,6 +91,15 @@ esp_err_t board_led(board_led_t led, bool on);
 
 /* The hardware name, which a status page shows: "ESP32-CAN-X2". */
 const char *board_hw_name(void);
+
+/* The network core and the CAN core (B12): 0 and 1, or both 0 in an image
+ * built for one core (CONFIG_FREERTOS_UNICORE). */
+#define BOARD_CORE_NET              0
+#if CONFIG_FREERTOS_UNICORE
+#define BOARD_CORE_CAN              0
+#else
+#define BOARD_CORE_CAN              1
+#endif
 
 #ifdef __cplusplus
 }

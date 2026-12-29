@@ -2,14 +2,14 @@
 
 The board component for the MeatPi WiCAN OBD, hardware v3: an ESP32-C3 with
 4 MB of flash and one CAN port. Its spec is `../SPEC.md`, the common rules
-(B1 to B11) and section 2.
+(B1 to B12) and section 2.
 
 ## Who owns which file (SPEC B7)
 
 | File | What | Owner |
 |---|---|---|
 | `board.c` | the B5 calls for this board | the implementor of the project that needs the change |
-| `include/board.h` | the B5 interface: CAN ports and their kind, TWAI pins, SPI CAN, standby, the offered LEDs and input, the hardware name, the per-model values | the same |
+| `include/board.h` | the B5 interface: CAN ports and their kind, TWAI pins, SPI CAN, standby, the offered LEDs and inputs, the hardware name, the core constants, the per-model values | the same |
 | `include/board_pins.h` | the pins, by upstream WiCAN's names (B6) | the same |
 | `sdkconfig.board` | the ESP-IDF options the hardware fixes (B3.1) | the same |
 | `partitions.csv` | the partition table, byte-identical to stock WiCAN v4.13 | the same |
@@ -91,8 +91,15 @@ Project code includes `board.h` and asks for a port, never a pin:
   floats.
 - `board_led(BOARD_LED_CONNECTED | BOARD_LED_ACTIVE | BOARD_LED_POWER, on)`:
   GPIO8, GPIO9 and GPIO7, each set up as an output on first use.
+  `BOARD_HAS_WICAN_LEDS` is 1: a WiCAN with none of the three has 0 and no
+  `board_led()`.
 - `board_ble_enable_input()`: the Bluetooth-enable input, GPIO5, true when it
   is low; set up as an input on first use.
+- `BOARD_SUPPLY_ADC_UNIT` and `BOARD_SUPPLY_ADC_CHANNEL`: the supply voltage
+  input, ADC1 channel 4. `BOARD_SUPPLY_RATIO_NUM` / `BOARD_SUPPLY_RATIO_DEN`,
+  116 / 16: the supply is the pin's voltage times this. The channel is set up
+  by its user.
+- `BOARD_CORE_NET` and `BOARD_CORE_CAN` (B12): both 0; the C3 has one core.
 - `board_hw_name()`: `"OBD"`.
 
 The per-model values that stock WiCAN code sets per model and uses at compile
@@ -101,6 +108,7 @@ second WiCAN model's board needs no change to project code:
 
 - `FS_MOUNT_POINT`: `"/spiffs"`, the `storage` partition, under upstream's
   name.
+- `BOARD_FS_FAT`: 0, that partition is SPIFFS (1 is FAT).
 - `BOARD_AP_IP_ADDR`: `"192.168.80.1"`, the hotspot's address, which is also
   its gateway.
 - `BOARD_AP_NETMASK`: `"255.255.255.0"`.

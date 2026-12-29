@@ -2,14 +2,14 @@
 
 The board component for the Autosport Labs ESP32-CAN-X2: an ESP32-S3 with
 8 MB of flash and two CAN ports. Its spec is `../SPEC.md`, the common rules
-(B1 to B11) and section 3.
+(B1 to B12) and section 3.
 
 ## Who owns which file (SPEC B7)
 
 | File | What | Owner |
 |---|---|---|
 | `board.c` | the B5 calls for this board | the implementor of the project that needs the change |
-| `include/board.h` | the B5 interface: CAN ports and their kind, TWAI pins, SPI CAN, standby, the offered LED, the hardware name | the same |
+| `include/board.h` | the B5 interface: CAN ports and their kind, TWAI pins, SPI CAN, standby, the offered LED, the hardware name, the core constants | the same |
 | `include/board_pins.h` | the pins (B6) | the same |
 | `sdkconfig.board` | the ESP-IDF options the hardware fixes (B3.1) | the same |
 | `partitions.csv` | the partition table, byte-identical to the one the X2 carries | the same |
@@ -48,8 +48,9 @@ names, with the board's value; a release build is checked for them
 (`shared/tools` R29). The board also lists settings it leaves to the project
 but every project must decide (SPEC section 3, "Required of the project"): the
 console and the secondary console, the watchdogs' behaviour on a hang,
-Bluetooth on or off, PSRAM on or off, and where a core dump goes. The
-project's spec sets them, and its release profile names them.
+Bluetooth on or off, PSRAM on or off, where a core dump goes, and, for an
+image that starts the network, one core or two (with the other three options
+of B12 if it is two). The project's spec sets them, and its release profile names them.
 
 ## The bootloader (SPEC B8 to B11)
 
@@ -90,6 +91,8 @@ Project code includes `board.h` and asks for a port, never a pin:
   is no standby line. `board_can_standby` is in IRAM, so the restart path
   may still call it.
 - `board_led(BOARD_LED_LED1, on)`: GPIO2, set up as an output on first use.
+- `BOARD_CORE_NET` and `BOARD_CORE_CAN` (B12): 0 and 1, or both 0 in an
+  image built for one core (`CONFIG_FREERTOS_UNICORE`).
 - `board_hw_name()`: `"ESP32-CAN-X2"`.
 
 `board_pins.h` holds the pins. Only `board.c`, test equipment, and the files
