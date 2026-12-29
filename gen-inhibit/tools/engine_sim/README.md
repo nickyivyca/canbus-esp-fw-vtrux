@@ -1,0 +1,64 @@
+# `tools/engine_sim/`: the generator set in real time, with a bridge on its bus
+
+**Owner:** gen-inhibit tester. Made 2026-12-28 (user, 2026-12-28, Q141).
+
+The shared models of the VCM, the inverter and the engine run in real time on two virtual
+CAN segments. What sits between the segments is a process of its own. The first one is
+the user's old smog script, and it must reproduce the real logs of 2026-06-17. The controller
+of the engine monitor comes in its place later.
+
+```
+the VCM  <-- segment "vcm" -->  the bridge  <-- segment "gene" -->  the inverter, the engine
+    \____________________ the throttle wire ____________________________/
+```
+
+| File | What |
+|---|---|
+| `engine_bench.py` | The bench: the two segments, the models' passes on the host's time, the bridges and the drives. Run by hand, it shows the set through a plain wire |
+| `bridge_proc.py` | The bridge's process: `--wire`, or `--old-script` |
+| `g5_live.py` | The old script against the real logs: G5 of `shared/models`' `fidelity/genset_check.py`, in real time. `--can-fail` |
+| `test_engine_bench.py` | The tests of the bench. `--mutants` |
+| `capture_pins.json` | The can-tools commit whose `canbench` reads the logs. It is the one that `shared/models` pins, and not `../can_tools_pin.json`'s |
+
+## Running it
+
+```bash
+systemd-run --user --scope --slice=bench.slice python3.13 -B gen-inhibit/tools/engine_sim/test_engine_bench.py
+systemd-run --user --scope --slice=bench.slice python3.13 -B gen-inhibit/tools/engine_sim/g5_live.py --out FILE.csv
+```
+
+- `g5_live.py` reads the truck's logs from the CAN log archive. Set `CANARCHIVE_LOCAL` or
+  `CANARCHIVE_SSH` first (reverse-it's `data-sources-logs.md`).
+- Install `canbench` once in each worktree. In the pinned `shared-<tag>/shared/tools`:
+  `python3.13 -B -m vtrux_pins can-tools install --pins <this folder>/capture_pins.json`.
+- **Segments:** `engine_bench.py` 239.0.2.20:43230 and 239.0.2.21:43231, the tests
+  239.0.2.28:43238 and 239.0.2.29:43239, `g5_live.py` two for each job from 239.0.2.40:43240 on.
+  A segment that is taken or not quiet is refused.
+
+## What was changed in the old script
+
+Nothing in its source, whose sha256 is checked. Around it:
+- `can.Bus` gives it a virtual port in place of each SocketCAN channel;
+- its `input()` reads a pipe, and the harness writes a line there in place of the Enter key;
+- its band edge and its cap are set for each run. They were changed on the truck during the
+  drive.
+
+A virtual port here does not hear its own frames, as a SocketCAN port does not. Without
+that, a bridge on this transport would forward its own frames for ever.
+
+## What it does not show
+
+- **The buses carry the models' frames only.** The truck's carried many more, and the script
+  forwarded them all.
+- **The bridge is not a real adapter.** Its delay is that of two UDP sockets and Python.
+- **The fuel, the cylinder mode and the driver's load come from the log.** The models do not
+  predict them.
+- The models' own limits are in `shared/models/engine/engine.md`, "Known gaps".
+
+## Exchanging the parts
+
+- **The bridge:** a class with `args()`, the command line of its process after the two
+  addresses. `Wire` and `OldScript` are the two there are.
+- **What drives the engine:** a class with `at(t, bench)`, which gives the inputs to set.
+  `Measured` replays a log, `Steps` makes sudden changes, `Random` changes at random from a
+  seed, and `Worst` always works against a controller that holds a speed.
