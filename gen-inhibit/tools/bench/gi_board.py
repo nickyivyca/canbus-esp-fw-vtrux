@@ -13,13 +13,17 @@ BOARDS holds, per board:
   chip          the chip as esptool's "Chip is ..." line starts
   esptool_chip  esptool's --chip
   slots         the OTA slots' offsets in the board's partition table
+  slot_size     the size of each of the two slots there
+  supply_ratio  (numerator, denominator) of the supply voltage input's divider: the supply's
+                voltage is the pin's voltage by this ratio
   release       esptool's --after that takes the chip out of its ROM loader into its app
   release_line  what esptool 4.13.0 prints for it
   port_is_chips True where the USB port is the chip's own (USB-Serial-JTAG), so it drops when the
                 chip resets; False where it is a USB bridge's, which stays while the chip resets
 
-chip, esptool_chip and slots are shared/boards' data (board.json's target, and the partition
-table it names); test_gi_board.py compares them with those files.
+chip, esptool_chip, slots, slot_size and supply_ratio are shared/boards' data (board.json's
+target, the partition table it names, and board.h's BOARD_SUPPLY_RATIO_NUM and _DEN);
+test_gi_board.py compares them with those files.
 
 release, per board:
   wican_v3   watchdog_reset. hard_reset (RTS) left it in the ROM loader, watchdog_reset took it
@@ -39,11 +43,13 @@ ENV = "GI_WICAN_BOARD"
 SETTING = ("wican", "board")
 BOARDS = {
     "wican_v3": {"what": "WiCAN OBD", "chip": "ESP32-C3", "esptool_chip": "esp32c3",
-                 "slots": {"ota_0": 0x10000, "ota_1": 0x1D0000},
+                 "slots": {"ota_0": 0x10000, "ota_1": 0x1D0000}, "slot_size": 0x1B3000,
+                 "supply_ratio": (116, 16),
                  "release": "watchdog_reset", "release_line": "Hard resetting with a watchdog",
                  "port_is_chips": True},
     "wican_pro": {"what": "WiCAN Pro", "chip": "ESP32-S3", "esptool_chip": "esp32s3",
-                  "slots": {"ota_0": 0x10000, "ota_1": 0x500000},
+                  "slots": {"ota_0": 0x10000, "ota_1": 0x500000}, "slot_size": 0x4EE000,
+                  "supply_ratio": (11, 1),
                   "release": "hard_reset", "release_line": "Hard resetting via RTS pin",
                   "port_is_chips": False},
 }

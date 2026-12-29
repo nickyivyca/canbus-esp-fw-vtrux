@@ -2,9 +2,10 @@
 """Tests gi_board.py (the WiCAN board as a setting; 2026-12-29). No hardware.
 
 The table against shared/boards: each board's chip and esptool --chip against its board.json's
-target, and its slots against the partition table board.json names, both read by git from the
-commit gen-inhibit pins for the board (firmware/shared_pins.json), or from REF for a board it
-does not pin. Then the refusals: unset, empty, another name, the X2's, and settings that name an
+target, and its slots (offset and size) against the partition table board.json names, both read by
+git from the commit gen-inhibit pins for the board (firmware/shared_pins.json), or from REF for a
+board it does not pin. Its supply ratio against board.h's, read at RATIO_REF, the first tag that has
+it. Then the refusals: unset, empty, another name, the X2's, and settings that name an
 unknown board. --mutants runs the mutants on a copy of gi_board.py; each must make a check fail
 (a crash is not a kill), and the unmutated copy runs first as the control.
 
@@ -14,6 +15,7 @@ Gen-inhibit tester, 2026-12-29.
 """
 import json
 import os
+import re
 import struct
 import subprocess
 import sys
@@ -27,6 +29,7 @@ sys.path.insert(0, TOOL_DIR)
 import gi_board as GB  # noqa: E402
 
 REF = "64223a7d"        # shared/main with both boards' data, for a board gen-inhibit does not pin
+RATIO_REF = "9b2ddb4e"  # shared/main at tag 2026.12.29.2: board.h's supply ratio (shared/boards B5)
 PINS = os.path.join(HERE, "..", "..", "firmware", "shared_pins.json")
 FAILS = []
 
@@ -43,19 +46,27 @@ def git_bytes(commit, path):
 
 
 def board_data(name):
-    """(target, {label: offset} of the app slots) from shared/boards/<name> at the pin or REF."""
+    """(target, {label: offset}, {label: size} of the app slots) from shared/boards/<name> at the
+    pin or REF."""
     with open(PINS, encoding="utf-8") as f:
         commit = (json.load(f).get("shared/boards/" + name) or {}).get("commit") or REF
     folder = "shared/boards/%s/" % name
     bj = json.loads(git_bytes(commit, folder + "board.json"))
-    table, slots = git_bytes(commit, folder + bj["partition_table"]), {}
+    table, slots, sizes = git_bytes(commit, folder + bj["partition_table"]), {}, {}
     for k in range(0, len(table) - 31, 32):
-        magic, typ, sub, off, _size, label, _fl = struct.unpack("<HBBII16sI", table[k:k + 32])
+        magic, typ, sub, off, size, label, _fl = struct.unpack("<HBBII16sI", table[k:k + 32])
         if magic != 0x50AA:
             break
         if typ == 0 and 0x10 <= sub < 0x20:
-            slots[label.split(b"\0")[0].decode("ascii")] = off
-    return bj["target"], slots
+            label = label.split(b"\0")[0].decode("ascii")
+            slots[label], sizes[label] = off, size
+    return bj["target"], slots, sizes
+
+
+def board_ratio(name):
+    """(numerator, denominator) of the supply input's divider in shared/boards/<name>'s board.h."""
+    text = git_bytes(RATIO_REF, "shared/boards/%s/include/board.h" % name).decode("utf-8")
+    return tuple(int(re.search(r"#define BOARD_SUPPLY_RATIO_%s\s+(\d+)" % k, text).group(1)) for k in ("NUM", "DEN"))
 
 
 def refused(fn, *words):
@@ -71,12 +82,16 @@ def main():
     check("the boards are the two WiCANs", sorted(GB.BOARDS) == ["wican_pro", "wican_v3"], sorted(GB.BOARDS))
     for name in ("wican_v3", "wican_pro"):
         b = GB.wican({"GI_WICAN_BOARD": name})
-        target, slots = board_data(name)
+        target, slots, sizes = board_data(name)
         check("%s: named in what is returned" % name, b["board"] == name, b)
         check("%s: esptool's --chip is board.json's target" % name, b["esptool_chip"] == target, (b, target))
         check("%s: the chip's printed name is that target's" % name,
               b["chip"].lower().replace("-", "") == target, (b, target))
         check("%s: the slots are the partition table's" % name, len(slots) == 2 and b["slots"] == slots, (b, slots))
+        check("%s: the slot size is both slots' in the partition table" % name,
+              set(sizes.values()) == {b["slot_size"]}, (b, sizes))
+        check("%s: the supply ratio is board.h's" % name, tuple(b["supply_ratio"]) == board_ratio(name),
+              (b, board_ratio(name)))
     v3, pro = GB.named("wican_v3"), GB.named("wican_pro")
     check("release: the OBD by the watchdog reset, as measured 2026-12-05",
           v3["release"] == "watchdog_reset" and "watchdog" in v3["release_line"], v3)
@@ -117,7 +132,11 @@ def main():
 MUTANTS = [
     ("the Pro's second slot is the OBD's", '"ota_1": 0x500000', '"ota_1": 0x1D0000'),
     ("the OBD's second slot is the computed one", '"ota_1": 0x1D0000', '"ota_1": 0x1C3000'),
-    ("the Pro's --chip is the OBD's", '"esptool_chip": "esp32s3"', '"esptool_chip": "esp32c3"'),
+    ("the Pro's slot size is the OBD's", '"slot_size": 0x4EE000', '"slot_size": 0x1B3000'),
+    ("the OBD's slot size is the Pro's", '"slot_size": 0x1B3000', '"slot_size": 0x4EE000'),
+    ("the Pro's supply ratio is the OBD's", '"supply_ratio": (11, 1)', '"supply_ratio": (116, 16)'),
+    ("the OBD's supply ratio is the Pro's", '"supply_ratio": (116, 16)', '"supply_ratio": (11, 1)'),
+    ("the Pro's --chip is the OBD's",'"esptool_chip": "esp32s3"', '"esptool_chip": "esp32c3"'),
     ("the Pro's chip name is the OBD's", '"chip": "ESP32-S3"', '"chip": "ESP32-C3"'),
     ("the OBD is released by the hard reset", '"release": "watchdog_reset"', '"release": "hard_reset"'),
     ("the Pro is released by the watchdog", '"release": "hard_reset"', '"release": "watchdog_reset"'),
