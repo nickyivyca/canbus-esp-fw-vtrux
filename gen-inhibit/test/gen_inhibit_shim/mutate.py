@@ -89,6 +89,8 @@ exact defect it was written to catch.
   E40-E53 spec 6.7's hold and gate condition 11's B5 test (user,
       2026-12-16, Q99 to Q104; E52 and E53, no B5 seen since boot, reviewer,
       2026-12-16): see their entries. Cases 101-107 kill them
+  E54-E55 spec 7's first trip's reason (user, 2026-12-28, Q148): see their
+      entries. Case 108 kills them
   K06 an explicit re-arm no longer clears the section 7 abort latch
   K08 the key-on clear no longer resets rpm_ever -- the BUG 2 class
   K17 the SoC threshold becomes <=, moving the 21.00 % boundary by one count
@@ -707,6 +709,16 @@ MUT = {
   "    const esp_err_t perr = post_request(REQ_KIND_HOLD,\n",
   "    (void)gi_set_hold(&s_core, on);\n"
   "    const esp_err_t perr = post_request(REQ_KIND_HOLD,\n")]),
+ # Spec 7, the first trip's reason stays (user, 2026-12-28, Q148), case 108:
+ # E54 the last trip's reason wins, as before that ruling; E55 a trip after the
+ # first raises no event.
+ "E54_last_trip_wins": ("firmware/main/gi_inhibit.c", [(
+  "    if (!inh->abort_latched)\n    {\n        inh->abort_reason = why;\n    }\n",
+  "    inh->abort_reason = why;\n")]),
+ "E55_later_trip_no_event": ("firmware/main/gi_inhibit.c", [(
+  "    if (!inh->abort_latched)\n    {\n        inh->abort_reason = why;\n    }\n",
+  "    if (inh->abort_latched)\n    {\n        return;\n    }\n"
+  "    inh->abort_reason = why;\n")]),
 }
 # THE COPY HAS NO PINNED CHECKOUT BESIDE IT. The shim finds vtrux/wican through
 # wican_ref.py, and the host build finds shared/diag through diag_host.py, both

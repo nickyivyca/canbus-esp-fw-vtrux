@@ -8489,6 +8489,233 @@ static void case_gate_refuses_no_b5_seen(void)
     case_end();
 }
 
+/*
+ * CASE 108 -- THE FIRST TRIP'S REASON STAYS UNTIL ITS LATCH IS CLEARED (spec 7
+ * and the 12.4 row; user, 2026-12-28, Q148). This drives the core directly,
+ * because the worker does not make this order: a trip gives up the pending
+ * answer as a stand-down on its own pass (5.2 items 5 and 6), so the core is
+ * never told that the answer then failed.
+ *
+ * Live, with an answer handed over and no verdict yet, 0x617 B7 reads 0xCA and
+ * trip 1 latches. Then the answer is reported as failed, or as refused. Each
+ * time the reason stays the VCM fault, on the state and in 0x7F8 B0; tx_fail
+ * goes up by 1; and the later trip raises its own ABORT event. After a key-on,
+ * and after a re-arm, a failed answer alone gives its own reason.
+ */
+typedef struct
+{
+    gi_state_t st;
+    int64_t    now;
+    uint8_t    ctr;
+    bool       key;
+    uint8_t    flt_b7;
+    gi_frame_t answer;          /* the latest inhibit frame emitted */
+    bool       have_answer;
+    int        diag_b0;         /* the latest 0x7F8's B0, or -1 */
+    gi_abort_t watch;           /* count ABORT events with this reason */
+    int        watched;
+} core_run_t;
+
+static void core_events(core_run_t *c, const gi_events_t *ev)
+{
+    for (int i = 0; i < ev->n; i++)
+    {
+        if (ev->e[i].kind == GI_EV_ABORT && ev->e[i].a == (int32_t)c->watch)
+        {
+            c->watched++;
+        }
+    }
+}
+
+static void core_emits(core_run_t *c, const gi_emit_t *em)
+{
+    for (int i = 0; i < em->n; i++)
+    {
+        if (em->f[i].kind == GI_TX_INHIBIT)
+        {
+            c->answer = em->f[i];
+            c->have_answer = true;
+        }
+        else if (em->f[i].id == GI_DIAG_ID_STATUS2)
+        {
+            c->diag_b0 = em->f[i].data[0];
+        }
+    }
+}
+
+/* One frame, 5 ms after the last, and the tick that follows it. */
+static void core_frame(core_run_t *c, uint32_t id, const uint8_t *d, uint8_t dlc)
+{
+    const gi_bus_t bus = { .can_enabled = true, .bus_ours = true };
+    gi_emit_t em = { 0 };
+    gi_events_t ev = { 0 };
+    c->now += 5000;
+    gi_on_frame(&c->st, id, dlc, d, c->now, &em, &ev);
+    core_emits(c, &em);
+    memset(&em, 0, sizeof(em));
+    gi_tick(&c->st, c->now + 100, &bus, &em, &ev);
+    core_emits(c, &em);
+    core_events(c, &ev);
+}
+
+/* The queue attempt for the latest answer, and the controller's verdict. */
+static void core_queued(core_run_t *c, bool queued)
+{
+    gi_events_t ev = { 0 };
+    gi_on_tx_result(&c->st, &c->answer, queued, false, c->now + 200, &ev);
+    core_events(c, &ev);
+}
+
+static void core_done(core_run_t *c, bool ok)
+{
+    gi_events_t ev = { 0 };
+    gi_on_tx_done(&c->st, ok, c->now + 400, &ev);
+    core_events(c, &ev);
+}
+
+/* A 0x051; true if the core answered it. The caller reports the answer. */
+static bool core_command(core_run_t *c)
+{
+    uint8_t cmd[6];
+    memcpy(cmd, VCM, sizeof(cmd));
+    cmd[5] = (uint8_t)(c->ctr++ & 0x0F);
+    c->have_answer = false;
+    core_frame(c, GI_VCM_ID, cmd, 6);
+    return c->have_answer;
+}
+
+/* One round of the gate's frames, each answer completing on time. */
+static void core_round(core_run_t *c)
+{
+    static const uint8_t CONT[8] = { 11 << 2 };
+    static const uint8_t SOC[8]  = { 0x4E, 0x20 };      /* 50.00 % */
+    static const uint8_t SHF[8]  = { 0, 0, 0, 0, 0, 0, 2 << 4 };
+    static const uint8_t FC[8]   = { 0 };
+    const uint8_t key[8] = { (uint8_t)(c->key ? 0x10 : 0x00) };
+    const uint8_t flt[8] = { 0, 0, 0, 0, 0, 0, 0, c->flt_b7 };
+
+    if (core_command(c))
+    {
+        core_queued(c, true);
+        core_done(c, true);
+    }
+    core_frame(c, GI_KEY_ID, key, 8);
+    core_frame(c, GI_CONTACTOR_ID, CONT, 8);
+    core_frame(c, GI_SOC_ID, SOC, 8);
+    core_frame(c, GI_FAULT_ID, flt, 8);
+    core_frame(c, GI_MMODE_ID, SHF, 8);
+    core_frame(c, GI_FAILCOUNT_ID, FC, 8);
+}
+
+static bool core_live(core_run_t *c)
+{
+    for (int i = 0; i < 100 && !c->st.inh.inhibit_live; i++)
+    {
+        core_round(c);
+    }
+    return c->st.inh.inhibit_live
+        && c->st.inh.abort_reason == GI_ABORT_NONE;
+}
+
+static void core_key_cycle(core_run_t *c)
+{
+    c->key = false;
+    core_round(c);
+    c->key = true;
+    core_round(c);
+}
+
+/*
+ * From live: an answer handed over, trip 1, then the answer's failure --
+ * refused by the driver, or accepted and then reported as failed.
+ */
+static void core_fail_after_trip1(core_run_t *c, bool refused)
+{
+    static const uint8_t CA[8] = { 0, 0, 0, 0, 0, 0, 0, GI_FAULT_ACTIVE };
+    const char *which = refused ? "refused" : "failed";
+    c->watch = refused ? GI_ABORT_TX_NOT_QUEUED : GI_ABORT_TX_FAILED;
+
+    CHECK(core_command(c), "%s PRECONDITION: a live core did not answer", which);
+    if (!refused)
+    {
+        core_queued(c, true);
+    }
+    const uint32_t fail_before = c->st.ic.tx_fail;
+    core_frame(c, GI_FAULT_ID, CA, 8);
+    CHECK(c->st.inh.abort_latched
+          && c->st.inh.abort_reason == GI_ABORT_VCM_FAULT,
+          "%s PRECONDITION: 0xCA did not latch trip 1: \"%s\"", which,
+          gi_abort_name(c->st.inh.abort_reason));
+
+    c->watched = 0;
+    if (refused)
+    {
+        core_queued(c, false);
+    }
+    else
+    {
+        core_done(c, false);
+    }
+    CHECK(c->st.ic.tx_fail == fail_before + 1,
+          "%s: tx_fail went from %u to %u, not up by 1", which,
+          (unsigned)fail_before, (unsigned)c->st.ic.tx_fail);
+    CHECK(c->watched == 1, "%s: the later trip raised %d ABORT events, not 1",
+          which, c->watched);
+    CHECK(c->st.inh.abort_latched && !c->st.inh.inhibit_live
+          && c->st.inh.abort_reason == GI_ABORT_VCM_FAULT,
+          "%s: the later trip replaced the first one's reason with \"%s\"",
+          which, gi_abort_name(c->st.inh.abort_reason));
+
+    c->diag_b0 = -1;
+    for (int i = 0; i < 50; i++)                /* a full diag rotation */
+    {
+        core_round(c);
+    }
+    CHECK(c->diag_b0 == GI_ABORT_VCM_FAULT,
+          "%s: 0x7F8 B0 is %d, want %d vcm_fault", which, c->diag_b0,
+          (int)GI_ABORT_VCM_FAULT);
+}
+
+/* From live, with no trip before it: a failed answer names itself. */
+static void core_fail_names_itself(core_run_t *c, const char *after)
+{
+    CHECK(core_live(c), "PRECONDITION: not live after %s", after);
+    CHECK(core_command(c), "PRECONDITION: no answer after %s", after);
+    core_queued(c, true);
+    core_done(c, false);
+    CHECK(c->st.inh.abort_latched
+          && c->st.inh.abort_reason == GI_ABORT_TX_FAILED,
+          "after %s, a failed answer gave \"%s\", not its own reason", after,
+          gi_abort_name(c->st.inh.abort_reason));
+}
+
+static void case_first_trip_reason_stays(void)
+{
+    case_begin("case 108: a transmit reported as failed or refused after a trip "
+               "leaves that trip's reason (spec 7, Q148)");
+    static core_run_t c;
+    memset(&c, 0, sizeof(c));
+    c.now = 1000000;
+    c.key = true;
+    c.flt_b7 = 0xC8;
+    c.diag_b0 = -1;
+    gi_init(&c.st, NULL);
+    gi_events_t ev = { 0 };
+    gi_set_mode(&c.st, GI_INHIBIT, 500, c.now, &ev);
+
+    CHECK(core_live(&c), "PRECONDITION: the core did not go live");
+    core_fail_after_trip1(&c, false);
+    core_key_cycle(&c);
+    core_fail_names_itself(&c, "a key-on");
+
+    gi_set_mode(&c.st, GI_INHIBIT, 500, c.now, &ev);
+    CHECK(core_live(&c), "PRECONDITION: not live after the re-arm");
+    core_fail_after_trip1(&c, true);
+    gi_set_mode(&c.st, GI_INHIBIT, 500, c.now, &ev);
+    core_fail_names_itself(&c, "a re-arm");
+    case_end();
+}
+
 #if GI_FORCE_INHIBIT
 /*
  * What force_round() sends that gate_round() fixes (cases 91 and 92): 0x617's
@@ -9045,6 +9272,7 @@ int main(int argc, char **argv)
     case_hold_off_at_key_on();
     case_gate_refuses_fail_count_high();
     case_gate_refuses_no_b5_seen();
+    case_first_trip_reason_stays();
 
     printf("\n%s\n", g_fail ? "FAILURES" : "all shim cases pass");
     return g_fail ? 1 : 0;

@@ -1034,6 +1034,22 @@ position of the case's choice.
   outside the worker; the gate passing with no B5 seen since boot; and the
   hold waiving that.
 
+## The first trip's reason (spec 7, 12.4; user, 2026-12-28, Q148)
+
+The first trip's reason stays until its latch is cleared. A later trip is
+counted and raises its event, and does not replace the reason.
+
+* **Case 108** drives the core directly. In the worker, a trip gives up the
+  pending answer as a stand-down (5.2 items 5 and 6), so the core is not told
+  that the answer then failed. Live, with an answer and no verdict on it,
+  `0x617` B7 reads `0xCA` and trip 1 latches. Then the answer is reported as
+  failed, and in a second run as refused. The reason and `0x7F8` B0 keep the
+  VCM fault, `tx_fail` goes up by 1, and the later trip raises its own abort
+  event. After a key-on, and after a re-arm, a failed answer alone gives its
+  own reason.
+* Mutants E54 and E55 (`mutate.py`): the last trip's reason wins; a later
+  trip raises no event.
+
 ## The `decide` histogram (spec 11, 12.4; user, 2026-12-12, Q68)
 
 `decide` times each `0x051` from receipt to the end of `gi_on_frame()`. The
