@@ -51,22 +51,24 @@ Run this in one terminal and vehicle_runner.py in another:
         --channel 239.0.2.4 --port 43217 --live
 
 THE MODELS ARE THE SHARED ONES (the gen-inhibit reviewer's batch of 2026-12-28,
-item 2c; file map "Modeler", user 2026-12-28). The GENE MCU is
-vtrux_models.gene's Gene, and the VCM's 0x051, 0x644, 0x617 and 0x5A0 are
-vtrux_models.vcm's VCM with a GenCommand, at the "shared/models" pin, loaded by
-bench/gi_core_pin.py's use_models(), which refuses a wrong or changed checkout.
-This file is now only the bus part, the tester's: it opens the segment, runs the
-passes of the models' interface (shared/models/MODELS.md, "A pass") on the
-host's clock, sends what the models make, and gives the Gene what others put on
-the segment. Each pass steps and emits the VCM first and gives its frames to the
-Gene, then steps and emits the Gene (gene.md: the inverter gets the VCM's frame
-in the pass that made it) and gives its frames to the VCM, which reads the
-shaft's speed on 0x054: without it every start fails (vcm.md).
+item 2c; file map "Modeler", user 2026-12-28), at the "shared/models" pin, loaded
+by bench/gi_core_pin.py's use_models(), which refuses a wrong or changed
+checkout. From tag 2026.12.28.11 they are vtrux_models.genset's GenSet: the VCM
+with its GenCommand (0x051, 0x644, 0x617, 0x5A0), the GENE MCU (Gene) and the
+engine (Engine), wired by the shaft and the throttle wire (shared/models/
+MODELS.md, "The generator set"). This file is only the bus part, the tester's: it
+opens the segment, runs GenSet's passes on the host's clock, sends what the models
+make, and gives the Gene what others put on the segment.
 
 From tag 2026.12.28.6 (the gen-inhibit reviewer, 2026-12-28) the VCM asks as the
 truck's does: crank stages with a peak of 1736 counts, a failed start tried
 again about 10 s later, and the count of failed starts on 0x5A0, which the
 model sends. --stop-at replaced --gen-seconds, as in the model.
+
+From tag 2026.12.28.11 the shaft turns by the engine's own model, and the VCM
+finds the load's torque with its speed loop. The load is what the truck's driving
+asks for, two inputs of the VCM (LOAD_PCT, LOAD_RPM). It counts from 5 s after a
+start. The model used to ask for a fixed -1200 counts there, at 1500 rpm.
 
 What changed from the old Gene class and VCM schedule here, by the modeler's
 fixes (gene.md "Defects of the old code, fixed since the move"):
@@ -101,8 +103,8 @@ try:
 except gi_core_pin.Refused as e:
     raise SystemExit("bench_vehicle: %s" % e)
 from vtrux_models import Frame, HostClock
-from vtrux_models.gene import Gene
-from vtrux_models.vcm import GenCommand, VCM
+from vtrux_models.genset import GenSet
+from vtrux_models.vcm import GenCommand
 
 # -- clock ------------------------------------------------------------------
 # The models' HostClock reads time.perf_counter(): QueryPerformanceCounter() on
@@ -118,6 +120,9 @@ STATUS = 0x617               # the VCM's fault flag, B7
 STATUS_PERIOD_S = 0.100      # the model's period of it
 PT_EXT = 0x18EFC000          # so the "extended frames present" check passes
 PT_EXT_PERIOD_S = 0.100
+# The load on an engine that runs. At this throttle, 65 counts, the VCM expects
+# about 149 Nm of the engine (speed_loop.py), so it asks for about -1200 counts.
+LOAD_PCT, LOAD_RPM = 25.5, 1500
 MAX_SLEEP_S = 0.002          # the longest sleep between passes
 # The most host time one pass counts. After a pass more than 80 ms late (8 slots)
 # the Gene starts its 10 ms slots anew from that moment, while the VCM keeps its
@@ -169,10 +174,11 @@ def main():
     ap.add_argument("--channel", default=SEGMENT)
     ap.add_argument("--port", type=int, default=PORT)
     a = ap.parse_args()
+    command = dict(start_at=a.start_at, stop_at=a.stop_at,
+                   start=not a.no_start, fault_at=a.fault_at,
+                   fault_until=a.fault_until)
     try:
-        cmd = GenCommand(start_at=a.start_at, stop_at=a.stop_at,
-                         start=not a.no_start, fault_at=a.fault_at,
-                         fault_until=a.fault_until)
+        GenCommand(**command)
     except ValueError as e:                 # before the bus is opened
         ap.error(str(e))
 
@@ -181,8 +187,11 @@ def main():
                                            bitrate=500000),
                         receive_own_messages=False)
     clock = HostClock(max_gap_s=MAX_GAP_S)
-    vcm = VCM(clock, gen_command=cmd)
-    gene = Gene(clock, receiver=a.receiver, latch_on_dup=a.latch_on_dup)
+    gs = GenSet(clock, gen_command=command,
+                gene=dict(receiver=a.receiver, latch_on_dup=a.latch_on_dup))
+    vcm, gene, cmd = gs.vcm, gs.gene, gs.vcm.gen_command
+    vcm.set_input("load_throttle_pct", LOAD_PCT)
+    vcm.set_input("load_ref_rpm", LOAD_RPM)
     print("bench vehicle on %s:%d  receiver=%s latch_on_dup=%s start_at=%s "
           "stop_at=%s fault_at=%s fault_until=%s status_until=%s status_gap=%s silent=%s"
           % (a.channel, a.port, a.receiver,
@@ -224,9 +233,7 @@ def main():
                         continue
                     gene.ports["pt"].deliver(Frame(t, m.arbitration_id, key,
                                                    m.is_extended_id, "bus"))
-            vcm.step()                                     # 3-5. the VCM first
-            vcm.emit()
-            for f in vcm.ports["pt"].drain():
+            for f in gs.run_pass():                        # 3-5. the models
                 if f.arb_id == STATUS and a.status_until is not None and t >= a.status_until:
                     continue
                 if f.arb_id == STATUS:
@@ -237,15 +244,9 @@ def main():
                     last_status = t
                 send(to_msg(f))
                 if f.arb_id == CMD:
-                    mine[f.data] = t
-                    gene.ports["pt"].deliver(f)            # the real VCM frame reaches it too
+                    mine[f.data] = t                       # the Gene has it already
             if len(mine) > 64:
                 mine = {k: v for k, v in mine.items() if t - v < MINE_KEEP_S}
-            gene.step()                                    # then the inverter
-            gene.emit()
-            for f in gene.ports["pt"].drain():
-                send(to_msg(f))
-                vcm.ports["pt"].deliver(f)                 # 0x054: the shaft's speed
             if t >= next_ext:
                 send(can.Message(arbitration_id=PT_EXT, is_extended_id=True,
                                  data=bytes(8), dlc=8))

@@ -144,7 +144,7 @@ MUTANTS = [
     ("bench: --status-until not applied", BENCH, "nostatus",
      "a.status_until is not None and t >= a.status_until", "False"),
     ("bench: the VCM does not hear 0x054", BENCH, "faultclear",
-     '                vcm.ports["pt"].deliver(f)', '                pass'),
+     "gs = GenSet(clock, ", 'gs = GenSet(clock, between=lambda f, to: [f] if to == "gene" else [], '),
     ("bench: the inverter does not hear the runner", BENCH, "counter",
      '                    gene.ports["pt"].deliver(Frame(', '                    (lambda f: None)(Frame('),
 ]
