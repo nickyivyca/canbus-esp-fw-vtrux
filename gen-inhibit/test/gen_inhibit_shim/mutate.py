@@ -205,14 +205,14 @@ def _IF_FORCE(on, off=""):
 
 MUT = {
  "M2_no_diag_deferral": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (st->tx_pending)\n    {\n        /* fall through to the interlocks; the page goes out next tick */\n    }\n    else if (",
+  "    if (st->ic.tx_pending)\n    {\n        /* fall through to the interlocks; the page goes out next tick */\n    }\n    else if (",
   "    if (0)\n    {\n    }\n    else if (")]),
  "M4_quiesce_self_off_removed": ("firmware/main/gen_inhibit.c", [(
   "    s_core.self_off = GI_SELF_OFF_QUIESCE;", "    ")]),
  "M5_rx_error_self_off_removed": ("firmware/main/gen_inhibit_core.c", [(
   "        st->self_off = GI_SELF_OFF_RX_ERRORS;", "        ")]),
  "M6_passive_builds_frame": ("firmware/main/gen_inhibit_core.c", [(
-  "            st->would_tx++;\n            return;", "            st->would_tx++;")]),
+  "            st->ic.would_tx++;\n            return;", "            st->ic.would_tx++;")]),
  "M7_no_predrain": ("firmware/main/gen_inhibit.c", [(
   "            (void)twai_port_poll_alerts();\n            (void)twai_port_take_tx_failed();",
   "            ")]),
@@ -230,7 +230,7 @@ MUT = {
  "N6_offset_limit_relaxed": ("firmware/main/gen_inhibit.c", [(
   "    if (offset_us > 4000)", "    if (offset_us > 40000)")]),
  "N7_skip_trip_ignored": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (trip && st->inhibit_live)", "    if (0)")]),
+  "    if (trip && st->inh.inhibit_live)", "    if (0)")]),
  "T1_credit_never_held": ("firmware/main/gen_inhibit.c", [(
   "            gs_rx_dequeued(&s_sched, rx.identifier == GI_VCM_ID, rx_waiting);",
   "            gs_rx_dequeued(&s_sched, rx.identifier == GI_VCM_ID, 0u);")]),
@@ -287,19 +287,19 @@ MUT = {
  # real survivors and now have scenarios; K01 and K12 were judged equivalent and
  # are not here -- K01's reasoning is recorded in bus_alive_since()'s comment.
  "K06_rearm_keeps_abort_latch": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->abort_latched = false;\n    st->rpm_over = false;",
-  "    st->rpm_over = false;")]),
+  "    st->inh.abort_latched = false;\n    st->inh.rpm_over = false;",
+  "    st->inh.rpm_over = false;")]),
  # K08's text moved on 2026-12-08: the key-on reset of fb_ever and rpm_ever is
  # above the "nothing was latched" return now (spec 7.1, Q39).
  "K08_keyon_keeps_rpm_ever": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->fb_ever       = false;\n    st->rpm_ever      = false;\n\n    if (!st->abort_latched",
-  "    st->fb_ever       = false;\n\n    if (!st->abort_latched")]),
+  "    st->inh.fb_ever       = false;\n    st->inh.rpm_ever      = false;\n",
+  "    st->inh.fb_ever       = false;\n")]),
  "K17_soc_threshold_le": ("firmware/main/gen_inhibit_core.c", [(
   "            if (raw < st->cfg.soc_min_raw)",
   "            if (raw <= st->cfg.soc_min_raw)")]),
  "K21_soc_recovery_unlatches": ("firmware/main/gen_inhibit_core.c", [(
-  "            else\n            {\n                st->soc_low_count = 0;\n            }",
-  "            else\n            {\n                st->soc_low_count = 0;\n                st->disabled = false;\n            }")]),
+  "            else\n            {\n                st->inh.soc_low_count = 0;\n            }",
+  "            else\n            {\n                st->inh.soc_low_count = 0;\n                st->inh.disabled = false;\n            }")]),
  # ---- ROUND 6: the shim -> driver copy boundary ---------------------------
  #
  # Every one of these lives in dispatch_emits(), in the four lines that copy a
@@ -410,9 +410,9 @@ MUT = {
  # rule than spec 7 states, and it is the mistake the call site's comment
  # exists to warn against -- so it needs a mutation rather than a comment.
  "W02_evidence_window_mismatch": ("firmware/main/gen_inhibit_core.c", [(
-  """        && bus_alive_since_w(st, st->have_fault, st->seen_fault,
+  """        && bus_alive_since_w(st, st->sig.have_fault, st->sig.seen_fault,
                              (int64_t)st->cfg.fault_fresh_us))""",
-  """        && bus_alive_since_w(st, st->have_fault, st->seen_fault,
+  """        && bus_alive_since_w(st, st->sig.have_fault, st->sig.seen_fault,
                              (int64_t)st->cfg.fresh_us))""")]),
 
  # Ruling 2: the GENE family ordering put back the way it was, by making the
@@ -421,9 +421,9 @@ MUT = {
  # Caught by gene-family-quiet-together; gene-rpm-stale-while-fb-fresh proves
  # the other direction is not broken by the fix.
  "W03_gene_order_reverted": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (st->fb_ever && !gi_fresh(st, st->have_fb, st->seen_fb, now)",
-  """    if (st->fb_ever && gi_fresh(st, st->have_rpm, st->seen_rpm, now)
-        && !gi_fresh(st, st->have_fb, st->seen_fb, now)""")]),
+  "    if (st->inh.fb_ever && !gi_fresh(st, st->sig.have_fb, st->sig.seen_fb, now)",
+  """    if (st->inh.fb_ever && gi_fresh(st, st->sig.have_rpm, st->sig.seen_rpm, now)
+        && !gi_fresh(st, st->sig.have_fb, st->sig.seen_fb, now)""")]),
 
  # Ruling 3: the debounce count. The behaviour was already pinned by
  # low-soc-debounce; what changed today is that spec 6.2 states the number, so
@@ -438,17 +438,18 @@ MUT = {
  # (case 72). G4 takes out Q41's guard (case 74), G5 shortens it to 1 s (case
  # 74). G6 and G7 take out condition 10's two halves (cases 75, 76).
  "G1_keyon_once_heard_only_on_a_latch": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->fb_ever       = false;\n    st->rpm_ever      = false;\n\n    if (!st->abort_latched && !st->disabled)\n    {\n        return;                 /* nothing was latched */\n    }\n",
-  "    if (!st->abort_latched && !st->disabled)\n    {\n        return;                 /* nothing was latched */\n    }\n    st->fb_ever       = false;\n    st->rpm_ever      = false;\n")]),
+  "    st->inh.fb_ever       = false;\n    st->inh.rpm_ever      = false;\n", ""), (
+  "    if (!st->inh.abort_latched && !st->inh.disabled)\n    {\n        return;                 /* nothing was latched */\n    }\n",
+  "    if (!st->inh.abort_latched && !st->inh.disabled)\n    {\n        return;                 /* nothing was latched */\n    }\n    st->inh.fb_ever       = false;\n    st->inh.rpm_ever      = false;\n")]),
  "G2_gate_ignores_soc": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (st->soc_gate_raw < st->cfg.soc_min_raw)\n",
+  "    if (st->inh.soc_gate_raw < st->cfg.soc_min_raw)\n",
   "    if (0)\n")]),
  "G3_gate_soc_le": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (st->soc_gate_raw < st->cfg.soc_min_raw)\n",
-  "    if (st->soc_gate_raw <= st->cfg.soc_min_raw)\n")]),
+  "    if (st->inh.soc_gate_raw < st->cfg.soc_min_raw)\n",
+  "    if (st->inh.soc_gate_raw <= st->cfg.soc_min_raw)\n")]),
  "G4_no_wake_guard": ("firmware/main/gen_inhibit_core.c", [(
-  "    return st->soc_valid\n        && (now - st->soc_wake_at) >= st->cfg.soc_wake_guard_us;\n",
-  "    return st->soc_valid;\n")]),
+  "    return st->inh.soc_valid\n        && (now - st->inh.soc_wake_at) >= st->cfg.soc_wake_guard_us;\n",
+  "    return st->inh.soc_valid;\n")]),
  "G5_wake_guard_1s": ("firmware/main/gen_inhibit_core.c", [(
   "c->soc_wake_guard_us = 1500000;", "c->soc_wake_guard_us = 1000000;")]),
  "G6_image_state_ignored": ("firmware/main/gen_inhibit.c", [(
@@ -484,8 +485,8 @@ MUT = {
   "        b->bus_error_count = errev_since_install();",
   "        b->bus_error_count = st.bus_errors - s_at_install.bus_errors;")]),
  "E7_ctr_jump_after_stale": ("firmware/main/gen_inhibit_core.c", [(
-  "            else if (!stale_051)                       st->ctr_steps_bad++;",
-  "            else                                       st->ctr_steps_bad++;")]),
+  "            else if (!stale_051)                       st->ic.ctr_steps_bad++;",
+  "            else                                       st->ic.ctr_steps_bad++;")]),
  # Spec 11's decide histogram (user, 2026-12-12, Q68), case 82. E8 records it
  # in every mode, not only INHIBIT and PASSIVE.
  "E8_decide_every_mode": ("firmware/main/gen_inhibit_core.c", [(
@@ -515,46 +516,48 @@ MUT = {
  # m_mode latch; E20 the poster applies it, not the worker; E21 it is on at
  # boot; E22 it holds in INHIBIT only, not in PASSIVE's dry run.
  "E14_force_m_mode_releases": ("firmware/main/gen_inhibit_core.c", [(
-  "        if (pos == GI_MMODE_VALUE && !st->force_inhibit)\n",
+  "        if (pos == GI_MMODE_VALUE && !st->inh.force_inhibit)\n",
   "        if (pos == GI_MMODE_VALUE)\n")]),
  "E15_force_kept_at_key_on": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->force_inhibit = false;\n", "")]),
+  "    st->inh.force_inhibit = false;\n", "")]),
  "E16_force_off_only_with_a_latch": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->force_inhibit = false;\n", ""), (
-  "    st->disable_code  = GI_DISABLE_NONE;\n",
-  "    st->disable_code  = GI_DISABLE_NONE;\n" + _IF_FORCE("    st->force_inhibit = false;\n"))]),
+  "    st->inh.force_inhibit = false;\n", ""), (
+  "    st->inh.disable_code  = GI_DISABLE_NONE;\n",
+  "    st->inh.disable_code  = GI_DISABLE_NONE;\n" + _IF_FORCE("    st->inh.force_inhibit = false;\n"))]),
  "E17_force_off_at_arm": ("firmware/main/gen_inhibit_core.c", [(
-  "    gi_hist_reset(&st->decide);\n",
-  "    gi_hist_reset(&st->decide);\n" + _IF_FORCE("    st->force_inhibit = false;\n"))]),
+  "    gi_hist_reset(&st->ic.decide);\n",
+  "    gi_hist_reset(&st->ic.decide);\n" + _IF_FORCE("    st->inh.force_inhibit = false;\n"))]),
  "E18_force_stops_low_soc": ("firmware/main/gen_inhibit_core.c", [(
   "            if (raw < st->cfg.soc_min_raw)\n",
-  _IF_FORCE("            if (raw < st->cfg.soc_min_raw && !st->force_inhibit)\n",
+  _IF_FORCE("            if (raw < st->cfg.soc_min_raw && !st->inh.force_inhibit)\n",
             "            if (raw < st->cfg.soc_min_raw)\n"))]),
  "E19_force_lifts_m_mode": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->force_inhibit = on;     /* spec 6.5; see the header */\n",
-  "    st->force_inhibit = on;\n    if (on) { st->disabled = false; "
-  "st->disable_code = GI_DISABLE_NONE; }\n")]),
+  "    st->inh.force_inhibit = on;     /* spec 6.5; see the header */\n",
+  "    st->inh.force_inhibit = on;\n    if (on) { st->inh.disabled = false; "
+  "st->inh.disable_code = GI_DISABLE_NONE; }\n")]),
  "E20_force_not_by_the_worker": ("firmware/main/gen_inhibit.c", [(
+  "esp_err_t gen_inhibit_set_force(bool on)\n{\n"
   "    /* The worker would wait for itself; nothing in it calls this. */\n",
+  "esp_err_t gen_inhibit_set_force(bool on)\n{\n"
   "    gi_set_force_inhibit(&s_core, on);\n    return ESP_OK;\n")]),
  "E21_force_on_at_boot": ("firmware/main/gen_inhibit_core.c", [(
   "    memset(st, 0, sizeof(*st));\n",
-  "    memset(st, 0, sizeof(*st));\n" + _IF_FORCE("    st->force_inhibit = true;\n"))]),
+  "    memset(st, 0, sizeof(*st));\n" + _IF_FORCE("    st->inh.force_inhibit = true;\n"))]),
  "E22_force_inhibit_only": ("firmware/main/gen_inhibit_core.c", [(
-  "        if (pos == GI_MMODE_VALUE && !st->force_inhibit)\n",
-  "        if (pos == GI_MMODE_VALUE && !(st->force_inhibit && st->mode == GI_INHIBIT))\n")]),
+  "        if (pos == GI_MMODE_VALUE && !st->inh.force_inhibit)\n",
+  "        if (pos == GI_MMODE_VALUE && !(st->inh.force_inhibit && st->mode == GI_INHIBIT))\n")]),
  # Spec 6.5, "a miss still stands down" (user, 2026-12-13), cases 91 and 92:
  # E23 force-inhibit stops trip 4 (engine turning); E24 it stops trip 1 (the
  # VCM fault).
  "E23_force_stops_trip4": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (st->gene_rpm >= st->cfg.start_abort_rpm)\n",
-  _IF_FORCE("    if (st->gene_rpm >= st->cfg.start_abort_rpm && !st->force_inhibit)\n",
-            "    if (st->gene_rpm >= st->cfg.start_abort_rpm)\n"))]),
+  "    if (st->sig.gene_rpm >= st->cfg.start_abort_rpm)\n",
+  _IF_FORCE("    if (st->sig.gene_rpm >= st->cfg.start_abort_rpm && !st->inh.force_inhibit)\n",
+            "    if (st->sig.gene_rpm >= st->cfg.start_abort_rpm)\n"))]),
  "E24_force_stops_trip1": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (st->vcm_fault == GI_FAULT_ACTIVE)\n    {\n"
+  "    if (st->sig.vcm_fault == GI_FAULT_ACTIVE)\n    {\n"
   "        inhibit_abort(st, GI_ABORT_VCM_FAULT",
-  _IF_FORCE("    if (st->vcm_fault == GI_FAULT_ACTIVE && !st->force_inhibit)\n",
-            "    if (st->vcm_fault == GI_FAULT_ACTIVE)\n")
+  _IF_FORCE("    if (st->sig.vcm_fault == GI_FAULT_ACTIVE && !st->inh.force_inhibit)\n",
+            "    if (st->sig.vcm_fault == GI_FAULT_ACTIVE)\n")
   + "    {\n        inhibit_abort(st, GI_ABORT_VCM_FAULT")]),
  # Spec 7 trip 6, "any 10 error frames within 10 s of each other, wherever
  # they fall in time" (the tester's g57 norm-wide, 2026-12-13), cases 93 to
@@ -564,27 +567,27 @@ MUT = {
  # oldest frame has left it; E27 a key-on keeps the burst (spec 7: only a
  # key-on clears the history, so it must).
  "E25_trip6_newest_ten_only": ("firmware/main/gen_inhibit_core.c", [(
-  "                st->have_err_burst = true;\n            }\n",
-  "                st->have_err_burst = true;\n            }\n"
-  "            else\n            {\n                st->have_err_burst = false;\n            }\n")]),
+  "                st->ic.have_err_burst = true;\n            }\n",
+  "                st->ic.have_err_burst = true;\n            }\n"
+  "            else\n            {\n                st->ic.have_err_burst = false;\n            }\n")]),
  "E26_trip6_ring_scan": ("firmware/main/gen_inhibit_core.c", [(
-  "    return st->have_err_burst\n"
-  "           && (now - st->err_burst_at) <= st->cfg.err_window_us;\n",
-  "    for (uint32_t k = st->cfg.err_min_trip; k <= (uint32_t)st->err_n; k++)\n"
+  "    return st->ic.have_err_burst\n"
+  "           && (now - st->ic.err_burst_at) <= st->cfg.err_window_us;\n",
+  "    for (uint32_t k = st->cfg.err_min_trip; k <= (uint32_t)st->ic.err_n; k++)\n"
   "    {\n"
   "        const uint32_t ring = (uint32_t)GI_ERR_RING;\n"
-  "        const uint8_t nw = (uint8_t)(((uint32_t)st->err_head + ring\n"
+  "        const uint8_t nw = (uint8_t)(((uint32_t)st->ic.err_head + ring\n"
   "                                      - (k - st->cfg.err_min_trip) - 1u) % ring);\n"
-  "        const uint8_t od = (uint8_t)(((uint32_t)st->err_head + ring - k) % ring);\n"
-  "        if ((st->err_at[nw] - st->err_at[od]) <= st->cfg.err_window_us\n"
-  "            && (now - st->err_at[nw]) <= st->cfg.err_window_us)\n"
+  "        const uint8_t od = (uint8_t)(((uint32_t)st->ic.err_head + ring - k) % ring);\n"
+  "        if ((st->ic.err_at[nw] - st->ic.err_at[od]) <= st->cfg.err_window_us\n"
+  "            && (now - st->ic.err_at[nw]) <= st->cfg.err_window_us)\n"
   "        {\n"
   "            return true;\n"
   "        }\n"
   "    }\n"
   "    return false;\n")]),
  "E27_trip6_burst_kept_at_key_on": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->have_err_burst = false;\n", "")]),
+  "    st->ic.have_err_burst = false;\n", "")]),
  # Spec 7 trip 6's 200 and spec 11's history depth of 200 (user, 2026-12-13,
  # Q95), cases 42 and 79: E28 the threshold back to 10; E29 the ring back to
  # 16, which also clamps the threshold to 16; E30 the page's err_n search one
@@ -607,46 +610,46 @@ MUT = {
  "E31_fail_count_threshold_91": ("firmware/main/gen_inhibit_core.c", [(
   "    c->fail_count_release = 90;\n", "    c->fail_count_release = 91;\n")]),
  "E32_fail_count_more_than": ("firmware/main/gen_inhibit_core.c", [(
-  "        if (count >= st->cfg.fail_count_release && !st->hold)\n",
-  "        if (count > st->cfg.fail_count_release && !st->hold)\n")]),
+  "        if (count >= st->cfg.fail_count_release && !st->inh.hold)\n",
+  "        if (count > st->cfg.fail_count_release && !st->inh.hold)\n")]),
  "E33_gate_no_condition_11": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
+  "    if (!gi_fresh_w(st, st->sig.have_failcount, st->sig.seen_failcount, now,\n"
   "                    st->cfg.failcount_fresh_us)\n"
-  "        || !st->have_fail_count_val)\n    {\n"
-  "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;",
-  "    if (!st->have_fail_count_val)\n    {\n"
-  "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
+  "        || !st->sig.have_fail_count_val)\n    {\n"
+  "        st->inh.arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;",
+  "    if (!st->sig.have_fail_count_val)\n    {\n"
+  "        st->inh.arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
  "E34_gate_condition_11_late": ("firmware/main/gen_inhibit_core.c", [
-  ("    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
+  ("    if (!gi_fresh_w(st, st->sig.have_failcount, st->sig.seen_failcount, now,\n"
    "                    st->cfg.failcount_fresh_us)\n"
-   "        || !st->have_fail_count_val)\n    {\n"
-   "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;\n        return false;\n    }\n",
+   "        || !st->sig.have_fail_count_val)\n    {\n"
+   "        st->inh.arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;\n        return false;\n    }\n",
    ""),
   ("    if (st->boot_writes_pending)\n",
-   "    if (!gi_fresh_w(st, st->have_failcount, st->seen_failcount, now,\n"
+   "    if (!gi_fresh_w(st, st->sig.have_failcount, st->sig.seen_failcount, now,\n"
    "                    st->cfg.failcount_fresh_us)\n"
-   "        || !st->have_fail_count_val)\n    {\n"
-   "        st->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;\n        return false;\n    }\n"
+   "        || !st->sig.have_fail_count_val)\n    {\n"
+   "        st->inh.arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;\n        return false;\n    }\n"
    "    if (st->boot_writes_pending)\n")]),
  "E35_trip5_no_5a0": ("firmware/main/gen_inhibit_core.c", [(
-  "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
+  "        && bus_alive_since_w(st, st->sig.have_failcount, st->sig.seen_failcount,\n"
   "                             st->cfg.failcount_fresh_us))",
   "        && 0)")]),
  "E36_trip5_5a0_no_evidence": ("firmware/main/gen_inhibit_core.c", [(
-  "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
+  "        && bus_alive_since_w(st, st->sig.have_failcount, st->sig.seen_failcount,\n"
   "                             st->cfg.failcount_fresh_us))",
   "        && 1)")]),
  "E37_5a0_window_half": ("firmware/main/gen_inhibit_core.c", [(
   "    c->failcount_fresh_us = 1000000;", "    c->failcount_fresh_us = 500000;")]),
  "E38_5a0_evidence_window_mismatch": ("firmware/main/gen_inhibit_core.c", [(
-  "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
+  "        && bus_alive_since_w(st, st->sig.have_failcount, st->sig.seen_failcount,\n"
   "                             st->cfg.failcount_fresh_us))",
-  "        && bus_alive_since_w(st, st->have_failcount, st->seen_failcount,\n"
+  "        && bus_alive_since_w(st, st->sig.have_failcount, st->sig.seen_failcount,\n"
   "                             st->cfg.fresh_us))")]),
  "E39_force_stops_fail_count": ("firmware/main/gen_inhibit_core.c", [(
-  "        if (count >= st->cfg.fail_count_release && !st->hold)\n",
-  _IF_FORCE("        if (count >= st->cfg.fail_count_release && !st->hold && !st->force_inhibit)\n",
-            "        if (count >= st->cfg.fail_count_release && !st->hold)\n"))]),
+  "        if (count >= st->cfg.fail_count_release && !st->inh.hold)\n",
+  _IF_FORCE("        if (count >= st->cfg.fail_count_release && !st->inh.hold && !st->inh.force_inhibit)\n",
+            "        if (count >= st->cfg.fail_count_release && !st->inh.hold)\n"))]),
  # Spec 6.7's hold and gate condition 11's B5 test (user, 2026-12-16, Q99 to
  # Q104), cases 101 to 106: E40 the hold does not stop the 6.6 release, E45
  # no 0x7F8 B1 bit4, E47 the page's hold always 0 and E51 the poster sets it
@@ -658,44 +661,44 @@ MUT = {
  # (case 106); E52 the gate passes with no B5 seen since boot, and E53 the
  # hold waives that (reviewer, 2026-12-16; case 107).
  "E40_hold_ignored_by_release": ("firmware/main/gen_inhibit_core.c", [(
-  "        if (count >= st->cfg.fail_count_release && !st->hold)\n",
+  "        if (count >= st->cfg.fail_count_release && !st->inh.hold)\n",
   "        if (count >= st->cfg.fail_count_release)\n")]),
  "E41_hold_kept_at_key_on": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->hold = false;\n", "")]),
+  "    st->inh.hold = false;\n", "")]),
  "E42_gate_no_b5_check": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (!st->hold && st->last_fail_count >= st->cfg.fail_count_release)\n",
-  "    if (0 && st->last_fail_count >= st->cfg.fail_count_release)\n")]),
+  "    if (!st->inh.hold && st->sig.last_fail_count >= st->cfg.fail_count_release)\n",
+  "    if (0 && st->sig.last_fail_count >= st->cfg.fail_count_release)\n")]),
  "E43_gate_b5_ignores_hold": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (!st->hold && st->last_fail_count >= st->cfg.fail_count_release)\n",
-  "    if (st->last_fail_count >= st->cfg.fail_count_release)\n")]),
+  "    if (!st->inh.hold && st->sig.last_fail_count >= st->cfg.fail_count_release)\n",
+  "    if (st->sig.last_fail_count >= st->cfg.fail_count_release)\n")]),
  "E44_gate_b5_more_than": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (!st->hold && st->last_fail_count >= st->cfg.fail_count_release)\n",
-  "    if (!st->hold && st->last_fail_count > st->cfg.fail_count_release)\n")]),
+  "    if (!st->inh.hold && st->sig.last_fail_count >= st->cfg.fail_count_release)\n",
+  "    if (!st->inh.hold && st->sig.last_fail_count > st->cfg.fail_count_release)\n")]),
  "E52_gate_passes_with_no_b5": ("firmware/main/gen_inhibit_core.c", [(
-  "        || !st->have_fail_count_val)\n",
+  "        || !st->sig.have_fail_count_val)\n",
   "        || 0)\n")]),
  "E53_hold_waives_no_b5": ("firmware/main/gen_inhibit_core.c", [(
-  "        || !st->have_fail_count_val)\n",
-  "        || (!st->hold && !st->have_fail_count_val))\n")]),
+  "        || !st->sig.have_fail_count_val)\n",
+  "        || (!st->inh.hold && !st->sig.have_fail_count_val))\n")]),
  "E45_diag_no_hold_bit": ("firmware/main/gen_inhibit_core.c", [(
-  "                                       | (st->hold            ? 0x10 : 0));\n",
+  "                                       | (st->inh.hold            ? 0x10 : 0));\n",
   "                                       | 0);\n")]),
  "E46_hold_on_clears_latch": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->hold = on;              /* spec 6.7; see the header */\n",
-  "    st->hold = on;              /* spec 6.7; see the header */\n"
-  "    if (on) { st->disabled = false; st->disable_code = GI_DISABLE_NONE; }\n")]),
+  "    st->inh.hold = on;              /* spec 6.7; see the header */\n",
+  "    st->inh.hold = on;              /* spec 6.7; see the header */\n"
+  "    if (on) { st->inh.disabled = false; st->inh.disable_code = GI_DISABLE_NONE; }\n")]),
  "E47_page_hold_always_0": ("firmware/main/gen_inhibit.c", [(
-  "                     st->hold ? 1 : 0,      /* spec 6.7 and 11, 0 or 1 */\n",
+  "                     st->inh.hold ? 1 : 0,      /* spec 6.7 and 11, 0 or 1 */\n",
   "                     0,      /* spec 6.7 and 11, 0 or 1 */\n")]),
  "E48_hold_stops_m_mode": ("firmware/main/gen_inhibit_core.c", [(
   "        if (pos == GI_MMODE_VALUE)\n#endif\n",
-  "        if (pos == GI_MMODE_VALUE && !st->hold)\n#endif\n")]),
+  "        if (pos == GI_MMODE_VALUE && !st->inh.hold)\n#endif\n")]),
  "E49_hold_stops_low_soc": ("firmware/main/gen_inhibit_core.c", [(
   "            if (raw < st->cfg.soc_min_raw)\n",
-  "            if (raw < st->cfg.soc_min_raw && !st->hold)\n")]),
+  "            if (raw < st->cfg.soc_min_raw && !st->inh.hold)\n")]),
  "E50_hold_stops_trip5": ("firmware/main/gen_inhibit_core.c", [(
   "        inhibit_abort(st, GI_ABORT_STALE_FAILCOUNT, now, ev);\n",
-  "        if (!st->hold) inhibit_abort(st, GI_ABORT_STALE_FAILCOUNT, now, ev);\n")]),
+  "        if (!st->inh.hold) inhibit_abort(st, GI_ABORT_STALE_FAILCOUNT, now, ev);\n")]),
  "E51_hold_set_by_the_poster": ("firmware/main/gen_inhibit.c", [(
   "    const esp_err_t perr = post_request(REQ_KIND_HOLD,\n",
   "    (void)gi_set_hold(&s_core, on);\n"
