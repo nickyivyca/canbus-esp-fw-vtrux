@@ -91,7 +91,7 @@ def build_checks(st, bd, s2, sk, dbc_schema):
         # wire must be 0 "none".
         "0x7F8 abort_reason none": abort == 0,
 
-        # arm_gate_ok() sets arm_block = GI_BLOCK_NONE on its success path
+        # gi_inh_gate_ok() sets arm_block = GI_BLOCK_NONE on its success path
         # (gen_inhibit_core.c, last two lines of the function), so a device
         # that is live reports 0 here. Checked rather than assumed, because
         # the failure paths each set their own code and only the success path

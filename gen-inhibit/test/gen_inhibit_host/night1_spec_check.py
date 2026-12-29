@@ -373,9 +373,9 @@ CFG_MUTANTS = {
 }
 CORE_MUTANTS = {
     "K1_wake_guard_1s": [("c->soc_wake_guard_us = 1500000;", "c->soc_wake_guard_us = 1000000;")],
-    "K2_keyon_keeps_abort": [("    st->inh.abort_latched = false;\n    st->inh.abort_reason  = GI_ABORT_NONE;\n"
-                              "    st->inh.disabled      = false;",
-                              "    st->inh.abort_reason  = GI_ABORT_NONE;\n    st->inh.disabled      = false;")],
+    "K2_keyon_keeps_abort": [("    inh->abort_latched = false;\n    inh->abort_reason  = GI_ABORT_NONE;\n"
+                              "    inh->disabled      = false;",
+                              "    inh->abort_reason  = GI_ABORT_NONE;\n    inh->disabled      = false;")],
     "K3_no_m_mode": [("        if (pos == GI_MMODE_VALUE)\n#endif", "        if (pos == GI_MMODE_VALUE + 9)\n#endif")],
 }
 

@@ -321,7 +321,7 @@ def play(pcan, kvaser, stim, seconds, mutate=None, drop=(), capture=True):
 # gen_inhibit_core.h's own enum comment already said "spec 7 trip 8". A
 # miscount in the very comment warning against conflating two numberings.
 
-# arm_gate: the expected `arm_block`. Derived from arm_gate_ok()'s documented
+# arm_gate: the expected `arm_block`. Derived from gi_inh_gate_ok()'s documented
 # check order in gen_inhibit_core.c, which decides WHICH reason is reported
 # when several conditions fail at once -- for stale_bus, where a silent bus
 # fails most of the gate, 0x051-fresh is the FIRST check.
