@@ -18,8 +18,9 @@
     python3.13 -B shared/models/fidelity/engine_check.py --pin NAMES.json
 
 The model itself runs in E2 to E10. The truck's torque on the shaft is
-J dw/dt less the generator's torque (0x471); the speed is 0x054, the throttle
-reading 0x0C9 B4 and the fuel cut-off a bit of 0x3D1. 0x0C9 B5 says whether the
+J dw/dt less the generator's torque (0x471); the speed is 0x054. The throttle reading
+is 0x395 B7, the VCM's copy on the powertrain bus of what the ECM reads. The fuel cut-off
+is a bit of 0x3D1. 0x0C9 B5 says whether the
 engine runs on four of its six cylinders, and the model is told. In the smog pass it is
 also told the share of the fuel and the state with extra fuel, from the fuel flow of
 0x1ED (fuel_state.py). In the other logs the fuel is on or off by the bit, and the state
@@ -49,8 +50,8 @@ hold in each speed band too (its reviewer, 2026-12-28), and here E2, E4 and E6
 must hold on all cylinders and on four of them, each by itself. E3 does not: at idle
 on four the truck's torque swings by itself, faster than a mean can follow. E8's is
 a first limit (user, 2026-12-28, Q149). E9's are proposed values, our current selection
-(user, 2026-12-29, Q162), set after the model was measured. E10's is this check's own
-mark: nobody has ruled on it yet. E1 is a finding: it HOLDS when
+(user, 2026-12-29, Q162), set after the model was measured. E10's is one too (user,
+2026-12-29, Q173). E1 is a finding: it HOLDS when
 the model's inertia lies in the measured 95 % range or within 2 % of it.
 
 --can-fail changes one figure of the model at a time and runs the check that it
@@ -78,7 +79,7 @@ from vtrux_models.fidelity.parallel import pmap             # noqa: E402
 PINS = os.path.join(os.path.dirname(HERE), "engine", "pins.json")
 SMOG = "vtrux_20260617_193900"
 HELD_OUT = (SMOG + "_T28", SMOG + "_T29")      # the two floors were fitted without them
-IDS = {0x054, 0x471, 0x0C9, 0x3D1}
+IDS = {0x054, 0x471, 0x395, 0x0C9, 0x3D1}
 JOBS = 12
 J = 0.26                        # for the truck's torque: E1 measures it
 N, Q, APP, BODY, CUT, FOUR, FUEL, EXTRA = range(8)
@@ -106,6 +107,7 @@ LIMITS = {
     "E9 run-down": ("torque, 0.7 to 3 s after it shut", "Nm", 25, 80),
 }
 SELECTED = "proposed values, our current selection (user, 2026-12-29, Q162)"     # E9's two
+SELECTED_PEAK = "a proposed value, our current selection (user, 2026-12-29, Q173)"      # E10's
 UNDER_RPM, ABOVE_RPM = 150, 300               # E8: of the truck's highest speed. A model
                                                # that brakes too much is the unsafe one
 PASS_RPM, PASS_S = 4000, 0.3                   # and this speed is reached in time
@@ -137,17 +139,17 @@ def grid(recs, channels):
         m = (recs["id"] == can_id) & np.isin(recs["bus"], channels[bus])
         o = np.argsort(recs["t"][m], kind="stable")
         return recs["t"][m][o], d[m][o]
-    (gt, g), (qt, q), (et, e), (dt, s) = (of(*x) for x in (
-        (0x054, "pt"), (0x471, "pt"), (0x0C9, "obd"), (0x3D1, "obd")))
-    if min(map(len, (gt, qt, et, dt))) < 2:
+    (gt, g), (qt, q), (ct, c), (et, e), (dt, s) = (of(*x) for x in (
+        (0x054, "pt"), (0x471, "pt"), (0x395, "pt"), (0x0C9, "obd"), (0x3D1, "obd")))
+    if min(map(len, (gt, qt, ct, et, dt))) < 2:
         return []
     t0 = gt[0]
-    gt, qt, et, dt = ((t - t0) / 1e6 for t in (gt, qt, et, dt))
+    gt, qt, ct, et, dt = ((t - t0) / 1e6 for t in (gt, qt, ct, et, dt))
     at = np.arange(0, gt[-1], 0.01)
     x = np.column_stack([
         lin(gt, g[:, 0] + 256 * g[:, 1] - 0x7FFF, at),
         lin(qt, (q[:, 0] + 256 * q[:, 1] - 0x8000) * 0.125, at),
-        hold(et, e[:, 4], at), hold(dt, s[:, 1], at), hold(dt, s[:, 2] // 64 % 2, at),
+        hold(ct, c[:, 7], at), hold(dt, s[:, 1], at), hold(dt, s[:, 2] // 64 % 2, at),
         hold(et, e[:, 5] // 4 % 4 == 2, at)])
     ft, f = of(FUEL_ID, "obd")
     if len(ft):
@@ -604,7 +606,7 @@ def report(m):
     print("\nE8 the runaway, from %d rpm: highest speed at most %d rpm under the truck's and %d over, %d rpm within %.1f s of it: %s" % (FROM_RPM, UNDER_RPM, ABOVE_RPM, PASS_RPM, PASS_S, ok("E8")))
     for t, n, t4, n4, e in m["fit"]["E8"]:
         print("    highest: truck %.0f, model %.0f rpm; largest error %+.0f rpm; %d rpm after %.2f s, model %.2f s" % (t, n, e, PASS_RPM, t4, n4))
-    print("\nE10 the seven fast pushes of T28 and T29, not in the floors' fit: highest speed within %d rpm of the truck's (this check's own mark): %s" % (PEAK_RPM, ok("E10")))
+    print("\nE10 the seven fast pushes of T28 and T29, not in the floors' fit: highest speed within %d rpm of the truck's (%s): %s" % (PEAK_RPM, SELECTED_PEAK, ok("E10")))
     rms = lambda w: np.sqrt(((w[:, 1] - w[:, 0]) ** 2).mean())                 # noqa: E731
     for k in ("E10", *("E10 " + c for c in CONTROLS)):
         w = both(m, k)

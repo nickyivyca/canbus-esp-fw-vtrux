@@ -21,14 +21,13 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `loop.py` | the truck and the charger in closed loop on a virtual clock |
 | `captures.py` | the one reader of the captures, for the checks here and for a harness. See "The captures" |
 | `pins.json` | the can-tools commit whose `canbench` reads the captures |
-| `archive_check.py` | the one-time check that the archive gives the same frames as the files the models were pinned to, with `--can-fail` |
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
 | `test_fidelity.py` | tests of all of the above, of the models' B1 to B3, AC, PG and charge-done behaviours and of the loads' steps, with `--can-fail` |
 | `test_captures.py` | tests of `captures.py` on a small archive the test makes itself, with `--can-fail` |
 | `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/`, of the VCM's generator command and speed loop, and of the generator set, with `--can-fail` |
-| `engine_check.py` | the checks E1 to E10 of `engine/` against the truck's captures, with `--can-fail`. It judges E2 to E8 by gen-inhibit's limits. E1 is a finding. E10's mark is the check's own. E9's two are proposed values, our current selection (user, 2026-12-29, Q162) |
+| `engine_check.py` | the checks E1 to E10 of `engine/` against the truck's captures, with `--can-fail`. It judges E2 to E8 by gen-inhibit's limits. E1 is a finding. E9's two and E10's are proposed values, our current selection (user, 2026-12-29, Q162 and Q173) |
 | `fuel_state.py` | the share of the fuel and the state with extra fuel, told from the ECM's fuel flow. `engine_check.py` and `genset_check.py` drive the engine with it |
 | `genset_check.py` | the checks G1 to G6 of the VCM's speed loop, the inverter and the engine together, with `--can-fail`. G5 runs the old smog script itself. `--only PART` runs one part. `../vcm/vcm.md` has G1, G2 and G4, and `../engine/engine.md` the others |
 | `test_engine.py` | tests of `engine/` and of `fuel_state.py`, with no capture, with `--can-fail` |
@@ -108,6 +107,15 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   pin.
 
 ## Results
+
+**Commits `9515c0c6` and `5874a95a`, 2026-12-29, on madhouse-debian:** `engine_check.py` and `genset_check.py`
+read the throttle from the VCM's copy on the powertrain bus, `0x395` B7. C6 of `gene_check.py` measures
+the speed against the shaft's position alone. At `9515c0c6` every check of `run_checks.py` ran. 31 of 32
+exit 0. `gene_check.py` refused: `vcm/pins.json` still had the old pin of one log. `5874a95a` changes only
+that pin. There `gene_check.py`, `test_gene.py` and `fid-reference` ran, and each exits 0. The run files are in
+reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/`, in `shared_models_9515c0c6/` and
+`shared_models_5874a95a/`. Later commits of the branch changed only `.md` files and
+removed `archive_check.py`, which `run_checks.py` does not run.
 
 **Commit `521ae38a`, 2026-12-29, on madhouse-debian:** `engine/` has the input `extra_fuel` and a
 floor for each state. `fuel_state.py` is new, and so is E10. E5, E6, E8 and G5 drive the engine with
@@ -363,7 +371,7 @@ The results against real data are in each model's doc. These are the others at
 
 | Check | Result | Run file |
 |---|---|---|
-| `archive_check.py`, the one-time check, with its can-fail | **PASS.** 46 logs, 17.8 GB: every frame the same, in time, channel, id, flags, DLC and data. Fourteen of them also with all their ids. The 26 frames pins of `vcu/`, `bms/` and `charger/` come out the same from the files. 6 of 6 changes are found | `archive_check.txt` |
+| `archive_check.py`, the one-time check that the archive gives the same frames as the files the models were pinned to, with its can-fail. Its last run was at `2f3e44d5`. It was removed on 2026-12-29 (gen-inhibit reviewer): it used names that C6 no longer has, and it compared with pins that have changed since | **PASS.** 46 logs, 17.8 GB: every frame the same, in time, channel, id, flags, DLC and data. Fourteen of them also with all their ids. The 26 frames pins of `vcu/`, `bms/` and `charger/` come out the same from the files. 6 of 6 changes are found | `archive_check.txt` |
 | `test_captures.py`, with its can-fail | **PASS.** 15 tests; 12 of 12 mutants are caught | `captures-can-fail.txt` |
 | `fid-reference` | **PASS.** All 23 pinned captures measured again from the archive: 0 figures differ | `fid-reference.txt` |
 | The can-fail of the nine checks: `mutations.py` | **PASS.** 49 of 49 changes to the models fail their check, and the 9 unchanged runs pass | `fid-mutations.txt` |

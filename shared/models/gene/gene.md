@@ -114,14 +114,14 @@ measured in them. `../fidelity/captures.py` reads them:
 | `witness_20261213T202219` | 107 starts blocked with B0 `0x08`, 4 free ones |
 | `witness_20261215T223610` | 101 starts blocked with B0 `0x08`, 1 free one |
 | `truck_nofuse_live1`, `truck_nofuse_live2` (2026-09-06) | the inverter's fuse out |
-| `vtruxgeneratoroverheattest` (2026-03-18) | the powertrain and the OBD bus, up to 4700 rpm (C6 only) |
+| `vtruxgeneratoroverheattest` (2026-03-18) | the powertrain bus is read, up to 4700 rpm (C6 only) |
 
 ## Checks against real data
 
-`../fidelity/gene_check.py`, at commit `e7d8e053`, 2026-12-28: every figure
+`../fidelity/gene_check.py`, at commit `5874a95a`, 2026-12-29: every figure
 is the pinned one, every finding holds, and its can-fail caught 72 of 72. The
 run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`. The model's
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_5874a95a/`. The model's
 shaft turns at the truck's speed there. The answer with the engine running, the limit and the
 set as a whole are checked by G3, G5 and G6 (`../engine/engine.md`, "The generator set").
 
@@ -160,13 +160,18 @@ C2's times are good to about 10 ms, the period of `0x471`.
 
 Two sources give B0-B1 a different zero: `0x7FFF` (`epri-pt-bus.dbc`, offset
 -32767) and `0x8000` (the fit of 2026-03-19, offset -32768). C6 measures it
-against two references that use neither. The user ruled for `0x7FFF` on
+against a reference that uses neither. The user ruled for `0x7FFF` on
 2026-12-28 (Q127), and the model uses it.
 
 - **The shaft's position.** B2-B3 of the same frame, LE16, turn with the
   shaft, 65536 counts a turn. Turns counted over 4 s give the mean speed.
-- **The ECM's speed**, `0x0C9` on the OBD bus, 0.25 rpm a count, in windows of
-  2 s where both speeds are flat.
+- **Until 2026-12-29 the ECM's own speed was a second reference,** in windows of 2 s
+  where both speeds are flat. It is out, so that C6 needs no GM message. Its rows below are
+  from the last run with it, at commit `521ae38a`. On six positions of its grid of 0.25 s the
+  scale ran from 0.99991 to 0.99999.
+- **What C6 lost with it:** the one proof by another controller that the position counts 65536 in
+  one turn of the shaft. `epri-pt-bus.dbc` also gives 1 rpm a count. The finding and every can-fail rest on
+  the position alone.
 
 Below, x is the raw value less `0x7FFF`.
 
@@ -174,15 +179,9 @@ Below, x is the raw value less `0x7FFF`.
 |---|---|---|
 | x while the position does not move by one count for 4 s | 0.000 in 419 of 419 windows | mean 0.000, -0.035 to 0.000, 2668 windows |
 | scale against the position | 0.99984 rpm a count, 303 to 4508 rpm | the difference is the same within 0.1 rpm from 500 to 3500 rpm |
-| scale against the ECM | 0.99993, 538 to 2534 rpm | 0.999885 (95 %: 0.999862 to 0.999906), 532 to 3110 rpm |
+| scale against the ECM (until `521ae38a`) | 0.99993, 538 to 2534 rpm | 0.999885 (95 %: 0.999862 to 0.999906), 532 to 3110 rpm |
 | true speed less x while it turns, by the position | +0.92 rpm (mean) | +0.7 to +0.8 rpm (medians by speed) |
-| the same, by the ECM | +0.63 rpm | +0.63 rpm (0.615 to 0.635) |
-
-The ECM's row moved a little on 2026-12-28, from 0.99999 and 1585 rpm, when the
-capture came to be read from the archive. The windows lie on a grid of 0.25 s,
-and the archive's UTC times put that grid 17 ms from where the log's own clock
-had it. With the grid moved back, the old figures return. On six positions of
-the grid the scale runs from 0.99991 to 0.99999.
+| the same, by the ECM (until `521ae38a`) | +0.63 rpm | +0.63 rpm (0.615 to 0.635) |
 
 What this says:
 - **Finding, and it holds: the zero is `0x7FFF`.** If it were `0x8000`, a

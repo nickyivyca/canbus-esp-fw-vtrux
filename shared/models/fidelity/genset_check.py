@@ -15,7 +15,8 @@ limit and the engine, connected (vtrux_models/genset.py), against the truck.
     python3.13 -B shared/models/fidelity/genset_check.py --pin NAMES.json
 
 HOW IT IS DRIVEN. G1 and G2 give the VCM the truck's speed, reference and
-throttle reading over stretches of 30 s. The loop is never set back to the truck's
+throttle reading over stretches of 30 s. The reading is 0x395 B7, the VCM's copy on the
+powertrain bus of what the ECM reads. The loop is never set back to the truck's
 command. In G4 the VCM hears the truck's speed. In G3 nothing comes from the truck
 but the peak of its crank torque.
 
@@ -75,7 +76,7 @@ from vtrux_models.vcm import gen_command as GC              # noqa: E402
 from vtrux_models.vcm import speed_loop as SL               # noqa: E402
 
 PINS = os.path.join(os.path.dirname(HERE), "vcm", "loop_pins.json")
-IDS = {0x051, 0x054, 0x471, 0x0C9, 0x3D1, 0x644, 0x5A0}
+IDS = {0x051, 0x054, 0x471, 0x395, 0x0C9, 0x3D1, 0x644, 0x5A0}
 SCRIPT_FILE = "projects/vtrux/CANsmog/generator_runner.py"
 JOBS = 12
 N, Q, CMD, REF, B0, APP, CUT, FOUR, CRANK, COUNT, FUEL, EXTRA = range(12)
@@ -111,9 +112,9 @@ def grid(recs, channels):
         m = (recs["id"] == can_id) & np.isin(recs["bus"], channels[bus])
         o = np.argsort(recs["t"][m], kind="stable")
         return recs["t"][m][o], d[m][o]
-    g, q, c, s, k = (of(i) for i in (0x054, 0x471, 0x051, 0x644, 0x5A0))
+    g, q, c, s, k, a = (of(i) for i in (0x054, 0x471, 0x051, 0x644, 0x5A0, 0x395))
     e, x = of(0x0C9, "obd"), of(0x3D1, "obd")
-    if min(len(v[0]) for v in (g, q, c, e, x)) < 2:
+    if min(len(v[0]) for v in (g, q, c, a, e, x)) < 2:
         return []
     t0 = g[0][0]
     at = np.arange(0, (g[0][-1] - t0) / 1e6, 0.01)
@@ -123,7 +124,7 @@ def grid(recs, channels):
     y = np.column_stack([
         put(lin, g, lambda b: b[:, 0] + 256 * b[:, 1] - 0x7FFF), put(lin, q, lambda b: (b[:, 0] + 256 * b[:, 1] - ZERO) / 8),
         put(hold, c, lambda b: b[:, 1] + 256 * b[:, 2] - ZERO), put(hold, c, lambda b: b[:, 3] + 256 * b[:, 4] - 0x7FFF),
-        put(hold, c, lambda b: b[:, 0]), put(hold, e, lambda b: b[:, 4]), put(hold, x, lambda b: b[:, 2] // 64 % 2),
+        put(hold, c, lambda b: b[:, 0]), put(hold, a, lambda b: b[:, 7]), put(hold, x, lambda b: b[:, 2] // 64 % 2),
         put(hold, e, lambda b: b[:, 5] // 4 % 4 == 2), put(hold, s, lambda b: b[:, 6] == 0x90), put(hold, k, lambda b: b[:, 5], 0.6)])
     f = of(FUEL_ID, "obd")
     if len(f[0]):
