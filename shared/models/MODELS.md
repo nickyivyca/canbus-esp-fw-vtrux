@@ -18,6 +18,7 @@ connects to it changes with it.
 | `vcu/` | the Via VCU's charge control: `0x18EFC000` | `vcu/vcu.md` | none yet |
 | `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644`, `0x617` and `0x5A0`: the start request, its retry, its give-up and the count of failed starts (used by gen-inhibit) | `vcm/vcm.md` | none yet |
 | `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, its torque answer and its status frames | `gene/gene.md` | none yet |
+| `engine/` | the engine and its ECM: inertia, drag, torque, the idle governor, starting and stalling. Fueling is an input | `engine/engine.md` | none yet |
 | `charger/` | the Bel Fuse charger/inverter, charging: `0x18FFD4C0` to `0x18FFD9C0` | `charger/charger.md` | none yet |
 
 Not models:
@@ -83,6 +84,11 @@ no project code and reads no host clock.
   voltage on the HV cable, a contactor, or a wire into a unit's GPIO, such as
   the HVIL loop, a wake line or a key line. The model's doc says which wire it
   is, which way it goes, its states, and how that is known.
+- Two links of the generator set:
+  - **the shaft**, between the engine and the generator, which turn as one: the
+    generator's torque goes to `engine/`, and the speed comes back;
+  - **the throttle wire**, from the VCM to the ECM: the throttle position in %, as
+    the ECM reads it (`0x0C9` B4).
 - `INPUTS` and `OUTPUTS` give each signal's name, unit and meaning.
 - `connect(source, "output", model, "input")` joins two models. The input
   reads the output's value at the moment the model asks for it.
