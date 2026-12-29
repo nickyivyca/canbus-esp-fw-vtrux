@@ -101,6 +101,20 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `4e554064`, 2026-12-28, on madhouse-debian:** every capture that the
+pack, the loads, the charger and the charge permission were fitted on has a pin
+(`fid-fit-captures`), and `captures.py` leaves out a cut last line. Every check of
+`run_checks.py` ran, 20 of 20, and each exits 0. The run files are in reverse-it,
+in `projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_4e554064/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 11 extracts: each its pin. The 60 s means of ten sessions made again from the frames: 2580 windows, 0 differ | `fid-fit-captures.txt` |
+| `test_fits.py`, with its can-fail | **PASS.** 7 tests; 7 of 7 mutants are caught | `fits-tests-can-fail.txt` |
+| `test_captures.py`, with its can-fail | **PASS.** 18 tests; 15 of 15 mutants are caught | `captures-can-fail.txt` |
+| `fid-reference` | **PASS.** All 23 pinned captures measured again: 0 figures differ. So the new rule changed no figure | `fid-reference.txt` |
+
 **Commit `582ac49e`, 2026-12-28, on madhouse-debian:** `gene_check.py` reads its
 captures through `captures.py`, and the VCM stops a running generator on its
 fault (C9). Every check of `run_checks.py` ran, 18 of 18, and each exits 0. The
@@ -155,7 +169,8 @@ checks exit 0, under `python3.13`. The run files are in reverse-it, in
 Every commit named in a model's doc has its own folder there,
 `shared_models_<commit>/`. Later commits changed only `.md` files.
 
-The results against real data are in each model's doc. These are the others:
+The results against real data are in each model's doc. These are the others at
+`2f3e44d5`:
 
 | Check | Result | Run file |
 |---|---|---|

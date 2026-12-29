@@ -78,7 +78,13 @@ Each capture's pin is in `../fidelity/fit_captures.json`. The check
 
 ## Checks against real data
 
-**None is committed.** The fits above are the only comparison with the truck.
+**No check of its behaviour is committed.** The fits above are the only comparison
+with the truck. One check covers the data of the fits, not the model. Its run
+files are in reverse-it (see `../fidelity/README.md`, "Results").
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-fit-captures` | **PASS**, at `4e554064`. The four captures above and the knee's extract are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 The pack also runs inside every fidelity check of the VCU and the BMS
 (`../vcu/vcu.md`, `../bms/bms.md`). Those checks do not judge its voltages.

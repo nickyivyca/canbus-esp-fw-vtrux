@@ -114,6 +114,7 @@ Commit `62bb8886`, 2026-12-28. The run files are in reverse-it (see
 | Their can-fail | **PASS.** 3 of 3 changes to B2a, 2 of 2 to B2b, 6 of 6 to CP and 6 of 6 to HV fail their check. One of HV's is the model as it was until 2026-12-28. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-records` | **PASS.** The rows of the four charges and of the 40 endings read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
 | `fid-reference` | **PASS**, at `2f3e44d5`. The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-fit-captures` | **PASS**, at `4e554064`. The four charges that the permission was fitted on, and their extract, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 - The bands are the captures' own range, with 0.1 s (one frame) added on each
   side for the times. The check prints them as provisional. The

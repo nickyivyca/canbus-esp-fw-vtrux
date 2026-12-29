@@ -124,12 +124,15 @@ Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
 | `fid-full-charge-holds` (FH, spec 9 P3a) | **PASS.** In Low Power, at the settled setpoint of each of eight full-charge holds (2.1 to 2.9 A), it reports the setpoint, also on the bus. What it delivers, less the loads' draw, gives a pack current inside the hold's own spread in 8 of 8. At a 0 A setpoint it reports 1.40 A and delivers nothing. | `fid-full-charge-holds.txt` |
 | Its can-fail | **PASS.** 7 of 7 changes to the charger and the loads fail it. Among them: it delivers what it reports; it reports what it delivers; it delivers 0.3 A at a 0 A setpoint; the bus shows 0.1 A more. | `fid-mutations.txt` |
 | `fid-reference` | **PASS**, at `2f3e44d5`. The 12 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-fit-captures` | **PASS**, at `4e554064`. The 49 captures of the fits, 99499269 frames, and their extracts are their pins. The 60 s means of the fits come out the same from the pinned frames, in 2580 windows of ten sessions. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 - FH judges the charger with the loads, and only in Low Power. The loads were
   fitted on the same holds with this charger's delivery line, so FH is not an
   independent check of that line. See `../loads/loads.md`.
 - `fid-reference` checks only that the recorded figures are those of the
   captures.
+- `fid-fit-captures` checks only that the data of the fits is the data that is
+  pinned. It does not make the fits again.
 - **Not checked against real data by a committed check:** the current in
   CHARGER mode, the dips, the endings, the pilot timer and the other frames.
   The charger also runs inside every fidelity check of the VCU and the BMS.
