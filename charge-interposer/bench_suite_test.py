@@ -988,7 +988,8 @@ def test_suites():
     #      can-fail and sim_fidelity_mutations.py gone: the models and their
     #      checks moved to shared/models (the reviewer's batch, 2026-12-28;
     #      test_no_fidelity_checks)
-    assert len(seen) == 392, "checks across the suites: %d" % len(seen)
+    # 393: the harness suite's check-port-self-test (2026-12-28)
+    assert len(seen) == 393, "checks across the suites: %d" % len(seen)
     b1_board = [c.id for g in su["bench"].groups for c in g.checks
                 if c.id.startswith("board.b1-")]
     assert b1_board == ["board.b1-transient-accepted",

@@ -502,6 +502,10 @@ HARNESS_LOCAL = [
     # spec 8's "no LED" (2a acceptance (j)), on a stand-in build: its three
     # rules, its own can-fail and its control
     ("no-led-self-test", ["{interposer_code}/fw_harness/no_led.py", "--self-test"]),
+    # check_port.py against changed copies of machine.cpp and machine.h: a
+    # Config default that names a constant, and the event codes (2026-12-28)
+    ("check-port-self-test",
+     ["{interposer_code}/fw_harness/host_diff/check_port.py", "--self-test"]),
     ("board-reset-test", ["{interposer_code}/board_reset_test.py"]),
     # the forced-order cases' premise and phase option (0041572d); until
     # 2026-11-08 scenario_scope_test.py, whose scope check against c15f8c05
