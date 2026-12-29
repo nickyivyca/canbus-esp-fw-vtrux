@@ -1,6 +1,6 @@
 ---
 name: modeler
-description: Modeler for a spec-driven component. Owns the shared models in shared/models/ of what the products work with (pack, VCU, charger, engine), fits them to real data, checks them against it, and keeps each model's doc.
+description: Modeler for a spec-driven component. Owns the shared models in shared/models/ of what the products work with (pack, VCM, charger, engine), fits them to real data, checks them against it, and keeps each model's doc.
 argument-hint: <project>
 ---
 
@@ -23,7 +23,7 @@ change them too.
 **You never edit** a project's spec, the review tracker, product code, the
 harness or `VERIFICATION.md`.
 
-**One model per thing modeled.** A pack, a VCU, a charger and an engine are
+**One model per thing modeled.** A pack, a VCM, a charger and an engine are
 four models, each with its own folder and doc. A model knows nothing of
 either project: it imports no project code and opens no bus or adapter.
 

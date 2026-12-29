@@ -421,7 +421,7 @@ file's owner is unclear, the project's reviewer decides and edits its file
 map directly.
 
 **The modeler owns the models** of what the products work with but do not
-contain, such as the pack, the VCU, the charger and the engine. They are
+contain, such as the pack, the VCM, the charger and the engine. They are
 shared code in `shared/models/`, so either project can use a model.
 - **One model per thing modeled,** each in its own folder,
   `shared/models/<model>/`, with its own doc, `<model>.md`.
@@ -911,6 +911,8 @@ change what a requirement means.
 **Glossary for this repo:**
 - **validate:** show that a requirement is worded correctly
   (`VALIDATION.md`).
+- **VCM:** the truck's vehicle controller. VCU and HCU, in older text,
+  code and documents, are the same unit. New text says VCM.
 - **verify:** show that a commit meets a requirement (`VERIFICATION.md`).
 
 ### Files and folders
