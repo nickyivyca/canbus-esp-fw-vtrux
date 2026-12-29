@@ -40,21 +40,29 @@ typedef uint32_t TickType_t;
  * session mistakes for "tested".
  */
 /*
- * THE TARGET IS UNICORE, AND SAYING SO IS PART OF THE MODEL.
- *
- * gen_inhibit.c's status snapshot argues that a critical section excludes the CAN
- * worker WITHOUT the worker taking the same mux -- true only because
- * taskENTER_CRITICAL masks interrupts and suspends preemption on a single-core
- * part, which the ESP32-C3 is (CONFIG_FREERTOS_UNICORE=y in sdkconfig). It guards
- * that with an #error. Declaring it here keeps the guard meaningful on the device
- * instead of weakening it to tolerate an absent define, which would let a
- * dual-core port compile and tear every reading silently.
+ * ONE CORE OR TWO (spec 2, 3; shared/boards B12). The WiCAN OBD's ESP32-C3 has
+ * one, the WiCAN Pro's image two: SHIM_TWO_CORES (Makefile, shim_test_pro).
+ * The harness runs one thread at a time in both, so two cores here show only
+ * what the code decides by them: the worker's core, and twai_port's refusal of
+ * an install from any other task (T22). Nothing runs at the same time.
  */
+#if SHIM_TWO_CORES
+#define portNUM_PROCESSORS 2
+#else
 #define CONFIG_FREERTOS_UNICORE 1
+#define portNUM_PROCESSORS 1
+#endif
+typedef int BaseType_t;
+#define tskNO_AFFINITY ((BaseType_t)0x7FFFFFFF)
 
 typedef int portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED 0
 #define taskENTER_CRITICAL(mux)  ((void)(mux))
 #define taskEXIT_CRITICAL(mux)   ((void)(mux))
+/* The interrupt's side, counted (shim_harness.c): that the lock is taken there
+ * is a check, what it excludes is not. */
+void ft_isr_lock(portMUX_TYPE *mux, int step);
+#define taskENTER_CRITICAL_ISR(mux)  ft_isr_lock((mux), 1)
+#define taskEXIT_CRITICAL_ISR(mux)   ft_isr_lock((mux), -1)
 
 #endif

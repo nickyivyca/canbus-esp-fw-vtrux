@@ -25,6 +25,9 @@
 #include "esp_timer.h"
 #include "hal/twai_hal.h"
 #include "sdkconfig.h"
+#if GI_INSTRUMENT_BENCH
+#include "gi_bench_probe.h"     /* measurement build only: the interrupt's core */
+#endif
 
 /*
  * The TWAI interrupt runs from flash in this build. Were it placed in IRAM,
@@ -40,6 +43,9 @@ uint32_t __wrap_twai_hal_get_events(twai_hal_context_t *hal_ctx);
 uint32_t __wrap_twai_hal_get_events(twai_hal_context_t *hal_ctx)
 {
     const uint32_t events = __real_twai_hal_get_events(hal_ctx);
+#if GI_INSTRUMENT_BENCH
+    gi_bench_twai_isr();
+#endif
     if (events & (TWAI_HAL_EVENT_BUS_ERR | TWAI_HAL_EVENT_RX_BUFF_FRAME))
     {
         gen_inhibit_err_irq((events & TWAI_HAL_EVENT_RX_BUFF_FRAME) != 0,

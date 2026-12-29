@@ -28,7 +28,9 @@ build      a dev build of one variant (R31), in firmware/build/<variant>.
            built with before (man, man2, rt, rxq, txabort, abortwin,
            errtime, flt, autoarm, autopassive, errtimeap, forceinh, and the
            stock-feature images
-           fmqtt ... fstation). A
+           fmqtt ... fstation), and the WiCAN Pro's, pro_* (pro_uni* with
+           one core). Build one board at a time: both share
+           managed_components/ (firmware/README.md). A
            variant not listed is refused, naming the list. wican_prod is
            the release build, not a variant.
 
@@ -59,7 +61,9 @@ reviewer's batch of 2026-12-03, group (b) item 6: gi_host_run.sh ships
 shared/can_port to the host run, so it is pinned and checked like the
 others); "shared/web_ota" and vtrux/web_ota (the web server's move into
 vtrux/web_ota, tag 2026.12.04.5: the tester's web_ota host tests read that
-pin; gen-inhibit reviewer, 2026-12-04).
+pin; gen-inhibit reviewer, 2026-12-04); "shared/boards/wican_pro" and
+vtrux/wican_pro, "shared/state_copy" and vtrux/state_copy (the port to the
+WiCAN Pro, 2026-12-29).
 
 Not named vtrux_build.py: as the script's own folder is first on sys.path,
 that name would shadow the tooling's vtrux_build package.
@@ -104,13 +108,17 @@ MANIFEST = os.path.join("main", "idf_component.yml")
 # shared/can_port, which gi_host_run.sh ships to the host run (the
 # reviewer's batch of 2026-12-03, group (b) item 6), and shared/web_ota,
 # whose pin the tester's web_ota host tests read (the move into
-# vtrux/web_ota, tag 2026.12.04.5; gen-inhibit reviewer, 2026-12-04).
+# vtrux/web_ota, tag 2026.12.04.5; gen-inhibit reviewer, 2026-12-04), and the
+# WiCAN Pro's board and shared/state_copy, which the shim compiles (the port to
+# the Pro, 2026-12-29).
 PAIRED = (("shared/twai_port", "vtrux/twai_port"),
           ("shared/can_port", "vtrux/can_port"),
           ("shared/boards/wican_v3", "vtrux/wican_v3"),
+          ("shared/boards/wican_pro", "vtrux/wican_pro"),
           ("shared/wican", "vtrux/wican"),
           ("shared/diag", "vtrux/diag"),
-          ("shared/web_ota", "vtrux/web_ota"))
+          ("shared/web_ota", "vtrux/web_ota"),
+          ("shared/state_copy", "vtrux/state_copy"))
 
 
 def _manifest_version(dep):

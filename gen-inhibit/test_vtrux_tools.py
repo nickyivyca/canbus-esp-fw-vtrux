@@ -17,7 +17,8 @@ the launcher keeps bytecode out of the checkout. Needs git.
 The paired pins (gen-inhibit reviewer, 2026-12-02 for shared/twai_port,
 2026-12-03 for shared/boards/wican_v3, shared/wican and shared/diag, and the
 batch of 2026-12-03, group (b) item 6, for shared/can_port, and
-2026-12-04 for shared/web_ota): every
+2026-12-04 for shared/web_ota, and the port to the WiCAN Pro, 2026-12-29,
+for shared/boards/wican_pro and shared/state_copy): every
 command is refused, before the checkout's code runs, if one of those
 shared_pins.json tags and its manifest dependency's version differ (either
 side moved alone), or either is missing; the manifest stand-in has the real
@@ -58,9 +59,11 @@ CLI = ("import json, sys\n"
 PAIRED = (("shared/twai_port", "vtrux/twai_port"),
           ("shared/can_port", "vtrux/can_port"),
           ("shared/boards/wican_v3", "vtrux/wican_v3"),
+          ("shared/boards/wican_pro", "vtrux/wican_pro"),
           ("shared/wican", "vtrux/wican"),
           ("shared/diag", "vtrux/diag"),
-          ("shared/web_ota", "vtrux/web_ota"))
+          ("shared/web_ota", "vtrux/web_ota"),
+          ("shared/state_copy", "vtrux/state_copy"))
 # The real manifest's layout: an unpaired dependency's version before the
 # paired ones, a comment and git and path lines before a version, and idf
 # after them.
@@ -98,6 +101,16 @@ dependencies:
     git: https://example.invalid/r.git
     path: shared/boards/wican_v3
     version: "%(vtrux/wican_v3)s"
+    rules:
+      - if: "target == esp32c3"
+  vtrux/wican_pro:
+    git: https://example.invalid/r.git
+    path: shared/boards/wican_pro
+    version: "%(vtrux/wican_pro)s"
+    rules:
+      - if: "target == esp32s3"
+  vtrux/state_copy:
+    version: "%(vtrux/state_copy)s"
   idf:
     version: "==5.4.2"
 """
@@ -366,7 +379,9 @@ class Launcher(unittest.TestCase):
 # interrupt's time and error code, and errtimeap, the same image booting
 # armed in PASSIVE, so the driver runs from a cold power-on; from 2026-12-13
 # (gen-inhibit reviewer, user Q87 to Q91), forceinh, the force-inhibit test
-# image (spec 6.5), armed by hand.
+# image (spec 6.5), armed by hand; from 2026-12-29 (the port to the WiCAN
+# Pro), the Pro's: pro_man, pro_rt and the one-core pro_uni, and those its
+# measurements and bench rows need.
 VARIANTS = {
     "man": {},
     "man2": {},
@@ -393,6 +408,21 @@ VARIANTS = {
     "fstation": {"WICAN_FEATURE_STATION": "ON"},
     "s3probe": {"TWAI_PORT_S3_PROBE": "1"},
     "forcefb": {"TWAI_PORT_FORCE_FALLBACK": "1"},
+    "pro_man": {"GI_BOARD": "wican_pro"},
+    "pro_rt": {"GI_BOARD": "wican_pro", "RESTART_GUARD_TEST": "1"},
+    "pro_rxq": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_RXQ": "1"},
+    "pro_errtime": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_ERRTIME": "1"},
+    "pro_flt": {"GI_BOARD": "wican_pro", "OTA_HEALTH_FAULT_INJECT": "1"},
+    "pro_autoarm": {"GI_BOARD": "wican_pro",
+                    "GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
+    "pro_meas": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_BENCH": "1"},
+    "pro_uni": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1"},
+    "pro_uni_meas": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1",
+                     "GI_INSTRUMENT_BENCH": "1"},
+    "pro_uni_rxq": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1",
+                    "GI_INSTRUMENT_RXQ": "1"},
+    "pro_uni_txabort": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1",
+                        "TWAI_PORT_TXABORT_PROBE": "1"},
 }
 
 # Run with -B in a child: the pinned tooling's devbuild.build() on the real

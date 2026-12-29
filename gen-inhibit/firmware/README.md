@@ -22,19 +22,50 @@ but a bench or dev build does not, so `git status` after a configure shows
 it. The bootloader moves with the IDF version, and OTA cannot replace it,
 so a WiCAN moved to v5.4.2 gets its bootloader flashed by USB (spec 15).
 
+**One project, two boards** (spec 2; user, 2026-12-29, Q155 and Q166). The
+CMake option `GI_BOARD` names the board. Both boards run the same source
+files, and what differs comes from the board's `board.h` and the
+configuration:
+
+| | WiCAN OBD | WiCAN Pro |
+|---|---|---|
+| `GI_BOARD` | `wican_v3`, the default | `wican_pro` |
+| Target | esp32c3, one core | esp32s3, two cores (shared/boards B12) |
+| Configuration | `sdkconfig` | `sdkconfig.wican_pro` |
+| Lock | `dependencies.lock` | `dependencies.wican_pro.lock` |
+| Image name | `wican-fw_obd_...` | `wican-fw_pro_...` |
+| Release build | yes | not yet (spec 12.3 item 3) |
+
+- **Build one board at a time.** Both share `managed_components/`, and each
+  board's configure removes the other board's folder there. The tooling's
+  `build` configures every time, so a build after the other board's fetches
+  its own board again. A bare `ninja` in an old build folder does not.
+- **`sdkconfig.wican_pro` is generated** from `sdkconfig.defaults.wican_pro`.
+  To change an option, change the defaults file, delete
+  `sdkconfig.wican_pro`, configure `pro_man` again and commit both. The OBD's
+  `sdkconfig` is stock's, changed by hand since, and has no defaults file.
+- **One core on the Pro** (`GI_ONE_CORE`, image name `..._uni`) is a dev build:
+  `sdkconfig.one_core` is layered over `sdkconfig.wican_pro`, and both of the
+  board's core constants are then 0.
+- **The Pro's second OBD chip** is held in reset from the first line of
+  `app_main` and never released (spec 2). Its console is UART0, through the
+  board's CH342F bridge. Nothing sets the board's USB switch, whose pull-down
+  keeps it on the bridge.
+
 **The board is a dependency** (shared/boards SPEC B1 and B2, port step 1a):
-`vtrux/wican_v3`, the board component on `shared/main`, taken from git at the
-tag `main/idf_component.yml` names, into `managed_components/vtrux__wican_v3/`.
+`vtrux/wican_v3` or `vtrux/wican_pro`, a board component on `shared/main`,
+taken from git at the tag `main/idf_component.yml` names, into
+`managed_components/vtrux__wican_v3/` or `vtrux__wican_pro/`. The manifest
+takes each by the build's target, so each lock holds one.
 Every build takes it there, dev builds included; never through
 `override_path`. It brings the pins (`board_pins.h`), the board calls and the
 per-model values (`board.h`, which the stock code's `hw_config.h` includes),
-the hardware name, and the partition table, which `sdkconfig` names by its
+the hardware name, and the partition table, which the board's configuration names by its
 path in `managed_components/`. Stock WiCAN's `HARDWARE_VER` is gone. Only the
 files on the project's R30 list include `board_pins.h` (shared/tools SPEC
 R30). Since port step 1c no file in `main/` does: the restart test, which
-did, is `vtrux/restart_guard`'s now. The stock start-up, which drives the
-LEDs and reads the Bluetooth-enable input by pin, is on the stock
-component's own list, its `pins.json`.
+did, is `vtrux/restart_guard`'s now. No file of the stock component does
+either, since shared/wican W22.
 
 **The stock WiCAN code is a dependency too** (shared/wican SPEC W1, spec
 3.3, port step 1a): `vtrux/wican`, with `vtrux/debug_logs`, from git at the
@@ -51,7 +82,9 @@ into the stock code (`gi_wican.c`: port 0's registration, the bus-owner
 callbacks, the two endpoints, the probe and restart-test registrations), and
 `gi_err_isr.c`, a link-time wrap of the TWAI HAL's event read that gives
 each interrupt's events and time to trip 6's error-event grouping (spec 7,
-from 2026-12-10). Since
+from 2026-12-10). The status page's copy of the inhibitor's state, which the
+CAN worker makes, goes through `vtrux/state_copy`, at the same tag (spec 11,
+from 2026-12-29). Since
 port step 1c every software restart takes port 0 off the bus first through
 `vtrux/restart_guard`, at the same tag, which sets its own link-time wrap of
 `esp_restart_noos()`; the TX-abort probe and the restart test are the test
@@ -71,7 +104,8 @@ convert it to LF before committing it (AGENTS.md "Files and folders"). A
 reconfigure that changes `sdkconfig` writes it as CRLF too.
 
 **Log levels** (spec 12.3 item 3, shared/tools R28; port step 1a2). The
-committed `sdkconfig` has the release levels: ESP-IDF default and maximum
+committed `sdkconfig`, and the Pro's `sdkconfig.wican_pro`, which stands in
+its place below for a Pro build, has the release levels: ESP-IDF default and maximum
 none, bootloader error. Release and bench builds take it as it is, so a
 bench `_man` or `_auto` image prints only the ROM's reset banner and panic
 output. Test-only builds keep info: with one of the project table's test-only
@@ -89,18 +123,16 @@ this folder:
 Its `build-dev/sdkconfig` is made once; delete it to take a later change to
 the committed `sdkconfig`.
 
-**To move a git dependency to another tag, delete `dependencies.lock` and its
-`managed_components/` folders first.** With the lock in place, a changed
+**To move a git dependency to another tag, delete both boards' locks and
+their `managed_components/` folders first.** With a lock in place, a changed
 `version:` in `main/idf_component.yml` can be solved to the commit the lock
 already holds, and the reconfigure keeps the old code without a word.
-Reconfigure, then check the lock's `version:` for each `vtrux/*`
-dependency:
+Reconfigure for each board, then check each lock's `version:` for each
+`vtrux/*` dependency:
 - for a lightweight tag, it must be the tag's commit;
 - for an annotated tag, it is the tag object, not the commit. shared/tools
-  R17 follows it to the commit. Tag 2026.12.03 is annotated, so its lock
-  entries named its tag object; tag 2026.12.06 is lightweight, so its lock
-  entries named its commit. The pinned tag 2026.12.08.2 is annotated, so
-  its lock entries name its tag object.
+  R17 follows it to the commit. `git cat-file -t <tag>` says which it is:
+  `commit` for a lightweight tag, `tag` for an annotated one.
 
 Not from upstream:
 
@@ -121,16 +153,21 @@ Not from upstream:
     tests read.
     The shim's `../test/gen_inhibit_shim/wican_ref.py` checks the
     `shared/wican`, `shared/twai_port` and `shared/diag` entries through
-    `gi_core_pin.py` before it gives the checkout's folder. Each of these
-    six entries' tag must be the version of its dependency in
+    `gi_core_pin.py` before it gives the checkout's folder, and
+    `shared/can_port` and `shared/state_copy` (2026-12-29) where
+    `gi_core_pin.py` takes them. `shared/boards/wican_pro` (2026-12-29) is
+    the Pro's board. Each of these
+    eight entries' tag must be the version of its dependency in
     `main/idf_component.yml` (`vtrux/twai_port`, `vtrux/can_port`,
-    `vtrux/wican_v3`, `vtrux/wican`, `vtrux/diag`, `vtrux/web_ota`):
+    `vtrux/wican_v3`, `vtrux/wican_pro`, `vtrux/wican`, `vtrux/diag`,
+    `vtrux/web_ota`, `vtrux/state_copy`):
     `../vtrux_tools.py` refuses every command while one pair differs.
 
   Every entry's `commit` and `digest` come from the pinned tooling's `pin
   entry <tag> <component>`, run against the checkout `../shared-<tag>/`.
 - `vtrux_build.json`: the project's build data for the release tooling
-  (`project`, `shared_components`: the board, `vtrux/wican_v3`; the
+  (`project`, `shared_components`: the boards, `vtrux/wican_v3` and
+  `vtrux/wican_pro`, and `vtrux/state_copy`, since 2026-12-29; the
   stock code, `vtrux/wican` and `vtrux/debug_logs`; the web server and OTA,
   `vtrux/web_ota`, since 2026-12-04; the CAN port,
   `vtrux/can_port` and `vtrux/twai_port`, since port step 1b; and the
@@ -163,10 +200,31 @@ Not from upstream:
   2026-12-04), `s3probe` `TWAI_PORT_S3_PROBE=1` and `forcefb`
   `TWAI_PORT_FORCE_FALLBACK=1`. The release build, `wican_prod`, is not a
   variant.
+
+  The WiCAN Pro's (from 2026-12-29), each with `GI_BOARD=wican_pro`: `pro_man`,
+  `pro_rt`, `pro_rxq`, `pro_errtime`, `pro_flt` and `pro_autoarm`, each with
+  the option of the OBD's variant of that name; and with one core,
+  `GI_ONE_CORE=1`, `pro_uni` and `pro_uni_rxq`, to compare with `pro_man` and
+  `pro_rxq` (spec 12.4, "the network does not delay the worker"), and
+  `pro_uni_txabort`, the transmit-abort measurement (spec 5.2 item 9). That
+  one is a one-core image because the probe runs in the web server's task
+  and brings the bus up from there, which `vtrux/twai_port` refuses on two
+  cores (T22). The number of cores does not matter to it: it measures the
+  chip's controller and what the driver reports, and the X2's measurement
+  (twai_port T19) was made on the same chip in a two-core image (gen-inhibit
+  reviewer, 2026-12-29). `pro_meas` and `pro_uni_meas`, `GI_INSTRUMENT_BENCH=1`,
+  are the bench plan's measurement images: `GET /gi_bench` (the supply
+  voltage input, each task's core, the TWAI interrupt's core) and `POST
+  /gi_bench_erase` (one flash sector erased and measured, while armed too),
+  in `main/gi_bench_probe.c`. Never for the truck.
 - `vtrux_checks.json`: the project's data for the shared build checks, the
   tester's.
 - `sdkconfig.log_info`: info-level logging, layered over `sdkconfig` for
   test-only and dev builds (above).
+- `sdkconfig.defaults.wican_pro`, `sdkconfig.wican_pro` and
+  `sdkconfig.one_core`: the Pro's configuration (above).
+- `sdkconfig.bench`: FreeRTOS's task list, layered in for
+  `GI_INSTRUMENT_BENCH` only.
 
 `tools/wican-log-viewer/` is upstream's Rust log viewer, not part of the
 generator inhibitor and not maintained here. `docs/`, `sch/`,

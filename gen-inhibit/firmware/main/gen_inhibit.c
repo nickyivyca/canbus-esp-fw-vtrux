@@ -24,10 +24,16 @@
  */
 #include "twai_port.h"
 #include "can_port.h"
+#include "board.h"           /* BOARD_CORE_CAN (shared/boards B12) */
+#include "state_copy.h"      /* the status page's copy, spec 11 */
 #include "esp_attr.h"
 #if RESTART_GUARD_TEST
 /* Restart test build only, spec 12.4: vtrux/restart_guard's test app (G5). */
 #include "restart_guard_test.h"
+#endif
+#if GI_INSTRUMENT_BENCH
+/* Measurement build only: the WiCAN Pro's bench plan. */
+#include "gi_bench_probe.h"
 #endif
 
 #include <string.h>
@@ -153,10 +159,16 @@ _Static_assert(GEN_INHIBIT_PROBE_ID == GI_PROBE_ID, "id drift");
  */
 static gi_state_t s_core;
 
-static bool     s_we_enabled_bus;   /* we called can_enable(), so we may disable */
+static volatile bool s_we_enabled_bus;  /* we brought the bus up, so we may take
+                                         * it down; read by gen_inhibit_owns_bus()
+                                         * on other tasks */
 static volatile bool s_release_bus; /* disarm asked us to hand the bus back */
 
 static TaskHandle_t  s_worker;      /* the worker task: self-call detection, and the wake */
+
+/* The status page's copier (spec 11): the worker serves it at the top of its
+ * loop, and the page reads it (page_copy_t). NULL: it could not be made. */
+static state_copy_t *s_page_copy;
 
 /*
  * SPEC 8.1, THE WORKER STATE MACHINE (user, 2026-10-16). Written by the worker
@@ -478,10 +490,12 @@ static can_port_status_t s_at_install;
  * HAL's event read), and closed at each install by port_install_hook().
  * bus_snapshot() hands the core the events since that install.
  *
- * THE LOCK IS TAKEN ON THE TASK SIDE ONLY. The ESP32-C3 has one core, and
- * taskENTER_CRITICAL() masks interrupts there, so a task inside it cannot be
- * interrupted by the TWAI interrupt. The interrupt itself cannot be
- * preempted by a task, and no other interrupt touches this.
+ * BOTH SIDES TAKE THE LOCK (spec 7 trip 6, user, 2026-12-29, Q165): the
+ * interrupt and the worker exclude each other on one core and on two. On the
+ * WiCAN Pro the driver is installed on the worker's core (twai_port T22), so
+ * the task side's masked interrupts would be enough there too, but this does
+ * not rest on where the interrupt runs. On one core the interrupt's side is a
+ * nested mask, which changes nothing.
  */
 static portMUX_TYPE s_errev_lock = portMUX_INITIALIZER_UNLOCKED;
 static gi_errev_t   s_errev;
@@ -489,7 +503,10 @@ static uint32_t     s_errev_at_install;
 
 void gen_inhibit_err_irq(bool rx_frame, bool bus_error, int64_t t_us)
 {
-    gi_errev_irq(&s_errev, rx_frame, bus_error, t_us, GI_ERR_EVENT_W_US);}
+    taskENTER_CRITICAL_ISR(&s_errev_lock);
+    gi_errev_irq(&s_errev, rx_frame, bus_error, t_us, GI_ERR_EVENT_W_US);
+    taskEXIT_CRITICAL_ISR(&s_errev_lock);
+}
 
 static uint32_t errev_since_install(void)
 {
@@ -671,16 +688,16 @@ static void rxq_reset(void)
 }
 
 /*
- * Section 11's one-snapshot rule reaches here too: these come from the copy taken
- * in the critical section, not from the live instrument counters, or a histogram
- * could show more samples than its own maximum was drawn from.
+ * Section 11's one-snapshot rule reaches here too: these come from the worker's
+ * copy, not from the live instrument counters, or a histogram could show more
+ * samples than its own maximum was drawn from.
  */
-static int rxq_json(uint32_t samples, uint32_t maxv, const uint32_t *ge,
-                    char *buf, int buflen)
+static int rxq_json(uint32_t depth, uint32_t samples, uint32_t maxv,
+                    const uint32_t *ge, char *buf, int buflen)
 {
     int n = snprintf(buf, buflen,
                      ",\"rxq\":{\"depth\":%d,\"samples\":%lu,\"max\":%lu,\"ge\":[",
-                     (int)can_rx_queue_len(),
+                     (int)depth,
                      (unsigned long)samples, (unsigned long)maxv);
     for (int i = 0; i < RXQ_NEDGES && n < buflen; i++)
     {
@@ -701,7 +718,7 @@ static int rxq_json(uint32_t samples, uint32_t maxv, const uint32_t *ge,
 #define rxq_note(backlog)       do { (void)(backlog); } while (0)
 #define rxq_reset()             do { } while (0)
 #define RXQ_NEDGES              1
-#define rxq_json(samples, maxv, ge, buf, buflen)    (0)
+#define rxq_json(depth, samples, maxv, ge, buf, buflen)    (0)
 #endif
 
 /*
@@ -1017,11 +1034,11 @@ static bool dev_submit(void *ctx, const gi_frame_t *f)
 /*
  * The port's buffer state as the scheduler's (spec 5.2 item 8). The register
  * read, the TBS/TS decoding and the abort's critical section are twai_port's
- * T8, in its C3 file, moved there from here at port step 1b.
+ * T8, in its chip's file, moved there from here at port step 1b.
  *
  * UNSUPPORTED reads as TRANSMITTING, the direction in which the scheduler
- * waits and issues no abort. It is unreachable on the C3, the only chip this
- * project builds for, which has a measured register file.
+ * waits and issues no abort. It is unreachable on the C3 and the S3, the two
+ * chips this project builds for: twai_port has a register file for each.
  *
  * Ifs, not a switch: a switch can compile to a jump table in flash. Until port
  * step 1c this was on the restart step's path, which may run with the cache
@@ -1460,7 +1477,7 @@ void gen_inhibit_reset_stats(void)
  *
  * INSIDE THE CRITICAL SECTION, which for a counter looks like overkill and is
  * not. `x++` is read-modify-write, the refusing paths are ordinary tasks that
- * preempt each other on a unicore part, and a lost increment is exactly the
+ * preempt each other or run on two cores, and a lost increment is exactly the
  * silently-dropped refusal the spec change exists to stop. The cost is a few
  * microseconds on a path that is already refusing an attempt.
  */
@@ -1487,8 +1504,13 @@ bool gen_inhibit_owns_bus(void)
      * The core's mode, as before, OR the worker's state (spec 8.1): ARMED for
      * the one pass after the core switches itself off with the driver still
      * ours (row 7), and UPDATING while an OTA holds the bus.
+     *
+     * AND THE DRIVER WE BROUGHT UP, until it is down again. The state goes IDLE
+     * just before the worker takes the driver down. On one core nothing else
+     * runs in between. On two, a stock task on the network core could enter the
+     * driver there while the worker uninstalls it on the CAN core.
      */
-    return s_core.mode != GI_OFF || s_wstate != GI_WORKER_IDLE;
+    return s_core.mode != GI_OFF || s_wstate != GI_WORKER_IDLE || s_we_enabled_bus;
 }
 
 /*
@@ -1530,7 +1552,7 @@ static bool controller_running(void)
  * waiting for arbitration is discarded by the teardown, as before. The read
  * changes nothing in the controller, so the scheduler's accounting is
  * untouched. UNSUPPORTED reads as transmitting (buf_from_port()), the
- * direction that waits; it is unreachable on the C3. Polled in steps of
+ * direction that waits; it is unreachable here (buf_from_port()). Polled in steps of
  * 2 us, as T12 does, against esp_timer, so a pass that loses the CPU still
  * ends at the bound.
  */
@@ -2340,13 +2362,9 @@ static void port_install_hook(void *ctx, twai_port_filter_t *f)
 #if RESTART_GUARD_TEST
     restart_guard_test_pre_install();
 #endif
-}
-
-static void at_install_copy(can_port_status_t *out)
-{
-    taskENTER_CRITICAL(&s_abort_lock);
-    *out = s_at_install;
-    taskEXIT_CRITICAL(&s_abort_lock);
+#if GI_INSTRUMENT_BENCH
+    gi_bench_pre_install();
+#endif
 }
 
 /*
@@ -2366,9 +2384,31 @@ static void at_install_copy(can_port_status_t *out)
  * Registered as port 0's backend with can_port, and gen_inhibit_owns_bus() and
  * the refusal count as its owner hook (can_port C4), which can.c's can_send()
  * called directly.
+ *
+ * THE DRIVER IS INSTALLED ON THE CAN CORE ONLY (twai_port T22, shared/boards
+ * B12): the worker's. On a chip with one core there is no check.
+ *
+ * THE STOCK RECEIVE IS REFUSED WHILE WE OWN THE BUS (spec 3: the stock
+ * receive task stands down rather than racing for frames). That task asks
+ * gen_inhibit_owns_bus() before it calls can_receive(), but then waits inside
+ * the call for the bus to be enabled, so an arm wakes it past its own check.
+ * On one core it finds the queue empty, because the worker runs first. On two
+ * it runs beside the worker and could take a frame from it, a 0x051 too. So
+ * the backend's receive, which only the stock code calls (the worker calls
+ * twai_port_receive() itself), asks again here.
  */
+static esp_err_t stock_receive(void *ctx, twai_message_t *out, TickType_t wait)
+{
+    if (gen_inhibit_owns_bus())
+    {
+        return ESP_ERR_INVALID_STATE;
+    }
+    return twai_port_ops.receive(ctx, out, wait);
+}
+
 void gen_inhibit_port_register(void)
 {
+    static can_port_ops_t ops;      /* can_port keeps the pointer */
     twai_port_config_t c;
     twai_port_config_defaults(&c);
     c.board_port      = 0;
@@ -2385,8 +2425,11 @@ void gen_inhibit_port_register(void)
     c.pre_teardown    = port_pre_teardown;
     c.install_hook    = port_install_hook;
     c.hook_ctx        = NULL;
+    c.install_core    = BOARD_CORE_CAN;
     ESP_ERROR_CHECK(twai_port_setup(&c));
-    ESP_ERROR_CHECK(can_port_register(0, &twai_port_ops, NULL));
+    ops = twai_port_ops;
+    ops.receive = stock_receive;
+    ESP_ERROR_CHECK(can_port_register(0, &ops, NULL));
     can_port_register_owner(gen_inhibit_owns_bus,
                             gen_inhibit_note_refused_can_send);
 }
@@ -2398,7 +2441,7 @@ static void gen_inhibit_task(void *arg)
     twai_message_t rx;
 
     /*
-     * s_worker is set by gen_inhibit_init() from xTaskCreate(), NOT here.
+     * s_worker is set by gen_inhibit_init()'s create call, NOT here.
      * Spec 3's wake needs a handle that exists before this task's first
      * instruction, because gen_inhibit_init() arms an auto-arm build
      * immediately after creating it and the wake must not be lost.
@@ -2416,7 +2459,21 @@ static void gen_inhibit_task(void *arg)
          * poster's wake ends. Spec 8.1: this is the update point, where every
          * pending request is taken, in the table's order.
          */
+#if GI_INSTRUMENT_BENCH
+        gi_bench_worker_pass();
+#endif
         update_point();
+
+        /*
+         * SPEC 11, THE STATUS PAGE'S COPY, if a page waits for one: here, where
+         * the state is between two frames. It never waits. In every mode, so
+         * before the OFF branch below, whose sleep the page's wake ends. In a
+         * receive on a quiet bus the page waits for the timeout (200 ms).
+         */
+        if (s_page_copy != NULL)
+        {
+            (void)state_copy_serve(s_page_copy);
+        }
 
         if (s_core.mode == GI_OFF)
         {
@@ -2429,8 +2486,8 @@ static void gen_inhibit_task(void *arg)
             if (s_release_bus)
             {
                 s_release_bus = false;
-                s_we_enabled_bus = false;
                 worker_teardown();      /* spec 8.1 rows 6 and 7 */
+                s_we_enabled_bus = false;   /* after it: gen_inhibit_owns_bus() */
                 /*
                  * Back to the fixed normal-mode settings now that the driver
                  * is down -- can_set_silent() is a no-op while ON_BUS, so this
@@ -2779,74 +2836,108 @@ static int hist_json(const gi_hist_t *h, const char *name, char *buf, int buflen
 }
 
 /*
- * SPEC SECTION 11 (2026-09-29): THE PAGE IS BUILT FROM A COPY, NEVER FROM THE
- * LIVE STATE.
+ * SPEC SECTION 11: THE PAGE IS BUILT FROM A COPY THAT THE WORKER MAKES
+ * (2026-09-29; the worker's own copy, user, 2026-12-29, Q165).
  *
- * File-scope and not locals: together these are over a kilobyte, and the httpd
- * task's stack is not the place for it.
+ * The page is built in the web server's task. It asks for a copy through
+ * shared/state_copy, which wakes the worker. The worker makes it at the top of
+ * its loop, between two frames (state_copy_serve() in gen_inhibit_task()),
+ * where its state is consistent, and never waits for the page. So nothing on
+ * the page is read from the live state, on one core or on two. Until
+ * 2026-12-29 the page copied the state itself, in a critical section, which
+ * kept the worker out only on a chip with one core.
  *
- * SAFE AS STATICS ONLY BECAUSE EXACTLY ONE httpd INSTANCE SERVES ONE REQUEST AT
- * A TIME (user, 2026-10-12). Both callers are URI handlers in config_server.c,
- * and one server task runs its handlers in turn, so two pages are never built
- * at once. That is a property of how the server is started, not of this file.
+ * EVERYTHING THE PAGE SAYS ABOUT THE WORKER OR THE BUS IS IN THE COPY, the
+ * driver's status too: the worker reads it in page_fill(), so it is the same
+ * instant as the rest, and no other task reads the driver.
  *
- * config_server_restart() calls httpd_start() a second time, and nothing calls
- * it today. Reviving it, or starting any other second server instance, would
- * let two requests run here at once: the second request's copy would overwrite
- * these while the first is still formatting from them, and the first page would
- * be built partly from one reading and partly from another. That is a torn
- * snapshot, which spec 11's one-snapshot rule exists to forbid, and nothing on
- * the page would show it.
- *
- * THE FIX THEN IS PER-REQUEST STORAGE: a stack-local snapshot, which means
- * growing the httpd task's stack (config_server_init() sets stack_size to 5120,
- * over HTTPD_DEFAULT_CONFIG's 4096), or one allocated per request. The two
- * handlers' own `static char out[GI_STATUS_PAGE_CAP]` buffers rest on the same
- * assumption and would need the same change.
+ * `core` IS THE LAST MEMBER, and the copy stops at trip 6's ring, gi_state_t's
+ * own last member (gen_inhibit_core.h): 200 slots, 1600 bytes the page never
+ * shows. The page's trip 6 fields are `err`, a view taken in the same copy.
+ * The assert keeps the ring last: a member added after it would be left out
+ * of the copy without a word.
  */
-/*
- * Spec 3.2's refusal counters (user, 2026-10-12), copied with everything else
- * so the page is one reading. They are written by whichever task was refused
- * -- httpd, the SLCAN dispatch, MQTT -- and read here.
- */
-static uint32_t   s_snap_refused_slcan;
-static uint32_t   s_snap_refused_can_send;
-/* Spec 8.1: the worker's state and the violation count, in the same reading. */
-static gi_worker_state_t s_snap_wstate;
-static uint32_t   s_snap_violations;
+typedef struct
+{
+    int64_t           t_now;            /* the copy's time: every age is from it */
+    uint32_t          refused_slcan;    /* spec 3.2's refusals */
+    uint32_t          refused_can_send;
+    gi_worker_state_t wstate;           /* spec 8.1 */
+    uint32_t          violations;
+    bool              we_enabled_bus;
+    bool              drv_ok;           /* `drv` is of an installed driver */
+    can_port_status_t drv;
+    can_port_status_t drv_at;           /* the counters at this install */
+    gi_err_view_t     err;
+    gs_t              sched;
+#if GI_INSTRUMENT_RXQ
+    uint32_t          rxq_samples;
+    uint32_t          rxq_max;
+    uint32_t          rxq_ge[RXQ_NEDGES];
+#endif
+    gi_state_t        core;             /* LAST; without its ring err_at[] */
+} page_copy_t;
 
-static gi_state_t s_snap_core;
-/*
- * The page's copy of gi_state_t stops at trip 6's ring, the struct's last
- * member (gen_inhibit_core.h), and its trip 6 fields are this view, taken in
- * the same critical section. The assert keeps the ring last: a member added
- * after it would be left out of the copy without a word.
- */
-#define GI_SNAP_CORE_BYTES offsetof(gi_state_t, ic.err_at)
+#define GI_PAGE_CORE_BYTES offsetof(gi_state_t, ic.err_at)
+#define GI_PAGE_COPY_BYTES (offsetof(page_copy_t, core) + GI_PAGE_CORE_BYTES)
 _Static_assert(offsetof(gi_state_t, ic.err_at) + sizeof(((gi_state_t *)0)->ic.err_at)
                == sizeof(gi_state_t),
                "err_at must be gi_state_t's last member: the page's copy stops there");
-static gi_err_view_t s_snap_err;
-static gs_t       s_snap_sched;
-static uint32_t   s_snap_us;            /* the last copy's duration */
-static uint32_t   s_snap_us_max;        /* the worst since boot */
-#if GI_INSTRUMENT_RXQ
-static uint32_t   s_snap_rxq_samples;
-static uint32_t   s_snap_rxq_max;
-static uint32_t   s_snap_rxq_ge[RXQ_NEDGES];
-#endif
+
+/* Spec 11: the page answers without the copy after this. */
+#define GI_PAGE_WAIT_MS 1000
 
 /*
- * THE SNAPSHOT'S EXCLUSION IS SINGLE-CORE-ONLY AND IT IS LOAD-BEARING. The CAN
- * worker does not take s_abort_lock; what stops it running mid-copy is that
- * taskENTER_CRITICAL masks interrupts and suspends preemption on a unicore
- * target. On a dual-core part the worker would keep running on the other core and
- * every reading could tear again -- silently, and looking exactly like a real
- * imbalance in 5.2 item 6. A build failure is the only honest outcome there.
+ * The page's own copy, read from the worker's. File-scope and not a local: it
+ * is over a kilobyte, and the httpd task's stack is not the place for it.
+ *
+ * SAFE AS A STATIC ONLY BECAUSE EXACTLY ONE httpd INSTANCE SERVES ONE REQUEST
+ * AT A TIME (user, 2026-10-12). The callers are URI handlers, and one server
+ * task runs its handlers in turn, so two pages are never built at once. That
+ * is a property of how the server is started, not of this file. A second
+ * server instance would let a second request overwrite this while the first
+ * is still formatting from it, and its page would mix two readings. The fix
+ * then is storage per request. The handlers' own `static char
+ * out[GI_STATUS_PAGE_CAP]` buffers rest on the same assumption.
  */
-#if !CONFIG_FREERTOS_UNICORE
-#error "gen_inhibit status snapshot assumes a unicore critical section excludes the CAN worker"
+static page_copy_t s_page;
+
+/* The worker's part (state_copy S4): in its task, between two frames. Spec 11:
+ * at most 50 us when nothing interrupts it. */
+static void page_fill(void *ctx, void *dst, size_t size)
+{
+    page_copy_t *p = dst;
+    (void)ctx;
+    (void)size;
+
+    p->t_now = esp_timer_get_time();
+    memcpy(&p->core, &s_core, GI_PAGE_CORE_BYTES);
+    gi_err_view(&s_core, p->t_now, &p->err);
+    p->sched          = s_sched;
+    p->wstate         = s_wstate;
+    p->violations     = s_violations;
+    p->we_enabled_bus = s_we_enabled_bus;
+#if GI_INSTRUMENT_RXQ
+    p->rxq_samples = s_rxq_samples;
+    p->rxq_max     = s_rxq_max;
+    memcpy(p->rxq_ge, s_rxq_ge, sizeof(p->rxq_ge));
 #endif
+    /* The two that other tasks write, each a counter by itself. */
+    taskENTER_CRITICAL(&s_abort_lock);
+    p->refused_slcan    = s_refused_slcan;
+    p->refused_can_send = s_refused_can_send;
+    p->drv_at           = s_at_install;
+    taskEXIT_CRITICAL(&s_abort_lock);
+    p->drv_ok = (twai_port_status(&p->drv) == ESP_OK
+                 && p->drv.state != CAN_PORT_STATE_DOWN);
+}
+
+/* state_copy S8: the worker can sleep, up to 50 ms while not armed. */
+static void page_wake(void *ctx)
+{
+    (void)ctx;
+    worker_wake();
+}
 
 /*
  * Spec 11: the reset that started this boot, read ONCE at boot rather than once
@@ -2913,95 +3004,93 @@ static void reset_reason_name(esp_reset_reason_t r, char *out, int n)
     }
 }
 
+/*
+ * The fields that do not come from the worker's copy, for both pages: the
+ * times of the copies (state_copy S10), the reset reason and the two hashes;
+ * and uptime_ms, at `t_now`. No comma at either end.
+ *
+ * uptime_ms IS THE COPY'S (spec 11, "Uptime and reset reason are reported",
+ * user, 2026-10-09): `t_now` is the same clock reading that every freshness
+ * field on the page is computed against, so a reader who compares uptime_ms
+ * with key_fresh compares two statements about one instant. A page without
+ * the copy therefore leaves it out.
+ *
+ * 64-BIT, NOT 32. A u32 millisecond counter wraps after 49.7 days, and a wrap
+ * presents as uptime going DOWN, which is exactly and only what this field
+ * exists to mean.
+ */
+static int page_own_json(bool answered, int64_t t_now, char *buf, int buflen)
+{
+    uint32_t last_us = 0, longest_us = 0;
+    char reason[GI_RESET_REASON_LEN];
+    char elf_sha[GI_ELF_SHA256_HEX_LEN + 1];
+
+    if (s_page_copy != NULL)
+    {
+        state_copy_times(s_page_copy, &last_us, &longest_us);
+    }
+    reset_reason_name(s_reset_reason, reason, (int)sizeof(reason));
+    elf_sha256_hex(elf_sha);
+
+    int n = gi_clamp(snprintf(buf, buflen,
+                              "\"snapshot_us\":%lu,\"snapshot_us_max\":%lu,",
+                              (unsigned long)last_us,
+                              (unsigned long)longest_us), buflen);
+    if (answered)
+    {
+        n = gi_clamp(n + snprintf(buf + n, buflen - n, "\"uptime_ms\":%llu,",
+                                  (unsigned long long)(t_now / 1000)), buflen);
+    }
+    return gi_clamp(n + snprintf(buf + n, buflen - n,
+                                 "\"reset_reason\":\"%s\","
+                                 "\"elf_sha256\":\"%s\",\"boot_sha256\":%s%s%s",
+                                 reason, elf_sha,
+                                 s_boot_sha_ok ? "\"" : "",
+                                 s_boot_sha_ok ? s_boot_sha : "null",
+                                 s_boot_sha_ok ? "\"" : ""), buflen);
+}
+
 int gen_inhibit_get_stats_json(char *buf, int buflen)
 {
     /* Spec 11: the bootloader's hash, at the first page request only, and
-     * before this page's clock reading, so the page's times do not include it. */
+     * before the copy is asked for, so the page's times do not include it. */
     boot_sha256_once();
 
-    const int64_t t_now = esp_timer_get_time();
-
     /*
-     * Read OUTSIDE the section, and this is the one value on the page that is not
-     * in the same copy as the rest. The port's status read takes the TWAI
-     * driver's own spinlock and the port's; nesting those inside ours would
-     * create a lock ordering this component does not otherwise have, for
-     * counters that are cumulative since the driver was installed and are terms
-     * in no balance.
-     *
-     * The install's counters go with it, and must be the same install's: the
-     * hook takes them just before an install, so a reading of install N+1 has
-     * bring_ups one above them. A reinstall between the copy and the read is
-     * caught that way and read again (at_install_copy()).
+     * THE COPY, or none within 1 s (spec 11). None is "no answer", or "busy":
+     * the worker has not finished a copy that an earlier page gave up on. The
+     * page still answers, says so, and leaves out every value that would have
+     * come from the copy.
      */
-    can_port_status_t drv;
-    can_port_status_t drv_at;
-    bool drv_ok = false;
-    for (int tries = 0; tries < 2; tries++)
+    const bool answered = s_page_copy != NULL
+                          && state_copy_read(s_page_copy, &s_page,
+                                             pdMS_TO_TICKS(GI_PAGE_WAIT_MS))
+                                 == STATE_COPY_OK;
+    if (!answered)
     {
-        at_install_copy(&drv_at);
-        drv_ok = (twai_port_status(&drv) == ESP_OK
-                  && drv.state != CAN_PORT_STATE_DOWN);
-        if (!drv_ok || drv.bring_ups == drv_at.bring_ups + 1)
-        {
-            break;
-        }
+        int m = gi_clamp(snprintf(buf, buflen, "{\"worker_answered\":false,"),
+                         buflen);
+        m = gi_clamp(m + page_own_json(false, esp_timer_get_time(), buf + m,
+                                       buflen - m), buflen);
+        m = gi_clamp(m + snprintf(buf + m, buflen - m, "}\n"), buflen);
+        return (buflen > 0 && m >= buflen) ? buflen - 1 : m;
     }
+
+    const int64_t t_now = s_page.t_now;
+    const gi_state_t *st = &s_page.core;
     /*
      * bus_on is the CONTROLLER's state, not the driver's installation (spec 11,
      * changed 2026-10-06): false when the controller is stopped, bus-off or
      * recovering, and false when the status read itself fails -- which is what
      * the driver not being installed looks like from here. "Driver installed"
      * stays readable as `drv` being non-null in the JSON, so nothing is lost.
-     * It comes from the read above, so it is in that read's snapshot and not
-     * the critical section's -- the same caveat as the rest of `drv`.
      *
-     * It was can_is_enabled() until now, which read `true` for the whole 42.1 s
+     * It was can_is_enabled() until then, which read `true` for the whole 42.1 s
      * the device sat bus-off and silent on 2026-10-06. Mode switching still
      * keys on the driver being installed; only the reported value changes.
      */
-    const bool bus_on = drv_ok && (drv.state == CAN_PORT_STATE_RUNNING);
-
-    const int64_t t_snap0 = esp_timer_get_time();
-    taskENTER_CRITICAL(&s_abort_lock);
-    /*
-     * Everything but trip 6's ring (gi_state_t's err_at[], its last member):
-     * 200 slots since 2026-12-13 (spec 11, Q95), 1600 bytes the page never
-     * shows. The page's three trip 6 fields are taken here instead, in the
-     * same section, by gi_err_view()'s O(log n) search. s_snap_core.ic.err_at
-     * is never read.
-     */
-    memcpy(&s_snap_core, &s_core, GI_SNAP_CORE_BYTES);
-    gi_err_view(&s_core, t_now, &s_snap_err);
-    s_snap_sched = s_sched;
-    s_snap_refused_slcan    = s_refused_slcan;
-    s_snap_refused_can_send = s_refused_can_send;
-    s_snap_wstate           = s_wstate;
-    s_snap_violations       = s_violations;
-#if GI_INSTRUMENT_RXQ
-    s_snap_rxq_samples = s_rxq_samples;
-    s_snap_rxq_max     = s_rxq_max;
-    for (int i = 0; i < RXQ_NEDGES; i++)
-    {
-        s_snap_rxq_ge[i] = s_rxq_ge[i];
-    }
-#endif
-    taskEXIT_CRITICAL(&s_abort_lock);
-    const int64_t t_snap1 = esp_timer_get_time();
-
-    /*
-     * MEASURED, NOT ASSERTED. Section 11 requires the section to be short enough
-     * not to move any 5.2 timing bound; reporting how long it actually took makes
-     * that a number the bench can check against the 3.97 ms minimum inter-frame
-     * gap rather than a claim in a comment.
-     */
-    s_snap_us = (uint32_t)(t_snap1 - t_snap0);
-    if (s_snap_us > s_snap_us_max)
-    {
-        s_snap_us_max = s_snap_us;
-    }
-
-    const gi_state_t *st = &s_snap_core;
+    const bool bus_on = s_page.drv_ok
+                        && (s_page.drv.state == CAN_PORT_STATE_RUNNING);
 
     /*
      * arm_block reports the abort text once a run has ended, matching the
@@ -3013,7 +3102,8 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                         : gi_block_name(st->inh.arm_block);
 
     int n = snprintf(buf, buflen,
-                     "{\"mode\":%d,\"offset_us\":%lu,\"probe_id\":\"0x%03X\","
+                     "{\"worker_answered\":true,"
+                     "\"mode\":%d,\"offset_us\":%lu,\"probe_id\":\"0x%03X\","
                      "\"tx_ok\":%lu,\"tx_fail\":%lu,\"other_frames\":%lu,"
                      "\"ctr_ok\":%lu,\"ctr_bad\":%lu,"
                      "\"bus_on\":%s,\"bus_ours\":%s,\"rx_errors\":%lu,"
@@ -3039,7 +3129,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
                      (unsigned long)st->ic.ctr_steps_ok,
                      (unsigned long)st->ic.ctr_steps_bad,
                      bus_on ? "true" : "false",
-                     s_we_enabled_bus ? "true" : "false",
+                     s_page.we_enabled_bus ? "true" : "false",
                      (unsigned long)st->rx_errors,
                      st->inh.disabled ? "true" : "false",
                      gi_disable_name(st->inh.disable_code),
@@ -3148,45 +3238,14 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      * scheduler's from its own counters. They must agree, and a bench check that
      * they do is worth more than either number alone.
      *
-     * `snapshot_us` is section 11's critical section, measured.
+     * `snapshot_us` is the worker's time to make the copy, measured (spec 11).
      */
-    /*
-     * Spec 11, "Uptime and reset reason are reported" (user, 2026-10-09).
-     *
-     * uptime_ms comes from `t_now` -- the SAME esp_timer_get_time() reading that
-     * every freshness field on this page is computed against, not a fresh call
-     * here. That is what puts it inside the one-snapshot rule: a reader
-     * comparing uptime_ms against key_fresh is comparing two statements about
-     * one instant rather than two instants a page-build apart.
-     *
-     * 64-BIT, NOT 32. A u32 millisecond counter wraps after 49.7 days, and a
-     * wrap presents as uptime going DOWN -- which is exactly and only what this
-     * field exists to mean. A field whose single job is "a drop is a reboot"
-     * must not be able to drop for any other reason, so it gets the width that
-     * cannot. Spec 11 says it only rises while the device stays up; at u32 that
-     * sentence would be false roughly every seven weeks on a device left
-     * powered, and the false reading would be indistinguishable from the true
-     * one.
-     */
-    char reason[GI_RESET_REASON_LEN];
-    reset_reason_name(s_reset_reason, reason, (int)sizeof(reason));
-    char elf_sha[GI_ELF_SHA256_HEX_LEN + 1];
-    elf_sha256_hex(elf_sha);
-
     n = gi_clamp(n + snprintf(buf + n, buflen - n,
-                     "\"skips_withdrawn\":%lu,\"skips_late\":%lu,"
-                     "\"snapshot_us\":%lu,\"snapshot_us_max\":%lu,"
-                     "\"uptime_ms\":%llu,\"reset_reason\":\"%s\","
-                     "\"elf_sha256\":\"%s\",\"boot_sha256\":%s%s%s,",
+                     "\"skips_withdrawn\":%lu,\"skips_late\":%lu,",
                      (unsigned long)st->ic.skips_withdrawn,
-                     (unsigned long)st->ic.skips_late,
-                     (unsigned long)s_snap_us,
-                     (unsigned long)s_snap_us_max,
-                     (unsigned long long)(t_now / 1000),
-                     reason, elf_sha,
-                     s_boot_sha_ok ? "\"" : "",
-                     s_boot_sha_ok ? s_boot_sha : "null",
-                     s_boot_sha_ok ? "\"" : ""), buflen);
+                     (unsigned long)st->ic.skips_late), buflen);
+    n = gi_clamp(n + page_own_json(true, t_now, buf + n, buflen - n), buflen);
+    n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
 #if GI_FORCE_INHIBIT
     /* Spec 11 and 6.5: the forceinh build reports its flag, from the snapshot. */
     n = gi_clamp(n + snprintf(buf + n, buflen - n, "\"force_inhibit\":%d,",
@@ -3206,8 +3265,8 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      * opposite.
      */
     {
-        /* Taken in the snapshot's critical section, at t_now: see there. */
-        const gi_err_view_t ev6 = s_snap_err;
+        /* Taken with the copy, at t_now: page_fill(). */
+        const gi_err_view_t ev6 = s_page.err;
 
         n = gi_clamp(n + snprintf(buf + n, buflen - n,
                          "\"err_n\":%lu,\"err_burst\":%s,\"err_age_ms\":",
@@ -3233,8 +3292,8 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      */
     n = gi_clamp(n + snprintf(buf + n, buflen - n,
                      "\"refused_slcan\":%lu,\"refused_can_send\":%lu,",
-                     (unsigned long)s_snap_refused_slcan,
-                     (unsigned long)s_snap_refused_can_send), buflen);
+                     (unsigned long)s_page.refused_slcan,
+                     (unsigned long)s_page.refused_can_send), buflen);
     /*
      * SPEC 8.1: who holds the bus, and the teardowns by another caller since
      * boot (rows 9 and 13). Why the worker last switched itself off is
@@ -3242,8 +3301,8 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      */
     n = gi_clamp(n + snprintf(buf + n, buflen - n,
                      "\"worker\":\"%s\",\"bus_violations\":%lu,",
-                     worker_state_name(s_snap_wstate),
-                     (unsigned long)s_snap_violations), buflen);
+                     worker_state_name(s_page.wstate),
+                     (unsigned long)s_page.violations), buflen);
 
     n = gi_clamp(n + hist_json(&st->ic.rx_gap, "rx_gap", buf + n, buflen - n),
                  buflen);
@@ -3270,7 +3329,8 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      * brace. Anything added here goes BEFORE the brace.
      */
     n = gi_clamp(n + snprintf(buf + n, buflen - n, ",\"inf\"]"), buflen);
-    n = gi_clamp(n + drv_json(&drv, &drv_at, drv_ok, buf + n, buflen - n), buflen);
+    n = gi_clamp(n + drv_json(&s_page.drv, &s_page.drv_at, s_page.drv_ok,
+                              buf + n, buflen - n), buflen);
     /*
      * The transmit scheduler's counters (spec 5.2 item 6, section 11): per class
      * queued/sent/aborted/requeued/dropped/refused and the two waits, plus the
@@ -3281,12 +3341,13 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
      * and none of them was the VCM's next 0x051. The name is kept.
      */
     n = gi_clamp(n + snprintf(buf + n, buflen - n, ","), buflen);
-    n = gi_clamp(n + gs_json(&s_snap_sched, buf + n, buflen - n), buflen);
+    n = gi_clamp(n + gs_json(&s_page.sched, buf + n, buflen - n), buflen);
 #if GI_INSTRUMENT_RXQ
-    n = gi_clamp(n + rxq_json(s_snap_rxq_samples, s_snap_rxq_max,
-                              s_snap_rxq_ge, buf + n, buflen - n), buflen);
+    n = gi_clamp(n + rxq_json(s_page.drv.rx_queue_len, s_page.rxq_samples,
+                              s_page.rxq_max, s_page.rxq_ge, buf + n,
+                              buflen - n), buflen);
 #else
-    n = gi_clamp(n + rxq_json(0, 0, NULL, buf + n, buflen - n), buflen);
+    n = gi_clamp(n + rxq_json(0, 0, 0, NULL, buf + n, buflen - n), buflen);
 #endif
     n = gi_clamp(n + snprintf(buf + n, buflen - n, "}\n"), buflen);
 
@@ -3365,19 +3426,45 @@ void gen_inhibit_init(void)
     s_boot_sha_ok   = false;
 
     /*
-     * The handle comes out of xTaskCreate() rather than out of the task
+     * SPEC 11, the status page's copier, once: the host suite calls this
+     * function once per case. A boot without the heap for it still runs the
+     * inhibitor, and its pages say that the worker did not answer.
+     */
+    if (s_page_copy == NULL)
+    {
+        const state_copy_config_t pc = {
+            .size = GI_PAGE_COPY_BYTES,
+            .fill = page_fill,
+            .wake = page_wake,
+            .ctx  = NULL,
+        };
+        if (state_copy_create(&pc, &s_page_copy) != ESP_OK)
+        {
+            s_page_copy = NULL;
+            ESP_LOGE(TAG, "no status page copy: the page will not show the worker");
+        }
+    }
+
+    /*
+     * THE WORKER RUNS ON THE CAN CORE (shared/boards B12; spec 3): core 1 on a
+     * board with two, away from the network. twai_port refuses an install
+     * from a task that is not pinned there (T22). On one core it is core 0,
+     * the only one.
+     *
+     * The handle comes out of the create call rather than out of the task
      * itself, which is what makes the wake below safe to send: FreeRTOS
      * writes *pxCreatedTask before the new task can be scheduled, so
      * s_worker is valid here even though the worker has not run a single
      * instruction, and a notification sent now is latched in its TCB and
      * ends its first sleep.
      *
-     * The auto-arm boot path is exactly that race: xTaskCreate() then
+     * The auto-arm boot path is exactly that race: the create call, then
      * gen_inhibit_set_mode() a few lines below. It was 1 in 3 boots going
      * live with a backlog.
      */
-    xTaskCreate(gen_inhibit_task, "gen_inhibit", GEN_INHIBIT_STACK, NULL,
-                GEN_INHIBIT_TASK_PRIO, &s_worker);
+    xTaskCreatePinnedToCore(gen_inhibit_task, "gen_inhibit", GEN_INHIBIT_STACK,
+                            NULL, GEN_INHIBIT_TASK_PRIO, &s_worker,
+                            BOARD_CORE_CAN);
 
     if (GEN_INHIBIT_AUTOARM_MODE != GEN_INHIBIT_OFF)
     {
@@ -3414,6 +3501,14 @@ esp_err_t gen_inhibit_set_hold(bool on)
     }
     return gen_inhibit_await_mode(ticket);
 }
+
+#if GI_INSTRUMENT_BENCH
+void gen_inhibit_bench_state(int *mode, bool *updating)
+{
+    *mode = (int)s_core.mode;
+    *updating = s_wstate == GI_WORKER_UPDATING;
+}
+#endif
 
 #if GI_FORCE_INHIBIT
 /* ------------------------------------------------------- force-inhibit -- */

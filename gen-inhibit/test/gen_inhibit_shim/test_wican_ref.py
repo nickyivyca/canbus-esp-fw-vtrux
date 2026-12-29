@@ -71,7 +71,8 @@ CAN = "shared/can_port"
 # The files wican_ref.py names (its NEEDS), in a stand-in checkout.
 FILES = {"shared/wican": ["comm_server.h"], "shared/can_port": ["include/can.h"],
          "shared/twai_port": ["twai_port.c", "test/twai_fake.c"],
-         "shared/diag": ["diag_pack.c"]}
+         "shared/diag": ["diag_pack.c"],
+         "shared/state_copy": ["state_copy.c", "include/state_copy.h"]}
 
 _RUN = {}
 
@@ -311,7 +312,7 @@ MUTANTS = [
      'CHECKED = (STOCK, "shared/twai_port", "shared/diag")',
      'CHECKED = (STOCK, "shared/diag")'),
     ("can_port never checked",
-     '    return CHECKED + ((LATER,) if LATER in getattr(gcp, "COMPONENTS", ()) else ())\n',
+     '    return CHECKED + tuple(c for c in LATER if c in getattr(gcp, "COMPONENTS", ()))\n',
      "    return CHECKED\n"),
     ("a refusal is not a WicanRefError",
      "        except gcp.Refused as e:\n", "        except WicanRefError as e:\n"),

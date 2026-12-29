@@ -178,12 +178,12 @@ typedef struct
 
     /*
      * SPEC 7 TRIP 6'S ERROR RING, LAST ON PURPOSE (user, 2026-12-13, Q95: 200
-     * slots, 1600 bytes). The status page copies the state in one critical
-     * section (spec 11's one-snapshot rule), and that section must stay short.
-     * So gen_inhibit.c copies everything up to this member and not the ring,
-     * and takes the page's err_n, err_age_ms and err_burst with gi_err_view()
-     * inside the same section (O(log n)). gen_inhibit.c checks that this is
-     * the last member, so a member added below it fails the build.
+     * slots, 1600 bytes). The worker copies the state for the status page
+     * between two frames (spec 11's one-snapshot rule), and that must stay
+     * short. So gen_inhibit.c copies everything up to this member and not the
+     * ring, and takes the page's err_n, err_age_ms and err_burst with
+     * gi_err_view() in the same copy (O(log n)). gen_inhibit.c checks that this
+     * is the last member, so a member added below it fails the build.
      */
     int64_t  err_at[GI_ERR_RING];   /* arrival times, newest at err_head-1 */
 } gi_intercept_t;
