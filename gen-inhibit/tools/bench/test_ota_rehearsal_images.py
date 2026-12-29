@@ -132,7 +132,7 @@ def fake_nm():
     import test_fault_hook_row as TFH
     import elf_checks
     exe = TFH.make_fake_nm(os.path.join(SCRATCH, "nm"))
-    elf_checks.find_nm = lambda: exe
+    elf_checks.find_nm = lambda elf: exe
 
 
 def load(folder):

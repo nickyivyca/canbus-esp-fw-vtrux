@@ -103,9 +103,9 @@ NAMES = ("vtrux/wican_v3", "vtrux/wican", "vtrux/debug_logs", "vtrux/can_port", 
 
 
 def project(main=None, stock=None, port=None, can_port=None, mdns_call=False, names=NAMES,
-            build_file=True, web_ota=None):
+            build_file=True, web_ota=None, target="esp32c3"):
     """web_ota: vtrux/web_ota's files ({name: text}), written when given; the project
-    lists it only when names does."""
+    lists it only when names does. target: the chip the build's record names."""
     gi_paths.remove_tree(TMP)
     for d in (os.path.join(TMP, "main"), WICAN, MDNS, BUILD, BOARD, LOGS, TPORT, CPORT):
         os.makedirs(d)
@@ -131,7 +131,7 @@ def project(main=None, stock=None, port=None, can_port=None, mdns_call=False, na
         with open(os.path.join(TMP, "vtrux_build.json"), "w") as fh:
             json.dump({"project": "gen-inhibit", "shared_components": list(names)}, fh)
     with open(os.path.join(BUILD, "project_description.json"), "w") as fh:
-        json.dump({"project_path": TMP}, fh)
+        json.dump({"project_path": TMP, "target": target}, fh)
     with open(os.path.join(BUILD, "CMakeCache.txt"), "w") as fh:
         fh.write("CMAKE_MAKE_PROGRAM:FILEPATH=ninja\n")
     open(os.path.join(BUILD, "build.ninja"), "w").close()
@@ -223,7 +223,7 @@ def main():
          "(12: main/ 2, vtrux/wican 4, twai_port 3, can_port 1, board 1, logs 1)",
          "in 12 files" in r[OWNER][1], r[OWNER][1])
     case("product shape: the abort row names the port's C3 file and gen_inhibit.c's port call",
-         "C3 register file" in r[ABORT][1] and "twai_port_abort_if_awaiting (x1)" in r[ABORT][1], r[ABORT][1])
+         "twai_port_ll_esp32c3.c" in r[ABORT][1] and "twai_port_abort_if_awaiting (x1)" in r[ABORT][1], r[ABORT][1])
 
     # port step 1c: the probe build compiles twai_port's test_app/ probe, the one exempt file
     project(port=PORT_WITH_PROBE)
@@ -359,6 +359,48 @@ def main():
     r = both(deps([p for p in product_record() if not p.startswith(LOGS)]))
     case("a record with no file of one shared component (debug_logs): NO REF, naming it",
          r[OWNER][0] is None and "vtrux/debug_logs" in r[OWNER][1], r[OWNER][1])
+
+    # The two boards (2026-12-29, the port to the WiCAN Pro). vtrux_build.json lists the OBD's
+    # board only: a Pro build's scan has the Pro's in its place, and its private abort is in
+    # the ESP32-S3's register file.
+    s3 = {"twai_port_ll_esp32c3.c": None, "twai_port_ll_esp32s3.c": PORT["twai_port_ll_esp32c3.c"]}
+    pro_board = os.path.join(TMP, "managed_components", "vtrux__wican_pro", "board.h")
+
+    def pro(port=s3, board_text="#define BOARD 2\n", **kw):
+        """A Pro build's project (board_text None: its board's component taken out since), and
+        the files its compiles read."""
+        project(port=port, target="esp32s3", **kw)
+        if board_text is not None:
+            os.makedirs(os.path.dirname(pro_board))
+            with open(pro_board, "w") as fh:
+                fh.write(board_text)
+        return [p.replace("ll_esp32c3", "ll_esp32s3") for p in product_record() if not p.startswith(BOARD)] + [pro_board]
+
+    for label, names in (("the project's list names the OBD's board", NAMES), ("it names both boards", NAMES + ("vtrux/wican_pro",))):
+        r = both(deps(pro(names=names)))
+        case("a Pro build, %s: both rows pass, the Pro's board in the scan, the S3's register file" % label,
+             r[OWNER][0] is True and "in 12 files" in r[OWNER][1] and r[ABORT][0] is True
+             and "twai_port_ll_esp32s3.c" in r[ABORT][1], (r[OWNER][1], r[ABORT][1]))
+    project(names=NAMES + ("vtrux/wican_pro",))
+    r = both(deps(product_record()))
+    case("an OBD build, the list naming both boards: both rows pass", r[OWNER][0] is True and r[ABORT][0] is True,
+         r[OWNER][1])
+    r = both(deps(pro(board_text="static inline void t(void) { twai_transmit(0, 0); }\n")))
+    case("twai_transmit in the Pro's board component fails the owner row, naming it",
+         r[OWNER][0] is False and "vtrux__wican_pro/board.h" in r[OWNER][1], r[OWNER][1])
+    r = both(deps(pro(board_text=None)))
+    case("the Pro's board taken out of managed_components/ since the build: both rows NO REF, naming the file",
+         r[OWNER][0] is None and r[OWNER][2] and "vtrux__wican_pro/board.h" in r[OWNER][1] and r[ABORT][0] is None,
+         r[OWNER][1])
+    rec = pro(port={"twai_port_ll_esp32s3.c": "int twai_port_abort_if_awaiting(void) { return 0; }\n"})
+    r = both(deps(rec + [os.path.join(TPORT, "twai_port_ll_esp32c3.c")]))
+    case("a Pro build with the abort in the C3's register file only: the abort row fails",
+         r[ABORT][0] is False and "twai_port_ll_esp32c3.c x1" in r[ABORT][1], r[ABORT][1])
+    for target in ("esp32", None):
+        project(target=target)
+        r = both(deps(product_record()))
+        case("a build for chip %r: both rows NO REF" % target,
+             r[OWNER][0] is None and r[OWNER][2] and r[ABORT][0] is None, r[OWNER][1])
 
     project()
     ok, d, ref = wifi_row()

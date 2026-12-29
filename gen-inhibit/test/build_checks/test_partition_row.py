@@ -21,6 +21,11 @@ the board's checkout at the tag the project pins (board_ref.py). Two more
 cases: no board in managed_components/, and a board.json naming no file, each
 NO REF, never a pass.
 
+Two boards since 2026-12-29 (the port to the WiCAN Pro): every case runs for each
+board, the build's record naming its chip. With only the other board's component in
+managed_components/, or a chip that is no WiCAN board's, the row is NO REF, and one
+board's table fails the other board's build.
+
     python3 test_partition_row.py
 """
 import json
@@ -51,15 +56,15 @@ TMP = os.path.join(B.WORKTREE, "scratch", "build-checks", "test_partition_row") 
 BUILD = os.path.join(TMP, "build")
 
 
-def project(board_folder, board_json=None):
-    """TMP as a project with BUILD in it and the board's copy in managed_components/ (None: no board)."""
+def project(target, managed, board_folder, board_json=None):
+    """TMP as a project with BUILD in it, its record naming the chip `target`, and the board's
+    copy in managed_components/<managed>/ (board_folder None: no board)."""
     gi_paths.remove_tree(TMP)
     os.makedirs(os.path.join(BUILD, "partition_table"))
     with open(os.path.join(BUILD, "project_description.json"), "w") as fh:
-        json.dump({"project_path": TMP}, fh)
+        json.dump({"project_path": TMP, "target": target}, fh)
     if board_folder is not None:
-        # spelled here, not taken from board_ref: the name is fixed by the board's README
-        dst = os.path.join(TMP, "managed_components", "vtrux__wican_v3")
+        dst = os.path.join(TMP, "managed_components", managed)
         os.makedirs(dst)
         board, table = R.read(board_folder)
         shutil.copyfile(table, os.path.join(dst, board["partition_table"]))
@@ -80,26 +85,42 @@ def run(table_bytes):
     return ok, detail
 
 
+# Spelled here, not taken from board_ref: spec 2's boards and chips, and the component
+# manager's folder name for vtrux/<board>.
+TWO = (("wican_v3", "esp32c3", "vtrux__wican_v3"), ("wican_pro", "esp32s3", "vtrux__wican_pro"))
+
+
 def main():
-    try:
-        tag, folder = R.pinned_folder()
-        board, table = R.read(folder)
-    except R.BoardRefError as e:
-        print("no board to take stock from: %s: cannot test" % e)
-        return 2
-    stock = open(table, "rb").read()
+    tables, rc = {}, 0
+    for name, _target, _managed in TWO:
+        try:
+            tag, folder = R.pinned_folder(board=name)
+            board, table = R.read(folder)
+        except R.BoardRefError as e:
+            print("no board to take stock from: %s: cannot test" % e)
+            return 2
+        tables[name] = (tag, folder, board, open(table, "rb").read())
+    for k, (name, target, managed) in enumerate(TWO):
+        print("-- %s" % name)
+        rc |= one_board(target, managed, TWO[1 - k][2], tables[name], tables[TWO[1 - k][0]])
+    return rc
+
+
+def one_board(target, managed, other_managed, mine, others):
+    tag, folder, board, stock = mine
     bad = bytearray(stock)
     bad[0x20] ^= 0x01
     print("stock: %s at %s" % (board["partition_table"], tag))
     cases = [
         ("matching table beside the image -> ok", stock, True, None),
         ("one byte differs -> FAIL", bytes(bad), False, None),
+        ("the other board's table -> FAIL", others[3], False, None),
         ("no table beside the image -> FAIL naming its dir", None, False,
          os.path.basename(BUILD)),
     ]
     fails = 0
     try:
-        project(folder)
+        project(target, managed, folder)
         for label, data, want, must_mention in cases:
             ok, detail = run(data)
             good = ok is want and (must_mention is None or must_mention in detail)
@@ -116,8 +137,12 @@ def main():
         if not os.path.exists(repo_table):
             print("       (build/ has no table here, so this case also passes on the old code;"
                   " the 'names its dir' case is the one that fails it)")
-        for label, args in (("no board in managed_components/ -> NO REF", (None,)),
-                            ("board.json naming no file -> NO REF", (folder, dict(board, partition_table="none.bin")))):
+        for label, args in (("no board in managed_components/ -> NO REF", (target, managed, None)),
+                            ("board.json naming no file -> NO REF",
+                             (target, managed, folder, dict(board, partition_table="none.bin"))),
+                            ("only the other board's component -> NO REF", (target, other_managed, others[1])),
+                            ("a chip no WiCAN board has -> NO REF", ("esp32", managed, folder)),
+                            ("a record with no chip -> NO REF", (None, managed, folder))):
             project(*args)
             ok, detail = run(stock)
             good = ok is None and B.rows[0][3] is True

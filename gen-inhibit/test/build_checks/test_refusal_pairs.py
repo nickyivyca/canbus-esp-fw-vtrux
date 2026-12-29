@@ -163,7 +163,7 @@ def image_facts(path):
     syms = None
     elf = os.path.splitext(path)[0] + ".elf"
     from elf_checks import find_nm
-    exe = find_nm()
+    exe = find_nm(elf)
     if exe and os.path.exists(elf):
         r = subprocess.run((exe, "--defined-only", elf), capture_output=True, text=True)
         if r.returncode == 0:

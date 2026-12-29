@@ -261,8 +261,30 @@ DISASM = """
 42000980 <can_disable>:
 42000984:\tret
 """
+# Xtensa's shapes (the WiCAN Pro, 2026-12-29), as the S3's objdump prints them: a near call8, a
+# far one through a literal, in both line shapes; a literal of another function, an address
+# inside the target, and data.
+DISASM_XTENSA = """
+4200bb68 <apply_mode>:
+4200bc2c:\tcall8\t42017d38 <can_disable>
+4200bc30:\t0c2181        \tcall8\t42017d38 <can_disable>
+42002f54 <esp_restart>:
+42002f72:\tl32r\ta8, 4200008c <_stext+0x6c> (40376ad8 <__wrap_esp_restart_noos>)
+42002f75:\tcallx8\ta8
+42003bec <panic_restart>:
+42003bef:\tffd581        \tl32r\ta8, 4200008c <_stext+0x6c> (40376ad8 <__wrap_esp_restart_noos>)
+42003bf2:\t0008e0        \tcallx8\ta8
+42003c00 <other>:
+42003c02:\tl32r\ta8, 42000090 <can_disable> (40376ae0 <__wrap_esp_restart_noos+0x8>)
+42003c05:\tl32r\ta9, 42000094 <can_disable> (50000000 <s_rec>)
+42003c08:\tbeqz\ta9, 42017d38 <can_disable>
+42003c0b:\tl32r\ta9, 42000098 <can_disable>
+"""
 PRODUCT_SITES = {"can_enable": {"apply_mode": 1},
                  "can_disable": {"apply_mode": 1, "gen_inhibit_task": 1, "wican_gate_begin": 1},
+                 "can_port_stock_enable": {"apply_mode": 1}, "can_port_up": {"can_port_stock_enable": 1},
+                 "can_port_down": {"can_disable": 1}, "can_port_configure": {"can_port_stock_enable": 1},
+                 "can_port_flush_rx": {"can_port_stock_enable": 1},
                  "can_flush_rx": {}, "can_send": {}}
 
 
@@ -274,6 +296,12 @@ def stock_checks():
     out.append(("call_sites: a branch to <can_enable+0x10>, its own self-jump and an address taken (addi) are not call sites",
                 s["can_enable"] == {"apply_mode": 1}))
     out.append(("call_sites: a target never called is empty", s["can_send"] == {}))
+    s = BO.call_sites(DISASM_XTENSA, ("can_disable", BO.RESTART_WRAP))
+    out.append(("call_sites, Xtensa: call8 counted in both line shapes; a branch to the target, or a literal "
+                "whose own place has its name, is not a call site", s["can_disable"] == {"apply_mode": 2}))
+    out.append(("call_sites, Xtensa: a far call, its target loaded from a literal, counted in both line "
+                "shapes; an address inside the target is not",
+                s[BO.RESTART_WRAP] == {"esp_restart": 1, "panic_restart": 1}))
     nm = "42000100 T apply_mode\n42000200 t gen_inhibit_task\n         U printf\n"
     out.append(("defined_symbols: defined names only", BO.defined_symbols(nm) == {"apply_mode", "gen_inhibit_task"}))
 
@@ -303,6 +331,13 @@ def stock_checks():
         out.append(("stock_rows: %s calling can_enable fails the boot-enable row, naming it" % fn,
                     r[BO.REALDASH_ROW][0] is False and fn in r[BO.REALDASH_ROW][1]))
         out.append(("stock_rows: ... and the bus-state row", r[BO.BUS_STATE_ROW][0] is False))
+        # the port's own functions (2026-12-29): the product's apply_mode() calls the
+        # reporting form, can_port_stock_enable(), and no image has a can_enable()
+        for e in ("can_port_stock_enable", "can_port_up"):
+            r = rows(sites=dict(PRODUCT_SITES, **{e: dict(PRODUCT_SITES[e], **{fn: 1})}))
+            out.append(("stock_rows: %s calling %s fails the boot-enable and the bus-state row" % (fn, e),
+                        r[BO.REALDASH_ROW][0] is False and fn in r[BO.REALDASH_ROW][1]
+                        and r[BO.BUS_STATE_ROW][0] is False))
     out.append(("stock_rows: the boot-enable row is the name vtrux/wican's table gives RealDash",
                 BO.REALDASH_ROW == "no boot-time bus enable at start-up"))
     # shared/wican W19 (2026-12-09): every caller of the stored wifi_mode's getter fails the
@@ -354,7 +389,10 @@ def stock_checks():
     # web server's move to vtrux/web_ota (2026-12-05) the upload handler itself is no
     # longer an allowed caller: its teardown goes through the hook
     for fn, caller in (("can_disable", "elm327_set_protocol"), ("can_enable", "mqtt_parse_data"),
-                       ("can_enable", "wican_gate_begin"), ("can_disable", "upload_post_handler")):
+                       ("can_enable", "wican_gate_begin"), ("can_disable", "upload_post_handler"),
+                       ("can_port_stock_enable", "wican_gate_begin"), ("can_port_up", "gen_inhibit_task"),
+                       ("can_port_down", "upload_post_handler"), ("can_port_configure", "config_server_init"),
+                       ("can_port_flush_rx", "gen_inhibit_task")):
         sites = dict(PRODUCT_SITES, **{fn: dict(PRODUCT_SITES[fn], **{caller: 1})})
         r = rows(sites=sites)
         out.append(("stock_rows: %s from %s fails the bus-state row, naming it" % (fn, caller),

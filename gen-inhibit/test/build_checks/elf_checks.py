@@ -21,17 +21,18 @@ TWO TRAPS, BOTH HIT WHILE WRITING THIS, AND BOTH MAKE A CHECK LIE:
    GIT_SHA it finds INSIDE the image and never infers a rev from the path.
 """
 
+import glob
 import os
 import re
+import struct
 import subprocess
 import sys
 
-NM_CANDIDATES = (
-    "riscv32-esp-elf-nm",
-    os.path.expanduser("~/.espressif/tools/riscv32-esp-elf/"
-                       "esp-14.2.0_20241119/riscv32-esp-elf/bin/"
-                       "riscv32-esp-elf-nm"),
-)
+# Per ELF machine (243 RISC-V: the WiCAN OBD's ESP32-C3; 94 Xtensa: the WiCAN Pro's ESP32-S3,
+# 2026-12-29): the toolchain's folder under an ESP-IDF tools folder, and its nm. Looked for on
+# the PATH first, then in the tools folders, which are not on it outside an exported IDF shell.
+NM = {243: ("riscv32-esp-elf", "riscv32-esp-elf-nm"), 94: ("xtensa-esp-elf", "xtensa-esp32s3-elf-nm")}
+TOOLS_FOLDERS = tuple(p for p in (os.environ.get("IDF_TOOLS_PATH"), "~/.espressif-5.4.2", "~/.espressif") if p)
 
 # Symbols that must NOT be linked in, with the reason and what to do about it.
 FORBIDDEN = (
@@ -46,8 +47,25 @@ FORBIDDEN = (
 )
 
 
-def find_nm():
-    for c in NM_CANDIDATES:
+def elf_machine(elf):
+    """The machine in an ELF file's header (e_machine), or None if it is no ELF file."""
+    try:
+        with open(elf, "rb") as fh:
+            h = fh.read(20)
+    except OSError:
+        return None
+    return struct.unpack_from("<H", h, 18)[0] if len(h) == 20 and h[:4] == b"\x7fELF" else None
+
+
+def find_nm(elf):
+    """The nm of the toolchain that built `elf`, by the machine in its header, or None. Its
+    objdump is beside it. Another chip's nm lists the same symbols, but its objdump refuses
+    the file, so there is no other nm to fall back to."""
+    folder, name = NM.get(elf_machine(elf), (None, None))
+    if name is None:
+        return None
+    for c in [name] + [p for t in TOOLS_FOLDERS for p in sorted(glob.glob(os.path.join(
+            os.path.expanduser(t), "tools", folder, "*", folder, "bin", name)), reverse=True)]:
         try:
             subprocess.run([c, "--version"], capture_output=True, check=True)
             return c
@@ -90,9 +108,9 @@ def main():
         print("no such file: %s" % elf)
         return 2
 
-    nm = find_nm()
+    nm = find_nm(elf)
     if nm is None:
-        print("FAIL: no riscv32-esp-elf-nm on PATH. This check CANNOT fall back "
+        print("FAIL: no nm found for this ELF's chip. This check CANNOT fall back "
               "to grep -- see the header; grep finds the name in debug info and "
               "would pass an image that still links the symbol out or in.")
         return 2

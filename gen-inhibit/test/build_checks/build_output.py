@@ -13,8 +13,8 @@ WHAT ROW 22 ASKS FOR, and each is a separate check below:
     3  CONFIG_EFUSE_VIRTUAL off
     4  CONFIG_TWAI_ISR_IN_IRAM unset
     5  watchdog settings as section 9.1 records
-    6  partition table byte-identical to stock
-    7  image size against the 1,781,760-byte slot
+    6  partition table byte-identical to the board's reference
+    7  image size against the board's slot
     8  (retired at port step 0c: no `-dirty`)
     9  (retired at port step 0c: GIT_SHA embedded)
     10 the schema doc and the DBC consistent; since 2026-11-23 (schema 9, which retired
@@ -33,6 +33,23 @@ that nothing implemented:
 Added 2026-11-23, stage (b) batch 1 (spec 12.3 item 3, setting 7, and 9.4):
 
     13 Bluetooth off, CONFIG_BT_ENABLED unset (an sdkconfig row, beside 1-5)
+
+Added 2026-12-29, the port to the WiCAN Pro (spec 2, 12.3 item 3; user, Q155, Q165, Q166):
+
+    14 the image is for its board: the chip in its header, the board in its name, and its
+       build's target all name the same one
+    15 the console as spec 2 names it for the board, with no secondary console
+    16 CONFIG_FREERTOS_HZ 1000
+    17 on the WiCAN Pro, the core options of shared/boards B12, and PSRAM off
+
+TWO BOARDS. An image's board is the chip in its header. A build folder's board is the target
+in its project_description.json. board_ref.BOARDS holds what differs. Both boards' builds
+share managed_components/, and each configure takes the other board's component out. So a
+build can be judged in full only while its own board's component is there: until its board is
+built again, the partition row and the two source rows are NO REFERENCE.
+
+NOT COVERED: "none of the engine monitor's code on an image without it" (12.3 item 3). The
+module is not written yet, so there is no name to look for.
 
 BEYOND ROW 22, this file also REFUSES images that are not shipping builds,
 because two configurations of one commit share a filename and an embedded
@@ -72,8 +89,8 @@ WORKTREE = os.path.dirname(PROJECT)                         # the repo root: scr
 sys.path.insert(0, HERE)
 import board_ref  # noqa: E402  the board component: the stock partition table (port step 1a)
 
-# Spec 9.3 / row 22: the OTA slot the image has to fit.
-OTA_SLOT_BYTES = 1781760
+# The chip an app image is for: esp_image_header_t's chip_id, two bytes at offset 12.
+CHIP_ID_OFF = 12
 
 # esp_app_desc_t, at offset 0x20 of an ESP-IDF app image.
 APP_DESC_OFF = 0x20
@@ -150,8 +167,12 @@ def build_dir_version(build_dir=None):
         return None
 
 
-def check_config(cfg, trusted, why):
-    """The sdkconfig rows.
+CORES_ROW = "the core options and PSRAM are the board's"
+
+
+def check_config(cfg, trusted, why, board=None):
+    """The sdkconfig rows. board: the image's (board_of_image()); None, and the rows that
+    differ by board are NO REFERENCE.
 
     `trusted` is False when the config on disk is not the config that produced
     the image under test. In that case every row here is reported NO REFERENCE
@@ -232,16 +253,94 @@ def check_config(cfg, trusted, why):
     crow("Bluetooth off", bt is None or bt is False,
         "CONFIG_BT_ENABLED=%s" % ("not set" if bt is None or bt is False else "%r -- ON" % (bt,)))
 
+    # 12.3 item 3: a 1 ms tick, which the spec's timings assume (written 2026-12-29).
+    crow("FreeRTOS tick 1000 Hz", cfg.get("FREERTOS_HZ") == 1000, "CONFIG_FREERTOS_HZ=%s" % cfg.get("FREERTOS_HZ"))
+
+    # 12.3 item 3, the settings that differ by board (written 2026-12-29).
+    if board is None:
+        for n in ("console", CORES_ROW):
+            row(n, None, "the image's board is not known", ref_missing=True)
+        return
+    f = board_ref.BOARDS[board]
+    # The console's choice has one member on. The other members' options are absent on a
+    # chip that does not have them, so the one wanted is asked for, not the others' absence.
+    uart = f["uart"] is None or cfg.get("ESP_CONSOLE_UART_NUM") == f["uart"]
+    crow("console", on(f["console"]) and uart and on("ESP_CONSOLE_SECONDARY_NONE"),
+        "%s: CONFIG_%s=%s%s, CONFIG_ESP_CONSOLE_SECONDARY_NONE=%s"
+        % (f["what"], f["console"], "y" if on(f["console"]) else "NOT SET",
+           "" if f["uart"] is None else ", UART%s" % cfg.get("ESP_CONSOLE_UART_NUM"),
+           "y" if on("ESP_CONSOLE_SECONDARY_NONE") else "NOT SET -- a secondary console"))
+    if f["options"]:
+        bad = ["CONFIG_%s is %s, not %s" % (k, "y" if on(k) else "not set", "y" if want else "unset")
+               for k, want in sorted(f["options"].items()) if on(k) != want]
+        crow(CORES_ROW, not bad, "; ".join(bad) if bad else "%s: %s" % (f["what"], ", ".join(
+            "CONFIG_%s=%s" % (k, "y" if want else "not set") for k, want in sorted(f["options"].items()))))
+
 
 # ------------------------------------------------------------------- the image --
 
 def pick_bin(explicit):
     if explicit:
         return explicit
-    cands = [p for p in glob.glob(os.path.join(REPO, "build", "wican-fw_obd_*.bin"))]
+    cands = [p for f in board_ref.BOARDS.values()
+             for p in glob.glob(os.path.join(REPO, "build", "wican-fw_%s_*.bin" % f["token"]))]
     if not cands:
         return None
     return max(cands, key=os.path.getmtime)
+
+
+def image_chip(path):
+    """The chip id in the app image's header (esp_image_header_t), or None."""
+    try:
+        with open(path, "rb") as fh:
+            h = fh.read(CHIP_ID_OFF + 2)
+    except OSError:
+        return None
+    return struct.unpack_from("<H", h, CHIP_ID_OFF)[0] if len(h) == CHIP_ID_OFF + 2 and h[0] == 0xE9 else None
+
+
+def board_of_image(path):
+    """The WiCAN board the image is for, by the chip in its header, or None."""
+    return board_ref.board_of("chip_id", image_chip(path))
+
+
+def build_target(build_dir):
+    """The chip a build folder's own record names, "esp32c3", or None."""
+    try:
+        with open(os.path.join(build_dir, "project_description.json"), encoding="utf-8") as fh:
+            return json.load(fh).get("target")
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def board_of_build(build_dir):
+    """The WiCAN board a build folder is for, by its record's target, or None."""
+    return board_ref.board_of("target", build_target(build_dir))
+
+
+BOARD_ROW = "the image is for its board"
+
+
+def check_board(path, trusted=True):
+    """Spec 12.3 item 3 (2026-12-29, user, Q166): "The name also carries the board, so a WiCAN
+    Pro image cannot be taken for a WiCAN OBD image, or the other way round." The chip in the
+    image's header is what the ROM loader goes by. The board token in project_name must be
+    that chip's board's, and the only one. The target in the build's own record must be that
+    chip too, when the record describes this image (trusted)."""
+    board = board_of_image(path)
+    if board is None:
+        row(BOARD_ROW, False, "the chip in the image's header is %s, no WiCAN board's" % image_chip(path))
+        return
+    f, d = board_ref.BOARDS[board], app_desc(path)
+    tokens = [] if d is None else [t for t in d[1].split("_") if t in {x["token"] for x in board_ref.BOARDS.values()}]
+    bad = []
+    if tokens != [f["token"]]:
+        bad.append("project_name=%r names %s, not %r" % (d and d[1], tokens or "no board", f["token"]))
+    target = build_target(os.path.dirname(os.path.abspath(path))) if trusted else f["target"]
+    if target != f["target"]:
+        bad.append("its build's record says %s" % target)
+    row(BOARD_ROW, not bad, "the header's chip is %s, the %s%s" % (f["target"], f["what"], "".join("; " + b for b in bad)
+        or "; project_name=%r%s" % (d[1], ", and its build's record agrees" if trusted else "")))
 
 
 def app_desc(path):
@@ -282,11 +381,15 @@ def names_commit(h):
 def check_image(path):
     size = os.path.getsize(path)
 
-    # 7 -- the slot.
-    row("image fits the OTA slot", size <= OTA_SLOT_BYTES,
-        "%d bytes of %d (%.1f %% of the slot, %d free)"
-        % (size, OTA_SLOT_BYTES, 100.0 * size / OTA_SLOT_BYTES,
-           OTA_SLOT_BYTES - size))
+    # 7 -- the slot, the board's (shared/boards).
+    board = board_of_image(path)
+    if board is None:
+        row("image fits the OTA slot", None, "%d bytes; the image's board is not known" % size, ref_missing=True)
+    else:
+        slot = board_ref.BOARDS[board]["slot"]
+        row("image fits the OTA slot", size <= slot,
+            "%d bytes of the %s's %d (%.1f %% of the slot, %d free)"
+            % (size, board_ref.BOARDS[board]["what"], slot, 100.0 * size / slot, slot - size))
 
     d = app_desc(path)
     if d is None:
@@ -353,7 +456,11 @@ def shipping_sources(build_dir, run=subprocess.run):
     what ships (gen-inhibit reviewer, 2026-10-29). Other managed components
     (ESP-IDF's, espressif/mdns) are not this project's source.
     files is None, with why, when the record cannot be read: the scan would then
-    say nothing about the shared code, and must not pass on main/ alone."""
+    say nothing about the shared code, and must not pass on main/ alone.
+
+    Of the two boards' components (2026-12-29) only the build's own is in it, whatever
+    the project's list names. A file the record names and the disk no longer has makes
+    files None too: another board's configure has taken it out of managed_components/."""
     import build_switches as BS
     project = project_path(build_dir)
     out = {}
@@ -364,6 +471,12 @@ def shipping_sources(build_dir, run=subprocess.run):
     shared = shared_folders(project)
     if not shared:
         return None, "%s names no shared component" % os.path.join(project, BUILD_FILE)
+    board = board_of_build(build_dir)
+    if board is None:
+        return None, "the build's record names no WiCAN board's chip: %s" % build_target(build_dir)
+    for b in board_ref.BOARDS:
+        shared.pop(board_ref.component(b), None)
+    shared[board_ref.component(board)] = board_ref.managed_folder(project, board)
     ninja = BS.cache_value(build_dir, "CMAKE_MAKE_PROGRAM") or "ninja"
     seen = set()
     for folder in BS.build_folders(build_dir):
@@ -382,6 +495,9 @@ def shipping_sources(build_dir, run=subprocess.run):
     missing = sorted(set(shared) - seen)
     if missing:
         return None, "the build's record names no file compiled from %s" % ", ".join(missing)
+    gone = sorted(rel for rel, p in out.items() if not os.path.isfile(p))
+    if gone:
+        return None, "the build compiled %s, which is not on the disk now (another board's build since?)" % gone[0]
     return out, None
 
 
@@ -396,15 +512,19 @@ def check_partitions(build_dir=None):
 
     Stock is the board's reference table, the one copy (gen-inhibit reviewer,
     2026-10-27): the file board.json names in the copy of the board component
-    this build downloaded, <project>/managed_components/vtrux__wican_v3/, the
-    project being project_description.json's project_path (else REPO).
+    this build downloaded, <project>/managed_components/vtrux__<board>/, the
+    project being project_description.json's project_path (else REPO) and the
+    board the one its target names (2026-12-29; until then always the OBD's).
     """
     if build_dir is None:
         build_dir = os.path.join(REPO, "build")
     built = os.path.join(build_dir, "partition_table", "partition-table.bin")
     project = project_path(build_dir)
+    board = board_of_build(build_dir)
     try:
-        _board, stock = board_ref.read(board_ref.managed_folder(project))
+        if board is None:
+            raise board_ref.BoardRefError("the build's record names no WiCAN board's chip (%s)" % build_target(build_dir))
+        _board, stock = board_ref.read(board_ref.managed_folder(project, board))
     except board_ref.BoardRefError as e:
         stock, why = None, str(e)
 
@@ -414,8 +534,9 @@ def check_partitions(build_dir=None):
         return
     if stock is None or not os.path.exists(stock):
         row("partition table matches stock", None,
-            "no stock reference: %s -- the board component, vtrux/wican_v3, "
-            "in this build's managed_components/" % (why if stock is None else "no file at %s" % stock),
+            "no stock reference: %s -- the board component, %s, in this build's "
+            "managed_components/; another board's build takes it out"
+            % (why if stock is None else "no file at %s" % stock, "vtrux/%s" % (board or "<board>")),
             ref_missing=True)
         return
 
@@ -761,10 +882,10 @@ def check_no_instrument(path):
         row("no instrument symbols in the ELF", None,
             "cannot import elf_checks.find_nm (%s)" % e, ref_missing=True)
         return
-    exe = find_nm()
+    exe = find_nm(elf)
     if exe is None:
         row("no instrument symbols in the ELF", None,
-            "no riscv32-esp-elf-nm found, so the symbol check has no reference",
+            "no nm found for the ELF's chip, so the symbol check has no reference",
             ref_missing=True)
         return
     r = subprocess.run((exe, "--defined-only", elf),
@@ -803,9 +924,9 @@ def elf_symbols_beside(path):
         from elf_checks import find_nm
     except ImportError as e:
         return None, "cannot import elf_checks.find_nm (%s)" % e
-    exe = find_nm()
+    exe = find_nm(elf)
     if exe is None:
-        return None, "no riscv32-esp-elf-nm found, so the symbol check has no reference"
+        return None, "no nm found for the ELF's chip, so the symbol check has no reference"
     r = subprocess.run((exe, "--defined-only", elf), capture_output=True, text=True)
     if r.returncode != 0:
         return None, "nm exited %d on %s" % (r.returncode, os.path.basename(elf))
@@ -1005,13 +1126,30 @@ BUS_STATE_ROW = "bus state changed only by gen_inhibit and the OTA handler (ELF 
 # can_disable itself. It calls the begin hook vtrux/wican's config_server.c gives it
 # (.ota_begin = wican_gate_begin), and that hook calls can_disable after the worker's
 # go (spec 3.3, "Bus-owner callbacks"). Until that tag, upload_post_handler called it.
+# The port's own functions (2026-12-29): since port step 1b apply_mode() brings the bus up
+# through shared/can_port's reporting form, can_port_stock_enable() (C3), so no image of the
+# product has a can_enable(), and this row watched a name that was not there. The functions
+# of can_port that change the port's state or settings are now held to their callers too.
 BUS_STATE_CALLERS = {
     "can_enable": ("apply_mode",),
     "can_disable": ("apply_mode", "gen_inhibit_task", "wican_gate_begin"),
+    "can_port_stock_enable": ("apply_mode", "can_enable"),
+    "can_port_up": ("can_port_stock_enable",),
+    "can_port_down": ("can_disable",),
+    "can_port_configure": ("can_port_stock_enable",),
+    "can_port_flush_rx": ("can_port_stock_enable",),
 }
+BUS_ENABLES = ("can_enable", "can_port_stock_enable", "can_port_up")
 BUS_STATE_ABSENT = ("can_flush_rx", "can_send")
 _FUNC_RE = re.compile(r"^[0-9a-f]+ <([^>]+)>:\s*$")
-_CALL_MNEMONICS = ("j", "jal", "jalr", "c.j", "c.jal", "c.jalr", "tail", "call")
+_CALL_MNEMONICS = ("j", "jal", "jalr", "c.j", "c.jal", "c.jalr", "tail", "call",   # RISC-V
+                   "call0", "call4", "call8", "call12")                            # Xtensa
+# Xtensa (the WiCAN Pro, 2026-12-29): a call too far for call8 loads the function's address
+# from a literal, "l32r a8, <literal> (<address> <function>)", and calls it with callx8. The
+# compiler can keep the address in the register over a branch, so the call cannot always be
+# tied to its load. Every load of a target's address is therefore counted as a call site. For
+# a row that allows no other caller, that errs to a FAIL, never to a silent pass.
+_LITERAL_RE = re.compile(r"\([0-9a-f]+ <([^>]+)>\)\s*$")
 
 
 def defined_symbols(nm_text):
@@ -1021,7 +1159,8 @@ def defined_symbols(nm_text):
 
 def call_sites(disasm, targets):
     """{target: {caller: n}} from objdump -d text: every jump or call whose target is
-    exactly <target> (not <target+0x..>, a branch inside it), by the function it is in."""
+    exactly <target> (not <target+0x..>, a branch inside it), by the function it is in.
+    RISC-V and Xtensa; on Xtensa also every load of the target's address (_LITERAL_RE)."""
     out = {t: {} for t in targets}
     fn = None
     for ln in disasm.splitlines():
@@ -1030,27 +1169,31 @@ def call_sites(disasm, targets):
             fn = m.group(1)
             continue
         parts = ln.split("\t")
-        if len(parts) < 3 or not ln.rstrip().endswith(">"):
+        if len(parts) < 3 or not ln.rstrip().endswith((">", ">)")):
             continue
         mnem = parts[-2].strip() if len(parts) >= 4 else parts[1].strip()
-        if mnem not in _CALL_MNEMONICS:
+        if mnem == "l32r":
+            m = _LITERAL_RE.search(ln)
+            tgt = m.group(1) if m else None
+        elif mnem in _CALL_MNEMONICS and ln.rstrip().endswith(">"):
+            tgt = ln.rstrip()[ln.rstrip().rfind("<") + 1:-1]
+        else:
             continue
-        tgt = ln.rstrip()[ln.rstrip().rfind("<") + 1:-1]
         if tgt in out and fn is not None and fn != tgt:
             out[tgt][fn] = out[tgt].get(fn, 0) + 1
     return out
 
 
-def _elf_tools():
-    """(nm, objdump) paths, or (None, why)."""
+def _elf_tools(elf):
+    """((nm, objdump) paths of the toolchain that built the ELF, None), or (None, why)."""
     try:
         sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
         from elf_checks import find_nm
     except ImportError as e:
         return None, "cannot import elf_checks.find_nm (%s)" % e
-    nm = find_nm()
+    nm = find_nm(elf)
     if nm is None:
-        return None, "no riscv32-esp-elf-nm found"
+        return None, "no nm found for the ELF's chip"
     od = os.path.join(os.path.dirname(nm), os.path.basename(nm).replace("-nm", "-objdump"))
     if os.path.dirname(nm) == "":
         od = nm.replace("-nm", "-objdump")
@@ -1080,7 +1223,11 @@ def stock_rows(defined, sites):
                     "product" % (", ".join(hits[:6]) + (" and %d more" % (len(hits) - 6) if len(hits) > 6 else ""),
                                  flag) if hits else "none of %s's %d symbols%s are defined"
                     % (flag, len(syms), (" or %s* names" % "/".join(prefixes)) if prefixes else "")))
-    at = {f: k for f, k in sites.get("can_enable", {}).items() if f in STARTUP}
+    at = {}
+    for e in BUS_ENABLES:
+        for f, k in sites.get(e, {}).items():
+            if f in STARTUP:
+                at[f] = at.get(f, 0) + k
     wm = sites.get(WIFI_MODE_GETTER, {})
     out.append((STATION_ROW, not wm,
                 "%s call%s %s (%s) -- the stored wifi_mode is read: built with WICAN_FEATURE_STATION, a "
@@ -1089,10 +1236,10 @@ def stock_rows(defined, sites):
                                                        ", ".join("%d in %s" % (wm[f], f) for f in sorted(wm)))
                 if wm else "no function calls %s" % WIFI_MODE_GETTER))
     out.append((REALDASH_ROW, not at,
-                "%s call%s can_enable (%s) -- a boot-time bus enable (the RealDash, MQTT, ELM327 "
-                "or AutoPID boot branch)" % (" and ".join(sorted(at)), "s" if len(at) == 1 else "",
+                "%s call%s can_enable or its port form (%s) -- a boot-time bus enable (the RealDash, "
+                "MQTT, ELM327 or AutoPID boot branch)" % (" and ".join(sorted(at)), "s" if len(at) == 1 else "",
                                              ", ".join("%d in %s" % (at[f], f) for f in sorted(at)))
-                if at else "none of %s calls can_enable" % ", ".join(STARTUP)))
+                if at else "none of %s calls %s" % (", ".join(STARTUP), ", ".join(BUS_ENABLES))))
     bad = []
     for fn, allowed in sorted(BUS_STATE_CALLERS.items()):
         for caller, k in sorted(sites.get(fn, {}).items()):
@@ -1134,7 +1281,7 @@ def check_no_stock_features(path):
         for n in names:
             row(n, None, "no ELF beside the image, so the check has no reference", ref_missing=True)
         return
-    tools, why = _elf_tools()
+    tools, why = _elf_tools(elf)
     if tools is None:
         for n in names:
             row(n, None, why, ref_missing=True)
@@ -1196,7 +1343,7 @@ def check_restart_guard_linked(path):
     if not os.path.exists(elf):
         row(RESTART_GUARD_ROW, None, "no ELF beside the image, so the check has no reference", ref_missing=True)
         return
-    tools, why = _elf_tools()
+    tools, why = _elf_tools(elf)
     if tools is None:
         row(RESTART_GUARD_ROW, None, why, ref_missing=True)
         return
@@ -1363,7 +1510,7 @@ def check_test_only_refused(path=None):
         try:
             sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
             from elf_checks import find_nm
-            exe = find_nm()
+            exe = find_nm(elf)
         except ImportError:
             pass
         if exe and os.path.exists(elf):
@@ -1442,7 +1589,7 @@ PROBE = "managed_components/vtrux__twai_port/test_app/twai_port_txabort_probe.c"
 # The shared TWAI port (shared/twai_port), since port step 1b: its files as the
 # shipping source labels them, from the copy the build downloaded.
 TWAI_PORT_C = "managed_components/vtrux__twai_port/twai_port.c"
-TWAI_PORT_LL_C3 = "managed_components/vtrux__twai_port/twai_port_ll_esp32c3.c"
+TWAI_PORT_LL = "managed_components/vtrux__twai_port/twai_port_ll_%s.c"     # % the chip (T8)
 
 
 def check_one_transmit_owner(build_dir=None, run=subprocess.run):
@@ -1510,8 +1657,8 @@ def check_private_abort_confined(build_dir=None, run=subprocess.run):
     the no-instrument rows say nothing about it.
 
     Since port step 1b the register-level code is shared/twai_port's, "in one
-    file per chip" (twai_port T8): one site, in twai_port_ll_esp32c3.c, inside
-    the critical section that makes the read and the write indivisible.
+    file per chip" (twai_port T8): one site, in the register file of the build's
+    chip, twai_port_ll_esp32c3.c or twai_port_ll_esp32s3.c, inside the critical section that makes the read and the write indivisible.
     Anywhere else in the shipping source (shipping_sources()) is a finding;
     until step 1b the one site was in gen_inhibit.c. The scheduler reaches it
     through the port's twai_port_abort_if_awaiting(), so once the scheduler is
@@ -1522,6 +1669,7 @@ def check_private_abort_confined(build_dir=None, run=subprocess.run):
     if files is None:
         row(name, None, "the shipping source cannot be listed: %s" % why, ref_missing=True)
         return
+    ll = TWAI_PORT_LL % build_target(build_dir or os.path.join(REPO, "build"))
     hits = []
     for rel in sorted(files):
         if rel == PROBE:
@@ -1546,12 +1694,12 @@ def check_private_abort_confined(build_dir=None, run=subprocess.run):
         port_calls = _count_calls(gi, "twai_port_abort_if_awaiting")
 
     problems = []
-    if not (len(hits) == 1 and hits[0][0] == TWAI_PORT_LL_C3 and hits[0][1] == 1):
+    if not (len(hits) == 1 and hits[0][0] == ll and hits[0][1] == 1):
         problems.append(
-            "no shipping source calls twai_ll_set_cmd_abort_tx: twai_port's C3 file "
+            "no shipping source calls twai_ll_set_cmd_abort_tx: twai_port's register file "
             "has lost it (T8)" if not hits else
             "called from %s -- it may appear ONCE, in %s, and nowhere else"
-            % (", ".join("%s x%d" % h for h in hits), TWAI_PORT_LL_C3))
+            % (", ".join("%s x%d" % h for h in hits), ll))
     if wired and not port_calls:
         problems.append(
             "the scheduler IS wired in but gen_inhibit.c never calls "
@@ -1559,8 +1707,8 @@ def check_private_abort_confined(build_dir=None, run=subprocess.run):
             "can never preempt telemetry")
     row(name, not problems,
         "; ".join(problems) if problems else
-        "exactly one site, in twai_port's C3 register file (T8)%s"
-        % (", reached from gen_inhibit.c's device HAL through "
+        "exactly one site, in %s (T8)%s"
+        % (os.path.basename(ll), ", reached from gen_inhibit.c's device HAL through "
            "twai_port_abort_if_awaiting (x%d)" % port_calls if wired else
            "; the scheduler is not wired in"))
 
@@ -2074,11 +2222,12 @@ def main():
     print("config applies to this image: %s%s"
           % ("yes" if trusted else "NO", "" if trusted else " -- " + why))
 
-    check_config(cfg, trusted, why)
+    check_config(cfg, trusted, why, board_of_image(b) if b is not None else None)
 
     if b is None:
-        row("an image to check", False, "no build/wican-fw_obd_*.bin found")
+        row("an image to check", False, "no build/wican-fw_obd_*.bin or wican-fw_pro_*.bin found")
     else:
+        check_board(b, trusted)
         check_image(b)
 
     check_partitions(build_dir)
@@ -2143,7 +2292,7 @@ def main():
               "until each is understood -- row 22 exists because every one of "
               "them is a way to brick a device with no EXTERNAL USB port and no "
               "factory reset: recovery is bootloader rollback, or taking "
-              "the case off to reach the C3's native USB "
+              "the case off to reach the USB port inside "
               "(user, 2026-09-27)." % bad)
     else:
         print("every check with a reference passed")

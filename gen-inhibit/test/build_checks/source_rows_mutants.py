@@ -80,7 +80,7 @@ MUTANTS = [
     ("m14_owner_limit_dropped", "build_output.py",
      "        if n > limit:", "        if False:", SR),
     ("m15_abort_site_anywhere", "build_output.py",
-     "    if not (len(hits) == 1 and hits[0][0] == TWAI_PORT_LL_C3 and hits[0][1] == 1):",
+     "    if not (len(hits) == 1 and hits[0][0] == ll and hits[0][1] == 1):",
      "    if not (len(hits) == 1 and hits[0][1] == 1):", SR),
     ("m16_port_abort_call_not_required", "build_output.py",
      "    if wired and not port_calls:", "    if False:", SR),
@@ -109,6 +109,29 @@ MUTANTS = [
     ("m24_bus_both_ota_callers", "build_output.py",
      "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\"),",
      "    \"can_disable\": (\"apply_mode\", \"gen_inhibit_task\", \"wican_gate_begin\", \"upload_post_handler\"),", SW),
+    # the two boards (the port to the WiCAN Pro, 2026-12-29)
+    ("m25_board_from_the_list", "build_output.py",
+     "    for b in board_ref.BOARDS:\n        shared.pop(board_ref.component(b), None)\n"
+     "    shared[board_ref.component(board)] = board_ref.managed_folder(project, board)\n", "", SR),
+    ("m26_other_board_kept", "build_output.py",
+     "    for b in board_ref.BOARDS:\n        shared.pop(board_ref.component(b), None)\n", "", SR),
+    ("m27_file_gone_passes", "build_output.py", "    if gone:\n", "    if False:\n", SR),
+    ("m28_abort_in_the_c3_file", "build_output.py",
+     "    ll = TWAI_PORT_LL % build_target(build_dir or os.path.join(REPO, \"build\"))",
+     "    ll = TWAI_PORT_LL % \"esp32c3\"", SR),
+    ("m29_unknown_chip_is_the_obd", "build_output.py",
+     "    board = board_of_build(build_dir)\n    if board is None:\n        return None,",
+     "    board = board_of_build(build_dir) or \"wican_v3\"\n    if board is None:\n        return None,", SR),
+    ("m30_far_calls_not_seen", "build_output.py",
+     "        if mnem == \"l32r\":", "        if False:", SW),
+    ("m31_near_xtensa_calls_not_seen", "build_output.py",
+     "                   \"call0\", \"call4\", \"call8\", \"call12\")", "                   )", SW),
+    ("m32_literals_own_place_counted", "build_output.py",
+     "            tgt = m.group(1) if m else None", "            tgt = re.findall(r\"<([^>]+)>\", ln)[0]", SW),
+    ("m33_port_enable_not_held", "build_output.py",
+     "    \"can_port_stock_enable\": (\"apply_mode\", \"can_enable\"),\n", "", SW),
+    ("m34_port_enable_at_boot_not_seen", "build_output.py",
+     "BUS_ENABLES = (\"can_enable\", \"can_port_stock_enable\", \"can_port_up\")", "BUS_ENABLES = (\"can_enable\",)", SW),
 ]
 RT = "test_refusal_tables.py"
 MUTANTS += [

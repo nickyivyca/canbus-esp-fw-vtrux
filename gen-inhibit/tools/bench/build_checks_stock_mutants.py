@@ -67,7 +67,7 @@ MUTANTS = [
     ("build_output.py", "a function's jump to itself counted as a call site",
      "        if tgt in out and fn is not None and fn != tgt:", "        if tgt in out and fn is not None:"),
     ("build_output.py", "any instruction naming the target counted as a call",
-     "        if mnem not in _CALL_MNEMONICS:", "        if False:"),
+     "        elif mnem in _CALL_MNEMONICS and ln.rstrip().endswith(\">\"):", "        elif ln.rstrip().endswith(\">\"):"),
     ("build_output.py", "the raw-instruction line shape misread",
      "        mnem = parts[-2].strip() if len(parts) >= 4 else parts[1].strip()", "        mnem = parts[1].strip()"),
     ("build_output.py", "stock features' refusal rows not required to have run",
