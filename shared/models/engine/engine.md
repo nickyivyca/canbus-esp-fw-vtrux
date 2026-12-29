@@ -235,8 +235,8 @@ first limit, Q149). They are in reverse-it's
 
 ### The generator set: the engine with the VCM and the inverter
 
-`../fidelity/genset_check.py`, at commit `e7d8e053`, 2026-12-28 (run file `genset.txt` in
-reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`). Its
+`../fidelity/genset_check.py`, at commit `844eb75e`, 2026-12-29 (run file `genset.txt` in
+reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_844eb75e/`). Its
 can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 (`../vcm/vcm.md`).
 

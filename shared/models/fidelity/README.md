@@ -108,6 +108,13 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `844eb75e`, 2026-12-29, on madhouse-debian:** the generator set's provisional
+limits, and `genset_check.py`'s `find_pushes`, which finds the old script's pushes without
+running them. Every check of `run_checks.py` ran, 32 of 32, and each exits 0. Every figure of
+`genset_check.py` and `engine_check.py` is that of `a857ef73`. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_844eb75e/`.
+Later commits of the branch changed only `.md` files.
+
 **Commit `b690bdd1`, 2026-12-29, on madhouse-debian:** the BMS sends at the truck's
 period, 50.055 ms, and no longer keeps step with the VCM (`../bms/bms.md`). Every check of
 `run_checks.py` ran, 32 of 32, and each exits 0. The run files are in reverse-it, in
