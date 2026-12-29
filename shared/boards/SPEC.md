@@ -189,7 +189,9 @@ Requirements in section 1 are numbered B1 to B12. The numbers are stable.
   - `CONFIG_FREERTOS_TIMER_TASK_AFFINITY_CPU0` on.
 
   An image with no network is not held to this layout. Test images are of
-  this kind.
+  this kind. An image starts the network if its program contains the call that
+  starts Wi-Fi or the web server: its ELF defines `esp_wifi_start` or
+  `httpd_start` (*added 2026-12-29, user, Q168*).
 
   A project may build a one-core image for `wican_pro`, for a measurement or
   as a fallback, and for `x2` for a measurement only. Then
