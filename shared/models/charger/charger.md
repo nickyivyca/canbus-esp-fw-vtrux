@@ -30,6 +30,40 @@ It obeys the VCU's command frame, delivers current and reports its state.
   after STAND_BY in 29 of the 30 pulls where the corpus shows the reset, and
   15.7 s after it in the other (user, 2026-10-08). It never came before
   STAND_BY. In 12 more pulls no reset is seen within 120 s.
+- **The wake output,** which wakes the VCM. The VCM then wakes the BMS
+  (`../bms/bms.md`, "The wires"). It is high from the plug-in on. Then:
+
+  | Ending | Truck: the output falls, seen on the VCM's `0x592` | Model |
+  |---|---|---|
+  | handle pull (11) | 0.10 to 0.19 s after the flow drop (13 endings) | 0.14 s |
+  | the plug left in | 3.68 to 4.10 s after the drop (3); 1.15 to 1.35 s after the charger's last frame (4) | 4.05 s |
+  | the pilot lost after the drop | 1.08 s after `vehicleConnected` (2) | 1.08 s after the pilot |
+
+  In the other endings with the plug in the VCM was silent before it could show
+  the fall.
+- **The control pilot decides whether the output comes back after a pull.** At the
+  pull `evseConnected` goes to 0 first, and `pilotControlSignal` later. In 8 of the
+  13 pulls the pilot was still there when the output fell, and the output came
+  back, 0.43 to 0.92 s after the flow drop. In the other 5 the pilot was gone, and
+  it stayed low (`interposer-firmware/charger_pilot_wake.txt`).
+
+  | | `evseConnected` to the pilot's loss | The output |
+  |---|---|---|
+  | slow pull | 2.4 to 2.8 s (5; in 3 more the log does not show the loss) | comes back |
+  | quick pull | 0.4 s (4) and 1.2 s (1) | stays low |
+
+  Each time is up to 0.4 s uncertain, for the page. The model's output comes back
+  at 0.75 s if the pilot is there then, and falls for good at 2.70 s (truck: 2.63
+  to 2.87 s, 6 pulls). The final fall does not follow the pilot's loss: that came
+  0.85 to 1.41 s before it, and once the last page still showed the pilot.
+- **The default is a slow pull** (user, 2026-12-28). The user's routine is to
+  press the lever, wait for the contactors to open, and then pull, though not
+  every time. The captures agree: in 8 of the 13 pulls the BMS's contactors opened
+  before the pilot was lost. In the other 5 the pilot was gone 0.2 to 1.3 s before
+  they opened (`interposer-firmware/pull_routine.py` and `.txt`).
+- **The VCM's stop alone does not lower the output.** In 28 endings with the plug in
+  and the pilot there, the output stayed high on the charger's pages after the flow
+  drop. It falls at the stop only with `evseConnected` lost.
 
 ## Ports and signals
 
@@ -50,6 +84,7 @@ It obeys the VCU's command frame, delivers current and reports its state.
 | `delivered_current_a` | A | the current it delivers, + into the HV bus |
 | `current` | A | the current it reports, + into the HV bus |
 | `state` | | `BELINV_state` |
+| `evse_wake` | level | its wake output: 1 high, 0 low. Connect it to the VCM (`../vcu/`). `wakeOutput` in `0x18FFD4C0` shows it |
 
 Connect `delivered_current_a` to the pack, never `current`.
 
@@ -66,9 +101,12 @@ Connect `delivered_current_a` to the pack, never `current`.
 | `pilot_start_min` | 0 | the pilot timer's value at the start |
 | `pilot_reset_after_standby_s` | 0.6 | see above |
 | `fault_flag_lead_s` | 0.3 | how long the fault flag comes before the state change. Negative: after it |
+| `pilot_lost_s` | 2.4 | B2b: the time from the handle's button to the pilot's loss, for an `unplug()` that gives none. 2.4 is a slow pull, after which the BMS starts again (user, 2026-12-08 and 2026-12-28). 0.4 is a quick one, after which it stays silent |
 | `stop11_t` | none | when set, it stops with source 11 and the plug in |
 
-A harness calls `unplug(t)`, `replug(t)` and `inject_fault(kind, t)`. The
+A harness calls `unplug(t)` or `unplug(t, pilot_s)`, `replug(t)` and
+`inject_fault(kind, t)`. `PILOT_LOST_S` and `PILOT_LOST_QUICK_S` are the two
+pulls' times. The
 fault kinds are `inverter`, `buckboost`, `hv_over` and `over_temp`.
 `repeat_seen_t` is the time of the first CHARGER command after a Low Power.
 
@@ -80,7 +118,11 @@ fault kinds are `inverter`, `buckboost`, `hv_over` and `over_temp`.
 | **No retry after an internal fault** (B4). In 16 of 19 captured faults the charger went back to state 12 for 0.4 to 0.9 s before it stopped. | The model stops at once. Every such capture is from the charger that was replaced on 2026-05-03 (user, 2026-12-08). |
 | A change of mode while a fault is set does not reset the charger. No capture shows such a change. | This is a modelling choice, not a measurement. |
 | It does not see the contactors. With them open it still reports current while it has a pack voltage and a command. | It reports current where none can flow. |
-| It never makes `shutdownSource` 4, the ending the battery starts. | That ending must come from the BMS model's faults, and the charger does not follow it. |
+| It never makes `shutdownSource` 4, the ending the battery starts. After the VCM's flow drop it goes to state 11, where the truck's went to 15 with source 4. | A product sees the flow drop, and no source. |
+| **The charger never goes silent.** On the truck its last frame came 0.98 to 2.88 s after the flow drop. | Its frames go on after the wake output has fallen. |
+| **When the pilot decides** is not known. No capture has a pilot's loss between the wake output's fall and its return. The model asks at the return. | A pilot lost 0.14 to 0.75 s after the flow drop gives no return. The truck may give one. |
+| **The button pressed and let go with the plug in** is not modelled. In `debuglog_M6` and `vtruxextensioncabletest` `evseConnected` came back. | Every `unplug()` ends the session until `replug()`. |
+| A plug-out after the flow drop clears `evseConnected`. In the two such endings (`vtruxchargemegearevse`, `vtruxchargemegearevse2`) only the pilot and `vehicleConnected` went, and `evseConnected` stayed 1. | A product that reads `evseConnected` there sees it go. |
 | Status pages 1 and 2 are sent with their fields at 0. | A product that reads them sees a converter that is not ready. |
 | Pages 03.xx and 09 of the command are ignored. How the real charger reacts to them is not known. | Not known. |
 | The dips and the pilot timer's reset have fixed times. The truck's vary: 0.8 to 1.2 s for the mode change, and 0.2 to 1.3 s for the reset, once 15.7 s. | Inside the measured range, except that one. |
@@ -94,6 +136,7 @@ Sources: the current limit is the tester's fit of 2026-10-20
 
 | Part | Captures | Where |
 |---|---|---|
+| The wake output | the endings of a charge in the corpus: 13 pulls and 27 others | `interposer-firmware/bms_wake_line.txt`; `bms_wake_chain.txt`; `charger_pilot_wake.txt`; `bms_wake_records.json`, pinned in `../bms/pins.json` |
 | Delivered against reported current | the main truck's charging windows and one short parts-truck start; RMSE 0.23 A | `charger_dc_error_fit.py` and `.txt` |
 | The status pages' order and the fault flag's lead | 12 raw captures | `interposer-firmware/charger_fault_flag_timing.txt` |
 | The 6 A cap and the 1.4 A floor | the 80 % capture; `vtrux_partstruck_chargeagain3` | spec 4, 7 |

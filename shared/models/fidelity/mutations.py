@@ -97,6 +97,12 @@ def _bus_half(orig):
     return f
 
 
+def _always_slow(orig):
+    def f(self, t, pilot_s=None):
+        orig(self, t)
+    return f
+
+
 def _no_0300(orig):
     def f(self, payload):
         orig(self, payload)
@@ -129,8 +135,20 @@ def _never_ends(orig):
 
 def _hvil(change):
     """Some sources' delay changed, the others kept."""
-    return setattrs(BMS, HVIL_AFTER_DROP_BY_SOURCE={
-        **BMS.HVIL_AFTER_DROP_BY_SOURCE, **change})
+    return setattrs(VCU, HVIL_AFTER_DROP_BY_SOURCE={
+        **VCU.HVIL_AFTER_DROP_BY_SOURCE, **change})
+
+
+def _epo_after_standby(orig):
+    """The BMS as it was until 2026-12-28: EPO 0.48 s after the STAND_BY that
+    comes 0.65 s after the flow drop, whatever the HVIL line did."""
+    def f(self, t):
+        was = self.hvil
+        orig(self, t)
+        if was and not self.hvil and self.epo_due is not None:
+            self.epo_due += 0.85
+            self.mainc_due += 0.85
+    return f
 
 
 _DELIVERED, _REPORT, _RULE = CH.delivered_a, CH.mode3_report_a, BMS.bms_chg_max_soc
@@ -150,9 +168,11 @@ MUTANTS = [
     ("B2a", "stale SoC held 60 s", lambda: setattrs(BMS, WAKE_SOC_S=60.0)),
     ("B2a", "no fill values",
      lambda: setattrs(BMS, WAKE_FILL_CHG_MAX_S=0.0, WAKE_FILL_VMAX_S=0.0)),
-    ("B2b", "no reset", lambda: setattrs(BMS, RESET_AFTER_DROP_S=1e9)),
-    ("B2b", "reset at +3 s",
-     lambda: setattrs(BMS, RESET_AFTER_DROP_S=3.0, RESET_READY_BACK_S=3.57)),
+    ("B2b", "no reset", lambda: setattrs(CH, WAKE_BACK_S=1e9)),
+    ("B2b", "reset at +3 s", lambda: setattrs(BMS, BOOT_S=2.25)),
+    ("B2b", "Ready 1 s after the boot", lambda: setattrs(BMS, BOOT_READY_S=1.0)),
+    ("B2b", "a reset at every pull", lambda: wrap(CH.Charger, "unplug",
+                                                  _always_slow)),
     ("B3", "flat 2.4 A",
      lambda: wrap(VCU.VCU, "_hold_setpoint", lambda o: lambda self: 2.4)),
     ("B3", "dither period 20 s",
@@ -198,14 +218,59 @@ MUTANTS = [
     ("CP", "the step at 98.5 %", lambda: setattrs(BMS, CHGMAX_STEP_SOC=98.5)),
     ("CP", "half of it on the bus",
      lambda: wrap(BMS.BMS, "wire_values", _bus_half)),
-    # HV: the BMS as it was until 2026-12-28, and each source's figure alone
+    # HV: the models as they were until 2026-12-28, and each figure alone
     ("HV", "every ending as a handle pull",
-     lambda: setattrs(BMS, HVIL_AFTER_DROP_BY_SOURCE={})),
+     lambda: setattrs(VCU, HVIL_AFTER_DROP_BY_SOURCE={})),
     ("HV", "a handle pull as a charger's stop", lambda: _hvil({11: 0.88})),
     ("HV", "source 3 as source 14", lambda: _hvil({3: 0.5})),
     ("HV", "source 14 as source 3", lambda: _hvil({14: 0.88})),
     ("HV", "source 4 as a handle pull", lambda: _hvil({4: 0.03})),
     ("HV", "HVIL never opens", lambda: _hvil({3: 1e9})),
+    ("HV", "EPO after the STAND_BY", lambda: wrap(BMS.BMS, "update",
+                                                 _epo_after_standby)),
+    ("HV", "EPO with HVIL", lambda: setattrs(BMS, EPO_AFTER_HVIL_S=0.0)),
+    ("HV", "EPO 0.5 s after HVIL", lambda: setattrs(BMS, EPO_AFTER_HVIL_S=0.5)),
+    ("HV", "the contactors 0.3 s after EPO",
+     lambda: setattrs(BMS, MAINC_AFTER_EPO_S=0.3)),
+    ("HV", "the contactors before EPO",
+     lambda: setattrs(BMS, MAINC_AFTER_EPO_S=-0.2)),
+    ("HV", "the VCM does not follow the battery's EPO",
+     lambda: wrap(VCU.VCU, "on_epo", lambda o: lambda self, t: None)),
+    ("HV", "the VCM follows it 0.5 s later", lambda: setattrs(VCU, REACT_EPO_S=0.5)),
+    ("HV", "the contactors 0.6 s after the battery's EPO",
+     lambda: setattrs(BMS, MAINC_AFTER_OWN_EPO_S=0.6)),
+    # WK: the BMS as it was until 2026-12-28, which sent through, and each
+    # figure alone
+    ("WK", "the line never falls", lambda: wrap(
+        CH.Charger, "evse_wake", lambda o: property(lambda self: 1))),
+    ("WK", "a pull: it falls 0.5 s after the drop",
+     lambda: setattrs(CH, WAKE_FALL_PULL_S=0.5)),
+    # either the charger or the VCM's sleep lowers it: each alone is an ending
+    # that the truck shows too, so these take both away
+    ("WK", "a pull: it does not fall again", lambda: both(
+        setattrs(CH, WAKE_LAST_S=1e9), setattrs(VCU, SLEEP_S=1e9))),
+    ("WK", "a pull: back 0.4 s later", lambda: setattrs(CH, WAKE_BACK_S=1.15)),
+    ("WK", "every pull is a slow one", lambda: wrap(CH.Charger, "unplug",
+                                                    _always_slow)),
+    ("WK", "it comes back though the pilot is gone", lambda: wrap(
+        CH.Charger, "pilot", lambda o: property(lambda self: int(
+            self.clock.now() < (self.pilot_lost_t or 1e9) - 2.0)))),
+    ("WK", "the page shows a pilot after a pull", lambda: wrap(
+        CH.Charger, "pilot", lambda o: property(lambda self: 1))),
+    ("WK", "plug in: the charger's falls as at a pull",
+     lambda: setattrs(CH, WAKE_SLEEP_S=0.14)),
+    ("WK", "plug in: both fall 1 s later", lambda: both(
+        setattrs(CH, WAKE_SLEEP_S=5.05), setattrs(VCU, SLEEP_S=3.3))),
+    ("WK", "the VCM holds the BMS's wake 1 s longer",
+     lambda: setattrs(VCU, BMS_WAKE_OFF_S=1.49)),
+    ("WK", "the VCM does not pass the charger's on", lambda: wrap(
+        VCU.VCU, "drive_bms_wake", lambda o: lambda self, t, line: o(self, t, 1))),
+    ("WK", "the plug out later: it does not matter",
+     lambda: setattrs(CH, WAKE_UNPLUG_S=1e9)),
+    ("WK", "the BMS sends on without the line",
+     lambda: setattrs(BMS, HOLD_UP_S=1e9)),
+    ("WK", "the BMS stops with the line", lambda: setattrs(BMS, HOLD_UP_S=0.0)),
+    ("WK", "the BMS boots at once", lambda: setattrs(BMS, BOOT_S=0.0)),
     # PG: the VCU as it was until 2026-12-28, and each part alone
     ("PG", "bursts of 20 frames", lambda: setattrs(VCU, BURST_FRAMES=20)),
     ("PG", "bursts of 65 frames", lambda: setattrs(VCU, BURST_FRAMES=65)),
@@ -229,7 +294,7 @@ MUTANTS = [
     ("PG", "STAND_BY 0.65 s after a drop in the hold",
      lambda: setattrs(VCU, STANDBY_GAP_HOLD=0.65)),
 ]
-BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "PG")
+BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "WK", "PG")
 
 
 def judge(beh, ref):

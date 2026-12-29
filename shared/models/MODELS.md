@@ -42,10 +42,13 @@ truck = Truck(clock, evap=True, pack=dict(soc_pct=79.0))
 charger = Charger(clock)
 connect(truck.pack, "pack_v", charger)
 connect(charger, "delivered_current_a", truck.pack, "charger_current_a")
+connect(charger, "evse_wake", truck.vcu)
 truck.vcu.start()
 ```
 
-`Truck` is the pack, the loads, the BMS, the VCU and the VCM, already wired.
+`Truck` is the pack, the loads, the BMS, the VCU and the VCM, already wired. It
+gives each of them the frames of the others, as the bus does. A harness that
+makes the models itself must deliver them.
 A harness may make and wire them itself.
 
 The models need Python 3.10 and `cantools`. The BMS, the VCU and the charger

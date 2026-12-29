@@ -51,11 +51,26 @@ charger, calls the cutoff, and reacts when the charger stops.
   | 11, the plug still in | 84 s |
   | 3 | 0.45 s |
   | 14 | 2.9 s |
-  | 4 | 0.15 s |
   | 0 or 1 | no reaction: the charge goes on |
 
   STAND_BY follows the flow drop by 0.25 s out of the hold, or by 0.65 s in
   CHARGER mode.
+- **A battery-led ending** (source 4). `bcm_epo` in `0x410` during a session
+  makes the VCM drop the flow bit 0.14 s later. On the truck it was 0.14 and
+  0.19 s, and the charger left state 12 only 0.28 to 0.30 s after the drop. There
+  are two such endings, both on the original pack.
+- **The HVIL line.** The VCM opens it after its flow drop, by the source it
+  reacted to. `../bms/bms.md` has the table, and what is known of the wire. The
+  line is closed again when the plug goes back in.
+- **The BMS's charge wake.** The charger wakes the VCM, and the VCM wakes the BMS
+  (user, 2026-12-28; `../bms/bms.md`, "The wires"). While the VCM is awake its
+  output follows the charger's wake output at once. After its last command the VCM
+  goes silent, and then the output falls, whatever the charger's does:
+
+  | After the VCM's last command | Truck, a stop with the plug in | Model |
+  |---|---|---|
+  | its last `0x592` | 2.26 to 2.36 s (24) | 2.30 s |
+  | `bcm_on_plug` falls | 0.39 to 0.76 s after that (26) | 0.49 s |
 - **The start-up transient** (B1): Low Power 3.1 s after the first CHARGER
   command, for 63.4 s, then CHARGER again. It is off by default.
 
@@ -63,25 +78,34 @@ It sends nothing until `start()`.
 
 ## Ports and signals
 
-**Port** `pt`: sends `0x18EFC000`. It reads `0x18FFD4C0` page 0: the charger's
-state, its `shutdownSource` and `vehicleConnected`.
+**Port** `pt`: sends `0x18EFC000`. It reads:
+
+- `0x18FFD4C0` page 0: the charger's state, its `shutdownSource` and
+  `vehicleConnected`;
+- `0x410`: the BMS's SoC and `bcm_epo`;
+- `0x420`: `bcm_chg_max`.
 
 | Input | Unit | Meaning | Default |
 |---|---|---|---|
-| `soc_pct` | % | the BMS's state of charge | must be driven |
-| `chg_max` | A | the BMS's charge-current permission | must be driven |
-| `spread_mv`, `vmin` | mV, V | for the log only | none |
+| `evse_wake` | level | the charger's wake output: 1 high, 0 low | must be driven |
+| `spread_mv`, `vmin` | mV, V | for the log only: no wire of the truck. They go with the harness's log readers (reviewer, 2026-12-28) | none |
 
-The outputs are its own state: `mode`, `flow`, `complete_t`, `closeout_due`,
-`flow_off_t`, `flow_off_mode`, `flow_off_src`, `standby_t` and `restarts`.
-The BMS model reads them.
+| Output | Unit | Meaning |
+|---|---|---|
+| `hvil_line` | level | the HVIL line to the pack: 1 high (closed), 0 low (open) |
+| `bms_wake` | level | the BMS's charge wake: 1 high, 0 low |
+
+A harness may also read its state as attributes, for its logs: `mode`, `flow`,
+`complete_t`, `flow_off_t`, `flow_off_mode`, `flow_off_src`, `standby_t` and
+`restarts`. No model may.
 
 ## Parameters and switches
 
 | Name | Default | Meaning |
 |---|---|---|
 | `evap` | off | an evap purge is pending: the cutoff is at 80 % |
-| `start_soc` | 50 | the SoC at the start. At 80 or more with `evap`, the session is a start above the ceiling |
+| `hvil_early` | off | the HVIL line opens 0.02 s before the flow drop, as `0x410` showed it in 5 of 13 pulls |
+| `start_soc` | 50 | the SoC until the first `0x410`. At 80 or more with `evap`, the session is a start above the ceiling |
 | `startup_transient` | off | B1 (user, 2026-12-08) |
 | `transient_hold_s` | 63.4 | B1's Low Power time |
 | `hold_dither` | on | B3 (charge-interposer reviewer, 2026-12-08). Off: the setpoint walks to 2.4 A |
@@ -99,6 +123,7 @@ The BMS model reads them.
 |---|---|
 | **The end of a full charge.** The model's setpoint follows `bcm_chg_max` down to the cutoff. The truck stops following it at about 12.5 A, follows the highest cell from about 3.43 V, and commands Low Power with that cell at 3.590 to 3.595 V. | The model enters the hold too early: the highest cell is at about 3.457 V. A 3.610 V limit then has about 150 mV of margin, where the truck has 10 to 15 mV. |
 | **A start above the ceiling, later than 45.5 s into the hold.** The one capture ends there, at a handle pull. That the model stays at 0 A in Low Power is an assumption. | Not known (spec 10, question 4). |
+| **The charger's wake output does not wake the VCM.** The model runs from `start()` on, and only passes the output to the BMS. The ignition key is not modelled either: in 4 stops with the plug in the VCM stayed on, and the BMS's wake fell 0.4 s sooner. | At a plug-in the harness starts the session. After such a stop the BMS sends up to 0.8 s longer than those four did. |
 | **A session's start.** Before the CHARGER command with the flow bit on, the truck sent CHARGER with the flow bit off for 166 to 178 frames (8.3 to 8.9 s), 03.05 and two pages 01. The charger reached state 12 in that time. The model starts at the CHARGER with the flow bit on. | A product that acts on CHARGER with the flow bit off sees nothing. |
 | The setpoint is a fixed 19 A while charging. The truck's is about 18.1 to 18.75 A at a 52 % pilot, 14.85 to 15.0 A at 49 % and 9.7 A at 26 %. | Too high, most of all on a small EVSE. The charger's own limit is lower, so the current does not change. |
 | Outside B3's hold, the setpoint has a random +/-0.25 A on it. | Its shape is not fitted. |

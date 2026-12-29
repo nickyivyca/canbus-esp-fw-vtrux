@@ -125,11 +125,17 @@ def t_host_clock():
 
 
 def t_truck():
-    """The assembled truck needs only the charger's current, and charges from
-    a connected charger."""
+    """The assembled truck needs only the charger's current and its wake
+    output, and charges from a connected charger. No signal carries what only another
+    model knows (MODELS.md, "Signals"). The models read each other's frames: the
+    VCM has the BMS's SoC and permission, and the BMS sees its Low Power."""
     c = I.Clock()
     truck, chg = Truck(c), Charger(c)
-    ok = all(m.undriven() == [] for m in truck.models + (chg,))
+    ok = all(m.undriven() == [] for m in truck.models + (chg,)
+             if m is not truck.vcu) and truck.vcu.undriven() == ["evse_wake"]
+    ok = ok and refused(truck.step)
+    ok = ok and list(truck.vcu.OUTPUTS) == ["hvil_line", "bms_wake"]
+    I.connect(chg, "evse_wake", truck.vcu)
     I.connect(truck.pack, "pack_v", chg)
     I.connect(chg, "delivered_current_a", truck.pack, "charger_current_a")
     truck.vcu.start()
@@ -143,7 +149,16 @@ def t_truck():
         chg.emit()
         for f in chg.ports["pt"].drain():
             truck.deliver(f)
-    return ok and truck.pack.current_a > 10.0 and truck.vcu.chg_seen_12
+    ok = ok and truck.pack.current_a > 10.0 and truck.vcu.chg_seen_12
+    ok = ok and (truck.vcu.bms_soc, truck.vcu.bms_chg_max) == (50.0, 300.0)
+    ok = ok and truck.bms.chg_done == 0
+    truck.vcu.mode = 3
+    truck.vcu._burst(bytes((0, 1, 3, 0, 0, 0, 0, 0)))
+    for _ in range(6):
+        c.advance(0.01)
+        truck.step()
+        truck.emit()
+    return ok and truck.bms.chg_done == 1 and len(truck.drain()) > 0
 
 
 TESTS = [t_steps, t_signals, t_ports, t_cadence, t_host_clock, t_truck]

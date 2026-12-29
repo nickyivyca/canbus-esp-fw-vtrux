@@ -26,7 +26,8 @@ ALSO_IDS).
 import logging
 
 from vtrux_models import Clock, connect
-from vtrux_models.charger import Charger
+from vtrux_models.charger import (Charger, PILOT_LOST_QUICK_S,
+                                  PILOT_LOST_S)
 from vtrux_models.fidelity import measures as SF
 from vtrux_models.loads import P12_MAIN_W
 from vtrux_models.truck import Truck
@@ -40,14 +41,15 @@ RULES = {"vcu_to_charger": True,      # each VCU frame reaches the charger
 
 # The spec 12 "9.1" behaviours: B1 the VCU's start-up transient, B2a the
 # BMS's stale wake SoC and fill values, B2b the BMS's reset after a handle
-# pull, B3 the VCU's hold ramp and dither. Each is a switch of its model.
+# pull (a slow pull, at which the charger's wake output comes back; off: every
+# pull is a quick one), B3 the VCM's hold ramp and dither.
 # B4, the charger's retry after an internal fault, is not modelled: every
 # retry in the captures is from the old charger, replaced 2026-05-03 (the
 # user's Q3 ruling, 2026-12-08: no retry support for the faulty pre-swap
 # charger).
 MODELS = ("B1", "B2a", "B2b", "B3")
 # The ones on by default: B2a (bms.STALE_WAKE_DEFAULT, the user's Q1 ruling,
-# 2026-12-08), B2b (bms.RESET_ON_PULL_DEFAULT, the user's Q2 ruling,
+# 2026-12-08), B2b (the charger's pilot_lost_s, the user's Q2 ruling,
 # 2026-12-08) and B3 (vcu.HOLD_DITHER_DEFAULT, the charge-interposer
 # reviewer, 2026-12-08). B1 is off by default (the user's Q4 ruling,
 # 2026-12-08).
@@ -74,12 +76,14 @@ class Loop(object):
             self.clock, evap=evap,
             pack=dict(soc_pct=soc, imbalance_pct=0.4, seed=seed),
             loads=dict(p12_w=p12_w),
-            bms=dict(stale_wake="B2a" in self.models,
-                     reset_on_pull="B2b" in self.models),
+            bms=dict(stale_wake="B2a" in self.models),
             vcu=dict(cutoff_ilim_delay=cutoff_ilim_delay,
                      startup_transient="B1" in self.models,
                      hold_dither="B3" in self.models, dwells=dwells))
         self.charger = Charger(self.clock)
+        self.charger.pilot_lost_s = (PILOT_LOST_S if "B2b" in self.models
+                                     else PILOT_LOST_QUICK_S)
+        connect(self.charger, "evse_wake", self.truck.vcu)
         connect(self.truck.pack, "pack_v", self.charger)
         connect(self.charger,
                 "delivered_current_a" if RULES["delivered"] else "current",

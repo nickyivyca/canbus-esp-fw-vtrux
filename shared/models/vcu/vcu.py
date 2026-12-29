@@ -84,8 +84,35 @@ REACT_BY_SOURCE = {
     11: 0.95,   # handle pull, once vehicleConnected has dropped (0.8-1.1 s)
     3: 0.45,    # charger stops first (0.2-0.7 s)
     14: 2.9,    # charger fault (2.9 s)
-    4: 0.15,    # battery-led: the BMS's EPO leads the flow drop by ~0.15 s
 }
+# A battery-led ending (source 4) starts with the BMS's EPO: the VCM drops the
+# flow 0.142 and 0.185 s after bcm_epo, and the charger leaves state 12, with
+# source 4, only 0.28-0.30 s after that drop (2 endings, both on the original
+# pack; bms_wires_endings.txt). 0.14 s from the frame, then the next slot.
+SOURCE_BATTERY = 4
+REACT_EPO_S = 0.14
+# The HVIL line, which the VCM drives to the pack: low this long after the
+# flow drop, by the shutdownSource it reacted to (spec 6's table; the session
+# endings of handle_pull_sequence.txt; the charge-interposer reviewer's ruling,
+# 2026-12-28; bms.md). Each delay is a point inside the measured range.
+HVIL_AFTER_FLOW_DROP = 0.03      # no source (the hold cap): as a handle pull
+HVIL_AFTER_DROP_BY_SOURCE = {
+    11: HVIL_AFTER_FLOW_DROP,    # handle pull (-0.02..0.04 s, 13 endings)
+    3: 0.88,                     # the charger stops first (0.83..1.03 s, 24)
+    14: 0.5,                     # charger fault (0.51 s, 1)
+    SOURCE_BATTERY: 0.96,        # battery-led (0.92 and 1.01 s, 2)
+}
+# The BMS's charge wake, which the VCM drives (the user, 2026-12-28; bms.md,
+# "The wires"; bms_wake_chain.txt). While the VCM is awake it follows the
+# charger's wake output at once: no delay between them can be seen. After its last
+# command the VCM goes silent, and then this line falls, whatever the charger's
+# does.
+SLEEP_S = 2.30              # its last command -> its last 0x592 (2.26-2.36 s,
+                            # 24 stops with the plug in)
+BMS_WAKE_OFF_S = 0.49       # its last 0x592 -> bcm_on_plug (0.39-0.76 s, 26)
+# Spec 9, the variant hvil_early: in 5 of the 13 handle pulls the BMS reported
+# HVIL open up to 20 ms BEFORE the VCM's flow drop was on the bus.
+HVIL_BEFORE_FLOW_DROP = 0.02
 # Spec 9 (user, 2026-10-08): source 11 with the plug still IN
 # (vehicleConnected 1) -- the original Bel unit -- the VCU keeps flow on, as
 # it did for 84 s in `chargingafterturningaroundandnotusingextension`, then
@@ -174,28 +201,28 @@ class VCU(Model):
     NAME = "vcu"
     PORTS = ("pt",)
     INPUTS = {
-        "soc_pct": Signal("%", "the BMS's state of charge"),
-        "chg_max": Signal("A", "the BMS's charge-current permission"),
+        "evse_wake": Signal("level", "the charger's wake output: 1 high, 0 low"),
         "spread_mv": Signal("mV", "the cell spread, for the log only", None),
         "vmin": Signal("V", "the lowest cell, for the log only", None),
     }
     OUTPUTS = {
-        "mode": Signal("enum", "cmd_Mode it commands (wire.MODE_*)"),
-        "flow": Signal("bool", "the energy-flow bit it commands"),
-        "complete_t": Signal("s", "when it called the cutoff, or None"),
-        "closeout_due": Signal("s", "when it will drop the flow bit, or None"),
-        "flow_off_t": Signal("s", "when it dropped the flow bit, or None"),
-        "flow_off_mode": Signal("enum", "the mode it dropped the flow in"),
-        "flow_off_src": Signal("enum", "the shutdownSource it reacted to"),
-        "standby_t": Signal("s", "when it commanded STAND_BY, or None"),
-        "restarts": Signal("count", "the sessions started by a replug"),
+        "hvil_line": Signal("level", "the HVIL line it drives to the pack: 1 "
+                            "high (closed), 0 low (open)"),
+        "bms_wake": Signal("level", "the charge wake it drives to the BMS: 1 "
+                           "high, 0 low"),
     }
 
     def __init__(self, clock, evap=False, cutoff_ilim_delay=155.0, seed=7,
                  hold_max_s=0.0, start_soc=50.0, startup_transient=False,
                  transient_hold_s=None, hold_dither=None,
-                 dwells=None):
+                 dwells=None, hvil_early=False):
         super().__init__(clock)
+        # what the BMS's frames say; start_soc until the first 0x410
+        self.bms_soc = start_soc
+        self.bms_chg_max = float("inf")
+        self.hvil_early = hvil_early     # see HVIL_BEFORE_FLOW_DROP
+        self.bms_wake = 1                # the charge wake it drives
+        self.sent_t = None               # when it sent its last command
         self.evap = evap
         # Spec 12 "9.1" models (see TRANSIENT_DELAY_S and
         # HOLD_RAMP_START_S). B1 (off by default): a Low Power transient at
@@ -262,8 +289,16 @@ class VCU(Model):
 
     # ---- the interface -----------------------------------------------------
     def on_frame(self, port, frame):
-        """The charger's status page (0x18FFD4C0 mux 0): what the VCU reacts
-        to (spec 5.3, 7)."""
+        """The charger's status page (0x18FFD4C0 mux 0), which the VCM reacts
+        to (spec 5.3, 7), and the BMS's SoC, permission and EPO."""
+        if frame.arb_id == 0x410 and len(frame.data) >= 8:
+            d = P.decode(P.EPRI, 0x410, bytes(frame.data))
+            self.bms_soc = d.get("bcm_soc", self.bms_soc)
+            if d.get("bcm_epo"):
+                self.on_epo(frame.t)
+        elif frame.arb_id == 0x420 and len(frame.data) >= 8:
+            self.bms_chg_max = P.decode(P.EPRI, 0x420, bytes(frame.data)).get(
+                "bcm_chg_max", self.bms_chg_max)
         if (frame.arb_id == 0x18FFD4C0 and len(frame.data) >= 8
                 and frame.data[0] == 0):
             d = P.decode(P.BEL, 0x18FFD4C0, bytes(frame.data))
@@ -277,16 +312,46 @@ class VCU(Model):
 
     def _on_step(self, t, dt):
         i = self.inputs
-        self.update(t, dt, i.soc_pct, i.chg_max, i.spread_mv, i.vmin)
+        self.drive_bms_wake(t, int(bool(i.evse_wake)))
+        self.update(t, dt, self.bms_soc, self.bms_chg_max, i.spread_mv, i.vmin)
 
     def _on_emit(self, t):
         for _slot in self._slots.due(t):
-            data = self.next_frame(self.inputs.soc_pct)
+            data = self.next_frame(self.bms_soc)
             if data is not None:
+                self.sent_t = t
                 self.send("pt", P.CMD_ID, data, ext=True)
 
     def next_due(self):
         return self._slots.next_t
+
+    @property
+    def hvil_line(self):
+        """The HVIL line's level now: high until its delay after the flow
+        drop, and high again once the next session is on its way."""
+        t = self.clock.now() + 1e-6             # the times are sums of steps
+        if self.restart_due is not None:
+            return 1
+        if self.hvil_early:
+            drop_t = (self.closeout_due if self.flow_off_t is None
+                      else self.flow_off_t)
+            return int(drop_t is None or t < drop_t - HVIL_BEFORE_FLOW_DROP)
+        return int(self.flow_off_t is None or
+                   t < self.flow_off_t + HVIL_AFTER_DROP_BY_SOURCE.get(
+                       self.flow_off_src, HVIL_AFTER_FLOW_DROP))
+
+    def drive_bms_wake(self, t, evse_wake):
+        """The BMS's charge wake: the charger's wake output while the VCM is
+        awake, and low once it sleeps (see SLEEP_S)."""
+        slept = 0.0
+        if self.ended and self.sent_t is not None and self.restart_due is None:
+            slept = t - self.sent_t - SLEEP_S + 1e-6    # the times are sums
+        level = (evse_wake if slept <= 0 else
+                 self.bms_wake if slept < BMS_WAKE_OFF_S else 0)
+        if level != self.bms_wake:
+            self.bms_wake = level
+            log.info("VCM: the BMS's charge wake %s at t=%.2fs",
+                     "high" if level else "low", t)
 
     # ---- the VCU -----------------------------------------------------------
     def _above_ceiling(self, soc_pct):
@@ -356,6 +421,18 @@ class VCU(Model):
         self._after_burst = True
         self.ended = False
 
+    def on_epo(self, t):
+        """bcm_epo on 0x410 during a session: the battery ends it, and the VCM
+        follows (source 4)."""
+        if self.flow != 1 or self.flow_off_t is not None or \
+                self.closeout_src == SOURCE_BATTERY:
+            return
+        self.closeout_due = t + REACT_EPO_S
+        self.closeout_why = "the BMS's EPO"
+        self.closeout_src = SOURCE_BATTERY
+        log.info("VCM: the BMS's EPO at t=%.1fs; dropping energy flow in "
+                 "%.2f s", t, REACT_EPO_S)
+
     def on_charger(self, t, state, shutdown_src=None, veh_conn=None):
         """What the VCU sees of the charger: its status frames, forwarded by
         whatever sits in between. A departure from state 12 during a charge
@@ -375,6 +452,8 @@ class VCU(Model):
                 log.info("VCU: handle back in at t=%.1fs, starting a new "
                          "session in %.1f s", t, RESTART_AFTER_REPLUG)
 
+        if self.closeout_src == SOURCE_BATTERY:
+            return                       # the battery has ended this session
         if state == P.CHG_STATE_CHARGING:
             self.chg_seen_12 = True
             if self.chg_out_since is not None and self.flow_off_t is None:
@@ -399,7 +478,8 @@ class VCU(Model):
         # added to the charger's model on 2026-10-03.
         #
         # What separates them is the reason: source 0 and 1 are the charger
-        # restarting itself, 3/4/11/14 are a real ending. Raised with the
+        # restarting itself, 3/11/14 are a real ending (4 is the battery's,
+        # on_epo). Raised with the
         # review session; the spec 9 text says "reacts to the charger leaving
         # state 12 exactly as measured", and these two measurements can only
         # both hold if the VCU discriminates.
