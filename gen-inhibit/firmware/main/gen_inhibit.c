@@ -3005,7 +3005,7 @@ int gen_inhibit_get_stats_json(char *buf, int buflen)
 
     /*
      * arm_block reports the abort text once a run has ended, matching the
-     * pre-split behaviour where inhibit_abort() wrote the same string into
+     * pre-split behaviour where gi_inh_abort() wrote the same string into
      * both fields. Cleared together on the next arm.
      */
     const char *block = (st->inh.abort_reason != GI_ABORT_NONE)
