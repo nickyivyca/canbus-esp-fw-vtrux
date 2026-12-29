@@ -108,6 +108,23 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `b690bdd1`, 2026-12-29, on madhouse-debian:** the BMS sends at the truck's
+period, 50.055 ms, and no longer keeps step with the VCM (`../bms/bms.md`). Every check of
+`run_checks.py` ran, 32 of 32, and each exits 0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_b690bdd1/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-bms-periods` (BP), now also the age of the newest `0x410` at a page 01 | **PASS**, 7 bands | `fid-bms-periods.txt` |
+| `mutations.py` | **PASS.** 127 of 127 changes fail their check, 8 of them to BP. The unchanged models pass | `fid-mutations.txt` |
+| `test_events.py`, with its can-fail | **PASS.** 15 tests; 38 of 38 mutants are caught | `events-tests-can-fail.txt` |
+
+- The times that B2a, B2b, HV and WK read from the BMS's frames moved by up to 0.05 s,
+  each inside its band (`../bms/bms.md`, "Checks against real data"). EC's Low Power comes
+  after 1.24 s, not 1.25 s. Two figures that B1 only records moved by 0.01 s.
+- Every figure of the other checks is that of `b4e23758`.
+
 **Commit `b4e23758`, 2026-12-29, on madhouse-debian:** the BMS sends `0x410`, `0x411`,
 `0x430` and `0x440` every 50 ms, as on the truck (`../bms/bms.md`). Every check of
 `run_checks.py` ran, 32 of 32, and each exits 0. The run files are in reverse-it, in

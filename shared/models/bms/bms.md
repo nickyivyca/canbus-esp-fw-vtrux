@@ -206,21 +206,21 @@ are the export starts in `bms_wake_chain.txt`.
 
 ## Checks against real data
 
-Commit `b4e23758`, 2026-12-29. The run files are in reverse-it (see
-`../fidelity/README.md`, "Results"). The BMS sends every 50 ms there, so the times on
+Commit `b690bdd1`, 2026-12-29. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results"). The BMS sends every 50.055 ms there, so the times on
 its frames are finer than at `495b59a9`. `fid-evap-ceiling` (`../vcm/vcm.md`) runs on
 `0x411`, and the page 09 it judges is made from it.
 
 | Check | Result | Run file |
 |---|---|---|
-| `fid-bms-periods` (BP) | **PASS.** A charge of 60 s. `0x410`, `0x411`, `0x430` and `0x440` come every 50.0 ms, band 49.550 to 50.565. `0x420` comes every 100.0 ms, band 99.600 to 100.645. | `fid-bms-periods.txt` |
-| `fid-stale-soc` (B2a) | **PASS.** The first SoC lasts 1.04 s, band 0.930 to 1.135. It reads 10.0 % low, band 4.0 to 20.5. The fill values are 1023.5 A and 8.19 V. | `fid-stale-soc.txt` |
-| `fid-bms-reset` (B2b) | **PASS.** Two sessions, a slow and a quick handle pull. Slow: Ready drops at 1.56 s, band 1.397 to 1.692. It is back at 2.16 s, band 1.974 to 2.271. Quick: no reset, and the last `0x410` comes at 0.50 s, band 0.410 to 0.610. | `fid-bms-reset.txt` |
+| `fid-bms-periods` (BP) | **PASS.** A charge of 140 s. `0x410`, `0x411`, `0x430` and `0x440` come every 50.055 ms, band 49.550 to 50.565. `0x420` comes every 100.11 ms, band 99.600 to 100.645. The age of the newest `0x410` at the VCM's page 01 goes down by 1.1 ms a second, band 0.583 to 1.150. That age is 0.5, 12.5, 24.9, 37.4 and 49.5 ms at its 1st, 25th, 50th, 75th and 99th percentile. The median capture's is 0.0, 12.0, 25.0, 37.1 and 51.9 ms, and the band is 5 ms on each side. | `fid-bms-periods.txt` |
+| `fid-stale-soc` (B2a) | **PASS.** The first SoC lasts 1.05 s, band 0.930 to 1.135. It reads 10.0 % low, band 4.0 to 20.5. The fill values are 1023.5 A and 8.19 V. | `fid-stale-soc.txt` |
+| `fid-bms-reset` (B2b) | **PASS.** Two sessions, a slow and a quick handle pull. Slow: Ready drops at 1.56 s, band 1.397 to 1.692. It is back at 2.17 s, band 1.974 to 2.271. Quick: no reset, and the last `0x410` comes at 0.51 s, band 0.410 to 0.610. | `fid-bms-reset.txt` |
 | `fid-charge-permission` (CP) | **PASS.** Against the four charges that reached 100 % SoC: the ramp falls 30.0 A per %, band 26.786 to 30.122. The step is at 98.2 % SoC, band 97.90 to 98.21, and lands on 10.8 A, band 10.0 to 11.25. 3.0 A comes at 99.5 %, band 99.46 to 99.64, and 0 A at 100 %, band 99.95 to 100. The highest cell changes nothing. `0x420` carries the value. | `fid-charge-permission.txt` |
-| `fid-hvil-timing` (HV) | **PASS.** The modelled truck, and a session that ends with each source. HVIL opens after the flow drop, on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.85 s, band 0.73 to 1.13; source 14 at 0.5 s, band 0.41 to 0.61; source 4 at 1.0 s, band 0.82 to 1.11. EPO comes 0.25 s after HVIL, bands 0.14 to 0.40 and, for source 14, 0.15 to 0.35. At source 4 it comes 0.15 s before the flow drop, band 0.04 to 0.28 s before. The contactors open 0.0 to 0.05 s after EPO, and 0.2 s after it at source 4, each in its band. | `fid-hvil-timing.txt` |
-| `fid-wake-line` (WK) | **PASS.** Four sessions. Slow pull: `bcm_on_plug` falls at 0.15 s, band 0.027 to 0.274. `0x410` is silent for 1.06 s, band 0.681 to 1.114, and is back at 1.56 s, band 1.183 to 1.692. The plug bit then falls again. Quick pull: the last `0x410` comes at 0.5 s, band 0.374 to 0.674. A stop with the plug in: the plug bit falls at 4.45 s, band 3.564 to 4.820, and the last `0x410` comes at 4.8 s, band 3.712 to 4.967. The plug out after the flow drop: 1.08 s, band 0.977 to 1.578. The pilot's part is in `../charger/charger.md`. | `fid-wake-line.txt` |
+| `fid-hvil-timing` (HV) | **PASS.** The modelled truck, and a session that ends with each source. HVIL opens after the flow drop, on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.86 s, band 0.73 to 1.13; source 14 at 0.46 s, band 0.41 to 0.61; source 4 at 0.96 s, band 0.82 to 1.11. EPO comes 0.25 to 0.26 s after HVIL, bands 0.14 to 0.40 and, for source 14, 0.15 to 0.35. At source 4 it comes 0.15 s before the flow drop, band 0.04 to 0.28 s before. The contactors open 0.05 s after EPO, and 0.2 s after it at source 4, each in its band. | `fid-hvil-timing.txt` |
+| `fid-wake-line` (WK) | **PASS.** Four sessions. Slow pull: `bcm_on_plug` falls at 0.16 s, band 0.027 to 0.274. `0x410` is silent for 1.05 s, band 0.681 to 1.114, and is back at 1.56 s, band 1.183 to 1.692. The plug bit then falls again. Quick pull: the last `0x410` comes at 0.51 s, band 0.374 to 0.674. A stop with the plug in: the plug bit falls at 4.46 s, band 3.564 to 4.820, and the last `0x410` comes at 4.81 s, band 3.712 to 4.967. The plug out after the flow drop: 1.09 s, band 0.977 to 1.578. The pilot's part is in `../charger/charger.md`. | `fid-wake-line.txt` |
 | `fid-charge-done` (CD) | **PASS.** The BMS alone, with the truck's current in 29 stretches of a charge. The flag rises in 13 of the 13 stretches where the truck's did, and in 0 of the 16 others. It rises from 0.4 s after the truck's to 216.3 s before it, band 1.0 s after to 217.3 s before. It stays when the current comes back, as in 4 captures. A loss of power clears it, as 5 times on the truck. It does not rise with the contactors open, nor in Low Power at 10 A. `0x410` carries it. | `fid-charge-done.txt` |
-| Their can-fail | **PASS.** 5 of 5 changes to BP, 3 of 3 changes to B2a, 4 of 4 to B2b, 6 of 6 to CP, 14 of 14 to HV, 15 of 15 to WK and 11 of 11 to CD fail their check. The unchanged models pass. | `fid-mutations.txt` |
+| Their can-fail | **PASS.** 8 of 8 changes to BP, a round 50.000 ms among them, 3 of 3 changes to B2a, 4 of 4 to B2b, 6 of 6 to CP, 14 of 14 to HV, 15 of 15 to WK and 11 of 11 to CD fail their check. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-records` | **PASS.** The rows of the four charges, of the 40 endings and of the 29 stretches read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
 | `fid-reference` | **PASS.** The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
 | `fid-fit-captures` | **PASS.** The 36 captures that the BMS was fitted on, and their extracts, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
@@ -228,11 +228,15 @@ its frames are finer than at `495b59a9`. `fid-evap-ceiling` (`../vcm/vcm.md`) ru
 - The bands are the captures' own range, with 0.1 s (two frames of `0x410`) added on each
   side for the times. The check prints them as provisional. The
   charge-interposer reviewer accepted them as they are on 2026-12-08.
-- BP's bands are the captures' range, with 0.5 ms added on each side. The check prints
-  them as provisional. A capture's period is the median, over every 20 frames in a row,
+- BP's bands for the periods are the captures' range, with 0.5 ms added on each side. The
+  check prints them as provisional. The charge-interposer reviewer accepted them as they
+  are on 2026-12-29. A capture's period is the median, over every 20 frames in a row,
   of their mean time apart. `vtrux_20260425_102730` gives none: its logger lost frames in
-  more than half of its runs of 20. The check also prints the age of the newest `0x410`
-  at each page 01 of the VCM, and does not judge it (see "Known gaps").
+  more than half of its runs of 20.
+- BP's band for how fast the age goes down is the range of the 41 captures with 100 page
+  01s or more, with 0.1 ms a second added on each side. That is what one step of a
+  capture's period, 0.005 ms, makes. In this check a step of the models goes to the time
+  of the next frame, because the 10 ms steps of the other sessions would hide 0.055 ms.
 - CP's bands are the four captures' own range. The check prints them as
   provisional. The rows are 60 s apart, so the step's place is only known to
   lie between two of them. Its band is what all four captures allow.
