@@ -56,6 +56,21 @@
       "reason": "ESP-IDF ADC calibration capability (soc caps), not a CONFIG_ option; sleep_mode.c",
       "kind": "library macro"
     },
+    "BOARD_CORE_NET": {
+      "class": "not a switch",
+      "reason": "the board's network core, from its board.h (shared/boards B12); wican_board.h stops the compile with #error where the board does not define it (W20)",
+      "kind": "a board's value"
+    },
+    "BOARD_FS_FAT": {
+      "class": "not a switch",
+      "reason": "whether the board's storage partition is FAT, from its board.h (shared/boards B5): config_server.c mounts config.json's partition as FAT or as SPIFFS (W21); wican_board.h stops the compile with #error where the board does not define it",
+      "kind": "a board's value"
+    },
+    "BOARD_HAS_WICAN_LEDS": {
+      "class": "not a switch",
+      "reason": "whether the board has the WiCAN OBD's three LEDs, from its board.h (shared/boards B5): wican_board.h's wican_led() calls the board, or does nothing (W22); it stops the compile with #error where the board does not define it",
+      "kind": "a board's value"
+    },
     "__cplusplus": {
       "class": "not a switch",
       "reason": "compiler-defined; the extern \"C\" wrappers in headers",
