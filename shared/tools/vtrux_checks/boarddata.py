@@ -13,11 +13,19 @@ The board's data, board.json in the component's folder (B4, the tester's):
      "flash_size": "<as ESP-IDF names it: 4MB>",
      "partition_table": "<the reference partition-table .bin, from the board's folder>",
      "required": [{"setting": "<what the board leaves to the project>", "option": "CONFIG_<NAME>"},
-                  {"setting": "...", "choice": ["CONFIG_<A>", "CONFIG_<B>", ...]}],
+                  {"setting": "...", "choice": ["CONFIG_<A>", "CONFIG_<B>", ...]},
+                  {"setting": "...", "option": "CONFIG_<NAME>", "value": true or "unset",
+                   "when": {"network": true, "CONFIG_<OTHER>": "unset"}}],
      "hardware_name": "<the hardware name>"}
 
 "required" lists the settings required of the project (B3.2). One that is a single ESP-IDF
 option names it; one that is a Kconfig choice lists the choice's members on the board's target.
+Two keys may be added (B12, 2026-12-29):
+  "when"   the setting is required only if every condition holds. "network": true is an image that
+           starts the network (options.py says how that is told); a CONFIG_ option holds when the
+           app's build has it at the value given, true or "unset".
+  "value"  for a single option, the value that the board's spec sets, true or "unset". Without it
+           the project chooses.
 No hash is stored beside the reference table (git holds it) and no slot (R21: the smallest app
 partition of the reference table).
 
@@ -36,6 +44,7 @@ BOARD_JSON = "board.json"
 SDKCONFIG_BOARD = "sdkconfig.board"
 KEYS = ("target", "flash_size", "partition_table", "required", "hardware_name")
 UNSET = "unset"
+NETWORK = "network"
 _GIT_PATH = re.compile(r"^shared/boards/[^/]+$")
 _LOCAL_PATH = re.compile(r"(?:^|/)shared/boards/[^/]+$")
 _TARGET = re.compile(r"^[a-z0-9]+$")
@@ -93,6 +102,25 @@ def _option(v, what):
     return v
 
 
+def _on_or_unset(v, what):
+    if v is not True and v != UNSET:
+        raise BoardError("%s: %r is not true or \"unset\"" % (what, v))
+    return v
+
+
+def _when(w, what):
+    """The conditions of a required setting, {"network": True, CONFIG_<NAME>: True | "unset"}."""
+    if not isinstance(w, dict) or not w:
+        raise BoardError("%s: when is not an object with at least one condition" % what)
+    for k, v in w.items():
+        if k == NETWORK:
+            if v is not True:
+                raise BoardError("%s: when's \"%s\" is %r, not true" % (what, NETWORK, v))
+        else:
+            _on_or_unset(v, "%s: when's %s" % (what, _option(k, what)))
+    return dict(w)
+
+
 def read(folder):
     """board.json from a board's folder, checked; the reference table's path made absolute."""
     p = os.path.join(folder, BOARD_JSON)
@@ -119,9 +147,13 @@ def read(folder):
     required, seen = [], set()
     for i, r in enumerate(req):
         what = "%s required[%d]" % (BOARD_JSON, i)
-        if not isinstance(r, dict) or len(r) != 2 or not isinstance(r.get("setting"), str) or not r["setting"] \
-                or not ({"option", "choice"} & set(r)):
-            raise BoardError("%s: needs a \"setting\" and one of \"option\" or \"choice\", has %r" % (what, r))
+        if not isinstance(r, dict) or not isinstance(r.get("setting"), str) or not r["setting"] \
+                or len({"option", "choice"} & set(r)) != 1 \
+                or set(r) - {"setting", "option", "choice", "when", "value"}:
+            raise BoardError("%s: needs a \"setting\" and one of \"option\" or \"choice\", and may have \"when\" "
+                             "and \"value\"; has %r" % (what, r))
+        if "value" in r and "option" not in r:
+            raise BoardError("%s: a value is for a single option, not a choice" % what)
         if "option" in r:
             opts = [_option(r["option"], what)]
         else:
@@ -131,7 +163,14 @@ def read(folder):
         if seen & set(opts) or len(set(opts)) != len(opts):
             raise BoardError("%s: names an option twice" % what)
         seen |= set(opts)
-        required.append({"setting": r["setting"], "kind": "option" if "option" in r else "choice", "options": opts})
+        s = {"setting": r["setting"], "kind": "option" if "option" in r else "choice", "options": opts}
+        if "value" in r:
+            s["value"] = _on_or_unset(r["value"], what)
+        if "when" in r:
+            s["when"] = _when(r["when"], what)
+            if set(opts) & set(s["when"]):
+                raise BoardError("%s: is a condition of itself" % what)
+        required.append(s)
     return {"target": b["target"], "flash_size": b["flash_size"],
             "partition_table": os.path.normpath(os.path.join(folder, ref)),
             "required": required, "hardware_name": b["hardware_name"]}
