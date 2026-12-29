@@ -12,14 +12,16 @@ connects to it changes with it.
 
 | Folder | What it models | Doc | Pinned by |
 |---|---|---|---|
-| `pack/` | the truck's 116-cell A123 LFP pack | `pack/pack.md` | none yet |
-| `loads/` | the truck's HV-side loads, and steps in its 12 V load | `loads/loads.md` | none yet |
-| `bms/` | the A123 BMS: `0x410`, `0x420`, `0x430`, `0x440` | `bms/bms.md` | none yet |
-| `vcu/` | the Via VCU's charge control: `0x18EFC000` | `vcu/vcu.md` | none yet |
-| `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644`, `0x617` and `0x5A0`: the start request, its retry, its give-up and the count of failed starts (used by gen-inhibit) | `vcm/vcm.md` | none yet |
-| `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, its torque answer and its status frames | `gene/gene.md` | none yet |
+| `pack/` | the truck's 116-cell A123 LFP pack | `pack/pack.md` | charge-interposer |
+| `loads/` | the truck's HV-side loads, and steps in its 12 V load | `loads/loads.md` | charge-interposer |
+| `bms/` | the A123 BMS: `0x410`, `0x420`, `0x430`, `0x440` | `bms/bms.md` | charge-interposer |
+| `vcu/` | the Via VCU's charge control: `0x18EFC000` | `vcu/vcu.md` | charge-interposer |
+| `vcm/` | the VCM's evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644`, `0x617` and `0x5A0`: the start request, its retry, its give-up and the count of failed starts (used by gen-inhibit) | `vcm/vcm.md` | charge-interposer, gen-inhibit |
+| `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, its torque answer and its status frames | `gene/gene.md` | gen-inhibit |
 | `engine/` | the engine and its ECM: inertia, drag, torque, the idle governor, starting and stalling. Fueling, and running on half of the cylinders, are inputs | `engine/engine.md` | none yet |
-| `charger/` | the Bel Fuse charger/inverter, charging: `0x18FFD4C0` to `0x18FFD9C0` | `charger/charger.md` | none yet |
+| `charger/` | the Bel Fuse charger/inverter, charging: `0x18FFD4C0` to `0x18FFD9C0` | `charger/charger.md` | charge-interposer |
+
+Each project's `shared_pins.json` has the tag that it pins.
 
 Not models:
 
@@ -43,10 +45,13 @@ truck = Truck(clock, evap=True, pack=dict(soc_pct=79.0))
 charger = Charger(clock)
 connect(truck.pack, "pack_v", charger)
 connect(charger, "delivered_current_a", truck.pack, "charger_current_a")
+connect(charger, "evse_wake", truck.vcu)
 truck.vcu.start()
 ```
 
-`Truck` is the pack, the loads, the BMS, the VCU and the VCM, already wired.
+`Truck` is the pack, the loads, the BMS, the VCU and the VCM, already wired. It
+gives each of them the frames of the others, as the bus does. A harness that
+makes the models itself must deliver them.
 A harness may make and wire them itself.
 
 The models need Python 3.10 and `cantools`. The BMS, the VCU and the charger

@@ -9,45 +9,129 @@ closes a session out.
 ## What it models
 
 - `0x410`, `0x420`, `0x430` and `0x440` every 100 ms, from the moment the
-  model is made. That moment is its wake.
+  model is made, while its charge wake gives it power. That moment is its wake.
 - **The charge-current permission** (`bcm_chg_max`). It follows the reported
   SoC: 30 A per % below 98.2 %, then 6 A per %, then 0 A at 100 %. The
   highest value is 300 A.
 - **The first frames after a wake** (B2a). The first SoC is too low for about
   1 s. `bcm_chg_max` and `bcm_cell_vmax` read their fill values, and Ready is
   off.
-- **The close-out.** HVIL reads open after the VCU's flow drop. The delay
-  depends on the charger's `shutdownSource` that the VCU reacted to (spec 6's
-  table; charge-interposer reviewer, 2026-12-28):
+- **The end of a session.** The HVIL line opens, EPO follows 0.25 s later, and
+  the contactors open 0.04 s after EPO. The BMS does this by itself. The VCM
+  opens the HVIL line, after its flow drop, by the charger's `shutdownSource`
+  that it reacted to (spec 6's table; user, 2026-12-28):
 
-  | Source | HVIL opens after |
-  |---|---|
-  | 11, a handle pull | 0.03 s |
-  | 3, the charger stops first | 0.88 s |
-  | 14, a charger fault | 0.5 s |
-  | 4, battery-led | 0.96 s |
+  | Source | Truck: HVIL opens after the flow drop | Model | Truck: EPO after HVIL |
+  |---|---|---|---|
+  | 11, a handle pull | -0.02 to 0.04 s (13 endings) | 0.03 s | 0.24 to 0.30 s |
+  | 3, the charger stops first | 0.83 to 1.03 s (24) | 0.88 s | 0.24 to 0.30 s |
+  | 14, a charger fault | 0.51 s (1) | 0.5 s | 0.25 s |
+  | 4, battery-led | 0.92 and 1.01 s (2) | 0.96 s | EPO comes first |
 
-  EPO comes 0.03 s after the VCU's STAND_BY out of the hold, or 0.48 s after
-  it in CHARGER mode. The contactors open 0.04 s after EPO.
-- **The reset after a handle pull** (B2b). 1.55 s after the flow drop, Ready,
-  charge-done and EPO drop, and `bcm_chg_max` reads its fill value. Ready
-  comes back at 2.12 s, and `bcm_chg_max` then ramps up from 150.75 A.
-- **Charge-done** follows the VCU's hold command, as on the truck (spec 7).
+- **A battery-led ending** (source 4) starts with the BMS's own EPO. The
+  contactors open 0.19 s after it (truck: 0.09 and 0.29 s). The VCM drops the
+  flow 0.14 s after it sees `bcm_epo` (truck: 0.14 and 0.19 s). There are two
+  such endings, both on the original pack. In the model the injected fault `epo`
+  starts one.
+- **The loss of power after a handle pull** (B2b). Its charge wake falls. The BMS
+  sends for 0.4 s more, then nothing. 0.8 s after the line is back it sends
+  again, from a boot: the first SoC too low, the fill values, EPO and
+  charge-done cleared, the contactors open. Ready comes 0.57 s after the first
+  frame, and `bcm_chg_max` then ramps up from 150.75 A. See "The wires".
+- **Charge-done** comes with the VCM's Low Power on page 00. On the truck it
+  comes minutes later: see "Known gaps".
 - Injected faults, for a harness.
 
 ## Ports and signals
 
-**Port** `pt`: sends the four frames. It reads nothing from CAN.
+**Port** `pt`: sends the four frames. It reads page 00 of `0x18EFC000`.
 
-| Input | Meaning |
-|---|---|
-| `soc_pct`, `vmax`, `vmin`, `pack_v`, `current_a`, `balancing_cnt`, `temp_c` | the pack's state. Each must be driven |
-| `vcu_mode`, `vcu_flow`, `vcu_complete_t`, `vcu_closeout_due`, `vcu_flow_off_t`, `vcu_flow_off_mode`, `vcu_flow_off_src`, `vcu_standby_t`, `vcu_restarts` | the VCU model's own state. Undriven, the BMS sees no close-out |
+| Input | Unit | Meaning |
+|---|---|---|
+| `soc_pct`, `vmax`, `vmin`, `pack_v`, `current_a`, `balancing_cnt`, `temp_c` | | the pack's own state, which the BMS measures |
+| `hvil_line` | level | the HVIL line, from the VCM: 1 high (closed), 0 low (open) |
+| `bms_wake` | level | its charge wake, from the VCM: 1 high, 0 low |
+
+Each input must be driven.
 
 | Output | Unit | Meaning |
 |---|---|---|
-| `contactors_closed` | bool | the main contactors are closed |
-| `chg_max` | A | the charge-current permission, without the fill values |
+| `contactors_closed` | bool | the main contactors are closed. The BMS drives them, inside the pack |
+| `chg_max` | A | the charge-current permission, without the fill values. Only the loads' load steps read it: see "Known gaps" |
+
+## The wires
+
+No document or capture shows the pack's 16-pin connector pin by pin. What is
+known comes from VIA's service documents (reverse-it,
+`projects/vtrux/notes/via-docs/via-docs.md`) and from the frames around the
+captures' starts and endings, in `interposer-firmware/`: `bms_wake_chain.txt`,
+`bms_wires_endings.txt`, `bms_wake_line.txt` and `bms_boot_frames.txt`.
+
+| Wire | Direction | States |
+|---|---|---|
+| **HVIL line** | the VCM to the pack | high: closed. Low: open, and the BMS opens the contactors |
+| **The charger's wake output** | the charger to the VCM | high: awake |
+| **The BMS's charge wake** | the VCM to the BMS | high: the BMS has power. Low: it has none |
+| **Contactor drive** | the BMS to the contactors, inside the pack | open, closed |
+
+**The HVIL line.** The VCM's connector P24 has the pin that drives it, H4, and
+the pack's manual disconnect is in the loop. `bcm_hvil_mon` reads it. It falls
+2 to 54 ms after the VCM's `0x644` B0 goes to `07`, in every ending.
+
+**Who wakes whom.** The charger wakes the VCM, and the VCM wakes the BMS (user,
+2026-12-28).
+
+**What the models assume.** The user accepted these four as the simulator's
+assumptions on 2026-12-28. The times are measured. Nobody has traced the wires.
+
+| | Assumption | Where |
+|---|---|---|
+| B | The VCM switches the BMS's charge wake, and that line powers the BMS. When it falls, the BMS loses power and goes silent. | here |
+| C | A stop with the plug left in: the charger's wake output keeps the VCM awake. The VCM goes silent 2.30 s after its last command, and the BMS's charge wake falls 0.49 s after that. | `../vcu/vcu.md` |
+| D | A handle pull: the charger's wake output falls 0.1 to 0.2 s after the VCM's stop. With the control pilot still there, it comes back about 0.75 s after the stop and falls for good about 2.7 s after it. The BMS starts again in between. With the pilot gone it stays low, and the BMS does not start again. | `../charger/charger.md` |
+| E | The BMS sends for about 0.4 s after its charge wake falls. It sends again 0.36 to 0.85 s after the line is back. The model uses 0.80 s. | here |
+
+What the captures show:
+
+- **The BMS wakes with the VCM's switch bit, with or without the charger's wake
+  output.** Before each of 32 plug-ins and 6 export starts the BMS was silent. Its
+  first `0x410` came 0.04 to 0.14 s after the VCM's `0x592` showed the switch, the
+  same for both. In export the charger's `wakeOutput` is not 1, and the charger's
+  first frame comes after the switch.
+- **At a plug-in the charger is first.** Its first frame comes up to 0.16 s before
+  the VCM's `EVSESwitchState`, and in three more than 1.5 s before.
+- **At a handle pull the lines move together.** `bcm_on_plug` changes within 0.07 s
+  of `EVSESwitchState`, which comes every 0.1 s. `wakeOutput` comes every 0.4 s.
+  So the delay of each link cannot be measured.
+- **After a stop with the plug in, the VCM goes silent first.** In 26 endings its
+  last `0x592` came 0.39 to 0.76 s before `bcm_on_plug` fell, and it still showed
+  the plug in.
+- **With the VCM still on, the BMS's wake falls with the charger's.** In 4 more
+  stops `EVSESwitchState` and `bcm_on_plug` fell within 0.06 s of each
+  other, 1.15 to 1.35 s after the charger's last frame.
+
+**Not proven:**
+
+- which wires these are, and which one `bcm_on_plug` and `bcm_chga_mon` read. In
+  a boot `bcm_on_plug` rises 0.04 s after the first frame, always;
+- whether the VCM switches the BMS's supply itself, or a relay does. The truck's
+  low-voltage fuse box has a relay for the charge wake (K3), a fuse for the
+  charger's (F19), and diodes for export (D1) and for the plug (D3);
+- that the silence is a loss of power. It is an inference from the frames:
+  `0x410` stops 0.33 to 0.45 s after `bcm_on_plug` falls. In 7 of 13 pulls it came
+  back after 0.78 to 1.01 s, with the frames of a start. In 5 it stayed away. In
+  the last, `debuglog_M6`, the line was low for only 0.25 s, and the BMS sent on
+  with no reset. The charger's control pilot decides whether it comes back
+  (`../charger/charger.md`);
+- how the delay at a pull divides: between the charger's output, the VCM and the
+  BMS's charge wake. The model puts all of it in the charger. The VCM passes the
+  line on at once;
+- the boot time. After a pull the first `0x410` came 0.36 to 0.85 s after
+  `EVSESwitchState` was back. At a plug-in it took no more than about 0.2 s.
+
+**EPO is the BMS's own.** The VCM has an EPO bit and a contactor bit in `0x400`. In
+a charge that frame reads `08`: neither is set. In the two battery-led endings the
+VCM's bit came 0.18 s after `bcm_epo`.
 
 ## Parameters and switches
 
@@ -56,10 +140,10 @@ closes a session out.
 | `stale_wake` | on | B2a (user, 2026-12-08) |
 | `wake_soc_low_pct` | 10 | how far the first SoC reads low, in % |
 | `wake_soc_s` | 1.03 | how long. A longer time tests a product, not the model |
-| `reset_on_pull` | on | B2b (user, 2026-12-08) |
-| `hvil_early` | off | HVIL opens 0.02 s before the flow drop, as in 5 of 13 pulls |
 | `stuck_chg_max` | none | pins the permission at this value, in A |
-| `fault_at`, `fault_kind` | none | one fault at this time: `overvolt`, `alarm`, `epo`, `contactor` or `hvil` |
+| `fault_at`, `fault_kind` | none | one fault at this time: `overvolt`, `alarm`, `epo`, `contactor` or `hvil`. After `epo` the contactors open, and after `hvil` EPO comes, as on the truck. The VCM then ends the session |
+
+B2b's switch is the charger's `pilot_lost_s`, and `hvil_early` is the VCM's.
 
 `bms_chg_max(vmax)` is the permission by cell voltage that was used until
 2026-10-10. Nothing here calls it. It stays so that a check can show the
@@ -69,14 +153,16 @@ difference.
 
 | Gap | Direction of the error |
 |---|---|
-| The close-out is timed from the VCU model's state, not from its CAN frames. | A VCU frame lost on the way to the BMS changes nothing here. |
-| **EPO is timed from the VCU's STAND_BY.** On the truck it came 0.24 to 0.30 s after HVIL opened, in 38 of 40 endings of a charge. The other two were battery-led, where EPO comes first. The model's EPO agrees out of the hold and after a stop with source 3. | At a handle pull in CHARGER mode, EPO comes 1.13 s after the flow drop. The truck's came after 0.25 to 0.30 s, before the STAND_BY. |
+| **Charge-done comes too early.** The model sets it with the VCM's Low Power. On the truck it came 196 to 937 s after Low Power in 7 holds, when the pack current had sunk to about 0 to 1 A. Once (`debuglog_M3`) it came in CHARGER mode, at 48.5 % SoC and -0.7 A (`interposer-firmware/bms_chg_done_trigger.txt`). | A product that reads it sees the hold minutes too soon. |
+| At EPO the truck also sets the alarm TYPE3, and `bcm_chgc_stat` and `bcm_cpwr_cmd` go to 0. The model leaves them. | A product that reads only those sees no end of the session. |
+| `0x400`, the VCM's command to the BMS, is neither sent nor read. On the truck the BMS shuts down 0.17 s after it stops (`battery-fault-codes.md`). | A lost VCM is not shown. |
+| The hold-up is always 0.4 s. After a stop with the plug in, the truck's last frame came 0.10 to 0.20 s after the line fell, and after a pull's last fall 0.15 to 0.91 s. | The last frame is up to 0.3 s late, or 0.5 s early. |
+| `chg_max` is an output that no wire carries. The loads' load steps start from it. | None on the bus. It goes with the harness's log readers (reviewer, 2026-12-28). |
 | A stop with source 11 and the plug still in opens HVIL as a handle pull does. The one clean capture of such a stop (`chargingafterturning`) ended 84 s later with source 3, and HVIL opened 0.87 s after the flow drop. | HVIL may open too early there. |
 | `0x410` and `0x440` go out every 100 ms. On the truck they come every 50 ms. | A change on them shows up to 50 ms later than on the truck. |
 | `0x440` `bcm_mainc_stat` reads 11 with the contactors closed. While charging, the truck reads 12. | A product that accepts only 12 would refuse the model. |
 | There is no precharge. The contactors are closed from the wake. | The model is ready sooner than the truck. |
-| It resets after every handle pull. The truck did in 10 of 11 pulls where the BMS kept sending (spec 7). | A pull with no reset needs `reset_on_pull=False`. |
-| It never stops sending. On the truck the BMS stopped after some pulls. | A silent BMS is not shown. |
+| By default every handle pull is a slow one, and the BMS starts again after it. On the truck 8 of 13 were (`../charger/charger.md`, "The default is a slow pull"). | A harness that wants a BMS that stays silent makes a quick pull: `unplug(t, PILOT_LOST_QUICK_S)` (`../charger/charger.md`). |
 | The permission falls 30 A per % on its ramp. On the parts truck it fell 26.8 A per %, and in the three other charges 30.0 to 30.1. | For the parts truck, up to 14.7 A too high, at 93.7 % SoC where it read 173.75 A. The charger's limit is far below that, so the current does not change. |
 | The first SoC is always 10 % low. The captures show 4.0 to 20.5 %. | Inside the measured range. |
 | `bcm_cell_overvolt` is set above 3.75 V and `bcm_cell_undervolt` below 2.0 V. The truck has never set the first (spec 7). | The real thresholds are not known. |
@@ -88,33 +174,40 @@ difference.
 | Part | Captures | Where |
 |---|---|---|
 | B2a | `partstruck`, `evap80`, `chargeagain3`, `chargingafterturning`: 4 wakes | `pins.json`, `reference.json` |
-| B2b | `partstruck`, `charge_M0_T59`: 2 resets. `evap80`: a flow drop where the BMS stopped sending after 0.5 s | `pins.json`, `reference.json` |
+| B2b, Ready and the ramp | `partstruck`, `charge_M0_T59`: 2 resets. `evap80`: a flow drop where the BMS stopped sending after 0.5 s | `pins.json`, `reference.json` |
 | The permission | `charge_M0`, `full-charge-then-fail`, `vtrux_20260503_192242`, `vtrux_partstruck_charge`: the four charges that reach 100 % SoC | `partstruck_top_of_charge_p2.txt`; residuals by `interposer-firmware/bms_soc_chgmax_fit.py` |
-| HVIL by source | the 40 endings of a charge in the corpus: 13 with source 11, 24 with 3, 2 with 4 and 1 with 14 | `interposer-review-2026-09-22/handle_pull_sequence.txt`; spec 6 |
-| The close-out's other delays | the long captures and the corpus | `interposer-firmware/termination_ordering_raw.txt`; spec 7 |
+| B2b, the silence and the boot | the 13 handle pulls of the corpus | `interposer-firmware/bms_wake_records.json`; `bms_boot_frames.txt` |
+| The charge wake after the charger stops | the 26 endings with the plug left in | `interposer-firmware/bms_wake_chain.txt` |
+| HVIL by source, EPO, the contactors | the 40 endings of a charge in the corpus: 13 with source 11, 24 with 3, 2 with 4 and 1 with 14 | `interposer-review-2026-09-22/handle_pull_sequence.txt`; spec 6 |
 
 **Pins:** `pins.json` pins the B2a and B2b captures and `reference.json` by
-sha256. The permission and HVIL's delays were fitted on InfluxDB rows.
-`pins.json` also pins the two extracts in reverse-it that hold them, and
-`records.json`, the figures as the checks below read them. `fits.json` names the
-four captures behind the permission. Their pins are in
-`../fidelity/fit_captures.json`.
+sha256. The permission, and the delays of HVIL, EPO and the contactors, were
+fitted on InfluxDB rows, and the wake line on the log archive.
+`pins.json` also pins the three extracts in reverse-it that hold them, and
+`records.json`, the figures as the checks below read them.
+
+`fits.json` names the captures behind the permission, the endings and the charge
+wake, part by part, and their extracts by sha256. Each capture's pin is in
+`../fidelity/fit_captures.json`. The pins do not cover `0x592` and `0x644`, which
+the figures of the wires also use. Those are held by the extracts only, and so
+are the export starts in `bms_wake_chain.txt`.
 
 ## Checks against real data
 
-Commit `62bb8886`, 2026-12-28. The run files are in reverse-it (see
+Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
 `../fidelity/README.md`, "Results").
 
 | Check | Result | Run file |
 |---|---|---|
 | `fid-stale-soc` (B2a) | **PASS.** The first SoC lasts 1.09 s, band 0.930 to 1.135. It reads 10.0 % low, band 4.0 to 20.5. The fill values are 1023.5 A and 8.19 V. | `fid-stale-soc.txt` |
-| `fid-bms-reset` (B2b) | **PASS.** Ready drops at 1.55 s, band 1.397 to 1.692. It is back at 2.15 s, band 1.974 to 2.271. | `fid-bms-reset.txt` |
+| `fid-bms-reset` (B2b) | **PASS.** Two sessions, a slow and a quick handle pull. Slow: Ready drops at 1.56 s, band 1.397 to 1.692. It is back at 2.16 s, band 1.974 to 2.271. Quick: no reset, and the last `0x410` comes at 0.45 s, band 0.410 to 0.610. | `fid-bms-reset.txt` |
 | `fid-charge-permission` (CP) | **PASS.** Against the four charges that reached 100 % SoC: the ramp falls 30.0 A per %, band 26.786 to 30.122. The step is at 98.2 % SoC, band 97.90 to 98.21, and lands on 10.8 A, band 10.0 to 11.25. 3.0 A comes at 99.5 %, band 99.46 to 99.64, and 0 A at 100 %, band 99.95 to 100. The highest cell changes nothing. `0x420` carries the value. | `fid-charge-permission.txt` |
-| `fid-hvil-timing` (HV) | **PASS.** The modelled truck, with a charger that stops with each source. HVIL opens after the flow drop, both on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.9 s, band 0.73 to 1.13; source 14 at 0.55 s, band 0.41 to 0.61; source 4 at 1.0 s, band 0.82 to 1.11. | `fid-hvil-timing.txt` |
-| Their can-fail | **PASS.** 3 of 3 changes to B2a, 2 of 2 to B2b, 6 of 6 to CP and 6 of 6 to HV fail their check. One of HV's is the model as it was until 2026-12-28. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-hvil-timing` (HV) | **PASS.** The modelled truck, and a session that ends with each source. HVIL opens after the flow drop, on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.9 s, band 0.73 to 1.13; source 14 at 0.55 s, band 0.41 to 0.61; source 4 at 1.05 s, band 0.82 to 1.11. EPO comes 0.2 to 0.3 s after HVIL, bands 0.14 to 0.40 and, for source 14, 0.15 to 0.35. At source 4 it comes 0.15 s before the flow drop, band 0.04 to 0.28 s before. The contactors open 0.0 to 0.1 s after EPO, and 0.2 s after it at source 4, each in its band. | `fid-hvil-timing.txt` |
+| `fid-wake-line` (WK) | **PASS.** Four sessions. Slow pull: `bcm_on_plug` falls at 0.2 s, band 0.027 to 0.274. `0x410` is silent for 1.06 s, band 0.681 to 1.114, and is back at 1.56 s, band 1.183 to 1.692. The plug bit then falls again. Quick pull: the last `0x410` comes at 0.5 s, band 0.374 to 0.674. A stop with the plug in: the plug bit falls at 4.5 s, band 3.564 to 4.820, and the last `0x410` comes at 4.8 s, band 3.712 to 4.967. The plug out after the flow drop: 1.13 s, band 0.977 to 1.578. The pilot's part is in `../charger/charger.md`. | `fid-wake-line.txt` |
+| Their can-fail | **PASS.** 3 of 3 changes to B2a, 4 of 4 to B2b, 6 of 6 to CP, 14 of 14 to HV and 15 of 15 to WK fail their check. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-records` | **PASS.** The rows of the four charges and of the 40 endings read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
-| `fid-reference` | **PASS**, at `2f3e44d5`. The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
-| `fid-fit-captures` | **PASS**, at `4e554064`. The four charges that the permission was fitted on, and their extract, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
+| `fid-reference` | **PASS.** The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-fit-captures` | **PASS.** The 35 captures that the BMS was fitted on, and their extracts, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 - The bands are the captures' own range, with 0.1 s (one frame) added on each
   side for the times. The check prints them as provisional. The
@@ -128,5 +221,9 @@ Commit `62bb8886`, 2026-12-28. The run files are in reverse-it (see
   same endings' range. Its bands are that range with 0.1 s on each side. The
   check prints them as provisional. Source 14 rests on one ending, and source
   4 on two.
-- **Not checked against real data by a committed check:** EPO's and the
-  contactors' delays.
+- WK is not an independent check: the delays were chosen inside the same endings'
+  range. Its bands are that range with 0.1 s on each side. The check prints them as
+  provisional. It judges the times and the frames. It does not show which wires
+  carry them, nor that the silence is a loss of power.
+- **Not checked against real data by a committed check:** when charge-done is set,
+  and the injected faults other than `epo`.

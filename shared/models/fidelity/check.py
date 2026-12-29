@@ -18,6 +18,7 @@ against the same files.
     python3.13 -B check.py FH      # fid-full-charge-holds
     python3.13 -B check.py CP      # fid-charge-permission
     python3.13 -B check.py HV      # fid-hvil-timing
+    python3.13 -B check.py WK      # fid-wake-line
     python3.13 -B check.py PG      # fid-vcu-pages
 
     python3.13 -B check.py B1 --models none   # no model
@@ -36,7 +37,7 @@ reviewer's call, 2026-12-08).
 Exit 0 PASS, 1 FAIL, 3 VOID (the scenario did not produce the event the
 check measures), 2 refused (the reference does not match its pin).
 
-THE B2a, B2b, B3, AC, CP, HV AND PG BANDS ARE PROVISIONAL (the charge-interposer
+THE B2a, B2b, B3, AC, CP, HV, WK AND PG BANDS ARE PROVISIONAL (the charge-interposer
 reviewer, 2026-12-08: step (2) may use provisional bands). B1's are spec
 3's (S:339-349, written after the user's Q4 ruling, 2026-12-08), and FH's
 are spec 9's (P3a; user, 2026-10-10). Each
@@ -56,7 +57,8 @@ band line says where it comes from:
       the spec, which is not a fidelity check.
   B2b after a flow drop: Ready 1 -> 0 and back to 1, the captures' min..max
       +/- TOL_S (the user's Q2 ruling, 2026-12-08: the BMS resets at every
-      handle pull where it keeps sending; here the scenario's one pull).
+      handle pull where it keeps sending; here a slow pull). At a quick pull
+      it does not reset, and its last 0x410 comes as in the one such capture.
   B3  the ramp start from the Low Power: the two captures' range (the
       reviewer, 2026-12-08); the ramp's length and each step: the captures'
       min..max; the values after the ramp exactly 0.0 and 2.9 A; each
@@ -83,11 +85,22 @@ band line says where it comes from:
       min..max. The step is only known to lie between two rows a minute
       apart, so its band is what all four captures allow. The highest cell
       makes no difference to it.
-  HV  bcm_hvil_mon 1 -> 0 after the VCU's flow drop, both on the bus, for
-      each shutdownSource a charge ended with in the corpus (spec 6's table):
-      the endings' min..max, +/- TOL_S. The charger's status pages are made
-      by hand, because the charger model never stops with source 4, and with
-      14 only after the STAND_BY.
+  HV  the end of a session on the bus, for each shutdownSource a charge ended
+      with in the corpus (spec 6's table; the user's EPO ruling, 2026-12-28):
+      bcm_hvil_mon 1 -> 0 after the VCM's flow drop, bcm_epo 0 -> 1 after HVIL,
+      and bcm_mainc_stat out of 11 and 12 after EPO. In a battery-led ending,
+      source 4, EPO comes first and is judged from the flow drop. Each band is
+      the endings' min..max, +/- TOL_S. The charger's status pages are made by
+      hand, because the charger model never stops with source 4, and with 14
+      only after the STAND_BY.
+  WK  the EVSE wake line and the BMS's silence, in the whole loop: bcm_on_plug
+      1 -> 0 after the flow drop, and when 0x410 stops and comes back, at a
+      slow handle pull, a quick one, a charger's stop with the plug in, and one
+      where the plug comes out 1 s after the flow drop. At both pulls, on the
+      charger's own page: the control pilot when the wake output falls, and that
+      the output comes back only if the pilot is there, as in all 13 pulls. Each
+      band is the endings' min..max, +/- TOL_S. The plug's own time in the
+      captures is the charger's page, up to WK_PAGE_S late.
   PG  the VCU's pages (the charge-interposer reviewer's ruling, 2026-12-28),
       in three sessions: a handle pull and a charger's stop in CHARGER mode, and
       a handle pull out of the hold. Every burst of page 00 at a new command,
@@ -133,6 +146,12 @@ CP_RAMP_SOC = 92.0        # CP: the ramp is fitted from here to the step
 CP_STEP_A = 20.0          # CP: a smaller drop between two rows is no step
 HV_STOP_S = 8.0           # HV: the charger leaves state 12
 HV_RUN_S = 16.0           # HV: past the longest reaction (2.9 s) and HVIL
+BATTERY_LED = "4"         # HV: the source whose EPO comes first
+WK_AT_S = 10.0            # WK: the pull, or the charger's fault
+WK_AFTER_S = 10.0         # WK: past the last fall, 4.7 s after the flow drop
+WK_PAGE_S = 0.4           # WK: the charger's status page comes every 0.4 s
+WK_ENDS = ("slow pull", "quick pull", "stop, plug in",
+           "stop, then the plug out")
 PG_STOPS = ("pull in CHARGER", "stop in CHARGER", "pull in LOW_POWER")
 PG_STOP_S = 20.0          # PG: the fault, in a session without B1's transient
 PG_AFTER_S = 5.0          # PG: how long a session goes on after its event
@@ -143,14 +162,16 @@ RULES = {k: True for k in (
     "premise",            # no event to measure -> VOID, not PASS
     "b1_delay", "b1_hold", "b1_then", "b1_sequence",
     "b2a_soc0_s", "b2a_offset", "b2a_fill",
-    "b2b_reset", "b2b_drop", "b2b_back",
+    "b2b_reset", "b2b_drop", "b2b_back", "b2b_quick",
     "b3_ramp_start", "b3_ramp_s", "b3_steps", "b3_values",
     "b3_dwell_median", "b3_dwell_range",
     "ac_delay", "ac_setpoint", "ac_hold",
     "fh_pack", "fh_report", "fh_zero", "fh_drain",
     "cp_slope", "cp_step_soc", "cp_step_a", "cp_soc_3a", "cp_soc_0a",
     "cp_full", "cp_leader", "cp_bus",
-    "hv_after_drop",
+    "hv_after_drop", "hv_epo", "hv_mainc",
+    "wk_fall", "wk_silence", "wk_first", "wk_back", "wk_stopped", "wk_pilot",
+    "wk_lost", "wk_plug_in", "wk_late_pull",
     "pg_burst", "pg_then", "pg_restart", "pg_pages", "pg_counts", "pg_resend",
     "pg_standby",
 )}
@@ -286,6 +307,12 @@ def judge_b2b(rows, ref):
            lo - TOL_S, hi + TOL_S, "the captures' %s..%s +/- %s" % (lo, hi, TOL_S))
     lo, hi = _rng(s["ready_back_s"])
     v.band("b2b_back", "Ready back to 1 after the drop (s)", row["ready_back_s"],
+           lo - TOL_S, hi + TOL_S, "the captures' %s..%s +/- %s" % (lo, hi, TOL_S))
+    ends = [r["bms_until_s"] for r in rr if not r["reset"]]
+    lo, hi = _rng(ends)
+    quick = row["quick"]
+    v.band("b2b_quick", "a quick pull: no reset, and the last 0x410 after the "
+           "drop (s)", None if quick["reset"] else quick["bms_until_s"],
            lo - TOL_S, hi + TOL_S, "the captures' %s..%s +/- %s" % (lo, hi, TOL_S))
     return v
 
@@ -452,21 +479,93 @@ def judge_cp(rows, ref):
     return v
 
 
+def _less(xs, ys):
+    """x - y for each pair, to 1 ms."""
+    return [round(x - y, 3) for x, y in zip(xs, ys)]
+
+
 def judge_hv(rows, ref):
     v = Verdicts()
-    ends = ref["summary"]["HV"]["hvil_s"]
+    ends = ref["summary"]["HV"]["endings_s"]
     row = rows[0] if rows else None
     if not v.premise(row is not None and ends and set(row) == set(ends)
-                     and all(r["drop_t"] is not None for r in row.values()),
+                     and all(r["drop_t"] is not None for s, r in row.items()
+                             if s != BATTERY_LED),
                      "a source's session had no flow drop"):
-        return v
-    for src, xs in sorted(ends.items(), key=lambda x: int(x[0])):
+        return v            # in a battery-led one, no flow drop is a FAIL
+
+    def one(rule, src, what, got, xs):
         lo, hi = _rng(xs)
-        v.band("hv_after_drop", "shutdownSource %s: HVIL opens after the flow "
-               "drop (s)" % src, row[src]["hvil_s"], lo - TOL_S, hi + TOL_S,
-               "the %d %s %s..%s +/- %s"
+        v.band(rule, "shutdownSource %s: %s (s)" % (src, what), got,
+               round(lo - TOL_S, 3), round(hi + TOL_S, 3), "the %d %s %s..%s +/- %s"
                % (len(xs), "endings'" if len(xs) > 1 else "ending's",
                   lo, hi, TOL_S))
+
+    for src, xs in sorted(ends.items(), key=lambda x: int(x[0])):
+        hvil, epo, mainc = zip(*xs)
+        r = row[src]
+        one("hv_after_drop", src, "HVIL opens after the flow drop", r["hvil_s"],
+            hvil)
+        if src == BATTERY_LED:
+            one("hv_epo", src, "EPO after the flow drop", r["epo_s"], epo)
+        else:
+            one("hv_epo", src, "EPO after HVIL opens", None if None in (
+                r["epo_s"], r["hvil_s"]) else round(r["epo_s"] - r["hvil_s"], 3),
+                _less(epo, hvil))
+        one("hv_mainc", src, "the contactors open after EPO", None if None in (
+            r["epo_s"], r["mainc_s"]) else round(r["mainc_s"] - r["epo_s"], 3),
+            _less(mainc, epo))
+    return v
+
+
+def judge_wk(rows, ref):
+    v = Verdicts()
+    s = ref["summary"]["WK"]
+    row = rows[0] if rows else None
+    if not v.premise(row is not None and set(row) == set(WK_ENDS)
+                     and all(r["drop_t"] is not None for r in row.values()),
+                     "an ending had no flow drop"):
+        return v
+
+    def one(rule, what, got, xs, late=0.0):
+        lo, hi = _rng(xs)
+        v.band(rule, what + " (s)", got, round(lo - TOL_S, 3),
+               round(hi + late + TOL_S, 3), "the %d endings' %s..%s +/- %s%s"
+               % (len(xs), lo, hi, TOL_S, ", and %s for the charger's page"
+                  % late if late else ""))
+    r, back = row["slow pull"], s["pull"]
+    one("wk_fall", "a pull: on_plug falls after the flow drop", r["falls"][0]
+        if r["falls"] else None, back["fall"])
+    one("wk_silence", "a pull: 0x410 is silent for", r["silence_s"],
+        back["silence_s"])
+    one("wk_first", "a pull: 0x410 is back after the flow drop", r["first"],
+        back["first"])
+    v.need("wk_back", len(r["falls"]) == 2, "a pull: on_plug fell %d time(s), "
+           "and the last 0x410 came %s s after the drop (the captures: twice)"
+           % (len(r["falls"]), r["last"]))
+    r = row["quick pull"]
+    one("wk_stopped", "a quick pull: the last 0x410 after the flow drop",
+        r["last"], back["stopped"])
+    for end, there, seen, lost in (
+            ("slow pull", 1, back["pilot_there"], back["slow_s"]),
+            ("quick pull", 0, back["pilot_gone"], back["quick_s"])):
+        got = row[end]["pilot"] or {"at_fall": None, "back": None, "lost_s": None}
+        v.need("wk_pilot", got["at_fall"] == there and set(seen) == {got["back"]},
+               "a %s: the pilot reads %s when the wake output falls, and the "
+               "output comes back: %s (the captures with it at %d: back in %d of "
+               "%d)" % (end, got["at_fall"], got["back"], there, sum(seen),
+                        len(seen)))
+        one("wk_lost", "a %s: evseConnected's loss to the pilot's" % end,
+            got["lost_s"], lost)
+    r = row["stop, plug in"]
+    one("wk_plug_in", "a stop with the plug in: on_plug falls after the flow "
+        "drop", r["falls"][0] if r["falls"] else None, s["plug_in"]["fall"])
+    one("wk_plug_in", "a stop with the plug in: the last 0x410 after the flow "
+        "drop", r["last"], s["plug_in"]["last"])
+    r = row["stop, then the plug out"]
+    one("wk_late_pull", "the plug out after the flow drop: on_plug falls after "
+        "it", None if not r["falls"] else round(r["falls"][0] - r["out"], 3),
+        s["late_pull"]["fall_after_out"], late=WK_PAGE_S)
     return v
 
 
@@ -586,7 +685,8 @@ def scenario_cp(tops):
     bms = BMS(clock)
     for name, x in (("soc_pct", 50.0), ("vmax", 3.4), ("vmin", 3.35),
                     ("pack_v", 395.0), ("current_a", 10.0),
-                    ("balancing_cnt", 0), ("temp_c", 22.0)):
+                    ("balancing_cnt", 0), ("temp_c", 22.0), ("hvil_line", 1),
+                    ("bms_wake", 1)):
         bms.set_input(name, x)
 
     def amps(soc, vmax=CP_LEADERS_V[0]):
@@ -617,17 +717,27 @@ def scenario_cp(tops):
 
 
 def _ending(src):
-    """The modelled truck in a charge at 50 % SoC, and a charger that leaves
-    state 12 with shutdownSource src at HV_STOP_S -> when the flow bit dropped
-    and HVIL opened, as the frames on the bus show them."""
+    """The modelled truck in a charge at 50 % SoC, and a session that ends with
+    shutdownSource src: at HV_STOP_S the charger leaves state 12 with it, or for
+    a battery-led ending the BMS raises EPO -> when the flow bit dropped, and
+    HVIL, EPO and the contactors after it, as the frames on the bus show them."""
     from vtrux_models import Clock, Frame
     from vtrux_models import wire as P
+    from vtrux_models.fidelity import loop as _quiet  # noqa: F401  its log level
     from vtrux_models.truck import Truck
-    clock = Clock()
-    truck = Truck(clock)
+    clock, led = Clock(), str(src) == BATTERY_LED
+    truck = Truck(clock, bms=dict(fault_at=HV_STOP_S, fault_kind="epo") if led
+                  else None)
     truck.pack.set_input("charger_current_a", 0.0)
-    status_t, started, flow, hvil = 0.0, False, None, None
-    drop_t = hvil_t = None
+    truck.vcu.set_input("evse_wake", 1)
+    status_t, started, drop_t = 0.0, False, None
+    was, first = {}, {}
+
+    def see(name, t, value, new):
+        """The first time a value changes to one that new() accepts."""
+        if was.get(name, value) != value and new(value):
+            first.setdefault(name, t)
+        was[name] = value
     while clock.now() < HV_RUN_S:
         t = clock.advance(0.01)
         if not started and t >= 1.0:
@@ -635,7 +745,9 @@ def _ending(src):
             truck.vcu.start()
         if t >= status_t:               # the Bel's mux-0 page, every 0.4 s
             status_t += 0.4
-            stopped = t >= HV_STOP_S
+            # in a battery-led ending the charger follows the flow drop
+            stopped = (t >= HV_STOP_S if not led else
+                       drop_t is not None and t >= drop_t + 0.28)
             # the handle pull takes the plug out in the same frame
             plug = 0 if stopped and src == 11 else 1
             truck.deliver(Frame(t, 0x18FFD4C0, P.encode(P.BEL, 0x18FFD4C0, {
@@ -648,22 +760,107 @@ def _ending(src):
         truck.emit()
         for f in truck.drain():
             if f.arb_id == P.CMD_ID and P.page_key(f.data) == P.PAGE_MASTER:
-                was, flow = flow, P.dec_master(f.data)[0]
-                if was == 1 and flow == 0 and drop_t is None:
-                    drop_t = f.t
+                see("drop", f.t, P.dec_master(f.data)[0], lambda x: x == 0)
             elif f.arb_id == 0x410:
-                was, hvil = hvil, P.decode(P.EPRI, 0x410, f.data)["bcm_hvil_mon"]
-                if was == 1 and hvil == 0 and hvil_t is None:
-                    hvil_t = f.t
-    return {"drop_t": drop_t, "hvil_s": None if None in (drop_t, hvil_t)
-            else round(hvil_t - drop_t, 3)}
+                d = P.decode(P.EPRI, 0x410, f.data)
+                see("hvil", f.t, d["bcm_hvil_mon"], lambda x: x == 0)
+                see("epo", f.t, d["bcm_epo"], lambda x: x == 1)
+            elif f.arb_id == 0x440:
+                see("mainc", f.t, P.decode(P.EPRI, 0x440, f.data)
+                    ["bcm_mainc_stat"], lambda x: x not in (11, 12))
+        drop_t = first.get("drop")
+    return dict({"drop_t": drop_t}, **{
+        k + "_s": None if None in (drop_t, first.get(k))
+        else round(first[k] - drop_t, 3) for k in ("hvil", "epo", "mainc")})
 
 
 def scenario_hv(ends):
     """One session for each shutdownSource -> (rows, what)."""
     return [{src: _ending(int(src)) for src in ends}], (
-        "the modelled truck, and a charger that leaves state 12 at %.0f s "
-        "with each of %d shutdownSources" % (HV_STOP_S, len(ends)))
+        "the modelled truck, and a session that ends at %.0f s with each of %d "
+        "shutdownSources" % (HV_STOP_S, len(ends)))
+
+
+def _pilot(pages, drop_t):
+    """The charger's mux-0 pages [(t, {signal: value})] -> the pilot when the
+    wake output had fallen after the flow drop, whether the output came back, and
+    evseConnected's loss to the pilot's; None where the output did not fall with
+    evseConnected lost."""
+    def first(name, value, a=0.0):
+        return next((t for t, d in pages if t > a and d[name] == value), None)
+    out, fall = first("evse", 0), first("wake", 0, drop_t)
+    if out is None or fall is None:
+        return None
+    lost = first("pilot", 0)
+    return {"at_fall": dict(pages)[fall]["pilot"],
+            "back": first("wake", 1, fall) is not None,
+            "lost_s": None if lost is None else round(lost - out, 3)}
+
+
+def _wake(event, out_after_s=None):
+    """The whole loop at 50 % SoC, `event` at WK_AT_S, and with out_after_s the
+    plug out that long after the flow drop -> on_plug's falls and 0x410's
+    silence, last and first frame, from the flow drop on the bus, and the
+    charger's pilot (_pilot)."""
+    from vtrux_models import wire as P
+    from vtrux_models.fidelity import loop as L
+    lp = L.Loop(soc=50.0)
+    lp.at(WK_AT_S, event)
+    drop_t = out_t = None
+    while lp.t < WK_AT_S + WK_AFTER_S:
+        lp.step()
+        if (out_after_s is not None and out_t is None
+                and lp.vcu.flow_off_t is not None
+                and lp.t >= lp.vcu.flow_off_t + out_after_s):
+            out_t = lp.t
+            lp.charger.unplug(out_t, 0.0)
+    flow, bms, pages = None, [], []
+    for t, i, data in lp.frames:
+        if i == P.CMD_ID and P.page_key(data) == P.PAGE_MASTER:
+            was, flow = flow, P.dec_master(data)[0]
+            if was == 1 and flow == 0 and drop_t is None:
+                drop_t = t
+        elif i == 0x410:
+            bms.append((t, P.decode(P.EPRI, 0x410, data)["bcm_on_plug"]))
+        elif i == 0x18FFD4C0 and data[0] == 0:
+            d = P.decode(P.BEL, i, data)
+            pages.append((t, {"evse": d["BELINV_evseConnected"],
+                              "pilot": d["BELINV_pilotControlSignal"],
+                              "wake": d["BELINV_wakeOutput"]}))
+    if drop_t is None:
+        return {"drop_t": None}
+    pairs = [(a, b) for a, b in zip(bms, bms[1:]) if b[0] > drop_t]
+    gap = next(((a[0], b[0]) for a, b in pairs if b[0] - a[0] >= 0.3), None)
+    last = bms[-1][0]
+    return {"drop_t": drop_t,
+            "falls": [round(b[0] - drop_t, 3) for a, b in pairs
+                      if a[1] == 1 and b[1] == 0],
+            "pilot": _pilot(pages, drop_t),
+            "out": None if out_t is None else round(out_t - drop_t, 3),
+            "silence_s": None if gap is None else round(gap[1] - gap[0], 3),
+            "first": None if gap is None else round(gap[1] - drop_t, 3),
+            "last": None if last > lp.t - 1.0 else round(last - drop_t, 3)}
+
+
+def scenario_wk():
+    """The four endings of WK_ENDS -> (rows, what)."""
+    from vtrux_models.fidelity.parallel import pmap
+
+    from vtrux_models.charger import PILOT_LOST_QUICK_S
+
+    def pull(x):
+        x.charger.unplug(x.t)
+
+    def quick(x):
+        x.charger.unplug(x.t, PILOT_LOST_QUICK_S)
+
+    def stop(x):
+        x.charger.inject_fault("inverter", x.t)
+    todo = ((pull,), (quick,), (stop,), (stop, 1.0))
+    got = pmap(lambda i: _wake(*todo[i]), len(todo))
+    return [dict(zip(WK_ENDS, got))], (
+        "four sessions at 50 %% SoC that end at %.0f s: %s"
+        % (WK_AT_S, "; ".join(WK_ENDS)))
 
 
 def scenario_pg(models):
@@ -715,7 +912,9 @@ def scenario(beh, models=None):
             raise RuntimeError("; ".join(probs))
         return {"FH": lambda: scenario_fh(ref["FH"]["holds"]),
                 "CP": lambda: scenario_cp(ref["CP"]["tops"]),
-                "HV": lambda: scenario_hv(ref["HV"]["hvil_s"])}[beh]()
+                "HV": lambda: scenario_hv(ref["HV"]["endings_s"])}[beh]()
+    if beh == "WK":
+        return scenario_wk()
     from vtrux_models.fidelity import loop as L
     models = L.MODELS if models is None else models
     on = "models %s" % ("+".join(models) if models else "none")
@@ -729,8 +928,8 @@ def scenario(beh, models=None):
         lp = L.Loop(soc=50.0, models=models)
         lp.at(EVENT_S, lambda x: x.charger.unplug(x.t))
         fr = lp.run(EVENT_S + 20.0)
-        what = ("a session at 50 %% SoC, the handle pulled at %.0f s, %s"
-                % (EVENT_S, on))
+        what = ("two sessions at 50 %% SoC, the handle pulled at %.0f s, slow "
+                "and quick, %s" % (EVENT_S, on))
     elif beh == "B3":
         lp = L.Loop(soc=79.9, evap=True, models=models)
         while lp.vcu.complete_t is None and lp.t < LP_WAIT_S:
@@ -754,6 +953,12 @@ def scenario(beh, models=None):
     key = {"B1": "startup_transients", "B2a": "wakes", "B2b": "bms_resets",
            "B3": "hold_dither", "AC": "ceiling_starts"}[beh]
     rows = m[key]
+    if beh == "B2b" and rows:
+        from vtrux_models.charger import PILOT_LOST_QUICK_S
+        lp = L.Loop(soc=50.0, models=models)
+        lp.at(EVENT_S, lambda x: x.charger.unplug(x.t, PILOT_LOST_QUICK_S))
+        quick = SF.measure_all(lp.run(EVENT_S + 20.0))[key]
+        rows = [dict(rows[0], quick=quick[0])] + rows[1:]
     if beh == "B3" and lp.vcu.complete_t is not None:
         # the cutoff's hold, not B1's start-up transient (also a Low Power)
         rows = [r for r in rows if r["lp_t"] >= lp.vcu.complete_t - 0.1]
@@ -762,13 +967,14 @@ def scenario(beh, models=None):
 
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
           "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp,
-          "HV": judge_hv, "PG": judge_pg}
+          "HV": judge_hv, "WK": judge_wk, "PG": judge_pg}
 NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "B2b": "fid-bms-reset", "B3": "fid-hold-dither",
          "AC": "fid-above-ceiling-start", "FH": "fid-full-charge-holds",
          "CP": "fid-charge-permission", "HV": "fid-hvil-timing",
-         "PG": "fid-vcu-pages"}
-SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6", "PG": "spec 7"}    # the rest: spec 12 9.1
+         "WK": "fid-wake-line", "PG": "fid-vcu-pages"}
+SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6", "WK": "spec 6, 7",
+        "PG": "spec 7"}    # the rest: spec 12 9.1
 KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}
 
 
@@ -824,7 +1030,7 @@ def main(argv):
     if probs:
         print("REFUSED -- %s" % "; ".join(probs))
         return 2
-    if models is not None and beh in ("FH", "CP", "HV"):
+    if models is not None and beh in ("FH", "CP", "HV", "WK"):
         print("usage: %s has no --models" % beh)
         return 2
     rows, what = scenario(beh, models)
