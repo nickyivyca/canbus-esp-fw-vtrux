@@ -17,7 +17,7 @@ connects to it changes with it.
 | `bms/` | the A123 BMS: `0x410`, `0x411`, `0x420`, `0x430`, `0x440` | `bms/bms.md` | charge-interposer |
 | `vcm/` | the VCM, the truck's vehicle controller: its charge control, `0x18EFC000`, and its evap flag, `0x649` (used by charge-interposer), and its generator command, `0x051` with `0x644`, `0x617` and `0x5A0`: the start request, its retry, its give-up and the count of failed starts, the speed loop and a stall (used by gen-inhibit) | `vcm/vcm.md` | charge-interposer, gen-inhibit |
 | `gene/` | the GENE MCU, the generator inverter: how it takes `0x051`, its torque answer, its limit and its status frames | `gene/gene.md` | gen-inhibit |
-| `engine/` | the engine and its ECM: inertia, drag, torque, the idle governor, starting and stalling. Fueling, and running on four of the six cylinders, are inputs | `engine/engine.md` | gen-inhibit |
+| `engine/` | the engine and its ECM: inertia, drag, torque, the idle governor, starting and stalling. Fueling, extra fuel at a closed throttle, and running on four of the six cylinders are inputs | `engine/engine.md` | gen-inhibit |
 | `charger/` | the Bel Fuse charger/inverter, charging: `0x18FFD4C0` to `0x18FFD9C0` | `charger/charger.md` | charge-interposer |
 
 Each project's `shared_pins.json` has the tag that it pins.
@@ -96,8 +96,9 @@ no project code and reads no host clock.
 - An input can also be a harness's own switch or figure, such as `engine/`'s `fueling`, `gene/`'s
   `brake_limit_nm`, `loads/`'s `p12_w` or the load that `vcm/` is asked for. The model's doc names them.
   No other model drives such an input.
-- **The range of `engine/`'s `ecm_shift_nm`,** +24 to -3 Nm, was measured with the generator driving the engine at
-  a throttle reading of 0. It holds only there (`engine/engine.md`, "Signals" and "Known gaps").
+- **`engine/`'s `extra_fuel` has no default.** A harness must choose (`engine/engine.md`, "The extra fuel").
+- **The ranges of `engine/`'s `ecm_shift_nm`** were measured with the generator driving the engine at a throttle
+  reading of 0. They hold only there, and differ by `extra_fuel` (`engine/engine.md`, "Signals" and "Known gaps").
 - `INPUTS` and `OUTPUTS` give each signal's name, unit and meaning.
 - `connect(source, "output", model, "input")` joins two models. The input
   reads the output's value at the moment the model asks for it.
@@ -118,7 +119,7 @@ from vtrux_models import Clock
 from vtrux_models.genset import GenSet
 
 clock = Clock()
-gs = GenSet(clock, gen_command=dict(start_at=1.0))
+gs = GenSet(clock, gen_command=dict(start_at=1.0), extra_fuel=False)
 while clock.now() < 20:
     clock.advance(0.01)
     frames = gs.run_pass()          # what the VCM and the inverter sent

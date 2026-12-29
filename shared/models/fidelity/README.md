@@ -28,9 +28,10 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/`, of the VCM's generator command and speed loop, and of the generator set, with `--can-fail` |
-| `engine_check.py` | the checks E1 to E9 of `engine/` against the truck's captures, with `--can-fail`. It judges E2 to E8 by gen-inhibit's limits. E1 is a finding. E9's two are proposed values, our current selection (user, 2026-12-29, Q162) |
+| `engine_check.py` | the checks E1 to E10 of `engine/` against the truck's captures, with `--can-fail`. It judges E2 to E8 by gen-inhibit's limits. E1 is a finding. E10's mark is the check's own. E9's two are proposed values, our current selection (user, 2026-12-29, Q162) |
+| `fuel_state.py` | the share of the fuel and the state with extra fuel, told from the ECM's fuel flow. `engine_check.py` and `genset_check.py` drive the engine with it |
 | `genset_check.py` | the checks G1 to G6 of the VCM's speed loop, the inverter and the engine together, with `--can-fail`. G5 runs the old smog script itself. `--only PART` runs one part. `../vcm/vcm.md` has G1, G2 and G4, and `../engine/engine.md` the others |
-| `test_engine.py` | tests of `engine/`, with no capture, with `--can-fail` |
+| `test_engine.py` | tests of `engine/` and of `fuel_state.py`, with no capture, with `--can-fail` |
 
 Each model holds its own data: `<model>/pins.json` pins its captures, and
 `<model>/reference.json` by its sha256. `<model>/reference.json` holds the
