@@ -24,8 +24,9 @@ TARGET = "test_publish_scan.py"
 MUTANTS = [
     (".sh not scanned", '".sh", ".ps1", ".c"', '".ps1", ".c"'),
     (".ps1 not scanned", '".sh", ".ps1", ".c"', '".sh", ".c"'),
-    ("bench/ not scanned", 'SUBDIRS = ("bench", "x2_jammer")', 'SUBDIRS = ("x2_jammer",)'),
-    ("x2_jammer/ not scanned", 'SUBDIRS = ("bench", "x2_jammer")', 'SUBDIRS = ("bench",)'),
+    ("bench/ not scanned", 'SUBDIRS = ("bench", "engine_sim", "x2_jammer")', 'SUBDIRS = ("engine_sim", "x2_jammer")'),
+    ("x2_jammer/ not scanned", 'SUBDIRS = ("bench", "engine_sim", "x2_jammer")', 'SUBDIRS = ("bench", "engine_sim")'),
+    ("engine_sim/ not scanned", 'SUBDIRS = ("bench", "engine_sim", "x2_jammer")', 'SUBDIRS = ("bench", "x2_jammer")'),
     ("subfolders not recursed", "            dns[:] = sorted(d for d in dns if d != \"__pycache__\")\n",
      "            dns[:] = []\n"),
     ("the bare MAC pattern dropped",

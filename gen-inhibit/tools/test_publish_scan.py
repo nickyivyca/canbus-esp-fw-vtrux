@@ -5,7 +5,8 @@ Gen-inhibit tester, 2026-10-08; widened 2026-10-22 when the bench harness moved 
 from SeaDrive (goal 20): the scan now covers bench/ and x2_jammer/ as well, every
 text kind the harness has (.sh, .ps1, .c, .cpp, .h too), and a MAC written bare.
 
-  1. Every text file in this folder, and everything under bench/ and x2_jammer/, is
+  1. Every text file in this folder, and everything under bench/, x2_jammer/ and
+     engine_sim/ (from 2026-12-28), is
      scanned (bytes, like grep -a) for: MAC addresses, written with colons or dashes
      or bare on either bench board's vendor prefix (as in a dump file's name); the
      WiCAN SoftAP SSID form (it embeds the MAC); private IPv4 addresses; and absolute
@@ -23,7 +24,7 @@ text kind the harness has (.sh, .ps1, .c, .cpp, .h too), and a MAC written bare.
      before touching the Wi-Fi; and bench_flash.py is gone.
   4. The guards' runs folder outside reverse-it.
   5. The scan's reach: in a temporary tree laid out like this folder, a bare MAC in a
-     bench/ .py, a home path in a bench/ .sh and in a .ps1, a MAC in x2_jammer/src/'s
+     bench/ .py, a home path in a bench/ .sh, in a .ps1 and in an engine_sim/ .py, a MAC in x2_jammer/src/'s
      .cpp and an SSID in a top-level .md must each be found, and a documentation MAC
      must not.
 
@@ -64,7 +65,7 @@ def scratch_dir(name):
     owner file when the run ends, pass or fail (AGENTS.md "Removing scratch")."""
     return gi_paths.scratch(name, start=__file__)
 TEXT_EXT = (".py", ".md", ".txt", ".json", ".ini", ".cfg", ".toml", ".csv", ".sh", ".ps1", ".c", ".cpp", ".h")
-SUBDIRS = ("bench", "x2_jammer")          # scanned recursively; this folder's own files are not
+SUBDIRS = ("bench", "engine_sim", "x2_jammer")          # scanned recursively; this folder's own files are not
 
 PATTERNS = {
     "MAC address": rb"(?i)\b(?:[0-9a-f]{2}[:-]){5}[0-9a-f]{2}\b",
@@ -142,6 +143,7 @@ def reach_check():
         "bench/run.sh": (b'FW="/home/someone/Git/fw"\n', "home path"),
         "bench/build.ps1": (b'$env:IDF_PATH = "C:\\Users\\someone\\esp"\n', "home path"),
         "x2_jammer/src/main.cpp": (b"// board a0:b1:c2:d3:e4:f5\n", "MAC address"),
+        "engine_sim/sim.py": (b"LOG = '/home/someone/x.log'\n", "home path"),
         "notes.md": (b"SoftAP WiCAN_a0b1c2d3e4f5\n", "WiCAN SSID with MAC"),
     }
     for rel, (b, _) in plants.items():
