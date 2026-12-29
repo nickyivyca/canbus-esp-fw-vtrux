@@ -25,6 +25,10 @@
  *                                         the OTA partitions
  *   POST /gi_quiesce?crash=illegal|abort  answer 200, then panic 300 ms later
  *                                         from a task of its own, in any mode
+ *        [&core=0|1]                      that task's core. Without it, the one
+ *                                         the scheduler gives. The answer names
+ *                                         the core in both cases. 400 for a
+ *                                         core that the image does not have
  */
 #ifndef RESTART_GUARD_TEST_H
 #define RESTART_GUARD_TEST_H
