@@ -105,6 +105,25 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `4bfbafb8`, 2026-12-28, on madhouse-debian:** the BMS sets `bcm_chg_done` from
+the pack current. It no longer follows the VCM's Low Power (`../bms/bms.md`). Every
+check of `run_checks.py` ran, 25 of 25, and each exits 0. The run files are in
+reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_4bfbafb8/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-charge-done` (CD), new | **PASS**, 8 bands | `fid-charge-done.txt` |
+| `mutations.py` | **PASS.** 85 of 85 changes fail their check, 11 of them to CD. The unchanged models pass | `fid-mutations.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 42 tests; 128 of 128 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `fid-records` | **PASS.** The BMS has 4 extracts now: 0 figures differ | `fid-records.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 17 extracts: each its pin | `fid-fit-captures.txt` |
+
+- The outputs of 19 other checks are those of `200c24c6`, but for the times taken,
+  memory addresses and the order of the lines. `test_interface.py` has a new sentence:
+  the BMS does not follow the Low Power.
+
 **Commit `200c24c6`, 2026-12-28, on madhouse-debian:** one model of the VCM. The
 charge control moved from `vcu/` into `vcm/`, merged with shared/main `5d275db3`.
 Every check of `run_checks.py` ran, 24 of 24, and each exits 0. The run files are in

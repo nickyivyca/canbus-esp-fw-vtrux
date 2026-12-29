@@ -191,16 +191,17 @@ fitted on InfluxDB rows, and the wake line and charge-done on the log archive.
 `pins.json` also pins the four extracts in reverse-it that hold them, and
 `records.json`, the figures as the checks below read them.
 
-`fits.json` names the captures behind the permission, the endings and the charge
-wake, part by part, and their extracts by sha256. Each capture's pin is in
+`fits.json` names the captures behind the permission, the endings, the charge wake
+and charge-done, part by part, and their extracts by sha256. Each capture's pin is in
 `../fidelity/fit_captures.json`. The pins do not cover `0x592` and `0x644`, which
 the figures of the wires also use. Those are held by the extracts only, and so
 are the export starts in `bms_wake_chain.txt`.
 
 ## Checks against real data
 
-Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
-`../fidelity/README.md`, "Results").
+Commit `4bfbafb8`, 2026-12-28. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results"). Only charge-done is new there. The other checks
+gave the figures that they gave at `555c0da5`.
 
 | Check | Result | Run file |
 |---|---|---|
@@ -209,10 +210,11 @@ Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
 | `fid-charge-permission` (CP) | **PASS.** Against the four charges that reached 100 % SoC: the ramp falls 30.0 A per %, band 26.786 to 30.122. The step is at 98.2 % SoC, band 97.90 to 98.21, and lands on 10.8 A, band 10.0 to 11.25. 3.0 A comes at 99.5 %, band 99.46 to 99.64, and 0 A at 100 %, band 99.95 to 100. The highest cell changes nothing. `0x420` carries the value. | `fid-charge-permission.txt` |
 | `fid-hvil-timing` (HV) | **PASS.** The modelled truck, and a session that ends with each source. HVIL opens after the flow drop, on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.9 s, band 0.73 to 1.13; source 14 at 0.55 s, band 0.41 to 0.61; source 4 at 1.05 s, band 0.82 to 1.11. EPO comes 0.2 to 0.3 s after HVIL, bands 0.14 to 0.40 and, for source 14, 0.15 to 0.35. At source 4 it comes 0.15 s before the flow drop, band 0.04 to 0.28 s before. The contactors open 0.0 to 0.1 s after EPO, and 0.2 s after it at source 4, each in its band. | `fid-hvil-timing.txt` |
 | `fid-wake-line` (WK) | **PASS.** Four sessions. Slow pull: `bcm_on_plug` falls at 0.2 s, band 0.027 to 0.274. `0x410` is silent for 1.06 s, band 0.681 to 1.114, and is back at 1.56 s, band 1.183 to 1.692. The plug bit then falls again. Quick pull: the last `0x410` comes at 0.5 s, band 0.374 to 0.674. A stop with the plug in: the plug bit falls at 4.5 s, band 3.564 to 4.820, and the last `0x410` comes at 4.8 s, band 3.712 to 4.967. The plug out after the flow drop: 1.13 s, band 0.977 to 1.578. The pilot's part is in `../charger/charger.md`. | `fid-wake-line.txt` |
-| Their can-fail | **PASS.** 3 of 3 changes to B2a, 4 of 4 to B2b, 6 of 6 to CP, 14 of 14 to HV and 15 of 15 to WK fail their check. The unchanged models pass. | `fid-mutations.txt` |
-| `fid-records` | **PASS.** The rows of the four charges and of the 40 endings read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
+| `fid-charge-done` (CD) | **PASS.** The BMS alone, with the truck's current in 29 stretches of a charge. The flag rises in 13 of the 13 stretches where the truck's did, and in 0 of the 16 others. It rises from 0.4 s after the truck's to 216.3 s before it, band 1.0 s after to 217.3 s before. It stays when the current comes back, as in 4 captures. A loss of power clears it, as 5 times on the truck. It does not rise with the contactors open, nor in Low Power at 10 A. `0x410` carries it. | `fid-charge-done.txt` |
+| Their can-fail | **PASS.** 3 of 3 changes to B2a, 4 of 4 to B2b, 6 of 6 to CP, 14 of 14 to HV, 15 of 15 to WK and 11 of 11 to CD fail their check. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-records` | **PASS.** The rows of the four charges, of the 40 endings and of the 29 stretches read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
 | `fid-reference` | **PASS.** The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
-| `fid-fit-captures` | **PASS.** The 35 captures that the BMS was fitted on, and their extracts, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
+| `fid-fit-captures` | **PASS.** The 36 captures that the BMS was fitted on, and their extracts, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 - The bands are the captures' own range, with 0.1 s (one frame) added on each
   side for the times. The check prints them as provisional. The
@@ -234,6 +236,10 @@ Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
   charge with the flag off and a mean below 3 A. The band for how early it may rise is
   the approved rule's own, from the 8 rises it was fitted on. The check prints it as
   provisional. For the fitted captures it is not an independent check. For the 13
-  pinned captures that the rule was not fitted on it is.
+  pinned captures that the rule was not fitted on it is. Five of the 13 rises are in
+  those. The model's flag comes 0.4 s after the truck's in `truk1log`, and before it by
+  0.2 s in `vtrux_20260627_164210`, 14.8 s in `vtrux_20260912_192748`, 25.5 s in
+  `vtrux_20260726_191901` and 48.1 s in `vtrux_20260816_111915`. Three stretches there
+  have no rise, on the truck or in the model.
 - **Not checked against real data by a committed check:** the injected faults other
   than `epo`.
