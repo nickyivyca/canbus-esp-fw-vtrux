@@ -575,13 +575,16 @@ user if it contains:
 - personal information beyond the commit author;
 - VINs;
 - service-manual or other copyrighted excerpts;
+- GM byte layouts and scales, such as a GM message's byte positions, start
+  bits or factors from the GMW8762 spec or its DBC;
 - captures or logs not meant to be published.
 
 Accepted: the machine names `NICKY-XPS`, `madhouse-debian` and
 `NICKYDESKTOP`; bare `madhouse`, in prose and file names; WiCAN firmware
-defaults such as its hotspot addresses `192.168.80.1` and `192.168.80.2`; and,
-as whole paths only, `~/.espressif`, `~/esp/esp-idf` and
-`~/esp/esp-idf-v<version>`.
+defaults such as its hotspot addresses `192.168.80.1` and `192.168.80.2`;
+bare GM signal names, with no byte layout and no scale, in both projects
+(user, 2026-12-29); and, as whole paths only, `~/.espressif`,
+`~/esp/esp-idf` and `~/esp/esp-idf-v<version>`.
 
 **The scan script is an aid to this review, not a replacement for it.**
 Run it first:
@@ -591,9 +594,11 @@ Run it first:
 ```
 
 It fetches, then scans every commit-message line, every added line and every
-added or changed file's path in that range, for the categories above and the
-real values in its private value file, and prints every hit masked. Exit 0 is
-clean, 1 is hits to review, 2 is refused: nothing was checked, so don't push.
+added or changed file's path in that range, for the categories above, the
+real values in its private value file and the GM DBC's names, and prints
+every hit masked. Exit 0 is clean, 1 is hits to review, 2 is refused:
+nothing was checked, so don't push. A bare GM name is printed as a notice,
+not counted; a GM name with a layout or scale cue near it is a hit.
 Then read the `git log -p` output yourself for what no pattern matches, such
 as copyrighted text or personal details. Its README
 (`firmware/prepush-scan/README.md`) has the details and the known limits.
