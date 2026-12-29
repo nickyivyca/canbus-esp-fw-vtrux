@@ -28,7 +28,7 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/`, of the VCM's generator command and speed loop, and of the generator set, with `--can-fail` |
-| `engine_check.py` | the checks E1 to E9 of `engine/` against the truck's captures, with `--can-fail`. It judges E2 to E8 by gen-inhibit's limits. E1 is a finding. E9's two marks are the check's own: nobody has ruled on them |
+| `engine_check.py` | the checks E1 to E9 of `engine/` against the truck's captures, with `--can-fail`. It judges E2 to E8 by gen-inhibit's limits. E1 is a finding. E9's two are proposed values, our current selection (user, 2026-12-29, Q162) |
 | `genset_check.py` | the checks G1 to G6 of the VCM's speed loop, the inverter and the engine together, with `--can-fail`. G5 runs the old smog script itself. `--only PART` runs one part. `../vcm/vcm.md` has G1, G2 and G4, and `../engine/engine.md` the others |
 | `test_engine.py` | tests of `engine/`, with no capture, with `--can-fail` |
 
@@ -261,8 +261,8 @@ Later commits of the branch changed only `.md` files.
 | `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 16 extracts: each its pin | `fid-fit-captures.txt` |
 | `fid-reference` | **PASS.** All 23 pinned captures measured again: 0 figures differ | `fid-reference.txt` |
 
-**Commit `4836ebaf`, 2026-12-28, on madhouse-debian:** `engine/` with half of the
-cylinders as an input, a floor that follows the truck's up to 4800 rpm, and E8, the
+**Commit `4836ebaf`, 2026-12-28, on madhouse-debian:** `engine/` with the
+mode on four of the six cylinders as an input, a floor that follows the truck's up to 4800 rpm, and E8, the
 runaway. `engine`, `engine-tests-can-fail`, `interface`, `interface-can-fail`,
 `gene-tests-can-fail` and `captures-can-fail` ran, 6 of 6, and each exits 0. The
 other 16 checks did not run: no file that they use changed after `8767e408`. The run

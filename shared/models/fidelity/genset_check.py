@@ -78,7 +78,7 @@ PINS = os.path.join(os.path.dirname(HERE), "vcm", "loop_pins.json")
 IDS = {0x051, 0x054, 0x471, 0x0C9, 0x3D1, 0x644, 0x5A0}
 SCRIPT_FILE = "projects/vtrux/CANsmog/generator_runner.py"
 JOBS = 12
-N, Q, CMD, REF, B0, APP, CUT, HALF, CRANK, COUNT = range(10)
+N, Q, CMD, REF, B0, APP, CUT, FOUR, CRANK, COUNT = range(10)
 SMOG = "vtrux_20260617_193900_T"
 # segment: the script's lower edge and its cap there, raw
 SCRIPT = {**{SMOG + str(t): (32420, 33110) for t in (15, 17, 18, 19, 20, 22, 23)},
@@ -300,7 +300,7 @@ class Script(object):
 
 def feed(g, r, cut):
     g.engine.set_input("fueling", 1.0 - cut)
-    g.engine.set_input("half_cylinders", bool(r[HALF] == 1))
+    g.engine.set_input("four_cylinders", bool(r[FOUR] == 1))
     g.vcm.set_input("load_ref_rpm", float(r[REF]))
     g.vcm.set_input("load_throttle_pct", float(r[APP]) / SL.COUNTS)
     g.clock.advance(0.01)
@@ -329,7 +329,7 @@ def find_pushes(z, edge):
             if not len(low):
                 continue
             s = int(low[-1])
-        if s >= 200 and np.isfinite(z[s - 200:e, [N, Q, REF, APP, CUT, HALF]]).all():
+        if s >= 200 and np.isfinite(z[s - 200:e, [N, Q, REF, APP, CUT, FOUR]]).all():
             out.append((s, e, cycle))
     return out
 
