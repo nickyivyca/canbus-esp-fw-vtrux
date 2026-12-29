@@ -1082,9 +1082,11 @@ run on another core.
   its 200 ms receive. `uptime_ms` is the copy's own instant.
 * **Case 110** holds the worker. The page answers after 1 to 1.5 s with
   `worker_answered` false. Of all keys of an answered page it has only its own
-  six: `worker_answered`, `snapshot_us`, `snapshot_us_max`, `reset_reason`,
-  `elf_sha256` and `boot_sha256`. The next page shows a mode change made after
-  the hold.
+  seven: `worker_answered`, `snapshot_us`, `snapshot_us_max`, `uptime_ms`,
+  `reset_reason`, `elf_sha256` and `boot_sha256`. `uptime_ms` is the time at
+  which the page is built (user, 2026-12-29, Q177), and a second page without
+  an answer shows a later one. The next page after the hold shows a mode
+  change made after it.
 * **Case 111** calls the stock receive while armed, with a frame waiting, as
   the stock receive task does when an arm wakes it inside `can_receive()`. It
   is refused and the frame stays for the worker. With the bus not ours it
@@ -1096,8 +1098,8 @@ run on another core.
 * **Case 114**: the error interrupt's code enters trip 6's critical section. It
   does not show what that excludes: no interrupt runs here.
 * Mutants P01 to P11 (`mutate.py`): the worker never serves the page, or only
-  while armed; no wake; a wait of 2 s; `uptime_ms` on an unanswered page; the
-  page saying it was answered; the stock receive not refused; ownership that
+  while armed; no wake; a wait of 2 s; the last copy's `uptime_ms` on an
+  unanswered page; that page saying it was answered; the stock receive not refused; ownership that
   ends before the teardown, or that ignores the driver; the worker on the
   network core; and the interrupt without the lock.
 

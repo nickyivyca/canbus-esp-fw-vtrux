@@ -730,8 +730,8 @@ MUT = {
  # The worker's copy for the page (spec 11) and two cores (spec 3, 7 trip 6;
  # user, 2026-12-29, Q165), cases 109 to 114. P01 the worker never serves it,
  # P02 only while armed, P03 the page does not wake it (case 109); P04 the wait
- # is 2 s, P05 the unanswered page has uptime_ms, P06 it says it was answered
- # (case 110); P07 the stock receive asks nobody (case 111); P08 ownership ends
+ # is 2 s, P05 the unanswered page has the last copy's uptime_ms, P06 it says it
+ # was answered (case 110); P07 the stock receive asks nobody (case 111); P08 ownership ends
  # before the teardown and P09 it ignores the driver we brought up (case 112);
  # P10 the worker on the network core, which fails in the two-core build only
  # (case 113); P11 the interrupt takes no lock (case 114).
@@ -744,9 +744,8 @@ MUT = {
   "    (void)ctx;\n    worker_wake();\n", "    (void)ctx;\n")]),
  "P04_page_waits_2s": ("firmware/main/gen_inhibit.c", [(
   "#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 2000\n")]),
- "P05_unanswered_page_has_uptime": ("firmware/main/gen_inhibit.c", [(
-  "    if (answered)\n    {\n        n = gi_clamp(n + snprintf(buf + n, buflen - n, \"\\\"uptime_ms",
-  "    if (1)\n    {\n        n = gi_clamp(n + snprintf(buf + n, buflen - n, \"\\\"uptime_ms")]),
+ "P05_unanswered_page_old_uptime": ("firmware/main/gen_inhibit.c", [(
+  "page_own_json(esp_timer_get_time(), buf + m,", "page_own_json(s_page.t_now, buf + m,")]),
  "P06_unanswered_page_says_true": ("firmware/main/gen_inhibit.c", [(
   "{\\\"worker_answered\\\":false,", "{\\\"worker_answered\\\":true,")]),
  "P07_stock_receive_not_refused": ("firmware/main/gen_inhibit.c", [(

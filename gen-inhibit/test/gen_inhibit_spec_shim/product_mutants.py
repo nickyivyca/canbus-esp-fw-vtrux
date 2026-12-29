@@ -252,6 +252,15 @@ FIRSTTRIP_TESTER_MUT = {
 # read half written, one taken for a later request's) are its own tests' to catch: that file is not
 # in the copy that is changed here.
 _GI = "firmware/main/gen_inhibit.c"
+# the end of a page without an answer, and C that takes one key and its value out of that page
+_UNANSWERED_END = '        m = gi_clamp(m + snprintf(buf + m, buflen - m, "}\\n"), buflen);\n'
+
+
+def _without(key):
+    return ('        {\n            char *k = strstr(buf, "\\"%s\\":"), *e = k ? strchr(k, \',\') : NULL;\n'
+            '            if (e) { memmove(k, e + 1, strlen(e + 1) + 1); m = (int)strlen(buf); }\n        }\n' % key)
+
+
 PAGE_TESTER_MUT = {
     # built from the live state, not from the copy: the core, the scheduler, the driver, the error
     # history, a count of another task, the clock (pg_not_live)
@@ -267,7 +276,7 @@ PAGE_TESTER_MUT = {
     "X44_page_refused_live": (_GI, [(
         "(unsigned long)s_page.refused_can_send), buflen);", "(unsigned long)s_refused_can_send), buflen);")]),
     "X45_page_uptime_now": (_GI, [(
-        "page_own_json(true, t_now, ", "page_own_json(true, esp_timer_get_time(), ")]),
+        "page_own_json(t_now, ", "page_own_json(esp_timer_get_time(), ")]),
     # the reader's own task makes the copy (pg_modes, pg_live)
     "X46_reader_copies": (_GI, [(
         "    (void)ctx;\n    worker_wake();\n", "    (void)ctx;\n    (void)state_copy_serve(s_page_copy);\n")]),
@@ -282,12 +291,13 @@ PAGE_TESTER_MUT = {
     # the page gives up too early, and too late (pg_held)
     "X49_page_waits_half": (_GI, [("#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 500\n")]),
     "X50_page_waits_double": (_GI, [("#define GI_PAGE_WAIT_MS 1000\n", "#define GI_PAGE_WAIT_MS 2000\n")]),
-    # a page without an answer: it shows the copy before it as if it were new; it carries a value of
-    # the copy; it does not say so (pg_held)
+    # a page without an answer: it shows the copy before it as if it were new; its uptime_ms is that
+    # copy's time; it does not say so; it has no uptime_ms; it has no reset_reason (pg_held; Q177)
     "X51_old_copy_as_answer": (_GI, [("    if (!answered)\n    {\n        int m = ", "    if (0)\n    {\n        int m = ")]),
-    "X52_uptime_without_copy": (_GI, [("page_own_json(false, esp_timer_get_time(), ",
-                                       "page_own_json(true, esp_timer_get_time(), ")]),
+    "X52_uptime_of_the_old_copy": (_GI, [("page_own_json(esp_timer_get_time(), ", "page_own_json(s_page.t_now, ")]),
     "X53_does_not_say_so": (_GI, [('"{\\"worker_answered\\":false,"', '"{"')]),
+    "X57_no_uptime": (_GI, [(_UNANSWERED_END, _without("uptime_ms") + _UNANSWERED_END)]),
+    "X58_no_reset_reason": (_GI, [(_UNANSWERED_END, _without("reset_reason") + _UNANSWERED_END)]),
     # the page after it shows the old copy (pg_withdrawn, pg_writing)
     "X54_next_page_old": (_GI, [(
         "    const bool answered = s_page_copy != NULL\n",
