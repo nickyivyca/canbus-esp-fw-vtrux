@@ -93,6 +93,8 @@ Project code includes `board.h` and asks for a port, never a pin:
   GPIO8, GPIO9 and GPIO7, each set up as an output on first use.
   `BOARD_HAS_WICAN_LEDS` is 1: a WiCAN with none of the three has 0 and no
   `board_led()`.
+- `BOARD_HAS_OBD_RESET`: 0. The board has no OBD co-processor, so there is no
+  `board_obd_reset()`.
 - `board_ble_enable_input()`: the Bluetooth-enable input, GPIO5, true when it
   is low; set up as an input on first use.
 - `BOARD_SUPPLY_ADC_UNIT` and `BOARD_SUPPLY_ADC_CHANNEL`: the supply voltage

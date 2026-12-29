@@ -96,6 +96,10 @@ esp_err_t board_led(board_led_t led, bool on);
  * WiCAN that has none, whose board.h then has no board_led(). */
 #define BOARD_HAS_WICAN_LEDS        1
 
+/* 0: the board has no OBD co-processor, so there is no board_obd_reset(),
+ * which wican_pro's board.h has. */
+#define BOARD_HAS_OBD_RESET         0
+
 /* The Bluetooth-enable input (GPIO5): true when it asks for Bluetooth on,
  * which is the pin low. */
 bool board_ble_enable_input(void);

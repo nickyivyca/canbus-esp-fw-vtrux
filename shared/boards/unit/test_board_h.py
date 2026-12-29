@@ -16,7 +16,7 @@ with two, and its macros are printed and compared with the spec:
     ~/esp/esp-idf-v5.4.2);
   - the WiCANs' per-model values: the mount point, the file system, the
     hotspot's address and netmask, and whether the board has the WiCAN OBD's
-    LEDs.
+    LEDs and the Pro's OBD co-processor.
 
 --mutants is its can-fail: each edit in MUTANTS, made to a copy of the
 headers, must fail the run on the copy, and the unmutated copy must pass.
@@ -44,7 +44,8 @@ STANDINS = {
 
 # Each macro, and how to print it; one the board does not define prints none.
 INTS = ("BOARD_CORE_NET", "BOARD_CORE_CAN", "BOARD_SUPPLY_ADC_UNIT", "BOARD_SUPPLY_ADC_CHANNEL",
-        "BOARD_SUPPLY_RATIO_NUM", "BOARD_SUPPLY_RATIO_DEN", "BOARD_HAS_WICAN_LEDS", "BOARD_FS_FAT")
+        "BOARD_SUPPLY_RATIO_NUM", "BOARD_SUPPLY_RATIO_DEN", "BOARD_HAS_WICAN_LEDS",
+        "BOARD_HAS_OBD_RESET", "BOARD_FS_FAT")
 STRS = ("FS_MOUNT_POINT", "BOARD_AP_IP_ADDR", "BOARD_AP_NETMASK")
 
 # hal/adc_types.h's enums, as values that no other macro here has.
@@ -55,11 +56,13 @@ WICAN_AP = {"BOARD_AP_IP_ADDR": "192.168.80.1", "BOARD_AP_NETMASK": "255.255.255
 WANT = {
     "wican_v3": dict(WICAN_AP, BOARD_SUPPLY_ADC_UNIT=1001, BOARD_SUPPLY_ADC_CHANNEL=2004,
                      BOARD_SUPPLY_RATIO_NUM=116, BOARD_SUPPLY_RATIO_DEN=16,
-                     BOARD_HAS_WICAN_LEDS=1, BOARD_FS_FAT=0, FS_MOUNT_POINT="/spiffs"),
+                     BOARD_HAS_WICAN_LEDS=1, BOARD_HAS_OBD_RESET=0, BOARD_FS_FAT=0,
+                     FS_MOUNT_POINT="/spiffs"),
     "x2": {},
     "wican_pro": dict(WICAN_AP, BOARD_SUPPLY_ADC_UNIT=1001, BOARD_SUPPLY_ADC_CHANNEL=2003,
                       BOARD_SUPPLY_RATIO_NUM=11, BOARD_SUPPLY_RATIO_DEN=1,
-                      BOARD_HAS_WICAN_LEDS=0, BOARD_FS_FAT=1, FS_MOUNT_POINT="/fatfs"),
+                      BOARD_HAS_WICAN_LEDS=0, BOARD_HAS_OBD_RESET=1, BOARD_FS_FAT=1,
+                      FS_MOUNT_POINT="/fatfs"),
 }
 
 
@@ -182,6 +185,8 @@ MUTANTS = [
      "#define BOARD_FS_FAT                1", "#define BOARD_FS_FAT                0"),
     ("wican_pro: the OBD's LEDs", "wican_pro",
      "#define BOARD_HAS_WICAN_LEDS        0", "#define BOARD_HAS_WICAN_LEDS        1"),
+    ("wican_pro: no co-processor reset", "wican_pro",
+     "#define BOARD_HAS_OBD_RESET         1", "#define BOARD_HAS_OBD_RESET         0"),
 ]
 
 
