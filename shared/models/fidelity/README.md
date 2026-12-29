@@ -103,12 +103,19 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
-**Commit `8767e408`, 2026-12-28, on madhouse-debian:** `engine/`, the engine and its
-ECM, with its checks E1 to E7. Every check of `run_checks.py` ran, 22 of 22, and
-each exits 0. The run files are in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_8767e408/`. The
+**Commit `4836ebaf`, 2026-12-28, on madhouse-debian:** `engine/` with half of the
+cylinders as an input, a floor that follows the truck's up to 4800 rpm, and E8, the
+runaway. `engine`, `engine-tests-can-fail`, `interface`, `interface-can-fail`,
+`gene-tests-can-fail` and `captures-can-fail` ran, 6 of 6, and each exits 0. The
+other 16 checks did not run: no file that they use changed after `8767e408`. The run
+files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_4836ebaf/`. The
 results of `engine_check.py` are in `../engine/engine.md`.
 Later commits of the branch changed only `.md` files.
+
+**Commit `8767e408`, 2026-12-28, on madhouse-debian:** `engine/`, the engine and its
+ECM, in its first form. Every check of `run_checks.py` ran, 22 of 22, and each exits
+0. The run files are in `runs/shared_models_8767e408/`, beside the first.
 
 **Commit `4e554064`, 2026-12-28, on madhouse-debian:** every capture that the
 pack, the loads, the charger and the charge permission were fitted on has a pin

@@ -169,4 +169,66 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 
 ## Checks against real data
 
-The results are at commit `COMMIT`.
+`../fidelity/engine_check.py`, at commit `4836ebaf`, 2026-12-28: every check passes,
+and its can-fail caught 17 of 17. The run file is `engine.txt` in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_4836ebaf/`.
+
+The limits are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136), but
+for E8, whose limit is a proposal. They are in reverse-it's
+`projects/vtrux/notes/engine-monitor-scoping.md`, step 3. Torques are means over
+0.2 s. "Fit half" is the half the model was fitted on.
+
+| Check | Limit | Check half | Fit half |
+|---|---|---|---|
+| **E2** torque, fuel on, steady reading of 7 counts or more | 90 % within 25 Nm | 97.4 % of 46649 | 93.8 % |
+| E2, on half of the cylinders | the same | 97.9 % of 1704 | |
+| **E3** torque, reading 0 to 6 counts, fuel on | 90 % within 10 Nm | 95.0 % of 64046 | 94.2 % |
+| **E4** torque, backdriven, fuel off | 90 % within 6 Nm | 100 % of 421 | 100 % |
+| E4, on half of the cylinders | the same | 100 % of 94 | |
+| **E5** speed after 0.5 s, backdriven, fuel on | 90 % within 250 rpm | 98.5 % of 65 | 98.5 % |
+| **E5** speed after 0.5 s, backdriven, fuel off | 90 % within 100 rpm | 100 % of 161 | 100 % |
+
+- **E1, the inertia:** 0.259 kg m2 (95 %: 0.246 to 0.265) from 679 windows of the
+  smog pass with the fuel off, on all cylinders. The model has 0.26.
+- **E3 is a weak check in one way.** At a steady idle, any governor makes what the
+  generator takes. Only the changes tell one from another. The model's idle speed
+  is within 100 rpm of the truck's in 76 % of the windows, because the truck's
+  target changes during a stretch and the model's does not.
+- **E3 on half of the cylinders alone is 84.3 %** of 7932 windows, under the 90 %. The
+  limit is for the idle as a whole. See "Known gaps": the truck's torque swings.
+- **E6, the range from fueled to cut off,** backdriven at reading 0: it must hold 99 %
+  of the measured torque, in each speed band and in each mode of the cylinders. It
+  holds all 1316 windows, with `ecm_shift_nm` from +24 to -3 Nm. Those two are the
+  furthest windows of the fit half, +23.1 and -2.2 Nm, rounded outward. The check half
+  goes to +18.4 and -2.4.
+
+  | Windows, each band 100 % inside | 1300 to 1700 rpm | to 2100 | to 2500 | to 2700 | to 3000 | to 5000 |
+  |---|---|---|---|---|---|---|
+  | all cylinders | 315 | 476 | 173 | 29 | 8 | 19 |
+  | half of them | 30 | 49 | 182 | 35 | 0 | 0 |
+
+- **E7, the switch between E6's two ends:**
+
+  | Largest change of torque in 0.1 / 0.2 / 0.3 s | Truck, median | Truck, 90 % | Model |
+  |---|---|---|---|
+  | the fuel goes off, 39 times | 19 / 22 / 25 Nm | 22 / 28 / 34 Nm | 49 / 51 / 51 Nm |
+  | the fuel comes back, 8 times | 51 / 53 / 54 Nm | 55 / 58 / 58 Nm | 62 / 65 / 65 Nm |
+
+  With a step of `fueling` alone, and no shift, the model gives 22 / 24 / 24 Nm and
+  36 / 38 / 38 Nm. That is less than the truck's as the fuel comes back.
+- **E8, the runaway:** from 1800 rpm, on the logged torque and cut-off bit, the model
+  reaches 5017 rpm and the truck 4946. Both pass 4000 rpm after 2.7 s. On the way the
+  model is up to 262 rpm behind. **Proposed limit:** the highest speed at most 150 rpm
+  under the truck's and 300 over, and 4000 rpm within 0.3 s. A floor that brakes with
+  5 Nm more fails it. **It is not independent:** this push made the floor above
+  3100 rpm.
+- **The other seven pushes over 2600 rpm,** with the shift at 0, are no part of the
+  verdict. The model's largest error was between -470 and +918 rpm. Four of them ended
+  127 to 425 rpm under the truck, which is the unsafe side for a torque cap. So a cap
+  must not be taken from the model at a shift of 0.
+- **Not checked:** starts, stalls, and how the torque follows a change of the
+  throttle. Their figures come from average traces of the same logs. A start of the
+  model has the truck's median speed within about 120 rpm from 0.6 s on.
+
+The tests of the model, `../fidelity/test_engine.py`: 15 pass, and the can-fail
+caught 23 of 23 (`engine-tests-can-fail.txt`, the same run).
