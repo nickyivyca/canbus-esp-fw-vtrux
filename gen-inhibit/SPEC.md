@@ -76,7 +76,7 @@ The firmware must:
    shows it.
 
    A WiCAN Pro image may contain the engine monitor module, which has a spec
-   of its own and may command other torque values under it (*added
+   of its own (`gen-inhibit/engine-monitor/SPEC.md`) and may command other torque values under it (*added
    2026-12-29, user, Q167*). Then:
    - the inhibit itself still commands only zero;
    - the module's torque goes out only through the shared `0x051` intercept,
