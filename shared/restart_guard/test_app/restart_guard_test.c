@@ -254,7 +254,8 @@ static void crash_task(void *arg)
 {
     const bool use_abort = (arg != NULL);
     vTaskDelay(pdMS_TO_TICKS(CRASH_MS));
-    ESP_LOGW(TAG, "test-only crash now (%s)", use_abort ? "abort" : "illegal");
+    ESP_LOGW(TAG, "test-only crash now (%s), core %d",
+             use_abort ? "abort" : "illegal", (int)xPortGetCoreID());
     if (use_abort)
     {
         abort();
@@ -274,10 +275,49 @@ static void crash_task(void *arg)
     vTaskDelete(NULL);
 }
 
+/*
+ * WHICH CORE THE PANIC STARTS ON. On two cores the guard's stop first stalls
+ * the other core (twai_port T12), so a panic on one core is not the same case
+ * as on the other. So the crash task is always pinned, and the answer names its
+ * core. Without core= in the request it is the core that the scheduler gives a
+ * task with no affinity, as it was before: landing_task() finds it. The crash
+ * task itself could not say: with no affinity it can come back from its delay
+ * on the other core.
+ */
+#define LANDING_MS 100
+static volatile int s_landing;
+
+static void landing_task(void *arg)
+{
+    (void)arg;
+    s_landing = (int)xPortGetCoreID();
+    vTaskDelete(NULL);
+}
+
+/* 0 or 1, or -1: no memory for the task, or it did not run in LANDING_MS. */
+static int landing_core(void)
+{
+    if (portNUM_PROCESSORS == 1)
+    {
+        return 0;
+    }
+    s_landing = -1;
+    if (xTaskCreate(landing_task, "gi_landing", 2048, NULL, 5, NULL) != pdPASS)
+    {
+        return -1;
+    }
+    for (int ms = 0; ms < LANDING_MS && s_landing < 0; ms++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(1));
+    }
+    return s_landing;
+}
+
 static esp_err_t post_handler(httpd_req_t *req)
 {
     char query[64];
     char val[16];
+    int core;
 
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
         httpd_query_key_value(query, "crash", val, sizeof(val)) != ESP_OK)
@@ -293,21 +333,45 @@ static esp_err_t post_handler(httpd_req_t *req)
                             "crash must be illegal or abort");
         return ESP_FAIL;
     }
+    const esp_err_t given = httpd_query_key_value(query, "core", val, sizeof(val));
+    if (given == ESP_ERR_NOT_FOUND)
+    {
+        core = landing_core();
+    }
+    else if (given == ESP_OK && strcmp(val, "0") == 0)
+    {
+        core = 0;
+    }
+    else if (given == ESP_OK && strcmp(val, "1") == 0 && portNUM_PROCESSORS > 1)
+    {
+        core = 1;
+    }
+    else
+    {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST,
+                            portNUM_PROCESSORS > 1
+                                ? "core must be 0 or 1"
+                                : "core must be 0: this image has one core");
+        return ESP_FAIL;
+    }
     /*
-     * Answer first, then crash from a task of its own: the rig gets its 200 and
-     * the time it asked, and the fault happens in an ordinary task while the
-     * device carries on as it was -- live, if it was armed.
+     * Answer first, then crash from a task of its own: the bench run gets its
+     * 200 and the time it asked, and the fault happens in an ordinary task
+     * while the device carries on as it was -- live, if it was armed.
      */
-    if (xTaskCreate(crash_task, "gi_crash", 2048,
-                    use_abort ? (void *)1 : NULL, 5, NULL) != pdPASS)
+    if (core < 0
+        || xTaskCreatePinnedToCore(crash_task, "gi_crash", 2048,
+                                   use_abort ? (void *)1 : NULL, 5, NULL,
+                                   core) != pdPASS)
     {
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR,
                             "could not start the crash task");
         return ESP_FAIL;
     }
     char out[64];
-    const int n = snprintf(out, sizeof(out), "{\"crash\":\"%s\",\"in_ms\":%d}\n",
-                           use_abort ? "abort" : "illegal", CRASH_MS);
+    const int n = snprintf(out, sizeof(out),
+                           "{\"crash\":\"%s\",\"in_ms\":%d,\"core\":%d}\n",
+                           use_abort ? "abort" : "illegal", CRASH_MS, core);
     httpd_resp_set_type(req, "application/json");
     return httpd_resp_send(req, out, n);
 }
