@@ -102,11 +102,13 @@ def snap(p):
                                   "skips_withdrawn", "skips_late")}
 
 
-class Witness(PW.ThreadWitness):
-    """The Kvaser's frames and error frames, read in a thread beside the Player (whose pacer sleeps
-    to 2 ms before each frame, then spins: at the slice's rate it did not starve a thread witness,
-    test_busywait_witnesses). A loop that dies is recorded and the arm VOID (proc_witness.ThreadWitness,
-    gen-inhibit reviewer 2026-11-19)."""
+class Witness(PW.ProcThread):
+    """The Kvaser's frames and error frames, read in a forked child process, out of the Player's
+    process (gen-inhibit reviewer, 2026-12-28). With 0x5A0 in the slice, an arm's three events and
+    their ~2 ms of filler, both fixed by spec 12.4, put more frames on the bus in 1 s than
+    test_busywait_witnesses' rate guard allows a thread witness. Until then it was a
+    proc_witness.ThreadWitness. A loop that dies, or a child that does not answer a sync, is recorded
+    and the arm VOID (proc_witness.void_reason)."""
     LISTS = ("frames", "errors", "frame_rx", "error_rx")
     VALUES = ("seq",)
 
@@ -139,7 +141,7 @@ class Witness(PW.ThreadWitness):
         self.read_guarded(self.take, self.stop_flag, read_s=0.05, drain=True)
 
     def mark(self):
-        """(frames, error frames) read so far, synced first (a no-op for the thread)."""
+        """(frames, error frames) read so far, synced first: every frame the child had read when asked."""
         self.sync()
         with self.lock:
             return len(self.frames), len(self.errors)

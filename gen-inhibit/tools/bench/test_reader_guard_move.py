@@ -20,6 +20,8 @@ For each tool and stream: every list and value the tool keeps, its load count (a
 its witness verdict (proc_witness.void_line; e4's arm rule on info), and a judge of the tool's own
 over the rows (interlock and x2_jam recorded(), skip_method clocked(), trip6 the PCAN clock fit,
 wrong_bitrate judged_errors(), restart clumps(), e4 bus_errors()) must be equal, old and new.
+skip_method's witness reads in a forked child since 2026-12-28 and in a thread before, so its verdict
+is compared with "the witness thread" of the old one read as "the witness child" (IN_A_CHILD_NOW).
 Two more checks on the new code alone: the reader's record says on_state "row", notes the first
 missed-frames reason ("bus-off") and keeps reading; and on the sysexit stream canbench's record
 caught the SystemExit itself (catch=BaseException).
@@ -220,6 +222,9 @@ THREAD_TOOLS = {
 }
 
 
+IN_A_CHILD_NOW = ("skip_method_bench",)     # read in a thread at OLD, in a forked child since 2026-12-28
+
+
 def run_thread_tool(mod_name, M, pw, stream_name):
     cls, make, stop, attrs, judge, fake_time = THREAD_TOOLS[mod_name]
     real_time = M.time
@@ -289,6 +294,9 @@ def thread_test(mod_name):
         for s in STREAMS:
             a, _ = run_thread_tool(mod_name, old(mod_name), old("proc_witness"), s)
             b, w = run_thread_tool(mod_name, new(mod_name), PW, s)
+            if mod_name in IN_A_CHILD_NOW:
+                check(isinstance(w.proc_info["pid"], int), "%s: the new witness did not read in a child" % mod_name)
+                a["verdict"] = tuple(v and v.replace("the witness thread ", "the witness child ") for v in a["verdict"])
             same("%s %s" % (mod_name, s), a, b)
             check(a["verdict"][0] is None if s == "frames" else a["verdict"][0] is not None,
                   "%s %s: the old witness's verdict %r is not the stream's" % (mod_name, s, a["verdict"]))

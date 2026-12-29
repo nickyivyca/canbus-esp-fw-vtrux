@@ -9,24 +9,31 @@ of its replay kept); proc_witness.ProcWitness took e4's witness out. Of the othe
 was measured with its own witness class, under its own pacer, at its own rate:
 
   B12  restart_error_frames.kvaser_witness  its loop's `while perf() < due: pass`           2355 frames/s
-  B4   skip_method_bench.Witness       skip_method_bench.Player (sleep to 2 ms, then spin)   454 frames/s
-  B1   slcan_refusal_probe.Witness     skip_method_bench.Player                             454 frames/s
-  B9   wrong_bitrate_errors.PcanWitness  skip_method_bench.Player                           454 frames/s
-  B10  trip6_rearm_check.Witness       skip_method_bench.Player                             454 frames/s
-  B20  interlock_bench.Witness         interlock_bench.play (sleep to 2 ms, then spin)      454 frames/s
-  B5-B8  x2_jam_cases.Witness          lowid_flood_skip_bench.play (the same)               454 frames/s
+  B4   skip_method_bench.Witness       skip_method_bench.Player (sleep to 2 ms, then spin)   the slice and its events
+  B1   slcan_refusal_probe.Witness     skip_method_bench.Player                             the slice
+  B9   wrong_bitrate_errors.PcanWitness  skip_method_bench.Player                           the slice
+  B10  trip6_rearm_check.Witness       skip_method_bench.Player                             the slice
+  B20  interlock_bench.Witness         interlock_bench.play (sleep to 2 ms, then spin)      the slice
+  B5-B8  x2_jam_cases.Witness          lowid_flood_skip_bench.play (the same)               the slice
 
 Only B12's continuous spin starved a thread witness; the six sleep-to-2-ms pacers did not (the thread
 read every frame, also with the kernel's default receive buffer and at feeds of 1000 and 2400 frames/s).
 The ruling: B12's witness reads in a forked child (proc_witness.ProcThread), the six keep theirs in a
 thread (proc_witness.ThreadWitness), and a witness whose loop dies, child or thread, VOIDs.
 
-The rates: the interlock slice the Player, play() and the slice cases replay, 5445 frames in 12 s (the
-stimulus cache, lowid_flood_stimulus.json: 0x051, 0x054, 0x639, 0x471 every 10 ms, 0x440 and 0x411 every
-50 ms, 0x592 every 100 ms, 0x617 every 250 ms), here built with the same ids and periods; B12's, the e4
+B4 SINCE 2026-12-28 (the gen-inhibit reviewer): its witness reads in a forked child too, and five keep
+theirs in a thread. 0x5A0 joined the slice on 2026-12-15 (spec 6.6), and with it B4's highest rate is
+506 frames/s, over the rate guard's bound of 500. The bound stays, and B4's frames are spec 12.4's: about
+2 ms of filler after each event, and three events within 1 s.
+
+The rates: the interlock slice the Player, play() and the slice cases replay, 5565 frames in 12 s (the
+stimulus cache, lowid_flood_skip_bench.CACHE: 0x051, 0x054, 0x639, 0x471 every 10 ms, 0x440 and 0x411 every
+50 ms, 0x592 and 0x5A0 every 100 ms, 0x617 every 250 ms), here built with the same ids and periods, 464
+frames/s (454 until 2026-12-28, without 0x5A0; the figures measured in November are at 454); B12's, the e4
 window it replays, 70637 frames in 30 s (e4_device_calibration.load_window). B20's host scenarios run at
 109-125 frames/s, and its capture replay rekey-long at 412 frames/s over 224 s (469 in its busiest 1 s),
-under the slice's rate (corrected 2026-11-19: this said 97-114, which left rekey-long out).
+under the slice's rate (corrected 2026-11-19: this said 97-114, which left rekey-long out). Those are the
+November figures; with 0x5A0, rekey-long's busiest 1 s has 480 (2026-12-28).
 
 The bus is a datagram socketpair: a feeder process (the wire) sends RATE frames per s for SECONDS s,
 non-blocking, so a frame the reader does not take in time is lost as a CAN raw socket loses it; the
@@ -36,23 +43,31 @@ witness reads the other end through a bus object with recv(timeout).
                     exit code 0 and no error.
   B12 can-fail      the same loop in a thread of this process (proc_witness.thread_twin) does NOT read
                     every frame. If it ever does, the case no longer tells them apart and FAILs.
-  six regression    each of the six tools' thread witness reads every frame under its own pacer at its
+  B4 every frame    skip_method_bench.Witness, in its child, reads every frame under its own pacer at its
+                    own highest rate (the slice and its events), and under B12's spin at B12's rate; the
+                    child ends with exit code 0 and no error, its load count and reader record kept.
+  B4 can-fail       the same witness in a thread under that spin misses frames.
+  B4 sync           mark(), clocked() and raw_pairs() each ask the child first: with no batch due they
+                    still give every frame it had read.
+  five regression   each of the five tools' thread witness reads every frame under its own pacer at its
                     own rate. What it guards (measured 2026-11-19): a thread under a continuous spin read
                     about 1000 frames/s (B12's can-fail: 4068 of 9420 in 4 s), and with each of the three
                     pacers turned into a continuous spin at 454 frames/s the thread still read every frame;
                     so it fails when a rate rises past what a thread keeps up with, not on a change of
                     pacer at the slice's rate.
-  rate guard        (the reviewer's ruling 1 to 860e32c9, 2026-11-19) each of the six tools' highest
-                    frame rate in any 1 s, from its own tables, is under 500/s, half the ~1000/s a thread
-                    kept under a continuous spin: the slice as lowid_flood_skip_bench.build_stimulus
-                    gives it, looped as the pacers loop it (463/s); B4 adds its arms' events
-                    (skip_method_bench.ARMS, FILLER_FRAMES); B20 every interlock_bench.CASES stimulus as
-                    interlock_bench.build writes it (into scratch/). A source scan holds each tool to
-                    sending the slice as it is, with no other event or flood. The witnesses also read
-                    what is not in these tables: the boards' own frames, and on B9, B10 and B5-B8 the
-                    error frames of a burst or jam.
+  rate guard        (the reviewer's ruling 1 to 860e32c9, 2026-11-19) for each tool whose witness reads in
+                    a thread, its highest frame rate in any 1 s, from its own tables, is under 500/s, half
+                    the ~1000/s a thread kept under a continuous spin: the slice as
+                    lowid_flood_skip_bench.build_stimulus gives it, looped as the pacers loop it (473/s);
+                    B20 every interlock_bench.CASES stimulus as interlock_bench.build writes it (into
+                    scratch/). B4 is not in it, because its witness reads in a child (see "B4 SINCE
+                    2026-12-28"); a check holds the guard to exactly the tools with a thread witness, so
+                    B4 back in a thread FAILs. B4's filler must be about 2 ms on the wire (spec 12.4). A
+                    source scan holds each tool, B4 too, to sending the slice as it is, with no other
+                    event or flood. The witnesses also read what is not in these tables: the boards' own
+                    frames, and on B9, B10 and B5-B8 the error frames of a burst or jam.
   load guard        (the reviewer's answer (b) to 1bcd2aa9, 2026-11-19) what the tables cannot hold, at run
-                    time: each of the six witness loops reads through proc_witness's ThreadWitness.recv,
+                    time: each of the five thread witness loops reads through proc_witness's ThreadWitness.recv,
                     which counts every frame read (data frames, ids the witness keeps no record of, error
                     frames) and the most in any LOAD_WINDOW_S (1 s); over LOAD_LIMIT (1200) every judgement
                     after it is VOID "witness load" (proc_witness.load_reason, through void_reason). Checked,
@@ -60,13 +75,13 @@ witness reads the other end through a bus object with recv(timeout).
                     1/1200 s apart, 1200 in any 1 s, not; 1200 in 0.5 s not); each tool's own witness
                     counting all 1300 frames of a fast bus (100 of them error frames) and VOID, 1100 not; a
                     scan that each run() reads only through self.recv; and each tool's VOID path on that
-                    load: void_line (the suite's B9 and B10 judges), B4's run_arm and both judges, B1's
-                    command_result, x2_jam_cases' clocked() and run_guarded (the suite's jam judge), B20's
-                    run_case. The six regression cases above also print each witness's peak, and FAIL on a
-                    load VOID.
+                    load: void_line (the suite's B9 and B10 judges), B1's command_result, x2_jam_cases'
+                    clocked() and run_guarded (the suite's jam judge), B20's run_case. The five regression
+                    cases above also print each witness's peak, and FAIL on a load VOID. B4's child reads
+                    the same 1300 frames, keeps their count for the record, and is not VOID.
   feed              (the reviewer's answer (1) to f29f2626, 2026-11-19: the limit's basis) one case per
                     pacer, skip_method_bench.Player, interlock_bench.play and lowid_flood_skip_bench.play:
-                    each tool's witness under it, the pacer at its own rate (the slice, 454/s), with the
+                    each thread witness under it, the pacer at its own rate (the slice, 464/s), with the
                     wire fed at 2400 frames/s, reads every frame, and the load guard VOIDs it; LOAD_LIMIT
                     must be half the lowest feed so shown (2400/s for all three, 2026-11-19: peaks 2415-2463
                     in any 1 s). Its can-fail: each pacer turned into a continuous spin (a mutant each),
@@ -81,8 +96,9 @@ clocked() raises and run_guarded VOIDs the run, which the suite's jam judge read
 with a dying witness in test_wrong_bitrate_sequence.py.
 
 --mutants applies each edit in MUTANTS to a copy of its module in the worktree's scratch/ (loaded in that
-module's place) and requires a FAIL line on each. Runs in build.slice (AGENTS.md); about 1 min, the
-mutants about 10 min.
+module's place) and requires a FAIL line on each. Runs in bench.slice (AGENTS.md, "Wall-clock tests"): its
+feeder and pacers go by the wall clock, and in build.slice on a full box the feeds lose frames (2026-12-28).
+About 2 min, the mutants about 10 min.
 """
 import importlib.util
 import os
@@ -111,10 +127,10 @@ if os.environ.get("BUSYWAIT_MUTANT"):
 import proc_witness as PW  # noqa: E402
 
 SECONDS = 4.0
-SLICE_RATE = 454.0
+SLICE_RATE = 464.0
 E4_RATE = 2355.0
 SLICE_IDS = [(0x051, 0.010), (0x054, 0.010), (0x639, 0.010), (0x471, 0.010), (0x440, 0.050),
-             (0x411, 0.050), (0x592, 0.100), (0x617, 0.250)]
+             (0x411, 0.050), (0x592, 0.100), (0x5A0, 0.100), (0x617, 0.250)]
 
 fails, oks = [], 0
 
@@ -131,7 +147,7 @@ def check(name, ok, detail=""):
 
 
 def slice_stim(seconds=12.0):
-    """The interlock slice's ids and periods: [(t, id, data)], 454 frames/s."""
+    """The interlock slice's ids and periods: [(t, id, data)], SLICE_RATE frames/s."""
     out = []
     for ident, period in SLICE_IDS:
         n = int(round(seconds / period))
@@ -315,9 +331,9 @@ B20_W = make_class("interlock_bench", "Witness", lambda w: len(w.frames) + len(w
 X2J_W = make_class("x2_jam_cases", "Witness", lambda w: len(w.frames) + len(w.errs) + w.not_bus_errors,
                    ctor="none", stop="stop_flag")
 
-# (case, what, make, ids, rate, pacer); the six keep their thread witness (ruling (i))
+# (case, what, make, ids, rate, pacer); the five keep their thread witness (ruling (i); B4's reads in a
+# child since 2026-12-28)
 THREAD_CASES = [
-    ("B4", "skip_method_bench.Witness", B4_W, KEEP_B4, SLICE_RATE, pace_player),
     ("B1", "slcan_refusal_probe.Witness", B1_W, ANY_IDS, SLICE_RATE, pace_player),
     ("B9", "wrong_bitrate_errors.PcanWitness", B9_W, ANY_IDS, SLICE_RATE, pace_player),
     ("B10", "trip6_rearm_check.Witness", B10_W, ANY_IDS, SLICE_RATE, pace_player),
@@ -354,6 +370,60 @@ def run(make, ids, rate, pace, twin=False):
     return took, n, w
 
 
+def b4_wire_cases():
+    """B4's witness in its child (gen-inhibit reviewer, 2026-12-28), and the same witness in a thread."""
+    import lowid_flood_skip_bench as LF
+    import skip_method_bench as S
+    rate = peak_rate(looped(LF.build_stimulus())) + b4_event_peak(S)[0]
+    for what, r, pace in (("its own pacer at its own highest rate", rate, pace_player),
+                          ("a continuous spin at B12's rate", E4_RATE, pace_spin)):
+        took, n, w = run(B4_W, KEEP_B4, r, pace)
+        got, info = w.count(), w.proc_info
+        check("B4 every frame: skip_method_bench.Witness in its child read every frame on the wire, under %s, %d/s"
+              % (what, r), took == n and got == n and w.seq == n,
+              "read %d, seq %s, the socket took %d, of %d sent" % (got, w.seq, took, n))
+        check("B4 every frame: the witness reads in a child process, which ended with exit code 0, no error, and "
+              "no VOID (%d/s)" % r,
+              isinstance(info["pid"], int) and not w.is_alive() and info["exitcode"] == 0 and info["error"] is None
+              and PW.void_line(w) == (None, None), info)
+        check("B4 record: the child's load count and reader record are kept at its end (%d/s)" % r,
+              (info.get("load") or {}).get("reads") == n and (info.get("reader") or {}).get("rows") == n
+              and info["reader"]["error"] is None, info)
+    took_t, n_t, wt = run(B4_W, KEEP_B4, E4_RATE, pace_spin, twin=True)
+    got_t = wt.count()
+    check("B4 can-fail: the same witness in a thread of the pacer's process misses frames under that spin",
+          got_t < n_t, "the thread read %d of %d: this case no longer tells them apart" % (got_t, n_t))
+    print("     B4 under the spin: thread %d of %d (%.1f %%); child %d of %d" % (got_t, n_t, 100.0 * got_t / n_t, got, n))
+
+
+def b4_sync_cases():
+    """run_arm marks and slices B4's lists while the child reads on, so each reader asks the child first."""
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+
+    def wire(n):
+        for k in range(n):
+            b.send(struct.pack("<II", k, 0) + b"\0" * 8)
+        time.sleep(0.4)
+    w = B4_W(SockBus(a, KEEP_B4))
+    w.batch_s = 30.0            # no batch on its own within the test: only sync() brings frames
+    w.start()
+    wire(20)
+    before, mark = len(w.frames), w.mark()
+    check("B4 mark(): the frames come only when asked, then all the child had read", (before, mark) == (0, (20, 0)),
+          (before, mark))
+    wire(30)
+    fr = w.clocked(20, 0)[0]
+    check("B4 clocked(): every frame the child had read since the mark, in order",
+          [f[0] for f in fr] == list(range(20, 50)), [f[0] for f in fr])
+    wire(10)
+    n = len(w.raw_pairs(50))
+    check("B4 raw_pairs(): every frame the child had read since the mark", n == 10, n)
+    w.stop_ev.set()
+    w.join(5.0)
+    a.close()
+    b.close()
+
+
 def wire_cases(only):
     if not only or "B12" in only:
         took, n, w = run(make_b12, ANY_IDS, E4_RATE, pace_spin)
@@ -369,6 +439,9 @@ def wire_cases(only):
         check("B12 can-fail: the same loop in a thread of the pacer's process misses frames on the wire",
               got_t < n_t, "the thread read %d of %d: this case no longer tells them apart" % (got_t, n_t))
         print("     B12: thread %d of %d (%.1f %%); child %d of %d" % (got_t, n_t, 100.0 * got_t / n_t, got, n))
+    if not only or "B4" in only:
+        b4_wire_cases()
+        b4_sync_cases()
     for cid, what, make, ids, rate, pace in THREAD_CASES:
         if only and cid not in only:
             continue
@@ -384,8 +457,8 @@ def wire_cases(only):
 
 
 # ---------------------------------------------------------------------- the load limit's basis
-# (gen-inhibit reviewer's answer (1) to f29f2626, 2026-11-19): each tool's witness under its own pacer,
-# the pacer at its own rate (the slice, 454 frames/s), with the wire fed at FEED_RATE, must read every
+# (gen-inhibit reviewer's answer (1) to f29f2626, 2026-11-19): each thread witness under its own pacer,
+# the pacer at its own rate (the slice, SLICE_RATE), with the wire fed at FEED_RATE, must read every
 # frame; proc_witness.LOAD_LIMIT is half the lowest feed so shown. One case per pacer, each with every
 # tool's witness that runs under it.
 
@@ -422,9 +495,11 @@ def feed_cases():
 
 
 # ---------------------------------------------------------------------- the rate guard
-# (gen-inhibit reviewer's answer to 860e32c9, ruling 1, 2026-11-19): the six regression cases above fail
-# on a rate a thread cannot keep up with, not on a change of pacer, so each of the six tools' highest
-# frame rate, from its own stimulus and pacer tables, must stay under half the thread's capacity.
+# (gen-inhibit reviewer's answer to 860e32c9, ruling 1, 2026-11-19): the five regression cases above fail
+# on a rate a thread cannot keep up with, not on a change of pacer, so the highest frame rate of each
+# tool that reads in a thread, from its own stimulus and pacer tables, must stay under half the thread's
+# capacity. B4 is not in it: its events, which spec 12.4 fixes, take it over the bound, so its witness
+# reads in a child (the reviewer, 2026-12-28), where no pacer shares its process.
 
 THREAD_CAPACITY = 1000.0     # frames/s a thread kept under a continuous spin (B12's can-fail, 2026-11-19: 4068 of 9420 in 4 s)
 RATE_LIMIT = THREAD_CAPACITY / 2
@@ -501,9 +576,14 @@ def rate_cases():
         check("rate guard %s: scan: %s sends the slice through its pacer as it is (%s), with no other event "
               "or flood" % (cid, os.path.basename(mod.__file__), "; ".join(lines)),
               all(v == 1 for v in got.values()) and req == requests and flood == [], (got, req, flood))
+    filler_ms = S.FILLER_FRAMES * LF.AIR_US / 1000.0
+    check("B4 filler: %d frames are %.2f ms on the wire, about the 2 ms of spec 12.4's bench method"
+          % (S.FILLER_FRAMES, filler_ms), abs(filler_ms - 2.0) <= 0.1, filler_ms)
     ev, arm = b4_event_peak(S)
-    rates = [("B4", sl + ev, "%s, %.0f/s; plus arm %s's events, %.0f/s (skip_method_bench.ARMS, FILLER_FRAMES %d, "
-                             "the marker and N+1)" % (src, sl, arm, ev, S.FILLER_FRAMES))]
+    print("     B4 is not in the rate guard, its witness reads in a child: %.0f frames/s in any %g s (%s, %.0f/s; "
+          "plus arm %s's events, %.0f/s: skip_method_bench.ARMS, FILLER_FRAMES %d, the marker and N+1)"
+          % (sl + ev, RATE_WINDOW_S, src, sl, arm, ev, S.FILLER_FRAMES))
+    rates = []
     for cid in ("B1", "B9", "B10"):
         rates.append((cid, sl, "%s by skip_method_bench.Player" % src))
     rates.append(("B5-B8", sl, "%s by lowid_flood_skip_bench.play, no flood" % src))
@@ -522,6 +602,10 @@ def rate_cases():
     r20, case20 = max(per_case)
     rates.append(("B20", r20, "case %s, the highest of interlock_bench.CASES' %d stimuli (interlock_bench.build)"
                   % (case20, len(per_case))))
+    in_thread = sorted(cid for cid, module, cls in WITNESS_CLASSES
+                       if getattr(getattr(__import__(module), cls), "_thread_mode", False))
+    check("rate guard: it covers exactly the tools whose witness reads in a thread (%s)" % ", ".join(in_thread),
+          in_thread == sorted(cid for cid, _r, _w in rates), (in_thread, [cid for cid, _r, _w in rates]))
     for cid, rate, why in rates:
         check("rate guard %s: highest %.0f frames/s in any %g s, under %.0f/s (half the ~%.0f/s a thread kept "
               "under a continuous spin); from %s" % (cid, rate, RATE_WINDOW_S, RATE_LIMIT, THREAD_CAPACITY, why),
@@ -531,10 +615,13 @@ def rate_cases():
 # ---------------------------------------------------------------------- the VOID paths
 
 def dead(make_witness):
-    """A witness started on a bus that raises, its loop given time to die."""
+    """A witness started on a bus that raises, its loop given time to die: until it is named dead, 5 s
+    at most (a fixed 0.6 s until 2026-12-28, too short on a busy box for the first load of canbench)."""
     w = make_witness(RaisingBus())
     w.start()
-    time.sleep(0.6)
+    t_end = time.time() + 5.0
+    while time.time() < t_end and PW.void_reason(w) is None:
+        time.sleep(0.02)
     return w
 
 
@@ -546,7 +633,7 @@ def void_cases():
     import witness_clock as WC
 
     # void_reason / void_line, for a thread and a child
-    for name, mk, kind in (("B4 (thread)", B4_W, "thread"), ("B10 (thread)", B10_W, "thread"),
+    for name, mk, kind in (("B4 (child)", B4_W, "child"), ("B10 (thread)", B10_W, "thread"),
                            ("B12 (child)", make_b12, "child")):
         w = dead(mk)
         why = PW.void_reason(w)
@@ -592,7 +679,7 @@ def void_cases():
     for name, fn in (("judge_arm", S.judge_arm), ("judge_arm_v2", S.judge_arm_v2)):
         v = fn(dict(arm, went_live=True))["verdict"]
         check("B4 %s: such an arm is VOID, naming the dead witness" % name,
-              v.startswith("VOID: the witness thread failed"), v)
+              v.startswith("VOID: the witness child failed"), v)
 
     # B4's raw pairs (the reviewer's ruling 2 to 860e32c9, 2026-11-19): every data frame since the arm's
     # mark as [raw stamp, receipt], kept in the arm's record so the clock fit can be checked afterwards
@@ -816,11 +903,11 @@ class ListBus(object):
         pass
 
 
-LOAD_CASES = [("B4", B4_W, KEEP_B4), ("B1", B1_W, ANY_IDS), ("B9", B9_W, ANY_IDS), ("B10", B10_W, ANY_IDS),
+LOAD_CASES = [("B1", B1_W, ANY_IDS), ("B9", B9_W, ANY_IDS), ("B10", B10_W, ANY_IDS),
               ("B20", B20_W, ANY_IDS), ("B5-B8", X2J_W, KEEP_X2J)]
-LOAD_CLASSES = [("B4", "skip_method_bench", "Witness"), ("B1", "slcan_refusal_probe", "Witness"),
-                ("B9", "wrong_bitrate_errors", "PcanWitness"), ("B10", "trip6_rearm_check", "Witness"),
-                ("B20", "interlock_bench", "Witness"), ("B5-B8", "x2_jam_cases", "Witness")]
+WITNESS_CLASSES = [("B4", "skip_method_bench", "Witness"), ("B1", "slcan_refusal_probe", "Witness"),
+                   ("B9", "wrong_bitrate_errors", "PcanWitness"), ("B10", "trip6_rearm_check", "Witness"),
+                   ("B20", "interlock_bench", "Witness"), ("B5-B8", "x2_jam_cases", "Witness")]
 
 
 def loaded(make, ids, n, n_err):
@@ -835,7 +922,6 @@ def loaded(make, ids, n, n_err):
 
 def load_cases():
     import inspect
-    import skip_method_bench as S
     import slcan_refusal_probe as P
     import suite_judges as SJ
     import x2_jam_cases as X
@@ -858,7 +944,7 @@ def load_cases():
                                                    else "no load VOID"),
               (why or "").startswith("witness load: ") == over and (why is None) == (not over), why)
 
-    # each of the six: every frame its loop reads counts, error frames and ids it keeps no record of too
+    # each of the five: every frame its loop reads counts, error frames and ids it keeps no record of too
     over = {}
     for cid, make, ids in LOAD_CASES:
         w = loaded(make, ids, L, 100)
@@ -875,7 +961,20 @@ def load_cases():
               cld.get("reads") == L - 100 and PW.void_reason(c) is None, (cld, PW.void_reason(c)))
         c.stop_ev.set()
         c.join(3.0)
-    for cid, module, cls in LOAD_CLASSES:
+    # B4's child: the same load, counted for the record, voids nothing (no pacer shares its process)
+    w = B4_W(ListBus(KEEP_B4 + [0x123], L, 100))
+    w.start()
+    t_end = time.time() + 5.0
+    while time.time() < t_end and w.sync() and w.seq < L + 100:
+        time.sleep(0.02)
+    why = PW.void_reason(w)
+    w.stop_ev.set()
+    w.join(3.0)
+    ld = w.proc_info.get("load") or {}
+    check("B4 load: its child read and counted all %d frames, and is not VOID, running or ended" % (L + 100),
+          w.seq == L + 100 and ld.get("reads") == L + 100 and ld.get("peak", 0) > L and why is None
+          and PW.void_reason(w, running=False) is None, (w.seq, ld, why, w.proc_info["error"]))
+    for cid, module, cls in WITNESS_CLASSES:
         src = inspect.getsource(getattr(__import__(module), cls).run)
         check("%s load scan: %s.%s.run reads through self.read_guarded or self.recv (counted), never its bus's "
               "recv" % (cid, module, cls),
@@ -885,34 +984,6 @@ def load_cases():
     reason, line = PW.void_line(over["B10"])
     check("load void_line: the witness VOID line names the load, which the suite reads",
           (reason or "").startswith("witness load: ") and bool(SJ.WITNESS_VOID_RE.search(line or "")), line)
-    w = over["B4"]
-
-    class LF(object):
-        @staticmethod
-        def dev_post(path, timeout=None):
-            return True
-
-        @staticmethod
-        def page():
-            return {"mode": 3, "inhibit_live": True, "skips_withdrawn": 0, "skips_late": 0}
-
-    class Player(object):
-        done = []
-
-        def request(self, *a):
-            pass
-    saved = (S.LF, S.time)
-    S.LF, S.time = LF, types.SimpleNamespace(sleep=lambda s: None, perf_counter=time.perf_counter)
-    try:
-        arm = {"name": "w3"}
-        S.run_arm("w3", Player(), w, arm)
-    finally:
-        S.LF, S.time = saved
-    check("load B4 run_arm: the arm is marked witness_proc_void, witness load",
-          (arm.get("witness_proc_void") or "").startswith("witness load: "), arm.get("witness_proc_void"))
-    for name, fn in (("judge_arm", S.judge_arm), ("judge_arm_v2", S.judge_arm_v2)):
-        v = fn(dict(arm, went_live=True))["verdict"]
-        check("load B4 %s: VOID witness load" % name, v.startswith("VOID: witness load: "), v)
     why1 = PW.void_reason(over["B1"])
     pre = {"mode": 0, "tx_ok": 1, "refused_slcan": 0, "refused_can_send": 0, "keys": []}
     r = P.command_result("off", "tcp", "O", True, "no reply", pre, dict(pre, refused_slcan=1), [], 0, why1)
@@ -1064,6 +1135,22 @@ MUTANTS = [
     ("skip_method_bench", "void", "B4 raw_pairs from the start, not the mark",
      "            fr, frx = self.frames[mark:], self.frame_rx[mark:]\n        return [[None",
      "            fr, frx = self.frames, self.frame_rx\n        return [[None"),
+    # B4's witness in its child (the reviewer, 2026-12-28)
+    ("skip_method_bench", "B4", "B4's witness back in a thread", "class Witness(PW.ProcThread):", "class Witness(PW.ThreadWitness):"),
+    ("skip_method_bench", "rates", "B4's witness back in a thread, the rate guard not told",
+     "class Witness(PW.ProcThread):", "class Witness(PW.ThreadWitness):"),
+    ("skip_method_bench", "B4", "B4 mark() without its sync",
+     "        self.sync()\n        with self.lock:\n            return len(self.frames)",
+     "        with self.lock:\n            return len(self.frames)"),
+    ("skip_method_bench", "B4", "B4 clocked() without its sync",
+     "        self.sync()\n        with self.lock:\n            fr, frx = self.frames[mark:], self.frame_rx[mark:]\n            er, erx",
+     "        with self.lock:\n            fr, frx = self.frames[mark:], self.frame_rx[mark:]\n            er, erx"),
+    ("skip_method_bench", "B4", "B4 raw_pairs() without its sync",
+     "        self.sync()\n        with self.lock:\n            fr, frx = self.frames[mark:], self.frame_rx[mark:]\n        return",
+     "        with self.lock:\n            fr, frx = self.frames[mark:], self.frame_rx[mark:]\n        return"),
+    ("proc_witness", "B4", "the child's load count and reader record not sent", "CHILD_INFO = (\"load\", \"reader\")\n",
+     "CHILD_INFO = ()\n"),
+    ("skip_method_bench", "rates", "B4's filler 4 frames, not 9", "FILLER_FRAMES = 9\n", "FILLER_FRAMES = 4\n"),
     # the rate guard (ruling 1 to 860e32c9, 2026-11-19)
     ("skip_method_bench", "rates", "B4's filler 30 frames, not 9", "FILLER_FRAMES = 9\n", "FILLER_FRAMES = 30\n"),
     ("slcan_refusal_probe", "rates", "B1's Player given an event",

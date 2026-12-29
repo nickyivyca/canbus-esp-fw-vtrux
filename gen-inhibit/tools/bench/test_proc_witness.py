@@ -35,11 +35,13 @@ leave as it is).
                 the reader's own error is kept before the pipe's.
 
 --mutants applies each edit in MUTANTS to a copy of proc_witness.py in the worktree's scratch/ and
-requires a FAIL line on each. Runs in build.slice (AGENTS.md); about 40 s.
+requires a FAIL line on each. Runs in bench.slice (AGENTS.md, "Wall-clock tests": its feeder and pacer go
+by the wall clock); about 40 s.
 """
 import importlib.util
 import os
 import re
+import signal
 import socket
 import struct
 import subprocess
@@ -439,6 +441,38 @@ def proc_thread_cases():
     a.close()
     b.close()
 
+    # a sync the child does not answer (2026-12-28): the child stopped by a signal, then let go on
+    a, b = socket.socketpair(socket.AF_UNIX, socket.SOCK_DGRAM)
+    bus = SockBus(a)
+    bus.states = []
+    w = W(bus)
+    loaded, PW._RG[:] = list(PW._RG), []
+    w.start()
+    check("ProcThread start: canbench's reader is loaded in the parent, so the child need not load it after the fork",
+          len(PW._RG) == 1, PW._RG)
+    PW._RG[:] = PW._RG or loaded
+    whole =w.sync(timeout=5.0) and PW.void_reason(w) is None
+    time.sleep(0.2)             # the child back in its wait, where an Event's set() would hang on it
+    os.kill(w.proc_info["pid"], signal.SIGSTOP)
+    late, back = [], threading.Event()
+    th = threading.Thread(target=lambda: (late.append(w.sync(timeout=0.3)), back.set()), daemon=True)
+    try:
+        th.start()
+        in_time = back.wait(3.0)
+        why = PW.void_reason(w)
+    finally:
+        os.kill(w.proc_info["pid"], signal.SIGCONT)
+    th.join(5.0)
+    late = late[0] if late else None
+    check("ProcThread sync: it comes back within its timeout when the child is stopped", in_time, late)
+    w.stop.set()
+    w.join(timeout=5.0)
+    check("ProcThread sync: one the child does not answer in time is False, and is the void reason from then on",
+          whole and late is False and why == "the witness child failed: the witness child did not answer a sync in 0.3 s"
+          and PW.void_reason(w, running=False) == why, (whole, late, why, w.proc_info))
+    a.close()
+    b.close()
+
     got = []
 
     def fn():
@@ -504,7 +538,12 @@ MUTANTS = [
      "        if pipe_reason(self.info):\n            self.info[\"error\"] = pipe_reason(self.info)\n"),
     # ProcThread (2026-11-19)
     ("ProcThread: a sync never answered", "            conn.send((\"sync\", req))\n", "            pass\n"),
-    ("ProcThread: VALUES not sent", "            vals = dict((n, getattr(owner, n, None)) for n in owner.VALUES)\n",
+    ("ProcThread: canbench's reader loaded only in the child",
+     "        reader_guard()              # loaded before the fork", "        # loaded before the fork"),
+    ("ProcThread: the child woken by an Event, whose set() waits for it",
+     "        self._wake = _Wake(self._ctx)\n", "        self._wake = self._ctx.Event()\n"),
+    ("ProcThread: a sync not answered in time passes", "        if not answered:\n", "        if False:\n"),
+    ("ProcThread: VALUES not sent","            vals = dict((n, getattr(owner, n, None)) for n in owner.VALUES)\n",
      "            vals = {}\n"),
     ("ProcThread: BUS_LISTS not shipped", "                out[\"bus.\" + n] = getattr(bus, n)\n", "                pass\n"),
     ("ProcThread: stamp_stats from the parent's bus",

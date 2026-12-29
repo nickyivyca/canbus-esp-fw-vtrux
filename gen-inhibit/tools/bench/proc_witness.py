@@ -274,8 +274,8 @@ class ProcWitness(object):
 
 # The witness load (gen-inhibit reviewer's answer (b) to message 1bcd2aa9, 2026-11-19): a thread witness
 # counts every frame its loop reads (self.recv: board frames, error frames, every kind), and the most it
-# read in any LOAD_WINDOW_S; over LOAD_LIMIT its judgements are VOID "witness load". The six tools' tables
-# keep their rate under the limit (test_busywait_witnesses' rate guard); this guards what no table holds:
+# read in any LOAD_WINDOW_S; over LOAD_LIMIT its judgements are VOID "witness load". The thread witnesses'
+# tables keep their rate under the limit (test_busywait_witnesses' rate guard); this guards what no table holds:
 # the boards' own frames, and the error frames of a burst or a jam. The basis (the reviewer's answer (1) to
 # f29f2626, 2026-11-19): each tool's witness under its own pacer at its own rate read every frame with the
 # wire fed at 2400 frames/s, for each of the three pacers (test_busywait_witnesses, part feed), and the
@@ -373,10 +373,36 @@ def _print_death(e):
     traceback.print_exc()
 
 
+# what the child's loop keeps in its own proc_info, sent with its end (2026-12-28): the frames it read
+# (_count_read; a child is not judged on them, load_reason) and canbench's reader record (read_guarded)
+CHILD_INFO = ("load", "reader")
+
+
+class _Wake(object):
+    """What wakes the child's sending loop: set(), and wait(timeout) then clear() in the child. A
+    multiprocessing Event's set() waits until each sleeper has answered, so with a child stopped or
+    killed in its wait, sync() never came back, whatever its timeout (found 2026-12-28). A semaphore's
+    release() waits for nobody."""
+
+    def __init__(self, ctx):
+        self._sem = ctx.Semaphore(0)
+
+    def set(self):
+        self._sem.release()
+
+    def wait(self, timeout):
+        if self._sem.acquire(True, timeout):
+            self._sem.release()
+
+    def clear(self):
+        while self._sem.acquire(False):
+            pass
+
+
 def _thread_child(owner, conn, wake, sync_req, batch_s):
     """In the child: owner's run() (or its target) in a thread; every batch_s, or at once when the
     parent asks (sync) or the run ends, the new items of each shipped list, the shipped values that
-    changed and the bus's stamp_stats() that changed, then ("end", stamp_stats, error)."""
+    changed and the bus's stamp_stats() that changed, then ("end", stamp_stats, error, CHILD_INFO's)."""
     lists = owner._shipped_lists()
     sent = dict((n, 0) for n in lists)
     lock = owner._snapshot_lock()
@@ -431,7 +457,8 @@ def _thread_child(owner, conn, wake, sync_req, batch_s):
             served = req
         if finished:
             break
-    conn.send(("end", stats(), err[0] if err else None))
+    info = getattr(owner, "proc_info", None) or {}
+    conn.send(("end", stats(), err[0] if err else None, dict((k, info[k]) for k in CHILD_INFO if k in info)))
     conn.close()
 
 
@@ -462,8 +489,9 @@ class ProcThread(object):
     far and waits for it, for a reader that marks or slices the frames while the run goes on.
     stop: whatever run() checks must be an event(); join() waits for the child's last batch and
     its end. info records the child's pid, the parent's threads at the fork, the batches, the
-    syncs, the child's exit code and an error its run raised (printed in the child as well, as a
-    thread's death would be)."""
+    syncs, the child's exit code, an error its run raised (printed in the child as well, as a
+    thread's death would be) or a sync it did not answer, and, once it has ended, its load count and
+    reader record (CHILD_INFO)."""
 
     LISTS = ()
     VALUES = ()
@@ -477,7 +505,7 @@ class ProcThread(object):
         self._target = target
         self._fn_lists = dict(lists or {})
         self._ctx = multiprocessing.get_context("fork")
-        self._wake = self._ctx.Event()
+        self._wake = _Wake(self._ctx)
         self._sync_req = self._ctx.Value("i", 0, lock=False)
         self._sync_lock = threading.Lock()
         self._synced = 0
@@ -561,6 +589,7 @@ class ProcThread(object):
     def start(self):
         if self._proc is not None:
             raise RuntimeError("a ProcThread can be started once")
+        reader_guard()              # loaded before the fork, or the child's first read waits for it (2026-12-28)
         parent, child = self._ctx.Pipe(duplex=False)
         for f in (sys.stdout, sys.stderr):      # the child's exit flushes what it inherited
             try:
@@ -619,6 +648,7 @@ class ProcThread(object):
                     if msg[1] is not None:
                         self.child_stats = msg[1]
                     self.child_stats_final = True
+                    self.proc_info.update(msg[3])
                     self.proc_info["error"] = self.proc_info["error"] or msg[2]
                     return
         finally:
@@ -628,7 +658,8 @@ class ProcThread(object):
 
     def sync(self, timeout=2.0):
         """Waits until every item the child had read when asked is in the parent's lists. True when
-        it is (or the child has ended, so all it read is in); False after timeout s. True at once
+        it is (or the child has ended, so all it read is in); False after timeout s, which is then the
+        witness's error (void_reason): what the reader takes next may be short (2026-12-28). True at once
         when nothing was started (or the object was made without __init__, as a test's is)."""
         if getattr(self, "_proc", None) is None:
             return True
@@ -638,7 +669,11 @@ class ProcThread(object):
         self._wake.set()
         self.proc_info["syncs"] += 1
         with self._cond:
-            return self._cond.wait_for(lambda: self._synced >= n, timeout)
+            answered = self._cond.wait_for(lambda: self._synced >= n, timeout)
+        if not answered:
+            self.proc_info["error"] = (self.proc_info["error"]
+                                       or "the witness child did not answer a sync in %g s" % timeout)
+        return answered
 
     def is_alive(self):
         return self._proc is not None and self._proc.is_alive()
@@ -702,11 +737,12 @@ class _InThread(object):
 
 
 class ThreadWitness(_InThread, ProcThread):
-    """A witness loop in a thread of the tool's process, as the six tools whose pacers sleep to 2 ms
+    """A witness loop in a thread of the tool's process, as the five tools whose pacers sleep to 2 ms
     before each frame keep theirs (gen-inhibit reviewer's ruling (i), 2026-11-19: at the slice's
     454 frames/s such a pacer did not starve a thread witness; test_busywait_witnesses keeps that
-    as a regression check). Same interface as ProcThread (event(), sync(), proc_info, LISTS ...),
-    so a tool moves between the two by its base class; a loop that dies VOIDs as a child does."""
+    as a regression check). The sixth, B4's, reads in a child since 2026-12-28 (its rate). Same
+    interface as ProcThread (event(), sync(), proc_info, LISTS ...), so a tool moves between the two by
+    its base class; a loop that dies VOIDs as a child does."""
 
 
 def thread_twin(cls):
