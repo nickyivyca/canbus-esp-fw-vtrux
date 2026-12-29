@@ -1,7 +1,9 @@
 # Engine monitor module: specification
 
 **Owner:** gen-inhibit reviewer. **Status:** approved by the user on 2026-12-29 (Q186), in
-the gen-inhibit reviewer's session. No code yet. The simulation (M9.1) comes first.
+the gen-inhibit reviewer's session. Added the same day (user, Q187): M2.7, M2.8, M3.6, M3.7,
+the 0.1 s in M4, M5.6, M7.3, M7.4 and the switches in M9.1. No code yet. The simulation
+(M9.1) comes first.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside this file.
 - **The project's spec,** `gen-inhibit/SPEC.md`, covers the shared `0x051` intercept, the
@@ -40,6 +42,10 @@ the gen-inhibit reviewer's session. No code yet. The simulation (M9.1) comes fir
 6. *Later, not now:* Until passed can become the default when the module is mature (user,
    Q180). A build that arms at every boot and runs until both monitors are complete in that
    drive cycle is on hold (user, Q181). The bits it needs are not known yet.
+7. **A dry run does not judge two trips of M7:** "Out of the band" and "Generator does not
+   follow". The VCM's command acts there, so the engine stays near its idle speed. All other
+   ends and trips apply.
+8. The 2 hours count over all runs since the module was armed. A new arm starts at zero.
 
 ## M3. The bus
 
@@ -49,10 +55,14 @@ the gen-inhibit reviewer's session. No code yet. The simulation (M9.1) comes fir
 3. With no answer from the module, the VCM's command acts. So "the module stops" always means
    "the VCM has control again", within one VCM frame.
 4. It reads the powertrain bus only: `0x051` (the VCM's command), `0x054` (engine speed),
-   `0x471` (generator torque), `0x5A2` (vehicle speed), `0x617` (VCM fault), and `0x63A` and
-   `0x63C` (the monitors).
+   `0x471` (generator torque), `0x5A2` (vehicle speed), `0x617` (VCM fault), `0x592` (the
+   key), and `0x63A` and `0x63C` (the monitors).
 5. It cannot see whether the fuel is cut off, the cylinder mode, or the ECM's extra fuel. It
    must be safe in every one of them.
+6. **The key** is read as the inhibit reads it (gen-inhibit SPEC 7.1): `0x592` B0 bit 4. A
+   received key-off ends in Off. A missing `0x592` is not a key-off.
+7. **A signal is fresh** if its last frame is at most 0.5 s old, or 1.0 s for `0x617`. For the
+   engine speed `0x054` see also M4.2.
 
 ## M4. When it runs
 
@@ -65,10 +75,15 @@ speed reference of 1000 rpm, and a torque within 10 Nm of its idle line: -35.3 N
    - the engine speed is 600 to 2300 rpm;
    - the truck moves at 40 mph or more (4140 rpm on `0x5A2`; the module does not handle
      4-Low);
-   - there is no VCM fault, and every signal of M3.4 but the monitors' is fresh.
-2. **A run ends** at once when the VCM no longer idles the engine, or when the truck is
-   slower than 37 mph (3830 rpm). The VCM's command then acts. This is a normal end: the module starts
-   the next run by itself when M4.1 holds again.
+   - there is no VCM fault, and every signal of M3.4 is fresh, but for the key's and the
+     monitors'. The engine speed is at most 0.1 s old.
+2. **A run ends** at once in each of these cases:
+   - the VCM no longer idles the engine;
+   - the truck is slower than 37 mph (3830 rpm);
+   - the last engine speed is over 0.1 s old.
+
+   The VCM's command then acts. This is a normal end: the module starts the next run by
+   itself when all of M4.1 has held for 1 s again.
 3. **The 1 s is a safety figure.** Just after the throttle shuts, the engine still makes
    torque, and a run that starts at once can run away.
 4. The driver's throttle is not an input. When the driver or the cruise control wants power,
@@ -86,6 +101,7 @@ speed reference of 1000 rpm, and a torque within 10 Nm of its idle line: -35.3 N
 5. It rides through the ECM's own sequence, with extra fuel and a short cut-off before the
    long one. The torque that holds the speed is 8 to 22 Nm with the fuel on and 43.5 Nm with
    it off.
+6. The limits of M6 always win over the steps of M5.3. This holds at a run's start too.
 
 ## M6. The torque limits
 
@@ -108,11 +124,14 @@ The page keeps the first trip's reason.
 | Overspeed | the engine speed is 3000 rpm or more, on 2 frames in a row |
 | Out of the band | after a run's first [5 s], the speed is outside the band for 3 s in total within any 20 s |
 | Generator does not follow | `0x471` differs from the command by over [15] Nm for [0.3 s] |
-| VCM fault or lost signal | `0x617` B7 reads `0xCA`, or a signal of M4.1 is not fresh during a run |
+| VCM fault or lost signal | `0x617` B7 reads `0xCA`, or a signal of M4.1 is not fresh (M3.7) during a run |
 | The intercept's trips | link loss, error frames, failed transmits, a short VCM frame |
 
 1. The overspeed trip reads the raw speed in its own check, before the controller runs.
 2. After a trip the VCM's own command brakes the engine. The module adds nothing to it.
+3. The first [5 s] and the 20 s window start new with each run.
+4. A lost engine speed ends the run first (M4.2). If it then stays lost until it is 0.5 s
+   old, it is a trip. With no run on, a lost signal only keeps a run from starting.
 
 ## M8. Control and diagnostics
 
@@ -134,6 +153,10 @@ The page keeps the first trip's reason.
    - with the cap taken away, the overspeed trip ends the run, and the peak is recorded;
    - the speed stays in the band for [95 %] of the time, with no limit cycle over [10 min];
    - every end and every trip happens, each from its own cause.
+
+   The first two cases use two test switches: the controller stuck at the cap, and no cap,
+   which is 50 Nm at every speed. They are set at compile time, by the simulation only. A
+   firmware build with either one set stops.
 2. The old script runs in the same simulation as the control: it must show its limit cycle.
 3. **The bench** repeats the ends, the trips and the timing on the WiCAN Pro, with the models
    on the bus.
