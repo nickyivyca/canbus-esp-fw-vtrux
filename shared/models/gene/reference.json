@@ -144,13 +144,13 @@
   "ecm": {
    "from_to_rpm": [
     538,
-    1585
+    2534
    ],
-   "rpm_a_count": 0.999987,
-   "rpm_at_0x7FFF": 0.644,
-   "rpm_at_0x7FFF_with_1_a_count": 0.634
+   "rpm_a_count": 0.99993,
+   "rpm_at_0x7FFF": 0.685,
+   "rpm_at_0x7FFF_with_1_a_count": 0.633
   },
-  "flat_windows": 153,
+  "flat_windows": 154,
   "position": {
    "from_to_rpm": [
     303,

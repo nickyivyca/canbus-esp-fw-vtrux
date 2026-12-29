@@ -9,6 +9,9 @@
                stage's torque and length, and the time to the next request
   C8 count     0x5A0 in the same requests: how its B0 bit 2, B1, B2 and B5
                change, and how long after the change of 0x051 that goes with it
+  C9 fault     what the VCM does as its fault flag comes up, 0x617 B7 0xCA:
+               the stop of a running engine, beside the model's on the truck's
+               own 0x054, and no start request while the flag is up
   C4 latch     what follows a repeated counter
   C5 state     0x053 shows the B0 of 0x051 that is in force in the inverter;
                and which frames are gone with the inverter's fuse out. Every
@@ -24,45 +27,45 @@
     python3.13 -B shared/models/fidelity/gene_check.py [--can-fail] [--write]
 
 How close a model must be is a project's spec, and no spec has marks for these
-models yet. So C1 to C4 and C8 judge nothing: they print the model's figure beside
+models yet. So C1 to C4, C8 and C9 judge nothing: they print the model's figure beside
 the captures' range, IN RANGE or OUTSIDE, or its difference from the truck's.
 The findings are about the truck, not about a model: C5's two, C3's, that the
 VCM asks no more after 101 failed starts, C6's, that 0x054 reads 0x7FFF when
-the shaft is still, C7's, that the reference has the same zero, and C8's, that 0x5A0 B5 counts the failed starts. They HOLD
-or do NOT HOLD.
+the shaft is still, C7's, that the reference has the same zero, C8's, that 0x5A0
+B5 counts the failed starts, and C9's, that a fault stops the engine, is counted
+as a failed start and holds the requests. They HOLD or do NOT HOLD.
 
 --can-fail: a mutant is caught when one of its figures is further from the
 unchanged model's than the captures' own range is wide. In C3, when one of its
 figures is further from the truck's than the unchanged model's ever is, by more
 than two cycles or 8 counts. In C8, when 0x5A0 changes otherwise than on the
-truck, or by more than two cycles sooner or later than the truck's ever does. This shows that the measure sees the change. When
+truck, or by more than two cycles sooner or later than the truck's ever does. In C9, when the stop has other
+values, or a time further from the truck's than the unchanged model's ever is,
+by more than two cycles. This shows that the measure sees the change. When
 a spec has marks, judge the mutants by them. The findings get changed captures,
 and must then not hold.
 
-The captures are pinned by sha256 in gene/pins.json and vcm/pins.json, and the
-figures measured in them in each folder's reference.json, which every run
-measures again. The files are in reverse-it: in CANLogs/VtruxLogs by base
-name, or under projects/vtrux/notes/artifacts/. The latter hold the powertrain
-bus only. In the others the bus is found by content. --write writes the
-reference files.
+The captures are pinned in gene/pins.json and vcm/pins.json, and captures.py
+reads them: from the CAN log archive, or as a raw file where the archive does
+not hold the log. The powertrain bus is found by content. The figures measured
+in them are in each folder's reference.json, and every run measures them again.
+--write writes the reference files.
 
 Exit 0: the figures are the reference's, the findings hold and every mutant is
 caught. 1: not so. 2: refused, not the pinned files. 3: VOID, no such event.
 
 Torque is in counts, with 0x8000 as 0 (DBC: vtrux-powertrain-experimental for
-0x051; 0x471 is 0.125 Nm a count in epri-pt-bus). About 30 s.
+0x051; 0x471 is 0.125 Nm a count in epri-pt-bus). Three to four minutes: the
+raw files are parsed whole, and the longest has 615 MB.
 """
 
 import argparse
 import collections
-import hashlib
 import json
 import math
 import os
 import statistics as st
-import subprocess
 import sys
-import threading
 from bisect import bisect_left, bisect_right
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -80,6 +83,8 @@ from vtrux_models.vcm import gen_command as GC              # noqa: E402
 STEP = 0.010                            # the harness's pass
 PHASES = (0.0, 0.0025, 0.005, 0.0075)   # of the inverter's tick, not known
 IDS = (0x051, 0x053, 0x054, 0x471, 0x5A0, 0x617, 0x644)
+IDS_READ = frozenset(IDS) | captures.PT_ANCHORS     # what a frames pin covers
+IDS_ECM = SP.OBD_ANCHORS | SP.VEHICLE_ONLY | {SP.ECM_ID}    # and for C6
 FREE, HELD, MIRRORED = "free", "blocked, B0 0x08", "blocked, B0 0x0B"
 KINDS = (HELD, MIRRORED, FREE)
 RULES = {"answer_b0": True}             # switched off by a can-fail
@@ -89,75 +94,23 @@ RULES = {"answer_b0": True}             # switched off by a can-fail
 # the captures
 # --------------------------------------------------------------------------
 
-def _busmaster(f, day):
-    """(t, channel, id, data) of a BUSMASTER line; its clock has 0.1 ms ticks"""
-    h, m, sec, tick = f[0].split(b":")
-    t = int(h) * 3600 + int(m) * 60 + int(sec) + int(tick) / 1e4
-    return t + day * 86400, f[2], int(f[3], 16), bytes(int(x, 16) for x in f[6:6 + int(f[5])])
-
-
-def read_capture(path, ecm=False):
-    """(sha256, {id: [(t, data)]}) of the powertrain bus, from one read of the
-    file. With `ecm`, 0x0C9 of the OBD bus is there too, where it has one."""
-    kind = "asc" if path.endswith(".asc") else "candump"
-    with open(path, "rb") as f:
-        if f.read(12) == b"***BUSMASTER":
-            kind = "busmaster"
-    want = set(IDS) | (captures.PT_ANCHORS if kind == "busmaster" else set())
-    if ecm and kind == "busmaster":
-        want |= SP.OBD_ANCHORS | SP.VEHICLE_ONLY | {SP.ECM_ID}
-    ids = "|".join("%X" % i for i in sorted(want))
-    pat = {"asc": r" 0?(%s) +(Rx|Tx) ", "candump": r" 0?(%s)#",
-           "busmaster": r"x [0-9]+ 0x0*(%s) [sx] "}[kind] % ids
-    g = subprocess.Popen(["grep", "-aE", pat], stdin=subprocess.PIPE,
-                         stdout=subprocess.PIPE)
-    h, broke = hashlib.sha256(), []
-
-    def feed():
-        try:
-            with open(path, "rb") as f:
-                for b in iter(lambda: f.read(1 << 20), b""):
-                    h.update(b)
-                    g.stdin.write(b)
-        except OSError as e:
-            broke.append(e)
-        finally:
-            g.stdin.close()
-    th = threading.Thread(target=feed)
-    th.start()
-    buses, day, last = {}, 0, None
-    for line in g.stdout:
-        f, bus = line.split(), None
-        if kind == "asc":
-            t, i = float(f[0]), int(f[2], 16)
-            d = bytes(int(x, 16) for x in f[6:6 + int(f[5])])
-        elif kind == "candump":
-            a, b = f[2].split(b"#")
-            t, i = float(f[0].strip(b"()")), int(a, 16)
-            d = bytes.fromhex(b.decode())
-        else:
-            t, bus, i, d = _busmaster(f, day)
-            if last is not None and t < last - 43200:       # midnight
-                day, t = day + 1, t + 86400
-            last = t
-        buses.setdefault(bus, {}).setdefault(i, []).append((t, d))
-    th.join()
-    if broke or g.wait() not in (0, 1):
-        raise REF.Refused("%s: read error %s" % (path, broke))
-    bus = None
-    if kind == "busmaster":
-        ev = {}
-        for b, by in buses.items():
-            seen = set(by) & captures.PT_ANCHORS
-            ev[b] = (sum(len(by[i]) for i in seen), seen, sum(map(len, by.values())))
-        try:
-            bus = captures.choose_pt_bus(ev)[0]
-        except captures.BusUnresolved as e:
-            raise REF.Refused("%s: %s" % (path, e))
-    out = {i: sorted(buses.get(bus, {}).get(i, []), key=_t) for i in IDS}
+def read_capture(name, cap):
+    """{id: [(t, data)]} of the powertrain bus of a pinned capture, by time.
+    With C6 among its checks, 0x0C9 of the OBD bus is there too, where it has
+    one. Times are of the UTC day: gene_speed.flat() has a grid on the clock."""
+    ecm = "C6" in cap["for"]
+    c = captures.read(name, cap, IDS_READ | (IDS_ECM if ecm else set()))
+    # of the day: a float holds a UTC time to 0.24 us only, and C7's 0.3 s of 30
+    # frames then falls on either side
+    buses, t0 = {}, (c.t0_us or 0) % 86400000000 / 1e6
+    for t, bus, i, d in c.frames():
+        buses.setdefault(bus, {}).setdefault(i, []).append((t0 + t, d))
+    pt = buses[c.pt_bus()[0]]
+    # a log can have a frame earlier than the one before it
+    out = {i: sorted(pt.get(i, []), key=_t) for i in IDS}
     obd = SP.obd_bus(buses) if ecm else None
     out[SP.ECM_ID] = sorted(buses[obd].get(SP.ECM_ID, []), key=_t) if obd else []
-    return h.hexdigest(), out
+    return out
 
 
 def _t(x):
@@ -524,18 +477,17 @@ def give_up(r, tag):
             "quiet_s": end - full[0]}
 
 
-def analyse(name, cap, places):
+def analyse(name, cap):
     """Every figure of one capture, and of the models on its frames."""
-    (rel, want), = cap["files"]
-    sha, r = read_capture(captures.locate_log(rel, places)[0], "C6" in cap["for"])
-    if sha != want:
-        raise REF.Refused("%s: sha256 %s, pinned %s" % (rel, sha[:16], want[:16]))
+    r = read_capture(name, cap)
     ecm = r.pop(SP.ECM_ID)
     out = {"name": name, "count": {"%03X" % i: len(v) for i, v in r.items()},
            "fuse_out": not r[0x471]}
     if out["fuse_out"]:
         return out
     tag = tag_answers(r[0x051])
+    if "C9" in cap["for"]:
+        out["c9"] = fault_stops(r, tag)
     if "C3" in cap["for"]:
         out["c3"], out["c3_left_out"] = c3_requests(r, tag)
         out["c7"] = SP.held_references([x[:2] for x in tag if not x[2]])
@@ -565,6 +517,103 @@ def analyse(name, cap, places):
         if kind == FREE:
             out["c2"].append(torque_answer(r, frames, a, b))
     out["c4"] = latch_figures(r, tag)
+    return out
+
+
+FAULT_RUN = 0xCA
+STOP_FIGURES = ("x644_on_s", "x644_off_s", "ref_100_s", "ref_0_s", "count_s")
+
+
+def fault_runs(x617):
+    """[(first, last, the frame before, or None)] of each run of 0xCA on 0x617
+    B7, with no gap over 1 s"""
+    out, prev = [], None
+    for t, d in x617:
+        if d[7] == FAULT_RUN:
+            if prev and prev[1][7] == FAULT_RUN and t - prev[0] < 1.0:
+                out[-1][1] = t
+            else:
+                out.append([t, t, prev if prev and t - prev[0] < 1.0 else None])
+        prev = t, d
+    return out
+
+
+def stop_shape(vcm, status, x5a0, off):
+    """What follows as B0 of 0x051 leaves 0x0B at `off` with a fault, up to 4 s
+    on, on the truck or in the model. Times are from `off`."""
+    w = [(t - off, d) for t, d in win(vcm, off - 0.1, off + 4.0)]
+    after = [x for x in w if x[0] >= 0]
+    on = [t - off for t, d in win(status, off - 0.02, off + 4.0) if d[6] == 0x90]
+    b5 = [(t - off, d[5]) for t, d in win(x5a0, off - 0.15, off + 4.0)]
+    up = next((t for (_t0, n), (t, m) in zip(b5, b5[1:]) if m != n), None)
+
+    def first(rpm):
+        return next((t for t, d in after if ref_of(d) == rpm), None)
+    return {"b0_after": sorted({d[0] for _t, d in after}),
+            "torque_after": rng([cmd(d) for _t, d in after]),
+            "torque_before": next((cmd(d) for t, d in reversed(w) if t < 0), None),
+            "refs": [k for i, k in enumerate([ref_of(d) for _t, d in after])
+                     if not i or k != ref_of(after[i - 1][1])],
+            "x644_on_s": on[0] if on else None, "x644_off_s": on[-1] if on else None,
+            "ref_100_s": first(100), "ref_0_s": first(0), "count_s": up,
+            "count_up_by": b5[-1][1] - b5[0][1] if b5 else None}
+
+
+def model_stop(speed, a, off, peak):
+    """The model's stop on the truck's 0x054, with the request at `a` and the
+    fault at `off`; None when it does not catch or does not stop. `load` is a
+    chosen figure of the model, so here it is what the truck had: the level
+    and the reference of the first seconds."""
+    clock = Clock(-0.5)
+    v = VCM(clock, gen_command=GenCommand(start_at=0.5, peak=peak, load=(GC.CAUGHT_CMD, 1000),
+                                          fault_at=off - a + 0.5))
+    speed = [(t - a, d) for t, d in win(speed, a - 0.6, off + 4.5)]
+    got, k = {0x051: [], 0x644: [], 0x5A0: []}, 0
+    while clock.now() < off - a + 4.5:
+        clock.advance(STEP)
+        while k < len(speed) and speed[k][0] <= clock.now():
+            v.ports["pt"].deliver(Frame(speed[k][0], 0x054, speed[k][1]))
+            k += 1
+        v.step()
+        v.emit()
+        for f in v.ports["pt"].drain():
+            if f.arb_id in got:
+                got[f.arb_id].append((f.t, f.data))
+    at = next((t for t, d in got[0x051] if t >= off - a - 0.02 and d[0] != 0x0B), None)
+    return None if at is None else stop_shape(got[0x051], got[0x644], got[0x5A0], at)
+
+
+def fault_stops(r, tag):
+    """C9 of one capture: each fault that came up with the engine running, and
+    the VCM's start requests while a fault is up."""
+    vcm = [x[:2] for x in tag if not x[2]]
+    asked = [a for a, _b, _k in requests(tag)]
+    out = {"runs": 0, "frames": 0, "crank_frames": 0, "stops": [], "not_whole": 0}
+    for first, last, before in fault_runs(r[0x617]):
+        out["runs"] += 1
+        w = win(vcm, first, last)
+        out["frames"] += len(w)
+        out["crank_frames"] += sum(cmd(d) > 100 for _t, d in w)
+        if before is None or not any(d[0] == 0x0B for _t, d in win(vcm, first - 0.5, first)):
+            continue
+        off = next((t for t, d in win(vcm, first - 0.5, first + 0.5) if d[0] != 0x0B), None)
+        start = [a for a in asked if off and a < off]
+        if not start:
+            out["not_whole"] += 1
+            continue
+        a = start[-1]
+        peak = max(cmd(d) for _t, d in win(vcm, a, a + 3))
+        run = r[0x054], a, off, max(GC.LEVELS[0][0], min(GC.LEVELS[-1][0], peak))
+        muts = {}
+        for m, change in STOP_MUTANTS.items():
+            undo = change()
+            try:
+                muts[m] = model_stop(*run)
+            finally:
+                undo()
+        out["stops"].append({"truck": dict(stop_shape(vcm, r[0x644], r[0x5A0], off),
+                                           b0_after_flag_s=off - first),
+                             "model": model_stop(*run), "mutants": muts})
     return out
 
 
@@ -678,6 +727,28 @@ COUNT_MUTANTS = {
 }
 
 
+def _no_drop(self, t, _was=GC.GenCommand._next_stage):
+    return None if self.stage == "run" else _was(self, t)
+
+
+def _uncounted(self, t, _was=GC.GenCommand._advance):
+    n, before = self.failed_starts, self.stage
+    _was(self, t)
+    if before == "dropped":
+        self.failed_starts = n
+
+
+STOP_MUTANTS = {
+    "the fault stops nothing": _set(GC.GenCommand, "_next_stage", _no_drop),
+    "0x644 0.3 s after B0": _set(GC, "CUT_S", 0.3),
+    "0x644 without the stop": _stage("dropped", None, None, 0xF0),
+    "a stop of 2.1 s": _set(GC, "PEAK_S", 0.4),
+    "the reference to 0 at once": _stage("dropped", None, 0, None),
+    "the stop not counted": _set(GC.GenCommand, "_advance", _uncounted),
+    "torque after the stop": _set(GC.GenCommand, "torque", lambda self, t: -200),
+}
+
+
 # --------------------------------------------------------------------------
 # the report
 # --------------------------------------------------------------------------
@@ -762,7 +833,8 @@ def measured(res):
                        for k in OUTCOMES},
                       x5a0_gap_ms=rng([r.get("x5a0_gap_ms") for r in res]),
                       x5a0_dlc=sorted({n for r in res for n in r.get("x5a0_dlc", ())})),
-           "C3 left out": sum(r.get("c3_left_out", 0) for r in res)}
+           "C3 left out": sum(r.get("c3_left_out", 0) for r in res),
+           "C9": stop_figures([r["c9"] for r in res if "c9" in r])}
     return {"gene": gene, "vcm": vcm}
 
 
@@ -929,6 +1001,73 @@ def report_c8(res, ref, rep):
     return holds
 
 
+STOP_SAME = ("b0_after", "torque_after", "refs", "count_up_by")
+
+
+def stop_figures(c9):
+    """What the captures show of a fault, for reference.json."""
+    t = [x["truck"] for c in c9 for x in c["stops"]]
+    return dict({k: sum(c[k] for c in c9) for k in ("runs", "frames", "crank_frames", "not_whole")},
+                stops=len(t), refs=sorted({"-".join(map(str, x["refs"])) for x in t}),
+                b0_after=sorted({b for x in t for b in x["b0_after"]}),
+                torque_after=rng([v for x in t for v in x["torque_after"]]),
+                count_up_by=sorted({x["count_up_by"] for x in t}),
+                **{k: rng([x[k] for x in t])
+                   for k in ("b0_after_flag_s", "torque_before") + STOP_FIGURES})
+
+
+def finding_fault(c9):
+    """A fault that comes up with the engine running takes B0 to 0x08 within
+    0.3 s of the first 0xCA, with no torque after it, and counts one more
+    failed start; and no start is asked for while a fault is up."""
+    t = [x["truck"] for c in c9 for x in c["stops"]]
+    return len(t) >= 5 and all(
+        x["b0_after"] == [0x08] and x["torque_after"] == [0, 0] and x["count_up_by"] == 1
+        and abs(x["b0_after_flag_s"]) < 0.3 for x in t) and not any(
+        c["crank_frames"] for c in c9) and sum(c["frames"] for c in c9) > 1000
+
+
+def report_c9(res, ref, rep):
+    c9, truck = [r["c9"] for r in res if "c9" in r], ref["C9"]
+    stops = [x for c in c9 for x in c["stops"]]
+    print("\nC9 a VCM fault, 0x617 B7 0xCA: the VCM stops a running engine")
+    print("  %d times 0xCA, %d of them with the engine running and its request in the capture (%d more "
+          "without the request)" % (truck["runs"], truck["stops"], truck["not_whole"]))
+    print("  B0 leaves 0x0B %s s after the first 0xCA (0x617 comes each 0.25 s)" % show(truck["b0_after_flag_s"]))
+    same = sum(x["model"] is not None and all(x["truck"][k] == x["model"][k] for k in STOP_SAME)
+               for x in stops)
+    print("  B0, torque, references and count the same in the model: %d of %d" % (same, len(stops)))
+    worst = {}
+    for k in STOP_FIGURES:
+        d = [x["model"][k] - x["truck"][k] for x in stops
+             if x["model"] and None not in (x["model"][k], x["truck"][k])]
+        worst[k] = max(map(abs, d)) if d else 0.0
+        print("    %-11s after B0: truck %s, model %s, model less truck %s" % (
+            k, show(truck[k]), show(rng([x["model"][k] for x in stops if x["model"]])), show(rng(d))))
+    for m in STOP_MUTANTS:
+        rep.mutant("C9 " + m, any(
+            y is None or any(x["model"] and x["model"][k] != y[k] for k in STOP_SAME)
+            or any((y[k] is None) != (x["truck"][k] is None)
+                   or y[k] is not None and abs(y[k] - x["truck"][k]) > worst[k] + 0.02 for k in STOP_FIGURES)
+            for x in stops for y in (x["mutants"][m],)))
+    holds = finding_fault(c9)
+    print("    the VCM stops the engine, counts it, and asks for none in %d frames with the fault up: %s" % (
+        truck["frames"], "HOLDS" if holds else "DOES NOT HOLD"))
+    i = next(i for i, c in enumerate(c9) if c["stops"])
+
+    def changed(**kw):
+        s = c9[i]["stops"]
+        return c9[:i] + [dict(c9[i], stops=[dict(s[0], truck=dict(s[0]["truck"], **kw))] + s[1:])] + c9[i + 1:]
+    for what, other in (("one stop with torque after it", changed(torque_after=[-20, 0])),
+                        ("one stop not counted", changed(count_up_by=0)),
+                        ("one stop 1 s late", changed(b0_after_flag_s=1.0)),
+                        ("one stop with B0 0x0B after it", changed(b0_after=[0x08, 0x0B])),
+                        ("one crank frame with the fault up", [dict(c9[0], crank_frames=1)] + c9[1:]),
+                        ("too few stops", [dict(c, stops=c["stops"][:0]) for c in c9])):
+        rep.mutant("C9 " + what, not finding_fault(other))
+    return holds
+
+
 def report_c4(res, rep):
     print("\nC4 latch")
     for r in res:
@@ -993,17 +1132,15 @@ def main(argv=None):
         for m in ("gene", "vcm"):
             for name, c in REF.load_pins(m)["captures"].items():
                 was = caps.setdefault(name, dict(c, **{"for": []}))
-                if was["files"] != c["files"]:
+                if captures.check_pin(name, was) != captures.check_pin(name, c):
                     raise REF.Refused("%s is pinned differently by two models" % name)
-                was["for"] += c["for"]
-        canlogs, logs = captures.default_places()
-        places = canlogs, os.path.join(os.path.dirname(logs), "notes", "artifacts")
+                was["for"] = was["for"] + c["for"]
         names = list(caps)
 
         def one(i):
             try:
-                return analyse(names[i], caps[names[i]], places)
-            except (REF.Refused, captures.CaptureError) as e:
+                return analyse(names[i], caps[names[i]])
+            except (REF.Refused, captures.CaptureError, captures.BusUnresolved) as e:
                 return str(e)
         res = pmap(one, len(names), jobs=10)
         bad = [r for r in res if isinstance(r, str)]
@@ -1012,7 +1149,7 @@ def main(argv=None):
     except (REF.Refused, captures.CaptureError) as e:
         print("REFUSED: %s" % e)
         return 2
-    print("%d captures, each its pinned file" % len(res))
+    print("%d captures, each its pin" % len(res))
     for r in res:
         print("    %-26s %s" % (r["name"], r["count"]))
     kinds = {c["kind"] for r in res for c in r.get("c1", ())}
@@ -1042,6 +1179,7 @@ def main(argv=None):
     report_c2(res, ref["gene"], rep)
     gives_up = report_c3(res, ref["vcm"], rep)
     gives_up = report_c8(res, ref["vcm"], rep) and gives_up
+    gives_up = report_c9(res, ref["vcm"], rep) and gives_up
     report_c4(res, rep)
     holds = report_c5(res, rep) and gives_up
     c6 = [r for r in res if "c6" in r]

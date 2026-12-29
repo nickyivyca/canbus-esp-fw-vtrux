@@ -484,31 +484,6 @@ def choose_pt_bus(ev, min_anchors=None):
                  % (bus, len(ids), len(PT_ANCHORS), desc))
 
 
-# --------------------------------------------------------------------------
-# gene_check.py's captures, as raw files. They go when it reads with read()
-# --------------------------------------------------------------------------
-
-def default_places():
-    """(the flat CANLogs folder, the old logs/ folder)."""
-    root = os.environ.get("REVERSE_IT_DIR", "").strip()
-    if not root:
-        raise CaptureError("REVERSE_IT_DIR is not set (the reverse-it folder)")
-    return (os.path.normpath(os.path.join(root, "..", "..", "CANLogs",
-                                          "VtruxLogs")),
-            os.path.join(root, "projects", "vtrux", "logs"))
-
-
-def locate_log(rel, places):
-    """A capture's path under an old folder -> (path, place): its base name in
-    the flat CANLogs folder first, then `rel` under the old folder. `places` is
-    (CANLogs folder, old folder)."""
-    for p, place in ((os.path.join(places[0], os.path.basename(rel)), "CANLogs"),
-                     (os.path.join(places[1], *rel.split("/")), "reverse-it")):
-        if os.path.isfile(p):
-            return p, place
-    raise CaptureError("capture %s is in neither place" % rel)
-
-
 def main():
     ap = argparse.ArgumentParser(description="Pins for captures.")
     act = ap.add_mutually_exclusive_group(required=True)
