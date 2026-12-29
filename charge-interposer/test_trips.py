@@ -13,7 +13,7 @@ Two things are checked at each source, because they are different claims:
     out once and byte-identical, and nothing is originated. A trip from here
     is supposed to be invisible to the truck;
   * from OVERRIDE the core stops rewriting, repeats the VCU's standing
-    command to the charger once (spec 4.1, 20 frames, the VCU's own mode),
+    command to the charger once (spec 4.1, 60 frames, the VCU's own mode),
     and latches SAFE.
 
 **A test of one source must not be able to pass on another.** That is the
@@ -37,7 +37,7 @@ core's Config. Now:
   * the spec's non-trips are tested from both states: TYPE2, undervolt,
     temperature, and chg_max = 0 (a release from OVERRIDE, B-5);
   * "nothing changed on the bus" compares every output with its input;
-  * the burst is the spec's literal 20;
+  * the burst is the spec's literal (60; 20 until 2026-12-28, user);
   * test_thresholds_can_fail runs each threshold test against a core built
     with a wrong threshold, and requires it to fail.
 
@@ -114,7 +114,9 @@ import protocol as P
 
 FAILS = []
 
-BURST = 20                  # spec 4.1, the literal
+BURST = 60                  # spec 4.1, the literal (20 until 2026-12-28)
+REPEAT_STEPS = BURST + 10   # 100 ms steps that see a repeat out: one frame
+                            # per step at most, and ten steps to spare
 STALE_MS = 500              # spec 6
 DEBOUNCE_MS = 5000          # spec 6 (A8a)
 VMAX_HARD_V = 3.610         # spec 6
@@ -456,8 +458,8 @@ def check_from_override(label, reason, fire, hold, steps, cap_ms=None):
        % (label, b.state()))
 
     # Spec 4.1: the charger only ever heard our rewrite of the VCU's command,
-    # so the trip hands it the real one -- 20 frames, the VCU's own mode.
-    sent += _drain(b, hold, 25)
+    # so the trip hands it the real one -- 60 frames, the VCU's own mode.
+    sent += _drain(b, hold, REPEAT_STEPS)
     ok(len(sent) == BURST, "%s: %d repeat frames, not %d"
        % (label, len(sent), BURST))
     want = P.enc_master(1, P.MODE_LOW_POWER)
@@ -479,7 +481,7 @@ def _to_hold(b, limit=60):
     """OVERRIDE -> HOLD by spec 5.1 / 5.2: the leader at 3.590 V (and
     chg_max 2.0 A, see RELEASE_VMAX_V) releases into the hold. Then lets
     the release's own Low Power
-    repeat (4.1, 20 x 50 ms) run out, so nothing a later step sends toward
+    repeat (4.1, 60 x 50 ms) run out, so nothing a later step sends toward
     the charger is that burst. -> True if the core is in HOLD."""
     for _ in range(limit):
         if b.state() == "HOLD":
@@ -491,7 +493,8 @@ def _to_hold(b, limit=60):
     if b.state() != "HOLD":
         return False
     _drain(b, lambda bb: (bb.charger_status(12),
-                          bb.bms(vmax=RELEASE_VMAX_V, chg_max=2.0)), 25)
+                          bb.bms(vmax=RELEASE_VMAX_V, chg_max=2.0)),
+           REPEAT_STEPS)
     return b.state() == "HOLD"
 
 
@@ -532,7 +535,7 @@ def hold_trip_problems(label, reason, fire, hold, steps, wrong=None):
     if b.state() != "SAFE":
         probs.append("%s: not SAFE after a trip in HOLD (%s)"
                      % (label, b.state()))
-    sent += _drain(b, hold, 25)
+    sent += _drain(b, hold, REPEAT_STEPS)
     if sent:
         probs.append("%s: a trip in HOLD repeated %d frame(s) toward the "
                      "charger; spec 6 repeats nothing" % (label, len(sent)))
@@ -1499,7 +1502,7 @@ def boundary_problems(clears=None):
                              % (label, state, b.state()))
                 continue
             b.bms_410(epo=1)                   # any trip will do
-            _drain(b, _hold_all, 30)           # and the repeat, if any
+            _drain(b, _hold_all, REPEAT_STEPS)  # and the repeat, if any
             if b.state() != "SAFE":
                 probs.append("%s/%s: the EPO did not latch SAFE (%s)"
                              % (label, state, b.state()))

@@ -79,7 +79,7 @@ def trip_traces(outdir):
             sent = T._originated(fire(b))
             T._drain(b, hold, steps)
             if entry == "override":
-                T._drain(b, hold, 25)      # let the repeat finish
+                T._drain(b, hold, T.REPEAT_STEPS)  # let the repeat finish
             # The assertion the trace is worth keeping for: this case
             # really did trip, and on its own source. A trace recorded from
             # a case that silently stopped tripping would still diff clean
@@ -118,6 +118,10 @@ def definition_traces(outdir):
             raise SystemExit("definition case %s %s %s: reason %r, spec "
                              "says trips=%s -- recording it would bake "
                              "that in" % (state, kind, value, got, trips))
+        if trips and state == "OVERRIDE":
+            # the trip's repeat to its end (spec 4.1: 60 frames from
+            # 2026-12-28; the case itself holds its input for 1 s)
+            T._drain(b, T._hold_all, T.REPEAT_STEPS)
         tag = ("mainc_%02d" % value) if kind == "mainc" else _slug(value)
         made.append(write(outdir, "%sdef_%s_%s" % (PREFIX, tag, state.lower()),
                           b.cfg_overrides, b.trace))
@@ -260,7 +264,7 @@ def no_evse_cap_traces(outdir):
                          % (len(waited), b.state()))
     b.t += 100
     b.charge_info(16.0)
-    T._drain(b, T._hold_all, 30)
+    T._drain(b, T._hold_all, T.REPEAT_STEPS)
     if b.state() != "OVERRIDE":
         raise SystemExit("no-EVSE-cap: still %s after the cap arrived -- not "
                          "recording it" % b.state())

@@ -17,7 +17,7 @@ Two halves:
        03.07  03 07 <02|01> 64 04 32 00 00            2 = charging, 1 = complete
        09     09 <SoC%> 00 00 00 00 00 00
 
-     event pages (burst of ~20 frames at 20 Hz on change)
+     event pages (page 00 in a burst of 55 to 64 frames at 20 Hz on a new command, spec 4.1)
        00     00 <cmd_Enable> <cmd_Mode> 00 00 00 00 00
        03.00  03 00 <0|1> 00 00 00 00 00
        03.01  03 01 01 00 00 00 00 00                 end of session

@@ -7,7 +7,7 @@ core, so each gets a case here that would fail if the change were undone:
   * spec 9 "every scenario decodes the diagnostic CAN frames": every
     scenario asks for diag_frames_ok(), and every termination scenario for
     no_rewrite_after_release();
-  * the spec literals -- 20 frames, 50 ms, firmware 6, schema 4 (fw 6
+  * the spec literals -- 60 frames (20 until 2026-12-28), 50 ms, firmware 6, schema 4 (fw 6
     since E5, 2026-10-09; 5 / 4 at E4, 4 / 3 before) -- are the harness's own, not read from
     machine.py, and 0x7F4 B2 6 decodes as HOLD;
   * 0x7F4 B4 bit 5 override_active is 1 in OVERRIDE and HOLD and 0
@@ -839,6 +839,32 @@ def vehicle_stop_diag_cases():
           "no 0x410-0x440 on the witness: no stop, so the final state")
     check(R.board_state_at_vehicle_stop(stamped[3:], rows) is None,
           "no state line at or before the stop: None, so the final state")
+    # the BMS silent 5 s before the sim's stop (shared/models 2026.12.28.10):
+    # the stop is the sim's last 0x649, not the BMS's last frame
+    quiet = ([r for r in rows if r[2] in R.VEH_BMS_IDS
+              and r[0] <= 1708311.966]
+             + [(1708311.0 + 0.05 * k,) * 2 + (0x649, bytes(8))
+                for k in range(120)])
+    stop = R.vehicle_sim_stop(quiet)
+    check(stop is not None and abs(stop[0] - 1708316.95) < 1e-6
+          and stop[1] is False,
+          "a BMS silent before the end: vehicle_sim's stop is its last 0x649 "
+          "-> %s" % (stop,))
+    live = [r for r in rows if r[2] in R.VEH_BMS_IDS] + quiet[-120:]
+    check(R.vehicle_sim_stop(live)[1] is True,
+          "a BMS that goes on to the end: the stop is its last frame")
+    e = R.earliest_sim_stop(quiet)
+    check(e is not None and e[1] == "vehicle_sim" and e[2] is None,
+          "...and that stop has no stale code of its own -> %s" % (e,))
+    ok, why = R.no_trip_to_first_stop(r"TRIP", [
+        (1708317.45, "[1208925] SAFE         TRIP a=10 b=1040 c=0")], quiet)
+    check(not ok and "silent before it" in why, "can fail: a stale-BMS trip "
+          "after that stop is not excused by it -> %s" % why[-110:])
+    ok, why = R.no_trip_to_first_stop(r"TRIP", [
+        (1708312.47, "[1203925] SAFE         TRIP a=10 b=1040 c=0")], quiet)
+    check(not ok and "1 before it" in why, "can fail: a trip 0.5 s after the "
+          "BMS fell silent, with the sim still running, FAILS (the last BMS "
+          "frame taken as the stop excused it) -> %s" % why[-110:])
     to_listen = ("10:30:00 intp VPORT listen-only: no charger frame for 2010 "
                  "ms at sim t=1800.000s (core state SAFE)\n")
     ok, why = R._diag_frames_ok(_diag(state=5), "PASSTHROUGH",
@@ -976,6 +1002,12 @@ def main():
             check("diag_no_rewrite_after_release" in kinds,
                   "%s (a termination scenario) asks for "
                   "no_rewrite_after_release" % sc.name)
+            check("intp_release_repeat_complete" in kinds,
+                  "%s (a termination scenario) asks for "
+                  "release_repeat_complete" % sc.name)
+            check("intp_repeats" in kinds,
+                  "%s (a termination scenario) asks for repeat_bursts"
+                  % sc.name)
 
     print("\nspec 9 (c383868a): a declared --bypass is exempt, nothing else")
     bypass_diag_cases()
@@ -990,8 +1022,8 @@ def main():
     p3a_cases()
 
     print("\nthe spec's literals, not machine.py's")
-    check(R.BURST_FRAMES == 20 and R.BURST_MS == 1000,
-          "a burst is 20 frames x 50 ms (got %d, %d ms)"
+    check(R.BURST_FRAMES == 60 and R.BURST_MS == 3000,
+          "a burst is 60 frames x 50 ms (got %d, %d ms)"
           % (R.BURST_FRAMES, R.BURST_MS))
     check(R.SPEC_SCHEMA_VER == 5 and not hasattr(R, "SPEC_FW_VER"),
           "schema 5, no firmware version -- spec 8.2, user 2026-11-23 (got "

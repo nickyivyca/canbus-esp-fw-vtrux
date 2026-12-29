@@ -255,17 +255,16 @@ def scen_repeat_superseded():
     """Spec 4.1: the VCU's own page 00 lands INSIDE the repeat and ends it.
 
     Added 2026-10-05. Every other trace in this corpus lets the repeat run
-    to its full 20 frames, so the whole superseding branch -- the clause
+    to its full count, so the whole superseding branch -- the clause
     spec 4.1 is written around -- had no trace at all. On the real bench
     `fault-during-override` hits it every time and nothing here did.
 
-    Why it is a dead heat on the bench and deliberate here: a burst is
-    burst_frames x burst_period_ms = 1,000 ms, and the VCU drops energy flow
-    REACT_HOLD_S = 1.0 s after the charger leaves state 12, so the two land
-    together and the achieved count is scheduling jitter (13 at 1x, 19 at
-    5x, 7 on the board). This trace puts the frame at a FIXED 500 ms into
-    the burst instead, so the count is deterministic and a golden can hold
-    it.
+    Why the time is fixed here: on the bench the VCU drops energy flow
+    REACT_HOLD_S = 1.0 s after the charger leaves state 12, so the achieved
+    count follows two processes' timing. (With the 20-frame, 1,000 ms burst
+    until 2026-12-28 it was a dead heat: 13 at 1x, 19 at 5x, 7 on the
+    board.) This trace puts the frame at a FIXED 500 ms into the 3,000 ms
+    burst instead, so the count is deterministic and a golden can hold it.
     """
     s = Scenario("syn_repeat_superseded")
     s.steady(0, 90000, vmax=3340, chg_max=30000, soc_half=158, evap=1)
@@ -314,8 +313,8 @@ def scen_repeat_replaced():
                second repeat starts while the first is still sending.
 
     500 ms IN, NOT ON THE BOUNDARY, and that is the whole point of the
-    timing. A burst is burst_frames x burst_period_ms = 1,000 ms, so a
-    fault at exactly 1,000 ms is a dead heat with the burst's own end and
+    timing. A burst is 60 frames x 50 ms = 3,000 ms (1,000 ms until
+    2026-12-28), so a fault at its end is a dead heat with that end and
     the achieved count becomes scheduling jitter -- the same photo finish
     that made `fault-during-override` report 13, 19 and 7 frames on three
     runs of identical code. At a fixed 500 ms the count is deterministic
@@ -722,10 +721,11 @@ def scen_source_11_plug_in():
              shutdown_src=11, vehicle_connected=1)
     # the charger fault that charging45 lost
     s.chg(95000, M.CHG_STATUS, f_chg_fault(inverter=1))
-    # run past the 20-frame / 950 ms repeat burst so synth reads 20; a
-    # scenario that stops inside the burst reports 19 and reads like the
-    # B1 divergence when it is only a short scenario.
-    s.steady(95100, 97000, vmax=3340, chg_max=30000, soc_half=166, evap=1,
+    # run past the repeat: 60 frames, one per 100 ms step here, so 6 s and
+    # synth reads 60 (spec 4.1; 20 frames until 2026-12-28). A scenario that
+    # stops inside the burst reads like the B1 divergence when it is only a
+    # short scenario.
+    s.steady(95100, 102000, vmax=3340, chg_max=30000, soc_half=166, evap=1,
              shutdown_src=11, vehicle_connected=1)
     return s
 

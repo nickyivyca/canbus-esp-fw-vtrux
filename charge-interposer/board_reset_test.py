@@ -234,12 +234,13 @@ def partial_line_case(R):
 # the charger's log by time of day, and a board log has none, no exit line,
 # and its own event form -- so on evap-override-high-cell-far both reported
 # "never logged a RELEASE" / "no final synth counter" over a board log that
-# had a RELEASE, "REPEAT ended a=20 b=20" and synth=20.
+# had a RELEASE, "REPEAT ended a=20 b=20" and synth=20. (The lines below
+# carry the 60-frame repeat of 2026-12-28.)
 BOARD_RELEASE = ("[2394385] HOLD         RELEASE: the VCU's Low Power now "
                  "reaches the charger; the setpoint is ours a=1600 b=0 c=0")
 BOARD_REPEAT = ("[2394385] HOLD         REPEAT: the VCU's standing page-00 "
-                "command to the charger a=1 b=3 c=20")
-BOARD_ENDED = "[2395335] HOLD         REPEAT ended a=20 b=20 c=0"
+                "command to the charger a=1 b=3 c=60")
+BOARD_ENDED = "[2397335] HOLD         REPEAT ended a=60 b=60 c=0"
 
 
 def diag_line(synth):
@@ -303,19 +304,19 @@ def wall_cases(R):
     # the 4.1 repeat on a board log: the last diag line is the counter
     def board_log(final_synth, with_diag=True):
         rows = ["01:00:01 " + diag_line(0), "01:00:02 " + BOARD_REPEAT,
-                "01:00:03 " + BOARD_ENDED]
+                "01:00:05 " + BOARD_ENDED]
         if with_diag:
-            rows.append("01:00:04 " + diag_line(final_synth))
+            rows.append("01:00:06 " + diag_line(final_synth))
         else:
             rows = rows[1:]
         return "\n".join(rows) + "\n"
-    ok, why = R._repeat_bursts(board_log(20), "")
-    check(ok, "a board burst of 20, ended a=20 b=20, synth 20: PASS -> %s"
+    ok, why = R._repeat_bursts(board_log(60), "")
+    check(ok, "a board burst of 60, ended a=60 b=60, synth 60: PASS -> %s"
           % why)
     ok, why = R._repeat_bursts(board_log(5), "")
     check(not ok, "can-fail: the same burst with the board's synth at 5 "
           "FAILS -> %s" % why)
-    ok, why = R._repeat_bursts(board_log(20, with_diag=False), "")
+    ok, why = R._repeat_bursts(board_log(60, with_diag=False), "")
     check(not ok and "no final synth counter" in why,
           "can-fail: no diag line and no final line: still no counter")
 

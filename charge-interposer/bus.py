@@ -76,6 +76,7 @@ PHYSICS_SEGMENT = "239.0.2.9"
 PHYSICS_PORT = 43215
 PHYS_CURRENT_ID = 0x7F0    # charger -> pack: delivered DC current
 PHYS_VOLTAGE_ID = 0x7F1    # pack -> charger: terminal voltage
+PHYS_WAKE_ID = 0x7F2       # charger -> VCM: the charger's wake output, 1 or 0
 VIRTUAL_DEFAULT_PORT = VEHICLE_PORT
 
 REAL_BRANDS = ("ixxat", "kvaser", "pcan", "socketcan", "gs_usb")

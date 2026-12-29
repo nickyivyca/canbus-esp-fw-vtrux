@@ -273,8 +273,8 @@ HARNESS_PY_CANFAILS = [
     "diag_cadence_test.py",
     # 2026-12-08, spec 3's b1- scenarios
     "b1_scenarios_test.py",
-    # 2026-12-17, the captures' move to CANLogs: regress.case_files (the
-    # charge-interposer reviewer's batch 2026-12-17 (1))
+    # regress.py and replay.py on the shared capture reader (2026-12-28;
+    # from 2026-12-17 regress.case_files, which went with it)
     "regress_offline_test.py",
 ]
 # settings m_lanes_host: where the m-* groups run (module docstring)

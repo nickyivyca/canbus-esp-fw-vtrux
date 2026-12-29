@@ -18,20 +18,19 @@ The strongest assertion here is byte-exactness: on both genuine-stop captures
 the interposer must forward every single frame unchanged. Any modification at
 all is a failure, because the truck was already doing the right thing.
 
-    python3.13 projects/vtrux/tools/interposer/regress.py --list
-    python3.13 projects/vtrux/tools/interposer/regress.py --all
+    python3.13 -B charge-interposer/regress.py --list
+    python3.13 -B charge-interposer/regress.py --all
 
-Large captures are filtered first with capture_filter.py, the harness's copy
-of reverse-it's notes/artifacts/charge_cmd_filter.sh (byte-identical output;
-seconds, versus minutes to parse the raw multi-GB file). It reads each raw
-capture once, and that read is also the one hashed for the pin check: a
-pinned capture that is not its pin, a read error or a short read refuses the
-case (2026-12-18). The filtered copy is deleted afterwards unless
---keep-filtered; it is fully regenerable, and made again on every run.
+Each case's capture is read by shared/models' reader through its pin in
+capture_pins.py (replay.open_capture; 2026-12-28): from the CAN log archive,
+or as a raw file for the one log the archive does not hold. A capture that is
+not its pin, or that cannot be read, refuses the case. The archive needs
+CANARCHIVE_LOCAL or CANARCHIVE_SSH in the environment. The core is fed the
+charge-control ids (replay.CHARGE_CONTROL_IDS). partstruck is 16 million
+frames and needs about 2 GB of memory.
 """
 
 import argparse
-import os
 import re
 import sys
 import time
@@ -39,30 +38,20 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
-import paths                                                # noqa: E402
 
-VTRUX = Path(paths.data_dir())          # SeaDrive projects/vtrux (paths.py)
-
-import capture_filter
 import capture_pins
 import machine as M
 import replay
 
-ARTIFACTS = VTRUX / "notes" / "artifacts"
-LOGS = VTRUX / "logs"    # the old folder: read for a pinned case only
-                         # through paths.locate_log (case_files)
-
 
 class Case(object):
-    def __init__(self, name, why, sources, expect, order_by_header=False):
+    """One capture and what the core must do on it. The capture is the one
+    capture_pins.REGRESS_PINS names for the case."""
+
+    def __init__(self, name, why, expect):
         self.name = name
         self.why = why
-        # glob-ish paths under the old logs/; a pinned case reads its pins'
-        # names instead (case_files), which regress_offline_test checks
-        # against these patterns
-        self.sources = sources
         self.expect = expect
-        self.order_by_header = order_by_header
 
 
 CASES = [
@@ -76,18 +65,15 @@ CASES = [
          "accept. Before the fallback existed it armed and logged "
          "'LOW_POWER accepted' at the genuine stop, which is what this "
          "expectation used to assert.",
-         ["vtrux_charge_M1_T*.log", "vtrux_M1_T20.log"],
          dict(modified=0, synthesized=0,
               must_event=r"booted into a session already running: "
                          r"PASSTHROUGH until the next session boundary a=\d+ ",
               must_not_event=r"LOW_POWER (?:overridden|accepted)",
-              final_state=("PASSTHROUGH",)),
-         order_by_header=True),
+              final_state=("PASSTHROUGH",))),
 
     Case("evap_80pct",
          "The evap 80 % ceiling: the VCU stopped at SoC 80 with bcm_chg_max "
          "still at 300 A. This is the one that must be overridden.",
-         ["vtruxchargeafterexportchargetest-80pctcv.log"],
          # Note the limit of replay: once the interposer overrides the stop,
          # the captured charger still shuts down, because in reality it was
          # never told to keep going. Replay proves the DECISION is right; only
@@ -100,7 +86,6 @@ CASES = [
          "Badly imbalanced pack: a low-power-mode transient 31 s in (must be "
          "ignored as a startup blip) and a genuine stop at vmax 3590 mV "
          "followed by a 6 h balancing tail (must pass through).",
-         ["big-logs/vtrux_partstruck_charge.log"],
          # Partstruck test set P1 (user-approved via the reviewer,
          # 2026-10-09; spec 26f2940b). The times come from an independent
          # cantools decode of this pinned stream on the same time base
@@ -142,7 +127,6 @@ CASES = [
          "transparent on the charger's plug-out report at 57.9 s and to "
          "PASSTHROUGH on the real STAND_BY at 59 s -- nothing modified "
          "(spec 9, user 2026-10-08).",
-         ["unidentified-bus/vtrux_partstruck_chargeagain3.log"],
          dict(modified=0, synthesized=0,
               must_event=r"waiting out the arm delay",
               must_not_event=r"LOW_POWER (?:overridden|accepted)",
@@ -162,70 +146,25 @@ CASES = [
 BY_NAME = {c.name: c for c in CASES}
 
 
-def case_files(case, places=None):
-    """The case's raw captures -> ([(name under logs/, Path, place)],
-    missing). A pinned case reads exactly its pinned files, each found by
-    paths.locate_log (CANLogs by base name, else the old logs/ folder; the
-    charge-interposer reviewer's batch 2026-12-17 (1)); a glob in the flat
-    CANLogs folder could take files no pin names. A case with no pin globs
-    its patterns in the old folder, as before, so its measured line can be
-    pinned."""
+def read_case(case, verbose=True):
+    """The case's capture through its pin -> (Capture, None), or (None, why
+    refused)."""
     pin = capture_pins.REGRESS_PINS.get(case.name)
     if pin is None:
-        found = []
-        for pat in case.sources:
-            found.extend((p.relative_to(LOGS).as_posix(), p, paths.LOG_OLD)
-                         for p in sorted(LOGS.glob(pat)))
-        missing = [p for p in case.sources if not list(LOGS.glob(p))]
-        return found, missing
-    found, missing = [], []
-    for rel in sorted(pin["sources"]):
-        try:
-            p, place = paths.locate_log(rel, places)
-        except paths.PathsError:
-            missing.append(rel)
-            continue
-        found.append((rel, Path(p), place))
-    return found, missing
-
-
-def prepare(case, keep, verbose=True):
-    """Filter the case's raw captures down to the charge-control IDs ->
-    (the filtered file, {path under logs/: sha256} from the read that
-    filtered them, None) or (None, None, why refused). A pinned case's
-    captures are checked against their pins in that read (capture_filter;
-    2026-12-18)."""
-    found, missing = case_files(case)
-    if missing:
-        return None, None, "missing capture(s): %s" % ", ".join(missing)
-    if verbose:
-        print("   captures: %s" % paths.log_places_text([f[2] for f in found]))
-    return _filter(case, found, keep, verbose)
-
-
-def _filter(case, found, keep, verbose):
-    """`found`: case_files()'s [(name under logs/, Path, place)]. `keep` no
-    longer reuses an earlier filtered copy: its captures would not be read,
-    so not hashed."""
-    pin = capture_pins.REGRESS_PINS.get(case.name)
-    pins = [pin["sources"].get(rel) for rel, _p, _pl in found] if pin else None
-    files = [str(p) for _rel, p, _pl in found]
-    rel_of = dict(zip(files, [rel for rel, _p, _pl in found]))
-    out = ARTIFACTS / ("filt_%s.log" % case.name)
-    if verbose:
-        total = sum(p.stat().st_size for _rel, p, _pl in found)
-        print("   filtering %d file(s), %.1f MB ..." % (len(found), total / 1e6))
+        return None, "no pin in capture_pins.REGRESS_PINS (spec 9.1)"
     t0 = time.time()
     try:
-        _order, hashes = capture_filter.filter_captures(
-            str(out), files, pins, order_by_header=case.order_by_header)
-    except capture_filter.CaptureRefused as e:
-        return None, None, "capture refused (spec 9.1): %s" % e
-    raw = {rel_of[f]: h for f, h in hashes.items()}
+        cap = replay.open_capture(pin["capture"])
+    except Exception as e:
+        # the reader's own refusal, by name: its module is loaded by the
+        # call above. Anything else is a fault of the harness.
+        if type(e).__name__ != "CaptureError":
+            raise
+        return None, "capture refused (spec 9.1): %s" % e
     if verbose:
-        print("   filtered to %.1f MB in %.0f s"
-              % (out.stat().st_size / 1e6, time.time() - t0))
-    return out, raw, None
+        print("   capture %s: %d frames read, its pin, %.0f s"
+              % (pin["capture"], len(cap), time.time() - t0))
+    return cap, None
 
 
 def check_state_events(events, want):
@@ -272,23 +211,19 @@ def check_state_path(states, want):
 
 
 def run_case(case, args):
-    path, raw, err = prepare(case, args.keep_filtered)
+    cap, err = read_case(case)
     if err:
         return [(False, err)], None
     core = M.InterposerCore(M.Config(), now_ms=0)
     t0 = time.time()
     try:
-        res = replay.replay_offline(str(path), core,
-                                    progress=args.progress or None)
-    except replay.BusUnresolved as exc:
+        res = replay.replay_offline(cap, core, progress=args.progress or None,
+                                    ids=replay.CHARGE_CONTROL_IDS)
+    except Exception as e:
+        if type(e).__name__ != "BusUnresolved":
+            raise
         # refused, not guessed: the powertrain bus is not identified
-        return [(False, "powertrain bus: %s" % exc)], None
-    finally:
-        if not args.keep_filtered:
-            try:
-                os.remove(path)
-            except OSError:
-                pass
+        return [(False, "powertrain bus: %s" % e)], None
 
     # spec 8.3: the name, then a= b= c=, as the board and interposer_sim
     # write it (the values left the name at 7078b5e / 817f7cf)
@@ -296,17 +231,14 @@ def run_case(case, args):
                        % ((ev[0] / 1000.0, ev[1], ev[2]) + tuple(ev.fields()))
                        for ev in res["events"])
     checks = []
-    # spec 9.1: the raw captures and the stream the core was fed must match
-    # the pins held in capture_pins.py; `raw` is the hash of the one read
-    # that filtered each capture (prepare)
-    probs = capture_pins.check_regress(case.name, raw,
-                                       res["stimulus_sha256"],
+    # spec 9.1: the stream the core was fed must match its pin, as the
+    # capture did when it was read
+    probs = capture_pins.check_regress(case.name, res["stimulus_sha256"],
                                        res["frames_in"])
     checks.append((not probs, "; ".join(probs) if probs else
-                   "pinned stimulus (spec 9.1): %d raw file(s) and the %d-frame "
+                   "pinned stimulus (spec 9.1): the capture and the %d-frame "
                    "stream %s match their pins"
-                   % (len(raw), res["frames_in"],
-                      res["stimulus_sha256"][:16])))
+                   % (res["frames_in"], res["stimulus_sha256"][:16])))
     e = case.expect
     if "modified" in e:
         checks.append((res["modified"] == e["modified"],
@@ -347,9 +279,6 @@ def main():
     ap.add_argument("case", nargs="*")
     ap.add_argument("--list", action="store_true")
     ap.add_argument("--all", action="store_true")
-    ap.add_argument("--keep-filtered", action="store_true",
-                    help="keep the filtered captures in notes/artifacts/ "
-                         "(they are large; regenerating takes seconds)")
     ap.add_argument("--progress", type=int, default=0,
                     help="print a line every N frames")
     args = ap.parse_args()

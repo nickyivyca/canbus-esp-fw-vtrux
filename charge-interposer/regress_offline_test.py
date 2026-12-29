@@ -7,28 +7,22 @@ the replay produced on 2026-10-08 and fails each way it should -- an event
 missing, out of its window, out of order, or with the wrong state -- without
 the multi-GB capture.
 
-regress.py resolves REVERSE_IT_DIR at import, so a throwaway reverse-it
-root is built for it and removed.
-
-regress.case_files (the charge-interposer reviewer's batch 2026-12-17 (1),
-the captures' move to CANLogs/VtruxLogs): a pinned case reads exactly its
-pinned files, each by paths.locate_log (CANLogs by base name, else the old
-logs/ folder), never a glob in the flat folder; a missing one is named;
-prepare filters each where it was found and gives the sha256 of that same
-read, by name under logs/, and refuses one that is not its pin (capture_
-filter, 2026-12-18); a case with no pin globs the
-old folder as before; and every real case's pinned names match its
-patterns, each pattern at least one.
+read_cases (2026-12-28): a case reads the capture its pin names, through
+replay.open_capture and so shared/models' reader; a capture the reader
+refuses, a case with no pin and a powertrain bus that content does not name
+each fail the case, by reason; any other error is raised, not judged; and
+the stream fed to the core, the charge-control ids only, is held to its pin.
+iter_cases: replay.iter_pt over small captures: channel, ids, exact whole
+milliseconds, and pieces.
 
 Run:  python charge-interposer/regress_offline_test.py
       python charge-interposer/regress_offline_test.py --can-fail
-        runs this test with each mutant of regress.py in MUTANTS (its text
-        run in the real module's namespace through REGRESS_UNDER_TEST); each
-        must make it fail, and the unmutated text must pass.
+        runs this test with each mutant of regress.py and replay.py in
+        MUTANTS (its text run in the real module's namespace through
+        <MODULE>_UNDER_TEST); each must make it fail, and the unmutated
+        text must pass.
 """
 
-import fnmatch
-import hashlib
 import os
 import subprocess
 import sys
@@ -116,11 +110,11 @@ def states_sampling_cases():
                 self.state = 4          # TERMINATED on a tick, unlogged
             return []
 
-    frames = [(i * 0.02, 0x410, False, bytes(8)) for i in range(8)]
+    frames = [(i * 20000, 0x410, False, bytes(8)) for i in range(8)]
     saved = RP.iter_pt
-    RP.iter_pt = lambda path, bus_filter=None, ids=None: iter(frames)
+    RP.iter_pt = lambda cap, bus, ids: iter(frames)
     try:
-        res = RP.replay_offline("unused", Quiet(), bus_filter=2)
+        res = RP.replay_offline(None, Quiet(), bus_filter=2)
     finally:
         RP.iter_pt = saved
     got = [s for _, s in res["states"]]
@@ -129,182 +123,210 @@ def states_sampling_cases():
           "the starting state first -> %s" % res["states"])
 
 
-def bus_cases():
-    """replay.choose_pt_bus (rev 2): the powertrain bus is identified only
-    when the evidence separates, else refused with the reason."""
-    import replay as RP
-    A = sorted(RP.PT_ANCHORS)
-    k = RP.PT_MIN_ANCHORS
-
-    def ev(**chans):
-        # chans: name -> (ids seen, total frames); as pt_bus_evidence does,
-        # only PT_ANCHORS ids are recorded in the set
-        out = {}
-        for b, (ids, tot) in chans.items():
-            got = set(ids) & RP.PT_ANCHORS
-            out[b] = (len(got) * 10, got, tot)
-        return out
-
-    def refused(e):
-        try:
-            RP.choose_pt_bus(e)
-        except RP.BusUnresolved as exc:
-            return str(exc)
-        return None
-
-    bus, why = RP.choose_pt_bus(ev(c1=(A, 5000), c2=([0x1E5, 0x500], 4000)))
-    check(bus == "c1" and "8 of 8" in why,
-          "all anchors on one channel, none on the other -> that channel")
-    bus, _ = RP.choose_pt_bus(ev(c3=(A[:k], 900)))
-    check(bus == "c3", "a single-channel capture with %d distinct anchors "
-                       "-> accepted on its own evidence" % k)
-    r = refused(ev(c3=(A[:k - 1], 900)))
-    check(r is not None and "fewer than %d" % k in r,
-          "one anchor short of the threshold -> refused, not selected "
-          "(the single-candidate null discriminator) -> %s" % r)
-    r = refused(ev(c1=(A, 5000), c2=([A[0]], 4000)))
-    check(r is not None and "do not separate" in r,
-          "one stray anchor on a second channel -> refused, not decided by "
-          "frame count")
-    r = refused(ev(c1=([0x1E5], 100), c2=([0x500], 100)))
-    check(r is not None and "no powertrain anchor" in r,
-          "no anchor anywhere -> refused; rev 1 returned None and fed every "
-          "bus to the core")
-    check(refused({}) is not None, "an empty capture -> refused")
+def capture(reader, rows):
+    """A Capture of rows (t_us, channel, id, extended, data)."""
+    recs = b"".join(reader.RECORD.pack(t, i, b, 1 if x else 0,
+                                       len(d) << 4 | len(d), d)
+                    for t, b, i, x, d in rows)
+    return reader.Capture("standin", recs)
 
 
-def _put(p, text):
-    os.makedirs(os.path.dirname(p), exist_ok=True)
-    with open(p, "w") as f:
-        f.write(text)
-    return hashlib.sha256(text.encode()).hexdigest()
+T0 = 1766000000000000            # a UTC time in microseconds
 
 
-def files_cases(RG, tmp):
-    """regress.case_files and source_hashes on a stand-in pinned case."""
-    from pathlib import Path
-    import capture_pins
-    import paths
-    new = os.path.join(tmp, "CANLogs", "VtruxLogs")
-    old = os.path.join(tmp, "projects", "vtrux", "logs")
-    h1 = _put(os.path.join(new, "vtrux_charge_M1_T1.log"), "t1")
-    _put(os.path.join(new, "vtrux_charge_M1_T99.log"), "unpinned")
-    h2 = _put(os.path.join(old, "big-logs", "x.log"), "x")
-    _put(os.path.join(old, "vtrux_charge_M1_T7.log"), "old, unpinned")
-    case = RG.Case("standin", "", ["vtrux_charge_M1_T*.log", "big-logs/x.log"],
-                   {})
-    saved_logs = RG.LOGS
-    capture_pins.REGRESS_PINS["standin"] = dict(
-        sources={"vtrux_charge_M1_T1.log": h1, "big-logs/x.log": h2},
-        stimulus="-", frames_in=0)
+def iter_cases(reader, RP):
+    d8 = bytes(range(8))
+    # channel 2 is the powertrain; the first of its frames that is asked for
+    # sets the zero, not the capture's first
+    rows = [(T0, 1, 0x410, False, d8), (T0 + 100, 2, 0x051, False, d8),
+            (T0 + 1500, 2, 0x410, False, d8),
+            (T0 + 2499, 2, 0x18FFD4C0, True, d8[:3]),
+            (T0 + 30500, 1, 0x410, False, d8),
+            (T0 + 30500, 2, 0x420, False, d8),
+            (T0 + 30600, 2, 0x18FFD5C0, True, d8)]
+    want = [(0, 0x410, False, d8), (999, 0x18FFD4C0, True, d8[:3]),
+            (29000, 0x420, False, d8)]
+    ids = {0x410, 0x420, 0x18FFD4C0}
+    saved = RP.CHUNK
     try:
-        RG.LOGS = Path(old)
-        found, missing = RG.case_files(case, (new, old))
-        want = [("big-logs/x.log", Path(old, "big-logs", "x.log"), paths.LOG_OLD),
-                ("vtrux_charge_M1_T1.log", Path(new, "vtrux_charge_M1_T1.log"),
-                 paths.LOG_NEW)]
-        check((found, missing) == (want, []),
-              "a pinned case reads exactly its pinned files, each where "
-              "locate_log finds it, no file its globs would add -> %s"
-              % [(r, pl) for r, _p, pl in found])
-        os.remove(os.path.join(new, "vtrux_charge_M1_T1.log"))
-        found, missing = RG.case_files(case, (new, old))
-        check(missing == ["vtrux_charge_M1_T1.log"]
-              and [f[0] for f in found] == ["big-logs/x.log"],
-              "a pinned file in neither place is named missing -> %s" % missing)
-        h1 = _put(os.path.join(new, "vtrux_charge_M1_T1.log"), "t1")
-        real = RG.paths.locate_log
-        RG.paths.locate_log = lambda rel, places=None: real(rel, (new, old))
-        os.makedirs(str(RG.ARTIFACTS), exist_ok=True)
-        try:
-            out, got, err = RG.prepare(case, False, verbose=False)
-            check(err is None and got == {"vtrux_charge_M1_T1.log": h1,
-                                          "big-logs/x.log": h2}
-                  and out is not None and out.is_file(),
-                  "prepare filters each pinned file where it was found and "
-                  "gives the hashes of that read, by name under logs/ -> %s %s"
-                  % (got, err))
-            if out is not None and out.is_file():
-                os.remove(str(out))
-            capture_pins.REGRESS_PINS["standin"]["sources"]["big-logs/x.log"] = \
-                "0" * 64
-            out, got, err = RG.prepare(case, False, verbose=False)
-            check(out is None and err and "refused" in err and "pinned" in err
-                  and not os.path.exists(str(RG.ARTIFACTS / "filt_standin.log")),
-                  "prepare refuses a pinned file that is not its pin, in the "
-                  "read that filters it, and keeps no output -> %s" % err)
-            capture_pins.REGRESS_PINS["standin"]["sources"]["big-logs/x.log"] = h2
-        finally:
-            RG.paths.locate_log = real
-        del capture_pins.REGRESS_PINS["standin"]
-        found, missing = RG.case_files(case, (new, old))
-        check(sorted(f[0] for f in found) == ["big-logs/x.log",
-                                              "vtrux_charge_M1_T7.log"]
-              and all(f[2] == paths.LOG_OLD for f in found) and not missing,
-              "a case with no pin globs its patterns in the old folder, as "
-              "before -> %s" % [f[0] for f in found])
+        for n in (saved, 1, 2, 3):
+            RP.CHUNK = n
+            got = list(RP.iter_pt(capture(reader, rows), 2, ids))
+            check(got == want, "iter_pt in pieces of %d: one channel, the ids "
+                  "asked for, whole microseconds from the first of them, the "
+                  "extended flag and the data's length -> %s" % (n, got))
     finally:
+        RP.CHUNK = saved
+    check(list(RP.iter_pt(capture(reader, rows), 5, ids)) == [],
+          "a channel with no frame gives none")
+
+    class Clock(object):
+        """A core that keeps the times it is given."""
+        state, events = 0, ()
+
+        def __init__(self):
+            self.t = []
+
+        def on_vehicle_frame(self, arb, ext, data, t_ms):
+            self.t.append(t_ms)
+            return []
+
+        on_charger_frame = on_vehicle_frame
+
+        def tick(self, t_ms):
+            return []
+    # each of these is one ms early as int(seconds * 1000)
+    ms = [0, 1001, 1005, 2010, 4020, 8041]
+    core = Clock()
+    RP.replay_offline(capture(reader, [(T0 + m * 1000, 2, 0x410, False, d8)
+                                       for m in ms]), core, bus_filter=2)
+    check(core.t == ms, "a frame on a whole millisecond is fed at it -> %s"
+          % core.t)
+
+
+def read_cases(RG, reader):
+    import capture_pins
+    import shared_pin
+    RP = RG.replay
+    anchors = sorted(reader.PT_ANCHORS)
+    d8 = bytes(8)
+    good = [(T0 + 1000 * k, 2, i, i > 0x7FF, d8)
+            for k, i in enumerate(anchors + [0x18FFD5C0])]
+    calls = []
+
+    class Fake(object):
+        """The reader, with read() answering from here."""
+        CaptureError, BusUnresolved = reader.CaptureError, reader.BusUnresolved
+        answer = None
+
+        @classmethod
+        def read(cls, name, pin, ids=None):
+            calls.append((name, pin))
+            if isinstance(cls.answer, Exception):
+                raise cls.answer
+            return cls.answer
+
+    case = RG.Case("standin", "", dict(modified=0))
+    args = type("A", (), {"progress": 0})()
+    pin = {"file": {"path": "x", "sha256": "0" * 64}}
+    saved = shared_pin.use_captures
+    shared_pin.use_captures = lambda *a, **k: Fake
+    try:
+        checks, info = RG.run_case(case, args)
+        check(info is None and not checks[0][0]
+              and "no pin in capture_pins.REGRESS" in checks[0][1]
+              and not calls, "a case with no pin fails, and nothing is read "
+              "-> %s" % checks)
+        capture_pins.REGRESS_PINS["standin"] = dict(
+            capture="cap", stimulus="-", frames_in=0)
+        checks, info = RG.run_case(case, args)
+        check(info is None and not checks[0][0]
+              and "refused" in checks[0][1] and "no pin" in checks[0][1]
+              and not calls, "a capture with no pin is refused, not read -> %s"
+              % checks)
+        capture_pins.CAPTURES["cap"] = pin
+        Fake.answer = reader.CaptureError("cap: sha256 1, pinned 0")
+        checks, info = RG.run_case(case, args)
+        check(info is None and len(checks) == 1 and not checks[0][0]
+              and "capture refused" in checks[0][1]
+              and "pinned 0" in checks[0][1] and calls == [("cap", pin)],
+              "the reader is asked for the case's capture by its pin, and its "
+              "refusal fails the case -> %s" % checks)
+        Fake.answer = OSError("not the reader's")
+        try:
+            RG.run_case(case, args)
+            raised = False
+        except OSError:
+            raised = True
+        check(raised, "an error that is no refusal is raised, not judged")
+        Fake.answer = capture(reader, good[:3])
+        checks, info = RG.run_case(case, args)
+        check(info is None and not checks[0][0]
+              and "powertrain bus" in checks[0][1],
+              "a bus that content does not name fails the case -> %s" % checks)
+        Fake.answer = capture(reader, good)
+        checks, info = RG.run_case(case, args)
+        n = info and info["res"]["frames_in"]
+        check(info is not None and not checks[0][0] and n == 7,
+              "a stream that is not its pin fails; 7 of the 9 frames are fed: "
+              "not 0x051, and not 0x18FFD5C0, no charge-control id -> %s, %s"
+              % (n, checks[0]))
+        capture_pins.REGRESS_PINS["standin"].update(
+            stimulus=info["res"]["stimulus_sha256"], frames_in=7)
+        checks, info = RG.run_case(case, args)
+        check(info is not None and all(x[0] for x in checks)
+              and len(checks) == 2, "...and with its pin the case passes -> %s"
+              % checks)
+    finally:
+        shared_pin.use_captures = saved
         capture_pins.REGRESS_PINS.pop("standin", None)
-        RG.LOGS = saved_logs
+        capture_pins.CAPTURES.pop("cap", None)
     for c in RG.CASES:
-        pin = capture_pins.REGRESS_PINS.get(c.name)
-        names = sorted(pin["sources"]) if pin else []
-        unmatched = [n for n in names
-                     if not any(fnmatch.fnmatchcase(n, p) for p in c.sources)]
-        empty = [p for p in c.sources
-                 if not any(fnmatch.fnmatchcase(n, p) for n in names)]
-        check(pin is not None and not unmatched and not empty,
-              "case %s: pinned, each pinned name matches its patterns and "
-              "each pattern a pinned name (%d file(s))" % (c.name, len(names)))
+        check(c.name in capture_pins.REGRESS_PINS, "case %s is pinned" % c.name)
 
 
-# (what, text in regress.py, its replacement): each must make this test fail.
+# (file, what, its text there, the replacement): each must make this test fail.
 MUTANTS = [
-    ("a pinned case globbed in the old folder",
-     "    if pin is None:\n        found = []\n",
-     "    if True:\n        found = []\n"),
-    ("the place not kept",
-     "        found.append((rel, Path(p), place))\n",
-     "        found.append((rel, Path(p), paths.LOG_OLD))\n"),
-    ("a missing pinned file not named",
-     "            missing.append(rel)\n", "            pass\n"),
-    ("prepare's hashes not by name under logs/",
-     "    raw = {rel_of[f]: h for f, h in hashes.items()}\n",
-     "    raw = {os.path.basename(f): h for f, h in hashes.items()}\n"),
-    ("prepare passes no pins to the filter",
-     "    pins = [pin[\"sources\"].get(rel) for rel, _p, _pl in found] if pin else None\n",
-     "    pins = None\n"),
-    ("a pinned case also takes its glob's matches in CANLogs",
-     "        found.append((rel, Path(p), place))\n",
-     "        found.append((rel, Path(p), place))\n"
-     "    if places and places[0]:\n"
-     "        for pat in case.sources:\n"
-     "            for q in sorted(Path(places[0]).glob(pat)):\n"
-     "                if q.name not in [f[1].name for f in found]:\n"
-     "                    found.append((q.name, q, paths.LOG_NEW))\n"),
+    ("regress.py", "a refused capture raised, not judged",
+     '        if type(e).__name__ != "CaptureError":\n', "        if True:\n"),
+    ("regress.py", "any error taken as a refusal",
+     '        if type(e).__name__ != "CaptureError":\n            raise\n', ""),
+    ("regress.py", "the case's name read, not its pin's capture",
+     'replay.open_capture(pin["capture"])', "replay.open_capture(case.name)"),
+    ("regress.py", "a case with no pin run without one",
+     '        return None, "no pin in capture_pins.REGRESS_PINS (spec 9.1)"\n',
+     '        pin = {"capture": case.name}\n'),
+    ("regress.py", "every known id fed",
+     "                                    ids=replay.CHARGE_CONTROL_IDS)\n",
+     "                                    ids=None)\n"),
+    ("regress.py", "an unnamed bus raised, not judged",
+     '        if type(e).__name__ != "BusUnresolved":\n', "        if True:\n"),
+    ("regress.py", "the stream's pin not judged",
+     '    checks.append((not probs, "; ".join(probs) if probs else\n',
+     '    checks.append((True, "; ".join(probs) if probs else\n'),
+    ("replay.py", "a capture with no pin read without one",
+     "    if pin is None:\n", "    if False:\n"),
+    ("replay.py", "every channel taken",
+     '(part["bus"] == bus) & ', ""),
+    ("replay.py", "every id taken",
+     ' & np.isin(part["id"], want)', ""),
+    ("replay.py", "each piece timed from its own first frame",
+     "        if t0 is None:\n            t0 = int(part",
+     "        if True:\n            t0 = int(part"),
+    ("replay.py", "timed from the capture's first frame",
+     '            t0 = int(part["t"][0])\n', '            t0 = int(r["t"][0])\n'),
+    ("replay.py", "the last piece left out",
+     "range(0, len(r), CHUNK)", "range(0, len(r) - CHUNK + 1, CHUNK)"),
+    ("replay.py", "every frame extended",
+     "bool(flags & 1)", "True"),
+    ("replay.py", "the data not cut to its length",
+     "bytes(data)[:size & 15]", "bytes(data)"),
+    ("replay.py", "milliseconds from decimal seconds (until 2026-12-28)",
+     "        t_ms = t_us // 1000\n", "        t_ms = int(t * 1000)\n"),
 ]
 
 
 def can_fail():
-    here = os.path.join(HERE, "regress.py")
-    with open(here, encoding="utf-8") as f:
-        text = f.read()
+    text = {}
+    for name in ("regress.py", "replay.py"):
+        with open(os.path.join(HERE, name), encoding="utf-8") as f:
+            text[name] = f.read()
     work = scratch_dir.make("regress-offline-canfail")
     bad = caught = 0
     try:
-        runs = [("unmutated", text)]
-        for what, o, n in MUTANTS:
-            if text.count(o) != 1:
-                print("FAIL  mutant %r: its text is in regress.py %d times"
-                      % (what, text.count(o)))
+        runs = [("regress.py", "unmutated", text["regress.py"])]
+        for name, what, o, n in MUTANTS:
+            if text[name].count(o) != 1:
+                print("FAIL  mutant %r: its text is in %s %d times"
+                      % (what, name, text[name].count(o)))
                 bad += 1
                 continue
-            runs.append((what, text.replace(o, n)))
-        for i, (what, t) in enumerate(runs):
-            p = os.path.join(work, "regress_%d.py" % i)
+            runs.append((name, what, text[name].replace(o, n)))
+        for i, (name, what, t) in enumerate(runs):
+            p = os.path.join(work, "%s_%d.py" % (name[:-3], i))
             with open(p, "w", encoding="utf-8") as f:
                 f.write(t)
-            env = dict(os.environ, REGRESS_UNDER_TEST=p)
+            env = dict(os.environ, **{name[:-3].upper() + "_UNDER_TEST": p})
             rc = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)],
                                 env=env, stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL).returncode
@@ -328,51 +350,42 @@ def can_fail():
 def main():
     if sys.argv[1:] == ["--can-fail"]:
         return can_fail()
-    tmp = scratch_dir.make("regress-offline-test")
-    saved = os.environ.get("REVERSE_IT_DIR")
-    try:
-        os.makedirs(os.path.join(tmp, "projects", "vtrux", "notes",
-                                 "artifacts"))
-        os.environ["REVERSE_IT_DIR"] = tmp
-        import regress as RG
-        if os.environ.get("REGRESS_UNDER_TEST"):
-            with open(os.environ["REGRESS_UNDER_TEST"], encoding="utf-8") as f:
-                exec(compile(f.read(), RG.__file__, "exec"), RG.__dict__)
-        files_cases(RG, tmp)
-        want = RG.BY_NAME["above_ceiling_start"].expect["state_events"]
-        check(len(want) == 2, "the 83 %% case declares two transitions (%s)"
-              % (want,))
+    import regress as RG
+    for mod in (RG, RG.replay):
+        p = os.environ.get(mod.__name__.upper() + "_UNDER_TEST")
+        if p:
+            with open(p, encoding="utf-8") as f:
+                exec(compile(f.read(), mod.__file__, "exec"), mod.__dict__)
+    import shared_pin
+    reader = shared_pin.use_captures()
+    iter_cases(reader, RG.replay)
+    read_cases(RG, reader)
+    want = RG.BY_NAME["above_ceiling_start"].expect["state_events"]
+    check(len(want) == 2, "the 83 %% case declares two transitions (%s)"
+          % (want,))
 
-        ok, why = RG.check_state_events(REAL, want)
-        check(ok, "the events the replay produced pass -> %s" % why)
+    ok, why = RG.check_state_events(REAL, want)
+    check(ok, "the events the replay produced pass -> %s" % why)
 
-        def mut(fn):
-            return RG.check_state_events(fn(list(REAL)), want)
+    def mut(fn):
+        return RG.check_state_events(fn(list(REAL)), want)
 
-        ok, why = mut(lambda e: [x for x in e if x[1] != "TERMINATED"])
-        check(not ok and "no TERMINATED" in why,
-              "the plug-out transition missing fails -> %s" % why)
-        ok, why = mut(lambda e: e[:3] + [(56500,) + e[3][1:]] + e[4:])
-        check(not ok and "outside" in why,
-              "the plug-out at 56.5 s, outside its window, fails -> %s" % why)
-        ok, why = mut(lambda e: e[:3] + [e[4], e[3]])
-        check(not ok, "PASSTHROUGH before TERMINATED fails -> %s" % why)
-        ok, why = mut(lambda e: e[:3] + [(57900, "SAFE") + e[3][2:]] + e[4:])
-        check(not ok, "the plug-out logged in SAFE, not TERMINATED, fails "
-              "-> %s" % why)
-        ok, why = mut(lambda e: e[:4] + [(61000,) + e[4][1:]])
-        check(not ok and "outside" in why,
-              "PASSTHROUGH at 61.0 s fails -> %s" % why)
-        path_cases(RG)
-        states_sampling_cases()
-    finally:
-        scratch_dir.remove(tmp)
-        if saved is None:
-            os.environ.pop("REVERSE_IT_DIR", None)
-        else:
-            os.environ["REVERSE_IT_DIR"] = saved
-
-    bus_cases()
+    ok, why = mut(lambda e: [x for x in e if x[1] != "TERMINATED"])
+    check(not ok and "no TERMINATED" in why,
+          "the plug-out transition missing fails -> %s" % why)
+    ok, why = mut(lambda e: e[:3] + [(56500,) + e[3][1:]] + e[4:])
+    check(not ok and "outside" in why,
+          "the plug-out at 56.5 s, outside its window, fails -> %s" % why)
+    ok, why = mut(lambda e: e[:3] + [e[4], e[3]])
+    check(not ok, "PASSTHROUGH before TERMINATED fails -> %s" % why)
+    ok, why = mut(lambda e: e[:3] + [(57900, "SAFE") + e[3][2:]] + e[4:])
+    check(not ok, "the plug-out logged in SAFE, not TERMINATED, fails "
+          "-> %s" % why)
+    ok, why = mut(lambda e: e[:4] + [(61000,) + e[4][1:]])
+    check(not ok and "outside" in why,
+          "PASSTHROUGH at 61.0 s fails -> %s" % why)
+    path_cases(RG)
+    states_sampling_cases()
 
     if failures:
         print("\n%d failure(s)" % failures)

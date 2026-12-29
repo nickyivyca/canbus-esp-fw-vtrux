@@ -38,10 +38,21 @@ shared_pin.use_models()
 
 from vtrux_models import Clock, Frame                       # noqa: E402
 from vtrux_models.charger import Charger                    # noqa: E402
+from vtrux_models.charger import charger as CHGM            # noqa: E402
 
 log = logging.getLogger("chg")
 
 PHYS_PERIOD = 0.020              # physics-link update interval, simulated s
+
+# --pull: the time from the handle's button to the control pilot's loss
+PULLS = {"slow": CHGM.PILOT_LOST_S, "quick": CHGM.PILOT_LOST_QUICK_S}
+
+
+def phys_out(c):
+    """[(id, data)]: what the charger puts on the physics link, the current
+    it delivers and its wake output. vehicle_sim.phys_in reads them."""
+    return [(busmod.PHYS_CURRENT_ID, busmod.encode_phys(c.delivered_current_a)),
+            (busmod.PHYS_WAKE_ID, busmod.encode_phys(c.output("evse_wake")))]
 
 # A sender that stalls for longer than the interposer's staleness window
 # (500 ms of SIMULATED time, i.e. 500/--time-scale ms of wall clock) trips the
@@ -85,7 +96,7 @@ class RepeatWall(object):
     """The wall time the charger model first stamped the override's repeat.
     The model stamps it on its own clock (Charger.repeat_seen_t, from the
     move into shared/models); the 4.1 stimuli count WALL seconds from it,
-    because the interposer's repeat is 20 frames at 50 ms of its own clock
+    because the interposer's repeat is 60 frames at 50 ms of its own clock
     at any --time-scale. seen() is called once a pass, after the frames are
     delivered, so the stamp is the pass's wall time."""
 
@@ -129,6 +140,16 @@ def build_parser():
                          "charging starts (0 = never): state 15 with "
                          "shutdownSource 11 and both connected flags cleared, "
                          "the way every captured hold actually ended")
+    ap.add_argument("--pull", choices=sorted(PULLS), default="slow",
+                    help="how fast every handle pull of the run is: the time "
+                         "from the handle's button to the control pilot's "
+                         "loss, %g s slow or %g s quick (shared/models, "
+                         "charger.md). After a slow pull the charger wakes "
+                         "again and the BMS starts again, the default (the "
+                         "user, 2026-12-28); after a quick one the BMS stays "
+                         "silent. It replaces vehicle_sim's "
+                         "--bms-reset-on-pull"
+                         % (PULLS["slow"], PULLS["quick"]))
     ap.add_argument("--replug-at", type=float, default=0.0,
                     help="spec 9 (A5): sim time to put the handle back in "
                          "after an unplug. A NEW session on the same run: the "
@@ -207,6 +228,7 @@ def make_charger(args, clock):
     c.pilot_start_min = args.pilot_start_min
     c.pilot_reset_after_standby_s = args.pilot_reset_after_standby_s
     c.fault_flag_lead_s = args.fault_flag_lead_s
+    c.pilot_lost_s = PULLS[args.pull]
     return c
 
 
@@ -339,10 +361,9 @@ def main():
                 charging_since = None
 
             if t >= next_phys:
-                phys.send(can.Message(arbitration_id=busmod.PHYS_CURRENT_ID,
-                                      is_extended_id=False,
-                                      data=busmod.encode_phys(
-                                          c.delivered_current_a)))
+                for fid, data in phys_out(c):
+                    phys.send(can.Message(arbitration_id=fid, data=data,
+                                          is_extended_id=False))
                 next_phys = t + PHYS_PERIOD
 
             # Spec 9 (6.1): --silent-at stops the charger transmitting

@@ -1,5 +1,10 @@
 """Tests for capture_pins.py and replay_offline's stimulus digest (spec 9.1).
 
+pin_cases: every pin in CAPTURES has the form shared/models' reader takes;
+the ids a frames pin covers are the ids the core can be fed and the bus's
+anchors; each regress case names a pinned capture; and the captures read as
+raw files are only those the CAN log archive does not hold (2026-12-28).
+
 A pin that cannot fail is not a pin, so most cases here must FAIL: a byte
 changed, a file missing, a capture-derived trace without a pin, and -- the
 reason the pins live in the repo -- a stimulus regenerated together with
@@ -113,95 +118,135 @@ def files_cases(root):
 
 def regress_cases():
     saved = CP.REGRESS_PINS
-    raw = {"a.log": "1" * 64}
-    CP.REGRESS_PINS = {"c": dict(sources=raw, stimulus="2" * 64,
-                                 frames_in=10)}
+    CP.REGRESS_PINS = {"c": dict(capture="x", stimulus="2" * 64, frames_in=10)}
     try:
-        check(not CP.check_regress("c", raw, "2" * 64, 10),
-              "regress: raw files, stream and count all match -> passes")
-        p = CP.check_regress("c", raw, "3" * 64, 10)
-        check(len(p) == 1 and "parser" in p[0],
-              "same raw capture, different stream FAILS and names the "
-              "parser / pre-filter / bus choice -> %s" % p)
-        p = CP.check_regress("c", raw, "2" * 64, 11)
+        check(not CP.check_regress("c", "2" * 64, 10),
+              "regress: stream and count match -> passes")
+        p = CP.check_regress("c", "3" * 64, 10)
+        check(len(p) == 1 and "bus or ids" in p[0],
+              "a different stream FAILS and names the choice of bus or ids, "
+              "since the capture was its pin -> %s" % p)
+        p = CP.check_regress("c", "2" * 64, 11)
         check(len(p) == 1 and "11 frames" in p[0],
               "same digest, different frame count FAILS")
-        p = CP.check_regress("c", {"a.log": "9" * 64}, "3" * 64, 10)
-        check(len(p) == 2 and "raw capture" in p[0] and "parser" not in p[1],
-              "a changed raw capture FAILS as such, without blaming the "
-              "parser -> %s" % p)
-        p = CP.check_regress("c", {}, "2" * 64, 10)
-        check(p and "raw capture" in p[0], "a missing raw file FAILS")
-        p = CP.check_regress("nopin", raw, "2" * 64, 10)
-        check(len(p) == 1 and "no pin" in p[0] and "measured" in p[0],
-              "a case with no pin FAILS and prints what it measured")
+        p = CP.check_regress("c", None, 0)
+        check(len(p) == 1, "no stream at all FAILS")
+        p = CP.check_regress("nopin", "2" * 64, 10)
+        check(len(p) == 1 and "no pin" in p[0] and "measured" in p[0]
+              and "2" * 64 in p[0],
+              "a case with no pin FAILS and prints what it measured, in full")
     finally:
         CP.REGRESS_PINS = saved
 
 
+# the logs the archive does not hold, so read as raw files (the archive's
+# listing, 2026-12-28)
+NOT_ARCHIVED = {"chargeagain3"}
+
+
+def pin_problems(captures, regress, reader):
+    """What is wrong with the capture pins, [] when nothing is."""
+    probs = []
+    need = replay.VEHICLE_IDS | replay.CHARGER_IDS | reader.PT_ANCHORS
+    for name, pin in sorted(captures.items()):
+        try:
+            kind, body = reader.check_pin(name, pin)
+        except reader.CaptureError as e:
+            probs.append("%s: %s" % (name, e))
+            continue
+        if (kind == "file") != (name in NOT_ARCHIVED):
+            probs.append("%s: a %s pin; the archive %s it"
+                         % (name, kind, "does not hold" if name in NOT_ARCHIVED
+                            else "holds"))
+        if kind == "frames":
+            ids, bus = reader.cover_of(body)
+            if ids is None or ids != need or bus is not None:
+                probs.append("%s: covers ids %s on bus %s, not every id the "
+                             "core is fed and the bus's anchors on every bus"
+                             % (name, reader.ids_text(ids), bus))
+            bad = [l for l in body["logs"]
+                   if not l.startswith("canarchive://vtrux/")]
+            if bad or len(set(body["logs"])) != len(body["logs"]):
+                probs.append("%s: logs %s" % (name, bad or "named twice"))
+    for case, pin in sorted(regress.items()):
+        if pin.get("capture") not in captures:
+            probs.append("regress case %s: capture %r has no pin"
+                         % (case, pin.get("capture")))
+    return probs
+
+
+def pin_cases():
+    import copy
+    import shared_pin
+    reader = shared_pin.use_captures()
+    got = pin_problems(CP.CAPTURES, CP.REGRESS_PINS, reader)
+    check(not got, "the %d capture pins and %d regress cases hold together "
+          "-> %s" % (len(CP.CAPTURES), len(CP.REGRESS_PINS), got))
+    check(len(CP.CAPTURES["charge_M1"]["frames"]["logs"]) == 30,
+          "charge_M1 is its 30 logs")
+
+    def bad(what, frag, fn):
+        c, g = copy.deepcopy(CP.CAPTURES), copy.deepcopy(CP.REGRESS_PINS)
+        fn(c, g)
+        p = pin_problems(c, g, reader)
+        check(len(p) >= 1 and frag in p[0], "can fail: %s -> %s" % (what, p[:1]))
+
+    fr = "charging45"
+    bad("a sha256 cut short", "no sha256",
+        lambda c, g: c[fr]["frames"].update(sha256="ab"))
+    bad("an id left out of a frames pin", "covers ids",
+        lambda c, g: c[fr]["frames"].update(ids="051 410"))
+    bad("one bus only, so no choice by content", "covers ids",
+        lambda c, g: c[fr]["frames"].update(bus=3))
+    bad("a log that is not vtrux's in the archive", "logs",
+        lambda c, g: c[fr]["frames"].update(logs=["canarchive://coda/x.log"]))
+    bad("an archived log as a raw file", "the archive holds",
+        lambda c, g: c.update({fr: copy.deepcopy(c["chargeagain3"])}))
+    bad("a raw file of CANLogs' top level", "the archive holds every",
+        lambda c, g: c["chargeagain3"]["file"].update(
+            path="CANLogs/VtruxLogs/x.log"))
+    bad("a regress case whose capture has no pin", "has no pin",
+        lambda c, g: g["partstruck"].update(capture="nowhere"))
+
+
 def digest_of(frames):
-    """replay_offline's stimulus digest over `frames`, (t_s, id, ext,
-    data), with the parser stubbed out."""
+    """replay_offline's stimulus digest over `frames`, (t_us, id, ext,
+    data), with the reader stubbed out."""
     saved = replay.iter_pt
-    replay.iter_pt = lambda path, bus_filter=None, ids=None: iter(frames)
+    replay.iter_pt = lambda cap, bus, ids: iter(frames)
     try:
         core = M.InterposerCore(M.Config(), now_ms=0)
-        res = replay.replay_offline("unused", core, bus_filter=0)
+        res = replay.replay_offline(None, core, bus_filter=0)
     finally:
         replay.iter_pt = saved
     return res["stimulus_sha256"], res["frames_in"]
 
 
 def digest_cases():
-    base = [(0.000, 0x18FFD4C0, True, bytes.fromhex("0100000000000000")),
-            (0.012, 0x420, False, bytes.fromhex("0011223344556677")),
-            (0.100, 0x18EFC000, True, bytes.fromhex("0000000000000000"))]
+    base = [(0, 0x18FFD4C0, True, bytes.fromhex("0100000000000000")),
+            (12000, 0x420, False, bytes.fromhex("0011223344556677")),
+            (100000, 0x18EFC000, True, bytes.fromhex("0000000000000000"))]
     d0, n0 = digest_of(base)
     check(n0 == 3 and len(d0 or "") == 64,
           "replay_offline reports a stimulus digest over its 3 frames")
     check(digest_of(list(base))[0] == d0,
           "the digest is stable for the same stream")
     flip = list(base)
-    flip[1] = (0.012, 0x420, False, bytes.fromhex("0011223344556676"))
+    flip[1] = (12000, 0x420, False, bytes.fromhex("0011223344556676"))
     check(digest_of(flip)[0] != d0, "one data byte changed moves the digest")
     shift = list(base)
-    shift[1] = (0.013, 0x420, False, base[1][3])
+    shift[1] = (13000, 0x420, False, base[1][3])
     check(digest_of(shift)[0] != d0, "a frame 1 ms later moves the digest")
     ext = list(base)
-    ext[1] = (0.012, 0x420, True, base[1][3])
+    ext[1] = (12000, 0x420, True, base[1][3])
     check(digest_of(ext)[0] != d0, "the extended flag moves the digest")
     check(digest_of(base[:2])[0] != d0, "a dropped frame moves the digest")
     check(digest_of([base[1], base[0], base[2]])[0] != d0,
           "two frames swapped moves the digest")
 
 
-def base_name_cases():
-    """The raw capture pins name each base name once (the flat CANLogs
-    folder, batch 2026-12-17 (1)); a clash of path or of hash is caught."""
-    real = CP.raw_capture_pins()
-    n = sum(len(m) for _w, m in real)
-    check(CP.base_name_clashes(real) == [],
-          "the %d raw capture pins: each base name names one path and one "
-          "sha256" % n)
-    h = "a" * 64
-    path_clash = [("one", {"big-logs/x.log": h}), ("two", {"x.log": h})]
-    got = CP.base_name_clashes(path_clash)
-    check(len(got) == 1 and "x.log" in got[0],
-          "a base name under two paths is caught -> %s" % got)
-    hash_clash = [("one", {"x.log": h}), ("two", {"x.log": "b" * 64})]
-    check(len(CP.base_name_clashes(hash_clash)) == 1,
-          "a base name with two sha256s is caught")
-    same = [("one", {"big-logs/x.log": h}), ("two", {"big-logs/x.log": h})]
-    check(CP.base_name_clashes(same) == [],
-          "the same capture pinned twice (two regress cases) is no clash")
-    check(sorted(w for w, _m in real)
-          == sorted("regress " + c for c in CP.REGRESS_PINS),
-          "raw_capture_pins covers every regress case, and only them (the "
-          "fidelity raws are shared/models' pins from 2026-12-28)")
-
-
 def main():
-    base_name_cases()
+    pin_cases()
     root = scratch_dir.make("capture-pins-test")
     try:
         files_cases(root)

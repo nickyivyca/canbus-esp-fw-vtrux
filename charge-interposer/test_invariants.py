@@ -15,8 +15,9 @@ does now:
   1. every frame in is forwarded to the other port exactly once, unchanged
      except for the section 4 rewrites;
   2. nothing is rewritten unless the core is overriding;
-  3. no repeat burst exceeds 20 frames, and a burst that is not cut short by
-     the VCU's own page 00 (or a session boundary) delivers exactly 20;
+  3. no repeat burst exceeds 60 frames, and a burst that is not cut short by
+     the VCU's own page 00 (or a session boundary) delivers exactly 60 (20
+     until 2026-12-28, user);
   4. the core never originates a command of its own -- no STAND_BY, no
      EXPORT, nothing the VCU has not commanded or that section 4 would not
      rewrite it to (spec 5.3);
@@ -33,7 +34,7 @@ core was handed, nothing else; the reading of spec 4 / 9 behind it is the
 reviewer's (tracker section F, item 6): the latest 0x420 permission and the
 latest EVSE cap received before each page 01, within one page-01 count, and
 during an override every page 01 is rewritten. Also from rev 2:
-  - the burst length is the spec's literal 20, not the core's Config;
+  - the burst length is the spec's literal (60), not the core's Config;
   - only a VCU *page 00* cuts a repeat short (spec 4.1), not any 0x18EFC000;
   - each repeat's mode follows the 4.1 table's direction, and its bytes are
     the VCU's standing page 00 with only the mode changed (reading 3);
@@ -160,7 +161,7 @@ ALLOWED_REPEAT_MODES = (P.MODE_CHARGER, P.MODE_LOW_POWER)
 
 # Spec literals. Taken from the spec, never from machine.Config, so a core
 # whose Config drifted cannot move the goalposts it is measured against.
-BURST = 20                       # spec 4.1: "20 frames at 50 ms"
+BURST = 60                       # spec 4.1: "60 frames at 50 ms"
 CC_MIN_A = 5.0                   # spec 4: a CC command is a setpoint >= 5 A
 PAGE01_COUNT_A = P.UNIT          # one page-01 count, the tolerance (item 6)
 CHG_SILENCE_MS = 20000           # spec 6.1 charger-silence boundary
@@ -1272,7 +1273,7 @@ def test_invariants_hold_over_every_trace():
           % (p01, sep))
     ok(mirrors >= 1000, "rule 8.1 judged %d mirror frames" % mirrors)
     ok(full >= 10, "%d repeat bursts ran to completion and were judged "
-       "at exactly 20" % full)
+       "at exactly %d" % (full, BURST))
     ok(cut >= 2, "%d cut-short bursts were seen (replaced, superseded)"
        % cut)
     # Rule 6 (spec 5.2): the hold law judged in both directions and in the
@@ -1432,7 +1433,7 @@ def _mutations():
                                     setb(it[3], 1, it[3][1] ^ 0x01)))
 
     def m_rep_short(c, kind, arb_id, data, out):
-        # drop the 20th frame of every burst: 19 delivered, nothing cut it
+        # drop the last frame of every burst: 59 delivered, nothing cut it
         if not c.bursts or c.bursts[-1]["sent"] != BURST - 1:
             return out, 0
         return _rewrite(out, _is_rep(c, kind, arb_id), lambda it: None)
@@ -1446,9 +1447,13 @@ def _mutations():
         # stop every burst after 9 frames. VCU page 01 / 03 frames arrive
         # during it, and rev 1 counted any 0x18EFC000 as cutting a burst
         # short -- only a page 00 does (spec 4.1)
-        if not c.bursts or c.bursts[-1]["sent"] < 9:
+        # The mirrors go too: 51 repeats missing under their mirrors would
+        # fill the checker's list before the burst is judged.
+        if kind != "T" or not c.bursts or c.bursts[-1]["sent"] < 9:
             return out, 0
-        return _rewrite(out, _is_rep(c, kind, arb_id), lambda it: None)
+        rep = _is_rep(c, kind, arb_id)
+        return _rewrite(out, lambda it: rep(it) or it[1] == MIRROR_CMD,
+                        lambda it: None)
 
     def m_charger_on_release(c, kind, arb_id, data, out):
         def pred(it):
@@ -1621,8 +1626,8 @@ def _mutations():
             (m_p00_bytes, "other than the mode"),
         "repeat of STAND_BY": (m_rep_standby, "originated a command"),
         "repeat with the flow bit flipped": (m_rep_flow, "standing page 00"),
-        "burst of 19 with nothing cutting it": (m_rep_short, "with 19"),
-        "burst of 21": (m_rep_long, "more than 20"),
+        "burst of 59 with nothing cutting it": (m_rep_short, "with 59"),
+        "burst of 61": (m_rep_long, "more than 60"),
         "burst stopped at 9 with only non-page-00 frames around it":
             (m_rep_truncated, "with 9"),
         "CHARGER repeat on a release or trip":
@@ -1758,7 +1763,7 @@ def _dense_mutations():
 
     def m_gap_early(c, kind, arb_id, data, out):
         # each burst's 10th frame sent on the same step as its 9th, and the
-        # core's own 10th dropped: still 20 frames, one gap of 0 ms
+        # core's own 10th dropped: still 60 frames, one gap of 0 ms
         if not c.bursts:
             return out, 0
         b = c.bursts[-1]

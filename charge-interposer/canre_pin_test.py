@@ -32,8 +32,9 @@ METADATA, direct_url.json and a RECORD of sha256s), so no network is needed:
      .git anywhere and no $CANRE_DIR it is refused, naming CANRE_DIR;
      $CANRE_DIR, when set, is the folder; a relative one is refused.
   6. Every .py under charge-interposer/ (firmware/ aside) that imports canre
-     also calls canre_pin.use or paths.add_canre, and replay.py is among
-     them. Control: a planted file importing canre without either is
+     also calls canre_pin.use or paths.add_canre. None does since
+     2026-12-28: replay.py, the last, reads its captures through
+     shared/models' reader. Control: a planted file importing canre without either is
      flagged; with one, not.
   7. The real install of the pin passes verify(): in a worktree the one
      `canre_pin.py install` made; on madhouse the shipped $CANRE_DIR.
@@ -364,9 +365,6 @@ def checks():
 
         # 6. every importer goes through the pin
         found = importers(HERE)
-        names = sorted(os.path.basename(f) for f, _ in found)
-        check("6 the canre importers are found (replay.py among them)",
-              "replay.py" in names, names)
         check("6 every one of them calls canre_pin.use or paths.add_canre",
               all(ok for _, ok in found), [f for f, ok in found if not ok])
         pl = os.path.join(base, "planted")
