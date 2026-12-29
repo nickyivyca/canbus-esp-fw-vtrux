@@ -1,0 +1,22 @@
+{
+ "parts": {
+  "the OCV curve, the resistance and the balancing threshold": {
+   "captures": [
+    "vtrux_charge_M1",
+    "vtrux_partstruck_charge",
+    "vtruxchargeafterexportchargetest-80pctcv"
+   ],
+   "extracts": {}
+  },
+  "the knee, 3.48 to 3.58 V": {
+   "captures": [
+    "vtrux_20260503_192242",
+    "vtrux_partstruck_charge"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/knee_charge_to_voltage.txt": "b292bada5a8ae60862aeee88afa6cfa41e7b5265b8965bc8f5309d7a062ea8ab"
+   }
+  }
+ },
+ "what": "the captures and extracts that the pack model was fitted on (vtrux_models.fidelity.fits)"
+}

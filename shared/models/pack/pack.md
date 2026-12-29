@@ -72,13 +72,19 @@ and is not a signal.
 | OCV curve, resistance, balancing threshold | `vtrux_charge_M1`, `vtruxchargeafterexportchargetest-80pctcv`, `vtrux_partstruck_charge` | by hand; no script is recorded |
 | The knee, 3.48 to 3.58 V | `vtrux_partstruck_charge`; the hold of `vtrux_20260503_192242` agrees within 30 % | `interposer-firmware/knee_charge_to_voltage.py` and `.txt`, 2026-09-16 |
 
-**Pins:** the model has no `pins.json`. `vtrux_partstruck_charge` and the
-80 % capture are pinned in `../vcu/pins.json` and `../bms/pins.json`. The
-other two are not pinned in `shared/models/`.
+**Pins:** `fits.json` names these captures and the knee's extract, by sha256.
+Each capture's pin is in `../fidelity/fit_captures.json`. The check
+`fid-fit-captures` refuses a capture or an extract that is not its pin.
 
 ## Checks against real data
 
-**None is committed.** The fits above are the only comparison with the truck.
+**No check of its behaviour is committed.** The fits above are the only comparison
+with the truck. One check covers the data of the fits, not the model. Its run
+files are in reverse-it (see `../fidelity/README.md`, "Results").
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-fit-captures` | **PASS**, at `4e554064`. The four captures above and the knee's extract are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 The pack also runs inside every fidelity check of the VCU and the BMS
 (`../vcu/vcu.md`, `../bms/bms.md`). Those checks do not judge its voltages.

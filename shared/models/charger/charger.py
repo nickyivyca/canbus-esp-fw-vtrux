@@ -25,10 +25,9 @@ Consumes the VCU command frame `0x18EFC000` and broadcasts the charger's own
     reports ~1.4 A: LOW_POWER_FLOOR_A.
   * what it REPORTS is not what it DELIVERS (spec 9, P3a; user 2026-10-10).
     It reports about its setpoint; it delivers delivered_a(reported) =
-    max(0, (reported - 1.51) / 0.891), the line fitted on the main truck's
-    charging windows plus one short parts-truck start
-    (artifacts/charger_dc_error_fit.txt). So below ~1.5 A it reports 1.4 A
-    and delivers nothing. The report goes out on CAN; the delivered current
+    max(0, (reported - 1.51) / 0.891), the line fitted on the 60 s windows
+    of nine main-truck charges (artifacts/charger_dc_error_fit.txt). So
+    below ~1.5 A it reports 1.4 A and delivers nothing. The report goes out on CAN; the delivered current
     goes to the pack over the physics link.
   * mode 3 -> 1 restarts it. vtrux_partstruck_charge sent `00 01 03` at t=31 s
     (a startup transient) and `00 01 01` at t=94 s, and the current went

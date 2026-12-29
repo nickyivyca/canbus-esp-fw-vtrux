@@ -11,6 +11,9 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `mutations.py` | their can-fail: 49 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
 | `records.py` | makes FH's, CP's and HV's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
+| `fits.py` | the captures that the models were fitted on. `--check` (`fid-fit-captures`) refuses one that is not its pin, and an extract that is not. It also makes the 60 s means that the fits read again from the pinned captures, and compares them |
+| `fit_captures.json` | the pin of each of those captures. `<model>/fits.json` says which ones a model was fitted on |
+| `test_fits.py` | tests of `fits.py`, with `--can-fail` |
 | `measures.py` | one measure per behaviour, used on captures and models alike |
 | `loop.py` | the truck and the charger in closed loop on a virtual clock |
 | `captures.py` | the one reader of the captures, for the checks here and for a harness. See "The captures" |
@@ -27,6 +30,8 @@ Each model holds its own data: `<model>/pins.json` pins its captures, and
 `<model>/reference.json` by its sha256. `<model>/reference.json` holds the
 figures measured in the captures. `<model>/records.json` holds figures from
 logged data that is not a raw capture. `pins.json` pins it and its sources too.
+`<model>/fits.json` names what the model was fitted on. Those captures have their
+pins in `fit_captures.json`, because models share them.
 
     <python> -B shared/models/fidelity/run_checks.py --out <new folder>
 
@@ -53,6 +58,16 @@ A frames pin refuses a parse that has changed, not only a log that has.
 Times are whole microseconds, as the archive holds them, and nothing is
 rounded.
 
+- **Nothing read is refused:** a pin that covers no frame, and a filter that
+  leaves none. A new frames pin names, as `no_frame`, each id it covers that has
+  no frame in the logs. Look at them before you commit the pin.
+- **A cut last line is left out.** A logger that was stopped in the middle of a
+  write leaves half a frame, for which the archive has no time. A new frames pin
+  names each such log, as `cut`.
+- **The frames come in the order of the log.** That is not always the order of
+  time: `truck_real3.log` and `truck_nofuse_live1.log` each have one `0x051`
+  frame earlier than the one before it. A check that needs time order must sort.
+
 What a machine needs:
 
 | | For |
@@ -61,7 +76,7 @@ What a machine needs:
 | `pyarrow` | the archive |
 | `CANARCHIVE_LOCAL` or `CANARCHIVE_SSH` | the way to the archive. can-tools' `canbench/archive/remote.py` describes both. Their values stay out of this repo |
 | `CAN_TOOLS_DIR` | the can-tools clone. `captures.py --install` writes the pinned commit's `canbench` into `scratch/`, and `run_checks.py` does that itself |
-| `REVERSE_IT_DIR` | the raw files, and the sources of `fid-records` |
+| `REVERSE_IT_DIR` | the raw files, and the sources of `fid-records` and `fid-fit-captures` |
 | `VTRUX_PUBLIC_REPO` | the vehicle DBCs |
 
 **From a harness:**
@@ -85,6 +100,20 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   pin.
 
 ## Results
+
+**Commit `4e554064`, 2026-12-28, on madhouse-debian:** every capture that the
+pack, the loads, the charger and the charge permission were fitted on has a pin
+(`fid-fit-captures`), and `captures.py` leaves out a cut last line. Every check of
+`run_checks.py` ran, 20 of 20, and each exits 0. The run files are in reverse-it,
+in `projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_4e554064/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 11 extracts: each its pin. The 60 s means of ten sessions made again from the frames: 2580 windows, 0 differ | `fid-fit-captures.txt` |
+| `test_fits.py`, with its can-fail | **PASS.** 7 tests; 7 of 7 mutants are caught | `fits-tests-can-fail.txt` |
+| `test_captures.py`, with its can-fail | **PASS.** 18 tests; 15 of 15 mutants are caught | `captures-can-fail.txt` |
+| `fid-reference` | **PASS.** All 23 pinned captures measured again: 0 figures differ. So the new rule changed no figure | `fid-reference.txt` |
 
 **Commit `582ac49e`, 2026-12-28, on madhouse-debian:** `gene_check.py` reads its
 captures through `captures.py`, and the VCM stops a running generator on its
@@ -140,7 +169,8 @@ checks exit 0, under `python3.13`. The run files are in reverse-it, in
 Every commit named in a model's doc has its own folder there,
 `shared_models_<commit>/`. Later commits changed only `.md` files.
 
-The results against real data are in each model's doc. These are the others:
+The results against real data are in each model's doc. These are the others at
+`2f3e44d5`:
 
 | Check | Result | Run file |
 |---|---|---|

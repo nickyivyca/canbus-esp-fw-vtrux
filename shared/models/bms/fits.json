@@ -1,0 +1,16 @@
+{
+ "parts": {
+  "the charge-current permission": {
+   "captures": [
+    "charge_M0",
+    "full-charge-then-fail",
+    "vtrux_20260503_192242",
+    "vtrux_partstruck_charge"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/partstruck_top_of_charge_p2.txt": "c81fd9526f378d21a89a24ee84d54e2c42ba6e0a2142bf612228e456ad3d71e7"
+   }
+  }
+ },
+ "what": "the captures and extracts that the bms model was fitted on (vtrux_models.fidelity.fits)"
+}

@@ -71,10 +71,12 @@ It has no CAN port.
 - In that output the model's pack current is inside each hold's own spread
   (its 10th to 90th percentile, widened by 0.08 A as spec 9 states) in 8 of 8.
 
-**Pins:** the fit read InfluxDB, not the raw captures. `pins.json` pins the two
-extracts in reverse-it that the check below reads, and `records.json`, the
-figures of the eight holds made from them. The raw captures are not pinned
-here.
+**Pins:** the fit read InfluxDB, not the raw captures.
+- `fits.json` names the eight captures and the fit's three extracts in
+  reverse-it, by sha256. Each capture's pin is in
+  `../fidelity/fit_captures.json`.
+- `pins.json` pins the two extracts that the check FH reads, and
+  `records.json`, the figures of the eight holds made from them.
 
 ## Checks against real data
 
@@ -86,6 +88,7 @@ Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
 | `fid-full-charge-holds` (FH) | **PASS.** The charger and the loads run at each hold's settled setpoint, 12 V load and pack voltage. The pack current is inside the hold's own spread in 8 of 8. The nearest to an edge is `vtrux_20260726_191901`: -0.057 A, band -0.067 to 0.195. At a 0 A setpoint the parts truck's pack loses 1.52 A. | `fid-full-charge-holds.txt` |
 | Its can-fail | **PASS.** 7 of 7 changes to the charger and the loads fail it. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-records` | **PASS.** The figures of the holds made again from the two extracts: 0 differ from `records.json` | `fid-records.txt` |
+| `fid-fit-captures` | **PASS**, at `4e554064`. The eight captures of the fit and its extracts are their pins. The 60 s means that the fit read (pack current, SoC, the charger's current and voltage, 12 V current) come out the same from the pinned frames, in all 2580 windows of ten sessions, the eight holds' among them. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 | `test_model_load_steps`, with 3 mutants | **PASS.** The steps in the 12 V load come at their delay after the first 0 A, once each and in order, with the log lines below. All 3 mutants are caught. This is a test of the model's own rule, not against the truck. | `fidelity-tests-can-fail.txt` |
 
 - **The band** is spec 9's (P3a; user, 2026-10-10): the 10th to 90th percentile

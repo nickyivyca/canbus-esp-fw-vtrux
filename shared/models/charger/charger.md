@@ -94,17 +94,25 @@ Sources: the current limit is the tester's fit of 2026-10-20
 
 | Part | Captures | Where |
 |---|---|---|
-| Delivered against reported current | the main truck's charging windows and one short parts-truck start; RMSE 0.23 A | `charger_dc_error_fit.py` and `.txt` |
-| The status pages' order and the fault flag's lead | 12 raw captures | `interposer-firmware/charger_fault_flag_timing.txt` |
+| Delivered against reported current | the 60 s windows of nine main-truck charges, 2011 in all; RMSE 0.23 A | `charger_dc_error_fit.py` and `.txt`, phase 2 |
+| The status pages' order and the fault flag's lead | 13 raw captures. Twelve hold a fault, and `vtrux_980charge` none | `interposer-firmware/charger_fault_flag_timing.txt` |
 | The 6 A cap and the 1.4 A floor | the 80 % capture; `vtrux_partstruck_chargeagain3` | spec 4, 7 |
 | The dips and the endings | the corpus | spec 6, 7, 9 |
 | The pilot timer's reset | the 42 handle pulls of the corpus | `interposer-review-2026-09-22/pilot_timer_reset_order.txt`, which lists two of them twice |
 
 **Pins:** `pins.json` pins 12 captures of internal faults. `reference.json`
 holds the retry's figures (B4), as recorded data: the model does not use them.
-The captures of the fits above are not pinned here. The holds of
-`fid-full-charge-holds` are in `../loads/records.json`, pinned in
+The holds of `fid-full-charge-holds` are in `../loads/records.json`, pinned in
 `../loads/pins.json`.
+
+`fits.json` names every capture of the fits above, part by part, and their
+extracts in reverse-it, by sha256. For the parts from the corpus these are all
+the captures that the extract has a row for. Each capture's pin is in
+`../fidelity/fit_captures.json`.
+
+The parts truck is not in the delivered-current line. Its short start above the
+ceiling (`vtrux_partstruck_chargeagain3`) was only compared with the line
+afterwards.
 
 ## Checks against real data
 
@@ -116,12 +124,15 @@ Commit `bb1dcf23`, 2026-12-28. The run files are in reverse-it (see
 | `fid-full-charge-holds` (FH, spec 9 P3a) | **PASS.** In Low Power, at the settled setpoint of each of eight full-charge holds (2.1 to 2.9 A), it reports the setpoint, also on the bus. What it delivers, less the loads' draw, gives a pack current inside the hold's own spread in 8 of 8. At a 0 A setpoint it reports 1.40 A and delivers nothing. | `fid-full-charge-holds.txt` |
 | Its can-fail | **PASS.** 7 of 7 changes to the charger and the loads fail it. Among them: it delivers what it reports; it reports what it delivers; it delivers 0.3 A at a 0 A setpoint; the bus shows 0.1 A more. | `fid-mutations.txt` |
 | `fid-reference` | **PASS**, at `2f3e44d5`. The 12 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-fit-captures` | **PASS**, at `4e554064`. The 49 captures of the fits, 99499269 frames, and their extracts are their pins. The 60 s means of the fits come out the same from the pinned frames, in 2580 windows of ten sessions. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 - FH judges the charger with the loads, and only in Low Power. The loads were
   fitted on the same holds with this charger's delivery line, so FH is not an
   independent check of that line. See `../loads/loads.md`.
 - `fid-reference` checks only that the recorded figures are those of the
   captures.
+- `fid-fit-captures` checks only that the data of the fits is the data that is
+  pinned. It does not make the fits again.
 - **Not checked against real data by a committed check:** the current in
   CHARGER mode, the dips, the endings, the pilot timer and the other frames.
   The charger also runs inside every fidelity check of the VCU and the BMS.
