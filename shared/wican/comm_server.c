@@ -29,13 +29,13 @@
 #include "esp_log.h"
 #include "nvs_flash.h"
 #include "esp_netif.h"
-#include "driver/gpio.h"
 #include "lwip/err.h"
 #include "lwip/sockets.h"
 #include "lwip/sys.h"
 #include <lwip/netdb.h>
 #include "types.h"
 #include "comm_server.h"
+#include "wican_board.h"
 
 #define TAG 		__func__
 
@@ -327,7 +327,7 @@ accept_socket:
 			}
 			ESP_LOGI(TAG, "Socket accepted ip address: %s", addr_str);
 			xEventGroupSetBits( xSocketEventGroup, PORT_OPEN_BIT );
-			gpio_set_level(conn_led, 0);
+			wican_led(conn_led, 0);
 			xEventGroupWaitBits(
 					  xSocketEventGroup,   /* The event group being tested. */
 					  PORT_CLOSED_BIT, /* The bits within the event group to wait for. */
@@ -336,7 +336,7 @@ accept_socket:
 					  portMAX_DELAY );/* Wait a maximum of 100ms for either bit to be set. */
 			xEventGroupClearBits( xSocketEventGroup, PORT_OPEN_BIT );
 			ESP_LOGI(TAG, "Socket disconnected...");
-			gpio_set_level(conn_led, 1);
+			wican_led(conn_led, 1);
 			shutdown(sock, 0);
 			close(sock);
 		}
@@ -345,7 +345,7 @@ accept_socket:
 			ESP_LOGI(TAG, "UDP socket ready");
 			xEventGroupClearBits(xSocketEventGroup, PORT_CLOSED_BIT);
 			xEventGroupSetBits( xSocketEventGroup, PORT_OPEN_BIT );
-			gpio_set_level(conn_led, 0);
+			wican_led(conn_led, 0);
             ESP_LOGI(TAG, "Waiting for data");
 
 			xEventGroupWaitBits(
@@ -358,7 +358,7 @@ accept_socket:
 			xEventGroupClearBits( xSocketEventGroup, PORT_OPEN_BIT );
 			ESP_LOGI(TAG, "UDP socket error");
 
-			gpio_set_level(conn_led, 1);
+			wican_led(conn_led, 1);
 			shutdown(sock, 0);
 			close(sock);
 			goto CLEAN_UP;
@@ -433,16 +433,16 @@ int8_t tcp_server_init(uint32_t port, QueueHandle_t *xTXp_Queue, QueueHandle_t *
 	xEventGroupSetBits( xSocketEventGroup, PORT_CLOSED_BIT );
 	xEventGroupClearBits( xSocketEventGroup, PORT_OPEN_BIT );
 	udp_enable = udp_en;
-	xTaskCreate(tcp_server_task, "tcp_server", 4096, (void*)AF_INET, 5, &xserver_handle);
+	xTaskCreatePinnedToCore(tcp_server_task, "tcp_server", 4096, (void*)AF_INET, 5, &xserver_handle, BOARD_CORE_NET);
 	if(!udp_enable)
 	{
-		xTaskCreate(tcp_server_rx_task, "tcp_rx_server", 4096, (void*)AF_INET, 5, &xrx_handle);
-		xTaskCreate(tcp_server_tx_task, "tcp_tx_server", 4096, (void*)AF_INET, 5, &xtx_handle);
+		xTaskCreatePinnedToCore(tcp_server_rx_task, "tcp_rx_server", 4096, (void*)AF_INET, 5, &xrx_handle, BOARD_CORE_NET);
+		xTaskCreatePinnedToCore(tcp_server_tx_task, "tcp_tx_server", 4096, (void*)AF_INET, 5, &xtx_handle, BOARD_CORE_NET);
 	}
 	else
 	{
-		xTaskCreate(udp_server_rx_task, "udp_rx_server", 4096, (void*)AF_INET, 5, &xrx_handle);
-		xTaskCreate(udp_server_tx_task, "udp_tx_server", 4096, (void*)AF_INET, 5, &xtx_handle);
+		xTaskCreatePinnedToCore(udp_server_rx_task, "udp_rx_server", 4096, (void*)AF_INET, 5, &xrx_handle, BOARD_CORE_NET);
+		xTaskCreatePinnedToCore(udp_server_tx_task, "udp_tx_server", 4096, (void*)AF_INET, 5, &xtx_handle, BOARD_CORE_NET);
 	}
 	return 0;
 }

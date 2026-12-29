@@ -25,8 +25,9 @@
  * 1a). Stock WiCAN chose its pins and per-model values here by HARDWARE_VER,
  * set in the top-level CMakeLists.txt. The project now names its board by its
  * one dependency under shared/boards/, so HARDWARE_VER is gone:
- *   - the pins are in the board's board_pins.h, which only the stock files on
- *     the project's R30 list include (shared/tools SPEC R30);
+ *   - the pins are in the board's board_pins.h, which no file of this
+ *     component includes (SPEC.md W10, W22): the LEDs, the supply voltage
+ *     input and the task core come through wican_board.h;
  *   - the per-model values, FS_MOUNT_POINT and the hotspot's address, are
  *     macros in the board's board.h, included here so that stock code that
  *     reads FS_MOUNT_POINT through this file builds unchanged. */

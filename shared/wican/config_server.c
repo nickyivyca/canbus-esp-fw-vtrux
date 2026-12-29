@@ -64,7 +64,6 @@
 #include "esp_timer.h"     /* esp_timer_get_time(): W18's log limit */
 #include "comm_server.h"
 #include "types.h"
-#include "driver/gpio.h"
 #include "wifi_network.h"
 #include "esp_vfs.h"
 #include "esp_ota_ops.h"
@@ -78,6 +77,16 @@
 #include "wican_features.h"
 #include "wc_mdns.h"
 #include "hw_config.h"
+#include "wican_board.h"
+#if BOARD_FS_FAT
+#include <inttypes.h>
+#include "esp_vfs_fat.h"
+/* config.json's name does not fit FAT's 8.3 short names. Without long names
+ * the file cannot be made, and stock's code writes to the NULL it gets. */
+#if !CONFIG_FATFS_LFN_HEAP && !CONFIG_FATFS_LFN_STACK
+#error "the board's settings are on FAT: set CONFIG_FATFS_LFN_HEAP or CONFIG_FATFS_LFN_STACK, for config.json's name (SPEC.md W21)"
+#endif
+#endif
 
 #define WIFI_CONNECTED_BIT			BIT0
 #define WS_CONNECTED_BIT			BIT1
@@ -984,7 +993,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
         rsp_arg.fd = httpd_req_to_sockfd(req);
 //        tcp_server_suspend();
 //        vTaskResume(xwebsocket_handle);
-        gpio_set_level(ws_led, 0);
+        wican_led(ws_led, 0);
         xEventGroupSetBits( xServerEventGroup, WS_CONNECTED_BIT );
         return ESP_OK;
     }
@@ -2056,6 +2065,31 @@ static void config_server_log_config(const char *json)
 	cJSON_Delete(root);
 }
 
+#if BOARD_FS_FAT
+/* W21: the storage partition as FAT, through the wear levelling layer, as
+ * upstream mounts it on the WiCAN Pro. */
+static void config_server_mount_fat(void)
+{
+	static wl_handle_t wl = WL_INVALID_HANDLE;
+	const esp_vfs_fat_mount_config_t conf = {
+		.format_if_mount_failed = true,
+		.max_files = 5,
+	};
+	ESP_LOGI(TAG, "Initializing FAT");
+	esp_err_t ret = esp_vfs_fat_spiflash_mount_rw_wl(FS_MOUNT_POINT, "storage", &conf, &wl);
+	if (ret != ESP_OK)
+	{
+		ESP_LOGE(TAG, "Failed to mount or format FAT (%s)", esp_err_to_name(ret));
+		return;
+	}
+	uint64_t total = 0, left = 0;
+	if (esp_vfs_fat_info(FS_MOUNT_POINT, &total, &left) == ESP_OK)
+	{
+		ESP_LOGI(TAG, "Partition size: total: %" PRIu64 ", used: %" PRIu64, total, total - left);
+	}
+}
+#endif
+
 //static char* device_config = NULL;
 static uint8_t esp_spiffs_flag = 0;
 static httpd_handle_t config_server_init(void)
@@ -2092,6 +2126,12 @@ static httpd_handle_t config_server_init(void)
 
     if(esp_spiffs_flag == 0)
     {
+		/* THE BOARD SAYS WHICH FILE SYSTEM (SPEC.md W21): the storage partition
+		 * is FAT on some boards and SPIFFS on others. Either way one that does
+		 * not mount is formatted, and the defaults are written below. */
+#if BOARD_FS_FAT
+		config_server_mount_fat();
+#else
 		ESP_LOGI(TAG, "Initializing SPIFFS");
 
 		esp_vfs_spiffs_conf_t conf = {
@@ -2132,6 +2172,7 @@ static httpd_handle_t config_server_init(void)
 		{
 			ESP_LOGI(TAG, "Partition size: total: %d, used: %d", total, used);
 		}
+#endif
 
 		// Use POSIX and C standard library functions to work with files.
 		// First create a file.
@@ -2157,6 +2198,11 @@ static httpd_handle_t config_server_init(void)
 		fread(device_config_file, sizeof(char), filesize, f);
 		device_config_file[filesize] = 0;
 		fseek(f, 0, SEEK_SET);
+#if BOARD_FS_FAT
+		/* Stock never closes this one. On FAT, the file must not be open here
+		 * while it is deleted or written again (below, and store_config). */
+		fclose(f);
+#endif
 		config_server_log_config(device_config_file);   /* W17: no password */
 		config_server_load_cfg(device_config_file);
 		
@@ -2229,7 +2275,7 @@ static void websocket_task(void *pvParameters)
 	    if (ret != ESP_OK)
 	    {
 //	    	tcp_server_resume();
-	    	gpio_set_level(ws_led, 1);
+	    	wican_led(ws_led, 1);
 	    	xEventGroupClearBits( xServerEventGroup, WS_CONNECTED_BIT );
 //	    	vTaskSuspend( NULL );
 
@@ -2262,7 +2308,7 @@ void config_server_start(QueueHandle_t *xTXp_Queue, QueueHandle_t *xRXp_Queue, u
         ESP_LOGI(TAG, "Starting webserver");
         server = config_server_init();
 
-        xTaskCreate(websocket_task, "ws_task", 4096, (void*)AF_INET, 5, &xwebsocket_handle);
+        xTaskCreatePinnedToCore(websocket_task, "ws_task", 4096, (void*)AF_INET, 5, &xwebsocket_handle, BOARD_CORE_NET);
 
     }
 }

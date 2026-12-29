@@ -79,8 +79,9 @@ idf_component_register(
 
 # THE BOARD IS THE PROJECT'S (W9; shared/boards B2, B6). This component names
 # no board: it builds against the project's one board dependency, the one
-# component of the build that has include/board_pins.h, for board.h,
-# board_hw_name() and the pins. None, or more than one, stops the configure.
+# component of the build that has include/board_pins.h, for board.h
+# and board_hw_name(); its pins are not used here (W10, W22). None, or more
+# than one, stops the configure.
 idf_build_get_property(wican_build_components BUILD_COMPONENTS)
 set(wican_boards "")
 foreach(c IN LISTS wican_build_components)
