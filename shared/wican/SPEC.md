@@ -193,7 +193,11 @@ Requirements are numbered W1 to W22. The numbers are stable.
 - **W21. The settings' filesystem is the board's** (*added 2026-12-29, user,
   Q165*). `config.json` is on the `storage` partition, mounted as the board
   says: SPIFFS on `wican_v3`, FAT on `wican_pro`. A partition that does not
-  mount is formatted, as today, and the defaults are written.
+  mount is formatted, as today, and the defaults are written. On a board
+  with FAT, the project's build must turn on long file names
+  (`CONFIG_FATFS_LFN_HEAP` or `CONFIG_FATFS_LFN_STACK`), and the build stops
+  without them (*added 2026-12-29, user, Q175*). Without them, FAT cannot
+  hold the name `config.json`, and no setting is saved.
 - **W22. LEDs, inputs and the supply voltage come from the board** (*added
   2026-12-29, user, Q165*). The component uses an LED or an input only if the
   board has it. It reads the supply voltage with the board's ADC channel and

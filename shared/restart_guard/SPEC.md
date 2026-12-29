@@ -72,7 +72,12 @@ Requirements are numbered G1 to G6. The numbers are stable.
     just before the first driver install of this boot, the reset reason,
     the version and the OTA partitions;
   - `POST /gi_quiesce?crash=illegal|abort`: answer, then panic 300 ms
-    later, from a task of its own.
+    later, from a task of its own. `&core=0` or `&core=1` chooses the core
+    that this task runs on (*added 2026-12-29, user, Q178*). Without it, the
+    scheduler chooses. The answer's `core` field names the core in both
+    cases. A core that the image does not have is refused with 400. On two
+    cores the guard's stop first stalls the other core (`twai_port` T12), so
+    a crash on each core is a test of its own.
 
   The URIs, the page's fields and the record are unchanged from gen-inhibit's
   at the move (user, 2026-11-01), so the bench reads them as before. The
