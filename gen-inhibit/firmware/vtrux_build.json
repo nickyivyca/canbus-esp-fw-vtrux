@@ -1,6 +1,6 @@
 {
   "project": "gen-inhibit",
-  "shared_components": ["vtrux/wican_v3", "vtrux/wican_pro", "vtrux/wican", "vtrux/web_ota", "vtrux/debug_logs", "vtrux/can_port", "vtrux/twai_port", "vtrux/restart_guard", "vtrux/diag", "vtrux/state_copy"],
+  "shared_components": ["vtrux/wican_v3", "vtrux/wican", "vtrux/web_ota", "vtrux/debug_logs", "vtrux/can_port", "vtrux/twai_port", "vtrux/restart_guard", "vtrux/diag", "vtrux/state_copy"],
   "variants": {
     "man": {},
     "man2": {},
