@@ -140,8 +140,10 @@ band line says where it comes from:
       the STAND_BY, with the plug out and in; from 0, in steps of a minute. One
       timer's 0 of 15.7 s is left out: the plug's flags went on and off there.
   BP  the period of each of the BMS's five frames in a charge, in the captures'
-      min..max +/- BP_TOL_MS. The phase between 0x410 and the VCM's page 01 is
-      printed and not judged: see bms.md.
+      min..max +/- BP_TOL_MS; and that 0x410 and the VCM's page 01 do not keep step:
+      how fast the age of the newest 0x410 at a page 01 goes down, in the captures'
+      min..max +/- BP_DRIFT_TOL, and how that age is spread over the run, as in the
+      median capture +/- BP_AGE_TOL_MS.
   PK  the charge that takes the weakest cell from 3.48 to 3.58 V, in three steps,
       with the truck's own current of two long holds, from the end of the taper:
       in the holds' min..max, +/- half a count of bcm_ibat over the step. The
@@ -221,7 +223,7 @@ RULES = {k: True for k in (
     "dp_start", "dp_start_s", "dp_change", "dp_change_s", "dp_source",
     "ce_flags", "ce_off", "ce_off_state", "ce_flow", "ce_14", "ce_last",
     "ce_timer_0", "ce_minute",
-    "bp_period",
+    "bp_period", "bp_drift", "bp_age",
     "pk_knee",
 )}
 RULED = ("b1_", "fh_")    # bands the spec states; the others are provisional

@@ -110,8 +110,8 @@ class Loop(object):
         if f.arb_id in SF.IDS or f.arb_id in SF.ALSO_IDS:
             self.frames.append((round(f.t, 4), f.arb_id, f.data))
 
-    def step(self):
-        t = self.clock.advance(DT)
+    def step(self, dt=DT):
+        t = self.clock.advance(dt)
         while self._events and t >= self._events[0][0]:
             _te, fn = self._events.pop(0)
             fn(self)
@@ -130,6 +130,14 @@ class Loop(object):
             self._keep(f)
             if RULES["charger_to_vcm"]:
                 self.truck.deliver(f)
+
+    def run_by_frames(self, until_s):
+        """As run(), but each step goes to the time of the next frame, so a frame's time
+        is its own and not that of a 10 ms step."""
+        while self.t < until_s:
+            due = min(self.truck.next_due(), self.charger.next_due())
+            self.step(max(0.0, due - self.t) + 1e-7)    # past the time's rounding
+        return self.frames
 
     def run(self, until_s):
         """Step to virtual time until_s; -> the kept frames."""

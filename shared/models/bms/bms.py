@@ -5,8 +5,8 @@ Moved from the charge-interposer's vehicle_sim.py and, for its charge-current
 permission, pack.py (charge-interposer/main 2571fc55, 2026-12-28). "Spec" in this
 file is the charge-interposer spec, and the artifacts it names are in reverse-it.
 
-It sends 0x410, 0x411, 0x430 and 0x440 every 50 ms and 0x420 every 100 ms, from the
-moment it is made, which is its wake, for as long as its charge wake gives it power.
+It sends 0x410, 0x411, 0x430 and 0x440 every 50.055 ms and 0x420 every 100.11 ms, from
+the moment it is made, which is its wake, for as long as its charge wake gives it power.
 
 It reads two wires from the VCM: the HVIL line and its charge wake. bms.md says
 what is known of each and what is assumed. It reads no frame.
@@ -21,7 +21,10 @@ from vtrux_models.table import interp
 
 log = logging.getLogger("vtrux_models.bms")
 
-FRAME_PERIOD_S = 0.050
+# The median of 48 charges, 50.05-50.065 ms (bms_frame_records.json). It must not be a
+# round 50 ms: the VCM's page 01 comes every 300 ms, and the age of the newest 0x410
+# at it moves through the whole period, as on the truck, only while the two differ.
+FRAME_PERIOD_S = 0.050055
 MAX_CATCHUP = 16                 # bound on frame sets sent per pass, 0.8 s
 EVERY = {0x420: 2}               # sent in every second set; the others in each
 # 0x411, the same SoC as bcm_soc's in steps of 0.01 %, which the VCM goes by
@@ -43,7 +46,7 @@ MAINC_CLOSED = (11, 12)   # 0x440 states with the main contactors closed
 # value; bcm_chg_max reads the fill 1023.5 A for 0.39-0.49 s and
 # bcm_cell_vmax the fill 8.19 V for 0.064-0.065 s; Ready comes up after
 # 0.430-0.433 s. In the model each run ends with a frame, so it is a whole number
-# of periods: 50 ms, and 100 ms for bcm_chg_max.
+# of periods, and for bcm_chg_max of two.
 WAKE_SOC_S = 1.03
 WAKE_SOC_LOW_PCT = 10.0
 WAKE_FILL_CHG_MAX_S = 0.43

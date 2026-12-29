@@ -8,10 +8,10 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 |---|---|
 | `run_checks.py` | runs every check from one clean commit and keeps the outputs in a folder |
 | `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, and two for B2b (a slow and a quick handle pull), judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): HVIL, EPO and the contactors at the end of a session, for each `shutdownSource`. `fid-wake-line` (WK): the charger's wake output, its control pilot and the BMS's silence at four kinds of ending, in closed loop. `fid-vcm-pages` (PG): the VCM's pages at each new command and at a session's end, in three closed-loop sessions. `fid-charge-done` (CD): when the BMS sets `bcm_chg_done`, with the truck's own current given to the BMS alone. `full_charge_holds()` gives a harness FH's answer |
-| `check_events.py` | six more, which `check.py` runs: `fid-bms-periods` (BP), the period of each of the BMS's frames in closed loop, against every pinned charge; `fid-vcm-reaction` (ER), `fid-evap-ceiling` (EC), `fid-charger-dips` (DP) and `fid-charger-endings` (CE), each in closed loop, against the truck's figures at the same events of every pinned charge; and `fid-weakest-cell` (PK), the pack alone with the truck's current in two long holds |
+| `check_events.py` | six more, which `check.py` runs: `fid-bms-periods` (BP), the period of each of the BMS's frames in closed loop, and that they do not keep step with the VCM's, against every pinned charge; `fid-vcm-reaction` (ER), `fid-evap-ceiling` (EC), `fid-charger-dips` (DP) and `fid-charger-endings` (CE), each in closed loop, against the truck's figures at the same events of every pinned charge; and `fid-weakest-cell` (PK), the pack alone with the truck's current in two long holds |
 | `events.py` | what they measure, on captures and models alike |
 | `test_events.py` | tests of these two, with `--can-fail` |
-| `mutations.py` | their can-fail: 124 changes to the models, each of which must fail its check |
+| `mutations.py` | their can-fail: 127 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
 | `records.py` | makes FH's, CP's, HV's, WK's, CD's, BP's, ER's, EC's, DP's, CE's and PK's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
 | `fits.py` | the captures that the models were fitted on. `--check` (`fid-fit-captures`) refuses one that is not its pin, and an extract that is not. It also makes the 60 s means that the fits read again from the pinned captures, and compares them |
@@ -127,6 +127,7 @@ Later commits of the branch changed only `.md` files.
   each inside its band (`../bms/bms.md`, "Checks against real data").
 - Every figure of the other checks is that of `495b59a9`, but for the number of pages that
   EC compared: 563, not 564.
+
 **Commit `495b59a9`, 2026-12-28, on madhouse-debian:** the VCM's log figures and the
 load steps go by the bus. The VCM has no inputs `spread_mv` and `vmin` any more, and
 the loads have no `chg_max` (`../vcm/vcm.md`, `../loads/loads.md`). Every check of

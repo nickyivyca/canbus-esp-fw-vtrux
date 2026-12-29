@@ -69,7 +69,7 @@
   }
  },
  "records": {
-  "sha256": "96fa9eb943fe3aa90a2692667f6cec8f645a3fee493a60996af20fe5ad867a02",
+  "sha256": "6e846aee0b2aca0b207479557f30ec4ddf01a6060543232e64a9f0e8b5d70610",
   "sources": {
    "projects/vtrux/notes/artifacts/interposer-firmware/bms_frame_records.json": "ca645ef48f2b8b81b062782b27e7ca366166d61331ff406553351f7f703cb070",
    "projects/vtrux/notes/artifacts/interposer-firmware/bms_wake_records.json": "98c89104c35bf0657beb4bf10080df98f16ec5fce512f60edb79c0708c2248d4",

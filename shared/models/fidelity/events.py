@@ -59,6 +59,7 @@ CEILING, LP_WAIT_S = 80.0, 10.0
 BLIP_S = 0.06           # the flag at 0 for one frame
 BMS_IDS = (0x410, 0x411, 0x420, 0x430, 0x440)
 RUN = 20                # frames in a row: a period is the median run's
+PAGE_SETS = 6           # BMS periods in the time between two page 01s
 PAUSE_S = 0.4           # BP: the logger lost frames; page 01 comes every 0.3 s
 PAGE_LAG_S = 0.4        # a page 09 comes every 0.3 s, and 0x411 every 0.1 s at most
 
@@ -509,10 +510,17 @@ def vcm_figures(rows):
     return out
 
 
+def bms_drift(row):
+    """How fast the age of the newest 0x410 at a page 01 goes down, in ms a second, from
+    the two periods of bms_timing(): 0 where the two keep step."""
+    page = row["page_ms"]
+    return round((PAGE_SETS * row["period_ms"]["410"][1] - page) / page * 1000, 3)
+
+
 def bms_figures(rows):
     """The BMS's figures from bms_timing()'s results, in ms: {id: [the shortest, the
-    median, the longest period of a capture]}, the same of page_ms, and the median
-    capture's age_ms; with how many captures have a period and an age."""
+    median, the longest period of a capture]}, the same of page_ms and of bms_drift(),
+    and the median capture's age_ms; with how many captures have a period and an age."""
     def spread(x):
         return [min(x), statistics.median(x), max(x)] if x else None
     whole = [r for r in rows if r["period_ms"].get("410", [0, None])[1] is not None]
@@ -522,6 +530,7 @@ def bms_figures(rows):
            for k in ("%03X" % i for i in BMS_IDS)}
     return {"period_ms": {k: x for k, x in per.items() if x}, "with_period": len(whole),
             "page_ms": spread([r["page_ms"] for r in aged]), "with_age": len(aged),
+            "drift_ms_per_s": spread([bms_drift(r) for r in aged]),
             "age_ms": [round(statistics.median(r["age_ms"][i] for r in aged), 1)
                        for i in range(5)] if aged else None}
 

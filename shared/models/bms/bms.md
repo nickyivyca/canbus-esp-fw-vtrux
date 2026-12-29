@@ -8,9 +8,12 @@ closes a session out.
 
 ## What it models
 
-- `0x410`, `0x411`, `0x430` and `0x440` every 50 ms and `0x420` every 100 ms, from the
-  moment the model is made, while its charge wake gives it power. That moment is its
-  wake. The five go out together, `0x420` in every second set.
+- `0x410`, `0x411`, `0x430` and `0x440` every 50.055 ms and `0x420` every 100.11 ms,
+  from the moment the model is made, while its charge wake gives it power. That moment is
+  its wake. The five go out together, `0x420` in every second set.
+- **The period is the truck's, not a round 50 ms.** The VCM's page 01 comes every 300 ms.
+  So the two do not keep step, and the newest `0x410` is anywhere from 0 to 50 ms old at a
+  page 01, as on the truck. At 50.000 ms that age would stay the same for a whole session.
 - **The SoC, twice.** `bcm_soc` in `0x410` has steps of 0.5 %, rounded to the
   nearest. `0x411` has the same SoC in steps of 0.01 %, and the VCM goes by it
   (`../vcm/vcm.md`, "The cutoff").
@@ -166,7 +169,7 @@ difference.
 | `0x400`, the VCM's command to the BMS, is neither sent nor read. On the truck the BMS shuts down 0.17 s after it stops (`battery-fault-codes.md`). | A lost VCM is not shown. |
 | The hold-up is always 0.4 s. After a stop with the plug in, the truck's last frame came 0.10 to 0.20 s after the line fell, and after a pull's last fall 0.15 to 0.91 s. | The last frame is up to 0.3 s late, or 0.5 s early. |
 | A stop with source 11 and the plug still in opens HVIL as a handle pull does. The one clean capture of such a stop (`chargingafterturning`) ended 84 s later with source 3, and HVIL opened 0.87 s after the flow drop. | HVIL may open too early there. |
-| **`0x410` and the VCM's page 01 keep step.** The model sends `0x410` at a fixed time after page 01, for as long as the BMS has power. On the truck they do not keep step: the BMS's period is 50.05 to 50.065 ms, and page 01 comes every 300.0 to 300.1 ms. So the age of the newest `0x410` at a page 01 goes down by about 0.9 ms a second and starts again at about 50 ms, a round in about a minute. | In a harness that starts both units together, `0x410` goes out just after page 01. Its age there is then about 50 ms at every page. On the truck it is anywhere from 0 to 52 ms, and 25 ms in the middle. |
+| **The age of the newest `0x410` at the VCM's page 01** goes down by 1.1 ms a second. On the truck it goes down by 0.68 to 1.05 ms, because its page 01 comes every 300.0 to 300.1 ms, and the model's every 300.0 ms. | The age goes through its whole range, 0 to 50 ms, in 45 s. On the truck that takes 48 to 73 s. |
 | The five frames of a set go out at the same moment. On the truck `0x411` comes 4 ms after `0x410`, `0x420` 13 ms, `0x430` 30 ms and `0x440` 40 ms, each to a few ms. | A change of the pack shows on `0x430` and `0x440` up to 40 ms earlier than on the truck. |
 | `0x440` `bcm_mainc_stat` reads 11 with the contactors closed. While charging, the truck reads 12. | A product that accepts only 12 would refuse the model. |
 | There is no precharge. The contactors are closed from the wake. | The model is ready sooner than the truck. |
