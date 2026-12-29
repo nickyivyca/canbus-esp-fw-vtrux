@@ -31,8 +31,18 @@ three outcomes we care about telling apart:
 
   --status-until SEC
         0x617 is not sent from SEC after launch on (0: never sent). The runner
-        must not arm without a fresh one. This file leaves the model's frame
-        out; the model still makes it.
+        must not arm without a fresh one, and must disarm when it goes stale.
+        This file leaves the model's frame out; the model still makes it.
+
+  --status-gap SEC LEN
+        one gap in 0x617: the last one before SEC after launch, and then none
+        until LEN seconds after that one. The model's period is 0.1 s, so LEN
+        is met to the nearest 0.1 s. Left out in the same way.
+
+  --silent SEC LEN
+        the whole bus is silent for LEN seconds from SEC after launch: this
+        file sends nothing. The models go on, so the truck is as it was when
+        the bus comes back.
 
 Run this in one terminal and vehicle_runner.py in another:
 
@@ -105,6 +115,7 @@ SEGMENT = "239.0.2.4"
 PORT = 43217
 CMD = 0x051
 STATUS = 0x617               # the VCM's fault flag, B7
+STATUS_PERIOD_S = 0.100      # the model's period of it
 PT_EXT = 0x18EFC000          # so the "extended frames present" check passes
 PT_EXT_PERIOD_S = 0.100
 MAX_SLEEP_S = 0.002          # the longest sleep between passes
@@ -146,6 +157,14 @@ def main():
     ap.add_argument("--status-until", type=float, default=None,
                     help="s after launch from which 0x617 is not sent, 0 for "
                          "never sent (default: always sent)")
+    ap.add_argument("--status-gap", type=float, nargs=2, default=None,
+                    metavar=("SEC", "LEN"),
+                    help="one gap of LEN s in 0x617, from its last frame "
+                         "before SEC after launch (default: none)")
+    ap.add_argument("--silent", type=float, nargs=2, default=None,
+                    metavar=("SEC", "LEN"),
+                    help="nothing at all is sent for LEN s from SEC after "
+                         "launch (default: none)")
     ap.add_argument("--duration", type=float, default=90.0)
     ap.add_argument("--channel", default=SEGMENT)
     ap.add_argument("--port", type=int, default=PORT)
@@ -165,13 +184,15 @@ def main():
     vcm = VCM(clock, gen_command=cmd)
     gene = Gene(clock, receiver=a.receiver, latch_on_dup=a.latch_on_dup)
     print("bench vehicle on %s:%d  receiver=%s latch_on_dup=%s start_at=%s "
-          "stop_at=%s fault_at=%s fault_until=%s status_until=%s"
+          "stop_at=%s fault_at=%s fault_until=%s status_until=%s status_gap=%s silent=%s"
           % (a.channel, a.port, a.receiver,
              a.latch_on_dup, "never" if a.no_start else a.start_at,
              "never" if a.stop_at is None else a.stop_at,
              "never" if a.fault_at is None else a.fault_at,
              "never" if a.fault_until is None else a.fault_until,
-             "always" if a.status_until is None else a.status_until))
+             "always" if a.status_until is None else a.status_until,
+             "none" if a.status_gap is None else "%g+%g" % tuple(a.status_gap),
+             "never" if a.silent is None else "%g+%g" % tuple(a.silent)))
 
     # This transport loops our own frames back to us, so every frame we send
     # would otherwise reach the modelled inverter twice -- which looks exactly
@@ -180,6 +201,13 @@ def main():
     mine = {}
     next_ext = 0.0
     next_print = 2.0
+    gap = a.status_gap                                     # [SEC, LEN] until it is over
+    last_status = None                                     # when 0x617 was last sent
+
+    def send(msg):
+        if a.silent is None or not 0 <= t - a.silent[0] < a.silent[1]:
+            b.send(msg)
+
     try:
         while True:
             clock.tick()                                   # 1. the clock
@@ -201,7 +229,13 @@ def main():
             for f in vcm.ports["pt"].drain():
                 if f.arb_id == STATUS and a.status_until is not None and t >= a.status_until:
                     continue
-                b.send(to_msg(f))
+                if f.arb_id == STATUS:
+                    if gap and t >= gap[0] and last_status is not None:
+                        if t - last_status < gap[1] - STATUS_PERIOD_S / 2:
+                            continue
+                        gap = None
+                    last_status = t
+                send(to_msg(f))
                 if f.arb_id == CMD:
                     mine[f.data] = t
                     gene.ports["pt"].deliver(f)            # the real VCM frame reaches it too
@@ -210,11 +244,11 @@ def main():
             gene.step()                                    # then the inverter
             gene.emit()
             for f in gene.ports["pt"].drain():
-                b.send(to_msg(f))
+                send(to_msg(f))
                 vcm.ports["pt"].deliver(f)                 # 0x054: the shaft's speed
             if t >= next_ext:
-                b.send(can.Message(arbitration_id=PT_EXT, is_extended_id=True,
-                                   data=bytes(8), dlc=8))
+                send(can.Message(arbitration_id=PT_EXT, is_extended_id=True,
+                                 data=bytes(8), dlc=8))
                 next_ext += PT_EXT_PERIOD_S
                 while next_ext <= t:
                     next_ext += PT_EXT_PERIOD_S
