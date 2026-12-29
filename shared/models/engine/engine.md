@@ -124,7 +124,7 @@ target also changes while the engine runs. What sets it is not known.
 | On the truck the torque falls 0.31 s (median; 0.21 to 0.43 s) before the cut-off bit is set. | A replay with the bit alone cuts the fuel too late. |
 | In one of the smog pass's 24 segments (its first), the engine made about 52 Nm less than the map, at a reading of 76 counts and 1500 rpm. The ECM's own reading showed it too. It ran on all cylinders. The cause is not known. | The model is too strong there. |
 | Above a reading of 128 counts the data is thin. | About a quarter of those windows are more than 25 Nm off. |
-| Readings from 7 to 24 counts hardly occur. The model draws a line from the floor to the map. | Not known. |
+| Readings from 7 to 24 counts are nearly always a throttle on its way: 21 minutes moving in the 383 logs, and half a minute steady. The model draws a line from the floor to the map. | The model is too weak: by 23 Nm moving and 17 Nm steady (medians). |
 | With the generator above -20 Nm at a closed throttle, the governor follows slowly. | The torque is about 5 Nm too high (median). |
 | In the first 0.1 s after a step of the generator's torque, the truck's shaft moves about 15 rpm more than one stiff inertia gives. The cause is not known. | The model is that much too slow at first. |
 | At a start, the truck's shaft rocks back to about -135 rpm in the dip. The model stops at 0. | The second crank peak starts from rest. |
@@ -174,8 +174,8 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 and its can-fail caught 17 of 17. The run file is `engine.txt` in reverse-it, in
 `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_4836ebaf/`.
 
-The limits are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136), but
-for E8, whose limit is a proposal. They are in reverse-it's
+The limits are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136; E8's a
+first limit, Q149). They are in reverse-it's
 `projects/vtrux/notes/engine-monitor-scoping.md`, step 3. Torques are means over
 0.2 s. "Fit half" is the half the model was fitted on.
 
@@ -219,7 +219,7 @@ for E8, whose limit is a proposal. They are in reverse-it's
   36 / 38 / 38 Nm. That is less than the truck's as the fuel comes back.
 - **E8, the runaway:** from 1800 rpm, on the logged torque and cut-off bit, the model
   reaches 5017 rpm and the truck 4946. Both pass 4000 rpm after 2.7 s. On the way the
-  model is up to 262 rpm behind. **Proposed limit:** the highest speed at most 150 rpm
+  model is up to 262 rpm behind. **The limit:** the highest speed at most 150 rpm
   under the truck's and 300 over, and 4000 rpm within 0.3 s. A floor that brakes with
   5 Nm more fails it. **It is not independent:** this push made the floor above
   3100 rpm.
@@ -242,11 +242,13 @@ can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 
 | Check | Limit | Result |
 |---|---|---|
-| **G3** a start, all three models by themselves | proposed: inside the truck's 5 to 95 % range, up to the highest speed | inside it (49 starts) |
+| **G3** a start, all three models by themselves | provisional: judged at an idle speed of 750 rpm, inside the truck's 5 to 95 % range, up to the highest speed | inside it (49 starts) |
 | **G5** the old smog script itself: the speed at which each push ends | 50 rpm at all five edges (user, Q141) | at most 35 rpm, 48 pushes |
 | **G5** its cycle time | 20 % (user, Q141) | 32 cycles at the usual edge: 3.31 s against 3.39 (means). 7 at three other edges: 2 to 10 % longer |
-| **G6** the overheat test: the VCM's command on the truck's speed | proposed: 80 % within 15 Nm | 85.8 % |
-| **G6** the speed 1 s after the set is let go | proposed: 90 % within 450 rpm | 90 % within 368 rpm |
+| **G6** the overheat test: the VCM's command on the truck's speed | provisional: 80 % within 15 Nm | 85.8 % |
+| **G6** the speed 1 s after the set is let go | provisional: 90 % within 450 rpm | 90 % within 368 rpm |
+
+"Provisional": approved by the user on 2026-12-29 (Q150), after the model was measured.
 
 - **G5 runs the script's own source,** `CANsmog/generator_runner.py` in reverse-it, pinned by its
   sha256. Only its edge and its cap are set for each run, as on the truck. A stand-in takes the
@@ -271,6 +273,11 @@ can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
   printed and not judged.
 - **G3:** the median start of the truck reaches 1254 rpm, and the model 1227. The model
   reaches 200 rpm after 0.06 s, and the truck after 0.07.
+- **G3 is judged at an idle speed of 750 rpm.** The check also prints the model at 546 and 1060 rpm,
+  and some figures there lie outside the truck's range. At 546 the highest speed is 1121 rpm, and the
+  range starts at 1150. At 1060 it is 1410 rpm, and the range ends at 1404. There the model also stays
+  over 900 rpm from 0.45 s on, and the range starts at 1.18 s. The truck's range is that of all its
+  starts together, at every idle speed.
 
 The tests of the model, `../fidelity/test_engine.py`: 15 pass, and the can-fail
 caught 23 of 23 (`engine-tests-can-fail.txt`, the same run).

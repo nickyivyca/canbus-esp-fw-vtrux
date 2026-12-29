@@ -566,9 +566,11 @@ inverter and the engine: `../engine/engine.md`, "The generator set".
 | Check | Limit | Result |
 |---|---|---|
 | **G1** the idle command, medians in bins of 50 rpm from 700 to 2750 | 1 Nm (user, Q136) | at most 0.10 Nm, 34 of 41 bins with data |
-| **G2** the command under load, open loop over 30 s, check half | proposed: 70 % within 15 Nm, 90 % within 30 | 76.4 %, 93.0 % of 2.0 h |
-| **G2** the same while the throttle moves by 15 counts or more in 1 s | proposed: 75 % within 30 Nm | 82.7 % of 586 s |
-| **G4** 29 stalls: reference 100, `0x644`, B0, the next request, the count | proposed: 0.05 s, the same count | within 0.03 s, the same count |
+| **G2** the command under load, open loop over 30 s, check half | provisional: 70 % within 15 Nm, 90 % within 30 | 76.4 %, 93.0 % of 2.0 h |
+| **G2** the same while the throttle moves by 15 counts or more in 1 s | provisional: 75 % within 30 Nm | 82.7 % of 586 s |
+| **G4** 29 stalls: reference 100, `0x644`, B0, the next request, the count | provisional: 0.05 s, the same count | within 0.03 s, the same count |
+
+"Provisional": approved by the user on 2026-12-29 (Q150), after the model was measured.
 
 ### C3: the request
 
