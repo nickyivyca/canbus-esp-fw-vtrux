@@ -93,7 +93,8 @@ def core_args(coredir=MAIN):
     """The core in coredir (a firmware/main) for a build with ../gen_inhibit_host's
     core_state.h: its include folder, its source, and -DGI_FLAT_STATE for a core from before
     the intercept-layer split (0a357cfd, 2026-12-28), whose gi_state_t has no layer
-    structs."""
+    structs. A core from before port step 0c (2026-10-25) calls gi_config_t's build_id
+    git_hash: -Dbuild_id=git_hash builds host_runner.c on it."""
     try:
         with open(os.path.join(coredir, "gen_inhibit_core.h"), encoding="utf-8") as f:
             header = f.read()
@@ -102,6 +103,8 @@ def core_args(coredir=MAIN):
     out = ["-I" + coredir, os.path.join(coredir, "gen_inhibit_core.c")]
     if "} gi_signals_t;" not in header:
         out.append("-DGI_FLAT_STATE")
+    if " git_hash;" in header and " build_id;" not in header:
+        out.append("-Dbuild_id=git_hash")
     return out
 
 

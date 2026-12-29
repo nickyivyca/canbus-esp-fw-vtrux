@@ -228,10 +228,18 @@ def build_control(coredir):
 def main():
     if "--selftest" in sys.argv:
         return selftest()
-    runner, want = RUNNER, "PASS"
     if "--control" in sys.argv:
-        runner, want = build_control(sys.argv[sys.argv.index("--control") + 1]), "FAIL"
+        runner = build_control(sys.argv[sys.argv.index("--control") + 1])
         print("# control: %s, every row must FAIL" % runner)
+        try:
+            return judge_rows(runner, "FAIL")
+        finally:
+            os.remove(runner)
+    return judge_rows(RUNNER, "PASS")
+
+
+def judge_rows(runner, want):
+    """0 when every row's verdict is `want`."""
     worst = 0
     for name in ROWS:
         path = os.path.join(SCN, name + ".scn")

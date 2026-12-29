@@ -42,7 +42,11 @@
  *   fc_keyon_clears   the control: latched at 90; a key cycle with B5 0 after it: live again.
  *   fc_gate_none      armed with the whole interlock set but no 0x5A0: never live in 5 s, and
  *                     the last 0x7F8 reads arm_block 18; then 0x5A0 starts: live within 1 s.
- *   fc_gate_order4    no 0x5A0 and no 0x639: arm_block 12 (condition 4 before 11).
+ *   fc_gate_stale     armed, 0x5A0 B5 0 heard for 2.5 s while no 0x639 holds the gate; 0x5A0
+ *                     stops, and 0x639 starts once its 1.0 s window is over: never live in 5 s,
+ *                     and the last 0x7F8 reads arm_block 18 (a reading heard before is not a
+ *                     fresh one); then 0x5A0 comes back: live within 1 s.
+ *   fc_gate_order4   no 0x5A0 and no 0x639: arm_block 12 (condition 4 before 11).
  *   fc_gate_order6    no 0x5A0 and the VCM requesting the engine (gen_rpm_ref raw 0x8000 or
  *                     more): arm_block 18 (11 before 6).
  *   fc_stale          live, then 0x5A0 stops while the rest goes on: abort_latched, not live, at
@@ -492,6 +496,42 @@ static void fc_gate_none(const char *cs)
     teardown();
 }
 
+/* Condition 11 asks for a fresh 0x5A0, not for one heard since boot. Added 2026-12-28: E33
+ * (no freshness in condition 11) survived every other case, because fc_gate_none never sends
+ * a 0x5A0, and a core that has seen no B5 refuses on that alone. */
+static void fc_gate_stale(const char *cs)
+{
+    char d[300];
+    setup();
+    g_shift = false;
+    gen_inhibit_set_mode(GEN_INHIBIT_INHIBIT, 500);
+    ft_run(1000);
+    stretch_t h = stretch(GO_LIVE_US);
+    const int64_t t_last = g_t_fc;
+    if (h.live != 0 || t_last < 0)
+    {
+        result(cs, "setup", "VOID", "live with no 0x639, or no 0x5A0 sent");
+        teardown();
+        return;
+    }
+    g_fcount = -1;
+    while (ft_now() < t_last + FC_WINDOW_US + ROUND_US) round_of();
+    g_shift = true;
+    stretch_t s = stretch(2 * GO_LIVE_US);
+    const int blk = arm_block(s.t0 + GO_LIVE_US, s.t1 + 1);
+    snprintf(d, sizeof d, "0x5A0 B5 0 heard, then stopped %lld ms before 0x639 starts: live on %d of %d reads over 5 s, "
+             "device 0x051 %d; last 0x7F8 in its second half arm_block %d (want 0, 0, 18 no_fresh_failcount)",
+             (long long)((s.t0 - t_last) / MS), s.live, s.reads, wire_051_between(s.t0, s.t1 + 1), blk);
+    judge(cs, "refuses", s.reads > 0 && s.live == 0 && wire_051_between(s.t0, s.t1 + 1) == 0 && blk == 18, d);
+    g_fcount = 0;
+    const int64_t t0 = ft_now();
+    const bool live = until_live(1000 * MS);
+    snprintf(d, sizeof d, "then 0x5A0 B5 0 comes back: live %d after %lld ms (want 1, within 1 s)", live,
+             (long long)((ft_now() - t0) / MS));
+    judge(cs, "goes_live_with_it", live, d);
+    teardown();
+}
+
 /* "The check order": with two conditions failing, arm_block names the first. */
 static void gate_order(const char *cs, const char *req, bool no_shift, bool wants_engine, int want, const char *what)
 {
@@ -628,6 +668,7 @@ static const case_t CASES[] = {
     { "fc_keyon_relatch", fc_keyon_relatch },
     { "fc_keyon_clears", fc_keyon_clears },
     { "fc_gate_none", fc_gate_none },
+    { "fc_gate_stale", fc_gate_stale },
     { "fc_gate_order4", fc_gate_order4 },
     { "fc_gate_order6", fc_gate_order6 },
     { "fc_stale", fc_stale },
