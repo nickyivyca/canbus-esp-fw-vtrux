@@ -109,8 +109,9 @@ stall, `engine/` on the inverter's shaft, the inverter's limit and its answer wi
 running, and `genset_check.py`. Every check of `run_checks.py` ran, 23 of 23, and each exits 0. The
 run files are in reverse-it, in
 `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`. The results are in
-`../vcm/vcm.md`, `../gene/gene.md` and `../engine/engine.md`.
-Later commits of the branch changed only `.md` files.
+`../vcm/vcm.md`, `../gene/gene.md` and `../engine/engine.md`. Every check ran again at the merge with
+shared/main, `a857ef73`: 24 of 24, and `genset_check.py` gave the same figures
+(`runs/shared_models_a857ef73/`). Later commits of the branch changed only `.md` files.
 
 **Commit `555c0da5`, 2026-12-28, on madhouse-debian:** the end of a session on the
 truck's wires: the HVIL line, EPO after it, the charger's wake output, the control
