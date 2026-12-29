@@ -39,8 +39,8 @@ and it is all the data there is above 3100 rpm.
 LIMITS are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136). E6 must
 hold in each speed band too (its reviewer, 2026-12-28), and here E2, E4 and E6
 must hold on all cylinders and on half of them, each by itself. E3 does not: at idle
-on half of them the truck's torque swings by itself, faster than a mean can follow. E8's are proposed. E1 is a
-finding: it HOLDS when the model's inertia lies in the measured 95 % range or
+on half of them the truck's torque swings by itself, faster than a mean can follow. E8's is
+a first limit (user, 2026-12-28, Q149). E1 is a finding: it HOLDS when the model's inertia lies in the measured 95 % range or
 within 2 % of it.
 
 --can-fail changes one figure of the model at a time and runs the check that it

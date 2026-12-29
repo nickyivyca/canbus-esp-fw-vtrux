@@ -34,9 +34,9 @@ generator made as `brake_limit_nm` while it fell short. The truck's VCM moves th
 throttle by what it sees, and a logged throttle cannot do that. So a long run on its own
 drifts off, and it is printed but not judged.
 
-LIMITS. G1's and G5's are gen-inhibit's, approved by the user on 2026-12-28 (Q136,
-Q141). The others have no approved limit: G2's, G3's, G4's and G6's marks are the
-modeler's proposals.
+LIMITS are gen-inhibit's, approved by the user: G1's and G5's on 2026-12-28 (Q136,
+Q141). G2's, G3's, G4's and G6's are provisional (user, 2026-12-29, Q150): they were
+set after the model was measured. G3 is judged at an idle speed of 750 rpm.
 
 THE HALVES are the ones of the loop's tuning, and not those of engine/pins.json. The
 sessions take turns in order of time. The loop's figures were tuned on the fit half, and G1
@@ -89,10 +89,12 @@ ZERO = 32768
 BINS = range(700, 2750, 50)     # rpm: of G1
 IDLE_NM = 1.0                   # Nm: G1's limit
 END_RPM, CYCLE = 50, 0.20       # G5's limits
-LOAD = ((15, 70), (30, 90))     # G2, proposed: at least this share (%) within this (Nm)
+PROVISIONAL = "provisional (user, 2026-12-29, Q150)"     # G2, G3, G4 and G6
+LOAD = ((15, 70), (30, 90))     # G2: within this (Nm), at least this share (%)
 MOVES, MOVING = 15, ((30, 75),)  # and this while the throttle moves (counts in 1 s)
-STALL_S = 0.05                  # G4, proposed: each time within this
-HOT_NM, HOT_RPM = (15, 80), (450, 90)   # G6, proposed: the share of the commands within
+START_IDLE = 750.0              # rpm: G3 is judged at this idle speed
+STALL_S = 0.05                  # G4: each time within this
+HOT_NM, HOT_RPM = (15, 80), (450, 90)   # G6: the share of the commands within
                                 # this, and of the speeds after 1 s
 
 
@@ -313,38 +315,52 @@ def early(cut):
     return out
 
 
-def pushes(z, edge, cap, source):
-    """G5: rows of (a cycle or not, truck's speed at the end, model's, truck's
-    length, model's, truck's lowest speed, model's)"""
-    raw, cut, out = np.nan_to_num(z[:, CMD]) + ZERO, early(z[:, CUT]), []
+def find_pushes(z, edge):
+    """The script's pushes in one run of the engine, from the truck's frames alone:
+    [(its first row, the row at which the truck ended it, a cycle or not)]. `edge`:
+    the script's lower edge there, raw (SCRIPT)"""
+    raw, out = np.nan_to_num(z[:, CMD]) + ZERO, []
     ends = [i for i in range(300, len(z)) if raw[i - 1] > 32850 and edge - 60 < raw[i] <= edge + 2 and z[i, REF] == 1000 and z[i, APP] <= 6 and z[i, N] > 2000]
     for j, e in enumerate(ends):
         s = ends[j - 1] if j else -1
-        cycle = s > 0 and e - s < 700 and np.nanmax(z[s:e, APP]) <= 6
+        cycle = bool(s > 0 and e - s < 700 and np.nanmax(z[s:e, APP]) <= 6)
         if not cycle:
             low = np.flatnonzero(raw[:e] == FIRST)
             if not len(low):
                 continue
             s = int(low[-1])
-        if s < 200 or not np.isfinite(z[s - 200:e, [N, Q, REF, APP, CUT, HALF]]).all():
-            continue
-        script = Script(source, edge, cap)
-        script.ns.update(armed=bool(cycle), running=bool(cycle), ramped_command=cap)
-        g = running(z[s - 200, N], z[s - 200, Q], between=script)
-        for i in range(s - 200, s):
-            feed(g, z[i], cut[i])
-            g.engine.rpm = float(z[i, N])
-            g.gene.torque = z[i, Q] * 8
-        script.ns["armed"] = True
-        n, was = [], script.raw
-        for i in range(s, min(len(z), e + 500)):
-            feed(g, z[i], cut[i])
-            n.append(g.engine.rpm)
-            if was > 32850 and script.raw < 32700 and len(n) > 100:
-                break
-            was = script.raw
-        else:
-            n = [np.nan]
+        if s >= 200 and np.isfinite(z[s - 200:e, [N, Q, REF, APP, CUT, HALF]]).all():
+            out.append((s, e, cycle))
+    return out
+
+
+def run_push(z, cut, s, e, cycle, script):
+    """The three models and the script through one push: the model's speeds, one a
+    row from s until the script ends the push. [nan]: it never did. `cut`: the fuel
+    cut-off that drives the engine, one a row of z"""
+    g = running(z[s - 200, N], z[s - 200, Q], between=script)
+    script.ns.update(armed=cycle, running=cycle, ramped_command=script.ns["coasting_torque_command"])
+    for i in range(s - 200, s):
+        feed(g, z[i], cut[i])
+        g.engine.rpm = float(z[i, N])
+        g.gene.torque = z[i, Q] * 8
+    script.ns["armed"] = True
+    n, was = [], script.raw
+    for i in range(s, min(len(z), e + 500)):
+        feed(g, z[i], cut[i])
+        n.append(g.engine.rpm)
+        if was > 32850 and script.raw < 32700 and len(n) > 100:
+            return n
+        was = script.raw
+    return [np.nan]
+
+
+def pushes(z, edge, cap, source):
+    """G5: rows of (a cycle or not, truck's speed at the end, model's, truck's
+    length, model's, truck's lowest speed, model's)"""
+    cut, out = early(z[:, CUT]), []
+    for s, e, cycle in find_pushes(z, edge):
+        n = run_push(z, cut, s, e, cycle, Script(source, edge, cap))
         out.append((cycle, z[e, N], n[-1], (e - s) / 100, len(n) / 100 if n[-1] == n[-1] else np.nan, z[s:e, N].min(), min(n)))
     return out
 
@@ -505,7 +521,7 @@ def starts_ok(s):
     """The model's figures up to the highest speed within the truck's middle 90 %"""
     t = np.array([x[1] for x in s])
     lo, hi = np.nanpercentile(t, [5, 95], axis=0)
-    k = np.array(model_start(np.median([x[0] for x in s]), 750.0))
+    k = np.array(model_start(np.median([x[0] for x in s]), START_IDLE))
     return bool(((k >= lo - 0.011) & (k <= hi + 0.011))[:4].all())
 
 
@@ -519,21 +535,22 @@ def report(m):
         print("    " + "; ".join("%d: %.1f %.1f (%d)" % x for x in b[::4]))
         w = m["loop"][m["loop"][:, 3] == 0]
         e = w[:, 2] - w[:, 1]
-        print("\nG2 the command under load, model less truck, %.1f h; proposed: %s: %s" % (len(w) / 360000, ", ".join("%d %% within %d Nm" % x[::-1] for x in LOAD), say("G2")))
+        print("\nG2 the command under load, model less truck, %.1f h; %s: %s: %s" % (len(w) / 360000, PROVISIONAL, ", ".join("%d %% within %d Nm" % x[::-1] for x in LOAD), say("G2")))
         print("    within 15 Nm %.1f %%, 30 Nm %.1f %%; p5 p50 p95 %s Nm" % (100 * (abs(e) <= 15).mean(), 100 * (abs(e) <= 30).mean(), " ".join("%+.1f" % x for x in np.percentile(e, [5, 50, 95]))))
         e = e[w[:, 4] == 1]
-        print("    with the throttle moving by %d counts or more in 1 s (%.0f s; proposed: %s): within 15 Nm %.1f %%, 30 Nm %.1f %%" % (
+        print("    with the throttle moving by %d counts or more in 1 s (%.0f s; provisional: %s): within 15 Nm %.1f %%, 30 Nm %.1f %%" % (
             MOVES, len(e) / 100, ", ".join("%d %% within %d Nm" % x[::-1] for x in MOVING), 100 * (abs(e) <= 15).mean(), 100 * (abs(e) <= 30).mean()))
     if "starts" in m:
         t = np.array([x[1] for x in m["starts"]])
-        print("\nG3 %d starts; proposed: the model within the truck's 5 to 95 %% up to the highest speed: %s" % (len(t), say("G3")))
-        ks = [model_start(np.median([x[0] for x in m["starts"]]), i) for i in (546.0, 750.0, 1060.0)]
+        print("\nG3 %d starts; %s: the model, judged at an idle of %.0f rpm, within the truck's 5 to 95 %% up to the highest speed: %s" % (
+            len(t), PROVISIONAL, START_IDLE, say("G3")))
+        ks = [model_start(np.median([x[0] for x in m["starts"]]), i) for i in (546.0, START_IDLE, 1060.0)]
         for i, what in enumerate(START_WHAT):
             print("    %-24s truck p5 p50 p95 %s | model, idling at 546, 750, 1060 rpm: %s" % (
                 what, " ".join("%7.2f" % x for x in np.nanpercentile(t[:, i], [5, 50, 95])), " ".join("%7.2f" % k[i] for k in ks)))
     if "stalls" in m:
         real, back = [x for x in m["stalls"] if x[0]], [x[1][0] for x in m["stalls"] if not x[0]]
-        print("\nG4 %d stalls; proposed: each time within %g s, and the same count: %s" % (len(real), STALL_S, say("G4")))
+        print("\nG4 %d stalls; %s: each time within %g s, and the same count: %s" % (len(real), PROVISIONAL, STALL_S, say("G4")))
         d = np.array([np.array(k) - t for t, k in real])
         for i, what in enumerate(("reference 100", "0x644 at 0x90", "B0 at 0x08", "the next request", "count up by")):
             t = np.array([x[0][i] for x in real])
@@ -554,7 +571,7 @@ def report(m):
             if not x[1]:
                 print("       first push %s: truck %.2f s, model %.2f s, end %.0f / %.0f" % (x[0][-3:], x[4], x[5], x[2], x[3]))
     if "overheat" in m:
-        print("\nG6 the overheat test; proposed: %d %% of the commands within %d Nm, %d %% of the speeds after 1 s within %d rpm: %s" % (*HOT_NM[::-1], *HOT_RPM[::-1], say("G6")))
+        print("\nG6 the overheat test; %s: %d %% of the commands within %d Nm, %d %% of the speeds after 1 s within %d rpm: %s" % (PROVISIONAL, *HOT_NM[::-1], *HOT_RPM[::-1], say("G6")))
         e, d = hot(m["overheat"])
         print("    the command on the truck's speed, %.0f s: within 15 Nm %.1f %%, 30 Nm %.1f %%; p5 p50 p95 %s Nm" % (
             len(e) / 100, 100 * (abs(e) <= 15).mean(), 100 * (abs(e) <= 30).mean(), " ".join("%+.1f" % x for x in np.percentile(e, [5, 50, 95]))))
