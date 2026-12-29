@@ -87,6 +87,11 @@
         }
       ]
     },
+    "portNUM_PROCESSORS": {
+      "class": "not a switch",
+      "reason": "FreeRTOS's number of cores in the image; ESP-IDF's FreeRTOSConfig.h defines it from the project's FreeRTOS settings. twai_port.c compiles T22's core check only where it is above 1, and stops the compile with #error where it is not defined. The entry names no chip: twai_port.c is compiled on every chip",
+      "kind": "library macro"
+    },
     "c_dir": {
       "class": "not a switch",
       "reason": "CMakeLists.txt's board search: each build component's COMPONENT_DIR, from idf_component_get_property() inside the loop (shared/boards B2, B5)",
