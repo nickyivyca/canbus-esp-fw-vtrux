@@ -46,7 +46,9 @@ sys.path.insert(0, HERE)
 import gi_paths                              # noqa: E402
 import test_baseline_capture_stop as T       # noqa: E402  its fakes, env and bash runner
 
-E4_OLD = """  e4_device_calibration.py) sleep 1; echo '{}' > "$(arg --out "$@")" ;;"""
+E4_OLD = """  e4_device_calibration.py) sleep 1; echo '{}' > "$(arg --out "$@")"
+    [ -z "${FAKE_E4_ECHO:-}" ] || echo "joined $GI_WICAN_SSID"
+    exit "${FAKE_E4_RC:-0}" ;;"""
 E4_NEW = """  e4_device_calibration.py) n=$(( $(cat "$FAKE_E4_COUNT" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_E4_COUNT"
     [ -z "${FAKE_E4_ARGS:-}" ] || echo "$*" >> "$FAKE_E4_ARGS"
     echo '{}' > "$(arg --out "$@")"; [ "$n" = "${FAKE_E4_FAIL_AT:-0}" ] && exit 2; exit 0 ;;

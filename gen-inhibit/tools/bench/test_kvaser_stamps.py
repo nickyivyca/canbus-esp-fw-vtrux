@@ -542,11 +542,12 @@ MUTANTS = [
      "        return rx_frames, rx_errs, \"%s: no stamp check (%s)\" % (SOCKETCAN, e)\n",
      "    except Exception as e:      # noqa: BLE001  no stamp check to read: never hardware\n"
      "        st = {\"state\": \"hardware\"}\n"),
-    ("interlock_bench.py", "                        self.frames.append((WC.raw_stamp(m), rx, m.arbitration_id, bytes(m.data).hex()))",
-     "                        self.frames.append((m.timestamp, rx, m.arbitration_id, bytes(m.data).hex()))"),
-    ("interlock_bench.py", "                rx = WC.receipt(m)\n", "                rx = time.time()\n"),
-    ("x2_jam_cases.py", "                        self.frames.append((WC.raw_stamp(m), rx, m.arbitration_id,\n",
-     "                        self.frames.append((m.timestamp, rx, m.arbitration_id,\n"),
+    # these three re-anchored 2026-12-28: the witnesses' reads had moved to a shallower indent
+    ("interlock_bench.py", "                self.frames.append((WC.raw_stamp(m), rx, m.arbitration_id, bytes(m.data).hex()))",
+     "                self.frames.append((m.timestamp, rx, m.arbitration_id, bytes(m.data).hex()))"),
+    ("interlock_bench.py", "        rx = WC.receipt(m)\n", "        rx = time.time()\n"),
+    ("x2_jam_cases.py", "                self.frames.append((WC.raw_stamp(m), rx, m.arbitration_id,\n",
+     "                self.frames.append((m.timestamp, rx, m.arbitration_id,\n"),
     # re-anchored 2026-11-19: the dead-witness VOID (witness_proc_void) now comes first in both judges
     ("skip_method_bench.py", "    out = {\"expected_class\": want_cls, \"expected_trip7\": want_trip}\n" + PROC_VOID
      + "    if arm.get(\"witness_clock_void\"):",
