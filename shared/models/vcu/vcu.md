@@ -182,17 +182,17 @@ The model reads its dwells from `reference.json`.
 
 ## Checks against real data
 
-Commit `d97e7b79`, 2026-12-28. The run files are in reverse-it (see
+Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
 `../fidelity/README.md`, "Results").
 
 | Check | Result | Run file |
 |---|---|---|
 | `fid-startup-transient` (B1) | **PASS.** Low Power comes 3.11 s after CHARGER, band 3.09 to 3.15. It lasts 63.4 s, band 63 to 72. Then CHARGER, in the captures' order. | `fid-startup-transient.txt` |
-| `fid-hold-dither` (B3) | **PASS.** The ramp starts 158.86 s after Low Power, band 155.436 to 161.826. It lasts 21.6 s, band 21.005 to 21.904. The values after it are 0 and 2.9 A. Their median times are 1.8 s (band 1.8 to 2.1) and 9.0 s (band 8.402 to 9.910). | `fid-hold-dither.txt` |
+| `fid-hold-dither` (B3) | **PASS.** The ramp starts 158.85 s after Low Power, band 155.436 to 161.826. It lasts 21.6 s, band 21.005 to 21.904. The values after it are 0 and 2.9 A. Their median times are 1.8 s (band 1.8 to 2.1) and 9.0 s (band 8.402 to 9.910). | `fid-hold-dither.txt` |
 | `fid-above-ceiling-start` (AC) | **PASS.** An 83 % start with `evap`, the handle pulled at the capture's time. Low Power comes 3.16 s after CHARGER, band 3.102 to 3.202. All 143 setpoints from the CHARGER to the hold's end are 0.0 A, as the capture's 142 are. The hold goes to STAND_BY, not back to CHARGER. | `fid-above-ceiling-start.txt` |
 | `fid-vcu-pages` (PG) | **PASS.** Three sessions: a handle pull and a charger's stop in CHARGER mode, and a handle pull out of the hold. All 6 bursts are 62 frames, band 55 to 64. After a burst comes one page 03.00, and page 01 0.10 s after the last page 00, band 0.079 to 0.112. Each stop sends the captures' pages in the captures' order, with each page's frames in their range. STAND_BY comes 0.65, 0.65 and 0.25 s after the flow drop. Low Power goes out again 18 times before the pull out of the hold, band 14 to 18. | `fid-vcu-pages.txt` |
 | Their can-fail | **PASS.** 4 of 4 changes to B1, 4 of 4 to B3, 5 of 5 to AC and 12 of 12 to PG fail their check. The unchanged models pass. | `fid-mutations.txt` |
-| `fid-reference` | **PASS**, at `2f3e44d5`. The 13 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-reference` | **PASS.** The 13 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
 
 - B1's bands are spec 3's. B3's are the captures' own range. The check prints
   them as provisional. The charge-interposer reviewer accepted them as they
@@ -206,5 +206,7 @@ Commit `d97e7b79`, 2026-12-28. The run files are in reverse-it (see
 - AC judges the VCU's commands only. The charger's reported current in that
   session is 1.40 A, as on the truck (about 1.4 A). The pack's loss is less
   than the truck's: see `../loads/loads.md`, "Known gaps".
+- The HVIL line and the BMS's charge wake are judged with the BMS, by
+  `fid-hvil-timing` and `fid-wake-line` (`../bms/bms.md`).
 - **Not checked against real data by a committed check:** the cutoff and the
   reaction's delays.

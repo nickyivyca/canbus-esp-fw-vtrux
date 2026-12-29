@@ -103,6 +103,25 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `555c0da5`, 2026-12-28, on madhouse-debian:** the end of a session on the
+truck's wires: the HVIL line, EPO after it, the charger's wake output, the control
+pilot and the BMS's charge wake (`../bms/bms.md`, "The wires"), merged with
+shared/main `b31d4de4`. Every check of `run_checks.py` ran, 23 of 23, and each exits
+0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_555c0da5/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-wake-line` (WK), new | **PASS**, 12 bands | `fid-wake-line.txt` |
+| `fid-hvil-timing` (HV), now with EPO and the contactors | **PASS**, 12 bands | `fid-hvil-timing.txt` |
+| `fid-bms-reset` (B2b), now with a quick pull | **PASS**, 4 bands | `fid-bms-reset.txt` |
+| `mutations.py` | **PASS.** 74 of 74 changes fail their check. The unchanged models pass | `fid-mutations.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 40 tests; 118 of 118 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `test_interface.py`, with its can-fail | **PASS.** 6 tests; 7 of 7 mutants are caught | `interface-can-fail.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 16 extracts: each its pin | `fid-fit-captures.txt` |
+| `fid-reference` | **PASS.** All 23 pinned captures measured again: 0 figures differ | `fid-reference.txt` |
+
 **Commit `4836ebaf`, 2026-12-28, on madhouse-debian:** `engine/` with half of the
 cylinders as an input, a floor that follows the truck's up to 4800 rpm, and E8, the
 runaway. `engine`, `engine-tests-can-fail`, `interface`, `interface-can-fail`,

@@ -194,19 +194,20 @@ are the export starts in `bms_wake_chain.txt`.
 
 ## Checks against real data
 
-Commit `62bb8886`, 2026-12-28. The run files are in reverse-it (see
+Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
 `../fidelity/README.md`, "Results").
 
 | Check | Result | Run file |
 |---|---|---|
 | `fid-stale-soc` (B2a) | **PASS.** The first SoC lasts 1.09 s, band 0.930 to 1.135. It reads 10.0 % low, band 4.0 to 20.5. The fill values are 1023.5 A and 8.19 V. | `fid-stale-soc.txt` |
-| `fid-bms-reset` (B2b) | **PASS.** Ready drops at 1.55 s, band 1.397 to 1.692. It is back at 2.15 s, band 1.974 to 2.271. | `fid-bms-reset.txt` |
+| `fid-bms-reset` (B2b) | **PASS.** Two sessions, a slow and a quick handle pull. Slow: Ready drops at 1.56 s, band 1.397 to 1.692. It is back at 2.16 s, band 1.974 to 2.271. Quick: no reset, and the last `0x410` comes at 0.45 s, band 0.410 to 0.610. | `fid-bms-reset.txt` |
 | `fid-charge-permission` (CP) | **PASS.** Against the four charges that reached 100 % SoC: the ramp falls 30.0 A per %, band 26.786 to 30.122. The step is at 98.2 % SoC, band 97.90 to 98.21, and lands on 10.8 A, band 10.0 to 11.25. 3.0 A comes at 99.5 %, band 99.46 to 99.64, and 0 A at 100 %, band 99.95 to 100. The highest cell changes nothing. `0x420` carries the value. | `fid-charge-permission.txt` |
-| `fid-hvil-timing` (HV) | **PASS.** The modelled truck, with a charger that stops with each source. HVIL opens after the flow drop, both on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.9 s, band 0.73 to 1.13; source 14 at 0.55 s, band 0.41 to 0.61; source 4 at 1.0 s, band 0.82 to 1.11. | `fid-hvil-timing.txt` |
-| Their can-fail | **PASS.** 3 of 3 changes to B2a, 2 of 2 to B2b, 6 of 6 to CP and 6 of 6 to HV fail their check. One of HV's is the model as it was until 2026-12-28. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-hvil-timing` (HV) | **PASS.** The modelled truck, and a session that ends with each source. HVIL opens after the flow drop, on the bus: source 11 at 0.0 s, band -0.12 to 0.14; source 3 at 0.9 s, band 0.73 to 1.13; source 14 at 0.55 s, band 0.41 to 0.61; source 4 at 1.05 s, band 0.82 to 1.11. EPO comes 0.2 to 0.3 s after HVIL, bands 0.14 to 0.40 and, for source 14, 0.15 to 0.35. At source 4 it comes 0.15 s before the flow drop, band 0.04 to 0.28 s before. The contactors open 0.0 to 0.1 s after EPO, and 0.2 s after it at source 4, each in its band. | `fid-hvil-timing.txt` |
+| `fid-wake-line` (WK) | **PASS.** Four sessions. Slow pull: `bcm_on_plug` falls at 0.2 s, band 0.027 to 0.274. `0x410` is silent for 1.06 s, band 0.681 to 1.114, and is back at 1.56 s, band 1.183 to 1.692. The plug bit then falls again. Quick pull: the last `0x410` comes at 0.5 s, band 0.374 to 0.674. A stop with the plug in: the plug bit falls at 4.5 s, band 3.564 to 4.820, and the last `0x410` comes at 4.8 s, band 3.712 to 4.967. The plug out after the flow drop: 1.13 s, band 0.977 to 1.578. The pilot's part is in `../charger/charger.md`. | `fid-wake-line.txt` |
+| Their can-fail | **PASS.** 3 of 3 changes to B2a, 4 of 4 to B2b, 6 of 6 to CP, 14 of 14 to HV and 15 of 15 to WK fail their check. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-records` | **PASS.** The rows of the four charges and of the 40 endings read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
-| `fid-reference` | **PASS**, at `2f3e44d5`. The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
-| `fid-fit-captures` | **PASS**, at `4e554064`. The four charges that the permission was fitted on, and their extract, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
+| `fid-reference` | **PASS.** The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-fit-captures` | **PASS.** The 35 captures that the BMS was fitted on, and their extracts, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 - The bands are the captures' own range, with 0.1 s (one frame) added on each
   side for the times. The check prints them as provisional. The
@@ -220,5 +221,9 @@ Commit `62bb8886`, 2026-12-28. The run files are in reverse-it (see
   same endings' range. Its bands are that range with 0.1 s on each side. The
   check prints them as provisional. Source 14 rests on one ending, and source
   4 on two.
-- **Not checked against real data by a committed check:** EPO's and the
-  contactors' delays.
+- WK is not an independent check: the delays were chosen inside the same endings'
+  range. Its bands are that range with 0.1 s on each side. The check prints them as
+  provisional. It judges the times and the frames. It does not show which wires
+  carry them, nor that the silence is a loss of power.
+- **Not checked against real data by a committed check:** when charge-done is set,
+  and the injected faults other than `epo`.
