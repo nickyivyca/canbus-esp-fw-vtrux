@@ -27,7 +27,6 @@
 #include "esp_system.h"
 #include "esp_event.h"
 #include "nvs_flash.h"
-#include "driver/gpio.h"
 #include "esp_log.h"
 #include <string.h>
 #include "comm_server.h"
@@ -62,6 +61,7 @@
 #include "autopid.h"
 #include "wican_features.h"
 #include "dev_status.h"
+#include "wican_board.h"
 
 #define TAG 		__func__
 // #define TAG 		"MQTT_CLIENT"
@@ -118,7 +118,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
             }
 			
             esp_mqtt_client_subscribe(client, mqtt_cmd_topic, 0);
-			gpio_set_level(mqtt_led, 0);
+			wican_led(mqtt_led, 0);
 			esp_mqtt_client_publish(client, mqtt_status_topic, "{\"status\": \"online\"}", 0, 0, 1);
 
             xEventGroupSetBits(s_mqtt_event_group, MQTT_CONNECTED_BIT);
@@ -126,7 +126,7 @@ static void mqtt_event_handler(void *handler_args, esp_event_base_t base, int32_
 		case MQTT_EVENT_DISCONNECTED:
 			ESP_LOGI(TAG, "MQTT_EVENT_DISCONNECTED");
 			xEventGroupClearBits(s_mqtt_event_group, MQTT_CONNECTED_BIT);
-			gpio_set_level(mqtt_led, 1);
+			wican_led(mqtt_led, 1);
 	//        esp_mqtt_client_stop(client);
 			break;
 
@@ -655,6 +655,6 @@ void mqtt_init(char* id, uint8_t connected_led, QueueHandle_t *xtx_queue)
     s_mqtt_event_group = xEventGroupCreate();
     client = esp_mqtt_client_init(&mqtt_cfg);
 
-    xTaskCreate(mqtt_task, "mqtt_task", 1024*5, (void*)AF_INET, 5, NULL);
+    xTaskCreatePinnedToCore(mqtt_task, "mqtt_task", 1024*5, (void*)AF_INET, 5, NULL, BOARD_CORE_NET);
 }
 

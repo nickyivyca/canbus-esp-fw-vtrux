@@ -115,7 +115,7 @@ static esp_err_t httpd_ws_recv_frame(httpd_req_t *req, httpd_ws_frame_t *pkt, si
     return ESP_OK;
 }
 static int httpd_req_to_sockfd(httpd_req_t *req) { (void)req; return 3; }
-static void gpio_set_level(int pin, int level) { (void)pin; (void)level; }
+static void wican_led(uint8_t led, uint32_t level) { (void)led; (void)level; }
 static void xEventGroupSetBits(EventGroupHandle_t g, int b) { (void)g; (void)b; }
 
 static int g_queued;

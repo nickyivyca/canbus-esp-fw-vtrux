@@ -41,6 +41,7 @@
 #include <float.h>
 #include "hw_config.h"
 #include "dev_status.h"
+#include "wican_board.h"
 #include "debug_logs.h"
 
 #define TAG __func__
@@ -2001,6 +2002,6 @@ void autopid_init(char* id)
 
 
 
-    xTaskCreate(autopid_task, "autopid_task", 5000, (void *)AF_INET, 5, NULL);
+    xTaskCreatePinnedToCore(autopid_task, "autopid_task", 5000, (void *)AF_INET, 5, NULL, BOARD_CORE_NET);
 
 }
