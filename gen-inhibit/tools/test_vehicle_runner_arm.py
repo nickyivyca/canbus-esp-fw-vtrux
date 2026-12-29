@@ -9,6 +9,10 @@ the reason, on both arm paths: --auto-arm-after (try_arm(), which retries until
 its window ends) and the Enter key (interactive()). It arms on 0xC8 and 0xC9,
 and once 0xCA clears or 0x617 comes. While armed it still disarms on 0xCA.
 
+Trip 5: while armed, it disarms once the last 0x617 is older than 1.0 s, with or
+without other traffic. That one runs can_loop() itself, on a stand-in bus and a
+clock that each recv() moves on.
+
 The zeros: raw 0x7FFF for the RPM reference and the RPM, raw 0x8000 for the
 torques. The engine runs from raw 0x8000 (condition 6).
 
@@ -56,7 +60,7 @@ class Zeros(unittest.TestCase):
                 self.assertIs(m.engine_running(), running)      # 0x054 B0-B1
 
 
-class ArmOnFault(unittest.TestCase):
+class RunnerCase(unittest.TestCase):
 
     def setUp(self):
         self.k = 0
@@ -86,6 +90,9 @@ class ArmOnFault(unittest.TestCase):
         self.k += 1
         r.mon.update(vr.CMD, bytes(cmd), now)
         r.inh.on_genuine(now, cmd)
+
+
+class ArmOnFault(RunnerCase):
 
     def test_refused_on_ca_with_the_reason(self):
         for kw in ({}, {"no_inverter": True}, {"allow_running": True}):
@@ -156,6 +163,71 @@ class ArmOnFault(unittest.TestCase):
         self.assertFalse(r.inh.armed)
         self.assertEqual([e[1] for e in r.events],
                          ["0x617 B7 = 0xCA (fault active) -- disarming"])
+
+
+class StaleWhileArmed(RunnerCase):
+
+    def loop(self, stop_617, others=True, errors=False, armed=True):
+        """can_loop() for 3 s of a made-up clock, armed at 0, 0x617 sent until
+        stop_617. Gives the events, when it was off, and when it sent."""
+        clock = [1000.0]
+        patch = mock.patch.object(vr, "_now", lambda: clock[0])
+        patch.start()
+        self.addCleanup(patch.stop)
+        r = self.runner(0xC8)
+        if armed:
+            self.assertTrue(r.try_arm(window=0.0)[0])
+        t0, off, sent = clock[0], [], []
+        frames = []
+        for k in range(1, 300):                         # a tick is 10 ms
+            t = k * 0.01
+            if k % 25 == 0 and t <= stop_617 + 1e-9:    # 4 Hz
+                frames.append((t, vr.FAULT, bytes(7) + b"\xC8"))
+            if others:
+                frames.append((t, vr.FB, b"\x00\x80"))
+                frames.append((t, vr.CMD, bytes(IDLE + (k % 16,))))
+            if errors:                          # so many that no recv() times out
+                frames += [(t + j * 0.0005, None, b"") for j in range(20)]
+
+        def recv(timeout):
+            if not r.inh.armed and not off:
+                off.append(clock[0] - t0)
+            if frames and t0 + frames[0][0] <= clock[0] + timeout:
+                t, mid, d = frames.pop(0)
+                clock[0] = max(clock[0], t0 + t)
+                return types.SimpleNamespace(
+                    is_error_frame=mid is None, arbitration_id=mid, data=d,
+                    timestamp=None, is_extended_id=False)
+            clock[0] += timeout
+            if clock[0] - t0 > 3.0:
+                r.stop.set()
+            return None
+
+        r.err_trip_count = 10 ** 6
+        r.bus = types.SimpleNamespace(
+            recv=recv, send=lambda m: sent.append(clock[0] - t0))
+        r.can_loop()
+        return [e[1] for e in r.events], (off[0] if off else None), sent
+
+    def test_disarms_once_617_is_old(self):
+        for kw in ({}, {"others": False}, {"others": False, "errors": True}):
+            with self.subTest(kw):
+                events, off, sent = self.loop(0.5, **kw)
+                self.assertEqual(events, [OLD + ". Disarming."])
+                self.assertIsNotNone(off)
+                self.assertGreater(off, 1.5)
+                self.assertLess(off, 1.52)
+                self.assertFalse([t for t in sent if t > off])
+                if not kw:
+                    self.assertGreater(len(sent), 100)
+
+    def test_stays_armed_while_617_comes(self):
+        events, off, _sent = self.loop(3.0)
+        self.assertEqual((events, off), ([], None))
+
+    def test_not_armed_says_nothing(self):
+        events, _off, sent = self.loop(0.5, armed=False)
+        self.assertEqual((events, sent), ([], []))
 
 
 if __name__ == "__main__":

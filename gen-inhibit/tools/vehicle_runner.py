@@ -27,7 +27,8 @@ half that has a real chance from userspace Python.
 The engage interlock refuses to arm while the generator is running, so the
 tested transition is always "engine off, VCM tries to start it, we stop it",
 never "take over a loaded generator". It also refuses while 0x617 B7 reads
-0xCA (VCM fault active), and while 0x617 is missing or older than 1.0 s.
+0xCA (VCM fault active), and while 0x617 is missing or older than 1.0 s. While
+armed, it disarms on either.
 
 SIGNALS WATCHED (all confirmed, see notes/powertrain-messages.md)
 ----------------------------------------------------------------
@@ -217,8 +218,8 @@ FAULT = 0x617        # B7 VCM fault flag
 TORQUE_ZERO = 0x8000
 RPM_ZERO = 0x7FFF
 
-# How old the last 0x617 may be at an arm (spec 7, arm gate condition 3). The
-# truck sends it at 4 Hz.
+# How old the last 0x617 may be, at an arm and while armed (spec 7, arm gate
+# condition 3 and trip 5). The truck sends it at 4 Hz.
 FAULT_MAX_AGE = 1.0  # s
 
 # How soon after our own bus.send() a matching payload must return for it
@@ -691,6 +692,7 @@ class Runner:
             while not self.stop.is_set():
                 m = self.bus.recv(timeout=0.001)
                 now = _now()
+                self.check_fault_age(now)
                 if m is not None:
                     if getattr(m, "is_error_frame", False):
                         # A single error frame is NOT evidence of anything on
@@ -810,6 +812,23 @@ class Runner:
         except Exception as e:                                  # noqa: BLE001
             self.event("CAN thread died: %r" % (e,))
             self.stop.set()
+
+    def check_fault_age(self, now):
+        """While armed, disarm once the last 0x617 is older than FAULT_MAX_AGE
+        (spec 7, trip 5): without a fresh one, track() cannot see a fault.
+
+        can_loop() calls this on every pass, with or without a frame, because
+        track() runs only when a 0x051 comes. A live arm needs a 0x617, so
+        one never seen is left alone: only observe mode arms without it.
+        """
+        t = self.mon.last.get(FAULT)
+        if t is None or now - t <= FAULT_MAX_AGE:
+            return
+        with self.lock:
+            if self.inh.armed:
+                self.event("0x617 is older than %.1f s -- the VCM's fault flag "
+                           "is not current. Disarming." % FAULT_MAX_AGE)
+                self.inh.abort()
 
     def track(self, now):
         """Safety interlocks and evidence gathering, once per VCM frame."""
