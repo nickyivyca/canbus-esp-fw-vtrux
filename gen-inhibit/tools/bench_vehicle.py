@@ -74,6 +74,9 @@ finds the load's torque with its speed loop. The load is what the truck's drivin
 asks for, two inputs of the VCM (LOAD_PCT, LOAD_RPM). It counts from 5 s after a
 start. The model used to ask for a fixed -1200 counts there, at 1500 rpm.
 
+From tag 2026.12.29.2 the engine's state at a closed throttle has no default. Here it
+is the normal one (EXTRA_FUEL).
+
 What changed from the old Gene class and VCM schedule here, by the modeler's
 fixes (gene.md "Defects of the old code, fixed since the move"):
   D1  --receiver per_frame acts on every frame; it used to act only on the
@@ -127,6 +130,7 @@ PT_EXT_PERIOD_S = 0.100
 # The load on an engine that runs. At this throttle, 65 counts, the VCM expects
 # about 149 Nm of the engine (speed_loop.py), so it asks for about -1200 counts.
 LOAD_PCT, LOAD_RPM = 25.5, 1500
+EXTRA_FUEL = False           # the ECM's state at a closed throttle: the normal one
 MAX_SLEEP_S = 0.002          # the longest sleep between passes
 # The most host time one pass counts. After a pass more than 80 ms late (8 slots)
 # the Gene starts its 10 ms slots anew from that moment, while the VCM keeps its
@@ -195,7 +199,8 @@ def main():
                         receive_own_messages=False)
     clock = HostClock(max_gap_s=MAX_GAP_S)
     gs = GenSet(clock, gen_command=command,
-                gene=dict(receiver=a.receiver, latch_on_dup=a.latch_on_dup))
+                gene=dict(receiver=a.receiver, latch_on_dup=a.latch_on_dup),
+                extra_fuel=EXTRA_FUEL)
     vcm, gene, cmd = gs.vcm, gs.gene, gs.vcm.gen_command
     vcm.set_input("load_throttle_pct", LOAD_PCT)
     vcm.set_input("load_ref_rpm", LOAD_RPM)

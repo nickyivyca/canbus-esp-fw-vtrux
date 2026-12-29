@@ -9,8 +9,9 @@ push ends within 50 rpm of the truck's speed, at all five band edges, and the cy
 within 20 %.
 
 WHAT IS G5'S: the logs and their pins, the script and its pin, its edge and cap in each log
-(SCRIPT), the fuel's sequence, the set at the truck's state (running()), the verdict and the
-report. G5 gives the script its frames in one process, on virtual time.
+(SCRIPT), the fuel's share and its state (fuel_state.py), the set at the truck's state
+(running()), the verdict and the report. G5 gives the script its frames in one process, on
+virtual time.
 
 WHAT IS NOT: here the script is a process of its own, between two virtual segments
 (engine_bench.py), and all of it runs on the host's time.
@@ -19,9 +20,9 @@ WHAT IS NOT: here the script is a process of its own, between two virtual segmen
   itself when the shaft is let go. G5 sets its variables.
 - A first push gets its Enter at the truck's first scripted frame.
 
-pushes_of() finds the pushes as G5's pushes() does, which gives no list of them. Every run
-compares the truck's figures of the two, push by push, and is refused if one differs. It
-also prints the live run less G5: what the buses, the processes and the real time add.
+The pushes are the ones that G5's find_pushes() gives. Every run compares the truck's figures
+of the two, push by push, and is refused if one differs. It also prints the live run less G5:
+what the buses, the processes and the real time add.
 
 A run whose models lost time, because the host did not run them, is marked. Its failure is
 not a result (AGENTS.md, "Parallel work", point 2).
@@ -58,38 +59,22 @@ BASE_PORT = 43240
 FIELDS = ("log", "cycle", "truck_end", "end", "truck_s", "s", "truck_low", "low", "lost_s", "delay_p50_ms", "delay_max_ms")
 # what --can-fail changes for the live run only: {name: how}
 CHANGE = {}
-OWN_MUTANTS = ("the script never armed", "an edge 10 counts lower", "the fuel never cut off", "the script's cap 10 Nm lower")
-
-
-def pushes_of(z, edge):
-    """[(cycle or not, first row, last row)] of the pushes that G5 judges"""
-    raw = np.nan_to_num(z[:, GC.CMD]) + GC.ZERO
-    ends = [i for i in range(300, len(z)) if raw[i - 1] > PUSHED and edge - 60 < raw[i] <= edge + 2
-            and z[i, GC.REF] == 1000 and z[i, GC.APP] <= 6 and z[i, GC.N] > 2000]
-    out = []
-    for j, e in enumerate(ends):
-        s = ends[j - 1] if j else -1
-        cycle = s > 0 and e - s < 700 and np.nanmax(z[s:e, GC.APP]) <= 6
-        if not cycle:
-            low = np.flatnonzero(raw[:e] == GC.FIRST)
-            if not len(low):
-                continue
-            s = int(low[-1])
-        if s >= HOLD and np.isfinite(z[s - HOLD:e, [GC.N, GC.Q, GC.REF, GC.APP, GC.CUT, GC.HALF]]).all():
-            out.append((bool(cycle), s, e))
-    return out
+OWN_MUTANTS = ("the script never armed", "an edge 10 counts lower", "the fuel never cut off",
+               "the extra fuel never given", "the script's cap 10 Nm lower")
 
 
 def drive_of(z, a, b):
-    """The truck's fuel cut-off, cylinder mode, reference and throttle reading, from row a to b"""
-    cut = np.zeros(b - a) if "the fuel never cut off" in CHANGE else GC.early(z[:, GC.CUT])[a:b]
-    return EB.Measured({"fueling": 1.0 - cut, "half_cylinders": z[a:b, GC.HALF] == 1,
+    """The truck's share of the fuel, extra fuel, cylinder mode, reference and throttle reading, from
+    row a to b, as G5's feed() gives them"""
+    share = np.ones(b - a) if "the fuel never cut off" in CHANGE else np.nan_to_num(z[a:b, GC.FUEL], nan=1.0)
+    extra = np.zeros(b - a) if "the extra fuel never given" in CHANGE else z[a:b, GC.EXTRA]
+    return EB.Measured({"fueling": share, "extra_fuel": extra == 1, "four_cylinders": z[a:b, GC.FOUR] == 1,
                         "load_ref_rpm": z[a:b, GC.REF], "load_throttle_pct": z[a:b, GC.APP] / GC.SL.COUNTS})
 
 
 def live_push(z, push, edge, cap, script, slot):
     """One push in real time -> (its end speed, its length, its lowest speed, the bench)"""
-    cycle, s, e = push
+    s, e, cycle = push
     a, b = s - HOLD, min(len(z), e + 500)
     if "an edge 10 counts lower" in CHANGE:
         edge -= 10
@@ -136,14 +121,14 @@ def _work(job):
         end, length, low, bench = live_push(z, push, edge, cap, script, _slots)
     except (EB.BenchError, SystemExit) as e:
         return "%s: %s" % (name, e)
-    cycle, s, e = push
+    s, e, cycle = push
     d = np.array(bench.delays or [np.nan]) * 1e3
     return (name, cycle, z[e, GC.N], end, (e - s) / 100, length, z[s:e, GC.N].min(), low, bench.lost_s, np.median(d), d.max())
 
 
 def live(data, script, jobs):
     """The rows (FIELDS) of every push, in G5's order"""
-    todo = [(name, z, p, *GC.SCRIPT[name], script) for name, rs in data.items() for z in rs for p in pushes_of(z, GC.SCRIPT[name][0])]
+    todo = [(name, z, p, *GC.SCRIPT[name], script) for name, rs in data.items() for z in rs for p in GC.find_pushes(z, GC.SCRIPT[name][0])]
     ctx = mp.get_context("fork")
     slots = ctx.Queue()
     for k in range(jobs):

@@ -57,6 +57,11 @@ MUTANTS = [
      "name in VCM_INPUTS or gs.engine.set_input(name, value)"),
     ("a log read one row late", "engine_bench.py", "drives", "int(t / self.every + 1e-6)", "int(t / self.every + 1e-6) - 1"),
     ("a random drive with no seed", "engine_bench.py", "drives", "random.Random(seed)", "random.Random()"),
+    ("cut off, the shift of a fueled engine", "engine_bench.py", "drives", "fueling * least + (1 - fueling) * CUT_SHIFT_NM", "least"),
+    ("the shift of the other state", "engine_bench.py", "drives", "SHIFT_NM[extra_fuel]", "SHIFT_NM[not extra_fuel]"),
+    ("random never gives extra fuel", "engine_bench.py", "drives", "r.choice((0.0, 1.0, r.random())), r.random() < 0.5\n", "r.choice((0.0, 1.0, r.random())), False\n"),
+    ("the worst case in the normal state only", "engine_bench.py", "drives", "bool(extra_fuel)", "False"),
+    ("the command line takes a state for granted", "engine_bench.py", "fuel", "    if (a.fuel is None) != (a.drive == \"random\"):\n", "    if False:\n"),
     ("the worst case the wrong way round", "engine_bench.py", "drives", "bench.gs.engine.rpm >= self.rpm", "bench.gs.engine.rpm < self.rpm"),
 ]
 
@@ -239,7 +244,7 @@ while time.monotonic() < end:
 def the_set(**command):
     from vtrux_models import Clock
     from vtrux_models.genset import GenSet
-    return GenSet(Clock(), gen_command=dict(dict(start_at=0.3), **command))
+    return GenSet(Clock(), gen_command=dict(dict(start_at=0.3), **command), extra_fuel=False)
 
 
 def case_cut():
@@ -264,9 +269,9 @@ def case_inputs():
     import engine_bench as EB
     gs = the_set()
     with EB.Bench(gs, EB.Wire(), *AT) as b:
-        b.run(0.2, EB.Steps([(0.0, dict(fueling=0.25, half_cylinders=True, ecm_shift_nm=7.0)), (0.05, dict(load_throttle_pct=12.0, load_ref_rpm=1500.0))]))
+        b.run(0.2, EB.Steps([(0.0, dict(fueling=0.25, extra_fuel=True, four_cylinders=True, ecm_shift_nm=7.0)), (0.05, dict(load_throttle_pct=12.0, load_ref_rpm=1500.0))]))
         i, v = gs.engine.inputs, gs.vcm.inputs
-        check((i.fueling, i.half_cylinders, i.ecm_shift_nm) == (0.25, True, 7.0), "inputs: a drive reaches the engine")
+        check((i.fueling, i.extra_fuel, i.four_cylinders, i.ecm_shift_nm) == (0.25, True, True, 7.0), "inputs: a drive reaches the engine")
         check((v.load_throttle_pct, v.load_ref_rpm) == (12.0, 1500.0), "inputs: and the VCM")
         try:
             b.run(0.1, EB.Steps([(0.0, dict(gen_torque_nm=1.0))]))
@@ -319,22 +324,49 @@ def case_drives():
                 rpm = 0.0
     m = EB.Measured({"fueling": [0.0, 0.5, 1.0]}, every=0.01)
     check([m.at(t, None)["fueling"] for t in (0.0, 0.009, 0.01, 0.02, 9.0)] == [0.0, 0.0, 0.5, 1.0, 1.0], "drives: a log's row at its time, the last one stays")
-    s = EB.Steps([(1.0, dict(fueling=0.0)), (1.0, dict(half_cylinders=True)), (2.0, dict(fueling=1.0))])
-    check([s.at(t, None) for t in (0.5, 1.0, 1.5, 2.5)] == [{}, dict(fueling=0.0, half_cylinders=True), {}, dict(fueling=1.0)], "drives: each step once, at its time")
+    s = EB.Steps([(1.0, dict(fueling=0.0)), (1.0, dict(four_cylinders=True)), (2.0, dict(fueling=1.0))])
+    check([s.at(t, None) for t in (0.5, 1.0, 1.5, 2.5)] == [{}, dict(fueling=0.0, four_cylinders=True), {}, dict(fueling=1.0)], "drives: each step once, at its time")
 
     def walk(seed):
         r = EB.Random(seed)
         return [x for x in (r.at(k / 100, None) for k in range(60000)) if x]
     a = walk(5)
     check(a == walk(5) and a != walk(6), "drives: a seed gives the same run again")
-    check(200 < len(a) < 800 and {0.0, 1.0} < {x["fueling"] for x in a} and {x["half_cylinders"] for x in a} == {True, False}
-          and all(0 <= x["fueling"] <= 1 and EB.SHIFT_NM[0] <= x["ecm_shift_nm"] <= EB.SHIFT_NM[1] for x in a), "drives: random covers the whole range and stays in it")
-    w = EB.Worst(1800)
-    Fake.gs.engine.rpm = 1900.0
-    over = w.at(0, Fake)
-    Fake.gs.engine.rpm = 1700.0
-    under = w.at(0, Fake)
-    check((over["fueling"], over["ecm_shift_nm"], under["fueling"], under["ecm_shift_nm"]) == (1.0, 24.0, 0.0, -3.0), "drives: the worst case pushes away from the speed", (over, under))
+    check(200 < len(a) < 800 and {0.0, 1.0} < {x["fueling"] for x in a} and all(0 <= x["fueling"] <= 1 for x in a)
+          and {(x["extra_fuel"], x["four_cylinders"]) for x in a} == {(p, q) for p in (True, False) for q in (True, False)},
+          "drives: random gives every fueling, both states of the fuel and both cylinder modes")
+    # engine.md, "Signals", its table: (extra fuel, fueling): least, most
+    table = {(False, 1.0): (-10, 10), (True, 1.0): (-17, 16), (False, 0.0): (-3, 10), (True, 0.0): (-3, 16)}
+    for (extra, fuel), (least, most) in table.items():
+        got = [x["ecm_shift_nm"] for x in a if (x["extra_fuel"], x["fueling"]) == (extra, fuel)]
+        near = 0.15 * (most - least)
+        check(got and least <= min(got) < least + near and most - near < max(got) <= most,
+              "drives: random's shift covers %d to %d Nm and stays in it, extra fuel %s, fueling %d" % (least, most, extra, fuel), (len(got), got and (min(got), max(got))))
+    check(EB.shift_range(0.5, True) == (-10.0, 16.0), "drives: half cut off, the shift's lower end is half way", EB.shift_range(0.5, True))
+    for extra, most in ((False, 10.0), (True, 16.0)):
+        w = EB.Worst(1800, extra)
+        Fake.gs.engine.rpm = 1900.0
+        over = w.at(0, Fake)
+        Fake.gs.engine.rpm = 1700.0
+        under = w.at(0, Fake)
+        want = (dict(fueling=1.0, extra_fuel=extra, four_cylinders=True, ecm_shift_nm=most), dict(fueling=0.0, extra_fuel=extra, four_cylinders=False, ecm_shift_nm=-3.0))
+        check((over, under) == want, "drives: the worst case pushes away from the speed, extra fuel %s" % extra, (over, under))
+
+
+def case_fuel():
+    """No run starts without the fuel's state"""
+    import engine_bench as EB
+    from vtrux_models import Clock
+    for what, make in (("the set", lambda: EB.GenSet(Clock())), ("the worst case", lambda: EB.Worst(1800))):
+        try:
+            make()
+            check(False, "fuel: %s is not made without the state" % what)
+        except TypeError as e:
+            check("extra_fuel" in str(e), "fuel: %s is not made without the state" % what, e)
+    for args in (["--drive", "none"], ["--drive", "worst"], ["--drive", "random", "--fuel", "extra"]):
+        r = subprocess.run([sys.executable, "-B", os.path.join(HERE, "engine_bench.py"), "--seconds", "0.1", "--vcm", "%s:%d" % AT[0], "--gene", "%s:%d" % AT[1]] + args,
+                           capture_output=True, text=True, timeout=60)
+        check(r.returncode == 2 and "fuel" in r.stderr.splitlines()[-1], "fuel: the command line refuses %s" % " ".join(args), (r.returncode, r.stderr[-200:]))
 
 
 CASES = {n[5:]: f for n, f in list(globals().items()) if n.startswith("case_")}

@@ -40,8 +40,8 @@
     "digest": "b80355dfa9c4db0a62e5fc5354808b8de83c1983f6981cfbf0fc47dd8ec153bf"
   },
   "shared/models": {
-    "tag": "2026.12.28.11",
-    "commit": "5d275db37ab925957d37811a5a531b3ad8da8bd2",
-    "digest": "ae2c460fc2431e6737eade614aec308e93418464345a9cd947abaf01d47ce789"
+    "tag": "2026.12.29.2",
+    "commit": "9b2ddb4e90ad06e1d7f6396309654147d8a69252",
+    "digest": "777bcd2b16848444c90851fc4064c0bc65397541d120db3b0b68d720c0c8e1f2"
   }
 }

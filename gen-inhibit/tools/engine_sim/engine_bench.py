@@ -18,15 +18,22 @@ Bridge   what sits between the two segments. Wire forwards every frame; OldScrip
          user's old script. Another one gives args(), the command line of its process after
          the two addresses. arm() and disarm() write a line to its stdin.
 Drive    what the ECM and the driver do: at(t, bench) gives the inputs to set at t seconds.
-         fueling, half_cylinders and ecm_shift_nm are the engine's, load_throttle_pct and
-         load_ref_rpm the VCM's.
+         fueling, extra_fuel, four_cylinders and ecm_shift_nm are the engine's,
+         load_throttle_pct and load_ref_rpm the VCM's.
            Measured   columns of a log
            Steps      a list of sudden changes
            Random     random changes, from a seed
            Worst      always against a controller that holds a speed: the most torque while
                       the engine is over it, and the least while it is under it
 
-The range of ecm_shift_nm in Random and Worst is the one that engine.md gives.
+THE FUEL. At a closed throttle the ECM has two states, normal and extra fuel (engine.md, "The
+extra fuel"), and the engine brakes less in the second. The state has no default: GenSet, Worst
+and the command line each ask for it. A run for a worst case is two runs, one in each state.
+Random draws the state with the rest.
+
+THE SHIFT. shift_range() has the ranges of ecm_shift_nm that engine.md gives for a harness that
+knows the state. They hold only while the generator drives the engine at a throttle reading of
+0. Between fueled and cut off the lower end goes in proportion.
 
 TIME. One pass moves the models by the host's time since the last pass, MAX_GAP_S at most. Time
 over that is lost to the models, and Bench.lost_s counts it: a run that lost time was not
@@ -68,8 +75,9 @@ MAX_GAP_S = 0.050
 MAX_WAIT_S = 0.002              # the longest wait between two passes
 QUIET_S = 0.3
 READY_S = 20.0
-SHIFT_NM = (-3.0, 24.0)         # engine.md, "the whole range"
-ENGINE_INPUTS = ("fueling", "half_cylinders", "ecm_shift_nm")
+# engine.md, "Signals": ecm_shift_nm with the fuel on, by extra_fuel, and with it cut off
+SHIFT_NM, CUT_SHIFT_NM = {False: (-10.0, 10.0), True: (-17.0, 16.0)}, -3.0
+ENGINE_INPUTS = ("fueling", "extra_fuel", "four_cylinders", "ecm_shift_nm")
 VCM_INPUTS = ("load_throttle_pct", "load_ref_rpm")
 
 
@@ -146,6 +154,12 @@ class OldScript(Bridge):
 
 # ---- the drives ------------------------------------------------------------
 
+def shift_range(fueling, extra_fuel):
+    """(least, most) ecm_shift_nm. With the fuel cut off, one above 0 does nothing"""
+    least, most = SHIFT_NM[extra_fuel]
+    return fueling * least + (1 - fueling) * CUT_SHIFT_NM, most
+
+
 class Measured(object):
     """columns: {input: values}, one value each `every` seconds. The last ones stay."""
 
@@ -176,7 +190,7 @@ class Steps(object):
 
 class Random(object):
     """Every `dwell` seconds, a time between the two, the ECM does something else: fueled, cut
-    off or between, on all or half of the cylinders, with any shift of its own"""
+    off or between, with extra fuel or not, on six or four cylinders, with any shift of its own"""
 
     def __init__(self, seed, dwell=(0.1, 3.0)):
         self.random, self.dwell, self.next_t = random.Random(seed), dwell, 0.0
@@ -186,19 +200,20 @@ class Random(object):
             return {}
         r = self.random
         self.next_t = t + r.uniform(*self.dwell)
-        return dict(fueling=r.choice((0.0, 1.0, r.random())), half_cylinders=r.random() < 0.5, ecm_shift_nm=r.uniform(*SHIFT_NM))
+        fueling, extra = r.choice((0.0, 1.0, r.random())), r.random() < 0.5
+        return dict(fueling=fueling, extra_fuel=extra, four_cylinders=r.random() < 0.5, ecm_shift_nm=r.uniform(*shift_range(fueling, extra)))
 
 
 class Worst(object):
-    """Against a controller that holds `rpm`"""
+    """Against a controller that holds `rpm`, with the ECM in one state all the time"""
 
-    def __init__(self, rpm):
-        self.rpm = rpm
+    def __init__(self, rpm, extra_fuel):
+        self.rpm, self.extra = rpm, bool(extra_fuel)
 
     def at(self, _t, bench):
         if bench.gs.engine.rpm >= self.rpm:
-            return dict(fueling=1.0, half_cylinders=True, ecm_shift_nm=SHIFT_NM[1])
-        return dict(fueling=0.0, half_cylinders=False, ecm_shift_nm=SHIFT_NM[0])
+            return dict(fueling=1.0, extra_fuel=self.extra, four_cylinders=True, ecm_shift_nm=shift_range(1.0, self.extra)[1])
+        return dict(fueling=0.0, extra_fuel=self.extra, four_cylinders=False, ecm_shift_nm=shift_range(0.0, self.extra)[0])
 
 
 # ---- the bench -------------------------------------------------------------
@@ -333,12 +348,16 @@ def main():
     ap.add_argument("--drive", choices=("none", "random", "worst"), default="none")
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--rpm", type=float, default=1800, help="of --drive worst")
+    ap.add_argument("--fuel", choices=("normal", "extra"), help="the ECM's state at a closed throttle; --drive random draws it, the others need it")
     ap.add_argument("--seconds", type=float, default=20)
     ap.add_argument("--vcm", type=address, default=VCM_AT, metavar="GROUP:PORT")
     ap.add_argument("--gene", type=address, default=GENE_AT, metavar="GROUP:PORT")
     a = ap.parse_args()
-    drive = {"none": lambda: Steps([]), "random": lambda: Random(a.seed), "worst": lambda: Worst(a.rpm)}[a.drive]()
-    gs, said = GenSet(Clock(), gen_command=dict(start_at=0.5)), [0.0]
+    if (a.fuel is None) != (a.drive == "random"):
+        ap.error("--drive random draws the fuel's state" if a.fuel else "--drive %s needs --fuel normal or --fuel extra" % a.drive)
+    extra = a.fuel == "extra"
+    drive = {"none": lambda: Steps([]), "random": lambda: Random(a.seed), "worst": lambda: Worst(a.rpm, extra)}[a.drive]()
+    gs, said = GenSet(Clock(), gen_command=dict(start_at=0.5), extra_fuel=extra), [0.0]
 
     def each(t):
         if t >= said[0]:
