@@ -17,9 +17,10 @@ gi_core_pin.check(start, component): its firmware/shared_pins.json entry,
 checked by the pinned shared/tools' check_component() (R23), and the
 manifest firmware/main/idf_component.yml naming the paired dependency at the
 pin's tag. CHECKED lists them: shared/wican (the stock code), shared/twai_port
-(the port and its fake) and shared/diag (the packer). shared/can_port is
-checked too once gi_core_pin takes it (its COMPONENTS); until then its
-shared_pins.json entry is checked by vtrux_tools.py's PAIRED tag check only.
+(the port and its fake) and shared/diag (the packer). shared/can_port and
+shared/state_copy (the status page's copy) are checked too where gi_core_pin
+takes them (its COMPONENTS); where it does not, their shared_pins.json entries
+are checked by vtrux_tools.py's PAIRED tag check only.
 All of them must be in one checkout, since the Makefile takes them from
 beside shared/wican; so all their pins must name one tag. No path is built
 here: each folder is the one gi_core_pin checked.
@@ -58,13 +59,14 @@ CORE_PIN = ("gen-inhibit", "tools", "bench", "gi_core_pin.py")   # in the worktr
 CORE_NAME = "_wican_ref_gi_core_pin"    # not "gi_core_pin": see the docstring
 STOCK = "shared/wican"
 CHECKED = (STOCK, "shared/twai_port", "shared/diag")
-LATER = "shared/can_port"               # checked where gi_core_pin takes it
+LATER = ("shared/can_port", "shared/state_copy")    # checked where gi_core_pin takes them
 # Files the shim's Makefile compiles or includes, by component: a short
 # reason, not a check (the pin check covers every tracked file).
 NEEDS = {"shared/wican": ("comm_server.h",),
          "shared/can_port": (os.path.join("include", "can.h"),),
          "shared/twai_port": ("twai_port.c", os.path.join("test", "twai_fake.c")),
-         "shared/diag": ("diag_pack.c",)}
+         "shared/diag": ("diag_pack.c",),
+         "shared/state_copy": ("state_copy.c", os.path.join("include", "state_copy.h"))}
 
 _LOAD_LOCK = threading.RLock()     # core_pin(): one load at a time (test_load_race.py)
 
@@ -133,8 +135,8 @@ def core_pin():
 
 
 def components(gcp):
-    """CHECKED, and LATER where gi_core_pin takes it."""
-    return CHECKED + ((LATER,) if LATER in getattr(gcp, "COMPONENTS", ()) else ())
+    """CHECKED, and those of LATER that gi_core_pin takes."""
+    return CHECKED + tuple(c for c in LATER if c in getattr(gcp, "COMPONENTS", ()))
 
 
 def checked(start=None):

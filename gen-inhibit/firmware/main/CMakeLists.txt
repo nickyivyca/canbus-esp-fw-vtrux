@@ -31,6 +31,22 @@ set(srcs "main.c" "gen_inhibit.c" "gen_inhibit_core.c" "gi_signals.c" "gi_interc
 if(GI_INSTRUMENT_ERRTIME)
     list(APPEND srcs "gi_errtime_probe.c")
 endif()
+
+# THE BENCH MEASUREMENT BUILD (gen-inhibit reviewer, 2026-12-29), for the
+# WiCAN Pro's bench plan.
+#
+#   vtrux_tools.py build pro_meas, or pro_uni_meas     (-DGI_INSTRUMENT_BENCH=1)
+#
+# GET /gi_bench: the supply voltage input, each task's core and the TWAI
+# interrupt's. POST /gi_bench_erase: one flash sector's erase, measured, while
+# armed too (gi_bench_probe.c). The source is in the component only here, so a
+# build without the switch cannot link it. The link also wraps
+# adc_cali_raw_to_voltage(), to see stock's samples.
+#
+# Never flash a build configured this way to the truck.
+if(GI_INSTRUMENT_BENCH)
+    list(APPEND srcs "gi_bench_probe.c")
+endif()
 # hal and soc: the restart step's register reads are twai_port's now (T12),
 # and the abort command with them (T8), which E3 confines to its one site;
 # they stay listed so this component's graph is as it was.
@@ -125,6 +141,14 @@ if(GI_INSTRUMENT_ERRTIME)
                    "twai_hal_get_events(), twai_start() and "
                    "twai_get_status_info() are wrapped and /gi_errtime is "
                    "registered")
+endif()
+
+if(GI_INSTRUMENT_BENCH)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE GI_INSTRUMENT_BENCH=1)
+    target_link_libraries(${COMPONENT_LIB} INTERFACE
+        "-Wl,--wrap=adc_cali_raw_to_voltage")
+    message(STATUS "gen_inhibit: BENCH measurement build -- /gi_bench and "
+                   "/gi_bench_erase are registered")
 endif()
 
 # FORCE-INHIBIT TEST BUILD (spec 6.5; user, 2026-12-13, Q87 to Q91).

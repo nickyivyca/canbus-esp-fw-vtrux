@@ -1,0 +1,4 @@
+# The measurement build's option (GI_INSTRUMENT_BENCH; CMakeLists.txt), layered
+# over the board's configuration in that build only, so no other image changes:
+# FreeRTOS's task list, for GET /gi_bench (main/gi_bench_probe.c).
+CONFIG_FREERTOS_USE_TRACE_FACILITY=y

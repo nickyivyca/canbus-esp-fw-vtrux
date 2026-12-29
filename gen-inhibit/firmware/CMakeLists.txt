@@ -2,13 +2,60 @@
 # CMakeLists in this exact order for cmake to work correctly
 cmake_minimum_required(VERSION 3.5)
 
-# LOG LEVELS (spec 12.3 item 3, shared/tools R28; port step 1a2). The committed
-# sdkconfig has the release levels: ESP-IDF default and maximum none,
+# THE BOARD (spec 2; user, 2026-12-29, Q155 and Q166). One source and one
+# project for two boards, as a CMake option (shared/tools R20, R31;
+# vtrux_build.json):
+#   wican_v3   the WiCAN OBD, ESP32-C3, the default: sdkconfig and
+#              dependencies.lock, the names they had before the Pro;
+#   wican_pro  the WiCAN Pro, ESP32-S3: sdkconfig.wican_pro and
+#              dependencies.wican_pro.lock.
+# Each board has its own lock, so each lock holds one shared/boards component,
+# the build's board (shared/boards B1, B2): main/idf_component.yml takes each
+# board by the build's target. Dev builds only for the Pro: no release build
+# is made for it yet (spec 12.3 item 3).
+set(GI_BOARD "wican_v3" CACHE STRING "the board: wican_v3 (the WiCAN OBD) or wican_pro (the WiCAN Pro)")
+if(GI_BOARD STREQUAL "wican_v3")
+    set(GI_TARGET esp32c3)
+    set(GI_SDKCONFIG sdkconfig)
+    set(GI_LOCK dependencies.lock)
+elseif(GI_BOARD STREQUAL "wican_pro")
+    set(GI_TARGET esp32s3)
+    set(GI_SDKCONFIG sdkconfig.wican_pro)
+    set(GI_LOCK dependencies.wican_pro.lock)
+else()
+    message(FATAL_ERROR "GI_BOARD is '${GI_BOARD}': not wican_v3 or wican_pro")
+endif()
+# The board's configuration, unless the command line gives one (README.md, a
+# dev build at info level), and its target, given: ESP-IDF v5.4.2's own guess
+# reads the project's sdkconfig, the OBD's (tools/cmake/targets.cmake).
+# ESP-IDF checks the configuration and the build folder against it.
+if(NOT SDKCONFIG)
+    set(SDKCONFIG "${CMAKE_CURRENT_LIST_DIR}/${GI_SDKCONFIG}")
+    # The Pro's file is generated from its options file (README.md). The OBD's
+    # is stock's, changed by hand since, and has none.
+    if(GI_BOARD STREQUAL "wican_pro")
+        set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/sdkconfig.defaults.wican_pro")
+    endif()
+endif()
+set(IDF_TARGET ${GI_TARGET})
+
+# ONE CORE ON THE PRO, a dev build (shared/boards B12): for the measurement
+# beside the two-core image (spec 12.4, "the network does not delay the
+# worker"), and as a fallback. sdkconfig.one_core is layered over the
+# board's configuration, below.
+if(GI_ONE_CORE AND NOT GI_BOARD STREQUAL "wican_pro")
+    message(FATAL_ERROR "GI_ONE_CORE is for GI_BOARD=wican_pro: ${GI_BOARD} has one core")
+endif()
+
+# LOG LEVELS (spec 12.3 item 3, shared/tools R28; port step 1a2). The board's
+# committed configuration (sdkconfig, or the Pro's sdkconfig.wican_pro, below
+# "the committed sdkconfig") has the release levels: ESP-IDF default and maximum none,
 # bootloader error. Release and bench builds take it as it is. A test-only
 # build keeps info, so the rollback rehearsal reads its log lines: with one of
-# the project table's test-only switches on (vtrux_checks.json, the seven
+# the project table's test-only switches on (vtrux_checks.json, the eight
 # below), the build uses its own sdkconfig in its build directory, layered
-# from the committed sdkconfig and then sdkconfig.log_info. It is deleted here
+# from the committed sdkconfig and then sdkconfig.log_info. The Pro's one-core
+# build is made the same way, with sdkconfig.one_core. It is deleted here
 # at every configure and made afresh, so it follows the committed file, and a
 # menuconfig change to it does not last. Release builds refuse an sdkconfig
 # that is not committed (shared/tools R8), so none takes this path. A dev
@@ -20,24 +67,43 @@ cmake_minimum_required(VERSION 3.5)
 # stay twai_port's switches alone, listed in its own table, and their C3
 # images (variants s3probe and forcefb, only for the refusal proof) take the
 # release levels.
+set(GI_LAYERS "")
+if(GI_ONE_CORE)
+    list(APPEND GI_LAYERS sdkconfig.one_core)
+endif()
+if(GI_INSTRUMENT_BENCH)
+    list(APPEND GI_LAYERS sdkconfig.bench)      # FreeRTOS's task list, this build only
+endif()
 if(OTA_HEALTH_FAULT_INJECT OR RESTART_GUARD_TEST OR TWAI_PORT_TXABORT_PROBE
    OR GI_INSTRUMENT_RXQ OR GI_INSTRUMENT_ABORTWIN OR GI_INSTRUMENT_ERRTIME
-   OR GI_FORCE_INHIBIT)
+   OR GI_FORCE_INHIBIT OR GI_INSTRUMENT_BENCH)
+    list(APPEND GI_LAYERS sdkconfig.log_info)
+endif()
+if(GI_LAYERS)
     set(SDKCONFIG "${CMAKE_BINARY_DIR}/sdkconfig")
-    set(SDKCONFIG_DEFAULTS
-        "${CMAKE_CURRENT_LIST_DIR}/sdkconfig;${CMAKE_CURRENT_LIST_DIR}/sdkconfig.log_info")
+    set(SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/${GI_SDKCONFIG}")
+    foreach(layer IN LISTS GI_LAYERS)
+        list(APPEND SDKCONFIG_DEFAULTS "${CMAKE_CURRENT_LIST_DIR}/${layer}")
+    endforeach()
     file(REMOVE "${SDKCONFIG}")
-    message(STATUS "test-only build: sdkconfig ${SDKCONFIG}, layered from "
-                   "sdkconfig and sdkconfig.log_info (info-level logging)")
+    message(STATUS "sdkconfig ${SDKCONFIG}, layered from ${GI_SDKCONFIG} and "
+                   "${GI_LAYERS} (log_info: a test-only build, info-level logging)")
 endif()
 
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
+# The board's lock, relative to the project folder. ESP-IDF v5.4.2 reads the
+# build property when it resolves the dependencies, and a variable of the same
+# name when it adds them to each component's requirements (tools/cmake/
+# build.cmake, component.cmake): both are set.
+set(DEPENDENCIES_LOCK "${GI_LOCK}")
+idf_build_set_property(DEPENDENCIES_LOCK "${GI_LOCK}")
+
 # THE BOARD IS THE DEPENDENCY (shared/boards SPEC B1 and B2; port step 1a).
 # Stock WiCAN picked its hardware here with HARDWARE_VER and passed the model
-# numbers and the hardware name down as -D definitions. This project names
-# its board by its one shared/boards/* dependency, vtrux/wican_v3 in
-# main/idf_component.yml, and nowhere else: the pins and per-model values come
+# numbers and the hardware name down as -D definitions. Here the board comes
+# in as the build's one shared/boards/* dependency, vtrux/wican_v3 or
+# vtrux/wican_pro in main/idf_component.yml: the pins and per-model values come
 # from the board's headers, the hardware name from board_hw_name(), and the
 # model numbers project_hardware_rev holds are in the stock code's hw_config.h
 # (vtrux/wican). The partition table is the board's, through sdkconfig.
@@ -52,13 +118,19 @@ include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 
 set(PROJECT_PREF "wican-fw")
 
-# The image name's model part, "obd" as stock names its OBD builds. It is
-# fixed here, not taken from the board: project() below runs before the
-# Component Manager fetches the board, and the name is this product's label,
-# which the build checks and records read (shared/tools R6). The stock
-# start-up (vtrux/wican's wican.c) reads "usb" or "hv210" in it to set
-# project_hardware_rev; "obd" gives WICAN_V300.
-set(HW_PREF "obd")   # must match the board dependency, vtrux/wican_v3 in main/idf_component.yml
+# The image name's model part: "obd" for the WiCAN OBD, as stock names its OBD
+# builds, and "pro" for the WiCAN Pro, so that neither image can be taken for
+# the other (spec 12.3 item 3, Q166). It comes from GI_BOARD, not from the
+# board component: project() below runs before the Component Manager fetches
+# it, and the name is this product's label, which the build checks and
+# records read (shared/tools R6). The stock start-up (vtrux/wican's wican.c)
+# reads "usb" or "hv210" in it to set project_hardware_rev; any other name
+# gives WICAN_V300.
+if(GI_BOARD STREQUAL "wican_pro")
+    set(HW_PREF "pro")
+else()
+    set(HW_PREF "obd")
+endif()
 
 # STOCK FEATURES, OFF IN THIS PRODUCT (spec 3.2, 3.3 and 12.3 item 3, user
 # 2026-10-16 and 2026-10-29). They are the shared stock code's switches,
@@ -147,7 +219,14 @@ if(RESTART_GUARD_TEST)
 else()
     set(GI_TEST_SUFFIX "")
 endif()
-set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_FAULT_SUFFIX}${GI_TEST_SUFFIX}")
+# AND ONE CORE ON THE PRO, by absence too: two cores is the Pro's layout
+# (shared/boards B12), and a measurement compares the two images.
+if(GI_ONE_CORE)
+    set(GI_CORE_SUFFIX "_uni")
+else()
+    set(GI_CORE_SUFFIX "")
+endif()
+set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_CORE_SUFFIX}${GI_FAULT_SUFFIX}${GI_TEST_SUFFIX}")
 
 #
 # esp_app_desc.project_name is a 32-byte field -- 31 characters plus the NUL -- and
@@ -158,8 +237,8 @@ set(PRJ_BIN "${PROJECT_PREF}_${HW_PREF}${GI_ARM_SUFFIX}${GI_FAULT_SUFFIX}${GI_TE
 # to do.
 #
 # The name holds no commit (spec 12.3 item 3), so nothing in a build's tree
-# changes its length: the longest today is "wican-fw_obd" (12) with "_auto",
-# "_flt" and "_rt", 24. It is kept for the suffix that would take it over 31,
+# changes its length: the longest today is "wican-fw_pro" (12) with "_auto",
+# "_uni", "_flt" and "_rt", 28. It is kept for the suffix that would take it over 31,
 # which should produce this message instead of a static assert about a struct
 # field.
 #
@@ -169,7 +248,8 @@ if(PRJ_BIN_LEN GREATER 31)
         "project name '${PRJ_BIN}' is ${PRJ_BIN_LEN} characters; "
         "esp_app_desc.project_name holds 31 plus a NUL.\n"
         "  It is PROJECT_PREF, HW_PREF and this build configuration's "
-        "GI_ARM_SUFFIX, GI_FAULT_SUFFIX and GI_TEST_SUFFIX (CMakeLists.txt): "
+        "GI_ARM_SUFFIX, GI_CORE_SUFFIX, GI_FAULT_SUFFIX and GI_TEST_SUFFIX "
+        "(CMakeLists.txt): "
         "shorten a suffix.\n"
         "  Left unchecked this surfaces as a _Static_assert in "
         "components/esp_app_format/esp_app_desc.c, which does not point here.")

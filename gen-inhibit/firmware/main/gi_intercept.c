@@ -321,9 +321,9 @@ void gi_ic_err_view(const gi_intercept_t *ic, const gi_config_t *cfg,
      * A BINARY SEARCH for the newest entry outside the window, counting back
      * from the newest (k = 0). The ring is in arrival order, so the entries
      * inside the window are exactly the newest `n`, and `k` is in or out by
-     * one comparison. O(log n), not a walk: gen_inhibit.c calls this inside
-     * the page's critical section, and the ring is 200 deep since 2026-12-13
-     * (spec 11, Q95), where a walk was up to 200 steps with the worker held.
+     * one comparison. O(log n), not a walk: the worker calls this while it
+     * makes the page's copy, which must stay short (spec 11), and the ring is
+     * 200 deep since 2026-12-13 (Q95), where a walk was up to 200 steps.
      *
      * Invariant: every entry k < lo is inside, and entry hi, when below
      * err_n, is outside. The count inside is lo when the loop ends.

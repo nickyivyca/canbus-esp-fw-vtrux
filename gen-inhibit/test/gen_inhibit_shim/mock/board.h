@@ -20,6 +20,15 @@ esp_err_t board_can_standby(int port, bool on);
  * standby. -1 before any call. */
 int fake_board_standby(void);
 
+/* The cores (shared/boards B12): both 0 with one core, as the WiCAN OBD's
+ * board.h says; 0 and 1 in the two-core build, as the WiCAN Pro's does. */
+#define BOARD_CORE_NET              0
+#if SHIM_TWO_CORES
+#define BOARD_CORE_CAN              1
+#else
+#define BOARD_CORE_CAN              0
+#endif
+
 #define FS_MOUNT_POINT              "/spiffs"
 #define BOARD_AP_IP_ADDR            "192.168.80.1"
 #define BOARD_AP_NETMASK            "255.255.255.0"

@@ -21,6 +21,8 @@
  * restart-test build, at the first start only. Both are the shared
  * components' test apps since port step 1c (twai_port T13, restart_guard G5).
  * /gi_errtime in the error-timing build (gi_errtime_probe.h).
+ * /gi_bench and /gi_bench_erase in the bench measurement build
+ * (gi_bench_probe.h).
  * /gen_inhibit_force in the force-inhibit build (spec 6.5), at every server
  * start like the two above. /gen_inhibit_hold in every build, prod included,
  * at every server start (spec 3.3, 6.7). Every handler is counted in
@@ -50,6 +52,10 @@
 #if GI_INSTRUMENT_ERRTIME
 /* Measurement build only, spec 7 trip 6's W (Q58): the error-timing probe. */
 #include "gi_errtime_probe.h"
+#endif
+#if GI_INSTRUMENT_BENCH
+/* Measurement build only: the WiCAN Pro's bench plan. */
+#include "gi_bench_probe.h"
 #endif
 
 /*
@@ -81,8 +87,13 @@
 #else
 #define GI_FORCE_URI_COUNT 0
 #endif
+#if GI_INSTRUMENT_BENCH
+#define GI_BENCH_COUNT GI_BENCH_URI_COUNT       /* /gi_bench, /gi_bench_erase */
+#else
+#define GI_BENCH_COUNT 0
+#endif
 #define GI_URI_COUNT (GI_OWN_URI_COUNT + GI_TXABORT_URI_COUNT + GI_RESTART_TEST_URI_COUNT \
-                      + GI_ERRTIME_COUNT + GI_FORCE_URI_COUNT)
+                      + GI_ERRTIME_COUNT + GI_FORCE_URI_COUNT + GI_BENCH_COUNT)
 
 /* ---- gen_inhibit control --------------------------------------------------
  * GET  /gen_inhibit                       -> state and statistics as JSON
@@ -325,6 +336,9 @@ static void gi_register_uris(httpd_handle_t server, bool restart)
 #endif
 #if GI_INSTRUMENT_ERRTIME
     gi_errtime_register(server);
+#endif
+#if GI_INSTRUMENT_BENCH
+    gi_bench_register(server);
 #endif
 #if GI_FORCE_INHIBIT
     httpd_register_uri_handler(server, &gen_inhibit_force_uri);

@@ -11,16 +11,18 @@
 typedef void *TaskHandle_t;
 typedef void (*TaskFunction_t)(void *);
 void vTaskDelay(TickType_t ticks);
-/* fake_port.c: twai_port's receive reads it only to shorten a wait after a
- * dropped remote frame, which port 0 does not drop. */
+/* fake_port.c: the virtual clock in ticks. */
 TickType_t xTaskGetTickCount(void);
 /*
  * Task notifications, for spec 3's wake on a mode change. Declared with int
- * where the real API uses BaseType_t, which this mock does not define.
+ * where the real API uses BaseType_t, which is an int here.
  */
 uint32_t ulTaskNotifyTake(int clear_on_exit, TickType_t ticks);
 int xTaskNotifyGive(TaskHandle_t task);
 TaskHandle_t xTaskGetCurrentTaskHandle(void);
-int xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack,
-                void *arg, uint32_t prio, TaskHandle_t *out);
+BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name,
+                                   uint32_t stack, void *arg, uint32_t prio,
+                                   TaskHandle_t *out, BaseType_t core);
+/* The core a task is pinned to, or tskNO_AFFINITY. NULL is the caller. */
+BaseType_t xTaskGetCoreID(TaskHandle_t task);
 #endif

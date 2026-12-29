@@ -306,6 +306,12 @@ void gen_inhibit_port_register(void);
  */
 void gen_inhibit_err_irq(bool rx_frame, bool bus_error, int64_t t_us);
 
+#if GI_INSTRUMENT_BENCH
+/* Measurement build only (gi_bench_probe.c): the mode, and whether a firmware
+ * update holds the bus (spec 8.1, UPDATING). */
+void gen_inhibit_bench_state(int *mode, bool *updating);
+#endif
+
 #ifdef __cplusplus
 }
 #endif

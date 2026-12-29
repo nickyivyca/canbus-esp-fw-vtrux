@@ -244,7 +244,28 @@ uint32_t ft_installed_brp(void);
  */
 void ft_as_task(int handle);
 
-/* The auto-arm build only: xTaskCreate() starts the worker at once. */
+/* The core the firmware pinned the worker to (spec 3; shared/boards B12). */
+int ft_worker_core(void);
+
+/* On: the test thread counts as pinned to the CAN core, so that a case can
+ * bring the bus up as some other caller, which twai_port's T22 refuses in the
+ * two-core build. Off again at ft_reset(). */
+void ft_on_can_core(bool on);
+
+/* Critical sections the interrupt's code has entered, or -1 while one is open. */
+int ft_isr_locks(void);
+
+/*
+ * WHO MAKES THE STATUS PAGE'S COPY (spec 11; page_copy.c). Off, the default:
+ * gen_inhibit_get_stats_json() gets its copy at once, with no virtual time
+ * passing and no wake to the worker. On: the device's path, where the page
+ * wakes the worker and waits up to 1 s of virtual time for it. Off again at
+ * ft_reset().
+ */
+void ft_page_by_worker(bool on);
+bool ft_page_is_by_worker(void);
+
+/* The auto-arm build only: the create call starts the worker at once. */
 void ft_autostart_worker(bool on);
 
 /* Driver installs made from a thread other than the worker (spec 3). */

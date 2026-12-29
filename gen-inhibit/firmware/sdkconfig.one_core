@@ -1,0 +1,6 @@
+# One core on the WiCAN Pro, layered over sdkconfig.wican_pro when GI_ONE_CORE
+# is on (CMakeLists.txt; shared/boards B12). Both of the board's core constants
+# are then 0. This option only: anything else here would make the one-core
+# image differ from the two-core image that it is measured against (spec 12.4,
+# "the network does not delay the worker").
+CONFIG_FREERTOS_UNICORE=y

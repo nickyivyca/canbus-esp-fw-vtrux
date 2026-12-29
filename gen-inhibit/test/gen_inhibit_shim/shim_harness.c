@@ -34,6 +34,7 @@
 #include "esp_system.h"
 #include "gen_inhibit_core.h"
 #include "gen_inhibit.h"        /* gen_inhibit_err_irq(), trip 6's events */
+#include "board.h"              /* BOARD_CORE_CAN */
 #include "bootloader_common.h"  /* the page's boot_sha256, spec 11 */
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -742,10 +743,60 @@ static void *worker_entry(void *arg)
 static bool g_autostart_worker;
 void ft_autostart_worker(bool on) { g_autostart_worker = on; }
 
-int xTaskCreate(TaskFunction_t fn, const char *name, uint32_t stack,
-                void *arg, uint32_t prio, TaskHandle_t *out)
+/*
+ * THE WORKER'S CORE (spec 3; shared/boards B12), as the firmware pinned it. The
+ * test thread stands for the tasks on the network core, but is pinned to
+ * none, as the strictest reading of twai_port T22 has it: an install from it
+ * must be refused in the two-core build.
+ */
+static BaseType_t g_worker_core = tskNO_AFFINITY;
+int ft_worker_core(void) { return (int)g_worker_core; }
+
+/* While on, the test thread counts as pinned to the CAN core: for a case about
+ * a bus that some other caller brought up, which T22 would refuse. */
+static bool g_on_can_core;
+void ft_on_can_core(bool on) { g_on_can_core = on; }
+
+BaseType_t xTaskGetCoreID(TaskHandle_t task)
+{
+    if (task == NULL)
+    {
+        task = xTaskGetCurrentTaskHandle();
+    }
+    if (task != (TaskHandle_t)1 && g_on_can_core)
+    {
+        return BOARD_CORE_CAN;
+    }
+    return task == (TaskHandle_t)1 ? g_worker_core : tskNO_AFFINITY;
+}
+
+/* The interrupt's critical sections: how many were entered, how deep now. */
+static int g_isr_locks, g_isr_depth;
+void ft_isr_lock(portMUX_TYPE *mux, int step)
+{
+    (void)mux;
+    g_isr_depth += step;
+    if (step > 0) { g_isr_locks++; }
+}
+int ft_isr_locks(void) { return g_isr_depth == 0 ? g_isr_locks : -1; }
+
+/*
+ * WHO MAKES THE STATUS PAGE'S COPY (page_copy.c). By default it is made at
+ * once, on the thread that reads the page, with no virtual time passing: the
+ * worker is parked between two frames whenever the test thread runs. With
+ * this on, the page takes the device's path: it waits for the worker.
+ * Cleared by ft_reset().
+ */
+static bool g_page_by_worker;
+void ft_page_by_worker(bool on) { g_page_by_worker = on; }
+bool ft_page_is_by_worker(void) { return g_page_by_worker; }
+
+BaseType_t xTaskCreatePinnedToCore(TaskFunction_t fn, const char *name,
+                                   uint32_t stack, void *arg, uint32_t prio,
+                                   TaskHandle_t *out, BaseType_t core)
 {
     (void)name; (void)stack; (void)prio;
+    g_worker_core = core;
     g_worker_fn = fn;
     g_worker_arg = arg;
     if (out) *out = (TaskHandle_t)1;
@@ -1206,7 +1257,7 @@ int xTaskNotifyGive(TaskHandle_t task)
 {
     g_wakes_sent++;
     /*
-     * The handle the firmware holds must be the WORKER's. xTaskCreate() hands
+     * The handle the firmware holds must be the WORKER's. The create call hands
      * out (TaskHandle_t)1 for it, and xTaskGetCurrentTaskHandle() answers 2
      * for anyone else -- so a firmware that captured the wrong handle (the
      * caller's, say, or NULL) is caught here rather than silently waking
@@ -1275,6 +1326,8 @@ void ft_reset(void)
     g_air_time = SHIM_AIR_TIME_US;
     g_install_off_worker = 0;
     g_hold_worker = false;
+    g_page_by_worker = false;
+    g_on_can_core = false;
     g_as_task = 0;
     /*
      * Cleared here, unlike the reset reason and the error count: nothing sets
