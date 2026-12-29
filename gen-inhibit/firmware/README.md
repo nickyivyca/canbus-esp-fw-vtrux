@@ -206,7 +206,8 @@ Not from upstream:
   variant.
 
   The WiCAN Pro's (from 2026-12-29), each with `GI_BOARD=wican_pro`: `pro_man`,
-  `pro_rt`, `pro_rxq`, `pro_errtime`, `pro_flt` and `pro_autoarm`, each with
+  `pro_rt`, `pro_rxq`, `pro_errtime`, `pro_flt`, `pro_autoarm`,
+  `pro_forceinh` and `pro_abortwin`, each with
   the option of the OBD's variant of that name; and with one core,
   `GI_ONE_CORE=1`, `pro_uni` and `pro_uni_rxq`, to compare with `pro_man` and
   `pro_rxq` (spec 12.4, "the network does not delay the worker"), and

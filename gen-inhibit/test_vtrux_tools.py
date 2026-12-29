@@ -415,6 +415,8 @@ VARIANTS = {
     "pro_flt": {"GI_BOARD": "wican_pro", "OTA_HEALTH_FAULT_INJECT": "1"},
     "pro_autoarm": {"GI_BOARD": "wican_pro",
                     "GEN_INHIBIT_AUTOARM": "GEN_INHIBIT_INHIBIT"},
+    "pro_forceinh": {"GI_BOARD": "wican_pro", "GI_FORCE_INHIBIT": "1"},
+    "pro_abortwin": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_ABORTWIN": "1"},
     "pro_meas": {"GI_BOARD": "wican_pro", "GI_INSTRUMENT_BENCH": "1"},
     "pro_uni": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1"},
     "pro_uni_meas": {"GI_BOARD": "wican_pro", "GI_ONE_CORE": "1",
