@@ -212,7 +212,7 @@ MUT = {
  "M5_rx_error_self_off_removed": ("firmware/main/gen_inhibit_core.c", [(
   "        st->self_off = GI_SELF_OFF_RX_ERRORS;", "        ")]),
  "M6_passive_builds_frame": ("firmware/main/gen_inhibit_core.c", [(
-  "            st->ic.would_tx++;\n            return;", "            st->ic.would_tx++;")]),
+  "        ic->would_tx++;\n        return GI_ABORT_NONE;", "        ic->would_tx++;")]),
  "M7_no_predrain": ("firmware/main/gen_inhibit.c", [(
   "            (void)twai_port_poll_alerts();\n            (void)twai_port_take_tx_failed();",
   "            ")]),
@@ -230,7 +230,8 @@ MUT = {
  "N6_offset_limit_relaxed": ("firmware/main/gen_inhibit.c", [(
   "    if (offset_us > 4000)", "    if (offset_us > 40000)")]),
  "N7_skip_trip_ignored": ("firmware/main/gen_inhibit_core.c", [(
-  "    if (trip && st->inh.inhibit_live)", "    if (0)")]),
+  "    return (trip && live) ? GI_ABORT_SKIPS : GI_ABORT_NONE;",
+  "    (void)trip; (void)live;\n    return GI_ABORT_NONE;")]),
  "T1_credit_never_held": ("firmware/main/gen_inhibit.c", [(
   "            gs_rx_dequeued(&s_sched, rx.identifier == GI_VCM_ID, rx_waiting);",
   "            gs_rx_dequeued(&s_sched, rx.identifier == GI_VCM_ID, 0u);")]),
@@ -485,8 +486,8 @@ MUT = {
   "        b->bus_error_count = errev_since_install();",
   "        b->bus_error_count = st.bus_errors - s_at_install.bus_errors;")]),
  "E7_ctr_jump_after_stale": ("firmware/main/gen_inhibit_core.c", [(
-  "            else if (!stale_051)                       st->ic.ctr_steps_bad++;",
-  "            else                                       st->ic.ctr_steps_bad++;")]),
+  "            else if (!stale_051)                       ic->ctr_steps_bad++;",
+  "            else                                       ic->ctr_steps_bad++;")]),
  # Spec 11's decide histogram (user, 2026-12-12, Q68), case 82. E8 records it
  # in every mode, not only INHIBIT and PASSIVE.
  "E8_decide_every_mode": ("firmware/main/gen_inhibit_core.c", [(
@@ -525,8 +526,8 @@ MUT = {
   "    st->inh.disable_code  = GI_DISABLE_NONE;\n",
   "    st->inh.disable_code  = GI_DISABLE_NONE;\n" + _IF_FORCE("    st->inh.force_inhibit = false;\n"))]),
  "E17_force_off_at_arm": ("firmware/main/gen_inhibit_core.c", [(
-  "    gi_hist_reset(&st->ic.decide);\n",
-  "    gi_hist_reset(&st->ic.decide);\n" + _IF_FORCE("    st->inh.force_inhibit = false;\n"))]),
+  "    st->other_frames = 0;\n",
+  "    st->other_frames = 0;\n" + _IF_FORCE("    st->inh.force_inhibit = false;\n"))]),
  "E18_force_stops_low_soc": ("firmware/main/gen_inhibit_core.c", [(
   "            if (raw < st->cfg.soc_min_raw)\n",
   _IF_FORCE("            if (raw < st->cfg.soc_min_raw && !st->inh.force_inhibit)\n",
@@ -567,27 +568,27 @@ MUT = {
  # oldest frame has left it; E27 a key-on keeps the burst (spec 7: only a
  # key-on clears the history, so it must).
  "E25_trip6_newest_ten_only": ("firmware/main/gen_inhibit_core.c", [(
-  "                st->ic.have_err_burst = true;\n            }\n",
-  "                st->ic.have_err_burst = true;\n            }\n"
-  "            else\n            {\n                st->ic.have_err_burst = false;\n            }\n")]),
+  "                ic->have_err_burst = true;\n            }\n",
+  "                ic->have_err_burst = true;\n            }\n"
+  "            else\n            {\n                ic->have_err_burst = false;\n            }\n")]),
  "E26_trip6_ring_scan": ("firmware/main/gen_inhibit_core.c", [(
-  "    return st->ic.have_err_burst\n"
-  "           && (now - st->ic.err_burst_at) <= st->cfg.err_window_us;\n",
-  "    for (uint32_t k = st->cfg.err_min_trip; k <= (uint32_t)st->ic.err_n; k++)\n"
+  "    return ic->have_err_burst\n"
+  "           && (now - ic->err_burst_at) <= cfg->err_window_us;\n",
+  "    for (uint32_t k = cfg->err_min_trip; k <= (uint32_t)ic->err_n; k++)\n"
   "    {\n"
   "        const uint32_t ring = (uint32_t)GI_ERR_RING;\n"
-  "        const uint8_t nw = (uint8_t)(((uint32_t)st->ic.err_head + ring\n"
-  "                                      - (k - st->cfg.err_min_trip) - 1u) % ring);\n"
-  "        const uint8_t od = (uint8_t)(((uint32_t)st->ic.err_head + ring - k) % ring);\n"
-  "        if ((st->ic.err_at[nw] - st->ic.err_at[od]) <= st->cfg.err_window_us\n"
-  "            && (now - st->ic.err_at[nw]) <= st->cfg.err_window_us)\n"
+  "        const uint8_t nw = (uint8_t)(((uint32_t)ic->err_head + ring\n"
+  "                                      - (k - cfg->err_min_trip) - 1u) % ring);\n"
+  "        const uint8_t od = (uint8_t)(((uint32_t)ic->err_head + ring - k) % ring);\n"
+  "        if ((ic->err_at[nw] - ic->err_at[od]) <= cfg->err_window_us\n"
+  "            && (now - ic->err_at[nw]) <= cfg->err_window_us)\n"
   "        {\n"
   "            return true;\n"
   "        }\n"
   "    }\n"
   "    return false;\n")]),
  "E27_trip6_burst_kept_at_key_on": ("firmware/main/gen_inhibit_core.c", [(
-  "    st->ic.have_err_burst = false;\n", "")]),
+  "    ic->have_err_burst = false;\n", "")]),
  # Spec 7 trip 6's 200 and spec 11's history depth of 200 (user, 2026-12-13,
  # Q95), cases 42 and 79: E28 the threshold back to 10; E29 the ring back to
  # 16, which also clamps the threshold to 16; E30 the page's err_n search one

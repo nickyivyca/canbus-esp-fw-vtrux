@@ -923,8 +923,8 @@ typedef struct
      * time"; the tester's g57 norm-wide, 2026-12-13). err_burst_at is the
      * recorded time of the newest error frame that ends a qualifying run:
      * err_min_trip consecutive frames within err_window_us of each other.
-     * err_history_tick() tests the run that ends at each frame as it records
-     * it, so every run is tested once, at the moment it is the newest one.
+     * gi_ic_err_history_tick() tests the run that ends at each frame as it
+     * records it, so every run is tested once, at the moment it is the newest one.
      * Any err_min_trip frames within the window span at least the run that
      * starts at their oldest, so testing runs of consecutive frames is enough.
      *
@@ -970,8 +970,8 @@ typedef struct
     uint32_t would_tx;
 
     /*
-     * A tripwire, not a statistic. emit() increments it when a code path tries
-     * to transmit a real 0x051 from a mode that must not, which cannot happen
+     * A tripwire, not a statistic. gi_ic_emit() increments it when a code path
+     * tries to transmit a real 0x051 from a mode that must not, which cannot happen
      * and therefore has to be visible if it ever does. Reported in the JSON;
      * any non-zero reading is a bug in gen_inhibit_core.c, not a bus event.
      */
