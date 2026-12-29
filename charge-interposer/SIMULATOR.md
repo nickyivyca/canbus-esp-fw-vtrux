@@ -55,8 +55,8 @@ them.
 VCU and VCM are one unit, the truck's vehicle controller. New text says VCM.
 
 **The harness runs the models from a pinned tag,** the `shared/models` entry
-in `firmware/shared_pins.json`. It is 2026.12.28.3 (since `96468a1a`,
-2026-12-28). `vehicle_sim.py` and `charger_sim.py` are the processes around
+in `firmware/shared_pins.json`. It is 2026.12.28.10 (since `487f51ca`,
+2026-12-29). `vehicle_sim.py` and `charger_sim.py` are the processes around
 the models. This folder holds no model code. Read a model's doc at the
 pinned tag: the one on `shared/main` can be newer.
 
@@ -64,15 +64,14 @@ pinned tag: the one on `shared/main` can be newer.
 
 Each model's doc has its full list, with sources. These are the ones that
 bear on what the interposer decides, in the models at the pinned tag,
-2026.12.28.3:
+2026.12.28.10:
 
 | Gap | What it means for a scenario |
 |---|---|
 | **The end of a full charge.** The simulated VCU follows `bcm_chg_max` down and enters its hold with the highest cell at about 3.457 V. The truck's enters it at 3.590 to 3.595 V. | In `normal-full`, `imbalanced-full` and `balance-hold`, the margin to the 3.610 V trip is about 150 mV. On the truck it is 10 to 15 mV. |
 | **A start above 80 % with an evap purge pending.** The simulated VCM commands 0 A, as the truck's did. The simulated pack loses 1.6 A with that truck's loads, where the truck's lost 2.9 A. The one capture ends 45.5 s into the hold. That the VCM stays at 0 A after that is an assumption. | In `evap-override-above-ceiling`, the pack drains too slowly before the override. The override comes 75 s in, later than the capture shows. |
 | **The charger's current limit.** It does not depend on the line voltage, and the charger reaches it. | The simulated charge is about 10 % too fast at 32 A / 240 V. Events at a fixed time come at a higher SoC than on the truck. |
-| **HVIL after a charger fault** opens 0.03 s after the flow drop. The truck's opens after 0.8 to 1.0 s. Tag 2026.12.28.7 has the fix (`1abf0c1f`). The harness does not pin that tag yet. | HVIL reaches the interposer earlier than on the truck. |
-| **A charger fault** has no retry (user, 2026-12-08). In 16 of 19 captured faults, the charger went back to state 12 for 0.4 to 0.9 s before it stopped. | No scenario shows the charger come back for a moment before a fault stops it. |
+| **A charger fault** has no retry (user, 2026-12-08). In 16 of 19 captured faults, the charger went back to state 12 for 0.4 to 0.9 s before it stopped. Every such capture is from the charger replaced 2026-05-03. | No scenario shows the charger come back for a moment before a fault stops it. |
 | **The start-up transient** is off by default (user, 2026-12-08). | Only the `b1-` scenarios show it. |
 | **Pages 03.xx.** How the real charger reacts to them is not known. | No scenario can show an effect of them on the charger. |
 
