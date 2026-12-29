@@ -29,6 +29,7 @@ CFLAGS = "-std=c11 -O1 -w"
 MUTATIONS = [
     # The VCM's command, and the answer
     ("the reference read with the torque's zero", C, "le16(&data[3]) - ZERO_7FFF", "le16(&data[3]) - ZERO_8000", "command"),
+    ("the road speed read with the torque's zero", C, "s->road_rpm = le16(&data[2]) - ZERO_7FFF", "s->road_rpm = le16(&data[2]) - ZERO_8000", "road"),
     ("a frame of 5 bytes read", C, "dlc < 6", "dlc < 5", "command"),
     ("the line turned the other way", H, "(-5240)", "(5240)", "idle"),
     ("the line flat below 1000 rpm", C, "* (rpm - EM_IDLE_REF_RPM) / 1000", "* (rpm > EM_IDLE_REF_RPM ? rpm - EM_IDLE_REF_RPM : 0) / 1000", "idle"),

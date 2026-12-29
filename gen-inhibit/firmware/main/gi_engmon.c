@@ -16,9 +16,10 @@
 #define ID_MONITORS     0x63C
 
 /*
- * Two zeros: 0x8000 for the torques and for 0x5A2's speed, and 0x7FFF for the
- * engine speed on 0x054 and the speed reference in 0x051 (measured:
- * shared/models/gene/gene.md, C6, and shared/models/vcm/vcm.md, C7).
+ * Two zeros: 0x8000 for the torques, and 0x7FFF for the speeds: the engine
+ * speed on 0x054 and the speed reference in 0x051 (measured:
+ * shared/models/gene/gene.md, C6, and shared/models/vcm/vcm.md, C7), and the
+ * road speed on 0x5A2 (user, Q144).
  * gi_signals reads the reference with 0x8000, so its vcm_rpm_ref is 1 rpm low:
  * the inhibit only asks for its sign. Here the value has to be right, because
  * spec M4 asks for exactly 1000 rpm.
@@ -315,7 +316,7 @@ static got_t take(em_signals_t *s, uint32_t id, uint8_t dlc,
     case ID_ROAD:
         if (dlc >= 4)
         {
-            s->road_rpm = le16(&data[2]) - ZERO_8000;
+            s->road_rpm = le16(&data[2]) - ZERO_7FFF;
             saw(&s->road_seen, now);
         }
         break;
