@@ -96,6 +96,8 @@ no project code and reads no host clock.
 - An input can also be a harness's own switch or figure, such as `engine/`'s `fueling`, `gene/`'s
   `brake_limit_nm`, `loads/`'s `p12_w` or the load that `vcm/` is asked for. The model's doc names them.
   No other model drives such an input.
+- **The range of `engine/`'s `ecm_shift_nm`,** +24 to -3 Nm, was measured with the generator driving the engine at
+  a throttle reading of 0. It holds only there (`engine/engine.md`, "Signals" and "Known gaps").
 - `INPUTS` and `OUTPUTS` give each signal's name, unit and meaning.
 - `connect(source, "output", model, "input")` joins two models. The input
   reads the output's value at the moment the model asks for it.

@@ -41,7 +41,7 @@ It has no CAN port. The ECM's frames are on the OBD bus, and no product reads th
 | `throttle_pct` | % | the throttle wire from the VCM, as the ECM reads it (`0x0C9` B4) | 0 |
 | `fueling` | 0 to 1 | 1 fueled, 0 cut off | 1 |
 | `half_cylinders` | bool | the ECM runs the engine on half of its cylinders | False |
-| `ecm_shift_nm` | Nm | what the ECM adds or takes by itself | 0 |
+| `ecm_shift_nm` | Nm | what the ECM adds or takes by itself. Its range of +24 to -3 Nm holds only backdriven, at a throttle reading of 0 | 0 |
 | `run` | bool | the ECM may run the engine. False stops it | True |
 
 | Output | Unit | Meaning |
@@ -56,6 +56,9 @@ It has no CAN port. The ECM's frames are on the OBD bus, and no product reads th
 - **For the whole range from fueled to cut off,** move `ecm_shift_nm` between +24
   and -3 Nm as well as `fueling` between 1 and 0, in both modes of the cylinders
   (check E6).
+- **That range holds only where it was measured:** the generator drives the engine, and the
+  throttle reading is 0. With the throttle open, the truck was up to 67 Nm under the model
+  in some drives. "Known gaps" names them. To show one, a harness sets `ecm_shift_nm` by hand.
 - **As the fuel comes back,** the truck's torque goes about 20 Nm over the floor for
   a moment. To show that, set `ecm_shift_nm` above 0 with the step of `fueling` (E7).
 - **To replay a log,** set `fueling` to 0 from 0.31 s before the cut-off bit comes
@@ -64,9 +67,9 @@ It has no CAN port. The ECM's frames are on the OBD bus, and no product reads th
 
 ## Half of the cylinders
 
-`0x0C9` `Engine_Cylinder_Deactivation_Mode` says on the OBD bus which mode the truck
-is in. No copy on the powertrain bus is known. The model takes the whole mode as one
-step: what the truck does while it changes is not modeled.
+`0x0C9` B5 says on the OBD bus which mode the truck is in. No copy on the powertrain
+bus is known. The model takes the whole mode as one step: what the truck does while it
+changes is not modeled.
 
 | Where | Half of the cylinders, against all | Where the truck's data is |
 |---|---|---|
@@ -108,12 +111,16 @@ lag. There are two lags:
   manifold pressure with 0.20 s. What takes the torque longer is not known.
 - **At a closed throttle with no closing before,** the lag stays 0.07 s. The floor and the governor
   were fitted with it. With 0.28 s there too, the old script's cycles took 2.82 s against the
-  truck's 3.39.
+  truck's 3.39 (`closing_first_form_G5.txt`, beside the fits). That was an earlier form of this
+  model, and its code was not kept, so no committed check gives that figure.
 - **The governor's slow part rests in the run-down.** On the truck, the torque does not learn downward as the
-  engine comes down to idle. So in the model it rests from the closing until the speed
-  is within 100 rpm of `idle_rpm`, or falls by less than 100 rpm in a second. On the fit half,
-  every figure from 25 to 100 rpm gives the same error within 0.2 Nm. A governor that learns
-  all the way is 3 Nm worse.
+  engine comes down to idle. So in the model it rests from the closing on. Two things end the rest:
+  - the speed is within 100 rpm of `idle_rpm`, at any time;
+  - the speed falls by less than 100 rpm in a second. This counts only from 1 s after the reading
+    last fell (`CLOSING_S`).
+
+  On the fit half, every figure from 25 to 100 rpm gives the same error within 0.2 Nm. A governor
+  that learns all the way is 3 Nm worse.
 
 ## The runaway: a fixed torque that holds no speed
 
@@ -156,15 +163,65 @@ target also changes while the engine runs. What sets it is not known.
 | At idle on half of the cylinders, the truck's torque swings by itself with a period of about 0.4 s. | The model's is smooth. About one window of 0.2 s in seven is more than 10 Nm from the truck's own mean. |
 | The change from one mode of the cylinders to the other. | Not known. The model steps. |
 | The ECM varies the torque by itself at a closed throttle. The model gives one value for each speed. | Up to +23 and -2 Nm. `ecm_shift_nm` covers it. |
-| On the truck the torque falls 0.31 s (median; 0.21 to 0.43 s) before the cut-off bit is set. | A replay with the bit alone cuts the fuel too late. |
-| In one of the smog pass's 24 segments (its first), the engine made about 52 Nm less than the map, at a reading of 76 counts and 1500 rpm. The ECM's own reading showed it too. It ran on all cylinders. The cause is not known. | The model is too strong there. |
-| Above a reading of 128 counts the data is thin. | About a quarter of those windows are more than 25 Nm off. |
-| **Light throttle, readings from 7 to 24 counts, as the throttle opens.** The truck's torque there goes with the generator's load: 48 to 99 Nm at the same reading and speed. The ECM opens the throttle body further by itself. The model draws a line from the floor to the map. How the ECM does it is not known, and nor is whether the load or the fuel moves first. A test would show it: a steady reading of 10 to 20 counts while the generator's load steps. | The model is too weak: by 18 Nm (median) as the reading rises, and by 22 Nm steady. |
+| On the truck the torque falls 0.31 s (median; 0.21 to 0.43 s) before the cut-off bit is set. The ECM cuts the cylinders one after another before it. See "What the search found". | A replay with the bit alone cuts the fuel too late. |
+| **Backdriven at a closed throttle, the ECM at times gives about 30 % extra fuel,** and the engine then brakes less. The model has one floor for both. See "What the search found". | The fast pushes reach a highest speed from 425 rpm too low to 910 rpm too high (E8). |
+| **A cold engine can get less air at the same throttle reading.** 8 cold logs show it. One is the first segment of the smog pass, T0: at a reading of 76 counts and 1500 rpm, each turn takes in about 20 % less air than in other logs. Other logs as cold do not show it. No bit on the OBD bus marks it in every log. The cause is not known. A test would show it: a cold start held at one reading until it ends, with the spark (PID 0E) and the catalyst's temperature (PID 3C) polled. | The model is 33 to 67 Nm too strong there, and about 50 in T0. The range of `ecm_shift_nm` does not cover it: set about -50 Nm by hand. |
+| **In two sessions, 2026-05-13 and 2026-07-26, the ECM reports up to about 200 Nm more torque than the shaft gets.** The spark is then at 6 to 16 degrees. About 20 to 30 is usual. A guess, not shown: the ECM protects the engine against knock. GM's own knock retard, read with a scan tool, would show it. | The model is 10 to 31 Nm too strong (medians of the logs). The range of `ecm_shift_nm` does not cover it. |
+| **Above a reading of 128 counts the reading does not set the air.** At the same reading and speed, the air that each turn takes in differs from log to log. What the ECM sets it by is not known. The data is thin too: 12 minutes of steady readings, and none over 199 counts. | About a quarter of those windows are more than 25 Nm off, to both sides. With the torque taken from the air, the error falls from 17.9 to 11.8 Nm rms at 128 to 159 counts, and from 21.3 to 16.5 up to 199. The range of `ecm_shift_nm` does not cover it. |
+| **Light throttle, readings from 7 to 24 counts, as the throttle opens.** The reading and the speed do not set the truck's torque there. At 13 to 16 counts and 1000 to 1200 rpm, its median is 34 Nm with less than 30 Nm on the generator, and 82 Nm with 60 to 90. This does not show that the load is the cause: at a steady speed the engine's torque equals the load, whatever the ECM does. The ECM opens the throttle body further by itself. The model draws a line from the floor to the map. How the ECM does it is not known, and nor is whether the load or the fuel moves first. A test would show the cause: a steady reading of 10 to 20 counts while the generator's load steps. | The model is too weak: by 18 Nm (median) as the reading rises, and by 22 Nm steady. |
 | As the throttle shuts and in the run-down after it, the torque of a single closing differs from the model's (E9). | 90 % are within 25 Nm as it shuts. The median is 1 Nm too low as it shuts and 5 Nm too low in the run-down. |
 | With the generator above -20 Nm at a closed throttle, the governor follows slowly. | The torque is about 4 Nm too high (median). |
 | In the first 0.1 s after a step of the generator's torque, the truck's shaft moves about 15 rpm more than one stiff inertia gives. The cause is not known. | The model is that much too slow at first. |
 | At a start, the truck's shaft rocks back to about -135 rpm in the dip. The model stops at 0. | The second crank peak starts from rest. |
 | No temperature, no emissions and no speed limiter. | The truck reached 4945 rpm. What happens above that is not known. |
+
+No committed check gives the figures of four of these gaps. Their outputs are beside the fits:
+
+- light throttle: `low_load.txt` and `low_after.txt`;
+- a cold engine: `high_reading.txt`, `cold_hold.txt` and `cold_bits.txt`;
+- the two sessions: `ecm_over.txt`;
+- readings above 128 counts: `high_reading.txt`.
+
+## What the search found
+
+In December 2026 the logs were searched for the causes of the model's largest errors. **Nothing in this
+section is in the model.** No committed check gives these figures. The files named are beside the fits.
+
+The fuel figures come from the ECM's fuel frame on the OBD bus, see `field_1ed_layout.txt`.
+
+**Before the cut-off bit, the ECM cuts the cylinders in steps** (49 cuts, `cut_steps.txt`):
+
+- On all cylinders the fuel flow falls to 1/2, 1/3, 1/6 and 0. In the other mode it falls to about 3/8,
+  1/6 and 0.
+- The first step comes 0.34 s before the bit (median; 0.23 to 0.53). All fuel is off 0.05 s before it.
+- The torque follows the share of the fuel that is left. On 29 cuts, a torque in proportion to it is off by
+  2.9 Nm rms. With the bit taken 0.31 s early it is 6.7 Nm (`cut_torque_follow.txt`).
+
+**Backdriven at a closed throttle, the ECM has two states** (`mixture_switch.txt`, `push_replay.txt`):
+
+- One is the normal mixture. It is that of normal drives at the same speed and manifold pressure.
+- In the other the ECM gives about 30 % more fuel to the same air. The air/fuel ratio that it asks for stays the same.
+- With the extra fuel the engine brakes 10 to 12 Nm less, from 1600 to 2500 rpm.
+- **The extra fuel marks the state. It is not shown to be the cause.** In normal drives, just after the throttle
+  shuts, the same extra fuel changes the torque by -3 to +3 Nm (`closing_controls.txt`).
+- What makes the ECM change from one to the other is not known. No field on the powertrain bus shows it.
+
+**The two together account for the spread of the fast pushes.** A replay with the measured share of the fuel,
+and with one floor for each state, was fitted without the segments T28 and T29:
+
+| The seven fast pushes of T28 and T29 | Error of the highest speed, rms |
+|---|---|
+| the floor of this model | 465 rpm |
+| with the share of the fuel and the two floors | 47 rpm (the worst: 96 too low) |
+| the same, with the state of another push | 376 rpm (`push_controls.txt`) |
+
+- **The model cannot use this yet.** The state was measured in each push. Nothing known predicts it, so a harness
+  has no way to tell the model which floor to take.
+- **Nothing above about 3000 rpm is checked independently.** The highest speeds of these seven pushes are 2790 to
+  3067 rpm. Only T25 goes higher, and it is in that fit. So the 47 rpm says nothing about a runaway.
+- **A second fit, on every other segment, shows how much depends on the data** (`push_controls.txt`, part 5). It leaves
+  out half of the segments, T25 and T29 among them, and has no data over 3045 rpm. It ends T25's runaway 712 rpm under
+  the truck's 4944. It ends T29's five pushes 23 to 154 rpm too low.
 
 ## Data it was fitted on
 
@@ -268,8 +325,10 @@ first limit, Q149). They are in reverse-it's
   `ecm_shift_nm` at +24 Nm the model goes 578 to 3436 rpm over the truck in all eight
   (`worst_case_pushes.txt`, beside the fits; not a committed check).
 - **E9** takes each closing from 25 counts or more to idle, over 1000 rpm, in normal drives. Without the
-  closing's lag, 58 % are within 25 Nm as the throttle shuts, and the median is 18 Nm too low. With a governor
-  that learns all the way down, 75 % are in the run-down. The marks were set after the model was measured.
+  closing's lag, 58 % are within 25 Nm as the throttle shuts, and the median is 17 Nm too low. With a governor
+  that learns all the way down, 75 % are in the run-down. These figures are E9's own, on the check half, with
+  one figure of the model changed (`closing_without.txt`, beside the fits; not a committed check). The
+  can-fail has the same two changes, on every fourth log. The marks were set after the model was measured.
 - **Not checked:** how the torque follows a throttle that opens. Its figures come from
   average traces of the same logs. Starts are G3's, below. How the engine itself stalls is not
   checked: G4 checks what the VCM does then.
