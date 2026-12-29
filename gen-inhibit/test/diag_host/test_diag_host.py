@@ -18,6 +18,10 @@
   4. The wrap itself: host_runner linked with misfit_wrap.c but without
      --wrap=diag_pack_message (the core calls the packer directly) refuses its run with
      "DIAG PACKER NOT WRAPPED", exit 2, so a build that cannot see a misfit cannot pass.
+  5. The core's files (2026-12-28, one file per layer): CORE_C and CORE_H name every gi_*
+     and gen_inhibit_core file that the core's own #includes reach but the table's; `core`
+     prints the sources; a folder with a layer's file gone, or with no core, is refused with
+     its name; a core from before the split gives its one source and -DGI_FLAT_STATE.
 
 Builds under scratch/diag-host-test/<pid>/, removed afterwards. Exit 0 all pass, 1 not.
 Run in build.slice: python3.13 -B test_diag_host.py. Gen-inhibit tester, 2026-11-23.
@@ -26,6 +30,7 @@ Run in build.slice: python3.13 -B test_diag_host.py. Gen-inhibit tester, 2026-11
 import glob
 import importlib.util
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -122,7 +127,7 @@ def part2():
 def core_copy(name, plant=False):
     d = os.path.join(TMP, name)
     os.makedirs(d)
-    for f in glob.glob(os.path.join(DH.MAIN, "*.h")) + [os.path.join(DH.MAIN, "gen_inhibit_core.c"), DH.TABLE_C]:
+    for f in glob.glob(os.path.join(DH.MAIN, "*.h")) + DH.core_sources() + [DH.TABLE_C]:
         shutil.copy(f, d)
     if plant:
         p = os.path.join(d, "gen_inhibit_core.c")
@@ -196,6 +201,47 @@ def part3_4():
               any("PACKER NOT WRAPPED" in x for x in walk(p.stdout, scn)))
 
 
+def part5():
+    reached, todo = set(), ["gen_inhibit_core.c"]
+    while todo:
+        n = todo.pop()
+        if n in reached or not os.path.isfile(os.path.join(DH.MAIN, n)):
+            continue
+        reached.add(n)
+        with open(os.path.join(DH.MAIN, n), encoding="utf-8") as f:
+            todo += re.findall(r'^\s*#include "([^"]+)"', f.read(), re.M)
+        todo.append(os.path.splitext(n)[0] + ".c")       # a layer's header brings its source
+    reached -= {"gi_diag_table.h", "gi_diag_table.c"}
+    check("5 CORE_C and CORE_H are the files the core's #includes reach (%d)" % len(reached),
+          len(reached) > 2 and reached == set(DH.CORE_C + DH.CORE_H), sorted(reached ^ set(DH.CORE_C + DH.CORE_H)))
+    tool = [sys.executable, "-B", os.path.join(HERE, "diag_host.py"), "core"]
+    r = subprocess.run(tool + ["firmware/main"], cwd=DH.PROJECT, capture_output=True, text=True)
+    check("5 `core firmware/main` prints each source under that folder", r.returncode == 0
+          and r.stdout.split() == ["firmware/main/" + f for f in DH.CORE_C], (r.returncode, r.stdout, r.stderr))
+    a = DH.core_args()
+    check("5 core_args(): every source, and no flag for this core", a == ["-I" + DH.MAIN] + DH.core_sources(), a)
+    for gone in ("gi_intercept.c", "gi_types.h", "gen_inhibit_core.c", "gen_inhibit_core.h"):
+        d = core_copy("no_" + gone)
+        os.remove(os.path.join(d, gone))
+        r = subprocess.run(tool + [d], capture_output=True, text=True)
+        check("5 a core without %s: exit 2, naming it, nothing printed" % gone,
+              r.returncode == 2 and not r.stdout.strip() and "no " + gone in r.stderr, (r.returncode, r.stdout, r.stderr))
+        try:
+            DH.core_text(d)
+            check("5 ... and its text is refused", False, "not refused")
+        except DH.DiagHostError:
+            check("5 ... and its text is refused", True)
+    # the last core before the split (53a40d85), from git
+    d = os.path.join(TMP, "before")
+    os.makedirs(d)
+    for f in ("gen_inhibit_core.c", "gen_inhibit_core.h"):
+        r = subprocess.run(["git", "-C", DH.WORKTREE, "show", "53a40d85:gen-inhibit/firmware/main/" + f], capture_output=True)
+        open(os.path.join(d, f), "wb").write(r.stdout)
+    a = DH.core_args(d)
+    check("5 a core from before the split: its one source and -DGI_FLAT_STATE",
+          a == ["-I" + d, os.path.join(d, "gen_inhibit_core.c"), "-DGI_FLAT_STATE"], a)
+
+
 def main():
     gi_paths.remove_tree(TMP)
     os.makedirs(TMP)
@@ -203,6 +249,7 @@ def main():
         part1()
         part2()
         part3_4()
+        part5()
     finally:
         gi_paths.remove_tree(TMP)
         parent = os.path.dirname(TMP)

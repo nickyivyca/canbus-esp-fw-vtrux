@@ -267,7 +267,7 @@ def play(pcan, kvaser, stim, seconds, mutate=None, drop=(), capture=True):
 #
 # WHERE THESE STRINGS COME FROM. They are returned by gi_block_name() and
 # gi_abort_name() in main/gen_inhibit_core.c, which gen_inhibit.c:1402-1427
-# puts into the JSON verbatim. gen_inhibit_core.h flags that table LOAD-BEARING
+# puts into the JSON verbatim. gi_types.h flags that table LOAD-BEARING
 # precisely because a harness matching on the strings is coupled to it with no
 # compiler error to catch a rename. A rename now breaks this harness LOUDLY
 # (every case reports the wrong reason) rather than silently, which is the
@@ -322,7 +322,7 @@ def play(pcan, kvaser, stim, seconds, mutate=None, drop=(), capture=True):
 # miscount in the very comment warning against conflating two numberings.
 
 # arm_gate: the expected `arm_block`. Derived from gi_inh_gate_ok()'s documented
-# check order in gen_inhibit_core.c, which decides WHICH reason is reported
+# check order in gi_inhibit.c, which decides WHICH reason is reported
 # when several conditions fail at once -- for stale_bus, where a silent bus
 # fails most of the gate, 0x051-fresh is the FIRST check.
 EXPECT_BLOCK = {

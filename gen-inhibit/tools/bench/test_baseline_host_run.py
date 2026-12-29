@@ -123,10 +123,11 @@ ONEA_COMMIT = os.environ.get("GI_TEST_1A_COMMIT", "17ec04c")        # 1a: vtrux/
 SHARED_1B = ["shared/wican/comm_server.h", "shared/can_port/include/can.h", "shared/can_port/can_port.c",
              "shared/can_port/can_stock.c", "shared/twai_port/twai_port.c", "shared/twai_port/twai_port_ll_esp32c3.c",
              "shared/twai_port/test/twai_fake.c"]
-HASH_1B = ("sha256sum $M/gen_inhibit_core.c $M/gen_inhibit.c $M/gi_sched.c shared/can_port/can_port.c "
+# $LAYERS: the core's other sources, where the commit has them (one file per layer, 2026-12-28)
+HASH_1B = ("sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c shared/can_port/can_port.c "
            "shared/can_port/can_stock.c shared/twai_port/twai_port.c shared/twai_port/twai_port_ll_esp32c3.c "
            "shared/twai_port/test/twai_fake.c")
-HASH_OLD = "sha256sum $M/gen_inhibit_core.c $M/gen_inhibit.c $M/gi_sched.c $M/can.c"
+HASH_OLD = "sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c $M/can.c"
 RROOT = "fake-rit-root"
 SPACED = "fake rit/My Libraries"            # spaces, as NICKY-XPS's own root has (relative, made in the tree)
 TILDE = "~/fake-rit"                        # as the settings' gi_host_root is written
@@ -806,7 +807,22 @@ def checks(script_dir):
             check("%s: the WiCAN sources are read from %s/" % (label, want),
                   len(keep) == 1 and r.stdout.strip() == "M IS %s" % want, (keep, r.stdout, r.stderr[-200:]))
         check("the source hashes read the WiCAN sources through $M",
-              "sha256sum $M/gen_inhibit_core.c $M/gen_inhibit.c $M/gi_sched.c " in s4, "")
+              "sha256sum $M/gen_inhibit_core.c $LAYERS $M/gen_inhibit.c $M/gi_sched.c " in s4, "")
+        # the core's other sources (2026-12-28): test/diag_host/diag_host.py's CORE_C, where the copy has them
+        sys.path.insert(0, os.path.join(gi_paths.project_root(), "test", "diag_host"))
+        import diag_host
+        layers = list(diag_host.CORE_C[1:])
+        for label, have in (("one file per layer", layers), ("the core in one file", [])):
+            tree = os.path.join(tmp, "L_%d" % len(have))
+            os.makedirs(os.path.join(tree, "firmware", "main"))
+            for f in have + ["gen_inhibit_core.c", "gi_wican.c"]:
+                open(os.path.join(tree, "firmware", "main", f), "w").close()
+            keep = [ln for ln in s4.splitlines() if ln.startswith(("M=", "LAYERS="))]
+            r = subprocess.run([BASH, "-c", "\n".join(keep + ['echo "LAYERS ARE" $LAYERS'])], cwd=tree,
+                               capture_output=True, text=True, timeout=60)
+            check("a copy with %s: the source hashes take %d more file(s)" % (label, len(have)),
+                  len(keep) == 2 and r.stdout.split()[2:] == ["firmware/main/" + f for f in have],
+                  (keep, r.stdout, r.stderr[-200:]))
         has = os.path.join(tmp, "cfg_has")
         hasnt = os.path.join(tmp, "cfg_hasnt")
         os.makedirs(has)
@@ -928,6 +944,8 @@ MUTANTS = [
      "elif tree main && tree test; then"),
     ("the remote script always reads main/", "M=main; [ -d firmware/main ] && M=firmware/main", "M=main"),
     ("the source hashes read main/ whatever the layout", "sha256sum \\$M/gen_inhibit_core.c", "sha256sum main/gen_inhibit_core.c"),
+    ("a layer of the core not hashed", "in gi_signals.c gi_intercept.c gi_inhibit.c; do", "in gi_signals.c gi_inhibit.c; do"),
+    ("the core's layers not hashed", "gen_inhibit_core.c \\$LAYERS \\$M", "gen_inhibit_core.c \\$M"),
     ("the build-id step not guarded", "if [ -e test_cfg_build_id.py ]; then step test_cfg_build_id $PY test_cfg_build_id.py; fi",
      "step test_cfg_build_id $PY test_cfg_build_id.py"),
     ("the build-id step dropped", "if [ -e test_cfg_build_id.py ]; then step test_cfg_build_id $PY test_cfg_build_id.py; fi\n", ""),

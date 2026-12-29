@@ -235,6 +235,9 @@ tar --mode=u+w -C "$FW" -czf - \
     firmware/main/gen_inhibit.c \
     test/gen_inhibit_shim \
     firmware/main/gen_inhibit_core.c \
+    firmware/main/gi_signals.c \
+    firmware/main/gi_intercept.c \
+    firmware/main/gi_inhibit.c \
     firmware/main/gi_sched.c \
     firmware/main/gi_diag_table.c \
     test/gen_inhibit_sched \

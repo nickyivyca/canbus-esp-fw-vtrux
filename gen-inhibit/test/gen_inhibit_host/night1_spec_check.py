@@ -365,18 +365,20 @@ def selftest():
 # -------------------------------------------------------------------- mutants
 
 # Each must make at least one case not PASS. cfg mutants go to host_runner's cfg
-# directives; core mutants edit a copy of firmware/main/gen_inhibit_core.c.
+# directives; core mutants edit a copy of the core, (file, edits) as product_mutants.py's.
 CFG_MUTANTS = {
     "C1_fresh_600ms": [("fresh_us", 600000)],       # trip 3 100 ms late
     "C2_trip6_at_1": [("err_min_trip", 1)],         # the first error event trips
     "C3_trip6_at_5": [("err_min_trip", 5)],         # 5 events in 10 s trip
 }
 CORE_MUTANTS = {
-    "K1_wake_guard_1s": [("c->soc_wake_guard_us = 1500000;", "c->soc_wake_guard_us = 1000000;")],
-    "K2_keyon_keeps_abort": [("    inh->abort_latched = false;\n    inh->abort_reason  = GI_ABORT_NONE;\n"
-                              "    inh->disabled      = false;",
-                              "    inh->abort_reason  = GI_ABORT_NONE;\n    inh->disabled      = false;")],
-    "K3_no_m_mode": [("        if (pos == GI_MMODE_VALUE)\n#endif", "        if (pos == GI_MMODE_VALUE + 9)\n#endif")],
+    "K1_wake_guard_1s": ("firmware/main/gen_inhibit_core.c", [(
+        "c->soc_wake_guard_us = 1500000;", "c->soc_wake_guard_us = 1000000;")]),
+    "K2_keyon_keeps_abort": ("firmware/main/gi_inhibit.c", [(
+        "    inh->abort_latched = false;\n    inh->abort_reason  = GI_ABORT_NONE;\n    inh->disabled      = false;",
+        "    inh->abort_reason  = GI_ABORT_NONE;\n    inh->disabled      = false;")]),
+    "K3_no_m_mode": ("firmware/main/gi_inhibit.c", [(
+        "        if (pos == GI_MMODE_VALUE)\n#endif", "        if (pos == GI_MMODE_VALUE + 9)\n#endif")]),
 }
 
 
@@ -426,11 +428,11 @@ def mutants(bases, tmp):
         hits = ["%s/%s %s" % (c, m, v) for c, m, v in all_cases(ctl, bases, cfg) if v != "PASS"]
         caught += bool(hits)
         print("%s %s  (%s)" % ("CAUGHT  " if hits else "SURVIVED", name, ", ".join(hits) or "every case PASS"))
-    for name, edits in sorted(CORE_MUTANTS.items()):
+    for name, (f, edits) in sorted(CORE_MUTANTS.items()):
         total += 1
         d = os.path.join(tmp, name)
         shutil.copytree(core, d)
-        p = os.path.join(d, "gen_inhibit_core.c")
+        p = os.path.join(d, os.path.basename(f))
         src = open(p, encoding="utf-8", newline="").read()
         if any(src.count(old) != 1 for old, _n in edits):
             print("ERROR    %s: an edit does not match exactly once" % name)

@@ -105,15 +105,15 @@ TRIP6_IMPL = ("E1_window_chained", "E2_no_first_frame_gate", "E3_gate_kept_at_st
 TRIP6_TESTER_MUT = {
     "X6_page_bus_error_events": ("firmware/main/gen_inhibit.c", [(
         "(unsigned long)(info->bus_errors - at->bus_errors),", "(unsigned long)errev_since_install(),")]),
-    "X7_w_100ms": ("firmware/main/gen_inhibit_core.h", [(
+    "X7_w_100ms": ("firmware/main/gi_intercept.h", [(
         "#define GI_ERR_EVENT_W_US 200", "#define GI_ERR_EVENT_W_US 100000")]),
-    "X8_w_1ms": ("firmware/main/gen_inhibit_core.h", [(
+    "X8_w_1ms": ("firmware/main/gi_intercept.h", [(
         "#define GI_ERR_EVENT_W_US 200", "#define GI_ERR_EVENT_W_US 1000")]),
     # spec 11 at 200 (Q95): the history 201 deep, so err_n counts to 201 (ev_cap). A threshold
     # of 201 alone is an equivalent mutant: the product clamps the threshold to the ring, so it
     # stays 200 (it survived every case, 17 of 18, 2026-12-13), and a mutant edits one file.
     # And the window 5 s, not 10 s (ev_engine_stop's err_n, ev_anyten).
-    "X24_ring_201": ("firmware/main/gen_inhibit_core.h", [(
+    "X24_ring_201": ("firmware/main/gi_intercept.h", [(
         "#define GI_ERR_RING 200\n", "#define GI_ERR_RING 201\n")]),
     "X25_window_5s": ("firmware/main/gen_inhibit_core.c", [(
         "    c->err_window_us = 10000000LL;\n", "    c->err_window_us = 5000000LL;\n")]),
@@ -141,7 +141,7 @@ DECIDE_TESTER_MUT = {
     "X12_decide_no_time": ("firmware/main/gen_inhibit.c", [(
         "const int64_t t_decided = timed ? esp_timer_get_time() : t_rx;", "const int64_t t_decided = t_rx;")]),
     # placed one bucket up after each add, as by other edges (the bucket cases' placement)
-    "X13_decide_bucket_up": ("firmware/main/gen_inhibit_core.c", [(
+    "X13_decide_bucket_up": ("firmware/main/gi_intercept.c", [(
         _DEC_END, _DEC_END[:-2] + "    for (int i = GI_NBUCKETS - 1; i > 0; i--)\n    {\n"
         "        ic->decide.buckets[i] += ic->decide.buckets[i - 1];\n        ic->decide.buckets[i - 1] = 0;\n"
         "    }\n}\n")]),
@@ -166,13 +166,13 @@ FORCE_IMPL = ("E14_force_m_mode_releases", "E15_force_kept_at_key_on", "E16_forc
 FORCE_TESTER_MUT = {
     "X17_page_force_always_0": ("firmware/main/gen_inhibit.c", [(
         "st->inh.force_inhibit ? 1 : 0), buflen);", "0), buflen);")]),
-    "X18_trip4_no_debounce": ("firmware/main/gen_inhibit_core.c", [(
+    "X18_trip4_no_debounce": ("firmware/main/gi_inhibit.c", [(
         "        else if (now - inh->rpm_over_since > cfg->rpm_debounce_us)\n", "        else if (1)\n")]),
-    "X19_trip4_debounce_doubled": ("firmware/main/gen_inhibit_core.c", [(
+    "X19_trip4_debounce_doubled": ("firmware/main/gi_inhibit.c", [(
         "        else if (now - inh->rpm_over_since > cfg->rpm_debounce_us)\n",
         "        else if (now - inh->rpm_over_since > 2 * cfg->rpm_debounce_us)\n")]),
     # trip 4's debounce 0.35 s (the gen-inhibit reviewer, 2026-12-13: a 400 ms bound let it pass)
-    "X20_trip4_debounce_350ms": ("firmware/main/gen_inhibit_core.c", [(
+    "X20_trip4_debounce_350ms": ("firmware/main/gi_inhibit.c", [(
         "        else if (now - inh->rpm_over_since > cfg->rpm_debounce_us)\n",
         "        else if (now - inh->rpm_over_since > cfg->rpm_debounce_us + 50000)\n")]),
 }
@@ -187,14 +187,14 @@ FAILCOUNT_IMPL = ("E31_fail_count_threshold_91", "E32_fail_count_more_than", "E3
 FAILCOUNT_TESTER_MUT = {
     "X26_page_reason_low_soc": ("firmware/main/gen_inhibit_core.c", [(
         '    case GI_DISABLE_FAIL_COUNT: return "fail_count";', '    case GI_DISABLE_FAIL_COUNT: return "low_soc";')]),
-    "X27_b5_read_from_b4": ("firmware/main/gen_inhibit_core.c", [(
+    "X27_b5_read_from_b4": ("firmware/main/gi_inhibit.c", [(
         "        const uint8_t count = data[GI_FAILCOUNT_BYTE];", "        const uint8_t count = data[GI_FAILCOUNT_BYTE - 1];")]),
-    "X28_wire_reason_low_soc": ("firmware/main/gen_inhibit_core.c", [(
+    "X28_wire_reason_low_soc": ("firmware/main/gi_inhibit.c", [(
         "latch_disable(inh, GI_DISABLE_FAIL_COUNT, (int32_t)count, now, ev);",
         "latch_disable(inh, GI_DISABLE_LOW_SOC, (int32_t)count, now, ev);")]),
-    "X29_trip5_named_stale_shift": ("firmware/main/gen_inhibit_core.c", [(
+    "X29_trip5_named_stale_shift": ("firmware/main/gi_inhibit.c", [(
         "gi_inh_abort(inh, GI_ABORT_STALE_FAILCOUNT, now, ev);", "gi_inh_abort(inh, GI_ABORT_STALE_SHIFT, now, ev);")]),
-    "X30_cond11_named_no_fresh_shift": ("firmware/main/gen_inhibit_core.c", [(
+    "X30_cond11_named_no_fresh_shift": ("firmware/main/gi_inhibit.c", [(
         "GI_BLOCK_NO_FRESH_FAILCOUNT;", "GI_BLOCK_NO_FRESH_SHIFT;")]),
 }
 # --hold (2026-12-16, spec 6.7 the hold and gate condition 11's B5 clause, Q99 to Q104): the can-fail
@@ -211,9 +211,9 @@ HOLD_TESTER_MUT = {
         "    st->inh.hold = st->inh.hold || on;  /* spec 6.7; see the header */\n")]),
     "X32_diag_hold_bit3": ("firmware/main/gen_inhibit_core.c", [(
         "| (st->inh.hold            ? 0x10 : 0));", "| (st->inh.hold            ? 0x08 : 0));")]),
-    "X33_block19_named_18": ("firmware/main/gen_inhibit_core.c", [(
+    "X33_block19_named_18": ("firmware/main/gi_inhibit.c", [(
         "        inh->arm_block = GI_BLOCK_FAIL_COUNT_HIGH;", "        inh->arm_block = GI_BLOCK_NO_FRESH_FAILCOUNT;")]),
-    "X34_hold_stops_trip1": ("firmware/main/gen_inhibit_core.c", [(
+    "X34_hold_stops_trip1": ("firmware/main/gi_inhibit.c", [(
         "        gi_inh_abort(inh, GI_ABORT_VCM_FAULT, now, ev);\n",
         "        if (!inh->hold) gi_inh_abort(inh, GI_ABORT_VCM_FAULT, now, ev);\n")]),
 }

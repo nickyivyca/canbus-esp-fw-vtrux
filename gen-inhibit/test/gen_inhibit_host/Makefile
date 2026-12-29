@@ -24,6 +24,12 @@ DIAG_WRAP_ARGS ?= $(shell $(PYTHON) -B ../diag_host/diag_host.py args --wrap)
 ifeq ($(strip $(DIAG_WRAP_ARGS)),)
 $(error ../diag_host/diag_host.py gave no arguments: see its message above)
 endif
+# The core's sources, one file per layer since 2026-12-28 (diag_host.py's CORE_C).
+CORE_SRC := $(shell $(PYTHON) -B ../diag_host/diag_host.py core $(COREDIR))
+ifeq ($(strip $(CORE_SRC)),)
+$(error ../diag_host/diag_host.py found no whole core in $(COREDIR): see its message above)
+endif
+CORE_DEPS := $(CORE_SRC) $(wildcard $(COREDIR)/gi_*.h) $(COREDIR)/gen_inhibit_core.h
 DIAG_DEPS := $(COREDIR)/gi_diag_table.c $(COREDIR)/gi_diag_table.h \
              ../diag_host/misfit_wrap.c ../diag_host/misfit_wrap.h
 
@@ -31,11 +37,11 @@ BIN := host_runner extract_probe
 
 all: $(BIN)
 
-host_runner: host_runner.c $(COREDIR)/gen_inhibit_core.c $(COREDIR)/gen_inhibit_core.h $(DIAG_DEPS)
-	$(CC) $(CFLAGS) $(INCS) -o $@ host_runner.c $(COREDIR)/gen_inhibit_core.c $(DIAG_WRAP_ARGS)
+host_runner: host_runner.c $(CORE_DEPS) $(DIAG_DEPS)
+	$(CC) $(CFLAGS) $(INCS) -o $@ host_runner.c $(CORE_SRC) $(DIAG_WRAP_ARGS)
 
-extract_probe: extract_probe.c $(COREDIR)/gen_inhibit_core.c $(COREDIR)/gen_inhibit_core.h $(DIAG_DEPS)
-	$(CC) $(CFLAGS) $(INCS) -o $@ extract_probe.c $(COREDIR)/gen_inhibit_core.c $(DIAG_ARGS)
+extract_probe: extract_probe.c $(CORE_DEPS) $(DIAG_DEPS)
+	$(CC) $(CFLAGS) $(INCS) -o $@ extract_probe.c $(CORE_SRC) $(DIAG_ARGS)
 
 # A sanitiser build catches what -O2 hides. Same sources, different binary.
 asan: CFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer -O1

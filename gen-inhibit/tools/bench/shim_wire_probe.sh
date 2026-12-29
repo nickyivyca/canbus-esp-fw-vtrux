@@ -33,6 +33,10 @@
 # main/can.c and the shim's own driver model (fake_twai.c, now shim_harness.c).
 # They come from <copy>/shared/, which gi_host_run.sh syncs from the pinned
 # checkout. main/ is <copy>/firmware/main since port step 0d (2026-10-26).
+# Since 2026-12-28 the shim's own Makefile builds it, with the probe in shim_test.c's place in
+# SRC, so its sources, include folders and link wraps are always the shim's. The list this
+# script had of its own missed the diag table, the packer and the shim's newer stand-ins, so
+# the probe no longer linked.
 #
 # Usage, from the repo root:
 #   [FW=<project folder>] bash gen-inhibit/tools/bench/shim_wire_probe.sh \
@@ -73,14 +77,13 @@ F="$S/twai_port/test"
 for d in "$M" "$S/wican" "$S/can_port" "$F"; do
   [ -d "$d" ] || { echo "missing $d: the sync did not ship it" >&2; exit 1; }
 done
-gcc -std=c11 -O1 -g -Wall -Wno-unused-parameter -Wno-unused-function \
-    -I. -Imock -I"$M" -I"$S/wican" -I"$S/can_port/include" -I"$S/twai_port/include" \
-    -I"$F" -I"$F/include" -I"$F/host" \
-    -o shim_wire_probe shim_wire_probe.c shim_harness.c fake_can.c fake_port.c "$F/twai_fake.c" \
-    "$M/gen_inhibit.c" "$M/gen_inhibit_core.c" "$M/gi_sched.c" \
-    "$S/can_port/can_port.c" "$S/can_port/can_stock.c" \
-    "$S/twai_port/twai_port.c" "$S/twai_port/twai_port_ll_esp32c3.c" \
-    -pthread -Wl,--wrap=twai_driver_install
+export WICANDIR="$S/wican"
+SRC=$(make -s --eval='print-src: ; @echo $(SRC)' print-src)
+case " $SRC " in *" shim_test.c "*) ;; *) echo "no shim_test.c in the shim Makefile's SRC: $SRC" >&2; exit 1 ;; esac
+rm -f shim_test
+# -o longarm: the probe replays no long-arm capture, so its fixture is not made
+make -s -o longarm shim_test SRC="${SRC/shim_test.c/shim_wire_probe.c}"
+mv shim_test shim_wire_probe
 echo "built"
 EOS
 for name in "$@"; do
