@@ -242,7 +242,7 @@ def fixture():
         "bench_holder": bh, "runs_root": os.path.join(BASE, "runs"),
         "hosts": {"local": {"python": [sys.executable, "-B"]}},
         "esptool": {"argv": [sys.executable, "-c", "pass"], "device": FS.device(FS.X2_SERIAL)},
-        "wican": {"usb_device": FS.device(FS.WICAN_SERIAL)},
+        "wican": {"usb_device": FS.device(FS.WICAN_SERIAL), "board": "wican_v3"},
     }
     return settings, shas
 
@@ -1264,6 +1264,8 @@ def test_identify(settings, bench):
           json.loads((seen.get("env") or {}).get("GI_X2_DEVICE", "null")) == FS.device(FS.X2_SERIAL)
           and json.loads((seen.get("env") or {}).get("GI_WICAN_DEVICE", "null")) == FS.device(FS.WICAN_SERIAL),
           {k: (seen.get("env") or {}).get(k) for k in ("GI_X2_DEVICE", "GI_WICAN_DEVICE")})
+    check("identify X2: the tools get the WiCAN board the settings name as GI_WICAN_BOARD",
+          (seen.get("env") or {}).get("GI_WICAN_BOARD") == "wican_v3", (seen.get("env") or {}).get("GI_WICAN_BOARD"))
     check("identify X2: the verify's esptool --port is the X2's by-id link, resolved from esptool.device",
           got == "slcan:V0101:NF001" and len(ver) == 1 and x2p and ver[0][2][3:5] == ["--port", x2p],
           (got, ver and ver[0][2][:6], x2p))
@@ -2824,8 +2826,15 @@ def test_ota(settings, bench):
     # (run cb08, 2026-11-19: the jammer's B5-B8 refused "GI_X2_DEVICE is not set" and NONODE's
     # `x2_hold.py pins` refused "GI_ESPTOOL_ARGV is not set"; gen-inhibit reviewer, 2026-11-19).
     want = dict(SG.esptool_env(settings), **SG.serial_env(settings))
-    check("tools: the fixture names the esptool argv and both boards' IDs",
-          sorted(want) == ["GI_ESPTOOL_ARGV", "GI_WICAN_DEVICE", "GI_X2_DEVICE"], sorted(want))
+    check("tools: the fixture names the esptool argv, both boards' IDs and the WiCAN board",
+          sorted(want) == ["GI_ESPTOOL_ARGV", "GI_WICAN_BOARD", "GI_WICAN_DEVICE", "GI_X2_DEVICE"], sorted(want))
+    wic = settings["wican"]
+    check("tools: a WiCAN Pro in the settings is a WiCAN Pro to the tools (2026-12-29)",
+          SG.serial_env(dict(settings, wican=dict(wic, board="wican_pro"))).get("GI_WICAN_BOARD") == "wican_pro")
+    check("tools: settings that name no board give the tools none, so they refuse",
+          "GI_WICAN_BOARD" not in SG.serial_env(dict(settings, wican={"usb_device": wic["usb_device"]})))
+    check("tools: settings that name an unknown board are refused",
+          raises(lambda: SG.serial_env(dict(settings, wican=dict(wic, board="wican_obd"))), SG.GB.Refused))
     short = []
     for g in bench.groups:
         for c in g.checks:
@@ -2838,8 +2847,8 @@ def test_ota(settings, bench):
                     have = "FORMAT FAILED %r" % e
                 if have != v:
                     short.append((g.name, c.id, k, have))
-    check("tools: every check gets GI_ESPTOOL_ARGV, GI_X2_DEVICE and GI_WICAN_DEVICE, reading back "
-          "as the settings' after the core's formatting", not short, short[:4])
+    check("tools: every check gets GI_ESPTOOL_ARGV, GI_X2_DEVICE, GI_WICAN_DEVICE and GI_WICAN_BOARD, "
+          "reading back as the settings' after the core's formatting", not short, short[:4])
 
     # No check captures since topic (E) (spec 3 and 9.3, user 2026-11-19): B11raw's arms and desk step
     # and B21 run with no capture interface, and B21 hands its judge the client's files, not a wire join

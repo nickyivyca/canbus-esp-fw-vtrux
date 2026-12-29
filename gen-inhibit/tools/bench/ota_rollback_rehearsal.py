@@ -168,6 +168,7 @@ import time
 import urllib.request
 import zlib
 import gi_paths  # noqa: E402  SeaDrive paths (goal-20 move, 2026-10-22)
+import gi_board as GB  # noqa: E402  which WiCAN board (2026-12-29)
 import gi_esptool as GE  # noqa: E402  esptool from the settings, pinned (2026-11-11; here 2026-11-12)
 import image_elf_sha  # noqa: E402  the app descriptor's fields
 
@@ -225,6 +226,19 @@ def expected_ids():
 
 EXPECT_MAC, EXPECT_DEVICE_ID = expected_ids()   # base MAC; SoftAP MAC = base + 1
 
+
+def wican_board():
+    """The WiCAN board on the bench (gi_board, GI_WICAN_BOARD; 2026-12-29): esptool's --chip and
+    the slots' offsets are its. Read when the module is, as the identity above, so a run with no
+    board named is refused before it touches the board."""
+    try:
+        return GB.wican()
+    except GB.Refused as e:
+        raise SystemExit("REFUSED: %s (nothing run on the board)" % e)
+
+
+BOARD = wican_board()
+
 # The X2 (the S3 interposer) belongs to the charge-interposer's sessions too;
 # closing its port RESETS it. Every esptool call here checks the MAC it printed
 # against EXPECT_MAC, so a wrong port is caught before it can matter rather
@@ -245,8 +259,9 @@ SUBTYPE_LABEL = {16: "ota_0", 17: "ota_1"}
 # is wrong. The CSV leaves ota_1's offset blank and app partitions must be
 # 64K-aligned, so the real table says 0x1D0000. Every slot comparison was
 # silently against None until a capture was read instead.
-SLOT_OFFSET = {"ota_0": 0x10000, "ota_1": 0x1D0000}
-OFFSET_SLOT = dict((v, k) for k, v in SLOT_OFFSET.items())
+#
+# That was the WiCAN OBD. From 2026-12-29 they are the board's (BOARD["slots"]), which
+# test_gi_board.py compares with the board's partition table in shared/boards.
 
 OTA_STATE = {0: "NEW", 1: "PENDING_VERIFY", 2: "VALID", 3: "INVALID",
              4: "ABORTED", 0xFFFFFFFF: "UNDEFINED"}
@@ -287,6 +302,7 @@ def save(phase, record):
     record["_phase"] = phase
     record["_run"] = stamp
     record["serial_device"] = dict(SERIAL_DEVICE) or None   # S3: what the lookup matched, if run
+    record["wican_board"] = BOARD["board"]
     live = os.path.join(RUNS, "rollback_%s.json" % phase)
     frozen = os.path.join(RUNS, "rollback_%s_%s.json" % (phase, stamp))
     for p in (live, frozen):
@@ -522,7 +538,7 @@ def slot_map(lines):
         hit = RE_PARTROW.search(text)
         if hit:
             m[int(hit.group(2), 16)] = hit.group(1)
-    for label, off in SLOT_OFFSET.items():
+    for label, off in BOARD["slots"].items():
         m.setdefault(off, label)
     return m
 
@@ -823,7 +839,7 @@ def esptool_read(addr, size, out_bin, timeout):
         info = esptool_info()
     except GE.Refused as e:
         return {"ran": False, "cmd": None, "why": "esptool refused: %s" % e}
-    cmd = info["argv"] + ["--chip", "esp32c3", "--port", port, "--baud", "460800",
+    cmd = info["argv"] + ["--chip", BOARD["esptool_chip"], "--port", port, "--baud", "460800",
                           "read_flash", addr, size, out_bin]
     base = {"cmd": " ".join(cmd), "esptool_argv": info["argv"], "esptool_version": info["version"]}
     try:

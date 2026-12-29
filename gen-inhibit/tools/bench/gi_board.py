@@ -1,0 +1,95 @@
+#!/usr/bin/env python3
+"""The one place gen-inhibit's harness learns which WiCAN board is on the bench, and what
+differs between the two for a tool. Gen-inhibit tester, 2026-12-29 (the gen-inhibit reviewer's
+WiCAN Pro batch, item 3: the board is a setting).
+
+The board is named as shared/boards names it: "wican_v3" (the WiCAN OBD, ESP32-C3) or
+"wican_pro" (the WiCAN Pro, ESP32-S3). It comes from the environment, GI_WICAN_BOARD, which the
+suite sets from its local settings (settings.wican.board), as it sets GI_WICAN_DEVICE. Unset or
+another name: Refused. There is no default, so a tool never judges one board by the other's
+facts without a word.
+
+BOARDS holds, per board:
+  chip          the chip as esptool's "Chip is ..." line starts
+  esptool_chip  esptool's --chip
+  slots         the OTA slots' offsets in the board's partition table
+  release       esptool's --after that takes the chip out of its ROM loader into its app
+  release_line  what esptool 4.13.0 prints for it
+  port_is_chips True where the USB port is the chip's own (USB-Serial-JTAG), so it drops when the
+                chip resets; False where it is a USB bridge's, which stays while the chip resets
+
+chip, esptool_chip and slots are shared/boards' data (board.json's target, and the partition
+table it names); test_gi_board.py compares them with those files.
+
+release, per board:
+  wican_v3   watchdog_reset. hard_reset (RTS) left it in the ROM loader, watchdog_reset took it
+             out (measured 2026-12-05, wican_rom.py).
+  wican_pro  hard_reset. The CH342F's lines drive the S3's EN and IO0 through esptool's
+             auto-reset circuit. The charge-interposer's jammer checks reset the Pro this way
+             (shared/wican_test_images/jammer/VERIFICATION.md, 2026-12-28, jam-boot-silence).
+             watchdog_reset has not been measured on it.
+
+    python3.13 -B gi_board.py       prints the board GI_WICAN_BOARD names, or REFUSED (exit 2)
+"""
+import json
+import os
+import sys
+
+ENV = "GI_WICAN_BOARD"
+SETTING = ("wican", "board")
+BOARDS = {
+    "wican_v3": {"what": "WiCAN OBD", "chip": "ESP32-C3", "esptool_chip": "esp32c3",
+                 "slots": {"ota_0": 0x10000, "ota_1": 0x1D0000},
+                 "release": "watchdog_reset", "release_line": "Hard resetting with a watchdog",
+                 "port_is_chips": True},
+    "wican_pro": {"what": "WiCAN Pro", "chip": "ESP32-S3", "esptool_chip": "esp32s3",
+                  "slots": {"ota_0": 0x10000, "ota_1": 0x500000},
+                  "release": "hard_reset", "release_line": "Hard resetting via RTS pin",
+                  "port_is_chips": False},
+}
+
+
+class Refused(Exception):
+    """No board: GI_WICAN_BOARD is unset, or names no WiCAN board."""
+
+
+def named(name, where=ENV):
+    """The board's facts, with its name as "board". Refused unless name is one of BOARDS."""
+    if not isinstance(name, str) or name not in BOARDS:
+        raise Refused("%s: no WiCAN board %r: one of %s (shared/boards' names)"
+                      % (where, name, ", ".join(sorted(BOARDS))))
+    return dict(BOARDS[name], board=name, slots=dict(BOARDS[name]["slots"]))
+
+
+def wican(environ=None):
+    """The facts of the board GI_WICAN_BOARD names. Refused when it is unset or names none."""
+    environ = os.environ if environ is None else environ
+    name = environ.get(ENV)
+    if not name:
+        raise Refused("%s is not set: give the WiCAN board on the bench, one of %s; the suite sets it "
+                      "from settings.%s" % (ENV, ", ".join(sorted(BOARDS)), ".".join(SETTING)))
+    return named(name)
+
+
+def env_from_settings(settings):
+    """{GI_WICAN_BOARD: settings.wican.board}, or {} when the settings name no board: the tools
+    that need it then refuse, naming the variable. Refused when they name an unknown one."""
+    sect, key = SETTING
+    name = (settings.get(sect) or {}).get(key)
+    if name is None:
+        return {}
+    return {ENV: named(name, "settings.%s" % ".".join(SETTING))["board"]}
+
+
+def main():
+    try:
+        got = wican()
+    except Refused as e:
+        print("REFUSED: %s" % e, file=sys.stderr)
+        return 2
+    print(json.dumps(got, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

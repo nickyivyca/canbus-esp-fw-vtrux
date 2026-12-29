@@ -83,7 +83,11 @@ Settings this suite reads, besides the core's (shared/bench/README.md):
     wican.usb_device the WiCAN's USB IDs, the same form: the tools get them as
                      GI_WICAN_DEVICE (its console). No COM or tty name is a setting;
                      serial numbers are bench identifiers, local settings only
-    gi_commit        the short commit the images were built from
+    wican.board      which WiCAN is on the bench (2026-12-29), by its shared/boards name:
+                     "wican_v3" (the OBD) or "wican_pro". The tools get it as GI_WICAN_BOARD
+                     (bench/gi_board.py); without it, those that need it refuse, the start's
+                     bootloader check among them. Another name is refused
+    gi_commit       the short commit the images were built from
     gi_images        the WiCAN tree holding build/<variant>/ (part C's builds): a
                      worktree's gen-inhibit/firmware/ from port step 0d (2026-10-26), its
                      root before. Since port stage (b) (2026-11-28) each image is the
@@ -189,6 +193,7 @@ GS.core_pin().use_tools()
 from vtrux_pins import images as X2I  # noqa: E402
 
 GE = _load_bench("gi_esptool")
+GB = _load_bench("gi_board")       # which WiCAN board, for the tools (2026-12-29)
 GW = _load_bench("gi_wifi")        # the hotspot through the core's Wi-Fi (settings.ota, 2026-11-16)
 X2_PIN_FILE = os.path.join(HERE, "x2_pin.json")  # the committed pin; never a setting
 X2_IMAGES = ("x2_app", "x2_slcan")
@@ -504,10 +509,12 @@ def esptool_env(settings):
 
 
 def serial_env(settings):
-    """{GI_X2_DEVICE, GI_WICAN_DEVICE} for the harness tools, from settings.esptool.device and
-    settings.wican.usb_device (gi_serial.py; DEVICES-SPEC S1, 2026-11-12). A board the settings
-    name no IDs for is left out, and the tools that need it refuse, naming the variable."""
-    return GS.env_from_settings(settings)
+    """{GI_X2_DEVICE, GI_WICAN_DEVICE, GI_WICAN_BOARD} for the harness tools, from
+    settings.esptool.device and settings.wican.usb_device (gi_serial.py; DEVICES-SPEC S1,
+    2026-11-12) and settings.wican.board (gi_board.py, 2026-12-29). What the settings do not name
+    is left out, and the tools that need it refuse, naming the variable. A board name that is not
+    a WiCAN's raises GB.Refused."""
+    return dict(GS.env_from_settings(settings), **GB.env_from_settings(settings))
 
 
 def x2_port(settings, logdir, use):

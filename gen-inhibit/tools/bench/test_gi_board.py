@@ -1,0 +1,168 @@
+#!/usr/bin/env python3
+"""Tests gi_board.py (the WiCAN board as a setting; 2026-12-29). No hardware.
+
+The table against shared/boards: each board's chip and esptool --chip against its board.json's
+target, and its slots against the partition table board.json names, both read by git from the
+commit gen-inhibit pins for the board (firmware/shared_pins.json), or from REF for a board it
+does not pin. Then the refusals: unset, empty, another name, the X2's, and settings that name an
+unknown board. --mutants runs the mutants on a copy of gi_board.py; each must make a check fail
+(a crash is not a kill), and the unmutated copy runs first as the control.
+
+    python3.13 -B gen-inhibit/tools/bench/test_gi_board.py [--mutants]
+
+Gen-inhibit tester, 2026-12-29.
+"""
+import json
+import os
+import struct
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import gi_paths  # noqa: E402  scratch/ folders (AGENTS.md "Files and folders")
+
+TOOL_DIR = os.environ.get("GI_BOARD_DIR") or HERE    # the mutant runner points this at its copy
+sys.path.insert(0, TOOL_DIR)
+import gi_board as GB  # noqa: E402
+
+REF = "64223a7d"        # shared/main with both boards' data, for a board gen-inhibit does not pin
+PINS = os.path.join(HERE, "..", "..", "firmware", "shared_pins.json")
+FAILS = []
+
+
+def check(label, ok, detail=""):
+    print("%s  %s%s" % ("ok  " if ok else "FAIL", label, "" if ok else "  -- %r" % (str(detail)[:400],)))
+    if not ok:
+        FAILS.append(label)
+
+
+def git_bytes(commit, path):
+    return subprocess.run(["git", "-C", HERE, "show", "%s:%s" % (commit, path)], capture_output=True,
+                          check=True).stdout
+
+
+def board_data(name):
+    """(target, {label: offset} of the app slots) from shared/boards/<name> at the pin or REF."""
+    with open(PINS, encoding="utf-8") as f:
+        commit = (json.load(f).get("shared/boards/" + name) or {}).get("commit") or REF
+    folder = "shared/boards/%s/" % name
+    bj = json.loads(git_bytes(commit, folder + "board.json"))
+    table, slots = git_bytes(commit, folder + bj["partition_table"]), {}
+    for k in range(0, len(table) - 31, 32):
+        magic, typ, sub, off, _size, label, _fl = struct.unpack("<HBBII16sI", table[k:k + 32])
+        if magic != 0x50AA:
+            break
+        if typ == 0 and 0x10 <= sub < 0x20:
+            slots[label.split(b"\0")[0].decode("ascii")] = off
+    return bj["target"], slots
+
+
+def refused(fn, *words):
+    """True when fn() raises Refused and its text has every word."""
+    try:
+        fn()
+    except GB.Refused as e:
+        return all(w in str(e) for w in words)
+    return False
+
+
+def main():
+    check("the boards are the two WiCANs", sorted(GB.BOARDS) == ["wican_pro", "wican_v3"], sorted(GB.BOARDS))
+    for name in ("wican_v3", "wican_pro"):
+        b = GB.wican({"GI_WICAN_BOARD": name})
+        target, slots = board_data(name)
+        check("%s: named in what is returned" % name, b["board"] == name, b)
+        check("%s: esptool's --chip is board.json's target" % name, b["esptool_chip"] == target, (b, target))
+        check("%s: the chip's printed name is that target's" % name,
+              b["chip"].lower().replace("-", "") == target, (b, target))
+        check("%s: the slots are the partition table's" % name, len(slots) == 2 and b["slots"] == slots, (b, slots))
+    v3, pro = GB.named("wican_v3"), GB.named("wican_pro")
+    check("release: the OBD by the watchdog reset, as measured 2026-12-05",
+          v3["release"] == "watchdog_reset" and "watchdog" in v3["release_line"], v3)
+    check("release: the Pro by the hard reset, as the jammer checks reset it",
+          pro["release"] == "hard_reset" and "RTS" in pro["release_line"], pro)
+    check("the port is the chip's own on the OBD, a bridge's on the Pro",
+          v3["port_is_chips"] is True and pro["port_is_chips"] is False, (v3, pro))
+    v3["slots"]["ota_1"] = 0
+    check("a caller's change does not reach the table", GB.named("wican_v3")["slots"]["ota_1"] != 0)
+
+    check("unset: refused, naming the variable and the setting",
+          refused(lambda: GB.wican({}), "GI_WICAN_BOARD", "settings.wican.board"))
+    check("empty: refused", refused(lambda: GB.wican({"GI_WICAN_BOARD": ""}), "GI_WICAN_BOARD"))
+    for bad in ("x2", "wican", "WICAN_PRO", "esp32s3"):
+        check("%r: refused, naming the boards" % bad,
+              refused(lambda: GB.wican({"GI_WICAN_BOARD": bad}), "wican_pro", "wican_v3"))
+
+    check("settings: the board to GI_WICAN_BOARD",
+          GB.env_from_settings({"wican": {"board": "wican_pro"}}) == {"GI_WICAN_BOARD": "wican_pro"})
+    check("settings with no board: nothing set, so a tool that needs it refuses",
+          GB.env_from_settings({"wican": {}}) == {} and GB.env_from_settings({}) == {})
+    for bad in ("wican_obd", 3, ["wican_v3"], ""):
+        check("settings naming %r: refused, naming the setting" % (bad,),
+              refused(lambda: GB.env_from_settings({"wican": {"board": bad}}), "settings.wican.board"))
+
+    env = {k: v for k, v in os.environ.items() if k != "GI_WICAN_BOARD"}
+    tool = [sys.executable, "-B", os.path.join(TOOL_DIR, "gi_board.py")]
+    p = subprocess.run(tool, capture_output=True, text=True, env=env)
+    check("command line, unset: exit 2, REFUSED on stderr", p.returncode == 2 and p.stderr.startswith("REFUSED")
+          and not p.stdout, (p.returncode, p.stdout, p.stderr))
+    p = subprocess.run(tool, capture_output=True, text=True, env=dict(env, GI_WICAN_BOARD="wican_pro"))
+    check("command line: the board's facts as JSON", p.returncode == 0
+          and json.loads(p.stdout)["board"] == "wican_pro", (p.returncode, p.stdout, p.stderr))
+    print("\n%d failed" % len(FAILS))
+    return 1 if FAILS else 0
+
+
+MUTANTS = [
+    ("the Pro's second slot is the OBD's", '"ota_1": 0x500000', '"ota_1": 0x1D0000'),
+    ("the OBD's second slot is the computed one", '"ota_1": 0x1D0000', '"ota_1": 0x1C3000'),
+    ("the Pro's --chip is the OBD's", '"esptool_chip": "esp32s3"', '"esptool_chip": "esp32c3"'),
+    ("the Pro's chip name is the OBD's", '"chip": "ESP32-S3"', '"chip": "ESP32-C3"'),
+    ("the OBD is released by the hard reset", '"release": "watchdog_reset"', '"release": "hard_reset"'),
+    ("the Pro is released by the watchdog", '"release": "hard_reset"', '"release": "watchdog_reset"'),
+    ("the Pro's port drops with the chip", '"port_is_chips": False', '"port_is_chips": True'),
+    ("unset is the OBD", "    name = environ.get(ENV)\n", '    name = environ.get(ENV) or "wican_v3"\n'),
+    ("an unknown name is the OBD", "        raise Refused(\"%s: no WiCAN board %r: one of %s (shared/boards' names)\"\n"
+     '                      % (where, name, ", ".join(sorted(BOARDS))))\n', '        name = "wican_v3"\n'),
+    ("the caller gets the table's own slots", 'slots=dict(BOARDS[name]["slots"])', 'slots=BOARDS[name]["slots"]'),
+    ("settings: an empty name is no board", "    if name is None:\n", "    if not name:\n"),
+    ("settings: the board is not checked", 'named(name, "settings.%s" % ".".join(SETTING))["board"]', "name"),
+]
+
+
+def mutants():
+    base = gi_paths.scratch("mutants-test_gi_board")
+    with open(os.path.join(HERE, "gi_board.py"), encoding="utf-8") as f:
+        src = f.read()
+    killed = errors = 0
+
+    def run(text, n):
+        d = os.path.join(base, "m%d" % n)
+        os.makedirs(d)
+        with open(os.path.join(d, "gi_board.py"), "w", encoding="utf-8") as f:
+            f.write(text)
+        r = subprocess.run([sys.executable, "-B", os.path.abspath(__file__)], capture_output=True, text=True,
+                           timeout=600, env=dict(os.environ, GI_BOARD_DIR=d))
+        return r, [ln for ln in r.stdout.splitlines() if ln.startswith("FAIL")], "Traceback" in r.stderr
+
+    r, fails, crash = run(src, 0)
+    control = r.returncode == 0 and not fails and not crash
+    print("%s control: the unmutated copy (exit %d, %d FAIL)" % ("PASS    " if control else "FAILED  ",
+                                                                 r.returncode, len(fails)))
+    for n, (name, old, new) in enumerate(MUTANTS, 1):
+        if src.count(old) != 1:
+            print("ERROR    m%d %s: edit matched %d times" % (n, name, src.count(old)))
+            errors += 1
+            continue
+        r, fails, crash = run(src.replace(old, new), n)
+        killed += bool(fails)
+        print("%s m%d %s%s" % ("KILLED  " if fails else "SURVIVED", n, name,
+                               ("; " + fails[0][:100]) if fails else (", CRASHED" if crash else "")))
+    print("\n%d of %d killed by a check, %d errors; the control %s"
+          % (killed, len(MUTANTS), errors, "passes" if control else "DOES NOT PASS"))
+    return 0 if killed == len(MUTANTS) and not errors and control else 1
+
+
+if __name__ == "__main__":
+    sys.exit(mutants() if "--mutants" in sys.argv else main())

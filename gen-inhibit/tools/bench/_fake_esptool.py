@@ -39,7 +39,9 @@ per call:
                         --after watchdog_reset prints 4.13.0's watchdog line and writes "app"
                         (unless FAKE_ESPTOOL_WDT is "stays"); --after hard_reset prints the
                         RTS line and leaves "rom", as the WiCAN did after the charge-
-                        interposer's hold on 2026-12-05; no_reset prints "Staying in
+                        interposer's hold on 2026-12-05, unless FAKE_ESPTOOL_RTS is "boots"
+                        (2026-12-29): then it writes "app", as on a board whose USB bridge
+                        drives the chip's reset line (the WiCAN Pro); no_reset prints "Staying in
                         bootloader." Unset, chip_id is as above. From 2026-12-12 (wican_boot.py),
                         with it set, read_flash, write_flash and verify_flash print the chip
                         and MAC lines and write "rom" under --before default_reset (the
@@ -126,6 +128,9 @@ if state_file and cmd == "chip_id":
                 f.write("app")
     elif after == "hard_reset":
         print("Hard resetting via RTS pin...")   # still in the ROM loader after it (the WiCAN, 2026-12-05)
+        if os.environ.get("FAKE_ESPTOOL_RTS") == "boots":
+            with open(state_file, "w") as f:
+                f.write("app")
     else:
         print("Staying in bootloader.")
     sys.exit(0)

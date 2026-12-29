@@ -79,6 +79,7 @@ def load():
     path = os.path.join(SCRATCH, "chain_settings_fake.json")
     json.dump({"wican": {"base_mac": BASE_MAC, "device_id": DEVICE_ID}}, open(path, "w", encoding="utf-8"))
     os.environ["GI_CHAIN_SETTINGS"] = path
+    os.environ["GI_WICAN_BOARD"] = "wican_v3"    # read when loaded too (gi_board, 2026-12-29)
     os.environ.pop("GI_OTA_SETTINGS", None)      # the phases' hotspot_select: none unless a case fakes it
     spec = importlib.util.spec_from_file_location("orr_identity", os.path.join(SRC, "ota_rollback_rehearsal.py"))
     m = importlib.util.module_from_spec(spec)

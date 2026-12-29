@@ -123,6 +123,7 @@ def fake_settings():
     with open(path, "w", encoding="utf-8") as fh:
         fh.write('{"wican": {"base_mac": "00:00:5e:00:53:10", "device_id": "fake-device"}}')
     os.environ["GI_CHAIN_SETTINGS"] = path
+    os.environ["GI_WICAN_BOARD"] = "wican_v3"    # read when imported too (gi_board, 2026-12-29)
 
 
 def fake_nm():

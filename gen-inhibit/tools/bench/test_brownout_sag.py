@@ -180,6 +180,17 @@ def dip_fixture(reset=False, latched=False, lost=False, tx_rise=True):
     return d, steps, fr, errs, samples, ev
 
 
+def board_dip(board, **kw):
+    """(reset, stayed_live, console losses) of one dip through analyse_record, on a record that names
+    board (None: a record that names none)."""
+    d, steps, fr, errs, samples, ev = dip_fixture(**kw)
+    rec = {"steps": steps, "samples": samples, "console_events": ev, "stimulus_ids": sorted(STIM), "dips": [d]}
+    if board:
+        rec["wican_board"] = board
+    a = B.analyse_record(rec, fr, errs)["dips"][0]["analysis"]
+    return a["reset"], a["stayed_live"], a["console"]["lost"]
+
+
 def dip_checks():
     a = B.dip_analysis(*dip_fixture(), [], STIM)
     r = B.dip_analysis(*dip_fixture(reset=True), [], STIM)
@@ -196,6 +207,13 @@ def dip_checks():
          and r["boot"]["reset_reason"] == "BROWNOUT"),
         ("dip (latched): not stayed live, reason kept", lt["stayed_live"] is False and lt["abort_reason"] == "trip 3"),
         ("dip (console lost): a reset", cl["reset"] is True and cl["stayed_live"] is False),
+        # the WiCAN Pro's port is a USB bridge's (2026-12-29): only the uptime tells a reset
+        ("dip on a Pro (console lost, uptime runs on): no reset, stayed live, the loss recorded",
+         board_dip("wican_pro", lost=True) == (False, True, 1)),
+        ("dip on a Pro (uptime dropped, console kept): a reset", board_dip("wican_pro", reset=True)[0] is True),
+        ("dip on an OBD, named in the record (console lost): a reset", board_dip("wican_v3", lost=True)[0] is True),
+        ("dip in a record that names no board (console lost): a reset, as on the OBD",
+         board_dip(None, lost=True)[0] is True),
         ("dip (tx_ok flat): not stayed live", nt["stayed_live"] is False),
         ("dip: a dip that never ran says so", B.dip_analysis({"phases": {}}, [], [], [], [], [], [], STIM)["ok"]
          is False),
