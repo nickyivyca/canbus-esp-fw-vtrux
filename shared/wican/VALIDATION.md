@@ -333,7 +333,9 @@ The readings for W12 to W14 are of `shared/main` `2ab5be6d`,
   - W21: `config_server.c` mounts SPIFFS only
     (`esp_vfs_spiffs_register()`). The Pro's `storage` partition is FAT, so
     the mount would find no partition, and the config file could not be
-    opened;
+    opened. The long file names (user, Q175, 2026-12-29): ESP-IDF's default
+    is `CONFIG_FATFS_LFN_NONE`, where a name has at most 8 and 3 characters,
+    and `config.json` has an extension of 4;
   - W22: `wican.c` drives the WiCAN OBD's LED pins and reads its
     Bluetooth-enable pin, and the Pro has none of them. It takes every
     project name without "usb" or "hv210" for the OBD model, and

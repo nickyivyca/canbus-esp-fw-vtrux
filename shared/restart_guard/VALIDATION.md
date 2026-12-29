@@ -179,6 +179,11 @@ verification").
 - **The pin read:** `gi_restart_test.c` reads CAN_STDBY from the GPIO
   registers, which is test equipment's use of `board_pins.h`
   (`shared/boards` B6).
+- **The crash's core** (user, Q178, 2026-12-29, in the gen-inhibit
+  reviewer's session): on two cores the TWAI stop stalls the other core
+  first (`shared/twai_port` T12), so what a crash meets depends on its core.
+  A task with no core of its own can come back from its delay on the other
+  core, so the answer can name the core only if the task is pinned.
 - **Status:** validated.
 
 ### G6. Ownership
