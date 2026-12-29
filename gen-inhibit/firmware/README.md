@@ -166,13 +166,17 @@ Not from upstream:
   Every entry's `commit` and `digest` come from the pinned tooling's `pin
   entry <tag> <component>`, run against the checkout `../shared-<tag>/`.
 - `vtrux_build.json`: the project's build data for the release tooling
-  (`project`, `shared_components`: the boards, `vtrux/wican_v3` and
-  `vtrux/wican_pro`, and `vtrux/state_copy`, since 2026-12-29; the
+  (`project`, `shared_components`: the OBD's board, `vtrux/wican_v3`;
+  `vtrux/state_copy`, since 2026-12-29; the
   stock code, `vtrux/wican` and `vtrux/debug_logs`; the web server and OTA,
   `vtrux/web_ota`, since 2026-12-04; the CAN port,
   `vtrux/can_port` and `vtrux/twai_port`, since port step 1b; and the
-  restart guard, `vtrux/restart_guard`, since port step 1c), and since port
-  stage (b) (2026-11-28) its `variants`: the bench images, which
+  restart guard, `vtrux/restart_guard`, since port step 1c). The list is the
+  release build's, so it is the OBD's: the tooling refuses a listed component
+  that `dependencies.lock` does not hold (shared/tools R16), and each lock
+  holds one board. So `vtrux/wican_pro` is not on it; the Pro has no release
+  build yet. The file also has, since port
+  stage (b) (2026-11-28), its `variants`: the bench images, which
   `../vtrux_tools.py build <variant>` builds in `build/<variant>` (shared/tools
   R31). Each variant names the `-D` options its image was built with before:
   `man` and `man2` none; `rt` `RESTART_GUARD_TEST=1`; `rxq`
