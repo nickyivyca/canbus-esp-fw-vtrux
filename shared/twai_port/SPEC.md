@@ -13,7 +13,9 @@ and the other project's reviewer reads it before it merges into
 `shared/main`. T14, T15 and T17 to T19 approved by the user on 2026-11-27,
 in the charge-interposer reviewer's session, and drafted that day by the
 charge-interposer reviewer for the interposer's stage (b), after the
-gen-inhibit reviewer's read. T16 is held (see T16).
+gen-inhibit reviewer's read. T16 is held (see T16). T22 approved by the user
+on 2026-12-29 (Q165), in the gen-inhibit reviewer's session, and drafted that
+day by the gen-inhibit reviewer, after the charge-interposer reviewer's read.
 
 - **Why** each requirement is written as it is: `VALIDATION.md`, beside
   this file.
@@ -25,7 +27,7 @@ gen-inhibit reviewer's read. T16 is held (see T16).
   split"), `shared/can_port/SPEC.md` and
   `shared/boards/SPEC.md`.
 
-Requirements are numbered T1 to T21. The numbers are stable.
+Requirements are numbered T1 to T22. The numbers are stable.
 
 - **T1. One component.** `shared/twai_port/` is one ESP-IDF component,
   `vtrux/twai_port`, in C on ESP-IDF APIs only (port plan goal 15). It is
@@ -49,7 +51,9 @@ Requirements are numbered T1 to T21. The numbers are stable.
   - on an install failure: abort (restart), or report and stay uninstalled;
   - a pre-teardown hook, run before every teardown;
   - an install hook, run before every install, which may replace the
-    acceptance filter for that install.
+    acceptance filter for that install;
+  - the core on which the driver may be installed (T22), or none (*added
+    2026-12-29, user, Q165*).
 - **T3. Teardown.** It runs the pre-teardown hook, then reads the
   controller's state. While the controller is recovering from bus-off it
   refuses, reports the refusal, and the driver stays installed and is
@@ -259,3 +263,34 @@ Requirements are numbered T1 to T21. The numbers are stable.
   would recover the controller. A teardown and install the project asks for
   (T3, T4) still start it again, as gen-inhibit's re-arm does (its spec 7)
   (added 2026-12-04, user).
+- **T22. The driver is installed on the CAN core** (*added 2026-12-29, user,
+  Q165*). The controller's interrupt runs on the core that installs the
+  driver. A project may name that core when it sets up the port (T2;
+  `shared/boards` B12). Then the port refuses each call that would install
+  the driver, if the calling task is not pinned to that core:
+  - an install or a reinstall;
+  - a mode change (T4) and a change of settings (timing, mode, filter),
+    while the driver is up;
+  - a kept-driver switch (T14), because its fallback installs.
+
+  A task with no affinity is refused too, because it can move to the other
+  core during the call.
+
+  How a refusal works:
+  - The check comes first, before the pre-teardown hook and the teardown. So
+    the driver, the controller and the recorded mode stay as they were.
+  - The call returns an error of its own. The port writes none of its
+    records (the last step, the last switch report), because the port's
+    owner may be using them.
+  - It never aborts, even if the project chose abort for a failed install
+    (T2).
+
+  Not checked:
+  - the setup of the port;
+  - a change of mode or settings while the driver is down, which is only
+    recorded;
+  - a call that changes nothing (T4);
+  - a teardown on its own (T3). ESP-IDF frees the interrupt on its own core
+    whichever core asks (v5.4.2, `esp_intr_free()`).
+
+  With no core named, and in an image with one core, there is no check.

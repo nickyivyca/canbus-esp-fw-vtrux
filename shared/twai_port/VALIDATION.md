@@ -507,3 +507,24 @@ verification"; charge-interposer reviewer, 2026-10-31).
   board restarts" by requesting no switch or reinstall while its vehicle
   port is bus-off (its spec 2, B-7c).
 - **Status:** validated.
+
+### T22. The driver is installed on the CAN core
+- **Basis:** user, Q165, 2026-12-29, in the gen-inhibit reviewer's session,
+  for `shared/boards` B12.
+- **Reading** (ESP-IDF v5.4.2, `esp_hw_support/intr_alloc.c`):
+  `esp_intr_alloc()` gives the interrupt to the core that calls it, and
+  `esp_intr_free()` runs on the interrupt's own core, through an IPC call if
+  needed.
+- **Pinned, not "running on"** (charge-interposer reviewer, 2026-12-29): a
+  task with no affinity could pass a check of the running core, and move
+  before the interrupt is allocated.
+- **The check before the teardown** (the same): T4 and T14's fallback tear
+  down first, so a refusal at the install would leave the port down.
+- **No abort and no record** (the same): a refused caller runs beside the
+  port's owner.
+- **The setup and a change while the driver is down are not checked** (the
+  same): `slcan_can1` sets the port up from `app_main` on core 0 and installs
+  from its task on core 1.
+- **Both projects' own installs** are on their CAN task. The X2's bridge
+  passes the check by reading (charge-interposer reviewer, 2026-12-29).
+- **Status:** validated.
