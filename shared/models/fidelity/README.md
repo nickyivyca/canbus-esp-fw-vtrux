@@ -109,6 +109,13 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `521ae38a`, 2026-12-29, on madhouse-debian:** `engine/` has the input `extra_fuel` and a
+floor for each state. `fuel_state.py` is new, and so is E10. E5, E6, E8 and G5 drive the engine with
+the share of the fuel and the state. Every check of `run_checks.py` ran, 32 of 32, and each exits 0. The
+results of `engine_check.py` and of G3, G5 and G6 are in `../engine/engine.md`. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_521ae38a/`.
+Later commits of the branch changed only `.md` files.
+
 **Commit `f77615f8`, 2026-12-29, on madhouse-debian:** the engine's input `half_cylinders` is now
 `four_cylinders`, and E9's two marks are named as proposed values. Every check of
 `run_checks.py` ran, 32 of 32, and each exits 0. Every figure of `engine_check.py` and
