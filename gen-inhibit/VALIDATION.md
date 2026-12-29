@@ -66,6 +66,9 @@ missing.
   a scheduled disarm.
 - Goal 4 is the reason the firmware work started with rollback rather than
   with the inhibitor.
+- **One name for the controller, VCM:** added 2026-12-28 (user, Q139). Two
+  places in the spec that said VCU (6.3 and 7.1) say VCM. No requirement
+  changes.
 - **Status:** validated.
 
 ## 2. Target, and why recovery dominates the design
@@ -1063,7 +1066,7 @@ would have latched trip 5. At 1.0 s the worst case is ~0.57 s.
 ### Loss of the CAN link
 - **Basis:** changed 2026-09-19. Framed as link loss because that is the
   realistic cause -- a pulled connector or a dropped transceiver takes
-  every signal at once, and losing the VCU's and the BCM's data together
+  every signal at once, and losing the VCM's and the BCM's data together
   has no other plausible explanation.
 
 **It latches deliberately.** The tempting alternative is to stand down and

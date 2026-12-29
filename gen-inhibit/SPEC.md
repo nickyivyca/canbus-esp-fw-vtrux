@@ -59,6 +59,9 @@ GENE inverter on `0x051`. There is **no conventional starter motor** -- the
 generator inverter is the only cranking path -- so overriding that command with
 zero torque prevents the engine from starting at all.
 
+**One name for the truck's controller:** VCM. VCU and HCU, in older text, are
+the same unit as the VCM.
+
 The firmware must:
 
 1. **Hold the inhibit whenever it is armed.** Every genuine VCM `0x051` gets an
@@ -823,7 +826,7 @@ reading at or above the threshold restarts the count. A raw 0 never counts.
 operating state. This one does not latch.** It is a suppression, not a release,
 and it is deliberately the odd one out in this section.
 
-`0x10` is the VCM commanding the generator subsystem into shutdown. The VCU is
+`0x10` is the VCM commanding the generator subsystem into shutdown. The VCM is
 already asserting a shutdown of its own, so there is nothing to add and no
 reason to hold the bus against it. It is a *parked* state, not a statement
 that the engine is wanted, so latching would be wrong, and suppressing is
@@ -1332,7 +1335,7 @@ therefore no gate re-entry at all; re-entry happens only where a latch was
 actually set.
 
 That is what makes the user's case work -- key off, the generator inverter
-sleeps, the key comes back before the VCU has fully fallen asleep and cut the
+sleeps, the key comes back before the VCM has fully fallen asleep and cut the
 12 V, and the device must neither latch out nor stop inhibiting.
 
 The arm gate also requires the main contactors closed and a post-close SoC
