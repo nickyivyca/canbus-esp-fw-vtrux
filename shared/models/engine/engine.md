@@ -83,7 +83,12 @@ target also changes while the engine runs. What sets it is not known.
 - **383 logs of the CAN archive,** `pins.json`: every truck log with the engine
   running and both the powertrain and the OBD bus. That is 20.9 h in 64 sessions.
 - **Two halves.** Each log has a half in its pin. The sessions take turns in order
-  of time: the model is fitted on `fit` and judged on `check`.
+  of time: the model's figures are fitted on `fit` and judged on `check`.
+- **The check half is not untouched.** Its scores were read while the model was
+  made, and they led to changes of the model's shape: up to which reading the ECM
+  idles, and from which reading the map holds. The lag of the fuel and the range of
+  `ecm_shift_nm` were chosen with both halves in view. So the check half's results
+  can be a little too good. New drives would settle it.
 - **The backdriven data is nearly all one drive,** the smog pass of 2026-06-17. Its
   segments take turns, so the two halves have the same engine, the same day and
   the same script. **E4 to E7 are not an independent check.** The drag with the
@@ -109,9 +114,9 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 
 ## Checks against real data
 
-`../fidelity/engine_check.py`, at commit `COMMIT`, 2026-12-28: every check passes, and
+`../fidelity/engine_check.py`, at commit `8767e408`, 2026-12-28: every check passes, and
 its can-fail caught 12 of 12. The run file is `engine.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_COMMIT/`.
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_8767e408/`.
 
 The limits are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136). They
 are in reverse-it's `projects/vtrux/notes/engine-monitor-scoping.md`, step 3.
@@ -134,7 +139,10 @@ Torques are means over 0.2 s. "Fit half" is the half the model was fitted on.
   is within 100 rpm of the truck's in 76 % of the windows, because the truck's
   target changes during a stretch and the model's does not.
 - **E6 is just at its limit:** both halves together have 99.01 %. The range needs
-  `ecm_shift_nm` from +20 to -15 Nm. Without it, the two ends hold 49 %.
+  `ecm_shift_nm` from +20 to -15 Nm. Without it, the two ends hold 49 %. Those two
+  figures were chosen by hand, with both halves in view, so this pass says little by
+  itself. The middle 99 % of the fit half alone needs +28 to -13 Nm, and that range
+  holds 100 % of the other half (`range_switch.txt`, beside the fits).
 - **E7, the switch between E6's two ends:**
 
   | Largest change of torque in 0.1 / 0.2 / 0.3 s | Truck, median | Truck, 90 % | Model |
