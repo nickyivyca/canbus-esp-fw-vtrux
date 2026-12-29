@@ -206,6 +206,10 @@ gen-inhibit's spec is
   restart the board (read, not run).
 - **Images with no network** are exempt, or every test image would have to
   name the options at its next pin.
+- **What tells them apart** (user, 2026-12-29, Q168, on the gen-inhibit
+  tester's question): the finished image, not a setting.
+  `CONFIG_ESP_WIFI_ENABLED` is on in images that never start the network,
+  such as `slcan_spi` and the Pro jammer.
 - **Status:** validated.
 
 ## 2. `wican_v3`

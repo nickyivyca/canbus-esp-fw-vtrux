@@ -704,6 +704,10 @@ same folder.
   (`shared/boards/VALIDATION.md` B3). Checked in the options check, as R26
   to R28 are, so a committed `sdkconfig` cannot drift from its board, and a
   project cannot leave a required setting to a default.
+- **The core options' values** (user, 2026-12-29, Q168, in the gen-inhibit
+  reviewer's session, on the gen-inhibit tester's question): elsewhere the
+  project's spec sets a required setting's value. B12 sets these itself, so
+  without this a profile could name a wrong value and pass.
 - **Status:** validated.
 
 ### R30. Pins stay in the board
