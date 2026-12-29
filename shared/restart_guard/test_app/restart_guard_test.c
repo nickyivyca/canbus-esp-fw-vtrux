@@ -52,9 +52,18 @@
 #include "restart_guard.h"
 #include "restart_guard_test.h"
 
-_Static_assert(CAN_STDBY_GPIO_NUM < 32,
-               "the snapshots read CAN_STDBY from GPIO_OUT_REG and "
-               "GPIO_ENABLE_REG, which cover GPIO0-31 only");
+/* CAN_STDBY's bit in the output and the enable registers. The first pair covers
+ * GPIO0-31 (the WiCAN OBD's GPIO6), the second, on a chip that has one,
+ * GPIO32 and up (the WiCAN Pro's GPIO38). */
+#if CAN_STDBY_GPIO_NUM < 32
+#define STDBY_OUT_REG   GPIO_OUT_REG
+#define STDBY_OE_REG    GPIO_ENABLE_REG
+#define STDBY_BIT       CAN_STDBY_GPIO_NUM
+#else
+#define STDBY_OUT_REG   GPIO_OUT1_REG
+#define STDBY_OE_REG    GPIO_ENABLE1_REG
+#define STDBY_BIT       (CAN_STDBY_GPIO_NUM - 32)
+#endif
 
 static const char *TAG = "gi_restart_test";
 
@@ -81,8 +90,8 @@ static void take_snap(snap_t *s, int64_t t_us)
 {
     s->taken     = true;
     s->t_us      = t_us;
-    s->stdby_out = (REG_READ(GPIO_OUT_REG) >> CAN_STDBY_GPIO_NUM) & 1u;
-    s->stdby_oe  = (REG_READ(GPIO_ENABLE_REG) >> CAN_STDBY_GPIO_NUM) & 1u;
+    s->stdby_out = (REG_READ(STDBY_OUT_REG) >> STDBY_BIT) & 1u;
+    s->stdby_oe  = (REG_READ(STDBY_OE_REG) >> STDBY_BIT) & 1u;
     s->twai_clk  = (REG_READ(SYSTEM_PERIP_CLK_EN0_REG) & SYSTEM_TWAI_CLK_EN) ? 1u : 0u;
     s->twai_rst  = (REG_READ(SYSTEM_PERIP_RST_EN0_REG) & SYSTEM_TWAI_RST) ? 1u : 0u;
     s->in_reset  = 0;
@@ -252,10 +261,15 @@ static void crash_task(void *arg)
     }
     /*
      * An illegal instruction: `unimp` is a write to a read-only CSR, which the
-     * C3 traps. If it ever returned there would be no restart, which the rig
-     * sees as a cycle with no boot -- a failure that cannot read as a pass.
+     * C3 traps; `ill` is the S3's own. If it ever returned there would be no
+     * restart, which the bench run sees as a cycle with no boot -- a failure
+     * that cannot read as a pass.
      */
+#if __XTENSA__
+    __asm__ volatile ("ill");
+#else
     __asm__ volatile ("unimp");
+#endif
     ESP_LOGE(TAG, "the illegal instruction did not trap");
     vTaskDelete(NULL);
 }
