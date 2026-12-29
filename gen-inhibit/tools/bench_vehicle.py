@@ -44,6 +44,10 @@ three outcomes we care about telling apart:
         file sends nothing. The models go on, so the truck is as it was when
         the bus comes back.
 
+  --command-until SEC
+        0x051 is not sent from SEC after launch on, and all else is. Left out
+        in the same way as 0x617: the modelled inverter still gets the VCM's.
+
 Run this in one terminal and vehicle_runner.py in another:
 
     python3.13 .../bench_vehicle.py --receiver counter
@@ -170,6 +174,9 @@ def main():
                     metavar=("SEC", "LEN"),
                     help="nothing at all is sent for LEN s from SEC after "
                          "launch (default: none)")
+    ap.add_argument("--command-until", type=float, default=None,
+                    help="s after launch from which 0x051 is not sent "
+                         "(default: always sent)")
     ap.add_argument("--duration", type=float, default=90.0)
     ap.add_argument("--channel", default=SEGMENT)
     ap.add_argument("--port", type=int, default=PORT)
@@ -193,7 +200,8 @@ def main():
     vcm.set_input("load_throttle_pct", LOAD_PCT)
     vcm.set_input("load_ref_rpm", LOAD_RPM)
     print("bench vehicle on %s:%d  receiver=%s latch_on_dup=%s start_at=%s "
-          "stop_at=%s fault_at=%s fault_until=%s status_until=%s status_gap=%s silent=%s"
+          "stop_at=%s fault_at=%s fault_until=%s status_until=%s status_gap=%s silent=%s "
+          "command_until=%s"
           % (a.channel, a.port, a.receiver,
              a.latch_on_dup, "never" if a.no_start else a.start_at,
              "never" if a.stop_at is None else a.stop_at,
@@ -201,7 +209,8 @@ def main():
              "never" if a.fault_until is None else a.fault_until,
              "always" if a.status_until is None else a.status_until,
              "none" if a.status_gap is None else "%g+%g" % tuple(a.status_gap),
-             "never" if a.silent is None else "%g+%g" % tuple(a.silent)))
+             "never" if a.silent is None else "%g+%g" % tuple(a.silent),
+             "always" if a.command_until is None else a.command_until))
 
     # This transport loops our own frames back to us, so every frame we send
     # would otherwise reach the modelled inverter twice -- which looks exactly
@@ -214,8 +223,13 @@ def main():
     last_status = None                                     # when 0x617 was last sent
 
     def send(msg):
+        """True if it was sent."""
+        if msg.arbitration_id == CMD and a.command_until is not None and t >= a.command_until:
+            return False
         if a.silent is None or not 0 <= t - a.silent[0] < a.silent[1]:
             b.send(msg)
+            return True
+        return False
 
     try:
         while True:
@@ -242,8 +256,7 @@ def main():
                             continue
                         gap = None
                     last_status = t
-                send(to_msg(f))
-                if f.arb_id == CMD:
+                if send(to_msg(f)) and f.arb_id == CMD:
                     mine[f.data] = t                       # the Gene has it already
             if len(mine) > 64:
                 mine = {k: v for k, v in mine.items() if t - v < MINE_KEEP_S}

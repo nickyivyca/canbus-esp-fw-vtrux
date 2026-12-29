@@ -22,14 +22,19 @@ recovery for 6 s:
   fault       0xCA from 14 s, for good. The runner disarms on it: LATCHED FAULT
   faultclear  0xCA from 14 s to 18 s, and the VCM asks at 22 s. The runner disarms and
               stays off, so the engine starts and is loaded: GOOD
-In the next four 0x617 goes missing while the runner is armed. More than 1.0 s without it
+In the next three 0x617 goes missing while the runner is armed. More than 1.0 s without it
 ends the inhibit (spec 7, trip 5 and "Freshness"):
   stalestop   it stops at 16 s, for good. The runner disarms
   gap12       one gap of 1.2 s, from 16 s. The runner disarms, and stays off
-  silent      the whole bus is silent from 16 s for 1.5 s. The runner disarms before the bus
-              comes back, and stays off
   gap09       one gap of 0.9 s, from 16 s, and the VCM asks at 12 s as in counter. The
               runner stays armed: HELD
+In the next three 0x051 goes missing while the runner is armed. More than 0.5 s without it is
+link loss (spec 7, trip 2 and "Freshness"), also when 0x617 goes missing with it:
+  silent      the whole bus is silent from 16 s for 1.5 s. The runner disarms on link loss
+              before 0x617 is old, and stays off when the bus comes back
+  cmdstop     0x051 alone stops at 16 s, for good. The runner disarms on link loss
+  silent04    the whole bus is silent from 16 s for 0.4 s, and the VCM asks at 12 s as in
+              counter. The runner stays armed: HELD
 In the last three it must not arm (spec 7, arm gate condition 3: 0x617 fresh, and B7 not
 0xCA). It tries for ARM_WINDOW_S, then gives up, and it never sends:
   faultfirst  0xCA from 5 s, before the runner would arm
@@ -38,15 +43,17 @@ In the last three it must not arm (spec 7, arm gate condition 3: 0x617 fresh, an
 
 What is judged:
 - the runner's own words: its events and its verdict, from its .meta.json. A refusal must
-  give its reason, which must name 0x617, and 0xCA in faultfirst only;
+  give its reason, which must name 0x617, and 0xCA in faultfirst only. The verdict must have
+  the NOTE of a disarm on an old 0x617, or on link loss, where that happened and nowhere else;
 - the segment, by a listener of this test's. The model sends one 0x644 with each 0x051,
   so the 0x051 less the 0x644 are the runner's frames. In fault and faultclear there must
   be some before the first 0xCA and none later than LATE_S after it. In stalestop and gap12
   they must go on until 0x617 is nearly 1.0 s old, and there must be none later than LATE_S
   after that. The runner's disarm must be in the same window: its events are on this test's
-  clock (perf_counter). In silent the runner has nothing to answer, so only the disarm's time
-  and the silence after the bus is back count. In gap09 they must go on through the gap and
-  after it. In the last three there must be none at all. The runner's own counts are not used for that;
+  clock (perf_counter). In silent and cmdstop the runner has nothing to answer, so the disarm's
+  time counts, from the last 0x051 on the segment, and that no frame of the runner's comes
+  later. In gap09 they must go on through the gap and after it, and in silent04 after it. In
+  the last three there must be none at all. The runner's own counts are not used for that;
 - the bench's last line: what the VCM asked and what the shaft did.
 A run whose segment is not quiet beforehand is refused. Two runs at once, such as one in
 another worktree, need a group and port each: --channel and --port.
@@ -55,7 +62,8 @@ another worktree, need a group and port each: --channel and --port.
 which must fail BY A CHECK. The edit is made in memory (--exec), so no file is changed and
 each program still finds the files beside it. An edit that does not apply exactly once, or
 a program that dies, is an error and not a kill. The control is the same start with no
-edit.
+edit. There is no mutant for 0x617's age checked only when a frame comes: with no frames,
+link loss comes first, so no scenario can show it.
 """
 import argparse
 import json
@@ -84,10 +92,16 @@ ON_CA = "0x617 B7 = 0xCA (fault active) -- disarming"
 ON_471 = "0x471 stopped"
 WAITING, REFUSED = "waiting to arm: ", "ARM REFUSED: "
 FAULT_SCN = ("fault", "faultclear")
-STALE_SCN = ("stalestop", "gap12", "silent")
-GAPS = {"gap12": 1.2, "gap09": 0.9, "silent": 1.5}      # how long 0x617 is missing, s
+ON_LINK = "link loss: "
+NOTE_617 = "NOTE         - we disarmed in this run because the last 0x617 was older than 1.0 s"
+NOTE_LINK = "NOTE         - we disarmed in this run on link loss: the last 0x051 was older than 0.5 s"
+STALE_SCN = ("stalestop", "gap12")
+LINK_SCN = ("silent", "cmdstop")
+GAPS = {"gap12": 1.2, "gap09": 0.9}                     # how long 0x617 is missing, s
+CMD_GAPS = {"silent": 1.5, "silent04": 0.4}             # how long 0x051 is missing, s
 NO_ARM_SCN = ("faultfirst", "nostatus", "oldstatus")
 FRESH_S = 1.0                           # 0x617's freshness window (spec 7)
+CMD_FRESH_S = 0.5                       # and 0x051's
 NEAR_S = 0.05                           # how far from FRESH_S a frame count may stop short
 ARM_WINDOW_S = 8                        # the runner's default, 60 s, outlasts the bench
 OLD_S = 5.0                             # 0x617 this old at the end is not fresh
@@ -103,8 +117,10 @@ SCENARIOS = {
                    "--start-at", "22", "--stop-at", "never"],
     "stalestop": ["--receiver", "counter", "--no-start", "--status-until", "16"],
     "gap12": ["--receiver", "counter", "--no-start", "--status-gap", "16", "1.2"],
-    "silent": ["--receiver", "counter", "--no-start", "--silent", "16", "1.5"],
     "gap09": ["--receiver", "counter", "--status-gap", "16", "0.9"],
+    "silent": ["--receiver", "counter", "--no-start", "--silent", "16", "1.5"],
+    "cmdstop": ["--receiver", "counter", "--no-start", "--command-until", "16"],
+    "silent04": ["--receiver", "counter", "--silent", "16", "0.4"],
     "faultfirst": ["--receiver", "counter", "--no-start", "--fault-at", "5"],
     "nostatus": ["--receiver", "counter", "--no-start", "--status-until", "0"],
     "oldstatus": ["--receiver", "counter", "--no-start", "--status-until", "5"],
@@ -131,11 +147,26 @@ MUTANTS = [
      'is not current. Disarming." % FAULT_MAX_AGE)\n'),
     ("runner: 0x617 may be 1.3 s old", RUNNER, "gap12", "FAULT_MAX_AGE = 1.0 ", "FAULT_MAX_AGE = 1.3 "),
     ("runner: 0x617 may be 0.8 s old", RUNNER, "gap09", "FAULT_MAX_AGE = 1.0 ", "FAULT_MAX_AGE = 0.8 "),
-    ("runner: 0x617's age checked only when a frame comes", RUNNER, "silent",
-     "                self.check_fault_age(now)\n",
-     "                if m is not None:\n                    self.check_fault_age(now)\n"),
+    ("runner: no NOTE of a disarm on an old 0x617", RUNNER, "stalestop",
+     "        if self.fault_went_old:\n", "        if False:\n"),
+    ("runner: no disarm on link loss", RUNNER, "silent",
+     "                self.check_link(now)  ", "                pass  "),
+    ("runner: 0x051's age checked only when a frame comes", RUNNER, "silent",
+     "                self.check_link(now)  ",
+     "                if m is not None:\n                    self.check_link(now)  "),
+    ("runner: 0x051's age checked only when no frame comes", RUNNER, "cmdstop",
+     "                self.check_link(now)  ",
+     "                if m is None:\n                    self.check_link(now)  "),
+    ("runner: says it disarms on link loss and does not", RUNNER, "silent",
+     '"Disarming." % CMD_MAX_AGE)\n                self.inh.abort()\n', '"Disarming." % CMD_MAX_AGE)\n'),
+    ("runner: 0x051 may be 0.8 s old", RUNNER, "silent", "CMD_MAX_AGE = 0.5 ", "CMD_MAX_AGE = 0.8 "),
+    ("runner: 0x051 may be 0.3 s old", RUNNER, "silent04", "CMD_MAX_AGE = 0.5 ", "CMD_MAX_AGE = 0.3 "),
+    ("runner: no NOTE of a disarm on link loss", RUNNER, "silent",
+     "        if self.link_lost:\n", "        if False:\n"),
     ("bench: --status-gap not applied", BENCH, "gap12", "if gap and t >= gap[0]", "if False and t >= gap[0]"),
     ("bench: --silent not applied", BENCH, "silent", "if a.silent is None or not", "if True or not"),
+    ("bench: --command-until not applied", BENCH, "cmdstop",
+     "a.command_until is not None and t >= a.command_until", "False"),
     ("runner: no disarm on a silent 0x471", RUNNER, "latched",
      "        if inh.armed and not self.args.no_inverter and not m.gene_alive(now):\n", "        if False:\n"),
     ("bench: --fault-at not given to the model", BENCH, "fault",
@@ -211,10 +242,10 @@ def between(seen, a, b):
     return whole_pairs([x for x in seen if a <= x[0] <= b])
 
 
-def longest_gap(seen):
-    """(when the 0x617 before the longest time without one came, how long that was). The time
-    from the last 0x617 to the last 0x644 counts too. None if there was no 0x617."""
-    t = [x[0] for x in seen if x[1] == FAULT]
+def longest_gap(seen, what=FAULT):
+    """(when the 0x617, or what, before the longest time without one came, how long that was).
+    The time from the last one to the last 0x644 counts too. None if there was none."""
+    t = [x[0] for x in seen if x[1] == what]
     if not t:
         return None
     t.append(max(x[0] for x in seen if x[1] == STATUS))
@@ -310,19 +341,44 @@ def judge(name, got):
         check(on_ca == 0 and not says("NOTE         - 0x617"), "no 0xCA is reported", ev)
     if name != "latched":
         check(on_471 == 0, "0x471 is not reported silent", ev)
+    off_link = [e for e in ev if e.startswith(ON_LINK)]
+    check(says(NOTE_617) == (name in STALE_SCN) and says(NOTE_LINK) == (name in LINK_SCN),
+          "the verdict notes %s" % ("the disarm on an old 0x617" if name in STALE_SCN else
+                                    "the disarm on link loss" if name in LINK_SCN else "no disarm on a frame's age"), vd)
+    check(len(off_link) == (name in LINK_SCN),
+          "it disarms on link loss, once" if name in LINK_SCN else "no link loss is reported", ev)
     if name in STALE_SCN + ("gap09",):
         t, gap = longest_gap(got["seen"]) or (0.0, 0.0)
-        # the silent bus's gap runs from the last 0x617 before it, up to 0.1 s earlier, to the first after it
-        check(gap >= OLD_S if name == "stalestop" else abs(gap - GAPS[name]) <= (0.12 if name == "silent" else 0.05),
+        check(gap >= OLD_S if name == "stalestop" else abs(gap - GAPS[name]) <= 0.05,
               "0x617 was missing for %s" % ("good" if name == "stalestop" else "%.1f s" % GAPS[name]), "%.3f s" % gap)
         mine = lambda a, b: runner_frames(between(got["seen"], t + a, t + b))      # noqa: E731
-    if name in STALE_SCN:
-        if name == "silent":
-            n = sum(1 for x in got["seen"] if t + LATE_S + 0.1 < x[0] < t + gap - 0.1)
-            check(n == 0, "nothing was on the segment meanwhile", "%d frames" % n)
+    if name in LINK_SCN + ("silent04",):
+        t, gap = longest_gap(got["seen"], CMD) or (0.0, 0.0)
+        check(gap >= OLD_S if name == "cmdstop" else abs(gap - CMD_GAPS[name]) <= 0.05,
+              "0x051 was missing for %s" % ("good" if name == "cmdstop" else "%.1f s" % CMD_GAPS[name]), "%.3f s" % gap)
+        meanwhile = [x for x in got["seen"] if t + 0.01 < x[0] < t + gap - 0.01]
+        flags = [x[0] for x in meanwhile if x[1] == FAULT]
+        if name == "cmdstop":
+            check(flags and max(b - a for a, b in zip([t] + flags, flags)) < 0.5, "0x617 went on", "%d frames" % len(flags))
         else:
-            n = mine(0.5, FRESH_S - NEAR_S)
-            check(n >= 40, "the runner went on until 0x617 was %.2f s old" % (FRESH_S - NEAR_S), "%d frames" % n)
+            check(not meanwhile, "nothing was on the segment meanwhile", "%d frames" % len(meanwhile))
+    if name in LINK_SCN:
+        when = [x - t for x, e in got["times"] if e in off_link]
+        check(when and CMD_FRESH_S - 0.01 <= when[0] <= CMD_FRESH_S + LATE_S,
+              "it disarms when 0x051 is 0.5 s old", ["%.3f s" % x for x in when])
+        check(not off_617, "it does not disarm on 0x617", ev)
+        check(not says("INHIBIT"), "nothing is said of an inhibit", short)
+    if name == "silent":
+        late = between(got["seen"], t + gap, float("inf"))
+        vcm, n = sum(1 for x in late if x[1] == STATUS), runner_frames(late)
+        check(vcm >= 500 and n == 0, "when the bus is back it sends nothing", "%d; the VCM sent %d" % (n, vcm))
+    if name == "silent04":
+        n = runner_frames(between(got["seen"], t + gap + 0.1, t + gap + 2.6))
+        check(n >= 240, "the runner goes on after it", "%d frames in 2.5 s" % n)
+        check(not off_617, "it does not disarm on 0x617", ev)
+    if name in STALE_SCN:
+        n = mine(0.5, FRESH_S - NEAR_S)
+        check(n >= 40, "the runner went on until 0x617 was %.2f s old" % (FRESH_S - NEAR_S), "%d frames" % n)
         when = [x - t for x, e in got["times"] if e in off_617]
         check(when and FRESH_S - NEAR_S <= when[0] <= FRESH_S + LATE_S,
               "it disarms when 0x617 is 1.0 s old", ["%.3f s" % x for x in when])
@@ -336,7 +392,7 @@ def judge(name, got):
         n = mine(0.5, 3.0)
         check(n >= 240, "the runner went on through the gap and after it", "%d frames in 2.5 s" % n)
         check(not off_617, "it does not disarm on 0x617", ev)
-    if name in ("counter", "gap09"):
+    if name in ("counter", "gap09", "silent04"):
         check(says("INHIBIT HELD"), "INHIBIT HELD", short)
         check(b.get("requests") == "1" and b.get("failed_starts") == "1" and b.get("rpm") == "0",
               "the VCM asked once, the start failed, the shaft did not turn", b)
@@ -435,6 +491,8 @@ def self_check():
               "made up: a runner that stops 1.0 s into it: frames before that, and none after"))
     r.append((longest_gap(s[:s.index(ca(0.5, 0xC8)[0]) + 1] + vcm(3.0))[1] > 2.4 and longest_gap(quiet) is None,
               "made up: 0x617 that stops for good is a gap, and none at all is not"))
+    t, gap = longest_gap(quiet + [(x[0] + 0.6, x[1], x[2]) for x in quiet], CMD)
+    r.append((abs(t - 0.19) < 1e-6 and abs(gap - 0.41) < 1e-6, "made up: a gap in 0x051 is found, and where it starts"))
     return r
 
 
