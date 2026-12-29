@@ -9,7 +9,8 @@ planted in the fake device's answers, so the whole path is tested: the request, 
 the exit code and the record. The refusals exit 2, with nothing erased and no supply call.
 
 --mutants runs the test on copies of the probe with one check changed. Each must make a check fail (a
-crash is not a kill), and the unmutated copy runs first as the control.
+crash of this test is not a kill), and the unmutated copy runs first as the control. If the probe itself
+crashes in a case, that is the case's result: it gives no exit code, so the case's check fails.
 
     python3.13 -B gen-inhibit/tools/bench/test_gi_bench_probe.py [--mutants]
 """
@@ -180,6 +181,8 @@ class Bench:
         try:
             with contextlib.redirect_stdout(said):
                 rc = P.main(argv)
+        except Exception as e:      # noqa: BLE001  the probe crashed: no exit code, so the case's check fails
+            rc = "the probe crashed: %s: %s" % (type(e).__name__, e)
         finally:
             srv.shutdown()
             srv.server_close()
@@ -340,6 +343,7 @@ def case_erase(B):
     def fault(label, row, erased, also=(), **kw):
         return B.fault("erase, " + label, row, changed(Device(), erased=erased, **kw), "erase", "--mode", "0", *QUICK, also=also)
     fault("a 500 with the object", "reply", lambda e: (500, dict(e, state="failed", err=0x107, worker_gap_us=None)))
+    fault("a 500 with an object that says done", "reply", lambda e: (500, e))
     rec, said = fault("a 409", "reply", lambda e: (409, {"error": "firmware update"}), also=("kept",))
     check("erase, a 409: its reason is printed", "firmware update" in said, said)
     fault("a 200 not done", "reply", lambda e: dict(e, state="failed"))
