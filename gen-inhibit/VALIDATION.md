@@ -1013,7 +1013,16 @@ would have latched trip 5. At 1.0 s the worst case is ~0.57 s.
   transmit is taken without a test that the inhibit is live, so one that is
   reported after another trip replaces its reason. The other trips are tested
   only while live. Found by reading the code (implementor and reviewer); not
-  seen in a log. **Status:** validated.
+  seen in a log.
+  - *Corrected 2026-12-29 (user, Q153):* only the core, when a test calls it
+    directly, lets a later failed transmit replace the reason. In the running
+    firmware, a trip gives the pending answer up as a stand-down
+    (`gs_withdraw_inhibits()` in `gi_sched.c`). So the core never hears that
+    this answer failed. Read in the code by the implementor and the reviewer.
+    The tester's sweep agrees: 0 of 122 arrivals (`VERIFICATION.md`, "The
+    first trip's reason, host, on `d4f205fd`"). The requirement does not
+    change.
+  - **Status:** validated.
 - **Trip 7:** review C1. The previous implementation counted "accepted into
   the driver's queue" as success. Amended 2026-09-27 (user), with the
   section 5.2 transmit scheduler. A frame that went out late is a skip:
