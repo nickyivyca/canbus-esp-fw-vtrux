@@ -1,7 +1,7 @@
 """The checks of the engine model, engine/, against the truck's captures.
 
-  E1 inertia   J from windows with the fuel cut off: dw/dt against the
-               generator's torque, the speed and the throttle body
+  E1 inertia   J from windows with the fuel cut off, on all cylinders: dw/dt
+               against the generator's torque and the speed
   E2 torque    fuel on, a steady throttle reading of 7 counts or more
   E3 idle      fuel on, a throttle reading of 0 to 6 counts, no push
   E4 cut off   backdriven with the fuel cut off
@@ -9,14 +9,16 @@
   E6 range     the measured torque between fueled and cut off, with the ECM's own
                variation (SHIFT)
   E7 switch    how fast the torque goes from one of E6's ends to the other
+  E8 runaway   the push that ran away to 4946 rpm, from 1800 rpm on
 
     python3.13 -B shared/models/fidelity/engine_check.py [--can-fail]
     python3.13 -B shared/models/fidelity/engine_check.py --pin NAMES.json
 
-The model itself runs in E2 to E7. The truck's torque on the shaft is
+The model itself runs in E2 to E8. The truck's torque on the shaft is
 J dw/dt less the generator's torque (0x471); the speed is 0x054, the throttle
-reading 0x0C9 B4 and the fuel cut-off a bit of 0x3D1. All torques are means over
-0.2 s.
+reading 0x0C9 B4 and the fuel cut-off a bit of 0x3D1. 0x0C9 B5 says whether the
+engine runs on half of its cylinders, and the model is told. All torques are means
+over 0.2 s.
 
 HOW IT IS DRIVEN. E2 and E4 hold the shaft at the truck's measured speed. E3 lets
 the engine run by itself over each stretch, with the truck's generator torque; the
@@ -24,14 +26,20 @@ idle target is the truck's own, the median speed of the stretch's second half. A
 model engine that has stopped counts as wrong. E3 is a weak check in one way: at a
 steady idle any governor makes what the generator takes, so only the changes tell
 one from another. The speed's error is printed beside it. E5 holds the shaft for
-1 s and lets go.
+1 s and lets go. E8 does so as the push passes 1800 rpm, and the model then runs by
+itself on the logged torque, reading and cut-off bit for the rest of the push. The
+truck's torque falls before the bit is set, so E8 cuts the fuel LEAD_S early.
 
 THE HALVES. engine/pins.json gives each log a half. The model was fitted on "fit"
 and is judged on "check". The sessions take turns in order of time. The smog pass
 of 2026-06-17 is one drive with nearly all the backdriven data: its segments take
-turns, so E4 to E7 are not independent of the fit.
+turns, so E4 to E7 are not independent of the fit. E8 is one push of the fit half,
+and it is all the data there is above 3100 rpm.
 
-LIMITS are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136). E1 is a
+LIMITS are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136). E6 must
+hold in each speed band too (its reviewer, 2026-12-28), and here E2, E4 and E6
+must hold on all cylinders and on half of them, each by itself. E3 does not: at idle
+on half of them the truck's torque swings by itself, faster than a mean can follow. E8's are proposed. E1 is a
 finding: it HOLDS when the model's inertia lies in the measured 95 % range or
 within 2 % of it.
 
@@ -61,9 +69,15 @@ SMOG = "vtrux_20260617_193900"
 IDS = {0x054, 0x471, 0x0C9, 0x3D1}
 JOBS = 12
 J = 0.26                        # for the truck's torque: E1 measures it
-N, Q, APP, BODY, CUT = range(5)
+N, Q, APP, BODY, CUT, HALF = range(6)
 IDLE = 6                        # counts: up to here the ECM idles
-SHIFT = (20.0, -15.0)           # Nm: the ECM's own variation that E6 needs
+SHIFT = (24.0, -3.0)            # Nm: the ECM's own variation, for E6: the furthest
+                                # windows of the fit half, rounded outward
+BANDS = (1300, 1700, 2100, 2500, 2700, 3000, 5000)     # rpm: of E6
+LEAD_S = 0.31                   # the torque falls before the cut-off bit (median
+                                # of 39 times, with the runaway left out)
+RUNAWAY = SMOG + "_T25"
+FROM_RPM, OVER_RPM = 1800, 2600  # E8: pushes that go over this, from there on
 STOPPED = 1e6                   # Nm: the "torque" of an engine that should run
 
 # check: (what, unit, limit, least share within it in %)
@@ -75,6 +89,9 @@ LIMITS = {
     "E5 off": ("speed after 0.5 s, fuel off", "rpm", 100, 90),
     "E6": ("torque inside the range", "", 0, 99),
 }
+UNDER_RPM, ABOVE_RPM = 150, 300                # E8: of the truck's highest speed. A model
+                                               # that brakes too much is the unsafe one
+PASS_RPM, PASS_S = 4000, 0.3                   # and this speed is reached in time
 
 
 # --------------------------------------------------------------------------
@@ -93,7 +110,7 @@ def lin(t, v, at, most=0.05):
 
 
 def grid(recs, channels):
-    """[rows of N, Q, APP, BODY, CUT] of each run of the engine in one log."""
+    """[rows of N, Q, APP, BODY, CUT, HALF] of each run of the engine in one log."""
     d = recs["data"].copy().view("u1").reshape(-1, 8).astype(float)
 
     def of(can_id, bus):
@@ -110,7 +127,8 @@ def grid(recs, channels):
     x = np.column_stack([
         lin(gt, g[:, 0] + 256 * g[:, 1] - 0x7FFF, at),
         lin(qt, (q[:, 0] + 256 * q[:, 1] - 0x8000) * 0.125, at),
-        hold(et, e[:, 4], at), hold(dt, s[:, 1], at), hold(dt, s[:, 2] // 64 % 2, at)])
+        hold(et, e[:, 4], at), hold(dt, s[:, 1], at), hold(dt, s[:, 2] // 64 % 2, at),
+        hold(et, e[:, 5] // 4 % 4 == 2, at)])
     near = np.convolve(np.nan_to_num(x[:, N]) > 50, np.ones(601), "same") > 0
     e = np.flatnonzero(np.diff(np.concatenate([[0], near.astype(int), [0]])))
     return [x[a:b].astype(np.float32) for a, b in zip(e[::2], e[1::2]) if b - a > 700]
@@ -147,6 +165,7 @@ def feed(e, row, held=None):
     e.set_input("gen_torque_nm", float(row[Q]))
     e.set_input("throttle_pct", float(row[APP]) / 2.55)
     e.set_input("fueling", 1.0 - float(row[CUT]))
+    e.set_input("half_cylinders", bool(row[HALF]))
     e.clock.advance(0.01)
     e.step()
     if held is not None:
@@ -185,10 +204,10 @@ def torque_errors(z, smog):
             continue
         d = m[i:i + 20].mean() - truck(z, i, i + 20)
         if w[:, APP].min() > IDLE and np.ptp(w[:, APP]) <= 3 and not w[:, CUT].any():
-            e2.append((d, z[i, APP]))
+            e2.append((d, z[i, HALF], z[i, APP]))
         if (smog and w[:, APP].max() == 0 and w[80:, CUT].all() and z[i:i + 20, Q].min() > 10
                 and z[i, N] > 1200):
-            e4.append(d)
+            e4.append((d, z[i, HALF]))
     return e2, e4
 
 
@@ -207,7 +226,7 @@ def idle_errors(z):
         for i in range(a, b):
             feed(e, z[i])
             m[i - a], n[i - a] = e.torque_nm if e.running else STOPPED, e.rpm
-        out += [(m[i - a:i - a + 20].mean() - truck(z, i, i + 20), z[i, Q], n[i - a] - z[i, N])
+        out += [(m[i - a:i - a + 20].mean() - truck(z, i, i + 20), z[i, HALF], z[i, Q], n[i - a] - z[i, N])
                 for i in range(a + 100, b - 21, 20)]
     return out
 
@@ -231,24 +250,51 @@ def speed_errors(z, rows=50):
 
 
 def inside(z):
-    """E6: whether each measured torque lies in the model's range"""
+    """E6: how far each measured torque lies over the fueled end and over the
+    cut-off end of its mode, half cylinders or not, speed"""
     out = []
     for i in range(20, len(z) - 22, 20):
         w = z[i:i + 20]
         if w[:, APP].any() or w[:, Q].min() <= 10 or w[:, N].min() < 1300:
             continue
         t, n = truck(z, i, i + 20), w[:, N].mean()
-        out.append(EN.cut_torque(n) + SHIFT[1] <= t <= EN.floor_torque(n) + SHIFT[0])
+        h = bool(z[i, HALF])
+        if np.ptp(w[:, HALF]) == 0:
+            out.append((t - EN.floor_torque(n, h), t - EN.cut_torque(n, h), h, n))
+    return out
+
+
+def pushes(z):
+    """E8: (peak of the truck, of the model, s from FROM_RPM to PASS_RPM of the
+    truck, of the model, the model's largest error) of each push that goes over
+    OVER_RPM; nan: it never got there"""
+    q = (z[:, APP] == 0) & (z[:, Q] > 10)
+    edge, out = np.flatnonzero(np.diff(np.concatenate([[0], q.astype(int), [0]]))), []
+    for a, b in zip(edge[::2], edge[1::2]):
+        if b - a < 60 or a < 130 or z[a:b, N].max() < OVER_RPM:
+            continue
+        a += int(np.argmax(z[a:b, N] > FROM_RPM))
+        w = z[a - 100:b].copy()
+        for i in np.flatnonzero(np.diff(w[:, CUT]) > 0) + 1:
+            w[max(0, i - int(LEAD_S * 100)):i, CUT] = 1
+        e, n = new(w[0, N]), np.zeros(b - a)
+        for i in range(len(w)):
+            feed(e, w[i], w[i, N] if i < 100 else None)
+            if i >= 100:
+                n[i - 100] = e.rpm
+        t = z[a:b, N]
+        first = [np.argmax(v > PASS_RPM) / 100 if v.max() > PASS_RPM else np.nan for v in (t, n)]
+        out.append((t.max(), n.max(), *first, (n - t)[np.argmax(np.abs(n - t))]))
     return out
 
 
 def cut_windows(z):
-    """E1: (dw/dt, generator torque, speed, throttle body), 0.2 s, fuel off"""
+    """E1: (dw/dt, generator torque, speed), 0.2 s, fuel off, all cylinders"""
     out, t = [], np.arange(20) - 9.5
     for i in range(12, len(z) - 32, 20):
-        if z[i - 12:i + 32, CUT].min() == 1 and 1250 < z[i:i + 20, N].mean() < 2750:
+        if z[i - 12:i + 32, CUT].min() == 1 and not z[i - 12:i + 32, HALF].any() and 1250 < z[i:i + 20, N].mean() < 2750:
             out.append((EN.RPM * 100 * (z[i:i + 20, N] * t).sum() / (t * t).sum(), z[i - 1:i + 19, Q].mean(),
-                        z[i:i + 20, N].mean() / 1000, z[i:i + 20, BODY].mean() / 100))
+                        z[i:i + 20, N].mean() / 1000))
     return out
 
 
@@ -283,13 +329,13 @@ def model_switch(to, rpm, shift=SHIFT):
     return [(t[d:] - t[:-d]).max() for d in (10, 20, 30)]
 
 
-WHAT = ("E1", "E2", "E3", "E5", "E6", "E7")
+WHAT = ("E1", "E2", "E3", "E5", "E6", "E7", "E8")
 
 
 def measure(data, caps, names, what=WHAT):
     """{check: its figures, per half} of these logs"""
     def one(i):
-        name, r = names[i], {k: [] for k in ("E1", "E2", "E3", "E4", "E5 on", "E5 off", "E6", "E7 on", "E7 off")}
+        name, r = names[i], {k: [] for k in ("E1", "E2", "E3", "E4", "E5 on", "E5 off", "E6", "E7 on", "E7 off", "E8", "E8 T25")}
         smog = name.startswith(SMOG)
         for y in data[name]:
             for z in whole(y):
@@ -308,6 +354,8 @@ def measure(data, caps, names, what=WHAT):
                     r["E5 off"] += v[1]
                 if "E6" in what:
                     r["E6"] += inside(z)
+                if "E8" in what:
+                    r["E8 T25" if name == RUNAWAY else "E8"] += pushes(z)
                 if "E7" in what:
                     v = switches(z)
                     r["E7 on"] += v[0]          # the fuel comes on again
@@ -330,14 +378,23 @@ def share(check, v):
     if len(v) < 10:
         return float("nan"), False
     e = v if v.ndim == 1 else v[:, 0]
-    s = 100 * float(np.mean(e > 0 if check == "E6" else np.abs(e) <= limit))
+    s = 100 * float(np.mean(np.abs(e) <= limit))
     return s, s >= least
+
+
+def by_mode(v):
+    return [v[v[:, 1] == h] for h in (0, 1)]
+
+
+def each_mode(check, v):
+    """Within the limit over all, and on all cylinders and on half by itself"""
+    return share(check, v)[1] and all(share(check, w)[1] for w in by_mode(v))
 
 
 def inertia(v):
     """(J, its 95 % range from blocks of time)"""
     def fit(w):
-        X = np.column_stack([w[:, 1], np.ones(len(w)), w[:, 2], w[:, 2] ** 2, w[:, 3]])
+        X = np.column_stack([w[:, 1], np.ones(len(w)), w[:, 2], w[:, 2] ** 2])
         return 1 / np.linalg.lstsq(X, w[:, 0], rcond=None)[0][0]
     rng, blocks = np.random.default_rng(1), np.array_split(v, 40)
     bs = [fit(np.concatenate([blocks[k] for k in rng.integers(0, 40, 40)])) for _ in range(300)]
@@ -360,20 +417,45 @@ def switch_holds(m):
 
 
 def both(m, k):
-    return np.concatenate([m["fit"][k], m["check"][k]])
+    return np.concatenate([v for v in (m["fit"][k], m["check"][k]) if len(v)])
+
+
+def in_range(v):
+    """The share of these windows inside the model's range, in %"""
+    return 100 * float(((v[:, 0] <= SHIFT[0]) & (v[:, 1] >= SHIFT[1])).mean()) if len(v) else float("nan")
+
+
+def range_holds(v):
+    """In every band and mode that has windows, and so over all"""
+    return len(v) > 0 and all(in_range(w) >= LIMITS["E6"][3] for _h, _a, _b, w in in_bands(v))
+
+
+def in_bands(v):
+    """[(half cylinders or not, from, to rpm, its windows)]"""
+    w = [(h, a, b, v[(v[:, 2] == h) & (v[:, 3] >= a) & (v[:, 3] < b)]) for h in (0, 1) for a, b in zip(BANDS, BANDS[1:])]
+    return [x for x in w if len(x[3])]
+
+
+def runaway_holds(v):
+    """The highest speed at most UNDER_RPM under and ABOVE_RPM over the truck's,
+    and PASS_RPM reached within PASS_S of it"""
+    return len(v) == 1 and bool(-UNDER_RPM <= v[0, 1] - v[0, 0] <= ABOVE_RPM and abs(v[0, 3] - v[0, 2]) <= PASS_S)
 
 
 def verdicts(m, what=WHAT):
     """{check: does it pass}, on the half that the model was not fitted on. E1,
-    E6 and E7 take both halves: the smog pass is one drive."""
-    out = {k: share(k, m["check"][k])[1] for k in ("E2", "E3", "E4", "E5 on", "E5 off")
+    E6 and E7 take both halves: the smog pass is one drive. E8 is one push."""
+    out = {k: (each_mode if k in ("E2", "E4") else share)(k, m["check"][k]) for k in ("E2", "E3", "E4", "E5 on", "E5 off")
            if k.split()[0] in what or k == "E4" and "E2" in what}
+    out = {k: v if isinstance(v, bool) else v[1] for k, v in out.items()}
     if "E1" in what:
         out["E1"] = inertia_holds(both(m, "E1"))
     if "E6" in what:
-        out["E6"] = share("E6", both(m, "E6"))[1]
+        out["E6"] = range_holds(both(m, "E6"))
     if "E7" in what:
         out["E7"] = switch_holds({k: both(m, k) for k in ("E7 on", "E7 off")})
+    if "E8" in what:
+        out["E8"] = runaway_holds(m["fit"]["E8 T25"])
     return out
 
 
@@ -395,25 +477,35 @@ def report(m):
         print("\n%s %s: %d %% within %g %s: %s" % (k, what, least, limit, unit, ok(k)))
         line("the check half", m["check"][k], k)
         line("the half it was fitted on", m["fit"][k], k)
+        if k in ("E2", "E3", "E4"):
+            for w, name in zip(by_mode(m["check"][k]), ("all cylinders", "half of them")):
+                line("  check half, on " + name, w, k)
         if k == "E2":
             for lo, hi in ((7, 26), (26, 77), (77, 128), (128, 256)):
                 w = m["check"][k]
-                line("  check half, reading %d to %d" % (lo, hi - 1), w[(w[:, 1] >= lo) & (w[:, 1] < hi)], k)
+                line("  check half, reading %d to %d" % (lo, hi - 1), w[(w[:, 2] >= lo) & (w[:, 2] < hi)], k)
         if k == "E3":
             w = m["check"][k]
-            line("  check half, generator over -20 Nm", w[w[:, 1] > -20], k)
+            line("  check half, generator over -20 Nm", w[w[:, 2] > -20], k)
             print("      the model's engine had stopped in %d windows; its speed: within 100 rpm of the truck's in %.1f %%, error p50 %.0f, 90 %% %.0f rpm" % (
-                (w[:, 0] > STOPPED / 100).sum(), 100 * (np.abs(w[:, 2]) <= 100).mean(), *np.percentile(np.abs(w[:, 2]), [50, 90])))
-    print("\nE6 the range from fueled %+g Nm to cut off %+g Nm holds %d %% of the measured torque: %s" % (*SHIFT, LIMITS["E6"][3], ok("E6")))
+                (w[:, 0] > STOPPED / 100).sum(), 100 * (np.abs(w[:, 3]) <= 100).mean(), *np.percentile(np.abs(w[:, 3]), [50, 90])))
+    print("\nE6 the range from fueled %+g Nm to cut off %+g Nm holds %d %% of the measured torque, in each speed band and mode: %s" % (*SHIFT, LIMITS["E6"][3], ok("E6")))
     for h in ("check", "fit"):
-        print("    the %s half: %.1f %% of %d" % (h, share("E6", m[h]["E6"])[0], len(m[h]["E6"])))
-    print("    both: %.2f %%" % share("E6", both(m, "E6"))[0])
+        w = m[h]["E6"]
+        print("    the %s half: %.1f %% of %d; the furthest over the fueled end %+.1f, under the cut-off end %+.1f Nm" % (h, in_range(w), len(w), w[:, 0].max(), w[:, 1].min()))
+    for h, a, b, w in in_bands(both(m, "E6")):
+        print("    %s cylinders, %d to %d rpm: %.1f %% of %d; the furthest %+.1f / %+.1f Nm" % (("all", "half")[h], a, b, in_range(w), len(w), w[:, 0].max(), w[:, 1].min()))
     print("\nE7 the switch, largest change of torque in 0.1 / 0.2 / 0.3 s, Nm; the model at least as fast as the truck's median: %s" % ok("E7"))
     text = lambda a: " ".join("%.0f" % x for x in a)          # noqa: E731
     for to, k, rpm, what in SWITCHES:
         w = both(m, k)
         print("    %-20s truck, %2d times: median %s, 90 %% %s; model %s; with no shift %s" % (what, len(w), text(np.median(w, axis=0)),
               text(np.percentile(w, 90, axis=0)), text(model_switch(to, rpm)), text(model_switch(to, rpm, (0.0, 0.0)))))
+    print("\nE8 the runaway, from %d rpm: highest speed at most %d rpm under the truck's and %d over, %d rpm within %.1f s of it: %s" % (FROM_RPM, UNDER_RPM, ABOVE_RPM, PASS_RPM, PASS_S, ok("E8")))
+    for h, k, what in (("fit", "E8 T25", "the runaway"), ("check", "E8", "other pushes, check half"), ("fit", "E8", "other pushes, fit half")):
+        for t, n, t4, n4, e in m[h][k]:
+            print("    %-26s highest: truck %.0f, model %.0f rpm; largest error %+.0f rpm%s" % (
+                what, t, n, e, "" if np.isnan(t4) else "; %d rpm after %.2f s, model %.2f s" % (PASS_RPM, t4, n4)))
     return v
 
 
@@ -424,16 +516,22 @@ def report(m):
 MUTANTS = [         # what, the figures changed, the check that must fail
     ("an inertia of 0.185", {"INERTIA": 0.185}, "E1"),
     ("an inertia of 0.276", {"INERTIA": 0.276}, "E1"),
+    ("half of the cylinders make what all do", {"HALF_MAP_NM": 0.0}, "E2"),
     ("a map 15 % too low", {"MAP_NM": tuple(tuple(0.85 * v for v in r) for r in EN.MAP_NM)}, "E2"),
     ("a map that the reading reaches one column late", {"MAP_PCT": EN.MAP_PCT[1:] + (120.0,)}, "E2"),
     ("no idle governor", {"GOV_MAX": 0.0}, "E3"),
     ("the ECM idles at reading 0 only", {"IDLE_PCT": 0.0, "GOV_P": 0.0}, "E3"),
+    ("half of the cylinders drag as all do", {"HALF_CUT_NM": 0.0}, "E4"),
     ("8 Nm less drag with the fuel off", {"CUT_NM": tuple(v + 8 for v in EN.CUT_NM)}, "E4"),
     ("no drag with the fuel off", {"CUT_NM": tuple(0.0 for _v in EN.CUT_NM)}, "E5 off"),
-    ("25 Nm more at the floor", {"FLOOR_NM": EN.FLOOR_NM + 25}, "E5 on"),
+    ("25 Nm more at the floor", {"FLOOR_NM": tuple(v + 25 for v in EN.FLOOR_NM)}, "E5 on"),
     ("a shaft with half the inertia", {"INERTIA": 0.13}, "E5 on"),
-    ("a fueled end 25 Nm lower", {"FLOOR_NM": EN.FLOOR_NM - 25}, "E6"),
+    ("a fueled end 25 Nm lower", {"FLOOR_NM": tuple(v - 25 for v in EN.FLOOR_NM)}, "E6"),
+    ("a cut-off end that stays at -41 Nm above 2500 rpm", {"CUT_NM": EN.CUT_NM[:3] + (-41.1,) * 3}, "E6"),
     ("fueling that takes 0.3 s", {"FUEL_LAG_S": 0.3}, "E7"),
+    ("a floor that runs on in a straight line above 2500 rpm",
+     {"FLOOR_NM": EN.FLOOR_NM[:5] + tuple(5.1 - 0.01176 * n for n in EN.FLOOR_RPM[5:])}, "E8"),
+    ("a floor 5 Nm lower above 2500 rpm", {"FLOOR_NM": EN.FLOOR_NM[:5] + tuple(v - 5 for v in EN.FLOOR_NM[5:])}, "E8"),
 ]
 
 

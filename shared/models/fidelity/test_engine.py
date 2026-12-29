@@ -119,6 +119,14 @@ def t_push_fueled():
     return fueled[-1][1] > 2500 and max(n for _t, n, _q in cut) < 1700
 
 
+def t_runaway():
+    """43 Nm at reading 0 with the fuel on carries it from 1800 rpm over 4500: no
+    speed on the way holds it. With the fuel off it slows down from there."""
+    e = running(1800.0)
+    top = go(e, 6.0, 43.0)[-1][1]
+    return top > 4500 and go(e, 1.0, 43.0, fueling=0.0)[-1][1] < top - 500
+
+
 def t_fueling():
     """Between its ends the torque goes in proportion to the fueling."""
     q = []
@@ -131,6 +139,21 @@ def t_fueling():
         q.append(e.torque_nm)
     d = q[3] - q[0]
     return d > 15 and abs(q[1] - q[0] - 0.25 * d) < 0.5 and abs(q[2] - q[0] - 0.5 * d) < 0.5
+
+
+def t_half_cylinders():
+    """Half of the cylinders: less drag with the fuel off, a higher floor, and
+    less torque with the throttle open. All of them is the default."""
+    def torque(half, fueling, pct):
+        e = running(1700.0, gen=40.0 if pct == 0 else -90.0)
+        e.governor_nm = -100.0
+        for _ in range(100):
+            go(e, 0.01, fueling=fueling, throttle_pct=pct, **({} if half is None else {"half_cylinders": half}))
+            e.rpm = 1700.0
+        return e.torque_nm
+    d = [torque(True, *a) - torque(False, *a) for a in ((0.0, 0.0), (1.0, 0.0), (1.0, 18.0))]
+    return (abs(d[0] - EN.HALF_CUT_NM) < 0.3 and abs(d[1] - EN.HALF_FLOOR_NM) < 0.3 and abs(d[2] - EN.HALF_MAP_NM) < 0.3
+            and d[0] > 5 and d[1] > 5 and d[2] < -10 and torque(None, 0.0, 0.0) == torque(False, 0.0, 0.0))
 
 
 def t_shift():
@@ -222,6 +245,11 @@ def _fires_anyway(self, h, run, _was=Engine._ignite):
     _was(self, h, True)
 
 
+def _all_cylinders(self, t, dt, _was=Engine._on_step):
+    self.set_input("half_cylinders", False)
+    _was(self, t, dt)
+
+
 def _one_step(self, t, dt, _was=Engine._on_step):
     was, EN.STEP_S = EN.STEP_S, 1.0
     try:
@@ -240,9 +268,13 @@ CAN_FAIL = [         # what, (where, name, value), the test that must fail
     ("an overshoot too high", _set("FLARE_NM", 120.0), "t_start"),
     ("a governor that does not learn", _set("GOV_I", 0.0), "t_idle_load"),
     ("idling at reading 0 only", _set("IDLE_PCT", 0.0), "t_small_reading"),
-    ("a floor that holds 45 Nm", _set("FLOOR_NM", -30.0), "t_push_fueled"),
+    ("a floor that holds 45 Nm", _set("FLOOR_NM", (-46.0,) * len(EN.FLOOR_NM)), "t_push_fueled"),
+    ("a floor that runs on in a straight line", _set("FLOOR_NM", tuple(5.1 - 0.01176 * n for n in EN.FLOOR_RPM)), "t_runaway"),
     ("no drag with the fuel off", _set("CUT_NM", (0.0,) * len(EN.CUT_NM)), "t_push_fueled"),
     ("fueling all or nothing", (Engine, "_shaft", _all_or_nothing), "t_fueling"),
+    ("half of the cylinders drag as all do", _set("HALF_CUT_NM", 0.0), "t_half_cylinders"),
+    ("half of the cylinders make what all do", _set("HALF_MAP_NM", 0.0), "t_half_cylinders"),
+    ("the mode not looked at", (Engine, "_on_step", _all_cylinders), "t_half_cylinders"),
     ("no shift", (Engine, "_shaft", _no_shift), "t_shift"),
     ("no throttle delay", _set("THROTTLE_DELAY_S", 0.0), "t_throttle_lag"),
     ("a slow manifold", _set("AIR_LAG_S", 0.2), "t_throttle_lag"),

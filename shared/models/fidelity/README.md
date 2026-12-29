@@ -25,7 +25,7 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
-| `engine_check.py` | the checks E1 to E7 of `engine/` against the truck's captures, with `--can-fail`. It judges them by gen-inhibit's limits |
+| `engine_check.py` | the checks E1 to E8 of `engine/` against the truck's captures, with `--can-fail`. It judges them by gen-inhibit's limits |
 | `test_engine.py` | tests of `engine/`, with no capture, with `--can-fail` |
 
 Each model holds its own data: `<model>/pins.json` pins its captures, and

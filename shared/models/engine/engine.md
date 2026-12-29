@@ -13,10 +13,11 @@ model. The ECM is in it because the truck's data shows the two only together.
   throttle reading.
 - **Fuel on, throttle closed:** up to a reading of 2.4 %, the ECM idles. Its
   governor aims at `idle_rpm`, and the torque takes the value that holds it. The
-  torque never goes below a floor: -7 Nm at 1000 rpm and 12 Nm lower for each
-  1000 rpm more.
-- **Fuel off:** a drag of 41 to 49 Nm from 1300 to 2500 rpm, and 38 Nm below
-  1000 rpm.
+  torque never goes below a floor. See "The runaway" for its shape.
+- **Fuel off:** a drag that rises from 43 Nm at 1300 rpm to 52 at 2500 and 69 at
+  3800. Below 1000 rpm it is 38 Nm.
+- **On half of its cylinders** the ECM keeps the valves of the others shut. See
+  "Half of the cylinders".
 - **Anything between:** `fueling` goes from 1, fueled, to 0, cut off. The torque
   goes in proportion.
 - **Starting.** Compression holds the shaft with 90 Nm until the engine fires. It
@@ -24,7 +25,8 @@ model. The ECM is in it because the truck's data shows the two only together.
 - **Stalling.** Below 240 rpm it stops running.
 
 **The model does not predict when the ECM cuts the fuel.** What the ECM does in its
-own tests is not known (user, 2026-12-28). A harness drives `fueling` and
+own tests is not known (user, 2026-12-28). Nor does it predict when the ECM goes to
+half of the cylinders. A harness drives `fueling`, `half_cylinders` and
 `ecm_shift_nm`.
 
 ## Signals
@@ -36,6 +38,7 @@ It has no CAN port. The ECM's frames are on the OBD bus, and no product reads th
 | `gen_torque_nm` | Nm | the shaft: the generator's torque on it | must be driven |
 | `throttle_pct` | % | the throttle wire from the VCM, as the ECM reads it (`0x0C9` B4) | 0 |
 | `fueling` | 0 to 1 | 1 fueled, 0 cut off | 1 |
+| `half_cylinders` | bool | the ECM runs the engine on half of its cylinders | False |
 | `ecm_shift_nm` | Nm | what the ECM adds or takes by itself | 0 |
 | `run` | bool | the ECM may run the engine. False stops it | True |
 
@@ -45,13 +48,60 @@ It has no CAN port. The ECM's frames are on the OBD bus, and no product reads th
 | `torque_nm` | Nm | the engine's torque on the shaft |
 | `running` | bool | it runs on its own fuel |
 
-- The first two inputs are real links: the shaft and the wire. The last three are
+- The first two inputs are real links: the shaft and the wire. The last four are
   a harness's switches. No other model drives them.
-- **For the whole range from fueled to cut off,** move `ecm_shift_nm` between +20
-  and -15 Nm as well as `fueling` between 1 and 0 (check E6).
+- **For the whole range from fueled to cut off,** move `ecm_shift_nm` between +24
+  and -3 Nm as well as `fueling` between 1 and 0, in both modes of the cylinders
+  (check E6).
 - **As the fuel comes back,** the truck's torque goes about 20 Nm over the floor for
-  a moment. To show that, set `ecm_shift_nm` to 20 with the step of `fueling` (E7).
+  a moment. To show that, set `ecm_shift_nm` above 0 with the step of `fueling` (E7).
+- **To replay a log,** set `fueling` to 0 from 0.31 s before the cut-off bit comes
+  on until it goes off. The truck's torque falls that much earlier (median).
 - With the fuel off, a shift above 0 does nothing.
+
+## Half of the cylinders
+
+`0x0C9` `Engine_Cylinder_Deactivation_Mode` says on the OBD bus which mode the truck
+is in. No copy on the powertrain bus is known. The model takes the whole mode as one
+step: what the truck does while it changes is not modeled.
+
+| Where | Half of the cylinders, against all | Where the truck's data is |
+|---|---|---|
+| fuel off | 11.5 Nm less drag | 2230 to 2550 rpm |
+| fuel on, throttle closed, driven by the generator | the floor is 8 Nm higher | 1290 to 1850 rpm |
+| fuel on, throttle open | 19 Nm less torque | readings 20 to 55 counts, 1200 to 1800 rpm |
+
+- **Everywhere else the model carries the same figure on.** Above 2600 rpm the truck
+  was only ever on all cylinders. So half of the cylinders up there is a guess.
+- **When the truck does it:** in 13 % of the time at idle, in 17 to 28 % at readings
+  of 25 to 50 counts, and hardly ever above 63 counts.
+- **The mode is what the throttle body's two levels were.** An earlier form of this
+  doc gave a drag of 0.57 Nm for each count of the throttle body. With the mode known,
+  nothing of it is left (0.01 Nm).
+
+## The runaway: a fixed torque that holds no speed
+
+The floor on all cylinders, with the fuel on and the throttle closed:
+
+| rpm | 500 | 1300 | 1700 | 2100 | 2500 | 3000 | 4000 | 4300 | 4800 and more |
+|---|---|---|---|---|---|---|---|---|---|
+| Nm | -1 | -4 | -15 | -26 | -28 | -14 | -13 | -17 | -27 |
+
+- **From 2500 to 4000 rpm the engine brakes less as it turns faster.** So in the
+  model, a fixed torque of more than 28 Nm carries it from there to over 4800 rpm. On
+  the truck, 43 Nm took it from 1800 to 4946 rpm in 5.6 s.
+- **Above 3100 rpm, all the data is that one push,** segment T25 of the smog pass:
+  19 windows. Two more segments go to about 3060 and 2830 rpm, and the same fall
+  begins there.
+- **Above 4800 rpm the floor stays at -27 Nm.** The truck braked with 35 to 38 Nm
+  from 4890 rpm on. The model brakes less, which is the safe side for a torque cap.
+- **The floor is a fit through pushes that differ.** Two pushes of segment T29 braked
+  with about 36 Nm at 2700 to 2800 rpm, where the others had 17 to 20 Nm. The model
+  goes about 900 rpm too fast in those two. At 1700 to 2500 rpm single windows made up
+  to 23 Nm more than the floor. `ecm_shift_nm` covers both. For a cap's worst case,
+  use +24 Nm.
+- **The cut-off end above 2700 rpm is from the same push:** 69 Nm at 3800 rpm. Between
+  2700 and 3700 rpm it is a line.
 
 ## Parameters
 
@@ -67,10 +117,11 @@ target also changes while the engine runs. What sets it is not known.
 
 | Gap | Direction of the error |
 |---|---|
-| The throttle body is not in the model. With the fuel off, the drag follows it: 0.57 Nm for each count of `0x3D1` B1. | Up to about 6 Nm either way with the fuel off. |
-| The ECM varies the torque by itself at a closed throttle. The model gives one value for each speed. | Up to +20 and -15 Nm. `ecm_shift_nm` covers it. |
-| On the truck the torque begins to fall 0.3 to 0.5 s before the cut-off bit is set. | A replay with the bit alone cuts the fuel too late. |
-| In one of the smog pass's 24 segments (its first), the engine made about 52 Nm less than the map, at a reading of 76 counts and 1500 rpm. The ECM's own reading showed it too. The cause is not known. | The model is too strong there. |
+| At idle on half of the cylinders, the truck's torque swings by itself with a period of about 0.4 s. | The model's is smooth. About one window of 0.2 s in seven is more than 10 Nm from the truck's own mean. |
+| The change from one mode of the cylinders to the other. | Not known. The model steps. |
+| The ECM varies the torque by itself at a closed throttle. The model gives one value for each speed. | Up to +23 and -2 Nm. `ecm_shift_nm` covers it. |
+| On the truck the torque falls 0.31 s (median; 0.21 to 0.43 s) before the cut-off bit is set. | A replay with the bit alone cuts the fuel too late. |
+| In one of the smog pass's 24 segments (its first), the engine made about 52 Nm less than the map, at a reading of 76 counts and 1500 rpm. The ECM's own reading showed it too. It ran on all cylinders. The cause is not known. | The model is too strong there. |
 | Above a reading of 128 counts the data is thin. | About a quarter of those windows are more than 25 Nm off. |
 | Readings from 7 to 24 counts hardly occur. The model draws a line from the floor to the map. | Not known. |
 | With the generator above -20 Nm at a closed throttle, the governor follows slowly. | The torque is about 5 Nm too high (median). |
@@ -86,8 +137,8 @@ target also changes while the engine runs. What sets it is not known.
   of time: the model's figures are fitted on `fit` and judged on `check`.
 - **The check half is not untouched.** Its scores were read while the model was
   made, and they led to changes of the model's shape: up to which reading the ECM
-  idles, and from which reading the map holds. The lag of the fuel and the range of
-  `ecm_shift_nm` were chosen with both halves in view. So the check half's results
+  idles, and from which reading the map holds. The lag of the fuel was chosen with
+  both halves in view. So the check half's results
   can be a little too good. New drives would settle it.
 - **The backdriven data is nearly all one drive,** the smog pass of 2026-06-17. Its
   segments take turns, so the two halves have the same engine, the same day and
@@ -102,9 +153,13 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 
 | Value | From | What is wrong with it |
 |---|---|---|
-| 0.276 | fuel off, with a drag that depends on the speed only | The throttle body moves the drag too, and it moves with the acceleration. With it in the fit, J is 0.254 to 0.263, by the fit's form and for windows of 0.05 to 1 s. |
+| 0.276 | fuel off, with a drag that depends on the speed only | It mixes the two modes of the cylinders, whose drag differs by 11.5 Nm. |
 | 0.185 | fuel on, with the ECM's own torque reading | The errors of that reading are in the acceleration too, which pulls J down. The same data solved the other way round gives 0.44 to 1.5. Such a fit does not measure J. |
 
+- **On all cylinders only,** windows of 0.1 to 0.5 s give 0.257 to 0.260, and 0.249 to
+  0.253 solved the other way round. The model keeps 0.26. Its error is about 3 %.
+- On half of the cylinders, 195 windows give 0.24. The shaft is the same, so this
+  shows how far such a fit can be off.
 - **A check that uses neither:** as the generator's torque steps by 70 Nm, the
   engine's own torque cannot jump. With 0.26 it goes on without a jump, within
   3 Nm, with the fuel on and off. With 0.232 it would have to jump by 8 Nm, and
@@ -114,47 +169,4 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 
 ## Checks against real data
 
-`../fidelity/engine_check.py`, at commit `8767e408`, 2026-12-28: every check passes, and
-its can-fail caught 12 of 12. The run file is `engine.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_8767e408/`.
-
-The limits are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136). They
-are in reverse-it's `projects/vtrux/notes/engine-monitor-scoping.md`, step 3.
-Torques are means over 0.2 s. "Fit half" is the half the model was fitted on.
-
-| Check | Limit | Check half | Fit half |
-|---|---|---|---|
-| **E2** torque, fuel on, steady reading of 7 counts or more | 90 % within 25 Nm | 96.8 % of 46649 | 94.1 % |
-| **E3** torque, reading 0 to 6 counts, fuel on | 90 % within 10 Nm | 95.0 % of 64046 | 94.2 % |
-| **E4** torque, backdriven, fuel off | 90 % within 6 Nm | 96.7 % of 421 | 97.9 % |
-| **E5** speed after 0.5 s, backdriven, fuel on | 90 % within 250 rpm | 96.9 % of 65 | 89.7 % of 68 |
-| **E5** speed after 0.5 s, backdriven, fuel off | 90 % within 100 rpm | 94.4 % of 161 | 96.7 % |
-| **E6** the range from fueled to cut off, backdriven at reading 0 | holds 99 % of the torque | 100.0 % of 675 | 98.0 % of 642 |
-
-- **E1, the inertia:** 0.254 kg m2 (95 %: 0.250 to 0.258) from 881 windows of the
-  smog pass with the fuel off. The model has 0.26, 2 % more. The finding holds: it
-  lies within 2 % of that range.
-- **E3 is a weak check in one way.** At a steady idle, any governor makes what the
-  generator takes. Only the changes tell one from another. The model's idle speed
-  is within 100 rpm of the truck's in 76 % of the windows, because the truck's
-  target changes during a stretch and the model's does not.
-- **E6 is just at its limit:** both halves together have 99.01 %. The range needs
-  `ecm_shift_nm` from +20 to -15 Nm. Without it, the two ends hold 49 %. Those two
-  figures were chosen by hand, with both halves in view, so this pass says little by
-  itself. The middle 99 % of the fit half alone needs +28 to -13 Nm, and that range
-  holds 100 % of the other half (`range_switch.txt`, beside the fits).
-- **E7, the switch between E6's two ends:**
-
-  | Largest change of torque in 0.1 / 0.2 / 0.3 s | Truck, median | Truck, 90 % | Model |
-  |---|---|---|---|
-  | the fuel goes off, 39 times | 19 / 22 / 25 Nm | 22 / 28 / 34 Nm | 57 / 58 / 58 Nm |
-  | the fuel comes back, 8 times | 51 / 53 / 54 Nm | 55 / 58 / 58 Nm | 70 / 72 / 72 Nm |
-
-  With a step of `fueling` alone, and no shift, the model gives 22 / 23 / 23 Nm and
-  36 / 37 / 37 Nm. That is less than the truck's as the fuel comes back.
-- **Not checked:** starts, stalls, and how the torque follows a change of the
-  throttle. Their figures come from average traces of the same logs. A start of the
-  model has the truck's median speed within about 120 rpm from 0.6 s on.
-
-The tests of the model, `../fidelity/test_engine.py`: 13 pass, and the can-fail
-caught 19 of 19 (`engine-tests-can-fail.txt`, the same run).
+The results are at commit `COMMIT`.
