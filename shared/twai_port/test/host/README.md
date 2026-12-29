@@ -7,10 +7,15 @@ Minimal host stand-ins for the ESP-IDF and FreeRTOS headers the fake's
 laid out as ESP-IDF lays them out. They are for the fake's own build and for
 a project build with none of its own: a project's stand-ins come first on
 its include path. `../host_platform.c` implements the calls they declare,
-except three sets that `../twai_fake.c` implements:
+except four sets that `../twai_fake.c` implements:
 - `esp_rom_delay_us()`, on the fake's clock;
 - `esp_timer_get_time()`, weak, on the fake's clock plus the busy waits the
   clock did not see, so a build that defines its own keeps it
   (`../twai_fake.h`, "Busy waits"; 2026-11-27);
 - `esp_cpu_stall()`, `esp_cpu_unstall()` and `esp_cpu_get_core_id()`, on its
-  model of the chip's cores (`../README.md`, "Two cores").
+  model of the chip's cores (`../README.md`, "Two cores");
+- `xTaskGetCoreID()`, weak, the core that the calling task is pinned to, or
+  `tskNO_AFFINITY` (the same section; 2026-12-29).
+
+`freertos/FreeRTOS.h` gives an image one core (`portNUM_PROCESSORS` 1). A
+build for two gives `-DportNUM_PROCESSORS=2`.

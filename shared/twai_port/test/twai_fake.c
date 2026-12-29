@@ -226,6 +226,8 @@ static int      g_stall_reg_reads;
 /* esp_rom_software_reset_cpu(): calls, and misuses (the C3, the own core) */
 static int      g_cpu_resets, g_cpu_reset_misused;
 static int      g_ll_calls, g_ll_at_stall = -1;
+static bool     g_unpinned;     /* the calling task has no affinity (wiring) */
+static int      g_unpinned_installs;
 static int      g_isr_core;     /* the core the driver's interrupt runs on */
 static bool     g_irq_off;      /* interrupts off on the calling core */
 static uint32_t g_isr_held;
@@ -784,6 +786,7 @@ esp_err_t twai_driver_install(const twai_general_config_t *g,
     g_phantom = false;
     g_isr_core = g_core;
     g_install_n++;
+    if (g_unpinned && g_chip != TWAI_FAKE_CHIP_C3) { g_unpinned_installs++; }
     if (g_n_inst < INSTLOGMAX)
     {
         g_inst_mode[g_n_inst] = g->mode;
@@ -1455,7 +1458,32 @@ void esp_cpu_unstall(int core_id)
 
 int esp_cpu_get_core_id(void) { return g_core; }
 
-void twai_fake_set_core(int core) { g_core = core == 1 ? 1 : 0; }
+/*
+ * xTaskGetCoreID() (ESP-IDF v5.4.2 idf_additions.h): the core a task is
+ * pinned to, or tskNO_AFFINITY; 0 in an image with one core
+ * (freertos_tasks_c_additions.h). The fake has one task, the caller, so the
+ * handle is not looked at. Declared here, not taken from freertos/task.h,
+ * because a project's own stand-in for that header may type the handle
+ * differently. Weak, so a project whose mock has its own keeps it.
+ */
+#define FAKE_NO_AFFINITY 0x7FFFFFFF
+#ifdef __cplusplus
+extern "C" {
+#endif
+BaseType_t xTaskGetCoreID(void *task);
+#ifdef __cplusplus
+}
+#endif
+__attribute__((weak)) BaseType_t xTaskGetCoreID(void *task)
+{
+    (void)task;
+    if (g_chip == TWAI_FAKE_CHIP_C3) { return 0; }
+    return g_unpinned ? (BaseType_t)FAKE_NO_AFFINITY : (BaseType_t)g_core;
+}
+
+void twai_fake_set_core(int core) { g_core = core == 1 ? 1 : 0; g_unpinned = false; }
+void twai_fake_set_unpinned(bool unpinned) { g_unpinned = unpinned; }
+int  twai_fake_unpinned_installs(void) { return g_unpinned_installs; }
 void twai_fake_set_interrupts_off(bool off) { catch_up(); g_irq_off = off; }
 uint32_t twai_fake_isr_held(void) { return g_isr_held; }
 int  twai_fake_isr_core(void) { return g_isr_core; }
@@ -1802,6 +1830,7 @@ void twai_fake_reset(void)
     g_ll_calls = 0;
     g_ll_at_stall = -1;
     g_isr_core = 0;
+    g_unpinned_installs = 0;
     g_irq_off = false;
     g_isr_held = 0;
     g_oc_on = g_oc_busy = false;
@@ -1927,6 +1956,9 @@ static const twai_fake_assumption_t k_assumptions[] = {
     {TWAI_FAKE_SOURCE, "soc_caps.h (S3 two cores, C3 one); esp_cpu.h; twai_port T12 (2026-11-27)",
      "the S3's other core can queue frames through the driver until it is stalled; "
      "the C3 has no other core to stall"},
+    {TWAI_FAKE_SOURCE, "ESP-IDF v5.4.2 intr_alloc.c; freertos_tasks_c_additions.h, xTaskGetCoreID",
+     "the driver's interrupt runs on the core that installs the driver; a task's "
+     "core is the one it is pinned to, or tskNO_AFFINITY, and 0 on one core"},
     {TWAI_FAKE_ASSUMED, "the other core's sender",
      "a fixed period in the fake's time, through the same driver queue; time passes "
      "for it only in twai_fake_advance() and esp_rom_delay_us()"},

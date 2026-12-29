@@ -14,6 +14,7 @@
 #include "esp_rom_sys.h"
 #include "esp_timer.h"
 #include "esp_cpu.h"
+#include "freertos/task.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -1332,6 +1333,47 @@ static void case_isr_blocked(void)
     twai_fake_set_chip(TWAI_FAKE_CHIP_C3);
 }
 
+/* The calling task's core (twai_port T22): xTaskGetCoreID() as ESP-IDF v5.4.2
+ * gives it, and the installs of a task with no affinity counted. */
+static void case_task_core(void)
+{
+    g_case = "task core (S3): pinned to the core set_core names, whichever task handle; no affinity while unpinned";
+    twai_fake_set_chip(TWAI_FAKE_CHIP_S3);
+    twai_fake_reset();
+    twai_fake_set_core(0);
+    CHECK(xTaskGetCoreID(NULL) == 0);
+    twai_fake_set_core(1);
+    CHECK(xTaskGetCoreID(NULL) == 1);
+    twai_fake_set_unpinned(true);
+    CHECK(xTaskGetCoreID(NULL) == tskNO_AFFINITY);
+    CHECK(esp_cpu_get_core_id() == 1);              /* it still runs on core 1 */
+    twai_fake_set_unpinned(false);
+    CHECK(xTaskGetCoreID(NULL) == 1);
+    twai_fake_set_unpinned(true);
+    twai_fake_set_core(0);                          /* pins it again */
+    CHECK(xTaskGetCoreID(NULL) == 0);
+    twai_fake_set_core(1);
+    twai_fake_set_unpinned(true);
+    twai_fake_reset();                              /* wiring: kept */
+    CHECK(xTaskGetCoreID(NULL) == tskNO_AFFINITY && esp_cpu_get_core_id() == 1);
+
+    g_case = "task core (S3): an install by a task with no affinity counted, with the interrupt where it ran";
+    up(TWAI_MODE_NORMAL, 5, 5, 0, true);
+    CHECK(twai_fake_unpinned_installs() == 1 && twai_fake_isr_core() == 1);
+    twai_fake_set_unpinned(false);
+    up(TWAI_MODE_NORMAL, 5, 5, 0, true);            /* up() resets: the count is new */
+    CHECK(twai_fake_unpinned_installs() == 0 && twai_fake_isr_core() == 1);
+
+    g_case = "task core (C3): one core, always 0, and no install counted";
+    twai_fake_set_chip(TWAI_FAKE_CHIP_C3);
+    CHECK(xTaskGetCoreID(NULL) == 0);
+    twai_fake_set_unpinned(true);
+    CHECK(xTaskGetCoreID(NULL) == 0);
+    up(TWAI_MODE_NORMAL, 5, 5, 0, true);
+    CHECK(twai_fake_unpinned_installs() == 0);
+    twai_fake_set_core(0);
+}
+
 /* The S3 as T19 run bench_t19_f5e2b589 measured it: twai_fake_set_tec_model()
  * and twai_fake_set_abort_hides_bus_error(). An 8-byte standard frame at
  * 500k is 222 us. */
@@ -1471,6 +1513,7 @@ int main(void)
     case_switch_s3();
     case_two_cores();
     case_isr_blocked();
+    case_task_core();
     case_s3_tec();
     printf("test_twai_fake: %d checks, %d failed\n", g_checks, g_fails);
     return g_fails ? 1 : 0;

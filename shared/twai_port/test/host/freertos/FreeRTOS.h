@@ -14,6 +14,11 @@ typedef int BaseType_t;
 #define pdMS_TO_TICKS(ms)       ((TickType_t)(ms))
 #define pdTRUE                  1
 #define pdFALSE                 0
+/* The cores of the image: 1 unless the build gives -DportNUM_PROCESSORS=2, as
+ * for an ESP32-S3 image with CONFIG_FREERTOS_UNICORE off (twai_port T22). */
+#ifndef portNUM_PROCESSORS
+#define portNUM_PROCESSORS      1
+#endif
 
 typedef struct { int unused; } portMUX_TYPE;
 #define portMUX_INITIALIZER_UNLOCKED { 0 }
