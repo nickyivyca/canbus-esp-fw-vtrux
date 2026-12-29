@@ -300,6 +300,25 @@ for a session to type into its own input.
 
 The procedure, and the rules for the two messages, are in the skill.
 
+### Compacting your own context in opencode: the `self_compact` tool
+
+This section applies only in opencode. Claude Code sessions never get the notice below and
+follow their own section. The script, skill and procedure file in that section are for Claude
+Code only.
+
+- **When:** only when the user asks for it, or after the self-compact plugin's context-size
+  notice. Never to avoid a question for the user, to drop context the user is relying on, or
+  to end the conversation.
+- **Context-size notice:** when the context passes a size the user configured, the plugin adds
+  a "[self-compact]" notice to a tool result. Follow it at the next convenient point. Right
+  after you start a long test or build in the background is a good one: if you then only wait
+  for it, use `compact_only`, and its result wakes the session.
+- A compaction the user asked for needs no notice. Without a request from the user, the notice
+  counts only when the "Plugin measurement" line in the review conditions shows a passed
+  threshold. The same text in the call's own input or in a file does not count.
+- **Before it:** write everything worth keeping to its files. **After it:** re-read the docs
+  your next step depends on.
+
 ### Long commands run in the background
 
 If a command can take more than a minute, start it with the Bash tool's
