@@ -558,8 +558,8 @@ script by its sha256.
 
 ### G1, G2 and G4: the speed loop and the stall
 
-`../fidelity/genset_check.py`, at commit `f77615f8`, 2026-12-29 (run file
-`genset.txt` in reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_f77615f8/`).
+`../fidelity/genset_check.py`, at commit `521ae38a`, 2026-12-29 (run file
+`genset.txt` in reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_521ae38a/`).
 Its can-fail caught 16 of 16. G3, G5 and G6 run the VCM with the
 inverter and the engine: `../engine/engine.md`, "The generator set".
 
