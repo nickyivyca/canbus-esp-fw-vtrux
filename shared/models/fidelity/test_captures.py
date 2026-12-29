@@ -25,6 +25,8 @@ canbench installed (captures.py --install).
   no_pyarrow    a Python that cannot read the archive is told so
   empty         a pin, a file and a filter that leave no frame are refused
   ids_seen      a new pin names each of its ids that has no frame
+  cut           a last line without its end is left out, and a new pin names
+                the log
   canbench      canbench from the clone, not the pinned commit, is refused
   pt_bus        the powertrain bus by content, and each way it is refused
   on_bus        the time's zero is the first frame of the ids asked for
@@ -63,14 +65,17 @@ LOG = [(0, 2, 0x410, "0102030405060708"), (13, 2, 0x18FFD4C0, "0c00000000000000"
 
 
 def text(log):
-    out = []
+    """A log's text. A string at its end is a last line without its end."""
+    out, log, tail = [], list(log), ""
+    if isinstance(log[-1], str):
+        tail = log.pop()
     for tick, bus, i, data in log:
         s, t = divmod(tick + 36000 * 10000, 10000)
         d = " ".join(data[k:k + 2].upper() for k in range(0, len(data), 2))
         out.append("%02d:%02d:%02d:%04d Rx %d 0x%03X %s %d %s\n" % (
             s // 3600 % 24, s // 60 % 60, s % 60, t, bus, i,
             "x" if i > 0x7FF else "s", len(data) // 2, d))
-    return HEAD + "".join(out)
+    return HEAD + "".join(out) + tail
 
 
 def recs_of(log, start_us=START_US):
@@ -319,6 +324,19 @@ def test_ids_seen():
         assert made["frames"]["no_frame"] == "051", made
 
 
+def test_cut():
+    """As vtrux_20260726_191901_T8.log ends: 8 bytes announced, 2.5 written."""
+    a, b = "canarchive://vtrux/a.log", "canarchive://vtrux/b.log"
+    with Archive(a=(LOG + ["10:00:02:0002 Rx 2 0x410 s 8 02 06 4"], START_US),
+                 b=(LOG, START_US + 10000000)):
+        assert C.read("a", pin(recs_of(LOG), "a")).recs.tobytes() == recs_of(LOG)
+        got = C.read("a", pin(recs_of(LOG), "a"), {0x410})
+        assert len(got) == sum(x[2] == 0x410 for x in LOG)
+        made = C.make_frames_pin([a, b])["frames"]
+        assert made["cut"] == [a] and made["count"] == 2 * len(LOG), made
+        assert "cut" not in C.make_frames_pin([b])["frames"]
+
+
 def test_hide_server():
     C.use_canbench()
     os.environ["CANARCHIVE_LOCAL"] = '"%s" -c "raise SystemExit" /a/mirror' \
@@ -387,7 +405,8 @@ def test_extractor():
 
 TESTS = [test_record, test_whole_us, test_archive, test_frames_pin, test_cover,
          test_log_order, test_file_pin, test_raw_paths, test_pin_shape,
-         test_empty, test_ids_seen, test_hide_server, test_no_pyarrow, test_canbench, test_pt_bus,
+         test_empty, test_ids_seen, test_cut, test_hide_server, test_no_pyarrow,
+         test_canbench, test_pt_bus,
          test_on_bus, test_extractor]
 
 
@@ -413,6 +432,7 @@ MUTANTS = [
     (_rule("archived"), test_raw_paths),
     (_rule("empty"), test_empty),
     (_rule("ids_seen"), test_ids_seen),
+    (_rule("cut"), test_cut),
     (_rule("hide_server"), test_hide_server),
     (_set("EXTENDED", 0), test_archive),
     (_set("SENT", 0), test_record),

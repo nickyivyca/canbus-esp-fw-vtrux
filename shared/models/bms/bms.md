@@ -96,8 +96,9 @@ difference.
 **Pins:** `pins.json` pins the B2a and B2b captures and `reference.json` by
 sha256. The permission and HVIL's delays were fitted on InfluxDB rows.
 `pins.json` also pins the two extracts in reverse-it that hold them, and
-`records.json`, the figures as the checks below read them. Of the raw captures
-behind the permission, only `vtrux_partstruck_charge` is pinned here.
+`records.json`, the figures as the checks below read them. `fits.json` names the
+four captures behind the permission. Their pins are in
+`../fidelity/fit_captures.json`.
 
 ## Checks against real data
 

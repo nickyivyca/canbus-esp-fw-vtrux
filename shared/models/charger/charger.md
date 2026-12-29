@@ -94,17 +94,25 @@ Sources: the current limit is the tester's fit of 2026-10-20
 
 | Part | Captures | Where |
 |---|---|---|
-| Delivered against reported current | the main truck's charging windows and one short parts-truck start; RMSE 0.23 A | `charger_dc_error_fit.py` and `.txt` |
-| The status pages' order and the fault flag's lead | 12 raw captures | `interposer-firmware/charger_fault_flag_timing.txt` |
+| Delivered against reported current | the 60 s windows of nine main-truck charges, 2011 in all; RMSE 0.23 A | `charger_dc_error_fit.py` and `.txt`, phase 2 |
+| The status pages' order and the fault flag's lead | 13 raw captures. Twelve hold a fault, and `vtrux_980charge` none | `interposer-firmware/charger_fault_flag_timing.txt` |
 | The 6 A cap and the 1.4 A floor | the 80 % capture; `vtrux_partstruck_chargeagain3` | spec 4, 7 |
 | The dips and the endings | the corpus | spec 6, 7, 9 |
 | The pilot timer's reset | the 42 handle pulls of the corpus | `interposer-review-2026-09-22/pilot_timer_reset_order.txt`, which lists two of them twice |
 
 **Pins:** `pins.json` pins 12 captures of internal faults. `reference.json`
 holds the retry's figures (B4), as recorded data: the model does not use them.
-The captures of the fits above are not pinned here. The holds of
-`fid-full-charge-holds` are in `../loads/records.json`, pinned in
+The holds of `fid-full-charge-holds` are in `../loads/records.json`, pinned in
 `../loads/pins.json`.
+
+`fits.json` names every capture of the fits above, part by part, and their
+extracts in reverse-it, by sha256. For the parts from the corpus these are all
+the captures that the extract has a row for. Each capture's pin is in
+`../fidelity/fit_captures.json`.
+
+The parts truck is not in the delivered-current line. Its short start above the
+ceiling (`vtrux_partstruck_chargeagain3`) was only compared with the line
+afterwards.
 
 ## Checks against real data
 

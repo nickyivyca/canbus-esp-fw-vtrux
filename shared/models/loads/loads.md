@@ -71,10 +71,12 @@ It has no CAN port.
 - In that output the model's pack current is inside each hold's own spread
   (its 10th to 90th percentile, widened by 0.08 A as spec 9 states) in 8 of 8.
 
-**Pins:** the fit read InfluxDB, not the raw captures. `pins.json` pins the two
-extracts in reverse-it that the check below reads, and `records.json`, the
-figures of the eight holds made from them. The raw captures are not pinned
-here.
+**Pins:** the fit read InfluxDB, not the raw captures.
+- `fits.json` names the eight captures and the fit's three extracts in
+  reverse-it, by sha256. Each capture's pin is in
+  `../fidelity/fit_captures.json`.
+- `pins.json` pins the two extracts that the check FH reads, and
+  `records.json`, the figures of the eight holds made from them.
 
 ## Checks against real data
 

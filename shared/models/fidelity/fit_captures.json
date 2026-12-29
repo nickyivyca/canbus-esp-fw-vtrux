@@ -1,0 +1,1152 @@
+{
+ "captures": {
+  "another_M0": {
+   "frames": {
+    "bus": "all",
+    "count": 11221585,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/another_M0_T1.log",
+     "canarchive://vtrux/another_M0_T2.log",
+     "canarchive://vtrux/another_M0_T3.log",
+     "canarchive://vtrux/another_M0_T4.log",
+     "canarchive://vtrux/another_M0_T5.log",
+     "canarchive://vtrux/another_M0_T6.log",
+     "canarchive://vtrux/another_M0_T7.log",
+     "canarchive://vtrux/another_M0_T8.log",
+     "canarchive://vtrux/another_M0_T9.log",
+     "canarchive://vtrux/another_M0_T10.log",
+     "canarchive://vtrux/another_M0_T11.log",
+     "canarchive://vtrux/another_M0_T12.log",
+     "canarchive://vtrux/another_M0_T13.log",
+     "canarchive://vtrux/another_M0_T14.log",
+     "canarchive://vtrux/another_M0_T15.log",
+     "canarchive://vtrux/another_M0_T16.log",
+     "canarchive://vtrux/another_M0_T17.log",
+     "canarchive://vtrux/another_M0_T18.log",
+     "canarchive://vtrux/another_M0_T19.log",
+     "canarchive://vtrux/another_M0_T20.log",
+     "canarchive://vtrux/another_M0_T21.log",
+     "canarchive://vtrux/another_M0_T22.log",
+     "canarchive://vtrux/another_M0_T23.log",
+     "canarchive://vtrux/another_M0_T24.log",
+     "canarchive://vtrux/another_M0_T25.log",
+     "canarchive://vtrux/another_M0_T26.log",
+     "canarchive://vtrux/another_M0_T27.log",
+     "canarchive://vtrux/another_M0_T28.log",
+     "canarchive://vtrux/another_M0_T29.log",
+     "canarchive://vtrux/another_M0_T30.log",
+     "canarchive://vtrux/another_M0_T31.log",
+     "canarchive://vtrux/another_M0_T32.log",
+     "canarchive://vtrux/another_M0_T33.log",
+     "canarchive://vtrux/another_M0_T34.log",
+     "canarchive://vtrux/another_M0_T35.log",
+     "canarchive://vtrux/another_M0_T36.log",
+     "canarchive://vtrux/another_M0_T37.log",
+     "canarchive://vtrux/another_M0_T38.log",
+     "canarchive://vtrux/another_M0_T39.log",
+     "canarchive://vtrux/another_M0_T40.log",
+     "canarchive://vtrux/another_M0_T41.log",
+     "canarchive://vtrux/another_M0_T42.log",
+     "canarchive://vtrux/another_M0_T43.log",
+     "canarchive://vtrux/another_M0_T44.log",
+     "canarchive://vtrux/another_M0_T45.log",
+     "canarchive://vtrux/another_M0_T46.log",
+     "canarchive://vtrux/another_M0_T47.log",
+     "canarchive://vtrux/another_M0_T48.log",
+     "canarchive://vtrux/another_M0_T49.log",
+     "canarchive://vtrux/another_M0_T50.log",
+     "canarchive://vtrux/another_M0_T51.log",
+     "canarchive://vtrux/another_M0_T52.log",
+     "canarchive://vtrux/another_M0_T53.log",
+     "canarchive://vtrux/another_M0_T54.log",
+     "canarchive://vtrux/another_M0_T55.log"
+    ],
+    "sha256": "eca7c880165b2bcf4beff6c82c0aace5bcec1f7409040f7a09f816834efc46da"
+   }
+  },
+  "charge_M0": {
+   "frames": {
+    "bus": "all",
+    "count": 6092218,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/charge_M0_T0.log",
+     "canarchive://vtrux/charge_M0_T1.log",
+     "canarchive://vtrux/charge_M0_T2.log",
+     "canarchive://vtrux/charge_M0_T3.log",
+     "canarchive://vtrux/charge_M0_T4.log",
+     "canarchive://vtrux/charge_M0_T5.log",
+     "canarchive://vtrux/charge_M0_T6.log",
+     "canarchive://vtrux/charge_M0_T7.log",
+     "canarchive://vtrux/charge_M0_T8.log",
+     "canarchive://vtrux/charge_M0_T9.log",
+     "canarchive://vtrux/charge_M0_T10.log",
+     "canarchive://vtrux/charge_M0_T11.log",
+     "canarchive://vtrux/charge_M0_T12.log",
+     "canarchive://vtrux/charge_M0_T13.log",
+     "canarchive://vtrux/charge_M0_T14.log",
+     "canarchive://vtrux/charge_M0_T15.log",
+     "canarchive://vtrux/charge_M0_T16.log",
+     "canarchive://vtrux/charge_M0_T17.log",
+     "canarchive://vtrux/charge_M0_T18.log",
+     "canarchive://vtrux/charge_M0_T19.log",
+     "canarchive://vtrux/charge_M0_T20.log",
+     "canarchive://vtrux/charge_M0_T21.log",
+     "canarchive://vtrux/charge_M0_T22.log",
+     "canarchive://vtrux/charge_M0_T23.log",
+     "canarchive://vtrux/charge_M0_T24.log",
+     "canarchive://vtrux/charge_M0_T25.log",
+     "canarchive://vtrux/charge_M0_T26.log",
+     "canarchive://vtrux/charge_M0_T27.log",
+     "canarchive://vtrux/charge_M0_T28.log",
+     "canarchive://vtrux/charge_M0_T29.log",
+     "canarchive://vtrux/charge_M0_T30.log",
+     "canarchive://vtrux/charge_M0_T31.log",
+     "canarchive://vtrux/charge_M0_T32.log",
+     "canarchive://vtrux/charge_M0_T33.log",
+     "canarchive://vtrux/charge_M0_T34.log",
+     "canarchive://vtrux/charge_M0_T35.log",
+     "canarchive://vtrux/charge_M0_T36.log",
+     "canarchive://vtrux/charge_M0_T37.log",
+     "canarchive://vtrux/charge_M0_T38.log",
+     "canarchive://vtrux/charge_M0_T39.log",
+     "canarchive://vtrux/charge_M0_T40.log",
+     "canarchive://vtrux/charge_M0_T41.log",
+     "canarchive://vtrux/charge_M0_T42.log",
+     "canarchive://vtrux/charge_M0_T43.log",
+     "canarchive://vtrux/charge_M0_T44.log",
+     "canarchive://vtrux/charge_M0_T45.log",
+     "canarchive://vtrux/charge_M0_T46.log",
+     "canarchive://vtrux/charge_M0_T47.log",
+     "canarchive://vtrux/charge_M0_T48.log",
+     "canarchive://vtrux/charge_M0_T49.log",
+     "canarchive://vtrux/charge_M0_T50.log",
+     "canarchive://vtrux/charge_M0_T51.log",
+     "canarchive://vtrux/charge_M0_T52.log",
+     "canarchive://vtrux/charge_M0_T53.log",
+     "canarchive://vtrux/charge_M0_T54.log",
+     "canarchive://vtrux/charge_M0_T55.log",
+     "canarchive://vtrux/charge_M0_T56.log",
+     "canarchive://vtrux/charge_M0_T57.log",
+     "canarchive://vtrux/charge_M0_T58.log",
+     "canarchive://vtrux/charge_M0_T59.log"
+    ],
+    "sha256": "28b6de6cef2da5d615184d0ae6e7dac63e7611bae251f042e2d85531e897f1a1"
+   }
+  },
+  "chargingafterturningaroundandnotusingextension": {
+   "frames": {
+    "bus": "all",
+    "count": 61285,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/chargingafterturningaroundandnotusingextension.log"
+    ],
+    "sha256": "405df60829c182e677ceb325ef3d0ee9fd2509c3d46b047f809e63d43beeadac"
+   }
+  },
+  "debuglog_M3": {
+   "frames": {
+    "bus": "all",
+    "count": 1905550,
+    "cut": [
+     "canarchive://vtrux/debuglog_M3.log"
+    ],
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/debuglog_M3_T11.log",
+     "canarchive://vtrux/debuglog_M3_T12.log",
+     "canarchive://vtrux/debuglog_M3_T13.log",
+     "canarchive://vtrux/debuglog_M3_T14.log",
+     "canarchive://vtrux/debuglog_M3_T15.log",
+     "canarchive://vtrux/debuglog_M3_T16.log",
+     "canarchive://vtrux/debuglog_M3_T17.log",
+     "canarchive://vtrux/debuglog_M3_T18.log",
+     "canarchive://vtrux/debuglog_M3_T19.log",
+     "canarchive://vtrux/debuglog_M3_T20.log",
+     "canarchive://vtrux/debuglog_M3.log"
+    ],
+    "sha256": "604cff5170110f83a6aca1a11d43f458c1af72d354e0e41409281aa3e5d7c196"
+   }
+  },
+  "debuglog_M6": {
+   "frames": {
+    "bus": "all",
+    "count": 434568,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/debuglog_M6_T21.log",
+     "canarchive://vtrux/debuglog_M6_T22.log",
+     "canarchive://vtrux/debuglog_M6_T23.log",
+     "canarchive://vtrux/debuglog_M6_T24.log",
+     "canarchive://vtrux/debuglog_M6.log"
+    ],
+    "sha256": "ed1a9e37acc2049356a34d60c9910cb1779728ba8ead41d5523a1f9c1390afb4"
+   }
+  },
+  "full-charge-then-fail": {
+   "frames": {
+    "bus": "all",
+    "count": 2507943,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/full-charge-then-fail.log"
+    ],
+    "sha256": "659c083324a6e9c12dc5f8897a20390164091496da51eccdcad9a767485cff29"
+   }
+  },
+  "rainychargedebug": {
+   "frames": {
+    "bus": "all",
+    "count": 1262388,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/rainychargedebug.log"
+    ],
+    "sha256": "cf92a197963fcf8ee838500d0510ff9d03ed14e36e4d4e11f188855baabcbbdf"
+   }
+  },
+  "rainychargedebug3": {
+   "frames": {
+    "bus": "all",
+    "count": 616543,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/rainychargedebug3.log"
+    ],
+    "sha256": "338ee35545322c343b876e1247d2571e4a7c4e2867afc758f5fd01d4851a100c"
+   }
+  },
+  "rainychargedebug4": {
+   "frames": {
+    "bus": "all",
+    "count": 27855,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/rainychargedebug4.log"
+    ],
+    "sha256": "e58739354f8f8c943d4458b617315dbd62513eddac9a62490cb82cf885b2713c"
+   }
+  },
+  "truk1log": {
+   "frames": {
+    "bus": "all",
+    "count": 5793815,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/truk1log_M0_T0.log",
+     "canarchive://vtrux/truk1log_M1_T0.log",
+     "canarchive://vtrux/truk1log_M1_T1.log",
+     "canarchive://vtrux/truk1log_M1_T2.log",
+     "canarchive://vtrux/truk1log_M1_T3.log",
+     "canarchive://vtrux/truk1log_M1_T4.log",
+     "canarchive://vtrux/truk1log_M1_T5.log",
+     "canarchive://vtrux/truk1log_M1_T6.log",
+     "canarchive://vtrux/truk1log_M1_T7.log",
+     "canarchive://vtrux/truk1log_M1_T8.log",
+     "canarchive://vtrux/truk1log_M1_T9.log",
+     "canarchive://vtrux/truk1log_M1_T10.log",
+     "canarchive://vtrux/truk1log_M1_T11.log",
+     "canarchive://vtrux/truk1log_M1_T12.log",
+     "canarchive://vtrux/truk1log_M1_T13.log",
+     "canarchive://vtrux/truk1log_M1_T14.log",
+     "canarchive://vtrux/truk1log_M1_T15.log",
+     "canarchive://vtrux/truk1log_M1_T16.log",
+     "canarchive://vtrux/truk1log_M1_T17.log",
+     "canarchive://vtrux/truk1log_M1_T18.log"
+    ],
+    "sha256": "f3cc13771a0d82fed2087f6b932ca94d7f1a35ba006553e1beeb727b6eaa38da"
+   }
+  },
+  "truklog_M0": {
+   "frames": {
+    "bus": "all",
+    "count": 1899130,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/truklog_M0_T0.log",
+     "canarchive://vtrux/truklog_M0_T1.log",
+     "canarchive://vtrux/truklog_M0_T2.log",
+     "canarchive://vtrux/truklog_M0_T3.log",
+     "canarchive://vtrux/truklog_M0_T4.log",
+     "canarchive://vtrux/truklog_M0_T5.log",
+     "canarchive://vtrux/truklog_M0_T6.log",
+     "canarchive://vtrux/truklog_M0_T7.log",
+     "canarchive://vtrux/truklog_M0_T8.log",
+     "canarchive://vtrux/truklog_M0_T9.log",
+     "canarchive://vtrux/truklog_M0_T10.log"
+    ],
+    "sha256": "330b0f22f6a9fe706efc795972920135f5deb16fd1cb01573e007b5135267249"
+   }
+  },
+  "truklog_M1": {
+   "frames": {
+    "bus": "all",
+    "count": 817705,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/truklog_M1_T10.log",
+     "canarchive://vtrux/truklog_M1_T11.log",
+     "canarchive://vtrux/truklog_M1_T12.log",
+     "canarchive://vtrux/truklog_M1_T13.log",
+     "canarchive://vtrux/truklog_M1_T14.log"
+    ],
+    "sha256": "7b93e18a1033404609584337df9a05fc28ce39a681abaa18adc306cebdc1eda4"
+   }
+  },
+  "vtrux_20260425_102730": {
+   "frames": {
+    "bus": "all",
+    "count": 30346,
+    "cut": [
+     "canarchive://vtrux/vtrux_20260425_102730_T2.log"
+    ],
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260425_102730_T0.log",
+     "canarchive://vtrux/vtrux_20260425_102730_T1.log",
+     "canarchive://vtrux/vtrux_20260425_102730_T2.log"
+    ],
+    "sha256": "07bbe0fda7097fa95e8127e97134ff4a8c82f36f735a2330aa60ccab2ef07044"
+   }
+  },
+  "vtrux_20260503_171127": {
+   "frames": {
+    "bus": "all",
+    "count": 1056566,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260503_171127_T0.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T1.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T2.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T3.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T4.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T5.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T6.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T7.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T8.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T9.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T10.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T11.log",
+     "canarchive://vtrux/vtrux_20260503_171127_T12.log"
+    ],
+    "sha256": "dd144dfaa61a819067dd25678cde91d2758a9ba1c1b89f820f25181cadbdfcfb"
+   }
+  },
+  "vtrux_20260503_192242": {
+   "frames": {
+    "bus": "all",
+    "count": 3054305,
+    "cut": [
+     "canarchive://vtrux/vtrux_20260503_192242_T31.log"
+    ],
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260503_192242_T0.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T1.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T2.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T3.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T4.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T5.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T6.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T7.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T8.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T9.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T10.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T11.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T12.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T13.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T14.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T15.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T16.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T17.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T18.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T19.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T20.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T21.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T22.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T23.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T24.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T25.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T26.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T27.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T28.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T29.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T30.log",
+     "canarchive://vtrux/vtrux_20260503_192242_T31.log"
+    ],
+    "sha256": "c851ebafa172ed1607d9d87ba500de778d00f4f6ef244705c98f58cdbf67549a"
+   }
+  },
+  "vtrux_20260513_180408": {
+   "frames": {
+    "bus": "all",
+    "count": 2053386,
+    "cut": [
+     "canarchive://vtrux/vtrux_20260513_180408_T20.log"
+    ],
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260513_180408_T0.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T1.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T2.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T3.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T4.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T5.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T6.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T7.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T8.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T9.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T10.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T11.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T12.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T13.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T14.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T15.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T16.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T17.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T18.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T19.log",
+     "canarchive://vtrux/vtrux_20260513_180408_T20.log"
+    ],
+    "sha256": "0bde34e02bdcf72b9810189ef145f0cb346f14649da71536995d6fa845ed07e3"
+   }
+  },
+  "vtrux_20260627_164210": {
+   "frames": {
+    "bus": "all",
+    "count": 5578679,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260627_164210_T0.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T1.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T2.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T3.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T4.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T5.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T6.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T7.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T8.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T9.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T10.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T11.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T12.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T13.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T14.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T15.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T16.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T17.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T18.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T19.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T20.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T21.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T22.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T23.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T24.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T25.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T26.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T27.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T28.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T29.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T30.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T31.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T32.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T33.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T34.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T35.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T36.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T37.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T38.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T39.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T40.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T41.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T42.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T43.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T44.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T45.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T46.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T47.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T48.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T49.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T50.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T51.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T52.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T53.log",
+     "canarchive://vtrux/vtrux_20260627_164210_T54.log"
+    ],
+    "sha256": "a5972878d9e60e90b85bce881dfb917b70cba57e3169be08b81c8ddf29e8a164"
+   }
+  },
+  "vtrux_20260714_112312": {
+   "frames": {
+    "bus": "all",
+    "count": 583868,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260714_112312_T0.log",
+     "canarchive://vtrux/vtrux_20260714_112312_T1.log",
+     "canarchive://vtrux/vtrux_20260714_112312_T2.log",
+     "canarchive://vtrux/vtrux_20260714_112312_T3.log",
+     "canarchive://vtrux/vtrux_20260714_112312_T4.log",
+     "canarchive://vtrux/vtrux_20260714_112312_T5.log",
+     "canarchive://vtrux/vtrux_20260714_112312_T6.log",
+     "canarchive://vtrux/vtrux_20260714_112312_T7.log",
+     "canarchive://vtrux/vtrux_20260714_112312_T8.log"
+    ],
+    "sha256": "538dc329a25bab9dff8735d382a3d9195b97400b4bf2794569c221dbf91396e8"
+   }
+  },
+  "vtrux_20260714_151732": {
+   "frames": {
+    "bus": "all",
+    "count": 21676,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260714_151732_T1.log",
+     "canarchive://vtrux/vtrux_20260714_151732_T2.log"
+    ],
+    "sha256": "6936d79e117cbbef493d8e43ff0cc6e948c52775f6e7747cf0a8445287ab9610"
+   }
+  },
+  "vtrux_20260714_161319": {
+   "frames": {
+    "bus": "all",
+    "count": 6374960,
+    "cut": [
+     "canarchive://vtrux/vtrux_20260714_161319_T1.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T3.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T4.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T6.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T7.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T9.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T88.log"
+    ],
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260714_161319_T1.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T2.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T3.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T4.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T5.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T6.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T7.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T8.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T9.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T10.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T11.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T12.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T13.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T14.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T15.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T16.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T17.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T18.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T19.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T20.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T21.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T22.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T23.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T24.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T25.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T26.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T27.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T28.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T29.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T30.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T31.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T32.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T33.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T34.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T35.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T36.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T37.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T38.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T39.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T40.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T41.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T42.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T43.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T44.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T45.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T46.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T47.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T48.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T49.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T50.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T51.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T52.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T53.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T54.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T55.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T56.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T57.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T58.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T59.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T60.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T61.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T62.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T63.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T64.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T65.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T66.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T67.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T68.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T69.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T70.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T71.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T72.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T73.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T74.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T75.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T76.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T77.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T78.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T79.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T80.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T81.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T82.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T83.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T84.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T85.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T86.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T87.log",
+     "canarchive://vtrux/vtrux_20260714_161319_T88.log"
+    ],
+    "sha256": "10a955db233ed9f21760c30c9fe5985fcd62fa44fc9102651e9a138d58d2f6cd"
+   }
+  },
+  "vtrux_20260719_190019": {
+   "frames": {
+    "bus": "all",
+    "count": 2115866,
+    "cut": [
+     "canarchive://vtrux/vtrux_20260719_190019_T1.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T8.log"
+    ],
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260719_190019_T0.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T1.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T2.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T3.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T4.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T5.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T6.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T7.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T8.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T9.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T28.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T31.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T32.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T33.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T34.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T35.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T36.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T37.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T38.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T39.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T40.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T41.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T42.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T43.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T44.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T45.log",
+     "canarchive://vtrux/vtrux_20260719_190019_T46.log"
+    ],
+    "sha256": "157a36af237836c4faca5d05816f65712fcb14cec6d3ff9b1089039073d0db19"
+   }
+  },
+  "vtrux_20260726_191901": {
+   "frames": {
+    "bus": "all",
+    "count": 4718683,
+    "cut": [
+     "canarchive://vtrux/vtrux_20260726_191901_T0.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T7.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T8.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T9.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T10.log"
+    ],
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260726_191901_T0.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T1.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T2.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T3.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T4.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T5.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T6.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T7.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T8.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T9.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T10.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T11.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T12.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T13.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T14.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T15.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T16.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T17.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T18.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T19.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T20.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T21.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T22.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T23.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T24.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T25.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T26.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T27.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T28.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T29.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T30.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T31.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T32.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T33.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T34.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T35.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T36.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T37.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T38.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T39.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T40.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T41.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T42.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T43.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T44.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T45.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T46.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T47.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T48.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T49.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T50.log",
+     "canarchive://vtrux/vtrux_20260726_191901_T51.log"
+    ],
+    "sha256": "fcb392d154a42d9a4b49dc74a998119eb926ee0242906d348712991c47055da4"
+   }
+  },
+  "vtrux_20260816_111915": {
+   "frames": {
+    "bus": "all",
+    "count": 3231873,
+    "cut": [
+     "canarchive://vtrux/vtrux_20260816_111915_T37.log"
+    ],
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260816_111915_T0.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T1.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T2.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T3.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T4.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T5.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T6.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T7.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T8.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T9.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T10.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T11.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T12.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T13.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T14.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T15.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T16.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T17.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T18.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T19.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T20.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T21.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T22.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T23.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T24.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T25.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T26.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T27.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T28.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T29.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T30.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T31.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T32.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T33.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T34.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T35.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T36.log",
+     "canarchive://vtrux/vtrux_20260816_111915_T37.log"
+    ],
+    "sha256": "6b2f07d264ffbc7aea96af44d58a525cf42b3c26b448774d645e508a5085dd03"
+   }
+  },
+  "vtrux_20260912_192748": {
+   "frames": {
+    "bus": "all",
+    "count": 4788019,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260912_192748_T0.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T1.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T2.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T3.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T4.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T5.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T6.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T7.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T8.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T9.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T10.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T11.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T12.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T13.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T14.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T15.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T16.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T17.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T18.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T19.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T20.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T21.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T22.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T23.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T24.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T25.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T26.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T27.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T28.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T29.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T30.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T31.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T32.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T33.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T34.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T35.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T36.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T37.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T38.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T39.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T40.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T41.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T42.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T43.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T44.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T45.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T46.log",
+     "canarchive://vtrux/vtrux_20260912_192748_T47.log"
+    ],
+    "sha256": "3ed08142d642a8dc0f48917f3703f2fd2167191c24101df74cfbc628d66951fa"
+   }
+  },
+  "vtrux_20260925_155857": {
+   "frames": {
+    "bus": "all",
+    "count": 1421697,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_20260925_155857_T0.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T1.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T2.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T3.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T4.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T5.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T6.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T7.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T8.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T9.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T10.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T11.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T12.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T13.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T14.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T15.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T16.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T17.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T18.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T19.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T20.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T21.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T22.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T23.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T24.log",
+     "canarchive://vtrux/vtrux_20260925_155857_T25.log"
+    ],
+    "sha256": "0ca91ddbf7a4fb3ec8a1b6e2a6dfd0342a001539ccd2e1a24f576d2e90b09f10"
+   }
+  },
+  "vtrux_980charge": {
+   "frames": {
+    "bus": "all",
+    "count": 74607,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_980charge.log"
+    ],
+    "sha256": "ca5be0e141f21ff742ce55cbc0b547b327cc822ba81ec7983187f3124d1990ed"
+   }
+  },
+  "vtrux_charge_M1": {
+   "frames": {
+    "bus": "all",
+    "count": 2962493,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_charge_M1_T21.log",
+     "canarchive://vtrux/vtrux_charge_M1_T22.log",
+     "canarchive://vtrux/vtrux_charge_M1_T23.log",
+     "canarchive://vtrux/vtrux_charge_M1_T24.log",
+     "canarchive://vtrux/vtrux_charge_M1_T25.log",
+     "canarchive://vtrux/vtrux_charge_M1_T26.log",
+     "canarchive://vtrux/vtrux_charge_M1_T27.log",
+     "canarchive://vtrux/vtrux_charge_M1_T28.log",
+     "canarchive://vtrux/vtrux_charge_M1_T29.log",
+     "canarchive://vtrux/vtrux_charge_M1_T0.log",
+     "canarchive://vtrux/vtrux_charge_M1_T1.log",
+     "canarchive://vtrux/vtrux_charge_M1_T2.log",
+     "canarchive://vtrux/vtrux_charge_M1_T3.log",
+     "canarchive://vtrux/vtrux_charge_M1_T4.log",
+     "canarchive://vtrux/vtrux_charge_M1_T5.log",
+     "canarchive://vtrux/vtrux_charge_M1_T6.log",
+     "canarchive://vtrux/vtrux_charge_M1_T7.log",
+     "canarchive://vtrux/vtrux_charge_M1_T8.log",
+     "canarchive://vtrux/vtrux_charge_M1_T9.log",
+     "canarchive://vtrux/vtrux_charge_M1_T10.log",
+     "canarchive://vtrux/vtrux_charge_M1_T11.log",
+     "canarchive://vtrux/vtrux_charge_M1_T12.log",
+     "canarchive://vtrux/vtrux_charge_M1_T13.log",
+     "canarchive://vtrux/vtrux_charge_M1_T14.log",
+     "canarchive://vtrux/vtrux_charge_M1_T15.log",
+     "canarchive://vtrux/vtrux_charge_M1_T16.log",
+     "canarchive://vtrux/vtrux_charge_M1_T17.log",
+     "canarchive://vtrux/vtrux_charge_M1_T18.log",
+     "canarchive://vtrux/vtrux_charge_M1_T19.log"
+    ],
+    "sha256": "4de7b20818ad0367265ed5c7b48077c249f793db3bed0b879708dc466987e744"
+   }
+  },
+  "vtrux_newcharger": {
+   "frames": {
+    "bus": "all",
+    "count": 1131880,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_newcharger.log"
+    ],
+    "sha256": "9f1fa60155aa8d1ea01d789bc363cc7f38feb25c75e973430d1b38cb11b62a2d"
+   }
+  },
+  "vtrux_newcharger_part2": {
+   "frames": {
+    "bus": "all",
+    "count": 965220,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_newcharger_part2.log"
+    ],
+    "sha256": "209eda1ac03ead78ac225739b6a9b7d5dbb54fe622a8d9369cb960c73a551bff"
+   }
+  },
+  "vtrux_partstruck_charge": {
+   "frames": {
+    "bus": "all",
+    "count": 11666044,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_charge.log"
+    ],
+    "sha256": "453241b1486fab33ab78bb82f802c45e3dd38731d3920bc06e6e230df65c4a6d"
+   }
+  },
+  "vtrux_partstruck_chargeagain3": {
+   "file": {
+    "path": "projects/vtrux/logs/unidentified-bus/vtrux_partstruck_chargeagain3.log",
+    "sha256": "0f9ea6e8f1265051db9a3c00275bb81351ba23deb94338ea0e0f5bbdac011199"
+   }
+  },
+  "vtruxchargeafterafterucscexport": {
+   "frames": {
+    "bus": "all",
+    "count": 203648,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterafterucscexport.log"
+    ],
+    "sha256": "77ca5db755fe050a93ba37d4799216180881bc5359d04892182223fd97e8f4be"
+   }
+  },
+  "vtruxchargeafterafterucscexport2": {
+   "frames": {
+    "bus": "all",
+    "count": 196853,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterafterucscexport2.log"
+    ],
+    "sha256": "5929aca6d5754f34c76b5885a4fa8e16e5b8eadc5f589e1c2d969a85759552ee"
+   }
+  },
+  "vtruxchargeafterevaplogattempt2": {
+   "frames": {
+    "bus": "all",
+    "count": 901770,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterevaplogattempt2.log"
+    ],
+    "sha256": "b330622366b49f4b4aba8f0e43f6544ac4f4367edca55cfec0ac2865d99b9b5e"
+   }
+  },
+  "vtruxchargeafterexportchargetest-80pctcv": {
+   "frames": {
+    "bus": "all",
+    "count": 3152584,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterexportchargetest-80pctcv.log"
+    ],
+    "sha256": "bdcdf727e5ffa3efbc979947c068736fe426efcfe7137a1c9a310e65f7c8e646"
+   }
+  },
+  "vtruxchargeafteroverheattest-16asetpoint": {
+   "frames": {
+    "bus": "all",
+    "count": 575037,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafteroverheattest-16asetpoint.log"
+    ],
+    "sha256": "55b53f91272d748e555f511de0f0f3f0587dfef81b83d36a8d7a69d52c4b8ea0"
+   }
+  },
+  "vtruxchargeafteroverheattest-32asetpoint": {
+   "frames": {
+    "bus": "all",
+    "count": 129397,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafteroverheattest-32asetpoint.log"
+    ],
+    "sha256": "fb476ddb9fdc0f0f31952d5e9d8cbe15abfb8ba1c8a9b02e47a1f5fcd665aa87"
+   }
+  },
+  "vtruxchargeafterscottsvalley": {
+   "frames": {
+    "bus": "all",
+    "count": 1895167,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterscottsvalley.log"
+    ],
+    "sha256": "d315c9b1fb0d6a02c0bb6c44d7d849e5afda7d7f85919c12f1eed015cafc6eb6"
+   }
+  },
+  "vtruxchargeafterscottsvalley2-16asetpoint": {
+   "frames": {
+    "bus": "all",
+    "count": 88536,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterscottsvalley2-16asetpoint.log"
+    ],
+    "sha256": "c52c2363f7428486820878f4f5485b8942b7ad2c69ca807d6bbbf9560b599c5b"
+   }
+  },
+  "vtruxchargeafterucsc": {
+   "frames": {
+    "bus": "all",
+    "count": 897614,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterucsc.log"
+    ],
+    "sha256": "8b2e62605701b2ea35071d49bfdd02e7aac432722b2ff4f86825a9a59f73ea23"
+   }
+  },
+  "vtruxchargeafterucsc2": {
+   "frames": {
+    "bus": "all",
+    "count": 497716,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterucsc2.log"
+    ],
+    "sha256": "b50e2d6869fc35ebf9f76b35299e4b82d916178e1dd3a016e9ecefdea0f9e07e"
+   }
+  },
+  "vtruxchargeafterucsc3": {
+   "frames": {
+    "bus": "all",
+    "count": 15124,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterucsc3.log"
+    ],
+    "sha256": "ae012b1a84a0fea0e1a58a2e24b832e8c64fcc2d40c9a9abb5d20b5ab6f58c20"
+   }
+  },
+  "vtruxchargeafterucsc4": {
+   "frames": {
+    "bus": "all",
+    "count": 15409,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeafterucsc4.log"
+    ],
+    "sha256": "15249e5eb319373c7d2b6a16a2be578adf767b9891319d241847733520951363"
+   }
+  },
+  "vtruxchargeblueevse": {
+   "frames": {
+    "bus": "all",
+    "count": 3122618,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargeblueevse.log"
+    ],
+    "sha256": "d76921e4de014aea857a6ba32054611927a804e2b5f56cbcfd18b646e65ec3ca"
+   }
+  },
+  "vtruxchargemegearevse": {
+   "frames": {
+    "bus": "all",
+    "count": 26065,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargemegearevse.log"
+    ],
+    "sha256": "0f5d6fda52d4b24bf5032324893681dfe2e16316650b4bc96ad13c341a0f7376"
+   }
+  },
+  "vtruxchargemegearevse2": {
+   "frames": {
+    "bus": "all",
+    "count": 118545,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxchargemegearevse2.log"
+    ],
+    "sha256": "63980ff1d5417480fa4a31e70d29fe450c74e39a2608a78e56d7325b82ef2a5e"
+   }
+  },
+  "vtruxexporttest": {
+   "frames": {
+    "bus": "all",
+    "count": 2500071,
+    "ids": "051 410 411 420 430 440 649 18EFC000 18FFD4C0 18FFD6B3 18FFD7C0 18FFD8C0",
+    "logs": [
+     "canarchive://vtrux/vtruxexporttest.log"
+    ],
+    "sha256": "e9119f19d07e950b96e7ee05bbca65196da32962ebd498d3ec76e22735f4145b"
+   }
+  },
+  "vtruxextensioncabletest": {
+   "file": {
+    "path": "projects/vtrux/logs/unidentified-bus/vtruxextensioncabletest.log",
+    "sha256": "f8dbae211d2f1280e48516cdca750976712d61a21fe50451609ce7069f2a11ab"
+   }
+  },
+  "vtruxunpluggingchargehandleendofcharge": {
+   "file": {
+    "path": "projects/vtrux/logs/unidentified-bus/vtruxunpluggingchargehandleendofcharge.log",
+    "sha256": "750c1d4a1040aa5498fe1cc416433cac1b42f595e2fa17c5a72790463d217aff"
+   }
+  }
+ }
+}
