@@ -46,10 +46,17 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   component `vtrux/wican` (`shared/wican/` on `shared/main`, owned per file
   in its `README.md`), which this project pins. `firmware/main/` holds
   gen-inhibit's own code, its hooks into the stock code among it
-  (`gi_wican.c`/`.h`, spec 3.3). The core is being split into layers, with no
-  change of behaviour (user, 2026-12-28): the truck's signals, the `0x051`
-  intercept, the inhibit, and the device. Step 1, one struct per layer in
-  `gi_state_t`, is done.
+  (`gi_wican.c`/`.h`, spec 3.3). The core is split into layers, one file per
+  layer (user, 2026-12-28):
+  - `gen_inhibit_core.c`/`.h`: the public functions, which call the layers in
+    order; the diag pages, the config and the names.
+  - `gi_types.h`: what every layer of the core shares.
+  - `gi_signals.c`/`.h`: the truck's signals and their freshness, with the
+    extractors.
+  - `gi_intercept.c`/`.h`: the `0x051` intercept: our answer, and spec 7's
+    trips 2, 6, 7 and 8.
+  - `gi_inhibit.c`/`.h`: the inhibit module: the arm gate, trips 1, 3, 4 and
+    5, section 6, the hold, force and the key rules.
 - The diag frame table, generated from `gen-inhibit/diag/vtrux-wican-diag.dbc`
   by shared/diag's generator and committed (shared/diag D3, D4; spec 10):
   `gen-inhibit/firmware/main/gi_diag_table.c`/`.h` for the firmware and
@@ -196,9 +203,11 @@ starting `$REVERSE_IT_DIR` are in reverse-it and not yet moved.
   and never product code (since 2026-10-08; moved in by `ad0cab3`).
 - The host suite `gen-inhibit/test/gen_inhibit_host/` (runner, scenarios,
   golden traces; `core_diff.py` with its `core_diff*` C files and
-  `core_state.h`, which compare the inhibit core before and after the split
-  into layers, 2026-12-28) and the build checks `gen-inhibit/test/build_checks/`
-  (user, 2026-10-07).
+  `core_state.h`, which compare the inhibit core with the last commit that
+  changed its behaviour on purpose, 2026-12-28; `first_trip_check.py`, the core
+  half of the spec 12.4 row "the first trip's reason") and the build checks
+  `gen-inhibit/test/build_checks/` (user, 2026-10-07; with
+  `test_core_rows.py`, 2026-12-29).
 - `gen-inhibit/firmware/vtrux_checks.json`: gen-inhibit's data for the shared
   build checks (`shared/tools/vtrux_checks/`), owned by the tester. Its keys:
   `release_profile`, the options for shared/tools R18, each value citing its

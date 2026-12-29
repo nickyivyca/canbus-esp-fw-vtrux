@@ -2405,10 +2405,6 @@ so in one direction only: these requirements are **known to be missing**. When
 one is implemented, delete its entry -- do not replace it with a note saying it
 is done.
 
-**The first trip's reason** (7; *added 2026-12-28, user, Q148*). Today a
-failed transmit that is reported after a trip replaces that trip's reason.
-The change comes after the split of the firmware into layers.
-
 **Known to differ from spec 7, trip 6's count** (*added 2026-10-21, user;
 tracker B6; cut 2026-12-11, user, Q71*). Trip 6 counts the controller's
 bus-error interrupts, grouped into events (7), and these do not always
