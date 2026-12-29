@@ -109,6 +109,14 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commits `9515c0c6` and `5874a95a`, 2026-12-29, on madhouse-debian:** `engine_check.py` and `genset_check.py`
+read the throttle from the VCM's copy on the powertrain bus, `0x395` B7. C6 of `gene_check.py` measures
+the speed against the shaft's position alone. At `9515c0c6` every check of `run_checks.py` ran. 31 of 32
+exit 0. `gene_check.py` refused: `vcm/pins.json` still had the old pin of one log. `5874a95a` changes only
+that pin. There `gene_check.py`, `test_gene.py` and `fid-reference` ran, and each exits 0. The run files are in
+reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/`, in `shared_models_9515c0c6/` and
+`shared_models_5874a95a/`. Later commits of the branch changed only `.md` files.
+
 **Commit `521ae38a`, 2026-12-29, on madhouse-debian:** `engine/` has the input `extra_fuel` and a
 floor for each state. `fuel_state.py` is new, and so is E10. E5, E6, E8 and G5 drive the engine with
 the share of the fuel and the state. Every check of `run_checks.py` ran, 32 of 32, and each exits 0. The

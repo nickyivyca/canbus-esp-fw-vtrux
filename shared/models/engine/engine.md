@@ -214,7 +214,7 @@ target also changes while the engine runs. What sets it is not known.
 | **In two sessions, 2026-05-13 and 2026-07-26, the ECM reports up to about 200 Nm more torque than the shaft gets.** The spark is then at 6 to 16 degrees. About 20 to 30 is usual. A guess, not shown: the ECM protects the engine against knock. GM's own knock retard, read with a scan tool, would show it. | The model is 10 to 31 Nm too strong (medians of the logs). The range of `ecm_shift_nm` does not cover it. |
 | **Above a reading of 128 counts the reading does not set the air.** At the same reading and speed, the air that each turn takes in differs from log to log. What the ECM sets it by is not known. The data is thin too: 12 minutes of steady readings, and none over 199 counts. | About a quarter of those windows are more than 25 Nm off, to both sides. With the torque taken from the air, the error falls from 17.9 to 11.8 Nm rms at 128 to 159 counts, and from 21.3 to 16.5 up to 199. The range of `ecm_shift_nm` does not cover it. |
 | **Light throttle, readings from 7 to 24 counts, as the throttle opens.** The reading and the speed do not set the truck's torque there. At 13 to 16 counts and 1000 to 1200 rpm, its median is 34 Nm with less than 30 Nm on the generator, and 82 Nm with 60 to 90. This does not show that the load is the cause: at a steady speed the engine's torque equals the load, whatever the ECM does. The ECM opens the throttle body further by itself. The model draws a line from the floor to the map. How the ECM does it is not known, and nor is whether the load or the fuel moves first. A test would show the cause: a steady reading of 10 to 20 counts while the generator's load steps. | The model is too weak: by 18 Nm (median) as the reading rises, and by 22 Nm steady. |
-| As the throttle shuts and in the run-down after it, the torque of a single closing differs from the model's (E9). | 90 % are within 25 Nm as it shuts. The median is 4 Nm too low as it shuts and 5 Nm too low in the run-down. |
+| As the throttle shuts and in the run-down after it, the torque of a single closing differs from the model's (E9). | 90 % are within 25 Nm as it shuts. The median is 2.5 Nm too low as it shuts and 5 Nm too low in the run-down. |
 | With the generator above -20 Nm at a closed throttle, the governor follows slowly. | The torque is about 4 Nm too high (median). |
 | In the first 0.1 s after a step of the generator's torque, the truck's shaft moves about 15 rpm more than one stiff inertia gives. The cause is not known. | The model is that much too slow at first. |
 | At a start, the truck's shaft rocks back to about -135 rpm in the dip. The model stops at 0. | The second crank peak starts from rest. |
@@ -267,7 +267,9 @@ the floors were not fitted on. With one floor for both states, as in earlier ver
 - **The throttle reading.** The model was fitted on the ECM's own reading, from the OBD bus. Since
   2026-12-29 the checks read the VCM's copy, `0x395` B7, which every pinned log has. A new value is in the
   copy 10 ms after the ECM's frame (median; 95 %: 22 ms). In 0.18 % of the time the copy equals no
-  reading of the ECM's last 40 ms (`throttle_copy.txt`, beside the fits; not a committed check).
+  reading of the ECM's last 40 ms (`throttle_copy.txt`, beside the fits; not a committed check). No judged
+  share of the check half moved by more than 0.6 points. The ECM's own reading, taken 10 to 20 ms late, gives the same
+  shares within 0.6 points (`throttle_late.txt`, there too). E2 has 69 more windows, which no delay gives.
 - **Two halves.** Each log has a half in its pin. The sessions take turns in order
   of time: the model's figures are fitted on `fit` and judged on `check`.
 - **The check half is not untouched.** Its scores were read while the model was
@@ -306,9 +308,9 @@ Two earlier fits gave 0.276 and 0.185 kg m2. Neither stands:
 
 ## Checks against real data
 
-`../fidelity/engine_check.py`, at commit `521ae38a`, 2026-12-29: every check passes,
+`../fidelity/engine_check.py`, at commit `9515c0c6`, 2026-12-29: every check passes,
 and its can-fail caught 24 of 24. The run file is `engine.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_521ae38a/`.
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_9515c0c6/`.
 
 The limits of E2 to E8 are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136; E8's a
 first limit, Q149). They are in reverse-it's
@@ -318,15 +320,15 @@ current selection (user, 2026-12-29, Q162). E10's is one too (user, 2026-12-29, 
 
 | Check | Limit | Check half | Fit half |
 |---|---|---|---|
-| **E2** torque, fuel on, steady reading of 7 counts or more | 90 % within 25 Nm | 97.3 % of 46649 | 93.6 % |
-| E2, on four cylinders | the same | 97.8 % of 1704 | |
-| **E3** torque, reading 0 to 6 counts, fuel on | 90 % within 10 Nm | 95.0 % of 64046 | 94.2 % |
+| **E2** torque, fuel on, steady reading of 7 counts or more | 90 % within 25 Nm | 97.4 % of 46718 | 93.6 % |
+| E2, on four cylinders | the same | 98.0 % of 1711 | |
+| **E3** torque, reading 0 to 6 counts, fuel on | 90 % within 10 Nm | 94.9 % of 64053 | 94.3 % |
 | **E4** torque, backdriven, fuel off | 90 % within 6 Nm | 100 % of 421 | 100 % |
 | E4, on four cylinders | the same | 100 % of 94 | |
 | **E5** speed after 0.5 s, backdriven, fuel on | 90 % within 250 rpm | 98.5 % of 65 | 98.5 % |
 | **E5** speed after 0.5 s, backdriven, fuel off | 90 % within 100 rpm | 100 % of 161 | 100 % |
-| **E9** torque, 0.3 s before the throttle shuts to 0.7 s after | proposed: 85 % within 25 Nm | 89.5 % of 1680 | 88 % |
-| **E9** torque, 0.7 to 3 s after it shut | proposed: 80 % within 25 Nm | 82.6 % of 3696 | 86 % |
+| **E9** torque, 0.3 s before the throttle shuts to 0.7 s after | proposed: 85 % within 25 Nm | 90.1 % of 1685 | 89 % |
+| **E9** torque, 0.7 to 3 s after it shut | proposed: 80 % within 25 Nm | 82.7 % of 3707 | 86 % |
 | **E10** highest speed, the seven fast pushes of T28 and T29 | proposed: each within 150 rpm | at most 90 rpm, rms 49 | not in the fit |
 
 - **E1, the inertia:** 0.258 kg m2 (95 %: 0.246 to 0.265) from 679 windows of the
@@ -335,7 +337,7 @@ current selection (user, 2026-12-29, Q162). E10's is one too (user, 2026-12-29, 
   generator takes. Only the changes tell one from another. The model's idle speed
   is within 100 rpm of the truck's in 76 % of the windows, because the truck's
   target changes during a stretch and the model's does not.
-- **E3 on four cylinders alone is 84.3 %** of 7932 windows, under the 90 %. The
+- **E3 on four cylinders alone is 83.8 %** of 7933 windows, under the 90 %. The
   limit is for the idle as a whole. See "Known gaps": the truck's torque swings.
 - **E6, the range from fueled to cut off,** backdriven at reading 0: it must hold 99 %
   of the measured torque, in each speed band and in each mode of the cylinders. It
@@ -392,8 +394,8 @@ current selection (user, 2026-12-29, Q162). E10's is one too (user, 2026-12-29, 
 
 ### The generator set: the engine with the VCM and the inverter
 
-`../fidelity/genset_check.py`, at commit `521ae38a`, 2026-12-29 (run file `genset.txt` in
-reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_521ae38a/`). Its
+`../fidelity/genset_check.py`, at commit `9515c0c6`, 2026-12-29 (run file `genset.txt` in
+reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_9515c0c6/`). Its
 can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 (`../vcm/vcm.md`).
 
@@ -402,8 +404,8 @@ can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 | **G3** a start, all three models by themselves | provisional: judged at an idle speed of 750 rpm, inside the truck's 5 to 95 % range, up to the highest speed | inside it (49 starts) |
 | **G5** the old smog script itself: the speed at which each push ends | 50 rpm at all five edges (user, Q141) | at most 29 rpm, 48 pushes |
 | **G5** its cycle time | 20 % (user, Q141) | 32 cycles at the usual edge: 2.88 s against 3.39 (means), 15 % shorter. 7 at three other edges: 1 to 36 % shorter |
-| **G6** the overheat test: the VCM's command on the truck's speed | provisional: 80 % within 15 Nm | 85.8 % |
-| **G6** the speed 1 s after the set is let go | provisional: 90 % within 450 rpm | 90 % within 368 rpm |
+| **G6** the overheat test: the VCM's command on the truck's speed | provisional: 80 % within 15 Nm | 86.0 % |
+| **G6** the speed 1 s after the set is let go | provisional: 90 % within 450 rpm | 90 % within 369 rpm |
 
 "Provisional": approved by the user on 2026-12-29 (Q150), after the model was measured.
 
@@ -416,17 +418,17 @@ can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 - **How G5 can fool:** the end speed comes almost alone from the VCM's idle line and the edge. The cycle
   time tests the engine and the inverter. One by one, the cycles run from 0.48 to 1.15 of the
   truck's. The limit is judged on their mean. The first push of a segment is no cycle and is not
-  judged: eight of nine take 0.91 to 1.00 of the truck's time, and T22's takes 2.82 s against 4.72.
+  judged: eight of nine take 0.91 to 1.00 of the truck's time, and T22's takes 2.80 s against 4.72.
 - **Why G5's cycles are shorter than before:** an earlier version had 3.31 s, with one floor for both states and the fuel
   cut 0.31 s before the bit. Now each push follows the truck more closely, and the error between two pushes shows. There the truck
   brakes harder than either floor ("Known gaps"), so the model starts the next push from a higher speed. The time is
   sensitive to that: with the fuel off, the end of a push rises by only about 170 rpm in a second.
 - **The runaway of T25 in G5,** with the script and the VCM closing the loop, ends at 4925 rpm against
-  4946, after 7.04 s against 7.08.
+  4946, after 7.01 s against 7.08.
 - **G5's cycle time is not independent:** the inverter's answer near zero and the engine's drag are
   fitted on the same drive.
 - **G6:** the inverter gets the truck's own torque as its limit while it fell short. With no limit the
-  speed is off by -1440 rpm (median) after 1 s. After 2 s, with the limit, 90 % are within 579 rpm.
+  speed is off by -1440 rpm (median) after 1 s. After 2 s, with the limit, 90 % are within 578 rpm.
 - **A whole overheat run by itself does not follow the truck.** The three highest speeds are 1034, 4523 and
   5731 rpm against 3348, 4007 and 4684. The logged throttle does not answer the model's speed, as the
   truck's VCM did, and at 250 Nm a small error of the engine's torque grows fast. So those runs are

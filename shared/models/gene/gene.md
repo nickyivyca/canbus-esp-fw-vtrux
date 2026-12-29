@@ -118,10 +118,10 @@ measured in them. `../fidelity/captures.py` reads them:
 
 ## Checks against real data
 
-`../fidelity/gene_check.py`, at commit `e7d8e053`, 2026-12-28: every figure
+`../fidelity/gene_check.py`, at commit `5874a95a`, 2026-12-29: every figure
 is the pinned one, every finding holds, and its can-fail caught 72 of 72. The
 run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`. The model's
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_5874a95a/`. The model's
 shaft turns at the truck's speed there. The answer with the engine running, the limit and the
 set as a whole are checked by G3, G5 and G6 (`../engine/engine.md`, "The generator set").
 
