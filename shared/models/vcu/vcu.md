@@ -33,6 +33,9 @@ charger, calls the cutoff, and reacts when the charger stops.
   said.
 - **The cutoff.** With `evap` set, it commands Low Power 1.2 s after the SoC
   reaches 80 %. Without it, it does so 2 s after `bcm_chg_max` falls to 3 A.
+  The VCM reads both from the BMS's frames. `bcm_soc` has steps of 0.5 %, and the
+  BMS model rounds to the nearest. So it reads 80.0 % from 79.75 % in the pack, and
+  an evap session that starts there or above gets Low Power at 2.3 s.
 - **The hold.** Low Power is a hold, not an end. The VCU never ends a session
   by itself (spec 7). In the hold it keeps the setpoint at 19.4 A for 158.6 s,
   ramps it to 0 A in 7 steps, and then switches between 0 and 2.9 A (B3).
