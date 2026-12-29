@@ -130,17 +130,19 @@ def check_payloads(dbc_dir, lines):
     ex = cantools.database.load_file(os.path.join(dbc_dir, "vtrux-powertrain-experimental.dbc"), strict=False)
     p = payloads()
 
-    def dec(db, fid, name):
+    def dec(db, fid, name, scaling=True):
         m = db.get_message_by_frame_id(fid)
         data = (bytes(p[name]) + bytes(8))[:m.length]
-        return db.decode_message(fid, data, decode_choices=False)
+        return db.decode_message(fid, data, decode_choices=False, scaling=scaling)
     checks = [
         ("KEY_ON: IgnitionKeyState 1", dec(pt, 0x592, "KEY_ON").get("IgnitionKeyState") == 1),
         ("KEY_OFF: IgnitionKeyState 0", dec(pt, 0x592, "KEY_OFF").get("IgnitionKeyState") == 0),
         ("CONT: bcm_mainc_stat 11 (closed)", dec(pt, 0x440, "CONT").get("bcm_mainc_stat") == 11),
         ("SOC: bms_soc_hires 50", dec(ex, 0x411, "SOC").get("bms_soc_hires") == 50.0),
         ("SHF: shift_lever_pos set", dec(ex, 0x639, "SHF").get("shift_lever_pos") not in (None, 0)),
-        ("VCM: gen_rpm_ref < 0 (engine-off null)", dec(ex, 0x051, "VCM").get("gen_rpm_ref", 0) < 0),
+        # spec 7 condition 6 names the raw value (user, Q129): the VCM does not ask below 0x8000
+        ("VCM: gen_rpm_ref below raw 0x8000 (the VCM does not ask)",
+         dec(ex, 0x051, "VCM", scaling=False).get("gen_rpm_ref", 0x8000) < 0x8000),
         ("VCM: gen_torque_cmd 0", dec(ex, 0x051, "VCM").get("gen_torque_cmd") == 0),
         ("FLT: 0x617 B7 not 0xCA (raw byte; no DBC signal)", len(p["FLT"]) == 8 and p["FLT"][7] != 0xCA),
         # Spec 6.6 (Q96, user, 2026-12-15): 0x5A0 B5 is the raw byte, no DBC entry. The other

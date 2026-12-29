@@ -24,6 +24,13 @@ WHAT A FAILURE MEANS. The DBC is the source of truth for encoding
 (AGENTS.md). A mismatch means the C is wrong, unless the DBC itself has been
 edited -- in which case stop and raise it, do not "fix" the C to match a
 change nobody reviewed.
+
+ONE SIGNAL IS COMPARED BY ITS RAW COUNT, gen_rpm_ref (user, Q129 and Q130,
+2026-12-28). The C gives it as the count less 0x8000, because all it asks is
+spec 7 condition 6, "raw 0x8000 or more"; the zero of the speed is raw 0x7FFF,
+which is the DBC's offset from that ruling on. So the C's value plus 0x8000 must
+be the DBC's raw count: the place, the length and the byte order are checked,
+and the DBC's offset is not.
 """
 
 import argparse
@@ -66,6 +73,8 @@ CASES = [
     ("mainc", "epri-pt-bus.dbc", "EPRI_BCM_Data2_0440",
      ["bcm_mainc_stat"]),
 ]
+# Compared by the raw count: the C returns the count less this (the docstring).
+RAW_FROM = {"gen_rpm_ref": 0x8000}
 
 
 def main():
@@ -130,6 +139,7 @@ def main():
         first = None
         for f, line in zip(frames, got):
             dec = msg.decode(f, decode_choices=False, allow_truncated=True)
+            raw = msg.decode(f, decode_choices=False, allow_truncated=True, scaling=False)
             cvals = line.split()
 
             want = []
@@ -141,6 +151,8 @@ def main():
                 # truncation would disagree on exact halves.
                 if sn == "bms_soc_hires":
                     v = round(float(v) * 100)
+                elif sn in RAW_FROM:
+                    v = raw[sn] - RAW_FROM[sn]
                 want.append(int(v))
 
             # The counter is a C-only extra on 'cmd'; check it against the

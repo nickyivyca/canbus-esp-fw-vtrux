@@ -25,7 +25,7 @@ THE GATE ON THE WIRE. "Never went live" is the bench's (VOID) only if the witnes
 replay never put the go-live conditions on the wire; if it did, it is the device's (FAIL).
 The conditions read from the wire are spec 7's arm gate 1-6, at each frame the witness
 holds from the arm to the end of the wait for live: 0x051 fresh (0.5 s), reading
-gen_rpm_ref < 0 and gen_torque_cmd 0 (6); 0x440 fresh reading bcm_mainc_stat 11 or 12,
+gen_rpm_ref below raw 0x8000 (vcm_ask.py) and gen_torque_cmd 0 (6); 0x440 fresh reading bcm_mainc_stat 11 or 12,
 with a 0x411 since it closed (2); 0x617 fresh (1.0 s) and its B7 not 0xCA (3); 0x639
 fresh (4); if 0x054 is fresh, GENE_RotSpd below 300 rpm (5). Conditions 7 (the 6.3
 shutdown suppression), 8 (no release or latch) and 9 (the receive queue drained) are the
@@ -46,6 +46,8 @@ boot-to-live, autoarm_boot_to_live.py).
 Gen-inhibit tester, 2026-11-19.
 """
 import re
+
+import vcm_ask
 
 BENCH, DEVICE, UNCLEAR = "bench", "device", "unclear"
 VERDICT = {BENCH: "VOID", DEVICE: "FAIL", UNCLEAR: "ERROR"}
@@ -103,13 +105,16 @@ FAULT_ACTIVE = 0xCA
 
 def decoder():
     """decode(arb, data bytes) -> the signals the gate reads, from the vehicle DBCs
-    (interlock_judge.db: REVERSE_IT_DIR's projects/vtrux), or None if it does not decode."""
+    (interlock_judge.db: REVERSE_IT_DIR's projects/vtrux), or None if it does not decode.
+    0x051 also gives gen_rpm_ref_raw, the count condition 6 names (vcm_ask.py)."""
     import interlock_judge as IJ
 
     def decode(arb, data):
         try:
             if arb == 0x051:
-                return IJ.db(IJ.PTX).decode_message(0x051, data, decode_choices=False)
+                pt = IJ.db(IJ.PTX)
+                return dict(pt.decode_message(0x051, data, decode_choices=False),
+                            gen_rpm_ref_raw=vcm_ask.rpm_ref_raw(pt, data))
             if arb in (0x054, 0x440):
                 return IJ.db(IJ.PT).decode_message(arb, data, decode_choices=False, allow_truncated=True)
         except Exception:
@@ -144,7 +149,8 @@ def gate_spans(frames, t0, t1, decode):
         def fresh(i):
             v = last.get(i)
             return v is not None and v[1] is not None and t - v[0] <= FRESH_S[i]
-        ok = (fresh(0x051) and last[0x051][1].get("gen_rpm_ref", 0) < 0
+        ok = (fresh(0x051)
+              and not vcm_ask.asks_by_speed(last[0x051][1].get("gen_rpm_ref_raw", vcm_ask.ASKS_FROM_RAW))
               and last[0x051][1].get("gen_torque_cmd", 1) == 0
               and fresh(0x440) and closed_since is not None and soc_t is not None and soc_t >= closed_since
               and fresh(0x617) and last[0x617][1]["b7"] != FAULT_ACTIVE

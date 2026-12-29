@@ -75,6 +75,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import page_state as PS      # noqa: E402  the page read (2026-11-30: with the hotspot's rejoin)
 import wican_reboot as WR    # noqa: E402  hotspot_select, Rejoin
+import vcm_ask               # noqa: E402  condition 6's speed reference, by its raw value
 RUNS = os.environ.get("GI_RUNS_DIR") or gi_paths.runs()     # the chain runner's check folder
 # The OTA: one upload through the pinned core's flasher (gi_ota.py; bench_flash.py retired,
 # port step 4 item 2, 2026-11-25). It joins through the machine's ota settings
@@ -240,8 +241,8 @@ def contactors_open_at(frames, epri_db):
 
 def gate_closed_windows(frames, pt_db, epri_db, contactors=True):
     """Where the arm gate cannot pass on the VCM's, GENE's and the BMS's signals, in s from
-    the replay's first frame: condition 6 (gen_rpm_ref >= 0 or gen_torque_cmd != 0, i.e. the
-    engine is requested), condition 5 (GENE_RotSpd >= 300 rpm) or, with `contactors`,
+    the replay's first frame: condition 6 (gen_rpm_ref raw 0x8000 or more, vcm_ask.py, or
+    gen_torque_cmd != 0, i.e. the engine is requested), condition 5 (GENE_RotSpd >= 300 rpm) or, with `contactors`,
     condition 2 not holding (Contactors; added 2026-11-30, the auto-arm supply batch, which
     removed the caveat that open spans before the contactors close were overstated).
     frames: [(t, id, data, ext)]. Returns (windows [(start, end)], q): q = the index, among
@@ -255,7 +256,7 @@ def gate_closed_windows(frames, pt_db, epri_db, contactors=True):
     for t, i, d, _x in frames:
         if i == 0x051:
             m = pt_db.decode_message(0x051, bytes(d), decode_choices=False)
-            state["req"] = m["gen_rpm_ref"] >= 0 or m["gen_torque_cmd"] != 0
+            state["req"] = vcm_ask.asks_by_speed(vcm_ask.rpm_ref_raw(pt_db, d)) or m["gen_torque_cmd"] != 0
             if state["req"] and q is None:
                 q = n051
             n051 += 1

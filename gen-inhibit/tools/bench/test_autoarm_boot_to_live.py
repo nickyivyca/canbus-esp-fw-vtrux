@@ -114,16 +114,20 @@ def main():
     pt = cantools.database.load_file(gi_paths.vehicle_dbc("vtrux-powertrain-experimental.dbc"), strict=False)
     ep = cantools.database.load_file(gi_paths.vehicle_dbc("epri-pt-bus.dbc"), strict=False)
 
-    def c051(t, rpm_ref, torque):
-        return (t, 0x051, pt.encode_message(0x051, {"gen_rpm_ref": rpm_ref, "gen_torque_cmd": torque},
-                                            strict=False), False)
+    import vcm_ask
+    OFF = vcm_ask.NOT_ASKING_RAW       # the speed reference while the VCM does not ask, raw
+
+    def c051(t, ref_raw, torque):
+        return (t, 0x051, vcm_ask.encode(pt, ref_raw, torque), False)
+    zero054 = {s.name: 0 for s in ep.get_message_by_frame_id(0x054).signals}
 
     def c054(t, rpm):
-        return (t, 0x054, ep.encode_message(0x054, {"GENE_RotSpd": rpm, "GENE_EmergcyStp_flg": 0},
-                                            strict=False), False)
-    fr = [c051(0.0, -1, 0), c051(1.0, -1, 0), c051(2.0, -1, 328), c054(2.5, 500), c051(3.0, -1, 0),
-          c054(3.5, 100), c051(4.0, -1, 0), c051(5.0, 1500, 0)]
+        return (t, 0x054, ep.encode_message(0x054, dict(zero054, GENE_RotSpd=rpm), strict=False), False)
+    fr = [c051(0.0, OFF, 0), c051(1.0, OFF, 0), c051(2.0, OFF, 328), c054(2.5, 500), c051(3.0, OFF, 0),
+          c054(3.5, 100), c051(4.0, OFF, 0), c051(5.0, 0x8000 + 1500, 0)]
     win, q = A.gate_closed_windows(fr, pt, ep, contactors=False)
+    edge, eq = A.gate_closed_windows([c051(0.0, OFF, 0), c051(1.0, 0x8000, 0), c051(2.0, OFF, 0)], pt, ep,
+                                     contactors=False)
     vcm = [0.0, 1.0, 2.0, 3.0, 4.0, 5.0]
 
     # condition 2 (2026-11-30): 0x440 bcm_mainc_stat fresh (0.5 s) and 11 or 12, and a 0x411 since the
@@ -135,14 +139,14 @@ def main():
 
     def c411(t):
         return (t, 0x411, bytes(8), False)
-    seq = [c051(0.0, -1, 0), c440(0.05, 6), c411(0.07), c051(0.1, -1, 0), c440(0.15, 11), c051(0.2, -1, 0),
-           c411(0.25), c051(0.3, -1, 0), c440(0.35, 11), c411(0.4), c051(0.5, -1, 0)]
+    seq = [c051(0.0, OFF, 0), c440(0.05, 6), c411(0.07), c051(0.1, OFF, 0), c440(0.15, 11), c051(0.2, OFF, 0),
+           c411(0.25), c051(0.3, OFF, 0), c440(0.35, 11), c411(0.4), c051(0.5, OFF, 0)]
     cw, _q = A.gate_closed_windows(seq, pt, ep)
-    stale = [c440(0.0, 11), c411(0.05), c051(0.1, -1, 0), c411(0.3), c411(0.6), c051(0.7, -1, 0), c411(0.9),
-             c440(1.0, 11), c051(1.05, -1, 0), c411(1.1), c051(1.2, -1, 0)]
+    stale = [c440(0.0, 11), c411(0.05), c051(0.1, OFF, 0), c411(0.3), c411(0.6), c051(0.7, OFF, 0), c411(0.9),
+             c440(1.0, 11), c051(1.05, OFF, 0), c411(1.1), c051(1.2, OFF, 0)]
     sw, _q = A.gate_closed_windows(stale, pt, ep)
-    reopen = [c440(0.0, 12), c411(0.05), c051(0.1, -1, 0), c440(0.2, 6), c051(0.25, -1, 0), c411(0.3),
-              c440(0.4, 12), c051(0.45, -1, 0)]
+    reopen = [c440(0.0, 12), c411(0.05), c051(0.1, OFF, 0), c440(0.2, 6), c051(0.25, OFF, 0), c411(0.3),
+              c440(0.4, 12), c051(0.45, OFF, 0)]
     rw, _q = A.gate_closed_windows(reopen, pt, ep)
     checks += [
         ("condition 2 first holds at the first 0x411 after the first closed 0x440 (not the 0x411 before it)",
@@ -171,8 +175,10 @@ def main():
     ]
     W = [(2.0, 3.5), (5.0, 60.0)]
     checks += [
-        ("gate closed while torque != 0 OR GENE >= 300 rpm, open between, closed again on gen_rpm_ref >= 0",
+        ("gate closed while torque != 0 OR GENE >= 300 rpm, open between, closed again on the speed reference",
          win == [(2.0, 3.0), (5.0, 5.0)]),
+        ("the speed reference asks from raw 0x8000, not at raw 0x7FFF (spec 7 condition 6, Q129)",
+         edge == [(1.0, 1.0)] and eq == 1),
         ("the first request is the third 0x051 (index 2)", q == 2),
         ("live inside a closed window", A.live_in_closed(2.5, W) and not A.live_in_closed(4.0, W)),
         ("never live -> not inside a window", not A.live_in_closed(None, W)),
@@ -252,7 +258,7 @@ def main():
     ]
     # on the wire (2026-12-01, gen-inhibit reviewer): bench run ..._225e's A2 replay ran ~0.11 s late
     # at condition 2, so the capture's timing put live 0.118 s after it and the wire 6.1 ms
-    req_seq = seq + [c051(0.6, 1500, 0), c051(0.7, -1, 0)]
+    req_seq = seq + [c051(0.6, 0x8000 + 1500, 0), c051(0.7, OFF, 0)]
     late_w = [t + (0.3 if t >= 0.25 else 0.0) for t, _i, _d, _x in req_seq]   # late from condition 2's 0x411 on
     sw_ = A.on_wire(req_seq, late_w)
     _w, q2 = A.gate_closed_windows(req_seq, pt, ep)
@@ -485,6 +491,8 @@ def main():
 
 
 MUTANTS = [
+    # 2026-12-28 (Q129): the speed reference by its raw value
+    ("condition 6: the speed reference not read", "vcm_ask.asks_by_speed(vcm_ask.rpm_ref_raw(pt_db, d)) or ", ""),
     # 2026-12-11 (E3): --x2-pulses
     ("pulses_at: no wait for its time", "    while perf() < due:\n        sleep(0.0005)\n    t = time.time()",
      "    t = time.time()"),

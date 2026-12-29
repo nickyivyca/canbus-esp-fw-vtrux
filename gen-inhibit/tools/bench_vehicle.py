@@ -23,6 +23,12 @@ three outcomes we care about telling apart:
         the VCM never tries to start the engine, so the runner should report
         NOT TESTED rather than claiming a win it did not earn.
 
+  --fault-at SEC [--fault-until SEC]
+        from SEC after launch the VCM reports a fault, 0x617 B7 = 0xCA, until
+        --fault-until (default: for good). The runner must disarm on it. The
+        flag changes that one byte only: the model's VCM goes on asking for the
+        engine, and the truck's does not (vcm.md, "The fault flag").
+
 Run this in one terminal and vehicle_runner.py in another:
 
     python3.13 .../bench_vehicle.py --receiver counter
@@ -31,7 +37,7 @@ Run this in one terminal and vehicle_runner.py in another:
 
 THE MODELS ARE THE SHARED ONES (the gen-inhibit reviewer's batch of 2026-12-28,
 item 2c; file map "Modeler", user 2026-12-28). The GENE MCU is
-vtrux_models.gene's Gene, and the VCM's 0x051, 0x644 and 0x617 are
+vtrux_models.gene's Gene, and the VCM's 0x051, 0x644, 0x617 and 0x5A0 are
 vtrux_models.vcm's VCM with a GenCommand, at the "shared/models" pin, loaded by
 bench/gi_core_pin.py's use_models(), which refuses a wrong or changed checkout.
 This file is now only the bus part, the tester's: it opens the segment, runs the
@@ -39,7 +45,13 @@ passes of the models' interface (shared/models/MODELS.md, "A pass") on the
 host's clock, sends what the models make, and gives the Gene what others put on
 the segment. Each pass steps and emits the VCM first and gives its frames to the
 Gene, then steps and emits the Gene (gene.md: the inverter gets the VCM's frame
-in the pass that made it).
+in the pass that made it) and gives its frames to the VCM, which reads the
+shaft's speed on 0x054: without it every start fails (vcm.md).
+
+From tag 2026.12.28.6 (the gen-inhibit reviewer, 2026-12-28) the VCM asks as the
+truck's does: crank stages with a peak of 1736 counts, a failed start tried
+again about 10 s later, and the count of failed starts on 0x5A0, which the
+model sends. --stop-at replaced --gen-seconds, as in the model.
 
 What changed from the old Gene class and VCM schedule here, by the modeler's
 fixes (gene.md "Defects of the old code, fixed since the move"):
@@ -48,7 +60,8 @@ fixes (gene.md "Defects of the old code, fixed since the move"):
   D3  0x644 and 0x617 are the VCM's. 0x644 B6 says whether the VCM commands
       cranking torque, not the inverter's state. With --latch-on-dup, 0x617
       B7 stays 0xC8 (no fault); it used to go to 0xCA. Only 0x471 stops, so
-      vehicle_runner.py's LATCHED verdict now rests on the silent 0x471.
+      vehicle_runner.py's LATCHED verdict now rests on the silent 0x471. Its
+      disarm on 0xCA is rehearsed with --fault-at (bench/test_rehearsal.py).
   D4  the latch fires only on a counter equal to the one of the frame before
       it on the bus; it used to fire also when a strict receiver's count came
       round to the last frame it took.
@@ -89,12 +102,22 @@ CMD = 0x051
 PT_EXT = 0x18EFC000          # so the "extended frames present" check passes
 PT_EXT_PERIOD_S = 0.100
 MAX_SLEEP_S = 0.002          # the longest sleep between passes
+# The most host time one pass counts. After a pass more than 80 ms late (8 slots)
+# the Gene starts its 10 ms slots anew from that moment, while the VCM keeps its
+# grid. The two then stay out of phase for the rest of the run, and with
+# --receiver last the phase decides whose frame is the newest at the Gene's tick
+# (seen 2026-12-28: the same scenario gave INHIBIT FAILED and INHIBIT LEAKED).
+MAX_GAP_S = 0.050
 MINE_KEEP_S = 0.5            # how long a sent 0x051 is kept to know its loopback
 
 
 def to_msg(f):
     return can.Message(arbitration_id=f.arb_id, is_extended_id=f.ext,
                        data=f.data, dlc=len(f.data))
+
+
+def seconds_or_never(text):
+    return None if text == "never" else float(text)
 
 
 def main():
@@ -105,25 +128,40 @@ def main():
     ap.add_argument("--no-start", action="store_true")
     ap.add_argument("--start-at", type=float, default=12.0,
                     help="s after launch that the VCM tries to start the engine")
-    ap.add_argument("--gen-seconds", type=float, default=8.0,
-                    help="how long the VCM keeps the generator loaded")
+    ap.add_argument("--stop-at", type=seconds_or_never, default=20.0,
+                    help="s after launch from which the VCM asks no more and "
+                         "stops an engine that runs, or 'never' (default 20)")
+    ap.add_argument("--fault-at", type=float, default=None,
+                    help="s after launch from which 0x617 B7 reads 0xCA "
+                         "(default: never)")
+    ap.add_argument("--fault-until", type=float, default=None,
+                    help="s after launch from which it reads 0xC8 again "
+                         "(default: never); needs --fault-at")
     ap.add_argument("--duration", type=float, default=90.0)
     ap.add_argument("--channel", default=SEGMENT)
     ap.add_argument("--port", type=int, default=PORT)
     a = ap.parse_args()
+    try:
+        cmd = GenCommand(start_at=a.start_at, stop_at=a.stop_at,
+                         start=not a.no_start, fault_at=a.fault_at,
+                         fault_until=a.fault_until)
+    except ValueError as e:                 # before the bus is opened
+        ap.error(str(e))
 
     b = busmod.open_bus(argparse.Namespace(transport="virtual",
                                            channel=a.channel, port=a.port,
                                            bitrate=500000),
                         receive_own_messages=False)
-    clock = HostClock()
-    cmd = GenCommand(start_at=a.start_at, gen_seconds=a.gen_seconds,
-                     start=not a.no_start)
+    clock = HostClock(max_gap_s=MAX_GAP_S)
     vcm = VCM(clock, gen_command=cmd)
     gene = Gene(clock, receiver=a.receiver, latch_on_dup=a.latch_on_dup)
-    print("bench vehicle on %s:%d  receiver=%s latch_on_dup=%s start_at=%s"
+    print("bench vehicle on %s:%d  receiver=%s latch_on_dup=%s start_at=%s "
+          "stop_at=%s fault_at=%s fault_until=%s"
           % (a.channel, a.port, a.receiver,
-             a.latch_on_dup, "never" if a.no_start else a.start_at))
+             a.latch_on_dup, "never" if a.no_start else a.start_at,
+             "never" if a.stop_at is None else a.stop_at,
+             "never" if a.fault_at is None else a.fault_at,
+             "never" if a.fault_until is None else a.fault_until))
 
     # This transport loops our own frames back to us, so every frame we send
     # would otherwise reach the modelled inverter twice -- which looks exactly
@@ -161,6 +199,7 @@ def main():
             gene.emit()
             for f in gene.ports["pt"].drain():
                 b.send(to_msg(f))
+                vcm.ports["pt"].deliver(f)                 # 0x054: the shaft's speed
             if t >= next_ext:
                 b.send(can.Message(arbitration_id=PT_EXT, is_extended_id=True,
                                    data=bytes(8), dlc=8))
@@ -169,10 +208,11 @@ def main():
                     next_ext += PT_EXT_PERIOD_S
             if t >= next_print:
                 next_print += 2.0
-                print("\r  t=%6.1f  vcm_cmd=%6d  gene_tq=%6d  rpm=%5d  "
-                      "accepted=%d %s" % (t, cmd.command(t - cmd.t0)[0],
-                                          int(round(gene.torque)), int(round(gene.rpm)),
-                                          gene.accepted, "LATCHED" if gene.latched else ""),
+                print("\r  t=%6.1f  vcm=%-4s cmd=%6d  gene_tq=%6d  rpm=%5d  "
+                      "failed_starts=%d accepted=%d %s"
+                      % (t, cmd.stage, cmd.torque(t), int(round(gene.torque)),
+                         int(round(gene.rpm)), vcm.failed_starts, gene.accepted,
+                         "LATCHED" if gene.latched else ""),
                       end="", flush=True)
             due = min(x for x in (vcm.next_due(), gene.next_due(), next_ext) if x is not None)
             wait = due - t
@@ -181,8 +221,10 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        print("\nbench vehicle stopping. accepted=%d latched=%s"
-              % (gene.accepted, gene.latched))
+        print("\nbench vehicle stopping. accepted=%d latched=%s requests=%d "
+              "failed_starts=%d rpm=%d"
+              % (gene.accepted, gene.latched, cmd.requests, vcm.failed_starts,
+                 int(round(gene.rpm))))
         b.shutdown()
 
 

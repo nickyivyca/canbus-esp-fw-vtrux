@@ -39,6 +39,7 @@ sys.path.insert(0, HERE)
 if MUT:
     sys.path.insert(0, MUT)
 import gi_paths  # noqa: E402
+import vcm_ask  # noqa: E402
 import arm_rulings as AR  # noqa: E402
 import interlock_judge as IJ  # noqa: E402
 
@@ -88,7 +89,7 @@ def reset_checks():
 
 def enc(arb, **sig):
     if arb == 0x051:
-        return IJ.db(IJ.PTX).encode_message(0x051, dict({"gen_torque_cmd": 0, "gen_rpm_ref": -1}, **sig)).hex()
+        return vcm_ask.encode(IJ.db(IJ.PTX), **sig).hex()
     m = IJ.db(IJ.PT).get_message_by_frame_id(arb)
     full = {s.name: 0 for s in m.signals}
     if arb == 0x054:
@@ -97,7 +98,8 @@ def enc(arb, **sig):
     return m.encode(full, strict=False).hex()
 
 
-def wire(t0=0.0, t1=10.0, skip=(), stat=11, b7=0xC8, rpm=None, torque=0, soc_from=None, every=None, gap=None):
+def wire(t0=0.0, t1=10.0, skip=(), stat=11, b7=0xC8, rpm=None, torque=0, soc_from=None, every=None, gap=None,
+         ref=vcm_ask.NOT_ASKING_RAW):
     """The arm gate's frames from t0 to t1 at the replay's rates (0x051 100 Hz, 0x440, 0x411,
     0x639 20 Hz, 0x617 4 Hz, 0x054 100 Hz when rpm is given): every condition holds unless
     changed. every: {id: period}; gap: (id, from, to) with no frames of id."""
@@ -116,7 +118,7 @@ def wire(t0=0.0, t1=10.0, skip=(), stat=11, b7=0xC8, rpm=None, torque=0, soc_fro
                 continue
             if arb == 0x411 and soc_from is not None and t < soc_from:
                 continue
-            h = {0x051: lambda: enc(0x051, gen_torque_cmd=torque), 0x440: lambda: enc(0x440, bcm_mainc_stat=stat),
+            h = {0x051: lambda: enc(0x051, rpm_ref_raw=ref, torque=torque), 0x440: lambda: enc(0x440, bcm_mainc_stat=stat),
                  0x411: lambda: "4e20000000000000", 0x639: lambda: "0000000000002000",
                  0x617: lambda: "00000000000000%02x" % b7, 0x054: lambda: enc(0x054, GENE_RotSpd=rpm)}[arb]()
             out.append((t, arb, h))
@@ -135,6 +137,7 @@ def gate_checks():
           held(wire()))
     for label, w in (("no 0x051 (1)", wire(skip=(0x051,))),
                      ("0x051 asks for torque (6)", wire(torque=50)),
+                     ("0x051 asks by its speed reference alone, raw 0x8000 (6)", wire(ref=0x8000)),
                      ("no 0x440 (2)", wire(skip=(0x440,))),
                      ("contactors open, bcm_mainc_stat 0 (2)", wire(stat=0)),
                      ("contactors in a state other than 11 or 12 (2)", wire(stat=10)),
@@ -617,7 +620,9 @@ MUTANTS = [
     ("arm_rulings.py", "the generator speed not read", 'last[0x054][1].get("GENE_RotSpd", 300) < 300', "True"),
     ("arm_rulings.py", "0x054 required present", "(not fresh(0x054) or ", "(fresh(0x054) and "),
     ("arm_rulings.py", "the torque command not read", '              and last[0x051][1].get("gen_torque_cmd", 1) == 0\n', ""),
-    ("arm_rulings.py", "0x639 not required", "              and fresh(0x639)\n", ""),
+    ("arm_rulings.py", "the speed reference not read",
+     '              and not vcm_ask.asks_by_speed(last[0x051][1].get("gen_rpm_ref_raw", vcm_ask.ASKS_FROM_RAW))\n', ""),
+    ("arm_rulings.py", "0x639 not required","              and fresh(0x639)\n", ""),
     ("arm_rulings.py", "frames after the wait judged", "        if t < t0 or t > t1:\n", "        if t < t0:\n"),
     ("arm_rulings.py", "a hold ends one frame late", "            spans.append((start, prev))\n            start = None\n",
      "            spans.append((start, t))\n            start = None\n"),

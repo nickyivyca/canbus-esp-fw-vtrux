@@ -43,8 +43,8 @@
  *   fc_gate_none      armed with the whole interlock set but no 0x5A0: never live in 5 s, and
  *                     the last 0x7F8 reads arm_block 18; then 0x5A0 starts: live within 1 s.
  *   fc_gate_order4    no 0x5A0 and no 0x639: arm_block 12 (condition 4 before 11).
- *   fc_gate_order6    no 0x5A0 and the VCM requesting the engine (gen_rpm_ref >= 0): arm_block
- *                     18 (11 before 6).
+ *   fc_gate_order6    no 0x5A0 and the VCM requesting the engine (gen_rpm_ref raw 0x8000 or
+ *                     more): arm_block 18 (11 before 6).
  *   fc_stale          live, then 0x5A0 stops while the rest goes on: abort_latched, not live, at
  *                     the end of a round 1.0 s to 1.0 s + two rounds after the last 0x5A0 (the
  *                     first 0x051 after its 1.0 s window, the evidence rule); the last 0x7F8
@@ -136,7 +136,7 @@ static uint8_t g_ctr;
 static int g_fcount;              /* 0x5A0 B5; < 0: no 0x5A0 in the round */
 static bool g_key = true;         /* 0x592 IgnitionKeyState */
 static bool g_shift = true;       /* send 0x639 */
-static bool g_wants_engine;       /* 0x051 gen_rpm_ref 1000 rpm (>= 0): spec 7 condition 6 fails */
+static bool g_wants_engine;       /* 0x051 gen_rpm_ref raw 0x83E8, 0x8000 or more: spec 7 condition 6 fails */
 static int64_t g_t_fc = -1;       /* when the last 0x5A0 was delivered */
 
 static void feed(uint32_t id, const uint8_t *d, uint8_t dlc, int64_t us)
@@ -169,7 +169,7 @@ static void round_rest(void)
     memcpy(cmd, VCM, sizeof(cmd));
     if (g_wants_engine)
     {
-        const unsigned raw = 1000u + 32768u;     /* gen_rpm_ref LE, offset -32768 */
+        const unsigned raw = 0x83E8u;            /* gen_rpm_ref, LE */
         cmd[3] = (uint8_t)(raw & 0xFF);
         cmd[4] = (uint8_t)(raw >> 8);
     }
@@ -518,7 +518,7 @@ static void fc_gate_order4(const char *cs)
 static void fc_gate_order6(const char *cs)
 {
     gate_order(cs, "cond11_before_6", false, true, 18,
-               "no 0x5A0 and gen_rpm_ref 1000 rpm (condition 11 before condition 6)");
+               "no 0x5A0 and gen_rpm_ref raw 0x83E8 (condition 11 before condition 6)");
 }
 
 static void fc_stale(const char *cs)

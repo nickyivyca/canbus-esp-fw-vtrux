@@ -39,14 +39,16 @@ def _f(t, ident, data, dlc=None):
     return "f %d %03X %d %s" % (t, ident, dlc, hexs)
 
 
-def cmd(t, ctr, b0=0x08, torque=0, rpm_ref=-1):
+def cmd(t, ctr, b0=0x08, torque=0, rpm_ref_raw=0x7FFF):
     """0x051 VCM generator command, DLC 6.
 
-    B1-B2 gen_torque_cmd LE offset -32768; B3-B4 gen_rpm_ref same;
+    B1-B2 gen_torque_cmd LE offset -32768; B3-B4 gen_rpm_ref LE, given here as
+    the raw count: 0x7FFF is 0 rpm, which the VCM sends while it does not ask,
+    and it asks from raw 0x8000 (spec 7 condition 6; user, Q129, 2026-12-28).
     B5 low nibble is the rolling counter.
     """
     tq = torque + 32768
-    rr = rpm_ref + 32768
+    rr = rpm_ref_raw
     return _f(t, 0x051, [b0, tq & 0xFF, (tq >> 8) & 0xFF,
                          rr & 0xFF, (rr >> 8) & 0xFF, ctr & 0x0F])
 
@@ -269,9 +271,9 @@ next genuine frame whenever the VCM is also in 0x08.
 def s_b0_held():
     L = ["mode 0 3 500"]
     L += cmd_train(1 * S, 2 * S, 20 * MS)
-    # VCM requests a start: B0=0x0B, torque nonzero, rpm_ref positive.
+    # VCM requests a start: B0=0x0B, torque nonzero, rpm_ref above raw 0x8000.
     L += cmd_train(2 * S, 3 * S, 20 * MS, ctr0=0, b0=0x0B,
-                   torque=400, rpm_ref=1200)
+                   torque=400, rpm_ref_raw=0x8000 + 1200)
     L += ["end %d" % (4 * S)]
     return sorted_directives(L)
 
@@ -677,8 +679,8 @@ def s_disable_freezes_live():
 
 
 @scenario("arm-gate-vcm-wants-engine", """
-The VCM is requesting the engine when the device arms (rpm_ref >= 0, nonzero
-torque), then stops requesting.
+The VCM is requesting the engine when the device arms (gen_rpm_ref above raw
+0x8000, nonzero torque), then stops requesting.
 
 EXPECT: blocked on "VCM requesting engine", then on nothing, then live. The
 only transition the gate arms into is "engine off, VCM tries to start it, we
@@ -686,7 +688,7 @@ stop it".
 """)
 def s_gate_vcm_wants():
     L = ["mode 0 3 500"]
-    L += cmd_train(1 * S, 3 * S, 20 * MS, b0=0x0B, torque=300, rpm_ref=900)
+    L += cmd_train(1 * S, 3 * S, 20 * MS, b0=0x0B, torque=300, rpm_ref_raw=0x8000 + 900)
     L += cmd_train(3 * S, 5 * S, 20 * MS)
     L += ["end %d" % (6 * S)]
     return sorted_directives(L)
@@ -1231,8 +1233,8 @@ This is spec 7.1's "armed but silent", and it is the half of the design that
 answers the user's requirement to be armed before the VCU asserts the enable
 flag and torque, rather than racing it. Every arm-gate condition is satisfied
 during a key-off on the real truck: 0x051 outlives the key by a median 77 s,
-the generator is stopped, gen_rpm_ref reads its engine-off null (raw 0x7FFF ->
--1, which passes the >= 0 test) and torque is zero.
+the generator is stopped, gen_rpm_ref reads raw 0x7FFF (0 rpm, below raw 0x8000,
+so gate condition 6 holds) and torque is zero.
 """, autokey=False)
 def s_key_arms_while_off():
     L = ["mode 0 3 500"]
@@ -2290,7 +2292,7 @@ def s_rearm_keeps_section6():
 
 
 @scenario("arm-gate-torque-only", """
-Spec 7 condition 6 requires BOTH halves: gen_rpm_ref at its engine-off null AND
+Spec 7 condition 6 requires BOTH halves: gen_rpm_ref below raw 0x8000 AND
 gen_torque_cmd zero. Nothing presented the second half on its own, so the
 rpm_ref check always blocked first and removing the torque check entirely
 changed no trace in the suite (round-4 mutation R09).
@@ -2300,14 +2302,14 @@ torque, and spec 7.1's unresolved note is about exactly this state -- B0 0x0B
 spanning motoring and generating, separated by the SIGN of the torque, with the
 present test blocking both.
 
-EXPECT: rpm_ref at the null (-1) with torque +200 blocks on "VCM commanding
+EXPECT: rpm_ref at raw 0x7FFF with torque +200 blocks on "VCM commanding
 torque" -- NOT on "VCM requesting engine", which would mean the other half
 caught it -- and the device goes live once torque returns to 0.
 """, autobms=False)
 def s_arm_gate_torque_only():
     L = ["mode 0 3 500"]
-    L += cmd_train(1 * S, 4 * S, 20 * MS, torque=200, rpm_ref=-1)
-    L += cmd_train(4 * S, 7 * S, 20 * MS, torque=0, rpm_ref=-1)
+    L += cmd_train(1 * S, 4 * S, 20 * MS, torque=200, rpm_ref_raw=0x7FFF)
+    L += cmd_train(4 * S, 7 * S, 20 * MS, torque=0, rpm_ref_raw=0x7FFF)
     L += _healthy_bg(1 * S, 7 * S)
     L += ["end %d" % (8 * S)]
     return sorted_directives(L)
@@ -2324,8 +2326,8 @@ made sign-aware, these two scenarios are what will show which way.
 """, autobms=False)
 def s_arm_gate_torque_negative():
     L = ["mode 0 3 500"]
-    L += cmd_train(1 * S, 4 * S, 20 * MS, torque=-200, rpm_ref=-1)
-    L += cmd_train(4 * S, 7 * S, 20 * MS, torque=0, rpm_ref=-1)
+    L += cmd_train(1 * S, 4 * S, 20 * MS, torque=-200, rpm_ref_raw=0x7FFF)
+    L += cmd_train(4 * S, 7 * S, 20 * MS, torque=0, rpm_ref_raw=0x7FFF)
     L += _healthy_bg(1 * S, 7 * S)
     L += ["end %d" % (8 * S)]
     return sorted_directives(L)
