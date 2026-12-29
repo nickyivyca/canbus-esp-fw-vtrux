@@ -28,8 +28,10 @@ Two modes:
                   current out of the charger's CAN telemetry instead would let
                   the interposer charge the battery by rewriting a status
                   message. The charger's wake output, a wire to the VCM, comes
-                  on the same link (from shared/models 2026.12.28.10).
-  --mode replay   replays the VCU and BMS frames out of a real capture. Nothing
+                  on the same link (from shared/models 2026.12.28.10). The
+                  BMS sends from the start, and the VCM's session starts
+                  SESSION_START_S after the BMS's first frame.
+  --mode replay  replays the VCU and BMS frames out of a real capture. Nothing
                   is modelled; the bytes are the truck's own. See replay.py for
                   the offline (no-CAN) equivalent.
 
@@ -74,6 +76,48 @@ PHYS_PERIOD = 0.020              # physics-link update interval, simulated s
 # places each load step from the two, and at %.1f the placement was off by
 # up to 100 ms (c40b's evap-override-imbalanced-hold).
 SOC100_FMT = "BMS: bcm_soc reads 100 %% on the bus at t=%.3fs"
+
+
+# When the VCM's session starts (the charge-interposer reviewer, 2026-12-29).
+# The VCM model starts at the CHARGER command with the flow bit on
+# (shared/models, vcm.md, "A session's start"). At a plug-in the truck's BMS
+# closes its contactors 5.96 to 6.25 s after its first frame, and that command
+# comes after it. Until 2026-12-29 the session started with the simulator, so
+# the charger's first state 12 could meet the BMS's fill values.
+SESSION_START_S = 9.1
+
+
+class SessionStart(object):
+    """Starts the VCM's charge control `after_s` after the BMS's first frame
+    (None: SESSION_START_S). The harness gives it each frame that the truck
+    sends, seen(), and calls run() before the models' step. Only the first
+    session: a restart after a replug is the VCM model's own."""
+
+    def __init__(self, truck, after_s=None):
+        self.cc = truck.vcm.charge_control
+        self.after_s = SESSION_START_S if after_s is None else after_s
+        self.first = None               # the BMS's first frame
+        self.at = None                  # when the session started
+
+    def seen(self, frame):
+        if self.first is None and frame.arb_id == 0x410:
+            self.first = frame.t
+
+    @property
+    def due(self):
+        """When the session starts, or None: started, or no BMS frame yet."""
+        if self.first is None or self.at is not None:
+            return None
+        return self.first + self.after_s
+
+    def run(self, t):
+        """-> True on the pass that starts the session."""
+        # 1 us: the times are sums of steps
+        if self.due is None or t < self.due - 1e-6:
+            return False
+        self.at = t
+        self.cc.start(t)
+        return True
 
 
 class SilenceStop(object):
@@ -246,7 +290,7 @@ def run_model(args, b, phys):
     wall0 = time.time()
     next_phys = 0.0
     next_report = 0.0
-    cc.start()
+    session = SessionStart(truck)
     log.info("model start: soc=%.1f%% imbalance=%.2f%% evap=%s time-scale=%g%s",
              pk.soc_pct, args.imbalance, args.evap, args.time_scale,
              "  [above-ceiling start: 0 A setpoint]"
@@ -325,6 +369,9 @@ def run_model(args, b, phys):
         # it on the physics link); the loads' draw and the contactors are
         # the models' (Truck).
         charger_i = pk.inputs.charger_current_a
+        if session.run(t):
+            log.info("the VCM's session starts at t=%.2fs, %.2f s after the "
+                     "BMS's first frame", t, t - session.first)
         truck.step()
         peak["n"] += 1
         for key, v in (("i", charger_i), ("vmax", pk.vmax),
@@ -347,6 +394,7 @@ def run_model(args, b, phys):
         # catch-up after a late pass.
         truck.emit()
         for f in truck.drain():
+            session.seen(f)
             b.send(can.Message(arbitration_id=f.arb_id, is_extended_id=f.ext,
                                data=f.data))
             # Spec 9 (user, 2026-10-10): the high-cell scenarios release

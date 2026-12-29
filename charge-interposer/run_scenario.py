@@ -2560,6 +2560,7 @@ def run_one(sc, args, outdir):
     inv = None
     order = None
     hold = None
+    fill = None
     reset = None
     board_start = None
     if tap is not None:
@@ -2617,6 +2618,7 @@ def run_one(sc, args, outdir):
                 order = fault_and_drop_order(trace_path)
             if any(k == "hold_follows_loads" for k, _v in sc.expect):
                 hold = hold_series_from_trace(trace_path)
+            fill = fill_overlap(trace_rows(trace_path))
             l1 = check_flight_core(trace_path,
                                    keep=getattr(args, "keep_traces", False))
     stimulus = None
@@ -2647,7 +2649,7 @@ def run_one(sc, args, outdir):
                     acker_first=acker_first, stimulus=stimulus, vstim=vstim,
                     hold_wire=hold_wire, wrows=wrows, prio=prio,
                     witness_void=witness_void, board_start=board_start,
-                    misfits=misfits)
+                    misfits=misfits, fill=fill)
 
 
 def board_tap(args, int_log, platform=None):
@@ -3679,6 +3681,61 @@ def fault_and_drop_order(trace_path):
     return (t_flag, t_drop)
 
 
+# The simulated truck's start (the charge-interposer reviewer, 2026-12-29).
+# After a wake the BMS sends 8.19 V as bcm_cell_vmax, a fill value. On the
+# truck no fill frame comes while the charger's newest state is 12: 0 of 19,503
+# in the archive (reverse-it, interposer-firmware/bms_fill_contactors.txt). In
+# run emulated_sc_56d86adb one came at 9 starts, and 8 of those cores tripped
+# on spec 6's hard ceiling. Such a run is not a product result.
+FILL_VMAX_V = 8.0               # above every real cell voltage
+
+
+def trace_rows(trace_path):
+    """The frames of a flight trace -> (side, ms, id, data), side "V" or "C";
+    None if there is no trace."""
+    if not Path(str(trace_path)).exists():
+        return None
+
+    def rows():
+        with open(str(trace_path), "r") as f:
+            for line in f:
+                p = line.split()
+                if len(p) >= 5 and p[0] in ("V", "C"):
+                    yield p[0], int(p[1]), int(p[2], 16), bytes.fromhex(p[4])
+    return rows()
+
+
+def fill_overlap(rows):
+    """-> (ok, why): no 0x430 with the fill value came while the charger's
+    newest state was 12, over every wake of the BMS in the run. None if
+    `rows` is None. rows: trace_rows()'s."""
+    if rows is None:
+        return None
+    import protocol as P                # local: run_scenario stays light
+    state = mainc = None
+    n, over = 0, []
+    for side, ms, fid, data in rows:
+        if side == "C" and fid == 0x18FFD4C0 and data[0] == 0:
+            state = P.decode(P.BEL, fid, data).get("BELINV_state")
+        elif side == "V" and fid == 0x440:
+            mainc = P.decode(P.EPRI, fid, data).get("bcm_mainc_stat")
+        elif side == "V" and fid == 0x430 and P.decode(
+                P.EPRI, fid, data).get("bcm_cell_vmax", 0.0) > FILL_VMAX_V:
+            n += 1
+            if state == P.CHG_STATE_CHARGING:
+                over.append((ms, mainc))
+    if not n:
+        return (False, "the BMS sent no bcm_cell_vmax fill value, so its wake "
+                       "is not in the trace")
+    if over:
+        return (False, "%d of %d bcm_cell_vmax fill frames came with the "
+                       "charger in state 12, the first at %d ms with "
+                       "bcm_mainc_stat %s" % (len(over), n, over[0][0],
+                                              over[0][1]))
+    return (True, "%d bcm_cell_vmax fill frames, none with the charger in "
+                  "state 12" % n)
+
+
 # A board run's order, from the PCAN witness on its device clock (reviewer,
 # 2026-10-14). The witness sees the charger's fault frame only after the
 # board has forwarded it; the board had it on CAN2 one bridge latency
@@ -4579,7 +4636,8 @@ def _wsl_path(p):
 def evaluate(sc, veh_log, chg_log, int_log, timed_out, l1=None, inv=None,
              order=None, hold=None, diag82=None, reset=None, acker_first=None,
              stimulus=None, vstim=None, hold_wire=None, wrows=None,
-             prio=None, witness_void=None, board_start=None, misfits=None):
+             prio=None, witness_void=None, board_start=None, misfits=None,
+             fill=None):
     veh = veh_log.read_text(errors="replace")
     chg = chg_log.read_text(errors="replace")
     intp = int_log.read_text(errors="replace")
@@ -4630,6 +4688,10 @@ def evaluate(sc, veh_log, chg_log, int_log, timed_out, l1=None, inv=None,
     if board_start is not None:
         premises.append((board_start[0], "bench premise, the board's start: %s"
                          % board_start[1]))
+    # an emulated run: the simulated truck's start (fill_overlap)
+    if fill is not None:
+        premises.append((fill[0], "bench premise, the BMS's wake: %s"
+                         % fill[1]))
     for kind, val in sc.expect:
         if kind == "forced_order":
             ok, why = _forced_order(order, val["first"], val["min_gap_s"])

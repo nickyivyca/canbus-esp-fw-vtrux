@@ -35,6 +35,11 @@ drain=False, its error text "MissedFrames: ..." on an overrun row; a
 bus-error row with a BMS id is not logged; stop() returns at once with
 frames still queued. Mutants: blind to an overrun row (on_missed="mark"),
 the recv unguarded, draining after stop, and bus-error rows logged.
+
+The simulated truck's start (tester, 2026-12-29; the charge-interposer
+reviewer's ruling of that day): a bcm_cell_vmax fill frame with the charger in
+state 12 makes an emulated case NOT EXERCISED (run_scenario.fill_overlap); six
+mutants.
 """
 
 import os
@@ -245,7 +250,81 @@ def test_witness_premise():
             (took, w3.error, w3.n, len(many.left))
 
 
-TESTS = [test_forced_order_premise, test_kvaser_premise, test_witness_premise]
+def _start_rows(fills, state12, vmax=8.19):
+    """A start as a trace has it: 0x430 with `vmax` at each of `fills` (ms),
+    then a real voltage; the charger's status page every 100 ms, in state 12
+    from `state12` on; bcm_mainc_stat 11."""
+    import protocol as P
+    # charger_sim's own page 0, with the state in B5
+    page = {s: bytes.fromhex("00bf301e80%02x0000" % s) for s in (1, 12)}
+    assert [P.decode(P.BEL, 0x18FFD4C0, page[s])["BELINV_state"]
+            for s in (1, 12)] == [1, 12]
+    cell = {v: P.encode(P.EPRI, 0x430, {"bcm_cell_vmax": v})
+            for v in (vmax, 3.36)}
+    rows = [("C", t, 0x18FFD4C0, page[12 if t >= state12 else 1])
+            for t in range(0, 3000, 100)]
+    rows += [("V", t, 0x430, cell[vmax]) for t in fills]
+    rows += [("V", t, 0x430, cell[3.36]) for t in (2500, 2550)]
+    rows.append(("V", 5, 0x440, P.encode(P.EPRI, 0x440,
+                                         {"bcm_mainc_stat": 11})))
+    return sorted(rows, key=lambda r: r[1])
+
+
+def test_fill_premise():
+    """The simulated truck's start (the charge-interposer reviewer,
+    2026-12-29): a bcm_cell_vmax fill frame with the charger's newest state 12
+    makes the case NOT EXERCISED, at any wake of the BMS; so does a trace with
+    no fill frame. run_one reads it from the trace before the L1 replay
+    removes it."""
+    import inspect
+    from pathlib import Path
+    import scratch_dir
+    ok, why = R.fill_overlap(_start_rows([110, 160], 1000))
+    assert ok and why.startswith("2 bcm_cell_vmax fill frames, none"), why
+    ok, why = R.fill_overlap(_start_rows([110, 160], 100))
+    assert not ok and "2 of 2" in why and "at 110 ms" in why \
+        and "bcm_mainc_stat 11" in why, why
+    # one of the two, as at the 9 starts of emulated_sc_56d86adb
+    ok, why = R.fill_overlap(_start_rows([190, 240], 200))
+    assert not ok and "1 of 2" in why, why
+    # a later wake counts too, and the charger's newest state decides
+    ok, why = R.fill_overlap(_start_rows([110, 160, 2210], 1000))
+    assert not ok and "1 of 3" in why and "at 2210 ms" in why, why
+    off = [r for r in _start_rows([110, 160, 2210], 1000) if r[1] < 2100]
+    off += [("C", 2150) + _start_rows([], 9999)[0][2:]] + [
+        r for r in _start_rows([110, 160, 2210], 1000)
+        if r[1] >= 2100 and r[0] == "V"]
+    assert R.fill_overlap(off)[0], R.fill_overlap(off)
+    # nothing to judge it on
+    ok, why = R.fill_overlap(_start_rows([], 1000))
+    assert not ok and "no bcm_cell_vmax fill value" in why, why
+    assert R.fill_overlap(None) is None
+    src = inspect.getsource(R.run_one)
+    assert "misfits=misfits, fill=fill)" in src, "run_one does not pass it on"
+    assert 0 < src.find("fill = fill_overlap(trace_rows(trace_path))") \
+        < src.find("l1 = check_flight_core(trace_path"), "read after the replay"
+    with scratch_dir.run("forced-order-fill") as d:
+        d = Path(d)
+        tr = d / "x.l1.trace"
+        assert R.trace_rows(tr) is None
+        rows = _start_rows([190, 240], 200)
+        tr.write_text("K x 1\nT 0\n" + "".join(
+            "%s %d %X %d %s\n" % (s, t, i, i > 0x7FF, b.hex())
+            for s, t, i, b in rows))
+        assert list(R.trace_rows(tr)) == rows
+        logs = [d / "v.log", d / "c.log", d / "i.log"]
+        for p in logs:
+            p.write_text("")
+        for fill, void in ((R.fill_overlap(rows), True), ((True, "x"), False),
+                           (None, False)):
+            res = R.evaluate(R.BY_NAME["normal-full"], *logs, False, fill=fill)
+            v, why = R.verdict_of(res)
+            assert (v == "NOT EXERCISED") == void, (v, why)
+            assert not void or "the BMS's wake" in why, why
+
+
+TESTS = [test_forced_order_premise, test_kvaser_premise, test_witness_premise,
+         test_fill_premise]
 
 
 # ---- can-fail -------------------------------------------------------------
@@ -275,6 +354,19 @@ _ORIG_SCEN = R.SCENARIOS
 _ORIG_KV = R.kvaser_void
 _ORIG_WO = R.witness_outcome
 _ORIG_EVAL = R.evaluate
+_ORIG_FILL = R.fill_overlap
+_ORIG_FILL_V = R.FILL_VMAX_V
+
+
+def _fill_first_wake(rows):
+    """fill_overlap over the first 2 s alone."""
+    return None if rows is None else _ORIG_FILL(r for r in rows if r[1] < 2000)
+
+
+def _fill_none_ok(rows):
+    """fill_overlap that takes a trace with no fill frame."""
+    got = _ORIG_FILL(rows)
+    return (True, "none") if got and "sent no" in got[1] else got
 
 
 def _outcome_as_before(witness, score):
@@ -375,6 +467,19 @@ MUTANTS = {
          "the diag witness drains after stop (drain=False not passed)"),
         ("D:DiagWitness", _logs_bus_errors,
          "the diag witness logs a bus-error row reader_guard.screen keeps")],
+    "test_fill_premise": [
+        ("fill_overlap", lambda: (lambda rows: None if rows is None
+                                  else (True, "2 bcm_cell_vmax fill frames, none")),
+         "the BMS's wake never judged"),
+        ("fill_overlap", lambda: _fill_first_wake,
+         "only the BMS's first wake judged"),
+        ("fill_overlap", lambda: _fill_none_ok,
+         "a trace with no fill frame accepted"),
+        ("FILL_VMAX_V", lambda: 9.0, "the fill value not recognised"),
+        ("evaluate", lambda: (lambda *a, **k: _ORIG_EVAL(*a, **dict(k, fill=None))),
+         "the wake's premise dropped by evaluate"),
+        ("verdict_of", lambda: _verdict_no_premises,
+         "the wake's premise ignored by the verdict")],
 }
 
 
@@ -411,6 +516,8 @@ def main():
                 R.kvaser_void = _ORIG_KV
                 R.witness_outcome = _ORIG_WO
                 R.evaluate = _ORIG_EVAL
+                R.fill_overlap = _ORIG_FILL
+                R.FILL_VMAX_V = _ORIG_FILL_V
                 _DC.DiagWitness = _ORIG_DW
     print("\n%d of %d %s" % (n - bad, n, "mutants caught" if can_fail else "passed"))
     return 1 if bad else 0

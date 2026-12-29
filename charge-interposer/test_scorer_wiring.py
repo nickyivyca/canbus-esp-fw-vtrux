@@ -1115,7 +1115,7 @@ def main():
           "interposer_sim prints the line DIAG_MISFITS reads, from "
           "core.diag_misfits")
     check("misfits = diag_misfits_check(int_log.read_text(" in src
-          and "misfits=misfits)" in src
+          and "misfits=misfits, fill=fill)" in src
           and 'if not args.external_interposer and "--bypass" not in '
               'sc.interposer:\n        misfits = diag_misfits_check' in src,
           "run() judges the misfit line on every emulated run whose core is "

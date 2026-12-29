@@ -62,14 +62,20 @@ def test_scenario_args():
 
 
 def test_loop():
-    """The core arms on the loop's charge, the 0x410's age stays inside one
+    """The VCM's session starts SESSION_START_S after the BMS's first frame,
+    the core arms on the loop's charge, the 0x410's age stays inside one
     period, and the control's delay adds to it."""
     lp = H.Loop()
-    lp.run(8.0)
+    start = H.VS.SESSION_START_S
+    lp.run(start - 0.1)
+    assert lp.state() == "PASSTHROUGH" and not lp.sp, (lp.state(), lp.sp)
+    lp.run(start + 8.0)
+    assert abs(lp.session.at - lp.session.first - start) < 1e-5, (
+        lp.session.first, lp.session.at)
     assert lp.state() == "MONITOR", lp.state()
     assert lp.truck.pack.current_a > 5.0, lp.truck.pack.current_a
     period = H.BMSM.FRAME_PERIOD_S
-    ages = [a for t, a in lp.ages if t > 4.0]
+    ages = [a for t, a in lp.ages if t > start + 4.0]
     assert len(ages) > 8 and max(ages) <= period + 1e-3, ages
     lp.delay_410_s = 0.2
     t0 = lp.t
@@ -83,7 +89,7 @@ def test_loop():
 def test_load_step():
     """The load changes at its own time, not at the next frame's."""
     lp = H.Loop()
-    lp.run(3.0)
+    lp.run(H.VS.SESSION_START_S + 3.0)
     assert abs(lp.truck.loads.p12_w - H.HIGH_W) < 1e-9
     at = lp.t + 0.0137
     lp.load = (at, H.LOW_W)
@@ -97,7 +103,7 @@ def test_children():
     """Each offset runs from the same state in a child, and the parent's
     charge does not move. A child that fails stops the check."""
     lp = H.Loop()
-    lp.run(2.0)
+    lp.run(H.VS.SESSION_START_S + 2.0)
     t0 = lp.t
     H.one_case = lambda p, off, d: {
         "offset_ms": off * 1000.0, "t": p.t, "delay": d,
@@ -173,8 +179,17 @@ def _no_410(self, f):
         _ORIG_L["_to_core"](self, f)
 
 
+def _start_at_once(self, _t):
+    """The session with the loop's first pass, as before 2026-12-29."""
+    if self.at is None:
+        self.at = 0.0
+        self.cc.start()
+
+
 # (what, the object, the attribute, its replacement, the test that catches it)
 MUTANTS = [
+    ("the session started at once", H.VS.SessionStart, "run", _start_at_once,
+     test_loop),
     ("two counts allowed", H, "judge", _judge_two_counts, test_judge),
     ("the window not read", H, "judge", _judge_no_window, test_judge),
     ("the scenario's own load steps kept", H, "scenario_args", _keeps_steps,

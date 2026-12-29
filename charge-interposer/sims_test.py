@@ -872,23 +872,34 @@ def repeat_seen_problems(charger_cls=None):
     return probs
 
 
-def closed_loop(vehicle, charger=(), pull_at=20.0, end=32.0, phys_in=None):
+# closed_loop()'s times are the clock's: the VCM's session starts
+# VS.SESSION_START_S after the BMS's first frame (2026-12-29)
+PULL_AT = VS.SESSION_START_S + 20.0
+LOOP_END = VS.SESSION_START_S + 32.0
+
+
+def closed_loop(vehicle, charger=(), pull_at=PULL_AT, end=LOOP_END,
+                phys_in=None, start_s=None, rows=None):
     """A closed loop of the two sims' models, joined by the CAN frames and by
     the physics link's own frames (charger_sim.phys_out, vehicle_sim.phys_in),
     with one handle pull at `pull_at` -> (the truck, [(t, id)] of the
-    truck's frames). `vehicle` and `charger` are the sims' arguments."""
+    truck's frames). `vehicle` and `charger` are the sims' arguments.
+    `start_s` replaces the session's start, for a can-fail; `rows` takes every
+    frame as (side, ms, id, data), as run_scenario's trace has them."""
     phys_in = phys_in or VS.phys_in
     clock = Clock()
     truck = VS.make_truck(VS.parse_args(list(vehicle)), clock)
     c = CS.make_charger(CS.build_parser().parse_args(list(charger)), clock)
     port = c.ports["pt"]
-    truck.vcm.charge_control.start()
+    session = VS.SessionStart(truck, start_s)
+    rows = [] if rows is None else rows
     seen = []
     while clock.now() < end:
         t = clock.advance(STEP)
         for fid, data in CS.phys_out(c):
             phys_in(truck, fid, data)
         c.set_input("pack_v", truck.pack.pack_v)
+        session.run(t)
         truck.step()
         c.step()
         if t >= pull_at and c.unplugged_t is None:
@@ -896,11 +907,50 @@ def closed_loop(vehicle, charger=(), pull_at=20.0, end=32.0, phys_in=None):
         truck.emit()
         c.emit()
         for f in truck.drain():
+            session.seen(f)
             port.deliver(f)
             seen.append((t, f.arb_id))
+            rows.append(("V", int(t * 1000.0), f.arb_id, bytes(f.data)))
         for f in port.drain():
             truck.deliver(f)
+            rows.append(("C", int(t * 1000.0), f.arb_id, bytes(f.data)))
     return truck, seen
+
+
+def session_start_problems(start_s=None):
+    """The VCM's session starts about 9.1 s after the BMS's first frame (the
+    charge-interposer reviewer, 2026-12-29): until then the VCM sends no
+    0x18EFC000, its first one is CHARGER with the flow bit on, the BMS's
+    contactors are closed by then, and the charger reaches state 12 after the
+    BMS's last fill frame. `start_s` replaces the start, for the can-fail."""
+    rows = []
+    closed_loop(["--soc", "60"], end=VS.SESSION_START_S + 4.0,
+                start_s=start_s, rows=rows)
+    first = next(ms for _s, ms, i, _d in rows if i == 0x410)
+    cmd = next(((ms, d) for _s, ms, i, d in rows if i == 0x18EFC000), None)
+    if cmd is None:
+        return ["the VCM sent no 0x18EFC000"]
+    probs = []
+    if not 9000 <= cmd[0] - first <= 9200:
+        probs.append("the VCM's first command comes %d ms after the BMS's "
+                     "first frame, not about 9.1 s" % (cmd[0] - first))
+    if cmd[1] != bytes(P.enc_master(1, P.MODE_CHARGER)):
+        probs.append("the VCM's first command is %s, not CHARGER with the "
+                     "flow bit on" % cmd[1].hex())
+    main = [P.decode(P.EPRI, 0x440, d)["bcm_mainc_stat"]
+            for _s, ms, i, d in rows if i == 0x440 and ms <= cmd[0]]
+    if not main or main[-1] not in (11, 12):
+        probs.append("bcm_mainc_stat is %s at the VCM's first command, not 11 "
+                     "or 12" % (main[-1] if main else "unseen"))
+    n12 = sum(1 for _s, _ms, i, d in rows
+              if i == 0x18FFD4C0 and d[0] == 0 and P.decode(
+                  P.BEL, i, d)["BELINV_state"] == P.CHG_STATE_CHARGING)
+    if not n12:
+        probs.append("the charger never reached state 12")
+    ok, why = _RS.fill_overlap(rows)
+    if not ok:
+        probs.append(why)
+    return probs
 
 
 def segment_id_problems(ids=None):
@@ -911,7 +961,8 @@ def segment_id_problems(ids=None):
     replaces what was sent, for the can-fail."""
     want = {0x18EFC000, 0x649, 0x410, 0x411, 0x420, 0x430, 0x440}
     if ids is None:
-        ids = set(i for _t, i in closed_loop(["--soc", "60"], end=2.0)[1])
+        ids = set(i for _t, i in closed_loop(
+            ["--soc", "60"], end=VS.SESSION_START_S + 2.0)[1])
     if ids != want:
         return ["the truck sends %s, not %s" % (sorted(hex(i) for i in ids),
                                                 sorted(hex(i) for i in want))]
@@ -955,10 +1006,10 @@ def log_line_problems(patterns=None):
 
 
 def bms_silences(pull, phys_in=None):
-    """closed_loop() with one handle pull at 20 s -> [(from, to)] in seconds
-    from the flow drop: each time over 0.45 s with no 0x410, the last one to
-    the end of the run."""
-    end = 32.0
+    """closed_loop() with one handle pull at PULL_AT -> [(from, to)] in
+    seconds from the flow drop: each time over 0.45 s with no 0x410, the last
+    one to the end of the run."""
+    end = LOOP_END
     truck, sent = closed_loop(["--soc", "60"], ["--pull", pull], end=end,
                               phys_in=phys_in)
     seen = [t for t, i in sent if i == 0x410]
@@ -1295,6 +1346,15 @@ def main():
             VS.phys_in(truck, fid, data)
     check(bool(wake_problems(phys_in=no_wake)),
           "can fail: a wake output not carried on the link is caught")
+    for p in session_start_problems():
+        check(False, "the session's start: " + p)
+    check(not session_start_problems(), "the VCM's session starts about 9.1 s "
+          "after the BMS's first frame, with CHARGER and the flow bit on, the "
+          "contactors closed, and the charger in state 12 after the last fill "
+          "frame")
+    for s in (0.0, 6.0):
+        check(bool(session_start_problems(start_s=s)), "can fail: a session "
+              "started %.0f s after the BMS's first frame is caught" % s)
     for p in segment_id_problems():
         check(False, "the vehicle segment: " + p)
     check(not segment_id_problems(), "the models send 0x18EFC000, 0x649 and "
