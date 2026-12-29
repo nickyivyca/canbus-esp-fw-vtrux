@@ -15439,6 +15439,60 @@ and, with no added preemption, no skip and no inhibit frame on the wire after th
   and the other spec shim tests' outputs) and `run_spec_shim.console.txt`. The run's verdict is
   PASS: 592 RESULT lines, all PASS.
 
+**The first trip's reason, host, on `d4f205fd` -- tester, 2026-12-29, madhouse-debian, gcc
+14.2.0. Result: PASS. The core half: 4 of 4 rows. The worker half: 14 of 14 lines. Every can-fail
+as it must be.**
+Spec 12.4 row "the first trip's reason" (added 2026-12-28, user, Q148), with spec 7's "The first
+trip's reason stays until its latch is cleared".
+- **Code.** The implementor's `d4f205fd`, on top of `cc27655b` (one file per layer). Run on tester
+  commit `6f40f6cf`; both have `firmware/main` tree `817d21f5`. No firmware image was built, so no
+  code hash was measured.
+- **Why two halves.** The device's worker did not make the row's order in any run: a trip gives the
+  pending answer up as a stand-down (5.2 items 5 and 6), and a failure of that answer is then no
+  failed transmit. So the row's order is made by calling the core directly, and the page is judged
+  with the worker running.
+- **The core half**, `first_trip_check.py` (`test/gen_inhibit_host/`), through `host_runner`'s
+  `verdict` directive. Each scenario is live at 2.5 s and holds the answer to the `0x051` at
+  4.000 s. `0x617` B7 reads `0xCA` at 4.005 s, and the held answer gets its verdict at 4.010 s.
+
+| Row | After the later trip | `tx_fail` | Its event | After the clear, the next trip reads |
+|---|---|---|---|---|
+| failed, then a key-on | `0x7F8` reads 2 (VCM fault) on 2 pages | 0 -> 1 | one, code 1 | 1 (tx failed) |
+| failed, then a re-arm | 2 on 2 pages | 0 -> 1 | one, code 1 | 1 |
+| refused, then a key-on | 2 on 2 pages | 0 -> 1 | one, code 13 | 13 (not queued) |
+| refused, then a re-arm | 2 on 2 pages | 0 -> 1 | one, code 13 | 13 |
+
+  - The state's reason and latch agree with the pages in each row. From the clear to the next trip
+    there is no reason.
+  - Can-fails: `--control` on `cc27655b`'s core, each row FAIL (the reason reads 1 or 13 after the
+    later trip); `--mutants` 9 of 9 (the implementor's E54 and E55, the tester's F1 to F7);
+    `--selftest` PASS.
+- **The worker half**, `first_trip_test.c` (spec shim).
+  - `ft_keyon` and `ft_rearm`, 6 lines each, all PASS: an answer is on the wire at the trip and then
+    fails. The page's `abort_reason` and each `0x7F8` keep the VCM fault for 1.5 s, and the page
+    counts one stand-down. After the clear there is no reason, and the next trip shows its own on the
+    page and in `0x7F8`: 1 for a failed answer, 13 for a refused one.
+  - `ft_sweep_failed` and `ft_sweep_refused`, 1 line each, PASS: the fault arrives at 61 moments
+    around an answer that fails, and at 61 around one that is refused. The fault latched first in 40
+    and 38 of them, the failed answer in 21 and 23. The reason changed while latched in none. In none
+    of the 122 did the worker give the row's order (the VCM fault as the reason and a `tx_fail`).
+  - Can-fail: `product_mutants.py --firsttrip`, 5 of 5 (X35 to X39).
+- **In the core, nothing else changed.** `core_diff.py` ran the core before the split (`53a40d85`)
+  against this one, on `dfda1551` (the same `firmware/main` tree), over 110 scenarios, 8 captures of
+  truck night 1 and 8 fuzz seeds in each of two builds.
+  - With no rule (fuzz only): NOT THE SAME, in 15 of the 16 seeds. A run ends at its first
+    difference, and in each of the 15 that is the abort reason.
+  - With `--rule first-reason`: SAME. The old core must hold the last trip's code and the new one the
+    first trip's, in the state, in `0x7F8` B0 and in the key-on event; all else must be equal. The
+    two codes differed 169151 and 130382 times in the two builds' fuzz. Its mutants: 102 of 102.
+  - So its reference moved to `d4f205fd` (`6f40f6cf`).
+- **What it does not show.** The page after a later trip in the row's own order: the worker did not
+  make that order. The page's reason was judged after a stand-down, and the core's state in the
+  row's order.
+- **Run files.** `runs/first_trip_reason_6f40f6cf/`: `results.txt` (each part's exit code),
+  `first_trip*.txt`, `specshim/first_trip.txt`, `product_mutants--firsttrip.txt`, `core_diff*.txt`,
+  `ref_move/` (the runs against `53a40d85`), and the other host suites on the same commit.
+
 ## 13 Known not to be implemented
 
 
