@@ -305,7 +305,9 @@ script by its sha256.
 
 ### G1, G2 and G4: the speed loop and the stall
 
-`../fidelity/genset_check.py`, at commit `COMMIT`. G3, G5 and G6 run the VCM with the
+`../fidelity/genset_check.py`, at commit `e7d8e053`, 2026-12-28 (run file
+`genset.txt` in reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`).
+Its can-fail caught 16 of 16. G3, G5 and G6 run the VCM with the
 inverter and the engine: `../engine/engine.md`, "The generator set".
 
 | Check | Limit | Result |
@@ -414,10 +416,11 @@ B0 left `0x0B`. `load` is the truck's level there. Times are from B0.
 - No spec says yet how close the model must be, so C9 has no verdict on the times.
 - The can-fail caught 13 of 13.
 
-The tests, `../fidelity/test_gene.py`, run the VCM and `Gene` in closed loop:
+The tests, `../fidelity/test_gene.py`, run the VCM, `Gene` and `Engine` in closed loop:
 the engine starts at the crank stage, a blocked start is tried again after 9.59
-s, the give-up, the count and the fault flag. 24 pass, and the can-fail caught
-37 of 37.
+s, the give-up, the count, the fault flag, a stall and a load. At `e7d8e053`, 32 pass,
+and the can-fail caught 50 of 50. C3, C7, C8 and C9 ran there too, and every figure is the
+pinned one.
 
 ## The move into shared/models/
 

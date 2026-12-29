@@ -235,14 +235,16 @@ for E8, whose limit is a proposal. They are in reverse-it's
 
 ### The generator set: the engine with the VCM and the inverter
 
-`../fidelity/genset_check.py`, at commit `COMMIT`. G1, G2 and G4 are the VCM's own
+`../fidelity/genset_check.py`, at commit `e7d8e053`, 2026-12-28 (run file `genset.txt` in
+reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`). Its
+can-fail caught 16 of 16. G1, G2 and G4 are the VCM's own
 (`../vcm/vcm.md`).
 
 | Check | Limit | Result |
 |---|---|---|
-| **G3** a start, all three models by themselves | proposed: inside the truck's 5 to 95 % range, up to the highest speed | inside it (G3N starts) |
+| **G3** a start, all three models by themselves | proposed: inside the truck's 5 to 95 % range, up to the highest speed | inside it (49 starts) |
 | **G5** the old smog script itself: the speed at which each push ends | 50 rpm at all five edges (user, Q141) | at most 35 rpm, 48 pushes |
-| **G5** its cycle time | 20 % (user, Q141) | 32 cycles at the usual edge: 3.31 s against 3.39 |
+| **G5** its cycle time | 20 % (user, Q141) | 32 cycles at the usual edge: 3.31 s against 3.39 (means). 7 at three other edges: 2 to 10 % longer |
 | **G6** the overheat test: the VCM's command on the truck's speed | proposed: 80 % within 15 Nm | 85.8 % |
 | **G6** the speed 1 s after the set is let go | proposed: 90 % within 450 rpm | 90 % within 368 rpm |
 
@@ -255,7 +257,8 @@ for E8, whose limit is a proposal. They are in reverse-it's
   next's.
 - **How G5 can fool:** the end speed comes almost alone from the VCM's idle line and the edge. The cycle
   time tests the engine and the inverter. One by one, the cycles run from 0.77 to 1.39 of the
-  truck's. The limit is judged on their mean.
+  truck's. The limit is judged on their mean. The first push of a segment is no cycle and is not
+  judged: eight of nine take 0.84 to 1.16 of the truck's time, and T22's takes 2.78 s against 4.72.
 - **The runaway of T25 in G5,** with the script and the VCM closing the loop, ends at 4936 rpm against
   4946, after 7.22 s against 7.08.
 - **G5's cycle time is not independent:** the inverter's answer near zero and the engine's drag are
@@ -266,7 +269,7 @@ for E8, whose limit is a proposal. They are in reverse-it's
   5731 rpm against 3348, 4007 and 4684. The logged throttle does not answer the model's speed, as the
   truck's VCM did, and at 250 Nm a small error of the engine's torque grows fast. So those runs are
   printed and not judged.
-- **G3:** the median start of the truck reaches 1244 rpm, and the model 1233. The model
+- **G3:** the median start of the truck reaches 1254 rpm, and the model 1227. The model
   reaches 200 rpm after 0.06 s, and the truck after 0.07.
 
 The tests of the model, `../fidelity/test_engine.py`: 15 pass, and the can-fail

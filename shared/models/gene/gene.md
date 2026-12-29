@@ -118,10 +118,12 @@ measured in them. `../fidelity/captures.py` reads them:
 
 ## Checks against real data
 
-`../fidelity/gene_check.py`, at commit `582ac49e`, 2026-12-28: every figure
+`../fidelity/gene_check.py`, at commit `e7d8e053`, 2026-12-28: every figure
 is the pinned one, every finding holds, and its can-fail caught 72 of 72. The
 run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_582ac49e_last2/`.
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`. The model's
+shaft turns at the truck's speed there. The answer with the engine running, the limit and the
+set as a whole are checked by G3, G5 and G6 (`../engine/engine.md`, "The generator set").
 
 No spec says yet how close the model must be, so C1, C2 and C4 have no
 verdict. C3, C7, C8 and C9 are the VCM's (`../vcm/vcm.md`).
@@ -130,10 +132,10 @@ verdict. C3, C7, C8 and C9 are the VCM's (`../vcm/vcm.md`).
 |---|---|---|
 | **C1** `0x471` in 208 starts blocked with B0 `0x08` | mean -0.5 to 2.4, peak 0 to 28 counts | `counter`: 0. The other receivers: mean up to 250, peak up to 1703 |
 | **C1** the same, 6 starts with B0 `0x0B` | mean -0.2 to 0.7, peak 13 to 18 | `counter`: 0. The others: mean up to 653, peak up to 1734 |
-| **C1** 8 free starts | mean 465 to 582, peak 1799 to 2178 | `counter`: mean 445 to 579, peak 1725 to 1842 |
+| **C1** 8 free starts | mean 465 to 582, peak 1799 to 2178 | `counter`: mean 449 to 582, peak 1725 to 1854 |
 | **C2** first stage, time to 90 % | 14 to 21 ms | 30 to 47 ms |
 | **C2** crank stage, time to 90 % | 34 to 39 ms | 34 to 48 ms |
-| **C2** peak against the command | 1.01 to 1.23 | 0.99 to 1.00 |
+| **C2** peak against the command | 1.01 to 1.23 | 0.99 to 1.01 |
 | **C4** the next `0x471` after 269,607 repeated counters | within 20 ms each time | goes on; stops for good with `latch_on_dup` |
 
 What C1 says about the receive rules:
@@ -206,9 +208,8 @@ The third column is not a committed check. Its scripts and outputs are in
 reverse-it, in `projects/vtrux/notes/artifacts/gene-vcm-model-checks/`:
 `speed_054.py`, `speed_054_slope.py` and `speed_054_stop.py`.
 
-The tests of the model, `../fidelity/test_gene.py`: 24 pass, and the can-fail
-caught 37 of 37 (`gene-tests-can-fail.txt` in `runs/shared_models_582ac49e/`,
-at the same commit).
+The tests of the model, `../fidelity/test_gene.py`: 32 pass, and the can-fail
+caught 50 of 50 (`gene-tests-can-fail.txt`, the same run).
 
 ## The move into shared/models/
 

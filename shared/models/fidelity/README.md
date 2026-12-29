@@ -104,6 +104,14 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `e7d8e053`, 2026-12-28, on madhouse-debian:** the VCM's speed loop and its answer to a
+stall, `engine/` on the inverter's shaft, the inverter's limit and its answer with the engine
+running, and `genset_check.py`. Every check of `run_checks.py` ran, 23 of 23, and each exits 0. The
+run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_e7d8e053/`. The results are in
+`../vcm/vcm.md`, `../gene/gene.md` and `../engine/engine.md`.
+Later commits of the branch changed only `.md` files.
+
 **Commit `4836ebaf`, 2026-12-28, on madhouse-debian:** `engine/` with half of the
 cylinders as an input, a floor that follows the truck's up to 4800 rpm, and E8, the
 runaway. `engine`, `engine-tests-can-fail`, `interface`, `interface-can-fail`,
