@@ -1155,8 +1155,10 @@ was the one you could not see.
 Nothing caught it. The unit suite reached that boundary only from SAFE,
 which takes the state-changing path; the differential agreed because both
 cores had the same omission, and no trace drove the case. The new pair
-drives it, and also sends the VCU's real 20-frame page-00 burst rather than
-a single frame, so the one-line-per-boundary collapse is compared too.
+drives it. It also sends 20 STAND_BY page-00 frames, 10 ms apart, rather than
+a single frame, so the one-line-per-boundary collapse is compared too. The 20
+frames are the trace's own choice: the truck's VCM sends 1 to 15 STAND_BY
+frames at 50 ms in the captures (`page00_burst_cadence.txt`).
 
 The boundary's RESET stays level-triggered and still runs on every frame of
 that burst. `maybeArm()` does not look at the VCU's mode, so it is the
@@ -1287,22 +1289,24 @@ difference in how the two harnesses decided when to tick.
 
 The trace/golden pairs live in `projects/vtrux/notes/artifacts/interposer-firmware/`
 and are committed, so the diff is reproducible without re-parsing the source
-captures. `evap80` came from a 1.8 GB capture via the same pre-filter `regress.py`
-uses; the 245 MB intermediate is **not** kept. To rebuild it:
+captures. The three capture-derived traces, `above83`, `charging45` and
+`evap80`, are rebuilt and compared with their pins in `capture_pins.py` by:
 
 ```bash
-python3.13 -B charge-interposer/capture_filter.py <tmp>/filt_evap80.log \
-     "$REVERSE_IT_DIR/../../CANLogs/VtruxLogs/vtruxchargeafterexportchargetest-80pctcv.log"
-# the filter gained 0x18FFD8C0 on 2026-09-30; without it the rebuilt
-# trace has no pilot frames and the core cannot arm at all
-py -3.12 .../make_golden.py <tmp>/filt_evap80.log --name evap80 \
-     --start 7000 --end 7600 --bus 3 --outdir <artifacts>
+# from the repo root, with REVERSE_IT_DIR set, and CANARCHIVE_LOCAL or
+# CANARCHIVE_SSH set to reach the CAN log archive
+python3.13 -B charge-interposer/rebuild_capture_traces.py
 ```
 
-The window is chosen around the low-power command at t=7426.95 s, with ~427 s of
-lead-in so the core arms and clears `arm_delay_ms` before the decision. Pass
-`--bus` as an integer -- it is compared against `CANFrame.bus`, and a string
-silently matches nothing.
+It reads each trace's capture, by its pin in `capture_pins.CAPTURES`, through
+the pinned `shared/models`' reader, which refuses a capture that is not its
+pin. There is no filtered intermediate file. It builds in a scratch folder
+that it removes, and it does not write the fixtures. Its `RECIPES` hold each
+trace's capture, bus and window.
+
+`evap80` is the window from 7000 s to 7600 s. The window is chosen around the
+low-power command at t=7426.95 s, with ~427 s of lead-in so the core arms and
+clears `arm_delay_ms` before the decision.
 
 ## Design decisions worth knowing
 
@@ -1358,10 +1362,12 @@ line dropped them.
 ### An edge must not live in a buffer someone else empties
 
 Spec 6.1's session boundary resets the session on **every** frame that shows
-one, level-triggered on purpose, and only the log line is an edge: the VCU
-sends its page-00 changes as a 20-frame burst, so without a collapse one
-session end reads as twenty. The collapse used to ask whether the last
-RECORDED EVENT was the same boundary -- and `reportEvents()` prints the
+one, level-triggered on purpose, and only the log line is an edge. The truck's
+VCM can send its STAND_BY as a run of page-00 frames, up to 15 in the captures
+(`page00_burst_cadence.txt`), so without a collapse one session end can read as
+many. (Spec 4.1's 55 to 64 frames are its bursts with the flow bit on.) The
+bench's simulated VCM sent 20 at the time. The collapse used to ask whether
+the last RECORDED EVENT was the same boundary -- and `reportEvents()` prints the
 event buffer and empties it every pass, so on the board the buffer was
 always empty when the question was asked. **It answered "no" every time and
 the board printed `session over a=2` twenty times, ~50 ms apart** (found on
@@ -1376,8 +1382,8 @@ reassuring and the right one is not.
 `../fw_harness/host_diff/event_stream.py` drains the reference's log after every
 input line -- `del core.events[:]` at its line 60 -- precisely as
 `host_runner` drains `machine.cpp`'s every pass, so that the two sides are
-comparable. Measured on the pre-fix reference over a 20-frame STAND_BY
-burst: **1 line undrained, 20 lines drained.** So in the differential BOTH
+comparable. Measured on the pre-fix reference over a test burst of 20 STAND_BY
+frames: **1 line undrained, 20 lines drained.** So in the differential BOTH
 cores emitted twenty and agreed. The reference was not correct there; it was
 broken in exactly the same way, because the harness had put it in the
 board's condition.
