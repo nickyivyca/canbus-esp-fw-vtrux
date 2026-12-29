@@ -22,16 +22,22 @@ recovery for 6 s:
   fault       0xCA from 14 s, for good. The runner disarms on it: LATCHED FAULT
   faultclear  0xCA from 14 s to 18 s, and the VCM asks at 22 s. The runner disarms and
               stays off, so the engine starts and is loaded: GOOD
-  faultfirst  0xCA from 5 s, before the runner arms. It sends nothing, or stops at once
+In the last three it must not arm (spec 7, arm gate condition 3: 0x617 fresh, and B7 not
+0xCA). It tries for ARM_WINDOW_S, then gives up, and it never sends:
+  faultfirst  0xCA from 5 s, before the runner would arm
+  nostatus    0x617 is never sent
+  oldstatus   0x617 stops at 5 s, its last B7 0xC8
 
 What is judged:
-- the runner's own words: its events and its verdict, from its .meta.json;
+- the runner's own words: its events and its verdict, from its .meta.json. A refusal must
+  give its reason, which must name 0x617, and 0xCA in faultfirst only;
 - the segment, by a listener of this test's. The model sends one 0x644 with each 0x051,
-  so the 0x051 less the 0x644 are the runner's frames. In the fault scenarios there must
-  be some before the first 0xCA (but in faultfirst) and none later than LATE_S after it.
-  The runner's own counts are not used for that;
+  so the 0x051 less the 0x644 are the runner's frames. In fault and faultclear there must
+  be some before the first 0xCA and none later than LATE_S after it. In the last three
+  there must be none at all. The runner's own counts are not used for that;
 - the bench's last line: what the VCM asked and what the shaft did.
-A run whose segment is not quiet beforehand is refused (exit 2).
+A run whose segment is not quiet beforehand is refused. Two runs at once, such as one in
+another worktree, need a group and port each: --channel and --port.
 
 --mutants: the runner or the bench with one edit, run on the scenario that must see it,
 which must fail BY A CHECK. The edit is made in memory (--exec), so no file is changed and
@@ -56,16 +62,19 @@ TOOLS = os.path.dirname(HERE)
 RUNNER = os.path.join(TOOLS, "vehicle_runner.py")
 BENCH = os.path.join(TOOLS, "bench_vehicle.py")
 
-GROUP, PORT = "239.0.2.6", 43219        # used by no bench
+GROUP, PORT = "239.0.2.6", 43219        # used by no bench; --channel and --port change them
 CMD, STATUS, FAULT = 0x051, 0x644, 0x617
 LATE_S = 0.050                          # the runner acts on the next 0x051, 10 ms on
 QUIET_S = 1.0
-RUN_ARGS = ["--interface", "udp_multicast", "--channel", GROUP, "--port", str(PORT), "--live",
-            "--strategy", "trail", "--auto-arm-after", "2", "--auto-disarm-after", "16",
-            "--recovery", "6"]
+RUN_ARGS = ["--interface", "udp_multicast", "--live", "--strategy", "trail",
+            "--auto-arm-after", "2", "--auto-disarm-after", "16", "--recovery", "6"]
 ON_CA = "0x617 B7 = 0xCA (fault active) -- disarming"
 ON_471 = "0x471 stopped"
-FAULT_SCN = ("fault", "faultclear", "faultfirst")
+WAITING, REFUSED = "waiting to arm: ", "ARM REFUSED: "
+FAULT_SCN = ("fault", "faultclear")
+NO_ARM_SCN = ("faultfirst", "nostatus", "oldstatus")
+ARM_WINDOW_S = 8                        # the runner's default, 60 s, outlasts the bench
+OLD_S = 5.0                             # 0x617 this old at the end is not fresh
 SCENARIOS = {
     "counter": ["--receiver", "counter"],
     "nostart": ["--receiver", "counter", "--no-start"],
@@ -76,6 +85,8 @@ SCENARIOS = {
     "faultclear": ["--receiver", "counter", "--fault-at", "14", "--fault-until", "18",
                    "--start-at", "22", "--stop-at", "never"],
     "faultfirst": ["--receiver", "counter", "--no-start", "--fault-at", "5"],
+    "nostatus": ["--receiver", "counter", "--no-start", "--status-until", "0"],
+    "oldstatus": ["--receiver", "counter", "--no-start", "--status-until", "5"],
 }
 
 # (name, the program, the scenario that must see it, old text, new text)
@@ -86,15 +97,20 @@ MUTANTS = [
      "        if m.fault == 0xCA and inh.armed:\n", "        if m.fault == 0xC9 and inh.armed:\n"),
     ("runner: says it disarms on 0xCA and does not", RUNNER, "fault",
      '-- disarming")\n            inh.abort()\n', '-- disarming")\n'),
-    ("runner: no disarm on 0xCA that was there when it armed", RUNNER, "faultfirst",
-     "        if m.fault == 0xCA and inh.armed:\n",
-     "        if m.fault == 0xCA and inh.armed and self.tx_count > 1000:\n"),
+    ("runner: arms while 0x617 B7 reads 0xCA", RUNNER, "faultfirst",
+     "        if self.mon.fault == 0xCA:\n", "        if False:\n"),
+    ("runner: arms with no 0x617 seen", RUNNER, "nostatus",
+     '            return False, "no 0x617 seen yet', '            return True, "no 0x617 seen yet'),
+    ("runner: arms on an old 0x617", RUNNER, "oldstatus",
+     "        if now - self.mon.last[FAULT] > FAULT_MAX_AGE:\n", "        if False:\n"),
     ("runner: no disarm on a silent 0x471", RUNNER, "latched",
      "        if inh.armed and not self.args.no_inverter and not m.gene_alive(now):\n", "        if False:\n"),
     ("bench: --fault-at not given to the model", BENCH, "fault",
      "fault_at=a.fault_at,", "fault_at=None,"),
     ("bench: --fault-until not given to the model", BENCH, "faultclear",
      "fault_until=a.fault_until)\n", "fault_until=None)\n"),
+    ("bench: --status-until not applied", BENCH, "nostatus",
+     "a.status_until is not None and t >= a.status_until", "False"),
     ("bench: the VCM does not hear 0x054", BENCH, "faultclear",
      '                vcm.ports["pt"].deliver(f)', '                pass'),
     ("bench: the inverter does not hear the runner", BENCH, "counter",
@@ -150,6 +166,13 @@ def split_at_fault(seen):
     return t, before, seen[late[0] + 1:late[-1] + 1] if late else []
 
 
+def whole_pairs(seen):
+    """seen from just after its first 0x644 to its last one: whole pairs of the model's, with
+    whatever the runner sent between them."""
+    i = [k for k, x in enumerate(seen) if x[1] == STATUS]
+    return seen[i[0] + 1:i[-1] + 1] if i else []
+
+
 def free_bus():
     import argparse as ap
     sys.path.insert(0, TOOLS)
@@ -175,13 +198,14 @@ def run_one(name, out, tag, index=None):
         ear = Listener(bus)
         ear.start()
         base = os.path.join(out, tag)
+        segment = ["--channel", GROUP, "--port", str(PORT)]
         with open(base + ".bench.txt", "w") as bout:
-            bench = subprocess.Popen(start(BENCH) + SCENARIOS[name] + ["--duration", "70", "--channel", GROUP,
-                                                                       "--port", str(PORT)],
+            bench = subprocess.Popen(start(BENCH) + SCENARIOS[name] + ["--duration", "70"] + segment,
                                      stdout=bout, stderr=subprocess.STDOUT)
             try:
                 time.sleep(1.0)
-                r = subprocess.run(start(RUNNER) + RUN_ARGS + ["--csv", base + ".csv"],
+                window = ["--arm-window", str(ARM_WINDOW_S)] if name in NO_ARM_SCN else []
+                r = subprocess.run(start(RUNNER) + RUN_ARGS + segment + window + ["--csv", base + ".csv"],
                                    capture_output=True, text=True, timeout=180)
             finally:
                 early = bench.poll()
@@ -232,7 +256,7 @@ def judge(name, got):
     def check(ok, what, detail=""):
         c.append((bool(ok), what, detail))
 
-    if name not in FAULT_SCN:
+    if name not in FAULT_SCN + NO_ARM_SCN:
         check(says("TRANSMIT OK"), "the runner got its frames on the segment", short)
         check(on_ca == 0 and not says("NOTE         - 0x617"), "no 0xCA is reported", ev)
     if name != "latched":
@@ -255,19 +279,37 @@ def judge(name, got):
         check(on_471 == 1, "it disarms on the silent 0x471, once", ev)
         check(says("RECOVERY     - LATCHED / DEAD"), "RECOVERY LATCHED / DEAD", short)
         check(b.get("latched") == "True", "the inverter latched", b)
+    elif name in NO_ARM_SCN:
+        seen = whole_pairs(got["seen"])
+        flags = [(x[0], x[2][7]) for x in seen if x[1] == FAULT and len(x[2]) > 7]
+        old = seen[-1][0] - flags[-1][0] if flags else None
+        if name == "faultfirst":
+            check(any(v == 0xCA for _, v in flags) and flags[-1][1] == 0xCA and old < 1.0,
+                  "0x617 B7 = 0xCA was on the segment, to the end", "%d of 0x617" % len(flags))
+        elif name == "nostatus":
+            check(not flags, "no 0x617 was on the segment", "%d" % len(flags))
+        else:
+            check(flags and all(v == 0xC8 for _, v in flags) and old >= OLD_S,
+                  "0x617 was on the segment with 0xC8, and its last is old", (len(flags), old))
+        vcm, mine = sum(1 for x in seen if x[1] == STATUS), runner_frames(seen)
+        check(vcm >= 1500 and mine == 0, "the runner sent nothing", "%d; the VCM sent %d" % (mine, vcm))
+        check("ARMED" not in ev, "it did not arm", ev)
+        why = [e for e in ev if e.startswith((WAITING, REFUSED))]
+        check(any(e.startswith(WAITING) for e in why) and sum(1 for e in why if e.startswith(REFUSED)) == 1,
+              "it waited, then gave up, once", ev)
+        check(why and all("0x617" in e and ("0xCA" in e) == (name == "faultfirst") for e in why),
+              "the reason names 0x617%s" % (" and 0xCA" if name == "faultfirst" else ", and no 0xCA"), why)
+        check(says("RECOVERY     - not assessed"), "RECOVERY not assessed", short)
+        check(not says("INHIBIT"), "nothing is said of an inhibit", short)
     else:
         t, before, after = split_at_fault(got["seen"])
         n_before, n_after = runner_frames(before), runner_frames(after)
         vcm = sum(1 for x in after if x[1] == STATUS)
         check(t is not None, "0x617 B7 = 0xCA was on the segment")
         check(on_ca == 1, "it disarms on 0xCA, once", ev)
-        if name == "faultfirst":
-            check(n_after <= 1, "from then on the runner sent at most one frame",
-                  "%d; the VCM sent %d" % (n_after, vcm))
-        else:
-            check(n_before >= 100, "the runner was sending before it", "%d frames" % n_before)
-            check(vcm >= 500 and n_after == 0, "later than %.0f ms after it the runner sent nothing"
-                  % (LATE_S * 1e3), "%d; the VCM sent %d" % (n_after, vcm))
+        check(n_before >= 100, "the runner was sending before it", "%d frames" % n_before)
+        check(vcm >= 500 and n_after == 0, "later than %.0f ms after it the runner sent nothing"
+              % (LATE_S * 1e3), "%d; the VCM sent %d" % (n_after, vcm))
         check(says("NOTE         - 0x617 B7 hit 0xCA"), "the verdict notes the 0xCA", short)
         if name == "faultclear":
             check(says("RECOVERY     - GOOD"), "RECOVERY GOOD: the inverter follows the VCM", short)
@@ -305,6 +347,12 @@ def self_check():
               "made up: a recording that ends between the VCM's 0x051 and its 0x644 leaves none over"))
     t, b, a = seg(101, first_ca=1000)
     r.append((t is None, "made up: 0xC8 alone is no fault"))
+    quiet = sum((vcm(k * 0.01) for k in range(20)), [])
+    cut = quiet[1:] + vcm(0.2)[:1]          # starts with a 0x644, ends with a 0x051
+    r.append((runner_frames(whole_pairs(quiet)) == 0 and runner_frames(whole_pairs(cut)) == 0,
+              "made up: a silent runner has no frame, wherever the recording is cut"))
+    r.append((runner_frames(whole_pairs(quiet[:20] + mine(0.09) + quiet[20:])) == 1,
+              "made up: one frame of the runner's is seen"))
     return r
 
 
@@ -320,7 +368,10 @@ def main():
     ap.add_argument("--only", default=None, help="scenario names, or with --mutants their numbers")
     ap.add_argument("--out", default=None, help="keep the runs' outputs here (default: removed)")
     ap.add_argument("--mutants", action="store_true")
+    ap.add_argument("--channel", default=GROUP, help="the segment's multicast group (default %(default)s)")
+    ap.add_argument("--port", type=int, default=PORT, help="and its port (default %(default)s)")
     a = ap.parse_args()
+    globals().update(GROUP=a.channel, PORT=a.port)
     if a.out:
         out = os.path.abspath(a.out)
         os.makedirs(out, exist_ok=True)

@@ -1,5 +1,5 @@
 """
-A truck-shaped rig to rehearse `vehicle_runner.py` against before the truck.
+A simulated truck to rehearse `vehicle_runner.py` against before the truck.
 
 Puts a realistic slice of the powertrain bus on a virtual segment -- enough
 that the runner's content-based bus identification passes, its monitor has
@@ -28,6 +28,11 @@ three outcomes we care about telling apart:
         --fault-until (default: for good). The runner must disarm on it. The
         flag changes that one byte only: the model's VCM goes on asking for the
         engine, and the truck's does not (vcm.md, "The fault flag").
+
+  --status-until SEC
+        0x617 is not sent from SEC after launch on (0: never sent). The runner
+        must not arm without a fresh one. This file leaves the model's frame
+        out; the model still makes it.
 
 Run this in one terminal and vehicle_runner.py in another:
 
@@ -99,6 +104,7 @@ from vtrux_models.vcm import GenCommand, VCM
 SEGMENT = "239.0.2.4"
 PORT = 43217
 CMD = 0x051
+STATUS = 0x617               # the VCM's fault flag, B7
 PT_EXT = 0x18EFC000          # so the "extended frames present" check passes
 PT_EXT_PERIOD_S = 0.100
 MAX_SLEEP_S = 0.002          # the longest sleep between passes
@@ -137,6 +143,9 @@ def main():
     ap.add_argument("--fault-until", type=float, default=None,
                     help="s after launch from which it reads 0xC8 again "
                          "(default: never); needs --fault-at")
+    ap.add_argument("--status-until", type=float, default=None,
+                    help="s after launch from which 0x617 is not sent, 0 for "
+                         "never sent (default: always sent)")
     ap.add_argument("--duration", type=float, default=90.0)
     ap.add_argument("--channel", default=SEGMENT)
     ap.add_argument("--port", type=int, default=PORT)
@@ -156,12 +165,13 @@ def main():
     vcm = VCM(clock, gen_command=cmd)
     gene = Gene(clock, receiver=a.receiver, latch_on_dup=a.latch_on_dup)
     print("bench vehicle on %s:%d  receiver=%s latch_on_dup=%s start_at=%s "
-          "stop_at=%s fault_at=%s fault_until=%s"
+          "stop_at=%s fault_at=%s fault_until=%s status_until=%s"
           % (a.channel, a.port, a.receiver,
              a.latch_on_dup, "never" if a.no_start else a.start_at,
              "never" if a.stop_at is None else a.stop_at,
              "never" if a.fault_at is None else a.fault_at,
-             "never" if a.fault_until is None else a.fault_until))
+             "never" if a.fault_until is None else a.fault_until,
+             "always" if a.status_until is None else a.status_until))
 
     # This transport loops our own frames back to us, so every frame we send
     # would otherwise reach the modelled inverter twice -- which looks exactly
@@ -189,6 +199,8 @@ def main():
             vcm.step()                                     # 3-5. the VCM first
             vcm.emit()
             for f in vcm.ports["pt"].drain():
+                if f.arb_id == STATUS and a.status_until is not None and t >= a.status_until:
+                    continue
                 b.send(to_msg(f))
                 if f.arb_id == CMD:
                     mine[f.data] = t
