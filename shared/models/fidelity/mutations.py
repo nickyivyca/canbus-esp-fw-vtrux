@@ -151,6 +151,42 @@ def _epo_after_standby(orig):
     return f
 
 
+def _done_by_low_power(orig):
+    """The BMS as it was until 2026-12-28: the VCM's Low Power sets the flag."""
+    def f(self, port, frame):
+        if (self.on and frame.arb_id == CC.P.CMD_ID
+                and CC.P.page_key(frame.data) == CC.P.PAGE_MASTER
+                and CC.P.dec_master(frame.data)[1] == CC.P.MODE_LOW_POWER):
+            self.chg_done = 1
+    return f
+
+
+def _done_follows_current(orig):
+    def f(self, t):
+        orig(self, t)
+        if self.chg_done and self.inputs.current_a >= BMS.CHG_DONE_A:
+            self.chg_done = 0
+    return f
+
+
+def _done_over_a_boot(orig):
+    def f(self, t):
+        was = self.chg_done
+        orig(self, t)
+        self.chg_done = was
+    return f
+
+
+def _done_not_sent(orig):
+    def f(self):
+        real, self.chg_done = self.chg_done, 0
+        try:
+            return orig(self)
+        finally:
+            self.chg_done = real
+    return f
+
+
 _DELIVERED, _REPORT, _RULE = CH.delivered_a, CH.mode3_report_a, BMS.bms_chg_max_soc
 
 # (behaviour, name, apply -> undo). The design's list (point 5): B1 no
@@ -293,8 +329,27 @@ MUTANTS = [
      lambda: setattrs(CC, HOLD_RESEND_S=-1.0)),
     ("PG", "STAND_BY 0.65 s after a drop in the hold",
      lambda: setattrs(CC, STANDBY_GAP_HOLD=0.65)),
+    # CD: the BMS as it was until 2026-12-28, and each part of the rule alone
+    ("CD", "the VCM's Low Power sets it",
+     lambda: wrap(BMS.BMS, "on_frame", _done_by_low_power)),
+    ("CD", "it never rises",
+     lambda: wrap(BMS.BMS, "_charge_done", lambda o: lambda self, t: None)),
+    ("CD", "below 0.8 A", lambda: setattrs(BMS, CHG_DONE_A=0.8)),
+    ("CD", "below 3 A", lambda: setattrs(BMS, CHG_DONE_A=2.99)),
+    ("CD", "after 50 s", lambda: setattrs(BMS, CHG_DONE_S=50.0)),
+    ("CD", "after 90 s", lambda: setattrs(BMS, CHG_DONE_S=90.0)),
+    ("CD", "no mean", lambda: setattrs(BMS, CHG_DONE_MEAN_S=0.1)),
+    ("CD", "it goes when the current is back",
+     lambda: wrap(BMS.BMS, "_charge_done", _done_follows_current)),
+    ("CD", "a loss of power does not clear it",
+     lambda: wrap(BMS.BMS, "_power", _done_over_a_boot)),
+    ("CD", "with the contactors open",
+     lambda: wrap(BMS.BMS, "closed_for_charge",
+                  lambda o: property(lambda self: True))),
+    ("CD", "not on the bus", lambda: wrap(BMS.BMS, "frames", _done_not_sent)),
 ]
-BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "WK", "PG")
+BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "WK", "PG",
+              "CD")
 
 
 def judge(beh, ref):

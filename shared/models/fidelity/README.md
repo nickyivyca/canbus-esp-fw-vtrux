@@ -7,10 +7,10 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | File | What |
 |---|---|
 | `run_checks.py` | runs every check from one clean commit and keeps the outputs in a folder |
-| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, and two for B2b (a slow and a quick handle pull), judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): HVIL, EPO and the contactors at the end of a session, for each `shutdownSource`. `fid-wake-line` (WK): the charger's wake output, its control pilot and the BMS's silence at four kinds of ending, in closed loop. `fid-vcm-pages` (PG): the VCM's pages at each new command and at a session's end, in three closed-loop sessions. `full_charge_holds()` gives a harness FH's answer |
-| `mutations.py` | their can-fail: 74 changes to the models, each of which must fail its check |
+| `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, and two for B2b (a slow and a quick handle pull), judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): HVIL, EPO and the contactors at the end of a session, for each `shutdownSource`. `fid-wake-line` (WK): the charger's wake output, its control pilot and the BMS's silence at four kinds of ending, in closed loop. `fid-vcm-pages` (PG): the VCM's pages at each new command and at a session's end, in three closed-loop sessions. `fid-charge-done` (CD): when the BMS sets `bcm_chg_done`, with the truck's own current given to the BMS alone. `full_charge_holds()` gives a harness FH's answer |
+| `mutations.py` | their can-fail: 85 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
-| `records.py` | makes FH's, CP's, HV's and WK's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
+| `records.py` | makes FH's, CP's, HV's, WK's and CD's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
 | `fits.py` | the captures that the models were fitted on. `--check` (`fid-fit-captures`) refuses one that is not its pin, and an extract that is not. It also makes the 60 s means that the fits read again from the pinned captures, and compares them |
 | `fit_captures.json` | the pin of each of those captures. `<model>/fits.json` says which ones a model was fitted on |
 | `test_fits.py` | tests of `fits.py`, with `--can-fail` |
@@ -20,7 +20,7 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `pins.json` | the can-tools commit whose `canbench` reads the captures |
 | `archive_check.py` | the one-time check that the archive gives the same frames as the files the models were pinned to, with `--can-fail` |
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
-| `test_fidelity.py` | tests of all of the above, of the models' B1 to B3, AC and PG behaviours and of the loads' steps, with `--can-fail` |
+| `test_fidelity.py` | tests of all of the above, of the models' B1 to B3, AC, PG and charge-done behaviours and of the loads' steps, with `--can-fail` |
 | `test_captures.py` | tests of `captures.py` on a small archive the test makes itself, with `--can-fail` |
 | `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
@@ -104,6 +104,25 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   pin.
 
 ## Results
+
+**Commit `4bfbafb8`, 2026-12-28, on madhouse-debian:** the BMS sets `bcm_chg_done` from
+the pack current. It no longer follows the VCM's Low Power (`../bms/bms.md`). Every
+check of `run_checks.py` ran, 25 of 25, and each exits 0. The run files are in
+reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_4bfbafb8/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-charge-done` (CD), new | **PASS**, 8 bands | `fid-charge-done.txt` |
+| `mutations.py` | **PASS.** 85 of 85 changes fail their check, 11 of them to CD. The unchanged models pass | `fid-mutations.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 42 tests; 128 of 128 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `fid-records` | **PASS.** The BMS has 4 extracts now: 0 figures differ | `fid-records.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 17 extracts: each its pin | `fid-fit-captures.txt` |
+
+- The outputs of 19 other checks are those of `200c24c6`, but for the times taken,
+  memory addresses and the order of the lines. `test_interface.py` has a new sentence:
+  the BMS does not follow the Low Power.
 
 **Commit `200c24c6`, 2026-12-28, on madhouse-debian:** one model of the VCM. The
 charge control moved from `vcu/` into `vcm/`, merged with shared/main `5d275db3`.
