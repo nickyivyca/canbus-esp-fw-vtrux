@@ -3059,8 +3059,10 @@ void caseDiagListenOnly() {
         "2.3: ...with nothing on the vehicle side and no transmit attempted");
 }
 
-// Spec 6.1 / 8.3 (step 4 item 2, 2026-10-14): the VCU sends a page-00
-// change as a burst of 20 frames ~50 ms apart. The boundary resets on every
+// Spec 6.1 / 8.3 (step 4 item 2, 2026-10-14): the VCM sends its STAND_BY
+// more than once, ~50 ms apart: 1 to 15 frames on the truck
+// (page00_burst_cadence.txt); the 20 here are this case's own choice, as in
+// the simulator of that day. The boundary resets on every
 // frame, but it is ONE event line: on the board 88566aee printed "session
 // over a=2" twenty times, because the collapse read the event buffer that
 // main.cpp empties every pass. Counted by intpBoundaryLogs(), which that
@@ -3088,10 +3090,10 @@ void caseBoundaryOneLine() {
   boot();
   feed(5);
   const uint32_t b0 = intpBoundaryLogs();
-  vcuPage00(0, 2, 20);                  // STAND_BY: the burst
+  vcuPage00(0, 2, 20);                  // STAND_BY, 20 times
   check(oneLinePerBoundary(intpBoundaryLogs() - b0, 1,
-                           "the VCU's STAND_BY burst of 20"),
-        "6.1 / 8.3: one boundary line for a 20-frame STAND_BY burst, read "
+                           "20 STAND_BY frames"),
+        "6.1 / 8.3: one boundary line for 20 STAND_BY frames, read "
         "across the board's clearEvents()");
   vcuPage00(0, 2, 40);                  // the standing command, 2 s more
   check(oneLinePerBoundary(intpBoundaryLogs() - b0, 1,

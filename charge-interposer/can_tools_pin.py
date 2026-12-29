@@ -7,7 +7,7 @@ from the can-tools clone named by CAN_TOOLS_DIR (AGENTS.md, "can-tools: the
 CAN adapter package", user 2026-10-30), and each project pins its own
 can-tools commit (user ruling, 2026-10-30, via the reviewer). Ours is the
 "can-tools" entry of pins.json beside this file, with the repo and the full
-commit, next to canre's.
+commit.
 
 The clone itself is not what a run loads. It moves when anyone pulls it,
 and it is also what a bare `import canbench` finds on this machine (the

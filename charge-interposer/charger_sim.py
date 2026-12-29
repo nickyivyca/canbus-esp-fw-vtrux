@@ -180,11 +180,14 @@ def build_parser():
                          "the edge. Measured 2026-10-08: the flag rose 0.1-0.5 "
                          "s BEFORE the edge in 16 of 19 source-3 endings and "
                          "first showed on the page 0.3 s after it in 3")
-    ap.add_argument("--pilot-reset-after-standby-s", type=float, default=0.6,
-                    help="spec 9 (2026-10-08): after a handle pull the pilot "
+    ap.add_argument("--pilot-reset-after-standby-s", type=float,
+                    default=CHGM.PILOT_ZERO_AFTER_STANDBY_S,
+                    help="spec 9 (2026-10-08): at a session's end the pilot "
                          "timer holds, then returns to 0 this long after the "
-                         "VCU's STAND_BY (0.2-1.3 s in 29 of 30 corpus pulls, "
-                         "15.7 s in one)")
+                         "VCM's STAND_BY (default %(default)s s, the charger "
+                         "model's). Its frame comes every 1.0 s, so the 0 is "
+                         "on the bus up to 1.0 s after that (spec 9: 0.2-1.3 "
+                         "s in 29 of 30 corpus pulls, 15.7 s in one)")
     ap.add_argument("--stop11-at", type=float, default=0.0,
                     help="spec 9 (2026-10-08): stop this many simulated seconds "
                          "after charging starts with shutdownSource 11 and the "

@@ -68,8 +68,6 @@ TARGETS = {
     "bench_wican_test": ("bench_wican_test.py", []),
     "bench_wican_test_canfail": ("bench_wican_test.py", ["--can-fail"]),
     "board_reset_test": ("board_reset_test.py", []),
-    "canre_pin_test": ("canre_pin_test.py", []),
-    "canre_pin_test_canfail": ("canre_pin_test.py", ["--can-fail"]),
     "can_tools_pin_test": ("can_tools_pin_test.py", []),
     "can_tools_pin_test_canfail": ("can_tools_pin_test.py", ["--can-fail"]),
     "capture_pins_test": ("capture_pins_test.py", []),

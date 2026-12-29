@@ -270,8 +270,10 @@ only (evidence E10).
 
 ### One line per session boundary (`boundary-one-line`)
 
-Spec 6.1 resets the session on every frame of the VCU's 20-frame page-00
-burst, and 8.3 logs it as one event line. On the bench `88566aee` printed
+Spec 6.1 resets the session on every STAND_BY frame, and 8.3 logs them as one
+event line. The truck sends 1 to 15 of them at a session's end
+(`page00_burst_cadence.txt`); the case's 20 is its own choice. On the bench,
+where the simulator then sent 20, `88566aee` printed
 `session over a=2` twenty times (step 4 item 2, 2026-10-14). The collapse
 read the event buffer, which main.cpp empties every pass, and no whole-trace
 comparison could see that. The case reads `intpBoundaryLogs()` (main.cpp's

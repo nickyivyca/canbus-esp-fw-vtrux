@@ -76,13 +76,13 @@ def veh(changes, end, lp=None, back=None, drop_at=None, mod_at=None,
         rows.append(_f7f4(t, s, int(t - c)))
         rows.append(_f7f6(t, 7 if mod_at is not None and t >= mod_at else 0))
     if lp is not None:
-        rows.append((lp[0], "VCU: start-up transient, CHARGER_LOW_POWER at "
+        rows.append((lp[0], "VCM: start-up transient, CHARGER_LOW_POWER at "
                             "t=%.2fs for %.1f s" % lp))
     if drop_at is not None:
-        rows.append((drop_at, "VCU: dropping energy flow, mode left at "
+        rows.append((drop_at, "VCM: dropping energy flow, mode left at "
                               "CHARGER_LOW_POWER (charger left state 12)"))
     if back is not None:
-        rows.append((back, "VCU: start-up transient over, CHARGER at "
+        rows.append((back, "VCM: start-up transient over, CHARGER at "
                            "t=%.2fs" % back))
     rows.sort(key=lambda r: r[0])
     return "".join("12:00:00 veh %s\n" % line for _t, line in rows)
