@@ -103,7 +103,8 @@ Project code includes `board.h` and asks for a port, never a pin:
 - `board_obd_reset(hold)`: GPIO41, the OBD co-processor's NRST through
   R271. `true` drives it low and holds the co-processor in reset; `false`
   drives it high. The pin is set up as an output on first use, at the level
-  asked for.
+  asked for. `BOARD_HAS_OBD_RESET` is 1: a WiCAN with no co-processor has 0
+  and no `board_obd_reset()`.
 - `board_usb_select(to)`: GPIO11, the USB switch's select line
   `ESP_USB_EN`. `BOARD_USB_CH342F` drives it low (UART0 through the CH342F,
   also the board's default by its pull-down); `BOARD_USB_S3` drives it high

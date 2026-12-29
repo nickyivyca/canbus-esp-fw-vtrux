@@ -88,8 +88,10 @@ esp_err_t board_can_standby(int port, bool on);
 
 /* Offered (B3.3): the OBD co-processor's reset (GPIO41, its NRST). true
  * holds the co-processor in reset (the pin low); false lets it run (the pin
- * high). Sets the pin up as an output on first use. */
+ * high). Sets the pin up as an output on first use. BOARD_HAS_OBD_RESET is 1:
+ * a WiCAN with no co-processor has 0, and no board_obd_reset(). */
 esp_err_t board_obd_reset(bool hold);
+#define BOARD_HAS_OBD_RESET         1
 
 /* Offered (B3.3): the USB switch's select line (ESP_USB_EN, GPIO11): which
  * chip the USB-C connector reaches. The board's pull-down selects the
