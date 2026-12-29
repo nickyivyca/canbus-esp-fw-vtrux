@@ -18,6 +18,7 @@ from vtrux_models.engine import engine as EN                # noqa: E402
 from vtrux_models.gene import Gene as PlainGene             # noqa: E402
 from vtrux_models.gene import gene as G                     # noqa: E402
 from vtrux_models.genset import GenSet                      # noqa: E402
+from vtrux_models.interface import Cadence                # noqa: E402
 from vtrux_models.vcm import GenCommand, VCM                # noqa: E402
 from vtrux_models.vcm import gen_command as GC              # noqa: E402
 from vtrux_models.vcm import speed_loop as SL               # noqa: E402
@@ -87,6 +88,8 @@ def t_next_due():
     """A harness that sleeps until next_due() sends every 0x051 on time."""
     c = Clock()
     v = VCM(c, gen_command=GenCommand())
+    # the evap flag slowed, so that only the command's own time wakes the harness
+    v._slots = Cadence(0.050, 8, start=c.now())
     t = []
     for _ in range(200):
         c.advance(max(0.0, v.next_due() - c.now()) + 1e-6)

@@ -1,9 +1,10 @@
-"""The truck's figures that the checks FH, CP, HV, WK and CD read: the top of a
-charge, the end of a session, and when the BMS calls a charge done.
+"""The truck's figures that the checks FH, CP, HV, WK, CD, ER, EC, DP, CE and PK
+read: the top of a charge, the end of a session, when the BMS calls a charge done,
+and what the VCM, the charger and the cells did at the events of a charge.
 
-They come from extracts of the truck's logged data (InfluxDB; WK's and CD's from
-the log archive) that are in reverse-it, not from pinned captures, so they are apart
-from reference.py's:
+They come from extracts of the truck's logged data that are in reverse-it (made
+from InfluxDB; those of WK, CD, ER, EC, DP, CE and PK from the log archive), so
+they are apart from reference.py's:
 
   loads/records.json   FH: the settled part of each full-charge hold: the
                        setpoint, the 12 V load, the pack voltage and the pack
@@ -17,6 +18,10 @@ from reference.py's:
                        endings, and when the BMS was silent
                        CD: the pack current around the BMS's charge-done flag,
                        in every stretch of a charge with little current
+  vcm/charge_records.json  VCM: events.vcm_figures() of every pinned charge (ER
+                       and EC)
+  charger/records.json CHG: events.charger_figures() of them (DP and CE)
+  pack/records.json    PK: the current and the weakest cell of two long holds
 
 <model>/pins.json holds, under "records", the sha256 of the model's
 records.json and of each extract it is made from. An extract that is missing
@@ -28,7 +33,7 @@ after the Low Power on, with chg_max at 0 A, less than 5 A and a SoC of 99.5 %
 or more; and the median of the 5-minute rows' median setpoint from SETTLE_S on.
 
     python3.13 -B records.py --check     # make them again, compare (fid-records)
-    python3.13 -B records.py --write     # make them, write both files
+    python3.13 -B records.py --write     # make them, write every file
 
 Exit 0 the same (or written), 1 a figure differs, 2 refused.
 """
@@ -44,6 +49,7 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "python"))
+from vtrux_models.fidelity import events as EV              # noqa: E402
 from vtrux_models.fidelity import reference as REF          # noqa: E402
 
 ARTIFACTS = "projects/vtrux/notes/artifacts/"
@@ -53,17 +59,24 @@ TOPS = ARTIFACTS + "partstruck_top_of_charge_p2.txt"
 ENDINGS = ARTIFACTS + "interposer-review-2026-09-22/handle_pull_sequence.txt"
 WAKES = ARTIFACTS + "interposer-firmware/bms_wake_records.json"
 DONE = ARTIFACTS + "interposer-firmware/chg_done_records.json"
-SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES, DONE)}
+EVENTS = ARTIFACTS + "interposer-firmware/charge_events_records.json"
+CELLS = ARTIFACTS + "interposer-firmware/hold_cells_records.json"
+SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES, DONE),
+           "vcm/charge": (EVENTS,), "charger": (EVENTS,), "pack": (CELLS,)}
 
 SETTLE_S = 20 * 60
+KNEE_V = (3.48, 3.52, 3.56, 3.58)   # PK: the steps of the weakest cell's voltage
+KNEE_FROM_V = 3.52       # PK: a hold counts if its cell was below this ...
+TAPERED_A = 1.0          # PK: ... once the current was below this
 BOOT_MAX_S = 5.0         # CD: a boot follows a silence of 0.8 to 1.0 s
 # switched off by a mutant in test_fidelity.py, which must then fail
 RULES = {"source_pin": True, "settled": True, "precharge": True,
-         "once": True, "charges_only": True, "boots": True}
+         "once": True, "charges_only": True, "boots": True,
+         "tapered": True}
 
 
 def path_of(model):
-    return os.path.join(REF.MODELS_DIR, model, "records.json")
+    return os.path.join(REF.MODELS_DIR, *REF.data_file(model, "records.json").split("/"))
 
 
 def read_sources(model, root, pins):
@@ -74,7 +87,8 @@ def read_sources(model, root, pins):
         if not os.path.isfile(p):
             raise REF.Refused("%s is missing" % rel)
         if RULES["source_pin"] and REF.sha256_file(p) != pins.get(rel):
-            raise REF.Refused("%s is not its pin (%s/pins.json)" % (rel, model))
+            raise REF.Refused("%s is not its pin (%s)"
+                              % (rel, REF.data_file(model, "pins.json")))
         with open(p, encoding="utf-8") as f:
             out[rel] = f.read()
     return out
@@ -282,6 +296,32 @@ def charge_done(rows):
 
 
 # --------------------------------------------------------------------------
+# PK: the weakest cell in a long hold
+# --------------------------------------------------------------------------
+
+def weakest_cell(rows):
+    """hold_cells_records.json -> {capture: {"vmax0", "a", "vmin"}}: the minutes of
+    a hold from the one after the taper (the current below TAPERED_A and the weakest
+    cell past its lowest) to the one where that cell is at the last of KNEE_V. A hold
+    whose cell was at KNEE_FROM_V or above by then is left out: it was full already.
+    The current in A and the voltage in V, as one text each."""
+    out = {}
+    for r in rows:
+        v, a = r["vmin"], r["a"]
+        low = v.index(min(v))
+        i = next((k for k in range(low, len(v))
+                  if (a[k] < TAPERED_A or not RULES["tapered"])
+                  and v[k] >= KNEE_V[0] - 0.005), None)
+        j = next((k for k in range(low, len(v)) if v[k] >= KNEE_V[-1]), None)
+        if None in (i, j) or v[i] >= KNEE_FROM_V or j <= i:
+            continue
+        out[r["capture"]] = {"vmax0": round(r["vmax"][i], 4),
+                             "a": " ".join("%.3f" % x for x in a[i:j + 2]),
+                             "vmin": " ".join("%.4f" % x for x in v[i:j + 2])}
+    return out
+
+
+# --------------------------------------------------------------------------
 
 def make(model, texts):
     """The model's records.json, from its sources' text."""
@@ -290,6 +330,14 @@ def make(model, texts):
                                        texts[SETPOINTS])
         body = {"FH": {"settle_s": SETTLE_S, "holds": holds,
                        "not_settled": without}}
+    elif model == "vcm/charge":
+        rows = json.loads(texts[EVENTS])
+        body = {"VCM": dict(EV.vcm_figures(rows), captures=len(rows))}
+    elif model == "charger":
+        rows = json.loads(texts[EVENTS])
+        body = {"CHG": dict(EV.charger_figures(rows), captures=len(rows))}
+    elif model == "pack":
+        body = {"PK": {"holds": weakest_cell(json.loads(texts[CELLS]))}}
     else:
         body = {"CP": {"tops": tops_of_charge(texts[TOPS])},
                 "HV": {"endings_s": session_endings(texts[ENDINGS])},
@@ -309,8 +357,9 @@ def check_json(model, path=None):
         return ["%s is missing" % path]
     got = REF.sha256_file(path)
     if got != want:
-        return ["%s's records.json sha256 %s, pinned %s (%s/pins.json)"
-                % (model, got[:16], (want or "-")[:16], model)]
+        return ["%s's records.json sha256 %s, pinned %s (%s)"
+                % (model, got[:16], (want or "-")[:16],
+                   REF.data_file(model, "pins.json"))]
     return []
 
 
@@ -348,8 +397,9 @@ def main():
                 with open(path_of(model), "w", encoding="utf-8",
                           newline="\n") as f:
                     f.write(REF.dumps(new))
-                print("wrote %s (sha256 %s); pin it in %s/pins.json"
-                      % (path_of(model), REF.sha256_file(path_of(model)), model))
+                print("wrote %s (sha256 %s); pin it in %s"
+                      % (path_of(model), REF.sha256_file(path_of(model)),
+                         REF.data_file(model, "pins.json")))
                 continue
             d = check_json(model)
             if not d:

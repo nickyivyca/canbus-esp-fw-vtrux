@@ -36,7 +36,9 @@ from vtrux_models.charger import charger as CH             # noqa: E402
 from vtrux_models.fidelity import check as CK              # noqa: E402
 from vtrux_models.fidelity.parallel import JOBS, pmap      # noqa: E402
 from vtrux_models.loads import loads as LD                 # noqa: E402
+from vtrux_models.pack import pack as PK                   # noqa: E402
 from vtrux_models.vcm import charge_control as CC          # noqa: E402
+from vtrux_models.vcm import vcm as VM                     # noqa: E402
 
 # switched off by a mutant in test_fidelity.py, which must then fail
 RULES = {"new_band_only": True,   # caught only on a band the control passes
@@ -185,6 +187,106 @@ def _done_not_sent(orig):
         finally:
             self.chg_done = real
     return f
+
+
+def _react(change):
+    """Some sources' reaction changed, the others kept."""
+    return setattrs(CC, REACT_BY_SOURCE={**CC.REACT_BY_SOURCE, **change})
+
+
+def _dips_as_faults(orig):
+    def f(self, t, state, src=None, conn=None):
+        orig(self, t, state, 3 if src in (0, 1) else src, conn)
+    return f
+
+
+def _by_coarse_soc(orig):
+    """The VCM as it was until 2026-12-28: it goes by bcm_soc."""
+    def f(self, frame):
+        was = self.bms_soc
+        orig(self, frame)
+        if frame.arb_id == 0x411:
+            self.bms_soc = was
+        elif frame.arb_id == 0x410:
+            self.bms_soc = CC.P.decode(CC.P.EPRI, 0x410, frame.data)["bcm_soc"]
+    return f
+
+
+def _flag_blinks(orig):
+    def f(self):
+        d = bytearray(orig(self))
+        if 30.0 <= self.clock.now() < 31.0:
+            d[4] ^= 0x80
+        return bytes(d)
+    return f
+
+
+def _no_start_dip(orig):
+    def f(self, dt, t=0.0):
+        self.startup_dip_done = True
+        orig(self, dt, t)
+    return f
+
+
+def _start_dip(after_s, length_s):
+    """The start's dip at another time, or of another length."""
+    def make(orig):
+        def f(self, dt, t=0.0):
+            was, self.startup_dip_done = self.startup_dip_done, True
+            orig(self, dt, t)
+            self.startup_dip_done = was
+            if (self.first_charging_t is not None and not was
+                    and t - self.first_charging_t >= after_s):
+                self.startup_dip_done = True
+                self.dip_source, self.dip_from = 0, t
+                self.dip_until = t + length_s
+        return f
+    return make
+
+
+def _change_source_0(orig):
+    def f(self, dt, t=0.0):
+        orig(self, dt, t)
+        if self.dip_source == 1:
+            self.dip_source = 0
+    return f
+
+
+def _timer_only_at_a_pull(orig):
+    """The charger as it was until 2026-12-28."""
+    def f(self, data, t=0.0):
+        orig(self, data, t)
+        if self.unplugged_t is None:
+            self.pilot_reset_at = None
+    return f
+
+
+def _timer_at_the_pull(orig):
+    def f(self, t, pilot_s=None):
+        orig(self, t, pilot_s)
+        self.pilot_online_s, self.pilot_start_min = 0.0, 0
+    return f
+
+
+def _evse_stays(orig):
+    def f(self, t, pilot_s=None):
+        orig(self, t, pilot_s)
+        self.evse_connected = 1
+    return f
+
+
+def _short_minutes(orig):
+    def f(self, dt, t=0.0):
+        was = self.pilot_online_s
+        orig(self, dt, t)
+        self.pilot_online_s += 0.1 * max(0.0, self.pilot_online_s - was)
+    return f
+
+
+def _knee_stretched(factor):
+    """The knee above 1.00 with that many times the charge."""
+    return setattrs(PK, _OCV_X=[1.0 + (x - 1.0) * factor if x > 1.0 else x
+                                for x in PK._OCV_X])
 
 
 _DELIVERED, _REPORT, _RULE = CH.delivered_a, CH.mode3_report_a, BMS.bms_chg_max_soc
@@ -347,9 +449,69 @@ MUTANTS = [
      lambda: wrap(BMS.BMS, "closed_for_charge",
                   lambda o: property(lambda self: True))),
     ("CD", "not on the bus", lambda: wrap(BMS.BMS, "frames", _done_not_sent)),
+    # ER: the VCM's reaction
+    ("ER", "a pull: 2 s", lambda: _react({11: 2.0})),
+    ("ER", "a pull: 0.3 s", lambda: _react({11: 0.3})),
+    ("ER", "no reaction to a pull", lambda: _react({11: 1e9})),
+    ("ER", "source 3 as source 14", lambda: _react({3: 2.9})),
+    ("ER", "source 3 at once", lambda: _react({3: 0.0})),
+    ("ER", "the dips end the charge",
+     lambda: wrap(CC.ChargeControl, "on_charger", _dips_as_faults)),
+    # EC: the VCM as it was until 2026-12-28, and each part alone
+    ("EC", "by bcm_soc", lambda: wrap(CC.ChargeControl, "hear", _by_coarse_soc)),
+    ("EC", "the ceiling at 80.5 %",
+     lambda: wrap(CC.ChargeControl, "update", lambda o: lambda self, t, dt, soc, *a: o(
+         self, t, dt, soc - 0.5, *a))),
+    ("EC", "no ceiling", lambda: setattrs(CC, CEILING_SOC_PCT=200)),
+    ("EC", "the ceiling without the flag",
+     lambda: wrap(CC.ChargeControl, "begin", lambda o: lambda self, clock, evap: o(
+         self, clock, True))),
+    ("EC", "0x649 every 50 ms", lambda: setattrs(VM, EVAP_PERIOD_S=0.050)),
+    ("EC", "the flag never up",
+     lambda: wrap(VM.VCM, "evap_frame", lambda o: lambda self: bytes(8))),
+    ("EC", "the flag changes for 1 s", lambda: wrap(VM.VCM, "evap_frame", _flag_blinks)),
+    # DP: the charger's dips
+    ("DP", "no dip at a start", lambda: wrap(CH.Charger, "update", _no_start_dip)),
+    ("DP", "a start's dip after 2 s",
+     lambda: wrap(CH.Charger, "update", _start_dip(0.9, 1.2))),
+    ("DP", "a start's dip of 2.4 s",
+     lambda: wrap(CH.Charger, "update", _start_dip(0.4, 2.4))),
+    ("DP", "no dip at a change", lambda: setattrs(CH, CHANGE_DIP_S=0.0)),
+    ("DP", "a change's dip of 2 s", lambda: setattrs(CH, CHANGE_DIP_S=2.0)),
+    ("DP", "a change's dip after 1 s", lambda: setattrs(CH, CHANGE_AFTER_S=0.9)),
+    ("DP", "a change's dip with source 0",
+     lambda: wrap(CH.Charger, "update", _change_source_0)),
+    # CE: the charger as it was until 2026-12-28, and each part alone
+    ("CE", "a pull: state 10 after 0.1 s", lambda: setattrs(CH, PULL_OFF_S=0.1)),
+    ("CE", "a pull: state 10 after 2 s", lambda: setattrs(CH, PULL_OFF_S=2.0)),
+    ("CE", "source 14 with the STAND_BY",
+     lambda: setattrs(CH, SOURCE_14_AFTER_STANDBY_S=0.0)),
+    ("CE", "source 14 after 1.5 s",
+     lambda: setattrs(CH, SOURCE_14_AFTER_STANDBY_S=1.5)),
+    ("CE", "a fault: the flow bit follows the command",
+     lambda: wrap(CH.Charger, "flow_enabled",
+                  lambda o: property(lambda self: int(self.flow)))),
+    ("CE", "a pull: evseConnected stays", lambda: wrap(CH.Charger, "unplug",
+                                                       _evse_stays)),
+    ("CE", "the timer goes to 0 only at a pull",
+     lambda: wrap(CH.Charger, "on_command", _timer_only_at_a_pull)),
+    ("CE", "the timer goes to 0 with the plug",
+     lambda: wrap(CH.Charger, "unplug", _timer_at_the_pull)),
+    ("CE", "the timer goes to 0 after 2 s",
+     lambda: setattrs(CH, PILOT_ZERO_AFTER_STANDBY_S=2.0)),
+    ("CE", "a minute of 54 s", lambda: wrap(CH.Charger, "update", _short_minutes)),
+    # PK: the pack
+    ("PK", "the knee needs 1.3 times the charge", lambda: _knee_stretched(1.3)),
+    ("PK", "the knee needs 0.7 times the charge", lambda: _knee_stretched(0.7)),
+    ("PK", "a pack of 80 Ah",
+     lambda: wrap(PK.Pack, "__init__", lambda o: lambda self, *a, **k: o(
+         self, *a, **dict(k, q100_ah=80.0)))),
+    ("PK", "every cell bleeds",
+     lambda: wrap(PK.Pack, "__init__", lambda o: lambda self, *a, **k: o(
+         self, *a, **dict(k, balance_model="absolute")))),
 ]
 BEHAVIOURS = ("B1", "B2a", "B2b", "B3", "AC", "FH", "CP", "HV", "WK", "PG",
-              "CD")
+              "CD", "ER", "EC", "DP", "CE", "PK")
 
 
 def judge(beh, ref):

@@ -8,9 +8,12 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 |---|---|
 | `run_checks.py` | runs every check from one clean commit and keeps the outputs in a folder |
 | `check.py` | the fidelity checks `fid-startup-transient` (B1), `fid-stale-soc` (B2a), `fid-bms-reset` (B2b), `fid-hold-dither` (B3) and `fid-above-ceiling-start` (AC): one closed-loop session each, and two for B2b (a slow and a quick handle pull), judged against bands from the captures. Also `fid-full-charge-holds` (FH) and `fid-charge-permission` (CP): the charger with the loads, and the BMS, each alone, against the truck's figures at the top of a charge. `fid-hvil-timing` (HV): HVIL, EPO and the contactors at the end of a session, for each `shutdownSource`. `fid-wake-line` (WK): the charger's wake output, its control pilot and the BMS's silence at four kinds of ending, in closed loop. `fid-vcm-pages` (PG): the VCM's pages at each new command and at a session's end, in three closed-loop sessions. `fid-charge-done` (CD): when the BMS sets `bcm_chg_done`, with the truck's own current given to the BMS alone. `full_charge_holds()` gives a harness FH's answer |
-| `mutations.py` | their can-fail: 85 changes to the models, each of which must fail its check |
+| `check_events.py` | five more, which `check.py` runs: `fid-vcm-reaction` (ER), `fid-evap-ceiling` (EC), `fid-charger-dips` (DP) and `fid-charger-endings` (CE), each in closed loop, against the truck's figures at the same events of every pinned charge; and `fid-weakest-cell` (PK), the pack alone with the truck's current in two long holds |
+| `events.py` | what they measure at those events, on captures and models alike |
+| `test_events.py` | tests of these two, with `--can-fail` |
+| `mutations.py` | their can-fail: 119 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
-| `records.py` | makes FH's, CP's, HV's, WK's and CD's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
+| `records.py` | makes FH's, CP's, HV's, WK's, CD's, ER's, EC's, DP's, CE's and PK's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
 | `fits.py` | the captures that the models were fitted on. `--check` (`fid-fit-captures`) refuses one that is not its pin, and an extract that is not. It also makes the 60 s means that the fits read again from the pinned captures, and compares them |
 | `fit_captures.json` | the pin of each of those captures. `<model>/fits.json` says which ones a model was fitted on |
 | `test_fits.py` | tests of `fits.py`, with `--can-fail` |
@@ -31,8 +34,8 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 
 Each model holds its own data: `<model>/pins.json` pins its captures, and
 `<model>/reference.json` by its sha256. `<model>/reference.json` holds the
-figures measured in the captures. The VCM's charge control has its own two:
-`vcm/charge_pins.json` and `vcm/charge_reference.json`. `<model>/records.json` holds figures from
+figures measured in the captures. The VCM's charge control has its own three:
+`vcm/charge_pins.json`, `vcm/charge_reference.json` and `vcm/charge_records.json`. `<model>/records.json` holds figures from
 logged data that is not a raw capture. `pins.json` pins it and its sources too.
 `<model>/fits.json` names what the model was fitted on. Those captures have their
 pins in `fit_captures.json`, because models share them.
@@ -104,6 +107,32 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   pin.
 
 ## Results
+
+**Commit `8e99668c`, 2026-12-28, on madhouse-debian:** five new checks, for parts
+of spec 9's table that had none, and what they changed in the VCM, the charger and the
+BMS. Three parts still have none: the current in CHARGER mode, source 14, and source 11
+with the plug in (`../charger/charger.md`, `../vcm/vcm.md`). Every check of
+`run_checks.py` ran, 31 of 31, and each exits 0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_8e99668c/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-vcm-reaction` (ER), new | **PASS**, 4 bands | `fid-vcm-reaction.txt` |
+| `fid-evap-ceiling` (EC), new | **PASS**, 5 bands | `fid-evap-ceiling.txt` |
+| `fid-charger-dips` (DP), new | **PASS**, 8 bands | `fid-charger-dips.txt` |
+| `fid-charger-endings` (CE), new | **PASS**, 11 bands | `fid-charger-endings.txt` |
+| `fid-weakest-cell` (PK), new | **PASS**, 5 bands | `fid-weakest-cell.txt` |
+| `mutations.py` | **PASS.** 119 of 119 changes fail their check, 34 of them to the five. The unchanged models pass | `fid-mutations.txt` |
+| `test_events.py`, new, with its can-fail | **PASS.** 13 tests; 33 of 33 mutants are caught | `events-tests-can-fail.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 42 tests; 128 of 128 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `test_gene.py`, with its can-fail | **PASS.** 32 tests; 50 of 50 mutants are caught. `t_next_due` slows the evap flag now, which comes as often as `0x051` | `gene-tests-can-fail.txt` |
+| `fid-records` | **PASS.** Five models have extracts now: 0 figures differ | `fid-records.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 18 extracts: each its pin | `fid-fit-captures.txt` |
+
+- The figures of the 11 older checks are those of `4bfbafb8`, but for B3. Its cutoff
+  comes at 68.7 s of the session, not at 2.3 s, because the VCM waits for the fine SoC.
+  Its ramp then starts 158.86 s after the Low Power, not 158.85 s.
 
 **Commit `4bfbafb8`, 2026-12-28, on madhouse-debian:** the BMS sets `bcm_chg_done` from
 the pack current. It no longer follows the VCM's Low Power (`../bms/bms.md`). Every

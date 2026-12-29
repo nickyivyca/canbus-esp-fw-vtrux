@@ -62,7 +62,7 @@ from vtrux_models.interface import Cadence, Model, Signal
 log = logging.getLogger("vtrux_models.charger")
 
 FAST_PERIOD_S = 0.100
-SLOW_PERIOD_S = 0.900
+SLOW_PERIOD_S = 1.000
 FAST_CATCHUP = 8                 # bound on frame sets sent per pass
 SLOW_CATCHUP = 2
 # The DC ceiling per unit of pilot duty, from the two measured points: 26 %
@@ -104,6 +104,20 @@ WAKE_UNPLUG_S = 1.08         # pilot lost after the flow drop -> low (2 endings)
 # quick: 0.4 s (4) and 1.2 s (1), it did not. Both by the 0.4 s status page.
 PILOT_LOST_S = 2.4
 PILOT_LOST_QUICK_S = 0.4
+
+
+# The end of a session on its status page (charger.md, "The endings";
+# charge_events_records.json). After a pull it stays in state 15 for PULL_OFF_S and
+# then goes to 10 by itself: at three pulls that was up to 0.05 s before the VCM's
+# flow drop. In every ending source 14 comes SOURCE_14_AFTER_STANDBY_S after the
+# VCM's STAND_BY, and the pilot timer goes to 0 PILOT_ZERO_AFTER_STANDBY_S after it.
+PULL_OFF_S = 1.0
+# A change between Low Power and CHARGER: it leaves state 12 this long after the
+# command (0.13-0.47 s on its 0.4 s page, 30 changes), and is back CHANGE_DIP_S later
+CHANGE_AFTER_S = 0.1
+CHANGE_DIP_S = 1.0
+SOURCE_14_AFTER_STANDBY_S = 0.32
+PILOT_ZERO_AFTER_STANDBY_S = 0.16
 
 
 def delivered_a(reported_a):
@@ -182,7 +196,8 @@ class Charger(Model):
         #
         # Both are shorter than the 5 s debounce and must NOT trip the core.
         self.first_charging_t = None   # when state 12 was first reached
-        self.dip_until = None          # sim time the current dip ends
+        self.dip_from = 0.0            # sim time the current dip begins
+        self.dip_until = None          # ... and ends
         self.dip_source = 0
         self.startup_dip_done = False
         self.prev_mode = None
@@ -199,13 +214,15 @@ class Charger(Model):
         # Spec 9 (6.1): send no CAN frames while set, so that the
         # charger-silence boundary can be exercised.
         self.silent = False
-        # Spec 9 (user, 2026-10-08): the pilot timer's first 0 after a handle
-        # pull arrives AFTER the VCM's STAND_BY -- 0.2-1.3 s after it in 29
-        # of the 30 pulls where the corpus shows the reset, 15.7 s in the
-        # other (pilot_timer_reset_order.txt). Until then it holds its value
-        # (it counts only while vehicleConnected is 1).
-        self.pilot_reset_after_standby_s = 0.6
+        # Spec 9 (user, 2026-10-08): the pilot timer's first 0 arrives AFTER the
+        # VCM's STAND_BY, at a handle pull and at a stop with the plug in alike.
+        # Its frame comes every 1.0 s, so the 0 is seen up to 1.0 s after this.
+        # Until then the timer holds its value (it counts only while
+        # vehicleConnected is 1).
+        self.pilot_reset_after_standby_s = PILOT_ZERO_AFTER_STANDBY_S
         self.pilot_reset_at = None
+        self.pilot_stopped = False     # after a session, until the next command
+        self.standby_at = None         # when the VCM's STAND_BY came
         # Spec 4.1's early ends, as test stimuli (tester, 2026-10-16): when
         # the first page 00 commanding CHARGER with the flow bit on arrived
         # after one commanding LOW_POWER. The VCM itself never goes back from
@@ -334,7 +351,8 @@ class Charger(Model):
         self.flow_off_t = None
         self.pilot_online_s = 0.0
         self.pilot_start_min = 0
-        self.pilot_reset_at = None
+        self.pilot_reset_at = self.standby_at = None
+        self.pilot_stopped = False
         self.stop11_t = None
         self.first_charging_t = None
         self.startup_dip_done = False
@@ -353,6 +371,22 @@ class Charger(Model):
             self._fault_plan += [(t, "flag", kind), (t + lead, "state", kind)]
         else:
             self._fault_plan += [(t, "state", kind), (t - lead, "flag", kind)]
+
+    def _closed_out(self, t):
+        """The session is over for it: SOURCE_14_AFTER_STANDBY_S after the VCM's
+        STAND_BY. 1 us: the times are sums of steps."""
+        return (self.standby_at is not None
+                and t >= self.standby_at + SOURCE_14_AFTER_STANDBY_S - 1e-6)
+
+    @property
+    def flow_enabled(self):
+        """chargerEnergyFlowEnable: the flow bit, but after an internal fault it
+        stays up until source 14, and after a pull it falls with state 15."""
+        if self.unplugged_t is not None:
+            return int(self.state == P.CHG_STATE_FAULT)
+        if any(self.faults.values()):
+            return int(self.shutdown_source != 14)
+        return int(self.flow)
 
     @property
     def max_avail(self):
@@ -376,12 +410,16 @@ class Charger(Model):
                     self.low_power_since = t
                 else:
                     self.low_power_since = None
-            if (mode == P.MODE_STANDBY and self.unplugged_t is not None
-                    and self.pilot_reset_at is None
+            if (mode == P.MODE_STANDBY and self.pilot_reset_at is None
                     and (self.pilot_online_s > 0 or self.pilot_start_min)):
                 self.pilot_reset_at = t + self.pilot_reset_after_standby_s
+            if mode != P.MODE_STANDBY:
+                self.standby_at = None
+            elif self.standby_at is None:
+                self.standby_at = t
             if flow:
                 self.flow_off_t = None
+                self.pilot_stopped = False
             elif self.flow:
                 self.flow_off_t = t
             self.flow, self.mode = flow, mode
@@ -404,13 +442,14 @@ class Charger(Model):
 
         # The pilot timer runs whenever the plug is in, counted in seconds
         # here and reported in whole minutes.
-        if self.vehicle_connected:
+        if self.vehicle_connected and not self.pilot_stopped:
             self.pilot_online_s += dt
         if self.pilot_reset_at is not None and t >= self.pilot_reset_at:
             # pilot_start_min goes too: that offset only places the BOOT
             # part-way into a session, and this session is over.
             self.pilot_online_s = 0.0
             self.pilot_start_min = 0
+            self.pilot_stopped = True
             log.warning("charger: PILOT TIMER BACK TO 0 at t=%.1fs, %.1f s "
                         "after the VCM's STAND_BY", t,
                         self.pilot_reset_after_standby_s)
@@ -424,19 +463,19 @@ class Charger(Model):
                 and {self.mode, self.prev_mode} ==
                 {P.MODE_LOW_POWER, P.MODE_CHARGER}
                 and self.unplugged_t is None and not any(self.faults.values())):
-            self.dip_until = t + 1.0
+            self.dip_from = t + CHANGE_AFTER_S
+            self.dip_until = self.dip_from + CHANGE_DIP_S
             self.dip_source = 1
-            log.info("charger: mode change %s -> %s, resetting for 1.0 s "
+            log.info("charger: mode change %s -> %s, resetting for %.1f s "
                      "(shutdownSource 1)",
                      P.MODE_NAMES.get(self.prev_mode, self.prev_mode),
-                     P.MODE_NAMES.get(self.mode, self.mode))
+                     P.MODE_NAMES.get(self.mode, self.mode), CHANGE_DIP_S)
         self.prev_mode = self.mode
         if self.unplugged_t is not None:
-            # 15 for a beat, then OFF; TERMINATED once STAND_BY arrives
-            if self.mode == P.MODE_STANDBY:
+            if self._closed_out(t):
                 self.state = P.CHG_STATE_TERMINATED
                 self.shutdown_source = 14
-            elif t - self.unplugged_t < 0.1:
+            elif t - self.unplugged_t < PULL_OFF_S - 1e-6:
                 self.state = P.CHG_STATE_FAULT
             else:
                 self.state = P.CHG_STATE_OFF
@@ -473,15 +512,16 @@ class Charger(Model):
             if (not self.startup_dip_done
                     and t - self.first_charging_t >= 0.4):
                 self.startup_dip_done = True
-                self.dip_until = t + 1.2
+                self.dip_from, self.dip_until = t, t + 1.2
                 self.dip_source = 0
                 log.info("charger: start-up dip at t=%.1fs, 1.2 s out of 12 "
                          "(shutdownSource 0)", t)
 
         if self.dip_until is not None:
             if t < self.dip_until and self.unplugged_t is None:
-                self.state = P.CHG_STATE_FAULT      # 15
-                self.shutdown_source = self.dip_source
+                if t >= self.dip_from - 1e-6:
+                    self.state = P.CHG_STATE_FAULT      # 15
+                    self.shutdown_source = self.dip_source
             else:
                 self.dip_until = None
 
@@ -511,7 +551,7 @@ class Charger(Model):
                 self.fault_t = t
                 self.state_before = prev_state
             self.dip_until = None
-            if self.mode == P.MODE_STANDBY or self.shutdown_source == 14:
+            if self._closed_out(t) or self.shutdown_source == 14:
                 self.shutdown_source = 14
             else:
                 self.shutdown_source = 3
@@ -581,7 +621,7 @@ class Charger(Model):
             "BELINV_evseConnected": self.evse_connected,
             "BELINV_vehicleConnected": self.vehicle_connected,
             "BELINV_auxPowerSupply": 1,
-            "BELINV_chargerEnergyFlowEnable": 1 if self.flow else 0,
+            "BELINV_chargerEnergyFlowEnable": self.flow_enabled,
             "BELINV_s2Switch": 1,
             "BELINV_chargingInProgress": 1 if self.state == 12 else 0,
             "BELINV_inverterAlive": 1, "BELINV_inverterReady": 1,

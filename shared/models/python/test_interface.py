@@ -154,7 +154,9 @@ def t_truck():
         for f in chg.ports["pt"].drain():
             truck.deliver(f)
     ok = ok and truck.pack.current_a > 10.0 and cc.chg_seen_12
-    ok = ok and (cc.bms_soc, cc.bms_chg_max) == (50.0, 300.0)
+    # the BMS's fine SoC, 0x411: bcm_soc still reads 50.0
+    ok = ok and 0.02 < cc.bms_soc - 50.0 < 0.2 and cc.bms_chg_max == 300.0
+    ok = ok and abs(cc.bms_soc - truck.pack.soc_pct) < 0.02
     ok = ok and truck.bms.chg_done == 0
     cc.mode = 3
     cc._burst(bytes((0, 1, 3, 0, 0, 0, 0, 0)))

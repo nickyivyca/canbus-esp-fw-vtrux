@@ -60,11 +60,12 @@ model of its own, `vcu/`, with the class `VCU`.
 
   In the model, B2 of 03.00 and 03.05 is the plug, as the charger's status last
   said.
-- **The cutoff.** With the VCM's `evap` set, it commands Low Power 1.2 s after the SoC
-  reaches 80 %. Without it, it does so 2 s after `bcm_chg_max` falls to 3 A.
-  The VCM reads both from the BMS's frames. `bcm_soc` has steps of 0.5 %, and the
-  BMS model rounds to the nearest. So it reads 80.0 % from 79.75 % in the pack, and
-  an evap session that starts there or above gets Low Power at 2.3 s.
+- **The cutoff.** With the VCM's `evap` set, it commands Low Power 1.2 s after the
+  BMS's fine SoC, `0x411`, reaches 80.00 %. On the truck it was 1.18 to 1.46 s (4
+  charges). Without `evap`, it does so 2 s after `bcm_chg_max` falls to 3 A.
+- **The SoC it goes by** is that fine SoC, not `bcm_soc`. Page 09 is its whole part:
+  so in all but one of the page 09s of the pinned captures. `bcm_soc` is rounded to
+  0.5 %, and in those four charges it read 80.0 % 29 to 35 s before the fine SoC did.
 - **The hold.** Low Power is a hold, not an end. The VCM never ends a session
   by itself (spec 7). In the hold it keeps the setpoint at 19.4 A for 158.6 s,
   ramps it to 0 A in 7 steps, and then switches between 0 and 2.9 A (B3).
@@ -114,7 +115,8 @@ On the VCM's port `pt` it sends `0x18EFC000`. It reads:
 
 - `0x18FFD4C0` page 0: the charger's state, its `shutdownSource` and
   `vehicleConnected`;
-- `0x410`: the BMS's SoC and `bcm_epo`;
+- `0x411`: the BMS's fine SoC;
+- `0x410`: `bcm_epo`;
 - `0x420`: `bcm_chg_max`.
 
 | Input | Unit | Meaning | Default |
@@ -139,7 +141,7 @@ logs: `mode`, `flow`, `complete_t`, `flow_off_t`, `flow_off_mode`, `flow_off_src
 |---|---|---|
 | `evap` (of `VCM`) | off | an evap purge is pending: the cutoff is at 80 %. It sets the evap flag too |
 | `hvil_early` | off | the HVIL line opens 0.02 s before the flow drop, as `0x410` showed it in 5 of 13 pulls |
-| `start_soc` | 50 | the SoC until the first `0x410`. At 80 or more with `evap`, the session is a start above the ceiling |
+| `start_soc` | 50 | the SoC until the first `0x411`. At 80 or more with `evap`, the session is a start above the ceiling |
 | `startup_transient` | off | B1 (user, 2026-12-08) |
 | `transient_hold_s` | 63.4 | B1's Low Power time |
 | `hold_dither` | on | B3 (charge-interposer reviewer, 2026-12-08). Off: the setpoint walks to 2.4 A |
@@ -163,6 +165,9 @@ logs: `mode`, `flow`, `complete_t`, `flow_off_t`, `flow_off_mode`, `flow_off_src
 | Outside B3's hold, the setpoint has a random +/-0.25 A on it. | Its shape is not fitted. |
 | B1 is off by default. The truck made the transient at 14 of 46 starts. Its hold was 63.2 to 71.7 s, and once 116.4 s. | A scenario must ask for B1, and for the longer hold. |
 | **The length of a burst is a count.** On the truck it follows the charger: it ended 1.2 to 2.0 s after the charger was back in state 12. It was 55 to 64 frames where the charger came back once, 33 where it never left 12, and 103 where it left twice. | A charger that is out of state 12 for longer than about 1.5 s gets the setpoint page sooner than on the truck. |
+| **The reaction to source 14** rests on a misread row. In `vtrux_980charge` the charger left state 12 five times in 10 s, each time with source 0. The VCM dropped the flow bit 0.53 s after the fifth time. Source 14 came only after that drop, as at every ending. No capture shows a reaction to source 14. | The charger model never shows source 14 before the drop, so the 2.9 s does not act in a session. |
+| **A start that fails** is not modelled. In `vtrux_980charge` the VCM ended the session after five departures with source 0. In `vtrux_20260925_155857` it dropped the flow bit first, about 2 s into state 12. | The model's VCM never gives up a start. |
+| **Source 11 with the plug in** (84 s): in both captured cases (`chargingafterturning`, `debuglog_M3`) the charger was back in state 12 after 1.2 s, and the charge went on. The 84 s of `chargingafterturning` ended with an internal fault, source 3. | The model's charger stays out of state 12, and its VCM ends the session. No capture shows that. |
 | **Why sources 0 and 1 do not end a charge.** The model goes by the source. Whether the real VCM does, or goes by the moment (just after start-up, just after its own mode change), is not established. The logs fit both (decided 2026-10-03). | A departure with source 0 or 1 at another moment may end a charge on the truck. The model charges on. |
 | **A charge fault led by the BMS** is not modelled (user, 2026-12-28), and with it a flow drop out of the hold with the plug in. The one capture of such a drop is `full-charge-then-fail`; see "A charge fault led by the BMS" below. The model commands STAND_BY 0.25 s after any flow drop out of the hold. That it sends B2 as at a stop in CHARGER mode is an assumption. | After such a fault, STAND_BY comes about 116.5 s too early. |
 | **The silence after a session's last page.** The captures show it for 0.07 to 3.2 s, and then they end. That the VCM stays silent until the next session is an assumption. | Not known. |
@@ -209,26 +214,33 @@ not known. Sources, in reverse-it `projects/vtrux/notes/specific-trucks/`:
 | AC | `chargeagain3` (`vtrux_partstruck_chargeagain3`), the one capture of such a start | `charge_pins.json`, `charge_reference.json` |
 | The pages (PG) | the eleven above, `extensioncable` (`vtruxextensioncabletest`) for the handle pull in CHARGER mode (`vtrux_newcharger` and `vtrux_newcharger_part2`, not pinned, show the same pages and counts), and `unplugging` (`vtruxunpluggingchargehandleendofcharge`) | `charge_pins.json`, `charge_reference.json` |
 | The reaction's delays | the corpus | spec 6, 7; `interposer-firmware/termination_ordering_raw.txt` |
+| The fine SoC: the cutoff and page 09 | the 49 captures of `../fidelity/fit_captures.json`. Four of them have a cutoff at 80 % | `interposer-firmware/charge_events_records.json` |
 
 **Pins:** `charge_pins.json` pins the thirteen captures (`../fidelity/README.md`,
-"The captures") and `charge_reference.json` by sha256.
+"The captures") and `charge_reference.json` by sha256. It also pins
+`charge_events_records.json`, and `charge_records.json`, its figures as the checks
+of the reaction and the cutoff read them.
 The model reads its dwells from `charge_reference.json`. `pins.json` and
 `reference.json` are the generator command's.
 
 ## Checks against real data
 
-Commit `200c24c6`, 2026-12-28. The run files are in reverse-it (see
-`../fidelity/README.md`, "Results"). The move from `vcu/` into this model changed no
-figure of them.
+Commit `8e99668c`, 2026-12-28. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results"). `fid-vcm-reaction` and `fid-evap-ceiling` are new
+there. The other checks gave the figures that they gave at `200c24c6`, but for B3's
+ramp start, 0.01 s later.
 
 | Check | Result | Run file |
 |---|---|---|
 | `fid-startup-transient` (B1) | **PASS.** Low Power comes 3.11 s after CHARGER, band 3.09 to 3.15. It lasts 63.4 s, band 63 to 72. Then CHARGER, in the captures' order. | `fid-startup-transient.txt` |
-| `fid-hold-dither` (B3) | **PASS.** The ramp starts 158.85 s after Low Power, band 155.436 to 161.826. It lasts 21.6 s, band 21.005 to 21.904. The values after it are 0 and 2.9 A. Their median times are 1.8 s (band 1.8 to 2.1) and 9.0 s (band 8.402 to 9.910). | `fid-hold-dither.txt` |
+| `fid-hold-dither` (B3) | **PASS.** The ramp starts 158.86 s after Low Power, band 155.436 to 161.826. It lasts 21.6 s, band 21.005 to 21.904. The values after it are 0 and 2.9 A. Their median times are 1.8 s (band 1.8 to 2.1) and 9.0 s (band 8.402 to 9.910). | `fid-hold-dither.txt` |
 | `fid-above-ceiling-start` (AC) | **PASS.** An 83 % start with `evap`, the handle pulled at the capture's time. Low Power comes 3.16 s after CHARGER, band 3.102 to 3.202. All 143 setpoints from the CHARGER to the hold's end are 0.0 A, as the capture's 142 are. The hold goes to STAND_BY, not back to CHARGER. | `fid-above-ceiling-start.txt` |
 | `fid-vcm-pages` (PG) | **PASS.** Three sessions: a handle pull and a charger's stop in CHARGER mode, and a handle pull out of the hold. All 6 bursts are 62 frames, band 55 to 64. After a burst comes one page 03.00, and page 01 0.10 s after the last page 00, band 0.079 to 0.112. Each stop sends the captures' pages in the captures' order, with each page's frames in their range. STAND_BY comes 0.65, 0.65 and 0.25 s after the flow drop. Low Power goes out again 18 times before the pull out of the hold, band 14 to 18. | `fid-vcm-pages.txt` |
-| Their can-fail | **PASS.** 4 of 4 changes to B1, 4 of 4 to B3, 5 of 5 to AC and 12 of 12 to PG fail their check. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-vcm-reaction` (ER) | **PASS.** Three sessions: a handle pull in CHARGER mode, one out of the hold, and a charger fault. The flow drop comes after the charger left state 12: source 11 at 1.0 s twice, band 0.767 to 1.305 (18 endings); source 3 at 0.5 s, band 0.178 to 0.710 (24 endings). At the 3 dips with source 0 and the one with source 1 the flow stays on, as in 37 of 38 and 36 of 36 on the truck. | `fid-vcm-reaction.txt` |
+| `fid-evap-ceiling` (EC) | **PASS.** Two charges from 79.6 % SoC. With the evap flag, Low Power comes 1.25 s after the fine SoC reads 80.00 %, band 1.132 to 1.507 (4 captures). Without it no Low Power comes there, as in 13 captures. Page 09 is the whole part of the fine SoC in every page. The evap flag's part is below, in "The evap flag". | `fid-evap-ceiling.txt` |
+| Their can-fail | **PASS.** 4 of 4 changes to B1, 4 of 4 to B3, 5 of 5 to AC, 12 of 12 to PG, 6 of 6 to ER and 7 of 7 to EC fail their check. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-reference` | **PASS.** The 13 pinned captures measured again, from the archive: 0 figures differ from `charge_reference.json` | `fid-reference.txt` |
+| `fid-records` | **PASS.** The figures of ER and EC made again from their extract: 0 differ from `charge_records.json` | `fid-records.txt` |
 
 - B1's bands are spec 3's. B3's are the captures' own range. The check prints
   them as provisional. The charge-interposer reviewer accepted them as they
@@ -244,8 +256,14 @@ figure of them.
   than the truck's: see `../loads/loads.md`, "Known gaps".
 - The HVIL line and the BMS's charge wake are judged with the BMS, by
   `fid-hvil-timing` and `fid-wake-line` (`../bms/bms.md`).
-- **Not checked against real data by a committed check:** the cutoff and the
-  reaction's delays.
+- ER's and EC's bands are the captures' own range with 0.05 s, one slot of the VCM's
+  frames, on each side. The check prints them as provisional. The charger's state comes
+  on a page every 0.4 s, so the truck's own delays are known to 0.4 s only.
+- ER is not an independent check: the delays were chosen inside the same endings'
+  range.
+- **Not checked against real data by a committed check:** the cutoff without `evap`,
+  the reaction to source 14 and the reaction to source 11 with the plug in ("Known
+  gaps").
 
 # The evap flag
 
@@ -254,7 +272,8 @@ sections is the charge-interposer spec.
 
 ## What it models
 
-- `0x649` every 50 ms, from the moment the model is made.
+- `0x649` every 10 ms, from the moment the model is made. In the pinned captures its
+  median period is 9.8 to 10.0 ms.
 - Byte 4 bit 7, `vcm_evap_active`: 1 for the whole session if a purge is
   pending, otherwise 0 (spec 3, 7).
 
@@ -267,21 +286,25 @@ sections is the charge-interposer spec.
 | Gap | Direction of the error |
 |---|---|
 | The other bytes are 0, the counter included. Their meaning during a charge is not known. | A product that checks the counter would see it stand still. |
-| The flag does not change during a session. | A flag that changes in a session is not shown. |
+| The flag does not change during a session. On the truck a flag at 1 read 0 in single frames, for 10 ms, near the start or the end of a session: 8 times in the pinned captures. | A product that acts on one frame at 0 is not tested. |
 
 ## Data it rests on
 
 The flag was 1 from the first frame in the 3 captures with an evap ceiling,
 and 0 in the 60 s before each of the other Low Power commands of the first
 survey (spec 7). The sweep of 2026-12-08 found one start-up transient with
-the flag at 1 (`vtrux_20260925_155857`).
+the flag at 1 (`vtrux_20260925_155857`). In the 49 pinned captures the flag is at 1
+throughout in 4 and at 0 throughout in 45, but for the 8 single frames above.
 
-**Pins:** none.
+**Pins:** `charge_pins.json` pins the extract with these figures and the period,
+`charge_events_records.json`.
 
 ## Checks against real data
 
-**None is committed.** Every fidelity check that sets `evap` runs this model,
-and none judges `0x649`.
+`fid-evap-ceiling` (EC) judges it, at `8e99668c`: **PASS.** `0x649` comes every 0.010 s,
+band 0.0093 to 0.0105. The flag reads 1 in the session with a purge pending and 0 in the
+other, and does not change. Three of the 7 changes to EC are to this frame. No check
+judges its other bytes.
 
 ## The move into shared/models/
 
