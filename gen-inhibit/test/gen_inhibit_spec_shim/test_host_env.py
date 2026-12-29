@@ -305,6 +305,9 @@ def copy_tree(d):
     # batch 2 (2026-11-23); until 2026-11-26 the copy lacked them and the control failed
     shutil.copytree(os.path.join(REPO, "test", "diag_host"), os.path.join(d, "test", "diag_host"),
                     ignore=shutil.ignore_patterns("__pycache__"))
+    # diag_host.py, which build.sh runs, loads it (boards() runs build.sh itself, 2026-12-29)
+    os.makedirs(os.path.join(d, "test", "build_checks"))
+    shutil.copy2(os.path.join(REPO, "test", "build_checks", "board_ref.py"), os.path.join(d, "test", "build_checks"))
     shutil.copytree(HERE, os.path.join(d, "test", "gen_inhibit_spec_shim"),
                     ignore=shutil.ignore_patterns("__pycache__"))
     os.makedirs(os.path.join(d, "tmp"))
@@ -378,6 +381,9 @@ def main():
         control_ok = not got
         print("%s control  (%d failing check(s)%s)" % ("PASS    " if control_ok else "FAILED  ", len(got),
                                                     ("; " + got[0]) if got else ""))
+        if not control_ok:
+            print("\nno mutant run: a kill means nothing when the unmutated copy fails too")
+            return 1
         killed = errors = 0
         for n, (f, name, old, new) in enumerate(MUTANTS, 1):
             src = open(os.path.join(HERE, f), encoding="utf-8", newline="").read()
