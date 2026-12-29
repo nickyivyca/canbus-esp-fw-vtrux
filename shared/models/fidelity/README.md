@@ -21,7 +21,6 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `loop.py` | the truck and the charger in closed loop on a virtual clock |
 | `captures.py` | the one reader of the captures, for the checks here and for a harness. See "The captures" |
 | `pins.json` | the can-tools commit whose `canbench` reads the captures |
-| `archive_check.py` | the one-time check that the archive gives the same frames as the files the models were pinned to, with `--can-fail` |
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
 | `test_fidelity.py` | tests of all of the above, of the models' B1 to B3, AC, PG and charge-done behaviours and of the loads' steps, with `--can-fail` |
 | `test_captures.py` | tests of `captures.py` on a small archive the test makes itself, with `--can-fail` |
@@ -115,7 +114,8 @@ the speed against the shaft's position alone. At `9515c0c6` every check of `run_
 exit 0. `gene_check.py` refused: `vcm/pins.json` still had the old pin of one log. `5874a95a` changes only
 that pin. There `gene_check.py`, `test_gene.py` and `fid-reference` ran, and each exits 0. The run files are in
 reverse-it, in `projects/vtrux/notes/artifacts/engine-model/runs/`, in `shared_models_9515c0c6/` and
-`shared_models_5874a95a/`. Later commits of the branch changed only `.md` files.
+`shared_models_5874a95a/`. Later commits of the branch changed only `.md` files and
+removed `archive_check.py`, which `run_checks.py` does not run.
 
 **Commit `521ae38a`, 2026-12-29, on madhouse-debian:** `engine/` has the input `extra_fuel` and a
 floor for each state. `fuel_state.py` is new, and so is E10. E5, E6, E8 and G5 drive the engine with
@@ -371,7 +371,7 @@ The results against real data are in each model's doc. These are the others at
 
 | Check | Result | Run file |
 |---|---|---|
-| `archive_check.py`, the one-time check, with its can-fail | **PASS.** 46 logs, 17.8 GB: every frame the same, in time, channel, id, flags, DLC and data. Fourteen of them also with all their ids. The 26 frames pins of `vcu/`, `bms/` and `charger/` come out the same from the files. 6 of 6 changes are found | `archive_check.txt` |
+| `archive_check.py`, the one-time check that the archive gives the same frames as the files the models were pinned to, with its can-fail. Its last run was at `2f3e44d5`. It was removed on 2026-12-29 (gen-inhibit reviewer): it used names that C6 no longer has, and it compared with pins that have changed since | **PASS.** 46 logs, 17.8 GB: every frame the same, in time, channel, id, flags, DLC and data. Fourteen of them also with all their ids. The 26 frames pins of `vcu/`, `bms/` and `charger/` come out the same from the files. 6 of 6 changes are found | `archive_check.txt` |
 | `test_captures.py`, with its can-fail | **PASS.** 15 tests; 12 of 12 mutants are caught | `captures-can-fail.txt` |
 | `fid-reference` | **PASS.** All 23 pinned captures measured again from the archive: 0 figures differ | `fid-reference.txt` |
 | The can-fail of the nine checks: `mutations.py` | **PASS.** 49 of 49 changes to the models fail their check, and the 9 unchanged runs pass | `fid-mutations.txt` |
