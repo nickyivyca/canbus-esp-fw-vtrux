@@ -12,6 +12,9 @@ it charges, and steps in its 12 V load.
 
 - The first part is what is not on the 12 V side.
 - The second part is the 12 V load through its converter.
+- **The parts truck** is electrically the main truck with a larger 12 V load:
+  its pump runs at full speed (user, 2026-10-08). So the two trucks differ in
+  `p12_w` only.
 - `steps` changes the 12 V load at chosen times. The times count from the
   moment the BMS's `chg_max` first reaches 0 A.
 
@@ -48,7 +51,19 @@ It has no CAN port.
 ## Data it was fitted on
 
 - Eight settled full-charge holds: seven on the main truck and one on the
-  parts truck (`vtrux_partstruck_charge`).
+  parts truck (`vtrux_partstruck_charge`). The corpus has an eighth on the main
+  truck, `full-charge-then-fail`. It ended after 1032 s, before its settled part
+  could start (20 minutes after Low Power), so the fit leaves it out.
+- In these holds `bcm_chg_max` is 0 A, and the setpoint settles where the pack
+  takes about +0.05 A (`interposer-review-2026-09-22/vcu_hold_character.txt`):
+
+  | | Main truck, 7 holds | Parts truck, 1 hold |
+  |---|---|---|
+  | Setpoint, each hold's median | 2.1 to 2.4 A | 2.9 A |
+  | What the charger reports | 2.15 to 2.40 A | 2.90 A |
+  | 12 V load | 44 to 72 W | 266 W |
+  | Pack current, median of the 5-minute rows | +0.05 to +0.12 A | +0.05 A |
+
 - The fit assumes the charger delivers what `../charger/charger.py`
   `delivered_a()` gives. The two fits belong together.
 - Script: `interposer-firmware/p3a_calibration.py`, phase `fit3`. Output:

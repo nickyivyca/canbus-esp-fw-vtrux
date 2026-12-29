@@ -104,7 +104,8 @@ The BMS model reads them.
 | Outside B3's hold, the setpoint has a random +/-0.25 A on it. | Its shape is not fitted. |
 | B1 is off by default. The truck made the transient at 14 of 46 starts. Its hold was 63.2 to 71.7 s, and once 116.4 s. | A scenario must ask for B1, and for the longer hold. |
 | **The length of a burst is a count.** On the truck it follows the charger: it ended 1.2 to 2.0 s after the charger was back in state 12. It was 55 to 64 frames where the charger came back once, 33 where it never left 12, and 103 where it left twice. | A charger that is out of state 12 for longer than about 1.5 s gets the setpoint page sooner than on the truck. |
-| **A flow drop out of the hold with the plug in.** In the one capture of it (`full-charge-then-fail`) the charger's status showed state 15, source 7, 0.18 s after the drop. The VCU sent 03.00 for 116.6 s, until the plug came out, and only then STAND_BY, 15 times. The model commands STAND_BY after 0.25 s. That it sends B2 as at a stop in CHARGER mode is an assumption. | STAND_BY, and with it the BMS's EPO, comes too early. |
+| **Why sources 0 and 1 do not end a charge.** The model goes by the source. Whether the real VCU does, or goes by the moment (just after start-up, just after its own mode change), is not established. The logs fit both (decided 2026-10-03). | A departure with source 0 or 1 at another moment may end a charge on the truck. The model charges on. |
+| **A charge fault led by the BMS** is not modelled (user, 2026-12-28), and with it a flow drop out of the hold with the plug in. The one capture of such a drop is `full-charge-then-fail`; see "A charge fault led by the BMS" below. The model commands STAND_BY 0.25 s after any flow drop out of the hold. That it sends B2 as at a stop in CHARGER mode is an assumption. | After such a fault, STAND_BY comes about 116.5 s too early. |
 | **The silence after a session's last page.** The captures show it for 0.07 to 3.2 s, and then they end. That the VCU stays silent until the next session is an assumption. | Not known. |
 | At one handle pull (`debuglog_M6`) the charger's plug flag went on and off after the flow drop, and the truck sent STAND_BY for 15.2 s before 03.01. The model sends it once. | The VCU goes silent too early at such a pull. |
 
@@ -118,6 +119,27 @@ measured on 2026-12-28 in the pinned captures
 charger's status in them and in five more (`vcu_page_runs.txt`, same folder).
 The 83 % start is spec 7's and
 `interposer-firmware/above_ceiling_start_timeline.txt`.
+
+### A charge fault led by the BMS
+
+Not modelled. It is here for the day the models cover more faults. In
+`full-charge-then-fail`, on that truck's original pack, before the battery swap:
+
+1. The BMS raised alarm TYPE1 with the charge complete and the VCU in the hold.
+2. 10.212 s later it raised TYPE3 and EPO together.
+3. The VCU dropped the flow: LOW_POWER once with the flow bit off, then 03.00
+   for 116.6 s (2331 frames), with the plug in.
+4. The charger's status showed state 15 with `shutdownSource` 7, 0.18 s after the
+   flow drop and 0.28 s after EPO.
+5. When the plug came out, it sent 03.05, 03.06 and 03.07 once each, STAND_BY
+   15 times and 03.01 20 times. Then it was silent.
+
+Four more charges on the same pack had the same escalation, in mid-charge:
+`truklog_M0`, `truklog_M1`, `truklog_M2` and `debuglog_M3`. TYPE3 came 10.165 to
+10.259 s after TYPE1 in three of them, and 8.810 s in `truklog_M2`. The cause is
+not known. Sources, in reverse-it `projects/vtrux/notes/specific-trucks/`:
+`full-charge-then-fail-summary.md` and
+`before-battery-swap-failed-charge-analysis.md`.
 
 ## Data it was fitted on
 
