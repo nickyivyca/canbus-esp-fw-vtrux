@@ -18,8 +18,9 @@ wican_test_images/jammer/bench/wican_jammer_bench.py (Bench: the lock,
 canmain and case_on preflight, the supply, flash_row.py's load, the
 console; banner, banner_problems, first, row_of) and through it
 x2_test_images/slcan_spi/bench/witness.py (on_wire). Only the pinned row
-of the jammer variant is loaded, never a dev row (the reviewer,
-2026-12-07): its manifest row must say pinnable and the pin's tag.
+of the board's jammer variant is loaded (below), never a dev row (the
+reviewer, 2026-12-07): its manifest row must say pinnable and the pin's
+tag.
 
 The bench: the Kvaser on the vehicle segment, link up at 500 kbit/s and
 ACKing (kvaser_link), is the witness; canchg (the Innomaker, libusb) sends
@@ -108,9 +109,15 @@ the board's bootloader and reads it back. Its result is the result.json's
 detail "boot_check", and its line is in the record. If it is not ok (0x0
 not read, or still not the board's bootloader after the write), the check
 stops before the load: VOID. The load (flash_row.py) then writes the
-board's bootloader at 0x0 again (I5, B10). The jammer row is an OBD build
-(the jammer variant's board, wican_v3): a --wican-board of another board
-is refused before anything is touched.
+board's bootloader at 0x0 again (I5, B10).
+
+The row is the jammer variant of the board --wican-board names
+(jammer_variant: the variant the pinned Bench's BOARD gives that board,
+with both stops): jammer on the OBD (wican_v3), pro_jammer on the Pro
+(wican_pro) (the charge-interposer reviewer's batch of 2026-12-13 (3)).
+A row of another variant, or a board with no such variant, is refused
+before anything is touched. The banner check reads that variant's
+project.
 
 --control, the bench can-fail (busoff-veh-canfail): the same steps with no
 train. J1 must FAIL (the witness hears the board's bridged frames in the
@@ -531,12 +538,15 @@ def load_jammer_bench(shared):
     return wican_jammer_bench
 
 
-def check_row(row, tag, project):
+def check_row(row, tag, variant, wjb):
     """The manifest row of the build to load -> [problems]: only the pinned
-    jammer row of the pin's tag (the reviewer, 2026-12-07)."""
+    row of the board's jammer variant (jammer_variant), with that variant's
+    project name (the pinned Bench's PROJECT), of the pin's tag (the
+    reviewer, 2026-12-07)."""
     p = []
-    if row.get("variant") != "jammer":
-        p.append("variant %s, not jammer" % row.get("variant"))
+    if row.get("variant") != variant:
+        p.append("variant %s, not %s" % (row.get("variant"), variant))
+    project = wjb.PROJECT[variant]
     if row.get("project_name") != project:
         p.append("project %s, not %s" % (row.get("project_name"), project))
     if row.get("pinnable") is not True:
@@ -546,13 +556,19 @@ def check_row(row, tag, project):
     return p
 
 
-def board_refused(board, variant_board):
-    """Why the WiCAN the bench carries cannot take the jammer row (the
-    jammer variant's board, from the pinned Bench's BOARD), or None."""
-    if board != variant_board["jammer"]:
-        return ("the bench carries %s, and this check loads the jammer variant, "
-                "a %s build" % (board, variant_board["jammer"]))
-    return None
+def jammer_variant(board, wjb):
+    """The jammer variant of the WiCAN the bench carries: the one variant
+    that the pinned Bench's BOARD gives to `board` and whose STOPS are both
+    stops ("a+b"): jammer on the OBD, pro_jammer on the Pro (the
+    charge-interposer reviewer's batch of 2026-12-13 (3)). Refused when
+    there is none, or more than one."""
+    vs = sorted(v for v, b in wjb.BOARD.items()
+                if b == board and wjb.STOPS.get(v) == "a+b")
+    if len(vs) != 1:
+        raise Refused("the bench carries %s, and the pinned jammer has %s for it"
+                      % (board, "no jammer variant" if not vs else
+                         "more than one jammer variant (%s)" % ", ".join(vs)))
+    return vs[0]
 
 
 def boot_params(board, settings):
@@ -646,8 +662,9 @@ def wait_reset(tap, prev, timeout=5.0):
     return tap.reset_host_t if tap.reset_host_t != prev else None
 
 
-def run(hw, control, elf, note, sleep=time.sleep):
-    """The steps on hw. -> (record d for judge(), detail for result.json,
+def run(hw, control, variant, elf, note, sleep=time.sleep):
+    """The steps on hw, loading the row of `variant` (jammer_variant) whose
+    ELF is `elf`. -> (record d for judge(), detail for result.json,
     problems that make the run VOID however it is judged)."""
     wjb, wican = hw.wjb, hw.wican
     reached, prob, det, m = set(), [], {}, {}
@@ -683,7 +700,7 @@ def run(hw, control, elf, note, sleep=time.sleep):
         if not bc.get("ok"):
             raise Refused("the WiCAN's bootloader check (shared/boards B11) failed: %s"
                           % bc.get("detail"))
-        rc, line = wican.flash("jammer")
+        rc, line = wican.flash(variant)
         det["flash"] = {"rc": rc, "line": line}
         if rc != 0:
             raise Refused("flash_row.py exit %s" % rc)
@@ -692,7 +709,7 @@ def run(hw, control, elf, note, sleep=time.sleep):
         reached.add("console")
         ban, how = shown(wjb, console)
         det["identity"] = {"banner": ban, "how": how}
-        bp = wjb.banner_problems(ban, "jammer", elf)
+        bp = wjb.banner_problems(ban, variant, elf)
         if bp:
             raise Refused("the WiCAN's identity: %s" % "; ".join(bp))
         note("WiCAN: %s elf=%s (%s)" % (ban.get("project"), ban.get("elf"), how))
@@ -796,16 +813,15 @@ def bench(a):
               "started": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
     try:
         wjb = load_jammer_bench(os.path.abspath(a.shared))
-        why = board_refused(a.wican_board, wjb.BOARD)
-        if why:
-            raise Refused(why)
+        variant = jammer_variant(a.wican_board, wjb)
         row = wjb.row_of(a.jammer_build, reverse_it)
-        rp = check_row(row, a.pin_tag, wjb.PROJECT["jammer"])
+        rp = check_row(row, a.pin_tag, variant, wjb)
         if rp:
             raise Refused("the jammer build %s: %s" % (a.jammer_build, "; ".join(rp)))
         elf = row["app_elf_sha256"]
-        rn.note("jammer row %s (%s, %s), elf %s" % (row.get("folder"), row.get("version"),
-                                                    row.get("shared_tag"), elf))
+        rn.note("jammer row %s (%s on %s; %s, %s), elf %s" % (
+            row.get("folder"), variant, a.wican_board, row.get("version"),
+            row.get("shared_tag"), elf))
         hw = Hw(a, wjb, a.out)
     except (Refused, wjb_fail(), OSError, ValueError, KeyError) as e:
         rn.note("REFUSED: %s" % e)
@@ -814,7 +830,7 @@ def bench(a):
         return 2
     detail, verdict, lines = {}, "VOID", []
     try:
-        rec, detail, prob = run(hw, a.control, elf, rn.note)
+        rec, detail, prob = run(hw, a.control, variant, elf, rn.note)
         stamped = os.path.join(a.out, "serial.txt.stamped")
         import diag_cadence
         rec["serial"] = serial_epoch(diag_cadence.read_stamped(stamped))
@@ -1004,14 +1020,50 @@ def self_test():
     v, ls = judge(r, control=True)
     check(v == "FAIL" and has(ls, "can-fail NOT shown"), "control: J1 passing -> not shown")
 
+    # the pinned jammer's tables as wican_jammer_bench.py has them from tag
+    # 2026.12.11.3 (the Pro's variants)
+    wjb_t = types.SimpleNamespace(
+        BOARD={"jammer": "wican_v3", "stop_a_only": "wican_v3", "stop_b_only": "wican_v3",
+               "pro_jammer": "wican_pro", "pro_stop_a_only": "wican_pro",
+               "pro_stop_b_only": "wican_pro"},
+        STOPS={"jammer": "a+b", "stop_a_only": "a_only", "stop_b_only": "b_only",
+               "pro_jammer": "a+b", "pro_stop_a_only": "a_only", "pro_stop_b_only": "b_only"},
+        PROJECT={"jammer": "P", "stop_a_only": "Q", "pro_jammer": "PP",
+                 "pro_stop_a_only": "PQ"})
     check(check_row({"variant": "jammer", "project_name": "P", "pinnable": True,
-                     "shared_tag": "t"}, "t", "P") == [], "row: the pinned row accepted")
+                     "shared_tag": "t"}, "t", "jammer", wjb_t) == [],
+          "row: the pinned row accepted")
     check(len(check_row({"variant": "jammer", "project_name": "P", "pinnable": False,
-                         "shared_tag": "t"}, "t", "P")) == 1, "row: a dev row refused")
+                         "shared_tag": "t"}, "t", "jammer", wjb_t)) == 1,
+          "row: a dev row refused")
     check(len(check_row({"variant": "jammer", "project_name": "P", "pinnable": True,
-                         "shared_tag": "u"}, "t", "P")) == 1, "row: another tag refused")
+                         "shared_tag": "u"}, "t", "jammer", wjb_t)) == 1,
+          "row: another tag refused")
     check(len(check_row({"variant": "stop_a_only", "project_name": "Q", "pinnable": True,
-                         "shared_tag": "t"}, "t", "P")) == 2, "row: another variant refused")
+                         "shared_tag": "t"}, "t", "jammer", wjb_t)) == 2,
+          "row: another variant refused")
+    check(check_row({"variant": "pro_jammer", "project_name": "PP", "pinnable": True,
+                     "shared_tag": "t"}, "t", "pro_jammer", wjb_t) == [],
+          "row: the Pro's pinned row accepted for pro_jammer")
+    check(len(check_row({"variant": "jammer", "project_name": "P", "pinnable": True,
+                         "shared_tag": "t"}, "t", "pro_jammer", wjb_t)) == 2,
+          "row: the OBD's row refused for pro_jammer (its variant and project)")
+    check(len(check_row({"variant": "pro_jammer", "project_name": "P", "pinnable": True,
+                         "shared_tag": "t"}, "t", "pro_jammer", wjb_t)) == 1,
+          "row: another project refused for pro_jammer")
+    # the board's jammer variant (the reviewer's batch of 2026-12-13 (3))
+    check(jammer_variant("wican_v3", wjb_t) == "jammer", "variant: the OBD's is jammer")
+    check(jammer_variant("wican_pro", wjb_t) == "pro_jammer",
+          "variant: the Pro's is pro_jammer")
+    two = types.SimpleNamespace(BOARD=dict(wjb_t.BOARD, extra="wican_pro"),
+                                STOPS=dict(wjb_t.STOPS, extra="a+b"))
+    for b, t, why in (("x2", wjb_t, "a board with no jammer variant"),
+                      ("wican_pro", two, "a board with two jammer variants")):
+        try:
+            jammer_variant(b, t)
+            check(False, "variant: %s refused" % why)
+        except Refused:
+            check(True, "variant: %s refused" % why)
 
     rows = serial_epoch([(5.0, "# wall=1005.5"), (6.0, "x")])
     check(rows == [(1005.5, "# wall=1005.5"), (1006.5, "x")], "serial_epoch: the wall offset")
@@ -1054,15 +1106,21 @@ def self_test():
         except Refused:
             check(True, "boot_params: %s refused" % why)
 
-    vb = {"jammer": "wican_v3", "pro_jammer": "wican_pro"}
-    check(board_refused("wican_v3", vb) is None, "board: the OBD takes the jammer row")
-    check("wican_pro" in (board_refused("wican_pro", vb) or ""),
-          "board: the Pro refused for the jammer row (an OBD build)")
-
     # B11 in run(): after the WiCAN is on USB, before the load; a failed
-    # check stops it before the load, and the teardown turns the output off
-    def _run(bc):
+    # check stops it before the load, and the teardown turns the output off.
+    # With load_rc 0: the load and the banner check of the variant run()
+    # was given (the banner check refuses, which ends the stand-in there)
+    def _run(bc, load_rc=1, variant="jammer"):
         calls = []
+
+        class _Console(object):
+            lines = []
+
+            def wait(self, *x):
+                return {"project": "x", "elf": "e" * 64}
+
+            def send(self, s):
+                calls.append(("send", s))
 
         class _Tap(object):
             reset_host_t = 0
@@ -1078,30 +1136,40 @@ def self_test():
             preflight=lambda: {}, read_supply=lambda: {"on": False},
             power_on=lambda: calls.append("on"), console=None,
             wait_usb=lambda *x: calls.append("usb") or True,
-            flash=lambda tag: calls.append("flash") or (1, None),
-            close_console=lambda: None,
+            flash=lambda tag: calls.append(("flash", tag)) or (load_rc, None),
+            open_console=_Console, close_console=lambda: None,
             power_off=lambda: calls.append("off") or {"on": False})
+        wjb = types.SimpleNamespace(
+            banner=None, BANNER_WAIT_S=0, ID_TRIES=0, ID_WAIT_S=0,
+            banner_problems=lambda ban, v, elf: calls.append(("banner", v)) or ["stand-in"])
         hw = types.SimpleNamespace(
-            wjb=types.SimpleNamespace(), wican=wican, open_tap=_Tap,
+            wjb=wjb, wican=wican, open_tap=_Tap,
             open_kvaser=lambda: ("k", kvs), open_chg=lambda: chs,
             boot_check=lambda: calls.append("boot") or bc)
         try:
-            run(hw, False, "e" * 64, lambda s: None, sleep=lambda s: None)
+            run(hw, False, variant, "e" * 64, lambda s: None, sleep=lambda s: None)
             return calls, None
         except Refused as e:
             return calls, str(e)
 
+    loads = lambda cs: [c for c in cs if isinstance(c, tuple) and c[0] == "flash"]
     calls, err = _run({"ok": True, "detail": "0x0 holds the board's bootloader"})
-    check(calls[:4] == ["on", "usb", "boot", "flash"] and "flash_row.py exit 1" in (err or ""),
+    check(calls[:4] == ["on", "usb", "boot", ("flash", "jammer")]
+          and "flash_row.py exit 1" in (err or ""),
           "run: the bootloader check after the WiCAN is on USB, before the load")
     calls, err = _run({"ok": True, "mismatch": True, "written": True,
                        "detail": "BOOTLOADER MISMATCH ... written, read back"})
-    check("flash" in calls and "flash_row.py" in (err or ""),
+    check(loads(calls) and "flash_row.py" in (err or ""),
           "run: a mismatch rewritten and read back goes on to the load")
     calls, err = _run({"ok": False, "detail": "0x0 not read"})
-    check("flash" not in calls and "B11" in (err or "") and "0x0 not read" in (err or ""),
+    check(not loads(calls) and "B11" in (err or "") and "0x0 not read" in (err or ""),
           "run: a failed bootloader check stops the check before the load")
     check("off" in calls, "run: after a failed bootloader check the output is turned off")
+    calls, err = _run({"ok": True, "detail": "ok"}, load_rc=0, variant="pro_jammer")
+    check(("banner", "pro_jammer") in calls and "identity" in (err or ""),
+          "run: the banner checked against the variant run() was given (pro_jammer)")
+    check(loads(calls) == [("flash", "pro_jammer")],
+          "run: the load's log named by the variant run() was given")
 
     td = []
 
@@ -1180,8 +1248,25 @@ MUTANTS = [
      "    params = {\"board\": board,", "    params = {\"board\": \"wican_v3\","),
     ("a missing setting accepted", "        if not v:\n            raise Refused(\"the bootloader",
      "        if False:\n            raise Refused(\"the bootloader"),
-    ("another board takes the jammer row", "    if board != variant_board[\"jammer\"]:\n",
+    # the board's jammer variant, the charge-interposer reviewer's batch of
+    # 2026-12-13 (3)
+    ("the variant fixed to the OBD's jammer", "    return vs[0]\n", "    return \"jammer\"\n"),
+    ("the variant's board not matched", "                if b == board and wjb.STOPS",
+     "                if True and wjb.STOPS"),
+    ("a stop-only variant taken as the jammer",
+     "                if b == board and wjb.STOPS.get(v) == \"a+b\")",
+     "                if b == board)"),
+    ("two jammer variants for a board accepted", "    if len(vs) != 1:\n",
+     "    if not vs:\n"),
+    ("a row of another variant accepted", "    if row.get(\"variant\") != variant:\n",
      "    if False:\n"),
+    ("the row's project checked against the OBD's jammer",
+     "    project = wjb.PROJECT[variant]\n", "    project = wjb.PROJECT[\"jammer\"]\n"),
+    ("the banner checked against the OBD's jammer",
+     "        bp = wjb.banner_problems(ban, variant, elf)\n",
+     "        bp = wjb.banner_problems(ban, \"jammer\", elf)\n"),
+    ("the load logged as the OBD's jammer", "        rc, line = wican.flash(variant)\n",
+     "        rc, line = wican.flash(\"jammer\")\n"),
 ]
 
 

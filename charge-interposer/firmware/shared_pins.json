@@ -5,23 +5,23 @@
     "digest": "7403f7032e5cc07e139ac5d6820e186ec93de52bce88b96a11957027f594d3eb"
   },
   "shared/bench": {
-    "tag": "2026.12.13.3",
-    "commit": "311a145717613216bdc336ff6e03d148d54b9cdb",
+    "tag": "2026.12.13.4",
+    "commit": "3495bac4d0dfb6f5029e07d73ee84e25e3dc8163",
     "digest": "fe987e7aa37903c734e80ade3a6aba533aa6358b4cf4f727e6769d82028956df"
   },
   "shared/wican_test_images": {
-    "tag": "2026.12.13.3",
-    "commit": "311a145717613216bdc336ff6e03d148d54b9cdb",
-    "digest": "c02418425058a021482fa598eb86d8e9f7e94d5ae14e38d8c2d4ceae6dc10f36"
+    "tag": "2026.12.13.4",
+    "commit": "3495bac4d0dfb6f5029e07d73ee84e25e3dc8163",
+    "digest": "dbba9bccc7945f97a6d69ae50bffee64f7614c4745a0131d3a0da5e768d56b83"
   },
   "shared/test_image_tools": {
-    "tag": "2026.12.13.3",
-    "commit": "311a145717613216bdc336ff6e03d148d54b9cdb",
+    "tag": "2026.12.13.4",
+    "commit": "3495bac4d0dfb6f5029e07d73ee84e25e3dc8163",
     "digest": "740128aed1a59302d2793cc5bca9f3fe0517187df5a548c90777ac2a927734bd"
   },
   "shared/x2_test_images": {
-    "tag": "2026.12.13.3",
-    "commit": "311a145717613216bdc336ff6e03d148d54b9cdb",
+    "tag": "2026.12.13.4",
+    "commit": "3495bac4d0dfb6f5029e07d73ee84e25e3dc8163",
     "digest": "e45a97aa100f2a075902efc98929f2bf2f13680876a39f482c3ad9e3d45e2a0e"
   },
   "shared/mcp2515_port": {
