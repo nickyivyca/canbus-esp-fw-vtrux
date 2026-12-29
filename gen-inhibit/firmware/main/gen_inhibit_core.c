@@ -406,8 +406,8 @@ void gi_notify_off(gi_state_t *st)
 /*
  * A trip the intercept layer has detected (2, 6, 7 or 8), or GI_ABORT_NONE.
  * That layer keeps no latch and no reason: the module it answers for latches.
- * The last trip wins, whichever layer it came from, as it always has: a
- * transmit that fails after another trip replaces that trip's reason.
+ * A trip reported while that latch is set raises its event and leaves the
+ * first trip's reason (spec 7; gi_inh_abort()).
  */
 static void report_trip(gi_state_t *st, gi_abort_t why, int64_t now,
                         gi_events_t *ev)
