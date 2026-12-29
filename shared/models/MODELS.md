@@ -76,8 +76,13 @@ no project code and reads no host clock.
 
 ### Signals
 
-- Signals carry what is not CAN: the current and voltage on the HV cable, the
-  contactors, one controller's state seen by another.
+- **A model reads only what the real unit can observe:** CAN frames on its
+  ports, and signals. No signal carries another model's internal state (user,
+  2026-12-28).
+- A signal stands for a real physical link that is not CAN: the current and
+  voltage on the HV cable, a contactor, or a wire into a unit's GPIO, such as
+  the HVIL loop, a wake line or a key line. The model's doc says which wire it
+  is, which way it goes, its states, and how that is known.
 - `INPUTS` and `OUTPUTS` give each signal's name, unit and meaning.
 - `connect(source, "output", model, "input")` joins two models. The input
   reads the output's value at the moment the model asks for it.

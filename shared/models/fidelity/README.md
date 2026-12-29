@@ -53,6 +53,13 @@ A frames pin refuses a parse that has changed, not only a log that has.
 Times are whole microseconds, as the archive holds them, and nothing is
 rounded.
 
+- **Nothing read is refused:** a pin that covers no frame, and a filter that
+  leaves none. A new frames pin names, as `no_frame`, each id it covers that has
+  no frame in the logs. Look at them before you commit the pin.
+- **The frames come in the order of the log.** That is not always the order of
+  time: `truck_real3.log` and `truck_nofuse_live1.log` each have one `0x051`
+  frame earlier than the one before it. A check that needs time order must sort.
+
 What a machine needs:
 
 | | For |

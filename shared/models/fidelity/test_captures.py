@@ -23,6 +23,8 @@ canbench installed (captures.py --install).
   pin_shape     no pin, two pins, no sha256, no log, no cover are refused
   hide_server   a server that does not start is refused, without its command
   no_pyarrow    a Python that cannot read the archive is told so
+  empty         a pin, a file and a filter that leave no frame are refused
+  ids_seen      a new pin names each of its ids that has no frame
   canbench      canbench from the clone, not the pinned commit, is refused
   pt_bus        the powertrain bus by content, and each way it is refused
   on_bus        the time's zero is the first frame of the ids asked for
@@ -279,6 +281,44 @@ def test_pin_shape():
     refused(lambda: C.read("c", but(logs=["logs/a.log"])), "canarchive://")
 
 
+def test_empty():
+    log = ["canarchive://vtrux/a.log"]
+    with Archive(a=(LOG, START_US)):
+        for ids, bus in ((None, 9), ({0x410, 0x051}, 9), ({0x7DE}, None)):
+            refused(lambda: C.make_frames_pin(log, ids, bus), "a.log: no frame",
+                    "channel %s" % ("all" if bus is None else bus))
+        # the pin that was made of nothing, and read back, until 2026-12-28
+        refused(lambda: C.read("a", pin(b"", "a", ids="7DE")), "no frame", "7DE")
+        refused(lambda: C.read("a", pin(b"", "a", ids="410", bus=9)),
+                "no frame", "channel 9")
+        refused(lambda: C.read("a", pin(recs_of(LOG), "a"), {0x7DE}), "no frame")
+    was = os.environ.get("REVERSE_IT_DIR")
+    try:
+        with C.scratch_run("models-captures-test") as d:
+            some = C.make_file_pin(raw(d, "projects/b.log", text(LOG)))
+            refused(lambda: C.read("b", some, {0x7DE}), "no frame", "7DE")
+            raw(d, "projects/a.log", HEAD)
+            refused(lambda: C.make_file_pin("projects/a.log"), "no frame")
+    finally:
+        os.environ.pop("REVERSE_IT_DIR")
+        if was is not None:
+            os.environ["REVERSE_IT_DIR"] = was
+
+
+def test_ids_seen():
+    log = ["canarchive://vtrux/a.log"]
+    with Archive(a=(LOG, START_US)):
+        some = [x for x in LOG if x[2] == 0x410]
+        want = pin(recs_of(some), "a", ids="410 7DE 18FFD4C1")
+        want["frames"]["no_frame"] = "7DE 18FFD4C1"
+        made = C.make_frames_pin(log, {0x410, 0x7DE, 0x18FFD4C1})
+        assert made == want, made
+        assert C.read("a", made).recs.tobytes() == recs_of(some)
+        # there, but not on the channel asked for
+        made = C.make_frames_pin(log, {0x410, 0x051}, 1)
+        assert made["frames"]["no_frame"] == "051", made
+
+
 def test_hide_server():
     C.use_canbench()
     os.environ["CANARCHIVE_LOCAL"] = '"%s" -c "raise SystemExit" /a/mirror' \
@@ -347,7 +387,7 @@ def test_extractor():
 
 TESTS = [test_record, test_whole_us, test_archive, test_frames_pin, test_cover,
          test_log_order, test_file_pin, test_raw_paths, test_pin_shape,
-         test_hide_server, test_no_pyarrow, test_canbench, test_pt_bus,
+         test_empty, test_ids_seen, test_hide_server, test_no_pyarrow, test_canbench, test_pt_bus,
          test_on_bus, test_extractor]
 
 
@@ -371,6 +411,8 @@ MUTANTS = [
     (_rule("log_order"), test_log_order),
     (_rule("file_pin"), test_file_pin),
     (_rule("archived"), test_raw_paths),
+    (_rule("empty"), test_empty),
+    (_rule("ids_seen"), test_ids_seen),
     (_rule("hide_server"), test_hide_server),
     (_set("EXTENDED", 0), test_archive),
     (_set("SENT", 0), test_record),

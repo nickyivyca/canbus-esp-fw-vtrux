@@ -51,6 +51,11 @@ A frames pin's sha256 is over these records, one after the other, in the order
 of the log, with nothing before, between or after them. Error frames and events
 are not in them.
 
+NOTHING READ is refused, whatever the pin says: a pin that covers no frame, a
+file with no frame, and a filter that leaves none. A new frames pin names, as
+"no_frame", each id it covers that has no frame in the logs: a mistyped id, or
+one the capture does not hold. Look at them before the pin is committed.
+
 TIME. The archive holds whole microseconds and this module rounds nothing: a
 time that is not a whole microsecond is refused.
 
@@ -100,7 +105,7 @@ PT_MIN_ANCHORS = 5
 # switched off by a mutant in test_captures.py, which must then fail
 RULES = {"frames_pin": True, "file_pin": True, "cover": True, "bus": True,
          "log_order": True, "hide_server": True, "whole_us": True,
-         "archived": True}
+         "archived": True, "empty": True, "ids_seen": True}
 
 
 class CaptureError(Exception):
@@ -365,14 +370,23 @@ def sources_of(cap):
     return list(cap["frames"]["logs"]) if "frames" in cap else [cap["file"]["path"]]
 
 
+def _some(name, recs, ids, bus=None):
+    """The records, refused when there is none."""
+    if not len(recs) and RULES["empty"]:
+        raise CaptureError("%s: no frame of ids %s on channel %s"
+                           % (name, ids_text(ids), "all" if bus is None else bus))
+    return recs
+
+
 def read(name, cap, ids=None):
     """The Capture `name` of a pins.json, `cap` its entry there. Refused unless
-    it is its pin. With `ids`, only those ids are kept, after the check; a
-    frames pin must cover them."""
+    it is its pin, and when no frame is left. With `ids`, only those ids are
+    kept, after the check; a frames pin must cover them."""
     kind, pin = check_pin(name, cap)
     want = None if ids is None else frozenset(ids)
     if kind == "file":
-        return Capture(name, read_raw(pin["path"], pin["sha256"], want)[0])
+        return Capture(name, _some(name, read_raw(pin["path"], pin["sha256"],
+                                                  want)[0], want))
     has, bus = cover_of(pin)
     if RULES["cover"] and None not in (want, has) and want - has:
         raise CaptureError("%s: its pin does not cover %s"
@@ -384,22 +398,31 @@ def read(name, cap, ids=None):
             "%s: the archive's frames are not the pinned ones: %d frames, "
             "sha256 %s; pinned %s, %s" % (name, len(recs) // RECORD.size, got[:16],
                                          pin.get("count"), pin["sha256"][:16]))
-    cap = Capture(name, recs)
+    cap = Capture(name, _some(name, recs, has, bus))
     if want is not None and want != has:
-        cap.recs = cap._pick(None, want)
+        cap.recs = _some(name, cap._pick(None, want), want, bus)
         cap.t0_us = int(cap.recs["t"][0]) if len(cap.recs) else None
     return cap
 
 
 def make_frames_pin(logs, ids=None, bus=None):
-    recs = read_logs(logs, ids, bus)
-    return {"frames": {"logs": list(logs), "bus": "all" if bus is None else bus,
-                       "ids": ids_text(ids), "count": len(recs) // RECORD.size,
-                       "sha256": digest(recs)}}
+    """A new frames pin. Refused when it covers no frame. An id it covers that
+    has none is named in it."""
+    recs = _some(", ".join(logs), read_logs(logs, ids, bus), ids, bus)
+    seen = np.unique(np.frombuffer(bytes(recs), DTYPE)["id"]).tolist()
+    none = set(ids or ()) - set(seen) if RULES["ids_seen"] else ()
+    pin = {"logs": list(logs), "bus": "all" if bus is None else bus,
+           "ids": ids_text(ids), "count": len(recs) // RECORD.size,
+           "sha256": digest(recs)}
+    if none:
+        pin["no_frame"] = ids_text(none)
+    return {"frames": pin}
 
 
 def make_file_pin(path):
-    return {"file": {"path": path, "sha256": read_raw(path, None)[1]}}
+    recs, sha256 = read_raw(path, None)
+    _some(path, recs, None)
+    return {"file": {"path": path, "sha256": sha256}}
 
 
 # --------------------------------------------------------------------------
@@ -482,6 +505,9 @@ def main():
         if a.pin:
             ids, _bus = cover_of({"ids": a.ids or "all", "bus": "all"})
             pin = make_frames_pin(a.pin, ids, a.bus)
+            if "no_frame" in pin["frames"]:
+                print("NO FRAME of %s: mistyped, or not in the capture?"
+                      % pin["frames"]["no_frame"], file=sys.stderr)
         else:
             pin = make_file_pin(a.pin_file)
     except (CaptureError, PinsError) as e:
