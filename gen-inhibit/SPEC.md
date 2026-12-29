@@ -42,8 +42,11 @@ thinking the truck is ready. Section 13 is where those live. When such an item
 is implemented, its note is **deleted**, not replaced with a note saying it is
 done.
 
-The device: a MeatPi **WiCAN OBD** (ESP32-C3) on the Vtrux powertrain bus,
-powered from a switched line on the Vtrux harness (section 2.1).
+The device: a MeatPi **WiCAN OBD** (ESP32-C3) or **WiCAN Pro** (ESP32-S3) on
+the Vtrux powertrain bus, powered from a switched line on the Vtrux harness
+(section 2.1). Both are built from the same source. Where this spec says "the
+WiCAN" or "the device", it means both. Where the two differ, it names the
+board (*the Pro added 2026-12-29, user, Q166*).
 **It is deliberately not a permanent modification.** It is removable at any
 time by unplugging it, with no other change to the truck, so the vehicle can
 be handed to someone else carrying no modifications at all. Nothing in this
@@ -67,7 +70,21 @@ The firmware must:
 1. **Hold the inhibit whenever it is armed.** Every genuine VCM `0x051` gets an
    answer; a frame left unanswered is one the inverter acts on.
 2. **Command nothing but zero torque.** Commanding a non-zero value must be
-   structurally impossible, not merely discouraged.
+   structurally impossible, not merely discouraged. This holds for every
+   image without the engine monitor module, so for every WiCAN OBD image: no
+   code that can make another torque value is compiled in, and a build check
+   shows it.
+
+   A WiCAN Pro image may contain the engine monitor module, which has a spec
+   of its own and may command other torque values under it (*added
+   2026-12-29, user, Q167*). Then:
+   - the inhibit itself still commands only zero;
+   - the module's torque goes out only through the shared `0x051` intercept,
+     so each VCM frame still gets at most one answer;
+   - the two are never live together. Their own conditions keep them apart:
+     the inhibit is live to keep a stopped engine off, and the module runs
+     only with the engine running. As a backstop, the intercept takes one
+     user at a time and refuses a second.
 3. **Stop inhibiting when the engine is legitimately wanted**, and otherwise
    perturb the bus as little as the job allows.
 4. **Stay recoverable.** A firmware change must never be able to strand the
@@ -78,10 +95,31 @@ exist at all.
 
 ## 2. Target, and why recovery dominates the design
 
-Standard WiCAN OBD, not the Pro: ESP32-C3, 4 MB flash, `ota_0`/`ota_1` of
-1740 K each.
+Two boards, from one source and one project (*the Pro added 2026-12-29, user,
+Q155 and Q166*):
 
-`esptool` over USB reaches the C3 ROM download mode regardless of app state.
+| | WiCAN OBD | WiCAN Pro |
+|---|---|---|
+| Board entry (`shared/boards`) | `wican_v3` | `wican_pro` |
+| Chip | ESP32-C3, one core | ESP32-S3, two cores |
+| Flash, `ota_0`/`ota_1` | 4 MB, 1740 K each | 16 MB, 5048 K each |
+| Console | USB-Serial/JTAG | UART0, through the board's USB bridge |
+| Engine monitor module | never | optional |
+
+**Where each one runs** (user, 2026-12-28 and 2026-12-29): the WiCAN OBD is
+the device on the truck. The WiCAN Pro is on the bench until the user says
+that it goes on the truck. A change made after prod `8069cee5` reaches the
+WiCAN OBD on the truck only if the user wants it there.
+
+**The differences stay in the board entry and the configuration.** Both boards
+run the same source files. A file tests for a board only through what the
+board entry offers.
+
+**On the WiCAN Pro, the second OBD chip is held in reset** from the
+application's start and never released. Nothing else on the board may transmit
+(3.2).
+
+`esptool` over USB reaches the chip's ROM download mode regardless of app state.
 That, together with the device being unpluggable at any time, means a bricked
 image is always recoverable by carrying the board to a bench:
 
@@ -115,6 +153,7 @@ reverse-it in the same library):
 | Stock v4.13 full flash set | `...v413.zip` -- bootloader, partition table, ota_data, app |
 | WiCAN full flash backup | `$REVERSE_IT_DIR/projects/vtrux/notes/artifacts/gen-inhibit/board-backups/` (sha256 `c6513d99...`) |
 | CAN-X2 flash backup | same folder (sha256 `a6b3eb0f...`) |
+| WiCAN Pro delivered firmware: bootloader, partition table, `otadata`, `phy_init`, both OTA slots | same folder, `wican_pro_delivered_2026-12-11/`. The settings partitions `nvs` and `storage` were not read, on purpose (user, 2026-12-29, Q157) |
 
 ### 2.1 Power on the truck
 
@@ -621,7 +660,8 @@ holds is a section 12 test on a full-replay bus.
    calls into the TWAI driver and the abort register live on the device
    side.
 9. **The hardware's behaviour is measured before it is modelled.** Before
-   the scheduler is built on it, a bench test on the C3 establishes:
+   the scheduler is built on it, a bench test on each board's chip
+   establishes:
    - that an abort removes a frame awaiting arbitration;
    - that an abort during transmission is a no-op and the frame completes;
    - what the driver then reports (TX alerts, `msgs_to_tx`, its internal
@@ -661,6 +701,10 @@ holds is a section 12 test on a full-replay bus.
 
    A model that knows only the documented no-op would pass cases the
    hardware fails.
+
+   Until the WiCAN Pro's own measurement is done, the model's figures are the
+   C3's. If the S3's outcomes differ, the emulator models each chip apart
+   (*added 2026-12-29, user, Q166*).
 10. **One case catalogue, two runners.** Each scheduler case is defined once
     -- stimulus and pass criteria -- and run first in emulation (the mock-HAL
     build and the E4 load model), then on the bench against hardware, with
@@ -1274,6 +1318,8 @@ trip it, even when the device is not live).
   250-270 us apart, and a node at the wrong bit timing then does not trip.
   A continuous error storm still counts about one event per W, so it
   trips at once. "Error frame" in this section means one error event.
+  W was measured on the WiCAN OBD's chip. It is measured again on the WiCAN
+  Pro before that board's results count (*added 2026-12-29, user, Q166*).
 - **No count before the controller has received a frame** (*added
   2026-12-10, user, Q58 and Q61*). After each driver start, error interrupts
   before the first frame received without error are not recorded for
@@ -2150,15 +2196,18 @@ parts:
 3. **Build-output checks**, run on the image to be flashed:
    `CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=y`; secure boot and flash
    encryption unset; `CONFIG_EFUSE_VIRTUAL` off; `CONFIG_TWAI_ISR_IN_IRAM`
-   unset; watchdog settings as section 9.1 records; the console on the
-   USB-Serial/JTAG, as stock, with no secondary console; Bluetooth off, `CONFIG_BT_ENABLED` unset (9.4);
+   unset; watchdog settings as section 9.1 records; the console as section 2
+   names it for the board, with no secondary console; Bluetooth off, `CONFIG_BT_ENABLED` unset (9.4);
+   on the WiCAN Pro, the core options of `shared/boards` B12, and PSRAM off
+   (`CONFIG_SPIRAM` unset);
    `CONFIG_FREERTOS_HZ` 1000, a 1 ms tick, which this spec's timings and their bench evidence
    assume (each project sets its own, shared/tools R27);
    log levels as shared/tools R28 sets them for every release build (ESP-IDF
    none, bootloader error); test-only
    builds keep info, so the rollback rehearsal reads its log lines;
-   partition table byte-identical to stock; image size against the
-   1,781,760-byte slot; the diag frame table and the DBC consistent --
+   partition table byte-identical to the board's reference, and image size
+   against the board's slot (`shared/boards`); on an image without the engine
+   monitor module, none of that module's code (section 1, goal 2); the diag frame table and the DBC consistent --
    the committed C and Python tables regenerated from
    `vtrux-wican-diag.dbc` byte for byte, the DBC's `DiagSchemaHash` its own
    layout hash (shared/diag D3, D5), and diag frames emitted by the host
@@ -2171,7 +2220,9 @@ parts:
    with uncommitted changes, reconfigures before building, checks the
    downloaded components against their pinned versions, and writes one
    record named by the image hash. Identity does not depend on the branch
-   (port plan goal 11).
+   (port plan goal 11). No prod build is made for the WiCAN Pro yet: the
+   shared tooling's release build takes one dependency lock per project
+   (*added 2026-12-29, user, Q166*).
 
    An image with no such record is not a prod build. The build-output checks
    report it as NO REFERENCE ("not a prod build"), not as a failure, and the
@@ -2195,7 +2246,9 @@ parts:
    is fixed for each build configuration and carries no commit, so the
    commit enters the image once (R4). Its variant suffixes stay: `_man` or
    `_auto` for the arm state, `_flt` for the fault-injection build and
-   `_rt` for the restart test, which the build-output checks read. Both are
+   `_rt` for the restart test, which the build-output checks read. The name
+   also carries the board, so a WiCAN Pro image cannot be taken for a WiCAN
+   OBD image, or the other way round (*added 2026-12-29, user, Q166*). Both are
    labels: nothing checks them against the tree
    (shared/tools R6), and the image is named by its image hash. A release
    build runs on a clean tree straight after a reconfigure, so its version is
@@ -2246,7 +2299,7 @@ parts:
    build and the E4 load model run the real scheduler code against a model of
    the single transmit buffer that distinguishes *awaiting arbitration* from
    *transmitting*, loses arbitration to higher-priority traffic, and
-   implements abort as measured on the C3 (5.2 item 9). Every case in 5.2
+   implements abort as measured on the board's chip (5.2 item 9). Every case in 5.2
    item 10's catalogue runs here first, with the same pass criteria it must
    then meet on hardware.
 
@@ -2345,6 +2398,12 @@ layer A fixes the frame.
 Each is required on the build that will fly unless marked host-only. The
 section 6.4 list still stands and these are in addition to or sharpen it.
 Each row keeps its ruling's date in the row, as the test list's own record.
+
+**Per board** (*added 2026-12-29, user, Q166*). A bench row passes for the
+board it ran on, and for no other. A host row passes for both, if it ran on
+the configuration of each. The WiCAN Pro's bench rows run once with both
+modules in the image, after its bring-up. A row that says "C3" is run on each
+board's own chip.
 
 | test | where | from |
 |---|---|---|
@@ -2470,6 +2529,10 @@ The 2026-11-26 fresh-session re-review is the review this gate asked for.
 The code is `3a620269`: its prod build passed 12.3, B27 passed, and its
 PASSIVE truck night ran on 2026-12-13. Phase 2 of the bring-up doc, with
 its stand-down rules, governs each INHIBIT step.
+
+*That clearance is for the WiCAN OBD* (*added 2026-12-29, user, Q166*). The
+WiCAN Pro does not transmit a real `0x051` on the truck until its own hardware
+suite has passed and the user clears the gate for it.
 
 **To confirm at truck bring-up.** None is expected to be a problem; each is
 cheap to observe on the first runs.
@@ -2600,8 +2663,8 @@ Two constraints that are *not* machine-specific and do belong here:
   which is the thing rollback depends on (section 9.1) and the thing OTA
   cannot replace, so a version change updates the bootloader with the app,
   flashed by USB.
-- **Native `idf.py`, not PlatformIO.** The stock `sdkconfig` and partition CSV
-  are used as-is. PlatformIO regenerates `sdkconfig` from `platformio.ini`,
+- **Native `idf.py`, not PlatformIO.** Each board's committed `sdkconfig` and partition
+  table are used as-is. PlatformIO regenerates `sdkconfig` from `platformio.ini`,
   which is exactly where the partition table could silently drift from stock --
   and a drifted partition table means the restore image in section 2 no longer
   matches the device.

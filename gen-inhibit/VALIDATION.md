@@ -69,6 +69,11 @@ missing.
 - **One name for the controller, VCM:** added 2026-12-28 (user, Q139). Two
   places in the spec that said VCU (6.3 and 7.1) say VCM. No requirement
   changes.
+- **Goal 2 and the engine monitor module:** user, 2026-12-29, Q167. The module
+  gives the WiCAN Pro torque authority (user, 2026-12-28, Q124), which the
+  inhibit must not have. The inhibit and the module are independent in the
+  code and linked only in practice (user, 2026-12-28, Q140), so their own
+  conditions keep them apart, and the intercept's refusal is only a backstop.
 - **Status:** validated.
 
 ## 2. Target, and why recovery dominates the design
@@ -92,6 +97,12 @@ missing.
 - **Not carried into git** (C6): the recovery inventory's row for the
   device's configuration and status backup, which holds WiFi and MQTT
   credentials. It stays in the reverse-it spec's history.
+- **The WiCAN Pro as a second target:** user, 2026-12-28 and 2026-12-29. The
+  WiCAN OBD stays on the truck, and the Pro comes to the bench with the port
+  and the engine monitor (Q115 to Q117). One project builds both, because a
+  separate branch or folder would make every fix twice (Q155). Changes after
+  the split reach the OBD only if wanted (Q146, 2026-12-29). The text, with the
+  per-board rule for tests and the separate clearance for mode 3: Q166.
 - **Status:** validated.
 
 ### 2.1 Power on the truck
