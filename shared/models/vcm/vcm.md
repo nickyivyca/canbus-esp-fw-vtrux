@@ -171,7 +171,8 @@ had a laptop bridge on the bus:
 | `0x644` B6 goes to `0x90` 0 to 0.08 s after B0, and stays for 2.35 to 2.38 s. T at those peaks is 2.35 to 2.44 s. | 0.05 s after B0, for T |
 | `0x5A0` B5 goes up by 1, seen 2.44 to 2.52 s after B0. | at the end of `dropped` |
 
-This is not a committed check yet. (`fault_617.py`, `.txt` in reverse-it, in
+C9 checks the stop. The other rows are not a committed check. (`fault_617.py`,
+`.txt` in reverse-it, in
 `projects/vtrux/notes/artifacts/gene-vcm-model-checks/`.)
 
 ## Parameters
@@ -210,9 +211,15 @@ This is not a committed check yet. (`fault_617.py`, `.txt` in reverse-it, in
 
 ## Data it rests on
 
-**Pins:** `pins.json`, 12 captures. `reference.json` holds the figures measured
-in them. The table `LEVELS` and the lengths are fitted on these captures, and
-C3 checks the model on the same ones.
+**Pins:** `pins.json`, 18 captures. `reference.json` holds the figures measured
+in them. `../fidelity/captures.py` reads them:
+- 13 from the CAN log archive.
+- Five as raw files from reverse-it, because the archive does not hold them:
+  `truck_passive1`, `truck_passive2`, `truck_real3` and the two `witness_*`.
+
+The table `LEVELS` and the lengths are fitted on the first 12 captures below,
+and C3 checks the model on the same ones. The fault's stop is fitted on the last
+six, and C9 checks it on them.
 
 | Capture | Start requests |
 |---|---|
@@ -220,6 +227,7 @@ C3 checks the model on the same ones.
 | `witness_20261213T202219`, `witness_20261215T223610` | 208 blocked, 5 caught |
 | `vtruxgeneratoroverheattest` (2026-03-18) | 5 failed with no inhibitor, and caught ones |
 | six head-unit logs, `vtrux_2026*` | caught ones, at peaks the others do not have |
+| six logs of the parts truck, `vtrux_partstruck_*` (2026-04, 2026-05) | 7 faults with the engine running (C9 only) |
 
 The three speed limits lie between the highest speed that did not end a stage
 and the lowest that did, over the free requests of the archive: 198 and 201,
@@ -268,8 +276,8 @@ VCM sets a few values again and again, and set values are round numbers.
 
 | Share of the held values, with B0 `0x0B`, that are multiples of 100 rpm | Pinned captures (C7) | Every third archived capture |
 |---|---|---|
-| times a value was held | 1004 | 1589 (0.5 s or more) |
-| with a zero of `0x7FFF` | 84.3 % | 75.4 % |
+| times a value was held | 1007 | 1589 (0.5 s or more) |
+| with a zero of `0x7FFF` | 84.1 % | 75.4 % |
 | with a zero of `0x8000` or any other | at most 0.4 % | at most 0.5 % |
 
 - **Finding, and it holds: the zero is `0x7FFF`,** as on `0x054`. The can-fail
@@ -283,6 +291,8 @@ VCM sets a few values again and again, and set values are round numbers.
   1500 rpm it runs 9 rpm above it on average, and half of the 111 windows are
   more than 14 rpm below or 23 above. One count cannot be seen in that.
 - **Not shown:** the zero that the inverter uses to read the reference.
+- **The count was 1004 (84.3 %) before 2026-12-28.** Some values are held for
+  exactly 0.3 s, and rounding then left some of them out. All of them count now.
 
 The third column and the speeds are not a committed check. (`ref_051.py`,
 `.txt`, beside the run folders.)
@@ -304,6 +314,27 @@ take, and how long after the change of `0x051` each of them changes.
   of `0x051` goes back to `0x08`, and in no start that caught.
 - `0x5A0` comes every 100.0 to 100.1 ms (the captures' medians) and has 8 bytes.
 - The can-fail caught 12 of 12.
+
+### C9: the stop as a fault comes up
+
+C9 takes each fault that came up with the engine running. It gives the model the
+truck's `0x054` from that start request on, and raises the fault as the truck's
+B0 left `0x0B`. `load` is the truck's level there. Times are from B0.
+
+| Figure, 7 stops | Truck | Model less truck |
+|---|---|---|
+| B0, torque, references and count after the stop | - | the same in 7 |
+| `0x644` B6 goes to `0x90` | -0.003 to 0.079 s | -0.03 to +0.05 s |
+| the last `0x90` | 2.35 to 2.46 s | -0.03 to +0.05 s |
+| the reference goes to 100 rpm | 0.008 to 0.094 s | -0.03 to +0.05 s |
+| the reference goes to 0 | 2.37 to 2.48 s | -0.03 to +0.05 s |
+| B5 goes up by 1 | 2.44 to 2.52 s | -0.07 to +0.11 s |
+
+- **Finding, and it holds:** a fault takes B0 to `0x08` with no torque after it,
+  and B5 counts it. The VCM asks for no start in the 65,241 frames of `0x051`
+  with the flag up.
+- No spec says yet how close the model must be, so C9 has no verdict on the times.
+- The can-fail caught 13 of 13.
 
 The tests, `../fidelity/test_gene.py`, run the VCM and `Gene` in closed loop:
 the engine starts at the crank stage, a blocked start is tried again after 9.59

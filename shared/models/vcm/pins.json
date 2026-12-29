@@ -1,137 +1,232 @@
 {
  "captures": {
   "truck_passive1": {
-   "files": [
-    [
-     "gen-inhibit/runs/truck_passive1.log",
-     "0c5fb103c52c2d69e596f66f3b14152b964b6d854e29c2f4e0d2642c5d0dce0b"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_passive1.log",
+    "sha256": "0c5fb103c52c2d69e596f66f3b14152b964b6d854e29c2f4e0d2642c5d0dce0b"
+   },
    "for": [
     "C3"
    ]
   },
   "truck_passive2": {
-   "files": [
-    [
-     "gen-inhibit/runs/truck_passive2.log",
-     "9ef791e1d6e9db8ced696e1fa5584887d991288f887c5571cbd5b9276f13e3d1"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_passive2.log",
+    "sha256": "9ef791e1d6e9db8ced696e1fa5584887d991288f887c5571cbd5b9276f13e3d1"
+   },
    "for": [
     "C3"
    ]
   },
   "truck_real3": {
-   "files": [
-    [
-     "gen-inhibit/runs/truck_real3.log",
-     "b7739ddab87040c91c35b10283dd19a30be15dbab75b91e60843ed85440bb841"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit/runs/truck_real3.log",
+    "sha256": "b7739ddab87040c91c35b10283dd19a30be15dbab75b91e60843ed85440bb841"
+   },
    "for": [
     "C3"
    ]
   },
   "vtrux_20260414_155941_T0": {
-   "files": [
-    [
-     "vtrux_20260414_155941_T0.log",
-     "d79aea8ddfd904b00e004a707de05206553b8529cfc75b54c7b7d290cf156a43"
-    ]
-   ],
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_20260414_155941_T0.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 146441,
+    "sha256": "d631e8c21335a019a34e91a0387a4663be1d8d5ff2c827498d35eabd838d4b0e"
+   },
    "for": [
     "C3"
    ]
   },
   "vtrux_20260724_162517_T1": {
-   "files": [
-    [
-     "vtrux_20260724_162517_T1.log",
-     "6ae78550c2ddf0cfc4dfa42b64e51d46fcc46b267c992914a6ff21d028f73ff6"
-    ]
-   ],
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_20260724_162517_T1.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 108316,
+    "sha256": "4fd03ee7e937cb10a1a56a579aba635c586b93f43c9bfee1ee6b8e591018e261"
+   },
    "for": [
     "C3"
    ]
   },
   "vtrux_20260724_172621_T27": {
-   "files": [
-    [
-     "vtrux_20260724_172621_T27.log",
-     "dcca267a584240bab365ff5e7d4b90db5ddb05284da071ca2a7c69e534f7fcf3"
-    ]
-   ],
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_20260724_172621_T27.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 105939,
+    "sha256": "04fbf048d303c67dc3f5bc463b6e9102d998393d3e19c3e80874d17fc948fb3b"
+   },
    "for": [
     "C3"
    ]
   },
   "vtrux_20260726_124205_T12": {
-   "files": [
-    [
-     "vtrux_20260726_124205_T12.log",
-     "9181215137e317a03c5f25b7dd29d6357bca609556e7ccc0e0dc47b2f4c27a6c"
-    ]
-   ],
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_20260726_124205_T12.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 106185,
+    "sha256": "37b2758a03ede67b060db2bc33f111a22ce92bf6f21c41331bd23f377af3ff4a"
+   },
    "for": [
     "C3"
    ]
   },
   "vtrux_20261028_191955_T0": {
-   "files": [
-    [
-     "vtrux_20261028_191955_T0.log",
-     "200d1887f2a2a2a92ea0f62c8b7bc9f12ca33f1166d7de6e2883cc22a7b3476c"
-    ]
-   ],
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_20261028_191955_T0.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 108281,
+    "sha256": "13ee3bab64e0d82b0825adcfac62073708365df466b6ea4c4b171d1f999474e5"
+   },
    "for": [
     "C3"
    ]
   },
   "vtrux_20261028_234840_T109": {
-   "files": [
-    [
-     "vtrux_20261028_234840_T109.log",
-     "2c13fd2275caf22ff43b0906c7b9c428a64921b24284a6f0144cc95da149d8f3"
-    ]
-   ],
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_20261028_234840_T109.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 105935,
+    "sha256": "20518b43f36fbe18db3b9ee4fc6b464bcc215ab784a02331c9e294b295b9c69e"
+   },
    "for": [
     "C3"
    ]
   },
   "vtruxgeneratoroverheattest": {
-   "files": [
-    [
-     "vtruxgeneratoroverheattest.log",
-     "6a5edc81702643ac00fd359c121100f642a91f9f6069058316ce53ea90e01718"
-    ]
-   ],
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtruxgeneratoroverheattest.log"
+    ],
+    "bus": "all",
+    "ids": "040 041 042 043 044 051 053 054 0C9 1E5 410 420 430 440 471 500 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 3077090,
+    "sha256": "8ef32b790dca511381a09c873fc32deab50b37021a1c3a32fb29d940935c07f6"
+   },
    "for": [
     "C3"
    ]
   },
   "witness_20261213T202219": {
-   "files": [
-    [
-     "gen-inhibit-truck/runs/witness_20261213T202219.asc",
-     "6fe743ed90a38d81e237473c7d343647ad6ac76ace8c15112713529e2aedcc77"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit-truck/runs/witness_20261213T202219.asc",
+    "sha256": "6fe743ed90a38d81e237473c7d343647ad6ac76ace8c15112713529e2aedcc77"
+   },
    "for": [
     "C3"
    ]
   },
   "witness_20261215T223610": {
-   "files": [
-    [
-     "gen-inhibit-truck/runs/witness_20261215T223610.asc",
-     "60c66383eca3a31a9a0ccb28dfb4a5c6abccdb80b123049078348ebcdbc3dea6"
-    ]
-   ],
+   "file": {
+    "path": "projects/vtrux/notes/artifacts/gen-inhibit-truck/runs/witness_20261215T223610.asc",
+    "sha256": "60c66383eca3a31a9a0ccb28dfb4a5c6abccdb80b123049078348ebcdbc3dea6"
+   },
    "for": [
     "C3"
    ]
+  },
+  "vtrux_partstruck_testdrive_part2": {
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_testdrive_part2.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 108777,
+    "sha256": "8b69fc9d0fed7d2b65a6d47e5a707e01f7fcab834e8b4f7cabf6f937650d2c58"
+   },
+   "for": [
+    "C9"
+   ]
+  },
+  "vtrux_partstruck_testdrive_part3_engine": {
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_testdrive_part3_engine.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 17357,
+    "sha256": "bda47a0775d9c41b37bff5b9f73f2832b8b488528a9877d5ff4f8f6f4bc12d6d"
+   },
+   "for": [
+    "C9"
+   ]
+  },
+  "vtrux_partstruck_testdrive_part4": {
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_testdrive_part4.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 100215,
+    "sha256": "84a163bd8f36a399fdc83f901dd5bca874b310961d4709e9e229690ea34fcc4e"
+   },
+   "for": [
+    "C9"
+   ]
+  },
+  "vtrux_partstruck_testdrive_part5": {
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_testdrive_part5.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 22974,
+    "sha256": "cee4e82f853cdab0de905b302cd93116580aebc36faa1aa7aae11974796e2752"
+   },
+   "for": [
+    "C9"
+   ]
+  },
+  "vtrux_partstruck_testgeningarage": {
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_testgeningarage.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 15476,
+    "sha256": "6f812e939819be130b0f3b6198be366e13144f97be6965b1866ac0d5583f2765"
+   },
+   "for": [
+    "C9"
+   ]
+  },
+  "vtrux_partstruck_evapfuseexperiment": {
+   "frames": {
+    "logs": [
+     "canarchive://vtrux/vtrux_partstruck_evapfuseexperiment.log"
+    ],
+    "bus": "all",
+    "ids": "051 053 054 410 420 430 440 471 5A0 617 644 18EFC000 18FFD4C0 18FFD7C0",
+    "count": 240224,
+    "sha256": "aa7e0937926c5da90cd68fe846da785dc4c319e59be09b59b9e04446d940157e"
+   },
+   "for": [
+    "C9"
+   ]
   }
  },
- "reference_sha256": "59efb33c9e933b3588cc568de8aefec088fe8d935458fbc356c1a30c1898a2da"
+ "reference_sha256": "c217ff366497e03fdc1600af5cb0f94349cbad670ef9d5f6972eff00d4f5496e"
 }

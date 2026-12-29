@@ -19,7 +19,7 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
 | `test_fidelity.py` | tests of all of the above, of the models' B1 to B3, AC and PG behaviours and of the loads' steps, with `--can-fail` |
 | `test_captures.py` | tests of `captures.py` on a small archive the test makes itself, with `--can-fail` |
-| `gene_check.py` | the checks C1 to C8 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
+| `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
 
@@ -39,10 +39,10 @@ that is not its pin.
 
 - **A log that the CAN log archive holds** is read from the archive, as
   `canarchive://<vehicle>/<original log name>`. The server sends only the ids
-  that the pin covers. No check of `vcu/`, `bms/` or `charger/` reads a file of
-  `CANLogs`.
+  that the pin covers. No check reads a file of `CANLogs`.
 - **A log that the archive does not hold** is read as a raw file from the
-  reverse-it folder.
+  reverse-it folder. `../gene/gene.md` and `../vcm/vcm.md` name theirs. The
+  longest has 615 MB, and `gene_check.py` takes three to four minutes with it.
 
 | A pin | Its sha256 is over | It covers |
 |---|---|---|
@@ -83,10 +83,6 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
   archive.
 - `captures.py --pin <logs> --ids "<hex ids>"` and `--pin-file <path>` print a new
   pin.
-
-**`gene_check.py` still has its own reader.** It reads its captures as files,
-seven of them from `CANLogs`, until it moves to `captures.read()`. `default_places()`
-and `locate_log()` are there for it only.
 
 ## Results
 

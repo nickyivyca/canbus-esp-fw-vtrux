@@ -76,8 +76,11 @@ the VCM first, deliver its frames, then step and emit `Gene`.
 The model is not fitted. Its figures are the ones `bench_vehicle.py` had. The
 checks below compare it with the truck.
 
-**Pins:** `pins.json`, eight captures by sha256.
-`reference.json` holds the figures measured in them.
+**Pins:** `pins.json`, eight captures. `reference.json` holds the figures
+measured in them. `../fidelity/captures.py` reads them:
+- `vtruxgeneratoroverheattest` from the CAN log archive.
+- The other seven, the `truck_*` and `witness_*` captures, as raw files from
+  reverse-it, because the archive does not hold them.
 
 | Capture | What it holds |
 |---|---|
@@ -96,7 +99,7 @@ run file is `gene.txt` in reverse-it, in
 `projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_61b2f94e/`.
 
 No spec says yet how close the model must be, so C1, C2 and C4 have no
-verdict. C3, C7 and C8 are the VCM's (`../vcm/vcm.md`).
+verdict. C3, C7, C8 and C9 are the VCM's (`../vcm/vcm.md`).
 
 | Check | Truck | Model |
 |---|---|---|
@@ -144,9 +147,15 @@ Below, x is the raw value less `0x7FFF`.
 |---|---|---|
 | x while the position does not move by one count for 4 s | 0.000 in 419 of 419 windows | mean 0.000, -0.035 to 0.000, 2668 windows |
 | scale against the position | 0.99984 rpm a count, 303 to 4508 rpm | the difference is the same within 0.1 rpm from 500 to 3500 rpm |
-| scale against the ECM | 0.99999, 538 to 1585 rpm | 0.999885 (95 %: 0.999862 to 0.999906), 532 to 3110 rpm |
+| scale against the ECM | 0.99993, 538 to 2534 rpm | 0.999885 (95 %: 0.999862 to 0.999906), 532 to 3110 rpm |
 | true speed less x while it turns, by the position | +0.92 rpm (mean) | +0.7 to +0.8 rpm (medians by speed) |
 | the same, by the ECM | +0.63 rpm | +0.63 rpm (0.615 to 0.635) |
+
+The ECM's row moved a little on 2026-12-28, from 0.99999 and 1585 rpm, when the
+capture came to be read from the archive. The windows lie on a grid of 0.25 s,
+and the archive's UTC times put that grid 17 ms from where the log's own clock
+had it. With the grid moved back, the old figures return. On six positions of
+the grid the scale runs from 0.99991 to 0.99999.
 
 What this says:
 - **Finding, and it holds: the zero is `0x7FFF`.** If it were `0x8000`, a

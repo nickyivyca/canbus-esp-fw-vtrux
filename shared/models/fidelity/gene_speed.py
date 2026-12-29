@@ -101,7 +101,7 @@ def measure(r054, ecm, change=lambda v: v):
             "flat": flat(r, ecm) if ecm else []}
 
 
-HOLD_S = 0.3
+HOLD_S = 0.3 - 1e-5      # 31 frames of a 10 ms grid are 0.3 s, whatever a float makes of it
 ZEROS = range(0x7FF0, 0x8010)
 STEP_RPM = 100
 
