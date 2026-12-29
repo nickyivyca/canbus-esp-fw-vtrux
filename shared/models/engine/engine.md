@@ -39,7 +39,7 @@ It has no CAN port. The ECM's frames are on the OBD bus, and no product reads th
 | Input | Unit | Meaning | Default |
 |---|---|---|---|
 | `gen_torque_nm` | Nm | the shaft: the generator's torque on it | must be driven |
-| `throttle_pct` | % | the throttle wire from the VCM, as the ECM reads it (`0x0C9` B4) | 0 |
+| `throttle_pct` | % | the throttle wire from the VCM, as the ECM reads it. The VCM repeats that reading on the powertrain bus, in `0x395` B7 | 0 |
 | `fueling` | 0 to 1 | 1 fueled, 0 cut off | 1 |
 | `four_cylinders` | bool | the ECM runs the engine on four of its six cylinders | False |
 | `extra_fuel` | bool | at a closed throttle the ECM gives about 30 % more fuel, and the engine brakes less | must be driven |
@@ -208,7 +208,7 @@ target also changes while the engine runs. What sets it is not known.
 | The change from one mode of the cylinders to the other. | Not known. The model steps. |
 | The ECM varies the torque by itself at a closed throttle. The model gives one value for each speed and state. | Up to 9 Nm to both sides in the normal state, and +16 and -16 Nm with extra fuel. `ecm_shift_nm` covers it. |
 | On the truck the torque falls 0.31 s (median; 0.21 to 0.43 s) before the cut-off bit is set. The ECM cuts the cylinders one after another before it. See "What the search found". | A replay with the bit alone cuts the fuel too late. |
-| **What makes the ECM give extra fuel at a closed throttle is not known.** A harness sets the state with `extra_fuel`. | With the wrong state, the fast pushes reach a highest speed from 582 rpm too low to 976 too high (E10). |
+| **What makes the ECM give extra fuel at a closed throttle is not known.** A harness sets the state with `extra_fuel`. | With the wrong state, the fast pushes reach a highest speed from 582 rpm too low to 980 too high (E10). |
 | **Between two pushes the truck brakes harder for about 0.3 s.** As the generator stops driving, with the fuel fully on, the engine's torque goes to about -35 Nm at 1700 to 1400 rpm, and then to +5 (21 run-downs, `between_dip.txt`). Neither the fuel flow nor the manifold pressure moves with it. The cause is not known. | The model has -4 to -8 Nm there with extra fuel, and turns up to 220 rpm faster at the lowest point. The old script's cycles come out 15 % too short (G5). |
 | **A cold engine can get less air at the same throttle reading.** 8 cold logs show it. One is the first segment of the smog pass, T0: at a reading of 76 counts and 1500 rpm, each turn takes in about 20 % less air than in other logs. Other logs as cold do not show it. No bit on the OBD bus marks it in every log. The cause is not known. A test would show it: a cold start held at one reading until it ends, with the spark (PID 0E) and the catalyst's temperature (PID 3C) polled. | The model is 33 to 67 Nm too strong there, and about 50 in T0. The range of `ecm_shift_nm` does not cover it: set about -50 Nm by hand. |
 | **In two sessions, 2026-05-13 and 2026-07-26, the ECM reports up to about 200 Nm more torque than the shaft gets.** The spark is then at 6 to 16 degrees. About 20 to 30 is usual. A guess, not shown: the ECM protects the engine against knock. GM's own knock retard, read with a scan tool, would show it. | The model is 10 to 31 Nm too strong (medians of the logs). The range of `ecm_shift_nm` does not cover it. |
@@ -264,6 +264,10 @@ the floors were not fitted on. With one floor for both states, as in earlier ver
 
 - **383 logs of the CAN archive,** `pins.json`: every truck log with the engine
   running and both the powertrain and the OBD bus. That is 20.9 h in 64 sessions.
+- **The throttle reading.** The model was fitted on the ECM's own reading, from the OBD bus. Since
+  2026-12-29 the checks read the VCM's copy, `0x395` B7, which every pinned log has. A new value is in the
+  copy 10 ms after the ECM's frame (median; 95 %: 22 ms). In 0.18 % of the time the copy equals no
+  reading of the ECM's last 40 ms (`throttle_copy.txt`, beside the fits; not a committed check).
 - **Two halves.** Each log has a half in its pin. The sessions take turns in order
   of time: the model's figures are fitted on `fit` and judged on `check`.
 - **The check half is not untouched.** Its scores were read while the model was
@@ -309,7 +313,7 @@ and its can-fail caught 24 of 24. The run file is `engine.txt` in reverse-it, in
 The limits of E2 to E8 are gen-inhibit's, approved by the user on 2026-12-28 (Q135, Q136; E8's a
 first limit, Q149). They are in reverse-it's
 `projects/vtrux/notes/engine-monitor-scoping.md`, step 3. E9's two are proposed values, our
-current selection (user, 2026-12-29, Q162). E10's is the check's own mark: nobody has ruled on it yet. Torques are means over
+current selection (user, 2026-12-29, Q162). E10's is one too (user, 2026-12-29, Q173). Torques are means over
 0.2 s. "Fit half" is the half the model was fitted on.
 
 | Check | Limit | Check half | Fit half |
@@ -323,7 +327,7 @@ current selection (user, 2026-12-29, Q162). E10's is the check's own mark: nobod
 | **E5** speed after 0.5 s, backdriven, fuel off | 90 % within 100 rpm | 100 % of 161 | 100 % |
 | **E9** torque, 0.3 s before the throttle shuts to 0.7 s after | proposed: 85 % within 25 Nm | 89.5 % of 1680 | 88 % |
 | **E9** torque, 0.7 to 3 s after it shut | proposed: 80 % within 25 Nm | 82.6 % of 3696 | 86 % |
-| **E10** highest speed, the seven fast pushes of T28 and T29 | the check's own mark: each within 150 rpm | at most 90 rpm, rms 49 | not in the fit |
+| **E10** highest speed, the seven fast pushes of T28 and T29 | proposed: each within 150 rpm | at most 90 rpm, rms 49 | not in the fit |
 
 - **E1, the inertia:** 0.258 kg m2 (95 %: 0.246 to 0.265) from 679 windows of the
   smog pass with the fuel off, on all cylinders. The model has 0.26.
@@ -368,7 +372,7 @@ current selection (user, 2026-12-29, Q162). E10's is the check's own mark: nobod
   5 Nm more above 2500 rpm fails it. **It is not independent:** this push made that floor above
   3000 rpm.
 - **E10, the seven fast pushes of T28 and T29:** the model's highest speeds are 90 rpm under to 51 over the
-  truck's, 49 rpm rms. The check prints the same with a wrong state, and each of these fails the mark:
+  truck's, 49 rpm rms. The check prints the same with a wrong state, and each of these fails the proposed value:
 
   | The model is told | Error of the highest speed | rms |
   |---|---|---|

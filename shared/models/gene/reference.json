@@ -141,16 +141,6 @@
   }
  },
  "C6": {
-  "ecm": {
-   "from_to_rpm": [
-    538,
-    2534
-   ],
-   "rpm_a_count": 0.99993,
-   "rpm_at_0x7FFF": 0.685,
-   "rpm_at_0x7FFF_with_1_a_count": 0.633
-  },
-  "flat_windows": 154,
   "position": {
    "from_to_rpm": [
     303,

@@ -1,12 +1,10 @@
 """C6 and C7 of gene_check.py: the scale and the zero of 0x054's speed, B0-B1,
 and the zero of the VCM's speed reference, 0x051 B3-B4.
 
-C6 is measured against two references that need no DBC for 0x054:
-  position  B2-B3 of the same frame, LE16. It turns with the shaft, 65536
-            counts a turn. Its turns in a window give the mean speed.
-  ECM       0x0C9 Engine_Speed, 0.25 rpm a count, on the OBD bus. Only
-            windows where both speeds are flat are used, so a delay between
-            the buses cannot bend the fit.
+C6 is measured against the shaft's position, which needs no DBC for 0x054: B2-B3 of
+the same frame, LE16. It turns with the shaft, 65536 counts a turn. Its turns in a
+window give the mean speed. Until 2026-12-29 the ECM's own speed was a second
+reference (gene/gene.md, C6).
 x is the raw value less 0x7FFF. In y = a x + b, a zero of 0x7FFF and a scale of
 1 give a = 1 and b = 0. A value rounded down adds 0.5 to b while the shaft
 turns.
@@ -22,18 +20,6 @@ import statistics as st
 ZERO = 0x7FFF
 TURN = 65536
 WINDOW_S = 4.0
-ECM_ID = 0x0C9
-OBD_ANCHORS = {0x040, 0x041, 0x042, 0x043, 0x044}   # the traction inverter's
-VEHICLE_ONLY = {0x1E5, 0x500}                       # there 0x0C9 is the VCM's
-
-
-def obd_bus(buses):
-    """The one bus with at least three of the OBD bus's own ids and none of
-    the vehicle bus's; None when not exactly one has them. `buses` is
-    {bus: {id: frames}}."""
-    got = [b for b, by in buses.items()
-           if len(OBD_ANCHORS & set(by)) >= 3 and not VEHICLE_ONLY & set(by)]
-    return got[0] if len(got) == 1 else None
 
 
 def decode(frames):
@@ -65,26 +51,6 @@ def turning(r):
     return out
 
 
-def flat(r, ecm):
-    """[(mean speed read, the ECM's)] in windows of 2 s, flat on both"""
-    a, b = collections.defaultdict(list), collections.defaultdict(list)
-    for t, v, _p in r:
-        a[int(t // 0.25)].append(v)
-    for t, d in ecm:
-        b[int(t // 0.25)].append((d[1] << 8 | d[2]) / 4.0)
-    out, done = [], -1
-    for k in sorted(a):
-        ks = range(k, k + 8)
-        if k <= done or any(len(a.get(n, ())) < 15 or len(b.get(n, ())) < 5 for n in ks):
-            continue
-        x, y = [st.fmean(a[n]) for n in ks], [st.fmean(b[n]) for n in ks]
-        if (st.fmean(y) > 400 and max(x) - min(x) < 8 and max(y) - min(y) < 8
-                and all(abs(st.fmean(s[4:]) - st.fmean(s[:4])) < 2 for s in (x, y))):
-            out.append((st.fmean(x), st.fmean(y)))
-            done = k + 7
-    return out
-
-
 def line(p):
     """a, b, and b with a = 1, of y = a x + b"""
     x, y = [q[0] for q in p], [q[1] for q in p]
@@ -92,13 +58,12 @@ def line(p):
     return f.slope, f.intercept, st.fmean(q - w for w, q in p)
 
 
-def measure(r054, ecm, change=lambda v: v):
+def measure(r054, change=lambda v: v):
     """One capture's windows. `change` is a mutant's, on the speed read."""
     r = [(t, change(v), p) for t, v, p in decode(r054)]
     w = turning(r)
     return {"still": [x for x, _y, still in w if still],
-            "turning": [(x, y) for x, y, _s in w if y > 300],
-            "flat": flat(r, ecm) if ecm else []}
+            "turning": [(x, y) for x, y, _s in w if y > 300]}
 
 
 HOLD_S = 0.3 - 1e-5      # 31 frames of a 10 ms grid are 0.3 s, whatever a float makes of it
@@ -175,16 +140,14 @@ def figures(ms):
     """The figures of all the captures together."""
     still = [x for m in ms for x in m["still"]]
     turn = [p for m in ms for p in m["turning"]]
-    ecm = [p for m in ms for p in m["flat"]]
-    out = {"still_windows": len(still), "turning_windows": len(turn), "flat_windows": len(ecm)}
+    out = {"still_windows": len(still), "turning_windows": len(turn)}
     if still:
         out["read_while_still_rpm"] = [round(min(still), 3), round(max(still), 3)]
-    for name, p in (("position", turn), ("ecm", ecm)):
-        if len(p) > 20:
-            a, b, b1 = line(p)
-            out[name] = {"rpm_a_count": round(a, 6), "rpm_at_0x7FFF": round(b, 3),
-                         "rpm_at_0x7FFF_with_1_a_count": round(b1, 3),
-                         "from_to_rpm": [round(min(x for x, _ in p)), round(max(x for x, _ in p))]}
+    if len(turn) > 20:
+        a, b, b1 = line(turn)
+        out["position"] = {"rpm_a_count": round(a, 6), "rpm_at_0x7FFF": round(b, 3),
+                           "rpm_at_0x7FFF_with_1_a_count": round(b1, 3),
+                           "from_to_rpm": [round(min(x for x, _ in turn)), round(max(x for x, _ in turn))]}
     return out
 
 
@@ -200,20 +163,18 @@ def report(ms, muts, rep):
     print("\nC6 the speed on 0x054, x = raw - 0x7FFF")
     print("    still: %d windows of 4 s in which the position did not move by one count; read %s rpm" % (
         f["still_windows"], f.get("read_while_still_rpm")))
-    for name, n in (("position", "turning_windows"), ("ecm", "flat_windows")):
-        g = f.get(name)
-        if g:
-            print("    against %-8s %5d windows, %d to %d rpm: %.6f rpm a count, %+.3f rpm at 0x7FFF; with 1 a count, %+.3f" % (
-                name + ":", f[n], *g["from_to_rpm"], g["rpm_a_count"], g["rpm_at_0x7FFF"],
-                g["rpm_at_0x7FFF_with_1_a_count"]))
+    p = f.get("position")
+    if p:
+        print("    against the position: %d windows, %d to %d rpm: %.6f rpm a count, %+.3f rpm at 0x7FFF; with 1 a count, %+.3f" % (
+            f["turning_windows"], *p["from_to_rpm"], p["rpm_a_count"], p["rpm_at_0x7FFF"],
+            p["rpm_at_0x7FFF_with_1_a_count"]))
     ok = finding(f)
     print("    the still shaft reads 0x7FFF: %s" % ("HOLDS" if ok else "DOES NOT HOLD"))
     for m, res in muts.items():
         g = figures(res)
-        hit = not finding(g) or any(
-            abs(g[k]["rpm_a_count"] - f[k]["rpm_a_count"]) > 0.0002
-            or abs(g[k]["rpm_at_0x7FFF_with_1_a_count"] - f[k]["rpm_at_0x7FFF_with_1_a_count"]) > 0.3
-            for k in ("position", "ecm") if k in f)
+        hit = not finding(g) or bool(p) and (
+            abs(g["position"]["rpm_a_count"] - p["rpm_a_count"]) > 0.0002
+            or abs(g["position"]["rpm_at_0x7FFF_with_1_a_count"] - p["rpm_at_0x7FFF_with_1_a_count"]) > 0.3)
         rep.mutant("C6 " + m, hit)
     rep.mutant("C6 no still window", not finding(dict(f, still_windows=0)))
     return ok
