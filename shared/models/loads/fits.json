@@ -1,0 +1,22 @@
+{
+ "parts": {
+  "the draw, on the settled full-charge holds": {
+   "captures": [
+    "another_M0",
+    "charge_M0",
+    "vtrux_20260503_192242",
+    "vtrux_20260726_191901",
+    "vtrux_20260816_111915",
+    "vtrux_20260912_192748",
+    "vtrux_charge_M1",
+    "vtrux_partstruck_charge"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/hold_load_fit_windows.json": "d0d429470933bcfd64d36af8fc0b32789fc2af91f938e64f0a275833051669d1",
+    "projects/vtrux/notes/artifacts/interposer-firmware/runs/p3a_calibration_20261010T1130/p3a_calibration_fit3.txt": "97a1e48dd9dc748b09824fb4518d4304a6693a722c802a58a8ab389be6ea09e9",
+    "projects/vtrux/notes/artifacts/interposer-review-2026-09-22/vcu_hold_character.txt": "dcd499450b3a9ee358df851e575329954f4c16118b17eda1599a59a6e3036478"
+   }
+  }
+ },
+ "what": "the captures and extracts that the loads model was fitted on (vtrux_models.fidelity.fits)"
+}

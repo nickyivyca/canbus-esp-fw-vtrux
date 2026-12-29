@@ -177,14 +177,20 @@ difference.
 | B2b, Ready and the ramp | `partstruck`, `charge_M0_T59`: 2 resets. `evap80`: a flow drop where the BMS stopped sending after 0.5 s | `pins.json`, `reference.json` |
 | The permission | `charge_M0`, `full-charge-then-fail`, `vtrux_20260503_192242`, `vtrux_partstruck_charge`: the four charges that reach 100 % SoC | `partstruck_top_of_charge_p2.txt`; residuals by `interposer-firmware/bms_soc_chgmax_fit.py` |
 | B2b, the silence and the boot | the 13 handle pulls of the corpus | `interposer-firmware/bms_wake_records.json`; `bms_boot_frames.txt` |
+| The charge wake after the charger stops | the 26 endings with the plug left in | `interposer-firmware/bms_wake_chain.txt` |
 | HVIL by source, EPO, the contactors | the 40 endings of a charge in the corpus: 13 with source 11, 24 with 3, 2 with 4 and 1 with 14 | `interposer-review-2026-09-22/handle_pull_sequence.txt`; spec 6 |
 
 **Pins:** `pins.json` pins the B2a and B2b captures and `reference.json` by
 sha256. The permission, and the delays of HVIL, EPO and the contactors, were
 fitted on InfluxDB rows, and the wake line on the log archive.
 `pins.json` also pins the three extracts in reverse-it that hold them, and
-`records.json`, the figures as the checks below read them. Of the raw captures
-behind the permission, only `vtrux_partstruck_charge` is pinned here.
+`records.json`, the figures as the checks below read them.
+
+`fits.json` names the captures behind the permission, the endings and the charge
+wake, part by part, and their extracts by sha256. Each capture's pin is in
+`../fidelity/fit_captures.json`. The pins do not cover `0x592` and `0x644`, which
+the figures of the wires also use. Those are held by the extracts only, and so
+are the export starts in `bms_wake_chain.txt`.
 
 ## Checks against real data
 
@@ -200,6 +206,7 @@ Commit `62bb8886`, 2026-12-28. The run files are in reverse-it (see
 | Their can-fail | **PASS.** 3 of 3 changes to B2a, 2 of 2 to B2b, 6 of 6 to CP and 6 of 6 to HV fail their check. One of HV's is the model as it was until 2026-12-28. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-records` | **PASS.** The rows of the four charges and of the 40 endings read again from the extracts: 0 figures differ from `records.json` | `fid-records.txt` |
 | `fid-reference` | **PASS**, at `2f3e44d5`. The 5 pinned captures measured again, from the archive: 0 figures differ from `reference.json` | `fid-reference.txt` |
+| `fid-fit-captures` | **PASS**, at `4e554064`. The four charges that the permission was fitted on, and their extract, are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
 
 - The bands are the captures' own range, with 0.1 s (one frame) added on each
   side for the times. The check prints them as provisional. The

@@ -56,6 +56,10 @@ file with no frame, and a filter that leaves none. A new frames pin names, as
 "no_frame", each id it covers that has no frame in the logs: a mistyped id, or
 one the capture does not hold. Look at them before the pin is committed.
 
+A CUT LAST LINE is left out. A logger that was stopped in the middle of a write
+leaves a last line without its end, and the archive has no time for it. A new
+frames pin names, as "cut", each log that has one.
+
 TIME. The archive holds whole microseconds and this module rounds nothing: a
 time that is not a whole microsecond is refused.
 
@@ -105,7 +109,7 @@ PT_MIN_ANCHORS = 5
 # switched off by a mutant in test_captures.py, which must then fail
 RULES = {"frames_pin": True, "file_pin": True, "cover": True, "bus": True,
          "log_order": True, "hide_server": True, "whole_us": True,
-         "archived": True, "empty": True, "ids_seen": True}
+         "archived": True, "empty": True, "ids_seen": True, "cut": True}
 
 
 class CaptureError(Exception):
@@ -158,10 +162,17 @@ def _parse(source, **how):
     """canbench's frames of a source, its errors as CaptureError."""
     if _canbench is None:
         use_canbench()
-    from canbench.archive.remote import RemoteArchiveError
+    from canbench.archive.remote import RemoteArchiveError, RemoteSource
     from canbench.parsers import parse_file
     name = source if source.startswith("canarchive:") else os.path.basename(source)
     try:
+        if name is source and RULES["cut"]:
+            from canbench.archive import direct
+            src = RemoteSource(source)
+            if _has_tail(src.meta):
+                src.meta = dict(src.meta, tail="", tail_nuls=0)
+                yield from direct.records(src, **how)
+                return
         yield from parse_file(source, **how)
     except ImportError as e:
         raise CaptureError("%s: this Python cannot read the archive (%s). It "
@@ -169,6 +180,19 @@ def _parse(source, **how):
     except (OSError, ValueError, KeyError, RemoteArchiveError) as e:
         raise CaptureError("%s: %s: %s" % (name, type(e).__name__,
                                            _hidden(str(e)))) from None
+
+
+def _has_tail(meta):
+    """Whether an archived log has a last line without its end."""
+    return bool(meta["tail"] or meta["tail_nuls"])
+
+
+def cut_logs(logs):
+    """The archived logs whose last line is cut."""
+    if _canbench is None:
+        use_canbench()
+    from canbench.archive.remote import RemoteSource
+    return [x for x in logs if _has_tail(RemoteSource(x).meta)]
 
 
 # --------------------------------------------------------------------------
@@ -407,7 +431,7 @@ def read(name, cap, ids=None):
 
 def make_frames_pin(logs, ids=None, bus=None):
     """A new frames pin. Refused when it covers no frame. An id it covers that
-    has none is named in it."""
+    has none is named in it, and a log whose last line is cut."""
     recs = _some(", ".join(logs), read_logs(logs, ids, bus), ids, bus)
     seen = np.unique(np.frombuffer(bytes(recs), DTYPE)["id"]).tolist()
     none = set(ids or ()) - set(seen) if RULES["ids_seen"] else ()
@@ -416,6 +440,9 @@ def make_frames_pin(logs, ids=None, bus=None):
            "sha256": digest(recs)}
     if none:
         pin["no_frame"] = ids_text(none)
+    cut = cut_logs(logs)
+    if cut:
+        pin["cut"] = cut
     return {"frames": pin}
 
 
@@ -455,31 +482,6 @@ def choose_pt_bus(ev, min_anchors=None):
                                 "0x%X" % i for i in sorted(ids)), k, desc))
     return bus, ("channel %s by content: %d of %d anchors; %s"
                  % (bus, len(ids), len(PT_ANCHORS), desc))
-
-
-# --------------------------------------------------------------------------
-# gene_check.py's captures, as raw files. They go when it reads with read()
-# --------------------------------------------------------------------------
-
-def default_places():
-    """(the flat CANLogs folder, the old logs/ folder)."""
-    root = os.environ.get("REVERSE_IT_DIR", "").strip()
-    if not root:
-        raise CaptureError("REVERSE_IT_DIR is not set (the reverse-it folder)")
-    return (os.path.normpath(os.path.join(root, "..", "..", "CANLogs",
-                                          "VtruxLogs")),
-            os.path.join(root, "projects", "vtrux", "logs"))
-
-
-def locate_log(rel, places):
-    """A capture's path under an old folder -> (path, place): its base name in
-    the flat CANLogs folder first, then `rel` under the old folder. `places` is
-    (CANLogs folder, old folder)."""
-    for p, place in ((os.path.join(places[0], os.path.basename(rel)), "CANLogs"),
-                     (os.path.join(places[1], *rel.split("/")), "reverse-it")):
-        if os.path.isfile(p):
-            return p, place
-    raise CaptureError("capture %s is in neither place" % rel)
 
 
 def main():

@@ -11,6 +11,9 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `mutations.py` | their can-fail: 74 changes to the models, each of which must fail its check |
 | `reference.py` | measures the pinned captures. `--check` (`fid-reference`) compares them with each model's `reference.json`; `--write` writes those files, and `--write --only NAME` writes one capture's part |
 | `records.py` | makes FH's, CP's, HV's and WK's figures from pinned extracts of the truck's logged data in reverse-it. `--check` (`fid-records`) compares them with each model's `records.json`; `--write` writes those files |
+| `fits.py` | the captures that the models were fitted on. `--check` (`fid-fit-captures`) refuses one that is not its pin, and an extract that is not. It also makes the 60 s means that the fits read again from the pinned captures, and compares them |
+| `fit_captures.json` | the pin of each of those captures. `<model>/fits.json` says which ones a model was fitted on |
+| `test_fits.py` | tests of `fits.py`, with `--can-fail` |
 | `measures.py` | one measure per behaviour, used on captures and models alike |
 | `loop.py` | the truck and the charger in closed loop on a virtual clock |
 | `captures.py` | the one reader of the captures, for the checks here and for a harness. See "The captures" |
@@ -19,14 +22,18 @@ by the model's commit. "Spec" is the charge-interposer spec; its section 9.1
 | `parallel.py` | runs independent sessions, mutants and tests side by side |
 | `test_fidelity.py` | tests of all of the above, of the models' B1 to B3, AC and PG behaviours and of the loads' steps, with `--can-fail` |
 | `test_captures.py` | tests of `captures.py` on a small archive the test makes itself, with `--can-fail` |
-| `gene_check.py` | the checks C1 to C8 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
+| `gene_check.py` | the checks C1 to C9 of `gene/` and of the VCM's generator command against the truck captures, with `--can-fail`. It has no pass marks: no spec sets any yet |
 | `gene_speed.py` | C6 and C7 of `gene_check.py`: the scale and the zero of the speed on `0x054`, and the zero of the VCM's speed reference on `0x051` |
 | `test_gene.py` | tests of `gene/` and of the VCM's generator command, with `--can-fail` |
+| `engine_check.py` | the checks E1 to E8 of `engine/` against the truck's captures, with `--can-fail`. It judges them by gen-inhibit's limits |
+| `test_engine.py` | tests of `engine/`, with no capture, with `--can-fail` |
 
 Each model holds its own data: `<model>/pins.json` pins its captures, and
 `<model>/reference.json` by its sha256. `<model>/reference.json` holds the
 figures measured in the captures. `<model>/records.json` holds figures from
 logged data that is not a raw capture. `pins.json` pins it and its sources too.
+`<model>/fits.json` names what the model was fitted on. Those captures have their
+pins in `fit_captures.json`, because models share them.
 
     <python> -B shared/models/fidelity/run_checks.py --out <new folder>
 
@@ -39,10 +46,10 @@ that is not its pin.
 
 - **A log that the CAN log archive holds** is read from the archive, as
   `canarchive://<vehicle>/<original log name>`. The server sends only the ids
-  that the pin covers. No check of `vcu/`, `bms/` or `charger/` reads a file of
-  `CANLogs`.
+  that the pin covers. No check reads a file of `CANLogs`.
 - **A log that the archive does not hold** is read as a raw file from the
-  reverse-it folder.
+  reverse-it folder. `../gene/gene.md` and `../vcm/vcm.md` name theirs. The
+  longest has 615 MB, and `gene_check.py` takes three to four minutes with it.
 
 | A pin | Its sha256 is over | It covers |
 |---|---|---|
@@ -56,6 +63,9 @@ rounded.
 - **Nothing read is refused:** a pin that covers no frame, and a filter that
   leaves none. A new frames pin names, as `no_frame`, each id it covers that has
   no frame in the logs. Look at them before you commit the pin.
+- **A cut last line is left out.** A logger that was stopped in the middle of a
+  write leaves half a frame, for which the archive has no time. A new frames pin
+  names each such log, as `cut`.
 - **The frames come in the order of the log.** That is not always the order of
   time: `truck_real3.log` and `truck_nofuse_live1.log` each have one `0x051`
   frame earlier than the one before it. A check that needs time order must sort.
@@ -68,7 +78,7 @@ What a machine needs:
 | `pyarrow` | the archive |
 | `CANARCHIVE_LOCAL` or `CANARCHIVE_SSH` | the way to the archive. can-tools' `canbench/archive/remote.py` describes both. Their values stay out of this repo |
 | `CAN_TOOLS_DIR` | the can-tools clone. `captures.py --install` writes the pinned commit's `canbench` into `scratch/`, and `run_checks.py` does that itself |
-| `REVERSE_IT_DIR` | the raw files, and the sources of `fid-records` |
+| `REVERSE_IT_DIR` | the raw files, and the sources of `fid-records` and `fid-fit-captures` |
 | `VTRUX_PUBLIC_REPO` | the vehicle DBCs |
 
 **From a harness:**
@@ -91,11 +101,48 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 - `captures.py --pin <logs> --ids "<hex ids>"` and `--pin-file <path>` print a new
   pin.
 
-**`gene_check.py` still has its own reader.** It reads its captures as files,
-seven of them from `CANLogs`, until it moves to `captures.read()`. `default_places()`
-and `locate_log()` are there for it only.
-
 ## Results
+
+**Commit `4836ebaf`, 2026-12-28, on madhouse-debian:** `engine/` with half of the
+cylinders as an input, a floor that follows the truck's up to 4800 rpm, and E8, the
+runaway. `engine`, `engine-tests-can-fail`, `interface`, `interface-can-fail`,
+`gene-tests-can-fail` and `captures-can-fail` ran, 6 of 6, and each exits 0. The
+other 16 checks did not run: no file that they use changed after `8767e408`. The run
+files are in reverse-it, in
+`projects/vtrux/notes/artifacts/engine-model/runs/shared_models_4836ebaf/`. The
+results of `engine_check.py` are in `../engine/engine.md`.
+Later commits of the branch changed only `.md` files.
+
+**Commit `8767e408`, 2026-12-28, on madhouse-debian:** `engine/`, the engine and its
+ECM, in its first form. Every check of `run_checks.py` ran, 22 of 22, and each exits
+0. The run files are in `runs/shared_models_8767e408/`, beside the first.
+
+**Commit `4e554064`, 2026-12-28, on madhouse-debian:** every capture that the
+pack, the loads, the charger and the charge permission were fitted on has a pin
+(`fid-fit-captures`), and `captures.py` leaves out a cut last line. Every check of
+`run_checks.py` ran, 20 of 20, and each exits 0. The run files are in reverse-it,
+in `projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_4e554064/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 11 extracts: each its pin. The 60 s means of ten sessions made again from the frames: 2580 windows, 0 differ | `fid-fit-captures.txt` |
+| `test_fits.py`, with its can-fail | **PASS.** 7 tests; 7 of 7 mutants are caught | `fits-tests-can-fail.txt` |
+| `test_captures.py`, with its can-fail | **PASS.** 18 tests; 15 of 15 mutants are caught | `captures-can-fail.txt` |
+| `fid-reference` | **PASS.** All 23 pinned captures measured again: 0 figures differ. So the new rule changed no figure | `fid-reference.txt` |
+
+**Commit `582ac49e`, 2026-12-28, on madhouse-debian:** `gene_check.py` reads its
+captures through `captures.py`, and the VCM stops a running generator on its
+fault (C9). Every check of `run_checks.py` ran, 18 of 18, and each exits 0. The
+run files are in reverse-it, in two folders of
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/`:
+- `shared_models_582ac49e/` has 16 checks. That run was stopped before `gene` and
+  `fid-reference` ended, because the two together needed more memory than
+  `build.slice` allows. Their files there are cut off, and it has no `summary.txt`.
+- `shared_models_582ac49e_last2/` has `gene` and `fid-reference`, run one after
+  the other at the same commit.
+
+Later commits of the branch changed only `.md` files.
 
 **Commit `61b2f94e`, 2026-12-28, on madhouse-debian:** the VCM's fault flag,
 `fault_at` and `fault_until`. Every check of `run_checks.py` but `fid-reference`
@@ -138,7 +185,8 @@ checks exit 0, under `python3.13`. The run files are in reverse-it, in
 Every commit named in a model's doc has its own folder there,
 `shared_models_<commit>/`. Later commits changed only `.md` files.
 
-The results against real data are in each model's doc. These are the others:
+The results against real data are in each model's doc. These are the others at
+`2f3e44d5`:
 
 | Check | Result | Run file |
 |---|---|---|
