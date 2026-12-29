@@ -26,15 +26,16 @@ half that has a real chance from userspace Python.
 
 The engage interlock refuses to arm while the generator is running, so the
 tested transition is always "engine off, VCM tries to start it, we stop it",
-never "take over a loaded generator".
+never "take over a loaded generator". It also refuses while 0x617 B7 reads
+0xCA (VCM fault active), and while 0x617 is missing or older than 1.0 s.
 
 SIGNALS WATCHED (all confirmed, see notes/powertrain-messages.md)
 ----------------------------------------------------------------
   0x051 B1-B2  VCM generator torque command   LE, -32768
-  0x051 B3-B4  engine RPM reference           LE, -32768; -1 = engine off
+  0x051 B3-B4  engine RPM reference           LE, -32767; 0 = engine off
   0x051 B5     rolling counter
   0x471 B0-B1  GENE inverter torque FEEDBACK  LE, -32768
-  0x054 B0-B1  generator/engine RPM           LE, -32768; -1 = engine off
+  0x054 B0-B1  generator/engine RPM           LE, -32767; 0 = engine off
   0x644 B6     operating mode  0xE0 init / 0xF0 normal / 0x90 backdriving
   0x053 B0-B1  generator/system mode status
   0x617 B7     VCM fault flag  0xC8 normal / 0xC9 secondary / 0xCA FAULT ACTIVE
@@ -212,6 +213,14 @@ MODE = 0x644         # B6 operating mode
 SYS = 0x053          # generator/system mode status
 FAULT = 0x617        # B7 VCM fault flag
 
+# The raw value of zero. The RPM signals' is one below the torque signals'.
+TORQUE_ZERO = 0x8000
+RPM_ZERO = 0x7FFF
+
+# How old the last 0x617 may be at an arm (spec 7, arm gate condition 3). The
+# truck sends it at 4 Hz.
+FAULT_MAX_AGE = 1.0  # s
+
 # How soon after our own bus.send() a matching payload must return for it
 # to be our echo rather than the VCM. Our echo comes back within the send
 # latency -- well under a millisecond. The VCM cannot produce that payload
@@ -245,9 +254,9 @@ MODE_NAMES = {0xE0: "init", 0xF0: "normal", 0x90: "BACKDRIVING"}
 FAULT_NAMES = {0xC8: "normal", 0xC9: "secondary", 0xCA: "FAULT ACTIVE"}
 
 
-def le16c(d, i):
-    """The bus's centred 16-bit encoding: little-endian, zero at 0x8000."""
-    return ((d[i + 1] << 8) | d[i]) - 32768
+def le16c(d, i, zero):
+    """The bus's centred 16-bit encoding: little-endian, zero at raw `zero`."""
+    return ((d[i + 1] << 8) | d[i]) - zero
 
 
 class DriverClock:
@@ -324,13 +333,13 @@ class Monitor:
     def update(self, mid, d, now):
         self.last[mid] = now
         if mid == CMD and len(d) >= 6:
-            self.cmd = le16c(d, 1)
-            self.rpm_ref = le16c(d, 3)
+            self.cmd = le16c(d, 1, TORQUE_ZERO)
+            self.rpm_ref = le16c(d, 3, RPM_ZERO)
             self.state_byte = d[0]
         elif mid == FB and len(d) >= 2:
-            self.fb = le16c(d, 0)
+            self.fb = le16c(d, 0, TORQUE_ZERO)
         elif mid == RPM and len(d) >= 2:
-            self.rpm = le16c(d, 0)
+            self.rpm = le16c(d, 0, RPM_ZERO)
         elif mid == MODE and len(d) >= 7:
             self.mode = d[6]
             self.mode_seen[d[6]] += 1
@@ -342,10 +351,11 @@ class Monitor:
                 self.fault_ca_seen = True
 
     def engine_running(self):
+        """Above 0 rpm, so raw 0x8000 or more (spec 7, arm gate condition 6)."""
         if self.rpm is not None:
-            return self.rpm >= 0
+            return self.rpm > 0
         if self.rpm_ref is not None:
-            return self.rpm_ref >= 0
+            return self.rpm_ref > 0
         return None
 
     def gene_alive(self, now, max_age=0.5):
@@ -1276,6 +1286,12 @@ class Runner:
         fingerprint can pass on traffic from a fuse being reinserted, or on a
         first key-on that is then cycled again. Freshness is the missing check,
         so it is made explicitly here against the receive timestamps.
+
+        It also refuses while 0x617 B7 last read 0xCA (spec 7, arm gate
+        condition 3). track() disarms on that value, so an arm would end at
+        the next 0x051 with nothing sent. The same condition needs a 0x617 no
+        older than FAULT_MAX_AGE: without one, that disarm sees no fault. No
+        option overrides either.
         """
         t = self.sync.last_seen
         if t is None:
@@ -1283,6 +1299,13 @@ class Runner:
         if now - t > max_age:
             return False, ("0x051 last seen %.1f s ago -- the bus is not live"
                            % (now - t))
+        if self.mon.fault is None:
+            return False, "no 0x617 seen yet -- the VCM's fault flag is unknown"
+        if now - self.mon.last[FAULT] > FAULT_MAX_AGE:
+            return False, ("0x617 is older than %.1f s -- the VCM's fault flag "
+                           "is not current" % FAULT_MAX_AGE)
+        if self.mon.fault == 0xCA:
+            return False, "0x617 B7 = 0xCA -- the VCM reports an active fault"
         if not self.args.no_inverter and not self.mon.gene_alive(now, max_age):
             return False, "0x471 is not arriving -- the GENE inverter is not up"
         return True, "bus is live"

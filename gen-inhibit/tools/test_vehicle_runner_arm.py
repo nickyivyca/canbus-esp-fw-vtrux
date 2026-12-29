@@ -1,0 +1,162 @@
+"""Implementor self-test of vehicle_runner.py's arm check on 0x617, and of the
+zeros it decodes with. Not evidence.
+
+    python3.13 -B gen-inhibit/tools/test_vehicle_runner_arm.py
+
+Spec 7, arm gate condition 3: 0x617 must be fresh (1.0 s), and B7 must not read
+0xCA (VCM fault active). If either fails, the runner refuses to arm and names
+the reason, on both arm paths: --auto-arm-after (try_arm(), which retries until
+its window ends) and the Enter key (interactive()). It arms on 0xC8 and 0xC9,
+and once 0xCA clears or 0x617 comes. While armed it still disarms on 0xCA.
+
+The zeros: raw 0x7FFF for the RPM reference and the RPM, raw 0x8000 for the
+torques. The engine runs from raw 0x8000 (condition 6).
+
+A Runner is built with no bus and fed frames by hand, so nothing opens.
+"""
+
+import contextlib
+import io
+import os
+import sys
+import types
+import unittest
+from unittest import mock
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, HERE)
+import vehicle_runner as vr  # noqa: E402
+
+REASON = "0x617 B7 = 0xCA -- the VCM reports an active fault"
+NEVER = "no 0x617 seen yet -- the VCM's fault flag is unknown"
+OLD = "0x617 is older than 1.0 s -- the VCM's fault flag is not current"
+IDLE = (0x08, 0x00, 0x80, 0xFF, 0x7F)      # 0x051: no torque asked, engine off
+
+
+class Zeros(unittest.TestCase):
+
+    def test_decode(self):
+        m = vr.Monitor()
+        m.update(vr.CMD, bytes((0x08, 0x00, 0x80, 0xFF, 0x7F, 0)), 0.0)
+        m.update(vr.FB, bytes((0x00, 0x80)), 0.0)
+        m.update(vr.RPM, bytes((0xFF, 0x7F)), 0.0)
+        self.assertEqual((m.cmd, m.rpm_ref, m.fb, m.rpm), (0, 0, 0, 0))
+
+    def test_running_from_raw_8000(self):
+        for raw, running in ((0x7FFE, False), (0x7FFF, False), (0x8000, True),
+                             (0x8001, True)):
+            two = raw.to_bytes(2, "little")
+            with self.subTest(hex(raw)):
+                m = vr.Monitor()
+                self.assertIsNone(m.engine_running())
+                m.update(vr.CMD, bytes((0x08, 0x00, 0x80)) + two + b"\0", 0.0)
+                self.assertIs(m.engine_running(), running)      # 0x051 B3-B4
+                m = vr.Monitor()
+                m.update(vr.RPM, two, 0.0)
+                self.assertIs(m.engine_running(), running)      # 0x054 B0-B1
+
+
+class ArmOnFault(unittest.TestCase):
+
+    def setUp(self):
+        self.k = 0
+        self.out = io.StringIO()
+        c = contextlib.redirect_stdout(self.out)
+        c.__enter__()
+        self.addCleanup(c.__exit__, None, None, None)
+
+    def runner(self, fault, **kw):
+        a = dict(strategy="trail", payload="mirror", lead=2.0, trail=0.3,
+                 tx_latency=0.5, target=0, live=True, err_trip=3,
+                 allow_running=False, no_inverter=False, recovery=0.0,
+                 max_armed=120.0, start_abort_rpm=300)
+        a.update(kw)
+        r = vr.Runner(types.SimpleNamespace(**a))
+        self.feed(r, fault)
+        return r
+
+    def feed(self, r, fault, age=0.0):
+        """One pass of a live bus: 0x471, 0x617 with this B7 (None for no
+        0x617) received this long ago, then 0x051."""
+        now = vr._now()
+        r.mon.update(vr.FB, bytes((0x00, 0x80)), now)
+        if fault is not None:
+            r.mon.update(vr.FAULT, bytes(7) + bytes((fault,)), now - age)
+        cmd = IDLE + (self.k % 16,)
+        self.k += 1
+        r.mon.update(vr.CMD, bytes(cmd), now)
+        r.inh.on_genuine(now, cmd)
+
+    def test_refused_on_ca_with_the_reason(self):
+        for kw in ({}, {"no_inverter": True}, {"allow_running": True}):
+            with self.subTest(kw):
+                r = self.runner(0xCA, **kw)
+                self.assertEqual(r.arm_preconditions(vr._now()), (False, REASON))
+
+    def test_c8_and_c9_do_not_refuse(self):
+        for fault in (0xC8, 0xC9):
+            with self.subTest(hex(fault)):
+                r = self.runner(fault)
+                self.assertTrue(r.arm_preconditions(vr._now())[0])
+
+    def test_refused_with_no_617_or_an_old_one(self):
+        for kw in ({}, {"no_inverter": True}, {"allow_running": True}):
+            with self.subTest(kw):
+                r = self.runner(None, **kw)
+                self.assertEqual(r.arm_preconditions(vr._now()), (False, NEVER))
+                for fault in (0xC8, 0xCA):
+                    self.feed(r, fault, age=1.05)
+                    self.assertEqual(r.arm_preconditions(vr._now()), (False, OLD))
+
+    def test_a_617_inside_the_window_does_not_refuse(self):
+        r = self.runner(0xC8)
+        self.feed(r, 0xC8, age=0.8)         # three periods of the truck's 4 Hz
+        self.assertTrue(r.arm_preconditions(vr._now())[0])
+
+    def test_auto_arm_waits_and_gives_the_reason(self):
+        for fault, age, why in ((0xCA, 0.0, REASON), (None, 0.0, NEVER),
+                                (0xC8, 2.0, OLD)):
+            with self.subTest(why):
+                r = self.runner(None)
+                self.feed(r, fault, age)
+                with mock.patch.object(r, "_watch",
+                                       lambda s: self.feed(r, fault, age)):
+                    self.assertEqual(r.try_arm(window=0.02), (False, why))
+                self.assertFalse(r.inh.armed)
+                self.assertEqual([e[1] for e in r.events],
+                                 ["waiting to arm: " + why])
+                self.assertIn(why, self.out.getvalue())
+
+    def test_auto_arm_arms_once_it_clears(self):
+        for fault, why in ((0xCA, REASON), (None, NEVER)):
+            with self.subTest(why):
+                r = self.runner(fault)
+                with mock.patch.object(r, "_watch", lambda s: self.feed(r, 0xC8)):
+                    self.assertTrue(r.try_arm(window=5.0)[0])
+                self.assertTrue(r.inh.armed)
+                self.assertEqual([e[1] for e in r.events],
+                                 ["waiting to arm: " + why])
+
+    def test_enter_does_not_arm_and_prints_the_reason(self):
+        for fault, why in ((0xCA, REASON), (None, NEVER)):
+            with self.subTest(why):
+                r = self.runner(fault)
+                with mock.patch("builtins.input", side_effect=["", EOFError]), \
+                        mock.patch.object(vr.time, "sleep"):
+                    r.interactive()
+                self.assertIsNone(r.armed_since)
+                self.assertNotIn("ARMED", [e[1] for e in r.events])
+                self.assertIn("NOT READY: " + why, self.out.getvalue())
+
+    def test_still_disarms_on_ca_while_armed(self):
+        r = self.runner(0xC8)
+        self.assertTrue(r.try_arm(window=0.0)[0])
+        self.feed(r, 0xCA)
+        r.track(vr._now())
+        self.assertFalse(r.inh.armed)
+        self.assertEqual([e[1] for e in r.events],
+                         ["0x617 B7 = 0xCA (fault active) -- disarming"])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -151,16 +151,13 @@ MUTANTS = [
      '        judged.append((poll_arm("A3 recent", a.arm_s), "recent", last))\n',
      '        judged.append((poll_arm("A3 recent", a.arm_s), "recent", last))\n'
      '        rec["arms"][-1]["verdict"] = judge_recent(rec["arms"][-1]["reads"], 1.0, 0)\n'),
-    # condition 5 (2026-11-18): each flood's burst measured on the mapped stamps
-    ("trip6_rearm_check.py", "B10 measures no burst",
-     '        arm["burst_measure"] = m\n', '        pass\n'),
-    ("trip6_rearm_check.py", "B10 measures bursts on receipt time",
-     '    floods = [arm for arm in arms if arm.get("_burst")]\n',
-     '    floods = [arm for arm in arms if arm.get("_burst")]\n    wire = [d[0] for d in wit.error_detail if d[1] != 0]\n'),
-    ("trip6_rearm_check.py", "B10's burst window runs to the next flood",
-     '        m = BM.burst_measure(ms, c, BM.in_window(wire, BM.burst_window(st, cl, k)))\n',
-     '        m = BM.burst_measure(ms, c, BM.in_window(wire, (s, st[k + 1] if k + 1 < len(st) else 1e9)))\n'),
-    ("trip6_rearm_check.py", "B10 prints no burst timing VOID line", '        print(burst_line)\n', '        pass\n'),
+    # each flood, the jammer's pulse train, counted on the mapped stamps (2026-12-28)
+    ("trip6_rearm_check.py", "B10 counts a flood on receipt time",
+     "    events = error_events(wire)\n", "    events = error_events([d[0] for _t, d in det if d[1] != 0])\n"),
+    ("trip6_rearm_check.py", "B10's flood window runs on to the next flood",
+     'arm["_flood"][1] + 1.0\n', 'arm["_flood"][1] + 1000.0\n'),
+    ("trip6_rearm_check.py", "B10 judges an arm after any flood",
+     '        qualified = bool(fl) and fl[-1].get("flood_qualified", False)\n', "        qualified = True\n"),
     # interlock_bench's reboot (2026-11-19)
     ("interlock_bench.py", "the reboot passes in any mode", '    r["ok"] = bool(r["ok"]) and r.get("mode") == 0\n',
      '    r["ok"] = bool(r["ok"])\n'),
@@ -168,7 +165,6 @@ MUTANTS = [
      '    r = {"ok": True, "mode": 0, "why": "assumed"}\n'),
     ("interlock_bench.py", "run_case ignores an unconfirmed reboot", '    if not rec["reboot"].get("ok"):\n',
      "    if False:\n"),
-    ("trip6_rearm_check.py", "B10 records no burst timing VOID", '        rec["burst_timing_void"] = burst_line\n', '        pass\n'),
 ]
 
 
@@ -286,7 +282,7 @@ def ib_setup(IB, work):
     IB.reboot = lambda LF, timeout=60.0: {"ok": True}
     IB.Poller = FakePoller
     IB.play = lambda can, bus, parsed, t0p, sent: None
-    IB.poster = lambda LF, modes, t0p, posts: None
+    IB.poster = lambda *a, **k: None
     IB.J.gi_diag.run_identity = lambda **k: {"stub": True}
     IB.J.schemas = lambda: None
     spy = JudgeSpy()
@@ -391,17 +387,28 @@ def stamp(wire):
     return wire - DEV0
 
 
-def t6_witness(epoch=False):
-    """A B10 witness after a run: messages 90-150 s; floods at 100 s and 130 s; an error frame
-    stamped 114.990 s but received 115.020 s (just after A1's arm at 115 s); a device 0x051
-    stamped 131.990 s, received 132.010 s (just after A3's arm at 132 s)."""
+# B10's flood, the jammer's pulse train (trip6_rearm_check.py's defaults, 2026-12-17): one error frame
+# a pulse, 230 pulses 25 ms apart, so 200 of them span 4.975 s; each flood ends at one of FLOOD_ENDS
+FLOOD_N, FLOOD_GAP_S, FLOOD_ENDS = 230, 0.025, (100.004, 130.004)
+
+
+def flood_times(end, gap=FLOOD_GAP_S):
+    return [end - (FLOOD_N - 1 - k) * gap for k in range(FLOOD_N)]
+
+
+def t6_witness(epoch=False, slow_first=False):
+    """A B10 witness after a run: messages 90-150 s; floods whose last error frames are at 100.004 s
+    and 130.004 s; an error frame stamped 114.990 s but received 115.020 s (just after A1's arm at
+    115 s); a device 0x051 stamped 131.990 s, received 132.010 s (just after A3's arm at 132 s).
+    slow_first: the first flood's stamps are 50 ms apart, so 200 of them span 9.95 s and it does not
+    qualify; its receipts stay 25 ms apart, on which it would."""
     w = Box()
     w.points = pcan_points(n=1200, epoch=epoch, start=90.0, step=0.05)
     det = []
-    for base in (100.0, 130.0):
-        for k in range(5):
-            wire = base + k * 0.001
-            det.append((wire + LAT, 2, "00", stamp(wire)))
+    for end in FLOOD_ENDS:
+        slow = slow_first and end == FLOOD_ENDS[0]
+        for rx, wire in zip(flood_times(end), flood_times(end, 0.05 if slow else FLOOD_GAP_S)):
+            det.append((rx + LAT, 2, "00", stamp(wire)))
     det.append((115.020, 2, "00", stamp(114.990)))
     w.error_detail = det
     w.dev051 = [132.010]
@@ -412,30 +419,31 @@ def t6_witness(epoch=False):
     return w
 
 
-def t6_run(T6, w, a4_receipt_late=0.3, a1_receipt_late=0.02, close_shift=0.0):
+def t6_run(T6, w, a4_receipt_late=0.3, a1_receipt_late=0.02, first_gap=FLOOD_GAP_S):
     """judge_arms on three judged arms (t0 = 0): A1 expired at 115 s after the 100 s flood, whose
     last error frame was received a1_receipt_late after its stamp; A3 recent at 132 s after the
     130 s flood; A4 expired at 145 s, its last error received a4_receipt_late after its stamp.
-    The two flood arms carry their 5 ms bursts (condition 5): started 1 ms before their first
-    error frame, closed at its 5 ms, shifted by close_shift. Returns (fit, a1, a3, a4, f0, f2)."""
+    Each arm ends 9 s after it, before the next flood. The two flood arms carry their windows, the
+    PULSES send to its DONE: 1 ms before the first pulse (first_gap: the first flood's spacing) to
+    1 ms after the last. Returns (fit, a1, a3, a4, f0, f2)."""
     T = T6.TRIP6
     last0 = (100.004 + LAT + a1_receipt_late, 2, "00", stamp(100.004))
     last2 = (130.004 + LAT, 2, "00", stamp(130.004))
     last2_late = (130.004 + LAT + a4_receipt_late, 2, "00", stamp(130.004))
 
     def arm(name, at, pre, reads):
-        return {"arm": name, "armed_at": at, "_ta": at, "_t_end": at + 12.0, "pre_arm_read": pre,
+        return {"arm": name, "armed_at": at, "_ta": at, "_t_end": at + 9.0, "pre_arm_read": pre,
                 "reads": reads}
     a1 = arm("A1 expired", 115.0, {"t": 114.9, "err_n": 0, "err_age_ms": 14896, "err_burst": False},
              [{"t": 116.0, "live": True, "abort": ""}])
-    a3 = arm("A3 recent", 132.0, {"t": 131.9, "err_n": 12, "err_age_ms": 1896, "err_burst": True},
+    a3 = arm("A3 recent", 132.0, {"t": 131.9, "err_n": 200, "err_age_ms": 1896, "err_burst": True},
              [{"t": 132.2, "live": False, "abort": T}])
     a4 = arm("A4 expired", 145.0, {"t": 144.9, "err_n": 0, "err_age_ms": 14896, "err_burst": False},
              [{"t": 146.0, "live": True, "abort": ""}])
-    f0 = arm("A0 flood", 96.0, None, [])
-    f2 = arm("A2 flood", 126.0, None, [])
-    f0["_burst"] = (100.0 - 0.001, 5.0, 100.0 + 0.005 + close_shift)
-    f2["_burst"] = (130.0 - 0.001, 5.0, 130.0 + 0.005 + close_shift)
+    f0 = arm("A0 flood", 85.0, None, [])
+    f2 = arm("A2 flood", 124.1, None, [])
+    for f, end, gap in ((f0, FLOOD_ENDS[0], first_gap), (f2, FLOOD_ENDS[1], FLOOD_GAP_S)):
+        f["_flood"] = (flood_times(end, gap)[0] - 0.001, end + 0.001)
     fit = T6.judge_arms([f0, a1, f2, a3, a4], [(a1, "expired", last0), (a3, "recent", last2),
                                               (a4, "expired", last2_late)], w, 0.0)
     return fit, a1, a3, a4, f0, f2
@@ -855,21 +863,18 @@ def checks(work):
         lambda: (lambda r: (r[3]["verdict"] == "as specified", r[3]["verdict"]))(
             t6_run(T6, t6_witness(), a4_receipt_late=0.03)))
 
-    # condition 5 (2026-11-18): each flood's burst measured on the mapped stamps
-    add("B10 judge_arms: each flood's 5 ms burst measured within the bounds (5 error frames, span 4 ms)",
-        lambda: (all((f.get("burst_measure") or {}).get("breaches") == [] and f["burst_measure"]["n"] == 5
-                     and abs(f["burst_measure"]["span_ms"] - 4.0) < 0.01 for f in B.t6[4:]),
-                 [f.get("burst_measure") for f in B.t6[4:]]))
-    add("B10 judge_arms: a burst closed 10 ms before its first error frame -> the breach recorded on both floods",
-        lambda: (lambda r: (all(any("after the close" in b for b in (f.get("burst_measure") or {}).get("breaches", []))
-                                for f in r[4:]), [f.get("burst_measure") for f in r[4:]]))(
-            t6_run(T6, t6_witness(), close_shift=-0.016)))
-    add("B10 judge_arms: the 115 s error frame is not the 100 s burst's (its window ends at the close + 0.5 s)",
-        lambda: ((B.t6[4].get("burst_measure") or {}).get("n") == 5, B.t6[4].get("burst_measure")))
-    add("scan: B10 main prints the burst timing VOID line and records it",
-        lambda: (lambda b: (any("print(burst_line)" in x for x in b) and any('rec["burst_timing_void"] = burst_line' in x
-                                                                               for x in b), len(b)))(
-            main_body(T6.__file__)))
+    # each flood counted on the mapped stamps (2026-12-28; the canmain bursts until 2026-12-17)
+    def fl(f):
+        return tuple(f.get(k) for k in ("flood_error_events", "flood_qualifying_span_s", "flood_qualified"))
+    add("B10 judge_arms: each flood's 230 events counted, 200 of them in 4.975 s, and not the 114.99 s error frame",
+        lambda: ([fl(f) for f in B.t6[4:]] == [(FLOOD_N, 4.975, True)] * 2, [fl(f) for f in B.t6[4:]]))
+    add("B10 judge_arms: a flood that qualifies on receipt time only (its stamps' 200 span 9.95 s) does not: A1 and "
+        "its history are VOID, A3 after the other flood is judged",
+        lambda: (lambda r: (fl(r[4]) == (FLOOD_N, None, False) and fl(r[5]) == (FLOOD_N, 4.975, True)
+                            and r[1]["verdict"] == r[1]["history_verdict"] == T6.NO_FLOOD
+                            and r[2]["verdict"] == "as specified",
+                            (fl(r[4]), fl(r[5]), r[1]["verdict"], r[2]["verdict"])))(
+            t6_run(T6, t6_witness(slow_first=True), first_gap=0.05)))
 
     def t6_cooked():
         B.t6c = t6_run(T6, t6_witness(epoch=True))
@@ -880,8 +885,8 @@ def checks(work):
                                           and x["history_verdict"] == x["verdict"]
                                           and x["prediction_verdict"] == "as specified" for x in B.t6c[1:4]),
                  [(x["verdict"][:30], x["prediction_verdict"]) for x in B.t6c[1:4]]))
-    add("B10 judge_arms on COOKED stamps: no burst measured", lambda: (
-        all("burst_measure" not in f for f in B.t6c[4:]), [f.get("burst_measure") for f in B.t6c[4:]]))
+    add("B10 judge_arms on COOKED stamps: no flood counted", lambda: (
+        all("flood_qualified" not in f for f in B.t6c[4:]), [fl(f) for f in B.t6c[4:]]))
     # B10 main: nothing judged live; the fit and its VOID line printed
     add("scan: B10 judges arms only in judge_arms, after the run",
         lambda: (lambda o: (o == [], o))(judge_calls_outside(
