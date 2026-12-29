@@ -130,8 +130,8 @@ def t_host_clock():
 def t_truck():
     """The assembled truck needs only the charger's current and its wake
     output, and charges from a connected charger. No signal carries what only another
-    model knows (MODELS.md, "Signals"). The models read each other's frames: the
-    VCM has the BMS's SoC and permission, and the BMS sees its Low Power."""
+    model knows (MODELS.md, "Signals"). The VCM reads the BMS's frames: it has the
+    BMS's SoC and permission. The BMS does not follow the VCM's Low Power."""
     c = I.Clock()
     truck, chg = Truck(c), Charger(c)
     ok = all(m.undriven() == [] for m in truck.models + (chg,)
@@ -162,7 +162,7 @@ def t_truck():
         c.advance(0.01)
         truck.step()
         truck.emit()
-    return ok and truck.bms.chg_done == 1 and len(truck.drain()) > 0
+    return ok and truck.bms.chg_done == 0 and len(truck.drain()) > 0
 
 
 def vcm_ids(**kw):

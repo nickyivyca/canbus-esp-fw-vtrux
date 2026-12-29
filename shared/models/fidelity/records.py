@@ -1,8 +1,8 @@
-"""The truck's figures that the checks FH, CP, HV and WK read: the top of a
-charge, and the end of a session.
+"""The truck's figures that the checks FH, CP, HV, WK and CD read: the top of a
+charge, the end of a session, and when the BMS calls a charge done.
 
-They come from extracts of the truck's logged data (InfluxDB; WK's from the
-log archive) that are in reverse-it, not from pinned captures, so they are apart
+They come from extracts of the truck's logged data (InfluxDB; WK's and CD's from
+the log archive) that are in reverse-it, not from pinned captures, so they are apart
 from reference.py's:
 
   loads/records.json   FH: the settled part of each full-charge hold: the
@@ -15,6 +15,8 @@ from reference.py's:
                        session ending, by the charger's shutdownSource
                        WK: when the wake line fell and came back in those
                        endings, and when the BMS was silent
+                       CD: the pack current around the BMS's charge-done flag,
+                       in every stretch of a charge with little current
 
 <model>/pins.json holds, under "records", the sha256 of the model's
 records.json and of each extract it is made from. An extract that is missing
@@ -50,12 +52,14 @@ SETPOINTS = ARTIFACTS + "interposer-review-2026-09-22/vcu_hold_character.txt"
 TOPS = ARTIFACTS + "partstruck_top_of_charge_p2.txt"
 ENDINGS = ARTIFACTS + "interposer-review-2026-09-22/handle_pull_sequence.txt"
 WAKES = ARTIFACTS + "interposer-firmware/bms_wake_records.json"
-SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES)}
+DONE = ARTIFACTS + "interposer-firmware/chg_done_records.json"
+SOURCES = {"loads": (WINDOWS, SETPOINTS), "bms": (TOPS, ENDINGS, WAKES, DONE)}
 
 SETTLE_S = 20 * 60
+BOOT_MAX_S = 5.0         # CD: a boot follows a silence of 0.8 to 1.0 s
 # switched off by a mutant in test_fidelity.py, which must then fail
 RULES = {"source_pin": True, "settled": True, "precharge": True,
-         "once": True, "charges_only": True}
+         "once": True, "charges_only": True, "boots": True}
 
 
 def path_of(model):
@@ -245,6 +249,39 @@ def wake_endings(endings):
 
 
 # --------------------------------------------------------------------------
+# CD: the charge-done flag against the pack current
+# --------------------------------------------------------------------------
+
+def charge_done(rows):
+    """chg_done_records.json -> the figures of every capture together:
+
+      runs   each stretch of a charge with the flag at 0 and little current: its
+             capture, `rise_s` when the flag rose, in s from its start, or null,
+             and `a`, the mean current of each second, in A, as one text. One that
+             is listed twice counts once (debuglog_M3.log holds its data twice)
+      held   {capture: [s, A]}: how long the flag stayed at 1 with the 5 s mean
+             of the current at 1.25 A or more, and the highest mean
+      falls_s  each 1 -> 0 of the flag with Ready off in its first frame: the BMS's
+             silence right before it, in s. One of BOOT_MAX_S or more is a pause of
+             the log, which does not show the BMS's own, and is left out
+      not_counted_s  the longest time below 1.25 A with the flag at 0 and the
+             contactors not closed for charging"""
+    runs = []
+    for r in rows:
+        for x in r.get("runs", ()):
+            one = {"capture": r["capture"], "rise_s": x["rise_s"],
+                   "a": " ".join("%.2f" % a for a in x["a"])}
+            if one not in runs or not RULES["once"]:
+                runs.append(one)
+    return {"captures": len(rows),
+            "runs": runs,
+            "held": {r["capture"]: r["held"] for r in rows if r.get("held")},
+            "falls_s": sorted(s for r in rows for s, ready in r.get("falls", ())
+                              if not ready and (s < BOOT_MAX_S or not RULES["boots"])),
+            "not_counted_s": max(r.get("not_counted", 0.0) for r in rows)}
+
+
+# --------------------------------------------------------------------------
 
 def make(model, texts):
     """The model's records.json, from its sources' text."""
@@ -256,7 +293,8 @@ def make(model, texts):
     else:
         body = {"CP": {"tops": tops_of_charge(texts[TOPS])},
                 "HV": {"endings_s": session_endings(texts[ENDINGS])},
-                "WK": wake_endings(json.loads(texts[WAKES]))}
+                "WK": wake_endings(json.loads(texts[WAKES])),
+                "CD": charge_done(json.loads(texts[DONE]))}
     return {"what": "the truck's figures for the %s check%s "
                     "(vtrux_models.fidelity.records)"
                     % (" and ".join(sorted(body)), "s" if len(body) > 1 else ""),

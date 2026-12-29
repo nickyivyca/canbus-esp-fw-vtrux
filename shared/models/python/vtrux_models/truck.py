@@ -19,7 +19,7 @@ PACK_TO_BMS = ("soc_pct", "vmax", "vmin", "pack_v", "current_a",
 def connect_truck(pack, loads, bms, vcm):
     """Wire the four by signal. Two inputs stay open, for the harness to drive
     or to connect to a charger: the pack's charger_current_a and the VCM's
-    evse_wake. The BMS and the VCM also read each other's frames (Truck)."""
+    evse_wake. The VCM also reads the BMS's frames (Truck)."""
     connect(pack, "pack_v", loads)
     connect(bms, "chg_max", loads)
     connect(loads, "load_current_a", pack)

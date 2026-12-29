@@ -8,10 +8,11 @@ file is the charge-interposer spec, and the artifacts it names are in reverse-it
 It sends 0x410, 0x420, 0x430 and 0x440 every 100 ms from the moment it is
 made, which is its wake, for as long as its charge wake gives it power.
 
-It reads the VCM's page 00 on pt, and two wires from the VCM: the HVIL line and
-its charge wake. bms.md says what is known of each and what is assumed.
+It reads two wires from the VCM: the HVIL line and its charge wake. bms.md says
+what is known of each and what is assumed. It reads no frame.
 """
 
+import collections
 import logging
 
 from vtrux_models import wire as P
@@ -64,6 +65,18 @@ BOOT_S = 0.80                    # line high -> the first frame (0.36-0.85 s, 7)
 BOOT_READY_S = 0.57              # the first frame -> Ready (0.43-0.64 s, 7)
 RESET_RAMP_FROM_A = 150.75
 RESET_RAMP_A_PER_S = 60.0
+# bcm_chg_done: the BMS sets it by itself when the charge current has stopped,
+# whatever the VCM commands (user, 2026-12-28, by the charge-interposer
+# reviewer): the mean of the pack current over CHG_DONE_MEAN_S below CHG_DONE_A
+# for CHG_DONE_S, with the contactors closed for charging. It stays set when the
+# current comes back, and a loss of power clears it. Fitted on the 8 rises of
+# the corpus (reverse-it, interposer-firmware/chg_done_current.txt): each came
+# after 61.8 s or more below 1.25 A, and the longest time below it without a
+# rise is 52.5 s. The BMS's own limit and time are not known.
+CHG_DONE_A = 1.25
+CHG_DONE_S = 62.0
+CHG_DONE_MEAN_S = 5.0
+CURRENT_SAMPLE_S = 0.1
 
 
 # --- fitted BMS charge-current permission: max cell volts -> amps ------------
@@ -166,6 +179,8 @@ class BMS(Model):
         self.ramp_t0 = None          # B2b: the first frame of the ramp
         self.stuck_chg_max = stuck_chg_max
         self.chg_done = 0
+        self._current = collections.deque()  # (t, A) of the last CHG_DONE_MEAN_S
+        self.low_t = None            # since when their mean is below CHG_DONE_A
         self.mainc_stat = 11
         self.epo = 0
         self.alarm = 0
@@ -182,14 +197,6 @@ class BMS(Model):
         self._slots = Cadence(FRAME_PERIOD_S, MAX_CATCHUP, start=clock.now())
 
     # ---- the interface -----------------------------------------------------
-    def on_frame(self, port, frame):
-        """The VCM's page 00. bcm_chg_done follows its Low Power, as here, or
-        comes minutes after it, as on the truck (bms.md, "Known gaps")."""
-        if (self.on and frame.arb_id == P.CMD_ID and len(frame.data) >= 3
-                and P.page_key(frame.data) == P.PAGE_MASTER
-                and P.dec_master(frame.data)[1] == P.MODE_LOW_POWER):
-            self.chg_done = 1
-
     def _on_step(self, t, dt):
         self.update(t)
 
@@ -206,6 +213,36 @@ class BMS(Model):
     @property
     def contactors_closed(self):
         return self.mainc_stat in MAINC_CLOSED
+
+    @property
+    def closed_for_charge(self):
+        """The contactors are closed, and its charge wake is high."""
+        return self.contactors_closed and bool(self.inputs.bms_wake)
+
+    def _charge_done(self, t):
+        """Set chg_done when the charge current has stopped (CHG_DONE_A)."""
+        if self.chg_done:
+            return
+        if not self.closed_for_charge:
+            self._current.clear()
+            self.low_t = None
+            return
+        seen = self._current
+        # 1 us: the times are sums of steps
+        if seen and t - seen[-1][0] < CURRENT_SAMPLE_S - 1e-6:
+            return
+        seen.append((t, self.inputs.current_a))
+        while t - seen[0][0] > CHG_DONE_MEAN_S - 1e-6:
+            seen.popleft()
+        if sum(a for _t, a in seen) / len(seen) >= CHG_DONE_A:
+            self.low_t = None
+            return
+        if self.low_t is None:
+            self.low_t = t
+        if t - self.low_t >= CHG_DONE_S - 1e-6:
+            self.chg_done = 1
+            log.info("BMS: charge done, the pack current below %.2f A for %.0f s "
+                     "(t=%.2fs)", CHG_DONE_A, CHG_DONE_S, t)
 
     def _power(self, t):
         """The wake line gives it power: HOLD_UP_S after the line falls it is
@@ -226,7 +263,8 @@ class BMS(Model):
         self.booted, self.wake_t, self.ramp_t0 = True, None, None
         self.chg_done = self.epo = self.alarm = self.overvolt = 0
         self.hvil = 0
-        self.epo_due = self.mainc_due = None
+        self.epo_due = self.mainc_due = self.low_t = None
+        self._current.clear()
         self._slots.next_t = t
         log.info("BMS: boots at t=%.2fs (Ready, chg_done and EPO off, chg_max "
                  "fill)", t)
@@ -273,6 +311,7 @@ class BMS(Model):
             elif self.fault_kind == "hvil":
                 self.hvil_fault = True
             log.warning("BMS: INJECTED FAULT %s at t=%.0fs", self.fault_kind, t)
+        self._charge_done(t)
 
     @property
     def chg_max(self):

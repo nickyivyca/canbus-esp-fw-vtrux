@@ -38,13 +38,17 @@ closes a session out.
   again, from a boot: the first SoC too low, the fill values, EPO and
   charge-done cleared, the contactors open. Ready comes 0.57 s after the first
   frame, and `bcm_chg_max` then ramps up from 150.75 A. See "The wires".
-- **Charge-done** comes with the VCM's Low Power on page 00. On the truck it
-  comes minutes later: see "Known gaps".
+- **Charge-done** (`bcm_chg_done`). The BMS sets it by itself when the charge
+  current has stopped: the pack current, as a mean over 5 s, is below 1.25 A for
+  62 s, with the contactors closed for charging (user, 2026-12-28). It does not
+  follow the VCM's Low Power. It stays set when the current comes back. A loss of
+  power clears it. The truck's BMS has its own limit and time. They are not known:
+  the figures are what fits the captures.
 - Injected faults, for a harness.
 
 ## Ports and signals
 
-**Port** `pt`: sends the four frames. It reads page 00 of `0x18EFC000`.
+**Port** `pt`: sends the four frames. It reads none.
 
 | Input | Unit | Meaning |
 |---|---|---|
@@ -153,7 +157,7 @@ difference.
 
 | Gap | Direction of the error |
 |---|---|
-| **Charge-done comes too early.** The model sets it with the VCM's Low Power. On the truck it came 196 to 937 s after Low Power in 7 holds, when the pack current had sunk to about 0 to 1 A. Once (`debuglog_M3`) it came in CHARGER mode, at 48.5 % SoC and -0.7 A (`interposer-firmware/bms_chg_done_trigger.txt`). | A product that reads it sees the hold minutes too soon. |
+| **Charge-done can come before the truck's.** The model sets it after 62 s below 1.25 A. The truck took 61.6 to 278.3 s. The long times are slow tapers to a full pack. | Up to 216 s too early at the end of a full charge. A stop of the current gives the truck's time to 2 s. |
 | At EPO the truck also sets the alarm TYPE3, and `bcm_chgc_stat` and `bcm_cpwr_cmd` go to 0. The model leaves them. | A product that reads only those sees no end of the session. |
 | `0x400`, the VCM's command to the BMS, is neither sent nor read. On the truck the BMS shuts down 0.17 s after it stops (`battery-fault-codes.md`). | A lost VCM is not shown. |
 | The hold-up is always 0.4 s. After a stop with the plug in, the truck's last frame came 0.10 to 0.20 s after the line fell, and after a pull's last fall 0.15 to 0.91 s. | The last frame is up to 0.3 s late, or 0.5 s early. |
@@ -176,14 +180,15 @@ difference.
 | B2a | `partstruck`, `evap80`, `chargeagain3`, `chargingafterturning`: 4 wakes | `pins.json`, `reference.json` |
 | B2b, Ready and the ramp | `partstruck`, `charge_M0_T59`: 2 resets. `evap80`: a flow drop where the BMS stopped sending after 0.5 s | `pins.json`, `reference.json` |
 | The permission | `charge_M0`, `full-charge-then-fail`, `vtrux_20260503_192242`, `vtrux_partstruck_charge`: the four charges that reach 100 % SoC | `partstruck_top_of_charge_p2.txt`; residuals by `interposer-firmware/bms_soc_chgmax_fit.py` |
+| Charge-done | the 36 sessions of the corpus with a charge: 8 rises of the flag | `interposer-firmware/chg_done_current.txt` |
 | B2b, the silence and the boot | the 13 handle pulls of the corpus | `interposer-firmware/bms_wake_records.json`; `bms_boot_frames.txt` |
 | The charge wake after the charger stops | the 26 endings with the plug left in | `interposer-firmware/bms_wake_chain.txt` |
 | HVIL by source, EPO, the contactors | the 40 endings of a charge in the corpus: 13 with source 11, 24 with 3, 2 with 4 and 1 with 14 | `interposer-review-2026-09-22/handle_pull_sequence.txt`; spec 6 |
 
 **Pins:** `pins.json` pins the B2a and B2b captures and `reference.json` by
 sha256. The permission, and the delays of HVIL, EPO and the contactors, were
-fitted on InfluxDB rows, and the wake line on the log archive.
-`pins.json` also pins the three extracts in reverse-it that hold them, and
+fitted on InfluxDB rows, and the wake line and charge-done on the log archive.
+`pins.json` also pins the four extracts in reverse-it that hold them, and
 `records.json`, the figures as the checks below read them.
 
 `fits.json` names the captures behind the permission, the endings and the charge
@@ -225,5 +230,10 @@ Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
   range. Its bands are that range with 0.1 s on each side. The check prints them as
   provisional. It judges the times and the frames. It does not show which wires
   carry them, nor that the silence is a loss of power.
-- **Not checked against real data by a committed check:** when charge-done is set,
-  and the injected faults other than `epo`.
+- CD gives the BMS the truck's own current, a second at a time, in each stretch of a
+  charge with the flag off and a mean below 3 A. The band for how early it may rise is
+  the approved rule's own, from the 8 rises it was fitted on. The check prints it as
+  provisional. For the fitted captures it is not an independent check. For the 13
+  pinned captures that the rule was not fitted on it is.
+- **Not checked against real data by a committed check:** the injected faults other
+  than `epo`.

@@ -506,14 +506,24 @@ WAKE_ENDINGS = [
     _wake_end(14, [])]                              # its log ends before it falls
 
 
+DONE_ROWS = [
+    {"capture": "a", "hours": 1.5, "first": 0, "falls": [[1.01, 0], [252.0, 0], [2.0, 1]],
+     "held": [30, 15.2], "not_counted": 40.0,
+     "runs": [{"rise_s": 71.8, "a": [2.5, 1.004]}, {"rise_s": None, "a": [0.0]},
+              {"rise_s": 71.8, "a": [2.5, 1.004]}]},
+    {"capture": "b", "hours": 0.25, "first": 1, "falls": [], "held": None,
+     "not_counted": 90.5, "runs": []}]
+
+
 def test_records():
     """records.py: a hold's figures come only from its settled part, from
     20 minutes after its Low Power; a hold with none is named; a top's rows
     leave out the one from before the contactors closed; an ending that is
-    listed twice counts once, and the end of an export does not count; a
+    listed twice counts once, and the end of an export does not count; a stretch
+    of CD that is there twice counts once, and a pause of the log is no boot; a
     source that is missing or not its pin is refused; each committed records.json passes its
     pin and an edited copy does not. Can-fail: settled, precharge,
-    once, charges_only, source_pin."""
+    once, charges_only, boots, source_pin."""
     def win(t, ibat, **kw):
         return dict({"t": t, "ibat": ibat, "chgmax": 0, "idc": 2.3, "soc": 100.0,
                      "p12": 60.0, "vdc": 420.0}, **kw)
@@ -538,6 +548,11 @@ def test_records():
                  "pilot_gone": [False], "slow_s": [2.4], "quick_s": [0.4]},
         "plug_in": {"fall": [4.4], "last": [4.6]},
         "late_pull": {"fall_after_out": [1.07]}, "bounce": [0.25]}, wk
+    assert RC.charge_done(DONE_ROWS) == {
+        "captures": 2, "held": {"a": [30, 15.2]},
+        "falls_s": [1.01], "not_counted_s": 90.5,
+        "runs": [{"capture": "a", "rise_s": 71.8, "a": "2.50 1.00"},
+                 {"capture": "a", "rise_s": None, "a": "0.00"}]}
     with captures.scratch_run("models-fidelity-test") as d:
         p = os.path.join(d, *RC.TOPS.split("/"))
         for made in (False, True):
@@ -546,7 +561,8 @@ def test_records():
                 with open(p, "w", encoding="utf-8") as f:
                     f.write(TOPS_TEXT)
                 texts = {RC.TOPS: TOPS_TEXT, RC.ENDINGS: ENDINGS_TEXT,
-                         RC.WAKES: json.dumps(WAKE_ENDINGS)}
+                         RC.WAKES: json.dumps(WAKE_ENDINGS),
+                         RC.DONE: json.dumps(DONE_ROWS)}
                 pins = {}
                 for rel, text in texts.items():
                     q = os.path.join(d, *rel.split("/"))
@@ -693,6 +709,11 @@ def syn_ref():
                    "plug_in": {"fall": [3.7, 4.7], "last": [3.8, 4.9]},
                    "late_pull": {"fall_after_out": [1.08, 1.08]},
                    "bounce": [0.25]},
+            "CD": {"captures": 2, "held": {"a": [900, 15.0]},
+                   "falls_s": [1.0], "not_counted_s": 100.0,
+                   "runs": [{"capture": "a", "rise_s": 71.8, "a": "1.00"},
+                            {"capture": "a", "rise_s": 288.3, "a": "1.00"},
+                            {"capture": "b", "rise_s": None, "a": "1.00"}]},
             "PG": {"burst_frames": [55, 62, 64], "then": [["03.00=1", 1]],
                    "first_cyclic": ["01"], "gap_s": [0.09, 0.11],
                    "stops": {k: _pg_ref(k) for k in CK.PG_STOPS}}},
@@ -754,6 +775,10 @@ GOOD = {
                       "standby_s": 0.25 if k.endswith("LOW_POWER") else 0.65,
                       "silent_s": 3.0} for k in CK.PG_STOPS}},
 }
+
+
+GOOD["CD"] = {"runs": [72.0, 72.0, None], "stays": True, "boot": [1, 0],
+              "open": False, "low_power": False, "bus": True}
 
 
 def _pg_last(**change):
@@ -866,6 +891,13 @@ BAD = {
            ("pg_resend", _pg("pull in CHARGER", resend=1)),
            ("pg_standby", _pg("pull in LOW_POWER", standby_s=0.65)),
            ("pg_standby", _pg("stop in CHARGER", standby_s=None))],
+    "CD": [("cd_rises", {"runs": [72.0, None, None]}),
+           ("cd_lead", {"runs": [73.0, 72.0, None]}),
+           ("cd_lead", {"runs": [72.0, 70.0, None]}),
+           ("cd_none", {"runs": [72.0, 72.0, 62.0]}),
+           ("cd_stays", {"stays": False}), ("cd_boot", {"boot": [1, 1]}),
+           ("cd_boot", {"boot": [0, 0]}), ("cd_open", {"open": True}),
+           ("cd_low_power", {"low_power": True}), ("cd_bus", {"bus": False})],
 }
 
 
@@ -961,6 +993,13 @@ def test_judge_pg():
     stops = dict(GOOD["PG"]["stops"])
     del stops["pull in LOW_POWER"]
     assert CK.judge_pg([dict(GOOD["PG"], stops=stops)], syn_ref()).void
+
+
+def test_judge_cd():
+    """fid-charge-done's bands; a stretch that was not replayed is VOID.
+    Can-fail: cd_*."""
+    _judge("CD")
+    assert CK.judge_cd([dict(GOOD["CD"], runs=[72.0, 72.0])], syn_ref()).void
 
 
 def test_holds_for_a_harness():
@@ -1134,6 +1173,23 @@ def test_model_b1():
     assert abs(r["hold_s"] - 63.4) < 0.06 and r["then"] == "CHARGER", r
     rows = measure(charge_run(charge_control(), 80.0), SF.startup_transients)
     assert rows and rows[0]["lp_t"] is None, rows
+
+
+def test_model_charge_done():
+    """bcm_chg_done in closed loop: not in a charge, nor with B1's Low Power; 62 s
+    after the wake where a start above the ceiling leaves the pack at 0 A; and off
+    again after a handle pull's loss of power. Can-fail: CHG_DONE_S."""
+    lp = LP.Loop(soc=50.0, models=LP.MODELS)
+    lp.run(30.0)
+    assert lp.charge_control.mode == P.MODE_LOW_POWER and lp.bms.chg_done == 0
+    lp = LP.Loop(soc=83.0, evap=True, models=LP.MODELS)
+    lp.at(70.0, lambda x: x.charger.unplug(x.t))
+    lp.run(80.0)
+    done = [(t, P.decode(P.EPRI, 0x410, d)["bcm_chg_done"])
+            for t, i, d in lp.frames if i == 0x410]
+    edges = [(t, b) for (_u, a), (t, b) in zip(done, done[1:]) if a != b]
+    assert [b for _t, b in edges] == [1, 0], edges
+    assert abs(edges[0][0] - 62.0) <= 0.2 and 70.0 < edges[1][0] < 73.0, edges
 
 
 def test_model_b3():
@@ -1651,10 +1707,12 @@ TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_diff,
          test_summary, test_records, test_established, test_judge_b1, test_judge_b2a,
          test_judge_b2b, test_judge_b3, test_judge_ac, test_judge_fh, test_judge_cp,
-         test_judge_hv, test_judge_wk, test_judge_pg, test_holds_for_a_harness, test_no_b4_check, test_report_exit,
+         test_judge_hv, test_judge_wk, test_judge_pg, test_judge_cd,
+         test_holds_for_a_harness, test_no_b4_check, test_report_exit,
          test_loop, test_model_pages, test_model_b1, test_model_b2a, test_model_b2a_extended,
          test_model_b2b, test_model_hvil, test_model_battery_led,
-         test_model_evse_wake, test_model_bms_wake, test_model_b3, test_model_ac,
+         test_model_evse_wake, test_model_bms_wake,
+         test_model_charge_done, test_model_b3, test_model_ac,
          test_model_load_steps,
          test_mutations_runner]
 
@@ -1718,6 +1776,7 @@ MUTANTS = [
     (_rc("precharge"), test_records),
     (_rc("once"), test_records),
     (_rc("charges_only"), test_records),
+    (_rc("boots"), test_records),
     (_sf("est_fresh"), test_established),
     (_sf("est_mainc"), test_established),
     (_sf("est_pilot"), test_established),
@@ -1732,7 +1791,7 @@ MUTANTS = [
     (_ck(r), {"b1": test_judge_b1, "b2a": test_judge_b2a, "b2b": test_judge_b2b,
               "b3": test_judge_b3, "ac": test_judge_ac,
               "fh": test_judge_fh, "cp": test_judge_cp, "hv": test_judge_hv,
-              "wk": test_judge_wk, "pg": test_judge_pg,
+              "wk": test_judge_wk, "pg": test_judge_pg, "cd": test_judge_cd,
               "premise": test_judge_b1}[r.split("_")[0]])
     for r in sorted(_CK_RULES)
 ] + [
@@ -1748,6 +1807,7 @@ MUTANTS = [
     (_const("bms.bms", "STALE_WAKE_DEFAULT", False), test_model_b2a),
     (_const("fidelity.loop", "SIM_DEFAULTS", ()), test_model_b2a),
     (_const("bms.bms", "HOLD_UP_S", 0.2), test_model_b2b),
+    (_const("bms.bms", "CHG_DONE_S", 50.0), test_model_charge_done),
     (_const("fidelity.loop", "SIM_DEFAULTS", ("B2a",)), test_model_b2b),
     (_const("bms.bms", "BOOT_S", 2.25), test_model_b2b),
     (_const("bms.bms", "EPO_AFTER_HVIL_S", 0.5), test_model_hvil),

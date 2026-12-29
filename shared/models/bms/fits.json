@@ -41,6 +41,49 @@
     "projects/vtrux/notes/artifacts/interposer-review-2026-09-22/handle_pull_sequence.txt": "71364177242c692df189693694b9b7404eb55a53102834a29d3067beddc55957"
    }
   },
+  "charge-done": {
+   "captures": [
+    "another_M0",
+    "charge_M0",
+    "chargingafterturningaroundandnotusingextension",
+    "debuglog_M3",
+    "debuglog_M6",
+    "full-charge-then-fail",
+    "rainychargedebug",
+    "rainychargedebug3",
+    "rainychargedebug4",
+    "truklog_M0",
+    "vtrux_20260503_192242",
+    "vtrux_20260714_161319",
+    "vtrux_20260925_155857",
+    "vtrux_980charge",
+    "vtrux_charge_M1",
+    "vtrux_newcharger",
+    "vtrux_newcharger_part2",
+    "vtrux_partstruck_charge",
+    "vtrux_partstruck_chargeagain3",
+    "vtruxchargeafterafterucscexport",
+    "vtruxchargeafterafterucscexport2",
+    "vtruxchargeafterexportchargetest-80pctcv",
+    "vtruxchargeafteroverheattest-16asetpoint",
+    "vtruxchargeafteroverheattest-32asetpoint",
+    "vtruxchargeafterscottsvalley",
+    "vtruxchargeafterscottsvalley2-16asetpoint",
+    "vtruxchargeafterucsc",
+    "vtruxchargeafterucsc2",
+    "vtruxchargeafterucsc3",
+    "vtruxchargeafterucsc4",
+    "vtruxchargeblueevse",
+    "vtruxchargemegearevse",
+    "vtruxchargemegearevse2",
+    "vtruxexporttest",
+    "vtruxextensioncabletest",
+    "vtruxunpluggingchargehandleendofcharge"
+   ],
+   "extracts": {
+    "projects/vtrux/notes/artifacts/interposer-firmware/chg_done_current.txt": "651c5916af8b09416c9792991910aa9c4f6c1da7c4e94a889676499c3e14e88c"
+   }
+  },
   "the charge wake after the charger stops": {
    "captures": [
     "chargingafterturningaroundandnotusingextension",

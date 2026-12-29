@@ -5,7 +5,7 @@ main 2571fc55, 2026-12-28). B1 to AC and PG run scenarios of the models in
 closed loop (loop.py), measure the frames with the same measures.py function
 the extractor ran on the real captures, and judge the figures against bands
 from the pinned references (each model's reference.json, checked against its
-pin first). FH and CP run the charger, the loads and the BMS alone, and judge
+pin first). FH, CP and CD run the charger, the loads and the BMS alone, and judge
 them against the truck's figures in the pinned records.json files (records.py).
 HV feeds the modelled truck a charger's status pages by hand, and judges it
 against the same files.
@@ -20,6 +20,7 @@ against the same files.
     python3.13 -B check.py HV      # fid-hvil-timing
     python3.13 -B check.py WK      # fid-wake-line
     python3.13 -B check.py PG      # fid-vcm-pages
+    python3.13 -B check.py CD      # fid-charge-done
 
     python3.13 -B check.py B1 --models none   # no model
 
@@ -155,6 +156,12 @@ WK_ENDS = ("slow pull", "quick pull", "stop, plug in",
 PG_STOPS = ("pull in CHARGER", "stop in CHARGER", "pull in LOW_POWER")
 PG_STOP_S = 20.0          # PG: the fault, in a session without B1's transient
 PG_AFTER_S = 5.0          # PG: how long a session goes on after its event
+# CD: the truck's rises come after 61.8 to 278.3 s below 1.25 A (chg_done_current
+# .txt), and the approved rule sets the flag after 62 s, so it leads the truck by
+# up to 216.3 s. The records' means are 1 s long
+CD_LEAD_S = (-1.0, 217.3)
+CD_AFTER_S = 30.0         # CD: how long a replay goes on after the truck's rise
+CD_CASE_S = 120.0         # CD: how long each case by hand lasts, twice the rule's
 CP_LEADERS_V = (3.364, 3.584)  # CP: the highest cell, low and high (charge_M0's
                           # at 3.0 A; the parts truck's at its Low Power)
 
@@ -174,6 +181,8 @@ RULES = {k: True for k in (
     "wk_lost", "wk_plug_in", "wk_late_pull",
     "pg_burst", "pg_then", "pg_restart", "pg_pages", "pg_counts", "pg_resend",
     "pg_standby",
+    "cd_rises", "cd_lead", "cd_none", "cd_stays", "cd_boot", "cd_open",
+    "cd_low_power", "cd_bus",
 )}
 RULED = ("b1_", "fh_")    # bands the spec states; the others are provisional
 
@@ -623,6 +632,47 @@ def judge_pg(rows, ref):
     return v
 
 
+def judge_cd(rows, ref):
+    v = Verdicts()
+    s = ref["summary"]["CD"]
+    row = rows[0] if rows else None
+    rose = [(r["capture"], r["rise_s"]) for r in s["runs"] if r["rise_s"] is not None]
+    if not v.premise(row is not None and rose and len(row["runs"]) == len(s["runs"]),
+                     "a stretch of the captures was not replayed"):
+        return v
+    got = list(zip(s["runs"], row["runs"]))
+    lost = [r["capture"] for r, t in got if r["rise_s"] is not None and t is None]
+    v.need("cd_rises", not lost, "the flag rises in %d of the %d stretches where "
+           "the truck's did%s" % (len(rose) - len(lost), len(rose),
+                                  "; not in " + ", ".join(lost) if lost else ""))
+    lead = [round(r["rise_s"] - t, 1) for r, t in got if None not in (r["rise_s"], t)]
+    lo, hi = CD_LEAD_S
+    v.need("cd_lead", all(lo <= x <= hi for x in lead),
+           "it rises before the truck's by %s s, band %s..%s (the approved rule's "
+           "own; provisional)" % (", ".join("%s" % x for x in sorted(lead)), lo, hi))
+    wrong = ["%s at %.0f s" % (r["capture"], t) for r, t in got
+             if r["rise_s"] is None and t is not None]
+    v.need("cd_none", not wrong, "it rises in %d of the %d stretches where the "
+           "truck's did not%s" % (len(wrong), len(got) - len(rose),
+                                  ": " + ", ".join(wrong) if wrong else ""))
+    v.need("cd_stays", row["stays"], "it stays when the current is back: %s (the "
+           "truck: %s)" % (row["stays"], "; ".join(
+               "%s for %d s, up to %.1f A" % (n, x[0], x[1])
+               for n, x in sorted(s["held"].items())) or "no such time"))
+    v.need("cd_boot", row["boot"] == [1, 0], "before and after a loss of power it "
+           "reads %s (the truck: %d falls, after a silence of %s s)"
+           % (row["boot"], len(s["falls_s"]),
+              "%s..%s" % _rng(s["falls_s"])))
+    v.need("cd_open", not row["open"], "it rises at 0 A with the contactors open: "
+           "%s (the truck: not in %.0f s)" % (row["open"], s["not_counted_s"]))
+    v.need("cd_low_power", not row["low_power"], "it rises at 10 A in the VCM's Low "
+           "Power: %s" % row["low_power"])
+    v.need("cd_bus", row["bus"], "0x410 carries it, in every frame: %s" % row["bus"])
+    v.rec.append("the captures: %d, with %d stretches below 3 A"
+                 % (s["captures"], len(s["runs"])))
+    return v
+
+
 # --------------------------------------------------------------------------
 # scenarios
 # --------------------------------------------------------------------------
@@ -886,6 +936,83 @@ def scenario_pg(models):
                    "hold of a start at %.0f %%" % (EVENT_S, PG_STOP_S, AC_SOC))
 
 
+def _bms(amps):
+    """The BMS alone, awake in a charge at `amps`, past its first frames."""
+    from vtrux_models import Clock
+    from vtrux_models.bms import BMS
+    from vtrux_models.fidelity import loop as _quiet  # noqa: F401  its log level
+    bms = BMS(Clock())
+    for name, x in (("soc_pct", 90.0), ("vmax", 3.4), ("vmin", 3.35),
+                    ("pack_v", 395.0), ("current_a", amps),
+                    ("balancing_cnt", 0), ("temp_c", 22.0), ("hvil_line", 1),
+                    ("bms_wake", 1)):
+        bms.set_input(name, x)
+    return bms
+
+
+def _run(bms, s, frames=None):
+    """The BMS on for s seconds; its frames go to `frames`."""
+    for _ in range(round(s / 0.1)):
+        bms.clock.advance(0.1)
+        bms.step()
+        if frames is not None:
+            bms.emit()
+            frames += bms.ports["pt"].drain()
+
+
+def _replay(run):
+    """The truck's current of one stretch, a second at a time, to a new BMS -> the
+    time from the stretch's start at which its flag rose, or None. After the
+    truck's rise the last current stays for CD_AFTER_S."""
+    amps = [float(x) for x in run["a"].split()]
+    if run["rise_s"] is not None:
+        amps += amps[-1:] * round(CD_AFTER_S)
+    bms = _bms(amps[0])
+    for a in amps:
+        bms.set_input("current_a", a)
+        for _ in range(10):
+            bms.clock.advance(0.1)
+            bms.step()
+            if bms.chg_done:
+                return round(bms.clock.now(), 1)
+    return None
+
+
+def scenario_cd(runs):
+    """Every stretch of the captures, and five cases by hand -> (rows, what)."""
+    from vtrux_models import Frame
+    from vtrux_models import wire as P
+    row = {"runs": [_replay(r) for r in runs]}
+    # the charge current stops, comes back, and then the BMS loses its power
+    bms, frames = _bms(0.0), []
+    _run(bms, CD_CASE_S, frames)
+    set_ = bms.chg_done
+    bms.set_input("current_a", 15.0)
+    _run(bms, CD_CASE_S, frames)
+    row["stays"] = bool(set_ and bms.chg_done)
+    said = [P.decode(P.EPRI, 0x410, f.data)["bcm_chg_done"]
+            for f in frames if f.arb_id == 0x410]
+    # 0 at first, then 1 and nothing else
+    row["bus"] = sorted(said) == said and set(said) == {0, 1}
+    before = bms.chg_done
+    for level, s in ((0, 2.0), (1, 3.0)):
+        bms.set_input("bms_wake", level)
+        _run(bms, s)
+    row["boot"] = [before, bms.chg_done]
+    bms = _bms(0.0)
+    bms.set_input("hvil_line", 0)
+    _run(bms, CD_CASE_S)
+    row["open"] = bool(bms.chg_done)
+    bms = _bms(10.0)
+    for _ in range(20):
+        bms.ports["pt"].deliver(Frame(0.0, P.CMD_ID, P.enc_master(
+            1, P.MODE_LOW_POWER), True))
+    _run(bms, CD_CASE_S)
+    row["low_power"] = bool(bms.chg_done)
+    return [row], ("the BMS alone, with the truck's current in %d stretches of a "
+                   "charge, and by hand" % len(runs))
+
+
 def full_charge_holds(charger=None, loads=None):
     """FH for a harness, before it judges a product against these models
     (charge-interposer spec 9, P3a) -> (ok, why). `charger` and `loads`
@@ -905,14 +1032,15 @@ def scenario(beh, models=None):
     """Run behaviour beh's scenario with the given spec 12 "9.1" models on
     (default: all of them, the whole modelled truck) -> (measured rows,
     what the run did)."""
-    if beh in ("FH", "CP", "HV"):
+    if beh in ("FH", "CP", "HV", "CD"):
         from vtrux_models.fidelity import records
         ref, probs = records.load()
         if probs:
             raise RuntimeError("; ".join(probs))
         return {"FH": lambda: scenario_fh(ref["FH"]["holds"]),
                 "CP": lambda: scenario_cp(ref["CP"]["tops"]),
-                "HV": lambda: scenario_hv(ref["HV"]["endings_s"])}[beh]()
+                "HV": lambda: scenario_hv(ref["HV"]["endings_s"]),
+                "CD": lambda: scenario_cd(ref["CD"]["runs"])}[beh]()
     if beh == "WK":
         return scenario_wk()
     from vtrux_models.fidelity import loop as L
@@ -967,14 +1095,15 @@ def scenario(beh, models=None):
 
 JUDGES = {"B1": judge_b1, "B2a": judge_b2a, "B2b": judge_b2b,
           "B3": judge_b3, "AC": judge_ac, "FH": judge_fh, "CP": judge_cp,
-          "HV": judge_hv, "WK": judge_wk, "PG": judge_pg}
+          "HV": judge_hv, "WK": judge_wk, "PG": judge_pg, "CD": judge_cd}
 NAMES = {"B1": "fid-startup-transient", "B2a": "fid-stale-soc",
          "B2b": "fid-bms-reset", "B3": "fid-hold-dither",
          "AC": "fid-above-ceiling-start", "FH": "fid-full-charge-holds",
          "CP": "fid-charge-permission", "HV": "fid-hvil-timing",
-         "WK": "fid-wake-line", "PG": "fid-vcm-pages"}
+         "WK": "fid-wake-line", "PG": "fid-vcm-pages",
+         "CD": "fid-charge-done"}
 SPEC = {"FH": "spec 9 P3a", "CP": "P3, 2026-10-10", "HV": "spec 6", "WK": "spec 6, 7",
-        "PG": "spec 7"}    # the rest: spec 12 9.1
+        "PG": "spec 7", "CD": "spec 7"}    # the rest: spec 12 9.1
 KIND = {"B1": "spec 3 bands", "FH": "spec 9 bands"}
 
 
@@ -1030,7 +1159,7 @@ def main(argv):
     if probs:
         print("REFUSED -- %s" % "; ".join(probs))
         return 2
-    if models is not None and beh in ("FH", "CP", "HV", "WK"):
+    if models is not None and beh in ("FH", "CP", "HV", "WK", "CD"):
         print("usage: %s has no --models" % beh)
         return 2
     rows, what = scenario(beh, models)
