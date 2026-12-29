@@ -101,6 +101,9 @@ gen-inhibit's spec is
   1c): the restart guard stops and puts into standby every port the board
   has, before any project code may have run in this boot, so it reads the
   count and each port's kind from the board there (`shared/can_port` C7).
+- **The core constants and the supply voltage input** (user, 2026-12-29,
+  Q165): B12, and `shared/wican` W22. Stock WiCAN picks the ADC channel and
+  the ratio by model number (`sleep_mode.c`).
 - **Status:** validated.
 
 ### B6. Pins in `include/board_pins.h`
@@ -186,6 +189,25 @@ gen-inhibit's spec is
   resume.
 - **Status:** validated.
 
+### B12. The core layout
+- **Basis:** user, 2026-12-29, in the gen-inhibit reviewer's session. Q156:
+  the server and OTA may run on the second core if the same layout suits the
+  X2 and the WiCAN OBD's image stays cleanly separate. Q161: in shared code
+  where possible, so that the X2 can pick up the same architecture. Q165: the
+  text.
+- **The X2 has this layout already,** but for the timer task (read by the
+  charge-interposer reviewer, 2026-12-29): its bridge task is on core 1
+  (`app_task.cpp`), and its `sdkconfig` has Wi-Fi and lwIP on core 0. It
+  takes the timer task's option with its stage (b), because it changes the
+  code hash. `shared/web_ota` N9 was written for this layout.
+- **Not measured:** no X2 or Pro image has run Wi-Fi beside the CAN task yet.
+- **No one-core product image for the X2:** its bridge task never waits, so
+  on one core the idle task would not run, and the 2 s task watchdog would
+  restart the board (read, not run).
+- **Images with no network** are exempt, or every test image would have to
+  name the options at its next pin.
+- **Status:** validated.
+
 ## 2. `wican_v3`
 
 - **Basis:**
@@ -206,7 +228,9 @@ gen-inhibit's spec is
     code, which sets GPIO6 high at boot and low on the bus (`main.c`,
     `can.c`); the receiver off in standby: gen-inhibit spec section 3;
   - the required settings: B3 (user, 2026-10-26). gen-inhibit's spec sets
-    them in 9.1, 9.4 and 12.3 item 3.
+    them in 9.1, 9.4 and 12.3 item 3;
+  - the supply voltage input: `shared/wican/sleep_mode.c`, `ADC_CHANNEL_4`
+    and `(avg_voltage*116)/(16*1000.0f)` for `WICAN_V300` (read 2026-12-29).
 - **Status:** validated.
 
 ## 3. `x2`
@@ -325,5 +349,17 @@ gen-inhibit's spec is
 - **On USB only with the 12 V** (tester, 2026-12-10): with a normal cable,
   the CH342F (`1a86:55d2`) came on USB when the Pro's 12 V was on and left
   when it went off; with the 12 V off, no USB event at all.
-- **Open:** the pins, confirmed on the board by the tester.
-- **Status:** validated, except the pins on the board.
+- **The values for the stock WiCAN code** (user, 2026-12-29, Q165):
+  - the supply voltage input, the colour LED's driver and `POWER_DOWN`: the
+    same schematic sheet (gen-inhibit reviewer's read, 2026-12-29): net
+    `VBAT_ADC/IO4` through R76 (620 k), R79 (62 k) and a follower; U52
+    (AW2023) on `I2C_SDA` (IO5) and `I2C_SCL` (IO6); `POWER_DOWN` on IO9;
+  - the mount point: `hw_config.h`'s Pro `FS_MOUNT_POINT`, `/fatfs`, and the
+    `storage` partition's type in the table read off the board;
+  - the hotspot address: the WiCAN OBD's, so that the bench tools and the
+    Android app need no change. Upstream uses another address on the Pro
+    (`wifi_network.c`).
+- **Open:** the pins, confirmed on the board by the tester; the supply
+  voltage ratio, measured on the board; what `POWER_DOWN` does.
+- **Status:** validated, except the pins and the supply voltage ratio on the
+  board.
