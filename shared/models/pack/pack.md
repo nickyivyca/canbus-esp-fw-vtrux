@@ -84,13 +84,22 @@ check below reads them.
 
 ## Checks against real data
 
-**No check of its behaviour is committed.** The fits above are the only comparison
-with the truck. One check covers the data of the fits, not the model. Its run
-files are in reverse-it (see `../fidelity/README.md`, "Results").
+Commit `8e99668c`, 2026-12-28. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results").
 
 | Check | Result | Run file |
 |---|---|---|
-| `fid-fit-captures` | **PASS**, at `4e554064`. The four captures above and the knee's extract are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
+| `fid-weakest-cell` (PK) | **PASS.** The pack alone, with the truck's own current in two long holds, from the end of the taper. The charge that takes the weakest cell from 3.48 to 3.52 V is 0.133 Ah, band 0.127 to 0.136 (one hold); from 3.52 to 3.56 V 0.091 Ah in both, band 0.088 to 0.125; from 3.56 to 3.58 V 0.042 Ah in both, band 0.038 to 0.043. | `fid-weakest-cell.txt` |
+| Its can-fail | **PASS.** 4 of 4 changes to the pack fail it. The unchanged model passes. | `fid-mutations.txt` |
+| `fid-records` | **PASS.** The figures of PK made again from their extract: 0 differ from `records.json` | `fid-records.txt` |
+| `fid-fit-captures` | **PASS.** The four captures above and the knee's extract are their pins. Its can-fail catches 7 of 7 changes. | `fid-fit-captures.txt`, `fits-tests-can-fail.txt` |
+
+- PK's bands are the two holds' own range with half a count of `bcm_ibat` over the step
+  on each side. The check prints them as provisional.
+- PK is not an independent check: the knee was fitted on one of the two holds.
+- PK judges the weakest cell only. **Not checked against real data by a committed
+  check:** the highest cell in a hold, the balancing count, the step above 3.58 V, which
+  are known to be off ("Known gaps"), and all that is below 3.48 V.
 
 The pack also runs inside every fidelity check of the VCM and the BMS
 (`../vcm/vcm.md`, `../bms/bms.md`). Those checks do not judge its voltages.

@@ -225,18 +225,22 @@ The model reads its dwells from `charge_reference.json`. `pins.json` and
 
 ## Checks against real data
 
-Commit `200c24c6`, 2026-12-28. The run files are in reverse-it (see
-`../fidelity/README.md`, "Results"). The move from `vcu/` into this model changed no
-figure of them.
+Commit `8e99668c`, 2026-12-28. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results"). `fid-vcm-reaction` and `fid-evap-ceiling` are new
+there. The other checks gave the figures that they gave at `200c24c6`, but for B3's
+ramp start, 0.01 s later.
 
 | Check | Result | Run file |
 |---|---|---|
 | `fid-startup-transient` (B1) | **PASS.** Low Power comes 3.11 s after CHARGER, band 3.09 to 3.15. It lasts 63.4 s, band 63 to 72. Then CHARGER, in the captures' order. | `fid-startup-transient.txt` |
-| `fid-hold-dither` (B3) | **PASS.** The ramp starts 158.85 s after Low Power, band 155.436 to 161.826. It lasts 21.6 s, band 21.005 to 21.904. The values after it are 0 and 2.9 A. Their median times are 1.8 s (band 1.8 to 2.1) and 9.0 s (band 8.402 to 9.910). | `fid-hold-dither.txt` |
+| `fid-hold-dither` (B3) | **PASS.** The ramp starts 158.86 s after Low Power, band 155.436 to 161.826. It lasts 21.6 s, band 21.005 to 21.904. The values after it are 0 and 2.9 A. Their median times are 1.8 s (band 1.8 to 2.1) and 9.0 s (band 8.402 to 9.910). | `fid-hold-dither.txt` |
 | `fid-above-ceiling-start` (AC) | **PASS.** An 83 % start with `evap`, the handle pulled at the capture's time. Low Power comes 3.16 s after CHARGER, band 3.102 to 3.202. All 143 setpoints from the CHARGER to the hold's end are 0.0 A, as the capture's 142 are. The hold goes to STAND_BY, not back to CHARGER. | `fid-above-ceiling-start.txt` |
 | `fid-vcm-pages` (PG) | **PASS.** Three sessions: a handle pull and a charger's stop in CHARGER mode, and a handle pull out of the hold. All 6 bursts are 62 frames, band 55 to 64. After a burst comes one page 03.00, and page 01 0.10 s after the last page 00, band 0.079 to 0.112. Each stop sends the captures' pages in the captures' order, with each page's frames in their range. STAND_BY comes 0.65, 0.65 and 0.25 s after the flow drop. Low Power goes out again 18 times before the pull out of the hold, band 14 to 18. | `fid-vcm-pages.txt` |
-| Their can-fail | **PASS.** 4 of 4 changes to B1, 4 of 4 to B3, 5 of 5 to AC and 12 of 12 to PG fail their check. The unchanged models pass. | `fid-mutations.txt` |
+| `fid-vcm-reaction` (ER) | **PASS.** Three sessions: a handle pull in CHARGER mode, one out of the hold, and a charger fault. The flow drop comes after the charger left state 12: source 11 at 1.0 s twice, band 0.767 to 1.305 (18 endings); source 3 at 0.5 s, band 0.178 to 0.710 (24 endings). At the 3 dips with source 0 and the one with source 1 the flow stays on, as in 37 of 38 and 36 of 36 on the truck. | `fid-vcm-reaction.txt` |
+| `fid-evap-ceiling` (EC) | **PASS.** Two charges from 79.6 % SoC. With the evap flag, Low Power comes 1.25 s after the fine SoC reads 80.00 %, band 1.132 to 1.507 (4 captures). Without it no Low Power comes there, as in 13 captures. Page 09 is the whole part of the fine SoC in every page. The evap flag's part is below, in "The evap flag". | `fid-evap-ceiling.txt` |
+| Their can-fail | **PASS.** 4 of 4 changes to B1, 4 of 4 to B3, 5 of 5 to AC, 12 of 12 to PG, 6 of 6 to ER and 7 of 7 to EC fail their check. The unchanged models pass. | `fid-mutations.txt` |
 | `fid-reference` | **PASS.** The 13 pinned captures measured again, from the archive: 0 figures differ from `charge_reference.json` | `fid-reference.txt` |
+| `fid-records` | **PASS.** The figures of ER and EC made again from their extract: 0 differ from `charge_records.json` | `fid-records.txt` |
 
 - B1's bands are spec 3's. B3's are the captures' own range. The check prints
   them as provisional. The charge-interposer reviewer accepted them as they
@@ -252,8 +256,14 @@ figure of them.
   than the truck's: see `../loads/loads.md`, "Known gaps".
 - The HVIL line and the BMS's charge wake are judged with the BMS, by
   `fid-hvil-timing` and `fid-wake-line` (`../bms/bms.md`).
-- **Not checked against real data by a committed check:** the cutoff and the
-  reaction's delays.
+- ER's and EC's bands are the captures' own range with 0.05 s, one slot of the VCM's
+  frames, on each side. The check prints them as provisional. The charger's state comes
+  on a page every 0.4 s, so the truck's own delays are known to 0.4 s only.
+- ER is not an independent check: the delays were chosen inside the same endings'
+  range.
+- **Not checked against real data by a committed check:** the cutoff without `evap`,
+  the reaction to source 14 and the reaction to source 11 with the plug in ("Known
+  gaps").
 
 # The evap flag
 
@@ -291,8 +301,10 @@ throughout in 4 and at 0 throughout in 45, but for the 8 single frames above.
 
 ## Checks against real data
 
-**None is committed.** Every fidelity check that sets `evap` runs this model,
-and none judges `0x649`.
+`fid-evap-ceiling` (EC) judges it, at `8e99668c`: **PASS.** `0x649` comes every 0.010 s,
+band 0.0093 to 0.0105. The flag reads 1 in the session with a purge pending and 0 in the
+other, and does not change. Three of the 7 changes to EC are to this frame. No check
+judges its other bytes.
 
 ## The move into shared/models/
 

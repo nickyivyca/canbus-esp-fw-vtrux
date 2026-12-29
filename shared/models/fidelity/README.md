@@ -108,6 +108,32 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `8e99668c`, 2026-12-28, on madhouse-debian:** five new checks, for parts
+of spec 9's table that had none, and what they changed in the VCM, the charger and the
+BMS. Three parts still have none: the current in CHARGER mode, source 14, and source 11
+with the plug in (`../charger/charger.md`, `../vcm/vcm.md`). Every check of
+`run_checks.py` ran, 31 of 31, and each exits 0. The run files are in reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_8e99668c/`.
+Later commits of the branch changed only `.md` files.
+
+| Check | Result | Run file |
+|---|---|---|
+| `fid-vcm-reaction` (ER), new | **PASS**, 4 bands | `fid-vcm-reaction.txt` |
+| `fid-evap-ceiling` (EC), new | **PASS**, 5 bands | `fid-evap-ceiling.txt` |
+| `fid-charger-dips` (DP), new | **PASS**, 8 bands | `fid-charger-dips.txt` |
+| `fid-charger-endings` (CE), new | **PASS**, 11 bands | `fid-charger-endings.txt` |
+| `fid-weakest-cell` (PK), new | **PASS**, 5 bands | `fid-weakest-cell.txt` |
+| `mutations.py` | **PASS.** 119 of 119 changes fail their check, 34 of them to the five. The unchanged models pass | `fid-mutations.txt` |
+| `test_events.py`, new, with its can-fail | **PASS.** 13 tests; 33 of 33 mutants are caught | `events-tests-can-fail.txt` |
+| `test_fidelity.py`, with its can-fail | **PASS.** 42 tests; 128 of 128 mutants are caught | `fidelity-tests-can-fail.txt` |
+| `test_gene.py`, with its can-fail | **PASS.** 32 tests; 50 of 50 mutants are caught. `t_next_due` slows the evap flag now, which comes as often as `0x051` | `gene-tests-can-fail.txt` |
+| `fid-records` | **PASS.** Five models have extracts now: 0 figures differ | `fid-records.txt` |
+| `fid-fit-captures` | **PASS.** 49 captures, 99499269 frames, and 18 extracts: each its pin | `fid-fit-captures.txt` |
+
+- The figures of the 11 older checks are those of `4bfbafb8`, but for B3. Its cutoff
+  comes at 68.7 s of the session, not at 2.3 s, because the VCM waits for the fine SoC.
+  Its ramp then starts 158.86 s after the Low Power, not 158.85 s.
+
 **Commit `4bfbafb8`, 2026-12-28, on madhouse-debian:** the BMS sets `bcm_chg_done` from
 the pack current. It no longer follows the VCM's Low Power (`../bms/bms.md`). Every
 check of `run_checks.py` ran, 25 of 25, and each exits 0. The run files are in

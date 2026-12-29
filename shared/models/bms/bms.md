@@ -201,9 +201,10 @@ are the export starts in `bms_wake_chain.txt`.
 
 ## Checks against real data
 
-Commit `4bfbafb8`, 2026-12-28. The run files are in reverse-it (see
-`../fidelity/README.md`, "Results"). Only charge-done is new there. The other checks
-gave the figures that they gave at `555c0da5`.
+Commit `8e99668c`, 2026-12-28. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results"). The checks gave the figures that they gave at
+`4bfbafb8`. `0x411` is new there. `fid-evap-ceiling` (`../vcm/vcm.md`) runs on it, and
+the page 09 it judges is made from it.
 
 | Check | Result | Run file |
 |---|---|---|
