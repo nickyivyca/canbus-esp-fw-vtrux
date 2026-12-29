@@ -1723,6 +1723,10 @@ was read as a logger on the truck dropping frames).
     the limit is for a copy that nothing interrupts. The shortest gap between
     two `0x051` is 3.97 ms.
   - *1 s:* the worker's longest receive wait is 200 ms.
+- **Uptime and reset reason without the worker** (user, 2026-12-29, Q177):
+  both come from the chip (`esp_timer_get_time()`, and `esp_reset_reason()`
+  read once at boot). With them, a page without the worker's answer still
+  shows whether the device restarted.
 - **Status:** validated.
 
 ## 12. Bench requirements
@@ -1915,6 +1919,11 @@ was read as a logger on the truck dropping frames).
 ### 12.4 Required tests
 - **Basis:** consolidated 2026-09-24 from the review (D1-D9). Each row
   carries its own ruling's date and the review item it came from.
+- **The private TWAI abort on the WiCAN Pro** (user, 2026-12-29, Q179): the
+  tester found three sites in the Pro's image, all in the pinned
+  `twai_port`'s ESP32-S3 file. Two belong to T17, and only the kept-driver
+  switch calls them. `twai_port.h` gives `kept_driver_switch` as false, and
+  no gen-inhibit source sets it, so they cannot run.
 - **Status:** validated.
 
 ## 13. Known not to be implemented
