@@ -93,10 +93,10 @@ measured in them. `../fidelity/captures.py` reads them:
 
 ## Checks against real data
 
-`../fidelity/gene_check.py`, at commit `61b2f94e`, 2026-12-28: every figure
-is the pinned one, every finding holds, and its can-fail caught 59 of 59. The
+`../fidelity/gene_check.py`, at commit `582ac49e`, 2026-12-28: every figure
+is the pinned one, every finding holds, and its can-fail caught 72 of 72. The
 run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_61b2f94e/`.
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_582ac49e_last2/`.
 
 No spec says yet how close the model must be, so C1, C2 and C4 have no
 verdict. C3, C7, C8 and C9 are the VCM's (`../vcm/vcm.md`).
@@ -181,8 +181,9 @@ The third column is not a committed check. Its scripts and outputs are in
 reverse-it, in `projects/vtrux/notes/artifacts/gene-vcm-model-checks/`:
 `speed_054.py`, `speed_054_slope.py` and `speed_054_stop.py`.
 
-The tests of the model, `../fidelity/test_gene.py`: 22 pass, and the can-fail
-caught 31 of 31 (`gene-tests-can-fail.txt`, the same run).
+The tests of the model, `../fidelity/test_gene.py`: 24 pass, and the can-fail
+caught 37 of 37 (`gene-tests-can-fail.txt` in `runs/shared_models_582ac49e/`,
+at the same commit).
 
 ## The move into shared/models/
 

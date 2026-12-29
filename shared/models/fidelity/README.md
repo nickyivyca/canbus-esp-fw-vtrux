@@ -86,6 +86,19 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `582ac49e`, 2026-12-28, on madhouse-debian:** `gene_check.py` reads its
+captures through `captures.py`, and the VCM stops a running generator on its
+fault (C9). Every check of `run_checks.py` ran, 18 of 18, and each exits 0. The
+run files are in reverse-it, in two folders of
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/`:
+- `shared_models_582ac49e/` has 16 checks. That run was stopped before `gene` and
+  `fid-reference` ended, because the two together needed more memory than
+  `build.slice` allows. Their files there are cut off, and it has no `summary.txt`.
+- `shared_models_582ac49e_last2/` has `gene` and `fid-reference`, run one after
+  the other at the same commit.
+
+Later commits of the branch changed only `.md` files.
+
 **Commit `61b2f94e`, 2026-12-28, on madhouse-debian:** the VCM's fault flag,
 `fault_at` and `fault_until`. Every check of `run_checks.py` but `fid-reference`
 ran, 18 of 18, and each exits 0.

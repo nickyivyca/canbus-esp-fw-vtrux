@@ -239,12 +239,12 @@ B7 stayed at `0xC8` in all 176 frames.
 
 ## Checks against real data
 
-**C3** of `../fidelity/gene_check.py`, at commit `61b2f94e`, 2026-12-28. It gives
+**C3** of `../fidelity/gene_check.py`, at commit `582ac49e`, 2026-12-28. It gives
 the model the truck's own `0x054`, one start request at a time, and compares
 what the model commands with what the truck's VCM commanded. Every figure is
-the pinned one, the finding holds, and the can-fail caught 15 of 15. C7 and C8
-below are from the same run. The run file is `gene.txt` in reverse-it, in
-`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_61b2f94e/`.
+the pinned one, the finding holds, and the can-fail caught 15 of 15. C7, C8
+and C9 below are from the same run. The run file is `gene.txt` in reverse-it, in
+`projects/vtrux/notes/artifacts/gene-vcm-model-checks/runs/shared_models_582ac49e_last2/`.
 
 No request in these captures is left out. No spec says yet how close the model
 must be, so C3 has no verdict.
@@ -338,8 +338,8 @@ B0 left `0x0B`. `load` is the truck's level there. Times are from B0.
 
 The tests, `../fidelity/test_gene.py`, run the VCM and `Gene` in closed loop:
 the engine starts at the crank stage, a blocked start is tried again after 9.59
-s, the give-up, the count and the fault flag. 22 pass, and the can-fail caught
-31 of 31.
+s, the give-up, the count and the fault flag. 24 pass, and the can-fail caught
+37 of 37.
 
 ## The move into shared/models/
 
