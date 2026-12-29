@@ -1,7 +1,7 @@
 """The fidelity checks on the events of a charge, and on the weakest cell in a hold.
 
-check.py runs them (ER, EC, DP, CE and PK) and says what each one judges. ER, EC, DP
-and CE run sessions of the models in closed loop, and take their figures from the
+check.py runs them (ER, EC, DP, CE, BP and PK) and says what each one judges. ER, EC,
+DP, CE and BP run sessions of the models in closed loop, and take their figures from the
 frames with events.py, as the truck's were taken from its captures. PK gives the
 truck's own current to the pack alone.
 """
@@ -17,6 +17,8 @@ HOLD_SOC = 83.0           # a start above the ceiling: in the hold after 3 s
 DIPS_S = 75.0             # past B1's return to CHARGER, 67 s in
 EC_SOC, EC_S = 79.6, 90.0  # 79.75 % is bcm_soc's 80.0, 22 s later; 80.00 after 58 s
 MINUTES_S = 200.0
+BP_S = 60.0               # BP: 200 page 01s
+BP_TOL_MS = 0.5
 PK_COUNT_A = 0.025        # one count of bcm_ibat
 
 
@@ -105,6 +107,17 @@ def scenario_ce():
     return [row], ("a handle pull in CHARGER mode and out of the hold, and a charger "
                    "fault, each at %.0f s; and the charger alone, plugged in for %.0f s"
                    % (AT_S, MINUTES_S))
+
+
+def scenario_bp():
+    from vtrux_models import wire
+    from vtrux_models.fidelity import loop as L
+    frames = L.Loop(soc=50.0).run(BP_S)
+    times = {k: [t for t, i, _d in frames if i == k] for k in EV.BMS_IDS}
+    # 1 us: in a pass the VCM's frame is on the bus before the BMS's of the same time
+    return [EV.bms_timing(times, [t - 1e-6 for t, i, d in frames
+                                  if i == wire.CMD_ID and d[0] == 1])], (
+        "a charge at 50 %% SoC for %.0f s" % BP_S)
 
 
 def _numbers(text):
@@ -313,6 +326,24 @@ def judge_ce(rows, ref):
         "frame comes every 1.0 s)" % (row["first_min"], m, s["minute_s"]))
     v.rec.append("one more pull in the captures had the timer's 0 after %s s"
                  % s["zero_s"]["late"])
+    return v
+
+
+def judge_bp(rows, ref):
+    v = _verdicts().Verdicts()
+    s, row = ref["summary"]["BP"], rows[0] if rows else None
+    if not v.premise(row is not None and row["age_ms"], "no charge in the run"):
+        return v
+    for k, (lo, mid, hi) in s["period_ms"].items():
+        v.band("bp_period", "0x%s: the period (ms)" % k,
+               row["period_ms"].get(k, [0, None])[1], lo - BP_TOL_MS, hi + BP_TOL_MS,
+               "the %d captures' %s..%s, median %s, +/- %s"
+               % (s["with_period"], lo, hi, mid, BP_TOL_MS))
+    v.rec.append("page 01 of the VCM comes every %s ms (the captures: %s..%s), and the "
+                 "newest 0x410 is then %s ms old at the 1st, 25th, 50th, 75th and 99th "
+                 "percentile (the median capture: %s) (not judged)"
+                 % (row["page_ms"], s["page_ms"][0], s["page_ms"][2], row["age_ms"],
+                    s["age_ms"]))
     return v
 
 

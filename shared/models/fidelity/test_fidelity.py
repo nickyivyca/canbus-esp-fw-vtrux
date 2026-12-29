@@ -563,7 +563,7 @@ def test_records():
                     f.write(TOPS_TEXT)
                 texts = {RC.TOPS: TOPS_TEXT, RC.ENDINGS: ENDINGS_TEXT,
                          RC.WAKES: json.dumps(WAKE_ENDINGS),
-                         RC.DONE: json.dumps(DONE_ROWS)}
+                         RC.DONE: json.dumps(DONE_ROWS), RC.TIMING: "[]"}
                 pins = {}
                 for rel, text in texts.items():
                     q = os.path.join(d, *rel.split("/"))
@@ -1067,9 +1067,9 @@ def test_report_exit():
 def test_loop():
     """The models in closed loop: the VCM's CHARGER/1 reaches the charger,
     which goes to 12; its pilot frames come every 1.0 s and the BMS's 0x410
-    every 0.1 s, but for its silence after the pull; a handle pull at 20 s reaches the VCM, which drops the flow
-    bit 0.8-1.1 s later (spec 9's measured reaction to source 11 with the
-    plug out). Can-fail: the loop's vcm_to_charger, charger_to_vcm."""
+    every 0.05 s, but for its silence after the pull; a handle pull at 20 s
+    reaches the VCM, which drops the flow bit 0.8-1.1 s later (spec 9's measured
+    reaction to source 11 with the plug out). Can-fail: the loop's vcm_to_charger, charger_to_vcm."""
     lp = LP.Loop(soc=50.0)
     lp.at(20.0, lambda x: x.charger.unplug(x.t))
     s = SF.streams(lp.run(30.0), DEC)
@@ -1083,7 +1083,7 @@ def test_loop():
     assert pt and all(abs(g - 1.0) < 0.015 for g in gaps), sorted(set(gaps))
     bt = s.times("bms_410")
     gaps = [b - a for a, b in zip(bt, bt[1:])]
-    assert len([g for g in gaps if abs(g - 0.1) >= 0.015]) == 1, sorted(set(gaps))
+    assert len([g for g in gaps if abs(g - 0.05) >= 0.015]) == 1, sorted(set(gaps))
     drops = SF.flow_drops(s)
     assert drops and 20.8 <= drops[0] <= 21.1, drops
     # the pack took the delivered current less the HV draw (RULES delivered)
@@ -1365,6 +1365,8 @@ def test_model_b2b():
             (t, "bms_wake", v) for t, v in levels])
         t410 = [t for t, i, _d in f if i == 0x410]
         gaps = [(a, b) for a, b in zip(t410, t410[1:]) if b - a > 0.15]
+        for _a, b in gaps:                  # the first set has all five frames
+            assert sorted(i for t, i, _d in f if t == b) == list(SF.BMS_IDS), b
         return measure(f + drop, SF.bms_resets)[0], gaps, t410[-1]
     r, gaps, last = run((1.14, 0), (1.75, 1), (3.7, 0))
     assert same(gaps, [(1.5, gaps[0][1])]) and same([(gaps[0][1], 0)], [(2.55, 0)])
@@ -1426,13 +1428,13 @@ def test_model_hvil():
     f, t = run((1.0, "hvil_line", 0), (3.0, "hvil_line", 1))
     assert t == {"hvil": 1.0, "epo": 1.25, "mainc": 1.29}, t
     for got, want in zip(states(f), ([(0.0, 1), (1.0, 0), (3.0, 1)],
-                                     [(0.0, 0), (1.3, 1)], [(0.0, 11), (1.3, 14)],
+                                     [(0.0, 0), (1.25, 1)], [(0.0, 11), (1.3, 14)],
                                      [(0.0, 1)])):
         assert same(got, want), (got, want)
     f, t = run((1.0, "hvil_line", 0), (3.0, "bms_wake", 0), (4.0, "bms_wake", 1),
                (6.0, "hvil_line", 1))
     for got, want in zip(states(f), (
-            [(0.0, 1), (1.0, 0), (6.0, 1)], [(0.0, 0), (1.3, 1), (4.8, 0)],
+            [(0.0, 1), (1.0, 0), (6.0, 1)], [(0.0, 0), (1.25, 1), (4.8, 0)],
             [(0.0, 11), (1.3, 14), (4.8, 0), (6.0, 11)],
             [(0.0, 1), (3.0, 0), (4.8, 1)])):
         assert same(got, want), (got, want)
@@ -1795,7 +1797,7 @@ def _rc(name):
 
 
 _CK_RULES = tuple(CK.RULES)
-EVENT_RULES = ("er", "ec", "dp", "ce", "pk")    # test_events.py has these
+EVENT_RULES = ("er", "ec", "dp", "ce", "bp", "pk")    # test_events.py has these
 
 
 def _ck(name):
