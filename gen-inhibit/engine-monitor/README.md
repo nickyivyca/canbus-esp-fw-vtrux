@@ -1,0 +1,11 @@
+# gen-inhibit/engine-monitor/
+
+The engine monitor module, for WiCAN Pro images only: it holds the engine at a higher speed
+with the generator while the VCM lets it idle, so that the ECM can run its catalyst and O2
+sensor monitors. There is no code yet. Owners are in the project's file map,
+`gen-inhibit/README.md`.
+
+| File | What |
+|---|---|
+| `SPEC.md` | the module's requirements, M1 to M10 (the gen-inhibit reviewer's) |
+| `VALIDATION.md` | why each requirement is written as it is (the gen-inhibit reviewer's) |
