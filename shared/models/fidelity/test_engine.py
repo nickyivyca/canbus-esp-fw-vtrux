@@ -141,18 +141,18 @@ def t_fueling():
     return d > 15 and abs(q[1] - q[0] - 0.25 * d) < 0.5 and abs(q[2] - q[0] - 0.5 * d) < 0.5
 
 
-def t_half_cylinders():
-    """Half of the cylinders: less drag with the fuel off, a higher floor, and
-    less torque with the throttle open. All of them is the default."""
-    def torque(half, fueling, pct):
+def t_four_cylinders():
+    """Four of the six cylinders: less drag with the fuel off, a higher floor, and
+    less torque with the throttle open. All six is the default."""
+    def torque(four, fueling, pct):
         e = running(1700.0, gen=40.0 if pct == 0 else -90.0)
         e.governor_nm = -100.0
         for _ in range(100):
-            go(e, 0.01, fueling=fueling, throttle_pct=pct, **({} if half is None else {"half_cylinders": half}))
+            go(e, 0.01, fueling=fueling, throttle_pct=pct, **({} if four is None else {"four_cylinders": four}))
             e.rpm = 1700.0
         return e.torque_nm
     d = [torque(True, *a) - torque(False, *a) for a in ((0.0, 0.0), (1.0, 0.0), (1.0, 18.0))]
-    return (abs(d[0] - EN.HALF_CUT_NM) < 0.3 and abs(d[1] - EN.HALF_FLOOR_NM) < 0.3 and abs(d[2] - EN.HALF_MAP_NM) < 0.3
+    return (abs(d[0] - EN.FOUR_CUT_NM) < 0.3 and abs(d[1] - EN.FOUR_FLOOR_NM) < 0.3 and abs(d[2] - EN.FOUR_MAP_NM) < 0.3
             and d[0] > 5 and d[1] > 5 and d[2] < -10 and torque(None, 0.0, 0.0) == torque(False, 0.0, 0.0))
 
 
@@ -292,7 +292,7 @@ def _fires_anyway(self, h, run, _was=Engine._ignite):
 
 
 def _all_cylinders(self, t, dt, _was=Engine._on_step):
-    self.set_input("half_cylinders", False)
+    self.set_input("four_cylinders", False)
     _was(self, t, dt)
 
 
@@ -327,9 +327,9 @@ CAN_FAIL = [         # what, (where, name, value), the test that must fail
     ("a floor that runs on in a straight line", _set("FLOOR_NM", tuple(5.1 - 0.01176 * n for n in EN.FLOOR_RPM)), "t_runaway"),
     ("no drag with the fuel off", _set("CUT_NM", (0.0,) * len(EN.CUT_NM)), "t_push_fueled"),
     ("fueling all or nothing", (Engine, "_shaft", _all_or_nothing), "t_fueling"),
-    ("half of the cylinders drag as all do", _set("HALF_CUT_NM", 0.0), "t_half_cylinders"),
-    ("half of the cylinders make what all do", _set("HALF_MAP_NM", 0.0), "t_half_cylinders"),
-    ("the mode not looked at", (Engine, "_on_step", _all_cylinders), "t_half_cylinders"),
+    ("four cylinders drag as all six do", _set("FOUR_CUT_NM", 0.0), "t_four_cylinders"),
+    ("four cylinders make what all six do", _set("FOUR_MAP_NM", 0.0), "t_four_cylinders"),
+    ("the mode not looked at", (Engine, "_on_step", _all_cylinders), "t_four_cylinders"),
     ("no shift", (Engine, "_shaft", _no_shift), "t_shift"),
     ("no throttle delay", _set("THROTTLE_DELAY_S", 0.0), "t_throttle_lag"),
     ("a slow manifold", _set("AIR_LAG_S", 0.2), "t_throttle_lag"),
