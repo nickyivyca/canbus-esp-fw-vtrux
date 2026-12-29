@@ -27,19 +27,29 @@ the project root. The check must exit 1 naming exactly those, or 0 with PASS R30
 none.
 
     release_pass   the fixture as it is: passes (every source that reads pins is listed; VOID
-                   unless one listed source, the project's or a shared component's, reads them)
+                   unless one listed source, the project's or a shared component's, reads them,
+                   or, with every list empty, some source does, such as the board's own: a scan
+                   that finds no reader at all shows nothing)
     unlisted       release_pass's build, the first listed project file that reads pins taken
                    off the list: fails naming it (VOID if there is none)
     listed_absent  the same, the list also naming main/r30_none.c, no such file: cannot read
-    listed_twice   the same, the list's first file named twice: cannot read
+    listed_twice   the same, the list's first file (PROBE_FILE if it is empty) named twice:
+                   cannot read
     no_list        the same, the list's key removed: cannot read
     comp_unlisted  release_pass's build, a shared component's first listed reader taken off its
                    pins.json: fails naming it (VOID unless a shared component's file reads pins)
     comp_no_list   the same, the component's pins.json removed: fails naming each of its readers
+                   (VOID likewise)
     comp_listed_absent  the same, its list also naming r30_none.c, no such file: cannot read
     comp_listed_twice   the same, its first reader named twice: cannot read
-    new_reader     a release build of a commit making main/can.c include board_pins.h (not on
-                   the list): fails naming main/can.c alone
+                   (these two judge the list's form, so where no component's file reads pins
+                   they take the first component with a .c file, and that file)
+    new_reader     a release build of a commit making PROBE_FILE include board_pins.h (not on
+                   the list): fails naming it alone
+
+From 2026-12-29 vtrux/wican's own list is empty (its W22), and so is gen-inhibit's, so on such a
+build no list names a reader: unlisted, comp_unlisted and comp_no_list are then VOID, and
+new_reader shows the check failing on a reader that no list names.
 
 Nothing outside the build gates a case, as in release_cases.py (AGENTS.md "Parallel work
 on the shared machine").
@@ -62,7 +72,7 @@ COMP_FILE = "pins.json"
 COMP_KEY = "files_using_pins"
 HEADER = "managed_components/vtrux__wican_v3/include/board_pins.h"
 _FAILED = re.compile(r"^    (\S+): (\S+) read board_pins\.h and is not on ")
-PROBE_FILE = "main/can.c"
+PROBE_FILE = "main/gen_inhibit.c"      # main/can.c until gen-inhibit's port step 1b removed it
 PROBE_LINE = '#include "board_pins.h"  /* R30 case new_reader: a project file reading the board\'s pins */'
 
 
@@ -237,6 +247,35 @@ version: 2.0.0
 """
 
 
+def self_test_release_pass(ctx, log, lp, seen):
+    """release_pass on self_test_comp_cases()'s fake project, its build stubbed: which sources the
+    scan found, against the component's list. Run with that function's stubs in place."""
+    global release_built
+    ok, real, saved = True, release_built, ctx.sources
+    board = os.path.join(ctx.p1, "managed_components", "vtrux__wican_v3", "board.c")
+    wican = os.path.join(os.path.dirname(lp), "wican.c")
+    try:
+        for label, lst, srcs, want in (
+                ("every list empty, the board's own source reads pins", [], [board], ("PASS", [])),
+                ("every list empty, a component's source reads pins", [], [board, wican],
+                 ("PASS", ["managed_components/vtrux__wican/wican.c"])),
+                ("every list empty, no reader seen at all", [], [], ("VOID", None)),
+                ("a listed file, and it reads pins", ["wican.c"], [board, wican], ("PASS", [])),
+                ("a listed file, and only the board's reads pins", ["wican.c"], [board], ("VOID", None))):
+            with open(lp, "w", newline="\n") as fh:
+                json.dump({COMP_KEY: lst}, fh)
+            release_built = lambda c, name, lg, append=None, srcs=srcs: srcs
+            seen.clear()
+            c_release_pass(ctx, log)
+            good = (seen.get("report"), seen.get("want")) == want
+            print("  %s release_pass, %s: %s, expects %s" % ("ok  " if good else "FAIL", label, seen.get("report"),
+                                                            seen.get("want")))
+            ok &= good
+    finally:
+        release_built, ctx.sources, ctx.pass_built = real, saved, True
+    return ok
+
+
 def self_test_comp_cases():
     """The component cases on a fake project, the check and the two judges stubbed: the list each
     one leaves for the check, what it expects (failures or the unreadable mark), and the file put
@@ -308,19 +347,36 @@ def self_test_comp_cases():
         v = seen.get("report") == "VOID" and "list" not in seen
         print("  %s the component cases VOID when no component file reads pins: %s" % ("ok  " if v else "FAIL", seen))
         ok &= v
+        # Every list empty, as vtrux/wican's is since its W22 (2026-12-29): the two cases that judge
+        # the list's form still run, on a component that has no reader.
+        empty = '{"files_using_pins": []}'
+        for name, fn, want_list, want in (
+                ("comp_listed_absent", c_comp_listed_absent, ["r30_none.c"], "is not a file in the component"),
+                ("comp_listed_twice", c_comp_listed_twice, ["other.c", "other.c"], "is named twice"),
+                ("comp_no_list", c_comp_no_list, "unset", None)):
+            with open(lp, "w", newline="\n") as fh:
+                fh.write(empty)
+            seen.clear()
+            fn(ctx, log)
+            good = seen.get("list", "unset") == want_list and seen.get("mark") == want and open(lp).read() == empty \
+                and seen.get("report") == ("PASS" if want else "VOID")
+            print("  %s %s, an empty list and no reader: %s" % ("ok  " if good else "FAIL", name, seen))
+            ok &= good
+        ok &= self_test_release_pass(ctx, log, lp, seen)
         # The project's list cases: the first listed file that reads pins, not a fixed name.
         vp = os.path.join(d, "vtrux_checks.json")
         check = lambda proj, log: (seen.__setitem__("list", json.load(open(vp)).get(KEY)), (1, "x"))[1]
         os.makedirs(os.path.join(d, "main"))
         for f in ("main/a.c", "main/b.c"):
             open(os.path.join(d, *f.split("/")), "w").close()
-        start = json.dumps({KEY: ["main/a.c", "main/b.c"]})
         for name, fn, srcs, want_list, want in (
                 ("unlisted", c_unlisted, ["main/b.c"], ["main/a.c"], ("want", ["main/b.c"])),
                 ("unlisted", c_unlisted, ["main/a.c", "main/b.c"], ["main/b.c"], ("want", ["main/a.c"])),
                 ("listed_twice", c_listed_twice, ["main/b.c"], ["main/a.c", "main/b.c", "main/a.c"],
                  ("mark", "is named twice")),
+                ("listed_twice, empty", c_listed_twice, [], [PROBE_FILE, PROBE_FILE], ("mark", "is named twice")),
                 ("unlisted", c_unlisted, ["main/c.c"], "unset", ("report", "VOID"))):
+            start = json.dumps({KEY: [] if name.endswith("empty") else ["main/a.c", "main/b.c"]})
             with open(vp, "w", newline="\n") as fh:
                 fh.write(start)
             ctx.sources = [os.path.join(d, *x.split("/")) for x in srcs]
@@ -437,21 +493,30 @@ def listed(proj):
     return json.load(open(os.path.join(proj, "vtrux_checks.json"), encoding="utf-8")).get(KEY)
 
 
+def a_c_file(project, folder):
+    """The first .c file, by name, at the top of a component's folder, or None."""
+    d = os.path.join(project, *folder.split("/"))
+    return next((f for f in sorted(os.listdir(d)) if f.endswith(".c")), None) if os.path.isdir(d) else None
+
+
 def with_comp_list(ctx, log, name, change, mark=None):
     """release_pass's build, a shared component's pins.json changed by change(data, readers) (in
     place; returning False removes the file), restored after. The component is the first whose
-    files read pins. mark: the check cannot read the list and says so; else judged against
-    expected()."""
+    files read pins. mark: the check cannot read the list and says so, which any component can
+    show, so with no reader anywhere it is the first with a .c file, given as its reader; else
+    judged against expected()."""
     if not getattr(ctx, "pass_built", False):
         RC.report(name, "VOID", "needs release_pass in the same batch", ctx.log)
         return
     comps = comp_lists(ctx.p1)
     folder = next((d for d in sorted(comps) if readers_of(ctx.p1, ctx.sources, d)), None)
+    if folder is None and mark:
+        folder = next((d for d in sorted(comps) if a_c_file(ctx.p1, d)), None)
     if folder is None:
         RC.report(name, "VOID", "no shared component's file reads the board's pins (components %s)" % sorted(comps),
                   ctx.log)
         return
-    readers = readers_of(ctx.p1, ctx.sources, folder)
+    readers = readers_of(ctx.p1, ctx.sources, folder) or [a_c_file(ctx.p1, folder)]
     p = os.path.join(ctx.p1, *folder.split("/"), COMP_FILE)
     raw = open(p, "rb").read() if os.path.exists(p) else None
     try:
@@ -545,8 +610,12 @@ def c_release_pass(ctx, log):
     want = expected(ctx.p1, srcs, listed(ctx.p1) or [], comps)
     on = [x for x in listed(ctx.p1) or []] + [d + "/" + x for d, lst in comps.items() for x in lst]
     root = key(os.path.normpath(ctx.p1)).rstrip("/") + "/"
-    if not any(key(os.path.normpath(s)) == root + key(x) for s in srcs for x in on):
+    if on and not any(key(os.path.normpath(s)) == root + key(x) for s in srcs for x in on):
         RC.report("release_pass", "VOID", "no listed file reads the board's pins here: %s" % srcs, ctx.log)
+        return
+    if not srcs:
+        RC.report("release_pass", "VOID", "no source at all is seen reading the board's pins, not even the board's",
+                  ctx.log)
         return
     with open(log, "a") as f:
         f.write("release_pass: shared components' lists %s\n" % json.dumps(comps))
@@ -570,7 +639,7 @@ def c_listed_absent(ctx, log):
 
 
 def c_listed_twice(ctx, log):
-    with_list(ctx, log, "listed_twice", lambda d: d[KEY].append(d[KEY][0]), "is named twice")
+    with_list(ctx, log, "listed_twice", lambda d: d[KEY].extend(d[KEY][:1] or [PROBE_FILE] * 2), "is named twice")
 
 
 def c_no_list(ctx, log):
