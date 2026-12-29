@@ -105,6 +105,21 @@ for t, channel, arb_id, data in c.frames(bus, {0x410}):
 
 ## Results
 
+**Commit `200c24c6`, 2026-12-28, on madhouse-debian:** one model of the VCM. The
+charge control moved from `vcu/` into `vcm/`, merged with shared/main `5d275db3`.
+Every check of `run_checks.py` ran, 24 of 24, and each exits 0. The run files are in
+reverse-it, in
+`projects/vtrux/notes/artifacts/interposer-firmware/runs/shared_models_200c24c6/`.
+Later commits of the branch changed only `.md` files.
+
+- **The behaviour did not change.** The outputs of 22 checks are those of `a857ef73`,
+  the run before the move, but for the renamed words and for what differs in every run:
+  the times taken, memory addresses, the order of a set and the worktree's path.
+- `test_interface.py` has one more test, of the VCM's switches, and its can-fail two
+  more changes: 7 of 7 tests pass, and 9 of 9 changes are caught.
+- `archive_check.py`, the one-time check, did not run again. Only the path of one pins
+  file changed in it.
+
 **Commit `e7d8e053`, 2026-12-28, on madhouse-debian:** the VCM's speed loop and its answer to a
 stall, `engine/` on the inverter's shaft, the inverter's limit and its answer with the engine
 running, and `genset_check.py`. Every check of `run_checks.py` ran, 23 of 23, and each exits 0. The

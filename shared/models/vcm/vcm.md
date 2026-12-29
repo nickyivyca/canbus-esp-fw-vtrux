@@ -217,8 +217,9 @@ The model reads its dwells from `charge_reference.json`. `pins.json` and
 
 ## Checks against real data
 
-Commit `555c0da5`, 2026-12-28. The run files are in reverse-it (see
-`../fidelity/README.md`, "Results").
+Commit `200c24c6`, 2026-12-28. The run files are in reverse-it (see
+`../fidelity/README.md`, "Results"). The move from `vcu/` into this model changed no
+figure of them.
 
 | Check | Result | Run file |
 |---|---|---|
