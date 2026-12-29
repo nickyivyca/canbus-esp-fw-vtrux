@@ -215,7 +215,7 @@ def judge_er(rows, ref):
                      "12 with the flow on %s time(s) (not judged)"
                      % (src, s["drop_s"].get(src, "none"),
                         len(s["stayed"].get(src, []))))
-    v.rec.append("shutdownSource 11 with the plug in: back in state 12 after %s s, and "
+    v.rec.append("shutdownSource 11 with no flow drop: back in state 12 after %s s, and "
                  "the charge went on (not judged)" % s["stayed"].get("11"))
     return v
 

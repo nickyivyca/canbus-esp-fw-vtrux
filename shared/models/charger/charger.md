@@ -133,7 +133,7 @@ fault kinds are `inverter`, `buckboost`, `hv_over` and `over_temp`.
 | **The button pressed and let go with the plug in** is not modelled. In `debuglog_M6` and `vtruxextensioncabletest` `evseConnected` came back. | Every `unplug()` ends the session until `replug()`. |
 | A plug-out after the flow drop clears `evseConnected`. In the two such endings (`vtruxchargemegearevse`, `vtruxchargemegearevse2`) only the pilot and `vehicleConnected` went, and `evseConnected` stayed 1. | A product that reads `evseConnected` there sees it go. |
 | Between state 10 and source 14 the truck showed state 8 or 1 on one page, in 10 of 16 pulls. The model stays in 10. | A product that acts on state 8 or 1 sees neither. |
-| **A stop with source 11 and the plug in** (`stop11_t`) stays out of state 12. In both captured cases the charger was back after 1.2 s, and the charge went on (`../vcm/vcm.md`, "Known gaps"). | No capture shows the model's behaviour. |
+| **A stop with source 11 and the plug in** (`stop11_t`) stays out of state 12. In both captured cases the charger was back after 1.2 s, and the charge went on. In only one of them did the connected flags stay at 1 (`../vcm/vcm.md`, "Known gaps"). | No capture shows the model's behaviour. |
 | Status pages 1 and 2 are sent with their fields at 0. | A product that reads them sees a converter that is not ready. |
 | Pages 03.xx and 09 of the command are ignored. How the real charger reacts to them is not known. | Not known. |
 | The dips and the pilot timer's reset have fixed times. One start's dip lasted 2.4 s on the truck (`vtruxchargemegearevse`), and one reset came after 15.7 s, where the plug's flags went on and off (`debuglog_M6`). | Neither is shown. |

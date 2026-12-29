@@ -1,7 +1,8 @@
 # The loads
 
 `loads.py`, class `Loads`: the current the truck draws from the HV bus while
-it charges, and steps in its 12 V load.
+it charges. `AuxSchedule`, in the same file, makes the steps in the 12 V load that a
+scenario injects.
 
 "Spec" is the charge-interposer spec. Artifacts are in reverse-it, under
 `projects/vtrux/notes/artifacts/`.
@@ -15,8 +16,11 @@ it charges, and steps in its 12 V load.
 - **The parts truck** is electrically the main truck with a larger 12 V load:
   its pump runs at full speed (user, 2026-10-08). So the two trucks differ in
   `p12_w` only.
-- `steps` changes the 12 V load at chosen times. The times count from the
-  moment the BMS's `chg_max` first reaches 0 A.
+- **The load steps** are a test stimulus, not a part of the loads: the truck's loads
+  know nothing of the BMS. `AuxSchedule` changes the 12 V load at chosen times, and
+  `Truck` drives `p12_w` with it. The times count from the first `0x420` whose
+  `bcm_chg_max` is 0 A. That frame has steps of 0.25 A, so it reads 0 A some seconds
+  before the BMS's own value is 0.
 
 ## Ports and signals
 
@@ -25,7 +29,7 @@ It has no CAN port.
 | Input | Unit | Meaning | Default |
 |---|---|---|---|
 | `pack_v` | V | the HV bus voltage | must be driven |
-| `chg_max` | A | the BMS's charge-current permission | none: no step is made |
+| `p12_w` | W | the 12 V load now | the parameter `p12_w` |
 
 | Output | Unit | Meaning |
 |---|---|---|
@@ -37,7 +41,10 @@ It has no CAN port.
 | Parameter | Default | Meaning |
 |---|---|---|
 | `p12_w` | 54 (`P12_MAIN_W`) | the 12 V load at the start. The parts truck's is 266 (`P12_PARTS_W`) |
-| `steps` | none | `[(delay_s, watts)]` |
+
+`Truck(clock, loads=dict(p12_w=..., steps=[(delay_s, watts), ...]))` gives the steps.
+A harness without `Truck` calls `AuxSchedule(p12_w, steps).run(t, chg_max)` in each
+pass, and drives `p12_w` with what it returns.
 
 ## Known gaps
 

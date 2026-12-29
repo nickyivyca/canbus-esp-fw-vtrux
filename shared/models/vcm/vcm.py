@@ -39,8 +39,6 @@ class VCM(Model):
     INPUTS = {
         "evse_wake": Signal("level", "the charger's wake output: 1 high, 0 low; "
                                      "the default is no charger", 0),
-        "spread_mv": Signal("mV", "the cell spread, for the log only", None),
-        "vmin": Signal("V", "the lowest cell, for the log only", None),
         "load_throttle_pct": Signal("%", "the throttle that the truck's driving asks for; a harness gives it", 0.0),
         "load_ref_rpm": Signal("rpm", "and the speed reference that goes with it", float(IDLE_REF)),
     }
@@ -94,8 +92,7 @@ class VCM(Model):
 
     def _on_step(self, t, dt):
         if self.charge_control is not None:
-            i = self.inputs
-            self.charge_control.step(t, dt, i.evse_wake, i.spread_mv, i.vmin)
+            self.charge_control.step(t, dt, self.inputs.evse_wake)
 
     def _on_emit(self, t):
         if self.charge_control is not None:

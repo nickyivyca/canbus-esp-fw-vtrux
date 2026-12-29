@@ -13,6 +13,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from vtrux_models import interface as I                     # noqa: E402
 from vtrux_models.charger import Charger                    # noqa: E402
+from vtrux_models.loads import loads as L                   # noqa: E402
 from vtrux_models.truck import Truck                        # noqa: E402
 from vtrux_models.vcm import vcm as V                       # noqa: E402
 from vtrux_models.vcm import ChargeControl, GenCommand      # noqa: E402
@@ -138,6 +139,10 @@ def t_truck():
              if m is not truck.vcm) and truck.vcm.undriven() == ["evse_wake"]
     ok = ok and refused(truck.step)
     ok = ok and {"hvil_line", "bms_wake"} <= set(truck.vcm.OUTPUTS)
+    # each input is a wire, or the load that a harness injects
+    ok = ok and set(truck.vcm.INPUTS) == {"evse_wake", "load_throttle_pct",
+                                          "load_ref_rpm"}
+    ok = ok and set(truck.loads.INPUTS) == {"pack_v", "p12_w"}
     I.connect(chg, "evse_wake", truck.vcm)
     cc = truck.vcm.charge_control
     I.connect(truck.pack, "pack_v", chg)
@@ -238,6 +243,9 @@ MUTANTS = [
          (self._source() - self._last) * self.scale))),
     ("frames do not reach a model", "t_truck",
      lambda: _swap(I.CanPort, "deliver", lambda self, f: None)),
+    ("the loads read the BMS's permission", "t_truck",
+     lambda: _swap(L.Loads, "INPUTS", dict(
+         L.Loads.INPUTS, chg_max=I.Signal("A", "", None)))),
     ("the charge control runs with no wake output driven", "t_vcm",
      lambda: _swap(V, "CHARGE_INPUTS", {})),
     ("the wake output has no default", "t_vcm",

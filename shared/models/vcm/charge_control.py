@@ -45,6 +45,7 @@ log = logging.getLogger("vtrux_models.vcm")
 # 0.5 %: page 09 is its whole part in all but one of the captures' 1033735 pages,
 # and the cutoff follows it (charge_events_records.json).
 FINE_SOC = P.Dbc("vtrux-powertrain-experimental.dbc")
+CELL_FILL_V = 8.0                # 0x430 at a wake: 8.19 V is a fill, no voltage
 ROTATION_PERIOD = 0.050          # 20 Hz aggregate -> each of 6 pages at 3.3 Hz
 # A new command with the flow bit on: page 00 in every slot, then page 03.00
 # once, and the rotation starts again at page 01. In the pinned captures
@@ -212,6 +213,7 @@ class ChargeControl(object):
         # what the BMS's frames say; start_soc until the first 0x411
         self.bms_soc = start_soc
         self.bms_chg_max = float("inf")
+        self.bms_cells = None            # (highest, lowest) in V, for the log
         self.hvil_early = hvil_early     # see HVIL_BEFORE_FLOW_DROP
         self.bms_wake = 1                # the charge wake it drives
         self.sent_t = None               # when it sent its last command
@@ -286,7 +288,8 @@ class ChargeControl(object):
 
     def hear(self, frame):
         """The charger's status page (0x18FFD4C0 mux 0), which the VCM reacts
-        to (spec 5.3, 7), and the BMS's fine SoC, permission and EPO."""
+        to (spec 5.3, 7), and the BMS's fine SoC, permission and EPO. The cell
+        voltages are for the log only."""
         if frame.arb_id == 0x411 and len(frame.data) >= 8:
             self.bms_soc = P.decode(FINE_SOC, 0x411, bytes(frame.data)).get(
                 "bms_soc_hires", self.bms_soc)
@@ -297,6 +300,11 @@ class ChargeControl(object):
         elif frame.arb_id == 0x420 and len(frame.data) >= 8:
             self.bms_chg_max = P.decode(P.EPRI, 0x420, bytes(frame.data)).get(
                 "bcm_chg_max", self.bms_chg_max)
+        elif frame.arb_id == 0x430 and len(frame.data) >= 8:
+            d = P.decode(P.EPRI, 0x430, bytes(frame.data))
+            cells = d.get("bcm_cell_vmax"), d.get("bcm_cell_vmin")
+            self.bms_cells = (None if None in cells or max(cells) >= CELL_FILL_V
+                              else cells)
         if (frame.arb_id == 0x18FFD4C0 and len(frame.data) >= 8
                 and frame.data[0] == 0):
             d = P.decode(P.BEL, 0x18FFD4C0, bytes(frame.data))
@@ -308,10 +316,10 @@ class ChargeControl(object):
                                 None if src is None else int(src),
                                 None if conn is None else int(conn))
 
-    def step(self, t, dt, evse_wake, spread_mv=None, vmin=None):
+    def step(self, t, dt, evse_wake):
         """Move on to t, with the charger's wake output as it is now."""
         self.drive_bms_wake(t, int(bool(evse_wake)))
-        self.update(t, dt, self.bms_soc, self.bms_chg_max, spread_mv, vmin)
+        self.update(t, dt, self.bms_soc, self.bms_chg_max)
 
     def due(self, t):
         """The 0x18EFC000 frames to send at t."""
@@ -527,13 +535,14 @@ class ChargeControl(object):
             log.info("VCM: %s at t=%.1fs; dropping energy flow in %.2f s",
                      why, t, due - t)
 
-    def update(self, t, dt, soc_pct, chg_max, spread_mv=None, vmin=None):
+    def update(self, t, dt, soc_pct, chg_max):
         """Run the cutoff logic, the reaction to the charger, and the Ilim
         regulator."""
-        self.last_view = ("soc=%.1f spread=%s mV vmin=%s V"
-                          % (soc_pct,
-                             "n/a" if spread_mv is None else "%.1f" % spread_mv,
-                             "n/a" if vmin is None else "%.3f" % vmin))
+        self.last_view = "soc=%.1f spread=n/a mV vmin=n/a V" % soc_pct
+        if self.bms_cells is not None:
+            vmax, vmin = self.bms_cells
+            self.last_view = "soc=%.1f spread=%.1f mV vmin=%.3f V" % (
+                soc_pct, (vmax - vmin) * 1000.0, vmin)
         self._soc = soc_pct
         if (self.mode == P.MODE_CHARGER and self.flow_off_t is None
                 and not self.recommanded):

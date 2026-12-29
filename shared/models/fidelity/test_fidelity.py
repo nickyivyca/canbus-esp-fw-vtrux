@@ -26,6 +26,7 @@ fail; a control run with nothing switched off must pass first.
 import json
 import os
 import random
+import re
 import sys
 import traceback
 
@@ -46,7 +47,7 @@ from vtrux_models.fidelity.parallel import pmap             # noqa: E402
 from vtrux_models.loads import Loads, hv_draw_a             # noqa: E402
 from vtrux_models.loads import loads as LD                  # noqa: E402
 from vtrux_models.pack import Pack                          # noqa: E402
-from vtrux_models.truck import PACK_TO_BMS                  # noqa: E402
+from vtrux_models.truck import PACK_TO_BMS, Truck           # noqa: E402
 from vtrux_models.vcm import VCM                             # noqa: E402
 from vtrux_models.vcm import charge_control as CC           # noqa: E402
 
@@ -1604,13 +1605,14 @@ def test_model_bms_wake():
 
 
 def test_model_load_steps():
-    """The loads' 12 V steps: the load is p12_w until chg_max first reaches
+    """The 12 V load steps: the load is p12_w until bcm_chg_max first reaches
     0 A; each step comes at its delay after that moment, once, in the order of
-    the delays, whatever order they were given in; chg_max leaving 0 A or
-    reaching it again moves nothing; each is logged with its time. The HV draw
-    is 0.559 + 1.512 x P12 / V (spec 9, P3a). Moved from the
-    charge-interposer's sims_test.py (aux_problems, 2026-10-09). Can-fail: the
-    steps timed from the start; timed again from a later 0 A; P12_GAIN 1."""
+    the delays, whatever order they were given in; bcm_chg_max leaving 0 A or
+    reaching it again moves nothing; each is logged with its time. The loads
+    draw 0.559 + 1.512 x P12 / V (spec 9, P3a) at the load they are given. Moved
+    from the charge-interposer's sims_test.py (aux_problems, 2026-10-09).
+    Can-fail: the steps timed from the start; timed again from a later 0 A;
+    P12_GAIN 1; the loads keep the load they were made with."""
     import logging
     lines = []
 
@@ -1622,7 +1624,8 @@ def test_model_load_steps():
     LD.log.setLevel(logging.INFO)
     try:
         clock = Clock()
-        ld = Loads(clock, p12_w=266.0, steps=[(120.0, 60.0), (60.0, 136.0)])
+        ld = Loads(clock, p12_w=266.0)
+        steps = LD.AuxSchedule(266.0, [(120.0, 60.0), (60.0, 136.0)])
         ld.set_input("pack_v", 416.8)
         for t, chg_max, want, said in (
                 (0.0, 300.0, 266.0, None),
@@ -1637,7 +1640,7 @@ def test_model_load_steps():
                 (5000.0, 0.0, 60.0, None)):
             del lines[:]
             clock.advance(t - clock.now())
-            ld.set_input("chg_max", chg_max)
+            ld.set_input("p12_w", steps.run(clock.now(), chg_max))
             ld.step()
             assert ld.output("p12_w") == want, (t, ld.output("p12_w"))
             assert lines == ([said] if said else []), (t, lines)
@@ -1646,6 +1649,65 @@ def test_model_load_steps():
     finally:
         LD.log.removeHandler(keep)
         LD.log.setLevel(level)
+
+
+def test_truck_load_steps():
+    """Truck times the load steps from the 0x420 that the BMS sent, and gives them
+    to the loads: with the permission at 0 A from the start, nothing moves while
+    0x420 carries the fill of a wake (0.43 s), and the step comes 0.5 s after the
+    first 0 A. The VCM's log line has the cell voltages of 0x430, and none at the
+    fill. Can-fail: the BMS's own value; the loads not given the step; the fill
+    taken for a voltage."""
+    clock = Clock()
+    truck = Truck(clock, pack=dict(soc_pct=60.0, imbalance_pct=0.4),
+                  bms=dict(stuck_chg_max=0.0, stale_wake=True),
+                  loads=dict(p12_w=266.0, steps=[(0.5, 136.0)]))
+    truck.pack.set_input("charger_current_a", 0.0)
+    truck.vcm.set_input("evse_wake", 1)
+    truck.vcm.charge_control.start()
+    zero = moved = None
+    views = []
+    for _ in range(300):
+        t = clock.advance(0.01)
+        truck.step()
+        truck.emit()
+        views.append(truck.vcm.charge_control.last_view)
+        for f in truck.drain():
+            if (f.arb_id == 0x420 and zero is None and
+                    P.decode(P.EPRI, 0x420, f.data)["bcm_chg_max"] == 0.0):
+                zero = t
+        if moved is None and truck.loads.p12_w != 266.0:
+            moved = t
+    assert zero > 0.43 and truck.loads.p12_w == 136.0, (zero, truck.loads.p12_w)
+    assert abs(moved - zero - 0.51) < 1e-6, (zero, moved)    # seen one step later
+    pk = truck.pack
+    assert views[1].endswith("spread=n/a mV vmin=n/a V"), views[1]
+    spread, vmin = re.match(r"soc=\S+ spread=(\S+) mV vmin=(\S+) V$",
+                            views[-1]).groups()
+    assert abs(float(spread) - pk.spread_mv) <= 1.05, (spread, pk.spread_mv)
+    assert abs(float(vmin) - pk.vmin) <= 0.00105, (vmin, pk.vmin)
+
+
+def _loads_keep_their_load():
+    orig = LD.Loads._on_step
+
+    def step(self, t, dt):
+        self.inputs._read["p12_w"] = lambda: None
+        orig(self, t, dt)
+    return (lambda: setattr(LD.Loads, "_on_step", step),
+            lambda: setattr(LD.Loads, "_on_step", orig),
+            "the loads keep the load they were made with")
+
+
+def _steps_from_the_bms():
+    orig = Truck.step
+
+    def step(self):
+        self._chg_max = self.bms.chg_max
+        orig(self)
+    return (lambda: setattr(Truck, "step", step),
+            lambda: setattr(Truck, "step", orig),
+            "the load steps go by the BMS's own value")
 
 
 def _steps_from_the_start():
@@ -1713,7 +1775,7 @@ TESTS = [test_startup_transients, test_sorted, test_wakes, test_bms_resets,
          test_model_b2b, test_model_hvil, test_model_battery_led,
          test_model_evse_wake, test_model_bms_wake,
          test_model_charge_done, test_model_b3, test_model_ac,
-         test_model_load_steps,
+         test_model_load_steps, test_truck_load_steps,
          test_mutations_runner]
 
 
@@ -1833,6 +1895,10 @@ MUTANTS = [
     (_const("loads.loads", "P12_GAIN", 1.0), test_model_load_steps),
     (_steps_from_the_start(), test_model_load_steps),
     (_steps_anchored_again(), test_model_load_steps),
+    (_loads_keep_their_load(), test_model_load_steps),
+    (_loads_keep_their_load(), test_truck_load_steps),
+    (_steps_from_the_bms(), test_truck_load_steps),
+    (_const("vcm.charge_control", "CELL_FILL_V", 9.0), test_truck_load_steps),
     (_bms_drops_wake_soc_s(), test_model_b2a_extended),
     (_const("fidelity.loop", "MODELS", LP.MODELS + ("B4",)), test_no_b4_check),
     (_mu("new_band_only"), test_mutations_runner),
