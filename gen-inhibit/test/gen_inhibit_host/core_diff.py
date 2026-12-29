@@ -10,13 +10,14 @@ host_runner prints; this pins everything the core gives, and its whole state.
     python3.13 -B core_diff.py --mutants [--only-mutant A,B] [--jobs N]
     python3.13 -B core_diff.py --selftest
 
-HOW. The old core is gen_inhibit_core.c at REF (53a40d85, the last commit before the
-split), taken from git and built into a shared object that shows one symbol. The core under
-test (firmware/main, or DIR) is linked into host_runner and into core_diff_fuzz, and each
-call of its public functions goes through core_diff_twin.c, which makes the same call on
-the old core and compares: the frames, the events, the return value, and every field of
-the state (live, arm_block, latches and reasons, counters, histograms, stamps). The first
-difference ends the run.
+HOW. The old core is the core's files at REF, taken from git and built into a shared object
+that shows one symbol. REF is the last commit that changed the core's behaviour on purpose:
+d4f205fd (the first trip's reason stays; spec 7, Q148). Before it, REF was 53a40d85, the last
+commit before the split. The core under test (firmware/main, or DIR) is linked into
+host_runner and into core_diff_fuzz, and each call of its public functions goes through
+core_diff_twin.c, which makes the same call on the old core and compares: the frames, the
+events, the return value, and every field of the state (live, arm_block, latches and
+reasons, counters, histograms, stamps). The first difference ends the run.
 
 THE INPUTS
   scenarios  every scenario of the golden suite (scenarios/; make_scenarios.py and
@@ -44,6 +45,13 @@ under test. Each must be seen as a difference (or refused: a type of another siz
 EQUAL below, which gives for each why the core's public functions cannot show it; one of
 those that is seen is an error too.
 
+--rule first-reason, with a --ref from before spec 7's "the first trip's reason stays until
+its latch is cleared" (user, 2026-12-28, Q148; d4f205fd): the reason is the one thing that
+must then differ, and by exactly that rule. core_diff_twin.c says how it is held to it. The
+fuzz of each build must have made the two codes differ (`ruled`), or the run shows nothing.
+It works with --mutants too. `--ref 53a40d85 --rule first-reason` is how the move of REF from
+53a40d85 to d4f205fd was shown to be right; without the rule that run must fail.
+
 Exit 0: all of it held. 1: a difference, or a mutant not seen. 2: nothing judged (a build, a
 missing input, a list that does not match its header).
 """
@@ -59,7 +67,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROJECT = os.path.dirname(os.path.dirname(HERE))
 WORKTREE = os.path.dirname(PROJECT)
-REF = "53a40d85"
+REF = "d4f205fd"
 SCN = os.path.join(HERE, "scenarios")
 GOLD = os.path.join(HERE, "golden")
 REL_MAIN = "gen-inhibit/firmware/main"
@@ -296,8 +304,8 @@ def show(total):
     return " ".join("%s=%s" % (k, ("%x" % v) if k in WANT else v) for k, v in total.items())
 
 
-def missing(total):
-    out = []
+def missing(total, rule=""):
+    out = ["a call where the rule %s makes the cores differ" % rule] if rule and not total.get("ruled") else []
     for k, want in WANT.items():
         gone = [b for b in want if not total.get(k, 0) >> b & 1]
         if gone:
@@ -380,7 +388,7 @@ def differential(a, tmp):
                 if v != "SAME":
                     worst = 1
                     print("[%s] seed %d: %s" % (v, s, detail))
-            gone = missing(total)
+            gone = missing(total, a.rule)
             if gone:
                 worst = 1
                 print("[NOT REACHED] %s: %s" % (what, "; ".join(gone)))
@@ -397,6 +405,7 @@ def core_mutants():
     PM = load("product_mutants", "test", "gen_inhibit_spec_shim", "product_mutants.py")
     NS = load("night1_shim_check", "test", "gen_inhibit_spec_shim", "night1_shim_check.py")
     N1 = load("night1_spec_check", "test", "gen_inhibit_host", "night1_spec_check.py")
+    FT = load("first_trip_check", "test", "gen_inhibit_host", "first_trip_check.py")
     impl, skipped = PM.t_mutants(prefix="")
     # an entry the reader cannot read is passed over only if its text names another file
     with open(PM.IMPL_MUTATE, encoding="utf-8") as f:
@@ -407,7 +416,8 @@ def core_mutants():
         raise Refused("mutants of the core in mutate.py this reader cannot read: %s" % ", ".join(unread))
     every = dict(impl)
     for table in (PM.TESTER_MUT, PM.TRIP6_TESTER_MUT, PM.DECIDE_TESTER_MUT, PM.FORCE_TESTER_MUT,
-                  PM.FAILCOUNT_TESTER_MUT, PM.HOLD_TESTER_MUT, PM.BOOTSHA_TESTER_MUT, NS.NIGHT1_TESTER_MUT):
+                  PM.FAILCOUNT_TESTER_MUT, PM.HOLD_TESTER_MUT, PM.BOOTSHA_TESTER_MUT, PM.FIRSTTRIP_TESTER_MUT,
+                  NS.NIGHT1_TESTER_MUT, FT.TESTER_MUT):
         every.update(table)
     every.update(N1.CORE_MUTANTS)
     return {k: (os.path.basename(f), e) for k, (f, e) in sorted(every.items()) if os.path.basename(f) in CORE_FILES}
@@ -520,6 +530,8 @@ def selftest():
     chk("everything reached", missing(full) == [], missing(full))
     chk("one abort reason not reached is named", missing(dict(full, aborts=full["aborts"] & ~(1 << 6))) == ["aborts [6]"])
     chk("nothing reached is named", len(missing({})) == len(WANT))
+    chk("a rule that never bit is named", len(missing(dict(full, ruled=0), "r")) == 1
+        and missing(dict(full, ruled=5), "r") == [] and missing(dict(full, ruled=0)) == [])
     chk("add() joins bits and adds counts",
         add({"calls": 2, "aborts": 1}, {"calls": "3", "aborts": "10"}) == {"calls": 5, "aborts": 17})
     print("%d failed" % fails)
@@ -546,8 +558,10 @@ def main():
     ap.add_argument("--jobs", type=int, default=max(1, (os.cpu_count() or 2) // 2))
     ap.add_argument("--mutants", action="store_true")
     ap.add_argument("--only-mutant")
+    ap.add_argument("--rule", choices=("first-reason",), default="")
     ap.add_argument("--selftest", action="store_true")
     a = ap.parse_args()
+    os.environ["CORE_DIFF_RULE"] = a.rule       # to every program run() starts
     if a.selftest:
         return selftest()
     tmp = os.path.join(WORKTREE, "scratch", "core-diff", str(os.getpid()))

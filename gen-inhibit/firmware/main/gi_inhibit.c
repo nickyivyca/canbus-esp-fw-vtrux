@@ -93,11 +93,19 @@ void gi_inh_off(gi_inhibit_t *inh)
  * heartbeat whenever mode != OFF. A latched device now says so on the wire
  * for as long as it stays latched, instead of falling silent in a way that is
  * indistinguishable from having been switched off.
+ *
+ * THE FIRST TRIP'S REASON STAYS until the latch is cleared (spec 7; user,
+ * 2026-12-28, Q148): the first one is the cause. A transmit that is reported
+ * as failed or refused after another trip still raises its event here and is
+ * still counted by the intercept, but it does not replace the reason.
  */
 void gi_inh_abort(gi_inhibit_t *inh, gi_abort_t why, int64_t now,
                   gi_events_t *ev)
 {
-    inh->abort_reason  = why;
+    if (!inh->abort_latched)
+    {
+        inh->abort_reason = why;
+    }
     inh->inhibit_live  = false;
     inh->abort_latched = true;
     inh->arm_block     = GI_BLOCK_ABORTED;

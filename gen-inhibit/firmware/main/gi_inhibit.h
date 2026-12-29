@@ -123,7 +123,7 @@ typedef struct
     /* --- interlocks (section 7) --- */
     bool       inhibit_live;
     gi_block_t arm_block;
-    gi_abort_t abort_reason;
+    gi_abort_t abort_reason;    /* the first trip's, until the latch clears */
     /*
      * Spec 7.1. A section 7 abort used to set mode = GI_OFF, and that made
      * rule 2 unimplementable: the worker's OFF branch does not receive, so a

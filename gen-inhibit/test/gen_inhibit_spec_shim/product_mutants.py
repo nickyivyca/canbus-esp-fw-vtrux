@@ -11,6 +11,7 @@ mutants of the shipped code, each run through the tester's probe cases.
     python3.13 -B product_mutants.py --failcount [--only X26] [--keep] (2026-12-15, failcount_test.c and
                                                                        force_test.c's forceinh build)
     python3.13 -B product_mutants.py --hold [--only X31] [--keep]      (2026-12-16, hold_test.c)
+    python3.13 -B product_mutants.py --firsttrip [--only X35] [--keep] (2026-12-28, first_trip_test.c)
 
 --fixbatch (2026-12-09): the can-fail of fixbatch_test.c (the gate review fix batch's
 F5, F3 and F4 rows) instead: the implementor's G6 and G7 (spec 7 condition 10's two
@@ -217,6 +218,33 @@ HOLD_TESTER_MUT = {
         "        gi_inh_abort(inh, GI_ABORT_VCM_FAULT, now, ev);\n",
         "        if (!inh->hold) gi_inh_abort(inh, GI_ABORT_VCM_FAULT, now, ev);\n")]),
 }
+# --firsttrip (2026-12-28, spec 7 "the first trip's reason stays until its latch is cleared", Q148):
+# the can-fail of first_trip_test.c (plain build), the tester's, against d4f205fd's core. The
+# implementor's E54 and E55 are not here: in the worker a trip gives the pending answer up, so no
+# later trip is reported and neither can show; ../gen_inhibit_host/first_trip_check.py has them.
+FIRSTTRIP_TESTER_MUT = {
+    # the answer given up at the trip takes the reason (page_keeps, diag_keeps, the sweeps)
+    "X35_standdown_takes_reason": ("firmware/main/gen_inhibit_core.c", [(
+        "void gi_on_inhibit_standdown(gi_state_t *st)\n{\n",
+        "void gi_on_inhibit_standdown(gi_state_t *st)\n{\n"
+        "    if (st->inh.abort_latched) st->inh.abort_reason = GI_ABORT_TX_FAILED;\n")]),
+    # the first reason of all stays for ever (next_page, next_diag)
+    "X36_first_reason_for_ever": ("firmware/main/gi_inhibit.c", [(
+        "    if (!inh->abort_latched)\n    {\n        inh->abort_reason = why;\n",
+        "    static gi_abort_t first;\n    if (!first) first = why;\n    {\n        inh->abort_reason = first;\n")]),
+    # a re-arm leaves the reason, a key-on the latch (clear)
+    "X37_rearm_keeps_reason": ("firmware/main/gi_inhibit.c", [(
+        "    inh->arm_block    = GI_BLOCK_GATE_NOT_EVALUATED;\n    inh->abort_reason = GI_ABORT_NONE;\n",
+        "    inh->arm_block    = GI_BLOCK_GATE_NOT_EVALUATED;\n")]),
+    "X38_keyon_keeps_latch": ("firmware/main/gi_inhibit.c", [(
+        "    inh->abort_latched = false;\n    inh->abort_reason  = GI_ABORT_NONE;\n    inh->disabled      = false;",
+        "    inh->abort_reason  = GI_ABORT_NONE;\n    inh->disabled      = false;")]),
+    # 0x7F8 calls every failed transmit "tx failed", a refused one too (ft_rearm's next_diag)
+    "X39_diag_refused_as_failed": ("firmware/main/gen_inhibit_core.c", [(
+        "WICAN_Diag_Status2, diag_abort_reason, st->inh.abort_reason,",
+        "WICAN_Diag_Status2, diag_abort_reason, (gi_abort_t)(st->inh.abort_latched && st->ic.tx_fail ? "
+        "GI_ABORT_TX_FAILED : st->inh.abort_reason),")]),
+}
 BOOTSHA_TESTER_MUT = {
     # a failed read is not seen: the page carries the hash of whatever the buffer held (bs_read)
     "X15_boot_sha_read_err_ignored": ("firmware/main/gen_inhibit.c", [(
@@ -351,7 +379,10 @@ def main(argv):
         only = set(argv[argv.index("--only") + 1].split(","))
     fixbatch = "--fixbatch" in argv
     left = []
-    if "--hold" in argv:
+    if "--firsttrip" in argv:
+        muts, skipped = dict(FIRSTTRIP_TESTER_MUT), []
+        test, builds = "first_trip_test.c", [""]
+    elif "--hold" in argv:
         impl, skipped = t_mutants(prefix="E")
         muts = {k: v for k, v in impl.items() if k in HOLD_IMPL}
         gone = [k for k in HOLD_IMPL if k not in impl]
